@@ -1,6 +1,3 @@
-// T1.2: an owning closure admits its captures as one block; the requested charge excludes
-// glue. With 0 bytes available, capturing b:u8 then a:u64 raises Capacity requesting
-// round8(1+8)=16, with the caught cause cell still admitted.
 // expect: run failed() = 16 used 32
 // expect: run success() = 19
 fn failed() -> u64 {
@@ -39,7 +36,6 @@ fn success() -> u64 {
     cb()
 }
 
-// The primary cause of a caught failure, when it is a refused admission.
 fn caught[R](r: Result[Result[R, Causes], Capacity]) -> Option[Capacity] {
     match r {
         Ok(Error(causes)) => {

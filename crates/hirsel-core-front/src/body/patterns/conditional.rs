@@ -1,12 +1,6 @@
-//! The refutable conditions, `if let`, `while let` and `let .. else`, and the scrutinee
-//! selection every refutable pattern shares (OWN-8, LANG-6).
 use super::*;
 
 impl Cx<'_, '_, '_> {
-    /// OWN-8: what a scrutinee views stays frozen while its patterns and guards are
-    /// tested. In the arm chosen, and on the path where the pattern did not match, the
-    /// selection's records freeze nothing: a binding that reaches the view freezes its
-    /// anchors by its own record. They hold again for the next arm's tests.
     pub(super) fn selection_released<R>(&mut self, arm: impl FnOnce(&mut Self) -> R) -> R {
         let (from, to) = self.patterns.selection;
         let held: Vec<Hold> = (from..to)
@@ -19,8 +13,6 @@ impl Cx<'_, '_, '_> {
         }
         result
     }
-    /// Every path through the construct chose an arm or did not match, so the
-    /// selection's records end with it (OWN-8).
     pub(super) fn end_selection(&mut self) {
         let (from, to) = self.patterns.selection;
         for f in self.freezes.drain(from..to).collect::<Vec<_>>() {
@@ -49,8 +41,6 @@ impl Cx<'_, '_, '_> {
         let escape_mark = self.patterns.escaping.len();
         let join = self.new_result_join();
         self.pattern_tests(id, subject, no_block);
-        // The condition's temporaries, the scrutinee unless the pattern takes it,
-        // end before either branch runs (LANG-6).
         let mismatch = no_block;
         let no_block = no_block.map(|no| {
             let other = self.new_block(&[]);
@@ -135,7 +125,6 @@ impl Cx<'_, '_, '_> {
         if let Some(out) = out {
             self.joins[self.frames[fi].exit].block = Some(out);
         }
-        // The condition's temporaries end before the body runs or the loop exits.
         let no = out.map(|out| {
             let no = self.new_block(&[]);
             self.side(no, |cx| {

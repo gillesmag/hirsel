@@ -1,15 +1,3 @@
-//! Join-routed hold tracking: when an address walks through a joined pointer
-//! `v`, a hold `e` on one arm's target is stale through `v` only on paths where
-//! `v` actually carries that arm and `e` is armed and stale.
-//!
-//! Each selective `(v, e)` pair uses three bits:
-//! - `Id::ReachVia(v, e)`: `v` may point to a place overlapping `e`'s target.
-//! - `Id::ArmedVia(v, e)`: `v` may point there and `e` is armed.
-//! - `Id::HoldVia(v, e)`: `v` may point there and `e` is armed and stale.
-//!
-//! Keeping the conjunction in `HoldVia` preserves the correlation between the
-//! active join arm and the hold's state across bitwise-OR block joins.
-
 use super::*;
 use std::collections::HashSet;
 
@@ -22,8 +10,6 @@ pub(super) struct JoinHolds {
     by_hold: HashMap<u32, Vec<u32>>,
 }
 
-/// Whether a place `q` reached by a base pointer could reach target `t` after
-/// additional address steps (assuming `t` contains no counted node deref).
 fn may_reach_target(q: &Pl, t: &Pl) -> bool {
     if overlap(q, t) {
         return true;
@@ -138,8 +124,6 @@ impl JoinHolds {
         Ok(())
     }
 
-    /// Close tracked `(v, e)` pairs backwards across derived `Pointer` values
-    /// and chained block-parameter joins.
     pub(super) fn close(
         &mut self,
         b: &Body,

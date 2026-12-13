@@ -1,5 +1,3 @@
-// OWN-9: two columns of one Columns do not overlap, so one may be lent `mut`
-// while another is read or held; `list.set_lanes` writes a column's elements in place.
 // expect: accept
 // expect: run two_columns() = 43
 // expect: run held_column() = 1005

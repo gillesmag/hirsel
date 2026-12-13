@@ -1,4 +1,3 @@
-//! LANG-18 propagation and error mapping.
 use super::*;
 
 impl Cx<'_, '_, '_> {
@@ -8,7 +7,6 @@ impl Cx<'_, '_, '_> {
         want: Option<Want>,
     ) -> (TyId, Option<ValueId>) {
         if self.fd.drop_of.is_some() {
-            // At the `?`, which ends the node.
             let end = self.span(n).end;
             let at = Span {
                 start: end - 1,
@@ -20,8 +18,6 @@ impl Cx<'_, '_, '_> {
         let outer = self.result_parts(self.fd.result);
         let operand = self.kids(n)[0];
         let mapper = self.kids(n).get(1).copied();
-        // LANG-18: only the payload expectation reaches the operand. Its own
-        // expression determines the Result/Option shape and every error type.
         let hint = want.map(|mut w| {
             w.payload += 1;
             w.view = false;
@@ -96,7 +92,6 @@ impl Cx<'_, '_, '_> {
             }
         }
         let (ok_case, err_case) = if error.is_some() { (0, 1) } else { (1, 0) };
-        // The operand is taken: its payload moves to the result or to the error.
         if subject.place.is_none() {
             self.consume(subject.value, n);
         }
@@ -128,8 +123,6 @@ impl Cx<'_, '_, '_> {
                 self.b.edges[yes.index()].cold = true;
             }
         }
-        // The error branch rewraps E in the enclosing result's own instance layout;
-        // Result[T,E] and Result[U,E] can have different payload offsets.
         let error_value = if let Some(e) = error {
             self.pattern_at(subject, Some(err_case), 0, e, n).value
         } else {
@@ -137,7 +130,6 @@ impl Cx<'_, '_, '_> {
         };
         if let (Some(m), Some(f)) = (mapper, mapped) {
             let e = error.unwrap_or(UNIT);
-            // The mapper runs on the error edge before any scope is left.
             let (was_dead, mark, holds, owners) = (
                 self.dead,
                 self.log.len(),
@@ -149,7 +141,6 @@ impl Cx<'_, '_, '_> {
             } else if self.mapper_takes_payload(m, f) {
                 self.apply_mapper(n, m, e, error_value, f)
             } else {
-                // As with `|_| v`, the unused error is owned during evaluation.
                 self.temp(e, error_value);
                 let destination = self.destination.take();
                 let (t, v) = self.expr(m, expect(f));
@@ -159,9 +150,7 @@ impl Cx<'_, '_, '_> {
             };
             self.consume(v, n);
             if t != ERROR && t != NEVER {
-                // The destination is Result::Error even when the operand was Option::None.
                 let value = self.wrap_case(self.fd.result, 1, f, v, n);
-                // The returned error reads what the mapper's result reads, nothing else.
                 if !self.anchor_tracked(f) {
                     self.anchors.last = 0;
                 }
@@ -181,7 +170,6 @@ impl Cx<'_, '_, '_> {
                 error_value,
                 n,
             );
-            // The propagated result reads only what its error payload reads (OWN-20).
             self.anchors.last = match error {
                 Some(e) if self.anchor_tracked(e) => {
                     let subject = self.anchor_expression(operand);
@@ -204,8 +192,6 @@ impl Cx<'_, '_, '_> {
         (success, value)
     }
 
-    /// Bare callable paths map the payload. A nullary variant of the expected
-    /// error type, a value path, and any other expression supply the error itself.
     fn mapper_takes_payload(&mut self, n: NodeId, expected: TyId) -> bool {
         if self.kind(n) != NodeKind::Path {
             return false;
@@ -233,8 +219,6 @@ impl Cx<'_, '_, '_> {
         }
     }
 
-    /// LANG-18's inline arm `|p| v`: `p` binds the error payload as `let p = take x`
-    /// would, and `v` of type `mapped` is code of the enclosing function.
     fn mapper_arm(
         &mut self,
         arm: NodeId,

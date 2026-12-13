@@ -1,46 +1,6 @@
-; CoreIR sample, family: own-row finalizers (FORM v1c: a finalizer on an own row).
-;
-; Source (package samples@0, module finalizer):
-;   type Lifo[T] { items: List[T], pops: u64 } drop { reverse items, so the last
-;                                                pushed is cleaned first; pops = 0 }
-;   fn push(l: Lifo[T], x: T)          ; seq_push at len, under a len < cap proof
-;   fn pop(l: Lifo[T])                 ; seq_pop the last item and drop it, pops + 1
-;   fn swap_last(l, i, end)            ; exchange items i and end - 1 (both below len)
-;   resource Res { id: u64 }           ; no finalizer: mechanical cleanup
-;   fn lifo() { let l = Lifo with capacity 4; push 1, 2, 3; pop; push 4, 5 }
-;
-; The finalizer is ordinary checked code: its items stay the live prefix 0..len and
-; it moves them only with `exchange`, so the element ledger holds it like any other
-; body. Lifo[Res] is 32 bytes: data @0, len @8, capacity @16, pops @24. Its storage
-; holds four 8-byte items, charged seq(4, 8) = 32; each Res is charged 40.
-;
-; Its arithmetic wraps under the loop's own bounds, so it cannot fail (wf refuses an
-; own row's finalizer that may); the List field's cleanup then drops the prefix in
-; ascending order, resuming past a failed drop as any List does (FAIL-12).
-;
-; Behaviour, derived by hand (trace: Res ids in the order their cleanup started).
-; The pop drops 3. Then items are 1, 2, 4, 5; the finalizer reverses them to 5, 4, 2,
-; 1 and the List drops them in that order. Without the finalizer the List would drop
-; 1, 2, 4, 5:
 ; run: f4() -> | used 0 | trace 3, 5, 4, 2, 1
-; Counted cleanup runs a row's finalizer as step 0 of its row. f5 makes an Rc node
-; (charged counted(32) = 40) whose payload is a Lifo[Item] of capacity 4 (charged 32)
-; holding one Item, whose box is charged 8. The release at zero runs Lifo's
-; finalizer (one item: nothing to swap); the List then drops the Item (freeing its
-; box) and frees the storage, and the node is freed:
 ; run: f5() -> | used 0
-; A finalizer row inside a drained block runs as step 0 of its row, and the
-; block may already have yielded before it. f10 drops a Holder whose boxed P
-; (charged boxed(24) = 24) is { f: Fin, x: Box[Item] }; Fin { tag: 7, r: Res }
-; has a finalizer that copies tag into r's id. Fields clean in reverse, so
-; P first yields x (its Item, charged 8, frees a Leaf charged 8), then runs
-; Fin's finalizer, then cleans r, which traces the tag it was given. A frame
-; word that the drain puts in Fin while P is suspended would change the trace:
 ; run: f10() -> | used 0 | trace 7
-; injection: none. f4 and f5 use their allocations
-; without a refusal branch, so an injected refusal stops the evaluator (a null
-; pointer), as for any producer that skips the branch. Refusal paths are the failure
-; and cleanup families' (DECISIONS-883 #92).
 core v1
 item i0 = samples@0/finalizer/lifo
 type t0 = resource "Res" { id: u64 }
@@ -102,8 +62,8 @@ b2:
   raise unwrap
 }
 fn f1 = n1 g1 {
-  addr a0 = v0 field 0 seq len : u64   ; len
-  addr a1 = v0 field 1 : u64           ; pops
+  addr a0 = v0 field 0 seq len : u64
+  addr a1 = v0 field 1 : u64
 b0(v0: ptr p1):
   address a0
   address a1
@@ -111,7 +71,7 @@ b0(v0: ptr p1):
   v2: u64 = const 1
   v3: u64 = read a0
   jump b1(v1, v3)
-b1(v4: u64, v5: u64):                  ; swap [v4] and [v5 - 1] while they differ
+b1(v4: u64, v5: u64):
   v6: u64 = wrapping_add v4, v2
   v7: bool = lt v6, v5
   branch v7, b2, b3
@@ -124,8 +84,8 @@ b3:
   return
 }
 fn f2 = n2 g2 {
-  slot s0 = t0                         ; the Res on its way in
-  addr a0 = v0 field 0 : t1            ; items
+  slot s0 = t0
+  addr a0 = v0 field 0 : t1
   addr a1 = a0 field 0 seq len : u64
   addr a2 = a0 field 0 seq cap : u64
   addr a3 = s0 : t0
@@ -152,10 +112,10 @@ b2:
   raise bounds
 }
 fn f3 = n3 g8 {
-  slot s0 = t0                         ; the Res on its way out
-  addr a0 = v0 field 0 : t1            ; items
+  slot s0 = t0
+  addr a0 = v0 field 0 : t1
   addr a1 = a0 field 0 seq len : u64
-  addr a2 = v0 field 1 : u64           ; pops
+  addr a2 = v0 field 1 : u64
   addr a3 = s0 : t0
 b0(v0: ptr p1):
   live s0
@@ -181,7 +141,7 @@ b2:
   raise bounds
 }
 fn f4 = n4 g3 {
-  slot s0 = t2                         ; l
+  slot s0 = t2
   addr a0 = s0 field 0 : t1
   addr a1 = s0 field 1 : u64
   addr a2 = s0 : t2
@@ -225,11 +185,11 @@ b2:
   raise unwrap
 }
 fn f5 = n5 g3 {
-  slot s0 = t4                         ; the Item on its way in
-  addr a0 = v1 field 1 field 0 : t5    ; the payload Lifo's items
-  addr a1 = v1 field 1 field 1 : u64   ; pops
+  slot s0 = t4
+  addr a0 = v1 field 1 field 0 : t5
+  addr a1 = v1 field 1 field 1 : u64
   addr a2 = s0 : t4
-  addr a3 = a2 field 0 : ptr p7        ; the Item's box
+  addr a3 = a2 field 0 : ptr p7
 b0:
   live s0
   v0: u64 = const 40
@@ -260,8 +220,8 @@ b2:
   raise unwrap
 }
 fn f6 = n6 g5 {
-  addr a0 = v0 field 0 seq len : u64   ; len
-  addr a1 = v0 field 1 : u64           ; pops
+  addr a0 = v0 field 0 seq len : u64
+  addr a1 = v0 field 1 : u64
 b0(v0: ptr p3):
   address a0
   address a1
@@ -269,7 +229,7 @@ b0(v0: ptr p3):
   v2: u64 = const 1
   v3: u64 = read a0
   jump b1(v1, v3)
-b1(v4: u64, v5: u64):                  ; swap [v4] and [v5 - 1] while they differ
+b1(v4: u64, v5: u64):
   v6: u64 = wrapping_add v4, v2
   v7: bool = lt v6, v5
   branch v7, b2, b3
@@ -327,10 +287,10 @@ b3:
 }
 fn f9 = n9 g7 {
   addr a0 = v0 : t7
-  addr a1 = a0 field 0 : u64           ; tag
-  addr a2 = a0 field 1 : ptr p0        ; r
+  addr a1 = a0 field 0 : u64
+  addr a2 = a0 field 1 : ptr p0
   addr a3 = v2 : t0
-  addr a4 = a3 field 0 : u64           ; r's id
+  addr a4 = a3 field 0 : u64
 b0(v0: ptr p5):
   address a0
   address a1
@@ -344,15 +304,15 @@ b0(v0: ptr p5):
 }
 fn f10 = n10 g3 {
   slot s0 = t9
-  addr a0 = s0 field 0 : ptr p8        ; Holder.p
+  addr a0 = s0 field 0 : ptr p8
   addr a1 = s0 : t9
-  addr a2 = v1 : t8                    ; the P block
-  addr a3 = a2 field 0 field 0 : u64   ; P.f.tag
-  addr a4 = a2 field 0 field 1 : ptr p0 ; P.f.r
-  addr a5 = a2 field 1 : ptr p9        ; P.x
-  addr a6 = v5 : t4                    ; the Item
-  addr a7 = a6 field 0 : ptr p7        ; Item.b
-  addr a8 = v9 : t0                    ; the Res
+  addr a2 = v1 : t8
+  addr a3 = a2 field 0 field 0 : u64
+  addr a4 = a2 field 0 field 1 : ptr p0
+  addr a5 = a2 field 1 : ptr p9
+  addr a6 = v5 : t4
+  addr a7 = a6 field 0 : ptr p7
+  addr a8 = v9 : t0
   addr a9 = a8 field 0 : u64
 b0:
   live s0

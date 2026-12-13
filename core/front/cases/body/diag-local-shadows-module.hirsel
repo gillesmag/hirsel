@@ -1,4 +1,4 @@
-// Bug (Fleet 8042 item 7a): a parameter with a module's name wins as the head of
+// A parameter with a module's name wins as the head of
 // a dotted path (LANG-7), so `env.get` reads a field of the opaque `Env`. The
 // refusal said only that `Env` is opaque and never named the shadowing.
 fn home(env: Env) -> bool {

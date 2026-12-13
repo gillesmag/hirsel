@@ -1,8 +1,5 @@
 use super::*;
 
-/// With two Strings, the original carrier is chosen at offset 16. The other
-/// case needs 32 bytes and fits before the niche only when that carrier moves
-/// last. Switching to the other String's niche would keep the tag at 16.
 #[test]
 fn moving_a_niche_carrier_keeps_its_niche_on_a_tie() {
     let string = || FieldTy::Seq(Box::new(u(Scalar::U8)));

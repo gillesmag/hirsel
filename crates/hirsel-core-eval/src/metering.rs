@@ -1,7 +1,5 @@
-//! MEM-30 accounting and the fixture entry points that observe it.
 use super::*;
 
-/// Deterministic admission refusal for native/evaluator agreement fixtures.
 pub fn run_injected(
     m: &Module,
     f: FuncId,
@@ -24,16 +22,9 @@ pub fn run_injected(
     )
     .0
 }
-/// A host's explicit registry compiler designation in the evaluator. Its
-/// callback accepts the operation's borrowed inputs and returns its reply.
 pub type CompilerGrant =
     std::sync::Arc<dyn Fn(HostOp, &[u8], &[u8], u64) -> (u64, Vec<u8>) + Send + Sync>;
 
-/// Run an entry with the root task's startup charge and teardown, as the native
-/// process entry does. The limit must cover startup. May record CONC-10 events.
-/// A cause's site word is `sites[item] + start` (`SourceMap::item_sites` over the
-/// module's items); an empty `sites` means the module's own (`source::module_sites`).
-/// With `error_text`, a returned `Error(e)` is rendered as PROG-3 says.
 #[allow(clippy::too_many_arguments)]
 pub fn run_entry(
     m: &Module,
@@ -66,7 +57,6 @@ pub fn run_entry(
     )
 }
 
-/// As [`run_entry`], stopping with `Report::timed_out` once `wall_deadline` passes.
 #[allow(clippy::too_many_arguments)]
 pub fn run_entry_with_deadline(
     m: &Module,
@@ -107,7 +97,6 @@ pub fn run_entry_with_deadline(
     )
 }
 
-/// Run an entry with the contract differential's metering observation.
 #[allow(clippy::too_many_arguments)]
 pub fn run_entry_with_meter(
     m: &Module,
@@ -142,7 +131,6 @@ pub fn run_entry_with_meter(
     )
 }
 
-/// Observations retained in the entry report.
 pub struct EntryObservations {
     pub events: bool,
     pub cleanup_trace: bool,
@@ -157,7 +145,6 @@ impl From<bool> for EntryObservations {
     }
 }
 
-/// As run_entry_with_meter, with an explicitly supplied registry check service.
 #[allow(clippy::too_many_arguments)]
 pub fn run_entry_with_grants(
     module: std::borrow::Cow<'_, Module>,
@@ -203,18 +190,14 @@ pub fn run_entry_with_grants(
     )
 }
 
-/// Observe a contract's outer step bound with a fixed map seed. A supplied
-/// allowance replaces the outer bound for one run of the same program.
 #[derive(Clone, Copy)]
 pub struct StepMeter {
     pub allowance: Option<u64>,
 }
-/// A run whose `Args` table holds `argv`.
 pub fn run_args(m: &Module, f: FuncId, args: &[u64], limit: u64, argv: &[&str]) -> Report {
     run_args_with_meter(m, f, args, limit, argv, None)
 }
 
-/// Run a fixture with explicit arguments and an optional step observation.
 pub fn run_args_with_meter(
     m: &Module,
     f: FuncId,

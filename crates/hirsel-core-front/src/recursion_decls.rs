@@ -1,5 +1,3 @@
-//! Finite instance closure (LANG-12). Parameter flow, rather than argument equality,
-//! distinguishes a finite permutation/reset from constructor growth fed back to itself.
 use crate::*;
 use hirsel_core_resolve::Site;
 
@@ -49,8 +47,6 @@ impl Program<'_> {
                     let kind = self.types.kind(ty);
                     children(kind, &mut todo);
                     let TyKind::Adt(e, xs) = kind else { continue };
-                    // A checked published library cannot refer to a new declaration.
-                    // Nested references in its arguments are still walked above.
                     if e.index() < base {
                         continue;
                     }
@@ -76,8 +72,6 @@ impl Program<'_> {
                                     });
                                 }
                                 _ => {
-                                    // These are actual type constructors. Aliases were
-                                    // expanded by named_ty before this check.
                                     let start = todo.len();
                                     children(kind, &mut todo);
                                     argument.extend(todo.drain(start..).map(|a| (a, true)));
@@ -168,8 +162,6 @@ fn children(kind: &TyKind, into: &mut Vec<TyId>) {
     }
 }
 
-/// Iterative Kosaraju: no recursion or depth/instance cutoff. An internal growing
-/// edge in a strongly connected component is exactly an unbounded substitution.
 fn components(n: usize, edges: &[Edge]) -> (Vec<usize>, Vec<Vec<usize>>) {
     let mut outgoing = vec![vec![]; n];
     let mut reverse = vec![vec![]; n];

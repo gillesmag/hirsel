@@ -1,8 +1,6 @@
-//! Scalar decoding extracted from hirsel-syntax, adjusted to LANG-3 byte escapes.
 use crate::{NodeId, TokenId, TokenKind, Tree};
 
 impl Tree {
-    /// Decode the static bytes denoted by a string literal expression.
     pub fn string_literal_bytes(&self, source: &str, node: NodeId) -> Option<Vec<u8>> {
         let node = self.node(node);
         let first = node.token?;
@@ -30,13 +28,10 @@ impl Tree {
 pub fn character_value(spelling: &str) -> Option<char> {
     quoted_scalar(spelling.strip_prefix('\'')?.strip_suffix('\'')?, false)
 }
-/// Decode a `b'...'` byte spelling: one ASCII scalar, spelled as a character
-/// literal's is, or a `\xNN` escape from 00 to FF. Anything else returns None.
 pub fn byte_value(spelling: &str) -> Option<u8> {
     let body = spelling.strip_prefix("b'")?.strip_suffix('\'')?;
     u8::try_from(quoted_scalar(body, true)?).ok()
 }
-/// The one scalar a quoted literal's body denotes; `hex` admits `\xNN`.
 fn quoted_scalar(body: &str, hex: bool) -> Option<char> {
     let mut chars = body.chars();
     let first = chars.next()?;
@@ -99,10 +94,6 @@ fn quoted_scalar(body: &str, hex: bool) -> Option<char> {
     chars.next().is_none().then_some(value)
 }
 
-/// The bytes a quoted literal denotes (syntax.md): `".."`, `r#".."#`, and with `bytes`
-/// `b".."`, `br#".."#`. Escapes are `\n \t \r \0 \\ \" \'` and `\xNN` (any byte in
-/// byte strings), and in strings `\u{..}` as UTF-8; a raw body is its source bytes. The
-/// lexer has refused every malformed spelling; None marks one anyway.
 pub fn quoted_bytes(spelling: &str, bytes: bool) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     out.try_reserve_exact(spelling.len()).ok()?;
@@ -110,8 +101,7 @@ pub fn quoted_bytes(spelling: &str, bytes: bool) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Decode into storage reserved by the caller for at least spelling.len()
-/// additional bytes. The decoded body never exceeds the original spelling.
+/// Caller must reserve at least `spelling.len()` bytes; decoded output never exceeds input length.
 pub fn quoted_into(spelling: &str, bytes: bool, out: &mut Vec<u8>) -> Option<()> {
     if bytes && let Some(hex) = spelling.strip_prefix("x\"") {
         return hex_bytes(hex.strip_suffix('"')?.as_bytes(), |byte| out.push(byte));

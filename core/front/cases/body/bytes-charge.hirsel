@@ -25,9 +25,6 @@ type Node {
     height: u8
 }
 
-// Hand-derived from MEM-24: a record sums its fields, a variant is 8 plus its
-// largest payload, Box counts 8. Pair 8 + 4; Option[Pair] 8 + 12; Node
-// 8 + (8 + 8) + (8 + 8) + 1.
 fn sizes_match_the_spec() -> bool {
     bytes[Pair] == 12 && bytes[Option[Pair]] == 20 && bytes[Node] == 41
 }

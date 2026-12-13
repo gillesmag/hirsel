@@ -5,8 +5,6 @@ use hirsel_core_layout::{
 };
 use std::borrow::Cow;
 
-/// A plain constant in declaration order. The enclosing type supplies each
-/// field's type, and the engine supplies its native layout.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Eq, PartialEq, Hash)]
 pub enum StaticValue {
     Bits(u64),
@@ -14,14 +12,10 @@ pub enum StaticValue {
         case: Option<u32>,
         fields: Vec<StaticValue>,
     },
-    /// A static computed constant's value (LANG-20): the bytes of a `String` or
-    /// `FrozenBytes`. Its slot binds it as [`Static::Bytes`] holding the length,
-    /// 64-bit little-endian, then the bytes; no aggregate holds one.
     Bytes(Vec<u8>),
 }
 
 impl Static {
-    /// Bytes interpreted as literal data, including function descriptor identities.
     pub fn literal_bytes(&self) -> Option<&[u8]> {
         match self {
             Self::Bytes { bytes, .. } => Some(bytes),
@@ -29,7 +23,6 @@ impl Static {
         }
     }
 
-    /// Read the MEM-4 header of a frozen literal and exclude its unused capacity.
     pub fn compact_window(&self) -> Option<(&[u8], hirsel_core_layout::Width)> {
         let bytes = self.literal_bytes()?;
         let (header, data) = bytes.split_at_checked(16)?;
@@ -44,12 +37,10 @@ impl Static {
         Some((data.get(..usize::try_from(used).ok()?)?, width))
     }
 
-    /// Materialize a read-only object using the same recipes as field projection.
     pub fn native<'a>(&'a self, shapes: &[Row], recipes: &[RecipeRow]) -> (u32, Cow<'a, [u8]>) {
         self.physical(PhysicalLayout::Native64, shapes, recipes)
     }
 
-    /// Materialize a read-only object using the target's field sizes and offsets.
     pub fn physical<'a>(
         &'a self,
         physical: PhysicalLayout,
@@ -80,8 +71,6 @@ impl Static {
     }
 }
 
-/// A computed constant's value (LANG-20) as its slot binds it: the static a
-/// reader's [`Static::Computed`] of type `ty` becomes.
 pub fn bound_static(ty: &FieldTy, value: StaticValue) -> Static {
     match (ty, value) {
         (_, StaticValue::Bytes(bytes)) => Static::Bytes {
@@ -118,8 +107,6 @@ pub fn bound_static(ty: &FieldTy, value: StaticValue) -> Static {
 }
 
 impl crate::Module {
-    /// Bind every constant slot to its value; the first constant `value` has
-    /// none for, if any, is left unbound and returned.
     pub fn bind_constants(
         &mut self,
         mut value: impl FnMut(&hirsel_core_ids::DefPath) -> Option<StaticValue>,
@@ -136,8 +123,6 @@ impl crate::Module {
     }
 }
 
-/// The value a value of type `ty` holds in `bytes`, laid out by `recipes`: the
-/// inverse of [`Static::native`].
 pub fn read_value(
     ty: &FieldTy,
     bytes: &[u8],
@@ -202,8 +187,6 @@ pub fn read_value(
     }
 }
 
-/// A static computed constant's value bytes (PROG-10), which are also its slot's
-/// bytes: the length, 64-bit little-endian, then the bytes.
 pub fn static_bytes(bytes: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(8 + bytes.len());
     out.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
@@ -211,9 +194,6 @@ pub fn static_bytes(bytes: &[u8]) -> Vec<u8> {
     out
 }
 
-/// PROG-10 value bytes: each scalar little-endian at its width, fields in
-/// declaration order, an array element by element, and a value with cases as
-/// its case index (32-bit little-endian) followed by that case's fields.
 pub fn value_bytes(
     ty: &FieldTy,
     value: &StaticValue,
@@ -255,7 +235,6 @@ pub fn value_bytes(
     }
 }
 
-/// Place a checked constant in a caller-provided zeroed slot.
 pub fn write(
     physical: PhysicalLayout,
     value: &StaticValue,
@@ -331,18 +310,11 @@ pub fn write(
     }
 }
 
-/// The value hash domain (PROG-10).
 pub const VALUE_HASH_DOMAIN: &str = "hirsel.code-value.v1";
-/// The closure hash domain of a constant type that reaches no row: a scalar or `()`.
 pub const SCALAR_CLOSURE_DOMAIN: &str = "hirsel.core-closure.v4";
-/// The hash domain of a value object, the code-store object that carries a
-/// computed constant's value to a host assembling from a release recipe.
 pub const VALUE_OBJECT_DOMAIN: &str = "hirsel.code-value-object.v1";
 const VALUE_MAGIC: &[u8] = b"HIRVALUE\0\x01\x00";
 
-/// The closure hash `c` of a computed constant held in a slot of type `ty`
-/// in `module` (PROG-10): its row's closure hash, or a scalar's name hash.
-/// None for a type no constant slot holds.
 pub fn value_closure(module: &crate::Module, ty: &FieldTy) -> Option<ContentHash> {
     match ty {
         FieldTy::Inline(t) if t.index() < module.types.len() => {
@@ -363,8 +335,6 @@ pub fn value_closure(module: &crate::Module, ty: &FieldTy) -> Option<ContentHash
     }
 }
 
-/// A value's PROG-10 value hash `H("hirsel.code-value.v1", c ‖ v)`, with `c`
-/// its type's closure hash and `v` its value bytes.
 pub fn value_hash(
     closure: ContentHash,
     ty: &FieldTy,
@@ -373,8 +343,6 @@ pub fn value_hash(
     recipes: &[RecipeRow],
 ) -> ContentHash {
     if let StaticValue::Bytes(bytes) = value {
-        // Frame the PROG-10 length word and payload as one part, without a
-        // second allocation the size of the admitted result.
         let len = bytes.len() as u64;
         return ContentHash::of_parts_stream(VALUE_HASH_DOMAIN, |hash| {
             hash.part_with(32, |w| w.write_all(&closure.0))?;
@@ -390,10 +358,6 @@ pub fn value_hash(
     ContentHash::of_parts(VALUE_HASH_DOMAIN, [closure.0.as_slice(), &bytes])
 }
 
-/// Whether `value` has the shape a slot of type `ty` binds, so that
-/// [`value_bytes`] and [`bound_static`] read it: a scalar's bits, a fixed
-/// row's fields of one of its cases, an array's elements, or a static
-/// constant's bytes in a row.
 pub fn fits(ty: &FieldTy, value: &StaticValue, shapes: &[Row], recipes: &[RecipeRow]) -> bool {
     match (ty, value) {
         (FieldTy::Scalar(_), StaticValue::Bits(_)) => true,
@@ -430,9 +394,6 @@ pub fn fits(ty: &FieldTy, value: &StaticValue, shapes: &[Row], recipes: &[Recipe
     }
 }
 
-/// A value object's bytes: the value hash its readers' groups bind, then the
-/// value as a tree (`0` bits as a 64-bit little-endian word; `1` an optional
-/// case index and the fields; `2` the bytes, counted).
 pub fn encode_value_object(hash: ContentHash, value: &StaticValue) -> Vec<u8> {
     fn tree(value: &StaticValue, out: &mut Vec<u8>) {
         match value {
@@ -467,8 +428,6 @@ pub fn encode_value_object(hash: ContentHash, value: &StaticValue) -> Vec<u8> {
     bytes
 }
 
-/// Decode a value object completely: the value hash it claims and its value.
-/// The claim is checked where a slot binds it, against the slot's type.
 pub fn decode_value_object(
     bytes: &[u8],
     budget: &crate::decode::Debit<'_>,

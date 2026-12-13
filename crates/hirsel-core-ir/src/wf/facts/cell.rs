@@ -1,6 +1,3 @@
-//! A bounded induction over one private scalar cell. At a block boundary
-//! retain only the upper bound. Rebuild all SSA snapshots inside the block.
-//! Every incoming edge, including a failure, has to preserve the bound.
 use super::*;
 
 pub(super) fn proves(analysis: &Analysis<'_>, at: usize, debit: &Debit<'_>) -> Result<bool, Error> {

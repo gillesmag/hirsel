@@ -1,4 +1,3 @@
-// Capturing the whole tuple keeps field descriptors distinct: g calls only p.0.
 // expect: run checked() = 22
 fn receive(cb: scoped fn() -> u64, mut other: u64) -> u64 {
     other += 1;

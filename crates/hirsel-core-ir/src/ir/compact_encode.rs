@@ -1,9 +1,3 @@
-//! Direct compact tagged-varint encoder for [`Module`] and [`DebugRows`].
-//!
-//! Emits the exact wire format produced by `hirsel_core_ids::encoding::write_compact_vec`
-//! without serde per-field dispatch or per-byte capacity checks. When row relocation is
-//! active, falls back to `write_compact_vec`.
-
 use super::*;
 use crate::debug_bundle::{DebugBinding, DebugLocation, DebugRows};
 use hirsel_core_ids::{DefPath, encoding};
@@ -15,7 +9,6 @@ use serde::Serialize;
 use std::io;
 use std::ptr;
 
-/// Encode the module in the tagged-varint format of [`encoding::write_compact_vec`].
 pub fn write_compact_module(out: &mut Vec<u8>, module: &Module) -> io::Result<()> {
     if hirsel_core_ids::relocate::is_active() {
         return encoding::write_compact_vec(out, module);
@@ -26,8 +19,6 @@ pub fn write_compact_module(out: &mut Vec<u8>, module: &Module) -> io::Result<()
     w.finish()
 }
 
-/// Native staging uses the module's body encoding between an owner and the
-/// two tables omitted from the durable body. Tuples have no framing bytes.
 #[cfg(unix)]
 pub(super) fn write_body_frame(
     out: &mut Vec<u8>,
@@ -50,8 +41,6 @@ pub(super) fn write_body_frame(
     encoding::write_compact_vec(out, &(&body.parked_returns, &body.debug))
 }
 
-/// Encode `rows` (`&[&DebugRows]`) into `out` in the exact compact tagged-varint format
-/// of `hirsel_core_ids::encoding::write_compact_vec`.
 pub fn write_compact_debug_rows(out: &mut Vec<u8>, rows: &[&DebugRows]) -> io::Result<()> {
     if hirsel_core_ids::relocate::is_active() {
         return encoding::write_compact_vec(out, rows);
@@ -558,25 +547,21 @@ impl<'a> FastVec<'a> {
     }
 
     fn body(&mut self, b: &Body) {
-        // callable_parameters
         self.ensure(9 + b.callable_parameters.len() * 5);
         self.var_u64_u(b.callable_parameters.len() as u64);
         for &v in &b.callable_parameters {
             self.var_u32_u(v.0);
         }
-        // values
         self.ensure(9 + b.values.len() * 6);
         self.var_u64_u(b.values.len() as u64);
         for &t in &b.values {
             self.ty_u(t);
         }
-        // slots
         self.ensure(9 + b.slots.len() * 8);
         self.var_u64_u(b.slots.len() as u64);
         for &s in &b.slots {
             self.place_ty_u(s);
         }
-        // addresses
         self.ensure(9 + b.addresses.len() * 24);
         self.var_u64_u(b.addresses.len() as u64);
         for a in &b.addresses {
@@ -597,7 +582,6 @@ impl<'a> FastVec<'a> {
             self.pool_range_u(a.steps);
             self.place_ty_u(a.ty);
         }
-        // blocks
         self.ensure(9 + b.blocks.len() * 38);
         self.var_u64_u(b.blocks.len() as u64);
         for blk in &b.blocks {
@@ -606,7 +590,6 @@ impl<'a> FastVec<'a> {
             self.opt_anchor_u(blk.anchor);
             self.bool_u(blk.decision);
         }
-        // terminators
         self.ensure(9 + b.terminators.len() * 24);
         self.var_u64_u(b.terminators.len() as u64);
         for term in &b.terminators {
@@ -674,19 +657,16 @@ impl<'a> FastVec<'a> {
                 Terminator::Propagate => self.u8_u(6),
             }
         }
-        // insts
         self.ensure(9 + b.insts.len() * 12);
         self.var_u64_u(b.insts.len() as u64);
         for inst in &b.insts {
             self.inst(inst);
         }
-        // inst_anchors
         self.ensure(9 + b.inst_anchors.len() * 16);
         self.var_u64_u(b.inst_anchors.len() as u64);
         for &a in &b.inst_anchors {
             self.opt_anchor_u(a);
         }
-        // calls
         self.len(b.calls.len());
         for c in &b.calls {
             self.ensure(40);
@@ -719,7 +699,6 @@ impl<'a> FastVec<'a> {
             self.opt_u32_u(c.fail.map(|id| id.0));
             self.bool_u(c.cold);
         }
-        // edges
         self.ensure(9 + b.edges.len() * 16);
         self.var_u64_u(b.edges.len() as u64);
         for e in &b.edges {
@@ -727,32 +706,27 @@ impl<'a> FastVec<'a> {
             self.pool_range_u(e.args);
             self.bool_u(e.cold);
         }
-        // pools.values
         self.ensure(9 + b.pools.values.len() * 5);
         self.var_u64_u(b.pools.values.len() as u64);
         for &v in &b.pools.values {
             self.var_u32_u(v.0);
         }
-        // pools.steps
         self.ensure(9 + b.pools.steps.len() * 11);
         self.var_u64_u(b.pools.steps.len() as u64);
         for &s in &b.pools.steps {
             self.step_u(s);
         }
-        // pools.args
         self.ensure(9 + b.pools.args.len() * 6);
         self.var_u64_u(b.pools.args.len() as u64);
         for &a in &b.pools.args {
             self.arg_u(a);
         }
-        // pools.arms
         self.ensure(9 + b.pools.arms.len() * 14);
         self.var_u64_u(b.pools.arms.len() as u64);
         for arm in &b.pools.arms {
             self.var_u64_u(arm.value);
             self.var_u32_u(arm.edge.0);
         }
-        // compact_roots
         self.ensure(9 + b.compact_roots.len() * 6);
         self.var_u64_u(b.compact_roots.len() as u64);
         for r in &b.compact_roots {
@@ -766,12 +740,10 @@ impl<'a> FastVec<'a> {
         for item in &m.items {
             self.def_path(item);
         }
-        // types
         self.len(m.types.len());
         for shape in &m.types {
             self.shape(shape);
         }
-        // statics
         self.len(m.statics.len());
         for s in &m.statics {
             match s {
@@ -779,7 +751,6 @@ impl<'a> FastVec<'a> {
                     self.ensure(6);
                     self.u8_u(0);
                     self.var_u32_u(*align);
-                    // Vec<u8> serializes as seq of u8 (varint len + raw bytes).
                     self.bytes(bytes);
                 }
                 Static::Aggregate { .. } => self.serde_fallback(s),
@@ -791,22 +762,18 @@ impl<'a> FastVec<'a> {
                 }
             }
         }
-        // signatures
         self.len(m.signatures.len());
         for sig in &m.signatures {
             self.signature(sig);
         }
-        // pointees
         self.len(m.pointees.len());
         for pt in &m.pointees {
             self.pointee(pt);
         }
-        // instances
         self.len(m.instances.len());
         for key in &m.instances {
             self.instance_key(key);
         }
-        // functions
         self.len(m.functions.len());
         for f in &m.functions {
             self.ensure(11);
@@ -824,7 +791,6 @@ impl<'a> FastVec<'a> {
             self.bool_u(f.cold);
             self.bool_u(f.pack_export);
         }
-        // placement_targets
         self.len(m.placement_targets.len());
         for (&k, v) in &m.placement_targets {
             self.ensure(14 + v.len() * 5);
@@ -834,7 +800,6 @@ impl<'a> FastVec<'a> {
                 self.var_u32_u(id.0);
             }
         }
-        // code_variants
         self.len(m.code_variants.len());
         if !m.code_variants.is_empty() {
             for (k, v) in &m.code_variants {
@@ -843,7 +808,6 @@ impl<'a> FastVec<'a> {
                 self.serde_fallback(v);
             }
         }
-        // step_free
         self.len(m.step_free.len());
         if !m.step_free.is_empty() {
             for (k, v) in &m.step_free {

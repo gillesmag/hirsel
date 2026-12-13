@@ -1,6 +1,4 @@
 use hirsel_core_ids::native_import;
-/// The provider operations, numbered as the run time's `HirselCoreHostRequest`
-/// operation codes ([`HostOp::code`]).
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum HostOp {
     Open,
@@ -19,11 +17,8 @@ pub enum HostOp {
     Stderr,
     Rename,
     SleepUntil,
-    /// Flush a file's data and read-visible metadata with fdatasync.
     Sync,
-    /// Flush directory entries with fsync.
     SyncDir,
-    /// Fill a Bytes carrier's entire writable capacity from the Random capability.
     Random,
     Connect,
     Listen,
@@ -31,7 +26,6 @@ pub enum HostOp {
     LocalAddr = hirsel_core_ids::host_op::LOCAL_ADDR as isize,
     PeerAddr = hirsel_core_ids::host_op::PEER_ADDR as isize,
     RecvBounded = 27,
-    /// Wait until a read half's next receive has something to report.
     RecvReady = hirsel_core_ids::host_op::RECV_READY as isize,
     SendPair = 26,
     NetNarrow = 24,
@@ -117,7 +111,6 @@ pub enum HostOp {
     UdpSend = hirsel_core_ids::host_op::UDP_SEND as isize,
     UdpLocalAddr = hirsel_core_ids::host_op::UDP_LOCAL_ADDR as isize,
     NetNarrowUnix = hirsel_core_ids::host_op::NET_NARROW_UNIX as isize,
-    /// Wait until the clock's wall time reaches an absolute millisecond reading.
     SleepUntilWall = hirsel_core_ids::host_op::SLEEP_UNTIL_WALL as isize,
     Mkstemp = hirsel_core_ids::host_op::MKSTEMP as isize,
     ZeroExtension = hirsel_core_ids::host_op::ZERO_EXTENSION as isize,
@@ -132,7 +125,6 @@ pub enum HostOp {
     SecretVerifyHmacSha1 = 165,
     SecretSignKey = hirsel_core_ids::host_op::MEDIA_SIGN_KEY as isize,
     SecretKeyShare = hirsel_core_ids::host_op::MEDIA_KEY_SHARE as isize,
-    /// TLS-8: the agreed value of a consumed `KeyShare`, designated as a `Secret`.
     SecretAgree = 200,
     ScheduleQuicInitial = hirsel_core_ids::host_op::SCHEDULE_QUIC_INITIAL as isize,
     ScheduleImportTraffic = hirsel_core_ids::host_op::SCHEDULE_IMPORT_TRAFFIC as isize,
@@ -162,7 +154,6 @@ pub enum HostOp {
     PacketMask = hirsel_core_ids::host_op::PACKET_MASK as isize,
     SecretDeriveDigest = 166,
     SecretDeriveBase64 = 95,
-    /// TLS-5 redaction: a stream scrubber over sealed secrets.
     SecretRedactor = 102,
     SecretRedactorAdd = 103,
     SecretRedact = 104,
@@ -172,23 +163,13 @@ pub enum HostOp {
     NetNarrowEnd = 171,
     TryLockShared = hirsel_core_ids::host_op::TRY_LOCK_SHARED as isize,
     ZeroAt = hirsel_core_ids::host_op::ZERO_AT as isize,
-    /// TLS-9: read a ClientHello on an accepted socket.
     TlsHello = hirsel_core_ids::host_op::TLS_HELLO as isize,
-    /// TLS-9: complete a server handshake.
     TlsAccept = hirsel_core_ids::host_op::TLS_ACCEPT as isize,
-    /// TLS-9: a `Hello`'s server name, a view of its record.
     TlsServerName = 176,
-    /// TLS-9: a `Hello`'s ALPN offers, a view of its record.
     TlsAlpnOffers = 259,
-    /// TLS-9: complete a server handshake that verifies a client
-    /// certificate under the run's `TlsClient` rules (`TLS_ACCEPT`).
     TlsAcceptVerified = 260,
-    /// TLS-9: a stream's verified name, a view of its write half's record.
     TlsVerifiedName = 261,
-    /// TLS-1: a client handshake that presents a certificate chain and
-    /// signs with a `mtls_client_id` key (`TLS_CONNECT`).
     TlsConnectPresenting = 262,
-    /// Typed cancellation over the same provider operation as SleepUntil.
     WaitUntil = 264,
     TlsDerive = 265,
     TlsHandshakePsk = 266,
@@ -197,16 +178,10 @@ pub enum HostOp {
     SecretTicketSeal = 269,
     SecretTicketOpen = 270,
     TlsAcceptWithTickets = 271,
-    /// `hse1.recipient`: a `store_restore` key's ML-KEM-1024 public key.
     Hse1Recipient = 272,
-    /// `hse1.open`: an `Opening` from the key, the marshalled object fields and headers.
     Hse1Open = 273,
-    /// `hse1.open_chunk`: one chunk opened in place under its inclusion proof.
     Hse1OpenChunk = 274,
-    /// `hse1.seal`: a `Sealer` from the marshalled object fields, the recipients' public
-    /// keys, the length and a Random, appending the headers.
     Hse1Seal = 275,
-    /// `hse1.seal_chunk`: the next chunk sealed in place, its tag appended.
     Hse1SealChunk = 276,
     SecretOfferClient = 279,
     SecretAnswerServer = 280,
@@ -214,15 +189,10 @@ pub enum HostOp {
     ScheduleTls13Pq = 282,
     MlKemDraw = 277,
     MlKemShared = 278,
-    /// A stream's terminal size, as `cols | rows << 16`, or 0 for none.
     StdoutSize = hirsel_core_ids::host_op::TERM_SIZE as isize,
-    /// `stdin.read_secret`: an echo-off line, sealed by the host.
     StdinSecret = hirsel_core_ids::host_op::STDIN_SECRET as isize,
-    /// A suspend-inclusive elapsed clock reading.
     BootNs = hirsel_core_ids::host_op::BOOT_NS as isize,
-    /// Advance a virtual clock's suspend-inclusive reading.
     ClockAdvanceBoot = hirsel_core_ids::host_op::CLOCK_ADVANCE_BOOT as isize,
-    // These CoreIR rows share a native adapter with their stdout counterparts.
     StdinTerminal = 256,
     StderrTerminal = 257,
     StderrSize = 258,
@@ -234,7 +204,6 @@ pub enum HostOp {
     CompilerEvaluate = hirsel_core_ids::host_op::COMPILER_EVALUATE as isize,
     CompilerReadSource = hirsel_core_ids::host_op::COMPILER_READ_SOURCE as isize,
     ScheduleSframeSendOverlaps = hirsel_core_ids::host_op::SCHEDULE_SFRAME_SEND_OVERLAPS as isize,
-    /// NET-20: a shared receive that notes a channel when it has bytes.
     SharedReceive = hirsel_core_ids::host_op::SHARED_RECEIVE as isize,
     SharedAdd = hirsel_core_ids::host_op::SHARED_ADD as isize,
     SharedRemove = hirsel_core_ids::host_op::SHARED_REMOVE as isize,
@@ -256,21 +225,15 @@ pub enum HostOp {
     SharedAddCredit = hirsel_core_ids::host_op::SHARED_ADD_CREDIT as isize,
     SharedCredit = hirsel_core_ids::host_op::SHARED_CREDIT as isize,
     SharedForget = hirsel_core_ids::host_op::SHARED_FORGET as isize,
-    /// CAP-5: one request to the launcher's `places` service.
     PlacesCall = hirsel_core_ids::host_op::PLACES_CALL as isize,
-    /// CAP-7: a narrower `Places` designation.
     PlacesNarrow = hirsel_core_ids::host_op::PLACES_NARROW as isize,
-    /// CAP-4: one part of a class child's `Seed`.
     SeedRead = hirsel_core_ids::host_op::SEED_READ as isize,
     HubCall = hirsel_core_ids::host_op::HUB_CALL as isize,
     ChildCall = hirsel_core_ids::host_op::CHILD_CALL as isize,
-    /// HC-6: a same-host Place link and one frame sent or received on it.
     PlaceLinkOpen = hirsel_core_ids::host_op::PLACE_LINK_OPEN as isize,
     PlaceLinkSend = hirsel_core_ids::host_op::PLACE_LINK_SEND as isize,
     PlaceLinkRecv = hirsel_core_ids::host_op::PLACE_LINK_RECV as isize,
-    /// HC-6: the next inbound same-host link offered to this run.
     PlaceLinkAccept = hirsel_core_ids::host_op::PLACE_LINK_ACCEPT as isize,
-    /// HC-6: close one or both sides of a link, so the peer's receive answers `Gone`.
     PlaceLinkClose = hirsel_core_ids::host_op::PLACE_LINK_CLOSE as isize,
     PlacesScope = hirsel_core_ids::host_op::PLACES_SCOPE as isize,
     RenameDir = hirsel_core_ids::host_op::RENAME_DIR as isize,
@@ -303,7 +266,6 @@ mod waits;
 pub use symbol::host_drop_symbol;
 
 impl HostOp {
-    /// Whether the native adapter returns an IP endpoint with its outcome.
     pub const fn address_outcome(self) -> bool {
         matches!(
             self,
@@ -319,7 +281,6 @@ impl HostOp {
         )
     }
 
-    /// Native entry for rows that use the common operand signature.
     pub fn io_symbol(self) -> native_import::Symbol {
         match self {
             Self::WallMs | Self::MonoNs | Self::BootNs => native_import::hirsel_core_host_clock,
@@ -587,7 +548,6 @@ impl HostOp {
         HostOp::SharedInfo,
         HostOp::NetNarrowCeiling,
     ];
-    /// Stream selector of a terminal query's native adapter.
     pub const fn terminal_stream(self) -> Option<u8> {
         match self {
             Self::StdinTerminal => Some(0),
@@ -596,7 +556,6 @@ impl HostOp {
             _ => None,
         }
     }
-    /// C entry of a host operation that has its own adapter.
     pub const fn is_media(self) -> bool {
         matches!(
             self,
@@ -636,8 +595,6 @@ impl HostOp {
         )
     }
 
-    /// Reads a TLS record (a `Hello`'s or a write half's) and returns a view
-    /// into it (TLS-9).
     pub const fn tls_view(self) -> bool {
         matches!(
             self,
@@ -645,8 +602,6 @@ impl HostOp {
         )
     }
 
-    /// Returns `TlsConnect`'s outcome: the outcome words and a 32-byte peer
-    /// digest.
     pub const fn handshake_outcome(self) -> bool {
         matches!(
             self,

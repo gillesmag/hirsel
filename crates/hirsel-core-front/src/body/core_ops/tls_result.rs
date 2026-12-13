@@ -1,5 +1,3 @@
-//! The Ok payloads of `tls.connect` and `tls.accept`: the two halves and
-//! the chosen ALPN index.
 use super::*;
 
 impl<'c, 'a> Cx<'c, 'a, '_> {
@@ -24,7 +22,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.runtime_branch(system, yes, no, n);
         self.start(yes);
         let zero = self.konst(k, 0, n)?;
-        // The adapter ignores the roots carrier for System.
         let unused = self.konst(roots_ty, 0, n)?;
         self.jump(join, &[zero, unused], n);
         self.start(no);
@@ -60,8 +57,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.runtime_selected(selected, protocol, n);
     }
 
-    /// `tls.accept`'s `(ReadHalf, WriteHalf, Option[u64])`: `protocol` is the
-    /// chosen ALPN index plus one, or 0.
     pub(super) fn runtime_accept_result(
         &mut self,
         to: AddressId,
@@ -79,8 +74,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.runtime_selected(selected, protocol, n);
     }
 
-    /// Stores the read and write halves of `key` in the Ok payload's first two
-    /// fields and returns the payload.
     fn runtime_halves(
         &mut self,
         to: AddressId,
@@ -108,7 +101,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(pair)
     }
 
-    /// An `Option[u64]` from an index plus one, or 0 for None.
     fn runtime_selected(&mut self, selected: AddressId, protocol: ValueId, n: NodeId) {
         let u = Ty::Scalar(Scalar::U64);
         let none = self.runtime_compare(u, protocol, 0, n).unwrap();

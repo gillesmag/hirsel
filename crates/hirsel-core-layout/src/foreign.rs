@@ -1,10 +1,7 @@
-//! Fixed-layout paths from a resource's payload to its owned foreign ordinals.
 use crate::{
     Body, Carried, Encoding, FieldTy, Layout, RecipeRow, Repr, Row, Scalar, Shape, Tag, Ty, TypeRef,
 };
 
-/// A raw handle has an eight-byte carrier and a nominal kind encoded in its
-/// shape name. It is inline in a resource so the cleanup can identify it.
 pub fn foreign_kind(shape: &Shape) -> Option<&str> {
     let kind = shape
         .name
@@ -18,9 +15,7 @@ pub fn foreign_kind(shape: &Shape) -> Option<&str> {
     .then_some(kind)
 }
 
-/// A record per handle slot: offset, condition count, then its enclosing
-/// variant tests from outside in. Each test gives a tag and the required case.
-/// A nested owning resource releases its own fields.
+/// Per handle slot: `[offset, cond_count, ...enclosing_tag_tests]`. Nested resources release their own fields.
 pub fn foreign_cleanup(shapes: &[Row], recipes: &[RecipeRow], resource: TypeRef) -> Vec<u64> {
     let mut words = Vec::new();
     if shapes.iter().any(|shape| foreign_kind(shape).is_some()) {
@@ -92,9 +87,6 @@ fn paths(
     }
 }
 
-/// Get the greatest active ordinal below `before`; None means no previous
-/// release. The supplied load respects the current resource and reads only
-/// an active case once all enclosing tags match.
 pub fn next_foreign_handle(
     mut words: &[u64],
     before: Option<u64>,

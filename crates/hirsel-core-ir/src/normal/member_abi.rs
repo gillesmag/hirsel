@@ -1,4 +1,3 @@
-//! Binding facts that survive after an admitted member's CoreIR is dropped.
 use super::*;
 
 pub fn encode_identity(identity: &Identity) -> Vec<u8> {

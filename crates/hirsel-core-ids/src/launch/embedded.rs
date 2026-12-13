@@ -1,7 +1,6 @@
 use super::{Executable, Image, Metadata};
 
 impl Metadata {
-    /// Embedded in-process place launch metadata (EMB-3).
     pub fn in_process_embed(
         digest: Option<[u8; 32]>,
         target: &str,

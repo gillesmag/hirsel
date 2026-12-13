@@ -1,31 +1,3 @@
-; Constructor refusals are explicitly unwrapped; callers clean their live prefixes.
-; CoreIR sample, family: task custody (rt.spawn, rt.join, rt.check_cancel,
-; rt.channel_new, rt.send, rt.try_send, abandoned handles). FORM v1a, CONC-3..9.
-;
-; Source (package samples@0, module custody):
-;   i0  resource Tok { id: u64 }
-;       type In { tok: Tok }
-;       type Out { v: u64 }
-;       fn work(take x: In) -> Out { check_cancel(); if x.tok.id == 0 { unwrap_failed() }; Out { v: x.tok.id + 1 } }
-;       fn run(k: u64, n: u64) -> (u8, u64, u64)   ; spawn work with limit n, join it
-;       fn abandon(k: u64) { let h = spawn(64, In { tok: mk(k) }, work) }
-;       fn queue(a: u64, b: u64) { let (s, r) = channel(1); s.send(mk(a)); s.try_send(mk(b)) }
-;       fn zero(c: u64) { let (s, r) = channel(c) }
-;       fn boom(take x: In) -> Out { fail(owned "boom": length 4, capacity 8) }
-;       fn causes() -> (u8, u64, u64, u64)   ; join boom; for c in cs: count, kinds, message lengths
-;
-; The task is charged at spawn: record 256, cause cell 32, result Out 8 and its limit n
-; (CONC-3). A refused spawn returns null and the room left (0 on success); `x` is still
-; the caller's. A spawned child takes `x` and cleans it on every exit. Join writes the
-; result, or yields `Causes`: the child's chain, which owns the child's used cells until
-; it is dropped (here inside a JoinError, Failed 0 | Cancelled 1). Dropping an unjoined
-; handle cleans the result or the chain (CONC-8). A channel's queue is admitted whole at
-; creation: channel(1, 8) = 72; capacity 0 is the failure Bounds. `try_send` that does
-; not publish (1 Full, 2 Closed) leaves the item with the caller; dropping the receiver
-; cleans what is still queued, last published first (CONC-9). Tok is charged 40.
-; The test evaluator runs a child to its end at the spawn, so join and cancel never wait.
-;
-; Behaviour, derived by hand (trace: Tok ids in the order their cleanup started):
 ; run limit 1000: f2(7, 100) -> 0, 8, 0 | used 0 | trace 7       ; joined Ok
 ; run limit 1000: f2(0, 100) -> 1, 0, 0 | used 0 | trace 0       ; Failed; Causes dropped
 ; run limit 1000: f2(7, 700) -> 9, 0, 960 | used 0 | trace 7     ; 996 refused; x kept
@@ -35,14 +7,6 @@
 ; run: f5(2) -> | used 0
 ; run: f5(0) -> fail Bounds | used 0
 ; run limit 1000: f6() -> 1, 1, 4, 4 | used 0 | trace 7           ; one Fail cause, its message
-;
-; f6 iterates the joined chain with rt.cause_value / rt.cause_next (crate docs, "Causes"):
-; a cell's Cause is core's layout, Fail's String carrier at 0, so the message length is
-; at 8, and CauseKind is that carrier's capacity niche at 16 (FORM #75): a capacity below
-; 2^63 is Fail (4), kind k otherwise 2^63 + k; the next cell after the last is null.
-; Charges: Tok 40, spawn 396; the child cleans Tok (trace 7), admits the 8-byte message
-; from its limit and fails; its limit's unused 92 returns at its end, join refunds 264,
-; and dropping the Causes frees the message (8) and the primary cell (32): used 0.
 core v1
 item i0 = samples@0/custody/run
 type t0 = resource "Tok" { id: u64 }
@@ -53,7 +17,7 @@ type t4 = own "Handle" { t: task }
 type t5 = own "Ends" { s: sender, r: receiver }
 type t6 = own "String" { bytes: seq u8 }
 type t7 = own "Cause" { msg: seq u8 }
-static d0 = align 1 hex 626f6f6d          ; boom, copied before ownership moves to Fail
+static d0 = align 1 hex 626f6f6d
 sig g0 = (u64) -> (own p0)
 sig g1 = (borrow view p1, &take t1) -> () dest t2
 sig g2 = (u64, &take t1, borrow view p2, u64) -> (own p3, u64)
@@ -107,9 +71,9 @@ b2:
   raise unwrap
 }
 fn f1 = n1 g1 {
-  addr a0 = v2 : t1                    ; x, taken
+  addr a0 = v2 : t1
   addr a1 = a0 field 0 deref field 0 : u64
-  addr a2 = v0 : t2                    ; the destination
+  addr a2 = v0 : t2
   addr a3 = a2 field 0 : u64
 b0(v0: ptr p8, v1: ptr p1, v2: ptr p9):
   address a0
@@ -134,16 +98,16 @@ b3:
   propagate
 }
 fn f2 = n2 g5 {
-  slot s0 = t1                         ; x
-  slot s1 = t2                         ; the joined result
-  slot s2 = t3                         ; the JoinError
+  slot s0 = t1
+  slot s1 = t2
+  slot s2 = t3
   addr a0 = s0 field 0 : ptr p0
   addr a1 = s0 : t1
   addr a2 = s1 : t2
   addr a3 = s1 field 0 : u64
-  addr a4 = s2 case 0 0 : ptr p4       ; Failed.c
+  addr a4 = s2 case 0 0 : ptr p4
   addr a5 = s2 : t3
-  addr a6 = s2 case 1 0 : ptr p4       ; Cancelled.c
+  addr a6 = s2 case 1 0 : ptr p4
 b0(v0: u64, v1: u64):
   live s0
   live s1
@@ -161,7 +125,7 @@ b0(v0: u64, v1: u64):
   v7: bool = eq v4, v6
   branch v7, b1, b2
 b1:
-  drop a1 t1                           ; refused: x is still the caller's
+  drop a1 t1
   v8: u8 = const 9
   v9: u64 = const 0
   return v8, v9, v5
@@ -172,23 +136,23 @@ b3:
   v12: u64 = read a3
   return v10, v12, v5
 b4:
-  set_case a5, 0                       ; Failed
+  set_case a5, 0
   address a4
   store a4, v11
   jump b6
 b5:
-  set_case a5, 1                       ; Cancelled
+  set_case a5, 1
   address a6
   store a6, v11
   jump b6
 b6:
-  drop a5 t3                           ; the Causes refunds the child's used cells
+  drop a5 t3
   v13: u64 = const 0
   return v10, v13, v5
 }
 fn f3 = n3 g6 {
-  slot s0 = t1                         ; x
-  slot s1 = t4                         ; h
+  slot s0 = t1
+  slot s1 = t4
   addr a0 = s0 field 0 : ptr p0
   addr a1 = s0 : t1
   addr a2 = s1 field 0 : ptr p3
@@ -213,15 +177,15 @@ b1:
   return
 b2:
   store a2, v4
-  drop a3 t4                           ; abandoned: clean the result or the chain
+  drop a3 t4
   dead s1
   dead s0
   return
 }
 fn f4 = n4 g10 {
-  slot s0 = t0                         ; item a
-  slot s1 = t0                         ; item b
-  slot s2 = t5                         ; the two ends
+  slot s0 = t0
+  slot s1 = t0
+  slot s2 = t5
   addr a0 = s0 : ptr p0
   addr a1 = s0 : t0
   addr a2 = s1 : ptr p0
@@ -253,21 +217,21 @@ b1:
   v9: bool = call rt.send[t0] g8 (v3, &a1) fail b7
   branch v9, b3, b2
 b2:
-  drop a1 t0                           ; closed: a is still the caller's
+  drop a1 t0
   jump b3
 b3:
   v10: ptr p0 = call f0 g0 (v1) fail b6
   store a2, v10
-  v11: u8 = call rt.try_send[t0] g9 (v3, &a3)   ; try_send cannot fail
+  v11: u8 = call rt.try_send[t0] g9 (v3, &a3)
   v12: u8 = const 0
   v13: bool = eq v11, v12
   branch v13, b5, b4
 b4:
-  drop a3 t0                           ; Full or Closed: b is still the caller's
+  drop a3 t0
   drop a6 t5
   return
 b5:
-  drop a6 t5                           ; the receiver cleans what is queued
+  drop a6 t5
   return
 b6:
   drop a6 t5
@@ -277,7 +241,7 @@ b7:
   drop a6 t5
   propagate
 b8:
-  return                               ; refused: nothing was made
+  return
 }
 fn f5 = n5 g6 {
   slot s0 = t5
@@ -303,16 +267,16 @@ b2:
   return
 }
 fn f6 = n6 g11 {
-  slot s0 = t1                         ; x
-  slot s1 = t2                         ; the result slot (the child fails)
-  slot s2 = t3                         ; the JoinError that cleans the Causes
+  slot s0 = t1
+  slot s1 = t2
+  slot s2 = t3
   addr a0 = s0 field 0 : ptr p0
   addr a1 = s0 : t1
   addr a2 = s1 : t2
   addr a3 = s2 case 0 0 : ptr p4
   addr a4 = s2 : t3
-  addr a5 = v13 field 0 seq cap : u64  ; the Cause's CauseKind niche word (capacity)
-  addr a6 = v13 field 0 seq len : u64  ; its Fail message's length
+  addr a5 = v13 field 0 seq cap : u64
+  addr a6 = v13 field 0 seq len : u64
 b0:
   live s0
   live s1
@@ -334,7 +298,7 @@ b1:
   v6: u8, v7: ptr p4 = call rt.join[t2] g3 (v4, &a2)
   v8: u64 = const 0
   jump b2(v7, v8, v8, v8)
-b2(v9: ptr p4, v10: u64, v11: u64, v12: u64):   ; cell, count, kinds, lengths
+b2(v9: ptr p4, v10: u64, v11: u64, v12: u64):
   v15: ptr p4 = const 0x0
   v16: bool = eq v9, v15
   branch v16, b7, b3
@@ -355,7 +319,7 @@ b4:
 b5:
   v33: u64 = sub v17, v30
   jump b6(v33)
-b6(v18: u64):                          ; the cause's kind
+b6(v18: u64):
   v20: u64 = const 1
   v21: u64 = add v10, v20
   v22: u64 = const 16
@@ -371,12 +335,12 @@ b7:
   drop a4 t3
   return v6, v10, v11, v12
 b8:
-  drop a1 t1                           ; refused: the task never took x
+  drop a1 t1
   raise unwrap
 }
 fn f7 = n7 g1 {
-  slot s0 = t6                         ; the message
-  addr a0 = v2 : t1                    ; x, taken
+  slot s0 = t6
+  addr a0 = v2 : t1
   addr a1 = s0 : t6
   addr a2 = a1 field 0 deref byte v3 : u8
   addr a3 = v11 byte v3 : u8
@@ -401,5 +365,5 @@ b1:
   copy a2, a3, bytes v8
   raise fail a1
 b2:
-  raise unwrap                        ; ordinary message construction refused, before Fail
+  raise unwrap
 }

@@ -1,9 +1,6 @@
-//! Applying one act to the stale, holding and node bits.
-
 use super::*;
 
 impl Own<'_> {
-    /// Apply `act` to the stale, holding and node bits, checking it first when `check`.
     pub(in crate::wf) fn stale_act(
         &self,
         now: &mut [u8],
@@ -39,7 +36,6 @@ impl Own<'_> {
                 )
             })
         };
-        // A hold is set and armed: its word may still hold a stale borrow.
         let fresh = |now: &[u8], holds: &[(u32, u32)]| {
             holds.iter().all(|&(h, a)| {
                 now[at + h as usize] == 0 || (a != NONE && now[at + a as usize] == 0)
@@ -180,8 +176,6 @@ impl Own<'_> {
         Ok(())
     }
 
-    /// At an exit: no view carrier word the caller keeps may hold a stale borrow.
-    /// A failing exit leaves the `dest` unread, so only on a return is it checked.
     pub(in crate::wf) fn stale_exit(&self, now: &[u8], returns: bool) -> Result<(), Refusal> {
         let s = &self.stale;
         for &q in &s.mut_buffers {
@@ -224,7 +218,6 @@ impl Stale {
     pub(in crate::wf) fn lends_payload(&self, v: ValueId) -> bool {
         self.muts.contains_key(&v.index())
     }
-    /// Every node may have another holder until a `try_unwrap` or `alloc` says not.
     pub(in crate::wf) fn init(&self, init: &mut [u8]) {
         for &bit in &self.initial_regions {
             init[self.at + bit as usize] = 1;
@@ -233,8 +226,6 @@ impl Stale {
             *s = 1;
         }
     }
-    /// Edge `e`: its `try_unwrap` true edge's node has one holder, and each
-    /// parameter takes its argument's bits.
     pub(in crate::wf) fn transfer(&self, now: &mut [u8], e: EdgeId) {
         let Some((clears, moves)) = self.edges.get(&e.index()) else {
             return;
@@ -242,7 +233,6 @@ impl Stale {
         for &b in clears {
             now[self.at + b as usize] = 0;
         }
-        // A parallel move: every source is read before any parameter is written.
         let read = |&(from, and_from, _, other): &Move| {
             if from == NONE {
                 other

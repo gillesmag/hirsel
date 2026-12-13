@@ -1,8 +1,5 @@
-//! The `telemetry` sink rows (TEL-1). The capability selects nothing at the row: a
-//! write goes to the executing unit's sink, and a read names the sink it reads.
 use super::*;
 
-/// The most bytes a record's body holds (CAP-11); the runtime drops a longer one.
 const RECORD_BYTES: u64 = 240;
 
 impl Cx<'_, '_, '_> {
@@ -38,7 +35,6 @@ impl Cx<'_, '_, '_> {
                 (RtOp::TelemetryClose, vec![span, name, data, len])
             }
             "add" => (RtOp::TelemetryAdd, vec![word(self, 1)?, vals[2]?]),
-            // The reader's buffer is a `mut` plain value: its address and held size.
             "drain" => {
                 let len = self.layout_size(types[0], false, n)?;
                 (
@@ -54,7 +50,6 @@ impl Cx<'_, '_, '_> {
         Some(matches!(name, "drain" | "cell").then(|| results[0]))
     }
 
-    /// CAP-11: a record's type is closed and holds at most [`RECORD_BYTES`].
     fn telemetry_bound(&mut self, ty: TyId, n: NodeId) {
         if has_param(&self.t, ty) {
             self.refuse(
@@ -69,8 +64,6 @@ impl Cx<'_, '_, '_> {
             Ok(Rep::Scalar(Ty::Vector(v))) => v.size(),
             Ok(Rep::Scalar(Ty::Ptr(_))) => hirsel_core_layout::POINTER,
             Ok(Rep::Place(id)) => self.e.size(id),
-            // An empty record holds nothing; a type with no layout is reported where
-            // its size is read.
             Ok(Rep::None) | Err(_) => 0,
         };
         if bytes > RECORD_BYTES {
@@ -82,7 +75,6 @@ impl Cx<'_, '_, '_> {
         }
     }
 
-    /// The address and held size of a plain record.
     fn telemetry_record(
         &mut self,
         ty: TyId,

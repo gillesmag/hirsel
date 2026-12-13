@@ -96,8 +96,7 @@ pub(super) fn item_end<const BORROWED: bool>(
         .copied()
         .map_or(owned, |i| i + 1);
     let mut byte_end = p.tokens[end].span.start;
-    // Split the first line break after the item, retaining following documentation.
-    // Whitespace occupies source gaps instead of rows in the token table.
+    // Split at the first trailing line break so following doc comments stay with the next item.
     for i in consumed..=end {
         let gap_start = if i == 0 { 0 } else { p.tokens[i - 1].span.end } as usize;
         let next_start = p.tokens[i].span.start as usize;

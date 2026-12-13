@@ -27,7 +27,6 @@ fn clone_body_law() -> u64 {
     q.a.n * 1000000 + q.b.n * 1000 + test_dup(seed, 9) + list.len(q.a.xs)
 }
 
-// Eight bytes admit the first clone's one u64. The second needs 24 for a String.
 // expect: run clone_body_refusal_law() = true used 32
 fn clone_body_refusal_law() -> bool {
     let mut left: List[u64] = list.with_capacity(1)
@@ -74,7 +73,6 @@ type TestSlotPair {
     value: TestSlotCopy[u64]
 }
 
-// A declared body stops the structural walk before its private Slots field.
 // expect: run clone_kernel_hook_law() = 1050
 fn clone_kernel_hook_law() -> u64 {
     let s: Slots[u64] = slots_new(1)

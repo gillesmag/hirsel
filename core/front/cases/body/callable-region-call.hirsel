@@ -1,5 +1,3 @@
-// MEM-6: callable invocation roots its result in the Region argument, using the
-// same reroot operation as a direct call. The adapter's physical signature is fixed.
 // expect: accept
 // expect: run run() = 1
 @compact(u32)

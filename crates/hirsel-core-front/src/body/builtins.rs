@@ -1,19 +1,12 @@
-//! Core operations whose definition is the typed value operation itself.
 use super::*;
 use hirsel_core_ir::RtOp;
 
-/// The operands a failed `assert(l OP r)` shows (TESTING-2).
 #[derive(Default)]
 pub(super) struct AssertCapture {
-    /// Comparisons that are the whole argument of a `core.assert` call, not yet lowered.
     pub(super) pending: Vec<NodeId>,
-    /// Lowered comparisons whose operands can be shown on the failure edge.
     pub(super) shown: Vec<(NodeId, TyId, [ValueId; 2], CompareOp)>,
 }
 
-// Arity of the compiler kernels below, including the delegated collection kernels.
-// The selected core sources declare the call's signature, so they can disagree
-// with these operand layouts even after the call has passed type checking.
 fn builtin_arity(module: &str, name: &str) -> Option<(usize, usize)> {
     Some(match (module, name) {
         ("list", "slots_new") => (1, 1),
@@ -106,8 +99,6 @@ fn builtin_arity(module: &str, name: &str) -> Option<(usize, usize)> {
 }
 
 impl<'c, 'a> Cx<'c, 'a, '_> {
-    /// None means this operation needs a different kernel. Some(None) is a handled
-    /// operation with a unit result or an already reported emission gap.
     pub(super) fn core_value(
         &mut self,
         f: usize,
@@ -200,9 +191,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         if name == "work_steps"
             && matches!(module, [m] if matches!(m.as_str(), "int" | "string" | "list" | "deque" | "log" | "compiler" | "crc32" | "crc32c" | "crc64nvme"))
         {
-            // MEM-30's work charge for a loop written in core source: the
-            // table row is named by a constant code (hirsel_core_ids
-            // work_steps::code), the units by the body.
             let code = vals[0]?;
             let code = self.open.iter().rev().find_map(|inst| match *inst {
                 Inst::Const { result, bits } if result == code => Some(bits),
@@ -410,7 +398,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 Arg::Value(self.read_sequence_word(carrier, 8, u64_, n)),
             ]
         });
-        // The message is the carrier before the signature.
         let Arg::Value(msg_len) = args[1][1] else {
             unreachable!("each verification carrier contributes a pointer and a scalar length")
         };
@@ -419,7 +406,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.runtime_nonzero(u64_, word, n)
     }
 
-    /// Shared class-A carrier lowering, also used by string rows at T = u8.
     pub(super) fn list_value(
         &mut self,
         name: &str,
@@ -428,7 +414,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         result: TyId,
         n: NodeId,
     ) -> Option<Option<ValueId>> {
-        // String calls also reach this kernel without going through core_value.
         if let Some((_, required)) = builtin_arity("list", name)
             && vals.len() != required
         {
@@ -468,7 +453,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 self.list_append(item, vals[0]?, vals[1]?, true, n)?;
                 return Some(None);
             }
-            // The string sinks (`string.push_within`, `string.fill_within`) at T = u8.
             "append_within" => {
                 return Some(self.list_append_within(item, vals[0]?, vals[1]?, n));
             }
@@ -580,8 +564,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
     }
 
-    /// A replaced List, or a value that may hold one, leaves with its frame storage
-    /// promoted.
     pub(super) fn promote_replaced(&mut self, ty: TyId, address: AddressId, n: NodeId) {
         let bare = self.bare(ty);
         if has_param(&self.t, bare)
@@ -605,7 +587,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 return None;
             }
         };
-        // A zero-sized value has no place: nothing is replaced and the result is unit.
         let Some(place) = rep.stored() else {
             return None;
         };
@@ -699,7 +680,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             }
         };
         self.consume(Some(value), n);
-        // A zero-sized payload has no place: the unwrapped value is unit.
         let Some(place) = rep.stored() else {
             return None;
         };
@@ -717,8 +697,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             Rep::Place(id) => {
                 let source = self.pointer(payload, n);
                 let slot = self.new_slot(PlaceTy::Declared(id), n);
-                // A view payload, or a plain type parameter's placeholder, is lent:
-                // the option's owner keeps its bytes.
                 if self.lends(output, id) {
                     self.copy_lent(slot, source, id, n);
                 } else {
@@ -732,8 +710,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
     }
 
-    /// Marks the comparison that is the whole argument of a call `f(args)` to
-    /// `core.assert`, before the argument is lowered.
     pub(super) fn mark_assert(&mut self, f: usize, args: &[NodeId]) {
         if self.p.fns[f].path.is_core("core.assert")
             && let [argument] | [argument, _] = args
@@ -743,8 +719,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
     }
 
-    /// The comparison `l OP r` that is the whole of an `assert` argument, inside any
-    /// parentheses (TESTING-2).
     pub(super) fn assert_comparison(&self, argument: NodeId) -> Option<NodeId> {
         let mut at = argument;
         while self.kind(at) == NodeKind::Group {
@@ -755,10 +729,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         .then_some(at)
     }
 
-    /// The places a failed `assert(l OP r)` shows its operands of type `t` from,
-    /// evaluated once each: a scalar spilled to a slot, a place named where it is.
-    /// A type the shared renderer has no program for (a generic or numeric-family
-    /// parameter, a word carried as an identity) shows none.
     fn assert_places(
         &mut self,
         t: TyId,
@@ -802,7 +772,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         (if ty == NEVER { NEVER } else { UNIT }, None)
     }
 
-    /// FAIL-2's false edge owns the message and the comparison's operand display.
     fn assert_value(&mut self, cond: Option<ValueId>, message: Option<NodeId>, n: NodeId) {
         if message.is_none() && (cond.is_none() || !self.live()) {
             return;

@@ -319,8 +319,6 @@ impl Cx<'_, '_, '_> {
             FAdd | FSub | FMul | FDiv | MinNumber | MaxNumber | FNeg | FAbs | FSqrt | IsNan
             | IsFinite | Eq | Lt | Ne | Le | Gt | Ge | Sum | ReduceMin | ReduceMax | Dot
             | ToBits | FromBits | FWiden | FWidenLow | FWidenHigh | FNarrow | FNarrowPair => {
-                // Eq and Lt can have either integer or float inputs for the same mask.
-                // A typed right-hand local supplies a hint without evaluating it early.
                 let hint = match op {
                     FAdd | FSub | FMul | FDiv | MinNumber | MaxNumber | FNeg | FAbs | FSqrt => {
                         expected
@@ -459,15 +457,11 @@ impl Cx<'_, '_, '_> {
         self.start(ok);
     }
 
-    /// The element type of a lane access whose array or List holds `item`:
-    /// `item` itself when it is the vector's lane type (SEM-11), `None` otherwise.
     fn lane_element(&self, item: Option<TyId>, shape: Vector) -> Option<TyId> {
         let item = self.bare(item?);
         (*self.t.kind(item) == TyKind::Scalar(shape.lane())).then_some(item)
     }
 
-    /// The byte offset of element `at` of a lane access over `shape`'s lanes.
-    /// Its caller has checked `at + lanes <= len`, so the product does not wrap.
     fn lane_bytes(&mut self, at: ValueId, shape: Vector, n: NodeId) -> Option<ValueId> {
         let size = shape.lane().size();
         if size == 1 {
@@ -480,7 +474,6 @@ impl Cx<'_, '_, '_> {
         )
     }
 
-    /// Bounds unless `at + lanes <= len` without overflow, checked before the access.
     fn lanes_within(&mut self, at: ValueId, len: ValueId, shape: Vector, n: NodeId) -> Option<()> {
         let width = self.konst(Ty::Scalar(Scalar::U64), shape.lanes(), n)?;
         let (end, overflow) = self.list_arith(ArithOp::Add, ArithMode::Checked, at, width, n);
@@ -491,7 +484,6 @@ impl Cx<'_, '_, '_> {
         Some(())
     }
 
-    /// The address of element `at` of a List of `item`, after the bounds check.
     fn list_lanes_at(
         &mut self,
         item: TyId,
@@ -524,8 +516,6 @@ impl Cx<'_, '_, '_> {
         Some(self.pointer(from, n))
     }
 
-    /// Types `inline.lanes(a, at)` and `inline.set_lanes(mut a, at, v)` at the call:
-    /// the array from the argument, the vector from the expected type or from `v`.
     fn inline_lane_call(
         &mut self,
         write: bool,
@@ -597,9 +587,6 @@ impl Cx<'_, '_, '_> {
         (if write { result } else { vector }, value)
     }
 
-    /// `inline.lanes` and `inline.set_lanes`: one vector read from or written to an
-    /// `Inline[T, N]` of its lane type at element `at`. Bounds unless
-    /// `at + lanes <= N` without overflow, checked before the access.
     #[allow(clippy::too_many_arguments)]
     fn inline_lanes(
         &mut self,
@@ -637,8 +624,6 @@ impl Cx<'_, '_, '_> {
         self.emit_simd(SimdOp::Lanes, vector, Some(pointer), None, n)
     }
 
-    /// `list.put_lanes(mut xs, v, k)`: appends lanes 0 to `k - 1` of `v` to a List of
-    /// its lane type. Bounds when `k > lanes`, before the growth.
     fn put_lanes(
         &mut self,
         item: TyId,
@@ -686,8 +671,6 @@ impl Cx<'_, '_, '_> {
         None
     }
 
-    /// `list.set_lanes(mut xs, at, v)`: overwrites elements `at` to `at + lanes - 1`
-    /// with the lanes of `v`, keeping the length.
     fn set_lanes(
         &mut self,
         item: TyId,

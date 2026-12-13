@@ -1,6 +1,3 @@
-// ------------------------------------------------------------------------------------
-// A literal pattern's sign is its own `-` token in every item of a file. The dash line
-// above sits where a later item's patterns fall when read at item-relative offsets.
 // expect: run signed(17) = 1
 // expect: run signed(-17) = 2
 // expect: run unsigned(17) = 1

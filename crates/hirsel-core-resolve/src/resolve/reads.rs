@@ -79,7 +79,6 @@ pub(super) struct ReadWord {
     pub(super) generation: u32,
 }
 
-/// Request-owned work tables reused across items. Results own only their output rows.
 #[derive(Default)]
 pub struct ResolutionScratch {
     pub(super) bindings: Vec<Binding>,
@@ -125,10 +124,7 @@ impl ResolutionScratch {
         self.resolve_inner::<true>(index, module, source, ordinal, item)
     }
 
-    /// Resolve one item recording only cross-item dependency reads (module,
-    /// prelude, module-head, child, and variant scopes). Local/bind/label
-    /// reads are omitted because incremental invalidation and body keys ignore
-    /// them.
+    /// Omits local, bind, and label reads because incremental invalidation and body keys ignore them.
     pub fn resolve_external(
         &mut self,
         index: &NameIndex,

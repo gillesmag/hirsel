@@ -3,7 +3,6 @@ use crate::ir::{PlaceTy, RtParam, RtPtr, RtTy, Scalar, TokenKind, Ty};
 use hirsel_core_layout::Handle;
 
 impl HostOp {
-    /// The operation's native operands and outcome words with closed pointee predicates.
     pub(in crate::ir) fn operand_descriptor(self) -> (Vec<RtParam>, Vec<RtTy>) {
         let u8_ = RtTy::Scalar(Scalar::U8);
         let u16_ = RtTy::Scalar(Scalar::U16);
@@ -20,7 +19,6 @@ impl HostOp {
         let v = RtParam::word;
         let op = self;
         let outcome = vec![u64_, u8_, u32_, u64_];
-        // `TlsConnect`'s outcome words, then its 32-byte peer digest.
         let handshake = [&outcome[..], &[u64_; 4]].concat();
         match op {
             HostOp::AdmitModule => (
@@ -46,16 +44,12 @@ impl HostOp {
                 outcome,
             ),
             HostOp::PlacesNarrow => (vec![v(u64_), v(bytes), v(u64_)], outcome),
-            // Places, Net, the Reach's place and base, then the link and its peer.
             HostOp::PlaceLinkOpen => (
                 vec![v(u64_), v(u64_), v(bytes), v(bytes), v(bytes)],
                 outcome,
             ),
-            // The link, then its frame.
             HostOp::PlaceLinkSend | HostOp::PlaceLinkRecv => (vec![v(u64_), v(bytes)], outcome),
-            // The run's Args, then the accepted link and its stamped peer.
             HostOp::PlaceLinkAccept => (vec![v(u64_), v(bytes)], outcome),
-            // The link, then the sides it closes.
             HostOp::PlaceLinkClose => (vec![v(u64_), v(u64_)], outcome),
             HostOp::SeedRead => (vec![v(u64_), v(u64_), v(bytes)], outcome),
             HostOp::PlacesScope => (vec![v(u64_), v(u64_), v(bytes)], outcome),
@@ -213,8 +207,6 @@ impl HostOp {
                 ],
                 handshake,
             ),
-            // `TlsConnect`'s operands with the chain carrier and the key's
-            // designation after the roots.
             HostOp::TlsConnectPresenting => (
                 vec![
                     v(u64_),
@@ -246,7 +238,6 @@ impl HostOp {
                 outcome,
             ),
             HostOp::TlsHello => (vec![v(u64_), v(u8_), v(u64_), v(u64_)], outcome),
-            // The Hello, the chain and ALPN carriers and the key's designation.
             HostOp::TlsAccept => (
                 vec![
                     v(u64_),
@@ -261,9 +252,6 @@ impl HostOp {
                 ],
                 outcome,
             ),
-            // The Net, then `TlsAccept`'s operands with roots and client identity
-            // after the key; the result carries the peer digest as
-            // `TlsConnect`'s does.
             HostOp::TlsAcceptVerified => (
                 vec![
                     v(u64_),
@@ -318,11 +306,8 @@ impl HostOp {
             ),
             HostOp::SecretTicketOpen => (vec![v(u64_), v(bytes), v(bytes), v(bytes)], outcome),
             HostOp::Hse1Recipient => (vec![v(u64_), v(bytes)], outcome),
-            // The key, the object fields and the headers.
             HostOp::Hse1Open => (vec![v(u64_), v(bytes), v(bytes)], outcome),
-            // The Opening, the index, the proof and the chunk opened in place.
             HostOp::Hse1OpenChunk => (vec![v(u64_), v(u64_), v(bytes), v(bytes)], outcome),
-            // The fields, the public keys, the length, the Random and the headers.
             HostOp::Hse1Seal => (
                 vec![v(bytes), v(bytes), v(u64_), v(u64_), v(bytes)],
                 outcome,
@@ -343,7 +328,6 @@ impl HostOp {
             ),
             HostOp::SecretRedactor => (vec![v(u64_)], outcome),
             HostOp::SecretRedactorAdd => (vec![v(u64_), v(u64_)], outcome),
-            // The caller retains the carrier, whose owned bytes are wiped on success.
             HostOp::SecretSeal => (vec![v(bytes), v(bytes)], outcome),
             HostOp::SecretDeriveHmac | HostOp::SecretDeriveBase64 => {
                 (vec![v(u64_), v(bytes), v(bytes), v(bytes)], outcome)
@@ -409,7 +393,6 @@ impl HostOp {
             HostOp::SecretSign | HostOp::SecretSignTlsServerVerify => {
                 (vec![v(u64_), v(u64_), v(u64_), v(bytes), v(bytes)], outcome)
             }
-            // key, alg, the Nonce (kind, Public carrier, Sealed secret and seq), aad, input, out
             HostOp::SecretAeadSeal | HostOp::SecretAeadOpen => (
                 vec![
                     v(u64_),

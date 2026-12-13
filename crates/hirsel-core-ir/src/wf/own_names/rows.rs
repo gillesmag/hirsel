@@ -1,35 +1,13 @@
-//! A row's borrow words, proven apart by the body that fills them (COREIR-OWNERSHIP
-//! R5, O2; spec §3.4, §3.6). A callee reads two words of a row it is handed as
-//! pointing apart ([`held`]), as a `scoped fn`'s code reads its environment. The
-//! body that puts borrows into a row proves that when the row leaves its sight: its
-//! place is a call's argument (an address, or a pointer to it), a pointer to it is
-//! stored (into a parameter's place, a `dest`, or a word of another row) or
-//! returned, or it lies in a parameter's place when the body leaves.
-//!
-//! Under O2:
-//! - two read-only words (`View`, `ScopedFn`) may overlap;
-//! - a writable (`Ptr`, `BorrowMut`, `Mut`, `Dest`, `Writer`) or owning word must
-//!   be apart from every other word of the row by transitive reach, closing the
-//!   one-hop gap where a word points at a slot holding a view of a co-captured word.
-//!
-//! Words in two cases of one variant never live together, and a call that kept one
-//! anchor in both words proved them apart when it returned.
-
 use super::origins::{Fills, coarsen, held, reaches_tagged};
 use super::*;
 use hirsel_core_layout::FieldTy;
 
-/// How the pair rule holds a word of a row: a `Mut` (writable borrow or owning)
-/// word must be apart from every other word by transitive reach; two `View`
-/// (read-only) words may overlap.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Word {
     Mut,
     View,
 }
 
-/// The borrow and owning words (spec §3.4, R5, O2), the one list of them.
-/// Returns `(word_kind, is_borrow)`.
 fn word(m: &Module, f: &FieldTy) -> Option<(Word, bool)> {
     match f {
         FieldTy::Ptr(pt) | FieldTy::BorrowMut(pt) => matches!(
@@ -46,8 +24,6 @@ fn word(m: &Module, f: &FieldTy) -> Option<(Word, bool)> {
     }
 }
 
-/// Whether declared row `t` may hold a writable borrow word (`Ptr`, `BorrowMut`,
-/// `Mut`, `Dest`, `Writer`) at any inline depth.
 pub(super) fn may_hold_mut_borrow(m: &Module, t: TypeId) -> bool {
     fn walk(m: &Module, t: TypeId, depth: usize) -> bool {
         if depth >= DEEP {
@@ -81,7 +57,6 @@ pub(super) fn may_hold_mut_borrow(m: &Module, t: TypeId) -> bool {
     walk(m, t, 0)
 }
 
-/// Row `t`'s borrow and owning words below the steps `at`, its inline rows' included.
 fn words(
     m: &Module,
     t: TypeId,
@@ -124,10 +99,6 @@ fn words(
     Ok(())
 }
 
-/// Refuse a body whose row leaves it with a writable or owning word that may
-/// transitively reach what another of the row's words reaches
-/// (`MutOverlapsArgument`), at the block it leaves in. `n` is the view `fills`
-/// was found in, `origins` the loan view's.
 pub(super) fn check(
     m: &Module,
     b: &Body,
@@ -141,7 +112,6 @@ pub(super) fn check(
         k.params.get(&b.pools.values).unwrap_or_default()
     });
     let mut rows: Vec<(TypeId, Vec<(Steps, Word, bool)>)> = Vec::new();
-    // A row of type `t` at `places`, named `what`, leaves the body in block `bi`.
     let mut leaves = |bi: usize, what: &dyn Fn() -> String, places: &[Pl], t: TypeId| {
         let at = match rows.iter().position(|(r, _)| *r == t) {
             Some(at) => at,
@@ -174,7 +144,6 @@ pub(super) fn check(
             if p.cut || p.steps.len() + ws.iter().map(|(s, ..)| s.len()).max().unwrap_or(0) > DEEP {
                 continue;
             }
-            // Per word: `(writable_reach, full_reach)`.
             let mut hs: Vec<(Vec<(Pl, Option<usize>)>, Vec<(Pl, Option<usize>)>)> = Vec::new();
             scratch.reserve(&mut hs, ws.len())?;
             for (steps, kind, is_borrow) in ws {

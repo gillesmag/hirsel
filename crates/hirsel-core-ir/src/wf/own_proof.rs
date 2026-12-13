@@ -1,23 +1,3 @@
-//! `proofs/core-ir/OwnSoundness/ProgFixture.lean`: each body of `tests/own*.rs` as
-//! `wf::own` sees it, with the verdict the model must reach.
-//!
-//! A body is a `Prog` of the tables and acts [`own::prepare`] builds, with the block
-//! start states `solve` reaches. Its verdict is the checker's own:
-//!
-//! * accepted: those start states pass `validate`, so the body is `Accepted`;
-//! * refused for a drop or use where a place may be dropped, or a drop of a view
-//!   parameter's place: those start states fail the model's checks at the block the
-//!   checker names, and the machine runs the body to that kind of fault, so it is not
-//!   `Accepted`;
-//! * refused for a drop of a view-derived place: those start states fail the model's
-//!   checks at the block the checker names (the machine has no fault for it);
-//! * refused for giving up a block twice or through a pointer that owns none, or for a
-//!   walk of a `pointer` result that may be stale: as for a drop, the machine runs the
-//!   body to that fault.
-//!
-//! A body the model cannot express, or one the checker refuses before or beside the
-//! analysis, is listed with the reason.
-
 use crate::decode::DecodeBudget;
 use crate::wf::facts::Ledger;
 use crate::wf::ledger::{self, Event};
@@ -29,7 +9,6 @@ use crate::{AddressBase, AddressId, Arg, Body, EdgeId, Inst, Module, Terminator,
 use std::collections::HashMap;
 use std::fmt::Write;
 
-/// The longest run the Lean search tries before it gives up on a fault.
 const FUEL: usize = 40;
 
 const HEADER: &str = "import OwnSoundness.Fixture
@@ -57,11 +36,9 @@ struct Lowered {
     prog: String,
     rows: String,
     verdict: Verdict,
-    /// Why `wf::module` refuses a body `wf::own` accepts.
     beside: Option<String>,
 }
 
-/// Emit the fixture for `cases`, each a test's name for a body and the body.
 pub(crate) fn prog_fixture(cases: &[(String, Module)]) -> String {
     let mut out = String::from(HEADER);
     let mut statements = Vec::new();
@@ -135,8 +112,6 @@ pub(crate) fn prog_fixture(cases: &[(String, Module)]) -> String {
     out
 }
 
-/// For each fault, a refused body the machine runs to that fault alone, and the
-/// theorem that every fault has one: a fault no body reaches is a rule no test checks.
 fn canaries(
     out: &mut String,
     statements: &mut Vec<(String, String)>,
@@ -179,7 +154,6 @@ fn refused(out: &mut String, statements: &mut Vec<(String, String)>, name: &str,
     statements.push((format!("{name}.refused"), prop));
 }
 
-/// A Lean name for a case: `test/body` as `«test».«body»`.
 fn ident(case: &str) -> String {
     case.split('/')
         .map(|part| format!("«{part}»"))
@@ -198,7 +172,6 @@ fn lower(module: &Module) -> Result<Lowered, String> {
         let Some(body) = &function.body else { continue };
         let signature = &module.signatures[function.signature.index()];
         let ats = crate::wf::places::walk(module, body)?;
-        // `facts` refusing is a check beside the analysis; the body then has no ledger.
         let mut facts_layouts = Layouts::new(module, &budget);
         let ledger =
             crate::wf::ledger_of(module, signature, body, &ats, &mut facts_layouts, &budget).ok();
@@ -210,8 +183,6 @@ fn lower(module: &Module) -> Result<Lowered, String> {
             Ok(Some(_)) => return Err("more than one function tracks places".into()),
         }
     }
-    // A function only the stale-borrow analysis wants stands beside the one that
-    // tracks places; with no such one, it is the body itself.
     if found.is_none() && stale_only.len() == 1 {
         found = stale_only.pop();
     } else if found.is_none() && stale_only.len() > 1 {
@@ -227,8 +198,6 @@ fn lower(module: &Module) -> Result<Lowered, String> {
     let solved = own.solve(module, width, &budget, Some(&mut start));
     let ledger = ledger.filter(crate::wf::facts::Ledger::any);
     let projection = Projection::new(module, &own, ledger.as_ref())?;
-    // `wf.rs` runs the ledger after the flow, so its refusal stands only where the
-    // flow accepts.
     let solved = solved.and_then(|()| match &ledger {
         Some(l) => crate::wf::ledger::check(own.b, l, &budget),
         None => Ok(()),
@@ -287,7 +256,6 @@ fn rows(own: &Own<'_>, refs: &[Ref], start: &[Option<Vec<u8>>]) -> String {
     out
 }
 
-/// Lean's `Tgt`: what a consume or `dead` that ends a pointer gives up.
 #[derive(Clone, Copy, PartialEq)]
 enum Tgt {
     Owner(usize),
@@ -303,21 +271,13 @@ impl Tgt {
     }
 }
 
-/// A borrow the model has as a pointer: a `pointer` result whose stale bit only its
-/// `Define`, a consume and a `dead` write, made into the block an owner holds or into
-/// a slot.
 struct Ref {
     v: usize,
-    /// The state index of its stale bit.
     bit: usize,
-    /// What it is made into.
     at: Tgt,
-    /// What ends it: the owners whose consume and the slots whose `dead` set its bit,
-    /// what it is made into, and each owner an edge gives one of those owners to.
     ends: Vec<Tgt>,
 }
 
-/// Where an address's chain of bases begins.
 #[derive(Clone, Copy)]
 enum Origin {
     Slot(usize),
@@ -329,17 +289,12 @@ struct Projection<'m, 'o, 'a> {
     m: &'m Module,
     own: &'o Own<'a>,
     b: &'a Body,
-    /// Per value: the address it is a `pointer` of.
     pointers: HashMap<usize, AddressId>,
-    /// Per value: whether it is a block parameter.
     params: Vec<bool>,
     refs: Vec<Ref>,
-    /// What `facts` tells the element ledger, where it tracks a carrier.
     ledger: Option<&'o Ledger>,
 }
 
-/// A ledger event as the machine's act (`Model.lean` `Act.hole` .. `Act.guard`). The
-/// machine holds one element hole and no map entry.
 fn ledger_act(e: &Event) -> Result<String, String> {
     Ok(match e {
         Event::Open(p) => format!(".hole {}", place(p)),
@@ -411,8 +366,6 @@ impl<'m, 'o, 'a> Projection<'m, 'o, 'a> {
         Ok(this)
     }
 
-    /// What a `pointer` of `a` is made into: the block the owner at the start of its
-    /// chain holds, or the slot, unless the chain reads through a `deref`.
     fn target(&self, a: AddressId) -> Option<Tgt> {
         let mut p = Pl {
             root: 0,
@@ -452,8 +405,6 @@ impl<'m, 'o, 'a> Projection<'m, 'o, 'a> {
             if !ends.contains(&at) {
                 ends.push(at);
             }
-            // A consume of an owner an edge gives a block to ends what the block's
-            // earlier owner did (`wfGive`).
             let mut grew = true;
             while grew {
                 grew = false;
@@ -473,7 +424,6 @@ impl<'m, 'o, 'a> Projection<'m, 'o, 'a> {
         self.refs.iter().enumerate().find(|(_, r)| r.v == v.index())
     }
 
-    /// Where `a`'s base chain begins, and the steps from there to `a`'s base.
     fn base_chain(&self, a: AddressId) -> Option<(Origin, Pl)> {
         let empty = Pl {
             root: 0,
@@ -491,25 +441,21 @@ impl<'m, 'o, 'a> Projection<'m, 'o, 'a> {
         }
     }
 
-    /// `a`'s steps from its base, up to a `deref` (`true`) or all of them.
     fn walk(&self, a: AddressId, p: &mut Pl) -> bool {
         let steps = self.b.addresses[a.index()].steps.get(&self.b.pools.steps);
         steps.unwrap_or_default().iter().any(|s| !step(p, s))
     }
 
-    /// The origin and path of `a` itself, unless it reads through a `deref`.
     fn chain(&self, a: AddressId) -> Option<(Origin, Pl)> {
         let (origin, mut p) = self.base_chain(a)?;
         (!self.walk(a, &mut p)).then_some((origin, p))
     }
 
-    /// The origin and path of what `a`'s `deref` step reads.
     fn deref_chain(&self, a: AddressId) -> Option<(Origin, Pl)> {
         let (origin, mut p) = self.base_chain(a)?;
         self.walk(a, &mut p).then_some((origin, p))
     }
 
-    /// The model's addresses: `a` for address `a`, and `addresses + a` for its `deref` read.
     fn deref(&self, a: usize) -> usize {
         self.b.addresses.len() + a
     }
@@ -518,8 +464,6 @@ impl<'m, 'o, 'a> Projection<'m, 'o, 'a> {
         !self.own.n.derefs[a].is_empty() || !self.own.j.derefs[a].is_empty()
     }
 
-    /// The model's `base` and `names` of its address `id`, checked against what the
-    /// checker reaches through it.
     fn address(&self, id: usize) -> Result<(Option<(usize, Pl)>, &'o [Pl]), String> {
         let (own, count) = (self.own, self.b.addresses.len());
         let (a, chain, names, reached) = if id < count {
@@ -569,7 +513,6 @@ impl<'m, 'o, 'a> Projection<'m, 'o, 'a> {
         Ok((base, names))
     }
 
-    /// What an edge argument gives a pointer parameter, checked against what it names.
     fn src(&self, v: ValueId) -> Result<String, String> {
         let names = &self.own.n.vals[v.index()];
         let (src, model) = if self.params[v.index()] {
@@ -645,8 +588,6 @@ impl<'m, 'o, 'a> Projection<'m, 'o, 'a> {
                     out.push(format!(".point {r} ({})", x.at.lean()));
                 }
             }
-            // A use of a consumed owner is no fault of the machine; a walk of a stale
-            // pointer is.
             Act::Live(v) => {
                 if let Some((r, _)) = self.ref_of(v) {
                     out.push(format!(".live {r}"));
@@ -712,7 +653,6 @@ impl<'m, 'o, 'a> Projection<'m, 'o, 'a> {
                 let drop = matches!(inst, Inst::Drop { .. });
                 writeln!(out, "      ⟨[{}], {fail}, {drop}⟩,", model.join(", ")).unwrap();
             }
-            // No element may be dead where the block ends.
             let seal = if self.ledger.is_some() { ".sealed" } else { "" };
             let term = match *term {
                 Terminator::Branch { condition, yes, no }
@@ -761,8 +701,6 @@ impl<'m, 'o, 'a> Projection<'m, 'o, 'a> {
         Ok((out, used))
     }
 
-    /// The places `covers` may ask `sole` of: each prefix of a slot place an address,
-    /// a value or `tracked` names, that is a single-field record.
     fn sole(&self) -> Vec<Pl> {
         let own = self.own;
         let n = &own.n;

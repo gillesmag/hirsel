@@ -2,16 +2,13 @@ use hirsel_core_ids::{ForeignThread, PackageId, Sha256Digest};
 use hirsel_core_syntax::{Derive, ParseMode, ParseOutput, Symbols, parse_bytes};
 use std::path::{Path, PathBuf};
 
-/// Tool input, not language syntax: one explicitly mapped module per source (PROG-1).
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ModuleSource {
     pub file: PathBuf,
-    /// A physical path relative to the package root, independent of the module and diagnostic name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub package_path: Option<String>,
     pub modules: Vec<String>,
     pub signatures: bool,
-    /// A foreign interface module (FFI-1) and how its code runs.
     #[serde(default)]
     pub foreign: Option<Containment>,
     #[serde(skip)]
@@ -22,13 +19,11 @@ pub struct ModuleSource {
 pub struct CapturedSource {
     pub bytes: bytes::Bytes,
     pub name: Option<String>,
-    /// Whether `ModuleSource::file` names a disk file rather than a synthetic label.
     pub on_disk: bool,
     pub test: bool,
 }
 
 impl ModuleSource {
-    /// A disk file named by an explicit module without a package-relative path.
     pub fn disk(file: PathBuf, modules: Vec<String>, signatures: bool) -> Self {
         Self {
             file,
@@ -85,10 +80,8 @@ pub struct PackageManifest {
     pub dependencies: Vec<PackageId>,
     #[serde(skip)]
     pub namespace: Option<PackageNamespace>,
-    /// The installed toolchain supplied this package (its core-packages
-    /// archive), or the invoker said so in an `--inputs` manifest. A
-    /// `hirsel.hcfg` member or a published archive never is, whatever its name
-    /// (launch.md, "Private prefix").
+    /// True only for toolchain-supplied core packages or explicit `--inputs` manifests;
+    /// never for `hirsel.hcfg` members or published archives.
     #[serde(default)]
     pub toolchain: bool,
 }
@@ -97,34 +90,25 @@ pub struct PackageManifest {
 pub struct PackageNamespace {
     #[serde(default)]
     pub version: Option<String>,
-    /// Incoming workspace edges, with the consuming package, diagnostic label and kind mask.
-    /// Consumer policy never enters package content, images or compiler keys.
+    /// Consumer policy; excluded from package content, images and compiler keys.
     #[serde(skip)]
     pub authority: Vec<(PackageId, String, u32)>,
-    /// Verified publication identity, retained on the request only. Images and
-    /// checker keys use the published source inventory and resolved graph.
+    /// Request-only publication identity; excluded from images and checker keys.
     #[serde(skip)]
     pub root: Option<hirsel_core_ids::ContentHash>,
     pub foreign: hirsel_core_ids::ContentHash,
     pub published_sources: Option<hirsel_core_ids::ContentHash>,
-    /// Each alias this package's source names a dependency by (packages.md
-    /// section 2); two aliases may name one dependency. A dependency no alias
-    /// names is named by the last `/` component of its package name.
     #[serde(default)]
     pub aliases: std::collections::BTreeMap<String, PackageId>,
-    /// Declared test-only heads, including those not bound by this request.
     #[serde(skip)]
     pub test_aliases: std::collections::BTreeSet<String>,
 
     #[serde(skip)]
     pub foreign_inputs: std::collections::BTreeMap<Vec<String>, ForeignModuleCapture>,
-    /// The selected package's declarations. Like entry grants, these do not enter C.
+    /// Excluded from canonical library content.
     #[serde(skip)]
     pub program_exports: std::collections::BTreeMap<String, ProgramExport>,
-    /// `hirsel.hcfg` `stated_loops`: every `loop` and `while` in this package's own
-    /// sources, its `tests.sources` too, states `limit` or `forever` (LANG-16). Like
-    /// `description`, it is outside canonical library content: a published copy and a
-    /// dependency never carry it.
+    /// Excluded from canonical library content; published copies and dependencies never carry it.
     #[serde(skip)]
     pub stated_loops: bool,
 }
@@ -144,31 +128,22 @@ pub enum ProgramExportRole {
 pub struct ForeignArchiveCapture {
     pub path: String,
     pub pin: Sha256Digest,
-    /// Declared system libraries for this archive row, in ascending order bytewise (FFI-2, FFI-3).
-    /// Always empty for a contained module.
     pub system: Vec<String>,
     pub bytes: std::sync::Arc<[u8]>,
 }
 
-/// A foreign module's code: pinned archives per target (FFI-2, FFI-3), or one
-/// pinned WebAssembly module that every target runs contained (FFI-10).
 #[derive(Clone, Debug)]
 pub enum ForeignCode {
     Native {
         thread: hirsel_core_ids::ForeignThread,
         archives: std::collections::BTreeMap<String, ForeignArchiveCapture>,
     },
-    /// The pinned module and its static import bindings: each Wasm
-    /// namespace, in byte order, names an ordinary module of the same
-    /// package by its path components (FFI-11).
     Wasm {
         module: ForeignArchiveCapture,
         imports: std::collections::BTreeMap<String, Vec<String>>,
     },
 }
 
-/// How a foreign module's code runs: linked into the program with a thread
-/// declaration (FFI-2), or as a contained WebAssembly instance (FFI-10).
 #[derive(
     Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, serde::Serialize, serde::Deserialize,
 )]
@@ -207,7 +182,6 @@ impl ForeignModuleCapture {
         }
     }
 
-    /// The archive rows of a native module; a contained module has none.
     pub fn archives(&self) -> Option<&std::collections::BTreeMap<String, ForeignArchiveCapture>> {
         match &self.code {
             ForeignCode::Native { archives, .. } => Some(archives),
@@ -222,7 +196,6 @@ impl ForeignModuleCapture {
         }
     }
 
-    /// The static import bindings of a contained module (FFI-11).
     pub fn imports(&self) -> Option<&std::collections::BTreeMap<String, Vec<String>>> {
         match &self.code {
             ForeignCode::Native { .. } => None,
@@ -237,9 +210,7 @@ pub struct ParsedModule {
     pub parsed: ParseOutput,
 }
 use crate::{ModuleId, ModulePath, NameIndex};
-/// Expand a declaration against the compilation's std, including when only its
-/// caller or a dependency binds std. Generated package qualifiers cannot be
-/// written in source, so they do not add names to the declaring package.
+/// Generated package qualifiers cannot be written in source, so they add no names to the declaring package.
 pub fn codec_derive(package: &PackageId, modules: &[String], has_std: bool) -> Option<Derive> {
     let codec = if package.package_is("std", "1") {
         if modules == ["codec"] { "" } else { "codec." }
@@ -260,7 +231,6 @@ pub fn codec_derive(package: &PackageId, modules: &[String], has_std: bool) -> O
     })
 }
 
-/// The parse of one module's bytes, with the codec derive's items when `derive` is set.
 pub fn parse_module(
     bytes: &[u8],
     mode: ParseMode,
@@ -318,8 +288,6 @@ fn source_entries_stamp(
     ))
 }
 
-// One directory that the directory convention actually reads. The same
-// selection defines the compiler input and the watch membership stamp.
 fn source_entries(
     dir: &Path,
     exclude_tests: bool,
@@ -357,7 +325,6 @@ fn source_entries(
 }
 
 impl PackageManifest {
-    /// The compiler's location-independent name for a source file.
     pub fn source_identity(
         &self,
         source: &ModuleSource,
@@ -402,7 +369,6 @@ impl PackageManifest {
         Ok(name)
     }
 
-    /// Make a manifest from the physical paths and dotted modules of a package inventory.
     pub fn mapped(
         root: &Path,
         package: PackageId,
@@ -431,8 +397,6 @@ impl PackageManifest {
         }
     }
 
-    /// Explicit directory-tool convention: relative path components name modules.
-    /// Drivers with another manifest format supply their own `sources` instead.
     pub fn directory(root: &Path, package: PackageId, signatures: bool) -> std::io::Result<Self> {
         fn walk(
             root: &Path,
@@ -510,14 +474,11 @@ impl PackageManifest {
     }
 }
 
-/// The name of a package's root module: the last `/` component of its name.
 pub fn short_name(package: &str) -> &str {
     package.rsplit('/').next().unwrap_or(package)
 }
 
 impl PackageManifest {
-    /// The names `dependency` has in this package's source: its aliases when the
-    /// manifest gives any, else the last `/` component of its package name.
     pub fn aliases<'a>(&'a self, dependency: &'a PackageId) -> Vec<&'a str> {
         let aliases: Vec<&str> = self
             .namespace
@@ -556,7 +517,6 @@ impl PackageManifest {
         }
     }
 }
-/// A manifest names a dependency that neither the request nor the index binds.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnboundDependency {
     pub package: PackageId,
@@ -579,10 +539,7 @@ impl From<UnboundDependency> for std::io::Error {
 }
 
 impl NameIndex {
-    /// External package discovery is converted once, before header indexing.
-    /// An `--inputs` manifest is outside input: a dependency it names must be one
-    /// of its packages (or already indexed), else the request is refused. The
-    /// index is left partly extended on refusal; callers discard it.
+    /// On refusal the index may be partly extended and must be discarded.
     pub fn add_manifests(
         &mut self,
         manifests: &[PackageManifest],

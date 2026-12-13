@@ -1,9 +1,6 @@
-//! The rows a body's debug map is derived from (docs/debug-bundle.md).
 use super::*;
 
 impl Cx<'_, '_, '_> {
-    /// Complete the body's debug rows: its statements in source order, each
-    /// once. A generated body has none.
     pub(super) fn debug_rows(&mut self) {
         if self.generated {
             self.b.debug = hirsel_core_ir::debug_bundle::DebugRows::default();
@@ -14,9 +11,6 @@ impl Cx<'_, '_, '_> {
         statements.dedup();
     }
 
-    /// A row for each binding this body declared. A nested body's types are
-    /// in its parent's arena, which it holds only while it is lowered, so its
-    /// rows are made when its source is lowered and not when it is finished.
     pub(super) fn debug_bindings(&mut self) {
         if self.generated {
             return;
@@ -63,9 +57,6 @@ impl Cx<'_, '_, '_> {
         self.b.debug.bindings = bindings;
     }
 
-    /// Compute the binding scope `(start, end)` for every active binder in a single
-    /// linear pass over the item's AST nodes (using a small scope stack) instead of
-    /// descending from `self.header` once per binder.
     fn compute_binder_scopes(&self, binders: &[hirsel_core_resolve::Binder]) -> Vec<(u32, u32)> {
         let mut out = vec![(0u32, 0u32); binders.len()];
         let mut active: Vec<(u32, u32, usize)> = Vec::new();
@@ -80,11 +71,8 @@ impl Cx<'_, '_, '_> {
         }
         active.sort_unstable_by_key(|&(start, end, _)| (start, end));
         let header_end = self.span(self.header).end;
-        // Stack of `(node, scope_start_override, scope_end, range_start, range_end)`
-        // mirrors `scope()`: descending into children whose span encloses `declared`.
         let mut idx = 0usize;
         self.walk_scopes(self.header, None, header_end, &active, &mut idx, &mut out);
-        // Any remaining active binder not matched by preorder falls back to `scope()`.
         while idx < active.len() {
             let (s, e, id) = active[idx];
             out[id] = self.scope(Span { start: s, end: e });
@@ -103,13 +91,11 @@ impl Cx<'_, '_, '_> {
         out: &mut [(u32, u32)],
     ) {
         let node_span = self.span(node);
-        // Advance past binders before this node? They were handled by ancestors.
         for &kid in self.kids(node) {
             if *idx >= active.len() {
                 return;
             }
             let kid_span = self.span(kid);
-            // Any binder starting before `kid_span.start` belongs to `node` itself.
             while *idx < active.len() && active[*idx].0 < kid_span.start {
                 let (_, end, id) = active[*idx];
                 let start = let_start.unwrap_or(end);
@@ -133,8 +119,6 @@ impl Cx<'_, '_, '_> {
         }
     }
 
-    /// Enter a child as in resolution: match/loop inputs, let initializers, and
-    /// the `else` of a failed pattern see only the enclosing bindings.
     fn binding_scope(&self, node: NodeId, start: Option<u32>, end: u32) -> (Option<u32>, u32) {
         let kids = self.kids(node);
         let stop = self.span(node).end;
@@ -157,11 +141,6 @@ impl Cx<'_, '_, '_> {
         }
     }
 
-    /// The source range in which a name declared at `declared` is bound. It
-    /// ends with the innermost block, match arm, closure, loop or conditional
-    /// that holds the declaration, or with the item for a parameter. It starts
-    /// after the `let` statement that declares the name, or after the name
-    /// itself where a pattern or parameter binds it.
     fn scope(&self, declared: Span) -> (u32, u32) {
         let mut node = self.header;
         let mut start = None;

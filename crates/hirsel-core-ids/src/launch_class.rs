@@ -1,9 +1,3 @@
-//! One approved Place class of a Hub serving launch (9424 §11.3).
-
-/// One approved Place class of a Hub serving launch (9424 §11.3): the `Places` parameter
-/// position a frame names, the class's 5-byte tag, its child bound, and the Catalog's drop
-/// fence for the tag (empty when the class was never dropped). Then the class line's
-/// incarnation and name, its Room policy, and the owning Hub's tenant and group (G-122 §2).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LaunchClass {
     pub param: u32,
@@ -20,7 +14,6 @@ pub struct LaunchClass {
     pub hub: (String, u64),
 }
 
-/// `runner.PlaceRoomPolicy`: a class line's Room policy, its default pool already named.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LaunchRoom {
     Pool(String),
@@ -49,7 +42,6 @@ impl super::Metadata {
 }
 
 impl LaunchRoom {
-    /// The launch argument form: `process`, `pool.<hex name>` or `scoped.<max_pools>`.
     pub fn argument(&self) -> String {
         match self {
             Self::Pool(name) => format!("pool.{}", hex(name.as_bytes())),
@@ -58,7 +50,6 @@ impl LaunchRoom {
         }
     }
 
-    /// Strictly decodes [`Self::argument`]: no other spelling of the same policy is accepted.
     pub fn parse_argument(text: &str) -> Option<Self> {
         if text == "process" {
             return Some(Self::Process);
@@ -88,7 +79,6 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 impl LaunchClass {
-    /// Appends the class's ServingFields entry in Runner value-codec field order.
     pub(super) fn encode_into(&self, out: &mut Vec<u8>) {
         out.extend_from_slice(&self.param.to_le_bytes());
         field(out, &self.tag);

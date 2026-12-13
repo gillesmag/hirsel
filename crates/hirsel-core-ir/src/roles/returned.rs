@@ -1,9 +1,6 @@
 use super::*;
 
 impl Facts {
-    /// The unique mutable carrier whose address is returned unchanged on every
-    /// success, when no other use observes its place. A word caller can rebuild
-    /// that address after copying the carrier back, including across a cold call.
     pub fn returned_carrier(&self, m: &Module, function: FuncId, body: &Body) -> Option<usize> {
         let f = &m.functions[function.index()];
         let sig = &m.signatures[f.signature.index()];

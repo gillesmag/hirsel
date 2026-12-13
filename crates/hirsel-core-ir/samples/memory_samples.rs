@@ -1,4 +1,3 @@
-// Programs exercised with the independent native callers of both backends.
 pub const PROGRAMS: [&str; 8] = [
     include_str!("admission.core"),
     include_str!("cleanup.core"),

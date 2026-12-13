@@ -1,4 +1,3 @@
-// A declared view payload remains a view, and a view of plain u64 reads as u64.
 // expect: accept
 fn text(v: View[String]) -> View[String] in v {
     let o: Option[View[String]] = Some(v)

@@ -1,6 +1,3 @@
-// OWN-8, LANG-6: a field of a temporary owner that does not copy is a view of it, read in
-// place. The temporary lives to the end of its statement, and as long as a `let` binding
-// whose value reaches it: freeing it at the statement's end leaves `v` dangling.
 // expect: accept
 // expect: run direct() = 7
 // expect: run held() = 12

@@ -1,5 +1,3 @@
-// LANG-13 / OWN-7: bytes is part of the callable's parameter mode and uses the
-// existing u64 payload ABI. Item, inferred generic item and literal calls agree.
 // expect: run checked() = 67
 fn sized(bytes n: u64) -> u64 {
     n

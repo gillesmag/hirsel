@@ -1,6 +1,3 @@
-//! Recover the identity of a region witness forwarded in SSA or spilled to a
-//! private stack word. A write through an unknown path cannot certify an origin.
-
 use super::*;
 use std::collections::HashSet;
 
@@ -75,8 +72,6 @@ impl Origins {
                     scratch.allocation::<(ValueId, (usize, usize, AddressId))>(1)?;
                     reads.insert(result, (bi, k, address));
                 }
-                // A pointer into a slot can be used as an address base. If it is
-                // passed or stored as data, indirect writes could change the word.
                 if !matches!(inst, Inst::Address { .. }) {
                     crate::extent::visit_operands(
                         b,
@@ -304,7 +299,6 @@ impl Origins {
                 }
             }
             if unknown || result.is_empty() {
-                // Keep an unproven read distinct from every formal witness.
                 result.clear();
                 scratch.reserve(
                     &mut result,

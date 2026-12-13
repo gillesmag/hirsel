@@ -1,4 +1,3 @@
-//! Streaming SHA-256 over bytes written by a producer.
 use sha2::{Digest, Sha256};
 
 #[derive(Default)]

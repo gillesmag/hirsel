@@ -4,7 +4,6 @@ impl Machine<'_> {
     pub(super) fn scram_send(&mut self, t: &mut Task, args: &[u64]) -> X<Vec<u64>> {
         use hirsel_core_net::scram::Transcript;
         let key = args[0];
-        // A server half has no verified name (TLS-9), with or without a secret.
         let Some((Some(name), spent, binding)) = self.host.world.tls_writes.get(&(key & !3)) else {
             return Ok(vec![0, 1, 0, 0]);
         };
@@ -42,8 +41,6 @@ impl Machine<'_> {
         let after = self.carrier_bytes(args[5]).to_vec();
         let (message, signature) = transcript.derive(&password);
         if let Some((c, id, live)) = self.port_socket(key, 3) {
-            // Only Send calls reach its server, until it took every byte
-            // (native `served_proof`); a failure spends the half.
             let joined = Zeroizing::new([&before[..], &message, &after].concat());
             let mut at = 0;
             while at < joined.len() {

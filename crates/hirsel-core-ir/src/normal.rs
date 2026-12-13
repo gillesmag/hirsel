@@ -1,5 +1,3 @@
-//! PROG-10 normal form for checked instance modules.
-
 use crate::decode::{Debit, DecodeError, DecodeResult};
 use crate::source::SourcePositions;
 use crate::*;
@@ -17,7 +15,6 @@ pub(crate) fn uleb(bytes: &mut Vec<u8>, mut value: u64) {
     bytes.push(value as u8);
 }
 
-// Closure identities hash rows followed by their referenced signatures and pointees.
 pub(crate) fn closure_hash(
     rows: &[ClosureRow],
     signatures: &[Signature],
@@ -64,7 +61,6 @@ const BODY_MAGIC: &[u8] = &{
     header
 };
 
-/// An operation tag in the normal form consumed by both native engines.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub enum EngineTag {
     Instruction(u8),
@@ -86,52 +82,40 @@ impl EngineTag {
     }
 }
 
-/// The frozen normal-form tag for an instruction.
 pub fn instruction_tag(instruction: &Inst) -> u8 {
     instruction.tag()
 }
 
-/// The frozen normal-form tag for a terminator.
 pub fn terminator_tag(terminator: &Terminator) -> u8 {
     terminator.tag()
 }
 
-/// The frozen normal-form tag for an engine runtime operation.
 pub fn runtime_tag(operation: &RtOp) -> u8 {
     operation.tag()
 }
 
-/// The frozen normal-form tag inside an engine's host operation.
 pub fn host_tag(operation: &HostOp) -> u8 {
     operation.tag()
 }
 
-/// The frozen normal-form tag inside an engine's flow operation.
 pub fn flow_tag(operation: &hirsel_core_layout::flow::Op) -> u8 {
     operation.tag()
 }
 
-/// Fingerprint the closed ABI signature, independent of type row numbering.
 pub use results::abi_signature;
 pub fn signature(module: &Module, function: FuncId) -> ContentHash {
     let id = module.functions[function.index()].signature;
     abi_signature(module, &module.signatures[id.index()])
 }
 
-/// The canonical body and the function rows its code reaches outside the unit.
 pub struct EncodedBody {
     pub bytes: Vec<u8>,
-    /// Original function IDs in normal-form order.
     pub slots: Vec<Slot>,
-    /// Descriptors of item roots referenced by retained code.
     pub described: Vec<Identity>,
-    /// The computed constants the body reads, its constant slots, in number
-    /// order (PROG-10): each is bound to its value, after the function slots.
     pub constants: Vec<DefPath>,
     original_functions: Vec<usize>,
 }
 
-/// One implementation dependency, in first-use order.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub enum Slot {
     External(FuncId),
@@ -139,7 +123,6 @@ pub enum Slot {
 }
 
 impl Slot {
-    /// Resolve a canonical slot to the full instance identity used by the linker.
     pub fn identity(&self, module: &Module) -> Identity {
         match self {
             Self::External(function) => {
@@ -385,7 +368,6 @@ impl<'m> ModuleOrder<'m> {
 
     fn builtin_slot(&mut self, definition: &DefPath) {
         let meter = self.meter;
-        // The slot's own identity, kept with the slots if it is new.
         let identity = meter.map(|meter| meter.slots.scratch());
         if let (Some(meter), Some(identity)) = (meter, &identity)
             && meter
@@ -405,7 +387,6 @@ impl<'m> ModuleOrder<'m> {
                 .do_with(|budget| {
                     budget.charge_slots(1)?;
                     charge_identity(definition, &[], budget)?;
-                    // A insertion may create a leaf and split an ancestor.
                     budget.allocation::<Slot>(24)?;
                     budget.charge_bytes(256)
                 })
@@ -485,24 +466,20 @@ impl<'m> BodyOrder<'m> {
     }
 }
 
-/// Sites and optimisation hints for a defined function, in body order.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FunctionAnnex {
     pub instructions: Vec<Option<Site>>,
     pub terminators: Vec<Option<Site>>,
-    /// By block, whether its terminator is a source decision (`Block::decision`).
     pub decisions: Vec<bool>,
     pub cold_calls: Vec<bool>,
     pub cold_edges: Vec<bool>,
     pub callable_parameters: Vec<u32>,
 }
 
-/// Encode an instance's checked IR, keeping source and optimisation data out.
 pub fn encode(module: &Module, root: FuncId) -> EncodedBody {
     encode_with_orders(module, root, |_| {})
 }
 
-/// Encode an instance's checked IR and collect its annex in the same numbering.
 pub fn encode_with_annex(
     module: &Module,
     root: FuncId,
@@ -515,7 +492,6 @@ pub fn encode_with_annex(
     (body, Annex(annex, None, None, None))
 }
 
-/// Prepare the canonical module and its diagnostic data for assembly.
 pub fn prepare_assembly(
     module: &Module,
     root: FuncId,
@@ -573,7 +549,6 @@ fn encode_with_orders<'m>(
 ) -> EncodedBody {
     let mut bodies = Vec::new();
     let mut order = plan::plan_metered(module, root, None, |_, body| bodies.push(body));
-    // The planner appends signature-only declarations after visiting live rows.
     bodies.resize_with(order.functions.order.len(), || None);
     let bytes = {
         let mut out = Write::module(&mut order);
@@ -649,7 +624,6 @@ fn write_function_into<'m>(
     let function = &module.functions[row];
     function.instance.write(out);
     function.signature.write(out);
-    // Bit 0 marks a live versioned row, bit 1 a cold one (LANG-8).
     (u8::from(out.module.live_functions[row] && function.versioned)
         | u8::from(function.cold) << 1
         | u8::from(function.pack_export) << 2)
@@ -749,12 +723,10 @@ fn function_annex(
     )
 }
 
-/// Canonical function 0 and its dependencies. The annex supplies source positions and hints.
 #[derive(Clone)]
 pub struct DecodedBody {
     pub module: Module,
     pub slots: Vec<Slot>,
-    /// The computed constant each constant slot names, in slot order.
     pub constant_slots: Vec<DefPath>,
     closures: Vec<Vec<ContentHash>>,
     abi_closures: Vec<Option<ContentHash>>,
@@ -762,8 +734,6 @@ pub struct DecodedBody {
 }
 
 impl DecodedBody {
-    /// The function's canonical identity. The closure hashes have already
-    /// been checked during the decode.
     pub fn identity(&self, function: FuncId, budget: &Debit<'_>) -> DecodeResult<Identity> {
         let row = self
             .module
@@ -782,7 +752,6 @@ impl DecodedBody {
         })
     }
 
-    /// Resolve the retained slot in its canonical order.
     pub fn slot_identity(&self, slot: usize, budget: &Debit<'_>) -> DecodeResult<Identity> {
         match self.slots.get(slot) {
             Some(Slot::External(function)) => self.identity(*function, budget),
@@ -914,8 +883,6 @@ fn decode_impl<'b>(
     let (module, closures) = decode_payload(bytes, budget, rows)?;
     let malformed = || DecodeError::Malformed("noncanonical body");
     results::validate_definitions(&module, budget)?;
-    // The plan is freed here but for its live-function bitmap and builtin
-    // slots, whose payers outlive it.
     let meter = PlanMeter::new(budget);
     let (canonical, live_functions, builtins, constant_slots) = {
         let plan = plan::plan_metered(&module, FuncId(0), Some(&meter), |_, _| {});

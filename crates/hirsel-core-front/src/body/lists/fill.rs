@@ -1,6 +1,3 @@
-//! Append copies of one value, charging their work before the stores and publishing the
-//! length once. Without `grow` the caller has proved the spare capacity holds them
-//! (`within.rs`).
 use super::*;
 
 impl Cx<'_, '_, '_> {
@@ -48,9 +45,6 @@ impl Cx<'_, '_, '_> {
             if let (Rep::Scalar(ty @ Ty::Scalar(s)), Some(value)) = (rep, value)
                 && !matches!(s, Scalar::Bool | Scalar::Char | Scalar::F32 | Scalar::F64)
             {
-                // A large fill with integer zero writes the same bytes through
-                // rt.zero_bytes, which leaves never-backed pages untouched
-                // (hirsel-core-ir crate docs, "Zero fill").
                 let (bytes, _) =
                     self.list_arith(ArithOp::Mul, ArithMode::Wrapping, count, stride, n);
                 let least =

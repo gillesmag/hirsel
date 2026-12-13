@@ -7,22 +7,8 @@ mod rows;
 use origins::origins;
 pub(super) use origins::{check_call, reaches, traced};
 
-/// Steps by kind: `(0, field, 0)`, `(1, case, field)`, `(2, width, 0)`, the byte
-/// windows `(3, start, end)`, exactly bytes `start..end` of the place before it,
-/// and `(4, start, end)`, some part of them, and `(5, type, 0)`, the type an exact
-/// window is read as. Only its type and static steps follow a window ([`window`]).
-/// The loan view ([`loans`]) adds `(6, node, boxed)`, a `deref` (`node` is the
-/// counted node's type index plus one, 0 otherwise; `boxed` is 1 for a `box`
-/// holder word), and `(7, node, boxed)`, a counted node or `box` holder barrier
-/// an ended place lies behind ([`enter`]). The facts pass keys a variant's case at
-/// the element an `index` or `element` step reaches: `(8, value, 0)`, or `(9, lo,
-/// hi)` for a constant index (`facts::helpers::exact_step`). The loan view's
-/// element walk, inside [`origins`] alone, adds `(10, 0, 0)`, some element of an
-/// `index` or `element` step, after which static steps are kept.
 pub(super) type Steps = Vec<(u8, u32, u32)>;
 
-/// A root and its static steps; `cut` when a run-time offset stands for some part
-/// of the place before it, or a byte window ends the steps.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) struct Pl {
     pub(super) root: usize,
@@ -30,7 +16,6 @@ pub(super) struct Pl {
     pub(super) cut: bool,
 }
 
-/// No loop of `pointer` and block parameters grows a place's steps past this.
 pub(super) const DEEP: usize = 16;
 
 pub(super) fn step(p: &mut Pl, s: &Step) -> bool {
@@ -46,9 +31,6 @@ pub(super) fn step(p: &mut Pl, s: &Step) -> bool {
     true
 }
 
-/// Per address, what a byte window needs: the sum of the `byte` steps by `u64`
-/// constants it is made of (`Some(0)` for none), and its place's size, when
-/// fixed, and declared type.
 #[derive(Clone, Copy, Default)]
 pub(super) struct Span {
     bytes: Option<u64>,
@@ -56,10 +38,6 @@ pub(super) struct Span {
     ty: Option<u32>,
 }
 
-/// The loan view's step ([`loans`]): as [`step`], with each `deref` entered
-/// ([`enter`]) at the node `nodes` gives it, in step order. In the element walk
-/// (`elements`), an `index` or `element` step is `(10, 0, 0)`, so two fields of
-/// one element type stay apart whichever elements they are in.
 fn reach(p: &mut Pl, steps: &[Step], nodes: &[(u32, bool)], elements: bool) {
     let mut nodes = nodes.iter();
     for s in steps {
@@ -78,16 +56,10 @@ fn reach(p: &mut Pl, steps: &[Step], nodes: &[(u32, bool)], elements: bool) {
     }
 }
 
-/// The loan view's `deref` of `p`: the static step `(6, node, 0)`, which ends a
-/// window `p` lies in. Past [`DEEP`], or after a run-time step, `p` is already
-/// ended; a counted node is then kept as `(7, node, 0)`, so [`overlap`] still
-/// sees it.
 pub(super) fn enter(p: &mut Pl, node: u32) {
     enter_boxed(p, node, false);
 }
 
-/// Like [`enter`], also recording whether the `deref` crossed a `box` holder
-/// barrier (`(6, node, 1)` or `(7, 0, 1)` past a cut).
 pub(super) fn enter_boxed(p: &mut Pl, node: u32, boxed: bool) {
     if opened(p).is_some_and(|w| p.steps[w].0 == 3) {
         p.cut = false;
@@ -105,8 +77,6 @@ pub(super) fn enter_boxed(p: &mut Pl, node: u32, boxed: bool) {
     }
 }
 
-/// The window `p` lies in: an ended place's last byte window after its last
-/// `deref`, which starts the place it enters afresh.
 fn opened(p: &Pl) -> Option<usize> {
     let after = p
         .steps
@@ -119,24 +89,11 @@ fn opened(p: &Pl) -> Option<usize> {
     p.cut.then_some(after + w)
 }
 
-/// What [`window`] gave `p` of an address's steps.
 enum Win {
-    /// All of them.
     Whole,
-    /// Those before the `deref` step at this index.
     Deref(usize),
 }
 
-/// Give `p` an address's steps through a byte window; `None` leaves them to
-/// [`step`].
-///
-/// Constant `byte` steps from a place with only static steps, or from a window's
-/// start (a `pointer` to it given a type, say), name exactly the bytes their sum
-/// and the address type's size cover, `(3, start, end)`, and that type, `(5, t,
-/// 0)`, after which static steps are kept as in any typed place. A place given
-/// another type at no offset is the same place. An element of a window, or a
-/// static step of an untyped one, lies inside it, `(4, start, end)`. A `byte`
-/// step from inside a window may land anywhere in the place before the window.
 fn window(p: &mut Pl, steps: &[Step], span: Span) -> Option<Win> {
     let open = |p: &mut Pl, start: u64| -> Option<()> {
         let end = start.checked_add(span.size?.max(1))?;
@@ -196,12 +153,6 @@ fn window(p: &mut Pl, steps: &[Step], span: Span) -> Option<Win> {
     Some(Win::Whole)
 }
 
-/// Whether two places may share a byte (crate docs, "Loans"). Under one root:
-/// one's steps lead to the other's, or the first step they differ in is two byte
-/// windows that share a byte, or anything but two static steps. Two holder words
-/// may hold one counted node, so two places behind counted nodes of one type meet
-/// whatever their roots, and under one root when both are behind such a node
-/// after the step that parts them.
 pub(super) fn overlap(a: &Pl, b: &Pl) -> bool {
     let nodes = |p: &[(u8, u32, u32)]| {
         p.iter()
@@ -222,19 +173,13 @@ pub(super) fn overlap(a: &Pl, b: &Pl) -> bool {
     let ((k, s, e), (l, t, f)) = (a.steps[d], b.steps[d]);
     let parted = match (k, l) {
         (3 | 4, 3 | 4) => s >= f || t >= e,
-        // Two `deref`s of one word enter one place, whatever node each walk
-        // knows of it; a `deref` and a static step part.
         (0..=2, 0..=2) | (0..=2, 6) | (6, 0..=2) => true,
-        // Two constant indices name two elements; any other pair may be one.
         (9, 9) => true,
         _ => false,
     };
     !parted || shared(&a.steps[d..], &b.steps[d..])
 }
 
-/// Whether writing `writer` overwrites all of `target`: either `writer` is `target`
-/// or an ancestor of it, or every step from `target` to `writer` descends through
-/// the sole field of a single-field non-resource record.
 pub(super) fn covers(m: &Module, b: &Body, writer: &Pl, target: &Pl) -> bool {
     if writer.cut || writer.root != target.root {
         return false;
@@ -292,18 +237,11 @@ pub(super) fn covers(m: &Module, b: &Body, writer: &Pl, target: &Pl) -> bool {
     true
 }
 
-/// What each address and value names, and the places an address's `deref` steps
-/// read.
 pub(super) struct Names {
     pub(super) addrs: Vec<Vec<Pl>>,
     pub(super) derefs: Vec<Vec<Pl>>,
     pub(super) vals: Vec<Vec<Pl>>,
-    /// The loan view's origins ([`loans`]): per value, what a pointer that is a
-    /// root of its own may point at. Empty in the other views.
     pub(super) origins: Vec<Vec<Pl>>,
-    /// The loan view's coarsened fills ([`loans`]): pointer stores, lends, slices,
-    /// closures, anchored call puts, and copies, for transitive reach in
-    /// [`check_call`] and `stale`.
     pub(super) fills: origins::Fills,
 }
 
@@ -316,10 +254,6 @@ impl Names {
     }
 }
 
-/// Spread `vals` (and, when `slots`, the slots) through `pointer`s, addresses and,
-/// along `edges` (argument, parameter), block parameters, to a fixpoint. With
-/// `holders`, the loan view: a `deref` is a step, and a pointer read out of a
-/// holder word names that word's place and its `deref`.
 fn spread(
     b: &Body,
     mut vals: Vec<Vec<Pl>>,
@@ -443,13 +377,6 @@ fn spread(
     }
 }
 
-/// The places of `entry`'s values and of the body's slots, and the joins: each
-/// pointer block parameter whose edges carry more than one place, or one place and
-/// a pointer that names none, gets a root of
-/// its own (after the slots and entry values), what it points at on the path
-/// taken, so that a drop through it is strong and its state follows its edge.
-/// An entry pointer parameter is never a join: an edge into the entry block must
-/// give it back itself.
 pub(super) fn names(
     m: &Module,
     b: &Body,
@@ -487,12 +414,7 @@ pub(super) fn names(
         }
     }
     let under = spread(b, vals, true, &edges, &spans, None, scratch)?;
-    // A parameter that names one place is still a join when an edge may carry it a
-    // pointer naming none (a heap element, a call's result) or one made from a join:
-    // it is that place only on some paths, so no write or drop through it is the
-    // place's.
     let mut joins: Vec<usize> = Vec::new();
-    // Whether a value is a join's parameter or a `pointer` of an address based on one.
     let mut joined = Vec::new();
     scratch.reserve(&mut joined, b.values.len())?;
     joined.resize(b.values.len(), false);
@@ -553,22 +475,14 @@ pub(super) fn names(
             cut: false,
         });
     }
-    // An edge into a join's parameter carries no join: every parameter an edge
-    // gives a join's pointer to is itself a join, seeded above.
     let joined = spread(b, seed, false, &[], &spans, None, scratch)?;
     Ok((under, joined, joins))
 }
 
-/// What the loan view needs of the address walks (`places::address`).
 #[derive(Clone)]
 struct Holders {
-    /// Per address: `(node, boxed)` of each `deref` step of its own, in step order.
     derefs: Vec<Vec<(u32, bool)>>,
-    /// Each read of a holder word (a box or counted word, as `Roots::new` finds
-    /// them): its result, its address, the node behind the word, and whether it
-    /// is a `box` word.
     reads: Vec<(usize, usize, u32, bool)>,
-    /// The element walk ([`reach`]).
     elements: bool,
 }
 
@@ -620,16 +534,6 @@ fn holders(b: &Body, ats: &[places::Walked], scratch: &Debit<'_>) -> Result<Hold
     })
 }
 
-/// The loan view, for [`check_call`] and `stale` (crate docs, "Loans"), once the
-/// body's rows are checked to leave it with their borrow words apart ([`rows`]).
-/// A `deref` is a step, so `a deref field k` and a walk from a pointer read out of
-/// `a`'s word are one place, through any number of block parameters. A `pointer`
-/// result names its address's place, a pointer read from a holder word that word's
-/// place and its `deref`, a block parameter what its edges give it. Every other
-/// pointer (an entry parameter, a call's result, a pointer read from a word that
-/// is no holder word, an `alloc` or runtime result) is a root of its own, by value;
-/// a null constant names nothing. Two of those roots have origins ([`origins`]):
-/// what a pointer read from a word, or a call's anchored result, may point at.
 pub(super) fn loans(
     m: &Module,
     b: &Body,
@@ -676,8 +580,6 @@ pub(super) fn loans(
             edges.push((a.index(), p.index()));
         }
     }
-    // Origins are found in the element walk, where an indexed element's fields
-    // stay apart, and given in the loan view's form ([`origins`]).
     let elements = b.addresses.iter().any(|a| {
         a.steps
             .get(&b.pools.steps)
@@ -712,8 +614,6 @@ pub(super) fn loans(
     Ok(n)
 }
 
-/// Whether a row of the body may leave it with words it filled ([`loans`] checks
-/// them): it stores a pointer, builds a closure or carrier, or copies.
 pub(super) fn fills_rows(b: &Body) -> bool {
     b.insts.iter().any(|i| match *i {
         Inst::Store { value, .. } => matches!(b.values[value.index()], Ty::Ptr(_)),
@@ -732,7 +632,6 @@ pub(super) fn fills_rows(b: &Body) -> bool {
     })
 }
 
-/// Each address's [`Span`]; none when no address has a constant `byte` step.
 fn spans(
     m: &Module,
     b: &Body,
@@ -773,7 +672,6 @@ fn spans(
             PlaceTy::Value(Ty::Scalar(s)) => Some(s.size()),
             PlaceTy::Value(Ty::Ptr(_)) => Some(8),
             PlaceTy::Value(Ty::Vector(v)) => Some(v.size()),
-            // A resource or region place holds its pointer.
             PlaceTy::Declared(t)
                 if matches!(
                     m.types.get(t.index()).map(|r| &r.repr),
@@ -800,11 +698,9 @@ pub(super) struct LayoutFact {
     fixed_size: Option<u64>,
     pub(super) plain: bool,
     pub(super) has_buffer: bool,
-    /// Cleaning a value of the type does something (it has a drop recipe).
     pub(super) drops: bool,
 }
 
-/// The module's checked layouts, and the facts ownership needs from them.
 pub(super) struct Layouts<'s, 'b> {
     module: &'s Module,
     scratch: &'s Debit<'b>,
@@ -842,14 +738,12 @@ impl<'s, 'b> Layouts<'s, 'b> {
         Ok(self.rows.as_deref().expect("layout facts initialized"))
     }
 
-    /// The module's checked layouts themselves.
     pub(super) fn recipes(&mut self) -> Result<&[hirsel_core_layout::RecipeRow], Error> {
         self.rows()?;
         Ok(&self.recipes)
     }
 }
 
-/// The module's type layouts, charged to `scratch`.
 pub(in crate::wf) fn layouts(
     m: &Module,
     scratch: &Debit<'_>,
@@ -862,9 +756,6 @@ pub(in crate::wf) fn layouts(
     )
 }
 
-/// A local slot holds a frame-owned value (cannot be escaped in a returned dest view)
-/// when it is dropped in this body, written as the destination of an unanchored call,
-/// or when the enclosing function itself declares no result anchors.
 pub(super) fn local_owned_slots(
     m: &Module,
     sig: &Signature,
@@ -904,10 +795,6 @@ pub(super) fn local_owned_slots(
     Ok(owned)
 }
 
-/// FORM #112 is memmove of plain bytes, including overlapping ranges. A `Plain`
-/// copy duplicates bytes that own nothing: a row with a drop recipe (a holder
-/// word, a carrier, an `own fn`, a resource) moves or is lent with a declared
-/// transfer instead.
 pub(super) fn check_moves(b: &Body, layouts: &mut Layouts<'_, '_>) -> Result<(), Error> {
     for inst in &b.insts {
         if let Inst::Copy {
@@ -935,7 +822,6 @@ pub(super) fn check_moves(b: &Body, layouts: &mut Layouts<'_, '_>) -> Result<(),
         for a in [from, to] {
             let t = match b.addresses[a.index()].ty {
                 PlaceTy::Declared(t) => Some(t),
-                // A scalar's bytes own nothing; a pointer may be an owner.
                 PlaceTy::Value(Ty::Ptr(_)) => None,
                 PlaceTy::Value(_) => continue,
             };
@@ -952,7 +838,6 @@ pub(super) fn check_moves(b: &Body, layouts: &mut Layouts<'_, '_>) -> Result<(),
     Ok(())
 }
 
-/// An edge's pointer arguments and the target's parameters they bind.
 pub(super) fn ptr_args(b: &Body, e: &Edge) -> Vec<(ValueId, ValueId)> {
     let params = b.blocks[e.target.index()]
         .params
@@ -969,7 +854,6 @@ pub(super) fn ptr_args(b: &Body, e: &Edge) -> Vec<(ValueId, ValueId)> {
 mod anchors;
 pub(in crate::wf) use anchors::anchors;
 
-/// Whether slot `s` is a `bool` value place (a drop flag's shape).
 pub(super) fn is_flag_slot(b: &Body, s: usize) -> bool {
     b.slots.get(s)
         == Some(&PlaceTy::Value(Ty::Scalar(

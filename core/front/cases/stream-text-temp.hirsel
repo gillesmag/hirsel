@@ -2,10 +2,6 @@
 // expect: run owned(50) = 3
 // expect: run owned(3) = 99
 // expect: run owned(0) = 99
-// LANG-6, MEM-4: a String a Text operand of an emitted literal makes is a temporary that
-// ends once its bytes are copied, and is dropped exactly when it was made: Str is a
-// 1-byte tag then a W = 2 count and 3 bytes, so 3 bytes overflow on the Text after the
-// temporary exists and 0 bytes overflow on the tag before it does.
 @compact(u16)
 type J = Null | Str(Text)
 

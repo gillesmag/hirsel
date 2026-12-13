@@ -11,7 +11,6 @@ fn checked(source: &str) -> Module {
     module
 }
 
-// b2 is reached exclusively by Step. b3 is dead even though it has a call.
 const ORIGINAL: &str = "core v1
         type t0 = own \"u64\" value u64 { 0: u64 }
         type t1 = own \"u32\" value u32 { 0: u32 }
@@ -136,7 +135,6 @@ fn row_numbering_ignores_producer_order_and_keeps_failure_targets() {
         "D8 the dead-only call contributes no slot"
     );
     local_row_permutation();
-    // Bug (provenance 3b): a field's signature is left out of identity, or numbered by table order.
     let rec_a = checked(
         "core v1
         type t0 = own \"T\" { f: fn g0 }
@@ -311,7 +309,6 @@ fn cleanup_only_edit_changes_body_and_failure() {
         address(&b),
         "D7 the overflow observer changes the address"
     );
-    // The evaluator half (the observer runs only on overflow) is in hirsel-core-eval.
     round_trip(&a);
     round_trip(&b);
 }
@@ -337,15 +334,13 @@ fn f0 = n0 g0 {
 ",
     );
     let encoded = encode(&module, FuncId(0));
-    // Literal v13 wire fields and hashes derived independently from PROG-10.
-    // SHA-256 frames the domain and payload with u64le lengths.
     let body = hex(concat!(
-        "484952424f4459000d00",               // HIRBODY, NUL, u16le version 13
-        "000100010000090000000000",           // types, () -> (u64) signature, pointees, statics
-        "010c61707040312f6d61696e2f66000000", // instance app@1/main/f
-        "01000000010100010000",               // one function and block, const v0
-        "0700000000000000",                   // u64le 7
-        "0301000001000900000000",             // return v0, compact roots, local rows
+        "484952424f4459000d00",
+        "000100010000090000000000",
+        "010c61707040312f6d61696e2f66000000",
+        "01000000010100010000",
+        "0700000000000000",
+        "0301000001000900000000",
     ));
     assert_eq!(encoded.bytes, body);
     let hash = encoded.hash();
@@ -392,26 +387,25 @@ fn f0 = n0 g0 {
 fn explicit_closure_tuples_preserve_published_identity() {
     let module = text::parse(include_str!("../../samples/failure.core")).unwrap();
     let closure = module.closure(TypeId(0));
-    // PROG-10's fixed-width v1 tuple for Temp, with a finalizer and no codecs.
     let expected = hex(concat!(
-        "0100000000000000",                         // one row
-        "040000000000000054656d70",                 // Temp
-        "010000000000000000000000",                 // resource, address, record
-        "0100000000000000",                         // one field
-        "020000000000000069640000000009000000",     // id: scalar u64
-        "00000000000000000000000000",               // no shape hooks, grant, send, held
-        "01",                                       // finalizer hook present
-        "070000000000000073616d706c6573",           // samples
-        "010000000000000030",                       // package version 0
-        "0100000000000000",                         // one module component
-        "07000000000000006661696c757265",           // failure
-        "090000000000000054656d702e64726f70",       // Temp.drop
-        "00000000000000000000000000000000",         // no dictionaries or type arguments
-        "0100000000000000030000000000000000000000", // one parameter, borrow mut p0
-        "000000000000000000000000000000000000",     // no results, dest, anchors, or never
-        "0000",                                     // no clone or codec hooks
-        "0000000000000000",                         // zero referenced signatures
-        "0100000000000000010000000100000000000000", // one referenced pointee: node t0
+        "0100000000000000",
+        "040000000000000054656d70",
+        "010000000000000000000000",
+        "0100000000000000",
+        "020000000000000069640000000009000000",
+        "00000000000000000000000000",
+        "01",
+        "070000000000000073616d706c6573",
+        "010000000000000030",
+        "0100000000000000",
+        "07000000000000006661696c757265",
+        "090000000000000054656d702e64726f70",
+        "00000000000000000000000000000000",
+        "0100000000000000030000000000000000000000",
+        "000000000000000000000000000000000000",
+        "0000",
+        "0000000000000000",
+        "0100000000000000010000000100000000000000",
     ));
     let empty = Module::default();
     let mut order = ModuleOrder::new(&empty);
@@ -424,7 +418,6 @@ fn explicit_closure_tuples_preserve_published_identity() {
     );
     assert_eq!(out.bytes, expected);
 
-    // SHA-256 over the length-framed domain and tuple above.
     assert_eq!(
         closure.hash,
         ContentHash::of_parts(crate::static_data::SCALAR_CLOSURE_DOMAIN, [&expected[..]])
@@ -605,9 +598,6 @@ fn source_position_changes_only_the_matching_annex() {
     );
 }
 
-/// A memoized unit's annex is read back by `Annex::decode`, so every annex
-/// the writer emits must decode against its own body. A decision whose
-/// anchor resolves to no local site is dropped before decoding.
 #[test]
 fn every_written_annex_decodes_with_or_without_its_sources() {
     let mut module = checked(
@@ -699,7 +689,6 @@ fn logical_admission_is_in_the_body() {
         b.hash(),
         "D11 logical admission enters checked code identity"
     );
-    // The evaluator half (seven requested, six available) is in hirsel-core-eval.
     round_trip(&a);
     round_trip(&b);
 }
@@ -719,7 +708,6 @@ fn decoder_rejects_missing_or_nonminimal_fields() {
     assert!(decode(&redundant).is_err());
     assert!(decode(&a.bytes[..a.bytes.len() - 1]).is_err());
 }
-/// Blocks, values, calls and edges whose rows are not their canonical order.
 const ROWS: &str = r#"core v1
             type t0 = compact u16 "First" { x: u8 }
             type t1 = compact u32 "Second" { x: u64 }
@@ -935,8 +923,6 @@ fn versioned_flag_enters_the_body_and_release_copies_do_not() {
     );
 }
 
-/// A body whose `n` callees each take a wrapper of one `depth`-deep record chain, so
-/// encoding and decoding hash `n` closures that each walk the whole chain.
 fn wrapped_chain(n: usize, depth: usize) -> Module {
     let mut text = String::from("core v1\n");
     for i in 0..depth {
@@ -965,7 +951,6 @@ fn wrapped_chain(n: usize, depth: usize) -> Module {
     checked(&text)
 }
 
-/// The fewest decoded bytes `bytes` decodes within.
 fn decode_bytes(bytes: &[u8]) -> usize {
     let within = |limit| {
         let budget = crate::decode::DecodeBudget::new(crate::decode::DecodeLimits {

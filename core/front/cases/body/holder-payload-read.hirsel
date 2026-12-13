@@ -1,5 +1,3 @@
-// core.md: a Box/Rc/Arc is read as its payload where a view is expected.
-// No clone, unbox or transfer occurs; every holder is read repeatedly.
 // expect: accept
 // expect: run calculator() = 10
 // expect: run go() = 3
@@ -103,7 +101,6 @@ fn tupled() -> u64 {
     }
 }
 
-// A payload read leaves its resource finalizer owned by the Box, exactly once.
 // expect: run resource_read() = 18 trace 9
 resource type Mark {
     n: u64
@@ -152,7 +149,6 @@ fn go() -> i64 {
     ev(b)
 }
 
-// Exact spec fences f/g/h/grow (417222df), alongside the recursive Calculator.
 // expect: run f() = 6
 // expect: run g_run() = 7
 // expect: run h_run() = 11
@@ -197,7 +193,6 @@ fn grow_run() -> u64 {
     b[0] + list.len(b) * 10u64
 }
 
-// Spec534d556c: read outward to the first fitting payload; any Rc/Arc keeps it read-only.
 // expect: run deep_run() = 5
 // expect: run mixed_run() = 7
 // expect: run set_run() = 1
@@ -265,7 +260,6 @@ fn temporary_index() -> u64 {
     make_list()[0]
 }
 
-// A fixed generic head reads through every holder before inferring its element.
 // expect: run deep_grow() = 12
 fn deep_grow() -> u64 {
     let mut b = make_list()

@@ -1,6 +1,4 @@
-// FORM #101: a returned body leaves no charge at the boundary.
 // expect: accept
-// hand-derived run: returned() = 7
 fn returned() -> u64 {
     match isolate(
         fn() -> u64 {
@@ -12,8 +10,6 @@ fn returned() -> u64 {
     }
 }
 
-// A body failure is caught as the inner Result error; its primary cell remains
-// charged after the Causes value is discarded (the isolate law's 32-byte case).
 // expect: run caught() = 1 used 32
 fn caught() -> u64 {
     match isolate(
@@ -30,7 +26,6 @@ pub fn main() -> Result[(), Exit] {
     Ok(())
 }
 
-// Rethrowing keeps the caught failure's single primary cell, as in caught().
 // expect: run rethrow() = 1 used 32
 fn rethrow() -> u64 {
     match isolate(

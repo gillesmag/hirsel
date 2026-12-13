@@ -1,5 +1,3 @@
-//! Independent FFI-13/14 equations for one entry. Inputs are exact engine
-//! balances and a deterministic schedule, with no runtime or engine code.
 use Boundary::*;
 use Cause::*;
 
@@ -113,8 +111,6 @@ impl Entry {
         };
     }
 
-    // A scheduled sibling can drain all shared credit at the very first
-    // slice, including one in the middle of settling a single bulk debit.
     fn debit(&mut self, n: u64, site: Cause) -> u64 {
         let Some(r) = self.remaining else { return n };
         let mut paid = n.min(r);
@@ -216,7 +212,6 @@ impl Entry {
         }
     }
 
-    // A checked bulk instruction may not consume the bounded sentinel.
     fn bulk(&mut self, cost: u64) -> bool {
         if self.cause.is_some() {
             return false;
@@ -411,7 +406,6 @@ fn shared_drain_during_debit() {
 
 #[test]
 fn nested_bound_and_separate_unit() {
-    // Fund an inner bound from an outer 23 and grant half of 13 to a Unit.
     let outer = 23;
     let inner = 13;
     let grant = inner / 2;
@@ -426,14 +420,12 @@ fn nested_bound_and_separate_unit() {
     assert_eq!((caller.sibling, caller.armed), (5, 10));
     assert!(!caller.bulk(10));
     assert_eq!(caller.cause, Some(OuterLimit));
-    // The helper residual is unavailable until join, even after helper exit.
     let returned = outer - inner + helper.remaining.unwrap();
     assert_eq!(
         returned + helper.d + caller.d + caller.host + caller.sibling,
         outer
     );
 
-    // In a different schedule a sibling joins at a fuel checkpoint.
     let mut e = Entry::bounded(inner - grant);
     e.phase = SLICE - 6;
     e.on_slice = OnSlice::Refund(helper.remaining.unwrap());
@@ -446,7 +438,6 @@ fn nested_bound_and_separate_unit() {
 
 #[test]
 fn replay_cancellation_on_resumption() {
-    // Identical charge sites with batched work or single backedge steps.
     fn run(chunk: u64) -> Entry {
         let mut e = Entry::bounded(4096);
         e.phase = SLICE - 1025;

@@ -1,5 +1,3 @@
-//! Limits shared across the frames of one code-object decode.
-
 use std::{cell::Cell, fmt, mem::size_of, time::Instant};
 
 #[derive(Clone, Copy, Debug)]
@@ -64,13 +62,8 @@ impl From<DecodeError> for std::io::Error {
 
 pub type DecodeResult<T> = Result<T, DecodeError>;
 
-/// The decoder nesting every code format admits, bounding recursive decoder stack use.
 pub const NESTING: usize = 512;
 
-/// The limits of one decode attempt. The byte limit bounds the memory the
-/// attempt holds at once (launch.md "Admission", step 3): bytes are taken by a
-/// [`Debit`] for the allocation it funds and given back when that debit drops.
-/// Members, slots and nesting are cumulative or bounded work and never return.
 pub struct DecodeBudget {
     bytes: Cell<usize>,
     members: Cell<usize>,
@@ -100,9 +93,6 @@ impl DecodeBudget {
         }
     }
 
-    /// The budget for decoding one object of `len` listed bytes under the format's
-    /// nesting limit. Each member, slot and count takes at least one byte of the
-    /// object, so its length bounds them; live bytes stay under the process allowance.
     pub fn listed(len: usize) -> Self {
         Self::new(DecodeLimits {
             bytes: usize::MAX,
@@ -113,8 +103,6 @@ impl DecodeBudget {
         })
     }
 
-    /// A finite budget for test fixtures, generous enough for any fixture they build. Only
-    /// tests see it: production decodes are bounded by an envelope or a listed length.
     #[cfg(any(test, feature = "test-fixtures"))]
     pub fn fixture() -> Self {
         Self::new(DecodeLimits {
@@ -126,8 +114,6 @@ impl DecodeBudget {
         })
     }
 
-    /// The budget of a metered walk over a module this process built, which reads no
-    /// input: no limit applies to it.
     pub(crate) fn built() -> Self {
         Self::new(DecodeLimits {
             bytes: usize::MAX,
@@ -138,7 +124,6 @@ impl DecodeBudget {
         })
     }
 
-    /// A payer holding no bytes yet.
     pub fn debit(&self) -> Debit<'_> {
         Debit {
             budget: self,
@@ -200,10 +185,6 @@ impl DecodeBudget {
     }
 }
 
-/// Bytes of a [`DecodeBudget`] held for live allocations. Charge the
-/// allocations an owner keeps to that owner's debit; dropping the debit with
-/// them gives the bytes back. A growing vector is funded for both its old and
-/// new buffers until the old one is freed.
 #[must_use = "dropping a debit gives its bytes back"]
 pub struct Debit<'b> {
     budget: &'b DecodeBudget,
@@ -211,7 +192,6 @@ pub struct Debit<'b> {
 }
 
 impl<'b> Debit<'b> {
-    /// Another payer on the same budget, for allocations with their own lifetime.
     pub fn scratch(&self) -> Debit<'b> {
         Debit {
             budget: self.budget,
@@ -219,11 +199,6 @@ impl<'b> Debit<'b> {
         }
     }
 
-    /// Local admission can distribute body work when members, slots and deadline
-    /// are unbounded (live bytes and nesting may still be bounded, with each
-    /// worker's share reserved from the shared budget and serial fallback on
-    /// `DecodeLimit::Bytes`). Finite admission grants require disjoint work shares
-    /// and serial fallback on the original debit for precise refusals.
     pub fn local_worker_limits(&self, bytes: usize) -> Option<DecodeLimits> {
         let b = self.budget;
         (b.limit_members == usize::MAX && b.limit_slots == usize::MAX && b.deadline.is_none())
@@ -236,9 +211,6 @@ impl<'b> Debit<'b> {
             })
     }
 
-    /// Split the remaining work for a pack wave. The caller reserves the
-    /// live bytes and commits actual usage in order, or discards the wave
-    /// and runs serially if any share was too small.
     pub fn pack_worker_limits(&self, bytes: usize, packs: usize) -> DecodeLimits {
         let b = self.budget;
         DecodeLimits {
@@ -258,40 +230,32 @@ impl<'b> Debit<'b> {
         self.budget.bytes.get()
     }
 
-    /// Keep `other`'s bytes for as long as this payer.
     pub fn absorb(&self, other: Debit<'b>) {
         debug_assert!(std::ptr::eq(self.budget, other.budget));
         self.bytes.set(self.bytes.get() + other.bytes.replace(0));
     }
 
-    /// Bytes currently held by this debit.
     pub fn held_bytes(&self) -> usize {
         self.bytes.get()
     }
 
-    /// Live bytes currently held across the shared budget.
     pub fn used_bytes(&self) -> usize {
         self.budget.used_bytes()
     }
 
-    /// Peak live bytes observed across the shared budget.
     pub fn peak_bytes(&self) -> usize {
         self.budget.peak_bytes()
     }
 
-    /// Byte cap of the shared budget.
     pub fn limit_bytes(&self) -> usize {
         self.budget.limit_bytes()
     }
 
-    /// Return up to `amount` live bytes funded by this debit to the shared budget
-    /// when their backing allocations have been freed or deduplicated.
     pub fn refund(&self, amount: usize) {
         let held = self.bytes.get();
         self.release(amount.min(held));
     }
 
-    /// Construct a `DecodeLimit::Bytes` error for an overflowing size calculation.
     pub fn bytes_overflow(&self) -> DecodeLimit {
         DecodeLimit::Bytes {
             used: u64::MAX,
@@ -352,9 +316,6 @@ impl<'b> Debit<'b> {
         self.charge_bytes(bytes_of::<T>(count, self)?)
     }
 
-    /// Replace a buffer this payer funds at `old` bytes by one of `new` bytes.
-    /// Both are held while `grow` runs. The old bytes are given back once it
-    /// succeeds, and the new ones if it fails.
     pub(crate) fn regrow(
         &self,
         old: usize,
@@ -372,8 +333,6 @@ impl<'b> Debit<'b> {
         Ok(())
     }
 
-    /// Make room for `additional` more items in a vector this payer funds,
-    /// doubling its capacity so pushes stay amortised.
     pub fn reserve<T>(&self, vec: &mut Vec<T>, additional: usize) -> DecodeResult<()> {
         self.poll()?;
         if additional > vec.capacity() - vec.len() {
@@ -443,7 +402,6 @@ mod tests {
         held.charge_bytes(32).unwrap();
         assert_eq!(budget.used_bytes(), 32);
 
-        // 100 sequential per-body scratch charges of 96 bytes each stay under the 128-byte cap.
         for _ in 0..100 {
             let scratch = held.scratch();
             scratch.charge_bytes(96).unwrap();
@@ -452,12 +410,10 @@ mod tests {
         assert_eq!(budget.used_bytes(), 32);
         assert_eq!(budget.peak_bytes(), 128);
 
-        // Explicit refund returns freed/deduplicated bytes without dropping the debit.
         held.refund(16);
         assert_eq!(held.held_bytes(), 16);
         assert_eq!(budget.used_bytes(), 16);
 
-        // Exceeding bytes reports exact (used, limit) in Display.
         let err = held.charge_bytes(120).unwrap_err();
         assert_eq!(
             err,
@@ -468,7 +424,6 @@ mod tests {
         );
         assert!(err.to_string().contains("used=136, limit=128"), "{err}");
 
-        // Exceeding depth reports exact (used, limit).
         let err = held.check_depth(4).unwrap_err();
         assert_eq!(
             err,
@@ -477,13 +432,9 @@ mod tests {
         assert!(err.to_string().contains("used=4, limit=3"), "{err}");
     }
 
-    // 62743769: a listed decode bounds members and slots by the object's length, which a
-    // deep value does not exceed, so its nesting stops at NESTING alone: a static value
-    // nested one level deeper than the format allows is refused, not recursed into.
     #[test]
     fn listed_decode_refuses_a_static_nested_past_the_format() {
         use crate::static_data::{StaticValue, decode_value_object, encode_value_object};
-        // The frame is depth 1 and each value one more, so `depth` reaches that decoder depth.
         let nested = |depth: usize| {
             let value = (2..depth).fold(StaticValue::Bits(7), |inner, _| StaticValue::Fields {
                 case: None,

@@ -33,7 +33,6 @@ fn inferred() -> u64 {
 fn discard(take _: List[u64]) {}
 
 fn cleanup() -> u64 {
-    // Each list holds eight bytes. The next admits only if the previous one was freed.
     result.unwrap(
         bound bytes 8 {
             let first: List[u64] = list.with_capacity(1)

@@ -1,15 +1,8 @@
-//! MEM-30 depth steps: which rows a generated walk may visit at a depth the value
-//! chooses.
-
 use super::key_glue::{Code, Derive, KeyOp};
 use super::*;
 use hirsel_core_layout::{Body as ShapeBody, FieldTy, Row};
 
 impl Derive<'_> {
-    /// At a row that reaches itself, each call of its equality, order or hash walk
-    /// takes one step on entry, so a bound stops a walk whose depth the value chooses
-    /// before the stack does. Read-only glue holds nothing, so the failure leaves it
-    /// with no cleanup.
     pub(super) fn depth_step(&self, c: &mut Code, op: KeyOp, ty: TypeId) {
         if matches!(
             op,
@@ -22,8 +15,6 @@ impl Derive<'_> {
 }
 
 impl Cx<'_, '_, '_> {
-    /// Where a call of key glue `op` fails to: the walk of a recursive row takes
-    /// steps (map hashing reaches `Fold`), and the caller's cleanup runs.
     pub(super) fn key_fail(&mut self, op: KeyOp, n: NodeId) -> Option<BlockId> {
         let walks = matches!(
             op,
@@ -38,7 +29,6 @@ impl Cx<'_, '_, '_> {
     }
 }
 
-/// Whether a value of row `ty` can hold another of `ty`, through any field.
 pub(super) fn reaches_itself(types: &[Row], ty: TypeId) -> bool {
     let mut seen = Vec::new();
     let mut rows = vec![ty.0];

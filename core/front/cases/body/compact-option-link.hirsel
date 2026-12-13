@@ -1,6 +1,3 @@
-// MEM-10: an `Option[Link[U]]` field stores 0 for None, else the W-wide distance back
-// to its target, and reads as an optional view of the target. A list 1 -> 2 -> 3 built
-// back to front sums to 6 from its head, and the last node's next is None.
 // expect: run sum() = 6
 // expect: run tail() = 3
 @compact(u32)

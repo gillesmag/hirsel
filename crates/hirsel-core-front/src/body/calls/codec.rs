@@ -50,9 +50,6 @@ impl Cx<'_, '_, '_> {
             })
     }
 
-    /// A call of `std.codec.of` (SEM-10, EXPANSION 9.1) whose T is not a parameter: a
-    /// call of T's codec maker, std's for a scalar, String, List, Map, Option or Result. At a type parameter it is None, and the call stays a
-    /// call of `of`'s instance row, which substitution replaces by the instance's maker.
     pub(super) fn codec_of(
         &mut self,
         path: &DefPath,
@@ -68,14 +65,11 @@ impl Cx<'_, '_, '_> {
         if let TyKind::Param(_) = self.t.kind(ty) {
             return None;
         }
-        // A declared codec type's maker is the derived `<Name>$codec` at its arguments.
         if let TyKind::Adt(d, args) = self.t.kind(ty).clone()
             && let Some(maker) = self.p.decls[d.index()].codec().and_then(|c| c.maker)
         {
             return Some(self.emit_call(maker as usize, &args, vals, result, n));
         }
-        // A core List, Map, Option or Result's maker is std's `of_list` (`of_bytes` at u8) and the rest at
-        // its arguments, when theirs are built.
         if let TyKind::Adt(d, args) = self.t.kind(ty).clone()
             && let Some((maker, args)) = self.p.structural_codecs().maker(&self.t, d, &args)
         {
@@ -85,8 +79,6 @@ impl Cx<'_, '_, '_> {
             }
             return Some(self.emit_call(maker as usize, &args, vals, result, n));
         }
-        // A tuple, inline array or vector uses the structural maker on its type row; a
-        // vector's is `Inline[T, n]`'s (SEM-11).
         if let TyKind::Tuple(_) | TyKind::Array(..) | TyKind::Vector(_) = self.t.kind(ty) {
             let Some(row) = self.e.type_row(self.p, &mut self.t, ty) else {
                 self.gap(n, "codec type layout is not built");
@@ -102,7 +94,6 @@ impl Cx<'_, '_, '_> {
                 }
             });
         }
-        // A sibling read of `of` (`crate::SIBLING_READS`).
         let name = crate::decls::layout_name(&self.p.decls, &self.t, ty);
         let maker = templates::builtin_codec(&name).and_then(|maker| {
             let mut path = path.clone();
@@ -116,9 +107,6 @@ impl Cx<'_, '_, '_> {
         Some(self.emit_call(maker, &[], vals, result, n))
     }
 
-    /// Whether `of` at `ty` reaches a maker: a parameter's is its instance's; a tuple's,
-    /// or a List, Map, Option or Result's, is built when its arguments' are; a declared
-    /// codec type has its derived one.
     fn codec_built(&mut self, ty: TyId) -> bool {
         let mut ty = ty;
         while let TyKind::Anchored(x, _) | TyKind::View(x) = *self.t.kind(ty) {
@@ -145,7 +133,6 @@ impl Cx<'_, '_, '_> {
             }
         }
     }
-    /// A call of the maker row `maker`, `() -> Codec[T]`, whose result has type `result`.
     pub(super) fn call_maker(&mut self, maker: FuncId, result: TyId, n: NodeId) -> Option<ValueId> {
         if !self.live() {
             return None;
@@ -172,7 +159,6 @@ impl Cx<'_, '_, '_> {
     }
 }
 
-/// Whether `path` is `std.codec.of`, whose calls name a maker per instance.
 pub(in crate::body) fn is_codec_of(path: &DefPath) -> bool {
     path.0.name == "of" && path.0.package.name == "std" && path.0.modules == ["codec"]
 }

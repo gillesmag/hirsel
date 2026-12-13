@@ -1,11 +1,8 @@
-//! Resolve cgroup v2 mount and membership data.
 use std::{
     io,
     path::{Path, PathBuf},
 };
 
-/// A process's resolved cgroup v2 directory together with the cgroup2 mount
-/// point that roots its hierarchy.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Resolved {
     pub mount_root: PathBuf,
@@ -13,9 +10,7 @@ pub struct Resolved {
 }
 
 impl Resolved {
-    /// Ancestor cgroup directories from [`Self::directory`] up to and including
-    /// [`Self::mount_root`], stopping at the cgroup2 mount root rather than
-    /// walking into `/sys/fs`, `/sys`, or `/`.
+    /// Stops at `mount_root` rather than walking into `/sys/fs`, `/sys`, or `/`.
     pub fn ancestors(&self) -> impl Iterator<Item = &Path> {
         self.directory
             .ancestors()
@@ -23,18 +18,12 @@ impl Resolved {
     }
 }
 
-/// The directory of the cgroup a `/proc/<pid>/cgroup` text names, under the cgroup2 mount
-/// of a `/proc/self/mountinfo` text whose root holds it: the mount point joined with the
-/// cgroup path less that mount's root, so a relocated or namespaced mount resolves. With
-/// several such mounts, the one with the longest root, and the first of those. No cgroup v2
-/// membership or no cgroup2 mount is `Unsupported`; a membership outside every cgroup2
-/// mount's root is `NotFound`.
+/// Picks the cgroup2 mount with the longest matching root (first on tie).
+/// Returns `Unsupported` with no v2 membership/mount, or `NotFound` if outside every mount root.
 pub fn resolve(mountinfo: &str, cgroup: &str) -> io::Result<PathBuf> {
     resolve_mounted(mountinfo, cgroup).map(|resolved| resolved.directory)
 }
 
-/// Like [`resolve`], also returning the cgroup2 mount root so callers walking
-/// ancestor limits never probe directories outside the cgroup2 mount.
 pub fn resolve_mounted(mountinfo: &str, cgroup: &str) -> io::Result<Resolved> {
     let unsupported = |why| io::Error::new(io::ErrorKind::Unsupported, why);
     let path = cgroup
@@ -97,7 +86,6 @@ pub fn resolve_mounted(mountinfo: &str, cgroup: &str) -> io::Result<Resolved> {
     }
 }
 
-/// A mountinfo path field, whose space, tab, newline and backslash are octal escapes.
 fn unescape(field: &str) -> PathBuf {
     use std::os::unix::ffi::OsStringExt as _;
     let bytes = field.as_bytes();

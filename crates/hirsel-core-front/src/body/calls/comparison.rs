@@ -1,5 +1,3 @@
-//! Failure-only evidence. Probes instantiate the same matcher with () so they
-//! neither retain a failed trial nor construct paths on eventual success.
 use super::*;
 use hirsel_core_resolve::comparison::{
     CallEvidence, ComparisonSite, Component, Constraint, Difference, Operand,
@@ -33,7 +31,6 @@ pub(in crate::body) struct Failure {
     found: TyId,
     expected: TyId,
     reason: Reason,
-    // Built from the leaf outwards, reversed once at the refusal.
     path: Vec<Component>,
     visits: usize,
     partial: bool,
@@ -76,8 +73,6 @@ impl Failure {
     }
 }
 
-/// A checked argument's direct function reference. A descriptor wrapper
-/// contributes a type argument to the path, but no parameter of its own.
 struct Callback<'a> {
     function: &'a FnDecl,
     wrapped: bool,
@@ -113,7 +108,6 @@ impl Cx<'_, '_, '_> {
         s: &mut [Option<TyId>],
         roots: &[Option<TyId>],
     ) -> Result<(), E> {
-        // Never constrains nothing at the top level, but is a type inside a pattern.
         if at == NEVER || (pt == at && roots.is_empty() && !has_param(&self.t, pt)) {
             return Ok(());
         }
@@ -184,8 +178,6 @@ impl Cx<'_, '_, '_> {
         Some(Callback { function, wrapped })
     }
 
-    /// The fixed-type path uses equality on nested components. At the outer
-    /// callable LANG-13 compares parameters, result, directional marks, kind.
     #[cold]
     pub(in crate::body) fn fixed_failure(&self, found: TyId, expected: TyId) -> Box<Failure> {
         let mut failure = Box::<Failure>::reject(found, expected, Reason::Type);
@@ -301,8 +293,6 @@ impl Cx<'_, '_, '_> {
         })
     }
 
-    /// Search only occurrences of this callee's formal, paired with a known
-    /// operand. Equality of the concrete type alone never establishes a link.
     fn occurrence(
         &self,
         failure: &mut Failure,
@@ -486,9 +476,6 @@ impl Cx<'_, '_, '_> {
         }));
     }
 
-    /// Only a direct operand which was constrained through its result
-    /// participates. A closure body, independent sibling or explicit pin
-    /// cannot carry a demand through this edge.
     #[cold]
     pub(super) fn explain_nested_results(
         &mut self,
@@ -569,7 +556,6 @@ impl Cx<'_, '_, '_> {
             return;
         };
         let index = args.iter().position(|&a| a == arg);
-        // A refusal inside a nested expression is not an argument refusal.
         if index.is_none() && arg != n {
             return;
         }
@@ -691,8 +677,6 @@ impl Cx<'_, '_, '_> {
                 evidence.expected.label = format!("the result requires {expected}");
             } else {
                 evidence.origin = Constraint::Unknown;
-                // The same formal must occur at both positions of this exact
-                // call. No assumption about which sibling inference visited first.
                 for (j, (&a, p)) in args.iter().zip(&g.params).enumerate() {
                     if failure.partial || !failure.visit() {
                         break;

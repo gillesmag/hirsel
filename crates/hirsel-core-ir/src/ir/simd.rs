@@ -1,6 +1,5 @@
 use super::*;
 
-/// Indices into two consecutive packets, in result-lane order.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum LaneMap {
     Two([u8; 2]),
@@ -47,7 +46,6 @@ pub enum SimdTernaryOp {
     Select,
 }
 
-/// The vector value operations of SEM-11.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum SimdOp {
     WrappingAdd,
@@ -244,8 +242,6 @@ impl SimdOp {
         )
     }
 
-    /// Result of a register operation typed from its first packet. For
-    /// from_int the destination precision comes from the expected type.
     pub fn packet_result(
         self,
         input: super::Vector,

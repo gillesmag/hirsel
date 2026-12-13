@@ -1,4 +1,3 @@
-//! Canonical table interning for producers.
 use super::*;
 use hirsel_core_layout::{PtRef, RefMap, SigRef, TypeRef};
 
@@ -55,7 +54,6 @@ fn remap_signature(sig: &mut Signature, pts: &[PtId]) {
 }
 
 impl Module {
-    /// Intern a pointee row in first-occurrence order.
     pub fn intern_pointee(&mut self, pointee: Pointee) -> PtId {
         if let Some(i) = self.pointees.iter().position(|p| *p == pointee) {
             return PtRef(i as u32);
@@ -65,7 +63,6 @@ impl Module {
         id
     }
 
-    /// Intern a signature row in first-occurrence order.
     pub fn intern_signature(&mut self, signature: Signature) -> SigId {
         if let Some(i) = self.signatures.iter().position(|s| *s == signature) {
             return SigId(i as u32);
@@ -75,9 +72,6 @@ impl Module {
         id
     }
 
-    /// Merge equal signature and pointee rows in first-occurrence order and rewrite every
-    /// reference in the module's rows, statics, pointees, signatures, functions and bodies.
-    /// Returns whether any signature or pointee table entry was merged or renumbered.
     pub fn intern(&mut self) -> bool {
         if self.signatures.len() <= 1 && self.pointees.len() <= 1 {
             return false;

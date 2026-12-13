@@ -3,8 +3,6 @@ use super::*;
 type Covered = HashSet<(Vec<TyId>, Vec<u32>)>;
 
 impl Cx<'_, '_, '_> {
-    /// Constructor specialization as in rustc_pattern_analysis::usefulness. The
-    /// matrix is flat and recursion uses ranges into reusable per-body arenas.
     pub(super) fn pattern_missing(&mut self, start: usize, ty: TyId) -> Option<String> {
         if mentions_error(&self.t, ty) {
             return None;
@@ -28,9 +26,6 @@ impl Cx<'_, '_, '_> {
         if width == 0 {
             return (rows.len == 0).then(Vec::new);
         }
-        // Split just the column under inspection. Independent choices in later
-        // fields stay in the row. Different heads can leave the same remaining
-        // coverage problem (e.g. a tuple of `false | true` fields).
         if rows
             .get(&self.patterns.matrix)
             .unwrap()
@@ -71,8 +66,6 @@ impl Cx<'_, '_, '_> {
         if wild {
             self.patterns.heads.push(Head::Any);
         } else if let Some((lo, hi)) = self.pattern_domain(ty) {
-            // Split intervals only where a pattern starts or ends, never enumerate
-            // an integer domain. Char's surrogate hole has no inhabitants.
             let mut at = lo;
             while at <= hi {
                 if ty == scalar(Scalar::Char) && at == 0xd800 {
@@ -110,7 +103,6 @@ impl Cx<'_, '_, '_> {
                 },
                 TyKind::Never => {}
                 TyKind::Tuple(_) | TyKind::Unit => self.patterns.heads.push(Head::Product(None)),
-                // A finite set of string or byte literals leaves other values uncovered.
                 _ => self.patterns.heads.push(Head::Any),
             }
         }
@@ -170,8 +162,6 @@ impl Cx<'_, '_, '_> {
                 }
             }
             let sub = PoolRange::new(matrix as u32, (self.patterns.matrix.len() - matrix) as u32);
-            // Width zero still needs to distinguish a matching empty row from no
-            // matching row. An empty constructor is covered if some row survived.
             let result = if arity + width == 1 && survived {
                 None
             } else {

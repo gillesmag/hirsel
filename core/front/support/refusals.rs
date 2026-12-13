@@ -1,14 +1,11 @@
-//! A case's diagnostic expectations compared with the refusals a check reported. The
-//! compiler corpus and the refusal cases of `hirsel test` (PROG-4) both decide a case here.
 use super::case_source::{DiagnosticExpectation, expectations};
 
-/// One reported refusal, with its sites written the way a case writes them.
 pub struct Found {
     pub rule: String,
-    /// The primary site as `LINE:COL`.
+    /// Primary site as `LINE:COL`.
     pub at: String,
     pub message: String,
-    /// Each causal site: `LINE:COL` in the case's own file, else the module that holds it.
+    /// Each causal site: `LINE:COL` in the case's own file, else the owning module.
     pub causes: Vec<String>,
     pub declared: Option<String>,
     pub required: Option<String>,
@@ -17,19 +14,12 @@ pub struct Found {
 
 pub struct Compared<'a> {
     pub failures: Vec<String>,
-    /// How many `// expect:` lines the source has.
     pub expectations: usize,
-    /// How many of them are `refuse` lines.
     pub refusals: usize,
-    /// The expectations that state no diagnostic, left for the caller to read.
     pub rest: Vec<&'a str>,
 }
 
-/// The refusals must be exactly the `refuse` lines, and each `cause` and `compared` line
-/// must hold. A `message` line names text the message of the refusal it names contains.
-/// With `complete`, the corpus's PROG-7 obligation, every refusal that has causal sites
-/// also states them in a `cause` line and every one that compares two facts states them
-/// in a `compared` line.
+/// With `complete`, every reported causal site and compared pair must be stated explicitly.
 pub fn compare<'a>(source: &'a str, found: &[Found], complete: bool) -> Compared<'a> {
     let mut want_refusals = vec![];
     let mut want_causes = vec![];

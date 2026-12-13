@@ -1,5 +1,3 @@
-// A spawned task sends a request on its owned socket and waits for the peer's
-// response to be readable. The run itself serves the virtual Net provider.
 // expect: run host_io_ready(1) = 5
 fn net_answer(mut s: Served[NetOp], take c: Call[NetOp], r: NetReply) -> bool {
     match provide.reply(mut s, take c, provide.net_reply(r)) {

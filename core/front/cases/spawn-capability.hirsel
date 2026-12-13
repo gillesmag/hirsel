@@ -1,6 +1,4 @@
 // expect: run go(0,0) = 7
-// A capability moved into a spawned task is one handle word in the callable's
-// payload row; the spawn is emitted (not dropped) and the child's 7 is joined.
 fn child(take out: Stdout) -> u64 {
     7u64
 }

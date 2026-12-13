@@ -1,5 +1,3 @@
-// SEM-5: update invokes the callback once at the found entry's value place.
-// Missing keys do not invoke f, insert or admit. Cleanup keeps the same owner.
 // expect: run counter() = 17
 // expect: run owners() = 9 trace 9
 fn counter() -> u64 {

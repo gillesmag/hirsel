@@ -23,7 +23,6 @@ impl VirtualCell {
         };
         (calls, handles, used, next, *vocab)
     }
-    /// The oldest queued call or Released notice.
     pub(super) fn queued(&self) -> Option<Queued> {
         let VirtualCell::Port { calls, handles, .. } = self else {
             unreachable!("a port")
@@ -70,8 +69,6 @@ impl VirtualCell {
             }
         }
     }
-    /// A Close call ends: a server that took it knows the file is gone; one
-    /// that never saw it learns by `Released`.
     pub(super) fn closed_call(&mut self, id: u64) {
         let (calls, handles, used, next, vocab) = self.port();
         let Some(call) = calls.get(&id) else {
@@ -90,7 +87,6 @@ impl VirtualCell {
             *next += 1;
         }
     }
-    /// Settle an unsettled call; returns its caller.
     pub(super) fn settle(&mut self, id: u64, answer: Vec<u64>) -> Option<usize> {
         let (calls, ..) = self.port();
         let call = calls.get_mut(&id)?;
@@ -166,8 +162,6 @@ impl Machine<'_> {
         a: &[u64],
     ) -> X<Vec<u64>> {
         self.check_cancel(t).inspect_err(|_| {
-            // A close cancelled before issue still ends the file: the server
-            // learns by Released (native `host_file` CLOSE under a shield).
             if op == HostOp::Close {
                 self.port_release(a[0]);
             }
@@ -184,7 +178,6 @@ impl Machine<'_> {
             let (_, _, len, cap) = m.carrier(carrier);
             cap.saturating_sub(len)
         };
-        // The caller-side checks of every provider's entry (native `drive`).
         match op {
             HostOp::Mkdtemp | HostOp::Mkstemp if spare(self, a[1]) < 32 => {
                 return Err(Stop::Cause("Bounds"));
@@ -344,10 +337,6 @@ impl Machine<'_> {
         vec![CELL_BASE + cell as u64, 0, 0, 0]
     }
 
-    /// MEM-24: the limit `l` ends; withdraw the cells charged to it. Their
-    /// waits are readied: a deadline passes, a stop and an idle wake, and the
-    /// operation then fails with Bounds, as every later one on the cell does.
-    /// A port is sealed, its calls settle as withdrawn and its room is freed.
     pub(super) fn withdraw_cells(&mut self, l: &Limit) {
         let world = &mut self.host.world;
         let ending: Vec<usize> = world
@@ -422,15 +411,12 @@ impl Machine<'_> {
         self.store(carrier + 8, 8, capacity as u64);
         Ok(vec![])
     }
-    /// The `provide` rows, and Clock, Random and Process operations on a cell.
     pub(super) fn provide(&mut self, t: &Task, op: HostOp, a: &[u64]) -> Option<X<Vec<u64>>> {
         let ok = |value: u64, written: u64| vec![value, 0, 0, written];
         if matches!(
             op,
             HostOp::ProvideClock | HostOp::ProvideRandom | HostOp::ProvideProcess
         ) {
-            // A cell holds PROVIDE_CELL until its limit ends (MEM-24); a
-            // refusal answers 0 with the available bytes.
             let payer = t.limits.last().unwrap();
             let charge = hirsel_core_layout::charge::PROVIDE_CELL;
             if let Err(available) = self.admit(payer, charge) {
@@ -442,8 +428,6 @@ impl Machine<'_> {
                 .cell_charges
                 .insert(self.host.world.cells.len(), held);
         }
-        // An operation on a withdrawn cell fails with Bounds at issue, and so
-        // does a wait its withdrawal readied.
         let on_cell = matches!(
             op,
             HostOp::ClockAdvance
@@ -556,7 +540,6 @@ impl Machine<'_> {
                 };
                 ok(u64::from(terminal), 0)
             }
-            // A port answers its own size; the model world's host streams give none.
             HostOp::StdoutSize | HostOp::StderrSize => match self.cell(a[0]) {
                 Some(c) => match self.host.world.cells[c] {
                     VirtualCell::Port { size, .. } => ok(size, 0),
@@ -573,8 +556,6 @@ impl Machine<'_> {
                 ok(calls[&id].words.get(a[1] as usize).copied().unwrap_or(0), 0)
             }
             HostOp::CallSecret => {
-                // A new designation charged as `secret.narrow`; any call but
-                // a SendSecret fails the server (native `call_secret`).
                 let (c, id) = Self::call_of(a[0]);
                 let (calls, ..) = self.host.world.cells[c].port();
                 let Some(secret) = calls[&id]
@@ -598,8 +579,6 @@ impl Machine<'_> {
                 return Some(self.read_call_payload(a[0], a[1], a[2], a[3]));
             }
             HostOp::PortFill => {
-                // Stage reply bytes in the room, at most the call's offer; a
-                // room too short refuses with error tag 1 (MEM-21).
                 let (c, id) = Self::call_of(a[1]);
                 let (bytes, ..) = self.carrier(a[2]);
                 if self
@@ -897,7 +876,6 @@ impl Machine<'_> {
     }
 }
 
-/// A sealed port's answer: `Closed`, or a Net's `Reset`.
 pub(super) fn port_closed(vocab: Vocab, op: u64) -> [u64; 5] {
     let error = match vocab {
         Vocab::Net => 5,
@@ -906,8 +884,6 @@ pub(super) fn port_closed(vocab: Vocab, op: u64) -> [u64; 5] {
     };
     [0, error, 0, 0, 0]
 }
-/// A port outcome shaped as the host model's row for the call's operation:
-/// a Stat's carries the kind, a Net Listen's or Accept's an address.
 pub(super) fn port_outcome(vocab: Vocab, op: u64, v: [u64; 5]) -> Vec<u64> {
     port_reply_outcome(vocab, op, v, 0)
 }
@@ -925,24 +901,18 @@ pub(super) fn port_reply_outcome(vocab: Vocab, op: u64, v: [u64; 5], inode: u64)
         _ => v[..4].to_vec(),
     }
 }
-/// A withdrawn port's operation: a close succeeds, all else fails with Bounds.
 pub(super) fn withdrawn_call(vocab: Vocab, op: u64) -> X<Vec<u64>> {
     let close = vocab == Vocab::Dir && op == DirOp::Close.word();
     close.then(|| vec![0; 4]).ok_or(Stop::Cause("Bounds"))
 }
-/// A settled call's answer to its caller; a withdrawn port's fails with Bounds.
 pub(super) fn answered(answer: Vec<u64>) -> X<Vec<u64>> {
     Some(answer)
         .filter(|a| *a != WITHDRAWN_ANSWER)
         .ok_or(Stop::Cause("Bounds"))
 }
 
-/// A withdrawn port's call answer: its caller fails with Bounds.
 pub(super) const WITHDRAWN_ANSWER: Vec<u64> = Vec::new();
 
-/// Seal a port whose limit ended (native `Port::withdraw`): every unsettled
-/// call settles as withdrawn and the room is freed. A `Call` the server holds
-/// stays until it is dropped or replied to. Answers the tasks to ready.
 fn withdraw_port(port: &mut VirtualCell) -> (Vec<usize>, Vec<shared::DetachedOwner>) {
     let ids: Vec<u64> = port.port().0.keys().copied().collect();
     let mut ready = Vec::new();

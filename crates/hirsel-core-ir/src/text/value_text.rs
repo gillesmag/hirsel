@@ -1,4 +1,3 @@
-//! A static value as the text form prints it.
 use super::*;
 
 pub(super) fn static_value(value: &StaticValue) -> String {
@@ -19,7 +18,6 @@ pub(super) fn static_value(value: &StaticValue) -> String {
     }
 }
 
-/// A constant's bits as text: decimal for integers, bool and char; hex bits for floats.
 pub(super) fn constant(t: Ty, bits: u64) -> String {
     match t {
         Ty::Scalar(Scalar::Bool) => (if bits == 0 { "false" } else { "true" }).into(),

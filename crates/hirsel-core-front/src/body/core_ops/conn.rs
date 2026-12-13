@@ -1,12 +1,9 @@
-//! Units and connections (CONC-15, CONC-17): `task.spawn_unit` and the `conn`
-//! module, lowered onto their runtime rows.
 use super::*;
 
 const WORD: Ty = Ty::Scalar(Scalar::U64);
 const BYTE: Ty = Ty::Scalar(Scalar::U8);
 
 impl Cx<'_, '_, '_> {
-    /// Dispatch unit, `Cores`, and connection kernels handled in this module.
     pub(super) fn runtime_unit_kernel(
         &mut self,
         kernel: Kernel,
@@ -66,7 +63,6 @@ impl Cx<'_, '_, '_> {
         }
     }
 
-    /// `conn.new[T](cap, bytes b)`: charge `64 + cap × size(T) + b`.
     pub(super) fn runtime_conn_new(
         &mut self,
         item: TyId,
@@ -117,8 +113,6 @@ impl Cx<'_, '_, '_> {
         )
     }
 
-    /// `conn.send` and `conn.try_send`. The runtime leaves a closed or full item
-    /// in its place, and the error then owns it, as a channel send's does.
     pub(super) fn runtime_conn_send(
         &mut self,
         wait: bool,
@@ -150,11 +144,9 @@ impl Cx<'_, '_, '_> {
                     return;
                 };
                 if wait {
-                    // Closed[T] = Closed(T)
                     cx.runtime_case_payload(to, 0, item, value, n);
                     return;
                 }
-                // SendError[T] = Full(T) | Closed(T); the row answers 2 for full.
                 let Some(full) = cx.runtime_compare(BYTE, outcome, 2, n) else {
                     return;
                 };
@@ -173,8 +165,6 @@ impl Cx<'_, '_, '_> {
         )
     }
 
-    /// `conn.receive` (`InboxError = Closed | Capacity(Capacity)`) and
-    /// the polling and deadline forms (`InboxPoll = Empty | Closed | Capacity(Capacity)`).
     pub(super) fn runtime_conn_receive(
         &mut self,
         wait: bool,
@@ -212,7 +202,6 @@ impl Cx<'_, '_, '_> {
                 else {
                     return;
                 };
-                // The error's cases in order, and the row's outcome for each.
                 let cases: &[u64] = if wait { &[1, 2] } else { &[3, 1, 2] };
                 let capacity_case = cases.len() as u32 - 1;
                 let join = cx.new_block(&[]);
@@ -252,7 +241,6 @@ impl Cx<'_, '_, '_> {
         )
     }
 
-    /// `cores.split`: attenuate `c` by `n` unlent cores into a new owned `Cores` resource.
     pub(super) fn runtime_cores_split(
         &mut self,
         cores: ValueId,
@@ -289,8 +277,6 @@ impl Cx<'_, '_, '_> {
         )
     }
 
-    /// `task.spawn_unit` and `task.spawn_unit_on`: `task.spawn`'s operands and
-    /// entry glue, with the runtime answering which admission refused (CONC-15).
     #[allow(clippy::too_many_arguments)]
     pub(super) fn runtime_spawn_unit(
         &mut self,

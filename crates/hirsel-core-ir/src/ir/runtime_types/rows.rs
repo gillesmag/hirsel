@@ -1,5 +1,3 @@
-//! Row predicates the runtime-op typing asks of a declared row.
-
 use crate::ir::{Module, PlaceTy, Scalar, Ty, TypeId};
 use hirsel_core_layout::{Body as ShapeBody, FieldTy, Handle, Repr, TypeRef};
 

@@ -425,7 +425,6 @@ fn compact_reader_rejects_unversioned_and_incompatible_modules() {
     let prefix = ModuleFormat::PREFIX;
     assert_eq!(&bytes[..prefix.len()], &prefix);
     assert!(encoding::read_compact::<Module>(&bytes).is_ok());
-    // An empty unversioned module is the same ten empty row vectors.
     assert!(encoding::read_compact::<Module>(&bytes[prefix.len()..]).is_err());
     bytes[3] -= 1;
     assert!(encoding::read_compact::<Module>(&bytes).is_err());

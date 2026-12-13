@@ -1,6 +1,3 @@
-//! PACK-17 registration kinds and their checked operations.
-
-/// Wire tags for registration rows and their checked operation families.
 macro_rules! registration_kinds {
     ($($kind:ident = $kind_tag:literal { $($op:ident = $op_tag:literal),+ }),+ $(,)?) => {
         #[derive(Clone, Copy, Debug, Eq, PartialEq)]

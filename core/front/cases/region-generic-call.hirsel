@@ -1,5 +1,4 @@
 // expect: accept
-// MEM-6: the callee's region index follows T, while the caller's starts at zero.
 fn consume[T, in r](take x: Writer[T, in r]) {}
 
 fn forward[in r](take x: Writer[u64, in r]) {

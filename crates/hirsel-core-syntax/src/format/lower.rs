@@ -101,7 +101,6 @@ pub(super) fn document(file: &SyntaxFile) -> (Arena<'_>, Doc) {
     (lower.arena, root)
 }
 
-// Find the innermost delimited group whose full syntax contains the selection.
 #[cfg(feature = "formatter")]
 pub(super) fn group(file: &SyntaxFile, selection: Span) -> Option<super::Formatted> {
     let item = file
@@ -273,7 +272,7 @@ impl<'a> Lower<'a> {
                 parts.last_mut().unwrap().right = Spacing::TupleIndex;
             }
             Arm if self.token_kind(first) == TokenKind::Pipe => {
-                // LANG-18's mapper pipes attach on the pattern side only.
+                // Mapper pipes attach on the pattern side only.
                 parts[0].right = Spacing::Tight;
                 parts[2].left = Spacing::Tight;
             }
@@ -299,7 +298,7 @@ impl<'a> Lower<'a> {
             else {
                 unreachable!("the parser assigns binary nodes only to binary continuation tokens")
             };
-            // A leading minus starts a new statement or match arm (LANG-4).
+            // A leading minus starts a new statement or match arm.
             self.chain(precedence, parts[0], &parts[1..], operator == sym::MINUS)
         } else if node.kind == Projection || node.kind == Try && children.len() == 2 {
             self.chain(12, parts[0], &parts[1..], false)

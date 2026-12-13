@@ -1,7 +1,5 @@
 use super::*;
 
-/// Canonical core definitions the checker may read for a cooked format field.
-/// Resolution records these signature dependencies once per containing item.
 #[derive(Clone, Copy)]
 pub enum FormatFunction {
     BytebufHexChunk,

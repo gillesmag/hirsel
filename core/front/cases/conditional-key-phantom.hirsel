@@ -1,5 +1,4 @@
 // expect: accept
-// OWN-4: an unused argument cannot remove a declared bound, even through Id.
 type Entry {
     name: String
 }

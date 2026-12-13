@@ -1,4 +1,3 @@
-//! Current source bindings for native diagnostics, separate from semantic bodies.
 use hirsel_core_ids::{ContentHash, DefPath};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -10,7 +9,6 @@ pub use native::*;
 pub struct SourceMap {
     pub files: Vec<SourceFile>,
     pub items: BTreeMap<DefPath, ItemSource>,
-    /// Exact coordinates of annex positions, by file and then dense ordinal.
     pub points: BTreeMap<String, Vec<(u32, u32)>>,
 }
 
@@ -28,10 +26,6 @@ pub struct ItemSource {
 }
 
 impl SourceMap {
-    /// The site word of each file's first byte, in file order: 1, then each
-    /// file starts one past the previous file's end, so a site at a file's end
-    /// stays in that file. Refuses sources whose last site would reach
-    /// `SITE_END`; a site word is never truncated.
     pub fn site_starts(&self) -> Result<Vec<u64>, String> {
         let mut next = 1u64;
         let starts = self
@@ -55,9 +49,6 @@ impl SourceMap {
         }
         Ok(starts)
     }
-    /// Each item's first site word (`site_starts` plus its file offset), 0 for
-    /// an item these sources do not bind. A cause anchored `start` bytes into
-    /// item `i` has the site word `sites[i] + start`, as a linked native unit's.
     pub fn item_sites(&self, items: &[DefPath]) -> Result<Vec<u64>, String> {
         let starts = self.site_starts()?;
         Ok(items
@@ -69,7 +60,6 @@ impl SourceMap {
             })
             .collect())
     }
-    /// Index this source snapshot once for repeated position lookups.
     pub fn positions(&self) -> SourcePositions<'_> {
         let files = self
             .files
@@ -95,7 +85,6 @@ impl SourceMap {
     }
 }
 
-/// Position lookup for a borrowed source snapshot.
 pub struct SourcePositions<'a> {
     map: &'a SourceMap,
     files: Vec<(Arc<str>, FilePositions<'a>)>,
@@ -107,8 +96,6 @@ enum FilePositions<'a> {
 }
 
 impl SourcePositions<'_> {
-    /// Resolve an item-relative source offset. Lines and Unicode scalar
-    /// columns start at one, and a tab counts as one.
     pub fn position(&self, item: &DefPath, start: u32) -> Option<(&SourceFile, u32, u32)> {
         let (index, line, column) = self.item_position(item, start)?;
         Some((&self.map.files[index], line, column))
@@ -134,7 +121,6 @@ impl SourcePositions<'_> {
         Some((index, line, column))
     }
 
-    /// Resolve a file-relative byte offset or annex ordinal.
     pub fn file_position(&self, index: usize, offset: usize) -> Option<(u32, u32)> {
         let (line, column) = match &self.files[index].1 {
             FilePositions::Ordinals(points) => *points.get(offset)?,
@@ -155,8 +141,6 @@ fn has_local_site(item: &DefPath) -> bool {
     !item.package_is("core", "1")
 }
 
-/// The items a failure anchor in `module` names, outside core@1 (whose anchors
-/// a native unit never emits): the items whose first sites a run needs.
 pub fn anchored_items(module: &crate::Module) -> Vec<DefPath> {
     let anchors = module
         .functions
@@ -185,9 +169,6 @@ pub(crate) fn named_items<'a>(
         .collect()
 }
 
-/// Sources for a module that has none: one blank file per item, each one byte
-/// longer than the item's furthest anchor, so distinct anchors keep distinct
-/// site words (a program can compare `Site`s) under the one dense encoding.
 pub fn module_sources(module: &crate::Module) -> SourceMap {
     let mut ends = vec![0u32; module.items.len()];
     for body in module.functions.iter().filter_map(|f| f.body.as_ref()) {
@@ -227,16 +208,12 @@ pub fn module_sources(module: &crate::Module) -> SourceMap {
     }
 }
 
-/// Each item's first site word under `module_sources`.
 pub fn module_sites(module: &crate::Module) -> Vec<u64> {
     module_sources(module)
         .item_sites(&module.items)
         .expect("a module's anchors fit the site bound")
 }
 
-/// A cached native unit addresses this item's linked site, plus the anchor's
-/// item-relative start. The fresh entry unit defines the symbol as the item's
-/// first site word (`SourceMap::site_starts` plus its file offset).
 pub fn site_symbol(item: &DefPath) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let hash = item.fingerprint();
@@ -272,16 +249,9 @@ pub struct ReleaseSite {
     pub item: DefPath,
     pub start: u32,
     pub ordinal: u32,
-    /// The partition the site's code is in, by its label
-    /// ([`release_partition_label`]).
     pub partition: Option<u64>,
 }
 
-/// A release partition's label: the leading 64 bits of the link symbol
-/// ([`crate::symbol`]) of its first body. A partition of the same bodies has
-/// the same label in every unit; two partitions of one unit start at distinct
-/// bodies, whose code hashes share their first 64 bits with negligible odds
-/// (and two sites of one name would stop the link).
 pub fn release_partition_label(first: &str) -> u64 {
     first
         .get(1..17)
@@ -289,11 +259,6 @@ pub fn release_partition_label(first: &str) -> u64 {
         .expect("a body's link symbol is its code hash")
 }
 
-/// The item whose release sites `item`'s are numbered among. A recipe unit
-/// binds each of its distinct sites to its own item, `unit/<symbol>/<n>`, with
-/// `n` counting every anchored site; its release sites are numbered across the
-/// unit, so a site added or removed before a failing one renames none of the
-/// unit's code. Any other item numbers its own.
 pub fn release_site_owner(item: &DefPath) -> DefPath {
     let mut owner = item.clone();
     if numbers_unit_sites(item) {
@@ -303,14 +268,10 @@ pub fn release_site_owner(item: &DefPath) -> DefPath {
     owner
 }
 
-/// Whether `item` is a recipe unit's site item, whose owner
-/// ([`release_site_owner`]) is another item.
 pub fn numbers_unit_sites(item: &DefPath) -> bool {
     matches!(item.0.modules.as_slice(), [unit, _] if unit == "unit")
 }
 
-/// Synthetic DWARF file identity for release-code locations numbered by
-/// the instructions that use them. The link binds those ordinals to sources.
 pub fn release_debug_owner(item: &DefPath, partition: Option<u64>) -> DefPath {
     let mut owner = release_site_owner(item);
     owner.item_mut().modules.insert(0, "$debug".into());
@@ -323,8 +284,6 @@ pub fn release_debug_owner(item: &DefPath, partition: Option<u64>) -> DefPath {
     owner
 }
 
-/// The symbol of the site numbered `ordinal` among those of `item`'s owner
-/// ([`release_site_owner`]).
 pub fn release_site_symbol(item: &DefPath, ordinal: u32, partition: Option<u64>) -> String {
     let owner = site_symbol(&release_site_owner(item));
     match partition {
@@ -333,11 +292,6 @@ pub fn release_site_symbol(item: &DefPath, ordinal: u32, partition: Option<u64>)
     }
 }
 
-/// SITES.md 6(b): whether a function reads its caller's site. Only a core@1
-/// definition or a generated one (a `$` in its name, which no source identifier
-/// has) does; every other body anchors each failure in its own item. Engines and the
-/// evaluator read it from the callee's identity, never from its body, so a caller,
-/// a library and an application agree without a stored fact.
 pub fn inherits_site(instance: &crate::InstanceKey) -> bool {
     !has_local_site(&instance.definition) || instance.definition.0.name.contains('$')
 }

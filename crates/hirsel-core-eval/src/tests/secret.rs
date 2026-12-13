@@ -12,8 +12,6 @@ fn unwrap_payload_provenance() {
         .unwrap();
     assert_eq!(&sealed[1..], &[0; 3]);
     let known = sealed[0];
-    // The evaluator has no entry Secret grant loader. Supply its host-owned KEK
-    // at startup, then exercise the guest's ordinary host operations.
     let host = machine.store_sealed(
         SecretPolicy::parse("wrap").unwrap(),
         Zeroizing::new(vec![0x53; 32]),
@@ -42,7 +40,6 @@ fn unwrap_payload_provenance() {
     let private = call(HostOp::SecretUnwrap, &[host, private_blob, policy]);
     assert_eq!(&restored[1..], &[0; 3]);
     assert_eq!(&private[1..], &[0; 3]);
-    // Flipping the known-payload tag to opaque fails authentication (Tampered = 3).
     let mut forged_bytes = machine.carrier_bytes(known_blob).to_vec();
     assert_eq!(forged_bytes[0], 2);
     forged_bytes[0] = 3;
@@ -65,8 +62,6 @@ fn unwrap_payload_provenance() {
             [0, 1, 0, 0]
         );
     }
-    // Even a guest-crafted opaque-tag envelope opened under a known or
-    // known-then-rewrapped KEK yields a guest-known secret.
     let crafted = hirsel_core_net::key_wrap::wrap_with_salt(
         &[0x11; 32],
         "wrap",
@@ -93,7 +88,6 @@ fn unwrap_payload_provenance() {
             [0, 1, 0, 0]
         );
     }
-    // Rewrapping known bytes under the known-then-rewrapped KEK stays non-opaque.
     let chained = carrier(&mut machine);
     assert_eq!(
         &machine

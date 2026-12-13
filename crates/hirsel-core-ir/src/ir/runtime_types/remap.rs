@@ -10,7 +10,6 @@ impl RtOp {
         types
     }
 
-    /// Rewrite each type argument in call order, including a parked wait's payload.
     pub fn map_types(&mut self, mut map: impl FnMut(TypeId) -> TypeId) {
         let mut rewrite = |ty: &mut TypeId| *ty = map(*ty);
         match self {

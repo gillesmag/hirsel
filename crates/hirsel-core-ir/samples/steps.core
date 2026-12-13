@@ -1,18 +1,3 @@
-; CoreIR sample, family: steps (Step, rt.step_enter, rt.step_leave, rt.step_catch),
-; MEM-30 and FAIL-16.
-;
-; Source (package samples@0, module steps), one item per line:
-;   i0  fn count(n: u64) -> u64 { let mut i = 0; while i < n { i += 1 }; i }
-;   i1  fn bounded(n: u64, k: u64) -> bool { bound steps k { count's loop over n } }
-;   i2  fn calls(n: u64, k: u64) -> bool { bound steps k { count(n) } }
-;   i3  fn guarded(n: u64, k: u64) -> bool { bound steps k { let mut i = 0; while i < n { i += 1 } } }
-;       with the loop's step taken before its test, on every test (n + 1 of them)
-;   i4  fn spend(n: u64) -> u64 { n - 1 + 1 + 1 }, run under an executed-instruction budget
-;   i5  fn small() -> u64 { count(1000) }, a constant's initialiser; its call takes a step
-; Each loop iteration takes one step. `bounded` and `calls` return whether the
-; bound's OutOfTime was caught.
-;
-; Behaviour, derived by hand:
 ; run: f0(0) -> 0
 ; run: f0(5) -> 5                    ; five steps, no bound current: counted, never charged
 ; run: f1(3, 5) -> false             ; three steps of five: the scope leaves normally
@@ -24,73 +9,46 @@
 ; run: f3(4, 5) -> false             ; five tests, five steps: the last one takes the last step
 ; run: f3(5, 5) -> true              ; the sixth test's step finds none left, before its compare
 ; run: f3(0, 0) -> true              ; a zero bound stops the first test's step
-;
-; An evaluator's executed-instruction budget (not a step bound, and not MEM-30: it
-; is the evaluator's own allowance, and exhaustion stops the pure run). Each block entered
-; costs one for its terminator, and each instruction one before it runs, constants
-; too, so the instruction past the budget is the one that does not run.
-; `run budget N` runs with N on every engine; `-> exhausted` stops with OutOfTime.
 ; run: f4(1) -> 2
 ; run: f4(0) -> fail Overflow
 ; run budget 5: f4(1) -> 2               ; entry, const, sub, add, add: five
 ; run budget 4: f4(1) -> exhausted       ; the second add finds none left
 ; run budget 3: f4(0) -> fail Overflow   ; entry, const and the sub, which fails: three
 ; run budget 2: f4(0) -> exhausted       ; the sub finds none left
-;
-; A constant's budget (MEM-34). `run constant [steps N] [limit N] [activations N]`
-; is a run on the pure core with the constant budget, its root step bound N, limit
-; and activations N, on every engine. Entering
-; the run takes a step. A step past the root bound, or a `bound steps` reservation
-; larger than it has left, stops the run (`-> stopped OutOfTime`), which nothing in
-; it catches; a bound the run makes itself fails as ever. `calls` lists the
-; activations it stopped in, innermost first.
 ; run constant: f5() -> 1000                          ; 1,002 steps of 2^24
 ; run constant steps 1002: f5() -> 1000              ; the entry, the call and 1,000 back edges
 ; run constant steps 1001: f5() -> stopped OutOfTime | calls f0, f5  ; the 1,000th back edge
 ; run constant steps 7: f1(3, 5) -> false            ; 1 + 5 reserved, 2 of them refunded
 ; run constant steps 5: f1(3, 5) -> stopped OutOfTime | calls f1  ; 5 asked, 4 left
 ; run constant steps 6: f1(6, 5) -> true             ; its own bound's sixth step: caught
-; The upper lane of the splat survives block moves, indirect calls and returns.
 ; run constant activations 5: f14(3) -> 1108606976   ; the bits of 37.0f32
 ; run constant activations 4: f14(3) -> stopped Activations | calls f13, f13, f13, f14
-; At most N activations (4,096 in a constant): small is the first, count the second.
 ; run constant activations 2: f5() -> 1000
 ; run constant steps 0 activations 0: f5() -> stopped OutOfTime
 ; run constant steps 1 activations 0: f5() -> stopped Activations
 ; run constant activations 1: f5() -> stopped Activations | calls f5  ; count's entry
-; The latch stores the current element and publishes its completed count
-; before charging. A short step window must preserve that prefix. An extent
-; miss after the third element must still raise Bounds at the address.
 ; run: f6(0, 0) -> 0
 ; run: f6(3, 8) -> 3
 ; run: f6(3, 3) -> 3
 ; run: f6(3, 1) -> 2
 ; run: f6(4, 8) -> fail Bounds
-; Break after two of ten trips, then charge five. Paying for the unused eight
-; steps would spuriously exhaust a budget large enough for the first guard.
 ; run: f7(10, 11) -> false
 ; run: f7(10, 7) -> false
 ; run: f7(10, 6) -> true
 ; run: f7(1, 6) -> false
 ; run: f7(1, 5) -> true
-; A three-cell buffer admits i + 1 only through trip two. Its second
-; projection uses an independent invariant; either checked site can fail.
 ; run: f8(0, 3) -> 0
 ; run: f8(2, 2) -> 2
 ; run: f8(3, 2) -> fail Bounds
 ; run: f8(1, 3) -> fail Bounds
 ; run: f8(1, 18446744073709551615) -> fail Overflow
 ; run: f8(0, 18446744073709551615) -> 0
-; A rectangular nest starts at one and strides past both limits. A short
-; window can end after an inner write or before the next outer trip.
 ; run: f9(0, 0) -> 0
 ; run: f9(6, 20) -> 6
 ; run: f9(6, 8) -> 6
 ; run: f9(6, 4) -> 3
 ; run: f9(6, 3) -> 3
 ; run: f9(18446744073709551615, 1) -> 1
-; A COPY pays for a three-word fill. Refusing it leaves the sentinel in
-; place. Each following iteration charges before and after publishing its index.
 ; run: f10(0, 0) -> 99
 ; run: f10(0, 1) -> 0
 ; run: f10(0, 2) -> 1
@@ -99,11 +57,6 @@
 ; run: f10(0, 8) -> 3
 ; run: f10(65529, 70000) -> 3
 ; run: f10(65535, 70000) -> 3
-; Trip r of a nest shifts r cells, one step each, decrements cell r, and
-; takes one more step on its back edge. The first argument is n + 8 * c for
-; trips 1 until n over cells 3, 2, c. The result counts one per shift and ten
-; per decrement. Reaching zero breaks out and passing it overflows, each after
-; the trip's shifts and before its back edge. A fourth cell does not exist.
 ; run: f11(1, 0) -> 0
 ; run: f11(1, 5) -> 0
 ; run: f11(2, 3) -> 11
@@ -120,15 +73,10 @@
 ; run: f11(20, 9) -> fail Bounds
 ; run: f11(0, 9) -> fail Overflow
 ; run: f11(16, 9) -> fail Bounds
-; The nest's paid copy runs only with room for n * (n + 1) steps, more than
-; any run above has. With that room a break, an overflow and a full run must
-; each leave by the same exit with the same result as the checked nest.
 ; run: f11(2, 7) -> 11
 ; run: f11(11, 13) -> 23
 ; run: f11(19, 13) -> 23
 ; run: f11(3, 13) -> fail Overflow
-; Uncaught refusal: close the exhausted account while retaining its original
-; budget and the work call's site in the escaping cause, even past one window.
 ; run: f15(13, 14) -> fail OutOfTime
 ; run: f15(65537, 65538) -> fail OutOfTime
 ; run: f15(13, 13) -> 13

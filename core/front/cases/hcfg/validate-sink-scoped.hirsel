@@ -11,14 +11,14 @@
 type Pool { min_conns: u64 }
 fn check_pool(p: Pool, mut c: std.data.Check[Pool]) -> () {}
 
-// Bug: a program that makes its own sink files issues no reader bounded or ordered.
+// A program that makes its own sink files issues no reader bounded or ordered.
 fn forge() -> u64 {
     let c: std.data.Check[Pool] = std.data.Check(findings: list.new(), room: 1, truncated: false)
     1
 }
 
-// Bug: a place returned with no anchor outlives the document its origin points into.
+// A place returned with no anchor outlives the document its origin points into.
 fn keep(p: Pool) -> std.data.Place[Pool] { std.data.path(p, "min_conns") }
 
-// Bug: places saved in a list survive the invocation that resolved them.
+// Places saved in a list survive the invocation that resolved them.
 fn hoard(saved: List[std.data.Place[Pool]]) -> u64 { 1 }

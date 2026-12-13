@@ -1,5 +1,5 @@
 // CAP-11 (L3): `telemetry.Field` is closed and its only text case holds a `Disclosed`,
-// which only `telemetry.disclose` makes from text. The bug it catches: a `Field` case or a
+// which only `telemetry.disclose` makes from text. Refuses a `Field` case or a
 // conversion that admits a `String`, `Bytes`, `Secret` or `HeaderValue`, so heap bytes or
 // a credential reach an event without a `disclose` call. Hirsel has no string
 // interpolation; `sealed` is its nearest form, a `Secret` given where text is disclosed.

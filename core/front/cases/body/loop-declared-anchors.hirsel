@@ -1,4 +1,3 @@
-// OWN-19: the declared anchor set applies even while the slot holds None.
 // expect: run accepted() = 3
 fn last(xs: List[String], n: u64) -> Option[View[String]] in xs {
     let mut found: Option[View[String]] in xs = None
@@ -24,7 +23,6 @@ fn positive() -> bool {
     accepted() == 3u64 && part() == 2u64
 }
 
-// A part of a declared owner is allowed; the slot's set stays the whole owner.
 // expect: run part() = 2
 type P {
     s: String

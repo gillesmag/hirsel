@@ -1,4 +1,3 @@
-//! Package formatting is prepare-then-write: source refusals never leave a partial reformat.
 use crate::{Diagnostic, ParseMode, ResourceRefusal, Symbols, format_verified, parse_bytes};
 use hirsel_core_ids::path_error;
 use std::{
@@ -19,15 +18,11 @@ pub struct FormatRefusal {
 }
 #[derive(Clone, Debug, Default)]
 pub struct FormatReport {
-    /// All discovered inputs, in path order.
     pub files: Vec<PathBuf>,
-    /// Inputs that differ from canonical formatting, even when a refusal prevents writing.
     pub differing: Vec<PathBuf>,
     pub refused: Vec<FormatRefusal>,
 }
 
-/// Format every input, in deterministic path order: `format_sources` over
-/// `source_inputs(paths)`.
 pub fn format_paths(
     paths: &[(PathBuf, ParseMode)],
     action: FormatAction,
@@ -35,12 +30,7 @@ pub fn format_paths(
     format_sources(source_inputs(paths)?, action)
 }
 
-/// The sources `paths` name, in path order. A file input is a source in its
-/// given mode. A directory input contributes every .hirsel source below it,
-/// recursively, in the directory's mode. Traversal skips `.git` directories
-/// and directory symlinks. File symlinks are sources. Diagnostic fixtures are sources too: any
-/// exemptions belong to the caller. Repeated paths are one source; giving two
-/// modes for one path is invalid.
+/// Skips `.git` directories and directory symlinks; errors if a path is given two different modes.
 pub fn source_inputs(paths: &[(PathBuf, ParseMode)]) -> io::Result<Vec<(PathBuf, ParseMode)>> {
     fn discover(
         root: &Path,
@@ -83,12 +73,7 @@ pub fn source_inputs(paths: &[(PathBuf, ParseMode)]) -> io::Result<Vec<(PathBuf,
     Ok(inputs)
 }
 
-/// Format each source in its mode, in the given order.
-///
-/// Parse and prepare every input before writing any. Check never modifies a file.
-/// A parse/resource refusal returns a report and writes nothing. A read or
-/// equivalence failure returns Err before any write. Write-time I/O errors may
-/// leave earlier successfully written files.
+/// Prepares all inputs before writing; refusals or verification errors write nothing, though write-time I/O errors may leave earlier files written.
 pub fn format_sources(
     inputs: Vec<(PathBuf, ParseMode)>,
     action: FormatAction,

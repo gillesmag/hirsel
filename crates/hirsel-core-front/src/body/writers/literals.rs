@@ -1,7 +1,6 @@
 use super::*;
 
 impl<'c, 'a> Cx<'c, 'a, '_> {
-    /// `emit(f)` is a nested writer form, not a call with a missing writer operand.
     pub(super) fn emit_callback(&self, a: NodeId) -> Option<(usize, NodeId, NodeId)> {
         if self.kind(a) != NodeKind::Call {
             return None;
@@ -13,7 +12,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.is_emit(f).then_some((f, head, callback))
     }
 
-    /// The case, fields and operands of the construction literal `a` of decl `d`.
     #[allow(clippy::type_complexity)]
     pub(super) fn literal_parts(
         &mut self,
@@ -76,8 +74,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
 }
 
 impl<'c, 'a> Cx<'c, 'a, '_> {
-    /// `text.copy_in(r, s)`: `{_, W = 8 @8, count @16, bytes @24}`, charged
-    /// `round8(8 + len)` (MEM-24), located at 16.
     pub(super) fn copy_in(
         &mut self,
         region: ValueId,

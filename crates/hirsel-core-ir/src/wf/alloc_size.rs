@@ -1,34 +1,17 @@
-//! A block holds what its kind says it holds. A carrier's storage (`seq`,
-//! `columns`, `map`) states its capacity, and the engine sizes the block from
-//! it (`hirsel_core_layout::storage`). A box, counted node, environment or
-//! resource states a `size` and `align` that cover its row's checked layout:
-//! engines lay the payload over the block and write it through `deref` and
-//! field steps, so a smaller block would be overrun. That size is a constant
-//! the check evaluates (a `const`, a layout constant, or a checked sum or
-//! product of them); a runtime size is refused. A region blob and a frozen
-//! literal's tag state plain bytes: the blob is byte storage, and the tag is
-//! no block.
-
 use super::{Error, need};
 use crate::decode::Debit;
 use crate::*;
 use hirsel_core_layout::{FieldTy, Layout, RecipeRow};
 use std::collections::HashMap;
 
-/// The instruction defining each value [`constant`] may fold.
 type Defs = HashMap<ValueId, usize>;
 
-/// What an `alloc` of a kind states its size by.
 enum Sized {
-    /// A capacity: the engine derives the bytes.
     Capacity,
-    /// A constant byte count of at least this many bytes, and an alignment.
     Fixed(u64, u64),
-    /// Plain bytes, unchecked: a region blob or a tag.
     Bytes,
 }
 
-/// Every `alloc` in `b` against the layouts of `m`.
 pub(super) fn check(
     m: &Module,
     b: &Body,
@@ -198,8 +181,6 @@ fn check_carrier_layout(
     Ok(())
 }
 
-/// How a block of `kind` is sized. A fixed block whose row has no checked
-/// layout yet is left to the checks that refuse the row.
 fn sized(m: &Module, recipes: &[RecipeRow], kind: &AllocKind) -> Result<Sized, String> {
     let fixed = |t: TypeId| match &recipes.get(t.index())?.layout {
         Layout::Fixed(f) => Some((f.size, f.align)),
@@ -218,7 +199,6 @@ fn sized(m: &Module, recipes: &[RecipeRow], kind: &AllocKind) -> Result<Sized, S
         AllocKind::Own { edge } => match **edge {
             FieldTy::Seq(_) | FieldTy::Columns(_) | FieldTy::Map(..) => Sized::Capacity,
             FieldTy::Box(t) => or_bytes(held(TypeId(t.0)).zip(align(TypeId(t.0)))),
-            // The count word at 0, the payload at 8.
             FieldTy::Rc(t) | FieldTy::Arc(t) => or_bytes((|| {
                 Some((
                     held(TypeId(t.0))?.checked_add(8)?,
@@ -231,7 +211,6 @@ fn sized(m: &Module, recipes: &[RecipeRow], kind: &AllocKind) -> Result<Sized, S
                 ));
             }
         },
-        // The descriptor word at 0, the captures from 8.
         AllocKind::Environment { ty } => {
             let t = TypeId(ty.0);
             match &recipes.get(t.index()).map(|r| &r.layout) {
@@ -255,12 +234,10 @@ fn sized(m: &Module, recipes: &[RecipeRow], kind: &AllocKind) -> Result<Sized, S
             }
             or_bytes(fixed(t))
         }
-        // Byte storage of a run-time length: its walks are byte walks.
         AllocKind::Region => Sized::Bytes,
     })
 }
 
-/// The value `v` when the body computes it from constants alone.
 fn constant(
     m: &Module,
     b: &Body,

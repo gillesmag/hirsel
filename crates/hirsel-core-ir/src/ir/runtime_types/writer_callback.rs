@@ -1,4 +1,3 @@
-//! ABI shared by the engine's invocation frame and an ordinary checked callback.
 use super::*;
 use crate::{Held, Kept, KeptFrom};
 use hirsel_core_layout::{Encoding, Layout, RecipeRow};
@@ -11,9 +10,6 @@ pub struct WriterCallback<'a> {
     pub size: u64,
 }
 
-/// Both calls and generated code use this checked shape. The callback receives
-/// the child by take and its region by view. Its sole result is the two-word
-/// child receipt or an empty overflow case.
 pub fn writer_callback<'a>(
     module: &'a Module,
     recipes: &[RecipeRow],
@@ -103,8 +99,6 @@ pub fn writer_callback<'a>(
 }
 
 impl WriterCallback<'_> {
-    /// Constants selecting the child's initial header and the checked native
-    /// return layout. No guest operand supplies a receipt address.
     pub fn plan(&self) -> u64 {
         let header = match self.element {
             FieldTy::Text => 1,
@@ -130,8 +124,6 @@ fn scoped_writer_signature(module: &Module, callback: TypeId) -> Option<SigId> {
 }
 
 impl crate::CallSite {
-    /// Signature of guest code called through a function value, including
-    /// the scoped callback invoked inside a checked writer operation.
     pub fn indirect_signature(&self, module: &Module) -> Option<SigId> {
         match self.callee {
             crate::Callee::Indirect(_) | crate::Callee::Closure(_) => Some(self.signature),
@@ -145,8 +137,6 @@ impl crate::CallSite {
     }
 }
 
-/// Checked offsets for the root's BuildError discriminant and its sealed
-/// descriptor. The child recipe selects both the header and the width.
 pub struct WriterBuild {
     pub callback: u64,
     pub result: u64,

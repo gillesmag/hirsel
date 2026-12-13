@@ -1,4 +1,3 @@
-; A checked helper publishes only the indexed receipted Text in the writer's region.
 core v1
 type t0 = scoped "MaybeText" | None { } | Some { text: view locator text }
 sig g0 = (borrow view p0, borrow view p1, u64) -> () dest t0 keep (result from region 1, input 0 from region 1)

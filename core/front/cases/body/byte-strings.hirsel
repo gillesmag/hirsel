@@ -1,7 +1,3 @@
-// core.md "Literals" (c8e2e795, S5 withdrawn): a byte-string literal is
-// `Result[Bytes, Capacity]`, admits its length as storage and copies its bytes; the run
-// harness checks the storage is freed (used 0). Hand-derived: b"a\x00\xff\n" is the bytes
-// 97, 0, 255, 10; br#"x"y"# is 120, 34, 121; b"" has length 0 and capacity 0.
 // expect: run at(0) = 97
 // expect: run at(1) = 0
 // expect: run at(2) = 255

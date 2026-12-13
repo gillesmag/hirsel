@@ -1,10 +1,5 @@
 use super::*;
 
-/// Bug (Cenote 12041, lane 6488): an edge forwarding a pointer remade from a join
-/// address (`pointer (v4 : t0)` or `pointer (v4.0 : t0)`) to a second join fell back
-/// to `n.vals`, reading a shared slot's stale drop state from an unrelated path.
-/// The second join must read the first join's state while still refusing every real
-/// double drop (on the bound path, after a drop of the first join or its parent, or twice).
 #[test]
 pub(super) fn a_pointer_remade_from_a_join_keeps_the_joins_state() {
     let whole = |relive: &str, mid_drop: &str, tail: &str| {
@@ -72,15 +67,11 @@ fn f3 = n3 g3 extern
         "whole_dropped_arm",
         &whole("", "", "  copy a1, a3, whole move\n"),
     ));
-    // `b3` writes whole `*v4` via `copy a2, a1, v7`, reviving `*v4`; without that write,
-    // dropping or using `*v6` when `s0` stayed dropped on `b1` must fail.
     err.unwrap();
     let without_write = whole("", "", drop_once).replace("  call f3 g3 (&a2)\n", "");
     let err = wf::module(&load("whole_undropped_check", &without_write)).unwrap_err();
     assert!(err.contains("may be dropped already"), "{err}");
 
-    // Field of a join forwarded through `pointer`: reads `*v4.0`, catches drops of `*v4.0`
-    // and of whole `*v4`, and ignores a stale drop of `s0.0` on the heap path.
     let field = |relive: &str, mid_drop: &str, tail: &str| {
         format!(
             r#"core v1
@@ -152,13 +143,6 @@ fn f3 = n3 g3 extern
     assert!(err.contains("may be dropped already"), "{err}");
 }
 
-/// Bug (lane 4407): a field of a joined place handed on through a second join and
-/// dropped there drops only that field. This is a `match` built into a field of a
-/// `list.push` element (`*v5` is the element's slot or heap home, `*v7` the arm join
-/// over its `host` field): the failure edge after it drops `host`, then `id`, and took
-/// the first drop for one of the whole element. The whole value or that field is still
-/// dropped there, through either join. A field dropped beside the join leaves the whole
-/// joined value dropped, even with no address naming the field through the join.
 #[test]
 pub(super) fn ownership_drops_a_field_handed_on_through_a_second_join_alone() {
     let module = |a4: &str, b3: &str, tail: &str| {
@@ -224,10 +208,6 @@ fn f2 = n2 g2 extern
     let unnamed = module("a0 field 0", beside, "  drop a2 t1\n");
     let err = wf::module(&load("beside", &unnamed)).unwrap_err();
     assert!(err.contains("may be dropped already"), "{err}");
-    // The finer join place must lie over the dropped place from every place the join
-    // may be. Here `*v5` is `s0.x` or `s0.y`: `*v5.b` lies over `s0.x.b` from the
-    // first only, so from `s0.y` the field write revives `s0.y.b`, not `s0.x.b`, and
-    // dropping `s0.x` drops `s0.x.b` twice.
     let either = r#"core v1
 type t0 = resource "p@0/m/R" drop f1 { id: u64 }
 type t1 = own "p@0/m/P" { a: t0, b: t0 }

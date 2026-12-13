@@ -1,30 +1,20 @@
-; LANG-19 through boxed sequence elements: Node = { kids: List[Box[Node]] }.
-; A buffer recipe stages each boxed element as a drain root, so the element's
-; type needs a descriptor even though no field boxes it directly. f0(n) builds
-; n levels: each level allocates a one-element buffer (capacity 1, charge 8 =
-; one box pointer) and a box (charge 24, Node's three words), moves the current
-; root into the box, pushes the box into a Node of that buffer and makes it the
-; root. Then the root is dropped. Derived by hand: every block is freed once
-; and refunded, so the run returns n with nothing used and 2n admissions. A
-; refused box leaves the buffer empty; it goes into a spare node, which is
-; dropped.
 ; run: f0(0) -> 0 | used 0
 ; run: f0(32) -> 32 | used 0
 ; run refuse 4: f0(3) -> 1 | used 0
 core v1
 type t0 = own "Node" { kids: seq box t0 }
-type t1 = own "Kid" { b: box t0 }      ; one element, in its own place
+type t1 = own "Kid" { b: box t0 }
 sig g0 = (u64) -> (u64)
 pointee p0 = storage seq box t0
 pointee p1 = node box t0
 inst n0 = test@0/seq_box_chain/run [] []
 fn f0 = n0 g0 {
   slot s0 = t0
-  slot s1 = t0                         ; holds a buffer whose box was refused
+  slot s1 = t0
   slot s2 = t0
-  slot s3 = t1                         ; the new box on its way in
+  slot s3 = t1
   addr a0 = s0 : t0
-  addr a1 = v10 : t0                   ; the new box's payload
+  addr a1 = v10 : t0
   addr a2 = s2 : t0
   addr a3 = s3 : t1
   addr a4 = s1 : t0
@@ -59,11 +49,11 @@ b4:
   address a3
   address a5
   carrier a2 block v9, v1, v6
-  copy a1, a0, whole move              ; the root moves into the box
+  copy a1, a0, whole move
   store a5, v10
-  seq_push a2, a3                      ; the box moves into the element
+  seq_push a2, a3
   dead s3
-  copy a0, a2, whole move              ; and the new Node becomes the root
+  copy a0, a2, whole move
   dead s2
   v15: u64 = wrapping_add v7, v6
   jump b1(v15)

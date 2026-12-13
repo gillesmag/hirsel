@@ -1,4 +1,3 @@
-//! Element places: the walk to a list element, and the pointer it starts from.
 use super::*;
 
 impl Cx<'_, '_, '_> {
@@ -23,9 +22,6 @@ impl Cx<'_, '_, '_> {
         Some(self.pointer(at, n))
     }
 
-    /// The address of an element of `item` at `index` in `header`, or a
-    /// frame slot of `place` when `item` is zero-sized (since a zero-sized
-    /// carrier's `data` stays null and a typed walk from null stops with `Null`).
     pub(in crate::body) fn element_address(
         &mut self,
         item: TyId,

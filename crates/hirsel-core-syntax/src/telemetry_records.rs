@@ -1,15 +1,6 @@
-//! Telemetry DESIGN §8 L4: the Runner's and Store's telemetry records hold no byte array.
-//!
-//! A record is `plain` (LANG-12), so the checker already refuses `Bytes`, `String` and
-//! `Secret` in one. It admits `Inline[u8, N]`, a fixed byte array an unsealed credential (a
-//! `Hello` token, a header value) could be copied into. So, over every `.hirsel` file under
-//! the two packages, read with this crate's own parser:
-//!
-//! 1. every `telemetry.emit` / `telemetry.close` call is in a `*telemetry.hirsel` module,
-//!    where the records are declared;
-//! 2. no type declared in such a module has an `Inline[u8, _]` field;
-//! 3. each package has such a module declaring at least one type, so a rename cannot leave
-//!    the rule checking nothing.
+//! Enforces that Runner and Store telemetry records never embed `Inline[u8, N]`
+//! (which `plain` admits unlike `Bytes`/`String`/`Secret`), and that each package
+//! keeps at least one `*telemetry.hirsel` type.
 use crate::*;
 use std::path::{Path, PathBuf};
 
@@ -29,7 +20,6 @@ fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// The non-trivia tokens of `tokens`, as (source text, file offset).
 fn code<'a>(text: &'a str, tokens: &[Token]) -> Vec<(&'a str, u32)> {
     tokens
         .iter()
@@ -126,9 +116,6 @@ fn runner_and_store_telemetry_records_hold_no_byte_array() {
     assert!(found.is_empty(), "{}", found.join("\n"));
 }
 
-/// The rule reads every file under the packages, however deep, and every declaration form.
-/// The line-regex checker this replaces missed all of these: it globbed one directory level
-/// and matched only a `type` at column 0 whose body closed with a `}` at column 0.
 #[test]
 fn telemetry_records_rule_sees_nested_indented_and_single_line_declarations() {
     let dir = tempfile::tempdir().unwrap();
@@ -170,7 +157,6 @@ fn telemetry_records_rule_sees_nested_indented_and_single_line_declarations() {
         "core/programs/runner/runner-telemetry.hirsel:9: record type `Indented`",
         "core/programs/runner/runner-telemetry.hirsel:12: record type `SingleLine`",
         "core/programs/runner/runner-telemetry.hirsel:13: record type `Split`",
-        // The store package has no telemetry module: the rule would check nothing there.
         "core/programs/store: no *telemetry.hirsel module",
     ];
     assert_eq!(found.len(), expected.len(), "{found:#?}");

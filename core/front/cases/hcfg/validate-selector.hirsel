@@ -20,16 +20,16 @@ type Pool {
 }
 
 fn check_pool(p: Pool, mut c: std.data.Check[Pool]) -> () {
-    // Bug: a field renamed in the type keeps its old name in the rule.
+    // A field renamed in the type keeps its old name in the rule.
     let _ = std.data.path(p, "min_cons")
-    // Bug: a step through a scalar.
+    // A step through a scalar.
     let _ = std.data.path(p, "min_conns.low")
-    // Bug: a case the sum never declares.
+    // A case the sum never declares.
     let _ = std.data.path(p, "shape.Oval")
-    // Bug: a payload slot past the case's last.
+    // A payload slot past the case's last.
     let _ = std.data.path(p, "shape.Round.1")
-    // Bug: an element place with no ordinal names every element at once.
+    // An element place with no ordinal names every element at once.
     let _ = std.data.path(p, "hosts.[].low")
-    // Bug: an ordinal with no `[]` step to fill is silently dropped.
+    // An ordinal with no `[]` step to fill is silently dropped.
     let _ = std.data.path_at(p, "limits.low", 0)
 }

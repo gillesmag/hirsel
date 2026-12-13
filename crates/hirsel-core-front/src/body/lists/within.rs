@@ -1,11 +1,6 @@
-//! The non-growing sinks (core.md, Lists): `list.fill_within`, `string.push_within` and
-//! `string.fill_within` write only where the spare capacity already holds the whole write,
-//! and otherwise return false with the carrier unchanged. No path grows, so they admit
-//! nothing (LANG-8 `noalloc`).
 use super::*;
 
 impl Cx<'_, '_, '_> {
-    /// `list.fill_within`: `list.fill` where the spare capacity holds `count` elements.
     pub(in crate::body) fn list_fill_within(
         &mut self,
         item: TyId,
@@ -20,8 +15,6 @@ impl Cx<'_, '_, '_> {
         })
     }
 
-    /// `string.push_within`: the `List[u8]` append of `string.push` where the spare
-    /// capacity holds every byte of `source`.
     pub(in crate::body) fn list_append_within(
         &mut self,
         item: TyId,
@@ -35,9 +28,6 @@ impl Cx<'_, '_, '_> {
         self.within(fits, n, |cx| cx.list_append(item, header, source, false, n))
     }
 
-    /// `string.fill_within(mut s, c, count)`: `count` copies of the UTF-8 encoding of `c`,
-    /// written byte by byte, where the spare capacity holds all `width(c) × count` bytes. A
-    /// product past `u64` does not fit.
     pub(in crate::body) fn string_fill_within(
         &mut self,
         header: ValueId,
@@ -51,7 +41,6 @@ impl Cx<'_, '_, '_> {
         let carrier = self.list_carrier(u8_, n)?;
         let bits = self.numeric_convert(Ty::Scalar(Scalar::U32), ConvertMode::Widen, c, n)?;
         let v = self.numeric_convert(u64_, ConvertMode::Widen, bits, n)?;
-        // width: 1 below 0x80, 2 below 0x800, 3 below 0x10000, else 4.
         let mut width = self.konst(u64_, 4, n)?;
         for (below, w) in [(0x10000, 3), (0x800, 2), (0x80, 1)] {
             let limit = self.konst(u64_, below, n)?;
@@ -84,15 +73,12 @@ impl Cx<'_, '_, '_> {
             let six = cx.konst(u64_, 6, n)?;
             let low = cx.konst(u64_, 0x3F, n)?;
             let mark = cx.konst(u64_, 0x80, n)?;
-            // The lead byte's marker is (0xF00 >> width) & 0xF0: 0xC0, 0xE0, 0xF0 for widths
-            // 2, 3, 4. Width 1 writes the value itself.
             let leads = cx.konst(u64_, 0xF00, n)?;
             let lead_mask = cx.konst(u64_, 0xF0, n)?;
             let shifted = cx.word(BinaryOp::Shr, leads, width, n);
             let prefix = cx.word(BinaryOp::BitAnd, shifted, lead_mask, n);
             let single = cx.list_compare(CompareOp::Eq, width, one, n);
             let (last, _) = cx.list_arith(ArithOp::Sub, ArithMode::Wrapping, width, one, n);
-            // at counts destination byte index (old_len..end), j is the byte's index within its scalar.
             let test = cx.new_block(&[u64_, u64_]);
             let store = cx.new_block(&[]);
             let commit = cx.new_block(&[]);
@@ -131,9 +117,6 @@ impl Cx<'_, '_, '_> {
         })
     }
 
-    /// Whether the spare capacity of `header` holds `count` more elements: `count` is 0, or
-    /// `len <= capacity` and `count <= capacity - len`. A static `String` has capacity 0
-    /// with a nonzero length, so it holds only an empty write.
     fn spare_holds(
         &mut self,
         item: TyId,
@@ -153,7 +136,6 @@ impl Cx<'_, '_, '_> {
         Some(self.list_bool(BinaryOp::BitOr, both, empty, n))
     }
 
-    /// Lower `write` on the path where `fits` holds; the result is `fits`.
     fn within(
         &mut self,
         fits: ValueId,

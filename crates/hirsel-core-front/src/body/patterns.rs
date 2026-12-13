@@ -1,5 +1,3 @@
-//! Patterns are typed once into a body-local arena. Tests precede bindings and moves;
-//! exhaustiveness specializes constructor rows, including nested products and ranges.
 use super::*;
 use hirsel_core_ir::RtOp;
 
@@ -16,16 +14,11 @@ mod subjects;
 pub(super) use matches::{MatchArms, erase_arms};
 use subjects::SubjectUse;
 
-/// How a name pattern binds (OWN-15): a view or copy, an owner (`take`), or the
-/// matched place itself, lent for the arm (`mut`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Mode {
     View,
-    Take {
-        writable: bool,
-    },
+    Take { writable: bool },
     Mut,
-    /// A `take` or `mut` binding already refused: it binds an error.
     Refused,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -56,8 +49,6 @@ pub(super) struct Patterns {
     pub(super) erasures: Vec<MatchArms>,
     pub(super) fields: Vec<u32>,
     order: Vec<u32>,
-    // Exhaustiveness workspaces. Recursive specialization appends and truncates
-    // these arenas, reusing their capacity across every arm and match in the body.
     matrix: Vec<u32>,
     types: Vec<TyId>,
     heads: Vec<Head>,
@@ -67,12 +58,8 @@ pub(super) struct Patterns {
     pub(super) scrutinee_value: Option<NodeId>,
     in_alternative: bool,
     rebind: bool,
-    /// A guarded arm binds views and copies until the guard holds.
     guarding: bool,
-    /// The freeze records the current scrutinee made while its patterns and guards are
-    /// tested; released once an arm is chosen (OWN-8).
     selection: (usize, usize),
-    /// A written anchor set, the value it checks and the written type (the freeze site).
     declared_anchors: Option<(anchors::Fact, NodeId, NodeId)>,
     scopes: Vec<Scope>,
 }
@@ -99,7 +86,6 @@ enum ScopeKind {
 struct Scope {
     kind: ScopeKind,
     frame: Option<usize>,
-    /// The owners begun before it opened.
     owners: usize,
 }
 
@@ -109,11 +95,9 @@ pub(super) struct Subject {
     pub(super) ty: TyId,
     value: Option<ValueId>,
     place: Option<At>,
-    /// The storage of `place`, for a part reached by a pattern.
     address: Option<AddressId>,
     owned: bool,
     viewed: bool,
-    /// `place` is a writable place (OWN-12), so a `mut` binding may lend a part of it.
     writable: bool,
 }
 
@@ -310,8 +294,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let fail = |cx: &mut Self| cx.refused_pattern(n);
         let p: &'c Program<'a> = self.p;
         let target = p.target(self.at, path).copied();
-        // A bare pattern without a binder or constructor target is a refused binding.
-        // Poison it before checking the scrutinee type (PROG-8).
         if target == Some(Target::Missing) || (target.is_none() && path == n) {
             return fail(self);
         }
@@ -419,7 +401,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         if require_all && order_len != fs.len() {
             self.refuse("LANG-17", n, "a pattern names every field, or ends in `..`");
         }
-        // A refused field drops its sub-pattern, so the whole pattern binds errors.
         if dropped {
             self.patterns.order.truncate(order_start);
             return self.refused_pattern(n);
@@ -440,8 +421,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 ft
             };
         }
-        // A field under a view has the field's own type; the binding is a view of
-        // it because the pattern is viewed (`bind`), as for a viewed subject.
         let (d, arg_len) = match self.t.kind(ty) {
             TyKind::View(inner) => return self.pattern_field_ty(*inner, case, i),
             TyKind::Tuple(ts) => return ts[i],
@@ -453,8 +432,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             DeclBody::Variant(cs) => cs[case.unwrap() as usize].fields[i].ty,
             _ => return ERROR,
         };
-        // Reuse the call substitution machinery, with a body-local arena for the
-        // argument slice so recursion never allocates a vector for each field.
         let mark = self.patterns.types.len();
         for j in 0..arg_len {
             let a = match self.t.kind(ty) {
@@ -474,8 +451,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         ty
     }
     fn pattern_negative(&self, n: NodeId) -> bool {
-        // A negative literal pattern begins with its `-` token (LANG-3). Read the token:
-        // a node span is not an offset into the item's text.
         let first = self.item.tree.node(n).origin.tokens.start;
         self.item.tree.tokens[first as usize].kind == TokenKind::Minus
     }
@@ -575,7 +550,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         })
     }
 
-    /// The site of the first `mut` binding of pattern `id` and of its first `take`.
     fn pattern_marks(&self, id: u32, lend: &mut Option<NodeId>, take: &mut Option<NodeId>) {
         if id == 0 {
             return;
@@ -594,9 +568,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             );
         }
     }
-    /// LANG-17, OWN-15: a `mut` binding is a part of an arm's pattern, never its
-    /// whole pattern nor in a `let` or `for` pattern, and a chosen pattern does not
-    /// both take and lend. True when the pattern lends.
     fn check_lends(&mut self, id: u32, arm: bool) -> bool {
         let (mut lend, mut take) = (None, None);
         self.pattern_marks(id, &mut lend, &mut take);
@@ -661,7 +632,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let compact = self.compact_adt(subject.ty).is_some();
         let mut address = None;
         let value = if self.live() && compact {
-            // A compact value's field is found in its blob (MEM-9, MEM-11).
             subject.value.and_then(|header| {
                 let (a, _) = self.compact_field(header, subject.ty, case, field, n)?;
                 address = Some(a);
@@ -711,8 +681,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                             let a = self.address(base, &[step], PlaceTy::Declared(id), n);
                             address = Some(a);
                             let p = self.pointer(a, n);
-                            // A resource's block is freed when it is taken apart (T3.7),
-                            // so its parts are copied out of it.
                             match self.rep(subject.ty) {
                                 Ok(Rep::Place(r)) if self.e.is_resource(r) => {
                                     Some(self.snapshot(p, id, n))
@@ -743,7 +711,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             value,
             place,
             address,
-            // A compact value's blob is region storage, never written (OWN-12).
             writable: subject.writable && !compact,
             ..subject
         }
@@ -769,8 +736,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     if self.vars[b as usize].is_none_or(|v| v.ty != ERROR) {
                         self.refuse("OWN-15", pat.site, "a pattern cannot take through a view");
                     }
-                    // The refused take declares an error binder, so using it does
-                    // not manufacture a second type error or emission gap.
                     if self.patterns.rebind {
                         let var = self.vars[b as usize].as_mut().expect("guard binding");
                         var.ty = ERROR;
@@ -794,7 +759,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     self.gap(pat.site, what);
                 }
                 let value = match (subject.value, self.rep(ty)) {
-                    // A view binder copies bytes their owner keeps: they are lent.
                     (Some(v), Ok(Rep::Place(id))) if !borrowed && self.live() => {
                         Some(if self.is_view(ty) {
                             self.lent_snapshot(v, id, pat.site)
@@ -835,8 +799,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 }
                 self.bind_descriptor(b, value);
                 if self.anchor_tracked(ty) {
-                    // An own scrutinee needs provenance only if a binding borrows
-                    // it. Plain and taken pattern bindings allocate no anchor fact.
                     if subject.anchors == 0
                         && let Some(at) = subject.place
                     {
@@ -906,9 +868,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             Head::Or | Head::Range(..) | Head::String | Head::Bytes => {}
         }
     }
-    /// OWN-15: `mut x` names the place it matched in a writable scrutinee, lent to the
-    /// arm. The scrutinee stays its owner: `x` owns nothing and has no drop flag, and
-    /// the loan is a hold on the matched place; the selection's views are released.
     fn lend_binding(&mut self, b: u32, pat: Pat, subject: Subject) {
         let Some(at) = subject
             .place
@@ -985,8 +944,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             );
         }
         self.patterns.matrix.truncate(matrix);
-        // The whole source is already frozen for the loop. Iteration bindings end
-        // before the next element, so no additional source-place freeze is needed.
         self.bind_pattern(
             id,
             Subject {
@@ -1062,8 +1019,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         subject.ty == NEVER
     }
 
-    /// A structural pattern supplies the expected payload shape of a holder read.
-    /// A bare binding/wildcard supplies no expected type and keeps the holder.
     fn pattern_holder_payload(&self, pattern: NodeId, original: TyId) -> Option<TyId> {
         if matches!(self.kind(pattern), NodeKind::OrPattern | NodeKind::Group) {
             return self
@@ -1184,7 +1139,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             Rep::None => None,
             Rep::Place(id) if self.lends(ty, id) => Some(self.lent_snapshot(value, id, n)),
             Rep::Place(id) => Some(self.snapshot(value, id, n)),
-            // A view of a scalar is the scalar (FORM #56).
             Rep::Scalar(_) => Some(value),
         }
     }
@@ -1198,8 +1152,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     ) -> Option<ValueId> {
         self.wrap_case_in(ty, case, payload, value, None, n)
     }
-    /// Make case `case` of `ty` with `value` as its payload, in `into`'s result place
-    /// when given (whose payload place, when given, `value` already occupies).
     fn wrap_case_in(
         &mut self,
         ty: TyId,
@@ -1247,8 +1199,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     pub(super) fn pattern_scope_mark(&self) -> usize {
         self.patterns.scopes.len()
     }
-    /// Close the lexically open region and limit scopes from `mark` on, innermost
-    /// first; their owners are cleaned before (`unwind`).
     pub(super) fn pattern_scope_exits(&mut self, mark: usize, n: NodeId) {
         for i in (mark..self.patterns.scopes.len()).rev() {
             self.pattern_scope_exits_one(i, n);
@@ -1311,7 +1261,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     pub(super) fn scope_owners(&self, i: usize) -> usize {
         self.patterns.scopes[i].owners
     }
-    /// Some region or limit scope is open, so a failure must close it.
     pub(super) fn open_scopes(&self) -> bool {
         self.patterns.scopes.iter().any(|s| {
             matches!(
@@ -1385,8 +1334,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
         let body = self.kids(n)[0];
         let (t, v) = self.result_expr(body, want);
-        // MEM-7: neither the region's handle nor a value whose type names the region
-        // (or one opened inside it) leaves the block. The check reads the type alone.
         let message = if self.contains_region_value(t) {
             Some("a Region value cannot leave its region scope")
         } else if self.opened_region_in(t, scope).is_some() {
@@ -1396,7 +1343,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             None
         };
         if let Some(message) = message {
-            // The cause is the region's name, when the scope names one.
             let cause = self
                 .item
                 .tree
@@ -1418,10 +1364,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.epoch += 1;
         (t, v)
     }
-    /// A region declared by a block whose slots start at `from` in `scope_slots`,
-    /// which `ty` names (MEM-7): the block's own `region r` or a local bound to a
-    /// `Region` value, either of which ends with the block. A parameter's or an
-    /// enclosing block's region is still open where the value goes.
     pub(super) fn opened_region_in(&self, ty: TyId, from: usize) -> Option<u32> {
         let opened = &self.scope_slots[from.min(self.scope_slots.len())..];
         if opened.is_empty() {

@@ -1,4 +1,3 @@
-// Same entry signatures as the concrete word oracle.
 fn bits32(x: u32) -> u32 {
     float.to_bits32(arithmetic.identity(float.from_bits32(x)))
 }

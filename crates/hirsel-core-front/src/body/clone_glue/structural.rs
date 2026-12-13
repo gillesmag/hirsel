@@ -1,9 +1,6 @@
 use super::*;
 
 impl Derive<'_> {
-    // A sort's `Slots` scratch and an own row with a finalizer keep their live set
-    // outside their structural fields, so only a declared clone body may copy them,
-    // including inside a containing value.
     pub(super) fn structural_clone_allowed(
         &self,
         ty: TypeId,

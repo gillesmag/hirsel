@@ -6,8 +6,6 @@ use std::fmt::Write as _;
 fn unpack_refuses_repeated_pool_rows_before_allocating_output() {
     const REPEATS: usize = 256;
     const CAP: usize = 128;
-    // A signature has five one-byte tags/counts plus three bytes per borrowed parameter.
-    // An instance has five one-byte counts, an 11-byte path and a 64-byte dictionary.
     for (sig_count, inst_count, row_bytes) in [(REPEATS, 0, 101), (0, REPEATS, 80)] {
         let pack = PackedClosure {
             types: vec![],
@@ -157,7 +155,6 @@ fn packed_closure_round_trips_cyclic_hooks_and_dedups_shared_type_graph() {
         assert_eq!(unpacked.annex_bytes(idx), orig_annex.as_slice());
     }
 
-    // Tight DecodeBudget refuses packed decode cleanly.
     let tight = DecodeBudget::new(DecodeLimits {
         bytes: 16,
         members: usize::MAX,
@@ -170,7 +167,6 @@ fn packed_closure_round_trips_cyclic_hooks_and_dedups_shared_type_graph() {
         Err(DecodeError::Limit(DecodeLimit::Bytes { limit: 16, .. }))
     ));
 
-    // Trailing bytes are refused.
     let mut trailing = packed_bytes.clone();
     trailing.push(0);
     assert!(matches!(

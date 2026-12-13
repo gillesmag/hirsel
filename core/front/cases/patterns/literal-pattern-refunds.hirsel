@@ -1,4 +1,3 @@
-// OWN-14, OWN-15, MEM-23: a consumed aggregate drops matched literal fields.
 // expect: accept
 // expect: run tuple(true) = 1
 // expect: run tuple(false) = 0

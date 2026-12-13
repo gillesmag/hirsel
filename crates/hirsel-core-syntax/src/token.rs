@@ -1,4 +1,4 @@
-//! One-byte lexical tags. Fixed terminal tags have their interned symbol number.
+//! Fixed terminal tags share their interned symbol number.
 use crate::{Span, Symbol, sym};
 #[repr(u8)]
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Eq, PartialEq)]
@@ -20,8 +20,7 @@ pub enum TokenKind {
     KwCopy = 15,
     KwView = 16,
     KwType = 17,
-    /// `?=>`: the mapping propagate (LANG-18). Terminal 18 sits among the
-    /// keyword numbers but is punctuation.
+    /// Punctuation `?=>`; occupies a keyword slot number.
     QuestionFatArrow = 18,
     KwResource = 19,
     KwScoped = 20,
@@ -98,7 +97,6 @@ pub enum TokenKind {
     FormatEnd,
     FormatSpec,
     RawLine,
-    /// A marked line immediately following another marked line.
     RawLineContinuation,
 }
 impl TokenKind {

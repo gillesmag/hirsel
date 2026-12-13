@@ -1,4 +1,3 @@
-// Native oracle: input contains hello; read appends only into spare capacity.
 pub fn main(d: Dir) -> Result[(), Exit] {
     match host.open(d, "missing", Read) {
         Error(NotFound) => {},
@@ -41,7 +40,6 @@ pub fn main(d: Dir) -> Result[(), Exit] {
         _ => return Error(Exit(status: 10))
     }
     result.unwrap(host.close(take f))
-    // A file opened only for writing produces Closed(EBADF) on read.
     let mut writer = result.unwrap(host.open(d, "output", Write))
     let mut other: Bytes = list.with_capacity(1)
     match host.read(mut writer, mut other) {

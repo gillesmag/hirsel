@@ -2,7 +2,6 @@ use super::*;
 use hirsel_core_ir::residue::reservation::{ByteCount, Reservation, ReservedBytes};
 
 impl Cx<'_, '_, '_> {
-    /// Only a plain whole-call view has a stable length across the reserve.
     fn view_length(&self, header: ValueId) -> Option<ByteCount> {
         let sig = &self.e.module.signatures[self.emitted?.index()];
         let params = self.b.blocks[0].params.get(&self.b.pools.values)?;
@@ -42,8 +41,6 @@ impl Cx<'_, '_, '_> {
         ByteCount::Value(v)
     }
 
-    /// Decompose only checked u64 additions in the active block. Other values
-    /// still identify their exact SSA width, even when their derivation is opaque.
     pub(in crate::body) fn reserved_sum(&self, total: ValueId) -> ReservedBytes {
         let mut sum = ReservedBytes::default();
         let mut left = total;
@@ -70,8 +67,6 @@ impl Cx<'_, '_, '_> {
         sum
     }
 
-    // Reborrowing a whole mutable formal makes a fresh pointer to its entry
-    // address. Preserve the SSA identity of projections we cannot equate.
     fn reservation_owner(&self, header: ValueId) -> AddressBase {
         let place = self.place_chain(header);
         if place.steps.is_empty() {

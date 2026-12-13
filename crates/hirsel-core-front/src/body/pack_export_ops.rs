@@ -1,10 +1,8 @@
-//! PACK-14/15 activate, load, direct call, and dispatch call lowering.
 use super::calls::CallScratch;
 use super::*;
 use hirsel_core_ir::RtOp;
 
 impl Cx<'_, '_, '_> {
-    /// Emit `code.activate(mut s, expected, c) -> Result[u64, ActivateError]`.
     pub(super) fn lower_code_activate(
         &mut self,
         callable: TyId,
@@ -83,7 +81,6 @@ impl Cx<'_, '_, '_> {
             Some(n),
         );
 
-        // Ok(ver)
         self.start(ok_block);
         let ver = self.read_bits(out_ver_slot, Ty::Scalar(Scalar::U64), n);
         self.inst(
@@ -102,7 +99,6 @@ impl Cx<'_, '_, '_> {
         );
         self.jump(join, &[], n);
 
-        // Error(WrongPool) = case 0 of ActivateError
         self.start(wrong_pool_block);
         self.inst(
             Inst::SetCase {
@@ -124,7 +120,6 @@ impl Cx<'_, '_, '_> {
         }
         self.jump(join, &[], n);
 
-        // Error(Stale(cur)) = case 1 of ActivateError
         self.start(stale_block);
         let cur = self.read_bits(out_ver_slot, Ty::Scalar(Scalar::U64), n);
         self.inst(
@@ -154,7 +149,6 @@ impl Cx<'_, '_, '_> {
         }
         self.jump(join, &[], n);
 
-        // Error(Capacity) = case 2 of ActivateError
         self.start(cap_block);
         self.inst(
             Inst::SetCase {
@@ -182,7 +176,6 @@ impl Cx<'_, '_, '_> {
         Some(p)
     }
 
-    /// Emit `code.load[F](loader, key, entry_id) -> Result[Code[F], LoadError]`.
     pub(super) fn lower_code_load(
         &mut self,
         callable: TyId,
@@ -249,7 +242,6 @@ impl Cx<'_, '_, '_> {
         let to = self.result_slot(PlaceTy::Declared(res_id), n);
         let join = self.new_block(&[]);
         let ok_block = self.new_block(&[]);
-        // 10 LoadError cases (tags 1..=10 -> variant cases 0..=9).
         let err_blocks: Vec<BlockId> = (0..10).map(|_| self.new_block(&[])).collect();
         let mut arm_list = Vec::with_capacity(10);
         arm_list.push(hirsel_core_ir::SwitchArm {
@@ -273,7 +265,6 @@ impl Cx<'_, '_, '_> {
             Some(n),
         );
 
-        // Ok(Code[F])
         self.start(ok_block);
         let handle = self.read_bits(out_code_slot, pack_ty, n);
         self.inst(
@@ -290,10 +281,6 @@ impl Cx<'_, '_, '_> {
         }
         self.jump(join, &[], n);
 
-        // LoadError cases 0..=9:
-        // 0: NotAdmitted, 1: Malformed(String), 2: Mismatch(String), 3: Import(u32),
-        // 4: Fixup(u32), 5: NoEntry, 6: Capacity, 7: Quarantined, 8: NotPrelinked,
-        // 9: Unsupported
         for (case_idx, blk) in err_blocks.into_iter().enumerate() {
             self.start(blk);
             self.inst(
@@ -369,8 +356,6 @@ impl Cx<'_, '_, '_> {
         Some(p)
     }
 
-    /// Lower a direct `c(args...)` or `code.dispatch(slot, args...)` call through
-    /// the PACK-15 `Callee::PackExport` boundary.
     pub(super) fn lower_pack_call(
         &mut self,
         callee_val: Option<ValueId>,
@@ -420,16 +405,12 @@ impl Cx<'_, '_, '_> {
         };
 
         if !dispatch {
-            // Direct `c(args...)`: charge the call-site step BEFORE consuming taken args,
-            // matching linked calls (PACK-15).
             self.source_step(n);
             for (i, &(mode, _)) in scratch.params.iter().enumerate() {
                 if mode == Mode::Take {
                     self.consume(scratch.vals[i], n);
                 }
             }
-            // Word 0 at `(handle & !1)` is the distance from there to the entry, for a
-            // static descriptor and a dynamic handle alike (`ReadMode::PackEntry`).
             let handle = self.runtime_handle(callee_val, n);
             let entry_ty = self.e.pack_entry_ptr(sig_id);
             let entry_addr =
@@ -471,7 +452,6 @@ impl Cx<'_, '_, '_> {
             return (out_ty, value);
         }
 
-        // Snapshot taken argument places/types for `Empty` and pre-call step failure cleanup.
         let mut taken_for_empty: Vec<(TyId, Option<ValueId>)> = Vec::new();
         for (i, &(mode, pt)) in scratch.params.iter().enumerate() {
             if mode == Mode::Take {
@@ -480,8 +460,6 @@ impl Cx<'_, '_, '_> {
             }
         }
 
-        // `code.dispatch(slot, args...)`: borrow worker-cached generation, construct
-        // directly into Result::Ok payload, and release borrow on both normal and failure paths.
         let Some(out_id) = self.runtime_type(out_ty, n) else {
             return (out_ty, None);
         };
@@ -507,7 +485,6 @@ impl Cx<'_, '_, '_> {
         let join = self.new_block(&[]);
         self.runtime_branch(is_empty, empty_block, call_block, n);
 
-        // Empty slot: drop any taken arguments (0 steps for bookkeeping), return Error(Empty).
         self.start(empty_block);
         let outer_fail = self.fail_to(n);
         self.drop_dispatch_arguments(&taken_for_empty, n);
@@ -520,8 +497,6 @@ impl Cx<'_, '_, '_> {
         );
         self.jump(join, &[], n);
 
-        // Populated slot: charge the call-site step (releasing borrow & taken args on failure),
-        // invoke PACK-15 adapter, then release borrow on both return and fail.
         self.start(call_block);
         if let Some(step_fail) = step_fail_block {
             self.inst(
@@ -534,7 +509,6 @@ impl Cx<'_, '_, '_> {
         let token = self.read_bits(token_slot, Ty::Scalar(Scalar::U64), n);
         let (call_dest, scalar_tmp) = match (adapter_sig.dest, ret_rep) {
             (Some(dest_row), Rep::Place(_)) => {
-                // Direct construction right into Result::Ok payload (zero copy!).
                 self.inst(
                     Inst::SetCase {
                         address: to,
@@ -588,7 +562,6 @@ impl Cx<'_, '_, '_> {
             self.jump(join, &[], n);
         }
 
-        // Pre-call step failure: release borrow and drop taken args before unwinding.
         if let Some(step_fail) = step_fail_block {
             self.start(step_fail);
             let fail_token = self.read_bits(token_slot, Ty::Scalar(Scalar::U64), n);
@@ -604,7 +577,6 @@ impl Cx<'_, '_, '_> {
             }
         }
 
-        // Callee failure edge: always release worker borrow / continuation pin before unwinding!
         self.start(fail_end_block);
         let fail_token = self.read_bits(token_slot, Ty::Scalar(Scalar::U64), n);
         let _ = self.runtime_row(RtOp::CodeDispatchEnd, &[Arg::Value(fail_token)], n);
@@ -621,8 +593,6 @@ impl Cx<'_, '_, '_> {
         (out_ty, Some(p))
     }
 
-    /// On a branch where the callee did not receive its arguments, the caller
-    /// owns them as temporaries again. Ordinary scope cleanup handles FAIL-12.
     fn drop_dispatch_arguments(&mut self, taken: &[(TyId, Option<ValueId>)], n: NodeId) {
         let mark = self.owners.len();
         for &(ty, value) in taken {

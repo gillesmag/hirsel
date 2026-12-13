@@ -1,17 +1,11 @@
-//! Native failure coordinates. Each marker is a ULEB128 byte distance from
-//! the preceding marker, shifted left once. The low bit is one for a newline
-//! and zero for a UTF-8 continuation byte. Markers denote the byte after the
-//! event, so an offset landing on a newline is still on its original line.
+//! ULEB128 delta markers shifted left 1 (bit 0 = 1 newline, 0 UTF-8 continuation), pointing one byte past each event.
 pub const TAG: u8 = 0xff;
 pub const POINTS_TAG: u8 = 0xfe;
-/// `path: (u64, u64)`, `source: (u64, u64)`, `start: u64`, `digest: [u8; 32]`.
 pub const SOURCE_ROW_BYTES: usize = 72;
 pub const DIGEST_OFFSET: usize = 40;
-/// The linked entry checks the native runtime ABI through its source table decoder.
 pub const TABLE_SYMBOL: &str = "hirsel_core_logical_source_table_v1";
 pub const ELF_SECTION: &str = ".rodata.hirsel_sites";
 pub const MACHO_SECTION: &str = "__hirsel_sites";
-/// A release ELF carries a sorted directory of independently collectible sites.
 pub const LINKED_TABLE: usize = usize::MAX;
 pub const LINKED_TABLE_SYMBOL: &str = "hirsel_core_linked_source_table_v1";
 pub const LINKED_TABLE_START: &str = "__hirsel_linked_source_points";
@@ -19,9 +13,7 @@ pub const LINKED_POINT_PREFIX: &str = ".hirsel.site_point.";
 pub const LINKED_FILE_SECTION: &str = ".hirsel.site_file";
 pub const LINKED_HEADER_BYTES: usize = 24;
 pub const LINKED_POINT_BYTES: usize = 16;
-/// Every linked site word is below this bound, so code materialises it as a
-/// sign-extended 32-bit immediate. A word is the file's first site plus a
-/// byte offset or annex position ordinal. Zero means no site.
+/// Linked site words stay below 2^31 so codegen emits 32-bit sign-extended immediates; 0 means no site.
 pub const SITE_END: u64 = 1 << 31;
 
 pub fn linked_table_len(header: &[u8; LINKED_HEADER_BYTES]) -> Option<usize> {
@@ -32,8 +24,6 @@ pub fn linked_table_len(header: &[u8; LINKED_HEADER_BYTES]) -> Option<usize> {
     usize::try_from(u64::from_le_bytes(header[8..16].try_into().unwrap())).ok()
 }
 
-/// Read a point from the linked ELF section. Each point gives its own site,
-/// coordinates and a field-relative offset to the file data it kept alive.
 pub fn linked_position(bytes: &[u8], site: u64) -> Option<(&str, u32, u32)> {
     let header = bytes.get(..LINKED_HEADER_BYTES)?.try_into().unwrap();
     let bytes = bytes.get(..linked_table_len(header)?)?;
@@ -54,7 +44,6 @@ pub fn linked_position(bytes: &[u8], site: u64) -> Option<(&str, u32, u32)> {
     let file_at = offset.checked_add_signed(word(row, 12) as i32 as isize)?;
     let file = bytes.get(file_at..)?;
     let len = u32::from_le_bytes(file.get(..4)?.try_into().unwrap()) as usize;
-    // The path follows its byte length and the file's source digest.
     let path = file.get(36..36usize.checked_add(len)?)?;
     Some((std::str::from_utf8(path).ok()?, word(row, 4), word(row, 8)))
 }
@@ -75,8 +64,6 @@ pub fn encode(text: &str) -> Vec<u8> {
     output
 }
 
-/// One-based line and Unicode scalar column at a byte boundary in the file.
-/// The generated stream starts after its tag.
 pub fn position(markers: &[u8], offset: usize) -> (usize, usize) {
     let (mut line, mut start, mut continuations, mut at) = (1, 0, 0, 0);
     let (mut marker, mut shift) = (0, 0);
@@ -107,14 +94,6 @@ const POINTS_PER_BLOCK: u32 = 64;
 const BLOCK_ROW_BYTES: usize = size_of::<u32>() + size_of::<u64>();
 const INLINE_COLUMNS: u64 = 64;
 
-/// Encode coordinates ordered by their original, unique ordinals. The
-/// directory names only nonempty blocks of 64 ordinals. Each block's
-/// presence mask is followed by the coordinates for its set bits. A byte from 1
-/// through 63 advances the column on the same line. Bytes 64 through 255
-/// advance the line by the upper two bits and give the one-based column
-/// in the lower six bits plus one. Zero introduces a ULEB128 word whose low
-/// bit selects a column delta or a line delta with a following absolute column.
-/// Each block starts from line and column zero.
 pub fn encode_points(points: &[(u32, (u32, u32))]) -> Vec<u8> {
     let blocks = points.chunk_by(|a, b| a.0 / POINTS_PER_BLOCK == b.0 / POINTS_PER_BLOCK);
     let count = blocks.clone().count();
@@ -158,7 +137,6 @@ pub fn encode_points(points: &[(u32, (u32, u32))]) -> Vec<u8> {
     output
 }
 
-/// Resolve a linked site's ordinal in a generated point table after its tag.
 pub fn point_position(points: &[u8], ordinal: usize) -> Option<(usize, usize)> {
     let ordinal = u32::try_from(ordinal).ok()?;
     let count = u32::from_le_bytes(points[..4].try_into().unwrap()) as usize;
@@ -238,9 +216,6 @@ fn try_take_uleb(bytes: &mut &[u8]) -> Option<u64> {
     }
 }
 
-/// Encode `(path, start, encoded_positions_or_utf8_source, digest)` rows into the
-/// self-contained binary format carried by `.hirsel-mod` section 8 (`sites`).
-/// Empty slice encodes to an empty vector.
 pub fn encode_source_table(rows: &[(&str, u64, &[u8], [u8; 32])]) -> Vec<u8> {
     if rows.is_empty() {
         return Vec::new();
@@ -269,16 +244,11 @@ pub fn encode_source_rows(rows: &[(&str, u64, &[u8], [u8; 32])]) -> Vec<u8> {
     body
 }
 
-/// Replace the content digest of file `index` in a `.hirsel-mod` `sites`
-/// table: a file count, then the fixed-width rows of [`encode_source_rows`].
 pub fn replace_source_digest(table: &mut [u8], index: usize, digest: [u8; 32]) {
     let row = 8 + SOURCE_ROW_BYTES * index;
     table[row + DIGEST_OFFSET..row + SOURCE_ROW_BYTES].copy_from_slice(&digest);
 }
 
-/// Validate `.hirsel-mod` section 8 (`sites`), returning `(file_count, body_bytes)`
-/// where `body_bytes` begins with `file_count` `SourceFile` rows whose
-/// offsets are relative to the start of `body_bytes`.
 pub fn validate_source_table(bytes: &[u8]) -> Result<(usize, &[u8]), &'static str> {
     if bytes.is_empty() {
         return Ok((0, &[]));

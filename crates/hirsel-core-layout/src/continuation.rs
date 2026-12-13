@@ -1,56 +1,28 @@
-//! Where a counted drain keeps a suspended fixed block's frame (node-bytes-1076).
-//!
-//! A fixed block (cleanup class [`Cleanup::Fixed`](crate::Cleanup)) carries only
-//! its payer word in front of the payload. When its counted cleanup yields a
-//! descendant at a suspension point, the drain writes two words into payload
-//! words that cleanup will never read again: *A*, the address of the point's
-//! static continuation record, and *B*, the next frame link. A point inside an
-//! inline array also keeps the full cursor in an index word, because the record
-//! is shared by every element. All three offsets are fixed and payload-relative,
-//! and none lies inside an array that is not yet finished, so the payload base
-//! is always *A*'s address minus *A*'s offset. A type short of words at some
-//! point gets private spare words after its value; they are physical only and
-//! never charged (MEM-24).
-//!
-//! Points and steps follow [`DropRecipe`](crate::DropRecipe)'s counted visit order:
-//! a `Box`, `Rc`, `Arc`, `Seq` or `Map` field is one step, a `Seq` of zero-sized
-//! elements none, and a row with a finalizer takes one step for its finalizer
-//! (step 0 of the row) before its fields. A resource is one step that hands the
-//! resource itself to the drain: its storage holds no frame word, since its
-//! frame lives in its native state. The fixed block of a `Box`, `Rc` or `Arc`
-//! of a resource holds that one pointer, so its frames are a single last point.
+//! Fixed-block suspension frames reuse payload words cleanup will never read again
+//! (record pointer `a`, next link `b`, plus `index` inside arrays), adding uncharged
+//! trailing spare words when dead payload words are insufficient.
 
 use crate::{FieldTy, Layout, RecipeRow, Row, Tag, TypeRef, cleanup_class, field_size};
 
-/// One place where cleanup of a fixed value yields a descendant, in visit order.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Point {
-    /// The cursor after the yield: steps taken, counting the yielded field. For a
-    /// point inside an array, the value for every enclosing index 0; the index
-    /// word holds the real one.
+    /// Step cursor after the yield (with enclosing array indices at 0; `index` holds the live cursor).
     pub cursor: u64,
-    /// Payload-relative offset of the record word.
     pub a: u64,
-    /// Payload-relative offset of the next-frame word.
     pub b: u64,
-    /// Payload-relative offset of the full cursor, for a point inside an array.
     pub index: Option<u64>,
-    /// No cleanup step follows the yield on this path, so once the descendant
-    /// is done the block is finished and the drain frees it without resuming
-    /// its glue. Never set inside an array.
+    /// No cleanup follows on this path, so the drain frees without resuming. Never set inside an array.
     pub last: bool,
 }
 
-/// The suspension points of one fixed type and the spare words its blocks need.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Frames {
     pub points: Vec<Point>,
-    /// Private 8-byte words after round8(size), on every block of the type.
+    /// Uncharged 8-byte spare words appended after `round8(size)`.
     pub spares: u64,
 }
 
 impl Frames {
-    /// Native payload bytes of a block of this type that holds `bytes` of value.
     pub fn native_bytes(&self, bytes: u64) -> u64 {
         if self.spares == 0 {
             bytes
@@ -62,8 +34,6 @@ impl Frames {
 
 enum Node {
     Empty,
-    /// A one-step field at `at`: `yields` when its cleanup hands over a block,
-    /// `live` the byte ranges read while it is still to come.
     Leaf {
         at: u64,
         live: Vec<(u64, u64)>,
@@ -117,8 +87,7 @@ fn plan_type(shapes: &[Row], recipes: &[RecipeRow], t: TypeRef, at: u64) -> Node
         ),
         None => rows.into_iter().next().unwrap_or(Node::Empty),
     };
-    // A finalizer is step 0 of its row and never yields; it may read the whole
-    // row, so no frame word goes there before it has run (FAIL-8).
+    // Finalizer runs as step 0 and may read the whole row, so no frame word may overlap it.
     if d.finalizer.is_some() {
         Node::Fields(vec![
             Node::Leaf {
@@ -136,15 +105,12 @@ fn plan_type(shapes: &[Row], recipes: &[RecipeRow], t: TypeRef, at: u64) -> Node
 fn plan_field(shapes: &[Row], recipes: &[RecipeRow], ty: &FieldTy, at: u64) -> Node {
     let fixed =
         |edge: &FieldTy| cleanup_class(shapes, recipes, edge) != Some(crate::Cleanup::Terminal);
-    // Cleaned whole by its ordinary glue in one step that never yields: the
-    // pointer (or handle word, or callable pair) is all the drain reads.
     let whole = |len: u64| Node::Leaf {
         at,
         live: vec![(at, len)],
         yields: None,
     };
     match ty {
-        // The resource pointer is read once, to hand the resource over.
         FieldTy::Inline(t) if shapes[t.index()].repr == crate::Repr::Resource => Node::Leaf {
             at,
             live: vec![(at, 8)],
@@ -158,9 +124,7 @@ fn plan_field(shapes: &[Row], recipes: &[RecipeRow], ty: &FieldTy, at: u64) -> N
             live: vec![(at, 8)],
             yields: fixed(ty).then_some(false),
         },
-        // A counted drain frees terminal storage from its pointer and capacity
-        // alone (cranelift resume.rs `enqueue_buffer`, llvm `enqueue_collection`);
-        // its length is never read there, and frames exist only in such drains.
+        // Terminal sequence storage frees from pointer and capacity alone; length is dead.
         FieldTy::Seq(_) | FieldTy::Columns(_) | FieldTy::Map(..) if !fixed(ty) => Node::Leaf {
             at,
             live: vec![(at, 8), (at + 16, 8)],
@@ -185,8 +149,6 @@ fn plan_field(shapes: &[Row], recipes: &[RecipeRow], ty: &FieldTy, at: u64) -> N
             }
         }
         FieldTy::Handle(crate::Handle::Capability) => Node::Empty,
-        // A runtime holder hands its cleanup over to the drain; only the handle
-        // word is read, and its record keeps the holder's own frame.
         FieldTy::Handle(
             crate::Handle::Held
             | crate::Handle::Receiver
@@ -200,8 +162,6 @@ fn plan_field(shapes: &[Row], recipes: &[RecipeRow], ty: &FieldTy, at: u64) -> N
         FieldTy::Handle(_) | FieldTy::Code(_) | FieldTy::CodeSlot(_) | FieldTy::Shared(_) => {
             whole(8)
         }
-        // An owned closure hands its environment, when it has one, to the drain
-        // under the descriptor the environment names; only that pointer is read.
         FieldTy::OwnFn(_) => Node::Leaf {
             at,
             live: vec![(at + 8, 8)],
@@ -221,7 +181,6 @@ fn plan_field(shapes: &[Row], recipes: &[RecipeRow], ty: &FieldTy, at: u64) -> N
         | FieldTy::SealedBuilder(_)
         | FieldTy::Mut(_)
         | FieldTy::Locator(_) => Node::Empty,
-        // Compact data is plain bytes inside its blob: nothing to clean (MEM-9).
         FieldTy::Text
         | FieldTy::FixedSpan(_)
         | FieldTy::SeqSpan(_)
@@ -230,12 +189,8 @@ fn plan_field(shapes: &[Row], recipes: &[RecipeRow], ty: &FieldTy, at: u64) -> N
     }
 }
 
-/// A yield site with the path to it: the chosen case of each enclosing variant
-/// and whether an array encloses it.
 struct Site {
     rank: u64,
-    /// Bytes `[at, at + live)` of the yielded field still read while its
-    /// descendant drains: a buffer's data pointer and length.
     keep: (u64, u64),
     cases: Vec<usize>,
     array: Option<(u64, u64)>,
@@ -286,7 +241,6 @@ fn sites(
     }
 }
 
-/// Mark the bytes cleanup may still read when it resumes after `site`.
 fn live(node: &Node, rank: u64, site: &Site, depth: &mut usize, on_path: bool, bytes: &mut [bool]) {
     let mark = |at: u64, len: u64, bytes: &mut [bool]| {
         bytes[at as usize..(at + len) as usize].fill(true);
@@ -339,7 +293,6 @@ fn live(node: &Node, rank: u64, site: &Site, depth: &mut usize, on_path: bool, b
     }
 }
 
-/// Whether cleanup still has a step to take on `site`'s path after it yields.
 fn later(node: &Node, rank: u64, site: &Site, depth: &mut usize) -> bool {
     match node {
         Node::Empty | Node::Leaf { .. } => false,
@@ -367,7 +320,6 @@ fn later(node: &Node, rank: u64, site: &Site, depth: &mut usize) -> bool {
     }
 }
 
-/// Every discriminant byte under a finished subtree, shifted by `shift`.
 fn tags(node: &Node, shift: u64, bytes: &mut [bool]) {
     match node {
         Node::Variant(tag, rows) => {
@@ -389,13 +341,10 @@ fn tags(node: &Node, shift: u64, bytes: &mut [bool]) {
     }
 }
 
-/// The suspension points of fixed type `t` and its spare words. Empty for a
-/// type whose cleanup never yields.
 pub fn frames(shapes: &[Row], recipes: &[RecipeRow], t: TypeRef) -> Frames {
     let Layout::Fixed(fixed) = &recipes[t.index()].layout else {
         return Frames::default();
     };
-    // A value of a resource type is its pointer.
     let (root, size) = if shapes[t.index()].repr == crate::Repr::Resource {
         (plan_field(shapes, recipes, &FieldTy::Inline(t), 0), 8)
     } else {
@@ -448,11 +397,6 @@ pub fn frames(shapes: &[Row], recipes: &[RecipeRow], t: TypeRef) -> Frames {
     Frames { points, spares }
 }
 
-/// Uncharged spare words after the value in a block owned by `edge` (zero
-/// unless the edge's cleanup is [`Cleanup::Fixed`](crate::Cleanup) or, for the
-/// block holding a resource pointer, [`Cleanup::Resource`](crate::Cleanup)). A counted
-/// node's value starts at 8, so for both owners the block's native bytes are
-/// round8(bytes) + 8 * spares when spares is nonzero.
 pub fn spare_words(shapes: &[Row], recipes: &[RecipeRow], edge: &FieldTy) -> u64 {
     match edge {
         FieldTy::Box(t) | FieldTy::Rc(t) | FieldTy::Arc(t)

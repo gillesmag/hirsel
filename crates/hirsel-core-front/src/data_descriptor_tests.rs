@@ -15,7 +15,6 @@ fn compiler_and_bootstrap_descriptors_agree() {
             .or_default()
             .push(descriptor);
     }
-    // Every built-in module, from the files its descriptor is built from.
     for (module, embedded) in roots {
         let source = match hirsel_config_schema::schema_sources(module) {
             Some(files) => files
@@ -51,8 +50,6 @@ fn compiler_and_bootstrap_descriptors_agree() {
                 name: root.into(),
             });
             let compiler = program.data_descriptor(&path, module).unwrap();
-            // Hirsel gap: a source field cannot default a List, so the host's
-            // build.rs gives `user_v1.Config.git_auth` its `[]` default.
             let compiler = if (module, root) == ("user_v1", "Config") {
                 compiler.with_empty_list_default("git_auth").unwrap()
             } else {

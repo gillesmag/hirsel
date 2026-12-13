@@ -1,5 +1,3 @@
-//! Per-definition semantics numbers for compiler-implemented core functions.
-
 use hirsel_core_ids::DefPath;
 use std::cmp::Ordering;
 

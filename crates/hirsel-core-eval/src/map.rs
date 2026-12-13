@@ -13,7 +13,6 @@ pub(super) fn fresh_key() -> [u8; 16] {
     key
 }
 
-/// Test a single program with a chosen run key, and report its source step count.
 pub fn run_map_hash(
     m: &Module,
     f: FuncId,
@@ -37,7 +36,6 @@ pub fn run_map_hash(
     (report, checked.steps)
 }
 
-/// Observe the probe and rebuild paths of the emitted CoreIR in a fixed-key run.
 #[cfg(feature = "map-observation")]
 pub fn run_map_observed(
     m: &Module,
@@ -64,7 +62,6 @@ pub fn run_map_observed(
 }
 
 impl<'m, H: Host<'m>> Machine<'m, H> {
-    /// The map hashing and placement operations (`docs/implementation/map-index.md`).
     pub(super) fn map_op(&mut self, op: RtOp, a: &[u64]) -> Vec<u64> {
         match op {
             RtOp::MapHashBytes => {

@@ -1,16 +1,11 @@
-//! NET-20: shared receives on the evaluator for served `Net` sockets and
-//! local `Inbox`/`Client` connections.
 use super::*;
 
-/// The carrier tag of a shared receive: disjoint from `PORT_KEYS` and OS
-/// socket keys, matching native `hirsel-rt-host` (`TAG = 1 << 62`).
+/// Disjoint from `PORT_KEYS` and OS socket keys.
 const TAG: u64 = 1 << 62;
 const TAG_MASK: u64 = 7 << 61;
 
-/// Maximum bytes one detached served `Recv` or `Send` holds (native `served::ROOM`).
 const ROOM: usize = 64 * 1024;
 
-/// NetError tag for `Other(errno)` and standard Linux errno codes matching `os_net::error`.
 const ERR_DENIED: u64 = 1;
 const ERR_RESET: u64 = 5;
 const ERR_WOULD_BLOCK: u64 = 6;
@@ -23,7 +18,6 @@ pub(super) fn is_shared(key: u64) -> bool {
     key & TAG_MASK == TAG
 }
 
-/// Identifies the shared-receive member or writer that issued a detached `PortCall`.
 #[derive(Clone, Copy)]
 pub(super) struct DetachedOwner {
     pub(super) set_id: u64,
@@ -130,7 +124,6 @@ impl Machine<'_> {
         key & !TAG_MASK
     }
 
-    /// A served stream socket half of direction `direction` (1 read, 2 write).
     fn served_stream_half(&self, key: u64, direction: u64) -> Option<(usize, u64, bool)> {
         if key & 3 != direction || self.host.world.datagrams.contains_key(&key) {
             return None;
@@ -156,7 +149,6 @@ impl Machine<'_> {
         original.or(unix)
     }
 
-    /// Queue a detached call on served Net port `c`, waking any waiting server.
     fn issue_detached(
         &mut self,
         c: usize,
@@ -215,7 +207,6 @@ impl Machine<'_> {
         }
     }
 
-    /// Complete a settled detached call from `port_reply`, `port_drop`, or `withdraw_port`.
     pub(super) fn shared_complete_detached(
         &mut self,
         owner: DetachedOwner,
@@ -280,7 +271,6 @@ impl Machine<'_> {
         }
     }
 
-    /// Poll local watches/reserves and deliver readiness notes between turns.
     pub(super) fn publish_shared_notes(&mut self) {
         let mut to_deliver: Vec<(u64, usize, u64)> = Vec::new();
         for (&set_id, set) in &mut self.host.world.shared.live {
@@ -352,7 +342,6 @@ impl Machine<'_> {
         self.chan_freed(chan);
     }
 
-    /// Execute one NET-20 shared-receive host operation.
     pub(super) fn shared_host(&mut self, op: HostOp, a: &[u64]) -> Vec<u64> {
         match op {
             HostOp::SharedReceive => {
@@ -588,7 +577,7 @@ impl Machine<'_> {
                                 .served_stream_half(carrier, 1)
                                 .is_some_and(|(_, _, l)| l);
                             let mut words = [0; 9];
-                            words[0] = 4; // RECV_BOUNDED
+                            words[0] = 4;
                             words[1] = server_id;
                             words[2] = take_room;
                             words[3] = take_room;
@@ -753,8 +742,6 @@ impl Machine<'_> {
                     }
                     (writer.port, writer.server_id, writer.carrier)
                 };
-                // A blocked send its server has not settled is withdrawn and replaced
-                // (native `send_served`).
                 let withdrawn = {
                     let set = self.host.world.shared.live.get_mut(&set_id).unwrap();
                     let writer = set.writers.get_mut(&name).unwrap();
@@ -777,7 +764,7 @@ impl Machine<'_> {
                     .served_stream_half(carrier, 2)
                     .is_some_and(|(_, _, l)| l);
                 let mut words = [0; 9];
-                words[0] = 5; // SEND_PAIR
+                words[0] = 5;
                 words[1] = server_id;
                 words[2] = bytes.len() as u64;
                 words[3] = 0;

@@ -1,7 +1,3 @@
-//! `target.unsupported(why)` (PROG-6): an ordinary call of the bodiless declaration, which
-//! no engine runs, since a build whose retained code reaches it is refused. The reason is
-//! a string literal, put just before the call as a static at the call's anchor, so the
-//! walk reads it from the retained body (`hirsel_core_ir::unsupported_reason`).
 use super::*;
 
 impl<'c, 'a> Cx<'c, 'a, '_> {

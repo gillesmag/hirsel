@@ -1,26 +1,3 @@
-// LANG-14 / OWN-21: a closure reads each capture wherever its body uses it, whatever
-// construct holds the capture's first use in the source, and whatever its type. Each
-// function's first call skips the first use; later calls reach it and a second use.
-// guard: f(0) = 1 (guard not run), f(5) = 4 + 5 = 9 (5 > 3), f(2) = 2; 12.
-// nested_pattern: f(None) = 30, f(Some((0, 7))) = 7 + 3 = 10, f(Some((2, 9))) = 2 + 4 = 6; 46.
-// propagate: g(0) = 100 (nz(0)? leaves f before p.a), g(2) = 2 + 3 + 4 = 9; 109.
-// isolated: f(0) = 1 + 4 = 5, f(2) = 3 + 2 + 4 = 9; 14.
-// finalized: f(0) = 1, f(1) = 5 + 1 = 6, plus r.d = 2; 9; the finalizer runs once, for id 5.
-// for_captured: l = [1, 2, 3]; f(0) = 0, f(2) = 12, f(1) = 6; 18.
-// generic: at u64 5: f(0) = 10, f(1) = 5 + 1 = 6; at Pair(3, 4): f(0) = 10, f(1) = 7 + 1 = 8; 34.
-// stored: h.f(1) = 4 + 1 = 5, h.f(0) = 3; 8.
-// recursion: walk(4) = f(4) + f(3) + f(2) + f(1) = 3 + 4 + 3 + 4; 14.
-// string_capture: s = "hello"; f(0) = 1, f(1) = 5 + 1 = 6; 7.
-// arc_capture: a = Arc(Pair(3, 4)); f(0) = 1, f(1) = 3 + 4 + 1 = 8; 9.
-// owned_arc_capture: an owning closure holds its own share of Arc(Pair(3, 5)), read
-// through the share; f(0) = 1, f(1) = 3 + 5 + 1 = 9; 10.
-// region_view: span [1, 2, 3, 4] in r; f(0) = 0, f(1) = 10, f(2) = 20; 30.
-// child: an owning closure moved into a child task reads its captures there;
-// in the child, g(1) = 4 + 1 = 5, g(0) = 3; 8.
-// handle: a closure views the Tasks handle and spawns only off the x == 0 arm;
-// f(0) = 1, f(2) = 2 + 1 = 3 (joined), f(5) = 6; 10.
-// default arguments: the language has none (labels appear in no other call);
-// a record field default (SEM-10) is evaluated at construction, not at a use.
 // expect: run guard() = 12
 // expect: run nested_pattern() = 46
 // expect: run propagate() = 109
@@ -331,9 +308,6 @@ fn read_publication(n: u64) -> u64 {
     n
 }
 
-// The child owns both moved ends, one through an aggregate. After it cleans the
-// closure, the parent sees both channel directions closed, and its own Latest
-// handle still reads the publication.
 fn communication_captures(tasks: Tasks) -> u64 waits {
     let head = latest.new(arc.new(1u64))
     let (tx, rx): (Sender[u64], Receiver[u64]) = channel.new(1)

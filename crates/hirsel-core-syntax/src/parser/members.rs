@@ -143,8 +143,7 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
         self.node(start, NodeKind::RecordMoveUpdate, Some(with), &children)
     }
 
-    /// SEM-10: `was old` after a field's type or a variant, once per earlier name.
-    /// `was` stays a name: a field `was: T` on the next line is a field.
+    /// `was` stays contextual so a field `was: T` on the next line still parses as a field.
     pub(super) fn was(&mut self, children: &mut Nodes, field: bool) -> Parsed<()> {
         while self.at(sym::WAS)
             && (self.token(1).kind == TokenKind::Ident || field && self.member_at(1))

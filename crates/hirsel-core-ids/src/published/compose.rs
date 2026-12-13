@@ -1,9 +1,6 @@
-//! Reading a package image in another image's numbering and sealing the
-//! composed tables (PKG §10).
 use super::*;
 
-/// A key is in its table's own numbering whatever image is being read or
-/// written around the lookup.
+/// Keys use the table's own numbering regardless of any enclosing image relocation.
 pub(super) fn write_key(bytes: &mut Vec<u8>, key: &(impl Serialize + ?Sized)) -> io::Result<()> {
     if crate::relocate::is_active() {
         crate::relocate::with(None, || encoding::write_compact(bytes, key))
@@ -12,8 +9,6 @@ pub(super) fn write_key(bytes: &mut Vec<u8>, key: &(impl Serialize + ?Sized)) ->
     }
 }
 impl Reader {
-    /// A reader that passes every ordinal of its rows and records through
-    /// `relocation`.
     pub fn relocating(
         namespace: ContentHash,
         source: Arc<dyn Source>,
@@ -26,14 +21,10 @@ impl Reader {
             relocation,
         })
     }
-    /// Decode a record that holds this image's tables but none of its
-    /// ordinals: a body record, whose ids are its module's own.
+    /// Decodes a record with table descriptors but local ordinals (e.g. body records).
     pub fn decode_unrelocated<R>(self: &Arc<Self>, f: impl FnOnce() -> R) -> R {
         self.bound(|| crate::relocate::with(None, f))
     }
-    /// Decode one of this image's rows or records: its published descriptors
-    /// resolve to this reader's tables and its ordinals pass through this
-    /// reader's relocation.
     pub fn decode<R>(self: &Arc<Self>, f: impl FnOnce() -> R) -> R {
         let relocation = self.relocation.clone();
         if relocation.is_none() && !crate::relocate::is_active() {
@@ -42,12 +33,10 @@ impl Reader {
         self.bound(|| crate::relocate::with(relocation, f))
     }
 }
-/// A prefix with rows appended to it, read as one published prefix.
 struct Sealed<T> {
     prefix: Option<Arc<Published<T>>>,
     overrides: BTreeMap<usize, T>,
     rows: Vec<T>,
-    /// The appended rows by their lookup keys, for a keyed table.
     keys: Option<rustc_hash::FxHashMap<Vec<u8>, u32>>,
 }
 impl<T: Clone + Send + Sync> Provider<T> for Sealed<T> {
@@ -84,10 +73,6 @@ impl<T: Clone + Send + Sync> Provider<T> for Sealed<T> {
     }
 }
 impl<T: Clone + Serialize + Send + Sync + 'static> Table<T> {
-    /// This table with its appended rows and overrides made part of its
-    /// published prefix: a composed image's table, over which a request
-    /// appends its own rows. `table` numbers it within `namespace`. A `keyed`
-    /// table finds each row by its own bytes ([`Publisher::indexed_table`]).
     pub fn seal(&self, namespace: ContentHash, table: u32, keyed: bool) -> Self {
         let base = self.base_len() as u32;
         let keys = keyed.then(|| {
@@ -117,8 +102,6 @@ where
     K: Ord + std::hash::Hash + Clone + Serialize + Send + Sync + 'static,
     V: Clone + Serialize + Send + Sync + 'static,
 {
-    /// This map with its own entries made part of its published prefix, as
-    /// [`Table::seal`]. An own entry for a prefix key replaces the prefix's.
     pub fn seal(&self, namespace: ContentHash, table: u32) -> Self {
         let base = self.prefix.as_ref().map_or(0, |p| p.descriptor.len);
         let mut rows: Vec<(K, V)> = self

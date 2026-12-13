@@ -47,7 +47,6 @@ impl HostOp {
         )
     }
 
-    /// The secret MAC signing and verification operations, including JWS.
     pub const fn is_secret_mac(self) -> bool {
         self.secret_mac_signs()
             || matches!(
@@ -60,7 +59,6 @@ impl HostOp {
             )
     }
 
-    /// Whether a Secret MAC operation returns a tag instead of a verdict.
     pub const fn secret_mac_signs(self) -> bool {
         matches!(
             self,

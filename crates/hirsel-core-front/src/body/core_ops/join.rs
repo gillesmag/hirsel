@@ -1,4 +1,3 @@
-//! `task.join` and `task.try_join`: one runtime row each, sharing the JoinError arm.
 use super::*;
 
 impl Cx<'_, '_, '_> {
@@ -37,9 +36,6 @@ impl Cx<'_, '_, '_> {
         )
     }
 
-    /// `task.try_join`: `Ok` holds the `Result[R, JoinError]` that `join` gives
-    /// once the child has ended; a running child gives `Error` with the handle,
-    /// which the caller owns again. The row never waits and never fails.
     pub(super) fn runtime_try_join(
         &mut self,
         item: TyId,
@@ -55,7 +51,6 @@ impl Cx<'_, '_, '_> {
             &[Arg::Value(handle), Arg::Address(output)],
             n,
         )?;
-        // Both a joined child and a returned handle now own the taken value.
         self.consume(Some(task), n);
         let running = self.konst(
             Ty::Scalar(Scalar::U8),
@@ -119,8 +114,6 @@ impl Cx<'_, '_, '_> {
         )
     }
 
-    /// A `JoinError` at `to`: `Failed` for `kind` 1, else `Cancelled`, each
-    /// holding the child's chain `causes`.
     fn join_error(
         &mut self,
         to: AddressId,

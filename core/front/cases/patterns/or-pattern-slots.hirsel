@@ -1,5 +1,3 @@
-// Both alternatives can match. Only the first supplies the guard and owns
-// its selected string. A rejected guard leaves both strings in the tuple.
 // expect: accept
 // expect: run select(true,2) = 12
 // expect: run select(false,4) = 14
@@ -82,8 +80,6 @@ fn named_for() -> u64 {
     sum
 }
 
-// Named alternatives inside an owned tuple must transfer one list and refund
-// the other. The source harness checks that both allocations have been refunded.
 // expect: run owned_field(true) = 11
 // expect: run owned_field(false) = 12
 fn owned_field(first: bool) -> u64 {
@@ -97,8 +93,6 @@ fn owned_field(first: bool) -> u64 {
     base + list.len(xs)
 }
 
-// The selected alternative still supplies its binder when specialization
-// makes the other constructor uninhabited.
 // expect: run specialized(17) = 17
 fn generic[T](r: Result[(u64, T), u64]) -> u64 {
     match r {

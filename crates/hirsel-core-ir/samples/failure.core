@@ -1,32 +1,8 @@
-; Constructor refusals are explicitly unwrapped; failure edges clean the live prefix.
-; CoreIR sample, family: failure (failure successors, raise, propagate, the cause
-; chain, a pending result, a finalizer's failure). FORM v1a, FAIL-2..14.
-;
-; Source (package samples@0, module failure):
-;   i0  fn check(x: u64) -> u64 { if x == 0 { unwrap_failed() }; x }
-;       resource Temp { id: u64 } drop { if self.id % 2 == 0 { bounds_failed() } }
-;       fn guarded(x: u64) -> u64 { let t = Temp { id: x }; check(x) }
-;
-; A call without `fail` propagates and its frame has nothing to clean (f0's raise).
-; f1 owns a Temp, so its call to f0 names a failure successor that drops it first.
-; Dropping `t` after the call returned is the cleanup of the normal exit: the u64
-; result is pending (FAIL-9); when the finalizer fails, the result is discarded and
-; the failure propagates (FAIL-12: the fields are cleaned and the block freed).
-; Temp's charge is 40: storage 8, cause cell 32, grant 0 (MEM-24, FAIL-10). A used
-; cell leaves with the chain, so after a finalizer failure the root still holds 32.
-;
-; Behaviour, derived by hand (trace: Temp ids in the order their cleanup started):
 ; run: f1(3) -> 3 | used 0 | trace 3                  ; odd id: the finalizer passes
 ; run: f1(0) -> fail Unwrap, Bounds | used 32 | trace 0 ; check fails, then the drop
 ; run: f1(2) -> fail Bounds | used 32 | trace 2       ; check passes, the drop fails
 ; run: f1(1) -> 1 | used 0 | trace 1
 ; run: f0(0) -> fail Unwrap | used 0                  ; nothing to clean, no cell used
-;
-; f3 holds a List[Temp] and moves it with the closed sequence instructions (normal
-; form 11): it pushes Temps a, b, c, d (each made by f4), exchanges the first and the
-; last, pops the last and drops it, cuts the list to `keep`, then drops the list. A cut
-; cleans [keep, 3) in ascending order; a failing finalizer mid-cut still cleans the
-; rest, then the cut takes its failure successor. The storage block is 4 x 8 = 32.
 ; run: f3(1, 3, 5, 7, 1) -> 1 | used 0 | trace 1, 3, 5, 7  ; pop a, cut b c, drop d
 ; run: f3(1, 3, 5, 7, 3) -> 3 | used 0 | trace 1, 7, 3, 5  ; nothing cut
 ; run: f3(1, 2, 3, 5, 0) -> fail Bounds | used 32 | trace 1, 5, 2, 3 ; 2 fails mid-cut
@@ -57,7 +33,7 @@ b2:
   return v0
 }
 fn f1 = n1 g0 {
-  slot s0 = t0                         ; t: holds the pointer to Temp's block
+  slot s0 = t0
   addr a0 = s0 : t0
   addr a1 = s0 : ptr p0
   addr a2 = v2 : t0
@@ -78,10 +54,10 @@ b1:
   store a3, v0
   store a1, v2
   v4: u64 = call f0 g0 (v0) fail b2
-  drop a0 t0 fail b3                   ; normal exit: v4 is pending
+  drop a0 t0 fail b3
   return v4
 b2:
-  drop a0 t0 fail b3                   ; failure exit: clean `t`, keep the chain
+  drop a0 t0 fail b3
   propagate
 b3:
   propagate
@@ -106,8 +82,8 @@ b2:
   return
 }
 fn f3 = n3 g2 {
-  slot s0 = t1                         ; the List[Temp]
-  slot s1 = t0                         ; one Temp on its way in or out
+  slot s0 = t1
+  slot s1 = t0
   addr a0 = s0 : t1
   addr a1 = s1 : t0
   addr a2 = s1 : ptr p0
@@ -152,28 +128,28 @@ b2:
 b3:
   address a4
   address a5
-  exchange a4, a5                      ; first and last trade places
-  seq_pop a0, a1                       ; the last leaves, then is dropped
+  exchange a4, a5
+  seq_pop a0, a1
   drop a1 t0 fail b5
   address a3
   v20: u64 = read a3
   v21: bool = le v4, v20
-  branch v21, b8, b9                   ; a keep past the end cuts nothing
+  branch v21, b8, b9
 b4:
   drop a0 t1 fail b7
   raise bounds
 b5:
-  drop a0 t1 fail b7                   ; whatever the list still holds
+  drop a0 t1 fail b7
   propagate
 b6:
   raise unwrap
 b7:
   propagate
 b8:
-  seq_truncate a0, v4 t0 fail b5       ; cut [keep, 3) ascending
+  seq_truncate a0, v4 t0 fail b5
   jump b9
 b9:
-  drop a0 t1 fail b7                   ; then the kept prefix and the block
+  drop a0 t1 fail b7
   return v4
 }
 fn f4 = n4 g3 {

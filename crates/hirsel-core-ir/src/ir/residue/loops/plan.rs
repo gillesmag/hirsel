@@ -1,4 +1,3 @@
-//! Planned blocks and the fresh values a loop version defines.
 use super::*;
 
 #[derive(PartialEq, Eq)]
@@ -31,7 +30,6 @@ impl EdgeTo {
 pub(super) enum End {
     Jump(EdgeTo),
     Branch(ValueId, EdgeTo, EdgeTo),
-    /// After a row repeated only because its flagged form reported failure.
     Unreachable,
 }
 pub(super) type Row = (Inst, Option<Anchor>);

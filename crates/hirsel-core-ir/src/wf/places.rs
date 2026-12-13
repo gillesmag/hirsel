@@ -1,68 +1,38 @@
-//! An address's steps: each index is an integer, a carrier word is a leaf, and
-//! every step is typed by the place before it, as the engines walk it. A record
-//! field typed as a holder (`box t`, `arc t`, a resource/region row, or a
-//! sequence carrier) is dereferenced to enter its payload or storage. Every
-//! address agrees with its walk ([`agrees`]).
-
 use super::{Ctx, R, need};
 use crate::decode::Debit;
 use crate::*;
 use hirsel_core_layout::{Body as RowBody, Carried, FieldTy, Repr};
 
-/// What the walk knows about the place an address prefix names.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum At {
     Declared(TypeId),
-    /// A `Box(t)` or `Resource`/`Region` `Inline(t)` holder word.
     Pointer(FieldTy),
-    /// An `Rc(t)`, `Arc(t)`, or `Shared(t)` counted holder word.
     Counted(FieldTy),
-    /// A headed counted node (`Rc(t)`, `Arc(t)`, `Shared(t)`): field 0 = count, field 1 = payload.
     Node(FieldTy),
-    /// A heap closure environment block for captures row `t`: field 0 = header, field 1 = `t`.
     Env(TypeId),
-    /// Static data bytes (read-only).
     Static(StaticId),
-    /// Static descriptor of signature `g` (read-only).
     Descriptor(SigId),
-    /// `Code[F]` pack handle of signature `g` (read-only, `PackEntry` only).
     Pack(SigId),
     Array(FieldTy, u64),
     Value(Ty),
-    /// A field form with no row of its own (a carrier, a handle, a callable, a locator).
     Field(FieldTy),
-    /// The storage block entered by `deref` on a carrier (`Seq`, `Columns`, `Map`).
     Storage(FieldTy),
-    /// One region of a multi-region carrier's storage (`Columns` or `Map`), picked by `field k`.
-    StorageRegion {
-        form: FieldTy,
-        region: u32,
-    },
-    /// One entry `(meta: u64, key: K, value: V)` of a `Map(K, V)`'s region 0.
+    StorageRegion { form: FieldTy, region: u32 },
     MapEntry(FieldTy, FieldTy),
 }
 
-/// An address's place, whether the place is read-only, and, for each `deref`
-/// step from there in step order, the counted node type it enters (`None` for
-/// a box, carrier, or a walk from a pointer value).
 #[derive(Clone)]
 pub(super) struct Walked {
     pub(super) at: At,
     pub(super) readonly: bool,
     pub(super) counted: Vec<Option<TypeId>>,
-    /// Parallel to `counted`: whether the `deref` crossed a `box` holder word.
     pub(super) boxed: Vec<bool>,
-    /// The walk passed a `View` field or a locator's bytes: what lies there is
-    /// borrowed, never owned by the place.
     pub(super) view: bool,
-    /// The walk passed a `Mut` field: the place owns storage in a region and
-    /// has no cleanup. A view on the same walk wins.
     pub(super) buffer: bool,
     pub(super) access: super::permission::Access,
 }
 
 impl Walked {
-    /// The access form of the carrier whose words occupy this place.
     pub(super) fn carrier(&self, m: &Module) -> Option<CarrierAccess> {
         let (at, view, buffer) = unwrap_view(m, self.at.clone());
         matches!(
@@ -105,7 +75,6 @@ pub(super) fn check_buffer_transfer(
     if to != Some(Buffer) && from != Some(Buffer) {
         return Ok(());
     }
-    // Plain copies are diagnosed by own as OwningCopy.
     if matches!(
         inst,
         Inst::Copy {
@@ -236,15 +205,10 @@ pub(super) fn is_u64_handle(h: hirsel_core_layout::Handle) -> bool {
     )
 }
 
-/// A place of a one-field own or scoped record is that field's place: the same
-/// bytes, read and dropped the same way (`Box[T]` over a `box T` field,
-/// `List[T]` over a `seq T`).
 pub(super) fn unwrap(m: &Module, at: At) -> At {
     unwrap_view(m, at).0
 }
 
-/// [`unwrap`], whether a field it stripped is a `View`, and whether one is a
-/// `Mut`.
 pub(super) fn unwrap_view(m: &Module, mut at: At) -> (At, bool, bool) {
     let mut view = false;
     let mut buffer = false;
@@ -265,9 +229,6 @@ pub(super) fn unwrap_view(m: &Module, mut at: At) -> (At, bool, bool) {
     (at, view, buffer)
 }
 
-/// Whether a place the walk reached may be used as `ty`: the same place after
-/// [`unwrap`]; a pointer word at its exact pointee (§3.4); a u64 handle word as
-/// `u64`; or a row carried as one scalar/pointer word as that exact word.
 pub(super) fn agrees(m: &Module, at: &At, ty: PlaceTy) -> bool {
     let (walked, stated) = (unwrap(m, at.clone()), unwrap(m, stated(m, ty)));
     let pt_is = |pt: PtId, want: &Pointee| m.pointees.get(pt.index()) == Some(want);
@@ -337,7 +298,6 @@ pub(super) fn agrees(m: &Module, at: &At, ty: PlaceTy) -> bool {
 }
 
 impl Ctx<'_> {
-    /// The type an instruction may rely on address `a` to name.
     pub(super) fn place(&self, a: AddressId) -> Result<PlaceTy, String> {
         let ty = self
             .b
@@ -364,8 +324,6 @@ impl Ctx<'_> {
     }
 }
 
-/// Each address's [`describe`]d place where its stated type disagrees with its
-/// walk ([`agrees`]), else `None`.
 pub(super) fn disagreements(
     m: &Module,
     b: &Body,
@@ -382,7 +340,6 @@ pub(super) fn disagreements(
     Ok(())
 }
 
-/// The place `at` names, for a refusal.
 pub(super) fn describe(m: &Module, at: &At) -> String {
     let row = |t: TypeRef| m.types.get(t.index()).map_or("?", |r| r.name.as_str());
     match at {
@@ -397,7 +354,6 @@ pub(super) fn describe(m: &Module, at: &At) -> String {
     }
 }
 
-/// What each of `b`'s addresses is, as `wf::body` records it.
 #[cfg(test)]
 pub(super) fn walk(m: &Module, b: &Body) -> Result<Vec<Walked>, String> {
     let mut ats = Vec::new();
@@ -407,8 +363,6 @@ pub(super) fn walk(m: &Module, b: &Body) -> Result<Vec<Walked>, String> {
     Ok(ats)
 }
 
-/// Check address `i`'s steps and record what its place is in `ats[i]`; every
-/// base address precedes it (checked by the caller).
 pub(super) fn address(
     m: &Module,
     b: &Body,
@@ -567,7 +521,6 @@ pub(super) fn address(
                     _ => return Err(format!("a{i}: element step on a place that is no array")),
                 }
             }
-            // FORM #113: a carrier word is a leaf of its word's type.
             Step::Seq(w) => {
                 need(k + 1 == steps.len(), || {
                     format!("a{i}: a seq word must be the last step of a carrier")
@@ -838,7 +791,6 @@ pub(super) fn read(c: &mut Ctx, result: ValueId, address: AddressId, mode: ReadM
     }
 }
 
-/// Each checked element projection and the length supplied by its declared array type.
 pub(crate) struct ElementBound {
     pub index: ValueId,
     pub length: u64,

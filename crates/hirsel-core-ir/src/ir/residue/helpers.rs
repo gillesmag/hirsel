@@ -1,7 +1,3 @@
-//! Project a read-only leaf's demands into the caller immediately before the
-//! call. Keep the activation, including its stack check, charges and anchors.
-//! A storage access can use a view of the proven element lent by the caller.
-//! Both bodies must still verify independently, with no assumed entry facts.
 use super::*;
 use hirsel_core_ids::ContentHash;
 use hirsel_core_layout::RecipeRow;
@@ -65,9 +61,6 @@ const EXHAUSTED: &str = "helper specialization budget exhausted";
 const UNKNOWN: &str = "caller bound unproven at the call";
 const STORAGE: &str = "current carrier or projected storage not verified";
 
-// Only an entry prefix is projected. There is no join, backedge, call or
-// write between the actuals and these operations. The optional checked read
-// is the first guard, with exactly the same base and index as the projection.
 struct Demand {
     edits: Edits,
     element: Option<(AddressId, usize, ValueId)>,
@@ -225,8 +218,6 @@ fn demand(b: &Body, sig: &Signature) -> Option<Demand> {
     {
         return None;
     }
-    // A computed subscript can be lent too. Only copy its pure scalar
-    // dependency slice. Loads (including the length) stay in the helper.
     let mut index_defs = Vec::new();
     if let Some((_, _, index)) = element {
         let mut needed = BTreeSet::from([index]);
@@ -283,8 +274,6 @@ fn address(b: &mut Body, base: AddressId, steps: &[Step], ty: PlaceTy) -> Addres
     id
 }
 
-// This copy exists only for the pre-operation checker. In particular no
-// length load or potentially failing operation is hoisted in executable IR.
 fn project(caller: &mut Body, call: CallId, at: usize, b: &Body, demand: &Demand) -> Option<Edits> {
     let args = caller.calls[call.index()]
         .args
@@ -424,8 +413,6 @@ fn redirect(caller: &mut Body, at: usize, target: FuncId, f: &Function, demand: 
                 _ => None,
             })
             .collect();
-        // The entire demand was independently proved before the call.
-        // Its variant contains only non-trapping copies of these operations.
         for &def in &demand.index_defs {
             let result = ValueId(caller.values.len() as u32);
             let (old, copy) = match b.insts[def] {
@@ -458,8 +445,6 @@ fn redirect(caller: &mut Body, at: usize, target: FuncId, f: &Function, demand: 
         }
         let index = actuals[&index];
         let ty = b.addresses[a.index()].ty;
-        // A u8 sequence has unit stride. Use the byte projection so storage
-        // validation can discharge a wider non-wrapping caller span as well.
         let projection = if ty == PlaceTy::Value(Ty::Scalar(Scalar::U8)) {
             Step::Byte(index)
         } else {
@@ -481,9 +466,6 @@ fn redirect(caller: &mut Body, at: usize, target: FuncId, f: &Function, demand: 
 const MAX_SITES: usize = 16;
 const MAX_ATTEMPTS: usize = 128;
 const MAX_VARIANT_ROWS: usize = 512;
-// One attempt clones the caller and projects at most the leaf's entry.
-// Keep the former worst-case instruction budget (eight 512+64 bodies),
-// but spend it on up to sixteen smaller projections in the same caller.
 const MAX_CALLER_ROWS: usize = 8 * (512 + 64);
 const MAX_CALLER_ATTEMPTS: usize = 16;
 const MAX_LEAF_ROWS: usize = 128;
@@ -517,8 +499,6 @@ pub(super) fn apply(
         return;
     }
     let open = boundaries(m, roots);
-    // A leaf cannot participate in a call cycle. No variant is itself a
-    // candidate. A single scan bounds fan-in even for very popular callees.
     let mut calls = BTreeMap::<FuncId, Vec<(usize, CallId)>>::new();
     for (i, f) in m.functions.iter().enumerate() {
         let Some(b) = &f.body else { continue };

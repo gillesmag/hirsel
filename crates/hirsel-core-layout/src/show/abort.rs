@@ -6,11 +6,8 @@ use crate::{Encoding, PhysicalLayout, Scalar};
 use std::ffi::c_void;
 
 pub const DETAIL_BYTES: usize = 256;
-/// A failed `assert`'s detail: its cell's payload keeps one byte for the length.
 pub const ASSERT_DETAIL_BYTES: usize = DETAIL_BYTES - 1;
 
-/// Text captured before cleaning the failed operand. The cause owns these
-/// bytes in its prepaid cell.
 #[derive(Clone, Copy, Debug)]
 pub struct AbortDetail {
     bytes: [u8; DETAIL_BYTES],
@@ -27,7 +24,6 @@ impl Default for AbortDetail {
 }
 
 impl AbortDetail {
-    /// Copy a display already bounded by the renderer when its cause is transferred.
     pub fn from_text(text: &str) -> Option<Self> {
         let mut detail = Self::default();
         detail
@@ -161,8 +157,6 @@ pub unsafe fn render_assert<M: Memory>(
 }
 
 impl Show {
-    /// Encode a trusted program for the portable renderer. Fixed-width index
-    /// tables let it visit a case or node in constant time as it renders.
     pub fn abort_program(&self, physical: PhysicalLayout) -> Vec<u8> {
         let mut out = Vec::new();
         word(&mut out, self.root);

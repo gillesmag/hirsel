@@ -1,20 +1,8 @@
-//! The integer pieces, as (offset, width), that a native whole-value copy of a
-//! fixed own value moves in place of all its bytes. Both native emitters read
-//! these; the evaluator copies bytes.
-//!
-//! Padding is private (MEM-13): no read observes it, so a copy may skip it.
-//! A load forwards from an earlier store only when that store covers it, so a
-//! load that spans two narrower stores waits for both to retire.
+//! Naturally aligned copy pieces that skip private padding and avoid store-forwarding stalls.
 
 use crate::{FieldTy, Layout, RecipeRow, Repr, Row, TypeRef, held_size};
 
-/// Pieces for a copy whose source this body may have just written: occupied
-/// bytes only, and only for a value whose occupied bytes are at most two
-/// naturally aligned pieces and leave a hole. Copying the gap after a narrow
-/// tag reads a word that the tag's narrow store only partly wrote. Like rustc,
-/// which copies Scalar and ScalarPair values as typed scalars and everything
-/// else with memcpy, a wider split costs more moves than the whole copy and
-/// hides the copy from memcpy forwarding. None keeps the whole copy.
+/// Occupied bytes only when they form at most two aligned pieces with a hole; `None` keeps memcpy.
 pub fn holed_pieces(shapes: &[Row], recipes: &[RecipeRow], t: TypeRef) -> Option<Vec<(u64, u64)>> {
     let mut ranges = Vec::new();
     occupied(shapes, recipes, t, 0, &mut ranges)?;
@@ -26,13 +14,7 @@ pub fn holed_pieces(shapes: &[Row], recipes: &[RecipeRow], t: TypeRef) -> Option
     (pieces.len() <= 2).then_some(pieces)
 }
 
-/// Pieces for a copy out of a place the caller wrote just before the call (a
-/// `take` parameter): one piece per scalar leaf at its own width, so each load
-/// lies inside the caller's store of that leaf, whatever the callee's backend
-/// sees. Only the bytes where cases overlap are joined. None when the value has
-/// more than [`LEAF_PIECES`] such pieces, or only whole words: the whole copy
-/// is then cheaper, and words cost more moves split than the backend's wide
-/// copy (LangArena LZW rose 2% in instructions with three-word strings split).
+/// Per-leaf copy pieces for `take` parameters so loads stay within caller stores; `None` keeps memcpy.
 pub fn leaf_pieces(shapes: &[Row], recipes: &[RecipeRow], t: TypeRef) -> Option<Vec<(u64, u64)>> {
     let mut ranges = Vec::new();
     occupied(shapes, recipes, t, 0, &mut ranges)?;
@@ -40,7 +22,6 @@ pub fn leaf_pieces(shapes: &[Row], recipes: &[RecipeRow], t: TypeRef) -> Option<
     (pieces.len() <= LEAF_PIECES && pieces.iter().any(|&(_, width)| width < 8)).then_some(pieces)
 }
 
-/// The most leaf pieces a by-leaf copy moves.
 pub const LEAF_PIECES: usize = 8;
 
 fn fixed_size(recipes: &[RecipeRow], t: TypeRef) -> Option<u64> {
@@ -62,7 +43,6 @@ fn merge(mut ranges: Vec<(u64, u64)>, joins: impl Fn(u64, u64) -> bool) -> Vec<(
     merged
 }
 
-/// Naturally aligned integer pieces of at most 8 bytes covering each range.
 fn split(ranges: &[(u64, u64)]) -> Vec<(u64, u64)> {
     let mut pieces = Vec::new();
     for &(start, end) in ranges {
@@ -79,14 +59,10 @@ fn split(ranges: &[(u64, u64)]) -> Vec<(u64, u64)> {
     pieces
 }
 
-/// A resource or region value is held as a pointer to its block (MEM-5, MEM-24).
 fn by_block(shapes: &[Row], t: TypeRef) -> bool {
     matches!(shapes[t.index()].repr, Repr::Resource | Repr::Region)
 }
 
-/// Push the byte range of each leaf that the tag or some case's data of fixed
-/// own type `t` at offset `at` occupies. None when the value is too
-/// fragmented to be worth splitting.
 fn occupied(
     shapes: &[Row],
     recipes: &[RecipeRow],

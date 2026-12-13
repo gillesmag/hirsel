@@ -1,4 +1,3 @@
-//! PACK-3's private worker reply. Process signals and resource exits travel out of band.
 use serde::{Deserialize, Serialize};
 
 pub const WORKER: &str = "__build-module";
@@ -11,8 +10,6 @@ pub enum ModuleBuild {
     ToolRefusal,
 }
 
-/// A PACK-3 selection uses the source instance identity from a checked PROG-9
-/// descriptor. Type arguments and dictionary texts are in descriptor order.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExportSelection {

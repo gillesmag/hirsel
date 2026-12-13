@@ -1,8 +1,3 @@
-// A FrozenBytes literal is static, like a String literal: it allocates
-// nothing and is never charged, on every engine. A heap FrozenBytes (built,
-// then frozen) costs its logical 16 bytes for nine bytes, and that charge
-// moves with the value across a bound exit. A caught refusal keeps its
-// 32-byte cause cell admitted.
 // expect: run literal_refusal(false) = 1615 used 32
 // expect: run literal_refusal(true) = 0
 // expect: run refusal_after_handover(false) = 800 used 32
@@ -124,10 +119,6 @@ fn empty_is_free() -> u64 {
     }
 }
 
-// The reference copies a clone into owned storage at 16 bytes for nine. The
-// static original, its clone and an Arc holding the original cost
-// 0 + 16 + (8 + 24) = 48. Both release at the block's end, and a 64-byte
-// buffer then fits.
 fn cloned_and_counted() -> u64 {
     let got = bound bytes 64 {
         let length = {
@@ -149,9 +140,6 @@ fn cloned_and_counted() -> u64 {
     }
 }
 
-// At the logical bound every build returns the same bytes. A native engine
-// shares the static carrier instead of copying it, so the native codegen
-// tests also run it with zero room.
 fn static_and_clone(room: u64) -> bool {
     let copied = bound bytes room {
         let original: FrozenBytes = b"abcdefghi"
@@ -168,10 +156,6 @@ fn static_and_clone(room: u64) -> bool {
 }
 
 // expect: reference run static_and_clone(32) = true
-// An exact capacity of three costs eight bytes. After 'a' there are two
-// bytes left, so a three-byte append refuses at this operation and leaves
-// the old prefix untouched. Slice [1,3) then fits and appends 'y', 'z'.
-// The final 311 encodes length 3 and one point for each retained byte check.
 fn inline_capacity() -> u64 {
     let r = bound bytes 8 {
         let mut out: Bytes = list.with_capacity(3)
@@ -205,7 +189,6 @@ fn inline_capacity() -> u64 {
     }
 }
 
-// The primary cause of a caught failure, when it is a refused admission.
 fn caught[R](r: Result[Result[R, Causes], Capacity]) -> Option[Capacity] {
     match r {
         Ok(Error(causes)) => {

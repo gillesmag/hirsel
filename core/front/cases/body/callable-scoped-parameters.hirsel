@@ -1,4 +1,3 @@
-// #88: marked scoped parameters keep one carriage and one loan discipline.
 // expect: run regions() = 27
 // expect: run callbacks() = 16
 // expect: run region_callbacks() = 42

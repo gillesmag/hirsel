@@ -1,10 +1,6 @@
-//! `core.isolate`'s value boundary (FORM #101).
 use super::*;
 
 impl Cx<'_, '_, '_> {
-    /// Lower `core.isolate`'s value boundary (FORM #101).  The callback's failure
-    /// successor enters `handler`, whose first instruction is the catch row; the
-    /// ordinary result slot is initialized independently on each of the three exits.
     pub(super) fn lower_isolate(
         &mut self,
         body_ty: TyId,
@@ -30,8 +26,6 @@ impl Cx<'_, '_, '_> {
             return None;
         }
 
-        // The result is built where it is wanted, and the callback writes its
-        // returned value into the result's `Ok(Ok(_))` payload: no layer copies it.
         let fresh = self
             .destination
             .filter(|&(node, to, _)| {
@@ -178,7 +172,6 @@ impl Cx<'_, '_, '_> {
         self.start(join);
         let value = self.pointer(to, n);
         self.temp(result, Some(value));
-        // The operation itself synthesizes a value; its caller owns the result slot.
         Some(value)
     }
 }

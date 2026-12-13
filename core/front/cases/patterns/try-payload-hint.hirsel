@@ -1,4 +1,3 @@
-// The expected success type fixes T, while the argument alone fixes E.
 // expect: accept
 fn receipt[T, E](e: E) -> Result[T, E] {
     loop {}

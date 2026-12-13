@@ -6,8 +6,6 @@
 // expect: run unaligned() = true used 0
 // expect: run empty_growth() = true used 0
 // expect: run function_value() = true used 0
-// 0x0807060504030201 appends [1,2,3,4,5,6,7,8]. Reading bytes independently
-// catches an endian/width error even if word_le has the same error.
 fn bytes_match(b: Bytes, at: u64) -> bool {
     let mut ok = true
     for i in 0 .. 8u64 {
@@ -34,8 +32,6 @@ fn exact_fit() -> bool {
     list.len(b) == 8 && list.capacity(b) == 8 && bytes_match(b, 0)
 }
 
-// Capacity 1 costs 8. Growing to len+8 = 9 costs 16; none remains under bound 8.
-// Refusal must retain data, len, cap, and the original byte.
 fn refused() -> bool {
     let r = isolate(
         fn() -> Result[bool, Capacity] {
@@ -86,7 +82,6 @@ fn function_value() -> bool {
     bytes_match(b, 0)
 }
 
-// The primary cause of a caught failure, when it is a refused admission.
 fn caught[R](r: Result[Result[R, Causes], Capacity]) -> Option[Capacity] {
     match r {
         Ok(Error(causes)) => {

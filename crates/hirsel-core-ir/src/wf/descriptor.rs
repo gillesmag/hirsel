@@ -1,7 +1,5 @@
 use super::*;
 
-/// A `descriptor`: a defined pointer to a function's static descriptor, whose
-/// identity is a literal static, and spawn rows that are types of the module.
 pub(super) fn descriptor_ref(c: &mut Ctx, inst: &Inst) -> R {
     let Inst::DescriptorRef {
         result,

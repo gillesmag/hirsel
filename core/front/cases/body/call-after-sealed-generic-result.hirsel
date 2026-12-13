@@ -1,6 +1,3 @@
-// A later source body must use the
-// logical result convention even when the same instance was already sealed.
-// 2 < 9, so the second comparison is Less and check returns 1.
 // expect: run check() = 1
 pub fn check() -> u64 {
     let _ = compare(9u64, 2u64)
@@ -33,7 +30,6 @@ pub fn main() -> Result[(), Exit] {
     }
 }
 
-// Both source row caches must retain the same source convention.
 // expect: run check_plain_result() = 1
 pub fn check_plain_result() -> u64 {
     let _ = plain_choice()
@@ -54,7 +50,6 @@ fn plain_choice() -> Order {
 
 type Small = Four | Six | Seven | Nine
 
-// Here the result is already scalar; only the declared argument changes carriage.
 // expect: run check_generic_argument() = 7
 pub fn check_generic_argument() -> u64 {
     let x = Seven
@@ -95,7 +90,6 @@ fn plain_argument(x: Small) -> u64 {
     }
 }
 
-// An adapter already built and sealed by check_adapter_result is reused below.
 // expect: run check_adapter_result() = 1
 pub fn check_adapter_result() -> u64 {
     let f: scoped fn() -> Order = plain_choice
@@ -124,8 +118,6 @@ fn adapter_argument_later() -> u64 {
     f(Six)
 }
 
-// The closed inner[u8] row is first created while materializing outside[u8],
-// before materialized_later is checked as a source body.
 // expect: run check_materialized() = 2
 pub fn check_materialized() -> u64 {
     outside(0u8)
@@ -148,7 +140,6 @@ fn materialized_later() -> u64 {
     }
 }
 
-// Concrete numeric calls remain unchanged across the same assembly boundary.
 // expect: run check_numeric() = 5
 pub fn check_numeric() -> u64 {
     let _ = int.wrapping_add(2u64, 3u64)
@@ -159,7 +150,6 @@ fn numeric_later() -> u64 {
     int.wrapping_add(2u64, 3u64)
 }
 
-// The generic source snapshot retains function references in source convention.
 // expect: run check_template_adapter() = 1
 pub fn check_template_adapter() -> u64 {
     let _ = plain_choice()
@@ -175,7 +165,6 @@ fn template_adapter[T](unused: T) -> u64 {
     }
 }
 
-// Runtime rows inside a generic body substitute the same item as its signature.
 fn poll[T: send](rx: Receiver[T]) -> Option[T] {
     match channel.try_receive(rx) {
         Ok(take x) => Some(take x),
@@ -196,7 +185,6 @@ pub fn check_try_receive() -> u64 {
     }
 }
 
-// Scalar runtime outputs retain the fixed operation ABI too.
 // expect: run check_try_receive_scalar() = 37
 pub fn check_try_receive_scalar() -> u64 {
     let (tx, rx): (Sender[u64], Receiver[u64]) = channel.new(1)
@@ -207,8 +195,6 @@ pub fn check_try_receive_scalar() -> u64 {
     }
 }
 
-// Waiting receive uses the same fixed output ABI; its source caller still
-// specializes the generic argument and return convention.
 fn transfer_item[T: send](tx: Sender[T], rx: Receiver[T], take x: T) -> T waits {
     result.unwrap(channel.send(tx, take x))
     result.unwrap(channel.receive(rx))

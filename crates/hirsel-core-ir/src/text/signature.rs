@@ -1,9 +1,6 @@
-//! The `sig` line: parameters with their modes, results, destination and kept borrows.
-
 use super::{Line, R, list, loan_word, place, ty};
 use crate::ir::*;
 
-/// The parameter list, result list and trailing clauses of `s`.
 pub(super) fn print(s: &Signature) -> (String, String, String) {
     let params = list(&s.params, |p| match p {
         Param::Value(t) => ty(*t).into(),
@@ -58,7 +55,6 @@ pub(super) fn print(s: &Signature) -> (String, String, String) {
 }
 
 impl Line<'_> {
-    /// A `sig` line after its `g<n> =` prefix.
     pub(super) fn signature(&mut self) -> R<Signature> {
         let l = self;
         let params = l.seq("(", ")", |l| {

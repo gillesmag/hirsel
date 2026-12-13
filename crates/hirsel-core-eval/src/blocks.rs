@@ -1,6 +1,3 @@
-//! The evaluator's block table: block records indexed by a monotonically
-//! assigned identity, with only live blocks occupying storage.
-
 use super::{Cleanup, Counted, Limit, Res};
 use std::collections::BTreeMap;
 
@@ -8,24 +5,17 @@ pub(super) struct Blk {
     pub(super) bytes: Vec<u8>,
     pub(super) align: u64,
     pub(super) live: bool,
-    /// The limit the block is charged to; None for frame slots and engine records.
     pub(super) limit: Option<Limit>,
     pub(super) charge: u64,
     pub(super) lent_size: Option<u64>,
     pub(super) res: Option<Res>,
-    /// A counted node's kind, fixed by its `alloc`; its operations must name it.
     pub(super) counted: Option<Counted>,
-    /// The cleanup class its `alloc` named (crate docs, "Cleanup classes"): `None`
-    /// for a block no `alloc` row made; `Some(None)` for region storage.
+    /// `None` for non-`alloc` blocks; `Some(None)` for region storage.
     pub(super) class: Option<Option<Cleanup>>,
-    /// Static data (`static dN`): read, never written or freed.
     pub(super) fixed: bool,
     pub(super) private: bool,
 }
-// A pointer's upper word is a monotonically assigned block identity, not a
-// storage slot. Only live blocks occupy records. Absence is the tombstone.
-// Completed empty index chunks are discarded; the top directory is bounded by
-// the 32-bit identity space. One live block can pin one 4096-entry u32 chunk.
+// Pointer upper word is a monotonic block ID; empty index chunks are reclaimed while live blocks pin their chunk.
 const BLOCK_CHUNK: usize = 4096;
 pub(super) struct BlockChunk {
     pub(super) slots: Box<[u32; BLOCK_CHUNK]>,
@@ -72,7 +62,6 @@ impl Blocks {
         let slot = chunk.slots[id % BLOCK_CHUNK];
         (slot != 0).then_some(slot.wrapping_sub(1) as usize)
     }
-    /// Memmove without allocating temporary storage proportional to a guest length.
     pub(super) fn copy_bytes(&mut self, from: (usize, usize), to: (usize, usize), len: usize) {
         let (src, start) = from;
         let (dst, at) = to;
@@ -106,17 +95,13 @@ impl Blocks {
             self.chunks[moved / BLOCK_CHUNK].as_mut().unwrap().slots[moved % BLOCK_CHUNK] =
                 (slot + 1) as u32;
         }
-        // Bound record storage by current liveness, not the historical peak.
-        // Hysteresis keeps repeated allocation/free at the boundary amortized.
+        // Shrink with hysteresis so storage tracks live blocks, not peak.
         if self.entries.capacity() > 256 && self.entries.len() < self.entries.capacity() / 4 {
             self.entries.shrink_to((2 * self.entries.len()).max(256));
         }
         block
     }
 }
-// Absent blocks retain only their liveness fact. No diagnostic depends on the
-// retired bytes, size, limit or origin. Mutable indexing always follows a live
-// check, and cannot create an absent entry.
 static DEAD_BLOCK: Blk = Blk {
     bytes: Vec::new(),
     align: 8,

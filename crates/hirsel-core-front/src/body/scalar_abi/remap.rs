@@ -1,7 +1,5 @@
 use super::*;
 
-/// Visit value operands, and optionally definitions. Pool ranges are remapped once
-/// separately, so calls, edges and returns share the same substitution.
 pub(super) fn values(inst: &mut Inst, definitions: bool, f: &mut impl FnMut(&mut ValueId)) {
     match inst {
         Inst::Simd {
@@ -428,8 +426,6 @@ pub(super) fn compact(
     prune_reads: bool,
 ) {
     calls(body);
-    // Rewriting a call appends its new operands to the arenas. Retire old ranges
-    // before a subsequent specialization scan sees their former IDs.
     let old_values = std::mem::take(&mut body.pools.values);
     body.pools.values.reserve_exact(old_values.len());
     let mut range = |r: &mut PoolRange<ValueId>| {
@@ -495,11 +491,6 @@ pub(super) fn compact(
             body.addresses[i].steps = steps;
         }
     }
-    // A rigid scalar's slot acquires scalar-typed addresses at each former
-    // by-address use. Reuse one address, established with the slot's
-    // StorageLive just as lowering a closed scalar local does: the first such
-    // use need not lie on the path to the others (an early return's result
-    // read beside the join's). Other projections stay distinct.
     let mut address_alias = Vec::new();
     let mut canonical = vec![None; body.slots.len()];
     if body.slots.iter().enumerate().any(|(i, t)| {
@@ -764,7 +755,6 @@ pub(super) fn compact(
     }
 }
 
-/// Remove call rows whose recipes have been expanded into the instruction stream.
 pub(super) fn calls(body: &mut Body) {
     if body.calls.is_empty() {
         body.pools.args.clear();

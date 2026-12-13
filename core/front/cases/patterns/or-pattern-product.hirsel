@@ -1,4 +1,3 @@
-// Expanding independent alternatives here would build 2^32 coverage rows.
 // expect: run product(true) = 3
 // expect: run product(false) = 3
 fn product(bit: bool) -> u64 {

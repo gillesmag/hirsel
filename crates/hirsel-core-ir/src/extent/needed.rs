@@ -1,11 +1,7 @@
-//! Where slots are needed, and which slots may share bytes for it.
-
 use super::{Loans, Point, escaping, provenance, slots_with};
 use crate::*;
 
 pub(super) fn preserve_guards(b: &Body, from: &[Vec<u32>], keep: &mut [bool]) {
-    // A true drop flag proves its owner's initialization. Sharing that flag
-    // with an unrelated boolean loses the implication in the merged IR.
     let conditions: std::collections::HashSet<_> = b
         .terminators
         .iter()
@@ -31,9 +27,6 @@ pub(super) fn preserve_guards(b: &Body, from: &[Vec<u32>], keep: &mut [bool]) {
     }
 }
 
-/// Each candidate slot's needed ranges, as [`share_slots`] defines them:
-/// (block, from, to), inclusive, the block's length being its terminator; in
-/// block order, at most one a block.
 pub(super) fn needed_ranges(
     b: &Body,
     from: &[Vec<u32>],
@@ -44,7 +37,6 @@ pub(super) fn needed_ranges(
     let nb = b.blocks.len();
     let words = n.div_ceil(64);
     let lens: Vec<u32> = b.blocks.iter().map(|blk| blk.insts.len).collect();
-    // Each candidate's accesses by block: (block, first, last) index.
     let mut acc = vec![0u64; nb * words];
     let mut spans: Vec<Vec<(u32, u32, u32)>> = vec![vec![]; n];
     for (c, &s) in candidates.iter().enumerate() {
@@ -71,7 +63,6 @@ pub(super) fn needed_ranges(
         out.sort_unstable();
         out.dedup();
     }
-    // Accessed on some path before a block's entry, and after its exit.
     let mut before = vec![0u64; nb * words];
     let mut after = vec![0u64; nb * words];
     let mut changed = true;
@@ -100,8 +91,6 @@ pub(super) fn needed_ranges(
             }
         }
     }
-    // Each candidate's needed ranges: (block, from, to), inclusive, the block's
-    // length being its terminator; in block order, at most one a block.
     let mut ranges: Vec<Vec<(u32, u32, u32)>> = vec![vec![]; n];
     for bi in 0..nb {
         for w in 0..words {
@@ -136,7 +125,6 @@ pub(super) fn needed_ranges(
     ranges
 }
 
-/// Whether two slots' [`needed_ranges`] meet at some point.
 fn ranges_meet(x: &[(u32, u32, u32)], y: &[(u32, u32, u32)]) -> bool {
     let (mut i, mut j) = (0, 0);
     while i < x.len() && j < y.len() {
@@ -156,10 +144,6 @@ fn ranges_meet(x: &[(u32, u32, u32)], y: &[(u32, u32, u32)]) -> bool {
     false
 }
 
-/// Slots lent `view` to a call whose results include a pointer, or that has a
-/// destination: the result may be anchored to the lent place (OWN-20), and
-/// provenance does not follow call results, so the slot's uses do not show
-/// every access of it.
 pub(super) fn anchored_views(b: &Body, signatures: &[Signature], from: &[Vec<u32>]) -> Vec<bool> {
     let mut out = vec![false; b.slots.len()];
     for site in &b.calls {
@@ -191,13 +175,6 @@ pub(super) fn anchored_views(b: &Body, signatures: &[Signature], from: &[Vec<u32
     out
 }
 
-/// Which of `slots` conflict: `conflicts[i][j]` when slots `slots[i]` and
-/// `slots[j]` may both be needed at one point, so they cannot share bytes. A
-/// slot is needed where [`share_slots`] says, and every access of it is one
-/// of its uses when its address leaves the body only as a loan lasting the
-/// call or a channel receive's destination ([`Loans::Scoped`]) and it is not
-/// lent `view` to a call that may anchor its result to it; any other slot
-/// conflicts with every slot.
 pub(crate) fn slot_conflicts(
     b: &Body,
     signatures: &[Signature],
@@ -221,10 +198,6 @@ pub(crate) fn slot_conflicts(
     out
 }
 
-/// Places `slots` (slot, size, align) at or after `base`, so two slots share
-/// bytes only when no point needs both ([`slot_conflicts`]) (rustc's generator
-/// layout). First fit, largest first, ties in slot order: the same body
-/// always gives the same layout. Returns (slot, offset, end) per slot.
 pub fn place_slots(
     b: &Body,
     signatures: &[Signature],
@@ -240,7 +213,6 @@ pub fn place_slots(
     for i in order {
         let (_, size, align) = slots[i];
         let mut off = round(base, align);
-        // Move past the conflicting slot that overlaps furthest, until none does.
         while let Some(end) = placed
             .iter()
             .filter(|&&(j, o, e)| conflicts[i][j] && off < e && o < off + size.max(1))
@@ -257,11 +229,6 @@ pub fn place_slots(
         .collect()
 }
 
-/// Slots that participate in a borrow fill (`fills` in `wf::own_names::origins`:
-/// `Transfer::Lend`, derived/view `Inst::Carrier`, pointer `Inst::Store`, locator
-/// runtime ops, and anchored call `KeptFrom::Place` inputs/targets) — and any
-/// slot a `Copy`/`Move` copies them into — keep their own homes so `share_slots`
-/// never merges unrelated borrow origins in the flow-insensitive `Fills` view.
 pub(super) fn preserve_fills(
     b: &Body,
     signatures: &[Signature],
@@ -398,7 +365,6 @@ pub(super) fn preserve_fills(
     }
 }
 
-/// The blocks reached by this block's terminator.
 pub(super) fn targets(b: &Body, bi: usize) -> Vec<usize> {
     let edge = |e: &EdgeId| b.edges[e.index()].target.index();
     match &b.terminators[bi] {

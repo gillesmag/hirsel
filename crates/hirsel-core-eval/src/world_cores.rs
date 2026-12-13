@@ -1,4 +1,3 @@
-//! `Cores` owned non-`cross` entry grant and `task.spawn_unit_on` evaluation (CAP-4, CAP-7, CONC-15).
 use crate::{
     CORES_BASE, EvalCoresNode, Limit, Machine, Module, Report, State, Task, WorldInput, charge,
     cleanup, run_world,
@@ -6,7 +5,6 @@ use crate::{
 use hirsel_core_ir::FuncId;
 use hirsel_core_layout::TypeRef;
 
-/// Run with an explicit `Cores` root budget for any entry `Cores` parameter.
 pub fn run_cores(m: &Module, f: FuncId, args: &[u64], limit: u64, cores: u32) -> Report {
     run_world(
         m,
@@ -90,13 +88,6 @@ impl Machine<'_> {
         self.host.children[child].end_taken
     }
 
-    /// Refund a joined or abandoned task's record, result slot and unused primary
-    /// cell; the reserved `n` came back when the child's limit ended. The spawn's
-    /// charge holds the child's first primary cell, which may have left with a
-    /// chain: a used cell is among the cells returned to go with its `Causes`, or
-    /// went with one the child caught. A helper's end take returned all but
-    /// `size(R)`, the result's content and what it left behind; the join
-    /// returns the first two less the content `moved` into the result.
     pub(super) fn settle_child(&mut self, i: usize, moved: u64) -> Vec<(Limit, u64)> {
         let c = &mut self.host.children[i];
         assert!(!c.joined, "task handle used twice");

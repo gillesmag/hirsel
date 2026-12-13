@@ -1,5 +1,3 @@
-//! `arc.with_unique` and `rc.with_unique`: run the callback on the payload of a
-//! handle that no one else holds.
 use super::*;
 
 impl Cx<'_, '_, '_> {
@@ -12,7 +10,6 @@ impl Cx<'_, '_, '_> {
         n: NodeId,
     ) -> Option<ValueId> {
         let id = self.runtime_type(item, n)?;
-        // A mut holder argument points at its carrier, whose first word is the node.
         let node = self.runtime_handle(vals[0]?, n);
         let callback = vals[1]?;
         let ok = self.value(Ty::Scalar(Scalar::Bool));

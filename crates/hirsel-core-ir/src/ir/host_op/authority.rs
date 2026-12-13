@@ -2,7 +2,6 @@ use super::HostOp;
 use hirsel_core_ids::launch::GrantKind;
 
 impl HostOp {
-    /// Grant kinds of the authority operands (packages.md section 11).
     pub const fn authority(self) -> &'static [GrantKind] {
         match self {
             Self::SecretSign | Self::SecretSignTlsServerVerify => {

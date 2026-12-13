@@ -1,5 +1,3 @@
-//! Find types from sibling arguments when an operand needs context. Each actual
-//! argument is checked and emitted in source order.
 use super::*;
 
 pub(super) struct ArgumentInference {
@@ -46,7 +44,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
     }
 
-    /// Discovery can retain the known parts of an expression's type.
     pub(in crate::body) fn defer_for_call_context(&mut self) -> bool {
         if let Some(waiting) = &mut self.discovery.active {
             *waiting = true;
@@ -56,7 +53,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
     }
 
-    /// Simple operands synthesise directly or are already handled as literal operands.
     pub(super) fn can_wait_for_argument_type(&self, n: NodeId) -> bool {
         match self.kind(n) {
             NodeKind::Group => self.can_wait_for_argument_type(self.kids(n)[0]),
@@ -153,8 +149,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             Discovery::Unavailable => return None,
             Discovery::Typed(synthesised) => {
                 let expected = self.known_rooted(g.params[first].ty, &inferred, roots)?;
-                // Feeding a converted type back into an independent expression
-                // can change the inference of its inner calls.
                 if outer_real && synthesised != Some(expected) {
                     return None;
                 }
@@ -195,8 +189,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 pending.push((i, e));
             }
         }
-        // Only a new binding can unblock an operand. Retry the operands that
-        // needed context until the call reaches a fixed point.
         let mut previous = found.to_vec();
         while !pending.is_empty() && inferred != previous {
             previous.copy_from_slice(&inferred);
@@ -351,10 +343,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         !found.clean || found.waiting || found.ty == ERROR || has_hole(&self.t, found.ty)
     }
 
-    /// Type with `check` in a scratch checker, in discovery. It shares this
-    /// checker's type arena so its types remain valid; its ownership changes,
-    /// diagnostics and any IR stay private. Also returns whether it refused
-    /// nothing, and whether an expression kept a type open for its context.
     pub(in crate::body) fn probe<R>(
         &mut self,
         check: impl FnOnce(&mut Cx<'c, 'a, '_>) -> R,
@@ -385,8 +373,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
         probe.anchors = self.anchors.clone();
         probe.steps.clone_from(&self.steps);
-        // The copied bindings' loan ranges index this arena, and their places
-        // and anchor facts refer to the copied steps and anchors above.
         probe.patterns.loans.clone_from(&self.patterns.loans);
         probe.capture_frame = self
             .capture_frame
@@ -421,8 +407,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         (result, clean, probe.discovery.active == Some(true))
     }
 
-    /// Reuse the active scratch checker for nested or sibling discovery probes,
-    /// rolling back ephemeral ownership, diagnostic and control-flow state.
     fn probe_in_place<R>(
         &mut self,
         check: impl FnOnce(&mut Cx<'c, 'a, '_>) -> R,
@@ -476,8 +460,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             && self.out.resource_refusal.is_none();
         let waiting = self.discovery.active == Some(true);
 
-        // Unfreeze before clearing probe-local slots so every hold count
-        // incremented by `refreeze` is balanced on both inner and outer slots.
         self.unfreeze(freezes_len, |_| None);
         let mut declared_in_probe = Vec::new();
         for &(slot, ..) in &self.log[log_mark..] {
@@ -537,8 +519,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         (result, clean, waiting)
     }
 
-    /// Defer literal operands and aggregates made entirely of unsuffixed numbers
-    /// until their parameter type is known (LANG-11).
     pub(super) fn defer_call_argument(&mut self, n: NodeId) -> bool {
         match self.kind(n) {
             NodeKind::Tuple | NodeKind::Array | NodeKind::RepeatArray => {
@@ -637,8 +617,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
     }
 
-    /// Substitute the call's known arguments before using its callable type.
-    /// A caller's own type parameter is a type, while an unset argument is a hole.
     pub(in crate::body) fn infer_closure_params(
         &mut self,
         closure: NodeId,
@@ -721,7 +699,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
 }
 
 impl Cx<'_, '_, '_> {
-    /// Expressions that can use the known parts of an open parameter or field type.
     pub(in crate::body) fn contextual_argument(&self, n: NodeId, ty: TyId) -> bool {
         let mut inner = n;
         while self.kind(inner) == NodeKind::Group {

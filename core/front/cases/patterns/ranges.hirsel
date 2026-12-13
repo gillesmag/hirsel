@@ -1,4 +1,3 @@
-// Closed signed ranges cover both endpoints, without enumerating the domain.
 // expect: accept
 // expect: run f(-128) = 1
 // expect: run f(-1) = 1

@@ -1,4 +1,4 @@
-// OWN-17 (ruling 7): a line kept in a slot declared outside the loop changes that
+// OWN-17: a line kept in a slot declared outside the loop changes that
 // slot's anchor set from {} to {l} across the back edge, refused at the body's `}`.
 // expect: refuse OWN-17 at 22:5
 type Lines {

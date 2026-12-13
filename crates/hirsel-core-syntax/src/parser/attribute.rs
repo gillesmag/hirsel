@@ -32,7 +32,6 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
             ) {
                 function_attribute = true;
             } else if self.text_token(n.0 as usize) == "validate" {
-                // HCFG-VALIDATE-1: the hook is one function name of the declaring module.
                 self.expect(sym::LPAREN)?;
                 self.name()?;
                 self.expect(sym::RPAREN)?;
@@ -75,7 +74,6 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
                 c.push(self.node(self.pos - 1, NodeKind::Opaque, None, &[])?);
             }
         }
-        // `cold` is contextual: it marks the function item that follows (LANG-8).
         if self.at(sym::COLD) {
             if self.word(1) != sym::FN {
                 return self.fail(

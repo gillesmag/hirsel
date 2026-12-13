@@ -1,26 +1,14 @@
-//! OWN-2's holds set, read by one walk over a type, and the parameter-position sets a
-//! summary states it in. A declaration may have any number of type parameters, so a
-//! position set has no width limit.
-
 use super::*;
 
-/// Holds bits (OWN-2). LANG-14 distinguishes communication handles from
-/// other resources; rules about resources in general read both bits.
 pub(crate) const H_OTHER_RESOURCE: u8 = 1;
 pub(crate) const H_COMMUNICATION_HANDLE: u8 = 64;
 pub const H_RESOURCE: u8 = H_OTHER_RESOURCE | H_COMMUNICATION_HANDLE;
 pub const H_CAPABILITY: u8 = 2;
 pub const H_SCOPED: u8 = 4;
 pub const H_REGION: u8 = 8;
-/// An owner without a copy contract (OWN-2).
 pub const H_OPAQUE: u8 = 16;
-/// A foreign handle outside its owning resource (OWN-2 and FFI-6).
 pub const H_RAW_HANDLE: u8 = 32;
 
-/// What a rigid type parameter may hold (OWN-2): every category its bounds do not
-/// exclude. `plain` and `shareable` exclude resources, scoped values and region
-/// references, and `shareable` also excludes raw handles. `inert` and `codec` exclude
-/// every held category.
 pub fn param_holds(bounds: u16) -> u8 {
     let all = H_RESOURCE | H_CAPABILITY | H_SCOPED | H_REGION | H_OPAQUE | H_RAW_HANDLE;
     if bounds & (CODEC | INERT) != 0 {
@@ -34,13 +22,10 @@ pub fn param_holds(bounds: u16) -> u8 {
     }
 }
 
-/// Type-parameter positions. Words past the last set bit are never stored, so two sets
-/// with the same positions are equal.
 #[derive(Clone, Debug, Default, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ParamSet(Vec<u64>);
 
 impl ParamSet {
-    /// Positions `0..n`.
     pub fn first(n: usize) -> Self {
         let mut words = vec![u64::MAX; n / 64];
         if n % 64 != 0 {
@@ -73,7 +58,6 @@ impl ParamSet {
             *w |= o;
         }
     }
-    /// The least position in both sets.
     pub fn first_common(&self, other: &ParamSet) -> Option<usize> {
         self.0
             .iter()
@@ -83,21 +67,16 @@ impl ParamSet {
     }
 }
 
-/// What a holds walk reads beyond the type's own shape.
 pub(crate) trait HoldsRead {
-    /// What rigid parameter `i` may hold.
     fn param(&mut self, i: u32) -> u8;
-    /// What declaration `d` holds of itself, before its arguments.
     fn decl(&mut self, decl: &TypeDecl, _d: DeclId) -> u8 {
         decl.summary.holds
     }
-    /// Whether argument `i` of `decl` adds its holds.
     fn argument(&self, decl: &TypeDecl, i: usize) -> bool {
         decl.summary.holds_params.contains(i)
     }
 }
 
-/// A read of published summaries with each rigid parameter read by `F`.
 pub(crate) struct Params<F>(pub F);
 impl<F: FnMut(u32) -> u8> HoldsRead for Params<F> {
     fn param(&mut self, i: u32) -> u8 {
@@ -105,13 +84,10 @@ impl<F: FnMut(u32) -> u8> HoldsRead for Params<F> {
     }
 }
 
-/// Each rigid parameter read from its declared bounds.
 pub(crate) fn bounded(params: &[u16]) -> Params<impl FnMut(u32) -> u8 + '_> {
     Params(|i: u32| param_holds(params.get(i as usize).copied().unwrap_or(0)))
 }
 
-/// The holds set of `ty` (OWN-2), at any depth and through indirections: an anchored
-/// type adds its region reference, a view or region its scope, and a view what it views.
 pub(crate) fn holds_of(
     decls: &crate::Rows<TypeDecl>,
     t: &impl TyRead,
@@ -126,8 +102,6 @@ pub(crate) fn holds_of(
         TyKind::View(x) => holds_of(decls, t, *x, read) | H_SCOPED,
         TyKind::Region(_) => H_SCOPED,
         TyKind::Fn(_, _, _, Callable::Scoped | Callable::ScopedView) => H_SCOPED,
-        // The environment is erased from the callable type. Its capture mask
-        // permits communication handles but no other resource or authority.
         TyKind::Fn(_, _, _, Callable::Own | Callable::OwnSend) => H_OPAQUE | H_COMMUNICATION_HANDLE,
         TyKind::Adt(d, xs) => {
             let decl = &decls[d.index()];
@@ -143,8 +117,6 @@ pub(crate) fn holds_of(
     }
 }
 
-/// The fixed holds set and the rigid parameters that contribute to it. This
-/// reads the actual fields' summaries, including for a type with `codec via`.
 pub(crate) fn holds_components(
     decls: &crate::Rows<TypeDecl>,
     t: &impl TyRead,
@@ -163,7 +135,6 @@ pub(crate) fn holds_components(
     (holds, params)
 }
 
-/// An empty holds set (OWN-2) for `ty`, reading each rigid parameter's bounds.
 pub(crate) fn holds_nothing(
     decls: &crate::Rows<TypeDecl>,
     t: &impl TyRead,
@@ -173,9 +144,6 @@ pub(crate) fn holds_nothing(
     holds_of(decls, t, ty, &mut bounded(params)) == 0
 }
 
-/// A field's direct holds while the summaries are computed: each declaration it names
-/// is an edge of the group graph, closed afterwards, and a named declaration's
-/// arguments add their holds where they condition its bounds.
 struct Fields<'a> {
     params: &'a mut ParamSet,
     refs: &'a mut Vec<usize>,
@@ -195,8 +163,6 @@ impl HoldsRead for Fields<'_> {
 }
 
 impl Program<'_> {
-    /// Holds sets: types that name each other through any field form a group, and each
-    /// member holds the group's union (OWN-2). The same graph propagates drop admission.
     pub(super) fn holds(&mut self) {
         let base = self.decls.base_len();
         let n = self.decls.len() - base;
@@ -216,8 +182,6 @@ impl Program<'_> {
                 },
             };
             if decl.role.is_some() {
-                // A built-in holds what its arguments hold: `List[T]` holds a resource
-                // when `T` does, so MEM-17 and LANG-14 also check `T`.
                 if decl.role != Some(Role::FlowEndpoint) {
                     params = ParamSet::first(decl.generics.len());
                 }
@@ -234,8 +198,8 @@ impl Program<'_> {
                 if *other < base {
                     // A base row's raw-handle bit reaches this program's rows
                     // only through `mark_raw_handle_summaries`, which stops at
-                    // owning resources (FFI-6). Folding it here would mark an
-                    // owning resource of a published `foreign.Ptr` as raw.
+                    // owning resources. Folding it here would mark an owning
+                    // resource of a published `foreign.Ptr` as raw.
                     h |= self.decls[*other].summary.holds & !H_RAW_HANDLE;
                     admits_below |= self.decls[*other].summary.drop_admits;
                     false
@@ -253,7 +217,6 @@ impl Program<'_> {
             facts[d - base] = [h, admits];
             self.decls[d].summary.holds_params = params;
         }
-        // OWN-4 `noalloc_drop` closes the same graph over each row's finalizer.
         for (i, [holds, admits]) in close_facts(&refs, facts).into_iter().enumerate() {
             let summary = &mut self.decls[base + i].summary;
             summary.holds = holds;
@@ -262,7 +225,6 @@ impl Program<'_> {
     }
 }
 
-/// Each row's facts with those of every row it reaches. A cycle shares their union.
 pub(crate) fn close_facts<const N: usize>(
     refs: &[Vec<usize>],
     facts: Vec<[u8; N]>,
@@ -288,7 +250,6 @@ pub(crate) fn close_facts<const N: usize>(
 struct Tarjan<'a, const N: usize> {
     index: Vec<usize>,
     low: Vec<usize>,
-    /// One-based position on the stack, or zero once the row is closed.
     stack_slot: Vec<usize>,
     stack: Vec<usize>,
     next: usize,
@@ -320,7 +281,6 @@ impl<const N: usize> Tarjan<'_, N> {
         for &member in &self.stack[start..] {
             merge(&mut union, self.facts[member]);
             for &w in &self.refs[member] {
-                // Outgoing edges reach either this component or a closed one.
                 if self.stack_slot[w] == 0 {
                     merge(&mut union, self.facts[w]);
                 }

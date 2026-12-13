@@ -10,7 +10,6 @@ impl Machine<'_> {
             .map(|i| i as usize)
             .filter(|&i| i < self.host.world.cells.len())
     }
-    /// An operation's optional `Until` triple at `a[i..i + 3]`: present, clock, at.
     pub(super) fn until(&self, a: &[u64], i: usize) -> Option<Due> {
         (a[i] != 0).then(|| match self.cell(a[i + 1]) {
             Some(c) => Due::Cell(c, a[i + 2]),
@@ -47,8 +46,6 @@ impl Machine<'_> {
             _ => {}
         }
     }
-    /// Park the running task on a cell until `done` holds; a cancellation that
-    /// takes effect there fails the wait Cancelled (native W park).
     pub(super) fn cell_wait(
         &mut self,
         t: &Task,
@@ -66,13 +63,11 @@ impl Machine<'_> {
         }
         Ok(())
     }
-    /// The run is quiescent: wake its `clock.idle` waits after pruning deadlines
-    /// no parked task waits on (native `provide::quiesce`).
     pub(super) fn quiesce(&mut self) -> bool {
         let tasks = &self.host.sched.tasks;
         let parked = |k: usize| tasks[k].state == State::Provider;
         let mut woken = Vec::new();
-        let mut advances = false; // if no woken idle advances time, empty `next`s answer None
+        let mut advances = false;
         for cell in &mut self.host.world.cells {
             if let VirtualCell::Clock {
                 timers,
@@ -114,14 +109,11 @@ impl Machine<'_> {
         !woken.is_empty()
     }
 
-    /// The port and call id a `Call` handle designates.
     pub(super) fn call_of(h: u64) -> (usize, u64) {
         let i = h - CALL_BASE;
         ((i >> 32) as usize, i & 0xffff_ffff)
     }
 
-    /// A served Dir's port and server id for a Dir, HostFile or HostEntries
-    /// handle: the root is the cell's own capability.
     pub(super) fn port_handle(&self, h: u64) -> Option<(usize, u64)> {
         if (PORT_HANDLE..CALL_BASE).contains(&h) {
             return self.host.world.port_handles.get(&h).copied();
@@ -137,10 +129,6 @@ impl Machine<'_> {
         .then_some((c, 0))
     }
 
-    /// A host Dir, file or listing operation on a served Dir's handle: its
-    /// words and data fields (native `Port::words`, `field_bytes`).
-    /// A dropped HostFile or HostEntries of a served Dir (FAIL-13): marked
-    /// Released, allocating nothing; `next` delivers the notice.
     pub(super) fn port_release(&mut self, h: u64) {
         let Some((c, id)) = self.port_handle(h) else {
             return;
@@ -165,9 +153,6 @@ impl Machine<'_> {
         }
     }
 
-    /// The caller's outcome for a reply that answers its call, and the kind
-    /// of the object it issues; None when the reply breaks the port's rules
-    /// (native `provide::answer`).
     fn port_answer(
         &self,
         c: usize,
@@ -206,7 +191,6 @@ impl Machine<'_> {
                         .is_some()
                 })
         {
-            // A staged name no TlsClient rule of the virtual Net covers.
             return None;
         }
         if *vocab == Vocab::Net {
@@ -275,8 +259,6 @@ impl Machine<'_> {
         })
     }
 
-    /// A served Net's answer (native `provide::answer`): the row and the kind
-    /// of a new socket (3) or listener (4).
     fn net_answer(
         call: &PortCall,
         handles: &BTreeMap<u64, PortHandle>,
@@ -310,7 +292,6 @@ impl Machine<'_> {
         Some(match tag {
             0 => ([0; 5], None),
             11 => {
-                // Some(i) names one of the offered protocols; None is (0, 0).
                 let mut wire = &call.fields[2][..];
                 let mut offered = 0;
                 while let Some((&len, rest)) = wire.split_first() {
@@ -321,7 +302,6 @@ impl Machine<'_> {
                     return None;
                 }
                 if op == NET_VERIFY {
-                    // `written` is the index plus one, or 0, as natively.
                     return Some(([0, 0, 0, if w[0] == 1 { w[1] + 1 } else { 0 }, 0], None));
                 }
                 ([0, 0, 0, w[0] + w[1], 0], None)
@@ -343,7 +323,6 @@ impl Machine<'_> {
                 } else if op == NET_HELLO {
                     net::served_hello(&call.staged, w[0]).is_some()
                 } else if op == 1 {
-                    // Well-formed, distinct address records (NOTES 34).
                     hirsel_core_net::ip_records(&call.staged)
                         .is_some_and(|records| w[0] == records.len() as u64)
                 } else {
@@ -353,7 +332,6 @@ impl Machine<'_> {
                 ([w[0], 0, 0, 0, 0], None)
             }
             19 => {
-                // Some(i) names one of the server's protocols; None is (0, 0).
                 let mut wire = &call.fields[2][..];
                 let mut offered = 0;
                 while let Some((&len, rest)) = wire.split_first() {
@@ -363,7 +341,6 @@ impl Machine<'_> {
                 if !matches!((w[0], w[1]), (0, 0)) && !(w[0] == 1 && w[1] < offered) {
                     return None;
                 }
-                // `written` is the index plus one, or 0, as natively.
                 ([0, 0, 0, if w[0] == 1 { w[1] + 1 } else { 0 }, 0], None)
             }
             15 => {
@@ -432,10 +409,6 @@ impl Machine<'_> {
         })
     }
 
-    /// `provide.reply`'s commit (native `hirsel_core_port_reply`): value 1 is
-    /// Withdrawn (NOTES 16, 20); a reply that breaks the port's rules settles
-    /// the caller as sealed and fails the server; a new handle the room
-    /// cannot hold is a Capacity refusal (error tag 1).
     pub(super) fn port_reply(&mut self, a: &[u64]) -> X<Vec<u64>> {
         let ok = |value: u64| vec![value, 0, 0, 0];
         let (c, id) = Self::call_of(a[1]);
@@ -457,7 +430,6 @@ impl Machine<'_> {
         let (op, caller, dialed, listener) =
             (call.words[0], call.caller, call.words[4], call.words[1]);
         if is_notice(vocab, op) {
-            // A Released notice needs no reply; `Done` acknowledges it.
             cell.prune(id);
             return if a[2] == 0 {
                 Ok(ok(0))
@@ -533,7 +505,6 @@ impl Machine<'_> {
             let mut handle = PortHandle::new(kind);
             handle.client_socket = vocab == Vocab::Net && matches!(op, 0 | NET_CONNECT_WITH);
             if vocab == Vocab::Net && op == 3 {
-                // A listener's recorded port is its bound address's.
                 let local = self
                     .host
                     .world
@@ -545,8 +516,6 @@ impl Machine<'_> {
             handles.insert(answer[0], handle);
             if vocab == Vocab::Net {
                 let key = port_slots::next_socket_key(&mut self.host.world.next_port_key);
-                // A connected socket's peer is the dialed address; an
-                // accepted one's, the reply's.
                 let peer = if matches!(op, 0 | NET_CONNECT_WITH) {
                     dialed
                 } else {
@@ -602,12 +571,10 @@ impl Machine<'_> {
         let (calls, ..) = self.host.world.cells[c].port();
         let call = &calls[&id];
         if (vocab, op) == (Vocab::Net, NET_HELLO) && answer[1] == 0 {
-            // The name and the offers go to the Hello, never a carrier.
             let hello = net::served_hello(&call.staged, answer[0]).expect("checked hello");
             self.host.world.hello_names.insert(call.caller, hello);
         }
         if (vocab, op) == (Vocab::Net, NET_VERIFY) && answer[1] == 0 {
-            // The client's name goes to the write half, never a carrier.
             let name = if profiled {
                 &call.staged[hirsel_core_net::tls::negotiation::Negotiation::SIZE..]
             } else {
@@ -653,11 +620,9 @@ impl Machine<'_> {
                 || (vocab, op) == (Vocab::Dir, DirOp::Mkstemp.word()))
                 && answer[1] != 0)
         {
-            // The commit copies the staged bytes into the caller's capacity.
             let (op, staged) = (call.words[0], call.staged.clone());
             let (_, data, len, _) = self.carrier(out);
             if (vocab, op) == (Vocab::Net, 1) {
-                // A resolve's records become the caller's Ip elements.
                 let addresses = hirsel_core_net::ip_records(&staged).expect("checked records");
                 for (i, address) in addresses.iter().enumerate() {
                     let at = (len + i as u64) * hirsel_core_net::Ip::SIZE as u64;
@@ -680,11 +645,9 @@ impl Machine<'_> {
             && matches!(op, 2 | NET_LISTEN_WITH | 3 | NET_LOCAL_ADDR | NET_PEER_ADDR)
             && row[1] == 0
         {
-            // A listener's bound address, an accepted socket's peer.
             row[4..8].copy_from_slice(&a[4..8]);
         }
         if vocab == Vocab::Net && matches!(op, 6 | NET_PRESENT | NET_VERIFY) && row[1] == 0 {
-            // The peer digest's words.
             row[4..8].copy_from_slice(&a[5..9]);
         }
         if let Some(receipt) = receipt {

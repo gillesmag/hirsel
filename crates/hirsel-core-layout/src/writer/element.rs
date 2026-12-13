@@ -1,5 +1,3 @@
-//! Selection within a checked sequence locator. An indexed sequence owns its
-//! authoritative trailer. An ordinary sequence walks one encoding per predecessor.
 use super::{clone, extent};
 use crate::{FieldTy, RecipeRow, Row, TypeRef};
 
@@ -26,8 +24,6 @@ pub fn table(
     Some(plan)
 }
 
-/// Select one complete element. The read function is called only inside the
-/// given window. Linked values keep the frozen base for their backward links.
 pub fn range<C, E>(
     context: &mut C,
     plan: &[u8],
@@ -51,7 +47,6 @@ pub fn range<C, E>(
         return Ok(None);
     }
     let end = first + bytes;
-    // The checked descriptor ensures that the table names real child boundaries.
     let mut start = first;
     let skip = |cx: &C, pos| extent::skip(table, width, pos, end, |at, n| read(cx, at, n));
     if flags[0] != 0 {
@@ -81,8 +76,6 @@ pub fn range<C, E>(
     }))
 }
 
-/// Table for `SeqIndex[E]` element lookup: field 0 is `Locator(SeqSpan(E))` and
-/// field 1 is `Locator(FixedSpan(u64))`. Reuses the exact `element::table` shape.
 pub fn seq_index_table(
     rows: &[Row],
     recipes: &[RecipeRow],
@@ -119,9 +112,6 @@ pub fn seq_index_table(
     Some(plan)
 }
 
-/// Advance a single-cursor sequence iteration by one element. `cursor` is the
-/// byte offset from the sequence's first element, updated to the next element's
-/// offset before returning `(delta, window_len, at)`.
 pub fn step_range(
     plan: &[u8],
     width: u64,
@@ -150,8 +140,6 @@ pub fn step_range(
     Some((delta, out_len, out_at, next - first))
 }
 
-/// Select element `index` from a `SeqIndex` pair `(seq, offsets)` in O(1) using
-/// the precomputed 8-byte offset table and one element extent calculation.
 #[allow(clippy::too_many_arguments)]
 pub fn seq_index_range(
     plan: &[u8],

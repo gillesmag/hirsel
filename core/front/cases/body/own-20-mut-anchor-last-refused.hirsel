@@ -1,4 +1,4 @@
-// OWN-20 (ruling 7): inside the callee, a view of a `mut` parameter returned under
+// OWN-20: inside the callee, a view of a `mut` parameter returned under
 // `in xs` freezes xs, so clearing it before the return is refused.
 // expect: refuse OWN-10 at 7:16
 // expect: cause OWN-10 at 7:16 from 6:13

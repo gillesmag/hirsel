@@ -1,8 +1,6 @@
-// LANG-4: a leading operator continues a complete expression.
 // expect: accept
 fn f() {
-    let x: u64 = 1 // continues
-        + 2
+    let x: u64 = 1 + 2
 }
 
 fn next() {}

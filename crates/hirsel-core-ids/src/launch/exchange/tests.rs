@@ -27,7 +27,6 @@ fn numbered_exchange_literals_bind_direction_birth_and_reply() {
         "ws://h/place/{}/hirsel",
         std::str::from_utf8(birth).unwrap()
     );
-    // param 3, no prefixes, no template, no partition label.
     let tail = [&3u64.to_le_bytes()[..], &[0; 16], &[0]].concat();
     let token: [u8; 16] = std::array::from_fn(|i| i as u8);
     let tier0 = [&[0, 1, 7, 0, 0, 0, 0, 0, 0, 0][..], &token].concat();
@@ -65,7 +64,6 @@ fn numbered_exchange_literals_bind_direction_birth_and_reply() {
             },
             _ => panic!("unrecognized exchange fixture {name}"),
         };
-        // A `0c` answer is a link reply and nothing else; a `09`/`0a` success never is.
         if let Message::Answer(reply) = &message {
             assert_eq!(valid_link_reply(reply), name.starts_with("Link"));
         }
@@ -73,11 +71,8 @@ fn numbered_exchange_literals_bind_direction_birth_and_reply() {
         assert_eq!(expected.encode().unwrap(), wire);
         assert_eq!(Exchange::decode(&wire[8..]), Some(expected));
         let op = wire[8];
-        // An ID-less body, zero ID, extra bytes on an error or a forged start
-        // or birth must not be mistaken for another request or another reply.
         let mut old = wire[8..].to_vec();
         old.drain(1..9);
-        // `0c` answers never had an ID-less form; their id word is bound by the flight.
         if !name.starts_with("Link") || op != ANSWER {
             assert_eq!(Exchange::decode(&old), None);
         }
@@ -89,8 +84,6 @@ fn numbered_exchange_literals_bind_direction_birth_and_reply() {
                 wire[29] = 2;
             }
             ANSWER => wire[17] = 24,
-            // A trailing byte must not join the designation tail, an offer's token or a
-            // Tier 1 offer; a birth that is not canonical is no link target.
             LINK => {
                 wire[21] = b'A';
                 assert_eq!(Exchange::decode(&wire[8..]), None);

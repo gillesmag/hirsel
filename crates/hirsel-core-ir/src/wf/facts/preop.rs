@@ -1,5 +1,3 @@
-//! Optional proofs of the original instructions, including failures with no
-//! subsequent memory access. No intervals or call summaries from the planner.
 use super::*;
 #[path = "cell.rs"]
 mod cell;
@@ -8,8 +6,6 @@ mod relations;
 use crate::decode::{DecodeBudget, DecodeLimits, NESTING};
 pub(super) use relations::verify_accesses;
 
-/// The only choice of replacement data is the truth value of a comparison.
-/// All operands, result ids and operations come from the original instruction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Removal {
     Compare(bool),
@@ -37,8 +33,6 @@ pub(crate) fn try_removals(
     recipes: &[RecipeRow],
     proposed: Edits,
 ) -> Result<Edits, Error> {
-    // Separate from acceptance and deterministic across machines. Bound both
-    // analysis storage and repeated visits to a component with many back edges.
     let budget = DecodeBudget::new(DecodeLimits {
         bytes: 8 << 20,
         members: 1 << 20,
@@ -51,10 +45,6 @@ pub(crate) fn try_removals(
 
 fn prepare(analysis: &mut Analysis<'_>) {
     let b = analysis.b;
-    // Storage closure may assume that a defined sum succeeded. Even a future
-    // AddDef can seed that closure. Remove the definitions *before solving*,
-    // including on failure edges. Only transfer of a completed instruction or
-    // a dominating clear flag can now supply a no-wrap fact.
     analysis.adds.clear();
     analysis.subs.clear();
     analysis.preop = true;
@@ -183,8 +173,6 @@ fn bounds(b: &Body, facts: &ValueFacts, v: ValueId) -> Option<(i128, i128)> {
         let k = if raw > hi { raw - (hi - lo + 1) } else { raw };
         return Some((k, k));
     }
-    // Order facts are unsigned. A strict upper bound, even a dynamic
-    // one, leaves room for at least one increment in the operand type.
     if lo != 0 {
         return Some((lo, hi));
     }
@@ -677,7 +665,6 @@ b2:
         let edits = Edits::from([(1, Arithmetic), (2, Arithmetic)]);
         assert_eq!(check(&m, edits.clone()), edits);
         let budget = DecodeBudget::new(DecodeLimits {
-            // Fund setup, propagation and replay through the first proposal.
             bytes: 1 << 20,
             members: b.pools.values.len() + 6,
             slots: 128,
@@ -742,8 +729,6 @@ b2:
     }
     #[test]
     fn preop_rejects_self_proof_and_loop_carried_success() {
-        // Seeding the future sum would imply v0 < v3 and hence leave
-        // room for the very increment being checked.
         let m = fixture(
             "  v2: u64 = const 1
   v3: u64 = add v0, v2

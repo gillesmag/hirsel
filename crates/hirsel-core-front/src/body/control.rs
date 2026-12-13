@@ -4,7 +4,6 @@ mod limit;
 mod statements;
 
 impl<'c, 'a> Cx<'c, 'a, '_> {
-    // ---- blocks and control flow
     pub(super) fn block(&mut self, n: NodeId, want: Option<Want>) -> (TyId, Option<ValueId>) {
         self.depth += 1;
         let (scope, freezes) = (self.scope_slots.len(), self.freezes.len());
@@ -19,8 +18,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let r = self.statements(n, want);
         self.returned_local = outer;
         let value = std::mem::replace(&mut self.tail_ty, UNIT);
-        // MEM-7: a local bound to a Region value ends with this block, and so does
-        // every value whose type names it.
         if r.0 != ERROR && self.opened_region_in(r.0, scope).is_some() {
             self.refuse(
                 "MEM-7",
@@ -34,8 +31,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             self.descriptor_scope(scope, r.1, n);
         }
         self.close_scope(scope, freezes, n, value);
-        // The tail's temporaries end at the block's exit, before its locals, unless
-        // the block's value is one (LANG-6).
         self.end_value_owners(owners, r.1, value, n);
         self.depth -= 1;
         r
@@ -89,8 +84,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         } else {
             None
         };
-        // A let-bound view lasts to the end of its block (OWN-8), and so do the
-        // temporaries it reaches (LANG-6).
         if kind == Kind::Scoped {
             self.hold_reached(self.anchor_expression(value));
             let fact = self.anchor_expression(value);
@@ -129,7 +122,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     };
                     (Binding::Slot(address), Origin::LetMut)
                 } else {
-                    // The binding owns the temporary's place itself.
                     self.consume(v, pat);
                     (Binding::Value(v), Origin::Let)
                 };
@@ -157,7 +149,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
         t == NEVER
     }
-    /// `let x: T` with no value: an uninit slot (OWN-5), assigned before it is read.
     pub(super) fn let_uninit(&mut self, s: NodeId, pat: NodeId, declared: Option<TyId>) -> bool {
         let Some(ty) = declared else {
             self.refuse("LANG-5", s, "a `let` without a value needs a type");
@@ -197,8 +188,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.scope_slots.push(b);
         false
     }
-    /// A `let mut` slot holding `v`; its address is evaluated once, where it begins.
-    /// A view slot lends `v`'s bytes (`install_typed`): their owner keeps them.
     pub(super) fn slot(&mut self, ty: TyId, v: Option<ValueId>, n: NodeId) -> Option<AddressId> {
         let r = self.rep_at(ty, n)?;
         if !self.live() {
@@ -209,13 +198,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.install_typed(address, ty, r, v, n);
         Some(address)
     }
-    /// The place a slot of `ty` holds; a value carried as nothing has its type's row.
     pub(super) fn slot_place(&mut self, ty: TyId, n: NodeId) -> Option<PlaceTy> {
         let (stored, p) = (self.rep_at(ty, n)?.stored(), self.p);
         stored.or_else(|| self.e.type_row(p, &mut self.t, ty).map(PlaceTy::Declared))
     }
-    /// Write `v`, a value carried as `r`, into the fresh place at `address`; an own
-    /// value is moved, so nothing cleans `v` afterwards.
     pub(super) fn install(&mut self, address: AddressId, r: Rep, v: Option<ValueId>, n: NodeId) {
         match (r, v) {
             (Rep::Scalar(_), Some(value)) => self.inst(Inst::Store { address, value }, n),
@@ -223,15 +209,12 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             _ => {}
         }
     }
-    /// Copies of `ty`, row `id`, are lent: a view's bytes, or those of a plain
-    /// parameter's placeholder, whose drop recipe cleanup never runs (`drop_id`).
     pub(super) fn lends(&mut self, ty: TyId, id: TypeId) -> bool {
         self.is_view(ty)
             || (self.e.needs_drop(id)
                 && self.e.generic_names.contains_key(&id)
                 && self.drop_id(ty).is_none())
     }
-    /// Install `v` of type `ty`, lent when its copies are (`lends`).
     pub(super) fn install_typed(
         &mut self,
         address: AddressId,
@@ -248,7 +231,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
     }
 
-    /// An `if` or `while` condition; its temporaries end with it (OWN-8).
     pub(super) fn condition(&mut self, n: NodeId) -> Option<ValueId> {
         let freezes = self.freezes.len();
         let owners = self.owner_mark();
@@ -275,10 +257,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             self.start(yes);
             no_block = Some(no);
         }
-        // The arms join by OWN-16; an arm that leaves contributes nothing.
         let (was_dead, mark) = (self.dead, self.log.len());
         let Some(&other) = c.get(2) else {
-            // Without `else` the type is unit (LANG-11).
             let (_, _) = self.true_arm(full, |cx| cx.expr(c[1], expect(UNIT)));
             let yes = self.arm_edge(mark);
             self.goto(join, UNIT, None, c[1]);
@@ -306,7 +286,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.merge_arms(mark, [yes, no], was_dead, n);
         (ty, v)
     }
-    /// The state an arm ends in, then back to the state at `mark` for the next arm.
     pub(super) fn arm_edge(&mut self, mark: usize) -> Option<(u32, u32)> {
         let e = (!self.dead).then(|| self.edge_state(mark));
         self.undo(mark);
@@ -367,8 +346,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         while self.kind(condition) == NodeKind::Group {
             condition = self.kids(condition)[0];
         }
-        // A true short-circuit conjunction proves its right-hand bound. Keep
-        // that fact visible in the emitted loop test, including through groups.
         let condition =
             if self.kind(condition) == NodeKind::Binary && self.token_text(condition) == "&&" {
                 let mut bound = self.kids(condition)[1];
@@ -391,7 +368,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             self.frames.last_mut().unwrap().header = header;
         }
         let cv = self.condition(c[0]);
-        // The condition's false edge leaves for the exit (OWN-17).
         self.exit_edge(self.frames.len() - 1);
         let exit = self.frames.last().unwrap().exit;
         if self.live()
@@ -422,8 +398,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         (UNIT, None)
     }
 
-    /// SEM-6 / OWN-17: evaluate and freeze the source once. The forward body check
-    /// uses the entry state at its head and checks each back edge without a fixpoint.
     pub(super) fn for_(&mut self, n: NodeId, label: Option<String>) -> (TyId, Option<ValueId>) {
         let c = self.kids(n);
         let source = c[1];
@@ -557,7 +531,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 None if matches!(self.t.kind(inner), TyKind::Adt(d, _) if matches!(self.p.decls[d.index()].role, Some(Role::FixedSpan | Role::SeqSpan | Role::IndexedSpan))) => {
                     value.and_then(|v| self.span_parts(v, n).map(|p| p.3))
                 }
-                // An own List's len is a typed carrier word (FORM #113); a Map's count is not.
                 None => value
                     .filter(|_| self.live())
                     .map(|v| match self.seq_carrier(inner, n) {
@@ -597,8 +570,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             }
             _ => None,
         };
-        // Owning elements leave a consumed List only by `seq.pop` (§3.5): it is
-        // reversed in place, then each iteration pops its next element.
         let popped = match (consuming, sequence, list_carrier) {
             (true, Some((_, Some(header))), Some(carrier)) if self.live() => self
                 .closed_row(elem, carrier)
@@ -674,7 +645,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             self.start(body);
             flow = Some((head, advance, out, index, limit, index_ir, index_slot));
         }
-        // The empty source reaches the exit without changing any outer slot.
         self.exit_edge(fi);
         let scope = self.scope_slots.len();
         let iteration_holds = self.freezes.len();
@@ -698,8 +668,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     })
                 } else if matches!(self.t.kind(collection), TyKind::Adt(d, _) if self.p.decls[d.index()].role == Some(Role::Map))
                 {
-                    // A consuming loop steps its index in the body, so a dead
-                    // slot steps it here before returning to the head.
                     let skip = if consuming {
                         MapSkip::Step {
                             head,
@@ -780,7 +748,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         {
             let one = self.konst(index_ir, 1, n).unwrap();
             let after = self.value(index_ir);
-            // The successful loop-head edge proves index < limit.
             self.inst(
                 Inst::IntArith {
                     result: after,
@@ -819,7 +786,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             self.jump(advance, &[], c[2]);
             self.start(advance);
             if inclusive {
-                // Test the inclusive end before incrementing, so MAX never overflows.
                 let increment = self.new_block(&[]);
                 let rigid = self.numeric_family(index_ty).is_some();
                 let finished =
@@ -875,7 +841,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             } else {
                 let one = self.konst(index_ir, 1, n).unwrap();
                 let next = self.value(index_ir);
-                // The head bound, and inclusive-end test above, prove this fits.
                 self.inst(
                     Inst::IntArith {
                         result: next,

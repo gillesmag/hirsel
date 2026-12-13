@@ -1,5 +1,3 @@
-// Clear drops elements in ascending order, including the suffix after failure, and keeps
-// the storage: b"abc" owns capacity 3 (core.md "Literals").
 // expect: accept
 // expect: run reuse() = 904
 // expect: run static_value() = 3

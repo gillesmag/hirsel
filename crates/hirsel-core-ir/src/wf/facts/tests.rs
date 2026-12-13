@@ -1,25 +1,17 @@
-//! Exhaustive u8-triple oracle tests for the closed lemma function (§4.1).
-
 use super::*;
 
-/// Independent exhaustive oracle over all `u8` triples (COREIR-POINTER-PROVENANCE §4.1):
-/// verifies every lemma implemented in `close_lemmas` against exact arithmetic.
 #[test]
 fn lemma_oracle_all_u8_triples() {
     for a in 0u8..=255 {
         for b in 0u8..=255 {
-            // Lemma: antisymmetry
             assert_eq!(a <= b && b <= a, a == b);
-            // Lemma: Le && Ne => Lt
             assert_eq!(a <= b && a != b, a < b);
-            // Lemma: integer step bounds (a < b <=> a + 1 <= b <=> a <= b - 1)
             if a < 255 {
                 assert_eq!(a < b, a + 1 <= b);
             }
             if b > 0 {
                 assert_eq!(a < b, a <= b - 1);
             }
-            // Lemma: difference d = hi - lo (with hi = a, lo = b)
             if b <= a {
                 let d = a - b;
                 assert!(d <= a);
@@ -35,7 +27,6 @@ fn lemma_oracle_all_u8_triples() {
                 let d = a - b;
                 assert!(d >= 1 && d <= a);
             }
-            // Lemma: min / max / bitand / shr / rem
             let mn = a.min(b);
             assert!(mn <= a && mn <= b);
             let mx = a.max(b);
@@ -49,7 +40,6 @@ fn lemma_oracle_all_u8_triples() {
                 assert!((a >> b) <= a);
             }
             for c in 0u8..=255 {
-                // Variable stride, including zero and both factor orders.
                 if a <= b
                     && let Some(limit) = b.checked_mul(c)
                 {
@@ -61,7 +51,6 @@ fn lemma_oracle_all_u8_triples() {
                         assert!(start.checked_add(c).unwrap() <= limit);
                     }
                 }
-                // Lemma: transitivity
                 if a <= b && b <= c {
                     assert!(a <= c);
                 }
@@ -71,12 +60,10 @@ fn lemma_oracle_all_u8_triples() {
                 if a <= b && b < c {
                     assert!(a < c);
                 }
-                // Lemma: successor (a + 1 <= c when a < c)
                 if a < c {
                     let s = a.checked_add(1).expect("a < c <= 255 implies a + 1 fits");
                     assert!(s <= c && a < s);
                 }
-                // Lemma: non-wrapping sum range
                 if let Some(e) = a.checked_add(b)
                     && e <= c
                 {
@@ -86,7 +73,6 @@ fn lemma_oracle_all_u8_triples() {
                         assert!(a < c);
                     }
                 }
-                // Lemma: RangeIn monotonicity with subtraction
                 if a <= c {
                     let room = c - a;
                     if b <= room {
@@ -101,10 +87,8 @@ fn lemma_oracle_all_u8_triples() {
     }
 }
 
-/// Direct smoke test of `close_lemmas` matching the oracle properties symbolically.
 #[test]
 fn close_lemmas_proves_range_and_reverse_index() {
-    // require_copy_range: at <= len, room = len - at, count <= room => RangeIn(at, count, len)
     let mut f = ValueFacts::default();
     let (at, len, room, count) = (0u32, 1, 2, 3);
     f.add_le(Term::Val(at), Term::Val(len));
@@ -119,7 +103,6 @@ fn close_lemmas_proves_range_and_reverse_index() {
     assert!(f.proves_range_in(Term::Val(at), Term::Val(count), Term::Val(len)));
     assert!(f.proves_lt(Term::Val(at), Term::Val(len)));
 
-    // decode_inline reverse drop loop: index < N, i < index, rem = index - i, earlier = rem - 1 => earlier < N
     let mut f2 = ValueFacts::default();
     let (index, i, rem, earlier) = (0u32, 1, 2, 3);
     f2.add_lt(Term::Val(index), Term::Const(8));
@@ -140,12 +123,6 @@ fn close_lemmas_proves_range_and_reverse_index() {
     assert!(f2.proves_lt(Term::Val(earlier), Term::Const(8)));
 }
 
-/// A one-case row is in case 0 wherever it is read: there is no other case whose
-/// layout a `case_field 0` could misread. The quic laws regressed on a constant
-/// `UdpOptions(..)` lowered to a static aggregate and read field by field without a
-/// `set_case` or `case` in the body, and on a `UdpTx` built in list storage whose
-/// `set_case` fact a write through a field pointer killed. A row with a second case
-/// still needs the fact.
 #[test]
 fn case_field_of_a_one_case_row_needs_no_case_fact() {
     let module = |row: &str, base: &str| {
@@ -169,11 +146,6 @@ fn case_field_of_a_one_case_row_needs_no_case_fact() {
     }
 }
 
-/// `Case(P, k)` is a fact about the element an `index` step reaches, keyed by its
-/// index value. Before, an `index` cut the place, so every element of a list
-/// shared one key: a store into `a[i]`'s payload killed `Case(a[i])` (the handoff
-/// seed's `fleet/laws/partition_phase` and a variant list literal broke), and a
-/// `set_case` on `a[i]` let `case_field` read `a[j]` as that case.
 #[test]
 fn case_facts_hold_of_the_indexed_element() {
     let check = |(i, j): (&str, &str), body: &str| {
@@ -183,20 +155,15 @@ fn case_facts_hold_of_the_indexed_element() {
         crate::wf::module(&crate::text::parse(&text).unwrap())
     };
     let unknown = "case_field 1 where the case is not known";
-    // A store into `a[i]`'s payload leaves `Case(a[i], 1)`, read through `a[i]` or
-    // one walk from the list.
     for at in ["a3", "a5"] {
         let body = format!(
             "  address a3\n  v9: u32 = const 5\n  store a3, v9\n  address {at}\n  v10: u32 = read {at}\n  return v10\n"
         );
         check(("v1", "v2"), &body).unwrap_or_else(|e| panic!("{at}: {e}"));
     }
-    // `a[j]` may be another element: its case is unknown.
     let other = "  address a4\n  v9: u32 = read a4\n  return v9\n";
     let err = check(("v1", "v2"), other).expect_err("a[j] is not a[i]");
     assert!(err.contains(unknown), "{err}");
-    // Two constant indices are two elements, as a variant list literal is built:
-    // `set_case a[1]` and a store into its payload leave `Case(a[0], 1)`.
     let literal = |second: &str| {
         format!(
             "  address a3\n  v9: u32 = const 5\n  store a3, v9\n  set_case {second}, 0\n  address a6\n  v10: u32 = const 6\n  store a6, v10\n  address a3\n  v11: u32 = read a3\n  return v11\n"
@@ -205,8 +172,6 @@ fn case_facts_hold_of_the_indexed_element() {
     check(("v3", "v4"), &literal("a2")).expect("a[0] keeps its case");
     let err = check(("v3", "v3"), &literal("a2")).expect_err("a[0] is a[0]");
     assert!(err.contains(unknown), "{err}");
-    // A whole write of `a[0]` leaves `a[1]`; a run of elements from `a[0]` may
-    // reach it.
     let ranged = |len: &str| {
         format!(
             "  v9: u64 = const 2\n  move a2, a2, {len}\n  address a3\n  v10: u32 = read a3\n  return v10\n"
@@ -217,9 +182,6 @@ fn case_facts_hold_of_the_indexed_element() {
     assert!(err.contains(unknown), "{err}");
 }
 
-/// Reference BTreeSet/BTreeMap closure matching the original pre-optimization
-/// specification, used to verify 100% exact equivalence across dense, capped,
-/// multi-step, and intersecting `ValueFacts` states.
 #[derive(Clone, Default, PartialEq, Eq, Debug)]
 struct RefFacts {
     contradiction: bool,
@@ -560,10 +522,6 @@ impl RefFacts {
     }
 }
 
-/// Deterministic stress test asserting bit-for-bit equivalence between the
-/// optimized `close_lemmas`, bit-matrix transitivity (both <=64, 65..128, and
-/// >128 distinct terms), per-step caching, `range_in` cap at 256, `intersect`,
-/// and `forget_val` against the reference `BTreeSet` closure.
 #[test]
 fn optimized_closure_matches_reference_exact() {
     let mut seed = 0x517c_c1b7_2722_0a95u64;
@@ -574,9 +532,6 @@ fn optimized_closure_matches_reference_exact() {
         seed
     };
 
-    // Exercise wide graphs (>128 distinct terms to cover all 3 bit-matrix widths),
-    // cap crossings (>256 pairs / >256 range_in), incremental re-closures,
-    // `intersect`, and `forget_val`.
     for case in 0..80usize {
         let n_vals: u32 = match case % 4 {
             0 => 12,
@@ -636,13 +591,11 @@ fn optimized_closure_matches_reference_exact() {
             }
         }
 
-        // Round 1: initial closure from fresh state.
         let mut rf = RefFacts::from_vf(&vf);
         close_lemmas(&mut vf, &adds, &subs);
         rf.close_lemmas(&adds, &subs);
         assert_eq!(RefFacts::from_vf(&vf), rf, "case {case} round 1");
 
-        // Round 2: incremental mutation on top of cached ClosedSteps.
         let x = rand_term(&mut next);
         let y = rand_term(&mut next);
         match case % 4 {
@@ -656,14 +609,10 @@ fn optimized_closure_matches_reference_exact() {
         rf2.close_lemmas(&adds, &subs);
         assert_eq!(RefFacts::from_vf(&vf), rf2, "case {case} incremental");
 
-        // Round 3: second closure call (hits cache if Round 2 reached fixpoint,
-        // or runs another 3 rounds identically if Round 2 stopped at depth 3).
         close_lemmas(&mut vf, &adds, &subs);
         rf2.close_lemmas(&adds, &subs);
         assert_eq!(RefFacts::from_vf(&vf), rf2, "case {case} re-close");
 
-        // Round 3b: unreferenced `add_const` and `add_ne` (simulating enum-tag
-        // `Switch` arms) followed by referencing that value in `le`.
         let fresh_v = n_vals + 1000 + (case as u32);
         vf.add_const(fresh_v, 7);
         vf.add_ne(Term::Val(fresh_v + 1), Term::Const(3));
@@ -682,8 +631,6 @@ fn optimized_closure_matches_reference_exact() {
         rf2c.close_lemmas(&adds, &subs);
         assert_eq!(RefFacts::from_vf(&vf), rf2c, "case {case} newly referenced");
 
-        // Round 3c: multiple `le` / `lt` / `ne` additions exercising combined
-        // `dirty_since` delta filtering (<= 16 inserts) and overflow (> 16).
         let burst = if case % 2 == 0 { 2 } else { 20 };
         for i in 0..burst {
             let a = rand_term(&mut next);
@@ -703,7 +650,6 @@ fn optimized_closure_matches_reference_exact() {
             "case {case} le/lt/ne delta burst {burst}"
         );
 
-        // Round 4: intersect + forget_val must invalidate caches and re-close identically.
         let _ = vf.intersect(&vf2);
         vf.forget_val((next() as u32) % n_vals);
         let mut rf3 = RefFacts::from_vf(&vf);
@@ -711,7 +657,6 @@ fn optimized_closure_matches_reference_exact() {
         rf3.close_lemmas(&adds, &subs);
         assert_eq!(RefFacts::from_vf(&vf), rf3, "case {case} post-intersect");
 
-        // Spot-check query parity (`proves_le`, `proves_lt`, `has_ne`, `upper_const`).
         for _ in 0..20 {
             let qa = rand_term(&mut next);
             let qb = rand_term(&mut next);
@@ -739,8 +684,6 @@ thread_local! {
     pub(super) static TRANS_EDGES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Every successful guard adds one distinct edge. Only the first edge feeds
-/// the final index proof. Revisiting every earlier edge per guard is quadratic.
 #[test]
 fn transitivity_work_scales_with_new_guards() {
     use std::fmt::Write;

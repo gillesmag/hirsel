@@ -1,8 +1,3 @@
-// FORM #77 (item 23): a copyable value lent as `take` from a place another argument
-// views. The callee reads its `take` place into its own slot at entry, so writing that
-// slot leaves the caller's place, and the view of it, unchanged. A producer or emitter
-// that wrote the incoming `take` place (or reordered the view read past it under
-// `noalias`) reads 5 through `v` and returns 55.
 // expect: accept
 // expect: run lend() = 15
 type P {

@@ -1,6 +1,3 @@
-// LANG-6, OWN-8 (Q34): a temporary view in an operand of `&&` ends when that operand's bool
-// is produced, so the right operand may move the place the left one read. Hand-derived:
-// "x" == "x" runs keep, giving true; "y" == "x" is false and skips it.
 // expect: run go(0) = true
 // expect: run go(1) = false
 type T {

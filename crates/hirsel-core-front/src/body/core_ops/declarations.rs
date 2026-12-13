@@ -44,10 +44,6 @@ pub(crate) fn assert_declarations(p: &Program<'_>) {
     );
 }
 
-/// CAP-6: a kernel that observes outside its operands (the host, the standard streams,
-/// the process arguments) is reached only through an operation with an authority
-/// operand: a capability, `Args`, or a core resource made from one (CAP-7). The match
-/// has no wildcard, so a new kernel is classified before it can bind.
 pub(crate) fn assert_no_ambient_input(p: &Program<'_>) {
     fn ambient(k: Kernel) -> bool {
         match k {
@@ -60,10 +56,7 @@ pub(crate) fn assert_no_ambient_input(p: &Program<'_>) {
             | Kernel::ArgsGet
             | Kernel::Env(_) => true,
             Kernel::Media(op) => op != HostOp::ScheduleQuicInitial,
-            // `shared_receive` opens an empty reactor and reads only sockets
-            // added with their ReadHalf (NET-20).
             Kernel::Net(op) => !matches!(op, HostOp::SharedReceive | HostOp::MlKemShared),
-            // A virtual provider observes only run state the program made.
             Kernel::Provide(_)
             | Kernel::ReadOnlyDir
             | Kernel::CarrierMove

@@ -1,7 +1,5 @@
-//! Runner's immutable child-to-Hub call table for one serving activation.
 use super::launch_class::field;
 
-/// Runner host-only entry names in a child binding.
 pub fn valid_hub_entry(entry: &str) -> bool {
     let bytes = entry.as_bytes();
     (1..=64).contains(&bytes.len())
@@ -61,8 +59,6 @@ impl HubClassScope {
 }
 
 impl HubBindings {
-    /// Resolve a `CallTables` descriptor's Hub table from Current(0) once the genesis
-    /// Store reports its activation. Everything after this header keeps its bytes.
     pub fn bind_genesis(bytes: &mut [u8], hub: &str, version: u64) -> bool {
         let Some((present, rest)) = bytes.split_at_mut_checked(4) else {
             return false;
@@ -124,8 +120,6 @@ impl HubBindings {
 }
 
 impl super::Metadata {
-    /// Install the effective incoming calls selected by the private serving assignment,
-    /// as a `CallTables` descriptor with no ChildCall rows.
     pub fn with_hub_bindings(mut self, bindings: HubBindings) -> Self {
         self.hub_bindings.clear();
         self.hub_bindings.extend_from_slice(&1u32.to_le_bytes());
@@ -134,8 +128,6 @@ impl super::Metadata {
         self
     }
 
-    /// The Catalog has encoded this exact `CallTables` descriptor. Runner decodes and
-    /// validates it together with its class fences at serving startup.
     pub fn with_hub_binding_bytes(mut self, bytes: Vec<u8>) -> Self {
         self.hub_bindings = bytes;
         self

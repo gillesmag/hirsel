@@ -1,5 +1,3 @@
-// The two spans close in reverse order. Their records have the same name and
-// body, so the timing sidecar must join them by span id.
 pub fn main(t: Telemetry, a: Args, out: Stdout) -> Result[(), Exit] waits {
     let outer = telemetry.SpanId(id: 16u64 + args.len(a))
     let inner = telemetry.SpanId(id: 28u64 + args.len(a))

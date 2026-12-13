@@ -1,4 +1,3 @@
-//! Join edges and their result ownership.
 use super::*;
 
 impl Cx<'_, '_, '_> {
@@ -11,7 +10,6 @@ impl Cx<'_, '_, '_> {
         self.joins[j].destination = self.expression_destination(self.node);
         j
     }
-    /// Leave the current block for join `j`, whose parameters carry a value of `ty`.
     pub(super) fn goto(&mut self, j: usize, ty: TyId, v: Option<ValueId>, n: NodeId) {
         if !self.live() {
             return;
@@ -69,8 +67,6 @@ impl Cx<'_, '_, '_> {
         let args: Vec<ValueId> = value.into_iter().collect();
         self.jump(blk, &args, n);
     }
-    /// `v` is the storage of an owning local bound to its value (a `let` of a joined
-    /// or returned value, or a `take` parameter), which `take` yields as is.
     fn local_storage(&self, v: ValueId) -> bool {
         self.owners.iter().any(|owner| {
             matches!(owner, cleanup::Owner::Slot(slot)
@@ -78,7 +74,6 @@ impl Cx<'_, '_, '_> {
                 && matches!(self.var(*slot).binding, Binding::Value(Some(p)) if p == v))
         })
     }
-    /// Continue at join `j`, if any edge reached it; its parameter is the joined value.
     pub(super) fn land(&mut self, j: usize) -> Option<ValueId> {
         let blk = self.joins[j].block?;
         self.start(blk);

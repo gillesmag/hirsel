@@ -1,34 +1,9 @@
-//! A whole copy between two private places of a body moves no bytes when one of
-//! them can live in the other: the copied slot takes the other place's bytes and
-//! the copy goes away.
-//!
-//! The front snapshots every whole-place use into a fresh slot, so a moved
-//! aggregate is copied at each `take` argument, each struct or enum literal
-//! field and each destructuring. This pass merges such a slot `A` into the
-//! place `P` (a slot, or a field or case payload of one) it is copied from or
-//! to, at one copy `c`:
-//!
-//! - both slots are private: every access of them is a use this body names
-//!   ([`Loans::Typed`], no anchored `view` result, no frame obligation);
-//! - no instruction other than `c` writes `A` while `P`'s bytes are still
-//!   needed, or writes bytes of `P` while `A` is still needed, or names both
-//!   with a write (a place is needed at a point when a path from it reaches a
-//!   use of the place before the place is begun or wholly rewritten);
-//! - `P`'s slot is begun on every path to each use of `A`.
-//!
-//! So `x = S { a: x.b, b: x.a }` keeps its temporary: the literal is written
-//! while `x` is still read. Slots up to [`MOVE_BYTES`] are left alone.
 use super::*;
 use hirsel_core_layout::{Layout, RecipeRow, Repr};
 use std::borrow::Cow;
 
-/// Slots larger than this are merged. A record up to this size travels in
-/// registers ([`native_layout::REGISTER_RECORD_BYTES`]) and an engine's scalar
-/// replacement already removes its copies; above it a copy is a load and store
-/// sequence or a `memcpy` call that survives calls and lifetime ends.
 pub const MOVE_BYTES: u64 = native_layout::REGISTER_RECORD_BYTES;
 
-/// Remove whole-aggregate copies between private places before native lowering.
 pub fn forward_moves<'a>(mut module: Cow<'a, Module>, recipes: &[RecipeRow]) -> Cow<'a, Module> {
     for index in 0..module.functions.len() {
         let f = &module.functions[index];
@@ -67,8 +42,6 @@ pub(super) fn forward_body(
     out
 }
 
-/// Exclusive non-plain `Loan::Take` parameters wide enough to serve as virtual
-/// merge homes `b.slots.len()..`, eliminating move-chain copies into local slots.
 fn take_param_homes(
     m: &Module,
     recipes: &[RecipeRow],
@@ -104,7 +77,6 @@ fn take_param_homes(
     out
 }
 
-/// Slot `slot` takes the bytes of `path` in slot `home`; instruction `copy` goes.
 struct Merge {
     slot: usize,
     home: usize,
@@ -112,8 +84,6 @@ struct Merge {
     copy: usize,
 }
 
-/// The place a name statically denotes: `path` in `slot`, or somewhere within
-/// it when not `exact` (a dynamic step or a dereference follows).
 #[derive(Clone)]
 struct Root {
     slot: usize,
@@ -125,13 +95,10 @@ struct Access {
     slot: usize,
     path: Vec<Step>,
     write: bool,
-    /// Begins or wholly rewrites the place, so what it held is not needed before.
     kill: bool,
     begin: bool,
 }
 
-/// Whether two paths of one slot may share bytes: unless they part at two
-/// fields of one record or of one case.
 fn overlap(x: &[Step], y: &[Step]) -> bool {
     for (a, b) in x.iter().zip(y) {
         if a != b {
@@ -149,9 +116,6 @@ fn fixed_size(m: &Module, recipes: &[RecipeRow], ty: PlaceTy) -> Option<u64> {
     let PlaceTy::Declared(t) = ty else {
         return None;
     };
-    // A scoped record is fixed bytes in a frame as an own one is, and the
-    // conditions on a merge do not read the kind. A resource's cleanup follows
-    // its place; region and compact rows are not held whole.
     if !matches!(m.types[t.index()].repr, Repr::Own | Repr::Scoped) {
         return None;
     }
@@ -161,8 +125,6 @@ fn fixed_size(m: &Module, recipes: &[RecipeRow], ty: PlaceTy) -> Option<u64> {
     }
 }
 
-/// The declared row at `path` of a slot of type `ty`, as the engines walk it:
-/// none when a step leaves the rows held in line.
 fn row_at(m: &Module, ty: PlaceTy, path: &[Step]) -> Option<TypeId> {
     let PlaceTy::Declared(mut t) = ty else {
         return None;
@@ -195,8 +157,6 @@ fn roots(b: &Body, take_homes: &[(ValueId, TypeId, u64)]) -> Vec<Option<Root>> {
     }
     let mut done = vec![false; b.addresses.len()];
     let mut out: Vec<Option<Root>> = vec![None; b.addresses.len()];
-    // A value base names the address its `pointer` was made from, which may
-    // come later in the table: repeat until nothing more resolves.
     let mut progress = true;
     while progress {
         progress = false;
@@ -221,8 +181,6 @@ fn roots(b: &Body, take_homes: &[(ValueId, TypeId, u64)]) -> Vec<Option<Root>> {
                         })
                     } else {
                         match pointers[v.index()] {
-                            // A pointer may be read back at another row: then the
-                            // steps that follow are not steps of the pointed-to row.
                             Some(x) if done[x] => out[x].clone().map(|mut r| {
                                 r.exact &= info.steps.len == 0 || b.addresses[x].ty == info.ty;
                                 r
@@ -254,13 +212,10 @@ fn roots(b: &Body, take_homes: &[(ValueId, TypeId, u64)]) -> Vec<Option<Root>> {
     out
 }
 
-/// Point numbering: block `bi`'s instruction `j` is `base[bi] + j`, its
-/// terminator `base[bi] + len`.
 struct Flow {
     base: Vec<usize>,
     lens: Vec<usize>,
     succ: Vec<Vec<usize>>,
-    /// Each point's failure target.
     fail: Vec<Option<usize>>,
     points: usize,
 }
@@ -295,10 +250,7 @@ fn flow(b: &Body) -> Flow {
     }
 }
 
-/// Whether `path` of `slot` is needed after each point, a failing
-/// instruction's failure edge included.
 fn needed_after(f: &Flow, accesses: &[Vec<Access>], slot: usize, path: &[Step]) -> Vec<bool> {
-    // 1 use, 2 kill.
     let effect: Vec<u8> = accesses
         .iter()
         .map(|at| {
@@ -345,7 +297,6 @@ fn needed_after(f: &Flow, accesses: &[Vec<Access>], slot: usize, path: &[Step]) 
     after
 }
 
-/// Whether `slot` is begun before each point on every path from the entry.
 fn begun_before(b: &Body, f: &Flow, slot: usize) -> Vec<bool> {
     let nb = f.base.len();
     let first: Vec<Option<usize>> = b
@@ -423,7 +374,6 @@ fn round(
             PlaceTy::Declared(take_homes[s - k].1)
         }
     };
-    // (slot, home, path, point, instruction index), in instruction order.
     let mut copies = vec![];
     for (bi, blk) in b.blocks.iter().enumerate() {
         for (j, inst) in blk
@@ -544,10 +494,6 @@ fn round(
     merges
 }
 
-/// Slots lent `view` to a call whose result may point into the lent place: a
-/// pointer result, or a destination anchored on that parameter (OWN-20).
-/// Provenance does not follow call results, so such a slot's uses do not show
-/// every access of it.
 fn anchored(b: &Body, signatures: &[Signature], from: &[Vec<u32>], total: usize) -> Vec<bool> {
     let mut out = vec![false; total];
     for site in &b.calls {
@@ -579,7 +525,6 @@ fn anchored(b: &Body, signatures: &[Signature], from: &[Vec<u32>], total: usize)
     out
 }
 
-/// Each point's accesses of the private slots.
 #[allow(clippy::too_many_arguments)]
 fn accesses(
     m: &Module,
@@ -613,7 +558,6 @@ fn accesses(
                 at.push(Access {
                     slot: s as usize,
                     path: vec![],
-                    // A pointer value is carried on: whatever holds it may write.
                     write: write || name < n,
                     kill: false,
                     begin: false,
@@ -638,7 +582,6 @@ fn accesses(
                     }
                 }
                 Inst::StorageDead { .. } | Inst::Pointer { .. } => {}
-                // Forming an address reads the place only to follow a pointer in it.
                 Inst::Address { address, .. } => {
                     let steps = b.addresses[address.index()].steps;
                     if steps
@@ -789,7 +732,6 @@ fn apply(b: &mut Body, merges: &[Merge], take_homes: &[(ValueId, TypeId, u64)]) 
         for j in r.start as usize..(r.start + r.len) as usize {
             let gone = match b.insts[j] {
                 Inst::StorageLive { slot } => into[slot.index()].is_some(),
-                // A home's storage lasts while any slot in it is needed.
                 Inst::StorageDead { slot } => into[slot.index()].is_some() || homes[slot.index()],
                 _ => omit.contains(&j),
             };
@@ -804,7 +746,6 @@ fn apply(b: &mut Body, merges: &[Merge], take_homes: &[(ValueId, TypeId, u64)]) 
     b.inst_anchors = anchors;
 }
 
-/// Drop the slots nothing names any more.
 fn compact(b: &mut Body) {
     let mut named = vec![false; b.slots.len()];
     for info in &b.addresses {

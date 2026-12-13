@@ -1,12 +1,8 @@
-//! PROG-4 is a declaration contract. References use resolved identities, so local
-//! shadowing stays ordinary and an installed library keeps the same restriction.
 use crate::{Def, ERROR, ItemRef, Mode, Program, TyId, TyKind, UNIT, refusal};
 use hirsel_core_resolve::Target;
 use hirsel_core_syntax::NodeKind;
 use rustc_hash::FxHashSet as HashSet;
 
-/// The capability types the host grants (CAP-4). A test takes any of them; an entry
-/// takes these and `Args`.
 pub(crate) const GRANTS: [&str; 24] = [
     "Dir",
     "Net",
@@ -34,13 +30,9 @@ pub(crate) const GRANTS: [&str; 24] = [
     "TelemetrySource",
 ];
 
-/// The grants but the last, `TelemetrySource`: the sink's read side is the toolchain
-/// Telemetry Unit's alone (CAP-11), and no test takes it.
 const ORDINARY: &[&str] = GRANTS.split_last().unwrap().1;
-// Tests have no owning Hub or serving assignment.
 const TEST_GRANTS: &[&str] = ORDINARY.split_last().unwrap().1.split_last().unwrap().1;
 
-/// The grant types `fd`, an entry, may take besides `Args`.
 pub(crate) fn entry_grants(p: &Program<'_>, fd: &crate::FnDecl) -> &'static [&'static str] {
     let package = &fd.path.0.package;
     if package.is_toolchain_telemetry(p.index.supplied_by_toolchain(package)) {

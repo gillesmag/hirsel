@@ -1,51 +1,28 @@
 use super::*;
 
-/// What an instruction does to the tracked places, by address.
 pub(in crate::wf) enum Act {
     Use(AddressId),
-    /// An `address` walk: a use of the words it reads on the way, not of the
-    /// place it reaches, which may be dropped until it is read.
     Reach(AddressId),
     ReadPacket(ValueId),
     Drop(AddressId),
     Write(AddressId),
-    /// A whole copy replaces the descriptor in a view carrier.
     Refill(AddressId),
-    /// A callee may mutate the place and may leave its original words intact.
     Mutate(AddressId),
-    /// A `set_case`: a write of the tag alone, which ends what lies in the payload
-    /// of any other case.
     Retag(AddressId, u32),
-    /// A successful call initialized its entire result destination.
     ResultWrite(AddressId),
     Invalidate(AddressId),
-    /// A copy/move into `dest` from `from`: propagates an active local borrow.
     CopyToDest(AddressId),
-    /// `StorageLive`: the slot's places begin anew ([`written`] requires their bytes).
     Begin(usize),
-    /// `StorageDead`: the slot's places are gone until its next `StorageLive`.
     Dead(usize),
     Flag(usize, Option<bool>),
-    /// A branch-used read of a drop flag is fresh right after this `Read`.
     Fresh(usize),
-    /// A call has begun borrow `k`: its dest now views its anchors.
     Lend(usize, bool),
-    /// A copy/move into `to` from `from` of a type that needs cleanup.
     Derive(AddressId, AddressId),
-    /// An owned pointer is consumed: it must be owned and live (§2.4).
     Consume(ValueId),
-    /// A pointer is used: if owned, it must be live.
     Live(ValueId),
-    /// An owned pointer is defined anew: it is live. A borrow is defined anew:
-    /// it is valid, and a counted node has another holder unless fresh.
     Define(ValueId),
-    /// A node, or a place reaching one, is shared, stored or given to a call: it
-    /// may have another holder.
     Escape(Arg),
-    /// A `mut` borrow argument: the callee may write through it.
     MutArg(ValueId),
-    /// A `view`, `take`, or closure-environment call argument: the callee may
-    /// cross a `box` holder barrier under it and replace or free the payload.
     ViewCall(Arg),
 }
 
@@ -64,7 +41,6 @@ impl Own<'_> {
                 mode,
             } => {
                 out.push(Act::Use(address));
-                // A `take` moves the bytes out: the place is left as a drop leaves it.
                 if mode == ReadMode::Take {
                     out.push(Act::Drop(address));
                 }
@@ -81,8 +57,6 @@ impl Own<'_> {
             Inst::Case { address, .. } => out.push(Act::Use(address)),
             Inst::Drop { address, .. } => out.push(Act::Drop(address)),
             Inst::Store { address, value } => {
-                // A holder word takes only an owner, which it consumes; a data word
-                // or pointer slot takes an owned value; any other word borrows it.
                 if self.modes.store_takes(self.b, address, value) {
                     out.push(Act::Consume(value));
                 } else if self.modes.owned(value) || self.stale.tracks(value) {
@@ -112,9 +86,6 @@ impl Own<'_> {
                 {
                     out.push(Act::Use(from));
                 }
-                // An install into an owning carrier gives the block up to it; one
-                // into a view carrier borrows it, and the carrier's data word holds
-                // that borrow until the block is given up (`stale`).
                 if let CarrierKind::Block { block, .. } = kind {
                     if self.modes.installs(to, block) {
                         out.push(Act::Consume(block));
@@ -223,8 +194,6 @@ impl Own<'_> {
                         _ => out.push(Act::Use(a)),
                     }
                 }
-                // An `own` argument is consumed, on the failure edge too (§3.9); a
-                // `borrow` argument is used.
                 for (k, arg) in args.iter().enumerate() {
                     let Arg::Value(v) = *arg else { continue };
                     match k.checked_sub(dest).and_then(|k| sig.params.get(k + skip)) {
@@ -247,7 +216,6 @@ impl Own<'_> {
                 let results = site.results.get(&self.b.pools.values).unwrap_or_default();
                 out.extend(results.iter().map(|&r| Act::Define(r)));
             }
-            // Scalar and vector values: no place is read or written.
             Inst::Const { .. }
             | Inst::ReadStatic { .. }
             | Inst::FunctionRef { .. }
@@ -266,14 +234,10 @@ impl Own<'_> {
             | Inst::SimdTernary { .. }
             | Inst::SimdShuffle { .. }
             | Inst::SimdExtract { .. } => {}
-            // A place's address as a value is no access: a later access through it is
-            // an `address` whose base dereferences it (`deref_hits`).
             Inst::Pointer { result, .. } if self.stale.defines(result) => {
                 out.push(Act::Define(result));
             }
             Inst::Pointer { .. } | Inst::Prefetch { .. } => {}
-            // Blocks, regions and counted nodes are owned values (§2.4); their storage
-            // is the memory checker's, not this pass's.
             Inst::Alloc { result, .. } | Inst::RegionOpen { result } => {
                 out.push(Act::Define(result));
             }
@@ -293,10 +257,7 @@ impl Own<'_> {
                 out.push(Act::Live(region));
             }
             Inst::LimitEnter { .. } | Inst::LimitExit => {}
-            // A frame slot's charge record, not the value it holds.
             Inst::FrameAdmit { .. } | Inst::FrameActive { .. } | Inst::FrameRefund { .. } => {}
-            // The closed length instructions: `from` is moved into storage and
-            // `to` is filled from it; the carrier's storage changes under any view.
             Inst::SeqPush { carrier, from } => {
                 out.push(Act::Use(carrier));
                 out.push(Act::Drop(from));
@@ -317,14 +278,11 @@ impl Own<'_> {
                     out.push(Act::Invalidate(x));
                 }
             }
-            // Markers and budget checks: no place.
             Inst::Step { .. }
             | Inst::StackCheck { .. }
             | Inst::BuiltinUse { .. }
             | Inst::LoopIteration => {}
         }
-        // A walk through an owned pointer uses it, as one through a borrow, or a
-        // `pointer` made from one, uses the borrow.
         let walked = match *i {
             Inst::Address { address, .. } | Inst::Pointer { address, .. } => Some(address),
             _ => None,

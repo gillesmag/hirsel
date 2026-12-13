@@ -5,7 +5,6 @@ use crate::{
 use std::collections::HashMap;
 
 impl Show {
-    /// An unwrap of `None` has a payloadless diagnostic.
     pub fn none() -> Self {
         Self {
             nodes: vec![Node::Text("None".into())],
@@ -14,7 +13,6 @@ impl Show {
         }
     }
 
-    /// A failed `assert(l OP r)`'s operand of type `ty`, at the address the run passes.
     pub fn operand(
         shapes: &[Row],
         recipes: &[RecipeRow],
@@ -36,7 +34,6 @@ impl Show {
         }
     }
 
-    /// A layout-specific description of the error inside an unwrap operand.
     pub fn unwrap_error(
         shapes: &[Row],
         recipes: &[RecipeRow],

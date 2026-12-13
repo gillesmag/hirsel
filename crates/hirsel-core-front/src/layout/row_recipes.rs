@@ -1,8 +1,6 @@
 use super::*;
 use std::sync::OnceLock;
 
-/// A program's individual physical rows. A slot contains only requests in the
-/// program's type arena. Generic names and codecs belong to the realizing body.
 #[derive(Default)]
 pub(crate) struct RowRecipes(OnceLock<Box<[Slots]>>);
 
@@ -68,7 +66,6 @@ pub(crate) struct Demand {
 }
 
 pub(super) struct ShapeRecipe {
-    /// Type operands are indices of demands. Hook markers are bound by the body.
     pub(super) shape: Row,
     steps: Vec<Step>,
     pub(super) carried: Carried,
@@ -98,8 +95,6 @@ impl<'p, T: TyRead> Shapes<'p, T> {
     }
 
     pub(super) fn demand(&mut self, request: RowRequest) -> Option<TypeRef> {
-        // A recipe records its direct demands. A child can prepare its own
-        // recipe while the parent is reserved, including cycles back to it.
         let mut parent = self.demands.take();
         let row = match request {
             RowRequest::Shape(ty) => self.shape_row(ty),
@@ -160,8 +155,6 @@ impl<'p, T: TyRead> Shapes<'p, T> {
         let demands = self.demands.take().expect("direct row demands");
         result?;
         if let Some(recipe) = self.prepare_recipe(row, carried, demands) {
-            // Construction can recurse through other rows. Publish only once
-            // the immutable shape has no local operands.
             let _ = slot.set(Box::new(recipe));
         }
         Some(row)

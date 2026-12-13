@@ -101,8 +101,6 @@ fn arithmetic(s: &State, f: &Facts, op: BinaryOp, left: ValueId, right: ValueId)
     (proven, condition)
 }
 
-// Word and slice guards require every conjunct, including the clear
-// carry flag. Leave disjunctions without a forced truth value open.
 fn predicate(f: &Facts, s: &State, v: ValueId, truth: bool, depth: u8) -> bool {
     if depth == 0 {
         return false;

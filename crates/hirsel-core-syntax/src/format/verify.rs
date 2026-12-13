@@ -31,8 +31,7 @@ fn token_ranks(file: &SyntaxFile) -> Vec<usize> {
     ranks
 }
 
-/// Reparse a candidate layout and check that it preserves the original
-/// tokens, tree and comment attachment. Use the original parse mode.
+/// `mode` must match the mode used to parse the original input.
 pub fn verify_format(
     original: &ParseOutput,
     output: &str,
@@ -102,8 +101,6 @@ fn tokens<'a>(file: &'a SyntaxFile, ranks: &'a [usize]) -> impl Iterator<Item = 
 
 #[derive(PartialEq, Eq)]
 struct CommentSlot {
-    // The verified syntax paths and normalized token tape identify both
-    // sides of this gap, including punctuation between direct children.
     occurrence: usize,
     item: usize,
     suffix: bool,

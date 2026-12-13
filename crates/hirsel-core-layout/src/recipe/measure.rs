@@ -1,6 +1,5 @@
 use super::*;
 
-/// Whether `target` is compact data a [`FieldTy::Locator`] may name.
 fn locates(shapes: &[Row], target: &FieldTy) -> bool {
     match target {
         FieldTy::Text | FieldTy::FixedSpan(_) | FieldTy::SeqSpan(_) | FieldTy::IndexedSpan(_) => {
@@ -41,8 +40,6 @@ pub(super) fn logical_size(
     measured: &[Vec<(u64, u64, u64)>],
     variant: bool,
 ) -> Result<u64, LayoutError> {
-    // charge-v1 (MEM-24): a variant is 8 plus its largest payload, however it is laid
-    // out.
     let mut logical = 0;
     for (m, fields) in measured.iter().zip(rows) {
         let mut row_logical = if variant { 8u64 } else { 0 };
@@ -56,9 +53,6 @@ pub(super) fn logical_size(
     Ok(logical)
 }
 
-/// Native size, native alignment and logical size (MEM-24) of a field of type `ty`
-/// in a fixed layout whose holder has representation `holder`, or why the holder
-/// refuses it.
 pub(super) fn measure<'r>(
     physical: PhysicalLayout,
     shapes: &[Row],
@@ -85,8 +79,6 @@ pub(super) fn measure<'r>(
                 ));
             }
             if inner.repr == Repr::Resource {
-                // A resource value is a pointer to its block, which carries the
-                // cause cell and grant; it counts 8 in its holder (MEM-24).
                 return Ok((pointer, pointer, 8));
             }
             let Layout::Fixed(l) = &get(*t).layout else {
@@ -101,8 +93,6 @@ pub(super) fn measure<'r>(
                 ));
             }
             let (size, align, logical) = measure(physical, shapes, holder, e, get)?;
-            // OWN-2: a logical size past 2^64 - 1 is the rule's refusal; only a smaller
-            // one the engine cannot lay out is a resource refusal (PROG-6).
             let logical = logical
                 .checked_mul(*n)
                 .ok_or_else(|| MeasureError::LogicalRange(u128::from(logical) * u128::from(*n)))?;
@@ -152,8 +142,7 @@ pub(super) fn measure<'r>(
                 "views and scoped callables live only in scoped types",
             ));
         }
-        // A compact value has no native field form; its view is its locator. So a
-        // template's `View[$i]` is right for every argument by substitution alone.
+        // Compact values have no native field form; their view is a locator.
         FieldTy::Mut(carrier) => {
             let cleans = |e: &FieldTy| {
                 drops(
@@ -186,7 +175,6 @@ pub(super) fn measure<'r>(
                 "a region block holds only plain or region data",
             ));
         }
-        // Packet operations and cleanup read opaque keys as u64 on both targets.
         FieldTy::Handle(Handle::Secret | Handle::Media) => (8, 8, 8),
         FieldTy::Handle(Handle::Sender | Handle::Receiver) => (pointer, pointer, 24),
         FieldTy::Box(_)
@@ -212,7 +200,6 @@ pub(super) fn measure<'r>(
     })
 }
 
-/// SEM-9: an inline array's element is plain or own, never a resource or scoped.
 fn array_element(shapes: &[Row], ty: &FieldTy) -> bool {
     match ty {
         FieldTy::Inline(t) => matches!(shapes[t.index()].repr, Repr::Own | Repr::Region),
@@ -233,7 +220,6 @@ fn array_element(shapes: &[Row], ty: &FieldTy) -> bool {
     }
 }
 
-/// Only inline storage carries a buffer's move obligation into its enclosing row.
 pub(super) fn has_buffer<'r>(field: &FieldTy, get: &dyn Fn(TypeRef) -> &'r Recipe) -> bool {
     match field {
         FieldTy::Mut(_) | FieldTy::SealedBuilder(_) => true,

@@ -2,7 +2,6 @@ fn literal() -> String {
     "éab"
 }
 
-// Main's 288 plus one rounded eight-byte block. Shortening allocates nothing.
 pub fn main() -> Result[(), Exit] {
     {
         let mut owned = string.from(literal())
@@ -23,7 +22,6 @@ pub fn main() -> Result[(), Exit] {
             return Error(Exit(status: 3))
         }
     }
-    // No room to copy static data. A fresh call reads the same literal in full.
     let r = bound bytes 0 {
         let mut s = literal()
         string.truncate(mut s, 2)

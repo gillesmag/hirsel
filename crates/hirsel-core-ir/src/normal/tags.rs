@@ -1,4 +1,3 @@
-// PROG-10 v1 wire tags. Preserve assigned numbers when extending a table.
 tags!(Scalar {
     0 => Bool,
     1 => Char,
@@ -365,7 +364,6 @@ tags!(Inst {
     18 => Pointer { result, address },
     19 => Alloc { result, available, region_entry, kind, place, charge, overflow, size, align },
     20 => Free { block, charge },
-    // Tag 21 was the count-based frame refund.
     22 => Copy { to, from, len, transfer },
     23 => Grow { result, available, carrier, charge, overflow, align, capacity, moved, refund },
     24 => Case { result, address },
@@ -379,7 +377,6 @@ tags!(Inst {
     32 => Share { to, node, kind },
     33 => Release { node, kind, ty },
     34 => TryUnwrap { result, node, kind },
-    // Tags 35 and 36 were the slot-kernel liveness marks.
     37 => Step { fail },
     38 => PromoteFrame { carrier },
     39 => LayoutConst { result, query },
@@ -441,7 +438,6 @@ tags!(AllocPlace {
     0 => Current,
     1 => Like(part0),
     2 => Region(part0),
-    // Tag 3 was the untracked lexical frame admission.
     4 => LentFrame(part0),
     5 => ByteHead,
     6 => ByteTail(part0),
@@ -517,7 +513,6 @@ tags!(RtOp {
     67 => Crc32c,
     66 => SecretShare,
     68 => Crc64Nvme,
-    // 69 and 70 were the retired CRC combine operations.
     71 => Transfer { x, r },
     72 => SharedNew { item },
     73 => SharedShare { item },
@@ -813,7 +808,6 @@ tags!(HostOp {
     169 => SecretHmacSha1,
     170 => SecretVerifyHmacSha1,
     171 => SecretDeriveDigest,
-    // 172 was the retired net.class host operation.
     173 => NetDenials,
     174 => NetNarrowBegin,
     175 => NetNarrowEnd,

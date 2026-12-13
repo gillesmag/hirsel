@@ -1,4 +1,3 @@
-// Destructuring binds declaration fields in pattern order; .. omits only the rest.
 // expect: accept
 // expect: run f(4,9) = 49
 type Pair {

@@ -1,18 +1,3 @@
-//! Constant-stack clone of a recursive type (FAIL-17).
-//!
-//! A type that owns a value of itself (through a `Box`, an inline member, or the items
-//! of a `List` or array) is copied by one machine over its owning component, never by
-//! glue calls one level each. Each member has a start block taking the source and copy
-//! places; it copies the node's bytes, then replaces each own part in order. Before a
-//! part that leads back into the component, the frame (a node and its field, or a
-//! sequence and its item) is pushed on the context's glue worklist, then the walk
-//! descends; when the part is done, `dispatch` pops the frame and its resume block goes
-//! on with the next part.
-//!
-//! An entry's frame has its parts before the entry's index complete; the part at the
-//! index is in progress. A box starts null so the two frame cursors never share
-//! a node. On refusal (Capacity or MEM-30), each popped frame frees its in-progress
-//! box if allocated, drops complete parts and frees any new sequence block.
 use super::*;
 use hirsel_core_ir::RtOp;
 
@@ -28,16 +13,13 @@ struct Machine {
     unwind: BlockId,
 }
 
-/// What a popped frame undoes.
 enum Undo {
-    /// Field `at` of a node of `u` (in `case`) in progress, the fields `done` complete.
     Node {
         u: TypeId,
         case: Option<u32>,
         done: Vec<(u32, FieldTy)>,
         at: (u32, FieldTy),
     },
-    /// The item at the entry's index in progress in a new List block (or an array).
     Items {
         field: FieldTy,
         item: FieldTy,
@@ -46,8 +28,6 @@ enum Undo {
     },
 }
 
-/// The owned edges of `ty`: types it holds inline, in a `Box`, or as sequence items. A
-/// row with its own copy or a region row holds none: its copy is not a walk.
 pub(in crate::body) fn owned_edges(module: &Module, ty: TypeId) -> Vec<TypeId> {
     fn named(field: &FieldTy, out: &mut Vec<TypeId>) {
         match field {
@@ -82,8 +62,6 @@ fn owned_reach(module: &Module, ty: TypeId) -> Vec<bool> {
     seen
 }
 
-/// The owning component of `ty`: every type it owns that owns it back, `ty` first.
-/// Empty when `ty` does not own itself.
 pub(super) fn owned_component(module: &Module, ty: TypeId) -> Vec<TypeId> {
     let from = owned_reach(module, ty);
     if !from[ty.index()] {
@@ -100,7 +78,6 @@ pub(super) fn owned_component(module: &Module, ty: TypeId) -> Vec<TypeId> {
 }
 
 impl Derive<'_> {
-    /// The body of `$clone` at the recursive `ty`, from `from` into `to`.
     pub(super) fn clone_walk(
         &mut self,
         c: &mut Code,
@@ -182,8 +159,6 @@ impl Derive<'_> {
         Ok(())
     }
 
-    /// The node of member `u` from `a` into `b`. Every path ends in `dispatch`
-    /// or in a member's start.
     fn clone_node(
         &mut self,
         c: &mut Code,
@@ -232,7 +207,6 @@ impl Derive<'_> {
         }
     }
 
-    /// Whether the copy of `field` descends into the component.
     fn descends(&self, m: &Machine, field: &FieldTy) -> bool {
         match field {
             FieldTy::Inline(t) | FieldTy::Box(t) => m.members.contains(&TypeId(t.0)),
@@ -254,7 +228,6 @@ impl Derive<'_> {
         c.project_field_addr(self.module, &mut self.recipes, base, case, j, field)
     }
 
-    /// The own parts of one record or case of `u` in order, then `dispatch`.
     #[allow(clippy::too_many_arguments)]
     fn clone_walk_fields(
         &mut self,
@@ -353,7 +326,6 @@ impl Derive<'_> {
             }
             for (j, field, x, y) in places {
                 if !self.descends(m, field) {
-                    // A refusal inside drops this node's complete parts, then unwinds.
                     let fail = c.block(&[]);
                     let here = detour(c);
                     c.start(fail);
@@ -382,7 +354,6 @@ impl Derive<'_> {
         Ok(())
     }
 
-    /// Push a frame with its resume and undo; returns the resume block.
     fn push_frame(
         &mut self,
         c: &mut Code,
@@ -411,7 +382,6 @@ impl Derive<'_> {
         r
     }
 
-    /// Copy `field`, which descends, from `x` into `y`; the path ends.
     fn clone_descend(
         &mut self,
         c: &mut Code,
@@ -429,7 +399,6 @@ impl Derive<'_> {
                 c.jump(start(m, t), &[px, py]);
             }
             FieldTy::Box(t) => {
-                // MEM-30 work steps: a node is one clone item, charged alone.
                 let one = c.constant(1);
                 self.clone_work(c, table::CLONE_ITEM, one, m.unwind);
                 let charge = c.constant(self.box_charge(TypeId(t.0)));
@@ -446,7 +415,6 @@ impl Derive<'_> {
                 let nty = node_ptr(self.module, field.clone());
                 let old = c.read_at(x, nty);
                 c.store_at(y, block);
-                // The holder owns the block now: the walk goes on through it.
                 let held = c.read_at(y, nty);
                 let old_at = c.address(old, PlaceTy::Declared(TypeId(t.0)));
                 let new_at = c.address(held, PlaceTy::Declared(TypeId(t.0)));
@@ -461,7 +429,6 @@ impl Derive<'_> {
         Ok(())
     }
 
-    /// A List (new block of capacity equal to its length) or array whose items descend.
     #[allow(clippy::too_many_arguments)]
     fn clone_items(
         &mut self,
@@ -482,7 +449,6 @@ impl Derive<'_> {
             let empty = c.compare(CompareOp::Eq, len, zero);
             let (none, some) = (c.block(&[]), c.block(&[]));
             c.branch(empty, none, some);
-            // An empty copy allocates nothing (budgets.md).
             c.start(none);
             c.inst(Inst::Carrier {
                 to: y,
@@ -490,8 +456,6 @@ impl Derive<'_> {
             });
             c.jump(m.dispatch, &[]);
             c.start(some);
-            // As a List's clone: work steps for its logical bytes and one per item,
-            // before the block is admitted (MEM-30), charged `len` logical sizes.
             let logical = hirsel_core_layout::field_size(&self.module.types, &self.recipes, item).2;
             let logical = c.constant(logical);
             let units = c.mul(len, logical);
@@ -507,7 +471,6 @@ impl Derive<'_> {
                 AllocSize::Capacity(len),
                 m.unwind,
             );
-            // The copy's length counts the items pushed so far (G1).
             c.inst(Inst::Carrier {
                 to: y,
                 kind: CarrierKind::Block {
@@ -544,8 +507,6 @@ impl Derive<'_> {
             let push = c.block(&[]);
             c.branch(more_x, push, m.dispatch);
             c.start(push);
-            // Push a placeholder for item i, then fill it in place:
-            // the copy was made with the original's length in capacity.
             let place = field_place_ty(self.module, &mut self.recipes, item)?;
             let px_raw = c.sub_addr(ax, &[Step::Deref, Step::Index(i)], place);
             let px_ptr = c.pointer_of(self.module, px_raw);
@@ -588,7 +549,6 @@ impl Derive<'_> {
         Ok(())
     }
 
-    /// Drop the complete parts `done` of the copy `b` of a node of `u`, last first.
     fn drop_done(
         &mut self,
         c: &mut Code,
@@ -627,8 +587,6 @@ impl Derive<'_> {
         null
     }
 
-    /// The child frame already undid the contents of an admitted node.
-    /// A step or allocation refusal before installation leaves the marker.
     fn undo_box(&mut self, c: &mut Code, at: AddressId, t: TypeRef) {
         let ty = node_ptr(self.module, FieldTy::Box(t));
         let block = c.take_at(at, ty);
@@ -643,7 +601,6 @@ impl Derive<'_> {
         c.start(join);
     }
 
-    /// Undo a popped frame using only its destination cursor and index.
     fn undo(
         &mut self,
         c: &mut Code,
@@ -687,7 +644,6 @@ impl Derive<'_> {
                     c.jump(join, &[]);
                     c.start(join);
                 } else {
-                    // Pop the partial item before dropping the complete prefix.
                     let len_y = c.read_seq_word(ay, SeqWord::Len, u);
                     let zero = c.constant(0);
                     let pushed = c.compare(CompareOp::Lt, zero, len_y);
@@ -705,7 +661,6 @@ impl Derive<'_> {
                     c.inst(Inst::StorageDead { slot });
                     c.jump(join, &[]);
                     c.start(join);
-                    // The items before it are complete: the copy is dropped whole.
                     self.drop_field(c, field, ay)?;
                 }
                 Ok(())
@@ -732,7 +687,6 @@ impl Derive<'_> {
         }
     }
 
-    /// Keep boxes and carriers empty until the walk installs their own storage.
     fn init_placeholder(
         &mut self,
         c: &mut Code,

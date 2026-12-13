@@ -1,13 +1,3 @@
-// Bug (Cenote 12041, lane 6488): `list.push` prepares a joined destination
-// (`local slot | heap element`) and an `if`/`else` writing into that destination
-// forwards `pointer(join_addr)` to a second join. When `share_slots` shares that
-// local slot with an earlier dropped temporary on another branch, `wf::own` must
-// read the first join's state rather than the shared slot's stale drop.
-// Hand-derived: flag_a gives conv_id=1, "r1"+"ok" (4 bytes), "hi" (2 bytes) -> 142
-// with Mark(101); flag_b lookup "abc" gives conv_id=3, 4 bytes, " " (1 byte) -> 341
-// with Mark(103); lookup "err" returns Error("bad") (len 3) with no Mark; empty target
-// returns Error("empty") (len 5) with no Mark; else gives conv_id=2, 4 bytes, "hello"
-// (5 bytes) -> 245 with Mark(102); map_cases inserts one entry in each branch -> 11.
 // expect: run branch_a() = 142 trace 101
 // expect: run branch_b() = 341 trace 103
 // expect: run branch_b_err() = 3

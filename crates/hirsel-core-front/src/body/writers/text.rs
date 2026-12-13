@@ -1,4 +1,3 @@
-//! Checked Text writer calls and their BuildError results.
 use super::*;
 
 impl Cx<'_, '_, '_> {

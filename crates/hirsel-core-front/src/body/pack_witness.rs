@@ -1,5 +1,3 @@
-//! PACK-14/16 closed-type witnesses and frontend checking for `core.code`.
-//! PACK-16 source edges supplement the native type closure, which erases callable fields.
 use super::*;
 use crate::TypeDecl;
 use crate::identity::closed_type_text;
@@ -21,8 +19,6 @@ fn text(bytes: &mut Vec<u8>, s: &str) -> Option<()> {
     Some(())
 }
 
-/// Only stored values cross in the result place or through a mutable loan.
-/// A Code or CodeSlot owns its backing. Its signature is not a stored callback.
 pub(super) fn pack_outputs_admitted(
     p: &Program,
     t: &mut impl TyRead,
@@ -30,7 +26,7 @@ pub(super) fn pack_outputs_admitted(
     parameter_admitted: impl Fn(u32) -> bool,
 ) -> bool {
     let TyKind::Fn(params, result, ..) = t.kind(entry) else {
-        return true; // PACK-14 diagnoses the entry type.
+        return true;
     };
     let mut pending = vec![*result];
     pending.extend(
@@ -75,10 +71,8 @@ pub(super) fn pack_outputs_admitted(
     true
 }
 
-/// Why a callable or value type cannot produce a PACK-14/16 closed witness.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PackWitnessError {
-    /// Closed PROG-9 spelling (or declaration path) of the failing or enclosing type, when known.
     pub ty: Option<String>,
     pub reason: PackWitnessReason,
 }
@@ -300,9 +294,6 @@ impl Emitter {
             pending.extend(edges.into_iter().flatten().rev());
             discovered.push((spelling, ty, edge_names));
         }
-        // Compute native closures bottom-up in true DFS post-order so an
-        // unlayoutable inner type is blamed rather than an outer wrapper or
-        // callable signature that reaches it through a shared edge.
         let by_spelling: HashMap<&str, usize> = discovered
             .iter()
             .enumerate()
@@ -386,9 +377,6 @@ impl Emitter {
         ))
     }
 
-    /// PACK-15 uses the native ABI's implicit context and status. Parameters match
-    /// CoreIR's sealed calling convention; every nonempty result uses a caller-owned
-    /// destination place, including a scalar result.
     pub fn pack_export_hash(
         &mut self,
         p: &Program,
@@ -402,8 +390,6 @@ impl Emitter {
 
 impl Cx<'_, '_, '_> {
     fn check_pack_outputs(&mut self, entry: TyId, admitted_handle: bool, at: NodeId) -> bool {
-        // A generic call borrows an already admitted handle. Creating a new
-        // adapter must prove its outputs for every allowed substitution (MEM-12).
         let bounds = &self.params;
         if pack_outputs_admitted(self.p, &mut self.t, entry, |i| {
             admitted_handle || bounds[i as usize] & crate::decls::PACKED != 0
@@ -562,7 +548,6 @@ impl Cx<'_, '_, '_> {
             return (ERROR, None);
         }
         let result = subst(&mut self.t, self.p.fns[f].result, &[ty]);
-        // A PACK-17 binding adapter is private to its table, which owns the image.
         if !private && !self.check_pack_outputs(ty, false, n) {
             return (ERROR, None);
         }
@@ -573,7 +558,6 @@ impl Cx<'_, '_, '_> {
         )
     }
 
-    /// The toolchain Runner's PACK-17 binding operation that `f` declares.
     pub(super) fn runner_binding(&self, f: usize) -> Option<&'static str> {
         let package = &self.p.fns[f].path.0.package;
         self.runner_binding_name(f)
@@ -608,7 +592,6 @@ impl Cx<'_, '_, '_> {
         )
     }
 
-    /// The address of a typed capture as the word a binding row carries.
     fn binding_word(
         &mut self,
         f: usize,
@@ -647,9 +630,6 @@ impl Cx<'_, '_, '_> {
         Some(out)
     }
 
-    /// `ExportAbi[F]`: the PACK-14 digest of `F` as four little-endian words,
-    /// then F's closed spelling as a static `String`, so a guest mismatch can
-    /// report the signature the host pinned.
     fn export_abi_value(
         &mut self,
         hash: &ContentHash,
@@ -757,8 +737,6 @@ impl Cx<'_, '_, '_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    /// Reflection accepts either handle. A pin fixes its payload, not the private
-    /// operation's whole-handle slot. Give an open producer its declared carrier.
     pub(super) fn reflect_operand_hint(&mut self, source: usize, mut e: NodeId, pin: TyId) -> TyId {
         while self.kind(e) == NodeKind::Group {
             e = self.kids(e)[0];

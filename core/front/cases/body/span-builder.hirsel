@@ -1,8 +1,3 @@
-// MEM-3: a region span builder grows past its capacity (2, then 4, then 8), keeps every
-// pushed element in order, and `finish` publishes a FixedSpan of them; a builder that
-// never pushed finishes to the empty span. Hand-derived: total(5) pushes P(i, 7) for i in 0..5, so the sum of
-// lo × 10 + hi is 100 + 35 = 135 and the length 5 adds 5000; total(0) is 0; second(3)
-// reads element 1 after growth, lo 1.
 // expect: run total(5) = 5135
 // expect: run total(0) = 0
 // expect: run second(3) = 1

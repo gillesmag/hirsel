@@ -2,11 +2,6 @@ use super::*;
 use hirsel_core_ir::wf;
 use hirsel_core_layout::Shape;
 
-/// FAIL-11 through materialization: a resource argument's finalizer is its owner's
-/// function row, which the generic's own module does not have, at an index of the
-/// owner's numbering. The instance's shape must name the owner's finalizer by its
-/// instance key; an unbuilt instance, or a row left at the owner's index (another
-/// function, or none), loses the finalizer.
 #[test]
 fn resource_argument_keeps_its_finalizer() {
     let (index, modules) = crate::tests::program_inputs(
@@ -16,7 +11,6 @@ fn resource_argument_keeps_its_finalizer() {
     );
     let p = Program::declare(&index, &modules);
     assert!(p.refusals.is_empty(), "{:?}", p.refusals);
-    // As the driver does: the generic's module holds only its own definition.
     let (mut generic, mut owner) = (Emitter::new(), Emitter::new());
     let mut eat = None;
     for (f, fd) in p.fns.iter().enumerate() {
@@ -46,7 +40,6 @@ fn resource_argument_keeps_its_finalizer() {
         .unwrap();
     let identity = owner.identity(InstanceId(instance as u32));
     let root = owner.instances[instance].arguments[0];
-    // The owner's rows sit one function later than its own numbering would put them.
     owner.functions.insert(0, owner.functions[0].clone());
     for shape in owner.types.iter_mut().map(std::sync::Arc::make_mut) {
         if let Some(f) = &mut shape.finalizer {
@@ -126,8 +119,6 @@ fn logical_and_storage_constants() {
         send: false,
         held: None,
     };
-    // This template constant is the producer's size query, independent of any
-    // source-level sizeof feature. The record's logical 9 bytes pad to 16.
     for (logical, expected) in [(true, 9), (false, 16)] {
         template.copies = vec![CopySize { value, ty, logical }];
         let owner = Module {
@@ -186,12 +177,6 @@ fn logical_and_storage_constants() {
     );
 }
 
-/// Regression (durable@f21a7a4 `coordination/producer-laws.hirsel` `fanout_publication`):
-/// when a generic template substitutes a structural or tuple type (`Result[R, E]`,
-/// `(R, E)`) whose concrete row name (`core@1/core/Result[(), ()]`, `((), ())`)
-/// already exists in the module without a `codec` or `key_codec` hook,
-/// `Substitution::ty` must still install the recipe/hook onto that existing row so
-/// downstream `std.codec.of[A]()` / `std.codec.key_of[K]()` finds its maker.
 #[test]
 fn materialize_installs_codec_on_preexisting_row() {
     let source = r#"
@@ -244,7 +229,6 @@ fn materialize_installs_codec_on_preexisting_row() {
     let (pair_mod, pair_fn, pair_tpl) = lower_one("encode_pair");
     let (caller_mod, _, _) = lower_one("caller");
 
-    // Materialize `recorded[(), ()]` from `caller`, then `decode_any[Result[(), ()]]`.
     let rec_inst = caller_mod
         .instances
         .iter()
@@ -296,7 +280,6 @@ fn materialize_installs_codec_on_preexisting_row() {
     .expect("Result[(), ()] must keep its codec maker when pre-existing in module");
     wf::module(&dec_mat).unwrap();
 
-    // Same check for `key_codec` on a pre-existing tuple row `(u64, u64)`.
     let pair_inst = caller_mod
         .instances
         .iter()
@@ -349,9 +332,6 @@ fn materialize_installs_codec_on_preexisting_row() {
     wf::module(&key_mat).unwrap();
 }
 
-/// Generic `clone` materialized at an owned type (`String`) must sync the call's
-/// signature to `core.$clone[String]` (without `RegionOf(0)`), keeping the
-/// materialized module well formed.
 #[test]
 fn materialize_generic_clone_syncs_signature_for_non_region_type() {
     let source = r#"

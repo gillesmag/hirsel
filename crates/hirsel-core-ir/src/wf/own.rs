@@ -1,53 +1,3 @@
-//! Ownership of slot contents: no place is dropped twice (R1) or used after its
-//! drop (R2) on any path, and no `view` place is dropped (R3).
-//!
-//! A place is a root (one of the body's slots, or an entry parameter's place) and
-//! its static steps, as [`place_of`] cuts them. Every address and pointer value
-//! names the places it may point at: a `pointer` the places of its address, a
-//! block parameter the union of what its incoming edges carry (a fixpoint). A
-//! pointer from anywhere else (an `alloc`, a load, a call's result) owns no slot
-//! place, so the drop flow tracks none through it. The loan view (`loans`) names
-//! one for every pointer, origins included, for loans and stale borrows.
-//!
-//! A pointer block parameter whose edges carry more than one place is a join: it
-//! gets a root of its own, the place it points at on the path taken. Each edge sets
-//! that root's state from the place it carries, a drop through the join drops it
-//! (and may drop each place it stands for), and a drop of one of those may drop it.
-//!
-//! A call whose signature marks its `dest` a view anchored on parameters (OWN-20)
-//! makes the destination's places borrow the anchor arguments' places, from the
-//! call until the destination is overwritten. Dropping or rewriting an anchor
-//! invalidates the view, including views borrowed from it.
-//!
-//! For each place a join may stand for, and each of the place's pairings (below),
-//! the state also holds where the join may be bound to it: an edge binds the join to
-//! the places it carries and unbinds it from the rest, so a drop through the join may
-//! drop the place only where the join may be it. A place whose drop flag the path
-//! that bound the join to it cleared is then not dropped again under that flag.
-//!
-//! A forward may-analysis then tracks, for each place some `drop` may reach,
-//! whether it may be dropped. A `drop` through one place drops it; through several,
-//! it may drop each. A covering write, and its slot's `live`, begin a place anew
-//! ([`written`] requires the bytes a drop reads after a `live`); its slot's `dead`
-//! leaves it dropped, so nothing but the next `live` revives it. `move` (FORM #112)
-//! is a memmove of plain bytes: an operand that may own is refused, so no value
-//! changes owner through one.
-//!
-//! A drop flag (a whole `bool` slot, as [`written`] reads one) guards drops on the
-//! `yes` edge of a branch on its read. For each guarded place, state tracks reachable
-//! (dropped, flag) pairs: a flag store sets its half and a branch filters by edge, so a
-//! drop under a flag cleared by a move is not a second drop. Overlapping dropped places
-//! are refused naming both.
-//! A `copy`/`move` of a type that needs cleanup from a view-rooted (or tracked
-//! view-derived) place makes the tracked places it writes whole view-derived; their
-//! drop is R3 ([`Own::derive`]). Covering writes, `live` and `dead` clear the bit.
-//! A join place has a bit of its own, which each edge sets from the place it binds
-//! the join to: a drop or a copy through a join reads that bit, not the bits of the
-//! places the join names on other paths.
-//!
-//! A `carrier .. block` install is an ownership act ([`acts`]): an owning carrier
-//! consumes an owned block; a view carrier uses it, and its words borrow it ([`stale`]).
-
 mod acts;
 mod drops;
 pub(super) mod modes;
@@ -99,69 +49,39 @@ fn flag(s: u8, value: Option<bool>) -> u8 {
 pub(super) struct Own<'a> {
     pub(super) b: &'a Body,
     pub(super) n: Names,
-    /// What addresses reached through a join name, by the join's root.
     pub(super) j: Names,
-    /// Per address: whether it reaches its places through a join.
     pub(super) routed: Vec<bool>,
     pub(super) slots: usize,
-    /// The first join root: the slots, then the entry values.
     pub(super) roots: usize,
-    /// Whether this function's signature has a `dest` (entry parameter 0, root `slots`).
     pub(super) has_dest: bool,
-    /// Per join: its parameter's value index.
     pub(super) joins: Vec<usize>,
-    /// Entry values that are `view` parameters' pointers, by entry index.
     pub(super) views: Vec<bool>,
-    /// Per address: whether its type needs cleanup (has a drop recipe).
     pub(super) cleans: Vec<bool>,
-    /// The state index of tracked place 0's view-derived bit.
     pub(super) derived: usize,
     pub(super) tracked: Vec<Pl>,
-    /// Per address: the tracked places it overlaps.
     pub(super) hits: Vec<Vec<usize>>,
-    /// Per address: the tracked places its deref steps read through.
     deref_hits: Vec<Vec<usize>>,
-    /// Per tracked place: its pairings (indices into the state).
     pub(super) pairs: Vec<Vec<usize>>,
-    /// Per tracked place: the tracked join places that may be it, in part.
     pub(super) shadow: Vec<Vec<usize>>,
-    /// Per tracked place: (join place, pairing, state index) for each join in its
-    /// shadow and each of its pairings, the state saying where the join may be bound
-    /// to it (`D`) or not (`Z`), in that pairing's flag halves.
     pub(super) binds: Vec<Vec<(usize, usize, usize)>>,
-    /// Per borrow (a call with a dest view): its dest's tracked places.
     pub(super) borrows: Vec<Vec<usize>>,
-    /// Per borrow: whether its anchors include a local slot, and whether its dest includes `dest`.
     borrow_from_local: Vec<bool>,
     borrow_to_dest: Vec<bool>,
-    /// Per local slot: borrows anchored on it (invalidated on `StorageLive` / `StorageDead`).
     anchor_slots: Vec<Vec<usize>>,
-    /// Per address: the borrows a write through it rewrites an anchor of.
     rewrites: Vec<Vec<usize>>,
-    /// Per call: its borrow.
     pub(super) lends: std::collections::HashMap<usize, usize>,
-    /// Per tracked place: the borrows anchored on it, and those whose dest it is.
     pub(super) lent: Vec<Vec<usize>>,
     held: Vec<Vec<usize>>,
-    /// The state index of borrow 0's bit: whether it may be in force.
     pub(super) base: usize,
-    /// The state index of flag-read 0's stale bit (`0` = fresh, `1` = may be stale).
     pub(super) stale_base: usize,
-    /// The state index of the `dest` local-borrow escape bit.
     pub(super) dest_escaped: usize,
-    /// Per flag slot: the pairings it guards.
     pub(super) guards: std::collections::HashMap<usize, Vec<usize>>,
-    /// Branch-used read results of whole unescaped flag slots.
     pub(super) flag_of: std::collections::HashMap<usize, usize>,
-    /// Branch-used flag read value index -> index in `0..flag_reads`.
     pub(super) read_idx: std::collections::HashMap<usize, usize>,
-    /// Per flag slot: indices in `0..flag_reads` that read it.
     reads_of_flag: std::collections::HashMap<usize, Vec<usize>>,
     consts: std::collections::HashMap<usize, u64>,
     pub(super) modes: modes::Modes,
-    /// The state index of owned value 0's consumed bit.
     pub(super) consumed: usize,
-    /// Per result: whether the signature hands it over owned.
     pub(super) own_results: Vec<bool>,
     pub(super) stale: stale::Stale,
 }
@@ -206,7 +126,6 @@ impl Own<'_> {
             .enumerate()
             .any(|(q, t)| t.root == self.slots && self.may_drop(now, q))
     }
-    /// Apply `act`, checking it first when `check`.
     pub(super) fn apply(
         &self,
         m: &Module,
@@ -310,8 +229,6 @@ impl Own<'_> {
             | Act::Retag(a, _)
             | Act::ResultWrite(a) => {
                 self.invalidate(now, &self.rewrites[a.index()], seen);
-                // Any non-`store` write (copy/move/set_case/mut-arg/partial store) that may
-                // touch a drop-flag slot invalidates its tracked value and marks its reads stale.
                 for r in &self.n.addrs[a.index()] {
                     if r.root < self.slots {
                         if let Some(ps) = self.guards.get(&r.root) {
@@ -336,8 +253,6 @@ impl Own<'_> {
                         now[self.dest_escaped] = 0;
                     }
                     for &q in &self.hits[a.index()] {
-                        // A returnable frame reuses typed result homes. A whole
-                        // result replaces the previous loan at that exact home.
                         let target = &self.tracked[q];
                         let same_home = matches!(act, Act::ResultWrite(_))
                             && matches!(r.steps.as_slice(), [.., (3, _, _), (5, _, _)])
@@ -365,7 +280,6 @@ impl Own<'_> {
                 }
             }
             Act::Begin(s) | Act::Dead(s) => {
-                // `dead` never revives a dropped place: only the next `live` begins it.
                 let f: fn(u8) -> u8 = if matches!(act, Act::Begin(_)) {
                     begun
                 } else {
@@ -444,15 +358,12 @@ impl Own<'_> {
         }
         self.stale_act(now, act, check)
     }
-    /// Walk active borrow edges with one budgeted work vector. A cycle can add
-    /// each tracked destination at most once.
     pub(super) fn invalidate(&self, now: &mut [u8], loans: &[usize], seen: &mut Vec<usize>) {
         seen.clear();
         self.enqueue(now, loans, seen);
         let mut next = 0;
         while let Some(&q) = seen.get(next) {
             self.mark(now, q, |s| dropped(s, true), false);
-            // A join that may currently be bound to the view dangles with it.
             for &t in &self.shadow[q] {
                 if self.may_bind(now, q, t) {
                     self.mark(now, t, |s| dropped(s, true), false);
@@ -477,8 +388,6 @@ impl Own<'_> {
         self.mark(now, q, |s| dropped(s, true), strong);
         self.invalidate(now, &self.lent[q], seen);
     }
-    /// A new value in place `q` ends the borrows whose dest it is: a slot reused
-    /// for another value no longer views the old anchor.
     fn end(&self, now: &mut [u8], q: usize) {
         for &k in &self.held[q] {
             if self.borrows[k].len() == 1 {
@@ -486,8 +395,6 @@ impl Own<'_> {
             }
         }
     }
-    /// Set place `q`'s pairings to `f` of themselves, or, when not `strong`, add
-    /// that to what they were.
     fn mark(&self, now: &mut [u8], q: usize, f: impl Fn(u8) -> u8, strong: bool) {
         for &p in &self.pairs[q] {
             now[p] = if strong {
@@ -531,8 +438,6 @@ pub(super) fn prepare<'a>(
     }
     check_moves(b, layouts)?;
     let modes = modes::modes(m, sig, b, ats, layouts, scratch)?;
-    // A projected call's SSA result identifies a loan just as a canonical
-    // destination does. Give each call its own place in the ownership flow.
     let mut projected = Vec::new();
     for inst in &b.insts {
         if let Inst::Call { call } = *inst {
@@ -548,8 +453,6 @@ pub(super) fn prepare<'a>(
     views.resize(entry.len() + projected.len(), true);
     let (n, j, joins) = names(m, b, entry, &projected, layouts, scratch)?;
     modes::keeps(m, sig, b, &n, &modes, entry.len(), scratch)?;
-    // The one loan check: every call's `mut` places against its other arguments
-    // in the loan view, whose bytes go back before the flow is built.
     let stale = stale::wanted(m, sig, b, &views, &modes, ats);
     let l = if b.calls.is_empty() && !stale && !fills_rows(b) {
         None
@@ -569,9 +472,6 @@ pub(super) fn prepare<'a>(
     let (mut tracked, any_view_drop) = drops::tracked(b, &n, &j, &views, layouts, scratch)?;
     let dropping = !tracked.is_empty();
     let borrows = drops::borrows(m, b, &n, &j, &mut tracked, scratch)?;
-    // A join place stands for each place its parameter's edges carry; one that an
-    // address reaches is tracked when one of those is, so a use through the join
-    // after a drop of the slot itself is seen.
     let roots = b.slots.len() + views.len();
     let expand = |tp: &Pl| -> Vec<Pl> {
         n.vals[joins[tp.root - roots]]
@@ -612,9 +512,6 @@ pub(super) fn prepare<'a>(
             tracked.push(r);
         }
     }
-    // An edge that gives one join's pointer (or a pointer made from one) to another
-    // reads the first join's state, so the first tracks every place the second does,
-    // used there or not.
     loop {
         scratch.check()?;
         let mut grew = false;
@@ -794,8 +691,6 @@ pub(super) fn prepare<'a>(
         lends.insert(call, k);
         dests.push(to_ids);
     }
-    // A flag slot whose pointer escapes into memory or an untyped call argument
-    // cannot be trusted to guard drops.
     let mut escaped_flag = Vec::new();
     scratch.reserve(&mut escaped_flag, b.slots.len())?;
     escaped_flag.resize(b.slots.len(), false);
@@ -914,7 +809,6 @@ pub(super) fn prepare<'a>(
             }
         }
     }
-    // Pair each place with every flag a branch to one of its drops reads.
     let mut width = own.tracked.len();
     let insts = |bi: usize| b.blocks[bi].insts.get(&b.insts).unwrap_or_default();
     for bi in 0..b.blocks.len() {
@@ -931,8 +825,6 @@ pub(super) fn prepare<'a>(
                 let Inst::Drop { address, .. } = *i else {
                     continue;
                 };
-                // The places a guarded drop through a join may reach take the flag too:
-                // which of them the join is, and so which it drops, follows the flag.
                 let mut reach = own.hits[address.index()].clone();
                 if own.routed[address.index()] {
                     for r in &own.n.addrs[address.index()] {
@@ -965,8 +857,6 @@ pub(super) fn prepare<'a>(
             }
         }
     }
-    // Pair each pairing of a place with each join that may be it: where the join
-    // may be bound to it, under that pairing's flag.
     for q in 0..own.tracked.len() {
         scratch.check()?;
         for t in own.shadow[q].clone() {

@@ -1,6 +1,5 @@
 use super::*;
 
-/// The blocks `bi`'s terminator continues to.
 pub(super) fn successors_of_terminator(b: &Body, bi: usize) -> Vec<usize> {
     let edge = |e: &EdgeId| b.edges[e.index()].target.index();
     match &b.terminators[bi] {

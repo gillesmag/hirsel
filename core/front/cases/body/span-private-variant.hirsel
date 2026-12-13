@@ -1,5 +1,3 @@
-// FORM #58: private variants use a u64 tag and zero padding to their logical stride.
-// 7 + 11*100 + 100000 = 101107; direct second adds1100, get first adds7.
 // expect: accept
 // expect: run values() = 102214
 // expect: run nested() = 302

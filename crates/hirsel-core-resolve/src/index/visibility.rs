@@ -147,8 +147,6 @@ impl NameIndex {
         }
         None
     }
-    /// Marks symbols other packages can name (`outward`) and symbols referenced
-    /// anywhere in this index (`indexed`), for compact published symbol tables.
     pub(crate) fn outward_symbols(&self, outward: &[bool]) -> (Vec<bool>, Vec<bool>) {
         let n = self.symbols.len();
         let mut out = vec![false; n];

@@ -1,40 +1,10 @@
-//! The checker's type-size limits: PROG-6 resource refusals that end a request whose
-//! declared types expand past what checking one request may spend.
-//!
-//! Most type queries walk a type's tree, each field of a record or variant at its
-//! arguments and each part of a tuple, without remembering the subtrees they have seen.
-//! An alias, record or variant that holds the one before it twice doubles that tree at
-//! each step, so forty such lines make a tree of 2^40 nodes from forty lines of source.
-//! The limits below are counted once per declaration, by one pass that remembers each
-//! closed type it has counted, before any other pass walks a field. A declaration past
-//! one is refused with a message naming the amount and the limit, and so is the request.
-//!
-//! - [`TYPE_NODES`]: the nodes of a declaration's full expansion, counting a type once
-//!   at each place it occurs: an alias by what it names, a record or variant by its
-//!   fields at their arguments, a tuple by its parts, an array by its element once,
-//!   whatever its length. A core type with a role (`Box`, `List`, a span) is one node:
-//!   what it points at is a type of its own.
-//! - [`TYPE_DEPTH`]: the longest path in that expansion, so no recursive query of the
-//!   checker goes deeper than this many types into a declaration.
-//! - [`LAYOUT_BYTES`]: the native size of a declared type without parameters. A value
-//!   past FAIL-17's single-frame ceiling cannot be a local of any function, so no
-//!   accepted function could make one; it is refused at its declaration rather than
-//!   laid out for every build.
-
 use crate::Program;
 use crate::decls::{DeclBody, TypeDecl};
 use crate::types::*;
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
-/// Nodes in one declaration's full type expansion. The largest that core, std or a
-/// core program declares has 2,108 (fleet's `MoveCluster`), and a doubling chain
-/// passes it at its sixteenth step.
 pub const TYPE_NODES: u64 = 1 << 16;
-/// Types on the longest path of one declaration's expansion. The deepest that core,
-/// std or a core program declares nests 15.
 pub const TYPE_DEPTH: u32 = 256;
-/// Bytes of one declared type's native layout: FAIL-17's single-frame ceiling. The
-/// largest that core, std or a core program declares is 20,920 bytes.
 pub const LAYOUT_BYTES: u64 = hirsel_core_layout::stack::FRAME_CEILING;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -55,11 +25,9 @@ impl Extent {
     }
 }
 
-/// The expansion of a type deeper than [`TYPE_DEPTH`]: the count stopped there.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct TooDeep;
 
-/// Remembered extents of the closed and generic types counted so far in one request.
 pub(crate) struct Expansion<'d> {
     decls: &'d crate::Rows<TypeDecl>,
     counted: HashMap<TyId, Extent>,
@@ -104,7 +72,6 @@ impl<'d> Expansion<'d> {
         }
     }
 
-    /// The types one level inside `ty` in its expansion.
     fn parts(&self, t: &mut impl TyRead, ty: TyId) -> Vec<TyId> {
         match t.kind(ty).clone() {
             TyKind::Tuple(xs) => xs,
@@ -112,8 +79,6 @@ impl<'d> Expansion<'d> {
             TyKind::Adt(d, args) => {
                 let decl = &self.decls[d.index()];
                 match &decl.body {
-                    // A core type with a role holds what it holds behind a pointer
-                    // or a span, laid out and walked as a type of its own.
                     _ if decl.role.is_some() => vec![],
                     DeclBody::Alias(x) => vec![subst(t, *x, &args)],
                     _ => {
@@ -135,9 +100,6 @@ impl<'d> Expansion<'d> {
         }
     }
 
-    /// The extent of `ty`'s expansion, counted at most [`TYPE_DEPTH`] levels down from a
-    /// root. A type that reaches itself is one node where it does: only a declaration
-    /// that holds itself inline, refused by OWN-2, or one behind a pointer.
     pub(crate) fn extent(&mut self, t: &mut impl TyRead, ty: TyId) -> Result<Extent, TooDeep> {
         self.extent_at(t, ty, 1)
     }
@@ -234,9 +196,6 @@ impl<'d> Expansion<'d> {
     }
 }
 
-/// An expression or substitution can build a shared tree even behind a pointer,
-/// in a type argument or in a callable signature. Naming and comparing types
-/// still walks those parts, so count them independently of inline expansion.
 pub(crate) fn structural_extent(
     t: &impl TyRead,
     counted: &mut HashMap<TyId, Extent>,
@@ -291,7 +250,6 @@ pub(crate) fn structural_extent(
     Ok(extent)
 }
 
-/// The type a declaration stands for, at its own parameters.
 fn declared(t: &mut Types, decl: &TypeDecl, d: usize) -> TyId {
     if let DeclBody::Alias(x) = decl.body {
         return x;
@@ -303,9 +261,6 @@ fn declared(t: &mut Types, decl: &TypeDecl, d: usize) -> TyId {
 }
 
 impl Program<'_> {
-    /// Refuse each of the request's declarations whose expansion passes [`TYPE_NODES`]
-    /// or [`TYPE_DEPTH`] while every type one level inside it is within both, so a
-    /// doubling chain is refused once, at the line that crosses. True when it refused.
     pub(crate) fn type_expansion_limits(&mut self) -> bool {
         let Program {
             decls,
@@ -364,9 +319,8 @@ impl Program<'_> {
         resource_refusals.len() > before
     }
 
-    /// The request's functions whose bodies are checked: none once a declaration is
-    /// refused for resources (PROG-6), since checking a body would spend what the
-    /// limits withhold, walking the types they refused.
+    /// Empty once a declaration is refused for resources, so checking bodies
+    /// cannot spend what the limits withheld walking refused types.
     pub fn checked_bodies(&self) -> std::ops::Range<usize> {
         if self.resource_refusals.is_empty() {
             self.fns.base_len()..self.fns.len()
@@ -375,8 +329,6 @@ impl Program<'_> {
         }
     }
 
-    /// Refuse each laid-out declaration whose fixed native size passes [`LAYOUT_BYTES`]
-    /// while no declared type it holds inline does.
     pub(crate) fn layout_size_limit<'r>(
         &mut self,
         roots: impl Iterator<Item = (usize, &'r hirsel_core_layout::Layout)>,
@@ -410,8 +362,6 @@ impl Program<'_> {
     }
 }
 
-/// Whether `ty` holds, inline, a declaration in `over`. Counted types are within
-/// [`TYPE_NODES`], so this walk is bounded.
 fn mentions(
     decls: &crate::Rows<TypeDecl>,
     t: &impl TyRead,

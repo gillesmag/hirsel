@@ -1,4 +1,3 @@
-//! Lowering for P3 (`NET-1a`) symmetric TCP options, `Stamps`, RX/TX timestamps, and `TcpInfo`.
 use super::*;
 
 const WORD: Ty = Ty::Scalar(Scalar::U64);
@@ -105,7 +104,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.runtime_store(eff_at, &[Step::Field(0)], bool_ty, nodelay, n);
         self.runtime_store(eff_at, &[Step::Field(1)], bool_ty, quick_ack, n);
 
-        // Field 2: keepalive: Option[TcpKeepalive]
         let (ka_opt_ty, ka_opt_at) = self.net_field(eff_ty, eff_at, 2, n)?;
         let has_ka = self.tcp_test_bit(flags, 1 << 2, n)?;
         let ka_some = self.new_block(&[]);
@@ -145,7 +143,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.jump(ka_join, &[], n);
         self.start(ka_join);
 
-        // Fields 3..=9: u32 fields
         let user_timeout = self.tcp_lo_u32(w3, n);
         let notsent_lowat = self.tcp_hi_u32(w3, n)?;
         let recv_req = self.tcp_lo_u32(w1, n);
@@ -165,7 +162,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             self.runtime_store(eff_at, &[Step::Field(idx)], u32_ty, val, n);
         }
 
-        // Field 10: stamps: Option[TimestampConfig]
         let (st_opt_ty, st_opt_at) = self.net_field(eff_ty, eff_at, 10, n)?;
         let has_st = self.tcp_test_bit(flags, 1 << 3, n)?;
         let st_some = self.new_block(&[]);
@@ -232,22 +228,18 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let pacing_rate = self.read_u64_slot(abi_slot, 10, n);
         let delivery_rate = self.read_u64_slot(abi_slot, 11, n);
 
-        // Field 0: state: TcpState (12 cases)
         let (_, state_at) = self.net_field(info_ty, info_at, 0, n)?;
         let state_code = self.tcp_bit_and(header, 0xff, n)?;
         self.store_enum_case(state_at, state_code, 12, n)?;
 
-        // Fields 1..2: rtt_us, rttvar_us
         let rtt_us = self.tcp_lo_u32(w1, n);
         let rttvar_us = self.tcp_hi_u32(w1, n)?;
         self.runtime_store(info_at, &[Step::Field(1)], u32_ty, rtt_us, n);
         self.runtime_store(info_at, &[Step::Field(2)], u32_ty, rttvar_us, n);
 
-        // Field 3: min_rtt_us: Option[u32]
         let min_rtt = self.tcp_lo_u32(w2, n);
         self.store_option_scalar(info_ty, info_at, 3, header, 1 << 8, u32_ty, min_rtt, n)?;
 
-        // Fields 4..7: snd_mss, snd_cwnd_bytes, snd_ssthresh_bytes, retransmits
         let snd_mss = self.tcp_hi_u32(w2, n)?;
         let snd_cwnd = self.tcp_lo_u32(w3, n);
         let snd_ssthresh = self.tcp_hi_u32(w3, n)?;
@@ -256,7 +248,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.runtime_store(info_at, &[Step::Field(6)], u32_ty, snd_ssthresh, n);
         self.runtime_store(info_at, &[Step::Field(7)], WORD, retransmits, n);
 
-        // Fields 8..10: reordering, lost_packets, unacked_packets: Option[u32]
         let reordering = self.tcp_lo_u32(w5, n);
         let lost = self.tcp_hi_u32(w5, n)?;
         let unacked = self.tcp_lo_u32(w6, n);
@@ -264,7 +255,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.store_option_scalar(info_ty, info_at, 9, header, 1 << 10, u32_ty, lost, n)?;
         self.store_option_scalar(info_ty, info_at, 10, header, 1 << 11, u32_ty, unacked, n)?;
 
-        // Fields 11..15: bytes_acked, bytes_sent, bytes_received, pacing_rate_bps, delivery_rate_bps: Option[u64]
         self.store_option_scalar(info_ty, info_at, 11, header, 1 << 12, WORD, bytes_acked, n)?;
         self.store_option_scalar(info_ty, info_at, 12, header, 1 << 13, WORD, bytes_sent, n)?;
         self.store_option_scalar(
@@ -289,7 +279,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             n,
         )?;
 
-        // Field 16: delivery_rate_app_limited: Option[bool]
         let app_limited = self.tcp_test_bit(header, 1 << 18, n)?;
         self.store_option_scalar(
             info_ty,

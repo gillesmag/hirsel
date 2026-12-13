@@ -1,21 +1,4 @@
-//! MEM-30 step accounts (budgets.md, tasks.md CONC-10/15).
-//!
-//! `bound steps n` opens an account funded with n from the current one. A
-//! same-unit spawn makes the child a participant of the spawner's innermost
-//! account by identity: no fuel moves, and every participant's charged step
-//! takes from the one balance. One task runs at a time here, so a charge
-//! debits the account directly; native lends a window per metered turn and
-//! returns it at every switch, which is the same ledger.
-//!
-//! An account closes when its last interest goes: the entering task's lexical
-//! exit, each participant's end, each nested account's close and each helper
-//! grant's settlement. On close its unused credit goes once to the account
-//! that funded it. A helper (`spawn_unit`) gets a private root holding
-//! floor(R / 2) of the donor's available R; its residual waits in `residuals`
-//! until the owner consumes or abandons the handle, then goes to the donor.
-//!
-//! The first refused step latches the account exhausted. Late credit still
-//! accumulates for settlement at close, but cannot fund another step.
+//! Refused steps latch an account exhausted; late credits still settle at close but cannot fund new steps.
 
 use super::*;
 
@@ -24,15 +7,12 @@ pub(super) struct StepBook {
     next: u64,
     open: HashMap<u64, Account>,
     constant: Option<Account>,
-    /// A closed helper root's unused credit, by its id, until the owner settles.
     residuals: HashMap<u64, u64>,
 }
 
 struct Account {
     budget: u64,
     left: u64,
-    /// The account this one returns its credit to: a nested bound's funder.
-    /// A helper's root has none; its owner settles it.
     parent: Option<u64>,
     interest: u32,
     exhausted: bool,
@@ -45,7 +25,6 @@ impl Account {
 }
 
 impl<'m, H: Host<'m>> Machine<'m, H> {
-    /// Open an account with the given id (a run's root) or a fresh one.
     pub(super) fn open_steps(&mut self, id: Option<u64>, left: u64, parent: Option<u64>) -> u64 {
         let book = &mut self.step_book;
         let id = id.unwrap_or_else(|| {
@@ -81,7 +60,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             .expect("an open step account")
     }
 
-    /// Drop one interest in `id`; the last closes it and returns its credit.
     pub(super) fn release_steps(&mut self, mut id: u64) {
         loop {
             let account = self.account(id);
@@ -152,8 +130,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         Ok(vec![])
     }
 
-    /// `StepRoom`: whether more than `count` steps can run before the next
-    /// slice end, draw or refusal.
     pub(super) fn step_room(&mut self, t: &Task, count: u64) -> bool {
         let window = t.step_bounds.last().map_or(i64::MAX as u64, |bound| {
             self.account(bound.id)
@@ -167,14 +143,11 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         t.step_bounds.last().map(|b| self.account(b.id).available())
     }
 
-    /// The innermost account's balance; a work charge reads it around itself.
     pub(super) fn steps_left(&mut self, t: &Task) -> Option<u64> {
         let &StepBound { id } = t.step_bounds.last()?;
         Some(self.account(id).left)
     }
 
-    /// `bound steps n`: false, touching nothing, when the current account
-    /// cannot fund n.
     pub(super) fn step_enter(&mut self, t: &mut Task, n: u64) -> X<bool> {
         self.host.admit_operation(PureOperation::Steps(n))?;
         let n = self.step_injection.take().unwrap_or(n);
@@ -217,7 +190,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         }
     }
 
-    /// The lexical exit of the innermost bound: the entering task's interest.
     pub(super) fn step_leave(&mut self, t: &mut Task) -> u64 {
         let StepBound { id } = t.step_bounds.pop().expect("an open step scope");
         if super::work_tally::enabled() {
@@ -253,7 +225,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         (caught, site)
     }
 
-    /// A same-unit child's bounds: the spawner's innermost account, shared.
     pub(super) fn share_steps(&mut self, t: &Task) -> Vec<StepBound> {
         let Some(&StepBound { id }) = t.step_bounds.last() else {
             return Vec::new();
@@ -262,9 +233,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         vec![StepBound { id }]
     }
 
-    /// A helper's private root: floor(R / 2) of the donor's available R, the
-    /// donor kept open by the handle. Returns the child's bounds and the
-    /// (donor, grant account) pair its handle settles.
     pub(super) fn grant_steps(&mut self, t: &Task) -> (Vec<StepBound>, Option<(u64, u64)>) {
         let Some(&StepBound { id: donor }) = t.step_bounds.last() else {
             return (Vec::new(), None);
@@ -277,8 +245,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         (vec![StepBound { id }], Some((donor, id)))
     }
 
-    /// The owner consumed or abandoned a helper's handle: credit the helper's
-    /// residual to its donor, once, and drop the handle's interest.
     pub(super) fn settle_steps(&mut self, (donor, grant): (u64, u64)) {
         let residual = self
             .step_book
@@ -289,7 +255,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         self.release_steps(donor);
     }
 
-    /// A task ended: its interest in each account still on its stack.
     pub(super) fn end_steps(&mut self, t: &mut Task) {
         while !t.step_bounds.is_empty() {
             self.step_leave(t);

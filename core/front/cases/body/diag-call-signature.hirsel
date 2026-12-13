@@ -18,7 +18,7 @@ fn wrong_socket(s: Socket) { upgraded(s) }
 // expect: compared LANG-11 at 3:26 | bool | u16
 // expect: compared LANG-11 at 4:43 | 0 arguments | 1 argument
 // expect: compared LANG-11 at 13:39 | core@1/core/Socket | std@1/upgrade/Socket
-// Bug (Network 4482): a call of a function given the scalar its type-suffixed sibling
+// A call of a function given the scalar its type-suffixed sibling
 // takes named only the signature. LANG-7's available note names the sibling.
 fn narrow_min(a: f32, b: f32) -> f32 { float.min(a, b) }
 // expect: refuse LANG-11 at 23:50

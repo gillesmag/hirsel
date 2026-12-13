@@ -1,23 +1,14 @@
-//! Represented calls and what they keep in the root's frame record.
-
 use super::{leaf, receive};
 use crate::{Body, Callee, FuncId, Inst, RtOp};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Site {
-    /// A wait made by the runtime: the returnable op the call becomes.
     Leaf(RtOp),
     Callee(FuncId),
-    /// A tail call of `g` that hands the task to `g`'s own root
-    /// (`RtOp::Transfer`): the caller's frames return at once, and the record
-    /// they held is freed before `g` runs. In a stackful caller it
-    /// is a plain call of `g`.
     Transfer(FuncId),
 }
 
-/// Which calls of a body are sites: callees that can be represented (`ok`),
-/// those that reach an owned wait (`owned`), and the calls that transfer.
 #[derive(Clone, Copy)]
 pub(super) struct Calling<'a> {
     pub(super) ok: &'a [bool],
@@ -59,11 +50,6 @@ pub(super) fn sites_of(body: &Body, calling: Calling<'_>, receives: bool) -> BTr
     sites
 }
 
-/// The child area's size and each callee's record offset in it. Each distinct
-/// callee's record has bytes of its own, from `CHILD` in callee order, so a
-/// place of the area has one row ([`super::row`]); a leaf's word is the first
-/// callee record's own word, or the area's only word. A tail transfer gets its
-/// own record after this one has returned.
 pub(super) fn child_area<'a>(
     sites: impl Iterator<Item = &'a Site>,
     callee: &dyn Fn(FuncId) -> u64,

@@ -306,8 +306,6 @@ impl<'a, 'b> Read<'a, 'b> {
         result
     }
 
-    /// Decode a sub-item against an independent `Debit` (e.g. a per-row scratch
-    /// debit that can be refunded on deduplication or absorbed on retention).
     pub(crate) fn with_budget<'d, T>(
         &mut self,
         budget: &'d Debit<'d>,
@@ -481,7 +479,6 @@ impl<T: Wire> Wire for Vec<T> {
     }
 }
 
-/// A shared row is written as the row it shares, and read as its own allocation.
 impl<T: Wire> Wire for std::sync::Arc<T> {
     fn write(&self, out: &mut Write<'_, '_, '_>) {
         (**self).write(out);
@@ -775,7 +772,6 @@ impl Wire for DefPath {
 
     fn read(input: &mut Read<'_, '_>) -> DecodeResult<Self> {
         let text = String::read(input)?;
-        // The package name splits at the first `@` (PROG-1); escaped, it holds no `/`.
         let (package, rest) = text
             .split_once('@')
             .ok_or_else(|| invalid("missing package version"))?;
@@ -813,7 +809,6 @@ impl Wire for DefPath {
             modules,
             name,
         });
-        // The canonical spelling may grow its output buffer geometrically.
         let spelling = input.budget.scratch();
         spelling.charge_bytes(text.len().saturating_mul(4).saturating_add(8))?;
         if path.definition_identity() != text

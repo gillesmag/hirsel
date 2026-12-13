@@ -1,5 +1,3 @@
-//! Recovery, significant-token cursor, precedence climbing and item-local arena/origin
-//! mechanics adapted from hirsel-parser. Every grammar visitor is for the new language.
 mod attribute;
 mod borrowed;
 mod patterns;
@@ -26,7 +24,6 @@ enum Header {
     Closure,
 }
 
-/// Maximum simultaneously active recursive parser productions, not a language limit.
 pub const PARSER_NESTING_LIMIT: usize = 128;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -36,11 +33,9 @@ pub enum ParseMode {
     Foreign,
     Data,
 }
-/// Incomplete compiler outcome, never a source-language diagnostic (ARCH front end).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ResourceRefusal {
-    /// A source of `bytes` bytes, past the u32-indexed byte capacity; its site is the
-    /// start of the file, since no u32 span reaches the byte past the capacity.
+    /// Site is file start because byte lengths past `u32` cannot be spanned.
     SourceTooLarge {
         bytes: u64,
     },
@@ -50,7 +45,6 @@ pub enum ResourceRefusal {
     },
 }
 impl ResourceRefusal {
-    /// File-relative byte site of the compiler's resource exhaustion.
     pub fn site(&self) -> Span {
         match self {
             Self::SourceTooLarge { .. } => Span::default(),
@@ -235,8 +229,8 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
         Ok(id)
     }
     fn nested<T>(&mut self, f: impl FnOnce(&mut Self) -> Parsed<T>) -> Parsed<T> {
-        // A finite compiler stack allocation, not a language nesting limit. The incomplete
-        // result is separate from refusals and callers must not publish it as parsed source.
+        // Finite compiler stack bound, not a language nesting limit; callers must
+        // not publish the incomplete result as parsed source.
         if self.depth >= PARSER_NESTING_LIMIT {
             self.resource = Some(ResourceRefusal::ParserStack {
                 at: self.token(0).span,
@@ -351,7 +345,6 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
         if function_attribute {
             return self.fail("LANG-5", "this attribute requires a function");
         }
-        // `clone` is contextual: an item starting `clone [` or `clone (` is a clone body.
         if self.at(sym::CLONE) && matches!(self.word(1), sym::LBRACKET | sym::LPAREN) {
             if visible {
                 return self.fail("LANG-5", "a clone hook cannot have a visibility modifier");
@@ -368,7 +361,6 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
             return self.node(s, NodeKind::BoundAlias, Some(name), &c);
         }
         if self.eat(sym::CONST) {
-            // `const _` is an assertion (LANG-20): it names nothing, so it is not `pub`.
             let name = if self.at(sym::UNDERSCORE) {
                 if visible {
                     return self.fail(
@@ -383,7 +375,7 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
             self.expect(sym::COLON)?;
             c.push(self.ty()?);
             if self.eat(sym::EQ) {
-                c.push(self.required(|p| p.expr(0))?); // Without `=`: a toolchain constant (LANG-20).
+                c.push(self.required(|p| p.expr(0))?);
             }
             return self.node(s, NodeKind::Constant, Some(name), &c);
         }
@@ -401,8 +393,6 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
         }
         if self.eat(sym::COLON) {
             c.push(self.bounds(false)?);
-            // SEM-10: a definition path this definition once had, written from its
-            // package: module components, then the name.
             while self.at(sym::WAS) && self.continuing() {
                 let start = self.pos;
                 self.bump();
@@ -490,8 +480,6 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
                     "a variant list needs its first variant before `|`",
                 );
             }
-            // LANG-9: a single bare name aliases; payload parentheses, | or an earlier
-            // name makes a variant.
             if untagged.is_some()
                 || self.at(sym::AT)
                 || (self.at(sym::REMOVED) && self.token(1).kind == TokenKind::Ident)
@@ -698,11 +686,7 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
             let typed = self.eat(sym::COLON);
             if typed {
                 let mut ty = self.ty()?;
-                // A slot declaration may freeze more than one written anchor:
-                // `let mut p: T in n, m = ...`.  Ordinary type positions keep
-                // the single `in place` form; this loop is deliberately scoped
-                // to the `let` grammar and nests the anchor nodes so all
-                // existing type lowering and anchor walks remain unchanged.
+                // `let` allows multiple anchors (`in n, m`); nesting keeps ordinary type lowering unchanged.
                 while self.tree.node(ty).kind == NodeKind::Anchor && self.eat(sym::COMMA) {
                     let root = self.path(NodeKind::Path)?;
                     ty = self.node(s, NodeKind::Anchor, None, &[ty, root])?;
@@ -778,7 +762,6 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
         let s = self.pos;
         let mut left = self.primary()?;
         let mut nonassoc = None;
-        // LANG-18: a mapping propagate ends its postfix chain.
         let mut mapped = false;
         loop {
             let word = self.word(0);
@@ -871,7 +854,6 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
         }
         Ok(left)
     }
-    /// LANG-18's mapper expression or inline arm over the error payload.
     fn mapper(&mut self) -> Parsed<NodeId> {
         let s = self.pos;
         if self.eat(sym::PIPE) {

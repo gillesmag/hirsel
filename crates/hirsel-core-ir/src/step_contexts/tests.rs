@@ -230,9 +230,6 @@ fn specialize_library_marks_launches_only_for_digest_readers() {
 
 #[test]
 fn uses_launch_digest_ignores_unreachable_bodies_and_dead_external_summaries() {
-    // f0 (root) -> f1 (non-digest LaunchWord(0)) + f2 (external non-digest summary)
-    // f3 (unreachable) -> LaunchWord(1)
-    // f4 (unreachable external) -> summary.launches = true
     let module = bare_module(vec![
         func(0, Some(body_calling(&[FuncId(1), FuncId(2)], &[]))),
         func(1, Some(body_with_launch_word_const(0))),
@@ -261,7 +258,6 @@ fn uses_launch_digest_ignores_unreachable_bodies_and_dead_external_summaries() {
     );
     assert!(!uses_launch_digest(&module, &[FuncId(0)], &external));
 
-    // Reaching f3 via FunctionRef or f4 directly flips to true.
     let mut via_ref = module.clone();
     via_ref.functions[0].body = Some(body_calling(&[FuncId(1)], &[FuncId(3)]));
     assert!(uses_launch_digest(&via_ref, &[FuncId(0)], &external));

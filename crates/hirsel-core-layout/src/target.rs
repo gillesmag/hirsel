@@ -1,10 +1,5 @@
-//! The native targets. Every platform decision in the compiler derives from
-//! one of these facts; matches on them are exhaustive, so a new target is a
-//! compile error at each decision site.
-
 use crate::apple_records::{IOS, IOS_SIMULATOR, MACOS};
 
-/// EMB-2's deployment and toolchain values for one Apple target.
 pub struct AppleRecord {
     pub family: &'static str,
     pub triple: &'static str,
@@ -34,13 +29,11 @@ impl AppleRecord {
     }
 }
 
-/// The native product a build emits.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash, serde::Serialize)]
 pub enum OutputKind {
     #[default]
     Executable,
     StaticLibrary,
-    /// A `.hirsel-mod` a pack host loads (docs/spec/packing.md PACK-2).
     Module,
 }
 
@@ -57,8 +50,6 @@ impl std::str::FromStr for OutputKind {
     }
 }
 
-/// The named targets. They share FORM's little-endian, 64-bit layout
-/// recipes; calling conventions, object format and OS facts derive from them.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub enum Target {
     X86_64Linux,
@@ -68,8 +59,6 @@ pub enum Target {
     Aarch64IosSim,
 }
 
-/// A target used by source constants, instance retention and product identity.
-/// Only native targets have a C ABI, a native link kit and a native object format.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub enum BuildTarget {
     Native(Target),
@@ -92,7 +81,6 @@ impl BuildTarget {
         Self::Wasm32,
     ];
 
-    /// Resolve a CLI target spelling to its canonical build target.
     pub fn from_cli(spelling: &str) -> Option<Self> {
         if spelling == "wasm32" || spelling == Self::Wasm32.triple() {
             Some(Self::Wasm32)
@@ -129,8 +117,6 @@ impl BuildTarget {
         }
     }
 
-    /// Wasm32 has one feature string for every partition, closing unit and
-    /// runtime member; `mvp` enables nothing beyond it.
     pub fn llvm_features(self) -> String {
         match self {
             Self::Native(target) => target.llvm_features(),
@@ -174,14 +160,12 @@ impl BuildTarget {
     }
 }
 
-/// The instruction set a target runs.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Arch {
     X86_64,
     Aarch64,
 }
 
-/// The operating system a target's images run on.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Os {
     Linux,
@@ -189,7 +173,6 @@ pub enum Os {
     Ios,
 }
 
-/// The container a target's objects and images use.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ObjectFormat {
     Elf,
@@ -205,19 +188,16 @@ impl Target {
         Self::Aarch64IosSim,
     ];
 
-    /// The target's position in [`Self::ALL`], as a targeted selection numbers it (PROG-6).
     pub const fn index(self) -> usize {
         self as usize
     }
 
-    /// Select a named target from its compiler triple.
     pub fn from_triple(triple: &str) -> Option<Self> {
         Self::ALL
             .into_iter()
             .find(|target| target.triple() == triple)
     }
 
-    /// Whether this target builds the requested native product.
     pub fn admits(self, output: OutputKind) -> Result<(), &'static str> {
         match (self, output) {
             (_, OutputKind::StaticLibrary)
@@ -291,7 +271,6 @@ impl Target {
         }
     }
 
-    /// The prefix the object format puts before a C symbol name.
     pub const fn symbol_prefix(self) -> &'static str {
         match self.object_format() {
             ObjectFormat::Elf => "",
@@ -299,7 +278,6 @@ impl Target {
         }
     }
 
-    /// log2 of the page size images are laid out for: 16 KiB on Apple Silicon.
     pub const fn page_log2(self) -> u8 {
         match self {
             Self::X86_64Linux | Self::Aarch64Linux => 12,
@@ -320,7 +298,6 @@ impl Target {
         }
     }
 
-    /// Cranelift's pinned register is a platform callee-save on each native ABI.
     pub const fn context_register(self) -> &'static str {
         match self.arch() {
             Arch::X86_64 => "r15",
@@ -328,7 +305,6 @@ impl Target {
         }
     }
 
-    /// LLVM features for all functions, before per-version SIMD attributes.
     pub fn llvm_features(self) -> String {
         match self {
             Self::X86_64Linux => crate::isa::X86_64_BASE.llvm_function_features(),
@@ -343,8 +319,6 @@ impl Target {
     }
 }
 
-/// A C calling convention, as far as it decides how narrow integers fill
-/// their register or stack slot.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CAbi {
     /// System V x86-64 as clang implements it: the producer of a bool, 8-bit or
@@ -380,7 +354,6 @@ impl CAbi {
     }
 }
 
-/// What the producer of a C value guarantees about the bits above its width.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CExtension {
     None,
@@ -398,8 +371,6 @@ impl Target {
     }
 }
 
-/// The one rule for a C argument or result of type `ty` under `abi`: every
-/// backend marks C signatures, and their callers and callees, with this.
 pub fn c_extension(abi: CAbi, ty: crate::Ty) -> CExtension {
     use crate::Scalar as S;
     let crate::Ty::Scalar(scalar) = ty else {

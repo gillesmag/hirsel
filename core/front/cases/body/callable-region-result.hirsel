@@ -1,5 +1,3 @@
-// A Region parameter and an anchored result belong to the callable's signature,
-// not its captures. Forming the function value must not require a stored Region.
 // expect: accept
 @compact(u32)
 type Doc {

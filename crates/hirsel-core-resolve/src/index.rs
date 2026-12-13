@@ -23,8 +23,7 @@ impl Rows {
         rows.slice(self.start as usize..self.end as usize)
     }
 }
-/// `#[serde(with)]` for a row range whose rows a package image numbers
-/// (`hirsel_core_ids::relocate`): the same bytes as the derived encoding.
+/// Relocates package-image row ranges while serializing identically to the derived encoding.
 macro_rules! rows_of {
     ($($module:ident,)+) => {$(
         mod $module {
@@ -53,8 +52,7 @@ macro_rules! rows_of {
     )+};
 }
 rows_of!(member_name, dependency,);
-/// A `DefPath` borrowed from its index (`NameIndex::definition_path_ref`):
-/// the same fields in the same order, so it serializes to the same bytes.
+/// Must match `DefPath` field order so both serialize identically.
 #[derive(serde::Serialize)]
 pub struct DefPathRef<'a> {
     package: PackageRef<'a>,
@@ -66,13 +64,11 @@ struct PackageRef<'a> {
     name: &'a str,
     version: &'a str,
 }
-/// External discovery input. Strings stop at the compilation's symbol table.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ModulePath {
     pub package: PackageId,
     pub modules: Vec<String>,
 }
-/// One source-file occurrence in this index, including files of the same module.
 #[derive(
     Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, serde::Serialize, serde::Deserialize,
 )]
@@ -80,14 +76,11 @@ pub struct SourceId(pub u32);
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Site {
     pub module: ModuleId,
-    /// The file the site is in: `item` is that file's item ordinal and `span`
-    /// is relative to the item, or to the file when `item` is `u32::MAX`. None
-    /// only for a site of a module itself (its name), which is in no file.
+    /// `item == u32::MAX` makes `span` file-relative; `source == None` only for a module itself.
     pub source: Option<SourceId>,
     pub item: u32,
     pub span: Span,
 }
-/// The earlier construct's relation to the primary refusal.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CausalRole {
@@ -129,7 +122,6 @@ impl Cause {
     }
 }
 
-/// Evidence owned by the primary item's bytes. These spans share its anchor.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum RefusalDetail {
     DeclaredDefinition(DefPath),
@@ -149,7 +141,6 @@ pub enum RefusalDetail {
         call: Span,
         arity: usize,
     },
-    /// Each member a method call may mean, as a written qualified name.
     MethodEdit {
         names: Vec<String>,
         receiver: Span,
@@ -278,9 +269,6 @@ pub enum DefinitionKind {
     Function,
     Constant,
     Type,
-    /// A core type's clone body (MEM-17): named by no path, so it is found by its
-    /// item ([`NameIndex::item_definition`]); its name is the type's, and its path
-    /// `<module>/<Type>.$clone`.
     Clone,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -313,22 +301,15 @@ pub struct Module {
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Package {
     pub name: Symbol,
-    /// The last `/` component of the name: the name of the package's root
-    /// module (packages.md section 1).
     pub short: Symbol,
     pub version: Symbol,
     pub root: ModuleId,
     #[serde(with = "dependency")]
     dependencies: Rows,
-    /// The manifest's `toolchain` mark: the installed toolchain supplied this
-    /// package. It decides the runner's private launch bindings, never the name.
     pub toolchain: bool,
-    /// The manifest's `stated_loops`: each `loop` and `while` in the package's own
-    /// sources states `limit` or `forever` (LANG-16).
     pub stated_loops: bool,
     pub comptime: hirsel_core_ids::ComptimeEnvelope,
 }
-/// One compilation's flat header index. No body or owning path is stored here.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct NameIndex {
     pub symbols: Arc<Symbols>,
@@ -336,14 +317,10 @@ pub struct NameIndex {
     pub packages: Table<Package>,
     pub definitions: Table<Definition>,
     members: Map<(ModuleId, Symbol), DefinitionId>,
-    /// Clone bodies and assertions by source-file occurrence and item ordinal;
-    /// no name finds one.
     occurrences: Map<(SourceId, u32), DefinitionId>,
     sources: u32,
     children: Map<(ModuleId, Symbol), ModuleId>,
     package_ids: Map<(Symbol, Symbol), PackageKey>,
-    /// Each dependency row with the alias that names it in the depending package's
-    /// source.
     dependencies: Table<(Symbol, PackageKey)>,
     #[serde(skip)]
     test_aliases: std::collections::BTreeSet<(PackageKey, Symbol)>,
@@ -492,8 +469,6 @@ impl NameIndex {
             .filter(move |row| row.parent == Some(module))
             .map(|row| row.name)
     }
-    /// The naming scope at a package head, whether found as a dependency or
-    /// through its root module. Discovery still uses the physical module paths.
     pub(crate) fn path_package(&self, module: ModuleId) -> Option<Package> {
         let row = &self.modules[module.0 as usize];
         if row.depth > 1 {
@@ -571,7 +546,6 @@ impl NameIndex {
     pub fn module_head(&self, from: ModuleId, name: Symbol) -> Option<ModuleId> {
         self.module_head_from(self.module_package(from), name)
     }
-    /// Resolve the module qualifier of a dotted name as written by the caller.
     pub fn qualified_module<'a>(
         &self,
         from: ModuleId,
@@ -802,8 +776,6 @@ impl NameIndex {
             }
         }
     }
-    /// Group each appended head module named as a core module with that
-    /// module's other extensions, and order the appended variants.
     fn merge_extensions(&mut self) {
         self.variants.sort_unstable_by_key(|&(s, d)| (s, d));
         let mut heads: Vec<_> = self
@@ -856,8 +828,6 @@ impl NameIndex {
         self.sources += 1;
         source
     }
-    /// The definition declared by this source-file occurrence and local ordinal:
-    /// by its name, or for a clone body by its occurrence.
     pub fn item_definition(
         &self,
         module: ModuleId,
@@ -894,7 +864,6 @@ impl NameIndex {
             name: self.path_name(id, name).into_owned(),
         })
     }
-    /// Like [`Self::definition_path`], reusing a pre-built `module_path` for `module`.
     pub fn definition_path_in(
         &self,
         id: DefinitionId,
@@ -912,8 +881,6 @@ impl NameIndex {
         }
         self.definition_path(id)
     }
-    /// `definition_path` borrowed from the index, for encoding it without
-    /// building the owned path: it serializes as that `DefPath` does.
     pub fn definition_path_ref(&self, id: DefinitionId) -> DefPathRef<'_> {
         let d = self.get(id);
         let p = self.packages[self.module_package(d.site.module).0 as usize];
@@ -941,8 +908,6 @@ impl NameIndex {
         modules.reverse();
         modules
     }
-    /// A definition's last path segment: its name, `<Type>.$clone` for a clone
-    /// body, and `_$<k>` for its module's assertion `k` in index order.
     fn path_name<'a>(&self, id: DefinitionId, name: &'a str) -> std::borrow::Cow<'a, str> {
         let d = self.get(id);
         if d.kind == DefinitionKind::Clone {
@@ -970,7 +935,6 @@ impl NameIndex {
 fn is_assertion(kind: DefinitionKind, name: Symbol) -> bool {
     kind == DefinitionKind::Constant && name == hirsel_core_syntax::sym::UNDERSCORE
 }
-/// The last name of a clone body's parameter type (`Map` in `x: core.Map[K, V]`).
 fn clone_type_name(item: Item<'_>) -> Option<Symbol> {
     let params = item
         .tree

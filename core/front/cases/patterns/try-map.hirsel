@@ -1,6 +1,3 @@
-// `e ?=> m` maps the error at the exit by a variant, a function, a local callable
-// or an inline arm, run on the error edge. An owned payload moves into the mapped
-// error or is dropped by the arm's pattern; every run refunds its admissions.
 // expect: accept
 // expect: run by_variant(false) = 5
 // expect: run by_variant(true) = 7

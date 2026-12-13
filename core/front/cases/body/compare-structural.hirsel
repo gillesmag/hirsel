@@ -1,7 +1,3 @@
-// SEM-7: equality is structural; order is lexicographic over fields in declaration order
-// (signed fields signed), and by declaration ordinal then payload for variants; a view
-// compares by payload. Hand-derived from those rules: x - 2 makes x = -1 against 0, which
-// unsigned order would put last.
 // expect: run rec_lt(1,9,2,0) = true
 // expect: run rec_lt(3,0,3,1) = true
 // expect: run rec_lt(3,1,3,1) = false

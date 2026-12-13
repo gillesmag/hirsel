@@ -1,5 +1,3 @@
-//! Diagnostic facts over a linked, well-formed CoreIR closure, before native
-//! specialization. The planner and the diagnostic report use the same site facts.
 use crate::*;
 use body::{Facts, State};
 use std::collections::{BTreeMap, BTreeSet};
@@ -14,8 +12,6 @@ pub use domain::{Interval, unchecked};
 pub use loops::{guarded_loops, version, version_unit};
 pub use planner::{specialize, specialize_unit, specialize_with_report};
 
-/// Facts just before the reported instruction or terminator. Operands are
-/// relative to the reported function.
 pub struct SiteFacts<'a> {
     body: &'a Facts<'a>,
     state: &'a State,
@@ -41,12 +37,9 @@ pub struct Check<'a> {
     pub kind: &'static str,
     pub fact: String,
     pub proven: bool,
-    /// Why the stated predicate is still required on this path.
     pub reason: Option<&'static str>,
 }
 
-/// Natural loop membership by header. Multiple latches contribute to the same
-/// loop. Recursion and straight-line checks have no intraprocedural header.
 fn headers(b: &Body) -> Vec<Vec<usize>> {
     let dom = dominance::Flow::new(b);
     let mut parents = vec![vec![]; b.blocks.len()];
@@ -79,7 +72,6 @@ fn headers(b: &Body) -> Vec<Vec<usize>> {
     headers
 }
 
-/// Checked copies retain the original per-step window and failure sites.
 pub fn checked_loop_blocks(b: &Body) -> BTreeSet<usize> {
     let checked: BTreeSet<_> = guarded_loops(b).map(|(h, _)| h).collect();
     if checked.is_empty() {
@@ -157,10 +149,6 @@ fn postorder(m: &Module) -> Vec<usize> {
     order
 }
 
-/// `roots` are all external entries. Address-taken functions, exports, and
-/// finalizers also admit their full parameter types. Return summaries use full
-/// input types in callee-first order; a recursive back edge starts at full type.
-/// Call inputs are joined over every site before refining private formals.
 pub fn report<E>(
     m: &Module,
     roots: &[FuncId],

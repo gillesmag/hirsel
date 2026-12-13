@@ -1,5 +1,3 @@
-//! Immutable, indexed package prefixes with request-owned suffixes.
-//! Only external decoding can fail during an otherwise infallible table lookup.
 use crate::{ContentHash, encoding};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -18,8 +16,6 @@ pub struct Descriptor {
     pub len: u32,
 }
 
-/// An optional, allocation-free observer for published-prefix work.
-/// The driver owns the counter and restores the prior observer when its meter ends.
 pub const FRONT_OBSERVER_AVAILABLE: bool = cfg!(feature = "front-observer");
 pub type Observe = fn() -> Option<Observation>;
 pub type Observer = (
@@ -39,7 +35,6 @@ impl Drop for Observation {
     fn drop(&mut self) {
         OBSERVE.with_borrow(|observer| {
             if let Some((counter, _)) = observer {
-                // The driver records any refused counter control in the callback.
                 let _ = counter.pause();
                 (self.finish)(self.state);
                 let _ = counter.resume();
@@ -51,7 +46,6 @@ thread_local! { static OBSERVE: std::cell::RefCell<Option<Observer>> = const { s
 pub fn observe_with(observer: Option<Observer>) -> Option<Observer> {
     OBSERVE.with_borrow_mut(|active| std::mem::replace(active, observer))
 }
-/// Also used once by the driver's observer calibration, with no lookup work.
 pub fn observe_prefix() -> Option<Observation> {
     OBSERVE.with_borrow(|observer| {
         let (counter, enter) = observer.as_ref()?;
@@ -71,7 +65,6 @@ fn observe() -> Option<Observation> {
     observe_prefix()
 }
 
-/// A producer's numeric rows and optional key-to-row index. The driver owns IO.
 pub trait Provider<T>: Send + Sync {
     fn row(&self, index: u32) -> io::Result<T>;
     fn find(&self, _key: &[u8]) -> io::Result<Option<u32>> {
@@ -81,8 +74,7 @@ pub trait Provider<T>: Send + Sync {
 
 struct CacheMiss(io::Error);
 pub fn miss(error: io::Error) -> ! {
-    // This bypasses the panic hook: it is an external cache miss, not a compiler
-    // assertion. The request boundary converts it back to an ordinary IO result.
+    // Bypasses the panic hook; request boundaries convert CacheMiss back to io::Error.
     std::panic::resume_unwind(Box::new(CacheMiss(error)))
 }
 pub fn catch_io<T>(f: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
@@ -116,7 +108,6 @@ impl<T> Node<T> {
         }
     }
 }
-/// Sparse stable cells, partitioned by key width. Opening allocates no slot per package row.
 pub struct Sparse<T> {
     roots: [OnceLock<Box<Node<T>>>; 16],
     loaded: Mutex<Vec<u64>>,
@@ -159,21 +150,16 @@ impl<T> Sparse<T> {
     }
 }
 
-/// Encode a published row. Its small ordinals and lengths take fewer bytes
-/// than the compiler's fixed-width record encoding.
 pub fn encode_row<T: Serialize + ?Sized>(row: &T) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::with_capacity(64);
     encoding::write_compact(&mut bytes, row)?;
     Ok(bytes)
 }
 
-/// Decode exactly one published row, rejecting trailing bytes.
 pub fn decode_row<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> io::Result<T> {
     encoding::read_compact(bytes)
 }
 
-// Keys share the row encoding, written once into a reused per-thread buffer.
-/// A key's lookup bytes, as the image writer stores them and a lookup probes.
 pub fn with_lookup_key<R>(key: &(impl Serialize + ?Sized), f: impl FnOnce(&[u8]) -> R) -> R {
     thread_local! {
         static KEY: std::cell::Cell<Vec<u8>> = const { std::cell::Cell::new(Vec::new()) };
@@ -191,8 +177,6 @@ fn encode_lookup_key(key: &(impl Serialize + ?Sized)) -> Vec<u8> {
     with_lookup_key(key, <[u8]>::to_vec)
 }
 
-/// A published table's decoded rows, one slot per row, allocated on the table's
-/// first row demand: a hit is one index, never a walk.
 struct Rows<T> {
     slots: OnceLock<Box<[OnceLock<Box<T>>]>>,
     loaded: Mutex<Vec<u64>>,
@@ -257,7 +241,6 @@ impl<T> Published<T> {
             })
             .unwrap_or_else(|e| miss(e))
     }
-    /// A key's row by one probe; its caller observes it.
     #[inline(always)]
     fn find(&self, key: &(impl Serialize + ?Sized)) -> Option<u32> {
         with_lookup_key(key, |key| {
@@ -265,8 +248,6 @@ impl<T> Published<T> {
         })
     }
 }
-/// A published table over its provider, owned by its caller and shared with no
-/// other table. An image's tables come from its [`Reader`].
 pub fn bind<T: Send + Sync + 'static>(
     descriptor: Descriptor,
     provider: Arc<dyn Provider<T>>,
@@ -280,20 +261,16 @@ pub fn bind<T: Send + Sync + 'static>(
         ranges: Sparse::default(),
     })
 }
-/// External record bytes, indexed within one immutable package namespace.
 pub trait Source: Send + Sync {
     fn row(&self, table: Descriptor, index: u32) -> io::Result<Vec<u8>>;
     fn find(&self, table: Descriptor, key: &[u8]) -> io::Result<Option<u32>>;
 }
 type Bindings = BTreeMap<(u32, TypeId), Weak<dyn Any + Send + Sync>>;
-/// One opened image: its live source and the tables decoded from it. A
-/// descriptor resolves only through the reader decoding it, so opening or
-/// dropping another reader of the same namespace never reaches this one.
+/// Descriptors resolve only through the decoding reader, isolating concurrent readers of the same namespace.
 pub struct Reader {
     namespace: ContentHash,
     source: Arc<dyn Source>,
     bindings: Mutex<Bindings>,
-    /// A package image's numbering to its reader's (PKG §10), if it has one.
     relocation: Option<Arc<dyn crate::relocate::Relocate>>,
 }
 thread_local! {
@@ -426,16 +403,12 @@ impl<T> Table<T> {
     pub fn descriptor(&self) -> Option<Descriptor> {
         self.prefix.as_ref().map(|p| p.descriptor)
     }
-    /// Look up a row number in a prefix written by `Publisher::indexed_table`.
-    /// The appended rows and overrides are owned by the caller.
     pub fn find_published<Q: Serialize + ?Sized>(&self, key: &Q) -> Option<u32>
     where
         T: Borrow<Q>,
     {
         self.find_published_key(key)
     }
-    /// Look up a row number in a prefix written by `Publisher::outward_keyed_table`,
-    /// where each row's compact encoding begins with its key's encoding.
     pub fn find_published_key<Q: Serialize + ?Sized>(&self, key: &Q) -> Option<u32> {
         let prefix = self.prefix.as_ref()?;
         #[cfg(feature = "front-observer")]
@@ -479,7 +452,6 @@ impl<T> Table<T> {
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = &T> + ExactSizeIterator {
         (0..self.len()).map(|i| &self[i])
     }
-    /// The appended rows, excluding the immutable published prefix.
     #[inline]
     pub fn own_slice(&self) -> &[T] {
         &self.own
@@ -574,15 +546,8 @@ impl<'de, T: serde::de::DeserializeOwned + Send + Sync + 'static> Deserialize<'d
 pub struct Map<K: Ord + std::hash::Hash, V> {
     prefix: Option<Arc<Published<(K, V)>>>,
     own: rustc_hash::FxHashMap<K, V>,
-    /// The prefix's row for each key this clone asked, present or absent, by
-    /// the key itself: a repeat neither encodes nor probes. Only a clone has
-    /// one, so the image's own maps keep no request's keys. It lives as long
-    /// as whatever holds the clone, a retained product included, and is
-    /// bounded by the names that product's one immutable snapshot can ask.
+    /// Per-clone prefix memo so image maps never retain request-specific keys.
     answers: Option<Box<Mutex<rustc_hash::FxHashMap<K, Option<u32>>>>>,
-    /// Each own key's place among the own rows, built on the first
-    /// [`Map::index_of`] and dropped by any write, so a caller that keys a
-    /// cache by index pays one hash probe, not a scan of the own rows.
     positions: OnceLock<rustc_hash::FxHashMap<K, u32>>,
 }
 impl<K: Ord + std::hash::Hash + Clone, V: Clone> Clone for Map<K, V> {
@@ -750,7 +715,6 @@ impl<K: Ord + std::hash::Hash, V> Map<K, V> {
             .map(|(k, v)| (k, v))
             .chain(self.own.iter())
     }
-    /// The value appended over the published prefix, if any.
     pub fn own_get<Q: Eq + std::hash::Hash + ?Sized>(&self, key: &Q) -> Option<&V>
     where
         K: Borrow<Q>,
@@ -829,19 +793,15 @@ impl<
     }
 }
 
-/// The image writer freezes these component types without knowing their owners.
 pub trait Publisher {
     fn table<T: Clone + Serialize + serde::de::DeserializeOwned + Send + Sync + 'static>(
         &mut self,
         table: &Table<T>,
     ) -> io::Result<Table<T>>;
-    /// Index the encoded rows themselves, with their original ordinals as values.
     fn indexed_table<T: Clone + Serialize + serde::de::DeserializeOwned + Send + Sync + 'static>(
         &mut self,
         table: &Table<T>,
     ) -> io::Result<Table<T>>;
-    /// As [`Publisher::indexed_table`], placing `outward` rows first and indexing
-    /// only the rows `indexed` marks.
     fn outward_indexed_table<
         T: Clone + Serialize + serde::de::DeserializeOwned + Send + Sync + 'static,
     >(
@@ -850,8 +810,6 @@ pub trait Publisher {
         outward: &[bool],
         indexed: &[bool],
     ) -> io::Result<Table<T>>;
-    /// As [`Publisher::outward_indexed_table`], indexing each row by a leading
-    /// prefix key extracted by `key`.
     fn outward_keyed_table<
         T: Clone + Serialize + serde::de::DeserializeOwned + Send + Sync + 'static,
         K: Serialize,
@@ -862,14 +820,10 @@ pub trait Publisher {
         outward: &[bool],
         indexed: &[bool],
     ) -> io::Result<Table<T>>;
-    /// As [`Publisher::table`], for a cold table rarely read during incremental
-    /// front work so its pages can be packed densely.
     fn cold_table<T: Clone + Serialize + serde::de::DeserializeOwned + Send + Sync + 'static>(
         &mut self,
         table: &Table<T>,
     ) -> io::Result<Table<T>>;
-    /// As [`Publisher::map`], for a cold map rarely read during incremental
-    /// front work so its pages can be packed densely.
     fn cold_map<
         K: Clone
             + Ord
@@ -898,16 +852,11 @@ pub trait Publisher {
         &mut self,
         map: &Map<K, V>,
     ) -> io::Result<Map<K, V>>;
-    /// As [`Publisher::table`], for a table whose rows `outward` marks are the
-    /// ones other packages can name: a dependent request reads those, so the
-    /// writer may keep them together. Row ordinals are unchanged.
     fn outward_table<T: Clone + Serialize + serde::de::DeserializeOwned + Send + Sync + 'static>(
         &mut self,
         table: &Table<T>,
         outward: &[bool],
     ) -> io::Result<Table<T>>;
-    /// As [`Publisher::map`], with `outward` marking the entries other packages
-    /// can name, as for [`Publisher::outward_table`].
     fn outward_map<
         K: Clone
             + Ord
@@ -923,8 +872,6 @@ pub trait Publisher {
         map: &Map<K, V>,
         outward: &dyn Fn(&V) -> bool,
     ) -> io::Result<Map<K, V>>;
-    /// As [`Publisher::outward_map`], indexing only the `outward` entries in the
-    /// key slots while preserving all rows for ordinal reads and iteration.
     fn outward_indexed_map<
         K: Clone
             + Ord

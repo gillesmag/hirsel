@@ -1,5 +1,3 @@
-// Indirect calls use the direct-call modes, destination and failure status.
-// Hand derivation: mutate 5 to 8, then return (8,9), selecting b gives 9.
 // expect: run f() = 9
 // expect: run overflow(255) = fail Overflow
 fn bump(mut x: u64) {

@@ -1,5 +1,3 @@
-//! Input observations made by the compiler while a CLI watch cycle is active.
-
 use crate::ContentHash;
 use serde::{Deserialize, Serialize};
 use std::io;
@@ -27,7 +25,6 @@ pub struct Record {
     pub path: Vec<u8>,
     pub kind: Kind,
     pub stamp: Stamp,
-    /// A derived input (the package lock) being published by this request.
     pub publishing: bool,
 }
 
@@ -70,7 +67,6 @@ pub fn active() -> bool {
     ACTIVE.load(Ordering::Acquire)
 }
 
-/// Run a speculative check without observing its edited inputs.
 pub fn without<T>(run: impl FnOnce() -> T) -> T {
     struct Restore(bool);
     impl Drop for Restore {

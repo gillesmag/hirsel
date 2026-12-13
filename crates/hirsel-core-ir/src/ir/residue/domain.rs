@@ -1,6 +1,3 @@
-//! Integer bounds are mathematical integers. A wrapping operation that crosses
-//! the type boundary loses its interval. A failing operation narrows only its
-//! successful result.
 use crate::{BinaryOp, CompareOp, Ty};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,9 +97,6 @@ impl Interval {
     }
 }
 
-/// The planner's decision that a checked `op` on `ty` operands in `a` and `b`
-/// never fails, so it may run wrapping. `ordered` says whether the state proves
-/// left >= right, which keeps an unsigned subtraction at or above zero.
 pub fn unchecked(
     ty: Ty,
     op: BinaryOp,

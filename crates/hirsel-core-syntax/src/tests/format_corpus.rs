@@ -41,7 +41,6 @@ fn formatter_preserves_tokens_and_ast_across_the_live_source_corpus() {
         }
     }
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    // These sources are declared foreign in their fixture package manifests.
     let foreign = [
         "bad/native.hirsel",
         "both/left.hirsel",

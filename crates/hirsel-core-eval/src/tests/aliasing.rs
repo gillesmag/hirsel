@@ -1,9 +1,5 @@
 use super::*;
 
-/// Loans (crate docs, "Loans"). Bugs: a producer passes one place as a `mut`
-/// argument and as another argument, writes a place it holds as a `view` (both
-/// unsound once an emitter marks `mut` noalias and `view` readonly), or a body
-/// writes its own `view` parameter.
 #[test]
 fn loans_stop_producer_aliasing() {
     let module = |main: &str, callee: &str| {
@@ -12,14 +8,12 @@ fn loans_stop_producer_aliasing() {
             main = main.replace("v0", "v1")
         )
     };
-    // the callee writes its `mut` place, or a place it was handed as a pointer
     let write = |sig: &str, base: &str| {
         format!(
             "fn f1 = n1 {sig} {{\n  addr a0 = {base} : t0\n  addr a1 = a0 field 0 : u64\nb0(v0: ptr(place t0), v1: ptr(place t0)):\n  address a0\n  address a1\n  v2: u64 = const 1\n  store a1, v2\n  return\n}}\n"
         )
     };
     let (mutate, poke) = (write("g1", "v1"), write("g2", "v1"));
-    // the evaluator alone, as the oracle for what wf cannot see
     let eval_only = |text: &str| {
         let m = parse(text).unwrap();
         std::panic::catch_unwind(|| {
@@ -59,8 +53,6 @@ fn loans_stop_producer_aliasing() {
         Ok(2),
         "distinct places run, and both loans are checked"
     );
-    // one place lent as mut and as a view or a take: wf refuses it, and the
-    // evaluator faults it when wf is bypassed
     for (call, callee) in [
         ("  call f1 g1 (&a0, &a0)\n", mutate.clone()),
         ("  call f1 g3 (&a0, &a0)\n", write("g3", "v1")),
@@ -74,11 +66,8 @@ fn loans_stop_producer_aliasing() {
             "got `{shared}`"
         );
     }
-    // a take lent from a place another argument views: nothing writes it
     let reader = "fn f1 = n1 g4 {\n  addr a0 = v0 : t0\n  addr a1 = a0 field 0 : u64\n  addr a2 = v1 : t0\n  addr a3 = a2 field 0 : u64\nb0(v0: ptr(place t0), v1: ptr(place t0)):\n  address a0\n  address a1\n  address a2\n  address a3\n  v2: u64 = read a1\n  v3: u64 = read a3\n  return\n}\n";
     assert_eq!(run(&module("  call f1 g4 (&a0, &a0)\n", reader)), Ok(2));
-    // A `borrow mut` beside a `view` of its place: wf refuses it as it does a
-    // `mut` place, and the evaluator faults the callee's write when wf is bypassed.
     for (call, callee) in [
         (
             "  v0: ptr(place t0) = pointer a0\n  call f1 g2 (&a0, v0)\n",
@@ -101,9 +90,6 @@ fn loans_stop_producer_aliasing() {
             "got `{lent}`"
         );
     }
-    // A value place (`&mut u64`, #88: a `mut` scalar or Region parameter) is lent
-    // as any by-address place: its size comes from the place type, so the loan is
-    // checked; the callee's write is the caller's (5 becomes 7).
     let cell = |call: &str| {
         format!(
             "core v1\nsig g0 = () -> (u64)\nsig g1 = (&mut u64, &mut u64) -> ()\ninst n0 = p@0/m/main [] []\ninst n1 = p@0/m/callee [] []\nfn f0 = n0 g0 {{\n  slot s0 = u64\n  slot s1 = u64\n  addr a0 = s0 : u64\n  addr a1 = s1 : u64\nb0:\n  live s0\n  live s1\n  address a0\n  address a1\n  v0: u64 = const 5\n  store a0, v0\n  store a1, v0\n  call f1 g1 ({call})\n  v1: u64 = read a0\n  dead s1\n  dead s0\n  return v1\n}}\nfn f1 = n1 g1 {{\n  addr a0 = v0 : u64\nb0(v0: ptr(place u64), v1: ptr(place u64)):\n  address a0\n  v2: u64 = const 7\n  store a0, v2\n  return\n}}\n"
@@ -124,11 +110,6 @@ fn loans_stop_producer_aliasing() {
         shared.contains("overlaps another argument's place"),
         "got `{shared}`"
     );
-    // Two borrow words of one row (COREIR-OWNERSHIP R5): f0 stores one slot's
-    // address into both words of a row and hands the row to f1, which lends both
-    // words `mut` to f2, as a `scoped fn`'s code lends its environment's words. wf
-    // refuses f0; run unchecked, the evaluator stops f1's call. Apart, f2's write
-    // of 7 through one leaves the 5 it reads through the other.
     let words = |second: &str| {
         format!(
             "core v1\ntype t0 = scoped \"Env\" {{ c0: ptr p0, c1: ptr p0 }}\npointee p0 = place u64\npointee p1 = place t0\nsig g0 = () -> (u64)\nsig g1 = (borrow view p1) -> (u64)\nsig g2 = (&mut u64, &mut u64) -> (u64)\ninst n0 = p@0/m/fill [] []\ninst n1 = p@0/m/body [] []\ninst n2 = p@0/m/write [] []\nfn f0 = n0 g0 {{\n  slot s0 = u64\n  slot s1 = u64\n  slot s2 = t0\n  addr a0 = s0 : u64\n  addr a1 = s1 : u64\n  addr a2 = s2 : t0\n  addr a3 = a2 field 0 : ptr p0\n  addr a4 = a2 field 1 : ptr p0\nb0:\n  live s0\n  live s1\n  live s2\n  address a0\n  address a1\n  v0: u64 = const 5\n  store a0, v0\n  store a1, v0\n  v1: ptr p0 = pointer a0\n  v2: ptr p0 = pointer {second}\n  address a2\n  address a3\n  address a4\n  store a3, v1\n  store a4, v2\n  v3: ptr p1 = pointer a2\n  jump b1\nb1:\n  v4: u64 = call f1 g1 (v3)\n  dead s2\n  dead s1\n  dead s0\n  return v4\n}}\nfn f1 = n1 g1 {{\n  addr a0 = v0 field 0 : ptr p0\n  addr a1 = v0 field 1 : ptr p0\n  addr a2 = v1 : u64\n  addr a3 = v2 : u64\nb0(v0: ptr p1):\n  address a0\n  v1: ptr p0 = read a0\n  address a1\n  v2: ptr p0 = read a1\n  address a2\n  address a3\n  v3: u64 = call f2 g2 (&a2, &a3)\n  return v3\n}}\nfn f2 = n2 g2 {{\n  addr a0 = v0 : u64\n  addr a1 = v1 : u64\nb0(v0: ptr p0, v1: ptr p0):\n  address a0\n  address a1\n  v2: u64 = const 7\n  store a0, v2\n  v3: u64 = read a1\n  return v3\n}}\n"
@@ -146,9 +127,6 @@ fn loans_stop_producer_aliasing() {
         shared.contains("overlaps another argument's place"),
         "got `{shared}`"
     );
-    // Probe 1 oracle: a slice behind a `box` holder word across a `&view` call
-    // that frees the box's inner storage stops unchecked in the evaluator with
-    // `use of a freed block`; wf refuses f0 with StaleBorrow.
     let box_probe = r#"core v1
 type t0 = own "p@0/m/List" { items: seq u64 }
 type t1 = own "p@0/m/Holder" { node: box t0 }
@@ -256,13 +234,11 @@ b2:
     assert!(err.contains("f0: b4: "), "got `{err}`");
     let uaf = eval_only(box_probe).unwrap_err();
     assert!(uaf.contains("use of a freed block"), "got `{uaf}`");
-    // wf: a body writes its own take parameter's incoming place
     let err = wf_err(&module("", &write("g5", "v0")));
     assert!(
         err.contains("writes a take parameter's place"),
         "got `{err}`"
     );
-    // wf: a body writes its own view parameter, directly or through `pointer`
     for callee in [
         write("g2", "v0"),
         "fn f1 = n1 g2 {\n  addr a0 = v0 : t0\n  addr a1 = v2 : t0\n  addr a2 = a1 field 0 : u64\nb0(v0: ptr(place t0), v1: ptr(place t0)):\n  address a0\n  v2: ptr(place t0) = pointer a0\n  address a1\n  address a2\n  v3: u64 = const 1\n  store a2, v3\n  return\n}\n".into(),
@@ -271,10 +247,6 @@ b2:
         let err = wf::module(&m).expect_err("a write into a view parameter");
         assert!(err.contains("writes a view parameter's place"), "got `{err}`");
     }
-    // Bug (VCMP-05): one payload lent `mut` twice, through `a deref` and through
-    // a pointer read out of `a`'s box word (also as two windows at one constant
-    // offset), or through two `rc` holders (in two
-    // places or in one), which may hold one node
     for (holder, body) in [
         (
             "box",
@@ -299,29 +271,20 @@ b2:
         let err = wf_err(&text);
         assert!(err.contains("a mut place overlaps argument"), "got `{err}`");
     }
-    // A `mut` loan beside another argument that names the same bytes by another
-    // spelling (crate docs, "Loans"): f0 holds `&mut t1` whose box holds a t0.
     let lend = |sigs: &str, body: &str| {
         format!(
             "core v1\ntype t0 = own \"P\" {{ a: u64 }}\ntype t1 = own \"Holder\" {{ root: box t0 }}\ntype t2 = own \"Two\" {{ x: t0, y: t0 }}\nsig g0 = (&mut t1) -> ()\n{sigs}inst n0 = p@0/m/main [] []\ninst n1 = p@0/m/callee [] []\ninst n2 = p@0/m/make [] []\nfn f0 = n0 g0 {{\n  addr a0 = v0 : t1\n  addr a1 = a0 field 0 : ptr(node box t0)\n  addr a2 = a0 field 0 deref : t0\n{body}  return\n}}\nfn f1 = n1 g1 extern\nfn f2 = n2 g2 extern\n"
         )
     };
     for (sigs, body) in [
-        // Bug (provenance 3r): a pointer to the payload joins a block parameter,
-        // which named no place, so a walk from it beside `a0 field 0 deref` was
-        // two roots
         (
             "sig g1 = (&mut t0, &mut t0) -> ()\nsig g2 = () -> ()\n",
             "  addr a3 = v2 : t0\nb0(v0: ptr(place t1)):\n  address a0\n  address a2\n  v1: ptr(place t0) = pointer a2\n  jump b1(v1)\nb1(v2: ptr(place t0)):\n  address a3\n  call f1 g1 (&a3, &a2)\n",
         ),
-        // Bug (provenance 3r): the pointer read out of the box word reaches the
-        // payload lent `mut` beside it
         (
             "sig g1 = (&mut t0, borrow mut(node box t0)) -> ()\nsig g2 = () -> ()\n",
             "b0(v0: ptr(place t1)):\n  address a0\n  address a1\n  address a2\n  v1: ptr(node box t0) = read a1\n  call f1 g1 (&a2, v1)\n",
         ),
-        // Bug (provenance 3r): one call result, a pointer of no stated origin, lent
-        // `mut` twice through two addresses
         (
             "sig g1 = (&mut t0, &mut t0) -> ()\nsig g2 = () -> (own(place t2))\n",
             "  addr a3 = v1 : t2\n  addr a4 = a3 field 0 : t0\n  addr a5 = v1 : t2\n  addr a6 = a5 field 0 : t0\nb0(v0: ptr(place t1)):\n  v1: ptr(place t2) = call f2 g2 ()\n  address a3\n  address a4\n  address a5\n  address a6\n  call f1 g1 (&a4, &a6)\n",
@@ -330,13 +293,8 @@ b2:
         let err = wf_err(&lend(sigs, body));
         assert!(err.contains("a mut place overlaps argument"), "got `{err}`");
     }
-    // Bug (COREIR-OWNERSHIP §3.6): each pointer below had no stated origin, so a
-    // `mut` loan beside it was admitted though both reach one place; under `noalias`
-    // the callee's write and read are reordered. Each twin reaches other bytes.
     let admitted =
         |text: &str| wf::module(&parse(text).unwrap()).map_err(|e| format!("{e}\n{text}"));
-    // (a) a block stored into a holder word, borrowed `mut` back out of the word
-    // beside a `view` of the holder
     let boxed = |loan: &str| {
         format!(
             "core v1\ntype t0 = own \"P\" {{ x: u64 }}\ntype t1 = own \"Holder\" {{ b: box t0 }}\npointee p0 = node box t0\npointee p1 = place t0\nsig g0 = () -> ()\nsig g1 = (&view t1, borrow {loan}(place t0)) -> ()\ninst n0 = p@0/m/main [] []\ninst n1 = p@0/m/callee [] []\nfn f0 = n0 g0 {{\n  slot s0 = t1\n  addr a0 = s0 : t1\n  addr a1 = s0 field 0 : ptr p0\n  addr a2 = v2 field 0 : u64\n  addr a3 = v6 : t0\nb0:\n  live s0\n  address a0\n  address a1\n  v0: u64 = const 8\n  v1: u64 = const 16\n  v2: ptr p0, v3: u64 = alloc for box t0 v0 align 8 charge v1\n  v4: ptr p0 = const 0x0\n  v5: bool = ne v2, v4\n  branch v5, b1, b2\nb1:\n  address a2\n  store a2, v0\n  store a1, v2\n  v6: ptr p0 = read a1\n  address a3\n  v7: ptr p1 = pointer a3\n  call f1 g1 (&a0, v7)\n  drop a0 t1\n  dead s0\n  return\nb2:\n  dead s0\n  return\n}}\nfn f1 = n1 g1 extern\n"
@@ -348,8 +306,6 @@ b2:
         "got `{err}`"
     );
     admitted(&boxed("view")).unwrap();
-    // (b) a borrow a call returns anchored on its argument, lent `mut` beside that
-    // argument (a lone anchored `borrow` result is a specialized signature's)
     let returned = |anchor: &str| {
         let text = format!(
             "core v1\ntype t0 = own \"P\" {{ x: u64 }}\npointee p0 = place t0\nsig g0 = (&mut t0) -> ()\nsig g1 = (&view t0) -> (borrow(place t0)) in (0)\nsig g2 = (&view t0, borrow mut(place t0)) -> ()\ninst n0 = p@0/m/main [] []\ninst n1 = p@0/m/field [] []\ninst n2 = p@0/m/callee [] []\nfn f0 = n0 g0 {{\n  slot s0 = t0\n  addr a0 = v0 : t0\n  addr a1 = s0 : t0\n  addr a2 = s0 field 0 : u64\nb0(v0: ptr(place t0)):\n  live s0\n  address a0\n  address a1\n  address a2\n  v1: u64 = const 0\n  store a2, v1\n  v2: ptr p0 = call f1 g1 (&{anchor})\n  call f2 g2 (&a0, v2)\n  dead s0\n  return\n}}\nfn f1 = n1 g1 {{\nb0(v0: ptr(place t0)):\n  return v0\n}}\nfn f2 = n2 g2 extern\n"
@@ -362,8 +318,6 @@ b2:
         "got `{err}`"
     );
     returned("a1").unwrap();
-    // (c) a pointer read back out of a scoped frame word, lent beside the `mut`
-    // place it was taken from
     let scoped = |target: &str| {
         format!(
             "core v1\ntype t0 = own \"P\" {{ x: u64 }}\ntype t1 = scoped \"View\" {{ p: ptr p0 }}\npointee p0 = place u64\nsig g0 = (&mut t0) -> ()\nsig g1 = (&mut t0, borrow view(place u64)) -> ()\ninst n0 = p@0/m/main [] []\ninst n1 = p@0/m/callee [] []\nfn f0 = n0 g0 {{\n  slot s0 = t1\n  slot s1 = t0\n  addr a0 = v0 : t0\n  addr a1 = v0 field 0 : u64\n  addr a2 = s0 field 0 : ptr p0\n  addr a3 = s1 field 0 : u64\nb0(v0: ptr(place t0)):\n  live s0\n  live s1\n  address a0\n  address a1\n  address a2\n  address a3\n  v1: u64 = const 0\n  store a3, v1\n  v2: ptr p0 = pointer {target}\n  store a2, v2\n  v3: ptr p0 = read a2\n  call f1 g1 (&a0, v3)\n  dead s1\n  dead s0\n  return\n}}\nfn f1 = n1 g1 extern\n"
@@ -375,8 +329,6 @@ b2:
         "got `{err}`"
     );
     admitted(&scoped("a3")).unwrap();
-    // (d) a write through a `lend` copy of a `view` parameter's carrier: the
-    // caller's buffer, which its role claims nothing writes
     let lent = |access: &str| {
         format!(
             "core v1\ntype t0 = own \"List\" {{ items: seq u64 }}\nsig g0 = (&view t0, u64) -> ()\ninst n0 = p@0/m/main [] []\nfn f0 = n0 g0 {{\n  slot s0 = t0\n  addr a0 = v0 : t0\n  addr a1 = s0 : t0\n  addr a2 = s0 field 0 seq len : u64\n  addr a3 = s0 field 0 deref index v1 : u64\nb0(v0: ptr(place t0), v1: u64):\n  live s0\n  address a0\n  address a1\n  copy a1, a0, whole lend\n  address a2\n  v2: u64 = read a2\n  v3: bool = lt v1, v2\n  branch v3, b1, b2\nb1:\n  address a3\n{access}  dead s0\n  return\nb2:\n  dead s0\n  return\n}}\n"
@@ -385,8 +337,6 @@ b2:
     let err = wf_err(&lent("  store a3, v1\n"));
     assert!(err.contains("writes through shared storage"), "got `{err}`");
     admitted(&lent("  v4: u64 = read a3\n")).unwrap();
-    // The owner starts with 5. A view inside the other argument points at the
-    // same element, so an unchecked write of 7 changes the value the caller sees.
     let pair = include_str!("view_storage.core");
     let run_pair = |source: &str| {
         let module = parse(source).unwrap();
@@ -404,12 +354,6 @@ b2:
         stop.downcast_ref::<String>()
             .is_some_and(|s| s.contains("a view buffer is written"))
     );
-    // (e) bug (G-17 toolchain helpers): an inbox token read out of an indexed
-    // element's word, lent beside a slot later moved into the element's other
-    // field. The run-time index cut both places to the element, so the move's
-    // source joined the token's origins; two fields of one element type are
-    // apart whichever elements they are in. Its twin moves the slot into the
-    // field holding the word, so the token may be the one the slot held.
     let indexed = |target: &str| {
         format!(
             "core v1\ntype t0 = own \"E\" {{ w: t2, held: t2 }}\ntype t1 = own \"L\" {{ items: seq t0 }}\ntype t2 = own \"W\" held inbox {{ i: inbox }}\npointee p0 = token inbox\nsig g0 = (&mut t1, u64) -> ()\nsig g1 = (borrow view p0, &mut t2) -> ()\ninst n0 = p@0/m/main [] []\ninst n1 = p@0/m/callee [] []\nfn f0 = n0 g0 {{\n  slot s0 = t2\n  addr a0 = v0 : t1\n  addr a1 = v0 field 0 seq len : u64\n  addr a2 = v0 field 0 deref index v1 field 0 field 0 : ptr p0\n  addr a3 = s0 : t2\n  addr a4 = v0 field 0 deref index v1 {target} : t2\nb0(v0: ptr(place t1), v1: u64):\n  live s0\n  address a0\n  address a1\n  address a3\n  v2: u64 = read a1\n  v3: bool = lt v1, v2\n  branch v3, b1, b2\nb1:\n  address a2\n  v4: ptr p0 = read a2\n  call f1 g1 (v4, &a3)\n  v5: u64 = read a1\n  v6: bool = lt v1, v5\n  branch v6, b3, b2\nb2:\n  dead s0\n  return\nb3:\n  address a4\n  drop a4 t2\n  copy a4, a3, whole move\n  dead s0\n  return\n}}\nfn f1 = n1 g1 extern\n"
@@ -422,8 +366,6 @@ b2:
         "got `{err}`"
     );
 }
-/// Storage roles (crate docs, "Roles"): the evaluator stops a run whose accesses
-/// break a role's claim, and the derivation claims nothing a valid body breaks.
 #[test]
 fn roles_hold_or_stop_the_run() {
     let list = "core v1\ntype t0 = own \"List[u8]\" { items: seq u8 }\n";
@@ -440,32 +382,22 @@ fn roles_hold_or_stop_the_run() {
         wf::module(&m).unwrap_or_else(|e| panic!("{e}"));
         run_eval(&m, f, args)
     };
-    // Bug: a kernel points one carrier's data word at another carrier's place, so a
-    // buffer store rewrites that carrier's length behind LLVM's alias scopes. The
-    // store lands at s0 + 8, the bytes s0's length store touched first.
     let aliased_src = format!(
         "{list}sig g0 = () -> ()\ninst n0 = core@1/m/k [] []\nfn f0 = n0 g0 {{\n  slot s0 = t0\n  slot s1 = t0\n  addr a0 = s0 field 0 seq len : u64\n  addr a1 = s0 : t0\n  addr a2 = s1 field 0 seq data : ptr(storage seq u8)\n  addr a3 = v3 index v0 : u8\nb0:\n  live s0\n  live s1\n  v0: u64 = const 8\n  v1: u64 = const 0\n  address a0\n  store a0, v0\n  address a1\n  v2: ptr(place t0) = pointer a1\n  address a2\n  store a2, v2\n  v3: ptr(storage seq u8) = read a2\n  v4: u8 = const 1\n  address a3\n  store a3, v4\n  dead s1\n  dead s0\n  return\n}}\n"
     );
     let aliased = run_eval(&parse(&aliased_src).unwrap(), 0, &[]);
     let stop = aliased.expect_err("a buffer store over a carrier ran to its end");
     assert!(stop.contains("Buffers touches +8..+9"), "{stop}");
-    // A caller with one carrier of length 3 in s0, lent as `&a0` to f0.
     let caller = |sig: &str, call: &str| {
         format!(
             "static d0 = align 1 hex 0000000000000000\nsig g0 = {sig} -> (u64)\nsig g1 = () -> (u64)\ninst n0 = core@1/m/f [] []\ninst n1 = core@1/m/main [] []\n{{f0}}fn f1 = n1 g1 {{\n  slot s0 = t0\n  addr a0 = s0 : t0\nb0:\n  live s0\n  address a0\n  carrier a0 static d0 len 3\n  v0: u64 = {call}\n  drop a0 t0\n  dead s0\n  return v0\n}}\n"
         )
     };
-    // Bug: a `view` parameter gets a carrier role. Two views of one place may be
-    // passed together (OWN-8), so reading both is valid: 3 + 3.
     let views = caller("(&view t0, &view t0)", "call f0 g0 (&a0, &a0)").replace(
         "{f0}",
         "fn f0 = n0 g0 {\n  addr a0 = v0 field 0 seq len : u64\n  addr a1 = v1 field 0 seq len : u64\nb0(v0: ptr(place t0), v1: ptr(place t0)):\n  address a0\n  address a1\n  v2: u64 = read a0\n  v3: u64 = read a1\n  v4: u64 = add v2, v3\n  return v4\n}\n",
     );
     assert_eq!(run(&views, 1, &[]), Ok(eval::Outcome::Returned(vec![6])));
-    // Bug: the entry block's parameter keeps its parameter's role after an edge
-    // rebinds it. f0 reads the length through its parameter (3), forms its own
-    // slot with length 7, re-enters with that slot, and reads 7 through the same
-    // address: the parameter role would name the slot's bytes.
     let reentry = caller("(&mut t0)", "call f0 g0 (&a0)").replace(
         "{f0}",
         "fn f0 = n0 g0 {\n  slot s0 = t0\n  addr a0 = v0 field 0 seq len : u64\n  addr a1 = s0 : t0\nb0(v0: ptr(place t0)):\n  v1: u64 = const 7\n  address a0\n  v2: u64 = read a0\n  v3: bool = eq v2, v1\n  branch v3, b2, b1\nb1:\n  live s0\n  address a1\n  carrier a1 static d0 len 7\n  v4: ptr(place t0) = pointer a1\n  jump b0(v4)\nb2:\n  return v2\n}\n",
@@ -480,9 +412,6 @@ fn roles_hold_or_stop_the_run() {
         run_eval(&reentry, 1, &[]),
         Ok(eval::Outcome::Returned(vec![7]))
     );
-    // Bug: each carrier's buffer gets its own role. A move hands the buffer to
-    // another carrier: element 0 is written through s0's storage and read back (5)
-    // through s1's, the same bytes under two carriers.
     let moved = run(
         "sig g0 = () -> (u8)\ninst n0 = core@1/m/k [] []\nfn f0 = n0 g0 {\n  slot s0 = t0\n  slot s1 = t0\n  addr a0 = s0 : t0\n  addr a1 = s0 field 0 deref index v0 : u8\n  addr a2 = s1 : t0\n  addr a3 = s1 field 0 seq len : u64\n  addr a4 = s1 field 0 deref index v0 : u8\nb0:\n  live s0\n  live s1\n  v0: u64 = const 0\n  v1: u64 = const 8\n  v2: u64 = const 1\n  v3: ptr(storage seq u8), v4: u64 = alloc for seq u8 capacity v1 align 8 charge v1\n  v5: ptr(storage seq u8) = const 0x0\n  v6: bool = ne v3, v5\n  branch v6, b1, b3\nb1:\n  address a0\n  carrier a0 block v3, v2, v1\n  address a1\n  v7: u8 = const 5\n  store a1, v7\n  address a2\n  copy a2, a0, whole move\n  address a3\n  v8: u64 = read a3\n  v9: bool = lt v0, v8\n  branch v9, b2, b4\nb2:\n  address a4\n  v10: u8 = read a4\n  drop a2 t0\n  dead s1\n  dead s0\n  return v10\nb3:\n  v11: u8 = const 0\n  dead s1\n  dead s0\n  return v11\nb4:\n  v12: u8 = const 0\n  drop a2 t0\n  dead s1\n  dead s0\n  return v12\n}\n",
         0,
@@ -490,11 +419,6 @@ fn roles_hold_or_stop_the_run() {
     );
     assert_eq!(moved, Ok(eval::Outcome::Returned(vec![5])));
 
-    // f0(&mut a, &mut b) reads a[0] (v5), runs `mid`, then `tail` reads b[0] and
-    // returns the sum; b0 leaves for block `fail` when a is empty. Its caller lends
-    // two carriers of length 1 whose buffers hold 5 and 6 (or, with `Static`, one
-    // static byte 5 for both), and drops them (or, with `Free`, frees the two
-    // blocks it allocated, for bodies wf refuses).
     #[derive(Clone, Copy, PartialEq)]
     enum Setup {
         Static,
@@ -529,8 +453,6 @@ fn roles_hold_or_stop_the_run() {
              fn f2 = n2 g2 {{\n  slot s0 = t0\n  addr a0 = s0 : t0\n  addr a1 = v0 : t0\n  addr a2 = v1 : t0\nb0(v0: ptr(place t0), v1: ptr(place t0)):\n  live s0\n  address a0\n  address a1\n  address a2\n  copy a0, a1, whole move\n  copy a1, a2, whole move\n  copy a2, a0, whole move\n  dead s0\n  return\n}}\n"
         )
     };
-    // b[0] read after `mid` (whose last value is v{v-1}, last block b{b-1}) and
-    // added to a[0]; block b{b+1} is the empty-carrier exit.
     let sum = |v: u32, b: u32| {
         let (w, x, y, z, e) = (v + 1, v + 2, v + 3, v + 4, b + 1);
         format!(
@@ -538,8 +460,6 @@ fn roles_hold_or_stop_the_run() {
         )
     };
     let whole = "  addr a4 = v0 : t0\n  addr a5 = v1 : t0\n";
-    // Two sealed parameters (merge's `a` and `temp`) get two buffer roles, so LLVM
-    // gives them two scopes; and they may read one static literal together.
     let text = two("", "", &sum(6, 2), 3, Setup::Static);
     assert_eq!(run(&text, 1, &[]), Ok(eval::Outcome::Returned(vec![10])));
     let m = parse(&format!("{list}{text}")).unwrap();
@@ -551,10 +471,6 @@ fn roles_hold_or_stop_the_run() {
             Some(roles::Role::Buffer(roles::Root::Param(1)))
         )
     );
-    // Bug: a `mut` lend leaves the carrier sealed. The callee swaps a and b, so a's
-    // buffer is read again through b: 5 + 5. The swap only moves bytes, so both
-    // places stay blind (a stand-in copy would swap the same way): sealed and
-    // place-blind are different facts.
     let swap_text = two(
         whole,
         "  address a4\n  address a5\n  call f2 g2 (&a4, &a5)\n",
@@ -573,8 +489,6 @@ fn roles_hold_or_stop_the_run() {
         (false, true),
         "the swap's caller"
     );
-    // Bug: a lend to a function with no body here keeps a fact. Nothing says what
-    // runs there.
     let external = swap_text.replace("call f2 g2", "call f3 g2")
         + "inst n3 = core@1/m/elsewhere [] []\nfn f3 = n3 g2 extern\n";
     let m = parse(&format!("{list}{external}")).unwrap();
@@ -584,8 +498,6 @@ fn roles_hold_or_stop_the_run() {
         (false, false),
         "a lend to an external callee"
     );
-    // A recursion lends both carriers on to itself, as merge does: each stays
-    // sealed (and blind) through the lend. a[0] counts 5 down to 0, then 0 + b[0].
     let text = two(
         whole,
         "  v6: u8 = const 0\n  v7: bool = eq v5, v6\n  branch v7, b3, b2\nb2:\n  v8: u8 = const 1\n  v9: u8 = sub v5, v8\n  store a2, v9\n  address a4\n  address a5\n  v10: u8 = call f0 g0 (&a4, &a5)\n  return v10\nb3:\n",
@@ -606,8 +518,6 @@ fn roles_hold_or_stop_the_run() {
         "a lend to a sealed callee"
     );
     assert!(facts.place_blind(FuncId(0), 0), "a lend to a blind callee");
-    // Bug: a body that compares its place's address with another is blind. A
-    // stand-in copy changes what the comparison sees.
     let text = two(
         whole,
         "  address a4\n  address a5\n  v6: ptr(place t0) = pointer a4\n  v7: ptr(place t0) = pointer a5\n  v8: bool = eq v6, v7\n",
@@ -629,8 +539,6 @@ fn roles_hold_or_stop_the_run() {
         facts.sealed(FuncId(0), 0),
         "a comparison does not move a buffer"
     );
-    // Bug: a carrier moved whole stays sealed. b := a (b dropped first, a left
-    // empty), then b[0] is a's 5.
     let copied = two(
         whole,
         "  address a4\n  address a5\n  drop a5 t0\n  copy a5, a4, whole move\n  carrier a4 empty\n",
@@ -639,9 +547,6 @@ fn roles_hold_or_stop_the_run() {
         Setup::Drop,
     );
     assert_eq!(run(&copied, 1, &[]), Ok(eval::Outcome::Returned(vec![10])));
-    // A carrier's data word is written only by `carrier` or `grow`, so the next two
-    // bodies are refused; the evaluator still runs them, and no role they get may
-    // stop the run.
     let unchecked = |text: &str| {
         let m = parse(&format!("{list}{text}")).unwrap();
         let err = wf::module(&m).expect_err("a raw data-word store");
@@ -652,7 +557,6 @@ fn roles_hold_or_stop_the_run() {
         run_eval(&m, 1, &[])
     };
     let data = "  addr a4 = v0 field 0 seq data : ptr(storage seq u8)\n  addr a5 = v1 field 0 seq data : ptr(storage seq u8)\n";
-    // Bug: a's data pointer stored into b's data word leaves either sealed.
     let escaped = two(
         data,
         "  address a4\n  address a5\n  v6: ptr(storage seq u8) = read a4\n  store a5, v6\n",
@@ -661,8 +565,6 @@ fn roles_hold_or_stop_the_run() {
         Setup::Free,
     );
     assert_eq!(unchecked(&escaped), Ok(eval::Outcome::Returned(vec![10])));
-    // Bug: one fresh block installed in both data words leaves both sealed: 7 is
-    // written through a's data and read through b's, 5 + 7.
     let shared = two(
         data,
         "  v6: u64 = const 8\n  v7: ptr(storage seq u8), v8: u64 = alloc for seq u8 capacity v6 align 8 charge v6\n  address a4\n  address a5\n  store a4, v7\n  store a5, v7\n  address a2\n  v9: u8 = const 7\n  store a2, v9\n",
@@ -674,8 +576,6 @@ fn roles_hold_or_stop_the_run() {
 }
 #[test]
 fn view_buffer_roles_ignore_the_instance_package() {
-    // No instance is a slot kernel: a core@1 view's buffers claim their role like any
-    // other module's.
     for package in ["p@0", "core@1"] {
         let ir = format!(
             "core v1

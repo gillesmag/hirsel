@@ -1,16 +1,7 @@
-//! MEM-3 span builders. A builder holds its region blob and its region; the blob
-//! (private, MEM-9) is `{capacity @0, W = 8 @8, count @16, packed elements @24}`,
-//! so `finish` publishes `{blob, 16}`, the `FixedSpan` header `span_parts` reads. The
-//! builder's allocation is charged `capacity × size + 8` (MEM-24); a builder that never
-//! pushed holds no blob and finishes to a static empty one.
 use super::*;
 
-/// The blob's words before its elements.
 const HEAD: u64 = 24;
 
-/// A span element's packed size: a constant, or a rigid parameter's logical size
-/// (MEM-9 packs a plain value at exactly its MEM-24 logical size) that the generic
-/// instance substitutes.
 #[derive(Clone, Copy)]
 pub(super) enum ElemSize {
     Known(u64),
@@ -18,8 +9,6 @@ pub(super) enum ElemSize {
 }
 
 impl Cx<'_, '_, '_> {
-    /// `span.builder`, `span.with_capacity`, `span.push` and `span.finish`; `result` is
-    /// the call's result type.
     pub(super) fn span_builder_op(
         &mut self,
         name: &str,
@@ -34,7 +23,6 @@ impl Cx<'_, '_, '_> {
             self.gap(n, "span elements of this type are not built");
             return None;
         }
-        // Only sizing operations read the element size.
         let es = match known {
             Some(k) => ElemSize::Known(k),
             None if matches!(name, "with_capacity" | "push") => {
@@ -382,9 +370,6 @@ impl Cx<'_, '_, '_> {
         );
     }
 
-    /// The charge and size of a blob of `capacity` elements of `es` bytes: the charge
-    /// `capacity × es + 8` rounded up to 8 (MEM-24), the size `HEAD` more. A capacity
-    /// no limit can hold saturates both, so the admission fails with `Capacity`.
     pub(super) fn blob_size(
         &mut self,
         capacity: ValueId,
@@ -424,8 +409,6 @@ impl Cx<'_, '_, '_> {
         Some((p[0], p[1]))
     }
 
-    /// Admit a blob of `capacity` elements in `region`: the block (null when refused),
-    /// the room left, the charge asked, and the byte size allocated.
     pub(super) fn region_blob(
         &mut self,
         region: ValueId,
@@ -509,9 +492,6 @@ impl Cx<'_, '_, '_> {
         Some(self.pointer(to, n))
     }
 
-    /// T1.6: a push that cannot grow raises `Capacity` and leaves the builder as it
-    /// was; growth moves to `max(4, 2 × capacity)` and leaves the old bytes charged
-    /// until the region closes (MEM-3, FAIL-6).
     fn span_push(
         &mut self,
         b: ValueId,
@@ -571,7 +551,6 @@ impl Cx<'_, '_, '_> {
         self.branch(full, grow, room, n);
         self.start(room);
         self.jump(put, &[], n);
-        // Grow into a new blob, or raise.
         self.start(grow);
         let two = self.konst(u64t, 2, n)?;
         let doubled = self.word_op(BinaryOp::Mul, cap, two, n);
@@ -627,7 +606,6 @@ impl Cx<'_, '_, '_> {
             n,
         );
         self.jump(put, &[], n);
-        // Room: encode `x` after the count elements and count it.
         self.start(put);
         let count = self.blob_get_u64(blob_field, 16, n)?;
         let size = self.elem_size(es, n)?;
@@ -651,8 +629,6 @@ impl Cx<'_, '_, '_> {
             ElemSize::Rigid(v) => Some(v),
         }
     }
-    /// A rigid element is encoded by its instance's `$encode` glue: the body cannot
-    /// see the fields (MEM-12 in a generic body).
     fn encode_rigid(
         &mut self,
         blob: AddressId,
@@ -682,8 +658,6 @@ impl Cx<'_, '_, '_> {
         Some(())
     }
 
-    /// Write plain `x` (a scalar, or a pointer to its place) packed at `blob + at`
-    /// (MEM-9: fields in order, no padding, little-endian).
     pub(super) fn encode_plain(
         &mut self,
         blob: AddressId,
@@ -765,8 +739,6 @@ impl Cx<'_, '_, '_> {
                             }
                             offset += self.packed_plain_size(field)?;
                         }
-                        // The unused tail is part of the private encoding, not a
-                        // value field. Zero it without count-sized emitted code.
                         if offset < size {
                             let u64t = Ty::Scalar(Scalar::U64);
                             let start = self.add_k(at, offset, n)?;
@@ -891,7 +863,6 @@ impl Cx<'_, '_, '_> {
         let (none, some) = (self.new_block(&[]), self.new_block(&[]));
         self.branch(empty, none, some, n);
         self.start(none);
-        // The empty span allocates nothing: a static blob of count 0.
         let mut bytes = vec![0u8; HEAD as usize];
         bytes[0] = 8;
         bytes[8] = 8;

@@ -1,5 +1,3 @@
-// PROG-9 permits a region generic that is named in neither parameters nor result;
-// its direct call leaves the erased region argument unconstrained.
 fn u1[in a](x: u64) -> u64 {
     x
 }

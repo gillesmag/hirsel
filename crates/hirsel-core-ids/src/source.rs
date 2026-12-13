@@ -1,4 +1,3 @@
-//! Logical file names used by native site tables and DWARF.
 use crate::PackageId;
 
 pub const COMP_DIR: &str = "/hirsel-source";

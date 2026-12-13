@@ -1,8 +1,5 @@
-//! Logical admissions and the byte records of ended limits.
 use super::*;
 
-/// Moved from the body-encoding tests (D11): a logical admission grants what the
-/// limit has left, so seven requested of six available returns the six.
 #[test]
 fn logical_admission_grants_what_is_left() {
     let before = "core v1
@@ -46,8 +43,6 @@ fn ended_byte_limits_release_their_records() {
     let meter = Owner::new(OwnerKind::Ledger);
     let measure = meter.enter();
     let mut peak = 0;
-    // MEM-20: each zero-byte scope has ended with no surviving reference.
-    // Only the root and the current scope need records, regardless of count.
     let root = machine.root().clone();
     for _ in 0..4096 {
         machine.admit(&root, 0).unwrap();
@@ -60,8 +55,6 @@ fn ended_byte_limits_release_their_records() {
     eprintln!("peak live byte-limit record allocations: {peak} bytes");
     assert!(peak <= 1024, "limit records used {peak} bytes");
 
-    // A live allocation pins both ended records through hand-over. Freeing the
-    // block refunds exactly its surviving charge to the root.
     drop(measure);
     machine.admit(&root, 64).unwrap();
     let outer = Limit::new(64, Some(root.clone()), 0);

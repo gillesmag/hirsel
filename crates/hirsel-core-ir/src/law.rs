@@ -1,5 +1,3 @@
-//! Select the recording-only hooks from the checked identities and layouts.
-
 use crate::{BlockId, Body, Callee, Function, Module, Param, PlaceTy, Terminator, TypeId, ValueId};
 use hirsel_core_ids::DefPath;
 use hirsel_core_layout::{Body as ShapeBody, FieldTy, Fixed, Layout, RecipeRow, law};
@@ -358,22 +356,15 @@ fn conformance_outcome(module: &Module, layouts: &[RecipeRow], ty: TypeId) -> Ve
     words
 }
 
-/// A tripwire kind (`docs/laws.md`, "Tripwire reach"). Each kind numbers its
-/// sites separately within a definition.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, serde::Serialize)]
 pub enum Tripwire {
-    /// A direct call of core's `assert`.
     Assert,
-    /// A direct call of core's option or result `unwrap`.
     Unwrap,
-    /// A source decision with an arm that goes directly into core's `fail`.
     Fail,
-    /// The `limit` of a limited loop (LANG-16).
     Loop,
 }
 
 impl Tripwire {
-    /// The kind's word in a site key.
     pub fn word(self) -> &'static str {
         match self {
             Self::Assert => "assert",
@@ -384,8 +375,6 @@ impl Tripwire {
     }
 }
 
-/// One tripwire of a checked definition: its kind and the byte range, relative
-/// to the start of its item, of the call, decision, or loop limit that wrote it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, serde::Serialize)]
 pub struct TripwireSite {
     pub kind: Tripwire,
@@ -393,16 +382,6 @@ pub struct TripwireSite {
     pub end: u32,
 }
 
-/// The tripwires of a build's checked definitions, by definition and then in
-/// source order. The front's enumerator makes it from checked source, so a
-/// definition that is never lowered is here. A reach hook exists only for a
-/// site of this value ([`reach`]) and takes its number from it at link time
-/// ([`Self::symbols`]), so the report and the hook cannot number a site
-/// differently.
-///
-/// **Dense index.** A site's index is its row among every site here: the
-/// definitions in path order, each definition's sites in source order with the
-/// kinds interleaved. [`Self::keys`] gives every site's key in index order.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Hash, serde::Serialize)]
 pub struct Tripwires {
     sites: std::collections::BTreeMap<DefPath, Vec<TripwireSite>>,
@@ -410,8 +389,6 @@ pub struct Tripwires {
 }
 
 impl Tripwires {
-    /// Add sites of a definition. Bodies that share a definition path share
-    /// its numbering, in source order.
     pub fn define(&mut self, definition: DefPath, sites: Vec<TripwireSite>) {
         if !sites.is_empty() {
             let row = self.sites.entry(definition).or_default();
@@ -420,8 +397,6 @@ impl Tripwires {
         }
     }
 
-    /// Add source decisions from a checked definition. Keep the resolved
-    /// calls so a native variant can identify its own failure edges.
     pub fn define_fails(&mut self, definition: DefPath, module: &Module, calls: Vec<(u32, u32)>) {
         let mut sites = std::collections::BTreeMap::new();
         for body in module.functions.iter().filter_map(|row| row.body.as_ref()) {
@@ -451,7 +426,6 @@ impl Tripwires {
         }
     }
 
-    /// The number of sites, which is one past the last dense index.
     pub fn len(&self) -> usize {
         self.sites.values().map(Vec::len).sum()
     }
@@ -460,8 +434,6 @@ impl Tripwires {
         self.sites.is_empty()
     }
 
-    /// Every site's key, `PATH#KINDN`, in dense index order: `N` numbers the
-    /// sites of that kind in the definition, from 1, in source order.
     pub fn keys(&self) -> impl Iterator<Item = String> + '_ {
         self.sites.iter().flat_map(|(definition, sites)| {
             sites.iter().enumerate().map(move |(row, site)| {
@@ -474,17 +446,12 @@ impl Tripwires {
         })
     }
 
-    /// Every site with its definition, in dense index order, so it zips with
-    /// [`Self::keys`].
     pub fn sites(&self) -> impl Iterator<Item = (&DefPath, &TripwireSite)> + '_ {
         self.sites
             .iter()
             .flat_map(|(definition, sites)| sites.iter().map(move |site| (definition, site)))
     }
 
-    /// Every site's link symbol ([`reach_symbol`]), in dense index order. The
-    /// entry unit of an observed build defines each as a `u64` holding the
-    /// site's index.
     pub fn symbols(&self) -> impl Iterator<Item = String> + '_ {
         self.sites.iter().flat_map(|(definition, sites)| {
             sites
@@ -518,9 +485,6 @@ fn fail_arm(
     })
 }
 
-/// The data symbol that holds the dense index of the tripwire at `start..end` in
-/// `definition`. A native unit names its site by where the source wrote it, so
-/// a cached unit keeps its code when another definition gains or loses a site.
 pub fn reach_symbol(definition: &DefPath, kind: Tripwire, start: u32, end: u32) -> String {
     use std::fmt::Write;
     let mut symbol = String::from("hirsel_core_reach_");
@@ -531,32 +495,17 @@ pub fn reach_symbol(definition: &DefPath, kind: Tripwire, start: u32, end: u32) 
     symbol
 }
 
-/// The reach hook of a block, called before the block's branch so an
-/// evaluation that fails is counted.
 pub struct Reach {
-    /// The `u64` data symbol that holds the site's dense index.
     pub symbol: String,
     pub hook: ReachHook,
 }
 
-/// Which observer a tripwire calls, and with what.
 pub enum ReachHook {
-    /// `hirsel_core_law_reach(site, condition)`: the condition is true when the
-    /// tripwire holds.
     Condition { condition: ValueId, inverted: bool },
-    /// A reach-only evaluation, or a decision whose two arms both fail.
     Constant { held: bool },
-    /// `hirsel_core_law_reach_loop(site, entered)`: a limited loop's body entry,
-    /// with the entries this run of the loop made before it. Every entry
-    /// passes the check, including the one the limit refuses, so the observer
-    /// sees the loop's last count however it then leaves: by its condition,
-    /// `break`, `return`, a failure in the body or the limit itself.
     Loop { entered: ValueId },
 }
 
-/// The reach hook of the terminator of `block`, when the build observes reach
-/// and the block is one of its tripwires. Call and loop branches have a
-/// failure at the same anchor. Source decisions use the coverage arm anchors.
 pub fn reach(module: &Module, body: &Body, block: usize) -> Option<Reach> {
     let sites = module.law_reach.as_deref()?;
     let anchor = body.blocks[block].anchor?;

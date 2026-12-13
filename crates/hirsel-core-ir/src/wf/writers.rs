@@ -1,5 +1,3 @@
-//! Writer SSA values can be transferred or lent to a checked callee. At a join,
-//! a read loan on any incoming edge also limits the outgoing capability.
 use super::*;
 
 pub(super) fn body(

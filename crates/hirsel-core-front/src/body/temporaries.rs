@@ -1,7 +1,3 @@
-//! Temporary owners carried by scoped block values (LANG-6). Uses the source
-//! provenance arena and the existing flagged cleanup machinery. Also the temporary a
-//! by-value scalar argument is read into before places are compared (OWN-9), and
-//! the field and index steps of a temporary that is not a place (OWN-8).
 use super::*;
 
 #[derive(Clone, Copy, Default)]
@@ -11,11 +7,8 @@ pub(super) struct Reached {
 }
 
 impl<'c, 'a> Cx<'c, 'a, '_> {
-    /// A new slot of `ty`, begun here, and its address.
     pub(super) fn new_slot(&mut self, ty: PlaceTy, n: NodeId) -> AddressId {
         self.out.counts.places += 1;
-        // A Region alias borrows the opener's token, including when a closure
-        // captures its address. Its scoped pointer field never takes ownership.
         let (storage, steps): (_, &[Step]) = match ty {
             PlaceTy::Value(Ty::Ptr(pt))
                 if self.e.module.pointees[pt.index()] == Pointee::Token(IrTokenKind::Region) =>
@@ -34,15 +27,9 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.inst(Inst::StorageLive { slot }, n);
         self.address(AddressBase::Slot(slot), steps, ty, n)
     }
-    /// Copy argument `at` of open call `call` (OWN-7), read first as a scalar (OWN-9).
     pub(super) fn copy_argument(&mut self, at: At, call: u32, n: NodeId) {
         self.scalar_argument(call, at.ty, |cx| cx.use_place(at, Use::Value, n));
     }
-    /// Evaluate `eval`, an argument of type `ty` of open call `call`. A scalar, not a
-    /// view, is read into a temporary before the call, so it shares no storage with the
-    /// call's `mut` arguments: its copies, and the views its own calls take, cross those
-    /// loans (OWN-9). A `mut` capture a callable argument reserves (index `u32::MAX`), a
-    /// view that outlives the call it is taken for and every write still stop it.
     pub(super) fn scalar_argument<R>(
         &mut self,
         call: u32,
@@ -60,8 +47,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
         r
     }
-    /// Argument `e` of open call `call`, built at `place` when it has one; a scalar
-    /// built in no place is read before the call (OWN-9).
     pub(super) fn argument_into(
         &mut self,
         call: u32,
@@ -74,8 +59,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
         self.scalar_argument(call, w.ty, |cx| cx.expr_into(e, Some(w), None))
     }
-    /// Call `call` completes inside a scalar argument: a view argument its result is
-    /// anchored to outlives it, so it is compared again with every hold (OWN-9).
     pub(super) fn scalar_kept_views(&mut self, from: usize, call: u32, anchors: &[u32]) {
         if self.scalar_calls.is_empty() {
             return;
@@ -88,8 +71,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             }
         }
     }
-    /// `check_holds` for a read: a copy, or a view held only by its call (`crosses`),
-    /// crosses the `mut` argument loans of the calls in `scalar_calls`.
     pub(super) fn check_read_holds(&mut self, p: Place, crosses: bool, n: NodeId) -> bool {
         if !crosses || self.scalar_calls.is_empty() {
             return self.check_holds(p, Act::Read, n);
@@ -149,9 +130,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.retained_owners.truncate(start);
         self.epoch += 1;
     }
-    /// Carry a scoped value out of a block or pattern arm. Each reached owner uses
-    /// an ordinary flagged slot, so an unselected arm never reads an SSA value or
-    /// cleans an owner that only the other arm created.
     pub(super) fn end_value_owners(
         &mut self,
         mark: usize,
@@ -162,8 +140,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         if self.owners.len() == mark {
             return;
         }
-        // The returned expression already published its provenance. Most tails
-        // have none, so they need neither a kind query nor reached-owner work.
         let fact = self.anchors.last;
         let reach = if fact != 0 && self.type_kind(ty) == Kind::Scoped {
             fact
@@ -204,13 +180,11 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         });
         address
     }
-    /// A constant defined in the entry block, so it dominates every use.
     pub(super) fn entry_const(&mut self, t: Ty, bits: u64) -> ValueId {
         let result = self.value(t);
         self.entry_setup.push(Inst::Const { result, bits });
         result
     }
-    /// An address computed in the entry block from values the entry block defines.
     pub(super) fn entry_address(
         &mut self,
         base: AddressBase,
@@ -227,8 +201,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         });
         address
     }
-    /// Project further steps from the declared row of the selected value. A Box
-    /// field stores a pointer, while its source-level place has the Box holder row.
     pub(super) fn root_place(&mut self, address: AddressId, ty: TyId, n: NodeId) -> AddressId {
         if let Some(place @ PlaceTy::Declared(_)) = self.place_ty(ty, n) {
             let pointer = self.pointer(address, n);
@@ -237,9 +209,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             address
         }
     }
-    /// An entry-block place of `ty` that is rooted at its own row, like a field
-    /// place after each step (`field_address`): the field it is projected from may
-    /// be typed as a holder (`arc t`, a box) rather than the row its uses project.
     pub(super) fn entry_place(
         &mut self,
         base: AddressBase,
@@ -256,7 +225,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.note_pointer(result, address);
         self.entry_address(AddressBase::Value(result), &[], ty)
     }
-    /// The slot temporary `t` is made in, when it is a whole slot of its own.
     fn own_slot(&self, t: cleanup::Temp) -> Option<SlotId> {
         let info = &self.b.addresses[self.pointer_address(t.value)?.index()];
         match info.base {
@@ -264,11 +232,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             _ => None,
         }
     }
-    /// Storage for temporary `t` that outlives its statement, and whether it is
-    /// where `t` already is. A temporary in a slot of its own stays there, so
-    /// what views or lends from it still names its bytes (OWN-8); the slot is
-    /// live from the entry, so the exit's flagged cleanup names live storage on
-    /// every path. Any other temporary gets a new entry slot.
     fn lasting_storage(&mut self, t: cleanup::Temp, n: NodeId) -> (AddressId, bool) {
         match self.own_slot(t) {
             Some(slot) => {
@@ -325,10 +288,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
         self.epoch += 1;
     }
-    /// A copy of temporary owner `i` behind a drop flag set on this path, for a
-    /// `break` to carry to its frame's exit. The owner itself is left as it is, so
-    /// the path that does not break still cleans it; a temporary already spilled
-    /// keeps its own storage and flag.
     pub(super) fn carry_temporary(&mut self, i: usize, n: NodeId) -> Option<cleanup::Owner> {
         let cleanup::Owner::Temp(t) = self.owners[i] else {
             return None;
@@ -363,8 +322,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.carry_into(i, carried, n);
         Some(cleanup::Owner::Temp(carried))
     }
-    /// On this path, move temporary owner `i` into the carried owner `to`'s storage
-    /// and set `to`'s flag to whether `i` is live here.
     pub(super) fn carry_into(&mut self, i: usize, to: cleanup::Temp, n: NodeId) {
         let cleanup::Owner::Temp(t) = self.owners[i] else {
             return;
@@ -429,17 +386,14 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.copy_to(to, from, id, n);
         self.snapshot_of(from, to, n)
     }
-    /// A copy of a value whose owner keeps it: owning bytes are lent.
     pub(super) fn lent_snapshot(&mut self, from: ValueId, id: TypeId, n: NodeId) -> ValueId {
         let to = self.new_slot(PlaceTy::Declared(id), n);
         self.copy_lent(to, from, id, n);
         self.snapshot_of(from, to, n)
     }
-    /// The value of a callee place, which the call views. An owning callee held in
-    /// storage is called in place, whether a field of an owned local or a whole slot
-    /// (a local, or a closure's capture). Copied out, it would move: a field out of a
-    /// local that cleanup then drops whole (OWN-14 moves only whole slots), a slot
-    /// out of itself, so a second call (a loop's next pass) would use it moved.
+    /// An owning callee held in storage is called in place; copying it out would
+    /// move a field out of a local that cleanup drops whole, or move a slot out of
+    /// itself so a second loop iteration would use it moved.
     pub(super) fn callee_place(&mut self, at: At, n: NodeId) -> Option<ValueId> {
         let stored =
             at.place.len > 0 || matches!(self.var(at.place.slot).binding, Binding::Slot(_));
@@ -459,12 +413,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
         value
     }
-    /// The base of a field or index step that is not a place. A base that is itself
-    /// such a step is not copied out of the temporary: like a step of a local, it
-    /// is an address in the temporary's storage, or in the storage it views. A view
-    /// keeps its anchor frozen to the end of the statement and an owned temporary
-    /// lives as long, so the storage is unchanged when the last step reads it (OWN-8,
-    /// OWN-10, LANG-6).
     pub(super) fn temporary_base(&mut self, n: NodeId) -> (TyId, Option<ValueId>) {
         let mut step = n;
         while self.kind(step) == NodeKind::Group {
@@ -477,8 +425,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.stepped_temporary = None;
         result
     }
-    /// Indexing an evaluated expression retains its temporary owner until the
-    /// surrounding expression ends. Plain results are copied before that cleanup.
     pub(super) fn temporary_index(&mut self, n: NodeId) -> (TyId, Option<ValueId>) {
         let stepped = self.stepped_temporary.take() == Some(n);
         let c = self.kids(n);

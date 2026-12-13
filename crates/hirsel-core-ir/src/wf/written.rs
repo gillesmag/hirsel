@@ -1,12 +1,6 @@
-//! Every reachable read of a slot's contents follows, on every path to it from
-//! the entry, a write that overlaps the place read, budgeted under [`Debit`].
 use super::*;
 use crate::decode::Debit;
 
-/// A place in one of the body's slots, as far as its address names it statically:
-/// the slot and its field, case-field and carrier-word steps, cut at the first
-/// step whose offset is a run-time value (`index`, `element`, `byte`), which then
-/// stands for some part of the place before it.
 type Place = (usize, Vec<(u8, u32, u32)>);
 
 #[derive(Default)]
@@ -123,8 +117,6 @@ fn touch(m: &Module, b: &Body, i: &Inst) -> Touch {
             t.reads.extend(p.clone());
             t.writes.extend(p);
         }
-        // A push reads its source and the carrier and writes the carrier; a pop
-        // writes its destination too. An exchange reads and writes both places.
         Inst::SeqPush { carrier, from }
         | Inst::Exchange {
             a: carrier,

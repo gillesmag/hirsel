@@ -43,7 +43,6 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
             parts.push(self.node(at, NodeKind::FormatText, Some(segment), &[])?);
             let field = self.pos;
             if self.newline() || self.eof() {
-                // The scanner reports the opening delimiter at the end of its line.
                 return Err(());
             }
             if matches!(

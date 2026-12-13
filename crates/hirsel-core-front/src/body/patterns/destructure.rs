@@ -1,5 +1,3 @@
-//! Owned destructuring (T3.7, FAIL-12): a pattern over an owned subject consumes it
-//! and hands each owned field to its binding, its sub-pattern or its cleanup.
 use super::*;
 
 impl<'c, 'a> Cx<'c, 'a, '_> {
@@ -14,9 +12,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         (0..fields.len)
             .any(|i| self.pattern_takes(self.patterns.fields[(fields.start + i) as usize]))
     }
-    /// The payload transfer of an owned destructure (OWN-14, OWN-15, T3.7): the bound
-    /// parts are owners now, so the source is consumed whole and the omitted fields
-    /// are dropped in declaration order.
     pub(super) fn chosen_pattern(&mut self, id: u32, mut subject: Subject, n: NodeId) -> Subject {
         if self.pattern_takes(id) && !subject.owned {
             if !subject.viewed
@@ -43,12 +38,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             self.patterns.order[(pat.order.start + at) as usize]
         }
     }
-    /// An owned subject is consumed before its parts are bound: each owned field the
-    /// pattern holds (bound, destructured further, or omitted) is an owner until its
-    /// binding or pattern takes it, and a destructured resource's block is one, freed
-    /// last. The omitted fields are then cleaned in declaration order, so a field drop
-    /// that fails (FAIL-12) cleans the fields after it and the block, never the
-    /// subject or a part already taken (T3.7).
     pub(super) fn destructure(
         &mut self,
         pat: Pat,
@@ -62,7 +51,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let mark = self.owner_mark();
         self.free_owner(subject.value, pat.ty, pat.site);
         let mut fields = vec![None; pat.fields.len as usize];
-        // Begun last to first, so they are cleaned in declaration order.
         let is_resource = matches!(
             self.rep(subject.ty),
             Ok(Rep::Place(r)) if self.e.is_resource(r)
@@ -70,7 +58,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let mut snapshotted = false;
         for i in (0..pat.fields.len).rev() {
             let child = self.patterns.fields[(pat.fields.start + i) as usize];
-            // A literal tests the field without taking ownership of it.
             if matches!(
                 self.pat_head(child),
                 Head::Any | Head::Range(..) | Head::String | Head::Bytes
@@ -190,7 +177,6 @@ impl Cx<'_, '_, '_> {
         let mut replacements = vec![None; fields.len()];
         self.out.counts.uses += 1;
         self.need_live(at.place.slot, base);
-        // Reserve the entire source until the overrides have finished reading it.
         let reserved = self.freezes.len();
         self.freeze(at.place, Hold::Assign, base);
         for supplied in plan {
@@ -213,7 +199,6 @@ impl Cx<'_, '_, '_> {
             return (ty, None);
         };
         let (to, result) = if resource {
-            // Transfer the resource's holder. Its unlisted fields stay in its block.
             let result = self.snapshot(from, id, n);
             (self.pointer_address(result).unwrap(), Some(result))
         } else {
@@ -280,8 +265,6 @@ impl Cx<'_, '_, '_> {
         }
         self.temp(ty, Some(result));
         let mark = self.owner_mark();
-        // Register in reverse declaration order, above the new record, so even a
-        // failing finalizer cleans the remaining replaced fields before the result.
         for (ty, value) in replaced {
             self.temp(ty, value);
         }

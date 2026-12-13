@@ -1,5 +1,4 @@
 // expect: accept
-// MEM-12: the sequence header ends inline containment; J is packed and streamable.
 @compact(u32)
 type J = Null | Arr(SeqSpan[J])
 

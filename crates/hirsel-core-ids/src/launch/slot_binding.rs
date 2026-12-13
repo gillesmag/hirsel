@@ -1,6 +1,3 @@
-//! A verified call slot's `launcher.Binding`, in the value codec the platform writes
-//! (`core/programs/platform/launcher.hirsel`): the bytes a format-34 tape's `Slot` grant
-//! keeps, and their one strict decoder.
 use super::GrantKind;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -14,7 +11,6 @@ pub struct SlotBinding {
 }
 
 impl SlotBinding {
-    /// Whether `kind` is a call slot: the only kinds a `Slot` grant designates.
     pub fn slot_kind(kind: GrantKind) -> bool {
         matches!(
             kind,
@@ -22,8 +18,6 @@ impl SlotBinding {
         )
     }
 
-    /// Strictly decodes one whole `Binding` of a call slot: every tag and length is
-    /// canonical, every text is UTF-8, and no byte follows.
     pub fn decode(bytes: &[u8]) -> Option<Self> {
         let mut c = Cursor(bytes);
         let kind = GrantKind::from_tag(u8::try_from(c.u32()?).ok()?)?;
@@ -121,9 +115,6 @@ mod tests {
             .collect()
     }
 
-    /// Oracle: the frozen `Admitted` vectors in `core/programs/platform/launcher_wire.hirsel`,
-    /// which the platform's own codec writes. Their `Binding` rows, cut at the list count:
-    /// a Hub slot with a hub pair, and a Clock binding, which no `Slot` grant may carry.
     const HUB: &str = "1500000003000000060000007665\
         6e646f720100000008000000636f6d706c657465000000000100000001000000410200000052 52";
     const CLOCK: &str =
@@ -145,10 +136,7 @@ mod tests {
             }
         );
         assert_eq!(binding.encode(), hub);
-        // A Clock binding is canonical platform bytes but designates no call slot.
         assert_eq!(SlotBinding::decode(&hex(&CLOCK.replace(' ', ""))), None);
-        // Every truncation, a trailing byte, a non-boolean option tag and a
-        // non-UTF-8 parameter are refused.
         for n in 0..hub.len() {
             assert_eq!(SlotBinding::decode(&hub[..n]), None, "{n}");
         }

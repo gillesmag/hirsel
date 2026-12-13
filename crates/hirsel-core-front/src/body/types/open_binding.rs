@@ -1,5 +1,3 @@
-//! Track the result of a refused expression for LANG-12. These types never
-//! become expression types or feed back into checking the function.
 use super::*;
 
 const SCRUTINEE_ASCRIPTION: &str = "Ascribe the scrutinee as `(expr : T)`.";
@@ -36,7 +34,6 @@ pub(in crate::body) struct OpenResult {
 }
 
 impl Cx<'_, '_, '_> {
-    /// LANG-12: the constructor `n` of `decl` leaves type parameters open.
     pub(in crate::body) fn refuse_open_constructor(
         &mut self,
         n: NodeId,
@@ -304,8 +301,6 @@ impl Cx<'_, '_, '_> {
         if self.out.refusals.len() == refusal || self.discovery.active.is_some() {
             return;
         }
-        // Number the missing arguments after the caller's rigid parameters. A
-        // surrounding call can carry one, hide it, or discard it independently.
         let start = self.fd.generics.len();
         let mut args: Vec<_> = found.iter().map(|t| t.unwrap_or(HOLE)).collect();
         for (i, (formal, _)) in open.iter().enumerate() {
@@ -413,8 +408,6 @@ impl Cx<'_, '_, '_> {
             open.cause
         );
         let hint = self.binding_type_hint(pat).filter(|&ty| {
-            // Every original missing argument must be supplied by the binding
-            // type. In particular `?` never constrains the error payload.
             let mut args: Vec<_> = (0..start)
                 .map(|i| Some(self.t.mk(generic_arg(&self.fd, i))))
                 .collect();
@@ -446,7 +439,6 @@ impl Cx<'_, '_, '_> {
             {
                 return None;
             }
-            // Numeric intrinsics supply their own legal result types.
             [Scalar::U64, Scalar::I64, Scalar::F64]
                 .into_iter()
                 .find(|ty| open.numeric.contains(ty))
@@ -490,8 +482,6 @@ impl Cx<'_, '_, '_> {
         n
     }
 
-    /// A declared result or parameter at the tail can suggest a written type.
-    /// Use the resolved binder so a shadowing declaration supplies no hint.
     fn binding_type_hint(&mut self, pat: NodeId) -> Option<TyId> {
         let binder = self.binder(pat)?;
         let tail = *self.kids(self.fd.body?).last()?;
@@ -583,7 +573,6 @@ impl Cx<'_, '_, '_> {
                 None if partial => "…".into(),
                 None => return None,
             },
-            // The core prelude spells this alias for the byte sequence in API signatures.
             TyKind::Adt(d, args)
                 if args.as_slice() == [scalar(Scalar::U8)]
                     && self.p.decls[d.index()].role == Some(Role::List)

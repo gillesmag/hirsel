@@ -1,21 +1,9 @@
-//! Ordered sets and constant maps held as sorted vectors with inline bit
-//! filters. Branch states and closure snapshots share their sorted sets until
-//! a write. Inline bitmasks reject negative lookups before touching a vector.
-//! They iterate in ascending order, as `BTreeSet` and `BTreeMap` do.
-//!
-//! Each collection carries a stamp that every change replaces with a value
-//! never handed out before, so two collections with the same stamp hold the
-//! same members: one is an unchanged copy of the other. The lemma closure keys
-//! its per-step and full fixpoint caches on these stamps.
-
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// Stamps handed out by one thread before it takes another block.
 const BLOCK: u64 = 1 << 32;
 
-/// A stamp no collection has held. Stamp `0` is the empty collection's.
 pub(super) fn fresh() -> u64 {
     static BLOCKS: AtomicU64 = AtomicU64::new(1);
     thread_local!(static LAST: Cell<u64> = const { Cell::new(0) });
@@ -31,7 +19,6 @@ pub(super) fn fresh() -> u64 {
     })
 }
 
-/// Fast 64-bit mixing hash for inline Bloom filters on `Set<T>`.
 pub(super) trait KeyHash {
     fn key_hash(&self) -> u64;
 }
@@ -50,8 +37,6 @@ fn bloom_masks(h: u64) -> (u64, u64) {
     (1u64 << (h & 63), 1u64 << ((h >> 6) & 63))
 }
 
-/// A set of `T` in ascending order, with an inline 128-bit Bloom filter for
-/// fast negative `contains` probes.
 #[derive(Clone, Debug)]
 pub(super) struct Set<T> {
     items: Rc<Vec<T>>,
@@ -93,7 +78,6 @@ impl<T: Ord + Copy + KeyHash> Set<T> {
     pub(super) fn insert(&mut self, x: T) -> bool {
         let m = bloom_masks(x.key_hash());
         if !self.bloom_hit(m) {
-            // Definitely not present; still find sorted insertion point.
             let i = self.items.partition_point(|y| *y < x);
             Rc::make_mut(&mut self.items).insert(i, x);
             self.bloom_set(m);
@@ -111,8 +95,6 @@ impl<T: Ord + Copy + KeyHash> Set<T> {
         }
     }
 
-    /// Insert `x` known not to be present in `self`, skipping the equality
-    /// binary search and bloom probe.
     #[inline]
     pub(super) fn insert_disjoint(&mut self, x: T) {
         let i = self.items.partition_point(|y| *y < x);
@@ -168,7 +150,6 @@ impl<T: Ord + Copy + KeyHash> Set<T> {
         self.stamp = fresh();
     }
 
-    /// Intersect two sorted sets, detaching shared storage only at the first removal.
     pub(super) fn intersect(&mut self, other: &Self) -> bool {
         if self.stamp == other.stamp || self.items.is_empty() {
             return false;
@@ -190,8 +171,6 @@ impl<T: Ord + Copy + KeyHash> Set<T> {
         self.stamp != stamp
     }
 
-    /// Merge a strictly ascending, deduplicated slice of elements not already
-    /// in `self` in a single O(|self| + |add|) backwards pass.
     pub(super) fn merge_disjoint_sorted(&mut self, add: &[T]) {
         if add.is_empty() {
             return;
@@ -210,8 +189,6 @@ impl<T: Ord + Copy + KeyHash> Set<T> {
         let items = Rc::make_mut(&mut self.items);
         items.reserve(add_len);
         let new_len = old_len + add_len;
-        // Extend with dummy copies (T: Copy) so we can merge backwards in-place
-        // without an extra allocation.
         items.resize(new_len, add[0]);
         let mut i = old_len;
         let mut j = add_len;
@@ -234,17 +211,11 @@ impl<T: Ord + Copy + KeyHash> Set<T> {
         self.stamp = fresh();
     }
 
-    /// The members `x` with `key(x)` equal to `k`, where `key` orders like `T`
-    /// on its leading part.
     #[inline]
     pub(super) fn run<K: Ord>(&self, k: &K, key: impl Fn(&T) -> &K) -> &[T] {
         &self.items[self.span(k, key)]
     }
 
-    /// Where `run` with the same arguments lies in `as_slice`. Uses
-    /// exponential search for the upper bound because typical runs are 1..8
-    /// elements long, avoiding a cold second `partition_point` on misses and
-    /// short runs.
     #[inline]
     pub(super) fn span<K: Ord>(&self, k: &K, key: impl Fn(&T) -> &K) -> std::ops::Range<usize> {
         let items = self.items.as_slice();
@@ -293,10 +264,6 @@ impl<'a, T> IntoIterator for &'a Set<T> {
     }
 }
 
-/// A map from `u32` value IDs to `u64` constants in ascending key order.
-/// Stores keys and values in separate contiguous vectors (16 keys per cache
-/// line) fronted by a 256-bit presence bitmask so `canon(Term::Val(v))`
-/// rejects non-constant values in 2 instructions without dereferencing `keys`.
 #[derive(Clone, Debug)]
 pub(super) struct ConstMap {
     present: [u64; 4],
@@ -411,7 +378,6 @@ impl ConstMap {
         Some(v)
     }
 
-    /// Retain only entries whose key and value match `other` in O(|self| + |other|).
     pub(super) fn intersect_eq(&mut self, other: &Self) -> bool {
         if self.stamp == other.stamp || self.keys.is_empty() {
             return false;
@@ -484,9 +450,6 @@ pub(super) enum Term {
 }
 
 impl Term {
-    /// One integer ordered as the derived order would be: every `Val` before
-    /// every `Const`, each by its number. The closure compares terms in every
-    /// probe, and one integer compares in a step.
     #[inline(always)]
     fn key(self) -> u128 {
         match self {
@@ -557,13 +520,9 @@ impl PartialOrd for Term {
     }
 }
 
-/// A relation over terms, held in both directions so the pairs with a given
-/// left or right term are one contiguous slice, fronted by inline presence
-/// and pair bitmasks that reject misses before touching the backing vectors.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Rel {
     pub(super) pairs: Set<(Term, Term)>,
-    /// Each pair, right term first.
     flipped: Set<(Term, Term)>,
     left_bits: [u64; 4],
     right_bits: [u64; 4],
@@ -572,14 +531,9 @@ pub(super) struct Rel {
     const_upper_bits: [u64; 4],
     const_lower_bits: [u64; 4],
     pair_bits: [u64; 16],
-    /// Generation bumped on any removal (`retain`/`intersect`) or bulk overflow.
     reset_gen: u32,
-    /// Monotonic insertion count since the last reset.
     insert_count: u32,
-    /// Ring buffer of `(a.term_bit(), b.term_bit())` for the last 16 inserts.
     recent: [(u8, u8); 16],
-    /// Insertion ranks for the bounded transitivity join. Ranks past the
-    /// transitivity cap are never read: any shrink resets the cursor.
     recent_ranks: [u8; 16],
 }
 
@@ -653,7 +607,6 @@ impl Rel {
         }
     }
 
-    /// Union of `left_val_bits` and `right_val_bits` (superset of every `Val(v)` in `self`).
     #[inline(always)]
     pub(super) fn term_val_bits(&self) -> [u64; 4] {
         [
@@ -712,8 +665,6 @@ impl Rel {
         (self.reset_gen, self.insert_count)
     }
 
-    /// Index the new edges of a snapshot directly. Later sorted insertions
-    /// at or below an edge move it one position to the right.
     pub(super) fn inserted_since(
         &self,
         (epoch, count): (u32, u32),
@@ -732,9 +683,6 @@ impl Rel {
         }))
     }
 
-    /// Return `(dirty_left_bits, dirty_right_bits)` for all pairs inserted
-    /// since `(epoch, count)`, or `None` if a removal happened or >16 pairs were
-    /// inserted since then.
     #[inline]
     pub(super) fn dirty_since(&self, epoch: u32, count: u32) -> Option<([u64; 4], [u64; 4])> {
         if self.reset_gen != epoch {
@@ -815,8 +763,6 @@ impl Rel {
         }
     }
 
-    /// Intersect `self` with `other` in O(|self| + |other|) without binary
-    /// searches. Returns `true` if any pair was removed.
     pub(super) fn intersect(&mut self, other: &Self) -> bool {
         if self.pairs.stamp() == other.pairs.stamp() || self.pairs.is_empty() {
             return false;
@@ -831,8 +777,6 @@ impl Rel {
         changed
     }
 
-    /// Merge a strictly ascending, deduplicated slice of pairs known not to be
-    /// in `self`, updating both `pairs`, `flipped`, and bitmasks in one pass.
     pub(super) fn merge_disjoint_sorted(&mut self, add: &[(Term, Term)]) {
         if add.is_empty() {
             return;
@@ -858,9 +802,6 @@ impl Rel {
         }
     }
 
-    /// `insert((a, c))`, searching only the pairs leaving `a`. `row` remembers
-    /// where they lie while this relation is unchanged but for its own inserts
-    /// into that row, so a run of inserts from one `a` finds the row once.
     #[inline]
     pub(super) fn insert_from(&mut self, row: &mut Option<Row>, a: Term, c: Term) -> bool {
         let r = match row {
@@ -891,7 +832,6 @@ impl Rel {
         }
     }
 
-    /// Contiguous slice of `(a, b)` pairs leaving `a`, in ascending `b` order.
     #[inline]
     pub(super) fn right_slice(&self, a: Term) -> &[(Term, Term)] {
         if !self.has_left(a) {
@@ -900,7 +840,6 @@ impl Rel {
         self.pairs.run(&a, |(x, _)| x)
     }
 
-    /// Contiguous slice of `(b, a)` pairs entering `b`, in ascending `a` order.
     #[inline]
     pub(super) fn left_slice(&self, b: Term) -> &[(Term, Term)] {
         if !self.has_right(b) {
@@ -909,20 +848,17 @@ impl Rel {
         self.flipped.run(&b, |(x, _)| x)
     }
 
-    /// Each `b` with `(a, b)` held, in order.
     #[inline]
     pub(super) fn right_of(&self, a: Term) -> impl Iterator<Item = Term> + '_ {
         self.right_slice(a).iter().map(|&(_, b)| b)
     }
 
-    /// Each `a` with `(a, b)` held, in order.
     #[inline]
     pub(super) fn left_of(&self, b: Term) -> impl Iterator<Item = Term> + '_ {
         self.left_slice(b).iter().map(|&(_, a)| a)
     }
 }
 
-/// Where the pairs leaving `from` lie in a `Rel`, as of its stamp `stamp`.
 pub(super) struct Row {
     from: Term,
     span: std::ops::Range<usize>,

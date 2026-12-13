@@ -1,9 +1,3 @@
-// MEM-24: a Columns[T] holds a List[T]'s rows and is charged as one. The same
-// seeded row operations run on a List[Row] and a Columns[Row], each under its own
-// bound; after every step the digest takes len, capacity and the bytes the bound
-// has left, and at the end every row, so the two digests agree only when rows
-// and charges do. A growth the bound refuses leaves len and the charge as they
-// were (MEM-26): each digest counts its refusals and adds 1000 for one that moved them.
 // expect: accept
 // expect: run agree(1) = true
 // expect: run agree(77) = true
@@ -36,7 +30,6 @@ fn key(r: Row) -> u64 {
     r.a + b * 7u64 + c * 13u64
 }
 
-// The bytes the enclosing bound has left: a refused probe reports them.
 fn room() -> u64 {
     let mut probe: List[u8] = list.new()
     match list.try_reserve(mut probe, 1099511627776u64) {
@@ -45,8 +38,6 @@ fn room() -> u64 {
     }
 }
 
-// The digest of `steps` seeded operations on a List; `refused` counts each refusal
-// and adds 1000 for one that changed len or the charge.
 fn list_digest(seed: u64, steps: u64) -> (u64, u64) {
     let r = bound bytes 2048 {
         let mut xs: List[Row] = list.new()
@@ -84,7 +75,6 @@ fn list_digest(seed: u64, steps: u64) -> (u64, u64) {
                 let old = list.set(mut xs, v % len, row(v + 1u64))
                 h = mix(h, key(old))
             } else if op == 6u64 && len > 0u64 {
-                // swap_remove, as List spells it.
                 let i = v % len
                 let last = option.unwrap(list.pop(mut xs))
                 if i < len - 1u64 {
@@ -130,8 +120,6 @@ fn list_digest(seed: u64, steps: u64) -> (u64, u64) {
     }
 }
 
-// One seeded step on a Columns lent `mut`: growth, row moves and column writes
-// in one activation.
 fn columns_step(mut xs: Columns[Row], s: u64, mut h: u64, mut refused: u64) {
     let op = s % 11u64
     let v = s / 16u64 % 1000u64
@@ -221,16 +209,11 @@ fn agree(seed: u64) -> bool {
     lh == ch && lr == cr && lr < 1000u64
 }
 
-// The seed meets refusals, and none of them moved len or the charge.
 fn refusals(seed: u64) -> bool {
     let (_, r) = columns_digest(seed, 400u64)
     r > 0u64 && r < 1000u64
 }
 
-// Rows that own storage, moved through generic code: each step runs on a List and
-// a Columns of Tagged[P] and returns the keys each one gave up. A row the Columns
-// loses, leaks or frees twice shows in the keys or in the bytes still admitted
-// when the run returns.
 type Tagged[P] {
     k: u64,
     p: P
@@ -271,7 +254,6 @@ fn tagged_step[P](
         return (l.k, c.k)
     }
     if op == 6u64 {
-        // swap_remove, as List spells it.
         let last = option.unwrap(list.pop(mut ys))
         let l = if i < len - 1u64 {
             list.set(mut ys, i, take last).k

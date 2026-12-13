@@ -1,7 +1,3 @@
-//! Stack backing for small String copies in immutable locals. A local or its
-//! directly constructed record may only be passed to named view parameters.
-//! The existing lent-frame record lets ordinary cleanup find the original payer.
-
 use super::*;
 use hirsel_core_layout::{FRAME_LIST_BYTES, FRAME_LIST_LINK_BYTES};
 

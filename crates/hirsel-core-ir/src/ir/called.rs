@@ -1,12 +1,6 @@
-//! Executable reach after semantic revisions have been computed. In a closed
-//! image a descriptor needs its code only if an entered indirect call can use
-//! its convention. Its identity and revision remain observable independently.
 use crate::*;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Apply only when all external entry points are in `roots`. Leave the image
-/// intact if an entered operation can hand application code to another image
-/// or to a runtime callback outside the typed call graph.
 pub fn retain(module: &mut Module, mut roots: Vec<FuncId>) {
     if module.functions.iter().any(|f| f.pack_export) {
         return;
@@ -23,8 +17,6 @@ pub fn retain(module: &mut Module, mut roots: Vec<FuncId>) {
     {
         return;
     }
-    // Engines enter finalizers from drop recipes. Clone and codec hooks in
-    // type metadata are selected by the front and appear as ordinary calls.
     roots.extend(
         module
             .types
@@ -87,9 +79,6 @@ pub fn retain(module: &mut Module, mut roots: Vec<FuncId>) {
             continue;
         }
         module.functions[i].body = if described.contains(&f) {
-            // Keep a distinct code symbol and the original source revision.
-            // Some adapter revisions are resolved by inspecting the direct call
-            // in their body before we remove it.
             let revision = module.revision_root(f);
             module.descriptor_revisions.insert(f, revision);
             let sig_id = module.functions[i].signature;

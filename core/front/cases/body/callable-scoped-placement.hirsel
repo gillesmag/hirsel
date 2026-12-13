@@ -1,4 +1,3 @@
-// FORM87: one environment per literal in the innermost owning activation.
 // expect: run nested() = 19
 // expect: run twice_nested() = 19
 // expect: run looped() = 22

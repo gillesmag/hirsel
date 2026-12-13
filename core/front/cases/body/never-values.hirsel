@@ -1,14 +1,6 @@
 // expect: run opt() = 4
 // expect: run res() = 8
 // expect: run both() = 3
-// LANG-10 / core.md built-in types: `Never` is plain, key and ordered, of size 0, with no
-// values. A binder of type Never (a parameter, a payload) cannot be bound, so a read of
-// it ends the path: `a == b`, `a < b`, `1 + a`, `let x: u64 = a` and a tail `a` lower
-// to an unreachable end (FORM #31a) instead of halting emission or returning no value.
-// A Never field takes no bytes, so Option[Never] and Result[u64, Never] hold only their
-// other arm. Hand-derived: opt's
-// None arm gives 4; res(Ok(7)) gives 7 + 1; both() is pick(None) = 1 plus take_res(Ok(1))
-// = 2. Functions taking a Never cannot be called, so they are checked and emitted only.
 fn eq(a: Never, b: Never) -> bool {
     a == b
 }

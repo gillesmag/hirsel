@@ -1,4 +1,4 @@
-// OWN-12: assignment needs a writable place; a `let` binding is not one (Q14).
+// OWN-12: assignment needs a writable place; a `let` binding is not one.
 // expect: refuse OWN-12 at 5:3
 fn f(x: u8) -> u8 {
   let y = x

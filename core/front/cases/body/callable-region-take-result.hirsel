@@ -1,6 +1,3 @@
-// MEM-1 / OWN-3 / MEM-6: take copies a Region and preserves its root.
-// Both calls allocate in outer; the unused inner argument must not become the
-// result's root. Three Stamps with n=11 give 33 after inner closes.
 // expect: accept
 // expect: run witness() = 1
 // expect: run agreement() = 33

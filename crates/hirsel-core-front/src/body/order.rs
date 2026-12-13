@@ -1,13 +1,9 @@
-//! A body's instructions in canonical order.
 use super::*;
 
-/// Lay out emitted instructions in block order after control-flow construction.
 pub(super) fn order_instructions(b: &mut Body) {
     order_with_entry(b, &mut Vec::new(), None);
 }
 
-/// Prepend entry setup as the block table is flattened so its old instructions
-/// and source anchors need only be moved once.
 pub(super) fn order_with_entry(b: &mut Body, setup: &mut Vec<Inst>, anchor: Option<Anchor>) {
     let mut start = 0;
     if setup.is_empty()
@@ -35,8 +31,6 @@ pub(super) fn order_with_entry(b: &mut Body, setup: &mut Vec<Inst>, anchor: Opti
         for block in &mut b.blocks {
             let (start, len) = (block.insts.start as usize, block.insts.len as usize);
             let at = insts.len() as u32;
-            // The emitter gives every instruction to one block. Move it once rather
-            // than dispatching Inst::clone for every variant during this permutation.
             insts.extend(b.insts[start..start + len].iter_mut().map(|inst| {
                 std::mem::replace(
                     inst,
@@ -75,7 +69,6 @@ impl Cx<'_, '_, '_> {
             anchor: None,
             decision: false,
         });
-        // Replaced when the block ends; every block made is started and ended.
         self.b.terminators.push(Terminator::Propagate);
         BlockId(self.b.blocks.len() as u32 - 1)
     }
@@ -88,7 +81,6 @@ impl Cx<'_, '_, '_> {
     pub(super) fn end(&mut self, term: Terminator, n: Option<NodeId>) {
         self.end_block(term, n, false);
     }
-    /// End the block with a source decision at `n` (`Block::decision`).
     pub(crate) fn decide(&mut self, term: Terminator, n: NodeId) {
         self.end_block(term, Some(n), true);
     }
@@ -105,8 +97,6 @@ impl Cx<'_, '_, '_> {
         blk.anchor = anchor;
         self.b.terminators[c.index()] = term;
     }
-    /// Blocks end in visit order, which is not block order (a join is made before the
-    /// arms that reach it end); a body's instructions are laid out in block order.
     pub(super) fn block_order(&mut self) {
         let anchor = self.anchor(self.header);
         order_with_entry(&mut self.b, &mut self.entry_setup, anchor);

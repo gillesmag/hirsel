@@ -1,13 +1,9 @@
-//! Lower-case hexadecimal encoding shared by store, launch and diagnostic paths.
-
-/// Encode bytes as lower-case hexadecimal.
 pub fn encode(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len() * 2);
     write(bytes, &mut out).expect("writing to String");
     out
 }
 
-/// Decode hexadecimal in either case. `None` means an odd length or a non-hex digit.
 pub fn decode(text: &str) -> Option<Vec<u8>> {
     let bytes = text.as_bytes();
     if !bytes.len().is_multiple_of(2) {
@@ -20,7 +16,6 @@ pub fn decode(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Decode exactly 32 bytes encoded as lowercase hexadecimal.
 pub fn decode_lower_32(text: &str) -> Option<[u8; 32]> {
     if text.len() != 64 || text.bytes().any(|byte| byte.is_ascii_uppercase()) {
         return None;

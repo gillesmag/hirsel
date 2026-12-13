@@ -1,8 +1,6 @@
 use super::*;
 use std::sync::OnceLock;
 
-/// Source ABI before sealing. Declaration signatures are stored once per
-/// program, with type demands in source order. Every body binds its own rows.
 #[derive(Default)]
 pub(crate) struct SignatureRecipes(OnceLock<Box<[OnceLock<Box<SignatureRecipe>>]>>);
 
@@ -24,7 +22,6 @@ use crate::layout::CarriedShape;
 enum RowDemand {
     Fixed(TyId),
     Row(TyId),
-    /// A pointer passed under the mode, or returned (`Take`).
     Ptr(TyId, Mode),
     MutPtr(TyId),
     Region,
@@ -361,7 +358,6 @@ impl SignatureRows {
                 }
             }
         }
-        // A later refusal must still demand the earlier parameter layouts.
         if self.refused {
             return Err(UNBUILT);
         }
@@ -377,7 +373,6 @@ impl SignatureRows {
     }
 }
 
-/// The type whose row supplies a place and its source carriage.
 fn carriage(p: &Program, t: &impl TyRead, mut ty: TyId) -> Option<(TyId, CarriedShape)> {
     while let TyKind::Anchored(inner, _) | TyKind::View(inner) = *t.kind(ty) {
         ty = inner;
@@ -393,8 +388,6 @@ fn address(loan: Loan) -> Param {
 }
 
 impl Emitter {
-    /// The CoreIR signature of the program's function `f`, or the gap that
-    /// keeps it from having one.
     pub fn signature(&mut self, p: &Program, f: usize) -> Result<Signature, &'static str> {
         let mut t = Local::with_program(p);
         self.signature_inst(p, &mut t, f, &[]).map(|(sig, _)| sig)

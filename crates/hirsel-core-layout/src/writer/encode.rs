@@ -1,6 +1,3 @@
-//! Checked encoding tables for streaming writer leaves, inline fields, and FixedSpan.
-//! Every instruction is a sequence of little-endian u64 words compiled from the
-//! validated layout so no guest code supplies offsets, sizes, or skip counts.
 use crate::{Body, Encoding, FieldTy, Layout, RecipeRow, Repr, Row, Scalar, Tag, TypeRef};
 
 pub const KIND_PLAIN: u64 = 0;
@@ -285,8 +282,6 @@ fn word_at(table: &[u8], index: usize) -> Option<u64> {
     Some(u64::from_le_bytes(bytes))
 }
 
-/// Run a compiled plain-encoding program from `pc` until `OP_END`.
-/// Returns `Some(())` on valid encoding, `None` on invalid bits/tag/table.
 pub fn run_plain(
     table: &[u8],
     mut pc: usize,
@@ -388,8 +383,6 @@ pub fn run_plain(
     }
 }
 
-/// Execute a compiled value table against a live root reservation.
-/// Handles KIND_PLAIN, KIND_TEXT (UTF-8 validated), and KIND_FIXED_SPAN (checked stride).
 #[allow(clippy::too_many_arguments)]
 pub fn emit_value(
     table: &[u8],

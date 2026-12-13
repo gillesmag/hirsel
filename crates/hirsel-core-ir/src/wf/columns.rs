@@ -18,8 +18,6 @@ pub(super) fn field_wf(
     | F::Link(t) = field
         && let Some(row) = shapes.get(t.index())
     {
-        // SCOPE-1: a scoped row's borrows live only in frames, so it sits inline
-        // only in another scoped row and under no holder.
         refuse(
             row.repr != Repr::Scoped || scoped && matches!(field, F::Inline(_)),
             RefusalKind::ScopedEscape,

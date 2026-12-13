@@ -1,4 +1,3 @@
-// LANG-13: a plain function fits a scoped callable of the same signature.
 fn invoke[R](f: scoped[view] fn() -> R) -> R {
     f()
 }

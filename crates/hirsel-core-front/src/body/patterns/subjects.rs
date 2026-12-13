@@ -8,8 +8,6 @@ pub(super) enum SubjectUse {
 }
 
 impl<'c, 'a> Cx<'c, 'a, '_> {
-    /// A value used as a scrutinee is read in place. Only `take`, a destructuring
-    /// let, or the selected arm's take bindings consume a source slot (OWN-15).
     pub(super) fn subject(&mut self, n: NodeId, how: SubjectUse, want: Option<Want>) -> Subject {
         let at = match self.place(n) {
             Ok(at) => at,
@@ -67,8 +65,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             if !matches!(self.t.kind(ty), TyKind::Anchored(..))
                 && self.type_kind(ty) == Kind::Region
             {
-                // A bare stable parameter is a view for this call. Payloads retain
-                // that view's anchor even when its region is not named in the type.
                 let name = self.slot_name(at.place.slot);
                 let root = self
                     .fd
@@ -119,7 +115,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             writable: false,
         }
     }
-    /// Whether a written pattern has a `mut` binding, before it is typed.
     pub(super) fn writes_mut_binding(&self, n: NodeId) -> bool {
         self.kind(n) == NodeKind::MutPattern
             || self.kids(n).iter().any(|&k| self.writes_mut_binding(k))

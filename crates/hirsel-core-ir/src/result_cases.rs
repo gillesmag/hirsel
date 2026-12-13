@@ -1,4 +1,3 @@
-//! Cases carried by normal Result returns. A raised failure is a separate edge.
 use crate::extent::result_provenance;
 use crate::{native_layout::is_result, *};
 use hirsel_core_layout::{Fixed, Layout, RecipeRow, case_word};
@@ -7,7 +6,6 @@ const OK: u8 = 1;
 const ERROR: u8 = 2;
 const BOTH: u8 = OK | ERROR;
 
-/// The cases each function can return from this module.
 #[derive(serde::Serialize)]
 pub struct ResultCases(Vec<u8>);
 
@@ -55,8 +53,6 @@ impl ResultCases {
             callers[f.index()].push(variant.body.index());
             callers[variant.body.index()].push(f.index());
         }
-        // A least fixed point: only a reachable construction or opaque source
-        // can introduce a case, even across a cycle of mutually recursive calls.
         while let Some(i) = pending.pop() {
             let Some(plan) = &plans[i] else {
                 continue;
@@ -73,8 +69,6 @@ impl ResultCases {
         Self(cases)
     }
 
-    /// The cases of another module whose function `j` is `functions[j]` of
-    /// the module these are the cases of.
     pub fn project(&self, functions: &[FuncId]) -> Self {
         Self(functions.iter().map(|f| self.0[f.index()]).collect())
     }
@@ -180,8 +174,6 @@ impl<'a> Places<'a> {
                 _ => escapes[root] = true,
             }
         }
-        // A typed mutable loan may overwrite the tag. The escape checker also
-        // handles opaque and by-value pointer arguments.
         for call in &body.calls {
             let sig = &module.signatures[call.signature.index()];
             let args = call.args.get(&body.pools.args).unwrap();
@@ -372,7 +364,6 @@ impl<'a> Places<'a> {
                     _ => {}
                 }
                 if let Some(fail) = inst.fail(body) {
-                    // A failure can leave a written place incomplete.
                     if let Some((i, _)) = written {
                         state[i] = BOTH;
                     }

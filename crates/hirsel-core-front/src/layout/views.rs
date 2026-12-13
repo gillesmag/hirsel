@@ -1,7 +1,5 @@
 use super::*;
 
-/// A view is a distinct generic argument. Its holder borrows the target's
-/// field representation, while a parameter passes the target's own bytes.
 pub(crate) fn view_row(shapes: &mut Vec<Row>, names: &mut ShapeNames, target: TypeRef) -> TypeRef {
     let source = &shapes[target.index()];
     let name = format!("View[{}]", source.name);
@@ -45,12 +43,9 @@ pub(crate) fn view_target(shape: &Shape) -> Option<TypeRef> {
     Some(target)
 }
 
-/// The field holding a view of a value held as `inner`: its bytes again when `inner`
-/// already is a view.
 pub(crate) fn view_field(inner: FieldTy) -> FieldTy {
     match inner {
         FieldTy::View(_) => inner,
-        // A view of a buffer is a view of what it holds: the same bytes, read-only.
         FieldTy::Mut(held) => FieldTy::View(held),
         _ => FieldTy::View(Box::new(inner)),
     }

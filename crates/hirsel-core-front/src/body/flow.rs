@@ -1,4 +1,3 @@
-//! Source facts consumed while determining a flow body's PROG-9 reach.
 use super::*;
 use crate::decls::{H_CAPABILITY, H_RESOURCE, holds_components};
 use hirsel_core_resolve::Site;
@@ -8,27 +7,21 @@ pub struct Facts {
     pub waits: bool,
     pub stages: Vec<(Site, hirsel_core_ir::RevisionRoot)>,
     pub violations: Vec<Violation>,
-    /// The first operation of a body without `noalloc` that may admit (LANG-8).
     pub admits: Option<Admit>,
-    /// A `noalloc` body's refused calls of functions of its own package, each at its
-    /// refusal's site: the driver adds the callee's reach to that diagnostic.
     pub noalloc_calls: Vec<(Site, DefPath)>,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Admit {
     pub at: Site,
-    /// `what` names a called function; otherwise it is the operation as a verb phrase.
     pub call: bool,
     pub what: String,
-    /// The called function, when its body is in the same package.
     pub through: Option<DefPath>,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Violation {
     pub at: u32,
-    /// The type parameters whose arguments make it a violation; empty when it always is.
     pub when: crate::ParamSet,
     pub message: String,
 }
@@ -41,7 +34,6 @@ impl Cx<'_, '_, '_> {
         message: impl FnOnce(&Self) -> String,
     ) {
         let at = self.span(n).start;
-        // Keep the earliest witness for a fixed violation or a set of parameters.
         let violations = &self.out.flow.violations;
         let found = violations.iter().position(|v| v.when == when);
         if found.is_some_and(|i| violations[i].at <= at) {

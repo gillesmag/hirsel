@@ -1,6 +1,4 @@
 // expect: accept
-// OWN-15: an opaque resource payload is lent `mut` to a waiting provider call in
-// place; the option stays its owner and closes it afterwards.
 type Reader {
     file: Option[HostFile],
     buf: Bytes

@@ -25,7 +25,6 @@ fn compact_references_use_typed_locator_fields() {
     };
     let r = compute(&[blob.clone(), located(FieldTy::Inline(TypeRef(0)))]).unwrap();
     assert_eq!((fixed(&r[1]).size, r[1].logical_size), (32, Some(16)));
-    // A locator names compact data (#63): a scalar or a native own type is not that.
     let own = record("O", Repr::Own, vec![field("n", u(Scalar::U8))]);
     for target in [u(Scalar::U64), FieldTy::Inline(TypeRef(2))] {
         assert!(matches!(
@@ -118,7 +117,6 @@ fn text_display_reads_only_the_selected_window_at_its_carried_width() {
 fn indexed_writer_skips_only_the_headers_of_the_active_case_at_the_carried_width() {
     use crate::writer::extent::{skip, table};
     use std::cell::Cell;
-    // The open parent can have a different width than this nested element.
     let row = variant(
         "Item",
         Repr::Compact(Width::U32),
@@ -145,7 +143,7 @@ fn indexed_writer_skips_only_the_headers_of_the_active_case_at_the_carried_width
         word(payload as u64);
         word(2048);
         bytes.resize(bytes.len() + 2048, b'a');
-        bytes.extend_from_slice(&0u64.to_le_bytes()[..w]); // second Text is empty
+        bytes.extend_from_slice(&0u64.to_le_bytes()[..w]);
         bytes.extend_from_slice(&0u64.to_le_bytes()[..w]);
         bytes.extend_from_slice(&(2048 + w as u64).to_le_bytes()[..w]);
         let second = bytes.len() as u64;
@@ -153,7 +151,7 @@ fn indexed_writer_skips_only_the_headers_of_the_active_case_at_the_carried_width
         bytes.extend_from_slice(&3u64.to_le_bytes()[..w]);
         bytes.extend_from_slice(b"abc");
         let end = bytes.len() as u64;
-        bytes.push(0xff); // uncommitted sibling
+        bytes.push(0xff);
         let reads = Cell::new(0);
         let read = |at, n| {
             assert!(at + n as u64 <= end);
@@ -163,7 +161,7 @@ fn indexed_writer_skips_only_the_headers_of_the_active_case_at_the_carried_width
             u64::from_le_bytes(word)
         };
         assert_eq!(skip(&plan, width.bytes(), 0, end, read), Some(second));
-        assert_eq!(reads.get(), 3); // active tag, child count, payload byte length
+        assert_eq!(reads.get(), 3);
         assert_eq!(skip(&plan, width.bytes(), second, end, read), Some(end));
         assert_eq!(reads.get(), 5);
         assert_eq!(skip(&plan, width.bytes(), 0, second - 1, read), None);

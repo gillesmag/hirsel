@@ -1,18 +1,3 @@
-// OWN-8, OWN-10, OWN-15, LANG-6: a scrutinee's view freezes its anchors while the
-// patterns and guards are tested. In the arm chosen, only a binding that reaches the view
-// keeps them frozen, so an `else`, a `None` or `_` arm, a `let .. else` block and a
-// `while let` body that binds nothing from the view may write the map it views. A checker
-// that kept the view live through the whole construct refuses every function here.
-// Hand-derived: seeded() maps 1 -> "one" (3 bytes); a miss inserts "fresh" (5 bytes).
-// if_let, matched, let_else: the first lookup gives 3 on a hit, 0 on a miss; the second
-// finds "one" or "fresh": 1 -> 3 * 10 + 3 = 33, 2 -> 0 * 10 + 5 = 5.
-// nested: k misses and k + 1 hits "one" at k == 0; at k == 5 both miss and the inner
-// `else` inserts "fresh": 0 -> 33, 5 -> 5.
-// replaced, and kept after a `let .. else` that binds nothing: a hit overwrites k with
-// "fresh" and gives 1: 1 -> 1 * 10 + 5 = 15; 2 -> 0.
-// drained: the body removes k once: 1 -> 1 * 10 + 0 = 10; 2 -> 0.
-// taken (Figments egress): the binding is a copied width, so the branch may take `s`:
-// 1 -> "abc" = 3; 0 -> "none" = 4.
 // expect: run if_let(1) = 33
 // expect: run if_let(2) = 5
 // expect: run matched(1) = 33

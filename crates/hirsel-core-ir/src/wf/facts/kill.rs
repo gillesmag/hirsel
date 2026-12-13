@@ -1,13 +1,7 @@
-//! Memory-fact kills for writes and calls (COREIR-POINTER-PROVENANCE §4.2).
-
 use super::*;
 
 impl Analysis<'_> {
     pub(super) fn kill_cursors(&self, st: &mut State, inst: &Inst) {
-        // Slot numbers below slots.len() name private locals. The remaining
-        // roots are snapshots of direct exclusive scalar parameters. A write,
-        // possible alias or escape ends all such bindings, even on a call's
-        // failure path. Only SSA equalities between earlier reads survive.
         if !st.mem.slot_u64.is_empty()
             && !matches!(
                 inst,
@@ -48,14 +42,10 @@ impl Analysis<'_> {
         (!pl.cut && pl.steps.is_empty() && (private || cursor)).then_some(pl.root)
     }
 
-    /// Kill memory facts per §4.2's three-clause rule for a write to `written`.
     pub(super) fn kill_write(&self, st: &mut State, written: AddressId, write_kind: WriteKind) {
         self.kill_write_from(st, written, write_kind, false);
     }
 
-    /// As [`Self::kill_write`] for a write of a run of elements or bytes from
-    /// `written`: it may reach past the element `written` names, so it kills the
-    /// case of every element of the sequence or array `written` is in.
     pub(super) fn kill_ranged_write(&self, st: &mut State, written: AddressId) {
         self.kill_write_from(st, written, WriteKind::General, true);
     }
@@ -70,8 +60,6 @@ impl Analysis<'_> {
         let w_pl = &self.addr_pl[written.index()];
         let w_ty = self.b.addresses[written.index()].ty;
 
-        // Kill must-facts (`cases`, `case_vals`, `carrier_words`, `pending_grow`),
-        // keyed by exact elements unless the write spans a range of elements/bytes.
         let w_exact = if ranged {
             w_pl
         } else {
@@ -86,7 +74,6 @@ impl Analysis<'_> {
                 if !overlap(w_exact, p) {
                     return false;
                 }
-                // Clause 1: a write strictly below `p` (into a `CaseField` of `p`) does not kill `Case(p, k)`.
                 if is_strictly_below_variant(w_exact, p) {
                     return false;
                 }
@@ -95,9 +82,6 @@ impl Analysis<'_> {
             if overlap(w_exact, p) {
                 return true;
             }
-            // Clause 3: different root. Distinct direct local slots and entry
-            // address parameters do not share memory, nor does any private slot
-            // share memory with a different root.
             if we_priv || self.is_private(p) || (we_direct && self.is_direct_slot_or_param(p)) {
                 return false;
             }
@@ -112,15 +96,12 @@ impl Analysis<'_> {
         st.mem
             .case_vals
             .retain(|_, (p, var_ty)| !kills_variant(p, *var_ty));
-        // A Live fact dies with any write that may reach its entry's `meta`.
         let we_excl = self.is_exclusive_param(w_exact);
         let kills_entry = |p: &Pl| -> bool {
             let meta = live::meta_of(p);
             if w_exact.root == meta.root || overlap(w_exact, &meta) {
                 return overlap(w_exact, &meta);
             }
-            // A `dest` or `mut` parameter's own bytes overlap no other argument's
-            // place, nor anything the body reaches from another root (Loans).
             if we_priv
                 || we_excl
                 || self.is_private(p)
@@ -136,7 +117,6 @@ impl Analysis<'_> {
         st.mem.live.retain(|p| !kills_entry(p));
         st.mem.meta_vals.retain(|_, p| !kills_entry(p));
 
-        // Kill `carrier_words` and `pending_grow`.
         let w_storage = &self.addr_storage[written.index()];
         let inside_carrier_storage = |c_pl: &Pl| -> bool {
             let matches_acc = |acc: &StorageAccess| match acc {
@@ -194,8 +174,6 @@ impl Analysis<'_> {
         }
     }
 
-    /// Forget every memory fact a run of unknown code may falsify: all but a private
-    /// slot's.
     pub(super) fn forget_shared(&self, st: &mut State) {
         self.forget_shared_except_lengths(st, false);
     }
@@ -262,15 +240,11 @@ impl Analysis<'_> {
     }
 
     pub(super) fn kill_call(&self, st: &mut State, call: &CallSite) {
-        // On a backedge a read-only leaf cannot change a direct header.
-        // Re-establish this from the actual body during pre-op replay.
-        // All other shared facts and all unknown calls keep clause 2.
         self.forget_shared_except_lengths(st, self.preop && self.read_only_leaf(call));
         st.mem
             .pending_grow
             .retain(|_, (c_pl, _)| self.is_private(c_pl));
 
-        // Clause 1: mut / take / dest address arguments also kill overlapping facts.
         let sig = &self.m.signatures[call.signature.index()];
         let args = call.args.get(&self.b.pools.args).unwrap_or_default();
         let skip = usize::from(matches!(call.callee, Callee::Closure(_)));

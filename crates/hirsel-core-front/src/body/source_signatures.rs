@@ -39,8 +39,6 @@ fn normalize_abi(sig: &Signature, abi: scalar_abi::SignatureAbi) -> scalar_abi::
     }
 }
 
-/// Source conventions survive physical sealing. Generated fixed-ABI glue has the
-/// same source and physical convention, recorded unchanged here.
 #[derive(Default)]
 pub(crate) struct SourceSignatures {
     functions: Vec<Option<SigId>>,
@@ -119,9 +117,6 @@ impl SourceSignatures {
 }
 
 impl Emitter {
-    /// Convert every concrete signature to its rows' carriage at the boundary (FORM
-    /// #78), once all of a module's bodies are emitted: before the module is published
-    /// or its instances are filled.
     pub fn seal(&mut self) {
         scalar_abi::seal(
             &mut self.module,
@@ -140,7 +135,6 @@ impl Emitter {
         self.source_signatures
             .intern(&mut self.module.signatures, s, abi)
     }
-    /// A source body is emitted in this convention; `seal` alone converts it.
     pub fn source_signature(&self, function: FuncId) -> SigId {
         self.source_signatures
             .get(function)
@@ -181,16 +175,12 @@ impl Emitter {
         self.computed_statics.clear();
     }
 
-    /// Take the emitted module and reset all per-body tables while retaining
-    /// backing allocations for the next body on this worker thread.
     pub fn take_module_and_reset(&mut self) -> Module {
         let module = std::mem::take(&mut self.module);
         self.reset_tables();
         module
     }
 
-    /// Clear the emitted module and all per-body tables while keeping all
-    /// `Module` and `Body` backing allocations for the next body on this worker thread.
     pub fn clear_module_and_reset(&mut self) {
         if let Some(body) = self.module.clear_keep_capacity()
             && self

@@ -1,36 +1,11 @@
-; Destination allocation refusals close the region, then explicitly unwrap Capacity.
-; CoreIR sample, family: compact sequences written in place (MEM-4, MEM-9, MEM-12 at spec
-; 6ef88514), lowered as the crate docs' "Compact data" says: a blob is a region block
-; of a 16-byte engine header (used bytes, then W) and the data; every blob byte is
-; reached through a `byte` step; `finish_trim` is `trim`; identities come from
-; `rt.dest_id`.
-;
-; Source (package samples@0, module seq):
-;   @compact(u32) type J = Null | Arr(SeqSpan[J])
-;   f0: build_stream_in(r, bytes n, w) whose writer emits Arr, then appends k Nulls and
-;       closes; finish_trim; returns (status, count, byte length, used, room left)
-;   f1: dest.put of a literal holding one Link child that is from this destination or
-;       (foreign) from another one, into a destination with n bytes left
-;   f2: build_stream_in of a root IndexedSpan[u16] (W = u64) of k elements 0, 7, 14, ..,
-;       closed, finish_trim, then indexed.get(s, 2)
-; Status 0 is Ok, 1 is Error(Overflow) (a value, not a failure). The room left is read
-; by a probe allocation the root limit refuses (MEM-22).
-;
-; Behaviour, derived by hand. J's Arr is tag 1 (1 byte), count and byte length (4 + 4),
-; then one tag byte per Null: 9 + k bytes. The charge is round8(n) until finish_trim
-; lowers it to round8(used) (MEM-24).
 ; run limit 1000: f0(3, 64) -> 0, 3, 3, 12, 984 | used 0    ; 64 charged, trimmed to 16
 ; run limit 1000: f0(0, 9) -> 0, 0, 0, 9, 984 | used 0      ; an empty Arr fills 9 exactly
 ; run limit 1000: f0(3, 10) -> 1, 1, 0, 0, 984 | used 0     ; the second Null does not fit
 ; run limit 1000: f0(3, 8) -> 1, 0, 0, 0, 992 | used 0      ; the header does not fit
-; A Link is 4 bytes at W = u32; the identity check comes before the size check:
 ; run: f1(true, 0) -> fail Bounds    ; foreign and too big: Bounds, not Overflow
 ; run: f1(true, 64) -> fail Bounds
 ; run: f1(false, 0) -> 1
 ; run: f1(false, 4) -> 0
-; IndexedSpan[u16] of 3 at W = u64: count and length 16, elements 6 (length 6), then a
-; trailer of 3 offsets 0, 2, 4 (24 bytes), checked whole before the first is stored:
-; used 46. get(s, 2) loads offset 4, then the element there: 14.
 ; run limit 1000: f2(3, 64) -> 0, 46, 14 | used 0
 ; run limit 1000: f2(3, 46) -> 0, 46, 14 | used 0           ; the trailer fits exactly
 ; run limit 1000: f2(3, 40) -> 1, 0, 0 | used 0             ; the elements fit, the trailer not
@@ -48,13 +23,13 @@ inst n2 = samples@0/seq/indexed [] []
 fn f0 = n0 g0 {
   slot s0 = t0
   addr a0 = s0 : t0
-  addr a1 = a0 field 0 deref byte v7 : u8   ; the root's tag, the first data byte
-  addr a2 = a0 field 0 deref byte v18 : u8  ; the element at the cursor
-  addr a3 = a0 field 0 deref byte v13 : u32 ; the sequence's count
-  addr a4 = a0 field 0 deref byte v29 : u32 ; its byte length
-  addr a5 = a0 field 0 deref byte v12 : u64 ; header: used bytes
-  addr a6 = a0 field 0 deref byte v31 : u64 ; header: W
-  addr a7 = a0 field 0 deref byte v36 : u32 ; the byte length, found through the header's W
+  addr a1 = a0 field 0 deref byte v7 : u8
+  addr a2 = a0 field 0 deref byte v18 : u8
+  addr a3 = a0 field 0 deref byte v13 : u32
+  addr a4 = a0 field 0 deref byte v29 : u32
+  addr a5 = a0 field 0 deref byte v12 : u64
+  addr a6 = a0 field 0 deref byte v31 : u64
+  addr a7 = a0 field 0 deref byte v36 : u32
   addr a8 = a0 field 0 seq data : ptr p1
 b0(v0: u64, v1: u64):
   live s0
@@ -63,9 +38,9 @@ b0(v0: u64, v1: u64):
   v3: u64 = const 7
   v4: u64 = add v1, v3
   v5: u64 = const 18446744073709551608
-  v6: u64 = bitand v4, v5              ; round8(n)
+  v6: u64 = bitand v4, v5
   v7: u64 = const 16
-  v8: u64 = add v1, v7                 ; the header and n bytes; also the end
+  v8: u64 = add v1, v7
   v9: ptr p1, v10: u64, v11: u64 = alloc region v8 align 8 charge v6 in v2
   v48: ptr p1 = const 0x0
   v49: bool = ne v9, v48
@@ -74,14 +49,14 @@ b1:
   carrier a0 block v9, v8, v8
   v12: u64 = const 0
   v13: u64 = const 17
-  v14: bool = le v13, v8               ; the tag, before it is written
+  v14: bool = le v13, v8
   branch v14, b2, b7(v12)
 b2:
   address a1
   v15: u8 = const 1
-  store a1, v15                        ; Arr
+  store a1, v15
   v16: u64 = const 25
-  v17: bool = le v16, v8               ; the count and byte length, reserved
+  v17: bool = le v16, v8
   branch v17, b3(v16, v12), b7(v12)
 b3(v18: u64, v19: u64):
   v20: bool = lt v19, v0
@@ -89,16 +64,16 @@ b3(v18: u64, v19: u64):
 b4:
   v21: u64 = const 1
   v22: u64 = add v18, v21
-  v23: bool = le v22, v8               ; the element's byte, before it is written
+  v23: bool = le v22, v8
   branch v23, b5, b7(v19)
 b5:
   address a2
   v24: u8 = const 0
-  store a2, v24                        ; Null
-  v25: u64 = add v19, v21              ; the count advances once the element is complete
+  store a2, v24
+  v25: u64 = add v19, v21
   jump b3(v22, v25)
 b6:
-  v26: u64 = sub v18, v16              ; the elements' byte length
+  v26: u64 = sub v18, v16
   v27: u32 = truncate v19
   v28: u32 = truncate v26
   address a3
@@ -106,7 +81,7 @@ b6:
   v29: u64 = const 21
   address a4
   store a4, v28
-  v30: u64 = sub v18, v7               ; used
+  v30: u64 = sub v18, v7
   address a5
   store a5, v30
   v31: u64 = const 8
@@ -117,13 +92,13 @@ b6:
   v34: u64 = bitand v33, v5
   address a8
   v52: ptr p1 = read a8
-  trim v52 in v2 entry v11 from v6 charge v34                   ; finish_trim refunds round8(n) - round8(used)
+  trim v52 in v2 entry v11 from v6 charge v34
   v35: u64 = read a6
   v36: u64 = add v13, v35
   v50: u64 = add v36, v32
   v51: bool = le v50, v8
   branch v51, b9, b8
-b7(v42: u64):                          ; Overflow: nothing published, round8(n) stays
+b7(v42: u64):
   v43: u64 = const 18446744073709551615
   v44: u64 = const 8
   v45: ptr p1, v46: u64 = alloc for seq u8 capacity v44 align 8 charge v43
@@ -140,24 +115,24 @@ b9:
   v37: u32 = read a7
   v38: u64 = widen v37
   v39: u64 = const 18446744073709551615
-  v40: ptr p1, v41: u64 = alloc for seq u8 capacity v31 align 8 charge v39   ; refused: v41 is the room
+  v40: ptr p1, v41: u64 = alloc for seq u8 capacity v31 align 8 charge v39
   region_close v2
   dead s0
   return v12, v19, v38, v30, v41
 }
 fn f1 = n1 g2 {
 b0(v0: bool, v1: u64):
-  v2: u64 = call rt.dest_id g1 ()      ; the destination the child came from
-  v3: u64 = call rt.dest_id g1 ()      ; the destination being written
+  v2: u64 = call rt.dest_id g1 ()
+  v3: u64 = call rt.dest_id g1 ()
   branch v0, b1(v2), b1(v3)
-b1(v4: u64):                           ; the child's identity
+b1(v4: u64):
   v5: bool = ne v4, v3
   branch v5, b2, b3
 b2:
   raise bounds
 b3:
   v6: u64 = const 4
-  v7: bool = lt v1, v6                 ; then the size: one Link at W = u32
+  v7: bool = lt v1, v6
   branch v7, b4, b5
 b4:
   v8: u64 = const 1
@@ -169,14 +144,14 @@ b5:
 fn f2 = n2 g3 {
   slot s0 = t0
   addr a0 = s0 : t0
-  addr a1 = a0 field 0 deref byte v15 : u16 ; the element at the cursor
-  addr a2 = a0 field 0 deref byte v31 : u64 ; the trailer entry being stored
-  addr a3 = a0 field 0 deref byte v7 : u64  ; the count
-  addr a4 = a0 field 0 deref byte v36 : u64 ; the byte length
-  addr a5 = a0 field 0 deref byte v12 : u64 ; header: used bytes
-  addr a6 = a0 field 0 deref byte v38 : u64 ; header: W
-  addr a7 = a0 field 0 deref byte v46 : u64 ; get: trailer entry 2
-  addr a8 = a0 field 0 deref byte v48 : u16 ; get: the element it locates
+  addr a1 = a0 field 0 deref byte v15 : u16
+  addr a2 = a0 field 0 deref byte v31 : u64
+  addr a3 = a0 field 0 deref byte v7 : u64
+  addr a4 = a0 field 0 deref byte v36 : u64
+  addr a5 = a0 field 0 deref byte v12 : u64
+  addr a6 = a0 field 0 deref byte v38 : u64
+  addr a7 = a0 field 0 deref byte v46 : u64
+  addr a8 = a0 field 0 deref byte v48 : u16
   addr a9 = a0 field 0 seq data : ptr p1
 b0(v0: u64, v1: u64):
   live s0
@@ -185,9 +160,9 @@ b0(v0: u64, v1: u64):
   v3: u64 = const 7
   v4: u64 = add v1, v3
   v5: u64 = const 18446744073709551608
-  v6: u64 = bitand v4, v5              ; round8(n)
+  v6: u64 = bitand v4, v5
   v7: u64 = const 16
-  v8: u64 = add v1, v7                 ; the end
+  v8: u64 = add v1, v7
   v9: ptr p1, v10: u64, v11: u64 = alloc region v8 align 8 charge v6 in v2
   v51: ptr p1 = const 0x0
   v52: bool = ne v9, v51
@@ -196,7 +171,7 @@ b1:
   carrier a0 block v9, v8, v8
   v12: u64 = const 0
   v13: u64 = const 32
-  v14: bool = le v13, v8               ; the count and byte length, reserved
+  v14: bool = le v13, v8
   branch v14, b2(v13, v12), b9
 b2(v15: u64, v16: u64):
   v17: bool = lt v16, v0
@@ -210,16 +185,16 @@ b4:
   address a1
   v21: u64 = mul v16, v3
   v22: u16 = truncate v21
-  store a1, v22                        ; element i is 7i
+  store a1, v22
   v23: u64 = const 1
   v24: u64 = add v16, v23
   jump b2(v19, v24)
 b5:
-  v25: u64 = sub v15, v13              ; the byte length, without the trailer
+  v25: u64 = sub v15, v13
   v26: u64 = const 8
   v27: u64 = mul v16, v26
   v28: u64 = add v15, v27
-  v29: bool = le v28, v8               ; the whole trailer, before any entry is stored
+  v29: bool = le v28, v8
   branch v29, b6(v12), b9
 b6(v30: u64):
   v31: u64 = add v15, v30
@@ -235,7 +210,7 @@ b8:
   v36: u64 = const 24
   address a4
   store a4, v25
-  v37: u64 = sub v28, v7               ; used
+  v37: u64 = sub v28, v7
   address a5
   store a5, v37
   v38: u64 = const 8
@@ -247,15 +222,15 @@ b8:
   v59: ptr p1 = read a9
   trim v59 in v2 entry v11 from v6 charge v40
   v41: u64 = const 2
-  v42: bool = lt v41, v16              ; get's one bounds test
+  v42: bool = lt v41, v16
   branch v42, b10, b11
-b9:                                    ; Overflow: nothing published
+b9:
   region_close v2
   dead s0
   v43: u64 = const 1
   return v43, v12, v12
 b10:
-  v44: u64 = add v13, v25              ; the trailer starts after the elements
+  v44: u64 = add v13, v25
   v45: u64 = const 16
   v46: u64 = add v44, v45
   v55: u64 = add v46, v26
@@ -272,7 +247,7 @@ b12:
 b13:
   address a2
   v33: u64 = const 4
-  v34: u64 = div v30, v33              ; entry j sits at 8j and holds 2j
+  v34: u64 = div v30, v33
   store a2, v34
   v35: u64 = add v30, v26
   jump b6(v35)

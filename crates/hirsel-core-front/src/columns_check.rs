@@ -1,4 +1,3 @@
-//! FAIL-8: a Columns row and its stored fields must be finalizer-free.
 use crate::decls::{Role, close_facts};
 use crate::types::{TyId, TyKind, TyRead, subst};
 use crate::{Rows, TypeDecl, layout_name};
@@ -44,8 +43,6 @@ pub fn columns_message(finalizer: &str) -> String {
     )
 }
 
-/// Follow stored values to find a known finalizer or the open parameters
-/// whose substitutions must be finalizer-free. LANG-12 makes the closure finite.
 fn row_argument(
     decls: &Rows<TypeDecl>,
     types: &mut impl TyRead,
@@ -97,7 +94,6 @@ fn fields(decl: &TypeDecl, args: Vec<TyId>, pending: &mut Vec<TyId>, types: &mut
     }
 }
 
-/// Scan formed types, including substituted fields, for Columns instances.
 #[derive(Default)]
 pub(crate) struct Types {
     seen: FxHashSet<TyId>,

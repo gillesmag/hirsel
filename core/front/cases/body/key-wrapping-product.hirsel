@@ -1,10 +1,6 @@
-// A key mix can multiply two high u64 words. Its low bits must wrap, even
-// when the exact unsigned product exceeds the evaluator's signed i128.
 // expect: run product() = 1
 // expect: run checked() = true
 // expect: run saturated() = 18446744073709551615
-// The high word from 32-bit limbs: a carry out of the middle column, and the
-// signed high word at both ends of i64. 7 marks an overflow.
 // expect: run checked_u64(4294967295,4294967297) = 18446744073709551615
 // expect: run checked_u64(4294967296,4294967296) = 7
 // expect: run checked_u64(6074001000,3037000500) = 7

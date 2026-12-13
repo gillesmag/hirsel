@@ -1,5 +1,3 @@
-//! Stream prepared pieces through std.io.Out. Each returned error belongs to
-//! the write which produced it. The remaining pieces are never submitted.
 use super::*;
 
 impl Cx<'_, '_, '_> {

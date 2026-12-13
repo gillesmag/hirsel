@@ -1,8 +1,6 @@
-//! Cleanup of a partial or complete copy: the drops a refused clone unwinds through.
 use super::*;
 
 impl Derive<'_> {
-    /// Pop each element of the list at `at`, last first, and clean it in a slot.
     pub(super) fn pop_drops(
         &mut self,
         c: &mut Code,
@@ -29,8 +27,6 @@ impl Derive<'_> {
         c.start(done);
         Ok(())
     }
-    /// Drop the first `count` items of the `n`-item array at `at` (past `prefix`),
-    /// last first.
     pub(super) fn drop_items(
         &mut self,
         c: &mut Code,
@@ -62,8 +58,6 @@ impl Derive<'_> {
         let mut steps = prefix.to_vec();
         steps.push(Step::Index(j));
         let p_raw = c.sub_addr(at, &steps, place);
-        // A holder word is taken where the walk names it: through a pointer to the
-        // element it is a bare pointer word, which owns nothing.
         let p = if matches!(
             item,
             FieldTy::Box(_) | FieldTy::Rc(_) | FieldTy::Arc(_) | FieldTy::Shared(_)
@@ -78,7 +72,6 @@ impl Derive<'_> {
         c.start(done);
         Ok(())
     }
-    /// Clean a complete copy of `field` at `at`.
     pub(super) fn drop_field(
         &mut self,
         c: &mut Code,
@@ -126,7 +119,6 @@ impl Derive<'_> {
             }
             FieldTy::Seq(_) if hirsel_core_layout::storage_free(&self.module.types, field) => {}
             FieldTy::Seq(_) | FieldTy::FrozenBytes => {
-                // A completed FrozenBytes clone owns heap backing.
                 let is_frozen = matches!(field, FieldTy::FrozenBytes);
                 let byte = FieldTy::Scalar(Scalar::U8);
                 let item = if let FieldTy::Seq(item) = field {
@@ -154,7 +146,6 @@ impl Derive<'_> {
                 if self.owns(item, &mut vec![]) {
                     self.pop_drops(c, item, at)?;
                 }
-                // The elements are gone; the data word's block is taken last.
                 let data = if is_frozen {
                     c.word_field_addr(at, 0, PlaceTy::Value(data_ty))
                 } else {

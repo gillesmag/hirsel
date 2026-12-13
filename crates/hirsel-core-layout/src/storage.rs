@@ -1,49 +1,37 @@
-//! The bytes of a carrier form's storage block for a capacity: the one rule an
-//! `alloc .. capacity c` and a `grow` are sized by. The engines lower it
-//! through [`Arith`] and the evaluator runs it on `u64`, so a module never
-//! states a block's size apart from the capacity it holds. Every step
-//! saturates: a size past the address space fails at the allocator, never
-//! wraps into a small block.
+//! Every size step saturates so overflow fails at the allocator rather than wrapping to a small block.
 
 use crate::map_index::{
     GROUP_WIDTH, HEADER_BYTES, MAX_CAPACITY, NARROW_GROUP_BYTES, WIDE_CAPACITY, WIDE_GROUP_BYTES,
 };
 use crate::{Body, Field, FieldTy, PhysicalLayout, RecipeRow, Repr, Row, Scalar, TypeRef, columns};
 
-/// How a carrier form's storage bytes follow from its capacity.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum StorageBytes {
-    /// `seq e`: `capacity × stride(e)`.
     Seq { stride: u64 },
-    /// `columns t`: each column's `capacity × stride`, rounded up to 8, in
-    /// field order ([`crate::column_strides`]).
     Columns { strides: Vec<u64> },
-    /// `map k v`: `capacity` entries, then the index header and its groups
-    /// (docs/implementation/map-index.md; [`crate::map_index::IndexLayout`]).
     Map { entry: u64 },
 }
 
-/// How one typed region of a carrier form's storage block lays out from `capacity`
-/// (COREIR-POINTER-PROVENANCE §5.1). Shared by the verifier, the evaluator, the
-/// native/wasm engines, and [`StorageBytes`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum StorageRegionKind {
-    /// `seq e`: region 0, `capacity` elements at offset 0.
-    Seq { stride: u64 },
-    /// `columns t`: region `k`, `capacity` elements after the rounded preceding columns.
+    Seq {
+        stride: u64,
+    },
     Column {
         preceding_strides: Vec<u64>,
         stride: u64,
     },
-    /// `map k v`: region 0, `capacity` map entries at offset 0.
-    MapEntries { entry_stride: u64 },
-    /// `map k v`: region 1, `HEADER_BYTES / 8` (= 4) `u64` words at `capacity × entry_stride`.
-    MapHeader { entry_stride: u64 },
-    /// `map k v`: region 2, `u8` index groups at `capacity × entry_stride + HEADER_BYTES`.
-    MapGroups { entry_stride: u64 },
+    MapEntries {
+        entry_stride: u64,
+    },
+    MapHeader {
+        entry_stride: u64,
+    },
+    MapGroups {
+        entry_stride: u64,
+    },
 }
 
-/// One typed region inside a carrier's storage block.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct StorageRegion {
     pub element: FieldTy,
@@ -51,7 +39,6 @@ pub struct StorageRegion {
     pub kind: StorageRegionKind,
 }
 
-/// The rounded byte offset after a sequence of columns of `strides` at `capacity`.
 fn lower_columns_bytes<A: Arith>(a: &mut A, strides: &[u64], capacity: &A::V) -> A::V {
     let (seven, mask) = (a.konst(7), a.konst(!7));
     let mut at = a.konst(0);
@@ -65,12 +52,7 @@ fn lower_columns_bytes<A: Arith>(a: &mut A, strides: &[u64], capacity: &A::V) ->
     at
 }
 
-/// The byte count of a map's region-2 index groups for nonzero `capacity`
-/// (docs/implementation/map-index.md; [`crate::map_index::IndexLayout`]).
 fn lower_map_group_bytes<A: Arith>(a: &mut A, capacity: &A::V) -> A::V {
-    // Groups: the bucket count (twice the capacity, a power of two,
-    // at least a group) over the group width, for the capacity
-    // bounded by MAX_CAPACITY, which overflow refuses beyond.
     let max = a.konst(MAX_CAPACITY);
     let bounded = a.pick_gt(capacity, &max, &max, capacity);
     let least = a.konst(GROUP_WIDTH as u64 / 2);
@@ -89,7 +71,6 @@ fn lower_map_group_bytes<A: Arith>(a: &mut A, capacity: &A::V) -> A::V {
 }
 
 impl StorageRegion {
-    /// Byte offset of this region from the start of the storage block, for `capacity`.
     pub fn lower_offset<A: Arith>(&self, a: &mut A, capacity: &A::V) -> A::V {
         match &self.kind {
             StorageRegionKind::Seq { .. } | StorageRegionKind::MapEntries { .. } => a.konst(0),
@@ -109,12 +90,10 @@ impl StorageRegion {
         }
     }
 
-    /// Byte offset of this region for concrete `capacity`.
     pub fn offset(&self, capacity: u64) -> u64 {
         self.lower_offset(&mut Words, &capacity)
     }
 
-    /// Element count of this region for nonzero `capacity` (byte count for `MapGroups`).
     pub fn lower_count<A: Arith>(&self, a: &mut A, capacity: &A::V) -> A::V {
         match &self.kind {
             StorageRegionKind::Seq { .. }
@@ -125,7 +104,6 @@ impl StorageRegion {
         }
     }
 
-    /// Element count of this region for concrete `capacity`.
     pub fn count(&self, capacity: u64) -> u64 {
         if capacity == 0 {
             return 0;
@@ -134,8 +112,6 @@ impl StorageRegion {
     }
 }
 
-/// The typed storage regions of carrier `form` in `physical`'s layout, or `None`
-/// when `form` is not a carrier form (COREIR-POINTER-PROVENANCE §5.1).
 pub fn regions(
     physical: PhysicalLayout,
     shapes: &[Row],
@@ -194,25 +170,19 @@ pub fn regions(
     })
 }
 
-/// The integer operations [`StorageBytes::lower`] needs, all on `u64`.
 pub trait Arith {
     type V: Clone;
     fn konst(&mut self, k: u64) -> Self::V;
     fn mul_sat(&mut self, a: &Self::V, b: &Self::V) -> Self::V;
     fn add_sat(&mut self, a: &Self::V, b: &Self::V) -> Self::V;
-    /// Wrapping.
     fn sub(&mut self, a: &Self::V, b: &Self::V) -> Self::V;
     fn and(&mut self, a: &Self::V, b: &Self::V) -> Self::V;
-    /// `a << b`, `b` below 64.
     fn shl(&mut self, a: &Self::V, b: &Self::V) -> Self::V;
     fn leading_zeros(&mut self, a: &Self::V) -> Self::V;
-    /// `yes` when `a > b`, else `no`.
     fn pick_gt(&mut self, a: &Self::V, b: &Self::V, yes: &Self::V, no: &Self::V) -> Self::V;
 }
 
 impl StorageBytes {
-    /// The storage rule of `form` in `physical`'s layout, or `None` when it is
-    /// no carrier form.
     pub fn of(
         physical: PhysicalLayout,
         shapes: &[Row],
@@ -232,7 +202,6 @@ impl StorageBytes {
         })
     }
 
-    /// The bytes for `capacity`, built with `a`.
     pub fn lower<A: Arith>(&self, a: &mut A, capacity: &A::V) -> A::V {
         match self {
             Self::Seq { stride } => {
@@ -251,19 +220,12 @@ impl StorageBytes {
         }
     }
 
-    /// The bytes for `capacity`.
     pub fn bytes(&self, capacity: u64) -> u64 {
         self.lower(&mut Words, &capacity)
     }
 }
 
-/// Whether a slot holding `ty` is zeroed when its storage begins: some pointer
-/// word of it lies under an inline array. The verifier's `written` covers each
-/// statically named place, but one write through a run-time `element` index
-/// licenses a read of every element, and stack memory is not zero, so the
-/// elements nobody wrote must read as null holders and empty carriers. Blocks
-/// need no such rule: every `alloc` and `grow` returns zeroed storage, and a
-/// resource or region slot holds only its block's pointer.
+/// Stack slots with pointer words under an inline array must be zeroed so runtime-indexed reads of unwritten elements see null/empty carriers.
 pub fn zeroed_slot(shapes: &[Row], ty: &FieldTy) -> bool {
     match ty {
         FieldTy::Array(e, _) => pointer_words(shapes, e),
@@ -281,8 +243,6 @@ pub fn zeroed_slot(shapes: &[Row], ty: &FieldTy) -> bool {
     }
 }
 
-/// Whether `ty` holds a pointer word of its own or inline: anything but plain
-/// scalars, vectors and compact byte forms.
 fn pointer_words(shapes: &[Row], ty: &FieldTy) -> bool {
     match ty {
         FieldTy::Scalar(_)
@@ -297,7 +257,6 @@ fn pointer_words(shapes: &[Row], ty: &FieldTy) -> bool {
     }
 }
 
-/// The field types of row `t`, every case's for a variant.
 fn fields(shapes: &[Row], t: TypeRef) -> impl Iterator<Item = &FieldTy> {
     let fields: &[Field] = match shapes.get(t.index()).map(|row| &row.body) {
         Some(Body::Record(fields)) => fields,
@@ -310,7 +269,6 @@ fn fields(shapes: &[Row], t: TypeRef) -> impl Iterator<Item = &FieldTy> {
     Box::new(fields.iter().map(|f| &f.ty))
 }
 
-/// [`Arith`] on `u64` itself.
 struct Words;
 
 impl Arith for Words {
@@ -346,9 +304,6 @@ mod tests {
     use super::*;
     use crate::map_index::{IndexLayout, MAX_CAPACITY, WIDE_CAPACITY};
 
-    /// Bug: an engine sizing a map block by a rule other than the index layout
-    /// the runtime probes gives a block shorter than its groups. The engines'
-    /// map bytes are the runtime's [`IndexLayout`] wherever it exists.
     #[test]
     fn map_storage_bytes_are_the_index_layout() {
         let caps = [

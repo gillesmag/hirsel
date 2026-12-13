@@ -1,4 +1,3 @@
-// Native oracle: no argv, empty output, exit 0. This is the original OutsideReached repro.
 pub fn main(a: Args) -> Result[(), Exit] {
     if args.len(a) != 0u64 {
         return Error(Exit(status: 1))

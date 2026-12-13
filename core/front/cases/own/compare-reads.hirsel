@@ -1,6 +1,3 @@
-// OWN-6, SEM-7: an operator reads its operands. A place of a moving type is moved only
-// where `take` is written, so `a == b` on view parameters is accepted, and `s == s`
-// leaves `s` live for the move after it.
 // expect: run go(0) = true
 // expect: run go(1) = false
 fn same(a: String, b: String) -> bool {

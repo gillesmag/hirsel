@@ -1,8 +1,6 @@
 use super::*;
 
 impl Cx<'_, '_, '_> {
-    /// `net.denials(n)` (NET-18): the provider's refusal counts, `not_public`
-    /// in the outcome's value and `own_address` in its written count.
     pub(super) fn runtime_net_denials(
         &mut self,
         vals: &[Option<ValueId>],

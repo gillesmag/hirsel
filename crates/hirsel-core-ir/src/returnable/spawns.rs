@@ -1,22 +1,14 @@
-//! The spawns of a task entry adapter that calls a stored function.
-
 use super::*;
 
-/// A spawn of the task entry adapter `entry` whose stored callee is `callee`,
-/// found in the body of `function` at call `call`.
 pub(crate) struct Spawn {
     pub(super) function: usize,
     pub(super) reference: usize,
     pub(crate) entry: FuncId,
     pub(crate) callee: FuncId,
     pub(super) indirect: CallId,
-    /// The callee's code value has no use but the store into the input.
     pub(crate) sole: bool,
 }
 
-/// The spawns whose entry adapter calls a stored function: the spawning body
-/// stores `fnref C` into the input's field 0 and passes `fnref E`, and `E`
-/// makes one indirect call of the code it reads from its input's field 0.
 pub(crate) fn spawns(module: &Module) -> Vec<Spawn> {
     let mut out = vec![];
     for (f, function) in module.functions.iter().enumerate() {
@@ -67,7 +59,6 @@ pub(crate) fn spawns(module: &Module) -> Vec<Spawn> {
             if uses.get(code) != Some(&1) {
                 continue;
             }
-            // The callee stored into field 0 of the input.
             let stored = body.insts.iter().find_map(|i| match *i {
                 Inst::Store { address, value } => {
                     let info = &body.addresses[address.index()];

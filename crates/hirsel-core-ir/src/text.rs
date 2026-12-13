@@ -1,27 +1,3 @@
-//! The text form: `print` and `parse`, line-oriented, one definition, instruction or
-//! terminator per line, `;` to end of line a comment. `parse(&print(m)) == m` for
-//! every module `parse` produced; a module built in another table order prints
-//! and parses to the same program with its tables in reading order.
-//!
-//! ```text
-//! core v1
-//! item i0 = app@1/main/add                ; source items (debug identity)
-//! type t0 = "app@1/geo/Point"             ; declared types, canonical text
-//! static d0 = align 1 hex 6869            ; read-only data
-//! sig g0 = (i32, &view t0) -> (i32) dest t0 ; params: scalar, own/borrow mut/borrow view pointer, or &mut/view/take tN
-//! sig g1 = (u64) -> never                 ; FORM v1: a function whose result is Never
-//! sig g2 = (&view t0) -> () dest view t0 in (0) ; a dest view anchored on params 0… (OWN-20)
-//! inst n0 = app@1/main/add [t0] []        ; instance row: definition, argument rows, dictionaries
-//! fn f0 = n0 g0 extern                    ; defined in another module
-//! fn f1 = n1 g1 {
-//!   slot s0 = i32
-//!   addr a0 = s0 field 1 index v2 deref : i32   ; base, steps, place type
-//! b0(v0: i32, v1: i32):
-//!   v2: i32 = add v0, v1 fail b1 at i0 4..9
-//!   return v2 at i0 0..20
-//! }
-//! ```
-
 mod allocation;
 mod descriptor_text;
 mod raise_text;
@@ -70,15 +46,12 @@ names!(ScalarUnaryOp {
 });
 
 impl ConvertMode {
-    /// Whether the conversion produces a status flag beside its result.
     pub const fn has_flag(self) -> bool {
         matches!(self, Self::TryNarrow | Self::FloatToInt)
     }
 }
 
 names!(Counted { Rc = "rc", Arc = "arc" });
-
-// ---------------------------------------------------------------- printing
 
 pub fn print(m: &Module) -> String {
     let mut p = Printer::default();
@@ -758,8 +731,6 @@ impl Printer {
     }
 }
 
-// ---------------------------------------------------------------- parsing
-
 #[derive(Debug, Eq, PartialEq)]
 pub struct ParseError {
     pub line: usize,
@@ -790,8 +761,6 @@ pub fn parse(text: &str) -> Result<Module, ParseError> {
     Ok(p.module)
 }
 
-/// Split a line into words, punctuation and quoted strings (kept with their quotes,
-/// unescaped inside); `;` outside a string starts a comment.
 pub(crate) fn loan_word(loan: Loan) -> &'static str {
     match loan {
         Loan::Mut => "mut",
@@ -806,7 +775,6 @@ struct Parser {
     module: Module,
 }
 
-/// One line's tokens.
 struct Line<'a> {
     toks: &'a [String],
     at: usize,
@@ -855,7 +823,6 @@ impl<'a> Line<'a> {
         t.parse()
             .map_err(|_| format!("expected a number, found `{t}`"))
     }
-    /// A definition path, quoted when a generated name holds token characters.
     fn def_path(&mut self) -> R<DefPath> {
         let t = self.next()?;
         let path = t.strip_prefix('"').unwrap_or(t);
@@ -867,7 +834,6 @@ impl<'a> Line<'a> {
             .map(str::to_owned)
             .ok_or_else(|| format!("expected a string, found `{t}`"))
     }
-    /// `( item, ... )` or `[ item, ... ]`.
     fn seq<T>(
         &mut self,
         open: &str,
@@ -981,7 +947,6 @@ impl<'a> Line<'a> {
     }
 }
 
-/// Parse a constant written for type `t` (the inverse of `constant`).
 pub fn parse_constant(t: Ty, s: &str) -> Result<u64, String> {
     let bad = || format!("constant `{s}` does not fit {t:?}");
     if let Some(hex) = s.strip_prefix("0x") {
@@ -1033,7 +998,6 @@ fn counted(l: &mut Line) -> R<Counted> {
     Counted::from_name(t).ok_or_else(|| format!("expected rc or arc, found `{t}`"))
 }
 
-/// The per-body state while parsing a function.
 #[derive(Default)]
 struct BodyParser {
     body: Body,
@@ -1079,7 +1043,6 @@ impl BodyParser {
     }
 
     fn inst(&mut self, l: &mut Line) -> R<Inst> {
-        // Instructions without results first.
         match l.peek() {
             Some("put_lanes") => {
                 l.next()?;
@@ -2036,7 +1999,7 @@ impl Parser {
 
     fn body(&mut self) -> R<Body> {
         let mut b = BodyParser::default();
-        let mut open: Option<usize> = None; // the block whose terminator is pending
+        let mut open: Option<usize> = None;
         loop {
             let Some(mut l) = self.line() else {
                 return Err("unterminated function".into());

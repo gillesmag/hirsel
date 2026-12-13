@@ -1,14 +1,6 @@
-//! `Columns[T]` (MEM-24): a List's rows and charge, stored by column. The carrier
-//! is three raw words, data/len/capacity. Column k of a block of capacity `cap`
-//! starts at the sum, over the columns before it, of `cap × stride` rounded up to
-//! 8 (`hirsel_core_layout::column_strides`); the block is charged as a List of the
-//! row, `cap × logical(T)` rounded up to 8. Plain rows copy per column; owning
-//! rows move through the closed length instructions (`seq.push`, `seq.pop`,
-//! `seq.truncate`) and per-column `exchange`.
 use super::*;
 use hirsel_core_ir::{ArithMode, ArithOp};
 
-/// A row type's columns: each column's type and place.
 #[derive(Clone)]
 pub(super) struct Cols {
     item: TyId,
@@ -16,12 +8,10 @@ pub(super) struct Cols {
     split: bool,
     pub(super) tys: Vec<TyId>,
     places: Vec<PlaceTy>,
-    /// The row's place, when it is held in one.
     row: Option<TypeId>,
     scalar: Option<Ty>,
 }
 
-/// Where growth sends a refusal.
 #[derive(Clone, Copy)]
 enum Refusal {
     Raise,
@@ -174,12 +164,9 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         ))
     }
 
-    /// The columns of row type `item`: one per field of a record row, else one.
     pub(super) fn columns_of(&mut self, item: TyId, n: NodeId) -> Option<Cols> {
         let rep = self.rep_at(item, n)?;
         let (row, scalar) = match rep {
-            // A generic row splits as its instances do only when its declaration is
-            // a record with fields: a bare parameter's instance may split or not.
             Rep::Place(id) if self.e.generic_names.contains_key(&id) => {
                 if !self.record_row(item) {
                     self.gap(n, "a Columns of a type parameter's rows is not built");
@@ -225,7 +212,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         })
     }
 
-    /// Whether `ty` is an instance of a record declaration with fields.
     fn record_row(&mut self, ty: TyId) -> bool {
         match self.t.kind(self.bare(ty)).clone() {
             TyKind::Adt(d, _) => {
@@ -235,7 +221,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
     }
 
-    /// Every column element of row `index` of carrier `c`.
     pub(super) fn row_elements(
         &mut self,
         cols: &Cols,
@@ -262,7 +247,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         )
     }
 
-    /// Field `k` of the row held at `row`, or the whole row when it is not split.
     fn row_part(&mut self, cols: &Cols, row: ValueId, k: usize, n: NodeId) -> AddressId {
         let id = cols.row.expect("a split row is held in a place");
         let whole = self.address(AddressBase::Value(row), &[], PlaceTy::Declared(id), n);
@@ -277,7 +261,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         )
     }
 
-    /// Copy the row `value` into row `index`; the caller consumes `value`.
     fn columns_store(
         &mut self,
         cols: &Cols,
@@ -313,7 +296,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(())
     }
 
-    /// Copy row `index` into the row place `to`.
     fn columns_load(
         &mut self,
         cols: &Cols,
@@ -344,7 +326,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(())
     }
 
-    /// Row `index` as a value: a scalar, or a pointer to a fresh row place.
     fn columns_load_value(
         &mut self,
         cols: &Cols,
@@ -362,7 +343,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(self.pointer(to, n))
     }
 
-    /// Copy row `from` over row `to` (both in bounds).
     fn columns_move(
         &mut self,
         cols: &Cols,
@@ -423,8 +403,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         );
     }
 
-    /// The charge of `count` rows, as a List of the row's (MEM-24), and whether
-    /// it overflows.
     fn columns_charge(
         &mut self,
         cols: &Cols,
@@ -437,8 +415,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(plan)
     }
 
-    /// `columns.with_capacity`: a carrier with room for `count`
-    /// rows, allocated in the current limit; a refusal raises `Capacity`.
     fn columns_fresh(
         &mut self,
         cols: &Cols,
@@ -480,10 +456,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(value)
     }
 
-    /// Room for `additional` more rows. Growth admits the new block once, at
-    /// `max(needed, 4, 2 × capacity)` rows, copies each column and refunds the
-    /// old block; a refusal leaves len, capacity and the charge unchanged
-    /// (MEM-21, MEM-26).
     fn columns_room(
         &mut self,
         cols: &Cols,
@@ -547,8 +519,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         } else {
             let fits_new = self.list_compare(CompareOp::Le, len, new_cap, n);
             self.require_invariant(fits_new, n);
-            // The new block is installed once, into a carrier of its own; the columns
-            // move into it, and then it moves whole into the header.
             let new_c = self.new_slot(c_place, n);
             self.inst(
                 Inst::Carrier {
@@ -590,7 +560,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             }
             self.jump(copied, &[], n);
             self.start(copied);
-            // The carrier gives up its old block before the new one moves in.
             let old_data = self.take_sequence_data(c, storage_ty, n);
             let (free, freed) = (self.new_block(&[]), self.new_block(&[]));
             self.list_branch(owned, free, freed, n);
@@ -648,7 +617,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let cap_ty = self.t.mk(TyKind::Adt(cap_ty, vec![]));
         let cap_id = self.place_row(cap_ty, "a capacity without a place is not built", n)?;
         let to = self.new_slot(PlaceTy::Declared(id), n);
-        // Room already there is Ok too: the success edge sets the case.
         let len = self.read_sequence_word(c, 8, U64, n);
         let cap = self.read_sequence_word(c, 16, U64, n);
         let (needed, over) = self.list_arith(ArithOp::Add, ArithMode::Checked, len, additional, n);
@@ -751,7 +719,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(value)
     }
 
-    /// `None`, or `Some` of the row `row` picks, into the option place `out`.
     #[allow(clippy::too_many_arguments)]
     fn columns_option(
         &mut self,
@@ -803,7 +770,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(())
     }
 
-    /// `columns.fill`: `count` copies of `value` appended.
     fn columns_fill(
         &mut self,
         cols: &Cols,
@@ -813,8 +779,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         n: NodeId,
     ) -> Option<()> {
         self.columns_room(cols, c, count, Refusal::Raise, n)?;
-        // One unit per element and one per logical byte, so a zero-sized row
-        // still pays for its stores' loop (MEM-30, "Work steps").
         let size = self.layout_size(cols.item, true, n)?;
         let one = self.konst(U64, 1, n)?;
         let (per, _) = self.list_arith(ArithOp::Add, ArithMode::Saturating, size, one, n);
@@ -844,8 +808,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(())
     }
 
-    /// Column `k` of the Columns at `header` as a `List[F]` carrier in a fresh
-    /// place: a lent view of the column (capacity = len), never owned or freed.
     pub(super) fn column_list(
         &mut self,
         _item: TyId,
@@ -871,8 +833,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(to)
     }
 
-    /// Step `at` from a `Columns[T]` to its column `name`, a `List` of that field of
-    /// `T` (MEM-24); None when `inner` is not a Columns.
     pub(super) fn column_field(
         &mut self,
         at: &mut At,
@@ -925,7 +885,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(Ok(()))
     }
 
-    /// Column `k` of the Columns type `ty`: its field name and its `List` type.
     pub(super) fn column_shown(&mut self, ty: TyId, k: u32) -> (String, TyId) {
         let TyKind::Adt(_, args) = self.t.kind(self.bare(ty)).clone() else {
             unreachable!("a column step follows a Columns")
@@ -946,7 +905,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         (name.to_string(), list)
     }
 
-    /// Whether place `at` ends at a whole column.
     pub(super) fn ends_in_column(&self, at: At) -> bool {
         at.place.len > 0
             && matches!(

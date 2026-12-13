@@ -1,11 +1,5 @@
-//! The flat engine against its oracle where a run line's world run cannot go.
 use super::*;
 
-/// Bug: the flat engine stops on an exhausted executed-instruction budget at
-/// another instruction than the tree walker, which stops at the first one past
-/// the budget (so a run that returns or fails within it does, and one that does
-/// not stops). `run budget N` lines are derived by hand beside their source;
-/// every engine, with the test-mode checks off and on, must give each one.
 pub(super) fn budget(
     name: &str,
     run: &str,
@@ -36,12 +30,6 @@ pub(super) fn budget(
     }
 }
 
-/// Bug: the flat engine lowers a body in which a register has two definitions,
-/// and a frame's constant template (each constant's register holds it from the
-/// frame's start) reads a value the tree walker never would. wf refuses such a
-/// body, and so does the text parser; this one is seeded after parsing, as a
-/// producer bug would reach the evaluator: the `add` writes `v1`, a constant's
-/// register.
 #[test]
 fn a_register_defined_twice_is_not_lowered() {
     let mut m = load(
@@ -65,8 +53,6 @@ fn a_register_defined_twice_is_not_lowered() {
     );
 }
 
-/// SEM-2 canonicalizes incoming NaNs when a scalar float is stored. The
-/// destination is an external bit observer, including for constant evaluation.
 #[test]
 fn float_stores_canonicalize_incoming_nan_payloads() {
     for (width, cases) in [

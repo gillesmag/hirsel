@@ -1,10 +1,6 @@
-//! The encodings a declaration admits (OWN-2), derived by one walk of its fields.
-
 use super::*;
 
 impl Program<'_> {
-    /// Compute encoding summaries from each declaration graph, assuming a recursive
-    /// group's own encoding while visiting every field. No iterative approximation.
     pub(super) fn encodings(&mut self) {
         for d in self.decls.base_len()..self.decls.len() {
             let args: Vec<_> = (0..self.decls[d].generics.len())
@@ -44,9 +40,6 @@ impl Program<'_> {
     }
 }
 
-/// One declaration's encoding walk: the declarations open on it, and the bits of each
-/// type it has finished whose walk re-entered no open declaration, which are the same
-/// wherever the type occurs again, so a type held at many places is walked once.
 #[derive(Default)]
 struct EncodingWalk {
     stack: Vec<(DeclId, Vec<TyId>)>,

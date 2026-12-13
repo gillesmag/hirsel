@@ -1,8 +1,3 @@
-// OWN-22: `scoped type R { .. }` declares a record that may hold views, anchored to the
-// value's own anchor; it is scoped (OWN-19), so an own record cannot hold it
-// (ownership.md's examples; Holder's refusal is in OWN-22-scoped-holder.hirsel, apart
-// because a declaration refusal stops the native run walkers). Hand-derived: a Cursor
-// over `b` at position 0, advanced by 2, reads position 2.
 // expect: run moved() = 2
 scoped type Cursor {
     input: View[Bytes],

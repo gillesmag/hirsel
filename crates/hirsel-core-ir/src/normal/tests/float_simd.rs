@@ -84,8 +84,6 @@ fn float_simd_normal_form() {
         super::super::signature(&signature("v4xf32"), FuncId(0)),
         super::super::signature(&signature("v4xu32"), FuncId(0))
     );
-    // The original integer row is tag 41, result v1, wrapping_add tag 0,
-    // first v0, second present v0, absent failure block.
     let integer = checked(
         "core v1\n sig g0 = (v4xu32) -> (v4xu32)\n inst n0 = app@1/main/f [] []\n fn f0 = n0 g0 versioned {\n b0(v0: v4xu32):\n v1: v4xu32 = simd wrapping_add v0, v0\n return v1\n }",
     );
@@ -94,12 +92,12 @@ fn float_simd_normal_form() {
     assert_eq!(
         integer.bytes,
         hex(concat!(
-            "484952424f4459000d00",               // HIRBODY v13
-            "000101000206010002060000000000",     // (v4xu32) -> (v4xu32), zero pointees/statics
-            "010c61707040312f6d61696e2f66000000", // app@1/main/f
-            "010000010101010001",                 // versioned body, b0(v0), one row
-            "29010000010000",                     // v1 = wrapping_add v0, v0
-            "03010100020206020600000000",         // return v1 and the local tables
+            "484952424f4459000d00",
+            "000101000206010002060000000000",
+            "010c61707040312f6d61696e2f66000000",
+            "010000010101010001",
+            "29010000010000",
+            "03010100020206020600000000",
         ))
     );
 }

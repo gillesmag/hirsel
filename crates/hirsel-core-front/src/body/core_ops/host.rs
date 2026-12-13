@@ -1,4 +1,3 @@
-//! Host row lowering for directory rights, registry admission and stat results.
 use super::*;
 
 impl Cx<'_, '_, '_> {
@@ -35,12 +34,10 @@ impl Cx<'_, '_, '_> {
             args[1] = Arg::Value(self.runtime_key(receiver, n));
             self.consume(Some(receiver), n);
         }
-        // HC-6: the borrowed `Link` is the authority; the host takes the ordinal it holds.
         if matches!(
             op,
             HostOp::PlaceLinkSend | HostOp::PlaceLinkRecv | HostOp::PlaceLinkClose
         ) {
-            // A resource's place holds a pointer to its node, whose field 0 is `link`.
             let word = Ty::Scalar(Scalar::U64);
             let link = self.address(
                 AddressBase::Value(vals[0]?),
@@ -193,8 +190,8 @@ impl Cx<'_, '_, '_> {
             return self.runtime_host_void(op, &args[..len], n);
         }
         if op == HostOp::Close {
-            // Explicit CLOSE consumes on error and pre-issue cancellation too.
-            // Its failure cleanup must not close the same key a second time.
+            // Explicit close consumes on error and pre-issue cancellation too;
+            // failure cleanup must not close the same key a second time.
             self.consume(vals[0], n);
         }
         let stat = matches!(op, HostOp::Stat | HostOp::StatFile);
@@ -278,8 +275,6 @@ impl Cx<'_, '_, '_> {
         )
     }
 
-    /// A HostFile's entire carrier is the opaque u64 key into the run's
-    /// registry, not provider metadata.
     pub(super) fn runtime_key(&mut self, value: ValueId, n: NodeId) -> ValueId {
         let u64t = Ty::Scalar(Scalar::U64);
         let at = self.address(AddressBase::Value(value), &[], PlaceTy::Value(u64t), n);

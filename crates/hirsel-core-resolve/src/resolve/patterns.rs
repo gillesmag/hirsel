@@ -1,6 +1,5 @@
 use super::*;
 
-/// Sites from different alternatives denote one logical binding.
 struct PatternBinding {
     name: Symbol,
     mode: NodeKind,

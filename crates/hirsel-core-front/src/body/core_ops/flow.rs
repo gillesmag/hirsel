@@ -86,7 +86,6 @@ impl Cx<'_, '_, '_> {
             self.e.place_ptr(b_place),
             self.e.place_ptr(PlaceTy::Value(BYTE)),
         ];
-        // The adapter borrows the code and item, and writes the state, output and flag.
         let loans = [
             Loan::View,
             Loan::Mut,
@@ -375,7 +374,6 @@ impl Cx<'_, '_, '_> {
         }))
     }
 
-    /// Initialize one variant arm for a status encoded in the runtime's word packet.
     fn flow_cases(
         &mut self,
         to: AddressId,

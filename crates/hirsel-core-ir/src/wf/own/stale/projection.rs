@@ -1,5 +1,3 @@
-//! The verifier can track a field of an aggregate even when no instruction has
-//! an address naming that field. Keep those place sets alongside the body addresses.
 use super::*;
 
 pub(super) fn address<'a>(l: &'a Names, extra: &'a [Vec<Pl>], a: usize) -> &'a [Pl] {
@@ -53,8 +51,6 @@ pub(super) fn fields(
     intern(l, extra, Some(to), places, scratch)
 }
 
-/// A whole-variant region anchor can name a single payload field when every
-/// other field has only scalar or vector storage.
 pub(super) fn region_payload(
     m: &Module,
     result: TypeId,
@@ -174,8 +170,6 @@ pub(super) fn copied(
     intern(l, extra, Some(to), places, scratch).map(Some)
 }
 
-/// The words in a lend destination that refer to storage. Descend through the
-/// bytes in the aggregate. A pointer or a box owns a different payload.
 pub(super) fn carriers(
     m: &Module,
     at: &crate::wf::places::At,

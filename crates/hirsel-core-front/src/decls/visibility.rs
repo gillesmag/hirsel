@@ -1,11 +1,8 @@
-//! Check exposed type spellings before alias expansion erases their names.
 use super::{DeclBody, DeclId, TypeDecl, Visit};
 use crate::{Def, ItemRef, Program, refusal};
 use hirsel_core_resolve::{Cause, DefinitionId, Target, Visibility};
 use hirsel_core_syntax::{NodeId, NodeKind};
 
-/// One witness per restriction. Public APIs predating package visibility may
-/// mention module-private types, so the two restrictions are independent.
 #[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize, Debug)]
 pub(crate) struct Exposure {
     module: Option<DefinitionId>,
@@ -91,7 +88,6 @@ impl Program<'_> {
         )
     }
 
-    /// Whether a declaration is an alias, read from its syntax (LANG-9).
     pub(super) fn is_alias(&self, d: DeclId, decl: &TypeDecl) -> bool {
         if self.alias_visit(d) == Visit::Done as u8 {
             return matches!(decl.body, DeclBody::Alias(_));

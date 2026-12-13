@@ -1,7 +1,5 @@
-//! `Convert` on the evaluator.
 use super::*;
 
-/// A `Convert` of `x` from `from` to `to`: the result and its flag.
 pub(crate) fn convert(mode: ConvertMode, from: Ty, to: Ty, x: u64) -> (u64, u64) {
     let char_ty = Ty::Scalar(Scalar::Char);
     match mode {

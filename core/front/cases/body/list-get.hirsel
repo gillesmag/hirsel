@@ -1,4 +1,3 @@
-// Static Bytes exercise List.get without an allocator or a callee stub.
 // expect: accept
 // expect: run byte_at(0) = 97
 // expect: run byte_at(2) = 99
@@ -25,7 +24,6 @@ fn generic() -> u64 {
     present(xs)
 }
 
-// A nonzero generic index verifies the substituted element stride and value ABI.
 // expect: run generic_value() = 99
 fn second[T: plain](xs: List[T]) -> T {
     let v = option.unwrap(list.get(xs, 2))

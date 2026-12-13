@@ -1,6 +1,3 @@
-// A match whose arms each name one distinct case or integer dispatches through one
-// switch on the tag or the integer's bits. Every result is the selected arm's value.
-// A last case arm is reached by elimination and still reads its own payload.
 // expect: accept
 // expect: run state(0,5) = 10
 // expect: run state(1,5) = 25
@@ -111,7 +108,6 @@ fn bound(x: u64) -> u64 {
     }
 }
 
-// Too sparse for a table: the arms test in turn.
 fn sparse(x: u64) -> u64 {
     match x {
         1 => 1,

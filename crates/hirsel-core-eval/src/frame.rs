@@ -1,21 +1,15 @@
 use super::*;
 
-/// The largest slot buffer, and the most buffers, an ended activation keeps for
-/// the next block.
 const SPARE_BYTES: usize = 1 << 16;
 const SPARE_BUFFERS: usize = 256;
 
 impl<'m, H: Host<'m>> Machine<'m, H> {
-    /// Run one activation of `f`. Its slots are frame memory: they end when the
-    /// activation does, by return or by failure, so a later use of an address into
-    /// them is a stop (crate docs, "Values, slots and addresses").
     #[inline(never)]
     pub(super) fn activation(&mut self, t: &mut Task, f: FuncId, args: &[u64]) -> X<()> {
         let Some(b) = self.m.functions[f.index()].body.as_ref() else {
             return Err(H::bodiless(self, t, f));
         };
-        // Measure from inside this shared entry so the root and child dispatch
-        // frames below it do not affect the guest allowance.
+        // Measure inside this entry so driver frames below do not consume guest stack allowance.
         if !H::PURE && t.at.is_empty() {
             let base = 0u8;
             TASK_STACK_BASE.with(|stack| stack.set(&base as *const u8 as usize));
@@ -39,10 +33,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         r
     }
 
-    /// FAIL-17: refuse the entered activation with a `Stack` cause when the
-    /// frame slots or the evaluator's activation stack pass the build's
-    /// allowance. The first refusal releases the margin for cleanup, and
-    /// an `isolate` restores it. `enter` checks the engine reserve separately.
     pub(super) fn stack_check(&mut self, t: &mut Task) -> X<()> {
         use hirsel_core_layout::stack::{ALLOWANCE, MARGIN};
         let frame = 0u8;
@@ -71,9 +61,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         Err(Stop::Chained)
     }
 
-    /// An activation is entered: FAIL-15 when the task's stack has no room left
-    /// and the activation limit end the entire run, bypassing every program
-    /// cleanup; then the host's `enter_call`.
     #[inline(always)]
     pub(super) fn enter(&mut self, t: &Task) -> X<()> {
         if H::PURE {
@@ -99,7 +86,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         Ok(())
     }
 
-    /// A frame slot of each size, pushed to `slots`.
     pub(super) fn frame_slots(&mut self, slots: &mut Vec<u64>, sizes: &[u64]) -> X<()> {
         for &size in sizes {
             slots.push(self.try_block(size, None, 0, None)?);
@@ -107,7 +93,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         Ok(())
     }
 
-    /// `f`'s activation's site record, popped when it ends.
     pub(super) fn enter_frame(&mut self, t: &mut Task, f: FuncId) {
         if !H::PURE && !t.step_bounds.is_empty() && t.at.iter().any(|here| here.f == f) {
             let definition =
@@ -123,7 +108,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         });
     }
 
-    /// An activation's slots end with it.
     pub(super) fn free_slots(&mut self, slots: Vec<u64>) {
         for &p in &slots {
             let bytes = self.mem.remove(split(p).0).bytes;
@@ -133,7 +117,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         }
         self.words.push(slots);
     }
-    /// Unwind the fiber when a host wall-clock test timeout has elapsed.
     #[inline(always)]
     fn check_wall_deadline(&self) {
         if !H::PURE
@@ -205,7 +188,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                     break 'blocks Err(stop);
                 }
                 t.at.last_mut().unwrap().at = Pos::Inst((first + k) as u32);
-                // Keep the large instruction dispatcher off the recursive call stack.
                 let r = match *inst {
                     Inst::Call { call } => self.call_inst(
                         t,
@@ -300,7 +282,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         r
     }
 
-    /// An instruction stopped: a new cause is recorded at the activation's site.
     pub(super) fn stopped(&mut self, t: &mut Task, stop: Stop) {
         if let Stop::Cause(c) = stop {
             let site = self.site(t);
@@ -314,8 +295,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         }
     }
 
-    /// Block `block`'s `raise`: its cause is recorded at the block's site, and the
-    /// run goes on in `cleanup`, or the failure leaves the activation.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn raise(
         &mut self,
@@ -366,7 +345,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                     );
                 }
             }
-            // `Capacity(c)`'s payload sits where `Fail`'s carrier does.
             RaiseCause::Capacity {
                 requested,
                 available,

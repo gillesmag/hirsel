@@ -1,5 +1,5 @@
-// OWN-20 / OWN-11 (ruling 7): the attacks of mut-anchor-attack-919 that the text
-// refuses, numbered as there, each refused where the text says.
+// OWN-20 / OWN-11: mut-anchor freeze violations refused by the checker,
+// each refused at its violating site.
 fn lend(mut s: String) -> View[String] in s {
     string.slice(s, 0, string.byte_len(s))
 }
@@ -9,14 +9,14 @@ fn step(mut s: String) -> Result[Option[View[String]], Capacity] in s {
     Ok(Some(lend(mut s)))
 }
 
-// 2: replace the parameter after forming the returned view.
+// Replace the parameter after forming the returned view.
 fn replace_after(mut s: String) -> View[String] in s {
     let v = string.slice(s, 0, string.byte_len(s))
     s = string.new()
     v
 }
 
-// 3: the freeze opens at the call's return, before a later field is checked.
+// The freeze opens at the call's return, before a later field is checked.
 scoped type Mark {
     line: View[String],
     n: u64,
@@ -29,14 +29,14 @@ fn aggregate(mut s: String) -> Mark in s {
     })
 }
 
-// 4: lending again after a nested anchored call returned.
+// Lending again after a nested anchored call returned.
 fn nested(mut s: String) -> View[String] in s {
     let v = lend(mut s)
     let w = lend(mut s)
     v
 }
 
-// 5: a callback activation crosses the freeze installed after it was built.
+// A callback activation crosses the freeze installed after it was built.
 fn callback(mut s: String) -> View[String] in s {
     let cb = scoped fn() {
         s = string.new()
@@ -46,7 +46,7 @@ fn callback(mut s: String) -> View[String] in s {
     v
 }
 
-// 8: the same actual for a `mut` anchor and a view anchor.
+// The same actual for a `mut` anchor and a view anchor.
 scoped type Duo8[in a, in b] {
     x: View[String] in a,
     y: View[String] in b,
@@ -60,7 +60,7 @@ fn same_actual(mut s: String) {
     let d = both8(mut s, s)
 }
 
-// 9: a write to a sibling field crosses the freeze of the whole actual.
+// A write to a sibling field crosses the freeze of the whole actual.
 type Buffer {
     text: String,
     generation: u64,
@@ -75,13 +75,13 @@ fn prefix(mut b: Buffer) {
     b.generation += 1
 }
 
-// 10: indexes are not proved distinct.
+// Indexes are not proved distinct.
 fn index(mut xs: List[String], i: u64, j: u64) {
     let v = lend(mut xs[i])
     xs[j] = string.new()
 }
 
-// 11: a result stored in a scoped record keeps its anchor.
+// A result stored in a scoped record keeps its anchor.
 scoped type Line11 {
     text: View[String],
 }
@@ -95,7 +95,7 @@ fn record(mut s: String) -> Result[(), Capacity] {
     Ok(())
 }
 
-// 16: a line kept across a loop back edge.
+// A line kept across a loop back edge.
 fn back_edge(mut s: String) {
     let mut last: Option[View[String]] = None
     loop {
@@ -103,7 +103,7 @@ fn back_edge(mut s: String) {
     }
 }
 
-// 18: a write in a `while let` body while its line lives.
+// A write in a `while let` body while its line lives.
 fn while_body(mut s: String) -> Result[(), Capacity] {
     while let Some(line) = step(mut s)? {
         s = string.new()
@@ -112,7 +112,7 @@ fn while_body(mut s: String) -> Result[(), Capacity] {
     Ok(())
 }
 
-// 33: the inner owner cannot be cleaned while the outer view needs it.
+// The inner owner cannot be cleaned while the outer view needs it.
 fn inner_owner() -> u64 {
     let v = {
         let mut s = string.new()
@@ -121,7 +121,7 @@ fn inner_owner() -> u64 {
     string.byte_len(v)
 }
 
-// 34: a braced tail still reaches its binding.
+// A braced tail still reaches its binding.
 fn braced(mut s: String) {
     lend(mut s)
     s = string.new()
@@ -129,7 +129,7 @@ fn braced(mut s: String) {
     s = string.new()
 }
 
-// 35: a scoped parameter keeps its carried anchors when it is lent.
+// A scoped parameter keeps its carried anchors when it is lent.
 scoped type Cursor {
     input: View[String],
     pos: u64,
@@ -146,37 +146,37 @@ fn carried(mut s: String) {
     s = string.new()
 }
 
-// 2, 3, 4: the write, the later field's write and the second loan.
+// The write, the later field's write and the second loan.
 // expect: refuse OWN-10 at 15:5
 // expect: cause OWN-10 at 15:5 from 14:13
 // expect: refuse OWN-10 at 27:9
 // expect: cause OWN-10 at 27:9 from 26:21
 // expect: refuse OWN-10 at 35:18
 // expect: cause OWN-10 at 35:18 from 34:13
-// 5: the activation.
+// The activation.
 // expect: refuse OWN-10 at 45:5
 // expect: cause OWN-10 at 45:5 from 44:13
-// 8: the second argument overlaps the `mut` loan.
+// The second argument overlaps the `mut` loan.
 // expect: refuse OWN-9 at 60:26
 // expect: cause OWN-9 at 60:26 from 60:19
-// 9, 10, 11: the sibling field, the other index, the record's anchor.
+// The sibling field, the other index, the record's anchor.
 // expect: refuse OWN-10 at 75:5
 // expect: cause OWN-10 at 75:5 from 74:13
 // expect: refuse OWN-10 at 81:5
 // expect: cause OWN-10 at 81:5 from 80:13
 // expect: refuse OWN-10 at 94:5
 // expect: cause OWN-10 at 94:5 from 90:16
-// 16: the back edge.
+// The back edge.
 // expect: refuse OWN-17 at 103:5
-// 18: the body write.
+// The body write.
 // expect: refuse OWN-10 at 109:9
 // expect: cause OWN-10 at 109:9 from 108:20
-// 33: the inner block's close.
+// The inner block's close.
 // expect: refuse OWN-10 at 120:5
 // expect: cause OWN-10 at 120:5 from 119:14
-// 34: only the second assignment.
+// Only the second assignment.
 // expect: refuse OWN-10 at 129:5
 // expect: cause OWN-10 at 129:5 from 128:13
-// 35: the carried anchor.
+// The carried anchor.
 // expect: refuse OWN-10 at 146:5
 // expect: cause OWN-10 at 146:5 from 145:13

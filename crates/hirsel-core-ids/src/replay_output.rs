@@ -1,5 +1,3 @@
-//! Private launch handshake for exporting committed replay outputs.
-
 pub const CAPTURE_ENV: &str = "HIRSEL_CAPTURE_OUTPUTS_V1";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]

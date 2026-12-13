@@ -1,4 +1,3 @@
-/// The SHA-256 round constants (FIPS 180-4 section 4.2.2).
 const SHA256_K: [u32; 64] = [
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
     0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
@@ -10,9 +9,6 @@ const SHA256_K: [u32; 64] = [
     0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 ];
 
-/// `rt.sha256_blocks` (crate docs, "SHA-256"): FIPS 180-4 section 6.2.2 over
-/// each 64-byte block of `data`, in order. The evaluator's own portable
-/// form; the run time's is `hirsel_core_sha256_blocks`.
 pub(super) fn sha256_blocks(h: &mut [u32; 8], data: &[u8]) {
     for block in data.as_chunks::<64>().0 {
         let mut w = [0u32; 64];

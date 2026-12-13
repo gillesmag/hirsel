@@ -1,6 +1,3 @@
-// LANG-8 code pointers over SEM-11 packets. Every function of type
-// `fn(Simd[u64, 4]) -> Simd[u64, 4]` here is plain, while `climb` recurses, so the
-// closure `lift`, of its type, is entered the way `climb` is.
 // expect: run pointers(0) = 15176
 // expect: run pointers(3) = 15512
 fn pair(v: Simd[u64, 2]) -> Simd[u64, 4] {

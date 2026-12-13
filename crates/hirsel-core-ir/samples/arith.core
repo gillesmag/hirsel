@@ -1,25 +1,3 @@
-; CoreIR sample, family: scalar arithmetic (Const, Unary, Binary, IntArith, MulAdd, ScalarUnary).
-;
-; Source (package samples@0, module arith), one item per line:
-;   i0  fn hyp(a: f64, b: f64) -> f64 { float.sqrt(float.mul_add(a, a, b * b)) }
-;   i1  fn add(x: i32, y: i32) -> i32 { x + y }
-;   i2  fn wrap(x: u8) -> u8 { int.wrapping_add(x, 100) }
-;   i3  fn sat(x: u8) -> u8 { int.saturating_add(x, 100) }
-;   i4  fn overflows(x: u8) -> bool { option.is_none(int.checked_add(x, 100)) }
-;   i5  fn lz(x: u32) -> u32 { int.leading_zeros(x) }
-;   i6  fn neg(x: i8) -> i8 { -x }
-;   i7  fn qr(x: i64, y: i64) -> (i64, i64) { (x / y, x % y) }
-;   i8  fn rem_min(y: i64) -> i64 { -9223372036854775808 % y }
-;   i9  fn root(x: f64) -> f64 { float.sqrt(x) }
-;   i10 fn root32(x: f32) -> f32 { float.sqrt(x) }
-;   i11 fn ones8(x: u8) -> u32 { int.count_ones(x) }
-;   i12 fn ones64(x: u64) -> u32 { int.count_ones(x) }
-;   i13 fn ones_i8(x: i8) -> u32 { int.count_ones(x) }
-;   i14 fn even(x: f64) -> f64 { float.round_even(x) }
-;   i15 fn even32(x: f32) -> f32 { float.round_even(x) }
-;
-; Behaviour, derived by hand from SEM-1/SEM-2 (`fail C` = the run failed with cause C;
-; an instruction without a failure block propagates, nothing to clean in these frames):
 ; run: f0(3, 4) -> 5                 ; 3*3 + 4*4 = 25, rounded once; sqrt 25 = 5
 ; run: f0(1e308, 1e308) -> inf       ; b*b overflows to inf; sqrt inf = inf
 ; run: f1(2, 3) -> 5
@@ -43,7 +21,6 @@
 ; run: f7(-9223372036854775808, -1) -> fail Overflow   ; MIN / -1 (SEM-1)
 ; run: f7(1, 0) -> fail Division
 ; run: f8(-1) -> 0                   ; MIN % -1 is 0 and does not fail (SEM-1); a native
-;                                    ; signed divide traps here, so the emitter tests -1
 ; run: f8(0) -> fail Division
 ; run: f9(0) -> 0                    ; float.sqrt (core.md "Floats"): IEEE 754 squareRoot, correctly rounded
 ; run: f9(0x8000000000000000) -> 0x8000000000000000   ; sqrt(-0) is -0
@@ -120,14 +97,14 @@ inst n14 = samples@0/arith/even [] []
 inst n15 = samples@0/arith/even32 [] []
 fn f0 = n0 g0 {
 b0(v0: f64, v1: f64):
-  v2: f64 = mul v1, v1                 ; float ops cannot fail: no failure block
+  v2: f64 = mul v1, v1
   v3: f64 = mul_add v0, v0, v2
   v4: f64 = sqrt v3
   return v4
 }
 fn f1 = n1 g1 {
 b0(v0: i32, v1: i32):
-  v2: i32 = add v0, v1 at i1 32..37    ; `x + y`, offsets relative to the item
+  v2: i32 = add v0, v1 at i1 32..37
   return v2 at i1 0..39
 }
 fn f2 = n2 g2 {
@@ -145,7 +122,7 @@ b0(v0: u8):
 fn f4 = n4 g3 {
 b0(v0: u8):
   v1: u8 = const 100
-  v2: u8, v3: bool = checked_add v0, v1  ; the flag is the whole Option test
+  v2: u8, v3: bool = checked_add v0, v1
   return v3
 }
 fn f5 = n5 g4 {

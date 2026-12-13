@@ -1,13 +1,3 @@
-// LANG-6: slots of one type that are never needed at once share a home in the IR
-// engines see (hirsel_core_ir::extent::share_slots), so a later statement's temporary
-// may take an earlier one's storage; a temporary a `let` view reaches is needed while
-// the view is read, so nothing may take its storage until then
-// (native-model-fault-1023, N13). Values by hand: held = 11*100 + 5*10 + 1,
-// looped = 7*10 + 3 (three temporaries of n 1), caught = Dup's 1000000000 + 1 + 2.
-// A closure's environment is a slot whose address outlives its statement: g keeps a
-// pointer to f's and f's is never named again. kept = 3 * 10 + (20 + 300) + 3 * 1000
-// = 3350; were k's environment given f's home, k's would replace f's, g would add to
-// b, and kept would be 22 * 10 + 322 + 1000 = 1542.
 // expect: accept
 // expect: run held() = 1151
 // expect: run looped() = 73

@@ -1,25 +1,3 @@
-//! MEM-4 streaming writers. `build_stream_in` admits one blob `{n @0, W @8, bytes @16}`
-//! and keeps the build's state in a slot `{blob @0, used @8, end @16, W @24, failed @32}`:
-//! `used` is the offset of the next byte, `end` is `16 + n`. A `Writer[U]` is a pointer
-//! to its frame `{state @0, start @8, count @16, done @24, last @32}`: where its value
-//! starts, the elements appended so far, whether it completed, and where the last
-//! appended element starts. A `Text` or sequence writer
-//! reserves its header (`W`, or `2W`) when it is made. A `Child[U]` is `{blob, start}`:
-//! the destination's identity is its blob's address, and a child a callback returns is
-//! accepted only from the completed frame handed to it. The first failed write marks
-//! the build failed; every later write then fails, and so does the build, so a result
-//! that is ignored never publishes a partly written value.
-//! Failure sets `used = u64::MAX`, beyond every admitted blob's end.
-//! The same reservation comparison then rejects every later write, even empty
-//! ones, without polling the final build-error flag on the successful path.
-//!
-//! `build_in` (MEM-4) keeps the same state with a sixth word, the destination's identity
-//! `id @40` (`rt.dest_id`), and `end` is `16 + min(n, cap of W)`, so one fit test also
-//! keeps every count, link distance and the used prefix within `W` (MEM-9). A `Dest[T]`
-//! is a pointer to that state. A put evaluates its literal's operands into pieces, checks
-//! each link's identity, reserves the whole size and only then writes; one that does
-//! not fit returns `Error(Overflow)` and leaves the state as it was. Its `Child[U]` is
-//! `{id, at}`.
 use super::*;
 use hirsel_core_ir::{ArithMode, ArithOp, RaiseCause, RtOp};
 
@@ -36,20 +14,11 @@ enum Shape {
     Other,
 }
 
-/// The blocks a writer operation's failures go to, made when first used: `over` (no
-/// parameters) writes `Error(Overflow)`; `failed` (a pointer to a `BuildError`) writes
-/// that error.
-/// One operand of a put, evaluated before anything is written (MEM-4), in field order.
 enum Piece {
-    /// A variant tag of this width and case.
     Tag(Scalar, u32),
-    /// A plain packed value of this type and encoded size.
     Plain(TyId, ValueId, u64),
-    /// The `String` a `Text` field copies.
     Text(ValueId),
-    /// A `Child` a `Link` field refers to.
     Link(ValueId),
-    /// An `Option[Child]` an `Option[Link]` field refers to, and that option's type.
     OptLink(ValueId, TyId),
 }
 
@@ -135,9 +104,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(self.read_bits(at, t, n))
     }
 
-    /// Reserve `k` bytes at the build's next byte: their offset, or a jump to `over`
-    /// when they do not fit or the build already failed (MEM-4: checked before any
-    /// byte is written).
     fn reserve(
         &mut self,
         state: ValueId,
@@ -173,7 +139,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(used)
     }
 
-    /// Store the `W`-wide word `v` at `blob + at`.
     fn put_w(
         &mut self,
         blob: AddressId,
@@ -241,7 +206,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(())
     }
 
-    /// The `Result[_, BuildError]` slot of `result` and the `BuildError` row.
     fn build_result(&mut self, result: TyId, n: NodeId) -> Option<(AddressId, TypeId)> {
         let id = self.place_row(result, "a built-in result without a place is not built", n)?;
         let error = self.prelude("BuildError", n)?;
@@ -264,7 +228,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             n,
         )
     }
-    /// `Ok(child)` of the frame `{blob, start}` into `to`.
     fn ok_child(&mut self, to: AddressId, blob: ValueId, start: ValueId, n: NodeId) -> Option<()> {
         let id = if matches!(self.b.values[blob.index()], Ty::Ptr(_)) {
             let bits = self.value(Ty::Scalar(Scalar::U64));
@@ -302,7 +265,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             Some(n),
         );
     }
-    /// Go on only when `c` holds; otherwise fail with `Bounds`.
     pub(super) fn or_bounds(&mut self, c: ValueId, n: NodeId) {
         let (yes, no) = (self.new_block(&[]), self.new_block(&[]));
         self.branch(c, yes, no, n);
@@ -311,8 +273,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.start(yes);
     }
 
-    /// `scoped fn(take Writer[ty, in r]) -> Result[Child[ty], BuildError]`, with the
-    /// writer declaration and region of `writer`, a writer type.
     fn writer_fn(&mut self, writer: TyId, ty: TyId) -> Option<TyId> {
         let TyKind::Adt(d, args) = self.t.kind(self.bare(writer)).clone() else {
             return None;
@@ -342,7 +302,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             && g.path.0.name == "emit"
     }
 
-    /// Copy the `len` bytes of the `String` that `s` points at to `blob + at`.
     fn copy_string(
         &mut self,
         blob: AddressId,
@@ -377,7 +336,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(())
     }
 
-    /// The built-in form `emit(take w, x)` (MEM-4).
     pub(super) fn emit_form(
         &mut self,
         n: NodeId,
@@ -580,7 +538,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             return None;
         };
         let plan = self.field_plan(a, fields, labelled, args)?;
-        // A streaming writer writes each field once at its final offset (MEM-4).
         if let Some(s) = plan.iter().enumerate().find(|(i, s)| s.field != *i) {
             let (field, at) = (&fields[s.0].name, s.1.arg);
             let message = format!(
@@ -750,8 +707,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             n,
         )
     }
-    /// A pointer to the `String` a `Text` is written from: a place is viewed for the
-    /// copy, never moved (OWN-7); any other operand is a `String` value.
     fn string_view(&mut self, a: NodeId) -> Option<ValueId> {
         let string = self.prelude("String", a)?;
         let string = self.t.mk(TyKind::Adt(string, vec![]));
@@ -759,7 +714,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.coerce(t, Want::new(string), a);
         v
     }
-    /// `writer.*`, `text.*`, `build_stream_in`, `finish` and `finish_trim`.
     pub(super) fn writer_op(
         &mut self,
         f: usize,
@@ -921,8 +875,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             }
         }
     }
-    /// Copy the selected encoding at its original width. Only streamable
-    /// values can be extracted from a blob without invalidating internal links.
     fn clone_region_value(
         &mut self,
         ty: TyId,
@@ -952,8 +904,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         )
     }
 
-    /// Record that this body roots a blob of `ty` whose `W` is `w` bytes: what
-    /// `hirsel_core_ir::widths` reads to make a read of `W` a constant.
     fn compact_root(&mut self, ty: TyId, w: u64, n: NodeId) -> Option<()> {
         let ty = self.place_row(ty, "a blob root without a place is not built", n)?;
         let root = hirsel_core_ir::CompactRoot { ty, width: w as u8 };
@@ -962,7 +912,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
         Some(())
     }
-    /// The byte width of a compact type's declared `W` (MEM-9).
     fn compact_w(&self, ty: TyId) -> Option<u64> {
         let (d, _) = self.compact_adt(ty)?;
         Some(match self.p.decls[d.index()].compact? {
@@ -1074,8 +1023,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(self.pointer(to, n))
     }
 
-    /// Admit a blob of `bytes` after its 16-byte head in `region`, charged round8(n)
-    /// (MEM-24). Returns `(block, size, region_entry, charge)`.
     #[allow(clippy::too_many_arguments)]
     fn admit_blob(
         &mut self,
@@ -1084,8 +1031,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         n: NodeId,
     ) -> Option<(ValueId, ValueId, ValueId, ValueId)> {
         let u64t = Ty::Scalar(Scalar::U64);
-        // A size past u64 is flagged as the charge's overflow, so the admission is
-        // refused.
         let sized = self.new_block(&[u64t, u64t]);
         let limit = self.u64k(u64::MAX - HEAD - 7, n)?;
         let huge = self.test(CompareOp::Gt, bytes, limit, n);
@@ -1127,7 +1072,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.raise_unless(admitted, charge, available, n);
         Some((blob, size, region_entry, charge))
     }
-    /// `x` rounded up to a multiple of 8; `x` is below the blob cap, so it does not wrap.
     pub(super) fn round8(&mut self, x: ValueId, n: NodeId) -> Option<ValueId> {
         let seven = self.u64k(7, n)?;
         let up = self.add(x, seven, n);
@@ -1145,8 +1089,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let child = self.p.core_decl("Child")?;
         Some(self.t.mk(TyKind::Adt(child, vec![ty])))
     }
-    /// Evaluate the operand `a` of a put's `ty` into `pieces` (MEM-4): a literal's
-    /// operands left to right as written, their pieces in declaration order.
     fn put_pieces(&mut self, ty: TyId, a: NodeId, pieces: &mut Vec<Piece>) -> Option<()> {
         let ty = self.bare(ty);
         if let Some((d, _)) = self.compact_adt(ty) {
@@ -1210,7 +1152,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             }
         }
     }
-    /// The case of the `Option[Child]` at `o` (1 is `Some`), its address and payload row.
     fn opt_child(
         &mut self,
         o: ValueId,
@@ -1233,7 +1174,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let wid = self.place_row(words, "a builder's words without a place are not built", n)?;
         Some((some, at, wid))
     }
-    /// Go on only when the child at `base` is one of the destination `id` (MEM-4).
     fn check_child(&mut self, base: AddressBase, id: ValueId, n: NodeId) -> Option<()> {
         let got = self.word_at(base, &[], 0, Ty::Scalar(Scalar::U64), n)?;
         let got = self.read_bits(got, Ty::Scalar(Scalar::U64), n);
@@ -1241,7 +1181,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.or_bounds(same, n);
         Some(())
     }
-    /// Store the distance back from `pos` to the child at `base` (MEM-10).
     fn store_link(
         &mut self,
         blob: AddressId,
@@ -1257,7 +1196,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.put_w(blob, pos, w, distance, n)
     }
 
-    /// The built-in form `dest.put(mut d, L)` (MEM-4).
     pub(super) fn put_form(
         &mut self,
         n: NodeId,
@@ -1292,7 +1230,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             dest = v;
         }
         let out = self.put_typed(n, f, args, found, dest);
-        // The put completes: the destination's `mut` loan ends (OWN-9).
         self.unfreeze(holds, |h| match h {
             Hold::CallMut(c, _) if c == call => None,
             h => Some(h),
@@ -1315,8 +1252,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             }
             return (ERROR, None);
         };
-        // U is the literal's type: what the result expects, else the type its head
-        // names, else the destination's own.
         let u =
             found[1]
                 .filter(|&u| u != ERROR)
@@ -1339,7 +1274,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let v = self.put_value(dest, t, u, args[1], result, n);
         (result, v)
     }
-    /// The declaration a construction literal's head names, when it names a type.
     fn literal_head(&self, a: NodeId) -> Option<DeclId> {
         let callee = match self.kind(a) {
             NodeKind::Call => self.kids(a)[0],
@@ -1375,14 +1309,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let state_at = self.address(AddressBase::Value(place), &[], PlaceTy::Value(state_ty), n);
         let state = self.read_bits(state_at, state_ty, n);
         let id = self.state_word(state, 40, u64t, n)?;
-        // `build_in` is the only maker of a `Dest[T]` and fixes its `W` to `T`'s
-        // (MEM-4), so a put into a destination of a known compact `T` encodes with
-        // a constant width; only a body generic over `T` reads it from the build.
         let w = match self.compact_w(t) {
             Some(w) => self.u64k(w, n)?,
             None => self.state_word(state, 24, u64t, n)?,
         };
-        // Each link's identity, in field order, before the size (MEM-4).
         for p in &pieces {
             match *p {
                 Piece::Link(c) => self.check_child(AddressBase::Value(c), id, n)?,
@@ -1404,7 +1334,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 _ => {}
             }
         }
-        // The whole size: fixed parts, and a W-wide count before each text's bytes.
         let mut fixed = 0;
         let mut size = None;
         for p in &pieces {
@@ -1490,7 +1419,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
         self.ok_child(to, id, start, n)?;
         self.jump(join, &[], n);
-        // A put that does not fit writes nothing and leaves the destination usable.
         if let Some(over) = sinks.over {
             self.start(over);
             let e = self.error_place(to, eid, n);
@@ -1507,7 +1435,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(self.pointer(to, n))
     }
 
-    /// `build_in(r, bytes n, w)` (MEM-4).
     #[allow(clippy::too_many_arguments)]
     fn build_in(
         &mut self,
@@ -1528,7 +1455,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let (to, eid) = self.build_result(result, n)?;
         let join = self.new_block(&[]);
         let (block, size, entry, charge) = self.admit_blob(region, bytes, n)?;
-        // The room a put may use: n, but never past the blob cap of W (MEM-9).
         let cap = if w == 8 {
             u64::MAX - HEAD
         } else {
@@ -1621,7 +1547,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let ok = self.test(CompareOp::Eq, case, zero32, n);
         let (good, bad) = (self.new_block(&[]), self.new_block(&[]));
         self.branch(ok, good, bad, n);
-        // The writer's error is the build's.
         self.start(bad);
         let from = self.address(
             AddressBase::Address(at),
@@ -1633,8 +1558,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let e = self.error_place(to, eid, n);
         self.copy_to(e, from, eid, n);
         self.jump(join, &[], n);
-        // The root is a child of this destination (MEM-4); the blob's head records the
-        // used prefix and W.
         self.start(good);
         let child_ty = self.child_of(ty)?;
         let cid = self.place_row(child_ty, "a child without a place is not built", n)?;
@@ -1721,9 +1644,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(self.pointer(to, n))
     }
 
-    /// `text.as_string`: the `View[String]` carrier `{blob + at + W, count, count}`
-    /// (FORM #56; a range view's capacity is its length, #61). It points into the text's blob and owns nothing, so it may be
-    /// returned: the carrier is copied into the caller's dest like any view.
     fn as_string(&mut self, header: ValueId, n: NodeId) -> Option<ValueId> {
         let (blob, at, w) = self.locator(header, n)?;
         let len = self.word_in(blob, at, w, n)?;
@@ -1756,8 +1676,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(self.pointer(to, n))
     }
 
-    /// `seq.nth` and `indexed.get` of a locator element: `Some` of its locator below
-    /// the count, else `None`.
     pub(super) fn packed_get(
         &mut self,
         header: ValueId,
@@ -1768,7 +1686,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         n: NodeId,
     ) -> Option<ValueId> {
         let (_, _, _, count) = self.span_parts(header, n)?;
-        // A zero-sized result has no value to build, and none is owed (FORM #120).
         let Some(place) = self.rep_at(result, n)?.stored() else {
             return None;
         };
@@ -1839,10 +1756,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         ])
     }
 
-    /// `seq.index_in(r, s)` (MEM-12): one region block in `r`, charged
-    /// round8(24 + 8 count) (MEM-24): `{capacity @0, W=8 @8, count @16, offsets[0..count] @24}`.
-    /// `SeqIndex` holds `{ seq: Locator(SeqSpan), offsets: Locator(FixedSpan(u64)) }`.
-    /// A refusal is `Capacity` and charges nothing.
     pub(super) fn seq_index_in(
         &mut self,
         region: ValueId,
@@ -1899,8 +1812,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         );
         Some(self.pointer(to, n))
     }
-    /// `seq.get(x, i)` (MEM-12): a bounds check against the block's count and one
-    /// offset load, then `Some` view of element `i`; `None` past the count.
     pub(super) fn seq_index_get(
         &mut self,
         index: ValueId,
@@ -1931,7 +1842,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let (seq_blob, seq_at, w) = self.locator_parts(seq, n);
         let (offs_blob, offs_at, offsets_w) = self.locator_parts(offsets, n);
         let count = self.word_in(offs_blob, offs_at, offsets_w, n)?;
-        // A zero-sized result has no value to build, and none is owed (FORM #120).
         let Some(place) = self.rep_at(result, n)?.stored() else {
             return None;
         };
@@ -1995,7 +1905,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.start(done);
         Some(self.pointer(to, n))
     }
-    /// `Some` of the packed element at `blob + off` into the option slot `to`.
     fn some_element(
         &mut self,
         to: AddressId,
@@ -2081,8 +1990,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(to)
     }
 
-    /// The closed lookup returns a nonempty byte window for a plain element.
-    /// Decode from that exact window before the local carrier goes out of scope.
     fn completed_plain(
         &mut self,
         blob: AddressId,
@@ -2102,7 +2009,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         );
         self.branch(present, load, empty, n);
         self.start(load);
-        // Plain packed scalars and records have width-independent encodings.
         let w = self.u64k(8, n)?;
         self.some_element(to, blob, zero, w, elem, n)?;
         self.jump(done, &[], n);
@@ -2121,10 +2027,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
 }
 
 impl<'c, 'a> Cx<'c, 'a, '_> {
-    /// MEM-4: whether the call `n` is the operand of a `?` or in its body's returned
-    /// tail (the operand of `return`, or the result reached through blocks and `if`
-    /// and `match` arms), never a `let` initializer, an argument, a scrutinee or a
-    /// discarded expression.
     pub(super) fn writer_placed(&mut self, n: NodeId) -> bool {
         if self.writer_sites.is_none() {
             let tree = &self.item.tree;

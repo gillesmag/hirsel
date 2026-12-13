@@ -1,4 +1,3 @@
-// OWN-25: a stable value is read where a view of its type is expected, with no `view`.
 // expect: accept
 @compact(u32)
 type S {

@@ -1,4 +1,3 @@
-//! T1.2 admission and ordered handback, shared by resource and closure literals.
 use super::*;
 
 pub(super) struct OwnedAllocation {
@@ -10,8 +9,6 @@ pub(super) struct OwnedAllocation {
 }
 
 impl<'c, 'a> Cx<'c, 'a, '_> {
-    /// A held value's native stride or portable logical size. Rigid parameters
-    /// retain the kind of size until mechanical instance materialization.
     pub(super) fn layout_word(&mut self, query: LayoutQuery, n: NodeId) -> ValueId {
         let result = self.value(Ty::Scalar(Scalar::U64));
         self.inst(Inst::LayoutConst { result, query }, n);
@@ -79,8 +76,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         (scalar(Scalar::U64), value)
     }
 
-    /// `ty` as a field of the edge an allocation names (FORM #89): a list's or
-    /// map's storage is `Seq`/`Map` of these.
     pub(super) fn edge_field(&mut self, ty: TyId, n: NodeId) -> Option<FieldTy> {
         let field = self.e.field_ty(self.p, &mut self.t, ty);
         if field.is_none() {
@@ -89,8 +84,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         field
     }
 
-    /// Called immediately before emitting a typed block allocation. Copies and
-    /// owner operations use held-value sizes, which differ for a resource.
     pub(super) fn allocation_layout(
         &mut self,
         ty: TypeId,
@@ -105,9 +98,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(overflow)
     }
 
-    /// MEM-21: end the open block raising `Capacity { requested, available }`
-    /// (FAIL-2); FAIL-8 cleanup drops what the path still owns, a taken argument
-    /// included, since the refused operation consumes nothing.
     pub(super) fn raise_capacity(&mut self, requested: ValueId, available: ValueId, n: NodeId) {
         let cleanup = self.fail_to(n);
         self.end(
@@ -122,8 +112,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         );
     }
 
-    /// Unless `admitted`, raise `Capacity` (`raise_capacity`); lowering goes on in
-    /// the admitted block.
     pub(super) fn raise_unless(
         &mut self,
         admitted: ValueId,
@@ -147,8 +135,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.start(yes);
     }
 
-    /// Admit `allocation` from the current limit and return its block; a refusal
-    /// raises `Capacity` (`raise_capacity`).
     pub(super) fn admit_owned(
         &mut self,
         allocation: OwnedAllocation,
@@ -264,7 +250,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         );
         success(self, to, block);
         self.jump(join, &[], n);
-        // Error: `Capacity` and the fields, moved back to the caller.
         self.start(no);
         self.inst(
             Inst::SetCase {
@@ -340,12 +325,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     }
 }
 
-/// The bytes a value of a row with `repr` and `recipe` takes where it is held (a
-/// local, a field, an element, a copy), or with `logical` what it counts in a
-/// portable size (FORM #116). A resource's or a region value's holder is its block
-/// pointer, and a region holder counts as a `RegionRef` field, 16 (MEM-24); only
-/// allocating the value takes its block. The emitter and the generic materialiser
-/// both ask here, so a rigid `T` and its instance cannot disagree.
 pub(super) fn held_size(repr: LRepr, recipe: &Recipe, logical: bool) -> Result<u64, &'static str> {
     if logical {
         return hirsel_core_layout::charge::held(repr, recipe)

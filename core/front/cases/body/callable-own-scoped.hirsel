@@ -1,5 +1,3 @@
-// LANG-13 / OWN-21: a scoped view reuses an owning callable's environment.
-// The owner remains live, is borrowed for the scoped value, and cleans it once.
 // expect: run checked() = 27
 // expect: run aggregate() = 34
 // expect: run temporary() = 11

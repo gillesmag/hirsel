@@ -4,7 +4,6 @@ pub(super) mod repeat;
 
 #[test]
 pub(super) fn metering_requires_a_step_on_each_source_loop_path() {
-    // Both paths advance the induction variable. Only one records its iteration.
     let source = r#"core v1
 sig g0 = (bool) -> ()
 inst n0 = sample@1/count/two [] []
@@ -72,8 +71,6 @@ pub(super) fn sum_to_requires_its_user_loop_charge() {
 
     let mut counted = load("count", include_str!("../../samples/steps.core"));
     residue::version(&mut counted);
-    // The planner's two window operations bypass the source metering law,
-    // so canonical CoreIR must not carry them.
     assert!(matches!(
         wf::module_with_budget(&counted, &crate::decode::DecodeBudget::fixture().debit()),
         Err(wf::Error::Invalid(ref why)) if why.contains("step window operation")
@@ -85,16 +82,11 @@ pub(super) fn sum_to_requires_its_user_loop_charge() {
         };
         std::mem::swap(yes, no);
     };
-    // A paid copy entered when the room test said no would run its steps
-    // across a slice end or past the bound with no check: a missed OutOfTime.
     let mut unguarded = counted.clone();
     let b = unguarded.functions[0].body.as_mut().unwrap();
     let (_, fast) = residue::guarded_loops(b).next().expect("count guard");
     swap(b, fast - 1);
     assert!(refused(&unguarded));
-    // An early exit keeps the window exact only when each paid step debits
-    // one. A step paying another amount runs the loop cheaper than its
-    // checked copy.
     let mut cheap = counted.clone();
     let early = cheap.functions[7].body.as_mut().unwrap();
     let paid = early
@@ -104,8 +96,6 @@ pub(super) fn sum_to_requires_its_user_loop_charge() {
         .expect("the early-exit loop pays each step where it runs");
     early.pools.args[paid.args.start as usize] = Arg::Value(ValueId(0));
     assert!(refused(&cheap));
-    // Extending i + 1 by one admits cell three of a three-cell array.
-    // The unchanged checked copy determines the maximum allowed trip limit.
     let mut widened = counted.clone();
     let b = widened.functions[8].body.as_mut().unwrap();
     let (_, fast) = residue::guarded_loops(b).next().expect("offset guard");
@@ -134,8 +124,6 @@ pub(super) fn sum_to_requires_its_user_loop_charge() {
         bits: 3,
     };
     assert!(refused(&widened));
-    // Paying only for the outer step at each trip would skip all three
-    // charges in its strided child. The unchanged nested CFG fixes the cost.
     let mut underpaid = counted.clone();
     let b = underpaid.functions[9].body.as_mut().unwrap();
     let (_, fast) = residue::guarded_loops(b)
@@ -166,8 +154,6 @@ pub(super) fn sum_to_requires_its_user_loop_charge() {
         bits: 1,
     };
     assert!(refused(&underpaid));
-    // A count that wraps would admit a huge loop on a small product. The
-    // room test must see the saturated count.
     let mut wrapped = counted.clone();
     let b = wrapped.functions[9].body.as_mut().unwrap();
     let (_, fast) = residue::guarded_loops(b)
@@ -188,7 +174,6 @@ pub(super) fn sum_to_requires_its_user_loop_charge() {
     *mode = ArithMode::Wrapping;
     assert!(refused(&wrapped));
 
-    // Admitting n = 4 would let the unchecked shift read a fourth cell of three.
     let mut widened = counted.clone();
     let b = widened.functions[11].body.as_mut().unwrap();
     let (_, fast) = residue::guarded_loops(b).next().expect("nest guard");
@@ -207,8 +192,6 @@ pub(super) fn sum_to_requires_its_user_loop_charge() {
         "{err}"
     );
 
-    // Asking for room for some other amount than the loop's own count would
-    // let a nonempty loop run past the window it was granted.
     let b = counted.functions[0].body.as_mut().unwrap();
     let room = b
         .calls
@@ -678,8 +661,6 @@ pub(super) fn fused_room_binds_the_copy_to_one_fill() {
     let Arg::Value(count) = b.calls[call].args.get(&b.pools.args).unwrap()[0] else {
         panic!()
     };
-    // Room for only the six loop charges would leave the fill's paid COPY
-    // debit outside what was tested.
     let mut missing = module.clone();
     let b = missing.functions[10].body.as_mut().unwrap();
     let total = b
@@ -692,9 +673,6 @@ pub(super) fn fused_room_binds_the_copy_to_one_fill() {
         .expect("the fixed fill and the counted loop use one room test");
     *total = 6;
     assert!(refused(&missing));
-    // With the admission's edges swapped the COPY is paid when the test said
-    // no, and the loop pays from an answer the checked COPY, which may draw
-    // from the account or end the slice, has since made stale.
     let mut stale = module.clone();
     let b = stale.functions[10].body.as_mut().unwrap();
     let room = Inst::Call {
@@ -710,7 +688,6 @@ pub(super) fn fused_room_binds_the_copy_to_one_fill() {
     };
     std::mem::swap(yes, no);
     assert!(refused(&stale));
-    // Two stores in a fill latch cannot claim the same COPY credit.
     let b = module.functions[10].body.as_mut().unwrap();
     let index = b.blocks[3].insts.start as usize;
     b.insts.insert(index + 2, b.insts[index + 1].clone());

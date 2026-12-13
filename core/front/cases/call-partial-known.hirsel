@@ -1,5 +1,3 @@
-// LANG-11: the result fixes T before checking the block argument; U is fixed later.
-// Before the fix, the unrelated hole U hid the known u8 destination from the block.
 // expect: accept
 fn first[T, U](take x: T, take y: U) -> T {
     x

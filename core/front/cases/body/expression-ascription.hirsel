@@ -1,5 +1,3 @@
-// LANG-11 and LANG-18. The declared type reaches parse through both ascriptions
-// and fixes the left operand of equality and the element type of an empty list.
 // expect: accept
 // expect: run parsed() = 42
 // expect: run empty() = true

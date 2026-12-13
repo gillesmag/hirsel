@@ -1,5 +1,3 @@
-// OWN-15 and LANG-11: probing the inner match's result must preserve the
-// mutable pattern loan from the outer match.
 // expect: run listen(0) = 3
 // expect: run listen(4) = 5
 

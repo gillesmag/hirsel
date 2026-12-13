@@ -1,5 +1,3 @@
-//! What a decoded definition path and type shape hold, and the meter a
-//! canonical plan's traversal pays with, charged to a decode budget.
 use crate::Shape;
 use crate::decode::{Debit, DecodeError, DecodeResult};
 use hirsel_core_ids::DefPath;
@@ -88,12 +86,8 @@ pub(crate) fn charge_shape(shape: &Shape, budget: &Debit<'_>) -> DecodeResult<()
     Ok(())
 }
 
-/// Canonical traversal also serves the producer. In a decoder, keep the
-/// first refusal and stop descending before more work or allocation.
 pub(super) struct PlanMeter<'b> {
-    /// The plan's tables and traversal, given back when the plan is done.
     pub(super) work: Debit<'b>,
-    /// The live-function bitmap and builtin slots, which a body decode keeps.
     pub(super) live: Debit<'b>,
     pub(super) slots: Debit<'b>,
     error: Cell<Option<DecodeError>>,
@@ -111,8 +105,6 @@ impl<'b> PlanMeter<'b> {
         }
     }
 
-    /// The first refusal, or the payers of the live-function bitmap and of
-    /// the builtin slots.
     pub(super) fn finish(self) -> DecodeResult<(Debit<'b>, Debit<'b>)> {
         match self.error.get() {
             Some(error) => Err(error),
@@ -120,7 +112,6 @@ impl<'b> PlanMeter<'b> {
         }
     }
 
-    /// The first refusal; what the meter held is given back.
     pub(super) fn settle(self) -> DecodeResult<()> {
         self.finish().map(drop)
     }

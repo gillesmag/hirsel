@@ -1,6 +1,4 @@
-// A direct capability must reach the child payload; cancellation precedes its write.
 // expect: accept
-// Parent cancels before the child issues its write: Cancelled and no output.
 fn child(take out: Stdout) -> u64 waits {
     result.unwrap(stdout.write(out, "bad"));
     7u64

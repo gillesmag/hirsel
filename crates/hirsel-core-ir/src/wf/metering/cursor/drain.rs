@@ -1,7 +1,3 @@
-//! A local sequence allocation of the cursor's bound, its move paid and
-//! nonwrapping. Its success
-//! arm initializes the buffer, and a failure transfers its elements to one
-//! drain. The SSA allocation result identifies the storage throughout.
 use super::*;
 use hirsel_core_layout::FieldTy;
 
@@ -73,8 +69,6 @@ pub(super) fn paid(
     for (success, term) in b.terminators.iter().enumerate() {
         budget.check()?;
         let init = rows(b, success);
-        // Initialization precedes the failure. A failed move or charge cannot
-        // enter this cleanup with an uninitialized suffix.
         let (before, transferred) = match (term, init) {
             (
                 Terminator::Raise {
@@ -121,8 +115,6 @@ pub(super) fn paid(
         let Some(data) = bound_data else {
             return Ok(false);
         };
-        // A loaded carrier word has no allocation provenance; the carrier slot
-        // must hold only this allocation's block.
         if f.definition(data).is_some()
             || !unique_carrier_slot(b, carrier_slot, carrier_addr, c.no, budget)?
         {
@@ -223,8 +215,6 @@ pub(super) fn paid(
     Ok(false)
 }
 
-// The full initialized allocation still belongs to this drain. A transferred
-// suffix would need separate evidence for the consumed prefix.
 fn starts_at_zero<'b>(
     b: &'b Body,
     f: &bulk::Facts<'_>,
@@ -286,9 +276,6 @@ fn data_word_of(b: &Body, word: AddressId, carrier: AddressId) -> bool {
         )
 }
 
-/// The carrier slot holds only this allocation's block: an allow-list. A place
-/// reached from `slot` through no `deref` is the carrier itself; it is bound
-/// once by `carrier_addr`, and otherwise only addressed or read in place.
 fn unique_carrier_slot(
     b: &Body,
     slot: SlotId,

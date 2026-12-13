@@ -1,21 +1,13 @@
-//! `bound bytes` and `bound steps`: the body's value is made in place as the `Ok`
-//! payload of the bound's result.
 use super::*;
 
-/// Where a `bound` makes its result, found before its body is lowered.
 #[derive(Clone, Copy)]
 struct BoundPlace {
     to: AddressId,
-    /// The case 0 payload place the body is lowered into.
     payload: Option<AddressId>,
     fresh: bool,
 }
 
 impl Cx<'_, '_, '_> {
-    /// The place a `bound` at `n` makes its `Result[T, error]` in, made before its
-    /// body so both exits write it: the bound's own destination unless the body may
-    /// `return` (which writes that place), else a new slot; and the case 0 payload place
-    /// the body is lowered into. Without a known `T` the body's producer makes it.
     fn bound_place(
         &mut self,
         n: NodeId,
@@ -56,9 +48,6 @@ impl Cx<'_, '_, '_> {
         };
         Some(BoundPlace { to, payload, fresh })
     }
-    /// Lower a `bound`'s body `body` into `place`'s payload, or, without one, ask
-    /// its producer to make the result (`Wrapping`); also where the good exit makes
-    /// the result and the payload place its value already occupies.
     fn bound_body(
         &mut self,
         body: NodeId,

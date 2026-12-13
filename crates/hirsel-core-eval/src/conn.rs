@@ -1,28 +1,17 @@
-//! Units and connections on the evaluator (CONC-15, CONC-17).
-//!
-//! The evaluator uses one scheduler for every unit. It keeps each unit's
-//! connection arrivals in order and applies them at that unit's scheduler
-//! turns and at the waits and empty receives that take arrivals natively.
 use super::*;
 use hirsel_core_layout::cross::{self, CLIENT, POSTED_PUBLISHER, POSTED_READER, SEQ, SOCKET};
 
-/// Client of connection `i` is `CONN_BASE + 2i`, its inbox `CONN_BASE + 2i + 1`.
 pub(super) const CONN_BASE: u64 = 0x80_0000;
-/// Publisher of `Posted` register `i` is `POSTED_BASE + 2i`, its reader `POSTED_BASE + 2i + 1`.
 pub(super) const POSTED_BASE: u64 = 0x90_0000;
 
-/// A `Latest[T]` root: the current `Arc[T]` node, admitted at `LATEST_ROOT`.
 pub(super) struct Latest {
     pub(super) id: u64,
-    /// `Arc[T]`, whose drop releases the root's share at the last handle.
     pub(super) item: TypeRef,
     pub(super) root: u64,
     pub(super) handles: u64,
     pub(super) limit: Option<Limit>,
 }
 
-/// A `Posted` register root (CONC-15): the current `Shared[T]` node and version,
-/// admitted at `POSTED_ROOT` (64 B).
 pub(super) struct PostedReg {
     pub(super) item: TypeRef,
     pub(super) owner: usize,
@@ -41,7 +30,6 @@ pub(super) struct Conn {
     queue: VecDeque<Item>,
     taken: usize,
     closed: bool,
-    /// Tickets of waiting sends, oldest first.
     waiting: VecDeque<u64>,
     tickets: u64,
     clients: u64,
@@ -93,8 +81,6 @@ impl Machine<'_> {
         }
     }
 
-    /// The unit a notice for `unit` reaches: an ended helper's notices go to
-    /// its owner once the owner has taken its end (native `Port::fwd`).
     pub(super) fn unit_dest(&self, mut unit: usize) -> usize {
         while let Some(c) = unit.checked_sub(1).and_then(|i| self.host.children.get(i))
             && c.end_taken
@@ -110,12 +96,7 @@ impl Machine<'_> {
         self.host.sched.tasks[to].notices.push_back(notice);
     }
 
-    /// A helper's end take: the owner gets back the task record, the unused
-    /// part of `n` and the unused primary cell, and keeps `size(R)`, the
-    /// result's content and the connections the helper left behind. Those
-    /// are charged to the helper's limit, which now forwards to the owner's,
-    /// so each refunds there at its own retirement. The notices still queued
-    /// at the helper follow, in order (native `end_take`).
+    /// Transfers remaining helper connections under a forwarded limit so retirements refund to the owner.
     fn end_take(&mut self, unit: usize, i: usize) {
         let lim = self.host.children[i]
             .unit_limit
@@ -148,15 +129,12 @@ impl Machine<'_> {
         cross::owners(&self.m.types, &self.recipes, ty)
     }
 
-    /// The owner rows that hold for the value at `at`: a variant's for its
-    /// active case only.
     fn live_owners(&self, at: u64, owners: &[[u64; 4]]) -> Vec<[u64; 4]> {
         cross::live(owners, &|offset, width| {
             self.load(at + offset, width as usize)
         })
     }
 
-    /// What the value at `at` carries across: its buffers at their length.
     pub(super) fn cross_charge(&self, at: u64, owners: &[[u64; 4]]) -> u64 {
         self.live_owners(at, owners)
             .iter()
@@ -178,8 +156,6 @@ impl Machine<'_> {
         }
     }
 
-    /// Copy the value at `at` out and free its buffers to their records; its
-    /// clients move with the bytes.
     pub(super) fn cross_take(&mut self, at: u64, ty: TypeRef, owners: &[[u64; 4]]) -> Item {
         let charge = self.cross_charge(at, owners);
         let size = self.held(ty) as usize;
@@ -211,7 +187,6 @@ impl Machine<'_> {
                 }
             }
             seqs.push(elements);
-            // Capacity 0 is empty or static data the carrier does not own.
             if cap != 0 {
                 self.free_as(p, charge::seq(cap, logical), None, "a crossing buffer");
             }
@@ -232,8 +207,6 @@ impl Machine<'_> {
         );
     }
 
-    /// Write `item` at `dest`, each buffer fresh at its length and charged to
-    /// `limit`, which has admitted `item.charge`.
     pub(super) fn cross_put(&mut self, dest: u64, item: &Item, owners: &[[u64; 4]], limit: &Limit) {
         self.put(dest, &item.bytes);
         let owners = self.live_owners(dest, owners);
@@ -254,7 +227,6 @@ impl Machine<'_> {
         }
     }
 
-    /// Drop the handles owned by a crossing value that nobody took.
     pub(super) fn cross_discard(&mut self, item: &Item, owners: &[[u64; 4]]) {
         let owners = cross::live(owners, &|offset, width| {
             let mut word = [0; 8];
@@ -325,8 +297,6 @@ impl Machine<'_> {
         vec![client]
     }
 
-    /// Whether connection `i` takes an item of `charge` now; a waiting send
-    /// passes only from the front of the waiting sends.
     fn conn_fits(&self, i: usize, charge: u64, ticket: Option<u64>) -> bool {
         let c = &self.host.conns[i];
         let first = match ticket {
@@ -346,7 +316,6 @@ impl Machine<'_> {
         self.wake(Condition::ConnReceive(i));
     }
 
-    /// `conn.send` (`wait`) and `conn.try_send`: 0 accepted, 1 closed, 2 full.
     pub(super) fn conn_send(&mut self, t: &Task, wait: bool, client: u64, at: u64) -> X<Vec<u64>> {
         let i = conn(client);
         if wait {
@@ -374,7 +343,6 @@ impl Machine<'_> {
         self.host.conns[i].waiting.push_back(ticket);
         loop {
             self.take_unit_notices();
-            // A withdrawal that wins fails the task with `Cancelled`.
             if let Err(stop) = self.check_cancel(t) {
                 self.host.conns[i].waiting.retain(|&w| w != ticket);
                 self.wake(Condition::ConnSend(i));
@@ -387,7 +355,6 @@ impl Machine<'_> {
             if self.conn_fits(i, charge, Some(ticket)) {
                 self.host.conns[i].waiting.pop_front();
                 self.conn_accept(i, at, &owners);
-                // The next oldest may fit too.
                 self.wake(Condition::ConnSend(i));
                 return Ok(vec![0]);
             }
@@ -395,8 +362,6 @@ impl Machine<'_> {
         }
     }
 
-    /// Receives and polls return `(outcome, requested, available)`: outcome 0
-    /// is an item, 1 closed, 2 `Capacity`, 3 empty.
     pub(super) fn conn_receive(
         &mut self,
         t: &Task,
@@ -467,8 +432,6 @@ impl Machine<'_> {
         self.conn_freed(i);
     }
 
-    /// Cleaning an inbox seals its connection, settles its waiting sends
-    /// `Closed`, and drops what was not received, last accepted first.
     pub(super) fn inbox_drop(&mut self, inbox: u64) {
         let i = conn(inbox);
         self.host.conns[i].inbox = false;
@@ -484,9 +447,6 @@ impl Machine<'_> {
         self.take_unit_notices();
     }
 
-    /// A retirement travels with its notice to the owner. A peer's release
-    /// becomes spendable at the owner's next take; the owner's own release is
-    /// a take for its own retirement, through its notice in order.
     fn conn_freed(&mut self, i: usize) {
         let c = &mut self.host.conns[i];
         if c.clients == 0

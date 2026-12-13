@@ -1,17 +1,3 @@
-//! Constant-stack key glue for recursive types (FAIL-17).
-//!
-//! Equality, ordering and hash folding of a type that reaches itself through a
-//! pointer do not recurse through glue calls: the row's body walks every type of the
-//! recursive component in one machine. Each member type has a start block taking the
-//! two places; a field that leads back into the component jumps to its member's start,
-//! after pushing a continuation (the two owner places, a resume number and an index) on
-//! the context's glue worklist (`rt.glue_push`). When a node is done, `dispatch` pops
-//! the next continuation and switches to its resume block; an empty worklist, down to
-//! this row's mark, ends the walk. The last field of a node needs no continuation, so a
-//! chain linked through its last field never touches the worklist. An early answer
-//! (`==` false, `<` decided) cuts the worklist back to the mark.
-//!
-//! The worklist is uncharged: `==` never fails with `Capacity` (FAIL-17's ruling).
 use super::*;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -30,13 +16,10 @@ struct Machine {
     frame_ty: TypeId,
     frame_addr: AddressId,
     dispatch: BlockId,
-    /// `no` for Equal (no params), `different` for Order (one i8).
     fail: Option<BlockId>,
-    /// The hash state of Fold.
     state: ValueId,
 }
 
-/// The types directly named by `field`, through sequences, arrays and views.
 fn named(field: &FieldTy, out: &mut Vec<TypeId>) {
     match field {
         FieldTy::Inline(t)
@@ -64,7 +47,6 @@ fn edges(module: &Module, ty: TypeId) -> Vec<TypeId> {
     out
 }
 
-/// The types reachable from `ty` through one or more fields.
 fn reach(module: &Module, ty: TypeId) -> Vec<bool> {
     let mut seen = vec![false; module.types.len()];
     let mut work = edges(module, ty);
@@ -76,8 +58,6 @@ fn reach(module: &Module, ty: TypeId) -> Vec<bool> {
     seen
 }
 
-/// The recursive component of `ty`: every type it reaches that reaches it back, `ty`
-/// first. Empty when `ty` does not reach itself.
 pub(super) fn component(module: &Module, ty: TypeId) -> Vec<TypeId> {
     let from = reach(module, ty);
     if !from[ty.index()] {
@@ -94,8 +74,6 @@ pub(super) fn component(module: &Module, ty: TypeId) -> Vec<TypeId> {
 }
 
 impl Derive<'_> {
-    /// The body of `op` (Equal, Order or Fold) at the recursive `ty`, from the row's
-    /// raw parameters. Returns the result to return; the current block is open.
     pub(super) fn walk(
         &mut self,
         c: &mut Code,
@@ -127,8 +105,6 @@ impl Derive<'_> {
         };
         let finish = c.block(&[]);
         let dispatch = c.block(&[]);
-        // A failure inside the walk (a depth step, MEM-30, or a glue call it makes)
-        // cuts the worklist back to the mark, then leaves failing.
         let stop = c.block(&[]);
         c.unwind = Some(stop);
         let starts = members
@@ -158,7 +134,6 @@ impl Derive<'_> {
         for i in 0..m.members.len() {
             c.start(m.starts[i]);
             let [a, b] = c.params(m.starts[i]);
-            // An index probe already paid for the full query walk in strong().
             if op != KeyOp::CandidateEqual {
                 c.inst(Inst::Step { fail: Some(stop) });
             }
@@ -230,10 +205,6 @@ impl Derive<'_> {
         id
     }
 
-    /// Lay out the frame row: per resume case, the walk's cursor `a`, the second
-    /// cursor `b` when the walk carries two (`pair`), and the index `i`. A walk of
-    /// one value (a hash fold) keeps one cursor, so the frame holds no two pointer
-    /// words to one place.
     pub(in crate::body) fn finish_glue_frame(
         &mut self,
         frame_ty: TypeId,
@@ -304,8 +275,6 @@ impl Derive<'_> {
             c.jump(empty, &[]);
             return;
         }
-        // The pushed frame has been copied to the glue stack. Its pointer words
-        // may have expired. Start a new lifetime for the output of the pop.
         c.inst(Inst::StorageDead { slot: frame_slot });
         c.inst(Inst::StorageLive { slot: frame_slot });
         let frame_addr = c.addr_at(
@@ -433,8 +402,6 @@ impl Derive<'_> {
         );
     }
 
-    /// The node of member `u` at places `a` and `b`. Every path ends in `dispatch` or
-    /// in a member's start.
     fn walk_type(
         &mut self,
         c: &mut Code,
@@ -516,8 +483,6 @@ impl Derive<'_> {
         }
     }
 
-    /// The fields of one record or case of `u` in order, then `dispatch`. A field that
-    /// leads into the component descends; the last one descends with no continuation.
     #[allow(clippy::too_many_arguments)]
     fn walk_fields(
         &mut self,
@@ -532,7 +497,6 @@ impl Derive<'_> {
         let mut idx = 0;
         let mut hash_tag = (m.walk == Walk::Fold).then_some(case).flatten();
         while idx < fields.len() {
-            // Find the end of the current run (up to and including the next recursive field).
             let mut end = idx;
             while end < fields.len() {
                 let rec = self.leads_in(m, &fields[end]);
@@ -541,8 +505,6 @@ impl Derive<'_> {
                     break;
                 }
             }
-            // Pre-compute all field addresses in this run while `Case(a, k)` / `Case(b, k)` hold,
-            // before any `field_once` or `MapHashAddWord` call kills non-private case facts.
             let mut addrs = Vec::with_capacity(end - idx);
             for (j, field) in fields[idx..end].iter().enumerate() {
                 let field_i = (idx + j) as u32;
@@ -572,7 +534,6 @@ impl Derive<'_> {
                     .walk_field(c, m, field, x, y, Some([a, b, zero]))?
                     .unwrap();
                 (a, b) = (ra, rb);
-                // Re-establish the variant case on resumed pointers from `GluePop`.
                 if let Some(k) = case {
                     let want = c.typed_constant(Scalar::U32, u64::from(k));
                     let at_a = c.payload_addr(self.module, a, u);
@@ -609,14 +570,12 @@ impl Derive<'_> {
         Ok(())
     }
 
-    /// Whether `field` names a member of the component.
     fn leads_in(&self, m: &Machine, field: &FieldTy) -> bool {
         let mut out = vec![];
         named(field, &mut out);
         out.iter().any(|t| m.members.contains(t))
     }
 
-    /// The existing per-field glue of a field outside the component.
     fn field_once(
         &mut self,
         c: &mut Code,
@@ -632,9 +591,6 @@ impl Derive<'_> {
         }
     }
 
-    /// Descend into `field`, which leads into the component. With `then`, push it as a
-    /// continuation and return the resume block's parameters (codegen continues there);
-    /// without, the path ends.
     fn walk_field(
         &mut self,
         c: &mut Code,
@@ -681,7 +637,6 @@ impl Derive<'_> {
         }
     }
 
-    /// Push `then` (if any) and jump to the start of member `t` at `x`, `y`.
     fn descend(
         &mut self,
         c: &mut Code,
@@ -727,8 +682,6 @@ impl Derive<'_> {
         [ps[0], ps[1], ps[2]]
     }
 
-    /// A list or array whose items lead into the component. The loop head takes the
-    /// two headers and the index, so a resumed item visit reloads data and length.
     #[allow(clippy::too_many_arguments)]
     fn walk_sequence(
         &mut self,

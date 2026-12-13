@@ -2,8 +2,6 @@
 // expect: run go(1) = 1
 // expect: run go(2) = 2
 // expect: run go(3) = 3
-// SEM-7: Text orders bytewise, then by length, like String. "abc" < "abd" by the third
-// byte, "ab" < "abc" as a prefix, "abc" == "abc", and "b" > "abc" by the first byte.
 @compact(u32)
 type P {
     a: Text,

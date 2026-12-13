@@ -53,9 +53,6 @@ fn fill_call_type(
     }
 }
 
-/// Whether type parameter `i` occurs in `ty` as, or inside, a type argument of a generic
-/// other than Option and Result, or an array element (OWN-19). A callable's parameters
-/// and result are not containers.
 pub(super) fn contained(
     decls: &crate::Rows<crate::decls::TypeDecl>,
     t: &impl TyRead,
@@ -77,7 +74,6 @@ pub(super) fn contained(
 }
 
 impl Cx<'_, '_, '_> {
-    /// An argument of type `at` for a parameter of type `pt` (LANG-11).
     pub(in crate::body) fn arg_ty(
         &mut self,
         pt: TyId,
@@ -135,12 +131,9 @@ impl Cx<'_, '_, '_> {
         (Some(key), result)
     }
 
-    /// `pt` with the type arguments found so far, a hole for each one still open.
     pub(in crate::body) fn partial(&mut self, pt: TyId, s: &[Option<TyId>]) -> TyId {
         self.partial_rooted(pt, s, &[])
     }
-    // Substituted caller types and roots are atoms. Walking into them again would
-    // confuse a caller's Parameter/Generic index with a callee's index.
     pub(in crate::body) fn partial_rooted(
         &mut self,
         pt: TyId,
@@ -170,7 +163,6 @@ impl Cx<'_, '_, '_> {
         }
         self.check_type(result, self.node)
     }
-    /// `pt` with the type arguments found so far, when they determine it.
     pub(in crate::body) fn known(&mut self, pt: TyId, s: &[Option<TyId>]) -> Option<TyId> {
         self.known_rooted(pt, s, &[])
     }
@@ -210,8 +202,6 @@ impl Cx<'_, '_, '_> {
         if let Some(known) = memo.known {
             return known.map(|ty| self.check_type(ty, self.node));
         }
-        // A fully bound call environment already proves readiness. The fill
-        // still substitutes the same parameters and lexical roots.
         let known = (s.iter().all(Option::is_some) || ready(&self.t, pt, s)).then(|| {
             *memo
                 .partial

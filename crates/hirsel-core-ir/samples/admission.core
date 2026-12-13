@@ -1,39 +1,5 @@
-; Constructor refusals are explicitly unwrapped; failure edges clean the live prefix.
-; CoreIR sample, family: admission and refund (Alloc, Free, LimitEnter, LimitExit,
-; growth `like`, a finalizer's grant). FORM v1a, MEM-19..29, N03.
-;
-; Source (package samples@0, module admission):
-;   i0  fn twice(n: u64) -> (bool, u64)            ; two n-byte owners; the second's result
-;       fn bound(b: u64, k: u64) -> (bool, u64, u64) { bound bytes b { Box.new(k bytes) } }
-;       fn grow(x: u64, b: u64) -> (u64, u64)              ; an owner made outside a bound grows inside
-;       resource Big { k: u64 } grant 32 drop { Box.new(self.k bytes) }
-;       fn finish(k: u64) { let b = Big { k } }
-;       resource Fin { k: u64 } grant 32 drop {
-;         let r = bound bytes 16 { Box.new(self.k bytes) };   // growth `like` self, in effect
-;         if r is Error(_) { fail Bounds }                        // marks a refusal seen as a value
-;       }
-;       fn finish_fin(k: u64) { let b = Fin { k } }
-;
-; The IR instruction `alloc` reports refusal as a null pointer and the room
-; left in the limit it tried (MEM-22 `available`); a
-; successful admission makes no Capacity, so `available` is 0 then. `limit_enter b` admits b against
-; the current limit and makes a limit of b current; `limit_exit` returns its unused
-; part to the parent and forwards its record there, so live blocks made inside stay
-; charged and are refunded to the parent later (MEM-20, MEM-25). Growth `like v`
-; admits from the current limit and refunds old storage to its own record (MEM-26).
-; A finalizer's grant is current until a bound is entered. On refusal f4
-; explicitly raises `Capacity` in the resource's cell (MEM-21, MEM-27).
-; Big is charged 72: storage 8,
-; cell 32, grant 32.
-; f1 probes the parent's room after the exit with a `limit_enter` of 2^64 - 1, which a
-; finite limit refuses, so it is run under a limit. f2/f3 unwrap construction
-; and bound-entry refusals; all charges in their ordinary runs are admitted.
-;
-; Behaviour, derived by hand:
 ; run limit 100: f0(64) -> false, 36 | used 0         ; 64 admitted, 64 more refused
 ; run limit 100: f0(40) -> true, 0 | used 0
-; Under a constant's budget (MEM-34) with a root limit of 100, the refused admission
-; against the root stops the run instead of returning null:
 ; run constant limit 100: f0(64) -> stopped Capacity | calls f0
 ; run constant limit 100: f0(40) -> true, 0
 ; run constant limit 31: f0(16) -> stopped Capacity | calls f0
@@ -46,9 +12,6 @@
 ; run limit 100: f2(7, 32) -> 7, 0 | used 0           ; 32 fits the bound, growth copies the value
 ; run: f3(16) -> | used 0                             ; the finalizer's 16 fits its 32
 ; run: f3(48) -> fail Capacity | used 32              ; 48 > 32 although the root has room
-; A bound scope entered inside a finalizer is the current limit there (MEM-19): growth
-; admits from it, not from the owner's limit (MEM-27), and its refusal is a value
-; (MEM-25), not the grant's Capacity failure.
 ; run: f5(16) -> | used 0                             ; 16 fits the bound's 16
 ; run: f5(24) -> fail Bounds | used 32                ; the bound refuses 24 as a value
 core v1
@@ -105,7 +68,7 @@ b1:
   v10: bool = ne v4, v9
   branch v10, b2, b3
 b2:
-  free v4 charge v1                    ; refunded through the exited bound's record
+  free v4 charge v1
   jump b3
 b3:
   return v10, v5, v8
@@ -152,7 +115,7 @@ b3:
   carrier a2 block v8, v12, v12
   address a3
   copy a3, a1, bytes v1
-  drop a0 t2                    ; growth refunds the old storage
+  drop a0 t2
   limit_exit
   v10: u64 = read a3
   drop a2 t2

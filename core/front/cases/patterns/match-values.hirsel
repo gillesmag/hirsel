@@ -1,5 +1,3 @@
-// A tag test must select the active payload before reading it. The two nested bool
-// cases together cover Some, while the pair cases cover all four products.
 // expect: accept
 // expect: run option(false,7) = 7
 // expect: run option(true,7) = 99

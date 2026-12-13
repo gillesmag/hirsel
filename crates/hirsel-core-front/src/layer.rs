@@ -1,30 +1,13 @@
-//! A program's declared state as one record (OPTION-L v3.2). Declaration reads
-//! headers alone (the crate's contract) and every table below is complete when
-//! [`Program::declare_with_library`] returns: bodies check through `&Program`.
-//! So the tables are a function of the request's shape (save PROG-4's test
-//! reference rule, which reads bodies' names and runs again on install), and a record written
-//! under one shape installs over a later parse with that shape: positional ids
-//! (types, declarations, functions, constants, definitions) are equal by
-//! construction. Only the handles into a parse are not, and the record holds
-//! them free of it: a site as significant-token ordinals in its item, a node as
-//! its child path from the item's root, a symbol as its text.
 use crate::*;
 use hirsel_core_syntax::{NodeKind, Symbol};
 use serde::{Deserialize, Serialize};
 
-/// An item-relative byte position: in or at the end of a header token (the
-/// `ordinal`-th significant token of the item, `offset` bytes into it), or the
-/// item's end. A body position other than the item's end has no such form.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 enum Pos {
     Token { ordinal: u32, offset: u32 },
     End,
 }
 
-/// The tables declaration writes, own rows only (a library's rows are the
-/// request's image, named by the shape). Sites' spans index `positions`, nodes
-/// index `nodes`, and symbols index `symbols`. `by_path` is sorted by path, so
-/// one shape's tables are one record's bytes.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Declared {
     types: Vec<TyKind>,
@@ -43,7 +26,6 @@ pub struct Declared {
     symbols: Vec<String>,
 }
 
-/// Type declarations and evaluated constants precede ordinary function signatures.
 #[derive(Clone)]
 pub(crate) struct DataLayer {
     tables: Declared,
@@ -81,7 +63,6 @@ fn bind_fields(fields: &mut [FieldDecl], b: &mut impl Bind) -> Option<()> {
     fields.iter_mut().try_for_each(|f| b.site(&mut f.site))
 }
 
-/// Every handle of the record's rows, in one order for both directions.
 fn bind_all(d: &mut Declared, b: &mut impl Bind) -> Option<()> {
     for decl in &mut d.decls {
         b.site(&mut decl.site)?;
@@ -129,16 +110,12 @@ fn bind_all(d: &mut Declared, b: &mut impl Bind) -> Option<()> {
     Some(())
 }
 
-/// An item's significant tokens (item-relative spans) and where its header
-/// ends: the body block's start for a function or clone hook, else its end.
 struct Layout {
     tokens: Vec<Span>,
     header_end: u32,
     end: u32,
 }
 impl Layout {
-    /// The item's header tokens: no position names a token that starts past
-    /// the header, so the body's tokens are not collected.
     fn of(item: Item<'_>) -> Self {
         let end = item.range.end - item.file_offset;
         let header_end = body_block(item).map_or(end, |n| item.tree.node(n).origin.span.start);
@@ -153,8 +130,6 @@ impl Layout {
             end,
         }
     }
-    /// A span's `end` at a token boundary names the token it ends; a start
-    /// names the token it starts.
     fn pos(&self, offset: u32, end: bool) -> Option<Pos> {
         let ending = self.tokens.partition_point(|s| s.end < offset);
         let starting = self.tokens.partition_point(|s| s.end <= offset);
@@ -185,7 +160,6 @@ impl Layout {
     }
 }
 
-/// The body block of a function or clone hook item: the root's block child.
 fn body_block(item: Item<'_>) -> Option<NodeId> {
     if !matches!(
         item.tree.node(item.root).kind,
@@ -200,7 +174,6 @@ fn body_block(item: Item<'_>) -> Option<NodeId> {
         .find(|&c| item.tree.node(c).kind == NodeKind::Block)
 }
 
-/// The child path from `item`'s root to `target`, not below a body block.
 fn node_path(item: Item<'_>, target: NodeId) -> Option<Vec<u32>> {
     fn walk(item: Item<'_>, n: NodeId, target: NodeId, path: &mut Vec<u32>) -> bool {
         if n == target {
@@ -233,8 +206,6 @@ struct Free<'p, 'a> {
     symbols: Vec<String>,
     symbol_ids: HashMap<Symbol, u32>,
 }
-/// The input of `site`'s file: a module of two files has two inputs of one id, and
-/// the site's item ordinal and span are its own file's.
 fn file_of(p: &Program, site: &Site) -> Option<usize> {
     p.modules
         .iter()
@@ -330,8 +301,6 @@ pub(crate) struct BranchBase {
 }
 
 impl<'a> Program<'a> {
-    /// The declared tables, free of this parse; None when declaration refused,
-    /// left a gap or a resource refusal, or a handle has no parse-free form.
     pub fn declared(&self) -> Option<Declared> {
         self.capture_tables(self.branch_base.as_ref()?, &mut [])
     }
@@ -373,8 +342,6 @@ impl<'a> Program<'a> {
                 .collect(),
             constant_ids: self.constant_ids.own_iter().cloned().collect(),
             by_path: {
-                // The program's map has no order; the record's rows are sorted
-                // by path, as a published image map's are.
                 let mut rows: Vec<_> = self.own_paths().map(|(p, d)| (p.clone(), d)).collect();
                 rows.sort_unstable_by(|a, b| a.0.cmp(&b.0));
                 rows
@@ -402,11 +369,6 @@ impl<'a> Program<'a> {
         Some(d)
     }
 
-    /// The program `record` declares, over this request's parse and resolution,
-    /// without running declaration. The record's shape holds every declaration
-    /// input, so a sound record always binds; None means damage (a handle that
-    /// does not bind, a row count unlike the index), and the caller declares,
-    /// as for a record that fails its store check.
     pub fn install(
         index: &'a NameIndex,
         modules: &'a [ModuleInput],
@@ -496,8 +458,6 @@ impl<'a> Program<'a> {
         Some(())
     }
 
-    /// The program's tables as text, one row per entry, for the layer law's
-    /// table-by-table comparison of an installed program with a declared one.
     pub fn tables(&self) -> Vec<(&'static str, Vec<String>)> {
         fn rows<T: std::fmt::Debug>(rows: impl Iterator<Item = T>) -> Vec<String> {
             rows.map(|r| format!("{r:?}")).collect()

@@ -1,11 +1,8 @@
-//! Hostile modules for the refusals of `wf/`'s walks and checks beside `wf.rs`.
-
 use super::*;
 
 const ADMISSION: &str = include_str!("../../../samples/admission.core");
 const CLEANUP: &str = include_str!("../../../samples/cleanup.core");
 
-/// The first step of a body's pool that `pick` accepts, and the body that holds it.
 fn step(m: &mut Module, pick: impl Fn(&Body, &Step) -> bool) -> (&mut Body, usize) {
     for b in m.functions.iter_mut().filter_map(|f| f.body.as_mut()) {
         if let Some(i) = b.pools.steps.iter().position(|s| pick(b, s)) {
@@ -15,7 +12,6 @@ fn step(m: &mut Module, pick: impl Fn(&Body, &Step) -> bool) -> (&mut Body, usiz
     panic!("the sample has no such step")
 }
 
-/// Sets the constant that defines `v` to `bits`.
 fn set(b: &mut Body, v: ValueId, bits: u64) {
     for x in &mut b.insts {
         if let Inst::Const { result, bits: old } = x
@@ -28,24 +24,20 @@ fn set(b: &mut Body, v: ValueId, bits: u64) {
     panic!("v{} is no constant", v.0)
 }
 
-/// Adds pointee `p` to the module's rows.
 fn pointee(m: &mut Module, p: Pointee) {
     m.pointees.push(p);
 }
 
-/// The body of function `f`.
 fn func(m: &mut Module, f: usize) -> &mut Body {
     m.functions[f].body.as_mut().unwrap()
 }
 
-/// Pushes an address of `base` through `steps`, typed `ty`.
 fn walk(b: &mut Body, base: AddressBase, steps: &[Step], ty: PlaceTy) -> AddressId {
     let steps = PoolRange::push(&mut b.pools.steps, steps.iter().copied());
     b.addresses.push(AddressInfo { base, steps, ty });
     AddressId(b.addresses.len() as u32 - 1)
 }
 
-/// Puts `inst` at index `at` of the body, in the block that holds instruction `of`.
 fn insert(b: &mut Body, of: usize, at: usize, inst: Inst) {
     let of = of as u32;
     let home = (b.blocks.iter())
@@ -62,31 +54,25 @@ fn insert(b: &mut Body, of: usize, at: usize, inst: Inst) {
     }
 }
 
-/// The index of the first instruction of `b` that `pick` accepts.
 fn at(b: &Body, pick: impl Fn(&Inst) -> bool) -> usize {
     b.insts.iter().position(pick).unwrap()
 }
 
-/// Sets the place `alloc` of the first allocation of the first body.
 fn place(m: &mut Module, to: AllocPlace) {
     first!(m, b, Inst::Alloc { place, .. } => *place = to)
 }
 
-/// A pointer to a token no allocation accepts, and never defined.
 fn stray(m: &mut Module) -> ValueId {
     let ty = ptr(m, NO_STORAGE);
     fresh(body(m), ty)
 }
 
-/// Rebases address `a` of the first body on slot `s`, typed `ty`.
 fn rebase(m: &mut Module, a: usize, s: u32, ty: PlaceTy) {
     let b = body(m);
     b.addresses[a].base = AddressBase::Slot(SlotId(s));
     b.addresses[a].ty = ty;
 }
 
-/// Adds the signature `(params) -> (results)` with `dest` and `anchors`, each
-/// anchor `(into, from)` keeping `from` into the result (`None`) or a parameter.
 fn anchored(
     m: &mut Module,
     (params, results): (Vec<Param>, Vec<Result_>),
@@ -113,7 +99,6 @@ pub(super) const MUTATIONS: &[(&str, &str, fn(&mut Module))] = &[
         let (b, i) = step(m, |_, s| matches!(s, Step::Index(_)));
         b.pools.steps[i] = Step::Index(fresh(b, BOOL));
     }),
-    // Constants.
     ("does not fit its type", ARITH, |m| {
         let result = fresh(body(m), BOOL);
         prepend(m, Inst::Const { result, bits: 2 });
@@ -128,7 +113,6 @@ pub(super) const MUTATIONS: &[(&str, &str, fn(&mut Module))] = &[
             },
         );
     }),
-    // Descriptors.
     ("unknown type", CALLS, |m| {
         let spawn = Some(SpawnTypes {
             x: TypeId(9999),
@@ -141,7 +125,6 @@ pub(super) const MUTATIONS: &[(&str, &str, fn(&mut Module))] = &[
         CALLS,
         |m| first!(m, b, Inst::DescriptorRef { identity, .. } => *identity = StaticId(9999)),
     ),
-    // Pointee and signature rows.
     ("unknown type", BRANCH, |m| {
         pointee(m, Pointee::Place(PlaceTy::Declared(TypeId(9999))))
     }),
@@ -172,7 +155,6 @@ pub(super) const MUTATIONS: &[(&str, &str, fn(&mut Module))] = &[
     ("g0: a never signature has results", BRANCH, |m| {
         m.signatures[0].never = true
     }),
-    // Raises.
     (
         "assert operands need one scalar or declared type",
         CUSTODY,
@@ -212,7 +194,6 @@ pub(super) const MUTATIONS: &[(&str, &str, fn(&mut Module))] = &[
             }
         }
     }),
-    // Packets.
     (
         "vector operand types",
         PACKET,
@@ -260,7 +241,6 @@ pub(super) const MUTATIONS: &[(&str, &str, fn(&mut Module))] = &[
             first!(m, b, load, Inst::Simd { first, .. } => *first = ValueId(7))
         },
     ),
-    // Bytes of inline arrays, fixed places and statics.
     (
         "a0: byte step v0 not proven within inline byte array length 32",
         BYTES,
@@ -293,7 +273,6 @@ pub(super) const MUTATIONS: &[(&str, &str, fn(&mut Module))] = &[
             body(m).addresses[1].ty = ty;
         },
     ),
-    // Carriers.
     (
         "carrier block len v4 exceeds static string length",
         STATIC_STRING,
@@ -335,7 +314,6 @@ pub(super) const MUTATIONS: &[(&str, &str, fn(&mut Module))] = &[
             *hi = ValueId(1);
         })
     }),
-    // Frames.
     (
         "frame obligation must name a unique whole slot",
         FRAME,
@@ -413,7 +391,6 @@ pub(super) const MUTATIONS: &[(&str, &str, fn(&mut Module))] = &[
     ("a0: frame storage slot size 8 is smaller than", LENT, |m| {
         rebase(m, 0, 1, PlaceTy::Value(U64))
     }),
-    // Allocation places.
     ("a byte literal has a fixed charge", ADMISSION, |m| {
         let o = fresh(body(m), BOOL);
         first!(m, b, Inst::Alloc { place, overflow, .. } => {
@@ -450,7 +427,6 @@ pub(super) const MUTATIONS: &[(&str, &str, fn(&mut Module))] = &[
             place(m, AllocPlace::ByteTail(v))
         },
     ),
-    // Storage walks.
     ("a1: byte step into non-plain place", ADMISSION, |m| {
         let ty = PlaceTy::Value(ptr(m, NO_STORAGE));
         func(m, 2).addresses[1].ty = ty;
@@ -590,9 +566,7 @@ pub(super) const MUTATIONS: &[(&str, &str, fn(&mut Module))] = &[
             PlaceTy::Value(U64),
         );
     }),
-    // Reads.
     ("read type: a0", PACKET, |m| body(m).values[4] = U64),
-    // Anchors.
     ("anchors a result with no dest", COLUMNS, |m| {
         anchored(m, (vec![], vec![]), None, &[(None, 0)])
     }),
@@ -632,7 +606,6 @@ pub(super) const MUTATIONS: &[(&str, &str, fn(&mut Module))] = &[
             anchored(m, (vec![view, view], vec![]), None, &[(Some(1), 0)]);
         },
     ),
-    // Storage ranges, descriptor and pack reads.
     (
         "storage element range from v1 not proven within carrier length or capacity",
         STORAGE_COPY,
@@ -654,7 +627,6 @@ pub(super) const MUTATIONS: &[(&str, &str, fn(&mut Module))] = &[
             body(m).values[3] = ty;
         },
     ),
-    // Ownership.
     ("a mut place overlaps closure callee a0", CALLBACK, |m| {
         let b = body(m);
         let args = b.calls[0].args;

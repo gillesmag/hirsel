@@ -50,8 +50,6 @@ impl Substitution<'_> {
     }
 
     pub(super) fn descriptor_adapter_key(&mut self, raw: FuncId, packed: bool) -> InstanceKey {
-        // Only the adapter's name needs the raw key here. Specialize the raw
-        // signature from the adapter body, which has its call's ABI recipe.
         let instance = self.module.functions[raw.index()].instance;
         let raw_key = self.module.instances[instance.index()].clone();
         let mut key = self.call_key(raw_key, &self.call_names[&raw]);
@@ -66,8 +64,6 @@ impl Substitution<'_> {
         key
     }
 
-    /// A `descriptor` of the generic body in the instance: its function,
-    /// identity bytes and spawn rows substituted.
     pub(super) fn descriptor_ref(
         &mut self,
         inst: &mut Inst,
@@ -148,8 +144,6 @@ impl Substitution<'_> {
         shape.held = shape.held.take().map(|held| self.field(&held, false));
         std::sync::Arc::make_mut(&mut self.module.types[row.index()]).held = shape.held.clone();
         let compact = matches!(shape.repr, hirsel_core_layout::Repr::Compact(_));
-        // The generic row states a hint per field, or none: then no instance
-        // of it states one either (`Shapes::presentation`).
         let structural = self.type_names[&old].structural;
         let stated = !shape.presentation.fields.is_empty();
         let mut position = 0;

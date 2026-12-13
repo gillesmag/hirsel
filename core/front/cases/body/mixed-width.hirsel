@@ -1,5 +1,5 @@
 // LANG-21: the spec's example; operands have one type, so no mixed widths; refused at
-// the operator. G-63 types a literal operand from the other side but never widens it.
+// the operator. A literal operand takes its type from the other side without widening.
 // expect: refuse LANG-21 at 7:34
 // expect: compared LANG-21 at 7:34 | u16 | u8
 // expect: refuse LANG-21 at 8:41

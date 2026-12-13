@@ -1,6 +1,3 @@
-//! Bound a slot cursor by the units of a successful precharge. Only the
-//! verified jump back to the header leaves the unmetered graph. In particular
-//! a zero-unit payment never excuses a cycle through the exit.
 use super::*;
 mod drain;
 mod phases;
@@ -69,7 +66,6 @@ impl Cursor {
         })
     }
 
-    // One direct address for this slot, never projected, borrowed or exported.
     fn private(&self, b: &Body, budget: &Debit<'_>) -> Result<bool, Error> {
         for (i, a) in b.addresses.iter().enumerate() {
             budget.check()?;
@@ -146,8 +142,6 @@ impl Cursor {
                         payment = Some((i, *n, work));
                     }
                 }
-                // Moving a fixed-size carrier may prepare an output. A COPY
-                // payment spent on this transfer is no longer available.
                 Inst::Copy {
                     len: CopyLen::Whole,
                     ..
@@ -196,15 +190,12 @@ impl Cursor {
             return Ok(false);
         };
         let covers = |v| v == units || f.constant(v).is_some_and(|k| f.constant(units) == Some(k));
-        // A wrapped end lies below its initial cursor and runs no iterations.
         let count = end
             .filter(|(base, _)| Some(*base) == initial)
             .map(|(_, count)| count);
         if covers(self.bound) || count.is_some_and(covers) {
             return Ok(true);
         }
-        // The multiplication and payment must see the same activation of the
-        // count. A product retained from a previous traversal cannot pay here.
         for inst in &instructions[..at] {
             budget.check()?;
             if let Inst::IntArith {
@@ -238,8 +229,6 @@ impl Cursor {
         if *address != self.address {
             return Ok(false);
         }
-        // Either use the comparison's index or capture it on the true edge
-        // before any instruction can write. Later reads cannot prove progress.
         let mut next = *value;
         let mut advanced = false;
         for row in before.iter().rev() {
@@ -252,7 +241,6 @@ impl Cursor {
                     right,
                     ..
                 } if result == next => {
-                    // Checked unsigned sums either fail or preserve progress.
                     advanced |= f.constant(right).is_some_and(|k| k > 0);
                     next = left;
                 }
@@ -264,7 +252,6 @@ impl Cursor {
                     right,
                     ..
                 } if result == next => {
-                    // The head bounds the compared value, not an intermediate sum.
                     return Ok(self.compared(b, left)
                         && f.constant(right).is_some_and(|k| {
                             k > 0

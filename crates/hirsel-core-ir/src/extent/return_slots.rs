@@ -1,15 +1,11 @@
-//! Coalesce private aggregate construction slots with the FORM result loan.
 use super::*;
 
-/// Slots constructed in the result loan and the whole-slot copies this removes.
 #[derive(Default)]
 pub struct ReturnSlots {
     pub slots: Vec<bool>,
     pub copies: Vec<bool>,
 }
 
-/// The base of a whole place, following only address-preserving definitions.
-/// In particular a block parameter may also receive a non-slot pointer.
 pub(super) fn whole_base(
     b: &Body,
     pointers: &[Option<AddressId>],
@@ -33,10 +29,6 @@ pub(super) fn whole_base(
 }
 
 impl ReturnSlots {
-    /// FORM lends an exclusive result place. Other inputs cannot reach it
-    /// unless the body passes its pointer on. An escape keeps the temporary.
-    /// A read or write through a known alias between construction and return
-    /// also keeps it: an early field store could change a later operand.
     pub fn new(
         b: &Body,
         signatures: &[Signature],
@@ -100,9 +92,6 @@ impl ReturnSlots {
         let from = provenance_with_result(b, signatures, Some(dest));
         let mut next = vec![None; b.blocks.len()];
         for &bi in order.iter().rev() {
-            // A write may use the result place only if every continuation
-            // publishes that slot. A different return, failure or backedge
-            // keeps potentially interfering constructions in their own slots.
             let targets = targets(b, bi);
             let mut pending = targets.first().and_then(|&t| next[t]);
             if !targets.iter().all(|&t| next[t] == pending) {
@@ -113,7 +102,6 @@ impl ReturnSlots {
                 b.terminators[bi],
                 Terminator::Jump(_) | Terminator::Branch { .. } | Terminator::Switch { .. }
             ) {
-                // Edge arguments stay in provenance through their block parameters.
                 visit_terminator_uses(b, bi, |u| {
                     for &s in &from[u] {
                         if s == out {
@@ -136,8 +124,6 @@ impl ReturnSlots {
                 let write = match *inst {
                     Inst::Pointer { .. } => continue,
                     Inst::Address { address, .. } => {
-                        // Dereferencing reads the original place before the
-                        // projected address starts naming the pointee.
                         if b.addresses[address.index()]
                             .steps
                             .get(&b.pools.steps)
@@ -167,8 +153,6 @@ impl ReturnSlots {
                         for &s in &from[u] {
                             if s == out {
                                 pending = None;
-                                // An address operand of a load/store is consumed
-                                // here. A stored pointer or call argument may escape.
                                 escapes |= u < n
                                     || !memory_access
                                     || (Some(u) != to

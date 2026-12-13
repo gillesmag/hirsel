@@ -1,10 +1,6 @@
-//! Recovery from refused patterns: every binder a refused pattern writes is still
-//! declared, as an error binder, so its later uses refuse and build nothing more.
 use super::*;
 
 impl<'c, 'a> Cx<'c, 'a, '_> {
-    /// A refused pattern still binds every name it writes, each to an error binder
-    /// (PROG-8): a later use refuses nothing more and assumes no declaration gap.
     pub(super) fn refused_pattern(&mut self, n: NodeId) -> u32 {
         let mut binders = Vec::new();
         self.refused_binders(n, &mut binders);
@@ -15,10 +11,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
         self.pat_push(n, ERROR, Head::Any, fields)
     }
-    /// Refuse a constructor pattern whose target does not name a visible constructor of
-    /// the scrutinee's type `d`, and return whether it did. A contextual variant is
-    /// selected from that type alone (LANG-7), so a visible type that declares no variant
-    /// of that name leaves the name unresolved, whatever other type elsewhere declares it.
     pub(super) fn refused_constructor_target(
         &mut self,
         n: NodeId,
@@ -106,7 +98,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             self.refused_binders(k, binders);
         }
     }
-    /// The error binders of a refused pattern (`refused_pattern`).
     pub(super) fn bind_refused(&mut self, id: u32) {
         let fields = self.pat_fields(id);
         for i in 0..fields.len {
@@ -116,7 +107,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             }
         }
     }
-    /// A refused binding declares an error binder, so using it refuses nothing more.
     pub(super) fn error_binding(&mut self, b: u32, site: NodeId) {
         if self.patterns.rebind {
             let var = self.vars[b as usize].as_mut().expect("guard binding");
@@ -143,8 +133,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
     }
 
-    /// After a refused lend, the pattern's `mut` bindings (and, when it also takes, its
-    /// `take` bindings) bind errors.
     pub(super) fn refuse_marks(&mut self, id: u32, takes: bool) {
         if id == 0 {
             return;

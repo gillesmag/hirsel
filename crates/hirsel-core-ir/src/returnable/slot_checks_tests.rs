@@ -1,12 +1,5 @@
 use super::super::reuse::tests::apply_and_check;
 
-/// Regression for `//:mixed-place-llvm-starter` (`f23492`, a `send_pair` loop):
-/// the loop body slices `list[i..len]` with no guard of its own, since a second
-/// read of the index slot `s0` equals the header's `i < len` read. Homing `s0` in
-/// the record made those reads two unknown words, and `version`'s wf check
-/// refused the slice (`carrier slice lo not proven <= hi`). An unescaped
-/// whole-slot scalar stays a frame slot and is copied to and from the record at
-/// the waits it lives across, so the variant proves the slice as the body did.
 #[test]
 fn a_scalar_slot_live_across_a_wait_keeps_the_bounds_its_reads_prove() {
     check_worker(

@@ -1,5 +1,3 @@
-//! LANG-20 constants: declaration-only values evaluated in dependency order.
-//! Values share one append-only field arena; no expression owns a child vector.
 mod bytes;
 mod computed;
 mod constructor;
@@ -24,16 +22,11 @@ pub struct Constant {
     pub at: ItemRef,
     pub ty: TyId,
     pub value: Option<ConstValue>,
-    /// A constant that depends on `target`: its value on each `Target::ALL`.
     pub targets: Option<[ConstValue; BuildTarget::ALL.len()]>,
     pub(crate) expr: NodeId,
-    /// Its initialiser calls a function or names a computed constant: its value is
-    /// the run of the generated function under its path, after checking.
     #[serde(default)]
     pub computed: bool,
-    /// Whether an `Inline` length may name it, and why not (SEM-9).
     pub length: Result<(), LengthWhy>,
-    /// Types selected by contextual constructors in the initializer.
     pub constructor_types: BTreeSet<DefPath>,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
@@ -51,7 +44,6 @@ pub enum ConstData {
         len: u32,
         case: Option<u32>,
     },
-    /// Index of the decoded literal. Aliases publish the same index.
     StaticString(#[serde(with = "hirsel_core_ids::relocate::constant_string")] u32),
 }
 impl Program<'_> {
@@ -119,7 +111,6 @@ impl Program<'_> {
             if ty == ERROR {
                 continue;
             }
-            // CAP-1: no constant holds a capability, at any depth of its type.
             if crate::decls::holds_components(&self.decls, &self.types, ty).0
                 & crate::decls::H_CAPABILITY
                 != 0
@@ -164,8 +155,6 @@ impl Program<'_> {
         while let Some(i) = ready.pop_front() {
             let c = &self.constants[i];
             if c.targets.is_none() && c.ty != ERROR {
-                // A FrozenBytes constant is always computed; a String one is when
-                // its initialiser calls, and is a static string otherwise.
                 if self.role_of(c.ty) == Some(Role::FrozenBytes) || self.calls_in_initialiser(i) {
                     if self.kind(c.ty) != Kind::Plain
                         && !matches!(self.role_of(c.ty), Some(Role::String | Role::FrozenBytes))
@@ -195,8 +184,6 @@ impl Program<'_> {
                 next = tail;
             }
         }
-        // Remaining vertices depend on a cycle. Follow dependency edges until a
-        // repeated vertex identifies the actual cycle, without recursive DFS.
         let mut active = vec![false; len - base];
         let mut path = vec![];
         for start in base..len {
@@ -241,12 +228,8 @@ struct ConstCx<'p, 'a> {
     p: &'p mut Program<'a>,
     at: ItemRef,
     ascribing: bool,
-    /// The `Target::ALL` index a target-dependent constant reads at, if any.
     target: Option<usize>,
-    /// Set when a read needed a target this evaluation does not have.
     targeted: bool,
-    /// A length constant evaluated before constants are registered: a name reads
-    /// another length constant (SEM-9).
     early: bool,
     constructor_types: Option<&'p mut BTreeSet<DefPath>>,
 }
@@ -435,8 +418,6 @@ impl ConstCx<'_, '_> {
         }
         Some(value)
     }
-    /// Reserve a contiguous row before visiting children, whose aggregates append
-    /// their own rows to the same arena.
     fn fields(&mut self, ty: TyId, len: usize, case: Option<u32>) -> ConstValue {
         let start = self.p.constant_parts.len() as u32;
         for _ in 0..len {
@@ -777,7 +758,6 @@ impl ConstCx<'_, '_> {
         }
     }
 }
-/// Whether every type parameter `ty` names is already fixed in `args`.
 fn closed(t: &impl TyRead, ty: TyId, args: &[Option<TyId>]) -> bool {
     match t.kind(ty) {
         TyKind::Param(i) => args.get(*i as usize).is_some_and(Option::is_some),
@@ -786,7 +766,6 @@ fn closed(t: &impl TyRead, ty: TyId, args: &[Option<TyId>]) -> bool {
         _ => !has_param(t, ty),
     }
 }
-/// Fix the type parameters of the field type `pattern` from a payload of type `actual`.
 fn bind(t: &impl TyRead, pattern: TyId, actual: TyId, args: &mut [Option<TyId>]) -> bool {
     match (t.kind(pattern), t.kind(actual)) {
         (TyKind::Param(i), _) => match args.get_mut(*i as usize) {
@@ -808,8 +787,6 @@ fn bind(t: &impl TyRead, pattern: TyId, actual: TyId, args: &mut [Option<TyId>])
         _ => pattern == actual,
     }
 }
-/// SEM-7 order of two constants of one type: integers numerically, `false` before
-/// `true`, strings bytewise, tuples and records field by field, variants by ordinal then payload.
 fn order(p: &Program<'_>, a: ConstValue, b: ConstValue) -> std::cmp::Ordering {
     match (a.data, b.data) {
         (ConstData::Bits(x), ConstData::Bits(y)) => match p.types.kind(a.ty) {

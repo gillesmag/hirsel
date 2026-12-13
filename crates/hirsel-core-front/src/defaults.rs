@@ -1,5 +1,3 @@
-//! SEM-10 field literals are checked against their written type, without evaluating
-//! a body or generating a value. Construction continues to require every field.
 use crate::body::{float_suffix, int_magnitude, int_suffix};
 use crate::types::{ERROR, TyKind, scalar};
 use crate::{ItemRef, Program, canonical, refusal};

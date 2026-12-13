@@ -1,7 +1,6 @@
 use super::*;
 
 impl<'c, 'a> Cx<'c, 'a, '_> {
-    // ---- operators
     pub(super) fn unary(&mut self, n: NodeId, want: Option<Want>) -> (TyId, Option<ValueId>) {
         let e = self.kids(n)[0];
         match self.token_text(n) {
@@ -14,7 +13,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                             _ => None,
                         }),
                     };
-                    // A signed integer's MIN magnitude is accepted under negation (LANG-3).
                     if s.is_some_and(|s| {
                         matches!(Ty::Scalar(s).int(), Some((true, _)))
                             || matches!(s, Scalar::F32 | Scalar::F64)
@@ -26,7 +24,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 if t == ERROR || t == NEVER {
                     return (t, None);
                 }
-                // Unary minus is for signed integers and floats (LANG-21).
                 let r = match int_of(t) {
                     Some((true, _)) => self.emit_unary(UnaryOp::Neg, t, v, n),
                     None if is_float(t)
@@ -63,9 +60,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 (t, self.emit_unary(UnaryOp::BitNot, t, v, n))
             }
             "copy" => {
-                // OWN-6: `copy x` of a whole slot reads `x` with its declared type. One
-                // that is not plain is refused here and only viewed, so it is not also
-                // moved. Other operands keep their value path, which may give a view.
                 if self.kind(e) == NodeKind::Path {
                     match self.place(e) {
                         Ok(Some(at))
@@ -90,10 +84,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 (t, v)
             }
             "take" => match self.place(e) {
-                // OWN-6: `take` moves a place.
                 Ok(Some(at)) => {
-                    // OWN-15 refuses taking a binding that views the scrutinee; the
-                    // refused `take` gives no value, so it is not also mistyped.
                     let views = self.var(at.place.slot).origin == Origin::PatternView;
                     self.use_place(at, Use::Take, n);
                     if views {
@@ -113,7 +104,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 Err(()) => (ERROR, None),
             },
             "view" => match self.place(e) {
-                // OWN-8: a temporary view, to the end of its statement unless bound.
                 Ok(Some(at)) => {
                     self.use_place(at, Use::View(Hold::View(Extent::Temp)), n);
                     let t = match self.t.kind(at.ty) {
@@ -141,9 +131,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             }
         }
     }
-    /// The value `view p` gives, carried as `p`'s type (FORM #56): a scalar is read,
-    /// anything else is the address of `p`'s place, frozen while the view lives
-    /// (OWN-8), or `p` itself when it already is a view.
     fn view_of(&mut self, at: At, t: TyId, n: NodeId) -> Option<ValueId> {
         match self.rep(t) {
             Err(what) => {
@@ -155,8 +142,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             Ok(Rep::Place(_)) => self.place_ptr(at, n),
         }
     }
-    /// LANG-21: an operator applies only to the operand types its table lists; anything
-    /// else is refused at the operator.
     pub(super) fn no_operator(&mut self, n: NodeId, t: TyId) -> (TyId, Option<ValueId>) {
         if t == ERROR || t == NEVER {
             return (t, None);
@@ -189,8 +174,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         );
         (ERROR, None)
     }
-    /// LANG-21's key / ordered operand requirement, shared by operators and literal
-    /// patterns (SEM-7 defines what equality and order mean).
     pub(super) fn comparison_allowed(&self, ty: TyId, ordered: bool) -> bool {
         ty == ERROR
             || has_bounds(&self.p.decls, &self.t, ty, &self.params)
@@ -375,10 +358,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
     }
 
-    /// Type binary operator `n`'s two operands, which have one type (LANG-21): an
-    /// operand that is not a literal operand fixes it, else the expected type does
-    /// (LANG-11). A literal operand on the left is emitted after the right operand fixes
-    /// its type.
     pub(super) fn operands(
         &mut self,
         n: NodeId,
@@ -386,8 +365,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     ) -> (TyId, Option<ValueId>, Option<ValueId>) {
         let before = self.out.refusals.len();
         let (t, lv, rv) = self.operand_pair(n, hint);
-        // A refused operand is the program's one refusal here; the operator's own
-        // checks and its result do not add another.
         if self.out.refusals.len() > before && t != NEVER {
             return (ERROR, None, None);
         }
@@ -433,8 +410,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let (_, rv) = self.expr(r, expect(lt));
         (lt, lv, rv)
     }
-    /// A generic result whose type is open in the call header can take its type
-    /// from a closed sibling. Speculation leaves evaluation in source order.
     fn infer_operand_from_sibling(
         &mut self,
         n: NodeId,
@@ -448,22 +423,17 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         if !clean || waiting || ty == NEVER {
             return None;
         }
-        // A vector shift count fixes its lane type, not the vector width.
         if matches!(self.token_text(n), "<<" | ">>") && self.vector_shape(ty).is_some() {
             return None;
         }
         expect(ty)
     }
-    /// A scalar expectation supplies a missing operand type. A group with a
-    /// closed type or a call that already returns a view keeps that type, so
-    /// the operator can read it before checking its own operand types.
     fn operand_hint(&mut self, e: NodeId, hint: Option<Want>) -> Option<Want> {
         let want = hint?;
         if want.payload != 0 || !self.is_numeric(want.ty) {
             return hint;
         }
         match self.kind(e) {
-            // A nested operator applies the expectation to its own operands.
             NodeKind::Binary => hint,
             NodeKind::Path | NodeKind::Literal | NodeKind::Ascription => None,
             NodeKind::Call if self.call_result_open(e) => hint,
@@ -478,17 +448,11 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
     }
 
-    /// The operand after one of type `t`: a literal operand takes `t`; any other must
-    /// have it, or operator `n` is refused (LANG-21, no mixed widths or kinds).
-    /// An operand that synthesises its type. An operator reads its operands: a place of
-    /// a moving type is viewed for the statement, not moved, since `take` is written
-    /// exactly where such a place is moved (OWN-6), and a view operand is its payload
-    /// (SEM-7).
     pub(super) fn operand(&mut self, e: NodeId, hint: Option<Want>) -> (TyId, Option<ValueId>) {
         let at = match self.place(e) {
             Ok(Some(at)) if !self.copies(at.ty) => at,
             Ok(Some(at)) => {
-                // `place` already evaluated every index operand. Do not visit it again.
+                // `place` already evaluated every index operand; do not visit it again.
                 self.out.counts.nodes += 1;
                 self.use_place(at, Use::Value, e);
                 let value = self.emit_place(at, e);
@@ -529,7 +493,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             }
             Err(()) => return (ERROR, None),
         };
-        // A moving operand is read through a pointer to its payload (SEM-7).
         self.use_place(at, Use::View(Hold::View(Extent::Temp)), e);
         let (t, view) = match self.t.kind(at.ty) {
             TyKind::View(x) => (*x, at.ty),
@@ -547,8 +510,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         if !self.synthesises(r) {
             return self.expr(r, expect(t)).1;
         }
-        // LANG-21: the left operand gives the right its expected type; a mismatch is
-        // still the operator's refusal, so the right is not coerced to it.
         let (rt, rv) = self.operand(r, (t != ERROR).then(|| expect(t)).flatten());
         if rt != t && ![NEVER, ERROR].contains(&rt) && t != ERROR {
             let (op, a, b) = (self.token_text(n), self.shown(t), self.shown(rt));
@@ -597,7 +558,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         rv
     }
 
-    /// An arithmetic, bitwise or shift operator on two values of `t` (LANG-21, SEM-1).
     pub(super) fn arith(
         &mut self,
         op: &str,
@@ -651,8 +611,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
 
     pub(super) fn short_circuit(&mut self, n: NodeId, and: bool) -> (TyId, Option<ValueId>) {
         let c = self.kids(n);
-        // LANG-6, OWN-8: an operand's temporaries and temporary views end once its bool
-        // is produced.
         let (freezes, owners) = (self.freezes.len(), self.owner_mark());
         let (lt, lv) = self.expr(c[0], None);
         self.unfreeze(freezes, |h| (h != Hold::View(Extent::Temp)).then_some(h));
@@ -665,8 +623,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         if self.live()
             && let Some(lv) = lv
         {
-            // A bounded loop's `&&` skips only on false. An explicit zero lets
-            // the optimizer relate entry to the right operand's comparison.
             let loop_test = FrameKind::While { condition: Some(n) };
             let short = if self
                 .frames
@@ -693,11 +649,9 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             self.start(rb);
             right = Some(rb);
         }
-        // The right side runs on one path only: its effects join with none (OWN-16).
         let (was_dead, mark) = (self.dead, self.log.len());
         let (freezes, owners) = (self.freezes.len(), self.owner_mark());
         let (rt, rv) = self.expr(c[1], None);
-        // Its temporaries end with it, on the one path that ran it.
         self.unfreeze(freezes, |h| (h != Hold::View(Extent::Temp)).then_some(h));
         self.end_owners(owners, None, true, c[1]);
         let ran = self.arm_edge(mark);

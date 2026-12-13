@@ -1,7 +1,3 @@
-// A `continue` leaves its loop's owners cleaned by its edge, and the loop's step
-// comes before that cleanup: a failed step cleans each owner once (FAIL-9), so the
-// refuted subject of a let-else, here an `Error` that owns a resource, is never
-// cleaned again by the step's failure. The trace is each finalized resource's `id`.
 // expect: accept
 // expect: run spin(3) = 0 trace 2,1,0
 resource type Bad {

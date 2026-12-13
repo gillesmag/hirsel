@@ -170,7 +170,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         }
     }
 
-    /// Place the module's statics, each a fixed block.
     pub(super) fn install_statics(&mut self) -> X<()> {
         for s in &self.m.statics {
             let p = match s {
@@ -199,7 +198,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         Ok(())
     }
 
-    /// The root task, its primary obligation cell prepaid by `primary_charge`.
     pub(super) fn root_task(&self, primary_charge: u64) -> Task {
         let root = self.root().clone();
         Task {
@@ -222,8 +220,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         }
     }
 
-    /// The root call's destination for `f`, if its result is an aggregate: a
-    /// block of the result's size, or of `given`'s with its bytes.
     pub(super) fn destination(&mut self, f: FuncId, given: Option<&[u8]>) -> X<Option<u64>> {
         let signature = &self.m.signatures[self.m.functions[f.index()].signature.index()];
         let Some(ty) = signature.dest else {
@@ -239,8 +235,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
 }
 
 impl<'m, H: Host<'m>> Machine<'m, H> {
-    /// Rc and Arc counts differ only in whether their operations are events,
-    /// what the evaluator checks is that every operation names its node's kind.
     pub(super) fn kind(&self, p: u64, kind: Counted) {
         let made = self.mem[split(p).0].counted;
         assert_eq!(
@@ -256,9 +250,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         charge: u64,
         res: Option<Res>,
     ) -> u64 {
-        // An admitted block the host cannot provide is a run stop, as for
-        // `hirsel_core_alloc_admitted`, never `Capacity`: a refusal is the limit's
-        // (give the run `limit N`).
+        // Host allocation failure after logical admission is a run stop, not `Capacity`.
         self.try_block(size, limit, charge, res)
             .expect("host cannot allocate admitted block")
     }
@@ -334,7 +326,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             _ => bytes[0] = v as u8,
         }
     }
-    /// A typed read of `n <= 8` bytes at `p`.
     pub(super) fn read_scalar(&self, p: u64, n: usize) -> u64 {
         let (b, o) = split(p);
         let blk = &self.mem[b];
@@ -352,9 +343,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             }
         }
     }
-    /// The block an owning edge cleans: its native prefix was fixed by the class its
-    /// `alloc` named, and cleanup through the edge reads the edge's class, so the two
-    /// must agree (crate docs, "Cleanup classes").
     pub(super) fn edge(&self, p: u64, edge: &FieldTy, what: &str) {
         if let Some(made) = self.mem[split(p).0].class {
             let cleaned = cleanup_class(&self.m.types, &self.recipes, edge);
@@ -365,11 +353,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             );
         }
     }
-    /// Cleanup glue's free: native glue refunds the charge it computes from the
-    /// recipe, not the one the block was admitted with, so a block allocated with
-    /// another charge (or, given `size`, another native size) than the recipe's is a
-    /// fault here, where the evaluator would otherwise refund what was admitted and
-    /// hide the difference.
+    /// Checks recipe-computed charge and size against the block's actual admission to catch glue mismatches.
     pub(super) fn free_as(&mut self, p: u64, charge: Option<u64>, size: Option<u64>, what: &str) {
         let blk = &self.mem[split(p).0];
         assert!(blk.live, "free of a non-block");
@@ -391,8 +375,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         }
         self.free(p);
     }
-    /// Free a block and refund its charge, less a settled grant and a used cause
-    /// cell, which left with the finalizer's hand-over and with the chain.
     pub(super) fn free(&mut self, p: u64) {
         let (b, o) = split(p);
         assert!(o == 0 && self.mem[b].live, "free of a non-block");
@@ -425,13 +407,10 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         }
     }
 
-    // ---- limits
     pub(super) fn root(&self) -> &Limit {
         self.root.as_ref().unwrap()
     }
 
-    /// Admit `n` against `l`, or Err(the room left). A successful admission reports
-    /// no room: `available` is 0 then.
     pub(super) fn admit(&mut self, l: &Limit, n: u64) -> Result<(), u64> {
         let mut state = l.0.state.lock().unwrap();
         let room = state.cap - state.used;
@@ -450,8 +429,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             Err(room)
         }
     }
-    /// An `alloc` or `grow` admission of `n`, refused outright when its exact
-    /// charge overflowed: Err(the room left).
     pub(super) fn admit_charge(&mut self, l: &Limit, n: u64, overflowed: bool) -> Result<(), u64> {
         if overflowed {
             self.admissions += 1;
@@ -475,24 +452,18 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         Ok(result)
     }
 
-    /// MEM-20: a refund to a limit the running task owns applies at once; one to
-    /// another task's limit waits for that task's next event, so its admissions see
-    /// exactly the refunds the event order puts before their task's latest event.
     pub(super) fn refund(&mut self, l: Limit, n: u64) {
         let l = l.find();
         if !H::defer_refund(self, &l, n) {
             l.subtract(n);
         }
     }
-    /// Apply the running task's pending refunds (native `drain_refunds`).
     pub(super) fn drain_refunds(&mut self) {
         H::drain_refunds(self);
     }
     pub(super) fn event(&mut self, kind: u8, object: u64, value: u64) {
         H::event(self, kind, object, value);
     }
-    /// MEM-20: the old owner folds before handing the limit to its parent.
-    /// The recipient sees the unused reservation only upon its next event.
     pub(super) fn end_limit(&mut self, l: Limit, creator: Option<usize>) {
         H::withdraw_cells(self, &l);
         let current = self.host.current();
@@ -514,11 +485,9 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         state.ended = true;
     }
 
-    // ---- types
     pub(super) fn shape(&self, t: TypeRef) -> &Shape {
         &self.m.types[t.index()]
     }
-    /// The case of the variant of type `ty` at `base`.
     pub(super) fn case_at(&self, base: u64, ty: TypeRef) -> u32 {
         let tag = self.fixed(ty).tag.expect("a variant");
         hirsel_core_layout::case_of(&tag, self.load(base + tag.offset, tag.width as usize))
@@ -532,13 +501,9 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
     pub(super) fn is_resource(&self, t: TypeRef) -> bool {
         self.shape(t).repr == Repr::Resource
     }
-    /// A value of `t` is held as a pointer to its block: a resource, or a stable
-    /// value, which never moves once published (MEM-5).
     fn by_block(&self, t: TypeRef) -> bool {
         matches!(self.shape(t).repr, Repr::Resource | Repr::Region)
     }
-    /// Bytes a holder spends on a value of `t`: a resource or region value is a
-    /// pointer to its block.
     pub(super) fn held(&self, t: TypeRef) -> u64 {
         if self.by_block(t) {
             8
@@ -587,7 +552,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             _ => At::Other,
         }
     }
-    /// What a place of field type `f` holds, for the steps that follow it.
     pub(super) fn at_field(&self, f: &FieldTy) -> At {
         match f.projection_type(&self.m.types) {
             FieldTy::Inline(x) => self.at_of(*x),
@@ -644,12 +608,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             _ => None,
         }
     }
-    /// FORM #113: an own `List` or `String` carrier reached through a typed word
-    /// holds `len <= capacity <= charge::seq_len_bound(size)` for its element's
-    /// logical size (SEM-4, MEM-24), which LLVM is told.
-    /// Checked after every typed read and every typed len store; a capacity store
-    /// checks its bound alone, since a carrier being built stores capacity first
-    /// and its len word is not yet written.
+    /// Capacity stores check only the bound because newly built carriers store capacity before writing len.
     pub(super) fn check_carrier(&self, carrier: u64, size: u64, stored: Option<SeqWord>) {
         let Some(bound) = hirsel_core_layout::charge::seq_len_bound(size) else {
             return;
@@ -679,8 +638,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
     pub(super) fn stride(&self, e: &FieldTy) -> u64 {
         field_size(&self.m.types, &self.recipes, e).0
     }
-    /// The bytes of carrier form `form`'s storage for `capacity` elements, by
-    /// the rule every engine sizes it with.
     pub(super) fn storage_bytes(&self, form: &FieldTy, capacity: u64) -> u64 {
         hirsel_core_layout::storage::StorageBytes::of(
             hirsel_core_layout::PhysicalLayout::Native64,
@@ -698,9 +655,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         }
     }
 
-    // ---- cleanup (FAIL-8, FAIL-12): the walk is in `cleanup`
-    /// A cause's `Site` word (SITES.md), as a linked native unit's: the anchor
-    /// item's first site word plus the anchor's start, 0 for none.
     pub(super) fn site_word(&self, site: Option<Anchor>) -> u64 {
         site.and_then(|a| {
             let first = *self.sites.get(a.item.index())?;
@@ -708,8 +662,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         })
         .unwrap_or(0)
     }
-    /// FAIL-10: record a cause in the innermost obligation's unused cell, which
-    /// then leaves with the chain.
     pub(super) fn record(&mut self, t: &mut Task, cause: Cause) {
         H::failing(self, t);
         let cell = t

@@ -1,16 +1,12 @@
-//! MEM-9..12 compact values, read through their bounded byte windows. Offsets
-//! are relative to the window and every nested value uses the root encoding width.
 use super::*;
 
 impl Cx<'_, '_, '_> {
-    /// `ty` without its views and anchors.
     pub(super) fn bare(&self, mut ty: TyId) -> TyId {
         while let TyKind::View(x) | TyKind::Anchored(x, _) = self.t.kind(ty) {
             ty = *x;
         }
         ty
     }
-    /// The compact declaration encoding values of `ty` (MEM-9), and its arguments.
     pub(super) fn compact_adt(&self, ty: TyId) -> Option<(DeclId, Vec<TyId>)> {
         match self.t.kind(self.bare(ty)) {
             TyKind::Adt(d, args)
@@ -28,7 +24,6 @@ impl Cx<'_, '_, '_> {
             _ => None,
         }
     }
-    /// The byte width of the tag of a variant of `cases` cases (MEM-9).
     pub(super) fn tag_scalar(cases: usize) -> Scalar {
         if cases <= 1 << 8 {
             Scalar::U8
@@ -38,7 +33,6 @@ impl Cx<'_, '_, '_> {
             Scalar::U32
         }
     }
-    /// The field types of `ty`'s record, or of its case `case`, substituted.
     pub(super) fn compact_fields(&mut self, ty: TyId, case: Option<u32>) -> Option<Vec<TyId>> {
         let (d, args) = match self.t.kind(self.bare(ty)) {
             TyKind::Adt(d, args) => (*d, args.clone()),
@@ -68,7 +62,6 @@ impl Cx<'_, '_, '_> {
             _ => None,
         }
     }
-    /// The blob carrier, offset and `W` of the locator `header` points at.
     pub(super) fn locator(
         &mut self,
         header: ValueId,
@@ -114,9 +107,6 @@ impl Cx<'_, '_, '_> {
         }
         (blob, at, w)
     }
-    /// The `W` of a blob holding a `ty`, from its header word `word`: tagged with
-    /// `ty`'s row, so a release unit whose roots reaching `ty` write one `W` reads
-    /// it as that constant (`hirsel_core_ir::widths`).
     fn compact_width(&mut self, word: ValueId, ty: TyId, n: NodeId) -> ValueId {
         let ty = self.bare(ty);
         let Ok(Rep::Place(row)) = self.rep(ty) else {
@@ -204,8 +194,6 @@ impl Cx<'_, '_, '_> {
         self.packed_arith(hirsel_core_ir::ArithOp::Mul, left, right, n)
     }
 
-    /// Links point strictly backward within the frozen window. Zero denotes the
-    /// absent case of an optional link and is handled before this projection.
     fn link_target(&mut self, off: ValueId, distance: ValueId, n: NodeId) -> Option<ValueId> {
         let zero = self.u64k(0, n)?;
         let backward = self.test(CompareOp::Ne, distance, zero, n);
@@ -221,7 +209,6 @@ impl Cx<'_, '_, '_> {
         let k = self.konst(Ty::Scalar(Scalar::U64), k, n)?;
         Some(self.packed_add(left, k, n))
     }
-    /// The `W`-width word at `blob + at`, widened.
     pub(super) fn word_in(
         &mut self,
         blob: AddressId,
@@ -231,7 +218,6 @@ impl Cx<'_, '_, '_> {
     ) -> Option<ValueId> {
         self.packed_count(blob, at, w, n)
     }
-    /// The scalar of width `s` at `blob + at`, widened to `u32` (a tag).
     fn tag_at(&mut self, blob: AddressId, at: ValueId, s: Scalar, n: NodeId) -> Option<ValueId> {
         let a = self.byte_at(blob, at, PlaceTy::Value(Ty::Scalar(s)), n)?;
         let v = self.read_bits(a, Ty::Scalar(s), n);
@@ -250,9 +236,6 @@ impl Cx<'_, '_, '_> {
         );
         Some(wide)
     }
-    /// Blob, offset and W of element `index` of the packed sequence `header`
-    /// (MEM-4). `index` is below the count. An `IndexedSpan` reads its offset
-    /// table. A `SeqSpan` walks from the first element when widths vary.
     pub(super) fn packed_element_offset(
         &mut self,
         header: ValueId,
@@ -298,14 +281,11 @@ impl Cx<'_, '_, '_> {
         };
         Some((blob, found, w))
     }
-    /// The tag of the compact variant `header` locates.
     pub(super) fn compact_tag(&mut self, header: ValueId, ty: TyId, n: NodeId) -> Option<ValueId> {
         let cases = self.variant_cases(ty)?;
         let (blob, at, _) = self.locator(header, n)?;
         self.tag_at(blob, at, Self::tag_scalar(cases), n)
     }
-    /// The byte after the encoding of a `ty` at `blob + at` (MEM-9..12): work fixed by
-    /// the type, never by the contents.
     pub(super) fn skip(
         &mut self,
         blob: AddressId,
@@ -363,7 +343,6 @@ impl Cx<'_, '_, '_> {
             let start = self.packed_add_k(at, tag_s.size(), n)?;
             let done = self.new_block(&[Ty::Scalar(Scalar::U64)]);
             for c in 0..cases as u32 {
-                // The last case is reached by elimination.
                 let last = c + 1 == cases as u32;
                 let next = (!last).then(|| self.new_block(&[]));
                 if let Some(next) = next {
@@ -408,7 +387,6 @@ impl Cx<'_, '_, '_> {
         }
         Some(off)
     }
-    /// `Option[Link[U]]`'s `U` (MEM-10: zero is `None`).
     pub(super) fn link_option(&self, ty: TyId) -> Option<TyId> {
         let TyKind::Adt(d, args) = self.t.kind(self.bare(ty)) else {
             return None;
@@ -421,9 +399,6 @@ impl Cx<'_, '_, '_> {
             _ => None,
         }
     }
-    /// The place of field `field` (of case `case`) of the compact `ty` that `header`
-    /// locates, and the field's type: a scalar or plain value decoded into a slot, a
-    /// link followed to its target (MEM-10), anything else a locator in the same blob.
     pub(super) fn compact_field(
         &mut self,
         header: ValueId,
@@ -552,8 +527,6 @@ impl Cx<'_, '_, '_> {
         self.inst(Inst::Call { call }, n);
         Some(())
     }
-    /// The type a field of type `ty` reads as: a link reads as a view of its target
-    /// and an optional link as an optional view (MEM-10), anything else as itself.
     pub(super) fn linked(&mut self, ty: TyId) -> TyId {
         if let Some(target) = self.link_option(ty) {
             let view = self.t.mk(TyKind::View(target));
@@ -565,8 +538,6 @@ impl Cx<'_, '_, '_> {
             _ => ty,
         }
     }
-    /// The value of type `fty` encoded at `blob + off`, as a place.
-    /// Locators and links are projected exclusively through closed runtime ops.
     pub(super) fn compact_value_at(
         &mut self,
         blob: AddressId,
@@ -609,8 +580,6 @@ impl Cx<'_, '_, '_> {
             }
         }
     }
-    /// A value of `ty` is held as a locator into a blob: a compact value, `Text` or a
-    /// region sequence.
     pub(super) fn is_locator(&self, ty: TyId) -> bool {
         self.compact_adt(ty).is_some()
             || matches!(
@@ -621,9 +590,6 @@ impl Cx<'_, '_, '_> {
                 ))
             )
     }
-    /// A field of a temporary, such as a call result (OWN-8): the base is evaluated
-    /// once and read in place. Through a view, or in a region value, a field that is
-    /// not plain reads as a view.
     pub(super) fn temporary_field(&mut self, n: NodeId) -> (TyId, Option<ValueId>) {
         let stepped = self.stepped_temporary.take() == Some(n);
         let (mut base, mut value) = self.temporary_base(self.kids(n)[0]);
@@ -661,8 +627,6 @@ impl Cx<'_, '_, '_> {
         let Some((i, ft)) = found else {
             return self.gap_ty(n, "this field access is not built");
         };
-        // A temporary owner is read in place: a field that does not copy is a view of
-        // it, which reaches the temporary (LANG-6, OWN-8).
         let owner = !view && !self.copies(inner);
         let compact = self.compact_adt(inner).is_some();
         let held = self.rep(base).ok().and_then(Rep::pointee);

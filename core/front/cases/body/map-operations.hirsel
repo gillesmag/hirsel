@@ -1,7 +1,5 @@
 // expect: run two_run_keys() = 1140
 // expect: run promotion_run() = 128853942
-// Map contracts: insertion-order storage, grouped probing, replacement, removal,
-// regrow/index rebuild, String keys, and the Capacity a refused growth raises.
 // expect: run get_after_insert() = 70
 // expect: run replace() = 1088
 // expect: run remove_reinsert() = 7131711
@@ -147,7 +145,6 @@ fn unit_charge() -> u64 {
     }
 }
 
-// The primary cause of a caught failure, when it is a refused admission.
 fn caught[R](r: Result[Result[R, Causes], Capacity]) -> Option[Capacity] {
     match r {
         Ok(Error(causes)) => {

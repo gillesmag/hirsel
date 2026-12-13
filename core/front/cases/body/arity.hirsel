@@ -1,4 +1,4 @@
-// LANG-11: one argument per parameter (Q13): an extra one is refused at the first extra
+// LANG-11: one argument per parameter: an extra one is refused at the first extra
 // argument (the spec's example), a missing one at the call's `)`.
 // expect: refuse LANG-11 at 8:21
 // expect: refuse LANG-11 at 9:18

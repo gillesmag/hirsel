@@ -1,15 +1,12 @@
 use super::*;
 
 impl<'m, H: Host<'m>> Machine<'m, H> {
-    /// Count a call in a [`run_counting_calls`] run.
     pub(super) fn count_call(&mut self, key: CallKey) {
         if let Some(calls) = &mut self.calls {
             *calls.entry(key).or_default() += 1;
         }
     }
 
-    /// Address `a` of `f`'s body `b`: a null pointer its walk would leave stops
-    /// the run ([`NullGuard`]), in step order with its `element` bounds checks.
     pub(super) fn address(
         &self,
         f: FuncId,
@@ -292,7 +289,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             Inst::DescriptorRef {
                 result, function, ..
             } => vals[result.index()] = self.descriptors[function.index()],
-            // Statics are the first blocks, in module order.
             Inst::ReadStatic { result, data } => vals[result.index()] = ptr(data.index(), 0),
             Inst::CompactWidth { result, word, .. } => vals[result.index()] = vals[word.index()],
             Inst::Unary {
@@ -435,7 +431,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                     panic!("set_case of an untyped place")
                 };
                 let tag = self.fixed(ty).tag.expect("a variant");
-                // A niche variant's dataful case is made by its payload alone.
                 if let Some(word) = hirsel_core_layout::case_word(&tag, case) {
                     self.store(p + tag.offset, tag.width as usize, word);
                 }
@@ -482,10 +477,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                     self.check_carrier(p - w.offset(), size, Some(w));
                 }
             }
-            // `StorageLive` begins the slot's storage unwritten, whether or not
-            // it was live; after `StorageDead` a use of an address into it is a
-            // stop until it begins again (crate docs, "Values, slots and
-            // addresses").
             Inst::StorageLive { slot } => {
                 let size = self.place_size(b.slots[slot.index()]) as usize;
                 let blk = &mut self.mem[split(slots[slot.index()]).0];
@@ -493,9 +484,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 blk.bytes.resize(size, 0);
                 blk.live = true;
             }
-            // The record stays in the table until the activation ends, so a
-            // later `StorageLive` revives the same identity; reads of it stop
-            // while it is not live.
+            // Keep the slot record until activation end so a later StorageLive revives its identity.
             Inst::StorageDead { slot } => {
                 let blk = &mut self.mem[split(slots[slot.index()]).0];
                 blk.live = false;
@@ -686,7 +675,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 }
                 (vals[admitted.index()], vals[available.index()]) = (ok, room);
             }
-            // A read hint has no observable effect (core.md, Prefetch).
             Inst::BuiltinUse { .. } | Inst::LoopIteration | Inst::Prefetch { .. } => {}
             Inst::LimitExit => {
                 let l = t.limits.pop().unwrap();
@@ -709,16 +697,13 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 self.copies += u64::from(self.copy_size == Some(bytes));
                 let n = bytes as usize;
                 if n == 0 {
-                    // Zero bytes touch no storage; a zero-sized `List`'s null data is
-                    // a valid operand (SEM-4).
+                    // Zero-length copy skips storage checks so null ZST List data stays valid.
                     return Ok(());
                 }
                 self.touch(from, places[from.index()].0, n, false);
                 self.touch(to, places[to.index()].0, n, true);
                 work_tally::bytes(n as u64);
                 let (f, t) = (places[from.index()].0, places[to.index()].0);
-                // The whole source is read before the target is written: the
-                // ranges may overlap.
                 self.copy_bytes(f, t, n);
             }
             Inst::Move { to, from, len } => {
@@ -737,7 +722,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 self.touch(to, places[to.index()].0, n, true);
                 let f = places[from.index()].0;
                 work_tally::bytes(n as u64);
-                // Read the whole source first, so an overlapping target sees the old bytes.
                 self.copy_bytes(f, places[to.index()].0, n);
             }
             Inst::Grow {
@@ -764,8 +748,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                     self.load(at + 8, 8),
                     self.load(at + 16, 8),
                 );
-                // Capacity 0 owns nothing (empty, or static bytes): its producer
-                // allocates in the current limit and copies instead.
                 assert!(
                     cap != 0,
                     "grow of a carrier with capacity 0, which owns no storage"
@@ -779,7 +761,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 let l = t.limits.last().unwrap().clone();
                 let n = vals[charge.index()];
                 match self.guest_admission(&l, n, overflow.is_some_and(|v| vals[v.index()] != 0))? {
-                    // Refused: the carrier, its block and the block's elements stay.
                     Err(room) => (vals[result.index()], vals[available.index()]) = (0, room),
                     Ok(()) => {
                         let (bytes, new_cap) = (vals[moved.index()], vals[capacity.index()]);
@@ -803,7 +784,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                         self.mem[nb].class =
                             Some(cleanup_class(&self.m.types, &self.recipes, &edge));
                         self.copy_bytes(old, p, bytes as usize);
-                        // The carrier takes the new block before the old one's refund.
+                        // Install the new block before refunding the old one.
                         self.store(at, 8, p);
                         self.store(at + 16, 8, new_cap);
                         self.free(old);
@@ -985,7 +966,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                         let meta = self.read_scalar(fp + 8, 8);
                         let src_cap = self.read_scalar(fp + 16, 8);
                         let len = if meta & 1 != 0 { src_cap } else { meta >> 1 };
-                        // Word 2 is a static carrier's length, a heap one's capacity.
                         if len == 0 {
                             (0, 0, 0)
                         } else {

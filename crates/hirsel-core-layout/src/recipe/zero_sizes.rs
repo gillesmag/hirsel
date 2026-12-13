@@ -4,10 +4,6 @@ use std::collections::HashMap;
 #[derive(Default)]
 pub(super) struct ZeroSizes(HashMap<TypeRef, bool>);
 
-/// Whether a field of type `ty` has size 0, read from the shapes alone (a list's
-/// element need not be computed before its holder): a record whose fields all have
-/// size 0, or an array of none or of such. A variant has a tag; anything else holds
-/// a scalar, a pointer or a carrier.
 impl ZeroSizes {
     pub(super) fn field(&mut self, shapes: &[Row], ty: &FieldTy) -> bool {
         match ty {

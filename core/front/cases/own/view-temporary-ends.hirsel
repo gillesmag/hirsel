@@ -1,13 +1,4 @@
-// LANG-6: a view-returning call's temporary, carried by a block's tail, an operand of
-// `&&` or `||`, or an argument before a `?` that leaves, is freed exactly once: every
 // run admits nothing at its end (a String left uncleaned stays admitted), and each
-// Mark is finalized once, the temporary before the body's locals.
-// tail: last byte of "abc" = 99; tail_mark: 3, trace 3.
-// both: the right operand runs only when c == 1 (width 3 == 3): 1, else 0.
-// either: c == 1 skips the right operand; otherwise width 3 == c + 3 holds at c == 0.
-// both_mark: c == 1 makes and frees Mark 3; c == 0 makes none.
-// tried: two("abc", 1) = 4; at c == 0 `?` leaves after the String is made: 0.
-// tried_mark: the temporary 3 ends before the local a (1) on both paths.
 // expect: run tail(0) = 99
 // expect: run tail_mark(0) = 3 trace 3
 // expect: run both(1) = 1

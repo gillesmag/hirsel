@@ -1,17 +1,3 @@
-//! PROG-3: the text the run writes for `main`'s `Error(e)`. A [`Show`] is built
-//! from `E`'s source declarations, placed by its layout recipes, and stored in the
-//! executable. The native runtime and the evaluator render the same text from it
-//! by reading the value's bytes, before the result is cleaned.
-//!
-//! The text is the value as source would build it: a record `Name(field: v, ..)`,
-//! a variant case `Case` or `Case(v, ..)` (`Case(field: v, ..)` when labelled), a
-//! tuple `(v, ..)`, unit `()`, a list or array `[v, ..]`, a `Box[T]` as its `T`, a
-//! string, char or `Text` as a quoted literal with `\\ \" \' \n \r \t \0` and `\u{..}`
-//! escapes, a bool, an integer in decimal, a float in its shortest round-trip
-//! decimal. A value that has no plain text is a fixed [`Node::Text`]: a `Secret`
-//! is `[secret]` (TLS-5), any other capability, handle, function, map, `Rc`,
-//! `Arc`, compact or opaque value is its type name in angle brackets.
-
 use crate::{Scalar, Tag, case_of};
 
 mod abort;
@@ -20,8 +6,6 @@ pub use abort::{ASSERT_DETAIL_BYTES, AbortDetail, DETAIL_BYTES};
 #[cfg(feature = "abort-renderer")]
 pub use abort::{render_abort, render_abort_into, render_assert, render_assert_into};
 
-/// Presentation facts erased by the physical layout, such as whether a byte
-/// sequence is a String and which capabilities are secret.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Hint {
     #[default]
@@ -48,7 +32,6 @@ impl Hint {
     }
 }
 
-/// A shape's own presentation and those of its fields, in declaration order.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Presentation {
     pub value: Hint,
@@ -65,8 +48,6 @@ impl Presentation {
     }
 }
 
-/// A value's text program: its nodes and the root's offset from the address
-/// the run passes (the entry's `Result`).
 #[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Show {
     pub nodes: Vec<Node>,
@@ -76,32 +57,24 @@ pub struct Show {
 
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Node {
-    /// Fixed text, reading nothing.
     Text(String),
     Scalar(Scalar),
-    /// A `String` carrier: data pointer, then length.
     Str,
-    /// A `Text` locator. Its window contains a W-byte length followed by UTF-8.
     Located,
-    /// A `List[T]` carrier: data pointer, then length; elements `stride` apart.
     List {
         element: u32,
         stride: u64,
     },
-    /// An inline array of `count` elements `stride` apart.
     Array {
         element: u32,
         stride: u64,
         count: u64,
     },
-    /// A pointer to the value's block.
     Boxed(u32),
-    /// `name(parts)`; a tuple or unit has an empty name.
     Record {
         name: String,
         parts: Vec<Part>,
     },
-    /// A variant; with no tag word, its one case.
     Variant {
         tag: Option<Tag>,
         cases: Vec<Case>,
@@ -110,7 +83,6 @@ pub enum Node {
 
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Part {
-    /// Written `label: value` when present.
     pub label: Option<String>,
     pub offset: u64,
     pub node: u32,
@@ -119,18 +91,14 @@ pub struct Part {
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Case {
     pub name: String,
-    /// Parentheses even with no parts (a labelled case, `Invalid()`).
     pub parens: bool,
     pub parts: Vec<Part>,
 }
 
-/// Byte reads of the run's memory at the value's addresses.
 pub trait Memory {
     fn read(&self, at: u64, out: &mut [u8]);
 }
 
-/// Decode a Text inside its locator's read window. Check both the header and
-/// the payload before reading the corresponding bytes.
 pub fn located_text(memory: &impl Memory, descriptor: u64) -> Option<String> {
     let word = |offset| {
         let mut bytes = [0; 8];
@@ -163,8 +131,6 @@ enum Step<'a> {
 }
 
 impl Show {
-    /// The text of the value at `base + offset`. Iterative: a deep value does
-    /// not use the caller's stack.
     pub fn render(&self, base: u64, memory: &impl Memory) -> String {
         let word = |at: u64| {
             let mut bytes = [0; 8];
@@ -228,7 +194,6 @@ impl Show {
         out
     }
 
-    /// The bytes the executable holds; [`Show::decode`] reads them back.
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Vec::new();
         put(&mut w, u64::from(self.root));
@@ -307,7 +272,6 @@ impl Show {
         w
     }
 
-    /// The program [`Show::encode`] wrote, or `None` for other bytes.
     pub fn decode(bytes: &[u8]) -> Option<Show> {
         let mut r = Reader(bytes);
         let root = u32::try_from(r.word()?).ok()?;
@@ -428,7 +392,6 @@ fn scalar(s: Scalar, at: u64, memory: &impl Memory, out: &mut String) {
     };
 }
 
-/// A string or char literal of `text` (syntax.md `escape`).
 fn quote(text: &str, delimiter: char, out: &mut String) {
     use std::fmt::Write;
     out.push(delimiter);

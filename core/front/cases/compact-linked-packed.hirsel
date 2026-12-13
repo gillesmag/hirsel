@@ -1,5 +1,4 @@
 // expect: accept
-// MEM-10/12: links make a compact type packed but do not make it streamable.
 @compact(u32)
 type Linked = Leaf(u8) | Next(Link[Linked])
 

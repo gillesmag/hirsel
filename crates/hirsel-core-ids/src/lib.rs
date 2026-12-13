@@ -1,8 +1,3 @@
-//! Neutral identities shared by every compiler path: content hashes, package
-//! identities and definition paths (PROG-1, PROG-5). Nothing here knows syntax,
-//! types or lowered code, so old and new front ends, storage and native code can
-//! name the same definition without depending on each other.
-
 #[cfg(unix)]
 pub mod cgroup;
 
@@ -43,6 +38,7 @@ hirsel_guard::install!();
 
 use sha2::{Digest, Sha256};
 
+/// Discriminants are the native LLVM bridge ABI.
 /// Effective code generation policy. The discriminants are the native LLVM bridge ABI.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -76,12 +72,8 @@ impl std::str::FromStr for CodegenProfile {
     }
 }
 
-/// Version byte of PROG-9 code identities.
 pub const CODE_IDENTITY_VERSION: u8 = 3;
 
-/// Thread pin declaration of a native foreign module (FFI-2, FFI-7).
-/// Encoded as one byte in canonical package content `C`, the foreign leaf,
-/// FFI-9's archive-set digest, and `OsConfig::foreign_pins`.
 #[derive(
     Clone,
     Copy,
@@ -122,18 +114,15 @@ impl ForeignThread {
     }
 }
 
-/// SHA-256 of raw bytes, for pins that name the exact contents of a file.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub struct Sha256Digest(pub [u8; 32]);
 
 impl Sha256Digest {
-    /// Parse exactly 64 lowercase hexadecimal digits.
     pub fn parse(hex: &str) -> Option<Self> {
         hex::decode_lower_32(hex).map(Self)
     }
 }
 
-/// Stable SHA-256 digest of domain-separated, length-framed inputs (PROG-5).
 #[derive(
     serde::Serialize,
     serde::Deserialize,
@@ -165,8 +154,6 @@ impl ContentHash {
     pub fn of_bytes(bytes: &[u8]) -> Self {
         Self::of_parts("hirsel.text.v1", [bytes])
     }
-    /// Hash one length-framed canonical stream without retaining encoded bytes.
-    /// The caller supplies its exact length; a short or long stream is refused.
     pub fn of_stream(
         domain: &str,
         length: u64,
@@ -205,11 +192,6 @@ impl ContentHash {
         }
         Ok(Self(stream.hash.finalize().into()))
     }
-    /// Hash length-framed parts supplied directly to one streaming hasher.
-    ///
-    /// `part_with` is for a logical part whose bytes are naturally produced in
-    /// several borrowed chunks. It keeps the same framing as `of_parts` without
-    /// requiring a temporary concatenation buffer.
     #[inline]
     pub fn of_parts_stream(
         domain: &str,
@@ -234,7 +216,6 @@ impl ContentHash {
     }
 }
 
-/// Builder for the length-framed parts consumed by [`ContentHash::of_parts_stream`].
 pub struct PartsHasher {
     hash: Sha256,
 }
@@ -254,9 +235,6 @@ impl PartsHasher {
         self.hash.update(rest);
     }
 
-    /// Append parts already framed as [`Self::part_byte_slice`] frames them:
-    /// each a little-endian `u64` length, a first byte and the rest. A syntax
-    /// tree's canonical token stream is framed this way.
     #[inline]
     pub fn framed_parts(&mut self, bytes: &[u8]) {
         self.hash.update(bytes);
@@ -300,7 +278,6 @@ impl std::io::Write for PartWriter<'_> {
         Ok(())
     }
 }
-/// Package identity includes version; package names alone do not identify types (PROG-1).
 #[derive(
     serde::Serialize, serde::Deserialize, Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd,
 )]
@@ -317,34 +294,26 @@ impl PackageId {
         }
     }
 
-    /// Match only the package name, preserving callers that ignore versions.
     #[inline]
     pub fn name_is(&self, name: &str) -> bool {
         self.name == name
     }
 
-    /// Match the exact package name and version.
     #[inline]
     pub fn package_is(&self, name: &str, version: &str) -> bool {
         self.name_is(name) && self.version == version
     }
 
-    /// The toolchain's runner package, which alone binds the private launch
-    /// transport and reads the place-only launch words (launch.md, "Private
-    /// prefix"). `supplied_by_toolchain` is where the package came from: a
-    /// package a manifest or archive names `runner@1` is not the runner.
+    /// Requires `supplied_by_toolchain` so user manifests naming `runner@1` never qualify.
     pub fn is_toolchain_runner(&self, supplied_by_toolchain: bool) -> bool {
         supplied_by_toolchain && self.package_is("runner", "1")
     }
 
-    /// The toolchain's Telemetry Unit, whose entry alone may declare a
-    /// `TelemetrySource` (CAP-11). A package a manifest or archive names
-    /// `telemetry@1` is not the unit.
+    /// Requires `supplied_by_toolchain` so user manifests naming `telemetry@1` never qualify.
     pub fn is_toolchain_telemetry(&self, supplied_by_toolchain: bool) -> bool {
         supplied_by_toolchain && self.package_is("telemetry", "1")
     }
 }
-/// Canonical name; module components come from the definition manifest, not files (PROG-1).
 #[derive(
     serde::Serialize, serde::Deserialize, Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd,
 )]
@@ -354,7 +323,6 @@ pub struct ItemPath {
     pub name: String,
 }
 impl ItemPath {
-    /// The toolchain Runner functions where a Place's registry meets its schema.
     pub fn is_toolchain_registration(&self, supplied_by_toolchain: bool) -> bool {
         self.package.is_toolchain_runner(supplied_by_toolchain)
             && self.modules == ["runner"]
@@ -364,7 +332,6 @@ impl ItemPath {
             )
     }
 }
-/// Stable definition identity, unaffected by source positions, hashes or intern order (PROG-5).
 #[derive(
     serde::Serialize, serde::Deserialize, Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd,
 )]
@@ -375,12 +342,10 @@ impl From<ItemPath> for DefPath {
     }
 }
 impl DefPath {
-    /// Detach a shared path before deriving a new definition name.
     pub fn item_mut(&mut self) -> &mut ItemPath {
         std::sync::Arc::make_mut(&mut self.0)
     }
 
-    /// The reserved core@1 identity, with dot-separated module and item names.
     pub fn core(name: &str) -> Self {
         let mut modules: Vec<_> = name.split('.').map(str::to_owned).collect();
         let name = modules.pop().expect("core name");
@@ -393,7 +358,6 @@ impl DefPath {
             name,
         })
     }
-    /// Compare a core@1 identity without constructing or allocating a path.
     #[inline]
     pub fn is_core(&self, name: &str) -> bool {
         if !self.package_is("core", "1") {
@@ -413,12 +377,10 @@ impl DefPath {
                 .is_some_and(|rest| modules.iter().map(String::as_str).eq(rest.split('.'))),
         }
     }
-    /// Match a complete package identity, independent of modules and item name.
     #[inline]
     pub fn package_is(&self, name: &str, version: &str) -> bool {
         self.0.package.package_is(name, version)
     }
-    /// Write the canonical spelling directly to an existing text buffer.
     pub fn write_to(&self, out: &mut impl std::fmt::Write) -> std::fmt::Result {
         let item = &self.0;
         out.write_str(&item.package.name)?;
@@ -430,9 +392,7 @@ impl DefPath {
         }
         Ok(())
     }
-    /// The path a full versioned spelling `package@version/module/.../name` names: the
-    /// inverse of `Display`. A package name never contains `@` but may contain `/`
-    /// (`acme.dev/json`), so the spelling splits at its first `@` (PROG-1).
+    /// Splits on the first `@` because scoped package names may contain `/`.
     pub fn from_full(path: &str) -> Option<Self> {
         let (name, rest) = path.split_once('@')?;
         let mut parts = rest.split('/');
@@ -448,7 +408,6 @@ impl DefPath {
             name: item,
         }))
     }
-    /// PROG-9's definition text, shared by PROG-10's instance encoding.
     pub fn definition_identity_len(&self) -> usize {
         fn escaped_len(part: &str) -> usize {
             part.as_bytes()
@@ -514,7 +473,6 @@ impl DefPath {
         ContentHash::of_parts("hirsel.defpath.v1", parts)
     }
 }
-/// The canonical definition spelling used by semantic entries and proof exports.
 impl std::fmt::Display for DefPath {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.write_to(f)
@@ -551,9 +509,6 @@ mod tests {
         assert!(write!(&mut Refuse, "{path}").is_err());
     }
 
-    /// PROG-1 and PROG-9 for scoped names: the spelling splits at the first `@`, two
-    /// scopes with one `NAME` stay two identities, and PROG-9 escapes the whole name
-    /// as one component (the spec's `acme%2Edev%2Fjson@1`).
     #[test]
     fn scoped_names_round_trip_and_escape_as_one_component() {
         let path = |name: &str| {
@@ -648,8 +603,6 @@ mod tests {
             assert_eq!(encoding::read_compact::<T>(compact).unwrap(), value);
         }
 
-        // Values through 250 are their own byte. Tags 251 through 254 name
-        // the width of the little-endian payload: 16, 32, 64 or 128 bits.
         for (value, compact) in [
             (250u128, &[250][..]),
             (251, &[251, 251, 0]),
@@ -664,7 +617,6 @@ mod tests {
         ] {
             expect(value, &value.to_le_bytes(), compact);
         }
-        // Single-byte integers are raw. Wider signed integers use zigzag in compact mode.
         expect(
             (255u8, -1i8, -126i16),
             &[255, 255, 130, 255],
@@ -676,7 +628,6 @@ mod tests {
             Empty,
             Number(u16),
         }
-        // Option uses a one-byte tag. The enum index is u32, and Vec length is u64.
         expect(None::<Field>, &[0], &[0]);
         expect(
             Some(Field::Number(251)),
@@ -699,37 +650,27 @@ mod tests {
     }
 }
 
-/// Identity of the compiler source closure, toolchain pins and bundled inputs,
-/// beside the identity its checked images record. The executable supplies both,
-/// with the x86_64 Linux link closure its FFI-3 reviews qualify: the shipped kit
-/// over its runtime archive, absent from a build without that staged evidence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CompilerIdentity(pub ContentHash, ContentHash, Option<ContentHash>);
 
 impl CompilerIdentity {
-    /// A compiler whose checked images record `checker`: the same closure over
-    /// the bundle every host shares, without a host's code generator library,
-    /// so one image key names the same bytes on every host (PKG §10).
+    /// Records a host-independent `checker` identity (excluding codegen libraries) so image keys match across hosts.
     pub const fn checked_as(compiler: ContentHash, checker: ContentHash) -> Self {
         Self(compiler, checker, None)
     }
 
-    /// A compiler whose checked images record its own identity.
     pub const fn new(compiler: ContentHash) -> Self {
         Self(compiler, compiler, None)
     }
 
-    /// This compiler, shipped with the reviewed x86_64 Linux link closure.
     pub const fn reviewing(self, x86_closure: Option<ContentHash>) -> Self {
         Self(self.0, self.1, x86_closure)
     }
 
-    /// The identity this compiler's checked images record.
     pub const fn checker(self) -> Self {
         Self(self.1, self.1, self.2)
     }
 
-    /// The x86_64 Linux link closure this compiler's FFI-3 reviews qualify.
     pub const fn reviewed_x86_closure(self) -> Option<ContentHash> {
         self.2
     }
@@ -739,8 +680,6 @@ pub mod sha256;
 
 #[cfg(feature = "cost-profile")]
 pub mod cost;
-/// Whether an instruction profile ([`cost`]) counts the calling thread: it
-/// counts that thread alone. Never, in a production compiler unit.
 #[cfg(feature = "cost-profile")]
 pub fn cost_profiling() -> bool {
     cost::profiling()
@@ -750,7 +689,6 @@ pub fn cost_profiling() -> bool {
     false
 }
 
-/// A diagnostic scope compiled out of production compiler units.
 #[cfg(feature = "cost-profile")]
 #[macro_export]
 macro_rules! cost_scope {

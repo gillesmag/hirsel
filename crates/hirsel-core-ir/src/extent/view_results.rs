@@ -1,6 +1,3 @@
-//! The native result of a projecting accessor is its selected place. The
-//! function's normal returns determine its convention, even when the caller
-//! ultimately needs a private copy.
 use super::*;
 use hirsel_core_layout::{FieldTy, Layout, RecipeRow, Repr, TypeRef};
 use std::borrow::Cow;
@@ -12,8 +9,6 @@ pub(super) struct Return {
     pub(super) source: AddressId,
 }
 
-/// A pointer cast may name a carrier row only if that row holds exactly the
-/// projected field. A raw offset or untyped pointer load has no such proof.
 pub(crate) fn place_field(ty: PlaceTy) -> Option<FieldTy> {
     match ty {
         PlaceTy::Declared(t) => Some(FieldTy::Inline(TypeRef(t.0))),
@@ -30,7 +25,6 @@ pub(crate) fn typed_projection(
     body: &Body,
 ) -> Option<FieldTy> {
     if matches!(info.base, AddressBase::Value(_)) {
-        // Both engines restart their walk at a value-rooted typed alias.
         if info.steps.len != 0 {
             return None;
         }
@@ -180,7 +174,6 @@ fn lower_returns(b: &mut Body, returns: &[Return], ptr_ty: Ty) {
         .enumerate()
         .filter_map(|(i, a)| (a.base == AddressBase::Value(dest)).then_some(AddressId(i as u32)))
         .collect();
-    // The former destination SSA name can now define the first returned pointer.
     for (i, ret) in returns.iter().enumerate() {
         let out = if i == 0 { dest } else { pointer(b, ptr_ty) };
         b.insts[ret.publish] = Inst::Pointer {
@@ -211,8 +204,6 @@ pub(super) fn remove_instructions(b: &mut Body, omit: impl Fn(usize, &Inst) -> b
     }
 }
 
-/// The source front takes the address of a view result in a private slot. If
-/// anyone uses the slot's storage directly, that use needs a materialization.
 fn borrowed_result(b: &Body, k: usize, dest: AddressId, next: Option<&Inst>) -> Option<ValueId> {
     let Inst::Pointer { result, address } = *next? else {
         return None;
@@ -387,7 +378,6 @@ fn changes_calls(body: &Body, changes: &[Option<SigId>]) -> bool {
         .any(|call| matches!(call.callee, Callee::Direct(f) if changes[f.index()].is_some()))
 }
 
-/// Select and lower each known projecting function and its direct calls.
 fn apply(m: &mut Module, plans: &[Option<Vec<Return>>], imported: &ViewImports) {
     let changes = select_signatures(
         &mut m.signatures,
@@ -424,8 +414,6 @@ fn apply(m: &mut Module, plans: &[Option<Vec<Return>>], imported: &ViewImports) 
     }
 }
 
-/// The tentative convention is shared across the full call graph. Each
-/// equation evaluates only its own body under that convention.
 struct Trial<'a> {
     plans: &'a [Option<Vec<Return>>],
     signatures: Vec<Signature>,
@@ -453,8 +441,6 @@ impl Trial<'_> {
 
 use super::projections::{Arm, Origins, Root};
 
-/// Evaluate return equations over the call graph. Empty sets start recursive
-/// components at bottom. An unknown origin invalidates every return using it.
 pub(crate) fn projected_summaries(m: &Module) -> Vec<Option<Vec<Arm>>> {
     infer(m, &ViewImports::new(), None)
 }
@@ -558,8 +544,6 @@ fn infer(m: &Module, imported: &ViewImports, trial: Option<&Trial<'_>>) -> Vec<O
     summaries
 }
 
-/// A separate caller imports the defining instance's all-return-path proof.
-/// Type ids in these arms belong to the caller's signature table.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ViewImports {
     views: std::collections::BTreeMap<FuncId, Vec<Arm>>,
@@ -574,13 +558,10 @@ impl ViewImports {
     }
 }
 
-/// The defining body selects a private convention only for these signatures.
 pub fn result_contract_candidate(sig: &Signature) -> bool {
     sig.dest.is_some() && (!sig.anchors.is_empty() || taken_results::candidate(sig))
 }
 
-/// Resolve the contracts of the units that define the accessor bodies.
-/// Link symbols identify the closed type arguments of each instance.
 #[derive(Default)]
 pub struct ViewContracts {
     views: std::collections::BTreeMap<String, Vec<(usize, bool)>>,
@@ -647,7 +628,6 @@ impl ViewContracts {
     }
 }
 
-/// The declarations an independently cached caller must bind again after an edit.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ViewUses(Vec<(FuncId, TypeId, String)>);
 

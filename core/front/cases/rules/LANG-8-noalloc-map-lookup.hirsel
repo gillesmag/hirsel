@@ -1,10 +1,3 @@
-// LANG-8, FAIL-17 (language.md, failure.md): a map lookup admits nothing, so a `noalloc`
-// body may call `map.get`, whatever its key: a String key, and a key whose type reaches
-// itself, whose `==` and hash walk the engine's worklist and still admit nothing. A
-// checker that refused comparing a recursive type, or a `map.get` without `noalloc`,
-// would refuse `named` and `shaped`. Hand-derived: the String map holds "alpha" -> 10
-// and "beta" -> 20, so names() = 20 + 0 = 20; the tree map holds tree(3, 1) -> 5 and
-// tree(2, 1) -> 7, so trees() = 5 + 0 + 7 = 12.
 // expect: run names() = 20
 // expect: run trees() = 12
 type Tree: key {

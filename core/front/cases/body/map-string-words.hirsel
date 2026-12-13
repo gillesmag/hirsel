@@ -1,4 +1,3 @@
-// Full-word and tail hashing agrees for static, owned and disjoint query storage.
 // expect: run checked() = 72
 fn copied(s: String) -> String {
     let mut out = string.new()

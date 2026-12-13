@@ -1,7 +1,6 @@
 use super::*;
 
 impl Emitter {
-    /// The function row and signature of the program's definition `f`.
     pub(super) fn row(
         &mut self,
         p: &Program,
@@ -22,8 +21,6 @@ impl Emitter {
         self.rows.insert(f, func);
         Ok(row)
     }
-    /// A closed generic call row. Source checking is definition-local; a row names
-    /// the concrete signature and instance the materializer must supply later.
     pub(super) fn instance(
         &mut self,
         p: &Program,
@@ -35,9 +32,6 @@ impl Emitter {
             return self.row(p, t, f);
         }
         let fd = &p.fns[f];
-        // A region argument names no layout, so it is erased: every region
-        // instantiation shares one instance, its argument `()`, and the signature keeps
-        // the callee's own generic root (MEM-6).
         let erased;
         let rooted;
         let (arguments, signed) = if fd.generics.iter().any(|g| g.region) {
@@ -62,8 +56,6 @@ impl Emitter {
         } else {
             (arguments, arguments)
         };
-        // An anchor bounds lifetime without changing a layout. Instance identities
-        // name the published row, exactly as the materializer looks it up.
         let rows: Vec<_> = arguments
             .iter()
             .map(|&ty| {
@@ -74,7 +66,6 @@ impl Emitter {
         let mut dictionaries = vec![];
         for ((generic, &row), &ty) in fd.generics.iter().zip(&rows).zip(arguments) {
             if generic.bounds & crate::decls::CODEC != 0 {
-                // `of` through the instance reaches the argument's maker by its row.
                 self.ensure_codec(p, t, ty);
             }
             if fd.uses_key_of && !generic.region {
@@ -133,8 +124,6 @@ impl Emitter {
     }
 }
 
-// core's private declarations carry the signatures into a core-only image. The
-// materializer resolves these call records to std's canonical value codecs.
 pub(super) fn hub_codec_body(path: &DefPath) -> Option<DefPath> {
     let name = match path.0.name.as_str() {
         "encode_argument" if path.is_core("places.encode_argument") => "encode_hub_argument",

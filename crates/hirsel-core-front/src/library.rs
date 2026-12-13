@@ -1,12 +1,9 @@
-//! Checked library rows are immutable. A request appends its own rows and types.
 use crate::*;
 use hirsel_core_ids::published::{Map, Publisher, Table};
 use serde::{Deserialize, Serialize};
 use std::ops::{Index, IndexMut};
 use std::sync::Arc;
 
-/// Shared library prefix with a request-owned suffix. Numeric row identities remain
-/// unchanged when a request adds declarations; no library graph is cloned per body.
 #[derive(Clone, Debug)]
 pub struct Rows<T> {
     base: Arc<Table<T>>,
@@ -57,7 +54,6 @@ impl<T> Rows<T> {
             self.own.extend(rows);
         }
     }
-    /// Drop own rows from `len` on; library rows stay.
     pub fn truncate(&mut self, len: usize) {
         self.own.truncate(len - self.base_len);
     }
@@ -102,8 +98,6 @@ impl<T> IndexMut<usize> for Rows<T> {
     }
 }
 
-/// One source-checked library's declarations, consumed without semantic revalidation.
-/// The driver owns versioned external decoding and the immutable image sections.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Library {
     pub(crate) has_test_functions: bool,
@@ -120,10 +114,6 @@ pub struct Library {
     pub definitions: Arc<Table<Option<Def>>>,
 }
 impl Library {
-    /// Types transitively reachable from outward definitions, built-in roles,
-    /// core/codec helpers, and constants. Value types (params, results, fields)
-    /// are packed outward first; bare `fd.callable` signatures stay indexed in
-    /// the tail so declaration work does not read unused callable rows.
     fn reachable_rows(&self, outward: &[bool]) -> (Vec<bool>, Vec<bool>, Vec<bool>, Vec<bool>) {
         let mut ty_seen = vec![false; self.types.len()];
         let mut decl_seen = vec![false; self.decls.len()];
@@ -337,7 +327,6 @@ impl Library {
         (decl_seen, fn_seen, ty_outward, ty_seen)
     }
 
-    /// `outward` marks the definitions other packages can name.
     pub fn publish(&self, writer: &mut impl Publisher, outward: &[bool]) -> std::io::Result<Self> {
         let (outward_decls, outward_fns, _outward_types, indexed_types) =
             self.reachable_rows(outward);
@@ -364,9 +353,6 @@ impl Library {
     }
 }
 impl Library {
-    /// A package image's rows (PKG §10): this library holds only the checked
-    /// package's own (`Program::into_own_library`). Its types are listed with
-    /// the image's imports, by structure.
     pub fn publish_own(&self, writer: &mut impl Publisher) -> std::io::Result<Self> {
         Ok(Self {
             has_test_functions: self.has_test_functions,
@@ -383,7 +369,6 @@ impl Library {
             core_operations: Arc::new(writer.table(&self.core_operations)?),
         })
     }
-    /// How many rows of each ordinal kind this library has.
     pub fn ordinal_rows(&self) -> [(hirsel_core_ids::relocate::Kind, u32); 5] {
         use hirsel_core_ids::relocate::Kind;
         [
@@ -394,9 +379,6 @@ impl Library {
             (Kind::ConstantString, self.constant_strings.len() as u32),
         ]
     }
-    /// Append a package image's own rows, read in this library's numbering.
-    /// `constant` maps a constant row of the image to its row here: the
-    /// per-definition constant rows are bare ordinals.
     pub fn import(
         &mut self,
         image: &Library,
@@ -422,8 +404,6 @@ impl Library {
         extend(&mut self.core_operations, &image.core_operations);
         Ok(())
     }
-    /// Make the imported rows part of the prefix a request appends to, as
-    /// `NameIndex::seal`.
     pub fn seal(&mut self, namespace: hirsel_core_ids::ContentHash, table: &mut u32) {
         let mut next = || {
             *table += 1;
@@ -448,11 +428,6 @@ impl Library {
     }
 }
 impl Program<'_> {
-    /// The rows this program appended to its library, for the package image
-    /// of the one package it checked (PKG §10). A constant value that names
-    /// a child image's part or string rows takes its own copy of them: those
-    /// rows have no identity another image could name them by. `shared` is the
-    /// toolchain image's library, whose rows every image numbers alike.
     pub fn into_own_library(mut self, shared: &Library) -> Library {
         let mut copies = Copies {
             parts: shared.constant_parts.len() as u32,
@@ -492,7 +467,6 @@ impl Program<'_> {
     }
 }
 struct Copies {
-    /// The toolchain's part and string rows end here.
     parts: u32,
     strings: u32,
     copied_parts: std::collections::BTreeMap<(u32, u32), u32>,

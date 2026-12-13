@@ -1,11 +1,7 @@
-//! A snapshot of a frozen incoming carrier, or an exclusive owned `take`
-//! parameter's initial home, can use the incoming parameter place directly
-//! instead of copying the wide aggregate at function entry.
 use super::*;
 use hirsel_core_layout::{Layout, RecipeRow, Repr};
 use std::borrow::Cow;
 
-/// Remove whole-record loads into private homes before native ABI lowering.
 pub fn forward_inputs<'a>(mut module: Cow<'a, Module>, recipes: &[RecipeRow]) -> Cow<'a, Module> {
     for index in 0..module.functions.len() {
         let f = &module.functions[index];
@@ -27,8 +23,6 @@ pub(super) fn forward_body(
     forward_body_with_mode(m, recipes, sig, body, false)
 }
 
-/// Whether operand `u` of `call` is passed solely as a non-escaping `Loan::View`
-/// address argument (cannot mutate the place or keep its address past the call).
 fn call_view_only(b: &Body, signatures: &[Signature], call: CallId, u: usize) -> bool {
     let n = b.values.len();
     if u < n {
@@ -111,7 +105,6 @@ fn forward_body_with_mode(
         }
     }
     let mut pointers = vec![None; body.values.len()];
-    // (input_param, copy_inst_index, direct_from_input)
     let mut candidates: HashMap<SlotId, (ValueId, usize, bool)> = HashMap::new();
     let mut dependencies = Vec::new();
     for (j, inst) in entry.insts.get(&body.insts)?.iter().enumerate() {
@@ -197,10 +190,6 @@ fn forward_body_with_mode(
         return None;
     }
 
-    // Path A: exclusive non-plain `Loan::Take` parameters whose only use in the
-    // body is this single block-0 copy into `slot`. The caller already moved
-    // exclusive ownership into `input` and will never read or drop it again, so
-    // `slot` can live in `input`'s place directly even when mutated or dropped.
     let mut exclusive_slots: HashSet<SlotId> = HashSet::new();
     if allow_take_inplace {
         let mut input_candidate_count: HashMap<ValueId, usize> = HashMap::new();
@@ -225,7 +214,6 @@ fn forward_body_with_mode(
         }
     }
 
-    // Path B: read-only `Loan::View` or `plain` `Loan::Take` parameters.
     let mut frozen = HashMap::new();
     candidates.retain(|slot, (input, _, _)| {
         exclusive_slots.contains(slot)
@@ -342,7 +330,6 @@ fn forward_body_with_mode(
             }
         }
     }
-    // Append the newly created root AddressInfos in the exact order their IDs were assigned.
     if !root_addrs.is_empty() {
         let mut ordered: Vec<(AddressId, ValueId)> =
             root_addrs.iter().map(|(&v, &a)| (a, v)).collect();
@@ -390,8 +377,6 @@ fn forward_body_with_mode(
     Some(b)
 }
 
-/// Whether `input` (and every address/pointer derived from it) is never used by
-/// any instruction or terminator other than the single `Inst::Copy` at `init`.
 fn input_only_copied_at(b: &Body, signatures: &[Signature], input: ValueId, init: usize) -> bool {
     let from = provenance_with_result(b, signatures, Some(input));
     let tag = b.slots.len() as u32;
@@ -438,8 +423,6 @@ fn input_only_copied_at(b: &Body, signatures: &[Signature], input: ValueId, init
     true
 }
 
-/// Whether `slot` is accessed in block 0 before `init` (other than `StorageLive`,
-/// `Pointer`, or non-deref `Address`).
 fn slot_used_before_init(b: &Body, from: &[Vec<u32>], slot: SlotId, init: usize) -> bool {
     let block = &b.blocks[0];
     let insts = block.insts.get(&b.insts).unwrap_or_default();
@@ -479,7 +462,6 @@ fn slot_used_before_init(b: &Body, from: &[Vec<u32>], slot: SlotId, init: usize)
     false
 }
 
-/// Every derived address of this formal is used only to access its bytes.
 pub(super) fn read_only(b: &Body, signatures: &[Signature], formal: ValueId) -> bool {
     let from = provenance_with_result(b, signatures, Some(formal));
     let names_formal = |u: usize| from[u].contains(&(b.slots.len() as u32));
@@ -514,7 +496,6 @@ pub(super) fn read_only(b: &Body, signatures: &[Signature], formal: ValueId) -> 
         }
     }
     b.terminators.iter().enumerate().all(|(bi, t)| {
-        // Edge arguments are followed through their parameters by provenance.
         matches!(
             t,
             Terminator::Jump(_) | Terminator::Branch { .. } | Terminator::Switch { .. }

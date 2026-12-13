@@ -5,7 +5,6 @@ impl Cx<'_, '_, '_> {
         crate::cost_scope!("phase", "body finish");
         self.editor_bindings();
         self.out.flow.waits = self.fd.waits;
-        // The resolver's and the declarations' refusals of this item are reported.
         let item = self.p.site(self.at, self.header);
         let refused = self.inherited_refusal
             || !self.out.refusals.is_empty()
@@ -15,8 +14,6 @@ impl Cx<'_, '_, '_> {
                 .refusals
                 .iter()
                 .any(|r| (r.primary.module, r.primary.item) == (item.module, item.item));
-        // PROG-8: a refused definition is never built, so none of its constructs is a
-        // gap in the build; a gap there only restates the refusal.
         if refused {
             self.out.gaps.clear();
         }

@@ -1,8 +1,6 @@
-//! OWN-4's computed `noalloc_drop` bound and the `noalloc` finalizer (LANG-8).
 use super::*;
 
 impl FnDecl {
-    /// The marks its header writes after the result (LANG-8).
     pub(crate) fn marks(&self) -> Marks {
         Marks {
             waits: self.waits,
@@ -12,8 +10,6 @@ impl FnDecl {
 }
 
 impl Program<'_> {
-    /// The finalizer `d` of the item at `at` is written `noalloc`. Such a finalizer
-    /// never admits, so its type declares no grant (MEM-27).
     pub(super) fn finalizer_noalloc(&mut self, at: ItemRef, d: NodeId, grant: u64) -> bool {
         let item = self.item(at);
         let word = item
@@ -35,9 +31,6 @@ impl Program<'_> {
     }
 }
 
-/// `noalloc_drop` (OWN-4): cleaning a value of `ty` reaches no finalizer other than
-/// `noalloc` functions. A rigid parameter has it when written, or when a bound that
-/// excludes resources is.
 pub(crate) fn noalloc_drop(
     decls: &crate::Rows<TypeDecl>,
     t: &impl TyRead,

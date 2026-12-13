@@ -17,7 +17,6 @@ pub(super) struct State {
     relations: Relations,
     ranges: BTreeMap<Name, Interval>,
     reads: BTreeMap<ValueId, Name>,
-    // Each relation is left <= right, or left < right when strict.
     order: BTreeSet<(Name, Name, bool)>,
 }
 
@@ -141,8 +140,6 @@ impl State {
         }
     }
 
-    /// A copy keeps its frozen upper bounds. After a unit increment only a
-    /// strict bound survives, and it becomes inclusive.
     fn frozen_upper(&self, value: ValueId, increment: bool) -> Vec<(Name, bool)> {
         let name = self.name(value);
         let first = (name, Name::Frozen(0), false);
@@ -169,8 +166,6 @@ impl State {
             };
             let limit = f.limit(*n);
             let mut next = if widen { q.widen(r, limit) } else { q.join(r) };
-            // Widen a closed scalar to a comparison threshold first. A
-            // missed reset widens past it on the next incoming edge.
             if widen
                 && matches!(n, Name::Local(_))
                 && r.hi > q.hi
@@ -196,7 +191,6 @@ pub(super) struct Facts<'a> {
     pub bounds: Vec<Vec<wf::places::ElementBound>>,
 }
 
-/// A scalar slot whose contents can change only through direct scalar stores.
 pub(super) fn isolated_locals(b: &Body) -> Vec<Option<SlotId>> {
     let mut isolated: Vec<_> = b
         .slots
@@ -267,8 +261,6 @@ impl<'a> Facts<'a> {
                 base[result.index()] = Interval::literal(bits, b.values[result.index()]);
             }
         }
-        // Only projections embedded in the lent bytes are immutable. Following
-        // a pointer (including a seq data word) ends this proof.
         let views: BTreeSet<_> = b.blocks[0]
             .params
             .get(&b.pools.values)
@@ -462,7 +454,6 @@ impl<'a> Facts<'a> {
         self.defs[v.index()].map(|i| &self.b.insts[i])
     }
 
-    /// For unsigned lo + (hi - lo) / d with d >= 2, lo <= index < hi whenever lo < hi.
     pub fn partition_index(&self, s: &State, v: ValueId) -> Option<(ValueId, ValueId)> {
         let Inst::Binary {
             op: BinaryOp::Add,
@@ -510,8 +501,6 @@ impl<'a> Facts<'a> {
                 }
             },
         );
-        // Keep equalities between SSA snapshots. Any possible mutation or
-        // escape detaches the cursor from those snapshots before a new read.
         if !matches!(
             inst,
             Inst::Read {
@@ -528,9 +517,6 @@ impl<'a> Facts<'a> {
                 | Inst::Convert { .. }
                 | Inst::Step { .. }
         ) {
-            // A scalar element store writes through the data pointer.
-            // Header stores, resize operations and unknown calls end the
-            // length binding, including on a path that rejoins the loop.
             let preserves_length = match *inst {
                 Inst::Pointer { .. } => true,
                 Inst::Store { address, .. } => {
@@ -684,8 +670,6 @@ impl<'a> Facts<'a> {
         }
     }
 
-    /// Visit each block at convergence, then release its entry state. Only
-    /// blocks in the same component can send facts back to it.
     pub fn visit_sites<E>(
         &self,
         args: &[Option<Interval>],

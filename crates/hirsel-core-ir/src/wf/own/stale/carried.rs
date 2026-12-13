@@ -1,21 +1,13 @@
-//! Blocks borrowed by pointer words or view carriers, including copies of those
-//! words and places the caller keeps past an exit.
-
 use super::*;
 
-/// Whether installing `block` at `to` fills a view carrier from an owned block.
 pub(super) fn view_install(modes: &Modes, to: AddressId, block: ValueId) -> bool {
     modes.owned(block) && !modes.installs(to, block)
 }
 
-/// A non-taking store borrows an owned value until its owner gives it up.
 pub(super) fn stored_owner(modes: &Modes, b: &Body, address: AddressId, value: ValueId) -> bool {
     modes.owned(value) && !modes.store_takes(b, address, value)
 }
 
-/// Add to `stores` a hold for each `copy` or `move` (`copies`, as (index, to, from, region_only))
-/// of a view carrier's words: a copy from behind the carrier's `deref` copies
-/// elements, not the words, so it holds nothing.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn copied(
     l: &Names,
@@ -71,8 +63,6 @@ pub(super) fn copied(
     Ok(())
 }
 
-/// At a return or failure, a caller-visible output must still have live storage.
-/// A region token in such an output must be declared by the corresponding anchor.
 pub(super) fn exits(
     sig: &Signature,
     own: &Own<'_>,
@@ -179,8 +169,6 @@ pub(super) fn exits(
     Ok(exits)
 }
 
-/// The instruction that writes a hold. Copies carry only holds active at their
-/// source before the write. A callee may also leave a hold in a mut argument on failure.
 pub(super) struct Activation<I> {
     pub(super) index: usize,
     pub(super) target: I,
@@ -369,7 +357,6 @@ impl Stale {
     }
 }
 
-/// Tracked buffer places a caller lent mutably and expects back on every exit.
 pub(super) fn mut_holes(
     own: &Own<'_>,
     sig: &Signature,
@@ -403,8 +390,6 @@ pub(super) fn mut_holes(
     Ok(holes)
 }
 
-/// If all possible targets of this hold occupy the same variant payload,
-/// retagging the enclosing place to another case displaces the hold.
 pub(super) fn payload_case(tag: &Pl, targets: &[Pl]) -> Option<u32> {
     let case = |p: &Pl| match p.steps.get(tag.steps.len()) {
         Some(&(1, c, _)) if over(tag, p) => Some(c),
@@ -414,7 +399,6 @@ pub(super) fn payload_case(tag: &Pl, targets: &[Pl]) -> Option<u32> {
     targets.iter().all(|p| case(p) == Some(c)).then_some(c)
 }
 
-/// The words or derived storage whose active holds an instruction carries forward.
 pub(super) fn copy_source(body: &Body, inst: &Inst) -> Option<(AddressId, AddressId, bool)> {
     match *inst {
         Inst::Call { call } => {
@@ -453,7 +437,6 @@ pub(super) fn copy_source(body: &Body, inst: &Inst) -> Option<(AddressId, Addres
     }
 }
 
-/// Each tracked word and the storage whose lifetime it depends on.
 pub(super) fn holds<'a>(
     ctx: &'a Sources<'_>,
     regions: &region_tokens::Origins,
@@ -516,7 +499,6 @@ pub(super) fn copies(
                 Ty::Ptr(pt) if m.pointees[pt.index()] == Pointee::Token(TokenKind::Region)
             )
     };
-    // A view carrier's words copied elsewhere hold its block there too.
     copied(
         l,
         copies,

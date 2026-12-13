@@ -1,7 +1,5 @@
-//! Integer comparison and the cause of a failed integer operation.
 use super::*;
 
-/// A failed integer `Binary`'s cause.
 pub(super) fn arithmetic(op: BinaryOp, right: u64) -> &'static str {
     if matches!(op, BinaryOp::Div | BinaryOp::Rem) && right == 0 {
         "Division"
@@ -10,7 +8,6 @@ pub(super) fn arithmetic(op: BinaryOp, right: u64) -> &'static str {
     }
 }
 
-/// `Op::Compare`'s result.
 #[inline(always)]
 pub(super) fn compare(op: CompareOp, signed: bool, shift: u8, a: u64, c: u64) -> bool {
     let ord = if signed {

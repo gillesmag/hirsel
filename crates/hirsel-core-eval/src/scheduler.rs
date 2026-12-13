@@ -1,25 +1,13 @@
 use super::*;
 use std::ptr::NonNull;
 
-// ---- tasks (CONC-3..10)
-//
-// Each task is a fiber on its own stack (task_stack.rs), and exactly one runs at a
-// time: the driver switches to the task the scheduler picks, handing it the
-// `Machine` as a baton by value, and the task switches back with the baton when it
-// waits or ends. The scheduler is the native default scheduler's rule
-// (hirsel-core-rt tasks.rs): a FIFO ready queue, a spawned child readied at the
-// tail while its parent continues, every wake readying each blocked task newest
-// first, and a poll queue that runs only when nothing else is ready. So the event
-// order is the native order by construction.
+// Single-threaded fiber scheduler matching the native default FIFO/wake/poll ordering.
 
-/// Polls a task may perform before a peer that is ready gets a turn (CONC-10's
-/// fairness; native `POLLS_PER_TURN`).
 pub(super) const POLLS_PER_TURN: u32 = 64;
 const TASK_STACK: usize = task_stack::RESERVE;
 const STACK_HEADROOM: usize = task_stack::RED;
 thread_local! {
     pub(super) static TASK_STACK_ROOM: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, usize::MAX)) };
-    /// FAIL-17: the host stack position at the first guest activation.
     pub(super) static TASK_STACK_BASE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -28,8 +16,6 @@ pub(super) enum State {
     Ready,
     Running,
     Waiting(Condition),
-    /// Parked in a provider operation's W (native `State::Provider`): only its
-    /// timer, readiness or a cancellation that takes effect wakes it, never `wake`.
     Provider,
     Ended,
 }
@@ -41,76 +27,51 @@ pub(super) enum Condition {
     ConnSend(usize),
     ConnReceive(usize),
 }
-/// A task wait or a provider deadline.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Wait {
     Stop,
     Task(Condition, Option<u64>),
-    /// A sleep until this clock value.
     Sleep(u64),
     Network(Option<u64>),
 }
-/// A task's scheduler record.
 pub(super) struct Rec {
     pub(super) id: u64,
     pub(super) state: State,
-    /// A cancellation request not yet observed (CONC-7).
     pub(super) cancel: bool,
     pub(super) polls: u32,
-    /// While parked: whether a cancellation request may
-    /// take effect there (no shield, not finalizing; native `cancels_operation`).
     pub(super) cancellable: bool,
-    /// The operation it parked in failed Cancelled in W.
     pub(super) cancelled: bool,
-    /// A child not yet started: its task state, function and arguments.
     pub(super) start: Option<(Task, FuncId, Vec<u64>)>,
-    /// Refunds from other tasks to limits it owns, applied at its next event
-    /// (MEM-20; native `drain_refunds` in `tasks::event`).
     pub(super) refunds: Vec<(Limit, u64)>,
     pub(super) unit: usize,
     pub(super) notices: VecDeque<conn::UnitNotice>,
 }
 #[derive(Default)]
 pub(super) struct Sched {
-    /// Index 0 is the root; child `i` (handle `TASK_BASE + i`) is `i + 1`.
     pub(super) tasks: Vec<Rec>,
     pub(super) ready: VecDeque<usize>,
     pub(super) waiting: BTreeMap<Condition, VecDeque<usize>>,
-    /// Tasks that used up their polls, run only when `ready` is empty.
     pub(super) deferred: VecDeque<usize>,
-    /// Sleeping tasks by deadline, ties in arrival order (native `insert_timer`).
     pub(super) timers: Vec<(u64, usize)>,
-    /// Cancellation requests against tasks parked in a provider operation, taken
-    /// at the next turn (native `cancels`).
     pub(super) cancels: Vec<usize>,
-    /// The running task.
     pub(super) current: usize,
-    /// The next task or channel id: the root is 0 (native `Scheduler::id`).
     pub(super) next: u64,
-    /// The CONC-10 events, when the run records them.
     pub(super) events: Option<Vec<Event>>,
 }
-/// A running task's way back to the driver: its fiber, which the driver owns.
 pub(super) struct Link<'m>(NonNull<Fiber<'m>>);
 enum Resume<'m> {
     Run(Box<Machine<'m>>),
-    /// The run is over while this task waits: unwind its stack.
     Teardown,
 }
 enum Reply<'m> {
     Parked(Box<Machine<'m>>),
-    /// A task ended; the root's end carries its result and chain.
     Ended(Box<Machine<'m>>, Option<(X<Vec<u64>>, Vec<Cause>)>),
     Panicked(Box<dyn std::any::Any + Send>),
     Stopped(Box<Machine<'m>>, &'static str),
     TimedOut(Box<Machine<'m>>),
 }
-/// The unwind payload of a torn-down task.
 struct Teardown;
 
-/// What each context keeps in the thread's locals while it runs: FAIL-17's stack
-/// marks, the committed stack and the work tally's open bounds. The driver
-/// exchanges a fiber's with its own around every switch.
 struct Locals {
     room: (usize, usize),
     base: usize,
@@ -128,8 +89,6 @@ impl Locals {
     }
 }
 
-/// A task's fiber: its stack, both saved stack pointers, and the one-slot
-/// mailboxes the driver and the task pass the baton through.
 pub(super) struct Fiber<'m> {
     stack: task_stack::Stack,
     switch: task_stack::Switch,
@@ -137,13 +96,10 @@ pub(super) struct Fiber<'m> {
     reply: Option<Reply<'m>>,
     start: Option<(Task, FuncId, Vec<u64>, bool)>,
     locals: Locals,
-    /// The task's body returned, so its stack holds no frame to unwind.
     done: bool,
 }
 
 impl<'m> Fiber<'m> {
-    /// A fiber that runs `f` as task `t` at its first resume, or `None` when the
-    /// host refuses its stack.
     fn new(t: Task, f: FuncId, args: Vec<u64>, process_entry: bool) -> Option<NonNull<Self>> {
         let stack = task_stack::Stack::new()?;
         let committed = stack.committed();
@@ -208,8 +164,6 @@ impl<'m> Fiber<'m> {
     }
 }
 
-/// The run's fibers by task index. Dropping it, as `drive` returns or unwinds,
-/// unwinds every parked task and unmaps every stack.
 struct Fibers<'m>(Vec<Option<NonNull<Fiber<'m>>>>);
 impl Drop for Fibers<'_> {
     fn drop(&mut self) {
@@ -220,7 +174,6 @@ impl Drop for Fibers<'_> {
     }
 }
 
-/// A fiber's first frame: run its task, then switch back to the driver for good.
 unsafe extern "C" fn fiber_entry(first: *mut u8, _: *mut u8) -> ! {
     let p = first.cast::<Fiber<'static>>();
     // SAFETY: the driver pins the fiber until its body ends, and switches here
@@ -297,15 +250,12 @@ pub(super) fn run_world_module(
             .expect("the entry limit covers its startup charge");
         charge::CAUSE_CELL
     } else {
-        // A host call borrows a task with a primary cell outside its allowance.
         0
     };
     let task = mach.root_task(primary_charge);
     if let Some(network) = input.network.take() {
         mach.host.world.network = network;
     }
-    // A host caller still receives an aggregate when it only inspects the
-    // status. Forwarding a return may lend this place before writing to it.
     let signature = &m.signatures[m.functions[f.index()].signature.index()];
     let destination = mach
         .destination(f, input.destination.as_deref())
@@ -395,7 +345,6 @@ pub(super) fn run_world_module(
         slot.charge.0.find().subtract(slot.charge.1);
     }
     mach.host.world.end_run_holds();
-    // Refunds still pending when the run ends count toward its final use.
     for k in 0..mach.host.sched.tasks.len() {
         for (l, n) in std::mem::take(&mut mach.host.sched.tasks[k].refunds) {
             l.find().subtract(n);
@@ -446,9 +395,6 @@ pub(super) fn run_world_module(
     (report, checked)
 }
 
-/// Run the root and every task it spawns to the root's end, by the native default
-/// scheduler's turns: pop the head of the ready queue (the poll queue when it is
-/// empty) and run that task until it waits, polls past its turn, or ends.
 fn drive(mach: Machine<'_>, process_entry: bool) -> (Box<Machine<'_>>, Outcome, Vec<Cause>, bool) {
     let mut fibers = Fibers(Vec::new());
     let mut baton = Box::new(mach);
@@ -533,8 +479,6 @@ fn drive(mach: Machine<'_>, process_entry: bool) -> (Box<Machine<'_>>, Outcome, 
             Reply::TimedOut(machine) => {
                 return (machine, Outcome::Stopped("TimedOut"), Vec::new(), true);
             }
-            // The panicking task's machine is gone with its frames; dropping
-            // `fibers` unwinds every other task before the panic goes on.
             Reply::Panicked(payload) => std::panic::resume_unwind(payload),
         }
     }
@@ -561,7 +505,6 @@ unsafe fn task_body(p: *mut Fiber<'static>) {
     let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let root = if k == 0 {
             let r = mach.run_root(&mut t, f, &args);
-            // The root ends as every task does (native `start`): END, failed or not.
             mach.event(END, 0, u64::from(r.is_err()));
             if process_entry {
                 mach.retire_root(&mut t);
@@ -628,7 +571,6 @@ impl<'m> Machine<'m> {
         Machine::with_host(m, recipes.into(), limit, &input.core, host)
     }
 
-    /// What a parked task's slot holds while its baton runs elsewhere.
     fn shell(&self) -> Machine<'m> {
         Machine {
             step_book: step_accounts::StepBook::default(),
@@ -696,10 +638,6 @@ impl<'m> Machine<'m> {
         }
     }
 
-    /// Switch to the scheduler. With a wait, the running task blocks until its
-    /// condition changes or it can observe cancellation. Otherwise it goes to the poll
-    /// queue's tail (native `poll_turn`). It continues when the driver hands the
-    /// baton back; its frozen places and footprints stay with it meanwhile.
     pub(super) fn park(&mut self, wait: Option<Wait>) {
         self.park_turn(wait, true);
     }
@@ -758,8 +696,6 @@ impl<'m> Machine<'m> {
 }
 
 impl Machine<'_> {
-    /// Record an event of the running task (CONC-10). A poll uses one of the
-    /// task's polls; the last one gives a ready peer the turn (native `poll_event`).
     pub(super) fn world_event(&mut self, kind: u8, object: u64, value: u64) {
         let k = self.host.sched.current;
         if k >= self.host.sched.tasks.len() {
@@ -787,9 +723,6 @@ impl Machine<'_> {
             }
         }
     }
-    /// A cancellation point (CONC-7): a pending request takes effect unless the
-    /// task is in a finalizer or a shielded cleanup, and observing it fails the
-    /// operation with `Cancelled` (native `cancel_takes_effect`).
     pub(super) fn check_cancel(&mut self, t: &Task) -> X<()> {
         if self.check_abort(t) {
             return Err(Stop::Cause("Cancelled"));
@@ -806,7 +739,6 @@ impl Machine<'_> {
         }
         false
     }
-    /// Request a child's cancellation (CONC-7). A shielded child stays parked.
     pub(super) fn cancel(&mut self, i: usize) {
         let r = &mut self.host.sched.tasks[i + 1];
         r.cancel = true;
@@ -818,8 +750,6 @@ impl Machine<'_> {
         }
         self.event(CANCEL, id, 0);
     }
-    /// A child's body: run it, keep its result or chain for the join, then END
-    /// and wake its joiner (native `start`).
     fn child_main(&mut self, t: &mut Task, f: FuncId, args: &[u64]) {
         let i = t.k - 1;
         let returned = self
@@ -864,8 +794,6 @@ impl Machine<'_> {
     }
 
     fn retire_root(&mut self, t: &mut Task) {
-        // FAIL-10: refund the unused obligation and the cells in any failure
-        // diagnosed at the process boundary. Keep the cause kinds and sites.
         if let Some(primary) = t.obligations[0].take() {
             self.refund(primary.limit, primary.amount);
         }
@@ -879,7 +807,6 @@ impl Machine<'_> {
         self.refund(t.limits[0].clone(), charge::TASK_RECORD);
     }
 
-    /// The child task a handle names.
     pub(super) fn child(&self, handle: u64) -> usize {
         handle.checked_sub(TASK_BASE).unwrap_or_else(|| {
             panic!(

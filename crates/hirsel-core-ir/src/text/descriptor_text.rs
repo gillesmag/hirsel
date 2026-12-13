@@ -1,8 +1,5 @@
-//! `descriptor`: a function's static descriptor, with its spawn rows when
-//! the function is made a plain `fn(take X) -> R` value.
 use super::*;
 
-/// `vN = descriptor fF, dD` then `, spawn tX, tR` when it has spawn rows.
 pub(super) fn print(result: String, inst: &Inst) -> String {
     let Inst::DescriptorRef {
         function,
@@ -20,7 +17,6 @@ pub(super) fn print(result: String, inst: &Inst) -> String {
     )
 }
 
-/// [`print`]'s operands after `descriptor`.
 pub(super) fn parse(l: &mut Line, result: ValueId) -> R<Inst> {
     let function = FuncId(l.id('f')?);
     l.expect(",")?;

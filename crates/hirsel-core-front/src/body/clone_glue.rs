@@ -1,16 +1,3 @@
-//! MEM-17 derives `$clone[T](from, to)` from the layout recipe for `T`.
-//!
-//! The copy starts as `T`'s bytes and then replaces each own part in place, depth
-//! first: a `List` or `String` gets a new block of capacity equal to its length, a `Box`
-//! a new node, a counted edge one more holder. Each block is admitted when the walk
-//! reaches it, before what it holds (T1.5). A refusal raises `Capacity` (MEM-21), and its
-//! cleanup drops what this copy already holds in reverse. Until a part is replaced the
-//! copy's bytes still name the original's blocks, so nothing drops a part that was not
-//! replaced.
-//!
-//! A core row whose storage is not its structure (a `Deque`'s slots, a `Map`'s index)
-//! declares its own copy, `clone[..](x: T) { .. }` (`Shape::clone`): the row's `$clone` is its
-//! byte copy and then that body, at any depth, never a walk of its fields.
 use super::key_glue::{
     Code, Derive, KeyOp, byte_storage_ptr, decl_ptr, field_place_ty, node_ptr, seq_wrapper_row,
     storage_ptr,
@@ -36,9 +23,6 @@ impl Derive<'_> {
     ) -> Result<(), &'static str> {
         self.structural_clone_allowed(ty, true)?;
         if self.module.types[ty.index()].repr == LRepr::Region {
-            // A clone keeps the regions of its region parts (MEM-17): a region value,
-            // a root or an element of a cloned container, is copied as its holder,
-            // the block pointer, and its block is shared, not copied (FORM #117).
             let from_at = c.address(from, PlaceTy::Declared(ty));
             let to_at = c.address(to, PlaceTy::Declared(ty));
             copy_addr(c, to_at, from_at);
@@ -46,7 +30,6 @@ impl Derive<'_> {
             return Ok(());
         }
         if !walk::owned_component(self.module, ty).is_empty() {
-            // A type that owns itself is copied in constant stack (FAIL-17).
             return self.clone_walk(c, ty, from, to);
         }
         if let Some(f) = self.module.types[ty.index()].clone {
@@ -86,21 +69,17 @@ impl Derive<'_> {
         c.end(Terminator::Propagate);
         Ok(())
     }
-    /// A box's charge is its target's logical size rounded up to 8 (MEM-24).
     fn box_charge(&self, t: TypeId) -> u64 {
         let (repr, recipe) = (self.module.types[t.index()].repr, &self.recipes[t.index()]);
         let logical = held_size(repr, recipe, true).expect("a boxed target has a logical size");
         round8(logical)
     }
-    /// The charge of `count` elements of `item` in a List block: their logical
-    /// sizes, rounded up to 8 (MEM-24), never their native strides.
     fn seq_charge(&self, c: &mut Code, item: &FieldTy, count: ValueId) -> ValueId {
         let logical = hirsel_core_layout::field_size(&self.module.types, &self.recipes, item).2;
         let l = c.constant(logical);
         let units = c.mul(count, l);
         round8_value(c, units)
     }
-    /// Whether a value of `field` holds an own or counted part (seen breaks a cycle).
     fn owns(&self, field: &FieldTy, seen: &mut Vec<u32>) -> bool {
         match field {
             FieldTy::Seq(_)
@@ -132,8 +111,6 @@ impl Derive<'_> {
             _ => false,
         }
     }
-    /// Replace the own parts of the copy at `to` of the `ty` at `from`; on a refusal
-    /// drop the parts replaced so far and go on to the cleanup `fail`.
     fn clone_parts(
         &mut self,
         c: &mut Code,
@@ -180,7 +157,6 @@ impl Derive<'_> {
             }
         }
     }
-    /// A refusal at field k drops fields k-1 down to 0 before `fail`.
     fn clone_fields(
         &mut self,
         c: &mut Code,
@@ -217,7 +193,6 @@ impl Derive<'_> {
         let mut undo = fail;
         for (f, x, y) in owned {
             self.clone_field(c, f, x, y, undo)?;
-            // A later refusal drops this field, then what came before it.
             let next = c.block(&[]);
             let here = detour(c);
             c.start(next);
@@ -260,7 +235,6 @@ impl Derive<'_> {
             }
             FieldTy::Box(t) => {
                 let t = TypeId(t.0);
-                // MEM-30 work steps: a node is one clone item, charged alone.
                 let one = c.constant(1);
                 self.clone_work(c, table::CLONE_ITEM, one, fail);
                 let charge = self.box_charge(t);
@@ -312,8 +286,6 @@ impl Derive<'_> {
                 } else {
                     let at = c.word_field_addr(from, 1, PlaceTy::Value(u));
                     let meta = c.read_at(at, u);
-                    // A native static carrier is immutable and owns no charge.
-                    // The evaluator copies it at its logical charge (MEM-24).
                     let shareable = self
                         .runtime(c, hirsel_core_ir::RtOp::ShareStaticFrozen, &[meta])
                         .expect("share returns a bool");
@@ -343,7 +315,6 @@ impl Derive<'_> {
                 let empty = c.compare(CompareOp::Eq, len, zero);
                 let (none, some) = (c.block(&[]), c.block(&[]));
                 c.branch(empty, none, some);
-                // An empty copy allocates nothing (budgets.md).
                 c.start(none);
                 if is_frozen {
                     let null = c.value(data_ty);
@@ -365,10 +336,6 @@ impl Derive<'_> {
                 }
                 c.jump(done, &[]);
                 c.start(some);
-                // The block holds `len` native strides and is charged `len` logical
-                // sizes (MEM-24), as a List's own growth charges it.
-                // MEM-30 work steps, before the block is admitted: its logical
-                // bytes, and one unit per element that owns a part of its own.
                 let logical =
                     hirsel_core_layout::field_size(&self.module.types, &self.recipes, item).2;
                 let logical = c.constant(logical);
@@ -445,8 +412,6 @@ impl Derive<'_> {
                     let cap = c.word_field_addr(to, 2, PlaceTy::Value(u));
                     c.store_at(cap, len);
                 } else if self.owns(item, &mut vec![]) {
-                    // The copy's length counts the elements it holds: each is cloned
-                    // in a slot and pushed, so a refusal cleans exactly those (G1).
                     c.inst(Inst::Carrier {
                         to,
                         kind: CarrierKind::Block {
@@ -485,9 +450,6 @@ impl Derive<'_> {
                 c.jump(done, &[]);
                 c.start(done);
             }
-            // A copy holds `len` rows at capacity `len`, each column at its own
-            // base, and is charged as `List[T]`'s copy (MEM-24). Rows that own
-            // nothing are their bytes; a clone of owning rows is not built.
             FieldTy::Columns(row) if self.owns(row, &mut vec![]) => {
                 return Err("a clone of a Columns whose rows own storage is not built");
             }
@@ -557,8 +519,6 @@ impl Derive<'_> {
         }
         Ok(())
     }
-    /// A slot for one `item` out of a list: the slot's place is an element of a
-    /// `seq` of `item`, and the second address is the item's own place in it.
     fn item_slot(
         &mut self,
         c: &mut Code,
@@ -580,8 +540,6 @@ impl Derive<'_> {
         };
         Ok((slot, whole, inner))
     }
-    /// Whether [`Self::clone_field`] writes all of a fresh `to` itself, so the slot
-    /// it clones into takes no lent copy of the original first.
     fn fills(&self, item: &FieldTy) -> bool {
         match item {
             FieldTy::Seq(_) => !hirsel_core_layout::storage_free(&self.module.types, item),
@@ -594,9 +552,6 @@ impl Derive<'_> {
             _ => false,
         }
     }
-    /// Clone each element of the list at `from` into a slot and push it onto the
-    /// empty list `to` of `from`'s length in capacity; a refusal at element i
-    /// cleans the i elements `to` holds and its block, then goes on to `undo`.
     fn push_clones(
         &mut self,
         c: &mut Code,
@@ -628,7 +583,6 @@ impl Derive<'_> {
         }
         let fail = c.block(&[]);
         self.clone_field(c, item, x, y, fail)?;
-        // `to` was made with `from`'s length in capacity and holds i elements.
         let len_to = c.read_seq_word(to, SeqWord::Len, u);
         let cap_to = c.read_seq_word(to, SeqWord::Cap, u);
         let room = c.compare(CompareOp::Lt, len_to, cap_to);
@@ -652,8 +606,6 @@ impl Derive<'_> {
         c.start(done);
         Ok(())
     }
-    /// Clone each of the `n` items of the array at `from` into `to`; a refusal at
-    /// item i drops items i-1 down to 0 and goes on to the cleanup `undo`.
     fn each(
         &mut self,
         c: &mut Code,
@@ -692,8 +644,6 @@ impl Derive<'_> {
         c.start(done);
         Ok(())
     }
-    /// Call `$clone`; its failure frees `block` (when the copy was going into a new
-    /// node) and goes on to the cleanup `fail`.
     fn call_checked(
         &self,
         c: &mut Code,
@@ -750,8 +700,6 @@ fn round8_value(c: &mut Code, bytes: ValueId) -> ValueId {
     let mask = c.constant(!7);
     c.binary(BinaryOp::BitAnd, up, mask)
 }
-/// End the open block with a jump to a new one and return it, so another block can be
-/// written before the walk goes on there.
 fn detour(c: &mut Code) -> BlockId {
     let here = c.block(&[]);
     c.jump(here, &[]);
@@ -761,8 +709,6 @@ fn ret(c: &mut Code, values: &[ValueId]) {
     let returns = PoolRange::push(&mut c.body.pools.values, values.iter().copied());
     c.end(Terminator::Return(returns));
 }
-/// A clone's copy of a value's bytes: `to` shares what `from` owns until the clone
-/// replaces its owning parts (a region or static block stays shared).
 fn copy_addr(c: &mut Code, to: AddressId, from: AddressId) {
     c.inst(Inst::Copy {
         to,
@@ -786,7 +732,6 @@ fn alloc_result_ty(module: &mut Module, kind: &AllocKind) -> Ty {
         }
     }
 }
-/// Admit from the current limit. A refusal raises `Capacity` with cleanup `fail`.
 fn alloc_kind(
     module: &mut Module,
     c: &mut Code,
@@ -830,8 +775,6 @@ fn alloc_kind(
 }
 
 impl<'c, 'a> Cx<'c, 'a, '_> {
-    /// The address of the first part matching `u`, starting at the source
-    /// place and walking through holder payloads outermost first (MEM-17).
     fn clone_part(
         &mut self,
         mut part: TyId,
@@ -890,7 +833,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let x = self.bare(x);
         let u = self.bare(result);
         let rep = self.rep_at(result, n)?;
-        // MEM-30 work steps for the copy's own bytes; its parts charge in `$clone`.
         let size = self.layout_size(u, true, n)?;
         self.charge_work(table::COPY, size, n)?;
         let rid = match rep {
@@ -905,9 +847,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         };
         let at = self.clone_part(x, u, v, n)?;
         let (id, function, _) = self.key_function(KeyOp::Clone, u, n)?;
-        // The target is lent as the glue's `mut` parameter is (#88): a value place
-        // at a scalar-carried row, such as a field-less enum's tag. Keep the slot
-        // declared at `rid` so the returned pointer keeps its declared pointee.
         let slot = self.new_slot(PlaceTy::Declared(rid), n);
         let mut_ty = scalar_abi::mut_place(&self.e.module.types, rid);
         let to = if mut_ty == PlaceTy::Declared(rid) {

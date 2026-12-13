@@ -1,5 +1,3 @@
-// Little-endian: byte j contributes its ASCII value times 256^j; all 8 bytes are read.
-// Trailing zeros of zero is width; signed inputs use exactly their two's-complement bits.
 // expect: accept
 // expect: run word(0) = 7523094288207667809
 // expect: run word(1) = 7595434461045744482

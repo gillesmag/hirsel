@@ -39,7 +39,6 @@ pub(super) fn bidi(ch: char) -> bool {
 }
 
 pub(super) fn punctuation(bytes: &[u8]) -> Option<(usize, TokenKind)> {
-    // Longest match on at most three bytes: bounded work per source position (#21).
     let at = |i: usize| bytes.get(i).copied();
     let two = |second: u8, long: TokenKind, short: TokenKind| {
         if at(1) == Some(second) {

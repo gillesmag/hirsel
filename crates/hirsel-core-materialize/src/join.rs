@@ -1,4 +1,3 @@
-//! Resolve unit-local tables before copying bodies, as a native linker does.
 use hirsel_core_ids::ContentHash;
 use hirsel_core_ir::*;
 use rustc_hash::FxHashMap as HashMap;
@@ -7,7 +6,6 @@ use std::borrow::Cow;
 mod sweep;
 use sweep::Named;
 
-/// One reached instance's emission unit. Generated bodies belong to this unit too.
 #[derive(Clone, Copy)]
 pub struct Unit<'a> {
     pub identity: &'a Identity,
@@ -15,8 +13,6 @@ pub struct Unit<'a> {
     pub function: FuncId,
 }
 
-/// Native and IR links give code variants their code symbol, and other rows their
-/// semantic instance symbol. The caller may memoize the semantic name.
 pub fn link_symbol(module: &Module, function: FuncId, semantic: impl FnOnce() -> String) -> String {
     module
         .code_variants
@@ -24,7 +20,6 @@ pub fn link_symbol(module: &Module, function: FuncId, semantic: impl FnOnce() ->
         .map_or_else(semantic, |&code| symbol(code))
 }
 
-/// Where each row of an added unit is in the joined tables.
 #[derive(Default)]
 struct Remap {
     types: Vec<TypeId>,
@@ -34,7 +29,6 @@ struct Remap {
     functions: Vec<FuncId>,
     statics: Vec<StaticId>,
     items: Vec<ItemId>,
-    /// While bodies are copied: the joined rows they name.
     named: Option<Named>,
 }
 impl renumber::Renumber for Remap {
@@ -61,9 +55,6 @@ impl renumber::Renumber for Remap {
     }
 }
 
-/// Join the same units native engines emit. Signature-only rows resolve by code
-/// symbol; conflicting definitions of one symbol are a link error. Body-local
-/// values, blocks, slots, addresses and pool ranges retain their numbering.
 pub fn join(units: &[Unit<'_>], entry: &Identity) -> Result<(Module, FuncId), String> {
     join_units(
         units
@@ -74,7 +65,6 @@ pub fn join(units: &[Unit<'_>], entry: &Identity) -> Result<(Module, FuncId), St
     )
 }
 
-/// Join units whose owned bodies can be remapped in place.
 pub fn join_units(
     units: Vec<(&Identity, Cow<'_, Module>, FuncId)>,
     entry: &Identity,
@@ -86,13 +76,9 @@ pub fn join_units(
     join.finish()
 }
 
-/// The rows of one joined table by a hash of their content. The joined module
-/// holds the only copy of each row, so a unit can go once it is added.
 #[derive(Default)]
 struct Rows(HashMap<u64, Vec<u32>>);
 impl Rows {
-    /// The row equal to `key` (`same` reads a row of the joined table), or the
-    /// one `append` adds.
     fn intern(
         &mut self,
         key: &impl std::hash::Hash,
@@ -113,8 +99,7 @@ impl Rows {
     }
 }
 
-/// Unit-local work for a join. Keep the hashes with the immutable module
-/// they describe so preparation can run independently in any order.
+/// Precomputed per-unit hashes so preparation can run independently of link order.
 pub struct PreparedUnit<'a> {
     identity: &'a Identity,
     module: Cow<'a, Module>,
@@ -172,9 +157,6 @@ impl<'a> PreparedUnit<'a> {
     }
 }
 
-/// A join in progress. Each added unit resolves its tables against the rows
-/// joined so far and gives up its bodies, and nothing of it is kept: a caller
-/// that makes its units one at a time holds one unit beside the joined module.
 pub struct Join<'e> {
     entry: &'e Identity,
     out: Module,
@@ -188,7 +170,6 @@ pub struct Join<'e> {
     aggregates: Rows,
     computed: Rows,
     items: Rows,
-    /// The joined signature, pointee and static rows the copied bodies name.
     named: Named,
     root: Option<FuncId>,
 }
@@ -213,7 +194,6 @@ impl<'e> Join<'e> {
         }
     }
 
-    /// Add the unit `identity` roots at `root_function`.
     pub fn add(
         &mut self,
         identity: &Identity,
@@ -224,7 +204,6 @@ impl<'e> Join<'e> {
         self.add_prepared(unit)
     }
 
-    /// Resolve a prepared unit against all earlier units in link order.
     pub fn add_prepared(&mut self, unit: PreparedUnit<'_>) -> Result<(), String> {
         let PreparedUnit {
             identity,

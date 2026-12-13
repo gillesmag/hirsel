@@ -1,22 +1,3 @@
-//! Reuse demoted-value reloads across dominated blocks in a returnable variant.
-//!
-//! [`super::build`] stores each demoted value `v` in a private frame slot
-//! `home[v]` and reloads it lazily per block. Without reuse across blocks, a
-//! branch that proves `i < list.len` on one reload and indexes `list[i]` in a
-//! dominated successor on a fresh reload splits the carrier's `ValueId` (and
-//! thus its `wf::facts` place key).
-//!
-//! This pass eliminates redundant `Read`s of non-owned demoted `home[v]` slots
-//! in two sound, monotone forward passes:
-//! 1. Must-store forwarding (`StoreFact`): replaces a `Read` when every path
-//!    from `b0` last wrote that slot at one `Store` instruction whose value is
-//!    not redefined on the way, and records `must_init` for each block.
-//! 2. Available-read reuse + LCA hoisting: replaces any `Read` dominated by an
-//!    earlier `Read` with no intervening `Store` on any path, and hoists a
-//!    single `Read` to an initialized dominator-tree LCA when that unifies at
-//!    least two surviving `Read`s in a store-free region (e.g. a diamond after
-//!    a wait site).
-
 use super::*;
 use std::collections::{BTreeSet, VecDeque};
 
@@ -33,11 +14,8 @@ fn is_owned_block_ptr(pointees: &[Pointee], ty: Ty) -> bool {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum StoreFact {
-    /// May be uninitialized on some path from `b0`.
     Uninit,
-    /// Initialized on all paths, last written at `inst_idx` with `ValueId`.
     Unique(usize, ValueId),
-    /// Initialized on all paths, but multiple stores or a redefinition reach here.
     InitUnknown,
 }
 
@@ -95,7 +73,6 @@ impl Cfg {
                 preds[t].push(bi);
             }
         }
-        // Iterative DFS postorder from b0.
         let mut reachable = vec![false; nb];
         let mut postorder = Vec::with_capacity(nb);
         if nb > 0 {
@@ -122,7 +99,6 @@ impl Cfg {
         for (pos, &b) in rpo.iter().enumerate() {
             rpo_pos[b] = pos;
         }
-        // Cooper-Harvey-Kennedy iterative dominators.
         let mut idom = vec![usize::MAX; nb];
         if nb > 0 {
             idom[0] = 0;
@@ -161,7 +137,6 @@ impl Cfg {
                 break;
             }
         }
-        // Dominator tree entry/exit times and depth for O(1) dominance & LCA.
         let mut children = vec![Vec::<usize>::new(); nb];
         for &b in rpo.iter().skip(1) {
             if idom[b] != usize::MAX {
@@ -275,8 +250,6 @@ fn resolve(map: &HashMap<ValueId, ValueId>, mut v: ValueId) -> ValueId {
     v
 }
 
-/// Apply value replacements, delete marked instruction indices, and prepend any
-/// hoisted instructions at the start of their target blocks.
 fn rewrite_and_compact(
     body: &mut Body,
     replace: &HashMap<ValueId, ValueId>,
@@ -375,7 +348,6 @@ fn ptr_reaches_store(body: &Body) -> Vec<bool> {
     reaches
 }
 
-/// Pass 1: forward must-store forwarding and `must_init` computation.
 fn pass_must_store(
     body: &mut Body,
     slot_of: &HashMap<AddressId, usize>,
@@ -543,8 +515,6 @@ fn collect_reads(
     reads
 }
 
-/// Pass 2a: eliminate every `Read` dominated by an earlier `Read` of the same
-/// slot with no intervening `Store` on any path.
 fn pass_avail_reads(body: &mut Body, slot_of: &HashMap<AddressId, usize>, m: usize, cfg: &Cfg) {
     let all_reads = collect_reads(body, slot_of, &cfg.reachable);
     let mut counts = vec![0usize; m];
@@ -644,8 +614,6 @@ fn pass_avail_reads(body: &mut Body, slot_of: &HashMap<AddressId, usize>, m: usi
         }
     }
 
-    // Visit reachable blocks in RPO so every dominating read is resolved before
-    // any read it dominates.
     let mut replace = HashMap::new();
     let mut deleted = BTreeSet::new();
     for &bi in &cfg.rpo {
@@ -692,10 +660,6 @@ fn pass_avail_reads(body: &mut Body, slot_of: &HashMap<AddressId, usize>, m: usi
     rewrite_and_compact(body, &replace, &deleted, &BTreeMap::new());
 }
 
-/// Pass 2b: for any slot still read in >= 2 blocks (e.g. a diamond after a wait
-/// site where the common dominator did not use the value), hoist a single `Read`
-/// to an initialized dominator-tree LCA whenever it unifies >= 2 surviving reads
-/// across a store-free region.
 fn hoist_lca_reads(
     body: &mut Body,
     homes: &[AddressId],
@@ -722,7 +686,6 @@ fn hoist_lca_reads(
         if read_blocks.len() < 2 {
             continue;
         }
-        // Adjacent pairs in dominator-tree pre-order produce every internal LCA.
         let mut candidates: Vec<usize> = read_blocks
             .windows(2)
             .map(|w| cfg.lca(w[0], w[1]))
@@ -743,7 +706,6 @@ fn hoist_lca_reads(
             .collect();
 
         for &cand in &candidates {
-            // Forward must-survival of a virtual read inserted at the top of `cand`.
             let mut survives: Vec<Option<bool>> = vec![None; nb];
             survives[cand] = Some(true);
             queue.clear();

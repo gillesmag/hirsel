@@ -1,5 +1,3 @@
-// Captured List custody moves into the closure; a refused admission raises and drops it.
-// The empty list's own charge is zero, its carrier capture costs 24.
 // expect: run refused() = 24 used 32
 // expect: run success() = 0
 fn refused() -> u64 {
@@ -28,7 +26,6 @@ fn success() -> u64 {
     cb()
 }
 
-// The primary cause of a caught failure, when it is a refused admission.
 fn caught[R](r: Result[Result[R, Causes], Capacity]) -> Option[Capacity] {
     match r {
         Ok(Error(causes)) => {

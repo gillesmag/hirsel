@@ -1,7 +1,3 @@
-//! The hostile modules written whole: each breaks its rule as parsed.
-
-/// One body: `v0: u64` and `v1: bool` enter, `b0` branches to `b1` or `b2`, both of
-/// which return `v0`.
 pub(super) const BRANCH: &str = "core v1
 type t0 = own \"V\" | A { } | B { x: u64 }
 sig g0 = (u64, bool) -> (u64)
@@ -16,7 +12,6 @@ b2:
 }
 ";
 
-/// `b0` jumps to `b1(v2: u64)` with `v0`.
 pub(super) const JUMP: &str = "core v1
 sig g0 = (u64, bool) -> (u64)
 inst n0 = p@0/m/f [] []
@@ -28,7 +23,6 @@ b1(v2: u64):
 }
 ";
 
-/// A store into a counted node's count word.
 pub(super) const COUNTED_WORD: &str = "core v1
 type t0 = own \"D\" { v: u64 }
 sig g0 = (borrow mut p0) -> ()
@@ -44,7 +38,6 @@ b0(v0: ptr p0):
 }
 ";
 
-/// A store into the place of a `view` parameter.
 pub(super) const VIEW_WRITE: &str = "core v1
 sig g0 = (&view u64) -> ()
 inst n0 = p@0/m/f [] []
@@ -58,8 +51,6 @@ b0(v0: ptr(place u64)):
 }
 ";
 
-/// A sequence, a columns carrier, a compact row and a record in slots; the `u64`
-/// sequence takes a column of `bool`s.
 pub(super) const COLUMNS: &str = "core v1
 type t0 = own \"Row\" { a: u64, b: bool }
 type t1 = own \"Cols\" { c: columns t0 }
@@ -90,7 +81,6 @@ b0:
 }
 ";
 
-/// Each closed sequence instruction and `exchange` on a `seq` carrier row.
 pub(super) const SEQ_OPS: &str = "core v1
 type t0 = own \"p@0/m/List\" { items: seq u64 }
 type t1 = own \"p@0/m/Word\" { item: u64 }
@@ -122,8 +112,6 @@ b0(v0: ptr(place t0)):
 }
 ";
 
-/// A `seq.truncate` of a sequence of sequences that cleans its elements as the
-/// carrier's own row.
 pub(super) const SEQ_NESTED_TRUNCATE: &str = "core v1
 type t0 = own \"p@0/m/Lists\" { items: seq seq u64 }
 sig g0 = (&mut t0) -> ()
@@ -138,7 +126,6 @@ b0(v0: ptr(place t0)):
 }
 ";
 
-/// An overflowing add anchored in core, in a body of another package.
 pub(super) const CORE_ANCHOR: &str = "core v1
 item i0 = core@1/m/f
 sig g0 = (i32, i32) -> (i32)
@@ -150,8 +137,6 @@ b0(v0: i32, v1: i32):
 }
 ";
 
-/// Lanes put and loaded at an inline array index (`a0`, `a2`) and at a byte of a
-/// fixed place (`a1`, `a3`); `v7` points at a single byte.
 pub(super) const PACKET: &str = "core v1
 type t0 = own \"Bytes\" { words: array 32 u8 }
 sig g0 = (u8, borrow mut(place u8)) -> (u8)
@@ -186,8 +171,6 @@ b0(v0: u8, v7: ptr(place u8)):
 }
 ";
 
-/// One-byte stores at a byte of an inline byte array (`a0`) and of a 40-byte
-/// record (`a1`), and 16 elements copied between two inline arrays (`a2` to `a3`).
 pub(super) const BYTES: &str = "core v1
 type t0 = own \"Bytes\" { words: array 32 u8, tag: u64 }
 sig g0 = () -> (u8)
@@ -224,8 +207,6 @@ b0:
 }
 ";
 
-/// A static string's storage (`v2`, `v3`) held as a carrier, and a read at byte
-/// `v5` of static `d0`.
 pub(super) const STATIC_STRING: &str = "core v1
 type t0 = own \"String\" { bytes: seq u8 }
 static d0 = align 1 hex 68656c6c6f
@@ -253,8 +234,6 @@ b0:
 }
 ";
 
-/// A slice `v0..v2` of the static carrier at `a0`; `a3` is an inline array of 2
-/// bytes, and `t2` a carrier that drops.
 pub(super) const SLICE: &str = "core v1
 type t0 = scoped \"Buf\" { items: seq u8 }
 type t1 = own \"Pair\" { w: array 2 u8 }
@@ -295,7 +274,6 @@ b0:
 }
 ";
 
-/// A frame obligation on `s0` admitted, grown, and refunded.
 pub(super) const FRAME: &str = "core v1
 sig g0 = () -> ()
 inst n0 = p@0/m/f [] []
@@ -324,8 +302,6 @@ b3:
 }
 ";
 
-/// A sequence carrier over the frame slot `s0`, `v3` long in `v4` of capacity;
-/// `t3` holds non-plain elements.
 pub(super) const FRAME_CARRIER: &str = "core v1
 type t0 = own \"FrameBytes\" { w: array 19 u64 }
 type t1 = scoped \"Buf\" { items: seq u64 }
@@ -367,7 +343,6 @@ b2:
 }
 ";
 
-/// Lent frame storage in the whole slot `s0`; `s1` is one word, `s2` a carrier.
 pub(super) const LENT: &str = "core v1
 type t0 = own \"FrameBytes\" { w: array 19 u64 }
 type t1 = scoped \"Buf\" { items: seq u64 }
@@ -395,7 +370,6 @@ b0:
 }
 ";
 
-/// Four `u64` elements copied from an inline array (`a2`) into fresh storage (`a1`).
 pub(super) const STORAGE_COPY: &str = "core v1
 type t0 = scoped \"Buf\" { items: seq u64 }
 type t1 = own \"Words\" { w: array 4 u64 }
@@ -437,7 +411,6 @@ b2:
 }
 ";
 
-/// The code of descriptor `v0` and the entry of pack `v1`, both of `g0`.
 pub(super) const DESCRIPTOR: &str = "core v1
 sig g0 = () -> ()
 sig g1 = (borrow mut(descriptor g0), borrow mut(pack g0)) -> ()
@@ -454,7 +427,6 @@ b0(v0: ptr(descriptor g0), v1: ptr(pack g0)):
 }
 ";
 
-/// A call of the closure at `a0` that lends it the closure at `a1`.
 pub(super) const CALLBACK: &str = "core v1
 type t0 = own \"Callback\" { f: ownfn g1 }
 type t1 = own \"Captures\" { x: u64 }

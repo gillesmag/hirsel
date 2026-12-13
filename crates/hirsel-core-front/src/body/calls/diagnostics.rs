@@ -89,7 +89,6 @@ impl Cx<'_, '_, '_> {
         text
     }
 
-    /// LANG-18: a mapper takes its one argument, the error payload, by `take`.
     pub(in crate::body) fn mapper_mode(&mut self, n: NodeId, mode: Option<Mode>) -> bool {
         if !self.mapped_error.is_some_and(|(node, ..)| node == n) {
             return true;

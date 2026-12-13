@@ -1,9 +1,3 @@
-//! Shapes for `hirsel_core_layout::compute`. A declaration with no parameters gets its
-//! recipe once, with the closed types it holds inline; a body module's type table
-//! (`Module::types`) gets one row per closed type its signatures and values use,
-//! instances of generic declarations included (FORM v1b: `Option` and `Result` are
-//! ordinary variant rows, one per instantiation).
-
 mod diagnostics;
 mod presentation;
 mod row_recipes;
@@ -24,12 +18,8 @@ use hirsel_core_layout::{
 };
 use rustc_hash::FxHashMap as HashMap;
 
-/// One canonical layout identity (FORM #109) has one row. Reserve before filling
-/// references, so recursive shapes use this same operation as ordinary shapes,
-/// template substitution and imported argument closures.
 pub(crate) type ShapeNames = HashMap<String, TypeRef>;
 
-/// Per-module pointee interner mapping `Pointee -> PtId`.
 pub(crate) type PointeeMap = HashMap<Pointee, PtId>;
 
 pub(crate) fn intern_pointee(
@@ -46,14 +36,12 @@ pub(crate) fn intern_pointee(
     id
 }
 
-/// Placeholder signature recorded for a generic `F` parameter in `Code[F]`, `CodeSlot[F]`, or `StaticFn[F]`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum ParamSigKind {
     Pack(TypeId),
     Callable(TypeId),
 }
 
-/// Table-free carriage shape used by queries that do not own a module pointee table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CarriedShape {
     Nothing,
@@ -63,14 +51,11 @@ pub(crate) enum CarriedShape {
     Address,
 }
 
-/// A checked program's layout recipes, owned by canonical shape name. Body
-/// modules bind the recipe's operands to their own shape and function rows.
 #[derive(Default)]
 pub(crate) struct RecipeLayouts(HashMap<String, RecipeLayout>);
 
 struct RecipeLayout {
     recipe: RecipeRow,
-    /// Row operands in map_refs visitation order, numbered in the first module.
     operands: Vec<(TypeRef, String)>,
 }
 
@@ -133,8 +118,6 @@ pub(crate) fn intern_shape(
     hirsel_core_layout::intern_shape(shapes, names, shape.name.clone(), Row::new(shape))
 }
 
-/// A shape table being extended. A module publishes canonical row names. A temporary
-/// table used only for recipes names rows by the interned types in its arena.
 pub(crate) struct Shapes<'p, T: TyRead> {
     pub decls: &'p crate::Rows<crate::decls::TypeDecl>,
     pub types: &'p mut T,
@@ -145,21 +128,13 @@ pub(crate) struct Shapes<'p, T: TyRead> {
     pub pointee_map: &'p mut PointeeMap,
     pub source_signatures: &'p mut crate::body::SourceSignatures,
     pub code_param_sigs: Option<&'p mut std::collections::BTreeMap<SigId, ParamSigKind>>,
-    /// A body module's table: a finalizer or clone body names a function row this
-    /// table cannot name yet, so it is left to [`Self::hooks`].
     pub module: bool,
-    /// The rows whose hook `.1` is the program's function `.2` at the type's arguments
-    /// `.3` (its instance when the type is generic), for the caller to name.
     pub hooks: Vec<(TypeRef, Hook, u32, Vec<TyId>)>,
     pub kinds: LayoutKinds,
     pub recipes: Option<(&'p RowRecipes, usize)>,
     pub demands: Option<Vec<row_recipes::Demand>>,
 }
 
-/// A row's declared function: its finalizer (`Shape::finalizer`) or its clone body
-/// (`Shape::clone`). Codec and ordered-key codec hooks are installed on demand by
-/// [`crate::body::Emitter`] when a body calls `std.codec.of`, `std.codec.key_of`, or a
-/// generic that requires them.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Hook {
     Finalizer,
@@ -180,9 +155,6 @@ impl<T: TyRead> Shapes<'_, T> {
         read(std::borrow::Cow::Owned(name))
     }
 
-    /// Whether `ty`'s declaration gives it `send` when every type argument is `send`
-    /// (CONC-2). It names the declaration only, so a generic row and each of its
-    /// instances agree; the layout crate checks the arguments through the fields.
     fn declares_send(&self, ty: TyId) -> bool {
         let TyKind::Adt(d, _) = *self.types.kind(ty) else {
             return true;
@@ -190,15 +162,12 @@ impl<T: TyRead> Shapes<'_, T> {
         crate::decls::permits_send(&self.decls[d.index()])
     }
 
-    /// The shape of a closed type held inline, or None when the layout crate has no
-    /// field type for some part of it (recorded as a gap by the caller).
     pub fn shape(&mut self, ty: TyId) -> Option<TypeRef> {
         self.demand(row_recipes::RowRequest::Shape(ty))
     }
 
     fn shape_row(&mut self, ty: TyId) -> Option<TypeRef> {
         crate::cost_scope!("query", "shape lookup");
-        // An anchor restricts lifetime without changing the type's storage.
         if let TyKind::Anchored(x, _) = *self.types.kind(ty) {
             return self.shape(x);
         }
@@ -206,8 +175,6 @@ impl<T: TyRead> Shapes<'_, T> {
             let target = self.shape(inner)?;
             return Some(view_row(self.shapes, self.of, target));
         }
-        // A writer is an SSA capability. It has no row representation to project,
-        // capture or pass through an aggregate ABI.
         if matches!(self.types.kind(ty), TyKind::Adt(d, _) if self.decls[d.index()].role == Some(Role::Writer))
         {
             return None;
@@ -221,8 +188,6 @@ impl<T: TyRead> Shapes<'_, T> {
             Ok(row) => return Some(row),
             Err(name) => name,
         };
-        // The reservation is visible to an indirect recursive demand before its
-        // fields are filled.
         let recipe = self.recipe_slot(row_recipes::RowKey::Shape(ty));
         let cached = recipe.and_then(std::sync::OnceLock::get);
         if let Some(recipe) = cached
@@ -283,9 +248,6 @@ impl<T: TyRead> Shapes<'_, T> {
                 None,
                 Some(FieldTy::Vector(v)),
             ),
-            // A rigid parameter is an opaque owned place until materialization.
-            // A non-plain placeholder keeps every potential owner/drop edge alive;
-            // the concrete shape replaces it before any execution.
             TyKind::Param(_) if self.module => (
                 LRepr::Own,
                 record(vec![(
@@ -295,7 +257,6 @@ impl<T: TyRead> Shapes<'_, T> {
                 None,
                 None,
             ),
-            // `Never` has size 0 (core.md, built-in types), as unit does.
             TyKind::Unit | TyKind::Never => (LRepr::Own, Body::Record(vec![]), None, None),
             TyKind::Fn(_, _, _, callable) => {
                 let callable_field = self.field(ty)?;
@@ -310,8 +271,6 @@ impl<T: TyRead> Shapes<'_, T> {
                     Some(callable_field),
                 )
             }
-            // A holder writes an array of a plain or owned element as the array; of
-            // any other element, nothing (`field`'s rule), so ask it.
             TyKind::Array(x, n) => {
                 let array = FieldTy::Array(Box::new(self.field(x)?), n);
                 let body = Body::Record(vec![Field {
@@ -342,8 +301,6 @@ impl<T: TyRead> Shapes<'_, T> {
             TyKind::Adt(d, args) => {
                 let decls = self.decls;
                 let decl = &decls[d.index()];
-                // Core storage hooks also apply to built-in carriers, whose body
-                // below is supplied by the form rather than source fields.
                 Row::make_mut(&mut self.shapes[r.index()]).clone = match decl.clone_body {
                     Some(f) if self.module => {
                         self.push_hook(r, Hook::Clone, f, &args);
@@ -353,7 +310,6 @@ impl<T: TyRead> Shapes<'_, T> {
                     None => None,
                 };
                 match decl.role {
-                    // The core collections' carriers (message.core: `own "String"`).
                     Some(Role::String) => {
                         let bytes = FieldTy::Seq(Box::new(FieldTy::Scalar(Scalar::U8)));
                         let held = Some(bytes.clone());
@@ -398,15 +354,11 @@ impl<T: TyRead> Shapes<'_, T> {
                             None,
                         );
                     }
-                    // A cell owns one boxed `T` (MEM-29).
                     Some(Role::Cell) => {
                         let node = FieldTy::Box(self.shape(args[0])?);
                         let body = record(vec![("node", node)]);
                         return self.fill(r, ty, LRepr::Own, body, None, None);
                     }
-                    // Compact text or a span held as a value: a region reference to
-                    // compact data in its region (core.md), plain. The locator names
-                    // what it locates (FORM #63), so key, equality and order read it.
                     Some(Role::Text | Role::FixedSpan | Role::SeqSpan | Role::IndexedSpan) => {
                         let at = self.field(ty)?;
                         let held = Some(at.clone());
@@ -422,11 +374,6 @@ impl<T: TyRead> Shapes<'_, T> {
                         let body = record(vec![("seq", seq), ("offsets", offsets)]);
                         return self.fill(r, ty, LRepr::Own, body, None, None);
                     }
-                    // A span builder held as a value: its region blob and its region
-                    // (MEM-3); the blob lives in the region, so cleaning does nothing.
-                    // A stream builder (MEM-4) is its blob, the root's offset, the bytes
-                    // used, its region and the blob's payer entry (for `finish_trim`);
-                    // a child is its destination's identity and its offset. Plain words.
                     Some(Role::Dest) => {
                         let state_row = writer_state_row(
                             self.shapes,
@@ -479,8 +426,6 @@ impl<T: TyRead> Shapes<'_, T> {
                         let body = record(vec![("words", words)]);
                         return self.fill(r, ty, LRepr::Own, body, None, held);
                     }
-                    // A box or counted reference held as a value: its one pointer field,
-                    // cleaned by the recipe (freed, or released, MEM-15/16).
                     Some(role @ (Role::Box | Role::Rc | Role::Arc | Role::Shared)) => {
                         let to = self.shape(args[0])?;
                         let field = match role {
@@ -493,15 +438,11 @@ impl<T: TyRead> Shapes<'_, T> {
                         let body = record(vec![("node", field)]);
                         return self.fill(r, ty, LRepr::Own, body, None, held);
                     }
-                    // A provider handle's carrier: its one handle field, cleaned by the
-                    // runtime (closing a channel side, abandoning a task, MEM-24).
                     Some(role) if let Some(handle) = role.owned_handle() => {
                         let body = record(vec![("handle", FieldTy::Handle(handle))]);
                         let held = Some(FieldTy::Handle(handle));
                         return self.fill(r, ty, LRepr::Own, body, None, held);
                     }
-                    // A capability, Args, Unique, Site or FlowEndpoint: one plain word,
-                    // never cleaned by the holder.
                     _ if handle(decl)
                         || matches!(
                             decl.role,
@@ -523,16 +464,12 @@ impl<T: TyRead> Shapes<'_, T> {
                 if decl.summary.cycle {
                     return None;
                 }
-                // A compact value is held like `Text`: its locator of the
-                // compact row (FORM #65), which every compact context names instead.
                 if decl.repr == Repr::Region {
                     let at = FieldTy::Locator(Box::new(FieldTy::Inline(self.compact(ty)?)));
                     let held = Some(at.clone());
                     return self.fill(r, ty, LRepr::Own, record(vec![("at", at)]), None, held);
                 }
                 let repr = match decl.repr {
-                    // Option and Result follow their arguments' kind (OWN-3): over a
-                    // view they are scoped, and hold the view as a borrow.
                     Repr::Own
                         if decl.structural
                             && args.iter().any(|&a| {
@@ -547,14 +484,11 @@ impl<T: TyRead> Shapes<'_, T> {
                     Repr::Region => unreachable!("region values have a compact or built-in layout"),
                 };
                 let body = self.body(decl, &args, false)?;
-                // SCOPE-1: a scoped row sits inline only in another scoped row, so
-                // Option and Result over one (a region builder too) are scoped.
                 let repr = if repr == LRepr::Own && decl.structural && self.holds_scoped(&body) {
                     LRepr::Scoped
                 } else {
                     repr
                 };
-                // A body module names the function row once the emitter has one.
                 let mut hook = |kind, f: Option<u32>| match f {
                     Some(f) if self.module => {
                         self.push_hook(r, kind, f, &args);
@@ -571,8 +505,6 @@ impl<T: TyRead> Shapes<'_, T> {
         };
         self.fill(r, ty, repr, body, finalizer, held)
     }
-    /// The compact row of the compact type `ty` (FORM #65), named
-    /// `compact <canonical>`: its fields encoded in the blob (MEM-9).
     fn compact(&mut self, ty: TyId) -> Option<TypeRef> {
         self.demand(row_recipes::RowRequest::Compact(ty))
     }
@@ -587,8 +519,6 @@ impl<T: TyRead> Shapes<'_, T> {
         };
         let decls = self.decls;
         let decl = &decls[d.index()];
-        // A structural `Option` inside compact data (only of a link) is as wide as any
-        // container: its one link word takes the container's width.
         let width = match decl.compact {
             Some(w) => w,
             None if decl.structural => hirsel_core_layout::Width::U64,
@@ -623,7 +553,6 @@ impl<T: TyRead> Shapes<'_, T> {
             Some(r)
         })
     }
-    /// The row a compact context names for `ty`: a compact type's compact row.
     fn compact_or_shape(&mut self, ty: TyId) -> Option<TypeRef> {
         match *self.types.kind(ty) {
             TyKind::Adt(d, _)
@@ -636,7 +565,6 @@ impl<T: TyRead> Shapes<'_, T> {
             _ => self.shape(ty),
         }
     }
-    /// Some field of `body` holds a scoped row inline.
     fn holds_scoped(&self, body: &Body) -> bool {
         let scoped = |f: &Field| {
             matches!(f.ty, FieldTy::Inline(t)
@@ -647,7 +575,6 @@ impl<T: TyRead> Shapes<'_, T> {
             Body::Variant(cases) => cases.iter().flat_map(|c| &c.fields).any(scoped),
         }
     }
-    /// A declaration's fields at `args`, each as a compact context when `compact`.
     fn body(
         &mut self,
         decl: &crate::decls::TypeDecl,
@@ -680,8 +607,6 @@ impl<T: TyRead> Shapes<'_, T> {
             DeclBody::Alias(_) => return None,
         })
     }
-    /// Forget the rows from `mark` on: a type whose parts do not all map leaves no
-    /// partial rows behind.
     pub fn truncate(&mut self, mark: usize, sig_mark: usize, pt_mark: usize) {
         self.shapes.truncate(mark);
         self.of.retain(|_, r| (r.0 as usize) < mark);
@@ -792,11 +717,6 @@ impl<T: TyRead> Shapes<'_, T> {
             _ => None,
         }
     }
-    /// The table block of a `SeqIndex` of `elem` (MEM-12, MEM-24): the sequence's
-    /// locator at 0, the count at 16, then `count` u64 offsets of each element from
-    /// the span's first element byte, at 24 (outside the row, inside the block,
-    /// which is charged round8(24 + 8 count)). Hash, equality and order read the
-    /// row: the located sequence, and the count it determines.
     fn seq_index_block(&mut self, ty: TyId, elem: TyId) -> Option<TypeRef> {
         self.demand(row_recipes::RowRequest::Index(ty, elem))
     }
@@ -897,10 +817,8 @@ impl<T: TyRead> Shapes<'_, T> {
                         FieldTy::Locator(Box::new(span))
                     }
                 }
-                // A SeqIndex holds two locators: the indexed sequence and its offset table.
                 Some(Role::SeqIndex) => FieldTy::Inline(self.shape(ty)?),
                 Some(Role::Link) if compact => FieldTy::Link(self.compact_or_shape(args[0])?),
-                // A view field is the viewed type's own bytes, cleaned by nobody (FORM #56).
                 Some(Role::View) => view_field(self.field_in(args[0], compact)?),
                 Some(Role::Code) => FieldTy::Code(self.code_sig(args[0])?),
                 Some(Role::Dest) => {
@@ -918,8 +836,6 @@ impl<T: TyRead> Shapes<'_, T> {
                     && self.decls[d.index()].structural
                     && crate::decls::is_core_prelude(&self.decls[d.index()].path, &["Option"]) =>
                 {
-                    // MEM-10's optional link is a compact variant of its own, whose empty
-                    // case is the link's zero distance (a niche the layout assigns).
                     match self.types.kind(args[0]) {
                         TyKind::Adt(link, _)
                             if self.decls[link.index()].role == Some(Role::Link) =>
@@ -942,8 +858,6 @@ impl<T: TyRead> Shapes<'_, T> {
                 None => FieldTy::Inline(self.shape(ty)?),
             },
             TyKind::Array(x, n) => {
-                // A body template's parameter is bounded at its instance, whose array
-                // row and holders' fields are then the same (FORM #109).
                 if !matches!(
                     (self.kinds.get(self.decls, self.types, *x), self.module),
                     (crate::Kind::Plain | crate::Kind::Own, _) | (crate::Kind::Generic, true)
@@ -970,9 +884,6 @@ impl<T: TyRead> Shapes<'_, T> {
     }
 }
 
-/// A variant row whose bytes are one scalar word is carried as that word (FORM #78);
-/// layout's `word` decides. Every other row keeps the type rule's [`carried`]. A
-/// substituted generic row is decided again once its payload is known.
 pub(crate) fn word_carriage(shapes: &mut [Row], row: usize) {
     crate::cost_scope!("phase", "layout/word carriage");
     if matches!(shapes[row].body, Body::Variant(_)) {
@@ -982,9 +893,6 @@ pub(crate) fn word_carriage(shapes: &mut [Row], row: usize) {
     }
 }
 
-/// How every signature carries a value of `ty`: the closed rule, read by the body
-/// emitter's `rep` and published on each row (FORM #64) so a generic instance's
-/// signature reads it for its substituted rows. None for a type no value is built of.
 pub(crate) fn carried_shape(
     decls: &crate::Rows<crate::decls::TypeDecl>,
     types: &impl TyRead,
@@ -1022,7 +930,6 @@ pub(crate) fn carried_shape(
     })
 }
 
-/// A capability, `Args` or a foreign handle: an opaque word with no holder cleanup.
 pub(crate) fn handle(decl: &crate::decls::TypeDecl) -> bool {
     matches!(decl.role, Some(Role::Capability | Role::ForeignHandle))
         || crate::decls::is_core_prelude(&decl.path, &["Args"])
@@ -1040,7 +947,6 @@ fn record(fields: Vec<(&str, FieldTy)>) -> Body {
     )
 }
 
-/// The logical charge of a closed value. A size query needs no module rows or hooks.
 pub(crate) fn logical_size(
     decls: &crate::Rows<crate::TypeDecl>,
     types: &mut impl TyRead,
@@ -1146,7 +1052,6 @@ pub(crate) fn writer_state_row(
     TypeId(row.0)
 }
 
-/// Recipes for every declaration without parameters whose fields all map.
 pub(crate) fn recipes(p: &mut Program) {
     let Program { decls, types, .. } = p;
     let (mut shapes, mut of) = (vec![], HashMap::default());
@@ -1176,7 +1081,6 @@ pub(crate) fn recipes(p: &mut Program) {
         let mark = s.shapes.len();
         let sig_mark = s.signatures.len();
         let pt_mark = s.pointees.len();
-        // A compact declaration's recipe is its compact row's (FORM #65).
         let row = if decl.repr == Repr::Region {
             s.shape(ty).and_then(|_| s.compact(ty))
         } else {

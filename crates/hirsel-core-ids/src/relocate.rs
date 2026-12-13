@@ -1,18 +1,9 @@
-//! Row ordinals are private to one image (PKG §10). A package image numbers
-//! each kind of row as the toolchain's rows, then its own, then the rows of
-//! its children that it names. A reader of the image maps that numbering to
-//! its own while it decodes, and the image's writer maps the other way while
-//! it encodes, so no table code sees another image's ordinals.
-//!
-//! The encodings call the active relocation for every ordinal they pass. An
-//! ordinal is a serde newtype struct named for its [`Kind`]: the id types
-//! derive that, and a bare `u32` field takes one of the `with` modules below.
+//! Serde newtype structs matching [`Kind`] names pass through the thread-local relocation during encode/decode.
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::{cell::RefCell, io, sync::Arc};
 
 macro_rules! kinds {
     ($($kind:ident $name:literal $module:ident,)+) => {
-        /// One ordinal space of an image.
         #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, Serialize, Deserialize)]
         #[repr(u8)]
         pub enum Kind {
@@ -20,7 +11,6 @@ macro_rules! kinds {
         }
         impl Kind {
             pub const ALL: &[Kind] = &[$(Kind::$kind,)+];
-            /// The serde newtype name its ordinals are written under.
             pub const fn name(self) -> &'static str {
                 match self {
                     $(Kind::$kind => $name,)+
@@ -34,7 +24,6 @@ macro_rules! kinds {
             }
         }
         $(
-            /// `#[serde(with)]` for a bare `u32` ordinal of this kind.
             pub mod $module {
                 use super::*;
                 pub fn serialize<S: Serializer>(ordinal: &u32, s: S) -> Result<S::Ok, S::Error> {
@@ -43,7 +32,6 @@ macro_rules! kinds {
                 pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
                     d.deserialize_newtype_struct($name, Ordinal)
                 }
-                /// `#[serde(with)]` for an optional ordinal of this kind.
                 pub mod option {
                     use super::*;
                     #[derive(Serialize, Deserialize)]
@@ -98,7 +86,6 @@ impl<'de> serde::de::Visitor<'de> for Ordinal {
     }
 }
 
-/// One direction of an image's numbering: into it or out of it.
 pub trait Relocate: Send + Sync {
     fn ordinal(&self, kind: Kind, ordinal: u32) -> io::Result<u32>;
 }
@@ -107,9 +94,6 @@ thread_local! {
     static ACTIVE: RefCell<Option<Arc<dyn Relocate>>> = const { RefCell::new(None) };
 }
 
-/// Run `f` with every ordinal it encodes or decodes on this thread passed
-/// through `relocation`; `None` passes them unchanged. A record that holds no
-/// ordinal of its image (a body record) is read under `None`.
 pub fn with<R>(relocation: Option<Arc<dyn Relocate>>, f: impl FnOnce() -> R) -> R {
     struct Restore(Option<Arc<dyn Relocate>>);
     impl Drop for Restore {
@@ -122,8 +106,6 @@ pub fn with<R>(relocation: Option<Arc<dyn Relocate>>, f: impl FnOnce() -> R) -> 
     f()
 }
 
-/// The active relocation's answer for a newtype struct named `name`, if a
-/// relocation is active and the name is an ordinal kind's.
 #[inline]
 pub(crate) fn relocated(
     name: &'static str,
@@ -135,21 +117,16 @@ pub(crate) fn relocated(
     Some(ordinal().and_then(|ordinal| relocation.ordinal(kind, ordinal)))
 }
 
-/// Whether any relocation is active: the encodings' one check per newtype.
 #[inline(always)]
 pub fn is_active() -> bool {
     ACTIVE.with_borrow(Option::is_some)
 }
 
-/// A reader's side of one kind: the image's ordinal to the reader's own.
 #[derive(Clone, Debug, Default)]
 pub struct Span {
-    /// Rows both numberings share: the toolchain image's.
     pub shared: u32,
-    /// The image's own rows, in the reader's numbering from `start`.
     pub own: u32,
     pub start: u32,
-    /// The reader's ordinal of each row the image names in another image.
     pub imports: Vec<u32>,
 }
 impl Span {
@@ -178,7 +155,6 @@ impl Span {
         }
     }
 }
-/// A reader's side of an image: one [`Span`] for each kind.
 #[derive(Clone, Debug, Default)]
 pub struct Spans(pub [Span; Kind::ALL.len()]);
 impl Spans {

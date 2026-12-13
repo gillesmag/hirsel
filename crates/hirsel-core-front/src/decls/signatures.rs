@@ -1,7 +1,3 @@
-//! Function signatures read the completed data declarations. A file interns
-//! its own types above that shared prefix. Installing files in source order
-//! gives the same program TyIds as fresh lowering, even when an earlier
-//! signature introduced or removed a type.
 use super::*;
 use hirsel_core_ids::ContentHash;
 use std::sync::{Arc, Weak};
@@ -94,7 +90,6 @@ impl File {
 }
 
 impl SignatureCache {
-    /// Whether declared tables for this data context have been captured.
     pub fn has_data(&self, context: ContentHash) -> bool {
         self.data.as_ref().is_some_and(|(key, _)| *key == context)
     }
@@ -166,8 +161,6 @@ impl Program<'_> {
         let at = self.fns[f].at;
         let item = self.item(at);
         if let Some(d) = self.fns[f].drop_of {
-            // FAIL-11: `drop(t)` takes the resource `mut`; it cannot move, copy or
-            // return it, and has a unit result. It is shielded and may wait.
             let args = (0..self.fns[f].generics.len())
                 .map(|i| self.types.intern(TyKind::Param(i as u32)))
                 .collect();
@@ -304,7 +297,6 @@ impl Program<'_> {
             }
             match self.types.kind(root) {
                 TyKind::Region(Root::Parameter(i)) => anchors.push(*i),
-                // An invocation parameter of a returned callable is not captured by this function.
                 TyKind::Region(Root::CallableParameter { .. }) => continue,
                 _ => {}
             }
@@ -366,8 +358,6 @@ impl Program<'_> {
         }
     }
 
-    /// A root names a region generic, a Region parameter, or a view parameter.
-
     pub(crate) fn lower_headers(
         &mut self,
         first: usize,
@@ -405,8 +395,6 @@ impl Program<'_> {
     }
 }
 
-// Keccak-f also serves the public SHA-3 sponge. Its source body has the
-// identical information-flow obligation even when used only for public data.
 pub(super) fn checks_private_operands(path: &DefPath, private_kernel: bool) -> bool {
     private_kernel || path.is_core("sha3.keccak_f")
 }

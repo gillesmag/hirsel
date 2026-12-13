@@ -119,9 +119,6 @@ b0(v0: ptr(place t0), v1: ptr(place t0)):
     module
 }
 
-/// A forwarding caller gets its origin from the rewritten call. An empty
-/// recursive component subsequently invalidates even a caller with a direct
-/// anchored return on another path.
 #[test]
 fn view_trials_preserve_recursive_returns_and_taken_twins() {
     let original = witness();

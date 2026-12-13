@@ -131,7 +131,6 @@ fn prog_1_dependencies_and_prelude_keep_neutral_definition_paths() {
 }
 #[test]
 fn callable_result_anchors_and_missing_prelude_targets_are_reads() {
-    // Dangling DefPaths no longer exist: a real missing prelude lookup is the input.
     let (i, f) = fixture(&[("m", "fn f(g: scoped fn(x: u64) -> u64 in x, z: Absent) {}")]);
     let r = run(&i, &f, 0, 0);
     assert_eq!(r.diagnostics.len(), 1);
@@ -267,7 +266,6 @@ fn core_module_extensions_preserve_members_and_refuse_collisions() {
     let r = run(&i, &f, 3, 0);
     assert_eq!(r.diagnostics.len(), 2);
     assert!(r.reads.iter().any(|r| r.result == LookupResult::Ambiguous));
-    // The collision input is separate from the successful extension read.
     let (i, f) = packages(
         &[
             ("core", "list", "pub fn base() {}"),
@@ -429,7 +427,7 @@ fn repeated_reads_are_a_set_but_missing_and_shadowed_reads_survive() {
             .filter(|u| u.target == Target::Missing)
             .count(),
         2
-    ); // only the two genuinely unbound uses
+    );
     let keys = r
         .reads
         .iter()
@@ -672,7 +670,6 @@ fn syntax_refusals_do_not_cascade_and_recovery_keeps_the_next_definition() {
     let file = &p.syntax;
     assert!(file.items[0].has_errors);
     assert!(!file.items[1].has_errors);
-    // The lost `let` poisons `x` (PROG-8): it resolves to nothing, refused nowhere.
     let bad = resolve(&index, module, files[0].2, 0, file.item(0));
     assert!(bad.diagnostics.is_empty(), "{:?}", bad.diagnostics);
     assert!(bad.names.iter().all(|u| u.target == Target::Missing));
@@ -966,7 +963,6 @@ fn callable_bytes_parameters_and_arguments_resolve() {
     assert_eq!(r.binders[id as usize].name, sym(&i, "n"));
 }
 
-// Checked mutation C: expand a tab to four scalars when rendering the column.
 #[test]
 fn lang_1_prog_7_columns_count_scalars_and_one_per_tab() {
     let mut corpus = Corpus {
@@ -1005,7 +1001,6 @@ fn lang_1_prog_7_columns_count_scalars_and_one_per_tab() {
             mode: ParseMode::Source,
         }],
     };
-    // Also pin the same-line tab when every preceding character is ASCII.
     for (text, byte, column) in [
         ("// head\nfn f() { \"é𝄞\";\t$ }", 27, 16),
         ("fn f() {\t$ }", 9, 10),
@@ -1138,7 +1133,6 @@ fn clone_hook_occurrences_in_one_module_have_distinct_definitions() {
     assert_ne!(definitions[0], definitions[1]);
     assert_eq!(index.definition_path(definitions[0]).0.name, "U.$clone");
     assert_eq!(index.definition_path(definitions[1]).0.name, "V.$clone");
-    // An image's source namespace stays reserved when the index is extended.
     let mut extended = index.clone();
     assert_eq!(extended.add_source(), SourceId(3));
 }

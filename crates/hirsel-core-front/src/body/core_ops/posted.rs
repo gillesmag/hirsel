@@ -1,4 +1,3 @@
-//! Published-value registers (`latest.*` CONC-13 and `posted.*` CONC-15).
 use super::*;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -25,7 +24,6 @@ impl Cx<'_, '_, '_> {
         let holder = self.t.mk(TyKind::Adt(arc_decl, vec![item]));
         let id = self.runtime_type(holder, n)?;
         let handle = self.runtime_handle(latest, n);
-        // The root takes the published Arc's node: its holder is moved out.
         let node = self.runtime_take_handle(value?, n);
         self.runtime_row(
             RtOp::LatestPublish { item: id },
@@ -74,8 +72,6 @@ impl Cx<'_, '_, '_> {
         }
     }
 
-    /// `posted.new`: admits `POSTED_ROOT` (64 B) from the current limit and owns
-    /// the taken `Shared[T]`; a refusal raises `Capacity` with `first` still the caller's.
     fn runtime_posted_new(
         &mut self,
         item: TyId,
@@ -108,8 +104,6 @@ impl Cx<'_, '_, '_> {
         })
     }
 
-    /// `posted.publish`: installs `v` as the root's `Shared[T]` holder and returns
-    /// the new monotonic version (`u64`).
     pub(super) fn runtime_posted_publish(
         &mut self,
         item: TyId,
@@ -129,7 +123,6 @@ impl Cx<'_, '_, '_> {
         Some(version)
     }
 
-    /// `posted.read`: returns `Posted[T] { version, value }` for the current snapshot.
     pub(super) fn runtime_posted_read(
         &mut self,
         item: TyId,
@@ -149,8 +142,6 @@ impl Cx<'_, '_, '_> {
         Some(value)
     }
 
-    /// `posted.read_if_newer`: returns `Some(Posted[T])` iff `current_version > since`,
-    /// else `None` (runtime returns `version == 0` and null `node`).
     pub(super) fn runtime_posted_read_if_newer(
         &mut self,
         item: TyId,

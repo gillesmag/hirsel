@@ -74,7 +74,6 @@ impl Program<'_> {
                     return ERROR;
                 }
             },
-            // The resolver already refused a missing name.
             _ => return ERROR,
         };
         let d = &self.decls[decl.index()];
@@ -145,8 +144,6 @@ impl Program<'_> {
                         bounds: need,
                         params: generics.iter().map(|g| g.bounds).collect(),
                         site: *s,
-                        // LANG-12: a written type argument lacking its parameter's bound
-                        // (`Rc[HostFile]`) is refused at that argument.
                         rule: if matches!(
                             role,
                             Some(

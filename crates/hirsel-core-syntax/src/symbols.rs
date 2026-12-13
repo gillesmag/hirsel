@@ -1,5 +1,3 @@
-//! Identifier symbols owned by one compilation package, including its dependencies.
-//! Safe and session-local: no global interner, locks, or extended lifetimes.
 use rustc_hash::FxHashMap;
 use std::sync::Arc;
 #[derive(

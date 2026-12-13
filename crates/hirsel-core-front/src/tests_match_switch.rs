@@ -3,10 +3,6 @@ use crate::{Emitter, Program};
 use hirsel_core_ir::{Terminator, wf};
 use std::path::Path;
 
-/// Bug class: a dense `match` tests one arm after another instead of dispatching
-/// through one `Switch`; a switch arm is not the scrutinee's bits at its width; or
-/// the last case arm, reached by elimination, reads a payload the facts cannot place.
-/// The expected arms are the declared case indices and the two's-complement bits.
 #[test]
 fn dense_matches_dispatch_through_one_switch() {
     let case = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -52,7 +48,6 @@ fn dense_matches_dispatch_through_one_switch() {
             })
             .collect()
     };
-    // `Done` is the otherwise edge of `state`: the other four cases rule it in.
     assert_eq!(switches("state"), [vec![0, 1, 2, 3]]);
     assert_eq!(switches("order"), [vec![3, 4, 0, 1]]);
     assert_eq!(switches("signed"), [vec![0xffff_fffe, 0xffff_ffff, 0, 1]]);

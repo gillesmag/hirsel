@@ -80,7 +80,6 @@ fn fixed_recursive_and_export_vectors_match_spec_framing_and_survive_renumbering
     let api_region = find_fn("api_region");
     let rows = find_fn("rows");
 
-    // Independent spec-derived oracle for scalar/unit constants (PACK-16).
     let c_u64 = ContentHash::of_parts(
         hirsel_core_ir::static_data::SCALAR_CLOSURE_DOMAIN,
         [b"u64".as_slice()],
@@ -104,9 +103,6 @@ fn fixed_recursive_and_export_vectors_match_spec_framing_and_survive_renumbering
         )]);
         ContentHash::of_parts("hirsel.held-type.v1", [b"()".as_slice(), &c_unit.0, &g])
     };
-    // Adapter signature bytes for `fn(take u64)->()`:
-    // params=[Value(U64)] => 01 00 00 09, results=[] => 00, dest=None => 00,
-    // anchors=[] => 00, never=false => 00.
     let expected_sig_u64_to_unit = ContentHash::of_parts(
         "hirsel.code-signature.v4",
         [&[0x01, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x00][..]],
@@ -179,12 +175,10 @@ fn fixed_recursive_and_export_vectors_match_spec_framing_and_survive_renumbering
             "608e767865d28482195b6a29854a77ed27addbabb5f187d8bcd6834eeebcbb70"
         );
 
-        // Scalar view parameter lowers to Param::Value(u64), and scalar result uses dest.
         let got_api_view = e.pack_export_hash(&p, &mut t, api_view.callable).unwrap();
         view_hashes.push(got_api_view);
         assert_ne!(got_api_view, got_api_take);
 
-        // Same-layout distinct nominal types produce distinct PACK-16 and PACK-14 digests.
         let h_left = e.held_type_hash(&p, &mut t, rows.params[2].ty).unwrap();
         let h_right = e.held_type_hash(&p, &mut t, rows.params[3].ty).unwrap();
         assert_ne!(h_left, h_right);
@@ -193,13 +187,11 @@ fn fixed_recursive_and_export_vectors_match_spec_framing_and_survive_renumbering
             e.pack_export_hash(&p, &mut t, api_right.callable).unwrap(),
         );
 
-        // `waits` flag changes the PACK-14 export digest.
         assert_ne!(
             e.pack_export_hash(&p, &mut t, api_sync.callable).unwrap(),
             e.pack_export_hash(&p, &mut t, api_waits.callable).unwrap(),
         );
 
-        // Region-anchored exports produce stable PACK-14 digests across row renumbering.
         region_hashes.push(e.pack_export_hash(&p, &mut t, api_region.callable).unwrap());
     }
     assert_eq!(view_hashes[0], view_hashes[1]);
@@ -268,9 +260,6 @@ fn held_send_spells_canonically_in_pack_witnesses() {
 
 #[test]
 fn held_resource_is_refused_like_sibling_resources() {
-    // S01-F1: Held and Held[send] are Kind::Resource roles and must carry H_RESOURCE
-    // just like sibling resource roles (Code, Socket), so clone, Cell, inert, codec via,
-    // and own closure capture refuse them with the same diagnostics.
     let check_refusals = |source: &str| -> Vec<(String, String, Option<String>)> {
         let (index, modules) = crate::tests::program_inputs(source);
         let p = Program::declare(&index, &modules);
@@ -294,7 +283,6 @@ fn held_resource_is_refused_like_sibling_resources() {
             .collect()
     };
 
-    // Class-wide invariant: every declared core role carries its kind's hold bit.
     let (index, modules) = crate::tests::program_inputs("");
     let base = Program::declare(&index, &modules);
     for decl in base.decls.iter() {
@@ -413,7 +401,6 @@ fn packing_operations_check_source_arguments_and_authority() {
         "fn waiter(cb: fn() waits) waits { cb() }\n",
     );
     let cases = [
-        // Valid named entries, handles, slots, Held, and StaticFn reflection.
         (
             "fn use_entry() -> Code[fn(Left) -> u64] { code.bind(entry) }",
             None,
@@ -504,7 +491,6 @@ fn packing_operations_check_source_arguments_and_authority() {
             "type Tag[T] { v: u64 }\nfn ret(c: Code[fn() -> Tag[fn()]]) -> Tag[fn()] { c() }",
             None,
         ),
-        // Forged handles & authority refusals.
         ("fn fake_loader() -> Loader { Loader() }", Some("PROG-2")),
         ("fn fake_code() -> Code[fn()] { Code() }", Some("PROG-2")),
         (
@@ -538,17 +524,14 @@ fn packing_operations_check_source_arguments_and_authority() {
             "fn bad_take_non_held(take x: u64) -> Result[u64, (code.TakeError, u64)] { code.take_as(take x) }",
             Some("PACK-16"),
         ),
-        // Same-layout wrong nominal type refuses.
         (
             "fn wrong_nominal() -> Code[fn(Right) -> u64] { code.bind(entry) }",
             Some("LANG-11"),
         ),
-        // Nested changed callback signature refuses.
         (
             "fn wrong_nested_cb() -> Code[fn(fn(Right) -> u64)] { code.bind(apply) }",
             Some("LANG-11"),
         ),
-        // Escaping view, region-backed, uncounted code refs, and !send in Held[send] refuse.
         (
             "fn escape_hold(x: View[Bytes]) -> Held { code.hold(take x) }",
             Some("PACK-16"),
@@ -581,7 +564,6 @@ fn packing_operations_check_source_arguments_and_authority() {
             "fn promote_held(take h: Held) -> Held[send] { h }",
             Some("LANG-11"),
         ),
-        // waits-in-Call and waits mismatches refuse.
         (
             "fn waiting_call(c: Code[fn() waits]) waits { c() }",
             Some("PACK-14"),
@@ -598,7 +580,6 @@ fn packing_operations_check_source_arguments_and_authority() {
             "fn bind_sync_as_wait() -> Code[fn() waits] { code.bind(entry) }",
             Some("LANG-11"),
         ),
-        // Open type parameters refuse at witness uses.
         (
             "fn open_load[T](l: Loader, k: Inline[u8, 32]) -> Result[Code[fn(T)], code.LoadError] { code.load(l, k, k) }",
             Some("PACK-14"),
@@ -612,8 +593,6 @@ fn packing_operations_check_source_arguments_and_authority() {
             Some("PACK-16"),
         ),
     ];
-    // Supply the nominal Runner types even when this Registry has no callback fields.
-    // A registration root can only enter the loader through Place activation.
     let activation = concat!(
         "pub opaque type Registry[G, H] { value: u64 }\n",
         "pub type RegisterError = Duplicate | Full\n",
@@ -704,7 +683,6 @@ fn unbuilt_packing_operations_explicitly_refuse_execution_while_static_fn_stays_
         p.gaps
     );
 
-    // Unbuilt helpers in core.code explicitly lower to `target.unsupported(...)`.
     for (helper, prefix) in [
         ("code.export_unbuilt", "PACK-14"),
         ("code.loaded_identity", "PACK-14"),
@@ -728,8 +706,6 @@ fn unbuilt_packing_operations_explicitly_refuse_execution_while_static_fn_stays_
         );
     }
 
-    // Callers of unbuilt packing ops route to those unsupported helpers, whereas
-    // StaticFn reflection does not.
     let calls_of = |name: &str| -> Vec<String> {
         let i = p
             .fns
@@ -805,14 +781,6 @@ fn data_witness_follows_public_types_in_a_checked_dependency() {
     );
 }
 
-/// Lane 6394: `hirsel-lang/react` and `hirsel-lang/svelte` examples hit an opaque
-/// `Replay requires a closed factory signature` when `auth.Grant` referenced the
-/// removed `jwtbind.Grant` (leaving a `TyKind::Error` payload), hiding which type
-/// failed and why. Oracle: a resolved `ReplayEntry[Grant, Tables]` wrapping
-/// `MacGrant` (`Latest[Seed]`, `List[MacKey]` with `Secret`) and `Issuer`
-/// (`Secret`, `Clock`, `Random`) produces the PACK-14 `hirsel.pack-export.v1`
-/// digest; an unresolved payload, open parameter, nested unlayoutable cycle, or
-/// non-plain callable each reports the exact failing type and reason.
 #[test]
 fn replay_factory_digest_admits_mac_grant_and_diagnoses_non_closed_or_unlayoutable_types() {
     let base = concat!(
@@ -835,7 +803,6 @@ fn replay_factory_digest_admits_mac_grant_and_diagnoses_non_closed_or_unlayoutab
         "pub opaque type ReplayEntry[G: send, H: shareable + send] { place: StaticFn[fn(mut Registry[G, H]) -> Result[(), u64]], schema: StaticFn[fn(mut Declare) -> Result[H, u64]], n_place: u64 }\n",
         "pub type Tables: shareable + send { next_id: u64 }\n",
     );
-    // 1. Resolved MacGrant + Issuer: admitted and matches PACK-14 framing oracle.
     let resolved = format!(
         "{base}\npub type Grant: send = Verify(MacGrant) | Issue(Issuer)\npub fn replay() -> ReplayEntry[Grant, Tables] {{ fail(\"x\") }}\n"
     );
@@ -870,7 +837,6 @@ fn replay_factory_digest_admits_mac_grant_and_diagnoses_non_closed_or_unlayoutab
     );
     assert_eq!(got, expected);
 
-    // 2. Unresolved variant payload (`jwtbind.Grant` after split): names `Grant` and reason.
     let unresolved = format!(
         "{base}\npub type Grant: send = Verify(MissingGrant) | Issue(Issuer)\npub fn replay() -> ReplayEntry[Grant, Tables] {{ fail(\"x\") }}\n"
     );
@@ -888,7 +854,6 @@ fn replay_factory_digest_admits_mac_grant_and_diagnoses_non_closed_or_unlayoutab
         }
     );
 
-    // 3. Open type parameter in ReplayEntry type argument: names `ReplayEntry` and reason.
     let open =
         format!("{base}\npub fn replay[G: send]() -> ReplayEntry[G, Tables] {{ fail(\"x\") }}\n");
     let (index3, modules3) = crate::tests::program_inputs(&open);
@@ -905,7 +870,6 @@ fn replay_factory_digest_admits_mac_grant_and_diagnoses_non_closed_or_unlayoutab
         }
     );
 
-    // 4. Nested unlayoutable cycle: bottom-up check blames `Cycle`, not `Wrap` or `ReplayEntry`.
     let cyclic = format!(
         "{base}\ntype Cycle: send {{ next: Cycle }}\ntype Wrap: send {{ inner: Cycle }}\npub fn replay() -> ReplayEntry[Wrap, Tables] {{ fail(\"x\") }}\n"
     );
@@ -923,7 +887,6 @@ fn replay_factory_digest_admits_mac_grant_and_diagnoses_non_closed_or_unlayoutab
         }
     );
 
-    // 5. Non-plain callable (`own fn`): names the callable type and reason.
     let (index5, modules5) = crate::tests::program_inputs("fn take_cb(cb: own fn() -> u64) {}\n");
     let p5 = Program::declare(&index5, &modules5);
     let take_cb = p5

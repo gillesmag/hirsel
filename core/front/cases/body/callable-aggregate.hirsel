@@ -1,6 +1,3 @@
-// Descriptors follow tuple/record/variant fields, moves, destructuring and joins.
-// a starts1, b starts10. p.0(b)=11, p.1(a)=21. Destructure adds2 and3 ->13,24.
-// Record cross-field calls add24 to a and37 to b ->37,61. Option adds1 ->38.
 // expect: run checked() = 304
 // expect: run joined(true) = 27
 // expect: run joined(false) = 47

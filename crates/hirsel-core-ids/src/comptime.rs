@@ -1,4 +1,3 @@
-//! Package-owned MEM-34 admission policy. The tuple is finite; zero admits zero.
 use crate::ContentHash;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]

@@ -1,13 +1,3 @@
-// MEM-17, T1.5, FAIL-5, budgets.md: clone copies every own part into new blocks at capacity equal
-// to its length; a refusal at block k drops the blocks already copied, refunds them, and
-// leaves x untouched. Hand-derived charges: a List[String] of two is 2 x 24 = 48, "ab"
-// and "cde" 8 each; a Box[Cell] node is 24 + 8 = 32. So under 60 bytes the list copy
-// takes 48 + 8 and raises at "cde" (requested 8, available 4); Two under 12 raises at b
-// with 4 left; Box[Cell] under 36 raises at "hello" with 4 left. Each refund shows as
-// nothing but the caught 32-byte cause cell still admitted. A List[Box[Cell]] of two is
-// 2 x 8 = 16, so under 60 bytes its copy takes 16 + 32 + 8 for the first box and raises
-// at the second node (requested 32, available 4), dropping the first box it pushed.
-// generic() is apart() through a generic instance, derived once T is closed.
 // expect: run apart() = 2005
 // expect: run tree() = 10
 // expect: run boxed() = 7
@@ -179,7 +169,6 @@ fn generic() -> u64 {
     n
 }
 
-// The primary cause of a caught failure, when it is a refused admission.
 fn caught[R](r: Result[Result[R, Causes], Capacity]) -> Option[Capacity] {
     match r {
         Ok(Error(causes)) => {

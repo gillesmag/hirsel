@@ -1,4 +1,4 @@
-// LANG-21: the spec's `+` on bool, and unary `-` on an unsigned type (Q11); each at its
+// LANG-21: the spec's `+` on bool, and unary `-` on an unsigned type; each at its
 // operator.
 // expect: refuse LANG-21 at 7:36
 // expect: refuse LANG-21 at 8:24

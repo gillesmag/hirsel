@@ -1,4 +1,3 @@
-//! A counted store loop with no per-element effects can emit one bulk fill.
 use crate::{
     AddressBase, AddressId, ArithMode, ArithOp, Body, CompareOp, Inst, Module, PlaceTy, Step,
     Terminator, ValueId, failure, ir::for_each_successor,
@@ -10,7 +9,6 @@ pub struct Fill {
     pub index: ValueId,
     pub bound: ValueId,
     pub access: FillAccess,
-    /// A runtime byte for u8, or None for a scalar with zero bits.
     pub byte: Option<ValueId>,
     pub store: AddressId,
     pub stride: u64,
@@ -23,7 +21,6 @@ pub enum FillAccess {
     Carrier { address: AddressId },
 }
 
-/// The effect-free fill body at each block, when there is one.
 pub fn fills(module: &Module, body: &Body) -> Vec<Option<Fill>> {
     if !body.blocks.iter().any(|b| {
         matches!(b.insts.get(&body.insts), Some([_, _, Inst::Store { value, .. }, _]) if matches!(body.values[value.index()], Ty::Scalar(_)))

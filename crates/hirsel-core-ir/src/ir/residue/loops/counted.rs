@@ -227,7 +227,6 @@ impl Counted {
         if stride == 0 {
             return None;
         }
-        // A write in a child can execute zero or many times per outer trip.
         if let Some(slot) = slot
             && !own.iter().any(|&i| b.blocks[i].insts.get(&b.insts).unwrap().iter().any(|row|
                 matches!(*row, Inst::Store { address, value } if value == next && locals[address.index()] == locals[slot.index()])))

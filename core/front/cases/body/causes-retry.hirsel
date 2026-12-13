@@ -1,6 +1,6 @@
 // A retry policy over isolate's Causes: retry while the primary cause is Fail, stop on any
 // other; and a caught Fail whose message is a heap String, its Causes dropped unread, read
-// once, or caught twice (FORM #104: the raise's cleanup freed the message the cause had
+// once, or caught twice (the raise's cleanup must not free the message the cause
 // taken, a double free). Every run returns with one cause cell still admitted: a caught
 // failure keeps the cell as the primary and a later catch refunds the earlier one
 // (FAIL-16, MEM-24), so each states `used 32`.

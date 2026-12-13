@@ -1,4 +1,3 @@
-//! Build the core prelude and one named package for frontend tests.
 use super::*;
 
 pub(crate) fn inputs_for_package(

@@ -46,8 +46,6 @@ pub enum LookupResult {
     Opaque(DefinitionId),
     Ambiguous,
 }
-/// One dependency fact per distinct scope/name/namespace/mode in this item.
-/// The first site is retained; a use's field suffix stays on the original token tape.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Lookup {
     pub node: NodeId,
@@ -69,6 +67,5 @@ pub struct Resolution {
     pub binders: Vec<Binder>,
     pub reads: Vec<Lookup>,
     pub diagnostics: Vec<Refusal>,
-    /// The node whose nesting reaches [`RESOLVE_NESTING_LIMIT`], and that limit.
     pub resource_refusal: Option<(Site, u32)>,
 }

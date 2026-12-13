@@ -1,4 +1,3 @@
-//! Construction of checked carrier and locator descriptors.
 use super::*;
 
 pub(super) fn check(c: &mut Ctx, to: AddressId, kind: CarrierKind) -> R {

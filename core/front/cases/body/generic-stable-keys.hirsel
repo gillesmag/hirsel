@@ -1,10 +1,3 @@
-// FORM #115: equality, order and hash of a compact value read its encoded fields (SEM-7),
-// never its holder's address (SEM-8), in concrete code, through a generic `T: key` or
-// `T: ordered`, and in Map and Heap at `Span3 in r`, on the evaluator and both engines.
-// Oracles: blocks are allocated so that address order is the reverse of field order,
-// and equal contents sit in different blocks; Map's charge at a region reference equals
-// its charge at P16, an own 16-byte key (budgets.md). The kernels' moves and charges are
-// generic-stable-kernels.hirsel.
 // expect: accept
 // expect: run map_rt() = 6
 // expect: run map_charge() = 1
@@ -75,7 +68,6 @@ fn map_charge() -> u64 {
     }
 }
 
-// Equal keys in different blocks hit one entry: hash and equality read the block.
 fn map_key() -> u64 {
     region r {
         match (make_span3(r, 1, 2, 3), make_span3(r, 1, 2, 3)) {
@@ -130,7 +122,6 @@ fn same_concrete() -> u64 {
     }
 }
 
-// Allocated 9 then 1, so the address order is the reverse of the field order.
 fn order_generic() -> u64 {
     region r {
         match (make_span3(r, 9, 0, 0), make_span3(r, 1, 0, 0)) {
@@ -153,7 +144,6 @@ fn order_concrete() -> u64 {
     }
 }
 
-// Minimum first by fields; the blocks are allocated 9, 1, 5.
 fn heaped() -> u64 {
     region r {
         match (make_span3(r, 9, 0, 0), make_span3(r, 1, 0, 0), make_span3(r, 5, 0, 0)) {
@@ -172,9 +162,6 @@ fn heaped() -> u64 {
     }
 }
 
-// A scoped closure in a generic body captures a region T as its holder (LANG-14 allows
-// a scoped view capture; an owning one is refused): equal contents in two blocks, then
-// unequal ones.
 fn same_in[T: key](x: T, y: T) -> u64 {
     let cb = scoped fn() -> u64 {
         if x == y {

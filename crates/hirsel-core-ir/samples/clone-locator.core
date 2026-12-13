@@ -1,17 +1,12 @@
-; MEM-17, a Text selected after a sibling becomes a four-byte U16 encoding.
-; A linked record at offset 5 retains the entire seven-byte window and target.
-; Each clone needs eight charged bytes even though the static blobs have spare capacity.
 ; run limit 8: f0() -> 4, 0, 2, 66 | used 0
 ; run limit 7: f0() -> fail Capacity | used 0
 ; run limit 8: f1() -> 7, 5, 2, 90 | used 0
 ; run limit 7: f1() -> fail Capacity | used 0
 ; run limit 80: f2() -> 24, 0, 8, 3 | used 0
 ; run limit 79: f2() -> fail Capacity | used 0
-; Projecting the backward link preserves the seven-byte frozen window and its carried W.
 ; run limit 0: f3() -> 7, 0, 2, 90 | used 0
 ; run limit 0: f4() -> 7, 0, 2, 90 | used 0
 ; run limit 0: f5() -> fail Bounds | used 0
-; Both sequence layouts publish the exact second Text at the parent width.
 ; run limit 0: f6() -> 4, 0, 2, 66 | used 0
 ; run limit 0: f7() -> 4, 0, 2, 66 | used 0
 core v1

@@ -7,8 +7,6 @@
 // expect: run on_inline(2) = 6 used 0
 // expect: run on_inline(18446744073709551615) = 6 used 0
 // expect: run takes_no_step() = 7 used 0
-// A prefetch at any index, in range or not, leaves every value as it was, never
-// fails and takes no step, so a zero step bound around two of them completes.
 fn on_list(i: u64) -> u64 {
     let mut xs: List[u64] = list.with_capacity(3)
     list.push(mut xs, 3u64)

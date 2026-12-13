@@ -1,24 +1,12 @@
-//! SEM-9 named lengths: an `Inline` length may name a manifest integer constant whose
-//! initialiser is built from integer literals, operators and other such constants.
-//! Types are lowered before constants are evaluated, so a header that names one
-//! evaluates it then, once, by the rules of LANG-20; nothing here reads a layout.
 use super::*;
 use hirsel_core_resolve::DefinitionKind;
 
-/// Why a constant cannot be an `Inline` length.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
 pub enum LengthWhy {
-    /// It calls a function or reads a computed constant: its value is known only after
-    /// checking, and no type reads it (LANG-20).
     Computed,
-    /// It reads `target`: a type is the same on every target.
     Target,
-    /// Its type is not an integer type.
     NotInteger,
-    /// Its initialiser holds more than integer literals, operators and other length
-    /// constants: a `bytes[T]`, a projection, an index or a construction.
     Shape,
-    /// Its own evaluation is refused (a cycle or a failure), and that refusal stands.
     Refused,
 }
 
@@ -37,15 +25,11 @@ impl LengthWhy {
     }
 }
 
-/// A refusal of a length at the type's length argument; `None` when it is refused
-/// elsewhere already (a missing name, a refused constant).
 pub(crate) type LengthRefusal = Option<(&'static str, String)>;
 
 const LENGTH: &str = "an Inline length is an integer literal or the name of a length constant";
 
 impl Program<'_> {
-    /// The length argument `n` of an `Inline` type in item `at`, at any time: a header
-    /// lowered before constants are registered evaluates what it names.
     pub(crate) fn inline_length(&mut self, at: ItemRef, n: NodeId) -> Result<u64, LengthRefusal> {
         let Some(def) = self.length_name(at, n)? else {
             return literal(self.item(at), n);
@@ -54,7 +38,6 @@ impl Program<'_> {
         self.length_count(def, length)
     }
 
-    /// The same, read from the registered constants, for a body checked after them.
     pub(crate) fn registered_inline_length(
         &self,
         at: ItemRef,
@@ -71,7 +54,6 @@ impl Program<'_> {
         self.length_count(def, length)
     }
 
-    /// The constant a length names, or `None` for a literal.
     fn length_name(&self, at: ItemRef, n: NodeId) -> Result<Option<DefinitionId>, LengthRefusal> {
         let item = self.item(at);
         match item.tree.node(n).kind {
@@ -132,7 +114,6 @@ impl Program<'_> {
         })
     }
 
-    /// The value of constant `def` if an `Inline` length may name it, evaluated once.
     pub(super) fn length_constant(&mut self, def: DefinitionId) -> Result<ConstValue, LengthWhy> {
         if let Some(id) = self.constant_ids[def.0 as usize]
             && (id as usize) < self.constants.base_len()
@@ -142,8 +123,6 @@ impl Program<'_> {
         }
         match self.length_constants.get(&def) {
             Some(Some(known)) => return *known,
-            // A constant whose length needs its own value: the cycle is refused as a
-            // constant's (LANG-20).
             Some(None) => return Err(LengthWhy::Refused),
             None => {}
         }
@@ -176,7 +155,6 @@ impl Program<'_> {
             return Err(LengthWhy::Target);
         }
         let type_node = kids[kids.len() - 2];
-        // Only a builtin type is lowered this early, so lowering refuses nothing.
         if !matches!(
             self.resolved(at, type_node).map(|u| u.target),
             Some(Target::Builtin(_))
@@ -203,15 +181,12 @@ impl Program<'_> {
             constructor_types: None,
         };
         let value = cx.expr(expr, Some(ty), true);
-        // The constant's own evaluation reports any refusal, once.
         self.refusals.truncate(refusals);
         self.gaps.truncate(gaps);
         self.constant_parts.truncate(parts);
         value.ok_or(LengthWhy::Refused)
     }
 
-    /// Whether initialiser `expr` holds only integer literals, operators and names of
-    /// other length constants, evaluating each constant it names first.
     fn length_shape(&mut self, at: ItemRef, expr: NodeId) -> Result<(), LengthWhy> {
         let mut stack = vec![expr];
         while let Some(n) = stack.pop() {
@@ -269,7 +244,6 @@ impl Program<'_> {
     }
 }
 
-/// A length's name as written, `a.N`.
 fn text(item: hirsel_core_syntax::Item<'_>, n: NodeId) -> String {
     item.tree
         .node(n)

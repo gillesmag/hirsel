@@ -1,8 +1,3 @@
-// A pattern's omitted owned fields are dropped in declaration order, and a field
-// drop that fails has cleaned that field (FAIL-12): cleanup goes on with the fields
-// after it, the parts already bound and the destructured resource's block, never the
-// subject again, also from a nested pattern (T3.7).
-// The trace is each finalized resource's `id`; `100 / m.d` fails when `d` is 0.
 // expect: accept
 // expect: run wild(1) = 1 trace 1
 // expect: run wild(0) = fail Division trace 1

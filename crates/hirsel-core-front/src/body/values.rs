@@ -14,8 +14,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             _ => false,
         }
     }
-    /// A number literal, possibly parenthesised: it has no effect, so it may be
-    /// emitted after an operand that follows it.
     pub(super) fn bare_number(&self, n: NodeId) -> Option<NodeId> {
         match self.kind(n) {
             NodeKind::Literal
@@ -31,10 +29,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
     }
 
-    /// T1.2: a resource literal admits the block (storage, cause cell, grant) and is
-    /// `Ok` of it with the fields written into the block, or on `Capacity` the error
-    /// `(Capacity, F)` owning the fields: F the one field or the tuple of them, or
-    /// bare `Capacity` with none (FAIL-11).
     fn resource_literal(
         &mut self,
         ty: TyId,
@@ -117,7 +111,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                         cx.install(at, *r, vals[i], n);
                     }
                 }
-                // The holder takes the block's one owner once its fields are in.
                 let holder = cx.address(
                     AddressBase::Address(to),
                     &[Step::CaseField { case: 0, field: 0 }],
@@ -134,12 +127,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             },
         )
     }
-    /// A string literal is static (core.md "Literals"): a `String` whose carrier is
-    /// `{static data, byte length, capacity 0}`. It admits nothing, is never charged and
-    /// cannot fail; capacity 0 owns no storage, so its cleanup frees nothing (FORM
-    /// "Strings and literals"), and no operation writes a `String`'s bytes in place. `""`
-    /// has a null data pointer. Where a view of `String` is expected, the literal is the
-    /// view of its frame slot.
     fn static_literal(&mut self, n: NodeId, want: Option<Want>) -> (TyId, Option<ValueId>) {
         let p = self.p;
         let (Some(data), Some(decl)) = (self.string_literal_bytes(n), p.core_decl("String")) else {
@@ -196,7 +183,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 let Some(s) = suffix.or(scalar_want.filter(|s| numeric(*s))) else {
                     return self.untyped_number(n, want);
                 };
-                // LANG-3: an integer token takes only an integer type; a suffix names it.
                 let Some((signed, w)) = Ty::Scalar(s).int() else {
                     let a = self.shown(scalar(s));
                     let message = format!("an integer literal is not `{a}`");
@@ -233,7 +219,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     return self.untyped_number(n, want);
                 };
                 if !matches!(s, Scalar::F32 | Scalar::F64) {
-                    // LANG-3: a float token takes only a float type.
                     let a = self.shown(scalar(s));
                     let message = format!("a fractional literal is not `{a}`");
                     self.refuse_literal(n, negate, a, message);
@@ -251,9 +236,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let v = self.konst(Ty::Scalar(ty), bits, n);
         (scalar(ty), v)
     }
-    /// A literal operand of type `s` (LANG-21) is evaluated here, by SEM-1 and SEM-2,
-    /// and emitted as one constant: it has no run-time effect. A failure is refused
-    /// LANG-3 at the operation that fails.
     pub(super) fn literal_operand(&mut self, n: NodeId, s: Scalar) -> (TyId, Option<ValueId>) {
         let Some(bits) = self.literal_word(n, s) else {
             return (ERROR, None);
@@ -266,8 +248,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             Num::Float(bits) => bits,
         })
     }
-    /// `n`'s value in `s`; `check` is false only for a number directly under unary `-`,
-    /// whose magnitude may be one past the type's maximum (LANG-3).
     pub(super) fn fold(&mut self, n: NodeId, s: Scalar, check: bool) -> Option<Num> {
         let int = Ty::Scalar(s).int();
         let c = self.kids(n);
@@ -445,8 +425,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
     }
 
-    // ---- construction (LANG-6, LANG-7, LANG-9)
-    /// `P(x: 1, y: 2)`: a record of declaration `d`.
     pub(super) fn construct_record(
         &mut self,
         n: NodeId,
@@ -462,8 +440,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             _ => self.gap_ty(n, "construction of this type is not built"),
         }
     }
-    /// A variant, written bare and selected by the expected type (LANG-7): `Ok(x)`,
-    /// `None`. `args` is empty for a bare name.
     pub(super) fn construct_variant(
         &mut self,
         n: NodeId,
@@ -477,7 +453,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             .filter(|w| w.payload == 0)
             .and_then(|w| match self.t.kind(w.ty) {
                 TyKind::Adt(d, _) => Some(*d),
-                // Resolve the region type so construction can refuse it under MEM-2.
                 TyKind::Anchored(inner, _) => match self.t.kind(*inner) {
                     TyKind::Adt(d, _) if p.decls[d.index()].repr == Repr::Region => Some(*d),
                     _ => None,
@@ -552,8 +527,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             DeclBody::Record(fs) if visible && decl.path.0.name == text => Some((None, fs, true)),
             _ => None,
         };
-        // FAIL-11, T1.2: a resource literal is itself the `Result`, so under an expected
-        // `Result` its name is the resource type's, as with no expected type.
         if module.is_none()
             && found.is_none()
             && is_core_prelude(&decl.path, &["Result"])
@@ -596,12 +569,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.out.constructor_types.insert(decl.path.clone());
         self.construct(n, d, case, fields, labelled, args, want)
     }
-    /// Check and build a value of declaration `d` (case `case` of a variant) from
-    /// `args`, labelled exactly when `labelled`, each label selecting its field in any
-    /// order (LANG-9). Type parameters are found as a call's are (LANG-11): the
-    /// expected type, then each operand left to right, then the unsuffixed literals.
-    /// Operands are evaluated left to right as written (LANG-6); each is installed by
-    /// its field's declared ordinal and the value is built in a new place.
     #[allow(clippy::too_many_arguments)]
     fn construct(
         &mut self,
@@ -616,7 +583,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.out.counts.calls += 1;
         let p: &'c Program<'a> = self.p;
         let decl = &p.decls[d.index()];
-        // PROG-2: an opaque type is built only inside its own module.
         if !p.representation_visible(self.at, decl) {
             self.refuse("PROG-2", n, decl.representation_refusal());
             return (ERROR, None);
@@ -638,8 +604,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             .map(|i| self.t.mk(TyKind::Param(i)))
             .collect();
         let own = self.t.mk(TyKind::Adt(d, params));
-        // A resource literal is `Result[R, (Capacity, F)]` (T1.2, LANG-14): F the one
-        // field, or the tuple of them in declaration order, or bare `Capacity` for none.
         let lit = if matches!(decl.repr, Repr::Resource) {
             let (Some(result), Some(cap)) = (p.core_decl("Result"), p.core_decl("Capacity")) else {
                 return self.gap_ty(n, "resource literals are not built");

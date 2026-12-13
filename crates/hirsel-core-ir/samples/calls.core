@@ -1,17 +1,3 @@
-; CoreIR sample, family: calls and instances (Call direct and indirect, FunctionRef,
-; multiple results, generic instances, an external function).
-;
-; Source (package samples@0, module calls):
-;   i0  fn id[T](x: T) -> T { x }
-;   i1  fn divmod(a: u32, b: u32) -> (u32, u32) { (a / b, a % b) }
-;   i2  fn use(a: u32, b: u64) -> u64 { let (q, r) = divmod(a, 10); int.widen(id(q) + r) + id(b) }
-;
-; `id` has two instances, id[u32] (n0) and id[u64] (n1): two function rows, two link
-; names. `id(b)` is called through a code pointer here to show the indirect form
-; (generated code such as drop glue tables calls this way); a source call to a known
-; function is direct, as `id(q)` is. f4 is defined in another module and only declared.
-;
-; Behaviour, derived by hand:
 ; run: f2(47, 10) -> 4, 7
 ; run: f2(1, 0) -> fail Division     ; division by zero (SEM-1)
 ; run: f3(47, 100) -> 111            ; q 4, r 7: widen(4 + 7) + 100
@@ -23,7 +9,7 @@ item i1 = samples@0/calls/divmod
 item i2 = samples@0/calls/use
 type t0 = own "u32" value u32 { 0: u32 }
 type t1 = own "u64" value u64 { 0: u64 }
-static d0 = align 1 hex 6964           ; a descriptor's identity bytes
+static d0 = align 1 hex 6964
 sig g0 = (u32) -> (u32)
 sig g1 = (u64) -> (u64)
 sig g2 = (u32, u32) -> (u32, u32)
@@ -50,7 +36,7 @@ fn f2 = n2 g2 {
 b0(v0: u32, v1: u32):
   v2: u32 = div v0, v1
   v3: u32 = rem v0, v1
-  return v2, v3                        ; two results: the C struct-return of (u32, u32)
+  return v2, v3
 }
 fn f3 = n3 g3 {
 b0(v0: u32, v1: u64):
@@ -67,7 +53,7 @@ b0(v0: u32, v1: u64):
 fn f4 = n4 g1 extern
 fn f5 = n5 g4 {
 b0:
-  v0: ptr p1 = descriptor f1, d0          ; a StaticFn: the descriptor's address
+  v0: ptr p1 = descriptor f1, d0
   v1: ptr p1 = descriptor f1, d0
   v2: ptr p1 = descriptor f6, d0
   v3: bool = eq v0, v1

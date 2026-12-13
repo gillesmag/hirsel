@@ -1,11 +1,5 @@
 use super::*;
 
-/// Bug: a stored vector is given its size as alignment, so a holder gains padding
-/// and its stride or offsets differ from what the back ends and the charge assume
-/// (SEM-11). For every one of the 20 vector shapes, a holder of `Simd[T, n]` has the
-/// exact recipe, stride, column stride, map entry and crossing padding of the same
-/// holder with `Inline[T, n]`. Hand-derived row: `{a: u8, v: Simd[f32, 8], b: u64}`
-/// is b @0, v @8, a @40, size 48, align 8, logical 41.
 #[test]
 fn stored_vectors_match_inline_arrays_in_every_holder() {
     let arr = |e, n| FieldTy::Array(Box::new(e), n);
@@ -36,7 +30,6 @@ fn stored_vectors_match_inline_arrays_in_every_holder() {
     for v in Vector::ALL {
         let vec_ty = FieldTy::Vector(v);
         let arr_ty = arr(u(v.lane()), v.lanes());
-        // Record, variant payload, tuple, and Inline element holders.
         let shapes = |ty: &FieldTy| {
             vec![
                 record(
@@ -72,13 +65,11 @@ fn stored_vectors_match_inline_arrays_in_every_holder() {
         let rv = compute(&sv).unwrap();
         let ra = compute(&sa).unwrap();
         assert_eq!(rv, ra, "recipes differ for {v:?}");
-        // List stride (held size).
         assert_eq!(
             field_size(&[], &[], &vec_ty),
             field_size(&[], &[], &arr_ty),
             "list stride differs for {v:?}"
         );
-        // Column strides: single-column Columns[Simd] and multi-column Columns[R].
         assert_eq!(
             column_strides(&sv, &rv, &vec_ty)
                 .into_iter()
@@ -101,7 +92,6 @@ fn stored_vectors_match_inline_arrays_in_every_holder() {
                 .collect::<Vec<_>>(),
             "record column strides differ for {v:?}"
         );
-        // Map entry layout.
         for key in [u(Scalar::U64), u(Scalar::U8)] {
             assert_eq!(
                 map_entry(&[], &[], &key, &vec_ty),
@@ -109,17 +99,14 @@ fn stored_vectors_match_inline_arrays_in_every_holder() {
                 "map entry differs for {v:?} with key {key:?}"
             );
         }
-        // Crossing padding rows.
         assert_eq!(
             cross::owners(&sv, &rv, TypeRef(0)),
             cross::owners(&sa, &ra, TypeRef(0)),
             "cross owners differ for {v:?}"
         );
-        // Compact refuses vectors.
         let bad = record("C", Repr::Compact(Width::U32), vec![field("v", vec_ty)]);
         assert!(matches!(compute(&[bad]), Err(LayoutError::Field { .. })));
     }
-    // Hand-derived row: {a: u8, v: Simd[f32, 8], b: u64} -> b@0, v@8, a@40, size 48, align 8, logical 41.
     let hand = compute(&[record(
         "H",
         Repr::Own,

@@ -1,11 +1,7 @@
-//! The statically known fields of a toolchain Runner event budget.
 use super::*;
 use hirsel_core_resolve::{ModuleId, ModulePath, Target};
 
 impl Program<'_> {
-    /// Locate `runner.EventLimits` from the name index alone, without touching
-    /// declaration tables or library image rows. Returns `None` when no toolchain
-    /// `runner` package with `EventLimits` is present.
     pub(super) fn find_event_limits(
         &self,
     ) -> Option<(hirsel_core_resolve::DefinitionId, ModuleId)> {
@@ -34,7 +30,6 @@ impl Program<'_> {
         };
         let runner_pkg = self.index.module_package(runner_mod);
         for m in self.library_modules..self.modules.len() {
-            // Runner itself uses a zero budget to represent an entry that cannot emit.
             if self.index.module_package(self.modules[m].id) == runner_pkg {
                 continue;
             }
@@ -78,7 +73,6 @@ impl Program<'_> {
             return None;
         }
         let caller = self.modules[at.module as usize].id;
-        // Runner itself uses a zero budget to represent an entry that cannot emit.
         if self.index.module_path(caller).package == path.package {
             return None;
         }

@@ -1,4 +1,3 @@
-// Parent cancels before the child issues its write: Cancelled and no output.
 type Input: send {
     out: Stderr
 }

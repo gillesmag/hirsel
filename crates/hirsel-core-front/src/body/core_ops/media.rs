@@ -221,8 +221,6 @@ impl Cx<'_, '_, '_> {
             };
             args.push(Arg::Value(value));
         }
-        // The adapter takes custody at the call boundary. Only constructors
-        // with an Option in their error may return the holder on refusal.
         self.consume(Some(input), n);
         let [handle, tag, returned, available] = self.runtime_row(RtOp::Host(op), &args, n)?;
         let ok = self.runtime_compare(Ty::Scalar(Scalar::U8), tag, 0, n)?;

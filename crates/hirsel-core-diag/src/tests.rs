@@ -53,7 +53,6 @@ fn fail_15_lists_unit_socket() {
 
 #[test]
 fn examples_assert_the_requested_rule() {
-    // The corpus has explicit LANG-11 refusal cases, including body/arity.hirsel.
     example("LANG-11").expect("checked LANG-11 example");
     for rule in rules() {
         let Some(example) = example(rule.id) else {
@@ -107,8 +106,6 @@ fn headings_ignore_examples_and_paragraphs_preserve_spec_words() {
             ("TEST-2", "test-2-more", "Other statement.")
         ]
     );
-    // A `##` rule keeps its deeper subsections; a nested rule heading starts its own entry,
-    // and a non-rule heading at the rule's level ends it.
     let levels = source::extract("x", "## TEST-3: Outer\n### Detail\n\nOuter words.\n### TEST-4: Inner\n\nInner words.\n## Other\n\nNot a rule.\n").unwrap();
     assert_eq!(
         levels
@@ -120,9 +117,7 @@ fn headings_ignore_examples_and_paragraphs_preserve_spec_words() {
     assert!(source::extract("x", "### TEST-1: Empty\n\n```\ncode\n```\n").is_err());
     assert!(source::extract("x", "### TEST-1: Broken\n\n```\nnever closed\n").is_err());
 }
-/// Closure: a rule the front end can emit has a spec heading, so `hirsel explain` and the
-/// LSP know it, and a `// expect: refuse` case in core/front/cases. A rule shipped without
-/// either, or a refusal relabelled to a rule no case refuses, goes red here.
+
 #[test]
 fn every_production_diagnostic_rule_is_catalogued_and_refused_by_a_case() {
     let references = production::rules(&repo());
@@ -143,9 +138,6 @@ fn every_production_diagnostic_rule_is_catalogued_and_refused_by_a_case() {
         unrefused.is_empty(),
         "production rules with no `// expect: refuse` case in core/front/cases: {unrefused:?}"
     );
-    // Rule IDs stay stable (docs/spec/index.md): an ID the spec shows refusing a program
-    // stays emitted until the spec retires that refusal. A rule dropped or renamed in source
-    // alone goes red here.
     let mut vanished = BTreeSet::new();
     for entry in fs::read_dir(repo().join("docs/spec")).unwrap() {
         let path = entry.unwrap().path();

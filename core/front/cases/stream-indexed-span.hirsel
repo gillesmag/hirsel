@@ -1,11 +1,5 @@
 // expect: run go(35) = 3203302
 // expect: run go(34) = 99
-// MEM-4: an IndexedSpan of compact elements is written through append callbacks and
-// read through its offset table. With W = 2: tag 1, header 2+2, Num 1+8, Str 1+2+3,
-// Num 1+8, table 3*2 = 35 bytes, so 34 overflows on the table. Reading: 3 elements
-// (3000), nums 0 + 100*3 + 2 by iteration, element 1 by the table (10000*300) and
-// element 2 by walking the sequence (100000*2). The
-// append callback names the builder's `s` through its enclosing callback.
 @compact(u16)
 type J = Null | Num(u64) | Str(Text) | Arr(IndexedSpan[J])
 

@@ -4,9 +4,6 @@
 // expect: on aarch64-apple-darwin refuses PROG-6: main.start reaches target.unsupported("batched submit needs io_uring") for target aarch64-apple-darwin, through main.run → main.submit
 // expect: on aarch64-apple-ios refuses PROG-6: main.start reaches target.unsupported("batched submit needs io_uring") for target aarch64-apple-ios, through main.run → main.submit
 // expect: on aarch64-apple-ios-sim refuses PROG-6: main.start reaches target.unsupported("batched submit needs io_uring") for target aarch64-apple-ios-sim, through main.run → main.submit
-// PROG-6: a build whose retained code reaches `target.unsupported` is refused for its target,
-// naming the reason, the target and the chain from the entry; the Linux builds keep only the
-// `Linux` arm and run.
 fn batched(n: u64) -> u64 {
     n + 1
 }

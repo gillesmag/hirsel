@@ -1,9 +1,6 @@
-//! The words a header writes after its result (`waits`, `noalloc`) and the finalizer
-//! that may carry one (LANG-8).
 use super::*;
 
 impl<const BORROWED: bool> Parser<'_, BORROWED> {
-    /// One optional header word, kept as its own leaf node.
     pub(super) fn mark(&mut self, c: &mut Nodes, word: Symbol, kind: NodeKind) -> Parsed<()> {
         if self.eat(word) {
             c.push(self.node(self.pos - 1, kind, None, &[])?);
@@ -11,8 +8,7 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
         Ok(())
     }
 
-    /// `drop(x) [noalloc] { .. }`: the finalizer's `noalloc` stands where a header's
-    /// does, and the body stays its last child.
+    /// Body stays the last child even when `noalloc` is present.
     pub(super) fn finalizer(&mut self) -> Parsed<NodeId> {
         let st = self.pos;
         self.bump();

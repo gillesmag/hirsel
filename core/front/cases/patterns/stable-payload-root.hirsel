@@ -1,5 +1,3 @@
-// A borrowed stable field retains its source view's root. It can determine a
-// callee's region generic without inventing or losing the region argument.
 // expect: accept
 @compact(u32)
 type Leaf {
@@ -19,7 +17,6 @@ fn f(tree: Tree) -> u64 {
     }
 }
 
-// An explicitly older field region stays older; it is not replaced by the tree's.
 type OlderTree[in a] = Older(Leaf in a)
 
 fn older[in a, in b](tree: OlderTree[in a]) -> u64 where a: b {

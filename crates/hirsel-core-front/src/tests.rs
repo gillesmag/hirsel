@@ -1,5 +1,3 @@
-//! Definition-local checking, lowering and declaration queries.
-
 use crate::*;
 use hirsel_core_eval as eval;
 use hirsel_core_ids::PackageId;
@@ -33,7 +31,6 @@ pub(super) fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core/front")
 }
 
-/// The one core package, as every program checks against it.
 pub(super) fn core_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core/core")
 }
@@ -45,7 +42,6 @@ fn package(name: &str) -> PackageId {
     }
 }
 
-/// The core package and one application module (core's `core` module is the prelude).
 pub(crate) fn program_inputs(source: &str) -> (NameIndex, Vec<ModuleInput>) {
     inputs_with_core(source, &core_dir())
 }
@@ -58,24 +54,6 @@ pub(super) fn inputs_in(source: &str, dir: &Path, module: &str) -> (NameIndex, V
     inputs_for_package(source, dir, module, "app", false)
 }
 
-/// Run one case; returns its failures.
-/// Materialization is substitution alone (FORM #56): a concrete row (no `$i` in its
-/// name) never holds a rigid parameter's placeholder row in any field. Walks every
-/// FieldTy variant on its own, independent of the substitution's field mapper.
-
-/// Facts across modules (crate docs, "Roles"). Split as a release links it, core's
-/// bodies published with their recorded facts and the case's bodies reading them,
-/// and also as two modules linked together, the module derives each fact it does
-/// whole. The evaluator's role check holds the whole module's facts on every run,
-/// so a recorded fact that is too strong fails here or there.
-
-/// `f(a,b)` run against `= r1,r2` or `= fail C1,C2` (the cause chain, primary first;
-/// `C1@line:column` also checks each cause's site, SITES.md),
-/// optionally followed by `trace t1,t2`: the first u64 field of each resource whose
-/// cleanup started, in order, and by `used N`: the bytes still admitted when it returns,
-/// 0 when absent. Arguments and results are read at the emitted signature's types, so a
-/// case writes values, not bits. A run that returns has refunded every admission
-/// (MEM-23) except what it states: a caught failure keeps its cause cell (FAIL-16).
 #[test]
 fn layout_names_keep_nested_views() {
     let (index, modules) = program_inputs("fn named(a:Option[u64], b:Option[View[u64]]) {}");
@@ -106,8 +84,6 @@ fn layout_names_keep_nested_views() {
     );
 }
 
-/// OWN-4 plain bounds need no destructor state even in the stored rigid body.
-/// This checks publication, before instance cleanup could hide the extra carriers.
 #[test]
 fn plain_generic_body_needs_no_cleanup_carriers() {
     let (index, modules) = program_inputs("fn identity[T:plain](take x:T)->T {x}");
@@ -144,9 +120,6 @@ fn plain_generic_body_needs_no_cleanup_carriers() {
     );
 }
 
-/// The growth path is cold (body/growth.rs): a call is cold exactly when it is
-/// lowered in the true arm of an `if` testing the used word against the capacity
-/// word of one place. Hand-derived from the source: grow and mark(2) only.
 #[test]
 fn growth_arm_calls_are_cold() {
     let (index, modules) = program_inputs(
@@ -221,7 +194,6 @@ fn growth_arm_calls_are_cold() {
     assert_eq!(cold, ["grow", "mark(2)"]);
 }
 
-/// OWN-4 and LANG-21 apply at a library or application's definition.
 #[test]
 fn integer_and_float_bounds_imply_their_types_bounds() {
     let (index, inputs) = program_inputs(
@@ -244,22 +216,17 @@ fn integer_and_float_bounds_imply_their_types_bounds() {
     }
     assert_eq!(rules["integral"], "");
     assert_eq!(rules["fractional"], "");
-    // `max` is accepted; `same` is refused once, at its `==`.
     assert_eq!(
         (rules["max"].as_str(), rules["same"].as_str()),
         ("", "LANG-21")
     );
 }
 
-/// Doubling a shape's size at most doubles its counted work and emitted bytes,
-/// give or take the body's fixed part. Repeated synthesis down an operator chain
-/// or repeated visits to a parameter list break the law.
 #[test]
 fn doubling() {
     work::check_doubling();
 }
 
-/// Check parsing, resolution, formatting and type checking of the M1 corpus.
 #[test]
 fn m1_program_manifest() {
     use hirsel_core_resolve::CorpusManifest;
@@ -452,13 +419,9 @@ fn m1_program_manifest() {
         report.files.len()
     );
     assert!(mechanical_ok, "M1 parse/resolve refusals are listed above");
-    // A body whose emission stopped without a reported reason is never accepted.
     assert!(halted.is_empty(), "silent halts: {halted:?}");
 }
 
-/// LANG-11: only arguments made entirely of bare literals wait for inference.
-
-/// PROG-5: type widths distinguish instances; equal requests name the same callee.
 #[test]
 fn generic_call_keys_separate_widths_and_reuse_equal_instances() {
     let (index, modules) = program_inputs(
@@ -646,11 +609,6 @@ fn causes_iteration_reads_complete_cells_and_preserves_order() {
             panic!("Causes carrier")
         };
         let (g, instance, entry) = (m.signatures.len(), m.instances.len(), m.functions.len());
-        // Two complete cells: Fail(message length 4, site 17), then Overflow(site 23).
-        // They are ordinary owned fixture blocks; f only borrows the chain. A cell is
-        // core's 32-byte Cause, the Fail String carrier at 0 and the site at 24, then
-        // the next cell at 32; Overflow is the capacity niche 2^63 + 0 (FORM #75).
-        // Each cell is a boxed Cause; its message bytes a `String`'s buffer.
         let cause = m
             .types
             .iter()
@@ -710,10 +668,6 @@ fn causes_iteration_reads_complete_cells_and_preserves_order() {
     }
 }
 
-/// Bug: the front never marks a `send` declaration's row, so a record whose
-/// boxes may refund another task's limit cleans in declaration order. By hand
-/// from FAIL-8 and SEM-8: `Job: send` cleans b before a; `Node`, not `send`,
-/// frees to its own task's limits only and cleans in declaration order.
 #[test]
 fn send_records_keep_reverse_field_cleanup() {
     let (index, inputs) = program_inputs(
@@ -744,10 +698,6 @@ fn send_records_keep_reverse_field_cleanup() {
     assert_eq!(order("/Node"), [0, 1]);
 }
 
-/// The run time and both engines write and read `Cause` cells by the frozen constants
-/// in `abi_layout.rs` (FORM #55, #75); core reads them through its own recipe. A layout
-/// rule that moves `CauseKind`'s tag or a field (a new niche, a reordering) must fail
-/// here rather than in a delivered chain.
 #[test]
 fn core_cause_layout_is_the_run_time_abi() {
     use hirsel_core_layout::abi_layout as abi;
@@ -806,8 +756,6 @@ fn core_cause_layout_is_the_run_time_abi() {
     }
 }
 
-/// Independent packed bytes: (tag, nested sequence) lengths 1,0,2 give
-/// 101+200+302=603. Skipping the middle record must still advance its cursor.
 #[test]
 fn packed_iteration_uses_one_cursor_for_variable_records() {
     use hirsel_core_ir::{Static, text};
@@ -1159,8 +1107,6 @@ fn checked()->u64 {
             .as_ref()
             .unwrap(),
     );
-    // g's one-word environment and f's two-word environment live in checked.
-    // f carries the hidden address of g's environment beside its ordinary &x.
     assert!(root_sizes.contains(&8), "{root_sizes:?}");
     assert_eq!(
         root_sizes.iter().filter(|&&n| n == 16).count(),

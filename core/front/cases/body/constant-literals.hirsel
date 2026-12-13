@@ -1,5 +1,3 @@
-// Scalar literal constants are values, never type grants.
-// IEEE754 0.15 is 0x3fc3333333333333; other values are exact.
 // expect: accept
 // expect: run float_bits() = 4594572339843380019
 // expect: run negative_integer() = -7

@@ -1,6 +1,5 @@
 use super::*;
 
-/// Read an element and store its current value back. Even this write requires a writable buffer.
 fn element_access(row: &str, params: &str, entry: &str, setup: &str, base: &str) -> String {
     format!(
         r#"core v1

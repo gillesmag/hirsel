@@ -1,8 +1,5 @@
 // expect: run caught() = 7 used 32
 // expect: run cancelled(0) = 1
-// OWN-15, FAIL-8: a failure or a cancellation while a payload is lent to `mut s`
-// leaves the last installed payload in the scrutinee, whose owner drops it once:
-// every admission is refunded, so nothing leaks and nothing is freed twice.
 type Source = Text(String) | Count(u64)
 
 fn fill(mut s: String) {

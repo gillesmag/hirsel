@@ -1,6 +1,3 @@
-//! Admission of a locator backed by immutable literal bytes. The encoding is
-//! checked at its carried width, including inactive storage boundaries and every
-//! indexed sequence entry, before an engine can publish the descriptor.
 use super::*;
 use hirsel_core_layout::{Body as RowBody, Encoding, FieldTy, Layout, Repr, TypeRef, Width};
 
@@ -47,8 +44,6 @@ enum Task<'a> {
         first: usize,
         table: Option<usize>,
     },
-    /// A sequence must consume exactly its declared payload. A private variant
-    /// may leave padding before its fixed stride.
     End {
         end: usize,
         resume: usize,
@@ -117,8 +112,6 @@ pub(super) fn check(
                 first,
                 table,
             } => {
-                // An empty encoding at this offset repeats identically. An index
-                // table still requires checking every entry against the offset.
                 if remaining == 0 || table.is_none() && previous == Some(bytes.at) {
                     continue;
                 }
@@ -228,8 +221,6 @@ pub(super) fn check(
                 verified.insert((t, start), bytes.at);
             }
             Task::Row(t) => {
-                // A frozen target may be reached by many backward links. Its
-                // previously checked encoding must still fit this use's bound.
                 if let Some(&end) = verified.get(&(t, bytes.at)) {
                     if end > bytes.end {
                         return Err(invalid());

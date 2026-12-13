@@ -1,5 +1,3 @@
-// A private test-package helper provides an empty String with one temp suffix of spare capacity.
-// The provider fills its name, and the returned Dir designates that exact child.
 pub fn main(d: Dir) -> Result[(), Exit] {
     let mut name = string.proof_temp_name()
     let child = result.unwrap(host.mkdtemp(d, mut name))

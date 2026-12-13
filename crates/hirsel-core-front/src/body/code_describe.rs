@@ -20,7 +20,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         result
     }
 
-    /// PROG-9 is a form: the argument names a definition and is never evaluated.
     pub(super) fn code_describe(
         &mut self,
         result: TyId,
@@ -31,8 +30,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.describe_item(result, argument, want, n, false)
     }
 
-    /// A via `to` returns a view anchored to its parameter. It can be named for
-    /// a revision without exposing a callable through the public descriptor API.
     pub(super) fn storage_to_descriptor(
         &mut self,
         result: TyId,
@@ -155,8 +152,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             self.refuse_callable_fit(argument, ty, expected.unwrap());
             return (ERROR, None);
         }
-        // A descriptor's view of the callable can use weaker effect guarantees.
-        // Its identity and adapter still come from the declared function.
         let carried = if revision_only {
             expected.expect("the generated codec fixes the owner type")
         } else if let Some(expected) = expected
@@ -230,8 +225,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         (result, Some(descriptor))
     }
 
-    /// A 1-block revision stub of `indirect_signature(carried)` referencing `raw`
-    /// so `storage_to_descriptor` preserves revision reach while matching `Descriptor(g)`.
     fn revision_stub(
         &mut self,
         raw: FuncId,
@@ -320,14 +313,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(row)
     }
 
-    /// Item `f` at `types` as a plain `fn` value of type `ty`, calling row
-    /// `function`, into `result`.
-    ///
-    /// A unit's entry is a plain `fn(take X) -> R` value that may arrive
-    /// through any parameter, so a recorded spawn finds its PROG-9 identity
-    /// by its code word ([recording](../../../../docs/recording.md), "Helper
-    /// stream header"). Each item made such a value defines the descriptor of
-    /// the row its value calls; the link indexes every descriptor.
     pub(super) fn item_value(
         &mut self,
         result: ValueId,
@@ -356,7 +341,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             .zip(types)
             .any(|(g, &ty)| !g.region && has_param(&self.t, ty));
         let identity = if depends_on_enclosing {
-            // Rendered per instance, as a described generic's is.
             self.descriptor_recipes.functions.insert(function, recipe);
             self.e
                 .static_bytes(&[hirsel_core_ids::CODE_IDENTITY_VERSION])
@@ -364,8 +348,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             let bytes = recipe.render(&[]).expect("closed descriptor recipe");
             self.e.static_bytes(&bytes)
         };
-        // The rows `task.spawn_unit` would start it with, which key its
-        // spawn entry.
         let (wrapped, _) = self.task_input_ty(x, r);
         let spawn = self
             .e
@@ -396,7 +378,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         crate::identity::instance_identity(&self.p.decls, &self.t, &self.p.fns[item], key, args)
     }
 
-    /// The descriptor pointer of `value`, a `StaticFn[F]`.
     pub(super) fn code_descriptor(&mut self, value: ValueId, n: NodeId) -> Option<ValueId> {
         if let Some(&(function, identity, _)) = self.static_fns.get(&value) {
             let func_sig = self.e.module.functions[function.index()].signature;

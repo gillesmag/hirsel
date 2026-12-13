@@ -6,7 +6,6 @@ pub(super) fn mul_high(a: u64, b: u64) -> u64 {
     ((u128::from(a) * u128::from(b)) >> 64) as u64
 }
 
-/// Checked integer semantics: None where the operation fails.
 pub fn int_binary(t: Ty, op: BinaryOp, a: u64, c: u64) -> Option<u64> {
     let (x, y) = (int(t, a), int(t, c));
     let w = width(t);
@@ -156,7 +155,6 @@ pub(super) fn float(t: Ty, x: u64) -> f64 {
         f64::from_bits(x)
     }
 }
-/// A binary32 result as bits with the canonical NaN (SEM-2).
 pub(super) fn bits32(f: f32) -> u64 {
     if f.is_nan() {
         0x7fc0_0000
@@ -165,7 +163,6 @@ pub(super) fn bits32(f: f32) -> u64 {
     }
 }
 
-/// A float result as bits, a NaN as the kind's one observable NaN (SEM-2).
 pub(super) fn bits(t: Ty, f: f64) -> u64 {
     if is_f32(t) {
         bits32(f as f32)
@@ -176,8 +173,6 @@ pub(super) fn bits(t: Ty, f: f64) -> u64 {
     }
 }
 
-/// The `k`th NaN [`Nans::Scrambled`] stores: quiet, never canonical, its sign
-/// alternating and its payload counting up from 1.
 fn scrambled(t: Ty, k: u64) -> u64 {
     if is_f32(t) {
         0x7fc0_0000 | (k & 1) << 31 | (1 + k % ((1 << 22) - 1))

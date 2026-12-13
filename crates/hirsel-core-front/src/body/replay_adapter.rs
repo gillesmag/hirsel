@@ -1,4 +1,3 @@
-//! The private offline entry of a checked Replay export.
 use super::*;
 
 impl Emitter {

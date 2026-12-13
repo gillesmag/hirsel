@@ -1,4 +1,3 @@
-//! The revised grammar's terminal tables. All precedence and boundary decisions live here.
 use crate::{Symbol, sym};
 pub const ITEM_START: &[Symbol] = &[
     sym::AT,
@@ -46,7 +45,6 @@ pub const ASSIGN: &[Symbol] = &[
     sym::PIPEEQ,
     sym::CARETEQ,
 ];
-/// Operator binding powers and nonassociativity, dispatched by interned terminal.
 pub enum Continuation {
     Call,
     Index,
@@ -55,8 +53,7 @@ pub enum Continuation {
     TryMap,
     Binary(u8, bool),
 }
-/// LANG-4's closed set for a complete expression at a newline. Assignment
-/// operators are handled only by the statement grammar, never by expressions.
+/// Assignment operators belong to statements only, never expression continuations.
 #[inline]
 pub fn line_continuation(word: Symbol) -> bool {
     matches!(

@@ -1,10 +1,3 @@
-//! Type-check bodies against published signatures and summaries, then check ownership
-//! and emit CoreIR in evaluation order.
-//!
-//! Ownership state is per body and indexed by binder id: the slot table, an undo log of
-//! availability changes (a branch's arms run from one state and join by OWN-16 without
-//! copying the table), and the freeze and reservation records (crate::own).
-
 use crate::decls::{
     DeclBody, FLOAT, FnDecl, INTEGER, KEY, Kind, ORDERED, Repr, Role, copyable, has_bounds,
     is_core_prelude, is_grant_type, kind,
@@ -40,8 +33,6 @@ use order::order_instructions;
 mod callable_abi;
 pub(crate) use callable_abi::{carried_param, lent_param, loan};
 
-/// The parameter runtime operand `p` takes when its word is `actual`: the
-/// operation's own pointer mode, or the scalar or vector itself.
 pub(crate) fn rt_param(p: hirsel_core_ir::RtParam, actual: Ty) -> Param {
     use hirsel_core_ir::RtParam;
     match (p, actual) {
@@ -124,8 +115,6 @@ pub(crate) use signature_recipes::SignatureRecipes;
 mod source_signatures;
 pub(crate) use source_signatures::SourceSignatures;
 
-/// The module being emitted: one row per instance, made on first mention, so a call
-/// can name a function whose body is checked later.
 #[derive(Default)]
 pub struct Emitter {
     pub module: Module,
@@ -135,25 +124,15 @@ pub struct Emitter {
     #[cfg(test)]
     pub(crate) callable_signature_builds: usize,
     source_signatures: SourceSignatures,
-    /// Placeholder `Code[F]` / `CodeSlot[F]` / `StaticFn[F]` signatures whose `F` is a bare type parameter row.
     code_param_sigs: std::collections::BTreeMap<SigId, crate::layout::ParamSigKind>,
-    /// Per-module pointee interner backing `module.pointees`.
     pointees: crate::layout::PointeeMap,
-    /// Rows of generic templates (nested ones included): [`Emitter::seal`] leaves them
-    /// to the instances that fill them.
     generic_rows: std::collections::BTreeSet<FuncId>,
     items: HashMap<DefPath, ItemId>,
-    /// Per non-generic definition of the program, its function row once mentioned.
     rows: HashMap<usize, FuncId>,
-    /// The row interner shared by source shapes and materialized templates.
     types: crate::layout::ShapeNames,
-    /// Successful row lookups for types in the program's immutable type arena.
     program_type_rows: HashMap<TyId, TypeId>,
-    /// Recycled `Body` allocation kept across bodies on a worker thread.
     recycled_body: Option<Body>,
-    /// Recycled per-body `Cx` workspace buffers kept across bodies on a worker thread.
     recycled_cx: Option<CxScratch>,
-    /// The recipes of `module.types`, recomputed when rows were added.
     recipes: Vec<RecipeRow>,
     recipe_scratch: hirsel_core_layout::RecipeScratch,
     layout_error: Option<hirsel_core_layout::LayoutError>,
@@ -161,22 +140,14 @@ pub struct Emitter {
     generic_codecs: std::collections::BTreeMap<TypeId, templates::CodecRecipe>,
     generic_key_codecs: std::collections::BTreeMap<TypeId, (DefPath, codec_glue::Rows)>,
     generic_calls: std::collections::BTreeMap<FuncId, GenericCall>,
-    /// Whether the active generic body may require value-codec recipes during substitution.
     allow_codec_recipes: bool,
-    /// Whether the active generic body may require ordered key-codec recipes during substitution.
     allow_key_codec_recipes: bool,
-    /// Per row, whether cleaning it may run code (memoised [`Self::runs_code`]).
     runs: Vec<[Option<bool>; 2]>,
-    /// `module.statics` rows by their bytes.
     statics: HashMap<Vec<u8>, hirsel_core_ir::StaticId>,
     constant_statics: HashMap<crate::ConstValue, hirsel_core_ir::StaticId>,
-    /// A computed constant's slot (PROG-10), by constant.
     computed_statics: HashMap<u32, hirsel_core_ir::StaticId>,
 }
 
-/// How a value of a type is carried in a body (crate docs, "Values, slots and
-/// addresses"): a scalar, nothing (unit, Never), or a pointer to a place of a declared
-/// type, which a parameter takes by address and a result returns through `dest`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Rep {
     None,
@@ -184,7 +155,6 @@ pub(crate) enum Rep {
     Place(TypeId),
 }
 impl Rep {
-    /// The CoreIR type of the value: a place travels as its pointer.
     fn ty(self, e: &mut Emitter) -> Option<Ty> {
         match self {
             Rep::None => None,
@@ -192,14 +162,12 @@ impl Rep {
             Rep::Place(id) => Some(e.decl_ptr(id)),
         }
     }
-    /// The CoreIR scalar/pointer type if carried by value (not as a place).
     fn scalar_ty(self) -> Option<Ty> {
         match self {
             Rep::Scalar(t) => Some(t),
             _ => None,
         }
     }
-    /// The place a value of this representation is stored in.
     fn stored(self) -> Option<PlaceTy> {
         match self {
             Rep::None => None,
@@ -207,7 +175,6 @@ impl Rep {
             Rep::Place(id) => Some(PlaceTy::Declared(id)),
         }
     }
-    /// The row of the place a value of this representation points at.
     fn pointee(self) -> Option<TypeId> {
         match self {
             Rep::Place(id) => Some(id),
@@ -215,7 +182,6 @@ impl Rep {
         }
     }
 }
-/// Generic `i` of `fd` as its own argument: a type parameter, or a region's root.
 fn generic_arg(fd: &crate::decls::FnDecl, i: usize) -> TyKind {
     if fd.generics[i].region {
         TyKind::Region(Root::Generic(i as u32))
@@ -238,7 +204,6 @@ impl Emitter {
     pub fn new() -> Self {
         Self::default()
     }
-    /// The read-only static row holding `bytes`, shared by equal literals.
     fn static_bytes(&mut self, bytes: &[u8]) -> hirsel_core_ir::StaticId {
         if let Some(&id) = self.statics.get(bytes) {
             return id;
@@ -260,7 +225,6 @@ impl Emitter {
         self.items.insert(path.clone(), id);
         id
     }
-    /// The function row of a non-generic definition.
     pub fn function(&mut self, path: &DefPath, sig: Signature) -> FuncId {
         let key = InstanceKey {
             definition: path.clone(),
@@ -272,18 +236,10 @@ impl Emitter {
     fn add_function(&mut self, key: InstanceKey, sig: Signature) -> FuncId {
         self.add_function_abi(key, sig, scalar_abi::SignatureAbi::default())
     }
-    /// `op`'s glue at closed row `ty`: a signature-only row, an instance of its own
-    /// whose body is derived where it is materialised. The row is registered here,
-    /// so a later request for that instance, closed or the placeholder of a type
-    /// generic only in its regions (whose name, carrying no region, is already
-    /// closed), is that row and not a second one (one row per instance; FORM #117).
     fn glue(&mut self, ty: TypeId, op: key_glue::KeyOp) -> Result<FuncId, &'static str> {
         key_glue::derivable(&self.module, ty, op)?;
         Ok(self.glue_function(op.instance(ty), |m| op.sealed(m, ty).1))
     }
-    /// The signature-only row of generated glue at `key`, made on first mention. Glue's
-    /// constructor emits its fixed convention directly: it has no source carriage for
-    /// seal to convert, so `sealed` is its source signature too, interned with every other.
     fn glue_function(
         &mut self,
         key: InstanceKey,
@@ -339,8 +295,6 @@ impl Emitter {
 }
 
 impl Emitter {
-    /// The row of closed type `ty` in `module.types`, made with the rows it holds
-    /// inline; None when some part has no field type yet.
     fn type_row(&mut self, p: &Program, t: &mut impl TyRead, ty: TyId) -> Option<TypeId> {
         crate::cost_scope!("query", "type row");
         let program_type = (ty.0 as usize) < p.types.len();
@@ -356,9 +310,6 @@ impl Emitter {
         }
         Some(row)
     }
-    /// The place a `mut` parameter of type `ty` lends (#88): one of scalar
-    /// representation (`mut n: u64`, `mut r: Region`) is a value place, as a slot's;
-    /// any other is its type's row. None when that row is not built.
     fn mut_place(
         &mut self,
         p: &Program,
@@ -369,7 +320,6 @@ impl Emitter {
         rep.stored()
             .or_else(|| self.type_row(p, t, ty).map(PlaceTy::Declared))
     }
-    /// `ty` as a field, with the rows it names added to the module.
     fn field_ty(&mut self, p: &Program, t: &mut impl TyRead, ty: TyId) -> Option<FieldTy> {
         let edge = self.shaped(p, t, |s| s.field(ty))?;
         if has_param(t, ty) {
@@ -472,9 +422,6 @@ impl Emitter {
             _ => None,
         }
     }
-    /// Build a concrete `Signature` for an `RtOp` call site from its `RtSig` descriptor,
-    /// actual argument types, and an optional caller-supplied return pointee (`ret_pt`) or
-    /// pack signature (`ret_sig`) for ops whose result pointee is not implied by the args.
     pub(super) fn rt_call_signature(
         &mut self,
         op: hirsel_core_ir::RtOp,
@@ -599,8 +546,6 @@ impl Emitter {
         }
         Some(carried)
     }
-    /// Run `f` over the module's shapes, taking back the rows it added when it is
-    /// refused, and bind the finalizer and clone hooks of the rows it added.
     fn shaped<R, T: TyRead>(
         &mut self,
         p: &Program,
@@ -634,8 +579,6 @@ impl Emitter {
         }
         let hooks = std::mem::take(&mut s.hooks);
         for (row, hook, f, arguments) in hooks {
-            // A generic row's finalizer or clone body is its template's instance at the
-            // row's arguments, materialized as any other generic callee.
             let func = if arguments.is_empty() {
                 self.hook_row(p, f as usize, TypeId(row.0))
             } else {
@@ -653,8 +596,6 @@ impl Emitter {
         }
         r
     }
-    /// The function row of the program's finalizer or clone body `f`, at its hook
-    /// signature (FAIL-11, MEM-17, FORM).
     fn hook_row(&mut self, p: &Program, f: usize, row: TypeId) -> FuncId {
         if let Some(func) = self.rows.get(&f) {
             return *func;
@@ -668,8 +609,6 @@ impl Emitter {
         self.rows.insert(f, func);
         func
     }
-    /// The recipe of row `id`, or None when the table's layout is refused, in which case
-    /// the rows from `mark` on are taken back so the table stays computable.
     fn recipe(&mut self, p: &Program, id: TypeId, mark: usize) -> Option<&Recipe> {
         crate::cost_scope!("phase", "layout/drop recipes");
         self.layout_error = None;
@@ -696,8 +635,6 @@ impl Emitter {
         }
         self.recipes.get(id.index()).map(|r| &**r)
     }
-    /// How a value of `ty` is carried: a scalar, or a place of a fixed layout. A value
-    /// whose cleanup may run a finalizer (a resource, or one held inside) is not built.
     fn rep(&mut self, p: &Program, t: &mut impl TyRead, ty: TyId) -> Result<Rep, &'static str> {
         crate::cost_scope!("phase", "layout/drop recipes");
         if let Some(scalar) = scalar_kind(ty) {
@@ -713,7 +650,6 @@ impl Emitter {
             }
             _ => {}
         }
-        // The one rule every signature follows, also published on the row (FORM #64).
         match crate::layout::carried_shape(&p.decls, t, ty) {
             Some(crate::layout::CarriedShape::Scalar(s)) => return Ok(Rep::Scalar(Ty::Scalar(s))),
             Some(crate::layout::CarriedShape::Vector(v)) => return Ok(Rep::Scalar(Ty::Vector(v))),
@@ -748,31 +684,22 @@ impl Emitter {
             _ => Err("values of this type are not built"),
         }
     }
-    /// Row `id` is a resource: a value of it is a pointer to its block, which holds
-    /// its fields, cause cell and grant (MEM-24, layout: a holder counts 8).
     fn is_resource(&self, id: TypeId) -> bool {
         self.module.types[id.index()].repr == LRepr::Resource
     }
-    /// A value of row `id` is held as a pointer to its block: a resource (MEM-24) or a
-    /// region value, which never moves once published (MEM-5).
     fn by_block(&self, id: TypeId) -> bool {
         matches!(
             self.module.types[id.index()].repr,
             LRepr::Resource | LRepr::Region
         )
     }
-    /// The admission of a resource of row `id`: its storage, cause cell and grant (MEM-24, MEM-27).
     fn resource_charge(&self, id: TypeId) -> Option<u64> {
         let storage = self.recipes[id.index()].logical_size?;
         hirsel_core_layout::charge::resource(storage, self.module.types[id.index()].grant)
     }
-    /// Cleaning a value of row `id` does something (FAIL-8).
     fn needs_drop(&self, id: TypeId) -> bool {
         self.recipes[id.index()].drop.is_some()
     }
-    /// Cleaning a value of row `id` may run a finalizer; a resource without one is
-    /// cleaned mechanically (FAIL-13). Rows reach themselves through sequences and
-    /// maps, so each row is visited once.
     fn runs_code(&mut self, id: TypeId) -> bool {
         self.cleanup_code(id, true)
     }
@@ -795,8 +722,6 @@ impl Emitter {
         seen.insert(id);
         let mut work = vec![id];
         while let Some(id) = work.pop() {
-            // A rigid row may acquire a finalizer at materialization. Keep its
-            // failure successor in the once-checked template.
             if rigid_may_run && self.generic_names.contains_key(&id) {
                 return true;
             }
@@ -818,7 +743,6 @@ impl Emitter {
         }
         false
     }
-    /// The byte size of a value of row `id` where it is held, whose recipe exists.
     fn size(&self, id: TypeId) -> u64 {
         held_size(
             self.module.types[id.index()].repr,
@@ -827,7 +751,6 @@ impl Emitter {
         )
         .expect("only fixed layouts are carried")
     }
-    /// The size and alignment of row `id`'s fields laid out together (a resource's block).
     fn block(&self, id: TypeId) -> (u64, u64) {
         match &self.recipes[id.index()].layout {
             Layout::Fixed(f) => (f.size, f.align),
@@ -836,14 +759,12 @@ impl Emitter {
     }
 }
 
-/// A clone body's: `(&view row from, &mut row to)`, failing with `Capacity` (MEM-17).
 fn clone_body_signature(row: TypeId) -> Signature {
     let place = PlaceTy::Declared(row);
     let [from, to] = [Loan::View, Loan::Mut].map(|loan| Param::Address { place, loan });
     Signature::new(vec![from, to], vec![], None)
 }
 
-/// A finalizer's: a resource's block lent mutably, or an own row's place.
 fn finalizer_signature(e: &mut Emitter, row: TypeId) -> Signature {
     let param = if e.module.types[row.index()].repr == LRepr::Resource {
         let Ty::Ptr(pt) = e.node_ptr(FieldTy::Inline(TypeRef(row.0))) else {
@@ -870,8 +791,6 @@ fn is_float(ty: TyId) -> bool {
     matches!(scalar_kind(ty), Some(Scalar::F32 | Scalar::F64))
 }
 
-/// The [`hirsel_core_ir::CLOSED`] index of a core function on LANG-20's closed
-/// list: reaching it refuses a constant's initialiser.
 pub(crate) fn closed(path: &DefPath) -> Option<u8> {
     if !path.package_is("core", "1") {
         return None;
@@ -883,8 +802,6 @@ pub(crate) fn closed(path: &DefPath) -> Option<u8> {
 }
 
 impl Program<'_> {
-    /// PROG-3: the entry's parameters are unmarked capability types or `Args`, and its
-    /// result is `Result[(), E]`.
     fn check_entry(&self, fd: &FnDecl, refusals: &mut Vec<crate::Refusal>) {
         let core = |t: TyId, names: &[&str]| match self.types.kind(t) {
             TyKind::Adt(d, args) => {
@@ -915,68 +832,47 @@ impl Program<'_> {
     }
 }
 
-/// A local's value: an immutable binding holds its value, a `let mut` binding a slot.
 #[derive(Clone, Copy)]
 enum Binding {
     Value(Option<ValueId>),
     Slot(Option<AddressId>),
 }
-/// One row of the slot table (ownership.md, Checker state).
 #[derive(Clone, Copy)]
 struct Var {
     ty: TyId,
     binding: Binding,
     origin: Origin,
     avail: Avail,
-    /// Where its availability last changed.
     at: NodeId,
-    /// Declaration order, so a loop tells the slots declared outside it (OWN-17).
     born: u32,
     depth: u32,
-    /// Lexical activation that owns this slot, preserved through scoped captures.
     frame_level: u32,
-    /// It reached maybe at a join (OWN-18).
     flagged: bool,
-    /// Freeze and reservation records naming it; with none, no record is searched.
     holds: u32,
-    /// How it is cleaned, when it owns a value that needs cleanup.
     own: Option<cleanup::Own>,
-    /// The immutable provenance fact; zero has no allocated set.
     anchors: anchors::Fact,
-    /// A borrowed mut parameter, including an alias captured by a nested callback.
     mut_anchor: bool,
-    /// The possible scrutinee projections of a mutable pattern binding (OWN-15).
-    /// The selected branch supplies its address. Each projection also bounds
-    /// the anchors the arm may store there.
-    /// The range indexes `Patterns::loans`.
     lent: PoolRange<(Place, anchors::Fact)>,
 }
 
-/// A place and its type.
 #[derive(Clone, Copy)]
 struct At {
     place: Place,
     ty: TyId,
-    /// Reached through a view or a region value, so never written (OWN-12).
     shared: bool,
 }
 
-/// What a use of a place does (OWN-6, OWN-7, OWN-8).
 #[derive(Clone, Copy)]
 enum Use {
-    /// A value position: a move when the type moves, else a copy.
     Value,
-    /// `take p`.
     Take,
     View(Hold),
     Mut(Hold),
 }
 
-/// Per-slot scratch of one join or loop check, found by generation, never cleared.
 #[derive(Clone, Copy)]
 struct Acc {
     avail: Avail,
-    /// An edge's site for a slot unavailable on it (its `Var.at`): a join keeps it.
     at: Option<NodeId>,
     count: u32,
     merge: u32,
@@ -985,14 +881,11 @@ struct Acc {
     anchors: u32,
 }
 
-/// A block every one of whose predecessors is known only as they are emitted; it is
-/// made at the first edge, so a join no edge reaches is never made.
 #[derive(Default)]
 struct Join {
     block: Option<BlockId>,
     descriptor: Option<u32>,
     anchors: u32,
-    /// The row of the own value its edges carry, which is a temporary after it.
     drop: Option<TypeId>,
     destination: Option<AddressId>,
 }
@@ -1046,45 +939,26 @@ struct Cx<'c, 'a, 'e> {
     versioned: bool,
     steps_in_source: bool,
     func: Option<FuncId>,
-    /// The StaticFn words `code.describe` produced in this body: each one's
-    /// described function, its identity static and that static's length, so a
-    /// `code.identity` or `code.callable` of one reads no descriptor.
     static_fns: HashMap<ValueId, (FuncId, hirsel_core_ir::StaticId, Option<u64>)>,
     descriptor_recipes: templates::IdentityRecipes,
     flow_literals: HashSet<ValueId>,
     shared_flow_holds: &'c [std::sync::OnceLock<(u8, crate::ParamSet)>],
     local_flow_holds: Vec<Option<(u8, crate::ParamSet)>>,
-    /// Each cleaned row's type, for LANG-8's `noalloc_drop`.
     drop_types: HashMap<TypeId, TyId>,
-    /// The growth path is cold (growth.rs).
     growth: growth::Growth,
-    /// The signature a source body's entry was emitted against. A row first mentioned
-    /// by an earlier body may already be sealed to its word carriage; installing the
-    /// body puts this signature back, so the next [`Emitter::seal`] converts the body.
     emitted: Option<SigId>,
     ir_item: ItemId,
-    /// The body is generated (a callable adapter): its code is decided by its
-    /// identity alone, so it carries no source anchors of the body that made it.
     generated: bool,
     cur: Option<BlockId>,
     open: Vec<Inst>,
     open_anchors: Vec<Option<Anchor>>,
     side_buffers: (Vec<Inst>, Vec<Option<Anchor>>),
-    /// Emission stopped: a refusal or a gap was recorded.
     broken: bool,
-    /// The expression being checked, innermost; where a halt is reported.
     node: NodeId,
-    /// Where emission first stopped, or where a live expression of a valued type first
-    /// produced no value. At the end of the body, a halt with no refusal and no gap
-    /// recorded is itself a gap: a body is never accepted with its emission cut short.
     halted: Option<NodeId>,
-    /// The slot table, indexed by binder id.
     vars: Vec<Option<Var>>,
-    /// Availability changes, undone to a mark when a branch ends: (slot, old, old site).
     log: Vec<(u32, Avail, NodeId, Option<u32>, u32)>,
-    /// Join inputs: the slots one incoming edge changed and their states.
     diffs: Vec<(u32, Avail, NodeId, Option<u32>, u32)>,
-    /// Edges to open frames' exits: (frame, start, len) in `diffs`.
     exits: Vec<(usize, u32, u32)>,
     edge_buf: Vec<(u32, u32)>,
     acc: Vec<Acc>,
@@ -1092,30 +966,16 @@ struct Cx<'c, 'a, 'e> {
     merges: u32,
     edges_seen: u32,
     born: u32,
-    /// No path reaches this point (after `break`, `continue`, `return` or a Never call).
     dead: bool,
-    /// Freeze and reservation records, and the steps of their places.
     freezes: Vec<Freeze>,
     steps: Vec<PStep>,
-    /// A place already evaluated for its node: while testing whether an ascription
-    /// denotes it directly, or whether a `copy` operand is plain. The next `place` of
-    /// that node reads it without repeating its indices.
     resolved_operand: Option<(NodeId, At)>,
-    /// The field or index step of a temporary that an enclosing step reads a part
-    /// of: it yields its address, and only the part finally read is copied (OWN-8).
     stepped_temporary: Option<NodeId>,
-    /// LANG-18: while a `?=>` path mapper is applied, its one argument is the
-    /// error payload already in hand: the mapping node, its type and value.
     mapped_error: Option<(NodeId, TyId, Option<ValueId>)>,
-    /// Block depth, and the slots of the open blocks in declaration order.
     depth: u32,
-    /// The type the last expression checked synthesised, before its expected type.
     synth_ty: TyId,
-    /// The synthesised type of the tail of the block being closed; unit without one.
     tail_ty: TyId,
     scope_slots: Vec<u32>,
-    /// MEM-4: the call nodes where a writer call's Result may stand, found on the
-    /// first writer call of the item.
     writer_sites: Option<HashSet<NodeId>>,
     step_scopes: Vec<(u32, u32)>,
     copies: Vec<CopySize>,
@@ -1125,20 +985,13 @@ struct Cx<'c, 'a, 'e> {
     nested: std::collections::BTreeMap<FuncId, GenericTemplate>,
     generated_ordinals: [HashMap<NodeId, usize>; 3],
     call_seq: u32,
-    /// The argument being checked is `list.set_lanes`'s, the one `mut` loan a
-    /// column takes (MEM-24).
     column_mut: bool,
-    /// The call whose copyable view arguments are passed by address rather than
-    /// snapshotted, and the arguments so passed.
     direct_call: Option<(u32, Option<SlotId>)>,
     direct_args: Vec<(usize, TypeId, NodeId)>,
-    /// The open calls whose `mut` argument loans a scalar argument's reads cross (OWN-9).
     scalar_calls: Vec<u32>,
     callable_signatures: HashMap<TyId, callable_abi::CallableAbi>,
     callable_reps: Vec<Rep>,
     callable_regions: Vec<u32>,
-    /// Invocation parameters available while a closure header is being read.
-    /// (resolver slot, declaring callable nesting, formal ordinal, type).
     closure_header_params: Vec<(u32, u32, u32, TyId)>,
     callable_type_depth: u32,
     map_entries: HashMap<(TyId, TyId), maps::MapEntry>,
@@ -1147,77 +1000,51 @@ struct Cx<'c, 'a, 'e> {
     #[cfg(test)]
     key_metadata_builds: usize,
     patterns: patterns::Patterns,
-    /// Reused call workspaces, one for each active nesting level.
     call_scratch: Vec<calls::CallScratch>,
     diagnostic_callee: Option<calls::DiagnosticCallee>,
     discovery: calls::inference::DiscoveryState,
     open_result: Option<Box<types::OpenResult>>,
-    /// The `if` or `match` whose arms are being typed (LANG-11).
     joining: Option<arm_join::Joining>,
-    /// Completed array elements still owned separately during construction.
     array_parts: Vec<ValueId>,
     instance_rows: hashbrown::HashTable<BodyInstance>,
     instance_args: Vec<TyId>,
     binder_at: HashMap<(u32, u32), u32>,
     frames: Vec<Frame>,
     joins: Vec<Join>,
-    /// Per node: 0 unknown, 1 synthesises a type, 2 needs an expected type.
     synth: Vec<u8>,
-    /// The program's entry, which is always `waits` (LANG-8, PROG-3).
     entry: bool,
-    /// The destination a declared result is written to: the entry block's first
-    /// parameter and its place.
     dest: Option<(ValueId, TypeId)>,
     return_place: Option<AddressId>,
     returned_local: Option<(u32, AddressId)>,
-    /// The uninitialized destination offered to this particular expression.
     destination: Option<(NodeId, AddressId, bool)>,
-    /// The `bound` whose body's type is found only by lowering it: the producer of
-    /// that body's value builds the bound's result and writes its payload in place.
     wrapping: Option<Wrapping>,
-    /// A clone body's `to` (MEM-17): its result is built in a local `dest` and moved here on `Ok`.
     clone_to: Option<ValueId>,
-    /// How each type this body names is carried, found once per body.
     reps: HashMap<TyId, Result<Rep, &'static str>>,
-    /// Type kinds under this body's fixed generic bounds, shared with ownership uses.
     kind_cache: HashMap<TyId, (Kind, std::cell::Cell<Option<bool>>)>,
     closed_type_facts: &'c [ClosedTypeFacts],
-    /// The owners of the body, in the order they began (FAIL-8).
     owners: Vec<cleanup::Owner>,
     owner_buf: Vec<cleanup::Owner>,
     retained_owners: Vec<usize>,
     reached_temps: Vec<temporaries::Reached>,
     entry_setup: Vec<Inst>,
-    /// Counts changes of owner and scope state; a failure successor made at one
-    /// state serves every failing instruction until it changes.
     epoch: u64,
     fail_cache: Option<((u64, usize, usize), BlockId)>,
-    /// Emitting failure cleanup: a failing drop appends its cause and cleanup goes on (FAIL-10).
     failing: bool,
-    /// The edge whose cleanup is being emitted (FAIL-9).
     edge: Option<cleanup::Edge>,
-    /// The pending result of the exit edge [`Self::unwind`] cleans next (FAIL-9).
     pending: Option<(AddressBase, TypeId)>,
     out: CoreCheck,
     capture_frame: Option<closures::CaptureFrame>,
-    /// Region tokens passed to the generated callable adapter in its own signature.
     adapter_regions: Vec<(TyId, ValueId)>,
     enclosing_frame: Option<&'e closures::EnclosingFrame<'e>>,
-    /// Resolution, an enclosing closure or a callee's header already has a refusal.
     inherited_refusal: bool,
     has_callback_parameters: bool,
     frame_level: u32,
     descriptors: closures::Descriptors,
     anchors: anchors::Anchors,
     anchor_path: Vec<anchors::Component>,
-    /// Binders of lists that never escape (frame_lists.rs), found at the first
-    /// `let mut` of a new list.
     frame_binders: Option<HashMap<u32, bool>>,
-    /// The frame bytes of each frame-backed list, by its slot.
     frame_slots: HashMap<SlotId, frame_lists::FrameList>,
-    /// Literal copies in an immutable let whose binding is only viewed.
     frame_string_copies: Vec<(NodeId, u64)>,
-    /// The operands a failed `assert(l OP r)` shows (TESTING-2).
     asserts: builtins::AssertCapture,
 }
 
@@ -1227,8 +1054,6 @@ use scratch::CxScratch;
 pub(crate) const SILENT_HALT: &str = "emission halted without a reported reason";
 impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
     fn generated_name(&mut self, kind: GeneratedKind, site: NodeId) -> String {
-        // First visits follow the body's lowering order.
-        // A syntax node is only a key for recognizing a repeat visit.
         let ordinals = &mut self.generated_ordinals[kind as usize];
         let next = ordinals.len();
         let ordinal = ordinals.entry(site).or_insert(next);
@@ -1240,7 +1065,6 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
         format!("{}{suffix}{ordinal}", self.fd.path.0.name)
     }
 
-    // ---- syntax
     #[inline(always)]
     fn kind(&self, n: NodeId) -> NodeKind {
         self.item.tree.node(n).kind
@@ -1263,7 +1087,6 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
         let t = self.item.tree.node(n).token?;
         Some(self.item.tree.tokens[t.0 as usize].kind)
     }
-    /// `ty` as a refusal shows it, each region root by its source name (PROG-7).
     fn shown(&self, ty: TyId) -> String {
         self.shown_in(ty, &self.fd)
     }
@@ -1278,7 +1101,6 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
                 Root::Parameter(i) => function.params.get(i as usize).map(|q| q.name),
                 Root::Generic(i) => function.generics.get(i as usize).map(|g| g.name),
                 Root::Local(b) => binders.get(b as usize).map(|b| b.name),
-                // A callable type's parameters are unnamed: its root is a position.
                 Root::CallableParameter { index, .. } => {
                     s.push_str(&format!("in callable parameter {}", index + 1));
                     return;
@@ -1291,14 +1113,12 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
         crate::decls::shown(&self.p.decls, &self.t, ty, &root)
     }
 
-    // ---- outcomes
     fn refuse(&mut self, rule: &str, n: NodeId, message: impl Into<String>) {
         self.refuse_at(rule, self.span(n), message);
     }
     fn refuse_at(&mut self, rule: &str, span: Span, message: impl Into<String>) {
         self.refuse_from(rule, span, vec![], message);
     }
-    /// A refusal with its causal sites: the earlier constructs it depends on (PROG-7).
     fn refuse_from(
         &mut self,
         rule: &str,
@@ -1310,8 +1130,6 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
         r.causal = causal;
         self.push_refusal(r);
     }
-    /// A refusal with its compared facts: what the program has at `n` and what the
-    /// rule requires there (PROG-7).
     fn refuse_compared(
         &mut self,
         rule: &str,
@@ -1333,8 +1151,6 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
         let site = self.p.site_span(self.at, span);
         self.push_refusal(refusal(rule, site, message).with_comparison(declared, required));
     }
-    /// LANG-3 for a literal that its type does not take: the literal as written, with
-    /// the `-` it is directly under, against the type.
     fn refuse_literal(&mut self, n: NodeId, negate: bool, ty: String, message: String) {
         self.refuse_literal_as("LANG-3", n, negate, ty, message);
     }
@@ -1349,8 +1165,6 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
         let written = format!("{}{}", if negate { "-" } else { "" }, self.token_text(n));
         self.refuse_compared(rule, n, written, ty, message);
     }
-    /// An argument's written mode mark as an OWN-7 fact: `mut`, `view`, `take`, `bytes`,
-    /// or `unmarked`.
     fn written_mode(&self, a: NodeId) -> &'static str {
         match self.kind(a) {
             NodeKind::BytesArgument => "bytes",
@@ -1364,9 +1178,6 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
             _ => "unmarked",
         }
     }
-    /// LANG-9 for a construction argument against its field: the argument as written
-    /// (`label: ` or positional) against the field's form, labelled `name:` when
-    /// `field` names it, positional otherwise.
     fn refuse_label(&mut self, a: NodeId, field: Option<&str>, message: String) {
         let written = if self.kind(a) == NodeKind::LabelledArgument {
             format!("{}:", self.token_text(a))
@@ -1379,8 +1190,6 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
     fn push_refusal(&mut self, mut r: Refusal) {
         crate::cost_scope!("phase", "diagnostics/gaps");
         self.attach_callee_refusal(&mut r);
-        // PROG-8: a construct the resolver refused is not refused again by a
-        // later check of the same site.
         let resolved = &self.p.items[self.at.module as usize][self.at.item as usize].resolution;
         let restated = resolved.diagnostics.iter().any(|d| {
             d.rule == r.rule
@@ -1392,11 +1201,9 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
         }
         self.halt();
     }
-    /// Node `n` of this body as a causal site.
     fn cause(&self, n: NodeId) -> hirsel_core_resolve::Site {
         self.p.site_span(self.at, self.span(n))
     }
-    /// Binder `s`'s declaration as a causal site.
     fn declared_at(&self, s: u32) -> hirsel_core_resolve::Site {
         self.p.items[self.at.module as usize][self.at.item as usize]
             .resolution
@@ -1406,14 +1213,12 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
     fn span(&self, n: NodeId) -> Span {
         self.item.tree.node(n).origin.span
     }
-    /// The operator token of a unary, binary or compound-assignment node `n`.
     fn op_span(&self, n: NodeId) -> Span {
         match self.item.tree.node(n).token {
             Some(t) => self.item.token_span(t),
             None => self.span(n),
         }
     }
-    /// The closing `}` (or `)`) of node `n`.
     fn close_brace(&self, n: NodeId) -> Span {
         let s = self.span(n);
         Span {
@@ -1421,7 +1226,6 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
             end: s.end,
         }
     }
-    /// A construct not built yet; each one is reported once per body.
     fn gap(&mut self, n: NodeId, what: &'static str) {
         crate::cost_scope!("phase", "diagnostics/gaps");
         if !self.out.gaps.iter().any(|g| g.what == what) {
@@ -1435,8 +1239,6 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
         self.broken = true;
         self.cur = None;
     }
-    /// A success projection that reaches a still-rigid parameter follows that
-    /// parameter into its argument, without inventing its Result/Option shape.
     fn payload_argument(&self, mut result: TyId, argument: TyId, mut want: Want) -> Option<Want> {
         for depth in 0..want.payload {
             if result == argument && matches!(self.t.kind(result), TyKind::Param(_)) {
@@ -1456,7 +1258,6 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
         if t == w.ty {
             return;
         }
-        // MEM-6: a published `T in a` is usable as `T in r` when `a` outlives `r`.
         match self.region_fit(t, w.ty) {
             Some(true) => return,
             Some(false) => {
@@ -1491,7 +1292,6 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
             (TyKind::Adt(d, a), TyKind::Adt(e, b))
                 if a == b && is_core_prelude(&self.p.decls[d.index()].path, &["SeqSpan"])
                     && is_core_prelude(&self.p.decls[e.index()].path, &["IndexedSpan"]));
-        // OWN-25: a region value is read where a view of its type is expected.
         let stable = matches!(self.t.kind(w.ty), TyKind::View(x)
             if crate::decls::stable_parameter(&self.p.decls, &self.t, t, *x));
         if t != w.ty
@@ -1522,9 +1322,6 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
         }
     }
 
-    /// MEM-6 outlives, from the lexical nesting and the signature only: `a` is `b`;
-    /// a signature region outlives every region the body opens; a region opened in
-    /// an enclosing block outlives one opened inside it; `where` edges, transitively.
     fn outlives_root(&self, a: Root, b: Root, a_ty: TyId, b_ty: TyId) -> bool {
         if a == b {
             return true;
@@ -1535,7 +1332,6 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
                 let (Some(x), Some(y)) = (self.vars[x as usize], self.vars[y as usize]) else {
                     return false;
                 };
-                // Both are in scope here, so the shallower one's block encloses the other's.
                 (x.frame_level, x.depth) < (y.frame_level, y.depth)
             }
             (a, Root::Local(_)) => signature(a),
@@ -1559,9 +1355,6 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
         }
     }
 
-    // ---- emission
-    /// `Never` has no values (core.md): an expression of it that has not already
-    /// diverged reads a binder no call can bind, so nothing follows it (FORM #31a).
     fn diverge_if_never(&mut self, t: TyId, n: NodeId) {
         if t == NEVER && self.live() {
             self.end(Terminator::Unreachable, Some(n));
@@ -1598,12 +1391,9 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
     pub(super) fn callback_step_to(&mut self, n: NodeId, fail: Option<BlockId>) {
         self.inst(Inst::Step { fail }, n);
     }
-    /// How a value of `ty` is carried, or the gap that says why it is not built: an
-    /// emit step never ends on a representation without naming it (FORM #120).
     fn rep_at(&mut self, ty: TyId, n: NodeId) -> Option<Rep> {
         self.rep(ty).map_err(|what| self.gap(n, what)).ok()
     }
-    /// The row of a value of `ty` held in a place, or the gap `what` (FORM #120).
     fn place_row(&mut self, ty: TyId, what: &'static str, n: NodeId) -> Option<TypeId> {
         match self.rep_at(ty, n)? {
             Rep::Place(id) => Some(id),
@@ -1613,22 +1403,16 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
             }
         }
     }
-    /// `found`, or the gap `what` when it is absent: an emit step that needs it names
-    /// why it stops (FORM #120).
     fn named<T>(&mut self, found: Option<T>, what: &'static str, n: NodeId) -> Option<T> {
         if found.is_none() {
             self.gap(n, what);
         }
         found
     }
-    /// The prelude declaration `name` a built-in is made of, or the gap naming its
-    /// absence (FORM #120).
     fn prelude(&mut self, name: &str, n: NodeId) -> Option<crate::types::DeclId> {
         let found = self.p.core_decl(name);
         self.named(found, "a built-in without the core prelude is not built", n)
     }
-    /// The place a stored value of `ty` takes, or the gap `what`: a zero-sized value
-    /// takes none, so a step that needs one names it (FORM #120).
     fn stored_at(&mut self, ty: TyId, what: &'static str, n: NodeId) -> Option<PlaceTy> {
         let stored = self.rep_at(ty, n)?.stored();
         if stored.is_none() {
@@ -1636,18 +1420,11 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
         }
         stored
     }
-    /// The CoreIR type of a value of `ty`; None for unit, Never and types not built.
     fn ir_ty(&mut self, ty: TyId) -> Option<Ty> {
         self.rep(ty).ok().and_then(|r| r.ty(self.e))
     }
-    /// An address. A resource row's place is the holder of its block pointer, except
-    /// that a pointer value typed by the row, with steps after it, is the block
-    /// (FORM): fields of a resource are reached only through [`Self::fields_of`].
     fn address(&mut self, base: AddressBase, steps: &[Step], ty: PlaceTy, n: NodeId) -> AddressId {
         crate::cost_scope!("phase", "CoreIR emission");
-        // A pointer just emitted for this source position already denotes its
-        // unprojected value address. A projected field or slot can carry a
-        // different layout context even when its PlaceTy matches.
         if steps.is_empty()
             && let AddressBase::Value(v) = base
             && let Some(Inst::Pointer { result, address }) = self.open.last()
@@ -1670,8 +1447,6 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
         self.inst(Inst::Address { address, fail }, n);
         address
     }
-    /// The place of row `id`'s fields for the value at `base` (a place of row `id`):
-    /// the place itself, or for a resource the block its holder points at.
     fn fields_of(&mut self, base: AddressBase, id: TypeId, n: NodeId) -> AddressId {
         if !self.e.by_block(id) {
             return self.address(base, &[], PlaceTy::Declared(id), n);
@@ -1701,10 +1476,6 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
         self.note_pointer(result, address);
         result
     }
-    /// Copy the value of row `id` that `from` points at into place `to` (a move or a
-    /// copy of plain data: the source needs no cleanup afterwards). Owning bytes
-    /// copied into a row that owns nothing, such as a scoped view of an `own fn`,
-    /// are lent: their owner keeps them.
     fn copy_to(&mut self, to: AddressId, from: ValueId, id: TypeId, n: NodeId) {
         let transfer = if !self.e.recipes[id.index()].plain {
             self.consume(Some(from), n);
@@ -1719,8 +1490,6 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
         };
         self.copy_bytes_to(to, from, id, transfer, n);
     }
-    /// Copy the bytes of row `id` that `from` points at into place `to` as a view:
-    /// owning bytes are lent, their owner keeps them.
     pub(super) fn copy_lent(&mut self, to: AddressId, from: ValueId, id: TypeId, n: NodeId) {
         let transfer = if !self.e.recipes[id.index()].plain && !self.e.needs_drop(id) {
             self.consume(Some(from), n);
@@ -1732,8 +1501,6 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
         };
         self.copy_bytes_to(to, from, id, transfer, n);
     }
-    /// Install at `to` the view of the `elem` value at `pointer`: its own bytes, a
-    /// copy nobody cleans (FORM #56).
     pub(super) fn install_view(
         &mut self,
         to: AddressId,
@@ -1759,8 +1526,6 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
         }
         Some(())
     }
-    /// Return `v`, a value of the body's result type: a declared result is written to
-    /// the destination first.
     fn ret(&mut self, v: Option<ValueId>, n: NodeId) {
         if !self.live() {
             return;
@@ -1787,7 +1552,6 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
                     let to = self.return_place.unwrap_or_else(|| {
                         self.address(AddressBase::Value(dest), &[], PlaceTy::Declared(id), n)
                     });
-                    // A view's or plain parameter's result is a copy its owner keeps.
                     if self.lends(self.fd.result, id) {
                         self.copy_lent(to, v, id, n);
                     } else {
@@ -1809,8 +1573,6 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
         let r = PoolRange::push(&mut self.b.pools.values, v);
         self.end(Terminator::Return(r), Some(n));
     }
-    /// A clone body's return (MEM-17): the copy moves to `to`. A refusal in the body
-    /// raised `Capacity` and never reaches here.
     fn clone_return(&mut self, to: ValueId, n: NodeId) {
         let Some((dest, rid)) = self.dest else {
             return self.gap(n, "this clone body's result is not built");
@@ -1842,7 +1604,6 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
         let r = self.b.blocks[blk.index()].params;
         r.get(&self.b.pools.values).unwrap_or_default().to_vec()
     }
-    // ---- the definition
     fn run_row(&mut self, row: Result<(FuncId, SigId), &'static str>, body: NodeId) {
         self.node = body;
         match row {
@@ -1851,8 +1612,6 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
                 self.emitted = Some(sig);
                 let dest = self.e.module.signatures[sig.index()].dest;
                 let sig_params = self.e.module.signatures[sig.index()].params.clone();
-                // The destination first, then the parameters; an address arrives as a
-                // pointer (Body: block 0's parameters).
                 let mut tys = Vec::with_capacity(usize::from(dest.is_some()) + sig_params.len());
                 if let Some(id) = dest {
                     tys.push(self.e.decl_ptr(id));
@@ -1974,17 +1733,13 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
                 written_parameters.push((parameter_index, slot, pd.ty, pd.mode));
             }
         }
-        // A formal whose written type names anchors (`take b: Body in input`) has
-        // that anchor set (OWN-19), which may name a later parameter.
         for (index, slot, ty, mode) in written_parameters {
             self.written_parameter_anchors(index, slot, ty, mode);
         }
-        // A refused signature type leaves nothing to bind: check the body, build none.
         if mentions_error(&self.t, self.fd.callable) {
             self.inherited_refusal = true;
             self.halt();
         }
-        // A clone body builds its result in a local destination (`clone_return`).
         if self.fd.clone_of.is_some() && self.live() {
             self.clone_to = entry_params.get(k).copied();
             if let Ok(Rep::Place(id)) = self.rep(self.fd.result) {
@@ -1993,8 +1748,6 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
                 self.dest = Some((at, id));
             }
         }
-        // FAIL-17: an activation of source code is refused at its entry, after
-        // its parameters are bound and before any of its code runs.
         if self.steps_in_source && self.live() {
             let fail = self.fail_to(body);
             self.inst(Inst::StackCheck { fail }, body);
@@ -2005,8 +1758,6 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
         if let Some((dest, id)) = self.dest
             && !self.is_view(self.fd.result)
             && !matches!(self.rep(self.fd.result), Ok(Rep::Scalar(_)))
-            // A rigid numeric result has only a template destination. Every
-            // closed signature returns it as a scalar.
             && !matches!(*self.t.kind(self.fd.result), TyKind::Param(i)
                 if self.params[i as usize] & (INTEGER | FLOAT) != 0)
         {
@@ -2037,8 +1788,6 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
         }
     }
 
-    /// A partial aggregate in the result place must not overlap another return
-    /// from one of its fields. A nested function has its own result place.
     fn may_return(&self, n: NodeId) -> bool {
         match self.kind(n) {
             NodeKind::Return | NodeKind::Try => true,
@@ -2118,14 +1867,10 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
             .1
     }
 
-    /// A partial expectation guides the expression's parts. The expression
-    /// and its joins keep the type they find for the enclosing call to unify.
     fn fixed_want(&self, want: Want) -> bool {
         want.payload == 0 && !has_hole(&self.t, want.ty)
     }
 
-    /// Check `n` against `want` when given; a construct that passes `want` inward checks
-    /// it there and returns `want`'s type, so the outer check here passes.
     fn expr(&mut self, n: NodeId, want: Option<Want>) -> (TyId, Option<ValueId>) {
         self.out.counts.nodes += 1;
         let want = want.filter(|w| w.ty != HOLE);
@@ -2134,8 +1879,6 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
             return (ERROR, None);
         }
         let want = want.filter(|w| !has_hole(&self.t, w.ty));
-        // A concrete expression already carrying its expected non-view type
-        // needs no payload projection, callable conversion or view load.
         if let Some(w) = want
             && w.payload == 0
             && t == w.ty
@@ -2150,8 +1893,6 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
         {
             t = payload;
             v = value;
-            // A plain payload is copied out: the holder may be a temporary that is
-            // dropped when the statement ends, before the value is read.
             if !self.is_view(t)
                 && self.copies(t)
                 && let Some(from) = v
@@ -2173,8 +1914,6 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
             && self.scoped_callable_view(t, w.ty)
         {
             self.fit_scoped_descriptor(t, v, n);
-            // The owning code/environment pair is already a scoped carrier. Its
-            // owner, including a reached temporary, stays frozen while it is viewed.
             self.anchor_payload(n, w.ty, v);
             if let Some(from) = v {
                 match self.rep(w.ty) {
@@ -2200,7 +1939,6 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
                 if self.plain_view(t, w.ty) {
                     return (w.ty, self.read_plain_view(w.ty, v, n));
                 }
-                // A view kept for a view parameter (OWN-7): a join carrying it owns nothing.
                 let kept = w.view && matches!(self.t.kind(t), TyKind::View(x) if *x == w.ty);
                 (if kept { t } else { w.ty }, v)
             }
@@ -2208,15 +1946,11 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
         }
     }
 
-    /// `n` typed with `want` as its expected type but not coerced to it: the caller
-    /// compares the synthesised type itself (LANG-21's right operand).
     fn expr_hinted(&mut self, n: NodeId, want: Option<Want>) -> (TyId, Option<ValueId>) {
         self.out.counts.nodes += 1;
         self.checked(n, want)
     }
 
-    /// `n` checked and emitted: the single place an expression's value is produced. A
-    /// live expression of a valued type that produced no value marks the body halted.
     fn checked(&mut self, n: NodeId, want: Option<Want>) -> (TyId, Option<ValueId>) {
         if self.out.resource_refusal.is_some() || want.is_some_and(|w| !self.admit_type(w.ty, n)) {
             return (ERROR, None);
@@ -2224,8 +1958,6 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
         if let Some((node, ty, value)) = self.mapped_error
             && node == n
         {
-            // The mapper's argument is the error payload; it is owned here until
-            // the mapper takes it.
             self.mapped_error = None;
             self.temp(ty, value);
             return (ty, value);
@@ -2344,7 +2076,6 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
             NodeKind::Binary => self.binary(n, want),
             NodeKind::Call => self.call(n, want),
             NodeKind::Error => {
-                // The parser refused it already.
                 self.halt();
                 (ERROR, None)
             }
@@ -2360,7 +2091,6 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
             _ => self.gap_ty(n, "expression form is not built"),
         }
     }
-    /// A place in a value position: moved when its type moves, else copied (OWN-6).
     fn place_value(&mut self, n: NodeId, want: Option<Want>) -> (TyId, Option<ValueId>) {
         match self.value_place(n, want) {
             Ok(Some(at)) => {

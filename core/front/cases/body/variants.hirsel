@@ -1,7 +1,3 @@
-// Variants are written bare and selected by the expected type (LANG-7), built with
-// their case set and payload stored at the case's field (FORM v1b); `main`'s
-// `Result[(), Exit]` goes through its destination. Checked here as well formed; the
-// M1 runner runs the exit status natively.
 // expect: accept
 pub fn main() -> Result[(), Exit] {
     pick(false)

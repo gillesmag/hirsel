@@ -1,11 +1,3 @@
-//! Layout recipes: computed once per declared shape (ARCH "Runtime and layout").
-//!
-//! Own, resource, fixed-layout region blocks and scoped types use native offsets
-//! and either direct or niche variant tags. Own fields are placed by decreasing
-//! alignment and size. A variant payload may move its niche carrier to fit
-//! other cases around the tag. Compact types use the byte-aligned blob layout
-//! of MEM-9..12 with constant or relative field positions.
-
 use std::cmp::Reverse;
 mod carriage;
 mod zero_sizes;
@@ -17,14 +9,10 @@ use crate::shape::{
     Body, Carried, Field, FieldTy, FuncRef, Handle, Repr, Row, Shape, Ty, TypeRef, Width,
 };
 
-/// Native size and alignment of a field slot of this type in a fixed layout.
 pub const POINTER: u64 = 8;
-/// `List`, `String`, `Bytes` carrier: data pointer, length, capacity (u64 each).
 pub const SEQ_CARRIER: u64 = 24;
-/// `own fn` and `scoped fn` carrier: code pointer, environment pointer.
 pub const CLOSURE_CARRIER: u64 = 16;
 
-/// Physical layout of values held in memory. Logical charge-v1 sizes are shared.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum PhysicalLayout {
     #[default]
@@ -64,23 +52,15 @@ impl PhysicalLayout {
 #[derive(Clone, Debug, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Recipe {
     pub layout: Layout,
-    /// charge-v1 logical size (MEM-24): no padding; an own variant is 8 plus its
-    /// largest payload. For a compact type, its constant extent at its declared
-    /// width when it has one, else `None`.
     pub logical_size: Option<u64>,
-    /// No cleanup is needed and the value may be copied bitwise (T2.2).
     pub plain: bool,
-    /// Moving this value transfers at least one region buffer.
     pub has_buffer: bool,
-    /// Present exactly when cleaning a value of the type does anything.
     pub drop: Option<DropRecipe>,
 }
 
-/// Tables share recipes with no row references across modules. Writes use `Arc::make_mut`.
 pub type RecipeRow = std::sync::Arc<Recipe>;
 
 impl Recipe {
-    /// Whether the recipe names a row, so [`Self::map_refs`] may change it.
     pub fn names_row(&self) -> bool {
         let compact = match &self.layout {
             Layout::Compact(set) => set
@@ -96,7 +76,6 @@ impl Recipe {
                 .as_ref()
                 .is_some_and(|drop| drop.fields.iter().flatten().any(|f| f.ty.names_row()))
     }
-    /// Translate a recipe's shape references into the table where it will be used.
     pub fn map_refs(&mut self, mut map: impl FnMut(TypeRef) -> TypeRef) {
         if let Layout::Compact(set) = &mut self.layout {
             for field in set
@@ -136,12 +115,9 @@ pub enum Layout {
     Compact(CompactSet),
 }
 
-/// A compact type's encodings. A compact value held inline or as a link target is
-/// encoded with its holder's width (MEM-9), so a type has one encoding per width.
 #[derive(Clone, Debug, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct CompactSet {
     pub declared: Width,
-    /// Indexed by `Width::index`.
     pub at: [Compact; 3],
 }
 
@@ -154,28 +130,17 @@ impl CompactSet {
     }
 }
 
-/// Where a variant keeps which case it is, and how the case is encoded there. Every
-/// consumer reads a case through [`read_case`] and writes one through [`case_word`];
-/// nothing else interprets a tag word.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Tag {
     pub offset: u64,
-    /// The word's width in bytes: 1, 2 or 4 for a direct tag (the smallest that
-    /// holds the case count); for a niche, the width of the niche it uses (8 for a
-    /// pointer or a capacity).
     pub width: u64,
     pub encoding: Encoding,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Encoding {
-    /// The word is the case ordinal.
     Direct,
-    /// The variant is laid out as case `dataful`'s payload, and every other case is
-    /// in `first..=last` and keeps its data, if any, wholly before or wholly after the
-    /// tag word. Case `c != dataful` is the word
-    /// `start + (c - first)` (mod 2^(8 × width)), a value no payload of `dataful`
-    /// holds; any other word is `dataful`, whose case is written by its payload alone.
+    /// Case `c != dataful` encodes as `start + (c - first) mod 2^(8*width)`; all other patterns mean `dataful`.
     Niche {
         dataful: u32,
         first: u32,
@@ -184,10 +149,6 @@ pub enum Encoding {
     },
 }
 
-/// Bit patterns no valid value of a type holds: `count` values from `start` (mod
-/// 2^(8 × width)) in the `width`-byte little-endian word at `offset`. Each field type
-/// states its own once ([`field_niche`]); a variant with one dataful case spends
-/// some on its other cases (MEM-13 keeps this private).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Niche {
     pub offset: u64,
@@ -196,23 +157,16 @@ pub struct Niche {
     pub count: u64,
 }
 
-/// The arithmetic a consumer reads a case with: the evaluator on words, an engine on
-/// IR values. Values are u64; `below` and `select` treat 0 as false.
 pub trait CaseOps {
     type V: Copy;
     fn constant(&mut self, n: u64) -> Self::V;
-    /// Wrapping.
     fn add(&mut self, a: Self::V, b: Self::V) -> Self::V;
-    /// Wrapping.
     fn sub(&mut self, a: Self::V, b: Self::V) -> Self::V;
     fn and(&mut self, a: Self::V, b: Self::V) -> Self::V;
-    /// Unsigned `a < b`, as 1 or 0.
     fn below(&mut self, a: Self::V, b: Self::V) -> Self::V;
     fn select(&mut self, c: Self::V, yes: Self::V, no: Self::V) -> Self::V;
 }
 
-/// The case ordinal of a variant whose tag word (`tag.width` bytes at `tag.offset`,
-/// zero-extended) is `word`.
 pub fn read_case<O: CaseOps>(tag: &Tag, o: &mut O, word: O::V) -> O::V {
     match tag.encoding {
         Encoding::Direct => word,
@@ -238,8 +192,6 @@ pub fn read_case<O: CaseOps>(tag: &Tag, o: &mut O, word: O::V) -> O::V {
     }
 }
 
-/// The tag word that makes a variant case `case`, or `None` when the case is written
-/// by its payload alone (the dataful case of a niche).
 pub fn case_word(tag: &Tag, case: u32) -> Option<u64> {
     match tag.encoding {
         Encoding::Direct => Some(u64::from(case)),
@@ -255,7 +207,6 @@ pub fn case_word(tag: &Tag, case: u32) -> Option<u64> {
     }
 }
 
-/// [`read_case`] on a word in hand.
 pub fn case_of(tag: &Tag, word: u64) -> u32 {
     struct Words;
     impl CaseOps for Words {
@@ -287,38 +238,25 @@ pub struct Fixed {
     pub size: u64,
     pub align: u64,
     pub tag: Option<Tag>,
-    /// Byte offsets indexed by declaration order: one row for a record, one per case.
     pub offsets: Vec<Vec<u64>>,
-    /// The spare values of the type, for a variant that holds it (the one with the
-    /// most, ties to the lowest offset).
     pub niche: Option<Niche>,
 }
 
-/// Where a compact field starts.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Pos {
-    /// A constant byte offset from the value's start.
     At(u64),
-    /// `plus` bytes after the end of variable field `field` of the same case.
     After { field: u32, plus: u64 },
 }
 
-/// How many bytes a compact field occupies.
 #[derive(Clone, Debug, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Size {
     Fixed(u64),
-    /// `W` count, then `count * stride` bytes: a `FixedSpan`, or a `Text` (stride 1).
     FixedSpan {
         stride: u64,
     },
-    /// `W` count, `W` byte length of the elements, then the elements (MEM-12).
     SeqSpan,
-    /// As `SeqSpan`, then a trailer of `count` `W` offsets, each from the first
-    /// element byte to its element. The stored byte length excludes the trailer;
-    /// the holder's extent includes it.
+    /// Stored byte length excludes the `count * W` offset trailer; holder extent includes it.
     IndexedSpan,
-    /// An inline compact value whose extent is walked by its recipe at the holder's
-    /// width.
     Inline(TypeRef),
 }
 
@@ -332,13 +270,10 @@ pub struct CField {
 pub struct Compact {
     pub width: Width,
     pub tag: Option<Tag>,
-    /// One row for a record, one per case (each case's first field follows the tag).
     pub fields: Vec<Vec<CField>>,
-    /// The extent when every field of every case is fixed and all cases are equal.
     pub fixed_extent: Option<u64>,
 }
 
-/// One owned field a value's cleanup visits, in cleanup order.
 #[derive(Clone, Debug, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct FieldDrop {
     pub field: u32,
@@ -346,65 +281,37 @@ pub struct FieldDrop {
     pub ty: FieldTy,
 }
 
-/// FAIL-8: the finalizer runs first, then fields in reverse declaration order,
-/// then the block is freed and refunded. A row whose cleanup reaches no
-/// finalizer, resource, handle, `own fn`, `Arc`, region reference or block of a
-/// `send` type only frees and refunds to the cleaning task's limits; FAIL-8
-/// leaves that order to SEM-8's as-if rule, so it cleans its fields in
-/// declaration order instead (see `drop_recipe`). A `List` (`Seq`) and an inline array
-/// (`FieldTy::Array`, at the stride `field_size` gives) clean their completed
-/// elements from index 0 up (SEM-9, core.md); a `Map` cleans entry by entry in
-/// insertion order, each key before its value ([`map_entry`]). Those loops are in
-/// the glue built from this recipe. A `Seq` or `Map` with storage then frees it,
-/// refunding round8(capacity × element logical size), resp. round8(capacity ×
-/// (key + value + 16)) (MEM-24), to its own record; capacity 0 has no storage,
-/// whatever its data pointer (a string literal points at static data), so engines
-/// test the capacity, never the pointer.
-///
-/// **Counted cleanup** visits the same order, one step at a time, so a release
-/// yields one descendant at a time and resumes by a cursor of steps taken. Steps,
-/// counted over the visit order: a `Box`, `Rc` or `Arc` field is one step (it
-/// yields its node); a record or `Inline` is its fields' steps in order; a variant
-/// is its active case's; an inline array of n is n times its element's. A `Seq`
-/// or `Map` whose element (key and value) takes c steps is `slots × c + 1` steps,
-/// slot i's steps at `i × c` within it and the last step freeing the storage;
-/// `slots` is its length, read from the carrier, which cleanup does not change
-/// until that last step; a `Seq` of plain elements, `String` included, is so one
-/// step. A row whose recipe has a finalizer (an own row's, FORM v1c) takes
-/// one step for the finalizer, step 0 of the row, then its fields' steps. A
-/// resource, a handle and an `own fn` are one step each. So a cursor names the
-/// same point whichever engine built the glue.
+/// Cleanup tests sequence capacity (not data pointer) because static literals have non-null data with capacity 0.
 #[derive(Clone, Debug, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct DropRecipe {
     pub finalizer: Option<FuncRef>,
-    /// One list for a record, one per case.
     pub fields: Vec<Vec<FieldDrop>>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum LayoutError {
-    /// A type contains itself by value (MEM-13).
-    Cycle { ty: String },
-    /// A field type the declaration's representation does not allow (MEM-9, MEM-17).
+    Cycle {
+        ty: String,
+    },
     Field {
         ty: String,
         field: String,
         why: &'static str,
     },
-    /// A constant extent exceeds the compact width's blob cap (MEM-9).
-    TooLarge { ty: String },
-    /// A compact type that can encode to zero bytes (MEM-9).
-    Empty { ty: String },
-    /// A row whose published [`Carried`] contradicts its body.
-    Carried { ty: String },
-    /// The type needs more than `u64::MAX` logical bytes at this field (OWN-2).
+    TooLarge {
+        ty: String,
+    },
+    Empty {
+        ty: String,
+    },
+    Carried {
+        ty: String,
+    },
     LogicalRange {
         ty: String,
         field: String,
         bytes: u128,
     },
-    /// The native layout needs `bytes` at `field`, past the engine's 64-bit size range
-    /// (`u64::MAX` bytes): a resource refusal of the implementation (PROG-6), not a rule.
     NativeRange {
         ty: String,
         field: String,
@@ -412,7 +319,6 @@ pub enum LayoutError {
     },
 }
 
-/// The smallest tag of u8/u16/u32 that holds `cases` ordinals.
 pub fn tag_width(cases: usize) -> u64 {
     if cases <= 1 << 8 {
         1
@@ -427,7 +333,6 @@ fn checked_align_up(n: u64, a: u64) -> Option<u64> {
     n.div_ceil(a).checked_mul(a)
 }
 
-/// `n` aligned up to `a`, where the result may pass `u64::MAX`.
 fn wide_align_up(n: u128, a: u64) -> u128 {
     n.div_ceil(a.into()) * u128::from(a)
 }
@@ -438,17 +343,13 @@ fn align_up(n: u64, a: u64) -> u64 {
 
 mod budget;
 pub use budget::{ComputeError, compute_budgeted};
-/// Recipes for every shape of a module, indexed like `shapes`.
 pub fn compute(shapes: &[Row]) -> Result<Vec<RecipeRow>, LayoutError> {
     PhysicalLayout::Native64.recipes(shapes)
 }
-/// Compute only the appended shapes. `recipes` describes an unchanged prefix of
-/// `shapes`; neither that prefix nor its references may change between extensions.
-/// A refused suffix leaves the existing recipes intact.
+/// Extends an unchanged prefix of `shapes`; leaves existing recipes intact on error.
 pub fn extend(shapes: &[Row], recipes: &mut Vec<RecipeRow>) -> Result<(), LayoutError> {
     RecipeScratch::default().extend(shapes, recipes)
 }
-/// Reusable traversal storage for appending recipes to an unchanged prefix.
 #[derive(Default)]
 pub struct RecipeScratch {
     physical: PhysicalLayout,
@@ -461,7 +362,6 @@ pub struct RecipeScratch {
     pub(crate) initialized_rows: usize,
 }
 impl RecipeScratch {
-    /// Reset per-table scratch state while keeping backing allocations for reuse.
     pub fn clear(&mut self) {
         self.state.clear();
         self.order.clear();
@@ -474,8 +374,6 @@ impl RecipeScratch {
         }
     }
 
-    /// Compute the new suffix, retaining the prior recipes on refusal. Visit state
-    /// is indexed relative to that suffix; references into the prefix are done.
     pub fn extend(
         &mut self,
         shapes: &[Row],
@@ -484,8 +382,6 @@ impl RecipeScratch {
         self.extend_with(shapes, recipes, |_, make| make().map(RecipeRow::new))
     }
 
-    /// Extend using the caller's owner for layout recipes, with the same dependency
-    /// order and rollback as a direct extension.
     pub fn extend_with(
         &mut self,
         shapes: &[Row],
@@ -564,11 +460,9 @@ struct Computed<'a> {
     effects: &'a std::cell::RefCell<Effects>,
 }
 
-/// Which rows' cleanup can observe its own order, memoized across extensions
-/// (a row's answer depends only on rows it reaches, which never change).
 #[derive(Default)]
 struct Effects {
-    /// Per row: 0 unknown, 1 order-free, 2 effectful.
+    /// 0 unknown, 1 order-free, 2 effectful.
     rows: Vec<u8>,
     pending: Vec<(TypeRef, usize)>,
     targets: Vec<TypeRef>,
@@ -583,13 +477,6 @@ impl Effects {
         self.zero.truncate(len);
     }
 
-    /// Whether cleaning a value of row `root` can observe the order of its steps
-    /// (SEM-8): it reaches a finalizer, a resource, a handle, an `own fn`
-    /// environment, an `Arc` (its releases are task events), a region reference,
-    /// or a block a value of a `send` type owns, which may be charged to another
-    /// task's limit, so its refund is an event (MEM-20). Any other cleanup only
-    /// frees blocks and refunds them to the cleaning task's own limits, which
-    /// nothing runs between, so those steps commute.
     fn effectful(&mut self, shapes: &[Row], root: TypeRef) -> bool {
         let Effects {
             rows,
@@ -607,8 +494,6 @@ impl Effects {
             _ => {}
         }
 
-        // Each pending row retains its parent. A witness proves its path
-        // effectful. Only exhausting every edge proves the closure order-free.
         pending.clear();
         rows[root.index()] = 3;
         pending.push((root, 0));
@@ -685,8 +570,6 @@ enum State {
     Done,
 }
 
-/// Depth is bounded by the number of declared types (each is visited once); an
-/// explicit stack keeps it off the native stack.
 fn visit(
     shapes: &[Row],
     root: TypeRef,
@@ -749,7 +632,6 @@ fn recipe(shapes: &[Row], this: TypeRef, out: &Computed<'_>) -> Result<Recipe, L
         Repr::Compact(w) => compact(shapes, shape, w, out),
         _ => fixed(shapes, shape, this, out),
     }?;
-    // A variant carried as a word is laid out as exactly that word: its tag.
     if let (Body::Variant(_), Carried::Value(t)) = (&shape.body, shape.carried) {
         let word = |f: &Fixed| {
             f.tag
@@ -771,7 +653,6 @@ fn err(shape: &Shape, f: &Field, why: &'static str) -> LayoutError {
     }
 }
 
-/// Own fields are ordered by alignment, size, then declaration ordinal.
 fn field_order(repr: Repr, measured: &[(u64, u64, u64)]) -> Vec<usize> {
     let mut order: Vec<_> = (0..measured.len()).collect();
     if repr == Repr::Own {
@@ -783,7 +664,6 @@ fn field_order(repr: Repr, measured: &[(u64, u64, u64)]) -> Vec<usize> {
     order
 }
 
-/// Offsets remain indexed by declaration ordinal in every recipe.
 fn place_in_order(
     measured: &[(u64, u64, u64)],
     order: &[usize],
@@ -836,7 +716,6 @@ fn fixed(
 ) -> Result<Recipe, LayoutError> {
     let rows = cases(shape);
     let variant = matches!(shape.body, Body::Variant(_));
-    // (size, align, logical) per field, per case.
     let get = |t: TypeRef| done(out, t);
     let mut measured = Vec::with_capacity(rows.len());
     for row in &rows {
@@ -927,13 +806,10 @@ pub use map_entry::{MapEntry, map_entry};
 mod measure;
 use measure::{logical_size, measure};
 
-/// Native size, native alignment and logical size of an own-held field of type `ty`
-/// whose shape is already accepted: what drop glue needs for an array's stride.
 pub fn field_size(shapes: &[Row], recipes: &[RecipeRow], ty: &FieldTy) -> (u64, u64, u64) {
     held_size(shapes, recipes, Repr::Own, ty)
 }
 
-/// [`field_size`] of a field held by a value whose representation is `holder`.
 pub fn held_size(
     shapes: &[Row],
     recipes: &[RecipeRow],
@@ -943,9 +819,6 @@ pub fn held_size(
     PhysicalLayout::Native64.held_size(shapes, recipes, holder, ty)
 }
 
-/// The columns of `Columns(row)` storage, in field order: the front end gives a
-/// `Columns` edge only to an own record row with fields, and stores each field in
-/// its own column (a `Seq` edge holds every other row).
 pub fn columns<'s>(shapes: &'s [Row], row: &'s FieldTy) -> Vec<&'s FieldTy> {
     if let FieldTy::Inline(t) = row
         && let Body::Record(fields) = &shapes[t.index()].body
@@ -956,10 +829,6 @@ pub fn columns<'s>(shapes: &'s [Row], row: &'s FieldTy) -> Vec<&'s FieldTy> {
     vec![row]
 }
 
-/// Each column of `Columns[T]` storage with its native stride (see [`columns`]).
-/// Column `k` of a block of capacity `c` starts at the sum, over the columns
-/// before it, of `c × stride` rounded up to 8; the block is that sum over all of
-/// them. Its charge is `Seq(T)`'s, `c × logical(T)` rounded up to 8 (MEM-24).
 pub fn column_strides(shapes: &[Row], recipes: &[RecipeRow], row: &FieldTy) -> Vec<(FieldTy, u64)> {
     columns(shapes, row)
         .into_iter()
@@ -967,8 +836,6 @@ pub fn column_strides(shapes: &[Row], recipes: &[RecipeRow], row: &FieldTy) -> V
         .collect()
 }
 
-/// SEM-4: a `List` of a zero-sized element has no element storage (its capacity is
-/// 2^64 - 1 from creation and nothing is admitted), so it has nothing to clean.
 pub fn storage_free(shapes: &[Row], ty: &FieldTy) -> bool {
     matches!(ty, FieldTy::Seq(e) | FieldTy::Columns(e) if ZeroSizes::default().field(shapes, e))
 }
@@ -982,35 +849,18 @@ fn needs_drop(shapes: &[Row], ty: &FieldTy, out: &Computed<'_>) -> bool {
     )
 }
 
-/// How the block an owning edge points at is cleaned, which fixes the native prefix it
-/// needs (crate `hirsel-core-ir`, "Cleanup classes").
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum Cleanup {
-    /// Cleaning the block drops nothing: a free alone, nothing to resume, no frame.
     Terminal,
-    /// A non-terminal `Box`, `Rc` or `Arc` payload: one fixed-size root whose recipe,
-    /// charge and payload offset the edge's type fixes. Also every `own fn`
-    /// environment: its first word names its own fixed descriptor, since the edge
-    /// does not fix its captures.
     Fixed,
-    /// Non-terminal `Seq` or `Map` storage: its extent is not fixed by the edge.
     Dynamic,
-    /// A `Box`, `Rc` or `Arc` of a resource type: the resource block, with its own
-    /// prefix and cleanup.
     Resource,
 }
 
-/// Whether cleaning the block `edge` owns is a free with nothing to drop
-/// ([`cleanup_class`] is [`Cleanup::Terminal`]).
 pub fn terminal(shapes: &[Row], recipes: &[RecipeRow], edge: &FieldTy) -> bool {
     cleanup_class(shapes, recipes, edge) == Some(Cleanup::Terminal)
 }
 
-/// The cleanup class of the block an owning edge (`Box`, `Rc`, `Arc`, `Seq`, `Map`,
-/// `OwnFn`) points at; `None` for an edge that owns no block. Terminal is a `Box` or
-/// counted payload whose type has no drop recipe, `Seq` storage of elements that need no
-/// drop (`String` and `Bytes` buffers, a `List` of plain elements), or `Map` storage whose
-/// keys and values need none. Derived, never stored.
 pub fn cleanup_class(shapes: &[Row], recipes: &[RecipeRow], edge: &FieldTy) -> Option<Cleanup> {
     let drop = |t: TypeRef| recipes[t.index()].drop.is_some();
     let mut zero = ZeroSizes::default();
@@ -1039,7 +889,6 @@ pub fn cleanup_class(shapes: &[Row], recipes: &[RecipeRow], edge: &FieldTy) -> O
     })
 }
 
-/// Whether a value of `ty` has anything to drop, given which rows have a recipe.
 fn drops(
     shapes: &[Row],
     ty: &FieldTy,
@@ -1073,7 +922,6 @@ fn drop_recipe(
     out: &Computed<'_>,
     this: TypeRef,
 ) -> Option<DropRecipe> {
-    // A resource always cleans its block, cell and grant.
     let any = shape.repr == Repr::Resource || shape.finalizer.is_some();
     let drops = |row: &[Field], offs: &[u64]| {
         row.iter()
@@ -1098,7 +946,6 @@ fn drop_recipe(
             .map(|(row, offs)| drops(row, offs))
             .collect()
     };
-    // Order only needs proving when one case has more than one drop.
     if fields.iter().any(|r| r.len() > 1) && out.effects.borrow_mut().effectful(shapes, this) {
         for row in &mut fields {
             row.reverse();
@@ -1122,9 +969,7 @@ fn compact(
             ty: shape.name.clone(),
         });
     }
-    // The compact encoding is public (MEM-9): a variant's tag is its ordinal, except
-    // MEM-10's optional link, two cases of which one is empty and the other one link,
-    // whose empty case is the zero distance no link holds.
+    // Two-case compact optional link uses a zero distance for its empty case.
     let link_option = match rows.as_slice() {
         [a, b] if matches!(shape.body, Body::Variant(_)) => match (a, b) {
             ([], [f]) if matches!(f.ty, FieldTy::Link(_)) => Some(1),
@@ -1186,7 +1031,6 @@ fn compact(
                 pos = next;
             }
             extents.push(match pos {
-                // The optional link's empty case is its zero word.
                 Pos::At(_) if link_option.is_some() && row.is_empty() => Some(w.bytes()),
                 Pos::At(n) => Some(n),
                 Pos::After { .. } => None,

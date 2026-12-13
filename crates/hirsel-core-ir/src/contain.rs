@@ -1,12 +1,3 @@
-//! Fused scope rows (PACK-12): which `bound bytes`, `bound steps` and `isolate`
-//! rows of a body an engine may run as one runtime call.
-//!
-//! The plan changes no meaning. A fused enter performs its two enters in their
-//! written order at the first row; a fused leave performs its leaves in their
-//! written order at the first row. Only instructions that neither charge,
-//! refund, meter, call nor fail lie between the rows of one group, so no
-//! program can observe that the later rows ran early. Rows on a path that does
-//! not pass a group's first row keep their own runtime call.
 use crate::{Arg, Body, Callee, Inst, RtOp, Terminator, ValueId, ir::for_each_successor};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -18,14 +9,12 @@ pub enum Layer {
     Isolate = 3,
 }
 
-/// The second enter's size: a value defined before the first row, or a constant.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Operand {
     Value(ValueId),
     Const(u64),
 }
 
-/// Two enters run by the first row. `second` is the later row's instruction.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Enter {
     pub first: Layer,
@@ -33,22 +22,15 @@ pub struct Enter {
     pub operand: Operand,
 }
 
-/// Instruction indexes are positions in `Body::insts`.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Plan {
-    /// A first enter row and the enter it also performs.
     pub enters: BTreeMap<usize, Enter>,
-    /// A later enter row and its first row, whose results give its own.
     pub entered: BTreeMap<usize, usize>,
-    /// A first leave row and every layer it leaves, itself first, four bits
-    /// each from the low end ([`Layer`] as its number).
     pub leaves: BTreeMap<usize, u64>,
-    /// Later leave rows: each does nothing when its group's first row ran.
     pub left: BTreeSet<usize>,
 }
 
 impl Plan {
-    /// The number of rows after `first` that its fused leave covers.
     pub fn covered(layers: u64) -> u64 {
         u64::from((64 - layers.leading_zeros()).div_ceil(4)) - 1
     }
@@ -88,8 +70,6 @@ fn leave(body: &Body, inst: &Inst) -> Option<Layer> {
     }
 }
 
-/// An instruction that reads and writes only values and frame memory: it
-/// cannot fail, and no limit, step account or isolate can tell when it ran.
 fn quiet(body: &Body, inst: &Inst) -> bool {
     matches!(
         inst,
@@ -122,10 +102,6 @@ fn defined(inst: &Inst) -> Option<ValueId> {
     }
 }
 
-/// The plan for `body`. `elided` names the byte rows the engine lowers without
-/// a runtime call; they join no group. `apart` names the byte rows at which the
-/// engine may not open or close a step bound (it holds steps paid ahead there,
-/// whose refund belongs to the bound then current); they start no group.
 pub fn plan(body: &Body, elided: &dyn Fn(usize) -> bool, apart: &dyn Fn(usize) -> bool) -> Plan {
     let mut plan = Plan::default();
     if !body.insts.iter().any(|i| leave(body, i).is_some()) {
@@ -174,7 +150,6 @@ pub fn plan(body: &Body, elided: &dyn Fn(usize) -> bool, apart: &dyn Fn(usize) -
             let mut local = BTreeSet::new();
             for (offset, inst) in between.enumerate() {
                 if let Some((second, _, operand)) = enter(body, inst) {
-                    // Past the first block's tail, offsets count the target's rows.
                     let tail = rows.len() - position - 1;
                     if offset < tail || second == first {
                         break;
@@ -208,7 +183,6 @@ pub fn plan(body: &Body, elided: &dyn Fn(usize) -> bool, apart: &dyn Fn(usize) -
             }
         }
     }
-    // Each leave row's next leave row down the one path that follows it.
     let mut next = BTreeMap::new();
     let mut preceded = BTreeSet::new();
     for block in 0..body.blocks.len() {
@@ -262,7 +236,6 @@ pub fn plan(body: &Body, elided: &dyn Fn(usize) -> bool, apart: &dyn Fn(usize) -
         }
         let (mut layers, mut count, mut row) = (0u64, 0u32, first);
         let mut covered = Vec::new();
-        // Sixteen layers fit the word; a longer run starts a new group.
         while count < 16 {
             let layer = match next.get(&row) {
                 Some(&(layer, _)) => layer,
@@ -300,11 +273,6 @@ pub fn plan(body: &Body, elided: &dyn Fn(usize) -> bool, apart: &dyn Fn(usize) -
 mod tests {
     use super::*;
 
-    /// The typed contained call's rows (`bound bytes { bound steps { isolate } }`)
-    /// in CoreIR text: the isolate call's metered step sits between the step
-    /// bound's enter and the isolate's, so only the two bounds' enters fuse; the
-    /// three leaves on the returning path fuse, and the leaves reached from the
-    /// catch and refusal paths are the same rows, which then call for themselves.
     #[test]
     fn a_metered_step_between_enters_ends_the_fused_enter() {
         let module = crate::text::parse(

@@ -1,10 +1,6 @@
-//! Transitivity over `facts.le` and `facts.lt`: the closure's exact
-//! single-round join, and a search for one goal past its cap.
-
 use super::lemmas::{Rel, Term, ValueFacts};
 use std::collections::BTreeSet;
 
-/// Reusable scratch storage for bit-matrix transitivity across closure rounds.
 #[derive(Default)]
 pub(super) struct TransScratch {
     terms: Vec<Term>,
@@ -15,12 +11,6 @@ pub(super) struct TransScratch {
 }
 
 impl ValueFacts {
-    /// Whether a chain of recorded `le`/`lt` pairs proves `a < b`: it leads from
-    /// `a` through an `lt` step to a term `proves_le` puts at or below `b`, or
-    /// through `le` steps only to one `proves_lt` puts below `b`. This is the
-    /// closure's transitivity asked for one goal: the closure stops deriving it
-    /// once `le` passes its pair cap, so without the search an index proof would
-    /// hang on the size of the rest of the body.
     pub(super) fn proves_lt_by_chain(&self, a: Term, b: Term) -> bool {
         let mut seen = BTreeSet::new();
         let mut todo = vec![(a, false)];
@@ -85,11 +75,6 @@ fn join_edge(rel: &Rel, a: Term, b: Term, out: &mut Vec<(Term, Term)>) {
     out.extend(outgoing.iter().map(|&(_, y)| (a, y)));
 }
 
-/// Exact single-round transitivity over `facts.le` and `facts.lt`:
-/// - `Le(a, b) && Le(b, c) => Le(a, c)`
-/// - `Le(a, b) && Lt(b, c) => Lt(a, c) && Le(a, c)`
-/// - `Lt(a, b) && Le(b, c) => Lt(a, c) && Le(a, c)`
-/// excluding `a == c` and `(Const, Const)`.
 fn close_transitivity_bitmatrix(facts: &mut ValueFacts, s: &mut TransScratch) -> bool {
     #[cfg(test)]
     super::tests::TRANS_EDGES.update(|n| n + facts.le.len());
@@ -97,8 +82,6 @@ fn close_transitivity_bitmatrix(facts: &mut ValueFacts, s: &mut TransScratch) ->
     let fl_slice = facts.le.flipped_slice();
     let lt_slice = facts.lt.as_slice();
 
-    // Merge the already-sorted left terms (`le_slice`) and right terms
-    // (`fl_slice`) into `s.terms` in O(N) with zero sorting.
     s.terms.clear();
     let (mut i, mut j) = (0usize, 0usize);
     while i < le_slice.len() || j < fl_slice.len() {
@@ -151,7 +134,6 @@ fn close_transitivity_bitmatrix(facts: &mut ValueFacts, s: &mut TransScratch) ->
         return false;
     }
 
-    // All `Val` terms precede all `Const` terms in ascending `Term` order.
     let first_const = s.terms.partition_point(|t| !matches!(t, Term::Const(_)));
     let words = n.div_ceil(64);
     let total_words = n * words;
@@ -160,14 +142,11 @@ fn close_transitivity_bitmatrix(facts: &mut ValueFacts, s: &mut TransScratch) ->
     s.lt_bits.clear();
     s.lt_bits.resize(total_words, 0);
 
-    // Direct-mapped 256-slot term -> index cache avoids `binary_search` on ~95% of terms.
     let mut cache = [u16::MAX; 256];
     for (idx, &t) in s.terms.iter().enumerate() {
         cache[t.term_bit()] = idx as u16;
     }
 
-    // Populate `le_bits`: `le_slice` is sorted by left term, so `ai` advances
-    // monotonically with zero binary searches.
     let mut ai = 0usize;
     for &(a, b) in le_slice {
         while s.terms[ai] < a {
@@ -182,7 +161,6 @@ fn close_transitivity_bitmatrix(facts: &mut ValueFacts, s: &mut TransScratch) ->
         s.le_bits[ai * words + (bi >> 6)] |= 1u64 << (bi & 63);
     }
 
-    // Populate `lt_bits` the same way.
     ai = 0;
     for &(a, b) in lt_slice {
         while ai < n && s.terms[ai] < a {

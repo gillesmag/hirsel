@@ -1,4 +1,3 @@
-//! Foreign declarations (FFI-2, FFI-4 to FFI-7), before body checking or archive admission.
 mod callback;
 pub use callback::CallbackLanes;
 
@@ -79,7 +78,6 @@ impl Marker {
 pub(crate) struct Names {
     interfaces: BTreeMap<DeclId, Site>,
     kinds: BTreeMap<DeclId, Site>,
-    /// Handle kinds of contained modules, whose `foreign.Ptr` is not send (FFI-12).
     contained: BTreeSet<DeclId>,
 }
 
@@ -149,8 +147,6 @@ struct KindUse {
 }
 
 impl Program<'_> {
-    /// A successful make gives the run a release obligation, including when
-    /// retained source never calls that release explicitly.
     pub(crate) fn foreign_release_for(&self, make: usize) -> Option<usize> {
         if !self.index.module_is_foreign(self.fns[make].site.module) {
             return None;
@@ -172,7 +168,6 @@ impl Program<'_> {
         Some((self.decls[declaration.index()].path.clone(), header))
     }
 
-    /// The C ABI of a module whose declarations have passed FFI-2 and FFI-4 to FFI-7.
     pub fn foreign_abi(&self, module: ModuleId) -> Option<Vec<AbiSignature>> {
         if !self.index.module_is_foreign(module) || !self.refusals.is_empty() {
             return None;
@@ -238,8 +233,6 @@ impl Program<'_> {
     }
 
     fn checked_foreign_headers(&self) -> &CheckedHeaders {
-        // The declaration layer stores the source rows. Derive these facts
-        // on first use after restoring an accepted layer.
         self.foreign_headers
             .get_or_init(|| self.foreign_headers().0)
     }
@@ -267,7 +260,6 @@ impl Program<'_> {
                     "a foreign signature is outside the checker, so it promises no `noalloc`",
                 ));
             }
-            // A frozen declaration's ItemRef indexes its publishing request.
             let handle_site = |header| {
                 if function < local_start {
                     header
@@ -312,7 +304,7 @@ impl Program<'_> {
                 continue;
             }
             let Some(interface) = self.foreign_marker_decl(interface_ty, module) else {
-                continue; // The written type owns the FFI-4 diagnostic.
+                continue;
             };
             match interfaces.entry(module) {
                 std::collections::btree_map::Entry::Vacant(entry) => {
@@ -361,8 +353,6 @@ impl Program<'_> {
             }
             let params = &fd.params[1..];
             let release = params.iter().any(|p| p.mode == Mode::Take);
-            // Check the callable result with its roots. Lowering and the C
-            // projection use the value result, which can differ on refused headers.
             let result = match self.types.kind(fd.callable) {
                 TyKind::Fn(_, result, ..) => *result,
                 _ => fd.result,
@@ -523,8 +513,6 @@ impl Program<'_> {
         header
     }
 
-    /// A contained module's handle kinds are marked so that `foreign.Ptr` of one is not
-    /// send: its address names a place in one task's instance (FFI-12, FFI-13).
     fn mark_contained_kinds(&mut self) {
         let base = self.decls.base_len();
         let kinds: Vec<_> = self.foreign_names().contained.iter().copied().collect();
@@ -777,9 +765,6 @@ fn note_kind(
     kind_use.releases += u32::from(release);
 }
 
-/// The bounds mask of a type: `foreign.Ptr[K]` of a contained module's kind K is an address
-/// in one task's instance, so it is not send (FFI-12). As a raw handle it is already neither
-/// shareable nor cross.
 pub(crate) fn contained_mask(decls: &Rows<TypeDecl>, t: &impl TyRead, row: &TyKind) -> u16 {
     match row {
         TyKind::Adt(d, args) if decls[d.index()].role == Some(Role::ForeignHandle) => {

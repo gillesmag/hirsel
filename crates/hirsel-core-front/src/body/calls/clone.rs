@@ -1,8 +1,6 @@
 use super::*;
 
 impl Cx<'_, '_, '_> {
-    /// MEM-17 selects the expected type from the source. Only an ordinary clone
-    /// can select a payload of a Box, Rc or Arc.
     pub(super) fn clone_refusal(
         &self,
         x: TyId,

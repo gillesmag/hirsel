@@ -1,4 +1,3 @@
-// Native oracle: all operations finish with exit 0; the granted directory is empty.
 pub fn main(d: Dir) -> Result[(), Exit] {
     match host.open(d, "missing", Read) {
         Error(NotFound) => {},
@@ -55,8 +54,6 @@ pub fn main(d: Dir) -> Result[(), Exit] {
     Ok(())
 }
 
-// file.md, Positioned I/O: the ordinary cursor stays at 2, and extending the
-// file by a positioned write makes the skipped bytes read back as zeros.
 fn positioned_io(d: Dir) waits {
     let mut f = result.unwrap(host.open(d, "positioned", ReadWrite))
     result.unwrap(host.write_at(mut f, 4, string.as_bytes("Z")))

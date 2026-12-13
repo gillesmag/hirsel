@@ -1,13 +1,7 @@
-//! Liveness of a body's names, defined once. The returnable rewrite, the
-//! capture rewrite ([`crate::capture`]) and a unit image's writer and loader
-//! all read it from here, so a value one of them keeps is a value the others
-//! expect.
-
 use crate::extent::{operands, terminator_uses};
 use crate::{Body, EdgeId, Terminator, ValueId};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// A set of names, one bit each.
 pub type Set = Vec<u64>;
 pub fn has(s: &Set, k: usize) -> bool {
     s[k / 64] >> (k % 64) & 1 == 1
@@ -47,11 +41,6 @@ pub fn params(b: &Body, bi: usize) -> &[ValueId] {
     b.blocks[bi].params.get(&b.pools.values).unwrap_or_default()
 }
 
-/// Names (values, then addresses: value `v` is `v`, address `a` is
-/// `values + a`) live just after each instruction in `wanted`: read on some
-/// path from there before being defined again, on the instruction's own
-/// failure edge included. An instruction's results are among them when
-/// something later reads them.
 pub fn live_after(b: &Body, wanted: &BTreeSet<usize>) -> BTreeMap<usize, Set> {
     let names = b.values.len() + b.addresses.len();
     let words = names.div_ceil(64).max(1);
@@ -77,7 +66,6 @@ pub fn live_after(b: &Body, wanted: &BTreeSet<usize>) -> BTreeMap<usize, Set> {
             let insts = range.get(&b.insts).unwrap_or_default();
             for (k, inst) in insts.iter().enumerate().rev() {
                 if record && wanted.contains(&(first + k)) {
-                    // A site's failure continues with what its fail block needs.
                     let mut after = now.clone();
                     if let Some(f) = inst.fail(b) {
                         join(&mut after, &live_in[f.index()]);

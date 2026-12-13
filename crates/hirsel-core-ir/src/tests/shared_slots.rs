@@ -1,12 +1,5 @@
-//! `share_slots` laws: a body well formed before slot sharing is well formed after
-//! it.
-
 use super::*;
 
-/// Bug: two slots share a home and the `dead` of one still ends it, so the other,
-/// reached without its own `live` on that path, is used after the home's end.
-/// Law: a body well formed before `share_slots` is well formed after it. s1 is
-/// begun on b1 and s0 ends on b2. Their shared home stays live for s1's use in b3.
 #[test]
 pub(super) fn shared_slots_keep_every_use_inside_its_storage() {
     let text = "core v1\nsig g0 = (i32, i32) -> (i32)\ninst n0 = p@0/m/f [] []\nfn f0 = n0 g0 {\n  slot s0 = i32\n  slot s1 = i32\n  addr a0 = s0 : i32\n  addr a1 = s1 : i32\nb0(v0: i32, v1: i32):\n  v2: bool = lt v0, v1\n  branch v2, b1, b2\nb1:\n  live s1\n  jump b3\nb2:\n  live s0\n  address a0\n  store a0, v0\n  v3: i32 = read a0\n  dead s0\n  jump b3\nb3:\n  address a1\n  store a1, v1\n  v4: i32 = read a1\n  dead s1\n  return v4\n}\n";
@@ -17,11 +10,6 @@ pub(super) fn shared_slots_keep_every_use_inside_its_storage() {
     wf::module(&m).expect("sharing keeps it well formed");
 }
 
-/// Bug (4618): s2 is a `lend` copy of s0, valid while s0 is (`Transfer::Lend`),
-/// but s0's last access is that copy, so sharing gave s1 s0's home. s1's write
-/// then left s2's box word stale while it was still walked (`store@1/store`'s
-/// `same_collection`: two `let Some((left, ..)) = collection_slot(..)`).
-/// Law: a body well formed before `share_slots` is well formed after it.
 #[test]
 fn shared_slots_keep_what_a_lend_copy_views() {
     let mut m = load(
@@ -68,11 +56,6 @@ b0(v0: ptr(place t1), v1: ptr(place t1)):
     wf::module(&m).expect("sharing keeps it well formed");
 }
 
-/// Bug (Runtime 9479b, `specialize_unit input: f0: b95: v54`): wf reads every
-/// place in a `lend` copy's destination slot as the copy's source place too. s0
-/// is a `lend` copy of s2 and s1 is begun after s0 ends, so sharing gave s1 s0's
-/// home; the borrow v3 of s1 then died with s2 while still walked.
-/// Law: a body well formed before `share_slots` is well formed after it.
 #[test]
 fn shared_slots_keep_a_lend_copy_destination_apart() {
     let mut m = load(
@@ -239,8 +222,6 @@ b0(v0: ptr(place t1)):
     let recipes = hirsel_core_layout::compute(&m.types).unwrap();
     let after_inputs = crate::extent::forward_inputs(std::borrow::Cow::Borrowed(&m), &recipes);
     let after_moves = crate::extent::forward_moves(after_inputs, &recipes);
-    // Both f1 (mutated wide &take move chain) and f2 (read-only &view with non-escaping view call)
-    // should eliminate all copies and local wide slots.
     for idx in [1usize, 2usize] {
         let body = after_moves.functions[idx].body.as_ref().unwrap();
         assert!(
@@ -251,11 +232,6 @@ b0(v0: ptr(place t1)):
     }
 }
 
-/// Bug (Figments G-145, `session_create_board_entry`): an anchored view call
-/// (`dest view t0 in (0)`, e.g. `string.slice(board_id, 4, 10)`) writes into a
-/// temporary slot in one arm of a `match`, while the other arm writes into a
-/// slot joined into `*v`. `share_slots` must keep the anchored call's destination
-/// apart from the join arm so dropping the anchor later never invalidates `*v`.
 #[test]
 fn shared_slots_keep_anchored_call_dest_apart_from_join_arm() {
     let mut m = load(
@@ -329,9 +305,6 @@ fn f3 = n3 g3 extern
     wf::module(&m).expect("sharing keeps anchored call dest apart from join arm");
 }
 
-/// Law: a region-anchored call (`keep (result from region 0)`) in one arm of a
-/// branch must not share its destination slot with an unrelated slot in the other
-/// arm that survives `region_close`.
 #[test]
 fn shared_slots_keep_region_anchored_call_dest_apart() {
     let mut m = load(

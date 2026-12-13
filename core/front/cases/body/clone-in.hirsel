@@ -1,4 +1,3 @@
-// MEM-17: copy a region value to another region at its original encoding width.
 // expect: run again() = 15
 @compact(u32)
 type Span2 {
@@ -31,8 +30,6 @@ fn make_span2(r: Region, start: u64, end: u64) -> Result[Span2 in r, Capacity] {
     }
 }
 
-// A nested Text keeps the source blob's u16 width but copies only its own
-// encoding. Its 2-byte count plus five bytes of text admit 8 bytes.
 @compact(u16)
 type Label {
     n: u64,
@@ -91,8 +88,6 @@ fn sum(e: Expr) -> u64 {
     }
 }
 
-// The three encodings are 9 bytes each. The clone copies the used 27-byte
-// prefix, admits 32, and keeps the Add root's offset within that prefix.
 // expect: run copy_linked(32) = 7
 // expect: run copy_linked(31) = 3231 used 32
 fn copy_linked(limit: u64) -> u64 {
@@ -118,7 +113,6 @@ fn copy_linked(limit: u64) -> u64 {
     }
 }
 
-// The primary cause of a caught failure, when it is a refused admission.
 fn caught[R](r: Result[Result[R, Causes], Capacity]) -> Option[Capacity] {
     match r {
         Ok(Error(causes)) => {

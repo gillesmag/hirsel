@@ -1,13 +1,9 @@
-//! FAIL-17 facts for a private native body, after layout and before ABI selection.
 use super::*;
 use hirsel_core_layout::{Layout, RecipeRow, Repr};
 use std::borrow::Cow;
 
-/// The largest frame, in bytes of slots, a body may have and still leave out its
-/// `stack_check` (FAIL-17): a leaf of at most this much fits in the engine reserve.
 pub const STACK_LEAF_SLOT_BYTES: u64 = 4096;
 
-/// Total bytes of native slots. A non-fixed slot or overflow rules out elision.
 pub fn frame_slot_bytes(body: &Body, types: &[Row], recipes: &[RecipeRow]) -> u64 {
     body.slots.iter().fold(0u64, |sum, &slot| {
         sum.saturating_add(match slot {
@@ -23,25 +19,12 @@ pub fn frame_slot_bytes(body: &Body, types: &[Row], recipes: &[RecipeRow]) -> u6
     })
 }
 
-/// The most activations an unchecked chain may stack: a body that leaves out
-/// its `stack_check` calls only bodies that leave out theirs, this many deep.
 const STACK_LEAF_FRAMES: u8 = 4;
 
-/// Apply FAIL-17's small-leaf reserve before native failure analysis. Cleanup
-/// that may call a user finalizer keeps its own checked activation.
-///
-/// A body qualifies when everything it can put on the stack is bounded and
-/// small: its own slots plus those of the deepest chain of direct callees
-/// that qualified before it stay within [`STACK_LEAF_SLOT_BYTES`], at most
-/// [`STACK_LEAF_FRAMES`] activations deep. A function on a call cycle never
-/// qualifies, because none of the cycle's members qualifies first, so every
-/// recursion still meets a check.
 pub fn specialize_stack_leaves<'a>(
     mut module: Cow<'a, Module>,
     recipes: &[RecipeRow],
 ) -> Cow<'a, Module> {
-    // Slot bytes and activations of the deepest unchecked chain from each
-    // function this pass discharged.
     let mut chains: Vec<Option<(u64, u8)>> = vec![None; module.functions.len()];
     loop {
         let mut grew = false;

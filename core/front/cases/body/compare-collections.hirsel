@@ -1,5 +1,3 @@
-// SEM-7: Less=1+8+32=41, Equal=2+8+16=26, Greater=4+16+32=52.
-// Compare values, including through Box/Rc/Arc; variants compare ordinals first.
 // expect: accept
 // expect: run arrays() = 412652
 // expect: run lists() = 412652

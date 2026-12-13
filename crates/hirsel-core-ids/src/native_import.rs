@@ -1,8 +1,3 @@
-//! Native import names shared by code generation and module loading.
-
-/// Every runtime symbol loaded code may import and its class, sorted by symbol, given
-/// to the macro `$with` as `symbol Class,` pairs. A host image uses it to take each
-/// row's address.
 #[macro_export]
 macro_rules! native_imports {
     ($with:ident) => {
@@ -497,7 +492,6 @@ macro_rules! native_imports {
     };
 }
 
-/// A compiler-generated reference to a member of the native import registry.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Symbol(&'static str);
 

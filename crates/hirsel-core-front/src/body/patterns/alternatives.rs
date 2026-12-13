@@ -1,5 +1,3 @@
-//! Named alternatives share the same local slots. A selection records its first
-//! match so a successful guard commits the projections it actually inspected.
 use super::*;
 use hirsel_core_ir::SwitchArm;
 
@@ -98,7 +96,6 @@ impl Cx<'_, '_, '_> {
     pub(super) fn bind_alternative(&mut self, id: u32, subject: Subject, mutable: bool) {
         let pat = self.pat(id);
         if self.live() && !self.patterns.choices.contains_key(&id) {
-            // Irrefutable lets and target-selected constant arms can bypass arm tests.
             self.pattern_tests(id, subject, None);
         }
         let choice = self
@@ -129,7 +126,6 @@ impl Cx<'_, '_, '_> {
         let owners = self.owner_mark();
         let mut arm_holds = Vec::new();
         let mut join = None;
-        // Dispatch on the saved selection without charging a second pattern decision.
         let entries = choice.map(|value| {
             let entries: Vec<_> = (0..pat.fields.len).map(|_| self.new_block(&[])).collect();
             let (last, rest) = entries.split_last().unwrap();
@@ -195,8 +191,6 @@ impl Cx<'_, '_, '_> {
                 });
                 self.jump(block, &args, pat.site);
             }
-            // Branch-local owners protect selected fields while omitted fields
-            // are dropped. On success the join takes custody of the bound values.
             self.owners.truncate(owners);
             self.changed();
             arm_holds.extend_from_slice(&self.freezes[holds..]);
@@ -247,8 +241,6 @@ impl Cx<'_, '_, '_> {
             }
             self.own(b.slot, pat.site);
         }
-        // Each branch checked its own simultaneous loans. Outside the choice a
-        // direct access to the scrutinee must respect every possible projection.
         for f in arm_holds {
             self.restore_freeze(f);
         }

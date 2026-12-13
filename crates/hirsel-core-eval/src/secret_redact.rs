@@ -1,16 +1,13 @@
-//! `secret.redactor` (TLS-5, redaction), as native `secret/redact.rs`.
 use super::*;
 use hirsel_core_ids::work_steps::table;
 use hirsel_core_net::secret_redact::{self, Redactor};
 
-/// A Redactor shares the upper half of the Scram range.
 pub(super) const REDACTOR_BASE: u64 = SCRAM_BASE | 1 << 59;
 
 #[derive(Default)]
 pub(super) struct EvalRedactor {
     engine: Redactor,
     secrets: u64,
-    /// Bytes read since the last finish.
     fed: u64,
     pub(super) charges: Vec<(Limit, u64)>,
 }
@@ -47,7 +44,6 @@ impl Machine<'_> {
             return Ok(vec![0, 2, 0, 0]);
         }
         let world = &mut self.host.world;
-        // A dropped Redactor's word names nothing, so the next may take it.
         let last = world.redactors.keys().next_back();
         let id = held.unwrap_or_else(|| last.map_or(REDACTOR_BASE, |last| last + 1));
         let redactor = world.redactors.entry(id).or_default();

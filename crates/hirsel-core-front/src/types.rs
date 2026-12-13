@@ -1,8 +1,3 @@
-//! Types of the check: one interner per program for declarations and signatures, and
-//! a body-local overlay for the types a body makes, so bodies check independently.
-//! A type parameter is `Param(i)`, the i-th generic of the definition being read; it
-//! is rigid (OWN-23) and means nothing outside that definition.
-
 use hirsel_core_ids::published::{Publisher, Table};
 use hirsel_core_layout::{Scalar, Vector};
 use rustc_hash::FxHashMap as HashMap;
@@ -15,7 +10,6 @@ pub use crate::callable::{Callable, Marks};
 )]
 pub struct TyId(pub u32);
 
-/// Index of a type declaration in [`crate::Program::decls`].
 #[derive(
     Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd, serde::Serialize, serde::Deserialize,
 )]
@@ -26,7 +20,6 @@ impl DeclId {
     }
 }
 
-/// A parameter mode (OWN-7).
 #[derive(
     Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, serde::Serialize, serde::Deserialize,
 )]
@@ -39,7 +32,6 @@ pub enum Mode {
 }
 
 impl Mode {
-    /// The mode as source writes it, a compared fact of a mode refusal (PROG-7).
     pub fn keyword(self) -> &'static str {
         match self {
             Mode::View => "view",
@@ -51,7 +43,6 @@ impl Mode {
     }
 }
 
-/// A root in a published signature or a body. Identities are local to the definition.
 #[derive(
     Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, serde::Serialize, serde::Deserialize,
 )]
@@ -59,47 +50,30 @@ pub enum Root {
     Generic(u32),
     Parameter(u32),
     Local(u32),
-    /// The enclosing stable declaration's region (MEM-6).
     Enclosing,
-    /// A callable's invocation parameter, distinguished from lexical function
-    /// parameters. Depth counts intervening callable signatures.
-    CallableParameter {
-        depth: u32,
-        index: u32,
-    },
+    CallableParameter { depth: u32, index: u32 },
 }
 
 #[derive(
     Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, serde::Serialize, serde::Deserialize,
 )]
 pub enum TyKind {
-    /// A type that already produced a refusal; it satisfies every check silently.
     Error,
     Never,
     Unit,
     Scalar(Scalar),
     Tuple(Vec<TyId>),
-    /// An inline array with a literal length (SEM-9).
     Array(TyId, u64),
-    /// A region argument, which is never an ordinary value type.
     Region(Root),
-    /// A stable or scoped type with its explicit root (MEM-6, OWN-20).
     Anchored(TyId, TyId),
-    /// A nominal type: a declaration and its arguments.
     Adt(DeclId, Vec<TyId>),
-    /// `View[T]` (OWN-8).
     View(TyId),
-    /// The i-th type parameter of the definition being read.
     Param(u32),
-    /// A callable signature; parameter and result types are not environment fields.
     Fn(Vec<(Mode, TyId)>, TyId, Marks, Callable),
-    /// A part of a call's expected type not fixed yet; it constrains nothing (LANG-11).
     Hole,
-    /// A first-class vector (SEM-11).
     Vector(Vector),
 }
 
-/// Syntactic properties of an immutable interned type, including its arguments.
 #[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct TypeFlags(u8);
 impl TypeFlags {
@@ -129,7 +103,6 @@ struct TypeEntry {
     flags: TypeFlags,
 }
 
-// Type tables keep one entry per interned type, including every body-local type.
 const _: () = {
     assert!(std::mem::size_of::<TypeEntry>() <= 40);
     assert!(std::mem::align_of::<TypeEntry>() <= 8);
@@ -151,8 +124,6 @@ pub struct Types {
     map: hashbrown::HashTable<(TyId, u64)>,
     #[serde(skip)]
     published_answers: Option<Box<std::sync::Mutex<HashMap<TyKind, Option<TyId>>>>>,
-    /// One past the largest declaration a published kind names: a kind naming
-    /// a later declaration was interned after publication and is not probed.
     published_decls: u32,
 }
 impl Clone for Types {
@@ -287,9 +258,6 @@ impl Types {
         self.find_interned(k, Some(hash))
             .or_else(|| self.find_published(k))
     }
-    /// A kind in the published prefix. Published kinds name only the types and
-    /// declarations published with them, so a kind naming a later one is
-    /// absent without a probe.
     fn find_published(&self, k: &TyKind) -> Option<TyId> {
         let published = self.published_root();
         let types = published.kinds.base_len();
@@ -325,9 +293,6 @@ impl Types {
         }
         published.kinds.find_published_key(k).map(TyId)
     }
-    /// A kind interned in this table or its bases, not in a published prefix:
-    /// an overlay asks its own clone of the base's published kinds. A loop, so
-    /// every intern inlines it; the key hashes once, at the first level with kinds.
     #[inline(always)]
     fn find_interned(&self, k: &TyKind, mut hash: Option<u64>) -> Option<TyId> {
         let mut types = self;
@@ -378,7 +343,6 @@ impl Types {
     pub fn len(&self) -> usize {
         self.base_len + self.kinds.len()
     }
-    /// The first id this table interned itself, past its base's.
     pub(crate) fn own_start(&self) -> usize {
         self.base_len
     }
@@ -393,7 +357,6 @@ pub const UNIT: TyId = TyId(2);
 pub fn scalar(s: Scalar) -> TyId {
     TyId(BOOL.0 + Scalar::ALL.iter().position(|&x| x == s).unwrap() as u32)
 }
-/// The fixed scalar identities assigned by `Types::new`.
 pub(crate) fn scalar_kind(ty: TyId) -> Option<Scalar> {
     Scalar::ALL.get(ty.0.wrapping_sub(BOOL.0) as usize).copied()
 }
@@ -407,7 +370,6 @@ pub(crate) struct CallSubstitution {
     pub known: Option<Option<TyId>>,
 }
 
-/// Recycled backing buffers for [`Local`] across bodies on a worker thread.
 #[derive(Default)]
 pub(crate) struct LocalScratch {
     kinds: Vec<TypeEntry>,
@@ -415,14 +377,11 @@ pub(crate) struct LocalScratch {
     layout_names: HashMap<TyId, String>,
 }
 
-/// The program's types plus the types one body makes.
 pub struct Local<'a> {
     pub base: &'a Types,
     kinds: Vec<TypeEntry>,
     map: hashbrown::HashTable<TyId>,
     layout_names: Option<LayoutNames<'a>>,
-    // Single-binding roots are the common repeated substitution. The memo
-    // follows the arena when a nested body borrows it.
     substitution: Option<(TyId, TyId, TyId)>,
     pub(crate) call_substitution: Option<((TyId, Option<TyId>), CallSubstitution)>,
 }
@@ -524,7 +483,6 @@ impl<'a> Local<'a> {
     }
 }
 
-/// Read access to types, shared by the declaration pass and body checks.
 pub trait TyRead {
     fn kind(&self, t: TyId) -> &TyKind;
     fn mk(&mut self, k: TyKind) -> TyId;
@@ -611,8 +569,6 @@ impl TyRead for Local<'_> {
         {
             return result;
         }
-        // Only roots are memoized. The walk still shifts bound roots at the
-        // depth where it replaces a parameter.
         let result = subst_open(self, ty, args, 0);
         self.substitution = Some((ty, *arg, result));
         result
@@ -646,7 +602,6 @@ impl TyRead for Local<'_> {
     }
 }
 
-/// Replace `Param(i)` by `args[i]`.
 pub fn subst(t: &mut impl TyRead, ty: TyId, args: &[TyId]) -> TyId {
     crate::cost_scope!("phase", "type substitution");
     if ty <= HOLE || args.is_empty() {
@@ -705,8 +660,6 @@ fn subst_open(t: &mut impl TyRead, ty: TyId, args: &[TyId], depth: u32) -> TyId 
     }
 }
 
-/// Replace the root `from` by the root type `to` (a call's Region parameter by the
-/// region its argument names, MEM-6).
 pub fn reroot(t: &mut impl TyRead, ty: TyId, from: Root, to: TyId) -> TyId {
     if !has_region(t, ty) {
         return ty;
@@ -746,7 +699,6 @@ pub fn reroot(t: &mut impl TyRead, ty: TyId, from: Root, to: TyId) -> TyId {
     }
 }
 
-/// Does this type refer to the invocation's region parameter at the given binder depth?
 pub(crate) fn callable_param_root(t: &impl TyRead, ty: TyId, parameter: u32, depth: u32) -> bool {
     match t.kind(ty) {
         TyKind::Region(Root::CallableParameter {
@@ -770,8 +722,6 @@ pub(crate) fn callable_param_root(t: &impl TyRead, ty: TyId, parameter: u32, dep
     }
 }
 
-/// Region holds of a tuple belong to individual output fields. Other result
-/// shapes can carry the hold anywhere in the value (including a variant payload).
 pub(crate) fn region_result_fields(t: &impl TyRead, ty: TyId, parameter: u32) -> Vec<Vec<u32>> {
     fn collect(t: &impl TyRead, ty: TyId, p: u32, path: &mut Vec<u32>, out: &mut Vec<Vec<u32>>) {
         if let TyKind::Tuple(items) = t.kind(ty) {
@@ -789,7 +739,6 @@ pub(crate) fn region_result_fields(t: &impl TyRead, ty: TyId, parameter: u32) ->
     fields
 }
 
-/// Close a function/closure declaration's formal roots over its callable binder.
 pub fn bind_callable_roots(t: &mut impl TyRead, ty: TyId) -> TyId {
     if !has_region(t, ty) {
         return ty;
@@ -797,8 +746,6 @@ pub fn bind_callable_roots(t: &mut impl TyRead, ty: TyId) -> TyId {
     callable_signature_roots(t, ty, 0, RootSubstitution::Bind)
 }
 
-/// Open only the invoked callable binder. Lexical roots and roots bound by a
-/// nested returned callable remain untouched.
 pub fn open_callable_roots(t: &mut impl TyRead, ty: TyId, roots: &[Option<TyId>]) -> TyId {
     if !has_region(t, ty) || roots.iter().all(Option::is_none) {
         return ty;
@@ -947,7 +894,6 @@ fn callable_signature_roots(
     t.mk(TyKind::Fn(ps, new_r, w, k))
 }
 
-/// Whether `ty` names a type parameter anywhere.
 pub fn has_hole(t: &impl TyRead, ty: TyId) -> bool {
     crate::cost_scope!("query", "has hole");
     t.flags(ty).0 & TypeFlags::HOLE != 0
@@ -957,12 +903,10 @@ pub fn has_param(t: &impl TyRead, ty: TyId) -> bool {
     t.flags(ty).0 & TypeFlags::PARAM != 0
 }
 
-/// Whether a part of the type has already been refused or hit a gap.
 pub(crate) fn mentions_error(t: &impl TyRead, ty: TyId) -> bool {
     t.flags(ty).0 & TypeFlags::ERROR != 0
 }
 
-/// Whether `ty` mentions a region root or anchored type anywhere.
 #[inline(always)]
 pub(crate) fn has_region(t: &impl TyRead, ty: TyId) -> bool {
     t.flags(ty).0 & TypeFlags::REGION != 0

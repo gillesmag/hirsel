@@ -1,4 +1,3 @@
-//! Scanner and literal/trivia algorithms extracted from hirsel-lexer; new tokens and rules.
 use crate::*;
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct LexOutput {
@@ -9,9 +8,7 @@ pub struct LexOutput {
 pub fn lex(text: &str, symbols: &mut Symbols) -> LexOutput {
     lex_derived(text, symbols, usize::MAX)
 }
-/// Lex `text` whose bytes from `derived` on are generated (SEM-10's codec items): there a
-/// name may continue with `$`, which no source name has, so a generated name is no name a
-/// program can write or collide with.
+/// Allows `$` in identifiers from `derived` onward so generated names cannot collide with user source.
 pub(crate) fn lex_derived(text: &str, symbols: &mut Symbols, derived: usize) -> LexOutput {
     symbols.reserve_for_source(text.len());
     let mut scanner = Scanner::new(text, symbols, derived);
@@ -57,9 +54,6 @@ struct Scanner<'a, N, const DATA: bool> {
     derived: usize,
     holes: Vec<(usize, usize)>,
 }
-/// Scan borrowed data text without interning its names, retaining canonical
-/// token copies or constructing diagnostic messages. At most one token and one
-/// significant index are added by each call to `next`.
 pub(crate) fn lex_data(
     text: &str,
 ) -> Result<Result<LexOutput, Span>, std::collections::TryReserveError> {
@@ -244,7 +238,6 @@ impl<N: Names, const DATA: bool> Scanner<'_, N, DATA> {
         }
         let start = pos;
         let byte = bytes[pos];
-        // Fast path for the overwhelmingly common cases: identifiers and single-byte punctuation.
         if BYTE_CLASS[byte as usize] == BYTE_IDENT {
             if byte == b'x' && bytes.get(pos + 1) == Some(&b'"') {
                 self.pos += 2;
@@ -436,7 +429,6 @@ impl<N: Names, const DATA: bool> Scanner<'_, N, DATA> {
         while self.bytes.get(end).is_some_and(|&b| name_byte(b)) {
             end += 1;
         }
-        // A closing apostrophe owns a character literal, including malformed ones.
         (self.bytes.get(end) != Some(&b'\'')).then_some(end)
     }
     fn label(&mut self) -> TokenKind {
@@ -454,7 +446,6 @@ impl<N: Names, const DATA: bool> Scanner<'_, N, DATA> {
         TokenKind::Label
     }
     // Keep malformed spellings together through a quote or physical newline.
-    // A byte literal (`byte`) is `b` and a character literal spelling one ASCII scalar.
     fn character_literal(&mut self, byte: bool) -> TokenKind {
         let start = self.pos;
         self.pos += 1 + usize::from(byte);
@@ -555,7 +546,6 @@ impl<N: Names, const DATA: bool> Scanner<'_, N, DATA> {
             TokenKind::LineComment
         }
     }
-    // Every line tokenizes on its own, so a block comment is one invalid token to its line end.
     fn block_comment_refusal(&mut self) -> TokenKind {
         let start = self.pos;
         self.pos += 2;
@@ -568,7 +558,6 @@ impl<N: Names, const DATA: bool> Scanner<'_, N, DATA> {
         );
         TokenKind::Invalid
     }
-    // Exponent and suffix validity is lexical (LANG-3).
     fn number(&mut self) -> TokenKind {
         let start = self.pos;
         let base = if self.starts(b"0x") {
@@ -654,7 +643,6 @@ impl<N: Names, const DATA: bool> Scanner<'_, N, DATA> {
         }
         valid && previous_digit && self.pos > start
     }
-    // Delimiter-counted strings retain their complete source spelling on the tape.
     fn raw_start(&self, bytes: bool) -> Option<usize> {
         let prefix = if bytes {
             b"br".as_slice()
@@ -783,7 +771,6 @@ impl<N: Names, const DATA: bool> Scanner<'_, N, DATA> {
                         TokenKind::FormatStart
                     };
                 }
-                // Leave the newline to the tape and resume on the next line.
                 b'\r' | b'\n' => break,
                 _ => self.literal_unit(bytes),
             }
@@ -810,7 +797,6 @@ impl<N: Names, const DATA: bool> Scanner<'_, N, DATA> {
             TokenKind::String
         }
     }
-    /// One escape or scalar of a quoted literal.
     fn literal_unit(&mut self, bytes: bool) {
         if self.bytes[self.pos] == b'\\' {
             let continuation = matches!(self.bytes.get(self.pos + 1), Some(b'\r' | b'\n'));
@@ -866,7 +852,6 @@ impl<N: Names, const DATA: bool> Scanner<'_, N, DATA> {
             self.error("LANG-3", start, self.pos, "incomplete escape");
             return;
         };
-        // Do not swallow a physical newline into a malformed escape.
         if matches!(byte, b'\r' | b'\n') {
             self.error(
                 "LANG-3",

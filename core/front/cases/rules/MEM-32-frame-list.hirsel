@@ -1,17 +1,8 @@
-// The logical peak for 20 or 40 pushes is below 1000 bytes. Both fit and
-// leave the full bound available after drop, including after heap growth.
-// The reference evaluator also checks refusals at the logical charges.
 // expect: run frame_local(20,1000) = 1901000
 // expect: reference run frame_local(20,300) = 12561720300
 // expect: reference run frame_local(3,31) = 10320310031
 // expect: run frame_local(40,1000) = 7801000
 // expect: reference run frame_local(40,700) = 15124440700
-//
-// Each list below leaves its function by one route, so its storage must outlive the
-// frame that made it; `local(5)` then reuses that frame's stack before the sum is
-// read. Six pushes: sum 15, capacity 8 (64 bytes, a channel 1 * 24 + 64 more), all
-// refunded before the probe: 15 * 10000 + 1000. The lent list first takes 100 in its
-// own function, so the callee grows storage its owner made: (100 + 15) * 10000 + 1000.
 // expect: run escape_return(6) = 151000
 // expect: run escape_field(6) = 151000
 // expect: run escape_capture(6) = 151000
@@ -238,8 +229,6 @@ fn escape_lent(n: u64) -> u64 {
     }
 }
 
-// Eight slots fit in the logical 64-byte bound. If the zero-byte attempt
-// went ahead with elided storage, the second reserve is already satisfied.
 fn grow_under_bound(mut xs: List[u64]) -> bool {
     let refused = bound bytes 0 {
         list.try_reserve(mut xs, 4)
@@ -259,9 +248,6 @@ fn grow_under_bound(mut xs: List[u64]) -> bool {
     }
 }
 
-// OWN-7: the callee's pushes take this list past 128 bytes. The caller reads
-// every retained element. The 32-slot buffer costs at most 256 bytes, and
-// its drop must return the room for the whole bound.
 fn lent_contents() -> u64 {
     let mut xs: List[u64] = list.new()
     list.push(mut xs, 100)
@@ -292,15 +278,11 @@ fn lent_growth() -> bool {
 }
 
 // expect: run lent_growth() = true
-// Taking a lent place directly is refused by OWN-11, but OWN-13 lets replace
-// return its old value. The old 4-slot buffer stays live across the caller's
-// return and a second use of its stack. Its value is 91 and its charge is at most 32.
 fn exchange[T](mut xs: T, take empty: T) -> T {
     replace(mut xs, take empty)
 }
 
 fn extract(mut xs: List[u64]) -> List[u64] {
-    // A move changes physical backing without a new logical admission.
     let old = bound bytes 0 {
         exchange(mut xs, list.new())
     }
@@ -342,8 +324,6 @@ fn push_then_receive(mut xs: List[u64], rx: Receiver[u64]) waits {
     list.push(mut xs, n)
 }
 
-// The first push fills the fourth slot before receive. Reserve after wake asks
-// for 21 slots and growth copies all four values. The caller checks all five.
 fn lent_park(tasks: Tasks) -> u64 waits {
     let (tx, rx): (Sender[u64], Receiver[u64]) = channel.new(1)
     let h = task.spawn(tasks, bytes 4096, take tx, produce)

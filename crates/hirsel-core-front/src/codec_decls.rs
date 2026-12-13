@@ -1,4 +1,3 @@
-//! SEM-10 declaration checks. Schema history never participates in value layout.
 use crate::*;
 use hirsel_core_resolve::{Site, Target};
 use hirsel_core_syntax::{NodeId, NodeKind};
@@ -8,20 +7,14 @@ pub struct CodecDecl {
     pub via: Option<CodecVia>,
     pub removed: Vec<RemovedDecl>,
     pub defaulted_fields: bool,
-    /// A field or variant of the declaration carries a `was` alias.
     pub renamed: bool,
-    /// The stored definition paths the declaration's `was` names, in source order.
     pub was: Vec<String>,
-    /// Parameters conditioning codec, including removed types or the via representation.
     pub params: Vec<u32>,
-    /// The derived maker `D$codec` (EXPANSION section 0), the function `codec.of`
-    /// resolves to at this type; None while the derive skips the type.
     #[serde(with = "hirsel_core_ids::relocate::function::option")]
     pub maker: Option<u32>,
 }
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct CodecVia {
-    /// Checked conversion names, retained with an installed type's declaration.
     pub conversions: Option<[DefPath; 2]>,
     pub ty: TyId,
     pub node: NodeId,
@@ -34,8 +27,6 @@ pub struct RemovedDecl {
     pub fields: Vec<FieldDecl>,
     pub site: Site,
 }
-/// The definition path SEM-10 stores for a declaration: its package name, module
-/// components and name.
 fn stored_path(decl: &TypeDecl) -> String {
     let path = &decl.path.0;
     let mut out = path.package.name.clone();
@@ -46,7 +37,6 @@ fn stored_path(decl: &TypeDecl) -> String {
     out
 }
 impl TypeDecl {
-    /// SEM-10 wire tags count removed variants; runtime tags count only live cases.
     pub fn wire_position(&self, live_case: usize) -> u32 {
         let mut position = live_case as u32;
         if let Some(codec) = self.codec() {
@@ -81,8 +71,6 @@ impl Program<'_> {
         }
     }
 
-    /// Binds each codec declaration of this program to its derived maker, the function
-    /// `<Name>$codec` the syntax derive generated beside it in the same module.
     pub(crate) fn bind_codec_makers(&mut self) {
         let mut makers = rustc_hash::FxHashMap::default();
         for f in self.fns.base_len()..self.fns.len() {
@@ -110,8 +98,6 @@ impl Program<'_> {
         }
     }
 
-    /// Mark generic functions that directly or transitively reference `std.codec.key_of`.
-    /// Only callers of such functions install ordered key-codec hooks on demand.
     pub(crate) fn compute_key_of_uses(&mut self) {
         let own_start = self.fns.base_len();
         if own_start == self.fns.len() {
@@ -292,8 +278,6 @@ impl Program<'_> {
         self.check_shared_paths();
     }
 
-    /// SEM-10: an alias is the name of nothing else in its declaration, and a
-    /// definition's former path is not its own.
     fn check_aliases(&self, d: usize, out: &mut Vec<Refusal>) {
         let decl = &self.decls[d];
         let codec = decl.codec().unwrap();
@@ -360,8 +344,6 @@ impl Program<'_> {
         }
     }
 
-    /// SEM-10: the definitions one codec type writes together have distinct paths,
-    /// counting each definition's own path and every path it `was`.
     fn check_shared_paths(&mut self) {
         let aliased = |decl: &TypeDecl| decl.codec().is_some_and(|c| !c.was.is_empty());
         if !self.decls.own_iter().any(|decl| decl.declared & CODEC != 0)
@@ -424,8 +406,6 @@ impl Program<'_> {
                     if other.is_none_or(|other| other == d) {
                         continue;
                     }
-                    // The alias is refused where it is written when this program
-                    // declares it, and at the type that brings the two together otherwise.
                     let at = if d >= self.decls.base_len() { d } else { root };
                     if refused.insert((at, old.clone())) {
                         out.push(refusal(
@@ -471,8 +451,6 @@ impl Program<'_> {
         if owner.index() != d || xs.len() != params.len() {
             return false;
         }
-        // Match the function's binders to the declaration through Self. A spelling
-        // or binder order has no meaning; an extra bound or repeated binder does.
         let mut t = Local::new(&self.types);
         let mut arguments = vec![ERROR; f.generics.len()];
         for (i, &x) in xs.iter().enumerate() {
@@ -499,8 +477,6 @@ impl Program<'_> {
         }
         for (i, argument) in arguments.iter_mut().enumerate() {
             if *argument == ERROR {
-                // An unused region binder is erased and needs no inference;
-                // an unused type binder cannot be chosen by a codec call.
                 if !f.generics[i].region {
                     return false;
                 }
@@ -520,8 +496,6 @@ impl Program<'_> {
 }
 
 impl Program<'_> {
-    /// Shared tuple codec signatures. The name index avoids demand-decoding the
-    /// published function prefix just to find the three protocol declarations.
     pub(crate) fn tuple_codec_protocol(&self) -> Option<&TupleCodecProtocol> {
         self.tuple_codec_protocol
             .get_or_init(|| self.codec_protocol("emit_with", "take_with", "schema_of"))

@@ -1,16 +1,10 @@
-//! Building a represented function's variant body over its frame row.
-
 use super::*;
 
-/// Builds a variant body.
 struct Build<'a> {
     old: &'a Body,
     n: Body,
-    /// Instructions of the block being built.
     cur: Vec<(Inst, Option<Anchor>)>,
-    /// Each closed block's instructions, laid out in block order at the end.
     done: Vec<Vec<(Inst, Option<Anchor>)>>,
-    /// Original values readable here without a reload, to what to use.
     local: HashMap<ValueId, ValueId>,
     home: HashMap<ValueId, AddressId>,
 }
@@ -33,7 +27,6 @@ impl Build<'_> {
         self.n.addresses.push(AddressInfo { base, steps, ty });
         AddressId(self.n.addresses.len() as u32 - 1)
     }
-    /// The place `steps` into the record at `rec`, typed as `place`, made in the prologue.
     fn in_record(&mut self, rec: ValueId, steps: &[Step], place: PlaceTy) -> AddressId {
         let a = self.address(AddressBase::Value(rec), steps, place);
         self.emit(Inst::Address {
@@ -42,7 +35,6 @@ impl Build<'_> {
         });
         a
     }
-    /// The place of `row`'s field at record offset `offset`, typed as `place`.
     fn field(&mut self, row: &Row, rec: ValueId, offset: u64, place: PlaceTy) -> AddressId {
         let (field, bytes) = row.field(offset);
         if bytes {
@@ -52,14 +44,12 @@ impl Build<'_> {
             self.in_record(rec, &[Step::Field(field)], place)
         }
     }
-    /// A pointer to the place `a`, made in the prologue.
     fn pointer(&mut self, pointees: &mut Vec<Pointee>, a: AddressId) -> ValueId {
         let ptr_ty = intern_pt(pointees, Pointee::Place(self.n.addresses[a.index()].ty));
         let result = self.value(ptr_ty);
         self.emit(Inst::Pointer { result, address: a });
         result
     }
-    /// A pointer to `row`'s field at record offset `offset`, typed as `place`.
     fn at_place(
         &mut self,
         pointees: &mut Vec<Pointee>,
@@ -71,7 +61,6 @@ impl Build<'_> {
         let a = self.field(row, rec, offset, place);
         self.pointer(pointees, a)
     }
-    /// The value of original `v` here: itself, or a reload from its home.
     fn get(&mut self, v: ValueId) -> ValueId {
         if let Some(&x) = self.local.get(&v) {
             return x;
@@ -88,7 +77,6 @@ impl Build<'_> {
         self.local.insert(v, result);
         result
     }
-    /// Original `v` was just defined here.
     fn defined(&mut self, v: ValueId) {
         if let Some(&home) = self.home.get(&v) {
             self.emit(Inst::Store {
@@ -108,7 +96,6 @@ impl Build<'_> {
         self.n.terminators.push(Terminator::Unreachable);
         BlockId(self.n.blocks.len() as u32 - 1)
     }
-    /// End the block being built as `id`.
     fn close(&mut self, id: BlockId, terminator: Terminator, anchor: Option<Anchor>) {
         if self.done.len() <= id.index() {
             self.done.resize_with(id.index() + 1, Vec::new);
@@ -133,7 +120,6 @@ impl Build<'_> {
         self.n.parked_returns.insert(block);
         self.close(block, Terminator::Return(values), None);
     }
-    /// The body, its blocks' instructions in block order.
     fn finish(mut self) -> Body {
         for (id, insts) in std::mem::take(&mut self.done).into_iter().enumerate() {
             let start = self.n.insts.len() as u32;
@@ -162,20 +148,12 @@ fn intern_pt(pointees: &mut Vec<Pointee>, pt: Pointee) -> Ty {
     Ty::Ptr(id)
 }
 
-/// How a variant calls its sites.
 pub(super) struct Calls<'a> {
-    /// The variant and its signature for a represented callee.
     pub(super) variant: &'a dyn Fn(FuncId) -> (FuncId, SigId),
     pub(super) returnable: &'a dyn Fn(RtOp, SigId) -> SigId,
-    /// A transfer target's root, the transfer op, its signature, its function pointer type,
-    /// and whether the root's job is dead once it parks ([`Sizes::job_dead`]).
     pub(super) transfer: &'a dyn Fn(FuncId) -> (FuncId, RtOp, SigId, Ty, bool),
 }
 
-/// The variant of `old` with shape `s`, and for each block of `old` the
-/// block that ends it ([`crate::coverage::Moved`]). A root makes its record
-/// with `FrameRecord`; any other variant takes it as a trailing parameter.
-/// The record is a place of `row`, and every record place is its field.
 pub(super) fn build(
     pointees: &mut Vec<Pointee>,
     old: &Body,
@@ -206,14 +184,11 @@ pub(super) fn build(
         local: HashMap::new(),
         home: HashMap::new(),
     };
-    // Block 0 is the prologue; original block i > 0 keeps its number and the
-    // original entry becomes block `nb`.
     for _ in 0..=nb {
         b.block();
     }
     let map = |x: BlockId| if x.0 == 0 { BlockId(nb as u32) } else { x };
     let u64_ = Ty::Scalar(Scalar::U64);
-    // Prologue: parameters, the record, constants, homes, then the dispatch.
     let mut entry: Vec<ValueId> = params(old, 0).to_vec();
     for inst in &old.insts {
         if hoisted(inst).is_some() {
@@ -244,8 +219,6 @@ pub(super) fn build(
     };
     b.n.blocks[0].params = PoolRange::push(&mut b.n.pools.values, entry);
     let own = b.field(row, rec, 0, PlaceTy::Value(u64_));
-    // The child word a leaf wait writes and a parked callee leaves nonzero:
-    // the area's only word, or the first callee record's own word.
     let word = PlaceTy::Value(u64_);
     let leaf_word = match row.children.keys().next() {
         Some(&g) => {
@@ -255,7 +228,6 @@ pub(super) fn build(
         None => b.field(row, rec, CHILD, word),
     };
     let child_u64 = b.pointer(pointees, leaf_word);
-    // Each callee's record and its own word.
     let mut children: BTreeMap<FuncId, (ValueId, AddressId)> = BTreeMap::new();
     for (&g, &child_row) in &row.children {
         let (field, _) = row.field(s.child_at[&g]);
@@ -269,10 +241,6 @@ pub(super) fn build(
         Site::Leaf(_) | Site::Transfer(_) => leaf_word,
     };
     let zero = b.konst(u64_, 0);
-    // A homed slot is a place in the record; the others stay slots of the frame.
-    // Unescaped whole-slot scalar homes (drop flags, loop indices) stay in local
-    // slots and sync with their record fields across parks and resumes, so the
-    // checker keeps what it knows of them (`slot_checks::shadowed_scalar_slots`).
     let shadowed = slot_checks::shadowed_scalar_slots(old, &s.slot_at, &s.site_slots);
     let mut shadow_addrs: HashMap<usize, (AddressId, AddressId, Ty)> = HashMap::new();
     let mut slot_base = Vec::with_capacity(s.slot_at.len());
@@ -318,7 +286,6 @@ pub(super) fn build(
             size,
         )
     });
-    // Slots and the result place live in the record.
     for info in &mut b.n.addresses[..old.addresses.len()] {
         match info.base {
             AddressBase::Slot(slot) => info.base = slot_base[slot.index()],
@@ -348,7 +315,6 @@ pub(super) fn build(
         b.n.addresses[address.index()].steps = PoolRange::push(&mut b.n.pools.steps, [Step::Deref]);
         saved.insert(address, (evaluated, cell, saved_ptr_ty));
     }
-    // A return copies the result out of the record.
     let dest_out = dest.map(|(d, t, home, _size)| {
         let to = b.address(AddressBase::Value(d), &[], PlaceTy::Declared(t));
         let from = b.address(AddressBase::Value(home), &[], PlaceTy::Declared(t));
@@ -367,8 +333,6 @@ pub(super) fn build(
         b.emit(old.insts[k].clone());
     }
     let skip: BTreeSet<usize> = s.prologue.iter().copied().collect();
-    // A demoted value lives in a frame slot of its own, which the engine can
-    // keep in a register; its place in the record is written only by a park.
     let mut homes = Vec::with_capacity(s.demoted.len());
     for &v in &s.demoted {
         let ty = PlaceTy::Value(old.values[v.index()]);
@@ -382,7 +346,6 @@ pub(super) fn build(
         b.home.insert(v, home);
         homes.push(home);
     }
-    // Each site's kept values in the record, in its list's order.
     let mut kept_at: HashMap<(usize, ValueId), AddressId> = HashMap::new();
     for (&k, values) in &s.kept {
         for &v in values {
@@ -396,8 +359,6 @@ pub(super) fn build(
             kept_at.insert((k, v), in_record);
         }
     }
-    // Copy the values a resume at site `k` reads between their frame slots and
-    // the record.
     let copy_kept = |b: &mut Build, k: usize, to_record: bool| {
         for &v in &s.kept[&k] {
             let (home, in_record) = (b.home[&v], kept_at[&(k, v)]);
@@ -448,7 +409,6 @@ pub(super) fn build(
         address: own,
         mode: ReadMode::Bits,
     });
-    // Resume blocks, one per site, and the dispatch.
     let resume: Vec<BlockId> = sites.iter().map(|_| b.block()).collect();
     let check: Vec<BlockId> = sites.iter().map(|_| b.block()).collect();
     let park: Vec<BlockId> = sites.iter().map(|_| b.block()).collect();
@@ -472,7 +432,6 @@ pub(super) fn build(
         },
         None,
     );
-    // The call a site makes, with its operands mapped by `get`.
     let site_call = |b: &mut Build,
                      call: &CallSite,
                      site: Site,
@@ -537,7 +496,6 @@ pub(super) fn build(
             if hoisted(inst).is_some() || skip.contains(&k) {
                 continue;
             }
-            // A frame slot keeps its extent; a homed or shadowed slot is in use throughout.
             if let Inst::StorageLive { slot } | Inst::StorageDead { slot } = *inst {
                 if !shadowed[slot.index()]
                     && let AddressBase::Slot(slot) = slot_base[slot.index()]
@@ -564,9 +522,6 @@ pub(super) fn build(
                     .unwrap_or_default()
                     .to_vec();
                 if let Site::Transfer(g) = site {
-                    // Hand the job to `g`'s root, then return at once; nothing
-                    // resumes this site, since the task's body is now that root.
-                    // Declined, the call is made as written.
                     let (target, op, signature, fn_ty, dead) = (calls.transfer)(g);
                     let old_args = old_call.args.get(&old.pools.args).unwrap_or_default();
                     let Some(&Arg::Address(job)) = old_args.get(1) else {
@@ -654,8 +609,6 @@ pub(super) fn build(
                 }
                 let e = b.edge(check[i], vec![], false);
                 b.close(current, Terminator::Jump(e), None);
-                // The resume: clear the word, evaluate the needed addresses
-                // again, make the call again.
                 b.local.clear();
                 b.emit(Inst::Store {
                     address: own,
@@ -728,7 +681,6 @@ pub(super) fn build(
                 }
                 let e = b.edge(check[i], vec![], false);
                 b.close(resume[i], Terminator::Jump(e), None);
-                // The check: a parked callee leaves its word nonzero.
                 b.local.clear();
                 let w = b.value(u64_);
                 b.emit(Inst::Read {
@@ -759,7 +711,6 @@ pub(super) fn build(
                 current = post[i];
                 continue;
             }
-            // Operands of an address whose values live in the record.
             if let Inst::Address { address, .. } = *inst {
                 let (values, _) = address_values(old, address);
                 if values.iter().any(|v| b.home.contains_key(v)) {
@@ -866,7 +817,6 @@ pub(super) fn build(
                 }
             }
         }
-        // The terminator, its operands mapped.
         let edge = |b: &mut Build, e: EdgeId| -> EdgeId {
             let old_edge = &old.edges[e.index()];
             let args: Vec<ValueId> = old_edge

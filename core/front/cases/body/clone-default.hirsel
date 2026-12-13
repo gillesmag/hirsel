@@ -42,14 +42,12 @@ fn holder(c: bool) -> u64 {
     string.byte_len(payload) + string.byte_len(joined) + string.byte_len(from_argument)
 }
 
-// A view defaults to what it views: the copy is the owned `Bytes`, not the view.
 fn view_default() -> u64 {
     let xs: List[u8] = [1u8, 2u8, 3u8]
     let raw = clone(list.slice(xs, 1u64, 3u64))
     list.len(raw) + int.widen(raw[0])
 }
 
-// A value of a type parameter defaults to that parameter (MEM-17, LANG-12).
 fn parameter_copy[T: plain](take x: T) -> T {
     let y = clone(x)
     y

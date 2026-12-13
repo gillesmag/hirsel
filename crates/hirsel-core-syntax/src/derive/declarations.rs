@@ -60,7 +60,6 @@ impl<'a> File<'a> {
             _ => Ty::With(self.text(item, n)),
         }
     }
-    /// Every bare type name under `n`.
     fn mentions(&self, item: &Item<'a>, n: NodeId, into: &mut BTreeSet<&'a str>) {
         if self.kind(n) == NodeKind::TypePath {
             into.insert(self.text(item, n));

@@ -97,7 +97,6 @@ pub fn region_view() -> u64 {
 // expect: run map_string() = 7
 // expect: run hidden_log() = 3
 // expect: run region_view() = 1
-// FAIL-16 permits the Log's hidden append to survive the caught failure.
 pub fn fail_log() -> u64 {
     let l: Log[u64] = log.new()
     let n = run(

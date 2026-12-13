@@ -1,8 +1,3 @@
-//! One guard for a loop whose child runs the outer counter's own value each
-//! trip. With the counter rising by one until it equals `n`, trip `j` costs
-//! `child * j` steps and then `latch` steps on its back edge. Entry asks for
-//! room for `n * (child * n + latch)`, which bounds every start. The fast
-//! copy pays each step where it runs, so an exit inside a trip owes nothing.
 use super::*;
 
 /// Counters and step weights stay at or below 2^16. Every product below is
@@ -14,7 +9,6 @@ pub(super) struct Triangle {
     header: usize,
     pub(super) child: usize,
     pub(super) back: EdgeId,
-    /// Body blocks in control order, the child's header and path included.
     path: Vec<usize>,
     inner: BTreeSet<usize>,
     counter: AddressId,
@@ -124,8 +118,6 @@ impl Triangle {
             if child.is_none()
                 && let Some(q) = catalog.get(&at)
             {
-                // The child counts from zero in its own local, one at a time,
-                // and leaves only through its header.
                 let own = q.slot?;
                 let rows = b.blocks[previous].insts.get(&b.insts)?;
                 let first = rows.iter().rev().find_map(|i| match *i {
@@ -158,7 +150,6 @@ impl Triangle {
             let next = match b.terminators[at] {
                 Terminator::Jump(e) if target(b, e) == header => break e,
                 Terminator::Jump(e) => e,
-                // Trip r has run the child by now, so leaving here spends r child trips.
                 Terminator::Branch { yes, no, .. } if child.is_some() => {
                     let (stay, leave) = if inside(target(b, yes)) {
                         (yes, no)
@@ -243,8 +234,6 @@ impl Triangle {
             },
             None,
         ));
-        // At most `n` trips, each at most `child * n + latch` steps. The
-        // guard also holds `n` to CAP, so a granted product never wraps.
         let scaled = if self.child_steps == 1 {
             self.limit
         } else {
@@ -291,8 +280,6 @@ impl Triangle {
                 _ => None,
             })
             .collect();
-        // Each value known to be the outer counter (false) or the child's
-        // counter (true) plus a constant.
         let mut offsets =
             BTreeMap::from([(self.index, (false, 0u64)), (self.child_index, (true, 0))]);
         let mut most = CAP;
@@ -317,8 +304,6 @@ impl Triangle {
                         Some(a)
                     }
                 };
-                // Inside the loop the counter is below n, and inside the child
-                // its counter is below the outer one, so neither sum can wrap.
                 let sum = match *row {
                     Inst::Binary {
                         result,
@@ -388,8 +373,6 @@ impl Triangle {
                         right,
                         fail: None,
                     } if row.can_fail(b) => {
-                        // The flagged form decides. On failure the original
-                        // row raises at its own site.
                         let flagged = match op {
                             BinaryOp::Add => ArithOp::Add,
                             BinaryOp::Sub => ArithOp::Sub,
@@ -467,8 +450,6 @@ impl Triangle {
                                     {
                                         return None;
                                     }
-                                    // The outer counter is at most n - 1 and the
-                                    // child's at most n - 2.
                                     let room = match (offsets.get(&v), constants[v.index()]) {
                                         (Some(&(inner, d)), _) if !inner || in_child => bound
                                             .length
@@ -595,8 +576,6 @@ impl Triangle {
                 vec![],
             ))
         };
-        // The checked header runs once more on the way out through `done`:
-        // it reads the same counter and leaves by its own exit edge.
         let mut blocks = vec![
             BlockPlan {
                 params: vec![],

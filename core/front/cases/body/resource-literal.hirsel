@@ -1,4 +1,4 @@
-// A resource literal is `Result[R, (Capacity, F)]`, F its one field (T1.2, LANG-14):
+// A resource literal is `Result[R, (Capacity, F)]`, F its one field (LANG-14):
 // it goes where that result is expected and is refused where the bare resource is.
 // expect: refuse LANG-11 at 7:18
 // expect: compared LANG-11 at 7:18 | core@1/core/Result[app@1/main/R, (core@1/core/Capacity, u64)] | app@1/main/R

@@ -1,14 +1,5 @@
-//! Tail-transfer eligibility and CoreIR well-formedness validation for
-//! generated returnable variants.
-
 use super::*;
 
-/// Whether the call at instruction `k` of `body` is the last thing its
-/// function does: it cannot fail, it writes its result into the caller's own
-/// result place (directly, or into a slot then copied whole into it), and only
-/// address arithmetic, that copy and a return of no values follow it. Its
-/// caller then holds nothing live across it and passes its result through
-/// unchanged.
 pub(super) fn tail_like(module: &Module, f: &Function, body: &Body, k: usize) -> bool {
     let Inst::Call { call } = body.insts[k] else {
         return false;
@@ -37,7 +28,6 @@ pub(super) fn tail_like(module: &Module, f: &Function, body: &Body, k: usize) ->
     if !bare(to) {
         return false;
     }
-    // The slot the callee writes, when it is not the caller's own place.
     let relay = match body.addresses[to.index()].base {
         AddressBase::Value(v) if v == d => None,
         AddressBase::Slot(slot) => Some(slot),
@@ -112,9 +102,6 @@ pub(super) fn tail_like(module: &Module, f: &Function, body: &Body, k: usize) ->
     }
 }
 
-/// Verify every generated returnable body (including R5/O2 row borrow-word
-/// disjointness on the promoted frame row). Returns `(failed_funcs, failed_roots)`;
-/// when both are empty, every generated body is CoreIR well-formed.
 pub(super) fn verify_variants(
     module: &Module,
     variant: &BTreeMap<usize, (FuncId, SigId)>,

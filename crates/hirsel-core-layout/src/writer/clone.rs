@@ -1,5 +1,3 @@
-//! MEM-17 selects a copy plan from the type. Only a value with backward
-//! links needs the rest of the frozen window to interpret its encoding.
 use super::extent;
 use crate::{Body, FieldTy, RecipeRow, Repr, Row, TypeRef};
 use std::collections::HashSet;
@@ -22,8 +20,7 @@ pub fn locator_target(rows: &[Row], row: TypeRef) -> Option<&FieldTy> {
     }
 }
 
-/// A whole-window plan starts with the reserved value u64::MAX. An extent
-/// table starts with the index of its first width's recipe.
+/// `u64::MAX` selects a whole-window copy; otherwise starts with the first width's extent index.
 pub fn clone_table(rows: &[Row], recipes: &[RecipeRow], row: TypeRef) -> Option<Vec<u8>> {
     let target = locator_target(rows, row)?;
     let mut pending = vec![target];
@@ -48,7 +45,6 @@ pub fn clone_table(rows: &[Row], recipes: &[RecipeRow], row: TypeRef) -> Option<
     extent::table(recipes, target)
 }
 
-/// Source offset, byte count and offset of the clone in its new window.
 pub fn range(
     table: &[u8],
     width: u64,

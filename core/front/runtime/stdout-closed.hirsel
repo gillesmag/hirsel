@@ -1,4 +1,3 @@
-// Native oracle: a stream whose peer was closed (EPIPE) reports Closed, written 0.
 pub fn main(out: Stdout) -> Result[(), Exit] {
     match stdout.write(out, "out") {
         Ok(()) => Error(Exit(status: 1)),

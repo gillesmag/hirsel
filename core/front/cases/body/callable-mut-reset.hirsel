@@ -1,4 +1,3 @@
-// OWN-11 / OWN-21: a call preserves its caller's capture upper bound.
 // expect: run reset_run() = 12
 // expect: run self_run() = 24
 // expect: run part_run() = 25

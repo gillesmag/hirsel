@@ -1,6 +1,5 @@
 use super::*;
 
-/// SEM-11: the operand and result types of each vector operation.
 pub(super) fn simd(
     c: &mut Ctx,
     result: ValueId,

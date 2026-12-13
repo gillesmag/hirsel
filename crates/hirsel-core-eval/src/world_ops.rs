@@ -1,10 +1,6 @@
-//! The world half of the evaluator's engine operations and handle cleanup:
-//! tasks, channels, latests, connections, host and launch state.
 use super::*;
 
 impl Sched {
-    /// One turn's wakes before its pop (native `take_wakes`): cancellations of
-    /// provider-parked tasks, then expired timers in deadline order.
     pub(super) fn take_wakes(&mut self, now: u64) {
         for k in std::mem::take(&mut self.cancels) {
             let r = &mut self.tasks[k];
@@ -120,14 +116,12 @@ impl Machine<'_> {
                 let n = a[0];
                 let charge = charge::task(self.logical(r), n).unwrap_or(u64::MAX);
                 if let Err(room) = self.admit(cur, charge) {
-                    // x stays the caller's
                     return Ok(if unit {
                         vec![0, charge, room]
                     } else {
                         vec![0, room]
                     });
                 }
-                // CONC-15: then x's movable charge against n.
                 let owners = if unit {
                     self.cross_owners(x)
                 } else {
@@ -141,7 +135,6 @@ impl Machine<'_> {
                 if let Some(ci) = cores_idx {
                     self.host.world.cores[ci].available -= 1;
                 }
-                // The child's limit serves the child, the next scheduler record.
                 let lim = Limit::new(n, (!unit).then(|| cur.clone()), self.host.sched.tasks.len());
                 let xb = self.block(self.held(x), None, 0, None);
                 if unit {
@@ -154,9 +147,6 @@ impl Machine<'_> {
                     self.put(xb, &bytes);
                 }
                 let rb = self.block(self.held(r), None, 0, None);
-                // The child's primary cell is part of the spawn's charge to `cur`.
-                // MEM-30: a same-unit child shares the spawner's account; a
-                // helper takes a private grant of half of it.
                 let (step_bounds, steps) = if unit {
                     self.grant_steps(t)
                 } else {
@@ -187,7 +177,7 @@ impl Machine<'_> {
                 if matches!(rc, Carried::Address | Carried::Value(Ty::Vector(_))) {
                     args.push(rb)
                 }
-                args.push(0); // A plain callable's environment.
+                args.push(0);
                 match xc {
                     Carried::Address | Carried::Value(Ty::Vector(_)) => args.push(xb),
                     Carried::Value(t) => args.push(self.load(xb, bytes_of(t))),
@@ -214,7 +204,6 @@ impl Machine<'_> {
                     steps,
                     cores_loan: cores_idx,
                 });
-                // CONC-3: the child is readied at the tail and the parent goes on.
                 child.k = i + 1;
                 let id = self.next_id();
                 self.host.sched.tasks.push(Rec {
@@ -247,7 +236,6 @@ impl Machine<'_> {
             RtOp::Join { r } => {
                 let i = self.child(a[0]);
                 let id = self.host.sched.tasks[i + 1].id;
-                // CONC-6: a cancellation point at entry and at each wait.
                 loop {
                     self.check_cancel(t)?;
                     if self.child_end_taken(i) {
@@ -259,7 +247,6 @@ impl Machine<'_> {
             }
             RtOp::TryJoin { r } => {
                 let i = self.child(a[0]);
-                // Never waits and observes no cancellation; a running child is a poll.
                 if !self.child_end_taken(i) {
                     let id = self.host.sched.tasks[i + 1].id;
                     self.event(JOIN, id, JOIN_RUNNING);
@@ -411,7 +398,6 @@ impl Machine<'_> {
             }
             RtOp::Send { item } => {
                 let i = ((a[0] - CHAN_BASE) / 2) as usize;
-                // CONC-5: a cancellation point at entry and at each wait.
                 loop {
                     self.check_cancel(t)?;
                     match self.publish(i, a[1], item) {
@@ -432,7 +418,6 @@ impl Machine<'_> {
                 let i = ((a[0] - CHAN_BASE) / 2) as usize;
                 let status = self.publish(i, a[1], item);
                 let source = self.site(t);
-                // The send's own event: the turn it may give up can record more after it.
                 let event = self.host.sched.events.as_ref().map(Vec::len);
                 self.event(TRY_SEND, self.chan_id(i), status);
                 if let (Some(event), Some(events)) = (event, &mut self.host.sched.events) {
@@ -597,7 +582,6 @@ impl Machine<'_> {
             RtOp::ResourceOrigin { .. } | RtOp::ReleaseStaticBytes => vec![],
             RtOp::StaticString => vec![a[0], 0],
             RtOp::DropStaticStrings => vec![],
-            // The reference copies every clone at its logical charge (MEM-24).
             RtOp::ShareStaticFrozen => vec![0],
             RtOp::ByteCapacity { .. } => vec![a[0]],
             RtOp::StaticFrozen => vec![a[0], hirsel_core_layout::FROZEN_STATIC_UNCHARGED],
@@ -650,8 +634,6 @@ impl Machine<'_> {
                 self.secret_drop(self.load(at, 8));
                 false
             }
-            // The provider closes the file and ignores the outcome (core.md,
-            // MEM-24); the trace records the close by its handle.
             Handle::HostFile => {
                 let h = self.load(at, 8);
                 if h & LISTING_HANDLE != 0 {
@@ -677,24 +659,16 @@ impl Machine<'_> {
                     return false;
                 }
                 if (PORT_HANDLE..CALL_BASE).contains(&h) {
-                    // A served Dir's file or listing: the server learns by
-                    // Released (FAIL-13).
                     self.port_release(h);
                     return false;
                 }
                 if h >= CALL_BASE || (SERVED_BASE..SERVED_BASE + PORT_GRANT).contains(&h) {
-                    // A dropped Call settles its caller as sealed; a cleaned
-                    // Served end seals its port.
                     self.port_drop(h);
                     return false;
                 }
                 if (CELL_BASE..LISTING_HANDLE).contains(&h) {
-                    // A dropped ClockHand freezes its clock; a dropped
-                    // StopTrigger never stops its process.
                     return false;
                 }
-                // Only the test host's file handles have a common identity
-                // with the native close fixture. Virtual closes settle calls.
                 if let Some(trace) = &mut self.trace {
                     trace.push(h);
                 }
@@ -707,8 +681,6 @@ impl Machine<'_> {
                 false
             }
             Handle::Task => {
-                // CONC-8: cancel the child and wait for its end with cancellation
-                // shielded, then clean its result or chain (native `abandon`).
                 let i = self.child(self.load(at, 8));
                 let id = self.host.sched.tasks[i + 1].id;
                 t.shield += 1;
@@ -721,7 +693,6 @@ impl Machine<'_> {
                     let c = &self.host.children[i];
                     (c.status, c.result, c.r)
                 };
-                // CONC-8: an abandoned handle cleans the result or the chain.
                 let failed = if let Some(item) = self.host.children[i].crossed_result.take() {
                     self.cross_discard(&item, &self.cross_owners(r));
                     false
@@ -793,7 +764,6 @@ impl Machine<'_> {
                 self.event(CLOSE, self.host.chans[i].id, 1);
                 self.wake(Condition::Send(i));
                 let mut failed = false;
-                // CONC-9: last published first; a failure appends and the rest go on.
                 while let Some(bytes) = self.host.chans[i].queue.pop_back() {
                     let tmp = self.block(bytes.len() as u64, None, 0, None);
                     self.put(tmp, &bytes);
@@ -860,7 +830,6 @@ impl Machine<'_> {
         if key & 3 == 2 {
             self.host.world.tls_writes.remove(&(key & !3));
         }
-        // A dropped Hello declines: a served socket's server sees it released.
         self.host.world.tls_hellos.remove(&key);
         self.retire_udp(key);
         if !self.port_socket_part(key, false) && !(PORT_KEYS..2 * PORT_KEYS).contains(&key) {
@@ -868,7 +837,6 @@ impl Machine<'_> {
         }
     }
 
-    /// Join ended child `i`: its result to `to`, or its chain; `[status, causes]`.
     fn joined(&mut self, i: usize, r: TypeId, to: u64) -> X<Vec<u64>> {
         let id = self.host.sched.tasks[i + 1].id;
         let status = self.host.children[i].status;

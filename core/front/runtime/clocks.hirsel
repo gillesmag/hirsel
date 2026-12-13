@@ -1,5 +1,3 @@
-// Native oracle: wall clock is past epoch, monotonic and boot clocks do not
-// decrease, and boot counts at least the elapsed time monotonic counts; exit 0.
 pub fn main(clock: Clock) -> Result[(), Exit] {
     let first = host.mono_ns(clock)
     let boot_first = host.boot_ns(clock)

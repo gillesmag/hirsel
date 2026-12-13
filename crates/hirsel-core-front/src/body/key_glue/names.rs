@@ -1,8 +1,5 @@
-//! The core names of the key glue operations.
 use super::*;
 
-/// The core path (module, name) of every glue operation [`KeyOp::named`] reads:
-/// the core operations a body reaches without a declaration (W5's inventory).
 pub const GLUE_OPERATIONS: [(&str, &str); 17] = [
     ("map", "$key_hash"),
     ("map", "$key_place"),
@@ -24,13 +21,10 @@ pub const GLUE_OPERATIONS: [(&str, &str); 17] = [
 ];
 
 impl KeyOp {
-    /// The glue operation instance row `key` names, if it is glue: its argument rows
-    /// name the operation's type.
     pub fn of(key: &InstanceKey) -> Option<(Self, TypeId)> {
         let op = Self::named(&key.definition)?;
         Some((op, *key.arguments.first()?))
     }
-    /// The operation `definition` names,.
     fn named(definition: &DefPath) -> Option<Self> {
         let d = &definition.0;
         if d.package.name != "core" || !d.name.starts_with('$') {
@@ -59,9 +53,6 @@ impl KeyOp {
     }
 }
 
-/// Whether `definition` is a glue operation: an instance materialised from its
-/// arguments' closures alone ([`crate::body::templates::materialize_glue`]), with no
-/// published definition.
 pub fn is_glue(definition: &DefPath) -> bool {
     KeyOp::named(definition).is_some() || crate::body::codec_glue::is_glue(definition)
 }

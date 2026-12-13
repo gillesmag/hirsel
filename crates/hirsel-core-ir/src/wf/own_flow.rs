@@ -24,8 +24,6 @@ pub(super) fn check(
     Ok(())
 }
 
-/// Per address, whether its type needs cleanup: only computed when some `copy` or
-/// `move` reads a `view` parameter's place, since only that starts a view-derived one.
 pub(super) fn cleaning(
     b: &Body,
     n: &super::own_names::Names,
@@ -58,22 +56,15 @@ pub(super) fn cleaning(
 }
 
 impl Own<'_> {
-    /// Whether place `r` roots at a `view` parameter's place.
     pub(super) fn is_view(&self, r: &Pl) -> bool {
         r.root >= self.slots && r.root < self.roots && self.views[r.root - self.slots]
     }
-    /// The tracked places address `a` reaches: through a join, and under it.
     pub(super) fn reach(&self, a: AddressId) -> impl Iterator<Item = usize> + '_ {
         let under = self.n.addrs[a.index()]
             .iter()
             .filter_map(|r| self.tracked.iter().position(|t| t == r));
         self.hits[a.index()].iter().copied().chain(under)
     }
-    /// A copy into `to` of bytes that may be a view's, or view-derived, makes every
-    /// tracked place it may write whole view-derived. A place that only holds the
-    /// written one (a holder whose field took a view) is not: its drop recipe may
-    /// not drop that field (a `View` field never is). Joins OR the bit; only places
-    /// some drop reaches are tracked, so a chain through an untracked slot is lost.
     pub(super) fn derive(&self, m: &Module, now: &mut [u8], to: AddressId, from: AddressId) {
         let viewed = self.n.addrs[from.index()].iter().any(|r| self.is_view(r))
             || self.hits[from.index()]
@@ -99,8 +90,6 @@ impl Own<'_> {
             }
         }
     }
-    /// Converge and check one component at a time. The proof fixture can keep
-    /// the start states of reached blocks after they have been checked.
     pub(super) fn solve(
         &self,
         m: &Module,
@@ -122,7 +111,6 @@ impl Own<'_> {
             let mut init = Vec::new();
             scratch.reserve(&mut init, width)?;
             init.resize(width, Z);
-            // Borrows are inactive until their call runs; flag reads are stale until read.
             for slot in &mut init[self.base..self.stale_base] {
                 *slot = 0;
             }
@@ -209,8 +197,6 @@ impl Own<'_> {
                 self.acts(m, i, &mut acts);
                 let fail = i.fail(b);
                 if !check && let (Some(f), false) = (fail, matches!(i, Inst::Drop { .. })) {
-                    // A callee owns its `own` arguments from entry: they are
-                    // consumed on its failure edge too (§3.9).
                     edge_buf.copy_from_slice(&now);
                     for a in acts
                         .iter()
@@ -331,7 +317,6 @@ impl Own<'_> {
             }
             Ok(())
         };
-        // Keep the first refusal in block order, independent of graph order.
         let mut first_refusal: Option<(usize, Error)> = None;
         for component in groups.into_iter().rev() {
             scratch.check()?;
@@ -367,17 +352,12 @@ impl Own<'_> {
         }
         first_refusal.map_or(Ok(()), |(_, error)| Err(error))
     }
-    /// A direct drop of `q` reaches join place `t` only if every flag pairing
-    /// allows that binding on the current path. Moving `q` into the join
-    /// clears its drop flag, so its guarded cleanup cannot drop that result.
     pub(super) fn may_bind(&self, now: &[u8], q: usize, t: usize) -> bool {
         self.binds[q]
             .iter()
             .filter(|&&(join, _, _)| join == t)
             .all(|&(_, _, binding)| now[binding] & D != 0)
     }
-    /// Drop place `q` through the joins `via`: in each of its pairings, only in the
-    /// halves where one of them may be bound to it.
     pub(super) fn drop_bound(
         &self,
         now: &mut [u8],
@@ -395,9 +375,6 @@ impl Own<'_> {
             self.invalidate(now, &self.lent[q], seen);
         }
     }
-    /// What a drop through the joins `via` drops of place `q` in its pairing `p`: the
-    /// halves where one of them may be bound to it. Applying it changes no half's
-    /// presence, so it reads the same after [`Self::drop_bound`] as before.
     fn bound_drop(&self, now: &[u8], q: usize, p: usize, via: &[usize]) -> u8 {
         let bound = self.binds[q]
             .iter()
@@ -405,16 +382,6 @@ impl Own<'_> {
             .fold(0, |m, &(_, _, bp)| m | now[bp]);
         dropped(now[p], true) & bound & D
     }
-    /// Place `q` was just dropped, through the joins `via` when `bound`: mark the join
-    /// places that may be it. A join place overlapping one dropped through the join is
-    /// that drop's: `Two(..)` dropping `*v.case1.0` leaves `*v` and `*v.case1.1`
-    /// undropped. A join place `t` that holds a finer marked place `u` of its own join
-    /// leaves the mark to it when, from every place the join may point at where `t`
-    /// reaches `q`, `u` lies whole over `q`: dropping `*w`, which `*v.1` passed on, marks
-    /// `*v.1` and leaves `*v` and `*v.0` undropped. Any use or drop reaching `q` through
-    /// `*v` overlaps `*v.1`, so it still sees the drop. One place the join may point at
-    /// where `u` misses `q` keeps `t` marked: from there, `q` is reached through `t`
-    /// alone.
     pub(super) fn drop_shadows(
         &self,
         now: &mut [u8],
@@ -464,9 +431,6 @@ impl Own<'_> {
             }
         }
     }
-    /// Join place `t` may be place `q`, which a drop through the joins `via` dropped
-    /// ([`Self::drop_bound`]): under a flag that guards both, `t` may be dropped only
-    /// in the halves where `q` was; under any other, wherever it is.
     pub(super) fn drop_shadow(&self, now: &mut [u8], q: usize, t: usize, via: &[usize]) {
         for &pt in &self.pairs[t] {
             let same = self
@@ -484,8 +448,6 @@ impl Own<'_> {
             };
         }
     }
-    /// The edges leaving block `bi` give each owned argument up to its parameter:
-    /// it must be live, and no edge gives one twice (§3.2).
     fn check_edges(&self, now: &[u8], bi: usize) -> Result<(), Refusal> {
         let b = self.b;
         let mut edges = vec![];
@@ -524,9 +486,6 @@ impl Own<'_> {
         }
         Ok(())
     }
-    /// Edge `e` binds each join parameter's places to what its argument names on
-    /// this path: each tracked join place takes the state of the places it is now.
-    /// Each owned argument is consumed, and its parameter takes its state.
     pub(super) fn transfer(&self, now: &mut [u8], e: EdgeId) {
         self.stale.transfer(now, e);
         let mut owners = vec![];
@@ -588,8 +547,6 @@ impl Own<'_> {
                 }
                 set.push((t, if v & D == 0 { Z } else { v | D }));
                 derive.push((t, vd));
-                // Bind the join to what its argument names here: a joined
-                // argument's binding, or each place it names.
                 for q in 0..self.tracked.len() {
                     for &(_, p, bp) in self.binds[q].iter().filter(|b| b.0 == t) {
                         let mut v = 0;
@@ -642,7 +599,6 @@ impl Own<'_> {
     }
 }
 
-/// No use of a slot, or of a pointer to it, follows its last storage end.
 pub(super) fn ended(b: &Body, signatures: &[Signature], budget: &Debit<'_>) -> Result<(), Error> {
     match crate::extent::use_after_end_with_budget(b, signatures, budget)? {
         Some(((bi, _), s)) => {

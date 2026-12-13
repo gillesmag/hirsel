@@ -4,8 +4,6 @@ use serde::{
     ser::{Error as _, SerializeSeq},
 };
 
-/// A serialized module begins with a tag that cannot be a compact vector length,
-/// followed by the normal-form revision. Check it before decoding any rows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ModuleFormat;
 
@@ -79,8 +77,6 @@ struct ModuleFields<'a, F> {
 }
 
 impl Module {
-    /// Serialize the canonical module with body overrides read in function order.
-    /// A missing override uses the body stored in the function row.
     pub fn fields_with_bodies(
         &self,
         read: impl Fn(FuncId, &mut Vec<u8>) -> std::io::Result<Option<Body>>,

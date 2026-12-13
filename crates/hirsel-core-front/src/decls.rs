@@ -1,6 +1,3 @@
-//! Declarations: one published summary per type declaration (OWN-2), computed once in
-//! dependency order, and one checked signature per function (LANG-8). No body is read.
-
 mod assertions;
 mod formals;
 pub use formals::Generic;
@@ -19,33 +16,21 @@ use hirsel_core_syntax::{NodeId, NodeKind, Symbol};
 pub(crate) use noalloc::noalloc_drop;
 pub use signatures::SignatureCache;
 use std::hash::BuildHasher;
-/// Bound bits (OWN-4).
 pub const PLAIN: u16 = 1;
 pub const SHAREABLE: u16 = 2;
 pub const SEND: u16 = 4;
 pub const KEY: u16 = 8;
 pub const ORDERED: u16 = 16;
-/// Exactly the integer types, and exactly f32 and f64: written only on type parameters of
-/// core declarations (OWN-4; the resolver refuses them elsewhere).
 pub const INTEGER: u16 = 32;
 pub const FLOAT: u16 = 64;
-/// Independently computed encoding bounds (MEM-12).
 pub const PACKED: u16 = 128;
 pub const STREAMABLE: u16 = 256;
 pub const ENCODED: u16 = PACKED | STREAMABLE;
 const FIXED_ENCODING: u16 = 512;
-/// A declared conditional codec promise (OWN-4, SEM-10).
 pub const CODEC: u16 = 1024;
-/// An empty holds set (OWN-2, OWN-4): computed like `plain`, not granted by a declaration.
-/// `codec`, `integer` and `float` imply it through [`param_holds`].
 pub const INERT: u16 = 2048;
-/// May move to another unit (CONC-2); every `cross` type is `send`.
 pub const CROSS: u16 = 4096;
-/// Cleanup reaches no finalizer other than `noalloc` functions (OWN-4, LANG-8): computed
-/// like `inert`, not granted by a declaration.
 pub const NOALLOC_DROP: u16 = 8192;
-/// A declared bound set closed under implication (OWN-4): `integer` and `float` imply
-/// every bound all their admitted types have, and `streamable` implies `packed`.
 pub fn implied(mut b: u16) -> u16 {
     if b & INTEGER != 0 {
         b |= PLAIN | SHAREABLE | SEND | CROSS | KEY | ORDERED | ENCODED | CODEC;
@@ -78,7 +63,6 @@ pub fn bound_bit(name: &str) -> u16 {
         _ => ORDERED,
     }
 }
-/// A count with its unit as a compared fact (PROG-7): `1 type argument`, `2 arguments`.
 pub(crate) fn counted(k: usize, unit: &str) -> String {
     format!("{k} {unit}{}", if k == 1 { "" } else { "s" })
 }
@@ -108,7 +92,6 @@ pub(crate) fn declared_bound_names(b: u16) -> impl Iterator<Item = &'static str>
         .filter(move |(bit, _)| b & bit != 0)
         .map(|(_, name)| name)
 }
-/// A kind (OWN-3). `Generic` is a rigid type parameter without the `plain` bound.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Kind {
     Plain,
@@ -121,7 +104,6 @@ pub enum Kind {
 }
 
 impl Kind {
-    /// The kind as a compared fact of a kind refusal (PROG-7).
     pub fn keyword(self) -> &'static str {
         match self {
             Kind::Plain => "plain",
@@ -135,7 +117,6 @@ impl Kind {
     }
 }
 
-/// What a declaration's keyword says (OWN-1).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Repr {
     Own,
@@ -182,38 +163,20 @@ pub enum DeclBody {
     Alias(TyId),
 }
 
-/// The published summary (OWN-2). For a generic declaration, kind is stated in terms of
-/// the parameters: the declaration's own kind joined with its arguments' at `inline_params`.
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Summary {
-    /// The kind with every parameter taken as plain.
     pub kind_fixed: Option<Kind>,
-    /// Parameters held inline (they decide kind, size and layout).
     pub inline_params: ParamSet,
-    /// Argument positions that condition declared bounds (OWN-4). Phantom parameters
-    /// condition nothing, including when hidden behind another phantom type.
     pub bound_params: Vec<u32>,
-    /// Encoding properties with rigid parameters satisfying every encoding condition.
     pub encoding: u16,
-    /// Parameter positions that condition packed, streamable, and fixed encoding.
     pub encoding_params: [Vec<u32>; 3],
-    /// Region arguments held by the value. For a stable declaration these must
-    /// outlive the enclosing region (MEM-6).
     pub region_params: Vec<u32>,
     pub holds: u8,
-    /// Parameters named anywhere in the fields: an argument there adds its holds.
     pub holds_params: ParamSet,
-    /// Cleanup of a value reaches a finalizer that is not `noalloc`, with every
-    /// parameter in `holds_params` taken as `noalloc_drop` (OWN-4).
     pub drop_admits: bool,
-    /// The layout recipe of a declaration with no parameters, when its fields map onto
-    /// the layout crate's field types.
     pub recipe: Option<Recipe>,
-    /// Part of an invalid recursive definition, already refused (OWN-2 or LANG-12).
     pub cycle: bool,
-    /// A handle kind of a contained module: its `foreign.Ptr` is not send (FFI-12).
     pub contained: bool,
-    /// This declaration is `Columns` or transitively contains a `Columns` field.
     #[serde(default)]
     pub has_columns: bool,
 }
@@ -230,28 +193,20 @@ pub struct TypeDecl {
     pub declared: u16,
     pub body: DeclBody,
     pub role: Option<Role>,
-    /// Core `Option` or `Result`: kind, bounds and copying follow the arguments
-    /// (OWN-3, SEM-7), and a scoped argument is allowed (OWN-19).
     pub structural: bool,
-    /// The function row of its `drop` block (FAIL-11), a body of this item.
     #[serde(with = "hirsel_core_ids::relocate::function::option")]
     pub finalizer: Option<u32>,
-    /// The function row of its `clone[..](x: T)` item (MEM-17), declared in any core module.
     #[serde(with = "hirsel_core_ids::relocate::function::option")]
     pub clone_body: Option<u32>,
-    /// `grant bytes n` (MEM-27): the limit its finalizer runs under; 0 if undeclared.
     pub grant: u64,
     pub compact: Option<Width>,
-    /// Sparse declaration features share one absent word and one stored option.
     pub extra: Option<Box<DeclExtra>>,
     pub summary: Summary,
 }
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct DeclExtra {
     pub(crate) alias_exposure: visibility::Exposure,
-    /// SEM-10 schema-only declarations, absent from value layout.
     pub codec: Option<Box<crate::codec_decls::CodecDecl>>,
-    /// HCFG-VALIDATE-1: the declaration's `@validate(function)` hook.
     pub validate: Option<ValidateHook>,
 }
 impl TypeDecl {
@@ -264,8 +219,6 @@ impl TypeDecl {
             .codec
             .get_or_insert_default()
     }
-    /// What the declaration's own type may hold with its parameters rigid (OWN-2): its
-    /// fields' categories, and each parameter named in them per [`param_holds`].
     pub fn holds_rigid(&self) -> u8 {
         let mut h = self.summary.holds;
         for (i, g) in self.generics.iter().enumerate() {
@@ -286,7 +239,6 @@ impl TypeDecl {
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ParamDecl {
-    /// A byte-count parameter, whose argument keeps the `bytes` mark (LANG-5).
     pub bytes: bool,
     pub name: hirsel_core_syntax::Symbol,
     pub mode: Mode,
@@ -297,11 +249,9 @@ pub struct ParamDecl {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct FnDecl {
     pub visibility: Visibility,
-    /// PROG-4: only another test function may refer to this function.
     pub is_test: bool,
     pub codec_value: bool,
     pub private_kernel: bool,
-    /// LANG-8: `cold fn`. Calls to it are cold sites and its body stays out of line.
     #[serde(default)]
     pub cold: bool,
     pub path: DefPath,
@@ -309,49 +259,31 @@ pub struct FnDecl {
     pub at: ItemRef,
     pub generics: Vec<Generic>,
     pub params: Vec<ParamDecl>,
-    /// A value parameter is core Region; root substitution can be skipped otherwise.
     pub has_region_parameters: bool,
     pub result: TyId,
-    /// The function item's declaration-only callable type, shared by all its uses.
     pub callable: TyId,
-    /// The written result type, where OWN-20 refuses a missing anchor.
     pub result_site: Site,
-    /// Parameters the result is anchored to (OWN-20).
     pub anchors: Vec<u32>,
-    /// Region roots named anywhere in the result, including nested type arguments.
     pub region_anchors: Vec<TyId>,
-    /// Declared outlives edges; queries take their reflexive transitive closure.
     pub outlives: Vec<(TyId, TyId)>,
     pub waits: bool,
-    /// Written `noalloc`: a completed call admits nothing (LANG-8).
     pub noalloc: bool,
     pub body: Option<NodeId>,
-    /// A resource's finalizer: the `drop` block of this type's item, under the type's
-    /// own path. Its one parameter is the resource, `mut`, passed as its block pointer
-    /// (FAIL-11, FORM).
     #[serde(default)]
     pub drop_of: Option<DeclId>,
-    /// A core own row's clone body: the `clone(x)` block of this type's item, under
-    /// the path `Type.$clone`. Its one parameter is the value, viewed; its result is
-    /// `Self`, lowered to `(from, to)`; a refusal raises `Capacity` (MEM-17,
-    /// `Shape::clone`).
     #[serde(default)]
     pub clone_of: Option<DeclId>,
-    /// Whether this generic function directly or transitively calls `std.codec.key_of`.
     #[serde(default)]
     pub uses_key_of: bool,
 }
 
-/// A check deferred until every summary exists.
 #[derive(Clone)]
 pub(crate) enum Pending {
-    /// A producer obligation, never a nominal promise or a condition on consumers.
     Assertion {
         decl: DeclId,
         bit: u16,
         site: Site,
     },
-    /// `ty` must have `bounds` (LANG-12, OWN-4 for counted payloads).
     Bound {
         ty: TyId,
         bounds: u16,
@@ -359,8 +291,6 @@ pub(crate) enum Pending {
         site: Site,
         rule: &'static str,
     },
-    /// A type argument of a generic other than Option and Result is not scoped (OWN-19);
-    /// A `Cell`'s element meets the element condition with these rigid bounds (MEM-29).
     NotScoped {
         ty: TyId,
         site: Site,
@@ -408,7 +338,6 @@ enum Visit {
 }
 
 impl Program<'_> {
-    /// Pass 1: register every type and function definition with its header names.
     pub(crate) fn register(&mut self, functions: bool) {
         let mut attributes = rustc_hash::FxHashMap::default();
         let mut members = rustc_hash::FxHashMap::default();
@@ -718,10 +647,6 @@ impl Program<'_> {
         }
     }
 
-    /// MEM-17: `clone[..](x: T[..]) { .. }` is a core item, so a core type's copy is
-    /// written in the module holding its storage kernels. Its type is attached in
-    /// `clone_hook`, once the parameter's type is lowered.
-    /// The body's identity is its index definition, `<module>/<Type>.$clone`.
     fn register_clone_hook(&mut self, at: ItemRef, site: Site, definition: DefinitionId) {
         let path = self.index.definition_path(definition);
         if !path.package_is("core", "1") {
@@ -771,9 +696,6 @@ impl Program<'_> {
         self.by_definition[definition.0 as usize] = Some(Def::Fn(self.fns.len() as u32 - 1));
     }
 
-    /// MEM-17: the clone body takes one view of a core own type `T[P..]`, generic in
-    /// exactly `T`'s parameters with no stronger bounds (it runs for every instance that
-    /// may be cloned), and returns `T[P..]`. A type has one.
     fn clone_hook(&mut self, f: usize) {
         let fd = &self.fns[f];
         let n = fd.generics.len();
@@ -842,7 +764,6 @@ impl Program<'_> {
             self.alias_state[d.index() - self.decls.base_len()]
         }
     }
-    /// Lower a written type. `generics` are the enclosing definition's parameters.
     pub(crate) fn lower_ty(&mut self, at: ItemRef, n: NodeId, generics: &[Generic]) -> TyId {
         self.lower_ty_result(at, n, generics, false)
     }
@@ -982,7 +903,6 @@ impl Program<'_> {
                     return ERROR;
                 }
                 let mut ty = self.named_ty(at, children[0], &args, generics);
-                // `R[in a, in b]`: each bare anchor roots the named type itself (OWN-20).
                 for i in roots {
                     if let Pending::Root { base, .. } = &mut self.pending[i]
                         && *base == ERROR
@@ -1113,7 +1033,6 @@ impl Program<'_> {
         }
     }
 
-    /// Pass 3: summaries in dependency order, then the deferred checks.
     pub(crate) fn summarize_data(&mut self) {
         let n = self.decls.len();
         let base = self.decls.base_len();
@@ -1248,7 +1167,6 @@ impl Program<'_> {
                     }
                 }
                 Pending::CallableResult { ty, at, node } => {
-                    // Bounds distinguish Plain from Generic, never Scoped.
                     if kind(&self.decls, &self.types, ty, &[]) == Kind::Scoped {
                         let region = |root| {
                             let Some(Target::Binder(b)) = self.target(at, root).copied() else {
@@ -1302,8 +1220,6 @@ impl Program<'_> {
         self.check_assertions(&assertions);
     }
 
-    /// Kind and inline parameters, reading only fields held inline (OWN-2). Re-entering
-    /// an open declaration is an inline containment cycle.
     fn inline_visit(
         &mut self,
         d: DeclId,
@@ -1339,7 +1255,6 @@ impl Program<'_> {
         if let Some(Kind::Scoped) = kind_fixed
             && self.decls[d.index()].repr == Repr::Own
         {
-            // A scoped field of an own type is refused by OWN-19 below; the type stays own.
             kind_fixed = Some(Kind::Own);
         }
         let s = &mut self.decls[d.index()].summary;
@@ -1348,7 +1263,6 @@ impl Program<'_> {
         state[d.index() - self.decls.base_len()] = Visit::Done;
     }
 
-    /// The kind (parameters as plain) of an inline field type and the parameters it holds inline.
     fn inline_ty(
         &mut self,
         ty: TyId,
@@ -1368,9 +1282,6 @@ impl Program<'_> {
                 (k, p)
             }
             TyKind::Anchored(x, _) | TyKind::Array(x, _) => self.inline_ty(x, state, stack),
-            // A view is held as its viewed type's own bytes (FORM #56), so its payload is
-            // inline: a type viewing itself contains itself. The frame counts the views
-            // open on its path.
             TyKind::View(x) => {
                 stack.last_mut().unwrap().2 += 1;
                 let (_, p) = self.inline_ty(x, state, stack);
@@ -1380,7 +1291,6 @@ impl Program<'_> {
             TyKind::Fn(..) => (kind(&self.decls, &self.types, ty, &[]), ParamSet::default()),
             TyKind::Adt(e, args) => {
                 if let Some(r) = self.decls[e.index()].role {
-                    // An indirection: fixed size, its payload is not read (OWN-2).
                     return (r.kind(), ParamSet::default());
                 }
                 match if e.index() < self.decls.base_len() {
@@ -1426,8 +1336,6 @@ impl Program<'_> {
         for &(d, _, _) in members {
             self.decls[d.index()].summary.cycle = true;
         }
-        // A cycle through a view views a scoped type, already refused by OWN-19 at
-        // that view's argument: one mistake, one refusal.
         if members.iter().any(|&(_, _, views)| views > 0) {
             return;
         }
@@ -1453,8 +1361,6 @@ impl Program<'_> {
         self.refusals.push(r);
     }
 
-    /// An alias chain reaching itself (LANG-9), refused once, like OWN-2's cycles, at
-    /// the continuing reference of the member whose identity is least.
     fn alias_cycle(&mut self, entry: DeclId) {
         let from = self
             .alias_stack
@@ -1479,7 +1385,6 @@ impl Program<'_> {
         self.refusals.push(r);
     }
 
-    /// Definition identity: package, module path, byte offset (OWN-2).
     fn identity(&self, d: DeclId) -> (String, String, Vec<String>, u32) {
         let decl = &self.decls[d.index()];
         let offset = self.item(decl.at).file_offset + decl.site.span.start;
@@ -1492,8 +1397,6 @@ impl Program<'_> {
         )
     }
 
-    /// Parameter dependency reachability, from declarations alone. Each edge follows a
-    /// field's type-argument position; a phantom position has no path to a field.
     fn bound_conditions(&mut self) {
         for d in self.decls.base_len()..self.decls.len() {
             let mut mentioned = vec![];
@@ -1528,8 +1431,6 @@ impl Program<'_> {
         }
     }
 
-    /// Declared bounds are checked once against the fields, reading each field type's
-    /// declared bounds (OWN-4). Scoped fields of non-scoped types are OWN-19.
     fn check_declared_bounds(&mut self) {
         for d in self.decls.base_len()..self.decls.len() {
             let decl = &self.decls[d];
@@ -1547,7 +1448,6 @@ impl Program<'_> {
                 } else {
                     0
                 }
-                // SEM-7: resources and scoped types have neither `key` nor `ordered`.
                 | if matches!(decl.repr, Repr::Resource | Repr::Scoped) {
                     KEY | ORDERED
                 } else {
@@ -1813,7 +1713,6 @@ pub(crate) fn vector_shape(
         .ok_or("a vector must have numeric lanes and occupy 16 or 32 bytes")
 }
 
-/// The nominal declarations that prevent this field type from satisfying `codec`.
 fn missing_codec_declarations(
     decls: &crate::Rows<TypeDecl>,
     types: &impl TyRead,
@@ -1876,14 +1775,12 @@ fn missing_codec_declarations(
     out
 }
 
-/// The bounds a type has (OWN-4, SEM-7).
 pub fn has_bounds(decls: &crate::Rows<TypeDecl>, t: &impl TyRead, ty: TyId, params: &[u16]) -> u16 {
     bounds_inner::<true>(decls, t, ty, params)
         | inert(decls, t, ty, params)
         | noalloc_drop(decls, t, ty, params)
 }
 
-/// `inert` (OWN-4) is exactly an empty holds set (OWN-2), so no other bound conditions it.
 fn inert(decls: &crate::Rows<TypeDecl>, t: &impl TyRead, ty: TyId, params: &[u16]) -> u16 {
     if holds_nothing(decls, t, ty, params) {
         INERT
@@ -1988,7 +1885,6 @@ fn bounds_inner<const ENCODING: bool>(
                         || meet(args),
                         |i| bounds_inner::<ENCODING>(decls, t, args[i], params),
                     );
-                    // Wire parameters and the parameters held by the value can differ with via.
                     if available & CODEC != 0
                         && decl.codec().is_some()
                         && !holds_nothing(decls, t, ty, params)
@@ -2000,8 +1896,6 @@ fn bounds_inner<const ENCODING: bool>(
             })
 }
 
-/// Whether a declaration permits send when all its type arguments are plain
-/// and meet every bound. Layout checks the actual fields separately.
 pub(crate) fn permits_send(decl: &TypeDecl) -> bool {
     let plain = if let Some(role) = decl.role {
         role.kind() == Kind::Plain
@@ -2019,7 +1913,6 @@ pub(crate) fn mode_of(k: NodeKind) -> Mode {
     }
 }
 
-/// Callable types retain the bytes mark; a declaration's binding mode remains view.
 pub(crate) fn callable_mode_of(k: NodeKind) -> Mode {
     if k == NodeKind::BytesParameter {
         Mode::Bytes
@@ -2040,16 +1933,12 @@ pub(crate) fn path_text(item: hirsel_core_syntax::Item<'_>, n: NodeId) -> String
         .to_owned()
 }
 
-/// The canonical text of a source type, including its lifetime anchors.
-/// Layout rows and instance recipes use `layout_name` instead.
 pub fn canonical(decls: &crate::Rows<TypeDecl>, t: &impl TyRead, ty: TyId) -> String {
     crate::cost_scope!("query", "canonical type name");
     let mut s = String::new();
     write_canonical::<false>(decls, t, ty, None, &mut s);
     s
 }
-/// A type as a diagnostic shows it: the canonical text with each region root named by
-/// `root` (`Doc in other`), since the canonical text writes every root as `in r`.
 pub(crate) fn shown(
     decls: &crate::Rows<TypeDecl>,
     t: &impl TyRead,
@@ -2060,8 +1949,6 @@ pub(crate) fn shown(
     write_canonical::<false>(decls, t, ty, Some(root), &mut s);
     s
 }
-/// Layout identity erases lifetime anchors at every depth. Nested views remain
-/// distinct because they change the field's cleanup and scoped representation.
 pub(crate) fn layout_name(decls: &crate::Rows<TypeDecl>, t: &impl TyRead, ty: TyId) -> String {
     crate::cost_scope!("query", "layout type name");
     t.layout_name(decls, ty)
@@ -2126,8 +2013,6 @@ fn write_canonical<const LAYOUT: bool>(
                 s.push(']');
             }
         }
-        // A root is a checker fact: every root of a type shares its layout row and its
-        // instances, so a caller's local region and a callee's parameter name one row.
         TyKind::Region(r) => match root {
             Some(name) => name(r, s),
             None => s.push_str("in r"),
@@ -2267,7 +2152,6 @@ pub(crate) fn scoped_payload(decls: &crate::Rows<TypeDecl>, t: &impl TyRead, ty:
 
 pub(crate) use type_queries::erase_scoped_result;
 
-/// Every scoped result component must retain its declared region contract.
 pub(crate) fn scoped_result_rooted(
     decls: &crate::Rows<TypeDecl>,
     t: &impl TyRead,
@@ -2297,8 +2181,6 @@ pub(crate) fn scoped_result_rooted(
     }
 }
 
-/// A bare stable parameter reads the caller's value in its original region (MEM-6).
-/// This conversion is only for parameter reads, never for storing or returning it.
 pub(crate) fn stable_parameter(
     decls: &crate::Rows<TypeDecl>,
     t: &impl TyRead,
@@ -2325,7 +2207,6 @@ pub(crate) fn stable_parameter(
     }
 }
 
-/// Read a published encoding summary and its conditions. No field is reread here.
 fn encoding_bounds(
     decls: &crate::Rows<TypeDecl>,
     t: &impl TyRead,
@@ -2407,7 +2288,6 @@ fn unrooted_region(decls: &crate::Rows<TypeDecl>, t: &impl TyRead, ty: TyId) -> 
 
 pub(crate) const VIEW_RESULT_RESERVED: &str = "scoped[view] fn results with anchors are reserved";
 
-/// The view-only form reserves any result carrying a lexical or region anchor.
 pub(crate) fn view_result_reserved(
     decls: &crate::Rows<TypeDecl>,
     t: &impl TyRead,

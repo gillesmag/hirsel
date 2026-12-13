@@ -1,5 +1,3 @@
-//! Source-to-runtime tests. Values and charges are hand-derived from CONC-4/5,
-//! MEM-24 and the declaration order of Result, Closed and SendError.
 use super::*;
 
 fn canonical(source: &str) -> (NameIndex, Vec<ModuleInput>) {
@@ -70,8 +68,6 @@ fn core_operation_declarations_do_not_drift() {
     let (index, modules) = canonical("");
     let p = Program::declare(&index, &modules);
     crate::body::core_ops::assert_declarations(&p);
-    // A checked crypto body takes its revision from its code. Only the pooled
-    // native primitive needs a compiler-supplied revision.
     for name in [
         "argon2.id",
         "argon2.pooled_id",
@@ -93,10 +89,6 @@ fn core_operation_declarations_do_not_drift() {
     }
 }
 
-/// Bug: a function added to core module `provide`, or a closed-list entry that
-/// names no core function, leaves LANG-20's closed list short: an initialiser
-/// could make a provider. The list names every `provide` function, and each of
-/// its entries is a core function.
 #[test]
 fn closed_list_covers_provide() {
     let (index, modules) = canonical("");
@@ -196,8 +188,6 @@ fn halved(take w: places.PlaceWire) waits {
     }
 }
 
-/// `unwrap` of a view payload lends it (OWN-8): the option's owner, here a view
-/// parameter, keeps the bytes. Moving them out drops a place this body does not own.
 #[test]
 fn unwrap_of_a_view_payload_lends_it() {
     let (index, modules) = canonical(
@@ -271,7 +261,6 @@ fn wire_socket_resources_are_move_only_send_and_size_eight() {
 
 #[test]
 fn cores_bounds_ownership_and_entry_grants() {
-    // Entry grants: unmarked `Cores` is admitted on `main` and `@test` (CAP-4, PROG-3, PROG-4).
     let (index, modules) = canonical(
         r#"
 pub fn main(tasks: Tasks, c: Cores) -> Result[(), String] {
@@ -307,7 +296,6 @@ pub fn main(tasks: Tasks, c: Cores) -> Result[(), String] {
         wf::module(&emitter.module).unwrap();
     }
 
-    // `take` or `mut` `Cores` on `main` or `@test` is refused (CAP-4 / PROG-3 / PROG-4).
     for (source, rule) in [
         (
             "pub fn main(take c: Cores) -> Result[(), String] { Ok(()) }",
@@ -344,7 +332,6 @@ pub fn main(tasks: Tasks, c: Cores) -> Result[(), String] {
         );
     }
 
-    // `Cores` is `send` (movable within a unit via `task.spawn`), size 8, non-plain.
     let (index, modules) = canonical(
         r#"
 fn child(take c: Cores) -> u32 { cores.available(c) }
@@ -390,9 +377,6 @@ fn move_within_unit(tasks: Tasks, c: Cores) -> u32 waits {
     assert_eq!(recipes[cores_idx].logical_size, Some(8));
     assert!(!recipes[cores_idx].plain);
 
-    // `Cores` is `!cross` (refused by `CONC-15` in `spawn_unit` / `spawn_unit_on`,
-    // `CONC-2` in `conn.new`) and `!shareable` (`Shared`, `Arc`, `Rc`, `Posted`),
-    // and affine (cannot be cloned or moved twice).
     for (source, expected_rule) in [
         (
             r#"

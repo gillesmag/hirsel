@@ -1,4 +1,3 @@
-// Scalar key helpers read the declared scalar, retaining low bits when hashing.
 // expect: run signed() = 42
 // expect: run chars() = 43
 // expect: run bools() = 44

@@ -1,8 +1,5 @@
 use super::*;
 
-/// Check the declared lifetime of each kept borrow. The result destination
-/// (or a specialized borrowed result) and mutable parameter places can keep
-/// borrows of address parameters and allocations from borrowed regions.
 pub(in crate::wf) fn anchors(m: &Module, s: &Signature, specialized: bool) -> Result<(), Refusal> {
     let borrows = s
         .results

@@ -1,8 +1,3 @@
-// A finalizer runs at each implicit drop, owners in reverse order (FAIL-8). A failing
-// one on a normal edge drops the edge's pending result, cleans the remaining owners and
-// propagates (FAIL-9, FAIL-12); one failing during that cleanup appends its cause and
-// cleanup goes on (FAIL-10). A whole destructure ends a resource without it (T3.7).
-// The trace is each finalized resource's `id`; `100 / t.d` fails when `d` is 0.
 // expect: accept
 // expect: run pair(1,1) = 6 trace 3,2,1
 // expect: run pair(1,0) = fail Division trace 3,2,1

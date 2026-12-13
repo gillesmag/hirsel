@@ -1,4 +1,3 @@
-//! Emit the MEM-30 work charge before the operation it covers.
 use super::*;
 use hirsel_core_ids::work_steps::Work;
 use hirsel_core_ir::RtOp;
@@ -33,11 +32,6 @@ impl Cx<'_, '_, '_> {
         Some(())
     }
 
-    /// `charge_work` for the bytes of `count` elements of `item`, each counted
-    /// at its logical size (MEM-24), so every engine charges the same count
-    /// whatever layout it holds. `count` elements are a live range's. The
-    /// product saturates, so an element loop the verifier bounds by `count`
-    /// is never charged a wrapped remainder.
     pub(in crate::body) fn charge_elements(
         &mut self,
         work: Work,

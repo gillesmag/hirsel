@@ -1,5 +1,3 @@
-// LANG-13 and MEM-24: code pointers are 8; owning and scoped carriers are 16.
-// Signatures mention String/HostFile without holding either in their environments.
 // expect: kind Plain plain
 // expect: holds Plain -
 // expect: size Plain 8

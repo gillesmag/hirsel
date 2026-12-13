@@ -1,4 +1,3 @@
-//! P3 (NET-1a) TCP options, SocketCeiling, and provide.net_op evaluator dispatch.
 use super::*;
 use hirsel_core_net::{AddressDirection, GrantRule};
 

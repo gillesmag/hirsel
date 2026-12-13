@@ -1,11 +1,7 @@
-//! A name index as a package image holds it and as a composed image reads
-//! it (PKG §10).
 use super::*;
 
 impl NameIndex {
-    /// The rows this index appended to its image prefix, as a package image
-    /// holds them (PKG §10): the checked package's own. Its extension groups
-    /// and the toolchain's prelude are the composing reader's to rebuild.
+    /// Publishes only the checked package's appended rows; callers rebuild extensions and prelude.
     pub fn publish_own(&self, writer: &mut impl Publisher) -> std::io::Result<Self> {
         fn rows<T: Clone>(table: &Table<T>) -> Table<T> {
             table.own_slice().to_vec().into()
@@ -48,8 +44,6 @@ impl NameIndex {
             diagnostics: vec![],
         })
     }
-    /// Each ordinal kind's rows here: how many are the image prefix's, and
-    /// how many there are. Source files are counted by `source_count`.
     pub fn ordinal_rows(&self) -> [(hirsel_core_ids::relocate::Kind, u32, u32); 5] {
         use hirsel_core_ids::relocate::Kind;
         fn rows<T>(kind: Kind, table: &Table<T>) -> (Kind, u32, u32) {
@@ -66,8 +60,6 @@ impl NameIndex {
     pub fn source_count(&self) -> u32 {
         self.sources
     }
-    /// Append a package image's own rows (`publish_own`), read in this index's
-    /// numbering. `sources` is how many source files the image added.
     pub fn import(&mut self, image: &NameIndex, sources: u32) {
         let modules = self.modules.len();
         for module in image.modules.iter() {
@@ -101,8 +93,6 @@ impl NameIndex {
         }
         self.sources += sources;
     }
-    /// Make the imported rows part of the prefix a request appends to: the
-    /// composed image's index. Table numbers follow `table` within `namespace`.
     pub fn seal(&mut self, namespace: hirsel_core_ids::ContentHash, table: &mut u32) {
         self.merge_extensions();
         let mut next = || {

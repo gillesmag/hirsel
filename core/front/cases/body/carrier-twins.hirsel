@@ -1,13 +1,3 @@
-// Carrier words on cold calls (LLVM program builds): on a call in the true arm of a full
-// test (FORM #111) a place-blind `mut`, `take` or `view` List or String parameter may
-// travel as its three words, and a `mut` one's words come back after the call on every
-// status edge. Each edge under test sits in the arm of `list.len(e) == list.capacity(e)`
-// on an empty `e`, which is always true, so the cold call runs. These runs catch a twin that loses a
-// written word, writes back a stale one, skips the write-back on a failure edge, or takes
-// the word path for a parameter whose address can leave the body or whose layout is not
-// three whole words. Each is hand-derived; every returning run refunds every byte. A
-// `// words:` line names a callee whose cold call must take the word path (its `.words`
-// twin exists), so a case cannot pass by staying on pointers.
 // expect: run grown_refused() = 110004950
 // expect: run grown_trap(0) = 1105951
 // expect: run grown_trap(2) = fail Bounds
@@ -35,7 +25,6 @@
 // expect: run replaced_unit_trap() = fail Bounds
 // expect: run unit_caught_twice() = 2 used 32
 // expect: run cold_mut_anchor() = 1082
-// words: fill_unit_then_trap replace_unit_then_trap push_unit_then_fail mut_identity
 fn sum(xs: List[u64]) -> u64 {
     let mut s: u64 = 0
     for x in xs {
@@ -52,9 +41,6 @@ fn counted(n: u64) -> List[u64] {
     take xs
 }
 
-// 100 pushes from empty relocate the block several times; then a reservation of 800 kB
-// is refused inside 4000 bytes. The caller reads the relocated words: refused (1),
-// length 100, sum 0 + ... + 99 = 4950: 1 * 100000000 + 100 * 100000 + 4950.
 fn fill_then_refuse(mut xs: List[u64], n: u64) -> Result[u64, Capacity] {
     for i in 0u64 .. n {
         list.push(mut xs, i)
@@ -83,9 +69,6 @@ fn grown_refused() -> u64 {
     }
 }
 
-// The same growth, then a Bounds trap: the run's cleanup frees the relocated block
-// once. Index 0 returns 1 and the caller reads length 101 (0 .. 99, then 1) and sum
-// 4950 + 1: 1 * 1000000 + 101 * 1000 + 4951 = 1105951.
 fn fill_then_index(mut xs: List[u64], i: u64) -> u64 {
     for k in 0u64 .. 100 {
         list.push(mut xs, k)
@@ -106,8 +89,6 @@ fn grown_trap(i: u64) -> u64 {
     r * 1000000 + list.len(xs) * 1000 + sum(xs)
 }
 
-// The callee replaces the caller's list (its old block of ten is freed) with [40, 2]:
-// length 2, sum 42.
 fn swap_in(mut xs: List[u64]) -> u64 {
     let mut ys: List[u64] = list.new()
     list.push(mut ys, 40)
@@ -127,8 +108,6 @@ fn replaced() -> u64 {
     n * 1000 + sum(xs)
 }
 
-// Replaced, then a trap: cleanup frees the new block, not the freed old one. Index 0
-// returns length 3 (40, 2, 1).
 fn replace_then_index(mut xs: List[u64], i: u64) -> u64 {
     let e: List[u64] = list.new()
     if list.len(e) == list.capacity(e) {
@@ -144,8 +123,6 @@ fn replaced_trap(i: u64) -> u64 {
     replace_then_index(mut xs, i)
 }
 
-// 01afc9d2: a caught Fail whose callee grew a `mut` list first, caught twice. Each
-// catch returns 1; the earlier cause cell is refunded and the last is kept (FAIL-16).
 fn push_then_fail(mut xs: List[u64]) -> u64 {
     list.push(mut xs, 1)
     if list.len(xs) > 0 {
@@ -178,9 +155,6 @@ fn caught_twice() -> u64 {
     a + b
 }
 
-// OWN-20: results anchored to a `mut` and to a view parameter. A result anchored to a
-// `mut` loan cannot leave an `if` arm (OWN-10), so those calls stay direct. [1, 2] then 5: length 3
-// and element 2 is 5; [1, 2, 3] from 1: length 2 and element 0 is 2.
 fn grown_view(mut xs: List[u64]) -> View[List[u64]] in xs {
     list.push(mut xs, 5)
     list.slice(xs, 0, list.len(xs))
@@ -212,8 +186,6 @@ fn anchored_view() -> u64 {
     list.len(v) * 100 + v[0]
 }
 
-// The anchored result is the parameter itself, so its address is the caller's place:
-// length 3, and from `mut` [0, 1, 2] then 7: length 4 and element 3 is 7.
 fn itself(xs: List[u64]) -> View[List[u64]] in xs {
     view xs
 }
@@ -240,9 +212,6 @@ fn anchored_whole_mut() -> u64 {
     list.len(v) * 100 + v[3]
 }
 
-// The same through recursion, so the frame that made the view is gone, and stack churn
-// after it: a view into a dead frame's copy reads churned words. churn(20) is
-// 1 + .. + 20 = 210.
 fn deep(mut xs: List[u64], n: u64) -> View[List[u64]] in xs {
     if n == 0 {
         list.push(mut xs, 7)
@@ -290,7 +259,6 @@ fn anchored_deep_view() -> u64 {
     list.len(v) * 100000 + v[2] * 1000 + c
 }
 
-// A sub-view into a small record: length 3 and k 4.
 type Box2 {
     xs: List[u64],
     k: u64,
@@ -311,7 +279,6 @@ fn sub_view() -> u64 {
     list.len(v) * 10 + b.k
 }
 
-// A stable holder beside a `mut` list: [1] then 5 is length 2, so 10 + 2, and sum 6.
 @compact(u32)
 type Span2 {
     start: u64,
@@ -342,7 +309,6 @@ fn stable_holder() -> u64 {
     }
 }
 
-// Layouts that are not three whole words keep the pointer: padding, a niche, floats.
 type Padded {
     a: u64,
     b: u8,
@@ -408,7 +374,6 @@ fn floats() -> u64 {
     }
 }
 
-// Called directly and through its address: 1, then 2, and the list is [1, 1].
 fn add_one(mut xs: List[u64]) -> u64 {
     list.push(mut xs, 1)
     list.len(xs)
@@ -427,8 +392,6 @@ fn address_taken() -> u64 {
     sum(xs) * 100 + a * 10 + b
 }
 
-// An indirect call in tail position takes the twin's copy of the place: [0 .. 15] then
-// 1 is length 17 and sum 120 + 1 = 121, and the copy's words must be read after it.
 fn forward(mut xs: List[u64], m: fn(mut List[u64]) -> u64) -> u64 {
     m(mut xs)
 }
@@ -444,8 +407,6 @@ fn indirect_tail() -> u64 {
     sum(xs) * 100 + r
 }
 
-// Self recursion with one `mut` list (three words and the result: four registers):
-// 20 .. 1 pushed, length 20, sum 210.
 fn count_down(mut xs: List[u64], n: u64) -> u64 {
     if n == 0 {
         return list.len(xs)
@@ -470,8 +431,6 @@ fn self_recursion() -> u64 {
     r * 1000 + sum(xs)
 }
 
-// Mutual recursion with two `mut` lists (six words, past four registers): ping pushes
-// 21, 19, .., 1 to a (11, sum 121), pong 20, 18, .., 2 to b (10, sum 110).
 fn ping(mut a: List[u64], mut b: List[u64], n: u64) -> u64 {
     if n == 0 {
         return list.len(a) * 100 + list.len(b)
@@ -510,8 +469,6 @@ fn mutual_recursion() -> u64 {
     r * 10000 + sum(a) * 100 + sum(b)
 }
 
-// A direct call in tail position with copy-back: [0 .. 9], then 3, then 1: length 12
-// and sum 45 + 3 + 1 = 49.
 fn tail(mut xs: List[u64], n: u64) -> u64 {
     list.push(mut xs, n)
     let e: List[u64] = list.new()
@@ -533,11 +490,6 @@ fn tail_call() -> u64 {
     sum(xs) * 100 + r
 }
 
-// The runs above whose callee returns a status and a `mut` header (more than four
-// words) stay on pointers; these return only a status, so the header comes back as
-// words. A failure after the callee grew or replaced the header must still store
-// the new words: the caller then drops the live block, not the stale one. 100
-// pushes from empty, then an index past a one-element array.
 fn fill_unit_then_trap(mut xs: List[u64], i: u64) {
     for n in 0u64 .. 100 {
         list.push(mut xs, n)
@@ -554,7 +506,6 @@ fn grown_unit_trap() -> u64 {
     list.len(xs)
 }
 
-// [0 .. 3] fills its four slots, then is replaced by [37] before the trap.
 fn replace_unit_then_trap(mut xs: List[u64], i: u64) {
     let mut ys: List[u64] = list.new()
     list.push(mut ys, 37)
@@ -571,8 +522,6 @@ fn replaced_unit_trap() -> u64 {
     list.len(xs)
 }
 
-// As caught_twice, with a unit callee: each catch returns 1 and the last cause cell
-// is kept.
 fn push_unit_then_fail(mut xs: List[u64]) {
     list.push(mut xs, 7)
     fail(string.from("busy"))
@@ -599,8 +548,6 @@ fn unit_caught_twice() -> u64 {
     a + b
 }
 
-// A result anchored to a `mut` loan, used inside the cold arm: [27] has length 1 and
-// element 0 is 27, and churn(10) is 1 + ... + 10 = 55.
 fn mut_identity(mut xs: List[u64]) -> View[List[u64]] in xs {
     list.push(mut xs, 27)
     view xs

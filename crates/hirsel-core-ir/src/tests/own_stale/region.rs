@@ -1,7 +1,5 @@
 use super::*;
 
-/// A move into the caller's result must preserve the allocation's actual region,
-/// even when a different borrowed region is in scope.
 #[test]
 pub(in crate::tests) fn a_region_allocation_keeps_its_region_when_published() {
     for freeze in [false, true] {
@@ -168,7 +166,6 @@ pub(in crate::tests) fn a_region_anchor_does_not_publish_a_whole_lend() {
 
 #[test]
 pub(in crate::tests) fn refilling_the_result_removes_its_holder_dependency() {
-    // Replacing the result removes the derived view.
     assert_eq!(
         refusal(
             "replaced_lend",
@@ -296,8 +293,6 @@ fn f1 = n1 g1 extern
     );
 }
 
-/// The only storage owner after an install is the buffer. Its allocation
-/// remains live until the region closes, including after a whole freeze.
 #[test]
 pub(in crate::tests) fn a_buffer_transfers_its_storage_and_keeps_its_region() {
     let source = |dst, work: &str| {
@@ -492,8 +487,6 @@ b1(v2: ptr p0):
 }
 #[test]
 pub(in crate::tests) fn an_unbound_input_buffer_cannot_be_frozen_into_an_unrelated_region() {
-    // The result physically contains the incoming buffer. The second argument
-    // is an independent token; a result anchor cannot equate the two.
     for input in ["&mut t0", "borrow mut(place t0)"] {
         let body = buffer_publication("move", "carrier a1 empty", "").replace("&mut t0", input);
         assert_eq!(
@@ -503,8 +496,6 @@ pub(in crate::tests) fn an_unbound_input_buffer_cannot_be_frozen_into_an_unrelat
     }
 }
 
-/// A result may keep the allocation of an incoming buffer only if the
-/// supplied witness names that allocation's region, including across calls.
 #[test]
 pub(in crate::tests) fn forwarding_a_parameter_buffer_requires_its_region_witness() {
     let source = |witness: &str| {

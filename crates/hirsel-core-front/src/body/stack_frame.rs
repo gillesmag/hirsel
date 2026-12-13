@@ -1,9 +1,6 @@
-//! FAIL-17's build-time half: the single-frame ceiling on a function's own slots.
 use super::*;
 
 impl Emitter {
-    /// The byte size of a value of row `id` where it is held, computing its recipe
-    /// first; None when the row's layout is refused or not fixed.
     pub(super) fn held_bytes(&mut self, p: &Program, id: TypeId) -> Option<u64> {
         let mark = self.module.types.len();
         self.recipe(p, id, mark)?;
@@ -13,8 +10,6 @@ impl Emitter {
 }
 
 impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
-    /// FAIL-17: a function whose own frame slots pass the single-frame
-    /// ceiling could never be entered, so it is refused when it is built.
     pub(super) fn frame_ceiling(&mut self) {
         if !self.steps_in_source {
             return;
@@ -26,7 +21,6 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
                 PlaceTy::Value(Ty::Ptr(_)) => 8,
                 PlaceTy::Value(Ty::Scalar(s)) => s.size(),
                 PlaceTy::Value(Ty::Vector(v)) => v.size(),
-                // A refused layout is refused where the slot was made.
                 PlaceTy::Declared(id) => self.e.held_bytes(self.p, id).unwrap_or(0),
             });
         }

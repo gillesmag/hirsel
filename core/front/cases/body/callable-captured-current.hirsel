@@ -1,4 +1,3 @@
-// Current callback-place reads are resolved at invocation, with field precision.
 // expect: run direct() = 7
 // expect: run fields() = 107
 // expect: run copied() = 107

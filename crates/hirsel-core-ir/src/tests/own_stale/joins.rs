@@ -1,14 +1,5 @@
-//! Regression tests for join-routed slice holds across loop back-edges and
-//! holder-word barriers (`Cell` boxes) inside `view ptr` closure captures.
-
 use super::*;
 
-/// Regression for `store@1/store/assess_replies` (`b21: a85`): a loop joins a
-/// conditional `carrier slice` of an iteration-local owned `List[u8]` with a
-/// direct view of that `List[u8]`, reads the join, and drops the iteration
-/// owner at the end of the loop. The previous iteration's now-stale slice slot
-/// must not poison the next iteration's direct-view arm, while genuinely stale
-/// uses on the slice arm (dropped before or after the join) stay refused.
 #[test]
 pub(in crate::tests) fn joined_slice_hold_in_loop_checks_only_the_active_arm() {
     let body = |before_join_slice: &str, before_read: &str, after_read: &str| {
@@ -64,30 +55,20 @@ b6:
 "#
         )
     };
-    // Exact valid pattern (`assess_replies`): slice on arm 1, direct view on arm 2,
-    // drop row after using the joined view.
     assert_eq!(
         refusal("valid_loop_join", &body("", "", "  drop a0 t0\n")),
         Ok(())
     );
-    // Soundness: dropping the row BEFORE passing the slice into the join must still
-    // be refused when the join is read at b5.
     assert_eq!(
         refusal("dropped_before_join", &body("  drop a0 t0\n", "", "")),
         Err((RefusalKind::StaleBorrow, Some(5)))
     );
-    // Soundness: dropping the row AFTER entering the join and BEFORE reading the
-    // join is refused at b5 (here `UseDropped` because arm 2 directly aliases s0;
-    // the two-slice test below exercises `StaleBorrow` after the join).
     assert_eq!(
         refusal("dropped_after_join", &body("", "  drop a0 t0\n", "")),
         Err((RefusalKind::UseDropped, Some(5)))
     );
 }
 
-/// Regression for `store@1/store/walk_entries` (`b50: a149`): a loop joins two
-/// distinct slice slots of iteration-local owned buffers and reads the joined
-/// view through a derived field address before dropping both buffers.
 #[test]
 pub(in crate::tests) fn joined_two_slice_arms_in_loop_preserve_soundness() {
     let body = |drop_before_read: &str, drop_after_read: &str| {
@@ -175,9 +156,6 @@ b7:
     );
 }
 
-/// Soundness: if a joined pointer already points to a slot when a hold is armed
-/// inside the join block, dropping the source afterward must still invalidate
-/// reads through that joined pointer.
 #[test]
 pub(in crate::tests) fn joined_pointer_armed_after_join_still_detects_stale_borrow() {
     let source = r#"core v1
@@ -240,12 +218,6 @@ b5:
     );
 }
 
-/// Regression for `Cell` captured in `scoped[view]` closures (`stage_reply`,
-/// `memory_span_step`, `serve_http_place_front`): reading a `box` holder word
-/// from a `view ptr` capture crosses a holder barrier so the boxed payload can
-/// be mutated, while mutating the `Cell` header itself, passing the `view ptr`
-/// as `borrow mut`, spilling and reloading it, or writing through a captured
-/// `seq` carrier all remain `WriteThroughShared`.
 #[test]
 pub(in crate::tests) fn view_capture_stops_at_box_holder_barrier_but_keeps_other_writes_refused() {
     let cell_ok = r#"core v1

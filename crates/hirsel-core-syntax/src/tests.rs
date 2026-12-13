@@ -966,7 +966,6 @@ fn view_keyword_is_a_callable_bound_only() {
         "fn f(g: scoped[view] fn(mut u64) -> u64) {}",
         ParseMode::Source,
     );
-    // LANG-13, rather than the grammar, decides which callable bound fits.
     formatted("fn f(g: own[view] fn() -> u64) {}", ParseMode::Source);
     assert!(
         !parse("fn f[T: view](x: T) {}", ParseMode::Source)

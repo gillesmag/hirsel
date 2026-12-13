@@ -1,24 +1,11 @@
-//! How a native emitter moves a whole fixed value with `Inst::Copy`: as integer
-//! pieces (hirsel_core_layout's `holed_pieces` and `leaf_pieces`) or as one
-//! byte copy. Cranelift and LLVM both lower each copy by [`split`].
-
 use crate::{AddressBase, AddressId, Body, Loan, Module, Param, PlaceTy, Signature};
 use hirsel_core_layout::{Layout, RecipeRow, Repr};
 
-/// A copy split into naturally aligned integer pieces.
 pub struct Split {
-    /// (offset, width) of each piece, width at most 8.
     pub pieces: Vec<(u64, u64)>,
-    /// The value's alignment; a piece is aligned to the lesser of this and
-    /// its width.
     pub align: u64,
 }
 
-/// The integer pieces that `Copy { to, from, bytes }` in `body`, of signature
-/// `sig` when the body is a function's own, moves in place of its bytes, with
-/// `bytes` the copy's constant length; None copies the bytes. Only a whole
-/// copy of one fixed own value splits.
-///
 /// A `take` parameter's place was written by the caller just before the
 /// call, field by field, where this body cannot see it. A wider load than
 /// those stores cannot forward from them and waits for them to retire, so
@@ -60,8 +47,6 @@ pub fn split(
     })
 }
 
-/// Whether `from` is the whole place of a `take` parameter of `sig`. A loop
-/// back to the entry block rebinds its parameters, so then none is.
 fn taken(body: &Body, sig: &Signature, from: AddressId) -> bool {
     let source = &body.addresses[from.index()];
     let AddressBase::Value(v) = source.base else {

@@ -173,8 +173,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         out
     }
 
-    /// MEM-4: whether `callee` takes a writer and returns a `Result`, read from its
-    /// declared signature or, for a local callable, its type.
     pub(super) fn writer_call(&self, callee: NodeId) -> bool {
         self.writer_call_target(self.call_target(callee))
     }
@@ -257,7 +255,6 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
             e,
             b,
             versioned: false,
-            // These core modules use ordinary Hirsel metering.
             steps_in_source: !fd.path.package_is("core", "1")
                 || fd.path.0.modules == ["hashbank"]
                 || fd.path.0.modules == ["compiler_reply"],
@@ -280,8 +277,6 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
             open: s.open,
             open_anchors: s.open_anchors,
             side_buffers: s.side_buffers,
-            // Keep checking independent constructs without emitting through
-            // unresolved types, patterns or captures.
             broken: refused,
             node: item.root,
             halted: None,

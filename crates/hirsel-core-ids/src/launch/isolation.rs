@@ -1,4 +1,3 @@
-//! Grant isolation, projected from core/core/launch_grant.hirsel.
 use super::GrantKind;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -21,8 +20,6 @@ impl GrantKind {
         include!(concat!(env!("OUT_DIR"), "/isolation.rs"))
     }
 
-    /// Entry requirements are independent of delivery. Only a bound Cores
-    /// value can supply a positive count.
     pub const fn process_parameter(self, dedicated: u32) -> bool {
         self.requires_process(dedicated, false, 0, false)
     }

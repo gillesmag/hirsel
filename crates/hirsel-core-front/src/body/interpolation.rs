@@ -1,5 +1,3 @@
-//! Cooked fields keep their evaluated operands alive until the suffix is sized
-//! and written. Each core helper is selected by its definition in core@1.
 mod hex;
 mod reservation;
 mod stream;
@@ -282,8 +280,6 @@ impl Cx<'_, '_, '_> {
         }
     }
 
-    /// A reserved destination copies literal text from its static bytes. A
-    /// stream submits each literal run as a static String.
     fn format_fields(
         &mut self,
         n: NodeId,

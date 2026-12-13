@@ -1,36 +1,3 @@
-//! Frame backing for a local List that never escapes its body. MEM-32 binds only
-//! physical layout and MEM-24 charges are logical, so such a list's storage may sit in
-//! the frame: every charge, refund and refusal happens at the operation and with the
-//! value it has on the task heap.
-//!
-//! The rule is intraprocedural and syntactic, and anything it does not recognise
-//! escapes. `let mut x = list.new()` in a body without a `bound` scope, outside a
-//! closure, gets a frame slot when every use of `x` is one of:
-//! - `mut x` as the first argument of a core `list` operation the front expands in
-//!   place (`push`, `pop`, `set`, `swap`, `clear`, `reserve`);
-//! - `mut x` as the first argument of `list.append` outside a loop. Bulk
-//!   appends inside a loop and `fill` can move straight to the heap. Keep
-//!   their frame-growth arms out of the loops that use the resulting carrier.
-//!   A list initialized before a dynamic loop that both pushes and pops it
-//!   also starts on the heap. That loop reuses its capacity after each pop,
-//!   so the inline frame growth would save only the initial allocations.
-//! - the base of an index, `x[i]`;
-//! - a bare argument to a resolved function's view parameter (OWN-7);
-//! - a `mut` argument of a call, which is lent for the call (OWN-7);
-//! - the source of a viewing `for`, or `view x`;
-//!
-//! and the use is not inside a closure. Everything else (a move, `take x`, a return,
-//! a field, element, payload or capture, or a direct assignment to `x`) escapes.
-//! Its element type must be plain so dropping the list visits no element
-//! (MEM-32), and fixed so the slot's element count is known here.
-//!
-//! The slot holds [`FRAME_LIST_BYTES`]. Local-only growth stays in the frame
-//! while it fits. A slot whose storage may be lent records its original payer
-//! and spills through the ordinary grow operation. Move-out promotes it with
-//! its existing logical charge. Dropping the
-//! list refunds its charge and frees only heap storage. The current limit is the one
-//! limit of the body: no `bound` scope changes it, so it pays each frame charge and
-//! takes each refund.
 use super::*;
 
 use hirsel_core_layout::{FRAME_LIST_BYTES, FRAME_LIST_LINK_BYTES};
@@ -72,7 +39,6 @@ fn frame_row_is_plain(m: &Module, id: TypeId, depth: usize) -> bool {
     }
 }
 
-/// The core `list` operations that may take a frame-backed list as `mut`.
 const IN_PLACE: [&str; 6] = [
     "list.push",
     "list.pop",
@@ -82,7 +48,6 @@ const IN_PLACE: [&str; 6] = [
     "list.reserve",
 ];
 
-/// Storage reserved for the frame-backed path of a list.
 #[derive(Clone, Copy)]
 pub(super) struct FrameList {
     pub bytes: AddressId,
@@ -98,7 +63,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 .named_callee(self.kids(value)[0])
                 .is_some_and(|f| self.p.fns[f].path.is_core("list.new"))
     }
-    /// The binders of this body's lists that never escape, by the rule above.
     fn frame_candidates(&self) -> HashMap<u32, bool> {
         let tree = self.item.tree;
         let nodes = self.item.range.nodes.clone();
@@ -177,7 +141,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
         let info = &self.p.items[self.at.module as usize][self.at.item as usize];
         let mut stack_ops = HashMap::default();
-        // Some(true) means the callee needs to identify this allocation.
         let mut backing = |b: u32, u: NodeId| {
             let p = up(u)?;
             let kids = self.kids(p);
@@ -259,8 +222,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         found
     }
 
-    /// Whether the `let mut` binder `b`, initialised by `value`, keeps its first
-    /// storage in the frame.
     pub(super) fn frame_binder(&mut self, b: u32, value: NodeId) -> Option<bool> {
         if !self.is_list_new(value) {
             return None;
@@ -271,8 +232,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.frame_binders.as_ref()?.get(&b).copied()
     }
 
-    /// Give the list slot at `address`, of type `ty`, its frame bytes when its
-    /// element is plain and fixed and at least the first growth's four fit.
     pub(super) fn begin_frame_list(&mut self, ty: TyId, address: AddressId, lent: bool, n: NodeId) {
         let TyKind::Adt(d, args) = self.t.kind(ty) else {
             return;
@@ -304,7 +263,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             .insert(slot, FrameList { bytes, item, lent });
     }
 
-    /// The frame list `header` points at, when it is one of this body's.
     pub(super) fn frame_list(&self, header: ValueId) -> Option<FrameList> {
         if self.frame_slots.is_empty() {
             return None;
@@ -316,7 +274,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
     }
 
-    /// The frame list whose slot is `address`.
     pub(super) fn frame_list_at(&self, address: AddressId) -> Option<FrameList> {
         match self.b.addresses[address.index()].base {
             AddressBase::Slot(s) if self.b.addresses[address.index()].steps.len == 0 => {
@@ -356,8 +313,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         result
     }
 
-    /// Drop the frame list at `address`: storage in its frame bytes is refunded and
-    /// stays; heap storage is dropped as any list's.
     pub(super) fn drop_frame_list(
         &mut self,
         f: FrameList,
@@ -384,11 +339,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.jump(done, &[], n);
         self.start(done);
     }
-    /// Growth of the frame list `header` points at, entered where `grow` would
-    /// choose between replacing owned storage (`like`) and allocating (`current`).
-    /// A new capacity that fits the frame bytes is admitted there; one past them
-    /// takes heap storage, copies, and refunds the frame charge after the install,
-    /// as `grow` admits the whole new charge before refunding the old.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn frame_growth(
         &mut self,
@@ -429,7 +379,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.list_branch(owned, like, unowned, n);
         self.start(unowned);
         self.list_branch(fits, first, current, n);
-        // The first storage, or static bytes' copy, in the frame.
         self.start(first);
         let (lent_block, ok, available) = if f.lent {
             let (block, available) = self.list_allocate(plan, AllocPlace::LentFrame(f.bytes), n);
@@ -451,8 +400,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let fits_new = self.list_compare(CompareOp::Le, len, new_cap, n);
         self.require_invariant(fits_new, n);
         let zero = self.konst(Ty::Scalar(Scalar::U64), 0, n)?;
-        // The new storage is installed once, into a carrier of its own; the elements
-        // move into it, and then it moves whole into the header.
         let new_c = self.new_slot(PlaceTy::Declared(carrier), n);
         let kind = match lent_block {
             Some(block) => hirsel_core_ir::CarrierKind::Block {
@@ -493,8 +440,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.start(commit);
         self.move_carrier(header_addr, new_c, n);
         self.jump(success, &[], n);
-        // Local-only storage keeps its in-frame growth. The shared grow path
-        // replaces lent storage and settles its original payer.
         let Some(inside) = inside else {
             return Some(());
         };
@@ -576,7 +521,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(())
     }
 
-    /// Move the carrier at `from`, its storage with it, over the one at `to`.
     pub(super) fn move_carrier(&mut self, to: AddressId, from: AddressId, n: NodeId) {
         self.inst(
             Inst::Copy {

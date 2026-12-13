@@ -1,4 +1,4 @@
-// LANG-21, Q29: literal operands wait for the other operand on either side: `(1 + 2) < x`
+// LANG-21: literal operands wait for the other operand on either side: `(1 + 2) < x`
 // is accepted with u8 from x, and `1 + n` with u64 from n. `1 < 2` alone has no type
 // (LANG-11). A literal operand is evaluated when checked, and one that fails is refused
 // LANG-3 at the operation: 255 + 1 does not fit u8, 1 / 0 divides by zero, and a u8 shift

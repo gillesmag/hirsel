@@ -1,4 +1,3 @@
-//! Optional diagnostic instruction attribution. Absent from ordinary compiler units.
 //! Phase, construct, body and instance are independent views; never sum across views.
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -47,8 +46,7 @@ impl State {
 thread_local! {
     static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
 }
-/// Install the serial driver's counter. Event bookkeeping is excluded from all views.
-/// Call/return and counter-wrapper overhead remains; use the ordinary driver for savings.
+/// Excludes event bookkeeping; call/return and counter-wrapper overhead remain.
 pub fn start(read: impl Fn() -> Result<u64, String> + 'static) -> Result<(), String> {
     let last = read()?;
     STATE.with_borrow_mut(|s| {
@@ -66,8 +64,7 @@ pub fn start(read: impl Fn() -> Result<u64, String> + 'static) -> Result<(), Str
     });
     Ok(())
 }
-/// Whether an instruction profile runs on this thread. It counts this thread
-/// alone, so work it attributes stays on this thread.
+/// Counts the calling thread only.
 pub fn profiling() -> bool {
     STATE.with_borrow(Option::is_some)
 }

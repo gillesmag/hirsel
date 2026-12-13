@@ -90,7 +90,6 @@ def print_row(name, row):
 
 
 def suite_edit(compiler, runtime, out, tools, profile_front=False, prepare=True, *, correctness=False):
-    # 948's exact image-mode manifest and native argv, shared with its harness.
     request_cost.manifests(ROOT, out)
     snapshot = out / 'base.snapshot'
     store = snapshot
@@ -126,7 +125,6 @@ def suite_edit(compiler, runtime, out, tools, profile_front=False, prepare=True,
     result = read_json(out / 'edit.log')['result'] or {}
     if not result.get('accepted') or result['rechecked'] != 1:
         raise ValueError(f'suite edit must check exactly one body: {result}')
-    # B2: an unchanged body keeps its recorded key; only the edited body's is derived.
     if metrics['counters']['body_keys'] != 1:
         raise ValueError(f"suite edit must derive exactly one body key: {metrics['counters']['body_keys']}")
     if correctness:

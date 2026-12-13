@@ -1,18 +1,3 @@
-// FAIL-4: a construction evaluates its fields left to right into statement temporaries.
-// When a field fails, the completed temporaries are dropped by the statement's cleanup in
-// reverse evaluation order, finalizers included, and later fields are never evaluated: a
-// failing third field drops 11 then 7; a failing second drops 7 and never makes 13. When
-// a resource literal's admission fails, nothing is cleaned there: its fields come back in
-// the error (m.id 7, k 3) and 7 is finalized once, by the caller.
-// LANG-9, LANG-6: a label selects a field, so a construction evaluates its operands in
-// written order and installs each by its field. Written `c, a, b`: a failing `b`
-// cleans 1 then 3 (declaration-order evaluation would clean only 1); a failing `c`
-// runs nothing else, so only the sentinel 99 is cleaned. A built value projects each
-// operand at its own field, whatever the written order, and drops its fields in
-// reverse declaration order (FAIL-8), as the same value written in declaration order.
-// The same holds for a thrown failure into a fresh place, into the caller's destination
-// and in a labelled variant, and for a resource literal whose admission is refused: the
-// error hands back its fields in declaration order.
 // expect: accept
 // expect: run third_fails() = 5 trace 11,7
 // expect: run second_fails() = 5 trace 7

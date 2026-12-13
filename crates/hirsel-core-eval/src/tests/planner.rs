@@ -8,8 +8,6 @@ pub(super) fn plan(m: &Module) -> Module {
 }
 
 pub(super) fn agree(name: &str, run: &str, got: &Report, planned: &Report) {
-    // Removing a check must preserve every earlier effect and the first
-    // failing site's cause, even when an enclosing bound catches it.
     assert_eq!(
         planned.outcome, got.outcome,
         "{name}: {run}: planned outcome"

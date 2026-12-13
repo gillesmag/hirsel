@@ -15,40 +15,27 @@ pub struct Pools {
     pub arms: Vec<SwitchArm>,
 }
 
-/// One function body. Block 0 is the entry; its parameters are the signature's
-/// parameters (a by-address parameter arrives as a pointer value).
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default)]
 pub struct Body {
-    /// Entry values whose source parameter is an immutable callable. Optional
-    /// optimisation information; execution and semantic instance identity ignore it.
     pub callable_parameters: Vec<ValueId>,
     pub values: Vec<Ty>,
     pub slots: Vec<PlaceTy>,
     pub addresses: Vec<AddressInfo>,
     pub blocks: Vec<Block>,
-    /// Parallel to `blocks`.
     pub terminators: Vec<Terminator>,
-    /// Returns to the dispatcher with the result destination still uninitialized.
-    /// Added by returnable lowering after the checked body is assembled.
     #[serde(skip)]
     pub parked_returns: std::collections::BTreeSet<BlockId>,
     pub insts: Vec<Inst>,
-    /// Parallel to `insts`; None for generated code (no source line).
     pub inst_anchors: Vec<Option<Anchor>>,
     pub calls: Vec<CallSite>,
     pub edges: Vec<Edge>,
     pub pools: Pools,
-    /// The blobs this body roots (MEM-4): each root's type, as a place row, and
-    /// the `W` its blob records.
     pub compact_roots: Vec<CompactRoot>,
-    /// An authored body's statements and bindings. No engine reads them, and
-    /// the normal form, module serialization, equality and hashing omit them.
     #[serde(skip)]
     pub debug: crate::debug_bundle::DebugRows,
 }
 
 impl Body {
-    /// Clear all tables while retaining their backing capacities for reuse across bodies.
     pub fn clear_keep_capacity(&mut self) {
         self.callable_parameters.clear();
         self.values.clear();
@@ -110,8 +97,6 @@ impl Hash for Body {
 }
 
 impl Module {
-    /// Clear all tables while keeping their backing capacities for reuse across bodies.
-    /// Returns the largest cleared `Body` allocation so the caller can recycle it too.
     pub fn clear_keep_capacity(&mut self) -> Option<Body> {
         let mut best: Option<Body> = None;
         for f in &mut self.functions {
@@ -158,8 +143,6 @@ impl Module {
             || (self.external_call_sites && function.body.is_none())
     }
 
-    /// The link name of every function, in function order: `h` and the hex of its
-    /// [`Self::code_identity`]. Each row's closure is taken once.
     pub fn link_symbols(&self) -> Vec<String> {
         let mut closures = std::collections::HashMap::<(TypeId, ClosureKind), ContentHash>::new();
         self.functions
@@ -191,7 +174,6 @@ impl Module {
             })
             .collect()
     }
-    /// The module-independent identity of instance row `instance`.
     pub fn identity(&self, instance: InstanceId) -> Identity {
         let key = &self.instances[instance.index()];
         Identity {
@@ -208,15 +190,12 @@ impl Module {
                 .collect(),
         }
     }
-    /// The canonical text of row `ty`, for diagnostics only: identities never read it.
     pub fn type_name(&self, ty: TypeId) -> &str {
         &self.types[ty.index()].name
     }
-    /// The row names of `key`'s type arguments, for diagnostics and tests.
     pub fn argument_names(&self, key: &InstanceKey) -> Vec<&str> {
         key.arguments.iter().map(|&t| self.type_name(t)).collect()
     }
-    /// Instance row `instance` rendered with its arguments' row names, for diagnostics.
     pub fn render_instance(&self, instance: InstanceId) -> String {
         let key = &self.instances[instance.index()];
         let mut out = key.definition.to_string();

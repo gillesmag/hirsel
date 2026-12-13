@@ -1,5 +1,5 @@
 // library: std
-// Bug (Fank 10022): a parameter with a dependency alias's name wins as the head
+// A parameter with a dependency alias's name wins as the head
 // of a dotted path in expressions (LANG-7), so `cron.parse(cron)` reads a field
 // of the opaque `String`. The refusal must name both the shadowing local and
 // the dependency alias it hides, with both causal spans.

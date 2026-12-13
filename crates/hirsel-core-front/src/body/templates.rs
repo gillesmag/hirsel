@@ -1,7 +1,3 @@
-//! Mechanical specialization of a body checked once with rigid type parameters.
-//! Rigid values use places while checking; instances use their concrete convention.
-//! Layout rows and size constants are substituted, then scalar addresses become
-//! values. Source is never opened here.
 use super::*;
 use hirsel_core_ir::{Closure, ClosureHook, Identity};
 use hirsel_core_layout::{Body as ShapeBody, FieldTy, FuncRef};
@@ -10,7 +6,6 @@ use std::collections::BTreeMap;
 mod collect;
 pub use collect::{GenericTemplate, IdentityRecipes, TypeRecipe};
 
-/// A potential codec hook, instantiated only when every argument is codec.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum CodecRecipe {
     Structural {
@@ -47,10 +42,6 @@ pub(super) use names::builtin_codec;
 pub use names::{NamePart, NameRecipe};
 use names::{builtin_codec_bound, names_of};
 
-/// The instance `identity` of the generic body `function` of `source`, whose type
-/// arguments are `arguments` (the closure of each, in parameter order): the closures'
-/// rows are imported into a copy of `source` and the body is substituted. No shape is
-/// read from any other module, and none is found by a name alone.
 pub fn materialize(
     source: &Module,
     function: FuncId,
@@ -73,9 +64,6 @@ pub fn materialize(
         arguments: roots.clone(),
         dictionaries: identity.dictionaries.clone(),
     };
-    // A body that calls its own instance (a region-only generic's recursion erases to
-    // the instance's own key, MEM-6) already holds a signature-only row of that key:
-    // the body fills it, so the unit defines one function per link name.
     let signature = source.functions[function.index()].signature;
     let target = match module
         .functions
@@ -122,9 +110,6 @@ pub fn materialize(
     Ok((module, target))
 }
 
-/// The glue instance `identity` (an operation of [`key_glue::KeyOp::of`]): a module
-/// of its arguments' closures and the operation's one derived body. Every other
-/// operation the body calls is a signature-only row, an instance of its own.
 pub fn materialize_glue(
     identity: &Identity,
     arguments: &[&Closure],
@@ -152,9 +137,6 @@ pub fn materialize_glue(
     Ok((module, f))
 }
 
-/// The row of instance `identity` in `module`, its arguments' closures imported:
-/// the module's row of that instance, or a new one. A row is never copied from
-/// another module, whose type rows are numbered otherwise.
 pub fn import_instance(
     module: &mut Module,
     identity: &Identity,
@@ -178,17 +160,9 @@ pub fn import_instance(
     })
 }
 
-/// The materialising module's own row names. A module's producer gives each name one
-/// row (lowering's `of`); rows that enter from a closure are checked against the
-/// module's row of their name before they share it ([`import`]).
 mod import;
 use import::{Names, import};
 
-/// The codec maker `of[T]()` calls at T's closed row `ty` (EXPANSION 9.1), as a row of
-/// `module` with `signature`, `of`'s at T and every maker's: `() -> Codec[T]`. A
-/// built-in type's is std's `of_X` beside `of` (`of` names that package); any other
-/// type has none, which a checked program never asks for, since `of` requires the
-/// `codec` bound.
 pub(super) fn codec_maker(
     module: &mut Module,
     of: &DefPath,
@@ -197,7 +171,6 @@ pub(super) fn codec_maker(
 ) -> Result<FuncId, String> {
     let name = &module.types[ty.index()].name;
     let Some(maker) = builtin_codec(name) else {
-        // A declared codec type's row carries its derived maker.
         return match module.types[ty.index()].codec {
             Some(maker) => Ok(FuncId(maker.0)),
             None => Err(format!("{name} has no codec maker")),
@@ -238,8 +211,6 @@ pub(super) fn codec_maker_row(
     FuncId(module.functions.len() as u32 - 1)
 }
 
-/// std's maker of each built-in type, by the type's row name: a scalar, `()`, String
-/// Never or DecodeError. `of` and every maker are siblings in std's `codec` module.
 const BUILTIN_CODECS: &[(&str, &str, bool)] = &[
     ("()", "of_unit", true),
     ("Never", "of_never", true),
@@ -258,8 +229,6 @@ const BUILTIN_CODECS: &[(&str, &str, bool)] = &[
     ("core@1/core/String", "of_string", true),
     ("std@1/codec/DecodeError", "of_decode_error", false),
 ];
-/// The makers of [`BUILTIN_CODECS`], which a body naming `of` reads
-/// ([`crate::SIBLING_READS`]).
 pub const BUILTIN_CODEC_MAKERS: [&str; BUILTIN_CODECS.len()] = {
     let mut makers = [""; BUILTIN_CODECS.len()];
     let mut i = 0;
@@ -410,12 +379,10 @@ impl Substitution<'_> {
         }
         // Compute word_carriage before resolving hooks (`codec`, `key_codec`,
         // `clone`, `finalizer`) so any hook signature or `Codec[T]` descriptor
-        // built for `row` sees its final scalar carriage (FORM #78).
+        // built for `row` sees its final scalar carriage.
         self.module.types[row.index()] = hirsel_core_layout::Row::new(shape.clone());
         crate::layout::word_carriage(&mut self.module.types, row.index());
         shape.carried = self.module.types[row.index()].carried;
-        // A generic row's finalizer, clone body and codec maker are the instances at
-        // the substituted arguments.
         shape.finalizer = shape
             .finalizer
             .map(|f| FuncRef(self.function(FuncId(f.0)).0));
@@ -446,8 +413,6 @@ impl Substitution<'_> {
                 let mut dictionaries: Vec<String> =
                     dictionaries.iter().map(|d| d.render(&self.names)).collect();
                 let (mut definition, mut arguments) = (definition, arguments);
-                // A List reaching u8 by substitution takes the one byte-list codec,
-                // as a closed List[u8] does (`StructuralCodecs::maker`).
                 if definition.0.name == crate::STRUCTURAL_CODECS[0].1
                     && let [element] = arguments[..]
                     && self.module.types[element.index()].name == "u8"
@@ -487,11 +452,6 @@ impl Substitution<'_> {
         }
     }
 
-    /// The template field `ty` at the instance's arguments, written as a source row
-    /// writes it (FORM #109): a row held inline whose type a holder writes otherwise
-    /// (a parameter's scalar, list, box, region value, ..) becomes its `held` field,
-    /// without the locator in a compact context (`compact`: a compact row's own
-    /// fields, or a span's elements), so one name is one closure.
     fn field(&mut self, ty: &FieldTy, compact: bool) -> FieldTy {
         let row = |id: &TypeRef, s: &mut Self| TypeRef(s.ty(TypeId(id.0)).0);
         match ty {
@@ -909,8 +869,6 @@ fn fill(
         .collect::<HashMap<_, _>>();
     let recipes = hirsel_core_layout::compute(&s.module.types)
         .map_err(|e| format!("instance layout: {e:?}"))?;
-    // A constructor allocates its block, rather than its carried holder. Its
-    // requested charge is also returned by the Capacity handback on refusal.
     let mut allocation_constants = HashMap::default();
     for inst in &mut body.insts {
         let Inst::Alloc {
@@ -924,8 +882,6 @@ fn fill(
         else {
             continue;
         };
-        // The alloc names its owning edge; its cleanup class is derived from the
-        // instance's recipes wherever it is needed, so only the edge is remapped.
         match kind {
             AllocKind::Own { edge } => *edge = std::sync::Arc::new(s.field(edge, false)),
             AllocKind::Environment { ty } => {
@@ -933,8 +889,6 @@ fn fill(
                     unreachable!("an inline row remaps to an inline row")
                 };
                 *ty = row;
-                // The template's literal charge used the symbolic capture widths.
-                // Admission and cleanup must both use the closed capture layout.
                 let captures = recipes[row.index()]
                     .logical_size
                     .ok_or("a closure environment requires a logical capture size")?;
@@ -965,8 +919,6 @@ fn fill(
         };
         allocation_constants.insert(*charge, amount.unwrap_or(u64::MAX));
         allocation_constants.insert(overflow.unwrap(), u64::from(amount.is_none()));
-        // The closed charge is known here. Keep only a true overflow operand;
-        // an admitted resource uses its resource allocation and cause cell.
         if amount.is_some() {
             *overflow = None;
         }

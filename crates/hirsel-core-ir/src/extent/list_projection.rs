@@ -1,6 +1,3 @@
-//! An indexed raw address can name a list element only on the success edge
-//! of the bounds check against that same header. A pointer load alone says
-//! nothing about its backing.
 use super::*;
 
 fn header(
@@ -32,7 +29,6 @@ fn carrier_root(
     if row.steps.len != 0 {
         return None;
     }
-    // The guard can reuse the address that produced the header pointer.
     while let Some(&(base, ty)) = aliases.get(&header)
         && row.ty == ty
     {
@@ -41,8 +37,6 @@ fn carrier_root(
     Some((header, row.ty))
 }
 
-/// Instructions between the guard and the address may compute names, but
-/// cannot replace the backing store or change the length.
 fn reads_only(i: &Inst) -> bool {
     matches!(
         i,

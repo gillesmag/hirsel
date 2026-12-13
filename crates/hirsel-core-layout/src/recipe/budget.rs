@@ -1,14 +1,12 @@
 use super::*;
 use std::mem::size_of;
 
-/// Failure from [`compute_budgeted`]: either a shape layout error or a caller budget limit.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ComputeError<E> {
     Layout(LayoutError),
     Budget(E),
 }
 
-/// Compute layout recipes while charging scratch and output allocations to `charge`.
 pub fn compute_budgeted<E>(
     shapes: &[Row],
     mut charge: impl FnMut(usize) -> Result<(), E>,

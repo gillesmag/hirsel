@@ -1,5 +1,3 @@
-// Rigid bodies are checked once. Their scalar instances and ordinary callable
-// values use the same concrete convention, without an ABI adapter.
 // expect: run f() = 7
 // expect: run direct() = 19
 // expect: run zero() = 9
@@ -35,7 +33,6 @@ fn zero() -> u64 {
     9
 }
 
-// A function value inside a rigid body specializes with its producer.
 // expect: run nested() = 23
 fn inside[T: plain](x: T) -> T {
     let cb: fn(T) -> T = id

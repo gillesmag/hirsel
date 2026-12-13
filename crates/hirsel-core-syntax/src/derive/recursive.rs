@@ -1,34 +1,21 @@
-//! Frame-based decoders for recursive codec declarations.
 use super::*;
 
-/// A recursive group whose decode the frame loop writes: its members reach each other
-/// only through a field or payload that is a member itself, a List, Option, List of
-/// Option or Map value of one, or one side of a Result whose other side holds no member, at the member's own
-/// parameters. Every member declares the same parameters, so each member's decode,
-/// generic over them, can build every member. Anything else (a member inside a tuple, on
-/// both sides of a Result, a map key or another generic type, a List of Lists, or reached
-/// at other arguments: the polymorphic recursion the checker refuses) leaves the group
-/// underived.
+/// Frame-loop derivation requires recursive members to share type parameters and appear only
+/// directly or inside `List`, `Option`, `List[Option]`, `Map` value, or one side of `Result`.
 pub(super) struct Group<'a> {
-    /// Each member and its type text, `D` or `D[P1, ..]`.
     members: Vec<(&'a Decl<'a>, String)>,
-    /// Per member, per variant (a record is one), the live steps a decode reads.
     shapes: Vec<Vec<Shape<'a>>>,
 }
 struct Shape<'a> {
-    /// The constructor: the record's name or the variant's.
     name: &'a str,
     removed: bool,
     steps: Vec<Step<'a>>,
 }
 struct Step<'a> {
     source: &'a str,
-    /// The record field's name or the payload's label.
     label: Option<&'a str>,
-    /// The type as written.
     text: &'a str,
     ty: &'a Ty<'a>,
-    /// The member it decodes, and how.
     edge: Option<(Edge<'a>, usize)>,
 }
 #[derive(Clone, Copy)]
@@ -37,11 +24,8 @@ enum Edge<'a> {
     Option,
     List,
     ListOption,
-    /// A map's value, keyed by this type.
     Map(&'a str),
-    /// A Result's Ok, beside this Error type.
     Ok(&'a str),
-    /// A Result's Error, beside this Ok type.
     Error(&'a str),
 }
 impl<'a> Group<'a> {
@@ -68,7 +52,6 @@ impl<'a> Group<'a> {
             t.split(|c: char| !(c.is_alphanumeric() || c == '_'))
                 .any(|w| members.iter().any(|(m, _)| m.name == w))
         };
-        // The member `t` is at its own parameters; Err when `t` names a member otherwise.
         let member = |t: &str| -> Result<Option<usize>, ()> {
             let t = bare(t);
             match members
@@ -140,8 +123,6 @@ impl<'a> Group<'a> {
     fn sum(&self, m: usize) -> bool {
         matches!(self.members[m].0.body, Body::Sum(_))
     }
-    /// Member `m`'s LEAST when it is a constant: every step's is (OWN-2 keeps the
-    /// members a member holds inline acyclic).
     fn least(&self, m: usize, depth: usize) -> Option<u64> {
         if depth > self.members.len() {
             return None;
@@ -169,7 +150,6 @@ impl<'a> Group<'a> {
     }
 }
 
-/// A tuple of `xs`, or the one element itself.
 fn tuple(xs: &[String]) -> String {
     match xs {
         [x] => x.clone(),
@@ -177,19 +157,10 @@ fn tuple(xs: &[String]) -> String {
     }
 }
 
-/// A recursive group member's decode, never on the call stack (SEM-10): one loop that
-/// starts a member's value (`next$` says which, in a group of several), and on finishing
-/// one, pops the frame waiting for it and resumes there. Each resume point (a step of a
-/// member's variant that decodes a member) has a stack of frames: tuples of the steps
-/// read before it and the edge's state (the list or map being filled, the count left, the
-/// next key). With several resume points a stack of their numbers says whose frame is on
-/// top, and a frame with nothing to hold is not stored. The value finished last is
-/// `done$`, or the slot `d{m}$` of its member in a group of several. No type is generated:
-/// the checker reads a `$` in a type's name as a template parameter.
+/// No helper type is generated because the checker interprets `$` in type names as template parameters.
 pub(super) struct Machine<'a> {
     g: &'a Group<'a>,
     entry: usize,
-    /// Each resume point: member, variant, step.
     resumes: Vec<(usize, usize, usize)>,
 }
 impl<'a> Machine<'a> {
@@ -219,7 +190,6 @@ impl<'a> Machine<'a> {
     fn resume_at(&self, m: usize, v: usize, k: usize) -> usize {
         self.resumes.iter().position(|&x| x == (m, v, k)).unwrap()
     }
-    /// The types a frame of resume point `r` holds.
     fn frame(&self, r: usize) -> Vec<String> {
         let (m, v, k) = self.resumes[r];
         let steps = &self.g.shapes[m][v].steps;
@@ -293,7 +263,6 @@ impl<'a> Machine<'a> {
         let _ = write!(s, "loop {{\n{}}}\n", indent(&body));
         indent(&s)
     }
-    /// Member `m`'s value from its first byte, finished into `done$` or its slot.
     fn start(&self, w: &mut Gen<'a>, m: usize) -> String {
         let shapes = &self.g.shapes[m];
         if !self.g.sum(m) {
@@ -327,7 +296,6 @@ impl<'a> Machine<'a> {
         if branches.len() == 1 {
             let b = branches.pop().unwrap();
             if single {
-                // The one variant's statements, then its value as `done$`.
                 let (b, value) = b.trim_end().rsplit_once('\n').unwrap_or(("", b.trim_end()));
                 let _ = write!(s, "{b}\nlet mut done$ = {value}\n");
             } else {
@@ -348,7 +316,6 @@ impl<'a> Machine<'a> {
         s += "}\n";
         s
     }
-    /// The finished value of member `m`: into `done$`, declared at the start, or its slot.
     fn finished(&self, m: usize, value: Option<String>, start: bool) -> String {
         match value {
             None => String::new(),
@@ -357,7 +324,6 @@ impl<'a> Machine<'a> {
             Some(v) => format!("done$ = {v}\n"),
         }
     }
-    /// Push a frame of resume point `r` holding `values`, and start its member.
     fn push(&self, r: usize, values: Vec<String>, jump: &str) -> String {
         let mut s = String::new();
         if !self.frame(r).is_empty() {
@@ -372,7 +338,6 @@ impl<'a> Machine<'a> {
         let _ = writeln!(s, "{jump}");
         s
     }
-    /// The fewest bytes member `m` encodes to, for a count's check.
     fn least(&self, w: &mut Gen<'a>, m: usize) -> String {
         match self.g.least(m, 0) {
             Some(n) => n.to_string(),
@@ -383,7 +348,6 @@ impl<'a> Machine<'a> {
             }
         }
     }
-    /// Append consecutive None entries, then suspend the list while decoding a Some payload.
     fn list_options(
         &self,
         w: &mut Gen<'a>,
@@ -412,8 +376,6 @@ impl<'a> Machine<'a> {
             indent(&push)
         )
     }
-    /// The steps of member `m`'s variant `v` from `from`, values in `{pre}{k}$`, and the
-    /// value they make; None when a step started another member unconditionally.
     fn seg(
         &self,
         w: &mut Gen<'a>,
@@ -538,8 +500,6 @@ impl<'a> Machine<'a> {
         };
         (s, Some(value))
     }
-    /// Resume point `r` with the value just finished: add it to the frame's list or map,
-    /// or take it as the step's value; then the steps after it.
     fn resume(&self, w: &mut Gen<'a>, r: usize, finish: &str) -> String {
         let c = w.c;
         let (m, v, k) = self.resumes[r];

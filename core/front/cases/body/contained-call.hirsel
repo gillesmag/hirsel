@@ -1,10 +1,3 @@
-// PACK-12: a byte bound, a step bound and an isolate around one call, in both
-// orders of the bounds. Every way out leaves each scope it entered exactly once:
-// a refusal at each layer, a returned value, a caught failure, and a body that
-// runs out of steps. The values come from MEM-30 and FAIL-16 (the isolate's cause
-// cell is 32 bytes): a refused byte bound reports what was asked and what its
-// enclosing bound had; `rounds` repeats every way out under bounds that one
-// scope left entered would exhaust.
 // expect: accept
 // expect: run bytes_first(64,5000,7,0) = 7
 // expect: run bytes_first(64,5000,7,1) = 4000 used 32
@@ -117,11 +110,6 @@ fn steps_first_under_steps() -> u64 {
     }
 }
 
-// Forty calls: fourteen return their number (0, 3, ..., 39: 273), thirteen fail
-// and are caught (4000 each) and thirteen run out of steps (2000 each). The byte
-// bound has room for one call's 64 bytes, and the step bound for the thirteen
-// spent bounds of 5000 but not for one more held by each of the other calls.
-// The last caught failure's cause cell stays admitted (FAIL-16, MEM-24).
 fn bytes_first_rounds() -> u64 {
     let r = bound bytes 100 {
         bound steps 100000 {
@@ -158,13 +146,6 @@ fn steps_first_rounds() -> u64 {
     }
 }
 
-// Both bounds entered inside a loop that an enclosing step bound counts. Each
-// time round takes one step of the enclosing bound, and the inner step bound
-// reserves 10 from what that bound has left and returns them unused (MEM-30).
-// With 19, round i has 19 - i left, so every round is admitted; with 18 the
-// last round (nine left) is refused; with 10 only the first round is admitted
-// and the ten loop steps fit exactly; with 9 no round is admitted and the tenth
-// loop step does not fit.
 fn in_loop(limit: u64, n: u64) -> u64 {
     let r = bound steps limit {
         let mut sum: u64 = 0

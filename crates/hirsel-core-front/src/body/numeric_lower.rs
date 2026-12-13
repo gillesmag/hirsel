@@ -1,4 +1,3 @@
-//! Concrete scalar lowering shared by direct operations and checked template sites.
 use super::*;
 use numeric_glue::{NumericOp, Shift};
 

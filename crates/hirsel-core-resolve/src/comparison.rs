@@ -1,4 +1,3 @@
-//! Evidence retained by a refused body. No source ordinals or type arena IDs.
 use hirsel_core_ids::DefPath;
 use hirsel_core_syntax::Span;
 use serde::{Deserialize, Serialize};
@@ -41,9 +40,7 @@ pub enum Component {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum ComparisonSite {
-    /// Relative to the refused body, just like the primary.
     Local(Span),
-    /// Resolve the signature component in the current request.
     Header(DefPath, Vec<Component>),
 }
 
@@ -68,7 +65,6 @@ pub struct CallEvidence {
     pub origin: Constraint,
     pub generic: Option<u32>,
     pub other: Option<u32>,
-    /// Number of exact result-to-parameter links followed on unwind.
     pub depth: u8,
     pub partial: bool,
 }

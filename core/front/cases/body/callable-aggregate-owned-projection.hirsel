@@ -1,5 +1,3 @@
-// OWN-21: a callback descriptor on one field does not describe a sibling's data.
-// Updating list/array/Box payloads must retain the callback's original descriptor.
 // expect: run checked() = 57
 type Data {
     value: u64

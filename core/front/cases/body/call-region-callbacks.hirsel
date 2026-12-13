@@ -1,8 +1,4 @@
-// MEM-6 / LANG-11: a formal Region in a callback parameter becomes the Region
-// named by that call's argument, before fitting or inferring the callback.
-// Each Text has two bytes; both callbacks in swapped contribute two: 2+2+2+4=10.
 // expect: accept
-// Native oracle: checked() = 10, and main succeeds.
 fn invoke(r: Region, f: scoped fn(Text in r) -> u64) -> u64 {
     let t = text.copy_in(r, "hi");
     f(t)

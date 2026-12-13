@@ -1,5 +1,3 @@
-// OWN-2 (A01): a type parameter holds every category its bounds do not exclude; `plain`
-// excludes resources, scoped values and stable references, but not capabilities.
 // expect: holds Wrap capability
 // expect: holds Any resource,capability,scoped,region,opaque
 // expect: holds Bare -

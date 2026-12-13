@@ -1,4 +1,3 @@
-// A failed guard continues to later arms. A guard never supplies coverage.
 // expect: accept
 // expect: run f(true,9) = 9
 // expect: run f(false,9) = 3

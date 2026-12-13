@@ -1,5 +1,4 @@
 // expect: accept
-// std.json.write_value: the callee's r is generic 1, the caller's is generic 0.
 type Json {
     n: u64
 }

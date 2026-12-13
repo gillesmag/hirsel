@@ -1,6 +1,4 @@
 // expect: accept
-// FAIL-11 / T1.2: a resource literal is its Result, so it is the tail under an expected
-// `Result[File, (Capacity, HostFile)]` the same as a `match` on it is.
 resource type File {
     handle: HostFile
 } drop(f) {

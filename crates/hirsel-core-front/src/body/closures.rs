@@ -1,4 +1,3 @@
-//! Callable values, using FORM's code pointers and ordinary call rows (LANG-13).
 use super::callable_abi::CallableAbi;
 use super::calls::CallScratch;
 use super::*;
@@ -10,9 +9,6 @@ pub(super) enum CallFailure {
     Handler(BlockId),
 }
 
-/// Whether a value call steps on entering its callee (MEM-30): a callable a core
-/// function calls back takes one step on entry when it is user code, and core code
-/// takes none.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Entry {
     Step,
@@ -44,8 +40,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.view_descriptor_offender_at(id, &mut Vec::new(), None)
     }
 
-    /// Inspect projected types and follow the finite descriptor graph once. A
-    /// received unqualified callback is unknown, including through an alias.
     fn view_descriptor_offender_at(
         &mut self,
         id: u32,
@@ -59,8 +53,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let range = self.descriptors.ranges[id as usize];
         let mut captures = range.get(&self.descriptors.captures).unwrap().to_vec();
         if let Some(projected) = self.descriptors.projected.get(&id) {
-            // Replace only the viewed root covered by a precise projection.
-            // An unrelated capture, or a mut capture of that root, still applies.
             captures.retain(|capture| {
                 capture.mode != Mode::View
                     || capture.path.is_some()
@@ -274,10 +266,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         scratch.found.resize(g.generics.len(), None);
         scratch.checked.clear();
         scratch.checked.resize(g.generics.len(), false);
-        // PROG-9 permits region-generic function items. Region arguments have no
-        // runtime layout and are erased by Emitter::instance; seed their symbolic
-        // roots so a StaticFn item does not require an expected callable type merely
-        // to close a lifetime binder.
         for (i, generic) in g.generics.iter().enumerate() {
             if generic.region {
                 scratch.found[i] = Some(self.t.mk(TyKind::Region(Root::Generic(i as u32))));
@@ -366,8 +354,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         {
             self.flow_callable(n);
         }
-        // Views carry the referent's bytes (FORM #56), including a callable's
-        // code/environment pair; invoking one borrows the same callable.
         let ty = self.bare(ty);
         let Ok(entry) = self.pack_callee(ty, dispatch, callee, slot_hint) else {
             return (ERROR, None);
@@ -475,7 +461,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             let bytes = mode == Mode::Bytes;
             let arg = match (self.kind(arg), bytes) {
                 (NodeKind::LabelledArgument, _) => {
-                    // LANG-9 is reported by resolution, as on a direct call.
                     self.halt();
                     continue;
                 }
@@ -642,7 +627,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let dest = self.e.module.signatures[signature.index()]
             .dest
             .map(|id| self.result_place(result, id, n));
-        // Arguments follow their concrete signature; mutable places retain addresses.
         scratch.ir_args.clear();
         scratch.ir_args.extend(dest.map(Arg::Address));
         scratch.ir_args.extend(environment.map(Arg::Value));
@@ -923,8 +907,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             return (ty, None);
         }
         fd.callable = ty;
-        // The public closure type already distinguishes invocation roots from
-        // lexical roots. Its child body uses ordinary formal/outer-slot roots.
         let mut scratch = self.call_scratch.pop().unwrap_or_default();
         for (i, pd) in self.fd.params.iter().enumerate() {
             if let Some(&slot) = self.binder_at.get(&(pd.site.span.start, pd.site.span.end)) {
@@ -958,10 +940,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 })
             })
             .collect();
-        // Preserve the semantic identity of Region roots as a callback crosses
-        // an activation.  A captured Region parameter is still carried in a
-        // local slot, but OWN-21 compares its named parameter root with the
-        // written anchor list, rather than with that storage place.
         let region_roots: Vec<_> = (0..self.vars.len())
             .map(|slot| self.region_root_for_capture(slot))
             .collect();
@@ -1121,16 +1099,13 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     }
 }
 
-/// One whole outer slot in first-naming order (LANG-14, OWN-21).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Capture {
     slot: u32,
     mode: Mode,
     field: Option<u32>,
     site: NodeId,
-    /// Some(path) reads the callback currently stored in this outer place.
     path: Option<u32>,
-    /// Runtime address needed only while checking a callback's known snapshot.
     synthetic: bool,
 }
 
@@ -1158,9 +1133,6 @@ pub(super) struct CaptureFrame {
     outer: Vec<Option<Var>>,
     outer_descriptors: Descriptors,
     written_anchors: Vec<Option<anchors::Fact>>,
-    /// Semantic Region roots for captured slots.  The slot itself is local to
-    /// this activation, while a captured formal keeps its parent's parameter
-    /// root for anchor comparison.
     region_roots: Vec<Option<crate::types::Root>>,
     by_slot: Vec<Option<usize>>,
     captures: Vec<Capture>,
@@ -1190,7 +1162,6 @@ impl CaptureFrame {
 #[derive(Clone, Copy)]
 struct EnvironmentOrigin {
     site: NodeId,
-    // An imported descriptor names an environment from an enclosing activation.
     local: bool,
 }
 
@@ -1317,8 +1288,6 @@ impl Descriptors {
         self.fields.push(PoolRange::EMPTY);
         Some(id)
     }
-    /// Capture identity is a set of (place, mode), independent of closure code,
-    /// source site, first-naming order and environment offsets (OWN-17/OWN-21).
     pub(super) fn same(&mut self, a: Option<u32>, b: Option<u32>) -> bool {
         if a == b {
             return true;
@@ -1506,8 +1475,6 @@ impl Descriptors {
 }
 
 impl<'c, 'a> Cx<'c, 'a, '_> {
-    /// A closure nested in a closure reaches an outer slot through its enclosing
-    /// closure, which captures that slot before the nested one is built.
     fn capture_nested(&mut self, body: NodeId) {
         if self.capture_frame.is_none() {
             return;
@@ -1533,8 +1500,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             }
         }
     }
-    /// Type-only root mentions need the enclosing declaration's type, without a
-    /// runtime capture. An expression use still discovers its capture normally.
     pub(super) fn captured_root_ty(&self, slot: u32) -> Option<TyId> {
         let slot = slot as usize;
         let frame = self.capture_frame.as_ref()?;
@@ -1545,7 +1510,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             })
             .map(|var| var.ty)
     }
-    /// Discover an outer slot exactly when its first source use is visited.
     pub(super) fn capture_slot(&mut self, slot: u32, n: NodeId) {
         self.capture_slot_source(slot, n, false);
     }
@@ -1565,7 +1529,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let owning = frame.owning;
         let index = frame.captures.len();
         let raw = crate::foreign::holds_raw_handle(&self.p.decls, &self.t, original.ty);
-        // PROG-8: a binding of a refused construct has no value: check on, build nothing.
         if raw || mentions_error(&self.t, original.ty) {
             if raw {
                 self.refuse("FFI-6", n, "a raw handle cannot be captured");
@@ -1698,8 +1661,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 original.frame_level
             },
             depth: if owning { 0 } else { original.depth },
-            // A capture is its callback's own slot; the capture itself held the
-            // scrutinee place a `mut` pattern binding names (OWN-15).
             lent: PoolRange::EMPTY,
             ..original
         });
@@ -1712,8 +1673,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         if original.mut_anchor {
             self.parameter_anchors(slot, original.ty, Mode::Mut, slot);
         }
-        // Import only this callback's roots. Marking its environment slot above
-        // makes repeated and transitive captures reuse the same slot.
         let outer = &self.capture_frame.as_ref().unwrap().outer_descriptors;
         if let Some(&id) = outer.slots.get(&slot) {
             let id = self.descriptors.import(outer, id);
@@ -1721,9 +1680,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             self.set_slot_descriptor(slot, Some(id));
             for i in range.start..range.start + range.len {
                 let capture = self.descriptors.captures[i as usize];
-                // A captured aggregate can contain several callbacks. Import their
-                // root metadata now, but capture/activate only the selected value
-                // when its invocation or argument is visited.
                 if self.vars[capture.slot as usize].is_none() {
                     let original =
                         self.capture_frame.as_ref().unwrap().outer[capture.slot as usize].unwrap();
@@ -1802,8 +1758,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             _ => None,
         }
     }
-    /// FORM87: a literal's environment belongs to the innermost activation
-    /// owning a capture. Intervening closures carry that slot's address.
     fn environment_slot(
         &mut self,
         literal: NodeId,
@@ -1826,7 +1780,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 .capture_frame
                 .as_mut()
                 .expect("a nested activation has an environment");
-            // The one source visit forwards each literal along its unique enclosing path.
             let field = frame.scoped_fields.len() as u32;
             frame.scoped_fields.push(FieldTy::BorrowMut(pt));
             frame.environments.push(CapturedEnvironment {
@@ -2132,8 +2085,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         work.clear();
         let range = self.descriptors.ranges[id as usize];
         work.extend_from_slice(range.get(&self.descriptors.captures).unwrap());
-        // Direct roots of a locally built callback are real uses in this body.
-        // Only roots reached by expanding an outer callback are snapshot-only.
         for &c in &work {
             if c.path.is_none() {
                 self.capture_slot_source(c.slot, n, false);
@@ -2143,10 +2094,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 }
             }
         }
-        // A mut activation of a callback-valued slot also activates the
-        // descriptor currently installed in that slot.  Carry its nested
-        // capture modes into this loan set so an installed mut capture is
-        // checked against the slot's written-anchor freezes at this call.
         let roots = work.clone();
         for capture in roots {
             if capture.path.is_some() {
@@ -2279,7 +2226,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 .descriptors
                 .union(id, self.descriptors.of(args[i as usize]));
         }
-        // A declaration states which arguments, not which component permutation.
         let id = self.descriptors.opaque(id);
         if let Some(id) = id {
             self.descriptors.values.insert(value, id);
@@ -2342,8 +2288,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             self.descriptors.replace_slot(slot, id);
         }
     }
-    /// A mut callee can install any old part. Keep its capture union but forget
-    /// component refinements; the caller cannot know which part was installed.
     pub(super) fn mut_descriptor(&mut self, at: At) {
         let root = self.descriptors.slots.get(&at.place.slot).copied();
         let Some(_) = root else {
@@ -2373,7 +2317,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
         self.anchor_path = path;
     }
-    /// Walk only inline scoped structure; ordinary type arguments cannot be scoped.
     pub(super) fn contains_callback(&self, ty: TyId) -> bool {
         self.contains_callback_kind::<false>(ty)
     }
@@ -2417,13 +2360,9 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         source: NodeId,
         n: NodeId,
     ) -> bool {
-        // A sibling may hold a callback, but this place cannot change its descriptor.
-        // In particular a list, array or Box payload cannot contain scoped values.
         if !self.contains_callback(at.ty) {
             return true;
         }
-        // OWN-11 governs true mut formals and aliases. The language has not yet
-        // chosen invariance or carried store effects for an ordinary upvar.
         if self.capture_frame.as_ref().is_some_and(|f| {
             !f.owning
                 && f.outer[at.place.slot as usize].is_some()
@@ -2431,12 +2370,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 && f.outer[at.place.slot as usize]
                     .is_none_or(|outer| outer.origin != Origin::MutParam)
         }) {
-            // OWN-21: activation of a mut capture is a mut loan of the slot.
-            // The installed callback may read only the slot's written anchors,
-            // their projections and regions named by its type.  `anchor_store`
-            // applies the same fact construction for ordinary stores; do this
-            // check before it so a captured-slot violation is reported as
-            // OWN-21 at the assignment rather than as a generic OWN-19 gap.
             let declared = self.anchors.declared_for(at.place.slot).or_else(|| {
                 self.capture_frame
                     .as_ref()
@@ -2465,9 +2398,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 );
                 return false;
             }
-            // A callback installed through this captured slot contributes its
-            // roots transitively to the enclosing callback descriptor. Preserve
-            // their modes so a later activation loans a nested mut capture too.
             if let Some(id) = self.descriptors.of(value) {
                 let captures = self.descriptors.ranges[id as usize]
                     .get(&self.descriptors.captures)
@@ -2521,8 +2451,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     return false;
                 }
             }
-            // OWN-11 checks the value's anchors next. An allowed replacement
-            // leaves this borrow's capture upper bound, and the caller's, intact.
             return true;
         }
         if let Some(id) = self.descriptors.of(value) {
@@ -2586,7 +2514,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
         if kind(&self.p.decls, &self.t, ty, &self.params) == Kind::Scoped
             && let Some(f) = self.holding_freeze(|f| {
-                // A view parameter, or a `mut` one a result is anchored to (OWN-20).
                 frame.outer[f.place.slot as usize].is_none()
                     && matches!(
                         self.var(f.place.slot).origin,
@@ -2667,9 +2594,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             }
         }
     }
-    /// The closure body discovers its captures in first-use order. Fill in the
-    /// type of its environment record once that list is complete, and patch param 0
-    /// to `ptr(env row)` (owning) or `ptr(place scoped_row)` (scoped).
 
     fn owning_value(
         &mut self,

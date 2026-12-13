@@ -1,43 +1,26 @@
-//! Per-body analysis metadata, branch refinement, memory kills, and transfer functions.
-
 use super::*;
 
-/// A closed instruction's carrier capacity and length terms, kept across its write kill.
 type Kept = (Option<BTreeSet<Term>>, Option<BTreeSet<Term>>);
 
-/// Precomputed body metadata for the facts pass.
 pub(super) struct Analysis<'a> {
     pub(super) preop: bool,
     pub(super) m: &'a Module,
     pub(super) b: &'a Body,
     pub(super) ats: &'a [Walked],
     pub(super) recipes: &'a [RecipeRow],
-    /// Coarse may-alias place `Pl` for each address (static-carrier may-facts and ranged kills).
     pub(super) addr_pl: Vec<Pl>,
-    /// As `addr_pl`, keeping the element an `index` or `element` step reaches
-    /// ([`exact_step`]): the keys of must-facts (`cases`, `case_vals`, `carrier_words`,
-    /// `pending_grow`, and `StorageAccess`).
     pub(super) exact_pl: Vec<Pl>,
-    /// Storage accesses along each address's walk.
     pub(super) addr_storage: Vec<AddrStorage>,
-    /// For `Inst::Pointer { result, address }`, records `address`.
     pub(super) ptr_source: Vec<Option<AddressId>>,
-    /// For `v = x * k` or `v = x << shift` with constant `k`, records `(x, k)`.
     pub(super) mul_const: Vec<Option<(ValueId, u64)>>,
-    /// For `RtOp::StaticString(_, req_len) -> (ptr, cap_res)`, records `ptr.0 -> (req_len, cap_res)`.
     pub(super) static_string_res: BTreeMap<u32, (Term, ValueId)>,
-    /// Slot privacy: `true` when slot `s`'s address never leaves the body (§4.2).
     pub(super) slot_private: Vec<bool>,
-    /// Entry address parameters (`Param::Address`, `dest`): exclusive if `dest` or `mut`.
     pub(super) addr_param_roots: BTreeMap<usize, bool>,
-    /// Constant `u64` / integer values from `Inst::Const` (for fast step checks).
     pub(super) init_consts: Vec<Option<u64>>,
-    /// Null pointer constants (`Const { bits: 0 }` of `Ty::Ptr`).
     pub(super) null_consts: Vec<bool>,
     pub(super) bool_exprs: Vec<Option<BoolExpr>>,
     pub(super) adds: Vec<AddDef>,
     pub(super) subs: Vec<SubDef>,
-    /// For each type `t`, whether `t` is a variant and its case count.
     pub(super) variant_cases: Vec<Option<u32>>,
 }
 
@@ -218,7 +201,6 @@ impl<'a> Analysis<'a> {
             }
         }
 
-        // Canonicalize constant operands inside AddDef / SubDef, and record mul/shl by constant.
         for inst in &b.insts {
             match *inst {
                 Inst::Binary {
@@ -289,7 +271,6 @@ impl<'a> Analysis<'a> {
             }
         }
 
-        // Compute `Pl` and storage accesses for each address.
         let mut addr_pl = Vec::new();
         scratch.reserve(&mut addr_pl, b.addresses.len())?;
         for i in 0..b.addresses.len() {
@@ -307,7 +288,6 @@ impl<'a> Analysis<'a> {
         let addr_storage =
             compute_addr_storage(m, b, ats, &exact_pl, &init_consts, recipes, scratch)?;
 
-        // Compute entry address-parameter roots (including `dest`).
         let mut addr_param_roots = BTreeMap::new();
         let entry_vals = b
             .blocks
@@ -330,8 +310,6 @@ impl<'a> Analysis<'a> {
             ei += 1;
         }
 
-        // Compute private slots (§4.2): a slot is private when its address never leaves the body
-        // via a stored/passed/returned `pointer` result or a `mut`/`take`/`dest` address argument.
         let slot_private = compute_private_slots(m, b, &addr_pl, scratch)?;
 
         let variant_cases = m
@@ -491,14 +469,12 @@ impl<'a> Analysis<'a> {
         self.init_consts[v.index()].map_or(Term::Val(v.0), Term::Const)
     }
 
-    /// The capacity and length terms a closed instruction's carrier holds before it runs.
     fn carrier_kept(&self, st: &State, carrier: AddressId) -> Kept {
         let c_pl = &self.exact_pl[carrier.index()];
         let word = |w| st.mem.carrier_words.get(&(c_pl.clone(), w)).cloned();
         (word(CarrierWord::Cap), word(CarrierWord::Len))
     }
 
-    /// Reinstates a closed instruction's carrier words after its write kill.
     fn carrier_set(
         &self,
         st: &mut State,
@@ -517,7 +493,6 @@ impl<'a> Analysis<'a> {
         }
     }
 
-    /// Keeps the capacity and steps a constant length by one (`SeqPush`, `SeqPop`).
     fn carrier_moved(
         &self,
         st: &mut State,
@@ -553,7 +528,6 @@ impl<'a> Analysis<'a> {
                 st.mem.cases.insert(pl.clone(), (ty, k as u32));
                 continue;
             }
-            // If all cases except one are ruled out by `Ne`, deduce the remaining case.
             if n_cases > 0 && n_cases <= 64 {
                 let mut remaining = None;
                 let mut count_rem = 0u32;
@@ -574,7 +548,6 @@ impl<'a> Analysis<'a> {
             }
         }
         self.deduce_live(st);
-        // Equality between two `CaseVal`s propagates known cases.
         for &(v1, ref pl1, ty1) in &cvs {
             for &(v2, ref pl2, ty2) in &cvs {
                 if v1 == v2 || ty1 != ty2 {
@@ -675,8 +648,6 @@ impl<'a> Analysis<'a> {
                             st.val.add_eq(read, existing);
                         }
                         set.insert(read);
-                        // An owning carrier's words move only through the closed length
-                        // instructions, which keep `len ≤ cap` (§3.5).
                         if self.addr_storage[address.index()].word {
                             let other = match cw {
                                 CarrierWord::Len => CarrierWord::Cap,
@@ -796,7 +767,6 @@ impl<'a> Analysis<'a> {
             Inst::Closure { to: address, .. } | Inst::PromoteFrame { carrier: address } => {
                 self.kill_write(st, address, WriteKind::General);
             }
-            // A push or pop moves the length by one and keeps the capacity (§2.7).
             Inst::SeqPush { carrier, from } => {
                 let kept = self.carrier_kept(st, carrier);
                 self.kill_write(st, carrier, WriteKind::General);
@@ -813,7 +783,6 @@ impl<'a> Analysis<'a> {
                 self.kill_write(st, a, WriteKind::General);
                 self.kill_write(st, b, WriteKind::General);
             }
-            // The cut elements' finalizers may write any place but a private one.
             Inst::SeqTruncate { carrier, to, .. } => {
                 let kept = self.carrier_kept(st, carrier);
                 self.kill_write(st, carrier, WriteKind::General);
@@ -981,8 +950,6 @@ impl<'a> Analysis<'a> {
                         {
                             let raw_t = self.term_of(raw);
                             let res_t = Term::Val(res.0);
-                            // Only a byte carrier's word can carry a literal's tag;
-                            // any other carrier's capacity is the word itself.
                             if crate::byte_carrier(&self.m.types, carrier) {
                                 st.val.add_le(res_t, raw_t);
                             } else {

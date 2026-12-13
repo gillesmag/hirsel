@@ -1,5 +1,3 @@
-// Two tasks write 1000 lines each. Every line must stay whole, so the run's stdout is
-// 2000 lines of four bytes: 1000 "aaaa" and 1000 "bbbb", in either order.
 type Work: send {
     out: Stdout,
     mark: String,

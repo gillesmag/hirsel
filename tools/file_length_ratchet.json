@@ -162,138 +162,108 @@
     "raise_revision": 4,
     "reason": "tape-debugger-c1-6281: debug rows and bundle call sites"
   },
-  "crates/hirsel-core-eval/src/instructions.rs": {
-    "lines": 1003,
-    "raise_revision": 1,
-    "reason": "CoreIR provenance slice 5: carrier deref, storage bounds, delete At::Untyped"
-  },
   "crates/hirsel-core-front/src/body/calls.rs": {
-    "lines": 1477,
+    "lines": 1418,
     "raise_revision": 11,
     "reason": "CoreIR v11 ownership slice 4: stale borrows, written-through views and counted uniqueness (G-93)"
   },
-  "crates/hirsel-core-front/src/body/cleanup.rs": {
-    "lines": 1050,
-    "raise_revision": 2,
-    "reason": "CoreIR v11 ownership slice 5: the element ledger of owning carriers (G-93)"
-  },
   "crates/hirsel-core-front/src/body/closures.rs": {
-    "lines": 2814,
+    "lines": 2738,
     "raise_revision": 3,
     "reason": "CoreIR v11 ownership slice 2: pointer modes, copy transfers, closed sequence instructions"
   },
   "crates/hirsel-core-front/src/body/core_ops.rs": {
-    "lines": 2451,
+    "lines": 2392,
     "raise_revision": 19,
     "reason": "CoreIR v11 ownership slice 3: value modes, ownership acts and escape rules (G-93)"
   },
   "crates/hirsel-core-front/src/body/key_glue.rs": {
-    "lines": 3049,
+    "lines": 2965,
     "raise_revision": 12,
     "reason": "CoreIR v11 ownership slice 3: value modes, ownership acts and escape rules (G-93)"
   },
   "crates/hirsel-core-front/src/body/lists.rs": {
-    "lines": 1968,
+    "lines": 1869,
     "raise_revision": 9,
     "reason": "CoreIR v11 ownership slice 5: the element ledger of owning carriers (G-93)"
   },
   "crates/hirsel-core-front/src/body/maps.rs": {
-    "lines": 1132,
+    "lines": 1103,
     "raise_revision": 7,
     "reason": "COREIR-OWNERSHIP 8c: map group writes go through the owning carrier, bounded by a map_groups view made at the map's capacity (GroupCap)"
   },
   "crates/hirsel-core-front/src/body/mod.rs": {
-    "lines": 2479,
+    "lines": 2209,
     "raise_revision": 21,
     "reason": "CoreIR v11 ownership slice 4: stale borrows, written-through views and counted uniqueness (G-93)"
   },
   "crates/hirsel-core-front/src/body/patterns.rs": {
-    "lines": 1497,
+    "lines": 1439,
     "raise_revision": 5,
     "reason": "CoreIR v11 ownership slice 3: value modes, ownership acts and escape rules (G-93)"
   },
   "crates/hirsel-core-front/src/body/places.rs": {
-    "lines": 1733,
+    "lines": 1647,
     "raise_revision": 5,
     "reason": "CoreIR v11 ownership slice 4: stale borrows, written-through views and counted uniqueness (G-93)"
   },
-  "crates/hirsel-core-front/src/body/templates.rs": {
-    "lines": 1012,
-    "raise_revision": 2,
-    "reason": "CoreIR v11 ownership slice 5: the element ledger of owning carriers (G-93)"
-  },
   "crates/hirsel-core-front/src/body/writers.rs": {
-    "lines": 2189,
+    "lines": 2091,
     "raise_revision": 6,
     "reason": "CoreIR v11 ownership slice 2: pointer modes, copy transfers, closed sequence instructions"
   },
   "crates/hirsel-core-front/src/decls.rs": {
-    "lines": 2426,
+    "lines": 2306,
     "raise_revision": 8,
     "reason": "schema-evolution-c2-was-alias-6275: SEM-10 earlier names in the parser, derive, checker and resolver"
   },
   "crates/hirsel-core-front/src/layout.rs": {
-    "lines": 1202,
+    "lines": 1106,
     "raise_revision": 5,
     "reason": "CoreIR v11 ownership slice 2: pointer modes, copy transfers, closed sequence instructions"
   },
   "crates/hirsel-core-front/src/tests.rs": {
-    "lines": 1193,
+    "lines": 1139,
     "raise_revision": 5,
     "reason": "CoreIR provenance slice 4 (facts, copy forms, case_field, inline array bounds)"
   },
   "crates/hirsel-core-ir/src/lib.rs": {
-    "lines": 1187,
+    "lines": 1186,
     "raise_revision": 15,
     "reason": "COREIR-OWNERSHIP 8c: Maps docs state the entry states, M1-M6, group writes through the owning carrier and each map operation's sequence"
   },
-  "crates/hirsel-core-ir/src/normal.rs": {
-    "lines": 1009,
-    "raise_revision": 1,
-    "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
-  },
   "crates/hirsel-core-ir/src/normal/packed.rs": {
-    "lines": 1211,
+    "lines": 1200,
     "raise_revision": 1,
     "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
   },
   "crates/hirsel-core-ir/src/returnable.rs": {
-    "lines": 1321,
+    "lines": 1187,
     "raise_revision": 8,
     "reason": "CoreIR v11 ownership slice 2: pointer modes, copy transfers, closed sequence instructions"
   },
-  "crates/hirsel-core-ir/src/tests.rs": {
-    "lines": 1053,
-    "raise_revision": 6,
-    "reason": "CoreIR v11 ownership slice 5: the element ledger of owning carriers (G-93)"
-  },
   "crates/hirsel-core-ir/src/text.rs": {
-    "lines": 2174,
+    "lines": 2137,
     "raise_revision": 21,
     "reason": "CoreIR v11 ownership slice 5: the element ledger of owning carriers (G-93)"
   },
   "crates/hirsel-core-ir/src/wf.rs": {
-    "lines": 1768,
+    "lines": 1703,
     "raise_revision": 8,
     "reason": "CoreIR v11 ownership slice 5: the element ledger of owning carriers (G-93)"
   },
-  "crates/hirsel-core-ir/src/wf/facts/analysis.rs": {
-    "lines": 1004,
-    "raise_revision": 1,
-    "reason": "COREIR-OWNERSHIP 8c: map group writes go through the owning carrier, bounded by a map_groups view made at the map's capacity (GroupCap)"
-  },
   "crates/hirsel-core-ir/src/wf/facts/check.rs": {
-    "lines": 1065,
+    "lines": 1050,
     "raise_revision": 3,
     "reason": "COREIR-OWNERSHIP 8c: map group writes go through the owning carrier, bounded by a map_groups view made at the map's capacity (GroupCap)"
   },
   "crates/hirsel-core-layout/src/recipe.rs": {
-    "lines": 1326,
+    "lines": 1170,
     "raise_revision": 4,
     "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
   },
   "crates/hirsel-core-layout/src/tests.rs": {
-    "lines": 1396,
+    "lines": 1254,
     "raise_revision": 3,
     "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
   },
@@ -308,7 +278,7 @@
     "reason": "coverage-c3-2578"
   },
   "crates/hirsel-core-resolve/src/tests.rs": {
-    "lines": 1146,
+    "lines": 1140,
     "raise_revision": 1,
     "reason": "runner-place-provenance-2819"
   },
@@ -354,12 +324,12 @@
     "lines": 1032
   },
   "crates/hirsel-core-syntax/src/parser.rs": {
-    "lines": 1129,
+    "lines": 1111,
     "raise_revision": 5,
     "reason": "schema-evolution-c2-was-alias-6275: SEM-10 earlier names in the parser, derive, checker and resolver"
   },
   "crates/hirsel-core-syntax/src/tests.rs": {
-    "lines": 1020,
+    "lines": 1019,
     "raise_revision": 1,
     "reason": "schema-evolution-c2-was-alias-6275: SEM-10 earlier names in the parser, derive, checker and resolver"
   },

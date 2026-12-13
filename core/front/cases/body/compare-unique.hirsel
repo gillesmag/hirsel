@@ -1,5 +1,3 @@
-// SEM-7, core.md "Core types": `Unique` is a `key` of one u64 word, so a record or an
-// Option holding one compares for equality (lru's `c.head != Some(h)` over pool ids).
 // expect: accept
 type K: key {
     u: Unique,

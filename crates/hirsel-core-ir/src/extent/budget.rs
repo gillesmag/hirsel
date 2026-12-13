@@ -1,7 +1,6 @@
 use super::*;
 use crate::decode::{Debit, DecodeResult};
 
-/// Budgeted [`use_after_end`]: charges scratch allocations and checks deadline under `budget`.
 pub(crate) fn use_after_end_with_budget(
     b: &Body,
     signatures: &[Signature],

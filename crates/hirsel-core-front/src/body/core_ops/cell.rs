@@ -1,8 +1,3 @@
-//! `cell.*` (MEM-29). A `Cell[T]`'s row is `{node: box T}`, so its node is a
-//! `Box[T]`'s: `new` admits it as `box.new` does (refusing before `T` is taken), and
-//! `into_inner` frees it as `box.unbox` does. The other operations take the handle by
-//! view, load the node pointer from it and act only behind it, so no byte the view
-//! exposes changes (OWN-8).
 use super::*;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -33,10 +28,7 @@ impl Cx<'_, '_, '_> {
         let node = self.runtime_handle(vals[0]?, n);
         let payload = self.owner_payload(node, id, false, n)?;
         match op {
-            // `T: plain`: the payload's bits are a complete copy.
             CellOp::Get => self.cell_out(item, payload, n),
-            // The old payload moves out whole before the new one is installed; nothing
-            // between them can fail, so the node always holds a complete `T`.
             CellOp::Replace => {
                 let old = self.cell_out(item, payload, n);
                 let rep = self.rep_at(item, n)?;
@@ -51,10 +43,6 @@ impl Cx<'_, '_, '_> {
                 self.install(at, rep, vals[1], n);
                 old
             }
-            // The payload is lent in place as the plain callback's `mut` parameter; the
-            // value call takes `a` and owns the result. It steps on the callback's entry
-            // unless the callback is a core function, which is not user code (MEM-30),
-            // so `log.append` over `cell.with` stays one step.
             CellOp::With => {
                 let (a, r) = (types[1], types[2]);
                 let pointer = self.pointer(payload, n);
@@ -75,7 +63,6 @@ impl Cx<'_, '_, '_> {
         }
     }
 
-    /// Whether `cell.with`'s callback argument names a core function.
     fn core_callback(&self, n: NodeId) -> bool {
         let Some(&f) = self.kids(n).get(3) else {
             return false;
@@ -85,7 +72,6 @@ impl Cx<'_, '_, '_> {
                 Some(Def::Fn(f)) if self.p.fns[f as usize].path.package_is("core", "1")))
     }
 
-    /// The payload at `payload`, moved or copied into a value this body owns.
     fn cell_out(&mut self, item: TyId, payload: AddressId, n: NodeId) -> Option<ValueId> {
         let rep = self.rep_at(item, n)?;
         let value = self.runtime_read(payload, item, n);

@@ -1,5 +1,3 @@
-// A generic body copies the region locator. A region reference counts 16 logical
-// bytes independently of the encoded payload size (MEM-24).
 // expect: accept
 // expect: run kept() = 15
 // expect: run widened() = 64
@@ -33,8 +31,6 @@ fn kept() -> u64 {
     }
 }
 
-// budgets.md: a reference to a stable value counts 16, so reserving 4 requests
-// 4 * 16 bytes, not 4 * 24.
 fn asked[T](mut xs: List[T]) -> u64 {
     let got = bound bytes 0 {
         list.try_reserve(mut xs, 4)

@@ -1,4 +1,3 @@
-// CONC-7: cancellation while a sleep waits returns Cancelled.
 fn sleeper(take c: Clock) waits {
     host.sleep_until(c, 18446744073709551615u64)
 }

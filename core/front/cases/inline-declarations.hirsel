@@ -1,5 +1,4 @@
 // expect: accept
-// SEM-9 and MEM-24: arrays multiply the element size, without a header or a block.
 type Bytes4: key {
     data: Inline[u8, 4u8]
 }

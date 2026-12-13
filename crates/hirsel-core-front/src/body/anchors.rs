@@ -1,5 +1,3 @@
-//! Immutable facts of scoped values, independent of their emitted representation.
-//! Field nodes retain provenance through projection/overwrite; joins share their inputs.
 use super::*;
 mod scope;
 
@@ -277,8 +275,6 @@ impl Anchors {
         self.permits(allowed, actual, steps)
     }
 
-    /// Copy a fact graph into a child body's anchor arena. Fact IDs are local
-    /// to an arena, but their roots retain the source slot/region identities.
     pub(super) fn import_fact(&mut self, source: &Anchors, fact: Fact) -> Fact {
         fn copy(target: &mut Anchors, source: &Anchors, fact: Fact) -> Fact {
             match source
@@ -305,7 +301,6 @@ impl Anchors {
 }
 
 impl<'c, 'a> Cx<'c, 'a, '_> {
-    /// Written scoped anchors have a fixed set, even for an empty initializer.
     pub(super) fn written_anchors(&mut self, n: NodeId) -> Option<Fact> {
         let mut result = None;
         if self.kind(n) == NodeKind::Anchor {
@@ -448,8 +443,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
         walk(self.p, &self.t, &mut self.anchors, ty)
     }
-    /// The region being closed must outlive every root in its result, including
-    /// a scoped callable whose root is carried only in static anchor facts.
     pub(super) fn region_result_anchors(&mut self, scope: usize, n: NodeId, ty: TyId) {
         if !self.anchor_tracked(ty) {
             return;
@@ -568,8 +561,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             self.vars[slot as usize].as_mut().unwrap().mut_anchor = true;
         }
     }
-    /// A scoped `take` or view formal written `T in a` reads `a`, not itself
-    /// (OWN-19): moving it into a result anchored to `a` keeps that anchor.
     pub(super) fn written_parameter_anchors(
         &mut self,
         index: usize,
@@ -618,7 +609,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             .expect("declared slot")
             .anchors = fact;
     }
-    /// An anchored aggregate may borrow its address even when it copies as a value.
     pub(super) fn anchor_storage(&self, ty: TyId) -> bool {
         matches!(
             crate::layout::carried_shape(&self.p.decls, &self.t, ty),
@@ -683,8 +673,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             }) {
                 break Root::Owner(value);
             }
-            // Wrappers forward their tail's owner without creating a new one.
-            // Peel them only when a scoped result actually reaches that owner.
             source = match self.kind(source) {
                 NodeKind::Group | NodeKind::Ascription | NodeKind::ExpressionStatement => {
                     self.kids(source)[0]
@@ -713,8 +701,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         if fact != 0 {
             return fact;
         }
-        // `mut p` lends the place `p`: a result anchored to it reads `p` and keeps
-        // every anchor and region root `p` already has (OWN-20).
         let n = if self.kind(n) == NodeKind::Unary && matches!(self.token_text(n), "mut" | "view") {
             self.kids(n)[0]
         } else {
@@ -743,7 +729,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.storage_root(place, false)
     }
     fn storage_root(&mut self, place: Place, storage: bool) -> Fact {
-        // A place of a `mut` pattern binding is a place of its scrutinee (OWN-15).
         let loans = self.var(place.slot).lent;
         if loans.len == 0 {
             return self.anchors.node(Node::Root(Root::Place(place, storage)));
@@ -756,8 +741,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
         fact
     }
-    /// A `mut` pattern binding is held as a `mut` parameter is: what is installed
-    /// through it reads only the anchors its scrutinee place has (OWN-11, OWN-15).
     pub(super) fn lend_anchors(&mut self, slot: u32, fact: Fact) {
         self.replace_slot_anchors(slot, fact);
         self.anchors.mut_params.insert(slot, fact);
@@ -785,8 +768,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
         self.anchors.left = roots;
     }
-    /// A view argument can itself be a view. Keep the addressed owner frozen
-    /// even if the argument's binding ends before the new result.
     pub(super) fn keep_storage_anchors(&mut self, fact: Fact, site: NodeId) {
         let hold = Hold::View(Extent::Temp);
         let mut roots = std::mem::take(&mut self.anchors.left);

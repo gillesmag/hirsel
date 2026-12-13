@@ -7,7 +7,6 @@ type Spelling<'a> = (TokenKind, &'a str);
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct NodeFact {
     kind: NodeKind,
-    // Preorder parent and child index identify the full path without copying ancestors.
     path: (Option<usize>, usize),
     primary_token: Option<usize>,
     optional_list_end: Option<usize>,
@@ -39,7 +38,6 @@ pub(crate) struct Snapshot<'a> {
     pub(crate) tokens: Vec<Spelling<'a>>,
     pub(crate) nodes: Vec<NodeFact>,
     pub(crate) comments: Vec<Comment<'a>>,
-    // The node's preorder index also identifies the declaration or schema field.
     pub(crate) docs: Vec<(usize, Option<String>)>,
     comma_sides: Vec<Option<bool>>,
 }

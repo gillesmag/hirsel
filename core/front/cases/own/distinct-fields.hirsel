@@ -1,4 +1,3 @@
-// OWN-9: different fields of one record do not overlap (the spec's swap_halves; proto-872's safe program views p.a while assigning p.b).
 // expect: accept
 type Pair {
     left: List[u8],

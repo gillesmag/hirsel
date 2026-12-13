@@ -1,7 +1,5 @@
 use super::*;
 
-/// LANG-12: a constant constructor with no expected type leaves every type
-/// argument its payloads do not fix open. Name the constructor and them.
 pub(super) fn open_constructor(
     p: &Program<'_>,
     d: DeclId,

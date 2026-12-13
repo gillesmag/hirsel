@@ -1,12 +1,4 @@
-//! Host-call seam for `hirsel eval` on the pure flat executor.
-//!
-//! Ordinary pure runs (`run_pure`, `run_pure_scoped`, `validate::evaluate`)
-//! pass no [`EvalHost`] and retain their unchanged pure behavior. When
-//! [`run_eval`] attaches an [`EvalHost`], bodiless functions named in the
-//! host's allowlist dispatch to the host callback; any other bodiless or
-//! closed-list function stops the run with `PureStop::Foreign` or `Closed`.
-//! Any `Err(PureStop)` returned by the host stops the run immediately as an
-//! uncatchable `Stop::Run` (Law E-L2).
+//! Host-call seam for `hirsel eval`; host `Err(PureStop)` ends the run immediately without guest failure edges.
 use super::pure::{Pure, PureOperation, PureScope, PureStop, PureWorkspace, frame_prices};
 use super::*;
 use hirsel_core_ids::DefPath;
@@ -16,7 +8,6 @@ use hirsel_core_layout::{FieldTy, PhysicalLayout, RecipeRow, TypeRef};
 const MAP_KEY: [u8; 16] = [0; 16];
 const CLEANUP_SLOT: u64 = 32;
 
-/// Memory view over either the live evaluator heap or an 8-byte scalar word.
 pub enum EvalArgMemory<'a> {
     Heap(&'a dyn ShowMemory),
     Word([u8; 8]),
@@ -34,20 +25,15 @@ impl ShowMemory for EvalArgMemory<'_> {
     }
 }
 
-/// What a host-handled bodiless function returns to the caller.
 pub enum EvalHostResult {
-    /// Unit return (`()`).
     Unit,
-    /// `Bytes` (`List[u8]`) return written into the caller's destination slot.
     Bytes(Vec<u8>),
 }
 
-/// Borrowed view of one host-handled call inside [`run_eval`].
 pub struct EvalHostCall<'a> {
     pub def: &'a DefPath,
     pub params: &'a [Param],
     pub dest: Option<TypeId>,
-    /// Argument words corresponding to `params` (excluding `dest`).
     pub args: &'a [u64],
     pub mem: &'a dyn ShowMemory,
     pub module: &'a Module,
@@ -55,7 +41,6 @@ pub struct EvalHostCall<'a> {
 }
 
 impl EvalHostCall<'_> {
-    /// Read a `Bytes` (`List[u8]`) argument at `index` in `params`.
     pub fn read_bytes(&self, index: usize) -> Option<Vec<u8>> {
         let at = *self.args.get(index)?;
         let mut head = [0u8; 16];
@@ -70,8 +55,6 @@ impl EvalHostCall<'_> {
         Some(out)
     }
 
-    /// Build a [`Show`] program, base address, and [`EvalArgMemory`] for argument
-    /// `index` (or unit `()` when `params` is empty, as for zero-sized values).
     pub fn show_arg(&self, index: usize) -> (Show, u64, EvalArgMemory<'_>) {
         let Some(param) = self.params.get(index) else {
             return (
@@ -147,17 +130,12 @@ impl EvalHostCall<'_> {
     }
 }
 
-/// Host callback table for `hirsel eval`.
 pub trait EvalHost {
-    /// Whether this host intercepts calls to bodiless function `def`.
     fn handles(&self, def: &DefPath) -> bool;
-    /// Handle one call to `call.def`, returning the result and additional steps
-    /// to charge against the run's step budget. Returning `Err(PureStop)` ends
-    /// the run immediately without taking any guest failure edge.
+    /// Returns result and extra steps to charge; `Err(PureStop)` ends the run immediately.
     fn call(&mut self, call: &EvalHostCall<'_>) -> Result<(EvalHostResult, u64), PureStop>;
 }
 
-/// How an `eval` run terminated.
 #[derive(Debug, PartialEq, Eq)]
 pub enum EvalStatus {
     Returned,
@@ -169,7 +147,6 @@ pub enum EvalStatus {
     Stopped(PureStop),
 }
 
-/// Result and accounting of one [`run_eval`] invocation.
 #[derive(Debug)]
 pub struct EvalOutcome {
     pub status: EvalStatus,
@@ -190,7 +167,6 @@ impl ShowMemory for MachineMem<'_, '_> {
 }
 
 impl<'m> Machine<'m, Pure<'m>> {
-    /// Whether `self.host.eval_host` intercepts calls to `f`.
     pub(super) fn eval_host_handles(&self, f: FuncId) -> bool {
         let Some(host_ptr) = self.host.eval_host else {
             return false;
@@ -203,8 +179,6 @@ impl<'m> Machine<'m, Pure<'m>> {
         unsafe { (*host_ptr).handles(def) }
     }
 
-    /// Dispatch host-handled function `f` to `self.host.eval_host` if installed
-    /// and matching `f`'s definition path.
     pub(super) fn try_eval_host(&mut self, t: &mut Task, f: FuncId, raw_args: &[u64]) -> X<bool> {
         let Some(host_ptr) = self.host.eval_host else {
             return Ok(false);
@@ -309,8 +283,6 @@ impl PureScope for EvalAccount<'_> {
     }
 }
 
-/// Run `entry` on the pure flat executor with an [`EvalHost`] callback table
-/// under deterministic step, byte, and activation limits.
 pub fn run_eval(
     module: Module,
     entry: FuncId,

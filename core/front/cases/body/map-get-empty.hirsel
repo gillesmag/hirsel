@@ -1,4 +1,3 @@
-// Empty maps have no lookup index and do not read their null entries pointer.
 // expect: run checked() = 17
 fn lookup[K: key, V](m: Map[K, V], k: K) -> Option[View[V]] in m {
     map.get(m, k)

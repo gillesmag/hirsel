@@ -36,8 +36,6 @@ impl Cx<'_, '_, '_> {
         self.list_with_capacity_at(item, count, result, place, align, n)
     }
 
-    /// Admit the exact public capacity before the caller installs private bytes.
-    /// The empty carrier owns no allocation. On refusal neither variant owns bytes.
     pub(in crate::body) fn private_buffer(
         &mut self,
         count: ValueId,

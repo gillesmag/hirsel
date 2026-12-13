@@ -1,12 +1,7 @@
-//! `code.identity`, `code.revision` and `code.type_text`: reads of PROG-9 texts.
 use super::*;
 use hirsel_core_ir::CarrierKind;
 
 impl<'c, 'a> Cx<'c, 'a, '_> {
-    /// `code.revision(s)`: the descriptor's third word names the function's
-    /// revision carrier, a length word then the revision's 32 bytes, which
-    /// the link defines from the program's reach; a unit linked without it
-    /// keeps its own zero carrier, and the result is None.
     pub(super) fn runtime_code_revision(
         &mut self,
         value: ValueId,
@@ -78,9 +73,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(self.pointer(to, n))
     }
 
-    /// `code.type_text(x)`: the PROG-9 text of `x`'s type as a static Bytes
-    /// view. A type naming this body's type parameters is rendered per
-    /// instance: the template patches the static and its length.
     pub(super) fn runtime_code_type_text(
         &mut self,
         ty: TyId,
@@ -118,8 +110,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(value)
     }
 
-    /// `code.identity(s)`: the bytes after `s`'s descriptor's three words, as
-    /// a view.
     pub(super) fn runtime_code_identity(
         &mut self,
         value: ValueId,
@@ -144,9 +134,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     }
 
     fn identity_carrier_slot(&mut self, result: TyId, n: NodeId) -> Option<AddressId> {
-        // A generic `identity[F]` result keeps its anchor on the StaticFn
-        // parameter. The carrier layout is still the ordinary Bytes row, so
-        // erase only that semantic anchor when asking the emitter for storage.
         let bare = self.bare(result);
         let id = self
             .e
@@ -161,8 +148,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
 }
 
 impl Cx<'_, '_, '_> {
-    /// `code.callable(s)`: the code word of `s`'s descriptor, or the function
-    /// itself when this body described `s`.
     pub(in crate::body) fn runtime_code_callable(
         &mut self,
         value: ValueId,

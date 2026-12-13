@@ -1,6 +1,3 @@
-//! The x86-64 psABI levels used for SEM-11. The compiler only enables
-//! features in the same row that the runtime tests.
-
 #[derive(Clone, Copy, Debug)]
 enum Word {
     BasicC,
@@ -51,7 +48,7 @@ const BASE: &[Feature] = &[
         bit: 11,
         llvm: None,
         cranelift: None,
-    }, // SYSCALL/SYSRET
+    },
 ];
 const SSE4: &[Feature] = &[
     cpu(BasicC, 0, "sse3").with_cranelift("has_sse3"),
@@ -79,7 +76,7 @@ const AVX2: &[Feature] = &[
         bit: 0,
         llvm: None,
         cranelift: None,
-    }, // OSXSAVE, XMM and YMM state
+    },
 ];
 
 #[derive(Clone, Copy, Debug)]
@@ -166,7 +163,6 @@ impl Registers {
     }
 }
 
-/// The dispatch level of a standalone executable under this environment.
 #[cfg(target_arch = "x86_64")]
 pub fn standalone_level() -> Option<u8> {
     let cap = std::env::var("HIRSEL_ISA_CAP")
@@ -176,7 +172,6 @@ pub fn standalone_level() -> Option<u8> {
     detect_x86_64(cap)
 }
 
-/// Native targets without a runtime ISA dispatcher have one execution level.
 #[cfg(not(target_arch = "x86_64"))]
 pub fn standalone_level() -> Option<u8> {
     Some(0)
@@ -214,8 +209,6 @@ mod tests {
 
     #[test]
     fn x86_64_detection_and_emission_share_psabi_levels() {
-        // Columns from the x86-64 psABI, using LLVM's spelling. Linux owns
-        // OSFXSR and SYSCALL/SYSRET. The AVX OS-state check has no LLVM flag.
         let expected = [
             "cmov crc32 cx16 cx8 fxsr mmx popcnt sahf sse sse2 sse3 sse4.1 sse4.2 ssse3 x87",
             "avx avx2 bmi bmi2 cmov crc32 cx16 cx8 f16c fma fxsr lzcnt mmx movbe popcnt sahf sse sse2 sse3 sse4.1 sse4.2 ssse3 x87 xsave",

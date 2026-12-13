@@ -1,11 +1,6 @@
-//! The stale bits the proof fixture models as plain consume or `dead` effects.
-
 use super::*;
 
 impl Stale {
-    /// For `own_proof.rs`: each borrow whose stale bit only its own `Define`, a
-    /// consume or a `dead` writes, as its value, the bit's state index, and the
-    /// values whose consume and the slots whose `dead` set it.
     pub(in crate::wf) fn plain(&self) -> Vec<(usize, usize, Vec<usize>, Vec<usize>)> {
         let mut written = vec![false; self.width];
         let mut mark = |bits: &mut dyn Iterator<Item = u32>| {

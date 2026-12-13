@@ -1,6 +1,3 @@
-//! Internal MEM-4 construction protocol for engine implementations.
-//! Frames and admitted storage do not appear in the CoreIR instruction set.
-
 mod lookup;
 mod recipe;
 pub use lookup::{Locator, ReadBase};
@@ -37,8 +34,6 @@ pub enum BuildError<E> {
     Admission(E),
 }
 
-/// Engine-side region storage. The adapter binds an allocation to its original
-/// payer on admission. Offsets passed to it include the physical blob header.
 pub trait Region {
     type Block;
     type Frozen;
@@ -47,12 +42,8 @@ pub trait Region {
     where
         Self: 'r;
 
-    /// A read handle for byte zero of a published window. It remains valid for
-    /// the region lifetime across append, freeze and failed construction.
     fn read_base<'r>(&'r self, block: &Self::Block, at: u64) -> Self::ReadBase<'r>;
 
-    /// An overflowing request is refused with the saturated requested charge,
-    /// before touching the region or its payer.
     fn admit(
         &self,
         size: u64,
@@ -66,14 +57,12 @@ pub trait Region {
     fn checkpoint(&self) -> Result<(), Error>;
 }
 
-/// Public receipt bits. Only a privately finished invocation can authorize them.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Child {
     pub id: u64,
     pub offset: u64,
 }
 
-/// A successfully constructed blob and its original region charge.
 pub struct Builder<'r, R: Region> {
     region: &'r R,
     frozen: R::Frozen,
@@ -231,8 +220,6 @@ enum Phase {
     Finished,
 }
 
-/// An exclusive, scoped capability for one invocation. The parent phase and
-/// receipt stay in the caller's stack frame for the duration of a delegation.
 pub struct Frame<'a, 'r, R: Region> {
     layout: &'a StreamLayout<'a>,
     root: &'a mut Root<'r, R>,
@@ -303,7 +290,6 @@ impl<'r, R: Region> Frame<'_, 'r, R> {
         self.write_field(field, |root, ty| root.invoke(layout, ty, callback))
     }
 
-    /// A whole inline Text has one fit check for its header and payload.
     pub fn text_field(&mut self, field: u32, bytes: &[u8]) -> Result<(), Error> {
         let w = self.layout.width.bytes();
         self.write_field(field, |root, ty| {
@@ -356,8 +342,6 @@ impl<'r, R: Region> Frame<'_, 'r, R> {
         })
     }
 
-    /// The caller supplies packed input, validated as exactly count values of
-    /// the element type before the destination is initialized.
     pub fn fixed_span(&mut self, count: u64, bytes: &[u8]) -> Result<(), Error> {
         self.transition(|this, phase| {
             let FieldTy::FixedSpan(elem) = this.ty else {
@@ -410,7 +394,6 @@ impl<'r, R: Region> Frame<'_, 'r, R> {
         })
     }
 
-    /// Observes the committed count without exposing a locator or the block.
     pub fn completed_count(&self) -> Result<u64, Error> {
         Ok(self.sequence()?.count)
     }

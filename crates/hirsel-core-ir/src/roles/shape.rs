@@ -1,9 +1,5 @@
-//! A body's derivation before any callee fact.
-
 use super::*;
 
-/// A body's derivation, before any fact about its callees: each value's
-/// definition and each address's location.
 pub(super) struct Shape<'a> {
     pub(super) b: &'a Body,
     pub(super) defs: Vec<Def>,
@@ -33,8 +29,6 @@ pub(super) fn body_shape<'a>(m: &Module, f: &Function, b: &'a Body) -> Shape<'a>
             _ => {}
         }
     }
-    // An entry value is the parameter's pointer only while no edge rebinds it.
-    // (A failure or cleanup block takes no arguments, so only an edge can.)
     let reentered = b.edges.iter().any(|e| e.target.index() == 0);
     if !reentered && let Some(entry) = b.blocks.first() {
         let values = entry.params.get(&b.pools.values).unwrap_or(&[]);

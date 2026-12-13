@@ -1,4 +1,3 @@
-// FAIL-16 and MEM-24 charge one 32-byte cause cell for the caught failure.
 // expect: run latest_charge_matches_admission() = true used 32
 fn latest_charge_matches_admission() -> bool {
     let node = arc.new(1u64)

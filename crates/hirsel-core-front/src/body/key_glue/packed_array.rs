@@ -19,7 +19,6 @@ impl Derive<'_> {
         let zero = c.constant(0);
         let body = c.block(&[Ty::Scalar(Scalar::U64); 3]);
         let done = c.block(&[]);
-        // A nonempty fixed array always visits its first element.
         c.jump(body, &[zero, ats[0], ats[1]]);
         c.start(body);
         let params = c.body.blocks[body.index()]

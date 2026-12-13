@@ -1,11 +1,3 @@
-//! Structural well-formedness for producer tests and checked CoreIR export.
-//! It checks references, single definition, arity, the operand typing each
-//! instruction states, that type rows have recipes, and that no failure path
-//! reaches a `return` (FAIL-14: nothing catches a failure), that every value
-//! and address is defined on every path to each use, and that every read of a
-//! slot's contents follows a write on every path (a drop flag counting as one). It
-//! does not check limit-scope balance.
-
 use crate::decode::{Debit, DecodeBudget, DecodeLimit};
 use crate::*;
 
@@ -45,8 +37,6 @@ mod written;
 
 type R = Result<(), String>;
 
-/// `Ok` when `ok`, else the refusal `msg` gives. Every refusal of a condition goes
-/// through here, so the guard-kill law can silence each site alone.
 #[cfg_attr(test, track_caller)]
 fn need(ok: bool, msg: impl FnOnce() -> String) -> R {
     #[cfg(test)]
@@ -117,8 +107,6 @@ fn structural(m: &Module, budget: &Debit<'_>, specialized: bool) -> Result<(), E
             )?;
         }
         if let Some(f) = t.finalizer {
-            // A finalizer borrows the resource block (FAIL-11), or the own row's place,
-            // mutably for the call.
             let params = signatures::unit_params(m, f.0);
             let resource = Pointee::Node(hirsel_core_layout::FieldTy::Inline(TypeRef(i as u32)));
             let place = PlaceTy::Declared(TypeId(i as u32));
@@ -144,11 +132,6 @@ fn structural(m: &Module, budget: &Debit<'_>, specialized: bool) -> Result<(), E
                 }
             })
             .map_err(Error::Invalid)?;
-            // A finalizer on a row that is not a resource is an ordinary checked body: the
-            // element ledger holds what it drops, whichever module defines it. Nothing in
-            // it, or in what it calls, can fail. A
-            // module that only names the row checks nothing here: the module holding the
-            // finalizer's body does.
             if t.repr != hirsel_core_layout::Repr::Resource
                 && m.functions[f.0 as usize].body.is_some()
             {
@@ -171,7 +154,6 @@ fn structural(m: &Module, budget: &Debit<'_>, specialized: bool) -> Result<(), E
             }
         }
         if let Some(f) = t.clone {
-            // An own row's clone body: (from, to) -> (); a refusal raises.
             let place = PlaceTy::Declared(TypeId(i as u32));
             let [from, to] = [Loan::View, Loan::Mut].map(|loan| Param::Address { place, loan });
             let sig_ok = signatures::unit_params(m, f.0) == Some(&[from, to][..]);
@@ -185,7 +167,6 @@ fn structural(m: &Module, budget: &Debit<'_>, specialized: bool) -> Result<(), E
             .map_err(Error::Invalid)?;
         }
         for f in [t.codec, t.key_codec].into_iter().flatten() {
-            // A codec type's maker (SEM-10): `() -> Codec[T]`, its result a declared row.
             let sig = m
                 .functions
                 .get(f.0 as usize)
@@ -212,9 +193,6 @@ fn structural(m: &Module, budget: &Debit<'_>, specialized: bool) -> Result<(), E
             format!("f{i}: unknown signature")
         })
         .map_err(Error::Invalid)?;
-        // `std.codec.of` is resolved by its type argument to that type's codec maker
-        // before any instance is built: only a template's rows name it, at a rigid
-        // argument (`$i`) or as its own body's call (crate docs, "Instances").
         let k = &m.instances[f.instance.index()];
         let closed = !k.arguments.is_empty()
             && k.arguments.iter().all(|t| {
@@ -238,10 +216,6 @@ fn structural(m: &Module, budget: &Debit<'_>, specialized: bool) -> Result<(), E
                 &scratch,
             )
             .map_err(|e| e.within(format_args!("f{i}")))?;
-            // SITES.md 6(b): a body that does not inherit its caller's site gets none,
-            // so a failure point it anchors in core would report no site where the
-            // evaluator's walk found one. Producers anchor such a point in the body's
-            // own item (front-inlined core code takes the call's anchor).
             if !crate::source::inherits_site(&m.instances[f.instance.index()]) {
                 let in_core = |a: &Option<Anchor>| {
                     a.is_some_and(|a| m.items[a.item.index()].package_is("core", "1"))
@@ -272,17 +246,10 @@ struct Ctx<'a> {
     b: &'a Body,
     recipes: &'a [hirsel_core_layout::RecipeRow],
     defined: Vec<u32>,
-    /// The entry values that are `view` or `take` parameters' pointers: places
-    /// this body only reads (crate docs, "Loans").
     views: Vec<(ValueId, Loan)>,
-    /// Where each address's place starts.
     roots: roots::Roots,
-    /// By address: the place its walk reaches.
     ats: Vec<places::Walked>,
-    /// By address: the place its typed walk reaches, when the stated type
-    /// disagrees with it (`places::agrees`), so no instruction may rely on it.
     disagrees: Vec<Option<String>>,
-    /// Values defined by `Const { bits: 0 }`.
     null_consts: Vec<bool>,
 }
 
@@ -313,8 +280,6 @@ impl Ctx<'_> {
             format!("b{} out of range", b.0)
         })
     }
-    /// A failure block only where the operation can fail; without one a failure
-    /// propagates out of the function with no cleanup in it.
     fn fail(&self, f: Option<BlockId>, can_fail: bool) -> R {
         need(f.is_none() || can_fail, || {
             "failure block on an operation that cannot fail".into()
@@ -358,7 +323,6 @@ impl Ctx<'_> {
     fn is(&self, v: ValueId, t: Ty) -> R {
         need(self.ty(v)? == t, || format!("v{} is not {t:?}", v.0))
     }
-    /// The case count of the non-compact variant type the address names.
     fn cases(&self, a: AddressId) -> Result<usize, String> {
         let ty = self
             .b
@@ -389,11 +353,6 @@ impl Ctx<'_> {
             _ => Err(format!("a{}: case of a record", a.0)),
         }
     }
-    /// A write through `a`: never into a read-only place or this body's own
-    /// `view` or `take` parameter's place, its row's bytes reached through no
-    /// `deref` (crate docs, "Loans"). A callee consumes a `take` place by
-    /// reading it into its own slot or by dropping it in place, and writes it
-    /// no other way.
     fn writes(&self, a: AddressId) -> R {
         need(!self.ats.get(a.index()).is_some_and(|w| w.readonly), || {
             format!("a{}: writes a read-only place", a.0)
@@ -412,8 +371,6 @@ impl Ctx<'_> {
             )
         })
     }
-    /// A drop through `a`: the callee may consume its own `take` place in place,
-    /// but never drops a `view` place.
     fn drops(&self, a: AddressId) -> R {
         match self.root(a) {
             Some((AddressBase::Value(v), _))
@@ -570,7 +527,6 @@ fn body_with_layouts(
                 need(s.index() < b.slots.len(), || format!("a{i}: unknown slot"))
                     .map_err(Error::Invalid)?
             }
-            // `places::address` refuses a base value out of range or not a pointer.
             AddressBase::Value(_) => {}
             AddressBase::Address(x) => need(x.index() < i, || {
                 format!("a{i}: base address must come first")
@@ -583,7 +539,6 @@ fn body_with_layouts(
     c.roots = roots::Roots::new(b, &ats, &scratch)?;
     c.ats = ats;
     c.chains(&scratch)?;
-    // Entry parameters follow the signature.
     let entry: Vec<Ty> = c
         .vals(b.blocks[0].params)
         .map_err(Error::Invalid)?
@@ -634,9 +589,6 @@ fn body_with_layouts(
             }
             inst_wf(&mut c, inst).map_err(|e| Error::Invalid(format!("b{bi}: {e}")))?;
         }
-        // A call of a `never` signature is its block's last instruction, and only
-        // `unreachable` follows it. `unreachable` also ends a block the front proves
-        // unreached by a type: a read of a binder whose type has no values (FORM #31a).
         let insts = block.insts.get(&b.insts).unwrap_or_default();
         let never_at = insts.iter().position(|i| match i {
             Inst::Call { call } => b
@@ -730,7 +682,6 @@ fn body_with_layouts(
     own_flow::ended(b, &m.signatures, budget)
 }
 
-/// For `own_proof.rs`: what `facts` tells the element ledger of body `b`.
 #[cfg(test)]
 pub(crate) fn ledger_of(
     m: &Module,
@@ -744,8 +695,6 @@ pub(crate) fn ledger_of(
     facts::check(m, sig, b, ats, &roots, layouts.recipes()?, budget)
 }
 
-/// Whether block `bi` opens with `rt.isolate_catch`: a handler (crate docs,
-/// "Isolation").
 fn handler(b: &Body, bi: usize) -> bool {
     let insts = b.blocks[bi].insts.get(&b.insts).unwrap_or_default();
     insts.iter().position(|i| catch(b, i)) == Some(0)
@@ -769,9 +718,6 @@ fn step_catch(b: &Body, bi: usize) -> Option<ValueId> {
         .flatten()
 }
 
-/// FAIL-14, FAIL-16: no block reachable from a failure block returns normally,
-/// except past a handler, whose catch ends the failure. A catch opens its block,
-/// and only failure edges enter that block.
 fn no_catch(b: &Body, budget: &Debit<'_>) -> Result<(), Error> {
     let scratch = budget.scratch();
     scratch.check()?;
@@ -1015,7 +961,6 @@ fn inst_wf(c: &mut Ctx, inst: &Inst) -> R {
             let flag_ty = flag.map(|f| c.ty(f)).transpose()?;
             let (char_ty, u32_ty) = (Ty::Scalar(Scalar::Char), Ty::Scalar(Scalar::U32));
             let ok = match mode {
-                // A char converts to and from u32 only (`char.to_u32`, `char.from_u32`).
                 _ if from == char_ty || to == char_ty => match mode {
                     ConvertMode::Widen => (from, to, flag_ty) == (char_ty, u32_ty, None),
                     ConvertMode::TryNarrow => {
@@ -1194,8 +1139,6 @@ fn inst_wf(c: &mut Ctx, inst: &Inst) -> R {
                 })?;
             }
             places::check_byte_backing(place, align, edge, overflow)?;
-            // Region storage is stable and stable storage is in a region (crate docs,
-            // "Cleanup classes"); an own block names the edge that will own it.
             need(
                 matches!(kind, AllocKind::Region) == matches!(place, AllocPlace::Region(_)),
                 || "stable storage is exactly the storage allocated in a region".into(),
@@ -1209,8 +1152,6 @@ fn inst_wf(c: &mut Ctx, inst: &Inst) -> R {
                     || format!("allocation edge {edge:?} is not an own block's edge"),
                 )?;
             }
-            // An environment's captures are a record of ordinary data from offset
-            // 8, behind the uncharged descriptor word.
             if let AllocKind::Environment { ty } = kind {
                 need(
                     c.m.types.get(ty.index()).is_some_and(|t| {
@@ -1265,8 +1206,6 @@ fn inst_wf(c: &mut Ctx, inst: &Inst) -> R {
             if let Some(flag) = overflow {
                 c.is(flag, Ty::Scalar(Scalar::Bool))?;
             }
-            // The carrier is written on success, so never a view or take place, and
-            // names the `seq` edge that owns both blocks (crate docs, "Growth").
             c.writes(carrier)?;
             let place = c.place(carrier)?;
             let Some(edge) = sequence_edge(&c.m.types, place) else {
@@ -1725,9 +1664,7 @@ fn inst_wf(c: &mut Ctx, inst: &Inst) -> R {
             let args = site.args.get(&c.b.pools.args).ok_or("args out of pool")?;
             let skip = usize::from(matches!(site.callee, Callee::Closure(_)));
             let expected_len = usize::from(sig.dest.is_some()) + sig.params.len() - skip;
-            // The destination travels as the first argument, an address of type `dest`.
             need(args.len() == expected_len, || "call arity".into())?;
-            // The destination is written, and a `mut` place may be.
             let params = sig
                 .dest
                 .map(|ty| Param::Address {
@@ -1740,8 +1677,6 @@ fn inst_wf(c: &mut Ctx, inst: &Inst) -> R {
                 let ok = match (a, p) {
                     (Arg::Value(v), p) if p.value().is_some() => Some(c.ty(*v)?) == p.value(),
                     (Arg::Address(a), Param::Address { place, loan }) => {
-                        // `own_names::check_call` keeps a `mut` place apart from
-                        // every other argument.
                         if loan == Loan::Mut {
                             c.writes(*a)?;
                         }

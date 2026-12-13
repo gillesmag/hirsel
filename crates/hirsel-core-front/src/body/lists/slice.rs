@@ -2,7 +2,6 @@ use super::*;
 use hirsel_core_ir::CarrierKind;
 
 impl Cx<'_, '_, '_> {
-    /// FORM #61: a range is a new non-owning carrier, copied through the result dest.
     pub(in crate::body) fn list_slice(
         &mut self,
         item: TyId,
@@ -36,7 +35,6 @@ impl Cx<'_, '_, '_> {
             },
             n,
         );
-        // The view has no owner and never drops the source elements or storage.
         Some(self.pointer(to, n))
     }
 

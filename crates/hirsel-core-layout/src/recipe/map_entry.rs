@@ -1,14 +1,7 @@
 use super::{PhysicalLayout, RecipeRow, align_up, field_order, place_in_order};
 use crate::shape::{FieldTy, Repr, Row};
 
-/// One `Map[K, V]` entry slot. The carrier is {entries, slots, capacity} (u64
-/// each): `slots` entries were inserted since the storage was made, in insertion
-/// order, at `entries + i × stride`. The entry tuple holds a u64 placement
-/// meta (nonzero live, zero removed), the key and the value. The removed entry's key
-/// and value have already been cleaned (SEM-5). Growth copies the live entries in order, so `slots` restarts at the
-/// live count. The live count and the lookup index follow the `capacity` entries
-/// in the same block, private to the map operations; cleanup reads only entries
-/// and charges never count them (MEM-24: an entry is charged key + value + 16).
+/// Map storage holds `capacity` `(meta, key, value)` entries (`meta == 0` is vacant) followed by private lookup index storage excluded from cleanup and charges.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MapEntry {
     pub stride: u64,

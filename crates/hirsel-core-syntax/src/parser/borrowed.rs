@@ -1,5 +1,4 @@
-//! The data reader needs the expression tree and byte spans. Its input may be
-//! guest memory, so token spellings stay in that slice for the entire parse.
+//! Input may be guest memory, so token spellings stay borrowed for the entire parse.
 use super::*;
 
 pub enum DataParseError {
@@ -30,8 +29,6 @@ pub fn parse_data(bytes: &[u8]) -> Result<DataSyntax<'_>, DataParseError> {
     parse_document(bytes, None)
 }
 
-/// Parse a source-preserving host document with the same first-error and
-/// nesting rules as the guest. The owned tree interns its names.
 pub fn parse_data_file(bytes: &[u8]) -> Result<SyntaxFile, DataParseError> {
     let parsed = parse_document(bytes, Some(&mut Symbols::default()))?;
     Ok(SyntaxFile {

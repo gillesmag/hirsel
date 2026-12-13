@@ -1,5 +1,3 @@
-//! The evaluator keeps the child frame and its return place in private engine
-//! storage. A failed callback never commits the parent's next element.
 use super::*;
 use hirsel_core_layout::writer::{BOUNDS, OVERFLOW, ReceiptError, SequenceFrame};
 
@@ -254,7 +252,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             self.store(tag, 1, 1);
             return Ok(vec![]);
         }
-        // A single private activation includes the root, frame and callback dest.
         let root = self.try_block(144, None, 0, None)?;
         let child = root + 56;
         let returned = child + 56;

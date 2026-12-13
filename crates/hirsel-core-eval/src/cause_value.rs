@@ -5,18 +5,13 @@ pub(super) struct DeliveredCauses {
     pub(super) cells: Vec<(Limit, u64)>,
 }
 
-/// One cause of a chain: its `CauseKind` case and, for `Fail`, the message's
-/// `String` carrier `{data, length, capacity}`, which the cause owns (FAIL-10).
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Cause {
     pub(super) kind: &'static str,
     pub(super) message: [u64; 3],
     pub(super) site: Option<Anchor>,
-    /// PROG-3 detail kept out of band: an unwrap's error or a failed `assert`'s
-    /// operands. Only an unwrap's reaches its delivered cell.
     pub(super) detail: hirsel_core_layout::show::AbortDetail,
 }
-/// `CauseKind` in declaration order, its case ordinals.
 pub(super) const CAUSE_KINDS: [&str; 9] = [
     "Overflow",
     "Bounds",
@@ -28,9 +23,7 @@ pub(super) const CAUSE_KINDS: [&str; 9] = [
     "OutOfTime",
     "Stack",
 ];
-/// A cause cell: core's `Cause` (32 bytes: the `Fail` carrier at 0, `Site` at 24),
-/// then the next cell's pointer. `CauseKind` is the carrier's capacity niche (FORM
-/// #75): another kind `k` is the capacity `CAUSE_KIND_START + k`.
+/// Non-`Fail` kinds encode in the String capacity niche at `CAUSE_KIND_START + kind`.
 pub(super) const CELL_NEXT: u64 = 32;
 pub(super) const CAUSE_CAPACITY: u64 = 16;
 pub(super) const CAUSE_SITE: u64 = 24;
@@ -47,8 +40,6 @@ pub(super) fn details(chain: &[Cause]) -> Vec<Option<String>> {
         .collect()
 }
 
-/// What a raise's text program shows: an unwrap's error, or an `assert`
-/// operand's type.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub(super) enum Shown {
     Unwrap(Option<TypeId>),
@@ -95,7 +86,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         String::from_utf8_lossy(self.get(data, len as usize))
     }
 
-    /// `cause`'s PROG-3 head, as the native renderer prints it (`format_cause_at`).
     pub(super) fn cause_head(&self, cause: &Cause) -> String {
         match cause.kind {
             "Fail" => format!("Fail({:?})", self.fail_text(cause)),
@@ -108,9 +98,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         }
     }
 
-    /// A chain as the run time delivers it, a `Causes` owning `cells`: one cell per
-    /// cause, each a `Cause` in core's layout then the next cell (crate docs,
-    /// "Causes"). The head cell.
     pub(super) fn deliver(&mut self, chain: Vec<Cause>, cells: Vec<(Limit, u64)>) -> X<u64> {
         let mut head = 0;
         for c in chain.iter().rev() {
@@ -124,14 +111,12 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 }
             } else {
                 if c.kind == "Unwrap" && !detail.is_empty() {
-                    // The native cell owns the diagnostic through delivery and drop.
                     self.put(cell + payload, detail);
                     self.store(cell, 8, cell + payload);
                     self.store(cell + 8, 8, detail.len() as u64);
                 } else if c.kind == "OutOfTime" {
                     self.store(cell, 8, c.message[0]);
                 } else if c.kind == "Capacity" {
-                    // `Capacity(c)`: requested at 0, available at 8.
                     self.store(cell, 8, c.message[0]);
                     self.store(cell + 8, 8, c.message[1]);
                 }

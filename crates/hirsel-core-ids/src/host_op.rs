@@ -1,10 +1,7 @@
-//! Provider operation codes shared by the native ABI and the tape codec.
-
 macro_rules! host_ops {
     ($($(#[$attr:meta])* $name:ident = $code:literal),+ $(,)?) => {
         $($(#[$attr])* pub const $name: u8 = $code;)+
 
-        /// Every provider operation code in declaration order.
         pub const OPERATIONS: &[u8] = &[$($code),+];
 
         const _: () = {
@@ -34,7 +31,6 @@ host_ops! {
     STDERR = 13,
     RENAME = 14,
     SLEEP_UNTIL = 15,
-    /// A wait until the clock's wall time reaches an absolute millisecond reading.
     SLEEP_UNTIL_WALL = 77,
     SYNC = 16,
     SYNC_DIR = 17,
@@ -45,9 +41,7 @@ host_ops! {
     TLS_CONNECT = 22,
     SEND_SECRET = 23,
     RECV_BOUNDED = 27,
-    /// A wait until a read half has bytes, end of stream or an error to report (NET-1).
     RECV_READY = 78,
-    /// TLS-7 credential fetch: the provider seals the secret key itself.
     CRED_FETCH = 80,
     SEND_PAIR = 26,
     STOPPED = 28,
@@ -63,8 +57,6 @@ host_ops! {
     STAT = 46,
     STAT_FILE = 47,
     CLOSE_ENTRIES = 48,
-    // Virtual providers (core.md, Provide). The constructors and hand operations
-    // change run-local state only; CLOSE_CELL is a hand's or trigger's cleanup.
     PROVIDE_CLOCK = 49,
     PROVIDE_RANDOM = 50,
     PROVIDE_PROCESS = 51,
@@ -73,10 +65,6 @@ host_ops! {
     CLOCK_IDLE = 54,
     PROCESS_TRIGGER = 55,
     CLOSE_CELL = 56,
-    // Served ports (core.md, Provide). The constructors admit the port's room;
-    // PORT_NEXT waits for a call; CALL_WORD and CALL_PAYLOAD read a taken call;
-    // PORT_REPLY commits it. CLOSE_SERVED seals a port and CLOSE_CALL settles an
-    // unanswered call as sealed.
     PROVIDE_STDOUT = 57,
     PROVIDE_STDERR = 58,
     PORT_NEXT = 59,
@@ -85,15 +73,11 @@ host_ops! {
     PORT_REPLY = 62,
     CLOSE_SERVED = 63,
     CLOSE_CALL = 64,
-    // A Dir port (PROVIDE_DIR); RELEASE is a derived handle's cleanup, which
-    // queues its Released notice and never waits; PORT_FILL stages reply bytes.
     PROVIDE_DIR = 65,
     RELEASE = 66,
     PORT_FILL = 67,
-    // The SCRAM sink issues proof bytes on the live stream and retains a verdict key.
     SCRAM = 68,
     SCRAM_VERIFY = 69,
-    // A Net port: its sockets and listeners are the port's (core.md, Provide).
     PROVIDE_NET = 70,
     CALL_SECRET = 71,
     EXEC_SPAWN = 72,
@@ -101,7 +85,6 @@ host_ops! {
     EXEC_SIGNAL = 74,
     EXEC_NARROW = 75,
     PROVIDE_EXEC = 76,
-    // Unix endpoints and datagrams (NET-12 through NET-14).
     UNIX_CONNECT = 106,
     UNIX_LISTEN = 107,
     UNIX_ACCEPT = 108,
@@ -156,88 +139,60 @@ host_ops! {
     UNIT_CANCEL = 167,
     TRY_LOCK_SHARED = 172,
     ZERO_AT = 173,
-    /// TLS-9: read a ClientHello on an accepted socket and stop.
     TLS_HELLO = 174,
-    /// TLS-9: complete a server handshake with a chain and a `tls_serve` key.
     TLS_ACCEPT = 175,
-    /// TLS-8 T16: import SFrame base-key bytes into a schedule.
     SCHEDULE_IMPORT_SFRAME = 177,
-    /// TLS-8 T16: a sealer for one KID at a schedule's step.
     SCHEDULE_SFRAME_SEALER = 178,
-    /// TLS-8 T16: an opener for one KID at a schedule's step.
     SCHEDULE_SFRAME_OPENER = 179,
-    /// TLS-8 T16: advance a schedule one ratchet step.
     SCHEDULE_SFRAME_RATCHET = 180,
-    /// A granted terminal stream's size (`stdout.size`, `stderr.size`). The value is
-    /// `cols | rows << 16`, zero when the descriptor gives no size.
+    /// Value is `cols | (rows << 16)`, or 0 when unavailable.
     TERM_SIZE = 181,
-    /// `stdin.read_secret`: one echo-off terminal line, sealed by the host.
-    /// The value is the Secret's designation.
     STDIN_SECRET = 182,
-    /// TLS-8: issue an opener for the next QUIC receive key phase.
     SCHEDULE_NEXT_OPENER = 183,
-    /// A suspend-inclusive elapsed clock reading.
     BOOT_NS = 184,
-    /// Advance a virtual clock's monotonic and suspend-inclusive readings together.
     CLOCK_ADVANCE_BOOT = 185,
     CHECK_LIBRARY = 186,
     COMPILER_READ_SOURCE = 187,
-    /// TLS-8: check an SFrame send block without issuing a key.
     SCHEDULE_SFRAME_SEND_OVERLAPS = 188,
     COMPILE_MODULE = 189,
-    /// NET-20: a shared receive, the sockets it takes from, and one take.
     SHARED_RECEIVE = 190,
     SHARED_ADD = 191,
     SHARED_REMOVE = 192,
     SHARED_TAKE = 193,
     ADMIT_MODULE = 194,
-    /// CAP-5: one request to the launcher's `places` service.
     PLACES_CALL = 195,
-    /// CAP-7: a narrower `Places` designation.
     PLACES_NARROW = 196,
-    /// CAP-4: read a part of a class child's `Seed`.
     SEED_READ = 197,
-    /// PACK-3 `evaluate`: run a guest's export on the hook executor.
     COMPILER_EVALUATE = 198,
     UDP_TRY_RECV = 202,
-    /// NET-20: the write halves lent to a shared receive, one send or
-    /// all-or-wait commit on one, and the next half that can go on.
     SHARED_ADD_WRITER = 203,
     SHARED_REMOVE_WRITER = 204,
     SHARED_SEND = 205,
     SHARED_COMMIT = 206,
     SHARED_WRITABLE = 207,
-    /// NET-20: a wake for a local inbox that can be read, one for a
-    /// connection that has room, and the end of either.
     SHARED_WATCH = 208,
     SHARED_RESERVE = 209,
     SHARED_FORGET = 210,
     SHARED_ADD_CREDIT = 211,
     SHARED_CREDIT = 212,
     EXEC_RESIZE = 213,
-    /// Portable atomic directory move-to-absent beneath one Dir.
     RENAME_DIR = 214,
     DIR_WINDOWS_BACKED = 215,
     COMPILER_LIBRARY_PIPE = 216,
     COMPILER_CHECK_LIBRARY_INPUT = 217,
     NET_PERMITS_CONNECT = 218,
-    /// A `clock.idle` wait that quiescence wakes only while a deadline is waited on.
     CLOCK_IDLE_ARMED = 219,
     TLS_CONNECT_PROFILED = 220,
     TLS_ACCEPT_PROFILED = 221,
     PLACES_SCOPE = 222,
     HUB_CALL = 223,
     CHILD_CALL = 224,
-    /// HC-6 `places.wire`: open a same-host link to a Place in scope whose issued
-    /// base equals the `Reach`'s, and send or receive one protocol frame on it.
     PLACE_LINK_OPEN = 225,
     PLACE_LINK_SEND = 226,
     PLACE_LINK_RECV = 227,
-    /// HC-6: take the next inbound same-host link the launcher offered this run.
     PLACE_LINK_ACCEPT = 228,
-    /// HC-6: close one or both sides of a link (1 inbound, 2 outbound, 3 both).
+    /// Close sides bitmask: 1 inbound, 2 outbound, 3 both.
     PLACE_LINK_CLOSE = 229,
-    /// P3 (NET-1a): symmetric TcpOptions, Clock-gated RX/TX timestamps, and portable TcpInfo.
     CONNECT_WITH = 230,
     LISTEN_WITH = 231,
     TCP_SET_OPTION = 232,
@@ -253,12 +208,9 @@ host_ops! {
     SHARED_TX_STAMPS_DROPPED = 242,
     SHARED_INFO = 243,
     NET_NARROW_CEILING = 244,
-    /// P2 `posted.publish`: publish a `Shared[T]` snapshot to a cross-unit register.
     POST_PUBLISH = 245,
-    /// R7 S0 (NET-20): detach a plain TCP ReadHalf or WriteHalf from `SharedReceive` without closing.
     SHARED_DETACH_READER = 246,
     SHARED_DETACH_WRITER = 247,
-    /// NET-21 live TCP escrow, claim and activation.
     HANDOVER_EXCHANGE = 248,
     HANDOVER_CLAIM = 249,
     HANDOVER_INSPECT = 250,
@@ -266,8 +218,7 @@ host_ops! {
     HANDOVER_META = 252,
 }
 
-// OpenMode's appended case numbers. Existing cases and tape records keep
-// their ordinals.
+// Appended OpenMode ordinals; existing cases and tapes keep their numbers.
 pub const MODE_DURABLE: u8 = 5;
 pub const MODE_DIRECT: u8 = 6;
 pub const MODE_READ_DEVICE: u8 = 7;
@@ -275,10 +226,9 @@ pub const DEVICE_READ_UNAVAILABLE: i32 = 0x40000001;
 pub const DEVICE_READ_EXTENT: u32 = 65536;
 pub const DIRECT_ALIGNMENT: u64 = 4096;
 
-/// A bit of the guest's Dir designation. Providers and tapes use only the underlying handle.
+/// Guest-only bit on Dir designations; providers and tapes mask it off.
 pub const DIR_READ_ONLY: u64 = 1 << 62;
 
-/// Directory operations that need write authority and the writing modes of open.
 pub fn needs_writable_dir(op: u8, mode: u8) -> bool {
     matches!(
         op,
@@ -286,12 +236,10 @@ pub fn needs_writable_dir(op: u8, mode: u8) -> bool {
     ) || (op == OPEN && !matches!(mode, 0 | MODE_READ_DEVICE))
 }
 
-/// A temporary name suffix must fit the 32 bytes guaranteed at entry.
 pub fn valid_temp_suffix(suffix: &[u8]) -> bool {
     (1..=32).contains(&suffix.len()) && suffix.iter().all(u8::is_ascii_alphanumeric)
 }
 
-/// The stream socket, TLS, resolver and credential operations.
 pub fn net_operation(op: u8) -> bool {
     matches!(
         op,
@@ -325,23 +273,18 @@ pub fn net_operation(op: u8) -> bool {
     )
 }
 
-/// `NetOp` ordinals (`core/core/provide.hirsel`) of `accept`, `accept_unix`, and P3 option ops.
 pub const NET_OP_ACCEPT: u64 = 3;
 pub const NET_OP_UNIX_ACCEPT: u64 = 11;
 pub const NET_OP_CONNECT_WITH: u64 = 31;
 pub const NET_OP_LISTEN_WITH: u64 = 32;
 pub const NET_OP_TCP_SET_OPTION: u64 = 33;
 
-/// A Net call named by its provider operation code (a tape row) or, for a served Net,
-/// by its `NetOp` ordinal.
 #[derive(Clone, Copy)]
 pub enum NetCall {
     Host(u8),
     Served(u64),
 }
 
-/// Whether a stream Net call may deliver `NetError::Exhausted` (wire `(13, 0)`): the
-/// two accepts and P3 option-bearing TCP opens/mutations, natively and as a served Net's reply.
 pub fn delivers_exhausted(call: NetCall) -> bool {
     matches!(
         call,
@@ -364,5 +307,4 @@ pub fn udp_operation(op: u8) -> bool {
     (UDP_OPEN..=UDP_LOCAL_ADDR).contains(&op) || op == UDP_TRY_RECV
 }
 
-/// An explicit close on a recorded served Dir file. The close can park.
 pub const SERVED_DIR_CLOSE: u8 = 0x70;

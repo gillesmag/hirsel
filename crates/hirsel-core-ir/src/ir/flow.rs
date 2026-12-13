@@ -3,7 +3,6 @@ use super::*;
 pub(crate) mod scc;
 
 impl Inst {
-    /// Whether the instruction can fail; it may name a failure block exactly then.
     pub fn can_fail(&self, b: &Body) -> bool {
         let ty = |v: ValueId| b.values.get(v.index()).copied();
         match *self {
@@ -34,7 +33,6 @@ impl Inst {
         }
     }
 
-    /// The failure block the instruction names, if any.
     pub fn fail(&self, b: &Body) -> Option<BlockId> {
         match *self {
             Inst::Step { fail }
@@ -51,8 +49,6 @@ impl Inst {
     }
 }
 
-/// The blocks control leaves `bi` for: its instructions' failure blocks and its
-/// terminator's targets.
 pub(crate) fn successors(b: &Body, bi: usize) -> Vec<BlockId> {
     let mut successors = Vec::new();
     for_each_successor(b, bi, |next| successors.push(next));
@@ -94,7 +90,6 @@ pub(crate) fn terminator_successors(b: &Body, bi: usize, mut visit: impl FnMut(B
 }
 
 impl Body {
-    /// The storage addresses with a lexical frame obligation in this body.
     pub fn frame_obligations(&self) -> std::collections::BTreeSet<AddressId> {
         self.insts
             .iter()
@@ -109,14 +104,6 @@ impl Body {
 }
 
 impl Body {
-    /// Resolve each generated branch that tests a held size against zero, then
-    /// end the blocks nothing reaches any more with `unreachable`. An instance
-    /// calls this once its rows are closed: the element loop a template guards
-    /// with that test has no store left to pay for it when the element is
-    /// zero-sized, and no target gives a zero-sized row any bytes. The unreached
-    /// blocks keep their instructions, so each value stays defined once. A source
-    /// decision keeps its branch, and every terminator stays when an unreached
-    /// block holds a decision, which coverage still enumerates.
     pub fn fold_zero_size_branches(&mut self, zero_sized: impl Fn(TypeId) -> bool) {
         let mut constants = std::collections::HashMap::new();
         let mut tests = std::collections::HashMap::new();

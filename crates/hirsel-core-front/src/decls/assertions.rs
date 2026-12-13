@@ -1,4 +1,3 @@
-//! OWN-4: check written assertions against exactly the type a consumer would see.
 use super::*;
 use rustc_hash::FxHashSet;
 
@@ -18,7 +17,6 @@ fn derived_assertions_do_not_prove_a_cycle_or_cascade_from_one() {
 }
 
 impl Program<'_> {
-    /// Split the colon list before closing nominal promises under implication.
     pub(super) fn declaration_bounds(&mut self, at: ItemRef, list: NodeId, compact: bool) -> u16 {
         let item = self.item(at);
         let root = item.tree.node(item.root).kind;
@@ -76,7 +74,7 @@ impl Program<'_> {
             let decl = &self.decls[id.index()];
             let params: Vec<_> = decl.generics.iter().map(|g| g.bounds).collect();
             let ty = match decl.body {
-                DeclBody::Alias(rhs) => rhs, // already expanded, in these formals' slots
+                DeclBody::Alias(rhs) => rhs,
                 _ => {
                     let args = decl
                         .generics
@@ -121,7 +119,6 @@ impl Program<'_> {
                 }
                 subject = format!("aliased type `{}`", canonical(&self.decls, &types, ty));
             }
-            // Explain an opaque dependency using only the conditions its image exports.
             if let TyKind::Adt(d, args) = types.kind(obstacle)
                 && self.decls[d.index()].opaque
                 && let Some((i, _)) = args.iter().enumerate().find(|(i, arg)| {
@@ -174,9 +171,6 @@ impl Program<'_> {
         }
     }
 
-    // Recovery types and partial summaries are not evidence for or against a property.
-    // Only walk dependencies on an already-refused input; an unrelated bad item must
-    // not suppress the independently decidable assertions.
     fn invalid_assertion_input(
         &self,
         root: DeclId,

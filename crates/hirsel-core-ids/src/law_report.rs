@@ -1,14 +1,10 @@
-//! The native worker and its test runner append to the same law board report.
 use std::fs::File;
 use std::io::{self, Write};
 
-/// Set by the law board on the compiler request, then replaced by the worker
-/// variables below when the runner launches a native test.
 pub const OUTPUT_ENV: &str = "HIRSEL_LAW_REPORT";
 pub const WORKER_OUTPUT_ENV: &str = "HIRSEL_LAW_WORKER_REPORT";
 pub const WORKER_START_ENV: &str = "HIRSEL_LAW_WORKER_START_NS";
 
-/// Both processes use the same host clock so overlapping intervals agree.
 pub fn now() -> u64 {
     let mut time = std::mem::MaybeUninit::<libc::timespec>::uninit();
     // SAFETY: clock_gettime initializes the output when it returns success.
@@ -23,8 +19,7 @@ pub fn now() -> u64 {
     time.tv_sec as u64 * 1_000_000_000 + time.tv_nsec as u64
 }
 
-/// Write a complete line with one append so parallel native workers do not
-/// interleave their records. Completed records need no process-exit flush.
+/// Single-append line write so parallel native workers do not interleave records.
 pub fn phase(
     mut output: &File,
     phase: &'static str,

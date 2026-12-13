@@ -4,8 +4,6 @@ use hirsel_core_ids::work_steps::{Work, table};
 use hirsel_core_layout::storage::StorageBytes;
 use hirsel_core_layout::{FieldTy, RecipeRow};
 
-/// The module's type layouts, computed on the first latch that copies a
-/// declared element and charged to the module-wide scratch that holds them.
 pub(super) struct Layouts<'s, 'b> {
     scratch: &'s Debit<'b>,
     rows: Option<Vec<RecipeRow>>,
@@ -19,8 +17,6 @@ impl<'s, 'b> Layouts<'s, 'b> {
         }
     }
 
-    /// The logical (MEM-24) size the frontend charges per element of `t`;
-    /// none for a compact layout, which no fixed charge covers.
     pub(super) fn logical(&mut self, m: &Module, t: TypeId) -> Result<Option<u64>, Error> {
         let rows = self.rows(m)?;
         Ok(hirsel_core_layout::charge::held(
@@ -29,7 +25,6 @@ impl<'s, 'b> Layouts<'s, 'b> {
         ))
     }
 
-    /// The storage rule of carrier form `form`, none for another form.
     pub(super) fn storage(
         &mut self,
         m: &Module,
@@ -52,11 +47,6 @@ impl<'s, 'b> Layouts<'s, 'b> {
     }
 }
 
-// A counted repeat has one entry from the paying block, a `<` test and a
-// straight-line latch that stores or copies one element. Only the proved latch
-// edge can be omitted. Every other incoming edge, including a failure edge,
-// invalidates this proof. With `refuse`, a recognized repeat without its
-// precharge is an error rather than a cycle left for the graph.
 pub(super) fn paid_repeats(
     m: &Module,
     body: &Body,
@@ -88,12 +78,8 @@ pub(super) fn paid_repeats(
     Ok(paid)
 }
 
-/// The longest latch the frontend emits for one element: its offset, two
-/// addresses, the element's size, the write and the increment, with room for
-/// the constants it materializes.
 const MAX_LATCH: usize = 8;
 
-/// The units and work table row for the one write in the latch.
 fn unit(
     m: &Module,
     body: &Body,
@@ -104,8 +90,6 @@ fn unit(
     next: ValueId,
     budget: &Debit<'_>,
 ) -> Result<Option<(u64, Work)>, Error> {
-    // Each paid unit covers one iteration of a short latch, so the work per
-    // charged byte stays within a constant factor of a bulk copy's.
     if rows.len() > MAX_LATCH {
         return Ok(None);
     }
@@ -122,7 +106,6 @@ fn unit(
                     _ => return Ok(None),
                 },
             )),
-            // One element's bytes, sized by the copied place's own type.
             Inst::Copy { to, len, .. } => Some((
                 to,
                 match (body.addresses[to.index()].ty, len) {
@@ -171,7 +154,6 @@ fn unit(
                 increment = true;
                 None
             }
-            // The element's address: its byte offset, a constant or a size.
             Inst::IntArith {
                 op: ArithOp::Mul,
                 mode: ArithMode::Wrapping,
@@ -186,8 +168,6 @@ fn unit(
                 return Ok(None);
             }
             let addr = &body.addresses[to.index()];
-            // A single-column fill also has the shape of an element repeat.
-            // Its work is measured in row bytes plus one per iteration.
             let column = matches!(addr.base, AddressBase::Address(base)
                 if matches!(closed_edge(&m.types, body.addresses[base.index()].ty), Some(FieldTy::Columns(_))))
                 && matches!(addr.steps.get(&body.pools.steps),
@@ -199,7 +179,6 @@ fn unit(
             });
         }
     }
-    // A zero-unit iteration cannot be bounded by a work charge.
     Ok(found.filter(|&(units, _)| increment && units > 0))
 }
 
@@ -241,8 +220,6 @@ fn repeat(
         if !refuse {
             return Ok(None);
         }
-        // An unpaid element repeat is refused even where the cycle rule in
-        // force would not reach it.
         return Err(Error::Invalid(format!(
             "b{}: element repeat lacks matching MEM-30 precharge",
             entry.target.index()
@@ -325,11 +302,6 @@ fn repeat_shape(
     else {
         return Ok(None);
     };
-    // The trip count: `bound` from zero, or `count` from `initial` to
-    // `initial + count`. An overflowed end, wrapped or checked, is below
-    // `initial + count`, so it runs fewer iterations. An unknown count is
-    // an SSA value; the charge must name that same value with nothing
-    // redefining it in between, so no memory read stands in for the charge.
     let elements = |count: ValueId| match facts.constant(count) {
         Some(n) => Bytes::Fixed(n.saturating_mul(unit)),
         None => Bytes::Exact(count, unit),
@@ -356,7 +328,6 @@ fn repeat_shape(
     }))
 }
 
-/// One fixed scalar fill whose sole entry is the jump from `pre`.
 pub(crate) fn fixed_fill(m: &Module, b: &Body, pre: usize) -> Option<(usize, u64)> {
     let built = crate::decode::DecodeBudget::built();
     let budget = built.debit();

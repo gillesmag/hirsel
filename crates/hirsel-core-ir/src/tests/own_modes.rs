@@ -1,12 +1,7 @@
-//! v11 ownership modes (COREIR-OWNERSHIP-AND-LIFETIMES §2.9): what a copy transfers,
-//! where a scoped row may sit, that a pointer parameter states its mode, and that a
-//! v10 body is not read.
-
 use super::*;
 use crate::decode::DecodeBudget;
 use crate::wf::{Error, RefusalKind};
 
-/// The kind `wf` refuses `text` with, if it refuses it by an ownership rule.
 fn own_refusal(text: &str) -> Result<(), Option<RefusalKind>> {
     let m = parse(text).unwrap_or_else(|e| panic!("line {}: {}", e.line, e.message));
     match wf::module_with_budget(&m, &DecodeBudget::built().debit()) {
@@ -16,8 +11,6 @@ fn own_refusal(text: &str) -> Result<(), Option<RefusalKind>> {
     }
 }
 
-/// Bug (a): a plain copy of a row holding a box duplicates the box, so dropping
-/// both places frees it twice. A move gives the box to the copy alone.
 #[test]
 pub(super) fn a_plain_copy_of_owning_bytes_is_refused() {
     let module = |transfer: &str, drops: &str| {
@@ -50,8 +43,6 @@ b0(v0: ptr(place t1)):
     assert_eq!(own_refusal(&module(" move", "  drop a1 t1\n")), Ok(()));
 }
 
-/// Bug (b): a box keeps its scoped row past the frame whose place the row's
-/// pointer names. Inline in another scoped row, it stays in that frame.
 #[test]
 pub(super) fn a_scoped_row_escapes_no_frame() {
     let module = |holder: &str| {
@@ -79,8 +70,6 @@ b0:
     );
 }
 
-/// Bug (c): a pointer parameter or result with no mode leaves unstated whether the
-/// callee or the caller owns the pointee.
 #[test]
 pub(super) fn a_pointer_parameter_states_its_mode() {
     let text = "core v1
@@ -100,8 +89,6 @@ fn f0 = n0 g0 extern
     assert!(err.contains("a pointer result states no mode"), "{err}");
 }
 
-/// Bug (d): a v10 body read as v11 (PROG-10 fixed bytes of `() -> u64` returning 7,
-/// published before the v11 bump).
 #[test]
 pub(super) fn a_v10_body_is_not_read() {
     let v10 = [
@@ -126,9 +113,6 @@ pub(super) fn a_v10_body_is_not_read() {
     );
 }
 
-/// Law 4 (own-s8-e): a region buffer (`mut seq`) has one holder — plain copies
-/// and lends into another buffer are refused; whole moves and lends into views
-/// are accepted.
 #[test]
 pub(super) fn a_mut_carrier_has_one_holder() {
     let body = |dest: &str, src: &str, transfer: &str, refill: &str| {
@@ -208,8 +192,6 @@ b2:
     assert_eq!(own_refusal(&local_body("t1", " lend")), Ok(()));
 }
 
-/// Guards for region buffer installs, storage takes, read-only capture calls,
-/// and region anchor signatures.
 #[test]
 pub(super) fn region_buffer_and_anchor_guards() {
     let slice_into_buf = r#"core v1
@@ -401,10 +383,6 @@ b0(v0: ptr(place t0)):
 
 #[test]
 fn view_capture_respects_holder_barrier_without_weakening_view_storage() {
-    // Reading a box holder word out of a `view ptr` capture (as inlined `cell.with`
-    // and `cell.replace` do) crosses a holder barrier, so mutating or lending the
-    // box payload is permitted while mutating the captured cell's own holder word
-    // or a captured carrier's storage remains refused.
     let cell_via_read = r#"core v1
 type t0 = own "Leaf" { n: u64 }
 type t1 = own "Cell" { node: box t0 }

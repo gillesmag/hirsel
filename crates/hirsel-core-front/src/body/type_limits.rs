@@ -44,7 +44,6 @@ impl<'a> TypeLimits<'a> {
 }
 
 impl Cx<'_, '_, '_> {
-    /// How a value of `ty` is carried in this body.
     #[inline(always)]
     pub(super) fn rep(&mut self, ty: TyId) -> Result<Rep, &'static str> {
         if let Some(scalar) = scalar_kind(ty) {
@@ -191,7 +190,6 @@ impl Cx<'_, '_, '_> {
         Ok(row)
     }
 
-    /// Admit a type before a query walks its expanded tree or renders its name.
     #[inline(always)]
     pub(super) fn admit_type(&mut self, ty: TyId, n: NodeId) -> bool {
         if ty <= HOLE {

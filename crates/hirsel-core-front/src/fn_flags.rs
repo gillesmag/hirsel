@@ -1,5 +1,3 @@
-//! Lazily-computed per-function dispatch flags so hot call sites avoid repeated
-//! `DefPath` string comparisons.
 use crate::Program;
 use crate::decls::{Role, is_core_prelude};
 use crate::types::TyKind;

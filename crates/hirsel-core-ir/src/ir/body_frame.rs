@@ -1,14 +1,9 @@
-//! Compact native preparation records, private to one compiler request.
-//! The compiler creates and discards these files within that request.
-
 use crate::{Body, FuncId};
 use hirsel_core_ids::{ContentHash, encoding};
 use std::fs::File;
 use std::io::{self, Write};
 use std::os::unix::fs::FileExt;
 
-/// An authenticated range in the request's body file. The owner keeps this
-/// index in memory and verifies the frame before decoding it.
 pub struct BodyFrame {
     offset: u64,
     len: usize,
@@ -16,7 +11,6 @@ pub struct BodyFrame {
 }
 
 impl BodyFrame {
-    /// Append the native body alongside the fields its durable codec skips.
     pub fn append(
         file: &mut File,
         offset: &mut u64,
@@ -40,8 +34,6 @@ impl BodyFrame {
         Ok(frame)
     }
 
-    /// Check and read the body at its authorized range without moving the
-    /// file cursor. The byte allocation is scratch owned by the reader.
     pub fn read(
         &self,
         file: &File,

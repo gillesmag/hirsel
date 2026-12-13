@@ -141,7 +141,6 @@ pub(super) fn assert_retained_reach(module: &Module, root: FuncId) {
 fn shared_callable_retains_codec_makers_required_by_its_slots() {
     let root = FuncId(0);
     let mut module = checked(NESTED_FINALIZERS);
-    // The finalizer is an executable slot. Its instance demands Pair's maker.
     module.instances[1].arguments.push(TypeId(2));
     module.instances[1].dictionaries.push("codec[Pair]".into());
 

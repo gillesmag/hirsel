@@ -1,9 +1,3 @@
-// LANG-6, OWN-7, OWN-16: the view-join matrix for `?`. A join of views is an argument
-// before a `?` that may leave: its selected temporary (3) ends with the statement or
-// on the `?` exit, before the locals b (2), a (1). opt(c) is Some(1) only for c == 1.
-// tried: c == 1 makes 3: 3 + 1 = 4; c == 0 makes 3, then `?` leaves: 0; c == 5 views
-// a and leaves: 0. tried_bytes: len("abc") + 1 = 4, or the `?` exit: 0.
-// tried_let: the join is let-bound, then `?` leaves with it live.
 // expect: run tried(1) = 4 trace 3,2,1
 // expect: run tried(0) = 0 trace 3,2,1
 // expect: run tried(5) = 0 trace 2,1

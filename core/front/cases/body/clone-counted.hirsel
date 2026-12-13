@@ -1,7 +1,3 @@
-// MEM-17: clone shares a counted edge, a counted root selected as U included, so the
-// original is no longer the only holder and try_unwrap hands its handle back: shared()
-// reads the node's id 7 through it, and a record holding the edge reads 7 + lo 4. The
-// counted kernels are runtime rows the evaluator does not run, so the values run natively.
 // expect: accept
 // native: run shared() = 7
 // native: run inside() = 11

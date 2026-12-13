@@ -10,8 +10,6 @@ enum Visit {
     Done,
 }
 
-/// A streamable root and its type table, after validation of all reachable
-/// cases and element types. The table and recipes come from the checked layout.
 pub struct StreamLayout<'a> {
     pub(super) root: FieldTy,
     pub(super) width: Width,
@@ -133,7 +131,6 @@ impl<'a> StreamLayout<'a> {
                         work.push(Step::Field(elem, true));
                     }
                     FieldTy::SeqSpan(elem) | FieldTy::IndexedSpan(elem) => {
-                        // A length header guards recursion through an element.
                         scratch.reserve(&mut roots, 1)?;
                         roots.push(elem);
                     }
@@ -183,8 +180,6 @@ impl<'a> StreamLayout<'a> {
         Ok(())
     }
 
-    /// Walks one committed element without inspecting the payloads of nested
-    /// spans or Text. Every word read is within this sequence's committed end.
     pub(super) fn skip(
         &self,
         ty: &FieldTy,

@@ -1,17 +1,3 @@
-//! Layout recipes for declared shapes and the logical charge policy. Own and
-//! resource records and variants, their drop recipes and `charge-v1` are FORM v1a.
-//! FORM v1b adds, frozen: inline arrays (SEM-9), stable and scoped records, compact
-//! records and active-size variants (MEM-9, MEM-11), `Text` and `FixedSpan` (MEM-12),
-//! links (MEM-10), closure environments and the standalone and span-builder charges;
-//! at spec 6ef88514, `SeqSpan` and `IndexedSpan` of packed elements (MEM-12), the
-//! packed encoding of plain records, locators and the `seq.index_in` charge. See
-//! the `hirsel-core-ir` crate docs.
-//!
-//! Types and recipe computation only: no IR, no code generation, no checking of
-//! programs beyond the representation refusals a declaration's shape implies
-//! (MEM-9, MEM-13, MEM-17). The checker computes recipes once per module; both
-//! native emitters, the evaluator and drop-glue generation read them.
-
 #[cfg(test)]
 hirsel_guard::install!();
 
@@ -50,7 +36,6 @@ pub use target::{
     OutputKind, Target, c_extension,
 };
 
-/// Reserve a shape before filling its references, using the caller's type identity.
 pub fn intern_shape<K: Eq + std::hash::Hash, S: std::hash::BuildHasher>(
     shapes: &mut Vec<Row>,
     rows: &mut std::collections::HashMap<K, TypeRef, S>,
@@ -84,27 +69,17 @@ pub use shape::{
 #[cfg(test)]
 mod tests;
 
-/// Physical bytes available for the first storage of an eligible local list.
 pub const FRAME_LIST_BYTES: u64 = 128;
-/// Default maximum encoded input or result frame for a Wasm32 compute module (1 MiB).
 pub const COMPUTE_WIRE_BYTES_DEFAULT: u32 = 1024 * 1024;
-/// Upper bound on `compute.wire_bytes` for a Wasm32 compute module (1 GiB).
 pub const COMPUTE_WIRE_BYTES_MAX: u32 = 1024 * 1024 * 1024;
-/// A loaned list's frame slot also holds its allocation link and original payer.
 pub const FRAME_LIST_LINK_BYTES: u64 = 24;
 
-/// FrozenBytes metadata for uncharged static data. The low bit marks static
-/// storage; the length is stored in the capacity word.
+/// Low bit marks uncharged static `FrozenBytes`; capacity word holds length.
 pub const FROZEN_STATIC_UNCHARGED: u64 = 1;
 
-/// Loaded String capacity. Nonempty byte allocations on the supported x86-64
-/// and AArch64 Linux/Darwin targets fit in a user address space below 2^62.
-/// Bit 63 remains available to the variant niche. Ordinary odd capacities
-/// remain exact, including a one-byte heap String.
+/// Loaded String literal capacity tag; bit 63 stays clear for variant niches while odd heap capacities stay exact.
 pub const STRING_LITERAL_TAG: u64 = (1 << 62) | 1;
 
-/// Bit 63 is clear in a literal tag. In particular, the all-ones capacity
-/// of an owning zero-sized list is outside the literal encoding.
 pub const STRING_LITERAL_TAG_MASK: u64 = (1 << 63) | STRING_LITERAL_TAG;
 
 pub const fn is_string_literal_capacity(capacity: u64) -> bool {

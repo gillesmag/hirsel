@@ -16,11 +16,8 @@ mod reads;
 pub use reads::ResolutionScratch;
 use reads::lookup_key;
 
-/// Expression nesting the resolver walks before it refuses the item as a resource
-/// refusal (PROG-6).
 pub const RESOLVE_NESTING_LIMIT: u32 = 384;
-// Two MiB of generation-stamped words at most. Larger scope/name products
-// use the packed-key set, so this is a representation choice, not a tool limit.
+// Caps the dense generation table at 2 MiB; larger products spill to the packed-key set.
 const LOCAL_READ_WORD_LIMIT: usize = 131_072;
 const MODULE_HEAD_COLUMN: usize = 8;
 pub fn builtin(n: Symbol) -> bool {
@@ -50,8 +47,6 @@ struct Binding {
     namespace: Namespace,
     previous: u32,
 }
-/// Resolve one borrowed item. The visitor allocates no child/path/scope objects.
-/// Result tables and scratch storage are reserved once, before traversal.
 pub fn resolve(
     index: &NameIndex,
     module: ModuleId,
@@ -76,11 +71,8 @@ struct Resolver<'a, 's, const RECORD_LOCAL: bool> {
     loop_base: usize,
     numeric_parameter: bool,
     numeric_declaration: bool,
-    /// A statement of an enclosing block before this point failed to parse
-    /// (PROG-8): it may have bound names, so a bare value name found nowhere
-    /// is poisoned rather than refused.
+    /// Set after a parse-failed statement in an enclosing block so bare unbound names poison instead of cascading.
     lost: bool,
-    /// First binder of the active declaration header (generics and parameters).
     header_start: u32,
     scope_id: u32,
     next_scope: u32,

@@ -1,17 +1,3 @@
-; CoreIR sample, family: how a row is carried in a signature (crate docs, "Values"),
-; published on the row so an instance of a generic template takes the closed
-; signature of its substituted types. `u64` (t0) and the one-field record `W` (t1)
-; have the same body, one u64 field at offset 0; only the row's carriage tells them
-; apart: t0 is `value u64`, so less[u64] takes and compares two u64 values (f0);
-; t1 is carried by address, so less[W] takes two addresses and reads field 0 of each
-; (f1). The unit row t2 is carried as nothing: a param of it is dropped.
-;
-; Source (package samples@0, module rows):
-;   type W { x: u64 }
-;   fn less[T: Order](a: T, b: T) -> bool { a < b }
-;   fn two() -> (bool, bool) { (less(3, 5), less(W { x: 5 }, W { x: 3 })) }
-;
-; Behaviour, derived by hand: 3 < 5; W's order is its one field's, and 5 < 3 is false.
 ; run: f2() -> true, false | used 0
 core v1
 item i0 = samples@0/rows/less
@@ -47,8 +33,8 @@ b0(v0: ptr p0, v1: ptr p0):
   return v4
 }
 fn f2 = n2 g2 {
-  slot s0 = t1                         ; W { x: 5 }
-  slot s1 = t1                         ; W { x: 3 }
+  slot s0 = t1
+  slot s1 = t1
   addr a0 = s0 : t1
   addr a1 = a0 field 0 : u64
   addr a2 = s1 : t1

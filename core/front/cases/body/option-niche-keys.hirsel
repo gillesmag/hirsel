@@ -1,6 +1,3 @@
-// FORM #72/#73: a key's hash and equality read its case through the layout, never the
-// raw niche word: None (capacity 2^63), Some("") (capacity 0) and Some("a") are three
-// distinct keys, and each finds its own value.
 // expect: accept
 // expect: run keys() = 321
 fn found(m: Map[Option[String], u64], k: Option[String]) -> u64 {

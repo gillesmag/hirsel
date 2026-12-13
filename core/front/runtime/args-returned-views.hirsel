@@ -1,4 +1,3 @@
-// Views cross two return destinations and a scoped record, with capacity 0.
 scoped type Argument {
     s: View[String]
 }

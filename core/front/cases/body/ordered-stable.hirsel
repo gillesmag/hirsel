@@ -1,4 +1,3 @@
-// SEM-7 / FORM #63: compare located bytes and packed fields, never locator addresses.
 // expect: run texts() = 31210
 // expect: run fixed() = 31210
 fn code[T: ordered](a: T, b: T) -> u64 {

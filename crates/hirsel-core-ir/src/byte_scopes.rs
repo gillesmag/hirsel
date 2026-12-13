@@ -1,16 +1,9 @@
-//! Pair successful byte-scope entries with their exits in the local CFG.
 use crate::{
     BlockId, Body, Callee, FuncId, Inst, Module, Terminator, failure,
     ir::{for_each_successor, terminator_successors},
 };
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
-/// Instruction indices of matched exits whose region passes `permits`.
-///
-/// The successful branch must test the admission result directly. We walk the
-/// region up to its first exits, including instruction failures and raises.
-/// Entry from outside the region, escape without an exit, and nested byte
-/// scopes all invalidate the proof for this entry.
 pub fn matched_exits(body: &Body, permits: impl Fn(&Inst) -> bool) -> BTreeSet<usize> {
     let mut exits = BTreeSet::new();
     match_scopes(
@@ -41,7 +34,7 @@ fn match_scopes(
     }
 
     let mut incoming = vec![0; body.blocks.len()];
-    incoming[0] = 1; // Function entry is an edge too.
+    incoming[0] = 1;
     for block in 0..body.blocks.len() {
         for_each_successor(body, block, |next| incoming[next.index()] += 1);
     }
@@ -130,7 +123,6 @@ fn region(
     Some(exits)
 }
 
-/// Native instruction rows whose reservation can be omitted in a non-observing runtime.
 #[derive(Clone, Debug, Default, serde::Serialize)]
 pub struct NativeRows(BTreeSet<usize>);
 
@@ -149,8 +141,6 @@ impl NativeRows {
     }
 }
 
-/// Compute on the final bodies, before partitioning. Keep only the rows actually
-/// used: a change in a callee matters to a caller's object only if its plan changes.
 pub fn native_rows(module: &Module, observed: bool) -> BTreeMap<FuncId, NativeRows> {
     let mut plans = BTreeMap::new();
     if observed
@@ -189,7 +179,6 @@ pub fn native_rows(module: &Module, observed: bool) -> BTreeMap<FuncId, NativeRo
             _ => local(body, &constants, inst),
         };
         let mut rows = NativeRows::default();
-        // None of the permitted rows can raise on either native engine.
         match_scopes(body, &permits, &|_| false, false, |enter, exits| {
             rows.0.insert(enter);
             rows.0.extend(exits);
@@ -201,9 +190,6 @@ pub fn native_rows(module: &Module, observed: bool) -> BTreeMap<FuncId, NativeRo
     plans
 }
 
-/// A target must have a body and every path through that body must preserve
-/// funding. Prove a callee before its callers. Unresolved and recursive calls
-/// stay opaque. A step dispatcher can enter the checked body or its variant.
 fn transparent_callees(module: &Module) -> Vec<bool> {
     let n = module.functions.len();
     let mut callers = vec![Vec::new(); n];

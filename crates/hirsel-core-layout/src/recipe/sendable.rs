@@ -1,12 +1,9 @@
 use super::*;
 
-/// Which rows are `send` (CONC-2): the declaration allows it ([`Shape::send`])
-/// and every field is. A row on the current path counts as `send`, so a
-/// recursive type is `send` when its other fields are; an answer may err only
-/// towards `send`, which keeps FAIL-8's order.
+/// Cycles assume `send` conservatively so cleanup preserves reverse drop order.
 #[derive(Default)]
 pub(super) struct Sendable {
-    /// Per row: 0 unknown, 1 send, 2 not, 3 on the path.
+    /// 0 unknown, 1 send, 2 not, 3 on path.
     pub(super) rows: Vec<u8>,
 }
 
@@ -62,10 +59,7 @@ impl Sendable {
     }
 }
 
-/// The rows whose cleanup cleaning a field of `ty` runs, or false when
-/// cleaning it can observe order by itself (see [`Effects::effectful`]): a
-/// block of a `send` type may have arrived from another task and refund there.
-/// An allow-list: a field type not named here is effectful.
+/// Allow-list of field types whose own cleanup cannot observe drop order; anything else is treated as effectful.
 pub(super) fn owned_rows(
     shapes: &[Row],
     send: &mut Sendable,

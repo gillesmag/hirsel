@@ -116,9 +116,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(ptr)
     }
 
-    /// Lower `Option[Stamps]` into `(flags_u32, clock_word_u64)` matching
-    /// `hirsel_core_net::tcp_options::encode_udp_stamps_flags`:
-    /// bit 0 = present, bit 1 = Hardware domain, bits 8..=12 = mask bits.
     fn pack_option_udp_stamps(
         &mut self,
         opt_ty: TyId,

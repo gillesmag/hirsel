@@ -1,4 +1,3 @@
-//! LANG-1: the source-text rules in docs/spec/syntax.md.
 use crate::*;
 
 fn scan(text: &str) -> LexOutput {
@@ -15,7 +14,6 @@ fn refusal(text: &str, span: Span) {
     assert!(l.tokens.iter().any(|t| t.kind == TokenKind::Invalid));
 }
 
-// Checked mutation A: feed malformed UTF-8 to an empty successful parse instead of refusing it.
 #[test]
 fn lang_1_utf8_is_validated_before_syntax_positions() {
     let text = "// é𝄞\nfn f() { \"中文\" }";
@@ -29,7 +27,6 @@ fn lang_1_utf8_is_validated_before_syntax_positions() {
         (&b"\xed\xa0\x80"[..], 1),
         (&b"\xf0\x9f"[..], 2),
     ] {
-        // The valid prefix is 10 UTF-8 bytes; no lexical or syntax positions exist yet.
         let mut bytes = "// é𝄞\n".as_bytes().to_vec();
         bytes.extend_from_slice(bad);
         let p = parse_bytes(&bytes, ParseMode::Source, &mut Symbols::default());
@@ -47,14 +44,12 @@ fn lang_1_utf8_is_validated_before_syntax_positions() {
     }
 }
 
-// Checked mutation A: suppress the scanner's LANG-1 source-character diagnostic.
 #[test]
 fn lang_1_source_has_no_byte_order_mark() {
     assert!(parsed("fn f() {}").diagnostics.is_empty());
     refusal("\u{feff}fn f() {}", Span { start: 0, end: 3 });
 }
 
-// Checked mutation A: suppress bare-CR refusals; B: stop recording LF/CRLF as newlines.
 #[test]
 fn lang_1_lf_crlf_and_bare_cr() {
     for nl in ["\n", "\r\n"] {
@@ -80,7 +75,6 @@ fn lang_1_lf_crlf_and_bare_cr() {
 const BIDI: [u32; 12] = [
     0x061c, 0x200e, 0x200f, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069,
 ];
-// Checked mutation A: suppress LANG-1 diagnostics while scanning forbidden source scalars.
 #[test]
 fn lang_1_bidi_controls_are_refused_in_every_token_context() {
     for code in BIDI {
@@ -93,7 +87,6 @@ fn lang_1_bidi_controls_are_refused_in_every_token_context() {
             ("r#\"", "\"#", false),
             ("b\"", "\"", false),
             ("br#\"", "\"#", false),
-            // Invalid character literals are one quoted token, including its delimiters.
             ("'", "'", true),
             ("b'", "'", true),
         ] {
@@ -122,7 +115,6 @@ fn lang_1_bidi_controls_are_refused_in_every_token_context() {
     }
 }
 
-// Checked mutation A: reject otherwise valid Unicode escapes in quoted strings.
 #[test]
 fn lang_1_string_escapes_may_denote_bidi_controls() {
     for code in BIDI {
@@ -133,7 +125,6 @@ fn lang_1_string_escapes_may_denote_bidi_controls() {
     }
 }
 
-// Checked mutation A: omit the LANG-1 diagnostic on a non-ASCII identifier character.
 #[test]
 fn lang_1_identifiers_are_ascii() {
     let l = scan("Alpha_9 _private z0");
@@ -151,7 +142,6 @@ fn lang_1_identifiers_are_ascii() {
     refusal("a𝄞", Span { start: 1, end: 5 });
 }
 
-// Checked mutation C: store scalar counts in token spans instead of byte offsets.
 #[test]
 fn lang_1_positions_are_byte_offsets() {
     let text = "\"é𝄞\"$";
@@ -162,7 +152,6 @@ fn lang_1_positions_are_byte_offsets() {
     assert_eq!(l.tokens[2].span, Span { start: 9, end: 9 });
 }
 
-// Checked mutation B: consume CR as part of a line comment instead of its newline.
 #[test]
 fn lang_1_comment_scalars_and_delimiters() {
     for nl in ["\n", "\r\n"] {
@@ -178,7 +167,6 @@ fn lang_1_comment_scalars_and_delimiters() {
     }
 }
 
-// Checked mutation B: match > before >>= rather than choosing the longest token.
 #[test]
 fn lang_1_tokens_use_longest_match() {
     let text = "letter9 >>= 12..=13 == 14 -> x";
@@ -196,7 +184,6 @@ fn lang_1_tokens_use_longest_match() {
     );
 }
 
-// Checked mutation B: allow the number scanner to absorb a fraction after a projection dot.
 #[test]
 fn lang_1_no_float_starts_after_a_projection_dot() {
     let l = scan("p.0.1 0.1");
@@ -215,7 +202,6 @@ fn lang_1_no_float_starts_after_a_projection_dot() {
     );
 }
 
-// Checked mutation B: classify /// as ordinary rather than documentation tokens.
 #[test]
 fn lang_1_documentation_comments_are_otherwise_comments() {
     let text = "/// line\nfn f() {}";
@@ -283,7 +269,6 @@ fn module_doc_attachment_and_limits() {
     }
 }
 
-// B2: `/*` opens no comment; it is one invalid token to its line end, and the next line lexes.
 #[test]
 fn lang_1_block_comments_are_refused() {
     for text in ["/*", "/**", "/**/", "/* a */", "/* a */ x"] {
@@ -307,7 +292,6 @@ fn lang_1_block_comments_are_refused() {
     assert!(l.tokens[1].line_before);
 }
 
-// B1: a raw literal's line feed or CR is a refusal ending the invalid token before it.
 #[test]
 fn lang_1_raw_literals_close_on_their_line() {
     for (text, end) in [

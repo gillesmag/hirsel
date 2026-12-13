@@ -1,66 +1,25 @@
-//! Pointer modes (§2.1) and the affine ownership state (§2.4).
-//!
-//! Every pointer to a block (a node, a carrier's storage or a region) has the mode its
-//! defining instruction gives it: `Owned` (an `alloc`, a region's `open`, a `share`
-//! result, a `take` read of a holder word, an `own` parameter or call result), `Null`
-//! (the constant 0), or `Other` (borrowed or immortal). A block parameter's mode is
-//! the join of its arguments': `Owned` with `Null` is `Owned`; `Owned` with `Other` is
-//! refused (`ModeJoin`). A pointer to a place, a static, code or a runtime token other
-//! than a region names no block, so it owns none: its place's own state says what it
-//! holds.
-//!
-//! Each `Owned` value gets one state bit: whether it may be consumed. A store into a
-//! holder word, a `free`, `release` or region `close`, an `own` argument or result,
-//! an install into an owning carrier (a `carrier .. block` into a `seq`, `columns`
-//! or `map` reached through no `View` field), and a block-edge argument consume it.
-//! An install into a view carrier consumes nothing: the carrier's data word borrows
-//! the block (`stale`). Any other use of a consumed value is
-//! `UseAfterConsume`, a second consume `DoubleConsume`. A holder word stored, or an
-//! `own` slot filled, from a value that owns nothing is `ForgedOwner`. Leaks are
-//! allowed: nothing requires an `Owned` value to be consumed before an exit.
-//!
-//! A borrow a callee stores into a place its caller lent it as `mut` outlives the
-//! call: it must be rooted at a parameter that place's anchor keeps (§3.8), or
-//! `BorrowEscape`.
-
 use super::*;
 use crate::wf::places::{At, CarrierAccess, Walked, unwrap_view};
 use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::wf) enum Mode {
-    /// Not a pointer to a block.
     Plain,
-    /// A borrowed or immortal pointer to a block: owns nothing.
     Other,
-    /// The null pointer constant.
     Null,
-    /// The one ownership capability of a block (or of one holder count).
     Owned,
 }
 
 pub(in crate::wf) struct Modes {
     pub(in crate::wf) mode: Vec<Mode>,
-    /// Per value: its consumed bit, an index from `0` (`u32::MAX` if not `Owned`).
     pub(in crate::wf) bit: Vec<u32>,
     pub(in crate::wf) owned: usize,
-    /// Per address: the pointer value its walk starts from.
     pub(in crate::wf) base: Vec<Option<ValueId>>,
-    /// Per address: whether its place is a holder word (`box`, inline resource or
-    /// region, or a counted holder).
     pub(in crate::wf) holder: Vec<bool>,
-    /// Whether some instruction or return gives up a pointer to a block, which then
-    /// must be an owner.
     pub(in crate::wf) gives_up: bool,
-    /// Per address, when the body moves bytes: whether its place owns something (a
-    /// holder word or a row with a drop recipe). A `move` of bytes that own nothing
-    /// leaves nothing behind to drop; it is a plain copy.
     pub(in crate::wf) owning: Vec<bool>,
     pub(in crate::wf) buffers: Vec<bool>,
-    /// Per address a `carrier .. block` fills: whether the carrier owns its storage,
-    /// reached through no `View` field or locator.
     pub(in crate::wf) owns_storage: Vec<bool>,
-    /// For an install into a region buffer, the token the carrier carries on.
     pub(in crate::wf) region_installs: HashMap<(AddressId, ValueId), ValueId>,
 }
 
@@ -68,14 +27,11 @@ impl Modes {
     pub(in crate::wf) fn owned(&self, v: ValueId) -> bool {
         self.mode[v.index()] == Mode::Owned
     }
-    /// Whether installing `block` into the carrier at `to` gives the block up to it.
     pub(in crate::wf) fn installs(&self, to: AddressId, block: ValueId) -> bool {
         self.owned(block) && self.owns_storage.get(to.index()).copied().unwrap_or(false)
     }
 }
 
-/// The modes of `b`'s values, refusing a block parameter that joins an owned
-/// pointer with one that owns nothing.
 pub(in crate::wf) fn modes(
     m: &Module,
     sig: &Signature,
@@ -144,8 +100,6 @@ pub(in crate::wf) fn modes(
                 mode[result.index()] = Mode::Owned
             }
             Inst::Const { result, bits: 0 } if ptr(result) => mode[result.index()] = Mode::Null,
-            // A take of a holder word, or of a carrier's data word, takes the one
-            // owner of its block; the read's drop leaves the place without it.
             Inst::Read {
                 result,
                 address,
@@ -178,7 +132,6 @@ pub(in crate::wf) fn modes(
             _ => {}
         }
     }
-    // A block parameter takes the join of its arguments: `None` until one reaches it.
     let mut param: Vec<Option<Mode>> = Vec::new();
     scratch.reserve(&mut param, b.values.len())?;
     param.resize(b.values.len(), None);
@@ -357,11 +310,6 @@ pub(in crate::wf) fn modes(
     })
 }
 
-/// Whether `a` is a carrier's `seq data` word, the owner of its storage block.
-/// Whether storing `value` at `address` gives its owner up to that place: a holder
-/// word takes only an owner; a carrier's data word and a whole pointer slot (§3.3)
-/// take an owned value. Any other pointer word holds a borrow (§3.4): the owner
-/// keeps it.
 fn store_takes(
     b: &Body,
     holder: &[bool],
@@ -383,7 +331,6 @@ fn store_takes(
 }
 
 impl Modes {
-    /// [`store_takes`] for this body's modes.
     pub(in crate::wf) fn store_takes(&self, b: &Body, address: AddressId, value: ValueId) -> bool {
         store_takes(b, &self.holder, &self.mode, address, value)
     }
@@ -397,12 +344,6 @@ fn data_word(b: &Body, a: AddressId) -> bool {
         .is_some_and(|s| matches!(s, Step::Seq(SeqWord::Data)))
 }
 
-/// What a callee may keep (§3.8): a pointer that owns nothing, stored into the
-/// place its caller lent it as `dest` or as a `mut` parameter, is rooted at
-/// parameters that place's anchor keeps. One rooted at a local slot never is. A
-/// pointer to a static, code or a descriptor is immortal and may be kept anywhere.
-/// A projected call's result borrows its anchor arguments' places (OWN-20), so
-/// its root stands for theirs.
 pub(in crate::wf) fn keeps(
     m: &Module,
     sig: &Signature,
@@ -423,8 +364,6 @@ pub(in crate::wf) fn keeps(
             }
         }
     }
-    // The roots a value borrows from: its places' roots, a projected result's
-    // through its call's anchor arguments.
     let origins = |v: ValueId| -> Result<Vec<usize>, Error> {
         let (mut out, mut seen) = (Vec::new(), Vec::new());
         let mut work = Vec::new();
@@ -457,7 +396,6 @@ pub(in crate::wf) fn keeps(
         Ok(out)
     };
     let skip = usize::from(sig.dest.is_some());
-    // The entry parameter a place is rooted at: `Held::Result` for the dest.
     let held = |root: usize| -> Option<Held> {
         let e = root.checked_sub(slots).filter(|&e| e < entry)?;
         match e.checked_sub(skip) {

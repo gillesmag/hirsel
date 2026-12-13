@@ -1,4 +1,3 @@
-// LANG-18: the binding fixes E before ? chooses its propagation target.
 // expect: accept
 fn receipt[E]() -> Result[u64, E] {
     loop {}

@@ -1,7 +1,3 @@
-//! Follow projected pointers through every incoming edge. The owner of an
-//! image object is the activation that evaluates its local static reference.
-//! A callee can forward this ownership requirement through a borrowed formal.
-
 use super::view_results::{place_field, typed_projection};
 use super::*;
 use hirsel_core_layout::FieldTy;
@@ -18,8 +14,6 @@ pub(crate) struct Target {
     pub root: Root,
     pub field: FieldTy,
     pub indirect: bool,
-    /// The place is still inside this slot's borrowed copy of a holder of
-    /// `root`. Only what the copy points to belongs to `root`.
     pub held: Option<SlotId>,
 }
 
@@ -27,7 +21,6 @@ pub(crate) struct Target {
 enum Edge {
     Alias,
     Address(AddressId),
-    /// The whole-slot address of a borrowed holder, read from its source.
     Held(SlotId, AddressId),
     ListElement {
         carrier: PlaceTy,
@@ -53,7 +46,6 @@ impl Edge {
                         ..t
                     })
                 }
-                // Any other source keeps the copy's own storage as the root.
                 _ => Self::Address(id).apply(
                     m,
                     b,
@@ -304,10 +296,6 @@ impl Origins {
 
 pub type Arm = (usize, PlaceTy, bool);
 
-/// The sources of each slot that only ever holds a bitwise copy of another
-/// place and is never written, dropped or moved through any name derived from
-/// it. Such a slot lends its holder: following the copy reaches what the
-/// source reaches. A slot with any other use has no sources.
 fn borrowed_holders(b: &Body, signatures: &[Signature]) -> Vec<Vec<AddressId>> {
     let mut sources = vec![Vec::new(); b.slots.len()];
     let whole = |a: AddressId| match b.addresses[a.index()] {

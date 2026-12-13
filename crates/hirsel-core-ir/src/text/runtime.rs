@@ -283,7 +283,6 @@ pub(super) fn parse_pack(
     }))
 }
 
-/// The task operations that take no type arguments.
 pub(super) fn task(name: &str) -> Option<RtOp> {
     Some(match name {
         "cancel" => RtOp::Cancel,
@@ -354,7 +353,6 @@ pub(super) fn verify(name: &str) -> Option<RtOp> {
     (name == "mldsa65_verify").then_some(RtOp::Mldsa65Verify)
 }
 
-/// An engine operation's text name, as `print` writes it.
 pub fn rt(op: RtOp) -> String {
     match op {
         RtOp::Spawn { x, r } => format!("rt.spawn[t{}, t{}]", x.0, r.0),

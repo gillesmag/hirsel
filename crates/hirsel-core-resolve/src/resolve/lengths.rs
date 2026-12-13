@@ -1,10 +1,7 @@
 use super::*;
 
 impl<const RECORD_LOCAL: bool> Resolver<'_, '_, RECORD_LOCAL> {
-    /// SEM-9: an `Inline` length written as a name names a constant, in the value
-    /// namespace; a name no value binds is looked up as a type, so the front refuses it
-    /// as a length rather than as a missing name. Whether `Inline[T, n]`'s arguments
-    /// `c` were resolved here.
+    /// An unbound name is looked up as a type so the front refuses it as an invalid length rather than a missing name.
     pub(super) fn inline_length(&mut self, c: &[NodeId]) -> bool {
         let tree = self.item.tree;
         let [head, element, n] = *c else {
@@ -32,7 +29,6 @@ impl<const RECORD_LOCAL: bool> Resolver<'_, '_, RECORD_LOCAL> {
         true
     }
 
-    /// PACK-16: `Held[send]` resolves `send` as a builtin bound when the head is `core.Held`.
     pub(super) fn held_send(&mut self, children: &[NodeId]) -> bool {
         let [head, bound] = *children else {
             return false;

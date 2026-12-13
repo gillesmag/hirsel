@@ -1,4 +1,3 @@
-// Pop transfers the last element and preserves the allocation (b"abc" owns capacity 3).
 // expect: accept
 // expect: run values() = 110704
 // expect: run empty() = 0

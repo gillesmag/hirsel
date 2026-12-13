@@ -1,8 +1,6 @@
 use super::*;
 use hirsel_core_layout::{FieldTy, PtRef, RefVisit, Repr, SigRef, TypeRef};
 
-/// The parameters of function `f`'s signature, when it returns nothing, returns at
-/// all, and keeps no borrow: the shape of a finalizer or clone body.
 pub(super) fn unit_params(m: &Module, f: u32) -> Option<&[Param]> {
     let f = m.functions.get(f as usize)?;
     let s = m.signatures.get(f.signature.index())?;
@@ -66,7 +64,6 @@ pub(super) fn check_signatures(
             }
             Pointee::Writer(f) => {
                 field_wf(&m.types, m.signatures.len(), &m.pointees, false, f, scratch)?;
-                // A forwarded child can come from a root at any compact width.
                 for width in hirsel_core_layout::Width::ALL {
                     crate::stream::StreamLayout::check_frame(
                         &m.types,
@@ -105,12 +102,9 @@ pub(super) fn check_signatures(
         }
     }
 
-    // `Pointee::Static` is body-local (§3.7): it may appear only in a `Callee::Runtime`
-    // call-site signature (for `StaticString`, `StaticFrozen`, `CodeLoad`, `PlainReadBytes`,
-    // etc.), never in a function signature, row field, pointee, non-runtime call, or unused row.
     let mut rt_only_sig = Vec::new();
     scratch.reserve(&mut rt_only_sig, m.signatures.len())?;
-    rt_only_sig.resize(m.signatures.len(), 0u8); // bit 0 = used by runtime call, bit 1 = used elsewhere
+    rt_only_sig.resize(m.signatures.len(), 0u8);
     for f in &m.functions {
         if let Some(slot) = rt_only_sig.get_mut(f.signature.index()) {
             *slot |= 2;
@@ -250,7 +244,6 @@ pub(super) fn check_signatures(
         own::anchors(m, s, specialized).map_err(|e| Error::Own(e.within(format_args!("g{i}"))))?;
     }
 
-    // Refuse any cycle among signature and pointee rows that does not cross a type row (§3.7).
     let sig_count = m.signatures.len();
     let total = sig_count + m.pointees.len();
     if total == 0 {
@@ -258,7 +251,7 @@ pub(super) fn check_signatures(
     }
     let mut color = Vec::new();
     scratch.reserve(&mut color, total)?;
-    color.resize(total, 0u8); // 0 = unvisited, 1 = visiting, 2 = done
+    color.resize(total, 0u8);
     let mut stack: Vec<(usize, bool)> = Vec::new();
     let mut edges: Vec<usize> = Vec::new();
     for start in 0..total {

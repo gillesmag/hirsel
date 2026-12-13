@@ -1,4 +1,3 @@
-// Constants are checked even when unused, in dependency order before bodies.
 // expect: accept
 // expect: run answer() = 42
 const BYTES: u64 = WORDS * 8

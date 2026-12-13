@@ -1,12 +1,7 @@
-//! Toolchain constants and constants that depend on them (LANG-20, PROG-6): each is
-//! evaluated once per target core module `target` names, and a failure on any one
-//! refuses it on all.
 use super::*;
 use hirsel_core_layout::BuildTarget as Target;
 use hirsel_core_syntax::Tree;
 
-/// A constant item's last child and whether it is an initialiser: a constant without
-/// one ends at its type, after any attribute and visibility marker.
 pub(super) fn initialiser(tree: &Tree, kids: &[NodeId]) -> (NodeId, bool) {
     let last = *kids.last().unwrap();
     let before = kids.len().checked_sub(2).map(|i| tree.node(kids[i]).kind);
@@ -20,8 +15,6 @@ pub(super) fn initialiser(tree: &Tree, kids: &[NodeId]) -> (NodeId, bool) {
 }
 
 impl Program<'_> {
-    /// The values of a constant without an initialiser: only `target.os: Os` and
-    /// `target.arch: Arch` in core module `target`, which the toolchain supplies.
     pub(super) fn toolchain(
         &mut self,
         at: ItemRef,
@@ -78,8 +71,6 @@ impl Program<'_> {
         Some(values.map(Option::unwrap))
     }
 
-    /// Evaluate constant `i`. One that reads a target-dependent constant is evaluated
-    /// for every target, and its refusals name the target they fail on.
     pub(super) fn evaluate_constant(&mut self, i: usize, string: Option<TyId>) {
         let c = &self.constants[i];
         let (at, expr, ty) = (c.at, c.expr, c.ty);
@@ -161,7 +152,6 @@ impl Program<'_> {
 }
 
 impl ConstCx<'_, '_> {
-    /// Constant `id`'s value at this evaluation's target.
     pub(super) fn read(&mut self, id: u32) -> Option<ConstValue> {
         let c = &self.p.constants[id as usize];
         match (c.targets, self.target) {
@@ -176,9 +166,6 @@ impl ConstCx<'_, '_> {
 }
 
 impl Program<'_> {
-    /// Decide which `match` scrutinees and `if` conditions are constant expressions
-    /// (PROG-6): exactly what a constant's initialiser admits, so no call and no local.
-    /// Deciding refuses nothing; a branch that does not evaluate keeps every arm.
     pub(crate) fn prepare_constant_branches(&mut self, all: bool) {
         self.branch_base = Some(crate::layer::BranchBase {
             types: self.types.len(),
@@ -198,8 +185,6 @@ impl Program<'_> {
         }
     }
 
-    /// A selected body needs only its own branch values. The declaration
-    /// record ends before the values and scratch types this evaluation appends.
     pub fn decide_body_branches(&mut self, f: usize) {
         if self.branch_base.is_some() {
             self.decide_item_branches(self.fns[f].at);
@@ -326,8 +311,6 @@ mod tests {
         let base_parts = base.constant_parts.len();
         let base_strings = base.constant_strings.len();
 
-        // Targeted constants: untargeted probe must roll back strings/parts, while
-        // every target in Target::ALL keeps its own parts intact.
         let (index, modules) = crate::tests::program_inputs(
             "const FLAG: bool = (\"probe-a\" == \"probe-a\") && target.os == (Linux : target.Os)\n\
              const PAIR: (u8, target.Os) = (7u8, target.os)\n",
@@ -358,7 +341,6 @@ mod tests {
             .expect("PAIR is target-dependent");
         assert_pair_targets(&p, &pair);
 
-        // Failing targeted constants must roll back both probe and partial-target allocations.
         let (index, modules) = crate::tests::program_inputs(
             "const MAC: bool = target.os == (Macos : target.Os)\n\
              const BAD_STR: bool = (\"dead-a\" == \"dead-a\") && MAC && 1u8 / 0u8 == 0u8\n\
@@ -377,8 +359,6 @@ mod tests {
             "failing targeted constant leaked constant_parts"
         );
 
-        // Constant branch trials: targeted branches roll back probe allocations only and
-        // preserve per-target parts; failing non-constant trials roll back everything.
         let (index, modules) = crate::tests::program_inputs(
             "fn branches(x: bool) -> u8 {\n\
                  let a = if (\"branch-a\" == \"branch-a\") && target.os == (Linux : target.Os) { 1u8 } else { 0u8 }\n\

@@ -1,7 +1,5 @@
 use super::*;
 
-/// A checked type at an authored, item-relative byte span. Local type-arena
-/// indices are rendered before they leave the body that owns them.
 pub(super) type EditorType = (Span, String, Option<DefPath>);
 
 impl Program<'_> {
@@ -15,8 +13,6 @@ impl Program<'_> {
         (check, emitter.editor_types.take().unwrap())
     }
 
-    /// Check function `f`'s body and emit it into `e`.
-    /// LANG-8 limits the inputs to this body, signatures and summaries.
     pub fn check_lower(&self, f: usize, e: &mut Emitter) -> CoreCheck {
         crate::cost_scope!("body", self.fns[f].path.to_string());
         let fd = &self.fns[f];

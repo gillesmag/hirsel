@@ -657,9 +657,7 @@ operations! {
 }
 
 const FIRST_RUNNER_CALL: u16 = u16::MAX - 10;
-/// The ingress rights sit below every installed Runner call.
 pub(in crate::body) const INGRESS_SESSION: u16 = u16::MAX - 64;
-/// The secret rights follow the five ingress rights.
 pub(in crate::body) const SECRET_RIGHT: u16 = INGRESS_SESSION - 5;
 pub(in crate::body) const SEAT_RIGHT: u16 = SECRET_RIGHT - 2;
 pub(super) const HUB_PLACES_SESSION: u16 =
@@ -668,7 +666,6 @@ pub(super) const LAUNCH_HAS_PLACES: u16 =
     SEAT_RIGHT - hirsel_core_ids::launch::PLACES_ENABLED_RIGHT as u16;
 pub(super) const LIFECYCLE_CLOCK_EPOCH: u16 =
     SEAT_RIGHT - hirsel_core_ids::launch::LIFECYCLE_CLOCK_EPOCH as u16;
-/// After the nine Runner call members.
 pub(super) const ADOPT_BINDINGS: u16 = u16::MAX - 19;
 pub(super) const RELEASE_BINDINGS: u16 = u16::MAX - 20;
 
@@ -678,8 +675,6 @@ pub(super) fn runner_call(binding: u16) -> Option<hirsel_core_ids::binding::Bind
     ))
 }
 
-/// The core operation `f` binds; `toolchain` is whether the installed toolchain
-/// supplied `f`'s package, so only its runner binds the launch transport.
 pub(crate) fn binding(f: &FnDecl, toolchain: bool) -> Option<u16> {
     if f.path.0.package.is_toolchain_runner(toolchain)
         && f.path.0.modules == ["runner"]
@@ -752,7 +747,6 @@ pub(crate) fn binding(f: &FnDecl, toolchain: bool) -> Option<u16> {
     let [module] = f.path.0.modules.as_slice() else {
         return None;
     };
-    // Each bound operation's first row, by its core module and name.
     static BOUND: std::sync::OnceLock<rustc_hash::FxHashMap<(&str, &str), u16>> =
         std::sync::OnceLock::new();
     let bound = BOUND.get_or_init(|| {

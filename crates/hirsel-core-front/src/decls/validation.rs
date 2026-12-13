@@ -1,27 +1,18 @@
-//! Validation hooks (HCFG-VALIDATE-1): the `@validate(function)` attachment of a
-//! structural nominal, its checked hook signature and its schema source map.
-
 use super::*;
 
-/// A declaration's validation hook (HCFG-VALIDATE-1).
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ValidateHook {
-    /// The function named in the declaring module.
     pub name: String,
-    /// The attribute, which a refusal of the hook names.
     pub site: Site,
-    /// The function's row, once its header is checked against the hook signature.
     #[serde(with = "hirsel_core_ids::relocate::function::option")]
     pub function: Option<u32>,
 }
 impl TypeDecl {
-    /// The checked validation hook's function row.
     pub fn validate_hook(&self) -> Option<&ValidateHook> {
         self.extra.as_ref()?.validate.as_ref()
     }
 }
 
-/// The record of a declaration that carries `hook`.
 pub(super) fn extra(hook: ValidateHook) -> Box<DeclExtra> {
     Box::new(DeclExtra {
         validate: Some(hook),
@@ -30,8 +21,6 @@ pub(super) fn extra(hook: ValidateHook) -> Box<DeclExtra> {
 }
 
 impl Program<'_> {
-    /// The hook `@validate(function)` names at `attribute` on the declaration
-    /// `root`: the attribute's fourth word. Only a type declaration takes one.
     pub(super) fn hook_named(
         &mut self,
         item: hirsel_core_syntax::Item<'_>,
@@ -61,9 +50,6 @@ impl Program<'_> {
         })
     }
 
-    /// HCFG-VALIDATE-1: a hook is a function of the declaring module that reads
-    /// the declared type and borrows its `data.Check`, writes no result and
-    /// does not wait.
     pub(super) fn check_validation_hooks(&mut self) {
         for d in self.decls.base_len()..self.decls.len() {
             let Some(hook) = self.decls[d].validate_hook().cloned() else {
@@ -129,17 +115,13 @@ impl Program<'_> {
     }
 }
 
-/// One checked validation hook of a request (HCFG-VALIDATE-1), with the rows
-/// of its schema source map: each named site's byte range in its file.
 #[derive(Clone, Debug)]
 pub struct ValidationHook {
     pub ty: DefPath,
     pub function: DefPath,
-    /// The attribute, which a refusal of the hook's code names.
     pub site: Site,
     pub sites: Vec<SourceMapRow>,
 }
-/// A schema source map row: what the site is, its module and its bytes.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SourceMapRow {
     pub what: String,
@@ -149,8 +131,6 @@ pub struct SourceMapRow {
 }
 
 impl Program<'_> {
-    /// This request's own validation hooks whose headers were accepted and
-    /// whose bodies are checked.
     pub fn validation_hooks(&self) -> Vec<ValidationHook> {
         if self.checked_bodies().is_empty() {
             return Vec::new();
@@ -209,7 +189,6 @@ impl Program<'_> {
     }
 }
 
-/// `std.data.Check`, the scoped issue sink of a validation hook (HCFG-VALIDATE-1).
 pub(crate) fn is_data_check(path: &DefPath) -> bool {
     path.package_is("std", "1") && path.0.modules == ["data"] && path.0.name == "Check"
 }

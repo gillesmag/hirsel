@@ -1,8 +1,6 @@
 use super::*;
 
 impl Cx<'_, '_, '_> {
-    /// Bound views end before the block's storage. A scoped tail keeps its
-    /// temporary views and the owners they reach (LANG-6, OWN-8, OWN-10).
     pub(in crate::body) fn close_scope(
         &mut self,
         start: usize,
@@ -12,8 +10,6 @@ impl Cx<'_, '_, '_> {
     ) {
         let d = self.depth;
         let tail = self.type_kind(value) != Kind::Scoped;
-        // A scalar view can be carried out as bits, even when it came from an
-        // addressable aggregate. A stored borrow still keeps its block extent.
         let scalar_view = !tail && !self.anchor_storage(value);
         self.unfreeze(freezes, |h| {
             let ends = h == Hold::View(Extent::Block(d))
@@ -25,7 +21,6 @@ impl Cx<'_, '_, '_> {
             for i in start..self.scope_slots.len() {
                 let s = self.scope_slots[i];
                 let v = self.var(s);
-                // A `mut` pattern binding owns nothing, so nothing is dropped with it.
                 if !matches!(v.avail, Avail::Live | Avail::Maybe) || v.lent.len != 0 {
                     continue;
                 }
@@ -49,8 +44,6 @@ impl Cx<'_, '_, '_> {
         self.scope_slots.truncate(start);
     }
 
-    /// The first slot declared since `scope_slots[scope]` that `fact` reaches as a
-    /// place root.
     pub(in crate::body) fn local_place_anchor(
         &mut self,
         fact: Fact,

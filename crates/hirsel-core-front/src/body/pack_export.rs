@@ -1,4 +1,3 @@
-//! PACK-14/15 typed export adapters, real loader handle binding, sharing, and reflection.
 use super::*;
 #[path = "pack_activation.rs"]
 mod activation;
@@ -9,7 +8,6 @@ pub(super) use activation::registration_types;
 use hirsel_core_ids::ContentHash;
 use hirsel_core_ir::RtOp;
 
-/// Metadata emitted for one PACK-14/15 module export.
 pub struct PackExportMeta {
     pub adapter: FuncId,
     pub root: FuncId,
@@ -17,13 +15,11 @@ pub struct PackExportMeta {
     pub entry_identity: ContentHash,
     pub descriptor_symbol: Option<String>,
     pub signature: ContentHash,
-    /// The closed spelling of a callable export's type, compared with a guest's pin.
     pub spelling: Option<String>,
     pub waits: bool,
 }
 
 impl Emitter {
-    /// Materialize the same concrete signature row as a source call to a checked export helper.
     pub fn closed_function(
         &mut self,
         program: &Program,
@@ -42,8 +38,6 @@ impl Emitter {
     }
 
     pub(super) fn pack_sig_row(&mut self, adapter_sig: Signature) -> SigId {
-        // A rigid argument can become a scalar or disappear when the template is
-        // instantiated. The PACK-15 result always uses the caller's result place.
         let abi = scalar_abi::SignatureAbi {
             params: adapter_sig
                 .params
@@ -64,7 +58,6 @@ impl Emitter {
         self.sig_abi(adapter_sig, abi)
     }
 
-    /// Lowered PACK-15 adapter CoreIR signature, PACK-14 export digest, and `waits` flag.
     pub fn pack_export_signature(
         &mut self,
         p: &Program,
@@ -77,8 +70,6 @@ impl Emitter {
         self.pack_signature(p, t, callable).ok()
     }
 
-    /// Offline Replay links its factory and callbacks together. Its release annex
-    /// binds the source and ABI digest without making the factory loadable.
     pub fn replay_factory_digest(
         &mut self,
         p: &Program,
@@ -120,8 +111,6 @@ impl Emitter {
         Ok((adapter, digest, waits.waits))
     }
 
-    /// A typed handle already carries the admission proof. A call needs the
-    /// native argument and result convention, including rows of a rigid body.
     pub(super) fn pack_call_signature(
         &mut self,
         p: &Program,
@@ -185,9 +174,6 @@ impl Emitter {
         Ok(adapter)
     }
 
-    /// Emit a PACK-15 adapter function and PROG-9 descriptor for closed top-level
-    /// function `item` (with closed generic arguments `args`, empty for non-generic
-    /// items), returning metadata for `--emit module`.
     pub fn emit_pack_export(
         &mut self,
         p: &Program,
@@ -314,7 +300,6 @@ impl Emitter {
         };
 
         let mut call_args = Vec::with_capacity(raw_sig.params.len() + 1);
-        // Forward caller result_place directly whenever `raw` constructs into `dest`.
         if let Some(raw_dest) = raw_sig.dest {
             let dest_addr = make_addr(
                 &mut body,
@@ -324,7 +309,6 @@ impl Emitter {
             call_args.push(Arg::Address(dest_addr));
         }
 
-        // Map each source parameter from the sealed PACK-15 entry params into `raw`'s signature.
         let mut entry_cursor = usize::from(adapter_sig.dest.is_some());
         let mut adapter_param_idx = 0usize;
         let mut raw_param_idx = 0usize;
@@ -344,8 +328,6 @@ impl Emitter {
                     (_, Rep::None) => false,
                     (_, Rep::Scalar(_)) => true,
                     (_, Rep::Place(r)) => {
-                        // Before `seal()`, `raw` still carries `Carried::Nothing` as an address param;
-                        // after `seal()`, `Carried::Nothing` has been removed from `raw_sig`.
                         if matches!(self.module.types[r.index()].carried, Carried::Nothing) {
                             matches!(
                                 raw_sig.params[raw_param_idx],
@@ -385,8 +367,6 @@ impl Emitter {
                         }
                         Param::Value(_) | Param::Own(_) | Param::Borrow { .. } => {
                             let vty = adapter_param.word(|_| unreachable!("a value parameter"));
-                            // `raw` is pre-seal and expects an address to a scalar-carried row.
-                            // Spill into a local slot; `scalar_abi::seal` loads and promotes it away.
                             let slot = SlotId(body.slots.len() as u32);
                             body.slots.push(place);
                             let slot_addr = make_addr(&mut body, AddressBase::Slot(slot), place);
@@ -457,7 +437,6 @@ impl Emitter {
         if result == NEVER {
             body.terminators[0] = Terminator::Unreachable;
         } else {
-            // When `raw` returns a scalar in registers, write it directly into `result_place`.
             if raw_sig.dest.is_none()
                 && let (&[r], &[rval]) = (raw_sig.results.as_slice(), call_results_vec.as_slice())
                 && let rty = r.ty()
@@ -485,7 +464,6 @@ impl Emitter {
 }
 
 impl Cx<'_, '_, '_> {
-    /// Emit `code.bind(f)`: produce a `Code[F]` handle backed by the PACK-15 adapter.
     pub(super) fn lower_code_bind(
         &mut self,
         item: usize,
@@ -589,7 +567,6 @@ impl Cx<'_, '_, '_> {
         self.runtime_carrier(result, handle, n)
     }
 
-    /// Emit `code.share(c)`: retain one more counted `Code[F]` handle.
     pub(super) fn lower_code_share(
         &mut self,
         code: Option<ValueId>,
@@ -604,7 +581,6 @@ impl Cx<'_, '_, '_> {
         self.runtime_carrier(result, shared, n)
     }
 
-    /// Emit `code.slot[F](loader)`: allocate an empty version-0 `CodeSlot[F]`.
     pub(super) fn lower_code_slot(
         &mut self,
         callable: TyId,
@@ -635,7 +611,6 @@ impl Cx<'_, '_, '_> {
         self.runtime_carrier(result, slot, n)
     }
 
-    /// Emit `code.identity(c)` for `Code[F]`.
     pub(super) fn lower_code_identity(
         &mut self,
         code: Option<ValueId>,
@@ -657,7 +632,6 @@ impl Cx<'_, '_, '_> {
         Some(out_ptr)
     }
 
-    /// Emit `code.revision(c)` for `Code[F]`.
     pub(super) fn lower_code_revision(
         &mut self,
         code: Option<ValueId>,
@@ -726,8 +700,6 @@ impl Cx<'_, '_, '_> {
 }
 
 impl Emitter {
-    /// Resolve the arguments in PROG-9 order and have the ordinary call checker
-    /// establish the bounds before emitting an adapter.
     pub fn pack_selection(
         &mut self,
         p: &Program,

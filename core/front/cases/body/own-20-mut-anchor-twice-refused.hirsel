@@ -1,4 +1,4 @@
-// OWN-11 / OWN-20 (ruling 7): the first call's `mut` loan becomes a freeze of s at
+// OWN-11 / OWN-20: the first call's `mut` loan becomes a freeze of s at
 // its return, so lending s again while `a` lives is refused at the second `mut s`.
 // expect: refuse OWN-10 at 11:18
 // expect: cause OWN-10 at 11:18 from 10:13

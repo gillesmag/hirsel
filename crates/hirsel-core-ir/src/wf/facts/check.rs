@@ -1,9 +1,6 @@
-//! Fact verification for addresses, copies, carriers, and storage accesses (COREIR-POINTER-PROVENANCE §4.3).
-
 use super::*;
 
 impl<'a> Analysis<'a> {
-    /// Whether `inst` carries a length precondition the element ledger needs (§2.7).
     pub(super) fn length_bound(&self, inst: &Inst) -> bool {
         match *inst {
             Inst::SeqPush { .. } | Inst::SeqPop { .. } | Inst::SeqTruncate { .. } => true,
@@ -20,7 +17,6 @@ impl<'a> Analysis<'a> {
         }
     }
 
-    /// Whether the facts at `inst` prove its length precondition (`length_bound`).
     pub(super) fn proves_length(&self, st: &State, inst: &Inst) -> bool {
         let words = |carrier: AddressId, w| {
             st.mem
@@ -126,8 +122,6 @@ impl<'a> Analysis<'a> {
         }
     }
 
-    /// The runtime links a lent frame's 24-byte entry at `round8(capacity × stride)`
-    /// inside the slot `alloc_size` checks for FRAME_LIST_BYTES + link bytes.
     fn verify_lent_frame(
         &self,
         bi: usize,
@@ -154,8 +148,6 @@ impl<'a> Analysis<'a> {
         )
     }
 
-    /// The words an access into `carrier`'s storage may be proven below: its length,
-    /// and its capacity unless its elements own (`[len, cap)` holds no live one, §3.5).
     fn element_bounds<'s>(
         &self,
         st: &'s State,
@@ -284,8 +276,6 @@ impl<'a> Analysis<'a> {
         }
     }
 
-    /// The lengths of the `map_groups` views made at a capacity the map `carrier`'s
-    /// capacity word still holds: each is the byte count of its group region.
     fn group_bounds<'s>(&self, st: &'s State, carrier: &Pl) -> impl Iterator<Item = Term> + 's {
         let caps = st
             .mem
@@ -729,11 +719,9 @@ impl<'a> Analysis<'a> {
         if steps.is_empty() {
             return Ok(());
         }
-        // Check non-trailing storage accesses on the prefix of `addr`.
         for acc in &self.addr_storage[addr.index()].prefix {
             self.check_storage_single(bi, st, addr, acc)?;
         }
-        // Reconstruct prefix `At` and `Pl` as we walk `addr`'s own steps.
         let mut at = match info.base {
             AddressBase::Slot(s) => Some(places::stated(self.m, self.b.slots[s.index()])),
             AddressBase::Address(x) => Some(self.ats[x.index()].at.clone()),
@@ -761,8 +749,6 @@ impl<'a> Analysis<'a> {
             let Some(cur_at) = at.take() else { break };
             match *s {
                 Step::CaseField { case, field: f } => {
-                    // A one-case row has no other case whose layout `case_field 0`
-                    // could misread, so `Case(P, 0)` holds wherever it is typed.
                     let row = match &cur_at {
                         At::Declared(t) => Some(*t),
                         _ => None,
@@ -935,7 +921,6 @@ impl<'a> Analysis<'a> {
                     enter(&mut pl, node);
                 }
                 Step::Field(f) => {
-                    // As `build_pl`: a carrier wrapper's sole field is the wrapper.
                     let transparent = f == 0
                         && (matches!(cur_at, At::Declared(t) if is_sole_carrier_wrapper(self.m, t))
                             || matches!(

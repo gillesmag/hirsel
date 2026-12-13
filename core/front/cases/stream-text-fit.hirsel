@@ -1,9 +1,6 @@
 // expect: run go(10) = 2
 // expect: run go(7) = 2
 // expect: run go(6) = 99
-// MEM-4: a streamed build fits each write into its n bytes. J has four cases, so its
-// tag is one byte; the Text header is W = 4 bytes and 'é' is two UTF-8 bytes: 7 bytes
-// fit in 7 and overflow 6. The text's length reads back as its byte count, 2.
 @compact(u32)
 type J = Null | Num(u64) | Str(Text) | Arr(IndexedSpan[J])
 

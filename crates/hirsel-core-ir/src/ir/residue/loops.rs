@@ -1,8 +1,3 @@
-//! A guarded loop has a guard block, a fast header and a fast latch. The
-//! guard asks `StepRoom` whether the whole loop fits in the step window; the
-//! fast copy then pays each step with an unchecked `StepPaid`, so the window
-//! is exact at every exit and nothing is refunded. The original header and
-//! latch still handle a short window or a range miss.
 use super::*;
 use hirsel_core_layout::Scalar;
 
@@ -25,19 +20,13 @@ struct Version {
     values: Vec<Ty>,
     addresses: Vec<(AddressBase, Vec<Step>, PlaceTy)>,
     blocks: Vec<BlockPlan>,
-    /// The paid steps of the fast copy. Their calls follow the room call,
-    /// and each debits `one`.
     paid: u32,
     one: ValueId,
-    /// An upper bound on the steps the fast copy can run.
     count: ValueId,
-    /// The `StepRoom` answer for `count`.
     room: ValueId,
-    /// `room`, and every range predicate when there is one.
     granted: ValueId,
 }
 
-/// The paid form of the next checked step in a fast copy.
 fn pay(p: &Placement, paid: &mut u32) -> Inst {
     *paid += 1;
     Inst::Call {
@@ -111,7 +100,6 @@ fn trip_count(
     trips
 }
 
-/// The fast copy of a row that only renames what it reads and defines.
 fn renamed(
     b: &Body,
     row: &Inst,
@@ -350,8 +338,6 @@ impl Version {
                         Some(a)
                     }
                 };
-                // For i < limit, i + d fits in u64 exactly when limit - 1
-                // fits below MAX - d. A zero-trip loop needs no proof.
                 let affine = match *row {
                     Inst::Binary {
                         result,
@@ -406,8 +392,6 @@ impl Version {
                         _ => None,
                     }
                 {
-                    // The speculative form returns an overflow flag and cannot raise.
-                    // A false guard runs the original operation at its original site.
                     let value = fresh.define(b, result);
                     let overflow = fresh.value(BOOL);
                     let fits = fresh.value(BOOL);
@@ -480,8 +464,6 @@ impl Version {
                                     } else if !fresh.rename.contains_key(&v)
                                         && b.values[v.index()] == WORD
                                     {
-                                        // The original use is available in the latch. Every path
-                                        // definition has already been renamed, so v dominates entry.
                                         (v, bound.length.checked_sub(1)?)
                                     } else {
                                         return None;
@@ -583,8 +565,6 @@ impl Version {
             .map(|&v| fresh.get(v))
             .collect();
         let back = EdgeTo::new(fast, back);
-        // An early exit leaves by the original edge. Every step it ran is
-        // already paid, so the window needs nothing here.
         let latch_end = if let Some((condition, exit_yes, edge)) = q.early {
             let edge = &b.edges[edge.index()];
             let args = edge
@@ -599,8 +579,6 @@ impl Version {
         } else {
             End::Jump(back)
         };
-        // The checked header runs once on exit to publish its parameters to
-        // the original continuation. It reads the private counter, if any, and compares.
         let mut blocks = vec![
             BlockPlan {
                 params: vec![],
@@ -699,10 +677,6 @@ fn confined(b: &Body, q: &Counted) -> bool {
 }
 
 fn private(b: &Body, blocks: &BTreeSet<usize>) -> bool {
-    // A value or address snapshot defined in these blocks and used elsewhere
-    // would need a matching live-out on the fast exit. The checked header
-    // publishes only its block parameters. Locals stored through addresses
-    // remain shared.
     let mut defs = BTreeSet::new();
     for &block in blocks {
         defs.extend(
@@ -779,7 +753,6 @@ fn add_call(m: &mut Module, b: &mut Body, op: RtOp, arguments: &[ValueId], retur
     });
 }
 
-/// The single edge that enters `header` from outside its loop.
 fn sole_entry(b: &Body, header: usize, back: EdgeId) -> Option<usize> {
     let mut entries = b
         .edges
@@ -876,13 +849,10 @@ fn insert(m: &mut Module, b: &mut Body) -> bool {
     changed
 }
 
-/// Version counted loops only after call-context specialization has chosen
-/// the functions that actually charge steps.
 pub fn version(m: &mut Module) {
     version_unit(m, &crate::extent::ViewImports::new())
 }
 
-/// [`version`] for a separately emitted unit and its resolved view imports.
 pub fn version_unit(m: &mut Module, imported: &crate::extent::ViewImports) {
     let changed = m.coverage.is_none() && insert_all(m);
     if changed {

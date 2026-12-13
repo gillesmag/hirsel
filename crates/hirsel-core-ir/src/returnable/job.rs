@@ -1,5 +1,3 @@
-//! The job a transfer moves, and whether its root reads it after a park.
-
 use super::{ALIGN, Set, has, params, place_layout};
 use crate::extent::operands;
 use crate::{
@@ -8,18 +6,6 @@ use crate::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-/// True when nothing that can point into the root's job, its entry parameters
-/// other than the result place `dest`, is live after any site (`live`) or
-/// taken by a site's own call. A resume then reads nothing through the job, so
-/// the runtime may free the task input the job was moved into at the first
-/// park (`hirsel_core_transfer`).
-///
-/// Names that can point into the job: those parameters, block parameters fed
-/// one, addresses based on one, pointers made from such an address, and the
-/// results of any other instruction or call that takes one. A value read out
-/// of the job is a copy and points into nothing of it. A pointer the body
-/// could keep where liveness does not see it, stored to memory or passed as a
-/// value, makes the fact false.
 pub(super) fn job_dead(body: &Body, dest: Option<ValueId>, live: &BTreeMap<usize, Set>) -> bool {
     let nv = body.values.len();
     let mut derived = vec![false; nv + body.addresses.len()];
@@ -130,9 +116,6 @@ pub(super) fn job_dead(body: &Body, dest: Option<ValueId>, live: &BTreeMap<usize
     })
 }
 
-/// The job a transfer moves, when `g` can be a task's root on its own: it
-/// takes one declared job and returns through its result place, and the job
-/// holds nothing that borrows the frames the transfer gives back.
 pub(super) fn transfer_job(
     module: &Module,
     recipes: &[hirsel_core_layout::RecipeRow],

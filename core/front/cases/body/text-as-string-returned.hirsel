@@ -1,9 +1,3 @@
-// FORM #56 (Q38) as corrected by #61: `text.as_string` is the View[String] carrier
-// {blob + at + W, count, count}: a range view's capacity is its length (core.md "Slices").
-// It points into the text's blob, not the frame, so it may be returned: the caller's
-// dest receives the carrier. Hand-derived: the field `a` of P(a: "abc", b: "xy") is
-// "abc", which orders after "abb" and before "abd", and whose capacity through
-// `string.as_bytes` is its length 3.
 // expect: accept
 // expect: run go(0) = 2
 // expect: run go(1) = 1

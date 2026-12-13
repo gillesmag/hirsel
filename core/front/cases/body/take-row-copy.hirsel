@@ -1,7 +1,3 @@
-// A row moved by value out of a generic `take` parameter keeps every byte of
-// every field: mixed widths with padding after narrow fields, a nested record,
-// an inline array and each case of a variant payload, pushed and overwritten.
-// Each result bit is one field that differs from the literal it was built from.
 // expect: accept
 // expect: run rows() = 0
 // expect: run picks() = 0

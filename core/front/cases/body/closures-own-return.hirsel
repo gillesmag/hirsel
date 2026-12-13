@@ -1,4 +1,3 @@
-// Owning environments survive their source stack frame and each call only views them.
 // expect: run f() = 24
 fn make(n: u64) -> own[send] fn(u64) -> u64 {
     fn(x: u64) -> u64 {

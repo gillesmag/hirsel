@@ -1,5 +1,3 @@
-//! Binding of canonical core declarations to their call-site kernels (resolved
-//! once when declarations publish; the table lists bodyless core functions).
 use super::*;
 use hirsel_core_ir::{Counted, HostOp, RtOp};
 use hirsel_core_layout::flow::Op as FlowOp;
@@ -69,7 +67,6 @@ pub(crate) enum Kernel {
     ArgsLen,
     ArgsGet,
     Env(HostOp),
-    /// A virtual provider's construction or its hand's operation (core.md, Provide).
     Provide(HostOp),
     NewOwner(Option<Counted>),
     Share(Counted),
@@ -358,8 +355,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
     }
 
-    /// Runtime rows use their own fixed ABI, with the context supplied by the engine.
-    /// A call's failure edge is captured before any normal-result custody changes.
     pub(super) fn runtime_row(
         &mut self,
         op: RtOp,
@@ -433,7 +428,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.runtime_holder(value, ReadMode::Bits, n)
     }
 
-    /// The holder word of `value` moved out: the block it owns is the reader's.
     pub(super) fn runtime_take_handle(&mut self, value: ValueId, n: NodeId) -> ValueId {
         self.runtime_holder(value, ReadMode::Take, n)
     }
@@ -510,13 +504,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 return None;
             }
         };
-        // A zero-sized field has no address: its callers store nothing (FORM #120).
         let Some(place) = rep.stored() else {
             return None;
         };
         let at = self.address(AddressBase::Address(to), steps, place, n);
-        // A builtin handle field is stored directly in its parent's recipe.
-        // Rebase its carrier before addressing fields of that carrier.
         if let PlaceTy::Declared(_) = place {
             let pointer = self.pointer(at, n);
             Some(self.address(AddressBase::Value(pointer), &[], place, n))
@@ -537,7 +528,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.inst(Inst::Store { address, value }, n);
     }
 
-    /// A `Secret` result: a carrier holding the designation's key (TLS-5).
     fn secret_carrier(&mut self, ty: TyId, key: ValueId, n: NodeId) -> Option<ValueId> {
         let id = self.runtime_type(ty, n)?;
         let to = self.new_slot(PlaceTy::Declared(id), n);
@@ -622,8 +612,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.end(Terminator::Branch { condition, yes, no }, Some(n));
     }
 
-    /// Both arms initialize a Result or Option's tag and active payload. Its owner
-    /// starts only after the join, so failure before the call commits cleans inputs.
     pub(super) fn runtime_result(
         &mut self,
         ty: TyId,
@@ -632,8 +620,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         success: impl FnOnce(&mut Self, AddressId, TyId),
         error: impl FnOnce(&mut Self, AddressId, TyId),
     ) -> Option<ValueId> {
-        // A zero-sized result (`sleep_until`'s unit) has nothing to build: the call
-        // already ran.
         if self.rep_at(ty, n)? == Rep::None {
             return None;
         }
@@ -680,8 +666,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(value)
     }
 
-    /// The `ty` an admitting runtime operation builds into a fresh slot once
-    /// `ok`; a refusal raises `Capacity { requested, available }` first (MEM-21).
     pub(super) fn runtime_admitted(
         &mut self,
         ty: TyId,
@@ -705,8 +689,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(value)
     }
 
-    /// `latest.new`: the root admits `LATEST_ROOT` from the current limit and owns
-    /// the taken `Arc[T]`; a refusal raises with the Arc still the caller's (CONC-13).
     fn runtime_latest_new(
         &mut self,
         item: TyId,
@@ -714,7 +696,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         result: TyId,
         n: NodeId,
     ) -> Option<ValueId> {
-        // The root keeps the drop of its holder, `Arc[T]`.
         let Some(arc_decl) = self.p.core_decl("Arc") else {
             self.gap(n, "latest.new without the prelude's Arc is not built");
             return None;
@@ -737,9 +718,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         })
     }
 
-    /// `shared.new`: the runtime admits the node, `charge::shared(size(T))`,
-    /// from the current limit and moves the taken value into it; a refusal
-    /// raises with the value still the caller's (CONC-15).
     fn runtime_shared_new(
         &mut self,
         item: TyId,
@@ -774,7 +752,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         n: NodeId,
     ) -> Option<ValueId> {
         let id = self.runtime_type(item, n)?;
-        // Charge-v1 uses logical size, relocated with the generic instance.
         let size = self.layout_size(item, true, n)?;
         let u = Ty::Scalar(Scalar::U64);
         let base = self.konst(u, hirsel_core_layout::charge::CHANNEL_BASE, n)?;
@@ -836,7 +813,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         } else {
             self.runtime_compare(Ty::Scalar(Scalar::U8), status, 0, n)?
         };
-        // Both a published item and a returned error now own the taken value.
         self.consume(value, n);
         self.runtime_result(
             result,
@@ -938,8 +914,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         try_spawn: bool,
         n: NodeId,
     ) -> Option<ValueId> {
-        // Native task-entry glue follows x/r.carried. The fixed runtime C entry
-        // still owns input and result buffers by address.
         let logical = self.layout_size(r, true, n)?;
         let xrep = self.rep_at(x, n)?;
         let rid = self.runtime_type(r, n)?;
@@ -965,8 +939,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         )?;
         let task_ty = self.b.values[task.index()];
         let ok = self.runtime_nonzero(task_ty, task, n)?;
-        // `task.spawn` raises with `x` still the caller's; `task.try_spawn` hands
-        // it back in `Error((c, x))` (CONC-3).
         if !try_spawn {
             return self.runtime_admitted(result, ok, [requested, available], n, |cx, to| {
                 cx.consume(value, n);
@@ -1014,7 +986,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let logical = self.layout_size(ty, true, n)?;
         let u = Ty::Scalar(Scalar::U64);
         let one = self.konst(u, 1, n)?;
-        // round8(payload + counted header); overflow remains Capacity, not Overflow.
         let extra = self.konst(u, if kind.is_some() { 15 } else { 7 }, n)?;
         self.runtime_charge_parts(logical, one, extra, true, n)
     }
@@ -1033,8 +1004,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let payload = self.layout_size(item, false, n)?;
         let u = Ty::Scalar(Scalar::U64);
         let size = if kind.is_some() {
-            // The count word, then the payload: a layout size, so the sum
-            // cannot wrap and admission evaluates it (`wf/alloc_size.rs`).
             let header = self.konst(u, 8, n)?;
             (self.list_arith(ArithOp::Add, ArithMode::Wrapping, payload, header, n)).0
         } else {
@@ -1062,10 +1031,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             },
             n,
         );
-        // A refusal raises with the value still the caller's, so cleanup drops it.
         let ok = self.runtime_nonzero(node_ty, node, n)?;
-        // The payload is installed through the new block before the holder word
-        // takes it: that store gives up the block's one owner.
         self.runtime_admitted(result, ok, [charge, available], n, |cx, to| {
             cx.consume(value, n);
             if let Some(at) = cx.owner_payload(node, id, kind.is_some(), n) {
@@ -1125,7 +1091,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         result: TyId,
         n: NodeId,
     ) -> Option<ValueId> {
-        // A failed unwrap returns this holder unchanged, without sharing it.
         let (charge, _) = self.owner_charge(item, Some(kind), n)?;
         let id = self.runtime_type(item, n)?;
         let node = self.runtime_handle(value, n);
@@ -1144,7 +1109,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             ok,
             n,
             |cx, to, ty| {
-                // The one count: the holder's node is the reader's to free.
                 let node = cx.runtime_take_handle(value, n);
                 if let Some(payload) = cx.owner_payload(node, id, true, n) {
                     let payload = cx.runtime_read(payload, ty, n);
@@ -1207,7 +1171,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             }
         };
         let to = self.new_slot(PlaceTy::Declared(id), n);
-        // FORM #56: copy data, length and the owner's capacity, without an owner.
         self.install_view(to, self.bare(result), value, n)?;
         Some(self.pointer(to, n))
     }
@@ -1280,7 +1243,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             self.runtime_row_with_ret(RtOp::Host(op), &args, ret_pt, None, n)?;
         match op {
             HostOp::EnvLen => Some(value),
-            // The view borrows a Hello's or a write half's record (TLS-9).
             _ if op.tls_view() => self.runtime_carrier_view(value, result, n),
             HostOp::EnvName => self.runtime_optional_view(value, result, n),
             HostOp::EnvGet => {
@@ -1360,8 +1322,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             n,
         );
         let at = self.runtime_field(to, &[Step::CaseField { case: 1, field: 0 }], payload, n)?;
-        // The provider pointer pins a capacity-0 carrier. The Some payload is its
-        // 24-byte non-owning value, not the address of that run-owned carrier.
         self.install_view(at, self.bare(payload), value, n)?;
         self.jump(join, &[], n);
         self.start(no);
@@ -1431,8 +1391,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
 
     fn runtime_io_error(&mut self, to: AddressId, error: ValueId, code: ValueId, n: NodeId) {
         let join = self.new_block(&[]);
-        // Provider tags are 1-based, source variant indices 0-based. The fifth
-        // variant alone has a payload. The runtime has already classified errno.
         for case in 0..4 {
             let Some(on) =
                 self.runtime_compare(Ty::Scalar(Scalar::U8), error, u64::from(case + 1), n)
@@ -1501,8 +1459,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
     }
 
-    /// `net.narrow(n, rules)` (NET-6): a builder takes each rule of the list in
-    /// order, and its end intersects every parent rule with every listed rule.
     fn runtime_narrow(
         &mut self,
         net: ValueId,
@@ -1549,7 +1505,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         ])
     }
 
-    /// Adds one `Rule` to a list narrow's builder.
     fn runtime_narrow_rule(
         &mut self,
         builder: ValueId,
@@ -1617,7 +1572,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let client_rule = self.new_block(&[]);
         let resolve_rule = self.new_block(&[]);
         self.runtime_branch(client, client_rule, resolve_rule, n);
-        // A `TlsClient` rule (TLS-9) is trust 2, its roots the digest.
         self.start(client_rule);
         let names = self.net_read_case(ty, at, 4, 0, n)?;
         let (pair, ports) = self.net_case_field(ty, at, 4, 1, n)?;
@@ -1933,10 +1887,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.start(join);
     }
 
-    /// `cred.fetch` (TLS-7). The error is 0 for the pair (`value` the Secret's designation,
-    /// `written` the expiry), else the `CredError` case plus one: `Room(value, written)`,
-    /// `Net` and `Token` with the inner tag in `written` and code in `code`, `Status(value)`,
-    /// `Malformed` and `Invalid`. Error 7 is the refused designation, which raises (MEM-21).
     fn runtime_cred_fetch(
         &mut self,
         f: usize,
@@ -2146,8 +2096,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     operands.extend(self.tls_trust(ty, at, n)?);
                     operands.push(vals[4]?);
                     operands.extend(self.net_until(self.p.fns[f].params[5].ty, vals[5]?, n)?);
-                    // The adapter consumes the socket before any outcome, even on
-                    // the operation's failure edge.
                     self.consume(vals[1], n);
                 }
                 HostOp::TlsConnectPresenting => {
@@ -2155,10 +2103,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     let ty = self.p.fns[f].params[3].ty;
                     let (_, at) = self.runtime_place(ty, vals[3], n)?;
                     operands.extend(self.tls_trust(ty, at, n)?);
-                    // The chain carrier, the key's designation, the ALPN carrier.
                     operands.extend([vals[4]?, self.runtime_key(vals[5]?, n), vals[6]?]);
                     operands.extend(self.net_until(self.p.fns[f].params[7].ty, vals[7]?, n)?);
-                    // Consumed on every edge, as by `tls.connect`.
                     self.consume(vals[1], n);
                 }
                 HostOp::Accept | HostOp::UnixAccept | HostOp::RecvReady => {
@@ -2166,11 +2112,9 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 }
                 HostOp::TlsHello => {
                     operands.extend(self.net_until(self.p.fns[f].params[1].ty, vals[1]?, n)?);
-                    // The Socket is consumed on every edge, as by `tls.connect`.
                     self.consume(vals[0], n);
                 }
                 HostOp::TlsAccept | HostOp::TlsAcceptWithTickets => {
-                    // The chain and ALPN carriers and the key's designation.
                     operands.extend([vals[1]?, self.runtime_key(vals[2]?, n), vals[3]?]);
                     let until = if op == HostOp::TlsAcceptWithTickets {
                         operands.push(vals[4]?);
@@ -2183,7 +2127,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                         vals[until]?,
                         n,
                     )?);
-                    // The Hello is consumed on every edge.
                     self.consume(vals[0], n);
                 }
                 HostOp::TlsAcceptVerified => {
@@ -2237,7 +2180,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     operands.extend(self.net_until(self.p.fns[f].params[2].ty, vals[2]?, n)?);
                 }
                 HostOp::SendSecret => {
-                    // The wire, the secrets' keys and the marks, as carriers.
                     operands.extend([vals[1]?, vals[2]?, vals[3]?]);
                     operands.extend(self.net_until(self.p.fns[f].params[4].ty, vals[4]?, n)?);
                 }
@@ -2313,7 +2255,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             HostOp::NetNarrow | HostOp::ExecNarrow | HostOp::SecretNarrow | HostOp::EnvNarrow
         );
         if policy_result {
-            // Error 1 is `Invalid`; a larger one is a refusal, raised (MEM-21).
             let one = self.konst(Ty::Scalar(Scalar::U8), 1, n)?;
             let decided = self.test(CompareOp::Le, error, one, n);
             self.raise_unless(decided, value, written, n);

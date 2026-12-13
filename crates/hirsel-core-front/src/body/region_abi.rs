@@ -1,4 +1,3 @@
-//! Runtime arguments for region generics named in a published result.
 use super::*;
 use crate::TypeDecl;
 use crate::library::Rows;
@@ -49,9 +48,6 @@ pub(crate) fn bind_inputs(
     }
 }
 
-/// Region buffers and compact locators carry a physical region witness across
-/// an activation boundary. Ordinary borrow lifetimes (such as `CutInput[in a]`)
-/// carry no region buffer and take no runtime region token.
 pub(crate) fn external_inputs(
     decls: &Rows<TypeDecl>,
     t: &impl TyRead,
@@ -284,10 +280,6 @@ impl Cx<'_, '_, '_> {
 }
 
 impl Cx<'_, '_, '_> {
-    /// MEM-6: whether `from` differs from `to` only in region roots, in an anchored
-    /// type's root, a type's region arguments, or inside `Option` and tuples; then
-    /// whether each of `from`'s roots there outlives `to`'s. `None` when the types
-    /// differ otherwise, or a differing root is not a region.
     pub(super) fn region_fit(&self, from: TyId, to: TyId) -> Option<bool> {
         if from == to {
             return Some(true);
@@ -331,8 +323,6 @@ impl Cx<'_, '_, '_> {
             _ => None,
         }
     }
-    /// Whether `root` names a region: a region generic, a `Region` parameter or a
-    /// local bound to a `Region` (MEM-6). Other roots anchor to places (OWN-20).
     pub(super) fn region_root(&self, root: Root) -> Option<bool> {
         let region = match root {
             Root::Generic(i) => self.fd.generics.get(i as usize).is_some_and(|g| g.region),

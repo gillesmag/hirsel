@@ -75,8 +75,6 @@ impl Provider<(u32, u32)> for Prefix {
         Ok((key == [7]).then_some(0))
     }
 }
-/// Law: an id at or past the published prefix is a local row, and a local
-/// entry wins in the map that holds it, never in a clone made before it.
 #[test]
 fn ids_past_the_prefix_and_owned_entries_stay_local() {
     let descriptor = Descriptor {
@@ -100,7 +98,6 @@ fn ids_past_the_prefix_and_owned_entries_stay_local() {
         provider,
     ));
     let mut other = map.clone();
-    // The clone's answers for 7 (present) and 8 (absent) precede its own.
     assert_eq!((other.get(&7), other.get(&8)), (Some(&42), None));
     assert_eq!(other.index_of(&8), None);
     other.insert(8, 1);
@@ -129,8 +126,6 @@ fn external_row_failure_returns_io_without_masking_compiler_panics() {
     assert!(std::panic::catch_unwind(|| catch_io::<()>(|| panic!("compiler bug"))).is_err());
 }
 
-/// Rows of four same-typed tables per image: two maps holding key 7 at
-/// different rows, and two plain tables. Every value names its image and table.
 struct Image(u32);
 impl Image {
     fn rows(&self, table: u32) -> Vec<Vec<u8>> {
@@ -154,9 +149,6 @@ impl Source for Image {
             .map(|i| i as u32))
     }
 }
-/// Law: a lookup answers from the table it names, in the image it names. Two
-/// same-typed tables of one image, or the same table of two images, share
-/// no row and no answer, whether opened directly or decoded from a value.
 #[test]
 fn same_typed_tables_of_two_images_answer_apart() {
     let open = |tag: u32| {
@@ -182,7 +174,6 @@ fn same_typed_tables_of_two_images_answer_apart() {
             .map(|t| reader.table(at(namespace, t, 1)).unwrap())
             .into();
         assert_eq!((rows[0][0], rows[1][0]), (tag + 20, tag + 30));
-        // A value's descriptor decodes into the reader decoding it.
         let wire = encode_row(&second).unwrap();
         let decoded: Map<u32, u32> = reader.decode(|| decode_row(&wire)).unwrap();
         assert_eq!(decoded.get(&9), Some(&(tag + 10)));
@@ -192,7 +183,6 @@ fn same_typed_tables_of_two_images_answer_apart() {
     assert!(decode_row::<Map<u32, u32>>(&wire).is_err());
 }
 
-/// A key whose encoding asks another map, and panics when it is 13.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 struct Asking(u32);
 thread_local! {
@@ -209,7 +199,6 @@ impl Serialize for Asking {
         self.0.serialize(s)
     }
 }
-/// Its rows, whose index asks another map while it probes.
 struct Asker;
 impl Provider<(Asking, u32)> for Asker {
     fn row(&self, index: u32) -> io::Result<(Asking, u32)> {
@@ -224,9 +213,6 @@ impl Provider<(Asking, u32)> for Asker {
         })
     }
 }
-/// Law: a lookup made while encoding a key or probing an index answers as
-/// it would alone and leaves the outer key's bytes intact; a lookup that
-/// unwinds leaves the next one unharmed.
 #[test]
 fn lookups_inside_a_lookup_and_after_an_unwind_answer_exactly() {
     let map = Map::published(bind(
@@ -256,7 +242,6 @@ fn lookups_inside_a_lookup_and_after_an_unwind_answer_exactly() {
     assert_eq!(encode_lookup_key(&Asking(8)), [8]);
 }
 
-/// An index and rows that each fail once before answering.
 #[derive(Default)]
 struct Flaky {
     finds: std::sync::atomic::AtomicU32,
@@ -279,8 +264,6 @@ impl Provider<(u32, u32)> for Flaky {
         }
     }
 }
-/// Law: a source error is that lookup's error, never its answer; the next
-/// lookup of the same key asks the source again.
 #[test]
 fn a_failed_lookup_leaves_no_answer() {
     let map = Map::published(bind(

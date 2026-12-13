@@ -1,9 +1,5 @@
-//! Rewrite a module's rows into another table's numbering: every index a
-//! signature, shape, pointee, static or body holds into the module's tables. Body-local
-//! values, blocks, slots, addresses and pool ranges keep their numbering.
 use crate::*;
 
-/// Where each row of one module is in another's tables.
 pub trait Renumber {
     fn ty(&mut self, ty: TypeId) -> TypeId;
     fn signature(&mut self, signature: SigId) -> SigId;
@@ -66,7 +62,6 @@ impl<M: Renumber> hirsel_core_layout::RefMap for RenumberRefs<'_, M> {
     }
 }
 
-/// The rows a shape names, then its hooks.
 pub fn shape(map: &mut impl Renumber, shape: &mut Shape) {
     shape.map_refs(&mut RenumberRefs(map));
     for hook in [

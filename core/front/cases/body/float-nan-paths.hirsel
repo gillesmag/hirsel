@@ -1,22 +1,3 @@
-// FORM #97: only `to_bits` (and `total_order`, lowered through it) observes a float's
-// bits, and it gives the canonical NaN (SEM-2). Stores, reads, copies, call arguments
-// and results, task inputs, join results and channel items only move bits. An engine
-// may skip the NaN map on those moves, but never at the observer, whatever path the
-// value took to reach it.
-//
-// Each path below starts from `nan(b, neg)` with b = 0x7ff0000000000000 (+inf), passed
-// as an argument so that nothing folds. inf - inf is invalid, and `-` flips the sign.
-// One of the two is non-canonical on each target: on x86-64 the invalid result is
-// 0xfff8000000000000 and its negation is canonical; on AArch64 it is the other way
-// round. So each path runs once with neg = false and once with neg = true.
-//
-// Hand-derived from SEM-2, whatever the path:
-// - to_bits64 of a NaN is 0x7ff8000000000000 = 9221120237041090560;
-// - to_bits32 of a NaN is 0x7fc00000 = 2143289344;
-// - total_order(NaN, +inf) is Greater (2): the canonical NaN has the sign bit clear,
-//   and positive NaNs order above +inf.
-// The engines' tests run `main`, which checks every line below.
-//
 // expect: run listed(9218868437227405312,false) = 9221120237041090560
 // expect: run listed(9218868437227405312,true) = 9221120237041090560
 // expect: run grown(9218868437227405312,false) = 9221120237041090560
@@ -76,7 +57,6 @@ fn nan(b: u64, neg: bool) -> f64 {
     }
 }
 
-// Memory: a List[f64] element.
 fn listed(b: u64, neg: bool) -> u64 {
     let mut xs: List[f64] = list.new()
     let _ = list.push(mut xs, nan(b, neg))
@@ -84,7 +64,6 @@ fn listed(b: u64, neg: bool) -> u64 {
     float.to_bits64(x)
 }
 
-// Memory: the element moves when the list grows past its capacity.
 fn grown(b: u64, neg: bool) -> u64 {
     let mut xs: List[f64] = list.with_capacity(1)
     let _ = list.push(mut xs, nan(b, neg))
@@ -95,7 +74,6 @@ fn grown(b: u64, neg: bool) -> u64 {
     float.to_bits64(x)
 }
 
-// Memory: a record field inside a List[Vec3] element.
 fn field(b: u64, neg: bool) -> u64 {
     let mut vs: List[Vec3] = list.new()
     let _ = list.push(mut vs, Vec3(x: 1.0, y: nan(b, neg), z: 2.0))
@@ -103,7 +81,6 @@ fn field(b: u64, neg: bool) -> u64 {
     float.to_bits64(v.y)
 }
 
-// Memory: a Box payload.
 fn boxed(b: u64, neg: bool) -> u64 {
     let p = box.new(Vec3(x: 1.0, y: nan(b, neg), z: 2.0))
     let v = box.unbox(take p)
@@ -126,12 +103,10 @@ fn deep(x: f64, k: u64) -> f64 {
     }
 }
 
-// A parameter: the observer is in a recursive callee.
 fn param(b: u64, neg: bool) -> u64 {
     deep_bits(nan(b, neg), 3)
 }
 
-// A call result: the NaN comes back through a recursive callee's returns.
 fn returned(b: u64, neg: bool) -> u64 {
     float.to_bits64(deep(nan(b, neg), 3))
 }
@@ -152,7 +127,6 @@ fn plus_one(x: f64) -> f64 {
     x + 1.0
 }
 
-// A parameter of an indirect call.
 fn indirect_param(b: u64, neg: bool) -> u64 {
     let f = if b == 0 {
         zero_of
@@ -162,7 +136,6 @@ fn indirect_param(b: u64, neg: bool) -> u64 {
     f(nan(b, neg))
 }
 
-// The result of an indirect call.
 fn indirect_result(b: u64, neg: bool) -> u64 {
     let f = if b == 0 {
         plus_one
@@ -180,26 +153,22 @@ fn task_same(take x: f64) -> f64 {
     x
 }
 
-// A spawned task's input.
 fn task_input(tasks: Tasks, b: u64, neg: bool) -> u64 waits {
     let h = task.spawn(tasks, bytes 64, nan(b, neg), task_bits)
     result.unwrap(task.join(take h))
 }
 
-// A joined task's result.
 fn task_result(tasks: Tasks, b: u64, neg: bool) -> u64 waits {
     let h = task.spawn(tasks, bytes 64, nan(b, neg), task_same)
     float.to_bits64(result.unwrap(task.join(take h)))
 }
 
-// A channel item, sent and received.
 fn channeled(b: u64, neg: bool) -> u64 waits {
     let (tx, rx): (Sender[f64], Receiver[f64]) = channel.new(1)
     let _ = channel.send(tx, nan(b, neg))
     float.to_bits64(result.unwrap(channel.receive(rx)))
 }
 
-// The field passes through an own clone and is observed after a region build.
 fn cloned(b: u64, neg: bool) -> u64 {
     let x = P(v: nan(b, neg), k: 1)
     let p: P = clone(x)
@@ -222,7 +191,6 @@ fn build_sized(r: Region, x: f64, n: u64) -> Result[C in r, BuildError] {
     Ok(finish(take c))
 }
 
-// A compact field: written as IEEE bytes into the blob and read back (MEM-9).
 fn compacted(b: u64, neg: bool) -> u64 {
     region r {
         match build_sized(r, nan(b, neg), 64) {
@@ -240,7 +208,6 @@ fn order_code(o: Order) -> u64 {
     }
 }
 
-// total_order after memory.
 fn ordered(b: u64, neg: bool) -> u64 {
     let mut xs: List[f64] = list.new()
     let _ = list.push(mut xs, nan(b, neg))
@@ -248,12 +215,10 @@ fn ordered(b: u64, neg: bool) -> u64 {
     order_code(float.total_order(x, float.from_bits64(b)))
 }
 
-// total_order after a call result.
 fn ordered_returned(b: u64, neg: bool) -> u64 {
     order_code(float.total_order(deep(nan(b, neg), 3), float.from_bits64(b)))
 }
 
-// f32: a narrowed NaN in memory.
 fn narrowed(b: u64, neg: bool) -> u32 {
     let mut xs: List[f32] = list.new()
     let _ = list.push(mut xs, float.narrow(nan(b, neg)))
@@ -315,7 +280,6 @@ fn each(tasks: Tasks, neg: bool) -> u8 waits {
     0
 }
 
-// Exit status: the failing path's number, plus 16 when neg is true.
 pub fn main(tasks: Tasks) -> Result[(), Exit] waits {
     let a = each(tasks, false)
     if a != 0 {

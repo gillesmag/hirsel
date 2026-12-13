@@ -1,6 +1,3 @@
-// Storage <= max(4,4*peak live) entries; charge is32 per entry.
-// 192*peak also covers the old+new blocks during an allocating growth.
-// Churn always preserves the increasing insertion order of surviving keys.
 fn churn(peak: u64, live: u64) -> u64 {
     let r: Result[u64, Capacity] = bound bytes (192 * peak) {
         let mut m: Map[u64, u64] = map.new()

@@ -1,8 +1,4 @@
-// SEM-5 / FORM #63, #65: equal stable keys in different blobs hit the same entry.
-// The closed helper keeps Map's instance row independent of the caller's root.
-// Text, native stable fields and compact fields compare values, never addresses.
 // expect: accept
-// Native main checks17; evaluator key fixtures pin the hashes independently.
 @compact(u16)
 type Doc: key {
     text: Text

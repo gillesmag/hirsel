@@ -89,7 +89,7 @@
 //!   literal writes the same addresses into it and a value built earlier stays
 //!   valid. A literal built in a body nested inside its anchor reaches the slot
 //!   through one more environment word of each closure between them. OWN-21 keeps
-//!   every such value inside its anchor activation (SCOPED-ENV, #87).
+//!   every such value inside its anchor activation.
 //! - Providers (CAP-5): a provider operation is a closed runtime row (below,
 //!   "Providers"), a cancellation point when it `waits` (so it can fail),
 //!   admitting nothing. `HostFile` is a mechanical resource that is not a
@@ -109,7 +109,7 @@
 //! finalizer or clone body on an own row, below ("Own-row finalizers and clone
 //! bodies"). Nothing else changes, and no v1a or v1b row changes meaning.
 //!
-//! **FORM v1d (growth, #93; header `core v1`):** `grow`, the one instruction that
+//! **FORM v1d (growth; header `core v1`):** `grow`, the one instruction that
 //! replaces a sequence carrier's owned storage, below ("Growth"). No earlier row
 //! changes meaning; `alloc .. like`, `copy` and `free` still express every other
 //! growth (a map's rehash, a deque's rotation).
@@ -145,7 +145,7 @@
 //!   reads the field, and only a call reaches it, so it adds nothing to a unit that
 //!   only holds the row.
 //!
-//! # Compact data (FORM v1b, spec 6ef88514)
+//! # Compact data (FORM v1b)
 //!
 //! Compact values are region bytes. FORM adds four primitives for them and
 //! nothing else: a `byte vN` step (an unaligned byte offset), `pointer aN` (an
@@ -507,7 +507,7 @@
 //! the next cell, null after the last. Neither takes the context, admits, waits or
 //! fails; engines map them to `hirsel_core_cause_value` and `hirsel_core_cause_next`.
 //! The `Cause` is in core's layout (32 bytes): `Fail`'s `String` carrier at 0 and the
-//! `Site` (u64) at 24. `CauseKind` is that carrier's capacity niche (FORM #75): kind
+//! `Site` (u64) at 24. `CauseKind` is that carrier's capacity niche: kind
 //! `k` (declaration order: Overflow 0, Bounds 1, Division 2, Unwrap 3, Fail 4,
 //! Cancelled 5, Capacity 6, OutOfTime 7, Stack 8) other than `Fail` is the capacity 2^63 + k. `View[Cause]`
 //! is that pointer, valid while the `Causes` lives. A `Fail` cause owns its message;
@@ -743,7 +743,7 @@
 //! `List` reserve. A map rehash moves entries to new slots, so it keeps
 //! `alloc .. like` with `copy`.
 //!
-//! # Cleanup classes (FORM #84, #89)
+//! # Cleanup classes
 //!
 //! An ordinary allocation names the owning edge that will hold its pointer:
 //! `alloc for <edge>` (`AllocKind::Own { edge }`), where the edge is a `box`,
@@ -824,7 +824,7 @@
 //! Layouts are the recipes': resources and boxes are pointers, counted nodes are
 //! count then payload.
 //!
-//! # Floats (FORM #97)
+//! # Floats
 //!
 //! A program sees a float's bits only through `reinterpret` from a float (`to_bits32`,
 //! `to_bits64`, and `total_order`, which the front lowers through it). That one
@@ -945,7 +945,7 @@
 //! A by-address parameter's place is a [`PlaceTy`]: a declared row (`&mut t3`) or a
 //! value place of one scalar or pointer (`&mut u64`, `&mut ptr`), as a slot's is. A
 //! `mut` parameter of a type carried by value (Carried, below) lends a value place
-//! of that scalar, as `mut n: u64` and `mut r: Region` do (#88); every other
+//! of that scalar, as `mut n: u64` and `mut r: Region` do; every other
 //! by-address parameter lends its row.
 //! Results come back in registers in the target's C convention for a struct of the
 //! result scalars (`m <= 1`: the plain C return). `bool` travels as a byte 0/1,
@@ -979,7 +979,7 @@
 //! written. `take` does not say the place is readonly in LLVM's sense (a drop in
 //! place releases what it owns), and it does not say the pointer is not captured.
 //!
-//! Ruling 7 (OWN-11, OWN-20) costs the form nothing: when a call whose result is
+//! An anchored `mut` loan (OWN-11, OWN-20) costs the form nothing: when a call whose result is
 //! anchored to a `mut` parameter completes, `wf::own` turns that loan into a
 //! freeze of the place for as long as the result lives, and a failed call leaves no
 //! freeze. Freezes are checked by `wf::own`, as loans are, and no row carries them.
@@ -1030,7 +1030,7 @@
 //!
 //! [`roles::Facts`] gives some addresses of a body a storage role, and some
 //! parameters facts. It derives them from the form itself, over the whole module
-//! as the greatest fixpoint of its direct calls (#96); nothing stores them. Two accesses (`read`, `store`,
+//! as the greatest fixpoint of its direct calls; nothing stores them. Two accesses (`read`, `store`,
 //! either side of a `copy`) through addresses of different roles touch disjoint
 //! bytes, or static bytes, which nothing writes, throughout one activation; other
 //! roles may also read `ViewBuffers` bytes ([`roles`]). An emitter may rely on
@@ -1094,7 +1094,7 @@
 //!
 //! # Instances
 //!
-//! A module has one row for each closed layout identity (FORM #109), named by its
+//! A module has one row for each closed layout identity, named by its
 //! canonical type text including the package. Shapes reserve that row before
 //! filling its references, including recursive ones; substitution and closure
 //! import use the same reservation. Well-formedness refuses duplicate closed
@@ -1121,8 +1121,7 @@
 //! row's own codec maker (`Shape::codec`). Well-formedness refuses a function row of
 //! `std.codec.of` whose type argument is closed.
 //!
-//! An instance's signature is the closed signature of its substituted types (FORM
-//! #64): a parameter of a type argument is carried the way that type is carried in a
+//! An instance's signature is the closed signature of its substituted types: a parameter of a type argument is carried the way that type is carried in a
 //! closed function. Each type row publishes how ([`Carried`], text `value s`,
 //! `value ptr`, `nothing`, or nothing written for by address), written by the
 //! producer from the same rule its closed signatures use, so an importer or
@@ -1131,7 +1130,7 @@
 //! `{ 0: u64 }`, and only the first is `value u64`. By value: every scalar type
 //! (integers, `bool`, `char`, `f32`, `f64`) as itself; a plain function, `Region` and
 //! `Writer` as `ptr`; a capability, `Args`, `Unique` and `Site` as a `u64` word; a
-//! `View[T]` as `T`; and an own or fixed-layout region variant whose bytes are one word (FORM #78)
+//! `View[T]` as `T`; and an own or fixed-layout region variant whose bytes are one word
 //! as that word. A variant is one word when all its cases are fieldless (the tag, `u8`,
 //! `u16` or `u32`), or when one case holds one field, every other case is fieldless and
 //! the field leaves spare values for them: a `bool` (`u8`), a `char` (`u32`), a

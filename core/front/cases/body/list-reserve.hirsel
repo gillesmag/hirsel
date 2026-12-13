@@ -1,6 +1,3 @@
-// Growth charges the new capacity before refunding the old one. try_reserve shares
-// reserve's charge and answers a refusal as a value, leaving xs as it was. b"abcd" owns capacity 4,
-// so reserving 1 grows it to max(4 + 1, 2 * 4) = 8.
 // expect: accept
 // expect: run fresh() = 4
 // expect: run no_growth() = 9
@@ -33,7 +30,6 @@ fn no_growth() -> u64 {
     }
 }
 
-// MEM-26 charges the replacement's 32 bytes to the current bound.
 fn current_payer() -> bool {
     let mut xs: List[u64] = list.with_capacity(1)
     let r = bound bytes 0 {

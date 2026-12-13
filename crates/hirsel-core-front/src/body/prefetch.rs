@@ -1,10 +1,6 @@
-//! `list.prefetch` and `inline.prefetch`: a read hint for one element.
 use super::*;
 
 impl<'c, 'a> Cx<'c, 'a, '_> {
-    /// A hint at element `i` of a List (by its header) or an Inline array (by its
-    /// data). There is no bounds check: the address may lie past the storage, which
-    /// a prefetch never faults on. Elements without storage emit nothing.
     pub(super) fn prefetch(
         &mut self,
         inline: bool,

@@ -1,5 +1,3 @@
-//! Byte literals and byte carriers. FrozenBytes has the same size and capacity
-//! niche as Bytes, but word 1 holds an encoded length or an odd static tag.
 use super::*;
 use hirsel_core_ids::work_steps::table;
 use hirsel_core_syntax::quoted_bytes;
@@ -10,8 +8,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(self.t.mk(TyKind::Adt(list, vec![scalar(Scalar::U8)])))
     }
 
-    // Only the literal itself reaches the call. A block, branch or call can
-    // also produce an owned Bytes and must use ordinary ownership lowering.
     pub(super) fn byte_argument_literal(&self, mut n: NodeId) -> bool {
         while matches!(self.kind(n), NodeKind::Group | NodeKind::Ascription) {
             n = self.kids(n)[0];
@@ -81,8 +77,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 );
             }
         } else if frozen {
-            // A static FrozenBytes is a String literal's peer: read-only static
-            // storage that allocates nothing and is never charged (core.md).
             let data_id = self.e.static_bytes(&bytes);
             let Some(bytes_row) = self.runtime_type(list, n) else {
                 return (ty, None);
@@ -102,8 +96,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             let Some(charge) = self.konst(u64t, len.next_multiple_of(8), n) else {
                 return (ty, None);
             };
-            // MEM-24 gives the reference charge; a borrowed literal pays it
-            // only during constant evaluation (MEM-34).
             let block_ty = if borrowed {
                 self.e.token_ptr(IrTokenKind::NoStorage)
             } else {
@@ -152,7 +144,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             self.raise_unless(admitted, charge, available, n);
             let data_id = self.e.static_bytes(&bytes);
             if borrowed {
-                // The caller owns only the constant evaluator's charge receipt.
                 self.owners.push(cleanup::Owner::Free {
                     block: cleanup::FreeBlock::Value(block),
                     charge,
@@ -234,8 +225,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         (ty, Some(v))
     }
 
-    /// Free a borrowed literal's MEM-34 receipt, when its alloc issued one
-    /// (`available` 0; see `AllocPlace::ConstantCharge`).
     pub(super) fn refund_literal_charge(
         &mut self,
         block: ValueId,
@@ -264,7 +253,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.word_at(base, &[], index * 8, ty, n)
     }
 
-    /// A static computed constant's value (LANG-20, PROG-10), read from `static_id`.
     pub(super) fn computed_bytes(
         &mut self,
         static_id: hirsel_core_ir::StaticId,
@@ -284,7 +272,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             );
             return Some(self.pointer(to, n));
         }
-        // A FrozenBytes constant reads as its literal: static, uncharged.
         let bytes_ty = self.byte_literal_ty()?;
         let bytes_row = self.runtime_type(bytes_ty, n)?;
         let tmp = self.new_slot(PlaceTy::Declared(bytes_row), n);
@@ -314,8 +301,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             let at = self.byte_word(AddressBase::Address(to), index, ty, n)?;
             let mut value = self.read_bits(from, ty, n);
             if index == 1 {
-                // Every materialized heap buffer fits in a native Layout, so its
-                // length is at most isize::MAX and doubling it is lossless.
                 let len = value;
                 value = self.value(u);
                 self.inst(
@@ -362,9 +347,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(self.pointer(to, n))
     }
 
-    /// Base64's private output tail: write a vector into spare capacity without
-    /// publishing it. The core caller certifies that the whole write is in room
-    /// already reserved for the tail.
     pub(super) fn base64_tail_lanes(
         &mut self,
         header: ValueId,
@@ -399,8 +381,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(())
     }
 
-    /// Base64's private output tail: write four scalar-encoded bytes into spare
-    /// capacity without publishing them.
     pub(super) fn base64_tail_quad(
         &mut self,
         header: ValueId,
@@ -428,8 +408,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(())
     }
 
-    /// Publish Base64's initialized output tail. The core caller certifies that
-    /// `len` is within capacity and every byte from the old length to it is initialized.
     pub(super) fn base64_tail_publish(
         &mut self,
         header: ValueId,

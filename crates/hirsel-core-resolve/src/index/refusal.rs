@@ -15,7 +15,6 @@ impl Refusal {
         }));
         self
     }
-    /// The declared/written fact and the fact required by the cited rule.
     pub fn with_comparison(
         mut self,
         declared: impl Into<String>,

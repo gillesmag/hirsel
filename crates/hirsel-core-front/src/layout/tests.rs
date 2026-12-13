@@ -6,8 +6,6 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
-/// A doubling alias chain is laid out once per alias: T14, the longest within the
-/// checker's expansion limit (`type_limits`), has 14 rows, not 2^15 - 1.
 #[test]
 fn repeated_tuple_alias_layout() {
     let mut source = String::from("type T0 = u64\n");
@@ -24,7 +22,6 @@ fn repeated_tuple_alias_layout() {
         p.gaps
     );
 
-    // Each pair doubles the byte extent and keeps the alignment of u64.
     let expected_size = 8u64 << 14;
     let value = p
         .constants

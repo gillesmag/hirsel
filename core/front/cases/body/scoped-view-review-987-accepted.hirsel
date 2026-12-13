@@ -359,7 +359,6 @@ pub fn scoped_sums_fail() -> u64 {
 // expect: run qualified_field_fail() = 7 used 32
 // expect: run plain_array_fail() = 6 used 32
 // expect: run scoped_sums_fail() = 7 used 32
-// The native driver prints each actual outer value after the caught failure.
 pub fn main(out: Stdout) -> Result[(), Exit] waits {
     let mut line = string.new()
     string.push(mut line, "\(array_fail())")

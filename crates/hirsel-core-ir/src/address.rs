@@ -1,5 +1,3 @@
-//! PROG-10 code addresses, independent of reuse and native artifacts.
-
 use crate::Identity;
 use crate::decode::{Debit, DecodeResult};
 use crate::normal::{
@@ -11,9 +9,6 @@ use hirsel_core_ids::ContentHash;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-/// The hash and ordered executable slots of a checked instance, and the value
-/// hash of each of its constant slots in order (PROG-10). A constant slot is
-/// bound to a value, never walked as a callee.
 pub struct CodeRow {
     pub body: ContentHash,
     pub slots: Vec<Identity>,
@@ -21,7 +16,6 @@ pub struct CodeRow {
 }
 
 const GROUP_MAGIC: &[u8] = b"HIRGROUP\0\x02\x00";
-/// The group hash domain; version 2 adds the `Value` binding.
 pub const GROUP_HASH_DOMAIN: &str = "hirsel.code-group.v2";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -29,7 +23,6 @@ pub enum Binding {
     Internal(u32),
     External(ContentHash),
     Builtin(u32),
-    /// A constant slot, bound to the computed constant's value hash.
     Value(ContentHash),
 }
 
@@ -100,8 +93,6 @@ impl Group {
         uleb(bytes, slots as u64);
     }
 
-    /// Read the frame. Admission checks member order against the identities in
-    /// the bodies and validates the bindings once it has the whole closure.
     pub fn decode(bytes: &[u8], budget: &Debit<'_>) -> DecodeResult<Self> {
         let mut input = Read::new(bytes, GROUP_MAGIC, budget)?;
         let count = input.count()?;
@@ -124,8 +115,6 @@ impl Group {
         ContentHash::of_parts(GROUP_HASH_DOMAIN, [bytes])
     }
 
-    /// An inline recipe member uses the same canonical slot count and
-    /// binding bytes as a loose group. Only the single-member header is absent.
     pub(crate) fn inline_hash(member: &[u8]) -> ContentHash {
         let length = GROUP_MAGIC.len() + 1 + member.len();
         ContentHash::of_stream(GROUP_HASH_DOMAIN, length as u64, |out| {
@@ -144,25 +133,20 @@ impl Group {
     }
 }
 
-/// The bytes carried by a PROG-9 descriptor and the entry link.
 pub fn code_revision(address: ContentHash) -> ContentHash {
     ContentHash::of_parts("hirsel.code-revision.v2", [&address.0[..]])
 }
 
 mod builtin_semantics;
 
-/// An intrinsic's PROG-10 address. The table is keyed by definition, while the
-/// hash includes the full identity, including closed arguments if there are any.
 pub fn builtin_address(identity: &Identity) -> Option<ContentHash> {
     builtin_semantics::number(&identity.definition).map(|n| hash_builtin(identity, n))
 }
 
-/// The exact semantics number implemented for a compiler builtin.
 pub fn builtin_semantics_number(definition: &hirsel_core_ids::DefPath) -> Option<u32> {
     builtin_semantics::number(definition)
 }
 
-/// Whether the definition has a versioned compiler implementation.
 pub fn is_versioned_builtin(definition: &hirsel_core_ids::DefPath) -> bool {
     builtin_semantics::number(definition).is_some()
 }
@@ -173,7 +157,6 @@ fn hash_builtin(identity: &Identity, semantics: u32) -> ContentHash {
     ContentHash::of_parts("hirsel.code-builtin.v1", [&bytes[..]])
 }
 
-/// FFI-9 binds a foreign function's identity, header, C symbol and full archive set.
 pub fn foreign_address(
     function: &ForeignFunction,
     prefix: &str,
@@ -182,9 +165,6 @@ pub fn foreign_address(
     foreign_code("hirsel.code-foreign.v1", function, prefix, &archives.0)
 }
 
-/// FFI-16: a contained function's address names the module's pin `m` where a
-/// native one names its archive-set digest, then its import table's hash `b`,
-/// under its own domain.
 pub fn contained_address(
     function: &ForeignFunction,
     prefix: &str,
@@ -213,8 +193,6 @@ fn foreign_code(
     ContentHash::of_parts(domain, [&bytes[..]])
 }
 
-/// Addresses of all instances reached by these roots. A missing row means an
-/// incomplete reach, unless the definition has an assigned builtin number.
 pub fn code_addresses(
     roots: impl IntoIterator<Item = Identity>,
     row: impl FnMut(&Identity) -> Option<CodeRow>,
@@ -222,7 +200,6 @@ pub fn code_addresses(
     code_groups(roots, row, |_, _| {})
 }
 
-/// Compute the addresses and hand each canonical group frame to its producer.
 pub fn code_groups(
     roots: impl IntoIterator<Item = Identity>,
     row: impl FnMut(&Identity) -> Option<CodeRow>,
@@ -231,7 +208,6 @@ pub fn code_groups(
     code_groups_with_external(roots, row, |_| None, group)
 }
 
-/// A bodyless foreign function supplies a verified FFI-9 external address.
 pub fn code_groups_with_external(
     roots: impl IntoIterator<Item = Identity>,
     row: impl FnMut(&Identity) -> Option<CodeRow>,
@@ -280,7 +256,6 @@ impl CodeGraph {
             }
         }
 
-        // These positions are in ascending Identity order and belong to this walk.
         let indices: BTreeMap<_, _> = checked.keys().enumerate().map(|(i, id)| (id, i)).collect();
         let nodes: Vec<_> = checked
             .values()
@@ -389,8 +364,6 @@ impl GroupPlan {
         })
     }
 
-    /// Update hashes for changed bodies and constant values. Identities
-    /// outside this plan's root closure do not contribute to its addresses.
     pub fn update<'a>(
         &mut self,
         rows: impl IntoIterator<Item = (&'a Identity, ContentHash, &'a [ContentHash])>,
@@ -593,7 +566,6 @@ mod tests {
             (b.clone(), vec![a.clone()]),
             (leaf.clone(), vec![]),
         ]);
-        // `a` reads one computed constant.
         let mut value = vec![ContentHash([6; 32])];
         let row = |bodies: &BTreeMap<Identity, ContentHash>,
                    value: &Vec<ContentHash>,
@@ -635,8 +607,6 @@ mod tests {
         for changed in [&root, &a, &b] {
             assert_ne!(after[changed], before[changed]);
         }
-        // A value edit with an unchanged body rehashes the reader's group and
-        // its callers, and nothing else (G7 row 1).
         value = vec![ContentHash([7; 32])];
         plan.update([(&a, bodies[&a], &value[..])]);
         let expected = code_groups([root.clone()], |id| row(&bodies, &value, id), |_, _| {});
@@ -650,8 +620,6 @@ mod tests {
 
     #[test]
     fn a_constant_slot_binds_its_value_hash() {
-        // One member, body [3; 32], no function slot, one constant slot bound to
-        // value hash [6; 32]: SHA-256 framing computed with Python hashlib.
         let c = Identity::plain(DefPath::from_full("app@1/main/c").unwrap());
         let addresses = code_addresses([c.clone()], |_| {
             Some(CodeRow {
@@ -698,8 +666,6 @@ mod tests {
         assert_eq!(normal, graph(vec![b.clone()], 7, 9, true));
         assert_eq!(normal, graph(vec![b.clone(), a.clone()], 7, 9, true));
         let hex = |hash: ContentHash| hash.to_string();
-        // Independent group of two members: a's slot is Internal(1),
-        // b's Internal(0). SHA-256 framing was computed with Python hashlib.
         assert_eq!(
             hex(normal[&a]),
             "4993888bf25276d9c52375686ffbddacd5f551ee919ae6617ae3f3a6f0439de7"

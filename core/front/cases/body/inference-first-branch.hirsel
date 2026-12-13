@@ -1,4 +1,3 @@
-// LANG-11 S3: the first non-Never branch fixes the later branch's type.
 // expect: run pick(true) = 1
 // expect: run pick(false) = fail Unwrap
 fn pick(c: bool) -> u64 {

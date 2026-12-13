@@ -1,5 +1,3 @@
-//! Fixed-size and plain-byte layout helpers for `wf::facts`.
-
 use super::*;
 
 pub(super) fn place_fixed_size(m: &Module, recipes: &[RecipeRow], p: PlaceTy) -> Option<u64> {
@@ -35,8 +33,6 @@ pub(super) fn at_fixed_size(m: &Module, recipes: &[RecipeRow], at: &At) -> Optio
     }
 }
 
-/// Whether `[start, end)` inside fixed-size place `at` lies in bounds and covers
-/// strictly plain bytes (no pointer, holder, carrier, handle, callable, or variant tag).
 pub(super) fn plain_bytes_only(
     m: &Module,
     recipes: &[RecipeRow],

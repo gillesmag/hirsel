@@ -1,4 +1,3 @@
-// Generic StaticFn transport keeps the eight-byte identity independent of F.
 fn double(b: u64) -> u64 {
     b * 2
 }

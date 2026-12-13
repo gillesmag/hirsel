@@ -1,7 +1,3 @@
-// OWN-20 / OWN-11 (ruling 7): a result anchored to a `mut` parameter freezes the
-// caller's place from the call's completed return. The place may still be read while
-// the result lives, and a `while let` binding's freeze ends with each iteration, so
-// the next condition lends the place again.
 // expect: run run_use_it() = 2
 // expect: run lines() = 3
 fn grow(mut s: String) -> Result[View[String], Capacity] in s {

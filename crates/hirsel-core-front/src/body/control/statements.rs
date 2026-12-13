@@ -4,7 +4,6 @@ impl Cx<'_, '_, '_> {
     pub(super) fn statements(&mut self, n: NodeId, want: Option<Want>) -> (TyId, Option<ValueId>) {
         let stmts = self.kids(n);
         let mut diverged = false;
-        // A statement that failed to parse may have been the block's value (PROG-8).
         let lost = stmts.iter().any(|&s| self.kind(s) == NodeKind::Error);
         for (i, &s) in stmts.iter().enumerate() {
             crate::cost_scope!("construct", format!("{:?}", self.kind(s)));
@@ -24,7 +23,6 @@ impl Cx<'_, '_, '_> {
             let freezes = self.freezes.len();
             let owners = self.owner_mark();
             match self.kind(s) {
-                // The tail's temporaries last to the end of the enclosing statement.
                 NodeKind::ExpressionStatement if last => {
                     let r = self.result_expr(self.kids(s)[0], want);
                     self.tail_ty = self.synth_ty;
@@ -50,8 +48,6 @@ impl Cx<'_, '_, '_> {
             if self.out.resource_refusal.is_some() {
                 return (ERROR, None);
             }
-            // A temporary view ends with its statement (OWN-8), and so does every
-            // temporary nothing took (LANG-6).
             self.unfreeze(freezes, |h| (h != Hold::View(Extent::Temp)).then_some(h));
             self.end_owners(owners, None, true, s);
         }
@@ -71,8 +67,6 @@ impl Cx<'_, '_, '_> {
         }
     }
 
-    /// `q = e` and `q op= e` (OWN-12): `q` is writable (OWN-5), not frozen, and reserved
-    /// while `e` is evaluated.
     fn assign(&mut self, s: NodeId) -> bool {
         if self.patterns.guard {
             self.refuse("LANG-17", s, "a match guard cannot assign");
@@ -92,7 +86,6 @@ impl Cx<'_, '_, '_> {
                 ) {
                     target = self.kids(target)[0];
                 }
-                // A place naming what the resolver could not find is poisoned (PROG-8).
                 if self.kind(target) == NodeKind::Path
                     && matches!(self.p.target(self.at, target), Some(Target::Missing))
                 {
@@ -105,10 +98,7 @@ impl Cx<'_, '_, '_> {
                     if self.out.refusals.len() != refusals {
                         return false;
                     }
-                }
-                // Classify an index's base even when it is a temporary, so the
-                // LANG-21 operand rule also owns invalid index assignments.
-                else if self.kind(place) == NodeKind::Index {
+                } else if self.kind(place) == NodeKind::Index {
                     let base = self.kids(place)[0];
                     let (mut ty, _) = self.expr(base, None);
                     while let Some(payload) = self.holder_payload(ty) {
@@ -129,7 +119,6 @@ impl Cx<'_, '_, '_> {
             return false;
         }
         let var = self.var(q);
-        // OWN-12: a writable place, or a `let` declared without a value while uninit.
         let fresh = var.origin == Origin::Let && var.avail == Avail::Uninit && at.place.len == 0;
         if !(var.origin.writable() || fresh) || at.shared {
             let name = self.slot_name(q);
@@ -140,7 +129,6 @@ impl Cx<'_, '_, '_> {
             );
             return false;
         }
-        // OWN-5: a part of a slot is assigned only while the slot is live.
         if at.place.len > 0 && var.avail != Avail::Live {
             self.need_live(q, place);
             return false;
@@ -170,12 +158,6 @@ impl Cx<'_, '_, '_> {
                 self.capture_store(at, t, place);
             }
             if let (Some(address), Ok(r)) = (address, self.rep(at.ty)) {
-                // OWN-12: the old value is cleaned when it is live, or maybe with its
-                // flag set; then the new one is installed and the flag set (T3.2-T3.4).
-                // A part is assigned only while its slot is live (OWN-5), so the old
-                // part is live and cleaned alone.
-                // A `mut` parameter owns no row here but is always live. An old value
-                // whose cleanup runs code is finalized after the install (T3.2).
                 let saved = self.save_old(q, at.place.len == 0, address, at.ty, s);
                 if saved.is_none() {
                     if at.place.len == 0 && self.var(q).own.is_some() {
@@ -184,7 +166,6 @@ impl Cx<'_, '_, '_> {
                         self.drop_at(address, at.ty, s);
                     }
                 }
-                // A view place lends the new value's bytes; their owner keeps them.
                 self.install_typed(address, at.ty, r, v, s);
                 if at.place.len == 0 {
                     self.installed(q, s);
@@ -195,8 +176,6 @@ impl Cx<'_, '_, '_> {
             }
             t == NEVER
         } else {
-            // Compound: resolve once, read the old value, evaluate the right side,
-            // compute, install; plain-only, and every type built here is plain.
             self.out.counts.places += 1;
             let bop = op.trim_end_matches('=');
             let old = address
@@ -217,8 +196,6 @@ impl Cx<'_, '_, '_> {
             }
             t == NEVER
         };
-        // The install ends the reservation; the record is the one pushed above, and
-        // `e`'s own temporaries after it stay to the statement's end.
         self.unfreeze_at(reserved);
         if at.place.len == 0 {
             self.set(q, Avail::Live, s);
@@ -226,10 +203,6 @@ impl Cx<'_, '_, '_> {
         diverged
     }
 
-    /// The address of assigned place `at` once its right side is evaluated. That side
-    /// may call out or write, which ends what the place's index checks proved, so an
-    /// indexed place is derived again, checks included. OWN-12 reserves the place
-    /// meanwhile, so the checks pass as they did.
     fn assigned_address(
         &mut self,
         at: At,

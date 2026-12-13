@@ -1,8 +1,5 @@
 // expect: run go(1) = 304
 // expect: run go(0) = 7
-// OWN-8: a field of a call result is read in place, through the view the call returns.
-// pick(h, 1) views {a: 300, b: 4}, so a + b through two call results is 304; pick(h, 0)
-// views {a: 1, b: 6}, 7.
 type P {
     a: u64,
     b: u64,

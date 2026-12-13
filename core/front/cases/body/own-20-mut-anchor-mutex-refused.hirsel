@@ -1,4 +1,4 @@
-// OWN-20 (ruling 7), mut-anchor-attack-919 entry 37: there is no Mutex, so no accessor
+// OWN-20: there is no Mutex, so no accessor
 // can lend its payload past a `mut` anchor.
 fn bad(mut m: Mutex[String]) -> u64 {
     let v = mutex.unsynchronised_view(mut m)

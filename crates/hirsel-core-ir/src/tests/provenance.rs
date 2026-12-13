@@ -1,7 +1,3 @@
-//! Hostile-IR laws for the provenance checks (COREIR-POINTER-PROVENANCE): each
-//! module is the smallest body an engine would run out of bounds, refused by
-//! `wf::module`, beside a control that differs in one operand and is accepted.
-
 use super::*;
 
 fn refused(text: &str, expected: &str) {
@@ -13,9 +9,6 @@ fn accepted(text: &str) {
     wf::module(&parse(text).unwrap()).expect("control module is well formed");
 }
 
-/// Bug (G-96 P0): a lent frame alloc's capacity sized the runtime link write at
-/// `frame + round8(capacity × stride)`; nothing bounded it by the 152-byte slot.
-/// The bound is the frame list's 128 bytes: 16 `u64` elements.
 #[test]
 pub(super) fn lent_frame_capacity_is_bounded_by_the_frame_slot() {
     let lent = "core v1
@@ -48,8 +41,6 @@ b0:
     );
 }
 
-/// Bug (G-96 P0): a carrier over an unbounded lent frame block indexed past the
-/// slot. The block's bound is its alloc capacity, so the alloc is the refusal.
 #[test]
 pub(super) fn lent_frame_carrier_index_cannot_pass_the_slot() {
     let lent = "core v1
@@ -98,9 +89,6 @@ b2:
     refused(&hostile, "lent frame capacity v0 exceeds frame capacity 16");
 }
 
-/// Bug (G-96 P1): an address derived from a storage `byte` address checked the
-/// base step as a 1-byte access; the derived field of a 800-byte row then wrote
-/// 792 bytes past the storage after only `v + 1 <= len`.
 #[test]
 pub(super) fn derived_address_keeps_the_byte_step_access_width() {
     let mut fields = String::new();
@@ -146,7 +134,6 @@ b3:
     );
 }
 
-/// Bug (G-96 P1): a `byte` step into a descriptor read any offset from it.
 #[test]
 pub(super) fn descriptor_byte_steps_are_refused() {
     let read = "core v1
@@ -171,7 +158,6 @@ b0(v0: u64):
     refused(read, "byte step into a descriptor");
 }
 
-/// Bug (G-96 P1): a `byte` step into a computed static read any offset from it.
 #[test]
 pub(super) fn computed_static_byte_steps_are_refused() {
     let read = "core v1
@@ -191,7 +177,6 @@ b0(v0: u64):
     refused(read, "byte step into a computed static");
 }
 
-/// Bug (G-96 P2): a store through a static carrier's storage wrote static data.
 #[test]
 pub(super) fn stores_through_a_static_carrier_are_refused() {
     let write = "core v1
@@ -222,8 +207,6 @@ b0:
     );
 }
 
-/// Bug (G-96 P2): a slice of a static carrier has capacity `hi - lo`, so a store
-/// proven within that capacity still wrote static data.
 #[test]
 pub(super) fn stores_through_a_slice_of_a_static_carrier_are_refused() {
     let write = "core v1
@@ -261,8 +244,6 @@ b0:
     );
 }
 
-/// Bug (G-96 P2): a static carrier on one arm and an owned block on the other
-/// still reach the store after the join: the static fact is a may-fact.
 #[test]
 pub(super) fn stores_through_a_maybe_static_carrier_are_refused() {
     let write = "core v1
@@ -314,8 +295,6 @@ b7:
     refused(write, "writes read-only carrier storage");
 }
 
-/// Bug (provenance slice 5): a length read before the carrier is shortened no
-/// longer bounds its storage.
 #[test]
 pub(super) fn length_read_before_a_shortening_store_does_not_bound_the_index() {
     let stale = "core v1
@@ -344,8 +323,6 @@ b2:
     refused(stale, "not proven below carrier length or capacity");
 }
 
-/// Bug (provenance slice 5): a length read before `grow` no longer bounds the
-/// carrier's storage after it.
 #[test]
 pub(super) fn length_read_before_grow_does_not_bound_the_index() {
     let stale = "core v1
@@ -382,10 +359,6 @@ b2:
     );
 }
 
-/// Soundness (091f5737): `rows[i]` and `rows[k]` are distinct indexed places and
-/// must not share a length fact in `wf/facts`. Checking `0 < rows[i].len` must
-/// prove `rows[i][0]` (directly or through a pointer to `rows[i]`), and refuse
-/// `rows[k][0]` for an unknown or different row index `k`.
 #[test]
 pub(super) fn nested_carrier_length_fact_does_not_cross_row_indices() {
     let body = "core v1
@@ -496,8 +469,6 @@ b3:
     );
 }
 
-/// Soundness: sibling carrier fields behind one indexed row (`rows[i].xs` vs
-/// `rows[i].ys`) must not collapse onto one key after `Step::Index`.
 #[test]
 pub(super) fn indexed_record_sibling_carriers_do_not_share_length_facts() {
     let body = "core v1
@@ -537,8 +508,6 @@ b3:
     );
 }
 
-/// Soundness: rebinding a loop block parameter `v_i` on a backedge must forget
-/// must-facts keyed on `rows[v_i]` (both carrier length and active variant case).
 #[test]
 pub(super) fn loop_rebound_row_index_forgets_element_must_facts() {
     let hostile_len = "core v1
@@ -657,11 +626,6 @@ b5:
     refused(hostile_case, "case_field 1 where the case is not known");
 }
 
-/// Bug (bucket_stream_fork_terms): `reverse_owned` indexes `[lo]` under
-/// `lo < last ∧ last < len`, which proves `lo < len` only by transitivity. The
-/// lemma closure skips transitivity once a body holds more than 256 `le` pairs,
-/// so the same reversal was refused after enough unrelated guards: here 300
-/// pairs `p0 < pᵢ`, none of which chain.
 #[test]
 pub(super) fn an_index_bound_proven_by_transitivity_holds_past_the_closure_cap() {
     let pad = 300;
@@ -721,11 +685,6 @@ b{no}:
     );
 }
 
-/// Bug (8e ruling): a map wrote its group index through a `map_groups` view, which
-/// is read-only by type under `View`. A group write goes through the map's own
-/// carrier, bounded by the length of a view made at that map's capacity: a bound
-/// on the capacity itself, or on a view of another map, proves nothing, and a write
-/// through the view is refused.
 #[test]
 pub(super) fn a_map_writes_its_groups_only_through_its_own_carrier() {
     let body = |bound: &str, view_of: &str, target: &str| {

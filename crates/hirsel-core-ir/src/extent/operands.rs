@@ -1,8 +1,5 @@
 use super::*;
 
-/// What an instruction defines and uses, as names: value `v` is `v`, address `a` is
-/// `values + a`. An `address` instruction defines its address and uses its base and
-/// step operands.
 pub fn operands(b: &Body, i: &Inst) -> (Vec<usize>, Vec<usize>) {
     let mut uses = Vec::new();
     let mut defs = Vec::new();
@@ -311,8 +308,6 @@ pub(crate) fn visit_operands(
     }
 }
 
-/// The names block `bi`'s terminator uses: its condition or scrutinee, its edges'
-/// arguments, its results, a `raise fail` cause's address.
 pub fn terminator_uses(b: &Body, bi: usize) -> Vec<usize> {
     let mut result = Vec::new();
     visit_terminator_uses(b, bi, |value| result.push(value));

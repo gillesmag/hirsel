@@ -1,11 +1,6 @@
-//! Within-module failure reachability (crate docs, "Failure"): which functions
-//! may fail. Recursive components without a failure source stay infallible;
-//! bodies defined elsewhere and indirect calls are sources.
 use crate::{BinaryOp, Body, Callee, Inst, Module, RtOp, Terminator, Ty, TypeId};
 use hirsel_core_layout::{FieldTy, Handle, RecipeRow, Repr};
 
-/// Whether dropping a field of `ty` can execute user code or unwind, queueing
-/// any nested declared rows whose definitions must also be checked.
 pub fn field_drop_can_fail(ty: &FieldTy, row: &mut impl FnMut(TypeId)) -> bool {
     match ty {
         FieldTy::Inline(r)
@@ -64,11 +59,8 @@ pub fn field_drop_can_fail(ty: &FieldTy, row: &mut impl FnMut(TypeId)) -> bool {
 }
 
 pub struct Failures {
-    /// By function: whether a call of it may fail.
     pub may_fail: Vec<bool>,
-    /// By function, by value: the constant an `Inst::Const` defines.
     pub constants: Vec<Vec<Option<u64>>>,
-    /// By type: the closed drop recipe performs only mechanical releases.
     pub mechanical_drops: Vec<bool>,
 }
 impl Failures {
@@ -76,8 +68,6 @@ impl Failures {
         Self::analyze(module, Vec::new(), |_| false)
     }
 
-    /// Analyze the exact lowered input, including target-specific runtime status.
-    /// Drop recipes provide a separate proof for cleanup emission.
     pub fn with_recipes(
         module: &Module,
         recipes: &[RecipeRow],
@@ -90,12 +80,10 @@ impl Failures {
         )
     }
 
-    /// Only a resolved direct target can discharge a post-call status test.
     pub fn call_is_infallible(&self, callee: Callee) -> bool {
         matches!(callee, Callee::Direct(f) if self.may_fail.get(f.index()) == Some(&false))
     }
 
-    /// Whether this drop can use an unconditional successful status return.
     pub fn drop_is_mechanical(&self, ty: TypeId) -> bool {
         self.mechanical_drops
             .get(ty.index())
@@ -155,7 +143,6 @@ impl Failures {
                 pending.push(i);
             }
         }
-        // A dispatching symbol tail-calls either body, so both share its status.
         for (canonical, free) in module.step_free.iter().filter(|(_, s)| s.dispatch) {
             callers[canonical.index()].push(free.body.index());
             callers[free.body.index()].push(canonical.index());
@@ -176,8 +163,6 @@ impl Failures {
     }
 }
 
-/// Prove terminal buffers and finite aggregates of those releases. The
-/// reverse edges let inline rows qualify once all their children qualify.
 fn mechanical_drops(module: &Module, recipes: &[RecipeRow]) -> Vec<bool> {
     let count = module.types.len();
     let mut mechanical = vec![false; count];
@@ -239,7 +224,6 @@ fn mechanical_drops(module: &Module, recipes: &[RecipeRow]) -> Vec<bool> {
     mechanical
 }
 
-/// By value: the constant an `Inst::Const` defines.
 pub fn constants(body: &Body) -> Vec<Option<u64>> {
     let mut values = vec![None; body.values.len()];
     for inst in &body.insts {
@@ -249,9 +233,6 @@ pub fn constants(body: &Body) -> Vec<Option<u64>> {
     }
     values
 }
-/// An integer op whose constant right operand rules out its failure (SEM-1): a
-/// shift below the width, a remainder by nonzero, or a quotient by nonzero that
-/// is not -1 when signed (the one overflowing divisor).
 pub fn constant_safe(op: BinaryOp, ty: Ty, right: Option<u64>) -> bool {
     let (Some((signed, width)), Some(n)) = (ty.int(), right) else {
         return false;

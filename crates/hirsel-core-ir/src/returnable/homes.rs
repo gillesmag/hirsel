@@ -1,22 +1,5 @@
-//! Which slots a variant keeps in its record, and where.
-
 use super::*;
 
-/// The slots a variant keeps in its record: each one whose bytes or address
-/// may be needed after one of its sites. A slot is needed at a site when
-/// - its address leaves what provenance follows (`SlotFacts::escapes`);
-/// - the site's own call uses it, since the callee is given the address again
-///   at every resume;
-/// - a value that may point into it is live after the site, since a pointer
-///   kept across the wait must still reach the same bytes; or
-/// - a use of it is reachable from the site, on a terminator or failure edge,
-///   with no `StorageLive` or `StorageDead` of it between. Neither ends a need
-///   that a marker does not reach: a `StorageLive` begins the slot unwritten,
-///   and no use follows a `StorageDead` without one (crate docs, "Values, slots
-///   and addresses").
-///
-/// Every other slot stays a frame slot of the variant, with its markers, so
-/// the engine can still promote or share it.
 #[cfg(test)]
 pub(super) fn homed_slots(
     b: &Body,
@@ -77,8 +60,6 @@ pub(super) fn homed_slots_with_sites(
                     join(&mut now, &live_in[f.index()]);
                 }
                 if record && sites.contains(&(first + j)) {
-                    // `now` holds what the site uses, what follows it, and what
-                    // its failure continues with.
                     let mut live_here = Vec::new();
                     for (s, h) in homed.iter_mut().enumerate() {
                         if has(&now, s) {
@@ -185,7 +166,6 @@ b0(v0: ptr(place t1)):
         plan.slot_at,
         plan.sizes.demoted
     );
-    // Suppose the field address is formed before joining and read after it.
     let early = source.replace(
         "  v3: u8, v4: ptr(token causes) = call rt.join[t2] g2 (v0, &a3)\n  address a4\n  address a5",
         "  address a4\n  address a5\n  v3: u8, v4: ptr(token causes) = call rt.join[t2] g2 (v0, &a3)",
@@ -413,7 +393,6 @@ b0(v0: ptr(place t1)):
     )
     .unwrap();
     crate::wf::module(&module).unwrap();
-    // The accessor returns Page.row from its sole view formal.
     lend_result(&mut module.signatures[2]);
     let recipes = hirsel_core_layout::compute(&module.types).unwrap();
     let transfers = BTreeSet::new();
@@ -436,7 +415,6 @@ b0(v0: ptr(place t1)):
         &BTreeMap::new(),
     )
     .unwrap();
-    // A task root cannot discharge this: its caller's frame is another task's.
     assert_eq!(
         c.required,
         BTreeSet::from([projected::Borrow {
@@ -482,9 +460,6 @@ b0(v0: ptr(place t1)):
     );
 }
 
-/// A row of an image constant is pinned by the generation of the activation
-/// that evaluates its `static`. A pointer that arrives from elsewhere names
-/// another generation's row, even at the same static ordinal.
 #[cfg(test)]
 #[test]
 fn joined_image_row_needs_this_activations_generation() {
@@ -571,7 +546,6 @@ b0(v0: ptr(place t1)):
     }
 }
 
-/// Makes `s`'s lone pointer result a borrow of its first parameter.
 #[cfg(test)]
 fn lend_result(s: &mut Signature) {
     let [Result_::Own(pt)] = s.results[..] else {

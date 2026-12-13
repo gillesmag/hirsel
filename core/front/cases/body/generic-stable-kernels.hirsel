@@ -1,15 +1,3 @@
-// FORM #115: the standing proof that a generic body at a region T (MEM-5) carries the
-// locator and charges it as 16 (budgets.md) through every move shape and the List
-// and Deque kernels, on the evaluator and both engines (`native: run` lines are
-// engine-only: Deque bodies are not in the evaluator's harness). Equality, order and
-// hash at a region T are generic-stable-keys.hirsel.
-// T is instantiated at `Span3 in r` (block 24 logical), at `Holder` (a record holding
-// one: 16 + 8 = 24 logical, 16 stored) and at `Option[Span3 in r]`.
-// Oracles: values are read back from the blocks; each charge equals the charge of a
-// plain type of the same logical size (P16 for a region reference, P24 for Holder,
-// Option[P16] for the Option), and List's is hand-derived (reserve 5 => 5 * size).
-// A block-for-holder slip at any site shows as 24 where 16 is due, or as bytes past
-// the holder.
 // expect: accept
 // expect: run moved() = 6
 // expect: run optioned() = 6
@@ -122,7 +110,6 @@ fn popped[T](mut xs: List[T]) -> Option[T] {
     list.pop(mut xs)
 }
 
-// Pushes (1, 2, 3) then (4, 5, 6), swaps, pops (1, 2, 3): 6 * 10 + 2 pushes.
 fn listed() -> u64 {
     region r {
         match (make_span3(r, 1, 2, 3), make_span3(r, 4, 5, 6)) {
@@ -140,8 +127,6 @@ fn listed() -> u64 {
     }
 }
 
-// The same through a record holding one: (1, 2, 3; k 7) then (4, 5, 6; k 9); pops the
-// first: (6 + 7) * 8 + 2 pushes + 1 left = 107.
 fn listed_held() -> u64 {
     region r {
         match (make_span3(r, 1, 2, 3), make_span3(r, 4, 5, 6)) {
@@ -159,7 +144,6 @@ fn listed_held() -> u64 {
     }
 }
 
-// An Option of one: pushes None then Some((4, 5, 6)); pops Some: 15.
 fn listed_option() -> u64 {
     region r {
         match make_span3(r, 4, 5, 6) {
@@ -186,7 +170,6 @@ fn reserve_ask[T](mut xs: List[T]) -> u64 {
     }
 }
 
-// Generic reserve 5 at each T against its twin, and the concrete call: 5 * 16, 5 * 24.
 fn list_charge() -> u64 {
     region r {
         let mut xs: List[Span3 in r] = list.new()
@@ -218,7 +201,6 @@ fn list_charge() -> u64 {
     }
 }
 
-// Back is (1, 2, 3), front (4, 5, 6): 6 * 100 + 15.
 fn deque_rt() -> u64 {
     region r {
         match (make_span3(r, 1, 2, 3), make_span3(r, 4, 5, 6)) {
@@ -236,8 +218,6 @@ fn deque_rt() -> u64 {
     }
 }
 
-// A first push grows the ring from 0 to 1 Option slot: its 8-byte tag plus
-// the 16-byte region reference (or P16), for 24 bytes.
 fn deque_charge() -> u64 {
     region r {
         match make_span3(r, 1, 2, 3) {
@@ -282,7 +262,6 @@ fn make_span3(r: Region, a: u64, b: u64, c: u64) -> Result[Span3 in r, Capacity]
     }
 }
 
-// The bytes a caught refusal asked for, or 0.
 fn refused_request[R](take r: Result[Result[R, Causes], Capacity]) -> u64 {
     match caught(take r) {
         Some(e) => e.requested,
@@ -290,7 +269,6 @@ fn refused_request[R](take r: Result[Result[R, Causes], Capacity]) -> u64 {
     }
 }
 
-// The primary cause of a caught failure, when it is a refused admission.
 fn caught[R](r: Result[Result[R, Causes], Capacity]) -> Option[Capacity] {
     match r {
         Ok(Error(causes)) => {

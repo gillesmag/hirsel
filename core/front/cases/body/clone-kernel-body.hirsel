@@ -1,6 +1,4 @@
-// A core-declared clone owns the live-set walk, including a containing List.
 // expect: accept
-// Private Slots and hooks for clone_in/twin remain guarded in derivation tests.
 fn direct(d: Deque[u64]) -> Deque[u64] {
     clone(d)
 }

@@ -1,9 +1,5 @@
 use super::*;
 
-/// FAIL-12: a drop whose finalizer fails has cleaned its place before its failure
-/// edge, so cleanup on that edge must not drop the place again. This is the shape of
-/// the front end's double drops (7827b7a8 reverted, and a failed omitted-field drop
-/// that re-dropped its subject): the failure block cleans the same owner once more.
 #[test]
 pub(super) fn ownership_rejects_a_drop_repeated_on_its_failure_edge() {
     let module = |cleanup: &str| {
@@ -32,13 +28,6 @@ fn f1 = n1 g1 extern
     assert!(err.contains("may be dropped already"), "{err}");
 }
 
-/// A pointer parameter joined from two slots, each begun on its own edge, names
-/// one of them on each path: a drop through it on one trip round a loop must not
-/// make the other slot, begun afresh on the next trip, read as dropped. This is
-/// the shape of `store@1/store/put_impl`'s `match` (a field taken into one slot,
-/// `list.new()` into the other). A second drop through it on one trip is still a
-/// double drop, and a use through it after a drop of one of its slots is still a use
-/// after drop.
 #[test]
 pub(super) fn ownership_follows_a_joined_pointer_along_its_edge() {
     let module = |entry: &str, join: &str| {
@@ -102,11 +91,6 @@ fn f2 = n2 g2 extern
     assert!(err.contains("is used where it may be dropped"), "{err}");
 }
 
-/// OWN-20: a call whose result is a view anchored on an argument leaves its dest
-/// borrowing that argument's place, so a use of the dest after the anchor's drop is a
-/// use after drop. This is B1 (`break me(mk(3))` before d92bdeec, lowered): the break
-/// edge dropped the temporary `mk(3)` in s0 and then read the view `me` left in s1.
-/// Without the mark, nothing links s1 to s0.
 #[test]
 pub(super) fn ownership_rejects_a_view_used_after_its_anchor_is_dropped() {
     let module = |mark: &str| {
@@ -176,8 +160,6 @@ fn f4 = n1 g1 extern
     let err = wf::module(&load("view", &module("view t0 in (0)"))).unwrap_err();
     assert!(err.contains("s1 is used where it may be dropped"), "{err}");
 
-    // The same loan can travel in a native result register. Only the owner
-    // changes between the two paths below. Both carry v2 through b5.
     let pointer = module("t0")
         .replace(
             "sig g3 = (&view t0) -> () dest t0",
@@ -216,9 +198,6 @@ fn f4 = n1 g1 extern
     }
 }
 
-/// In `store/admit_claim`, the edge that moves s1 into the join clears its flag.
-/// Dropping the join before cleaning s1 is safe, as is reading the join after
-/// cleaning s1 (the error mapper). Keeping the flag set makes both orders invalid.
 #[test]
 pub(super) fn ownership_drops_a_joined_place_only_where_the_join_is_bound() {
     let module = |clear: &str, before: &str, after: &str| {
@@ -293,11 +272,6 @@ fn f2 = n2 g2 extern
     check("", "  copy a1, a3, whole move\n", dangling_read);
 }
 
-/// Soundness regressions surfaced by the Lean 4 formalization of `wf::own` (lane 3390):
-/// 1. Back-edges into entry block `b0` must merge may-drop state into `b0`.
-/// 2. A drop-flag read invalidated by a later write before `branch` must not refine edges.
-/// 3. Non-`store` writes (`copy`, `move`, etc.) to a drop-flag slot must invalidate it.
-/// 4. A partial field write must not re-begin a dropped parent place.
 #[test]
 pub(super) fn ownership_rejects_entry_backedge_stale_flag_nonstore_flag_and_partial_write() {
     let head = r#"core v1
@@ -315,7 +289,6 @@ inst n1 = p@0/m/R [] []
         wf::module(&load(name, &text))
     };
 
-    // 1. Entry-block back-edge double-drop.
     let err = check(
         "entry_edge",
         r#"  addr a0 = v1 : t0
@@ -368,7 +341,6 @@ b3:
     };
     let drop_s0 = "  address a0\n  drop a0 t0\n";
 
-    // 2. Stale flag read across a write must be refused; fresh read stays accepted.
     let err = check(
         "stale_flag_read",
         &flag(
@@ -389,7 +361,6 @@ b3:
     )
     .expect("fresh cleared flag guards the second drop");
 
-    // 3. Non-store write (`copy`) into a flag slot must invalidate its known value.
     let err = check(
         "copy_into_flag",
         &flag(
@@ -403,7 +374,6 @@ b3:
     .unwrap_err();
     assert!(err.contains("may be dropped already"), "{err}");
 
-    // 4. Partial write to `s0.0` must not re-begin the dropped parent `s0`.
     let partial_text = format!(
         "{head}fn f0 = n0 g2 {{\n  slot s0 = t1\n  addr a0 = s0 : t1\n  addr a1 = v1 : t1\n  addr a2 = s0 field 0 : t0\n  addr a3 = s0 field 1 : t0\n  addr a4 = v4 : t0\nb0(v0: u64, v1: ptr(place t1), v4: ptr(place t0)):\n  v2: u64 = held_size t1\n  v3: u64 = held_size t0\n  live s0\n  address a0\n  address a1\n  copy a0, a1, whole move\n  drop a0 t1\n  address a2\n  address a4\n  copy a2, a4, whole move\n  address a3\n  drop a3 t0\n  return v0\n}}\n{tail}"
     );
@@ -411,9 +381,6 @@ b3:
     assert!(err.contains("may be dropped already"), "{err}");
 }
 
-/// Ending a local anchor's storage (`dead s0`) invalidates views anchored on it,
-/// and returning either a local slot pointer or a dest view anchored on a local slot
-/// is refused.
 #[test]
 pub(super) fn ownership_rejects_dead_anchor_and_escaping_local_returns() {
     let dead_anchor = r#"core v1
@@ -713,9 +680,6 @@ fn f2 = n2 g2 extern
     assert!(err.contains("s0 is used where it may be dropped"), "{err}");
 }
 
-/// Bug: a block parameter that is a slot on one edge and a heap pointer on another
-/// was read as the slot on both: a write through it revived the dropped slot, and a
-/// drop through it of a value built field by field was refused.
 #[test]
 pub(super) fn a_parameter_that_may_be_a_slot_or_a_heap_pointer_is_a_join() {
     let body = |relive: &str, tail: &str| {
@@ -769,9 +733,6 @@ fn f1 = n1 g1 extern
     );
 }
 
-/// Bug (lane 3407): an edge back into the entry block that gave a pointer parameter
-/// another pointer left it read as its caller's place alone, so a write through it
-/// revived that place, dropped on the round before.
 #[test]
 pub(super) fn an_edge_into_the_entry_block_keeps_each_pointer_parameter() {
     let body = |back: &str| {
@@ -822,10 +783,6 @@ fn f3 = n3 g3 extern
     );
 }
 
-/// Bugs (lane 3407): a join's pointer remade by `pointer` reached a parameter read
-/// as its one slot, so a write through it revived the slot on the heap path; and a
-/// join that only forwards its pointer left the next join no state to read, so a
-/// use through that one after a drop of one of its slots passed.
 #[test]
 pub(super) fn a_join_keeps_its_places_through_pointer_and_through_another_join() {
     let body = |a3: &str, other: &str, mid: &str, fwd: &str, tail: &str| {
@@ -894,8 +851,6 @@ fn f3 = n3 g3 extern
     assert!(err.contains("is used where it may be dropped"), "{err}");
 }
 
-/// Bug (lane 3407): a view read through a join that may be its dest outlived the
-/// drop of its anchor, since only the dest itself was marked.
 #[test]
 pub(super) fn a_view_reached_through_a_join_ends_with_its_anchor() {
     let body = |before: &str, after: &str| {

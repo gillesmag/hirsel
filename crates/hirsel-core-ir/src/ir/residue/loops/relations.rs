@@ -1,5 +1,3 @@
-//! Mathematical u64 inequalities for windows and counted updates. The two
-//! clients supply their own premises. No CFG, definition or memory lookup here.
 use crate::{CompareOp, ValueId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -17,12 +15,9 @@ type Triple = (Word, Word, Word);
 
 #[derive(Clone, Default)]
 pub(crate) struct Relations {
-    // (x, y, d) means x - y <= d, with constants relative to zero.
     edges: Vec<(Word, Word, i128)>,
-    // p + width <= end without carry, or p + width < end if strict.
     spans: Vec<(Word, Word, Word, bool)>,
     differences: Vec<Triple>,
-    // Only completed, exact products.
     products: Vec<Triple>,
 }
 
@@ -74,9 +69,6 @@ impl Relations {
         }
     }
 
-    // Relax a bounded number of edges. Every partial path is an upper
-    // bound. In particular i < stop gives i <= MAX-1 even without a
-    // constant stop. A stride d needs a path all the way to MAX-d.
     fn difference(&self, x: Word, y: Word) -> Option<i128> {
         let (x, a) = base(x);
         let (y, b) = base(y);
@@ -150,7 +142,6 @@ impl Relations {
         }
     }
 
-    // A shifted start can consume exactly the room freed by a shorter width.
     fn sum_difference(&self, a: Word, b: Word, p: Word, w: Word) -> Option<i128> {
         [(a, b), (b, a)]
             .into_iter()
@@ -193,8 +184,6 @@ impl Relations {
                 self.edge(end, x, i128::from(k));
             }
         }
-        // A constant offset in a fixed window already has an exact
-        // difference edge. Avoid redundant paths for such windows.
         if matches!((a, b), (Const(_), _) | (_, Const(_)))
             && self.products.is_empty()
             && self
@@ -204,8 +193,6 @@ impl Relations {
         {
             return self.span(a, b, end);
         }
-        // Preserve the full slack: x+k < width must leave at least k+1
-        // units after row+x, even if the addition of k is a separate op.
         let count = self.spans.len();
         for i in 0..count {
             let (p, width, limit, strict) = self.spans[i];
@@ -216,9 +203,6 @@ impl Relations {
                 self.edge(end, limit, d.saturating_sub(i128::from(strict)));
             }
         }
-        // Translate an inner span through its enclosing base. From
-        // row + width <= total and base + total <= limit, derive
-        // (base + row) + width <= limit. Also handles scaled columns.
         for (base, row) in [(a, b), (b, a)] {
             for i in 0..count {
                 let (x, y, total, inner_strict) = self.spans[i];
@@ -268,7 +252,6 @@ impl Relations {
                         && d <= 0
                     {
                         self.edge(small, large, 0);
-                        // The product order itself need not be strict: s can be zero.
                         if d < 0 {
                             self.span(small, s, large);
                         }

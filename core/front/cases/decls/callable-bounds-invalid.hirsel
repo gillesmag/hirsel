@@ -1,4 +1,4 @@
-// LANG-13 (ANSWERS-913): refuse the first offending bound name.
+// LANG-13: refuse the first offending bound name.
 // expect: refuse LANG-13 at 5:21
 // expect: refuse LANG-13 at 6:28
 // expect: refuse LANG-13 at 7:28

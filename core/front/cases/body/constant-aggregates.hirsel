@@ -1,4 +1,3 @@
-// Annotation types flow through each aggregate; ORIGIN is a LANG-7 constant head.
 // expect: accept
 // expect: run fields() = 42
 // expect: run choice() = 307

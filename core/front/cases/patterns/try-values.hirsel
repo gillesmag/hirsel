@@ -1,5 +1,3 @@
-// `?` extracts success, short-circuits failure, and rewraps an error in a result
-// with a different success layout. The division fails if failure is not propagated.
 // expect: accept
 // expect: run result(false) = 8
 // expect: run result(true) = 9

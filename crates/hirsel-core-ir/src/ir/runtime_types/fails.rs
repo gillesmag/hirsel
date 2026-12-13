@@ -1,8 +1,6 @@
 use super::RtOp;
 
 impl RtOp {
-    /// Whether a call of this row can fail, and so returns the failure status
-    /// (crate docs, "Native ABI").
     pub fn fails(self) -> bool {
         self.binding_operation().is_some()
             || matches!(

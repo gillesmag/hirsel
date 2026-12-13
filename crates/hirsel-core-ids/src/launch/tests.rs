@@ -21,7 +21,6 @@ fn artifact_identity_and_embedder_inputs_are_owned() {
     let path = std::env::temp_dir().join(format!("hirsel-launch-image-{}", std::process::id()));
     std::fs::write(&path, b"abc").unwrap();
     let launch = Metadata::artifact(&path, "target", 419, true);
-    // FIPS 180-4 / NIST SHA-256 abc vector, no identity-domain framing.
     assert_eq!(
         launch.digest(),
         &[
@@ -97,8 +96,6 @@ fn serving_assignment_encodes_both_hub_binding_kinds() {
         }),
     };
     let mut launch = Metadata::source("test", 16, false);
-    // The installed policy occupies its own word. There is no per-request window,
-    // and neither no capacity nor a value above the protocol cap can be installed.
     for w in [0, 33, u32::MAX] {
         assert!(exchange::SourceWindow::from_installed(w).is_none());
     }
@@ -131,14 +128,10 @@ fn serving_assignment_encodes_both_hub_binding_kinds() {
         bytes.iter().map(|b| format!("{b:02x}")).collect::<String>(),
         fixture
     );
-    // The fixture's Catalog tail survives the one decoder byte for byte.
     let decoded = Metadata::from_serving_fields(&installed).expect("installed fields decode");
     assert_eq!(decoded.serving_fields(), installed);
 }
 
-/// A managed tape launch keeps only `serving_fields()` (G-131 §1.3), so its decoder must
-/// give back every field Runner and the Places startup verdict read, and nothing a
-/// second spelling of the same bytes could smuggle in.
 #[test]
 fn serving_fields_decode_exactly_what_runner_reads() {
     let classes = vec![
@@ -201,10 +194,6 @@ fn serving_fields_decode_exactly_what_runner_reads() {
     assert_eq!(d.classes(), &classes[..]);
     assert_eq!(d.serving_fields(), bytes);
 
-    // `Metadata::source("t", 1, false)`, laid out by hand from the Runner field order:
-    // n_place 0..8, explicit 8, revision 9.., digest 13.., target 17..22, wake 22,
-    // idle 23.., store 31.., witness 35.., envelope 43.., generation 47.., seated 55,
-    // has_places 56, classes 57.., retention 61.., window 65.., call tables 69..81.
     let plain = Metadata::source("t", 1, false).serving_fields();
     assert_eq!(plain.len(), 81);
     let d = Metadata::from_serving_fields(&plain).expect("plain fields decode");
@@ -260,7 +249,6 @@ fn native_metadata_digest_is_lazy_offloaded_once_and_cached_across_clones() {
         !DEFERRED_NATIVE_DIGEST,
         "Metadata::native must keep MappedImage::digest lazy on Linux"
     );
-    // Reading non-digest launch words must not trigger hashing.
     assert_eq!(launch.word(0, 0), 419);
     assert_eq!(launch.word(3, 0), "x86_64-unknown-linux-gnu".len() as u64);
     assert_eq!(launch.word(5, 0), 0);
@@ -279,7 +267,6 @@ fn native_metadata_digest_is_lazy_offloaded_once_and_cached_across_clones() {
         usize::from(DEFERRED_NATIVE_DIGEST)
     );
 
-    // Subsequent reads on either clone hit the cached LazyLock without offloading again.
     assert_eq!(clone.digest(), digest);
     assert_eq!(launch.word(1, 0), 32);
     assert_eq!(launch.word(2, 0), u64::from(digest[0]));

@@ -1,19 +1,3 @@
-//! MEM-30 step contexts. A step taken while no step bound is current is never
-//! observed: no bound is charged and no slice ends. Each function body runs in
-//! one of two contexts, checked (a bound may be current) or free (none is), and
-//! a free context keeps only the steps taken inside the body's own `bound steps`
-//! scopes. Direct calls carry their context to the callee; a body that runs in
-//! both gets a private free code variant, and the entries that code pointers,
-//! finalizers and the launcher reach select their body by the step window.
-//!
-//! In an executable, a function entered by pointer runs checked only when
-//! something can enter it while a bound is current: an indirect call made in a
-//! checked context whose calling convention it has, a task spawned in a checked
-//! context or a flow stage (whose code runs under the stage's bound), or a
-//! separately lowered body that a checked context calls, or that opens a bound
-//! itself, and that may call a function value of its convention. Finalizers run
-//! from drop glue in any context, so they run checked whenever the image opens
-//! a bound.
 use crate::*;
 use hirsel_core_ids::ContentHash;
 use std::collections::{BTreeMap, BTreeSet};
@@ -21,32 +5,14 @@ use std::collections::{BTreeMap, BTreeSet};
 const CHECKED: usize = 0;
 const FREE: usize = 1;
 
-/// What a separately lowered body set (the release std, `std_release` in the
-/// driver) publishes about each entry another image calls, computed from that
-/// set's bodies alone.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Summary {
-    /// The entry has a step-free body under [`free_identity`], beside its
-    /// checked one; its own symbol selects either by the step window.
     pub free: bool,
-    /// Running it can make a step bound current (a `bound steps` scope or a
-    /// flow stage), through its direct calls and the functions it names.
     pub opens_bound: bool,
-    /// Running it can observe the executable's launch digest (via `LaunchWord`
-    /// fields `1`/`2` or a dynamic field, `PrepareFields`, or `ServingFields`),
-    /// by the same edges.
     pub launches: bool,
-    /// The calling conventions, as [`convention_bit`]s, of the function values
-    /// running it can call, by the same edges: every bit when it reaches a
-    /// function whose body is not in its set.
     pub calls_values: u64,
 }
 
-/// A function value's calling convention: its signature, with each declared
-/// type named by its closure so that the key does not depend on row numbering.
-/// The front lowers a function value's signature and the signature of every
-/// indirect call of it from the same source callable type, so an indirect call
-/// reaches only functions of its own convention.
 pub fn convention(
     module: &Module,
     signature: SigId,
@@ -91,26 +57,18 @@ pub fn convention(
     ContentHash::of_parts("hirsel.step-convention.v1", [text.as_bytes()])
 }
 
-/// The bit a [`Summary::calls_values`] sets for a convention.
 fn convention_bit(convention: ContentHash) -> u64 {
     1 << (convention.0[0] & 63)
 }
 
-/// The code identity of the step-free body of the function whose code identity
-/// is `identity`.
 pub fn free_identity(identity: ContentHash) -> ContentHash {
     ContentHash::of_parts("hirsel.step-free.v1", [identity.0.as_slice()])
 }
 
-/// Every function a call, function value or finalizer names has a body here, so
-/// no code outside the module enters it or is entered by it except by pointer.
 pub fn self_contained(module: &Module) -> bool {
     self_contained_over(module, &BTreeMap::new())
 }
 
-/// [`self_contained`], where a function without a body here is also known when
-/// `external` summarizes its code identity: a separately lowered body that
-/// enters this module only by pointer.
 pub fn self_contained_over(module: &Module, external: &BTreeMap<ContentHash, Summary>) -> bool {
     let defined = |f: FuncId| {
         module.functions[f.index()].body.is_some()
@@ -142,16 +100,10 @@ pub fn self_contained_over(module: &Module, external: &BTreeMap<ContentHash, Sum
             })
 }
 
-/// Specialize a closed, [`self_contained`] executable whose launcher enters
-/// `entry` with no step bound current. Fills [`Module::step_free`].
 pub fn specialize(module: &mut Module, entry: FuncId) {
     specialize_over(module, &[entry], &BTreeMap::new());
 }
 
-/// [`specialize`] for a module [`self_contained_over`] `external`, which its
-/// launcher enters at each of `entries`: a free call
-/// of a summarized function whose [`Summary::free`] holds reaches its step-free
-/// symbol, and a summarized function that opens a bound makes the image bounded.
 pub fn specialize_over(
     module: &mut Module,
     entries: &[FuncId],
@@ -186,8 +138,6 @@ pub fn specialize_over(
     split(module, &entered, pending, &summaries);
 }
 
-/// The contexts each body of a bounded image may run in, from the launcher's
-/// free entry and every entry by pointer (see the module docs).
 fn contexts(
     module: &Module,
     entered: &[bool],
@@ -206,8 +156,6 @@ fn contexts(
             .entry(s)
             .or_insert_with(|| convention(module, s, &mut closures))
     };
-    // A task entry adapter named only by spawns calls just the functions
-    // those spawns store for it (`returnable::spawns`).
     let mut named = vec![0usize; n];
     for body in module.functions.iter().filter_map(|f| f.body.as_ref()) {
         for inst in &body.insts {
@@ -234,15 +182,12 @@ fn contexts(
             .push(spawn.callee.index());
     }
     spawned.retain(|&adapter, callees| named[adapter] == callees.len());
-    // A function whose every naming is a spawn's sole store of it into the
-    // input of an adapter above is entered only through that adapter.
     let mut stored = vec![0usize; n];
     for spawn in &spawns {
         if spawn.sole && spawned.contains_key(&spawn.entry.index()) {
             stored[spawn.callee.index()] += 1;
         }
     }
-    // The functions entered by pointer, by convention.
     let mut by_convention: BTreeMap<ContentHash, Vec<usize>> = BTreeMap::new();
     for f in (0..n).filter(|&f| entered[f] && stored[f] != named[f] && !spawned.contains_key(&f)) {
         by_convention
@@ -322,7 +267,6 @@ fn contexts(
                     }
                     None => {}
                 },
-                // The task inherits the current bound.
                 Callee::Runtime(
                     RtOp::Spawn { .. } | RtOp::SpawnUnit { .. } | RtOp::SpawnUnitOn { .. },
                 ) if context == CHECKED => {
@@ -343,7 +287,6 @@ fn contexts(
                 _ => {}
             }
         }
-        // A stage's adapter and code run under the stage's own bound.
         if stage {
             if refs.is_empty() {
                 every = true;
@@ -379,11 +322,6 @@ fn contexts(
     out
 }
 
-/// Specialize a body set that has no launcher of its own (the release std):
-/// every one of `roots` may be entered by another image under a bound or
-/// without one, so each root whose free body differs gets both bodies and
-/// selects by the step window. A body's context is then a function of the set
-/// alone. The roots' [`Summary`]s, in `roots` order.
 pub fn specialize_library(module: &mut Module, roots: &[FuncId]) -> Vec<Summary> {
     let none = vec![None; module.functions.len()];
     let entered = entered(module, roots);
@@ -394,15 +332,11 @@ pub fn specialize_library(module: &mut Module, roots: &[FuncId]) -> Vec<Summary>
         .flat_map(|(f, _)| [(f, FREE), (f, CHECKED)])
         .collect();
     split(module, &entered, pending, &none);
-    // What a body reaches, as bits ORed over its direct calls, the functions
-    // it names and its free body.
     let reach = |own: &dyn Fn(&Body) -> u64| {
         let n = module.functions.len();
         let mut bits: Vec<u64> = module
             .functions
             .iter()
-            // A function this module holds no body for may do anything: its
-            // body is not here to show otherwise.
             .map(|f| f.body.as_ref().map_or(u64::MAX, own))
             .collect();
         loop {
@@ -448,8 +382,6 @@ pub fn specialize_library(module: &mut Module, roots: &[FuncId]) -> Vec<Summary>
                 bits | convention_bit(convention(module, c, &mut closures.borrow_mut()))
             })
     });
-    // A body may reach a bound or a launch only through a function value it
-    // calls; that function's own image sees it, as it sees every body it holds.
     roots
         .iter()
         .map(|&f| Summary {
@@ -474,7 +406,6 @@ fn opens_in(b: &Body) -> bool {
     })
 }
 
-/// Only a `bound steps` scope or a flow stage makes a bound current.
 fn opens_bound(module: &Module) -> bool {
     module
         .functions
@@ -483,8 +414,6 @@ fn opens_bound(module: &Module) -> bool {
         .any(opens_in)
 }
 
-/// The functions entered other than by a direct call: `roots`, every
-/// finalizer and every function a body names.
 fn entered(module: &Module, roots: &[FuncId]) -> Vec<bool> {
     let mut entered = vec![false; module.functions.len()];
     for root in roots {
@@ -504,9 +433,6 @@ fn entered(module: &Module, roots: &[FuncId]) -> Vec<bool> {
     entered
 }
 
-/// Propagate `pending` contexts over direct calls and give each body that runs
-/// in both a private free variant. `summaries` holds, for a function without a
-/// body here, what its separately lowered image published.
 fn split(
     module: &mut Module,
     entered: &[bool],
@@ -536,9 +462,6 @@ fn split(
             }
         }
     }
-    // A free body differs from its checked one when it drops a step or calls a
-    // callee whose free body differs. A summarized callee's differs when its
-    // image published a free body.
     let mut differs: Vec<bool> = (0..n)
         .map(|f| modes[f][FREE] && summaries[f].is_some_and(|s| s.free))
         .collect();
@@ -590,8 +513,6 @@ fn split(
         let identity = module.code_identity(FuncId(f as u32));
         module.functions.push(function);
         module.code_variants.insert(id, free_identity(identity));
-        // A summarized function's free body is its image's: this module only
-        // calls it by that body's symbol.
         if !declared {
             module.step_free.insert(
                 FuncId(f as u32),
@@ -614,9 +535,6 @@ fn split(
     }
 }
 
-/// For each instruction, whether one of the body's own step scopes is open at it.
-/// None when a join disagrees or a scope leaves unopened: the whole body is then
-/// treated as bounded.
 fn bounded_points(body: &Body) -> Option<Vec<bool>> {
     let mut bounded = vec![true; body.insts.len()];
     let mut depth: Vec<Option<u32>> = vec![None; body.blocks.len()];
@@ -653,7 +571,6 @@ fn bounded_points(body: &Body) -> Option<Vec<bool>> {
         }
         let target = |e: EdgeId| body.edges[e.index()].target;
         match body.terminators[b] {
-            // A refused bound is never entered.
             Terminator::Branch { condition, yes, no } => {
                 let refused = match entered {
                     Some(admitted) if admitted == condition => d - 1,
@@ -694,7 +611,6 @@ fn bounded_points(body: &Body) -> Option<Vec<bool>> {
     Some(bounded)
 }
 
-/// With no current bound these exact charges have no result, failure or slice.
 fn free_charge(body: &Body, inst: &Inst) -> bool {
     match *inst {
         Inst::Step { .. } => true,
@@ -703,8 +619,6 @@ fn free_charge(body: &Body, inst: &Inst) -> bool {
     }
 }
 
-/// The free body: the steps outside the body's own scopes are gone, and direct
-/// calls there reach their callees' free bodies.
 fn rewrite(body: &Body, bounded: &[bool], version: &[FuncId]) -> Body {
     let mut free = body.clone();
     free.insts.clear();
@@ -741,7 +655,6 @@ fn rewrite(body: &Body, bounded: &[bool], version: &[FuncId]) -> Body {
     free
 }
 
-/// The canonical function whose free body each private step-free variant is.
 pub fn variants(module: &Module) -> BTreeMap<FuncId, FuncId> {
     module
         .step_free
@@ -750,18 +663,9 @@ pub fn variants(module: &Module) -> BTreeMap<FuncId, FuncId> {
         .collect()
 }
 
-/// Launch metadata word fields (`hirsel_core_ids::launch::Metadata::word`)
-/// that read the running executable's SHA-256 digest: `1` (digest length) and
-/// `2` (digest byte at `index`). Every other constant field reads non-digest
-/// launch metadata (`n_place`, `target`, `describe`, `wake`, etc.).
 const LAUNCH_DIGEST_LEN_FIELD: u64 = 1;
 const LAUNCH_DIGEST_BYTE_FIELD: u64 = 2;
 
-/// Whether `body` can observe the running executable's launch digest:
-/// - `RtOp::LaunchWord(field, _)` unless `field` is statically a constant other
-///   than `1` or `2` (a dynamic `field` conservatively may read the digest);
-/// - `RtOp::PrepareFields` (`Metadata::prepare_fields` checks `Metadata::digest`);
-/// - `RtOp::ServingFields` (`Metadata::serving_fields` encodes `Metadata::digest`).
 pub fn reads_launch_digest(body: &Body) -> bool {
     let mut consts: Option<BTreeMap<ValueId, u64>> = None;
     body.calls.iter().any(|call| match call.callee {
@@ -792,10 +696,6 @@ pub fn reads_launch_digest(body: &Body) -> bool {
     })
 }
 
-/// Whether a [`self_contained_over`] module can observe the executable's launch
-/// digest from `roots`, its type finalizers, or any pack export, following
-/// direct calls, `FunctionRef`/`DescriptorRef` targets, step-free variants, and
-/// `external` summaries (fail-closed if an external body lacks a summary).
 pub fn uses_launch_digest(
     module: &Module,
     roots: &[FuncId],
@@ -854,14 +754,9 @@ pub fn uses_launch_digest(
     false
 }
 
-/// The body that runs a function while no step bound is current.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub struct StepFree {
-    /// A private code variant of the same instance and signature.
     pub body: FuncId,
-    /// Code pointers, finalizers or the launcher may enter the function under a
-    /// bound or without one: its symbol selects this body or the checked one by
-    /// the current step window, and both bodies share one calling convention.
     pub dispatch: bool,
 }
 

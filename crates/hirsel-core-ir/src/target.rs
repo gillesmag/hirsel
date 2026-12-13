@@ -1,8 +1,3 @@
-//! Retained code per target (PROG-6, PROG-10); checked code is target-free.
-
-/// Retained code for `target` (PROG-10): every target read becomes the target's index,
-/// and every switch on such a read keeps only the arm the index selects. Blocks the
-/// kept arms no longer reach leave the body when its normal form is taken.
 pub fn select(
     module: &crate::Module,
     target: impl Into<hirsel_core_layout::BuildTarget>,
@@ -62,8 +57,6 @@ pub fn select(
     std::borrow::Cow::Owned(module)
 }
 
-/// The reason of the first `target.unsupported(why)` call `function`'s body makes (PROG-6),
-/// read from the static the front puts just before the call, at the call's anchor.
 pub fn unsupported(module: &crate::Module, function: crate::FuncId) -> Option<String> {
     use crate::{Callee, Inst, Static};
     let body = module.functions[function.index()].body.as_ref()?;

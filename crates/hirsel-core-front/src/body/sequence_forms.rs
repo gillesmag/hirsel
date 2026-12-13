@@ -1,11 +1,9 @@
-//! SEM-9 bracket literals and diagnostics for sequence types.
 use super::*;
 
 const INLINE_SPELLING: &str = "an `Inline` is written `[a, b]` or `[x; n]`";
 pub(super) const DETERMINED_TWICE: &str = "a type parameter is determined twice differently";
 
 impl<'c, 'a> Cx<'c, 'a, '_> {
-    /// LANG-11 for a call or construction with the wrong number of arguments.
     pub(super) fn refuse_arity_at(
         &mut self,
         span: Span,
@@ -23,7 +21,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         );
         self.push_refusal(row);
     }
-    /// LANG-12 for a type written with the wrong number of type arguments.
     pub(super) fn refuse_type_arguments(
         &mut self,
         n: NodeId,
@@ -34,8 +31,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let count = |k| crate::decls::counted(k, "type argument");
         self.refuse_compared("LANG-12", n, count(written), count(want), message);
     }
-    /// `message`, followed by the expected form's spelling when `found` is one of
-    /// the two forms and `expected` is the other.
     pub(super) fn spelled(
         &self,
         e: NodeId,
@@ -57,9 +52,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
     }
 
-    /// LANG-7's available note for a call into a type-suffixed family: the function
-    /// beside the callee whose name is the callee's with `_` and the found scalar type
-    /// (`float.min_f32` beside `float.min`), when it takes that type.
     fn suffixed_sibling(&self, e: NodeId, found: TyId) -> Option<String> {
         let Some(calls::DiagnosticCallee::Named(f, n, _)) = self.diagnostic_callee else {
             return None;
@@ -116,7 +108,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         if sibling.site.module == from {
             return Some(name);
         }
-        // An extension of a core module is read through the core module's name.
         let extends = match &path.modules[..] {
             [module] => index
                 .symbols
@@ -171,8 +162,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.push_refusal(row);
     }
 
-    /// The one variant of `expected`'s type whose single payload has `found`'s type
-    /// head, when the reader may construct it.
     fn wrapping_variant(&self, expected: TyId, found: TyId) -> Option<&str> {
         let TyKind::Adt(d, args) = self.t.kind(self.bare(expected)) else {
             return None;
@@ -209,8 +198,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
     }
 
-    /// LANG-13 for a callable of type `found` that does not fit the written callable
-    /// type `expected`: both signatures, and the first part that differs.
     pub(super) fn refuse_callable_fit(&mut self, n: NodeId, found: TyId, expected: TyId) {
         let (a, b) = (self.shown(expected), self.shown(found));
         let mut message = format!("expected `{a}`, found `{b}`");
@@ -270,9 +257,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         (!annotations.is_empty()).then_some(annotations)
     }
 
-    /// The first part of callable type `found` that keeps it from fitting `expected`,
-    /// in the order LANG-13 compares them: a parameter by position, the result, the
-    /// marks, then the kind.
     fn callable_difference(&self, found: TyId, expected: TyId) -> Option<String> {
         let (TyKind::Fn(a, ar, aw, _), TyKind::Fn(b, br, bw, _)) =
             (self.t.kind(found), self.t.kind(expected))
@@ -323,8 +307,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             (children, children.len() as u64)
         };
 
-        // When an open List parameter gets its element type from the literal,
-        // determine the type before emitting the reservation or any operand.
         let mut checked_first = false;
         if has_hole(&self.t, item) {
             let Some(&first) = elements.first() else {
@@ -364,8 +346,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             return (ERROR, None);
         };
         let length = self.konst(Ty::Scalar(Scalar::U64), count, n);
-        // An early return can write to the outer destination while this list
-        // still owns its completed prefix.
         let destination = self.destination;
         if destination.is_some() && self.may_return(n) {
             self.destination = None;
@@ -378,8 +358,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             }
         });
         self.destination = destination;
-        // An owning element is dead at `len` until `seq_push` moves it in (§3.5): it
-        // is built in its own place, never in the carrier's next slot.
         let closed = header.is_some()
             && self
                 .list_carrier(item, n)
@@ -417,7 +395,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     if let Some((at, rep)) = slot {
                         self.install(at, rep, value, child);
                     }
-                    // Cleanup can now drop this element if the next one fails.
                     if let (Some(carrier), Some(len)) = (
                         self.list_carrier(item, n),
                         self.konst(Ty::Scalar(Scalar::U64), i as u64 + 1, child),

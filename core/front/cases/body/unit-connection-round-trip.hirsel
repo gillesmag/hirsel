@@ -1,5 +1,3 @@
-// A spawned unit opens its own connection, hands its client back, then waits
-// for the parent's request and answers on the parent's connection.
 // expect: run unit_connection_round_trip(1) = 4142
 type ConnJob: cross {
     ready: Client[Client[u64]],

@@ -2,8 +2,6 @@ use super::*;
 use hirsel_core_ir::CopyLen;
 
 impl Derive<'_> {
-    /// The element and count of an `Inline[T, n]`, or of a `Simd[T, n]`, whose codec is
-    /// `Inline[T, n]`'s (SEM-11): n lanes of T in index order.
     pub(super) fn inline_array(&self) -> Option<(FieldTy, u64)> {
         match &self.module.types[self.rows.tuple.index()].held {
             Some(FieldTy::Array(item, count)) => Some(((**item).clone(), *count)),
@@ -83,7 +81,6 @@ impl Derive<'_> {
             }
             let carried = self.module.types[part.index()].carried;
             if carried != Carried::Nothing {
-                // A vector part stays by address, as the codec ABI is indirect.
                 args.push(match carried {
                     Carried::Value(ty @ Ty::Vector(_)) => Arg::Address(Self::address(
                         c,
@@ -123,9 +120,6 @@ impl Derive<'_> {
         Ok(())
     }
 
-    /// Encode a vector's lanes from its place in index order, as `Inline[T, n]` writes
-    /// its elements (SEM-11). `simd_extract` takes float lanes only, so each lane is
-    /// read at its byte offset.
     pub(super) fn encode_lanes(
         &mut self,
         c: &mut Code,
@@ -164,8 +158,6 @@ impl Derive<'_> {
         Ok(())
     }
 
-    /// Decode a vector's lanes into `result`'s `Ok` payload in index order (SEM-11),
-    /// mirroring `encode_lanes`.
     pub(super) fn decode_lanes(
         &mut self,
         c: &mut Code,
@@ -228,7 +220,6 @@ impl Derive<'_> {
         Ok(())
     }
 
-    /// Decode into the result in order, dropping the initialized prefix on refusal.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn decode_inline(
         &mut self,
@@ -445,7 +436,6 @@ impl Derive<'_> {
     }
 }
 
-/// Visit the fixed array's items without growing the generated code with its length.
 pub(super) fn for_elements(
     c: &mut Code,
     count: ValueId,
@@ -470,8 +460,6 @@ pub(super) fn for_elements(
 }
 
 impl Emitter {
-    /// Ensure `ty` and the transitive arguments of its codec maker have their value
-    /// codec hooks installed on demand.
     pub(in crate::body) fn ensure_codec(&mut self, p: &Program, t: &mut impl TyRead, mut ty: TyId) {
         while let TyKind::Anchored(x, _) = *t.kind(ty) {
             ty = x;

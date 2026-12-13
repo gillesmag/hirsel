@@ -6,11 +6,6 @@ use super::*;
 use hirsel_core_ids::work_steps::table;
 
 impl Machine<'_> {
-    /// `stdin.read_secret`: the policy, then seal's charge at 1024 bytes, both
-    /// before the provider. The model's stdin is never a terminal, so a call
-    /// past them refunds the charge and is `NotTerminal` (error 1). A policy
-    /// refusal is error 9 with code 1 (Invalid) or 2 (Capacity). A redact
-    /// class below the 1024-byte line limit is Invalid.
     pub(super) fn stdin_secret(&mut self, t: &mut Task, a: &[u64]) -> X<Vec<u64>> {
         let Some(policy) = std::str::from_utf8(self.carrier_bytes(a[1]))
             .ok()
@@ -39,7 +34,6 @@ impl Machine<'_> {
         };
         let (policy, len) = if op == HostOp::SecretSeal {
             let len = self.load(a[0] + 8, 8);
-            // The sealer knows the length, so an over-class seal is refused here.
             if policy.uses().permits(SecretUse::TLS_TICKET) || !policy.fits(len) {
                 return vec![0, 1, 0, 0];
             }
@@ -97,7 +91,6 @@ impl Machine<'_> {
         Some(&slot.secret)
     }
 
-    /// A new designation with one holder (native `Secrets::push`).
     pub(super) fn designate(&mut self, secret: EvalSecret, charge: (Limit, u64)) -> u64 {
         self.host.world.secrets.push(Some(EvalSlot {
             secret,
@@ -120,7 +113,6 @@ impl Machine<'_> {
             .world
             .seals
             .push((Arc::downgrade(&seal), payer.clone(), charge));
-        // An import secret's bytes live in its spent mark, which the import zeroes.
         let (bytes, import) = if policy.import().is_some() {
             let import = hirsel_core_net::ImportSpend::new(&policy, Some(bytes));
             (Zeroizing::new(Vec::new()), import.map(Arc::new))
@@ -139,7 +131,6 @@ impl Machine<'_> {
         )
     }
 
-    /// `secret.sign_key`: RS256 and an off-policy `uses` are Invalid.
     pub(super) fn secret_sign_key(&mut self, t: &mut Task, a: &[u64]) -> X<Vec<u64>> {
         use hirsel_core_net::{
             key_wrap::{KeyFailure, SignAlg},
@@ -194,10 +185,6 @@ impl Machine<'_> {
         Ok(vec![key, 0, 0, 0])
     }
 
-    /// `secret.sign_key_from_seed`: Invalid for an algorithm without a seed
-    /// form or an off-policy `uses`, Denied without `seed(<alg>)`, Capacity
-    /// for a short `public` or a refused charge, then Invalid for a seed that
-    /// is not 32 bytes. The key inherits the seed's opacity.
     pub(super) fn secret_sign_key_from_seed(&mut self, t: &mut Task, a: &[u64]) -> X<Vec<u64>> {
         use hirsel_core_net::{key_wrap::SignAlg, sign_key};
         let alg = SignAlg::from_case(a[0]).expect("a SignAlg case");
@@ -236,8 +223,6 @@ impl Machine<'_> {
         Ok(vec![key, 0, 0, 0])
     }
 
-    /// `secret.public_key`: Denied without `sign(<alg>)`, Invalid for bytes
-    /// that are not an `alg` key, Capacity for a short `out`.
     pub(super) fn secret_public_key(&mut self, t: &mut Task, a: &[u64]) -> X<Vec<u64>> {
         use hirsel_core_net::{key_wrap::SignAlg, sign_key};
         let alg = SignAlg::from_case(a[1]).expect("a SignAlg case");
@@ -245,7 +230,6 @@ impl Machine<'_> {
         if !key.policy.uses().permits(alg.needed()) {
             return Ok(vec![0, 1, 0, 0]);
         }
-        // RS256 reads the modulus and exponent and takes only the call step.
         if alg != SignAlg::Rs256 {
             self.take_work(t, alg.work(), &[0])?;
         }
@@ -262,9 +246,6 @@ impl Machine<'_> {
         Ok(vec![public.len() as u64, 0, 0, 0])
     }
 
-    /// `secret.wrap`, `unwrap` and `sign` (native `secret.rs` key
-    /// operations): error tag 1 Denied, 2 Invalid, 3 Tampered, 4 Capacity.
-    /// Host-generated signing keys are opaque even to the evaluator.
     pub(super) fn secret_key(&mut self, t: &mut Task, op: HostOp, a: &[u64]) -> X<Vec<u64>> {
         use hirsel_core_net::key_wrap::{self, KeyFailure, SignAlg, SigningRandom};
         let fail = |f: KeyFailure| {
@@ -290,7 +271,6 @@ impl Machine<'_> {
         let (produced, out) = match op {
             HostOp::SecretWrap => {
                 let s = self.secret(a[1]).unwrap();
-                // The evaluator has no entry-granted fleet KEK.
                 if s.policy.uses().permits(SecretUse::TLS_TICKET)
                     || s.policy.import().is_some()
                     || (s.opaque && !key.opaque)
@@ -323,7 +303,6 @@ impl Machine<'_> {
                     return Ok(fail(KeyFailure::Denied));
                 }
                 self.take_work(t, alg.work(), &[self.load(a[3] + 8, 8)])?;
-                // ML-DSA-65's `rnd` is one 32-byte draw of a virtual Random (TLS-8).
                 let mut drawn = None;
                 if let (true, Some(cell)) = (alg.hedged(), self.cell(a[2])) {
                     let VirtualCell::Random(stream) = &mut self.host.world.cells[cell] else {
@@ -425,7 +404,6 @@ impl Machine<'_> {
             self, AeadAlg, AeadInput, AeadMode, AeadNonce, AeadRefusal,
         };
 
-        // Operands: key, alg, the nonce as kind, carrier, secret and seq, aad, input, out.
         let key = self.secret(a[0]).unwrap().clone();
         let sealed = (a[2] != 0).then(|| self.secret(a[4]).unwrap().clone());
         let alg = AeadAlg::from_case(a[1]).expect("an AeadAlg case");
@@ -437,7 +415,6 @@ impl Machine<'_> {
         let out = a[8];
         let len = self.load(out + 8, 8);
         let spare = self.load(out + 16, 8) - len;
-        // A sealed nonce's carrier is a placeholder, never read.
         let facts = match &sealed {
             None => AeadNonce::Public(self.carrier_bytes(a[3])),
             Some(s) => AeadNonce::Sealed((&s.policy, s.opaque), a[5]),
@@ -480,8 +457,6 @@ impl Machine<'_> {
             apply(self, &mut [])
         } else {
             let (block, offset) = self.check_write(self.load(out, 8) + len, size);
-            // Lend the destination's allocation to the sink while reading the
-            // other carriers. The exclusive destination cannot alias any input.
             let mut bytes = std::mem::take(&mut self.mem[block].bytes);
             let spare = &mut bytes[offset..offset + size];
             // SAFETY: MaybeUninit<u8> has the layout of u8. The sink only writes
@@ -559,8 +534,6 @@ impl Machine<'_> {
         key
     }
 
-    /// Release one holder; the last refunds the designation's charge, and the
-    /// last designation of sealed bytes refunds the seal (TLS-5).
     pub(super) fn secret_drop(&mut self, key: u64) {
         let slot = self.host.world.secrets[key as usize].as_mut().unwrap();
         slot.holders -= 1;
@@ -588,19 +561,15 @@ impl Machine<'_> {
         };
         let wire = self.carrier_bytes(a[1]).to_vec();
         let (handles, marks) = (words(self, a[2]), words(self, a[3]));
-        // A fault of the program, as an out-of-bounds index (TLS-5).
         if !hirsel_core_net::marks::well_formed(&marks, wire.len(), handles.len()) {
             return Err(Stop::Cause("Bounds"));
         }
-        // A server half has no verified name (TLS-9), with or without a secret.
         let Some((Some(name), spent, _)) = self.host.world.tls_writes.get(&(key & !3)) else {
             return Ok(vec![0, 1, 0, 0]);
         };
         if *spent {
             return Ok(vec![0, 5, 0, 0]);
         }
-        // Every secret is checked before any byte is sent; every evaluator
-        // Secret is sealed, with no entry grants (TLS-5).
         let mut narrowed = Vec::with_capacity(handles.len());
         for &handle in &handles {
             let Some(secret) = self.secret(handle) else {
@@ -623,7 +592,6 @@ impl Machine<'_> {
             });
         }
         if let Some((c, id, live)) = self.port_socket(key, 3) {
-            // Its server receives the Secrets, never their bytes (NOTES 6).
             if key & 3 != 2 {
                 return Ok(vec![0, 1, 0, 0]);
             }

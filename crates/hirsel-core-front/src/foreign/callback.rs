@@ -1,16 +1,10 @@
-//! FFI-12 import signatures: the shape of a function bound to a guest import.
 use crate::{FnDecl, Mode, Program, TyKind};
 use hirsel_core_layout::Scalar;
 use hirsel_core_layout::abi_layout::contained_v3::Lane;
 
-/// The lanes of a callback that crosses into Wasm: its trailing by-value
-/// scalars and its result, `None` for `()`.
 pub type CallbackLanes = (Vec<Lane>, Option<Lane>);
 
 impl Program<'_> {
-    /// FFI-12: `pub fn f(mut m: foreign.GuestMemory, p0: T0, ...) -> R`, named,
-    /// monomorphic and capture-free, with scalar lanes and at most one result.
-    /// Host state is a later surface and is refused here.
     pub fn contained_callback(&self, function: &FnDecl) -> Result<CallbackLanes, String> {
         if !function.visibility.is_public() {
             return Err(format!("{} is private", function.path));

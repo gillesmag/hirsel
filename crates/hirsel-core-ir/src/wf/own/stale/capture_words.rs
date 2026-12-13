@@ -1,9 +1,3 @@
-//! Pointers loaded from read-only capture words or frozen non-holder pointer
-//! words retain their permission when forwarded in SSA, through anchored calls,
-//! or spilled. Reading a holder word or dereferencing one crosses a holder
-//! barrier, matching `permission::shared_places`; a pointer read out of a
-//! read-only list's data word, or whose origin is a read-only pointer, stays
-//! read-only. A mutable capture is a separate field form.
 use super::*;
 use crate::wf::permission::Permission;
 use crate::wf::places::At as PlaceAt;
@@ -41,8 +35,6 @@ fn propagate(
                 .is_some_and(|r| pointers.get(r) == Some(&true))
         })
     };
-    // A non-holder read through a read-only list's data word, or one whose
-    // origin is a read-only pointer.
     let read_from_ro = |pointers: &[bool], result: ValueId, a: AddressId| {
         if matches!(ats[a.index()].at, PlaceAt::Pointer(_) | PlaceAt::Counted(_)) {
             return false;
@@ -299,8 +291,6 @@ pub(super) fn read_only(
     Ok(pointers)
 }
 
-/// Pointers loaded out of frozen non-holder pointer words, read-only capture
-/// words, or `lend` copies of frozen places, stopping at every holder barrier.
 pub(super) fn shared_pointers(
     m: &Module,
     b: &Body,

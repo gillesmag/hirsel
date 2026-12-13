@@ -1,8 +1,3 @@
-//! LANG-20's closed list.
-
-/// LANG-20's closed list, by `module.name` in core: the functions a constant's
-/// initialiser may not reach. Every function of core module `provide` is on it.
-/// [`super::RtOp::Closed`] names an entry by its index, so entries are only appended.
 pub const CLOSED: &[&str] = &[
     "secret.seal",
     "schedule.quic_initial",

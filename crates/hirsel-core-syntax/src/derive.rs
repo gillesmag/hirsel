@@ -1,13 +1,3 @@
-//! SEM-10's codec derive. Each type that declares `codec` gets four items, written as
-//! Hirsel text after the file's own and parsed with it, so the checker checks them as it
-//! checks the file (EXPANSION.md section 0). Their names hold `$`, which only generated text
-//! may lex, so no program names them or collides with them; `codec.of` reaches the maker
-//! `D$codec` through the checker, and a site in a generated item is reported at its
-//! authored field or variant, with its declaration and operation as causal sites.
-//!
-//! The text is generated from the syntax alone: field and payload types, default literals
-//! and the declared bounds are copied as written, and each codec a field needs comes from a
-//! typed `let` of `codec.of()`.
 mod declarations;
 mod direct;
 mod field;
@@ -22,9 +12,6 @@ use recursive::{Group, Machine};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
-/// The generated qualifier of std's codec module and the declaring module's
-/// PROG-1 path, which prefixes each definition's schema path. A type-level `was`
-/// path is written from the package's name, which prefixes it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Derive {
     pub codec: String,
@@ -32,8 +19,6 @@ pub struct Derive {
     pub path: String,
 }
 
-/// The parse of a file whose types declare `codec`, with their generated items appended.
-/// A file without one, or with a syntax refusal, is returned as parsed.
 pub fn derive(
     output: ParseOutput,
     mode: ParseMode,
@@ -65,21 +50,17 @@ pub fn derive(
     parsed
 }
 
-/// The declaration a generated item `D$..` was made for: `D`, whose site reports it.
 pub fn derived_from(name: &str) -> Option<&str> {
     name.split_once('$').map(|(d, _)| d)
 }
 
-/// The declaration and name span for a generated item. `codec_context` also
-/// identifies the authored field or variant behind a particular expression.
-/// None for an item someone wrote.
 pub fn declaration_of(syntax: &SyntaxFile, item: usize) -> Option<(usize, Span)> {
     let named = |i: &Item<'_>| {
         let token = syntax.tree.node(i.root).token?;
         Some((token, syntax.tree.token_text(&syntax.source, token)))
     };
     if item >= syntax.items().len() {
-        return None; // a module's own site, as a parse failure's
+        return None;
     }
     let (_, name) = named(&syntax.item(item))?;
     let declared = derived_from(name)?;
@@ -92,15 +73,12 @@ pub fn declaration_of(syntax: &SyntaxFile, item: usize) -> Option<(usize, Span)>
     })
 }
 
-/// A generated expression's byte range and the authored construct that produced it.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct GeneratedOrigin {
     pub generated: Span,
     pub source: Span,
 }
 
-/// The ordered source path for a codec operation. Declaration and operation spans
-/// use `owner`; primary and path spans use `item`; arguments carry their own items.
 pub struct DeriveContext {
     pub owner: usize,
     pub item: usize,
@@ -112,7 +90,6 @@ pub struct DeriveContext {
     pub description: String,
 }
 
-/// Recover an authored field/variant path for both declaration checks and generated code.
 pub fn codec_context(syntax: &SyntaxFile, item: usize, span: Span) -> Option<DeriveContext> {
     let current = syntax.items.get(item)?;
     let generated = declaration_of(syntax, item);
@@ -275,8 +252,7 @@ pub fn codec_context(syntax: &SyntaxFile, item: usize, span: Span) -> Option<Der
     })
 }
 
-/// Nested generator fragments retain their source range through ordinary string formatting.
-/// The temporary delimiter is absent from the input, including comments and literals.
+/// Temporary delimiter must not appear in source input, including comments and literals.
 struct MappedText<'a> {
     source: &'a str,
     delimiter: String,
@@ -331,20 +307,14 @@ impl<'a> MappedText<'a> {
 
 struct Decl<'a> {
     name: &'a str,
-    /// Each parameter with its written bounds, if any.
     generics: Vec<(&'a str, Option<&'a str>)>,
     body: Body<'a>,
-    /// `via R (to: .., from: ..)`: the codec is R's, through the two functions.
     via: Option<Via<'a>>,
-    /// SEM-10 `was` paths as written after the package's name, in ascending byte order.
     was: Vec<String>,
     json_untagged: bool,
-    /// The bare names of this module's types its decode reads: its live fields' and
-    /// variants' payload types (a removed one is never decoded), or a via type's R.
     mentions: BTreeSet<&'a str>,
 }
 struct Via<'a> {
-    /// R as written.
     wire: &'a str,
     to: &'a str,
     from: &'a str,
@@ -356,12 +326,10 @@ enum Body<'a> {
 struct Entry<'a> {
     name: &'a str,
     source: &'a str,
-    /// The type as written, for a default's codec.
     text: &'a str,
     ty: Ty<'a>,
     default: Option<&'a str>,
     removed: bool,
-    /// SEM-10 `was` names in ascending byte order.
     was: Vec<&'a str>,
     wire: Option<&'a str>,
 }
@@ -376,33 +344,24 @@ struct Variant<'a> {
 struct Payload<'a> {
     label: Option<&'a str>,
     source: &'a str,
-    /// The type as written, for a frame's.
     text: &'a str,
     ty: Ty<'a>,
 }
-/// A field type as section 0's table reads it.
 enum Ty<'a> {
-    /// `put_X`, `take_X` and the width X encodes to.
     Scalar(&'static str, u64),
-    /// Element type and source (Bytes synthesizes u8), plus an Option element's payload.
     List(&'a str, &'a str, Option<&'a str>),
     Map(&'a str, &'a str),
     Option(&'a str),
     Result(&'a str, &'a str),
-    /// A nominal type or a parameter: through its codec.
     With(&'a str),
 }
 
-/// The generated text for every type of `syntax` that declares `codec`. A member of a
-/// recursive group decodes by a frame loop (SEM-10); a group the loop cannot take (see
-/// [`Group::new`]) is not derived, so `of` at its members is refused as a gap.
 fn generate(syntax: &SyntaxFile, d: &Derive) -> (String, Vec<GeneratedOrigin>) {
     let mapped = MappedText::new(&syntax.source);
     let file = File { syntax };
     let decls: Vec<_> = syntax.items().filter_map(|item| file.decl(&item)).collect();
     let names: BTreeMap<_, _> = decls.iter().enumerate().map(|(i, d)| (d.name, i)).collect();
     let reach = |a: usize, b: usize| reaches(&decls, &names, a, b, &mut BTreeSet::new());
-    // Per declaration: None outside a recursive group, else its group, if derived.
     let mut group_of: Vec<Option<Option<(usize, usize)>>> = vec![None; decls.len()];
     let mut groups = vec![];
     for i in 0..decls.len() {
@@ -434,7 +393,6 @@ fn generate(syntax: &SyntaxFile, d: &Derive) -> (String, Vec<GeneratedOrigin>) {
     mapped.finish(out)
 }
 
-/// Each line of `text` indented four more.
 fn indent(text: &str) -> String {
     text.lines()
         .map(|l| {
@@ -454,13 +412,10 @@ struct Gen<'a> {
     direct: &'a DirectPlan<'a>,
     path: String,
     decl: &'a Decl<'a>,
-    /// `D[P1, ..]`, `[P1: codec + .., ..]`.
     ty: String,
     generics: String,
-    /// The codec lets of the function being written, by type text.
     lets: BTreeMap<&'a str, String>,
     let_text: String,
-    /// The recursive group the type is a member of, and which member.
     group: Option<(&'a Group<'a>, usize)>,
 }
 impl<'a> Gen<'a> {
@@ -502,7 +457,6 @@ impl<'a> Gen<'a> {
             group: None,
         }
     }
-    /// The local holding `of[t]()`, let at the top of the current function.
     fn of(&mut self, t: &'a str) -> String {
         self.of_at(t, t)
     }
@@ -520,7 +474,6 @@ impl<'a> Gen<'a> {
             })
             .clone()
     }
-    /// The function's lets, then its body; the lets start empty for the next function.
     fn function(&mut self, out: &mut String, header: &str, body: &str) {
         let lets = std::mem::take(&mut self.let_text);
         self.lets.clear();
@@ -531,7 +484,6 @@ impl<'a> Gen<'a> {
         let codec = self.of(text);
         format!("    {c}schema_of(mut s$, {codec})?\n")
     }
-    /// The fewest bytes a value of `ty` encodes to: a constant, or a `least` call.
     fn least(&mut self, ty: &Ty<'a>) -> Least {
         match *ty {
             Ty::Scalar(_, n) => Least::fixed(n),
@@ -546,7 +498,6 @@ impl<'a> Gen<'a> {
             }
         }
     }
-    /// Writes the fields in order, propagating any unrepresentable count.
     fn sequence(steps: &[String], indent: &str) -> String {
         let mut body = String::new();
         for step in steps {
@@ -612,7 +563,6 @@ impl<'a> Gen<'a> {
         let body = format!("{lets}    {make}\n");
         self.function(out, &header, &body);
     }
-    /// The construction, its fields in declared order, each the value its take returns.
     fn record_decode(&mut self, entries: &'a [Entry<'a>]) -> String {
         let args: String = entries
             .iter()
@@ -658,8 +608,7 @@ impl<'a> Gen<'a> {
         }
         format!("    match x$ {{\n{arms}    }}\n")
     }
-    /// The tag, then the variant it names; a removed variant's tag is `Invalid` at the tag,
-    /// as is no value's. `take_tag` refuses a tag past the count, so the last branch has no test.
+    /// `take_tag` rejects out-of-range tags, so the final branch needs no guard.
     fn sum_decode(&mut self, variants: &'a [Variant<'a>]) -> String {
         let c = self.c;
         let empty: Vec<_> = variants
@@ -710,8 +659,6 @@ impl<'a> Gen<'a> {
         }
         body
     }
-    /// `define`, an `argument` per parameter, `record` or `sum` (returning at once when the
-    /// definition is already written), every entry in declared order with tombstones, `close`.
     fn schema_body(&mut self) -> String {
         let (c, decl) = (self.c, self.decl);
         // The standard descending key wrapper is transparent in value schemas.
@@ -936,8 +883,6 @@ impl<'a> Gen<'a> {
         }
     }
 
-    /// The maker's LEAST: the sum over a record's live fields; for a sum, 4 plus the least
-    /// over its live variants, a running minimum in lets when a payload's is a call.
     fn least_body(&mut self) -> (String, String) {
         let decl = self.decl;
         if let Some(v) = &decl.via {

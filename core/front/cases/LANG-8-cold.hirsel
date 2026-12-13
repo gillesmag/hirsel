@@ -1,5 +1,3 @@
-// LANG-8: `cold` before `fn` marks a cold function; it changes no result.
-// `cold` is an ordinary name everywhere else.
 // expect: accept
 // expect: run fast(5) = 5
 // expect: run fast(3000) = 1000

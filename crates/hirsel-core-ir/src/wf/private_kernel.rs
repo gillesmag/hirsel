@@ -1,6 +1,3 @@
-//! Information flow for the closed set of operations admitted in private kernels.
-//! Lengths and allocation addresses of borrowed byte buffers are public at entry.
-//! Their contents, scalar parameters and direct-call results are private.
 use crate::*;
 use hirsel_core_ids::DefPath;
 use hirsel_core_layout::{Body as ShapeBody, FieldTy};
@@ -17,7 +14,6 @@ fn plain_record(m: &Module, id: TypeId) -> bool {
             FieldTy::Scalar(s) if !matches!(s, Scalar::F32 | Scalar::F64))))
 }
 
-/// A fixed array or record of such arrays has no writable length, pointers or hooks.
 fn word_storage(m: &Module, place: PlaceTy) -> bool {
     let PlaceTy::Declared(id) = place else {
         return false;
@@ -79,9 +75,6 @@ fn direct_slot(b: &Body, mut a: AddressId) -> Option<SlotId> {
     }
 }
 
-/// Check the well-formed body after source lowering and scalar ABI selection.
-/// A missing case refuses admission. All direct calls must resolve to another
-/// checked kernel, including calls whose arguments are public.
 pub fn check(
     m: &Module,
     b: &Body,
@@ -173,7 +166,6 @@ pub fn check(
                 }
             }
         }
-        // Once an alias exists a callee or an indirect store can change a slot.
         if let Inst::Pointer { address, .. } = i
             && let Some(s) = direct_slot(b, *address)
         {
@@ -304,8 +296,6 @@ pub fn check(
             Inst::Binary { op, right, .. } => {
                 let allowed = match op {
                     BinaryOp::BitAnd | BinaryOp::BitOr | BinaryOp::BitXor => true,
-                    // Shifts can fail only on their count. A private word and
-                    // a public count produce the same control and address trace.
                     BinaryOp::Shl | BinaryOp::Shr | BinaryOp::Rotl => !private[right.index()],
                     _ => false,
                 };

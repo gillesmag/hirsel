@@ -57,10 +57,6 @@ impl Machine<'_> {
         Ok(self.media_hold(payer, media::Payload::Share(Share { key, ticket })))
     }
 
-    /// `secret.agree`: consumes the share on every result. Invalid for a
-    /// refused `uses`, then the work, then Capacity for the Secret and the
-    /// registry entry, all before issue. A bad peer is a delivered Invalid,
-    /// and an agreed value a live schedule or agree holds is Denied (TLS-8).
     pub(super) fn secret_agree(&mut self, t: &mut Task, a: &[u64]) -> X<Vec<u64>> {
         use hirsel_core_net::packet_epoch::IssueError;
         let share = a[0];

@@ -28,9 +28,7 @@ impl<const RECORD_LOCAL: bool> Resolver<'_, '_, RECORD_LOCAL> {
             && caller.package.package_is("store", "1")
             && caller.modules == ["store"]
     }
-    // SEM-10 storage fingerprints order a group's members by type text; only std's
-    // codec reads it. A bare package name is the toolchain's, so no other package
-    // is std@1 whether std is installed or read from source.
+    // Only toolchain std@1's codec reads type text; bare package names are toolchain-only.
     pub(super) fn type_text_access(&self, id: DefinitionId) -> bool {
         let callee = self.index.definition_path(id);
         let caller = self.index.module_path(self.module);

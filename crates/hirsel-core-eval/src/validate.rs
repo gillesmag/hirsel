@@ -1,7 +1,3 @@
-//! HCFG-VALIDATE-1 on the pure core: each hook runs on its caller's thread
-//! with one byte account, `validation_bytes`, holding its argument image,
-//! activations, cleanup workspace and storage, and with the document's shared
-//! `validation_steps`. Every target opens the same rule image.
 use super::pure::{Embed, Pure, frame_prices, run_embedded};
 use super::*;
 use hirsel_core_layout::map_hash::PreparedKey;
@@ -11,15 +7,11 @@ use hirsel_data::{Limits, ReadFault};
 use std::rc::Rc;
 
 const MAGIC: &str = "hirsel.rules.v1\n";
-/// A document's hooks have at most 64 live activations, the root included.
 const ACTIVATIONS: usize = 64;
-/// The map hash key of every invocation, so a map's order is the same on
-/// every engine and run.
+/// Fixed map hash key so map iteration order is deterministic across engines.
 const MAP_KEY: [u8; 16] = [0; 16];
 const CLEANUP_SLOT: u64 = 32;
 
-/// The rule image of hooks in plan order: each one's closed module, as core
-/// text, and its entry.
 pub fn encode_rules(rules: &[(FuncId, String)]) -> Vec<u8> {
     let mut out = String::from(MAGIC);
     out.push_str(&format!("{}\n", rules.len()));
@@ -30,7 +22,6 @@ pub fn encode_rules(rules: &[(FuncId, String)]) -> Vec<u8> {
     out.into_bytes()
 }
 
-/// The hooks of a compiler-built rule image.
 fn open_rules(bytes: &[u8]) -> Vec<Prepared> {
     fn line<'t>(rest: &mut &'t str) -> &'t str {
         let (head, tail) = rest.split_once('\n').expect("compiler rule image");
@@ -67,18 +58,14 @@ struct Prepared {
 }
 
 thread_local! {
-    /// Opened rule images by their bytes. A process validates the documents of
-    /// a few programs, so the cache is cleared rather than evicted.
     static OPENED: std::cell::RefCell<HashMap<Vec<u8>, Rc<[Prepared]>>> =
         Default::default();
 }
 
-/// Runs a witness's hooks for one document, debiting the document's steps.
 pub struct Executor {
     rules: Rc<[Prepared]>,
     steps: u64,
     bytes: u64,
-    /// The validation steps the document's hooks took, transfers included.
     pub spent: u64,
 }
 
@@ -105,7 +92,6 @@ impl Executor {
     }
 }
 
-/// The canonical evaluator as a host process's validation engine.
 struct Canonical;
 
 impl hirsel_data::validate::Engine for Canonical {
@@ -114,7 +100,6 @@ impl hirsel_data::validate::Engine for Canonical {
     }
 }
 
-/// Make host readers run validation hooks on the canonical evaluator.
 pub fn install() {
     hirsel_data::validate::install(&Canonical);
 }
@@ -133,7 +118,6 @@ impl Rules for Executor {
         read: &mut dyn FnMut(&dyn Memory, u64) -> Result<(), ReadFault>,
     ) -> Result<Exit, ReadFault> {
         let left = self.steps - self.spent;
-        // The transfer needs its steps, then its bytes.
         if canonical > left {
             self.spent = self.steps;
             return Ok(Exit::Steps);
@@ -146,10 +130,7 @@ impl Rules for Executor {
             prices: &prepared.prices,
             root: Limit::new(self.bytes - canonical, None, 0),
         };
-        // A hook's steps are its instructions and terminators plus its byte
-        // work, which the run meters apart. Each meter gets the whole budget
-        // and the sum is checked after: both only grow, so a run whose sum
-        // passed the budget crossed it before any other stop.
+        // Instructions and byte work meter separately; both are monotonic so checking their sum after catches exhaustion.
         let budget = left - canonical;
         let input = PureInput {
             activations: ACTIVATIONS,
@@ -178,7 +159,6 @@ impl Rules for Executor {
         if let Some(fault) = embed.fault {
             return Err(fault);
         }
-        // The run's entry takes the one step the root bound adds above.
         let taken = run.instructions.saturating_add(run.steps.saturating_sub(1));
         if taken > budget {
             self.spent = self.steps;
@@ -198,10 +178,6 @@ impl Rules for Executor {
     }
 }
 
-/// The compiler witness and rule image that `entry`, a function of no
-/// arguments returning `data.Witness[T]`, builds: the two strings of its
-/// result, read before the run's storage ends. A host reader validates `T`
-/// with them (`hirsel_data::Descriptor::validated`).
 pub fn witness_artifact(module: Module, entry: FuncId) -> Result<(Vec<u8>, Vec<u8>), String> {
     let module = PureModule::owned(module);
     let prices = frame_prices(&module);
@@ -226,21 +202,14 @@ pub fn witness_artifact(module: Module, entry: FuncId) -> Result<(Vec<u8>, Vec<u
     }
 }
 
-/// How a guest evaluation ended (PACK-3 `evaluate`).
 #[derive(Debug, PartialEq, Eq)]
 pub enum Evaluated {
-    /// The adapter's encoded result.
     Returned(Vec<u8>),
     OutOfTime,
     Capacity,
-    /// The cause chain of a failed run, outermost first.
     Failed(Vec<String>),
 }
 
-/// Run `entry`, a closed `fn(Bytes) -> Bytes` adapter, on `input` with the
-/// hook executor's rules: `steps` canonical steps and one byte account of
-/// `bytes` that holds the input, activations, cleanup workspace and storage.
-/// Returns how it ended and the steps it took, never more than `steps`.
 pub fn evaluate(
     module: Module,
     entry: FuncId,
@@ -275,7 +244,6 @@ pub fn evaluate(
         ..PureInput::default()
     };
     let run = run_embedded(&module, entry, run_input, &account, &mut embed);
-    // The run's entry takes the one step the root bound adds above.
     let taken = run.instructions.saturating_add(run.steps.saturating_sub(1));
     if taken > steps {
         return (Evaluated::OutOfTime, steps);
@@ -293,7 +261,6 @@ pub fn evaluate(
     (ended, taken)
 }
 
-/// The adapter's one `Bytes` argument and its `Bytes` result.
 struct Guest {
     root: Limit,
     entry: FuncId,
@@ -319,8 +286,6 @@ impl<'m> Embed<'m> for Guest {
     }
 
     fn install(&mut self, m: &mut Machine<'m, Pure<'m>>) -> Vec<u64> {
-        // `List[u8]` is its data pointer, length and capacity; an empty list
-        // has no data block.
         let input = self.input.take().unwrap_or_default();
         let n = input.len() as u64;
         let at = m.block_with_bytes(vec![0; 24], None, 0, None);
@@ -370,7 +335,6 @@ impl<'m> Embed<'m> for Witness {
     }
 
     fn finish(&mut self, m: &Machine<'m, Pure<'m>>, destination: Option<u64>) {
-        // `data.Witness[T]` is its plan string, then its rule image string.
         let string = |at: u64| {
             let len = m.load(at + 8, 8) as usize;
             if len == 0 {
@@ -383,8 +347,6 @@ impl<'m> Embed<'m> for Witness {
     }
 }
 
-/// The invocation's byte account. Frames and cleanup workspace are charged to
-/// the root limit the run's storage is admitted against.
 struct Account<'a> {
     prices: &'a [Option<u64>],
     root: Limit,
@@ -437,7 +399,6 @@ impl<'m> Embed<'m> for Invocation<'_, '_> {
         self.sink = place(m, self.check.take());
         let entry = self.entry;
         let signature = &m.m.signatures[m.m.functions[entry.index()].signature.index()];
-        // A zero-sized occurrence passes no argument of its own.
         let places = if signature.params.len() == 2 {
             vec![value, self.sink]
         } else {
@@ -461,8 +422,6 @@ impl<'m> Embed<'m> for Invocation<'_, '_> {
     }
 }
 
-/// Install an argument image, unlinked blocks first and pointers after. The
-/// image is paid for by its canonical size, so its blocks carry no charge.
 fn place<'m>(m: &mut Machine<'m, Pure<'m>>, image: Option<Image>) -> u64 {
     let Some(mut image) = image else {
         return m.block_with_bytes(Vec::new(), None, 0, None);

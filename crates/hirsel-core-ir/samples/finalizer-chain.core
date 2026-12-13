@@ -1,11 +1,3 @@
-; LANG-19 through finalizer rows: a row with a finalizer is cleaned as step 0
-; of its row, then its fields, so a chain of such rows releases under constant
-; native stack. Chain = End | Link(Box[Chain]) carries a core finalizer that
-; only reads (FORM v1c). f0(n) builds n links, each new box taking the previous
-; root as its next (n + 1 boxes, each charged 16 as in box-chain), then drops the
-; holder. Derived by hand: every box is freed once and refunded, so the run
-; returns n with nothing used and n + 1 admissions.
-; A finalizer occupies its own activation even during mechanical cleanup.
 ; run constant activations 1: f0(0) -> stopped Activations | calls f0
 ; run constant activations 2: f0(0) -> 0
 ; run: f0(0) -> 0 | used 0
@@ -66,7 +58,7 @@ b6:
   v15: u64 = wrapping_add v8, v14
   jump b2(v15)
 b7:
-  store a0, v10                        ; refused: the holder keeps its root
+  store a0, v10
   jump b4
 }
 fn f1 = n1 g1 {

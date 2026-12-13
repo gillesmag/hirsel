@@ -1,5 +1,3 @@
-// LANG-13: all callable code takes env first; plain fits as (code, null).
-// No admission occurs, including viewed, returned and passed dynamic values.
 // expect: run checked() = 16
 // expect: run passed() = 16
 // expect: run aggregate() = 43

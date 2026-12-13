@@ -220,7 +220,6 @@ fn swizzle_32_32(key: u8) -> u64 {
     sum_bytes(b)
 }
 
-// A polynomial over independently selected table bytes, reduced modulo 2^64.
 fn sum_bytes(b: Bytes) -> u64 {
     let mut acc: u64 = 0
     for i in 0u64 .. list.len(b) {
@@ -242,7 +241,6 @@ fn tail_block() -> u64 {
     sum_bytes(output)
 }
 
-// Two splats, four adds and four back edges, then a splat, equality and bitmask.
 fn step_budget(n: u64) -> bool {
     let r = bound steps n {
         let mut sum: Simd[u8, 16] = simd.splat(0)
@@ -304,11 +302,6 @@ fn wide_sat(delta: i64) -> bool {
     simd.bitmask(simd.eq(sum, hi) & simd.eq(diff, lo)) == 15
 }
 
-// SEM-11 widening and narrowing (sem11-int-simd-2229). Each law compares the vector
-// operation with a scalar reference written from the SEM-11 text, lane by lane, at
-// both widths. Lane 0 of `a` is the seed; the other lanes hold the edges:
-// −32768 × −32768 in mulhi and in a madd pair, −1 × 1 for the sign-keeping shift, and
-// values past both ends of every pack's range, negative ones included.
 // expect: run mulhi_law(-32768) = true
 // expect: run mulhi_law(-1) = true
 // expect: run mulhi_law(32767) = true
@@ -367,7 +360,6 @@ fn product(x: i16, y: i16) -> i32 {
     wide_x * wide_y
 }
 
-// SEM-11: the top 16 bits of the exact product, the sign kept.
 fn mulhi_ref(x: i16, y: i16) -> i16 {
     int.narrow(product(x, y) >> 16)
 }
@@ -401,7 +393,6 @@ fn mulhi_law(seed: i16) -> bool {
             == 255
 }
 
-// SEM-11: a[2i] × b[2i] + a[2i+1] × b[2i+1] modulo 2^32.
 fn madd_ref(a: Inline[i16, 16], b: Inline[i16, 16]) -> Inline[i32, 8] {
     let mut r: Inline[i32, 8] = [0; 8]
     for i in 0u64 .. 8u64 {
@@ -428,8 +419,6 @@ fn madd_law(seed: i16) -> bool {
         && simd.bitmask(simd.eq(simd.madd_i16(narrow_a, narrow_b), want_narrow)) == 15
 }
 
-// Hand-derived: four −32768 lanes sum to 2^31, which wraps to −2^31 (pmaddwd gives
-// 0x80000000), and −32768 × −32768 has top half 0x4000.
 fn madd_edges() -> bool {
     let min: Simd[i16, 8] = simd.splat(-32768)
     let sum: Simd[i32, 4] = simd.splat(-2147483648)
@@ -448,7 +437,6 @@ fn clamp(x: i32, min: i32, max: i32) -> i32 {
     }
 }
 
-// SEM-11: a's lanes then b's, each clamped to the result lane's range.
 fn pack16_law(seed: i16) -> bool {
     let a = lanes_a(seed)
     let b = lanes_b()
@@ -641,7 +629,6 @@ fn pack32_law(seed: i32) -> bool {
 // expect: run lanes_i64(4) = fail Bounds
 // expect: run lanes_i64(18446744073709551615) = fail Bounds
 
-// 35 elements of u8 by a multiply-add over its width, so high and sign bits vary.
 fn seq_u8() -> List[u8] {
     let mut xs: List[u8] = list.with_capacity(35)
     let mut x: u8 = 200
@@ -652,8 +639,6 @@ fn seq_u8() -> List[u8] {
     xs
 }
 
-// SEM-11: lane i of list.lanes(xs, at) is xs[at + i], and the read fails with Bounds
-// exactly when at + 32 > len. Reaching the scalar reads out of range breaks the law.
 fn lanes_u8(at: u64) -> bool {
     let xs = seq_u8()
     let v: Simd[u8, 32] = list.lanes(xs, at)
@@ -668,7 +653,6 @@ fn lanes_u8(at: u64) -> bool {
     simd.bitmask(simd.eq(v, w)) == 4294967295
 }
 
-// 19 elements of i8 by a multiply-add over its width, so high and sign bits vary.
 fn seq_i8() -> List[i8] {
     let mut xs: List[i8] = list.with_capacity(19)
     let mut x: i8 = -128
@@ -679,8 +663,6 @@ fn seq_i8() -> List[i8] {
     xs
 }
 
-// SEM-11: lane i of list.lanes(xs, at) is xs[at + i], and the read fails with Bounds
-// exactly when at + 16 > len. Reaching the scalar reads out of range breaks the law.
 fn lanes_i8(at: u64) -> bool {
     let xs = seq_i8()
     let v: Simd[i8, 16] = list.lanes(xs, at)
@@ -695,7 +677,6 @@ fn lanes_i8(at: u64) -> bool {
     simd.bitmask(simd.eq(v, w)) == 65535
 }
 
-// 11 elements of u16 by a multiply-add over its width, so high and sign bits vary.
 fn seq_u16() -> List[u16] {
     let mut xs: List[u16] = list.with_capacity(11)
     let mut x: u16 = 200
@@ -706,8 +687,6 @@ fn seq_u16() -> List[u16] {
     xs
 }
 
-// SEM-11: lane i of list.lanes(xs, at) is xs[at + i], and the read fails with Bounds
-// exactly when at + 8 > len. Reaching the scalar reads out of range breaks the law.
 fn lanes_u16(at: u64) -> bool {
     let xs = seq_u16()
     let v: Simd[u16, 8] = list.lanes(xs, at)
@@ -722,7 +701,6 @@ fn lanes_u16(at: u64) -> bool {
     simd.bitmask(simd.eq(v, w)) == 255
 }
 
-// 19 elements of i16 by a multiply-add over its width, so high and sign bits vary.
 fn seq_i16() -> List[i16] {
     let mut xs: List[i16] = list.with_capacity(19)
     let mut x: i16 = -128
@@ -733,8 +711,6 @@ fn seq_i16() -> List[i16] {
     xs
 }
 
-// SEM-11: lane i of list.lanes(xs, at) is xs[at + i], and the read fails with Bounds
-// exactly when at + 16 > len. Reaching the scalar reads out of range breaks the law.
 fn lanes_i16(at: u64) -> bool {
     let xs = seq_i16()
     let v: Simd[i16, 16] = list.lanes(xs, at)
@@ -757,7 +733,6 @@ fn inline_i16(s: List[i16]) -> Inline[i16, 19] {
     a
 }
 
-// Lanes that differ from every element they replace: s backwards.
 fn pattern_i16(s: List[i16]) -> Inline[i16, 16] {
     let mut p: Inline[i16, 16] = [0; 16]
     for i in 0u64 .. 16u64 {
@@ -766,7 +741,6 @@ fn pattern_i16(s: List[i16]) -> Inline[i16, 16] {
     p
 }
 
-// SEM-11: inline.lanes on an Inline[i16, 19] under the list.lanes law, at an element offset.
 fn ilanes_i16(at: u64) -> bool {
     let a = inline_i16(seq_i16())
     let v: Simd[i16, 16] = inline.lanes(a, at)
@@ -781,8 +755,6 @@ fn ilanes_i16(at: u64) -> bool {
     simd.bitmask(simd.eq(v, w)) == 65535
 }
 
-// SEM-11: list.set_lanes writes element at + i from lane i and leaves every other element
-// and the length; it fails with Bounds exactly when at + 16 > len.
 fn set_i16(at: u64) -> bool {
     let s = seq_i16()
     let p = pattern_i16(s)
@@ -804,7 +776,6 @@ fn set_i16(at: u64) -> bool {
     ok
 }
 
-// SEM-11: inline.set_lanes on an Inline[i16, 19] under the list.set_lanes law.
 fn iset_i16(at: u64) -> bool {
     let s = seq_i16()
     let p = pattern_i16(s)
@@ -826,8 +797,6 @@ fn iset_i16(at: u64) -> bool {
     ok
 }
 
-// SEM-11: list.put_lanes appends lanes 0 to k - 1 as elements len to len + k - 1, and
-// fails with Bounds exactly when k > 16.
 fn put_i16(k: u64) -> bool {
     let s = seq_i16()
     let p = pattern_i16(s)
@@ -849,7 +818,6 @@ fn put_i16(k: u64) -> bool {
     ok
 }
 
-// 11 elements of u32 by a multiply-add over its width, so high and sign bits vary.
 fn seq_u32() -> List[u32] {
     let mut xs: List[u32] = list.with_capacity(11)
     let mut x: u32 = 200
@@ -860,8 +828,6 @@ fn seq_u32() -> List[u32] {
     xs
 }
 
-// SEM-11: lane i of list.lanes(xs, at) is xs[at + i], and the read fails with Bounds
-// exactly when at + 8 > len. Reaching the scalar reads out of range breaks the law.
 fn lanes_u32(at: u64) -> bool {
     let xs = seq_u32()
     let v: Simd[u32, 8] = list.lanes(xs, at)
@@ -884,7 +850,6 @@ fn inline_u32(s: List[u32]) -> Inline[u32, 11] {
     a
 }
 
-// Lanes that differ from every element they replace: s backwards.
 fn pattern_u32(s: List[u32]) -> Inline[u32, 8] {
     let mut p: Inline[u32, 8] = [0; 8]
     for i in 0u64 .. 8u64 {
@@ -893,7 +858,6 @@ fn pattern_u32(s: List[u32]) -> Inline[u32, 8] {
     p
 }
 
-// SEM-11: inline.lanes on an Inline[u32, 11] under the list.lanes law, at an element offset.
 fn ilanes_u32(at: u64) -> bool {
     let a = inline_u32(seq_u32())
     let v: Simd[u32, 8] = inline.lanes(a, at)
@@ -908,8 +872,6 @@ fn ilanes_u32(at: u64) -> bool {
     simd.bitmask(simd.eq(v, w)) == 255
 }
 
-// SEM-11: list.set_lanes writes element at + i from lane i and leaves every other element
-// and the length; it fails with Bounds exactly when at + 8 > len.
 fn set_u32(at: u64) -> bool {
     let s = seq_u32()
     let p = pattern_u32(s)
@@ -931,7 +893,6 @@ fn set_u32(at: u64) -> bool {
     ok
 }
 
-// SEM-11: inline.set_lanes on an Inline[u32, 11] under the list.set_lanes law.
 fn iset_u32(at: u64) -> bool {
     let s = seq_u32()
     let p = pattern_u32(s)
@@ -953,8 +914,6 @@ fn iset_u32(at: u64) -> bool {
     ok
 }
 
-// SEM-11: list.put_lanes appends lanes 0 to k - 1 as elements len to len + k - 1, and
-// fails with Bounds exactly when k > 8.
 fn put_u32(k: u64) -> bool {
     let s = seq_u32()
     let p = pattern_u32(s)
@@ -976,7 +935,6 @@ fn put_u32(k: u64) -> bool {
     ok
 }
 
-// 7 elements of i32 by a multiply-add over its width, so high and sign bits vary.
 fn seq_i32() -> List[i32] {
     let mut xs: List[i32] = list.with_capacity(7)
     let mut x: i32 = -128
@@ -987,8 +945,6 @@ fn seq_i32() -> List[i32] {
     xs
 }
 
-// SEM-11: lane i of list.lanes(xs, at) is xs[at + i], and the read fails with Bounds
-// exactly when at + 4 > len. Reaching the scalar reads out of range breaks the law.
 fn lanes_i32(at: u64) -> bool {
     let xs = seq_i32()
     let v: Simd[i32, 4] = list.lanes(xs, at)
@@ -1003,7 +959,6 @@ fn lanes_i32(at: u64) -> bool {
     simd.bitmask(simd.eq(v, w)) == 15
 }
 
-// 5 elements of u64 by a multiply-add over its width, so high and sign bits vary.
 fn seq_u64() -> List[u64] {
     let mut xs: List[u64] = list.with_capacity(5)
     let mut x: u64 = 200
@@ -1014,8 +969,6 @@ fn seq_u64() -> List[u64] {
     xs
 }
 
-// SEM-11: lane i of list.lanes(xs, at) is xs[at + i], and the read fails with Bounds
-// exactly when at + 2 > len. Reaching the scalar reads out of range breaks the law.
 fn lanes_u64(at: u64) -> bool {
     let xs = seq_u64()
     let v: Simd[u64, 2] = list.lanes(xs, at)
@@ -1038,7 +991,6 @@ fn inline_u64(s: List[u64]) -> Inline[u64, 5] {
     a
 }
 
-// Lanes that differ from every element they replace: s backwards.
 fn pattern_u64(s: List[u64]) -> Inline[u64, 2] {
     let mut p: Inline[u64, 2] = [0; 2]
     for i in 0u64 .. 2u64 {
@@ -1047,7 +999,6 @@ fn pattern_u64(s: List[u64]) -> Inline[u64, 2] {
     p
 }
 
-// SEM-11: inline.lanes on an Inline[u64, 5] under the list.lanes law, at an element offset.
 fn ilanes_u64(at: u64) -> bool {
     let a = inline_u64(seq_u64())
     let v: Simd[u64, 2] = inline.lanes(a, at)
@@ -1062,8 +1013,6 @@ fn ilanes_u64(at: u64) -> bool {
     simd.bitmask(simd.eq(v, w)) == 3
 }
 
-// SEM-11: list.set_lanes writes element at + i from lane i and leaves every other element
-// and the length; it fails with Bounds exactly when at + 2 > len.
 fn set_u64(at: u64) -> bool {
     let s = seq_u64()
     let p = pattern_u64(s)
@@ -1085,7 +1034,6 @@ fn set_u64(at: u64) -> bool {
     ok
 }
 
-// SEM-11: inline.set_lanes on an Inline[u64, 5] under the list.set_lanes law.
 fn iset_u64(at: u64) -> bool {
     let s = seq_u64()
     let p = pattern_u64(s)
@@ -1107,8 +1055,6 @@ fn iset_u64(at: u64) -> bool {
     ok
 }
 
-// SEM-11: list.put_lanes appends lanes 0 to k - 1 as elements len to len + k - 1, and
-// fails with Bounds exactly when k > 2.
 fn put_u64(k: u64) -> bool {
     let s = seq_u64()
     let p = pattern_u64(s)
@@ -1130,7 +1076,6 @@ fn put_u64(k: u64) -> bool {
     ok
 }
 
-// 7 elements of i64 by a multiply-add over its width, so high and sign bits vary.
 fn seq_i64() -> List[i64] {
     let mut xs: List[i64] = list.with_capacity(7)
     let mut x: i64 = -128
@@ -1141,8 +1086,6 @@ fn seq_i64() -> List[i64] {
     xs
 }
 
-// SEM-11: lane i of list.lanes(xs, at) is xs[at + i], and the read fails with Bounds
-// exactly when at + 4 > len. Reaching the scalar reads out of range breaks the law.
 fn lanes_i64(at: u64) -> bool {
     let xs = seq_i64()
     let v: Simd[i64, 4] = list.lanes(xs, at)

@@ -1,6 +1,4 @@
 // expect: accept
-// MEM-6: a `T in a` stores into a slot typed `T in r` when `a` outlives `r`: a signature
-// region outlives a local one, and an outer block's region outlives an inner one.
 type Token[in src] {
     text: Text in src,
     line: u32

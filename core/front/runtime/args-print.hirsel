@@ -1,4 +1,3 @@
-// Native oracle: argv alpha, beta, empty gives stdout alphabeta, empty stderr, exit 0.
 pub fn main(a: Args, out: Stdout) -> Result[(), Exit] {
     if args.len(a) != 3u64 {
         return Error(Exit(status: 1))

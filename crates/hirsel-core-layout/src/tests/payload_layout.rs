@@ -1,13 +1,5 @@
 use super::*;
 
-/// Bug: a niche layout that is not the payload's own size (the tag still reserved),
-/// a niche taken from a type with no spare values, or a charge derived from the
-/// niche layout (#72: charges stay "8 plus the largest payload", MEM-24). By the
-/// niche table: a Box's null makes `Option[Box]` 8 bytes, charged 8 + 8 = 16; a
-/// String's capacity word makes `Option[String]` 24; u64 and u8 have none, so a u8
-/// tag at 0 and the payload at the payload's alignment: 16 and 2. A node of three
-/// u64s and two `Option[Arc[Node]]` links is 3 × 8 + 2 × 16 = 56 bytes tagged and
-/// 3 × 8 + 2 × 8 = 40 with niches.
 #[test]
 fn a_one_payload_variant_takes_its_payloads_size_and_keeps_its_charge() {
     let shapes = [

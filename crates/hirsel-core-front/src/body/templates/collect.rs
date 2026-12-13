@@ -1,17 +1,11 @@
-//! Collect the substitution and signature recipes for a checked body or adapter.
 use super::*;
 
-/// The PROG-9 texts a generic body renders once per instance: each described
-/// function's identity, and each `code.type_text` whose type names the body's
-/// type parameters.
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct IdentityRecipes {
     pub functions: BTreeMap<FuncId, crate::identity::DescriptorRecipe>,
     pub type_texts: BTreeMap<AddressId, crate::identity::DescriptorRecipe>,
 }
 
-/// A symbolic layout row. Tuples and structural variants take the scope of
-/// their fields when the instance closes their type parameters.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct TypeRecipe {
     pub name: NameRecipe,
@@ -91,8 +85,6 @@ impl Cx<'_, '_, '_> {
                 signatures.entry(id).or_insert_with(|| abi.clone());
             }
         }
-        // A numeric family admits only its scalars. Each family has uniform
-        // bounds, so one representative of each can witness an allowed argument.
         let admits_arguments = self.fd.generics.iter().all(|generic| {
             generic.bounds & (INTEGER | FLOAT) == 0
                 || [Scalar::U64, Scalar::F64].into_iter().any(|scalar| {
@@ -121,16 +113,12 @@ impl Cx<'_, '_, '_> {
     }
 }
 
-/// Whether instance `key` names a template's rigid parameter (`$i`).
 fn rigid(module: &Module, key: &InstanceKey) -> bool {
     key.arguments
         .iter()
         .any(|t| module.types[t.index()].name.contains('$'))
 }
 
-/// A shape at a template's rigid parameters (`$i`) is dead once substituted; its
-/// finalizer's or clone body's rigid instance must not become a dependency of the
-/// unit. Closures are taken only after this clear.
 pub(super) fn clear_rigid(module: &mut Module) {
     let rigid = |module: &Module, f: Option<FuncRef>| {
         f.is_some_and(|f| {
@@ -157,8 +145,6 @@ pub(super) fn clear_rigid(module: &mut Module) {
 }
 
 impl Emitter {
-    /// Record semantic name parts for symbolic layout rows once, including a generic
-    /// declaration's substituted fields. Closed names remain literal text.
     pub(in crate::body) fn remember_generic_types(
         &mut self,
         p: &Program,
@@ -226,9 +212,6 @@ impl Emitter {
                 })
                 .max()
                 .unwrap_or(0);
-            // Preserve semantic exclusions (views, callables, resource payloads) before
-            // layout erases a view to the bytes of its referent. Parameters are optimistic
-            // here; the closed recipe checks their actual codec makers during fill.
             let possible =
                 crate::decls::has_bounds(&p.decls, t, ty, &vec![crate::decls::CODEC; arity])
                     & crate::decls::CODEC

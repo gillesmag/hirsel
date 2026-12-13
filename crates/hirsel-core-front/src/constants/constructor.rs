@@ -102,8 +102,6 @@ impl ConstCx<'_, '_> {
         if !labelled && fields.len() != args.len() {
             return self.fail(n, "constant constructor argument count differs");
         }
-        // LANG-9: a manifest constant labels each field (it has no local to pun), in any
-        // order; its operands are evaluated as written and set by declared ordinal.
         let operands: Vec<Operand<'_>> = args
             .iter()
             .map(|&arg| {
@@ -144,8 +142,6 @@ impl ConstCx<'_, '_> {
                 return None;
             }
         };
-        // LANG-12: without an expected type, the payloads fix the type arguments in
-        // order; each payload whose field type is already closed is checked against it.
         let mut type_args: Vec<Option<TyId>> = match ty.map(|ty| self.p.types.kind(ty)) {
             Some(TyKind::Adt(_, xs)) => xs.iter().copied().map(Some).collect(),
             _ => vec![None; decl.generics.len()],

@@ -1,16 +1,3 @@
-//! Slot extents and frame homes (crate docs, "Values, slots and addresses"). A
-//! slot's storage is in use from a `StorageLive` to the `StorageDead` that ends it;
-//! a use after the end is ill formed (`use_after_end`, which wf runs).
-//!
-//! [`share_slots`] gives slots of one type whose needed ranges never meet one
-//! home, so a frame is bounded by what is needed at once rather than by how many
-//! slots a body names. The driver runs it on each body just before an engine
-//! sees the module; stored bodies and object keys are the unmerged IR.
-//!
-//! A use of a slot is an instruction or terminator naming an address based on it,
-//! or a pointer value made from such an address in this body (through `pointer`,
-//! value-based addresses and block parameters). A slot a pointer into may leave
-//! the body through, or a `lend` copy reads from or writes into, is never shared.
 use crate::*;
 use std::collections::{HashMap, HashSet};
 
@@ -39,19 +26,14 @@ pub use needed::place_slots;
 pub(crate) use needed::slot_conflicts;
 use needed::{anchored_views, needed_ranges, targets};
 
-/// A point of a body: block, and the instruction index in it (the block's length
-/// is its terminator).
 pub(crate) type Point = (u32, u32);
 
-/// Each slot's begin, end and use points.
 pub(crate) struct Slots {
     pub lives: Vec<Vec<Point>>,
     pub deads: Vec<Vec<Point>>,
     pub uses: Vec<Vec<Point>>,
 }
 
-/// The slots each value and address may point into, through `pointer`,
-/// value-based addresses and block parameters (names as in [`operands`]).
 fn provenance(b: &Body, signatures: &[Signature]) -> Vec<Vec<u32>> {
     provenance_with_result(b, signatures, None)
 }
@@ -78,10 +60,6 @@ fn provenance_with_formals(
     .expect("a walk over a built module is never refused")
 }
 
-/// What a pass that moves slots needs to know of them: each slot's use points
-/// (`Slots::uses`), the slots each name may point into ([`provenance`]), and
-/// the slots whose address leaves what provenance follows, as in
-/// [`scoped_slots`] (a `mut` loan to a call with results counts as leaving).
 pub(crate) struct SlotFacts {
     pub uses: Vec<Vec<Point>>,
     pub from: Vec<Vec<u32>>,
@@ -97,12 +75,10 @@ pub(crate) fn slot_facts(b: &Body, signatures: &[Signature]) -> SlotFacts {
     }
 }
 
-/// Each slot's `StorageLive`, `StorageDead` and use points.
 pub(crate) fn slots(b: &Body, signatures: &[Signature]) -> Slots {
     slots_with(b, &provenance(b, signatures))
 }
 
-/// Each slot's `StorageLive`, `StorageDead` and use points, given the body's [`provenance`].
 fn slots_with(b: &Body, from: &[Vec<u32>]) -> Slots {
     let k = b.slots.len();
     let mut out = Slots {
@@ -146,9 +122,6 @@ fn slots_with(b: &Body, from: &[Vec<u32>]) -> Slots {
     out
 }
 
-/// For each block, the blocks control enters it from and how much of each ran
-/// before: the whole block for a terminator edge, the instructions before the
-/// failing one for a failure edge.
 fn predecessors(b: &Body) -> Vec<Vec<Point>> {
     let mut preds = vec![vec![]; b.blocks.len()];
     for (bi, blk) in b.blocks.iter().enumerate() {
@@ -165,21 +138,11 @@ fn predecessors(b: &Body) -> Vec<Vec<Point>> {
     preds
 }
 
-/// The first use of a slot on a path where its last `StorageLive` or
-/// `StorageDead` is a `StorageDead`, as (use point, slot).
 pub(crate) fn use_after_end(b: &Body, signatures: &[Signature]) -> Option<(Point, usize)> {
     use_after_end_with_budget(b, signatures, &crate::decode::DecodeBudget::built().debit())
         .expect("a walk over a built module is never refused")
 }
 
-/// Merges slots of one declared type whose needed ranges never meet. A slot is
-/// needed at a point when some path reaches the point from an access of it and
-/// goes on to another (its `StorageLive`, `StorageDead` and uses are accesses;
-/// failure edges count, at block grain). A slot a pointer may leave the body
-/// through keeps its own home. A home that takes another slot keeps its
-/// `StorageLive`s and drops its `StorageDead`s, so no end of one slot ends a
-/// slot sharing its home. First fit in slot order: the same body always gives
-/// the same result.
 pub fn share_slots(b: &mut Body, signatures: &[Signature]) {
     let k = b.slots.len();
     let mut types = HashSet::new();
@@ -195,8 +158,6 @@ pub fn share_slots(b: &mut Body, signatures: &[Signature]) {
             escapes[slot.index()] = true;
         }
     }
-    // Candidates: slots that keep no address past the body and have a partner of
-    // their type. Only they are tracked; every other slot keeps its home.
     let mut count: HashMap<PlaceTy, u32> = HashMap::new();
     for s in (0..k).filter(|&s| !escapes[s]) {
         *count.entry(b.slots[s]).or_default() += 1;
@@ -211,8 +172,6 @@ pub fn share_slots(b: &mut Body, signatures: &[Signature]) {
     let ranges = needed_ranges(b, &from, &candidates);
     let mut map: Vec<u32> = (0..k as u32).collect();
     let mut shared = vec![false; k];
-    // Each home's needed ranges, disjoint and sorted by (block, from); indexed by
-    // the home's candidate number.
     let mut occupied: Vec<Vec<(u32, u32, u32)>> = vec![vec![]; n];
     let mut classes: HashMap<PlaceTy, Vec<u32>> = HashMap::new();
     for (c, &s) in candidates.iter().enumerate() {
@@ -245,7 +204,6 @@ pub fn share_slots(b: &mut Body, signatures: &[Signature]) {
     if !shared.iter().any(|&x| x) {
         return;
     }
-    // Renumber the slots that remain, in order.
     let mut index = vec![u32::MAX; k];
     let mut kept = vec![];
     for s in 0..k {
@@ -284,24 +242,11 @@ pub fn share_slots(b: &mut Body, signatures: &[Signature]) {
     b.slots = kept;
 }
 
-/// Slots a pointer into may outlive the body's names: a pointer made from an
-/// address based on the slot that is stored, computed with, passed to a call
-/// other than as its destination, branched on or returned.
-/// How [`escaping`] treats a slot's address passed to a call.
 #[derive(Clone, Copy, PartialEq)]
 enum Loans {
-    /// Every address passed to a call escapes.
     Escape,
-    /// A loan to a direct call lasts the call (crate docs, "Loans").
     Direct,
-    /// As `Direct`, and so does the destination loan of a channel receive:
-    /// the engine writes the item into it during the call and keeps no
-    /// pointer to it after, and its result is a flag, not a place.
     Scoped,
-    /// As `Scoped`, and every loan lasts its call, an indirect one's too: a
-    /// by-address parameter's loan is its signature's (crate docs, "Loans").
-    /// A `mut` loan stays held only by a pointer result, or by a destination
-    /// its signature anchors on that parameter.
     Typed,
 }
 
@@ -350,8 +295,6 @@ fn escaping(
                     || loans != Loans::Escape && matches!(site.callee, Callee::Direct(_))
                     || loans == Loans::Typed
                         && matches!(site.callee, Callee::Indirect(_) | Callee::Closure(_));
-                // A `mut` loan to a call with results may leave a result
-                // anchored to the place (crate docs, "Loans", Ruling 7).
                 let anchored =
                     !received && sig.is_some_and(|g| g.dest.is_some() || !g.results.is_empty());
                 let skip = usize::from(matches!(site.callee, Callee::Closure(_)));
@@ -425,8 +368,6 @@ fn escaping(
                 }
             }
             _ => {
-                // An address operand reads or writes the slot's bytes; a value
-                // operand carrying a pointer into it carries the pointer on.
                 for name in operands(b, inst).0 {
                     if name < n {
                         mark(name);
@@ -465,34 +406,6 @@ pub(crate) fn result_provenance(
     (from, escapes)
 }
 
-/// Slots whose storage an engine may end at `StorageDead` and begin, unwritten,
-/// at `StorageLive` (LLVM lifetime markers), so that slots never in use at once
-/// share frame bytes whatever their types. A slot qualifies when its address
-/// leaves the body only as a loan whose extent is the call: to a direct call
-/// (crate docs, "Loans"), but not as a `mut` loan to one with results, which
-/// may stay anchored to the place; or as a channel receive's destination. And
-/// every use must follow a `StorageLive` on every path from the entry, failure
-/// edges included.
-///
-/// A qualifying slot also ends where it stops being needed
-/// ([`ScopedSlots::ends_at_entry`], [`ScopedSlots::ends_after`]): at a point
-/// from which no path reaches a use of it before its next `StorageLive` or
-/// `StorageDead`, failure edges included. Every access of the slot is one of
-/// its uses, and no use follows a `StorageDead` without a new `StorageLive`
-/// (wf), so nothing reaches its bytes while it is ended. The exception is a
-/// slot lent `view` to a call with a pointer result or a destination: the
-/// result may be anchored to the place (OWN-20) and its uses are not the
-/// slot's, so that slot ends only at its `StorageDead`s.
-///
-/// Last, no `StorageLive` of a slot may be reached while it is live. A slot
-/// that ends where it stops being needed meets this always, since a
-/// `StorageLive` is no use. It matters because wf counts a `mut` loan, a
-/// `pointer` and any overlapping store as a write of the whole place: a slot
-/// begun again while live would let a read after the begin reach bytes from
-/// before it, where an engine that begins it unwritten has none.
-///
-/// The result also holds the slots that may be live at each block's entry, so
-/// an engine ends at a return only the scoped slots that may be live there.
 pub fn scoped_slots(b: &Body, signatures: &[Signature]) -> ScopedSlots {
     let k = b.slots.len();
     let words = k.div_ceil(64);
@@ -516,26 +429,16 @@ pub fn scoped_slots(b: &Body, signatures: &[Signature]) -> ScopedSlots {
         }
     }
     let bit = |s: usize| (s / 64, 1u64 << (s % 64));
-    // The slots each point uses.
     let mut used: HashMap<Point, Vec<usize>> = HashMap::new();
     for s in (0..k).filter(|&s| out[s]) {
         for &p in &slots.uses[s] {
             used.entry(p).or_default().push(s);
         }
     }
-    // A result anchored to a `view` argument (OWN-20) may point into the lent
-    // place, and provenance does not follow call results: a slot lent `view`
-    // to a call whose results include a pointer, or that has a destination,
-    // ends only at its `StorageDead`s. A `mut` loan to such a call already
-    // escapes (Ruling 7), and a `take` place is consumed.
     let anchored = anchored_views(b, signatures, &from);
     let early: Vec<bool> = out.iter().zip(&anchored).map(|(&o, &a)| o && !a).collect();
     let mut ends = storage_ends(b, &early, &used, words);
-    // Live on every path into each block (`must`, a meet) and on some path
-    // (`may`, a join).
     let (must, may) = live_at_entry(b, words, &ends);
-    // The ends were placed against what may be live without them; keep only
-    // those at blocks a slot may reach live.
     for (e, m) in ends.entry.iter_mut().zip(&may) {
         *e &= m;
     }
@@ -587,11 +490,6 @@ pub fn scoped_slots(b: &Body, signatures: &[Signature]) -> ScopedSlots {
     }
 }
 
-/// Where each slot of `candidates` stops being needed: no path from the point
-/// reaches a use of it (`used`) before a `StorageLive` or `StorageDead` of it.
-/// An end is placed only where the slot may be live, right after the
-/// instruction past which it stops being needed, or at the entry of a block
-/// that does not need it.
 fn storage_ends(
     b: &Body,
     candidates: &[bool],
@@ -618,9 +516,6 @@ fn storage_ends(
             state[w] |= m;
         }
     };
-    // Needed before each of block `bi`'s points, given what each block needs
-    // at its entry: `at[j]` before instruction `j`, `at[len]` before the
-    // terminator. A failure edge leaves before its instruction.
     let walk = |bi: usize, need: &[u64], at: &mut Vec<Vec<u64>>| {
         let insts = b.blocks[bi].insts.get(&b.insts).unwrap_or_default();
         let mut state = vec![0u64; words];
@@ -662,7 +557,6 @@ fn storage_ends(
             }
         }
     }
-    // Walk forward keeping what may be live within what is needed.
     let (_, may) = live_at_entry(b, words, &ends);
     for bi in 0..nb {
         walk(bi, &need, &mut at);
@@ -702,8 +596,6 @@ fn storage_ends(
         }
     }
     ends.after.sort_unstable();
-    // An end lets a later begin take the bytes; where no `StorageLive` can
-    // follow, the slot may as well last to the return, which ends it anyway.
     let begins = |i: &Inst| matches!(i, Inst::StorageLive { slot } if candidates[slot.index()]);
     let mut ahead = vec![false; nb];
     let mut changed = true;
@@ -746,9 +638,6 @@ fn storage_ends(
     ends
 }
 
-/// The ends [`storage_ends`] places: at each block's entry, `words` words per
-/// block, and after instructions, as (instruction index in the body, slot)
-/// sorted by index.
 struct Ends {
     entry: Vec<u64>,
     after: Vec<(u32, u32)>,
@@ -764,10 +653,6 @@ impl Ends {
     }
 }
 
-/// Slots that hold one scalar and are reached only by whole-place reads and
-/// stores through unstepped addresses of their own: no step, derived address,
-/// `pointer`, call argument, copy or other use. An engine keeps such a slot in a
-/// register, so it holds no frame bytes to share and needs no storage markers.
 fn register_slots(b: &Body) -> Vec<bool> {
     let n = b.values.len();
     let mut out: Vec<bool> = b
@@ -775,7 +660,6 @@ fn register_slots(b: &Body) -> Vec<bool> {
         .iter()
         .map(|t| matches!(t, PlaceTy::Value(_)))
         .collect();
-    // The slot each address is the bare home of, if any.
     let home: Vec<Option<usize>> = b
         .addresses
         .iter()
@@ -812,19 +696,14 @@ fn register_slots(b: &Body) -> Vec<bool> {
     out
 }
 
-/// [`scoped_slots`]'s answer.
 pub struct ScopedSlots {
-    /// Whether each slot is scoped.
     pub slots: Vec<bool>,
     words: usize,
-    /// The slots live on some path into each block, `words` words per block;
-    /// empty when the body begins no slot.
     may: Vec<u64>,
     ends: Ends,
 }
 
 impl ScopedSlots {
-    /// No scoped slot among `k`.
     pub fn none(k: usize) -> Self {
         ScopedSlots {
             slots: vec![false; k],
@@ -836,8 +715,6 @@ impl ScopedSlots {
             },
         }
     }
-    /// The scoped slots whose storage ends at `block`'s entry, before its first
-    /// instruction, one bit per slot.
     pub fn ends_at_entry(&self, block: usize) -> Vec<u64> {
         if self.ends.entry.is_empty() {
             return vec![0; self.words];
@@ -854,12 +731,9 @@ impl ScopedSlots {
             })
             .collect()
     }
-    /// The scoped slots whose storage ends right after the body's instruction
-    /// `index`.
     pub fn ends_after(&self, index: usize) -> impl Iterator<Item = usize> + '_ {
         self.ends.after(index).filter(|&s| self.slots[s])
     }
-    /// The slots that may be live at `block`'s entry, one bit per slot.
     pub fn may_live_at(&self, block: usize) -> Vec<u64> {
         if self.may.is_empty() {
             return vec![0; self.words];
@@ -868,19 +742,8 @@ impl ScopedSlots {
     }
 }
 
-/// Each block's slots live at its entry, as bit sets of `words` words: live on
-/// every incoming path (`must`) and on some (`may`). `StorageLive` begins a
-/// slot, `StorageDead` ends it, and a failure edge leaves before its failing
-/// instruction.
-///
-/// Each block is read once into its exits: a target and the slots begun and
-/// ended on the way from the block's entry to that edge, so the set leaving
-/// along it is `(entry & !ended) | begun`. A worklist then revisits a block
-/// only when its entry set changes.
 fn live_at_entry(b: &Body, words: usize, ends: &Ends) -> (Vec<u64>, Vec<u64>) {
     let nb = b.blocks.len();
-    // `marks` holds (begun, ended) pairs of `words` words each; every exit
-    // names the pair in force when it leaves.
     let mut marks: Vec<u64> = Vec::new();
     let mut exits: Vec<Vec<(usize, usize)>> = Vec::with_capacity(nb);
     for bi in 0..nb {

@@ -49,8 +49,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         result
     }
 
-    /// LANG-18: apply a `?=>` path mapper `m` to the error payload `value` of type
-    /// `error`, as the call `m(take x)` checked against `expect(mapped)`.
     pub(super) fn apply_mapper(
         &mut self,
         n: NodeId,
@@ -67,7 +65,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let result = self.call_inner(n, mapper, target, &[n], expect(mapped), &mut scratch);
         self.diagnostic_callee = previous;
         self.call_scratch.push(scratch);
-        // A refused mapper leaves its argument unread; it is not owned here.
         self.mapped_error = None;
         self.destination = destination;
         result
@@ -129,7 +126,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             Some(Target::Definition(id)) => match p.by_definition[id.0 as usize].as_ref() {
                 Some(Def::Fn(f)) => *f as usize,
                 Some(Def::Type(d)) => return self.construct_record(n, *d, want),
-                // A constant is a value, so use the ordinary callable type check.
                 None => return self.call_value(n, callee, args, false, None, scratch),
             },
             Some(Target::Missing) => {
@@ -150,7 +146,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
         let source_function = f;
         let (f, reflect) = self.pack_call_overload(f, want);
-        // Reflection's private slot is the handle, not the source declaration's F.
         let reflect_pin = if reflect && f != source_function && !types.is_empty() {
             scratch.checked[0] = false;
             scratch.found[0].take()
@@ -183,7 +178,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
         self.calls_marked(f, n);
         if flags & crate::FN_CALLABLE_HAS_ERROR != 0 {
-            // The callee's signature owns the diagnostic.
             self.inherited_refusal = true;
             self.halt();
             return (ERROR, None);
@@ -194,7 +188,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             self.builtin_use(f, n);
             return self.assert_message(cond, message, n);
         }
-        // MEM-4: `emit(take w, x)` writes the literal `x` in place; it is a form.
         if flags & crate::FN_CORE_EMIT != 0 {
             self.builtin_use(f, n);
             return self.emit_form(n, f, args, want, &mut scratch.found);
@@ -211,8 +204,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         if flags & crate::FN_CORE_CODE_CALLABLE != 0 {
             self.flow_callable(n);
         }
-        // A result rooted in a Region parameter is rooted in the region its argument
-        // names (MEM-6); `rooted` lists those parameters.
         if !g.region_anchors.is_empty() {
             let unrooted = g.region_anchors.iter().any(|&r| {
                 matches!(self.t.kind(r), TyKind::Region(Root::Parameter(i))
@@ -235,9 +226,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             );
             return (ERROR, None);
         }
-        // LANG-11: one argument per parameter; a missing one is refused at the call's
-        // `)`, an extra one at the first extra argument. A missing capability is CAP-1:
-        // authority is reached only through a capability argument.
         if args.len() < g.params.len() {
             self.refuse_missing_call_arguments(n, g, args.len());
             return (ERROR, None);
@@ -312,14 +300,12 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.call_seq += 1;
         let call = self.call_seq;
         let holds = self.freezes.len();
-        // The expected result fixes what it can before argument inference (LANG-11).
         if let Some(w) = want {
             if let Some(result) = self.expected_part(g.result, w) {
                 self.unify_rooted(result, w.ty, found, roots);
             }
             self.determined(f, found, checked, n, n);
         }
-        // With no width from context, retain the original u64 word read.
         if matches!(found.as_slice(), [None]) && flags & crate::FN_CORE_LIST_WORD != 0 {
             found[0] = Some(scalar(Scalar::U64));
         }
@@ -356,13 +342,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             };
             let e = match (self.kind(a), g.params[i].bytes) {
                 (NodeKind::LabelledArgument, _) => {
-                    // The resolver already refuses labels on ordinary calls (LANG-9).
                     self.halt();
                     continue;
                 }
                 (NodeKind::BytesArgument, true) => self.kids(a)[0],
-                // A missing or extra mark is refused at the argument (OWN-7); the
-                // argument is still typed against its parameter.
                 (NodeKind::BytesArgument, false) => {
                     let mode = g.params[i].mode.keyword();
                     let message = "this parameter takes no `bytes` mark";
@@ -418,8 +401,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             if let Some(contextual) = contextual {
                 fixed = fixed.or_else(|| self.known_rooted(pt, contextual, roots));
             }
-            // A bracket literal may admit storage. Emit it in argument order
-            // once sibling discovery has supplied its expected element type.
             if fixed.is_none() && reflect_pin.is_none() && self.defer_call_argument(e) {
                 later.push((i, e));
                 continue;
@@ -497,8 +478,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                             },
                             e,
                         );
-                        // Inference fixed the target; a type check alone does not
-                        // turn an eight-byte code word into its scoped carrier.
                         if !anchored && self.plain_view(at, inferred) {
                             v = self.read_plain_view(inferred, v, e);
                         }
@@ -532,7 +511,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 }
             }
         }
-        // A refused argument could have fixed the type of a deferred literal.
         let argument_refused = self.out.refusals.len() != prior_refusals;
         if argument_refused {
             self.explain_nested_results(prior_refusals, n, g, args, want, !types.is_empty());
@@ -568,7 +546,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
         let mut undetermined = open_type_parameters(g, found).next().is_some();
         let discovering = undetermined && self.defer_for_call_context();
-        // Let sibling arguments and arms fix the expected type before defaulting clone's result.
         if !discovering
             && flags & crate::FN_CORE_CLONE != 0
             && g.path.0.name == "clone"
@@ -577,14 +554,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             *result = Some(*source);
             undetermined = false;
         }
-        // Region generics are erased from the instance identity and may remain unconstrained when
-        // they occur in neither a parameter nor the result. Preserve their generic roots for the
-        // signature while refusing only open type generics (LANG-12).
         tys.extend(found.iter().enumerate().map(|(i, s)| {
             s.or_else(|| g.generics[i].region.then(|| self.t.mk(generic_arg(g, i))))
                 .unwrap_or(ERROR)
         }));
-        // A surrounding call keeps the refused result's shape for LANG-12 only.
         if undetermined && !discovering {
             if !self.broken {
                 self.refuse_open_type_parameters(
@@ -597,11 +570,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 self.carry_open_call(n, g, args, found);
             }
         }
-        // The call completes: its arguments' holds end, except an argument the scoped
-        // result is anchored to. A view argument stays frozen, and a `mut` argument's
-        // loan becomes a freeze in this same step, before any later sibling is
-        // checked; both last for the result's extent, whatever variant it holds
-        // (OWN-10, OWN-11, OWN-20). A call that fails delivers no result, so no freeze outlives it.
         let anchors = &g.anchors;
         self.scalar_kept_views(holds, call, anchors);
         self.unfreeze(holds, |h| match h {
@@ -635,9 +603,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             self.refuse("MEM-17", n, why);
             return (result, None);
         }
-        // `int.work_steps` is MEM-30's work charge, lowered with the core values.
         let builtin = flags & crate::FN_CORE_BUILTIN_INTRINSIC != 0;
-        // A prefetch never fails, so it takes no step (MEM-30).
         if flags & crate::FN_CORE_PREFETCH == 0 {
             self.source_step(n);
         }
@@ -695,9 +661,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         (result, v)
     }
 
-    /// Check argument `e` for a parameter of mode `mode` and type `pt` when its mode
-    /// decides how (OWN-7): a `mut` loan, a place viewed or moved. False when `e` is an
-    /// ordinary value, checked by the caller.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn argument(
         &mut self,
@@ -729,7 +692,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         match mode {
             Mode::Mut => {
                 if unary != Some("mut") {
-                    // Refused as written; a place here is neither read nor moved.
                     if !matches!(self.place(e), Ok(Some(_)) | Err(())) {
                         let _ = self.expr(e, None);
                     }
@@ -811,7 +773,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 true
             }
             Mode::View if unary == Some("view") => {
-                // An explicit view where the parameter views anyway.
                 let (t, v) = self.expr(e, None);
                 let t = match self.t.kind(t) {
                     TyKind::View(x)
@@ -821,7 +782,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     }
                     _ => t,
                 };
-                // A plain parameter takes the value the view reads (OWN-7).
                 *val = match self.rep(t) {
                     Ok(Rep::Scalar(_)) => self.read_plain_view(t, v, e),
                     _ => v,
@@ -878,7 +838,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                         .is_some();
                 let ty = at.ty;
                 self.flow_expression(e, ty);
-                // An anchored result may carry this aggregate's address past the call.
                 let lend = anchored && mode == Mode::View && self.anchor_storage(ty);
                 if lend
                     || (projected && (self.is_view(ty) || !self.copies(ty)))
@@ -898,8 +857,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                         self.emit_place(at, e)
                     };
                 } else if self.copies(ty) {
-                    // A copyable value is copied (OWN-7), unless the call reads its place
-                    // directly (`direct_call`); a scalar is read first (OWN-9).
                     self.copy_argument(at, call, e);
                     *val = match self.rep(ty) {
                         Ok(Rep::Place(id))
@@ -919,7 +876,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     self.refuse_compared("OWN-7", e, "unmarked", "take", message);
                     return true;
                 } else {
-                    // A bare place for an unmarked parameter is a view for the call.
                     self.use_place(at, Use::View(Hold::CallView(call, i as u32)), e);
                     *val = self.viewed_place(at, e);
                 }
@@ -958,10 +914,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             _ => false,
         }
     }
-    /// Find type arguments from one argument type; false when one is found twice
-    /// differently (LANG-11). A mismatch elsewhere is the argument's own refusal.
-    /// LANG-12: a type argument that lacks a bound its parameter declares is refused at
-    /// the argument or result that determined it; `checked` marks those already seen.
     pub(super) fn determined(
         &mut self,
         f: usize,
@@ -985,14 +937,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 self.refuse("FFI-6", use_site, message);
                 return;
             }
-            // MEM-29 holds at every call, also for a parameter absent from the result.
             if crate::element::parameter(&p.fns[f].path, i) && self.element_refused(n, t) {
                 return;
             }
             if !p.fns[f].generics[i].region && self.type_kind(t) == Kind::Scoped {
-                // OWN-19: only a user-declared generic refuses a scoped type argument. A
-                // core operation takes one, unless its signature would make the scoped
-                // value an element of a collection or a field of a non-scoped type.
                 let g = &p.fns[f];
                 let core = g.path.package_is("core", "1");
                 if !core
@@ -1165,8 +1113,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Ok(())
     }
 
-    /// SEM-1/2 numeric operations use the scalar FORM instructions. Wrapping and
-    /// checked arithmetic never use an ordinary failing arithmetic instruction.
     pub(super) fn intrinsic(
         &mut self,
         f: usize,
@@ -1177,7 +1123,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.builtin_use(f, n);
         let g = &self.p.fns[f];
         if g.path.0.modules == ["core"] && g.path.0.name == "fail" {
-            // `fail(msg)` raises with the message it takes (FORM `raise fail`).
             let Some(string) = self.p.core_decl("String") else {
                 self.gap(n, "fail without the prelude's String is not built");
                 return None;
@@ -1189,8 +1134,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 return None;
             }
             let address = self.address(AddressBase::Value(msg), &[], PlaceTy::Declared(id), n);
-            // The message moves into the cause: the raise's cleanup must not clean it too
-            // (that cleanup ran its storage's free twice, once here and once with the Causes).
+            // The message moves into the cause: the raise's cleanup must not clean it too.
             self.consume(vals[0], n);
             let cleanup = self.fail_to(n);
             self.end(
@@ -1284,8 +1228,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             }
         }
     }
-    /// `char.to_u32` widens a char to its code point; `char.from_u32` narrows a u32 to
-    /// a char, flagged exactly when it is a Unicode scalar value (FORM #57).
     fn char_convert(
         &mut self,
         from_u32: bool,
@@ -1408,7 +1350,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         );
         result
     }
-    /// The overflow flag decides which ordinary Option variant is constructed.
     pub(super) fn numeric_option(
         &mut self,
         ty: TyId,

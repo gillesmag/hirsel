@@ -13,7 +13,7 @@ fn bad_result() { let f: fn(u64) -> bool = value }
 fn bad_waits(f: fn() waits) { f() }
 
 // The refusal names the expected and the found signature and the first part that
-// differs: a parameter by position, the result, the marks or the kind. Bug: a
+// differs: a parameter by position, the result, the marks or the kind. A
 // `Fold.apply` whose result type changed was refused without either signature.
 type Fold { apply: StaticFn[fn(mut u64, u64) -> Result[u64, ()]] }
 fn old_apply[E](mut n: u64, e: E) -> Result[(), ()] { n += 1; Ok(()) }

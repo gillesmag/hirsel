@@ -1,7 +1,6 @@
 use super::*;
 
 impl<const BORROWED: bool> Parser<'_, BORROWED> {
-    /// Field defaults admit scalar literals and the absent Option value.
     pub(super) fn field_default(&mut self) -> Parsed<NodeId> {
         let s = self.pos;
         if self.at(sym::NONE_VARIANT) {

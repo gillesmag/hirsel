@@ -1,4 +1,3 @@
-// Cancellation CLOSE consumes the file exactly once, including on its failure edge.
 fn child(take f: HostFile) -> u64 waits {
     result.unwrap(host.close(take f))
     7u64

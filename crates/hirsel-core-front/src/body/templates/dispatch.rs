@@ -5,17 +5,12 @@ pub struct GenericCall {
     pub operation: Option<CallOperation>,
     pub dictionaries: Vec<NameRecipe>,
 }
-/// A generic body's call whose callee is chosen by its instance's type arguments.
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub enum CallOperation {
-    /// Key glue `op` at the row: derived where it is materialised, or inline.
     Key(key_glue::KeyOp, TypeId),
-    /// `std.codec.of[T]()` at T's row: the call is of T's codec maker ([`codec_maker`]).
     CodecOf(TypeId),
     KeyCodecOf(TypeId),
-    /// `list.sort_ordered` selects a core source body at the element type.
     OrderedSort,
-    /// `list.sort_stable` at an element its `List` cleans sorts an index permutation.
     StableSort,
 }
 
@@ -40,7 +35,6 @@ fn ordered_sort_integer(module: &Module, ty: TypeId) -> bool {
 }
 
 impl Cx<'_, '_, '_> {
-    /// The concrete type must select the same radix body in checking and lowering.
     pub(in crate::body) fn ordered_sort_integer_type(&mut self, ty: TyId) -> Option<bool> {
         if has_param(&self.t, ty) {
             return Some(false);
@@ -51,8 +45,6 @@ impl Cx<'_, '_, '_> {
 }
 
 impl Cx<'_, '_, '_> {
-    /// Whether cleaning a concrete `ty` does something. It selects the sort body (the
-    /// same in checking and lowering) and keeps `Slots` to elements that need none.
     pub(in crate::body) fn element_cleans(&mut self, ty: TyId) -> Option<bool> {
         if has_param(&self.t, ty) {
             return Some(false);
@@ -63,7 +55,6 @@ impl Cx<'_, '_, '_> {
     }
 }
 
-/// A sort call's body at its concrete element type.
 pub(super) fn sort(op: CallOperation, module: &Module, key: &mut InstanceKey) {
     match op {
         CallOperation::OrderedSort => sort_ordered(module, key),
@@ -80,9 +71,6 @@ fn sort_ordered(module: &Module, key: &mut InstanceKey) {
     }
 }
 
-/// At an element whose cleaning does something, the element ledger holds a sort to
-/// whole-element moves, which `sort_stable`'s scratch merge does not make, so the
-/// call sorts an index permutation instead (G1).
 fn sort_stable(module: &Module, key: &mut InstanceKey) {
     let Ok(recipes) = hirsel_core_layout::compute(&module.types) else {
         return;

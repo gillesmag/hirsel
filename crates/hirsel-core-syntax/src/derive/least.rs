@@ -1,4 +1,3 @@
-/// A LEAST: a constant plus `least` calls.
 pub(super) struct Least {
     pub(super) fixed: u64,
     pub(super) calls: Vec<String>,

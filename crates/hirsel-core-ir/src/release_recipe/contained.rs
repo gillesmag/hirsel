@@ -1,4 +1,3 @@
-//! FFI-16: a contained module's canonical import table.
 use super::{MemberBinding, text};
 use crate::decode::DecodeResult;
 use crate::normal::{
@@ -8,29 +7,21 @@ use crate::normal::{
 use hirsel_core_ids::ContentHash;
 use hirsel_core_layout::abi_layout::contained_v3::{self, Lane};
 
-/// FFI-16: the version of a contained module's canonical import table.
 pub const CONTAINED_IMPORTS_VERSION: u64 = 1;
-/// The image ABI revision the table's rows are packed for (FFI-15).
 pub const CONTAINED_IMPORTS_ABI: u64 = 3;
-/// The revision of the meter that prices a callback's call step (FFI-13).
 pub const CONTAINED_IMPORTS_METER: u64 = 1;
 
-/// A contained module's import table, one row per guest import in binary
-/// order. Every row's state is unit: stateful interfaces are refused before
-/// a table is made.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ContainedImports {
     pub rows: Vec<ContainedImport>,
 }
 
-/// One guest import and the Hirsel function bound to it (FFI-11, FFI-12).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ContainedImport {
     pub namespace: String,
     pub field: String,
     pub params: Vec<Lane>,
     pub result: Option<Lane>,
-    /// The bound target and its transitive code address (PROG-10).
     pub target: MemberBinding,
 }
 
@@ -39,7 +30,6 @@ impl ContainedImports {
         uleb(bytes, CONTAINED_IMPORTS_VERSION);
         uleb(bytes, CONTAINED_IMPORTS_ABI);
         uleb(bytes, CONTAINED_IMPORTS_METER);
-        // The state type identity: 0 is unit.
         bytes.push(0);
         uleb(bytes, self.rows.len() as u64);
         for row in &self.rows {
@@ -92,7 +82,6 @@ impl ContainedImports {
         Ok(Self { rows })
     }
 
-    /// `b` of FFI-16: the table's hash under its own domain.
     pub fn digest(&self) -> ContentHash {
         let mut bytes = Vec::new();
         self.encode(&mut bytes);

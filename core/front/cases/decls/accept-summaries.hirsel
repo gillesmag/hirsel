@@ -1,4 +1,3 @@
-// Declarations and the borrowed List element result are accepted.
 // expect: kind Point plain
 // expect: size Point 16
 // expect: kind Mixed plain
@@ -15,11 +14,6 @@
 // expect: holds G2 resource
 // expect: kind Pick plain
 // expect: kind Leaf own
-// OWN-2/OWN-3/MEM-24 by hand: Point is two i64 (16 bytes); Mixed is u64 + u8 with no
-// padding (9); Named is a String carrier (24) plus Mixed inline (9). Tree reaches itself
-// only through List. A resource counts 8 in its holder (MEM-24), so Wraps is 8. G1 and
-// G2 name each other through Box and Option, so they form one holds group and both hold
-// the resource G2's list holds.
 type Point {
     x: i64,
     y: i64
@@ -72,4 +66,3 @@ type Rec: shareable {
 fn first(xs: List[String]) -> Option[View[String]] in xs {
     list.get(xs, 0)
 }
-// List.get is now built; the rule and summary expectations still apply.

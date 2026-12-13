@@ -1,16 +1,3 @@
-// LANG-13 / OWN-21: a closure reads its captures wherever its body uses them. A
-// capture's first use in the source may sit in an arm the first call does not
-// take; later uses, in the other arm, after the join or on a later iteration,
-// still read the captured place.
-// arm: f(1) = 4 + 1 = 5, f(0) = 3, f(2) = 4 + 2 = 6; 14.
-// joined: f(5) = 5 + 4 = 9, f(0) = 3 + 4 = 7; 16.
-// looped: f(3) runs i = 0, 1, 2: (1 + 4) + (3 + 4) + (3 + 4) = 19.
-// owning (by-value scalar captures): f(1) = 4 + 1 = 5, f(0) = 3; 8.
-// owning_record (by-value record capture): f(1) = 4 + 1 = 5, f(0) = 3; 8.
-// nested: g(1) = 5, g(0) = 3; 8.
-// sibling (two literals in sibling arms view the same immutable locals x = a + 1,
-// y = a + 2): pick(false, 4) = 5 * 3 + 6 = 21, pick(true, 4) = 5 * 2 + 6 = 16,
-// pick(false, 6) = 7 * 3 + 8 = 29; 66.
 // expect: run arm() = 14
 // expect: run joined() = 16
 // expect: run looped() = 19

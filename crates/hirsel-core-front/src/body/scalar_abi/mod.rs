@@ -1,22 +1,12 @@
-//! Specialize the typed calling convention together with a stored body.
 use super::*;
 
-/// Address parameters with value semantics can follow their substituted row's
-/// carriage. Mutable parameters keep their address, and at a scalar-carried row
-/// lend a value place of that scalar, as a direct signature's do (#88).
 #[derive(Clone, Debug, Default, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct SignatureAbi {
     pub params: Vec<bool>,
     pub result: bool,
-    /// Indirect callable signatures keep vector parameters by address and
-    /// vector results in `dest` (SEM-11), so every ISA variant shares one ABI.
     pub indirect: bool,
 }
 
-/// The place a `mut` parameter at row `id` lends (#88): a value place of the
-/// scalar a scalar-carried row is carried as, else the row. A variant row
-/// (FORM #78) keeps its declared place so `case`/`set_case`/`case_field` on a
-/// `mut` variant parameter preserve its declared pointee.
 pub(crate) fn mut_place(types: &[hirsel_core_layout::Row], id: TypeId) -> PlaceTy {
     let row = &types[id.index()];
     if matches!(row.body, hirsel_core_layout::Body::Variant(_)) {
@@ -32,11 +22,7 @@ pub(crate) fn mut_place(types: &[hirsel_core_layout::Row], id: TypeId) -> PlaceT
 pub(super) enum Change {
     Keep,
     Value(Ty, TypeId),
-    /// A parameter whose row is carried as `Ty` and stays by address (a `mut`
-    /// parameter, or a vector parameter of an indirect callable), as a value
-    /// place of it.
     Place(Ty, Loan),
-    /// A zero-sized row, dropped from the boundary.
     Nothing(TypeId),
 }
 
@@ -121,7 +107,6 @@ impl Plan {
             },
             None => Change::Keep,
         };
-        // A kept borrow whose parameter or holder the plan removed is kept by none.
         let moved = |k: u32| remap.get(k as usize).copied().flatten();
         let address =
             |k| moved(k).filter(|&j| matches!(sig.params[j as usize], Param::Address { .. }));
@@ -214,8 +199,6 @@ impl Code<'_> {
     }
 }
 
-/// Conversion belongs to a call site: a fixed runtime ABI can share a signature
-/// shape with a source function whose declared places follow scalar carriage.
 pub(super) struct CallPlan {
     pub(super) signature: SigId,
     pub(super) conversion: Plan,
@@ -241,8 +224,8 @@ pub(super) fn rewrite(
     let unchanged = !own.changed() && old_calls.iter().all(|call| !call.conversion.changed());
     let dest = convert(module, body, old_signature, own, old_calls);
     numeric::inline(module, body, numeric_sites)?;
-    // A closed slot cleanup query is a layout constant. In particular, a
-    // separately compiled own finalizer must not call out for its value.
+    // A closed slot cleanup query is a layout constant; a separately compiled
+    // own finalizer must not call out for its value.
     for inst in &mut body.insts {
         let Inst::Call { call } = *inst else { continue };
         let site = &body.calls[call.index()];
@@ -258,8 +241,6 @@ pub(super) fn rewrite(
         }
     }
     key_glue::inline_ordered(module, body);
-    // A carrier-only body, such as Map's index installation, has no rigid scalar
-    // places to rewrite. Substituting its rows/constants is complete.
     let scalar_place = |p| matches!(p, PlaceTy::Declared(_)) && place_scalar(module, p).is_some();
     let needs_places = body.slots.iter().any(|&p| scalar_place(p))
         || body.insts.iter().any(|inst| match inst {
@@ -302,14 +283,6 @@ impl Plan {
     }
 }
 
-/// Concrete signatures follow their rows' carriage at the boundary, exactly as an
-/// instance's do (FORM #78): each signature with a recorded ABI is converted by its
-/// [`Plan`]; each function row takes the converted signature; each body spills its
-/// new value parameters into slots at entry, returns its result from the dest slot
-/// and converts its call sites. The body's own representation is unchanged. `skip`
-/// holds generic template rows, which an instance converts when it is filled, and a
-/// signature naming a symbolic row (`rigid`) is left whole for the instance too; a
-/// row already sealed has no recorded ABI, so sealing twice changes nothing.
 pub(super) fn seal<T>(
     module: &mut Module,
     abis: &[SignatureAbi],
@@ -446,8 +419,6 @@ pub(super) fn seal<T>(
     }
 }
 
-/// Convert `body`'s entry, returns and call sites from the signatures it was emitted
-/// against to their plans; the dest slot a value result is returned from, if any.
 fn convert(
     module: &mut Module,
     body: &mut Body,
@@ -482,8 +453,6 @@ fn convert(
             }
             None
         }
-        // A zero-sized destination still has a place: a frame slot of its row,
-        // never null, since a walk from a null pointer stops the run (`Null`).
         Change::Nothing(row) => {
             c.local(row, entry[0]);
             None
@@ -662,9 +631,6 @@ fn convert(
                 && c.body.values[value.index()] != Ty::Ptr(field)
                 && let Some(&Pointee::Place(place)) = module.pointees.get(field.index())
             {
-                // A pointer into a lent value place, stored where the body stated a
-                // pointer to the parameter's row (a scoped closure's borrowed
-                // capture), is re-viewed at that row: the same bytes (§3.4).
                 let at = c.address(AddressBase::Value(value), &[], place);
                 let pointer = c.value(Ty::Ptr(field));
                 c.emit(Inst::Pointer {
@@ -700,8 +666,6 @@ fn convert(
     dest
 }
 
-/// A place whose whole value is one scalar. A fieldless word variant's case
-/// operations become typed word reads/writes before its slot is promoted.
 fn place_scalar(module: &Module, place: PlaceTy) -> Option<Ty> {
     match place {
         PlaceTy::Value(t) => Some(t),
@@ -740,8 +704,6 @@ use views::{scalar_copies, scalar_views};
 mod numeric;
 pub use numeric::Site as NumericSite;
 
-/// Compact closed bodies just as specialization does after inlining a key
-/// recipe or consuming a work-table code as a compile-time operand.
 pub(super) fn finish_closed(module: &Module, body: &mut Body, has_work_code: bool) {
     if key_glue::inline_ordered(module, body) || has_work_code {
         let aliases = (0..body.values.len())

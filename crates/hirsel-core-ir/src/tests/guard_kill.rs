@@ -1,14 +1,7 @@
-//! PR-1: every guard of `wf` refuses some body no other guard refuses. Each module
-//! the tests below hand `wf` is replayed with one `need` or `refuse` site silenced at a time; the
-//! site is killed when some outcome changes (another refusal, an acceptance, a panic).
-//! A site no body reaches, or whose silencing changes nothing, is a refusal no test
-//! names, or one an earlier guard already makes.
-
 use super::*;
 use crate::wf::guard_kill::{Site, recording, replay};
 use std::collections::BTreeMap;
 
-/// The tests whose bodies make the corpus, beside `own_proof::TESTS`.
 const CORPUS: &[fn()] = &[
     hostile::wf_refuses_each_hostile_module_by_the_rule_it_breaks,
     hostile::constants_out_of_range_are_refused,
@@ -70,7 +63,6 @@ const CORPUS: &[fn()] = &[
     own_modes::region_buffer_and_anchor_guards,
 ];
 
-/// Every source of `wf`, by its path under `src/`.
 const SOURCES: &[(&str, &str)] = &[
     ("wf.rs", include_str!("../wf.rs")),
     ("wf/carrier.rs", include_str!("../wf/carrier.rs")),
@@ -168,8 +160,6 @@ const SOURCES: &[(&str, &str)] = &[
     ("wf/written.rs", include_str!("../wf/written.rs")),
 ];
 
-/// The guard calls (`need(`, `refuse(`) of one source, as `(line, column)`, 1-based,
-/// and the first string of each call's message.
 fn sites(source: &str) -> BTreeMap<(u32, u32), String> {
     let mut sites = BTreeMap::new();
     for (i, line) in source.lines().enumerate() {
@@ -198,7 +188,6 @@ fn sites(source: &str) -> BTreeMap<(u32, u32), String> {
     sites
 }
 
-/// The source a site is in, if it is one of `wf`'s.
 fn source(site: Site) -> Option<&'static str> {
     let file = site.file().replace('\\', "/");
     SOURCES

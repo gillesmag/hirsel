@@ -1,4 +1,3 @@
-// LANG-8: waits is an upper bound. Nonwaiting callbacks still fit waiting types.
 // expect: accept
 fn child(take n: u64) -> u64 {
     n

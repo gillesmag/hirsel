@@ -1,5 +1,3 @@
-//! The fixed compiler/runtime carrier for owner flow operations.
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 #[repr(u8)]
 pub enum Op {

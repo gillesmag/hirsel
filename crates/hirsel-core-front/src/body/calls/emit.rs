@@ -2,7 +2,6 @@ use super::*;
 use templates::dispatch::{ORDERED_SORT_INTEGER, STABLE_SORT_OWNING};
 
 impl<'c, 'a> Cx<'c, 'a, '_> {
-    /// Evaluating `n` writes no place: it calls nothing and runs no statement.
     pub(super) fn writes_nothing(&self, n: NodeId) -> bool {
         match self.kind(n) {
             NodeKind::Path | NodeKind::Literal | NodeKind::Unit => true,
@@ -18,8 +17,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
     }
 
-    /// A bare place passed for an unmarked parameter: its address, or its word
-    /// where the signature carries the value as a pointer word (a `Writer`'s frame).
     pub(super) fn viewed_place(&mut self, at: At, n: NodeId) -> Option<ValueId> {
         let shape = crate::layout::carried_shape(&self.p.decls, &self.t, self.bare(at.ty));
         if matches!(shape, Some(crate::layout::CarriedShape::Pointer)) {
@@ -102,8 +99,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         if codec && let Some(value) = self.codec_of(&g.path, types, vals, result, n) {
             return value;
         }
-        // LANG-20: a closed-list function without a body is marked at its call;
-        // one with a body marks its entry (`run_row`).
         if flags & crate::FN_CORE_CLOSED != 0
             && let Some(i) = closed(&g.path)
         {
@@ -132,7 +127,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             call.operation = Some(CallOperation::StableSort);
         }
         if codec || ordered {
-            // `of` at a type parameter P: the instance's P chooses the maker (9.1).
             let Some(row) = self.e.type_row(self.p, &mut self.t, types[0]) else {
                 self.gap(n, "codec type layout is not built");
                 return None;
@@ -155,11 +149,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
         let sig = &self.e.module.signatures[signature.index()];
         let (dest, result_ty) = (sig.dest, sig.results.first().map(|r| r.ty()));
-        // The source signature omits uncarried parameters. With no omissions,
-        // it already supplies each argument's carriage in source order.
         let all_carried =
             sig.params.len() == g.params.len() && g.drop_of.is_none() && g.clone_of.is_none();
-        // The destination is the first argument: a fresh place the result is written to.
         let source_call = self.kind(n) == NodeKind::Call
             && matches!(self.call_target(self.kids(n)[0]), Some(Target::Definition(id))
                 if matches!(self.p.by_definition[id.0 as usize], Some(Def::Fn(source)) if source as usize == f));
@@ -175,7 +166,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.b.pools.args.extend(dest.map(Arg::Address));
         for (i, p) in g.params.iter().enumerate() {
             if p.mode == Mode::Take {
-                // A1 cleanup: the callee owns a taken argument from entry (T2.3).
                 self.consume(vals[i], n);
             }
             let place = if all_carried {
@@ -206,7 +196,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     _ => None,
                 }
             };
-            // A live call has a value for each carried source argument.
             let v = vals[i].expect("a live call has every carried argument value");
             let arg = match place {
                 Some(place) => Arg::Address(self.address(AddressBase::Value(v), &[], place, n)),
@@ -222,7 +211,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let first = result_ty.map(|t| self.value(t));
         let results = PoolRange::push(&mut self.b.pools.values, first);
         let fail = self.fail_to(n);
-        // LANG-8: a call to a `cold fn` is a cold site.
         let cold = self.p.fns[f].cold;
         self.b.calls.push(CallSite {
             callee: Callee::Direct(func),
@@ -248,13 +236,11 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             self.inst(Inst::FunctionRef { result, function }, n);
         }
         if result == NEVER {
-            // The callee never returns normally; nothing follows the call (FORM v1a).
             self.end(Terminator::Unreachable, Some(n));
             return None;
         }
         match dest {
             Some(a) => {
-                // A1 cleanup: an own result is a temporary until something takes it.
                 let p = self.pointer(a, n);
                 self.temp(result, Some(p));
                 Some(p)

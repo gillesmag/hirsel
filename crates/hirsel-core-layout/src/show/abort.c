@@ -1,11 +1,8 @@
-/* The same bounded value renderer runs in the native runtime, the reference
- * evaluator and the freestanding compute runtime. The compiler supplies a
- * read-only Show program with target-specific offsets and pointer width. */
 #include <stdint.h>
 #include <stddef.h>
 
 #define HIRSEL_ABORT_BYTES 256
-// The Result projection consumes the first level, before the five visible levels.
+// Result projection consumes level 0 before the five visible levels.
 #define HIRSEL_ABORT_DEPTH 6
 
 struct AbortOutput {
@@ -310,10 +307,6 @@ unsigned hirsel_abort_render(unsigned char *bytes, const unsigned char *program,
 
 
 #ifndef HIRSEL_ABORT_FREESTANDING
-/* PROG-3 detail of a failed `assert(l OP r)`: both operands share one program.
- * Equality walks them in parallel to the first difference; ordering, `!=` and a
- * walk that finds none print both values. The two printed values share the
- * detail's byte bound evenly and each shows five levels. */
 #define HIRSEL_ASSERT_WINDOW 32
 #define HIRSEL_ASSERT_PATH 32
 

@@ -65,7 +65,6 @@ impl Wire for Shape {
         let prior = std::mem::replace(&mut out.module.metadata, true);
         let module = out.module.module;
         for hook in hooks.into_iter().filter_map(|f| *f) {
-            // Close the hook's generic arguments before any hook signature.
             out.module.row(
                 GlobalRow::Instance,
                 module.functions[hook.0 as usize].instance.index(),
@@ -190,8 +189,6 @@ pub(in crate::normal) fn write_raw_instance(
     key.arguments.write(out);
 }
 
-/// Write a hook directly from its function, with type arguments and signature
-/// references numbered by the containing closure's writer.
 pub(in crate::normal) fn write_closure_hooks(
     module: &Module,
     hooks: [Option<FuncRef>; 4],
@@ -218,8 +215,6 @@ pub(in crate::normal) fn write_closure_hooks(
     }
 }
 
-// The two bits name the optional codec makers. Shapes with only a value
-// codec keep the encoding of its Option.
 pub(super) fn write_codecs<T: Wire>(
     codec: &Option<T>,
     key: &Option<T>,
@@ -269,8 +264,6 @@ record!(ItemPath {
     modules,
     name
 });
-/// Params, results, the optional `dest`, the kept borrows (independent of `dest`:
-/// an anchored borrow result has none) and `never`, in that order.
 impl Wire for Signature {
     fn write(&self, out: &mut Write<'_, '_, '_>) {
         let Self {

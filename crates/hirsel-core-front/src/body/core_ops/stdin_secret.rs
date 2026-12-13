@@ -1,9 +1,5 @@
 use super::*;
 
-/// The runtime's error tags for `STDIN_SECRET` and the `SecretReadError` case
-/// each becomes: NotTerminal, Busy, Empty, TooLong, Eof, then Aborted (7) and
-/// TimedOut (6) as `stdin.read` gives them, then Policy (9). Any other tag is
-/// `Other(code)`, case 8.
 const CASES: [(u64, u32); 8] = [
     (1, 0),
     (2, 1),
@@ -18,9 +14,6 @@ const POLICY: u32 = 7;
 const OTHER: u32 = 8;
 
 impl<'c, 'a> Cx<'c, 'a, '_> {
-    /// `stdin.read_secret(i, uses, until)`. The outcome's value is the
-    /// Secret's designation on success. A policy refusal is tag 9 with code 1
-    /// (Invalid) or 2 (Capacity, value requested and written available).
     pub(super) fn runtime_stdin_secret(
         &mut self,
         f: usize,

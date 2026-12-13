@@ -1,7 +1,3 @@
-// OWN-7: a copyable argument for a viewing parameter is its place's value at
-// the argument. A write to that place before the callee reads it, by a later
-// argument, through a `mut` argument of the same call, or through a callback
-// argument, is not seen by the callee.
 // expect: accept
 // expect: run later() = 1
 // expect: run sibling() = 1

@@ -1,14 +1,7 @@
 use super::*;
 
-/// `grow` replaces a carrier's owned block (crate docs, "Growth"). A list of
-/// u64 with length 1 and capacity 2 (16 bytes, element 42) grows to capacity 4
-/// (32 bytes); the hand-derived results are the element, then the room.
 #[test]
 fn a_grow_moves_its_carrier_or_stops() {
-    // v13 is the grow's `moved`, v14 its `refund`, v12 its capacity. `owned` forms
-    // the list over a fresh block; `fixed` forms it over static bytes. `{pre}` runs
-    // before the grow and `{post}` after it succeeds; a `{pre}` defines v25, the
-    // pointer a4 walks from.
     let owned = (
         "  v4: ptr(storage seq u64), v5: u64 = alloc for seq u64 capacity v7 align 8 charge v3\n  v21: ptr(storage seq u64) = const 0x0\n  v22: bool = ne v4, v21\n",
         "  carrier a0 block v4, v6, v7\n  address a1\n  v8: u64 = const 42\n  store a1, v8\n",
@@ -39,14 +32,10 @@ fn a_grow_moves_its_carrier_or_stops() {
         wf::module(&m).unwrap();
         eval_only(&m, limit)
     };
-    // Bug: the element stays behind, or the new block is charged other than its
-    // size, so dropping the grown list (capacity 4: 32 bytes) leaves `used` off 0.
     assert_eq!(
         run(&module(owned, "", grow, ""), u64::MAX),
         Ok((eval::Outcome::Returned(vec![42, 0]), 0))
     );
-    // Bug: a refused grow frees or rewires the old block. Under a limit of 40 the
-    // 32 new bytes do not fit beside the old 16: null, room 24, the list unchanged.
     assert_eq!(
         run(&module(owned, "", grow, ""), 40),
         Ok((eval::Outcome::Returned(vec![42, 24]), 0))
@@ -55,9 +44,6 @@ fn a_grow_moves_its_carrier_or_stops() {
         "  v4: ptr(storage seq u64) = const 0x0\n  v5: u64 = const 0\n  v21: ptr(storage seq u64) = const 0x0\n  v22: bool = eq v0, v0\n",
         "  carrier a0 static d0 len 1\n  address a1\n  v8: u64 = const 42\n",
     );
-    // Bug: the old block outlives the grow, so a pointer taken before it still
-    // reaches the elements in one engine and garbage in another. wf refuses the
-    // walk; the evaluator, running it unchecked, stops it.
     let m = load(
         "grow",
         &module(
@@ -75,7 +61,6 @@ fn a_grow_moves_its_carrier_or_stops() {
     let err = eval_only(&m, u64::MAX).expect_err("a walk into the old block");
     assert!(err.contains("use of a freed block"), "{err}");
     for (setup, pre, grow, post, stop) in [
-        // Bug: a producer passes the capacity's bytes, or zero, as `moved`.
         (
             owned,
             "",
@@ -83,8 +68,6 @@ fn a_grow_moves_its_carrier_or_stops() {
             "",
             "another byte count",
         ),
-        // Bug: a refund computed from the new capacity, so the old limit is
-        // credited with what the new block charged.
         (
             owned,
             "",
@@ -92,7 +75,6 @@ fn a_grow_moves_its_carrier_or_stops() {
             "",
             "another charge",
         ),
-        // Bug: a grow below the length drops elements.
         (
             owned,
             "",
@@ -100,14 +82,11 @@ fn a_grow_moves_its_carrier_or_stops() {
             "",
             "does not hold",
         ),
-        // Bug: capacity 0 (empty, or static bytes) owns no storage to replace.
         (fixed, "", grow, "", "capacity 0"),
     ] {
         let err = run(&module(setup, pre, grow, post), u64::MAX).expect_err(stop);
         assert!(err.contains(stop), "expected `{stop}`, got `{err}`");
     }
-    // Bug: a grow of a place that is not a sequence carrier (an element) would
-    // read its words as a carrier's.
     let m = parse(&module(owned, "", &grow.replace("grow a0", "grow a1"), "")).unwrap();
     let err = wf::module(&m).expect_err("a grow of an element");
     assert!(err.contains("not a sequence carrier"), "{err}");

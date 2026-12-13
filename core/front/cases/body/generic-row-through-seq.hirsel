@@ -1,8 +1,3 @@
-// FORM #56: `Pool[T].slots` is a List, a Seq field with no row of its own, so `release`,
-// which names `Pool[T]` and never `Slot[T]`, reaches `Slot[T]` only through it. Its
-// instance must hold `Slot[u64]` (24 bytes), not the rigid `Slot[$0]` (std pool.check),
-// whose 40-byte stride and Seq payload would drop each u64 as a buffer. Dropping the
-// pool frees its one buffer, so the bound gets back all 256 bytes.
 // expect: accept
 // expect: run kept() = 256
 type Slot[T] = Full(u64, T) | Vacant(u64)

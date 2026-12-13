@@ -8,8 +8,6 @@
 // expect: run scalar() = 10
 // expect: run nested() = 3
 // expect: run swapped() = 37
-// OWN-15: `mut x` writes the matched payload in place; the scrutinee keeps it.
-// Each value is counted by hand from the writes below.
 type Source = Text(String) | Count(u64)
 
 type Lines {
@@ -52,7 +50,6 @@ fn texted() -> u64 {
     size(src)
 }
 
-// A field beside the lent one stays usable.
 fn beside() -> u64 {
     let mut l = Lines(input: Text(string.from("a")), buffer: string.new())
     match l.input {
@@ -65,7 +62,6 @@ fn beside() -> u64 {
     size(l.input) * 10 + string.byte_len(l.buffer) - 2
 }
 
-// The scrutinee's index is resolved once, and the element is written in place.
 fn indexed() -> u64 {
     let mut xs: List[Source] = list.new()
     list.push(mut xs, Count(1))
@@ -76,7 +72,6 @@ fn indexed() -> u64 {
     size(xs[1])
 }
 
-// Two fields of one variant do not overlap (OWN-9).
 fn both() -> u64 {
     let mut p = Both(1, 2)
     match p {
@@ -99,7 +94,6 @@ fn long(src: Source) -> bool {
     }
 }
 
-// The guard reads the scrutinee: the loan begins only after it holds.
 fn guarded() -> u64 {
     let mut src = Text(string.from("abcd"))
     match src {
@@ -139,7 +133,6 @@ fn scalar() -> u64 {
     }
 }
 
-// A `mut` binding is a writable scrutinee for an inner match.
 fn nested() -> u64 {
     let mut w = Inner(Some(2))
     match w {
@@ -161,7 +154,6 @@ fn install(mut s: String) {
     s = string.from("xyz")
 }
 
-// The place holds what was last installed through the binding (OWN-11).
 fn swapped() -> u64 {
     let mut src = Text(string.from("a"))
     let old = match src {

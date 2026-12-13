@@ -2,9 +2,6 @@ use super::*;
 
 pub(super) type Names = crate::layout::ShapeNames;
 
-/// The rows of `closure` in `module`: each position is the module's row of its name or
-/// a new row; then the module's closure of the root must be `closure` itself, so a row
-/// of the same name that is another type is refused rather than shared.
 pub(super) fn import(
     module: &mut Module,
     names: &mut Names,
@@ -194,8 +191,6 @@ fn remap_sig(sig: &mut Signature, rows: &[TypeId], pts: &[PtId]) {
     sig.dest = sig.dest.map(|id| rows[id.index()]);
 }
 
-/// The row of a closure row's hook in `module`: the row of its instance, or a new
-/// signature-only row the instance collector resolves as any other callee.
 fn import_hook(module: &mut Module, rows: &[TypeId], pts: &[PtId], hook: &ClosureHook) -> FuncId {
     let key = InstanceKey {
         definition: hook.definition.clone(),

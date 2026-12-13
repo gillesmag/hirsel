@@ -1,17 +1,11 @@
-//! The checker's verdict on a body, and the machine faults it names.
-
 use super::*;
 
-/// What the checker says of a body that has tables.
 pub(super) enum Verdict {
     Accepted,
-    /// Refused at the block, for a fault the machine has: one of these.
     Faults(usize, &'static [Fault]),
-    /// Refused at the block for a drop of a view-derived place.
     Derived(usize),
 }
 
-/// Lean's `Fault`, the machine's faults.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Fault {
     DoubleDrop,
@@ -49,7 +43,6 @@ impl Fault {
         }
     }
 
-    /// The body the machine runs to this fault alone: its canary.
     pub(super) fn canary(self) -> &'static str {
         match self {
             Self::DoubleDrop => "ownership_rejects_a_drop_repeated_on_its_failure_edge/twice",
@@ -66,8 +59,6 @@ impl Fault {
     }
 }
 
-/// The faults the machine may reach in a body the checker refuses for `refusal`, or
-/// why the model does not decide it. `refs` are the borrows the model has as pointers.
 pub(super) fn verdict(refusal: &Refusal, refs: &[Ref]) -> Result<Verdict, String> {
     use Fault::*;
     use RefusalKind as K;

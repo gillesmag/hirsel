@@ -1,5 +1,4 @@
 // expect: accept
-// std.json.index: a bare stable parameter reads a rooted indexed span as a SeqSpan.
 fn len[T: packed](xs: SeqSpan[T]) -> u64 {
     0
 }

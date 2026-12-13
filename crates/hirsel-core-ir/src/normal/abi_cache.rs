@@ -1,11 +1,7 @@
-//! Reuse ABI digests across the independently numbered units of a join.
 use super::*;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-/// Each component owns a contiguous range of slots. A slot identifies one row
-/// and its entire reachable graph, including which references alias. Only the
-/// ordinary first-visit closure writer ever produces a published digest.
 #[derive(Default)]
 pub struct AbiClosureCache {
     components: HashMap<Vec<u8>, Vec<usize>>,
@@ -15,9 +11,6 @@ pub struct AbiClosureCache {
 }
 
 impl AbiClosureCache {
-    /// Hash every type of a built module in table order. Project each reachable
-    /// row once, then intern components from dependencies to users. Only new
-    /// roots pay for a full closure walk and SHA-256.
     pub fn hashes(&mut self, module: &Module) -> Vec<ContentHash> {
         let nt = module.types.len();
         if nt == 0 {
@@ -26,9 +19,6 @@ impl AbiClosureCache {
         let pt_start = nt + module.signatures.len();
         let count = pt_start + module.pointees.len();
         let mut rows = vec![(0..0, 0..0); count];
-        // Ask the closure writer for both the literal bytes and the ordered
-        // edges. Zero the unit-local numbers in the bytes, keeping their
-        // targets separately. Hook signatures are inline, as on the wire.
         let refs = RefCell::new(Vec::with_capacity(nt));
         let edge = |target| {
             refs.borrow_mut().push(target);
@@ -65,8 +55,6 @@ impl AbiClosureCache {
             }
             let targets = refs.borrow();
             rows[i] = (start..out.bytes.len(), first_edge..targets.len());
-            // Every type is already a root. Only signature and pointee
-            // references can add rows to the graph.
             pending.extend(targets[first_edge..].iter().copied().filter(|&t| t >= nt));
         }
 
@@ -80,9 +68,6 @@ impl AbiClosureCache {
         let mut key = Vec::new();
         let mut group = Vec::new();
         crate::ir::walk_sccs(count, 0..nt, edges, &budget.debit(), |node, last| {
-            // Odd references are positions within this cycle, even references
-            // are previously interned slots. A different cycle order can only
-            // miss the cache.
             slots[node] = group.len() * 2 + 1;
             group.push(node);
             if !last {
@@ -149,8 +134,6 @@ mod tests {
 
     #[test]
     fn shared_abi_closures_are_hashed_once_across_renumbered_units() {
-        // N units share an N-row chain rooted in a recursive type. Each
-        // introduces one private type. The original join hashed N*(N+1) roots.
         const N: usize = 96;
         let mut cache = AbiClosureCache::default();
         let mut shared = Vec::new();
@@ -205,7 +188,6 @@ mod tests {
             assert_eq!(hashes, owned(&module));
             assert_ne!(previous.replace(hashes[1]), Some(hashes[1]));
             assert_eq!(cache.walks, walks);
-            // Only the two types and their one signature and pointee occupy slots.
             assert_eq!(cache.hashes.len(), 2 * walks);
         }
     }

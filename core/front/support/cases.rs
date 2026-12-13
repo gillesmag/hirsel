@@ -1,4 +1,3 @@
-//! Case discovery and diagnostic expectations shared by the runner and the catalogue build.
 use std::{
     fmt, fs, io,
     path::{Path, PathBuf},

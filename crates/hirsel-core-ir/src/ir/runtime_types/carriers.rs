@@ -1,10 +1,7 @@
-//! Carrier predicates of [`RtPtr`]: what a provider walks in a declared sequence row.
-
 use super::{RtPtr, is_byte_carrier_row, is_plain_field};
 use crate::ir::{Module, PlaceTy, Pointee, Scalar, TypeId};
 use hirsel_core_layout::{Body as ShapeBody, FieldTy, Handle};
 
-/// Whether `pt` is a declared sequence row whose elements `pred` admits.
 pub(super) fn admits(module: &Module, pred: RtPtr, pt: &Pointee) -> bool {
     let Pointee::Place(PlaceTy::Declared(id)) = *pt else {
         return false;
@@ -27,8 +24,6 @@ pub(super) fn admits(module: &Module, pred: RtPtr, pt: &Pointee) -> bool {
     }
 }
 
-/// An `ArgToken`-shaped element: a variant whose cases hold nothing or one byte carrier,
-/// the shape `hirsel_core_exec_narrow` reads through the carrier's capacity niche.
 fn is_byte_token(module: &Module, field: &FieldTy) -> bool {
     let FieldTy::Inline(id) = field else {
         return false;

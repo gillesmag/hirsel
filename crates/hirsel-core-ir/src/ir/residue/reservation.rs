@@ -1,12 +1,8 @@
-//! Byte capacity established by a successful reserve. A checked unsigned sum
-//! bounds each of its nonnegative summands. Repeated summands are distinct
-//! ranges. COPY work and logical-length publication are separate operations.
 use crate::{AddressBase, BlockId, Inst, ReadMode, ValueId};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ByteCount {
     Value(ValueId),
-    /// The length word of an entry parameter under a whole-call view loan.
     ViewLength(ValueId),
     Constant(u64),
 }
@@ -18,7 +14,6 @@ pub struct ReservedBytes {
 }
 
 impl ReservedBytes {
-    /// Add an operand of the checked total on its normal continuation.
     pub fn add(&mut self, count: ByteCount) {
         match count {
             ByteCount::Constant(n) => self.constant = self.constant.saturating_add(n),
@@ -41,8 +36,6 @@ impl ReservedBytes {
     }
 }
 
-/// A successful append carries the remaining range onto its normal exit.
-/// Crossing any other block boundary loses it, including merges and waits.
 pub struct Reservation {
     pub owner: AddressBase,
     pub bytes: ReservedBytes,

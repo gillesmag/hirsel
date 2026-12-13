@@ -1,5 +1,4 @@
 // expect: accept
-// MEM-6: a region generic anchors the stable field, and is retained in its type.
 @compact(u32)
 type Token {
     n: u64

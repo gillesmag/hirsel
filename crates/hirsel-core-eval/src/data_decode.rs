@@ -29,8 +29,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         };
         let input = self.load(a[1], 8);
         let (id, offset) = if input_len == 0 { (0, 0) } else { split(input) };
-        // Move the Vec header out while admissions borrow the machine. The
-        // read is synchronous and its input bytes are neither copied nor moved.
+        // Move the Vec header out while admissions borrow `self` without copying input bytes.
         let backing = if input_len == 0 {
             Vec::new()
         } else {
@@ -41,7 +40,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         } else {
             &backing[offset..offset + input_len]
         };
-        // The witness's rule image follows its plan string.
         let mut rules = (!plan.hooks.is_empty()).then(|| {
             let len = self.load(a[0] + 32, 8) as usize;
             let image = self.get(self.load(a[0] + 24, 8), len).to_vec();
@@ -80,7 +78,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         if input_len != 0 {
             self.mem[id].bytes = backing;
         }
-        // The hooks' steps are the enclosing task's: its own refusal wins.
+        // Hook steps count against the enclosing task; its own refusal wins.
         if let Some(spent) = rules.as_ref().map(|rules| rules.spent) {
             if let Err(stop) = self.take_steps(t, spent) {
                 self.refund(payer, scratch);

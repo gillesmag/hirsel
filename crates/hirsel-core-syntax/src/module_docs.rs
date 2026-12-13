@@ -1,6 +1,5 @@
 use crate::{Diagnostic, Span, SyntaxFile, TokenKind, blank_boundary};
 
-/// Markdown attached to the module by the leading contiguous `//!` run.
 pub struct ModuleDoc {
     pub text: String,
     pub example: Option<DocExample>,
@@ -13,7 +12,6 @@ pub struct DocExample {
 }
 
 impl SyntaxFile {
-    /// Read and validate the leading module documentation from the source tape.
     pub fn module_doc(&self) -> Result<Option<ModuleDoc>, Diagnostic> {
         let Some(first) = self.tree.tokens.first() else {
             return Ok(None);

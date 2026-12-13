@@ -1,39 +1,24 @@
-//! Compact deterministic replay tokens and script wire codec for `--sim` (P1 §5.3).
-//!
-//! Token format:
-//! `hsim1:<build_digest_short>:<root_seed_hex>:<skew_mode>:<base32_sparse_overrides>`
-//!
-//! Kept in `hirsel-core-ids` with zero simulator dependencies so the CLI,
-//! test runner, and `sim-world` runtime share one exact parser/encoder without
-//! pulling `hirsel-rt-sim` into production builds.
+//! Replay token format: `hsim1:<build_digest_short>:<root_seed_hex>:<skew_mode>:<base32_overrides>`.
+//! Kept dependency-free so production builds do not pull in `hirsel-rt-sim`.
 use crate::ContentHash;
 use std::collections::BTreeMap;
 
-/// Token format version prefix.
 pub const SIM_TOKEN_PREFIX: &str = "hsim1";
 
-/// Canonical lowercase base32 alphabet (RFC 4648 without padding).
 const BASE32_ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
 
-/// Payload wire format version byte.
 const PAYLOAD_VERSION: u8 = 1;
-/// Flag bit indicating that crossing-point skew overrides are explicitly specified
-/// (missing crossing steps default to `0ns` instead of drawing from the RNG).
+/// Missing crossing steps default to `0ns` instead of drawing from the RNG.
 const FLAG_EXPLICIT_SKEW_MAP: u8 = 1 << 0;
 
-/// Sparse preemption and crossing-point clock-skew overrides for deterministic replay.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct SimScriptPayload {
-    /// Sparse overrides relative to the greedy baseline (`decision_step -> chosen_index`).
     pub overrides: BTreeMap<u64, u16>,
-    /// Explicit crossing-point clock-skew deltas (`crossing_step -> delta_ns`).
     pub skew_overrides: BTreeMap<u64, u64>,
-    /// When true, `skew_overrides` replaces RNG skew draws completely (absent steps = `0ns`).
     pub use_explicit_skew_map: bool,
 }
 
 impl SimScriptPayload {
-    /// Encode as a compact binary payload (version + flags + delta-varint maps).
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = Vec::new();
         out.push(PAYLOAD_VERSION);
@@ -62,7 +47,6 @@ impl SimScriptPayload {
         out
     }
 
-    /// Decode from the compact binary payload.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
         let mut cursor = 0usize;
         let version = read_byte(bytes, &mut cursor)?;
@@ -122,39 +106,29 @@ impl SimScriptPayload {
         })
     }
 
-    /// Encode as lowercase base32 for `HIRSEL_TEST_SIM_SCRIPT` and `SimScheduleToken`.
     pub fn encode_base32(&self) -> String {
         base32_encode(&self.to_bytes())
     }
 
-    /// Decode from lowercase base32.
     pub fn decode_base32(text: &str) -> Result<Self, String> {
         let bytes = base32_decode(text)?;
         Self::from_bytes(&bytes)
     }
 }
 
-/// Configuration for world-level cross-Unit `--sim` test execution (P1 §1.6, §4.3, §5.2–5.3).
 #[derive(Clone, Debug, Default, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct SimRunConfig {
-    /// Whether world-level cross-Unit `--sim` execution is active.
     pub sim_world: bool,
-    /// Optional explicit `--sim-skew` (`"off"` | `"bounded"` | `"adversarial"`).
     pub skew: Option<String>,
-    /// Optional explicit `--sim-strategy` (`"pct"` | `"pct2"` | `"pct3"` | `"pct4"` | `"uniform"` | `"adversarial"`).
     pub strategy: Option<String>,
-    /// Whether automatic 2-phase schedule minimization is enabled on failure (default `true`).
     pub minimize: bool,
-    /// Optional `--sim-replay <token>` parsed schedule token.
     pub replay: Option<SimScheduleToken>,
-    /// `--allow-build-drift`: allow `--sim-replay` when the current build digest differs.
     pub allow_build_drift: bool,
-    /// `--allow-host-grants`: downgrade `SimHostGrant` refusal to `host-nondeterministic` (uncached).
     pub allow_host_grants: bool,
 }
 
 impl SimRunConfig {
-    /// Execution-affecting subset for test cache identity keys (excludes `minimize` and `allow_build_drift`).
+    /// Excludes `minimize` and `allow_build_drift` so cache keys reflect execution behavior only.
     pub fn cache_key_tuple(
         &self,
     ) -> (
@@ -174,26 +148,19 @@ impl SimRunConfig {
     }
 }
 
-/// Canonical replay token for a `--sim` failure (`P1 §5.3`).
 #[derive(Clone, Debug, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct SimScheduleToken {
-    /// First 16 lowercase hex chars of the build digest.
     pub build_digest_short: String,
-    /// Root simulation seed.
     pub root_seed: u64,
-    /// Skew mode name: `"off"`, `"bounded"`, or `"adversarial"`.
     pub skew_mode: String,
-    /// Sparse schedule and skew overrides.
     pub payload: SimScriptPayload,
 }
 
 impl SimScheduleToken {
-    /// Short 16-hex-char build digest identifier derived from a `ContentHash`.
     pub fn short_digest(digest: &ContentHash) -> String {
         crate::hex::encode(&digest.0[..8])
     }
 
-    /// Render the canonical `hsim1:...` token string.
     pub fn encode(&self) -> String {
         format!(
             "{SIM_TOKEN_PREFIX}:{}:{:016x}:{}:{}",
@@ -204,7 +171,6 @@ impl SimScheduleToken {
         )
     }
 
-    /// Parse a `hsim1:<build_digest_short>:<root_seed_hex>:<skew_mode>:<base32_sparse_overrides>` token.
     pub fn parse(text: &str) -> Result<Self, String> {
         let parts: Vec<&str> = text.split(':').collect();
         if parts.len() != 5 {
@@ -255,7 +221,6 @@ impl SimScheduleToken {
         })
     }
 
-    /// Verify that the token's build digest matches `actual_short` unless `allow_build_drift` is set.
     pub fn verify_build_digest(
         &self,
         actual_short: &str,

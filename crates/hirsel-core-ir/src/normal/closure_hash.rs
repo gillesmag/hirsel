@@ -1,13 +1,10 @@
-//! Hash a borrowed projection in closure order.
 use super::*;
 
 impl Module {
-    /// Hash the ABI closure of a built row without constructing its owned rows and signatures.
     pub fn abi_closure_hash(&self, ty: TypeId) -> ContentHash {
         self.closure_hash(ty, ClosureKind::Abi)
     }
 
-    /// Hash a built row and the requested hooks in canonical closure order.
     pub fn closure_hash(&self, ty: TypeId, kind: ClosureKind) -> ContentHash {
         metered_closure_hash(
             self,
@@ -20,7 +17,6 @@ impl Module {
     }
 }
 
-/// The hash of row `ty`'s closure, its working set charged only while it is live.
 pub(super) fn metered_closure_hash(
     module: &Module,
     ty: TypeId,

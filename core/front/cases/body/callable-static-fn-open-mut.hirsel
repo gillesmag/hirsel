@@ -1,4 +1,3 @@
-// PROG-9: a mut parameter does not restrict generic identity lookup.
 fn touch(mut n: u64) -> u64 {
     n += 1;
     n

@@ -3,7 +3,6 @@ use super::*;
 mod indexes;
 
 impl<'c, 'a> Cx<'c, 'a, '_> {
-    // ---- ownership state (OWN-5, OWN-9 to OWN-18)
     pub(super) fn var(&self, s: u32) -> Var {
         self.vars[s as usize].expect("declared slot")
     }
@@ -63,7 +62,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             self.replace_slot_anchors(s, anchors);
         }
     }
-    /// The current state of each slot changed since `mark`: one incoming edge of a join.
     pub(super) fn edge_state(&mut self, mark: usize) -> (u32, u32) {
         let start = self.diffs.len() as u32;
         for i in mark..self.log.len() {
@@ -79,8 +77,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
         (start, self.diffs.len() as u32 - start)
     }
-    /// Join `edges` (OWN-16) into the state at `mark`; a slot no edge changed keeps its
-    /// state there. With no edge, nothing reaches the join.
     pub(super) fn merge(&mut self, mark: usize, edges: &[(u32, u32)], n: NodeId) {
         crate::cost_scope!("phase", "ownership state");
         self.undo(mark);
@@ -157,13 +153,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             };
             self.set_slot_anchors(s, anchors);
             self.set_slot_descriptor(s, descriptor);
-            // A slot unavailable after the join keeps where that came from (OWN-16).
             self.set(s, a, at.unwrap_or(n));
         }
         self.touched = touched;
     }
-    /// OWN-17: at a back edge every slot declared outside loop `fi` is in its entry
-    /// state; the site is the edge, a `continue` or the body's closing `}`.
     pub(super) fn back_edge(&mut self, fi: usize, site: Span) {
         if self.dead {
             return;
@@ -226,14 +219,12 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             }
         }
     }
-    /// Leave for frame `fi`'s exit, carrying this state to its join (OWN-16).
     pub(super) fn exit_edge(&mut self, fi: usize) {
         if !self.dead {
             let (start, len) = self.edge_state(self.frames[fi].mark);
             self.exits.push((fi, start, len));
         }
     }
-    /// Join frame `fi`'s exit edges; it is the innermost open frame.
     pub(super) fn merge_exits(&mut self, fi: usize, n: NodeId) {
         let from = self.frames[fi].exits;
         let mut edges = std::mem::take(&mut self.edge_buf);
@@ -250,11 +241,9 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.edge_buf = edges;
     }
 
-    /// OWN-5, OWN-16: a read, view, loan or move needs a live slot.
     pub(super) fn need_live(&mut self, s: u32, n: NodeId) {
         self.refuse_unavailable_slot(s, n);
     }
-    /// The freeze or reservation `p` crosses, if any (OWN-9 to OWN-12).
     pub(super) fn check_holds(&mut self, p: Place, act: Act, n: NodeId) -> bool {
         self.check_holds_at(p, act, self.span(n))
     }
@@ -377,15 +366,12 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let x = self.freezes.remove(i);
         self.vars[x.place.slot as usize].as_mut().unwrap().holds -= 1;
     }
-    /// The first freeze record that holds and meets `test`; a released selection's
-    /// records hold nothing (OWN-8).
     pub(super) fn holding_freeze(&self, test: impl Fn(&Freeze) -> bool) -> Option<Freeze> {
         self.freezes
             .iter()
             .find(|f| f.hold != Hold::Released && test(f))
             .copied()
     }
-    /// Freeze `place` for `hold`, by the construct at `site`.
     pub(super) fn freeze(&mut self, place: Place, hold: Hold, site: NodeId) {
         self.freeze_storage(place, hold, site, false);
     }
@@ -403,9 +389,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         var.holds += 1;
         let lent = var.lent;
         self.freezes.push(f);
-        // A hold on a `mut` pattern binding holds the scrutinee place it names, so a
-        // freeze anchored to it outlives the arm (OWN-15, OWN-20). An assignment's
-        // reservation through it needs no copy: the loan already excludes the rest.
         if f.hold != Hold::Assign {
             for i in lent.start..lent.start + lent.len {
                 let place = self.unalias(f.place, self.patterns.loans[i as usize].0);
@@ -413,8 +396,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             }
         }
     }
-    /// The scrutinee place a place of `mut` pattern binding names, `lent` being the
-    /// binding's own (OWN-15).
     pub(super) fn unalias(&mut self, place: Place, lent: Place) -> Place {
         let start = self.steps.len() as u32;
         self.steps
@@ -427,8 +408,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             len: lent.len + place.len,
         }
     }
-    /// Rewrite or end the records from `from` on: `f` gives a record's new hold, or
-    /// None when it ends.
     pub(super) fn unfreeze(&mut self, from: usize, f: impl Fn(Hold) -> Option<Hold>) {
         crate::cost_scope!("phase", "ownership state");
         let mut w = from;
@@ -446,8 +425,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.freezes.truncate(w);
     }
 
-    /// The place `n` denotes: a local and its field and index steps (OWN-9). None when
-    /// `n` is not a place; Err when it was refused or is not built.
     pub(super) fn place(&mut self, n: NodeId) -> Result<Option<At>, ()> {
         if self.resolved_operand.is_some_and(|(source, _)| source == n) {
             let (_, at) = self.resolved_operand.take().unwrap();
@@ -487,8 +464,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 self.capture_slot(b, n);
                 let var = match self.vars[b as usize] {
                     Some(var) => var,
-                    // An earlier refused pattern or capture did not declare this binder.
-                    // Continue checking without manufacturing a second implementation gap.
                     None if self.broken => return Err(()),
                     None => {
                         unreachable!("a resolved place binder is declared before a checked use")
@@ -532,7 +507,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 }
                 let (collection, viewed) = self.indexed_type(at.ty);
                 let elem = self.index_element(collection, n)?;
-                // Index operands are evaluated once, before places are compared (OWN-9).
                 let value = self.index_operand(c[1]);
                 let (s, l) = (at.place.start as usize, at.place.len as usize);
                 if s + l != self.steps.len() {
@@ -561,7 +535,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
         result
     }
-    /// PROG-2: only the defining module can access an opaque type's fields.
     pub(super) fn require_visible_fields(&mut self, d: DeclId, n: NodeId) -> Result<(), ()> {
         let decl = &self.p.decls[d.index()];
         if !self.p.fields_visible(self.at, decl) {
@@ -571,8 +544,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Ok(())
     }
 
-    /// Step `at` to its field `name`; through a view, a field that is not plain reads
-    /// as a view (OWN-8).
     fn field(
         &mut self,
         at: &mut At,
@@ -584,8 +555,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             TyKind::View(x) => (*x, true),
             _ => (at.ty, false),
         };
-        // A Box, Rc or Arc reads as its payload; a counted payload is shared, so its
-        // fields read as views (OWN-8, MEM-14, MEM-15).
         if let TyKind::Adt(d, args) = self.t.kind(inner).clone()
             && let Some(role @ (Role::Box | Role::Rc | Role::Arc | Role::Shared)) =
                 self.p.decls[d.index()].role
@@ -604,8 +573,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         if let Some(found) = self.column_field(at, inner, view, name, n) {
             return found;
         }
-        // A region value in region `r`: its region fields are in `r` unless they name
-        // another region (MEM-6).
         let (inner, root) = match self.t.kind(inner) {
             TyKind::Anchored(x, root) => (*x, Some(*root)),
             _ => (inner, None),
@@ -715,7 +682,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
     }
 
-    /// Use place `at` at `n` (OWN-5 to OWN-14); its type.
     pub(super) fn use_place(&mut self, at: At, how: Use, n: NodeId) {
         crate::cost_scope!("phase", "ownership state");
         let s = at.place.slot;
@@ -739,8 +705,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             Use::Value | Use::Take => {
                 let copy = match how {
                     Use::Value => self.copies(at.ty),
-                    // MEM-1: taking a Region copies its identity. A true mut
-                    // formal still cannot be taken under OWN-11.
                     _ => {
                         (self.region_handle(at.ty) && !v.mut_anchor)
                             || at.place.len > 0 && self.copies(at.ty)
@@ -761,7 +725,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 }
                 match v.origin {
                     Origin::ViewParam => {
-                        // OWN-7: a view parameter of a moving type is never moved.
                         let message = format!("`{name}` is a view parameter");
                         let mut r = refusal("OWN-7", self.cause(n), message)
                             .with_comparison("view", "take");
@@ -819,13 +782,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             }
         }
     }
-    /// The address of field place `at` (a local and field steps) and how the value
-    /// stored there is carried; a local held as a place is its base. A view on the way
-    /// holds its type's own bytes (FORM #56), so its fields are found as the type's.
     pub(super) fn field_address(&mut self, at: At, n: NodeId) -> Option<(AddressId, Rep)> {
         let var = self.var(at.place.slot);
-        // A finalizer's resource is bound to its block pointer (`at_block`): its
-        // fields are already where that points.
         let mut at_block = false;
         let mut address = match (var.binding, self.rep(var.ty)) {
             (Binding::Value(Some(v)), Ok(r)) => {
@@ -839,14 +797,11 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let mut ty = var.ty;
         for k in at.place.start..at.place.start + at.place.len {
             match self.steps[k as usize] {
-                // A compact value's field is found in its blob (MEM-9).
                 PStep::Field(i) if self.compact_adt(ty).is_some() => {
                     let header = self.pointer(address, n);
                     (address, ty) = self.compact_field(header, ty, None, i, n)?;
                 }
                 PStep::Field(i) => {
-                    // A resource's or region value's fields are in the block its
-                    // holder points at.
                     if let Ok(Rep::Place(id)) = self.rep(ty)
                         && self.e.by_block(id)
                         && !std::mem::take(&mut at_block)
@@ -902,11 +857,9 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
         Some((address, self.rep_at(ty, n)?))
     }
-    /// The place of row `id` that the view stored at `address` points at.
     pub(super) fn read_bits(&mut self, address: AddressId, t: Ty, n: NodeId) -> ValueId {
         self.read_mode_word(address, t, ReadMode::Bits, n)
     }
-    /// Read the word at `address`; a `Take` moves a holder word's block out.
     pub(super) fn read_mode_word(
         &mut self,
         address: AddressId,
@@ -1005,7 +958,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             _ => None,
         }
     }
-    /// Native Map slots retain insertion order; a removed slot has meta 0.
     pub(super) fn map_pair(
         &mut self,
         header: ValueId,
@@ -1052,7 +1004,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 self.start(dead);
                 let step = self.konst(index_ir, 1, n)?;
                 let after = self.value(index_ir);
-                // The loop head proved index < limit, so the step fits.
                 self.inst(
                     Inst::IntArith {
                         result: after,
@@ -1084,7 +1035,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             self.gap(n, "a map pair that is not a tuple is not built");
             return None;
         };
-        // Each half of the pair is a view: the entry's own bytes (FORM #56).
         for (i, field) in [1, 2].into_iter().enumerate() {
             let elem = match self.t.kind(views[i]) {
                 TyKind::View(x) => *x,
@@ -1112,8 +1062,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(self.pointer(to, n))
     }
 
-    /// Shared lowering for the private Map `take_entry` kernel. Consuming
-    /// iteration uses this exact move path after the slot-live test.
     fn map_take_entry(
         &mut self,
         header: ValueId,
@@ -1129,13 +1077,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.map_take_entry_values(header, entry, result, args[0], args[1], n)
     }
 
-    /// The row of `List[item]`, whose one field is the `seq` carrier (FORM #113).
     pub(super) fn list_carrier(&mut self, item: TyId, n: NodeId) -> Option<TypeId> {
         let list = self.list_ty(item, n)?;
         self.seq_carrier(list, n)
     }
-    /// The row of an own `List` or `String` of type `ty`, whose one field is its
-    /// `seq` carrier; `None` for any other type (a Map, a span, a view).
     pub(super) fn seq_carrier(&mut self, ty: TyId, n: NodeId) -> Option<TypeId> {
         if !matches!(self.role_of(ty), Some((Role::List | Role::String, _))) {
             return None;
@@ -1149,7 +1094,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             }
         }
     }
-    /// FORM's Seq carrier is data/length/capacity; a word read does not copy storage.
     pub(super) fn read_sequence_word(
         &mut self,
         header: ValueId,
@@ -1159,8 +1103,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     ) -> ValueId {
         self.sequence_word_mode(header, offset, ty, ReadMode::Bits, n)
     }
-    /// Takes the owning data word out of a Seq carrier that is about to be
-    /// reinstalled or forgotten, so the old block can be freed.
     pub(super) fn take_sequence_data(&mut self, header: ValueId, ty: Ty, n: NodeId) -> ValueId {
         self.sequence_word_mode(header, 0, ty, ReadMode::Take, n)
     }
@@ -1210,8 +1152,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
     }
 
-    /// SEM-9: array elements are evaluated left to right; a repeat evaluates once,
-    /// including a zero-length repeat. The expected length is part of its type.
     pub(super) fn array(&mut self, n: NodeId, want: Option<Want>) -> (TyId, Option<ValueId>) {
         let children = self.kids(n);
         let repeat = self.kind(n) == NodeKind::RepeatArray;
@@ -1315,7 +1255,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             }
             if let (Some(to), Some(place), Ok(rep)) = (to, self.place_ty(elem, n), self.rep(elem)) {
                 if repeat {
-                    // A compact CFG fills the array; source length never expands the checker work.
                     let _ = self.repeat_array(to, array, rep, value, count, n);
                 } else {
                     let address = match field {
@@ -1334,8 +1273,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                         }
                     };
                     self.install(address, rep, value, child);
-                    // The array's element owns what was moved in until the array is
-                    // complete; failure cleans those elements in reverse order.
                     if let Some(value) = value
                         && self.drop_id(elem).is_some()
                         && self.live()
@@ -1382,7 +1319,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         if stored == Some(false) {
             return Some(());
         }
-        // The array layout already checked count times the logical element size.
         let bytes = self.layout_size(array, true, n)?;
         self.charge_work(hirsel_core_ids::work_steps::table::COPY, bytes, n)?;
         let zero = self.u64k(0, n)?;
@@ -1392,7 +1328,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let body = self.new_block(&[]);
         let out = self.new_block(&[]);
         if stored.is_none() {
-            // A rigid element can acquire a zero-width layout at instantiation.
             let size = self.layout_size(array, false, n)?;
             let empty = self.list_compare(CompareOp::Eq, size, zero, n);
             let fill = self.new_block(&[]);
@@ -1415,12 +1350,11 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             n,
         );
         self.install(address, rep, value, n);
-        let (next, _) = self.list_arith(ArithOp::Add, ArithMode::Wrapping, index, one, n); // index < len
+        let (next, _) = self.list_arith(ArithOp::Add, ArithMode::Wrapping, index, one, n);
         self.jump(head, &[next], n);
         self.start(out);
         Some(())
     }
-    /// The address of a used place as a pointer, for an argument passed by address.
     pub(super) fn place_ptr(&mut self, at: At, n: NodeId) -> Option<ValueId> {
         let value = self.place_ptr_inner(at, n);
         self.read_descriptor(at, value, n);
@@ -1435,7 +1369,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         } else {
             let var = self.var(at.place.slot);
             match var.binding {
-                // A finalizer's resource is its borrowed block, not a place holding it.
                 Binding::Value(_) if var.origin == Origin::MutParam => {
                     self.gap(n, "a finalizer's resource lent whole");
                     return None;
@@ -1446,7 +1379,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         };
         Some(self.pointer(a, n))
     }
-    /// The value of a used place: a local, or a field of one read in place.
     pub(super) fn emit_place(&mut self, at: At, n: NodeId) -> Option<ValueId> {
         let value = self.emit_place_inner(at, n);
         self.read_descriptor(at, value, n);
@@ -1462,17 +1394,12 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     let ty = r.ty(self.e).unwrap();
                     Some(self.read_bits(address, ty, n))
                 }
-                // A part reached through a view is read in place, frozen while the
-                // view lives (OWN-10).
                 (address, Rep::Place(_))
                     if matches!(self.t.kind(at.ty), TyKind::View(_))
                         && self.type_kind(self.var(at.place.slot).ty) != Kind::Scoped =>
                 {
                     Some(self.pointer(address, n))
                 }
-                // A part of a value this body does not own (a `view` or `mut`
-                // parameter, or a part reached through a view) is lent: its owner
-                // keeps it. A part of an owned local is copied out as `copy_to` says.
                 (address, Rep::Place(id))
                     if matches!(self.t.kind(at.ty), TyKind::View(_))
                         || !matches!(
@@ -1494,7 +1421,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         match var.binding {
             Binding::Value(v) => v,
             Binding::Slot(a) => {
-                // An unbound slot is a Never binder: reading it ends the path (FORM #31a).
                 let Some(address) = a else {
                     return None;
                 };
@@ -1505,9 +1431,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 let t = match r {
                     Rep::None => return None,
                     Rep::Scalar(t) => t,
-                    // The slot may be written again while the value lives on: the
-                    // value is a copy (a move leaves the slot moved out, OWN-6). A
-                    // view's copy is lent: the slot keeps what it views.
                     Rep::Place(id) => {
                         let p = self.pointer(address, n);
                         let ty = var.ty;
@@ -1534,8 +1457,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
 }
 
 impl<'c, 'a> Cx<'c, 'a, '_> {
-    /// A typed borrow can follow Box/Rc/Arc payloads, keeping the holder as its
-    /// place root. A generic parameter without a selected type keeps its holder.
     pub(super) fn holder_payload(&self, ty: TyId) -> Option<TyId> {
         match self.t.kind(self.bare(ty)) {
             TyKind::Adt(d, args)
@@ -1575,8 +1496,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             return None;
         }
         let expected = self.bare(parameter);
-        // A selected structural head (List[T], for example) can read its payload;
-        // an open T or an expected holder never chooses a conversion for inference.
         if matches!(self.t.kind(expected), TyKind::Param(_) | TyKind::Hole)
             || self.holder_payload(expected).is_some()
         {
@@ -1648,8 +1567,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.steps.truncate(saved);
         None
     }
-    /// The same read for a temporary holder. Its own temporary remains live; the
-    /// resulting pointer or plain scalar never consumes or cleans the payload.
     pub(super) fn payload_view_value(
         &mut self,
         ty: TyId,
@@ -1719,9 +1636,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     }
 }
 
-/// Where a Map loop goes from a dead insertion-order slot. A view loop steps
-/// its index at `advance`; a consuming loop steps it in the body, so its dead
-/// slot steps the index itself and returns to the head.
 #[derive(Clone, Copy)]
 pub(super) enum MapSkip {
     Advance(BlockId),

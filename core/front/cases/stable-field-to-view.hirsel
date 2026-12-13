@@ -1,5 +1,4 @@
 // expect: accept
-// OWN-25: reading a stable field yields a view while keeping the holder's region.
 @compact(u32)
 type Value {
     n: u8

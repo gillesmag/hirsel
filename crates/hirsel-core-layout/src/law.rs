@@ -1,5 +1,3 @@
-//! Native observation descriptors for the recording runtime.
-
 use crate::{Encoding, Tag};
 
 pub const OBSERVATION_HEADER: &str = "hirsel-laws-observation 4";
@@ -13,7 +11,6 @@ pub const DELEGATE: u64 = 5;
 pub const WITNESS: u64 = 6;
 pub const COVERAGE: u64 = 7;
 
-// Events emitted by std.prop.coverage_event.
 pub const COVERAGE_DECLARE: u64 = 0;
 pub const COVERAGE_START: u64 = 1;
 pub const COVERAGE_DISCARD: u64 = 2;

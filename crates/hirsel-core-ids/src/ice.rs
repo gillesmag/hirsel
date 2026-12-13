@@ -1,4 +1,3 @@
-//! Compiler context printed alongside the process's usual panic report.
 use crate::{DefPath, dev_diag::DevDiag};
 use std::cell::RefCell;
 use std::io::{self, Write};
@@ -73,7 +72,6 @@ thread_local! {
     };
 }
 
-/// A frame's lifetime is bound to the thread that pushed it.
 #[must_use]
 pub struct Scope {
     index: usize,
@@ -107,19 +105,17 @@ fn push(frame: Frame) -> Scope {
     }
 }
 
-/// Record the validated command name. Arguments can carry secrets.
+/// Record only the validated command name; arguments may carry secrets.
 pub fn command(name: &'static str) -> Scope {
     push(Frame::Command(name))
 }
 
-/// Enter a compiler phase. Copying an existing definition path only clones its Arc.
 pub fn enter(phase: Phase, definition: Option<&DefPath>) -> Scope {
     let scope = push(Frame::Phase(phase, definition.cloned()));
     phase.force();
     scope
 }
 
-/// The command and innermost active frame needed by a compiler worker.
 pub struct Parent {
     command: Option<&'static str>,
     phase: Option<Frame>,
@@ -162,7 +158,6 @@ impl Parent {
     }
 }
 
-/// Install once in the CLI and its compiler workers (modes of the same binary).
 pub fn install() {
     FORCED.get_or_init(|| {
         let name = DevDiag::ForceIce.get()?;

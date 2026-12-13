@@ -1,4 +1,3 @@
-// A viewed variant field is still an invocable scoped callback.
 // expect: run checked() = 3
 // expect: run view_kinds() = 5
 fn checked() -> u64 {

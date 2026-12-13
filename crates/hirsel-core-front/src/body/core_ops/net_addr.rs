@@ -1,4 +1,3 @@
-//! Translate between Core's address fields and the flattened host call ABI.
 use super::*;
 
 const WORD: Ty = Ty::Scalar(Scalar::U64);

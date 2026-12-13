@@ -1,5 +1,3 @@
-//! Compact field lookup programs contain only offsets and predecessor extents
-//! derived from the checked parent recipe. The caller supplies no byte offset.
 use super::{
     clone::{self, locator_target},
     extent,
@@ -33,8 +31,6 @@ pub fn table(
         (ty, target) if ty == target => false,
         (FieldTy::Link(t), FieldTy::Inline(target)) if t == target => true,
         (FieldTy::Inline(t), FieldTy::Inline(target)) => {
-            // The compact two-case optional link uses zero for None. A projection
-            // of the underlying target requires a nonzero backward distance.
             let optional = rows.get(t.index())?;
             if !matches!(optional.repr, crate::Repr::Compact(_)) {
                 return None;
@@ -116,7 +112,6 @@ pub fn table(
     Some(program)
 }
 
-/// (window base relative to the parent, window length, selected offset).
 pub fn range(
     program: &[u8],
     width: u64,

@@ -1,4 +1,3 @@
-// Core generic operations inline their already-typed value operations.
 // expect: accept
 // expect: run empty() = 0
 // expect: run exchanged() = 39

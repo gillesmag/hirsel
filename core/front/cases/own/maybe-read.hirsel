@@ -1,4 +1,4 @@
-// OWN-16, the spec's pair and proto-872 `maybe`: after an `if` that moves `s` on one arm, `s` is maybe; leaving it unread is accepted.
+// OWN-16: after an `if` that moves `s` on one arm, `s` is maybe; leaving it unread is accepted.
 // expect: refuse OWN-16 at 7:3
 // expect: cause OWN-16 at 7:3 from 6:36
 fn ok(take s: String, c: bool) { if c { let _ = string.into_bytes(take s) } }

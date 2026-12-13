@@ -1,7 +1,6 @@
 use super::*;
 
 impl<'c, 'a> Cx<'c, 'a, '_> {
-    /// The net operations lowered apart from `runtime_net`'s common shape.
     pub(super) fn runtime_net_apart(
         &mut self,
         op: HostOp,
@@ -31,7 +30,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         })
     }
 
-    /// NET-20: the shared receive's non-waiting operations.
     fn runtime_shared(
         &mut self,
         op: HostOp,
@@ -41,7 +39,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     ) -> Option<ValueId> {
         let u = Ty::Scalar(Scalar::U64);
         let operands = match op {
-            // The sender is borrowed; the run time keeps its own.
             HostOp::SharedReceive => vec![self.runtime_handle(vals[0]?, n), vals[1]?],
             HostOp::SharedAdd | HostOp::SharedAddWriter | HostOp::SharedAddCredit => {
                 let mut operands = vec![
@@ -52,7 +49,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 if op == HostOp::SharedAddCredit {
                     operands.push(vals[3]?);
                 }
-                // The half is consumed on every edge: a refused one is closed.
                 self.consume(vals[1], n);
                 operands
             }
@@ -66,13 +62,11 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             HostOp::SharedDetachReader => {
                 vec![self.runtime_key(vals[0]?, n), vals[1]?, vals[2]?]
             }
-            // The bytes are borrowed for the call: the run time keeps none.
             HostOp::SharedSend | HostOp::SharedCommit => {
                 vec![self.runtime_key(vals[0]?, n), vals[1]?, vals[2]?, vals[3]?]
             }
             HostOp::SharedCredit => vec![self.runtime_key(vals[0]?, n), vals[1]?, vals[2]?],
             HostOp::SharedWritable => vec![self.runtime_key(vals[0]?, n)],
-            // The inbox or client is borrowed for the call.
             HostOp::SharedWatch => vec![
                 self.runtime_key(vals[0]?, n),
                 self.runtime_handle(vals[1]?, n),

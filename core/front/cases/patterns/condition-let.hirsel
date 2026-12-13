@@ -1,5 +1,3 @@
-// Conditions must branch on the tag, repeat evaluation, and keep pattern binders
-// scoped to the chosen arm. A failed let-else must execute the diverging block.
 // expect: accept
 // expect: run choose(false,6) = 6
 // expect: run choose(true,6) = 99

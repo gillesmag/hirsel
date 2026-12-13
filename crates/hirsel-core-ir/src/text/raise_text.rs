@@ -1,4 +1,3 @@
-//! A `raise` terminator's cause, as printed and parsed.
 use super::*;
 
 pub(super) fn print(cause: &RaiseCause) -> String {

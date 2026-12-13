@@ -1,9 +1,4 @@
-//! Cleanup (FAIL-8, FAIL-12, SEM-9) as one worklist, in constant native stack like
-//! native drop glue: a value's depth decides only the worklist's length. Each step
-//! pushes what follows it in reverse, and a block's free goes below what it holds, so
-//! the order is the recursive walk's: fields in order, each owned block's contents
-//! before the block, list rows in order with each row's columns in field order, map
-//! entries in insertion order with each key before its value.
+//! Constant-stack worklist cleanup: children push in reverse so block frees run after their contents.
 use super::*;
 use hirsel_core_layout::MapEntry;
 
@@ -14,9 +9,7 @@ enum Work {
     Release(u64, TypeRef, bool),
     Field(u64, FieldTy),
     Free(u64, Option<u64>, Option<u64>, &'static str),
-    /// Row `i` of `length` onward, over `(column, base, stride)`.
     Rows(Vec<(FieldTy, u64, u64)>, u64, u64),
-    /// Map storage slots from `i` of `slots` onward.
     Entries {
         block: u64,
         slots: u64,
@@ -34,8 +27,7 @@ struct Pending<'m> {
 }
 
 impl Pending<'_> {
-    /// Admit the additional live slots before copying traversal state or
-    /// touching the value. Keep the high-water lease until this drop finishes.
+    /// Admit extra worklist slots before mutating value state; keep the high-water lease until drop ends.
     fn room(&mut self, extra: usize) -> X<()> {
         let Some(scope) = self.scope else {
             return Ok(());
@@ -100,9 +92,6 @@ impl<'m> CleanupWork<'m> {
         Self::new(Work::Release(node, ty, shared))
     }
 
-    /// A `seq_truncate`'s cut elements, in ascending index order; a columns' cut
-    /// rows clean each row's columns in field order; a map's cut entries clean only
-    /// when Live, each key before its value.
     pub(super) fn cut(cut: closed::Cut) -> Self {
         Self::new(match (cut.edge, cut.entry) {
             (FieldTy::Map(k, v), Some(e)) => Work::Entries {
@@ -180,7 +169,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                         if let Some(f) = finalizer {
                             H::prepare_finalizer(self, t, FuncId(f.0))?;
                         }
-                        // Report::trace names a declared u64 field, never carrier/pointer bytes.
                         if self.trace.is_some()
                             && let Shaped::Record(fields) = &self.shape(ty).body
                             && let Some(i) = fields
@@ -226,8 +214,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 Work::Fields(at, ty) => self.push_fields(work, at, ty)?,
                 Work::SettleResource(blk, creator) => {
                     let b = split(blk).0;
-                    // FAIL-10: a used resource cell left with a chain; a cell an isolate
-                    // installed in its place (unused) is refunded now.
+                    // Refund an unused replacement cell installed by isolate; used cells stay with the chain.
                     let used = match t.obligations.pop().expect("the finalizer's obligation") {
                         Some(c) if c.resource => false,
                         Some(c) => {
@@ -288,7 +275,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                     k,
                     v,
                 } => {
-                    // A Vacant entry (`meta` 0) holds no key or value (crate docs, "Maps").
                     while i < slots && self.load(block + i * e.stride + e.meta, 8) == 0 {
                         i += 1;
                     }
@@ -344,7 +330,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 work.room(1)?;
                 work.items.push(Work::Value(at, *x));
             }
-            // SEM-9: an inline array is cleaned from index 0 up.
             FieldTy::Array(e, n) => {
                 work.room(usize::try_from(*n).map_err(|_| Stop::Run(PureStop::Capacity))?)?;
                 let stride = self.stride(e);
@@ -367,7 +352,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 ));
                 work.items.push(Work::Value(p, *x));
             }
-            // A static carrier (odd metadata) owns nothing.
             FieldTy::FrozenBytes => {
                 let capacity = self.load(at + 16, 8);
                 if capacity != 0 && self.load(at + 8, 8) & 1 == 0 {
@@ -378,8 +362,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             FieldTy::Seq(element) | FieldTy::Columns(element) => {
                 self.push_rows(work, at, ty, element)?
             }
-            // SEM-5, SEM-9: live entries in insertion order, each key before its value
-            // (`map_entry`). Storage exists exactly when the capacity is not 0.
             FieldTy::Map(k, v) => {
                 let block = self.load(at, 8);
                 let slots = self.load(at + 8, 8);
@@ -406,9 +388,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                     v: (**v).clone(),
                 });
             }
-            // The environment names its captures' row; they are cleaned as that row
-            // from offset 8, then the block is freed (crate docs, "Callable
-            // environments").
             FieldTy::OwnFn(_) => {
                 let environment = self.load(at + 8, 8);
                 if environment == 0 {
@@ -464,11 +443,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         Ok(false)
     }
 
-    /// SEM-4, MEM-24: the rows of a List or Columns carrier at `at`. A Columns block
-    /// holds column k at the sum of the columns before it, each `capacity × stride`
-    /// rounded up to 8; a List is its one column. Rows are cleaned in order, each
-    /// row's columns in field order, and the block is refunded as List storage of
-    /// the row.
     fn push_rows(&self, work: &mut Pending<'_>, at: u64, ty: &FieldTy, row: &FieldTy) -> X<()> {
         let block = self.load(at, 8);
         let length = self.load(at + 8, 8);
@@ -480,7 +454,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             "columns storage"
         };
         if self.stride(row) == 0 {
-            // SEM-4: no element storage, nothing to clean (capacity 2^64 - 1).
             return Ok(());
         }
         if capacity != 0 {
@@ -498,8 +471,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             columns.push((column, base, stride));
             base += (capacity * stride).next_multiple_of(8);
         }
-        // Capacity 0 has no storage: empty, or static data the carrier does not own
-        // (core.md "Literals").
+        // Capacity 0 owns no heap storage (empty or static literal).
         if capacity != 0 {
             let element = field_size(&self.m.types, &self.recipes, row).2;
             let size = (!list).then_some(base - block);

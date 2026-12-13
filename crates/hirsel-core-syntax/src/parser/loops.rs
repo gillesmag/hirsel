@@ -1,9 +1,6 @@
-//! LANG-16: a `loop` or `while` bound, `limit n` or `forever`, before the body.
 use super::*;
 
 impl<const BORROWED: bool> Parser<'_, BORROWED> {
-    /// The rest of a `loop`, or of a `while` after its condition: the bound, if any,
-    /// then the body.
     pub(super) fn loop_tail(
         &mut self,
         s: usize,
@@ -17,9 +14,7 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
         self.node(s, kind, None, &c)
     }
 
-    /// `loop-bound`: `limit` with its expression, or `forever`. Both words are
-    /// contextual: after `loop` a `{` means no bound, and after a `while` condition an
-    /// identifier cannot continue the expression.
+    /// `limit` and `forever` are contextual: `{` after `loop` omits the bound, and no identifier continues a `while` condition.
     fn loop_bound(&mut self) -> Parsed<Option<NodeId>> {
         let s = self.pos;
         if self.eat(sym::FOREVER) {

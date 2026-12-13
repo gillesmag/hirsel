@@ -65,9 +65,6 @@ impl LayoutQuery {
     }
 }
 
-/// Resolve physical operands only after the checked module has been published
-/// and its revision computed. The existing constant-based optimizations then
-/// work with the same values as the evaluator.
 pub fn resolve<'a>(mut module: Cow<'a, Module>, recipes: &[RecipeRow]) -> Cow<'a, Module> {
     if !module
         .functions
@@ -95,8 +92,6 @@ pub fn resolve<'a>(mut module: Cow<'a, Module>, recipes: &[RecipeRow]) -> Cow<'a
     module
 }
 
-/// A fixed record carried in the internal native ABI by its scalar leaves.
-/// The offsets describe its original place, including any intervening padding.
 #[derive(Clone, Copy)]
 pub struct ScalarRecord {
     pub size: u64,
@@ -110,11 +105,6 @@ impl ScalarRecord {
     }
 }
 
-/// A `core.Result` destination whose `Ok` payload is at most two scalar leaves.
-/// A private CoreIR body returns that payload in registers with an outcome byte
-/// ([`OUTCOME_OK`], [`OUTCOME_RAISED`], [`OUTCOME_OTHER`]) and writes any other case
-/// through a cold pointer instead of its caller's destination. Leaf offsets are
-/// within the whole result; `ok.size` is its size.
 #[derive(Clone, Copy)]
 pub struct OkResult {
     pub ok: ScalarRecord,
@@ -123,28 +113,21 @@ pub struct OkResult {
     pub case: u32,
 }
 
-/// The `Ok` case is in the returned leaves.
 pub const OUTCOME_OK: u8 = 0;
-/// A raised failure (the status byte's failure value).
 pub const OUTCOME_RAISED: u8 = 1;
-/// Another case is in the cold slot.
 pub const OUTCOME_OTHER: u8 = 2;
 
 pub(crate) fn is_result(shape: &Row) -> bool {
-    // pub type Result[T, E] = Ok(T) | Error(E) (core/core.hirsel).
     shape.name.starts_with("core@1/core/Result[")
         && matches!(&shape.body, Body::Variant(cases)
             if cases.len() == 2 && cases[0].name == "Ok" && cases[1].name == "Error")
 }
 
-/// Classify native call boundaries using the same recipes as field projection.
 pub struct CallLayouts {
     records: Vec<Option<ScalarRecord>>,
     ok_results: Vec<Option<OkResult>>,
 }
 
-/// The scalar leaves of fields at `(offset, field)`, at most two, or `None` when
-/// one of them is not a scalar.
 fn scalar_leaves<'a>(
     shapes: &'a [Row],
     recipes: &[RecipeRow],
@@ -199,7 +182,6 @@ fn scalar_leaves<'a>(
                 if stride == 0 {
                     continue;
                 }
-                // Each nonempty element needs at least one scalar.
                 if *len > (record.fields.len() - record.len) as u64 {
                     return None;
                 }
@@ -217,7 +199,6 @@ fn scalar_leaves<'a>(
     Some(record)
 }
 
-/// Upper extent for scalar-register record specialization on native targets.
 pub(crate) const REGISTER_RECORD_BYTES: u64 = 16;
 
 impl CallLayouts {
@@ -282,8 +263,6 @@ impl CallLayouts {
     }
 
     pub fn result(&self, signature: &Signature) -> Option<ScalarRecord> {
-        // Source signatures use either a declared destination or immediate
-        // results. Explicit CoreIR multi-result signatures keep their ABI.
         if signature.results.is_empty() {
             signature.dest.and_then(|ty| self.record(ty))
         } else {
@@ -295,8 +274,6 @@ impl CallLayouts {
         self.records[ty.index()]
     }
 
-    /// The private register convention of a body's `Result` destination; its
-    /// public symbol, declarations and indirect calls keep the destination.
     pub fn ok_result(&self, signature: &Signature) -> Option<OkResult> {
         if signature.results.is_empty() {
             signature.dest.and_then(|ty| self.ok_results[ty.index()])

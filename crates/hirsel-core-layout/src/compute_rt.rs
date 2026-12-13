@@ -1,12 +1,7 @@
-//! The Wasm32 compute runtime's surface (V2 R3, R4): the one Rust table of what
-//! generated code may name in `compute-rt.a` and what the archive takes from the
-//! closing unit. [`json`] renders it as the kit's `compute-rt.json`; the archive
-//! build generates the runtime's `layout.h` from that file and audits every built
-//! member against it, and `ComputeKit::open` refuses a kit whose file differs.
+//! Authoritative Wasm32 compute runtime ABI table used to generate `compute-rt.json` and `layout.h`.
 
 use crate::{BuildTarget, Handle};
 
-/// A Wasm value type at the runtime boundary. Nothing else crosses it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Value {
     I32,
@@ -28,7 +23,6 @@ impl Value {
     }
 }
 
-/// A function across the archive boundary.
 #[derive(Clone, Copy, Debug)]
 pub struct Function {
     pub name: &'static str,
@@ -36,12 +30,10 @@ pub struct Function {
     pub results: &'static [Value],
 }
 
-/// An entry of R4.
 #[derive(Clone, Copy, Debug)]
 pub struct Entry {
     pub function: Function,
-    /// W8.4: no path through the entry touches the step account, so a caller's
-    /// step window survives the call without a flush.
+    /// Never touches the step account, so a caller's step window survives without a flush.
     pub neutral: bool,
 }
 
@@ -71,19 +63,15 @@ const fn entry(
     }
 }
 
-/// W4.8: every step function, generated or the runtime's, is `void(i64 frame)`.
-/// G0 replaced tail calls by the loop of the closing unit, so a step names the
-/// frame that runs next in [`NEXT_FRAME`] (0 ends the chain) and returns.
+/// Every step function returns after writing the next frame to [`NEXT_FRAME`] (0 ends the chain).
 pub const STEP: (&[Value], &[Value]) = (&[I64], &[]);
 
-/// Fixed words the runtime defines and generated code reads or writes in place.
 pub const STEPS_NOW: &str = "hirsel_steps_now";
 pub const INVOCATION: &str = "hirsel_invocation";
 pub const NEXT_FRAME: &str = "hirsel_next_frame";
 pub const DATA: &[&str] = &[STEPS_NOW, INVOCATION, NEXT_FRAME];
 
-/// The entries of R4. Each takes and returns scalars; a result past the first
-/// goes to `hirsel_invocation.result`.
+/// Extra results past the first are written to `hirsel_invocation.result`.
 pub const ENTRIES: &[Entry] = &[
     entry("hirsel_rt_run", &[I32], &[], false),
     entry("hirsel_rt_root_step", STEP.0, STEP.1, true),
@@ -92,12 +80,9 @@ pub const ENTRIES: &[Entry] = &[
     entry("hirsel_rt_stop_null", &[], &[], true),
     entry("hirsel_rt_fma_f64", &[F64, F64, F64], &[F64], true),
     entry("hirsel_rt_fma_f32", &[F32, F32, F32], &[F32], true),
-    // W6.1: a mechanical drop or release, run to completion on constant stack.
     entry("hirsel_rt_drop", &[I32, I32, I64], &[], false),
     entry("hirsel_rt_release", &[I32, I32, I64], &[], false),
-    // W6.2: the worklist as a frame-form participant, for drops that can reach a hook.
     entry("hirsel_rt_drop_step", STEP.0, STEP.1, false),
-    // D1: what a drop function calls. Neither reaches a drop function again.
     entry(
         "hirsel_rt_drop_push",
         &[I32, I32, I32, I32, I64, I64],
@@ -105,9 +90,7 @@ pub const ENTRIES: &[Entry] = &[
         true,
     ),
     entry("hirsel_rt_drop_hook", &[I32, I32, I32], &[], true),
-    // Allocation against the current payer. An entry that can refuse returns 0 and
-    // leaves the room it had in `result[0]`; `hirsel_rt_region_alloc` leaves the
-    // block's region entry in `result[1]`. Flags (`overflow`, `replace`) are i32.
+    // Refusing alloc entries return 0 with available room in `result[0]`.
     entry("hirsel_rt_ct_barrier", &[I64], &[I64], true),
     entry(
         "hirsel_rt_allocate_private",
@@ -284,13 +267,10 @@ pub const ENTRIES: &[Entry] = &[
     ),
     entry("hirsel_rt_region_trim", &[I32, I64, I64], &[], true),
     entry("hirsel_rt_region_close", &[I32], &[], true),
-    // A frame charge slot is `FRAME_CHARGE_BYTES` of guest memory in the frame.
     entry("hirsel_rt_frame_admit", &[I32, I64, I32, I32], &[I32], true),
     entry("hirsel_rt_frame_refund", &[I32], &[], true),
     entry("hirsel_rt_enter_bytes", &[I64], &[I32], true),
     entry("hirsel_rt_leave_bytes", &[], &[], true),
-    // Failures: `cause(kind, site)`, `record(site, data, length, tag)` with the
-    // tag from `CAUSE_KIND_START`, and an unwrap's rendered detail.
     entry("hirsel_rt_cause", &[I32, I64], &[], true),
     entry("hirsel_rt_record", &[I64, I64, I64, I64], &[], true),
     entry("hirsel_rt_unwrap", &[I64, I32, I32], &[], true),
@@ -323,8 +303,6 @@ pub const ENTRIES: &[Entry] = &[
         true,
     ),
     entry("hirsel_rt_glue_cut", &[I64], &[], true),
-    // Map hashing under the invocation's keys. A stream is `MAP_STREAM_BYTES` of
-    // guest memory at its address.
     entry("hirsel_rt_map_hash_word", &[I64], &[I64], true),
     entry("hirsel_rt_map_strong_word", &[I64], &[I64], true),
     entry("hirsel_rt_map_hash_bytes", &[I32, I64], &[I64], true),
@@ -336,7 +314,6 @@ pub const ENTRIES: &[Entry] = &[
     entry("hirsel_rt_map_add_word", &[I32, I64], &[], true),
     entry("hirsel_rt_map_add_bytes", &[I32, I32, I64], &[], true),
     entry("hirsel_rt_map_finish", &[I32], &[I64], true),
-    // Kernels, on guest bytes in place.
     entry("hirsel_rt_sha256_blocks", &[I32, I32, I64], &[], true),
     entry("hirsel_rt_sha512_blocks", &[I32, I32, I64], &[], true),
     entry("hirsel_rt_sha1_blocks", &[I32, I32, I64], &[], true),
@@ -344,10 +321,7 @@ pub const ENTRIES: &[Entry] = &[
     entry("hirsel_rt_xxh3_short", &[I32, I64], &[I64], true),
     entry("hirsel_rt_xxh3_stripes", &[I32, I32, I32, I64], &[], true),
     entry("hirsel_rt_xxh3_blocks", &[I32, I32, I32, I64], &[], true),
-    // The packet entries live in their own member, so that only a module that
-    // names one links the packet provider. Each returns the value with tag, code
-    // and available in `result[0..2]`; the caller tests for a stop, then raises
-    // cause 1 at its own site on tag 255.
+    // Packet entries live in a separate archive member so modules that omit them do not link the packet provider.
     entry("hirsel_rt_packet_import", &[I64, I64, I64], &[I64], true),
     entry(
         "hirsel_rt_packet_sealer",
@@ -357,32 +331,19 @@ pub const ENTRIES: &[Entry] = &[
     ),
     entry("hirsel_rt_packet_opener", &[I64, I64], &[I64], true),
     entry("hirsel_rt_packet_retire", &[I64, I64], &[I64], true),
-    // `(sealer, sequence, plain, from, out, header_at, extra)`.
     entry("hirsel_rt_packet_seal_into", &[I64; 7], &[I64], true),
-    // `(opener, domain, sequence, sealed, header_at, at, extra, out)`.
     entry("hirsel_rt_packet_open_into", &[I64; 8], &[I64], true),
 ];
 
-/// `grow(carrier, charge, overflow, size, align, capacity, moved)`. A free
-/// refunds the charge its block records.
 const GROW: &[Value] = &[I32, I64, I32, I64, I32, I64, I64];
-/// Symbols the archive takes from the closing unit of each module.
 pub const PROFILE: &str = "hirsel_profile";
 pub const IMPORTED_DATA: &[&str] = &[PROFILE];
 pub const IMPORTS: &[Function] = &[
-    // Runs the entry's step function on its frame, then the loop of W4.5.
     function("hirsel_entry_run", &[I32, I64], &[]),
-    // D1: `hirsel_drop_dispatch(number, drop_frame, address, index, limit)` runs the
-    // drop function `number` names on element `index` of `limit` at `address`, or on
-    // the one value there when `limit` is 0. It returns 0, or the step function of a
-    // hook to run next with the argument `hirsel_rt_drop_hook` recorded. A number
-    // with nothing to drop returns 0. Type numbers name their own type's drop.
-    // A drop function calls `hirsel_rt_drop_hook` after its last push: an item
-    // pushed later would run before the hook's grant payer is given back.
+    // Drop functions must call `hirsel_rt_drop_hook` after their last push so later pushes cannot run before the hook's grant payer returns.
     function("hirsel_drop_dispatch", &[I32, I32, I32, I64, I64], &[I32]),
 ];
 
-/// The compute ABI's exports, unchanged by V2.
 pub const EXPORTS: &[Function] = &[
     function("hc_control", &[], &[I32]),
     function("hc_begin", &[I32, I32, I64, I64, I64, I64], &[I32]),
@@ -393,15 +354,12 @@ pub const EXPORTS: &[Function] = &[
     function("hc_fixture_grants", &[], &[I32]),
 ];
 
-/// Status words (§1.9): 1 failed, then the stops.
 pub const STATUS_FAILED: u64 = 1;
 pub const STATUS_ADDRESS: u64 = 2;
-/// An `address` would leave a null pointer (FAIL-15 `Null`).
 pub const STATUS_NULL: u64 = 3;
 pub const STATUS_ENGINE: u64 = 4;
 pub const STATUS_COUNTER: u64 = 5;
 
-/// W4.1: the frame header, then 8-byte transfer cells.
 pub const FRAME_RESUME: u64 = 0;
 pub const FRAME_PARENT: u64 = 4;
 pub const FRAME_PC: u64 = 8;
@@ -409,17 +367,14 @@ pub const FRAME_CALLER_SITE: u64 = 16;
 pub const FRAME_HEADER: u64 = 24;
 pub const FRAME_ALIGN: u64 = 16;
 pub const FRAME_CELL: u64 = 8;
-/// The root frame sits at the base of `activations[]`; the entry frame follows.
 pub const ROOT_FRAME_BYTES: u64 = FRAME_HEADER.next_multiple_of(FRAME_ALIGN);
 
-/// The public prefix of `hirsel_invocation`.
 pub const INVOCATION_STATUS: u64 = 0;
 pub const INVOCATION_FAILED: u64 = 4;
 pub const INVOCATION_STACK_LIMIT: u64 = 8;
 pub const INVOCATION_RESULT: u64 = 16;
 pub const INVOCATION_BYTES: u64 = 48;
 
-/// `hirsel_profile`, which the closing unit defines for its module.
 pub const PROFILE_FIELDS: &[(&str, u64)] = &[
     ("MEMORY_BYTES", 0),
     ("STACK_BYTES", 8),
@@ -434,8 +389,6 @@ pub const PROFILE_FIELDS: &[(&str, u64)] = &[
 ];
 pub const PROFILE_BYTES: u64 = 48;
 
-/// The cells of an entry frame, in the order the boundary writes them; the
-/// entry's refusal kind comes back in cell 0.
 pub const ENTRY_CELLS: &[&str] = &[
     "SOURCE",
     "INPUT_BYTES",
@@ -446,10 +399,6 @@ pub const ENTRY_CELLS: &[&str] = &[
     "RECEIVE",
 ];
 
-/// Whether a compute module has `handle` (a present leaf, cli.md "Compute
-/// admission"): `Causes` always, `Secret` and `Media` in the packet fixture.
-/// No operation admitted in a compute module makes an absent leaf, so no value of
-/// one exists there and its drop does nothing.
 pub fn present(handle: Handle, packet_fixture: bool) -> bool {
     match handle {
         Handle::Causes => true,
@@ -471,8 +420,6 @@ pub fn present(handle: Handle, packet_fixture: bool) -> bool {
     }
 }
 
-/// Worklist item kinds (D2). `TYPED` items run a drop function through
-/// `hirsel_drop_dispatch`; the runtime runs every other kind itself.
 pub const DROP_KINDS: &[&str] = &[
     "TYPED",
     "FREE_RESOURCE",
@@ -492,10 +439,6 @@ pub const DROP_KINDS: &[&str] = &[
     "PACKET_GRANT",
 ];
 
-/// The drop step's frame (W6.2): the header, then the first item as five cells
-/// the caller writes (a range's `index` and `limit` last, both 0 for one value),
-/// then the runtime's own state and the inline items. A hook's frame follows at
-/// `DROP_FRAME_STRIDE` with its argument in cell 0.
 pub const DROP_FRAME_KIND: u64 = 0;
 pub const DROP_FRAME_AUX: u64 = 1;
 pub const DROP_FRAME_AT: u64 = 2;
@@ -507,15 +450,11 @@ pub const DROP_INLINE_ITEMS: u64 = 16;
 pub const DROP_FRAME_BYTES: u64 =
     FRAME_HEADER + DROP_FRAME_CELLS * FRAME_CELL + 24 + DROP_INLINE_ITEMS * DROP_ITEM_BYTES;
 pub const DROP_FRAME_STRIDE: u64 = DROP_FRAME_BYTES.next_multiple_of(FRAME_ALIGN);
-/// An `own fn` carrier: the code word, then the environment's address.
 pub const OWN_FN_ENV: u64 = crate::PhysicalLayout::Wasm32.pointer_bytes();
-/// A frame charge slot: the charge it holds, then whether it is active (u32).
 pub const FRAME_CHARGE_BYTES: u64 = 16;
 pub const FRAME_CHARGE_ACTIVE: u64 = 8;
-/// A map hash stream: four SipHash lanes, then the byte count.
 pub const MAP_STREAM_BYTES: u64 = 40;
 
-/// Every constant `layout.h` defines, as `HIRSEL_<name>`.
 pub fn layout() -> Vec<(String, u64)> {
     let mut words: Vec<(String, u64)> = [
         ("STATUS_FAILED", STATUS_FAILED),
@@ -579,7 +518,6 @@ pub fn layout() -> Vec<(String, u64)> {
     words
 }
 
-/// The kit's `compute-rt.json`: one key per line, so a change reads as a diff.
 pub fn json() -> String {
     let quoted = |names: &[&str]| {
         names

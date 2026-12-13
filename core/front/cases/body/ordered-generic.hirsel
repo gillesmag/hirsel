@@ -1,4 +1,3 @@
-// SEM-7: the four predicate bits are3 for Less,10 for Equal,12 for Greater.
 // expect: accept
 // expect: run scalar() = 31210
 // expect: run signed() = 312

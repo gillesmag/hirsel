@@ -1,8 +1,6 @@
 use super::*;
 
 impl Cx<'_, '_, '_> {
-    /// MEM-9/12 packs scalar fields without native padding. Decode plain elements
-    /// into their ordinary native places; no view of a temporary escapes.
     pub(super) fn packed_plain_size(&mut self, ty: TyId) -> Option<u64> {
         let ty = self.bare(ty);
         if let Ok(Rep::Scalar(Ty::Scalar(s))) = self.rep(ty) {
@@ -33,7 +31,6 @@ impl Cx<'_, '_, '_> {
             }
         }
     }
-    /// FORM #58: plain variants have a private fixed-stride logical encoding.
     pub(super) fn private_variant_cases(&self, ty: TyId) -> Option<usize> {
         match self.t.kind(self.bare(ty)) {
             TyKind::Adt(d, _) if self.p.decls[d.index()].repr == Repr::Own && self.copies(ty) => {
@@ -153,7 +150,6 @@ impl Cx<'_, '_, '_> {
             n,
         ))
     }
-    /// W is a property of our blob, so selecting its load width needs no validation.
     pub(super) fn packed_count(
         &mut self,
         blob: AddressId,
@@ -220,7 +216,6 @@ impl Cx<'_, '_, '_> {
         let count = self.packed_count(blob, at, w, n)?;
         Some((blob, at, w, count))
     }
-    /// Decode the one packed encoding into the value's native representation.
     pub(super) fn decode_plain(
         &mut self,
         blob: AddressId,
@@ -325,8 +320,6 @@ impl Cx<'_, '_, '_> {
         }
         Some(())
     }
-    /// A FixedSpan element with no packed encoding: a non-plain one was refused at its
-    /// type (MEM-12), so lowering stops quietly; a plain one is a gap.
     pub(super) fn unencoded_element(&mut self, elem: TyId, n: NodeId) {
         if self.copies(elem) {
             self.gap(
@@ -401,7 +394,6 @@ impl Cx<'_, '_, '_> {
         n: NodeId,
     ) -> Option<ValueId> {
         let count = self.span_parts(header, n)?.3;
-        // A zero-sized result has no value to build, and none is owed (FORM #120).
         let Some(place) = self.rep_at(result, n)?.stored() else {
             return None;
         };

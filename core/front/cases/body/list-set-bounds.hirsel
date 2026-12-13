@@ -1,4 +1,3 @@
-// Spare capacity does not make an element present.
 // expect: accept
 // expect: run empty(0) = fail Bounds
 // expect: run empty(18446744073709551615) = fail Bounds

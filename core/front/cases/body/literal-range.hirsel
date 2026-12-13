@@ -1,4 +1,4 @@
-// LANG-3: a literal that does not fit its type, whether expected or suffixed (Q12); a
+// LANG-3: a literal that does not fit its type, whether expected or suffixed; a
 // signed MIN's magnitude only under negation.
 // expect: refuse LANG-3 at 9:16
 // expect: refuse LANG-3 at 10:16

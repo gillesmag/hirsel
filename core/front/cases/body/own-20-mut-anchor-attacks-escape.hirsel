@@ -1,10 +1,10 @@
-// OWN-20 / OWN-11 (ruling 7): the attacks of mut-anchor-attack-919 that try to carry a
-// result anchored to a `mut` parameter past its anchor, numbered as there.
+// OWN-20 / OWN-11: cases that attempt to carry a result anchored to a `mut`
+// parameter past its anchor.
 fn lend(mut s: String) -> View[String] in s {
     string.slice(s, 0, string.byte_len(s))
 }
 
-// 6: an outer capture anchored to a callback's invocation parameter.
+// An outer capture anchored to a callback's invocation parameter.
 fn visit(mut s: String, cb: scoped fn(mut String)) {
     cb(mut s)
 }
@@ -16,7 +16,7 @@ fn export(mut s: String) {
     })
 }
 
-// 12: an owning closure capturing the result.
+// An owning closure capturing the result.
 fn capture(mut s: String) {
     let v = lend(mut s)
     let cb = fn() -> u64 {
@@ -24,7 +24,7 @@ fn capture(mut s: String) {
     }
 }
 
-// 13: a wrapper result returned with no valid external anchor.
+// A wrapper result returned with no valid external anchor.
 scoped type Line13 {
     text: View[String],
 }
@@ -38,7 +38,7 @@ fn outlive() -> Line13 {
     wrap(mut local)
 }
 
-// 14: the result moved into a task.
+// The result moved into a task.
 fn spawned(tasks: Tasks, mut s: String) {
     let v = lend(mut s)
     let _ = task.spawn(tasks, bytes 64, v, fn(take x: View[String]) -> u64 {
@@ -46,13 +46,13 @@ fn spawned(tasks: Tasks, mut s: String) {
     })
 }
 
-// 15: a channel of the result type.
+// A channel of the result type.
 fn channelled(mut s: String) {
     let v = lend(mut s)
     let q: (Sender[View[String]], Receiver[View[String]]) = channel.new(1)
 }
 
-// 29: a provider operation writing into a frozen buffer.
+// A provider operation writing into a frozen buffer.
 fn borrow_bytes(mut b: Bytes) -> View[Bytes] in b {
     view b
 }
@@ -62,24 +62,24 @@ fn provider(mut f: HostFile, mut b: Bytes) waits {
     let _ = host.read(mut f, mut b)
 }
 
-// 6: the invocation parameter cannot escape into the capture.
+// The invocation parameter cannot escape into the capture.
 // expect: refuse OWN-21 at 15:9
 // expect: cause OWN-21 at 15:9 from 15:27
-// 12: an owning closure holds no scoped value.
+// An owning closure holds no scoped value.
 // expect: refuse LANG-14 at 23:25
-// 13: no anchor for the result, and `local` would be cleaned under it.
+// No anchor for the result, and `local` would be cleaned under it.
 // expect: refuse OWN-20 at 36:17
 // expect: refuse OWN-10 at 39:1
 // expect: cause OWN-10 at 39:1 from 38:10
-// 14: a view is not send.
+// A view is not send.
 // expect: refuse CONC-2 at 44:41
 // expect: compared CONC-2 at 44:41 | View[core@1/core/String] | send
-// 15: a scoped type is no channel element.
+// A scoped type is no channel element.
 // expect: refuse OWN-19 at 52:20
 // expect: compared OWN-19 at 52:20 | View[core@1/core/String] | not scoped
 // expect: refuse OWN-19 at 52:44
 // expect: compared OWN-19 at 52:44 | View[core@1/core/String] | not scoped
-// 29: the provider's `mut b` crosses the freeze.
+// The provider's `mut b` crosses the freeze.
 // expect: refuse OWN-10 at 62:30
 // expect: cause OWN-10 at 62:30 from 61:13
 // expect: cause CONC-2 at 44:41 from core/task

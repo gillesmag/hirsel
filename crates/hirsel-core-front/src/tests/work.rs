@@ -20,7 +20,6 @@ pub(super) fn check_doubling() {
         "generic-inferred-sink",
         "generic-inferred-waiting",
     ] {
-        // The resolver's nesting bound is above 64.
         let (w1, b1, p1) = work(shape, 32);
         let (w2, b2, p2) = work(shape, 64);
         assert!(w2 * 100 <= w1 * 210, "{shape}: work {w1} then {w2}");
@@ -29,8 +28,6 @@ pub(super) fn check_doubling() {
     }
 }
 
-/// One program of shape `shape` at size `n`, and the work, emitted bytes, and full probe
-/// clones of checking its bodies.
 pub(super) fn work(shape: &str, n: usize) -> (u64, u64, usize) {
     let mut s = String::new();
     let line = |s: &mut String, l: String| {
@@ -38,7 +35,6 @@ pub(super) fn work(shape: &str, n: usize) -> (u64, u64, usize) {
         s.push('\n');
     };
     match shape {
-        // Statements of one body.
         "size" => {
             line(&mut s, "fn f(x: u64) -> u64 {\n  let mut s: u64 = 0".into());
             for i in 0..n {
@@ -49,7 +45,6 @@ pub(super) fn work(shape: &str, n: usize) -> (u64, u64, usize) {
             }
             line(&mut s, "  s\n}".into());
         }
-        // Blocks nested n deep.
         "nesting" => {
             line(&mut s, "fn f(x: u32) -> u32 {\n  let mut s: u32 = 0".into());
             for d in 0..n {
@@ -60,7 +55,6 @@ pub(super) fn work(shape: &str, n: usize) -> (u64, u64, usize) {
             }
             line(&mut s, "  s\n}".into());
         }
-        // One call of n arguments.
         "arity" => {
             let ps: Vec<String> = (0..n).map(|i| format!("p{i}: u64")).collect();
             line(&mut s, format!("fn h({}) -> u64 {{ p0 }}", ps.join(", ")));
@@ -70,7 +64,6 @@ pub(super) fn work(shape: &str, n: usize) -> (u64, u64, usize) {
                 format!("fn f() -> u64 {{ h({}) }}", args.join(", ")),
             );
         }
-        // A left-nested operator chain whose literals wait for the expected type.
         "chain" => {
             let terms: Vec<String> = (0..n).map(|i| format!("{i}")).collect();
             line(
@@ -166,7 +159,6 @@ pub(super) fn work(shape: &str, n: usize) -> (u64, u64, usize) {
                 ),
             );
         }
-        // Generic core operations nested n deep.
         _ => {
             let open = "int.wrapping_add(".repeat(n);
             line(
@@ -196,9 +188,6 @@ pub(super) fn work(shape: &str, n: usize) -> (u64, u64, usize) {
     )
 }
 
-/// Dropping an owning closure (or a container of them) while a local frame list
-/// holds an active admission must emit an explicit failure edge so the frame
-/// charge is refunded if the erased environment's finalizer unwinds.
 #[test]
 fn own_fn_drop_under_live_frame_list_emits_refund_edge() {
     let source = r#"

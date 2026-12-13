@@ -1,12 +1,8 @@
 use super::*;
 use std::collections::HashMap;
 
-/// Where each address's place starts (crate docs, "Loans"), for [`Ctx::root`].
 #[derive(Default)]
 pub(super) struct Roots {
-    /// A pointer value whose place is another address's: a `pointer` result,
-    /// at the address it was taken from, or a pointer read out of a holder
-    /// word, behind that word.
     hops: HashMap<ValueId, (AddressId, Hop)>,
 }
 
@@ -17,7 +13,6 @@ pub(super) enum Hop {
 }
 
 impl Roots {
-    /// The hops of `b`; [`Ctx::chains`] then checks every hop.
     pub(super) fn new(
         b: &Body,
         ats: &[places::Walked],
@@ -78,27 +73,12 @@ impl Roots {
 }
 
 impl Ctx<'_> {
-    /// The address `a`'s base resolves through, and whether the hop reads a
-    /// holder word: its base address, the address a `pointer` result was
-    /// taken from, or the holder word a pointer was read out of. `None` at a
-    /// root (a slot, an address parameter, or a pointer of unknown origin).
-    /// [`Self::chains`] refuses a cycle of these and charges every hop before
-    /// any check follows them.
     fn up(&self, a: AddressId) -> Option<(AddressId, Option<Hop>)> {
         self.roots.up(self.b, a)
     }
-    /// The place `a` names: the root (a slot or an incoming pointer) and every
-    /// step from it, following [`Self::up`]. A pointer read out of a holder
-    /// word adds the `deref` of that word, so `a deref field k` and a walk from
-    /// a pointer read out of `a` are one place, with one path. `None` at an
-    /// address out of range.
     pub(super) fn root(&self, a: AddressId) -> Option<(AddressBase, Vec<Step>)> {
         self.roots.resolve(self.b, a)
     }
-    /// Every address reaches its root in finitely many hops. A base address comes
-    /// first, but a `pointer` or loaded result may name an address based on
-    /// itself, so walk each chain once, charging every hop to the depth budget,
-    /// and refuse a cycle as ill-formed.
     pub(super) fn chains(&self, scratch: &Debit<'_>) -> Result<(), Error> {
         const ON_WALK: usize = usize::MAX;
         let mut hops: Vec<usize> = Vec::new();

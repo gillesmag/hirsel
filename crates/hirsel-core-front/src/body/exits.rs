@@ -1,5 +1,3 @@
-//! Loop and labelled-block frames and the exits that leave them: `break`, whose
-//! value is its frame's value (LANG-6, OWN-10), and `continue`.
 use super::*;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -11,38 +9,22 @@ pub(super) enum FrameKind {
 pub(super) struct Frame {
     pub(super) label: Option<String>,
     pub(super) kind: FrameKind,
-    /// The loop header `continue` jumps to.
     pub(super) header: Option<BlockId>,
     pub(super) exit: usize,
-    /// The value type its exits carry, once one fixes it.
     pub(super) ty: Option<TyId>,
-    /// Expected payload constraints survive until the first exit fixes its type.
     pub(super) hint: Option<Want>,
-    /// Whether any exit names it, reachable or not.
     pub(super) left: bool,
-    /// The undo log's length and the declaration count at its start.
     pub(super) mark: usize,
     pub(super) born: u32,
-    /// Where its exit edges begin in `exits`.
     pub(super) exits: usize,
     pub(super) scopes: usize,
-    /// `scope_slots`' length at its start: the slots declared inside it follow.
     pub(super) slots: usize,
-    /// The owners begun before it.
     pub(super) owners: usize,
-    /// The temporaries its `break` values reach, cleaned by the statement that
-    /// encloses it (LANG-6), each behind its own drop flag.
     pub(super) carried: Vec<cleanup::Owner>,
-    /// The block a `break` value leaves, for a loop or labelled block: the cleanup
-    /// at its closing `}` drops the locals declared in the frame (OWN-10).
     pub(super) body: Option<NodeId>,
 }
 
 impl<'c, 'a> Cx<'c, 'a, '_> {
-    /// The want of a join's next arm, `if`, `if let`, `match` or a frame's `break`,
-    /// given `first`, the type of the first arm that did not diverge. A Never arm
-    /// constrains nothing (LANG-11); a view want (OWN-7) binds to the first arm, so a
-    /// later arm must match it exactly and a join of views owns nothing (OWN-16).
     pub(super) fn arm_want(&self, want: Option<Want>, first: Option<TyId>) -> Option<Want> {
         want.filter(|w| self.fixed_want(*w) && !(w.view && first.is_some()))
             .or(first.and_then(expect))
@@ -55,7 +37,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         hint: Option<Want>,
     ) {
         let exit = self.new_join();
-        // A view want is fixed by the first `break` instead (OWN-7, OWN-16).
         let ty = hint
             .filter(|w| self.fixed_want(*w) && !w.view)
             .map(|w| w.ty);
@@ -77,14 +58,11 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             body: None,
         });
     }
-    /// Pop the innermost frame, joining its exits (OWN-16).
     pub(super) fn pop_frame(&mut self, n: NodeId) -> Frame {
         let fi = self.frames.len() - 1;
         self.merge_exits(fi, n);
         self.frames.pop().unwrap()
     }
-    /// Continue at frame `f`'s exit: the temporaries its `break` values reach now
-    /// belong to the enclosing statement (LANG-6).
     pub(super) fn land_frame(&mut self, f: &mut Frame) -> Option<ValueId> {
         let v = self.land(f.exit);
         if self.live() && !f.carried.is_empty() {
@@ -94,7 +72,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         v
     }
 
-    /// The frame an exit leaves: the labelled one, or the innermost loop.
     pub(super) fn frame_of(&mut self, n: NodeId) -> Option<usize> {
         let label = self.item.tree.node(n).token.map(|_| self.token_text(n));
         let i = self.frames.iter().rposition(|f| match label {
@@ -102,7 +79,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             None => f.kind != FrameKind::Block,
         });
         if i.is_none() {
-            // Refused LANG-15 by the resolver.
             self.halt();
         }
         i
@@ -114,7 +90,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             return (NEVER, None);
         };
         if matches!(self.frames[i].kind, FrameKind::While { .. }) && value.is_some() {
-            // Refused LANG-15 by the resolver.
             self.halt();
             return (NEVER, None);
         }
@@ -128,8 +103,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 (UNIT, None)
             }
         };
-        // MEM-7: a carried value whose type names a region opened inside the frame
-        // leaves that region's block.
         if let Some(e) = value
             && self.opened_region_in(t, self.frames[i].slots).is_some()
         {
@@ -149,7 +122,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         if frame_ty_set {
             self.discovery.open.clear();
         }
-        // The carried value goes to the exit's join; the rest is cleaned (FAIL-8, 9).
         self.consume(v, n);
         if let (Some(v), Some(id)) = (v, self.drop_id(ty))
             && self.e.runs_code(id)
@@ -163,10 +135,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         (NEVER, None)
     }
 
-    /// A `break` value is its frame's value, as a block's tail is the block's
-    /// (LANG-6, OWN-10): a local declared in the frame that it reaches is refused,
-    /// and the temporaries it reaches are not cleaned on the edge but carried to the
-    /// frame's exit, to end with the statement that encloses the frame.
     fn break_owners(&mut self, i: usize, value: Option<NodeId>, t: TyId, n: NodeId) {
         let (owners, scopes) = (self.frames[i].owners, self.frames[i].scopes);
         let fact = self.anchors.last;
@@ -207,8 +175,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             let cleanup::Owner::Temp(t) = self.owners[o] else {
                 continue;
             };
-            // Every break of this frame that reaches the temporary shares one
-            // carried owner, so the exit holds and cleans it once.
             let shared = self.frames[i].carried.iter().find_map(|c| match c {
                 cleanup::Owner::Temp(c) if c.value == t.value => Some(*c),
                 _ => None,
@@ -232,12 +198,9 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             return (NEVER, None);
         };
         if self.frames[i].kind == FrameKind::Block {
-            // Refused LANG-15 by the resolver.
             self.halt();
             return (NEVER, None);
         }
-        // Stepped before the unwind: a failed step cleans each owner the unwind would,
-        // once (FAIL-9), and the unwind changes no owner's state.
         self.complete_iteration(n);
         self.unwind(self.frames[i].owners, self.frames[i].scopes, n);
         if let Some(h) = self.frames[i].header {

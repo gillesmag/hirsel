@@ -1,10 +1,6 @@
-//! A type's field steps: each field's offset and what its place holds, by case,
-//! computed once per type.
 use super::*;
 
 impl<'m, H: Host<'m>> Machine<'m, H> {
-    /// The offset of field `field` of `t` (of its case `case`, for a variant) and
-    /// what the field holds.
     pub(crate) fn field_step(&self, t: TypeRef, case: Option<u32>, field: u32) -> (u64, At) {
         let (variant, cases) = self.field_steps_of(t);
         assert_eq!(
@@ -15,7 +11,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         cases[case.unwrap_or(0) as usize][field as usize]
     }
 
-    /// `field_step`, or None where it stops the run.
     pub(crate) fn field_step_checked(
         &self,
         t: TypeRef,
@@ -56,7 +51,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
 }
 
 impl<'m, H: Host<'m>> Machine<'m, H> {
-    /// `f`'s null guard ([`NullGuard`]), made on its first `address`.
     pub(super) fn null_guard(&self, f: FuncId, b: &Body) -> &NullGuard {
         self.null_guards[f.index()].get_or_init(|| {
             let sig = &self.m.signatures[self.m.functions[f.index()].signature.index()];
@@ -64,7 +58,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         })
     }
 
-    /// FAIL-15 `Null`: an `address` would leave a null pointer.
     #[cold]
     #[inline(never)]
     pub(super) fn null_walk<T>(&self) -> X<T> {

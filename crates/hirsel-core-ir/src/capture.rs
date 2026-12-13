@@ -1,18 +1,3 @@
-//! The capture rewrite (`docs/capture-build.md`): the CoreIR pass of a capture
-//! build. Every body keeps a capture frame in its own activation: a site
-//! word, a parent link, a home for every name live across one of its sites,
-//! and its slots at fixed offsets. Before a site the body stores the site's
-//! instruction index and the names live across it, so the capture runtime
-//! reads a suspended task's frames off the chain the bodies link.
-//!
-//! The rewrite is write-only. It adds no block, no edge and no `step`, and
-//! nothing a body computes reads a home back: the native stack still drives
-//! the run. An ordinary or recording build never calls it.
-//!
-//! [`layout`] is the one definition of where a frame keeps what. It reads the
-//! module before the rewrite, and the rewrite and a unit image's writer both
-//! call it; a site is named by its instruction index in that module.
-
 use crate::extent::operands;
 use crate::liveness::{has, live_after};
 use crate::{
@@ -23,48 +8,29 @@ use crate::{
 use hirsel_core_ids::DefPath;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// What a capture build appends to its object keys and to its program facts
-/// key. No other build's key holds it.
 pub const KEY_TAG: &str = "hirsel.capture.v1";
-/// Links a frame to the running task's chain: `u8 (context, frame)`, the
-/// form of every declared function. It writes the frame's parent link.
 pub const ENTER: &str = "hirsel_capture_enter";
-/// Unlinks a frame: the task's chain becomes the frame's parent link.
 pub const LEAVE: &str = "hirsel_capture_leave";
-/// The entry a capture build's start code calls in place of the replay entry.
 pub const ANCHORS: &str = "hirsel_capture_anchors";
 
-/// The byte offset of a frame's site word: the instruction index of the site
-/// the activation last reached.
 pub const SITE_WORD: u64 = 0;
 const HOMES: u64 = 16;
 
 const ENTER_PATH: &str = "capture.enter";
 const LEAVE_PATH: &str = "capture.leave";
 
-/// A value or a materialized address of a body.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub enum Name {
     Value(ValueId),
     Address(AddressId),
 }
 
-/// Where a body's capture frame keeps what, in bytes from the frame's start.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Frame {
-    /// The frame's size, a multiple of 8. The frame is aligned to 8.
     pub size: u64,
-    /// The home of each value live across some site. A value's bytes start
-    /// at its home, which is 8-aligned; a vector takes its own size.
     pub values: BTreeMap<ValueId, u64>,
-    /// The home of each address live across some site: the place's pointer.
     pub addresses: BTreeMap<AddressId, u64>,
-    /// Where each slot is laid out. None for a slot whose layout is not
-    /// fixed or is aligned above 8: it stays in the engine's frame, and the
-    /// frame holds none of its bytes.
     pub slots: Vec<Option<u64>>,
-    /// The names live across each site, by the site's instruction index:
-    /// what the homes hold when the frame's site word names it.
     pub sites: BTreeMap<u32, Vec<Name>>,
 }
 
@@ -75,8 +41,6 @@ fn opens_handler(body: &Body, k: usize) -> bool {
         if body.calls[call.index()].callee == Callee::Runtime(RtOp::IsolateCatch))
 }
 
-/// A body's sites: every call and every `step`, by instruction index. The
-/// catch that opens a handler is not one.
 pub fn sites(body: &Body) -> BTreeSet<usize> {
     (0..body.insts.len())
         .filter(|&k| match body.insts[k] {
@@ -92,7 +56,6 @@ fn frame(module: &Module, recipes: &[hirsel_core_layout::RecipeRow], body: &Body
     let mut at_sites = BTreeMap::new();
     let mut kept = BTreeSet::new();
     for (k, live) in live_after(body, &sites(body)) {
-        // What is live after a site and was defined before it.
         let (_, defined) = operands(body, &body.insts[k]);
         let names: Vec<usize> = (0..values + body.addresses.len())
             .filter(|&name| has(&live, name) && !defined.contains(&name))
@@ -139,8 +102,6 @@ fn frame(module: &Module, recipes: &[hirsel_core_layout::RecipeRow], body: &Body
     frame
 }
 
-/// The capture frame of every function of `module` that has a body, in
-/// function order. A function of the module alone.
 pub fn layout(module: &Module) -> Result<Vec<Option<Frame>>, String> {
     let recipes = hirsel_core_layout::compute(&module.types).map_err(|e| format!("{e:?}"))?;
     Ok(module
@@ -150,9 +111,6 @@ pub fn layout(module: &Module) -> Result<Vec<Option<Frame>>, String> {
         .collect())
 }
 
-/// The link name of every function: [`Module::link_symbols`], with the two
-/// declarations the rewrite adds under the names the capture runtime defines.
-/// A module the rewrite did not run on has neither.
 pub fn link_symbols(module: &Module) -> Vec<String> {
     let mut symbols = module.link_symbols();
     for (symbol, function) in symbols.iter_mut().zip(&module.functions) {
@@ -206,7 +164,6 @@ fn declare(module: &mut Module, path: &str, ty: TypeId, signature: SigId) -> Fun
     FuncId(module.functions.len() as u32 - 1)
 }
 
-/// Typed field map for a rewritten capture frame row.
 struct FrameFields {
     ty: TypeId,
     site: u32,
@@ -215,7 +172,6 @@ struct FrameFields {
     slots: Vec<Option<u32>>,
 }
 
-/// Build a typed `Repr::Scoped` record whose fields match `frame`'s exact byte offsets.
 fn frame_type(
     module: &mut Module,
     recipes: &[hirsel_core_layout::RecipeRow],
@@ -352,7 +308,6 @@ fn frame_type(
     }
 }
 
-/// Builds a body's instructions again, in block order.
 struct Build<'a> {
     body: &'a mut Body,
     pointees: &'a mut Vec<crate::Pointee>,
@@ -404,12 +359,10 @@ impl Build<'_> {
         self.emit(Inst::Pointer { result, address });
         result
     }
-    /// A pointer to field `field` in the frame at `frame`, typed for `place`.
     fn at_field(&mut self, frame: ValueId, field: u32, place: PlaceTy) -> ValueId {
         let address = self.address(AddressBase::Value(frame), &[Step::Field(field)], place);
         self.pointer(address)
     }
-    /// The place of type `ty` at field `field` in the frame.
     fn home_field(&mut self, frame: ValueId, field: u32, ty: Ty, raw_vec: bool) -> AddressId {
         if raw_vec {
             let zero = self.konst(0);
@@ -441,7 +394,6 @@ impl Build<'_> {
     }
 }
 
-/// Rewrite `body` to keep `frame`, a slot of row `fields.ty`.
 fn rewrite(
     body: &mut Body,
     pointees: &mut Vec<crate::Pointee>,
@@ -479,7 +431,6 @@ fn rewrite(
         anchors: Vec::with_capacity(old.len()),
         signature,
     };
-    // The prologue: the frame, every home's place, and the link.
     b.emit(Inst::StorageLive { slot });
     let whole = b.address(AddressBase::Slot(slot), &[], PlaceTy::Declared(fields.ty));
     let base = b.pointer(whole);
@@ -577,13 +528,10 @@ fn rewrite(
     Ok(())
 }
 
-/// Run the capture rewrite on every body of `module`.
 pub fn apply(module: &mut Module) -> Result<(), String> {
     let recipes = hirsel_core_layout::compute(&module.types).map_err(|e| format!("{e:?}"))?;
     let frames = layout(module)?;
     for (f, frame) in frames.iter().enumerate() {
-        // A body with no site is never suspended and calls nothing: no
-        // frame of it is ever read.
         let Some(frame) = frame.as_ref().filter(|frame| !frame.sites.is_empty()) else {
             continue;
         };

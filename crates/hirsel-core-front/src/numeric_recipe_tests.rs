@@ -1,4 +1,3 @@
-//! Check recipe decoding and the width selected by the materializer independently of the parser.
 use super::*;
 
 #[test]

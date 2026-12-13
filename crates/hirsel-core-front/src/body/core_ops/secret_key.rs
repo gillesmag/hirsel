@@ -1,11 +1,6 @@
 use super::*;
 
 impl Cx<'_, '_, '_> {
-    /// Secret key operations: the runtime's error tag is the
-    /// `KeyError` case plus one; `Capacity` carries requested and available.
-    /// `secret.Nonce` as the AEAD sink's four operands: the case, the `Public` carrier,
-    /// and the `Sealed` secret's designation and `seq` (TLS-5, sealed nonces). The
-    /// adapter reads only the operands of the case it is given.
     fn aead_nonce(&mut self, ty: TyId, at: AddressId, n: NodeId) -> Option<[ValueId; 4]> {
         let (k, u) = (Ty::Scalar(Scalar::U8), Ty::Scalar(Scalar::U64));
         let carrier_ty = {
@@ -64,7 +59,6 @@ impl Cx<'_, '_, '_> {
             | HostOp::SecretKeyShare
             | HostOp::SecretTicketKey
             | HostOp::Hse1Seal => vec![first],
-            // The share is consumed whatever the result (TLS-8).
             HostOp::SecretFinishClient | HostOp::SecretAgree => {
                 let share = self.runtime_key(first, n);
                 self.consume(vals[0], n);
@@ -171,7 +165,6 @@ impl Cx<'_, '_, '_> {
         )
     }
 
-    /// The `u64` case of the algorithm enum passed as parameter `param` of `f`.
     fn runtime_alg(
         &mut self,
         f: usize,
@@ -301,7 +294,6 @@ impl Cx<'_, '_, '_> {
         )?;
         let byte = Ty::Scalar(Scalar::U8);
         let ok = self.runtime_compare(byte, tag, 0, n)?;
-        // Success drops the wiped source. The error arm moves its carrier.
         self.consume(Some(source), n);
         self.runtime_result(
             result,
@@ -345,7 +337,6 @@ impl Cx<'_, '_, '_> {
         available: ValueId,
         n: NodeId,
     ) {
-        // Seal and derive use the u8 outcome tag. Stdin policy errors use the u32 code.
         let tag_ty = self.b.values[tag.index()];
         let Some(invalid) = self.runtime_compare(tag_ty, tag, 1, n) else {
             return;

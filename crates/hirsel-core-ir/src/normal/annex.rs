@@ -1,16 +1,11 @@
-//! A body's annex: its positions and hints, in the body's row orders.
 use super::*;
 
-/// Source signature facts that are erased by lowering but required for role admission.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ExportDeclaration {
     pub public: bool,
     pub waits: bool,
-    /// Includes parameters that lower to no words.
     pub parameters: u32,
-    /// The capabilities carried by the parameter types, in GrantKind bit order.
     pub capability_kinds: u32,
-    /// PACK-15 closed source signature and adapter.
     pub adapter: ContentHash,
 }
 
@@ -34,7 +29,6 @@ impl Wire for ExportDeclaration {
     }
 }
 
-/// The exact value codecs required by one child-to-Hub parameter.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct HubSchemas {
     pub argument: Vec<u8>,
@@ -55,7 +49,6 @@ impl Wire for HubSchemas {
     }
 }
 
-/// A parameter of the checked entry declaration, before lowering to a word.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct EntryParameter {
     pub ty: String,
@@ -71,8 +64,6 @@ impl EntryParameter {
     }
 }
 
-/// A source position resolved against the current checked sources. The
-/// file's digest is not the site's: a recipe carries one row per file.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Site {
     pub file: std::sync::Arc<str>,
@@ -80,13 +71,10 @@ pub struct Site {
     pub column: u32,
 }
 
-/// A body's source positions and hints, indexed by canonical function number.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Annex(
     pub Vec<Option<FunctionAnnex>>,
-    /// The entry's ordered parameter types and startup diagnostic names.
     pub Option<Vec<EntryParameter>>,
-    /// A program entry's error description (PROG-3), opaque to the IR.
     pub Option<Vec<u8>>,
     pub Option<ExportDeclaration>,
 );
@@ -161,7 +149,6 @@ impl Annex {
         out.bytes
     }
 
-    /// Read the annex sections and check their shape against the decoded body.
     pub fn decode(bytes: &[u8], body: &Module, budget: &Debit<'_>) -> DecodeResult<Self> {
         let annex = Self::read_frame(bytes, body.functions.len(), budget)?;
         let Self(functions, parameters, error, export) = &annex;
@@ -274,8 +261,6 @@ impl Annex {
     }
 }
 
-/// A function's annex with its blocks, calls and edges taken in the given
-/// row orders and its values renumbered by `value`.
 pub(super) fn annex_in_order(
     module: &Module,
     body: &Body,

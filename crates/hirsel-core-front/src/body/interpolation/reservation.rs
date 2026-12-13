@@ -1,6 +1,3 @@
-//! A checked sum of immutable fragment lengths grants this expression a range
-//! starting at the destination's original end. Only the final store publishes
-//! bytes. A scalar byte kernel never receives the destination or its backing.
 use super::*;
 use hirsel_core_ids::work_steps::table;
 use hirsel_core_ir::{ArithMode, ArithOp};
@@ -35,10 +32,8 @@ impl Cx<'_, '_, '_> {
         };
         let old = self.carrier_word(header, carrier, SeqWord::Len, n);
         if dest.is_some() && remaining.is_none() {
-            // The expression reports arithmetic overflow before an admission
-            // failure. A preceding reservation already proved this addition.
             self.arith("+", scalar(Scalar::U64), Some(old), Some(total), n)?;
-            // A nonempty static string can have capacity zero. An empty suffix
+            // A nonempty static string can have capacity zero; an empty suffix
             // must not promote its backing, even under a zero-byte limit.
             let reserve = self.new_block(&[]);
             let ready = self.new_block(&[]);
@@ -58,8 +53,6 @@ impl Cx<'_, '_, '_> {
             self.jump(ready, &[], n);
             self.start(ready);
         }
-        // Every nonempty suffix now fits. All offsets through its end are
-        // representable, even when a successful reserve moved the backing.
         let write_body = self.new_block(&[]);
         let finished = self.new_block(&[]);
         let any_bytes = self.list_compare(CompareOp::Ne, total, zero, n);
@@ -114,8 +107,6 @@ impl Cx<'_, '_, '_> {
                     cx.copy_tail_bytes(header, start, data, site)
                 })?;
             } else {
-                // The padded renderer copies its text once. Scalar byte kernels
-                // retain the COPY boundaries of signs, punctuation and zero runs.
                 if matches!(piece.writer, FormatFunction::StringAlignedByte) {
                     self.charge_work(table::COPY, piece.arguments[2]?, site)?;
                 }

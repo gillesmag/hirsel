@@ -1,4 +1,3 @@
-// Empty Map has no allocation, including through a generic body.
 // expect: run checked() = 0
 fn empty[K: key, V]() -> Map[K, V] {
     map.new()

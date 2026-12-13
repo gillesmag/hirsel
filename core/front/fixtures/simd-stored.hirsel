@@ -1,15 +1,9 @@
-// SEM-11 stored vectors: each of the 20 shapes round-tripped through a
-// non-16-aligned record field, tuple, Option payload, List element, scoped and
-// own capture, indirect callable, and Inline[(u32, Simd[f32, 4]), 3] at offsets
-// 4, 24, and 44. Oracle: the input words observed through to_bits / eq.
 // expect: run stored_int_128() = true
 // expect: run stored_int_256() = true
 // expect: run stored_float_all() = true
 // expect: run stored_inline_f32x4() = true
 // expect: run call_vector_descriptor() = 32768
 
-// Align-sorted fields place `vec` at offset 8 (align 8), 12 (align 4), 14 (align 2),
-// or 15 (align 1) — never 16-aligned for any of the 20 vector shapes.
 type UnalignedHolder[V: plain + inert] {
     lead64: u64,
     lead32: u32,
@@ -350,8 +344,6 @@ fn stored_float_all() -> bool {
         && simd.bitmask(simd.eq(simd.to_bits(f64_4_out), f64_4_words)) == 15
 }
 
-// Inline[(u32, Simd[f32, 4]), 3]: elements have stride 20, placing the vectors at
-// byte offsets 4, 24, and 44.
 fn stored_inline_f32x4() -> bool {
     let w0: Simd[u32, 4] = simd.from([0x3F800000, 0x40000000, 0x80000000, 0x7FC00000])
     let w1: Simd[u32, 4] = simd.from([0xBF800000, 0x00000001, 0x7F800000, 0xFF800000])
@@ -382,7 +374,6 @@ fn vector_descriptor() -> StaticFn[fn(Simd[u8, 16]) -> u64] {
     code.describe(vector_item)
 }
 
-// PROG-9 admits the SIMD signature. Only lane 15 has its top bit set.
 fn call_vector_descriptor() -> u64 {
     let lanes: Simd[u8, 16] = simd.from([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 173])
     (code.callable(vector_descriptor()))(lanes)

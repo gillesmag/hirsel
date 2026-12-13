@@ -1,4 +1,3 @@
-// OWN-4: a declared codec bound is conditional, not a constraint on the type itself.
 type Wrapper[T]: codec {
     x: T
 }

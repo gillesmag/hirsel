@@ -1,6 +1,4 @@
 // expect: run escape() = 2
-// OWN-20, OWN-15: a result anchored to `mut s` for a payload binding freezes the
-// payload place of the scrutinee, so the view may leave the arm.
 type Source = Text(String) | Count(u64)
 
 fn grow(mut s: String) -> View[String] in s {

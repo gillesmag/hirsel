@@ -1,55 +1,26 @@
-//! Storage roles (crate docs, "Roles"): derived from a body, never stored.
-//!
-//! `ViewBuffers` is the one role whose bytes another role may share: the buffers
-//! of ordinary `view` carrier parameters, one role for all, since two views may share
-//! one buffer. Nothing writes them during the call (OWN-10 freezes a viewed list's
-//! elements, OWN-9 keeps every `mut` argument off them), and another role may reach
-//! them only to read. The evaluator stops a run that writes one, or that reads one
-//! where another role wrote. No body, core's included, is exempt.
-//!
-//! The alias claims stop at storage that values only refer to, which two arguments
-//! can share: `Rc` and `Arc` payloads, region and compact storage, maps, queues and
-//! counted headers get no role, so no scope.
-
 use crate::{
     AddressBase, AddressId, AllocPlace, Arg, Body, Callee, FuncId, Function, Inst, Loan, Module,
     Param, PlaceTy, RaiseCause, Result_, SlotId, Step, Terminator, Transfer, TypeId, ValueId,
 };
 use hirsel_core_layout::{POINTER, SEQ_CARRIER, Ty};
 
-/// The place a carrier role names.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum Root {
     Slot(SlotId),
-    /// The place of the signature's `i`th parameter (the destination not counted).
     Param(u32),
 }
 
-/// What an address's bytes are, when the form says. Two accesses (`read`, `store`,
-/// either side of a `copy`) whose addresses have different roles touch disjoint
-/// bytes, throughout one activation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum Role {
-    /// The carrier `{data, length, capacity}` held in this slot or lent by this
-    /// `mut` or `take` parameter.
     Carrier(Root),
-    /// Storage the data word of this sealed parameter's carrier points at.
     Buffer(Root),
-    /// Storage any other carrier role's data word points at: one role for all.
     Buffers,
-    /// Storage reached through the data word of a `view` carrier parameter: one
-    /// role for every `view` parameter, since two views of one place may be passed
-    /// together. Nothing writes these bytes during the call (OWN-10 freezes the
-    /// viewed list's elements, OWN-9 keeps a `mut` argument off them), so a write
-    /// through any other role touches other bytes; reads may share them.
     ViewBuffers,
 }
 
 #[derive(Clone, Copy)]
 enum Loc {
-    /// This many bytes into a carrier.
     Carrier(Root, u64),
-    /// Storage reached through this root's data word.
     Buffer(Root),
 }
 
@@ -59,11 +30,8 @@ enum Def {
     Root(Root),
     Const(u64),
     Pointer(AddressId),
-    /// A pointer read from this address.
     Read(AddressId),
-    /// A block this body allocated.
     Fresh,
-    /// The block a `grow` of the carrier at this address installed.
     Grown(AddressId),
 }
 
@@ -81,12 +49,10 @@ struct Derive<'a> {
     memo: Vec<Memo>,
 }
 
-/// The version of what [`Facts`] derive (crate docs, "Roles"). A product that
-/// records [`BodyFacts`] includes it in its key, and a change to what a fact
-/// claims or how it is derived bumps it.
+/// Schema version of derived [`Facts`] ("Roles"). A product recording
+/// [`BodyFacts`] includes it in its key; any change to fact semantics or derivation bumps it.
 pub const FACTS_SCHEMA: u32 = 5;
 
-/// One parameter's facts, as a published body records them.
 #[derive(
     serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default, Eq, PartialEq, Hash,
 )]
@@ -95,44 +61,23 @@ pub struct ParamFacts {
     pub place_blind: bool,
 }
 
-/// A body's facts as a product records them (crate docs, "Roles"): `code` is
-/// the body's code identity, the link name calls bind to
-/// ([`Module::code_identity`]), and `params` is by signature parameter, the
-/// destination not counted. A parameter past the end has none.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Eq, PartialEq, Hash)]
 pub struct BodyFacts {
     pub code: hirsel_core_ids::ContentHash,
     pub params: Vec<ParamFacts>,
 }
 
-/// Per-parameter facts of every function of a module (crate docs, "Roles"), the
-/// greatest fixpoint over its direct calls. Derived; a product may record a
-/// body's facts as [`BodyFacts`]. A parameter with a fact is a `mut`, `take` or
-/// `view` carrier parameter of a body whose entry block no edge re-enters (a
-/// `view` one is never sealed); every other parameter has none. A function without a body has the facts of its known
-/// body ([`Facts::program`]), and none if it has none. A product that keeps a
-/// module's facts keeps its [`Facts::consumed`] rows, and [`Facts::restore`]
-/// gives the facts back: the rows are their one encoding.
 #[derive(Debug, Eq, PartialEq)]
 pub struct Facts {
-    /// Its carrier's buffer never changes hands within an activation.
     sealed: Vec<Vec<bool>>,
-    /// Its place's address is never a value: only bytes are read and written
-    /// through it, and it is lent only to callees blind at that position.
     blind: Vec<Vec<bool>>,
 }
 
 impl Facts {
-    /// One module's facts: a call to a function without a body here has none.
     pub fn new(m: &Module) -> Self {
         Self::program(&[m], &[]).pop().expect("one module")
     }
 
-    /// The facts of each of the modules, by module, for modules linked into one
-    /// program: one greatest fixpoint over every body they hold. A function
-    /// without a body has the facts of the body with its code identity, held by
-    /// one of `ms` or recorded in `recorded`, and none if neither has it.
-    /// Recorded facts are taken as given; the derivation never raises them.
     pub fn program(ms: &[&Module], recorded: &[BodyFacts]) -> Vec<Self> {
         let shapes: Vec<Vec<Option<Shape>>> = ms
             .iter()
@@ -158,8 +103,6 @@ impl Facts {
                             .collect()
                     })
                     .collect();
-                // A `view` carrier may be place-blind; only one it owns or
-                // changes can be sealed.
                 let sealed = top
                     .iter()
                     .zip(&m.functions)
@@ -182,7 +125,6 @@ impl Facts {
                 Facts { sealed, blind: top }
             })
             .collect();
-        // Each known body, by the link name its calls bind to: a held body first.
         enum Known<'a> {
             Held(usize, usize),
             Recorded(&'a [ParamFacts]),
@@ -214,9 +156,6 @@ impl Facts {
                     })
             })
             .collect();
-        // Start from every candidate and drop what a body refutes, assuming its
-        // callees' current facts, until nothing changes: so a recursion holds,
-        // within a module and across them. A declaration follows its body.
         loop {
             let mut changed = false;
             for &(k, f, body) in &links {
@@ -266,21 +205,14 @@ impl Facts {
         }
     }
 
-    /// The facts of each body `m` holds, to record with a product (`self` is
-    /// `m`'s facts).
     pub fn record(&self, m: &Module) -> Vec<BodyFacts> {
         self.rows(m, false)
     }
 
-    /// Every fact an emitter of `m` reads, its declarations' included: the input a
-    /// key names for an object emitted from `m` with these facts. Two emissions
-    /// with equal rows read the same facts, so a key naming them is never stale.
     pub fn consumed(&self, m: &Module) -> Vec<BodyFacts> {
         self.rows(m, true)
     }
 
-    /// `m`'s facts from its [`Facts::consumed`] rows, or `None` if the rows are
-    /// not one per function of `m`, in order, under its code identities.
     pub fn restore(m: &Module, consumed: &[BodyFacts]) -> Option<Self> {
         if consumed.len() != m.functions.len() {
             return None;
@@ -322,8 +254,6 @@ impl Facts {
             .collect()
     }
 
-    /// The facts of another module whose function `j` is `functions[j]` of
-    /// the module these are the facts of.
     pub fn project(&self, functions: &[FuncId]) -> Self {
         Self {
             sealed: functions
@@ -337,7 +267,6 @@ impl Facts {
         }
     }
 
-    /// Whether parameter `i` of `f` is sealed.
     pub fn sealed(&self, f: FuncId, i: u32) -> bool {
         self.sealed[f.index()]
             .get(i as usize)
@@ -345,8 +274,6 @@ impl Facts {
             .unwrap_or(false)
     }
 
-    /// Whether parameter `i` of `f` is place-blind: a body may stand a copy of its
-    /// 24 bytes in for the place, copied back on every exit, and nothing can tell.
     pub fn place_blind(&self, f: FuncId, i: u32) -> bool {
         self.blind[f.index()]
             .get(i as usize)
@@ -354,7 +281,6 @@ impl Facts {
             .unwrap_or(false)
     }
 
-    /// Each address of `f`'s body's role, by `AddressId`; None makes no claim.
     pub fn roles(&self, m: &Module, f: FuncId) -> Vec<Option<Role>> {
         m.functions[f.index()]
             .body
@@ -362,11 +288,8 @@ impl Facts {
             .map_or_else(Vec::new, |body| self.body_roles(m, f, body))
     }
 
-    /// The roles of an independently read body's addresses, using its unit's facts.
     pub fn body_roles(&self, m: &Module, f: FuncId, body: &Body) -> Vec<Option<Role>> {
         let s = body_shape(m, &m.functions[f.index()], body);
-        // Two views of one place may be passed together, so a `view` parameter's
-        // own bytes claim no role and the buffers of all of them share one.
         let sig = &m.signatures[m.functions[f.index()].signature.index()];
         let viewed = |r: Root| {
             matches!(r, Root::Param(i) if matches!(
@@ -374,9 +297,6 @@ impl Facts {
                 Some(Param::Address { loan: Loan::View, .. })
             ))
         };
-        // A slot a `lend` copy fills reaches its source's buffer, so its buffer
-        // takes the source's role; a slot lent from two sources, or from part of
-        // a carrier, claims none.
         let mut lent: Vec<(Root, Option<Root>)> = Vec::new();
         for inst in &body.insts {
             if let Inst::Copy {
@@ -456,16 +376,12 @@ impl Derive<'_> {
         };
         for step in info.steps.get(&self.b.pools.steps)? {
             l = match (l, *step) {
-                // The carrier's one field, its `seq`, starts at its first byte.
                 (Loc::Carrier(r, o), Step::Field(0)) => Loc::Carrier(r, o),
                 (Loc::Carrier(r, o), Step::Byte(n)) => {
                     Loc::Carrier(r, o.checked_add(self.constant(n)?)?)
                 }
                 (Loc::Carrier(r, o), Step::Seq(w)) => Loc::Carrier(r, o.checked_add(w.offset())?),
-                // A carrier's storage is entered from its `seq` field (§5.1).
                 (Loc::Carrier(r, 0), Step::Deref) => Loc::Buffer(r),
-                // A region (`field k` of columns) or an element's field stays in the
-                // buffer: a carrier's elements are plain.
                 (Loc::Buffer(r), Step::Index(_) | Step::Byte(_) | Step::Field(_)) => Loc::Buffer(r),
                 _ => return None,
             };
@@ -489,7 +405,6 @@ impl Derive<'_> {
         match self.defs[v.index()] {
             Def::Root(r) => Some(Loc::Carrier(r, 0)),
             Def::Pointer(x) => self.loc(x),
-            // The data word of a carrier: its first.
             Def::Read(x) | Def::Grown(x) => match self.loc(x)? {
                 Loc::Carrier(r, 0) => Some(Loc::Buffer(r)),
                 _ => None,
@@ -506,35 +421,22 @@ impl Derive<'_> {
     }
 }
 
-/// How a body uses a value that points into a carrier or at its buffer, other than
-/// as an address's base, which never moves it.
 #[derive(Clone, Copy, PartialEq)]
 enum Use {
-    /// A `free` operand or an `alloc … like` operand.
     Block,
-    /// A comparison.
     Compare,
-    /// Anything else: the pointer may reach another carrier or a callee.
     Other,
 }
 
-/// Which `mut` and `take` parameter carriers are sealed (crate docs, "Roles"): no
-/// buffer reached through one is ever reached through another carrier of the
-/// activation, because none leaves the carrier or enters it from elsewhere.
 struct Seal<'a> {
     m: &'a Module,
     b: &'a Body,
     defs: &'a [Def],
     locs: &'a [Option<Loc>],
-    /// Each address's root, by whether it is the carrier's (or a buffer's) bytes,
-    /// however its type and steps read; `None` reaches neither.
     reach: Vec<Option<(Root, bool)>>,
-    /// The root a fresh block is installed in, once one store puts it in a data word.
     installed: Vec<Option<Root>>,
     open: Vec<bool>,
-    /// The callee facts assumed so far.
     facts: &'a Facts,
-    /// Parameters whose place's address is used as a value.
     exposed: Vec<bool>,
 }
 
@@ -557,8 +459,6 @@ impl<'a> Seal<'a> {
             facts,
             exposed: Vec::new(),
         };
-        // An address's base comes before it, so one pass in order sees every base.
-        // A `deref` from a carrier enters its buffer, which holds no pointer.
         for a in 0..b.addresses.len() {
             let info = &b.addresses[a];
             let r = match info.base {
@@ -576,7 +476,6 @@ impl<'a> Seal<'a> {
         s
     }
 
-    /// The root a pointer value reaches, and whether it is the root's buffer.
     fn value(&self, v: ValueId) -> Option<(Root, bool)> {
         let at = |x: AddressId| self.reach.get(x.index()).copied().flatten();
         match self.defs[v.index()] {
@@ -584,9 +483,7 @@ impl<'a> Seal<'a> {
             Def::Pointer(x) => at(x),
             Def::Read(x) => match (at(x), self.locs[x.index()]) {
                 (Some((r, false)), Some(Loc::Carrier(_, 0))) => Some((r, true)),
-                // Any other pointer in a carrier is followed as the carrier itself.
                 (Some((r, false)), _) => Some((r, false)),
-                // A buffer holds plain elements, never a carrier's pointer.
                 (Some((_, true)) | None, _) => None,
             },
             Def::Fresh => self.installed[v.index()].map(|r| (r, true)),
@@ -611,12 +508,10 @@ impl<'a> Seal<'a> {
         }
     }
 
-    /// Which parameters this body keeps sealed, and which place-blind.
     fn facts(mut self, params: usize, observe_return: bool) -> (Vec<bool>, Vec<bool>) {
         self.open = vec![false; params];
         self.exposed = vec![false; params];
         let b = self.b;
-        // Installs first: a fresh block stored into one data word joins that root.
         for inst in &b.insts {
             if let Inst::Store { address, value } = *inst
                 && let Some(Loc::Carrier(r, 0)) = self.locs[address.index()]
@@ -632,8 +527,6 @@ impl<'a> Seal<'a> {
                 }
             }
         }
-        // An address that reaches a carrier without naming its bytes as a carrier role
-        // does says nothing the derivation can follow.
         for a in 0..b.addresses.len() {
             if let Some((r, false)) = self.reach[a]
                 && !matches!(self.locs[a], Some(Loc::Carrier(..)))
@@ -696,8 +589,6 @@ impl<'a> Seal<'a> {
         }
     }
 
-    /// An address argument at parameter `p` of a direct call to `g`: the whole
-    /// carrier of a root, to a carrier parameter, keeps the callee's facts there.
     fn lend(&mut self, a: AddressId, callee: Callee, sig: &crate::Signature, p: usize) {
         let Some((r, false)) = self.reach[a.index()] else {
             return;
@@ -718,14 +609,11 @@ impl<'a> Seal<'a> {
         if !at.is_some_and(|(g, p)| self.facts.place_blind(g, p)) {
             self.expose(r);
         }
-        // A `view` lend cannot move the buffer; any other keeps it sealed only into
-        // a callee that keeps it sealed.
         if !view && !at.is_some_and(|(g, p)| self.facts.sealed(g, p)) {
             self.unseal(r);
         }
     }
 
-    /// A carrier's bytes used other than by a word access: copied, lent or dropped.
     fn whole(&mut self, a: AddressId) {
         if let Some((r, false)) = self.reach[a.index()] {
             self.unseal(r);
@@ -736,8 +624,6 @@ impl<'a> Seal<'a> {
         let b = self.b;
         match *inst {
             Inst::Store { address, value } => {
-                // An install was settled above; a block stored as an install stays in
-                // its root.
                 match (self.locs[address.index()], self.installed[value.index()]) {
                     (Some(Loc::Carrier(r, 0)), Some(r2)) if r == r2 => {}
                     _ => self.used(value, Use::Other),
@@ -801,7 +687,6 @@ impl<'a> Seal<'a> {
                 self.used(charge, Use::Other);
                 self.used(size.value(), Use::Other);
             }
-            // A grow installs its own block in its own carrier: the sealed rules hold.
             Inst::Grow {
                 charge,
                 overflow,
@@ -817,8 +702,6 @@ impl<'a> Seal<'a> {
                     self.used(v, Use::Other);
                 }
             }
-            // A hint reads nothing and keeps no pointer: the buffer neither escapes
-            // nor leaves its carrier.
             Inst::Prefetch { offset, .. } => self.used(offset, Use::Other),
             Inst::Copy { to, from, len, .. } | Inst::Move { to, from, len } => {
                 self.whole(to);
@@ -848,7 +731,6 @@ impl<'a> Seal<'a> {
                 {
                     match *arg {
                         Arg::Value(v) => self.used(v, Use::Other),
-                        // The destination is a fresh place, never a parameter's.
                         Arg::Address(a) if i < skip => self.whole(a),
                         Arg::Address(a) => self.lend(a, site.callee, sig, i - skip + param_skip),
                     }

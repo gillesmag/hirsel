@@ -1,34 +1,3 @@
-//! Returnable waits: the waits a task parks at with its stack given back
-//! (owned network waits, unit-connection sends and receives, task joins, and
-//! the channel receives of represented functions).
-//!
-//! A wait is returnable when every frame from the task's entry down to it is a
-//! body of this module represented in the task's frame record. Each such body
-//! gets a private variant that keeps its slots, its result place and the
-//! values it needs across the wait in its part of the record: a site word,
-//! then the child area its callee uses, then the homes. A return copies the
-//! result out to the caller's place. A parked callee leaves its site word
-//! nonzero; its caller stores its own site number and returns, so the task's
-//! entry returns to the dispatcher and the stack goes back to the pool. The runtime
-//! resumes by entering the entry again with the same arguments on a pooled
-//! stack: each variant reads its site word and jumps to that site's resume
-//! block, which reloads what the call needs and makes it again. A wait's own
-//! row continues the parked operation, so nothing before the wait runs twice.
-//!
-//! The rule is a function of the module alone. A function is represented when
-//! it reaches a wait through direct calls of represented functions, has none
-//! of the refused forms (frame storage, regions, limits, step scopes,
-//! isolation, vectors, `never`, recursion), and every address it needs after a
-//! wait is computed from parameters and constants alone. The variant is built
-//! from the body with each join parameter that every reachable edge feeds one
-//! value replaced by that value, which dominates the join, so an address based
-//! on such a parameter is based on what it forwards. A task entry is
-//! represented when its spawn names the entry adapter and a represented callee
-//! that reaches an owned wait (a returnable row, [`Wait`]), whose code pointer
-//! the spawning body stores; a task that reaches only channel receives keeps
-//! its stack. Below such an entry, a channel receive, or a call of a function
-//! that reaches one, is a site when the caller's shape allows it. Every other
-//! wait keeps the stackful drive.
 mod uses;
 use uses::map_uses;
 
@@ -60,14 +29,9 @@ pub(crate) use spawns::spawns;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use verify::{tail_like, verify_variants};
 
-/// The record's area is only as aligned as its block and header make it,
-/// eight bytes (`tasks::FrameRecord`), so each level is laid out at that
-/// alignment: its word, then its child area, then its homes, and a home that
-/// needs more alignment refuses the function.
 const CHILD: u64 = 8;
 const ALIGN: u64 = 8;
 
-/// Why a function cannot be represented.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Refusal {
     Never,
@@ -85,9 +49,6 @@ pub enum Refusal {
     ResultPlace,
 }
 
-/// Whether `f`'s own body makes an owned wait (a returnable row, [`Wait`]).
-/// A separately lowered library holds no variant of its own, so a program
-/// lowers each such function itself and the rule sees through it.
 pub fn waits_owned(module: &Module, f: FuncId) -> bool {
     module.functions[f.index()]
         .body
@@ -102,10 +63,6 @@ fn leaf(callee: Callee) -> Option<Wait> {
     }
 }
 
-/// The returnable form of a channel receive. A receive is a site only in a
-/// function that is represented through its owned waits, and only when its
-/// shape allows: it makes no function represented on its own, and one that
-/// cannot be represented keeps the stackful drive (`shaped`).
 fn receive(callee: Callee) -> Option<RtOp> {
     match callee {
         Callee::Runtime(RtOp::Receive { item }) => Some(RtOp::ReceiveRec { item }),
@@ -157,14 +114,6 @@ fn refusal(module: &Module, f: &Function, body: &Body) -> Option<Refusal> {
     None
 }
 
-/// `body` with each block parameter that can hold only one other value
-/// replaced by that value. A parameter is such when its block is entered only
-/// by edges, from reachable blocks, and every edge carries either that value or
-/// the parameter itself. Each such edge uses the value at the end of its
-/// block, so the value's definition dominates every predecessor and so the
-/// block: it dominates every use of the parameter, and the two are equal
-/// wherever the parameter is read. A resume then reaches what the parameter
-/// named through its one definition, as the prologue or the record holds it.
 fn forwarded(body: &Body) -> Body {
     let n = body.blocks.len();
     let mut reachable = vec![false; n];
@@ -272,8 +221,6 @@ fn forwarded(body: &Body) -> Body {
     b
 }
 
-/// The values a variant can compute in its prologue (parameters, constants, and pointers into
-/// its record or parameters whose addresses cannot fail) and those pointers, operands first.
 fn prologue_plan(body: &Body) -> (Vec<bool>, Vec<usize>) {
     let mut prologue = vec![false; body.values.len()];
     for p in params(body, 0) {
@@ -290,8 +237,6 @@ fn prologue_plan(body: &Body) -> (Vec<bool>, Vec<usize>) {
             evaluations[address.index()] += 1;
         }
     }
-    // A place is fixed when the prologue can name it before any check runs: a
-    // `case_field` needs the case its body established, so it stays in place.
     let fixed = |prologue: &[bool], a: AddressId| -> bool {
         let mut x = Some(a);
         while let Some(y) = x {
@@ -331,7 +276,6 @@ fn prologue_plan(body: &Body) -> (Vec<bool>, Vec<usize>) {
     (prologue, pointers)
 }
 
-/// The address chain of `a`, bases first.
 fn chain(body: &Body, a: AddressId) -> Vec<AddressId> {
     let mut out = vec![];
     let mut x = Some(a);
@@ -372,7 +316,6 @@ fn map_fail(inst: &mut Inst, f: impl Fn(BlockId) -> BlockId) {
     }
 }
 
-/// The value operands of an address, and its base address.
 fn address_values(b: &Body, a: AddressId) -> (Vec<ValueId>, Option<AddressId>) {
     let info = &b.addresses[a.index()];
     let mut values = vec![];
@@ -398,61 +341,35 @@ fn derefs(b: &Body, a: AddressId) -> bool {
         .contains(&Step::Deref)
 }
 
-/// What a function's variant needs, computed before any body is built.
 #[derive(Clone, Debug)]
 struct Shape {
     required: BTreeSet<projected::Borrow>,
-    /// The prologue's pointer instructions, operands first ([`shape::resumed_pointers`]).
     prologue: Vec<usize>,
     sites: BTreeMap<usize, Site>,
-    /// Values kept in the record across a site.
     demoted: Vec<ValueId>,
-    /// The demoted values a resume at each site reads: what is live after it
-    /// and what its call takes, less the call's own results. A park copies them
-    /// into the record and the resume copies them back; between waits they
-    /// live in frame slots, so a wait that does not park touches no record.
     kept: BTreeMap<usize, Vec<ValueId>>,
-    /// Record offset of each site's kept values. A pointer's field belongs to
-    /// that value. Sites can share scalar and vector fields of the same type.
     kept_at: BTreeMap<(usize, ValueId), u64>,
-    /// Record offset of each callee's record in the child area.
     child_at: BTreeMap<FuncId, u64>,
     saved_addresses: BTreeMap<AddressId, u64>,
-    /// Addresses evaluated again at each resume, bases first.
     reevaluated: BTreeMap<usize, Vec<AddressId>>,
-    /// Addresses only the site's call takes, built afresh at each resume.
     cloned: BTreeMap<usize, Vec<AddressId>>,
-    /// Record offset of each slot a resume may read; the others stay in the
-    /// frame.
     slot_at: Vec<Option<u64>>,
-    /// Slots live across each site instruction index.
     site_slots: BTreeMap<usize, Vec<usize>>,
-    /// The result place's parameter, type, record offset and size. A backend may
-    /// keep a result it returns in registers in a place of the frame, which a
-    /// resume would find empty, so the variant builds it in the record and
-    /// copies it out at each return.
     dest: Option<(ValueId, TypeId, u64, u64)>,
-    /// The function's whole area, its own word first.
     area: u64,
     sizes: Sizes,
 }
 
-/// The parts of a function's record area, in bytes, for the report.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Sizes {
-    /// The child area: a record for each distinct callee, or a leaf's word.
     pub child: u64,
-    /// Slots kept in the record, and all the body's slots.
     pub slots: u64,
     pub all_slots: u64,
     pub dest: u64,
     pub demoted: u64,
     pub area: u64,
-    /// Channel receives that are sites, and those the shape left stackful.
     pub receives: u64,
     pub stackful_receives: u64,
-    /// Nothing reads the job after a site: a transfer root's moved input may
-    /// be freed at its first park ([`job::job_dead`]).
     pub job_dead: bool,
 }
 
@@ -484,38 +401,24 @@ fn round(x: u64, a: u64) -> u64 {
     x.div_ceil(a) * a
 }
 
-/// What [`apply`] did, for the driver's report.
 #[derive(Clone, Debug, Default)]
 pub struct Applied {
-    /// Functions with a represented variant, and why the others that reach an
-    /// owned wait were refused.
     pub represented: Vec<FuncId>,
     pub refused: Vec<(FuncId, Refusal)>,
-    /// Spawns whose task entry was replaced by a root variant.
     pub roots: usize,
-    /// Transfer targets given a root of their own, with that root's sizes.
     pub transfers: Vec<(FuncId, Sizes)>,
-    /// Spawns of entries that reach an owned wait but stay stackful.
     pub stackful_roots: usize,
-    /// Each such spawn's entry, stored callee and reason.
     pub stackful: Vec<(FuncId, FuncId, Stackful)>,
-    /// The record area of each variant, roots by their entry adapter.
     pub sizes: Vec<(FuncId, Sizes)>,
 }
 
-/// Why a spawn whose callee reaches an owned wait keeps the stackful drive.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Stackful {
-    /// The stored callee is not represented.
     Callee,
-    /// The entry adapter's step-free body has no single indirect call.
     StepFree,
-    /// The entry adapter itself cannot be represented.
     Entry(Refusal),
 }
 
-/// A root variant's plan: the entry body it is built from, with its one
-/// indirect call made a direct call of `callee`.
 struct Form {
     entry: FuncId,
     callee: FuncId,
@@ -531,8 +434,6 @@ fn sig_id(module: &mut Module, s: Signature) -> SigId {
     SigId(module.signatures.len() as u32 - 1)
 }
 
-/// The shape of `body` with its receives as sites, or, when that is refused,
-/// without them.
 fn shaped(
     module: &Module,
     recipes: &[hirsel_core_layout::RecipeRow],
@@ -554,16 +455,12 @@ fn shaped(
     })
 }
 
-/// Give every represented task entry and the functions it reaches a variant
-/// that parks at owned waits with its stack given back.
 pub fn apply(module: &mut Module) -> Applied {
     let mut applied = Applied::default();
     let Ok(recipes) = hirsel_core_layout::compute(&module.types) else {
         return applied;
     };
     let n = module.functions.len();
-    // Functions that reach an owned wait through direct calls, and those that
-    // reach an owned wait or a channel receive.
     let reach = |seed: &dyn Fn(Callee) -> bool| {
         let mut reaches = vec![false; n];
         loop {
@@ -612,9 +509,6 @@ pub fn apply(module: &mut Module) -> Applied {
             None => ok[f] = true,
         }
     }
-    // Shapes, callees first; a refusal changes its callers' sites, so start
-    // over until none is refused. `transfers` names the transfer sites of
-    // each function, by instruction.
     let compute = |module: &Module,
                    ok: &mut Vec<bool>,
                    why: &mut BTreeMap<usize, Refusal>,
@@ -658,7 +552,6 @@ pub fn apply(module: &mut Module) -> Applied {
                     break;
                 }
             }
-            // What remains waits on itself through a cycle.
             let cyclic: Vec<usize> = (0..n)
                 .filter(|&f| ok[f] && !shapes.contains_key(&f))
                 .collect();
@@ -672,10 +565,6 @@ pub fn apply(module: &mut Module) -> Applied {
         }
         shapes
     };
-    // Roots. An entry whose symbol selects its body by the step window
-    // (MEM-30) gets a root of each body, and the checked root's symbol selects
-    // the same way. Represented frames open no step bound, so a resume selects
-    // the root the task first entered.
     let make_roots = |module: &Module,
                       ok: &[bool],
                       shapes: &BTreeMap<usize, Shape>,
@@ -696,7 +585,6 @@ pub fn apply(module: &mut Module) -> Applied {
             }
             let selects = module.step_free.get(&spawn.entry).filter(|s| s.dispatch);
             let form = |entry: FuncId, callee: FuncId| -> Result<Form, Stackful> {
-                // A task whose callee reaches only receives keeps its stack.
                 if !ok[callee.index()] || !owns[callee.index()] {
                     return Err(Stackful::Callee);
                 }
@@ -765,8 +653,6 @@ pub fn apply(module: &mut Module) -> Applied {
         }
         (roots, stackful)
     };
-    // The functions a root reaches as variants, and the transfer targets
-    // whose own roots it reaches.
     let reached = |roots: &[(Spawn, Form, Option<Form>)], shapes: &BTreeMap<usize, Shape>| {
         let mut needed = vec![false; n];
         let mut targets = BTreeSet::new();
@@ -814,10 +700,6 @@ pub fn apply(module: &mut Module) -> Applied {
     ) = loop {
         let mut shapes = compute(module, &mut ok, &mut why, &BTreeMap::new());
         let (mut roots, mut stackful) = make_roots(module, &ok, &shapes, &rejected_roots);
-        // Transfer sites: a tail call of `g` whose callers are all tail calls up
-        // to the root, so no frame above it holds anything live across it, made
-        // only where the job is smaller than the record it gives back, and only
-        // at the deepest such call on each path.
         let (needed, _) = reached(&roots, &shapes);
         let mut callers: BTreeMap<usize, Vec<(Option<usize>, bool)>> = BTreeMap::new();
         for f in (0..n).filter(|&f| needed[f]) {
@@ -840,9 +722,6 @@ pub fn apply(module: &mut Module) -> Applied {
                 }
             }
         }
-        // `tails[f]`: every represented call of `f` is a tail call from a root or
-        // from a function with the same property (callers come first: the calls
-        // form no cycle).
         let mut tails = vec![false; n];
         loop {
             let mut changed = false;
@@ -879,7 +758,6 @@ pub fn apply(module: &mut Module) -> Applied {
                 }
             }
         }
-        // `deeper[g]`: `g` or a function it calls makes a candidate transfer.
         let mut deeper = vec![false; n];
         loop {
             let mut changed = false;
@@ -920,7 +798,6 @@ pub fn apply(module: &mut Module) -> Applied {
         }
         let u64_place_ptr =
             Ty::Ptr(module.intern_pointee(Pointee::Place(PlaceTy::Value(Ty::Scalar(Scalar::U64)))));
-        // In a fixed order, so the signature table is a function of the module.
         let leaves: Vec<(RtOp, SigId)> = shapes
             .iter()
             .filter(|(f, _)| needed[**f] || targets.contains(*f))
@@ -955,8 +832,6 @@ pub fn apply(module: &mut Module) -> Applied {
                 returnable.insert((op, old_sig), sig);
             }
         }
-        // Each represented function's frame row, callees' first: a caller keeps
-        // its callees' records in its own.
         let mut rows: BTreeMap<usize, Row> = BTreeMap::new();
         let mut stack: Vec<(usize, bool)> = (0..n)
             .filter(|&f| needed[f] || targets.contains(&f))
@@ -978,8 +853,6 @@ pub fn apply(module: &mut Module) -> Applied {
             }
             let callee = |g: FuncId| (rows[&g.index()].ty, shapes[&g.index()].area);
             let old = forms[f].as_ref().expect("represented body");
-            // A frame travels into every partition that calls this variant.
-            // The joined function number is local to one program.
             let identity = module.code_identity(FuncId(f as u32));
             let name = format!("$hirsel.returnable.frame.{identity}");
             let row = row::declare(module, &recipes, old, &shapes[&f], &callee, name);
@@ -1010,8 +883,6 @@ pub fn apply(module: &mut Module) -> Applied {
             );
             variant.insert(f, (id, sig));
         }
-        // A transfer target's root: `g`'s body as a root, with `g`'s signature,
-        // entered through the transfer's glue with no step window of its own.
         let mut transfer_root: BTreeMap<usize, (FuncId, RtOp, SigId, Ty, bool)> = BTreeMap::new();
         for &g in &targets {
             let canonical = &module.functions[g];
@@ -1079,7 +950,6 @@ pub fn apply(module: &mut Module) -> Applied {
             returnable: &ret,
             transfer: &target,
         };
-        // Each rebuilt body's source block ends, for coverage (`coverage::Moved`).
         let mut moved = crate::coverage::Moved::new();
         let built = |moved: &mut crate::coverage::Moved, id: FuncId, (body, ends)| {
             moved.insert(id, ends);
@@ -1279,9 +1149,6 @@ pub fn apply(module: &mut Module) -> Applied {
             },
         );
     }
-    // A spawning function that is itself represented runs as its variant, or
-    // as its transfer root, so their references to the entry are rewritten
-    // too. Both keep the original's value numbers.
     for (f, k, id) in rewrites {
         let body = module.functions[f].body.as_mut().unwrap();
         let Inst::FunctionRef { result, function } = &mut body.insts[k] else {
@@ -1309,7 +1176,6 @@ pub fn apply(module: &mut Module) -> Applied {
     applied
 }
 
-/// A pointer parameter borrowed mutably for the call.
 fn mut_borrow(t: Ty) -> Param {
     let Ty::Ptr(pt) = t else {
         unreachable!("a borrowed parameter is a pointer")

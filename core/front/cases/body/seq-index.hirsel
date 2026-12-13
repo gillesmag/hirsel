@@ -1,12 +1,5 @@
 // expect: run go() = 3700300
 // expect: run refused() = 48 used 32
-// MEM-12: `seq.index_in` builds a sequence's offset table once in a region block, so
-// `seq.get` reads element i with a bounds check and one offset load. The elements are
-// Num(4), Str("abc") and Num(7), of different sizes, so a wrong offset reads a wrong or
-// broken element. Hand-derived: count 3 * 1000000, get 2 = Num(7) -> 7 * 100000, get 1
-// = Str("abc") -> 100 * 3, get 3 is past the count -> None (0, else 50).
-// refused(): the bound leaves room for the built value but not the block, round8(24 +
-// 8 * 3) = 48 bytes, so index_in raises Capacity requested 48.
 @compact(u16)
 type J = Num(u64) | Str(Text) | Arr(SeqSpan[J])
 
@@ -108,7 +101,6 @@ fn refused() -> u64 {
     }
 }
 
-// The primary cause of a caught failure, when it is a refused admission.
 fn caught[R](r: Result[Result[R, Causes], Capacity]) -> Option[Capacity] {
     match r {
         Ok(Error(causes)) => {

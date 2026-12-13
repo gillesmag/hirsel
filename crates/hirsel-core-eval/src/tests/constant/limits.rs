@@ -1,5 +1,3 @@
-//! A root refusal bypasses guest failure edges and leaves the caller able to
-//! evaluate another constant. This law also runs in a shipping panic=abort binary.
 #[cfg(test)]
 use crate as hirsel_core_eval;
 use hirsel_core_eval::{
@@ -21,8 +19,6 @@ pub fn refusal_and_next_constant() {
     .unwrap();
     let admission = PureModule::new(&admission);
     let constant = PureInput::constant(Default::default());
-    // Entry and each recursive edge cost one step. depth(4095) needs 4096
-    // activations. The last of these returns without calling again.
     for (n, input, want) in [
         (4096, constant, Outcome::Stopped(PureStop::Activations)),
         (
@@ -54,14 +50,12 @@ pub fn refusal_and_next_constant() {
     }
     assert_eq!(
         run_pure(&steps, FuncId(14), &[4094], constant).outcome,
-        Outcome::Returned(vec![0x4214_0000]) // 37.0f32 read back from the upper lane
+        Outcome::Returned(vec![0x4214_0000])
     );
     assert_eq!(
         run_pure(&steps, FuncId(14), &[4095], constant).outcome,
         Outcome::Stopped(PureStop::Activations)
     );
-    // On the same entry, enclosing refusal wins over zero steps, space
-    // and activations. The byte price here is one test credit per frame.
     struct Scope {
         enclosed: bool,
         room: std::cell::Cell<u64>,
@@ -108,7 +102,6 @@ pub fn refusal_and_next_constant() {
     run(true, 1, 0, 0, Outcome::Stopped(PureStop::Capacity));
     run(true, 2, 2, 1, Outcome::Stopped(PureStop::Activations));
     run(true, 2, 2, 2, Outcome::Returned(vec![1]));
-    // An underfunded instruction stops before its guest arithmetic fault.
     let run = |n| {
         run_pure(
             &steps,
@@ -124,8 +117,6 @@ pub fn refusal_and_next_constant() {
     assert_eq!(run(2), Outcome::Stopped(PureStop::Instructions));
     assert_eq!(run(3), Outcome::Failed(vec!["Overflow".into()]));
 
-    // A deep mechanical traversal needs more scratch than its two live
-    // functions. An early stop returns both kinds of workspace to the caller.
     let chain = text::parse(include_str!(
         "../../../../hirsel-core-ir/samples/finalizer-chain.core"
     ))
@@ -145,7 +136,6 @@ pub fn refusal_and_next_constant() {
         );
         assert_eq!(scope.room.get(), room);
     }
-    // A host representation limit after successful logical admission is not a guest refusal.
     let huge = run_pure(
         &admission,
         FuncId(0),
@@ -156,7 +146,6 @@ pub fn refusal_and_next_constant() {
         },
     );
     assert_eq!(huge.outcome, Outcome::Stopped(PureStop::HostMemory));
-    // twice(40) owns both 40-byte blocks before freeing either one.
     for (limit, want) in [
         (79, Outcome::Stopped(PureStop::Capacity)),
         (80, Outcome::Returned(vec![1, 0])),
@@ -171,9 +160,6 @@ pub fn refusal_and_next_constant() {
     }
 }
 
-/// Bug: Eval runs, or panics on, a contained import's guest stop. Contained
-/// imports run only in native images, so the stop ends the run as foreign code
-/// before any cleanup edge (FFI-15).
 #[test]
 fn guest_stop_is_foreign() {
     let module = text::parse(

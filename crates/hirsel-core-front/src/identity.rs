@@ -1,24 +1,9 @@
-//! PROG-9 identity bytes: the one encoder of `code.identity`.
-//!
-//! Version 3 is the byte `0x03` followed by the UTF-8 text `D A S`. `D` is the definition
-//! identity, with every byte of a component other than an ASCII letter, digit or `_`
-//! written `%XX`. `A` is the type arguments and their declared dictionaries, in the order
-//! their parameters first occur in `S`, then absent slots in declaration order. `S` is the header's meaning: no parameter names; the default mode is
-//! not written; no generics list; roots `^i` (a region generic, numbered by first
-//! naming in the parameters then the result, any named in neither next in declared
-//! order) and `#i` (a parameter by its position); type paths are definition identities, aliases expanded; a missing result is
-//! `->()`; `waits`; outlives pairs sorted and each once. No whitespace except one space
-//! between two adjacent words (keywords, identifiers, numbers, definition identities,
-//! and the root names `^i` and `#i`).
 use crate::decls::Role;
 use crate::decls::{FnDecl, TypeDecl, declared_bound_names};
 use crate::types::*;
 use hirsel_core_ids::DefPath;
 use std::fmt::Write;
 
-/// The identity of a top-level function or an instance. Arguments use the declaration's
-/// generic slots, including region slots, which have no entry in `A`. Pass an empty
-/// slice for a function without type parameters.
 pub(crate) fn code_identity(
     decls: &crate::Rows<TypeDecl>,
     t: &impl TyRead,
@@ -28,8 +13,6 @@ pub(crate) fn code_identity(
     identity_recipe(decls, t, fd, args, None)?.render(&[])
 }
 
-/// The source spellings accompany the key's layout rows: a layout erases anchors
-/// and its name is spelled for PROG-10. The key records the selected dictionaries.
 pub(crate) fn instance_identity(
     decls: &crate::Rows<TypeDecl>,
     t: &impl TyRead,
@@ -62,7 +45,6 @@ fn identity_recipe(
     }
     let mut w = Words::new(decls, true);
     w.callable(t, &params, result, waits)?;
-    // Region generics named in neither the parameters nor the result, in declared order.
     for (i, g) in fd.generics.iter().enumerate() {
         if g.region {
             number(&mut w.regions, i as u32);
@@ -70,8 +52,6 @@ fn identity_recipe(
     }
     let mut pairs = Vec::with_capacity(fd.outlives.len());
     for &(a, b) in &fd.outlives {
-        // The front keeps the reflexive transitive closure, each pair once; `a: a` is
-        // no clause.
         if a != b {
             pairs.push((w.key(root_key(t, a)?), w.key(root_key(t, b)?)));
         }
@@ -101,8 +81,6 @@ fn identity_recipe(
         }
         prefix.punct("]");
         let mut separator = "{";
-        // PROG-10's flattened rows include implied bounds and internal dictionaries.
-        // PROG-9 projects the written bounds of each owning slot instead.
         for &slot in &w.parameters {
             for bound in declared_bound_names(fd.generics[slot as usize].written_bounds) {
                 prefix.punct(separator);
@@ -139,7 +117,6 @@ impl DescriptorRecipe {
         Some(out)
     }
 
-    /// The identity text without its version byte: for a type, its SEM-10 type text.
     pub(crate) fn render_text(&self, arguments: &[String]) -> Option<String> {
         let mut out = String::new();
         let mut previous_word = false;
@@ -165,9 +142,6 @@ fn write_token(out: &mut String, previous_word: &mut bool, text: &str, word: boo
     *previous_word = word;
 }
 
-/// A specialized argument is available by its closed layout name. Instance
-/// layouts erase anchors and spell paths with package versions and raw
-/// components. Reframe the tokens as PROG-9 words and definition identities.
 fn append_layout_type(out: &mut String, previous_word: &mut bool, mut text: &str) -> Option<()> {
     fn delimiter(c: char) -> bool {
         matches!(c, ' ' | '(' | ')' | '[' | ']' | ',')
@@ -207,7 +181,6 @@ fn append_layout_type(out: &mut String, previous_word: &mut bool, mut text: &str
     Some(())
 }
 
-/// Number a declared slot by its first occurrence.
 fn number(slots: &mut Vec<u32>, slot: u32) -> u32 {
     match slots.iter().position(|&n| n == slot) {
         Some(i) => i as u32,
@@ -218,8 +191,6 @@ fn number(slots: &mut Vec<u32>, slot: u32) -> u32 {
     }
 }
 
-/// A root a header can name: a region generic (`^i`, sorted first, `i` its declared
-/// position) or a parameter (`#i`, by position).
 fn root_key(t: &impl TyRead, root: TyId) -> Option<(u8, u32)> {
     match t.kind(root) {
         TyKind::Region(Root::Generic(i)) => Some((0, *i)),
@@ -232,11 +203,8 @@ fn root_key(t: &impl TyRead, root: TyId) -> Option<(u8, u32)> {
 struct Words<'a> {
     decls: &'a crate::Rows<TypeDecl>,
     s: String,
-    /// The last thing written was a word, so the next word is preceded by one space.
     word: bool,
-    /// Declared region generic positions in the order first named: `^k` is `named[k]`.
     regions: Vec<u32>,
-    /// Declared type generic positions in the order first named.
     parameters: Vec<u32>,
     header: bool,
     recipe: Option<DescriptorRecipe>,
@@ -274,7 +242,6 @@ impl<'a> Words<'a> {
         }
     }
 
-    /// A root key with a region generic renumbered to its written number.
     fn key(&mut self, (kind, i): (u8, u32)) -> (u8, u32) {
         if kind == 0 {
             (0, number(&mut self.regions, i))
@@ -364,7 +331,6 @@ impl<'a> Words<'a> {
                 }
             }
             TyKind::View(x) => {
-                // `View` is a prelude type: its definition identity, as any other path.
                 let view = self.decls.iter().find(|d| d.role == Some(Role::View))?;
                 self.definition(&view.path);
                 self.punct("[");
@@ -389,7 +355,6 @@ impl<'a> Words<'a> {
                 self.word(&n_text);
                 self.punct("]");
             }
-            // A root, as an anchor (`T in r`) or a region type argument (`in r`).
             TyKind::Region(_) if self.header => {
                 self.word("in");
                 self.root(root_key(t, ty)?);
@@ -440,8 +405,6 @@ impl<'a> Words<'a> {
     }
 }
 
-/// The PROG-9 text of type `ty`, as an identity writes a type argument: definition
-/// identities, no regions. A type parameter is an argument each instance renders.
 pub(crate) fn type_text_recipe(
     decls: &crate::Rows<TypeDecl>,
     t: &impl TyRead,
@@ -453,7 +416,6 @@ pub(crate) fn type_text_recipe(
     words.recipe
 }
 
-/// PROG-9 spelling of a closed source type, with positional region names.
 pub(crate) fn closed_type_text(
     decls: &crate::Rows<TypeDecl>,
     types: &impl TyRead,

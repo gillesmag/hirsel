@@ -1,5 +1,3 @@
-//! Growth of an owning `Columns[R]` carrier through closed length instructions
-//! (`seq.pop`, `seq.push`) and per-column `exchange`.
 use super::columns::Cols;
 use super::*;
 use hirsel_core_ir::{ArithMode, ArithOp};
@@ -7,9 +5,6 @@ use hirsel_core_ir::{ArithMode, ArithOp};
 const U64: Ty = Ty::Scalar(Scalar::U64);
 
 impl<'c, 'a> Cx<'c, 'a, '_> {
-    /// Move the old carrier into a frame slot, install the fresh block at length 0,
-    /// transfer rows with `seq.pop` + `seq.push`, restore row order with per-column
-    /// `exchange`, and drop the emptied old carrier.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn columns_grow_owned(
         &mut self,

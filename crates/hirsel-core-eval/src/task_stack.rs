@@ -1,47 +1,22 @@
-//! Evaluator task stacks. Each task runs as a fiber on its own mapping, switched
-//! by the driver on the thread that runs the program (hirsel-stack's switch, as
-//! native fibers use). A mapping reserves FAIL-17's reservation above one guard
-//! page, all of it inaccessible at first. Its pages become writable from the top
-//! down as the task deepens: every check point ([`ensure`]) keeps [`RED`] bytes
-//! below its stack pointer writable, growing by whole [`GRAIN`]s. So a task's
-//! stack counts against the data limit (`RLIMIT_DATA`) for the pages it made
-//! writable, as a native task's does for the pages it touched, and a growth the
-//! limit refuses stops the run with `HostMemory`, never a fault.
-//!
-//! The evaluator's own calls between two check points fit in [`RED`]. A library
-//! call that needs more and never parks (signing, verifying and key generation)
-//! runs through [`on_host`] on the driver's stack, the thread's own, as native
-//! runs a non-suspending foreign call on its host stack.
+//! Fiber stacks reserve inaccessible mappings above a guard page and commit pages
+//! lazily in `GRAIN` chunks so `RLIMIT_DATA` failures become `HostMemory` stops.
+//! Non-parking heavy library calls run on the driver stack via [`on_host`].
 use super::RunStop;
 use std::cell::Cell;
 use std::ptr::NonNull;
 
-/// The host stack a check point keeps writable beneath it: the evaluator's own
-/// calls between two check points (an activation's dispatch frames, or one
-/// provider operation with the calls it makes) fit in it.
 pub(super) const RED: usize = 64 << 10;
-/// The unit a stack grows by: a whole page on every host (16 KiB on Apple's).
 const GRAIN: usize = 16 << 10;
-/// Bytes a mapping reserves above its guard page.
 pub(super) const RESERVE: usize = hirsel_core_layout::stack::RESERVATION as usize;
-/// The bytes a fresh stack starts with writable: its first frames and [`RED`]
-/// beneath them, so the task reaches its first check point without growing.
 const INITIAL: usize = RED + GRAIN;
 
 thread_local! {
-    /// The running fiber's `(floor, low)`: the lowest address it may make
-    /// writable and its lowest writable one; `(0, 0)` off a fiber.
     pub(super) static COMMITTED: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
-    /// The running fiber's switch state; null off a fiber.
     pub(super) static CURRENT: Cell<*mut Switch> = const { Cell::new(std::ptr::null_mut()) };
 }
 
-/// A fiber's saved stack pointers and its pending host call, which the driver
-/// and the task share.
 pub(super) struct Switch {
-    /// The task's stack pointer while it is switched out.
     pub(super) sp: *mut u8,
-    /// The driver's stack pointer while the task runs.
     pub(super) driver: *mut u8,
     call: Option<NonNull<dyn FnMut()>>,
 }
@@ -55,14 +30,10 @@ impl Default for Switch {
     }
 }
 
-/// Whether the running code is a task on its fiber's stack (not a host call).
 pub(super) fn on_fiber() -> bool {
     !CURRENT.get().is_null()
 }
 
-/// Run `f` on the driver's stack while the task waits on its own: for a call
-/// that never parks and may need more than [`RED`]. A panic in `f` goes on in
-/// the task.
 pub(super) fn on_host<R>(f: impl FnOnce() -> R) -> R {
     let s = CURRENT.get();
     if s.is_null() {
@@ -111,7 +82,6 @@ pub(super) unsafe fn serve(s: *mut Switch) {
     }
 }
 
-/// Keep [`RED`] bytes below `sp` writable on the running fiber.
 #[inline(always)]
 pub(super) fn ensure(sp: usize) {
     let (floor, low) = COMMITTED.get();
@@ -141,7 +111,6 @@ fn grow(sp: usize, floor: usize, low: usize) {
     }
 }
 
-/// One task's mapping: a guard page, then [`RESERVE`] bytes.
 pub(super) struct Stack {
     base: NonNull<u8>,
     len: usize,
@@ -149,8 +118,6 @@ pub(super) struct Stack {
 }
 
 impl Stack {
-    /// A fresh mapping with its top [`INITIAL`] bytes writable, or `None` when
-    /// the host refuses either step.
     pub(super) fn new() -> Option<Self> {
         // SAFETY: sysconf has no preconditions.
         let page = usize::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).ok()?;
@@ -187,12 +154,10 @@ impl Stack {
         }
     }
 
-    /// One past the highest byte.
     pub(super) fn top(&self) -> usize {
         self.base.as_ptr().expose_provenance() + self.len
     }
 
-    /// The `(floor, low)` a fresh stack runs with ([`COMMITTED`]).
     pub(super) fn committed(&self) -> (usize, usize) {
         (
             self.base.as_ptr().expose_provenance() + self.page,

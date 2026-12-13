@@ -1,10 +1,6 @@
-//! Region-held read windows published from a sequence's committed frontier.
-
 use super::{Error, Frame, HEAD, Phase, Region, Sequence};
 use hirsel_core_layout::{FieldTy, Width};
 
-/// Engine-side access to a region block at a fixed base address. A locator
-/// checks the entire requested extent before passing an offset to its base.
 pub trait ReadBase {
     fn read(&self, offset: u64, bytes: &mut [u8]);
 }

@@ -1,5 +1,3 @@
-//! An authored encoder borrows its inputs and emits fields. Check its own body
-//! against resolved headers. A helper using the same sink obeys the same rule.
 use super::*;
 
 fn std_item(path: &DefPath, module: &str, name: &str) -> bool {
@@ -178,7 +176,7 @@ impl Cx<'_, '_, '_> {
                 }
                 if p.is_core("code.describe") {
                     return Ok(());
-                } // Only names a function.
+                }
                 if p.package_is("std", "1") && p.0.modules == ["codec"] {
                     if (p.0.name == "of"
                         || p.0.name.starts_with("of_")

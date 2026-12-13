@@ -1,5 +1,4 @@
 // expect: accept
-// MEM-24 gives 1+4 logical bytes. MEM-9 packs 8+1, without padding.
 type Point {
     x: u8,
     y: u32

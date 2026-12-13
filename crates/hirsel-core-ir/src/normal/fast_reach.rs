@@ -1,8 +1,5 @@
 use super::*;
 
-/// Fast unordered reachability matching [`RetainedReach`]'s exact retained sets
-/// (`external_functions`, `layouts`, `finalizers`, and reachable `(FuncId, blocks)`),
-/// without value numbering, wire traversal, shape cloning, or closure SHA-256 hashing.
 pub struct FastReach<'m> {
     module: &'m Module,
     live_functions: Vec<bool>,
@@ -13,7 +10,6 @@ pub struct FastReach<'m> {
     layouts_order: Vec<usize>,
 }
 
-/// Borrowed view into thread-local [`FastReach`] scratch buffers for zero-allocation queries.
 pub struct FastReachView<'m, 's> {
     module: &'m Module,
     scratch: &'s FastReachScratch,
@@ -122,9 +118,6 @@ impl FastReachScratch {
 }
 
 impl<'m> FastReach<'m> {
-    /// Run [`FastReach`] using thread-local epoch-stamped scratch buffers, invoking
-    /// `on_runtime` for each reached runtime callee, `on_body` for each reached body,
-    /// and `finish` with a borrowed view of the reached sets.
     pub fn with_visit<R>(
         module: &'m Module,
         root: FuncId,
@@ -135,10 +128,6 @@ impl<'m> FastReach<'m> {
         Self::with_visit_inner(module, root, true, on_body, on_runtime, finish)
     }
 
-    /// Like [`Self::with_visit`], but when `track_types` is `false` (no finalizers in
-    /// `module.types` and no rigid type parameters needing layout tracking), skips all
-    /// type, layout, slot, address, signature, instance, and static traversals while
-    /// producing identical `external_functions`, `on_runtime`, and `on_body` results.
     pub fn with_authority_visit<R>(
         module: &'m Module,
         root: FuncId,
@@ -388,7 +377,6 @@ impl<'m> FastReach<'m> {
                     break;
                 }
             }
-            // Compact roots of reached bodies (matching plan_metered lines 88-127).
             for i in 0..r.functions_order.len() {
                 let row = r.functions_order[i];
                 let Some(body) = &module.functions[row].body else {

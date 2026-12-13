@@ -1,19 +1,6 @@
-//! Static carrier storage is read-only (G-96): a carrier made from a static's
-//! bytes, a descriptor's identity or a relocated static `String` points at R/NX
-//! data, and no body writes through it. A `map_groups` view is read-only too: a
-//! map writes its groups only through its own carrier (crate docs, "Maps"). `MemFacts::static_carriers` is a may-fact
-//! (union at joins); a carrier leaves it only by being overwritten whole or by a
-//! `grow` whose result is proven non-null.
-//!
-//! Hirsel gap: a callee writing through a `mut` parameter that holds a static
-//! carrier, and a write through a raw pointer taken from its storage, are not
-//! seen here; each body is checked alone.
-
 use super::*;
 use crate::wf::{RefusalKind, refuse};
 
-/// A constant index names the same element on every visit to a loop. A variable
-/// index can change, so its prefix represents every element for a may-fact.
 fn static_place(pl: &Pl) -> std::borrow::Cow<'_, Pl> {
     match pl.steps.iter().position(|&(k, ..)| k == 8) {
         Some(i) => std::borrow::Cow::Owned(Pl {
@@ -25,9 +12,6 @@ fn static_place(pl: &Pl) -> std::borrow::Cow<'_, Pl> {
     }
 }
 
-/// The storage of carrier `c` may be the storage of static carrier `t` or lie
-/// inside it: `c` is `t` or reached through `t`'s storage, or `c` is cut and may
-/// stand for `t`.
 fn may_reach(t: &Pl, c: &Pl) -> bool {
     if t.root != c.root {
         return false;
@@ -39,7 +23,6 @@ fn may_reach(t: &Pl, c: &Pl) -> bool {
     agree && (c.steps.len() >= t.steps.len() || c.cut)
 }
 
-/// `inner` is `outer` or lies inside it on a definite path.
 fn within(outer: &Pl, inner: &Pl) -> bool {
     !outer.cut && outer.root == inner.root && inner.steps.starts_with(&outer.steps)
 }
@@ -58,27 +41,22 @@ impl<'a> Analysis<'a> {
         taint.strict |= strict;
     }
 
-    /// Track which carriers may hold static storage across `inst`.
     pub(super) fn step_static(&self, st: &mut State, inst: &Inst) {
         match *inst {
             Inst::Carrier { to, kind } => {
                 let c = static_place(&self.exact_pl[to.index()]);
-                // `Some(strict)` when `c` may now hold static storage.
                 let from_static = match kind {
                     CarrierKind::Static { .. }
                     | CarrierKind::StaticComputed { .. }
                     | CarrierKind::DescriptorIdentity { .. }
                     | CarrierKind::DescriptorRevision { .. } => Some(false),
-                    // `rt.static_string`'s capacity result is 0; a stated one may not be.
                     CarrierKind::Block {
                         block, capacity, ..
                     } => self
                         .static_string_res
                         .get(&block.0)
                         .map(|&(_, cap)| cap != capacity),
-                    // A map writes its groups only through its own carrier.
                     CarrierKind::MapGroups { .. } | CarrierKind::LocatorWindow { .. } => Some(true),
-                    // A view's capacity word is its length.
                     CarrierKind::Slice { from, .. }
                     | CarrierKind::Column { from, .. }
                     | CarrierKind::FrozenView { from } => self
@@ -92,7 +70,6 @@ impl<'a> Analysis<'a> {
                 }
             }
             Inst::Copy { to, from, len, .. } | Inst::Move { to, from, len } => {
-                // A range may reach elements after its starting index.
                 let places = if len == CopyLen::Whole {
                     &self.exact_pl
                 } else {
@@ -113,7 +90,6 @@ impl<'a> Analysis<'a> {
                         moved.cut |= t.cut;
                         made.push((moved, taint.strict));
                     } else if may_reach(t, &from_pl) && type_may_contain_carrier(self.m, from_ty) {
-                        // Carriers read out of static storage: their words are unknown.
                         made.push(((*to_pl).clone(), true));
                     }
                 }
@@ -138,9 +114,6 @@ impl<'a> Analysis<'a> {
         }
     }
 
-    /// A non-strict static carrier's capacity word is 0 (eval `carrier static`,
-    /// `rt.static_string`), so an access proven within the capacity word, not
-    /// the length, cannot be one into static storage.
     fn within_capacity(&self, st: &State, acc: &StorageAccess, range: Option<Term>) -> bool {
         let (carrier, start, len) = match *acc {
             StorageAccess::Index {
@@ -169,8 +142,6 @@ impl<'a> Analysis<'a> {
             .any(|&cap| st.val.proves_range_in(start, len, cap))
     }
 
-    /// Refuse a write landing in, or reaching through, static carrier storage
-    /// unless the carrier is not strict and the write is proven within its capacity.
     pub(super) fn verify_static_writes(
         &self,
         bi: usize,
@@ -180,7 +151,6 @@ impl<'a> Analysis<'a> {
         if st.mem.static_carriers.is_empty() {
             return Ok(());
         }
-        // Each written address, with the element or byte count of a ranged write.
         let mut written: Vec<(AddressId, Option<Term>)> = Vec::new();
         match *inst {
             Inst::Copy { to: a, len, .. } | Inst::Move { to: a, len, .. } => {
@@ -253,7 +223,6 @@ impl<'a> Analysis<'a> {
                 };
                 let place = static_place(carrier);
                 st.mem.static_carriers.iter().any(|(t, taint)| {
-                    // A carrier inside static storage has unknown words.
                     let strict = taint.strict || t != place.as_ref() || place.cut;
                     may_reach(t, &place) && (strict || !self.within_capacity(st, s, range))
                 })

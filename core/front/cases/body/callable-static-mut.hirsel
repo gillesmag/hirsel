@@ -1,4 +1,3 @@
-// LANG-13 / OWN-11: typed StaticFn calls retain the ordinary argument loans.
 pub type Tx {
     writes: u64,
     text: String

@@ -1,6 +1,3 @@
-// SEM-5 / SEM-7 / FORM #63, #65: a compact value is held by its value row, whose
-// locator names the compact row; generic order, equality and hashing read the
-// compact fields (variant ordinal first), never the locator or Text's bytes.
 // expect: run docs() = 31210
 // expect: run tags() = 31210
 // expect: run keyed() = 101
@@ -98,7 +95,6 @@ fn docs() -> u64 {
     }
 }
 
-// Low(200) < High(1): the ordinal decides before the payload.
 fn tags() -> u64 {
     region r {
         let a = make_tag(r, false, 200u8)
@@ -107,7 +103,6 @@ fn tags() -> u64 {
     }
 }
 
-// Equal Docs in two blobs at different offsets compare equal; a prefix does not.
 fn same[T: key](a: T, b: T) -> u64 {
     if a == b {
         1u64
@@ -129,7 +124,6 @@ fn keyed() -> u64 {
     }
 }
 
-// M21: a closed Map[Doc, V] materializes its key glue over the value row's locator.
 fn lookup(m: Map[Doc, u64], k: Doc) -> u64 {
     match map.get(m, k) {
         Some(v) => v,

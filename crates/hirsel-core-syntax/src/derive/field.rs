@@ -1,4 +1,3 @@
-//! Wire operations for the fields of a derived codec.
 use super::{Body, Entry, Gen, Ty};
 use std::fmt::Write;
 
@@ -29,8 +28,6 @@ impl<'a> Gen<'a> {
         format!("{package}codec_sink.")
     }
 
-    /// Static lower bound on encoded bytes for any derived record, used as a single
-    /// upfront `reserve_hint` so encoding into a fresh `Bytes` avoids repeated growth.
     pub(super) fn record_reserve_hint(&self) -> Option<u64> {
         let Body::Record(fields) = &self.decl.body else {
             return None;
@@ -75,8 +72,7 @@ impl<'a> Gen<'a> {
         self.function(out, &header, &body);
     }
 
-    /// For the same records as the validator, LEAST includes every scalar and
-    /// count prefix. Only the byte payloads vary. Check them in wire order.
+    /// `LEAST` covers every scalar and count prefix; only byte payloads vary.
     pub(super) fn leaf_size(&mut self, out: &mut String, least: &str) {
         let Body::Record(fields) = &self.decl.body else {
             return;

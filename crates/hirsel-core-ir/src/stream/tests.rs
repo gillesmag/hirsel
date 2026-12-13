@@ -574,9 +574,7 @@ fn nested_publication_includes_its_index_table_and_excludes_the_next_sibling() {
                 })?;
                 let reads = region.reads.get();
                 let first = outer.completed(0)?.unwrap();
-                // Only the child sequence's count and byte length determine its extent.
                 assert_eq!(region.reads.get() - reads, 2);
-                // Header (2W), two Text lengths (2W), eight UTF-8 bytes, offsets (2W).
                 let end = 6 * w + 8;
                 let mut offset = [0; 8];
                 first.read(end - w, &mut offset[..w as usize])?;

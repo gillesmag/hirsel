@@ -1,7 +1,3 @@
-// A resource type's declared `grant bytes n` (MEM-27) is its row's grant: creating a
-// value reserves it, and the finalizer allocates under it. The finalizers here allocate a
-// byte string, which fails with Capacity under a grant of 0; concrete and generic rows.
-// The trace is each finalized resource's `id`.
 // expect: accept
 // expect: run one() = 7 trace 7
 // expect: run two() = 5 trace 5

@@ -1,4 +1,3 @@
-// A via owner signature is invariant under renaming/reordering its binders.
 type Pair[T, U]: codec via(T, U) (to: pair_view, from: pair_from) {
     value: (T, U)
 }

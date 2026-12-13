@@ -1,4 +1,3 @@
-//! Structural equality for user comparisons and precharged index probes.
 use super::*;
 
 impl Derive<'_> {
@@ -164,8 +163,6 @@ impl Derive<'_> {
             FieldTy::View(inner) | FieldTy::Mut(inner) => {
                 self.equal_field(c, op, inner, a, b, no)?
             }
-            // Two located values are equal when their packed encodings order equal
-            // (FORM #63, #65); the locators' addresses never matter.
             FieldTy::Locator(target) => {
                 let different = c.block(&[Ty::Scalar(Scalar::I8)]);
                 self.order_located(c, target, a, b, different)?;

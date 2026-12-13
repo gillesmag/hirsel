@@ -1,8 +1,3 @@
-// MEM-4, MEM-10: build_in admits n bytes and hands its writer a destination; each put
-// writes a whole literal at the next byte, its links W-wide distances back to children
-// of the same destination. Expr has three cases, so its tag is one byte: Num(2) and
-// Num(5) are 9 bytes each and Add 1 + 4 + 4 = 9, so 27 bytes hold the tree and 20 leave
-// 2 for Add, which overflows, writes nothing, and leaves room for Zero (1 byte).
 // expect: run go(27) = 7
 // expect: run go(20) = 0
 // expect: run go(8) = 98
@@ -107,9 +102,6 @@ fn stray_link() -> u64 {
     }
 }
 
-// MEM-4: every put is encoded with the destination's W, not the literal's own: a
-// u16 Chain put into a Dest[Top] carries a 4-byte link, and Top's u8 follows its
-// 4-byte link. Read back at the blob's W, the chain is Stop(7) under one Hop.
 // expect: run mixed_width() = 1709
 @compact(u16)
 type Chain = Stop(u8) | Hop(Link[Chain])
@@ -149,7 +141,6 @@ fn mixed_width() -> u64 {
     }
 }
 
-// The primary cause of a caught failure, when it is a refused admission.
 fn caught[R](r: Result[Result[R, Causes], Capacity]) -> Option[Capacity] {
     match r {
         Ok(Error(causes)) => {

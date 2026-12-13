@@ -7,7 +7,6 @@ fn declared(source: &str) -> Program<'static> {
     Program::declare(index, modules)
 }
 
-/// The declaration each resource refusal names, and its message.
 fn refused(p: &Program) -> Vec<(String, String)> {
     p.resource_refusals
         .iter()
@@ -87,7 +86,6 @@ fn inferred_tuple_expansion_stops_at_the_first_oversized_type() {
 fn inferred_layout_size_is_refused_before_frame_emission() {
     for (element, count, bytes) in [
         ("0u64", 1u64 << 20, 1u128 << 23),
-        // 9 logical bytes per element fit u64, but each native stride is 16 bytes.
         ("(0u64, 0u8)", 1u64 << 60, 1u128 << 64),
     ] {
         let out = check_body(&format!(
@@ -110,7 +108,6 @@ fn inferred_layout_size_is_refused_before_frame_emission() {
 
 #[test]
 fn doubling_tuple_alias_chain_is_refused_once_where_it_crosses() {
-    // T{n} expands to 2^(n+1) - 1 nodes: T15 is 65,535, within; T16 is 131,071.
     let source = chain(
         "type T0 = u64",
         |n| format!("type T{n} = (T{p}, T{p})", p = n - 1),
@@ -132,7 +129,6 @@ fn doubling_tuple_alias_chain_is_refused_once_where_it_crosses() {
 
 #[test]
 fn doubling_record_chain_is_refused_before_any_walk_of_its_fields() {
-    // Before the limit, deriving T24's encoding walked all 2^25 of its nodes.
     let source = chain(
         "type T0 { a: u64, b: u64 }",
         |n| format!("type T{n} {{ a: T{p}, b: T{p} }}", p = n - 1),
@@ -159,7 +155,6 @@ fn doubling_variant_and_generic_chains_are_refused() {
     let p = declared(&source);
     assert_eq!(refused(&p).len(), 1, "{:?}", p.resource_refusals);
 
-    // A generic pair is small; its nesting at a closed argument is what grows.
     let mut source = String::from("type P[T] { a: T, b: T }\ntype G0 = P[u64]\n");
     for n in 1..=20 {
         writeln!(source, "type G{n} = P[G{p}]", p = n - 1).unwrap();
@@ -173,7 +168,6 @@ fn doubling_variant_and_generic_chains_are_refused() {
 #[test]
 fn nesting_past_the_depth_limit_is_refused_once() {
     let n = TYPE_DEPTH as usize + 40;
-    // Declared outermost first, so counting the first declaration recurses its whole depth.
     let mut source = String::new();
     for i in 0..n {
         writeln!(source, "type D{i} {{ a: D{} }}", i + 1).unwrap();
@@ -182,7 +176,6 @@ fn nesting_past_the_depth_limit_is_refused_once() {
     let p = declared(&source);
     let refused = refused(&p);
     assert_eq!(refused.len(), 1, "{refused:?}");
-    // D{k} nests n + 2 - k types (its own node down to the u64); 257 is past 256.
     assert_eq!(
         refused[0].0,
         format!("D{}", n + 2 - (TYPE_DEPTH as usize + 1))
@@ -200,7 +193,6 @@ type Pair { a: S8M, b: S8M }
 ";
     let p = declared(source);
     let refused = refused(&p);
-    // Pair holds S8M, which is refused already.
     assert_eq!(refused.len(), 1, "{refused:?}");
     assert_eq!(refused[0].0, "S8M");
     assert!(
@@ -215,7 +207,6 @@ type Pair { a: S8M, b: S8M }
 
 #[test]
 fn large_ordinary_types_are_within_every_limit() {
-    // Exactly the frame ceiling, a 64-by-64 field record and a 200-deep chain.
     let mut source = format!("type Ceiling {{ a: Inline[u8, {LAYOUT_BYTES}] }}\n");
     source.push_str("type Row {");
     for i in 0..64 {
@@ -277,7 +268,6 @@ fn inferred_logical_size_overflow_is_refused() {
     }
 }
 
-/// The rules a program's own functions are refused under, in order.
 fn refused_rules(source: &str) -> Vec<String> {
     let p = declared(source);
     let mut rules: Vec<String> = p.refusals.iter().map(|r| r.rule.clone()).collect();
@@ -291,8 +281,6 @@ fn refused_rules(source: &str) -> Vec<String> {
     rules
 }
 
-/// A type with `n` parameters whose one field is parameter `field`, applied with `Socket`
-/// at `socket` and `u64` elsewhere.
 fn wide(n: usize, field: usize, socket: usize) -> (String, String) {
     let params: Vec<String> = (0..n).map(|i| format!("T{i}")).collect();
     let args: Vec<&str> = (0..n)
@@ -304,12 +292,6 @@ fn wide(n: usize, field: usize, socket: usize) -> (String, String) {
     )
 }
 
-/// S01-F2: a type parameter's position past 63 decides holds and kind like any other.
-/// A 64-bit position mask panicked on the shift at position 64 (checked builds) or read
-/// position 64 as position 0 (release), so a `Socket` there, with position 0 unused,
-/// was plain data: copied by `let`, cloned, put in a Cell, called inert and captured by
-/// an `own` closure. Oracle: the same uses of the one-parameter `One[Socket]` (OWN-3,
-/// MEM-17, MEM-29, LANG-12, LANG-14).
 #[test]
 fn type_parameters_past_63_hold_what_their_arguments_hold() {
     let uses = [
@@ -331,7 +313,6 @@ fn type_parameters_past_63_hold_what_their_arguments_hold() {
             assert_eq!(got, oracle, "{template} with {n} parameters");
         }
     }
-    // Exact, not fail-closed: a Socket at an unmentioned position past 63 holds nothing.
     let (decl, ty) = wide(66, 64, 65);
     let inert = format!(
         "{decl}fn needs[A: inert](a: A) -> u64 {{ 1 }}\nfn ok(x: {ty}) -> u64 {{ needs(x) }}\n"

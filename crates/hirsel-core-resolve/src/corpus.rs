@@ -1,4 +1,3 @@
-//! Explicit source inputs for acceptance and stage measurements. No ambient old library.
 use crate::*;
 use hirsel_core_ids::PackageId;
 use hirsel_core_syntax::{ParseMode, ParseOutput, Symbols, TokenKind, lex, parse};
@@ -54,11 +53,7 @@ impl CorpusManifest {
             .iter()
             .any(|p| p.package.package_is("std", "1"))
     }
-    /// The one traversal order of a request's sources: packages by identity,
-    /// each package's dependencies sorted, its sources by module, inventory path,
-    /// diagnostic name, file path, and mode. A manifest-relative diagnostic name
-    /// compares before the file path. Every producer that checks, images or keys
-    /// sources normalises first and takes path-free stamps in traversal order.
+    /// Canonical source order; every checker, image and key producer normalises first.
     pub fn normalise(&mut self, root: Option<&Path>) {
         self.packages.sort_by(|a, b| a.package.cmp(&b.package));
         for p in &mut self.packages {
@@ -233,8 +228,6 @@ impl Corpus {
             code_lines: self.sources.iter().map(|s| code_lines(&s.text)).sum(),
         }
     }
-    /// Remove comments and compress trivia gaps, retaining every statement newline and
-    /// each literal's spelling. Used only to form the requested code-dense measurement input.
     pub fn without_comments(mut self) -> Self {
         for source in &mut self.sources {
             let mut out = String::new();
@@ -258,9 +251,6 @@ impl Corpus {
         }
         self
     }
-    /// Select accepted definitions, retaining other declarations from a module that has
-    /// one refusal. Repeat after removals until no dependent definition is refused.
-    /// This is only corpus preparation for the requested clean measurement scenario.
     pub fn cleaned(mut self) -> Self {
         loop {
             let parsed = self.parse();
@@ -346,10 +336,7 @@ pub fn code_lines(text: &str) -> usize {
     }
     count
 }
-/// What a diagnostic and a native site call `file`, listed by the manifest in
-/// `root`: its path relative to `root`, by components, `/`-separated. Both
-/// are made absolute first, so a relative manifest entry and a relative
-/// manifest directory agree; a file outside `root` climbs with `..`.
+/// Slash-separated path relative to `root`; canonicalized first so relative inputs agree.
 pub fn manifest_name(root: &Path, file: &Path) -> std::io::Result<String> {
     use std::path::Component;
     let (root, file) = (std::path::absolute(root)?, std::path::absolute(file)?);

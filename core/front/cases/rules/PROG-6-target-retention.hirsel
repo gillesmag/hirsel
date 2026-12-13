@@ -12,8 +12,6 @@
 // expect: on aarch64-apple-darwin run gated() = 7
 // expect: on aarch64-unknown-linux-gnu run read() = 20
 // expect: on x86_64-unknown-linux-gnu run read() = 10
-// PROG-6: each build's code takes the arm its target's constants name, whether the branch
-// names `target` directly, a dependent constant, or (both arms kept) a local holding it.
 const MAC: bool = target.os == (Macos : target.Os)
 
 fn os_code() -> u64 {

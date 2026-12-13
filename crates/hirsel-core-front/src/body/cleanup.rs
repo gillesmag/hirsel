@@ -1,18 +1,9 @@
-//! Cleanup of own values (FAIL-8, OWN-18, LANG-6): the owners of a body in the order
-//! they began, each a slot of the table or a statement temporary. A scope's exit
-//! cleans its owners in reverse; an exit edge cleans every owner and closes every
-//! region and limit scope it leaves, innermost first; a failure successor does the
-//! same for the whole body and propagates.
 use super::*;
 
-/// One owner, in the order owners began.
 #[derive(Clone, Copy)]
 pub(super) enum Owner {
-    /// A slot of the table that owns its value (its `own` row).
     Slot(u32),
     Temp(Temp),
-    /// Remaining elements of a consuming List. Its ordinary owner retains the
-    /// original allocation with length zero, and is cleaned after this suffix.
     Drain {
         header: ValueId,
         carrier: TypeId,
@@ -20,48 +11,31 @@ pub(super) enum Owner {
         end: ValueId,
         elem: TypeId,
     },
-    /// Remaining elements of a consuming List of owning elements, reversed in
-    /// place: each is popped, then dropped, until the List is empty (§3.5). Its
-    /// ordinary owner frees the emptied List after this.
     Pop {
         header: ValueId,
         carrier: TypeId,
         elem: TypeId,
     },
-    /// A destructured resource's block, or a borrowed literal's MEM-34 receipt
-    /// with its alloc's `available` (1 when no receipt was issued).
     Free {
         block: FreeBlock,
         charge: ValueId,
         constant_only: Option<ValueId>,
     },
 }
-/// The block an `Owner::Free` frees.
 #[derive(Clone, Copy)]
 pub(super) enum FreeBlock {
-    /// An owned block value.
     Value(ValueId),
-    /// The holder word of a destructured resource, taken when the block is freed:
-    /// its fields are moved out through the holder first.
     Holder(AddressId, Ty),
 }
-/// A statement temporary: an own value no consumer has taken yet.
 #[derive(Clone, Copy)]
 pub(super) struct Temp {
     pub value: ValueId,
     pub source: NodeId,
     pub id: TypeId,
     pub avail: Avail,
-    /// Its drop flag, when arms of a match may or may not take it (OWN-18).
     pub flag: Option<AddressId>,
-    /// Zero for an ordinary temporary; otherwise its reached-owner arena row.
     pub reached: u32,
 }
-/// What the cleanup being emitted has already done on its edge, for the failure block
-/// of a drop that runs code (FAIL-9, FAIL-12): owners from `from` on are cleaned,
-/// except those the edge keeps (the value `keep`, owners skipped by `cleanup`,
-/// and `retained`). The scopes from `scopes` on are closed. `pending` is the
-/// edge's pending result.
 #[derive(Clone, Copy)]
 pub(super) struct Edge {
     pub from: usize,
@@ -79,8 +53,6 @@ enum EdgeCleanup {
     Temporaries,
 }
 
-/// An old value moved aside to be finalized after an install (T3.2), and the value of
-/// its drop flag when it was maybe live.
 #[derive(Clone, Copy)]
 pub(super) struct Saved {
     address: AddressId,
@@ -88,7 +60,6 @@ pub(super) struct Saved {
     flag: Option<ValueId>,
 }
 
-/// How a slot that owns a value is cleaned: its place, its row and its drop flag.
 #[derive(Clone, Copy)]
 pub(super) struct Own {
     pub address: AddressId,
@@ -98,18 +69,14 @@ pub(super) struct Own {
 }
 
 impl<'c, 'a> Cx<'c, 'a, '_> {
-    /// The row of a value of `ty` that needs cleanup.
     pub(super) fn drop_id(&mut self, ty: TyId) -> Option<TypeId> {
         crate::cost_scope!("phase", "cleanup emission");
         if ty <= HOLE {
             return None;
         }
-        // A view is its type's bytes, a copy that nobody cleans (OWN-8).
         if self.is_view(ty) {
             return None;
         }
-        // Only a symbolic row's placeholder can invent cleanup for a plain
-        // parameter. Closed rows already have their actual cleanup recipe.
         match self.rep(ty) {
             Ok(Rep::Place(id))
                 if self.e.needs_drop(id)
@@ -123,7 +90,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             _ => None,
         }
     }
-    /// A value of `ty` is a view: carried as its type, never cleaned (FORM #56).
     pub(super) fn is_view(&self, mut ty: TyId) -> bool {
         loop {
             match self.t.kind(ty) {
@@ -140,7 +106,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.epoch += 1;
     }
 
-    /// `v`, a fresh own value of `ty`, is a temporary until a consumer takes it.
     pub(super) fn temp(&mut self, ty: TyId, v: Option<ValueId>) {
         if let (Some(value), true) = (v, self.live())
             && let Some(id) = self.drop_id(ty)
@@ -156,14 +121,12 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             self.changed();
         }
     }
-    /// The index of the live temporary `v`, if it is one.
     pub(super) fn temp_index(&self, v: Option<ValueId>) -> Option<usize> {
         let v = v?;
         self.owners
             .iter()
             .rposition(|o| matches!(o, Owner::Temp(t) if t.value == v && matches!(t.avail,Avail::Live|Avail::Maybe)))
     }
-    /// A consumer takes `v`: when it is a temporary, nothing cleans it any more.
     pub(super) fn consume(&mut self, v: Option<ValueId>, n: NodeId) {
         crate::cost_scope!("phase", "cleanup emission");
         if let Some(i) = self.temp_index(v) {
@@ -187,7 +150,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
         self.changed();
     }
-    /// Give temporary `i` a drop flag, set (OWN-18).
     pub(super) fn flag_temp(&mut self, i: usize, n: NodeId) {
         let flag = self.new_flag(true, n);
         if let Owner::Temp(t) = &mut self.owners[i] {
@@ -195,8 +157,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
     }
 
-    /// Slot `b`, just declared or bound, owns its value when its origin does and its
-    /// type needs cleanup: it is cleaned at its scope's exit, under a drop flag.
     pub(super) fn own(&mut self, b: u32, n: NodeId) {
         crate::cost_scope!("phase", "cleanup emission");
         let v = self.var(b);
@@ -245,8 +205,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
     }
 
-    /// Number of contiguous String carriers in a literal-only immutable value.
-    /// Standalone emission elides their cleanup. Loaded code releases each tag.
     pub(super) fn static_strings(&self, value: NodeId, ty: TyId) -> Option<u64> {
         match self.t.kind(ty) {
             TyKind::Array(elem, _) if self.kind(value) == NodeKind::Array => {
@@ -273,30 +231,22 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             _ => None,
         }
     }
-    /// Slot `s` is moved out or taken apart: clear its flag.
     pub(super) fn moved(&mut self, s: u32, n: NodeId) {
         crate::cost_scope!("phase", "cleanup emission");
         if let Some(own) = self.var(s).own {
             self.store_flag(own.flag, false, n);
         }
     }
-    /// Slot `s` was installed whole: set its flag.
     pub(super) fn installed(&mut self, s: u32, n: NodeId) {
         crate::cost_scope!("phase", "cleanup emission");
         if let Some(own) = self.var(s).own {
             self.store_flag(own.flag, true, n);
         }
     }
-    /// OWN-12: before an install into whole slot `s`, its old value is cleaned when
-    /// it is live, or maybe with its flag set (T3.2, T3.3).
     pub(super) fn drop_old(&mut self, s: u32, n: NodeId) {
         self.clean(Owner::Slot(s), n);
     }
 
-    /// T3.2: before an install into a place whose old value runs code when cleaned,
-    /// move the old value aside, so it is finalized after the install and a failing
-    /// finalizer leaves the place holding the new value. None when the old value is
-    /// cleaned before the install as usual; `Some(None)` when there is none.
     pub(super) fn save_old(
         &mut self,
         q: u32,
@@ -346,7 +296,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             flag,
         }))
     }
-    /// Clean the old value [`Self::save_old`] moved aside.
     pub(super) fn finalize_old(&mut self, saved: Saved, n: NodeId) {
         if !self.live() {
             return;
@@ -387,8 +336,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
     }
 
-    /// Clean one owner by its state: live is cleaned, maybe is cleaned when its flag
-    /// is set, moved or uninit is not touched (FAIL-8, OWN-18).
     fn clean(&mut self, o: Owner, n: NodeId) {
         crate::cost_scope!("phase", "cleanup emission");
         if !self.live() {
@@ -478,9 +425,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             _ => {}
         }
     }
-    /// When `ty` is a resource destructured from `value`, its block (its storage,
-    /// unused cell and grant) is an owner, freed and refunded when cleaned (T3.7); its
-    /// fields went on with their blocks.
     pub(super) fn free_owner(&mut self, value: Option<ValueId>, ty: TyId, n: NodeId) {
         if let (Some(value), Ok(Rep::Place(id))) = (value, self.rep(ty))
             && self.e.is_resource(id)
@@ -521,8 +465,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             self.changed();
         }
     }
-    /// A consuming loop over owning elements: its List keeps the elements not yet
-    /// popped, last-first (`reverse_owned`).
     pub(super) fn pop_owner(&mut self, header: ValueId, carrier: TypeId, elem: TypeId) {
         self.owners.push(Owner::Pop {
             header,
@@ -546,7 +488,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.start(body);
         let to = self.new_slot(PlaceTy::Declared(elem), n);
         let root = self.seq_carrier_root(header, carrier, n);
-        // Popped first: a failed element's drop resumes after it (FAIL-12).
         self.inst(Inst::SeqPop { carrier: root, to }, n);
         self.emit_drop(AddressBase::Address(to), elem, n);
         self.jump(head, &[], n);
@@ -606,7 +547,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             },
             n,
         );
-        // Advanced first: a failed element's drop resumes after it (FAIL-12).
         self.emit_drop(AddressBase::Address(address), elem, n);
         self.jump(head, &[], n);
         self.start(out);
@@ -668,14 +608,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             }
             return;
         }
-        // LANG-8: only a drop that runs a finalizer can admit (FAIL-13).
         self.may_admit_drop(id, n);
         if !self.live() {
             return;
         }
-        // FAIL-12: a failed drop has cleaned its value's fields. During failure
-        // cleanup its cause is appended and cleanup goes on (FAIL-10); on a normal
-        // edge it starts propagation, which cleans the rest (FAIL-9).
         let fail = if self.failing {
             self.new_block(&[])
         } else {
@@ -697,9 +633,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             self.inst(Inst::FrameRefund { storage }, n);
         }
     }
-    /// `seq_truncate` of the carrier at `carrier` to `to` (E5): the cut elements of
-    /// row `elem` are cleaned in ascending order, each as its drop, and a failing
-    /// finalizer takes the drop's failure path once the rest are cleaned (FAIL-12).
     pub(super) fn emit_truncate(
         &mut self,
         carrier: AddressId,
@@ -742,8 +675,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             self.start(fail);
         }
     }
-    /// The failure block of a drop on a normal edge: the edge's pending result, then
-    /// every owner and scope the edge has not cleaned, innermost first, then propagate.
     fn drop_failure(&mut self, refund: Option<AddressId>, n: NodeId) -> BlockId {
         let edge = self.edge.unwrap_or(Edge {
             from: self.owners.len(),
@@ -774,8 +705,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     false
                 }
                 _ if edge.retained.get(&cx.retained_owners).unwrap().contains(&i) => false,
-                // A drain resumes after the element whose drop failed. One the edge
-                // finished is done: its List was cleaned after it and is gone.
                 Owner::Drain { .. } | Owner::Pop { .. } => {
                     i > edge.from && !matches!(edge.cleanup, EdgeCleanup::Temporaries)
                 }
@@ -802,7 +731,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         });
         blk
     }
-    /// Drop the live value of type `ty` at `address`, when it needs cleanup.
     pub(super) fn drop_at(&mut self, address: AddressId, ty: TyId, n: NodeId) {
         if self.live()
             && let Some(id) = self.drop_id(ty)
@@ -810,8 +738,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             self.emit_drop(AddressBase::Address(address), id, n);
         }
     }
-    /// SEM-7 keys cannot contain finalizers. Cleaning a removed key has no
-    /// failure edge that could drop the map value being returned.
     pub(super) fn drop_map_key(&mut self, address: AddressId, ty: TyId, n: NodeId) {
         if self.live()
             && let Some(id) = self.drop_id(ty)
@@ -826,7 +752,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             );
         }
     }
-    /// Drop the field at `address`, of type `ty`, when it needs cleanup.
     pub(super) fn drop_field(&mut self, value: Option<ValueId>, ty: TyId, n: NodeId) {
         if let (Some(value), true) = (value, self.live())
             && let Some(id) = self.drop_id(ty)
@@ -835,8 +760,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
     }
 
-    /// End the owners begun since `mark`, in reverse: temporaries always (except the
-    /// value `keep` that reaches the enclosing expression), slots unless `temps`.
     pub(super) fn end_owners(
         &mut self,
         mark: usize,
@@ -910,14 +833,9 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
         self.changed();
     }
-    /// An exit edge's cleanup, which changes no state: the owners begun since
-    /// `owners` and the region and limit scopes opened since `scopes`, innermost
-    /// first, each scope closing after its owners are cleaned (FAIL-8, T5.3).
     pub(super) fn unwind(&mut self, owners: usize, scopes: usize, n: NodeId) {
         self.unwind_keeping(owners, scopes, PoolRange::EMPTY, n);
     }
-    /// As `unwind`, leaving the owners at the `retained` indexes of `retained_owners`
-    /// uncleaned: a `break` value's reached temporaries, carried to its frame's exit.
     pub(super) fn unwind_keeping(
         &mut self,
         owners: usize,
@@ -967,9 +885,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
         self.edge = saved;
     }
-    /// The failure successor of an instruction emitted here: a block that cleans every
-    /// owner and scope of the body, then propagates; none when there is nothing to
-    /// clean (FORM v1a: without one the failure leaves at once).
     pub(super) fn fail_to(&mut self, n: NodeId) -> Option<BlockId> {
         crate::cost_scope!("phase", "cleanup emission");
         if !self.live() {
@@ -1005,7 +920,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     pub(super) fn temp_live(&self, i: usize) -> bool {
         matches!(self.owners[i], Owner::Temp(t) if t.avail == Avail::Live)
     }
-    /// Emit `f`, which ends the block, into block `blk` away from the current one.
     pub(super) fn side(&mut self, blk: BlockId, f: impl FnOnce(&mut Self)) {
         if !self.live() {
             return;
@@ -1024,7 +938,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             std::mem::replace(&mut self.open_anchors, open_anchors),
         );
     }
-    /// Clean the live temporaries begun since `mark`, changing no state.
     pub(super) fn clean_temps(&mut self, mark: usize, n: NodeId) {
         let saved = self.edge;
         for i in (mark..self.owners.len()).rev() {

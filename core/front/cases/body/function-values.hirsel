@@ -1,5 +1,3 @@
-// LANG-13: callable values preserve their signature, can be returned/stored, and call repeatedly.
-// Hand derivation: inc(4) + twice(4) = 13; pick(false)(5) = 10; updated field gives 8.
 // expect: run sum(4) = 13
 // expect: run chosen(5) = 10
 // expect: run field(7) = 8

@@ -1,7 +1,4 @@
 // library: std
-// HCFG-VALIDATE-1: a hook that allocates, loops and calls a helper is admitted,
-// and each selector form reaches a place: a field, a field through an option, a
-// list element by ordinal, a case payload slot, a tuple slot and the value itself.
 // expect: accept
 type Limits {
     low: u64,

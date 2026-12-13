@@ -190,7 +190,6 @@ fn zip_u64() -> bool {
     !simd.any(lanes ^ want)
 }
 
-// AES-128 cipher example, FIPS 197 Appendix C, round 1.
 fn first_round() -> bool {
     let s: Simd[
         u8,
@@ -261,7 +260,6 @@ fn first_round() -> bool {
     !simd.any(simd.aes_round(s, k, MixColumns) ^ want)
 }
 
-// AES-128 cipher example, FIPS 197 Appendix C, round 10.
 fn last_round() -> bool {
     let s: Simd[
         u8,

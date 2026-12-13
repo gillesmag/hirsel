@@ -1,7 +1,5 @@
 use super::*;
 
-/// Run against supplied input bytes and environment. The evaluator reads no host
-/// process state. An environment supplied here has designation zero.
 pub fn run_stdio(
     m: &Module,
     f: FuncId,
@@ -25,7 +23,6 @@ pub fn run_stdio(
 }
 
 impl Machine<'_> {
-    /// A `String` or `Bytes` carrier's bytes, data pointer, length and capacity.
     pub(super) fn carrier(&self, c: u64) -> (Vec<u8>, u64, u64, u64) {
         let (data, len, cap) = (self.load(c, 8), self.load(c + 8, 8), self.load(c + 16, 8));
         let bytes = match len {
@@ -121,9 +118,6 @@ impl Machine<'_> {
             std::panic::resume_unwind(Box::new(RunStop("DescribeCapability")));
         }
     }
-    /// A served Net caller's socket or listener (native `Port::socket`): its
-    /// port, server id and whether the key's part (whole, read or write half)
-    /// is live and of kind `kind`.
     pub(super) fn port_socket(&self, key: u64, kind: u8) -> Option<(usize, u64, bool)> {
         let &(c, id, _) = self.host.world.port_keys.get(&(key & !3))?;
         let VirtualCell::Port { handles, .. } = &self.host.world.cells[c] else {
@@ -162,8 +156,6 @@ impl Machine<'_> {
         }
     }
 
-    /// `net.split` or a dropped socket, half or listener of a served Net
-    /// (native `split_socket`, `release_socket`); false when `key` is not one.
     pub(super) fn port_socket_part(&mut self, key: u64, split: bool) -> bool {
         let Some(&(c, id, _)) = self.host.world.port_keys.get(&(key & !3)) else {
             return false;
@@ -369,8 +361,6 @@ impl Machine<'_> {
         Ok(vec![0, 1, 0, 0])
     }
 
-    /// One rule of a list narrow: an unreadable or invalid rule makes the whole
-    /// narrow `Invalid` at its end.
     pub(super) fn narrow_add(
         &mut self,
         builder: u64,
@@ -389,8 +379,6 @@ impl Machine<'_> {
         vec![0, 0, 0, 0]
     }
 
-    /// NET-6: each parent rule intersected with every rule of the list.
-    /// CAP-7: `SocketCeiling` is intersected monotonically; omitting it retains parent's ceiling.
     pub(super) fn narrow_net(
         &mut self,
         t: &Task,

@@ -1,14 +1,6 @@
-//! A Hirsel toolchain version and the minimum Hirsel rule (packages.md MIN-1,
-//! MIN-2): a package's `min_hirsel` is a plain core, and a toolchain satisfies
-//! it when its own numeric core is at least that core, whatever its release
-//! class. A toolchain whose core is `0.0.0` is a local build and satisfies
-//! every minimum.
-
 use std::fmt;
 use std::sync::LazyLock;
 
-/// `MAJOR.MINOR.PATCH`, each from 0 to 4294967295, compared numerically
-/// component by component.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Core {
     pub major: u32,
@@ -27,8 +19,6 @@ impl Core {
         }
     }
 
-    /// Exactly `MAJOR.MINOR.PATCH`: decimal numbers without leading zeros and
-    /// nothing else.
     pub fn parse(text: &str) -> Option<Self> {
         let mut parts = text.split('.');
         let mut number = || {
@@ -42,8 +32,6 @@ impl Core {
         parts.next().is_none().then_some(core)
     }
 
-    /// The least minimum a package may declare: the first release that reads
-    /// `min_hirsel` (`docs/spec/package-minimum-base`).
     pub fn minimum_base() -> Self {
         static BASE: LazyLock<Core> = LazyLock::new(|| {
             Core::parse(include_str!("../../../docs/spec/package-minimum-base").trim_end())
@@ -59,20 +47,15 @@ impl fmt::Display for Core {
     }
 }
 
-/// A toolchain's full version, `MAJOR.MINOR.PATCH[-PRE]`, with its core.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HirselVersion {
     text: String,
     core: Core,
 }
 
-/// The version of a toolchain outside a release bundle: no build record
-/// stamps one.
 pub const UNRELEASED: &str = "0.0.0-dev";
 
 impl HirselVersion {
-    /// The version of a toolchain stamped with release version `release` (a
-    /// tag, with or without its `v`); `0.0.0-dev` when none was stamped.
     pub fn from_release(release: Option<&str>) -> Option<Self> {
         let text = release
             .map(|value| value.trim().strip_prefix('v').unwrap_or(value.trim()))
@@ -117,13 +100,10 @@ impl HirselVersion {
         })
     }
 
-    /// A toolchain built outside the release process (core `0.0.0`).
     pub fn is_local(&self) -> bool {
         self.core == Core::LOCAL
     }
 
-    /// The minimum a new package declares (MIN-1): this toolchain's core, or the
-    /// minimum base for a local build.
     pub fn new_package_minimum(&self) -> Core {
         if self.is_local() {
             Core::minimum_base()
@@ -132,8 +112,7 @@ impl HirselVersion {
         }
     }
 
-    /// MIN-2: a local build satisfies every minimum; any other toolchain
-    /// satisfies a minimum its core is at least.
+    /// Core `0.0.0` (local build) satisfies every minimum; prerelease suffixes do not affect ordering.
     pub fn satisfies(&self, minimum: Core) -> bool {
         self.is_local() || self.core >= minimum
     }
@@ -145,8 +124,6 @@ impl fmt::Display for HirselVersion {
     }
 }
 
-/// Remedy for the compiler actually selected by the launcher, not for the
-/// default toolchain when an explicit selector took precedence.
 pub fn minimum_remedy() -> String {
     match std::env::var("HIRSEL_COMPILER_SELECTED_BY").as_deref() {
         Ok("default") => "to upgrade, run: hirsel upgrade".into(),
@@ -159,10 +136,6 @@ pub fn minimum_remedy() -> String {
     }
 }
 
-/// MIN-2's table (packages.md "Minimum Hirsel"): each class is compared by
-/// its numeric core, never by its prerelease text, and a local build is
-/// never refused. Catches a comparison that orders `-pre`, `canary` or
-/// `nightly` by suffix, or that refuses `0.0.0-dev`.
 #[cfg(test)]
 #[test]
 fn minimum_hirsel_satisfaction_table() {
@@ -197,7 +170,6 @@ fn minimum_hirsel_satisfaction_table() {
             );
         }
     }
-    // MIN-1: a minimum is a bare core with no suffix or leading zero.
     for refused in [
         "0.4.3-pre",
         "0.4",

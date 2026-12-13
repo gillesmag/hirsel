@@ -121,7 +121,6 @@ fn release_recipe_canonical_frame() {
             ],
         },
     };
-    // Independent frame, including two-byte ULEB for the group's length.
     let mut bytes = b"HIRRECIP\0\x10\0".to_vec();
     let normal_form = bytes.len();
     bytes.extend_from_slice(&crate::normal::VERSION.to_le_bytes());
@@ -171,7 +170,6 @@ fn release_recipe_canonical_frame() {
     let decode = |bytes: &[u8]| Recipe::decode(bytes, &DecodeBudget::fixture().debit());
     assert_eq!(recipe.encode(), bytes);
     assert_eq!(decode(&bytes), Ok(recipe.clone()));
-    // A verified publication may omit a Hub slot or bind one valid registered name.
     let mut named = recipe.clone();
     named.launch.grants[0].kind = GrantKind::Hub;
     for (names, accepted) in [
@@ -198,8 +196,6 @@ fn release_recipe_canonical_frame() {
         ))
     );
 
-    // Change only the Serve role data. Independently encode each private
-    // member to catch field reordering as well as a dropped address.
     let mut placed = recipe.clone();
     let member = |name, value| MemberBinding {
         identity: Identity::plain(DefPath::from_full(name).unwrap()),
@@ -233,8 +229,6 @@ fn release_recipe_canonical_frame() {
         Err(DecodeError::Unsupported("Serve variant"))
     );
 
-    // FFI-16: a contained leaf holds its module row and import table in place
-    // of the thread byte and archive table.
     let mut contained = recipe.clone();
     let target = member("lib@1/host/tick", 9);
     contained.foreign_modules[0].code = ForeignCode::Wasm {
@@ -252,8 +246,6 @@ fn release_recipe_canonical_frame() {
             }],
         },
     };
-    // Version 1, ABI 3, meter 1, unit state, one row: "host", "tick", lanes
-    // (i32, f64) -> i64, then the target's binding.
     let mut rows = vec![
         1, 3, 1, 0, 1, 4, b'h', b'o', b's', b't', 4, b't', b'i', b'c', b'k',
     ];
@@ -262,8 +254,6 @@ fn release_recipe_canonical_frame() {
     let table = b"hfl_\0\x01\x01\x06target";
     let at = bytes.windows(table.len()).position(|w| w == table).unwrap() + 4;
     let mut wasm = bytes.clone();
-    // Replace native containment (0), thread byte (1), row count (1), target text (\x06target)
-    // and the system-library list (\x01\x06vulkan) after the 33-byte archive ref.
     let system_at = at + 10 + 33;
     wasm.splice(system_at..system_at + 8, []);
     wasm.splice(at..at + 10, [1]);
@@ -283,7 +273,6 @@ fn release_recipe_canonical_frame() {
         );
     }
 
-    // Inline 1-member non-recursive group round-trips and validates hash & bindings.
     let mut inlined = recipe.clone();
     let inline_group = Group {
         members: vec![Member {

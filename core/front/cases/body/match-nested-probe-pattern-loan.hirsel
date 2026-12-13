@@ -1,6 +1,3 @@
-// OWN-15, OWN-20 and LANG-11: nested in-place discovery probes must roll back
-// anchors, freezes, and pattern loans together with place steps, and escaping
-// views from nested `mut` pattern arms must keep the outer scrutinee frozen.
 // expect: run nested_probe_len(true) = 5
 // expect: run nested_probe_len(false) = 0
 // expect: run accept_loop(0) = 3

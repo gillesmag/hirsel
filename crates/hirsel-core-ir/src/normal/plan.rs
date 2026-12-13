@@ -1,10 +1,8 @@
 use super::*;
 
-/// The producer rows reached by the normal-form planner, before renumbering.
 pub struct RetainedReach<'m>(ModuleOrder<'m>);
 
 impl<'m> RetainedReach<'m> {
-    /// Visit each live definition with its reachable blocks in canonical order.
     pub fn visit(
         module: &'m Module,
         root: FuncId,

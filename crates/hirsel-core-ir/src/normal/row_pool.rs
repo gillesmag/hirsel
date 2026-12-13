@@ -1,9 +1,5 @@
-//! Live-budget row interning for multi-body normal-form decoding.
 use super::*;
 
-/// Interns decoded layout `Row`s across multiple bodies under a live `Debit`.
-/// Deduplicated rows drop their per-row decode debit immediately, refunding the
-/// duplicate allocation back to the shared `DecodeBudget`.
 pub struct RowPool<'b> {
     rows: std::collections::HashSet<hirsel_core_layout::Row>,
     debit: Debit<'b>,

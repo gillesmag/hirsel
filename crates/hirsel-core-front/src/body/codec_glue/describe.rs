@@ -1,7 +1,6 @@
 use super::*;
 
 impl Derive<'_> {
-    /// `tuple(n)`, then each component's description, into `dest` as the encoder does.
     pub(super) fn describe_body(
         &mut self,
         c: &mut Code,

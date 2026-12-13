@@ -1,17 +1,10 @@
-//! Emit pattern tests before any bindings or moves.
 use super::*;
 use hirsel_core_ir::SwitchArm;
 use hirsel_core_layout::Body as ShapeBody;
 
-/// The fewest arms a `match` dispatches through one `Switch`.
 pub(super) const SWITCH_ARMS: usize = 4;
 
 impl Cx<'_, '_, '_> {
-    /// Dispatch a dense `match` through one `Switch` on the scrutinee's tag or integer:
-    /// every arm names one distinct case or integer, with no guard, and the last arm
-    /// takes the rest, as a wildcard or as the one case the others leave. The values
-    /// span at most twice the arms. Returns each arm's entry block; otherwise `None`,
-    /// and the arms test in turn.
     pub(super) fn match_switch(
         &mut self,
         scrutinee: NodeId,
@@ -71,8 +64,6 @@ impl Cx<'_, '_, '_> {
             return None;
         }
         if !rest {
-            // A last case arm is reached by elimination, so the arms name every case
-            // and the facts recover it from the others (`wf::facts`, 64 cases at most).
             let ty = self.pattern_type(subject.ty);
             let row = self.e.type_row(self.p, &mut self.t, ty)?;
             let ShapeBody::Variant(cases) = &self.e.module.types[row.index()].body else {
@@ -344,8 +335,6 @@ impl Cx<'_, '_, '_> {
             _ => {}
         }
     }
-    /// Bind the chosen arm's pattern after its guard holds, and check `arm` with the
-    /// scrutinee's selection released (OWN-8).
     pub(super) fn bind_chosen_arm<R>(
         &mut self,
         id: u32,

@@ -15,7 +15,6 @@ impl Cx<'_, '_, '_> {
         let send = op == HostOp::ScramSha256;
         let before_until = if send { 6 } else { vals.len() };
         for (i, &value) in vals.iter().enumerate().take(before_until).skip(1) {
-            // The SCRAM exchange's `s` is a `Secret` carrier (TLS-5).
             args.push(Arg::Value(if send && i == 1 {
                 self.runtime_key(value?, n)
             } else {

@@ -1,4 +1,3 @@
-// OWN-17 / OWN-21: both callbacks borrow the same outer slot mutably.
 // expect: accept
 // expect: run f() = 5
 fn f() -> u64 {
@@ -18,7 +17,6 @@ fn f() -> u64 {
     n
 }
 
-// The spec's twice: rebinding the same set is admitted; each deliberately does nothing.
 fn each(xs: List[u64], cb: scoped fn(u64)) {}
 
 fn twice(xs: List[u64]) -> u64 {
@@ -37,7 +35,6 @@ fn twice(xs: List[u64]) -> u64 {
     total
 }
 
-// Reversed first-naming order changes offsets, not the captured places and modes.
 // expect: run reordered() = 908
 fn reordered() -> u64 {
     let mut a = 0u64

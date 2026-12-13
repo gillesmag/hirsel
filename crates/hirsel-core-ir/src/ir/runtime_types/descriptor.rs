@@ -1,81 +1,5 @@
 use super::*;
 impl RtOp {
-    /// The signature row a call of this operation names. A `take` input is `&take T`
-    /// and stays the caller's when the operation refuses before its commit point; an
-    /// output the operation writes is `&mut T`.
-    ///
-    /// | op | params | results |
-    /// |---|---|---|
-    /// | `spawn[X, R]` | `n: u64`, `&X`, `f: ptr`, `tasks: u64` | task `ptr` (null on `Capacity`), `available: u64` |
-    /// | `join[R]` | task `ptr`, `&R` | status `u8`: 0 Ok (R written), 1 Failed, 2 Cancelled; `Causes` `ptr` (null when Ok) |
-    /// | `cancel` | task `ptr` | |
-    /// | `widen` | task `ptr`, `n: u64` | `refused: u64` (0 widened), `available: u64` |
-    /// | `give_back` | `n: u64` | `refused: u64` (0 given back), `available: u64` |
-    /// | `check_cancel` | | |
-    /// | `channel_new[T]` | `cap: u64` | sender `ptr`, receiver `ptr` (null on `Capacity`), `available: u64` |
-    /// | `channel_sender` | sender `ptr` | sender `ptr` |
-    /// | `send[T]` | sender `ptr`, `&T` | `bool`: published (false: `Closed`, the item stays) |
-    /// | `try_send[T]` | sender `ptr`, `&T` | status `u8`: 0 published, 1 `Full`, 2 `Closed` |
-    /// | `receive[T]` | receiver `ptr`, `&T` | `bool`: received (false: `Closed`) |
-    /// | `try_join[R]` | task `ptr`, `&R` | kind `u8`: `join`'s status, or 3 running (handle kept); `Causes` `ptr` |
-    /// | `try_receive[T]` | receiver `ptr`, `&T` | status `u8`: 0 received, 1 `Empty`, 2 `Closed` |
-    /// | `dest_id` | | `u64`: a destination identity no other call of the run returns (MEM-4) |
-    /// | `compare_bytes` | `a: ptr`, `a_len: u64`, `b: ptr`, `b_len: u64` | `i8`: -1, 0 or 1 as `a` orders before, equal to or after `b` |
-    /// | `map_hash_bytes` | `data: ptr`, `len: u64` | `u64`: keyed byte sequence hash |
-    /// | `map_hash_word` | `word: u64` | `u64`: keyed scalar hash |
-    /// | `map_hash_start` | `state: ptr` | |
-    /// | `map_hash_add_word` | `state: ptr`, `word: u64` | |
-    /// | `map_hash_add_bytes` | `state: ptr`, `data: ptr`, `len: u64` | |
-    /// | `map_hash_finish` | `state: ptr` | `u64`: keyed hash of the stream |
-    /// | `xxh3_short` | `data: ptr`, `len: u64` | `u64`: XXH3-64 (crate docs, "XXH3") |
-    /// | `xxh3_stripes`, `xxh3_blocks` | `acc: ptr`, `data: ptr`, `secret: ptr`, `count: u64` | (crate docs, "XXH3") |
-    /// | `sha1_blocks` | state `ptr`, `data: ptr`, `len: u64` | (crate docs, "SHA-1") |
-    /// | `sha1_compress` | state `ptr`, `data: ptr`, `blocks: u64` | (crate docs, "SHA-1") |
-    /// | `zero_bytes` | `block: ptr`, `at: ptr`, `len: u64` | (crate docs, "Zero fill") |
-    /// | `sha256_blocks`, `sha512_blocks` | state `ptr`, `data: ptr`, `blocks: u64` | (crate docs, "SHA-256", "SHA-512") |
-    /// | `crc32`, `crc32c` | `crc: u32`, `data: ptr`, `len: u64` | `u32`: updated IEEE / Castagnoli CRC-32 |
-    /// | `crc64nvme` | `crc: u64`, `data: ptr`, `len: u64` | `u64`: updated CRC-64/NVME |
-    /// | `telemetry_emit` | `name: u32`, `data: ptr`, `len: u64` | |
-    /// | `telemetry_open` | `span: u64` | |
-    /// | `telemetry_close` | `span: u64`, `name: u32`, `data: ptr`, `len: u64` | |
-    /// | `telemetry_add` | `cell: u32`, `n: u64` | |
-    /// | `telemetry_drain` | `region: u64`, `sink: u64`, `data: ptr`, `cap: u64` | `u64`: bytes written |
-    /// | `telemetry_cell` | `region: u64`, `sink: u64`, `cell: u64` | `u64`: the word, 0 when absent |
-    /// | `mldsa65_verify` | key, message and signature pointer/length pairs (lengths `u64`) | `u64`: 1 if valid, 0 otherwise |
-    /// | `cause_next` | cell `ptr` | `ptr`: the next cell, null after the last |
-    /// | `cause_value` | cell `ptr` | `ptr`: the cell's `Cause` |
-    /// | `args_len` | `Args: u64` | `u64` |
-    /// | `args_get` | `Args: u64`, `i: u64` | `ptr`: a `String` carrier, null past the end |
-    /// | `host_open` | `Dir: u64`, path `ptr`, `mode: u8` | outcome |
-    /// | `host_read` | `HostFile: u64`, buffer `ptr` | outcome |
-    /// | `host_write` | `HostFile: u64`, bytes `ptr` | outcome |
-    /// | `host_close`, `host_try_lock`, `host_unlock`, `host_sync` | `HostFile: u64` | outcome |
-    /// | `host_sync_dir`, `host_dir_windows_backed`, `host_zero_extension` | `Dir: u64` | outcome |
-    /// | `host_random` | `Random: u64`, buffer `ptr` | |
-    /// | `host_mkdir`, `host_remove`, `host_remove_tree` | `Dir: u64`, path `ptr` | outcome |
-    /// | `host_mkdtemp` | `Dir: u64`, name `ptr` | outcome |
-    /// | `host_wall_ms`, `host_mono_ns` | `Clock: u64` | `u64` |
-    /// | `stdout_write`, `stderr_write` | stream `u64`, string `ptr` | outcome |
-    /// | `isolate_enter` | | `bool`: reserved; `available: u64` (0 when reserved) |
-    /// | `isolate_leave` | | |
-    /// | `isolate_catch` | | `Causes` `ptr`: the caught chain's head |
-    ///
-    /// `f` is a plain function `(&X) -> () dest R`. `channel_new` with `cap` 0 fails
-    /// with `Bounds`; `send`, `receive`, `join` and `check_cancel` fail with
-    /// `Cancelled` when they observe it (CONC-7). `isolate_catch` fails, adding no
-    /// cause, when the primary cause is `Cancelled`. Every provider row can fail
-    /// (for example `Cancelled` or `Bounds`). See [`RtOp::fails`] for the full set.
-    ///
-    /// `compare_bytes` orders unsigned bytes from the first, a proper prefix first
-    /// (SEM-7); it reads both ranges, writes nothing, admits nothing and takes no
-    /// context. A pointer with length 0 is never read, so it may be null.
-    ///
-    /// The provider rows (crate docs, "Providers") take the capability or file
-    /// handle, and each `String` or `Bytes` operand as a pointer to its carrier.
-    /// An outcome is `value: u64, error: u8, code: u32, written: u64`: `error` is
-    /// 0 for success, else `IoError`'s case + 1 (`code` is `Other`'s payload),
-    /// `value` is the opened `HostFile`, the bytes read, the lock taken (1) or the
-    /// new `Dir`, and `written` the bytes written.
     pub fn descriptor(self) -> RtSig {
         let w = RtParam::word;
         let take = |ty| RtParam::Address {
@@ -144,8 +68,6 @@ impl RtOp {
                 vec![u8_],
             ),
             RtOp::TryReceive { item } => (vec![w(receiver), out(item)], vec![u8_]),
-            // The root takes the Arc only when it is admitted; a refusal leaves it
-            // the caller's, so the call borrows it, as `SharedNew` takes its place.
             RtOp::LatestNew { item } => (
                 vec![w(RtTy::Ptr(RtPtr::LatestArcNode(item)))],
                 vec![latest, u64_],
@@ -202,7 +124,6 @@ impl RtOp {
                 ],
                 vec![],
             ),
-            // The root takes the Shared only when admitted; a refusal leaves it the caller's.
             RtOp::PostedNew { item } => (
                 vec![w(RtTy::Ptr(RtPtr::SharedNode(item)))],
                 vec![posted_publisher, posted_reader, u64_],
@@ -735,7 +656,6 @@ impl RtOp {
             RtOp::CodeLoad => (
                 vec![
                     w(u64_),
-                    // The key and entry id are read only.
                     RtParam::Borrow {
                         ptr: RtPtr::PlainMut(32),
                         loan: Loan::View,

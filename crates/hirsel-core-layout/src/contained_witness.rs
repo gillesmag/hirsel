@@ -1,11 +1,3 @@
-//! Synthetic core Wasm inputs for continuation tests, independent of any
-//! package, image or compiler. Each defines one exported memory page.
-//! All function types are (i32) -> i32.
-
-/// Supply an identity function for env.echo. The exports, in code order,
-/// forward one word, call echo on n down to 1 and return zero, or fill
-/// [0, echo(n)) with 42 and return echo(n). The dynamic memory.fill lies
-/// between two imports so a test can stop before it and inspect memory.
 pub const NUMERIC: &[u8] = b"\x00asm\x01\x00\x00\x00\
     \x01\x06\x01\x60\x01\x7f\x01\x7f\
     \x02\x0c\x01\x03env\x04echo\x00\x00\
@@ -17,8 +9,6 @@ pub const NUMERIC: &[u8] = b"\x00asm\x01\x00\x00\x00\
     \x1d\x00\x02\x40\x03\x40\x20\x00\x45\x0d\x01\x20\x00\x10\x00\x1a\x20\x00\x41\x01\x6b\x21\x00\x0c\x00\x0b\x0b\x20\x00\x0b\
     \x11\x00\x41\x00\x41\x2a\x20\x00\x10\x00\xfc\x0b\x00\x20\x00\x10\x00\x0b";
 
-/// repeat(n) counts down to zero with the same loop and no call instruction.
-/// The entire module is import-free. A large n exercises fuel yields alone.
 pub const IMPORT_FREE: &[u8] = b"\x00asm\x01\x00\x00\x00\
     \x01\x06\x01\x60\x01\x7f\x01\x7f\
     \x03\x02\x01\x00\

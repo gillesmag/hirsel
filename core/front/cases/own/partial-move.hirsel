@@ -1,4 +1,4 @@
-// OWN-14, the spec's example and proto-872 `partial`: `take p.name` moves a part.
+// OWN-14: `take p.name` moves a part.
 // expect: refuse OWN-14 at 4:40
 type Person { name: String, age: u64 }
 fn name_of(take p: Person) -> String { take p.name }

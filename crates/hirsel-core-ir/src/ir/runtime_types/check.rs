@@ -1,8 +1,6 @@
-//! Match a call signature against its runtime entry.
 use super::*;
 
 impl RtOp {
-    /// Check that a call site's `sig` satisfies this runtime operation's closed descriptor.
     pub fn check_call_sig(
         self,
         module: &Module,

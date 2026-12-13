@@ -1,10 +1,6 @@
-//! The ServingFields value: the fixed fields Runner reads when its serving factory
-//! starts, and its one decoder, which a format-34 tape's managed launch snapshot uses.
 use super::{Executable, Image, LaunchClass, LaunchRoom, Metadata, exchange};
 
 impl Metadata {
-    /// Encode the fixed ServingFields value Runner reads when its factory starts.
-    /// No environment or descriptor names enter the value.
     pub fn serving_fields(&self) -> Vec<u8> {
         fn bytes(out: &mut Vec<u8>, data: &[u8]) {
             out.extend_from_slice(
@@ -21,8 +17,6 @@ impl Metadata {
             &mut out,
             self.revision.as_ref().map_or(&[], |r| r.as_slice()),
         );
-        // An installed image carries one executable digest, followed by its optional AssetSet.
-        // A missing executable has no deployment identity.
         match (self.digest(), self.asset_generation) {
             (digest, Some(assets)) if !digest.is_empty() => {
                 let mut image = [0; 64];
@@ -55,7 +49,6 @@ impl Metadata {
         }
         bytes(&mut out, &self.retention);
         out.extend_from_slice(&self.source_window.get().to_le_bytes());
-        // The Catalog's `CallTables` descriptor is the exact tail; none installs no tables.
         if self.hub_bindings.is_empty() {
             out.extend_from_slice(&[0; 12]);
         } else {
@@ -64,9 +57,7 @@ impl Metadata {
         out
     }
 
-    /// Strictly decodes [`Self::serving_fields`]: re-encoding the result gives back
-    /// exactly `bytes`. Every field outside the value keeps its `Metadata::source`
-    /// default; an absent digest decodes as an unavailable image.
+    /// Strict inverse of [`Self::serving_fields`]; fields outside it keep `Metadata::source` defaults.
     pub fn from_serving_fields(bytes: &[u8]) -> Option<Self> {
         let mut c = Cursor(bytes);
         let n_place = c.u64()?;
@@ -103,8 +94,6 @@ impl Metadata {
             .collect::<Option<Vec<_>>>()?;
         let retention = c.field()?.to_vec();
         let source_window = exchange::SourceWindow::from_installed(c.u32()?)?;
-        // The Catalog's `CallTables` descriptor, which Runner validates: twelve zero
-        // bytes when no tables are installed, else it leads with its present word.
         let hub_bindings = match c.0 {
             [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] => Vec::new(),
             [1, 0, 0, 0, ..] => c.0.to_vec(),

@@ -1,15 +1,3 @@
-; Suspended frames of fixed blocks under a counted drain (node-bytes-1076).
-; f1(k): Rc[Holder{xs: Inline[Pair, 2]}], Pair{pad, left: Box[Tree], right: Box[Tree]},
-;   each box a Leaf except xs[1].left, a Node of two Leaves, which suspends in its own
-;   block and so writes its frame into its spare word. The drain suspends Holder at
-;   the same record for both elements, so the record's offsets must not move with
-;   the element.
-; f2(k): Rc[Two], Two = Q{k: u32, a: Box[Tree]} | P{a: Box[Tree], b: Box[Tree]}, case P
-;   when k is 0. Both cases suspend at cursor 1, P with A at 16 and Q with A at 8,
-;   so only the record, never (shape, cursor), names the payload base. P suspends
-;   with a still to clean, so its tag byte @0 is live: a frame word there would read
-;   back as the low byte of an 8-aligned pointer, never P's 1, and leak a.
-; Behaviour, derived by hand: every block is freed once and refunded to its payer.
 ; run: f1(0) -> 0 | used 0
 ; run: f2(0) -> 0 | used 0
 ; run: f2(1) -> 1 | used 0
@@ -32,7 +20,7 @@ inst n3 = test@0/counted_frames/node [] []
 fn f0 = n0 g1 {
   addr a0 = v2 : t0
 b0:
-  v0: u64 = const 24                  ; 8 + Tree 16; Leaf is the null left (niche)
+  v0: u64 = const 24
   v1: u64 = const 16
   v2: ptr p0, v3: u64 = alloc for box t0 v1 align 8 charge v0
   v4: ptr p0 = const 0x0
@@ -59,7 +47,7 @@ b0(v0: u64):
   live s0
   address a0
   address a7
-  v1: u64 = const 56                  ; count 8 + Holder 48
+  v1: u64 = const 56
   v2: u64 = const 56
   v3: ptr p1, v4: u64 = alloc for rc t2 v2 align 8 charge v1
   v5: ptr p1 = const 0x0
@@ -105,7 +93,7 @@ b0(v0: u64):
   live s0
   address a0
   address a6
-  v1: u64 = const 32                  ; count 8 + Two 24
+  v1: u64 = const 32
   v2: u64 = const 32
   v3: ptr p2, v4: u64 = alloc for rc t4 v2 align 8 charge v1
   v5: ptr p2 = const 0x0

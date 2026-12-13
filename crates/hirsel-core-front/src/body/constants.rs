@@ -1,4 +1,3 @@
-//! Published plain constants lowered in declaration order.
 use super::patterns::{Head, Subject};
 use super::*;
 use crate::BuildTarget;
@@ -6,8 +5,6 @@ use hirsel_core_ir::{LayoutQuery, SwitchArm};
 use hirsel_core_syntax::quoted_bytes;
 
 impl Cx<'_, '_, '_> {
-    /// Store a published aggregate once per module, before native layout.
-    /// Every use reads the same read-only block; binding a mutable local copies it.
     pub(super) fn constant_value(
         &mut self,
         value: crate::ConstValue,
@@ -30,8 +27,6 @@ impl Cx<'_, '_, '_> {
                 len,
                 case: None,
             } if self.type_kind(value.ty) != Kind::Plain => {
-                // Loaded images retain each owned static string on read. Construct its
-                // carriers in the frame and keep the literal bytes in read-only storage.
                 let Rep::Place(id) = self.rep_at(value.ty, n)? else {
                     return None;
                 };
@@ -70,7 +65,6 @@ impl Cx<'_, '_, '_> {
                 } else {
                     let id = match self.rep_at(value.ty, n)? {
                         Rep::Place(id) => id,
-                        // A zero-sized aggregate has no value to read.
                         Rep::None => return None,
                         Rep::Scalar(_) => {
                             self.gap(n, "a published aggregate held as a scalar is not built");
@@ -97,9 +91,6 @@ impl Cx<'_, '_, '_> {
             }
         }
     }
-    /// A read of computed constant `constant` through its projections: its slot
-    /// (PROG-10) is a read-only block the driver binds to the value, which the body
-    /// reads at run time. The body names the constant, never its value.
     fn computed_path(
         &mut self,
         n: NodeId,
@@ -124,8 +115,6 @@ impl Cx<'_, '_, '_> {
             _ => None,
         } {
             let static_id = self.computed_static_id(constant, n);
-            // A static value reads as its literal does: a String literal is the
-            // view of its slot where a view is expected.
             let viewed = !frozen
                 && want.is_some_and(|w| matches!(self.t.kind(w.ty), TyKind::View(x) if *x == ty));
             let v = static_id.and_then(|id| self.computed_bytes(id, ty, frozen, n));
@@ -206,8 +195,6 @@ impl Cx<'_, '_, '_> {
         if let Some(&id) = self.e.computed_statics.get(&constant) {
             return Some(id);
         }
-        // The slot holds the value as the reader's representation does: a
-        // declared row by value, or a scalar.
         let field = match rep {
             Rep::Place(id) => {
                 hirsel_core_layout::FieldTy::Inline(hirsel_core_layout::TypeRef(id.0))
@@ -234,8 +221,6 @@ impl Cx<'_, '_, '_> {
         self.e.computed_statics.insert(constant, data);
         Some(data)
     }
-    /// The value of computed constant `constant`, read from its slot: a scalar is
-    /// loaded, an aggregate is the slot's read-only block.
     fn computed_slot(&mut self, constant: u32, n: NodeId) -> Option<ValueId> {
         let data = self.computed_static_id(constant, n)?;
         let ty = self.p.constants[constant as usize].ty;
@@ -287,18 +272,11 @@ impl Cx<'_, '_, '_> {
     }
 }
 
-/// Target-dependent constants and constant-form branches (PROG-6). Checked code keeps
-/// every arm; a targeted selection names the arm each target takes, and retention
-/// (`hirsel_core_ir::select_target`) keeps only that arm.
 impl Cx<'_, '_, '_> {
-    /// A read of a constant with no type or value: the constant's own refusal is
-    /// the diagnostic (PROG-8), so the read halts quietly, as a call of a refused
-    /// signature does.
     fn refused_constant(&mut self) {
         self.inherited_refusal = true;
         self.halt();
     }
-    /// A path naming published constant `constant`, through its projections.
     pub(super) fn constant_path(
         &mut self,
         n: NodeId,
@@ -351,7 +329,6 @@ impl Cx<'_, '_, '_> {
             self.temp(value.ty, emitted);
             return (value.ty, emitted);
         }
-        // A value that differs by target: one block per target, joined.
         let join = self.new_result_join();
         if self.live() {
             let blocks = BuildTarget::ALL.map(|_| self.new_block(&[]));
@@ -379,7 +356,6 @@ impl Cx<'_, '_, '_> {
         (value.ty, self.land(join))
     }
 
-    /// The scrutinee or condition at `n` as a constant expression, on each target.
     pub(super) fn constant_branch(
         &self,
         n: NodeId,
@@ -420,8 +396,6 @@ impl Cx<'_, '_, '_> {
         );
     }
 
-    /// An `if` condition's branch: a constant-form condition keeps only the arm each
-    /// target takes in retained code.
     pub(super) fn condition_branch(&mut self, at: NodeId, cv: ValueId, yes: BlockId, no: BlockId) {
         if let Some(values) = self.constant_branch(at)
             && values[0].ty == BOOL
@@ -440,8 +414,6 @@ impl Cx<'_, '_, '_> {
         );
     }
 
-    /// The tests of a `match` arm. On a constant-form scrutinee the pattern is decided
-    /// per target, so the arm is selected by target rather than tested.
     pub(super) fn arm_tests(
         &mut self,
         scrutinee: NodeId,
@@ -462,7 +434,6 @@ impl Cx<'_, '_, '_> {
         let Some(taken) = decided else {
             return self.pattern_tests(id, subject, no);
         };
-        // The last arm takes what the earlier arms leave.
         if let Some(no) = no
             && self.live()
         {
@@ -472,8 +443,6 @@ impl Cx<'_, '_, '_> {
         }
     }
 
-    /// Whether pattern `id` admits constant `value`, or None when that is not decided
-    /// here (the arm is then tested at run time).
     fn const_admits(&self, id: u32, value: crate::ConstValue) -> Option<bool> {
         if id == 0 {
             return Some(true);

@@ -1,5 +1,3 @@
-// SEM-11 packets in a recursive function: `walk` holds a 128-bit and a 256-bit packet
-// across its own call, and takes and returns a 256-bit packet.
 // expect: run frames(0) = 7531
 // expect: run frames(4) = 109251
 fn walk(n: u64, acc: Simd[u64, 4]) -> Simd[u64, 4] {

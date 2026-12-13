@@ -15,8 +15,6 @@ fn test_only(attrs: &[syn::Attribute]) -> bool {
 pub(super) struct References {
     pub(super) ids: BTreeSet<String>,
     dir: PathBuf,
-    /// The directory of the file being walked and whether the walk is in an inline module,
-    /// which decide where a `#[path]` module is.
     file_dir: PathBuf,
     inline: bool,
 }
@@ -25,7 +23,6 @@ impl References {
         if source::rule_id(text) {
             self.ids.insert(text.into());
         }
-        // Rule IDs must be literal members of a finite catalogue, not formatted IDs.
         assert!(
             !text.split_once('-').is_some_and(|(p, n)| !p.is_empty()
                 && p.bytes().all(|b| b.is_ascii_uppercase())
@@ -48,7 +45,7 @@ impl References {
             }
         }
     }
-    /// Walks one module file. A `#[path]` file, like `mod.rs`, owns its own directory.
+    /// A `#[path]` file, like `mod.rs`, owns its own directory.
     pub(super) fn file(&mut self, path: &Path, owns_directory: bool) {
         let tree = syn::parse_file(
             &fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display())),

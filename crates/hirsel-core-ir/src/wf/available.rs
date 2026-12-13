@@ -1,5 +1,3 @@
-//! A value or address is available at a block's entry if every incoming edge
-//! defines it. A failing instruction defines its results only on success.
 use super::{Body, Error, Terminator};
 use crate::decode::{Debit, DecodeError};
 use crate::extent::{visit_operands, visit_terminator_uses};

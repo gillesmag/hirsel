@@ -9,15 +9,12 @@ pub(super) enum Gap {
     Items,
 }
 
-/// A gap separates its tokens by a blank line exactly when
-/// [`crate::blank_boundary`] says so, the same rule `///` attachment uses.
+/// Must match [`crate::blank_boundary`] so formatter and `///` attachment agree.
 pub(super) fn blank(source: &str, left: Token, right: Token) -> bool {
     crate::blank_boundary(source, left.span.end, right.span.start)
 }
 
-/// The caller supplies consecutive terminals of a syntax production (including
-/// child boundaries). Their gap owns the intervening comments by occurrence.
-/// A same-line comment stays with the preceding terminal, including at an opener.
+/// Same-line comments stay with the preceding terminal, including at an opener.
 pub(super) fn gap(
     arena: &mut Arena<'_>,
     source: &str,

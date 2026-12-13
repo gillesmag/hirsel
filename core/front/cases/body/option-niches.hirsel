@@ -1,7 +1,3 @@
-// FORM #72/#73: a one-payload variant keeps its case in its payload's spare values
-// (pointer null, String capacity 2^63, bool 2, char 0x110000). Each run case pairs
-// a None with the Some whose payload sits closest to the spare value, so a case read
-// or written at the wrong word, width or offset turns one into the other.
 // expect: accept
 // expect: run nested(0) = 0
 // expect: run nested(1) = 1
@@ -54,7 +50,6 @@ fn text(k: u64) -> u64 {
     }
 }
 
-// SEM-4: a zero-sized element's list holds capacity 2^64 - 1, above the String niche.
 fn unit_list(empty: bool) -> u64 {
     let o: Option[List[()]] = if empty {
         None
@@ -96,7 +91,6 @@ fn code(k: u64) -> u32 {
     }
 }
 
-// The record's only spare value is its second field's null pointer, at 8.
 type Pair {
     n: u64,
     b: Box[u64]

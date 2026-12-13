@@ -1,4 +1,3 @@
-//! Internal formatter entry used by the formatting gate; the user CLI lives in the driver.
 hirsel_guard::install!();
 use format_audit::Audit;
 use hirsel_core_syntax as syntax;

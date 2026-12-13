@@ -2,10 +2,6 @@
 // expect: run plain(17) = 99
 // expect: run records(15) = 32350
 // expect: run records(14) = 99
-// MEM-4, MEM-12: emitting a FixedSpan field writes a view of a List after one fit check:
-// a W-wide count, then each element packed at its logical size. E is u16 id (2 bytes),
-// count (W = 4) and three u32s (12): 18 bytes fit in 18 and overflow 17. P is u8 + u32,
-// 5 bytes packed (8 in a List), so F is count 4 + 2 * 5 + k 1 = 15 bytes.
 @compact(u32)
 type E {
     id: u16,

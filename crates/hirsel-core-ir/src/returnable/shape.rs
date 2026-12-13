@@ -1,7 +1,5 @@
 use super::*;
 
-/// The shape of `body`'s variant whose sites are `sites`, with the callee
-/// layouts `callee`.
 pub(super) fn shape(
     module: &Module,
     recipes: &[hirsel_core_layout::RecipeRow],
@@ -13,8 +11,6 @@ pub(super) fn shape(
     if sites.is_empty() {
         return Err(Refusal::NoSite);
     }
-    // The result place, the leading parameter, is used only as an address
-    // base, so every access to it can be moved into the record.
     let dest = signature.dest.map(|t| (params(body, 0)[0], t));
     if let Some((d, _)) = dest {
         let based = |a: AddressId| matches!(body.addresses[a.index()].base, AddressBase::Value(x) if x == d);
@@ -32,7 +28,6 @@ pub(super) fn shape(
     }
     let nv = body.values.len();
     let (prologue, pointers) = prologue_plan(body);
-    // What a resume reads from the prologue; only those pointers move there.
     let read = std::cell::RefCell::new(vec![false; nv]);
     let at_entry = |v: ValueId| {
         read.borrow_mut()[v.index()] = true;
@@ -55,8 +50,6 @@ pub(super) fn shape(
         sig.dest.is_none() && !sig.anchors.is_empty()
     });
     let mut addresses = BTreeMap::new();
-    // An address needed after a site is evaluated again at the resume, under
-    // its own name, from parameters and constants alone.
     let needed = |a: AddressId, list: &mut Vec<AddressId>| -> Result<(), Refusal> {
         let mut stack = vec![a];
         let mut chain = vec![];
@@ -116,9 +109,6 @@ pub(super) fn shape(
                 }
             }
         }
-        // The call's own operands: its values come from the record, and an
-        // address it takes that nothing needs after it is built afresh at the
-        // resume from operands kept in the record.
         let mut fresh = vec![];
         let site = &body.calls[call.index()];
         if let Callee::Indirect(v) = site.callee
@@ -170,8 +160,6 @@ pub(super) fn shape(
         }
         kept.insert(k, keep.into_iter().map(|v| ValueId(v as u32)).collect());
     }
-    // An address whose operands are kept in the record is evaluated where it
-    // was, from reloaded operands: that needs one evaluation.
     let mut evaluations = vec![0u32; body.addresses.len()];
     for inst in &body.insts {
         if let Inst::Address { address, .. } = *inst {
@@ -198,7 +186,6 @@ pub(super) fn shape(
         ..Sizes::default()
     };
     let mut slot_at = vec![None; body.slots.len()];
-    // Homed slots share bytes when no point needs both ([`crate::extent::place_slots`]).
     let mut placing = vec![];
     for (s, (&t, &home)) in body.slots.iter().zip(&homed).enumerate() {
         if !home {
@@ -212,8 +199,6 @@ pub(super) fn shape(
         sizes.all_slots += size;
         placing.push((s, size, align));
     }
-    // Only slots of one type share bytes, so each record place has one type
-    // (row.rs): every type's slots are placed after the previous type's.
     let base = at;
     let mut kinds: Vec<(PlaceTy, Vec<(usize, u64, u64)>)> = vec![];
     for p in placing {
@@ -227,7 +212,6 @@ pub(super) fn shape(
         let from = at;
         let placed = crate::extent::place_slots(body, &module.signatures, from, group);
         for &(s, off, end) in &placed {
-            // Equal sizes at one alignment either coincide or are apart.
             if placed
                 .iter()
                 .any(|&(_, o, e)| o != off && o < end && off < e)
@@ -339,7 +323,6 @@ pub(super) fn shape(
     Ok(result)
 }
 
-/// The bytes a kept value of type `t` takes in the record.
 pub(super) fn cell_size(t: Ty) -> u64 {
     match t {
         Ty::Scalar(s) => s.size(),
@@ -354,7 +337,6 @@ pub(super) fn cell_size(t: Ty) -> u64 {
 /// borrow a slot before the slot's `live` and before the writes the body made
 /// first, a borrow of a place that may since have died.
 fn resumed_pointers(body: &Body, pointers: &[usize], mut read: Vec<bool>) -> Vec<usize> {
-    // A pointer's bases come before it in the plan, so one backward pass closes the set.
     for &k in pointers.iter().rev() {
         let Inst::Pointer { result, address } = body.insts[k] else {
             unreachable!("the prologue plan records indices of pointer instructions")

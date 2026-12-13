@@ -1,6 +1,5 @@
 use super::*;
 
-/// The canonical encoding and its root's source annex, in canonical order.
 pub fn encode_with_root_annex(
     module: &Module,
     root: FuncId,
@@ -32,8 +31,6 @@ fn shared_callable_adapter(module: &Module, root: FuncId) -> std::borrow::Cow<'_
         }
     }
     loop {
-        // Start with the executable and ABI rows (including clone and drop).
-        // Each added maker may introduce constrained instances of its own.
         let functions = plan::plan_metered(&adapter, root, None, |_, _| {})
             .functions
             .order;
@@ -60,21 +57,14 @@ fn shared_callable_adapter(module: &Module, root: FuncId) -> std::borrow::Cow<'_
     }
 }
 
-/// Encode a shared callable independently of the body that requested it. Lowering
-/// installs codec makers on demand in the enclosing module. The adapter carries
-/// the makers required by its own instance rows, including those of a retained
-/// maker. A call to a maker remains an ordinary executable slot.
 pub fn encode_shared_callable(module: &Module, root: FuncId) -> EncodedBody {
     encode(&shared_callable_adapter(module, root), root)
 }
 
-/// Hash a shared callable by streaming its canonical normal form directly into
-/// SHA-256 without keeping its encoded byte buffer.
 pub fn hash_shared_callable(module: &Module, root: FuncId) -> (ContentHash, Vec<Slot>) {
     stream_body_hash(&shared_callable_adapter(module, root), root)
 }
 
-/// Prepare assembly from the canonical rows `retain` already decoded.
 pub fn prepare_retained_assembly(
     retained: &Module,
     sources: &SourcePositions<'_>,
@@ -100,7 +90,6 @@ pub fn prepare_retained_assembly(
     (annex, module)
 }
 
-/// Read a retained module's annex in its canonical row order.
 pub fn retained_annex(retained: &Module, sources: &SourcePositions<'_>) -> Annex {
     let functions = retained
         .functions
@@ -121,7 +110,6 @@ pub fn retained_annex(retained: &Module, sources: &SourcePositions<'_>) -> Annex
     Annex(functions, None, None, None)
 }
 
-/// Source anchors and optimization hints left out of a canonical body.
 #[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub struct RetainedSites {
     items: Vec<DefPath>,
@@ -140,7 +128,6 @@ struct SourceRows {
 }
 
 impl RetainedSites {
-    /// Take the non-encoded fields of a canonical module.
     pub fn take(mut module: Module) -> Self {
         let functions = module
             .functions
@@ -160,7 +147,6 @@ impl RetainedSites {
         }
     }
 
-    /// Read the source rows without retaining the module.
     pub fn read(module: &Module) -> Self {
         let functions = module
             .functions
@@ -230,7 +216,6 @@ impl RetainedSites {
         Annex(functions, None, None, None)
     }
 
-    /// Recover the retained module for consumers that need more than its sites.
     pub fn restore(&self, bytes: &[u8]) -> Module {
         let mut module = assembly_module(bytes);
         module.items.clone_from(&self.items);
@@ -262,8 +247,6 @@ impl RetainedSites {
     }
 }
 
-/// Materialize the retained module for existing native and evaluator consumers.
-/// Source anchors and hints keep their original facts in the canonical numbering.
 pub fn retain(module: &Module, root: FuncId) -> (EncodedBody, Module) {
     let mut orders = Vec::new();
     let mut code = encode_with_orders(module, root, |order| orders.push(order));
@@ -334,7 +317,6 @@ pub fn retain(module: &Module, root: FuncId) -> (EncodedBody, Module) {
     (code, retained)
 }
 
-/// Decode our own normal body bytes for assembly.
 pub fn assembly_module(bytes: &[u8]) -> Module {
     decode_payload(
         bytes,
@@ -355,10 +337,6 @@ pub(super) fn resolve_site(
     Some(Site { file, line, column })
 }
 
-/// `annex` with a decision only where its terminator's site resolved. A
-/// decision is a coverage site and a site needs a position, so one whose
-/// anchor's item is not in the build's sources is none: the front drops a
-/// decision without an anchor, and `Annex::decode` refuses one without a site.
 pub(super) fn decided(mut annex: FunctionAnnex) -> FunctionAnnex {
     for (decision, site) in annex.decisions.iter_mut().zip(&annex.terminators) {
         *decision &= site.is_some();

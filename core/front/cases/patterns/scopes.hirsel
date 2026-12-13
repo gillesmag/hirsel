@@ -1,6 +1,3 @@
-// Bound-entry refusal skips its body. Return, break and continue restore the
-// enclosing limit, as the one-byte probes after the zero-byte bounds demonstrate.
-// `?` inside a bound leaves the enclosing function, as from any block.
 // expect: accept
 // expect: run denied() = 1
 // expect: run returned() = 7

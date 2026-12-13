@@ -1,5 +1,3 @@
-// Private FixedSpan elements use the same field-wise encoding without native padding.
-// Values are 7,11,13,17: sum=48; second[1]=17; first[1]=11.
 // expect: accept
 // expect: run values() = 114817
 fn values() -> u64 {

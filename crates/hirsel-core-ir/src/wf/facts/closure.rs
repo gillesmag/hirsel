@@ -1,11 +1,3 @@
-//! Closed lemma closure over `u64` arithmetic identities
-//! (COREIR-POINTER-PROVENANCE §4.1).
-//!
-//! Every lemma here is verified independently by
-//! `tests::lemma_oracle_all_u8_triples`. Every optimization preserves exact
-//! round-by-round equivalence with the specification closure, including the
-//! `<= 256` transitivity and `range_in` monotonicity caps.
-
 use super::lemmas::{AddDef, Row, SubDef, Term, ValueFacts, upper_const};
 use super::sorted::Set;
 use super::trans::{TransScratch, close_transitivity};
@@ -41,7 +33,6 @@ fn or4(a: [u64; 4], b: [u64; 4]) -> [u64; 4] {
     [a[0] | b[0], a[1] | b[1], a[2] | b[2], a[3] | b[3]]
 }
 
-/// What a closure of these facts under `adds` and `subs` depends on.
 #[inline]
 fn closure_key(facts: &ValueFacts, adds: &[AddDef], subs: &[SubDef]) -> [u64; 11] {
     let mut key = [0; 11];
@@ -55,8 +46,6 @@ fn closure_key(facts: &ValueFacts, adds: &[AddDef], subs: &[SubDef]) -> [u64; 11
     key
 }
 
-/// Closed lemma closure over `u64` arithmetic identities (COREIR-POINTER-PROVENANCE §4.1).
-/// Every lemma here is verified independently by `tests::lemma_oracle_all_u8_triples`.
 pub(super) fn close_lemmas(facts: &mut ValueFacts, adds: &[AddDef], subs: &[SubDef]) {
     let key = closure_key(facts, adds, subs);
     if facts.closed.all == Some(key) {
@@ -87,7 +76,6 @@ fn close_lemmas_with(
     for _ in 0..3 {
         let mut changed = false;
 
-        // 1a. Mirror equality facts into `consts` and `le`.
         if !facts.eq.is_empty() {
             let eq_key = [facts.eq.stamp(), facts.consts.stamp()];
             if facts.closed.eq != Some(eq_key) {
@@ -111,7 +99,6 @@ fn close_lemmas_with(
             }
         }
 
-        // 1b. Antisymmetry (`Le && Le => Eq`), `Le && Ne => Lt`, and constant mirroring on `le`.
         if !facts.le.is_empty() {
             let le_key = [
                 facts.le.pairs.stamp(),
@@ -151,7 +138,6 @@ fn close_lemmas_with(
                     {
                         continue;
                     }
-                    // Antisymmetry: Le(a, b) && Le(b, a) => Eq(a, b)
                     let is_val_const = matches!(
                         (ca, cb),
                         (Term::Val(_), Term::Const(_)) | (Term::Const(_), Term::Val(_))
@@ -189,8 +175,6 @@ fn close_lemmas_with(
                             _ => {}
                         }
                     }
-                    // Le(a, b) && Ne(a, b) => Lt(a, b). Skip pairs already in `lt`
-                    // via a two-pointer cursor on `lt.as_slice()`.
                     let already_in_lt = {
                         let lt_slice = facts.lt.as_slice();
                         if facts.lt.pairs.stamp() != lt_stamp_sync {
@@ -217,7 +201,6 @@ fn close_lemmas_with(
                             }
                         }
                     }
-                    // Mirror against known constants for direct comparisons.
                     if (ca, cb) != (a, b)
                         && !(matches!(ca, Term::Const(_)) && matches!(cb, Term::Const(_)))
                         && facts.le.insert((ca, cb))
@@ -243,8 +226,6 @@ fn close_lemmas_with(
             }
         }
 
-        // 1c. Constant mirroring on `lt` and `Lt => Le`, using a two-pointer
-        // scan against `le` to avoid cloning `lt` or binary-searching `le`.
         if !facts.lt.is_empty() {
             let lt_key = [facts.lt.pairs.stamp(), facts.consts.stamp()];
             if facts.closed.lt != Some(lt_key) {
@@ -284,9 +265,6 @@ fn close_lemmas_with(
             }
         }
 
-        // 2. Transitivity over Le / Lt (capped to avoid
-        // blowup on large bodies). After Step 1c, every pair in `lt` is in `le`,
-        // so all terms of `lt` are a subset of the terms of `le`.
         if !facts.le.is_empty() && facts.le.len() <= 256 {
             let input = (facts.le.delta_cursor(), facts.lt.delta_cursor());
             if facts.closed.trans != Some(input) {
@@ -295,7 +273,6 @@ fn close_lemmas_with(
             }
         }
 
-        // 3. Addition lemmas (successor and non-wrapping sum range).
         if !adds.is_empty() {
             let adds_id = (adds.as_ptr() as u64, adds.len() as u64);
             let adds_other = [
@@ -348,7 +325,6 @@ fn close_lemmas_with(
             }
         }
 
-        // 4. Subtraction lemmas: d = hi - lo with Le(lo, hi) or Lt(lo, hi).
         if !subs.is_empty() {
             let subs_other = [
                 subs.as_ptr() as u64,
@@ -394,8 +370,6 @@ fn close_lemmas_with(
             }
         }
 
-        // 5. RangeIn consequences: RangeIn(a, k, n) => Le(a, n), Le(k, n),
-        // k >= 1 => Lt(a, n), and bound/length monotonicity.
         if !facts.range_in.is_empty() {
             let ranges_other = [facts.range_in.stamp(), facts.consts.stamp()];
             let ranges_key = [
@@ -439,7 +413,6 @@ fn close_lemmas_with(
     }
 }
 
-/// Step 3: addition lemmas (constant folding, successor, and non-wrapping sum range).
 fn step_adds(
     facts: &mut ValueFacts,
     adds: &[AddDef],
@@ -462,7 +435,6 @@ fn step_adds(
         {
             continue;
         }
-        // Constant folding when both operands are known.
         if let (Term::Const(x), Term::Const(y)) = (l, k)
             && let Some(sum) = x.checked_add(y)
             && facts.consts.insert(add.result, sum) != Some(sum)
@@ -470,7 +442,6 @@ fn step_adds(
             changed = true;
             dirty_adds = None;
         }
-        // Successor: b = a + 1 && Lt(a, c) => Le(b, c) && Lt(a, b)
         for (base, one, base_canon) in [(add.left, k, l), (add.right, l, k)] {
             if one == Term::Const(1) {
                 lt_from_base.clear();
@@ -513,8 +484,6 @@ fn step_adds(
                 }
             }
         }
-        // Non-wrapping sum: e = a + k without overflow => RangeIn(a, k, e) and if Le(e, n) => RangeIn(a, k, n)
-        // Short-circuit `upper_const(add.left)` before probing `add.right`.
         let const_sum_upper = upper_const(facts, add.left)
             .and_then(|x| upper_const(facts, add.right).and_then(|y| x.checked_add(y)));
         if let Some(sum) = const_sum_upper
@@ -561,8 +530,6 @@ fn step_adds(
     changed
 }
 
-/// Insert `(a, k, n)` for each `(_, n)` in the ascending slice `bounds` using
-/// a single span lookup on `(a, k)` and a two-pointer scan.
 fn merge_range_bounds(
     range_in: &mut Set<(Term, Term, Term)>,
     a: Term,
@@ -589,7 +556,6 @@ fn merge_range_bounds(
     changed
 }
 
-/// Step 4: subtraction lemmas: `d = hi - lo` with `Le(lo, hi)` or `Lt(lo, hi)`.
 fn step_subs(
     facts: &mut ValueFacts,
     subs: &[SubDef],
@@ -625,8 +591,6 @@ fn step_subs(
             chi = facts.canon(hi);
             clo = facts.canon(lo);
         }
-        // `proves_lt(lo, hi)` implies `proves_le(lo, hi)`, so when `proves_le`
-        // fails we skip `proves_lt` too.
         if facts.proves_le_canon(lo, hi, clo, chi) {
             let mut mark = |a: Term, b: Term| {
                 if let Some((ref mut dl, ref mut dr)) = dirty_le {
@@ -664,7 +628,6 @@ fn step_subs(
     changed
 }
 
-/// Step 5: `RangeIn` consequences and capped bound/length monotonicity.
 fn step_ranges(
     facts: &mut ValueFacts,
     positive: &mut Vec<(Term, bool)>,
@@ -684,8 +647,6 @@ fn step_ranges(
     let mut a_cache: Option<(Term, std::ops::Range<usize>, u64)> = None;
 
     for &range @ (a, k, n) in &ranges {
-        // Both snapshots are sorted. A surviving range already supplied its
-        // bounds before this round, even when other ranges have been added.
         let le_done = all_bounds || {
             while known.first().is_some_and(|r| *r < range) {
                 known = &known[1..];
@@ -745,9 +706,7 @@ fn step_ranges(
             }
         }
 
-        // Monotonicity in bound and length (capped at `range_in.len() <= 256`).
         if facts.range_in.len() <= 256 {
-            // Bound monotonicity: RangeIn(a, k, n) && Le(n, m) => RangeIn(a, k, m)
             if check_bound && facts.le.has_left(n) {
                 let right = facts.le.right_slice(n);
                 if !right.is_empty() {
@@ -786,7 +745,6 @@ fn step_ranges(
                     }
                 }
             }
-            // Length monotonicity: RangeIn(a, k, n) && Le(k2, k) => RangeIn(a, k2, n)
             if check_len && facts.range_in.len() <= 256 && facts.le.has_right(k) {
                 let left = facts.le.left_slice(k);
                 if !left.is_empty() {
@@ -809,7 +767,6 @@ fn step_ranges(
                         }
                         let target = (a, k2, n);
                         let slice = &facts.range_in.as_slice()[idx..span.end];
-                        // Exponential search forward within `a`'s span since `k2` is ascending.
                         let mut step = 1usize;
                         let pos = if slice.is_empty() || slice[0] >= target {
                             0
@@ -842,7 +799,6 @@ fn step_ranges(
     changed
 }
 
-/// Contiguous span in `range_in` holding all triples starting with `(a, k)`.
 #[inline]
 fn span_range_ak(range_in: &Set<(Term, Term, Term)>, a: Term, k: Term) -> std::ops::Range<usize> {
     let items = range_in.as_slice();

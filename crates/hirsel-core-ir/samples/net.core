@@ -1,5 +1,3 @@
-; Harness-owned descriptors: net_tests.rs checks fd counts and admission counts.
-; f0 releases a sole owner; f1 splits then releases both halves; f2 is denied.
 core v1
 type t0 = own "Socket" { handle: socket }
 sig g0 = (u64) -> ()

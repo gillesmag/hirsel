@@ -1,5 +1,4 @@
-//! Suspended FORM activations. A frame's pc stays on its call or drop until
-//! the callee and all the finalizers belonging to that instruction return.
+//! A suspended frame's `pc` stays on its call or drop until the callee and its finalizers return.
 use super::*;
 
 pub(super) struct Activation<'m> {
@@ -194,7 +193,6 @@ impl<'m> Machine<'m, Pure<'m>> {
                         frame.cleaning = false;
                         self.results.clear();
                         returning = Some(if failed { Err(Stop::Chained) } else { Ok(()) });
-                        // A drop instruction did not lend any arguments.
                         if matches!(frame.lowered.ops[frame.pc], Op::Generic { .. }) {
                             frame.held = self.frozen.len();
                         }

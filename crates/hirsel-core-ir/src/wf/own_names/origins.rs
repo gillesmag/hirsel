@@ -1,26 +1,10 @@
-//! Origins of the loan view's roots by value, what a word or scoped row may
-//! transitively reach, and the exclusive `mut` check of a call over them
-//! (spec §2.2, §3.4, §3.6).
-
 use super::rows;
 use super::*;
 
-/// What a body puts into words and scoped rows, `Stored(w)` before its spread
-/// (spec §3.4):
-/// - `puts`: each pointer store, closure environment, carrier block install, and
-///   anchored call output as `(into, from, kept_by_call, writable)`;
-/// - `lends`: each direct borrow/view transfer `(to, from, writable)` (`Transfer::Lend`,
-///   derived carriers `slice`/`column`/`map_groups`/`locator_window`/`frozen_view`/`frame`,
-///   and locator runtime operations);
-/// - `copies`: each plain or moving copy `(to, from)`, which carries existing
-///   borrows from `from` to `to` without aliasing `from`'s own non-borrow bytes.
 #[derive(Default)]
 pub(super) struct Fills {
     pub(super) puts: Vec<(Vec<Pl>, Vec<Pl>, bool, bool)>,
     pub(super) lends: Vec<(usize, usize, bool)>,
-    /// `(to, from, carries_borrow)`: `held` follows every copy (for pointer-word
-    /// reads); `reaches_tagged` follows only `carries_borrow` copies (so moving a
-    /// pure `own` value out of a container does not alias its former container).
     pub(super) copies: Vec<(usize, usize, bool)>,
 }
 
@@ -37,8 +21,6 @@ impl Fills {
     }
 }
 
-/// Whether `pt` points at live stack/heap data or a runtime token handle (as
-/// opposed to code pointers, static descriptors, pack handles, or static bytes).
 fn is_data_pointee(m: &Module, pt: hirsel_core_layout::PtRef) -> bool {
     !matches!(
         m.pointees.get(pt.0 as usize),
@@ -53,9 +35,6 @@ fn is_data_pointee(m: &Module, pt: hirsel_core_layout::PtRef) -> bool {
     )
 }
 
-/// Whether a place of type `ty` may hold a borrow, carrier, or data pointer word
-/// (so `Transfer::Lend` / `Copy` / `Move` into it carries borrows rather than
-/// copying inert scalar/function-pointer data, as `$clone` or `RoomPlan` does).
 fn may_carry_borrow(m: &Module, ty: PlaceTy) -> bool {
     fn field(m: &Module, f: &hirsel_core_layout::FieldTy, depth: usize) -> bool {
         use hirsel_core_layout::FieldTy;
@@ -94,10 +73,6 @@ fn may_carry_borrow(m: &Module, ty: PlaceTy) -> bool {
     }
 }
 
-/// Whether a place of type `ty` may contain a borrow word (a data pointer,
-/// `mut`/`view` field, `scoped fn`, `dest`, or `writer`) at any depth.
-/// A `Transfer::Move` of a purely owning type moves ownership and drops its
-/// source (`Act::Drop`), so it cannot carry a borrow of its source container.
 fn has_borrow_word(m: &Module, ty: PlaceTy) -> bool {
     fn field(m: &Module, f: &hirsel_core_layout::FieldTy, seen: &mut Vec<TypeId>) -> bool {
         use hirsel_core_layout::FieldTy;
@@ -158,12 +133,6 @@ fn extend_pl(base: &Pl, steps: &[(u8, u32, u32)], cut: bool) -> Pl {
     q
 }
 
-/// The origins of the loan view's roots by value (spec §2.2, §3.4), by value
-/// index, and the body's [`Fills`]. A pointer read from a word holds what the
-/// word may ([`held`]). A call's anchored result may point anywhere in its anchor
-/// arguments' places. `n` is the element walk when the body indexes ([`loans`]),
-/// so a word in one field of an indexed element meets no copy into another field;
-/// the origins are given coarsened to the loan view's form ([`coarse`]).
 pub(super) fn origins(
     m: &Module,
     b: &Body,
@@ -394,15 +363,6 @@ pub(super) fn origins(
     Ok((coarse(origins), fills))
 }
 
-/// What a word at the places `at` may hold in the view `n` (spec §3.4): what the
-/// body puts in any word those places may share a byte with, each tagged with its
-/// index in `fills.puts`. A `copy` over the word carries what the source's word at
-/// the same path holds, or any word of the source when the path is lost. A `lend`
-/// or derived carrier also reaches its source directly. Past those puts, the word
-/// names its place and its `deref`, as a `deref` step of an address does (a
-/// sequence carrier's data word the carrier's), in a parameter's place too: two
-/// words of one place point apart, which the body that fills them proves when
-/// their row leaves it ([`rows`](super::rows)).
 pub(super) fn held(
     n: &Names,
     fills: &Fills,
@@ -410,9 +370,6 @@ pub(super) fn held(
     scratch: &Debit<'_>,
 ) -> Result<Vec<(Pl, Option<usize>)>, Error> {
     let meets = |w: &[(Pl, bool)], t: &[Pl]| w.iter().any(|(p, _)| t.iter().any(|q| overlap(p, q)));
-    // The word's places, and each copy/lend source's word it may hold: for a copy
-    // into `t` with the word at `t·s`, the word `from·s`; when the word's path is
-    // lost (`true`), anywhere in the source.
     let mut w: Vec<(Pl, bool)> = Vec::new();
     scratch.reserve(&mut w, at.len())?;
     w.extend(at.iter().map(|p| (p.clone(), false)));
@@ -497,9 +454,6 @@ pub(super) fn held(
     Ok(out)
 }
 
-/// Coarsen `p` from the element walk to the loan view's form: cut at its first
-/// `(10, 0, 0)`, some element, keeping every counted node or `box` barrier behind
-/// it as `(7, node, boxed)`, as [`enter`] keeps them past a cut.
 pub(super) fn coarsen(p: &mut Pl) {
     if let Some(at) = p.steps.iter().position(|&(k, ..)| k == 10) {
         let behind = p.steps.split_off(at);
@@ -526,7 +480,6 @@ fn coarsen_vec(ps: &mut Vec<Pl>) {
     *ps = out;
 }
 
-/// The loan view's form of the element walk's places ([`loans`]).
 fn coarse(mut origins: Vec<Vec<Pl>>) -> Vec<Vec<Pl>> {
     for ps in &mut origins {
         coarsen_vec(ps);
@@ -534,8 +487,6 @@ fn coarse(mut origins: Vec<Vec<Pl>>) -> Vec<Vec<Pl>> {
     origins
 }
 
-/// What the places `from` may reach in the loan view `n`: each place, and through
-/// each root by value the origins of that root, its steps kept after them.
 pub(in crate::wf) fn traced<'n>(
     n: &Names,
     slots: usize,
@@ -581,9 +532,6 @@ pub(super) fn traced_origins<'n>(
     Ok(std::borrow::Cow::Owned(out))
 }
 
-/// Transitive reach from `initial` through value-root origins, `fills.puts`,
-/// `fills.lends`, and (without aliasing non-borrow bytes) `fills.copies`.
-/// When `writable_only` is true, read-only puts and lends are not followed.
 pub(super) fn reaches_tagged(
     addrs: &[Vec<Pl>],
     origins: &[Vec<Pl>],
@@ -713,8 +661,6 @@ pub(super) fn reaches_tagged(
     Ok(reached)
 }
 
-/// Transitive reach in the loan view `n` from `from`. When `writable_only` is
-/// true, read-only views/lends/puts stored inside `from` are not followed.
 pub(in crate::wf) fn reaches<'n>(
     n: &Names,
     slots: usize,
@@ -745,9 +691,6 @@ pub(in crate::wf) fn reaches<'n>(
     Ok(std::borrow::Cow::Owned(out))
 }
 
-/// Refuse a call whose `mut` argument (a `mut` place, a `mut` borrow, or its
-/// destination) may share bytes with what any other argument, or a closure
-/// callee, transitively reaches in the loan view `n` ([`loans`], [`reaches`]).
 pub(in crate::wf) fn check_call(
     m: &Module,
     b: &Body,
@@ -811,8 +754,6 @@ pub(in crate::wf) fn check_call(
             continue;
         };
         for (j, places) in all_reaches.iter().enumerate() {
-            // `rt.zero_bytes(block, at, len)` writes only at `at`, inside `block`
-            // (crate docs, "Zero fill").
             if i == j
                 || site.callee == Callee::Runtime(RtOp::ZeroBytes) && i.max(j) == 1 && i.min(j) == 0
             {

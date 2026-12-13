@@ -2,10 +2,6 @@
 // expect: size Key 32
 // expect: size Halves 32
 // expect: run go() = 48
-// SEM-9: an Inline length may name a length constant, an integer constant whose
-// initialiser holds only integer literals, operators and other length constants;
-// the type is the type its value names as a literal, so Inline[u8, KEY_LEN] and
-// Inline[u8, 32] pass for each other both ways.
 const KEY_LEN: u64 = 32
 
 const HALF: u8 = 16

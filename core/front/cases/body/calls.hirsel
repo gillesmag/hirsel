@@ -1,5 +1,3 @@
-// Direct calls and the core integer operations by hand (SEM-1): a callee's failure
-// leaves the caller with its cause; `int.wrapping_add(x, 100)` is the spec's example.
 // expect: accept
 // expect: run sum_sq(3,4) = 25
 // expect: run outer(1) = fail Overflow

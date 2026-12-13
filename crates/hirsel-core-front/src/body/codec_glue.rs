@@ -1,5 +1,3 @@
-//! Structural codec makers and their encoder, decoder and schema functions.
-//! Each instance names the type closures it reads.
 use super::key_glue::{Code, signature_id};
 use super::*;
 use hirsel_core_ir::CopyLen;
@@ -12,13 +10,9 @@ use inline::for_elements;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CodecOp {
-    /// `() -> Codec[T]`: the maker, the tuple row's codec hook.
     Of,
-    /// The encoder `fn(T, Sink) -> Result[(), EncodeError]`.
     Encode,
-    /// The decoder `fn(Bytes, mut u64) -> Result[T, DecodeError]`.
     Decode,
-    /// The describer `fn(mut Schema, Codec[T]) -> Result[(), EncodeError]`.
     Describe,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -139,7 +133,6 @@ impl CodecOp {
         d.item_mut().name = names[self as usize].into();
         d
     }
-    /// The operation's instance at `rows`.
     pub(super) fn instance(self, of: &DefPath, rows: &Rows) -> InstanceKey {
         InstanceKey {
             definition: self.definition(of, rows.format),
@@ -147,14 +140,10 @@ impl CodecOp {
             dictionaries: vec![],
         }
     }
-    /// The tuple codec operation instance `key` names, and the rows it reads.
     pub fn of(key: &InstanceKey) -> Option<(Self, Rows)> {
         let (op, format) = Self::named(&key.definition)?;
         Some((op, Rows::from(format, &key.arguments)?))
     }
-    /// The signature of this operation at a value row and its codec rows, by address:
-    /// the encoder's, decoder's and describer's are a callable's (an environment
-    /// pointer first), so a codec's field calls them as it calls any other.
     fn place(
         self,
         module: &mut Module,
@@ -201,7 +190,6 @@ impl CodecOp {
         };
         Signature::new(params, vec![], dest)
     }
-    /// Which parameters follow their rows' carriage: the viewed value, bytes or codec.
     pub fn abi(self, format: Format) -> scalar_abi::SignatureAbi {
         scalar_abi::SignatureAbi {
             params: match self {
@@ -211,8 +199,6 @@ impl CodecOp {
                 Self::Describe => vec![false, false],
             },
             result: self != Self::Encode || format == Format::Value,
-            // A codec's operations are called through its record, so a vector stays
-            // by address as every indirect callable's does (SEM-11).
             indirect: true,
         }
     }
@@ -255,8 +241,6 @@ pub(super) fn is_glue(definition: &DefPath) -> bool {
     CodecOp::named(definition).is_some()
 }
 
-/// The row of `op` at `rows` in `module`, signature-only when it is new. `of` is any
-/// definition of std.codec.
 pub fn row(module: &mut Module, of: &DefPath, rows: &Rows, op: CodecOp) -> FuncId {
     let key = op.instance(of, rows);
     if let Some(i) = module
@@ -288,8 +272,6 @@ pub fn row(module: &mut Module, of: &DefPath, rows: &Rows, op: CodecOp) -> FuncI
     FuncId(module.functions.len() as u32 - 1)
 }
 
-/// The body of `op` at `rows`, alone: the operations and makers it calls or names are
-/// signature-only rows, instances of their own.
 pub fn derive(
     module: &mut Module,
     of: &DefPath,
@@ -390,8 +372,6 @@ impl Derive<'_> {
         c.inst(Inst::Const { result, bits: 0 });
         result
     }
-    /// The place a component of row `ty` has in a record or a payload: a value place
-    /// of the scalar a value-carried row is carried as, else the row.
     fn part_place(&self, ty: TypeId) -> PlaceTy {
         scalar_abi::mut_place(&self.module.types, ty)
     }
@@ -409,7 +389,6 @@ impl Derive<'_> {
         });
         c.inst(Inst::Call { call });
     }
-    /// Continue where the variant at `at` is case 0; at case 1 go to `failed`.
     fn unless_failed(c: &mut Code, at: AddressId, failed: BlockId) {
         let case = c.value(Ty::Scalar(Scalar::U32));
         c.inst(Inst::Case {
@@ -487,7 +466,6 @@ impl Derive<'_> {
             let func_sig = self.module.functions[function.index()].signature;
             let desc_ty = self.ptr_ty(Pointee::Descriptor(func_sig));
             let result = c.value(desc_ty);
-            // A `StaticFn` (PROG-9), so the codec's revision covers this glue.
             let instance =
                 &self.module.instances[self.module.functions[function.index()].instance.index()];
             let mut bytes = vec![hirsel_core_ids::CODE_IDENTITY_VERSION];
@@ -572,8 +550,6 @@ impl Derive<'_> {
         Ok(())
     }
 
-    /// Each component by its encoder, into `dest` itself: the first refusal is the
-    /// result, and the last component's `Ok` is the tuple's.
     fn encode_body(
         &mut self,
         c: &mut Code,
@@ -670,8 +646,6 @@ impl Derive<'_> {
         Ok(())
     }
 
-    /// Each component by its decoder into its own slot. A refusal drops the components
-    /// decoded before it and is the result; else the components move into the tuple.
     fn decode_body(
         &mut self,
         c: &mut Code,
@@ -845,8 +819,6 @@ impl Derive<'_> {
         };
         let mut sig = Signature::new(params, vec![], dest);
         if op == CodecOp::Decode {
-            // `take_key_desc[T]` shares generic `T` between `key: Key[T]` (param 2)
-            // and its fixed result `Result[Desc[T], DecodeError]`.
             sig.anchors.push(hirsel_core_ir::Kept {
                 into: hirsel_core_ir::Held::Result,
                 from: hirsel_core_ir::KeptFrom::RegionOf(2),
@@ -902,8 +874,6 @@ impl Derive<'_> {
 }
 
 impl Emitter {
-    /// Install a tuple or inline array's value codec hook. A parameterized product
-    /// gets a generic row for substitution. Each component has its own codec hook.
     pub(super) fn product_codec(
         &mut self,
         p: &Program,

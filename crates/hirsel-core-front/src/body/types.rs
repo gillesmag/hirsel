@@ -28,7 +28,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
     }
 
-    /// Project the part of `ty` constrained by the expectation.
     pub(super) fn expected_part(&self, mut ty: TyId, want: Want) -> Option<TyId> {
         for _ in 0..want.payload {
             ty = self.result_parts(ty)?.1;
@@ -36,8 +35,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(ty)
     }
     pub(super) fn capture_holds(&self, ty: TyId) -> u8 {
-        // MEM-17: a clone body runs only for a value whose clone passed this check,
-        // so its parameters hold no resource, scoped value or opaque value.
         let cloned = if self.fd.clone_of.is_some() {
             !(crate::H_RESOURCE | crate::H_SCOPED | crate::H_OPAQUE)
         } else {
@@ -50,8 +47,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         crate::decls::holds_of(&self.p.decls, &self.t, ty, &mut read)
     }
 
-    /// MEM-29: an element outside core's element module meets the element condition,
-    /// with rigid parameters read from their bounds. Refuses at `at` when it does not.
     pub(super) fn element_refused(&mut self, at: NodeId, t: TyId) -> bool {
         let p = self.p;
         if crate::element::exempt(p.index, p.modules[self.at.module as usize].id)
@@ -70,7 +65,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         true
     }
 
-    // Grouping does not change the identity of a region argument (MEM-6).
     pub(super) fn binder_path(&self, mut n: NodeId) -> Option<NodeId> {
         while self.kind(n) == NodeKind::Group {
             n = self.kids(n)[0];
@@ -124,8 +118,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 .or_else(|| self.captured_root_ty(b)),
         };
         if parameter && parameter_index.is_none() && ty.is_none() {
-            // A closure header may name its own parameter before its body context
-            // exists. Enclosing formals instead have a resolver slot in the frame.
             self.gap(n, "closure header parameter anchors are not built");
             return ERROR;
         }
@@ -137,8 +129,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         if let Some(i) = parameter_index {
             return self.t.mk(TyKind::Region(Root::Parameter(i as u32)));
         }
-        // Local and captured roots use resolver identity, like body places. An
-        // enclosing formal is never reinterpreted as this closure's parameter.
         self.t.mk(TyKind::Region(Root::Local(b)))
     }
 
@@ -151,7 +141,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
     }
 
-    // ---- types written in bodies
     pub(super) fn ty(&mut self, n: NodeId) -> TyId {
         self.ty_result(n, false)
     }
@@ -402,10 +391,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
 }
 
 impl<'c, 'a> Cx<'c, 'a, '_> {
-    /// A named type written in a body, with its arguments: an alias names its right side
-    /// (LANG-9), `View[T]` is the view type, and each argument has the bounds its
-    /// parameter declares (LANG-12, OWN-4 for Rc and Arc) and, for a generic other than
-    /// Option and Result, is not scoped (OWN-19), as in the declaration pass.
     pub(super) fn named_ty(&mut self, path: NodeId, args: &[(TyId, NodeId)]) -> TyId {
         let p: &'c Program<'a> = self.p;
         let d = match p.target(self.at, path).copied() {
@@ -527,8 +512,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             let missing =
                 crate::decls::missing_bounds(&p.decls, &self.t, t, &self.params, g.bounds);
             if missing != 0 {
-                // LANG-12: a written type argument lacking its parameter's bound
-                // (`Rc[HostFile]`) is refused at that argument.
                 let rule = if matches!(
                     decl.role,
                     Some(Role::FixedSpan | Role::SeqSpan | Role::IndexedSpan | Role::SeqIndex)
@@ -582,13 +565,11 @@ pub(super) fn is_type_node(k: NodeKind) -> bool {
     )
 }
 
-/// A literal operand's value while it is evaluated (LANG-21).
 #[derive(Clone, Copy)]
 pub(super) enum Num {
     Int(i128),
     Float(u64),
 }
-/// `v` cut to `w` bits, read signed or not.
 pub(super) fn wrap(v: i128, signed: bool, w: u32) -> i128 {
     let m = v & ((1i128 << w) - 1);
     if signed && m >> (w - 1) != 0 {
@@ -601,7 +582,6 @@ pub(super) fn numeric(s: Scalar) -> bool {
     !matches!(s, Scalar::Bool | Scalar::Char)
 }
 
-/// An integer token's digits (with prefix) and its suffix (LANG-3).
 pub(crate) fn int_suffix(text: &str) -> (&str, Option<Scalar>) {
     let scalar = match text.as_bytes() {
         [.., b'u', b'8'] => Scalar::U8,
@@ -624,7 +604,6 @@ pub(crate) fn float_suffix(text: &str) -> (&str, Option<Scalar>) {
     }
     (text, None)
 }
-/// The magnitude an integer token's digits spell, or None past u128.
 pub(crate) fn int_magnitude(digits: &str) -> Option<u128> {
     let (radix, digits) = match digits.as_bytes() {
         [b'0', b'x', rest @ ..] => (16, rest),
@@ -632,8 +611,6 @@ pub(crate) fn int_magnitude(digits: &str) -> Option<u128> {
         [b'0', b'b', rest @ ..] => (2, rest),
         digits => (10, digits),
     };
-    // At most 16 hexadecimal digits fit in u64. The byte length bounds the
-    // digit count in every radix, including when the input has separators.
     if digits.len() <= 16 {
         magnitude_digits::<false>(radix, digits)
     } else {
@@ -664,7 +641,6 @@ fn magnitude_digits<const CHECK_OVERFLOW: bool>(radix: u128, digits: &[u8]) -> O
     }
     any.then_some(value)
 }
-/// Parse the digits directly in the type selected by LANG-3 and LANG-21.
 pub(crate) fn parse_float_bits(s: Scalar, digits: &str, negative: bool) -> Option<u64> {
     let without_separators;
     let digits = if digits.contains('_') {
@@ -714,7 +690,7 @@ pub(crate) fn float_binary_bits(s: Scalar, op: &str, a: u64, b: u64) -> u64 {
     }
 }
 
-// Use the canonical NaN of each width so constants do not depend on the host (SEM-2).
+// Use the canonical NaN of each width so constants do not depend on the host.
 fn float32_bits(x: f32) -> u64 {
     if x.is_nan() {
         0x7fc0_0000

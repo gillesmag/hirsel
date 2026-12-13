@@ -1,6 +1,3 @@
-// The composed line admits string.byte_len(s) + 1: eight bytes of text ask for
-// round8(9) = 16, not 8. A child with no storage grant is refused before stdout sees a
-// byte, and the same line then lands whole.
 type Work: send {
     out: Stdout
 }
@@ -26,7 +23,6 @@ pub fn main(out: Stdout, tasks: Tasks) -> Result[(), Exit] waits {
     }
 }
 
-// The bytes requested by a caught refusal that found no room, else 0.
 fn refused(causes: Causes) -> u64 {
     for c in causes {
         if let Capacity(k) = c.kind {

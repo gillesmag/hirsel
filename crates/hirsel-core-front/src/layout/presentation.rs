@@ -1,10 +1,6 @@
 use super::*;
 
 impl<T: TyRead> Shapes<'_, T> {
-    /// Finish `ty`'s row `r`. `held` is how a holder writes a field of `ty` when that
-    /// is not `Inline(r)`, which a substituted generic row writes the same (FORM #109).
-    /// Each branch of [`Self::shape`] states it from the field it built, so it is not
-    /// derived again per row: it is [`Self::field`] of `ty` (asserted in checked builds).
     pub(super) fn fill(
         &mut self,
         r: TypeRef,
@@ -54,9 +50,6 @@ impl<T: TyRead> Shapes<'_, T> {
         if matches!(presentation.value, Hint::Fixed(_)) {
             return presentation;
         }
-        // A generic row keeps one hint per field, so its substitution can tell
-        // it from a row that states none (a role type, a mismatched body) and
-        // writes each instance as the row built here for the instance's type.
         let generic = has_param(&*self.types, ty);
         let mut state = |fields: Vec<Hint>| {
             if generic {
@@ -110,7 +103,6 @@ impl<T: TyRead> Shapes<'_, T> {
                     Some(Role::List) => Hint::element(self.hint(args[0])),
                     Some(Role::Box) => Hint::Layout,
                     Some(Role::Secret) => Hint::Fixed("[secret]".into()),
-                    // Its locator reads the bytes it names.
                     Some(Role::Text) => Hint::Layout,
                     Some(Role::Capability) if decl.path.is_core("core.Cred") => {
                         Hint::Fixed("[secret]".into())

@@ -2,7 +2,6 @@ use super::HostOp;
 use hirsel_core_ids::native_import;
 
 impl HostOp {
-    /// The run time's operation code (`hirsel_core_rt_host.h`).
     pub const fn code(self) -> u8 {
         match self {
             Self::MlKemDraw
@@ -29,7 +28,6 @@ impl HostOp {
             _ => self as u8,
         }
     }
-    /// Native entry for rows lowered through the typed host adapter.
     pub const fn adapter_symbol(self) -> Option<native_import::Symbol> {
         Some(match self {
             Self::Connect => native_import::hirsel_core_host_connect,
@@ -294,7 +292,6 @@ impl HostOp {
         })
     }
 
-    /// The adapter for an owned wait that can return its native stack.
     pub const fn returnable_symbol(self) -> Option<native_import::Symbol> {
         match self {
             Self::RecvBounded => Some(native_import::hirsel_core_host_recv_bounded_rec),
@@ -305,7 +302,6 @@ impl HostOp {
     }
 }
 
-/// Cleanup for one-word provider handles that borrow the runtime context.
 pub fn host_drop_symbol(handle: hirsel_core_layout::Handle) -> Option<native_import::Symbol> {
     use hirsel_core_layout::Handle;
     Some(match handle {

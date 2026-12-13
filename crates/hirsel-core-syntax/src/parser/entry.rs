@@ -1,6 +1,5 @@
 use super::*;
 
-/// Decode external source bytes. Invalid UTF-8 has a raw byte span (PROG-7).
 pub fn parse_bytes(bytes: &[u8], mode: ParseMode, symbols: &mut Symbols) -> ParseOutput {
     match std::str::from_utf8(bytes) {
         Ok(text) => parse(text, mode, symbols),
@@ -35,7 +34,6 @@ pub fn parse_bytes(bytes: &[u8], mode: ParseMode, symbols: &mut Symbols) -> Pars
 pub fn parse(text: &str, mode: ParseMode, symbols: &mut Symbols) -> ParseOutput {
     parse_derived(text, mode, symbols, usize::MAX)
 }
-/// Parse `text` whose bytes from `derived` on are generated (see `lexer::lex_derived`).
 pub(crate) fn parse_derived(
     text: &str,
     mode: ParseMode,

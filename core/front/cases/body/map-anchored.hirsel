@@ -1,8 +1,4 @@
-// SEM-5 / FORM #63, #65: equal stable keys in different blobs hit the same entry.
-// Anchors in Map arguments name the same rows as the closed layout.
-// Text, native stable fields and compact fields compare values, never addresses.
 // expect: run checked() = 18
-// One Doc map hit contributes seven; one Text map hit contributes eleven.
 @compact(u16)
 type Doc: key {
     text: Text

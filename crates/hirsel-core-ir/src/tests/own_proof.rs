@@ -1,6 +1,5 @@
 use super::*;
 
-/// Each test of `tests/own*.rs`: its file, its name and the test.
 pub(super) const TESTS: &[(&str, &str, fn())] = &[
     (
         "own",
@@ -479,7 +478,6 @@ pub(super) const TESTS: &[(&str, &str, fn())] = &[
     ),
 ];
 
-/// The `#[test]` functions of each own test file, read off its source.
 const SOURCES: &[(&str, &str)] = &[
     ("own", include_str!("own.rs")),
     ("own_affine", include_str!("own_affine.rs")),
@@ -496,9 +494,6 @@ const SOURCES: &[(&str, &str)] = &[
     ("own_windows", include_str!("own_windows.rs")),
 ];
 
-/// `ProgFixture.lean` is the projection of every body the own tests load: `TESTS` names
-/// every `#[test]` of their files, each is run to collect what it loads, and a body two
-/// loads share by name and text is written once.
 #[test]
 fn own_proof_fixture_matches_every_own_body() {
     let listed: Vec<(&str, &str)> = TESTS.iter().map(|&(file, test, _)| (file, test)).collect();
@@ -522,7 +517,6 @@ fn own_proof_fixture_matches_every_own_body() {
         listed, found,
         "TESTS must list every own test, in file order"
     );
-    // Each body by its test and load name, the name it is written under, and the body.
     let mut cases: Vec<(String, String, Module)> = Vec::new();
     for &(_, test, run) in TESTS {
         LOADED.with_borrow_mut(|loaded| *loaded = Some((test, Vec::new())));

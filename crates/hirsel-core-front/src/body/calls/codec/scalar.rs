@@ -1,4 +1,3 @@
-//! Explicit numeric projections used by authored codec walks.
 use super::*;
 
 impl Cx<'_, '_, '_> {

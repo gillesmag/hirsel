@@ -1,4 +1,3 @@
-// SEM-7 and OWN-20: borrowed selection has one pair as its anchor.
 // expect: run scalar_less() = 1
 // expect: run scalar_min() = 7
 // expect: run text_min() = 1

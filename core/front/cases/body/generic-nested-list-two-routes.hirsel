@@ -1,6 +1,3 @@
-// A materialized generic body creates List[List[u8]] before its later callee
-// names the same type as List[Bytes]. Both grow calls must use one type row.
-// Each list has one element, so check returns 1 + 1 = 2, with all storage refunded.
 // expect: run check() = 2
 fn later() -> u64 {
     let mut rows: List[Bytes] = list.new()

@@ -1,5 +1,4 @@
 // expect: kind P plain
-// OWN-4: plain is checked, not granted.
 type P: plain {
     n: u64
 }

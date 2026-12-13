@@ -1,5 +1,3 @@
-// OWN-20: each bare anchor of a scoped type's arguments names a view parameter
-// and roots the named type itself, so `Duo[in a, in b]` is a valid result.
 // expect: accept
 scoped type Duo[in a, in b] {
     x: View[String] in a,

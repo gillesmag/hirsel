@@ -1,11 +1,9 @@
 use super::*;
 use crate::extent::projections::{Origins, Root};
 
-/// What a caller must retain when a represented child spills a borrowed pointer.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(super) struct Borrow {
     pub formal: usize,
-    /// The child follows a holder or the backing pointer of a List.
     pub indirect: bool,
 }
 
@@ -27,7 +25,6 @@ impl Origins {
         for candidate in candidates {
             let target = candidate.as_ref().ok_or(Refusal::LiveAddress)?;
             let indirect = target.indirect || child_indirect == Some(true);
-            // A child that follows the copy reaches what its source owns.
             let root = match target.held {
                 Some(slot) if child_indirect != Some(true) => Root::Slot(slot),
                 _ => target.root,
@@ -37,8 +34,6 @@ impl Origins {
                 Root::Formal(formal) => {
                     required.insert(Borrow { formal, indirect });
                 }
-                // ReadStatic belongs to this activation. Its generation can
-                // retain an inline field but cannot retain an arbitrary pointee.
                 Root::Image(_) if !indirect => {}
                 _ => return Err(Refusal::LiveAddress),
             }
@@ -47,8 +42,6 @@ impl Origins {
     }
 }
 
-/// Check every pointer spill against the homes the layout actually assigned.
-/// A child lends its caller the same obligation until the root discharges it.
 pub(super) fn verify(
     module: &Module,
     body: &Body,

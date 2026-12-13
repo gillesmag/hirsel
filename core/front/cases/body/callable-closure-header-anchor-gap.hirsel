@@ -1,4 +1,3 @@
-// A closure's invocation Region roots belong to its header, not its enclosing function.
 // expect: run checked() = 68
 @compact(u16)
 type Doc {

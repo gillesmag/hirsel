@@ -1,7 +1,5 @@
 use super::*;
 
-/// Rewrite scalar-sized copies before promoting places. Byte-run copies remain
-/// byte-run copies; their byte count need not be one element's size.
 pub(super) fn scalar_copies(module: &Module, recipes: &[RecipeRow], body: &mut Body) -> bool {
     let mut removed_drop = false;
     let constants: HashMap<_, _> = body
@@ -9,7 +7,6 @@ pub(super) fn scalar_copies(module: &Module, recipes: &[RecipeRow], body: &mut B
         .iter()
         .filter_map(|i| match i {
             Inst::Const { result, bits } => Some((*result, *bits)),
-            // A target read stays one until the build's target is selected (PROG-10).
             Inst::LayoutConst {
                 query: hirsel_core_ir::LayoutQuery::Target,
                 ..
@@ -149,9 +146,6 @@ impl Groups {
     }
 }
 
-/// A view of a scalar is the scalar itself. Lift pointers and their joins together,
-/// then replace a read through that view by the incoming scalar. A mutable/address
-/// consumer keeps the group's pointers, preserving the original storage identity.
 pub(super) fn scalar_views(module: &Module, body: &mut Body, aliases: &mut Vec<ValueId>) {
     let mut groups = Groups {
         parents: (0..body.values.len()).collect(),
@@ -332,7 +326,6 @@ pub(super) fn scalar_views(module: &Module, body: &mut Body, aliases: &mut Vec<V
     let mut escape = |v: ValueId| {
         escaped[groups.root(v.index())] = true;
     };
-    // Entry pointer parameters already have their fixed convention: notably mut T.
     for &v in body.blocks[0].params.get(&body.pools.values).unwrap() {
         if matches!(body.values[v.index()], Ty::Ptr(_)) {
             escape(v)
@@ -478,8 +471,6 @@ pub(super) fn scalar_views(module: &Module, body: &mut Body, aliases: &mut Vec<V
     c.body.inst_anchors = c.anchors;
 }
 
-/// Only the direct tag occupying the entire carrier can be read as its ordinal.
-/// A niche variant still goes through Case, including its dataful case.
 fn direct_word_tag(
     module: &Module,
     recipes: &[RecipeRow],

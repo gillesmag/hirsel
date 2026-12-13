@@ -1,75 +1,24 @@
-//! The flat engine (COMPTIME-DIRECTION 3.2, E3): a body's checked IR lowered,
-//! on its function's first call, to one linear array of operations per body,
-//! run by a dispatch loop over the activation's dense value registers.
-//!
-//! It is the same IR, not a second meaning of it. An operation is either one the
-//! loop runs itself, with its operands resolved at lowering, or `Generic`, which
-//! hands the instruction to the tree walker's `inst` over the same registers,
-//! places and frame state. Block entry, edges, failure edges, raises, the
-//! executed-instruction count, steps, charges, the activation bound and failure
-//! sites are the tree walker's. It is what a pure run, and so a constant's
-//! initializer, runs on by default; the tree walker stays as its differential
-//! oracle (`samples_behave_as_derived_by_hand` and the corpus).
-//!
-//! What lowering resolves:
-//! - An address's steps. What a step's place holds ([`At`]) follows from its
-//!   base's alone, so only pointer arithmetic, a `deref`'s load and an element's
-//!   bounds check are left to run. An address whose steps do not type, where the
-//!   tree walker's `address` stops the run, keeps `address`.
-//! - An integer `Binary` or `Compare` runs on u64 or i64; a `Binary` of another
-//!   type keeps the tree walker's i128 arithmetic.
-//! - A call's argument and result registers.
-//! - Terminators are operations, the last of their block's; a `Compare` whose
-//!   result a block's `Branch` tests is fused into it.
-//!
-//! A constant is not an operation: a frame's registers start with every
-//! constant's (a value is defined once, wf), and the operation after it counts
-//! its instruction.
-//!
-//! The executed-instruction count is charged by run: on entry to a block, the
-//! block's terminator and its instructions up to and including its first call
-//! or generic instruction; after each of those returns, the instructions up to
-//! the next. A run is what the tree walker charges unless an operation in it
-//! stops. In that case the unused suffix is refunded. When the remaining
-//! budget cannot cover a run, dispatch checks each operation against its
-//! suffix before touching its operands. Calls and drops save the caller's pc
-//! until the callee or finalizer returns.
+//! Linearized IR interpreter; charges instructions per run and refunds the unused suffix on stop.
 use super::*;
 use crate::pure::Pure;
 
-/// One body lowered.
 pub(super) struct Lowered {
-    /// Every block's operations, block after block, its terminator last.
     ops: Vec<Op>,
     vectors: bool,
-    /// By operation, the instructions after it to the end of its run: what is
-    /// given back when it stops.
     rest: Vec<u32>,
-    /// The registers a frame starts with: each constant's, and 0.
     init: Vec<u64>,
-    /// By block, its first operation and what its entry charges.
     blocks: Vec<(u32, u32)>,
     edges: Vec<Edge>,
-    /// Edge moves as (destination, source) value registers.
     moves: Vec<(u32, u32)>,
-    /// By address, what its place holds when it is resolved.
     ats: Vec<At>,
-    /// The resolved addresses with pieces: each one's base and its pieces' range
-    /// in `pieces`.
     addresses: Vec<(Base, (u32, u32))>,
     pieces: Vec<Piece>,
     calls: Vec<Call>,
-    /// The calls' arguments.
     args: Vec<Source>,
-    /// The calls' and returns' result registers.
     results: Vec<u32>,
-    /// Block 0's parameter registers.
     params: Vec<u32>,
-    /// By slot, its size (`place_size`).
     sizes: Vec<u64>,
     slot_bytes: u64,
-    /// The body's value, address and slot counts, which [`lower::verify`] proved
-    /// every register, place and slot index of the operations below.
     counts: Counts,
 }
 
@@ -80,9 +29,6 @@ struct Counts {
     slots: usize,
 }
 
-/// An edge's target block's first operation and entry charge, its moves' range
-/// in `moves`, and whether a destination is also a source, so the moves go
-/// through a buffer.
 struct Edge {
     start: u32,
     charge: u32,
@@ -97,32 +43,20 @@ enum Base {
     Place(u32),
 }
 
-/// One run-time piece of an address, after its base, in step order.
 #[derive(Clone, Copy)]
 enum Piece {
-    /// The base pointer is compared with null ([`NullGuard`]): `Null` if it is.
-    ///
-    /// [`NullGuard`]: hirsel_core_ir::null_guard::NullGuard
     Guard,
-    /// Field, case field and seq word offsets, summed.
     Offset(u64),
-    /// The pointer stored at the place, `Null` if it is null; a counted node's
-    /// payload is 8 bytes on.
     Deref { counted: bool },
-    /// An inline array element: `Bounds` unless the index is below `len`.
     Element { index: u32, len: u64, stride: u64 },
-    /// `index` units of `size` bytes further on (`Index`, and `Byte` at 1).
     Scaled { index: u32, size: u64 },
 }
 
-/// How an address is resolved.
 #[derive(Clone, Copy)]
 enum Resolution {
     Slot(u32),
     Value(u32),
-    /// `offset` bytes into another address's place.
     Field(u32, u64),
-    /// An index into `Lowered::addresses`.
     Pieces(u32),
 }
 
@@ -140,7 +74,6 @@ pub(super) enum Source {
 }
 
 impl Source {
-    /// The word this argument passes, from the caller's registers and places.
     #[inline(always)]
     fn of(self, vals: &[u64], places: &[(u64, At)]) -> u64 {
         match self {
@@ -150,17 +83,12 @@ impl Source {
     }
 }
 
-/// An operation. One that can stop, or reads the site, carries `at`, the
-/// instruction it runs. One that ends a run carries `then`, what the next run
-/// charges.
 #[derive(Clone, Copy)]
 enum Op {
-    /// The tree walker's instruction `at`.
     Generic {
         at: u32,
         then: u32,
     },
-    /// `call` indexes `Lowered::calls`.
     Call {
         at: u32,
         call: u32,
@@ -169,7 +97,6 @@ enum Op {
     Step {
         at: u32,
     },
-    /// A `Binary` over integers of `width` bits.
     Int {
         at: u32,
         result: u32,
@@ -179,7 +106,6 @@ enum Op {
         left: u32,
         right: u32,
     },
-    /// A `Binary` over another non-float type, on the tree walker's arithmetic.
     Wide {
         at: u32,
         result: u32,
@@ -188,8 +114,6 @@ enum Op {
         left: u32,
         right: u32,
     },
-    /// A `Compare` of non-floats. A signed one compares its operands shifted
-    /// left by `shift` as i64, which orders them as their values do.
     Compare {
         result: u32,
         op: CompareOp,
@@ -198,40 +122,33 @@ enum Op {
         left: u32,
         right: u32,
     },
-    /// An address that is a slot.
     Slot {
         address: u32,
         slot: u32,
     },
-    /// An address that is a pointer value.
     Value {
         address: u32,
         value: u32,
     },
-    /// An address `offset` bytes into another's place.
     Field {
         address: u32,
         place: u32,
         offset: u64,
     },
-    /// An address with pieces; `resolved` indexes `Lowered::addresses`.
     Address {
         at: u32,
         address: u32,
         resolved: u32,
     },
-    /// An address left to the tree walker's `address`.
     Unresolved {
         at: u32,
         address: u32,
     },
-    /// A `Read` of an `n`-byte scalar.
     Read {
         result: u32,
         address: u32,
         n: u8,
     },
-    /// A `Read` of a descriptor's code word: the place's address plus the word.
     ReadCode {
         result: u32,
         address: u32,
@@ -243,20 +160,17 @@ enum Op {
     },
     Convert {
         result: u32,
-        /// The flag's register, or `NO_FLAG`.
         flag: u32,
         operand: u32,
         mode: ConvertMode,
         from: Option<Scalar>,
         to: Option<Scalar>,
     },
-    /// A `Store` of a scalar or pointer (`None` = 8-byte pointer).
     Store {
         address: u32,
         value: u32,
         ty: Option<Scalar>,
     },
-    /// `StorageLive` of a slot of `size` bytes.
     Live {
         slot: u32,
         size: u64,
@@ -264,7 +178,6 @@ enum Op {
     Dead {
         slot: u32,
     },
-    /// `jump`; `edge` indexes `Lowered::edges`, as do the branches' edges.
     Jump {
         edge: u32,
     },
@@ -273,7 +186,6 @@ enum Op {
         yes: u32,
         no: u32,
     },
-    /// A `Compare` and the `Branch` that tests its result, which is written too.
     CompareBranch {
         op: CompareOp,
         signed: bool,
@@ -284,11 +196,9 @@ enum Op {
         yes: u32,
         no: u32,
     },
-    /// `return` of the registers `results` ranges over in `Lowered::results`.
     Return {
         results: (u32, u32),
     },
-    /// Block `block`'s `switch`, `raise`, `propagate` or `unreachable`.
     Exit {
         block: u32,
     },
@@ -296,12 +206,10 @@ enum Op {
 
 const NO_FLAG: u32 = u32::MAX;
 
-// The dispatch loop reads one operation per instruction: a wider one costs every
-// instruction (round 2's `Option<u32>` flag made it 32 bytes, crc +5%).
+// Keep Op compact so dispatch stays cache-friendly.
 const _: () = assert!(std::mem::size_of::<Op>() <= 24);
 
 impl Op {
-    /// The instruction a stop is at; only operations that can stop are asked.
     fn at(self) -> u32 {
         match self {
             Op::Generic { at, .. }
@@ -316,7 +224,6 @@ impl Op {
     }
 }
 
-/// The register `i` of `regs`.
 #[inline(always)]
 fn get<T: Copy>(regs: &[T], i: u32) -> T {
     debug_assert!((i as usize) < regs.len(), "register {i} of {}", regs.len());
@@ -327,7 +234,6 @@ fn get<T: Copy>(regs: &[T], i: u32) -> T {
     unsafe { *regs.get_unchecked(i as usize) }
 }
 
-/// Write register `i` of `regs`.
 #[inline(always)]
 fn set<T>(regs: &mut [T], i: u32, x: T) {
     debug_assert!((i as usize) < regs.len(), "register {i} of {}", regs.len());
@@ -336,7 +242,6 @@ fn set<T>(regs: &mut [T], i: u32, x: T) {
     unsafe { *regs.get_unchecked_mut(i as usize) = x }
 }
 
-/// Lowered bodies shared by runs of the same prepared module.
 pub(super) type Cache = Vec<std::sync::OnceLock<Lowered>>;
 
 pub(super) fn cache(m: &Module) -> Cache {
@@ -353,14 +258,12 @@ use compare::{arithmetic, compare};
 use lower::int_fast;
 use workspace::{Action, Activation, write_results};
 
-/// An operation's stop or the activation's end.
 enum Flow {
     Stop(Stop),
     Done(X<()>),
 }
 
 impl<'m> Machine<'m, Pure<'m>> {
-    /// Charge `n` executed instructions.
     #[inline(always)]
     fn charge(&mut self, n: u32) {
         let n = u64::from(n);
@@ -371,9 +274,6 @@ impl<'m> Machine<'m, Pure<'m>> {
         }
     }
 
-    /// A run of `n` instructions, more than are left: it takes them all and
-    /// owes the rest. Nothing is owed when a run starts, since every operation
-    /// that ends one settles what its run owes first.
     #[cold]
     #[inline(never)]
     fn overdraw(&mut self, n: u64) {
@@ -382,7 +282,6 @@ impl<'m> Machine<'m, Pure<'m>> {
         self.instructions = 0;
     }
 
-    /// `Op::Store` of `x`.
     #[inline(always)]
     fn flat_store(&mut self, places: &[(u64, At)], address: u32, mut x: u64, ty: Option<Scalar>) {
         let ty = ty.map_or(Ty::Ptr(PtRef(0)), Ty::Scalar);
@@ -398,8 +297,6 @@ impl<'m> Machine<'m, Pure<'m>> {
         }
     }
 
-    /// `inst`'s `StorageLive` of a slot of `size` bytes at `p`, or with none its
-    /// `StorageDead`.
     #[inline(never)]
     fn storage(&mut self, p: u64, size: Option<u64>) {
         let blk = &mut self.mem[split(p).0];
@@ -410,7 +307,6 @@ impl<'m> Machine<'m, Pure<'m>> {
         }
     }
 
-    /// The pointer of resolved address `r`, as `address` computes it.
     fn place_of(
         &self,
         l: &Lowered,
@@ -450,9 +346,6 @@ impl<'m> Machine<'m, Pure<'m>> {
         Ok(p)
     }
 
-    /// The operation at `pc` stopped: its run's rest is given back, the cause
-    /// recorded at its site, and the run goes on at its failure edge's block,
-    /// whose first operation this returns.
     #[cold]
     #[inline(never)]
     fn flat_stop(
@@ -476,8 +369,6 @@ impl<'m> Machine<'m, Pure<'m>> {
         Some(start as usize)
     }
 
-    /// Block `block`'s terminator when it is not a jump, branch or return: the
-    /// first operation of the block it goes on in, or the activation's end.
     #[cold]
     #[inline(never)]
     #[allow(clippy::too_many_arguments)]
@@ -522,8 +413,6 @@ impl<'m> Machine<'m, Pure<'m>> {
         }
     }
 
-    /// Take edge `edge`: its moves, then its target's entry; the target's first
-    /// operation.
     #[inline(always)]
     fn flat_edge(
         &mut self,
@@ -573,9 +462,7 @@ impl<'m> Machine<'m, Pure<'m>> {
         self.words.push(words);
     }
 
-    // The rest counts decrease within one prepaid run. Only a short payment
-    // needs a scan. The ordinary dispatch's slice bound then enforces the
-    // instruction budget before even a register or memory write.
+    // Rest counts decrease within a prepaid run, so slicing enforces the budget before side effects.
     #[cold]
     #[inline(never)]
     fn admitted_prefix<'a>(&self, l: &'a Lowered, start: usize) -> &'a [Op] {

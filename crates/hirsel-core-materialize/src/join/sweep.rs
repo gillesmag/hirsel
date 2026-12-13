@@ -1,14 +1,9 @@
-//! The rows a joined module keeps. A unit brings every signature, pointee and
-//! static row it holds, including those only a body that specialization dropped
-//! named: a dropped fail's `rt.static_string` signature names its literal's
-//! static pointee, which wf refuses in a row no runtime call uses. The join keeps
-//! the rows its function rows, bodies and type rows name, closed over what those
-//! rows name in turn, in their joined order.
+//! Specialization can drop bodies whose orphaned `rt.static_string` signatures
+//! still reference static pointees that `wf` refuses when unused.
 use hirsel_core_ir::renumber::{self, Renumber};
 use hirsel_core_ir::*;
 use hirsel_core_layout::Shape;
 
-/// One joined row something names.
 #[derive(Clone, Copy)]
 enum Ref {
     Signature(SigId),
@@ -16,8 +11,6 @@ enum Ref {
     Static(StaticId),
 }
 
-/// The signature, pointee and static rows named so far, and those whose own
-/// names are not yet read. Every other table maps to itself.
 #[derive(Default)]
 pub(super) struct Named {
     signatures: Vec<bool>,
@@ -27,7 +20,6 @@ pub(super) struct Named {
 }
 
 impl Named {
-    /// Cover the tables `m` holds now.
     pub(super) fn grow(&mut self, m: &Module) {
         self.signatures.resize(m.signatures.len(), false);
         self.pointees.resize(m.pointees.len(), false);
@@ -70,7 +62,6 @@ impl Renumber for Named {
     }
 }
 
-/// Each kept row's new index, by its old one.
 struct Kept {
     signatures: Vec<Option<u32>>,
     pointees: Vec<Option<u32>>,
@@ -120,8 +111,6 @@ fn retain<T>(rows: &mut Vec<T>, named: &[bool]) {
     rows.retain(|_| *named.next().expect("a mark for each row"));
 }
 
-/// Drop the signature, pointee and static rows of `m` that nothing it keeps
-/// names. `named` holds the rows its bodies name.
 pub(super) fn keep_named(m: &mut Module, mut named: Named) {
     named.grow(m);
     for f in &m.functions {

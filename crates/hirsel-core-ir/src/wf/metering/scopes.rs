@@ -1,5 +1,3 @@
-//! A charge belongs to the enclosing bound only while the callee preserves
-//! that bound. Track the local depth on success, refusal and failure edges.
 use super::*;
 
 pub(super) fn check(b: &Body, budget: &Debit<'_>) -> Result<(), Error> {

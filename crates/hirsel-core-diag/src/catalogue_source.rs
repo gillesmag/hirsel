@@ -1,4 +1,3 @@
-//! Build-time extraction of the specification's rule headings and first prose paragraphs.
 use std::{collections::BTreeMap, fs, io, path::Path};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -32,7 +31,6 @@ pub fn anchor(heading: &str) -> String {
         })
         .collect()
 }
-/// The level and text of a Markdown ATX heading such as `## PACK-3: Title`.
 fn heading(line: &str) -> Option<(usize, &str)> {
     let level = line.bytes().take_while(|&b| b == b'#').count();
     (level > 0)

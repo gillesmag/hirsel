@@ -1,4 +1,3 @@
-//! Expand the already-typed numeric recipe at its source call position.
 use super::*;
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]

@@ -38,8 +38,6 @@ fn push_item(mut full: List[Pair]) {
 }
 
 fn item_refuses_before_growth() -> u64 {
-    // Two 16-byte elements fill the 32-byte backing block. Only eight bytes
-    // remain for item's first admission. Growth would request 4 * 16.
     let result = isolate(
         fn() -> Result[u64, Capacity] {
             bound bytes 40 {
@@ -223,8 +221,6 @@ type Stepped {
     load: Eight
 }
 
-// What one isolated step returns: a part that needs its drop and a 64-byte load (depth 0),
-// nothing (1), or a failure after the part exists (2), which drops it inside the isolate.
 fn stepped(depth: u64) -> Option[Stepped] {
     if depth == 1 {
         return None
@@ -234,9 +230,6 @@ fn stepped(depth: u64) -> Option[Stepped] {
     Some(Stepped(part: take part, load: eight(depth)))
 }
 
-// A bound isolate builds each layer of its nested Result in the place it returns into, so no
-// layer copies the 80-byte result between layers (unwrapping and rewrapping it at each layer
-// copied it three times).
 fn bounded(
     depth: u64,
     room: u64,
@@ -250,9 +243,6 @@ fn bounded(
     }
 }
 
-// Which layer answered: the step's part and load (depth 0), its None (1), its caught
-// failure (2), the isolate's refusal (3) or the bound's (4).
-// It views the result, so it copies none of it.
 fn read(ran: Result[Result[Result[Option[Stepped], Causes], Capacity], Capacity]) -> u64 {
     match ran {
         Ok(Ok(Ok(Some(s)))) => s.part.id * 1000 + total(s.load),
@@ -263,8 +253,6 @@ fn read(ran: Result[Result[Result[Option[Stepped], Causes], Capacity], Capacity]
     }
 }
 
-// The isolate's 32-byte cause cell does not fit a 16-byte bound; an 8192-byte bound does not
-// fit the 4096 bytes around it.
 fn bounded_code(depth: u64, room: u64) -> u64 {
     result.unwrap(
         bound bytes 4096 {
@@ -273,7 +261,6 @@ fn bounded_code(depth: u64, room: u64) -> u64 {
     )
 }
 
-// The same layers bound to a local, whose type the bound learns only from its body.
 fn local_code(depth: u64, room: u64) -> u64 {
     result.unwrap(
         bound bytes 4096 {
@@ -289,7 +276,6 @@ fn local_code(depth: u64, room: u64) -> u64 {
     )
 }
 
-// The primary cause of a caught failure, when it is a refused admission.
 fn caught[R](r: Result[Result[R, Causes], Capacity]) -> Option[Capacity] {
     match r {
         Ok(Error(causes)) => {

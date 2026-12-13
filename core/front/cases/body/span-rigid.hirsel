@@ -1,8 +1,3 @@
-// MEM-12, MEM-9: a span builder in a generic body packs a rigid T through its instance.
-// fill starts at capacity 1, so the third push grows 1 -> 4 and copies count x size bytes.
-// Q is u8 + u64: 9 bytes packed (16 native), so the three Qs score (10+2)+(30+4)+(50+6)
-// = 102 and length 3 adds 3000. Choice is a private variant (u64 tag, stride 16): 7 + 1100
-// + 100000 = 101107. u64 elements: 5 + 6 + 9 = 20, length 3 adds 3000.
 // expect: run records() = 3102
 // expect: run variants() = 101107
 // expect: run words() = 3020

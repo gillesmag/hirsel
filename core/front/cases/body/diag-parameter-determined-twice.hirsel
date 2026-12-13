@@ -1,4 +1,4 @@
-// Bug (Fleet 8042 item 7b): the refusal named "a type parameter" the caller never
+// The refusal must name the parameter determined twice, not an unnamed type parameter
 // wrote and neither of the two types that disagree.
 fn keep[T, E](take a: T, take b: Result[T, E]) -> T { a }
 
@@ -8,7 +8,7 @@ fn refused(take r: Result[bool, u8]) -> u64 { keep(1u64, take r) }
 // expect: message LANG-11 at 5:58 | a type parameter is determined twice differently: this is `core@1/core/Result[bool, u8]`, determined before as `core@1/core/Result[u64, _]`
 // expect: compared LANG-11 at 5:58 | core@1/core/Result[bool, u8] | core@1/core/Result[u64, _]
 
-// Bug (Figments 13031): an argument whose type differs from what its parameter writes,
+// An argument whose type differs from what its parameter writes,
 // not at a type parameter, was reported as a type parameter determined twice. It is an
 // argument of the wrong type, and the one variant of the expected type that wraps the
 // found type is named.

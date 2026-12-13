@@ -1,4 +1,3 @@
-// Concrete callable values cross the fixed runtime entry via their carried rows.
 // expect: run scalar(1) = 42
 // expect: run record_input(1) = 42
 // expect: run record_result(1) = 2021

@@ -132,8 +132,6 @@ impl Cx<'_, '_, '_> {
 }
 
 impl Cx<'_, '_, '_> {
-    /// Saturated exact charge. Overflow is a recoverable refusal by the runtime;
-    /// it is not a source Overflow failure while building the Capacity record.
     pub(super) fn runtime_charge(
         &mut self,
         count: ValueId,

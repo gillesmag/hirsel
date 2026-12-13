@@ -1,4 +1,3 @@
-//! `hse1` (docs/spec/core-crypto.md "HSE1 sealed objects"), as native `secret/hse1.rs`.
 use super::*;
 use hirsel_core_ids::work_steps::table;
 use hirsel_core_net::{
@@ -6,27 +5,20 @@ use hirsel_core_net::{
     key_wrap::KeyFailure,
 };
 
-/// An `Opening` or `Sealer` takes the range above the Redactors'.
 pub(super) const HSE1_BASE: u64 = secret_redact::REDACTOR_BASE | 1 << 58;
-/// An `Opening`'s charge: its private chunk of 65,536 bytes and its state.
 const OPENING_CHARGE: u64 = 66_048;
-/// A `Sealer`'s charge: its payload cipher and chunk state.
 const SEALER_CHARGE: u64 = 512;
 const PUBLIC_LEN: u64 = 1568;
 
 enum EvalKind {
     Opening {
         engine: Opening,
-        /// The plaintext length its headers state.
         len: u64,
-        /// A tag refusal ends the opening: every later chunk is `Tampered`.
         tampered: bool,
     },
     Sealer {
         engine: Sealer,
-        /// The object's whole plaintext length.
         len: u64,
-        /// The next chunk index to seal.
         next: u64,
     },
 }
@@ -36,7 +28,6 @@ pub(super) struct EvalHse1 {
     pub(super) charge: (Limit, u64),
 }
 
-/// The run's answer for a refusal: the `KeyError` case plus one.
 fn refusal(failure: KeyFailure) -> Vec<u64> {
     let tag = match failure {
         KeyFailure::Denied => 1,
@@ -61,20 +52,17 @@ impl Machine<'_> {
 
     fn insert_hse1(&mut self, state: EvalHse1) -> u64 {
         let world = &mut self.host.world;
-        // A dropped handle's word names nothing, so the next may take it.
         let last = world.hse1.keys().next_back();
         let id = last.map_or(HSE1_BASE, |last| last + 1);
         world.hse1.insert(id, state);
         id
     }
 
-    /// Whether `s` carries the `store_restore` use.
     fn hse1_permits(&self, s: u64) -> bool {
         let secret = self.secret(s).unwrap();
         secret.policy.uses().permits(SecretUse::STORE_RESTORE)
     }
 
-    /// The opener of a `store_restore` key: `Invalid` unless its bytes are a 64-byte seed.
     fn hse1_opener(&self, s: u64) -> Result<Opener, KeyFailure> {
         let secret = self.secret(s).unwrap();
         let seed =

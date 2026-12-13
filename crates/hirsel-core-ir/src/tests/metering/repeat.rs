@@ -1,6 +1,3 @@
-//! MEM-30 element repeats: the bound a loop head compares against and the
-//! precharge that pays for every element it stores.
-
 use super::*;
 
 #[test]
@@ -39,7 +36,6 @@ b3:
         ("const 4104", "const 4096"),
         ("const 12", "const 13"),
         ("  call rt.work_steps g1 (v1, v2, v3)\n", ""),
-        // The debit describes 513 stores, while the induction limit claims 514.
         ("const 513", "const 514"),
     ] {
         let bad = load("repeat", &source.replace(old, new));
@@ -113,8 +109,6 @@ b4:
         verify(&source.replace("(v1, v4, v3)", "(v3, v4, v3)")),
         Err(wf::Error::Invalid(_))
     ));
-    // A count read from memory bounds the loop only through the charge that
-    // names that very read: the debit pays for whatever the read returned.
     let loaded = source
         .replace(
             "sig g0",
@@ -134,7 +128,6 @@ b4:
     wf::metering_strict_with_budget(&fixture, &crate::decode::DecodeBudget::fixture().debit())
         .unwrap();
     for (forged, why) in [
-        // The same word, read again after the charge, can hold anything.
         (
             loaded
                 .replace(
@@ -144,13 +137,10 @@ b4:
                 .replace("lt v6, v12", "lt v6, v13"),
             "re-read",
         ),
-        // Paying for the value stored does not pay for the value read back.
         (loaded.replace("(v12, v4, v3)", "(v1, v4, v3)"), "stored"),
     ] {
         let fixture = load(why, &forged);
         wf::specialized_module(&fixture).unwrap();
-        // Admission refuses the unpaid element loop too, though its latch
-        // stores and so leaves the scalar cycle rule.
         for verify in [wf::metering_with_budget, wf::metering_strict_with_budget] {
             assert!(
                 matches!(verify(&fixture, &crate::decode::DecodeBudget::fixture().debit()), Err(wf::Error::Invalid(ref e)) if e.contains("precharge")),
@@ -201,7 +191,6 @@ b3:
         wf::metering_strict_with_budget(&module, &crate::decode::DecodeBudget::fixture().debit())
     };
     strict(source).unwrap();
-    // 513 pairs of 16 logical bytes; one element short of the debit.
     assert!(matches!(
         strict(&source.replace("8208", "8192")),
         Err(wf::Error::Invalid(_))
@@ -254,9 +243,7 @@ b4:
     };
     strict(source).unwrap();
     for forged in [
-        // 2^60 pairs wrap a 16-byte product to a zero charge.
         source.replace("saturating_mul v2, v3", "wrapping_mul v2, v3"),
-        // A charge for 16 bytes per element does not pay for 32-byte elements.
         source.replace("{ x: u64, y: u64 }", "{ x: u64, y: u64, z: u64, w: u64 }"),
     ] {
         assert!(matches!(strict(&forged), Err(wf::Error::Invalid(_))));
@@ -265,8 +252,6 @@ b4:
 
 #[test]
 pub(in crate::tests) fn a_checked_end_bounds_a_fill_paid_for_its_count() {
-    // `list.fill_slice`: the bounds check's checked `at + count` is the loop
-    // bound, defined above the charge on the chain the charge and loop share.
     let source = r#"core v1
 type t0 = own "sample@1/count/Words" { items: seq u64 }
 sig g0 = (&mut t0, u64, u64) -> ()
@@ -303,7 +288,6 @@ b4:
   return
 }
 "#;
-    // A literal start, as `fill_slice` from zero lowers.
     let zero = source
         .replace("  v4: u64, v5", "  v17: u64 = const 0\n  v4: u64, v5")
         .replace("checked_add v1, v2", "checked_add v17, v2")
@@ -315,7 +299,6 @@ b4:
             verify(&module, &crate::decode::DecodeBudget::fixture().debit()).unwrap();
         }
         for (forged, how) in [
-            // The charge pays for the start, not the count the end adds.
             (
                 paid.replace("saturating_mul v2, v9", "saturating_mul v1, v9"),
                 "start",
@@ -339,8 +322,6 @@ b4:
 
 #[test]
 pub(in crate::tests) fn a_zero_sized_repeat_is_an_unpaid_cycle_until_its_instance_drops_it() {
-    // A generic fill at a zero-sized element: the charge is count x 0 units and the
-    // latch has no store left, so nothing pays for its count iterations.
     let source = r#"core v1
 sig g0 = (u64) -> ()
 sig g1 = (u64, u64, u64) -> ()
@@ -373,7 +354,6 @@ b3:
             matches!(result, Err(wf::Error::Invalid(ref why)) if why.contains("cycle")),
             "{result:?}"
         );
-        // The instance resolves its zero-size guard: the loop's blocks are unreached.
         let dropped = source
             .replace("  jump b1(v1)\n", "  jump b3\n")
             .replace("  branch v6, b2, b3\n", "  unreachable\n")

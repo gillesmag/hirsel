@@ -1,4 +1,3 @@
-// MEM-17: the inline-array element type selects the scalar copied by clone.
 // expect: run copy_bool(true) = true
 // expect: run copy_char() = 128578
 // expect: run copy_i8(-101) = -101

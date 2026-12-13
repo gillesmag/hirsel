@@ -1,4 +1,3 @@
-// OWN-19/OWN-21: written anchors permit a view capture absent from the old value.
 // expect: run checked() = 3
 fn pick(n: List[u64], c: bool) -> u64 {
     let mut cb: (scoped fn() -> u64) in n = fn() -> u64 {

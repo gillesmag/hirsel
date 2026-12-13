@@ -2,8 +2,6 @@ use super::*;
 use crate::constructor_fields::{Operand, PlanError, Supplied, plan};
 
 impl<'c, 'a> Cx<'c, 'a, '_> {
-    /// The field plan of a construction `n` of `fields` from `args` (LANG-9), in source
-    /// order, or the plan's first refusal. A positional payload's arity is checked first.
     pub(in crate::body) fn field_plan(
         &mut self,
         n: NodeId,

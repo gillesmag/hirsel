@@ -1,5 +1,3 @@
-//! Indexed pretty-print documents. Cached line summaries make fit probes independent
-//! of the size and depth of the pending document.
 use super::{FormatAnchor, Formatted};
 use crate::Span;
 

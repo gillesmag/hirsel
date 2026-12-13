@@ -1,12 +1,5 @@
-//! The closed length instructions of a sequence carrier and `exchange` (CoreIR
-//! normal form 11). Each runs as the load/store sequence a producer wrote before
-//! them; the evaluator checks the bounds the body proves.
 use super::*;
 
-/// The cleanup a `seq_truncate` leaves: elements `[from, to)` of the carrier's
-/// storage at `base`, each `stride` bytes of `edge`'s element, a columns carrier's
-/// `(column, base, stride)` rows, or a map's entries `[from, to)`, of which only
-/// the Live ones hold a key and value.
 pub(super) struct Cut {
     pub edge: FieldTy,
     pub entry: Option<hirsel_core_layout::MapEntry>,
@@ -18,7 +11,6 @@ pub(super) struct Cut {
 }
 
 impl<'m, H: Host<'m>> Machine<'m, H> {
-    /// `(field_offset_in_row, column_stride)` for each column of `row`.
     fn column_parts(&self, row: &FieldTy) -> Vec<(u64, u64)> {
         if let FieldTy::Inline(t) = row
             && let hirsel_core_layout::Body::Record(fields) = &self.m.types[t.index()].body
@@ -34,9 +26,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         vec![(0, self.stride(row))]
     }
 
-    /// The carrier at `carrier`: its address, storage, length, capacity, edge and
-    /// element stride. A map's length is its `slots` word and its element an entry;
-    /// a columns carrier's stride is per column (0 here).
     fn seq_carrier(
         &mut self,
         b: &Body,
@@ -78,7 +67,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                         base += (cap * stride).next_multiple_of(8);
                     }
                 } else if n > 0 {
-                    // A zero-sized element has no storage: its carrier's data may be null.
                     let f = places[from.index()].0;
                     self.touch(from, f, n as usize, false);
                     self.copy_bytes(f, data + len * n, n as usize);
@@ -128,7 +116,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         }
     }
 
-    /// `seq_truncate`'s length store; the cut elements are the cleanup it returns.
     pub(super) fn truncate(
         &mut self,
         b: &Body,
@@ -170,8 +157,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         }
     }
 
-    /// Field `f` of the entry of map carrier `idx` at `entry`: its `meta` word, key
-    /// or value. A Vacant entry (`meta` 0) has no key or value (crate docs, "Maps").
     pub(super) fn entry_field(&self, idx: usize, f: u32, entry: u64) -> (u64, At) {
         let FieldTy::Map(ref k, ref v) = self.carriers[idx] else {
             unreachable!("MapEntry carrier is Map")

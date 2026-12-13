@@ -1,7 +1,3 @@
-//! Evaluator tests over the FORM v0 samples and hand-written modules. Every
-//! expected value is the hand-derived `run:` line in the sample file or a value
-//! derived in the test, not output of this crate.
-
 mod admission;
 mod aliasing;
 mod constant;
@@ -231,8 +227,6 @@ b1:
     );
 }
 
-/// A host destination receives the returned bytes without admission. A loop
-/// with no instructions still spends its explicit allowance on terminators.
 #[test]
 fn host_return_place_and_instruction_allowance() {
     let module = load(
@@ -254,7 +248,6 @@ fn host_return_place_and_instruction_allowance() {
     assert_eq!(report.outcome, eval::Outcome::Returned(vec![]));
     assert_eq!(u64::from_le_bytes(destination), 73);
     assert_eq!(report.used, 0);
-    // Two address instructions, a constant, a store and the return.
     assert_eq!(checked.instructions, 5);
     let looping = load(
         "budget",
@@ -262,7 +255,6 @@ fn host_return_place_and_instruction_allowance() {
     );
     let err = wf::module(&looping).expect_err("an unmetered loop must fail admission");
     assert!(err.contains("cycle without a metering charge"), "{err}");
-    // Run the refused fixture directly to exercise the evaluator's host allowance.
     let fault = std::panic::catch_unwind(|| {
         eval::run_nans_into(
             &looping,
@@ -283,8 +275,6 @@ fn host_return_place_and_instruction_allowance() {
     );
 }
 
-/// Bug: a sample's lowering, or this crate's statement of an op's meaning, differs
-/// from the hand-derived behaviour written beside the source.
 #[test]
 fn samples_behave_as_derived_by_hand() {
     for (name, text) in SAMPLES {
@@ -292,14 +282,6 @@ fn samples_behave_as_derived_by_hand() {
         let m = load(name, text);
         let specialized = planner::plan(&m);
         for line in text.lines() {
-            // `; run [limit N] [refuse K[+]] [args a b]: fK(args) -> results | used N | trace a, b
-            // | out text | err text`, `-> fail Cause, ...`, or `-> stop Name` for a
-            // FAIL-15 run stop, which has no `used`; each check after the
-            // results is made when written (`\n` in a text is a newline). `refuse K`
-            // refuses the run's K-th admission, `K+` that one and every later one, as
-            // the native agreement harnesses' injection (K, later) does. `budget N`
-            // runs the pure core with an executed-instruction budget of N on every
-            // engine (`flat::budget`), whose `-> exhausted` is a run stop.
             let Some(run) = line.strip_prefix("; run") else {
                 continue;
             };
@@ -374,9 +356,6 @@ fn samples_behave_as_derived_by_hand() {
                 &*Box::leak(stop.to_owned().into_boxed_str())
             });
             assert_eq!(got.outcome, want, "{name}: {run}");
-            // The pure core alone gives a world-free run the same outcome and use,
-            // and the flat engine runs it exactly as the tree walker does, with
-            // the test-mode checks off and on.
             if injection.is_none() && argv.is_empty() {
                 let prepared = eval::PureModule::new(&m);
                 let pure = |checks, engine| {
@@ -460,8 +439,6 @@ fn samples_behave_as_derived_by_hand() {
     }
 }
 
-/// A run line's expected outcome: `fail Cause, ...`, `stop Name` (named for the
-/// run's kind by `stop`) or results of `types`.
 fn outcome<S>(types: &[Result_], expected: &str, stop: impl Fn(&str) -> S) -> eval::Outcome<S> {
     match expected.trim() {
         e if e.starts_with("stop") => eval::Outcome::Stopped(stop(e["stop".len()..].trim())),
@@ -481,7 +458,6 @@ fn outcome<S>(types: &[Result_], expected: &str, stop: impl Fn(&str) -> S) -> ev
     }
 }
 
-/// A run stop's name as a pure run reports it.
 fn pure_stop(name: &str) -> eval::PureStop {
     match name {
         "Null" => eval::PureStop::Null,
@@ -489,16 +465,6 @@ fn pure_stop(name: &str) -> eval::PureStop {
     }
 }
 
-/// Bug: a cause inside core reports core's own text (or none) instead of the user
-/// call that reached it, or a `raise` reports the anchor of the instruction before
-/// it instead of its block's own. Law (SITES.md): the site is the raising
-/// operation's anchor, unless that is core's or missing, then the anchor of the
-/// nearest enclosing non-core activation; a raise uses its block's anchor; with no
-/// such activation the site is none. Expected anchors are read off the text below.
-/// SITES.md 6(b): the walk passes only through bodies that inherit their caller's
-/// site (core@1, or a generated name with `$`). A user body that leaves a failure
-/// unanchored is a producer mistake the evaluator stops on, since engines pass it
-/// no site; a user body that anchors a failure in core is refused statically.
 #[test]
 fn failure_sites_follow_the_contract() {
     let m = load(
@@ -538,7 +504,6 @@ fn failure_sites_follow_the_contract() {
             .is_some_and(|s| s.contains("does not inherit its caller's site")),
         "an unanchored failure in a user body falls back to its caller: {stop:?}"
     );
-    // The same core-anchored add as f0's, in a user body: no engine passes it a site.
     let user_core = print(&m).replacen("fn f0 = n0 g0", "fn f0 = n2 g0", 1);
     let e = wf::module(&parse(&user_core).unwrap()).unwrap_err();
     assert!(e.contains("f0: a failure point anchored in core"), "{e}");
@@ -560,13 +525,6 @@ fn allocation_overflow_refuses_at_maximum_limit() {
     }
 }
 
-/// Cleanup classes (crate docs, "Cleanup classes"). Bug: a producer names an edge
-/// for an `alloc` other than the one that cleans the block, so the native prefix it
-/// fixes (8 bytes terminal, 48 otherwise) does not fit the cleanup: a terminal
-/// block cleaned as fixed gets a frame written before its payer word, and a fixed
-/// block cleaned as terminal is freed at the wrong offset. Here the Node's box owns
-/// a box of its own (fixed) and the Leaf's does not (terminal). The true edges run
-/// (both boxes charged round8(8) = 8, freed, used 0); either swap stops.
 #[test]
 fn an_alloc_names_the_edge_that_cleans_it() {
     let module = |node: &str, leaf: &str, node_ty: &str, leaf_ty: &str| {
@@ -617,12 +575,6 @@ fn an_alloc_names_the_edge_that_cleans_it() {
     }
 }
 
-/// Frame slots end with their activation (crate docs, "Values, slots and
-/// addresses"). Bug: a producer keeps an address into a callee's frame past its
-/// return, as a scoped environment built in a nested closure body and stored into
-/// an outer slot would (SCOPED-ENV). Native code reads a dead stack there; the
-/// evaluator must stop rather than hand back the stale 7 (which it did before
-/// slots ended at exit).
 #[test]
 fn a_frame_slot_ends_with_its_activation() {
     let m = load(
@@ -634,7 +586,6 @@ fn a_frame_slot_ends_with_its_activation() {
         err.contains("returns a pointer into local slot s0"),
         "{err}"
     );
-    // Exercise frame retirement in the evaluator with the refused fixture.
     let fault = std::panic::catch_unwind(|| eval::run(&m, FuncId(0), &[], u64::MAX))
         .err()
         .expect("a stale frame pointer must fault");
@@ -646,10 +597,6 @@ fn a_frame_slot_ends_with_its_activation() {
     assert!(err.contains("use of a freed block"), "{err}");
 }
 
-/// Retiring a buffer must keep its address identity and all stale-pointer faults,
-/// including after another allocation. Native engines trust lifetime checking;
-/// these deliberately malformed runs test the evaluator's oracle itself, unchecked.
-/// wf refuses each: the view carrier's word holds a borrow of the freed block.
 #[test]
 fn retired_blocks_keep_stale_read_write_and_free_faults() {
     for (operation, refused, expected, region) in [
@@ -740,12 +687,6 @@ b2:
     }
 }
 
-/// FORM #97: the conformance harnesses run [`eval::Nans::Scrambled`] so that a producer
-/// reading float-holding bytes at another type misses its hand-derived run line. The
-/// bug this catches is a scramble that never reaches memory: such a pun would then
-/// read the canonical NaN, and every corpus would pass. f0 stores `inf - inf`, reads
-/// the slot back as a u64 through a pointer (the pun), then as an f64 through
-/// `reinterpret` (the one observer).
 #[test]
 fn scrambled_nans_reach_a_pun_but_not_reinterpret() {
     let m = parse(
@@ -767,7 +708,6 @@ fn scrambled_nans_reach_a_pun_but_not_reinterpret() {
     assert_eq!(observed, CANONICAL);
 }
 
-/// Unchecked IR can exhaust the evaluator's engine reserve on either task.
 #[test]
 fn evaluator_stack_reserve_stops_without_cleanup() {
     let module = load(
@@ -851,9 +791,6 @@ b2:
     }
 }
 
-/// Moved from the body-encoding tests (D7): a cleanup-only edit that calls an
-/// observer on the overflow edge leaves normal input alone and runs the observer,
-/// which admits 37 bytes, when the add fails.
 #[test]
 fn cleanup_observer_runs_only_on_its_failure_edge() {
     let before = "core v1

@@ -1,7 +1,6 @@
 use super::*;
 
 impl Machine<'_> {
-    /// A provider row against [`World`]: an outcome `value, error, code, written`.
     pub(super) fn host(&mut self, t: &mut Task, op: HostOp, a: &[u64]) -> X<Vec<u64>> {
         if op == HostOp::SecretSeal {
             return Ok(self.secret_policy(t, op, a));
@@ -29,7 +28,7 @@ impl Machine<'_> {
             let buffer = a[if op == HostOp::ReadAt { 2 } else { 1 }];
             if self.load(buffer + 16, 8) <= self.load(buffer + 8, 8) {
                 self.check_cancel(t)?;
-                return Ok(vec![0, OTHER, 22, 0]); // Other(EINVAL)
+                return Ok(vec![0, OTHER, 22, 0]);
             }
         }
         if op == HostOp::Random && self.load(a[1] + 16, 8) == 0 {
@@ -319,10 +318,8 @@ impl Machine<'_> {
             | HostOp::StdinSecret => {
                 unreachable!()
             }
-            // Native compiler input sockets do not exist in the evaluator.
             HostOp::CompilerLibraryPipe => vec![0, 8, 0, 0],
             HostOp::CompilerCheckLibraryInput => vec![9, 0, 0, 0],
-            // The evaluator has no native loader pool.
             HostOp::AdmitModule => vec![9, 0, 0, 0],
             HostOp::CompileModule
             | HostOp::CompilerEvaluate
@@ -343,7 +340,6 @@ impl Machine<'_> {
                 let (tag, mut bytes) =
                     reply.unwrap_or_else(|| (9, b"compiler service is unavailable".to_vec()));
                 if op == HostOp::CompilerEvaluate && matches!(tag, 0 | 12 | 13 | 14) {
-                    // The worker's steps count against this caller like its own.
                     let Some((steps, _)) = bytes.split_first_chunk::<8>() else {
                         return Ok(vec![10, 0, 0, 0]);
                     };
@@ -413,7 +409,6 @@ impl Machine<'_> {
             }
             HostOp::NetNarrowTls => {
                 use hirsel_core_net::{GrantRule, TlsRule, TlsTrust};
-                // 2 is a `TlsClient` rule, whose digest is its roots (TLS-9).
                 let pinned = || {
                     self.carrier_bytes(a[5])
                         .try_into()
@@ -453,7 +448,6 @@ impl Machine<'_> {
             HostOp::UdpRecv | HostOp::UdpTryRecv | HostOp::UdpSend | HostOp::UdpLocalAddr => {
                 return self.udp_existing(t, op, a);
             }
-            // NET-20: shared receive over served Net sockets and local connections.
             HostOp::SharedReceive
             | HostOp::SharedAdd
             | HostOp::SharedRemove
@@ -554,18 +548,12 @@ impl Machine<'_> {
                 ok(n as u64, 0)
             }
             HostOp::Stopped => {
-                // The model has no OS signal source. Cancellation still wakes this wait.
                 self.host.sched.tasks[t.k].cancellable = t.shield == 0 && t.obligations.len() == 1;
                 self.park(Some(Wait::Stop));
                 self.check_cancel(t)?;
                 vec![]
             }
             HostOp::SleepUntil | HostOp::SleepUntilWall | HostOp::WaitUntil => {
-                // Ready if the deadline has passed, else park in W until its
-                // timer (os.rs `sleep_wait`); a cancellation that takes effect
-                // there fails the sleep Cancelled. The model's wall and
-                // monotonic readings are one counter, so a wall wait is this
-                // same wait.
                 if op == HostOp::WaitUntil && self.check_abort(t) {
                     return Ok(error(1));
                 }
@@ -587,9 +575,7 @@ impl Machine<'_> {
                 ok(0, 0)
             }
             HostOp::WallMs | HostOp::MonoNs | HostOp::BootNs => {
-                // The host clock is monotonic (native reads CLOCK_MONOTONIC,
-                // hirsel-core-rt os::monotonic_ns): a read after a sleep to the
-                // maximum deadline stays there instead of wrapping (CONC-7).
+                // Saturate at u64::MAX rather than wrapping after a max-deadline sleep.
                 self.host.world.clock = self.host.world.clock.saturating_add(1);
                 vec![self.host.world.clock]
             }
@@ -770,7 +756,7 @@ impl Machine<'_> {
                         || !aligned(bytes.len() as u64)
                         || !self.direct_buffer_aligned(data, 0, DIRECT_ALIGNMENT)
                     {
-                        return Ok(vec![0, 5, 22, 0]); // Other(EINVAL)
+                        return Ok(vec![0, 5, 22, 0]);
                     }
                 }
                 if self.host.world.files[i]
@@ -801,7 +787,7 @@ impl Machine<'_> {
                 };
                 let end = at + bytes.len() as u64;
                 if end > i64::MAX as u64 {
-                    return Ok(vec![0, 5, 27, 0]); // Other(EFBIG)
+                    return Ok(vec![0, 5, 27, 0]);
                 }
                 c.write(at, &bytes);
                 c.modified_ns = self.host.world.clock.min(i64::MAX as u64);
@@ -885,9 +871,6 @@ impl Machine<'_> {
                     Ok(key) => key,
                     Err(e) => return Ok(resolve(e)),
                 };
-                // core.md: a regular file `from` takes the name `to` in the one `Dir`,
-                // replacing a regular file there; anything else at either name is
-                // `Denied` and renames nothing.
                 match self.host.world.nodes.get(&from) {
                     None => return Ok(error(NOT_FOUND)),
                     Some(Node::Dir(_)) => return Ok(error(DENIED)),
@@ -896,7 +879,6 @@ impl Machine<'_> {
                 if let Some(Node::Dir(_)) = self.host.world.nodes.get(&to) {
                     return Ok(error(DENIED));
                 }
-                // The same name: removed and put back, unchanged.
                 let node = self.host.world.nodes.remove(&from).unwrap();
                 self.host.world.nodes.insert(to, node);
                 ok(0, 0)
@@ -948,7 +930,7 @@ impl Machine<'_> {
                     if op == HostOp::RemoveTree {
                         self.host.world.remove_children(dir);
                     } else if self.host.world.children(dir).next().is_some() {
-                        return Ok(resolve((OTHER, 39))); // ENOTEMPTY
+                        return Ok(resolve((OTHER, 39)));
                     }
                 }
                 match self.host.world.nodes.remove(&key) {
@@ -970,7 +952,7 @@ impl Machine<'_> {
                     let suffix = format!("t{k}").into_bytes();
                     let full = [prefix.as_slice(), &suffix].concat();
                     if full.len() > hirsel_core_ids::dir_port::ENTRY_NAME_MAX {
-                        return Ok(resolve((OTHER, 36))); // ENAMETOOLONG
+                        return Ok(resolve((OTHER, 36)));
                     }
                     let key = (a[0], full);
                     if !self.host.world.nodes.contains_key(&key) {
@@ -990,7 +972,7 @@ impl Machine<'_> {
                         return Ok(ok(FILE_BASE + self.host.world.files.len() as u64 - 1, 0));
                     }
                 }
-                resolve((OTHER, 11)) // EAGAIN
+                resolve((OTHER, 11))
             }
             HostOp::Sync | HostOp::SyncDir | HostOp::ZeroExtension | HostOp::DirWindowsBacked => {
                 ok(0, 0)

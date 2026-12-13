@@ -1,5 +1,3 @@
-//! Mechanical `key` glue. Generic calls retain a type recipe until the ordinary
-//! instance materializer substitutes it; no source body is checked again.
 use super::*;
 mod packed_array;
 mod runtime;
@@ -18,26 +16,17 @@ pub enum KeyOp {
     Equal,
     Order,
     Ordered(CompareOp),
-    /// `$clone[T](from, to)`: MEM-17's own copy; a refusal raises `Capacity`.
     Clone,
-    /// `$encode[T](from, blob, at)`: MEM-9's packed encoding of a plain `T` written at
-    /// byte `at` of `blob` (a span builder's push in a rigid body, MEM-12).
     Encode,
-    /// Core-private closed cleanup property; no value is inspected at runtime.
     NeedsDrop,
     Place,
     Strong,
     Class,
-    /// `telemetry.$dims[D]()`: one cell per variant, or one for a type with none.
     Dims,
-    /// `telemetry.$dim[D](d)`: the declared variant index, or zero for a type with none.
     Dim,
-    /// Exact comparison inside an index probe. The structural hash already
-    /// visited and charged every recursive node of the query.
     CandidateEqual,
 }
 impl KeyOp {
-    /// The operation's instance at closed row `ty`.
     pub(super) fn instance(self, ty: TypeId) -> InstanceKey {
         InstanceKey {
             definition: self.definition(),
@@ -68,8 +57,6 @@ impl KeyOp {
         })
     }
     fn signature(self, module: &mut Module, ty: TypeId) -> Signature {
-        // The value read is lent as a view; a clone's target is written, through
-        // the place a `mut` parameter of its row lends.
         let view = |ty| Param::Address {
             place: PlaceTy::Declared(ty),
             loan: Loan::View,
@@ -92,8 +79,6 @@ impl KeyOp {
             Self::Hash | Self::Place | Self::Strong | Self::Dim => {}
             Self::Fold => {
                 let state = hash_state_row(module);
-                // The hash state is lent mutably for the fold, as the runtime's
-                // hash operations borrow it.
                 let Ty::Ptr(pt) = decl_ptr(module, state) else {
                     unreachable!("a declared place pointer")
                 };
@@ -141,7 +126,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             let param = self.e.module.signatures[signature.index()].params[i];
             if !matches!(param, Param::Address { .. }) {
                 let word = param.word(|_| unreachable!("not an address parameter"));
-                // A place-held value carried as its word (FORM #78) is loaded whole.
                 let value = if let Rep::Place(_) = rep {
                     let at = self.address(AddressBase::Value(value?), &[], PlaceTy::Value(word), n);
                     self.read_bits(at, word, n)
@@ -177,8 +161,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.inst(Inst::Call { call }, n);
         Some(result)
     }
-    /// The glue function of `op` at `ty`, its row and `ty`'s representation; a generic
-    /// `ty` gets an instance the materializer derives once it is closed.
     pub(super) fn key_function(
         &mut self,
         op: KeyOp,
@@ -237,8 +219,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     }
 }
 
-/// `op` at `ty` with every operation it reaches derived into `module` (test assembly,
-/// where one module is the whole program).
 pub(super) fn ensure(module: &mut Module, ty: TypeId, op: KeyOp) -> Result<FuncId, &'static str> {
     let recipes =
         hirsel_core_layout::compute(&module.types).map_err(|_| "key recipe is not built")?;
@@ -251,20 +231,14 @@ pub(super) fn ensure(module: &mut Module, ty: TypeId, op: KeyOp) -> Result<FuncI
     .function(ty, op)
 }
 
-/// `op`'s glue at `ty` as a signature-only row of `module`: the glue is an instance of its own,
-/// materialised from `ty`'s closure ([`derive_glue`]), never a body copied into its callers.
 pub(super) fn glue_row(module: &mut Module, ty: TypeId, op: KeyOp) -> FuncId {
     Derive::row(module, ty, op)
 }
 
-/// Whether `op` at `ty` derives, so that a closed caller is refused where it is
-/// checked rather than where it is built.
 pub(super) fn derivable(module: &Module, ty: TypeId, op: KeyOp) -> Result<(), &'static str> {
     ensure(&mut module.clone(), ty, op).map(drop)
 }
 
-/// `op`'s body at `ty`, alone: every other operation it calls is a signature-only row,
-/// an instance of its own.
 pub fn derive_glue(module: &mut Module, ty: TypeId, op: KeyOp) -> Result<FuncId, &'static str> {
     let recipes =
         hirsel_core_layout::compute(&module.types).map_err(|_| "key recipe is not built")?;
@@ -278,8 +252,6 @@ pub fn derive_glue(module: &mut Module, ty: TypeId, op: KeyOp) -> Result<FuncId,
 }
 
 impl KeyOp {
-    /// Which of the operation's address parameters, and whether its result, follow the argument
-    /// rows' carriage. A clone writes through `to`, so both its places stay addresses.
     pub(super) fn abi(self) -> scalar_abi::SignatureAbi {
         let (params, result) = match self {
             Self::Clone => (vec![false; 2], false),
@@ -297,9 +269,6 @@ impl KeyOp {
             indirect: false,
         }
     }
-    /// The operation's address signature at `ty`, and the signature of its row: the
-    /// address one sealed by [`Self::abi`]. Every row of a glue instance, in its own
-    /// module and in a caller's, has the sealed one.
     pub(super) fn sealed(self, module: &mut Module, ty: TypeId) -> (Signature, Signature) {
         let place = self.signature(module, ty);
         let mut sealed = place.clone();
@@ -485,9 +454,6 @@ pub(super) fn signature_id(module: &mut Module, sig: Signature) -> SigId {
 }
 
 pub(super) fn scalar_row(module: &Module, ty: TypeId) -> Option<Scalar> {
-    // The row's published carriage (FORM #64), never its field structure: a one-field
-    // record or tuple of a scalar is carried by address. A variant carried as its word
-    // (FORM #78) is no scalar: `Option[char]`'s `None` is 0x110000, above every `Some`.
     let row = &module.types[ty.index()];
     match row.carried {
         hirsel_core_layout::Carried::Value(Ty::Scalar(s))
@@ -500,7 +466,6 @@ pub(super) fn scalar_row(module: &Module, ty: TypeId) -> Option<Scalar> {
     }
 }
 
-/// These typed recipes expand in the caller and need no intermediate helper body.
 pub(super) fn inline_scalar(module: &Module, ty: TypeId, op: KeyOp) -> bool {
     scalar_row(module, ty).is_some_and(|scalar| match op {
         KeyOp::Hash | KeyOp::Place | KeyOp::Strong => scalar == Scalar::U64,
@@ -509,8 +474,6 @@ pub(super) fn inline_scalar(module: &Module, ty: TypeId, op: KeyOp) -> bool {
     })
 }
 
-/// Whether the key operation `key` works on a variant row with a field: its word does
-/// not order as its value does.
 fn word_with_field(module: &Module, key: &InstanceKey) -> bool {
     key.arguments.first().is_some_and(|row| {
         matches!(&module.types[row.index()].body,
@@ -518,8 +481,6 @@ fn word_with_field(module: &Module, key: &InstanceKey) -> bool {
     })
 }
 
-/// Scalar key operations need no generated call after substitution. Predicates
-/// retain their typed loads and Compare. A u64 hash keeps its keyed runtime operation.
 pub(super) fn inline_ordered(module: &Module, body: &mut Body) -> bool {
     if !body.calls.iter().any(|call| {
         let Callee::Direct(f) = call.callee else { return false; };
@@ -580,9 +541,6 @@ pub(super) fn inline_ordered(module: &Module, body: &mut Body) -> bool {
                     return None;
                 };
                 let scalar = match *module.signatures[call.signature.index()].params.first()? {
-                    // A variant carried as its word (FORM #78) is equal exactly when its
-                    // words are, and a fieldless one orders by its tag; one holding a field
-                    // does not (`Option[char]`'s `None` is 0x110000).
                     Param::Value(Ty::Scalar(s))
                         if op == Some(CompareOp::Eq) || !word_with_field(module, key) =>
                     {
@@ -684,11 +642,9 @@ pub(super) struct Derive<'a> {
     pub(super) module: &'a mut Module,
     pub(super) recipes: Vec<RecipeRow>,
     active: Vec<(TypeId, KeyOp)>,
-    /// The one operation whose body is derived; None derives every one reached.
     only: Option<(TypeId, KeyOp)>,
 }
 impl Derive<'_> {
-    /// The row of `op` at `ty` in `module`, added signature-only when it is missing.
     fn row(module: &mut Module, ty: TypeId, op: KeyOp) -> FuncId {
         let key = op.instance(ty);
         if let Some(i) = module
@@ -722,8 +678,6 @@ impl Derive<'_> {
             return Ok(row);
         }
         self.active.push((ty, op));
-        // The body is built at the operation's address signature and sealed to the
-        // row's (`KeyOp::sealed`), whatever the row carries now.
         let (place, sealed) = op.sealed(self.module, ty);
         if self.recipes.len() < self.module.types.len() {
             hirsel_core_layout::extend(&self.module.types, &mut self.recipes)
@@ -766,8 +720,6 @@ impl Derive<'_> {
         }
         let ps = c.params(BlockId(0));
         let raw = ps;
-        // A recursive type's predicates and fold walk its component in one body on the
-        // glue worklist (FAIL-17).
         let walks = matches!(
             op,
             KeyOp::Equal | KeyOp::CandidateEqual | KeyOp::Order | KeyOp::Fold | KeyOp::Ordered(_)
@@ -1052,7 +1004,6 @@ impl Derive<'_> {
         self.order_packed(c, target, blobs, ats, widths, different)?;
         Ok(())
     }
-    /// All addresses into a blob retain a byte step, so scalar reads are unaligned.
     fn packed_word(c: &mut Code, blob: AddressId, at: ValueId, scalar: Scalar) -> ValueId {
         let u64t = Ty::Scalar(Scalar::U64);
         let blob_len = c.read_seq_word(blob, SeqWord::Len, u64t);
@@ -1105,7 +1056,6 @@ impl Derive<'_> {
         c.start(done);
         c.params(done)[0]
     }
-    /// Return both cursors after the equal value. A difference leaves immediately.
     fn order_packed(
         &mut self,
         c: &mut Code,
@@ -1166,7 +1116,6 @@ impl Derive<'_> {
             }
             FieldTy::Inline(ty) => {
                 let compact = match &self.recipes[ty.index()].layout {
-                    // A compact niche variant is MEM-10's optional link, never a key.
                     Layout::Compact(set)
                         if set.at.iter().any(|k| {
                             k.tag
@@ -1195,8 +1144,6 @@ impl Derive<'_> {
                         }
                     }
                     ShapeBody::Variant(cases) => {
-                        // Compact tags use the recipe's ordinal width. The private plain
-                        // encoding has a u64 ordinal and pads to its logical stride (#58).
                         let tag_width = if compact {
                             hirsel_core_layout::tag_width(cases.len())
                         } else {
@@ -1491,8 +1438,6 @@ impl Derive<'_> {
             };
             return Ok(self.runtime(c, runtime, &[data, len]).unwrap());
         }
-        // The composite branch never uses a fast placement word, even in a
-        // generic body's signatures-only rows.
         if op == KeyOp::Place {
             return Ok(c.constant(0));
         }
@@ -1656,14 +1601,11 @@ impl Derive<'_> {
                 let f = self.function(TypeId(t.0), KeyOp::Fold)?;
                 self.emit_call(c, f, &[Arg::Address(at), Arg::Value(state)]);
             }
-            // The field is the region value's place; its Fold reads the block pointer.
             FieldTy::RegionRef(t) => {
                 let f = self.function(TypeId(t.0), KeyOp::Fold)?;
                 self.emit_call(c, f, &[Arg::Address(p), Arg::Value(state)]);
             }
             FieldTy::View(inner) | FieldTy::Mut(inner) => self.fold_field(c, inner, p, state)?,
-            // A located value hashes its packed encoding's values, as order and
-            // equality read them (FORM #63, #65), never the locator.
             FieldTy::Locator(target) => {
                 let (blob, at, width) = self.locator_window(c, p)?;
                 self.fold_packed(c, target, blob, at, width, state)?;
@@ -1672,7 +1614,6 @@ impl Derive<'_> {
         }
         Ok(())
     }
-    /// Append the packed value at byte `at` of `blob` and return its end cursor.
     fn fold_packed(
         &mut self,
         c: &mut Code,
@@ -1684,7 +1625,6 @@ impl Derive<'_> {
     ) -> Result<ValueId, &'static str> {
         match field {
             FieldTy::Scalar(s) if !matches!(s, Scalar::F32 | Scalar::F64) => {
-                // The word's bits at its width, unsigned, as the unpacked scalar uses them.
                 let bits = match s.size() {
                     1 => Scalar::U8,
                     2 => Scalar::U16,
@@ -1714,8 +1654,6 @@ impl Derive<'_> {
                 if !matches!(field, FieldTy::FixedSpan(_)) {
                     at = c.binary(BinaryOp::Add, at, width);
                 }
-                // Match List[e], including its Bytes specialization for e = u8.
-                // The logical count is a key component. Packed offsets are private.
                 if **item == FieldTy::Scalar(Scalar::U8) {
                     let bytes = c.offset_value_ty(self.module, blob, at, len);
                     self.runtime(c, RtOp::MapHashAddBytes, &[state, bytes, len]);
@@ -1730,7 +1668,6 @@ impl Derive<'_> {
             }
             FieldTy::Inline(ty) => {
                 let compact = match &self.recipes[ty.index()].layout {
-                    // A compact niche variant is MEM-10's optional link, never a key.
                     Layout::Compact(set)
                         if set.at.iter().any(|k| {
                             k.tag
@@ -1881,9 +1818,6 @@ impl Derive<'_> {
         c.start(done);
         Ok(())
     }
-    /// Write the plain row `ty` at native `p` packed at byte `at` of `blob` (MEM-9:
-    /// fields in order, no padding; a variant is its u64 case and then its fields,
-    /// zero-filled to its logical stride, FORM #58).
     fn encode_type(
         &mut self,
         c: &mut Code,
@@ -1963,8 +1897,6 @@ impl Derive<'_> {
                             hirsel_core_layout::field_size(&self.module.types, &self.recipes, fty)
                                 .2;
                     }
-                    // The unused tail belongs to the private encoding: zero it, without
-                    // emitting code sized by the tail.
                     if off < stride {
                         let zero = c.typed_constant(Scalar::U8, 0);
                         let k = c.constant(off);
@@ -2066,7 +1998,6 @@ pub(super) struct Code {
     pub(super) body: Body,
     current: BlockId,
     open: Vec<Inst>,
-    /// Where a glue call's failure continues; a walk sets it to cut its worklist.
     pub(super) unwind: Option<BlockId>,
 }
 impl Code {
@@ -2291,8 +2222,6 @@ impl Code {
         field: u32,
         field_ty: &FieldTy,
     ) -> Result<AddressId, &'static str> {
-        // A primitive scalar row wraps its value for generic glue. Its single
-        // field is the scalar itself, which will follow the scalar ABI.
         if case.is_none()
             && field == 0
             && let Some(s) = scalar_row(module, ty)
@@ -2400,8 +2329,6 @@ impl Code {
     pub(super) fn read_at(&mut self, address: AddressId, ty: Ty) -> ValueId {
         self.read_mode(address, ty, ReadMode::Bits)
     }
-    /// Move the word at `address` out: a holder word's read that takes its
-    /// ownership, leaving the place as a drop leaves it.
     pub(super) fn take_at(&mut self, address: AddressId, ty: Ty) -> ValueId {
         self.read_mode(address, ty, ReadMode::Take)
     }
@@ -2550,9 +2477,6 @@ mod tests {
 
     #[test]
     fn siphash_structural_encoding_oracles() {
-        // siphasher 1.0.4 under the all-zero test key over the specified words.
-        // Packed widths and index trailers give the same stream as native values.
-        // The trailing signed byte also tests cursor advance over the trailer.
         let vectors = [
             (
                 "type t0 = own \"word\" { n:u64 }",
@@ -2755,9 +2679,6 @@ mod tests {
                 None,
                 0x957b376efb4ab749,
             ),
-            // A recursive type hashes in the order its fields are visited, depth first:
-            // Link(7, End(5)) is the words 1, 7, 0, 5; Node(Stop(5), 9), whose box comes
-            // first, is 1, 0, 5, 9 (the walk resumes the scalar after the box).
             (
                 "type t0 = own \"chain\" | End { m:u64 } | Link { n:u64, next:box t0 }",
                 "static d0 = align 8 hex 05000000000000000000000000000000",
@@ -2863,7 +2784,6 @@ mod located_order_tests {
     }
     #[test]
     fn typed_locator_order_uses_values_across_widths_and_advances_private_encodings() {
-        // Each name is opaque to the derivation. Only its target recipe determines the walk.
         let mut vectors = vec![
             (
                 "locator text".to_owned(),
@@ -2942,8 +2862,6 @@ mod located_order_tests {
         b.extend(text_bytes(4, "a"));
         vectors.push(("locator t1".into(), types.into(), 2, a, 4, b, 255));
         let types = "type t1 = own \"Private\" | Small { n:i8 } | Large { n:u64 }";
-        // Private variant stride16, two per array; the first cell is equal Small(-1),
-        // and the second is Small(-128) versus Small(127), including zero tails.
         let mut a = vec![];
         word(&mut a, 1, 2);
         a.extend([0u8; 32]);
@@ -2963,8 +2881,6 @@ mod located_order_tests {
             b,
             255,
         ));
-        // Equal values at other widths and offsets (FORM #65: hash and equality read
-        // the compact recipe, never the encoding's bytes or the locator).
         let types =
             "type t1 = compact u16 \"OpaqueRecord\" { label:text, rows:indexed text, tail:i8 }";
         let mut a = text_bytes(2, "same");

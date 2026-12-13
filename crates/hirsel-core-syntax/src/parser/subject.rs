@@ -1,4 +1,3 @@
-//! LANG-5: an `if`, `while` or `match` subject that ends in a block.
 use super::*;
 
 impl<const BORROWED: bool> Parser<'_, BORROWED> {
@@ -56,8 +55,6 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
             }
         }
     }
-    /// `if k1 != k2 { k1 < k2 } else { v1 < v2 }`: an order on two keys, which a
-    /// tuple comparison states directly.
     fn two_key_comparison(&self, n: NodeId) -> bool {
         let op = |n: NodeId| {
             let node = self.tree.node(n);

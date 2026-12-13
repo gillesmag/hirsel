@@ -11,21 +11,16 @@ fn window_op(b: &Body, call: CallId) -> Option<RtOp> {
     }
 }
 
-/// What a path knows about one `StepRoom` answer.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Grant {
-    /// The answer was false on this path, so its yes edge cannot be taken.
     False,
-    /// Nothing has touched the step account since the answer.
     Live,
-    /// The account may have changed since the answer.
     Dead,
 }
 
 #[derive(Clone, PartialEq, Eq)]
 struct Cover {
     grants: BTreeMap<ValueId, Grant>,
-    /// A live grant was taken and the account is untouched since.
     paid: bool,
 }
 
@@ -41,7 +36,6 @@ impl Cover {
     fn join(&mut self, other: &Self) -> bool {
         let before = self.clone();
         self.paid &= other.paid;
-        // A grant one side never saw has no answer the join can rely on.
         self.grants.retain(|v, _| other.grants.contains_key(v));
         for (v, grant) in &mut self.grants {
             *grant = (*grant).max(other.grants[v]);
@@ -50,7 +44,6 @@ impl Cover {
     }
 }
 
-/// Whether the row can let the runtime read or change the step account.
 fn settles(b: &Body, row: &Inst) -> bool {
     match *row {
         Inst::Step { .. } | Inst::Drop { .. } => true,
@@ -77,9 +70,6 @@ fn settles(b: &Body, row: &Inst) -> bool {
     }
 }
 
-/// Every paid step runs after a `StepRoom` said yes, with nothing between
-/// the answer and the step that touches the account. This holds for any
-/// shape; the plan check below supplies the bound.
 fn cover(b: &Body) -> Result<(), String> {
     let mut entry: Vec<Option<Cover>> = vec![None; b.blocks.len()];
     entry[0] = Some(Cover {
@@ -197,8 +187,6 @@ pub(crate) fn verify(m: &Module, b: &Body) -> Result<(), String> {
         let [room] = call.results.get(&b.pools.values).ok_or_else(invalid)? else {
             return Err(invalid());
         };
-        // The guard branches on the answer, or on its conjunction with the
-        // range predicates computed last in the guard block.
         let selects = |i: usize, condition: ValueId| {
             condition == *room
                 || matches!(
@@ -360,9 +348,6 @@ pub(crate) fn verify(m: &Module, b: &Body) -> Result<(), String> {
     Ok(())
 }
 
-/// Each checked loop header already guarded by a CoreIR `StepRoom`, with its
-/// paid header. The native batching pass must leave the checked copy
-/// available for a short window or a failing range.
 pub fn guarded_loops(b: &Body) -> impl Iterator<Item = (usize, usize)> + '_ {
     let rooms: BTreeSet<_> = b
         .calls

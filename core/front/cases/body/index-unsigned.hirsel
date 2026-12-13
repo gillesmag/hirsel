@@ -1,6 +1,3 @@
-// LANG-21: a u8, u16 or u32 index is zero-extended and indexes as the u64 form does.
-// Hand-derived: made(n)[k] = 3k + 1. Length 201 puts u8's last index at 200 (high bit
-// set) and one past at 201; length 40000 puts u16's last index at 39999 (high bit set).
 // expect: run at8(201,0) = 1
 // expect: run at8(201,200) = 601
 // expect: run at8(201,201) = fail Bounds

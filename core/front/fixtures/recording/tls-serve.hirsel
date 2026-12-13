@@ -1,17 +1,3 @@
-// TLS-9 server laws (TL18 to TL24): one connection per run.
-// argv: mode, key, alpn..., "--", chain files...
-// Modes:
-//   sni     chooses alpha or beta by server_name (TL18), drops the Hello otherwise
-//   fixed   serves the given key and chain whatever the name
-//   half    as fixed, then tries the server half's secret operations (TL21)
-//   connect runs hello on a socket from host.connect (TL3)
-//   unix    runs hello on a socket from a Unix listener at sock/s.sock (TL3)
-//   client  <port> <name>: tls.connect with ca.pem as roots, prints the peer digest
-//   control as sni, and holds beta.p8 read through the Dir (TL20)
-//   join    answers a PostgreSQL SSLRequest with S, joins, then as sni (TL23)
-// The run prints the listening port, then one line per step (a Hello's offers
-// before its name), then waits
-// for one byte on stdin before it releases anything (TL7, TL20).
 fn failure(e: NetError) -> String {
     let mut s = string.new()
     match e {
@@ -112,7 +98,6 @@ fn serve(
     }
 }
 
-// TL21: every secret operation on a server half is refused.
 fn half(out: Stdout, mut w: WriteHalf, send: Secret) waits {
     let wire = string.into_bytes(string.from("x"))
     let mut one: List[Secret] = list.new()
@@ -201,7 +186,6 @@ pub fn main(
     }
     let ip = V4(127, 0, 0, 1)
     if mode == "client" {
-        // client <port> <name>: tls.connect with the test CA as roots.
         let mut port: u64 = 0
         for b in string.into_bytes(take key) {
             port = port * 10 + int.widen(b - b'0')
@@ -225,7 +209,6 @@ pub fn main(
         return Ok(())
     }
     if mode == "unix" {
-        // TL3: a socket from a Unix listener is refused before issue.
         let mut l = result.unwrap(host.listen_unix(n, "sock", "s.sock", 1))
         say(out, "0", "")
         let s = result.unwrap(host.accept_unix(mut l, Never))
@@ -245,7 +228,6 @@ pub fn main(
     say(out, "", line)
     let mut listener = take opened
     let accepted = if mode == "connect" {
-        // TL3: a client's socket is refused before issue.
         let (other, peer) = result.unwrap(host.listen(n, Addr(ip: ip, port: 0), 1))
         let socket = result.unwrap(host.connect(n, peer, Never))
         let _ = take other
@@ -255,7 +237,6 @@ pub fn main(
         take s
     }
     let socket = if mode == "join" {
-        // The server side of TL15: SSLRequest, then S, then the handshake.
         let (r, w) = net.split(take accepted)
         let mut read = take r
         let mut write = take w
@@ -284,7 +265,6 @@ pub fn main(
             return Ok(())
         },
     }
-    // The ALPN offers in the client's order, each in base64.
     let mut offered = string.new()
     for offer in tls.alpn_offers(h) {
         if string.byte_len(offered) > 0 {
@@ -334,8 +314,6 @@ pub fn main(
         wait(i)
         return Ok(())
     }
-    // Echo one line, then hold the halves until stdin says go (TL20).
-    // In mode control the program also holds beta.p8 read through its Dir.
     let held: Bytes = if mode == "control" {
         file(d, "beta.p8")
     } else {

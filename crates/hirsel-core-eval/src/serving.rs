@@ -1,8 +1,6 @@
-//! An evaluator Place keeps its registration in the World that ran it.
 use super::*;
 use hirsel_core_ids::binding::{BindingOperation, RegistrationKind};
 
-/// The verified Place projection and its closed PACK-15 entry points.
 pub struct PlaceProgram {
     release: ContentHash,
     module: Module,
@@ -13,8 +11,6 @@ pub struct PlaceProgram {
     handoff: Option<FuncId>,
 }
 
-/// Host-owned resources for one evaluator serving run. The scratch designation
-/// belongs to this run's modeled directory namespace.
 #[cfg(unix)]
 pub struct ServingInput<'a> {
     pub front: std::os::unix::net::UnixStream,
@@ -32,8 +28,6 @@ pub(super) struct Startup {
     pub(super) fields: (u64, u64),
 }
 
-/// What Runner calls reach in this World: the hosted Place's registration, and
-/// the tables of the Places the Program started itself, by handle (PACK-17).
 #[derive(Default)]
 pub(super) struct Bindings {
     pub(super) place: Option<Activation>,
@@ -59,7 +53,6 @@ struct Candidate {
     capture_type: ContentHash,
 }
 
-/// A handle with this bit names an adopted table, as in the native runtime.
 const ADOPTED: u64 = 1 << 63;
 
 struct InstalledRow {
@@ -193,7 +186,6 @@ impl PlaceProgram {
 }
 
 impl Machine<'_> {
-    /// Lend the serving startup words and the launch metadata fields to the root.
     pub(super) fn install_startup(&mut self, startup: Option<(u64, u64, u64)>) {
         let Some((front, control, scratch)) = startup else {
             return;
@@ -234,8 +226,6 @@ impl Machine<'_> {
             self.call(task, entry, args)?;
             Ok(self.take_host_results(entry))
         });
-        // The checked factory may have returned while a helper still lends a
-        // capture. Wait under the same World scheduler as that helper.
         let mut helper = 1;
         while helper < self.host.sched.tasks.len() {
             while self.host.sched.tasks[helper].state != State::Ended {
@@ -268,8 +258,6 @@ impl Machine<'_> {
         Ok(())
     }
 
-    /// Read a registered table's rows through its `fact` function. `resolve`
-    /// names the function a row's descriptor selects for one operation.
     fn read_rows(
         &mut self,
         task: &mut Task,
@@ -340,8 +328,6 @@ impl Machine<'_> {
         Some(FuncId(at as u32))
     }
 
-    /// Adopt the registered table of a Place this Program starts. The handle is
-    /// local to this World and never reused.
     pub(super) fn adopt_bindings(
         &mut self,
         task: &mut Task,
@@ -388,8 +374,6 @@ impl Machine<'_> {
         }
         let table = active.table.ok_or(Stop::Cause("NoEntry"))?;
         active.handoff_started = true;
-        // The token is local to this World. The table address stays inside
-        // the checked handoff and is never the guest's binding handle.
         self.call(task, handoff, &[out, table, 1])?;
         self.host
             .world

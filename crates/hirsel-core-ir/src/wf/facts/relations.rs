@@ -1,5 +1,3 @@
-//! Reconstruct mathematical premises independently from converged verifier
-//! facts and the original body. Only normal continuations dominate a use.
 use super::*;
 use crate::residue::loops::relations::{Relations, Word};
 
@@ -16,14 +14,9 @@ fn orders(b: &Body, facts: &ValueFacts) -> Relations {
         Term::Val(v) => b.values[v as usize] == Ty::Scalar(Scalar::U64),
         Term::Const(_) => true,
     };
-    // Constant windows use the storage closure's shifted endpoints
-    // directly, including those needed to discharge checked word reads.
     let constant_windows = facts.no_wrap_add.iter().take(16).all(|&(_, x, y)| {
         matches!(facts.canon(x), Term::Const(_)) || matches!(facts.canon(y), Term::Const(_))
     });
-    // Repeated length reads form cliques of equal terms. Import a
-    // spanning forest and share their order edges, leaving room for
-    // arithmetic definitions even after several element stores.
     let mut names = BTreeMap::new();
     let term = |x| word(facts.canon(x));
     for &(x, y) in facts.eq.iter().take(32) {
@@ -68,8 +61,6 @@ fn orders(b: &Body, facts: &ValueFacts) -> Relations {
     r
 }
 
-// The storage closure enumerates every shorter length and larger bound.
-// Import these last so they cannot crowd out exact or translated spans.
 fn derived_spans(r: &mut Relations, facts: &ValueFacts) {
     let t = |x| word(facts.canon(x));
     for &(x, y, n) in facts.range_in.iter().take(16) {
@@ -268,9 +259,6 @@ impl Analysis<'_> {
     }
 }
 
-// Recheck only accesses that need a relational proof after rewriting.
-// Recompute the fixed point without global AddDefs, just as for removals.
-// The current carrier must independently supply the length at each use.
 pub(in crate::wf::facts) fn verify_accesses(
     mut analysis: Analysis<'_>,
     mut pending: Vec<(usize, usize)>,

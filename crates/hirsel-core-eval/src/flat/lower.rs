@@ -1,12 +1,5 @@
-//! Lowering a body for the flat engine: its addresses resolved, its integer
-//! operations' widths, its calls' registers, its terminators and its runs'
-//! instruction charges; and the verifier its register access and its frames'
-//! constant template rest on.
 use super::*;
 
-/// `int_binary` of integers of `width` bits, on u64 or i64, with its results
-/// and refusals: an unsigned operand is its whole word and a signed one its low
-/// `width` bits sign-extended, as `int` reads them.
 pub(super) fn int_fast(op: BinaryOp, signed: bool, width: u32, a: u64, c: u64) -> Option<u64> {
     let low = |x: u64| {
         if width == 64 {
@@ -27,9 +20,7 @@ pub(super) fn int_fast(op: BinaryOp, signed: bool, width: u32, a: u64, c: u64) -
             BinaryOp::Add => fit(x.checked_add(y)),
             BinaryOp::Sub => fit(x.checked_sub(y)),
             BinaryOp::Mul => fit(x.checked_mul(y)),
-            // i64::MIN / -1 does not fit i64 nor any narrower width.
             BinaryOp::Div => fit(x.checked_div(y)),
-            // x % -1 is 0 for every x, i64::MIN too.
             BinaryOp::Rem => (y != 0).then(|| low(x.wrapping_rem(y) as u64)),
             BinaryOp::Shl | BinaryOp::Shr if !(0..i64::from(width)).contains(&y) => None,
             BinaryOp::Shl => Some(low(a << y)),
@@ -56,7 +47,6 @@ pub(super) fn int_fast(op: BinaryOp, signed: bool, width: u32, a: u64, c: u64) -
     }
 }
 
-/// The integer operations whose result does not read a sign.
 fn int_bits(op: BinaryOp, width: u32, a: u64, c: u64) -> Option<u64> {
     let low = |x: u64| {
         if width == 64 {
@@ -79,12 +69,7 @@ fn int_bits(op: BinaryOp, width: u32, a: u64, c: u64) -> Option<u64> {
 }
 
 impl Lowered {
-    /// Count the runs of the block whose operations start at `start` and end
-    /// with the last one lowered, from each operation's instruction count in
-    /// `rest`: each operation's `rest`, and each call's and generic
-    /// instruction's `then`. What the block's first run charges.
     fn runs(&mut self, start: usize) -> u32 {
-        // The instructions after `pc` to the end of its run.
         let mut after = 0;
         for pc in (start..self.ops.len()).rev() {
             if let Op::Call { then, .. } | Op::Generic { then, .. } = &mut self.ops[pc] {
@@ -98,14 +83,7 @@ impl Lowered {
     }
 }
 
-/// Prove every register, place and slot index `l` names below its body's
-/// counts, which `flat`'s unchecked register access rests on, and that no
-/// register has two definitions among `consts` (the constants' registers), the
-/// operations' results and flags, the calls' results and `b`'s block
-/// parameters, which the frame's constant template rests on: a constant's
-/// register holds its constant from the frame's start, so nothing else may
-/// write it. A generic instruction's results are not named here; wf's single
-/// definition covers them. A body that fails is a lowering bug.
+/// Proves all register/place/slot indices in bounds and single-def for constants so `flat` unchecked access and constant templates stay sound.
 pub(super) fn verify(l: &Lowered, b: &Body, consts: &[u32]) {
     let Counts {
         values,
@@ -312,14 +290,11 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             .collect();
         for (k, blk) in b.blocks.iter().enumerate() {
             let start = l.ops.len();
-            // The instructions since the last operation that are not one: the
-            // next operation counts them.
             let mut pending = 0;
             let first = blk.insts.start;
             for (k, inst) in blk.insts.get(&b.insts).unwrap().iter().enumerate() {
                 let at = first + k as u32;
                 let op = match *inst {
-                    // A builtin's use marks the code it came from; it does not run.
                     Inst::BuiltinUse { .. } | Inst::LoopIteration => continue,
                     Inst::Call { call } => {
                         let site = &b.calls[call.index()];
@@ -345,9 +320,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                         }
                     }
                     Inst::Step { .. } => Op::Step { at },
-                    // A value is defined once (wf), and a constant's register
-                    // holds nothing before its definition is read: the frame's
-                    // registers start with it.
                     Inst::Const { result, bits } => {
                         l.init[result.index()] = bits;
                         consts.push(result.0);
@@ -508,9 +480,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         l
     }
 
-    /// Block `k`'s terminator, whose block's operations start at `start`, after
-    /// `pending` instructions that are not operations; a branch on the block's
-    /// last operation's comparison takes it in. Its own one is the block entry's.
     fn lower_terminator(
         &self,
         b: &Body,
@@ -563,10 +532,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         }
     }
 
-    /// Resolve address `a`, and the addresses it is based on, as `address` walks
-    /// it: what its place holds and how its pointer is found. None (kept in
-    /// `resolved` as `Some(None)`) when a step does not type, where `address`
-    /// stops the run.
     #[allow(clippy::type_complexity)]
     fn resolve(
         &self,

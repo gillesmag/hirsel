@@ -1,18 +1,6 @@
 use super::*;
 use crate::capture::{self, Frame, Name};
 
-/// Bug caught: a value or address live across a site has no home, a home or
-/// slot sits at another offset than [`capture::layout`] says, or the site
-/// word names another instruction, so an image writer reads the wrong bytes.
-///
-/// Expected answers are read off `f0` by hand. Its instructions are numbered
-/// 0 to 6; the sites are the `step` (3) and the call (4). After the `step`
-/// the call still reads `v1` and the read still uses `a0`; `v0` was last used
-/// by the store. After the call only `a0` is read again: `v2` is the call's
-/// own result, defined by the site and not live across it. So the frame is
-/// the site word at 0, the parent link at 8, `v1` at 16, `a0`'s pointer at
-/// 24 and slot `s0` at 32, 40 bytes in all. `f1` has no site and keeps no
-/// frame.
 #[test]
 pub(super) fn capture_frame_homes_what_is_live_across_each_site() {
     let source = r#"core v1
@@ -75,7 +63,6 @@ b0(v0: u64):
         Some(&Inst::Pointer { address, .. }) => Some(address),
         _ => None,
     };
-    // The frame is the one place whose pointer the linking calls take.
     let linked: Vec<(ValueId, &str)> = body
         .calls
         .iter()
@@ -106,8 +93,6 @@ b0(v0: u64):
         hirsel_core_layout::Layout::Fixed(fixed) => &fixed.offsets[0],
         other => panic!("unexpected frame layout {other:?}"),
     };
-    // The frame offset a store writes at: its place is `frame` plus a
-    // field step, directly or through that place's pointer.
     let offset = |address: AddressId| {
         let mut info = &body.addresses[address.index()];
         loop {

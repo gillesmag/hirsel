@@ -1,5 +1,3 @@
-//! `task.check_cancel`, `task.cancel`, and MEM-19's `task.widen` and
-//! `task.give_back`: one runtime row each; the last two return a Capacity.
 use super::*;
 
 impl Cx<'_, '_, '_> {

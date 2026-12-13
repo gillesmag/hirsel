@@ -1,7 +1,3 @@
-// LANG-6, OWN-7, OWN-16: the view-join matrix for a block tail: each carrier and
-// position, c == 1 selecting the first arm. a is Mark 1, b Mark 2; a selected
-// temporary (3 or 4) ends before the locals b, a, so each Mark is finalized
-// once, and every run admits nothing at its end.
 // expect: run arg_direct(1) = 1 trace 2,1
 // expect: run arg_direct(0) = 2 trace 2,1
 // expect: run arg_temp(1) = 3 trace 3,2,1

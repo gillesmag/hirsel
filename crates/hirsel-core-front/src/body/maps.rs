@@ -1,9 +1,6 @@
-//! Map carrier/kernel sequences. Probing belongs to core/map.hirsel.
 use super::{key_glue::KeyOp, *};
 use hirsel_core_layout::map_index as idx;
 
-/// The entry tuple uses exactly map_entry's meta/key/value layout. Keeping
-/// field steps symbolic lets the ordinary template materializer relocate K and V.
 #[derive(Clone, Copy)]
 pub(super) struct MapEntry {
     ty: TyId,
@@ -33,7 +30,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 Some(None)
             }
             "set_meta" => {
-                // Promotion rewrites a Live entry's placement word (§3.5 M3).
                 let collection = self.map_type(types)?;
                 let entry = self.map_live_entry(vals[0]?, collection, vals[1]?, n)?;
                 let at = self.map_meta_at(entry, n);
@@ -167,9 +163,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
     }
 
-    /// Move the key and value out of `entry`, which the caller proved Live, and
-    /// retire it in the same block (§3.5 M4): Map cleanup skips a Vacant entry on
-    /// every exit.
     pub(super) fn map_take_entry_values(
         &mut self,
         header: ValueId,
@@ -225,8 +218,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(self.pointer(to, n))
     }
 
-    /// `push_entry`: the entry `{p | LIVE_BIT, k, v}` is built in a frame record and
-    /// pushed whole (§3.5 M5).
     fn map_push(&mut self, types: &[TyId], vals: &[Option<ValueId>], n: NodeId) -> Option<ValueId> {
         let header = vals[0]?;
         let entry = self.map_entry(types[0], types[1], n)?;
@@ -258,8 +249,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         None
     }
 
-    /// `seq.push` of the entry record at `from` onto the map at `header`, behind
-    /// its proof of room: `slots < cap` (§3.5 M5).
     fn map_push_record(&mut self, header: ValueId, from: AddressId, n: NodeId) -> Option<()> {
         let u = Ty::Scalar(Scalar::U64);
         let slots = self.read_sequence_word(header, 8, u, n);
@@ -271,7 +260,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(())
     }
 
-    /// The `meta` word of the entry (or entry record) at `entry`.
     fn map_meta_at(&mut self, entry: AddressId, n: NodeId) -> AddressId {
         let u = Ty::Scalar(Scalar::U64);
         self.address(
@@ -383,10 +371,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         )
     }
 
-    /// Move the map at `header` onto the fresh `block` (§3.5 M1, M5): the old carrier
-    /// moves whole into a frame slot, `block` is installed at length 0, each Live
-    /// entry is pushed onto it and retired in the old one, and the old carrier, now
-    /// all Vacant, is dropped whole.
     fn map_relocate(
         &mut self,
         header: ValueId,
@@ -472,8 +456,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(())
     }
 
-    /// `compact`: each Live entry is exchanged down to the next free index, so the
-    /// Vacant ones end at the top, and `seq.truncate` cuts them (§3.5 M5).
     fn map_compact(&mut self, header: ValueId, entry: MapEntry, n: NodeId) -> Option<()> {
         let u = Ty::Scalar(Scalar::U64);
         let slots = self.read_sequence_word(header, 8, u, n);
@@ -576,8 +558,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let saved = self.slot(types[1], value, n)?;
         let value = self.read_carried_rep(saved, rep, n);
         self.temp(types[1], value);
-        // The key dies while the entry is still Live; the zero `meta` store right
-        // after retires it in the same block (§3.5 M4).
         let key_ty = self.place_ty(types[0], n)?;
         let key = self.address(AddressBase::Address(entry), &[Step::Field(1)], key_ty, n);
         self.drop_map_key(key, types[0], n);
@@ -621,9 +601,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(to)
     }
 
-    /// The `ty` at byte `offset` of the group index of the map at `header`, reached
-    /// through the map's own carrier and bounded by the length of `view`, a
-    /// `map_groups` view of it: the view is read-only, the map writes its groups.
     fn map_group_at(
         &mut self,
         header: ValueId,
@@ -668,8 +645,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         result
     }
     fn map_binary(&mut self, op: BinaryOp, left: ValueId, right: ValueId, n: NodeId) -> ValueId {
-        // Private entry/index offsets fit the admitted block; counts stay within
-        // its capacity. These are recipe arithmetic, not source integer ops.
         let arithmetic = match op {
             BinaryOp::Add => Some(ArithOp::Add),
             BinaryOp::Sub => Some(ArithOp::Sub),
@@ -909,7 +884,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.block_params(join).first().copied()
     }
 
-    /// `advance`: one more Live entry. The entry's own `seq.push` moved `slots`.
     fn map_advance(&mut self, carrier: ValueId, entry: MapEntry, n: NodeId) -> Option<()> {
         let u = Ty::Scalar(Scalar::U64);
         let one = self.map_u64(1, n)?;
@@ -1050,8 +1024,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(entry)
     }
 
-    /// Entry `index` of the map at `header`, proven below `slots` and Live: a walk
-    /// into a Vacant entry's key or value traps first (§3.5 M2).
     pub(super) fn map_live_entry(
         &mut self,
         header: ValueId,
@@ -1069,7 +1041,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(entry)
     }
 
-    /// Entry `index` of the map at `header`, proven below `slots` (§3.5 M1).
     pub(super) fn map_entry_at(
         &mut self,
         header: ValueId,

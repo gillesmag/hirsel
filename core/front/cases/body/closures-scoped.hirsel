@@ -1,5 +1,3 @@
-// LANG-14/OWN-21: mutable captures refer to live slots and descriptors activate at calls.
-// Hand derivation: change base 4 to 6 while cb is inactive; two calls add 3 and 2 -> 11.
 // expect: run f() = 11
 // expect: run view_only(4) = 7
 fn invoke(cb: scoped fn(u64) -> u64, n: u64) -> u64 {

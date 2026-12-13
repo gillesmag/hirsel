@@ -1,5 +1,3 @@
-//! Several loop headers may spend a single entry charge by advancing the same
-//! private cursor. Its progress survives phase changes and failure transfers.
 use super::*;
 
 fn payment(
@@ -43,8 +41,6 @@ fn payment(
     Ok(None)
 }
 
-// A strict comparison with a saturated subtraction leaves this much room
-// for an addition, including the one unit implied by the comparison.
 fn room(f: &bulk::Facts<'_>, bound: ValueId, units: ValueId) -> Option<u64> {
     if bound == units {
         return Some(1);
@@ -117,8 +113,6 @@ fn writes_only_on_latches(
     Ok(initialized)
 }
 
-// The entry's normal terminator runs after payment. All earlier failure
-// transfers are conservatively treated as unpaid, including cleanup joins.
 fn paid_entries(
     b: &Body,
     charge: usize,

@@ -1,5 +1,3 @@
-//! Canonical release recipes, independent of the native toolchain.
-
 use crate::Identity;
 use crate::address::{Binding, Group, Member};
 use crate::decode::{Debit, DecodeError, DecodeResult};
@@ -14,8 +12,6 @@ const MAGIC: &[u8] = b"HIRRECIP\0\x10\x00";
 const NORMAL_FORM: u16 = crate::normal::VERSION;
 pub const HASH_DOMAIN: &str = "hirsel.release-recipe.v16";
 
-/// A source file an annex of the closure names, by its path, and the digest
-/// of its text. An annex site names only its file; the digest is the row's.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub struct SourceRow {
     pub path: std::sync::Arc<str>,
@@ -28,9 +24,6 @@ pub struct ObjectRef {
     pub len: u64,
 }
 
-/// A 1-member non-recursive group stored inline in the recipe rather than as a
-/// separate loose `ObjectKind::Group` file. Its PROG-10 `hash` is identical to
-/// `Group::hash(&Group { members: vec![Member { body, slots }] }.encode())`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct InlineGroup {
     pub hash: ContentHash,
@@ -71,8 +64,6 @@ impl InlineGroup {
 pub struct BodyRef {
     pub body: ObjectRef,
     pub annex: ObjectRef,
-    /// When `Some(i)`, both `body` and `annex` live inside `Recipe::packs[i]`
-    /// rather than as separate loose `Body` and `Annex` objects.
     pub pack: Option<u32>,
 }
 
@@ -90,7 +81,6 @@ impl BodyRef {
 pub struct ForeignTarget {
     pub target: String,
     pub archive: ObjectRef,
-    /// Declared system libraries for this archive row, in strictly ascending order bytewise.
     pub system: Vec<String>,
 }
 
@@ -102,15 +92,12 @@ pub struct ForeignFunction {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ForeignLeaf {
-    /// The module's definition path, ending with its last module component.
     pub module: DefPath,
     pub symbols: String,
     pub code: ForeignCode,
     pub functions: Vec<ForeignFunction>,
 }
 
-/// FFI-16: a native module's thread declaration and archive table, or a
-/// contained module's pinned bytes and its import table in guest order.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ForeignCode {
     Native {
@@ -135,9 +122,7 @@ pub struct GrantBinding {
     pub ordinal: u32,
     pub kind: GrantKind,
     pub values: Vec<String>,
-    /// For a reached Foreign interface, its archive for the recipe target.
     pub archive: Option<ObjectRef>,
-    /// For a configured Exec binding, the launch policy digest.
     pub policy: Option<ContentHash>,
 }
 
@@ -147,12 +132,8 @@ pub struct Launch {
     pub target: String,
     pub root_limit: u64,
     pub n_place: u64,
-    /// MAIN's Error payload is Exit, whose status the launcher returns.
     pub exit_status: bool,
-    /// The closure reaches `places.accept` (host operation 228), so the launcher
-    /// passes the run its `places` stream whatever its grants.
     pub accepts_place_links: bool,
-    /// A bounded Runner sizing receipt for this target and root.
     pub sizing: Option<Vec<u8>>,
     pub grants: Vec<GrantBinding>,
 }
@@ -166,7 +147,6 @@ pub struct Export {
     pub signature: ContentHash,
 }
 
-/// The closed member's PROG-10 address fixes its transitive code revision.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MemberBinding {
     pub identity: Identity,
@@ -294,40 +274,18 @@ impl Export {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Recipe {
-    /// In ascending name order, with exactly one Serve row named main.
     pub exports: Vec<Export>,
-    /// Multi-member or recursive groups stored as loose objects, in strictly
-    /// increasing hash order.
     pub groups: Vec<ObjectRef>,
-    /// 1-member non-recursive groups inlined in the recipe, in strictly
-    /// increasing hash order and disjoint from `groups`.
     pub inline_groups: Vec<InlineGroup>,
-    /// Zstd-compressed pooled closure chunks stored under `ObjectKind::Body`,
-    /// in strictly increasing hash order.
     pub packs: Vec<ObjectRef>,
-    /// In strictly increasing body hash order.
     pub bodies: Vec<BodyRef>,
-    /// Every file an annex of the closure names, in strictly increasing path
-    /// order.
     pub sources: Vec<SourceRow>,
-    /// The value objects of the computed constants the closure's constant
-    /// slots bind (PROG-10), in strictly increasing object hash order.
     pub values: Vec<ObjectRef>,
-    /// In strictly increasing order of the module identity encoding.
     pub foreign_modules: Vec<ForeignLeaf>,
-    /// In strictly increasing order of raw SHA-256.
     pub foreign_archives: Vec<ObjectRef>,
-    /// Whether the serve root unit's own unit-local closure reaches a native
-    /// foreign function (FFI-8 per-unit static opacity).
     pub root_reaches_native: bool,
-    /// Spawnable helper identities whose unit-local closure reaches a native
-    /// foreign function, in strictly increasing identity encoding order.
     pub opaque_spawns: Vec<Identity>,
-    /// The units' packages the installed toolchain supplied, in strictly
-    /// increasing order: where each package came from, which its name never
-    /// says. Only the toolchain's `runner@1` reads the place-only words.
     pub toolchain: Vec<PackageId>,
-    /// Installed checked product roots in strictly increasing digest order.
     pub prepared: Vec<ContentHash>,
     pub launch: Launch,
 }
@@ -364,13 +322,11 @@ fn ordered<T: Ord + Copy>(
 }
 
 impl ForeignLeaf {
-    /// FFI-9 hashes the thread byte followed by these rows without the row count.
     pub fn encode_archive_set(&self, bytes: &mut Vec<u8>) {
         bytes.push(self.thread() as u8);
         self.encode_archive_rows(bytes);
     }
 
-    /// Upper bound on bytes written by [`Self::encode_archive_set`], for admission budgets.
     pub fn archive_set_encoded_len(&self) -> usize {
         1 + self
             .targets()
@@ -385,7 +341,6 @@ impl ForeignLeaf {
             .sum::<usize>()
     }
 
-    /// Encode the archive rows without the row count.
     pub fn encode_archive_rows(&self, bytes: &mut Vec<u8>) {
         for row in self.targets() {
             text(bytes, &row.target);
@@ -397,7 +352,6 @@ impl ForeignLeaf {
         }
     }
 
-    /// A native module's thread declaration (`Any` for a contained module).
     pub fn thread(&self) -> ForeignThread {
         match self.code {
             ForeignCode::Native { thread, .. } => thread,
@@ -405,7 +359,6 @@ impl ForeignLeaf {
         }
     }
 
-    /// A native module's archive rows; a contained module has none.
     pub fn targets(&self) -> &[ForeignTarget] {
         match &self.code {
             ForeignCode::Native { targets, .. } => targets,
@@ -413,7 +366,6 @@ impl ForeignLeaf {
         }
     }
 
-    /// A contained module's pinned bytes.
     pub fn wasm(&self) -> Option<ObjectRef> {
         match self.code {
             ForeignCode::Native { .. } => None,
@@ -421,7 +373,6 @@ impl ForeignLeaf {
         }
     }
 
-    /// A contained module's import table.
     pub fn imports(&self) -> Option<&ContainedImports> {
         match &self.code {
             ForeignCode::Native { .. } => None,
@@ -525,7 +476,6 @@ impl ForeignLeaf {
             {
                 return Err(invalid("invalid foreign target"));
             }
-            // Target rows are ordered by the text's bytes, without the length.
             let text_end = start.len() - input.remaining().len();
             ordered(
                 &mut prev_target,
@@ -569,7 +519,6 @@ impl Recipe {
             .find(|export| export.is_serve() && export.name == "main")
     }
 
-    /// Identify obsolete objects by their old domain only to return Unsupported.
     pub fn obsolete_root(bytes: &[u8], root: ContentHash) -> bool {
         let domain = match bytes.get(..MAGIC.len()) {
             Some(b"HIRRECIP\0\x04\x00") => "hirsel.release-recipe.v4",
@@ -599,8 +548,6 @@ impl Recipe {
                 .any(|grant| grant.kind == GrantKind::Foreign)
     }
 
-    /// Encode a producer's recipe. The producer supplies the object and grant
-    /// lists in their canonical order.
     pub fn encode(&self) -> Vec<u8> {
         let mut bytes = MAGIC.to_vec();
         bytes.extend_from_slice(&NORMAL_FORM.to_le_bytes());
@@ -705,8 +652,6 @@ impl Recipe {
         ContentHash::of_parts(HASH_DOMAIN, [bytes])
     }
 
-    /// Decode the whole frame before exposing its ordered object lists.
-    /// Annexes are decoded against their corresponding bodies at admission.
     pub fn decode(bytes: &[u8], budget: &Debit<'_>) -> DecodeResult<Self> {
         let mut input = Read::new(bytes, MAGIC, budget)?;
         if u16::read(&mut input)? != NORMAL_FORM {

@@ -1,5 +1,3 @@
-// SEM-6/LANG-16: the frozen carrier and the loop head share one bound. Calls
-// that grow another List cannot change that carrier. Empty sources never read data.
 // expect: run consumed(0) = 0
 // expect: run consumed(5) = 2
 // expect: run consumed_strings() = 3
@@ -196,9 +194,6 @@ fn scan(early: bool) -> Result[u64, u64] {
     Ok(sum + guard.id)
 }
 
-// FAIL-12: an exit edge from a consuming loop finishes the drain and drops the List
-// before an outer owner whose finalizer fails; that failure edge cleans what is left
-// and never runs the finished drain again, which would read the dropped List.
 fn drained_exit(early: bool) -> u64 {
     match scan(early) {
         Ok(n) => n,
@@ -221,8 +216,6 @@ fn allowed_len(policy: Allow) -> u64 {
     total
 }
 
-// A List behind a shared node: the loop head's length read and the indexed carrier
-// deref name one place through the node.
 fn shared_lens(n: u64) -> u64 {
     let mut xs: List[String] = list.new()
     for _ in 0u64 .. n {

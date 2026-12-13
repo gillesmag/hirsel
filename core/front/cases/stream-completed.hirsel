@@ -1,9 +1,4 @@
 // expect: run go() = 333004
-// MEM-4: writer.last_completed views the last appended element in constant time,
-// writer.completed(w, i) walks i elements, and both are None where no complete element
-// is: before the first append and at the count. Elements are Num(4) and Str("abc"), so
-// last = 100 * 3 = 300, completed 0 = 4 and completed 1 (walked past the 9-byte Num) =
-// 300; the third element is 300 * 10 + 4 + 300 * 100 = 33004, read back after 3 * 100000.
 @compact(u16)
 type J = Null | Num(u64) | Str(Text) | Arr(IndexedSpan[J])
 

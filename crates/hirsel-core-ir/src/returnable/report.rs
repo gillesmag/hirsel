@@ -1,9 +1,6 @@
-//! The `HIRSEL_RETURNABLE_REPORT` text of an [`Applied`] pass.
-
 use super::Applied;
 use crate::*;
 
-/// A line per function that reaches an owned wait, for `HIRSEL_RETURNABLE_REPORT`.
 pub fn report(module: &Module, applied: &Applied) -> String {
     let name = |f: FuncId| {
         module.instances[module.functions[f.index()].instance.index()]

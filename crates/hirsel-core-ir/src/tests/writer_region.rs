@@ -1,4 +1,3 @@
-//! Published compact windows lend their bytes read-only.
 use super::*;
 use crate::decode::DecodeBudget;
 use crate::wf::{Error, RefusalKind};
@@ -127,8 +126,6 @@ fn writer_last_checks_the_region_and_element_at_the_call() {
     let checked =
         |text: &str| wf::module_with_budget(&parse(text).unwrap(), &DecodeBudget::built().debit());
     checked(source).unwrap();
-    // Declare a distinct region word in the caller and leave the operation's
-    // closed signature and the writer's original witness relation intact.
     let distinct = source
         .replace("inst n0", "sig g1 = (borrow view p0, borrow view p1, borrow view p1) -> () dest t0 keep (result from region 1, input 0 from region 1)\ninst n0")
         .replace("fn f0 = n0 g0", "fn f0 = n0 g1")

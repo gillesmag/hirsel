@@ -1,6 +1,3 @@
-// LANG-3 by hand: prefixes, separators, suffixes, MIN under negation, and an unsuffixed
-// number taking the expected type (LANG-11), also through an operator. Literal operands
-// are evaluated when checked (LANG-21): (1 + 2) * 3 = 9 and ~2 = 253 in u8.
 // expect: accept
 // expect: run min() = -128
 // expect: run hex() = 255

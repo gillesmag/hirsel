@@ -1,10 +1,6 @@
-//! Callable payloads use typed addresses, so a rigid generic call and its closed
-//! scalar instance have the same convention. Adapters retain FORM's task/status ABI.
 use super::calls::CallScratch;
 use super::*;
 
-/// The loan a by-address parameter of this source mode carries (crate docs of
-/// hirsel-core-ir, "Loans"). `bytes` parameters are `u64` values, never places.
 pub(crate) fn loan(mode: Mode) -> Loan {
     match mode {
         Mode::Mut => Loan::Mut,
@@ -13,16 +9,12 @@ pub(crate) fn loan(mode: Mode) -> Loan {
     }
 }
 
-/// The parameter a value carried as `ty` takes under `mode`: a taken pointer's
-/// ownership, a pointer lent for the call, or the scalar or vector itself.
 pub(crate) fn carried_param(mode: Mode, ty: Ty, pointees: &[Pointee]) -> Param {
     lent_param(loan(mode), ty, pointees)
 }
 
-/// [`carried_param`], under the loan a by-address parameter stated.
 pub(crate) fn lent_param(loan: Loan, ty: Ty, pointees: &[Pointee]) -> Param {
     match (loan, ty) {
-        // Taking a Region copies its handle. Only the lexical opener closes it.
         (Loan::Take, Ty::Ptr(pt))
             if pointees[pt.index()] == Pointee::Token(IrTokenKind::Region) =>
         {
@@ -83,9 +75,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         matches!(self.t.kind(ty), TyKind::Adt(d, _) if self.p.decls[d.index()].role == Some(Role::Region))
     }
 
-    // MEM-1 / OWN-3: a marked Region argument still names the same region.
-    // Only root substitution strips the mark; argument checking sees the original
-    // expression and enforces its mode, place and loan rules as usual.
     pub(super) fn region_argument_path(&self, mut n: NodeId) -> Option<NodeId> {
         loop {
             match self.kind(n) {
@@ -116,8 +105,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
     }
 
-    /// Call the callable `value` of type `ty` from a built-in form with argument values
-    /// already lowered (MEM-4 writers); its result value.
     pub(super) fn call_lowered(
         &mut self,
         ty: TyId,
@@ -155,7 +142,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         )
     }
 
-    /// [`Self::call_lowered`] whose callee steps on entry only for `Entry::Step`.
     pub(super) fn call_lowered_entry(
         &mut self,
         ty: TyId,
@@ -175,9 +161,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         )
     }
 
-    /// Call a lowered callable with an explicit failure successor.  Isolation uses
-    /// this to send the body's failure directly to its handler, before ordinary
-    /// enclosing cleanup runs.
     pub(super) fn call_lowered_fail(
         &mut self,
         ty: TyId,
@@ -196,7 +179,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         )
     }
 
-    /// Read a source value from its callable argument/result place.
     pub(super) fn read_carried(&mut self, at: AddressId, ty: TyId, n: NodeId) -> Option<ValueId> {
         let rep = match self.rep(ty) {
             Ok(rep) => rep,
@@ -371,8 +353,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 [self.e.module.functions[raw.index()].instance.index()]
             .clone();
             if descriptor_depends_on_enclosing == Some(true) {
-                // Each rigid adapter belongs to one template. Its closed key is
-                // chosen from the specialized target during materialization.
                 let enclosing = self.func.expect("a live body has a function row");
                 key.definition
                     .item_mut()
@@ -393,9 +373,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 }
             }
             None => {
-                // Closures are built in their own bodies. A second closure that
-                // reuses a generic adapter needs its template, or its instance
-                // names a row that no instance fills.
                 if let Some((row, template)) = self.e.callable_adapters.get(&(raw, signature)) {
                     if let Some(template) = template {
                         self.nested.insert(*row, template.clone());
@@ -407,9 +384,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let mut child = Cx::new(self.p, self.definition, self.e);
         let mut fd = self.fd.as_ref().clone();
         fd.params.clear();
-        // An item adapter closes the source function's generic arguments. Keeping
-        // the enclosing generic declaration here leaves a body-less generic row;
-        // a StaticFn described in a generic body then names no native body.
         if descriptor_depends_on_enclosing == Some(false) {
             fd.generics.clear();
             fd.has_region_parameters = false;
@@ -537,8 +511,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
         out.function
     }
-    /// The input a task of `fn(take x) -> r` takes: the function, then `x`;
-    /// with the function's type.
     pub(super) fn task_input_ty(&mut self, x: TyId, r: TyId) -> (TyId, TyId) {
         let callback = self.t.mk(TyKind::Fn(
             vec![(Mode::Take, x)],
@@ -549,8 +521,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         (self.t.mk(TyKind::Tuple(vec![callback, x])), callback)
     }
 
-    /// A task's entry into user code carries its own Step. The runtime and both
-    /// native task thunks only invoke this ordinary front-produced callable.
     pub(super) fn task_entry_adapter(
         &mut self,
         x: TyId,
@@ -575,8 +545,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         if let Some(place) = xrep.stored() {
             let at = self.address(AddressBase::Address(input), &[Step::Field(1)], place, n);
             match (xrep, value) {
-                // The input moves into the task's operand now: until the task takes
-                // it, cleanup drops it there, and a refusal hands it back from there.
                 (Rep::Place(id), Some(from)) => {
                     self.copy_to(at, from, id, n);
                     let at = self.pointer(at, n);
@@ -697,8 +665,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             if rep == Rep::None && mode != Mode::Mut {
                 continue;
             }
-            // #88: the callee signature already names the borrowed place, including
-            // scalar and Region value places. No declared payload row is derived here.
             let param = self.e.module.signatures[signature.index()].params[parameter];
             parameter += 1;
             match param {

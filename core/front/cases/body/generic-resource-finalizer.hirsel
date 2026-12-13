@@ -1,7 +1,4 @@
-// A generic resource type's finalizer is its template instantiated at each R[T] row,
 // run at each drop like any finalizer (FAIL-8): owners in reverse order, at u64, at u8
-// and at String, and from inside a generic body, where the row is R[T] until
-// materialization. The trace is each finalized resource's `id`.
 // expect: accept
 // expect: run one() = 7 trace 7
 // expect: run two() = 11 trace 6,5

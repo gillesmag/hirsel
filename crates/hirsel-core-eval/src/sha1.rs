@@ -1,4 +1,3 @@
-/// RFC 3174 sections 4 and 6.1. The evaluator always uses scalar rounds.
 pub(super) fn padded(h: &mut [u32; 5], data: &[u8]) {
     let (blocks, tail) = data.as_chunks::<64>();
     let mut padding = [0u8; 128];

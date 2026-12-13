@@ -1,18 +1,10 @@
-//! Destinations: the uninitialized place an aggregate value is made in, offered to
-//! the expression that makes it so no layer copies the value into it.
 use super::*;
 
-/// What an expression is checked against; every mismatch is LANG-11, at the innermost
-/// expression the expected type reached.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) struct Want {
     pub(super) ty: TyId,
-    /// An argument for a view parameter: a view of `ty` is also accepted (OWN-7).
     pub(super) view: bool,
-    /// The entire argument is a byte literal lent for the call, with no result borrowing it.
     pub(super) borrow_bytes: bool,
-    /// Number of success payloads expected by enclosing `?` operators. This
-    /// constrains neither Result/Option shape nor any propagated error type.
     pub(super) payload: u32,
 }
 pub(super) fn expect(ty: TyId) -> Option<Want> {
@@ -37,14 +29,10 @@ impl Want {
     }
 }
 
-/// A `bound bytes` or `bound steps` whose body is lowered before its type is known.
-/// The expression at `node` that makes an aggregate value of type `T` makes the
-/// bound's `Result[T, error]` in `built` and writes `T` into its case 0.
 #[derive(Clone, Copy)]
 pub(super) struct Wrapping {
     pub(super) node: NodeId,
     pub(super) error: TyId,
-    /// The payload type, the result place and its case 0 payload place.
     pub(super) built: Option<(TyId, AddressId, AddressId)>,
 }
 
@@ -69,9 +57,6 @@ impl Cx<'_, '_, '_> {
         }
     }
 
-    /// Copy the bytes of row `id` that `from` points at into place `to`, handing
-    /// them over as `transfer` says: a move, or a view that leaves their owner in
-    /// place.
     pub(super) fn copy_bytes_to(
         &mut self,
         to: AddressId,
@@ -83,9 +68,6 @@ impl Cx<'_, '_, '_> {
         if self.pointer_address(from) == Some(to) {
             return;
         }
-        // wf reads a `lend` copy's destination as its source's place too, so a
-        // pointer to it taken before the operand ran (a field destination) dies
-        // with what the operand wrote on the way. Take it again here.
         let info = &self.b.addresses[to.index()];
         let to = match (transfer, info.base, info.steps.len, info.ty) {
             (Transfer::Lend, AddressBase::Value(p), 0, ty) => match self.pointer_address(p) {
@@ -113,8 +95,6 @@ impl Cx<'_, '_, '_> {
         );
     }
 
-    // The enclosing recipe may describe the field as a carrier or holder.
-    // Its constructor uses the field value's own declared recipe.
     pub(super) fn field_destination(
         &mut self,
         base: AddressId,
@@ -134,9 +114,6 @@ impl Cx<'_, '_, '_> {
             .unwrap_or_else(|| self.new_slot(ty, n))
     }
 
-    /// The place the aggregate value of type `ty` (row `id`) made at `n` is written
-    /// to: the expression's destination, else the case 0 payload of the result of the
-    /// `bound` whose body it is, else a new slot.
     pub(super) fn result_place(&mut self, ty: TyId, id: TypeId, n: NodeId) -> AddressId {
         let place = PlaceTy::Declared(id);
         if let Some(to) = self

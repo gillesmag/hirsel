@@ -1,8 +1,3 @@
-// LANG-20: a constant whose initialiser calls a function, or names a computed
-// constant, is computed: its value is its initialiser's run, which every reader
-// reads. Values are worked by hand: 12 * 12 = 144; AREA + 1 = 145; crc32's
-// table entry 1 is 0x77073096 (1996959894) and entry 255 is 0x2d02ef8d
-// (755167117); Pair(3, 4) by fields; ((9, true)) by fields.
 // expect: accept
 // expect: run area() = 144
 // expect: run next() = 145

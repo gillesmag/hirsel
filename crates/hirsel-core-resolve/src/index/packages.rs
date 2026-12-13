@@ -1,4 +1,3 @@
-//! The package table: each package, its root module and its dependency rows.
 use super::*;
 
 impl NameIndex {
@@ -31,7 +30,6 @@ impl NameIndex {
         self.test_aliases.contains(&(package, name))
     }
 
-    /// The names `from`'s package gives the dependency that holds `module`.
     pub fn dependency_aliases(
         &self,
         from: ModuleId,
@@ -45,17 +43,13 @@ impl NameIndex {
             .filter(move |&&(_, d)| d == package)
             .map(|&(alias, _)| self.symbols.text(alias))
     }
-    /// LANG-7: the head a reader in `from`'s package writes before `module`'s path,
-    /// when the path needs one. A dependency is named by its alias in the reader's
-    /// package (`dep`, not the canonical `local/dep` name), and core's modules name
-    /// themselves, so `None` covers the package's own types and core's.
+    /// Returns `None` for the reader's own package and core modules.
     pub fn package_head(&self, from: ModuleId, module: ModuleId) -> Option<&str> {
         let package = self.module_package(module);
         if package == self.module_package(from) || Some(package) == self.core {
             return None;
         }
-        // A module of the reader's package wins a head of the same name, so an
-        // alias it shadows cannot spell this path.
+        // A local module shadows a dependency alias of the same name.
         let alias = self.dependency_aliases(from, module).find(|&name| {
             self.symbols
                 .find(name)
@@ -63,8 +57,6 @@ impl NameIndex {
         });
         Some(alias.unwrap_or_else(|| self.symbols.text(self.packages[package.0 as usize].short)))
     }
-    /// Whether `name` resolves as a dependency alias in `from`'s package
-    /// rather than a module of `from`'s own package.
     pub fn is_dependency_alias(&self, from: ModuleId, name: Symbol) -> bool {
         let package = self.module_package(from);
         self.child(self.packages[package.0 as usize].root, name)
@@ -125,7 +117,6 @@ impl NameIndex {
     pub fn package(&self, name: Symbol, version: Symbol) -> Option<PackageKey> {
         self.package_ids.get(&(name, version)).copied()
     }
-    /// Whether the installed toolchain supplied `package` to this compilation.
     pub fn supplied_by_toolchain(&self, package: &hirsel_core_ids::PackageId) -> bool {
         let Some((name, version)) = self
             .symbols
@@ -137,11 +128,9 @@ impl NameIndex {
         self.package(name, version)
             .is_some_and(|key| self.packages[key.0 as usize].toolchain)
     }
-    /// Whether `module`'s package requires a stated bound on each loop (LANG-16).
     pub fn stated_loops(&self, module: ModuleId) -> bool {
         self.packages[self.module_package(module).0 as usize].stated_loops
     }
-    /// Sets `p`'s dependencies, each with the alias its source names it by.
     pub fn set_dependencies(
         &mut self,
         p: PackageKey,

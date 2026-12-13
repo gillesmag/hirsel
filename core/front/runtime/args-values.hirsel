@@ -1,4 +1,3 @@
-// Native oracle: three arguments word, beta and empty; exit 0 with no output.
 pub fn main(argv: Args) -> Result[(), Exit] {
     if args.len(argv) != 3u64 {
         return Error(Exit(status: 1))

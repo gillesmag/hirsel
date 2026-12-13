@@ -1,4 +1,3 @@
-// An unanchored slot accepts an anchor-free replacement.
 // expect: accept
 fn captured_run() -> u64 {
     let mut n: u64 = 10

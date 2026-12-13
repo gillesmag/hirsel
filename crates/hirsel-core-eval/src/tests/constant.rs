@@ -1,13 +1,5 @@
-//! A constant's budget (MEM-34) on the pure core.
 use super::*;
 
-/// Bug: a constant's run is charged otherwise than MEM-34 says, or a root
-/// refusal reaches the run as a failure it can catch: the entry takes no step, a
-/// step or a `bound steps` reservation past the root bound, or an admission the
-/// root limit refuses, fails instead of stopping the run, or a bound the run made
-/// itself stops it. Or the engines disagree on where it stopped. `run constant
-/// [steps N] [limit N] [activations N]` lines are derived by hand beside their source; every
-/// engine, with the test-mode checks off and on, must give each one.
 pub(super) fn run(
     at: &str,
     m: &Module,
@@ -65,7 +57,6 @@ pub(super) fn run(
     }
 }
 
-/// A closed-list mark stops a pure run but lets a world run proceed.
 #[test]
 fn only_a_pure_run_stops_at_a_closed_function() {
     let m = load(
@@ -93,8 +84,6 @@ fn only_a_pure_run_stops_at_a_closed_function() {
 
 mod limits;
 
-/// HCFG-VALIDATE-1 admits a descriptor read in an embedded run, and LANG-20
-/// refuses it in a constant. A bodiless callable has no adapter on either route.
 #[test]
 fn revision_reads_and_bodiless_calls_obey_pure_admission() {
     use eval::pure::{Embed, Pure, run_embedded};

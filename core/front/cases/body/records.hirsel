@@ -1,10 +1,3 @@
-// Plain records are built in a new place (LANG-9, LANG-6), passed by address and
-// returned through the caller's destination (FORM calling convention), and their
-// scalar fields are read in place.
-// - y_of catches a field stored or read at another field's offset (u8 after u64).
-// - nested catches a field step that ignores the outer field's offset.
-// - snapshot catches a `let` reading a `let mut` slot by pointer instead of copying
-//   it: the slot is written again before q is read, so the aliased read gives 5.
 // expect: run y_of(300,7) = 7
 // expect: run x_of(300,7) = 300
 // expect: run nested(300,7) = 7

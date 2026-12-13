@@ -1,8 +1,3 @@
-// core.md "Literals", SEM-7: a string literal is a static String (capacity 0, nothing
-// admitted, so every run ends with used 0); `\u{..}` is UTF-8. Text order is bytewise over
-// unsigned bytes with a proper prefix first, also inside a record. Hand-derived: "\u{80}"
-// is C2 80, after "\x7f"; "\u{1f40f}" is F0 9F 90 8F, after C2 80; "\x41" is "A"; "" is
-// before everything.
 // expect: run lt(0,1) = true
 // expect: run lt(2,1) = false
 // expect: run lt(1,1) = false
@@ -80,7 +75,6 @@ fn viewed(x: u64) -> bool {
     }
 }
 
-// `string.is_empty(s)` is `string.byte_len(s) == 0`: only "" has no bytes.
 fn empty(x: u64) -> bool {
     string.is_empty(pick(x))
 }

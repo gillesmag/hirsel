@@ -1,4 +1,3 @@
-//! Word widths: the 16-, 32- and 64-bit integer reads of byte lists and Inline arrays.
 use super::*;
 
 impl Cx<'_, '_, '_> {
@@ -41,7 +40,6 @@ impl Cx<'_, '_, '_> {
         result
     }
 
-    /// SEM-4: keep the checked end and unsigned bound in one predicate.
     pub(super) fn require_word_range(
         &mut self,
         at: ValueId,
@@ -98,8 +96,6 @@ impl Cx<'_, '_, '_> {
         Some(self.word_order(loaded, ty, big_endian, n))
     }
 
-    /// SEM-4: the word width of an Inline byte array access, after its range
-    /// check; an array shorter than the word raises Bounds statically.
     pub(super) fn inline_word_range(
         &mut self,
         array: TyId,

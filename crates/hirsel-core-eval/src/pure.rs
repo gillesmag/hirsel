@@ -1,21 +1,14 @@
-//! A pure run (COMPTIME-DIRECTION 3.2): one call on the pure core with nothing
-//! under it, on the calling thread, the way a constant's initializer runs.
 use super::*;
 
-/// A pure run ends here without taking a guest failure edge.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PureStop {
-    /// The enclosing task retains its own failure or host stop.
     Enclosing,
     OutOfTime,
     Capacity,
     Activations,
     HostMemory,
-    /// The evaluator instruction guard, distinct from MEM-30 reference steps.
     Instructions,
-    /// An address formed through a null pointer (FAIL-15).
     Null,
-    /// A worklist frame mismatch or malformed runtime code invariant (`Code`).
     Code,
     Closed,
     Foreign,
@@ -23,7 +16,6 @@ pub enum PureStop {
     WorldHandle,
 }
 
-/// Admission requests made by a pure run embedded in another task.
 #[derive(Clone, Copy, Debug)]
 pub enum PureOperation {
     Enter(FuncId),
@@ -33,20 +25,12 @@ pub enum PureOperation {
     Cleanup,
 }
 
-/// The enclosing task keeps its own refusal in its ordinary failure channel.
-/// A frame reservation covers the function's registers, slots, return
-/// continuation and scratch. The caller supplies its price for the prepared
-/// function. Standalone computed constants use MEM-34 and have no enclosing task.
 pub trait PureScope {
-    /// Check the enclosing task before this operation. The task retains its
-    /// own step and capacity accounts. Frame storage is leased separately.
     fn admit(&self, operation: PureOperation) -> Result<(), EnclosingRefusal>;
     fn reserve(&self, workspace: PureWorkspace) -> Result<(), WorkspaceCapacity>;
     fn release(&self, workspace: PureWorkspace);
 }
 
-/// Logical evaluator workspace, priced by the enclosing caller independently
-/// of MEM-34 heap charges. A cleanup slot holds one pending traversal item.
 #[derive(Clone, Copy, Debug)]
 pub enum PureWorkspace {
     Frame(FuncId),
@@ -70,34 +54,19 @@ impl Drop for FrameReservation<'_> {
     }
 }
 
-/// What a pure run ended with.
 #[derive(Debug)]
 pub struct PureRun {
     pub outcome: Outcome<PureStop>,
-    /// The destination's bytes, when the result is an aggregate.
     pub destination: Option<Vec<u8>>,
-    /// The bytes a returned `String` or `FrozenBytes` holds (LANG-20's static
-    /// computed constants), read through its carrier before the run's storage ends.
     pub held_bytes: Option<Vec<u8>>,
-    /// The bytes charged to the run's limit when it ended.
     pub used: u64,
     pub peak_reserved: u64,
     pub steps: u64,
-    /// Executed IR instructions.
     pub instructions: u64,
-    /// The failure's chain, primary first: each cause's kind, message words,
-    /// site and PROG-3 detail.
     pub chain: Vec<String>,
-    /// The closed-list function ([`hirsel_core_ir::CLOSED`]) whose reach stopped
-    /// the run (`Outcome::Stopped(PureStop::Closed)`).
     pub reached: Option<&'static str>,
-    /// The bodiless (foreign) function whose call stopped the run
-    /// (`Outcome::Stopped(PureStop::Foreign)`).
     pub foreign: Option<FuncId>,
-    /// The calls from the entry to where the run stopped, or to the site of its
-    /// failure's primary cause, innermost first; empty when it returned.
     pub calls: Vec<FuncId>,
-    /// The host instructions retired on the caller during the run (G1).
     #[cfg(feature = "host-instructions")]
     pub host: u64,
 }
@@ -122,43 +91,26 @@ impl PureRun {
     }
 }
 
-/// What a pure run executes on.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Engine {
-    /// The flat engine (E3, COMPTIME-DIRECTION 3.2): what a pure run, and so a
-    /// constant's initializer, runs on.
     Flat,
-    /// The tree walker: the flat engine's differential oracle, for tests.
     #[cfg(any(test, feature = "map-observation"))]
     Tree,
 }
 
-/// How a pure run runs.
 #[derive(Clone, Copy, Debug)]
 pub struct PureInput {
-    /// The run's byte limit.
     pub limit: u64,
-    /// The run's call-depth bound.
     pub activations: usize,
-    /// The test-mode loan and role checks.
     pub checks: bool,
-    /// The run's executed-instruction budget; exhaustion stops the run with Instructions.
     pub instructions: u64,
     pub engine: Engine,
-    /// The run's map hash key; a fresh one when `None`.
     pub map_hash_key: Option<[u8; 16]>,
-    /// MEM-34: the run's root step bound. With one, the run is a constant's:
-    /// entering it takes a step, and a step past the root bound, a reservation
-    /// from it larger than it has left, or a refused admission against the root
-    /// limit stops the run (`OutOfTime`, `Capacity`), which nothing in it sees.
     pub steps: Option<u64>,
-    /// Price work at one step per unit, as a validation hook's schedule does,
-    /// instead of MEM-30's quanta.
     pub unit_work: bool,
 }
 
 impl PureInput {
-    /// The defining package's MEM-34 initializer bounds.
     pub fn constant(policy: hirsel_core_ids::ComptimeEnvelope) -> Self {
         Self {
             limit: policy.bytes,
@@ -184,9 +136,6 @@ impl Default for PureInput {
     }
 }
 
-/// A module ready for pure runs: its layouts, its layout constants resolved to
-/// them (`native_layout::resolve`) and its items' sites. A compiler evaluating
-/// constants prepares its module once and runs each initializer against it.
 pub struct PureModule<'a> {
     module: std::borrow::Cow<'a, Module>,
     recipes: Vec<RecipeRow>,
@@ -195,7 +144,6 @@ pub struct PureModule<'a> {
 }
 
 impl PureModule<'static> {
-    /// Prepare a module the run owns.
     pub fn owned(m: Module) -> Self {
         let recipes = compute(&m.types).expect("layouts");
         let module = hirsel_core_ir::native_layout::resolve(std::borrow::Cow::Owned(m), &recipes);
@@ -224,14 +172,10 @@ impl<'a> PureModule<'a> {
     }
 }
 
-/// Run `f` on the pure core alone: no scheduler, threads, network or provider,
-/// so a world operation or handle stops the run.
 pub fn run_pure(m: &PureModule<'_>, f: FuncId, args: &[u64], input: PureInput) -> PureRun {
     pure_root(m, f, args, &input, None, None, None)
 }
 
-/// Execute inside an enclosing task. An enclosing refusal is terminal and
-/// bypasses guest failure edges just as it does in the standalone executor.
 pub fn run_pure_scoped(
     m: &PureModule<'_>,
     f: FuncId,
@@ -246,16 +190,9 @@ pub fn run_pure_scoped(
     pure_root(m, f, args, &input, Some(scope), None, None)
 }
 
-/// A run embedded in a host reader (HCFG-VALIDATE-1): it installs its own
-/// arguments, its heap, frames and cleanup share one byte account, and it
-/// reads the run's memory once the run ends.
 pub(super) trait Embed<'m> {
-    /// The one account the run's storage and workspace are charged to.
     fn root(&self) -> Limit;
-    /// Place the arguments in the run's memory and return its argument words.
     fn install(&mut self, m: &mut Machine<'m, Pure<'m>>) -> Vec<u64>;
-    /// Read the run's memory after it returned, failed or stopped, with the
-    /// entry's result destination, if it has one.
     fn finish(&mut self, m: &Machine<'m, Pure<'m>>, destination: Option<u64>);
     fn cause_text<'a>(
         &self,
@@ -266,8 +203,6 @@ pub(super) trait Embed<'m> {
     }
 }
 
-/// Each function's HCFG-VALIDATE-1 activation price, `64 + 8 × values + 16 ×
-/// addresses + slots`; `None` for a function without a body.
 pub(super) fn frame_prices(prepared: &PureModule<'_>) -> Vec<Option<u64>> {
     let core = Core::default();
     let m = prepared.module.as_ref();
@@ -331,6 +266,7 @@ fn pure_root<'m>(
         let before = counter.read().unwrap();
         (counter, before)
     };
+    // Refuse before allocating a machine or copying arguments if parent admission fails.
     // An entry refused by the parent must not allocate a machine, install
     // module data or copy the caller's arguments.
     let mut entry_steps = 0;
@@ -476,10 +412,6 @@ fn pure_root<'m>(
 }
 
 impl<'m, H: Host<'m>> Machine<'m, H> {
-    /// The bytes the carrier at `at`, `f`'s result, holds when that result is a
-    /// `String` (`{data, length, capacity}`) or a `FrozenBytes` (`{data,
-    /// metadata, capacity}`, its length in the capacity word when the metadata's
-    /// low bit marks static storage, else the metadata halved).
     fn held_bytes(&self, f: FuncId, at: u64) -> Result<Option<Vec<u8>>, PureStop> {
         let signature = &self.m.signatures[self.m.functions[f.index()].signature.index()];
         let Some(ty) = signature.dest else {
@@ -520,31 +452,18 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
     }
 }
 
-/// The id of a constant's root step bound (MEM-34), which no `bound steps`
-/// scope's id reaches.
 pub(super) const ROOT_STEPS: u64 = u64::MAX;
 
-/// The host of a pure run: one task, no scheduler, threads, network or
-/// provider. A world operation or handle stops the run.
 pub(super) struct Pure<'m> {
     pub(super) lowered: &'m flat::Cache,
     pub(super) scope: Option<&'m dyn PureScope>,
     pub(super) pending: Option<FrameReservation<'m>>,
-    /// The run is a constant's (MEM-34): a refused root admission stops it.
     budget: bool,
-    /// Work takes one step per unit (`PureInput::unit_work`).
     unit_work: bool,
-    /// The run is a validation hook's or an evaluated guest's: `code.revision`
-    /// reads its descriptor (HCFG-VALIDATE-1), where a constant's run stops at
-    /// it as at every closed-list function (LANG-20).
     embedded: bool,
-    /// Optional host-call table for `hirsel eval`; always `None` on pure runs.
     pub(super) eval_host: Option<*mut (dyn crate::eval_host::EvalHost + 'm)>,
-    /// The closed-list function that stopped the run.
     reached: Option<u8>,
-    /// The foreign function that stopped the run.
     foreign: Option<FuncId>,
-    /// The activations, innermost first, when the primary cause was recorded.
     calls: Vec<FuncId>,
     stopped_calls: Option<Vec<FuncId>>,
 }
@@ -651,8 +570,6 @@ impl<'m> Host<'m> for Pure<'m> {
             }
             RtOp::StaticString => Ok(vec![a[0], 0]),
             RtOp::DropStaticStrings => Ok(vec![]),
-            // The reference copies every clone at its logical charge (MEM-24);
-            // a native engine may share a static carrier instead (MEM-28).
             RtOp::ShareStaticFrozen => Ok(vec![0]),
             RtOp::ByteCapacity { .. } => Ok(vec![a[0]]),
             RtOp::StaticFrozen => Ok(vec![a[0], hirsel_core_layout::FROZEN_STATIC_UNCHARGED]),

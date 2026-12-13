@@ -1,6 +1,3 @@
-// FORM #57: `char.to_u32` is the code point, and `char.from_u32` is Some exactly for a
-// Unicode scalar value (below the surrogates, above them, at most 0x10FFFF). Both were
-// calls to bodyless core functions that no engine could run.
 // expect: run go(0) = 233
 // expect: run go(1) = 55295
 // expect: run go(2) = 0

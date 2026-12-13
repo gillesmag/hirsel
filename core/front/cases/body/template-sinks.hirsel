@@ -9,8 +9,6 @@
 fn one_reservation() -> bool {
     let raw = b"\x00\xff"
     let mut out: Bytes = list.new()
-    // Twenty-four bytes fit the bound exactly. Separate growing appends
-    // would need to admit a replacement while the earlier backing is live.
     let wrote = bound bytes 24 {
         bytebuf.write(mut out, "0123456789\(raw):\(raw:x):123456")
     }

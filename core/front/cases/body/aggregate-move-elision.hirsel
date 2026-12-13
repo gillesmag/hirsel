@@ -1,4 +1,3 @@
-// A moved aggregate may keep its bytes where they are, but only while nothing can tell.
 // expect: accept
 // expect: run swapped() = 2010
 // expect: run reassigned_source() = 907
@@ -34,15 +33,12 @@ fn big(a: u64, b: u64) -> Big {
     Big(a: [a; 8], b: [b; 8])
 }
 
-// The literal reads the place it is assigned to: built in that place, the
-// second field would read the first field's new bytes.
 fn swapped() -> u64 {
     let mut x = big(10, 20)
     x = Big(a: x.b, b: x.a)
     x.a[0] * 100 + x.b[7]
 }
 
-// `moved` holds the old bytes of `source` after `source` is given a new value.
 fn reassigned_source() -> u64 {
     let mut source = big(7, 1)
     let mut moved = take source
@@ -58,7 +54,6 @@ fn edit_and_read(take mine: Inline[u64, 8], theirs: Inline[u64, 8]) -> u64 {
     theirs[0] * 1000 + edited[0]
 }
 
-// A copyable value is taken from a place the same call still views.
 fn taken_and_viewed() -> u64 {
     let both = [3u64; 8]
     edit_and_read(both, both)
@@ -74,7 +69,6 @@ fn same(x: Big, y: Big) -> bool {
     equal
 }
 
-// A pair built from moved temporaries equals one built from fresh values.
 fn literal_matches_copy() -> u64 {
     let mut first = big(4, 5)
     first.a[3] = 44
@@ -103,7 +97,6 @@ fn apply(mut h: Holder, body: scoped[view] fn(mut Wrap) -> u64) -> u64 {
     result
 }
 
-// The state leaves its holder, crosses a callable inside a wrapper and returns.
 fn through_callable() -> u64 {
     let mut h = Holder(state: Some(big(1, 2)), n: 40)
     let got = apply(
@@ -124,13 +117,11 @@ fn rebuild(take x: Big) -> Big {
     Big(a: take b, b: take a)
 }
 
-// A destructured value is rebuilt with its fields crossed.
 fn rebuilt() -> u64 {
     let r = rebuild(big(30, 50))
     r.a[1] * 100 + r.b[1]
 }
 
-// The payload is moved out, edited and put back; the case is read again.
 fn payload_then_case() -> u64 {
     let mut slot = Some(big(6, 1))
     let Some(take inner) = replace(mut slot, None) else {
@@ -156,7 +147,6 @@ fn step(take x: Big) -> Big {
     next
 }
 
-// Each round moves the value through a temporary that the next round reuses.
 fn looped() -> u64 {
     let mut current = big(0, 1)
     let mut i = 0u64
@@ -179,7 +169,6 @@ scoped type Outer {
     n: u64
 }
 
-// A scoped literal reads the place it is assigned to, as an own one does.
 fn scoped_swapped() -> u64 {
     let source = big(1, 2)
     let mut f = Frame(input: view source, a: [10u64; 8], b: [20u64; 8])
@@ -187,7 +176,6 @@ fn scoped_swapped() -> u64 {
     f.a[0] * 100 + f.b[7] + f.input.b[3]
 }
 
-// A scoped record moves into a wrapper and out again, keeping its view.
 fn scoped_unwrapped() -> u64 {
     let source = big(5, 6)
     let f = Frame(input: view source, a: [1u64; 8], b: [2u64; 8])

@@ -1,7 +1,6 @@
 use super::*;
 
 impl Program<'_> {
-    /// LANG-7 constant heads and explicit projections read the published field.
     pub(crate) fn constant_field(
         &self,
         from: ModuleId,
@@ -62,8 +61,6 @@ impl Program<'_> {
 }
 
 impl ConstCx<'_, '_> {
-    /// An index is a `u64`, or a `u8`, `u16` or `u32` zero-extended to it (LANG-21);
-    /// a literal operand takes `u64`.
     pub(super) fn index(&mut self, mut n: NodeId, active: bool) -> Option<ConstValue> {
         let item = self.p.item(self.at);
         while item.tree.node(n).kind == NodeKind::Group {
@@ -84,8 +81,6 @@ impl ConstCx<'_, '_> {
             _ => self.mismatch(n, "an index is an unsigned integer"),
         }
     }
-    /// An unsuffixed number, or `-`, `~`, a binary operator or parentheses over only
-    /// those (LANG-21).
     fn literal_operand(&self, n: NodeId) -> bool {
         let item = self.p.item(self.at);
         let node = item.tree.node(n);

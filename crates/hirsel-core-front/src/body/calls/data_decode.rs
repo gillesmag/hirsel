@@ -1,12 +1,8 @@
-//! A data witness captures one concrete construction, including native field
-//! offsets and niche tags. No function from an executable codec is consulted.
 use super::*;
 use crate::FieldDecl;
 use hirsel_data::guest::{Construction, Field, Hook, Node, Plan};
 
 impl Cx<'_, '_, '_> {
-    /// A call of a `std.data` function the front lowers or checks itself: the
-    /// witness and decode operations, and the literal selector of a place.
     pub(super) fn data_call(
         &mut self,
         f: usize,
@@ -87,8 +83,6 @@ impl Cx<'_, '_, '_> {
         let mut nodes = Vec::new();
         let mut seen = HashMap::default();
         let result_row = self.data_node(output, &mut nodes, &mut seen, n)?;
-        // HCFG-VALIDATE-1: each hooked nominal's argument rows, and the rule
-        // image entry naming its hook, in descriptor order.
         let mut hooks = Vec::new();
         let mut entries = Vec::new();
         for i in schema.hooks() {
@@ -99,7 +93,6 @@ impl Cx<'_, '_, '_> {
             }
             let decl = &self.p.decls[d.index()];
             let Some(hook) = decl.validate_hook().and_then(|hook| hook.function) else {
-                // The authored descriptor includes hooks rejected at declaration checking.
                 self.inherited_refusal = true;
                 self.halt();
                 return None;
@@ -150,8 +143,6 @@ impl Cx<'_, '_, '_> {
         Some(ptr)
     }
 
-    /// The witness's rule image: a computed constant the driver builds from
-    /// the hooks `entries` name (`hirsel_core_driver::validation::RULES`).
     fn rule_image(
         &mut self,
         root: &DefPath,
@@ -174,12 +165,6 @@ impl Cx<'_, '_, '_> {
         self.computed_bytes(data, string, false, n)
     }
 
-    /// HCFG-VALIDATE-1: check the literal selector of `data.path` or
-    /// `data.path_at` against `root`, the type the sink validates. A selector
-    /// is dot-separated steps from the hook's occurrence: a field name, a case
-    /// name followed by a payload field name or slot, a tuple slot, or `[]`
-    /// for the list element or map value whose ordinal the call supplies. An
-    /// option is entered without a step. The empty selector is the occurrence.
     fn data_selector(&mut self, root: TyId, selector: NodeId, ordinals: usize) {
         let text = self
             .string_literal_bytes(selector)

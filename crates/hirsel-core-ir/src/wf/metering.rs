@@ -1,5 +1,3 @@
-//! Check the control flow that can run between successful charges. A failed
-//! Step has paid nothing, so its failure edge stays in this graph.
 use super::*;
 
 mod bulk;
@@ -8,45 +6,28 @@ mod repeat;
 pub(crate) use repeat::fixed_fill;
 mod scopes;
 
-/// How far the cycle law looks between successful charges.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, PartialOrd, Ord)]
 pub enum Cycles {
     Off,
-    /// Cycles whose blocks hold only scalar arithmetic, comparisons,
-    /// conversions and markers; any other instruction ends the scan.
     Scalar,
-    /// Cycles inside the module through any instruction kind, following
-    /// direct calls to local bodies.
     Local,
-    /// `Local`, plus re-entry through opaque calls, drops and runtime calls.
     Reentrant,
 }
 
-/// The metering laws, each switchable alone so admission can enforce exactly
-/// the ones the closed products satisfy.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Checks {
     pub cycles: Cycles,
-    /// Each counted repeat follows the matching COPY or COLUMNS_FILL charge.
     pub repeats: bool,
-    /// `rt.zero_bytes` follows a matching COPY precharge.
     pub zero_bytes: bool,
-    /// Explicit `copy` and `move` follow a matching COPY precharge.
     pub copies: bool,
-    /// `alloc` and `grow` follow a matching COPY precharge; growth moves none.
     pub allocations: bool,
-    /// `rt.compare_bytes` follows a precharge of both operand sizes.
     pub comparisons: bool,
-    /// CRC, SHA block and XXH3 stripe kernels follow their table precharge.
     pub kernels: bool,
-    /// `rt.xxh3_short` has a constant length within its short range.
     pub short_hashes: bool,
-    /// Local step scopes balance on every success and failure transfer.
     pub scopes: bool,
 }
 
 impl Checks {
-    /// The laws release admission enforces.
     pub const ADMISSION: Self = Self {
         cycles: Cycles::Scalar,
         repeats: true,
@@ -58,7 +39,6 @@ impl Checks {
         short_hashes: false,
         scopes: false,
     };
-    /// Every law.
     pub const STRICT: Self = Self {
         cycles: Cycles::Reentrant,
         repeats: true,
@@ -70,7 +50,6 @@ impl Checks {
         short_hashes: true,
         scopes: true,
     };
-    /// No law; enable fields one at a time.
     pub const NONE: Self = Self {
         cycles: Cycles::Off,
         repeats: false,
@@ -88,17 +67,14 @@ pub fn module(m: &Module) -> R {
     module_with_budget(m, &crate::decode::DecodeBudget::built().debit()).map_err(|e| e.to_string())
 }
 
-/// Verify canonical CoreIR with the metering laws active at admission.
 pub fn metering_with_budget(m: &Module, budget: &Debit<'_>) -> Result<(), Error> {
     metering_checks_with_budget(m, budget, Checks::ADMISSION)
 }
 
-/// Verify canonical CoreIR, refusing cycles whose bound cannot be proved locally.
 pub fn metering_strict_with_budget(m: &Module, budget: &Debit<'_>) -> Result<(), Error> {
     metering_checks_with_budget(m, budget, Checks::STRICT)
 }
 
-/// Verify canonical CoreIR with the chosen metering laws.
 pub fn metering_checks_with_budget(
     m: &Module,
     budget: &Debit<'_>,
@@ -125,13 +101,10 @@ pub fn metering_checks_with_budget(
     check(m, budget, checks)
 }
 
-/// Recheck a compiler-transformed body after its canonical module was verified.
 pub fn specialized_module(m: &Module) -> R {
     specialized_unit(m, &crate::extent::ViewImports::new())
 }
 
-/// Verify a batch of candidate bodies against `m`, sharing one layout table.
-/// Returns the indices of bodies that failed well-formedness.
 pub(crate) fn check_bodies<'a>(
     m: &Module,
     bodies: impl IntoIterator<Item = (SigId, &'a Body)>,
@@ -149,7 +122,6 @@ pub(crate) fn check_bodies<'a>(
     failed
 }
 
-/// Recheck a separately emitted unit against its resolved dependency contracts.
 pub fn specialized_unit(m: &Module, imported: &crate::extent::ViewImports) -> R {
     #[cfg(test)]
     super::guard_kill::record(m, None);
@@ -275,9 +247,6 @@ fn check(module: &Module, budget: &Debit<'_>, checks: Checks) -> Result<(), Erro
                     }
                     _ => {}
                 }
-                // The scalar rule rejects a cycle only when every traversed
-                // instruction is known to do no metered work. Open calls and
-                // storage operations still need the wider proof.
                 if checks.cycles == Cycles::Scalar
                     && !matches!(
                         inst,
@@ -348,8 +317,6 @@ fn check(module: &Module, budget: &Debit<'_>, checks: Checks) -> Result<(), Erro
     if removed == size {
         return Ok(());
     }
-    // Name the first body block left in the graph: it lies on a cycle or
-    // downstream of one.
     let left = incoming.iter().position(|&n| n != 0).unwrap_or(external);
     let at = entries
         .iter()

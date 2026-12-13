@@ -122,9 +122,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(self.pointer(to, n))
     }
 
-    /// Write the static FrozenBytes over static byte carrier `from` into `to`:
-    /// `{data, meta, len}`, where `meta` is the static tag or a loaded image's
-    /// literal owner (`RtOp::StaticFrozen`). It allocates nothing.
     pub(in crate::body) fn static_frozen(
         &mut self,
         from: AddressId,

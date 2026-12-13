@@ -1,4 +1,3 @@
-// A direct provider handle travels as one u64 through the adapter payload.
 // expect: run checked(17) = 17
 // expect: run captured(23) = 23
 fn identity(d: Dir) -> Dir {

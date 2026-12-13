@@ -1,6 +1,4 @@
-// Region anchors constrain lifetime; an instance key names its published layout row.
 // expect: run texts() = 70707
-// Reduced from ordered-stable's code[T] so ordering support is independent.
 fn code[T: ordered](a: T, b: T) -> u64 {
     7
 }

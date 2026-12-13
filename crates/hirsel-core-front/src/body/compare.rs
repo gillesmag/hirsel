@@ -1,16 +1,7 @@
-//! SEM-7 equality and order of values carried as places: tuples, records and variants
-//! (Option and Result among them), `String` and `List[u8]` bytewise, and a view by its
-//! payload. Order is lexicographic,
-//! fields in declaration order, variants by declaration ordinal then payload. The
-//! comparison walks both places once, leaving at the first component that differs, with
-//! the ordering -1, 0 or 1 as the join's parameter; `l op r` is then `ordering op 0`.
 use super::*;
 use hirsel_core_ir::{ArithMode, ArithOp};
 
 impl<'c, 'a> Cx<'c, 'a, '_> {
-    /// `l op r` for two values of type `t`, each a pointer to its place (or, for a view,
-    /// to its referent). Err names the component type not built yet; nothing is emitted
-    /// then.
     pub(super) fn compare_places(
         &mut self,
         t: TyId,
@@ -23,8 +14,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             TyKind::View(x) => *x,
             _ => t,
         };
-        // The inline closed walk handles common native records and strings.
-        // All other shapes share the same published recipe helpers as rigid types.
         let derived = has_param(&self.t, t) || self.comparable(t, 0).is_err();
         if derived {
             self.charge_derived(t, l, r, n);
@@ -59,7 +48,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             return Ok(None);
         }
         let Some(place) = self.place_of(t, n) else {
-            // Unit components: always equal.
             let eq = matches!(op, CompareOp::Eq | CompareOp::Le | CompareOp::Ge);
             return Ok(self.konst(Ty::Scalar(Scalar::Bool), u64::from(eq), n));
         };
@@ -81,8 +69,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Ok(Some(result))
     }
 
-    /// The ordering -1, 0 or 1 of two places of type `t`: one walk, leaving at the
-    /// first component that differs (`eq_only`: telling equal from not only).
     fn walk_places(
         &mut self,
         t: TyId,
@@ -105,9 +91,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.block_params(join)[0]
     }
 
-    /// `order.compare(l, r)` at `t`: the `Order` that `<` decides, from one ordering of
-    /// the two values (core.md, Order). Scalars and values carried as their word
-    /// compare as `<` and `>` do; every other type is walked once.
     pub(super) fn order_compare(
         &mut self,
         t: TyId,
@@ -162,8 +145,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.order_of(left, right, id, result, n)
     }
 
-    /// Ok when every component of `t` is built: scalars, unit, tuples, records and
-    /// variants of them, and views of those.
     fn comparable(&mut self, t: TyId, depth: u32) -> Result<(), &'static str> {
         const NOT: &str = "comparison of this type is not built";
         if depth > 64 {
@@ -200,8 +181,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
     }
 
-    /// The place a value of `t` occupies; None for unit, and for a type not built,
-    /// whose gap is named here rather than compared as unit (FORM #120).
     fn place_of(&mut self, t: TyId, n: NodeId) -> Option<PlaceTy> {
         match self.rep_at(t, n)? {
             Rep::None => None,
@@ -210,8 +189,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
     }
 
-    /// Compare the places `a` and `b` of type `t`; a difference jumps to `join` with
-    /// the ordering, equality falls through in the current block.
     fn walk(
         &mut self,
         a: AddressId,
@@ -233,9 +210,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 );
                 self.scalars(x, y, join, eq_only, n);
             }
-            // An anchored value is held like its type (MEM-6).
             TyKind::Anchored(x, _) => self.walk(a, b, x, join, eq_only, n),
-            // A view is its type's own bytes (FORM #56).
             TyKind::View(x) => self.walk(a, b, x, join, eq_only, n),
             TyKind::Tuple(xs) => {
                 for (i, x) in xs.into_iter().enumerate() {
@@ -277,8 +252,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 self.scalars(x, y, join, eq_only, n);
             }
             TyKind::Adt(d, args) => {
-                // A region value's place holds its block pointer; its fields, which
-                // SEM-7 compares, are in the block (MEM-5, FORM #115).
                 let (a, b) = match self.rep(t) {
                     Ok(Rep::Place(id)) if self.e.by_block(id) => (
                         self.fields_of(AddressBase::Address(a), id, n),
@@ -394,8 +367,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
     }
 
-    /// `String`, `Bytes` and `List[u8]`: ordered bytewise by `rt.compare_bytes` (SEM-7,
-    /// FORM "Strings and literals").
     fn text_like(&self, t: TyId) -> bool {
         match self.t.kind(t) {
             TyKind::Adt(d, args) => match self.p.decls[d.index()].role {
@@ -407,19 +378,15 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
     }
 
-    /// `Unique` and `Site`: `key` values of one u64 word (core.md "Core types"), equal
-    /// exactly when their words are.
     pub(super) fn word_like(&self, t: TyId) -> bool {
         matches!(self.t.kind(t), TyKind::Adt(d, _)
             if matches!(self.p.decls[d.index()].role, Some(Role::Unique | Role::Site | Role::StaticFn)))
     }
 
-    /// `Text`: its bytes are compared like a `String`'s (SEM-7).
     fn is_text(&self, t: TyId) -> bool {
         matches!(self.t.kind(self.bare(t)), TyKind::Adt(d, _)
             if self.p.decls[d.index()].role == Some(Role::Text))
     }
-    /// The data pointer and length of the byte carrier at `at`.
     fn carrier(&mut self, at: AddressId, n: NodeId) -> [ValueId; 2] {
         let PlaceTy::Declared(carrier) = self.b.addresses[at.index()].ty else {
             unreachable!("a byte carrier is a declared sequence row")
@@ -430,8 +397,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             self.carrier_word(header, carrier, SeqWord::Len, n),
         ]
     }
-    /// The bytes and length of the `Text` whose locator is at `at`: its W-wide length
-    /// is followed by its bytes.
     fn text_bytes(&mut self, at: AddressId, n: NodeId) -> Option<[ValueId; 2]> {
         let header = self.pointer(at, n);
         let (blob, at, w) = self.locator(header, n)?;
@@ -455,11 +420,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.start(join);
         Some([self.block_params(join)[0], len])
     }
-    /// Two byte runs: `rt.compare_bytes` over their data and lengths; a nonzero
-    /// ordering jumps to `join` with it.
     fn bytes(&mut self, a: [ValueId; 2], b: [ValueId; 2], join: BlockId, n: NodeId) {
         if self.steps_in_source {
-            // MEM-30 work steps: both runs' bytes, before they are compared.
             let (both, _) = self.list_arith(ArithOp::Add, ArithMode::Wrapping, a[1], b[1], n);
             if self
                 .charge_work(hirsel_core_ids::work_steps::table::COPY, both, n)
@@ -534,7 +496,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.walk(fa, fb, x, join, eq_only, n);
     }
 
-    /// Two scalars: unequal jumps to `join` with 1 (or, ordered, -1 when `x < y`).
     fn scalars(&mut self, x: ValueId, y: ValueId, join: BlockId, eq_only: bool, n: NodeId) {
         let ord = Ty::Scalar(Scalar::I8);
         let tests: &[(CompareOp, u64)] = if eq_only {
@@ -570,11 +531,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
     }
 
-    /// MEM-30 work steps of a comparison by derived glue, taken in user code
-    /// before it: the logical size of `t` plus one, and, when `t` is a `List`,
-    /// the shorter length times its element's logical size plus one, at the
-    /// walk quantum. Core source takes none: a Map's probes compare keys a
-    /// number of times its hash key decides (CAP-8).
     fn charge_derived(&mut self, t: TyId, l: Option<ValueId>, r: Option<ValueId>, n: NodeId) {
         if !self.steps_in_source || !self.live() {
             return;

@@ -1,5 +1,3 @@
-//! Append a slice, charging its bytes before copying and publishing its length. Without
-//! `grow` the caller has proved the spare capacity holds it (`within.rs`).
 use super::*;
 
 impl Cx<'_, '_, '_> {

@@ -1,4 +1,3 @@
-// LANG-17. Each literal kind has a matching and a differing input in each shape.
 // expect: accept
 // expect: run top(0) = true
 // expect: run top(1) = false

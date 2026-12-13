@@ -1,13 +1,7 @@
-//! Stale borrows and counted uniqueness (COREIR-OWNERSHIP-AND-LIFETIMES §3.1, §3.4,
-//! §3.7): a borrowed pointer dies with the place it borrows, a word holding one is
-//! not loaded after that place dies, a borrow through a `view` is never written
-//! through, and a counted payload is written only while its node has one holder.
-
 use super::*;
 use crate::decode::DecodeBudget;
 use crate::wf::{Error, RefusalKind};
 
-/// The ownership refusal `wf` gives the body loaded as `name`, and its block.
 fn refusal(name: &str, text: &str) -> Result<(), (RefusalKind, Option<u32>)> {
     match wf::module_with_budget(&load(name, text), &DecodeBudget::built().debit()) {
         Ok(()) => Ok(()),
@@ -23,8 +17,6 @@ pointee p0 = node box t0
 inst n0 = app@1/main/f [] []
 "#;
 
-/// Bug (a): a `Bits` read of a box word borrows the box; once the holder is dropped
-/// the box is freed, and a read through the borrow reads a freed block.
 #[test]
 pub(super) fn a_borrow_of_a_dropped_box_is_stale() {
     let body = |order: &str| {
@@ -60,8 +52,6 @@ pointee p1 = place u64
 inst n0 = app@1/main/f [] []
 "#;
 
-/// Bug (b): `grow` moves a carrier's elements to a new block and frees the old one;
-/// a pointer to an element taken before it points into the freed block.
 #[test]
 pub(super) fn a_pointer_into_a_grown_carrier_is_stale() {
     let body = |order: &str| {
@@ -100,7 +90,6 @@ b2:
     );
 }
 
-/// A region token copied into a scoped field still belongs to the opener.
 #[test]
 pub(super) fn a_non_taking_word_holds_its_region_token() {
     let body = |actions: &str| {
@@ -135,8 +124,6 @@ b0:
     );
 }
 
-/// Bug (c): a frame word keeps a pointer to a slot past the slot's storage; loading
-/// it after `dead` gives a pointer to storage another slot may reuse.
 #[test]
 pub(super) fn a_word_holding_a_pointer_to_a_dead_slot_is_stale() {
     let body = |order: &str| {
@@ -176,8 +163,6 @@ b0(v0: u64):
         refusal("live_slot", &body(&format!("{load}{dead}"))),
         Ok(())
     );
-    // The word is written again, with a pointer to a slot that stays live, before
-    // the first slot dies: it no longer holds the borrow the `dead` ends.
     let rewritten = r#"core v1
 type t0 = scoped "app@1/main/View" { p: ptr p0 }
 pointee p0 = place u64
@@ -215,7 +200,6 @@ b0(v0: u64):
 }
 "#;
     assert_eq!(refusal("rewritten_word", rewritten), Ok(()));
-    // The pointer itself, not a word holding it, outlives the slot.
     let direct = |order: &str| {
         format!(
             r#"core v1
@@ -247,8 +231,6 @@ b0(v0: u64):
     );
 }
 
-/// Bug (d): `set_case` gives a variant place another case, whose bytes overlay the
-/// old case's fields; a pointer to an old case field now reads the new case.
 #[test]
 pub(super) fn a_pointer_to_an_overwritten_case_field_is_stale() {
     let body = |order: &str| {
@@ -286,14 +268,11 @@ b0(v0: u64):
         refusal("same_case", &body(&format!("{read}{reset}"))),
         Ok(())
     );
-    // Setting the case the borrow is in again writes only the tag, even where the
-    // body sets another case elsewhere.
     let again = "  set_case a0, 1\n";
     assert_eq!(
         refusal("case_again", &body(&format!("{again}{read}{reset}"))),
         Ok(())
     );
-    // Behind a box the drop flow tracks no place: the case kill alone ends the borrow.
     let boxed = |order: &str| {
         format!(
             r#"core v1
@@ -332,8 +311,6 @@ b2:
         refusal("boxed_same_case", &boxed(&format!("{read}{reset}"))),
         Ok(())
     );
-    // A borrow walked down a chain may be any link, but never lies in the place it
-    // points at: a `set_case` through it ends no borrow it is.
     let chain = r#"core v1
 type t0 = own "app@1/main/Chain" | Nil { } | Link { 0: u64, 1: box t0 }
 pointee p0 = place t0
@@ -375,8 +352,6 @@ sig g0 = (&mut t1, u64) -> ()
 inst n0 = app@1/main/f [] []
 "#;
 
-/// A body writing payload field 1 of the node `v0`'s holder word holds, after
-/// `before`, in the block `try_unwrap`'s true edge enters when `unwrap`.
 fn payload_write(before: &str, unwrap: bool) -> String {
     let write = format!("  address a1\n{before}  store a1, v1\n  return\n");
     let body = if unwrap {
@@ -396,8 +371,6 @@ b0(v0: ptr(place t1), v1: u64):
     )
 }
 
-/// Bug (e): another holder of an `Rc` sees its payload frozen; a write with no
-/// uniqueness test changes it under them.
 #[test]
 pub(super) fn a_counted_payload_written_without_try_unwrap_is_shared() {
     assert_eq!(
@@ -407,8 +380,6 @@ pub(super) fn a_counted_payload_written_without_try_unwrap_is_shared() {
     assert_eq!(refusal("unique", &payload_write("", true)), Ok(()));
 }
 
-/// Bug (f): `share` after the uniqueness test makes a second holder; a write after
-/// it changes the payload that holder sees.
 #[test]
 pub(super) fn a_counted_payload_shared_after_try_unwrap_is_shared() {
     let share = "  v4: ptr p0 = share v2 rc\n";
@@ -424,8 +395,6 @@ pub(super) fn a_counted_payload_shared_after_try_unwrap_is_shared() {
     assert_eq!(refusal("shared_after", &after), Ok(()));
 }
 
-/// Bug (g): a pointer read out of a `view` parameter's place is a shared borrow; a
-/// write through it changes what the caller lent read-only.
 #[test]
 pub(super) fn a_pointer_read_from_a_view_is_not_written_through() {
     let body = |loan: &str, access: &str| {
@@ -456,8 +425,6 @@ b0(v0: ptr(place t0), v1: u64):
     assert_eq!(refusal("mut_write", &body("mut", write)), Ok(()));
 }
 
-/// Bug (h): a `lend` copy holds the source's box word; once the source gives the
-/// box up, walking the copy's word reads a freed block.
 #[test]
 pub(super) fn a_lent_copy_of_a_given_up_box_is_stale() {
     let body = |order: &str| {
@@ -496,8 +463,6 @@ b0(v0: ptr(place t1)):
     );
 }
 
-/// Bug (i): a borrow of a whole place outlives a drop of its field; a walk through
-/// it to that field reads what the drop cleaned.
 #[test]
 pub(super) fn a_walk_through_a_borrow_to_a_dropped_field_is_refused() {
     let body = |order: &str| {
@@ -537,8 +502,6 @@ b0(v0: ptr(place t3)):
         refusal("live_field", &body(&format!("{read}{drop}"))),
         Ok(())
     );
-    // The box word the dropped field lies behind is not the field: taking it and
-    // freeing its block reaches no dropped byte.
     let taken = r#"core v1
 type t0 = own "app@1/main/Leaf" { x: u64 }
 type t1 = own "app@1/main/Holder" { b: box t0 }
@@ -567,8 +530,6 @@ b0(v0: ptr(place t3)):
     assert_eq!(refusal("taken_word", taken), Ok(()));
 }
 
-/// Bug (j): a `pointer` into an owner's block dies when the owner gives the block up;
-/// a read through it after the `free` reads a freed block.
 #[test]
 pub(super) fn a_pointer_into_a_freed_block_is_stale() {
     let body = |order: &str| {
@@ -599,8 +560,6 @@ b0(v0: ptr p0):
         refusal("live_block", &body(&format!("{read}{free}"))),
         Ok(())
     );
-    // The owner moves to another block's parameter before the `free`; the pointer
-    // still borrows the block that parameter now owns.
     let given = |order: &str| {
         format!(
             "{BOX}pointee p1 = place u64
@@ -635,10 +594,6 @@ type t0 = scoped "Span" { data: view seq u64 }
 inst n0 = core@1/m/probe [] []
 "#;
 
-/// Bug (R1): a carrier install tied nothing to the block, so a view of a freed
-/// block was read and written. The body is the evaluator's
-/// `retired_blocks_keep_stale_read_write_and_free_faults`, which runs it unchecked
-/// to `use of a freed block`.
 #[test]
 pub(super) fn a_view_carrier_dies_with_its_block() {
     let body = |order: &str| {
@@ -690,7 +645,6 @@ b2:
         ),
         Err((RefusalKind::WriteThroughShared, Some(1)))
     );
-    // A region buffer permits the write until the allocation's region closes.
     let buffer = |order: &str| {
         body(order)
             .replace("view seq u64", "mut seq u64")
@@ -718,8 +672,6 @@ b2:
     );
 }
 
-/// Bug (R1): a view of a body's own block could be handed to the caller and the
-/// block then freed; the caller's place reaches a freed block.
 #[test]
 pub(super) fn a_freed_block_does_not_leave_in_a_view() {
     let body = |free: &str| {
@@ -757,8 +709,6 @@ b2:
     assert_eq!(refusal("leaked_out", &body("")), Ok(()));
 }
 
-/// Bug (R1): a block allocated in a region dies with the region's close; a view
-/// carrier filled from it is not read after.
 #[test]
 pub(super) fn a_region_block_dies_with_its_region() {
     let body = |order: &str| {
@@ -808,12 +758,6 @@ b2:
     );
 }
 
-/// Probe 1: a `&view` callee may cross a `box` holder barrier (`Cell`, `Log`) and
-/// free or replace the storage behind it. A borrow or slice taken behind a `box`
-/// holder word of a `&view` call argument therefore becomes stale at the call;
-/// reading through it afterwards is refused (`StaleBorrow`). Reading before the
-/// call, or slicing a direct carrier without crossing a `box` holder barrier,
-/// stays admitted.
 #[test]
 pub(super) fn a_borrow_behind_a_box_is_stale_across_a_view_call() {
     let body = |order: &str| {
@@ -931,8 +875,6 @@ b2:
         refusal("live_before_view_call", &body(&format!("{read}{call}"))),
         Ok(())
     );
-    // Without a box holder barrier, `&view` freezes the carrier's storage, so a
-    // slice survives the call.
     let direct = r#"core v1
 type t0 = own "app@1/main/List" { items: seq u64 }
 type t1 = scoped "app@1/main/Span" { data: view seq u64 }

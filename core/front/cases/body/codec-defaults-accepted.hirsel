@@ -1,4 +1,3 @@
-// Defaults are decode-only. Every constructor supplies its own values.
 type Row: codec {
     id: u64,
     label: Option[String] = None,

@@ -1,23 +1,3 @@
-//! The reference evaluator of core IR, split as COMPTIME-DIRECTION 3.2 puts it:
-//! a pure core (values, blocks, calls, steps, charges and the activation count)
-//! generic over a [`Host`], and the provider world, scheduler, threads and network
-//! as one host ([`WorldHost`]) for the test runs. [`run_pure`] runs the core on
-//! [`Pure`], with no world, on the flat engine by default ([`Engine`]); a world
-//! operation stops it. The loan and role checks are a test-mode option
-//! ([`Core::checks`]).
-//!
-//! The evaluator is written from the op documentation (SEM-1, SEM-2, LIR's op
-//! docs; for the FORM v1 draft FAIL-8..14, MEM-19..29 and CONC-3..9) so the
-//! samples' hand-derived run lines can be checked. Memory is blocks of bytes laid
-//! out by the layout recipes. Limits keep exact `used` totals and hand over by
-//! forwarding. A spawned child runs to its end at the spawn, so the event order is
-//! the program order and nothing waits. A delivered `Causes` owns the child's used
-//! cells until it is dropped. Compact data is region bytes read and written through
-//! `byte` steps, as a producer lowers it. Each static is a read-only block made
-//! at the start of the run: a store into one, or a `free` of one, stops the run.
-//! Sequence storage is cleaned by its carrier; list and map operations are the
-//! producer's code. Provider rows run against a modelled provider ([`World`]).
-
 mod argon2;
 mod blocks;
 mod chan;
@@ -138,69 +118,37 @@ use zeroize::Zeroizing;
 #[derive(Debug, PartialEq)]
 pub enum Outcome<S = &'static str> {
     Returned(Vec<u64>),
-    /// The run failed with this cause chain, primary cause first.
     Failed(Vec<String>),
-    /// FAIL-15: the run ends every task without cleanup or a cause chain.
     Stopped(S),
 }
 
 pub struct Report {
     pub outcome: Outcome,
-    /// The run reached its host wall-clock deadline (`--test-timeout`).
     pub timed_out: bool,
-    /// Successful step charges across every task in the run.
     pub steps: u64,
-    /// Loop iterations and recursive entries observed while a bound was current.
     pub step_floor: u64,
-    /// First step refusal in a metering run, including a refusal caught by its bound.
     pub step_refusal: Option<Anchor>,
-    /// The root limit's `used` at the observation boundary (MEM-19).
-    /// A host call observes the live task. An entry run retires the root task.
     pub used: u64,
-    /// Root peak reservation (MEM-19), including bound/task/grant reservations.
     pub peak_reserved: u64,
-    /// Cleanup order for resource markers and file handles supplied by the host fixture.
     pub trace: Vec<u64>,
     pub admissions: usize,
-    /// Bytes the program wrote to its `Stdout` and `Stderr`.
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
-    /// The site of each cause of a failed run, parallel to its chain (SITES.md):
-    /// the anchor of the raising operation, or of the call that reached it when
-    /// that operation is core's or unanchored; `None` when no such anchor exists.
     pub sites: Vec<Option<Anchor>>,
-    /// Captured diagnostic text, parallel to the causes of a failed run.
     pub details: Vec<Option<String>>,
-    /// Each cause's PROG-3 head, parallel to its chain: its kind, `Fail("TEXT")`
-    /// with the message as Rust's `{:?}` shows it, or `Capacity(requested: N,
-    /// available: A)`; what a native failure prints before ` at SITE`.
     pub heads: Vec<String>,
-    /// The run's CONC-10 event list, in the native recorder's kinds and ids. Empty
-    /// unless the run asked for events: a long run makes millions of them.
     pub events: Vec<Event>,
 }
 
-/// What the run's oracle checks covered (crate docs, "Loans").
 #[derive(Debug, Default, PartialEq)]
 pub struct Checked {
-    /// Executed instructions and terminators, shared by every task of the run.
     pub instructions: u64,
-    /// Executed source step charges.
     pub steps: u64,
-    /// Lent places: each `view` and `take` place frozen for its call, each `mut`
-    /// place and destination checked against the call's other places.
     pub loans: u64,
-    /// Accesses through an address with a storage role, each checked against the
-    /// bytes the activation's other roles touched (crate docs, "Roles").
     pub roles: u64,
-    /// Executed copies of the size selected by [run_counting_copies].
     pub copies: u64,
-    /// The calls of a [run_counting_calls] run, by how each entered its callee.
     pub calls: BTreeMap<CallKey, u64>,
-    /// Spawned tasks' native stack high-water mark at evaluator call entry.
-    /// Helper frames below that boundary use the reserved headroom.
     pub task_stack_peak: usize,
-    /// Largest active evaluator activation chain in a spawned task.
     pub task_call_depth: usize,
     #[cfg(feature = "map-observation")]
     pub maps: Option<MapObservation>,
@@ -228,19 +176,14 @@ use hirsel_core_net::exec::served as exec;
 const FN_BASE: u64 = 0x1000;
 const REGION_BASE: u64 = 0x10_0000;
 const TASK_BASE: u64 = 0x20_0000;
-/// Sender of channel `i` is `CHAN_BASE + 2i`, its receiver `CHAN_BASE + 2i + 1`.
 const CHAN_BASE: u64 = 0x30_0000;
-/// Handle of `Latest` root `i` (CONC-13).
 const LATEST_BASE: u64 = 0x40_0000;
 use conn::{Latest, POSTED_BASE, PostedReg};
-/// Word 0 of an `own fn` environment whose captures are row `t`: the model's
-/// name for that row's fixed descriptor.
 const ENV_BASE: u64 = 0x70_0000;
 
 mod cause_value;
 use cause_value::*;
 
-/// Why an instruction stopped: a new cause, or a callee's failure already chained.
 #[derive(Debug)]
 enum Stop {
     Run(PureStop),
@@ -250,7 +193,6 @@ enum Stop {
 type X<T> = Result<T, Stop>;
 
 struct RunStop(&'static str);
-/// Unwind marker for a host wall-clock execution deadline (`--test-timeout`).
 struct TimedOut;
 
 struct Res {
@@ -259,18 +201,12 @@ struct Res {
     settled: bool,
     cell_used: bool,
 }
-/// A pin held by each scope, funded object and queued refund. Only the
-/// evaluator baton changes the balance or links, but pins can be dropped by
-/// different task threads when the scheduler tears down a run.
 #[derive(Clone, Debug)]
 struct Limit(Arc<LimitRecord>);
 
 #[derive(Debug)]
 struct LimitRecord {
-    /// The cap it was made with: `runtime.root_limit()` for a task's own limit,
-    /// which `task.widen` and `task.give_back` leave as it was (MEM-19).
     initial: u64,
-    /// Scheduler index of the task whose admissions this limit serves.
     owner: usize,
     state: Mutex<LimitState>,
 }
@@ -320,7 +256,6 @@ impl Limit {
         self.0.state.lock().unwrap().used -= n;
     }
 
-    /// Charge what a crossing brings in, already checked against the cap.
     fn add(&self, n: u64) {
         self.0.state.lock().unwrap().used += n;
     }
@@ -328,7 +263,7 @@ impl Limit {
 
 impl Drop for LimitRecord {
     fn drop(&mut self) {
-        // Release a uniquely owned forwarding chain without recursive drops.
+        // Drop forwarding chain iteratively to avoid recursive stack overflow.
         let mut parent = self
             .state
             .get_mut()
@@ -348,24 +283,17 @@ impl Drop for LimitRecord {
         }
     }
 }
-/// A cause cell an obligation holds unused (FAIL-10): the limit and amount it
-/// refunds to, and whether it is a resource's own cell, which its block's free
-/// refunds.
 struct Cell {
     limit: Limit,
     amount: u64,
     resource: bool,
 }
-/// A running `isolate`'s reservation (crate docs, "Isolation"): its cell's limit,
-/// and the active chain it set aside, with that chain's cells.
 struct Reservation {
     limit: Limit,
-    /// Whether the FAIL-17 cleanup margin was released when it was entered.
     stack_released: bool,
     chain: Vec<Cause>,
     cells: Vec<(Limit, u64)>,
 }
-/// A participation in a MEM-30 step account (`step_accounts`).
 #[derive(Clone, Copy)]
 struct StepBound {
     id: u64,
@@ -376,26 +304,14 @@ struct Task {
     step_bounds: Vec<StepBound>,
     slice_steps: u64,
     limits: Vec<Limit>,
-    /// The active chain: the causes of the failure in progress, primary first.
     chain: Vec<Cause>,
-    /// The active chain's cells, with the limit and amount each refunds to.
     cells: Vec<(Limit, u64)>,
-    /// The obligations that can take a cause: the task's primary first, then one
-    /// per running finalizer, the innermost last. A cause goes into the last
-    /// one's cell; `None` once it is used.
     obligations: Vec<Option<Cell>>,
-    /// The running `isolate`s' reservations, the innermost last.
     reserved: Vec<Reservation>,
-    /// The anchor each running activation of the task is at, innermost last, and
-    /// whether its function inherits its caller's site (SITES.md 6(b)).
     at: Vec<Here>,
-    /// Its scheduler record: 0 for the root, `i + 1` for child `i`.
     k: usize,
-    /// Cleanups running with cancellation shielded (CONC-8, CONC-9).
     shield: u32,
 }
-/// Where an activation of `f` is, for its sites (SITES.md): the instruction it
-/// runs or the block that raises, and whether `f` inherits its caller's site.
 #[derive(Clone, Copy)]
 struct Here {
     f: FuncId,
@@ -416,28 +332,17 @@ struct Child {
     charge: u64,
     n: u64,
     limit: Option<Limit>,
-    /// The child's own limit, which `task.widen` grows.
     own: Limit,
     joined: bool,
     unit_owner: Option<usize>,
     end_taken: bool,
     crossed_result: Option<conn::Item>,
-    /// A helper's own limit from its end until its owner's end take.
     unit_limit: Option<Limit>,
-    /// What a helper's end take kept of the spawn's charge for its join:
-    /// `size(R)` and the result's content.
     end_kept: u64,
-    /// The child's used cells: those of the chain it failed with.
     cells: Vec<(Limit, u64)>,
-    /// Its primary cell when unused at its end, refunded when it is joined.
     primary: Option<Cell>,
-    /// Its causes, primary first, while no `Causes` holds them.
     chain: Vec<Cause>,
-    /// A helper's step grant: its donor account and private root, settled
-    /// when the handle is consumed or abandoned (`step_accounts`).
     steps: Option<(u64, u64)>,
-    /// A `spawn_unit_on` helper's lent core: the lending `Cores` node index,
-    /// refunded once when the handle is consumed or abandoned (CONC-15).
     cores_loan: Option<usize>,
 }
 
@@ -446,31 +351,18 @@ type FieldSteps = (bool, Box<[Box<[(u64, At)]>]>);
 #[derive(Clone, Copy)]
 enum At {
     Decl(TypeRef),
-    /// A `box T` holder word (deref yields `at_of(T)`).
     Box(TypeRef),
-    /// A resource or region holder word (deref yields `Decl(T)`).
     Ptr(TypeRef),
-    /// Holds an Rc/Arc/Shared node pointer; the payload is at node + 8.
     Counted(TypeRef),
-    /// Headed counted node (field 0 = count, field 1 = payload at +8).
     Node(TypeRef),
-    /// Heap closure environment block (field 1 = captures row at +8).
     Env(TypeRef),
-    /// A `Ty::Ptr(pt)` value place (deref follows `Pointee`).
     PtrVal(PtId),
-    /// An inline array: its element type and length are `Machine::arrays[i]`.
     Array(usize),
-    /// A carrier field (`Seq`, `Columns`, `Map`): `Machine::carriers[i]`.
     Carrier(usize),
-    /// Storage entered by `deref` on `Carrier(i)`.
     Storage(usize),
-    /// Region `r` of `Storage(i)` (`Columns` or `Map`).
     StorageRegion(usize, u32),
-    /// One entry `(meta, k, v)` of `Map` carrier `i`.
     MapEntry(usize),
-    /// A built-in 8-byte-word field (`FrozenBytes`): fields at `8 * f`.
     Words,
-    /// A word of a `seq` field whose element has this logical size (FORM #113).
     Word(SeqWord, u64),
     Other,
 }
@@ -483,7 +375,6 @@ struct GlueEntry {
 
 struct Machine<'m, H = WorldHost<'m>> {
     m: &'m Module,
-    /// The module's layouts; a pure run borrows its [`PureModule`]'s.
     recipes: std::borrow::Cow<'m, [RecipeRow]>,
     writer_tables: HashMap<RtOp, Arc<[u8]>>,
     show_programs: HashMap<cause_value::Shown, Vec<u8>>,
@@ -492,81 +383,51 @@ struct Machine<'m, H = WorldHost<'m>> {
     step_book: step_accounts::StepBook,
     peak_reserved: u64,
     regions: Vec<Vec<usize>>,
-    /// Each live delivered `Causes`, by its head cell: the charged cells it owns.
     causes: HashMap<u64, DeliveredCauses>,
-    /// Every inline array field type of the module: element and length.
     arrays: Vec<(FieldTy, u64)>,
-    /// By inline array, its element's stride and what an element holds.
     array_steps: Vec<(u64, At)>,
-    /// Every carrier field type (`Seq`, `Columns`, `Map`); index 0 is always `Seq(u8)`.
+    /// Index 0 is always `Seq(u8)`.
     carriers: Vec<FieldTy>,
-    /// Precomputed storage regions for each carrier in `carriers`.
     carrier_regions: Vec<Vec<hirsel_core_layout::storage::StorageRegion>>,
     trace: Option<Vec<u64>>,
-    /// The last destination identity handed out (`rt.dest_id`).
     dests: u64,
-    /// FAIL-17's typed glue worklist (`rt.glue_push` / `rt.glue_pop`).
     glue: Vec<GlueEntry>,
     admissions: usize,
     instructions: u64,
     wall_deadline: Option<std::time::Instant>,
-    /// What a flat run that outran `instructions` still owes ([`flat`]).
     owed: u64,
     steps: u64,
     step_floor: u64,
     observe_steps: bool,
     step_injection: Option<u64>,
     step_refusal: Option<Anchor>,
-    /// The root's PROG-3 cause heads, rendered before an entry run frees their
-    /// `Fail` messages (FAIL-10); None until the root retires.
     root_heads: Option<Vec<String>>,
     injection: Option<(usize, bool)>,
-    /// The `view` places of the calls running now, as (block, offset, size).
     frozen: Vec<(usize, usize, usize)>,
     loans: u64,
-    /// The module's derived parameter facts, and each function's roles, filled on
-    /// its first call.
     facts: Option<Arc<roles::Facts>>,
     roles: Vec<Option<Arc<[Option<roles::Role>]>>>,
-    /// Per running activation, the bytes each role touched ([`Footprint`]).
     footprints: Vec<Footprint>,
     role_checks: u64,
     copy_size: Option<u64>,
     copies: u64,
     calls: Option<BTreeMap<CallKey, u64>>,
-    /// Whether each function inherits its caller's site (`source::inherits_site`).
     inherits: Vec<bool>,
-    /// By item, its first site word (`SourceMap::item_sites`), by default the
-    /// module's own (`source::module_sites`).
     sites: Arc<[u64]>,
-    /// [`Nans::Scrambled`]: the count of NaNs stored so far, which picks the next one's
-    /// pattern; None in the canonical placement.
     scrambled: Option<u64>,
-    /// By function, the address of its static descriptor (`Inst::DescriptorRef`),
-    /// 0 for a function no body describes. Functions of one code identity share one.
     descriptors: Vec<u64>,
-    /// The run's map hashing keys, and what the map-observation harness records.
     maps: MapKeys,
-    /// [`Core::checks`] and [`Core::activations`].
     checks: bool,
     activations: usize,
-    /// The results of the call that returned last, read by its caller at once.
     results: Vec<u64>,
-    /// By type, whether it is a variant and, by case (0 for a record), each
-    /// field's offset and what it holds; made on the type's first field step.
     field_steps: Vec<std::cell::OnceCell<FieldSteps>>,
-    /// By function, its null guard, made on its first `address`.
     null_guards: Vec<std::cell::OnceCell<NullGuard>>,
-    /// Word and place buffers of ended frames, reused by the next.
     words: Vec<Vec<u64>>,
-    /// Byte buffers of ended slot blocks, reused by the next block.
     spare: Vec<Vec<u8>>,
     places: Vec<Vec<(u64, At)>>,
-    /// What the run sits on: the provider world and its scheduler, or [`Pure`].
     host: H,
 }
 
-/// The map hashing keys of a run (derived from one 16-byte key).
 struct MapKeys {
     hash_key: [u8; 16],
     fast_salt: [u64; 2],
@@ -588,12 +449,9 @@ impl MapKeys {
     }
 }
 
-/// The provider world under a run: the modelled providers, the tasks and their
-/// scheduler, and the task objects (children, channels, connections, latests).
 struct WorldHost<'m> {
     world: World,
     sched: Sched,
-    /// Each task's fiber link, held here only while that task runs.
     links: Vec<Option<Link<'m>>>,
     children: Vec<Child>,
     chans: Vec<Chan>,
@@ -604,9 +462,6 @@ struct WorldHost<'m> {
     task_call_depth: usize,
 }
 
-/// What the pure core asks of the run it sits on. The provider world answers
-/// with its scheduler, tasks and resources ([`WorldHost`]); a pure run has one
-/// task and no world ([`Pure`]).
 trait Host<'m>: Sized {
     const PURE: bool = false;
     fn constant_budget(&self) -> bool {
@@ -615,87 +470,57 @@ trait Host<'m>: Sized {
     fn admit_operation(&self, _: PureOperation) -> X<()> {
         Ok(())
     }
-    /// The steps a work charge takes: MEM-30's quantized row, or one per unit
-    /// under a validation hook's price schedule (docs/spec/hcfg.md).
     fn work_steps(&self, work: hirsel_core_ids::work_steps::Work, units: &[u64]) -> u64 {
         work.steps_sum(units)
     }
     fn prepare_finalizer(_: &mut Machine<'m, Self>, _: &Task, _: FuncId) -> X<()> {
         Ok(())
     }
-    /// The running task's index, which a new limit records as its owner.
     fn current(&self) -> usize;
-    /// Record an event of the running task (`hirsel_core_layout::event`).
     fn event(m: &mut Machine<'m, Self>, kind: u8, object: u64, value: u64);
-    /// Apply the running task's pending refunds.
     fn drain_refunds(m: &mut Machine<'m, Self>);
-    /// MEM-20: hold a refund for the task that owns `l`; false when it applies now.
     fn defer_refund(m: &mut Machine<'m, Self>, l: &Limit, n: u64) -> bool;
-    /// MEM-20: fold an ended limit's unused reservation into `parent`, which
-    /// another task owns or another task created the limit for.
     fn hand_over(m: &mut Machine<'m, Self>, l: &Limit, parent: &Limit);
-    /// MEM-24: free the provide cells charged to `l`, which ends.
     fn withdraw_cells(_: &mut Machine<'m, Self>, _: &Limit) {}
-    /// The running task used up its step slice.
     fn slice_end(m: &mut Machine<'m, Self>);
-    /// A call enters with its host frame at `frame`.
     fn enter_call(m: &mut Machine<'m, Self>, t: &Task, frame: usize);
-    /// An engine operation the core does not define.
     fn rt(m: &mut Machine<'m, Self>, t: &mut Task, op: RtOp, a: &[u64]) -> X<Vec<u64>>;
-    /// Clean up a handle the core does not define.
     fn drop_handle(m: &mut Machine<'m, Self>, t: &mut Task, at: u64, h: Handle) -> X<bool>;
-    /// Clean up a `Code[F]` handle.
     fn drop_code(m: &mut Machine<'m, Self>, t: &mut Task, at: u64) -> X<bool>;
-    /// An admission against `l` was refused (MEM-34: a constant's root stops).
     fn refused(_: &Machine<'m, Self>, _: &Limit) -> X<()> {
         Ok(())
     }
-    /// A function on LANG-20's closed list is reached ([`RtOp::Closed`]).
     fn closed(_: &mut Machine<'m, Self>, _: u8) -> X<()> {
         Ok(())
     }
-    /// A call reached bodiless function `f`. Pure runs refuse it as a closed-list
-    /// or foreign call (LANG-20, FFI-2).
     fn bodiless(_: &mut Machine<'m, Self>, _: &Task, _: FuncId) -> Stop {
         unreachable!("external functions do not run here")
     }
     fn run_stopped(_: &mut Machine<'m, Self>, _: &Task) {}
-    /// A cause is about to be recorded on `t`'s chain.
     fn failing(_: &mut Machine<'m, Self>, _: &Task) {}
 }
 
 use conn::Conn;
 use event::*;
-/// The CONC-10 event kinds: the one table native and the evaluator share.
 pub use hirsel_core_layout::event;
-/// One CONC-10 event: its kind, the task that performed it, its object and value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Event {
     pub kind: u8,
     pub task: u64,
     pub object: u64,
     pub value: u64,
-    /// Caller anchor for a TRY_SEND, used to distinguish bodies from transport.
     pub source: Option<Anchor>,
 }
 
 pub fn run(m: &Module, f: FuncId, args: &[u64], limit: u64) -> Report {
     run_injected(m, f, args, limit, None)
 }
-/// Where a run's NaNs take their one observable pattern (FORM #97: only a `reinterpret`
-/// from a float observes the pattern, and it gives the canonical one).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Nans {
-    /// Every operation's NaN result is canonical: the placement most runs use.
     Canonical,
-    /// For conformance harnesses only. Scalar and packet stores assign a different
-    /// noncanonical quiet NaN to each stored NaN lane.
-    /// A producer that reads float-holding bytes at another type, or any observer other
-    /// than `reinterpret`, then sees a pattern that a run in the canonical placement
-    /// does not, so a hand-derived run line catches it.
+    /// Assigns distinct noncanonical quiet NaNs on float stores to catch type-punning observers.
     Scrambled,
 }
-/// A run whose NaNs follow `nans`, with what its oracle checks covered.
 pub fn run_nans(m: &Module, f: FuncId, args: &[u64], limit: u64, nans: Nans) -> (Report, Checked) {
     run_world(
         m,
@@ -711,7 +536,6 @@ pub fn run_nans(m: &Module, f: FuncId, args: &[u64], limit: u64, nans: Nans) -> 
         },
     )
 }
-/// Run a work-count case, counting executed explicit copies of `bytes` bytes.
 pub fn run_counting_copies(
     m: &Module,
     f: FuncId,
@@ -736,21 +560,13 @@ pub fn run_counting_copies(
     )
 }
 
-/// How a counted call entered its callee.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub enum CallKey {
     Direct(FuncId),
-    /// Through a code pointer, at a call site of `signature`.
-    Indirect {
-        signature: SigId,
-        callee: FuncId,
-    },
-    /// A finalizer the cleanup worklist entered.
+    Indirect { signature: SigId, callee: FuncId },
     Hook(FuncId),
 }
 
-/// A run that counts every call into a function body by [`CallKey`]; engine
-/// operations are not counted.
 pub fn run_counting_calls(m: &Module, f: FuncId, args: &[u64], limit: u64) -> (Report, Checked) {
     run_world(
         m,
@@ -767,9 +583,7 @@ pub fn run_counting_calls(m: &Module, f: FuncId, args: &[u64], limit: u64) -> (R
     )
 }
 
-/// Each described instance's code revision, supplied by the program's reach.
 pub type Revisions = std::collections::BTreeMap<ContentHash, ContentHash>;
-/// A run whose descriptors' revision carriers hold the supplied revisions.
 pub fn run_revisions(
     m: &Module,
     f: FuncId,
@@ -789,10 +603,6 @@ pub fn run_revisions(
     )
     .0
 }
-/// A host caller's return place and explicit instruction allowance. The place is
-/// frame memory outside logical admission, just as a native caller's stack place.
-/// Its pointer is supplied before `args`; its bytes are copied back after the run.
-/// Its descriptors' revision carriers hold `revisions`.
 #[allow(clippy::too_many_arguments)]
 pub fn run_nans_into(
     m: &Module,
@@ -822,7 +632,6 @@ pub fn run_nans_into(
     )
 }
 
-/// Launch an evaluator with an artifact or embedder identity captured before entry.
 pub fn run_launch(
     m: &Module,
     f: FuncId,
@@ -863,11 +672,8 @@ struct WorldInput<'a> {
     events: bool,
     process_entry: bool,
     omit_cleanup_trace: bool,
-    /// PROG-3: render `main`'s `Error(e)` with this program, before the run's
-    /// memory is released, into the slot.
     error_text: Option<ErrorText<'a>>,
 }
-/// What a run of the pure core is set up with, whatever host it sits on.
 struct Core<'a> {
     map_hash_key: Option<[u8; 16]>,
     meter: Option<StepMeter>,
@@ -875,17 +681,12 @@ struct Core<'a> {
     observe_maps: bool,
     injection: Option<(usize, bool)>,
     nans: Nans,
-    /// The executed-instruction budget.
     instructions: u64,
-    /// Optional wall-clock execution deadline (`hirsel test --test-timeout`).
     wall_deadline: Option<std::time::Instant>,
     copy_size: Option<u64>,
     count_calls: bool,
     sites: &'a [u64],
-    /// Test mode: check each call's loans and each activation's role footprints
-    /// (crate docs, "Loans" and "Roles"). A pure run for a constant leaves it off.
     checks: bool,
-    /// The deepest the activation stack may go; one more call stops the run.
     activations: usize,
 }
 impl Default for Core<'_> {
@@ -907,7 +708,6 @@ impl Default for Core<'_> {
         }
     }
 }
-/// The entry's text program for `Error(e)` and where its text goes (PROG-3).
 pub type ErrorText<'a> = (&'a hirsel_core_layout::show::Show, &'a mut Option<String>);
 
 fn ptr(blk: usize, off: u64) -> u64 {
@@ -938,8 +738,6 @@ fn range(t: Ty) -> (i128, i128) {
     }
 }
 
-/// What a harness reading `x` as a result of type `t` observes: a float as
-/// `reinterpret` gives its bits (a NaN as the canonical one, FORM #97), else `x`.
 pub fn observed(t: Ty, x: u64) -> u64 {
     if t.is_float() {
         bits(t, float(t, x))
@@ -948,7 +746,6 @@ pub fn observed(t: Ty, x: u64) -> u64 {
     }
 }
 
-/// A run-line literal of type `t`: decimal floats or the constant syntax.
 pub fn scalar(t: Ty, s: &str) -> u64 {
     if t.is_float() && !s.starts_with("0x") {
         return if is_f32(t) {
@@ -973,14 +770,12 @@ fn mask(t: Ty, x: u64) -> u64 {
     let w = width(t);
     if w == 64 { x } else { x & ((1 << w) - 1) }
 }
-/// The integer value of `x` read at `t`.
 fn int(t: Ty, x: u64) -> i128 {
     match t.int() {
         Some((true, w)) => i128::from(((x << (64 - w)) as i64) >> (64 - w)),
         _ => i128::from(x),
     }
 }
-/// `v` as bits of `t`, or None when it does not fit.
 fn fit(t: Ty, v: i128) -> Option<u64> {
     let (signed, w) = t.int()?;
     let (lo, hi) = if signed {

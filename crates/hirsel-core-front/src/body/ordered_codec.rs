@@ -1,4 +1,3 @@
-//! Checked ordered-key shapes and their codec makers.
 use super::codec_glue::{CodecOp, Format, Part, Rows};
 use super::*;
 use crate::TypeDecl;
@@ -194,8 +193,6 @@ impl Emitter {
         ))
     }
 
-    /// Ensure `ty` and every nested composite ordered key part inside it have their
-    /// ordered key codec hooks installed on demand.
     pub(in crate::body) fn ensure_ordered_codec(
         &mut self,
         p: &Program,

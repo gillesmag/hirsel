@@ -1,8 +1,5 @@
 use super::*;
 
-/// Whether a body makes a borrow, has a `view` parameter, holds a counted node or
-/// fills a view carrier from an owned block: only then does it need the loan view
-/// and this analysis.
 pub(in crate::wf) fn wanted(
     m: &Module,
     sig: &Signature,
@@ -26,7 +23,6 @@ pub(in crate::wf) fn wanted(
         || b.values.iter().any(|t| counted(m, t))
         || b.insts.iter().any(|i| match *i {
             Inst::Pointer { .. } => true,
-            // A whole aggregate copy may be the only operation on a locator input.
             Inst::Copy { .. } | Inst::Move { .. } if output => true,
             Inst::Call { call }
                 if matches!(

@@ -38,11 +38,8 @@ impl Requirement {
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct Arm {
-    // The gate is empty. Replacing its jump keeps scrutinee evaluation and takes
-    // every operation belonging to the arm off the reachable path.
     gate: Option<BlockId>,
     next: Option<BlockId>,
-    // A final unguarded arm needs no tests: exhaustiveness supplies the edge.
     tests: Option<(BlockId, BlockId)>,
     constructors: Vec<Requirement>,
 }
@@ -93,8 +90,6 @@ impl<'a> Inhabitants<'a> {
         if shape.name == "Never" || self.rigid_empty && shape.name.starts_with('$') {
             return false;
         }
-        // A finite value needs a constructor that bottoms out. A failed search
-        // through an active row can still succeed outside that row's context.
         if !self.visiting.insert(ty) {
             return false;
         }
@@ -122,8 +117,6 @@ impl<'a> Inhabitants<'a> {
             FieldTy::View(inner) | FieldTy::Mut(inner) | FieldTy::Locator(inner) => {
                 self.field(inner)
             }
-            // Collections can be empty. Region references and links have their
-            // own construction rules and do not supply an inline constructor.
             _ => true,
         }
     }
@@ -167,7 +160,6 @@ fn redirect(body: &mut Body, from: BlockId, to: Option<BlockId>) {
 }
 
 impl Cx<'_, '_, '_> {
-    /// Whether arm pattern `id` names a constructor erasure can empty.
     pub(super) fn erasable(&mut self, id: u32) -> bool {
         let mut constructors = Vec::new();
         self.erasure_constructors(id, &mut constructors);
@@ -182,7 +174,6 @@ impl Cx<'_, '_, '_> {
                 let child = self.patterns.fields[(pat.fields.start + i) as usize];
                 let mut requirements = Vec::new();
                 self.erasure_constructors(child, &mut requirements);
-                // One unconditionally inhabited alternative keeps the arm.
                 if requirements.is_empty() {
                     return;
                 }
@@ -246,8 +237,6 @@ impl Cx<'_, '_, '_> {
             &mut self.patterns.selection,
             (selection, self.freezes.len()),
         );
-        // A scrutinee temporary lives to the statement's end unless the chosen arm
-        // takes it; when only some arms do, its flag says which (OWN-15, OWN-18).
         let temp = subject
             .place
             .is_none()
@@ -263,7 +252,6 @@ impl Cx<'_, '_, '_> {
         let matrix = self.patterns.matrix.len();
         let edge_mark = self.patterns.edges.len();
         let escape_mark = self.patterns.escaping.len();
-        // A fixed want types the join; a view want, the first arm not diverging.
         let mut ty = want
             .filter(|w| self.fixed_want(*w) && !w.view)
             .map(|w| w.ty);
@@ -271,7 +259,6 @@ impl Cx<'_, '_, '_> {
         if c.len() == 1 {
             self.end(Terminator::Unreachable, Some(n));
         }
-        // Flat unguarded arms are built first, to see whether one `Switch` dispatches them.
         let flat = c.len() > SWITCH_ARMS
             && c[1..].iter().all(|&arm| {
                 let a = self.kids(arm);

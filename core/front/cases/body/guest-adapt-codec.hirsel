@@ -1,6 +1,4 @@
 // library: std
-// PACK-3 `evaluate`'s adapter: a u64 is its 8-byte little-endian word (SEM-10), so the
-// adapter over `spin` maps the encoding of n to the encoding of n + 1.
 // expect: run adapted(41) = 42
 // expect: run adapted(0) = 1
 fn spin(n: u64) -> u64 {

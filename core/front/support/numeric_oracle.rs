@@ -1,4 +1,3 @@
-//! Run B1's independent words through the bounded routines in a dependency.
 use hirsel_core_resolve::{CorpusManifest, PackageManifest};
 use std::path::Path;
 
@@ -70,7 +69,6 @@ pub fn integers(ty: &str) -> String {
     )
 }
 
-/// Expected words are signed decimal for signed arguments and results, as in the B1 oracle.
 pub fn integer_cases(ty: &str) -> Vec<([i128; 5], Result<i128, &'static str>)> {
     let width: u32 = ty[1..].parse().unwrap();
     let signed = ty.starts_with('i');

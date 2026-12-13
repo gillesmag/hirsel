@@ -1,7 +1,6 @@
 use super::*;
 use hirsel_core_net::{AddressDirection, GrantRule};
 
-/// Harness-owned socket descriptors and explicit rules. Never constructed by source code.
 #[derive(Default)]
 pub struct Network {
     pub grants: BTreeMap<u64, Vec<hirsel_core_net::GrantRule>>,
@@ -9,7 +8,6 @@ pub struct Network {
     pub socket_ceilings: BTreeMap<u64, hirsel_core_net::tcp_options::SocketCeiling>,
     pub sockets: hirsel_rt_reactor::Sockets,
 }
-/// Run with the network harness's configured authority and owned descriptors.
 pub fn run_network_into(
     m: &Module,
     f: FuncId,
@@ -32,17 +30,12 @@ pub fn run_network_into(
     .0
 }
 
-/// A live `Hello`'s record (TLS-9): what `server_name` and `alpn_offers`
-/// borrow.
 #[derive(Clone, Default)]
 pub(super) struct HelloRecord {
     pub(super) name: Vec<u8>,
     pub(super) offers: Vec<Vec<u8>>,
 }
 
-/// A served `Hello`'s staged bytes, answered `Count(n)`: the name, as
-/// `tls.hello` hands it out, then the offers in wire form. `None` breaks the
-/// port's rules.
 pub(super) fn served_hello(staged: &[u8], n: u64) -> Option<HelloRecord> {
     let (name, offers) = staged.split_at_checked(usize::try_from(n).ok()?)?;
     let offers = hirsel_core_net::tls::alpn_offers(offers)?;
@@ -52,8 +45,6 @@ pub(super) fn served_hello(staged: &[u8], n: u64) -> Option<HelloRecord> {
     })
 }
 
-/// `accept_verified`'s TlsClient rules that hold the socket's local port
-/// and the roots' pin (native `os_tls::server::ClientCheck`).
 pub(super) struct ClientCheck {
     rules: Vec<hirsel_core_net::TlsRule>,
     port: u16,
@@ -62,7 +53,6 @@ pub(super) struct ClientCheck {
 }
 
 impl ClientCheck {
-    /// Whether a staged name is a normalised TLS-1 name one rule covers.
     pub(super) fn delivered_name(&self, name: &[u8]) -> Option<hirsel_core_net::Name> {
         let name = self.identity.delivered_name(name)?;
         self.rules
@@ -73,8 +63,6 @@ impl ClientCheck {
 }
 
 impl Machine<'_> {
-    /// NET-18 part 2: a served Net connect only `Public` rules cover, which
-    /// its server is told.
     pub(super) fn public_only(&self, a: &[u64]) -> bool {
         self.host
             .world
@@ -90,7 +78,6 @@ impl Machine<'_> {
             })
     }
 
-    /// A public-only connect its server answered `Denied` counts as `own_address`.
     pub(super) fn own_address(&mut self, public: bool, port: usize, row: Vec<u64>) -> Vec<u64> {
         if public && row[1] == 1 {
             *self.host.world.own_address.entry(Some(port)).or_default() += 1;
@@ -117,9 +104,6 @@ impl Machine<'_> {
             })
     }
 
-    /// A fixed `List[Bytes]` carrier viewing each of `items`. A `List` with
-    /// elements has capacity at least its length (`docs/spec/core.md`,
-    /// "Literals"), so the view's capacity is its length.
     pub(super) fn host_list_view(&mut self, items: &[Vec<u8>]) -> u64 {
         let elements = self.block(24 * items.len() as u64, None, 0, None);
         for (i, item) in items.iter().enumerate() {
@@ -137,8 +121,6 @@ impl Machine<'_> {
         carrier
     }
 
-    /// A Net operation on a served Net or its socket: its words and data
-    /// fields (native `Port::net_words`, `field_bytes`).
     pub(super) fn net_call(
         &mut self,
         t: &Task,
@@ -168,8 +150,6 @@ impl Machine<'_> {
             HostOp::LocalAddr => (vec![NET_LOCAL_ADDR, id], vec![], None),
             HostOp::PeerAddr => (vec![NET_PEER_ADDR, id], vec![], None),
             HostOp::Resolve => {
-                // The name as written and room for the caller's spare Ip
-                // slots as address records (NOTES 34).
                 let name = self.carrier_bytes(a[1]).to_vec();
                 let (_, _, len, cap) = self.carrier(a[2]);
                 let room = cap
@@ -206,7 +186,6 @@ impl Machine<'_> {
         };
         let mut w = [0; 9];
         w[..words.len()].copy_from_slice(&words);
-        // Each operation's `until` operand (Listen has none).
         let deadline = match op {
             HostOp::Connect => self.until(a, 5),
             HostOp::Accept | HostOp::RecvReady => self.until(a, 1),
@@ -223,8 +202,6 @@ impl Machine<'_> {
         })
     }
 
-    /// `net.join` on a served Net socket's live halves (native
-    /// `provide::join_socket`): whole again, the server asked nothing.
     pub(super) fn network_host(&mut self, t: &Task, op: HostOp, a: &[u64]) -> X<Vec<u64>> {
         match op {
             HostOp::Connect | HostOp::Listen => {
@@ -349,8 +326,6 @@ impl Machine<'_> {
                         };
                         (_, _, live) = self.port_socket(a[0], kind).unwrap();
                         if op == HostOp::RecvReady {
-                            // ExecOp has no readiness call: a served pipe is
-                            // ready at once and its receive waits (NET-1).
                             self.check_cancel(t)?;
                             return Ok(vec![0, 0, 0, 0]);
                         }
@@ -420,8 +395,6 @@ impl Machine<'_> {
         Ok(protocols.into_iter().map(<[u8]>::to_vec).collect())
     }
 
-    /// `tls.connect`, or `connect_presenting` with its chain carrier and key
-    /// designation, which follow the roots in its operands.
     pub(super) fn tls_connect(&mut self, t: &Task, a: &[u64], presenting: bool) -> X<Vec<u64>> {
         let (a, present) = if presenting {
             ([&a[..5], &a[7..]].concat(), Some((a[5], a[6])))
@@ -437,10 +410,6 @@ impl Machine<'_> {
         Ok(vec![0, 1, 0, 0, 0, 0, 0, 0])
     }
 
-    /// `tls.hello` (TLS-9) on a socket a served Net's listener accepted, the
-    /// only accepted TCP socket the evaluator has: its server reads the
-    /// ClientHello and stages the server name. The Socket is consumed on
-    /// every return, as natively.
     pub(super) fn tls_hello(&mut self, t: &Task, a: &[u64]) -> X<Vec<u64>> {
         let key = a[0];
         let Some((c, id, true)) = self.port_socket(key, PORT_SOCKET).filter(|&(c, id, _)| {
@@ -476,13 +445,6 @@ impl Machine<'_> {
         Ok(vec![key, 0, 0, 0])
     }
 
-    /// `tls.accept` (TLS-9) on a served `Hello`: the key's grant, the chain
-    /// and the ALPN list are checked before issue, as natively; the server
-    /// receives the chain and the list, never the key, and answers the
-    /// handshake. `accept_verified`'s operands lead with the `Net` and carry
-    /// the roots after the key; its server stages the client's name, which
-    /// the virtual Net's TlsClient rules must cover. The Hello's socket is
-    /// consumed on every return.
     pub(super) fn tls_accept(&mut self, t: &Task, a: &[u64], op: HostOp) -> X<Vec<u64>> {
         use hirsel_core_net::{GrantRule, SecretUse, tls};
         let verified = op == HostOp::TlsAcceptVerified;
@@ -525,15 +487,12 @@ impl Machine<'_> {
         }
         let mut check = None;
         if verified {
-            // 1. A Net of the provider that issued the socket.
             if self.host.world.port_grants.get(&a[0]) != Some(&c) {
                 return failed(self, 1, 0);
             }
-            // 2. Roots that hold a certificate and no malformed PEM.
             let Some((pin, Some(_))) = tls::trust(1, self.carrier_bytes(a[4])) else {
                 return failed(self, 9, 3);
             };
-            // 3. A TlsClient rule that holds the local port and the digest.
             let VirtualCell::Port { handles, .. } = &self.host.world.cells[c] else {
                 unreachable!()
             };
@@ -632,8 +591,6 @@ impl Machine<'_> {
             self.store(a[until + 4], 8, row[words]);
         }
         self.port_socket_part(key, true);
-        // A half from `accept` has no verified name, so it authorizes no
-        // secret; one from `accept_verified` binds the client's.
         self.host
             .world
             .tls_writes
@@ -644,8 +601,6 @@ impl Machine<'_> {
         Ok(vec![key, 0, 0, row[3]])
     }
 
-    /// `verified_name(w)`: a view of the write half's verified name, empty
-    /// for none.
     pub(super) fn tls_verified_name(&mut self, w: u64) -> Vec<u64> {
         let name = self
             .host
@@ -658,10 +613,6 @@ impl Machine<'_> {
         vec![self.host_view(&name), 0, 0, 0]
     }
 
-    /// `tls.connect` on a served Net's socket (native `tls::connect` through
-    /// the port): the handshake is a call its server answers with Secured,
-    /// and only through that Net (NOTES 32). The Socket is consumed on every
-    /// return: a failure releases it whole.
     fn port_tls(
         &mut self,
         t: &Task,
@@ -690,17 +641,14 @@ impl Machine<'_> {
             Err((tag, code)) => return failed(self, tag, code),
         };
         let name = hirsel_core_net::tls::verification_name(self.carrier_bytes(a[2])).unwrap();
-        // `Present` sends the chain as natively packed, never the key.
         let mut packed = None;
         if let Some((chain, secret)) = present {
-            // 6. A key whose `mtls_client_id` patterns cover the name.
             if !self
                 .secret(secret)
                 .is_some_and(|key| key.policy.client().iter().any(|p| p.covers(&name)))
             {
                 return failed(self, 1, 0);
             }
-            // 7. A chain within `tls.accept`'s limits.
             let (data, len) = (self.load(chain, 8), self.load(chain + 8, 8));
             let entries: Vec<_> = (0..len)
                 .map(|i| self.carrier_bytes(data + i * 24))
@@ -755,7 +703,6 @@ impl Machine<'_> {
     }
 }
 
-/// A chain as natively packed: each entry's `u32` length, then its DER.
 fn pack_chain(entries: &[impl AsRef<[u8]>]) -> Vec<u8> {
     entries
         .iter()

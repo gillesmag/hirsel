@@ -1,9 +1,3 @@
-//! Forward must-analysis for value bounds, carrier word equalities, and active
-//! variant cases (COREIR-POINTER-PROVENANCE §4).
-//!
-//! Block entry states intersect predecessors; unvisited blocks start at Top.
-//! All allocations and worklist steps are charged to the decode `Debit`.
-
 use super::own_names::{DEEP, Pl, enter, overlap, step};
 use super::places::{self, At, Walked};
 use super::roots::Roots;
@@ -41,39 +35,24 @@ use sizes::*;
 enum CarrierWord {
     Len,
     Cap,
-    /// On a `map_groups` view: the capacity of the map it was made from. A map's
-    /// group region holds a byte count fixed by its capacity, so the view's length
-    /// bounds a group access through any map whose capacity word is one of these.
     GroupCap,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct MemFacts {
-    /// Active variant case: `P` is known to hold case `k`.
     cases: BTreeMap<Pl, (TypeId, u32)>,
-    /// `v = case P` where `P` is a variant of `ty`.
     case_vals: BTreeMap<u32, (Pl, TypeId)>,
-    /// `Is(v, (C, word))`: value `v` (or constant) equals carrier `C`'s `len` or `cap` word.
     carrier_words: BTreeMap<(Pl, CarrierWord), BTreeSet<Term>>,
-    /// Value(s) equal to the current contents of a private `u64` slot.
     slot_u64: BTreeMap<usize, BTreeSet<Term>>,
-    /// Pending `grow` result `v` -> `(carrier_pl, new_capacity)`: applied as `Is(cap, C.cap)` on `v != null`.
     pending_grow: BTreeMap<u32, (Pl, Term)>,
-    /// May-fact: carrier `P` may hold read-only static storage (`readonly`).
     static_carriers: BTreeMap<Pl, Taint>,
-    /// Owning map entries known Live: their `meta` is non-zero (§3.5 M2).
     live: BTreeSet<Pl>,
-    /// `v = read E.meta` for the owning map entry `E`.
     meta_vals: BTreeMap<u32, Pl>,
 }
 
-/// How a carrier in `MemFacts::static_carriers` may hold static storage.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Taint {
-    /// The carrier is owned again once this `grow` result is proven non-null.
     grown: Option<u32>,
-    /// Its capacity word may be nonzero (a view, or a stated capacity), so no
-    /// capacity proof excludes static storage.
     strict: bool,
 }
 
@@ -349,8 +328,6 @@ impl State {
     }
 }
 
-/// Visit each reachable block after the incoming facts for its component have converged.
-/// Once a component is done, no later component can send facts back to its blocks.
 fn visit_entry_states(
     analysis: &Analysis<'_>,
     b: &Body,
@@ -515,10 +492,6 @@ fn propagate_block(
     Ok(())
 }
 
-/// Whether installing `kind` into an owning carrier has a length precondition. An
-/// owning carrier's elements `[0, len)` are live and `len ≤ cap`, and only a closed
-/// instruction raises `len`: an install starts it at 0, except a view of a carrier
-/// that already holds both (`slice`, `column`) and the empty carrier.
 pub(super) fn checked_install(kind: CarrierKind) -> bool {
     !matches!(
         kind,
@@ -529,38 +502,20 @@ pub(super) fn checked_install(kind: CarrierKind) -> bool {
     )
 }
 
-/// What `facts` hands `own` for the element ledger of owning carriers (§2.7, §3.5).
 #[derive(Debug, Default)]
 pub(super) struct Ledger {
-    /// Per address: its exact place when it lies in an owning carrier's element.
     pub(super) elem: Vec<Option<Pl>>,
-    /// Per address: its place when it lies under a `deref` past an owning carrier's
-    /// element (a cut place covers no hole, so reaching it meets any).
     pub(super) under: Vec<Option<Pl>>,
-    /// Per address: it is a `seq` word of an owning carrier.
     pub(super) word: Vec<bool>,
-    /// Per address: it is an owning carrier a carrier install, `grow` or closed
-    /// instruction writes.
     pub(super) owner: Vec<bool>,
-    /// Per address: the owning map entry it lies in, and which part of it it is.
     pub(super) entry: Vec<Option<(Pl, Part)>>,
-    /// Per address: the owning `columns` row it lies in (carrier, `deref`, row index).
     pub(super) row: Vec<Option<Pl>>,
-    /// Instructions that reach a map entry's key or value, write its `meta` non-zero,
-    /// or use it whole, where no fact proves it Live (§3.5 M2, M3).
     pub(super) vacant: BTreeSet<usize>,
-    /// Instructions that store 0 to a map entry's `meta`: the entry is Vacant after.
     pub(super) retire: BTreeSet<usize>,
-    /// Instructions (indices into `Body::insts`) whose length precondition no fact
-    /// proves: `len < cap` for `seq.push`, `len > 0` for `seq.pop`, `to ≤ len` for
-    /// `seq.truncate`, `len = 0` for an install into an owning carrier, and a
-    /// count of 0 for a ranged move out of an owning carrier's elements.
     pub(super) unproven: BTreeSet<usize>,
 }
 
 impl Ledger {
-    /// Whether `inst` has a length precondition `facts` checks: a closed length
-    /// instruction, or an install into an owning carrier ([`checked_install`]).
     pub(super) fn length_checked(&self, inst: &Inst) -> bool {
         match *inst {
             Inst::SeqPush { .. } | Inst::SeqPop { .. } | Inst::SeqTruncate { .. } => true,
@@ -571,7 +526,6 @@ impl Ledger {
         }
     }
 
-    /// Whether the body touches an owning carrier's words or elements at all.
     pub(super) fn any(&self) -> bool {
         self.elem.iter().any(Option::is_some)
             || self.word.iter().any(|&w| w)
@@ -580,9 +534,6 @@ impl Ledger {
     }
 }
 
-/// Run the forward must-analysis on `b` and check Slice 4 clients (`case_field`,
-/// inline-array `index`, fixed-place plain `byte`, and `copy`/`move` bounds). Returns
-/// the element ledger's facts for `own`.
 pub(super) fn check(
     m: &Module,
     sig: &Signature,
@@ -641,7 +592,6 @@ pub(super) fn check(
             }
             if needs_fact_verify(inst) {
                 if analysis.verify_inst(bi, &st, inst).is_err() {
-                    // Ensure derived facts from recent instructions inside this block are closed.
                     close_lemmas(&mut st.val, &analysis.adds, &analysis.subs);
                     analysis.deduce_cases(&mut st);
                     if let Err(err) = analysis.verify_inst(bi, &st, inst) {
@@ -669,8 +619,6 @@ pub(super) fn check(
     Ok(ledger)
 }
 
-/// Standalone `wf::facts` check for one body (used by `residue::planner` so
-/// specialization never drops a proof or lowers `Element` beyond `wf::facts`).
 pub(crate) fn check_body_facts(
     m: &Module,
     sig: &Signature,

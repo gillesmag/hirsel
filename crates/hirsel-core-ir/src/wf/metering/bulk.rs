@@ -1,9 +1,3 @@
-//! A successful COPY charge is single-use. Follow unique normal predecessors
-//! backwards from the operation. A join, failure transfer, or intervening
-//! consumer loses the proof. A charge covers an operation when both name the
-//! same SSA count: a saturating product covers the wrapping product the
-//! native clear uses as its length, and the exact element count a repeat
-//! writes; a wrapping product covers neither past a unit stride.
 use super::*;
 use hirsel_core_ids::work_steps::{Work, table};
 use hirsel_core_layout::FieldTy;
@@ -11,11 +5,8 @@ use hirsel_core_layout::FieldTy;
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum Bytes {
     Fixed(u64),
-    /// `count * stride` wrapped to u64, the bytes a single operation touches.
     Wrap(ValueId, u64),
-    /// `count * stride` saturated to u64.
     Sat(ValueId, u64),
-    /// The mathematical `count * stride` a counted repeat writes.
     Exact(ValueId, u64),
 }
 
@@ -27,9 +18,6 @@ impl Bytes {
         }
     }
 
-    /// Whether a charge of `self` pays for `need`. A saturated charge is at
-    /// least the exact product and the wrapped one; one stride makes all
-    /// three the count itself.
     pub(super) fn covers(self, need: Self) -> bool {
         match (self, need) {
             (Self::Fixed(a), Self::Fixed(b)) => a == b,
@@ -137,10 +125,6 @@ impl<'a> Facts<'a> {
         }
     }
 
-    /// The bytes an `alloc .. capacity` or `grow` of `form` charges: a
-    /// sequence's saturating `capacity × stride`, or a constant capacity's
-    /// storage bytes. Map and column storage of a run-time capacity has no
-    /// precharge form to match.
     fn storage(
         &self,
         m: &Module,
@@ -164,8 +148,6 @@ impl<'a> Facts<'a> {
         }
     }
 
-    /// Columns charge one unit in addition to the logical row size. The
-    /// size can be substituted at instantiation, leaving an explicit sum.
     fn stride(&self, v: ValueId) -> Option<u64> {
         match self.definition(v)? {
             Inst::IntArith {
@@ -218,13 +200,8 @@ impl<'a> Facts<'a> {
         work: Work,
         budget: &Debit<'_>,
     ) -> Result<bool, Error> {
-        // `after`, when given, must be defined on the chain that the charge and
-        // the use share: between them, or above the charge. No block on that
-        // chain repeats, so `after` and the charged length are one activation.
         let mut defined = after.is_none();
         let mut paid = false;
-        // The length's defining activation must survive from the charge to use.
-        // A repeated block on a unique-predecessor chain has no other entry.
         for _ in 0..=b.blocks.len() {
             budget.check()?;
             let block = &b.blocks[bi];
@@ -359,13 +336,11 @@ impl<'a> Facts<'a> {
                         };
                         requirement
                     }
-                    // A paid repeat's charge covers the element its latch copies.
                     Inst::Copy { .. } if paid[bi] => continue,
                     Inst::Copy { to, len, .. } | Inst::Move { to, len, .. } if checks.copies => {
                         let place = b.addresses[to.index()].ty;
                         (self.copy_bytes(m, layouts, place, len)?, table::COPY)
                     }
-                    // Each moves one element's (or place's) bytes, as a whole copy does.
                     Inst::SeqPush { from: to, .. }
                     | Inst::SeqPop { to, .. }
                     | Inst::Exchange { a: to, .. }
@@ -479,7 +454,6 @@ impl<'a> Facts<'a> {
         let needed = if stride == 1 {
             self.bytes(*n)
         } else {
-            // A wrapping byte product cannot cover a mathematical block count.
             let bytes = self
                 .constant(*n)
                 .and_then(|n| n.checked_mul(stride))

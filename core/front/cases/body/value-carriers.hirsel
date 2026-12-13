@@ -1,7 +1,3 @@
-// A1 values: an `Arc[T]` and a span are values with a layout (core.md: a counted
-// reference, a stable reference), so a function taking, matching or returning them
-// emits. versions `share` and request-scratch `header_value` gapped "values of this
-// type are not built" here.
 // expect: accept
 type Node: shareable + send {
     id: u64,

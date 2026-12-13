@@ -1,6 +1,3 @@
-//! Ownership resolution for layout recipe errors: nested structural and generic
-//! rows (`#N`) are attributed to the innermost enclosing declaration field.
-
 use super::ShapeNames;
 use crate::Program;
 use crate::decls::{DeclBody, TypeDecl};
@@ -121,8 +118,6 @@ pub(super) fn report_recipe_error(
 ) {
     match error {
         LayoutError::NativeRange { ty, field, bytes } => {
-            // PROG-6: past the engine's 64-bit size range is the implementation's
-            // resource refusal, at the field that reaches it.
             let (owner, at_field, site) =
                 if let Some(owner) = resolve_owner(&p.decls, shapes, of, &ty, Some(&field)) {
                     let at_field = owner.field.unwrap_or(field);

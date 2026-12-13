@@ -1,4 +1,3 @@
-//! Where the address walk crossed into storage and where a new holder began.
 use super::places::{At, Walked};
 use super::*;
 
@@ -23,7 +22,6 @@ impl Access {
     }
 }
 
-/// A view descriptor can be rebound even though its elements cannot be written.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub(super) enum Permission {
     #[default]
@@ -32,8 +30,6 @@ pub(super) enum Permission {
     Frozen,
 }
 
-/// A pointer into frozen bytes keeps that permission through pointer values
-/// and block arguments. Reading a box or a counted handle begins a new walk.
 pub(super) fn shared_places(
     m: &Module,
     b: &Body,

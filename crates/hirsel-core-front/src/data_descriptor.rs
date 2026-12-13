@@ -1,8 +1,6 @@
-//! Bind a data schema to the declarations selected by normal name resolution.
 use super::*;
 use hirsel_data::{Descriptor, ErrorKind, ReadFault, ResolvedType};
 
-/// The authored syntax and original type-path bindings of a declaration.
 pub trait DataDeclarations: Sync {
     fn data_item(&self, at: ItemRef) -> Item<'_>;
     fn data_target(&self, at: ItemRef, node: NodeId) -> Option<Target>;
@@ -19,14 +17,11 @@ impl DataDeclarations for Program<'_> {
 }
 
 impl Program<'_> {
-    /// Describe an authored concrete record in a checked program. The document
-    /// uses the caller's module alias. Other modules retain their full identities.
     pub fn data_descriptor(&self, root: &DefPath, alias: &str) -> Result<Descriptor, ReadFault> {
         self.data_schema(root, alias)
             .map(|(descriptor, _)| descriptor)
     }
 
-    /// [`Self::data_descriptor`], with the declaration of each descriptor type.
     pub fn data_schema(
         &self,
         root: &DefPath,

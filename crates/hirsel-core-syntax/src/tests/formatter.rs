@@ -133,7 +133,6 @@ fn formatter_spaces_list_literals_and_attaches_postfix_brackets() {
 
 #[test]
 fn formatter_starts_an_or_pattern_arm_at_the_indent_of_every_arm() {
-    // Bug: an or-pattern arm started one level deeper than the arms around it.
     let long = "x".repeat(50);
     assert_eq!(
         formatted(
@@ -240,11 +239,6 @@ fn data_document_requires_one_qualified_constructor_and_formats_labelled_lists()
     }
 }
 
-/// A variant list was a chain of independent wrap points, so the last one on the line
-/// broke inside a payload whose variant fitted (hirsel-lang/dns `plan.hirsel`:
-/// `| Fail(\n    dns.Error)`). Expected text is hand-written from the rule: a variant list
-/// fits on its line or puts each variant on its own indented line, and a payload breaks
-/// only when its variant alone overflows that line.
 #[test]
 fn formatter_breaks_variant_lists_at_every_variant() {
     let dns = "pub type Action = SendUdp(server: u64) | SendTcp(server: u64) | Done(std.dns.Answer) | Fail(dns.Error)";
@@ -365,9 +359,6 @@ fn formatter_keeps_doc_gaps_and_line_suffixes() {
     );
 }
 
-/// One blank-boundary rule serves both consumers: a gap with a single line feed
-/// keeps a `///` run attached, a second line feed detaches it, and the formatter
-/// preserves exactly that boundary for declarations and schema fields.
 #[test]
 fn formatter_and_doc_extraction_agree_on_the_two_line_feed_boundary() {
     let source = "\
@@ -531,8 +522,6 @@ fn formatter_preserves_comma_line_and_comment_boundaries() {
 
 #[test]
 fn generated_sources_are_canonical_or_refused() {
-    // A generator publishes the printer's own bytes: formatting its output
-    // again returns it unchanged.
     let messy = "\n\nfn twice(n: u64) -> u64 {\n        n + n\n}\n\n\n";
     let source = format_generated("main.hirsel", messy, ParseMode::Source).unwrap();
     assert!(source.contains("fn twice(n: u64) -> u64 {"), "{source}");
@@ -541,7 +530,6 @@ fn generated_sources_are_canonical_or_refused() {
         format_generated("main.hirsel", &source, ParseMode::Source).unwrap(),
         source
     );
-    // Generated text that does not parse is refused, never published as-is.
     let error = format_generated("main.hirsel", "fn broken(", ParseMode::Source).unwrap_err();
     assert!(
         error
@@ -550,7 +538,6 @@ fn generated_sources_are_canonical_or_refused() {
         "{error}"
     );
 
-    // Data files take the same admission in Data mode.
     let manifest = "pkg_v1.Package(\n  name: \"local/app\",\n  version: \"1.0.0\")\n";
     let data = format_generated("hirsel.hcfg", manifest, ParseMode::Data).unwrap();
     assert_eq!(

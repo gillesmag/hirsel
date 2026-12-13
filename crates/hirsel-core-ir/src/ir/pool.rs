@@ -1,6 +1,5 @@
 use std::marker::PhantomData;
 
-/// A typed range in one of a body's pools (LIR `PoolRange`, unchanged).
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(bound = "")]
 pub struct PoolRange<T> {
@@ -17,12 +16,10 @@ impl<T> PoolRange<T> {
             _element: PhantomData,
         }
     }
-    /// The range's elements, or None if it reaches outside `pool`.
     pub fn get<'a>(&self, pool: &'a [T]) -> Option<&'a [T]> {
         let start = self.start as usize;
         pool.get(start..start.checked_add(self.len as usize)?)
     }
-    /// Append `items` to `pool` and return their range.
     pub fn push(pool: &mut Vec<T>, items: impl IntoIterator<Item = T>) -> Self {
         let start = pool.len() as u32;
         pool.extend(items);

@@ -1,7 +1,3 @@
-// LANG-11 arm join: the branches of one `if` and the arms of one `match` are typed
-// together, so a type parameter one arm's value leaves open is fixed by a sibling arm,
-// whichever comes first. LANG-7: `Ok(x)` writes one payload, so it is `Result`'s `Ok`
-// and not `Push`'s.
 // expect: run later(1,4) = 0
 // expect: run later(0,4) = 4
 // expect: run earlier(1,4) = 4

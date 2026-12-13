@@ -1,4 +1,3 @@
-// Overwriting a tuple field removes that callback's former root.
 // expect: run checked() = 12
 fn checked() -> u64 {
     let mut a: u64 = 1

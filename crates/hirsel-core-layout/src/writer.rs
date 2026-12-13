@@ -1,6 +1,3 @@
-//! Engine-private MEM-4 sequence state. The handle passed between checked
-//! functions points to a frame. CoreIR cannot address any of these words.
-
 pub mod clone;
 pub mod element;
 pub mod encode;
@@ -26,8 +23,6 @@ impl Sequence {
         }
     }
 
-    /// Extend the committed prefix only after the invocation has supplied
-    /// private completion evidence. Overflow leaves all four words unchanged.
     pub fn accept(
         &mut self,
         start: u64,
@@ -85,8 +80,6 @@ pub enum ReceiptError {
     Bounds,
 }
 
-/// The receipt words are observable. The caller must also retain the private
-/// phase for the invocation it actually started.
 pub fn check_receipt(
     finished: bool,
     build_id: u64,
@@ -100,7 +93,7 @@ pub fn check_receipt(
     }
 }
 
-/// Cursor and authority for one admitted MEM-4 block. The active word identifies
+/// Cursor and authority for one admitted compact block. The active word identifies
 /// the frame that owns the next reservation. A failed operation poisons the root.
 #[repr(C)]
 pub struct WriteRoot {
@@ -161,8 +154,6 @@ impl WriteRoot {
     }
 }
 
-/// All engine frames start with a reference to their private root and the
-/// data-relative start of their invocation. Only sequence frames use the frontier.
 #[repr(C)]
 pub struct SequenceFrame {
     pub root: u64,
@@ -172,8 +163,6 @@ pub struct SequenceFrame {
 }
 
 impl crate::Scalar {
-    /// Engine ABI for an encoded leaf. Numeric leaves need only their byte
-    /// width. Bool and Char also require domain checks before publication.
     pub const fn writer_leaf_code(self) -> u64 {
         match self {
             Self::Bool => 0,
@@ -197,8 +186,6 @@ pub fn leaf_scalar(code: u64) -> Option<crate::Scalar> {
 }
 
 impl SequenceFrame {
-    /// Suspend a sequence for the lifetime of a fresh callback frame. Only the
-    /// checked element type determines how many header words the child opens.
     pub fn begin_append(
         &self,
         parent: u64,
@@ -233,8 +220,6 @@ impl SequenceFrame {
         })
     }
 
-    /// The caller retains the actual child frame across the call. A returned
-    /// pair can neither choose that frame nor set its private completion bit.
     pub fn receive_append(
         &mut self,
         parent: u64,
@@ -261,8 +246,6 @@ impl SequenceFrame {
         Ok(())
     }
 
-    /// Consume the one scalar operand of a fresh scalar invocation. No caller
-    /// supplies a reservation offset or a published length.
     pub fn emit_leaf(
         &mut self,
         frame: u64,
@@ -293,8 +276,6 @@ impl SequenceFrame {
         Reservation::Fits(self.start)
     }
 
-    /// Discharge this invocation's Text header and revoke its write authority.
-    /// The caller performs the private header store before returning a receipt.
     pub fn finish_text(&mut self, frame: u64, root: &mut WriteRoot) -> Reservation {
         match root.reserve(frame, 0) {
             Reservation::Fits(_) => {}
@@ -352,9 +333,6 @@ impl SequenceFrame {
 }
 
 impl SequenceFrame {
-    /// Reserve the whole trailer before the first entry. The engine's entry
-    /// callback checkpoints, skips one committed child, and writes its offset.
-    /// No public receipt or header patch is issued until every entry succeeds.
     pub fn finish_sequence<E>(
         &mut self,
         frame: u64,
@@ -395,7 +373,7 @@ impl SequenceFrame {
             return Ok(result);
         }
         if indexed {
-            // A loop interruption leaves the build poisoned even if it is caught.
+            // Poison the build even if the caller catches loop interruption.
             root.failure = BOUNDS;
             let mut at = seq.first;
             for i in 0..seq.count {
@@ -419,8 +397,6 @@ impl SequenceFrame {
 }
 
 impl SequenceFrame {
-    /// A plain element is always nonempty and has the same packed stride at each W.
-    /// Its published range can therefore be decoded by a bounded byte reader.
     pub fn plain_window<E>(
         &self,
         frame: u64,
@@ -471,8 +447,6 @@ fn expected_cursor(is_variant: bool, case: u64, field: u64) -> u64 {
 }
 
 impl SequenceFrame {
-    /// Select the active case of a compact variant invocation exactly once,
-    /// before any field of that case is written.
     pub fn select_case(
         &mut self,
         frame: u64,
@@ -502,7 +476,6 @@ impl SequenceFrame {
         Reservation::Fits(at)
     }
 
-    /// Suspend a compact record or variant frame for one delegated field callback.
     #[allow(clippy::too_many_arguments)]
     pub fn begin_field(
         &self,
@@ -541,7 +514,6 @@ impl SequenceFrame {
         })
     }
 
-    /// Accept the completed child for one field and advance the parent's field cursor.
     #[allow(clippy::too_many_arguments)]
     pub fn receive_field(
         &mut self,
@@ -569,7 +541,6 @@ impl SequenceFrame {
         Ok(())
     }
 
-    /// Check that the active record/variant frame is positioned at `(case, field)`.
     pub fn check_field(
         &self,
         frame: u64,
@@ -594,7 +565,6 @@ impl SequenceFrame {
         self.sequence.count += 1;
     }
 
-    /// Seal a compact record or variant only after every field of the chosen case is written.
     pub fn finish_record(
         &mut self,
         frame: u64,
@@ -616,7 +586,6 @@ impl SequenceFrame {
         Reservation::Fits(self.start)
     }
 
-    /// Consume a non-scalar plain or FixedSpan writer frame in one checked reservation.
     pub fn finish_plain(&mut self, frame: u64, root: &mut WriteRoot) -> Reservation {
         if root.failure == OVERFLOW {
             return Reservation::Overflow;

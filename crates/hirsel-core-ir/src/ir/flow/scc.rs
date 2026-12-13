@@ -1,7 +1,6 @@
 use crate::decode::{Debit, DecodeResult};
 use crate::ir::{Body, for_each_successor};
 
-/// Body blocks grouped in reverse topological order, including failure edges.
 pub(crate) struct BodyComponents {
     pub(crate) groups: Vec<Vec<usize>>,
     pub(crate) group_of: Vec<usize>,
@@ -20,7 +19,6 @@ impl BodyComponents {
             for_each_successor(body, block, |_| count += 1);
             edge_debit.reserve(&mut successors, count)?;
             for_each_successor(body, block, |next| successors.push(next.index()));
-            // In reversed postorder, finish early exits before the continuation.
             successors.reverse();
             edges.push(successors);
         }
@@ -39,7 +37,6 @@ impl BodyComponents {
     }
 }
 
-/// Iterative Tarjan SCC returning components in reverse topological order.
 pub(crate) fn tarjan_sccs(
     edges: &[Vec<usize>],
     debit: &Debit<'_>,
@@ -64,8 +61,6 @@ pub(crate) fn tarjan_sccs(
     Ok(sccs)
 }
 
-/// Visit only the components reachable from the roots, in Tarjan pop order.
-/// The last node of each component closes it before any of its users.
 pub(crate) fn walk_sccs<'a>(
     n: usize,
     roots: std::ops::Range<usize>,

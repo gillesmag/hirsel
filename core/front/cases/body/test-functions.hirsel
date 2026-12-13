@@ -1,4 +1,3 @@
-// PROG-4: marked functions may name, call and take another test as a value.
 // expect: accept
 // expect: run called_failure() = fail Fail
 @test
@@ -51,7 +50,6 @@ fn called_failure() -> Result[(), ()] {
     failure()
 }
 
-// A taken test value is an ordinary callback; the helper need not be a test.
 // expect: run callback_failure() = fail Fail
 @test
 fn callback_failure() -> Result[(), ()] {

@@ -1,8 +1,6 @@
-//! Direct calls from structural glue to the component codec selected by its maker.
 use super::*;
 
 impl Derive<'_> {
-    /// Resolve a component through its type closure, as `codec.of` does.
     fn part_maker(&mut self, i: usize) -> Result<FuncId, String> {
         let part = self.rows.parts[i];
         let sig = signature_id(
@@ -74,9 +72,6 @@ impl Derive<'_> {
         self.call(c, callee, signature, &args);
         Ok(())
     }
-    /// The code of function field `field` (0 encoder, 1 decoder, 2 describer) of the
-    /// codec at `at`: the field is a `StaticFn` (`FieldTy::Descriptor(g)`), read
-    /// directly as `ptr(descriptor g)`; the descriptor's first word is the code.
     fn field_fn(&mut self, c: &mut Code, codec_row: TypeId, at: AddressId, field: u32) -> ValueId {
         let sig = match &self.module.types[codec_row.index()].body {
             ShapeBody::Record(fields) => match fields[field as usize].ty {

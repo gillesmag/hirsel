@@ -1,8 +1,6 @@
 use super::*;
 use crate::failure::field_drop_can_fail;
 
-// A join can carry both states. Only FrameActive can refine that union,
-// and a replacement or refund requires an obligation on every incoming path.
 const EMPTY: u8 = 1;
 const LIVE: u8 = 2;
 
@@ -51,8 +49,6 @@ pub(super) fn obligations(
         addresses[storage.index()] = i;
     }
 
-    // Frame obligations belong to the limit of the activation. A byte-bound
-    // body uses ordinary allocations, whose records track changes of payer.
     need(
         !b.insts
             .iter()
@@ -112,8 +108,6 @@ pub(super) fn obligations(
             if let Some(fail) = inst.fail(b) {
                 send(fail.index(), &now)?;
             } else if now.iter().any(|state| state & LIVE != 0) {
-                // A truncate cleans each cut element as a drop of `ty`, so the
-                // two fail exactly when that drop can.
                 let can_fail = match *inst {
                     Inst::Drop { ty, .. } | Inst::SeqTruncate { ty, .. } => {
                         if let Some(&v) = fallible_drops.get(&ty) {

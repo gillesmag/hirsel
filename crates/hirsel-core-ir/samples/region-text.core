@@ -1,6 +1,3 @@
-; text.copy_in borrows the source only while filling its own region allocation.
-; Three UTF-8 bytes need an eight-byte length word, charged as 16 bytes.
-; The selected byte, 0x82, is the second byte of the EURO SIGN encoding.
 ; run limit 16: f0(false) -> 130 | used 0
 ; run limit 15: f0(false) -> fail Capacity | used 0
 ; run limit 16: f0(true) -> fail Bounds | used 0

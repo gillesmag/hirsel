@@ -3,7 +3,7 @@
 // its own sources, `tests.sources` included, states `limit n` or `forever`; a bare one
 // is refused at its keyword. A `for` takes neither. A dependency without the key
 // compiles unchanged under a root that sets it.
-// Bug: the switch skips `tests.sources` (the `while` in `drain` is accepted), or leaks
+// The switch skips `tests.sources` (the `while` in `drain` is accepted), or leaks
 // into a dependency (the `loop` in `dep.spin` is refused).
 // expect: refuse LANG-16 at 17:5
 // expect: message LANG-16 at 17:5 | stated_loops

@@ -56,8 +56,6 @@ b3:
     }
 }
 
-/// A release partition has its own row table. Its resumed runtime calls must
-/// use that table for task layout just as their signatures do for arguments.
 #[test]
 pub(super) fn returnable_calls_use_the_partition_type_numbers() {
     struct Partition;
@@ -109,10 +107,6 @@ pub(super) fn returnable_calls_use_the_partition_type_numbers() {
     }
 }
 
-/// A last-holder or erased-payload drop can unwind the activation. Its
-/// failure edge must refund bytes admitted for a live frame first. A truncate
-/// cleans each cut element as that drop, so it fails exactly when the drop can:
-/// a truncate of plain elements needs no failure edge.
 #[test]
 pub(super) fn frame_obligations_require_refund_edges_for_nested_drop_failures() {
     for (field, fallible) in [
@@ -126,8 +120,6 @@ pub(super) fn frame_obligations_require_refund_edges_for_nested_drop_failures() 
         ("shared t2", false),
         ("array 0 ownfn g2", false),
     ] {
-        // (parameter, its row, the cleanup of its place `a1`, and the release
-        // on the path that admits nothing)
         for (mode, param, cleanup, release) in [
             ("take", "t1", "drop a1 t1", "\n  drop a1 t1"),
             ("mut", "t3", "seq_truncate a1, v4 t1", ""),

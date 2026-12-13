@@ -1,8 +1,6 @@
 use super::*;
 
 impl Cx<'_, '_, '_> {
-    /// Tuples use the same place representation as records. Retain their argument
-    /// workspace with the other call workspaces across expressions.
     pub(in crate::body) fn tuple(
         &mut self,
         n: NodeId,
@@ -42,8 +40,6 @@ impl Cx<'_, '_, '_> {
             scratch.vals.push(value);
             self.anchor_field(n, anchors::Component::Field(i as u32), field);
         }
-        // A refused component has no aggregate layout. Propagate the refusal
-        // without publishing an error-shaped tuple or an emission gap.
         if scratch.tys.contains(&ERROR) {
             self.call_scratch.push(scratch);
             return (ERROR, None);

@@ -1,20 +1,11 @@
-//! LANG-8 `noalloc`: a `noalloc` body performs no admission (MEM-21). Its first operation
-//! that may admit is refused at its own site; any other body keeps its first such
-//! operation as the fact a closure's promise and a caller's reach note read.
 use super::*;
 
-/// An operation that may admit bytes.
 pub(super) enum Admits {
-    /// A call of the function item `fns[_]`, whose signature does not say `noalloc`.
     Call(usize),
-    /// A core operation MEM-24 lists, or one LANG-8 refuses beside them, as the verb
-    /// phrase the refusal reads: "opens a region".
     Operation(&'static str),
 }
 
 impl Cx<'_, '_, '_> {
-    /// A call of `fns[f]` admits unless its signature says `noalloc` or a core
-    /// operation checks the types after argument inference.
     pub(super) fn calls_marked(&mut self, f: usize, n: NodeId) {
         let g = &self.p.fns[f];
         if !g.noalloc
@@ -55,7 +46,6 @@ impl Cx<'_, '_, '_> {
         }
     }
 
-    /// Invoking a callable value admits unless its type says `noalloc`.
     pub(super) fn invokes_marked(&mut self, marks: Marks, n: NodeId) {
         if !marks.noalloc {
             let what = "invokes a callable without `noalloc`";
@@ -63,10 +53,6 @@ impl Cx<'_, '_, '_> {
         }
     }
 
-    /// The closure at `n` of type `ty`, whose body checked to `out`. Where a `noalloc`
-    /// callable is expected, a closure that does not write the word has its promise
-    /// computed from its body: one that admits is refused naming the operation, and one
-    /// that does not gains the mark. None when it is refused.
     pub(super) fn closure_promise(
         &mut self,
         ty: TyId,
@@ -110,8 +96,6 @@ impl Cx<'_, '_, '_> {
         }
     }
 
-    /// Emitting `i` at `n` keeps the body live: an admission the front emits is one of
-    /// these three, and in a `noalloc` body the first one is refused.
     pub(super) fn emits_within_noalloc(&mut self, i: &Inst, n: NodeId) -> bool {
         let what = match i {
             Inst::Alloc { kind, .. } => match kind {
@@ -128,7 +112,6 @@ impl Cx<'_, '_, '_> {
         self.live()
     }
 
-    /// The operation at `n` may admit.
     pub(super) fn may_admit(&mut self, n: NodeId, admits: Admits) {
         if self.out.flow.admits.is_some() {
             return;
@@ -147,7 +130,6 @@ impl Cx<'_, '_, '_> {
                     }
                 }
                 name.push_str(&path.name);
-                // The reach note follows bodies of the caller's own package (PROG-6's way).
                 let local = g.body.is_some() && path.package == self.fd.path.0.package;
                 (name, local.then(|| g.path.clone()))
             }
@@ -174,8 +156,6 @@ impl Cx<'_, '_, '_> {
         self.refuse("LANG-8", n, message);
     }
 
-    /// The drop of a value of row `id` at `n` may run a finalizer that is not `noalloc`
-    /// (OWN-4 `noalloc_drop`). `drop_id` recorded the type each row cleans.
     pub(super) fn may_admit_drop(&mut self, id: TypeId, n: NodeId) {
         let admits = self.drop_types.get(&id).is_none_or(|&ty| {
             crate::decls::noalloc_drop(&self.p.decls, &self.t, ty, &self.params) == 0

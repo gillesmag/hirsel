@@ -1,9 +1,5 @@
 use super::*;
 
-/// The closed sequence instructions and `exchange` (§2.7): each names a carrier
-/// place whose `seq`, `columns` or `map` edge fixes the element type (a columns
-/// carrier's element is its row; a map's is its entry, §3.5 M5), and an element
-/// place of that type, or two places of one fixed-size type.
 pub(super) fn inst(c: &mut Ctx, inst: &Inst) -> R {
     match *inst {
         Inst::SeqPush { carrier, from } => {
@@ -20,8 +16,6 @@ pub(super) fn inst(c: &mut Ctx, inst: &Inst) -> R {
             ty,
             fail,
         } => {
-            // Each cut element is cleaned as a `drop` of a place of `ty`; a map's Live
-            // entries only, key before value.
             let e = sequence(c, carrier)?;
             c.tid(ty)?;
             need(places::agrees(c.m, &e, PlaceTy::Declared(ty)), || {
@@ -55,9 +49,6 @@ pub(super) fn inst(c: &mut Ctx, inst: &Inst) -> R {
     }
 }
 
-/// The element place of the carrier `carrier` names: a `seq E` carrier's `E`, a
-/// `columns R` carrier's row `R`, or a `map K V` carrier's entry. The carrier is
-/// written.
 fn sequence(c: &Ctx, carrier: AddressId) -> Result<places::At, String> {
     c.writes(carrier)?;
     let place = c.place(carrier)?;
@@ -78,7 +69,6 @@ fn sequence(c: &Ctx, carrier: AddressId) -> Result<places::At, String> {
     })
 }
 
-/// `element` is a place of `carrier`'s element type.
 fn element(c: &Ctx, carrier: AddressId, element: AddressId) -> R {
     let e = sequence(c, carrier)?;
     let place = c.place(element)?;

@@ -1,4 +1,3 @@
-//! Frame Pipe ABI and the canonical Place binding fingerprint.
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
@@ -90,10 +89,7 @@ hirsel_bytes hirsel_embed_v4_manifest(void);
 #endif
 "#;
 
-/// Compute the canonical EMB-5 binding projection of a schema manifest JSON document:
-/// strips top-level `launch` and each entry's `revision`, keeps `version`, `tables`,
-/// and `entries`, and serializes compact JSON with lexicographically sorted keys and a
-/// trailing `\n`.
+/// Strips top-level `launch` and entry `revision`, keeping `version`, `tables`, and `entries` as compact sorted JSON with trailing `\n`.
 pub fn binding_projection(manifest_json: &[u8]) -> Result<Vec<u8>, String> {
     let text =
         std::str::from_utf8(manifest_json).map_err(|_| "manifest is not UTF-8".to_owned())?;
@@ -105,7 +101,6 @@ pub fn binding_projection(manifest_json: &[u8]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// SHA-256 of [`binding_projection`] (EMB-5 `manifest_fp`).
 pub fn manifest_fingerprint(manifest_json: &[u8]) -> Result<[u8; 32], String> {
     let projected = binding_projection(manifest_json)?;
     Ok(Sha256::digest(&projected).into())
@@ -134,10 +129,6 @@ fn project_value(root: &mut JsonValue) -> Result<(), String> {
     }
     Ok(())
 }
-
-// ---------------------------------------------------------------------------
-// Minimal strict RFC 8259 JSON parser and canonical serializer (zero deps)
-// ---------------------------------------------------------------------------
 
 #[derive(Clone, Debug, PartialEq)]
 enum JsonValue {
@@ -226,7 +217,7 @@ impl<'a> Parser<'a> {
         if self.depth > MAX_DEPTH {
             return Err("JSON nesting too deep".into());
         }
-        self.pos += 1; // '['
+        self.pos += 1;
         let mut items = Vec::new();
         self.skip_ws();
         if self.peek() == Some(b']') {
@@ -254,7 +245,7 @@ impl<'a> Parser<'a> {
         if self.depth > MAX_DEPTH {
             return Err("JSON nesting too deep".into());
         }
-        self.pos += 1; // '{'
+        self.pos += 1;
         let mut map = BTreeMap::new();
         self.skip_ws();
         if self.peek() == Some(b'}') {
@@ -289,7 +280,7 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_string(&mut self) -> Result<String, String> {
-        self.pos += 1; // '"'
+        self.pos += 1;
         let mut out = String::new();
         while let Some(&b) = self.src.get(self.pos) {
             if b == b'"' {

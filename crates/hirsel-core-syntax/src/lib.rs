@@ -1,6 +1,3 @@
-//! Lossless indexed syntax for the new core language, independent of semantic checking.
-//! Arenas and relative origins are extracted from hirsel-syntax; grammar nodes are new.
-
 mod derive;
 #[cfg(any(feature = "formatter", test))]
 mod format;
@@ -70,13 +67,11 @@ pub struct Origin {
     pub tokens: Range<u32>,
 }
 
-/// Structured repair facts attached directly by syntax emitters.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum SyntaxRepair {
     UnparenthesizedSubject,
 }
 
-/// PROG-7: exactly one rule and primary site. The caller supplies the module identity.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Diagnostic {
     pub rule: String,
@@ -89,7 +84,6 @@ pub struct Diagnostic {
     pub repair: Option<SyntaxRepair>,
 }
 impl Diagnostic {
-    /// The written fact and the fact required by this particular rule check.
     pub fn with_comparison(
         mut self,
         declared: impl Into<String>,
@@ -122,7 +116,6 @@ impl Span {
     }
 }
 
-/// Node roles describe only written syntax. Modes, representations and summaries are not inferred.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum NodeKind {
     Function,
@@ -164,8 +157,6 @@ pub enum NodeKind {
     Variant,
     Payload,
     Drop,
-    /// `clone[..](x: T) { .. }`: a core item, the own copy of core type `T` (MEM-17),
-    /// declared in the core module that holds `T`'s storage kernels.
     CloneHook,
     Block,
     Let,
@@ -222,30 +213,22 @@ pub enum NodeKind {
     Closure,
     ScopedClosure,
     Error,
-    /// SEM-10 codec representation and its two owner functions.
     CodecVia,
     RemovedField,
     RemovedVariant,
-    /// SEM-10 `was`: an earlier name of a field, variant or definition path.
     Was,
     StepsParameter,
     StepsArgument,
     Ascription,
     BytesOf,
-    /// `cold` before `fn` in a function item (LANG-8).
     Cold,
-    /// `noalloc` after a function, callable type, closure or finalizer header (LANG-8).
     Noalloc,
-    /// `limit n` between a `loop` or `while` header and its body (LANG-16).
     LoopLimit,
-    /// `forever` between a `loop` or `while` header and its body (LANG-16).
     LoopForever,
     BoundAlias,
     BoundAliasUse,
-    /// `take place with { field: value, ... }`, with the base as its first child.
     RecordMoveUpdate,
 }
-/// `token` is the defining name, operator, literal or projection token, according to kind.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Node {
     pub kind: NodeKind,
@@ -253,7 +236,6 @@ pub struct Node {
     pub origin: Origin,
     pub children: Range<u32>,
 }
-// Every parsed file stores dense arrays of tokens, nodes and item ranges.
 const _: () = {
     assert!(std::mem::size_of::<Token>() <= 16);
     assert!(std::mem::size_of::<Node>() <= 36);
@@ -278,7 +260,6 @@ impl Tree {
         let r = &self.node(id).children;
         &self.edges[r.start as usize..r.end as usize]
     }
-    /// Split a call head without mixing type nodes with runtime arguments.
     pub fn callee_parts(&self, head: NodeId) -> (NodeId, &[NodeId]) {
         if self.node(head).kind == NodeKind::ExplicitCallee {
             let (path, types) = self.children(head).split_first().unwrap();
@@ -293,7 +274,6 @@ impl Tree {
         &text[s.start as usize..s.end as usize]
     }
 
-    /// The path a type-level SEM-10 `was` node names, as written after the word.
     pub fn was_path(&self, text: &str, node: NodeId) -> String {
         let tokens = self.node(node).origin.tokens.clone();
         (tokens.start + 1..tokens.end)
@@ -302,7 +282,6 @@ impl Tree {
             .collect()
     }
 }
-/// Upper bounds for resolver tables, accumulated while nodes are appended.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ResolutionSize {
     pub format: bool,
@@ -363,24 +342,18 @@ impl ResolutionSize {
         }
     }
 }
-/// One declaration's range in a file arena. Origins retain item-relative byte sites.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ItemRange {
     pub resolution_size: ResolutionSize,
-    /// Syntax-refused items retain text but skip semantic passes.
     pub has_errors: bool,
-    /// The bytes owned by this item, including leading trivia and the first
-    /// line break after its last token. The formatter and lexical diagnostics
-    /// use this range; semantic anchors start at `file_offset` below.
+    /// Includes leading trivia and the first trailing line break; semantic anchors start at `file_offset`.
     pub owned: Range<u32>,
-    /// Absolute byte offset of the first significant token.
     pub file_offset: u32,
     pub end: u32,
     pub tokens: Range<u32>,
     pub nodes: Range<u32>,
     pub root: NodeId,
 }
-/// A borrowed item view. Token/node IDs address the file, never temporary objects.
 #[derive(Clone, Copy, Debug)]
 pub struct Item<'a> {
     pub file_offset: u32,
@@ -390,7 +363,6 @@ pub struct Item<'a> {
     pub root: NodeId,
 }
 impl Item<'_> {
-    /// The contiguous `///` run before an absolute byte offset in this item.
     pub fn doc_before(&self, mut start: u32) -> Option<String> {
         let tokens =
             &self.tree.tokens[self.range.tokens.start as usize..self.range.tokens.end as usize];
@@ -425,9 +397,7 @@ impl Item<'_> {
     }
 }
 
-/// The one blank-boundary rule: a gap holds a blank line as soon as it carries a
-/// second line feed. A `///` run and the formatter's gap lowering both classify
-/// a two-line-feed boundary as a break, so they cannot disagree.
+/// Shared by `///` attachment and formatter gaps so both classify two line feeds as a blank line.
 pub(crate) fn blank_boundary(text: &str, start: u32, end: u32) -> bool {
     text.as_bytes()[start as usize..end as usize]
         .iter()
@@ -436,8 +406,6 @@ pub(crate) fn blank_boundary(text: &str, start: u32, end: u32) -> bool {
         .is_some()
 }
 
-/// A `///` token documents the declaration or field whose first significant
-/// token starts at `next_start` only when no blank line separates them.
 fn doc_attaches_to(token: &Token, text: &str, next_start: u32) -> bool {
     token.kind == TokenKind::DocLine && !blank_boundary(text, token.span.end, next_start)
 }
@@ -451,7 +419,6 @@ pub struct SyntaxFile {
     pub generated_origins: Vec<GeneratedOrigin>,
 }
 impl SyntaxFile {
-    /// Recover every source byte, including whitespace gaps between token spans.
     pub fn text(&self) -> String {
         let mut out = String::with_capacity(self.source.len());
         let mut start = 0;

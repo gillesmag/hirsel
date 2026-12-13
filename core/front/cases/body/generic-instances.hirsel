@@ -1,5 +1,3 @@
-// Source bodies are checked once with rigid T. Mechanical instances replace
-// layout rows and copy sizes; the u64 oracle detects a truncated placeholder copy.
 // expect: accept
 // expect: run width() = 72623859790382856
 // expect: run wrapped() = 72623859790382856
@@ -53,16 +51,12 @@ fn swapped() -> u8 {
     a
 }
 
-// Unit arguments disappear from the concrete calling convention.
 // expect: run unit() = 3
 fn unit() -> u8 {
     id(());
     3
 }
 
-// LANG-11 step 3: only aggregates made entirely of bare literals wait for
-// their callback to fix A. 1 + 2 + 5 = 8; the array sums to 3; the nested
-// tuple sums to 6. A single bare number already waits for its typed sibling.
 // expect: run literal_tuple() = 8
 // expect: run literal_array() = 3
 // expect: run literal_nested() = 6

@@ -1,6 +1,3 @@
-// Two closures in one generic body each pass the same generic item as a callable.
-// Each closure's adapter instance must stay reached (store-mux-2189).
-// first(x, 3) = reply(x, 7) = 14; second(x, 3) = reply(x, 13) + 1 = 27.
 // expect: run check() = 41
 fn reply[T: plain](x: T, k: u64) -> u64 {
     k * 2

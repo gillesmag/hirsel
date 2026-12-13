@@ -1,26 +1,20 @@
-// OWN-20 / OWN-11 (ruling 7): the accepted attacks of mut-anchor-attack-919 that
-// reach hidden runtime state (cancellation, waits, finalizers, counts, channels,
-// regions, compact locators, writers), numbered as there.
 // expect: accept
 fn lend(mut s: String) -> View[String] in s {
     string.slice(s, 0, string.byte_len(s))
 }
 
-// 21: cancellation observed after installing a value.
 fn cancelled(mut s: String) -> View[String] in s {
     s = string.new()
     task.check_cancel()
     lend(mut s)
 }
 
-// 22: the loan stays outstanding across a wait.
 fn receive_then_lend(mut s: String, rx: Receiver[()]) -> View[String] in s waits {
     s = string.new()
     let _ = channel.receive(rx)
     lend(mut s)
 }
 
-// 23: a finalizer fails while the return value is pending.
 resource type Bomb {} drop(b) {
     fail("drop")
 }
@@ -30,7 +24,6 @@ fn pending(mut s: String) -> Result[View[String], Capacity] in s {
     Ok(lend(mut s))
 }
 
-// 26: a counted holder is shared while frozen.
 fn counted(mut h: Rc[String]) -> View[String] in h {
     string.slice(h, 0, string.byte_len(h))
 }
@@ -43,7 +36,6 @@ fn try_attack(take original: Rc[String]) -> u64 {
     string.byte_len(v)
 }
 
-// 27: distinct arguments that physically share a counted payload.
 scoped type Duo27[in a, in b] {
     x: View[String] in a,
     y: View[String] in b,
@@ -59,7 +51,6 @@ fn aliases(take source: Rc[String]) {
     let pair = shared(mut a, b)
 }
 
-// 28: a borrowed channel endpoint changes hidden state while viewed.
 fn endpoint(mut rx: Receiver[String]) -> View[Receiver[String]] in rx {
     view rx
 }
@@ -71,7 +62,6 @@ fn queue_state(take receiver: Receiver[String]) waits {
     let _ = channel.receive(v)
 }
 
-// 30: allocation in a region while a returned view of its Text lives.
 type Holder30[in r] {
     text: Text in r,
     n: u64,
@@ -91,7 +81,6 @@ fn region_use() -> Result[u64, Capacity] {
     }
 }
 
-// 31: a compact locator keeps its width through the `mut` wrapper.
 @compact(u16)
 type Node {
     text: Text,
@@ -107,14 +96,11 @@ fn compact_view[in r](mut h: Holder31[in r]) -> View[String] in h {
     text.as_string(h.node.text)
 }
 
-// Its copy, `clone_in(out, v)` into `Text in out`, is MEM-17's whole-value String/Text
-// pair, which is not built (NOT-BUILT "MEM-17 whole String to Text").
 fn reads_view[in r](mut h: Holder31[in r]) -> u64 {
     let v = compact_view(mut h)
     string.byte_len(v)
 }
 
-// 32: a completed element is read while the enclosing writer continues.
 fn build[in r](take w: Writer[SeqSpan[u64], in r]) -> Result[Child[SeqSpan[u64]], BuildError] {
     writer.append(
         mut w,

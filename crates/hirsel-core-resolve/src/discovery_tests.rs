@@ -9,8 +9,6 @@ fn package(name: &str) -> PackageId {
     }
 }
 
-/// SEM-10: a scoped package's schema definition path keeps its `.` and `/` and carries
-/// its host, so two scopes with one `NAME` never share a fingerprint path.
 #[test]
 fn sem_10_scoped_package_schema_paths_keep_the_whole_name() {
     let path = |name: &str, module: &str| {
@@ -26,9 +24,6 @@ fn sem_10_scoped_package_schema_paths_keep_the_whole_name() {
     assert_ne!(path("a.test/json", "json"), path("b.test/json", "json"));
 }
 
-/// An `--inputs` manifest is outside input. The 2026-11-28 nightly's store-crash
-/// manifest named its dependency by its `hirsel.hcfg` alias (`jwtbind`) instead of
-/// its package (`hirsel.ai/jwtbind`); indexing it panicked instead of refusing.
 #[test]
 fn inputs_naming_an_unlisted_dependency_are_refused_not_indexed() {
     let manifest = |package: PackageId, dependencies: Vec<PackageId>| PackageManifest {

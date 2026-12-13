@@ -1,14 +1,3 @@
-// FORM #117, MEM-17: a clone keeps the regions of its region parts, so a region reference,
-// as the root or as an element, field or entry of what is cloned, is copied as its
-// locator and its blob is shared. Through the core clone bodies (Deque, Map, Heap) it is
-// the same reference at a region T. Every block a clone makes is charged as its own growth
-// charges it, logical sizes rounded up to 8 (MEM-24, budgets.md), never native strides.
-// Hand-derived: S {u8, u64, u8} is 24 bytes natively and 10 logical, held as 8 and counted
-// 16; O has S's fields as an own record. A List of 2 references asks round8(2 * 16) = 32,
-// of 3 Os round8(3 * 10) = 32, a Box[O] round8(10) = 16, a Box[S in r] round8(16) = 16, a
-// Deque of 1 reference its 1 Option slot, 8 + 16 = 24.
-// `native: run` lines are engine-only: Deque and Heap clone bodies are not in the
-// evaluator's harness.
 // expect: run bare() = 20
 // expect: run listed() = 40
 // expect: run optioned() = 20
@@ -97,7 +86,6 @@ fn valued() -> u64 {
     }
 }
 
-// The key is found by an equal reference in another block: the clone's keys hash by fields.
 fn keyed() -> u64 {
     region r {
         let s = result.unwrap(make_s(r, 1, 20, 3))
@@ -173,7 +161,6 @@ fn ask_owns(xs: List[O]) -> u64 {
     ))
 }
 
-// Each clone's first block, asked under a zero bound.
 fn asked() -> u64 {
     region r {
         let s = result.unwrap(make_s(r, 1, 20, 3))
@@ -262,7 +249,6 @@ fn make_s(r: Region, a: u8, b: u64, c: u8) -> Result[S in r, Capacity] {
     }
 }
 
-// The bytes a caught refusal asked for, or 0.
 fn refused_request[R](take r: Result[Result[R, Causes], Capacity]) -> u64 {
     match caught(take r) {
         Some(e) => e.requested,
@@ -270,7 +256,6 @@ fn refused_request[R](take r: Result[Result[R, Causes], Capacity]) -> u64 {
     }
 }
 
-// The primary cause of a caught failure, when it is a refused admission.
 fn caught[R](r: Result[Result[R, Causes], Capacity]) -> Option[Capacity] {
     match r {
         Ok(Error(causes)) => {

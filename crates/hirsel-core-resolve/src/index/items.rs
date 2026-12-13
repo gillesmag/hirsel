@@ -1,6 +1,7 @@
 use super::*;
 
 impl NameIndex {
+    /// Returns `Err(())` when extensions exist and the caller must iterate `member_rows_from`.
     /// Fast single-row lookup when `module` has no merged extensions (`Err(())`
     /// when extensions exist and the caller must iterate `member_rows_from`).
     #[inline]
@@ -29,12 +30,10 @@ impl NameIndex {
             return;
         };
         let Some(t) = root.token else { return };
-        // An assertion (`const _`, LANG-20) names nothing: like a clone body it is
-        // found by its occurrence, and no name conflicts with it.
+        // Assertions and clone bodies have no user-visible name, so they key by occurrence.
         let occurrence = kind == DefinitionKind::Clone || is_assertion(kind, item.symbol(t));
         let name = if kind == DefinitionKind::Clone {
-            // The type the body copies: the last name of its parameter's type path. A
-            // body without one still gets an identity, so the checker refuses it.
+            // Malformed clone bodies still get an identity so the checker can refuse them.
             clone_type_name(item).unwrap_or_else(|| item.symbol(t))
         } else {
             item.symbol(t)
@@ -86,8 +85,6 @@ impl NameIndex {
             self.definition(module, name)
         };
         if let Some(old) = old {
-            // The other definition may be in another file of the module, a test
-            // source included: the message says so, and the causal site names it.
             let mut r = Refusal::new(
                 "LANG-7",
                 site,
@@ -185,7 +182,6 @@ impl NameIndex {
 }
 
 impl NameIndex {
-    /// Discard source headers while retaining the package and module topology.
     pub fn clear_editor_headers(&mut self) {
         self.definitions = Table::default();
         self.members = Map::default();

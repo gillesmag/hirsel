@@ -1,6 +1,3 @@
-// OWN-9: a by-value scalar argument is read into a temporary before places are compared,
-// so `f(mut t, t.root)` is accepted and the callee sees the value read before it ran.
-// An argument expression of scalar type is read the same way: `int.widen(t.root)`.
 type Tree {
     root: u64,
     items: List[u64]

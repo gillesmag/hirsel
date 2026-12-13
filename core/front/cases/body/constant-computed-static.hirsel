@@ -1,10 +1,3 @@
-// LANG-20: a computed String or FrozenBytes is its literal: the same bytes, the
-// same length and the literal's static carrier. A static String's bytes have
-// capacity 0 and a static FrozenBytes' view has capacity equal to its length, as
-// the literal's do; empty, each is the empty literal. Like the literal, a read
-// allocates nothing and is never charged: it fits a zero-byte bound and a
-// `noalloc` body (LANG-8, MEM-28). Values by hand: "page-64" is 7 bytes, and
-// 9 + 1 bytes are read.
 // expect: accept
 // expect: run string_same() = true
 // expect: run string_len() = 7

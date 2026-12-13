@@ -1,8 +1,5 @@
 use super::*;
 
-/// `own "Pair" { a: u64 }`, `own "u64" value u64 { 0: u64 }`, `own "()" nothing { }`,
-/// `resource "Temp" drop f3 grant 64 { .. }`, `own "u64" value u64 held u64 { 0: u64 }`,
-/// `compact u32 "Row" { .. }`, `own "Opt" | None { } | Some { v: u64 }`, `own "Row" codec f4 { .. }`.
 pub(super) fn shape(s: &Shape) -> String {
     use hirsel_core_layout::{Body as B, Repr, Width};
     let repr = match s.repr {

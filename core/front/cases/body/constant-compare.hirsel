@@ -1,6 +1,3 @@
-// LANG-20 constants compare aggregates by SEM-7: tuples and records field by field with
-// signed integers numerically, variants by declaration ordinal then payload. A generic
-// constructor with no expected type takes its type arguments from its payloads (LANG-12).
 // expect: accept
 // expect: run signed() = true
 // expect: run record() = true

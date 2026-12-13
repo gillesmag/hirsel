@@ -1,9 +1,3 @@
-//! Core-private scratch over the shared List admission/carrier: `sort_stable`'s
-//! Slots, the nominal single-field record { raw: List[T] }, and its kernels: a view
-//! of a slot, a copy from a viewed List into a `mut` one, and an overlapping shift
-//! within one `mut` List. Neither header's length moves, so the scratch holds no live
-//! prefix: the element ledger holds no such carrier, and Slots holds only elements
-//! whose cleaning does nothing, so a slot's copy never owns the element it copies.
 use super::*;
 
 use hirsel_core_ir::{ArithMode, ArithOp};
@@ -22,8 +16,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             return Some(None);
         }
         match name {
-            // Slots wraps an owned List. With zero-sized elements its carrier
-            // has no storage, and the kernels still use the input's length.
             "slots_new" => Some(self.list_with_capacity(item, vals[0]?, result, n)),
             "slots_list_view" => {
                 let (at, _) = self.slots_at(item, vals[0]?, vals[1]?, n)?;
@@ -56,9 +48,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         within: bool,
         n: NodeId,
     ) -> Option<()> {
-        // FORM #90: a run of `count` slots is one copy, or one overlapping move
-        // `within` a single List. A run of none may leave an empty ring, whose
-        // `data` is null: its slots are formed only once the run holds one.
         let zero = self.konst(Ty::Scalar(Scalar::U64), 0, n)?;
         let some = self.list_compare(CompareOp::Ne, count, zero, n);
         let (run, done) = (self.new_block(&[]), self.new_block(&[]));
@@ -164,8 +153,6 @@ mod tests {
         );
     }
 
-    /// MEM-17: a clone body replaces the structural copy, so outside core it would let
-    /// any type mint copies that bypass its own fields' clones.
     #[test]
     fn clone_bodies_are_core_only() {
         let (index, modules) = crate::tests::program_inputs(
@@ -181,19 +168,11 @@ mod tests {
         );
     }
 
-    /// MEM-17 clone bodies add 100 to `n`, which no field walk does.
-    /// `TestCopy` is declared in the prelude and its
-    /// body in `list`, where the private kernel `test_bump` lives, as the Map's body sits
-    /// beside its kernels; the body clones `List[T]` for an unbounded `T`, admitted only
-    /// by the clone assumption. The derived clone calls each generic instance's body at
-    /// depth and inside a generic body. When the second field's clone raises Capacity,
-    /// cleanup drops the first field's copy and refunds its eight bytes.
     const CLONE_PRELUDE: &str =
         include_str!("../../../../core/front/fixtures/slots-clone-prelude.hirsel");
     const CLONE_LAWS: &str =
         include_str!("../../../../core/front/fixtures/slots-clone-laws.hirsel");
 
-    /// The real core, with `prelude` appended to module `core` and `list` to `list`.
     fn core_inputs(
         prelude: &str,
         list: &str,
@@ -236,13 +215,8 @@ mod tests {
         (index, modules)
     }
 
-    /// MEM-17: a clone body runs for every instance its type may be cloned at, so a
-    /// second body for the type, or one assuming a bound the type does not declare (here
-    /// `plain`, which `TestCopy[String]` lacks), is refused.
     #[test]
     fn clone_body_is_one_per_type_and_assumes_no_bound() {
-        // The duplicate sits in another module than the first body: two in one module
-        // are already one name declared twice in the index.
         for (prelude, extra, message) in [
             (
                 "clone[T](t: TestCopy[T]) { Error(Capacity(requested: 1, available: 0)) }",
@@ -254,7 +228,6 @@ mod tests {
                 "type TestBound[T] { x: T }\nclone[T: plain](t: TestBound[T]) { Ok(TestBound(x: t.x)) }",
                 "no stronger bounds",
             ),
-            // No parameter names a type, yet the body is still an item to refuse.
             (
                 "",
                 "clone() { Error(Capacity(requested: 1, available: 0)) }",

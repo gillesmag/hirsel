@@ -1,5 +1,3 @@
-//! Path construction, slot privacy, and type helpers for `wf::facts`.
-
 use super::*;
 
 #[derive(Clone, Copy)]
@@ -10,32 +8,25 @@ pub(super) enum WriteKind {
 
 #[derive(Clone, Debug)]
 pub(super) enum StorageAccess {
-    /// `Step::Index(idx)` on `Seq`, `Columns`, or `Map` region 0 (bound: `carrier.len` or
-    /// `carrier.cap`). An `owning` carrier's elements (§2.7) are live only below its
-    /// length (§3.5), so its bound is `carrier.len` alone.
     Index {
         carrier: Pl,
         idx: ValueId,
         owning: bool,
     },
-    /// `Step::Index(idx)` on `Map` region 1 (4 `u64` words; requires `idx < 4` and `cap > 0`).
-    MapHeader { carrier: Pl, idx: ValueId },
-    /// `Step::Byte(off)` on `u8` storage of `Seq(u8)` (bound: `carrier.len` or
-    /// `carrier.cap`). `width` is the owning address's fixed size: a derived
-    /// address still accesses that many bytes from `off`.
+    MapHeader {
+        carrier: Pl,
+        idx: ValueId,
+    },
     Byte {
         carrier: Pl,
         off: ValueId,
         width: Option<u64>,
     },
-    /// `Step::Byte(off)` on `Map` region 2, the group index, through the map's own
-    /// carrier (bound: the length of a `map_groups` view made at the same capacity).
     MapGroups {
         carrier: Pl,
         off: ValueId,
         width: Option<u64>,
     },
-    /// Any other `Map` region 2 access: the groups are reached only by a byte step.
     DirectMapGroups,
 }
 
@@ -44,46 +35,22 @@ pub(super) struct AddrStorage {
     pub(super) prefix: Vec<StorageAccess>,
     pub(super) trailing: Option<StorageAccess>,
     pub(super) last_carrier: Option<Pl>,
-    /// The address is a `seq` word of an owning carrier (§2.7).
     pub(super) word: bool,
-    /// The address lies in an element of an owning carrier's storage, not under a
-    /// `deref` past it (§3.5).
     pub(super) elem: bool,
-    /// The address lies under a `deref` past an element of an owning carrier: reaching
-    /// it reads that element's pointer (§3.5).
     pub(super) under: bool,
-    /// The address is an owning carrier that a carrier install, `grow` or closed
-    /// instruction writes.
     pub(super) owner: bool,
-    /// The entry of an owning map the address lies in, not under a `deref` past it, and
-    /// which part of it the address is.
     pub(super) entry: Option<(Pl, Part)>,
-    /// The row of an owning `columns` the address lies in (the carrier, its `deref`,
-    /// and the row index, without the column field), not under a `deref` past it.
     pub(super) row: Option<Pl>,
-    /// The owning map entries whose key or value the address passes through: each
-    /// must be proven Live where the address is used (§3.5 M2).
     pub(super) live: Vec<Pl>,
 }
 
-/// Which part of an owning map entry `{meta: u64, key: K, value: V}` an address is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::wf) enum Part {
-    /// The whole entry.
     Whole,
-    /// Its `meta` word: 0 when the entry is Vacant.
     Meta,
-    /// Its key or value, or a place in one.
     Held,
 }
 
-/// Whether the carrier `form` (`seq E`, `columns R`, or `map K V`) owns its elements:
-/// cleaning its storage drops them (§2.7). An owning `columns R` is an owning sequence
-/// of rows stored column by column, bounded by `len`, whose length changes only
-/// through closed length instructions and whose per-row ledger holds holes on one row
-/// at a time. A map's elements are its entries, held below `slots` (its length word)
-/// like a sequence's, and an entry's key and value exist only while its `meta` is
-/// non-zero (§3.5 M1-M5).
 pub(super) fn owning_carrier(m: &Module, recipes: &[RecipeRow], form: &FieldTy) -> bool {
     matches!(
         form,
@@ -141,7 +108,6 @@ pub(super) fn compute_addr_storage(
                 inherited.word &= steps.is_empty();
                 inherited
             }
-            // A `pointer` to a place carries what the place is, not its proofs.
             AddressBase::Value(v) => match pointed.get(&v.0) {
                 Some(&x) if x < i => AddrStorage {
                     word: addr_storage[x].word && steps.is_empty(),
@@ -439,9 +405,6 @@ pub(super) fn is_sole_carrier_wrapper(m: &Module, t: TypeId) -> bool {
     false
 }
 
-/// The place `a` names ([`step`]). With `consts`, an `index` or `element` step
-/// keeps the element it reaches ([`exact_step`]): the place a variant's case is
-/// known at.
 pub(super) fn build_pl(
     m: &Module,
     b: &Body,
@@ -483,9 +446,6 @@ pub(super) fn build_pl(
         steps: Vec::new(),
         cut: false,
     };
-    // An address not behind a loaded word starts at its base's walked place, as
-    // `places::address` types it: a pointer's place is its pointee's, not the
-    // place it was taken from, which can name the same storage as another row.
     let base_at = |base: AddressBase| match base {
         AddressBase::Slot(s) => Some(places::stated(m, b.slots[s.index()])),
         AddressBase::Address(x) => Some(ats[x.index()].at.clone()),
@@ -589,12 +549,6 @@ pub(super) fn build_pl(
     pl
 }
 
-/// As [`step`], but with `consts` an `index` or `element` step by value `v` is
-/// `(8, v, 0)`, or `(9, lo, hi)` when `v` is the constant `hi << 32 | lo`, where
-/// [`step`] cuts the place. Each value is defined once and only where it is
-/// available, so a must-fact keyed on `v` holds of the element `v` names: no path
-/// reaches `v`'s definition holding it. A may-fact cannot use these keys: one from
-/// an earlier pass of a loop names another element.
 pub(super) fn exact_step(p: &mut Pl, s: &Step, consts: Option<&[Option<u64>]>) {
     match (consts, *s) {
         (Some(consts), Step::Index(v) | Step::Element(v)) if !p.cut && p.steps.len() < DEEP => {
@@ -668,9 +622,7 @@ pub(super) fn is_strictly_below_carrier(writer: &Pl, carrier: &Pl, word: Carrier
     }
     let next = writer.steps[carrier.steps.len()];
     match next.0 {
-        // Behind a deref (storage element) does not modify the carrier's len/cap word.
         6 | 7 => true,
-        // Writing another SeqWord of the same carrier does not modify `word`.
         2 => {
             let want = match word {
                 CarrierWord::Len | CarrierWord::GroupCap => SeqWord::Len as u32,
@@ -784,7 +736,6 @@ pub(super) fn compute_private_slots(
     scratch.reserve(&mut private, b.slots.len())?;
     private.resize(b.slots.len(), true);
 
-    // Track which pointer values come from each slot (through Pointer + block params).
     let mut val_slots: Vec<BTreeSet<usize>> = Vec::new();
     scratch.reserve(&mut val_slots, b.values.len())?;
     val_slots.resize_with(b.values.len(), BTreeSet::new);

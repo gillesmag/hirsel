@@ -1,4 +1,4 @@
-// LANG-5, syntax.md's answer to Q26: a `let` without a value needs a type; `let x` alone is refused at `let`.
+// LANG-5: a `let` without a value needs a type; `let x` alone is refused at `let`.
 // expect: refuse LANG-5 at 4:16
 // The lost `let` poisons `x`: neither its assignment nor its use is refused again (PROG-8).
 fn f() -> u8 { let x; x = 3; x }

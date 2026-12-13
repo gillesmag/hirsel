@@ -1,7 +1,6 @@
 use super::*;
 
 impl Cx<'_, '_, '_> {
-    /// LANG-21's closed index row, shared by named and temporary bases.
     pub(in crate::body) fn index_element(
         &mut self,
         collection: TyId,
@@ -32,9 +31,6 @@ impl Cx<'_, '_, '_> {
             }
         }
     }
-    /// An index operand is a `u64` (LANG-11); one whose own type is `u8`, `u16` or
-    /// `u32`, through parentheses, is zero-extended to it (LANG-21). No other type
-    /// converts: a signed or other index is refused as any `u64` operand is.
     pub(in crate::body) fn index_operand(&mut self, mut e: NodeId) -> Option<ValueId> {
         while self.kind(e) == NodeKind::Group {
             e = self.kids(e)[0];
@@ -70,9 +66,6 @@ impl Cx<'_, '_, '_> {
         );
         Some(result)
     }
-    /// A member access refused on a local that has the name of a visible module
-    /// with that member: the local wins as the head of a dotted path (LANG-7),
-    /// so the refusal says the module is shadowed and where the local is declared.
     pub(in crate::body) fn push_field_refusal(&mut self, mut r: Refusal, at: &At, member: &str) {
         self.name_shadowed_module(&mut r, at, member);
         self.push_refusal(r);
@@ -136,10 +129,6 @@ impl Cx<'_, '_, '_> {
             span: hirsel_core_syntax::Span::default(),
         }));
     }
-    /// A moving place written where a `View` of its type is expected, as in
-    /// `Some(name)` against an `Option[View[String]]`: no conversion makes the
-    /// view (LANG-11), and moving the place is not what the reader meant, so one
-    /// refusal asks for `view` instead of a move refusal beside a type refusal.
     pub(in crate::body) fn value_place(
         &mut self,
         n: NodeId,
@@ -156,7 +145,6 @@ impl Cx<'_, '_, '_> {
         };
         let fits = matches!(self.t.kind(w.ty), TyKind::View(x) if *x == at.ty
             && !crate::decls::stable_parameter(&self.p.decls, &self.t, at.ty, *x));
-        // Only a view parameter: a field or element of a view already reads as one.
         let whole = at.place.len == 0 && self.var(at.place.slot).origin == Origin::ViewParam;
         if !fits || !whole || self.copies(at.ty) {
             return false;
@@ -203,16 +191,12 @@ impl Cx<'_, '_, '_> {
             }
             None => self.refuse_from(rule, self.span(n), vec![cause], message),
         }
-        // Refused once; later uses are not refused again for it.
         self.set(s, Avail::Live, n);
     }
 
-    /// Re-install a freeze record that was already expanded through any pattern loans
-    /// (for example an escaping arm view or a joined alternative hold).
     pub(in crate::body) fn restore_freeze(&mut self, f: Freeze) {
         self.vars[f.place.slot as usize].as_mut().unwrap().holds += 1;
         self.freezes.push(f);
     }
 }
-/// The end of the LANG-11 message whose fix writes `view` before the place.
 pub const VIEW_THE_PLACE: &str = "write `view` before the place";

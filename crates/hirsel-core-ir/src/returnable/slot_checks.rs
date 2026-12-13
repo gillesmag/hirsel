@@ -1,14 +1,5 @@
-//! Ownership and lifetime checks for homed slots in returnable lowering.
-
 use super::*;
 
-/// Homed scalar slots whose address never escapes and is only read/stored whole:
-/// compiler-generated drop flags and scalar locals such as loop indices. Keeping
-/// them in local slots synced with their record fields across parks/resumes
-/// preserves what the checker knows about a private slot on promoted variant
-/// slots: `wf::own`'s `whole_flag` drop-flag tracking, and `wf::facts`' equality
-/// between reads of a `u64` slot, which a bound the planner already proved
-/// (a slice `i..len` under `i < len`) rests on.
 pub(super) fn shadowed_scalar_slots(
     old: &Body,
     slot_at: &[Option<u64>],
@@ -83,7 +74,6 @@ pub(super) fn shadowed_scalar_slots(
             }
         }
     }
-    // Defensive: never shadow two slots that share a record offset at one site.
     for slots in site_slots.values() {
         for (i, &s1) in slots.iter().enumerate() {
             if !eligible[s1] {
@@ -100,10 +90,6 @@ pub(super) fn shadowed_scalar_slots(
     eligible
 }
 
-/// Whether promoting `homed` slots into a returnable variant's `&mut` frame
-/// record would store a borrowed pointer with a parameter or slot origin into
-/// that caller-lent frame (`wf/own/modes.rs` `BorrowEscape`), e.g. a `scoped fn`
-/// closure environment capturing a parameter or local across a wait site.
 pub(super) fn homed_slot_stores_borrow(
     module: &Module,
     signature: &Signature,
@@ -292,10 +278,6 @@ pub(super) fn homed_slot_stores_borrow(
     })
 }
 
-/// Whether a homed composite slot relies on `StorageLive` to reset its
-/// ownership state after a drop/move (e.g. initialized field-by-field in a
-/// loop). Because `returnable` deletes `StorageLive` on homed frame slots,
-/// `wf::own` only resets a promoted slot on a whole-place write.
 pub(super) fn homed_slot_needs_storage_live(module: &Module, body: &Body, homed: &[bool]) -> bool {
     let mut cand_of = vec![None; body.slots.len()];
     let mut nc = 0usize;
@@ -567,9 +549,6 @@ pub(super) fn homed_slot_needs_storage_live(module: &Module, body: &Body, homed:
                         .enumerate()
                     {
                         let Arg::Address(a) = *arg else { continue };
-                        // As in `wf::own`: the dest is a result write; every
-                        // other place argument, a `mut` loan included, is a use
-                        // first, and a `mut` loan then rewrites the place.
                         let param = k.checked_sub(dest).map(|k| sig.params.get(k + skip));
                         if param.is_some() && check && uses_bad(cur, a) {
                             return true;

@@ -1,8 +1,3 @@
-// Native oracle (record/replay.rs, step_bounds_replay_across_engines): every
-// place a step bound decides something a frame can see. Two tasks run past
-// several slice ends and write between them; one is stopped by its bound, so
-// the number of its writes is its build's step count. A parent bound then
-// refuses nested reservations and stops, with a write at each refusal.
 type Work: send {
     out: Stdout,
     label: u64,
@@ -19,7 +14,6 @@ fn mark(out: Stdout, label: u64) waits {
     result.unwrap(stdout.write(out, s))
 }
 
-// Counted loops with no event inside: the shapes a build versions and batches.
 fn pure(n: u64) -> u64 {
     let mut acc: u64 = 0
     for i in 0u64 .. n {
@@ -57,7 +51,6 @@ fn filled(n: u64) -> u64 {
     }
 }
 
-// Children that share the spawner's bound: their steps exhaust it together.
 fn sharer(take work: Work) -> u64 waits {
     let Work(out: out, label: label, rounds: rounds) = take work
     let mut i: u64 = 0

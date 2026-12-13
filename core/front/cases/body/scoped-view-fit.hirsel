@@ -134,7 +134,6 @@ pub fn promised_alias() -> u64 {
 // expect: run make_generic() = 1
 // expect: run list_view() = 1
 // expect: run promised_alias() = 9
-// A local ordinary callback checks its own parameters; the promise is not lexical.
 pub fn nested_formal() -> u64 {
     run(
         fn() -> u64 {

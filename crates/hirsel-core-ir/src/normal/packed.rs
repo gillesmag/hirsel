@@ -1,6 +1,3 @@
-//! Pooled multi-body closure packing with recipe-level interned type, signature,
-//! pointee, and instance tables. Unpacking any entry reconstructs its exact canonical
-//! `HIRBODY` bytes, preserving PROG-10 content hashes bit-for-bit.
 use super::*;
 use crate::ir::tarjan_sccs;
 use hirsel_core_layout::{FuncRef, PtRef, RefMap, RefVisit, Shape, SigRef, TypeRef};
@@ -37,7 +34,6 @@ struct PackedBody {
     annex_bytes: Vec<u8>,
 }
 
-/// Builds a pooled closure chunk from canonical `(body_hash, HIRBODY, HIRANNEX)` tuples.
 #[derive(Default)]
 pub struct PackedClosureBuilder {
     types: Vec<Shape>,
@@ -61,7 +57,6 @@ impl PackedClosureBuilder {
         self.bodies.len()
     }
 
-    /// Intern one canonical `HIRBODY` and its canonical `HIRANNEX` into this chunk.
     pub fn add_body(
         &mut self,
         hash: ContentHash,
@@ -560,7 +555,6 @@ impl PackedClosureBuilder {
         (local_type_to_pool, local_sig_to_pool, local_pt_to_pool)
     }
 
-    /// Encode this chunk canonically with entries sorted by ascending `body_hash`.
     pub fn encode(mut self) -> Vec<u8> {
         self.bodies.sort_unstable_by_key(|body| body.hash);
         let empty = Module::default();
@@ -625,7 +619,6 @@ impl PackedClosureBuilder {
     }
 }
 
-/// Decoded shared pools and body entries for one packed closure chunk.
 pub struct PackedClosure {
     types: Vec<Shape>,
     signatures: Vec<Signature>,
@@ -889,8 +882,6 @@ impl PackedClosure {
         }
     }
 
-    /// Directly reconstruct an assembly `Module` from the already-decoded pools
-    /// without re-serializing and re-parsing `HIRBODY` type/signature/pointee/instance tables.
     pub fn unpack_module(&self, index: usize) -> DecodeResult<Module> {
         let entry = &self.bodies[index];
         let listed = crate::decode::DecodeBudget::listed(
@@ -1034,8 +1025,6 @@ impl PackedClosure {
         Ok(module)
     }
 
-    /// Reconstruct the canonical `HIRBODY` bytes, or return `None` if their length
-    /// differs from the recipe's `expected_len`. The caller funds the returned buffer.
     pub fn unpack_body(
         &self,
         index: usize,

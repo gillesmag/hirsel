@@ -1,4 +1,3 @@
-//! Fixed-layout List storage, with portable charges independent of native stride.
 mod allocation;
 mod append;
 mod element;
@@ -13,14 +12,10 @@ use super::*;
 use hirsel_core_ids::work_steps::table;
 use hirsel_core_ir::{ArithMode, ArithOp};
 
-/// What asks a list for room: it decides the room test and whether growth is cold.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Ask {
-    /// A small constant or another list's length.
     Bounded,
-    /// `list.reserve(n)` with a caller's n; it usually asks for a few at a time.
     Reserve,
-    /// `list.fill(n)` with a caller's n; a fresh list's fill always grows.
     Fill,
 }
 
@@ -39,11 +34,9 @@ enum ListGrowth {
 
 #[derive(Clone)]
 pub(super) struct ListPlan {
-    /// The edge owning the storage block: `Seq` of the element, or a map's `Map`.
     pub(super) edge: FieldTy,
     pub(super) charge: ValueId,
     pub(super) overflow: ValueId,
-    /// The elements the storage block holds; engines size it from the edge.
     pub(super) capacity: ValueId,
     pub(super) logical: ValueId,
     pub(super) stride: ValueId,
@@ -77,8 +70,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             }
         }
     }
-    /// Some(true) when the element is known, without emitting code, to occupy
-    /// storage; None when the representation is unknown.
     pub(super) fn list_storage_static(&mut self, item: TyId) -> Option<bool> {
         match self.rep(item) {
             Ok(Rep::None) => Some(false),
@@ -145,7 +136,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
     }
     fn list_count_overflow(&mut self, item: TyId, refused: BlockId, n: NodeId) -> Option<()> {
-        // FORM60's declined counter-overflow admission: the limit reports its room.
         let max = self.konst(Ty::Scalar(Scalar::U64), u64::MAX, n)?;
         let zero = self.konst(Ty::Scalar(Scalar::U64), 0, n)?;
         let overflow = self.konst(Ty::Scalar(Scalar::Bool), 1, n)?;
@@ -162,8 +152,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(())
     }
 
-    /// `list.compare_bytes`: one `CompareBytes` pass, its -1, 0 or 1 mapped to the
-    /// `Less`, `Equal` or `Greater` case of the result slot.
     pub(super) fn list_compare_bytes(
         &mut self,
         a: ValueId,
@@ -208,8 +196,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.order_of(order, zero, id, result, n)
     }
 
-    /// The `Order` value at type `result` (place row `id`): `Less` when `left < right`,
-    /// `Greater` when `left > right`, else `Equal`, for two scalars of one type.
     pub(super) fn order_of(
         &mut self,
         left: ValueId,
@@ -296,7 +282,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.inst(Inst::Store { address, value }, n);
     }
 
-    /// `list.set_word_le`/`_be`: Bounds unless `at + width <= len`, before the store.
     pub(super) fn list_set_word(
         &mut self,
         header: ValueId,
@@ -320,7 +305,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(())
     }
 
-    /// Reserve first so refusal preserves the carrier and all its bytes.
     pub(super) fn list_put_word(
         &mut self,
         header: ValueId,
@@ -602,8 +586,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             stride,
         })
     }
-    /// Room for `additional` more elements; a refusal raises `Capacity` and leaves
-    /// the list unchanged (MEM-21, MEM-24).
     pub(super) fn list_reserve(
         &mut self,
         item: TyId,
@@ -615,14 +597,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.list_room(item, header, additional, ask, ListGrowth::Raise, n)
     }
 
-    /// `list.reserve`, `list.fill` and `list.append`: [`Self::list_reserve`]
-    /// whose growth arm is one cold call to core's `grow_by[T](xs, additional)`,
-    /// so every such site shares one growth body per element
-    /// type. The callee makes exactly the inline arm's decisions (it is that
-    /// arm, expanded once), charges no step (a core body), raises with the
-    /// caller's site word, and its failure takes this node's cleanup. A frame
-    /// list keeps its inline arm (`grow` would free its frame bytes), and so
-    /// do the growth helpers' own bodies.
     pub(super) fn list_reserve_shared(
         &mut self,
         item: TyId,
@@ -649,7 +623,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.list_room(item, header, additional, ask, growth, n)
     }
 
-    /// `list.try_reserve`: `list_reserve` with the refusal as `Error(c)`.
     pub(super) fn list_try_reserve(
         &mut self,
         item: TyId,
@@ -684,7 +657,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(value)
     }
 
-    /// Test for room before taking the growth path.
     fn list_room(
         &mut self,
         item: TyId,
@@ -695,9 +667,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         n: NodeId,
     ) -> Option<()> {
         let carrier = self.list_carrier(item, n)?;
-        // A stored element has a nonzero size, so len <= isize::MAX; a bounded
-        // `additional` (a small constant or another list's length) is too, and
-        // len + additional cannot wrap: the room test is one compare.
         let unwrappable =
             ask == Ask::Bounded && matches!(self.list_storage_static(item), Some(true));
         let len = self.carrier_word(header, carrier, SeqWord::Len, n);
@@ -713,7 +682,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         };
         let growth = self.new_block(&[]);
         let success = self.new_block(&[]);
-        // Growth is amortized and rare except for fill: that edge is cold.
         let yes = self.edge(growth, &[]);
         self.b.edges[yes.index()].cold = ask != Ask::Fill;
         let no = self.edge(success, &[]);
@@ -727,10 +695,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         );
         self.start(growth);
         if let ListGrowth::Call { grow, single } = mode {
-            // Filling a fresh list is construction. Keep that allocation in
-            // the caller, where its header and the other live inputs can
-            // stay in registers. Growing existing storage still takes the
-            // cold shared call.
             let initial = if ask == Ask::Fill {
                 let zero = self.konst(Ty::Scalar(Scalar::U64), 0, n)?;
                 let allocated = self.list_compare(CompareOp::Ne, old_cap, zero, n);
@@ -809,8 +773,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(())
     }
 
-    /// Grow the list's storage for `needed` elements, then jump to `success`, or
-    /// to `refused(charge, available)` with the list unchanged.
     #[allow(clippy::too_many_arguments)]
     fn list_grow(
         &mut self,
@@ -852,8 +814,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             )?,
             None => self.list_branch(owned, like, current, n),
         }
-        // Capacity 0 owns no storage (empty, or static bytes): allocate in the
-        // current limit and copy the elements over.
         self.start(current);
         let mut initial = plan.clone();
         if let Some(hint) = hint {
@@ -869,7 +829,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 },
                 n,
             );
-            // Only byte buffers take a hint, so elements are bytes here.
             initial.capacity = self.list_max(initial.capacity, bounded, n);
         }
         let (block, available) = self.list_allocate(&initial, AllocPlace::Current, n);
@@ -888,8 +847,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             fits_new
         };
         self.require_invariant(fits_new, n);
-        // The new block is installed once, into a carrier of its own; the elements
-        // move into it, and then it moves whole into the header.
         let new_c = self.new_slot(PlaceTy::Declared(carrier), n);
         self.inst(
             Inst::Carrier {
@@ -938,8 +895,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let header_addr = self.seq_carrier_root(header, carrier, n);
         self.move_carrier(header_addr, new_c, n);
         self.jump(success, &[], n);
-        // Owned storage is replaced by one `grow` (crate docs, "Growth"), which
-        // admits like the old block and refunds its charge after the install.
         self.start(like);
         let list = self.prelude("List", n)?;
         let list = self.t.mk(TyKind::Adt(list, vec![item]));
@@ -991,14 +946,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(())
     }
 
-    /// `push`, expanded in place: a full test, a cold call to the source `grow` in
-    /// its true arm (growth.rs), then the element stored within capacity. The taken
-    /// element stays the caller's temporary until the store or the `Error((c, x))`
-    /// install consumes it, so a raise from `grow` drops it once (A1 cleanup).
-    /// Select storage before evaluating the element. OWN-11 reserves the list
-    /// through the argument, so its allocation and length cannot change. Only
-    /// the full path uses a local place, and admission remains after evaluation.
-    /// Returns the full test, the chosen destination and the local place.
     pub(super) fn list_push_destination(
         &mut self,
         item: TyId,
@@ -1007,8 +954,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     ) -> Option<(ValueId, AddressId, AddressId)> {
         let ty = self.nonempty_aggregate(item)?;
         let carrier = self.list_carrier(item, n)?;
-        // An owning element is dead at `len` until `seq_push` moves it in (§3.5): it
-        // is built in its own place, never in the spare slot.
         if self.closed_row(item, carrier).is_some() {
             return None;
         }
@@ -1079,7 +1024,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             return None;
         };
         let rep = self.rep_at(item, n)?;
-        // `list.grow` is a sibling read of `list.push` (`crate::SIBLING_READS`).
         let Some(grow) = self.p.core_helper(crate::CoreHelper::ListGrow) else {
             self.gap(n, "push without core's list.grow is not built");
             return None;
@@ -1115,9 +1059,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
         self.jump(store, &[], n);
         self.start(store);
-        // Evaluated in place, the element reaches the store only on the full path,
-        // where it is in the local place: `grow` may have freed the spare slot the
-        // chosen pointer may also be.
         let element = match local {
             Some(at) => Some(self.pointer(at, n)),
             None => value,
@@ -1128,7 +1069,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.require_invariant(has_room, n);
         if let Some(place) = rep.stored() {
             if let Some(from) = self.pushed_from(item, carrier, element, n) {
-                // E5: the element moves in and the length rises in one step.
                 let root = self.seq_carrier_root(header, carrier, n);
                 if !direct {
                     self.consume(value, n);
@@ -1203,9 +1143,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.copy_plain_range(item, Some(carrier), dst, at, src, None, count, n)
     }
 
-    /// `list.copy_within`: Bounds unless both `src + count` and `dst + count`
-    /// fit `len` without overflow, checked before any write; then one memmove,
-    /// so overlapping ranges copy as if through a temporary.
     pub(super) fn list_copy_within(
         &mut self,
         item: TyId,
@@ -1231,8 +1168,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         )
     }
 
-    /// `list.fill_slice`: Bounds unless `at + count <= len`, checked before any
-    /// store; then one store of `value` per element of the range, ascending.
     pub(super) fn list_fill_slice(
         &mut self,
         item: TyId,
@@ -1298,8 +1233,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             return None;
         };
         let bound = self.konst(Ty::Scalar(Scalar::U64), len, n)?;
-        // Both arrays have the same length, so the destination range check also
-        // proves that count fits the source prefix.
         self.require_copy_range(at, count, bound, n);
         if len != 0 && self.list_storage_static(item) != Some(false) {
             self.copy_plain_range(item, None, dst?, at, src?, None, count, n)?;
@@ -1307,8 +1240,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(())
     }
 
-    /// `inline.copy_within`: the same bounds as `list.copy_within` against the
-    /// static length, then one memmove inside the array.
     pub(super) fn inline_copy_within(
         &mut self,
         array: TyId,
@@ -1389,8 +1320,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         None
     }
 
-    /// SHA block ranges: Bounds unless the full block range fits, checked before
-    /// the state changes; no data address is formed for zero blocks.
     pub(super) fn sha_blocks(
         &mut self,
         op: hirsel_core_ir::RtOp,
@@ -1444,7 +1373,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         None
     }
 
-    /// SHA `block`: one block from an Inline array; nothing to check.
     pub(super) fn sha_block(
         &mut self,
         op: hirsel_core_ir::RtOp,
@@ -1469,9 +1397,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.list_require_element(valid, n);
     }
 
-    /// Copies `count` plain elements from `src` (at element `within`, or its
-    /// start) to `dst` at element `at`. A `within` offset means both ranges lie
-    /// in one carrier and may overlap, so the bytes move as one memmove.
     #[allow(clippy::too_many_arguments)]
     fn copy_plain_range(
         &mut self,
@@ -1586,7 +1511,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         );
         let closed = rep.stored().and(self.closed_row(item, carrier));
         if let (Some(place), Some(_)) = (rep.stored(), closed) {
-            // E5: the last element moves out and the length falls in one step.
             let to = self.address(
                 AddressBase::Address(out),
                 &[Step::CaseField { case: 1, field: 0 }],
@@ -1630,9 +1554,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.cut_list(item, header, carrier, zero, n);
     }
 
-    /// Lower the length of a carrier holding `len` elements to `to <= len` and clean
-    /// the cut ones in ascending order; the capacity stays. An owning row is cut by
-    /// `seq_truncate` (E5); a plain element needs no cleaning.
     fn cut_list(&mut self, item: TyId, header: ValueId, carrier: TypeId, to: ValueId, n: NodeId) {
         match self.closed_row(item, carrier) {
             Some(row) => {
@@ -1643,18 +1564,12 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
     }
 
-    /// The row of a carrier's elements when the closed sequence instructions move
-    /// and cut them (E5): a row that needs a drop, or a template's row that may (its
-    /// instances' owning rows keep the template's instructions). A plain element
-    /// keeps its raw length stores.
     pub(super) fn closed_row(&mut self, item: TyId, carrier: TypeId) -> Option<TypeId> {
         let row = self.drop_id(item)?;
         let edge = hirsel_core_ir::carrier_edge(&self.e.module.types, PlaceTy::Declared(carrier))?;
         matches!(edge, hirsel_core_layout::FieldTy::Seq(_)).then_some(row)
     }
 
-    /// Move `value` in as element `len` with `seq_push` (E5), when it is an element
-    /// of [`Self::closed_row`] in its own place. Returns whether it did.
     pub(super) fn seq_push_value(
         &mut self,
         item: TyId,
@@ -1682,8 +1597,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         true
     }
 
-    /// The place of the value `value` points at, when a push moves it in with
-    /// `seq_push`: an element of [`Self::closed_row`] held in its own place.
     fn pushed_from(
         &mut self,
         item: TyId,
@@ -1701,9 +1614,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             .then(|| self.address(AddressBase::Value(value), &[], place, n))
     }
 
-    /// Reverse the owning list at `header` in place: `exchange` of `[lo]` and
-    /// `[hi - 1]` while `lo < hi - 1 < len` (C5). A consuming loop then pops its
-    /// elements in their original order, each moved out by `seq.pop` (§3.5).
     pub(super) fn reverse_owned(
         &mut self,
         header: ValueId,
@@ -1740,8 +1650,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(())
     }
 
-    /// `list.truncate`: when `keep < len`, the list is cut to `keep` as
-    /// `list.clear` cuts it to 0. Plain elements cost no loop.
     pub(super) fn list_truncate(&mut self, item: TyId, header: ValueId, keep: ValueId, n: NodeId) {
         let Some(carrier) = self.list_carrier(item, n) else {
             return;
@@ -1757,9 +1665,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.start(done);
     }
 
-    /// The old occupant keeps custody through argument evaluation. Save its
-    /// inline bytes and restore them if evaluation leaves the call before commit.
-    /// An invalid index still evaluates the item in a local place.
     pub(super) fn list_replacement(
         &mut self,
         item: TyId,
@@ -1769,8 +1674,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     ) -> Option<patterns::SlotReplacement> {
         let ty = self.nonempty_aggregate(item)?;
         let carrier = self.list_carrier(item, n)?;
-        // An owning element is never dead across the item's evaluation: `list_set`
-        // exchanges the built item in (§3.5).
         if self.closed_row(item, carrier).is_some() {
             return None;
         }
@@ -1843,7 +1746,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             && let Some(value) = value
             && self.live()
         {
-            // E5: the item moves into a local, which trades places with the element.
             let saved = self.new_slot(PlaceTy::Declared(row), n);
             self.copy_to(saved, value, row, n);
             let element =
@@ -1949,7 +1851,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             },
             n,
         );
-        // A zero-sized element has no stored place, so `Some` is its case alone (#60).
         if let Some(place) = self.rep_at(item, n)?.stored() {
             let at = self.address(
                 AddressBase::Address(out),

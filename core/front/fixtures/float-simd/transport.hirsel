@@ -1,6 +1,3 @@
-// Scalar-word entry for scrambled NaNs, a packet passed through a direct and
-// indirect call, a loop block parameter, a cross-half shuffle and an unaligned
-// store.
 // expect: run transported_lane(0) = 3212836864
 // expect: run transported_lane(1) = 4286578688
 // expect: run transported_lane(2) = 2139095040

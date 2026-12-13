@@ -3,10 +3,7 @@
 // expect: run grew() = 711
 // expect: run stored_input() = 7 trace 7
 // expect: run grant_failure() = fail Capacity
-// A drop has no grant, so grow raises out of a push there: the taken element is
-// the caller's until a store consumes it, so the raise drops it exactly once.
 // expect: run raised_push() = fail Capacity trace 7
-// The pushed place is evaluated once.
 // expect: run effectful_place() = 107
 fn push[T](mut xs: List[T], take x: T) {
     list.push(mut xs, take x)

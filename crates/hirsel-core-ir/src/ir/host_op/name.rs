@@ -22,7 +22,6 @@ macro_rules! row_name {
 }
 
 impl HostOp {
-    /// The row's name after `rt.`.
     pub const fn name(self) -> &'static str {
         row_name! { self;
             HostOp::Open => "host_open",

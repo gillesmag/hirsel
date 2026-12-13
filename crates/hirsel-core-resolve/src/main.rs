@@ -1,4 +1,3 @@
-//! Acceptance and repeatable stage measurements over an explicit source manifest.
 hirsel_guard::install!();
 use hirsel_core_resolve::*;
 use std::hint::black_box;

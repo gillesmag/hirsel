@@ -1,12 +1,6 @@
-//! RFC 8785 (JCS) canonical JSON: the one spelling of strings and numbers
-//! and the one key order every canonical writer and checker in the
-//! workspace uses. It takes no JSON library; callers walk their own values.
 use std::cmp::Ordering;
 use std::fmt::{self, Write};
 
-/// Write `text` as a JSON string (RFC 8785 §3.2.2.2): `"` and `\` escaped,
-/// the five short control escapes, other controls as lowercase `\u00xx`,
-/// everything else as its UTF-8.
 pub fn write_string(text: &str, out: &mut impl Write) -> fmt::Result {
     out.write_char('"')?;
     for ch in text.chars() {
@@ -25,15 +19,11 @@ pub fn write_string(text: &str, out: &mut impl Write) -> fmt::Result {
     out.write_char('"')
 }
 
-/// The order of two object keys (RFC 8785 §3.2.3): by their UTF-16 code
-/// units, not their UTF-8 bytes.
+/// RFC 8785 §3.2.3 orders keys by UTF-16 code units, not UTF-8 bytes.
 pub fn key_order(a: &str, b: &str) -> Ordering {
     a.encode_utf16().cmp(b.encode_utf16())
 }
 
-/// `value` as ECMAScript's `Number.prototype.toString` spells it (RFC 8785
-/// §3.2.2.3), or `None` for NaN and the infinities, which JSON cannot hold.
-/// Both `0` and `-0` are `0`.
 pub fn number(value: f64) -> Option<String> {
     if !value.is_finite() {
         return None;
@@ -69,11 +59,7 @@ pub fn number(value: f64) -> Option<String> {
     Some(out)
 }
 
-/// The shortest digits that round-trip to `value` and the decimal exponent
-/// `n` of ECMAScript's layout, value = 0.digits × 10^n. `{:e}` gives the
-/// shortest digits closest to the value, but where the value lies exactly
-/// halfway between two such candidates it takes the upper one; ECMAScript
-/// takes the even one (`1424953923781206.25` is `…206.2`, not `…206.3`).
+/// `{:e}` breaks exact ties upward, whereas ECMAScript/RFC 8785 rounds ties to even.
 fn shortest(value: f64) -> Option<(String, i32)> {
     let (mut digits, exponent) = split(&format!("{value:e}"))?;
     let last = *digits.as_bytes().last()?;
@@ -91,7 +77,6 @@ fn shortest(value: f64) -> Option<(String, i32)> {
     Some((digits, exponent + 1))
 }
 
-/// `d[.ddd]e<exponent>` as its digits, trailing zeros dropped, and exponent.
 fn split(scientific: &str) -> Option<(String, i32)> {
     let (mantissa, exponent) = scientific.split_once('e')?;
     let digits = mantissa.replace('.', "");
@@ -103,8 +88,6 @@ fn split(scientific: &str) -> Option<(String, i32)> {
 mod laws {
     use super::*;
 
-    /// RFC 8785 Appendix B's IEEE 754 vectors, each checked against an
-    /// ECMAScript engine's `Number.prototype.toString`.
     #[test]
     fn numbers_spell_as_rfc_8785_appendix_b() {
         for (bits, expected) in [
@@ -134,7 +117,6 @@ mod laws {
             (0x41b3de4355555557, Some("333333333.33333343")),
             (0xbecbf647612f3696, Some("-0.0000033333333333333333")),
             (0x43143ff3c1cb0959, Some("1424953923781206.2")),
-            // An exact tie (…992.75) whose upper candidate is even and kept.
             (0x430c6bf52633ffc6, Some("999999999999992.8")),
         ] {
             assert_eq!(
@@ -145,8 +127,6 @@ mod laws {
         }
     }
 
-    /// RFC 8785 §3.2.3's sorting example: UTF-16 order puts U+1F600 (a
-    /// surrogate pair, 0xD83D) before U+FB33, which UTF-8 order reverses.
     #[test]
     fn keys_order_by_utf16_code_units() {
         let mut keys = [

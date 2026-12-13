@@ -1,5 +1,3 @@
-//! Numbered call frames on one execution's `HIRSEL_PLACES` attachment. Management
-//! frames have a different grammar. The installed window is not a field of an issue.
 use std::num::{NonZeroU32, NonZeroU64};
 
 #[cfg(test)]
@@ -8,10 +6,8 @@ mod tests;
 pub const HUB: u8 = 0x09;
 pub const CHILD: u8 = 0x0a;
 pub const CANCEL: u8 = 0x0b;
-/// HC-6: ask for a same-host link to a Place; shares the `09`/`0a` ids, window and cancel.
 pub const LINK: u8 = 0x0c;
 pub const ANSWER: u8 = 0x80;
-/// HC-6: launcher → holder, an inbound link's carrier. Never answered.
 pub const OFFER: u8 = 0x81;
 pub const MAX_ARGUMENT: usize = 65_536;
 pub const HUB_HEADER: usize = 29;
@@ -23,7 +19,6 @@ pub const LINK_HEADER: usize = 63;
 pub const OFFER_MAX: usize = 77;
 pub const MAX_TIMEOUT_MS: u32 = 10_000;
 
-/// Direction of a verified serving slot and its host-only Describe export.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[repr(u32)]
 pub enum HostDirection {
@@ -31,7 +26,6 @@ pub enum HostDirection {
     FromHub = 1,
 }
 
-/// Aggregate number of numbered requests on one source, in either direction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SourceWindow(NonZeroU32);
 
@@ -112,7 +106,6 @@ pub fn valid_link_tail(tail: &[u8]) -> bool {
     parsed.is_some() && rest.is_empty()
 }
 
-/// Maximum carrier requested by a link open, after the Hub approves the scope.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum LinkPolicy {
@@ -132,22 +125,18 @@ impl LinkPolicy {
     }
 }
 
-/// Which session an inbound link serves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LinkKind {
     Wire = 0,
     Lifecycle = 1,
 }
 
-/// How an offered link reaches the holder: a Tier 0 in-process mailbox token, or a
-/// Tier 1 socket whose one fd rides on the frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Carrier {
     Tier0([u8; 16]),
     Tier1,
 }
 
-/// Who opened an inbound link, as the launcher stamps it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LinkSource<'a> {
     Hub,
@@ -169,8 +158,6 @@ pub enum Message<'a> {
         target: Target<'a>,
         argument: &'a [u8],
     },
-    /// `0c`: a same-host link to `birth` whose issued base must equal `base`; `tail` is
-    /// the designation the Hub checks scope against.
     Link {
         timeout_ms: u32,
         birth: &'a [u8; 41],
@@ -178,7 +165,6 @@ pub enum Message<'a> {
         tail: &'a [u8],
         policy: LinkPolicy,
     },
-    /// `81`: an inbound link offered to its holder; the id is the offer's.
     Offer {
         kind: LinkKind,
         carrier: Carrier,
@@ -186,7 +172,6 @@ pub enum Message<'a> {
         source: LinkSource<'a>,
     },
     Cancel,
-    /// Status followed by canonical result bytes on success; status alone otherwise.
     Answer(&'a [u8]),
 }
 
@@ -196,7 +181,6 @@ pub struct Exchange<'a> {
     pub message: Message<'a>,
 }
 
-/// Upper bound after just the opcode arrives, before reserving or reading its body.
 pub fn max_body(opcode: u8) -> Option<usize> {
     Some(match opcode {
         HUB => HUB_HEADER + MAX_ARGUMENT,
@@ -210,7 +194,6 @@ pub fn max_body(opcode: u8) -> Option<usize> {
 }
 
 impl<'a> Exchange<'a> {
-    /// Accept one whole body after its u64le frame length was checked.
     pub fn decode(body: &'a [u8]) -> Option<Self> {
         let (&op, rest) = body.split_first()?;
         if body.len() > max_body(op)? {
@@ -310,8 +293,6 @@ impl<'a> Exchange<'a> {
         Some(Self { id, message })
     }
 
-    /// Emit only canonical, bounded frames; callers cannot select a class or mint an id
-    /// by putting bytes in the application argument.
     pub fn encode(&self) -> Option<Vec<u8>> {
         let mut body = Vec::new();
         match &self.message {

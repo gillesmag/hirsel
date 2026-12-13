@@ -1,5 +1,3 @@
-//! Region identity at a function boundary. An incoming buffer carries its own
-//! region even if the body never allocates, stores a pointer, or calls a helper.
 use super::*;
 use hirsel_core_layout::{Body as RowBody, FieldTy, Repr, TypeRef};
 
@@ -13,9 +11,6 @@ fn field_of(place: PlaceTy) -> Option<FieldTy> {
     }
 }
 
-/// Follow the physical fields of incoming scoped places, including the places
-/// named by their typed pointer words. Beyond the loan walk's resolution one
-/// conservative hold covers the entire remaining path.
 fn fields(m: &Module, field: FieldTy, root: usize, scratch: &Debit<'_>) -> Result<Vec<Pl>, Error> {
     let mut work = vec![(
         field,

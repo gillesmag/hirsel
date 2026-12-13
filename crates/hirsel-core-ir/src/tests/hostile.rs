@@ -1,9 +1,3 @@
-//! Hostile CoreIR: for each refusal of `wf.rs`, a module that breaks that one rule
-//! and the refusal it must draw, in the rule's own words. A text case is a module no
-//! producer emits; a mutation case breaks one field of a sample or of a small module,
-//! where the text parser could not express it broken (a pool range, a parallel table,
-//! an id, a value's type).
-
 mod texts;
 
 use super::*;
@@ -37,7 +31,6 @@ const STEPS: &str = include_str!("../../samples/steps.core");
 const STRINGS: &str = include_str!("../../samples/strings.core");
 const VARIANTS: &str = include_str!("../../samples/variants.core");
 
-/// The first instruction `pick` accepts, and the body that holds it.
 fn find(m: &mut Module, pick: impl Fn(&Body, &Inst) -> bool) -> (&mut Body, usize) {
     for b in m.functions.iter_mut().filter_map(|f| f.body.as_mut()) {
         if let Some(i) = b.insts.iter().position(|x| pick(b, x)) {
@@ -47,8 +40,6 @@ fn find(m: &mut Module, pick: impl Fn(&Body, &Inst) -> bool) -> (&mut Body, usiz
     panic!("the sample has no such instruction")
 }
 
-/// Rewrites the first instruction matching `$pat` with `$then`, its fields bound
-/// mutably and its body as `$b`.
 macro_rules! first {
     ($m:expr, $b:ident, $pat:pat => $then:expr) => {
         first!($m, $b, |_, _| true, $pat => $then)
@@ -68,7 +59,6 @@ macro_rules! first {
 
 mod walks;
 
-/// A value of type `ty` no instruction defines (refused only at the body's end).
 fn fresh(b: &mut Body, ty: Ty) -> ValueId {
     b.values.push(ty);
     ValueId(b.values.len() as u32 - 1)
@@ -78,7 +68,6 @@ fn ptr(m: &mut Module, p: Pointee) -> Ty {
     Ty::Ptr(m.intern_pointee(p))
 }
 
-/// Puts `inst` first in the entry block of the first body.
 fn prepend(m: &mut Module, inst: Inst) {
     let b = body(m);
     let at = b.blocks[0].insts.start;
@@ -93,7 +82,6 @@ fn prepend(m: &mut Module, inst: Inst) {
     }
 }
 
-/// The int operand of `x`, for picking an integer instruction.
 fn int(b: &Body, v: ValueId) -> bool {
     b.values[v.index()].int().is_some()
 }
@@ -102,7 +90,6 @@ const F32: Ty = Ty::Scalar(Scalar::F32);
 const BOOL: Ty = Ty::Scalar(Scalar::Bool);
 const NO_STORAGE: Pointee = Pointee::Token(TokenKind::NoStorage);
 
-/// Each mutation of a well-formed module, and the refusal it draws.
 const MUTATIONS: &[(&str, &str, fn(&mut Module))] = &[
     ("no entry block", BRANCH, |m| body(m).blocks.clear()),
     ("terminators not parallel to blocks", BRANCH, |m| {
@@ -220,7 +207,6 @@ const MUTATIONS: &[(&str, &str, fn(&mut Module))] = &[
         let args = PoolRange::push(&mut b.pools.values, [ValueId(1)]);
         b.edges[0].args = args;
     }),
-    // Instructions.
     (
         "failure block on an operation that cannot fail",
         ARITH,
@@ -488,7 +474,6 @@ const MUTATIONS: &[(&str, &str, fn(&mut Module))] = &[
         CLOSURE,
         |m| m.signatures[1].params[0] = Param::Value(BOOL),
     ),
-    // Steps.
     ("b4: a step handler entered normally", STEPS, |m| {
         let b = m.functions[1].body.as_mut().unwrap();
         let e = b.edges.iter_mut().find(|e| e.target == BlockId(3)).unwrap();
@@ -501,7 +486,6 @@ const MUTATIONS: &[(&str, &str, fn(&mut Module))] = &[
         };
         *condition = ValueId(4);
     }),
-    // Carriers.
     ("carrier target is not a carrier place", CLOSURE, |m| {
         let (b, i) = find(m, |_, x| matches!(x, Inst::Closure { .. }));
         let Inst::Closure { to, .. } = b.insts[i] else {
@@ -588,7 +572,6 @@ const MUTATIONS: &[(&str, &str, fn(&mut Module))] = &[
         STRINGS,
         |m| first!(m, b, Inst::Carrier { to, kind } => *kind = CarrierKind::FrozenView { from: *to }),
     ),
-    // Calls.
     ("direct call through another signature", CALLS, |m| {
         let n = m.signatures.len() as u32;
         first!(m, b, Inst::Call { call } => {
@@ -657,7 +640,6 @@ const MUTATIONS: &[(&str, &str, fn(&mut Module))] = &[
             b.values[r.index()] = F32;
         })
     }),
-    // Type rows and functions.
     ("t0: static pointee p", STRINGS, |m| {
         let t = ptr(m, Pointee::Static(StaticId(0)));
         row(m, 0).carried = Carried::Value(t);
@@ -701,7 +683,6 @@ const MUTATIONS: &[(&str, &str, fn(&mut Module))] = &[
         m.instances[0].arguments = vec![TypeId(0)];
     }),
     ("f0: a failure point anchored in core", CORE_ANCHOR, |_| ()),
-    // Growth, columns, frames and compact rows.
     (
         "carrier column field 1 type does not match target",
         COLUMNS,
@@ -760,7 +741,6 @@ const MUTATIONS: &[(&str, &str, fn(&mut Module))] = &[
             b: AddressId(2),
         };
     }),
-    // Refusals that bind what they check, so no `need` makes them.
     (
         "a0: case of a scalar place",
         VARIANTS,
@@ -859,7 +839,6 @@ const MUTATIONS: &[(&str, &str, fn(&mut Module))] = &[
         COUNTED,
         |m| first!(m, b, Inst::Free { block, .. } => *block = fresh(b, U64)),
     ),
-    // Places.
     ("a0: writes a read-only place", COUNTED_WORD, |_| ()),
     ("a0: writes a view parameter's place", VIEW_WRITE, |_| ()),
 ];
@@ -875,7 +854,6 @@ fn flip(k: Counted) -> Counted {
     }
 }
 
-/// A call through the closure at `a0` with signature `s` and no arguments.
 fn closure_call(m: &mut Module, s: SigId) -> Inst {
     let b = body(m);
     b.calls.push(CallSite {
@@ -891,7 +869,6 @@ fn closure_call(m: &mut Module, s: SigId) -> Inst {
     }
 }
 
-/// Replaces the first carrier with a growth of `a0` whose result has type `ty`.
 fn grow(m: &mut Module, ty: Ty, align: u64) {
     let (b, i) = find(m, |_, x| matches!(x, Inst::Carrier { .. }));
     let [result, available, charge, capacity, moved, refund] =
@@ -927,7 +904,6 @@ pub(super) fn wf_refuses_each_hostile_module_by_the_rule_it_breaks() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// Bug: a constant silently truncated to its type (300 read as 44 in a u8).
 #[test]
 pub(super) fn constants_out_of_range_are_refused() {
     let m = |c: &str| {

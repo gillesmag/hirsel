@@ -1,4 +1,3 @@
-//! Lowering for P3 (`NET-1a`) symmetric TCP options, `Stamps`, RX/TX timestamps, and `TcpInfo`.
 use super::*;
 
 const WORD: Ty = Ty::Scalar(Scalar::U64);
@@ -31,7 +30,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
     }
 
-    /// Lower the `Rule::SocketCeiling(...)` or `Rule::Resolve(...)` tail inside `net.narrow`.
     pub(super) fn runtime_narrow_ceiling_or_resolve(
         &mut self,
         builder: ValueId,
@@ -66,7 +64,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(())
     }
 
-    /// Lower `Rule::SocketCeiling(...)` inside `net.narrow`.
     pub(super) fn runtime_narrow_ceiling(
         &mut self,
         builder: ValueId,
@@ -552,8 +549,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some((params[0], params[1], params[2], params[3]))
     }
 
-    /// Lower `Option[Stamps]` into `(flags_bits: u64, clock_word: u64)`.
-    /// `Stamps` fields: `0: clock: Clock`, `1: domain: TimestampDomain`, `2: mask: TimestampMask`.
     fn pack_option_stamps(
         &mut self,
         opt_ty: TyId,
@@ -616,7 +611,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let tag = self.net_case(at, n);
         let join = self.new_block(&[u8_ty, u32_ty, u32_ty, u32_ty]);
 
-        // Case 0: Nodelay(bool) -> kind 0
         let is_0 = self.runtime_compare(u32_ty, tag, 0, n)?;
         let b0 = self.new_block(&[]);
         let next = self.new_block(&[]);
@@ -629,7 +623,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let z = self.konst(u32_ty, 0, n)?;
         self.jump(join, &[k0, nd32, z, z], n);
 
-        // Case 1: QuickAck -> kind 1
         self.start(next);
         let is_1 = self.runtime_compare(u32_ty, tag, 1, n)?;
         let b1 = self.new_block(&[]);
@@ -640,7 +633,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let z = self.konst(u32_ty, 0, n)?;
         self.jump(join, &[k1, z, z, z], n);
 
-        // Case 2: Keepalive(Option[TcpKeepalive]) -> kind 2 (None) or kind 3 (Some)
         self.start(next);
         let is_2 = self.runtime_compare(u32_ty, tag, 2, n)?;
         let b2 = self.new_block(&[]);
@@ -667,7 +659,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let k3 = self.konst(u8_ty, 3, n)?;
         self.jump(join, &[k3, idle, interval, count], n);
 
-        // Case 3: UserTimeoutMs(u32) -> kind 4
         self.start(next);
         let is_3 = self.runtime_compare(u32_ty, tag, 3, n)?;
         let b3 = self.new_block(&[]);
@@ -679,7 +670,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let z = self.konst(u32_ty, 0, n)?;
         self.jump(join, &[k4, ms, z, z], n);
 
-        // Case 4: NotsentLowat(u32) -> kind 5
         self.start(b4);
         let lowat = self.net_read_case(ty, at, 4, 0, n)?;
         let k5 = self.konst(u8_ty, 5, n)?;

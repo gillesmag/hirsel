@@ -1,4 +1,3 @@
-//! Owned, immutable metadata for one launch (docs/spec/launch.md).
 use sha2::{Digest, Sha256};
 use std::{
     fmt,
@@ -11,27 +10,19 @@ use std::{
 use std::sync::{Arc, LazyLock};
 
 pub const DEFAULT_N_PLACE: u64 = 16 * 1024 * 1024;
-// Runner-private seat-right ABI roles.
 pub const HUB_PLACES_RIGHT: u64 = 10;
 pub const PLACES_ENABLED_RIGHT: u64 = 11;
 pub const LIFECYCLE_CLOCK_EPOCH: u64 = 12;
 pub const CHECKPOINT_SIGNER_RIGHT: u64 = 13;
-/// A fork worker's place and code links, each taken once.
 pub const FORK_PLACE_RIGHT: u64 = 14;
 pub const FORK_CODE_RIGHT: u64 = 15;
-/// The journal helper's place and code links of fork transfer `index`, each taken once.
 pub const FORK_TRANSFER_PLACE_RIGHT: u64 = 16;
 pub const FORK_TRANSFER_CODE_RIGHT: u64 = 17;
-/// The one Runner description layout. Its session hook list may be empty.
 pub const DESCRIBE_VERSION: u32 = 13;
-/// Maximum encoded Runner sizing declaration carried by Describe.
 pub const MAX_SIZING_DECLARATION: usize = 1 << 20;
-/// Maximum encoded Runner sizing evidence in a release recipe.
 pub const MAX_SIZING_EVIDENCE: usize = 2 << 20;
-/// Layout of the sizing declaration carried by Describe.
 pub const SIZING_DECLARATION_VERSION: u32 = 1;
 
-/// The head, follower, restore and host manifest readers use the same version check.
 #[derive(Debug)]
 pub struct UnsupportedDescribeVersion(pub u32, pub u32);
 
@@ -51,25 +42,13 @@ pub fn check_describe_version(found: u32) -> Result<(), UnsupportedDescribeVersi
     }
 }
 
-/// The byte limit of the opaque move envelope on an install or serving launch.
 pub const MAX_MOVE_ENVELOPE: usize = 4096;
-/// Private platform transport for the launcher PID, image descriptor and SHA-256.
 pub const LAUNCH_IMAGE_ENV: &str = "HIRSEL_LAUNCH_IMAGE";
-/// The launcher-designated compiler for this executable.
 pub const COMPILER_WORKER_ENV: &str = "HIRSEL_LAUNCH_COMPILER";
-/// The platform host's `places` stream: the decimal number of an inherited
-/// descriptor, a connected Unix stream socket (launch.md "Launcher services").
 pub const PLACES_ENV: &str = "HIRSEL_PLACES";
 pub mod exchange;
-/// The staged asset generation a start serves (`deploy.assets`): the decimal number of an
-/// inherited descriptor, the generation's read-only `tree` directory. A read-only Dir grant
-/// whose path names a directory in that tree opens it there (docs/spec/hcfg.md, VC-04).
 pub const ASSETS_ENV: &str = "HIRSEL_ASSETS";
-/// A deployed Place's Store (launch.md "Group directories"): the decimal number of an
-/// inherited descriptor, the group's directory. It takes the first `Dir` grant, whatever
-/// path the recipe names, for a serving start without a seat and for an install.
 pub const STORE_ENV: &str = "HIRSEL_STORE";
-/// Read-only startup data for the selected Bucket release and its current class scope.
 pub const RETENTION_ENV: &str = "HIRSEL_RETENTION";
 /// High bit of a Places requirement ordinal in the private launch ABI.
 pub const CALLED_PLACES: u64 = 1 << 63;
@@ -82,13 +61,13 @@ pub const MAX_HUB_BINDINGS: u64 = 1 << 20;
 pub const MAX_RETENTION_DELIVERY: u64 = 16 << 20;
 macro_rules! grant_kinds {
     ($($kind:ident),+) => {
-        /// CAP-4 grant names in runtime ABI order.
         pub const GRANT_NAMES: [&str; GrantKind::KINDS.len()] = [$(stringify!($kind)),+];
 
-        /// The CAP-4 grant kinds. The discriminant is the runtime ABI byte.
+/// Discriminants are the runtime ABI bytes.
         #[derive(
             Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, serde::Serialize, serde::Deserialize,
         )]
+        /// Discriminants are the runtime ABI bytes.
         #[repr(u8)]
         pub enum GrantKind {
             $($kind),+
@@ -111,7 +90,6 @@ mod isolation;
 pub use isolation::{Isolation, IsolationRule};
 
 impl GrantKind {
-    /// The kinds a launch grants from its `grant_mask` alone, one provider grant each.
     pub const MASKED: [Self; 12] = [
         Self::Net,
         Self::Clock,
@@ -131,30 +109,22 @@ impl GrantKind {
         Self::KINDS.get(usize::from(tag)).copied()
     }
 
-    /// This kind's bit in a launch's `grant_mask`.
     pub const fn bit(self) -> u64 {
         1 << self as u8
     }
 }
 
-/// Presence selects the test runner's versioned fair dispatch of closed units.
 pub const TEST_SCHEDULE_ENV: &str = "HIRSEL_TEST_SCHEDULE_V1";
-/// Crossing-point clock skew mode (`off` | `bounded` | `adversarial`) for `--sim`.
 pub const TEST_SIM_SKEW_ENV: &str = "HIRSEL_TEST_SIM_SKEW";
-/// Scheduler strategy override (`pct` | `pct2` | `pct3` | `pct4` | `uniform` | `adversarial`).
 pub const TEST_SIM_STRATEGY_ENV: &str = "HIRSEL_TEST_SIM_STRATEGY";
-/// Output path for the `--sim` capture pass trace file used by the 2-phase minimizer.
 pub const TEST_SIM_CAPTURE_ENV: &str = "HIRSEL_TEST_SIM_CAPTURE";
-/// Base32-encoded `SimScriptPayload` for deterministic `--sim-replay` and minimization.
 pub const TEST_SIM_SCRIPT_ENV: &str = "HIRSEL_TEST_SIM_SCRIPT";
-/// Private diagnostic context for native tests configured in hirsel.hcfg.
 pub const TEST_MANIFEST_GRANTS_ENV: &str = "HIRSEL_TEST_MANIFEST_GRANTS";
 pub const TEST_ADMISSION_REPORT_ENV: &str = "HIRSEL_TEST_ADMISSION_REPORT_V1";
 pub const TEST_ADMISSION_ORDINAL_ENV: &str = "HIRSEL_TEST_ADMISSION_ORDINAL_V1";
 pub const TEST_IO_REPORT_ENV: &str = "HIRSEL_TEST_IO_REPORT_V1";
 pub const TEST_IO_ORDINAL_ENV: &str = "HIRSEL_TEST_IO_ORDINAL_V1";
 
-/// The refusal a native test runner sweeps over fresh executions.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
 pub enum TestSweep {
     Admission,
@@ -169,7 +139,6 @@ impl TestSweep {
         }
     }
 
-    /// The private report and ordinal environment keys, in that order.
     pub fn environment(self) -> [&'static str; 2] {
         match self {
             Self::Admission => [TEST_ADMISSION_REPORT_ENV, TEST_ADMISSION_ORDINAL_ENV],
@@ -177,19 +146,10 @@ impl TestSweep {
         }
     }
 }
-/// A directory or Exec-workdir slot sealed as this byte string names no path:
-/// its launch passes the directory as an inherited descriptor instead, so the
-/// executable does not depend on where it was built. No path contains NUL.
+/// NUL marks an inherited descriptor slot; host paths never contain NUL.
 pub const INHERITED_SLOT: &str = "\0";
-/// A directory slot with this prefix grants only read authority. The payload
-/// is a literal path or the inherited-slot marker.
 pub const READ_ONLY_DIR_PREFIX: &str = "\0ro:";
-/// A directory slot bound to a test entry's `SimDir` (CA-verification V4 Tier 2): a
-/// fresh empty root the run creates in its working directory, whose provider lists
-/// entries in name order and reports fixed metadata. It names no host path.
 pub const SIM_DIR_SLOT: &str = "\0sim-dir";
-/// A directory slot bound to a `--sim` test entry's `WorldSimFs` in-memory mount
-/// (P1 §2.2). Zero host filesystem I/O or tempdirs.
 pub const SIM_FS_SLOT: &str = "\0sim-fs";
 
 pub fn read_only_dir_slot(path: &str) -> Result<String, &'static str> {
@@ -199,14 +159,10 @@ pub fn read_only_dir_slot(path: &str) -> Result<String, &'static str> {
     Ok(format!("{READ_ONLY_DIR_PREFIX}{path}"))
 }
 
-/// The literal path (or inherited marker) in a tagged read-only directory slot.
 pub fn read_only_dir_path(slot: &str) -> Option<&str> {
     slot.strip_prefix(READ_ONLY_DIR_PREFIX)
 }
 
-/// The launcher-resolved directory forms (launch.md, Launcher-resolved
-/// directories): each form's name, its base variable and the base's default
-/// under `$HOME`.
 pub const XDG_FORMS: [(&str, &str, &str); 4] = [
     ("xdg-config", "XDG_CONFIG_HOME", ".config"),
     ("xdg-cache", "XDG_CACHE_HOME", ".cache"),
@@ -214,8 +170,6 @@ pub const XDG_FORMS: [(&str, &str, &str); 4] = [
     ("xdg-state", "XDG_STATE_HOME", ".local/state"),
 ];
 
-/// A launcher-resolved directory: one of [`XDG_FORMS`] and the application's
-/// directory name under its base.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Xdg<'a> {
     pub form: usize,
@@ -223,9 +177,6 @@ pub struct Xdg<'a> {
 }
 
 impl Xdg<'_> {
-    /// The slot the configuration bakes: NUL, the form, `:`, the app. No path
-    /// contains NUL, so a slot is told from a path by its kind, never by
-    /// reading a path string.
     pub fn slot(&self) -> String {
         format!("\0{}:{}", XDG_FORMS[self.form].0, self.app)
     }
@@ -237,9 +188,6 @@ impl fmt::Display for Xdg<'_> {
     }
 }
 
-/// Whether `app` may name an application's directory:
-/// `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`. The first character excludes `.`, `..`,
-/// hidden names and anything shaped like a flag.
 pub fn valid_app(app: &str) -> bool {
     let bytes = app.as_bytes();
     !bytes.is_empty()
@@ -250,7 +198,6 @@ pub fn valid_app(app: &str) -> bool {
             .all(|&b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
-/// A pack pool name occupies one token in the launch grant.
 pub fn valid_pool_name(name: &str) -> bool {
     !name.is_empty()
         && name
@@ -258,9 +205,6 @@ pub fn valid_pool_name(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
 }
 
-/// A `--dir` value as the configuration bakes it: a path as written, or an
-/// `xdg-*:<app>` form as its tagged slot. A path that starts like a form is
-/// written with a leading `./`.
 pub fn dir_slot(text: &str) -> Result<String, String> {
     if text.is_empty() || text.contains('\0') {
         return Err("--dir requires a nonempty path without NUL".into());
@@ -281,8 +225,6 @@ pub fn dir_slot(text: &str) -> Result<String, String> {
     Ok(text.to_owned())
 }
 
-/// The launcher-resolved directory a baked slot names, or None for a path or
-/// an inherited slot. A tagged slot of no known form is `Some(Err)`.
 pub fn xdg_slot(slot: &[u8]) -> Option<Result<Xdg<'_>, ()>> {
     let tagged = slot.strip_prefix(b"\0").filter(|rest| !rest.is_empty())?;
     let parsed = std::str::from_utf8(tagged).ok().and_then(|text| {
@@ -293,7 +235,6 @@ pub fn xdg_slot(slot: &[u8]) -> Option<Result<Xdg<'_>, ()>> {
     Some(parsed.ok_or(()))
 }
 
-/// A baked directory slot as `--dir` writes it, for displays.
 pub fn dir_display(slot: &str) -> std::borrow::Cow<'_, str> {
     match xdg_slot(slot.as_bytes()) {
         Some(Ok(xdg)) => xdg.to_string().into(),
@@ -303,8 +244,6 @@ pub fn dir_display(slot: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
-/// Name the configured path and, if relative, the absolute path the launch
-/// attempted. Resolving the spelling does not require the path to exist.
 pub fn path_grant_refusal(
     grant: &str,
     path: &Path,
@@ -322,19 +261,14 @@ pub fn path_grant_refusal(
     }
 }
 
-/// The serving child's private connected stream to its Front.
 pub const FRONT_SESSION_FD: i32 = 7;
 
-/// A process's telemetry sink region, as `PPID:FD` (launch.md "The Telemetry Unit").
 pub const TELEMETRY_SINK_ENV: &str = "HIRSEL_TELEMETRY_SINK";
-/// The descriptor a process inherits its sink region on.
 pub const TELEMETRY_SINK_FD: i32 = 5;
-/// The ingress reserves 3 through 8 for rights, control, HTTPS, HTTP, QUIC and secret rights.
+/// Ingress reserves fds 3..=8 for rights, control, HTTPS, HTTP, QUIC and secret rights.
 pub const INGRESS_TELEMETRY_SINK_FD: i32 = 9;
 
-/// The descriptor of the first inherited slot. Directory slots come first in
-/// grant order, then each Exec binding's workdir; a slot sealed as a path
-/// still takes its number. Fds 3 to 7 belong to the launcher.
+/// Fds 3..=7 belong to the launcher; directory slots precede Exec workdirs, including path-sealed slots.
 pub const FIRST_INHERITED_FD: i32 = 8;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -343,8 +277,6 @@ pub enum Executable {
     Unavailable(String),
 }
 
-/// Whether `Metadata::native` defers hashing the running image until the first
-/// digest read on this host OS.
 pub const DEFERRED_NATIVE_DIGEST: bool = cfg!(target_os = "linux");
 
 #[cfg(target_os = "linux")]
@@ -438,20 +370,14 @@ pub struct Metadata {
     move_envelope: Vec<u8>,
     retention: Vec<u8>,
     seated: bool,
-    /// Launch word 20: 0 serves, 1 `hirsel dry-run`, 2 `hirsel store verify`,
-    /// 3 `hirsel store repair`, 4 and 5 `hirsel store snapshot` of a store and
-    /// of a release, 6 `hirsel store rehearse --snapshot`.
+    /// Launch word 20: 0 serve, 1 dry-run, 2 verify, 3 repair, 4 store snapshot, 5 release snapshot, 6 rehearse.
     store_op: u8,
-    /// An embedded generation reserves these input bytes through teardown (EMB-3).
     embed_input_bytes: Option<u64>,
-    /// Launch word 29: 1 when the entry declares at least one `Places` parameter.
     has_places: bool,
-    /// Approved classes for a Hub serving launch (9424 §11.3).
     classes: Vec<LaunchClass>,
     pub source_window: exchange::SourceWindow,
     hub_bindings: Vec<u8>,
     caller_birth: Option<String>,
-    /// Granted `Cores` count for this launch (`CAP-4`, `CONC-15`, default `0`).
     cores: u32,
 }
 
@@ -492,8 +418,7 @@ impl Metadata {
         Self::with_image(Image::Ready(read_digest(file)), target, n_place, describe)
     }
 
-    /// Run the one-time deferred executable digest on a host-managed stack
-    /// (such as `hirsel-memory`) instead of the calling fiber or worker stack.
+    /// Runs the deferred executable digest on a host stack instead of a fiber stack.
     pub fn with_digest_offload(mut self, offload: fn(Box<dyn FnOnce() + Send>)) -> Self {
         #[cfg(target_os = "linux")]
         if let Image::Deferred(deferred) = &mut self.executable {
@@ -504,8 +429,6 @@ impl Metadata {
         self
     }
 
-    /// True when the executable digest is already materialized without forcing
-    /// deferred hashing of `/proc/self/exe`.
     pub fn digest_resolved(&self) -> bool {
         self.executable.is_resolved()
     }
@@ -548,12 +471,10 @@ impl Metadata {
         }
     }
 
-    /// The evaluator already owns the exact image it loaded; no pathname reopen.
     pub fn loaded(image: &[u8], target: &str, n_place: u64, describe: bool) -> Self {
         Self::embedded(Some(hash_bytes(image)), target, n_place, describe)
     }
 
-    /// Embedded launch metadata for a tool that replays such a recording.
     pub fn embedded(digest: Option<[u8; 32]>, target: &str, n_place: u64, describe: bool) -> Self {
         let executable = digest
             .map(Executable::Digest)
@@ -605,8 +526,6 @@ impl Metadata {
         self.describe
     }
 
-    /// Private runner transport: scalars and bytes, without program allocation.
-    /// Whether this launch describes its capabilities instead of running.
     #[inline(always)]
     pub fn describe(&self) -> bool {
         self.describe
@@ -625,7 +544,6 @@ impl Metadata {
         self
     }
 
-    /// The Front generation on the private stream for this serving execution.
     pub fn serving_generation(&self) -> u64 {
         self.serving_generation
     }
@@ -653,8 +571,6 @@ impl Metadata {
         self.preview = Some(old);
         self
     }
-    /// `fates` is the deploy's value-codec `Fates` (launch.md, the prepare launch's
-    /// fourth argument); the place decodes it.
     pub fn with_prepare(mut self, attempt: [u8; 16], digest: [u8; 32], fates: Vec<u8>) -> Self {
         self.preparing = Some((attempt, digest, fates));
         self
@@ -694,12 +610,10 @@ impl Metadata {
         self
     }
 
-    /// Record whether startup received a Fleet seat for this Execution.
     pub fn set_seated(&mut self, seated: bool) {
         self.seated = seated;
     }
 
-    /// Record whether this entry declares any `Places` parameter.
     pub fn set_has_places(&mut self, has_places: bool) {
         self.has_places = has_places;
     }
@@ -708,7 +622,6 @@ impl Metadata {
         self.has_places
     }
 
-    /// Granted `Cores` count for this launch (`CAP-4`, `CONC-15`).
     pub fn cores(&self) -> u32 {
         self.cores
     }
@@ -718,7 +631,6 @@ impl Metadata {
         self
     }
 
-    /// Encode the fields available to the checked Packed Prepare entry.
     pub fn prepare_fields(&self) -> Option<Vec<u8>> {
         let (attempt, expected, fates) = self.preparing.as_ref()?;
         let revision = self.revision.as_ref()?;
@@ -820,12 +732,7 @@ impl Metadata {
 }
 
 #[cold]
-/// The running executable's file. Linux opens the mapped inode itself. macOS
-/// has no /proc and opens the path dyld recorded at exec (`_NSGetExecutablePath`),
-/// then checks that the opened file is the vnode the running text was mapped
-/// from: a file renamed over that path since exec is refused, and the digest
-/// is unavailable. A launched process does not read it: the launcher passes
-/// the checked image's descriptor and digest (`LAUNCH_IMAGE_ENV`).
+/// On macOS, verifies the opened `_NSGetExecutablePath` matches the running text vnode so a renamed file is refused.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn running_image() -> io::Result<File> {
     #[cfg(target_os = "linux")]
@@ -844,8 +751,6 @@ pub fn running_image() -> io::Result<File> {
     }
 }
 
-/// The device and inode of the file the region holding this function's code
-/// was mapped from: the running image, since the runtime links into it.
 #[cfg(target_os = "macos")]
 fn darwin_text_vnode() -> io::Result<(u32, u64)> {
     /// `struct proc_regionwithpathinfo` (`<sys/proc_info.h>`).
@@ -907,7 +812,6 @@ fn hash_bytes(bytes: &[u8]) -> [u8; 32] {
     finish_hash(hash)
 }
 
-// Both the mapping and the fallback reader finish the same streaming digest.
 #[inline(never)]
 fn finish_hash(hash: Sha256) -> [u8; 32] {
     hash.finalize().into()
@@ -925,7 +829,6 @@ unsafe impl Send for MappedImage {}
 
 #[cfg(target_os = "linux")]
 impl MappedImage {
-    /// The file is the descriptor just opened through /proc/self/exe.
     fn new(file: &File) -> Option<Self> {
         use std::{os::fd::AsRawFd, ptr::NonNull};
 
@@ -952,10 +855,7 @@ impl MappedImage {
         Some(Self(NonNull::slice_from_raw_parts(base, len)))
     }
 
-    /// Hash the image one window at a time and return each hashed window's
-    /// pages, so the process never holds more than one window of the image
-    /// resident for the digest (a whole-image hash once set the peak RSS of a
-    /// small server).
+    /// Hashes one window at a time and advises pages away to keep peak RSS bounded.
     fn digest(&self) -> [u8; 32] {
         const WINDOW: usize = 1 << 20;
         let mut hash = Sha256::new();

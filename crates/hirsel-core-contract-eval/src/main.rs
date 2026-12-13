@@ -1,4 +1,3 @@
-//! Test backend for core/tools/std_native.py. Selection and oracles live in the walker.
 use hirsel_core_driver::{CheckRequest, Driver, LibraryInput, Meter};
 use hirsel_core_eval as eval;
 use hirsel_core_ids::{
@@ -13,11 +12,9 @@ use std::io::{BufRead, Write};
 use std::path::Path;
 hirsel_guard::install!();
 
-// This is an explicit test-run budget, shared by every task of one law. It bounds
-// user loops independently of process scheduling or the host's current load.
+// Shared per-law instruction budget independent of host load.
 const INSTRUCTIONS: u64 = 1_000_000_000;
 
-/// What one law's run is given: its budget, whether it records events and its launch identity.
 struct Setting {
     compiler_worker: Option<std::path::PathBuf>,
     compiler_settings: Option<std::path::PathBuf>,
@@ -64,8 +61,7 @@ fn evaluate(
         )
         .map_err(|e| format!("{e:?}"))?;
     let revision = units.revision(&root).unwrap();
-    // PROG-9: the revisions a native link of this walk gives its carriers, so a
-    // described item has the same revision here as on every other engine.
+    // Match native link revisions so described items match across engines.
     let mut revisions: eval::Revisions = units
         .revisions()
         .ok_or("a records-free walk retains every reached unit")?
@@ -84,9 +80,7 @@ fn evaluate(
     if let Err(error) = hirsel_core_ir::wf::module(&module) {
         return Ok(json!({"error":format!("not well formed: {error}"), "revision":revision}));
     }
-    // Sites as a native link binds them to this request's sources; drop the
-    // checked product before starting task threads so its heap does not sit
-    // beside the evaluator's stacks under RLIMIT_DATA.
+    // Drop the checked product before starting task threads so its heap stays outside RLIMIT_DATA.
     let anchored = hirsel_core_ir::source::anchored_items(&module);
     let sources = product.native_sources(&anchored).ok();
     drop(product);
@@ -262,7 +256,7 @@ fn request(driver: &mut Driver, store: &Path, input: &Value) -> Value {
                 instructions: input["instructions"].as_u64().unwrap_or(INSTRUCTIONS),
                 root_limit: input["root_limit"].as_u64().unwrap_or(u64::MAX),
                 launch,
-                // CONC-10 events only for a law that reads them: a flood makes millions.
+                // Record events only when requested; floods produce millions.
                 events: input["events"].as_bool().unwrap_or(false),
                 meter: input["meter"]
                     .as_bool()
@@ -335,7 +329,6 @@ fn main() {
             std::process::exit(1);
         }
     } else if args.is_empty() {
-        // One resident process and store per gate, one fresh model world per law.
         for line in std::io::stdin().lock().lines() {
             let result = line
                 .map_err(|e| e.to_string())

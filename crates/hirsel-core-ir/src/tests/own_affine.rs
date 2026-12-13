@@ -1,13 +1,7 @@
-//! Single ownership of heap blocks (COREIR-OWNERSHIP-AND-LIFETIMES §2.1, §2.4, §3.1,
-//! §3.2, §3.8): an Owned pointer is given up once, only an owner is given up, a join
-//! never mixes an owner with a borrow, and a borrow stored into a caller's place is
-//! one the signature keeps.
-
 use super::*;
 use crate::decode::DecodeBudget;
 use crate::wf::{Error, RefusalKind};
 
-/// The ownership refusal `wf` gives the body loaded as `name`, and its block.
 fn refusal(name: &str, text: &str) -> Result<(), (RefusalKind, Option<u32>)> {
     match wf::module_with_budget(&load(name, text), &DecodeBudget::built().debit()) {
         Ok(()) => Ok(()),
@@ -41,8 +35,6 @@ type t0 = own "app@1/main/Leaf" { x: u64 }
 pointee p0 = node box t0
 "#;
 
-/// Bug (a): a `Bits` read of a box word borrows the box, so storing it into a second
-/// holder makes two owners, and dropping both frees the box twice.
 #[test]
 pub(super) fn a_borrowed_box_stored_into_a_holder_is_a_forged_owner() {
     let body = |read: &str, drops: &str| {
@@ -57,8 +49,6 @@ pub(super) fn a_borrowed_box_stored_into_a_holder_is_a_forged_owner() {
     assert_eq!(refusal("moved", &body("take", "  drop a3 t1\n")), Ok(()));
 }
 
-/// Bug (b): a `take` read moves the box out of its holder word, so the holder no
-/// longer owns it: reading or dropping the source afterwards reaches a freed box.
 #[test]
 pub(super) fn a_taken_box_word_leaves_its_holder_dropped() {
     let body =
@@ -73,8 +63,6 @@ pub(super) fn a_taken_box_word_leaves_its_holder_dropped() {
     );
 }
 
-/// Bug (c): one Owned value handed to two `own` parameters of one call gives the
-/// callee two owners of one block.
 #[test]
 pub(super) fn one_owner_given_to_two_own_parameters_is_consumed_twice() {
     let module = |sig: &str, args: &str| {
@@ -103,8 +91,6 @@ fn f1 = n1 g1 extern
     );
 }
 
-/// Bug (d): a loop that frees its block parameter and hands it round again frees the
-/// block on every trip. The back edge gives up a value already consumed.
 #[test]
 pub(super) fn a_loop_freeing_its_owner_each_trip_is_consumed_twice() {
     let module = |again: &str| {
@@ -131,8 +117,6 @@ b2:
     assert_eq!(refusal("free_once", &module("b2")), Ok(()));
 }
 
-/// An owner given up and then used again (a borrow of a freed block), given again on
-/// an edge after a free, and one value given up twice on one edge.
 #[test]
 pub(super) fn a_consumed_owner_is_neither_used_nor_given_twice() {
     let module = |body: &str| {
@@ -181,8 +165,6 @@ fn f1 = n1 g1 extern
     );
 }
 
-/// §2.1: a block parameter joining an owner with a borrow would own its block on one
-/// path only. Joining an owner with null is the `Option<Box>` shape.
 #[test]
 pub(super) fn a_join_of_an_owner_and_a_borrow_is_refused() {
     let module = |other: &str| {
@@ -206,10 +188,6 @@ b1(v4: ptr p0):
     assert_eq!(refusal("owner_or_null", &module("v3")), Ok(()));
 }
 
-/// Bug (e): a callee storing a borrow into its `mut` parameter's scoped pointer word
-/// hands the caller a pointer to a place the caller does not know it lent; the
-/// signature must keep the lending parameter (§3.8), and a `borrow` parameter cannot
-/// be kept.
 #[test]
 pub(super) fn a_borrow_stored_into_a_mut_parameter_is_one_the_signature_keeps() {
     let module = |sig: &str, value: &str| {
@@ -251,9 +229,6 @@ b0(v0: ptr p0, v1: ptr(place t0)):
     );
 }
 
-/// A borrow a projected call returns (OWN-20) is a borrow of its anchor argument's
-/// place: stored into a `mut` parameter's pointer word, it keeps that place, which
-/// for a local slot outlives nothing the caller can see (§3.8).
 #[test]
 pub(super) fn a_projected_borrow_stored_into_a_mut_parameter_keeps_its_anchor() {
     let module = |from: &str, init: &str| {
@@ -302,8 +277,6 @@ fn f2 = n2 g2 extern
         .expect("the anchor argument is the kept parameter");
 }
 
-/// Bug (f): `release` of a counted holder read by `Bits` gives up a count the holder
-/// still owns; the holder's own drop releases it again.
 #[test]
 pub(super) fn releasing_a_borrowed_counted_holder_is_a_forged_owner() {
     let module = |read: &str| {
@@ -332,8 +305,6 @@ b0(v0: ptr(place t1)):
     assert_eq!(refusal("release_taken", &module("take")), Ok(()));
 }
 
-/// Two owning `List` slots and a fresh block `v1` of 8 `u64`s (`v5` bytes); `{body}`
-/// runs once it is known not null, and `{fail}` names the block that cleans up.
 fn lists(body: &str, fail: &str) -> String {
     format!(
         r#"core v1
@@ -370,9 +341,6 @@ b1:
     )
 }
 
-/// Bug (R1): an installed block stayed an owned value, so it could be freed beside
-/// the carrier that owns it, or installed as the owner of a second one. Run
-/// unchecked, each refused body stops in the evaluator with `free of a non-block`.
 #[test]
 pub(super) fn an_installed_block_belongs_to_its_carrier() {
     let body = |body: &str| lists(body, "b2");

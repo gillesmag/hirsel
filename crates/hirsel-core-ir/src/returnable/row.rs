@@ -1,27 +1,15 @@
-//! A represented function's frame row: its record area as a scoped record
-//! whose fields sit at the shape's byte offsets, so every place of the record
-//! is a typed field walked from the record pointer (`wf::places`). The shape
-//! shares bytes only between places of one type, so each offset has one field.
-
 use super::*;
 use hirsel_core_layout::{Body as RowBody, Carried, Field, FieldTy, Repr, TypeRef};
 
-/// A frame row and how a variant body reaches it.
 pub(super) struct Row {
     pub(super) ty: TypeId,
-    /// `ptr(place ty)`: the record a variant takes and a root's `FrameRecord` makes.
     pub(super) ptr: Ty,
-    /// `FrameRecord(ty)`'s signature.
     pub(super) record: SigId,
-    /// The field at each record offset, and whether it holds a vector value's
-    /// bytes, which are reached with a byte step.
     fields: BTreeMap<u64, (u32, bool)>,
-    /// Each callee's row, the field the caller keeps its record in.
     pub(super) children: BTreeMap<FuncId, TypeId>,
 }
 
 impl Row {
-    /// The field at record offset `offset`.
     pub(super) fn field(&self, offset: u64) -> (u32, bool) {
         *self.fields.get(&offset).unwrap_or_else(|| {
             unreachable!("the frame row has a field at each offset the shape placed")
@@ -29,7 +17,6 @@ impl Row {
     }
 }
 
-/// The field type of a place of type `place`.
 fn place_field(place: PlaceTy) -> FieldTy {
     match place {
         PlaceTy::Value(Ty::Scalar(s)) => FieldTy::Scalar(s),
@@ -39,8 +26,6 @@ fn place_field(place: PlaceTy) -> FieldTy {
     }
 }
 
-/// Declare the frame row `name` of `old`'s variant with shape `s`; `callee`
-/// gives each callee's row and area.
 pub(super) fn declare(
     module: &mut Module,
     recipes: &[hirsel_core_layout::RecipeRow],
@@ -50,7 +35,6 @@ pub(super) fn declare(
     name: String,
 ) -> Row {
     let u64_ = FieldTy::Scalar(Scalar::U64);
-    // (offset, size, name, type, vector bytes)
     let mut items: Vec<(u64, u64, String, FieldTy, bool)> =
         vec![(0, 8, "own".into(), u64_.clone(), false)];
     let mut children = BTreeMap::new();
@@ -122,7 +106,6 @@ pub(super) fn declare(
     };
     for (off, size, name, ty, bytes) in items {
         if let Some(&(i, _)) = at.get(&off) {
-            // Places of one type sharing their bytes are one field.
             assert!(
                 fields[i as usize].ty == ty,
                 "the shape shares record bytes only between places of one type: {} and {name} at {off}",

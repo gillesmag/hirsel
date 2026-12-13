@@ -1,7 +1,5 @@
 use super::*;
 
-/// The niche with the most spare values among `fields` at `offsets` (ties to the
-/// lowest offset).
 pub(super) fn best_niche<'r>(
     physical: PhysicalLayout,
     shapes: &[Row],
@@ -28,20 +26,9 @@ pub(super) fn best_niche<'r>(
     best
 }
 
-/// The spare values of a fixed-layout field of type `ty`, from the field's start: the
-/// one table of them (MEM-13 keeps it private).
-///
-/// - `Box`, `Rc`, `Arc` and a region reference: a null pointer.
-/// - `List`, `String`, `Bytes` and `Map`: a capacity of 2^63 to 2^64 - 2. Storage of
-///   2^63 elements never fits the address space, and a zero-sized element's list
-///   holds 2^64 - 1 (SEM-4), so no carrier holds one. (The data pointer is no niche:
-///   an empty string's may be null.)
-/// - `bool`: 2 to 255. `char`: 0x110000 to 2^32 - 1.
-/// - An inline value: its type's ([`Fixed::niche`]); an inline array: its first
-///   element's.
-///
-/// Nothing else has one: integers and floats use every pattern, and a handle, a
-/// code pointer or a resource pointer is not promised to be non-null here.
+/// Spare bit patterns for fixed-layout fields: null for Box/Rc/Arc/RegionRef,
+/// capacity `2^63..=2^64-2` for Seq/Map (2^64-1 is ZST list; data ptr may be null),
+/// `2..=255` for bool, `0x110000..=u32::MAX` for char.
 pub fn field_niche<'r>(
     physical: PhysicalLayout,
     shapes: &[Row],
@@ -78,11 +65,6 @@ pub fn field_niche<'r>(
     }
 }
 
-/// A variant laid out as its dataful case's payload: offsets per case, end, and the
-/// tag and the variant's own remaining niche. With one case with data, every other
-/// case's fields must be zero-sized and without cleanup; with several,
-/// [`several_dataful`] decides. `None` when the payload has too few spare values for
-/// the other cases.
 #[allow(clippy::type_complexity)]
 pub(super) fn niche_layout(
     shapes: &[Row],
@@ -147,10 +129,7 @@ pub(super) fn niche_layout(
     Ok(Some((offsets, end, tag, rest)))
 }
 
-/// Lay out the largest case around its best niche. Each other case must fit
-/// wholly before or after the niche word. Try the normal order first, then the
-/// niche carrier first and last. Prefer the smallest enclosing size and keep
-/// the first candidate on a tie. A niche must beat the direct tag on size.
+/// Places other cases wholly before or after the largest case's niche word; requires beating direct-tag size.
 #[allow(clippy::type_complexity)]
 fn several_dataful(
     shapes: &[Row],
@@ -187,7 +166,6 @@ fn several_dataful(
         }
     }
     let (d, ordinary, end) = largest.unwrap();
-    // The tagged payload starts at an aligned offset for every field.
     let tagged = start
         .checked_add(end)
         .and_then(|end| checked_align_up(end, tagged_align));

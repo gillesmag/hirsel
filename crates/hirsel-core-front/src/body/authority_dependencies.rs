@@ -1,5 +1,3 @@
-//! The effect-relevant links of a checked body, with its type binders still rigid.
-//! They are computed once, when the body is checked, and kept in its record.
 use super::codec_glue::{CodecOp, Format};
 use super::key_glue::KeyOp;
 use super::templates::{CallOperation, CodecRecipe, GenericTemplate};
@@ -41,8 +39,6 @@ pub struct Call {
     pub arguments: Vec<TypeId>,
 }
 
-/// Calls by their position in [`Dependencies::calls`] and bound uses, each
-/// sorted and distinct.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Links {
     pub calls: Vec<u32>,
@@ -51,12 +47,9 @@ pub struct Links {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Dependencies {
-    /// Each runtime operation the body reaches, once.
     pub runtime: Vec<RtOp>,
-    /// Every call the body or an argument's hook makes, sorted and distinct.
     pub calls: Vec<Call>,
     pub body: Links,
-    /// What a hook of an argument type adds; a pair absent here adds nothing.
     pub arguments: BTreeMap<(TypeId, Hook), Links>,
 }
 
@@ -66,7 +59,6 @@ impl Dependencies {
     }
 }
 
-/// The links while they are collected, before calls are numbered in sorted order.
 #[derive(Default)]
 struct Collected {
     calls: Vec<u32>,
@@ -259,8 +251,6 @@ pub fn dependencies(
                         }
                     }
                 }
-                // The normal planner reaches finalizers through the layouts it retains.
-                // At a rigid type row that link is supplied by the argument instead.
                 if template.is_some() {
                     body.bound.extend(reach.layouts().filter_map(|ty| {
                         source.parameter(ty).map(|parameter| BoundUse {

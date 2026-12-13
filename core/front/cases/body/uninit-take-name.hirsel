@@ -1,5 +1,3 @@
-// LANG-5 and OWN-5: the parser admits an uninitialized take-name pattern.
-// No value is moved at the declaration; one later assignment initializes the slot.
 // expect: run number() = 7
 // expect: run own() = 3
 // expect: run mutable() = 3

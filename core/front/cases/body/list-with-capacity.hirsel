@@ -1,4 +1,3 @@
-// Exact capacities, portable padding-free charges, empty and zero-sized elements.
 // expect: accept
 // expect: run exact(3) = 3
 // expect: run exact(0) = 0
@@ -76,7 +75,6 @@ fn zero_sized() -> u64 {
     list.capacity(xs)
 }
 
-// The primary cause of a caught failure, when it is a refused admission.
 fn caught[R](r: Result[Result[R, Causes], Capacity]) -> Option[Capacity] {
     match r {
         Ok(Error(causes)) => {
@@ -92,8 +90,6 @@ fn caught[R](r: Result[Result[R, Causes], Capacity]) -> Option[Capacity] {
     }
 }
 
-// A geometric first push asks for four slots. Three nine-byte records instead
-// need round8(3 * (1 + 8)) = 32 bytes, even though their native stride is 16.
 // expect: run literal_refusal() = 3231 used 32
 fn literal_refusal() -> u64 {
     let r = isolate(
@@ -110,8 +106,6 @@ fn literal_refusal() -> u64 {
     }
 }
 
-// A deferred numeric literal must reserve before the next argument runs,
-// even when that argument supplies the element type.
 // expect: run argument_refusal() = 2423 used 32
 fn observe[T](xs: List[T], other: T) -> u64 {
     list.capacity(xs)
@@ -135,8 +129,6 @@ fn argument_refusal() -> u64 {
     }
 }
 
-// Returning from an element must clean the first list's completed prefix
-// without dropping the list that takes its place in the caller's result.
 fn choose_list(stop: bool) -> List[Bytes] {
     [
         b"old",
@@ -148,8 +140,6 @@ fn choose_list(stop: bool) -> List[Bytes] {
     ]
 }
 
-// Losing the expected type in a tuple field or open call builds Inline.
-// Re-evaluating the repeated operand changes both the sequence and the counter.
 // expect: run literal_values() = true
 fn tick(mut n: u64) -> u64 {
     n += 1

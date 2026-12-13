@@ -1,4 +1,3 @@
-// OWN-11: a mutable scoped parameter retains exactly its original anchors.
 // expect: run skip_run() = 303
 // expect: run forward_run() = 203
 scoped type Cursor {
@@ -35,8 +34,6 @@ fn positive() -> bool {
     skip_run() == 303u64 && forward_run() == 203u64 && regions() == 3u64
 }
 
-// Named regions are part of the caller's already-declared anchor set.
-// The generic within body is checked; the local region run exercises its value layout.
 // expect: run regions() = 3
 scoped type RegionCursor[in r] {
     input: View[Text in r] in r

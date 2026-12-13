@@ -1,7 +1,3 @@
-//! A call that returns a whole taken input can run on a single owned place.
-//! Keep the original entry for exports and indirect calls. At a direct call,
-//! run the callee, then move its returned input into the result on success.
-//! Ordinary slot coalescing proves whether the initialization needs a copy.
 use super::*;
 use hirsel_core_layout::RecipeRow;
 use std::borrow::Cow;
@@ -18,9 +14,6 @@ pub(super) fn candidate(sig: &Signature) -> bool {
     })
 }
 
-/// The destination is used solely to publish the same complete input on every
-/// normal return. A snapshot only denotes that input after forward_body proves
-/// its bytes stay equal. Preserve every instruction on the failure paths.
 pub(super) fn private_body(
     m: &Module,
     recipes: &[RecipeRow],
@@ -28,7 +21,6 @@ pub(super) fn private_body(
 ) -> Option<(usize, Body)> {
     let sig = &m.signatures[f.signature.index()];
     let ty = sig.dest?;
-    // A take that owns cleanup must retain its original failure obligations.
     if !candidate(sig) || !recipes[ty.index()].plain {
         return None;
     }
@@ -79,8 +71,6 @@ pub(super) fn private_body(
         address: first.source,
     };
     let omit: HashSet<_> = returns.into_iter().skip(1).map(|r| r.publish).collect();
-    // The private parameter names both places. No destination use survives the
-    // removed publication, and the original input still has its own SSA name.
     for a in &mut body.addresses {
         if a.base == AddressBase::Value(dest) {
             a.base = AddressBase::Value(input);
@@ -191,8 +181,6 @@ fn lower_calls(b: &mut Body, signatures: &[Signature], entries: &[Option<Entry>]
             let (Arg::Address(to), Arg::Address(from)) = (args[0], args[entry.param + 1]) else {
                 return None;
             };
-            // The input remains in its unescaped caller frame through this
-            // call. No other task can overwrite it between return and copy.
             if !local[from.index()] {
                 return None;
             }

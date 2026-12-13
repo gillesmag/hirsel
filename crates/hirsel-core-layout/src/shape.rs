@@ -1,8 +1,3 @@
-//! Declared shapes: what a type declaration says about its representation. The
-//! checker publishes one `Shape` per declared type; `compute` turns the table into
-//! recipes once. Shapes name other types by `TypeRef`, an index into the same table.
-
-/// Index of a declared type in its module's type table.
 #[derive(
     serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd,
 )]
@@ -13,13 +8,11 @@ impl TypeRef {
     }
 }
 
-/// Index of a function in the module's function table (finalizers, glue).
 #[derive(
     serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd,
 )]
 pub struct FuncRef(pub u32);
 
-/// Index of a signature in the module's signature table.
 #[derive(
     serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd,
 )]
@@ -30,7 +23,6 @@ impl SigRef {
     }
 }
 
-/// Index of a pointee in the module's pointee table.
 #[derive(
     serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd,
 )]
@@ -41,22 +33,18 @@ impl PtRef {
     }
 }
 
-/// Visitor over the table indexes a [`Shape`] or [`FieldTy`] holds.
 pub trait RefVisit {
     fn ty(&mut self, ty: TypeRef);
     fn sig(&mut self, sig: SigRef);
     fn pointee(&mut self, pt: PtRef);
 }
 
-/// Mapper over the table indexes a [`Shape`] or [`FieldTy`] holds.
 pub trait RefMap {
     fn ty(&mut self, ty: TypeRef) -> TypeRef;
     fn sig(&mut self, sig: SigRef) -> SigRef;
     fn pointee(&mut self, pt: PtRef) -> PtRef;
 }
 
-/// A scalar as the language sees it (SEM-1, SEM-2): its logical width is its
-/// written width; `bool` is 1 byte and `char` 4 (MEM-24).
 #[derive(
     serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash,
 )]
@@ -125,8 +113,6 @@ impl Scalar {
     }
 }
 
-/// A SEM-11 vector. Each variant occupies exactly 16 or 32 bytes in a
-/// frame. Keeping both properties in one byte also keeps scalar CoreIR rows small.
 #[derive(
     serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd,
 )]
@@ -251,7 +237,6 @@ impl Vector {
     }
 }
 
-/// The type of a CoreIR value.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum Ty {
     Scalar(Scalar),
@@ -284,12 +269,6 @@ impl Ty {
     }
 }
 
-/// How a value of a row is carried in a signature, published from the closed rule
-/// that lowers every signature (crate `hirsel-core-ir`, "Values"): `Value(t)` as the
-/// one CoreIR value `t` (a scalar, a plain `fn` or a `Writer` as `ptr`, a capability,
-/// `Args`, `Unique` or `Site` as its `u64` word); `Nothing` for unit; `Address` for
-/// every other row (passed by address, returned through `dest`). A generic instance's
-/// signature reads it for each substituted row, so it never classifies a row itself.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum Carried {
     Address,
@@ -297,8 +276,6 @@ pub enum Carried {
     Nothing,
 }
 
-/// The width `W` of a compact declaration (MEM-9): the blob cap is `2^W - 1`
-/// bytes and every stored length, extent, offset and link uses `W` bytes.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum Width {
     U16,
@@ -321,7 +298,6 @@ impl Width {
             Width::U64 => 8,
         }
     }
-    /// The largest blob a compact declaration of this width admits.
     pub const fn max_blob(self) -> u64 {
         match self {
             Width::U16 => u16::MAX as u64,
@@ -331,152 +307,76 @@ impl Width {
     }
 }
 
-/// A runtime-owned handle kind: an opaque pointer whose cleanup is a run-time call.
-/// Logical sizes per core's built-in types: a task handle, a capability, a
-/// `Causes` chain and a `HostFile` 8, a sender or receiver 24.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum Handle {
     Task,
     Sender,
     Receiver,
     Latest,
-    /// A connection's client (CONC-17): cross, cloned by `conn.client`.
     Client,
-    /// A connection's inbox (CONC-17): dropping it seals the connection.
     Inbox,
-    /// A `Posted` register's unique writer handle (CONC-15): affine, cross.
     PostedPublisher,
-    /// A `Posted` register's reader handle (CONC-15): cross, cloned by `posted.reader`.
     PostedReader,
-    /// A capability (`Dir`, `Tasks`, ...).
     Capability,
-    /// A delivered cause chain (`Causes`, CONC-6): cleaning it refunds its used cells.
     Causes,
-    /// A host file (CAP-5): a mechanical resource with no cause cell; cleaning it
-    /// closes the file through its provider and ignores the outcome (MEM-24).
     HostFile,
-    /// Socket, directional half, listener, datagram endpoint or child process.
-    /// The key retains its provider object kind.
     Socket,
-    /// Owner-only graph, mechanically discarding buffers on cleanup.
     Flow,
-    /// One holder of a `Secret` designation (TLS-5): cleaning it releases the holder.
     Secret,
-    /// A move-only media resource (TLS-8).
     Media,
-    /// A move-only erased payload (PACK-16).
     Held,
-    /// Owned single-Unit core budget handle (`Cores`, CAP-4, CONC-15).
     Cores,
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum Repr {
-    /// `type`: one owner, mutated in place, capacity-based (MEM-13).
     Own,
-    /// `resource type`: own, cleaned exactly once, finalizer optional (FAIL-11).
     Resource,
-    /// Fixed-layout region storage for a sequence index.
     Region,
-    /// `@compact(W) type`: one byte-aligned blob (MEM-9..12).
     Compact(Width),
-    /// A scoped record (OWN-19): lives in a frame, never stored or returned.
     Scoped,
 }
 
-/// The type of one field.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Eq, PartialEq, Hash)]
 pub enum FieldTy {
     Scalar(Scalar),
-    /// A SEM-11 vector stored in memory as the bytes of `Inline[T, n]`, aligned to
-    /// its lane type with no added padding.
+    /// Aligned to its lane type, matching `Inline[T, n]`.
     Vector(Vector),
-    /// The declared type stored by value (own/stable/scoped) or inline (compact).
     Inline(TypeRef),
-    /// `Box[T]`: one own block.
     Box(TypeRef),
-    /// `List[T]`, `String` (`Seq(u8)` of UTF-8), `Bytes` (`Seq(u8)`): ptr/len/cap.
     Seq(Box<FieldTy>),
-    /// `Columns[T]`: a `Seq` carrier (ptr/len/cap) whose one block holds a column
-    /// per field of the row `T` ([`crate::columns`]), each at its own stride. It is
-    /// charged and cleaned row by row as `Seq(T)` is (MEM-24, SEM-6).
     Columns(Box<FieldTy>),
     Rc(TypeRef),
     Arc(TypeRef),
-    /// A reference to a published region value of this type (logically 16, MEM-24).
     RegionRef(TypeRef),
-    /// `Inline[T, n]` (SEM-9): `n` values of a plain or own `T` held inline, with no
-    /// block. Its size is `n` times `T`'s; it charges nothing of its own; it is
-    /// cleaned from index 0 up. (`Region` is never a field: it is scoped and never
-    /// stored, MEM-1.)
     Array(Box<FieldTy>, u64),
-    /// A plain `fn`: a code pointer, captures nothing (LANG-13).
     Fn(SigRef),
-    /// An `own fn`: code pointer and an owned environment block.
     OwnFn(SigRef),
-    /// A `scoped fn`: code pointer and borrowed environment, cleaned by nobody,
-    /// only in scoped types.
     ScopedFn(SigRef),
-    /// `View[T]`: T's own bytes, laid out exactly as a field of type T, cleaned by
-    /// nobody, only in scoped types (crate `hirsel-core-ir`, "Views").
     View(Box<FieldTy>),
     Handle(Handle),
-    /// `Map[K, V]`: a header like a `List`'s over its entry storage.
     Map(Box<FieldTy>, Box<FieldTy>),
-    // Compact-only field types (MEM-9..12).
-    /// `W` byte count, then that many bytes of UTF-8 (MEM-12).
     Text,
-    /// `W` count, then the elements at the element's fixed stride (MEM-12).
     FixedSpan(Box<FieldTy>),
-    /// Elements of a packed type, each its own size: `W` count, `W` byte length,
-    /// then the elements (MEM-12).
     SeqSpan(Box<FieldTy>),
-    /// As `SeqSpan`, then a trailer of `count` `W` offsets (MEM-12).
     IndexedSpan(Box<FieldTy>),
-    /// `Link[U]` (MEM-10); `Option[Link[U]]` is an inline compact variant whose
-    /// empty case is the zero distance (the recipe's niche tag).
     Link(TypeRef),
-    /// A reference to compact data held outside a blob: the blob pointer, then the
-    /// value's offset from it (crate `hirsel-core-ir`, "Compact data"). Plain,
-    /// logically 16 (MEM-24). It names what it locates, as a compact field type:
-    /// `Text`, `FixedSpan(e)`, `SeqSpan(e)`, `IndexedSpan(e)`, or `Inline(c)` of a
-    /// compact `c`; that target is the recipe hash, equality and order read.
     Locator(Box<FieldTy>),
-    /// Read-only Bytes storage. The third word is capacity, with the usual
-    /// sequence niches. The second word is a doubled length or an odd payer token.
+    /// Word 1 is doubled length or an odd payer token; word 2 is capacity.
     FrozenBytes,
-    /// `Shared[T]` (CONC-15): a pointer to a node read by many units. The
-    /// runtime shares and releases it with an atomic count; its payload sits at
-    /// the node's word 1, as an `Arc`'s does.
     Shared(TypeRef),
-    /// A `Dest` frame pointer: one word, scoped, cleaned by nobody.
     Dest,
-    /// A `Writer` frame pointer: one word, scoped, cleaned by nobody.
     Writer,
-    /// A counted handle to one typed entry of a code image (`Code[F]`, PACK-14).
     Code(SigRef),
-    /// A typed pointer word, allowed only in `Repr::Scoped` rows (e.g. scoped
-    /// closure environments, recursive glue worklist frames, flow operand records).
     Ptr(PtRef),
-    /// A static function descriptor pointer (`StaticFn[F]`), carrying its callable signature.
     Descriptor(SigRef),
-    /// A versioned activation slot (`CodeSlot[F]`, PACK-14), carrying its pack adapter signature.
     CodeSlot(SigRef),
-    /// `mut F`: a carrier that owns storage in a region and has no cleanup, with
-    /// `View(F)`'s bytes and layout, only in scoped types (crate `hirsel-core-ir`,
-    /// "Buffers").
     Mut(Box<FieldTy>),
-    /// A writable loan of a caller's place, stored in a scoped environment.
     BorrowMut(PtRef),
-    /// The completed locator and its original region charge receipt. Only a
-    /// checked builder finish operation can read or consume this descriptor.
     SealedBuilder(Box<FieldTy>),
 }
 
 impl FieldTy {
-    /// The field whose native storage an address walks. A view of a compact
-    /// row holds a locator, so its target's fields cannot be projected here.
-    /// A buffer has its target's storage.
     pub fn projection_type(&self, shapes: &[Row]) -> &Self {
         if let FieldTy::View(inner) | FieldTy::Mut(inner) = self
             && !matches!(&**inner, FieldTy::Inline(t) if shapes.get(t.index()).is_some_and(|s| matches!(s.repr, Repr::Compact(_))))
@@ -487,7 +387,6 @@ impl FieldTy {
         }
     }
 
-    /// Whether this field names a row.
     pub fn names_row(&self) -> bool {
         match self {
             FieldTy::Inline(_)
@@ -525,7 +424,6 @@ impl FieldTy {
             | FieldTy::FrozenBytes => false,
         }
     }
-    /// Whether this field names a signature.
     pub fn names_sig(&self) -> bool {
         match self {
             FieldTy::Fn(_)
@@ -563,7 +461,6 @@ impl FieldTy {
             | FieldTy::FrozenBytes => false,
         }
     }
-    /// Whether this field names a pointee.
     pub fn names_pointee(&self) -> bool {
         match self {
             FieldTy::Ptr(_) | FieldTy::BorrowMut(_) => true,
@@ -600,7 +497,6 @@ impl FieldTy {
             | FieldTy::FrozenBytes => false,
         }
     }
-    /// Visit every index this field names, in field order, without cloning.
     pub fn for_each_ref(&self, f: &mut impl RefVisit) {
         match self {
             FieldTy::Inline(id)
@@ -640,7 +536,6 @@ impl FieldTy {
             | FieldTy::FrozenBytes => {}
         }
     }
-    /// Rewrite every index this field names, in field order.
     pub fn map_refs(&mut self, f: &mut impl RefMap) {
         match self {
             FieldTy::Inline(id)
@@ -697,7 +592,6 @@ pub struct Case {
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Eq, PartialEq, Hash)]
 pub enum Body {
     Record(Vec<Field>),
-    /// Cases in declaration order; the tag of case `i` is `i`.
     Variant(Vec<Case>),
 }
 
@@ -706,47 +600,22 @@ pub struct Shape {
     pub name: String,
     pub presentation: crate::show::Presentation,
     pub repr: Repr,
-    /// How a signature carries a value of this row (see [`Carried`]).
     pub carried: Carried,
     pub body: Body,
-    /// A resource's finalizer (FAIL-11), or an own row's (FORM v1c), called with the
-    /// value's address before its fields are cleaned.
     pub finalizer: Option<FuncRef>,
-    /// An own row's declared clone body (MEM-17, `clone[..](x: T) { .. }`), the
-    /// finalizer's counterpart: `(ptr from, ptr to) -> (u64 requested, u64 available)`.
-    /// The derived clone of any value holding this row calls it, after the byte copy,
-    /// instead of walking the row's fields; it writes the copy to `to` and returns
-    /// `(0, 0)`, or leaves `to` as it was and returns the refused request.
+    /// `(ptr from, ptr to) -> (requested, available)`; returns `(0, 0)` on success or leaves `to` unchanged on refusal.
     pub clone: Option<FuncRef>,
-    /// A codec type's maker (SEM-10), `() -> Codec[T]` at this row: the function
-    /// `std.codec.of` calls at it. Unlike the finalizer it is no dependency of a unit
-    /// that only holds the row; only a call reaches it.
+    /// Reachable only via explicit codec calls, not merely by holding the row.
     pub codec: Option<FuncRef>,
-    /// The ordered key maker that `std.codec.key_of` selects for this row.
     pub key_codec: Option<FuncRef>,
-    /// `grant bytes n` (MEM-27).
     pub grant: u64,
-    /// The row has the `send` bound (CONC-2): a value of it may arrive from
-    /// another task, so the blocks it owns may be charged to that task's limit
-    /// and their refunds cross tasks (MEM-20).
     pub send: bool,
-    /// How a holder writes a field of this row's type when that is not
-    /// `Inline(this row)` (`Scalar` for a scalar, `Seq` for a list, `Box` for a box,
-    /// `RegionRef` for a region value, ..): the one encoding a substituted generic row
-    /// writes at its arguments, so one name is one closure (FORM #109). A compact
-    /// context reads it without its `Locator`, and a `RegionRef` as `Inline`.
     pub held: Option<FieldTy>,
 }
 
-/// A row of a type table. Tables share rows: a row closure copied into a body's
-/// module (and every later copy of it) holds the closure's own rows wherever
-/// renumbering leaves them as they are, and a write copies a shared row first
-/// (`Arc::make_mut`), so it never reaches another table.
 pub type Row = std::sync::Arc<Shape>;
 
 impl Shape {
-    /// Whether the row names another row, a signature, a pointee or a function:
-    /// renumbering a table leaves a row that names none as it is.
     pub fn numbered(&self) -> bool {
         let names = |ty: &FieldTy| ty.names_row() || ty.names_sig() || ty.names_pointee();
         matches!(self.carried, Carried::Value(Ty::Ptr(_)))
@@ -760,7 +629,6 @@ impl Shape {
                 Body::Variant(cases) => cases.iter().any(|c| c.fields.iter().any(|x| names(&x.ty))),
             }
     }
-    /// Whether the row names a signature in its fields or `held`.
     pub fn names_sig(&self) -> bool {
         self.held.as_ref().is_some_and(FieldTy::names_sig)
             || match &self.body {
@@ -770,7 +638,6 @@ impl Shape {
                     .any(|c| c.fields.iter().any(|x| x.ty.names_sig())),
             }
     }
-    /// Whether the row names a pointee in `carried`, its fields or `held`.
     pub fn names_pointee(&self) -> bool {
         matches!(self.carried, Carried::Value(Ty::Ptr(_)))
             || self.held.as_ref().is_some_and(FieldTy::names_pointee)
@@ -781,8 +648,6 @@ impl Shape {
                     .any(|c| c.fields.iter().any(|x| x.ty.names_pointee())),
             }
     }
-    /// Visit `carried`'s pointee first, then every index the body names in field
-    /// order, then the indexes `held` names.
     pub fn for_each_ref(&self, f: &mut impl RefVisit) {
         if let Carried::Value(Ty::Ptr(pt)) = self.carried {
             f.pointee(pt);
@@ -798,8 +663,6 @@ impl Shape {
             held.for_each_ref(f);
         }
     }
-    /// Rewrite `carried`'s pointee first, then every index the body names in field
-    /// order, then the indexes `held` names.
     pub fn map_refs(&mut self, f: &mut impl RefMap) {
         if let Carried::Value(Ty::Ptr(pt)) = &mut self.carried {
             *pt = f.pointee(*pt);
@@ -815,7 +678,6 @@ impl Shape {
             held.map_refs(f);
         }
     }
-    /// The fields of case `case`, or of the record when `case` is `None`.
     pub fn fields(&self, case: Option<u32>) -> Option<&[Field]> {
         match (&self.body, case) {
             (Body::Record(fields), None) => Some(fields),

@@ -285,7 +285,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         Ok(vec![])
     }
 
-    // ---- engine operations (CONC-3..6)
     pub(super) fn rt(&mut self, t: &mut Task, op: RtOp, a: &[u64]) -> X<Vec<u64>> {
         let cur = t.limits.last().unwrap();
         Ok(match op {
@@ -485,15 +484,9 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 }
                 return Err(Stop::Chained);
             }
-            // Contained imports run only in native images; Eval never runs a
-            // contained module, so its import targets stop as foreign code.
             RtOp::GuestExit | RtOp::GuestTrap => return Err(Stop::Run(PureStop::Foreign)),
             RtOp::CauseNext => vec![self.load(a[0] + CELL_NEXT, 8)],
             RtOp::CauseValue => vec![a[0]],
-            // Isolation (crate docs): a reservation on entry, set aside with the
-            // active chain; refunded when the body returns; on a caught failure the
-            // chain becomes a `Causes`, and the reserved cell takes the place of the
-            // obligation cell the failure used, or is refunded when it used none.
             RtOp::IsolateEnter => {
                 assert!(
                     t.obligations.last().is_some_and(Option::is_some),
@@ -530,7 +523,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                                 .iter()
                                 .any(|bound| cause.message[1] == bound.id))
                 }) {
-                    // FAIL-16: not caught; the failure goes on past the isolate.
                     self.refund(r.limit, charge::CAUSE_CELL);
                     let (chain, cells) =
                         (std::mem::take(&mut t.chain), std::mem::take(&mut t.cells));
@@ -736,7 +728,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 }
                 vec![]
             }
-            // Evaluated code takes the portable Hirsel definition.
             RtOp::TryAesRound | RtOp::TryClmul => vec![0],
             RtOp::CtBarrier => vec![a[0]],
             RtOp::Crc32 | RtOp::Crc32c | RtOp::Crc64Nvme => {
@@ -759,8 +750,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             RtOp::SharedNew { item } => match self.guest_admission(cur, a[1], false)? {
                 Err(room) => vec![0, room],
                 Ok(()) => {
-                    // The count and the payload; the native node's bookkeeping
-                    // words before them are the runtime's (CONC-15).
                     let item = TypeRef(item.0);
                     let size = self.held(item);
                     let node = self.try_block(8 + size, Some(cur.clone()), a[1], None)?;
@@ -781,8 +770,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 self.store(a[0], 8, count);
                 vec![a[0]]
             }
-            // Only the release lowering of a native program forms these
-            // (returnable.rs); the evaluator runs the module before it.
             RtOp::FrameRecord(_)
             | RtOp::Returnable(_)
             | RtOp::ReceiveRec { .. }
@@ -797,9 +784,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         })
     }
 
-    // ---- functions
-    /// Check a call's loans (crate docs, "Loans") and freeze its `view` places
-    /// until the caller truncates `frozen` back. The destination is exclusive.
     pub(super) fn lend(&mut self, sig: &Signature, args: &[u64]) {
         let places: Vec<(usize, usize, usize, Loan)> = sig
             .dest
@@ -847,7 +831,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             }
         }
     }
-    /// Call `f`; its results are left in `results`.
     pub(super) fn begin_roles(&mut self, f: FuncId) {
         let m = self.m;
         if let Some(facts) = &self.facts {
@@ -911,9 +894,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         r
     }
 
-    /// Note that an access through `a` read or wrote (`write`) `n` bytes at `p`,
-    /// and stop the run when another role of this activation touched any of them,
-    /// unless both are reads and one is the view buffers' role (crate docs, "Roles").
     pub(super) fn touch(&mut self, a: AddressId, p: u64, n: usize, write: bool) {
         let Some(frame) = self.footprints.last_mut() else {
             return;
@@ -926,21 +906,13 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         }
         self.role_checks += 1;
         let (b, lo) = split(p);
-        // Static bytes are never written, so any roles may read them together.
         if self.mem[b].fixed {
             return;
         }
         frame.touch(role, b, lo, lo + n, write);
     }
 
-    /// SITES.md: the innermost anchor of the task's activations that is not in a
-    /// core@1 item. A core operation's cause, or an unanchored one's, takes the
-    /// site of the call that reached it.
-    ///
-    /// Only a function that inherits (`source::inherits_site`) reads its caller's
-    /// site; engines pass a body that does not inherit none. So a cause whose walk
-    /// would leave such a body and still find an anchor stops the run: no producer
-    /// may emit one (SITES.md 6(b)).
+    /// Stops the run if a failure walk escapes a body that does not inherit its caller's site.
     pub(super) fn site(&self, t: &Task) -> Option<Anchor> {
         let real = |h: &Here| {
             let b = self.m.functions[h.f.index()].body.as_ref().unwrap();
@@ -967,7 +939,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         }
         None
     }
-    /// A pooled word buffer, empty.
     pub(super) fn take_words(&mut self) -> Vec<u64> {
         let mut words = self.words.pop().unwrap_or_default();
         words.clear();

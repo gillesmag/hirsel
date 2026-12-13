@@ -1,13 +1,3 @@
-// HTTP-1's HTTPS laws: std.http.serve_with_stop over TlsListeners with identities issued by a CA
-// minted in the run.
-// argv: serve | client <port> <name>
-//   serve   mints the CA, writes it to ca.pem, issues four identities, prints
-//           the port, and serves until stdin ends. The identities, the first
-//           the default: 127.0.0.1 (an IP SAN only), localhost, api.test, and
-//           one served for wrong.test whose leaf has CN wrong.test and the
-//           single SAN other.test.
-//   client  GET /hello over std.http_client.https with ca.pem as the only
-//           root, verifying <name>; prints the status and body, or the error.
 fn reply(
     req: std.http.Request,
     scratch: Region,

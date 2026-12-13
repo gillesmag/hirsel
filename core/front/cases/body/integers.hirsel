@@ -1,5 +1,3 @@
-// SEM-1 by hand: checked + - * and unary -, truncating / and dividend-signed %, the
-// failures by cause, shift counts of the left operand's type.
 // expect: accept
 // expect: run add(250,5) = 255
 // expect: run add(250,6) = fail Overflow
@@ -58,7 +56,6 @@ fn shr(x: u8, n: u8) -> u8 {
     x >> n
 }
 
-// (12 & 10) | (12 ^ 10) = 8 | 6 = 14; then & ~8 = 6
 fn bits(x: u8, y: u8) -> u8 {
     ((x & y) | (x ^ y)) & ~8
 }

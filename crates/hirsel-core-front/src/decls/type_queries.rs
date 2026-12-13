@@ -1,7 +1,5 @@
 use super::*;
 
-/// The kind of a type (OWN-3). `params` are the bounds of the enclosing definition's
-/// type parameters.
 pub fn kind(decls: &crate::Rows<TypeDecl>, t: &impl TyRead, ty: TyId, params: &[u16]) -> Kind {
     kind_row(decls, t, t.kind(ty), params)
 }
@@ -76,13 +74,10 @@ fn kind_row_with(
     }
 }
 
-/// Whether `let` copies a value of this type (OWN-3).
 pub fn copyable(decls: &crate::Rows<TypeDecl>, t: &impl TyRead, ty: TyId, params: &[u16]) -> bool {
     copyable_in(decls, t, ty, params, &mut Vec::new())
 }
 
-/// `seen` holds the scoped declarations being expanded: one that reaches itself
-/// through its fields has no finite copy, so it moves.
 fn copyable_in(
     decls: &crate::Rows<TypeDecl>,
     t: &impl TyRead,
@@ -108,8 +103,6 @@ fn copyable_in(
                 if seen.contains(d) {
                     return false;
                 }
-                // A scoped declaration copies when every field does, a scoped field
-                // included (OWN-3); its fields were lowered against its own parameters.
                 seen.push(*d);
                 let copies = decl
                     .all_fields()
@@ -123,7 +116,6 @@ fn copyable_in(
     }
 }
 
-/// Kind queries over one arena and declaration table, with no enclosing bounds.
 #[derive(Default)]
 pub(crate) struct LayoutKinds(rustc_hash::FxHashMap<TyId, Kind>);
 
@@ -145,7 +137,6 @@ impl LayoutKinds {
     }
 }
 
-/// Region roots of a type. The caller supplies and reuses the output arena.
 pub fn collect_roots(t: &impl TyRead, ty: TyId, out: &mut Vec<TyId>) {
     if !has_region(t, ty) {
         return;
@@ -203,16 +194,12 @@ pub(super) fn declaration_region_params(t: &impl TyRead, decl: &TypeDecl) -> Vec
         .collect()
 }
 
-/// What a definition declares: a type row or a function row.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Def {
     Type(DeclId),
     Fn(#[serde(with = "hirsel_core_ids::relocate::function")] u32),
 }
 
-/// Whether `ty` is a SEM-11 vector or holds one inline (through tuples, inline
-/// arrays, or declared record/variant fields). Used to refuse vectors in region
-/// data and span elements (SEM-11).
 pub fn holds_vector(decls: &crate::Rows<TypeDecl>, t: &impl TyRead, ty: TyId) -> bool {
     fn walk(
         decls: &crate::Rows<TypeDecl>,
@@ -253,8 +240,6 @@ pub fn holds_vector(decls: &crate::Rows<TypeDecl>, t: &impl TyRead, ty: TyId) ->
     walk(decls, t, ty, &mut Vec::new())
 }
 
-/// Scoped roots are part of a callable's result contract; expression values keep
-/// them in anchor facts instead. Nested callable signatures retain their contracts.
 pub(crate) fn erase_scoped_result(
     decls: &crate::Rows<TypeDecl>,
     t: &mut impl TyRead,
@@ -285,7 +270,6 @@ pub(crate) fn erase_scoped_result(
     }
 }
 
-/// A literal inline length, checked without evaluating a body or a constant.
 pub(crate) fn literal_length(item: hirsel_core_syntax::Item<'_>, n: NodeId) -> Option<u64> {
     if item.tree.node(n).kind != NodeKind::Literal {
         return None;

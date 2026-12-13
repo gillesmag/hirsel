@@ -1,4 +1,3 @@
-//! Internal compiler diagnostics. The shipped compiler ignores these inputs.
 use std::ffi::OsString;
 
 #[cfg(test)]

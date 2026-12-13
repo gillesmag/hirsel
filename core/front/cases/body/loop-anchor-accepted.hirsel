@@ -1,4 +1,3 @@
-// Equal anchor sets are accepted through aggregates, aliases, branches, and fields.
 // expect: run total_run() = 6
 // expect: run same() = 12
 // expect: run fields() = 4
@@ -55,7 +54,6 @@ fn fields() -> u64 {
     string.byte_len(h.first) + string.byte_len(h.second)
 }
 
-// A copied stored view retains its carrier while the source slot is reassigned.
 // expect: run copy_field() = 3
 fn copy_field() -> u64 {
     let a = "a"

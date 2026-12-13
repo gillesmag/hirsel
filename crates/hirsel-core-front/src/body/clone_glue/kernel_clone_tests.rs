@@ -74,10 +74,6 @@ fn every_clone_walk_gaps_on_kernel_storage_and_finalizers() {
     super::super::key_glue::ensure(&mut base, TypeId(4), KeyOp::Clone).unwrap();
 }
 
-/// A clone that fails after copying a carrier of holder words drops each
-/// copied element by taking its holder word (OWN §2.1): the `free` or
-/// `release` gives up the block's owner. Taken through a pointer to the
-/// element, the word is a bare pointer that owns nothing (`ForgedOwner`).
 #[test]
 fn clone_cleanup_takes_each_holder_element_as_its_owner() {
     let row = |name: &str, fields: Vec<(&str, FieldTy)>| {
@@ -114,7 +110,6 @@ fn clone_cleanup_takes_each_holder_element_as_its_owner() {
         let mut m = Module::default();
         m.types = vec![
             row("Item", vec![("x", FieldTy::Scalar(Scalar::U64))]),
-            // The second carrier's allocation may fail after the first is copied.
             row(
                 "Held",
                 vec![
@@ -129,12 +124,6 @@ fn clone_cleanup_takes_each_holder_element_as_its_owner() {
     }
 }
 
-/// Regression (durable@f21a7a4 `auth/oauth-server-law.hirsel` `oa_json`):
-/// cloning a `View[String]` borrowed from a region allocates an owned `String`
-/// independent of that region, so `core.$clone[String]` must not carry
-/// `KeptFrom::RegionOf(0)` and returning the cloned string past `region` close
-/// must pass `wf::module`. Region-bearing types (compact/locator/region-ref)
-/// must still retain `KeptFrom::RegionOf(0)`.
 #[test]
 fn clone_out_of_region_view_escapes_region_close() {
     let source = r#"
@@ -174,9 +163,6 @@ fn clone_out_of_region_view_escapes_region_close() {
         )
     });
 
-    // Class-wide anchor invariant on `core.$clone[T]`:
-    // owned types with no region parts omit `RegionOf(0)`, while region-bearing
-    // types (region repr, compact/locator, or list of locators) keep `RegionOf(0)`.
     let row = |name: &str, repr: Repr, fields: Vec<(&str, FieldTy)>| {
         hirsel_core_layout::Row::new(Shape {
             presentation: Default::default(),
@@ -203,19 +189,16 @@ fn clone_out_of_region_view_escapes_region_close() {
     };
     let mut m = Module::default();
     m.types = vec![
-        // 0: owned String-like row (no region parts)
         row(
             "OwnedBytes",
             Repr::Own,
             vec![("raw", FieldTy::Seq(Box::new(FieldTy::Scalar(Scalar::U8))))],
         ),
-        // 1: compact row
         row(
             "CompactLeaf",
             Repr::Compact(hirsel_core_layout::Width::U32),
             vec![("text", FieldTy::Text)],
         ),
-        // 2: owned wrapper holding a compact locator
         row(
             "ListOfCompact",
             Repr::Own,
@@ -226,13 +209,11 @@ fn clone_out_of_region_view_escapes_region_close() {
                 ))))),
             )],
         ),
-        // 3: region row
         row(
             "RegionVal",
             Repr::Region,
             vec![("x", FieldTy::Scalar(Scalar::U64))],
         ),
-        // 4: owned wrapper holding a RegionRef
         row(
             "WithRegionRef",
             Repr::Own,
@@ -259,8 +240,6 @@ fn clone_out_of_region_view_escapes_region_close() {
     }
 }
 
-/// Both the success and refusal continuations carry the source and destination.
-/// Lending even a pending box to the destination aliases those cursors.
 #[test]
 fn recursive_clone_frames_keep_box_owners_apart() {
     for node in [

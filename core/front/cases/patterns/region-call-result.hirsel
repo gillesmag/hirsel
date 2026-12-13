@@ -1,5 +1,3 @@
-// MEM-6: a result rooted in the callee's Region parameter is rooted in the region its
-// argument names, here the local region, so binding it as `S in local` is accepted.
 // expect: accept
 @compact(u32)
 type S {

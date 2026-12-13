@@ -1,4 +1,3 @@
-// Compaction moves each surviving owner without dropping it or stale trailing bytes.
 // expect: run compacted() = 3 trace 0,2,1,3,4
 resource type Mark {
     id: u64

@@ -53,8 +53,6 @@ impl Program<'_> {
     }
 }
 
-/// The formal selected by resolution, relative to the signature containing the use.
-/// Parameter ordinals restart at each callable; depth counts only intervening callables.
 pub(crate) fn formal_root(
     item: hirsel_core_syntax::Item<'_>,
     use_node: NodeId,

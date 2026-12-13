@@ -1,5 +1,3 @@
-//! The grouped Map index and placement functions (docs/implementation/map-index.md).
-
 use crate::map_hash::PreparedKey;
 use crate::{Body, Carried, FieldTy, Repr, Scalar, Shape, Ty};
 

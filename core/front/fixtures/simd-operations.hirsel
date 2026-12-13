@@ -12,7 +12,7 @@
 // expect: run exact_tail(33) = fail Bounds@162:9
 // expect: run capacity_refused() = true used 32
 // expect: run closure_local() = true
-// Wasm spec d0b2e8d: simd_bit_shift.wast, i8x16.shr_s; simd_i8x16_sat_arith.wast,
+// Signed shift and saturating arithmetic edge cases:
 // i8x16.add_sat_s (64 + 64 = 127) and i8x16.sub_sat_s (-128 - 1 = -128).
 fn signed(count: i8) -> bool {
     let a: Simd[i8, 16] = simd.from([-128, -64, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13])
@@ -45,7 +45,7 @@ fn unsigned() -> bool {
         && simd.bitmask(simd.lt(one, high)) == 65535
 }
 
-// Wasm spec d0b2e8d: simd_lane.wast, v8x16_swizzle with negative byte indices.
+// Swizzle with negative byte indices.
 fn wasm_swizzle() -> bool {
     let table: Simd[
         u8,

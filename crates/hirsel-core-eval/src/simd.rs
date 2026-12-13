@@ -4,8 +4,6 @@ mod float;
 
 type VectorBytes = [u8; 32];
 
-/// Scalar registers retain their existing one-word storage. Only a frame that
-/// actually uses a vector inserts entries in this table.
 #[derive(Default)]
 pub(super) struct Vectors(HashMap<ValueId, VectorBytes>);
 
@@ -219,7 +217,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         let signature = &self.m.signatures[self.m.functions[f.index()].signature.index()];
         let mut results = std::mem::take(&mut self.results);
         let mut offset = 0;
-        // Internal calls use the same word packing but carry physical NaNs.
         for ty in signature.results.iter().map(|r| r.ty()) {
             let end = offset + word_count(ty);
             if let Ty::Vector(shape) = ty

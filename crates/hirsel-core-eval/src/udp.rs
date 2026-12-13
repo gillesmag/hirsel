@@ -19,13 +19,9 @@ const SOCKETS: u64 = 17;
 const PACKETS: u64 = 18;
 
 const PORT_UDP: u8 = 11;
-// `UdpTx` keeps its 48-byte variant layout: tag at 0, two u64s at 8/16, Addr at 24, ecn/dscp at 44/45.
 const TX_SIZE: u64 = 48;
 const TX_ADDR: u64 = 24;
 const TX_FLAGS: u64 = TX_ADDR + Ip::SIZE as u64 + 2;
-// `UdpPacket` and `UdpStaged` share a 64-byte variant layout:
-// tag at 0, `stamp: Option[RxStamp]` (align 8, size 16) at 8, two u64s at 24/32,
-// `peer: Addr` (align 2, size 20) at 40, then byte fields at 60/61.
 const PACKET_SIZE: u64 = 64;
 const PACKET_STAMP: u64 = 8;
 const PACKET_W0: u64 = 24;

@@ -1,7 +1,6 @@
 use super::HostOp;
 
 impl HostOp {
-    /// Whether the operation waits (a cancellation point, so it can fail).
     pub const fn waits(self) -> bool {
         !self.is_media()
             && !self.is_secret_derivation()

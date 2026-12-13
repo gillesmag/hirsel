@@ -23,8 +23,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'core/tools'))
 from measure import read_json, sample
 
-# Frozen, absolute allowances owned by core-check-index-912. They never scale
-# with source growth and never apply to the fixed finished-process budget.
+# Frozen absolute allowances: never scale with source growth and never apply to the fixed finished-process budget.
 ANCHOR_RESIDUAL = {'m1': 3371157, 'std': 973518}
 PROCESS_RESIDUAL = 12
 COMPLETE = dict(complete_bodies=1, bodies=1,

@@ -1,9 +1,6 @@
-// Regrow relocates owners; duplicate insertion drops the old value first;
-// removal returns its owner and a failed insert hands it back exactly once.
 // expect: run replaced() = 11 trace 7,11
 // expect: run removed() = 7 trace 7,11
 // expect: run grown() = 5 trace 1,2,3,4,5
-// A refused insert raises and drops the taken value once while unwinding.
 // expect: run refused_insert() = 12800 trace 11 used 32
 resource type Mark {
     id: u64
@@ -54,7 +51,6 @@ fn refused_insert() -> u64 {
     }
 }
 
-// The primary cause of a caught failure, when it is a refused admission.
 fn caught[R](r: Result[Result[R, Causes], Capacity]) -> Option[Capacity] {
     match r {
         Ok(Error(causes)) => {

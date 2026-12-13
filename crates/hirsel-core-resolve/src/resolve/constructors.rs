@@ -1,6 +1,5 @@
 use super::*;
 
-/// Resolve variant names whose constructor the expected type selects.
 impl<const RECORD_LOCAL: bool> Resolver<'_, '_, RECORD_LOCAL> {
     pub(super) fn has_variant(&self, name: Symbol) -> bool {
         self.index.variants(name).any(|id| {
@@ -68,7 +67,7 @@ impl<const RECORD_LOCAL: bool> Resolver<'_, '_, RECORD_LOCAL> {
                 true,
                 LookupResult::Missing,
             );
-            // After a lost statement the name may be one it bound (PROG-8).
+            // After a lost statement the name may be one it bound.
             if self.lost {
                 return Target::Missing;
             }

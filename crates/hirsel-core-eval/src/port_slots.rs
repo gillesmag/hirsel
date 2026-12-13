@@ -120,8 +120,7 @@ impl Machine<'_> {
 }
 
 impl World {
-    /// Test only operands that designate a port. Constructor sizes, scalar
-    /// options, and words of unrelated capabilities may have any bit pattern.
+    /// Inspect only port-designating operands; scalar options and other capabilities may hold any bits.
     pub(super) fn stale_port_operand(&self, op: HostOp, a: &[u64]) -> bool {
         let Some(&word) = a.first() else { return false };
         let stale_key = |key: u64| {
@@ -213,10 +212,6 @@ impl World {
 }
 
 impl Machine<'_> {
-    /// A caller's operation on a served port: queue it, ready the servers and
-    /// wait for its answer. A cancellation that takes effect before the
-    /// answer settles the call and fails Cancelled. `live` is whether the
-    /// call names one of the port's live objects of its operation's kind.
     pub(super) fn port_call<const N: usize>(
         &mut self,
         t: &Task,
@@ -229,10 +224,6 @@ impl Machine<'_> {
         self.port_call_with(t, c, words, fields, out, live, &mut None, None)
     }
 
-    /// `port_call` for a Net call, with its `until` (NOTES 35) and, for a
-    /// SendSecret, its narrowed Secret. A deadline already reached times out
-    /// before queueing; one reached while the call waits settles it TimedOut,
-    /// and a later reply is Withdrawn.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn port_call_with<const N: usize>(
         &mut self,
@@ -272,8 +263,6 @@ impl Machine<'_> {
             return Ok(port_outcome(vocab, words[0], port_closed(vocab, words[0])));
         }
         if !live {
-            // Not this port's live object of the operation's kind: Denied
-            // (IoError tag 2, NetError tag 1).
             let denied = if matches!(vocab, Vocab::Net | Vocab::Exec) {
                 1
             } else {
@@ -360,7 +349,6 @@ impl Machine<'_> {
         }
     }
 
-    /// `provide.next`: the oldest queued call, or None once quiescence answers.
     pub(super) fn port_next(&mut self, t: &Task, root: u64) -> X<Vec<u64>> {
         self.check_cancel(t)?;
         loop {
@@ -393,8 +381,6 @@ impl Machine<'_> {
                         id
                     }
                     Some(Queued::Released(h, write)) => {
-                        // The notice's record leaves the room with the last
-                        // part's notice, and becomes a Call that needs no reply.
                         let handle = handles.get_mut(&h).unwrap();
                         let part = match (handle.kind, handle.write, write) {
                             (PORT_PIPE_READ, _, _) | (_, Some(_), false) => 1,
@@ -453,8 +439,6 @@ impl Machine<'_> {
         }
     }
 
-    /// A `Call` dropped without a reply, or the `Served` end cleaned (sealing
-    /// the port): settle as sealed.
     pub(super) fn port_drop(&mut self, h: u64) {
         let mut callers = Vec::new();
         let mut detached_settled = Vec::new();

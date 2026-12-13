@@ -1,4 +1,3 @@
-// FAIL-8/CONC-8: parent failure cancels a sleeping child and delivers Failed.
 type Pair: send {
     tasks: Tasks,
     clock: Clock

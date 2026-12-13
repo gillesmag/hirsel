@@ -1,6 +1,3 @@
-//! Read-only extent tables for closed indexed lookup. Each width has its own
-//! entry. An inline row shares one table entry across all its occurrences.
-//! Sequence payloads (including recursive element types) are skipped by length.
 use crate::{Encoding, FieldTy, Layout, RecipeRow, Size, Width};
 use std::collections::HashMap;
 
@@ -39,7 +36,6 @@ fn size(recipes: &[RecipeRow], field: &FieldTy, w: Width) -> Option<Size> {
     })
 }
 
-/// The checked destination of a lookup is Option<View<Locator<E>>>.
 pub fn lookup_table(
     rows: &[crate::Row],
     recipes: &[RecipeRow],
@@ -57,8 +53,6 @@ pub fn lookup_table(
     table(recipes, target)
 }
 
-/// Encoded as little-endian words. References are word indices, independent
-/// of pointer width. Only engine-generated tables enter a runtime call.
 pub fn table(recipes: &[RecipeRow], element: &FieldTy) -> Option<Vec<u8>> {
     let mut words = vec![0; 3];
     for w in Width::ALL {
@@ -86,7 +80,6 @@ pub fn table(recipes: &[RecipeRow], element: &FieldTy) -> Option<Vec<u8>> {
                         words.extend([FIXED, n]);
                         continue;
                     }
-                    // Streamable compact types have no backward links or link niches.
                     if recipe
                         .tag
                         .is_some_and(|t| t.encoding != Encoding::Direct || t.offset != 0)
@@ -115,8 +108,6 @@ pub fn table(recipes: &[RecipeRow], element: &FieldTy) -> Option<Vec<u8>> {
     Some(words.into_iter().flat_map(u64::to_le_bytes).collect())
 }
 
-/// Skip exactly one committed element. The table comes from the checked
-/// layout. All wire reads are relative to the window and bounded by its end.
 pub fn skip(
     table: &[u8],
     width: u64,
@@ -197,7 +188,6 @@ pub fn skip(
     Some(walk.at)
 }
 
-/// Only indexed sequences need an element program to fill their trailer.
 pub fn close_table(
     rows: &[crate::Row],
     recipes: &[RecipeRow],
@@ -210,8 +200,6 @@ pub fn close_table(
     }
 }
 
-/// Width-independent packed size for the scalar or plain record in a checked
-/// sequence writer. Writer admission already checked every field in the record.
 pub fn plain_stride(
     rows: &[crate::Row],
     recipes: &[RecipeRow],
@@ -230,8 +218,6 @@ pub fn plain_stride(
     }
 }
 
-/// A SeqIndex owns its u64 offset table. Copying an existing index copies
-/// those words, while building an index walks the source sequence once.
 pub fn offsets_table(
     rows: &[crate::Row],
     recipes: &[RecipeRow],
@@ -246,9 +232,6 @@ pub fn offsets_table(
     }
 }
 
-/// Source payload bounds for the two ways to obtain the offset table.
-/// The source is already typed. These checks cover arithmetic and reads at
-/// the locator's carried width, including a nonzero data-relative offset.
 pub struct OffsetSource {
     pub count: u64,
     pub first: u64,

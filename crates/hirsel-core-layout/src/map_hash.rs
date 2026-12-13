@@ -1,5 +1,3 @@
-//! The SipHash-1-3 stream used by the native and interpreted Map key ABIs.
-
 pub const STATE_WORDS: usize = 5;
 
 const INITIAL_LANES: [u64; 4] = [
@@ -9,7 +7,6 @@ const INITIAL_LANES: [u64; 4] = [
     0x7465646279746573,
 ];
 
-/// The initial SipHash lanes derived once from the run's key.
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct PreparedKey([u64; 4]);
@@ -34,7 +31,6 @@ impl PreparedKey {
         State([v0, v1, v2, v3, 0])
     }
 
-    /// Hash raw bytes without the structural stream's length word or padding.
     pub(crate) fn raw(self, bytes: &[u8]) -> u64 {
         let mut state = self.state();
         let (words, tail) = bytes.as_chunks::<8>();
@@ -48,8 +44,6 @@ impl PreparedKey {
     }
 }
 
-/// Four SipHash lanes and the length of the structural byte stream.
-/// Every component ends at a word boundary.
 #[repr(transparent)]
 #[derive(Clone, Copy)]
 pub struct State(pub [u64; STATE_WORDS]);
@@ -88,7 +82,6 @@ impl State {
         self.0[4] = self.0[4].wrapping_add(8);
     }
 
-    /// Append the byte count, the bytes and zero padding to the word boundary.
     #[inline]
     pub fn bytes(&mut self, bytes: &[u8]) {
         self.word(bytes.len() as u64);

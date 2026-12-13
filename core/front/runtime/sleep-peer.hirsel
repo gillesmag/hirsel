@@ -1,4 +1,3 @@
-// CONC-7/10: sleep waits and lets the runnable peer publish first.
 type Input: send {
     clock: Clock,
     out: Stdout

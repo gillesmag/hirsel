@@ -1,27 +1,8 @@
-; CoreIR sample, family: storage (StorageLive, StorageDead, Address, Read, Store, UpdateMask).
-;
-; Source (package samples@0, module slots):
-;   i0  fn collatz(n: u64) -> u32 {
-;         let mut x = n; let mut steps: u32 = 0;
-;         while x != 1 { if x % 2 == 0 { x = x / 2 } else { x = 3 * x + 1 }; steps += 1 };
-;         steps
-;       }
-; f1 has no source: it is the kind of initialization-mask update cleanup code uses
-; (bit k = field k initialized).
-;
-; A producer that does not build SSA keeps `x` and `steps` in slots; addresses are
-; evaluated once and used from any block. Reads name no reaching version.
-;
-; Behaviour, derived by hand:
 ; run: f0(1) -> 0
 ; run: f0(6) -> 8                    ; 6 3 10 5 16 8 4 2 1
 ; run: f0(27) -> 111                 ; the well-known 111-step orbit of 27
 ; run: f1(1) -> 4                    ; 0b001: set bit 2 -> 0b101, clear bit 0 -> 0b100
 ; run: f1(7) -> 6                    ; 0b111 -> 0b111 -> 0b110
-; f2 has no source: a copy whose ranges overlap (the first two words of a record
-; moved one word up within it) reads its whole source before it writes, as if
-; through a temporary. a, b, c = 1, 2, 3 becomes 1, 1, 2; a forward word-by-word
-; memcpy would give 1, 1, 1 (b * 10 + c = 11).
 ; run: f2(0) -> 12                   ; b * 10 + c
 core v1
 item i0 = samples@0/slots/collatz
@@ -34,8 +15,8 @@ inst n0 = samples@0/slots/collatz [] []
 inst n1 = samples@0/slots/init_mask [] []
 inst n2 = samples@0/slots/overlap [] []
 fn f0 = n0 g0 {
-  slot s0 = u64                        ; x
-  slot s1 = u32                        ; steps
+  slot s0 = u64
+  slot s1 = u32
   addr a0 = s0 : u64
   addr a1 = s1 : u32
 b0(v0: u64):
@@ -91,8 +72,8 @@ fn f2 = n2 g2 {
   addr a0 = s0 field 0 : u64
   addr a1 = s0 field 1 : u64
   addr a2 = s0 field 2 : u64
-  addr a3 = s0 byte v4 : t1            ; words 0 and 1
-  addr a4 = s0 byte v5 : t1            ; words 1 and 2
+  addr a3 = s0 byte v4 : t1
+  addr a4 = s0 byte v5 : t1
 b0(v0: u64):
   live s0
   address a0

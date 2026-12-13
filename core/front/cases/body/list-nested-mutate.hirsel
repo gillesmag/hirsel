@@ -28,8 +28,6 @@ fn bump(x: u64) -> u64 {
     x + 1
 }
 
-// The element place is checked before the value's call, and the store after it
-// writes through that same place.
 fn call_assignment() -> bool {
     let mut rows = rows_new()
     rows[0][1] = bump(7u64)

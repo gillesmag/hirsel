@@ -1,33 +1,26 @@
 use super::*;
 use hirsel_core_layout::Handle;
 
-/// A core type whose kind and layout are fixed by its definition path (LANG-7, OWN-3).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Role {
     View,
     Box,
     Rc,
     Arc,
-    /// `Shared[T]` (CONC-15): a counted node many units read.
     Shared,
     Latest,
     Client,
     Inbox,
-    /// `Publisher[T]` (CONC-15): affine writer handle to a `Posted` register.
     Publisher,
-    /// `Reader[T]` (CONC-15): cloneable reader handle to a `Posted` register.
     Reader,
     List,
-    /// `Columns[T]` (MEM-24): List's rows and charge, stored by column.
     Columns,
     String,
     Text,
     Map,
     Region,
     Capability,
-    /// `Secret` (TLS-5): a capability that is a resource, one holder of a designation.
     Secret,
-    /// `Cores` (CAP-4, CONC-15): an owned, non-`cross` entry grant for dedicated-shard cores.
     Cores,
     Media,
     Task,
@@ -81,7 +74,6 @@ impl Role {
         {
             return Some(Role::HostFile);
         }
-        // TLS-9: a Hello holds its accepted socket; its drop declines it.
         if path.package_is("core", "1") && path.0.modules == ["tls"] && path.0.name == "Hello" {
             return Some(Role::Socket);
         }
@@ -198,8 +190,6 @@ impl Role {
         }
     }
 
-    /// OWN-2 holds bits carried directly by a built-in role. Every resource,
-    /// scoped or region role carries its kind's hold category.
     pub(super) fn holds(self) -> u8 {
         let base = match self.kind() {
             Kind::Resource => match self {
@@ -212,8 +202,6 @@ impl Role {
         };
         let extra = match self {
             Role::Capability | Role::Secret | Role::Cores | Role::Media => H_CAPABILITY,
-            // A builder and `Causes` are owners with no copy contract (OWN-2); a
-            // builder also holds its region's stable blob.
             Role::SpanBuilder | Role::Builder => H_REGION | H_OPAQUE,
             Role::Causes | Role::Cell => H_OPAQUE,
             Role::Box
@@ -262,7 +250,6 @@ impl Role {
 }
 
 impl Role {
-    /// One-word opaque carriers whose values have runtime cleanup.
     pub(crate) fn owned_handle(self) -> Option<Handle> {
         Some(match self {
             Self::Sender => Handle::Sender,
@@ -292,8 +279,6 @@ pub(crate) fn nominal_bounds(
     at: impl Fn(usize) -> u16,
 ) -> u16 {
     let declared = match decl.role {
-        // L2 (mc-units-lang): an owner crosses as a flat copy of its content,
-        // so only a list of plain elements and a string are `cross`.
         Some(Role::List) => {
             let elems = meet();
             elems & (KEY | ORDERED | SHAREABLE | SEND | CODEC)
@@ -320,7 +305,6 @@ pub(crate) fn nominal_bounds(
         Some(Role::StaticFn) => PLAIN | SHAREABLE | SEND | CROSS | KEY,
         Some(Role::Rc) => SHAREABLE | (meet() & (KEY | ORDERED)),
         Some(Role::Arc) => SHAREABLE | SEND | (meet() & (KEY | ORDERED)),
-        // CONC-15: a holder crosses as its pointer; the payload stays put.
         Some(Role::Shared) => SHAREABLE | SEND | CROSS | (meet() & (KEY | ORDERED)),
         Some(Role::Box) => meet() & (SHAREABLE | SEND | KEY | ORDERED),
         Some(
@@ -341,16 +325,12 @@ pub(crate) fn nominal_bounds(
             _ => SEND,
         },
         Some(Role::Map) => meet() & (SHAREABLE | SEND | CODEC),
-        // MEM-24: a Columns sends and shares as its rows do. It does not cross a unit
-        // boundary (CONC-15), which copies one contiguous run per sequence.
         Some(Role::Columns) => meet() & (SHAREABLE | SEND),
         Some(Role::Capability) => PLAIN | SHAREABLE | SEND | CROSS,
         Some(Role::ForeignHandle) => PLAIN | SEND,
         Some(_) => 0,
         None if decl.structural => meet(),
         None => {
-            // CONC-2: a record or variant type is `cross` when it declares the bound
-            // and each field of each case is `cross`, which `check_declared_bounds` checks.
             let mut bounds = decl.declared & !PLAIN;
             for &i in &decl.summary.bound_params {
                 bounds &= at(i as usize);
@@ -368,7 +348,6 @@ pub(crate) fn nominal_bounds(
     match decl.repr {
         Repr::Region => declared & !(SEND | CROSS | SHAREABLE | CODEC),
         Repr::Scoped => declared & !(SEND | CROSS | SHAREABLE | KEY | ORDERED | CODEC),
-        // SEM-7: a resource is never compared, whatever it declares.
         Repr::Resource => declared & !(KEY | ORDERED | CODEC),
         Repr::Own => declared,
     }
@@ -432,7 +411,6 @@ pub(super) fn write_adt_path(decl: &TypeDecl, layout: bool, s: &mut String) {
     }
 }
 
-/// CAP-4: the Place class grants, declared in core's `places` module.
 fn is_place_grant(path: &DefPath) -> bool {
     path.is_core("places.Places")
         || path.is_core("places.Seed")
@@ -440,14 +418,10 @@ fn is_place_grant(path: &DefPath) -> bool {
         || path.is_core("places.ChildCall")
 }
 
-/// Whether `path` is a grant type named one of `names`: a core prelude one, or a
-/// Place class grant.
 pub(crate) fn is_grant_type(path: &DefPath, names: &[&str]) -> bool {
     is_core_prelude(path, names) || is_place_grant(path) && names.contains(&path.0.name.as_str())
 }
 
-/// Whether `path` is a declaration of the core prelude, named one of `names` when
-/// `names` is not empty.
 pub(crate) fn is_core_prelude(path: &DefPath, names: &[&str]) -> bool {
     path.package_is("core", "1")
         && path.0.modules == ["core"]
@@ -457,7 +431,6 @@ pub(crate) fn is_core_prelude(path: &DefPath, names: &[&str]) -> bool {
 use crate::types::Callable;
 use hirsel_core_syntax::{NodeId, NodeKind};
 
-/// Read the callable promise and refuse a bracket at its first offending name.
 pub(crate) fn callable_kind(
     item: hirsel_core_syntax::Item<'_>,
     n: NodeId,

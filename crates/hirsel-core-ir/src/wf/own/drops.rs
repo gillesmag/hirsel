@@ -1,13 +1,8 @@
-//! The places a body's drops may reach (`take` reads and `move` copies leave
-//! their source as a drop does), and the carrier slices that would write into one.
-
 use super::super::own_names::{Layouts, Names, Pl, overlap};
 use super::super::*;
 use crate::decode::Debit;
 use RefusalKind as Kind;
 
-/// The places some drop may reach, and whether one reaches a view parameter's
-/// place. A carrier slice into a dropping place that a drop reaches is refused.
 pub(super) fn tracked(
     b: &Body,
     n: &Names,
@@ -19,7 +14,6 @@ pub(super) fn tracked(
     let mut tracked: Vec<Pl> = Vec::new();
     let mut any_view_drop = false;
     for i in &b.insts {
-        // A `take` read and a `move` copy leave their source as a drop does.
         if let Inst::Drop { address, .. }
         | Inst::Read {
             address,
@@ -71,8 +65,6 @@ pub(super) fn tracked(
     Ok((tracked, any_view_drop))
 }
 
-/// The calls whose signature marks their dest a view (OWN-20), with that dest:
-/// its places borrow the anchor arguments' places, so they are tracked.
 pub(super) fn borrows(
     m: &Module,
     b: &Body,

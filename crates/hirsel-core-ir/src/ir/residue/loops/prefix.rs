@@ -1,16 +1,10 @@
-//! Fuse the COPY for a fixed scalar fill with a counted loop immediately
-//! following it. One `StepRoom` before the fill asks for both. With room the
-//! COPY is a paid debit and the same answer selects the paid loop; without
-//! it the checked COPY runs. Both paths execute the same fill and counter setup.
 use super::*;
 use hirsel_core_ids::work_steps::table::COPY;
 
 struct Fill {
     pre: usize,
     bytes: u64,
-    /// The COPY charge of the fill.
     copy: u64,
-    /// The COPY charge and every step of the loop.
     steps: u64,
 }
 
@@ -58,7 +52,6 @@ impl Fill {
         constants: &[Option<u64>],
         v: &Version,
     ) -> Option<Self> {
-        // The ordinary version must have discharged all its range predicates.
         if v.granted != v.room || q.early.is_some() {
             return None;
         }
@@ -246,8 +239,6 @@ impl Admission {
     }
 }
 
-/// The fill's paid COPY debit, once the admission at `admission` is the
-/// one this planner would emit for the loop guarded at `g`.
 pub(super) fn verify(
     m: &Module,
     b: &Body,

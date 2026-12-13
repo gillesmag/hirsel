@@ -1,12 +1,7 @@
-//! Where a borrow's places lie, and how a drop, write or walk of one place meets
-//! another's.
-
 use super::*;
 
-/// Borrows and holds that a write over a place makes stale.
 pub(super) struct WriteOver<I> {
     pub(super) deep: Vec<I>,
-    /// Writing a case's own tag leaves its payload live.
     pub(super) cased: Vec<(u32, I)>,
 }
 
@@ -26,7 +21,6 @@ impl WriteOver<Id> {
             return;
         };
         let seen = if single_place {
-            // Each root index yields the entries for one borrow or hold together.
             self.cased
                 .iter()
                 .rev()
@@ -41,7 +35,6 @@ impl WriteOver<Id> {
     }
 }
 
-/// `base` and then `steps`.
 pub(super) fn extend(base: &Pl, steps: &[(u8, u32, u32)], cut: bool) -> Pl {
     let mut p = base.clone();
     if !p.cut {
@@ -57,13 +50,9 @@ pub(super) fn extend(base: &Pl, steps: &[(u8, u32, u32)], cut: bool) -> Pl {
     p
 }
 
-/// `o` lies in `p` (a consume or `dead` of `p` ends it), not strictly holding it.
 pub(super) fn inside(o: &Pl, p: &Pl) -> bool {
     o.root == p.root && overlap(o, p) && !encloses(o, p)
 }
-/// A drop or take of `p` frees what `o` lies in: `o` is in `p` behind a box or
-/// storage `deref` below it. A borrow of `p`'s own bytes keeps its storage; a walk
-/// through it to the dropped bytes is the walk check's.
 pub(super) fn freed(o: &Pl, p: &Pl) -> bool {
     inside(o, p)
         && o.steps
@@ -71,11 +60,9 @@ pub(super) fn freed(o: &Pl, p: &Pl) -> bool {
             .skip(p.steps.len())
             .any(|&(k, ..)| matches!(k, 6 | 7))
 }
-/// `o` strictly holds `p`: a walk from `o` may reach it.
 pub(super) fn encloses(o: &Pl, p: &Pl) -> bool {
     !o.cut && p.steps.len() > o.steps.len() && p.steps.starts_with(&o.steps)
 }
-/// `o` lies under `p` across a `deref` or a case field (a write over `p` ends it).
 pub(super) fn under(o: &Pl, p: &Pl) -> bool {
     o.root == p.root
         && o.steps.len() > p.steps.len()
@@ -84,8 +71,6 @@ pub(super) fn under(o: &Pl, p: &Pl) -> bool {
             .iter()
             .any(|&(k, ..)| matches!(k, 1 | 6 | 7))
 }
-/// `p` lies behind a `deref` of `t`: a write or drop of `p` goes through `t`'s
-/// pointer.
 pub(super) fn behind(p: &Pl, t: &Pl) -> bool {
     p.root == t.root
         && !t.cut
@@ -95,17 +80,10 @@ pub(super) fn behind(p: &Pl, t: &Pl) -> bool {
             .iter()
             .any(|&(k, ..)| matches!(k, 6 | 7))
 }
-/// `o` lies strictly behind a `box` holder barrier reachable from `p`: a callee
-/// handed `&view p` may cross that `box` barrier and mutate or free what lies
-/// inside its payload (`Cell`, `Log`).
 pub(super) fn behind_box(o: &Pl, p: &Pl) -> bool {
     box_barrier_pos(o, p).is_some()
 }
 
-/// `o` lies strictly under a `box` holder barrier reachable from `p` across a
-/// further `deref` or `case` step: a callee handed `&view p` cannot free the
-/// `box` node itself (its word lives in frozen storage), but it may free or
-/// retag carriers, inner holders, or variants owned inside the `box` payload.
 pub(super) fn under_box(o: &Pl, p: &Pl) -> bool {
     let Some(pos) = box_barrier_pos(o, p) else {
         return false;
@@ -134,8 +112,6 @@ fn box_barrier_pos(o: &Pl, p: &Pl) -> Option<usize> {
         .map(|i| skip + i)
 }
 
-/// Borrows and holds under a `box` barrier reachable from each `&view`/`&take`/closure
-/// call argument (including closure environments captured in `Inst::Closure`).
 pub(super) fn view_call_kills(
     b: &Body,
     l: &Names,
@@ -200,12 +176,10 @@ pub(super) fn view_call_kills(
     Ok(view_calls)
 }
 
-/// A write over `w` writes all of `p`.
 pub(super) fn over(w: &Pl, p: &Pl) -> bool {
     w.root == p.root && !w.cut && p.steps.starts_with(&w.steps)
 }
 
-/// What resolving a borrow's places needs.
 pub(super) struct Sources<'a> {
     pub(super) l: &'a Names,
     pub(super) slots: usize,
@@ -213,12 +187,8 @@ pub(super) struct Sources<'a> {
     pub(super) snapshots: Vec<region_tokens::Source>,
     pub(super) requirements: Vec<(usize, usize, usize)>,
     pub(super) shared_places: Vec<(usize, usize)>,
-    /// Per value: the address a pointer read out of a word that is no holder word
-    /// reads (`NONE` for others).
     pub(super) read_of: Vec<u32>,
-    /// Each word or carrier that borrows a pointer: (address, value).
     pub(super) stores: Vec<(usize, usize)>,
-    /// Each `lend` copy: (to, from).
     pub(super) lends: Vec<(usize, usize)>,
 }
 
@@ -227,7 +197,6 @@ impl Sources<'_> {
         projection::address(self.l, &self.projected, a)
     }
 
-    /// The places `o` may be, into `out`.
     pub(super) fn resolve(&self, o: &Pl, depth: u8, out: &mut Vec<Pl>) {
         if !out.contains(o) {
             out.push(o.clone());
@@ -273,7 +242,6 @@ impl Sources<'_> {
     }
 }
 
-/// Places by root, each with what it stands for.
 pub(super) struct ByRoot<T> {
     pub(super) all: Vec<(Pl, T)>,
     pub(super) roots: HashMap<usize, Vec<usize>>,
@@ -323,7 +291,6 @@ impl<I> Default for At<I> {
 }
 
 impl At<Id> {
-    /// Record the active lends that restrict writes to this address or its carriers.
     pub(super) fn shared_writes(
         &mut self,
         m: &Module,

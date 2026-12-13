@@ -2,9 +2,6 @@ use super::*;
 
 #[test]
 fn decoded_bytes_bound_held_memory_not_hashing_work() {
-    // launch.md "Admission" step 3 limits the memory decoded objects hold. A closure is
-    // hashed and dropped, so another wrapper of the chain costs its own rows whatever the
-    // chain's depth; charging each closure walk for good costs it the chain again.
     let bytes = |n, depth| encode(&wrapped_chain(n, depth), FuncId(0)).bytes;
     let extra = |depth| decode_bytes(&bytes(65, depth)) - decode_bytes(&bytes(1, depth));
     let (shallow, deep) = (extra(64), extra(256));
@@ -28,8 +25,6 @@ fn row_pool_refunds_deduplicated_rows_across_many_bodies() {
     let held = budget.debit();
     let mut pool = RowPool::new(&held);
     let mut kept = Vec::new();
-    // 40 bodies sharing the exact same 128-row type graph: without RowPool refund,
-    // 40 * single >> 3 * single would trip DecodeLimit::Bytes.
     for _ in 0..40 {
         let body_debit = held.scratch();
         let decoded = decode_with_rows(&bytes, &body_debit, &mut pool).unwrap();

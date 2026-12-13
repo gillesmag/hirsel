@@ -1,4 +1,3 @@
-//! The text form's tokens: words, punctuation and quoted strings.
 use hirsel_core_ids::DefPath;
 
 pub(super) fn tokens(line: &str) -> Result<Vec<String>, String> {
@@ -43,8 +42,6 @@ pub(super) fn tokens(line: &str) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-/// A definition path as one token: `rotate$callable[fn(..) -> ..]` names hold
-/// the tokenizer's punctuation and spaces, so they print quoted.
 pub(super) fn def_path(p: &DefPath) -> String {
     let text = p.to_string();
     if text

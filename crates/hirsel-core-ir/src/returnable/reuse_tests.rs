@@ -13,11 +13,6 @@ pub(in crate::returnable) fn apply_and_check(source: &str) -> Module {
     module
 }
 
-/// Regression for `//:core-runner-r1-idle-stop-llvm` (`runner@1/runner/send_control`):
-/// a `List` pointer derived from a `case_field` is not hoisted into the returnable
-/// prologue and is demoted when live across a loop-body wait. The loop header checks
-/// `i < list.len` and branches into the body, which indexes `list[i]` before waiting.
-/// Reusing the header's carrier pointer and index keeps `wf::facts` bounds intact.
 #[test]
 fn returnable_reuses_demoted_carrier_and_index_across_dominated_loop_branch() {
     let source = r#"core v1
@@ -138,9 +133,6 @@ b2:
     apply_and_check(source);
 }
 
-/// Diamond after a wait site: the common dominator (`post`) does not read the
-/// demoted carrier pointer, both arms prove `i < list.len`, and the join block
-/// indexes `list[i]`. LCA hoisting unifies the carrier pointer across all three.
 #[test]
 fn returnable_unifies_demoted_carrier_across_diamond_after_wait() {
     let source = r#"core v1
@@ -259,9 +251,6 @@ b2:
     apply_and_check(source);
 }
 
-/// Soundness check: a loop-rebound block parameter demoted across a wait
-/// inside the loop must not be forwarded across its own redefinition backedge,
-/// and a value reloaded before a park must not be reused across `check`/`post`.
 #[test]
 fn returnable_respects_loop_param_redef_and_park_reload_boundaries() {
     let source = r#"core v1
@@ -504,10 +493,6 @@ b2:
     apply_and_check(source);
 }
 
-/// Regression for `BorrowEscape` on `park` spills: when a parameter-derived
-/// pointer (such as a `case_field` pointer into a `&view` parameter) is demoted
-/// and spilled into the returnable frame record at `park`, `pass_must_store`
-/// must not forward the parameter-origin pointer directly into the frame store.
 #[test]
 fn demoted_parameter_pointer_spill_at_park_does_not_borrow_escape() {
     let source = r#"core v1
@@ -604,11 +589,6 @@ b2:
     apply_and_check(source);
 }
 
-/// Regression for `f26275` (`parameter 1.k is used where it may be dropped`):
-/// a composite slot built field-by-field inside a loop and moved/dropped on
-/// each iteration relies on `StorageLive` to reset ownership across loop
-/// iterations. If the slot is homed (live across a wait site), returnable
-/// lowering must refuse cleanly rather than emitting an ill-formed variant.
 #[test]
 fn homed_loop_composite_reinitialized_field_by_field_refuses_cleanly() {
     let source = r#"core v1
@@ -669,12 +649,6 @@ b2:
     assert_eq!(plan.err(), Some(Refusal::LiveAddress));
 }
 
-/// Regression for `f28640` (`hirsel.ai/s3@1/s3/lane_loop`, `b98: a296:
-/// parameter 1.12 is used where it may be dropped`): each trip of a receive
-/// loop begins the message slot with `StorageLive`, receives into it through
-/// a `mut` loan and moves the message out. `wf::own` checks a `mut` loan as a
-/// use of the place, so the homed slot needs the deleted `StorageLive` and
-/// returnable lowering refuses the body. Without the back edge it is homed.
 #[test]
 fn homed_receive_loop_moving_its_message_out_refuses_cleanly() {
     let source = |back: &str| {
@@ -735,10 +709,6 @@ b2:
     assert_eq!(shape_of("b1"), Some(Refusal::LiveAddress));
 }
 
-/// Regression for `f26275`: passing a loop-local composite slot to `rt.send`
-/// (which takes the item by `Loan::Take` without retaining its address) must
-/// not mark the slot as escaping into the returnable frame record when it is
-/// not live across any wait site.
 #[test]
 fn loop_composite_sent_on_channel_stays_local_in_returnable_variant() {
     let source = r#"core v1
@@ -843,13 +813,6 @@ b2:
     apply_and_check(source);
 }
 
-/// Regression for `a borrow used where its place may have died` in returnable
-/// variants (`runner@1/runner/reader_wire_hello`, `//:core-runner-*-llvm`): the
-/// prologue took every pointer to a fixed slot address, above the slot's `live`
-/// and the writes the body made before taking it. Here a loop takes a pointer to
-/// a slot on each iteration and ends the slot before the next. No resume reads
-/// that pointer, so it stays where the body takes it; taken once in the
-/// prologue, the second iteration would use a borrow of the slot the first ended.
 #[test]
 fn a_slot_pointer_no_resume_reads_is_taken_where_the_body_takes_it() {
     let source = r#"core v1

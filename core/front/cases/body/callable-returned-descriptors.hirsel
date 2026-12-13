@@ -1,4 +1,3 @@
-// OWN-21: captureless values and received descriptors can be returned.
 // expect: run checked() = 27
 fn zero(xs: List[u64]) -> (scoped fn() -> u64) in xs {
     fn() -> u64 {

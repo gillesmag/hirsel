@@ -1,4 +1,3 @@
-//! Evaluator adapters for the deterministic QUIC Initial schedule and packet operations.
 use super::*;
 mod pq;
 use hirsel_core_net::pq_exchange::{ClientOffer, HandshakeIkm, IKM_CHARGE};
@@ -301,7 +300,6 @@ impl Machine<'_> {
         }
     }
 
-    /// `sframe_sealer` and `sframe_opener` (TLS-8, SFrame schedules).
     fn sframe_child(&mut self, payer: Limit, op: HostOp, a: &[u64]) -> Vec<u64> {
         let slot = a[0] as usize;
         let mut held = self.host.world.media[slot].take().unwrap();
@@ -479,9 +477,6 @@ impl Machine<'_> {
         })
     }
 
-    /// Consumes `share` and reserves its agreed value for `side` (None for
-    /// `secret.agree`, both sides). The caller admitted the registry charge,
-    /// which a refusal refunds. Ok carries whether the share was a host share.
     pub(super) fn agree_share(
         &mut self,
         payer: &Limit,
@@ -692,7 +687,6 @@ impl Machine<'_> {
         a: &[u64],
         payload: &mut Payload,
     ) -> X<Result<usize, PacketError>> {
-        // All numbers are u64 until they have been checked against carrier lengths.
         let (src, dst, aad_at, at, extra) = match op {
             HostOp::PacketSeal => (a[2], a[2], a[3], a[4], a[5]),
             HostOp::PacketSealInto => (a[2], a[4], a[5], a[3], a[6]),
@@ -825,7 +819,6 @@ impl Machine<'_> {
 }
 
 impl crate::World {
-    /// Sealed secrets and the SFrame send-key registry are held until the run ends.
     pub(crate) fn end_run_holds(&mut self) {
         for (_, l, n) in std::mem::take(&mut self.seals) {
             l.find().subtract(n);

@@ -1,5 +1,3 @@
-// OWN-24: statically known items use an environment-taking adapter and no heap.
-// The owned carrier has a null environment; send erasure keeps its carrier.
 // expect: run checked() = 52
 // expect: run returned_item() = 8
 fn plus(x: u64) -> u64 {

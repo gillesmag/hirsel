@@ -1,4 +1,3 @@
-// c8e2e795: a List with elements owns its storage, including an allocated byte literal.
 // expect: accept
 // expect: run literal() = 97099100
 // expect: run generic_byte() = 709

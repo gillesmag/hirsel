@@ -1,5 +1,3 @@
-//! Numeric core calls in a rigid body retain an operation and type recipes.
-//! Instances emit those operations at the call site using published scalar carriage.
 use super::*;
 use hirsel_core_layout::Body as ShapeBody;
 
@@ -44,8 +42,6 @@ pub(super) const FLOATS: [Scalar; 2] = [Scalar::F32, Scalar::F64];
 
 use hirsel_core_ir::ScalarUnaryOp as U;
 
-// Each checked operation has one marker identity. Core intrinsics are resolved by
-// package, module and definition. Operator markers can only be emitted by the parser's checker.
 const OPERATIONS: &[(&str, &str, NumericOp)] = &[
     ("float", "sqrt", NumericOp::ScalarUnary(U::Sqrt)),
     ("float", "abs", NumericOp::ScalarUnary(U::Abs)),
@@ -617,9 +613,6 @@ impl NumericOp {
 }
 
 impl Cx<'_, '_, '_> {
-    /// Whether `n` has a type without an expected one (LANG-11): everything but a
-    /// literal operand (LANG-21). Memoised per node, so
-    /// operator chains stay linear.
     pub(super) fn synthesises(&mut self, n: NodeId) -> bool {
         self.out.counts.nodes += 1;
         match self.synth[(n.0 - self.item.range.nodes.start) as usize] {
@@ -631,8 +624,6 @@ impl Cx<'_, '_, '_> {
         let r = match self.kind(n) {
             NodeKind::Literal => !self.unsuffixed_number(n),
             NodeKind::Group => self.synthesises(c[0]),
-            // LANG-21: a literal operand is an unsuffixed number, or a unary `-` or `~`,
-            // a binary operator or parentheses over literal operands only.
             NodeKind::Unary => !matches!(self.token_text(n), "-" | "~") || self.synthesises(c[0]),
             NodeKind::Binary => self.synthesises(c[0]) || self.synthesises(c[1]),
             _ => true,

@@ -1,4 +1,3 @@
-// LANG-11 S4: the field's declared type reaches both nested calls.
 // expect: run checked() = 17
 type Slot {
     len: u32

@@ -1,7 +1,3 @@
-// LANG-6, OWN-8 (Q31): a temporary in a block's tail, a function body's or an inner
-// block's, ends at that block's exit before its locals are cleaned, unless the block's
-// value reaches it; the view `list.get` returns does not outlive `xs`, since the value is
-// a `u64`. (The value reaching it is the Q28 case, own/drop-frozen.)
 // expect: accept
 fn present(o: Option[View[u64]]) -> u64 {
     0

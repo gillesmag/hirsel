@@ -2,12 +2,6 @@ use crate::tests::program_inputs;
 use crate::{Emitter, Program};
 use hirsel_core_ir::wf;
 
-/// Bug (Cenote 12041, lane 6488): `list.push` / `map.insert` prepare a joined destination
-/// (`local slot | heap element`), and an `if`/`else` expression writing into that destination
-/// forwards `pointer(join_addr)` into a second join. When `share_slots` shares `local slot`
-/// with an earlier dropped temporary on an unrelated branch, `wf::own` must read the first
-/// join's state rather than the shared slot's stale drop across `specialize_view_unit`,
-/// `share_slots`, `wf::specialized_unit`, and `residue::specialize_unit`.
 #[test]
 fn remade_join_pointer_after_shared_slot_drop_passes_wf_and_residue() {
     let source = r#"
@@ -74,8 +68,6 @@ fn map_repro(flag_a: bool, flag_b: bool, take target: String, take body: String)
     lower_and_check(source);
 }
 
-/// Lower every `app@1` function of `source`, then check the module with `wf::module`
-/// and through `specialize_view_unit`, `share_slots` and `residue::specialize_unit`.
 fn lower_and_check(source: &str) {
     let (index, modules) = program_inputs(source);
     let program = Program::declare(&index, &modules);
@@ -101,11 +93,6 @@ fn lower_and_check(source: &str) {
     passes_unit_pipeline(emitter.module);
 }
 
-/// Bug (registry 8032b0d, `specialize_unit input: f0: b6: store type`): a generic
-/// body's scoped closure borrows a `mut` parameter of its type parameter, so its
-/// environment field points at the parameter's row. An instance at a scalar
-/// promotes that parameter to a pointer at the scalar value; the pointer the
-/// instance stores into the environment must still have the field's type.
 #[test]
 fn scalar_instance_stores_its_scoped_capture_at_the_field_type() {
     let (index, modules) = program_inputs(
@@ -163,11 +150,6 @@ fn caller() -> u64 {
     passes_unit_pipeline(unit);
 }
 
-/// Bug (S&R 30583, `drops s37.1 where it may be dropped already`): a call views its
-/// callee, but an `own fn` field of an owned local was copied out by move before the
-/// call, so a fallible argument's failure edge, and every later exit, dropped the
-/// local whole over the moved field. The field is called in place, so it can be
-/// called again and the local is dropped once, whole.
 #[test]
 fn own_fn_field_call_with_fallible_argument_passes_wf_and_residue() {
     let source = r#"
@@ -201,11 +183,6 @@ fn run(take source: String, take arg: String) -> u64 {
     lower_and_check(source);
 }
 
-/// Bug (sentinel 18944b78, `std@1/prop/filter$closure0`: `parameter 0.1.1 is used
-/// where it may be dropped`): a call views its callee, but a whole-slot `own fn`
-/// callee (a closure's capture, or an owned local) was moved out into a temporary
-/// before each call, so the loop's next pass called a moved place. Both are called
-/// in place, any number of times, and each is dropped once by its owner.
 #[test]
 fn own_fn_capture_and_local_called_in_a_loop_pass_wf_and_residue() {
     let source = r#"
@@ -238,10 +215,6 @@ fn run(take tag: String) -> u64 {
     lower_and_check(source);
 }
 
-/// Bug (`core-driver-backend-native` `loop_anchor_lifetimes`, `specialize_unit input:
-/// f5: b2: a16: s0.0 is used where it may be dropped`): a `View[String]` local took
-/// its value as a move. `let mut v = view p.s` moved the String out of `p`, and each
-/// pass's `v = view p.s` moved it again. A view place lends the bytes; `p` keeps them.
 #[test]
 fn view_local_bound_and_reassigned_in_a_loop_lends_its_owner_bytes() {
     let source = r#"
@@ -261,11 +234,6 @@ fn part() -> u64 {
     lower_and_check(source);
 }
 
-/// Bug (Runtime 9508, `store@1/txn/visit_materialized_edit`, `specialize_unit input:
-/// f0: b14: v66`): a tuple field's destination pointer was taken before its operand
-/// ran. `view chunk.stored` views the `Arc` in a temporary first, and wf reads the
-/// field's place as the `lend` copy's source (behind that temporary), so writing
-/// the temporary ended the pointer before the copy through it.
 #[test]
 fn lent_field_through_a_viewed_temporary_passes_wf_and_residue() {
     let source = r#"
@@ -293,8 +261,6 @@ fn visit(
     lower_and_check(source);
 }
 
-/// Runs the emission pipeline a native unit takes, checking the module after each
-/// pass that may break it.
 fn passes_unit_pipeline(module: hirsel_core_ir::Module) {
     wf::module(&module).unwrap();
     let mut shared = module;
@@ -316,12 +282,6 @@ fn passes_unit_pipeline(module: hirsel_core_ir::Module) {
     hirsel_core_ir::residue::specialize_unit(&mut shared, &imported);
 }
 
-/// Bug (Runtime 9496, `platform@1/launcher/handle`): a guarded arm's `take recipe_refusal`
-/// joined the local's own storage, so `refusal` aliased `recipe_refusal` on that edge only.
-/// `match take refusal` moved the payload out of that storage, and the failure edge of the
-/// arm's `list.push` dropped `recipe_refusal` under its flag, which cannot tell the edges
-/// apart: `drops *v.case1.0 where it may be dropped already`. A taken local joins in storage
-/// of its own; `relay` is the same through an `if` join of a `take` parameter.
 #[test]
 fn guarded_take_of_local_into_join_then_match_take_then_failure_edge_passes_wf() {
     let source = r#"

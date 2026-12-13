@@ -1,13 +1,7 @@
-//! The element ledger (COREIR-OWNERSHIP-AND-LIFETIMES §2.7, §3.5): an owning
-//! carrier's length moves only through the closed length instructions under their
-//! proven preconditions (`LenWord`), and an element left dead is written again
-//! before anything else can see the carrier (`ElementHole`).
-
 use super::*;
 use crate::decode::DecodeBudget;
 use crate::wf::{Error, RefusalKind};
 
-/// The ownership refusal `wf` gives the body loaded as `name`, and its block.
 fn refusal(name: &str, text: &str) -> Result<(), (RefusalKind, Option<u32>)> {
     match wf::module_with_budget(&load(name, text), &DecodeBudget::built().debit()) {
         Ok(()) => Ok(()),
@@ -16,7 +10,6 @@ fn refusal(name: &str, text: &str) -> Result<(), (RefusalKind, Option<u32>)> {
     }
 }
 
-/// A `List[Holder]` whose elements each own a box.
 const BOXES: &str = r#"core v1
 type t0 = own "app@1/main/Leaf" { x: u64 }
 type t1 = own "app@1/main/Holder" { b: box t0 }
@@ -27,7 +20,6 @@ pointee p2 = storage seq t1
 inst n0 = app@1/main/f [] []
 "#;
 
-/// A `List[Text]` whose elements each own a byte block.
 const TEXTS: &str = r#"core v1
 type t0 = own "app@1/main/Text" { bytes: seq u8 }
 type t1 = own "app@1/main/Texts" { items: seq t0 }
@@ -35,8 +27,6 @@ pointee p0 = storage seq t0
 inst n0 = app@1/main/f [] []
 "#;
 
-/// Bug (a): an element is dropped and a no-op length store "raises" the length over
-/// it; a read of the element then reads what the drop cleaned.
 #[test]
 pub(super) fn a_length_store_does_not_cover_a_dropped_element() {
     let body = |between: &str| {
@@ -70,9 +60,6 @@ b2:
     assert_eq!(refusal("live_element", &body("")), Ok(()));
 }
 
-/// Bug: wf trusted every body whose instance names `core@1` as a slot kernel and held
-/// its owning carriers to the plain rules, so any producer that named its function
-/// a core instance could drop one element twice. No instance name buys trust (G1).
 #[test]
 pub(super) fn a_core_instance_name_buys_no_element_trust() {
     for inst in ["app@1/main/f", "core@1/list/f"] {
@@ -105,8 +92,6 @@ b2:
     }
 }
 
-/// Bug (b): the length is cut to 0, which drops every element, then stored back up
-/// to 5 within the capacity; element 0 is then a dropped `Text`.
 #[test]
 pub(super) fn a_raw_length_store_over_dropped_elements_is_refused() {
     let text = format!(
@@ -147,8 +132,6 @@ b3:
         refusal("raised_over_dropped", &text),
         Err((RefusalKind::LenWord, Some(2)))
     );
-    // A map's `slots` word is its length: raised raw, it makes entries live that
-    // nothing wrote (M1).
     let map = r#"core v1
 type t0 = own "app@1/main/Leaf" { x: u64 }
 type t1 = own "app@1/main/Holder" { b: box t0 }
@@ -176,8 +159,6 @@ b2:
         refusal("map_slots", map),
         Err((RefusalKind::LenWord, Some(1)))
     );
-    // An owning columns' `len` word is its row count: raised raw, it makes rows
-    // live that nothing wrote (C6).
     let columns = r#"core v1
 type t0 = own "app@1/main/Leaf" { x: u64 }
 type t1 = own "app@1/main/Row" { k: u64, b: box t0 }
@@ -209,8 +190,6 @@ b2:
     );
 }
 
-/// Bug (c): `seq.push` writes element `len`, so it needs `len < cap`; at `len == cap`
-/// it writes past the block.
 #[test]
 pub(super) fn a_push_needs_a_proof_of_room() {
     let body = |test: &str| {
@@ -248,8 +227,6 @@ b2:
     assert_eq!(refusal("push_below_cap", &body("lt")), Ok(()));
 }
 
-/// Bug (d): a call between an element's drop and the store that refills it can see
-/// the carrier (or fail and drop it) with that element dead.
 #[test]
 pub(super) fn an_element_hole_does_not_live_across_a_call() {
     let body = |between: &str| {
@@ -291,8 +268,6 @@ fn f1 = n1 g1 extern
     assert_eq!(refusal("refilled_in_place", &body("")), Ok(()));
 }
 
-/// Bug (e): `seq.pop` moves the last element out; a pointer to it taken before the
-/// pop reaches the popped (here dropped) value.
 #[test]
 pub(super) fn a_pointer_to_a_popped_element_is_stale() {
     let body = |walk: &str, after: &str| {
@@ -337,8 +312,6 @@ b2:
     assert_eq!(refusal("walk_before_pop", &body(walk, "")), Ok(()));
 }
 
-/// Bug (f): the data word is taken and freed, and a smaller block is stored in its
-/// place under the old length; the elements past its capacity are out of bounds.
 #[test]
 pub(super) fn a_raw_data_store_is_refused() {
     let text = format!(
@@ -373,8 +346,6 @@ b0(v0: ptr(place t1)):
     );
 }
 
-/// Bug (g): a box taken out of element `i` leaves that element part dead; a read of
-/// element `j` (which may be `i`) reaches it.
 #[test]
 pub(super) fn a_sub_field_hole_hides_every_element() {
     let body = |order: &str| {
@@ -415,8 +386,6 @@ b2:
     );
 }
 
-/// A ranged move out of an owning carrier's elements leaves each one dead with no
-/// write to cover it: two owners of each moved element.
 #[test]
 pub(super) fn a_ranged_move_out_of_owning_elements_is_refused() {
     let body = |count: &str| {
@@ -459,8 +428,6 @@ b2:
     assert_eq!(refusal("empty_ranged_move", &body("const 0")), Ok(()));
 }
 
-/// An install over an owning carrier that keeps a stated length makes elements live
-/// that nothing wrote: a fresh block's install must prove its length is 0.
 #[test]
 pub(super) fn an_install_with_live_elements_is_refused() {
     let body = |len: &str| {
@@ -494,9 +461,6 @@ b2:
     assert_eq!(refusal("install_len_0", &body("0")), Ok(()));
 }
 
-/// The ledger keeps one hole, closed only by a whole write of it in its block: a
-/// second element dropped beside it, a write of part of it, or a block edge leaves an
-/// element dead where the carrier can be seen.
 #[test]
 pub(super) fn a_hole_is_one_element_refilled_whole_in_its_block() {
     let body = |b1: &str, b2: &str| {
@@ -567,8 +531,6 @@ b3:
     assert_eq!(refusal("refilled_whole", &ok), Ok(()));
 }
 
-/// Bug: the element ledger tracked only `seq` storage, so any module could address a
-/// `Map` entry's value and drop it twice; map entries had no liveness rule at all (G1).
 #[test]
 pub(super) fn a_map_entry_is_held_to_the_element_ledger() {
     let text = r#"core v1
@@ -602,9 +564,6 @@ b2:
     );
 }
 
-/// A `Map[u64, Holder]` whose values each own a box: `a1` is entry `v2`'s value and
-/// `a2` its `meta` word, behind a bounds check on the `slots` word `a0`. `{b1}` runs
-/// in bounds; `{b2}`, when given, is the block `b1` reaches when `meta` is not 0.
 fn one_entry(b1: &str, b2: &str) -> String {
     format!(
         r#"core v1
@@ -633,16 +592,12 @@ b3:
     )
 }
 
-/// The `b1` of [`one_entry`] that reads entry `v2`'s `meta` and goes to `b2` when it
-/// is not 0: the entry is Live there.
 const LIVE: &str = "  address a2
   v4: u64 = read a2
   v5: bool = ne v4, v2
   branch v5, b2, b3
 ";
 
-/// Bug: a removed entry's value could be dropped again, because a bounds check was
-/// all an entry walk needed (M2).
 #[test]
 pub(super) fn a_map_value_is_reached_only_in_a_live_entry() {
     let unproven = one_entry("  address a1\n  drop a1 t1\n  jump b2\n", "");
@@ -655,7 +610,6 @@ pub(super) fn a_map_value_is_reached_only_in_a_live_entry() {
         "  address a1\n  drop a1 t1\n  address a2\n  store a2, v2\n",
     );
     assert_eq!(refusal("live", &live), Ok(()));
-    // A pointer taken while the entry is Live reaches the value only while it still is.
     let lent = |b2: &str| {
         one_entry(
             LIVE,
@@ -677,8 +631,6 @@ pub(super) fn a_map_value_is_reached_only_in_a_live_entry() {
     );
 }
 
-/// Bug: a Live entry's value could be dropped twice, or left dead in an entry still
-/// marked Live (M4).
 #[test]
 pub(super) fn a_live_map_entry_is_killed_once() {
     let twice = one_entry(
@@ -696,8 +648,6 @@ pub(super) fn a_live_map_entry_is_killed_once() {
     );
 }
 
-/// Bug: a `meta` word was any `u64`, so a removed entry could be marked Live again over
-/// a dead value (M3).
 #[test]
 pub(super) fn a_vacant_map_entry_is_not_revived() {
     let revive = |v: u32| format!("  v{v}: u64 = const 1\n  address a2\n  store a2, v{v}\n");
@@ -709,10 +659,6 @@ pub(super) fn a_vacant_map_entry_is_not_revived() {
     assert_eq!(refusal("kept_live", &one_entry(LIVE, &revive(6))), Ok(()));
 }
 
-/// Bug: `map.get` over `String` values was refused, because building its `Option`
-/// result in `dest` killed the Live fact on the entry whose value it lends. A write
-/// of a `mut` or `dest` parameter's own bytes cannot reach another root's entry
-/// (crate docs, "Loans").
 #[test]
 pub(super) fn a_write_of_an_exclusive_place_keeps_an_entry_live() {
     let text = one_entry(
@@ -731,8 +677,6 @@ pub(super) fn a_write_of_an_exclusive_place_keeps_an_entry_live() {
     assert_eq!(refusal("own_bytes", &text), Ok(()));
 }
 
-/// Bug: an owning columns' elements had no liveness rule and were bounded by
-/// capacity rather than length, so a popped row's box could be dropped again (C6).
 #[test]
 pub(super) fn a_columns_row_is_held_to_the_element_ledger() {
     let header = r#"core v1
@@ -810,8 +754,6 @@ b2:
 "
     );
     assert_eq!(refusal("popped", &popped), Ok(()));
-    // Row `i`'s other columns stay reachable while a hole is open on row `i`,
-    // so a row can be taken apart and rebuilt in one block; another row cannot.
     let rebuilt = format!(
         "{header}sig g0 = (&mut t3, u64, u64, &take t1) -> ()
 fn f0 = n0 g0 {{

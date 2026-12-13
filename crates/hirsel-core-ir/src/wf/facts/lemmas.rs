@@ -1,19 +1,12 @@
-//! Value facts (inequalities, non-null, range proofs) and term relations
-//! (COREIR-POINTER-PROVENANCE §4.1).
-
 pub(super) use super::closure::close_lemmas;
 pub(super) use super::sorted::{ConstMap, Rel, Row, Set, Term};
 use super::*;
 
-/// Call `f` on `a` and, when it differs, `ca`, short-circuiting on `true`.
 #[inline(always)]
 fn any_spelling(a: Term, ca: Term, mut f: impl FnMut(Term) -> bool) -> bool {
     f(a) || (ca != a && f(ca))
 }
 
-/// Call `f` on each distinct pair among `(a, b)`, `(ca, cb)`, `(a, cb)`, and
-/// `(ca, b)`, short-circuiting on `true`. Avoids `Chain` iterator machinery in
-/// the dominant `ca == a && cb == b` case.
 #[inline(always)]
 fn any_probe(a: Term, b: Term, ca: Term, cb: Term, mut f: impl FnMut(Term, Term) -> bool) -> bool {
     if f(a, b) {
@@ -56,7 +49,6 @@ pub(super) struct AddDef {
     pub(super) result: u32,
     pub(super) left: Term,
     pub(super) right: Term,
-    /// True when defined by `BinaryOp::Add` (which fails on overflow).
     pub(super) always_no_wrap: bool,
 }
 
@@ -75,22 +67,14 @@ pub(super) struct ValueFacts {
     pub(super) le: Rel,
     pub(super) eq: Set<(Term, Term)>,
     pub(super) ne: Set<(Term, Term)>,
-    /// 256-bit superset of every `Term` appearing as an endpoint in `ne`.
     ne_term_bits: [u64; 4],
     pub(super) non_null: BTreeSet<u32>,
-    /// Allocated capacity/byte bound of a storage pointer value (`Inst::Alloc` / `StaticString`).
     pub(super) alloc_bound: BTreeMap<u32, Term>,
-    /// `(result, left, right)` where `result = left + right` did not wrap in `u64`.
     pub(super) no_wrap_add: Set<(u32, Term, Term)>,
-    /// `(start, len, bound)` meaning `start + len <= bound` without `u64` wrap.
     pub(super) range_in: Set<(Term, Term, Term)>,
-    /// Fixpoint stamps for the whole closure and individual steps.
     pub(super) closed: ClosedSteps,
 }
 
-/// Inputs already processed by each closure step. Removing facts invalidates
-/// their certificates. A meet can retain consequences established on both paths.
-/// These caches do not participate in fact-set equality.
 #[derive(Clone, Debug, Default)]
 pub(super) struct ClosedSteps {
     pub(super) all: Option<[u64; 11]>,
@@ -101,26 +85,15 @@ pub(super) struct ClosedSteps {
     pub(super) adds: Option<[u64; 6]>,
     pub(super) subs: Option<[u64; 6]>,
     pub(super) ranges: Option<[u64; 5]>,
-    /// `(adds_ptr, adds_len)` for which all `always_no_wrap` base facts
-    /// `(left, right, r)`, `(left, r)`, `(right, r)` have already been seeded.
     pub(super) always_no_wrap_seeded: Option<(u64, u64)>,
-    /// Ranges whose two non-strict bounds have already been inserted into `le`.
     pub(super) range_le: Option<Set<(Term, Term, Term)>>,
-    /// Ring buffer of `(a.term_bit(), b.term_bit())` for recent `ne` inserts
-    /// so `add_lt` / `add_ne` branches keep incremental delta filtering active.
     pub(super) ne_gen: u32,
     pub(super) ne_count: u32,
     pub(super) ne_recent: [(u8, u8); 16],
-    /// Per-step delta cursors `(non_delta_stamps, le_cur, lt_cur[, ne_cur])`.
     pub(super) le_delta: Option<(u64, (u32, u32), (u32, u32), (u32, u32))>,
     pub(super) adds_delta: Option<([u64; 4], (u32, u32), (u32, u32))>,
     pub(super) subs_delta: Option<([u64; 3], (u32, u32), (u32, u32), (u32, u32))>,
     pub(super) ranges_delta: Option<([u64; 2], (u32, u32), (u32, u32), (u32, u32))>,
-    /// 256-bit superset of every `Term::Val(v)` referenced by `le`, `lt`, `eq`,
-    /// `ne`, `range_in`, `adds`, or `subs` when `all` was recorded. Additions to
-    /// `consts` or `ne` involving an unreferenced `Val(v)` cannot change the
-    /// closure, so `all` stays valid across enum-tag `Switch` arms and `Const`
-    /// instructions.
     pub(super) val_mask: [u64; 4],
 }
 
@@ -390,7 +363,6 @@ impl ValueFacts {
         self.ne_term_bits = bits;
     }
 
-    /// `has_ne` with `ca` and `cb` the canonical spellings of `a` and `b`.
     #[inline]
     pub(super) fn has_ne_canon(&self, a: Term, b: Term, ca: Term, cb: Term) -> bool {
         if let (Term::Const(x), Term::Const(y)) = (ca, cb) {
@@ -415,7 +387,6 @@ impl ValueFacts {
         self.proves_le_canon(a, b, self.canon(a), self.canon(b))
     }
 
-    /// `proves_le` with `ca` and `cb` the canonical spellings of `a` and `b`.
     pub(super) fn proves_le_canon(&self, a: Term, b: Term, ca: Term, cb: Term) -> bool {
         if ca == cb || a == b {
             return true;
@@ -426,9 +397,6 @@ impl ValueFacts {
         if let (Term::Const(x), Term::Const(y)) = (ca, cb) {
             return x <= y;
         }
-        // Every `(x, y)` in `lt` with `x != Const(0)` is also in `le`, and
-        // `ca == Const(0)` already returned `true` above, so `le.contains`
-        // alone suffices here.
         if any_probe(a, b, ca, cb, |x, y| x == y || self.le.contains(&(x, y))) {
             return true;
         }
@@ -454,7 +422,6 @@ impl ValueFacts {
         false
     }
 
-    /// True if `self.le.right_of(x)` has a `y` with `canon(y) == Const(k)` and `k <= c`.
     #[inline]
     fn right_has_upper_le(&self, x: Term, c: u64, no_cval: bool) -> bool {
         if no_cval && !self.le.has_const_upper(x) {
@@ -486,7 +453,6 @@ impl ValueFacts {
         false
     }
 
-    /// True if `self.lt.right_of(x)` has a `y` with `canon(y) == Const(k)` and `k > 0 && k - 1 <= c`.
     #[inline]
     fn right_has_upper_lt(&self, x: Term, c: u64, no_cval: bool) -> bool {
         if no_cval && !self.lt.has_const_upper(x) {
@@ -530,7 +496,6 @@ impl ValueFacts {
         false
     }
 
-    /// True if `self.le.left_of(y)` has an `x` with `canon(x) == Const(k)` and `c <= k`.
     #[inline]
     fn left_has_lower_le(&self, y: Term, c: u64, no_cval: bool) -> bool {
         if no_cval && !self.le.has_const_lower(y) {
@@ -540,8 +505,6 @@ impl ValueFacts {
         if slice.is_empty() {
             return false;
         }
-        // `Const` terms sit at the end in ascending order, so `last` is the
-        // largest direct constant lower bound.
         if let Term::Const(k) = slice[slice.len() - 1].1
             && c <= k
         {
@@ -563,7 +526,6 @@ impl ValueFacts {
         false
     }
 
-    /// True if `self.lt.left_of(y)` has an `x` with `canon(x) == Const(k)` and `k < u64::MAX && c <= k + 1`.
     #[inline]
     fn left_has_lower_lt(&self, y: Term, c: u64, no_cval: bool) -> bool {
         if no_cval && !self.lt.has_const_lower(y) {
@@ -615,8 +577,6 @@ impl ValueFacts {
         if any_probe(a, b, ca, cb, |x, y| self.lt.contains(&(x, y))) {
             return true;
         }
-        // Every `(x, y)` in `probes(a, b, ca, cb)` has `probes(x, y) ⊆ probes(a, b)`,
-        // so checking `has_ne_canon && proves_le_canon` once on `(a, b)` is exact.
         if self.has_ne_canon(a, b, ca, cb) && self.proves_le_canon(a, b, ca, cb) {
             return true;
         }
@@ -686,8 +646,6 @@ impl ValueFacts {
             self.contradiction = false;
             changed = true;
         }
-        // Before dropping differing constants, retain any inequalities implied by
-        // constant values on one side and relational facts or another constant on the other.
         let mut extra_le: Vec<(Term, Term)> = Vec::new();
         let mut extra_lt: Vec<(Term, Term)> = Vec::new();
         if self.consts.stamp() != other.consts.stamp() {
@@ -768,7 +726,6 @@ impl ValueFacts {
         changed |= self.no_wrap_add.intersect(&other.no_wrap_add);
         changed |= self.range_in.intersect(&other.range_in);
         if changed && previous_stamps != self.fact_stamps() {
-            // Any unconditional seed present on both paths survives their meet.
             let seeds = self
                 .closed
                 .always_no_wrap_seeded
@@ -888,8 +845,6 @@ impl ValueFacts {
             }
         }
     }
-    /// 256-bit mask of every `Term::Val(v)` referenced by any fact or arithmetic
-    /// definition that `close_lemmas` reads.
     pub(super) fn referenced_val_mask(&self, adds: &[AddDef], subs: &[SubDef]) -> [u64; 4] {
         let le_b = self.le.term_val_bits();
         let lt_b = self.lt.term_val_bits();
@@ -959,7 +914,6 @@ pub(super) fn upper_const(facts: &ValueFacts, t: Term) -> Option<u64> {
         match b {
             Term::Const(k) => {
                 best = Some(best.map_or(k, |cur| cur.min(k)));
-                // Subsequent `Const` entries are strictly larger.
                 break;
             }
             Term::Val(_) => {
@@ -972,9 +926,6 @@ pub(super) fn upper_const(facts: &ValueFacts, t: Term) -> Option<u64> {
     best
 }
 
-/// Append the pairs of `rel` that bound `tv` and that `proves` keeps once `tv`
-/// is replaced by `None` (its constant): `(tv, b)` checked as
-/// `proves(None, Some(b))`, and otherwise `(a, tv)` as `proves(Some(a), None)`.
 fn keep_bounds(
     rel: &Rel,
     tv: Term,

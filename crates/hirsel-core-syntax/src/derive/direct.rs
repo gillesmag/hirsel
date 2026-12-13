@@ -1,5 +1,3 @@
-//! Static analysis over same-module derived codecs: direct encode/decode
-//! eligibility and minimum encoded wire sizes for upfront `reserve_hint`.
 use super::*;
 
 pub(super) struct DirectPlan<'a> {
@@ -31,7 +29,6 @@ impl<'a> DirectPlan<'a> {
     }
 }
 
-/// Whether `from`'s fields reach `to` through this module's codec declarations.
 pub(super) fn reaches(
     decls: &[Decl],
     names: &BTreeMap<&str, usize>,
@@ -84,7 +81,6 @@ fn text_non_empty(text: &str, non_empty: &BTreeSet<&str>) -> bool {
     false
 }
 
-/// Same-module non-generic derived types whose `empty` flag is statically `false`.
 fn statically_non_empty<'a>(
     decls: &[Decl<'a>],
     direct_encode: &BTreeSet<&'a str>,

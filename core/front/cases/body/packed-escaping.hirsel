@@ -1,4 +1,3 @@
-// Pair values 1/7,2/11,3/13. nth second=211; indexed third=313; sum=31.
 // expect: accept
 // expect: run run() = 211313031
 @compact(u16)

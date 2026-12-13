@@ -1,26 +1,14 @@
-//! The field plan of a construction (LANG-9): a label selects a field, not a position.
-//! Body constructors, manifest constants and compact literals share this one planner.
-//! It reads only the written operands, so no operand runs for a malformed plan. The plan
-//! keeps source order, which is evaluation order (LANG-6). Callers index fields, layout,
-//! anchors and installation by the declared ordinal.
-
 use hirsel_core_syntax::NodeId;
 
 use crate::decls::FieldDecl;
 
-/// A written construction operand as its caller classifies it.
 #[derive(Clone, Copy)]
 pub(crate) enum Operand<'s> {
-    /// `name: operand`.
     Labelled(&'s str, NodeId),
-    /// A bare local `name`, which is `name: name`; constants have no puns.
     Pun(&'s str),
-    /// Any other unlabelled operand.
     Other,
 }
 
-/// One written operand: its argument node, its field's declared ordinal and the
-/// expression that is evaluated.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Supplied {
     pub arg: NodeId,
@@ -28,32 +16,31 @@ pub(crate) struct Supplied {
     pub operand: NodeId,
 }
 
-/// The first reason a plan is malformed, in source order; `Missing` comes last.
 pub(crate) enum PlanError {
-    /// A label, or a pun, names no live field. `expected` lists the unsupplied fields.
     Unknown {
         arg: NodeId,
         written: String,
         expected: String,
         live: String,
     },
-    /// The second operand for a field; `first` is the operand that supplied it.
     Duplicate {
         arg: NodeId,
         first: NodeId,
         name: String,
     },
-    /// An unlabelled operand that is not a pun; `expected` as for `Unknown`.
-    Unlabelled { arg: NodeId, expected: String },
-    /// A label on a positional payload.
-    Labelled { arg: NodeId, written: String },
-    /// The fields no operand supplied, in declaration order.
-    Missing { names: Vec<String> },
+    Unlabelled {
+        arg: NodeId,
+        expected: String,
+    },
+    Labelled {
+        arg: NodeId,
+        written: String,
+    },
+    Missing {
+        names: Vec<String>,
+    },
 }
 
-/// The plan of `args` against `fields`. A positional payload is planned by position; its
-/// arity is the caller's (LANG-11). A labelled one takes any order of the live fields,
-/// each exactly once.
 pub(crate) fn plan<const COMPLETE: bool>(
     fields: &[FieldDecl],
     labelled: bool,
@@ -150,7 +137,6 @@ pub(crate) fn plan<const COMPLETE: bool>(
 }
 
 impl PlanError {
-    /// The refusal's message.
     pub(crate) fn message(&self) -> String {
         match self {
             Self::Unknown { written, live, .. } => {
@@ -168,7 +154,6 @@ impl PlanError {
             }
         }
     }
-    /// The written fact and the required one, when the refusal compares them (PROG-7).
     pub(crate) fn comparison(&self) -> Option<(String, String)> {
         match self {
             Self::Unknown {
@@ -179,7 +164,6 @@ impl PlanError {
             Self::Missing { .. } | Self::Duplicate { .. } => None,
         }
     }
-    /// The operand it is reported at; `None` for a missing field, reported at `)`.
     pub(crate) fn at(&self) -> Option<NodeId> {
         match self {
             Self::Unknown { arg, .. }

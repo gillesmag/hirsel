@@ -1,5 +1,3 @@
-// SEM-7: a view compares by its payload, so a `View[String]` and a `String` are one
-// operand type for `==` and `<` (LANG-21).
 // expect: run go(0) = true
 // expect: run go(1) = false
 fn same(v: View[String], s: String) -> bool {

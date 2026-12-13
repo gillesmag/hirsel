@@ -1,15 +1,12 @@
-//! The PROG-9 descriptors and revision carriers a run installs.
 use super::*;
 
 impl<'m, H: Host<'m>> Machine<'m, H> {
-    /// The entry distance is relative to the descriptor, before CodeBind's tag.
     pub(super) fn read_code(&mut self, address: AddressId, p: u64, pack: bool) -> u64 {
         let p = if pack { p & !1 } else { p };
         self.touch(address, p, 8, false);
         p.wrapping_add(self.read_scalar(p, 8))
     }
 
-    /// Read the revision carrier addressed by a Code descriptor (PROG-9).
     pub(super) fn code_revision(&mut self, code: u64, dest: u64) -> u64 {
         let descriptor = code & !1;
         if descriptor == 0 {
@@ -30,13 +27,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         1
     }
 
-    /// One descriptor per described instance, as the linker keeps one per program:
-    /// `{code, length, revision}` then the identity bytes, where `code` and
-    /// `revision` are the distances from the descriptor to a function token
-    /// and to its revision root's carrier (`Module::revision_root`): a length
-    /// word then the 32 bytes from `revisions` or an intrinsic's revision,
-    /// else zeros.
-    /// Then note every inline array field type.
     pub(super) fn install_descriptors(&mut self, revisions: Option<&Revisions>) -> X<()> {
         let mut by_code = HashMap::new();
         let mut carriers = HashMap::new();

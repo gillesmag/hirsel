@@ -1,6 +1,5 @@
 use super::*;
 
-/// The uses of `inst` mapped through `f`; results, addresses and blocks kept.
 pub(super) fn map_uses(inst: &Inst, f: &mut impl FnMut(ValueId) -> ValueId) -> Inst {
     let mut i = inst.clone();
     match &mut i {
@@ -179,7 +178,6 @@ pub(super) fn map_uses(inst: &Inst, f: &mut impl FnMut(ValueId) -> ValueId) -> I
     i
 }
 
-/// Rewrite every value use in `b` through `f`.
 pub(super) fn rewrite_values(b: &mut Body, f: impl Fn(ValueId) -> ValueId) {
     let mut map = |v: ValueId| f(v);
     for inst in &mut b.insts {
@@ -223,8 +221,6 @@ pub(super) fn rewrite_values(b: &mut Body, f: impl Fn(ValueId) -> ValueId) {
             _ => {}
         }
     }
-    // Edge arguments and returned values are uses; they get ranges of their
-    // own, since results and block parameters share the value pool.
     for e in 0..b.edges.len() {
         let old = b.edges[e].args.get(&b.pools.values).unwrap_or_default();
         if old.iter().any(|&v| f(v) != v) {
@@ -243,7 +239,6 @@ pub(super) fn rewrite_values(b: &mut Body, f: impl Fn(ValueId) -> ValueId) {
     }
 }
 
-/// Rewrite every value definition of `inst` through `f`.
 fn map_defs(inst: &mut Inst, f: impl Fn(ValueId) -> ValueId) {
     match inst {
         Inst::Const { result, .. }
@@ -337,8 +332,6 @@ fn map_defs(inst: &mut Inst, f: impl Fn(ValueId) -> ValueId) {
     }
 }
 
-/// Remove `dead` value IDs from `b.values` and renumber surviving values densely.
-/// Callers must already have replaced all uses and deleted the definitions of `dead`.
 pub(super) fn compact_values(b: &mut Body, dead: &[bool]) {
     if !dead.iter().any(|&d| d) {
         return;

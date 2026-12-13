@@ -1,4 +1,3 @@
-//! A module row's closure: the rows a type reaches.
 use super::*;
 
 #[cfg(test)]
@@ -6,9 +5,6 @@ thread_local! {
     pub(crate) static OWNED_CLOSURE_ROWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// A hook of a closure row: its definition and dictionaries, each type argument as a
-/// closure position, and its signature with every declared row, `dest` and pointee as a
-/// position.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Eq, PartialEq, Hash)]
 pub struct ClosureHook {
     pub definition: DefPath,
@@ -17,19 +13,12 @@ pub struct ClosureHook {
     pub signature: Signature,
 }
 
-/// A row of a [`Closure`]: the shape with every row it names replaced by that row's
-/// closure position and its hooks unset, and its finalizer, clone body and codec maker
-/// as hooks. Each present hook owns its signature and arguments.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Eq, PartialEq, Hash)]
 pub struct ClosureRow {
     pub shape: Shape,
     pub hooks: [Option<Box<ClosureHook>>; 4],
 }
 
-/// The rows, signatures and pointees a root row reaches, independent of any module's
-/// numbering: positions are first-visit order from the root (position 0), over carried,
-/// fields, then `held`, then hook type arguments, then hook signature rows. Two rows of
-/// two modules are one type exactly when their closures are equal; `hash` names it.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Eq, PartialEq, Hash)]
 pub struct Closure {
     pub rows: Vec<ClosureRow>,
@@ -38,7 +27,6 @@ pub struct Closure {
     pub hash: ContentHash,
 }
 impl Closure {
-    /// The closure of `rows`, `signatures` and `pointees`, hashed over their encoding.
     pub fn new(rows: Vec<ClosureRow>, signatures: Vec<Signature>, pointees: Vec<Pointee>) -> Self {
         let hash = crate::normal::closure_hash(&rows, &signatures, &pointees);
         Self {
@@ -95,7 +83,6 @@ impl ClosureKind {
     }
 }
 
-/// First-visit numbering shared by the materialized closure and its wire projection.
 pub(crate) struct ClosureOrder {
     pub(crate) rows: Vec<TypeId>,
     pub(crate) kinds: Vec<ClosureKind>,
@@ -448,20 +435,14 @@ fn remap_signature_closure(signature: &mut Signature, order: &ClosureOrder) {
 }
 
 impl Module {
-    /// The closure of row `root` ([`Closure`]).
     pub fn closure(&self, root: TypeId) -> Closure {
         self.closure_with_kind(root, ClosureKind::Full)
     }
 
-    /// The ABI-only closure of row `root` (omitting `codec` and `key_codec` hooks).
     pub fn abi_closure(&self, root: TypeId) -> Closure {
         self.closure_with_kind(root, ClosureKind::Abi)
     }
 
-    /// Which codec hooks argument `arg_index` of `key` carries in its closure.
-    /// Codec makers are materialization metadata selected by `codec[T]` / `key_codec[T]`
-    /// bounds or codec glue operations (`$tuple_*`, `$key_*`, `$desc_*`), never by
-    /// unrelated callers.
     pub fn instance_arg_closure_kind(&self, key: &InstanceKey, arg_index: usize) -> ClosureKind {
         let d = &key.definition.0;
         if d.package.name == "std" && d.package.version == "1" && d.modules == ["codec"] {
@@ -509,7 +490,6 @@ impl Module {
         ClosureKind::from_flags(want_codec, want_key_codec)
     }
 
-    /// The closure of row `root` at the requested [`ClosureKind`].
     pub fn closure_with_kind(&self, root: TypeId, kind: ClosureKind) -> Closure {
         let order = ClosureOrder::build(
             self,

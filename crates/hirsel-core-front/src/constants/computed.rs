@@ -1,13 +1,6 @@
-//! Computed constants (LANG-20): an initialiser that calls a function or names a
-//! computed constant. Which kind a constant is follows from its initialiser and the
-//! constants it names, without running anything. A computed constant's initialiser is
-//! declared as a generated function with no parameter, under the constant's own path
-//! (PROG-10), which checking lowers like any body; the driver runs its retained code.
 use super::*;
 
 impl Program<'_> {
-    /// This request's computed constants whose initializer bodies are checked,
-    /// each with the declaration site its refusal names.
     pub fn computed_constants(&self) -> Vec<(DefPath, Site)> {
         if self.checked_bodies().is_empty() {
             return Vec::new();
@@ -23,8 +16,6 @@ impl Program<'_> {
         ordered
     }
 
-    /// Whether constant `i`'s initialiser calls a function or names a computed
-    /// constant. Constructions of records and variants are manifest.
     pub(super) fn calls_in_initialiser(&self, i: usize) -> bool {
         let c = &self.constants[i];
         let item = self.item(c.at);
@@ -37,14 +28,13 @@ impl Program<'_> {
                 NodeKind::Call => {
                     let (head, types) = item.tree.callee_parts(kids[0]);
                     if !types.is_empty() {
-                        return true; // Only a function call can carry explicit types.
+                        return true;
                     }
                     let constructs = match names(head) {
                         Some(Target::Definition(id)) => {
                             matches!(self.by_definition[id.0 as usize], Some(Def::Type(_)))
                         }
                         Some(Target::ContextualConstructor { .. }) => true,
-                        // An unresolved head, a method or a builtin is a call.
                         _ => false,
                     };
                     if !constructs {
@@ -73,7 +63,6 @@ impl Program<'_> {
         false
     }
 
-    /// The role of `ty`'s declaration, when it is a declared type.
     pub(crate) fn role_of(&self, ty: TyId) -> Option<Role> {
         match self.types.kind(ty) {
             TyKind::Adt(d, _) => self.decls[d.index()].role,
@@ -81,8 +70,6 @@ impl Program<'_> {
         }
     }
 
-    /// Manifest aggregates may carry static strings and plain fields. Other
-    /// owners (including resources with plain fields) cannot be duplicated by a read.
     pub(super) fn static_string_aggregate(&self, ty: TyId) -> bool {
         let mut types = crate::types::Local::new(&self.types);
         let mut pending = vec![ty];
@@ -121,9 +108,6 @@ impl Program<'_> {
         true
     }
 
-    /// Why a constant may not have type `ty`: it is neither plain, `string` nor
-    /// FrozenBytes. Bytes is a List, and no List is static. When a part of the type
-    /// is what makes it non-plain, the refusal names that part.
     pub(crate) fn constant_type_refusal(&self, ty: TyId, string: Option<TyId>) -> Option<String> {
         let role = self.role_of(ty);
         if string == Some(ty)
@@ -145,8 +129,6 @@ impl Program<'_> {
         })
     }
 
-    /// The first declared part of `ty` below its root that is not plain, the component
-    /// a constant's type is refused for.
     fn non_plain_part(&self, ty: TyId) -> Option<TyId> {
         let mut stack = vec![ty];
         let mut seen = std::collections::HashSet::new();
@@ -178,7 +160,6 @@ impl Program<'_> {
         None
     }
 
-    /// A declared type's name, as a diagnostic writes it.
     fn decl_name(&self, ty: TyId) -> String {
         match self.types.kind(ty) {
             TyKind::Adt(d, _) => self.decls[d.index()].path.0.name.clone(),
@@ -186,9 +167,6 @@ impl Program<'_> {
         }
     }
 
-    /// Declare constant `i` computed: refuse a type that holds a function, and
-    /// declare its initialiser as a function under the constant's path. A String
-    /// or FrozenBytes constant is static: its value is the returned bytes.
     pub(super) fn declare_computed(&mut self, i: usize) {
         let c = &self.constants[i];
         let (at, ty, expr) = (c.at, c.ty, c.expr);
@@ -208,7 +186,6 @@ impl Program<'_> {
         let path = self.constants[i].path.clone();
         let site = self.site(at, item.root);
         let id = self.fns.len() as u32;
-        // `fn() -> T`: an initialiser is not `waits` (LANG-20).
         let callable = self.types.intern(TyKind::Fn(
             vec![],
             ty,
@@ -243,7 +220,6 @@ impl Program<'_> {
         self.add_path(Def::Fn(id));
     }
 
-    /// A `fn` type or `StaticFn` anywhere in `ty`'s value.
     pub(crate) fn holds_function(&self, ty: TyId) -> bool {
         let mut stack = vec![ty];
         let mut seen = std::collections::HashSet::new();

@@ -29,7 +29,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.swap_elements(item, data, None, bound, [left, right], n)
     }
 
-    /// Both indices are checked before either element moves.
     fn swap_elements(
         &mut self,
         item: TyId,

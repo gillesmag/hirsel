@@ -1,4 +1,3 @@
-// A retry policy over isolate's Causes: retry while the primary cause is Fail, stop on any other.
 fn attempt(n: u64) -> u64 {
     if n < 2 {
         fail(string.from("busy"))
@@ -46,7 +45,6 @@ fn with_retry(start: u64, limit: u64) -> Outcome {
     }
 }
 
-// retries 0 and 1 (Fail), then returns 20
 pub fn case_fail_then_ok() -> u64 {
     match with_retry(0, 5) {
         Done(v) => v,
@@ -56,7 +54,6 @@ pub fn case_fail_then_ok() -> u64 {
     }
 }
 
-// 5 fails with Unwrap: not retried
 pub fn case_unwrap_stops() -> u64 {
     match with_retry(5, 5) {
         Done(v) => v,
@@ -66,7 +63,6 @@ pub fn case_unwrap_stops() -> u64 {
     }
 }
 
-// limit 1: one Fail, then gives up
 pub fn case_gives_up() -> u64 {
     match with_retry(0, 1) {
         Done(v) => v,

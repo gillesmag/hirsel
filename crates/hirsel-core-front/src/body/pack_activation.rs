@@ -1,15 +1,11 @@
-//! The private PACK-17 activation runs Runner's budgeted registration into an owned
-//! binding table.
 use super::*;
 
-/// The private adapter, its specialized Runner dependency and its result row.
 #[derive(Clone, Copy)]
 pub struct PackActivation {
     pub activator: FuncId,
     pub output: TypeId,
 }
 
-/// Grant and handle types of the toolchain Runner's registration callable.
 pub(in crate::body) fn registration_types(
     p: &Program,
     t: &impl TyRead,
@@ -83,7 +79,6 @@ fn schema_handles(p: &Program, t: &impl TyRead, callable: TyId) -> Option<TyId> 
 }
 
 impl Program<'_> {
-    /// The handle type of a closed Runner registration or Store schema.
     pub fn place_registration_handles(&self, function: &FnDecl) -> Option<TyId> {
         if function.generics.iter().any(|g| !g.region) {
             return None;
@@ -101,8 +96,6 @@ impl Program<'_> {
 }
 
 impl Emitter {
-    /// Resolve the schema of an explicitly paired packed Place. Its handle type
-    /// must equal the registration's H before either descriptor is erased.
     pub fn pack_schema(
         &mut self,
         p: &Program,
@@ -125,8 +118,6 @@ impl Emitter {
         Some((raw, identity))
     }
 
-    /// Derive the activation from the selected declaration while its source types
-    /// and the provenance of its Registry are still available.
     pub fn emit_pack_activation(
         &mut self,
         p: &Program,
@@ -265,8 +256,6 @@ impl Cx<'_, '_, '_> {
         Some((item, self.e.pack_selection(self.p, item, &selected)?))
     }
 
-    /// The two references pin the private entry bodies through ordinary PROG-10
-    /// slots. Neither registration nor serving runs during describe.
     fn reference_placement(&mut self, vals: &[Option<ValueId>], n: NodeId) -> Option<()> {
         let [_, Some(registration), _, Some(factory)] = vals else {
             return None;

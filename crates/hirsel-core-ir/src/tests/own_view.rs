@@ -70,10 +70,6 @@ fn f1 = n1 g1 extern
     assert!(error.contains("drops a view-derived place"), "{error}");
 }
 
-/// R3: a callee drops no place it was lent `view`, which would run the caller's
-/// cleanup on a resource the caller still holds, even through a pointer to it carried
-/// across an edge (which the direct-drop check of `wf.rs` does not see); the same drop
-/// of a place it was handed `take` is the callee's to make.
 #[test]
 pub(super) fn ownership_refuses_to_drop_a_view_parameters_place() {
     let body = |loan: &str| {
@@ -108,10 +104,6 @@ fn f1 = n1 g1 extern
     wf::module(&load("taken", &body("take"))).unwrap();
 }
 
-/// Bug (store's `bucket_cache_samples`): a value chosen among slots (one join) moves
-/// into a second join with its drop flag cleared; cleanup drops the second, then the
-/// first under the flag. The drop through the second marked the first dropped whatever
-/// the flag, refusing the guarded drop. With the flag left set the value drops twice.
 #[test]
 pub(super) fn a_drop_through_a_join_follows_the_flag_of_the_join_moved_into_it() {
     let body = |clear: &str| {
@@ -191,11 +183,6 @@ fn f2 = n2 g2 extern
     assert!(err.contains("may be dropped already"), "{err}");
 }
 
-/// Bug (6286): a drop through a join read the view-derived bit of every slot the join
-/// names on any path, so a slot sharing its home with an earlier copy of a view
-/// refused the drop of an owned value on the paths where the join is another slot.
-/// The join's own bit is what its edges bound it to: bound to the view's copy, the
-/// drop is still R3; with that slot rewritten by an owned value first, it is not.
 #[test]
 pub(super) fn a_drop_through_a_join_reads_what_the_join_is_bound_to() {
     let body = |rewrite: &str| {
@@ -248,9 +235,6 @@ b3(v8: ptr(place t1)):
     wf::module(&load("rewritten", &body("  copy a2, a1, whole move\n"))).unwrap();
 }
 
-/// Invalidating a borrowed view must not mark a join `*v` dropped on a path
-/// where `*v` is bound only to an unrelated place (not the invalidated view),
-/// while still refusing a use where `*v` may be the invalidated view.
 #[test]
 pub(super) fn invalidate_respects_join_binding() {
     let body = |use_in_b4: &str, use_in_b5: &str| {

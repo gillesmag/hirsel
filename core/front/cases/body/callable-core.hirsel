@@ -1,8 +1,5 @@
-// Adapters expose core operations with the same generic callable convention.
 // expect: run sum() = 8
 // expect: run count() = 0
-// push is expanded in place where called; taken as a value it is still one
-// callable: len 1 and the element 5.
 // expect: run pushed() = 15
 fn sum() -> u8 {
     let cb: fn(u8, u8) -> u8 = int.wrapping_add

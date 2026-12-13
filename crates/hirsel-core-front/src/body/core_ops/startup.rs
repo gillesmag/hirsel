@@ -122,8 +122,6 @@ impl Cx<'_, '_, '_> {
                     return Some(None);
                 }
             };
-            // A1 cleanup: the granted adapter owns the job from entry (T2.3), so the
-            // call's failure edge does not clean it again.
             if operation == Op::Granted {
                 self.consume(vals[2], n);
             }
@@ -161,14 +159,12 @@ impl Cx<'_, '_, '_> {
             return self.optional_handle(handle, result, n);
         }
         if let Some(what @ 0..=1) = binding::SECRET_RIGHT.checked_sub(binding) {
-            // After the five ingress roles, 5 reads the Secret and 6 reads its label.
             let what = self.konst(Ty::Scalar(Scalar::U64), 5 + u64::from(what), n)?;
             let [word, ..] = self.runtime_row(
                 RtOp::IngressRight,
                 &[Arg::Value(vals[0]?), Arg::Value(what)],
                 n,
             )?;
-            // The label is the word; the `Secret` is a holder when the word is not zero.
             return match binding == binding::SECRET_RIGHT {
                 true => self.optional_handle(word, result, n),
                 false => Some(Some(word)),
@@ -205,7 +201,6 @@ impl Cx<'_, '_, '_> {
         }
         if let Some(kind @ (0..=9 | 13..=17)) = binding::SEAT_RIGHT.checked_sub(binding) {
             let integer = Ty::Scalar(Scalar::U64);
-            // 9 is a launch credential right by its label; 16 and 17 name a fork transfer.
             let index = if matches!(kind, 3 | 4 | 7 | 8 | 9 | 16 | 17) {
                 vals[0]?
             } else {

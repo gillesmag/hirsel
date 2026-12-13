@@ -1,4 +1,4 @@
-// LANG-7, LANG-12 (Q33): with no expected type a variant names the one type at its lookup
+// LANG-7, LANG-12: with no expected type a variant names the one type at its lookup
 // level that declares it, its type arguments fixed by its payloads alone; of two operands the left
 // gives the right its expected type (LANG-21), so `v == None` is typed and `None == v` not.
 // expect: refuse LANG-12 at 8:21
