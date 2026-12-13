@@ -199,9 +199,8 @@ def core_gates(out, call, Raw, reads, fixture_deps, test_sizes, special_requests
                             data=Raw('glob(["core/core/**", "core/std/**", "core/programs/hirsel.hcfg", "core/programs/hirsel.lock", "core/programs/**/hirsel.hcfg", "core/programs/**/*.hirsel", "core/programs/ffi_laws/**", "core/programs/wasm_laws/**"])')))
     out.append("\n" + call("hirsel_script_test", name="core-fleet-handoff-seed-9272",
                             script="tools/tests/fleet_handoff.py", host=True,
-                            args=["buck-out/tmp/cargo-bin-exe/core-fleet-handoff-seed-9272/hirsel"],
-                            bin_exes={"hirsel": "//:hirsel-cli-bin-hirsel"},
-                            files_env={"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic"},
+                            files_env={"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",
+                                       "HIRSEL_RUNNER_TEST_INSTALL": "//:runner-places-test-install"},
                             extra_env={"HIRSEL_MEMORY_LIMIT": "4G"},
                             data=Raw('glob(["core/core/**", "core/std/**", "core/vendor/**", "core/programs/**/hirsel.hcfg", "core/programs/**/*.hirsel", "core/programs/hirsel.lock"])')))
     out.append("\n" + call("hirsel_script_test", name="core-fleet-n3-prefix-sweep",

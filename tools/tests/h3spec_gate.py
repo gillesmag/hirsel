@@ -53,6 +53,14 @@ CA_NEGATIVE_CONTROL = 'HTTP/3 servers/MUST accept TE with trailers [HTTP/3 4.2]'
 REAL_REDS = {}
 RED_RUNS = 20
 
+# h3spec's client logs a connection's ALPN and addresses only when its TLS handshake callback ends
+# (quic Network/QUIC/Handshake.hs `done`), after 1-RTT is ready and the case has begun sending. A
+# server that closes the connection at once with the case's error can end it before that log, most
+# often on a loaded host: the case still ran, over 1-RTT, but its trace has no block. Such a case
+# runs again alone against a fresh fixture, up to EVIDENCE_RUNS times, until a run shows the block;
+# that run must give the same result and the same `h3` and `127.0.0.1:<port>` evidence.
+EVIDENCE_RUNS = 5
+
 GROUPS = ('QUIC servers', 'HTTP/3 servers')
 CASE_RE = re.compile(r'^  (\S.*) \[([✔✘‐])\]$')
 SUMMARY_RE = re.compile(r'^(\d+) examples?, (\d+) failures?(?:, (\d+) pending)?$')
@@ -94,10 +102,31 @@ def parse_h3spec_stdout(stdout):
     return results, traces
 
 
-def evaluate(results, skipped, expected_failed, *, traces=None, port=None):
+def connection_evidence(case, lines, port):
+    """Violations of `case` negotiating ALPN `h3` against `127.0.0.1:<port>` in its trace `lines`."""
+    errors = []
+    alpns = [m.group(1) for line in lines if (m := ALPN_RE.match(line))]
+    if alpns != ['h3']:
+        errors.append(f'{case}: expected ALPN [\'h3\'], got {alpns!r}')
+    if port is not None:
+        addrs = [m.group(1) for line in lines if (m := REMOTE_ADDR_RE.match(line))]
+        if addrs != [f'127.0.0.1:{port}']:
+            errors.append(f'{case}: expected Remote SockAddr [{f"127.0.0.1:{port}"!r}], got {addrs!r}')
+    return errors
+
+
+def unlogged(results, traces):
+    """HTTP/3 cases whose trace has no connection block at all (see EVIDENCE_RUNS)."""
+    return sorted(case for case in results if case.startswith('HTTP/3 servers/')
+                  and not any(ALPN_RE.match(line) or REMOTE_ADDR_RE.match(line)
+                              for line in traces.get(case, ())))
+
+
+def evaluate(results, skipped, expected_failed, *, traces=None, port=None, rerun=frozenset()):
     """Violations of the exact contract: H3SPEC_CASES - len(skipped) cases executed, none pending,
     the failures exactly `expected_failed` with their required wire close evidence, and every
-    HTTP/3 case negotiating ALPN `h3` against `127.0.0.1:<port>`."""
+    HTTP/3 case negotiating ALPN `h3` against `127.0.0.1:<port>`; the connection evidence of a
+    case in `rerun` is checked by its own run (rerun_evidence) instead."""
     errors = []
     expected_executed = H3SPEC_CASES - len(skipped)
     if len(results) != expected_executed:
@@ -116,17 +145,34 @@ def evaluate(results, skipped, expected_failed, *, traces=None, port=None):
         for case, required_close in sorted(expected_failed.items()):
             if case in failed and not any(required_close in line for line in traces.get(case, ())):
                 errors.append(f'{case}: missing required close evidence {required_close!r}')
-        expected_addr = f'127.0.0.1:{port}' if port is not None else None
-        for case in sorted(c for c in results if c.startswith('HTTP/3 servers/')):
-            lines = traces.get(case, ())
-            alpns = [m.group(1) for line in lines if (m := ALPN_RE.match(line))]
-            if alpns != ['h3']:
-                errors.append(f'{case}: expected ALPN [\'h3\'], got {alpns!r}')
-            if expected_addr is not None:
-                addrs = [m.group(1) for line in lines if (m := REMOTE_ADDR_RE.match(line))]
-                if addrs != [expected_addr]:
-                    errors.append(f'{case}: expected Remote SockAddr [{expected_addr!r}], got {addrs!r}')
+        for case in sorted(c for c in results if c.startswith('HTTP/3 servers/') and c not in rerun):
+            errors.extend(connection_evidence(case, traces.get(case, ()), port))
     return errors
+
+
+def rerun_evidence(server, h3spec, hq, out, case, result, expected_failed):
+    """Run `case` alone against fresh fixtures until a run logs its connection block; violations of
+    that run giving `result`, its required close evidence, and the `h3` and address evidence."""
+    for _ in range(EVIDENCE_RUNS):
+        process, port = start_listening(server, 'server-h3spec', '1', stderr=subprocess.DEVNULL)
+        try:
+            _, stdout, _ = run_h3spec(h3spec, port, hq, out, ['-m', f'/{case}/'])
+        finally:
+            stop_process(process)
+        try:
+            results, traces = parse_h3spec_stdout(stdout)
+        except ValueError as error:
+            return [f'{case}: evidence run: {error}']
+        if results != {case: result}:
+            return [f'{case}: evidence run gave {results}, the full run {result!r}']
+        lines = traces[case]
+        if unlogged(results, traces):
+            continue
+        errors = connection_evidence(case, lines, port)
+        if case in expected_failed and not any(expected_failed[case] in line for line in lines):
+            errors.append(f'{case}: evidence run missing required close evidence {expected_failed[case]!r}')
+        return errors
+    return [f'{case}: no connection block in the full run or {EVIDENCE_RUNS} runs alone']
 
 
 def build(compiler, runtime, cc, out):
@@ -226,18 +272,24 @@ def main():
             _, stdout, stderr = run_h3spec(h3spec, port, hq, out, selection)
         finally:
             stop_process(process)
-    print(stdout[-6000:])
-    try:
-        results, traces = parse_h3spec_stdout(stdout)
-    except ValueError as error:
-        print(stderr[-4000:])
-        print(f'{label}: FAILED ({error})')
-        return 1
+        print(stdout[-6000:])
+        try:
+            results, traces = parse_h3spec_stdout(stdout)
+        except ValueError as error:
+            print(stderr[-4000:])
+            print(f'{label}: FAILED ({error})')
+            return 1
+        rerun = unlogged(results, traces)
+        violations = [error for case in rerun
+                      for error in rerun_evidence(server, h3spec, hq, out, case, results[case],
+                                                  UPSTREAM_H3SPEC_0_1_15_BUGS)]
     passed = sum(r == '✔' for r in results.values())
     print(f'{label}: {len(results)} executed, {passed} passed, {len(results) - passed} failed or pending '
           f'(expected upstream h3spec 0.1.15 failures: {len(UPSTREAM_H3SPEC_0_1_15_BUGS)}; '
-          f'real reds run by their own targets: {len(skipped)}; negative CA control: TLSUnknownCa)')
-    violations = evaluate(results, skipped, UPSTREAM_H3SPEC_0_1_15_BUGS, traces=traces, port=port)
+          f'real reds run by their own targets: {len(skipped)}; negative CA control: TLSUnknownCa; '
+          f'connection evidence from runs alone: {len(rerun)})')
+    violations = evaluate(results, skipped, UPSTREAM_H3SPEC_0_1_15_BUGS, traces=traces, port=port,
+                          rerun=frozenset(rerun)) + violations
     if violations:
         print(stderr[-4000:])
         for violation in violations:

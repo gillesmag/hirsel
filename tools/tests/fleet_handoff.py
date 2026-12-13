@@ -14,8 +14,9 @@ SUMMARY = dict(passed=1, failed=0, timed_out=0, cached=0, not_run=0)
 
 
 def main():
+    # The law launches Places, so it runs the installation that ships the places harness.
     command = [
-        sys.argv[1], "test", "core/programs/fleet", "--libraries", "core",
+        str(Path(os.environ["HIRSEL_RUNNER_TEST_INSTALL"]) / "hirsel"), "test", "core/programs/fleet", "--libraries", "core",
         "--runtime", os.environ["HIRSEL_CORE_RT_ARCHIVE"],
         "--cc", str(Path(os.environ["LLVM_SYS_231_PREFIX"]) / "bin/clang"),
         "--backend", "cranelift", "--exact", LAW, "--seed", str(SEED),
