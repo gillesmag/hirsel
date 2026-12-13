@@ -448,3 +448,56 @@ fn lost_failure_status_is_refused() -> Result[(), ()] {
     assert(direct_check.plan(b, p) == Error(direct_check.Status(block: stub, op: 0)))
     Ok(())
 }
+
+@test
+fn unchecked_multiply_is_refused() -> Result[(), ()] {
+    let b = load(
+        #|graph v1
+        #|values 2
+        #|b0(v0):
+        #|  v1 = mul v0, v0 fail b1
+        #|  return v1
+        #|b1:
+        #|  propagate
+        #|
+        ,
+    )
+    let mut p = plan_of(b)
+    let body = block_of_kind(p, machine.Body(block: 0))
+    let mut at = 0u64
+    for j in 0u64 .. list.len(p.blocks[body].ops) {
+        match p.blocks[body].ops[j] {
+            machine.Branch(cond: machine.Overflow, ..) => {
+                at = j
+            }
+            _ => {}
+        }
+    }
+    assert(at != 0)
+    p.blocks[body].ops = without(p.blocks[body].ops, at)
+    assert(direct_check.plan(b, p) == Error(direct_check.FailEdge(inst: 0)))
+    Ok(())
+}
+
+@test
+fn parameter_of_an_empty_block_interferes_with_names_live_through_it() -> Result[(), ()] {
+    // v0 is live through b1, which has no instructions, while b1's parameter v2 is
+    // live; sharing a home would make b2 return v2 in place of v0.
+    let b = load(
+        #|graph v1
+        #|values 3
+        #|b0(v0):
+        #|  v1 = const 0
+        #|  jump b1(v1)
+        #|b1(v2):
+        #|  branch v2, b2, b3
+        #|b2:
+        #|  return v0
+        #|b3:
+        #|  return v2
+        #|
+        ,
+    )
+    assert(direct_check.plan(b, plan_of(b)) == Ok(()))
+    Ok(())
+}

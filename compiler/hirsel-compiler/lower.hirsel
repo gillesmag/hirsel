@@ -18,7 +18,6 @@ type Lower {
     pool: List[ir.ValueId],
     args: List[ir.Arg],
     locals: List[ir.ValueId],
-    // The block instructions go to, or none after a return.
     cur: Option[u32],
     fail: Option[ir.BlockId]
 }
@@ -112,8 +111,6 @@ fn compare(mut l: Lower, op: ir.CompareOp, a: ir.ValueId, b: ir.ValueId) -> ir.V
     r
 }
 
-// Jump from the current block to `join`, made on first use with one parameter when
-// `valued`, passing `v`.
 fn reach(mut l: Lower, mut join: Option[u32], valued: bool, v: Option[ir.ValueId]) {
     if l.cur == None {
         return
@@ -121,12 +118,27 @@ fn reach(mut l: Lower, mut join: Option[u32], valued: bool, v: Option[ir.ValueId
     let target = match join {
         Some(j) => j,
         None => {
-            let j = block(mut l, if valued { 1 } else { 0 })
+            let j = block(
+                mut l,
+                if valued {
+                    1
+                } else {
+                    0
+                },
+            )
             join = Some(j)
             j
         }
     }
-    let e = edge(mut l, target, if valued { v } else { None })
+    let e = edge(
+        mut l,
+        target,
+        if valued {
+            v
+        } else {
+            None
+        },
+    )
     close(mut l, ir.Jump(e))
 }
 
@@ -134,7 +146,11 @@ fn enter(mut l: Lower, join: Option[u32], valued: bool) -> Option[ir.ValueId] {
     match join {
         Some(j) => {
             l.cur = Some(j)
-            if valued { Some(param(l, j)) } else { None }
+            if valued {
+                Some(param(l, j))
+            } else {
+                None
+            }
         }
         None => {
             l.cur = None
@@ -150,7 +166,6 @@ fn some(v: Option[ir.ValueId]) -> ir.ValueId {
     }
 }
 
-// The value of `e`, or none when it is `()` or does not complete.
 fn expr(
     m: source.syntax.Module,
     c: check.Checked,
@@ -236,7 +251,14 @@ fn expr(
                 ir.CallRow(
                     callee: ir.Direct(c.target[at]),
                     args: ir.Range(start: start, len: args.len),
-                    results: ir.Range(start: results, len: if valued { 1 } else { 0 }),
+                    results: ir.Range(
+                        start: results,
+                        len: if valued {
+                            1
+                        } else {
+                            0
+                        },
+                    ),
                     fail: Some(f),
                 ),
             )
@@ -325,7 +347,6 @@ fn ret(mut l: Lower, r: Option[ir.ValueId]) {
     close(mut l, ir.Return(ir.Range(start: start, len: len)))
 }
 
-// `a && b` or `a || b`: the right operand runs only when the left one does not decide.
 fn logic(
     m: source.syntax.Module,
     c: check.Checked,
@@ -338,7 +359,14 @@ fn logic(
     if l.cur == None {
         return x
     }
-    let decided = constant(mut l, if and { 0 } else { 1 })
+    let decided = constant(
+        mut l,
+        if and {
+            0
+        } else {
+            1
+        },
+    )
     let right = block(mut l, 0)
     let join = block(mut l, 1)
     let er = edge(mut l, right, None)

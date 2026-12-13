@@ -39,15 +39,7 @@ pub const R15: u8 = 15
 pub type Loc: key = Reg(u8) | Slot(u64)
 
 // The signed conditions (`Less` .. `GreaterEq`) read the flags a `Cmp` leaves.
-pub type Cond: key =
-    Overflow
-    | Below
-    | NonZero
-    | Equal
-    | Less
-    | LessEq
-    | Greater
-    | GreaterEq
+pub type Cond: key = Overflow | Below | NonZero | Equal | Less | LessEq | Greater | GreaterEq
 
 pub type ArithOp: key = Add | Sub | Mul
 

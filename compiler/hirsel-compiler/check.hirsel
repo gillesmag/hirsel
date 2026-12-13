@@ -138,8 +138,6 @@ fn token_of(m: source.syntax.Module, e: source.syntax.ExprId) -> u32 {
     }
 }
 
-// A literal operand: an unsuffixed number, or `-`, a binary operator or parentheses over
-// literal operands only. It has no type of its own.
 fn literal_operand(m: source.syntax.Module, e: source.syntax.ExprId) -> bool {
     match source.syntax.expr(m, e) {
         Literal(token: t) => {
@@ -147,9 +145,12 @@ fn literal_operand(m: source.syntax.Module, e: source.syntax.ExprId) -> bool {
             k.kind == source.lex.INTEGER && source.number.suffix_type(m.source, k.span) == 0
         }
         Unary(op: op, operand: x, ..) => op == source.syntax.NEG && literal_operand(m, x),
-        Binary(op: op, left: l, right: r, ..) => op <= source.syntax.SUB && literal_operand(
-            m, l,
-        ) && literal_operand(m, r),
+        Binary(
+            op: op,
+            left: l,
+            right: r,
+            ..,
+        ) => op <= source.syntax.SUB && literal_operand(m, l) && literal_operand(m, r),
         _ => false,
     }
 }
@@ -172,12 +173,7 @@ fn word(x: i64) -> u64 {
     int.truncate(x)
 }
 
-// The value of an INTEGER token at `i64`, negated when `negative`.
-fn integer(
-    m: source.syntax.Module,
-    t: u32,
-    negative: bool,
-) -> Result[u64, Refusal] {
+fn integer(m: source.syntax.Module, t: u32, negative: bool) -> Result[u64, Refusal] {
     let k = source.syntax.token(m, t)
     let ty = source.number.suffix_type(m.source, k.span)
     if ty != 0 && ty != source.number.I64 {
@@ -193,7 +189,6 @@ fn out_of_range(m: source.syntax.Module, t: u32) -> Result[u64, Refusal] {
     Error(refuse(m, t, "literal out of range for i64"))
 }
 
-// Evaluate a literal operand at `i64` as the run-time operators would.
 fn evaluate(m: source.syntax.Module, e: source.syntax.ExprId) -> Result[u64, Refusal] {
     match source.syntax.expr(m, e) {
         Literal(token: t) => integer(m, t, false),
@@ -239,7 +234,6 @@ fn mark_literal(mut c: Ctx, m: source.syntax.Module, e: source.syntax.ExprId) {
     }
 }
 
-// Type `e` against `want` (NO_TYPE when the context gives none) and return its type.
 fn expr(
     m: source.syntax.Module,
     mut c: Ctx,
@@ -259,7 +253,15 @@ fn expr(
         Literal(token: t) => {
             let k = source.syntax.token(m, t)
             if k.kind == source.lex.BOOL {
-                fold(mut c, e, if spelled(m, t, "true") { 1 } else { 0 })
+                fold(
+                    mut c,
+                    e,
+                    if spelled(m, t, "true") {
+                        1
+                    } else {
+                        0
+                    },
+                )
                 BOOL
             } else {
                 let v = integer(m, t, false)?
@@ -295,20 +297,21 @@ fn expr(
             match n {
                 Some(other) => {
                     let a = expr(m, mut c, y, want)?
-                    let next = if want != NO_TYPE || a == NEVER { want } else { a }
+                    let next = if want != NO_TYPE || a == NEVER {
+                        want
+                    } else {
+                        a
+                    }
                     let b = expr(m, mut c, other, next)?
                     if a == NEVER {
                         b
                     } else if b == NEVER || a == b {
                         a
                     } else {
-                        return Error(
-                            refuse(
-                                m,
-                                t,
-                                "branches differ: \(type_text(a)) and \(type_text(b))",
-                            ),
-                        )
+                        return Error(refuse(
+                            m,
+                            t, "branches differ: \(type_text(a)) and \(type_text(b))",
+                        ))
                     }
                 }
                 None => {
@@ -334,18 +337,14 @@ fn expr(
         }
     }
     if want != NO_TYPE && got != want && got != NEVER {
-        return Error(
-            refuse(
-                m,
-                token_of(m, e),
-                "expected \(type_text(want)), found \(type_text(got))",
-            ),
-        )
+        return Error(refuse(
+            m,
+            token_of(m, e), "expected \(type_text(want)), found \(type_text(got))",
+        ))
     }
     Ok(set(mut c, e, got))
 }
 
-// An operand that must have type `want`.
 fn operand(
     m: source.syntax.Module,
     mut c: Ctx,
@@ -388,11 +387,28 @@ fn binary(
     let operands = if lit_l && !lit_r {
         let b = expr(m, mut c, r, NO_TYPE)?
         let a = expr(m, mut c, l, b)?
-        if a == NEVER { b } else { a }
+        if a == NEVER {
+            b
+        } else {
+            a
+        }
     } else {
         let a = expr(m, mut c, l, NO_TYPE)?
-        let b = expr(m, mut c, r, if a == NEVER { NO_TYPE } else { a })?
-        if a == NEVER { b } else { a }
+        let b = expr(
+            m,
+            mut c,
+            r,
+            if a == NEVER {
+                NO_TYPE
+            } else {
+                a
+            },
+        )?
+        if a == NEVER {
+            b
+        } else {
+            a
+        }
     }
     if operands == NEVER {
         return Ok(NEVER)
@@ -404,7 +420,13 @@ fn binary(
     } else if operands != I64 && operands != BOOL {
         return Error(refuse(m, t, "equality needs i64 or bool operands"))
     }
-    Ok(if arith { I64 } else { BOOL })
+    Ok(
+        if arith {
+            I64
+        } else {
+            BOOL
+        },
+    )
 }
 
 fn call(
@@ -469,20 +491,21 @@ fn block(
                 if got == NEVER {
                     diverges = true
                 } else if got != UNIT {
-                    return Error(
-                        refuse(
-                            m,
-                            token_of(m, x),
-                            "a statement's value must be (), found \(type_text(got))",
-                        ),
-                    )
+                    return Error(refuse(
+                        m,
+                        token_of(m, x), "a statement's value must be (), found \(type_text(got))",
+                    ))
                 }
             }
         }
     }
     let out = match tail {
         Some(x) => expr(m, mut c, x, want)?,
-        None => if diverges { NEVER } else { UNIT },
+        None => if diverges {
+            NEVER
+        } else {
+            UNIT
+        },
     }
     list.truncate(mut c.scope.names, mark)
     list.truncate(mut c.scope.locals, mark)

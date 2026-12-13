@@ -254,9 +254,17 @@ fn binary_op(p: Parser, level: u64) -> Option[u8] {
     let s = t.span
     let src = view p.src
     if level == 1 {
-        if lex.spelled(src, s, "||") { Some(OR) } else { None }
+        if lex.spelled(src, s, "||") {
+            Some(OR)
+        } else {
+            None
+        }
     } else if level == 2 {
-        if lex.spelled(src, s, "&&") { Some(AND) } else { None }
+        if lex.spelled(src, s, "&&") {
+            Some(AND)
+        } else {
+            None
+        }
     } else if level == 3 {
         if lex.spelled(src, s, "==") {
             Some(EQ)
@@ -274,11 +282,23 @@ fn binary_op(p: Parser, level: u64) -> Option[u8] {
             None
         }
     } else if level == 4 {
-        if lex.spelled(src, s, "|") { Some(BIT_OR) } else { None }
+        if lex.spelled(src, s, "|") {
+            Some(BIT_OR)
+        } else {
+            None
+        }
     } else if level == 5 {
-        if lex.spelled(src, s, "^") { Some(BIT_XOR) } else { None }
+        if lex.spelled(src, s, "^") {
+            Some(BIT_XOR)
+        } else {
+            None
+        }
     } else if level == 6 {
-        if lex.spelled(src, s, "&") { Some(BIT_AND) } else { None }
+        if lex.spelled(src, s, "&") {
+            Some(BIT_AND)
+        } else {
+            None
+        }
     } else if level == 7 {
         if lex.spelled(src, s, "<<") {
             Some(SHL)
@@ -288,7 +308,11 @@ fn binary_op(p: Parser, level: u64) -> Option[u8] {
             None
         }
     } else if level == 8 {
-        if lex.spelled(src, s, "+") { Some(ADD) } else { None }
+        if lex.spelled(src, s, "+") {
+            Some(ADD)
+        } else {
+            None
+        }
     } else if lex.spelled(src, s, "*") {
         Some(MUL)
     } else if lex.spelled(src, s, "/") {
@@ -347,9 +371,11 @@ fn unary(mut p: Parser) -> Result[ExprId, Fault] {
 
 fn postfix(mut p: Parser) -> Result[ExprId, Fault] {
     let e = primary(mut p)?
-    if kind_is(p, lex.DOT) || kind_is(p, lex.LBRACKET) || operator_is(p, "?") || operator_is(
-        p, "?=>",
-    ) || operator_is(p, "::") {
+    if kind_is(p, lex.DOT)
+        || kind_is(p, lex.LBRACKET)
+        || operator_is(p, "?")
+        || operator_is(p, "?=>")
+        || operator_is(p, "::") {
         return Error(refuse(p, UNSUPPORTED))
     }
     if kind_is(p, lex.LPAREN) && !starts_line(p) {
@@ -366,9 +392,10 @@ fn call_args(mut p: Parser, callee: u32) -> Result[ExprId, Fault] {
         if k.kind == lex.IDENT && p.toks[p.at + 1].kind == lex.COLON {
             return Error(refuse(p, UNSUPPORTED))
         }
-        if keyword_is(p, "mut") || keyword_is(p, "take") || keyword_is(p, "view") || keyword_is(
-            p, "copy",
-        ) {
+        if keyword_is(p, "mut")
+            || keyword_is(p, "take")
+            || keyword_is(p, "view")
+            || keyword_is(p, "copy") {
             return Error(refuse(p, UNSUPPORTED))
         }
         list.push(mut items, expression(mut p)?)
@@ -517,9 +544,13 @@ fn block(mut p: Parser) -> Result[ExprId, Fault] {
             line_end(p)?
             continue
         }
-        if keyword_is(p, "loop") || keyword_is(p, "while") || keyword_is(p, "for") || keyword_is(
-            p, "match",
-        ) || keyword_is(p, "fn") || keyword_is(p, "const") || keyword_is(p, "type") {
+        if keyword_is(p, "loop")
+            || keyword_is(p, "while")
+            || keyword_is(p, "for")
+            || keyword_is(p, "match")
+            || keyword_is(p, "fn")
+            || keyword_is(p, "const")
+            || keyword_is(p, "type") {
             return Error(refuse(p, UNSUPPORTED))
         }
         let e = expression(mut p)?

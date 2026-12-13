@@ -12,9 +12,43 @@ pub const START: u32 = 1
 // call f<entry>; test rdx, rdx; jne fail; mov rdi, rax; mov eax, 231; syscall;
 // fail: mov rdi, rdx; mov eax, 231; syscall.
 fn start(entry: u32) -> member.Member {
-    let code: List[u8] = [
-        0xE8u8, 0, 0, 0, 0, 0x48, 0x85, 0xD2, 0x0F, 0x85, 10, 0, 0, 0, 0x48, 0x89, 0xC7, 0xB8,
-        0xE7, 0, 0, 0, 0x0F, 0x05, 0x48, 0x89, 0xD7, 0xB8, 0xE7, 0, 0, 0, 0x0F, 0x05,
+    let code: List[
+        u8,
+    ] = [
+        0xE8u8,
+        0,
+        0,
+        0,
+        0,
+        0x48,
+        0x85,
+        0xD2,
+        0x0F,
+        0x85,
+        10,
+        0,
+        0,
+        0,
+        0x48,
+        0x89,
+        0xC7,
+        0xB8,
+        0xE7,
+        0,
+        0,
+        0,
+        0x0F,
+        0x05,
+        0x48,
+        0x89,
+        0xD7,
+        0xB8,
+        0xE7,
+        0,
+        0,
+        0,
+        0x0F,
+        0x05,
     ]
     let len = list.len(code)
     member.Member(
@@ -73,12 +107,31 @@ pub fn bodies(m: source.syntax.Module, c: check.Checked) -> List[ir.Body] {
     out
 }
 
+fn fault_text(f: direct_check.CheckFault) -> String {
+    match f {
+        direct_check.Shape(block: b, op: o) => "shape at block \(b) op \(o)",
+        direct_check.Contents(
+            block: b,
+            op: o,
+            want: w,
+            have: h,
+        ) => "block \(b) op \(o) wants name \(w), has \(h)",
+        direct_check.EdgeArgument(edge: e, param: p, have: h) => "edge \(e) param \(p) has \(h)",
+        direct_check.Status(block: b, op: o) => "status at block \(b) op \(o)",
+        direct_check.Operands(inst: k) => "operands of i\(k)",
+        direct_check.FailEdge(inst: k) => "failure transfer of i\(k)",
+        direct_check.Result(block: b, op: o) => "result at block \(b) op \(o)",
+        direct_check.NoFixpoint => "no fixpoint",
+    }
+}
+
 fn compile(b: ir.Body, id: u32) -> Result[member.Member, String] {
     let Ok(take plan) = direct.select(b) else {
         return Error("f\(id): selection refused")
     }
-    if direct_check.plan(b, plan) != Ok(()) {
-        return Error("f\(id): plan check refused")
+    match direct_check.plan(b, plan) {
+        Ok(()) => {}
+        Error(f) => return Error("f\(id): plan check refused: \(fault_text(f))"),
     }
     let Ok(take m) = x86_64.encode(plan, id, 0) else {
         return Error("f\(id): encoding refused")

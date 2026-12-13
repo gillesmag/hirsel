@@ -76,7 +76,7 @@ fn mark(mut m: List[bool], n: u64, x: u64, y: u64) {
 
 // Names whose values exist at once: every pair live after one instruction, each
 // result with everything live after it, and each block's parameters with each other
-// and with what the block keeps live.
+// and with every name live on entry to the block or after one of its instructions.
 fn interference(b: ir.Body, live: liveness.Live) -> List[bool] {
     let n = live.names
     let mut m: List[bool] = list.new()
@@ -108,6 +108,11 @@ fn interference(b: ir.Body, live: liveness.Live) -> List[bool] {
         let blk = b.blocks[t]
         list.clear(mut set)
         ir.terminator_uses(b, t, mut set)
+        for x in 0u64 .. n {
+            if liveness.has(live.entry, t * live.words, x) {
+                list.push(mut set, x)
+            }
+        }
         for k in int.widen(blk.insts.start) .. ir.end(blk.insts) {
             let Some(base) = liveness.row_of(live, k) else {
                 continue

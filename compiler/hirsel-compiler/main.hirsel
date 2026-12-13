@@ -86,15 +86,17 @@ fn source_mode(take raw: Bytes, mode: String, out: Stdout, err: Stderr) -> Resul
         let _ = stderr.write(err, "unknown mode `\(mode)`: expected check, lower or native\n")
         return Error(Exit(status: 64))
     }
+    let text = clone(raw)
     let m = match source.syntax.read(take raw, 16777216) {
         Ok(take m) => m,
         Error(source.syntax.Lexical(r)) => {
-            let _ = stderr.write(err, "lexical refusal \(r.code)\n")
+            let at = position(text, int.widen(r.span.start))
+            let _ = stderr.write(err, "\(at): lexical refusal \(r.code)\n")
             return Error(Exit(status: 65))
         }
         Error(source.syntax.Syntax(code: code, span: span)) => {
-            let _ = stderr.write(err, "syntax refusal: \(source.syntax.fault_text(code))\n")
-            let _ = span
+            let at = position(text, int.widen(span.start))
+            let _ = stderr.write(err, "\(at): \(source.syntax.fault_text(code))\n")
             return Error(Exit(status: 65))
         }
     }
