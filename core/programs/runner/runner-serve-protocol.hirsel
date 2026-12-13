@@ -719,7 +719,8 @@ type ServeToHead: cross =
     | CrossHoldReaderCapture(Bytes)
     | CrossBindAsk(u64, u64, Option[Bytes], Caller, bool, Option[store.Position])
     | CrossWatchProbeAsk(u64, Bytes)
-    | CrossGrantedCallAsk(u64, u64, u64, Caller, Bytes, Bytes, StreamId, u64, u64)
+    | CrossSwitchGrants(u64, u64, core.Client[core.Client[()]])
+    | CrossGrantedCallAsk(u64, u64, u64, u64, Caller, Bytes, Bytes, StreamId, u64, u64)
 
 type CrossPubIn: cross =
     CrossPubJoin(u64, Option[Bytes])
@@ -1343,3 +1344,22 @@ fn pre_issue_queue_deliveries(
     }
     Ok(())
 }
+
+// The generation control port is typed by the Place, unlike the common ServeControl
+// inbox. Only the candidate's static registration and launch data cross. Serve
+// returns a fresh publication port after it has built the allocator. Closing that
+// port without publishing aborts exactly that candidate.
+type PrepareSessions[G: send, H: shareable + inert + send]: cross {
+    place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
+    generation: u64,
+    target: String,
+    deployment: Bytes,
+    reply: core.Client[Option[core.Client[RegenerateSessions]]],
+}
+
+type RegenerateSessions: cross {
+    retired: u64,
+    applied: core.Client[()],
+}
+
+type GenerationPort[G: send, H: shareable + inert + send] = core.Client[PrepareSessions[G, H]]

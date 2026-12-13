@@ -1105,6 +1105,7 @@ fn wire_start_granted[G: send](
         ) = conn.try_send(
             port.to_head,
             CrossGrantedCallAsk(
+                s.seat.place_generation,
                 port.row_id,
                 req_id,
                 generation,

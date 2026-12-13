@@ -1779,8 +1779,9 @@ fn report_serve_start_error(
 
 // Entry point for the dedicated Serve Unit (`task.spawn_unit`).
 fn run_serve_unit[G: send, H: shareable + inert + send](
-    take start: ServeUnitStart[G, H],
+    take input: (ServeUnitStart[G, H], Option[core.Client[GenerationPort[G, H]]]),
 ) -> ServeUnitExit waits {
+    let (take start, take generations) = take input
     let n_place = start.n_place
     let reg = match placed(start.place, n_place) {
         Ok(take r) => take r,
@@ -1805,14 +1806,31 @@ fn run_serve_unit[G: send, H: shareable + inert + send](
         Ok(take prepared) => take prepared,
         Error((take tail, take problem)) => return abort_serve_tail(take tail, take problem),
     }
-    let no_pool: Option[Sender[SessionPool[WireSession[G]]]] = None
+    let mut control: Option[Task[()]] = None
+    let mut announce: Option[Sender[SessionPool[WireSession[G]]]] = None
+    if let Some(take ready) = take generations {
+        let (
+            take worker,
+            take to,
+        ) = start_generation_control(
+            seed.transport.tasks,
+            n_place,
+            conn.client(seed.port_seed.to_head),
+            take ready,
+        )
+        control = Some(take worker)
+        announce = Some(take to)
+    }
     let served = run_serve_core(
         take seed,
         events_enabled,
         take allocator,
-        take no_pool,
+        take announce,
         no_front_holds,
     )
+    if let Some(take running) = take control {
+        let _ = task.cancel_join(take running)
+    }
     stop_serve_relays(take relays)
     finalize_serve_exit(take tail, take served, None)
 }

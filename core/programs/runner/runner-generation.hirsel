@@ -17,6 +17,32 @@ type SessionGeneration[G: send]: send {
     deployment: Arc[Bytes],
 }
 
+type SessionSwitch[
+    G: send,
+]: send =
+    LocalSessions(SessionGeneration[G])
+    | UnitSessions(core.Client[RegenerateSessions], Sender[UnitPublication])
+
+// Publisher must remain available while ingress drains older requests and
+// the Front orders the cut. The stage task carries the acknowledgement.
+type UnitPublication: send {
+    publish: core.Client[RegenerateSessions],
+    retired: u64,
+    applied: Sender[()],
+}
+
+type StagePool[
+    G: send,
+    H: shareable + inert + send,
+]: send =
+    LocalPool(SessionPool[WireSession[G]])
+    | RemotePool(UnitPool[G, H], Sender[UnitPublication])
+
+type UnitPool[G: send, H: shareable + inert + send]: send {
+    prepare: GenerationPort[G, H],
+    grants: Sender[Registry[G, H]],
+}
+
 // Asks the serving task to stop the installed workers and waits until it has; a serving
 // task that is gone runs none.
 fn stop_generation_workers[G: send](pool: SessionPool[WireSession[G]]) waits {
@@ -29,7 +55,8 @@ fn stop_generation_workers[G: send](pool: SessionPool[WireSession[G]]) waits {
 type StagedGeneration[G: send, H: shareable + inert + send]: send {
     head: Registry[G, H],
     publisher: Registry[G, H],
-    sessions: Option[SessionGeneration[G]],
+    sessions: Option[SessionSwitch[G]],
+    grants: Option[(Sender[Registry[G, H]], Registry[G, H])],
     // The handle the host's registration names this generation by.
     handle: u64,
     // Its session registration's seed, for the app HTTP front's projection.
@@ -65,7 +92,7 @@ type Generations[G: send, H: shareable + inert + send, A: send]: send {
 // releases its handle, and the host then reaps its table.
 type GenerationRetire[G: send]: send {
     handle: u64,
-    sessions: Option[SessionGeneration[G]],
+    sessions: Option[SessionSwitch[G]],
     applied: Sender[()],
 }
 
@@ -89,20 +116,28 @@ fn retire_generation[G: send](take retire: GenerationRetire[G]) waits {
     let GenerationRetire(handle, sessions: take serving, applied: take applied) = take retire
     match take serving {
         Some(
-            SessionGeneration(
-                pool: take pool,
-                allocate: take allocate,
-                generation,
-                deployment: take deployment,
+            LocalSessions(
+                SessionGeneration(
+                    pool: take pool,
+                    allocate: take allocate,
+                    generation,
+                    deployment: take deployment,
+                ),
             ),
         ) => regenerate_sessions(
             pool,
             take allocate,
             generation,
-            handle,
+            LocalRetire(handle),
             take deployment,
             take applied,
         ),
+        Some(UnitSessions(take publish, take stage)) => {
+            let _ = channel.send(
+                stage,
+                UnitPublication(publish: take publish, retired: handle, applied: take applied),
+            )
+        },
         None => release_bindings(handle),
     }
 }
@@ -224,6 +259,7 @@ fn switch_generation[G: send, H: shareable + inert + send, A: send](
         head: take reg,
         publisher: take reads,
         sessions: take serving,
+        grants: take grants,
         handle: handle,
         http_seed: take seed,
         expected: expected,
@@ -289,7 +325,7 @@ fn switch_generation[G: send, H: shareable + inert + send, A: send](
             // The replaced generation's installed workers end before the switch is answered:
             // none waits behind this pause to report or call once the host publishes it.
             if option.is_some(http) {
-                if let Some(sessions) = view serving {
+                if let Some(LocalSessions(sessions)) = view serving {
                     stop_generation_workers(sessions.pool)
                 }
             }
@@ -316,6 +352,13 @@ fn switch_generation[G: send, H: shareable + inert + send, A: send](
                 }
                 if let Some(rebind) = ports.http {
                     (rebind.ops.send)(rebind, head.db, http_reg_data(head.r), take plan)?
+                }
+            }
+            // Queue the grant projection before Serve can announce the switch on
+            // its FIFO to ingress. A refused candidate never enters this slot.
+            if let Some((take to, take registry)) = take grants {
+                if let Error(_) = channel.send(to, take registry) {
+                    return Error(Lost)
                 }
             }
             // The head holds nothing of the replaced generation now. The publisher
@@ -377,7 +420,7 @@ type StagePorts[G: send, H: shareable + inert + send]: send {
     assets: Arc[Bytes],
     staged: Sender[Box[StagedGeneration[G, H]]],
     head: Sender[HeadInput],
-    pool: Option[SessionPool[WireSession[G]]],
+    pool: Option[StagePool[G, H]],
     schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
     clock: Clock,
     n_place: u64,
@@ -386,6 +429,7 @@ type StagePorts[G: send, H: shareable + inert + send]: send {
 type StageJob[G: send, H: shareable + inert + send]: send {
     request: Box[StageRequest],
     ports: StagePorts[G, H],
+    publication: Option[Receiver[UnitPublication]],
 }
 
 fn install_refusal(problem: OpenError) -> InstallRefusal {
@@ -465,6 +509,7 @@ fn submit_candidate[G: send, H: shareable + inert + send](
     generation: Inline[u8, 32],
 ) -> Result[(Receiver[Result[u64, GenerationRefusal]], Bytes), HostReply] waits {
     let ServingActivation(
+        place,
         n_place: registered_under,
         handle: handle,
         registries: take registries,
@@ -505,18 +550,39 @@ fn submit_candidate[G: send, H: shareable + inert + send](
     let Ok(take stamp) = generation_stamp(next, n_place, take revision) else {
         return Error(PlaceInstallRefused(InstallIdentity))
     }
-    let Some(take pool) = take serving_pool else {
-        return Error(PlaceRefused("StageBusy"))
-    }
     // Activation versions only grow, so each switched generation gets its own stamp.
-    let deployment = arc.share(launch.release)
+    let next_generation = version + 1u64
     let seed = http_seed(serving, launch.release)
-    let sessions = SessionGeneration(
-        pool: take pool,
-        allocate: wire_allocator_at(take serving, n_place, version + 1u64, Some(take launch)),
-        generation: version + 1u64,
-        deployment: take deployment,
-    )
+    let (
+        take sessions,
+        take grants,
+    ): (
+        SessionSwitch[G],
+        Option[(Sender[Registry[G, H]], Registry[G, H])],
+    ) = match take serving_pool {
+        None => return Error(PlaceRefused("StageBusy")),
+        Some(RemotePool(UnitPool(prepare: take prepare, grants: take grants), take stage)) => {
+            let publish = prepare_unit_sessions(prepare, place, next_generation, launch)?
+            (UnitSessions(take publish, take stage), Some((take grants, take serving)))
+        },
+        Some(LocalPool(take pool)) => {
+            let deployment = arc.share(launch.release)
+            (
+                LocalSessions(SessionGeneration(
+                    pool: take pool,
+                    allocate: wire_allocator_at(
+                        take serving,
+                        n_place,
+                        next_generation,
+                        Some(take launch),
+                    ),
+                    generation: next_generation,
+                    deployment: take deployment,
+                )),
+                None,
+            )
+        },
+    }
     let (
         answer,
         verdict,
@@ -529,6 +595,7 @@ fn submit_candidate[G: send, H: shareable + inert + send](
         head: take next,
         publisher: take reads,
         sessions: Some(take sessions),
+        grants: take grants,
         handle: handle,
         http_seed: take seed,
         expected: expected,
@@ -555,7 +622,7 @@ fn submit_candidate[G: send, H: shareable + inert + send](
 // Takes the registration the host staged on this Execution and stages it. A host
 // that staged nothing fails this task, and the lifecycle reader answers for it.
 fn stage_installed[G: send, H: shareable + inert + send](take job: StageJob[G, H]) -> () waits {
-    let StageJob(request: take asked, ports: take ports) = take job
+    let StageJob(request: take asked, ports: take ports, publication: take publication) = take job
     let StageRequest(
         image: take image,
         store: expected,
@@ -579,4 +646,177 @@ fn stage_installed[G: send, H: shareable + inert + send](take job: StageJob[G, H
         generation,
     )
     let _ = channel.send(answer, take reply)
+    if let Some(take pending) = take publication {
+        if let Ok(take command) = channel.receive(pending) {
+            publish_unit_sessions(take command)
+        }
+    }
+}
+
+fn publish_unit_sessions(take command: UnitPublication) waits {
+    let UnitPublication(publish: take publish, retired, applied: take applied) = take command
+    let (done, ack): (core.Client[()], Inbox[()]) = result.unwrap(conn.new(1u64, bytes 0u64))
+    if let Ok(()) = conn.send(publish, RegenerateSessions(retired, applied: take done)) {
+        if let Ok(()) = conn.receive(ack) {
+            let _ = channel.try_send(applied, ()) // try_send-drop-ok: requester-owned ack
+        }
+    }
+}
+
+fn prepare_unit_sessions[G: send, H: shareable + inert + send](
+    prepare: GenerationPort[G, H],
+    place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
+    generation: u64,
+    launch: WireLaunch,
+) -> Result[core.Client[RegenerateSessions], HostReply] waits {
+    let (
+        reply,
+        ready,
+    ): (
+        core.Client[Option[core.Client[RegenerateSessions]]],
+        Inbox[Option[core.Client[RegenerateSessions]]],
+    ) = conn.new(1u64, bytes 0u64) ?=> |_| PlaceInstallRefused(InstallCapacity)
+    if list.len(string.as_bytes(launch.target)) + list.len(launch.release) > SERVE_CONTROL_BYTES {
+        return Error(PlaceInstallRefused(InstallCapacity))
+    }
+    let request = PrepareSessions(
+        place,
+        generation,
+        target: string.from(launch.target),
+        deployment: clone(launch.release),
+        reply: take reply,
+    )
+    if let Error(_) = conn.send(prepare, take request) {
+        return Error(PlaceRefused("StageBusy"))
+    }
+    match conn.receive(ready) {
+        Ok(Some(take publish)) => Ok(take publish),
+        Ok(None) => Error(PlaceInstallRefused(InstallPlace)),
+        Error(_) => Error(PlaceRefused("StageBusy")),
+    }
+}
+
+fn start_generation_control[G: send, H: shareable + inert + send](
+    tasks: Tasks,
+    n_place: u64,
+    take ingress: core.Client[ServeToHead],
+    take ready: core.Client[GenerationPort[G, H]],
+) -> (Task[()], Sender[SessionPool[WireSession[G]]]) waits {
+    let (
+        port,
+        inbox,
+    ): (
+        GenerationPort[G, H],
+        Inbox[PrepareSessions[G, H]],
+    ) = result.unwrap(conn.new(1u64, bytes SERVE_CONTROL_BYTES))
+    let (
+        to,
+        from,
+    ): (
+        Sender[SessionPool[WireSession[G]]],
+        Receiver[SessionPool[WireSession[G]]],
+    ) = channel.new(1u64)
+    let job = (take inbox, take from, take ingress, n_place)
+    let run: fn(
+        take (
+            Inbox[PrepareSessions[G, H]],
+            Receiver[SessionPool[WireSession[G]]],
+            core.Client[ServeToHead],
+            u64,
+        ),
+    ) -> () waits = serve_generations_control
+    let control = task.spawn(
+        tasks,
+        bytes result.unwrap(generation_worker_bytes(n_place)),
+        take job,
+        run,
+    )
+    let _ = conn.send(ready, take port)
+    (take control, take to)
+}
+
+// This task owns staging, never the active rows. Waiting for publication or
+// rollback here leaves the listener free to serve the predecessor and drain.
+fn serve_generations_control[G: send, H: shareable + inert + send](
+    take job: (
+        Inbox[PrepareSessions[G, H]],
+        Receiver[SessionPool[WireSession[G]]],
+        core.Client[ServeToHead],
+        u64,
+    ),
+) waits {
+    let (take inbox, take announced, take ingress, n_place) = take job
+    let Ok(take pool) = channel.receive(announced) else {
+        return
+    }
+    while let Ok(
+        PrepareSessions(
+            place,
+            generation,
+            target: take target,
+            deployment: take digest,
+            reply: take reply,
+        ),
+    ) = conn.receive(inbox) {
+        // A failed registration or allocator must not take down the control
+        // task. Leave the installed pool intact and accept another candidate.
+        let deployment = arc.new(take digest)
+        let staged = isolate(
+            scoped fn() -> Result[
+                own[send] fn(
+                    mut WireSession[G],
+                    take ServiceAllocation,
+                ) -> Result[ServicePlan, u16],
+                RegisterError,
+            ] {
+                let reg = placed(place, n_place)?
+                let launch = arc
+                    .new(WireLaunch(target: string.from(target), release: arc.share(deployment)))
+                Ok(wire_allocator_at(take reg, n_place, generation, Some(take launch)))
+            },
+        )
+        let Ok(Ok(Ok(take allocate))) = take staged else {
+            let _ = conn.send(reply, None)
+            continue
+        }
+        let (
+            publish,
+            decision,
+        ): (
+            core.Client[RegenerateSessions],
+            Inbox[RegenerateSessions],
+        ) = result.unwrap(conn.new(1u64, bytes 0u64))
+        if let Error(_) = conn.send(reply, Some(take publish)) {
+            continue
+        }
+        let Ok(RegenerateSessions(retired, applied: take applied)) = conn.receive(decision) else {
+            continue
+        }
+        // Ingress takes the new grant registry before the first successor call.
+        let (
+            ask,
+            answer,
+        ): (
+            core.Client[core.Client[()]],
+            Inbox[core.Client[()]],
+        ) = result.unwrap(conn.new(1u64, bytes 0u64))
+        if let Error(_) = conn.send(ingress, CrossSwitchGrants(generation, retired, take ask)) {
+            return
+        }
+        let Ok(take release) = conn.receive(answer) else {
+            return
+        }
+        let (done, ack): (Sender[()], Receiver[()]) = channel.new(1u64)
+        regenerate_sessions(
+            pool,
+            take allocate,
+            generation,
+            UnitRetire(take release),
+            take deployment,
+            take done,
+        )
+        if let Ok(()) = channel.receive(ack) {
+            let _ = conn.send(applied, ())
+        }
+    }
 }

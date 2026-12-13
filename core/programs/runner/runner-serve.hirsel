@@ -296,6 +296,7 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
         Sender[SessionPool[WireSession[G]]],
         Receiver[SessionPool[WireSession[G]]],
     ) = channel.new(1u64)
+    let (unit_to, unit_from): (Sender[UnitPool[G, H]], Receiver[UnitPool[G, H]]) = channel.new(1u64)
     let hub_funds = hub_task_funding(fields) ?=> hosting_shortage
     let reader_bytes = add_place_bytes(
         add_place_bytes(n_place, hub_funds.reader) ?=> hosting_shortage,
@@ -314,6 +315,7 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
         fields.child_in,
         option.is_none(stop),
     )?
+    let hosted = option.is_some(hosting)
     let first_write = match hosting {
         Some(host) => Some(channel.sender(host.ack)),
         None => None
@@ -632,6 +634,10 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
         let front_reserve = place_front_bytes(limit, app_sockets, wire_config.socket.max_frame)
             ?=> hosting_shortage
         let unit_extra = serve_unit_grant_extra(wire_config, n_place) ?=> hosting_shortage
+        let (
+            grants_to,
+            grants_from,
+        ): (Sender[Registry[G, H]], Receiver[Registry[G, H]]) = channel.new(1u64)
         let needs_in_root = provided_front
             || option.is_some(serve_http)
             || option.is_some(local_handles)
@@ -655,20 +661,51 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
                 unit_extra,
             )
                 ?=> hosting_shortage
-            let unit_fn: fn(take ServeUnitStart[G, H]) -> ServeUnitExit waits = run_serve_unit
+            let (
+                announce,
+                announced,
+            ): (
+                core.Client[GenerationPort[G, H]],
+                Inbox[GenerationPort[G, H]],
+            ) = conn.new(1u64, bytes 0u64) ?=> hosting_shortage
+            let (funded, take generations) = if hosted {
+                (
+                    add_place_bytes(
+                        unit_grant,
+                        generation_control_bytes(n_place) ?=> hosting_shortage,
+                    )
+                        ?=> hosting_shortage,
+                    Some(take announce),
+                )
+            } else {
+                (unit_grant, None)
+            }
+            let unit_fn: fn(
+                take (ServeUnitStart[G, H], Option[core.Client[GenerationPort[G, H]]]),
+            ) -> ServeUnitExit waits = run_serve_unit
             let unit_task = match task.spawn_unit(
                 tasks,
-                bytes unit_grant,
-                take unit_start,
+                bytes funded,
+                (take unit_start, take generations),
                 unit_fn,
             ) {
                 Ok(take h) => take h,
                 Error((cap, _)) => return Error(hosting_shortage(cap)),
             }
             match conn.receive(ready_inbox) {
-                Ok(
-                    ServeStarted(take h2s, take ctrl, _, addr),
-                ) => (UnitServe(take unit_task), take h2s, take ctrl, addr, take for_sessions),
+                Ok(ServeStarted(take h2s, take ctrl, _, addr)) => {
+                    if hosted {
+                        let Ok(take prepare) = conn.receive(announced) else {
+                            let _ = task.cancel_join(take unit_task)
+                            return Error(Missing("Serve generations"))
+                        }
+                        let _ = channel.send(
+                            unit_to,
+                            UnitPool(prepare: take prepare, grants: take grants_to),
+                        )
+                    }
+                    (UnitServe(take unit_task), take h2s, take ctrl, addr, take for_sessions)
+                },
                 take failed => {
                     let _ = task.join(take unit_task)
                     return match take failed {
@@ -740,7 +777,8 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
             to_serve: conn.client(to_serve),
             bind_grant: take session_wire,
             call_grant: take serve_grants,
-            registration: Some(take ingress_reg),
+            registration: take ingress_reg,
+            generations: take grants_from,
             tasks,
             clock,
         )
@@ -782,16 +820,34 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
         Ok((take serve_handle, take relays, bound_addr))
     }
     let start_staging = scoped fn(take asked: Box[StageRequest]) -> Option[Task[()]] {
-        let pool = match channel.try_receive(pool_from) {
+        let mut publication: Option[Receiver[UnitPublication]] = None
+        let pool: Option[StagePool[G, H]] = match channel.try_receive(unit_from) {
             Ok(take found) => {
-                let serving_pool = copy_session_pool(found)
+                let copied = UnitPool(
+                    prepare: conn.client(found.prepare),
+                    grants: channel.sender(found.grants),
+                )
                 // try_send-drop-ok: returns the value just received from this channel
-                let _ = channel.try_send(pool_to, take found)
-                Some(take serving_pool)
+                let _ = channel.try_send(unit_to, take found)
+                let (
+                    stage,
+                    pending,
+                ): (Sender[UnitPublication], Receiver[UnitPublication]) = channel.new(1u64)
+                publication = Some(take pending)
+                Some(RemotePool(take copied, take stage))
             },
-            Error(_) => None,
+            Error(_) => match channel.try_receive(pool_from) {
+                Ok(take found) => {
+                    let serving_pool = copy_session_pool(found)
+                    // try_send-drop-ok: returns the value just received from this channel
+                    let _ = channel.try_send(pool_to, take found)
+                    Some(LocalPool(take serving_pool))
+                },
+                Error(_) => None,
+            },
         }
         let job = StageJob(
+            publication: take publication,
             request: take asked,
             ports: StagePorts(
                 assets: arc.share(assets),

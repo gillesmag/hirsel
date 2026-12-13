@@ -193,7 +193,7 @@ fn w3_1_anonymous_hello_direct_head(
     ): (core.Client[HeadToServe], Inbox[HeadToServe]) = result.unwrap(conn.new(1u64, bytes 4096u64))
     let mut rows: Map[u64, RootRowLease] = map.new()
     let mut helpers: List[Task[()]] = list.new()
-    let registration: Option[Registry[(), W3cHandles]] = None
+    let mut registration: Option[IngressGeneration[(), W3cHandles]] = None
     let caller = option.unwrap(anonymous_caller(random))
     assert(handle_serve_to_head(
         CrossBindAsk(17u64, 29u64, None, clone(caller), false, None),
@@ -203,7 +203,7 @@ fn w3_1_anonymous_hello_direct_head(
         serve,
         None,
         None,
-        registration,
+        mut registration,
         tasks,
         time,
     ))
@@ -244,7 +244,7 @@ fn w3_1_anonymous_hello_direct_head(
         serve,
         None,
         None,
-        registration,
+        mut registration,
         tasks,
         time,
     ))
@@ -291,7 +291,7 @@ fn w3_1_cross_batch_preserves_call_session(
     result
         .unwrap(on_disconnect(mut r_hooked, cross_session_noop_disconnect, 65536u64, DEFAULT_STEPS))
     let r_plain: Registry[(), W3cHandles] = registry()
-    let registration: Option[Registry[(), W3cHandles]] = None
+    let mut registration: Option[IngressGeneration[(), W3cHandles]] = None
     let caller = option.unwrap(anonymous_caller(random))
     let sid1 = SessionId(store_hi: 11u64, store_lo: 22u64, branch: 0u32, version: 33u64)
     let sid2 = SessionId(store_hi: 11u64, store_lo: 22u64, branch: 0u32, version: 44u64)
@@ -382,7 +382,7 @@ fn w3_1_cross_batch_preserves_call_session(
         serve,
         None,
         None,
-        registration,
+        mut registration,
         tasks,
         time,
     ))
@@ -459,7 +459,7 @@ fn w3_1_cross_batch_preserves_call_session(
         serve,
         None,
         None,
-        registration,
+        mut registration,
         tasks,
         time,
     ))
@@ -488,7 +488,7 @@ fn w3_1_cross_batch_preserves_call_session(
         serve,
         None,
         None,
-        registration,
+        mut registration,
         tasks,
         time,
     ))
@@ -503,7 +503,7 @@ fn w3_1_cross_batch_preserves_call_session(
         serve,
         None,
         None,
-        registration,
+        mut registration,
         tasks,
         time,
     ))

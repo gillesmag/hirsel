@@ -213,7 +213,10 @@ fn generation_law_submit(
             assets: arc.new(list.new()),
             staged: channel.sender(to),
             head: channel.sender(head_to),
-            pool: take pool,
+            pool: match take pool {
+                Some(take local) => Some(LocalPool(take local)),
+                None => None,
+            },
             schema: code.describe(trigger_law_schema),
             clock: c,
             n_place: n_place,
@@ -1768,5 +1771,176 @@ fn lifecycle_deadlines_use_the_designated_clock_epoch(clock: Clock) -> Result[()
     assert(lifecycle_cutoff(clock, epoch + 12345u64) == Some(12345u64))
     let (virtual_clock, _) = provide.clock(12345u64, 0u64)
     assert(lifecycle_cutoff(virtual_clock, epoch) == None)
+    Ok(())
+}
+
+type LawGenerationPort = GenerationPort[TriggerContext, TriggerLawTables]
+
+fn generation_law_refused(
+    mut _reg: Registry[TriggerContext, TriggerLawTables],
+) -> Result[(), RegisterError] {
+    Error(Bounds)
+}
+
+fn generation_law_trapped(
+    mut _reg: Registry[TriggerContext, TriggerLawTables],
+) -> Result[(), RegisterError] {
+    fail("trap during candidate registration")
+}
+
+// Use the production Serve Unit control task and pool. As in the resident
+// head law, drive the listener at its cut so we can inspect both allocators.
+fn generation_law_unit(
+    take input: (Tasks, Clock, Random, core.Client[LawGenerationPort], core.Client[ServeToHead]),
+) -> bool waits {
+    let (tasks, c, r, take ready, take ingress) = take input
+    let n_place = 1048576u64
+    let (
+        take worker,
+        take announce,
+    ) = start_generation_control(tasks, n_place, take ingress, take ready)
+    let (wake, events): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(8u64)
+    let (
+        to,
+        allocators,
+    ): (
+        Sender[SessionAllocator[WireSession[TriggerContext]]],
+        Receiver[SessionAllocator[WireSession[TriggerContext]]],
+    ) = channel.new(1u64)
+    let config = wire_defaults(0u64, std.http_origin.native_origin())
+    let window = operator.call_window(operator.defaults())
+    let mut shared = result
+        .unwrap(wire_shared(
+        tasks,
+        config,
+        c,
+        wire_connection_pool_bytes(config, window),
+        4u64,
+        window,
+        wake,
+        wire_allocator(result.unwrap(placed(generation_law_old, n_place)), n_place),
+    ))
+    let (calls, _): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
+    result.unwrap(channel.send(announce, SessionPool(to: take to, wake: take wake)))
+    let Ok(Regenerated(take applied)) = channel.receive(events) else {
+        fail("missing Unit publication")
+    }
+    let (take first, old, premature) = generation_law_hello(shared, r, c, tasks, config, calls)
+    assert(old && !premature)
+    let (
+        generation,
+        take retired,
+        digest,
+    ) = option.unwrap(shared_regenerate(mut shared, allocators))
+    let activated: Bytes = clone(digest)
+    assert(generation == 2u64 && activated == b"published")
+    let (_, closed) = generation_law_request(shared, take first)
+    assert(closed == Some(1012u16))
+    let (take next, stale, fresh) = generation_law_hello(shared, r, c, tasks, config, calls)
+    assert(!stale && fresh && next.context.seat.launch.target == "next")
+    let welcomed: Bytes = clone(next.context.seat.launch.release)
+    assert(welcomed == activated)
+    let mut holders: Map[u64, ()] = map.new()
+    map.insert(mut holders, 42u64, ())
+    let mut renewing: Option[Renewal] = None
+    renew_begin(mut renewing, take retired, take holders)
+    result.unwrap(channel.send(applied, ()))
+    renew_settle(mut renewing, Some(42u64))
+    result.unwrap(task.join(take worker))
+    true
+}
+
+@test
+fn w3_1_cross_unit_generation_switch(tasks: Tasks, c: Clock, r: Random) -> Result[(), ()] waits {
+    let (
+        ready,
+        announced,
+    ): (
+        core.Client[LawGenerationPort],
+        Inbox[LawGenerationPort],
+    ) = result.unwrap(conn.new(1u64, bytes 0u64))
+    let (
+        ingress,
+        requests,
+    ): (core.Client[ServeToHead], Inbox[ServeToHead]) = result.unwrap(conn.new(1u64, bytes 4096u64))
+    let unit = result
+        .unwrap(task.spawn_unit(
+        tasks,
+        bytes 16777216u64,
+        (tasks, c, r, take ready, take ingress),
+        generation_law_unit,
+    ))
+    let prepare = result.unwrap(conn.receive(announced))
+    let failed = WireLaunch(target: "old", release: arc.new(b"refused"))
+    let Error(
+        PlaceInstallRefused(InstallPlace),
+    ) = prepare_unit_sessions(prepare, generation_law_refused, 2u64, failed) else {
+        fail("Serve did not refuse a failed registration")
+    }
+    let Error(
+        PlaceInstallRefused(InstallPlace),
+    ) = prepare_unit_sessions(prepare, generation_law_trapped, 2u64, failed) else {
+        fail("registration trap stopped Serve control")
+    }
+    // A Head refusal after preparation drops the publication right. Retry the
+    // same activation number with a different registration and launch.
+    let abort = result.unwrap(prepare_unit_sessions(prepare, generation_law_old, 2u64, failed))
+    drop(take abort)
+    let launch = WireLaunch(target: "next", release: arc.new(b"published"))
+    let publish = result.unwrap(prepare_unit_sessions(prepare, generation_law_new, 2u64, launch))
+    drop(take prepare)
+    let table = bound_place(placing_law_single, 262144u64)
+    let handle = adopt_table(table)
+    let (applied, ack): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let applying = task.spawn(
+        tasks,
+        bytes 16384u64,
+        UnitPublication(publish: take publish, retired: handle, applied: take applied),
+        publish_unit_sessions,
+    )
+    let (hold, drained): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let running = channel.sender(hold)
+    let (
+        grants,
+        generations,
+    ): (
+        Sender[Registry[TriggerContext, TriggerLawTables]],
+        Receiver[Registry[TriggerContext, TriggerLawTables]],
+    ) = channel.new(1u64)
+    result.unwrap(channel.send(grants, result.unwrap(placed(generation_law_new, 1048576u64))))
+    let mut registration = Some(IngressGeneration(
+        registry: result.unwrap(placed(generation_law_old, 1048576u64)),
+        generations: take generations,
+        generation: 0u64,
+        hold: take hold,
+        drained: take drained,
+    ))
+    let mut rows: Map[u64, RootRowLease] = map.new()
+    let mut helpers: List[Task[()]] = list.new()
+    let (head, _): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
+    let (
+        serve,
+        _,
+    ): (core.Client[HeadToServe], Inbox[HeadToServe]) = result.unwrap(conn.new(1u64, bytes 0u64))
+    assert(handle_serve_to_head(
+        result.unwrap(conn.receive(requests)),
+        mut rows,
+        mut helpers,
+        head,
+        serve,
+        None,
+        None,
+        mut registration,
+        tasks,
+        c,
+    ))
+    result.unwrap(channel.receive(ack))
+    result.unwrap(task.join(take applying))
+    assert(result.unwrap(task.join(take unit)))
+    assert(adopted_law_reply(handle, 0u64) == 14u64)
+    drop(take running)
+    result.unwrap(task.join(option.unwrap(list.pop(mut helpers))))
+    assert(adopted_law_reply(handle, 0u64) == 0u64)
+    bound_release(take table)
     Ok(())
 }

@@ -600,7 +600,7 @@ fn serve_rows_cross[C: send, S: send](
                 Ok(RowDone)
             },
             RegenerateRows => if let Some(
-                (generation, retired, take activated_deployment),
+                (generation, take retired, take activated_deployment),
             ) = shared_regenerate(mut shared, regenerated) {
                 if option.is_some(replace(mut shared.front_activation, None))
                     && !queue_front_output(front_fence.responses, DigestExpire) {
@@ -621,7 +621,7 @@ fn serve_rows_cross[C: send, S: send](
                     },
                 )
                 deployment = take activated_deployment
-                Ok(RowRegenerated(Some((retired, take holding))))
+                Ok(RowRegenerated(Some((take retired, take holding))))
             } else {
                 Ok(RowRegenerated(None))
             },

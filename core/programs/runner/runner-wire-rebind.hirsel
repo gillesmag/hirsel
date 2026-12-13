@@ -134,7 +134,7 @@ fn wire_rebound_entries[G: send, H: shareable + inert + send](
     Ok(take renewed)
 }
 
-fn serve_row_regenerated(take reply: ServeRowReply) -> Option[(u64, Map[u64, ()])] {
+fn serve_row_regenerated(take reply: ServeRowReply) -> Option[(SessionRetire, Map[u64, ()])] {
     let RowRegenerated(take switched) = take reply else {
         fail("runner: unexpected row op reply")
     }

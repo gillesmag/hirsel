@@ -672,7 +672,18 @@ fn host_control_bytes(n_place: u64, hosted: bool, transfer_bytes: u64) -> Result
     }
     let pair = add_place_bytes(HOST_WRITER_BYTES, HOST_ACK_BYTES)?
     let reader = add_place_bytes(n_place, transfer_bytes)?
-    add_place_bytes(add_place_bytes(pair, reader)?, charged_task(n_place))
+    let root = add_place_bytes(add_place_bytes(pair, reader)?, charged_task(n_place))?
+    add_place_bytes(root, generation_control_bytes(n_place)?)
+}
+
+// The control task can still fund the current allocator when it builds the
+// next one. Include both registrations and the launch inbox and payload.
+fn generation_worker_bytes(n_place: u64) -> Result[u64, Capacity] {
+    add_place_bytes(add_place_bytes(n_place, n_place)?, SERVE_CONTROL_BYTES + 16384u64)
+}
+
+fn generation_control_bytes(n_place: u64) -> Result[u64, Capacity] {
+    add_place_bytes(charged_task(generation_worker_bytes(n_place)?), SERVE_CONTROL_BYTES + 4096u64)
 }
 
 // STORE-SPEC §12.9: the relay a streamed head runs to ask the place for its phases' room,

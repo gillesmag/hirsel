@@ -227,7 +227,7 @@ type ServeRowReply =
     | RowMeasured(u64, bool)
     | RowIds(List[u64])
     | RowRemoved(Option[(Option[u64], Option[WireRetirement])])
-    | RowRegenerated(Option[(u64, Map[u64, ()])])
+    | RowRegenerated(Option[(SessionRetire, Map[u64, ()])])
 
 fn serve_row_count(take reply: ServeRowReply) -> u64 {
     let RowCount(count) = take reply else {
@@ -1368,9 +1368,9 @@ fn serve_rows_loop(
                 RenewRows(
                     take applied,
                 ) => if let Some(
-                    (retired, take holding),
+                    (take retired, take holding),
                 ) = serve_row_regenerated(step_ops(front_fence, RegenerateRows, mut queues)?) {
-                    renew_begin(mut renewing, retired, take holding)
+                    renew_begin(mut renewing, take retired, take holding)
                     let _ = channel.try_send(applied, ()) // try_send-drop-ok: requester-owned ack
                 },
                 RowRenewed(id) => renew_settle(mut renewing, Some(id)),

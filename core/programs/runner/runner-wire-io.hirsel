@@ -508,12 +508,25 @@ type WireShared[C: send] {
     allocate: own[send] fn(mut C, take ServiceAllocation) -> Result[ServicePlan, u16]
 }
 
+// Unit-served rows report retirement back to Root, which also owns granted
+// jobs. Local rows release their handle directly.
+type SessionRetire: send = LocalRetire(u64) | UnitRetire(core.Client[()])
+
+fn retire_sessions(take retired: SessionRetire) {
+    match take retired {
+        LocalRetire(handle) => release_bindings(handle),
+        UnitRetire(take done) => {
+            let _ = conn.try_send(done, ()) // try_send-drop-ok: sole writer of the retirement slot
+        },
+    }
+}
+
 // The allocator of an activated generation, its stamp, and the handle of the
 // generation it replaces.
 type SessionAllocator[C: send]: send {
     allocate: own[send] fn(mut C, take ServiceAllocation) -> Result[ServicePlan, u16],
     generation: u64,
-    retired: u64,
+    retired: SessionRetire,
     deployment: Arc[Bytes],
 }
 
@@ -536,21 +549,32 @@ fn regenerate_sessions[C: send](
     pool: SessionPool[C],
     take allocate: own[send] fn(mut C, take ServiceAllocation) -> Result[ServicePlan, u16],
     generation: u64,
-    retired: u64,
+    take retired: SessionRetire,
     take deployment: Arc[Bytes],
     take applied: Sender[()],
 ) waits {
+    let local = match retired {
+        LocalRetire(handle) => Some(handle),
+        UnitRetire(_) => None,
+    }
     if let Ok(
         (),
     ) = channel.send(
         pool.to,
-        SessionAllocator(allocate: take allocate, generation, retired, deployment: take deployment),
+        SessionAllocator(
+            allocate: take allocate,
+            generation,
+            retired: take retired,
+            deployment: take deployment,
+        ),
     ) {
         if let Ok(()) = channel.send(pool.wake, Regenerated(take applied)) {
             return
         }
     }
-    release_bindings(retired)
+    if let Some(handle) = local {
+        release_bindings(handle)
+    }
 }
 
 // The holder key the app HTTP front takes in the replaced generation's holders. Row ids
@@ -561,7 +585,7 @@ const APP_HTTP_HOLDER: u64 = 18446744073709551615u64
 // taken before the one it follows settles supersedes it: it takes over that switch's
 // handles and remaining holders, and releases every handle once no row holds any.
 type Renewal: send {
-    retired: List[u64],
+    retired: List[SessionRetire],
     holding: Map[u64, ()],
 }
 
@@ -574,8 +598,12 @@ fn renew_holds(renewing: Option[Renewal], row: u64) -> bool {
 }
 
 // Starts renewing the rows in `holding` off `retired`, superseding a renewal still open.
-fn renew_begin(mut renewing: Option[Renewal], retired: u64, take holding: Map[u64, ()]) {
-    let mut handles: List[u64] = list.new()
+fn renew_begin(
+    mut renewing: Option[Renewal],
+    take retired: SessionRetire,
+    take holding: Map[u64, ()],
+) {
+    let mut handles: List[SessionRetire] = list.new()
     let mut holders = take holding
     if let Some(take superseded) = replace(mut renewing, None) {
         let Renewal(retired: take earlier, holding: take kept) = take superseded
@@ -584,7 +612,7 @@ fn renew_begin(mut renewing: Option[Renewal], retired: u64, take holding: Map[u6
             map.insert(mut holders, id, ())
         }
     }
-    list.push(mut handles, retired)
+    list.push(mut handles, take retired)
     renewing = Some(Renewal(retired: take handles, holding: take holders))
     renew_settle(mut renewing, None)
 }
@@ -596,15 +624,13 @@ fn renew_settle(mut renewing: Option[Renewal], row: Option[u64]) {
         if let Some(id) = row {
             let _ = map.remove(mut r.holding, id)
         }
-        if map.len(r.holding) == 0u64 {
-            for handle in r.retired {
-                release_bindings(handle)
-            }
-            released = true
-        }
+        released = map.len(r.holding) == 0u64
     }
     if released {
-        renewing = None
+        let Renewal(retired: take handles, ..) = option.unwrap(replace(mut renewing, None))
+        for take handle in handles {
+            retire_sessions(take handle)
+        }
     }
 }
 
@@ -643,14 +669,19 @@ fn cut_reached(take wait: CutWait, mut drain_cut: bool, mut effects: Deque[Serve
 fn shared_regenerate[C: send](
     mut shared: WireShared[C],
     from: Receiver[SessionAllocator[C]],
-) -> Option[(u64, u64, Arc[Bytes])] {
+) -> Option[(u64, SessionRetire, Arc[Bytes])] {
     let Ok(
-        SessionAllocator(allocate: take next, generation, retired, deployment: take deployment),
+        SessionAllocator(
+            allocate: take next,
+            generation,
+            retired: take retired,
+            deployment: take deployment,
+        ),
     ) = channel.try_receive(from) else {
         return None
     }
     shared.allocate = take next
-    Some((generation, retired, take deployment))
+    Some((generation, take retired, take deployment))
 }
 
 resource type CreditEpoch: send {
