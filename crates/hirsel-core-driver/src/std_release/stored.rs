@@ -199,7 +199,10 @@ impl<'a> Generator<'a> {
             ),
         )?;
         if self.pack_module {
-            kin = hirsel_core_ids::encoding::key("hirsel.core-std-kin.v2", &(kin, hirsel_mod::abi()))?;
+            kin = hirsel_core_ids::encoding::key(
+                "hirsel.core-std-kin.v2",
+                &(kin, hirsel_mod::abi()),
+            )?;
         }
         if self.capture {
             return hirsel_core_ids::encoding::key(

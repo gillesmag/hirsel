@@ -581,7 +581,7 @@ impl State {
 }
 
 pub(super) static STATE: crate::working_sets::WorkingMemo<(), Arc<Mutex<Option<State>>>> =
-    crate::working_sets::WorkingMemo::new();
+    crate::working_sets::WorkingMemo::new().shed(crate::working_sets::Shed::FRONTEND_AND_RECIPES);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Made {

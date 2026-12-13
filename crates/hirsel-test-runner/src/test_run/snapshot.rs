@@ -215,7 +215,7 @@ impl Snapshot {
         encoding::write_fixed(&mut bytes, self)?;
         let root = Self::digest(&bytes);
         let root = match rebindings {
-            Some(bindings) => hirsel_core_driver::hirsel_core_ids::encoding::key(
+            Some(bindings) => hirsel_core_ids::encoding::key(
                 "hirsel.local-rebound-test-plan.v1",
                 &(root, bindings),
             )?,

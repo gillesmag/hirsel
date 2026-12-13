@@ -80,7 +80,9 @@ pub use diagnostics::*;
 pub use hirsel_core_layout::OutputKind;
 use hirsel_meter as meter;
 pub use image::{CoreImage, LibraryInput};
-pub use instances::{DEFAULT_INSTANCE_LIMIT, InstanceLimit, InstanceStop, Units, collect_instances};
+pub use instances::{
+    DEFAULT_INSTANCE_LIMIT, InstanceLimit, InstanceStop, Units, collect_instances,
+};
 pub use native::recipe_build::{AssemblyRecord, Publication};
 pub use native::{
     Backend, BuildProduct, Link, NativeOptions, NativeStop, ObjectProduct, ReplayPlan,

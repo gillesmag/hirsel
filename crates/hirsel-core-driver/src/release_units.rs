@@ -33,8 +33,7 @@ impl CheckProduct {
         });
         let table = local
             .map(|index| {
-                crate::working_sets::RELEASE_TABLES
-                    .get_or(Some(index.key), || Ok::<_, io::Error>(Arc::default()))
+                RELEASE_TABLES.get_or(Some(index.key), || Ok::<_, io::Error>(Arc::default()))
             })
             .transpose()?;
         let mut table = table.as_ref().map(|table| table.lock().unwrap());
@@ -656,3 +655,11 @@ fn release_publication_leaves_each_assembly_body_compact() {
             .success()
     );
 }
+
+/// The release units and address plan of an entry's last local build, by
+/// its unit index key. Each holds one closure: a build replaces its rows.
+pub(crate) static RELEASE_TABLES: crate::working_sets::WorkingMemo<
+    ContentHash,
+    std::sync::Arc<std::sync::Mutex<crate::native::recipe_groups::ReleaseTable>>,
+> = crate::working_sets::WorkingMemo::for_dev_capped(crate::working_sets::RELEASE_TABLES_CAP)
+    .shed(crate::working_sets::Shed::FRONTEND_AND_RECIPES);

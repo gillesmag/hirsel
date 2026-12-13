@@ -55,7 +55,6 @@ pub use options::BuildProduct;
 pub use options::{EntryProvider, Link, NativeOptions, ReplayPlan, placement};
 pub use staged::{StagedObjectBuild, StagedObjects};
 
-
 #[cfg(any(test, feature = "native-test-fixtures"))]
 std::thread_local! {
     /// A pass the release image runs on its joined module after its own

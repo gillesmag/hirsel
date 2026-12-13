@@ -37,7 +37,7 @@ mod https_serve_laws {
         .iter()
         .map(|name| 1 << grant_kind(name).unwrap())
         .sum();
-        options.instance_limit = crate::native::DEFAULT_INSTANCE_LIMIT;
+        options.instance_limit = DEFAULT_INSTANCE_LIMIT;
         options.directories = vec![files.display().to_string()];
         options.net_rules = rules
             .iter()

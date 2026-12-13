@@ -36,12 +36,11 @@ impl<'a> Positions<'a> {
     fn new(product: &'a Arc<NativeDebug>, map: Option<ContentHash>) -> Self {
         let key = map.map(|map| (map, Arc::as_ptr(product) as usize));
         let prior = key.and_then(|key| {
-            crate::working_sets::DEBUG_POSITIONS
+            DEBUG_POSITIONS
                 .get(&key)
                 .or_else(|| {
                     let transition = crate::source_delta::transition(key.0)?;
-                    let prior =
-                        crate::working_sets::DEBUG_POSITIONS.get(&(transition.from, key.1))?;
+                    let prior = DEBUG_POSITIONS.get(&(transition.from, key.1))?;
                     transition.keeps(&prior.1.1).then_some(prior)
                 })
                 .map(|(_, positions)| positions)
@@ -93,6 +92,17 @@ impl ProductLocations for Positions<'_> {
             Arc::new((self.located, self.uses))
         };
         // Holding the rows prevents another product from acquiring their address.
-        crate::working_sets::DEBUG_POSITIONS.insert(key, (Arc::clone(self.product), locations));
+        DEBUG_POSITIONS.insert(key, (Arc::clone(self.product), locations));
     }
 }
+
+/// Where each location of a shared product's debug rows lands in a source
+/// map (`native_debug::side`), by the map's key and the rows' address; the
+/// entry holds the rows, so that address names them while it is remembered.
+pub(crate) static DEBUG_POSITIONS: crate::working_sets::Memo<
+    (ContentHash, usize),
+    (
+        Arc<hirsel_core_ir::source::NativeDebug>,
+        crate::native_debug::positions::Locations,
+    ),
+> = crate::working_sets::Memo::new().shed(crate::working_sets::Shed::HEAVY_BUILD);

@@ -59,12 +59,11 @@ pub(crate) fn runtime_sources_checked<B: AsRef<[u8]>>(
     let scans = scan_inputs(keys, read)?;
     let digests: Vec<_> = scans.iter().map(|scan| scan.digest).collect();
     let key = map.map(|map| (map, digests.clone()));
-    crate::working_sets::RUNTIME_SOURCES.get_or(key, || {
+    RUNTIME_SOURCES.get_or(key, || {
         let rebased = map
             .and_then(crate::source_delta::transition)
             .and_then(|transition| {
-                let (prior, uses) =
-                    crate::working_sets::RUNTIME_SOURCES.get(&(transition.from, digests))?;
+                let (prior, uses) = RUNTIME_SOURCES.get(&(transition.from, digests))?;
                 Some((rebase(sources, &scans, &prior, &transition)?, uses))
             });
         Ok(rebased.unwrap_or_else(|| filter(sources, &scans)))
@@ -79,7 +78,7 @@ pub(crate) fn runtime_sources_planned<B: AsRef<[u8]>>(
 ) -> std::io::Result<(std::sync::Arc<SourceMap>, RuntimeUses)> {
     let scans = scan_inputs(keys, read)?;
     let key = map.map(|map| (map, scans.iter().map(|scan| scan.digest).collect()));
-    crate::working_sets::RUNTIME_SOURCES.get_or(key, || {
+    RUNTIME_SOURCES.get_or(key, || {
         let uses = runtime_uses(&scans);
         let has_items = plan.has_items();
         let names = names(&scans);
@@ -97,9 +96,7 @@ fn scan_inputs<B: AsRef<[u8]>>(
 ) -> std::io::Result<Vec<Referenced>> {
     keys.iter()
         .enumerate()
-        .map(|(index, key)| {
-            crate::working_sets::REFERENCED.get_or(Some(*key), || referenced(read(index)?.as_ref()))
-        })
+        .map(|(index, key)| REFERENCED.get_or(Some(*key), || referenced(read(index)?.as_ref())))
         .collect()
 }
 
@@ -119,8 +116,7 @@ pub(super) fn descriptors(
     let mut spawnables = BTreeSet::new();
     let mut entries = BTreeSet::new();
     for (n, key) in keys.iter().enumerate().filter(|_| indexed) {
-        let scan =
-            crate::working_sets::REFERENCED.get_or(Some(*key), || referenced(&members[n]))?;
+        let scan = REFERENCED.get_or(Some(*key), || referenced(&members[n]))?;
         names.extend(scan.descriptors.iter().cloned());
         spawnables.extend(scan.spawnables.iter().cloned());
         entries.extend(scan.entries.iter().cloned());
@@ -594,6 +590,27 @@ fn check_chained_rebases(file: &object::read::macho::MachOFile64<'_>, bytes: &[u
     }
     Ok(())
 }
+
+/// The site items each link input references, by the input's content key.
+pub(crate) static REFERENCED: crate::working_sets::Memo<
+    (hirsel_core_ids::ContentHash, u64),
+    crate::native_entry::Referenced,
+> = crate::working_sets::Memo::for_link_batch()
+    .shed(crate::working_sets::Shed::HEAVY_BUILD | crate::working_sets::Shed::LINK_BATCH);
+
+/// The source map and optional runtime entry points a link's inputs reference,
+/// by the map's key and the digest of what each input
+/// references.
+pub(crate) static RUNTIME_SOURCES: crate::working_sets::Memo<
+    (
+        hirsel_core_ids::ContentHash,
+        Vec<hirsel_core_ids::ContentHash>,
+    ),
+    (
+        std::sync::Arc<hirsel_core_ir::source::SourceMap>,
+        crate::native_entry::RuntimeUses,
+    ),
+> = crate::working_sets::Memo::new().shed(crate::working_sets::Shed::HEAVY_BUILD);
 
 #[cfg(test)]
 mod tests {

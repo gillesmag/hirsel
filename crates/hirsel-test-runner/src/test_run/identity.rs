@@ -173,7 +173,7 @@ pub(super) fn test_key(
 ) -> Result<ContentHash, NativeStop> {
     // The guest cannot observe the runner's watchdog, and a timed-out run
     // records no pass, so no timeout enters.
-    Ok(hirsel_core_driver::hirsel_core_ids::encoding::key(
+    Ok(hirsel_core_ids::encoding::key(
         "hirsel.test-fixed-inputs.v3",
         &(
             test,
@@ -235,8 +235,8 @@ pub(super) fn proxy_key(
     if !hirsel_launcher {
         return Ok(None);
     }
-    let dispatch = hirsel_core_driver::hirsel_core_ids::encoding::key("hirsel.test-dispatch.v1", &(launch, isa))?;
-    Ok(Some(hirsel_core_driver::hirsel_core_ids::encoding::key(
+    let dispatch = hirsel_core_ids::encoding::key("hirsel.test-dispatch.v1", &(launch, isa))?;
+    Ok(Some(hirsel_core_ids::encoding::key(
         "hirsel.test-pass-proxy.v2",
         &(
             product.snapshot,
@@ -357,7 +357,7 @@ impl CheckedLaunch<'_> {
         if live.is_none() && self.isa.is_none() {
             live = Some("unsupported native CPU".into());
         }
-        let bindings = hirsel_core_driver::hirsel_core_ids::encoding::key(
+        let bindings = hirsel_core_ids::encoding::key(
             "hirsel.test-bindings.v1",
             &hirsel_core_driver::native_entry::policy(options),
         )?;
@@ -366,7 +366,7 @@ impl CheckedLaunch<'_> {
             if !hirsel_launcher && live.is_none() {
                 live = Some("unverified executable startup".into());
             }
-            hirsel_core_driver::hirsel_core_ids::encoding::key("hirsel.test-dispatch.v1", &(launch, self.isa))?
+            hirsel_core_ids::encoding::key("hirsel.test-dispatch.v1", &(launch, self.isa))?
         } else {
             ContentHash::default()
         };
@@ -458,7 +458,7 @@ mod tests {
         );
         base.apply_grants(&Grants::default());
         let keyed = |options: &NativeOptions| {
-            hirsel_core_driver::hirsel_core_ids::encoding::key("law", &test_options(options)).unwrap()
+            hirsel_core_ids::encoding::key("law", &test_options(options)).unwrap()
         };
         let families: [(&str, fn(&mut Grants)); 13] = [
             ("directories", |g| g.directories = vec!["work".into()]),

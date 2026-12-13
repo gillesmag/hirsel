@@ -704,7 +704,7 @@ fn opt_goal_separates_std_and_preserves_step_limits_and_failures() {
     let product = std_checked(dir.path(), name, source, "cache");
     let mut options = standalone_options(Backend::Llvm, &project);
     options.grant_mask = 1 << 4;
-    options.instance_limit = crate::native::DEFAULT_INSTANCE_LIMIT;
+    options.instance_limit = DEFAULT_INSTANCE_LIMIT;
     let entry = DefPath::from_full("local/app@1/main/main").unwrap();
     let reached = product.reachable_recipe(&entry, &options).unwrap();
     let code = crate::code_store::CodeStore::new(project.join("code"));

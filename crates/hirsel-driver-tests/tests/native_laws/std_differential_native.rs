@@ -90,7 +90,7 @@ fn std_differential(modes: &[&str]) -> usize {
         let project = dir.path().join(name);
         let mut base = native_options(Backend::Llvm, &dir.path().join("shared"));
         base.codegen = hirsel_core_ids::CodegenProfile::Speed;
-        base.instance_limit = crate::native::DEFAULT_INSTANCE_LIMIT;
+        base.instance_limit = DEFAULT_INSTANCE_LIMIT;
         base.debug_lines = true;
         base.grant_mask = [
             ("out: Stdout", "Stdout"),
@@ -218,7 +218,7 @@ fn a_published_release_binds_its_computed_constants() {
 "#;
     let product = std_checked(dir.path(), "constants", source, "cache");
     let mut options = native_options(Backend::Cranelift, &dir.path().join("constants"));
-    options.instance_limit = crate::native::DEFAULT_INSTANCE_LIMIT;
+    options.instance_limit = DEFAULT_INSTANCE_LIMIT;
     options.grant_mask = 1 << 4;
     let (status, stdout, stderr, _, _) = std_run(
         &product,

@@ -267,7 +267,7 @@ impl Installed {
         // one registration row checks the same way each time.
         let key = std::fs::metadata(path(&self.root, expected))
             .ok()
-            .map(|metadata| crate::working_sets::PreparedKey {
+            .map(|metadata| PreparedKey {
                 root: self.root.clone(),
                 compiler: compiler.0,
                 target: target.to_owned(),
@@ -275,7 +275,7 @@ impl Installed {
                 image,
                 file: crate::store::hpack::verified::FileId::of(&metadata),
             });
-        crate::working_sets::PREPARED_COVERAGE.get_or(key, || {
+        PREPARED_COVERAGE.get_or(key, || {
             let budget = crate::code_admission::limits::local_budget();
             self.prepared_objects(compiler, target, expected, &budget.debit())
                 .map(Arc::new)
@@ -317,3 +317,27 @@ impl Installed {
         )
     }
 }
+
+/// Prepared library indexes kept: an installation registers one per image
+/// a target ships.
+const PREPARED_COVERAGE_CAP: usize = 8;
+
+/// What names one installed prepared library index as a publication reads it.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(crate) struct PreparedKey {
+    pub(crate) root: PathBuf,
+    pub(crate) compiler: ContentHash,
+    pub(crate) target: String,
+    pub(crate) record: ContentHash,
+    pub(crate) image: Option<ContentHash>,
+    pub(crate) file: crate::store::hpack::verified::FileId,
+}
+
+/// The installed prepared libraries a publication's coverage reads, checked
+/// once per version of each index file.
+pub(crate) static PREPARED_COVERAGE: crate::working_sets::Memo<
+    PreparedKey,
+    Arc<crate::installation::prepared::PreparedObjects>,
+> = crate::working_sets::Memo::for_dev()
+    .capped(PREPARED_COVERAGE_CAP)
+    .shed(crate::working_sets::Shed::HEAVY_BUILD);

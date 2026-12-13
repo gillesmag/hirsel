@@ -307,12 +307,11 @@ pub(crate) fn read_stored(
 /// each record it read with its object's bytes, which are a function of the
 /// record's key alone, whichever store held them, and reads neither again.
 pub(crate) fn load_shared(store: &Store, key: ContentHash) -> io::Result<Option<Shared>> {
-    let shared =
-        crate::working_sets::OBJECT_RECORDS.get_or(Some(key), || match read_object(store, key) {
-            Ok(Some(found)) => Ok(found),
-            Ok(None) => Err(None),
-            Err(error) => Err(Some(error)),
-        });
+    let shared = OBJECT_RECORDS.get_or(Some(key), || match read_object(store, key) {
+        Ok(Some(found)) => Ok(found),
+        Ok(None) => Err(None),
+        Err(error) => Err(Some(error)),
+    });
     match shared {
         Ok(shared) => available(store, shared),
         Err(None) => Ok(None),
@@ -483,6 +482,14 @@ pub(crate) fn load_debug_shared(
     crate::working_sets::insert_link_debug(rows, std::sync::Arc::clone(&debug));
     Ok(Some(debug))
 }
+
+/// Each stored object record's key-determined parts, by its key alone: a
+/// key determines its object whichever store holds it.
+pub(crate) static OBJECT_RECORDS: crate::working_sets::Memo<
+    ContentHash,
+    crate::native_object::Shared,
+> = crate::working_sets::Memo::for_link_batch()
+    .shed(crate::working_sets::Shed::HEAVY_BUILD | crate::working_sets::Shed::LINK_BATCH);
 
 #[cfg(test)]
 mod tests {

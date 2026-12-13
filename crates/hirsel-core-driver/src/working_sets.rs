@@ -165,7 +165,7 @@ use hirsel_core_resolve::{ModuleId, Resolution, SourceId};
 use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -292,6 +292,29 @@ fn relieve() {
         return;
     };
     sets.fit_pressure(pressure);
+}
+
+/// The tiers a memo's [`Memo::shed`] names.
+pub(crate) struct Shed;
+
+impl Shed {
+    pub(crate) const MATERIALISATION: u8 = 1 << ShedTier::Materialisation as u8;
+    pub(crate) const HEAVY_BUILD: u8 = 1 << ShedTier::HeavyBuild as u8;
+    pub(crate) const FRONTEND_AND_RECIPES: u8 = 1 << ShedTier::FrontendAndRecipes as u8;
+    /// Cleared when a [`share_batch_links`] batch returns.
+    pub(crate) const LINK_BATCH: u8 = 1 << 3;
+}
+
+/// Every memo that holds or held an entry, with its [`Shed`] tiers.
+static JOINED: Mutex<Vec<(u8, &'static dyn Release)>> = Mutex::new(Vec::new());
+
+fn release_joined(tiers: Option<u8>, drop: &dyn Fn(SetId, u64) -> bool) {
+    let joined = JOINED.lock().unwrap_or_else(PoisonError::into_inner);
+    for &(shed, memo) in joined.iter() {
+        if tiers.is_none_or(|tiers| shed & tiers != 0) {
+            memo.release(drop);
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -464,16 +487,22 @@ pub(crate) struct Memo<K, V> {
     cap: usize,
     keep_in_dev: bool,
     keep_in_link_batch: bool,
+    /// The tiers ([`Shed`]) that release it besides a whole-set release.
+    shed: u8,
+    /// Whether [`release`] reaches it: a memo joins at its first entry.
+    joined: AtomicBool,
     entries: LazyLock<Mutex<HashMap<K, Value<V>>>>,
     making: LazyLock<(Mutex<std::collections::HashSet<K>>, std::sync::Condvar)>,
 }
 
-impl<K: std::hash::Hash + Eq + Clone, V: Clone> Memo<K, V> {
+impl<K: std::hash::Hash + Eq + Clone + Send + 'static, V: Clone + Send + 'static> Memo<K, V> {
     pub(crate) const fn new() -> Self {
         Self {
             cap: usize::MAX,
             keep_in_dev: false,
             keep_in_link_batch: false,
+            shed: 0,
+            joined: AtomicBool::new(false),
             entries: LazyLock::new(Default::default),
             making: LazyLock::new(Default::default),
         }
@@ -484,6 +513,8 @@ impl<K: std::hash::Hash + Eq + Clone, V: Clone> Memo<K, V> {
             cap: usize::MAX,
             keep_in_dev: true,
             keep_in_link_batch: false,
+            shed: 0,
+            joined: AtomicBool::new(false),
             entries: LazyLock::new(Default::default),
             making: LazyLock::new(Default::default),
         }
@@ -494,6 +525,8 @@ impl<K: std::hash::Hash + Eq + Clone, V: Clone> Memo<K, V> {
             cap: usize::MAX,
             keep_in_dev: false,
             keep_in_link_batch: true,
+            shed: 0,
+            joined: AtomicBool::new(false),
             entries: LazyLock::new(Default::default),
             making: LazyLock::new(Default::default),
         }
@@ -504,9 +537,16 @@ impl<K: std::hash::Hash + Eq + Clone, V: Clone> Memo<K, V> {
             cap: usize::MAX,
             keep_in_dev: true,
             keep_in_link_batch: true,
+            shed: 0,
+            joined: AtomicBool::new(false),
             entries: LazyLock::new(Default::default),
             making: LazyLock::new(Default::default),
         }
+    }
+
+    pub(crate) const fn shed(mut self, tiers: u8) -> Self {
+        self.shed = tiers;
+        self
     }
 
     pub(crate) const fn capped(mut self, entries: usize) -> Self {
@@ -537,7 +577,7 @@ impl<K: std::hash::Hash + Eq + Clone, V: Clone> Memo<K, V> {
     }
 
     pub(crate) fn get_or<E>(
-        &self,
+        &'static self,
         key: Option<K>,
         make: impl FnOnce() -> Result<V, E>,
     ) -> Result<V, E> {
@@ -594,15 +634,16 @@ impl<K: std::hash::Hash + Eq + Clone, V: Clone> Memo<K, V> {
         Some(entry.value.clone())
     }
 
-    pub(crate) fn insert(&self, key: K, value: V) {
+    pub(crate) fn insert(&'static self, key: K, value: V) {
         if self.retaining() {
             self.remember(key, value, current());
             relieve();
         }
     }
 
-    fn remember(&self, key: K, value: V, owner: (SetId, u64)) {
+    fn remember(&'static self, key: K, value: V, owner: (SetId, u64)) {
         use std::collections::hash_map::Entry;
+        self.join();
         let mut entries = self.entries.lock().unwrap();
         match entries.entry(key) {
             Entry::Occupied(mut entry) => {
@@ -621,6 +662,23 @@ impl<K: std::hash::Hash + Eq + Clone, V: Clone> Memo<K, V> {
         }
     }
 
+    /// Join the memos [`release`] reaches. Never called holding its entries:
+    /// a release holds the list while it takes them.
+    fn join(&'static self) {
+        if !self.joined.swap(true, Ordering::AcqRel) {
+            JOINED
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push((self.shed, self));
+        }
+    }
+}
+
+trait Release: Sync {
+    fn release(&self, drop: &dyn Fn(SetId, u64) -> bool);
+}
+
+impl<K: std::hash::Hash + Eq + Send, V: Send> Release for Memo<K, V> {
     fn release(&self, drop: &dyn Fn(SetId, u64) -> bool) {
         let Some(entries) = LazyLock::get(&self.entries) else {
             return;
@@ -654,7 +712,9 @@ pub(crate) use hirsel_code_admission::{GENERATION_ROWS, cap_rows};
 
 pub(crate) struct WorkingMemo<K, V>(Memo<(SetId, K), V>);
 
-impl<K: std::hash::Hash + Eq + Clone, V: Clone> WorkingMemo<K, V> {
+impl<K: std::hash::Hash + Eq + Clone + Send + 'static, V: Clone + Send + 'static>
+    WorkingMemo<K, V>
+{
     pub(crate) const fn new() -> Self {
         Self(Memo::new())
     }
@@ -667,8 +727,14 @@ impl<K: std::hash::Hash + Eq + Clone, V: Clone> WorkingMemo<K, V> {
         Self(Memo::for_dev().capped(entries))
     }
 
+    /// The same memo, also released by each of the `tiers` ([`Shed`]).
+    pub(crate) const fn shed(mut self, tiers: u8) -> Self {
+        self.0.shed = tiers;
+        self
+    }
+
     pub(crate) fn get_or<E>(
-        &self,
+        &'static self,
         key: Option<K>,
         make: impl FnOnce() -> Result<V, E>,
     ) -> Result<V, E> {
@@ -677,7 +743,7 @@ impl<K: std::hash::Hash + Eq + Clone, V: Clone> WorkingMemo<K, V> {
     }
 }
 
-impl<T: Default> WorkingMemo<(), Arc<Mutex<T>>> {
+impl<T: Default + Send + 'static> WorkingMemo<(), Arc<Mutex<T>>> {
     pub(crate) fn previous(&self) -> Option<Arc<Mutex<T>>> {
         if workspace() {
             return None;
@@ -685,7 +751,7 @@ impl<T: Default> WorkingMemo<(), Arc<Mutex<T>>> {
         self.0.get(&(current().0, ()))
     }
 
-    pub(crate) fn previous_or_default(&self) -> Arc<Mutex<T>> {
+    pub(crate) fn previous_or_default(&'static self) -> Arc<Mutex<T>> {
         self.get_or(Some(()), || {
             Ok::<_, std::convert::Infallible>(Arc::default())
         })
@@ -700,11 +766,12 @@ pub(crate) static MATERIALISED: Memo<
         hirsel_core_layout::BuildTarget,
     ),
     crate::instances::Materialised,
-> = Memo::for_dev();
+> = Memo::for_dev().shed(Shed::MATERIALISATION);
 
 // Intern child closures before MATERIALISED takes a reference to the children.
 // Once the memo owns them the request's walk can no longer compact them in place.
-static TYPE_CLOSURES: Memo<ContentHash, Arc<hirsel_core_ir::Closure>> = Memo::for_dev();
+static TYPE_CLOSURES: Memo<ContentHash, Arc<hirsel_core_ir::Closure>> =
+    Memo::for_dev().shed(Shed::MATERIALISATION);
 
 pub(crate) fn share_retained_closures(closures: &mut [Arc<hirsel_core_ir::Closure>]) {
     if !(retaining() || workspace()) {
@@ -726,80 +793,25 @@ pub(crate) fn share_retained_closures(closures: &mut [Arc<hirsel_core_ir::Closur
 pub(crate) static RECIPE_REACH: WorkingMemo<
     ContentHash,
     Arc<Mutex<Option<crate::reachability::RecipeGraph>>>,
-> = WorkingMemo::for_dev();
+> = WorkingMemo::for_dev().shed(Shed::FRONTEND_AND_RECIPES);
 
 pub(crate) static REPLAY_WALKS: WorkingMemo<
     ContentHash,
     Arc<Mutex<Option<Arc<crate::instances::RecipeWalk>>>>,
-> = WorkingMemo::for_dev_capped(RELEASE_TABLES_CAP);
+> = WorkingMemo::for_dev_capped(RELEASE_TABLES_CAP).shed(Shed::FRONTEND_AND_RECIPES);
 
 pub(crate) static COMPOSED_IMAGES: Memo<ContentHash, Arc<crate::image::CoreImage>> =
-    Memo::for_dev();
+    Memo::for_dev().shed(Shed::HEAVY_BUILD);
 
 pub(crate) static PUBLISHED_PACKS: Memo<ContentHash, hirsel_core_ir::release_recipe::ObjectRef> =
-    Memo::for_dev();
+    Memo::for_dev().shed(Shed::FRONTEND_AND_RECIPES);
 
-pub(crate) static CHUNK_RANGES: WorkingMemo<
-    (),
-    Arc<Mutex<crate::code_admission::packed::ChunkRanges>>,
-> = WorkingMemo::for_dev();
-
-pub(crate) static RELEASE_TABLES: WorkingMemo<
-    ContentHash,
-    Arc<Mutex<crate::native::recipe_groups::ReleaseTable>>,
-> = WorkingMemo::for_dev_capped(RELEASE_TABLES_CAP);
-
-const RELEASE_TABLES_CAP: usize = 16;
+pub(crate) const RELEASE_TABLES_CAP: usize = 16;
 
 const SOURCE_TEXTS_CAP: usize = 4096;
-
-const PREPARED_COVERAGE_CAP: usize = 8;
-
-#[derive(Clone, PartialEq, Eq, Hash)]
-pub(crate) struct PreparedKey {
-    pub(crate) root: PathBuf,
-    pub(crate) compiler: ContentHash,
-    pub(crate) target: String,
-    pub(crate) record: ContentHash,
-    pub(crate) image: Option<ContentHash>,
-    pub(crate) file: crate::store::hpack::verified::FileId,
-}
-
-pub(crate) static PREPARED_COVERAGE: Memo<
-    PreparedKey,
-    Arc<crate::installation::prepared::PreparedObjects>,
-> = Memo::for_dev().capped(PREPARED_COVERAGE_CAP);
-
-pub(crate) static REFERENCED: Memo<
-    (hirsel_core_ids::ContentHash, u64),
-    crate::native_entry::Referenced,
-> = Memo::for_link_batch();
-
-pub(crate) static RUNTIME_SOURCES: Memo<
-    (
-        hirsel_core_ids::ContentHash,
-        Vec<hirsel_core_ids::ContentHash>,
-    ),
-    (
-        Arc<hirsel_core_ir::source::SourceMap>,
-        crate::native_entry::RuntimeUses,
-    ),
-> = Memo::new();
-
-pub(crate) static DEBUG_POSITIONS: Memo<
-    (ContentHash, usize),
-    (
-        Arc<hirsel_core_ir::source::NativeDebug>,
-        crate::native_debug::positions::Locations,
-    ),
-> = Memo::new();
-
-/// Each stored object record's key-determined parts, by its key alone: a
-/// key determines its object whichever store holds it.
 /// Only deterministic results: checker, retained code and defining policy agree.
-pub(crate) static CONSTANTS: Memo<ContentHash, crate::comptime::Run> = Memo::new();
-pub(crate) static OBJECT_RECORDS: Memo<ContentHash, crate::native_object::Shared> =
-    Memo::for_link_batch();
+pub(crate) static CONSTANTS: Memo<ContentHash, crate::comptime::Run> =
+    Memo::new().shed(Shed::FRONTEND_AND_RECIPES);
 
 #[derive(Clone)]
 struct SourceHash {
@@ -807,13 +819,16 @@ struct SourceHash {
     hash: ContentHash,
 }
 
-static SOURCE_HASHES: Memo<PathBuf, SourceHash> = Memo::for_dev().capped(SOURCE_TEXTS_CAP);
+static SOURCE_HASHES: Memo<PathBuf, SourceHash> = Memo::for_dev()
+    .capped(SOURCE_TEXTS_CAP)
+    .shed(Shed::FRONTEND_AND_RECIPES);
 
 pub(crate) fn source_hash(path: &Path, bytes: &bytes::Bytes) -> ContentHash {
     if !retaining() {
         return ContentHash::of_bytes(bytes);
     }
     let owner = current();
+    SOURCE_HASHES.join();
     let mut entries = SOURCE_HASHES.entries.lock().unwrap();
     if let Some(prior) = entries.get_mut(path)
         && prior.value.bytes == *bytes
@@ -839,10 +854,12 @@ pub(crate) fn source_hash(path: &Path, bytes: &bytes::Bytes) -> ContentHash {
     hash
 }
 
-pub(crate) static SOURCE_LAYOUTS: Memo<ContentHash, ContentHash> =
-    Memo::for_dev().capped(SOURCE_TEXTS_CAP);
+pub(crate) static SOURCE_LAYOUTS: Memo<ContentHash, ContentHash> = Memo::for_dev()
+    .capped(SOURCE_TEXTS_CAP)
+    .shed(Shed::FRONTEND_AND_RECIPES);
 
-static PARSED: Memo<ContentHash, Arc<Mutex<crate::parse_cache::LocalParse>>> = Memo::new();
+static PARSED: Memo<ContentHash, Arc<Mutex<crate::parse_cache::LocalParse>>> =
+    Memo::new().shed(Shed::FRONTEND_AND_RECIPES);
 
 pub(crate) fn parsed_file(key: &ContentHash) -> Option<Arc<Mutex<crate::parse_cache::LocalParse>>> {
     PARSED.get(key)
@@ -855,51 +872,18 @@ pub(crate) fn remember_parsed(key: ContentHash, parsed: crate::parse_cache::Loca
 pub(crate) static RESOLVED: Memo<
     (ContentHash, ContentHash, ContentHash, ModuleId, SourceId),
     Vec<Arc<Resolution>>,
-> = Memo::for_dev();
+> = Memo::for_dev().shed(Shed::FRONTEND_AND_RECIPES);
 
 fn release_link_batch(drop: &dyn Fn(SetId, u64) -> bool) {
-    REFERENCED.release(drop);
-    OBJECT_RECORDS.release(drop);
-    crate::code_store::PACKS.release(drop);
+    release_joined(Some(Shed::LINK_BATCH), drop);
 }
 
 fn release_tier(tier: ShedTier, drop: &dyn Fn(SetId, u64) -> bool) {
-    match tier {
-        ShedTier::Materialisation => {
-            MATERIALISED.release(drop);
-            TYPE_CLOSURES.release(drop);
-        }
-        ShedTier::HeavyBuild => {
-            COMPOSED_IMAGES.release(drop);
-            OBJECT_RECORDS.release(drop);
-            DEBUG_POSITIONS.release(drop);
-            RUNTIME_SOURCES.release(drop);
-            REFERENCED.release(drop);
-            PREPARED_COVERAGE.release(drop);
-        }
-        ShedTier::FrontendAndRecipes => {
-            RECIPE_REACH.0.release(drop);
-            REPLAY_WALKS.0.release(drop);
-            RELEASE_TABLES.0.release(drop);
-            PUBLISHED_PACKS.release(drop);
-            CHUNK_RANGES.0.release(drop);
-            CONSTANTS.release(drop);
-            SOURCE_HASHES.release(drop);
-            SOURCE_LAYOUTS.release(drop);
-            PARSED.release(drop);
-            RESOLVED.release(drop);
-            crate::code_store::PACKS.release(drop);
-            crate::code_store::DURABLE_FRESH.0.release(drop);
-            crate::source_delta::STATE.0.release(drop);
-        }
-    }
+    release_joined(Some(1 << tier as u8), drop);
 }
 
 fn release(drop: &dyn Fn(SetId, u64) -> bool) {
-    release_tier(ShedTier::Materialisation, drop);
-    release_tier(ShedTier::HeavyBuild, drop);
-    release_tier(ShedTier::FrontendAndRecipes, drop);
-    crate::resident_link::RESIDENT.0.release(drop);
+    release_joined(None, drop);
 }
 
 #[cfg(test)]

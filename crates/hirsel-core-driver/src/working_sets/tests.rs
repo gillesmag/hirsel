@@ -128,15 +128,15 @@ fn both() -> u64 { id(Pair(a: 1u64, b: 2u64)).a + id(Pair(a: 3u64, b: 4u64)).b }
                 crate::native_entry::RuntimeUses::default(),
             )
         };
-        RUNTIME_SOURCES.insert(
+        crate::native_entry::sites::RUNTIME_SOURCES.insert(
             (ContentHash::of_bytes(b"idle-ref"), Vec::new()),
             heavy_val(),
         );
-        assert_eq!(memo_len(&RUNTIME_SOURCES), 1);
+        assert_eq!(memo_len(&crate::native_entry::sites::RUNTIME_SOURCES), 1);
         assert_eq!(memo_len(&crate::resident_link::RESIDENT.0), 1);
         sets().shed_idle();
         assert_eq!(
-            memo_len(&RUNTIME_SOURCES),
+            memo_len(&crate::native_entry::sites::RUNTIME_SOURCES),
             0,
             "shed_idle dropped HeavyBuild"
         );
@@ -148,14 +148,14 @@ fn both() -> u64 { id(Pair(a: 1u64, b: 2u64)).a + id(Pair(a: 3u64, b: 4u64)).b }
             "shed_idle kept bounded RESIDENT link"
         );
 
-        RUNTIME_SOURCES.insert(
+        crate::native_entry::sites::RUNTIME_SOURCES.insert(
             (ContentHash::of_bytes(b"pressure-ref"), Vec::new()),
             heavy_val(),
         );
-        assert_eq!(memo_len(&RUNTIME_SOURCES), 1);
+        assert_eq!(memo_len(&crate::native_entry::sites::RUNTIME_SOURCES), 1);
         sets().fit_pressure(1);
         assert_eq!(
-            memo_len(&RUNTIME_SOURCES),
+            memo_len(&crate::native_entry::sites::RUNTIME_SOURCES),
             0,
             "fit_pressure(1) shed HeavyBuild mid-request"
         );
@@ -244,7 +244,7 @@ fn both() -> u64 { id(Pair(a: 1u64, b: 2u64)).a + id(Pair(a: 3u64, b: 4u64)).b }
             .unwrap()
             .require()
             .unwrap();
-        RUNTIME_SOURCES.insert(
+        crate::native_entry::sites::RUNTIME_SOURCES.insert(
             (ContentHash::of_bytes(b"workspace-heavy"), Vec::new()),
             (
                 Arc::new(hirsel_core_ir::source::SourceMap::default()),
@@ -253,7 +253,11 @@ fn both() -> u64 { id(Pair(a: 1u64, b: 2u64)).a + id(Pair(a: 3u64, b: 4u64)).b }
         );
         assert!(memo_len(&MATERIALISED) > 0, "MATERIALISED populated");
         assert!(memo_len(&TYPE_CLOSURES) > 0, "TYPE_CLOSURES populated");
-        assert_eq!(memo_len(&RUNTIME_SOURCES), 1, "RUNTIME_SOURCES populated");
+        assert_eq!(
+            memo_len(&crate::native_entry::sites::RUNTIME_SOURCES),
+            1,
+            "RUNTIME_SOURCES populated"
+        );
 
         finish_materialisation();
         assert_eq!(
@@ -267,7 +271,7 @@ fn both() -> u64 { id(Pair(a: 1u64, b: 2u64)).a + id(Pair(a: 3u64, b: 4u64)).b }
             "workspace finish_materialisation released TYPE_CLOSURES"
         );
         assert_eq!(
-            memo_len(&RUNTIME_SOURCES),
+            memo_len(&crate::native_entry::sites::RUNTIME_SOURCES),
             1,
             "RUNTIME_SOURCES preserved until fit"
         );
@@ -275,7 +279,7 @@ fn both() -> u64 { id(Pair(a: 1u64, b: 2u64)).a + id(Pair(a: 3u64, b: 4u64)).b }
         sets().settle();
         sets().fit(1);
         assert_eq!(
-            memo_len(&RUNTIME_SOURCES),
+            memo_len(&crate::native_entry::sites::RUNTIME_SOURCES),
             0,
             "workspace fit(1) shed RUNTIME_SOURCES"
         );

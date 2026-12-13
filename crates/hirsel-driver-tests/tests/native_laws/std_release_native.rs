@@ -654,7 +654,7 @@ fn a_separate_std_is_lowered_once_for_the_roots_a_program_reaches() {
     let exp = hirsel_core_ir::Identity::plain(DefPath::from_full("std@1/float/exp").unwrap());
     let mut options = native_options(Backend::Llvm, &dir.path().join(name));
     options.codegen = hirsel_core_ids::CodegenProfile::Speed;
-    options.instance_limit = crate::native::DEFAULT_INSTANCE_LIMIT;
+    options.instance_limit = DEFAULT_INSTANCE_LIMIT;
     options.grant_mask = if source.contains("out: Stdout") {
         1 << 4
     } else {
@@ -755,7 +755,7 @@ fn a_separate_std_is_lowered_once_for_the_roots_a_program_reaches() {
     std::fs::write(project.join("main.hirsel"), source).unwrap();
     let mut options = native_options(Backend::Llvm, &project);
     options.codegen = hirsel_core_ids::CodegenProfile::Speed;
-    options.instance_limit = crate::native::DEFAULT_INSTANCE_LIMIT;
+    options.instance_limit = DEFAULT_INSTANCE_LIMIT;
     options.grant_mask = 1 << 4;
     let run = |label: &str| {
         let request = CheckRequest::program(&project, &libraries, &project.join(label)).unwrap();
@@ -811,7 +811,7 @@ fn the_engine_file_keys_the_std_side_but_not_elf_debug_aliases() {
         let base = dir.path().join(format!("build-{stand_in}"));
         let mut options = native_options(Backend::Llvm, &base);
         options.codegen = hirsel_core_ids::CodegenProfile::Speed;
-        options.instance_limit = crate::native::DEFAULT_INSTANCE_LIMIT;
+        options.instance_limit = DEFAULT_INSTANCE_LIMIT;
         options.grant_mask = 1 << 4;
         crate::tool_inputs::LLVM_LIBRARY.set(Some(library));
         let product = std_checked(&base, name, source, "cache");

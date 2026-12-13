@@ -2,9 +2,9 @@
 //! and Wasm32 compute (in-tree Wasmtime).
 use super::wasm::{Hc, run_eval_observed, run_wasm_module};
 use hirsel_core_driver::{
-    CheckRequest, Driver, Meter,
+    CheckRequest, DEFAULT_INSTANCE_LIMIT, Driver, Meter,
     compute::{ComputeKit, ComputeProfile, link_module},
-    native::{Backend, DEFAULT_INSTANCE_LIMIT},
+    native::Backend,
 };
 use hirsel_core_eval::{self as eval, Outcome as EvalOutcome};
 use hirsel_core_ids::{ContentHash, DefPath, PackageId};

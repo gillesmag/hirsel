@@ -37,7 +37,8 @@ const DURABLE_FRESH_TTL: Duration = Duration::from_secs(30);
 pub(crate) static DURABLE_FRESH: crate::working_sets::WorkingMemo<
     (PathBuf, u8),
     Arc<Mutex<DurableFresh>>,
-> = crate::working_sets::WorkingMemo::for_dev_capped(16);
+> = crate::working_sets::WorkingMemo::for_dev_capped(16)
+    .shed(crate::working_sets::Shed::FRONTEND_AND_RECIPES);
 
 fn hex_cstr(hash: ContentHash) -> [u8; 65] {
     const HEX: &[u8; 16] = b"0123456789abcdef";
@@ -134,7 +135,9 @@ fn stat_and_touch_at(dir_fd: libc::c_int, hash: ContentHash) -> io::Result<Optio
 }
 
 pub(crate) static PACKS: crate::working_sets::Memo<PathBuf, Arc<Mutex<packs::Packs>>> =
-    crate::working_sets::Memo::for_dev_and_link_batch();
+    crate::working_sets::Memo::for_dev_and_link_batch().shed(
+        crate::working_sets::Shed::FRONTEND_AND_RECIPES | crate::working_sets::Shed::LINK_BATCH,
+    );
 
 pub(crate) fn settle_packs() {
     PACKS.each(|packs| packs.lock().unwrap().settle());

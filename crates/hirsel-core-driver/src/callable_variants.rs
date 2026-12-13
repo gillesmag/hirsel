@@ -6,6 +6,7 @@
 mod inventory;
 use crate::instances::InstanceSet;
 use crate::{ContentHash, DefPath, InstanceLimit, InstanceStop, NativeStop};
+use hirsel_core_ids::encoding::key;
 use hirsel_core_ir::{
     Body, Callee, FuncId, Function, Identity, Inst, Loan, Module, Param, PlaceTy, SigId,
 };
@@ -74,12 +75,9 @@ pub fn prepare<'m>(
     prepare_inputs(modules, reached, entry, limit, |instance| {
         let body = materialized.get(instance);
         let product = body.product.as_ref();
-        let owner = hirsel_core_ids::encoding::key("hirsel.callable-owner.v1", &product.map(|p| &p.key))?;
-        Ok((
-            body.function,
-            owner,
-            product.is_some_and(|p| p.check.template.is_some()),
-        ))
+        let owner = key("hirsel.callable-owner.v1", &product.map(|p| &p.key))?;
+        let template = product.is_some_and(|p| p.check.template.is_some());
+        Ok((body.function, owner, template))
     })
 }
 

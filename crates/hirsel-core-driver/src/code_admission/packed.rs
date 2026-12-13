@@ -123,8 +123,7 @@ pub(crate) fn pack_bodies_with(
     if items.is_empty() {
         return Ok((Vec::new(), FxHashMap::default()));
     }
-    let ranges = crate::working_sets::retaining()
-        .then(|| crate::working_sets::CHUNK_RANGES.previous_or_default());
+    let ranges = crate::working_sets::retaining().then(|| CHUNK_RANGES.previous_or_default());
     let keep_frames = ranges.is_some() && store.is_cache();
     let previous = ranges.as_ref().map(|slot| {
         let prior = std::mem::take(&mut *slot.lock().unwrap());
@@ -251,3 +250,9 @@ fn pack_chunk(
     crate::meter::trace::count("recipe pack raw bytes encoded", raw);
     Ok((object, Some(encoded)))
 }
+
+pub(crate) static CHUNK_RANGES: crate::working_sets::WorkingMemo<
+    (),
+    Arc<std::sync::Mutex<crate::code_admission::packed::ChunkRanges>>,
+> = crate::working_sets::WorkingMemo::for_dev()
+    .shed(crate::working_sets::Shed::FRONTEND_AND_RECIPES);

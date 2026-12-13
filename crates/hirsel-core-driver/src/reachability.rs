@@ -955,7 +955,8 @@ pub const TARGET: &str = "x86_64-unknown-linux-gnu";
 
 /// The target a build without `--target`, and an in-process evaluation, retains code for.
 pub fn default_target() -> hirsel_core_layout::Target {
-    hirsel_core_layout::Target::from_triple(crate::reachability::TARGET).expect("a supported target")
+    hirsel_core_layout::Target::from_triple(crate::reachability::TARGET)
+        .expect("a supported target")
 }
 pub(crate) fn build_target(options: &NativeOptions) -> io::Result<hirsel_core_layout::Target> {
     hirsel_core_layout::Target::from_triple(&options.target).ok_or_else(|| {

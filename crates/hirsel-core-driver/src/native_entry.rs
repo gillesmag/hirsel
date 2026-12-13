@@ -26,7 +26,7 @@ pub(crate) mod release_points;
 mod report;
 pub mod resolver;
 pub use policy::{Policy, policy};
-mod sites;
+pub(crate) mod sites;
 #[cfg(feature = "native-test-fixtures")]
 pub(crate) mod testing {
     pub use super::sites::{RuntimeUses, check_linked_sites};

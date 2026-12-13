@@ -21,7 +21,9 @@ fn part_key(
     let part = (generator, machine, ContentHash(*ir));
     match coverage {
         None => hirsel_core_ids::encoding::key("hirsel.core-release-part.v3", &part),
-        Some(fragment) => hirsel_core_ids::encoding::key("hirsel.core-release-part.v3", &(part, fragment)),
+        Some(fragment) => {
+            hirsel_core_ids::encoding::key("hirsel.core-release-part.v3", &(part, fragment))
+        }
     }
 }
 
