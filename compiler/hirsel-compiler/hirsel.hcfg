@@ -14,6 +14,7 @@ pkg_v1.Package(
         ("x86_64.hirsel", "x86_64"),
         ("direct_check.hirsel", "direct_check"),
         ("layout.hirsel", "layout"),
+        ("bundle.hirsel", "bundle"),
         ("main.hirsel", "main"),
     ],
     dependencies: [],

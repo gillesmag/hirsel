@@ -1,6 +1,8 @@
 // Reads one canonical raw graph from standard input and writes, in order: the names
 // live just after every instruction, the capture frame's homes and saved names by
-// site, and the resume plan or its refusal. GRAPH.md describes both formats.
+// site, and the resume plan or its refusal. GRAPH.md describes both formats. Input
+// that starts with `bundle v1` is a bundle request instead, answered as `bundle`
+// describes.
 
 fn name(mut out: String, values: u64, n: u64) {
     if n < values {
@@ -74,6 +76,18 @@ pub fn main(input: Stdin, out: Stdout, err: Stderr) -> Result[(), Exit] waits {
     }
     let Ok(take text) = string.from_utf8(take raw) else {
         return Error(Exit(status: 65))
+    }
+    let header = string.byte_len(bundle.HEADER)
+    if string.byte_len(text) >= header && string.slice(text, 0, header) == bundle.HEADER {
+        let json = match bundle.export(text) {
+            Ok(take j) => j,
+            Error(why) => {
+                let _ = stderr.write(err, "\(why)\n")
+                return Error(Exit(status: 65))
+            }
+        }
+        stdout.write(out, json) ?=> |_| Exit(status: 74)
+        return Ok(())
     }
     let b = match graph.parse(text) {
         Ok(take b) => b,

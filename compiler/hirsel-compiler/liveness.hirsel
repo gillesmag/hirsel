@@ -8,11 +8,13 @@ pub type LiveError = TooManyNames | NoFixpoint
 
 // The names live just after each wanted instruction: row `i` of `rows` (at
 // `i * words`) belongs to the instruction `sites[i]`, in ascending instruction order.
+// Row `t` of `entry` holds the names live on entry to block `t`.
 pub type Live {
     names: u64,
     words: u64,
     sites: List[u64],
-    rows: List[u64]
+    rows: List[u64],
+    entry: List[u64]
 }
 
 const NO_ROW: u64 = 18446744073709551615
@@ -136,7 +138,7 @@ pub fn live_after(b: ir.Body, wanted: List[bool]) -> Result[Live, LiveError] {
         let w = rows[at]
         rows[at] = w & mask
     }
-    Ok(Live(names: names, words: words, sites: take sites, rows: take rows))
+    Ok(Live(names: names, words: words, sites: take sites, rows: take rows, entry: take live_in))
 }
 
 type Scratch {

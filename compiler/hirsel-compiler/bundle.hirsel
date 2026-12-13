@@ -1,0 +1,1113 @@
+// A JSON bundle of direct-compiled members for each revision of a request, for checkers
+// outside the compiler. Each member carries its code and execution metadata, the home
+// the selector chose for every name, its body blocks with their live names and the
+// locations their operations write, the moves its edges perform, and its references.
+// Edges are the transfers terminators make: jumps, branches and raises into a cleanup
+// block; an instruction's failure stub is not one. Each revision also carries its layout: a clean link, and from the second revision on
+// the link `layout.repair` makes from the revision before.
+//
+// A request is UTF-8 text, every line ending in LF and words separated by one space:
+//
+//     bundle v1
+//     schema <bundle schema> <member schema>
+//     cell <u64>
+//     fill <u8>
+//     revision <name>                          then the revision's members, in link order
+//     member <id> <symbol> <function> <body revision>
+//     <raw graph text, as GRAPH.md describes>
+//     end
+//
+// `function` is the index `call f<n>` names. The output holds one JSON object per
+// revision, each on its own line.
+
+pub const HEADER: String = "bundle v1\n"
+
+type Unit {
+    id: String,
+    symbol: String,
+    function: u32,
+    revision: u64,
+    text: String
+}
+
+type Revision {
+    name: String,
+    units: List[Unit]
+}
+
+type Request {
+    schema: String,
+    member_schema: String,
+    plan: layout.Plan,
+    revisions: List[Revision]
+}
+
+// A member with the body and plan it was compiled from.
+type Compiled {
+    body: ir.Body,
+    plan: machine.Plan,
+    homes: direct.Homes,
+    live: liveness.Live,
+    member: member.Member
+}
+
+// The words of `s[lo .. hi]`, split at each space.
+fn words(s: String, lo: u64, hi: u64) -> List[String] {
+    let b = string.as_bytes(s)
+    let mut out: List[String] = list.new()
+    let mut start = lo
+    for i in lo .. hi {
+        if b[i] == 32 {
+            list.push(mut out, string.from(string.slice(s, start, i)))
+            start = i + 1
+        }
+    }
+    list.push(mut out, string.from(string.slice(s, start, hi)))
+    out
+}
+
+// A decimal number without a leading zero, at most `limit`.
+fn number(w: String, limit: u64) -> Option[u64] {
+    let b = string.as_bytes(w)
+    let n = string.byte_len(w)
+    if n == 0 || (b[0] == 48 && n > 1) {
+        return None
+    }
+    let mut value = 0u64
+    for i in 0u64 .. n {
+        let d = int.ascii_digit(b[i], 10)?
+        value = int.accumulate_digit(value, 10, d, limit)?
+    }
+    Some(value)
+}
+
+fn refuse(line: u64, what: String) -> String {
+    "request refused at line \(line): \(what)"
+}
+
+fn parse(text: String) -> Result[Request, String] {
+    let b = string.as_bytes(text)
+    let len = string.byte_len(text)
+    if len == 0 || b[len - 1] != 10 {
+        return Error("request refused: the last line does not end in LF")
+    }
+    let mut schema: Option[(String, String)] = None
+    let mut cell: Option[u64] = None
+    let mut fill: Option[u64] = None
+    let mut revisions: List[Revision] = list.new()
+    let mut name = string.new()
+    let mut units: List[Unit] = list.new()
+    let mut open = false
+    let mut inside = false
+    let mut head = Unit(
+        id: string.new(),
+        symbol: string.new(),
+        function: 0,
+        revision: 0,
+        text: string.new(),
+    )
+    let mut graph_at = 0u64
+    let mut line = 0u64
+    let mut at = 0u64
+    while at < len {
+        let start = at
+        while b[at] != 10 {
+            at += 1
+        }
+        let stop = at
+        at += 1
+        line += 1
+        if inside {
+            if string.slice(text, start, stop) == "end" {
+                head.text = string.from(string.slice(text, graph_at, start))
+                list.push(mut units, clone(head))
+                inside = false
+            }
+            continue
+        }
+        let w = words(text, start, stop)
+        let n = list.len(w)
+        if line == 1 {
+            if string.slice(text, start, stop) != "bundle v1" {
+                return Error(refuse(line, "expected bundle v1"))
+            }
+        } else if w[0] == "schema" && n == 3 {
+            schema = Some((clone(w[1]), clone(w[2])))
+        } else if w[0] == "cell" && n == 2 {
+            cell = number(w[1], 18446744073709551615)
+            if cell == None {
+                return Error(refuse(line, "bad cell size"))
+            }
+        } else if w[0] == "fill" && n == 2 {
+            fill = number(w[1], 255)
+            if fill == None {
+                return Error(refuse(line, "bad fill byte"))
+            }
+        } else if w[0] == "revision" && n == 2 {
+            if open {
+                list.push(mut revisions, Revision(name: take name, units: take units))
+                units = list.new()
+            }
+            name = clone(w[1])
+            open = true
+        } else if w[0] == "member" && n == 5 && open {
+            let Some(f) = number(w[3], 4294967295) else {
+                return Error(refuse(line, "bad function index"))
+            }
+            let Some(r) = number(w[4], 18446744073709551615) else {
+                return Error(refuse(line, "bad body revision"))
+            }
+            head = Unit(
+                id: clone(w[1]),
+                symbol: clone(w[2]),
+                function: int.narrow(f),
+                revision: r,
+                text: string.new(),
+            )
+            graph_at = at
+            inside = true
+        } else {
+            return Error(refuse(line, "unexpected line"))
+        }
+    }
+    if inside {
+        return Error(refuse(line, "member graph has no end line"))
+    }
+    if open {
+        list.push(mut revisions, Revision(name: take name, units: take units))
+    }
+    let Some((bundle_schema, member_schema)) = schema else {
+        return Error("request refused: no schema line")
+    }
+    let Some(c) = cell else {
+        return Error("request refused: no cell line")
+    }
+    let Some(f) = fill else {
+        return Error("request refused: no fill line")
+    }
+    if list.len(revisions) == 0 {
+        return Error("request refused: no revision")
+    }
+    Ok(Request(
+        schema: bundle_schema,
+        member_schema: member_schema,
+        plan: layout.Plan(cell: c, fill: int.narrow(f)),
+        revisions: revisions,
+    ))
+}
+
+fn compile(u: Unit) -> Result[Compiled, String] {
+    let body = match graph.parse(u.text) {
+        Ok(take b) => b,
+        Error(
+            e,
+        ) => return Error(
+            "\(u.id): raw graph refused at line \(e.line): \(graph.fault_name(e.fault))",
+        ),
+    }
+    let Ok(take plan) = direct.select(body) else {
+        return Error("\(u.id): selection refused")
+    }
+    if direct_check.plan(body, plan) != Ok(()) {
+        return Error("\(u.id): plan check refused")
+    }
+    let Ok(take homes) = direct.homes(body) else {
+        return Error("\(u.id): selection refused")
+    }
+    let mut every: List[bool] = list.new()
+    list.fill(mut every, list.len(body.insts), true)
+    let Ok(take live) = liveness.live_after(body, every) else {
+        return Error("\(u.id): liveness did not settle")
+    }
+    let Ok(take m) = x86_64.encode(plan, u.function, u.revision) else {
+        return Error("\(u.id): encoding refused")
+    }
+    Ok(Compiled(
+        body: take body,
+        plan: take plan,
+        homes: take homes,
+        live: take live,
+        member: take m,
+    ))
+}
+
+// JSON text.
+
+fn quoted(mut out: String, s: String) {
+    let b = string.as_bytes(s)
+    let n = string.byte_len(s)
+    string.push(mut out, "\"")
+    let mut start = 0u64
+    for i in 0u64 .. n {
+        let x = b[i]
+        if x == 34 || x == 92 || x < 32 {
+            string.push(mut out, string.slice(s, start, i))
+            if x == 34 {
+                string.push(mut out, "\\\"")
+            } else if x == 92 {
+                string.push(mut out, "\\\\")
+            } else {
+                string.push(mut out, "\\u00")
+                hex_byte(mut out, x)
+            }
+            start = i + 1
+        }
+    }
+    string.push(mut out, string.slice(s, start, n))
+    string.push(mut out, "\"")
+}
+
+fn hex_byte(mut out: String, x: u8) {
+    let digits = "0123456789abcdef"
+    let hi: u64 = int.widen(x >> 4)
+    let lo: u64 = int.widen(x & 15)
+    string.push(mut out, string.slice(digits, hi, hi + 1))
+    string.push(mut out, string.slice(digits, lo, lo + 1))
+}
+
+fn hex(mut out: String, code: List[u8], lo: u64, hi: u64) {
+    string.push(mut out, "\"")
+    for i in lo .. hi {
+        hex_byte(mut out, code[i])
+    }
+    string.push(mut out, "\"")
+}
+
+fn key(mut out: String, k: String) {
+    quoted(mut out, k)
+    string.push(mut out, ":")
+}
+
+fn comma(mut out: String, i: u64) {
+    if i > 0 {
+        string.push(mut out, ",")
+    }
+}
+
+fn numbers(mut out: String, xs: List[u64]) {
+    string.push(mut out, "[")
+    for i in 0u64 .. list.len(xs) {
+        comma(mut out, i)
+        string.push(mut out, "\(xs[i])")
+    }
+    string.push(mut out, "]")
+}
+
+fn strings(mut out: String, xs: List[String]) {
+    string.push(mut out, "[")
+    for i in 0u64 .. list.len(xs) {
+        comma(mut out, i)
+        quoted(mut out, xs[i])
+    }
+    string.push(mut out, "]")
+}
+
+fn reg_name(r: u8) -> String {
+    let names: List[
+        String,
+    ] = [
+        "rax",
+        "rcx",
+        "rdx",
+        "rbx",
+        "rsp",
+        "rbp",
+        "rsi",
+        "rdi",
+        "r8",
+        "r9",
+        "r10",
+        "r11",
+        "r12",
+        "r13",
+        "r14",
+        "r15",
+    ]
+    string.from(names[int.widen(r)])
+}
+
+fn loc_text(l: machine.Loc) -> String {
+    match l {
+        machine.Reg(r) => reg_name(r),
+        machine.Slot(off) => "slot:\(off)",
+    }
+}
+
+fn name_text(b: ir.Body, n: u64) -> String {
+    let values: u64 = int.widen(b.values)
+    if n < values {
+        "v\(n)"
+    } else {
+        "a\(n - values)"
+    }
+}
+
+fn names_text(b: ir.Body, xs: List[u64]) -> List[String] {
+    let mut out: List[String] = list.new()
+    for i in 0u64 .. list.len(xs) {
+        list.push(mut out, name_text(b, xs[i]))
+    }
+    out
+}
+
+fn has(xs: List[u64], x: u64) -> bool {
+    for i in 0u64 .. list.len(xs) {
+        if xs[i] == x {
+            return true
+        }
+    }
+    false
+}
+
+fn add_loc(mut xs: List[machine.Loc], l: machine.Loc) {
+    for i in 0u64 .. list.len(xs) {
+        if xs[i] == l {
+            return
+        }
+    }
+    list.push(mut xs, l)
+}
+
+// The names set in row `base` of `rows`, ascending.
+fn row_names(live: liveness.Live, rows: List[u64], base: u64) -> List[u64] {
+    let mut out: List[u64] = list.new()
+    for n in 0u64 .. live.names {
+        if liveness.has(rows, base, n) {
+            list.push(mut out, n)
+        }
+    }
+    out
+}
+
+// The names live when block `t` leaves through its terminator: what its terminator uses
+// and what its successors need beyond the parameters their edges bind.
+fn live_out(c: Compiled, t: u64) -> List[u64] {
+    let b = view c.body
+    let mut uses: List[u64] = list.new()
+    ir.terminator_uses(b, t, mut uses)
+    let mut succ: List[u64] = list.new()
+    ir.successors(b, t, mut succ)
+    let mut out: List[u64] = list.new()
+    for n in 0u64 .. c.live.names {
+        let mut live = has(uses, n)
+        for j in 0u64 .. list.len(succ) {
+            let s = succ[j]
+            if liveness.has(c.live.entry, s * c.live.words, n) {
+                let mut param = false
+                for p in 0u64 .. int.widen(b.blocks[s].params.len) {
+                    if ir.value_name(ir.param(b, s, p)) == n {
+                        param = true
+                    }
+                }
+                if !param {
+                    live = true
+                }
+            }
+        }
+        if live {
+            list.push(mut out, n)
+        }
+    }
+    out
+}
+
+// The locations machine block `mb`'s operations write.
+fn written(c: Compiled, mb: u64) -> List[machine.Loc] {
+    let ops = view c.plan.blocks[mb].ops
+    let status = machine.Slot(c.plan.status)
+    let mut out: List[machine.Loc] = list.new()
+    for j in 0u64 .. list.len(ops) {
+        match ops[j] {
+            machine.Move(dst: d, ..) => add_loc(mut out, d),
+            machine.Imm(dst: d, ..) => add_loc(mut out, machine.Reg(d)),
+            machine.Status(..) => add_loc(mut out, status),
+            machine.KeepStatus => {
+                add_loc(mut out, machine.Reg(machine.R10))
+                add_loc(mut out, status)
+            }
+            machine.Lea(dst: d, ..) => add_loc(mut out, machine.Reg(d)),
+            machine.Arith(dst: d, ..) => add_loc(mut out, machine.Reg(d)),
+            machine.Load(dst: d) => add_loc(mut out, machine.Reg(d)),
+            machine.Charge => add_loc(mut out, machine.Reg(machine.R14)),
+            machine.Call(..) => {
+                for r in 0u8 .. 16 {
+                    if machine.clobbered(r) {
+                        add_loc(mut out, machine.Reg(r))
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn locs(mut out: String, xs: List[machine.Loc]) {
+    string.push(mut out, "[")
+    for i in 0u64 .. list.len(xs) {
+        comma(mut out, i)
+        quoted(mut out, loc_text(xs[i]))
+    }
+    string.push(mut out, "]")
+}
+
+// How many failure transfers enter block `t`: instruction failure edges and raises
+// that name it as their cleanup.
+fn failure_entries(b: ir.Body, t: u64) -> u64 {
+    let mut n = 0u64
+    for k in 0u64 .. list.len(b.insts) {
+        match ir.fail_of(b, b.insts[k]) {
+            Some(f) => {
+                if int.widen::[u32, u64](f.id) == t {
+                    n += 1
+                }
+            }
+            None => {}
+        }
+    }
+    for s in 0u64 .. list.len(b.blocks) {
+        match b.blocks[s].term {
+            ir.Raise(cleanup: Some(f), ..) => {
+                if int.widen::[u32, u64](f.id) == t {
+                    n += 1
+                }
+            }
+            _ => {}
+        }
+    }
+    n
+}
+
+// Whether machine block `mb` leaves the stored failure status as it found it, apart
+// from storing a cause where none is stored yet.
+fn keeps_status(c: Compiled, mb: u64) -> bool {
+    let ops = view c.plan.blocks[mb].ops
+    for j in 0u64 .. list.len(ops) {
+        match ops[j] {
+            machine.Status(..) => return false,
+            machine.Move(dst: d, ..) => {
+                if d == machine.Slot(c.plan.status) {
+                    return false
+                }
+            }
+            _ => {}
+        }
+    }
+    true
+}
+
+fn block_json(mut out: String, c: Compiled, t: u64) {
+    let b = view c.body
+    let mb = c.plan.body[t]
+    let entry = row_names(c.live, c.live.entry, t * c.live.words)
+    let leaving = live_out(c, t)
+    let mut defs: List[u64] = list.new()
+    let mut across: List[u64] = list.new()
+    let mut uses: List[u64] = list.new()
+    let mut made: List[u64] = list.new()
+    let mut calls = false
+    let range = b.blocks[t].insts
+    for k in int.widen(range.start) .. ir.end(range) {
+        list.clear(mut uses)
+        list.clear(mut made)
+        ir.operands(b, b.insts[k], mut uses, mut made)
+        for d in 0u64 .. list.len(made) {
+            if has(leaving, made[d]) && !has(defs, made[d]) {
+                list.push(mut defs, made[d])
+            }
+        }
+        match b.insts[k] {
+            ir.Call(..) => {
+                calls = true
+                let Some(base) = liveness.row_of(c.live, k) else {
+                    continue
+                }
+                let after = row_names(c.live, c.live.rows, base)
+                for i in 0u64 .. list.len(after) {
+                    if !has(made, after[i]) && !has(across, after[i]) {
+                        list.push(mut across, after[i])
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut succ: List[u64] = list.new()
+    ir.successors(b, t, mut succ)
+    let mut succ_ids: List[String] = list.new()
+    for j in 0u64 .. list.len(succ) {
+        let id = "b\(succ[j])"
+        let mut seen = false
+        for i in 0u64 .. list.len(succ_ids) {
+            if succ_ids[i] == id {
+                seen = true
+            }
+        }
+        if !seen {
+            list.push(mut succ_ids, take id)
+        }
+    }
+    string.push(mut out, "{")
+    key(mut out, "id")
+    quoted(mut out, "b\(t)")
+    string.push(mut out, ",")
+    key(mut out, "live_in")
+    strings(mut out, names_text(b, entry))
+    string.push(mut out, ",")
+    key(mut out, "defs")
+    strings(mut out, names_text(b, defs))
+    string.push(mut out, ",")
+    key(mut out, "clobbers")
+    locs(mut out, written(c, mb))
+    if calls {
+        string.push(mut out, ",")
+        key(mut out, "live_across_call")
+        strings(mut out, names_text(b, across))
+    }
+    if failure_entries(b, t) > 1 {
+        string.push(mut out, ",")
+        key(mut out, "role")
+        quoted(mut out, "joined_cleanup")
+        string.push(mut out, ",")
+        key(mut out, "preserves_primary_cause")
+        string.push(
+            mut out,
+            if keeps_status(c, mb) {
+                "true"
+            } else {
+                "false"
+            },
+        )
+    }
+    string.push(mut out, ",")
+    key(mut out, "succs")
+    strings(mut out, succ_ids)
+    string.push(mut out, "}")
+}
+
+// The machine block holding edge `e`'s moves.
+fn edge_block(p: machine.Plan, e: u64) -> Option[u64] {
+    for i in 0u64 .. list.len(p.blocks) {
+        if p.blocks[i].kind == machine.Edge(edge: e) {
+            return Some(i)
+        }
+    }
+    None
+}
+
+fn move_json(mut out: String, i: u64, dst: machine.Loc, src: machine.Loc) {
+    comma(mut out, i)
+    string.push(mut out, "{")
+    key(mut out, "dst")
+    quoted(mut out, loc_text(dst))
+    string.push(mut out, ",")
+    key(mut out, "src")
+    quoted(mut out, loc_text(src))
+    string.push(mut out, "}")
+}
+
+// Edge `e` leaving block `t`: the values its arguments bind, the moves those bindings
+// ask for at once, and the moves the plan performs, in order.
+fn edge_json(mut out: String, count: u64, c: Compiled, t: u64, e: u64, kind: String) {
+    let b = view c.body
+    let edge = b.edges[e]
+    let to: u64 = int.widen(edge.target.id)
+    comma(mut out, count)
+    string.push(mut out, "{")
+    key(mut out, "from")
+    quoted(mut out, "b\(t)")
+    string.push(mut out, ",")
+    key(mut out, "to")
+    quoted(mut out, "b\(to)")
+    string.push(mut out, ",")
+    key(mut out, "kind")
+    if to <= t {
+        quoted(mut out, "backedge")
+    } else {
+        quoted(mut out, kind)
+    }
+    string.push(mut out, ",")
+    key(mut out, "value_transfers")
+    string.push(mut out, "[")
+    for i in 0u64 .. int.widen(edge.args.len) {
+        comma(mut out, i)
+        let param = ir.value_name(ir.param(b, to, i))
+        let arg = ir.value_name(b.pool[int.widen(edge.args.start) + i])
+        string.push(mut out, "{")
+        key(mut out, "dst_value")
+        quoted(mut out, name_text(b, param))
+        string.push(mut out, ",")
+        key(mut out, "src_value")
+        quoted(mut out, name_text(b, arg))
+        string.push(mut out, "}")
+    }
+    string.push(mut out, "],")
+    key(mut out, "parallel_moves")
+    string.push(mut out, "[")
+    for i in 0u64 .. int.widen(edge.args.len) {
+        let param = ir.value_name(ir.param(b, to, i))
+        let arg = ir.value_name(b.pool[int.widen(edge.args.start) + i])
+        move_json(mut out, i, c.homes.locs[param], c.homes.locs[arg])
+    }
+    string.push(mut out, "],")
+    key(mut out, "edge_ops")
+    string.push(mut out, "[")
+    match edge_block(c.plan, e) {
+        Some(mb) => {
+            let ops = view c.plan.blocks[mb].ops
+            let mut n = 0u64
+            for j in 0u64 .. list.len(ops) {
+                match ops[j] {
+                    machine.Move(dst: d, src: s) => {
+                        move_json(mut out, n, d, s)
+                        n += 1
+                    }
+                    _ => {}
+                }
+            }
+        }
+        None => {}
+    }
+    string.push(mut out, "]}")
+}
+
+// A raise from block `t` into its cleanup block `to`: no values move.
+fn cleanup_json(mut out: String, count: u64, t: u64, to: u64) {
+    comma(mut out, count)
+    string.push(mut out, "{")
+    key(mut out, "from")
+    quoted(mut out, "b\(t)")
+    string.push(mut out, ",")
+    key(mut out, "to")
+    quoted(mut out, "b\(to)")
+    string.push(mut out, ",")
+    key(mut out, "kind")
+    quoted(mut out, "cleanup_join")
+    string.push(mut out, ",")
+    key(mut out, "value_transfers")
+    string.push(mut out, "[],")
+    key(mut out, "parallel_moves")
+    string.push(mut out, "[],")
+    key(mut out, "edge_ops")
+    string.push(mut out, "[]}")
+}
+
+// The bytes of the instruction starting at `at`.
+fn insn_end(m: member.Member, at: u64) -> u64 {
+    let insns = view m.exec.insns
+    for i in 0u64 .. list.len(insns) {
+        if insns[i] == at {
+            if i + 1 < list.len(insns) {
+                return insns[i + 1]
+            }
+            return list.len(m.bytes)
+        }
+    }
+    at
+}
+
+fn pin(mut out: String, count: u64, m: member.Member, at: u64) {
+    comma(mut out, count)
+    string.push(mut out, "{")
+    key(mut out, "offset")
+    string.push(mut out, "\(at)")
+    string.push(mut out, ",")
+    key(mut out, "bytes_hex")
+    hex(mut out, m.bytes, at, insn_end(m, at))
+    string.push(mut out, "}")
+}
+
+// The member defining `target` among `members`.
+fn defining(members: List[member.Member], target: member.Symbol) -> Option[u64] {
+    for p in 0u64 .. list.len(members) {
+        let defs = view members[p].defs
+        for d in 0u64 .. list.len(defs) {
+            if defs[d].symbol == target {
+                return Some(p)
+            }
+        }
+    }
+    None
+}
+
+// The body block holding the plan's `r`th call, which is the member's `r`th reference.
+fn call_block(p: machine.Plan, r: u64) -> Option[u64] {
+    let mut n = 0u64
+    for i in 0u64 .. list.len(p.blocks) {
+        let ops = view p.blocks[i].ops
+        for j in 0u64 .. list.len(ops) {
+            match ops[j] {
+                machine.Call(..) => {
+                    if n == r {
+                        return match p.blocks[i].kind {
+                            machine.Body(block: t) => Some(t),
+                            _ => None,
+                        }
+                    }
+                    n += 1
+                }
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
+fn signed(x: i64) -> String {
+    if x < 0 {
+        let m: u64 = int.unsigned_abs(x)
+        "-\(m)"
+    } else {
+        let m: u64 = int.unsigned_abs(x)
+        "\(m)"
+    }
+}
+
+fn member_json(
+    mut out: String,
+    req: Request,
+    units: List[Unit],
+    built: List[Compiled],
+    members: List[member.Member],
+    i: u64,
+) {
+    let u = view units[i]
+    let c = view built[i]
+    let m = view members[i]
+    let b = view c.body
+    // Layout has checked that every member has its code section.
+    let Some(cs) = member.code_section(m) else {
+        return
+    }
+    let sec = m.sections[cs]
+    string.push(mut out, "{")
+    key(mut out, "schema")
+    quoted(mut out, req.member_schema)
+    string.push(mut out, ",")
+    key(mut out, "backend_byte")
+    string.push(mut out, "\(m.header.backend)")
+    string.push(mut out, ",")
+    key(mut out, "target")
+    quoted(
+        mut out,
+        match m.header.target {
+            member.X86_64Linux => "x86_64-unknown-linux-gnu",
+            member.Aarch64Linux => "aarch64-unknown-linux-gnu",
+        },
+    )
+    string.push(mut out, ",")
+    key(mut out, "member_id")
+    quoted(mut out, u.id)
+    string.push(mut out, ",")
+    key(mut out, "symbol")
+    quoted(mut out, u.symbol)
+    string.push(mut out, ",")
+    key(mut out, "function")
+    string.push(mut out, "\(u.function)")
+    string.push(mut out, ",")
+    key(mut out, "body_revision")
+    string.push(mut out, "\(m.header.revision)")
+    string.push(mut out, ",")
+    key(mut out, "section_role")
+    quoted(mut out, "code")
+    string.push(mut out, ",")
+    key(mut out, "alignment")
+    string.push(mut out, "\(sec.align)")
+    string.push(mut out, ",")
+    key(mut out, "frame_bytes")
+    string.push(mut out, "\(m.exec.frame)")
+    string.push(mut out, ",")
+    key(mut out, "status_slot")
+    quoted(mut out, loc_text(machine.Slot(m.exec.status)))
+    string.push(mut out, ",")
+    key(mut out, "home_map")
+    string.push(mut out, "{")
+    for n in 0u64 .. list.len(c.homes.locs) {
+        comma(mut out, n)
+        key(mut out, name_text(b, n))
+        quoted(mut out, loc_text(c.homes.locs[n]))
+    }
+    string.push(mut out, "},")
+    key(mut out, "code_hex")
+    hex(mut out, m.bytes, sec.start, sec.start + sec.len)
+    string.push(mut out, ",")
+    key(mut out, "code_len")
+    string.push(mut out, "\(sec.len)")
+    string.push(mut out, ",")
+    key(mut out, "exec")
+    string.push(mut out, "{")
+    key(mut out, "entry")
+    string.push(mut out, "\(m.exec.entry)")
+    string.push(mut out, ",")
+    key(mut out, "insns")
+    numbers(mut out, m.exec.insns)
+    string.push(mut out, ",")
+    key(mut out, "calls")
+    numbers(mut out, m.exec.calls)
+    string.push(mut out, ",")
+    key(mut out, "returns")
+    numbers(mut out, m.exec.returns)
+    string.push(mut out, ",")
+    key(mut out, "fails")
+    string.push(mut out, "[")
+    for f in 0u64 .. list.len(m.exec.fails) {
+        comma(mut out, f)
+        string.push(mut out, "{")
+        key(mut out, "insn")
+        string.push(mut out, "\(m.exec.fails[f].insn)")
+        string.push(mut out, ",")
+        key(mut out, "site")
+        string.push(mut out, "\(m.exec.fails[f].site)")
+        string.push(mut out, "}")
+    }
+    string.push(mut out, "]},")
+    // The entry's frame setup, every call and every return, as encoded.
+    key(mut out, "pinned_disasm")
+    string.push(mut out, "[")
+    let mut pins = 0u64
+    let entry_ops = view c.plan.blocks[0].ops
+    let opens = list.len(entry_ops) > 0
+        && match entry_ops[0] {
+            machine.Enter(..) => true,
+            _ => false,
+        }
+    if opens && list.len(m.exec.insns) >= 3 {
+        for k in 0u64 .. 3 {
+            pin(mut out, pins, m, m.exec.insns[k])
+            pins += 1
+        }
+    }
+    for k in 0u64 .. list.len(m.exec.calls) {
+        pin(mut out, pins, m, m.exec.calls[k])
+        pins += 1
+    }
+    for k in 0u64 .. list.len(m.exec.returns) {
+        pin(mut out, pins, m, m.exec.returns[k])
+        pins += 1
+    }
+    string.push(mut out, "],")
+    key(mut out, "relocations")
+    string.push(mut out, "[")
+    for r in 0u64 .. list.len(m.refs) {
+        let x = m.refs[r]
+        comma(mut out, r)
+        string.push(mut out, "{")
+        key(mut out, "offset")
+        string.push(mut out, "\(x.field)")
+        string.push(mut out, ",")
+        key(mut out, "insn_offset")
+        string.push(mut out, "\(x.insn)")
+        string.push(mut out, ",")
+        key(mut out, "width_bytes")
+        string.push(mut out, "\(x.width)")
+        string.push(mut out, ",")
+        key(mut out, "kind")
+        quoted(
+            mut out,
+            match x.kind {
+                member.CallRel32 => "CallRel32",
+                member.JumpRel32 => "JumpRel32",
+            },
+        )
+        string.push(mut out, ",")
+        key(mut out, "expected_opcode_byte")
+        string.push(
+            mut out,
+            match x.kind {
+                member.CallRel32 => "232",
+                member.JumpRel32 => "233",
+            },
+        )
+        string.push(mut out, ",")
+        key(mut out, "addend")
+        string.push(mut out, signed(x.addend))
+        string.push(mut out, ",")
+        key(mut out, "pc_convention")
+        quoted(
+            mut out,
+            match x.pc {
+                member.FieldStart => "FieldStart",
+                member.InstructionStart => "InstructionStart",
+            },
+        )
+        match defining(members, x.target) {
+            Some(p) => {
+                string.push(mut out, ",")
+                key(mut out, "target_member")
+                quoted(mut out, units[p].id)
+                string.push(mut out, ",")
+                key(mut out, "target_symbol")
+                quoted(mut out, units[p].symbol)
+            }
+            None => {}
+        }
+        match call_block(c.plan, r) {
+            Some(t) => {
+                string.push(mut out, ",")
+                key(mut out, "call_block")
+                quoted(mut out, "b\(t)")
+            }
+            None => {}
+        }
+        // Layout patches every reference in place, so no call goes through a veneer.
+        string.push(mut out, ",")
+        key(mut out, "veneer_clobbers")
+        string.push(mut out, "[]}")
+    }
+    string.push(mut out, "],")
+    key(mut out, "blocks")
+    string.push(mut out, "[")
+    for t in 0u64 .. list.len(b.blocks) {
+        comma(mut out, t)
+        block_json(mut out, c, t)
+    }
+    string.push(mut out, "],")
+    key(mut out, "edges")
+    string.push(mut out, "[")
+    let mut edges = 0u64
+    for t in 0u64 .. list.len(b.blocks) {
+        match b.blocks[t].term {
+            ir.Jump(e) => {
+                edge_json(mut out, edges, c, t, int.widen(e.id), "jump")
+                edges += 1
+            }
+            ir.Branch(yes: y, no: n, ..) => {
+                edge_json(mut out, edges, c, t, int.widen(y.id), "branch")
+                edges += 1
+                edge_json(mut out, edges, c, t, int.widen(n.id), "branch")
+                edges += 1
+            }
+            ir.Raise(cleanup: Some(f), ..) => {
+                cleanup_json(mut out, edges, t, int.widen(f.id))
+                edges += 1
+            }
+            _ => {}
+        }
+    }
+    string.push(mut out, "]}")
+}
+
+fn layout_json(
+    mut out: String,
+    units: List[Unit],
+    l: layout.Link,
+    mode: String,
+    outcome: Option[layout.Outcome],
+    equals_clean: bool,
+) {
+    string.push(mut out, "{")
+    key(mut out, "mode")
+    quoted(mut out, mode)
+    string.push(mut out, ",")
+    key(mut out, "cell")
+    string.push(mut out, "\(l.plan.cell)")
+    string.push(mut out, ",")
+    key(mut out, "fill")
+    string.push(mut out, "\(l.plan.fill)")
+    string.push(mut out, ",")
+    key(mut out, "order")
+    let mut ids: List[String] = list.new()
+    for i in 0u64 .. list.len(units) {
+        list.push(mut ids, clone(units[i].id))
+    }
+    strings(mut out, ids)
+    string.push(mut out, ",")
+    key(mut out, "starts")
+    numbers(mut out, l.starts)
+    string.push(mut out, ",")
+    key(mut out, "cells")
+    numbers(mut out, l.cells)
+    match outcome {
+        Some(layout.Repaired(rewritten: w, kept: k)) => {
+            string.push(mut out, ",")
+            key(mut out, "outcome")
+            string.push(mut out, "{")
+            key(mut out, "rewritten")
+            string.push(mut out, "\(w)")
+            string.push(mut out, ",")
+            key(mut out, "kept")
+            string.push(mut out, "\(k)")
+            string.push(mut out, "}")
+        }
+        Some(layout.Relinked) => {
+            string.push(mut out, ",")
+            key(mut out, "outcome")
+            quoted(mut out, "relinked")
+        }
+        None => {}
+    }
+    string.push(mut out, ",")
+    key(mut out, "equals_clean")
+    string.push(
+        mut out,
+        if equals_clean {
+            "true"
+        } else {
+            "false"
+        },
+    )
+    string.push(mut out, ",")
+    key(mut out, "image_hex")
+    hex(mut out, l.image, 0, list.len(l.image))
+    string.push(mut out, "}")
+}
+
+// The bundles of a request, one JSON line per revision, or why it was refused.
+pub fn export(text: String) -> Result[String, String] {
+    let req = parse(text)?
+    let mut out = string.new()
+    let mut prev: Option[layout.Link] = None
+    for v in 0u64 .. list.len(req.revisions) {
+        let rev = view req.revisions[v]
+        let mut built: List[Compiled] = list.new()
+        let mut members: List[member.Member] = list.new()
+        for i in 0u64 .. list.len(rev.units) {
+            let c = compile(rev.units[i])?
+            list.push(mut members, clone(c.member))
+            list.push(mut built, take c)
+        }
+        for i in 0u64 .. list.len(members) {
+            if direct_check.references(members[i], members) != Ok(()) {
+                return Error("\(rev.units[i].id): reference check refused in revision \(rev.name)")
+            }
+        }
+        let Ok(take fresh) = layout.link(req.plan, members) else {
+            return Error("revision \(rev.name): link refused")
+        }
+        let (linked, mode, outcome) = match take prev {
+            Some(take p) => {
+                let Ok((take l, o)) = layout.repair(take p, members) else {
+                    return Error("revision \(rev.name): repair refused")
+                }
+                (l, "repaired", Some(o))
+            }
+            None => (clone(fresh), "clean", None),
+        }
+        let equals = linked.image == fresh.image && linked.starts == fresh.starts
+        string.push(mut out, "{")
+        key(mut out, "schema")
+        quoted(mut out, req.schema)
+        string.push(mut out, ",")
+        key(mut out, "revision")
+        quoted(mut out, rev.name)
+        string.push(mut out, ",")
+        key(mut out, "backend_byte")
+        string.push(mut out, "\(member.DIRECT)")
+        string.push(mut out, ",")
+        key(mut out, "cell_size_bytes")
+        string.push(mut out, "\(req.plan.cell)")
+        string.push(mut out, ",")
+        key(mut out, "members")
+        string.push(mut out, "[")
+        for i in 0u64 .. list.len(members) {
+            comma(mut out, i)
+            member_json(mut out, req, rev.units, built, members, i)
+        }
+        string.push(mut out, "],")
+        key(mut out, "layout")
+        layout_json(mut out, rev.units, linked, mode, outcome, equals)
+        string.push(mut out, "}\n")
+        prev = Some(linked)
+    }
+    Ok(take out)
+}
