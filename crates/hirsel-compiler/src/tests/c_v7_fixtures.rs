@@ -124,6 +124,7 @@ pub(super) fn encode_c_v7_exact_size(name: &str, exact_len: usize) -> (ContentHa
         out.extend_from_slice(&prefix);
         out.extend_from_slice(&pin);
         c_frame(&mut out, &wasm);
+        c_leb(&mut out, 0); // imports
         c_leb(&mut out, 0); // assets
         if out.len() == exact_len {
             let root = ContentHash::of_parts("hirsel.library-root.v1", [&out[..]]);
