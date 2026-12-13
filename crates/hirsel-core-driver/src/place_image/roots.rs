@@ -2,8 +2,6 @@
 //! server adapter and binder bodies, kept in `PlaceLink` by their key.
 use super::*;
 
-/// Read what the Place link roots need from the factory, private Serve,
-/// server adapter and binder bodies, decoding each.
 pub(super) fn read_roots(
     key: ContentHash,
     decl: &EntryDecl,

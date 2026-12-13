@@ -1,5 +1,3 @@
-//! Emit independently callable 128-bit legalization probes before the frontend accepts packets.
-//! float_packet <target triple> <operation> <32|64> <object>; stdout carries the checked CLIF.
 use cranelift_codegen::{
     ir::{AbiParam, InstBuilder, MemFlagsData, condcodes::FloatCC, types},
     isa,
@@ -77,7 +75,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             b.ins().bitselect(signs, y, z)
         }
         "shuffle" => {
-            // Swap the outer lanes of two distinct 128-bit parts.
             let lane = b.ins().extractlane(y, ty.lane_count() as u8 - 1);
             b.ins().insertlane(x, lane, 0)
         }

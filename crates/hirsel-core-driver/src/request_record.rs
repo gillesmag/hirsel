@@ -1,25 +1,25 @@
-//! The request record (STEP-C 2.1, S3): one `hirsel` request's answer, stored
-//! under one key, so that a request whose inputs are all unchanged is answered
-//! without opening a check product.
+//! The request record: one `hirsel` request's answer, stored under one key,
+//! so that a request whose inputs are all unchanged is answered without
+//! opening a check product.
 //!
 //! The key is the request's snapshot (compiler identity, sources by module,
 //! signatures flag, digest and manifest-relative name, image roots, entry)
 //! with this request's tuple: its command and check variant, every native
 //! option that changes the answer, and the toolchain it observed (link
 //! inputs, runtime, recipe and keyed environment). The value holds what the
-//! request answers: check root, checked definition count, check and build acceptance kept apart,
-//! diagnostics, incomplete and resource rows, the reach census, and the
-//! executable's key. Paths are never stored: a site names its file by its
-//! position in the normalised source order (R1) and a byte span, and a
-//! request renders the name from its own manifest (D6). Work counters are
-//! not answers and a hit reports none (D2).
+//! request answers: check root, checked definition count, check and build
+//! acceptance kept apart, diagnostics, incomplete and resource rows, the
+//! reach census, and the executable's key. Paths are never stored: a site
+//! names its file by its position in the normalised source order and a byte
+//! span, and a request renders the name from its own manifest. Work counters
+//! are not answers and a hit reports none.
 //!
-//! A value records the memory limits it succeeded under (D5): the soft data
-//! limit and the host budget's cap. Exhausting either ends the process
-//! (exit 71) and publishes nothing, so the lowest limits a request succeeded
-//! under bound its peak; a request under lower limits re-runs. A refusal, an
+//! A value records the memory limits it succeeded under: the soft data limit
+//! and the host budget's cap. Exhausting either ends the process (exit 71)
+//! and publishes nothing, so the lowest limits a request succeeded under
+//! bound its peak; a request under lower limits re-runs. A refusal, an
 //! interrupt or an I/O failure is never published; an executable the output
-//! could not be written to is (D3), since the build itself succeeded.
+//! could not be written to is, since the build itself succeeded.
 use super::*;
 use hirsel_core_resolve::CausalRole;
 use hirsel_core_syntax::Span;
@@ -35,8 +35,6 @@ pub struct Request {
     cas: PathBuf,
     native: bool,
     workers: Option<u32>,
-    /// The build's remote session, which a recorded value's remote basis is
-    /// checked against: none for a check, or a request with no remote.
     remote: Option<Arc<crate::remote::Remote>>,
 }
 /// The memory limits a request runs under.
@@ -52,7 +50,6 @@ impl Limits {
             host: hirsel_guard::admission::host_budget().1,
         }
     }
-    /// A value recorded under `recorded` answers a request under these limits.
     fn cover(self, recorded: Self) -> bool {
         self.data >= recorded.data && self.host >= recorded.host
     }
@@ -97,11 +94,9 @@ impl Request {
             remote,
         })
     }
-    /// The content store the record lives in.
     pub fn cas(&self) -> &Path {
         &self.cas
     }
-    /// The remote session the request reads, whose basis a value records.
     pub fn remote(&self) -> Option<&crate::remote::Remote> {
         self.remote.as_deref()
     }
@@ -350,7 +345,6 @@ pub struct Value {
     pub(crate) authority: crate::reachability::authority::Facts,
     limits: Limits,
     root: ContentHash,
-    /// The check's acceptance; a build's is the reach's.
     check_accepted: bool,
     files: usize,
     checked_definitions: usize,
@@ -360,7 +354,6 @@ pub struct Value {
     resources: Vec<ResourceRow>,
     reach: Option<Reach>,
     native: Option<Native>,
-    /// The remote builders and checkers the answer rests on.
     remote: crate::remote::Basis,
 }
 /// A request the record answers: its value, the current names of the
@@ -456,13 +449,10 @@ pub fn publish(
     Store::cas(cas)?.put_keyed(key, &encode(&value)?)
 }
 
-/// The name a site's file is rendered with: its manifest-relative name, or
-/// without a manifest its module.
 pub(crate) fn file_name(name: Option<&str>, module: &ModulePath) -> String {
     diagnostics::source_name(name, module)
 }
 
-/// What a missed request answered, for its value.
 pub struct Answer<'a> {
     pub product: &'a CheckProduct,
     pub diagnostics: &'a [Diagnostic],
@@ -496,8 +486,6 @@ impl Value {
 
     fn from_answer(answer: Answer<'_>) -> Self {
         let product = answer.product;
-        // A rendered name back to its file: the first request file of that
-        // name, which renders as it under this key; else the name itself.
         let mut positions = BTreeMap::new();
         for (position, file) in product.files.iter().enumerate() {
             let module = product.index.module_path(file.module);

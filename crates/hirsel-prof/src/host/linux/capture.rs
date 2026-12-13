@@ -424,7 +424,6 @@ int main(void) {
         import.kernel_symbols = Some(KernelSymbols::parse(
             "0000000000000000 T hidden\nffffffff81000100 T page_fault\nffffffff81000200 D data\n",
         ));
-        // Linux perf sample records with no user registers or stack bytes.
         for (pc, mode, period) in [
             (0xffff_ffff_8100_0110u64, 2, 11),
             (0xffff_ffff_8100_0200, 2, 7),

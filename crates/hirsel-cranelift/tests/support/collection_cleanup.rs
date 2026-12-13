@@ -65,7 +65,6 @@ b4:
   raise unwrap
 }
 "#;
-        // Fin.drop copies the row tag into the resource before the resource drops.
         let module = text::parse(&source).unwrap();
         c::wf::module(&module).unwrap();
         let report = eval::run(&module, FuncId(11), &[], 1_000);
@@ -79,7 +78,6 @@ b4:
             Some(std::slice::from_ref(&report)),
         );
 
-        // The unsafe layout is now refused by CoreIR checking, never executed.
         let columns = source.replace("seq t7", "columns t7");
         let columns = text::parse(&columns).unwrap();
         let refusal = c::wf::module(&columns).unwrap_err();

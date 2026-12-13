@@ -8,7 +8,6 @@ use cranelift_frontend::FunctionBuilder;
 use hirsel_core_ids::native_import;
 use hirsel_core_layout::storage::{Arith, StorageBytes, zeroed_slot};
 
-/// [`Arith`] as Cranelift instructions.
 pub(super) struct Steps<'s, 'b>(pub(super) &'s mut FunctionBuilder<'b>);
 
 impl Arith for Steps<'_, '_> {
@@ -82,7 +81,6 @@ impl Function<'_, '_, '_> {
         Ok(index)
     }
 
-    /// The bytes of `form`'s storage for `capacity`.
     pub fn storage_bytes(&mut self, form: &hirsel_core_layout::FieldTy, capacity: Value) -> Value {
         StorageBytes::of(
             hirsel_core_layout::PhysicalLayout::Native64,
@@ -94,7 +92,6 @@ impl Function<'_, '_, '_> {
         .lower(&mut Steps(&mut self.b), &capacity)
     }
 
-    /// The bytes an alloc of `kind` takes for `size`.
     pub fn alloc_bytes(&mut self, kind: &AllocKind, size: AllocSize) -> Value {
         match (size, kind) {
             (AllocSize::Bytes(v), _) => self.get(v),
@@ -153,7 +150,6 @@ impl Function<'_, '_, '_> {
         Ok(())
     }
 
-    /// Zero a slot at its `StorageLive` when [`zeroed_slot`] says it must be.
     pub fn zero_slot(&mut self, slot: SlotId) -> Result<()> {
         let PlaceTy::Declared(t) = self.body.slots[slot.index()] else {
             return Ok(());

@@ -5,9 +5,6 @@ fn memo_len<K: std::hash::Hash + Eq + Clone, V: Clone>(memo: &Memo<K, V>) -> usi
     LazyLock::get(&memo.entries).map_or(0, |entries| entries.lock().unwrap().len())
 }
 
-/// Bug law: a memory cap below this process's footprint evicts every set
-/// but the one just served. Red where the host measure reads 0 (on a Mac,
-/// a `/proc/self/statm` read: the cap never evicted).
 #[test]
 fn a_cap_below_the_process_footprint_keeps_only_the_served_set() {
     let mut sets = WorkingSets::default();
@@ -19,10 +16,6 @@ fn a_cap_below_the_process_footprint_keeps_only_the_served_set() {
     assert_eq!(kept, [served]);
 }
 
-/// Regression law (9545): when only a single working set exists and memory
-/// stays over budget, `trim_with_tiers` sheds tiers in order and stops as
-/// soon as memory returns under budget, without dropping the sole set from
-/// `age`.
 #[test]
 fn single_set_over_budget_sheds_tiers_in_order_and_stops_once_under_budget() {
     let mut sets = WorkingSets::default();
@@ -33,7 +26,6 @@ fn single_set_over_budget_sheds_tiers_in_order_and_stops_once_under_budget() {
         ShedTier::FrontendAndRecipes,
     ];
 
-    // Stops after HeavyBuild brings memory back under budget.
     let shed = RefCell::new(Vec::new());
     let remaining_over = Cell::new(2usize);
     sets.trim_with_tiers(
@@ -57,7 +49,6 @@ fn single_set_over_budget_sheds_tiers_in_order_and_stops_once_under_budget() {
         [sole]
     );
 
-    // Persistently over budget sheds all three tiers while preserving `age`.
     let shed = RefCell::new(Vec::new());
     sets.trim_with_tiers(
         || true,
@@ -79,13 +70,6 @@ fn single_set_over_budget_sheds_tiers_in_order_and_stops_once_under_budget() {
     );
 }
 
-/// Regression law (9545): in `Mode::Resident`, `finish_materialisation()`
-/// and `WorkingSets::settle()` release `MATERIALISED` and `TYPE_CLOSURES`
-/// while preserving frontend check memos (`PARSED`, `RESOLVED`);
-/// `shed_idle()` releases heavy build memos while keeping frontend memos
-/// and `RESIDENT`; and `fit(1)` sheds a single oversized set's memos
-/// instead of sparing it via single-set immunity, while keeping `RESIDENT`
-/// and the sole set entry intact.
 #[test]
 fn resident_mode_releases_materialisation_heavy_idle_and_oversized_single_set() {
     if hirsel_test_platform::process::run_isolated(std::thread::current().name().unwrap()) {
@@ -121,15 +105,12 @@ fn both() -> u64 { id(Pair(a: 1u64, b: 2u64)).a + id(Pair(a: 3u64, b: 4u64)).b }
         assert!(memo_len(&PARSED) > 0, "PARSED populated");
         assert!(memo_len(&RESOLVED) > 0, "RESOLVED populated");
 
-        // 1. finish_materialisation() drops MATERIALISED & TYPE_CLOSURES in Mode::Resident
-        //    while keeping frontend parse/resolve state warm.
         finish_materialisation();
         assert_eq!(memo_len(&MATERIALISED), 0, "MATERIALISED released");
         assert_eq!(memo_len(&TYPE_CLOSURES), 0, "TYPE_CLOSURES released");
         assert!(memo_len(&PARSED) > 0, "PARSED preserved");
         assert!(memo_len(&RESOLVED) > 0, "RESOLVED preserved");
 
-        // 2. WorkingSets::settle() also drops MATERIALISED & TYPE_CLOSURES in Mode::Resident.
         sets().begin(input());
         run_reach();
         assert!(memo_len(&MATERIALISED) > 0);
@@ -140,7 +121,6 @@ fn both() -> u64 { id(Pair(a: 1u64, b: 2u64)).a + id(Pair(a: 3u64, b: 4u64)).b }
         assert!(memo_len(&PARSED) > 0, "settle kept PARSED");
         assert!(memo_len(&RESOLVED) > 0, "settle kept RESOLVED");
 
-        // 3. shed_idle() drops Tier 1 & Tier 2 while keeping Tier 3 and RESIDENT.
         let _resident_link = crate::resident_link::RESIDENT.previous_or_default();
         let heavy_val = || {
             (
@@ -168,7 +148,6 @@ fn both() -> u64 { id(Pair(a: 1u64, b: 2u64)).a + id(Pair(a: 3u64, b: 4u64)).b }
             "shed_idle kept bounded RESIDENT link"
         );
 
-        // 4. fit_pressure(1) sheds Tier 1 & Tier 2 mid-request without dropping Tier 3.
         RUNTIME_SOURCES.insert(
             (ContentHash::of_bytes(b"pressure-ref"), Vec::new()),
             heavy_val(),
@@ -182,8 +161,6 @@ fn both() -> u64 { id(Pair(a: 1u64, b: 2u64)).a + id(Pair(a: 3u64, b: 4u64)).b }
         );
         assert!(memo_len(&PARSED) > 0, "fit_pressure(1) kept PARSED");
 
-        // 5. fit(1) with a single set sheds oversized memos (no single-set immunity),
-        //    while keeping the sole set entry and RESIDENT incremental link.
         assert_eq!(sets().age.len(), 1);
         sets().fit(1);
         assert_eq!(sets().age.len(), 1, "sole set entry preserved");
@@ -224,7 +201,6 @@ fn pressure_evicts_whole_working_sets_in_lru_order() {
     }
 
     sets.trim(|| false, |_| panic!("evicted under budget"));
-    // Always over budget: every set goes but A, the one just served.
     let evictions = RefCell::new(Vec::new());
     sets.trim(
         || true,

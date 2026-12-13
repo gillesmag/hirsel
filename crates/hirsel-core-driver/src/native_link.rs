@@ -92,7 +92,6 @@ pub(super) fn deliver(
         reach: work.reach,
         coverage: work.coverage,
     };
-    // Copy from integrity-checked bytes even on a hit.
     match binary.deliver(&options.output) {
         Ok(debug) => {
             product.debug_file = debug;
@@ -177,7 +176,6 @@ pub(super) fn build_key(
     )
 }
 
-/// The symbol every ELF link keeps: the offline code revision.
 const KEPT_REVISION: &str = "hirsel_code_revision";
 
 pub fn direct_link(
@@ -193,11 +191,6 @@ pub fn direct_link(
     link_editor(recipe, inputs, whole, output, options, false).map(drop)
 }
 
-/// [`direct_link`] for a resident compiler, which patches later edits into
-/// the executable: also what the link collected, by the slots of
-/// `resident_link::slots` (the entry object is the first input and the
-/// bundle `whole`). `None` when a recipe argument is not one the link
-/// closure knows, so the names the link keeps are not known either.
 pub(crate) fn direct_link_collecting(
     recipe: &crate::tool_inputs::LinkRecipe,
     inputs: &[PathBuf],
@@ -234,8 +227,6 @@ pub(crate) fn direct_link_collecting(
     Ok(Some(Collection::of(&report, &slot, roots)))
 }
 
-/// Run the link editor; its standard output, where ld.lld reports each
-/// section it removes when `report_collected`.
 fn link_editor(
     recipe: &crate::tool_inputs::LinkRecipe,
     inputs: &[PathBuf],
@@ -289,7 +280,6 @@ fn link_editor(
     for argument in &recipe.args {
         if argument == crate::tool_inputs::INPUT_MARKER {
             for input in inputs {
-                // The bundle of the link's objects loads every member.
                 if whole == Some(input.as_path()) {
                     process
                         .args(["--push-state", "--whole-archive"])
@@ -344,7 +334,6 @@ fn macho_link(
         if argument == crate::tool_inputs::INPUT_MARKER {
             let mut list = String::new();
             for input in inputs {
-                // The bundle of the link's objects loads every member.
                 let bundle = whole == Some(input.as_path());
                 let input = std::path::absolute(input)?;
                 if bundle {
@@ -387,7 +376,6 @@ fn macho_link(
     Ok(())
 }
 
-/// Load every object's native debug rows, returning any damaged instances.
 pub(super) fn load_debug_rows(
     objects: &[super::ObjectProduct],
 ) -> Result<
@@ -414,7 +402,6 @@ pub(super) fn load_debug_rows(
     Ok(Ok(rows))
 }
 
-/// Emit an embedded ELF debug object next to `entry.o` when `--debug-lines` is enabled.
 pub(super) fn emit_debug_object(
     rows: &[Arc<hirsel_core_ir::source::NativeDebug>],
     sources: &dyn hirsel_native_link::native_debug::SourceBindings,
@@ -435,7 +422,6 @@ pub(super) fn emit_debug_object(
     Ok(path)
 }
 
-/// One-shot full link from a sealed bundle with no foreign archives.
 pub(super) fn link_bundled_once(
     bundle: super::link_input::Bundle,
     mut inputs: Vec<PathBuf>,
@@ -668,7 +654,6 @@ mod tests {
                     [("/hirsel-source/app@1/main.hirsel".into(), 2, 2)]
                 );
             }
-            // Idempotent when already stripped.
             assert_eq!(
                 *strip_elf_metadata(binary.bytes.clone(), true, dir.path()).unwrap(),
                 *binary.bytes

@@ -59,7 +59,6 @@ pub(crate) struct BodySource {
     request: Mutex<Option<BTreeMap<ContentHash, Arc<[u8]>>>>,
 }
 
-/// Drops a dev request's packs when the request ends, however it ends.
 pub(crate) struct RequestHold<'a>(&'a BodySource);
 
 impl Drop for RequestHold<'_> {
@@ -82,8 +81,6 @@ impl BodySource {
         }
     }
 
-    /// A store source for one dev request: keep each pack's verified compressed
-    /// bytes until its [`RequestHold`] drops, so later phases need no store read.
     pub(crate) fn store_request(
         store: CodeStore,
         prepared: Option<CodeStore>,
@@ -216,13 +213,10 @@ impl BodySource {
         self.clear_pack_cache();
     }
 
-    /// Hold this request's packs until assembly finishes using them or the guard drops.
     pub(crate) fn hold_request(&self) -> RequestHold<'_> {
         RequestHold(self)
     }
 
-    /// `object` read by `read`, or a request's held copy when it is one of
-    /// this recipe's packs already read.
     pub(super) fn read_held(
         &self,
         kind: ObjectKind,

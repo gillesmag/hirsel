@@ -1,19 +1,3 @@
-/// FORM #109: rows are reused across instance bodies by name, which is sound only if
-/// one name is one type. Before one canonical encoding a substituted `String` field
-/// was `Inline(String)` in one body and `Seq(u8)` in another, so a holder's layout
-/// came from whichever body published the name first. Every monomorphic definition
-/// of LangArena, std and the Core corpus (M1 and M2b programs, front cases) is a root.
-///
-/// The walk prepares each level on the job pool and merges it in identity order,
-/// so a walk on `WALK_JOBS` workers must reach the instances, with the same code,
-/// or stop with the stop, that one job does. A merge in completion order, or a
-/// stop taken from whichever worker tripped first, breaks it.
-///
-/// Every unit that carries a body defines it weak under its code identity and the
-/// linker keeps one, so each code identity must name one Core IR body, anchors
-/// included, across every unit of a product (`carried_law`). A callable adapter
-/// anchored at the site that named its function, as before `generated`, broke it on
-/// M2b's tx: `transfer$callable` differed between `bench` and `commit`.
 fn check_reached_closures(part: usize) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
@@ -78,9 +62,6 @@ fn check_reached_closures(part: usize) {
             .map(|d| hirsel_core_ir::Identity::plain(d.clone()))
             .collect();
         for root in roots {
-            // A root whose reach includes an unfinished body is not a program.
-            // Every closure a reached call names imports into its instance; a row of
-            // the same name with another closure would stop the walk as an input.
             let mut set = crate::instances::InstanceSet::default();
             let walk = |root: &hirsel_core_ir::Identity, set: &mut _, jobs| {
                 product.instances_observed(
@@ -94,9 +75,6 @@ fn check_reached_closures(part: usize) {
                 )
             };
             let walked = walk(&root, &mut set, WALK_JOBS);
-            // A level's instances are prepared in any order on the pool: the
-            // walk reaches the same instances with the same code, or stops with
-            // the same stop, as one job does.
             let mut serial = crate::instances::InstanceSet::default();
             assert_eq!(walked, walk(&root, &mut serial, 1), "{name}: {root:?}");
             if let Ok(reached) = &walked {
@@ -131,9 +109,6 @@ fn check_reached_closures(part: usize) {
     eprintln!("roots built {built}");
 }
 
-/// Each M2b workload's program as core/tools/m2b.py builds it: core and std from
-/// their installed sources, then the workload's package closure, with an entry's
-/// `use` choosing a package by `id`.
 fn m2b_requests(root: &Path, dir: &Path) -> Vec<(String, CheckRequest)> {
     let manifest: serde_json::Value = serde_json::from_slice(
         &std::fs::read(root.join("core/programs/m2b/manifest.json")).unwrap(),
@@ -216,7 +191,6 @@ fn m2b_requests(root: &Path, dir: &Path) -> Vec<(String, CheckRequest)> {
 }
 
 const CLOSURE_PARTS: usize = 4;
-/// The workers of the parallel arm of the walk's job-count law.
 const WALK_JOBS: usize = 8;
 
 #[test]

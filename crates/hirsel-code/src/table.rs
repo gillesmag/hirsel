@@ -16,9 +16,7 @@ use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
 
 const CHUNK: usize = 2 << 20;
 
-/// A row of a band table: a range of the band and what a reader learns from it.
 pub(crate) trait Row: Clone {
-    /// The range's offset in the band and its length.
     fn range(&self) -> (u32, u32);
 }
 
@@ -47,8 +45,6 @@ pub struct Hit {
     pub offset: u32,
 }
 
-/// One live image's literal range in the data band, paired with its independent
-/// R/NX `CauseData` owner and copied literal base address (PACK-9.7).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct DataRow {
     pub(crate) start: u32,
@@ -69,9 +65,7 @@ pub(crate) struct Table<R> {
     base: usize,
     bytes: usize,
     chunks: Box<[Rows<R>]>,
-    /// Which of `readers` a reader that starts now counts itself in (its low bit).
     phase: AtomicUsize,
-    /// The readers searching now, by the phase each started in.
     readers: [AtomicUsize; 2],
 }
 

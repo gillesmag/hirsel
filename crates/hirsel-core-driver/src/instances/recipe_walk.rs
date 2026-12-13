@@ -15,9 +15,7 @@ const CLOSURE_BLOCK_TARGET: usize = 64 * 1024;
 /// zstd-compressed 64 KiB blocks of compact-encoded `Closure`s so unchanged
 /// walks retain minimal RAM and decode a block only on a cache miss.
 pub(crate) struct ClosurePool {
-    /// `hash -> (block_idx, offset_in_block, len)`.
     offsets: FxHashMap<ContentHash, (u32, u32, u32)>,
-    /// `(compressed_frame, raw_len)` per block.
     blocks: Vec<(Vec<u8>, u32)>,
 }
 
@@ -106,15 +104,10 @@ impl ClosurePool {
     }
 }
 
-/// Compact summary of one reached instance from the previous accepted recipe walk.
 #[derive(Clone)]
 pub(crate) struct RecipeEntry {
     pub(crate) identity: Identity,
-    /// Full `own`: definition record folded with computed constant values and
-    /// optional store-teardown verifier fold, or placement adapter hash, or
-    /// `None` for glue.
     pub(crate) own: Option<ContentHash>,
-    /// Raw `product.record` (`None` for glue or placement adapter).
     pub(crate) record: Option<ContentHash>,
     pub(crate) from_image: bool,
     pub(crate) has_computed: bool,
@@ -128,13 +121,10 @@ pub(crate) struct RecipeEntry {
     pub(crate) described: Arc<[Identity]>,
     pub(crate) values: Bindings,
     pub(crate) law_sites: Box<[(u64, DefPath, u32)]>,
-    /// Range into `RecipeWalk::children_pool` for non-foreign children.
     pub(crate) children_start: u32,
     pub(crate) children_len: u32,
 }
 
-/// Read-only view over an instance's metadata, whether freshly materialized or
-/// expanded from a previous accepted `RecipeWalk`.
 #[derive(Clone, Copy)]
 pub(crate) struct InstanceMeta<'a> {
     pub(crate) record: Option<ContentHash>,
@@ -237,18 +227,13 @@ impl InstanceSet {
     }
 }
 
-/// Complete, accepted recipe instance walk retained for the next warm edit.
 pub(crate) struct RecipeWalk {
     pub(crate) image: Option<ContentHash>,
     pub(crate) store_teardown: bool,
     pub(crate) verifier: Option<DefPath>,
-    /// Sorted by `RecipeEntry::identity` (matches `reached` order).
     entries: Vec<Arc<RecipeEntry>>,
-    /// O(1) lookup index into `entries`.
     index: Arc<FxHashMap<Identity, u32>>,
-    /// Flat CSR pool of non-foreign child indices into `entries`.
     children_pool: Vec<u32>,
-    /// Sparse map from entry index to its foreign child identities.
     foreign_children: FxHashMap<u32, Box<[Identity]>>,
     pub(crate) closures: Arc<ClosurePool>,
 }
@@ -277,7 +262,6 @@ impl RecipeWalk {
         (local, foreign)
     }
 
-    /// Build the next walk summary from a completed, accepted walk.
     pub(crate) fn build(
         image: Option<ContentHash>,
         store_teardown: bool,
@@ -510,8 +494,6 @@ impl CheckProduct {
         Ok(Some(own) == entry.own && own != ContentHash::default())
     }
 
-    /// Materialize one instance that was skipped during an incremental recipe
-    /// walk because its metadata was reused from `instances.recipe_prior`.
     pub(crate) fn materialize_recipe_instance(
         &self,
         key: &Identity,
@@ -530,7 +512,6 @@ impl CheckProduct {
         self.materialize_from_walk(key, prior, target, instances.teardown_constructor.is_some())
     }
 
-    /// Materialize one instance using `prior`'s compact closure pool.
     pub(crate) fn materialize_from_walk(
         &self,
         key: &Identity,

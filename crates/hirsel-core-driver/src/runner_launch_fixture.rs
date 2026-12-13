@@ -178,7 +178,6 @@ fn runner_describe_capture_matches_reply_schema() {
     let product = runner_launch_fixture(directory.path(), None);
     let report = run_runner_launch(&product, "law_main", 1024 * 1024, true);
     assert_eq!(report.outcome, eval::Outcome::Returned(vec![0]));
-    // The launch writer uses one layout whether or not the Place has hooks.
     assert_eq!(
         &report.stdout[4..8],
         &hirsel_core_ids::launch::DESCRIBE_VERSION.to_le_bytes()
@@ -498,8 +497,6 @@ fn launch_kind_distinguishes_runner_clients_from_place_hosts() {
     }
 }
 
-// Stage the crash program and its path dependencies with their real manifests.
-// The outer repository workspace also includes packages unrelated to this law.
 fn crash_request(directory: &Path) -> CheckRequest {
     use hirsel_pkg::package_manifest::Manifest;
     let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core");

@@ -36,7 +36,6 @@ impl DevFrames {
         verified
     }
 
-    /// Drop every fact a different compiler checked.
     fn checked_by(&mut self, compiler: CompilerIdentity) {
         if self.compiler != Some(compiler) {
             *self = Self {

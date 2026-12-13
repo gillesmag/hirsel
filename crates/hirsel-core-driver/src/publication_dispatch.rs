@@ -4,8 +4,6 @@ use hirsel_compiler::{PUBLICATION_UNSUPPORTED_EXIT, PublishRequest};
 use hirsel_native_link::module_link as link;
 use std::io::{BufRead, Read, Write};
 
-/// Resolve a Store export under ordinary admission, then check the exact file-declared
-/// Publish row before compiling its adapter.
 fn prepare_publication_call(
     compiler: hirsel_core_ids::CompilerIdentity,
     bundle: &[u8],

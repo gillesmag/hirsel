@@ -139,9 +139,6 @@ mod tests {
             false,
         )
     }
-    // These are the published first-parameter facts of string.truncate from
-    // library-lend-facts.hirsel. The fixture projects that carrier-lending
-    // graph onto its relevant parameter; string.push has no held core body.
     fn core_facts() -> Vec<BodyFacts> {
         vec![BodyFacts {
             code: hirsel_core_ir::Identity::plain(
@@ -208,8 +205,6 @@ mod tests {
         assert_same(&b, &fresh(&after, &recorded));
         assert_ne!(keys.0, keys.1);
     }
-    /// Valid facts selections under each other's keys: each key's facts are
-    /// still its own fresh derivation (a selection names its key).
     #[test]
     fn facts_selected_under_each_others_keys_are_their_own() {
         let dir = tempfile::tempdir().unwrap();

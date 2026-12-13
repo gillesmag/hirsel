@@ -115,8 +115,6 @@ fn foreign_link(
         .unwrap(),
     );
     let mut bytes = std::fs::read(&archive).unwrap();
-    // Change only the ar index member's timestamp. The objects remain
-    // linkable, but this is a different, unreviewed SHA-256 on either target.
     assert_eq!(bytes[24], b'0');
     bytes[24] = b'1';
     let pin = ObjectRef {
@@ -260,7 +258,6 @@ fn thread_law(
 }
 
 fn add_runner_host(request: &mut crate::CheckRequest, dir: &Path) {
-    // Keep the launch root in the link fixture's 256-instance test budget.
     let file = dir.join("runner.hirsel");
     std::fs::write(
         &file,

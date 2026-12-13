@@ -1,11 +1,8 @@
-//! Admission of foreign archives: their inventory, pins and decoded contents.
 use super::*;
 use hirsel_core_ids::launch::GrantKind;
 use hirsel_core_ir::normal::EntryParameter;
 use hirsel_core_ir::release_recipe::GrantBinding;
 
-// launch.md, Admission step 7: the grant must match the checked parameter
-// kind and, for Foreign, its interface.
 #[test]
 fn launch_grants_match_entry_capability_types() {
     let harness = Harness::new(LARGE);
@@ -108,7 +105,6 @@ fn foreign_archive_objects_follow_grant_inventory_and_raw_pins() {
         matches!(admit(&unbound, b"abc"), Err(AdmissionError::Extra(hash)) if hash == archive.hash)
     );
 
-    // The address binds the full table even when the selected archive is unchanged.
     let grant = GrantBinding {
         ordinal: 0,
         kind: GrantKind::Foreign,
@@ -160,7 +156,6 @@ fn foreign_archive_objects_follow_grant_inventory_and_raw_pins() {
     let body = fixture.foreign_entry("app@1/main/I", externs, "call f1 g0 (v0)\nreturn");
     fixture.recipe.exports[0].address =
         fixture.group(&[(body, vec![Binding::External(address)])], 0);
-    // Both the system-library refusal and the archive audit precede object transfer.
     let refuse_before_transfer = |fixture: &Fixture, expected: &str| {
         thread::scope(|scope| {
             let host = scope.spawn(|| {
@@ -234,9 +229,6 @@ fn foreign_archive_objects_follow_grant_inventory_and_raw_pins() {
         ))
     ));
 
-    // An exact FFI-9 address and matching identity cannot substitute for the
-    // slot's machine signature. A recipe may otherwise make the shared bridge
-    // return through a different register class than its caller expects.
     let mut wrong_abi = Fixture::new("entry");
     wrong_abi.recipe.launch.grants = fixture.recipe.launch.grants.clone();
     wrong_abi.recipe.foreign_modules.push(leaf);
@@ -255,7 +247,6 @@ fn foreign_archive_objects_follow_grant_inventory_and_raw_pins() {
         ))
     ));
 
-    // Changing only a row's system list changes the FFI-9 address.
     let mut no_system = Fixture {
         recipe: fixture.recipe.clone(),
         objects: fixture.objects.clone(),
@@ -287,8 +278,6 @@ fn foreign_archive_objects_follow_grant_inventory_and_raw_pins() {
     );
 }
 
-// launch.md "Admission" step 3 bounds the memory decoded objects hold, and a
-// sealed archive holds its index and the members' symbols and ABI text.
 #[test]
 fn foreign_archive_contents_count_against_decoded_bytes() {
     use hirsel_core_ir::address::foreign_address;
@@ -301,7 +290,6 @@ fn foreign_archive_contents_count_against_decoded_bytes() {
     };
     use sha2::{Digest, Sha256};
 
-    // One member defining hfl_f, whose ABI text is its line and a long comment.
     const ABI_BYTES: usize = 1 << 18;
     let mut abi = b"hfl_f stack () -> ()\n".to_vec();
     abi.resize(ABI_BYTES - 1, b'#');
@@ -323,7 +311,6 @@ fn foreign_archive_contents_count_against_decoded_bytes() {
     let section = elf.add_section(vec![], b".hirsel_abi".to_vec(), SectionKind::ReadOnlyData);
     elf.append_section_data(section, &abi, 1);
     let mut member = elf.write().unwrap();
-    // A GNU archive: its symbol index names the one member header.
     let header = |name: &str, size: usize| {
         format!("{name:<16}{:<12}{:<6}{:<6}{:<8}{size:<10}`\n", 0, 0, 0, 0)
     };
@@ -390,7 +377,6 @@ fn foreign_archive_contents_count_against_decoded_bytes() {
             .map(drop)
     };
     admit(LARGE as usize).unwrap();
-    // The ABI text alone is more than the budget holds.
     assert!(matches!(
         admit(ABI_BYTES - 1),
         Err(AdmissionError::Limit(Limit::DecodeBytes, _))

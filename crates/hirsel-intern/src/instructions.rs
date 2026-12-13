@@ -1,5 +1,3 @@
-//! A neutral per-thread hardware counter shared by compiler drivers.
-
 /// One pinned per-thread user-space retired-instruction counter.
 pub struct InstructionCounter(i32);
 

@@ -54,7 +54,6 @@ impl Unit {
         self.code.pack
     }
 
-    /// Inspect a unit for std selection without retaining its decoded body.
     pub(in crate::native) fn unbound(&self) -> Cow<'_, Module> {
         match &self.module {
             UnitModule::Decoded(module) => Cow::Borrowed(module),
@@ -69,8 +68,6 @@ impl Unit {
         self.module.decode(rows);
     }
 
-    /// Take the bound Core module, sharing its type rows with the others in
-    /// the same release unit.
     pub(in crate::native) fn into_bound(
         self,
         identity: &Identity,
@@ -81,7 +78,6 @@ impl Unit {
         module
     }
 
-    /// Move the std unit's module and bind its sites by absolute position.
     pub(in crate::native) fn into_unrelocated(
         mut self,
         rows: &mut HashSet<Row>,
@@ -94,7 +90,6 @@ impl Unit {
         (*module, self.annex)
     }
 
-    /// The unit's annex.
     pub(in crate::native) fn annex(&self) -> &Annex {
         &self.annex
     }
@@ -148,8 +143,6 @@ impl StagedStdUnit {
     }
 }
 
-/// Prepare a release std unit from the same canonical body and computed
-/// constant bindings as a program's release publication.
 pub(in crate::native) fn prepare_std_unit(
     instance: &crate::instances::InstanceBody,
     sources: &hirsel_core_ir::source::SourcePositions<'_>,
@@ -205,7 +198,6 @@ pub(super) fn instance_builtins(slots: &[Identity], external: usize) -> Vec<u32>
         .collect()
 }
 
-/// A reached instance's unit, as a recipe names its body and annex.
 pub(super) fn prepare_unit(
     original: &Module,
     function: FuncId,
@@ -306,8 +298,6 @@ impl Publication {
         })
     }
 
-    /// The options the recipe's launch fixes over `options`, and its entry's
-    /// declaration.
     pub(super) fn launch(
         &self,
         options: &NativeOptions,
@@ -421,9 +411,6 @@ pub(super) fn memo_key(
 }
 
 impl Memos {
-    /// The bound module of the unit `identity` whose memo is `memo`, decoded
-    /// from its stored body and annex as its preparation made it. Its items
-    /// are bound in the source map as its memo's (`bind_annexes`).
     pub(super) fn module(&self, identity: &Identity, memo: &Memo) -> Result<Module, NativeStop> {
         use std::io::Read;
         let read = |kind: ObjectKind, (hash, len): (ContentHash, u64)| {

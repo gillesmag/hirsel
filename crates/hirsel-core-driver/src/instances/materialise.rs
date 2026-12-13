@@ -2,10 +2,8 @@
 //! slots bind (PROG-10), before the walk's bookkeeping.
 use super::*;
 
-/// The value of each constant a module's slots name (PROG-10), by path.
 pub(crate) type Bindings = Option<Arc<[(DefPath, hirsel_core_ir::StaticValue)]>>;
 
-/// Bind `module`'s constant slots to `values`, which name each one.
 pub(crate) fn bind_values(module: &mut Module, values: &[(DefPath, hirsel_core_ir::StaticValue)]) {
     if values.is_empty() {
         return;
@@ -47,8 +45,6 @@ impl MaterializedModule {
             Box::new(module)
         })
     }
-    /// The module, decoded afresh from a compact recipe and not kept, so a
-    /// recipe shared by the request's tests never holds its decoding.
     pub(super) fn transient<'a>(
         &'a self,
         code: &BodyCode,
@@ -66,14 +62,10 @@ impl MaterializedModule {
     }
 }
 
-/// An instance as the walk materialises it, before its walk-specific
-/// bookkeeping: a function of its identity, its definition's published
-/// record and its arguments' closures, which its identity names by hash.
 #[derive(Clone)]
 pub(crate) struct Materialised {
     pub(super) module: Option<Arc<MaterializedModule>>,
     pub(super) function: hirsel_core_ir::FuncId,
-    /// Distinct child argument closures reached by this instance, by hash.
     pub(super) closures: Arc<[Arc<hirsel_core_ir::Closure>]>,
     pub(super) externals: Arc<[(hirsel_core_ir::FuncId, Identity)]>,
     pub(super) body: ContentHash,
@@ -84,7 +76,6 @@ pub(crate) struct Materialised {
     pub(super) described: Arc<[Identity]>,
     pub(super) pass: Arc<crate::test_inputs::PassFacts>,
     pub(super) selected_target: bool,
-    /// The reason of a `target.unsupported` call the retained code makes (PROG-6).
     pub(super) unsupported: Option<String>,
     pub(super) values: Bindings,
 }
@@ -152,7 +143,6 @@ pub(super) fn materialise(
     observe(key, "materialize");
     let root = built.root();
     let body = built.code.hash();
-    // The constants the body names, in slot order, with their values.
     let constants = built.code.constants;
     let mut value_hashes = Vec::new();
     let bindings = if constants.is_empty() {

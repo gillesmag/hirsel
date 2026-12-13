@@ -1,4 +1,3 @@
-//! How this host reserves, protects, writes and publishes code pages.
 pub(crate) mod backing;
 #[cfg(target_os = "ios")]
 mod ios;
@@ -21,7 +20,7 @@ mod slab_linux;
 #[cfg(target_os = "linux")]
 pub use slab_linux::{install_slab, set_slab_process_name};
 
-/// A slab image runs only on a Linux host (Gavel CS-3).
+/// A slab image runs only on a Linux host.
 #[cfg(not(target_os = "linux"))]
 pub fn install_slab(
     _image: &hirsel_mod::slab::Image,
@@ -33,12 +32,9 @@ pub fn install_slab(
 #[cfg(not(target_os = "linux"))]
 pub fn set_slab_process_name(_path: &std::path::Path) {}
 
-/// What a run of slab pages allows.
 #[derive(Clone, Copy)]
 pub(crate) enum Access {
     None,
-    /// A data run that is being filled.
     Write,
-    /// A published data run.
     Read,
 }

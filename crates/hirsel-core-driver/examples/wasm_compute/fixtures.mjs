@@ -52,7 +52,6 @@ function docCases([base, replace, lateTest, patched]) {
     };
     const doc = (input, expected) => ({entry: 'docs.apply_patch', input, expected});
     const success = doc(base + replace, returned('00000000' + patched));
-    // M5. `twin` restores the snapshot `original` gave, and both then take the same steps.
     const machine = (name, role, entry, input, expected) =>
         ({entry: 'docs.' + entry, machine: name, role, input, expected});
     const late = '01000000000000000100000000000000060000002f7469746c65';
@@ -134,7 +133,6 @@ export async function runFixtures(load, binary, cases, nativeDigest, independent
     // The largest fixture result is the 64 KiB byte echo.
     const dest = new Uint8Array(65540);
     const results = [];
-    // A machine outlives the binding call that opened it; the last result of each is kept for `same`.
     const machines = new Map(), last = new Map();
     for (const test of cases) {
         const binding = reused ?? await load(binary);
@@ -171,7 +169,6 @@ export async function runFixtures(load, binary, cases, nativeDigest, independent
     return results;
 }
 
-// A view of a detached buffer is empty, and its buffer refuses to be copied.
 function dead(view, label) {
     if (view.byteLength !== 0 || view.length !== 0 || view[0] !== undefined) throw new Error(label + ': the view still reads memory');
     try { view.buffer.slice(0); } catch (error) {
@@ -181,8 +178,6 @@ function dead(view, label) {
     throw new Error(label + ': the view kept its buffer');
 }
 
-// The scoped borrow law: a byte view `use` keeps is dead once the call returns, whatever
-// `use` did, and the binding's own views are rebuilt for the next call.
 export async function scopedLaw(load, binary) {
     const binding = await load(binary);
     const {abi0_empty, abi1_steps, abi8_bytes} = binding.call.modules.compute.entries;
@@ -228,7 +223,6 @@ export async function scopedLaw(load, binary) {
         abi8_bytes.scoped(payload, bound, () => abi0_empty(bound));
         throw new Error('a compute call inside use ran');
     } catch (error) { if (error.message !== 'reentrant compute call') throw error; }
-    // An outcome that is not `Returned` reaches `use` too.
     equal(abi1_steps.scoped(limits({steps: 13}), outcome => outcome.tag), 'Failed', 'scoped OutOfTime');
     copied('after the cases');
     return 'revoked';

@@ -365,7 +365,6 @@ pub fn pre_read_strings<'a>(
     ))
 }
 
-/// Whether a value of `shape` contains a nominal that declares a hook.
 fn reaches_hook(schema: &Descriptor, shape: &Shape, seen: &mut [bool]) -> bool {
     match shape {
         Shape::Scalar(_) | Shape::Unit => false,

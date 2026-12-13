@@ -10,7 +10,6 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-/// The entry and checked members in the order of the full link.
 fn slots<'a>(
     entry: &'a [u8],
     keys: &[(ContentHash, u64)],
@@ -77,7 +76,6 @@ fn visit_outside(
     Some(())
 }
 
-/// The resident compiler's incremental link.
 pub(crate) static RESIDENT: crate::working_sets::WorkingMemo<(), Arc<Mutex<Incremental>>> =
     crate::working_sets::WorkingMemo::new();
 

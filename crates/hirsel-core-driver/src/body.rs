@@ -10,7 +10,6 @@ pub struct DefinitionProduct {
     pub definition: DefPath,
     pub check: CoreCheck,
     ir: std::sync::OnceLock<Box<Module>>,
-    /// Where a record-backed product's IR is read from on demand.
     ir_source: Option<IrSource>,
     /// Set once `read_ir` detects damage and retires the record, so a retained
     /// working set never reuses this product on a later request.
@@ -21,7 +20,6 @@ pub struct DefinitionProduct {
     pub key: DefinitionKey,
     pub anchors: BTreeMap<ItemAt, DefPath>,
     pub incomplete: Vec<Incomplete>,
-    /// The body record's address: the content hash of this product as published.
     pub record: ContentHash,
     /// The links authority follows from this body (`authority_dependencies`),
     /// computed from its module when it is checked and kept in its record's
@@ -63,9 +61,7 @@ pub(crate) fn damaged_body_of(error: &io::Error) -> Option<DamagedBody> {
 pub struct FileProduct {
     pub(crate) test_source: bool,
     pub module: ModuleId,
-    /// This file's occurrence in the index: sites in it name it.
     pub file: SourceId,
-    /// Its path relative to the request's manifest, when it has one.
     pub name: Option<String>,
     pub(crate) logical: String,
     pub source: ContentHash,
@@ -127,7 +123,6 @@ pub(crate) fn ir_hash(module: &Module, scratch: &mut Vec<u8>) -> io::Result<Cont
     Ok(Store::ir_hash(scratch))
 }
 
-/// A body record's IR part: the module, then its debug rows.
 pub(super) fn decode_ir(part: &[u8]) -> Option<Module> {
     let (mut module, rows) = encoding::read_compact_prefix::<Module>(part).ok()?;
     hirsel_core_ir::debug_bundle::DebugRows::put(&mut module, encoding::read_compact(rows).ok()?)?;
@@ -360,8 +355,6 @@ pub(crate) fn decode_head(bytes: &[u8]) -> Option<DecodedHead> {
 }
 
 impl DefinitionProduct {
-    /// A freshly checked body. Its record is framed at publication
-    /// (`frame`), which sets `ir_hash` and `record`.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn fresh(
         definition: DefPath,
@@ -571,7 +564,6 @@ impl DefinitionProduct {
         };
         Ok(ir)
     }
-    /// The hash of `ir`'s serialization, as its record's module part.
     pub fn ir_hash(&self) -> ContentHash {
         self.ir_hash
     }
@@ -631,7 +623,6 @@ pub(super) fn recorded_definition(
     let hash = check_index::key_hash(&product.key)?;
     Ok(Some((Arc::new(product), hash)))
 }
-/// The body record `record`, when it is the record of `path`.
 fn body_record(
     store: &Store,
     record: ContentHash,

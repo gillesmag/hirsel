@@ -50,8 +50,6 @@ pub(crate) struct Row {
     header: Option<crate::reuse::Header>,
 }
 
-/// A node of the header walk, a body or a declaration of a vector row, with
-/// the nodes it reaches and whether its body is unavailable.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Node {
     pub row: u32,
@@ -60,16 +58,12 @@ pub(crate) struct Node {
     pub edges: Vec<(u32, bool)>,
 }
 
-/// The header walk's nodes, each with its edges and whether it is unavailable.
 pub(crate) type Graph = BTreeMap<(DefPath, bool), (Vec<(DefPath, bool)>, bool)>;
 
-/// One instance of the table, in link order: the instance record's fields,
-/// its children, closures and items (of the record's paths) as indices.
 #[derive(Clone)]
 pub struct Entry {
     pub identity: Identity,
     pub own: Option<ContentHash>,
-    /// The instance's PROG-10 body hash.
     pub body: ContentHash,
     pub pass: Arc<crate::test_inputs::PassFacts>,
     pub location: Location,
@@ -80,18 +74,15 @@ pub struct Entry {
     pub slots: Vec<Identity>,
     pub signatures: CodeSignatures,
     pub adapters: Vec<Adapter>,
-    /// The instances it describes, as table indices.
     pub described: Vec<u32>,
     pub items: Vec<u32>,
     pub closures: Vec<u32>,
 }
 
-/// An instance of a new record's table, before its paths are numbered.
 #[derive(Clone)]
 pub(crate) struct Fresh {
     pub identity: Identity,
     pub own: Option<ContentHash>,
-    /// The instance's PROG-10 body hash.
     pub body: ContentHash,
     pub pass: Arc<crate::test_inputs::PassFacts>,
     pub location: Location,
@@ -102,13 +93,11 @@ pub(crate) struct Fresh {
     pub slots: Vec<Identity>,
     pub signatures: CodeSignatures,
     pub adapters: Vec<Adapter>,
-    /// The instances it describes, as table indices.
     pub described: Vec<u32>,
     pub items: Vec<DefPath>,
     pub closures: Vec<u32>,
 }
 
-/// The entry's result cleanup object, with its record's key.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct Cleanup {
     pub identity: Identity,
@@ -118,16 +107,12 @@ pub(crate) struct Cleanup {
     pub definitions: crate::native::glue::Definitions,
 }
 
-/// What the entry record gives the link: the ABI and the cleanup object. The
-/// entry record is a function of the selection and the entry's row.
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct EntryLink {
     pub abi: EntryAbi,
     pub cleanup: Option<Cleanup>,
 }
 
-/// One table instance as stored: its identity's definition by path index.
-/// Each parameter is owned when read and borrowed when written.
 #[derive(Serialize, Deserialize)]
 struct StoredEntry<S, H, U, Slots, Signatures, Adapters> {
     definition: u32,
@@ -149,7 +134,6 @@ struct StoredEntry<S, H, U, Slots, Signatures, Adapters> {
     closures: U,
 }
 
-/// The record's sections, in file order.
 #[derive(Clone, Copy)]
 enum Section {
     /// Every path the record names, as a vector: the vector's rows' paths
@@ -177,12 +161,8 @@ enum Section {
     Foreign,
 }
 const SECTIONS: usize = 9;
-/// The bytes of one [`Section::Places`] row.
 const PLACE: usize = 16;
-/// The head: schema, [`Head`], and each section's offset and length in the
-/// payload, u32 little-endian.
 const HEAD: usize = HEAD_SECTIONS + SECTIONS * 8;
-/// Where the head's section table starts.
 pub const HEAD_SECTIONS: usize = 4 + HEAD_HASHES * 32 + 8;
 const HEAD_HASHES: usize = 10;
 
@@ -195,27 +175,15 @@ const HEAD_HASHES: usize = 10;
 /// and the limit, and the head holds them all.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Head {
-    /// [`sources_digest`] of the instances' items.
     pub sources: ContentHash,
-    /// [`files_digest`] of the request that wrote it: a hit whose request
-    /// files are these has these sources.
     pub files: ContentHash,
-    /// The check root the build was checked against.
     pub verified: ContentHash,
-    /// The key of the executable it linked.
     pub executable: ContentHash,
-    /// The instance records' environment digest.
     pub environment: ContentHash,
-    /// The toolchain image and the link recipe's identity.
     pub toolchain: ContentHash,
     pub recipe: ContentHash,
-    /// The keyed environment digest (the child tools' and the compiler's
-    /// listed variables).
     pub tools: ContentHash,
-    /// The entry policy's digest.
     pub policy: ContentHash,
-    /// The entry's code address over the record's instances, so that a hit
-    /// reports it without decoding them.
     pub address: ContentHash,
     pub instance_limit: u64,
 }
@@ -387,7 +355,6 @@ impl Reach {
         let rows = self.section(Section::Foreign);
         (0..u32_at(rows, 0) as usize).map(|i| self.path(u32_at(rows, 4 + i * 4) as usize))
     }
-    /// Each section's offset and length in the payload.
     #[cfg(any(test, feature = "native-test-fixtures"))]
     pub fn sections(&self) -> [(usize, usize); SECTIONS] {
         self.sections
@@ -396,7 +363,6 @@ impl Reach {
         let (offset, len) = self.sections[section as usize];
         &self.bytes[offset..offset + len]
     }
-    /// A vector section's length, when its offsets are in order and in range.
     fn vector_len(&self, section: Section) -> Option<usize> {
         let bytes = self.section(section);
         if bytes.len() < 4 {
@@ -417,7 +383,6 @@ impl Reach {
         }
         (blob + last == bytes.len()).then_some(n)
     }
-    /// Element `i` of a vector section.
     fn element(&self, section: Section, i: usize) -> &[u8] {
         let bytes = self.section(section);
         let n = u32_at(bytes, 0) as usize;
@@ -425,15 +390,12 @@ impl Reach {
         let (start, end) = (u32_at(bytes, 4 + i * 4), u32_at(bytes, 8 + i * 4));
         &bytes[blob + start as usize..blob + end as usize]
     }
-    /// Path `i`, decoded when first asked for.
     pub(crate) fn path(&self, i: usize) -> &DefPath {
         self.paths[i].get_or_init(|| decode_element(self.element(Section::Paths, i)))
     }
-    /// The path of vector row `row`.
     pub fn row_path(&self, row: usize) -> &DefPath {
         self.path(row)
     }
-    /// The vector's length.
     pub(crate) fn rows(&self) -> usize {
         self.rows
     }
@@ -449,7 +411,6 @@ impl Reach {
         }
         None
     }
-    /// Whether each vector row is not the live row.
     pub(crate) fn changed(&self, live: &WalkRows<'_>) -> Vec<bool> {
         crate::meter::count(crate::meter::Count::RecordRowsRead, self.rows as u64);
         (0..self.rows)
@@ -465,7 +426,6 @@ impl Reach {
             .map(|i| self.path(u32_at(bytes, i * 4) as usize).clone())
             .collect()
     }
-    /// The source place of path `i` in the link that wrote the record.
     pub(crate) fn place(&self, i: usize) -> Option<(ModuleId, SourceId, u32)> {
         let at = i * PLACE;
         let bytes = self.section(Section::Places);
@@ -477,11 +437,9 @@ impl Reach {
             )
         })
     }
-    /// The table's length.
     pub(crate) fn len(&self) -> usize {
         self.instances.len()
     }
-    /// Table entry `i`, decoded when first asked for; its indices are in range.
     pub fn entry(&self, i: usize) -> &Entry {
         self.instances[i].get_or_init(|| {
             let e: StoredEntry<
@@ -525,7 +483,6 @@ impl Reach {
             }
         })
     }
-    /// The items of `entry`.
     pub(crate) fn items<'r>(&'r self, entry: &'r Entry) -> impl Iterator<Item = &'r DefPath> {
         entry.items.iter().map(|&i| self.path(i as usize))
     }
@@ -550,19 +507,16 @@ impl Reach {
                 .get_or_init(|| decode_element(self.element(Section::Closures, i as usize)))
         })
     }
-    /// The entry link.
     pub(crate) fn link(&self) -> &EntryLink {
         self.link
             .get_or_init(|| decode_element(self.section(Section::Link)))
     }
-    /// The definitions the table instantiates, glue excluded.
     pub(crate) fn definitions(&self) -> BTreeSet<&DefPath> {
         (0..self.len())
             .map(|i| &self.entry(i).identity.definition)
             .filter(|d| !hirsel_core_front::is_glue(d))
             .collect()
     }
-    /// The header walk's node `n`.
     pub(crate) fn node_at(&self, n: usize) -> Node {
         let graph = self.section(Section::Graph);
         let nodes = self.nodes;
@@ -586,7 +540,6 @@ impl Reach {
                 .collect(),
         }
     }
-    /// The header walk's nodes, sorted by row and kind.
     pub(crate) fn nodes(&self) -> impl Iterator<Item = Node> + '_ {
         (0..self.nodes).map(|n| self.node_at(n))
     }
@@ -612,7 +565,6 @@ impl Reach {
             .count();
         (bodies, self.nodes - bodies)
     }
-    /// A node's edges, as the walk names them.
     pub(crate) fn edges(&self, node: &Node) -> Vec<(DefPath, bool)> {
         node.edges
             .iter()
@@ -687,13 +639,10 @@ impl ReachCounters {
     }
 }
 
-/// The program-index view the walk reads through.
 pub(crate) struct WalkRows<'a> {
     product: &'a CheckProduct,
     base: usize,
     target: Option<Target>,
-    /// Asked once per header the walk reads, so hashed; sorted once, by
-    /// [`Draft::walked`].
     pub(crate) rows: rustc_hash::FxHashMap<DefPath, Row>,
 }
 impl<'a> WalkRows<'a> {
@@ -731,7 +680,6 @@ impl<'a> WalkRows<'a> {
                 .and_then(|id| self.product.headers.row(id).cloned()),
         }
     }
-    /// Whether `row`, recorded for `path`, is the live row.
     fn current(&self, path: &DefPath, row: &Row) -> bool {
         let id = match row.id {
             Some(id) => Some(hirsel_core_resolve::DefinitionId(id))
@@ -747,9 +695,6 @@ impl<'a> WalkRows<'a> {
     }
 }
 
-/// The walk's part of a new record: the vector, the constant set and the
-/// header graph. A walk that reused the previous record's graph keeps its
-/// vector with the changed rows replaced.
 pub(crate) enum Draft {
     Walked {
         rows: Vec<(DefPath, Row)>,
@@ -778,7 +723,6 @@ impl Draft {
             .collect();
         Draft::Walked { rows, graph }
     }
-    /// The vector's length.
     pub(crate) fn len(&self, prior: Option<&Reach>) -> usize {
         match self {
             Draft::Walked { rows, .. } => rows.len(),
@@ -802,7 +746,6 @@ pub struct Use {
     pub draft: Option<Draft>,
 }
 
-/// The patched vector of `prior`: each changed row replaced by the live row.
 pub(crate) fn patched(live: &WalkRows<'_>, prior: &Reach, changed: &[bool]) -> Draft {
     Draft::Patched {
         rows: changed
@@ -848,8 +791,6 @@ pub(crate) fn selection(
     .map(Some)
 }
 
-/// The record stored under `key`, and its size; a damaged or foreign one
-/// is a miss.
 pub(crate) fn load(store: &Store, key: ContentHash) -> io::Result<Option<(Reach, usize)>> {
     let Some(bytes) = store.get(key)? else {
         return Ok(None);
@@ -858,13 +799,8 @@ pub(crate) fn load(store: &Store, key: ContentHash) -> io::Result<Option<(Reach,
     Ok(Reach::read(bytes).map(|r| (r, len)))
 }
 
-/// What a build publishes under its selection once its executable is stored.
 pub(crate) enum Content<'a> {
-    /// A walk's record pre-encoded by [`stage_record`]; publish stamps the final head.
     Staged(Staged),
-    /// A hit: the prior record's sections, under a new head if it changed.
-    /// When the request files changed, `places` are the hit's source places,
-    /// which replace the prior link's.
     Held {
         places: Option<&'a [crate::native_sources::SourceRow<'a>]>,
     },
@@ -904,8 +840,6 @@ pub(crate) fn publish(
             head.encode(&mut bytes);
             bytes.extend_from_slice(&prior.bytes[HEAD_SECTIONS..]);
             if let Some(places) = places {
-                // A hit's places name its instances' items, which the record
-                // already numbers; one it does not is not written.
                 let Some(section) = place_section(prior, places) else {
                     return Ok(0);
                 };
@@ -922,8 +856,6 @@ pub(crate) fn publish(
     Ok(bytes.len())
 }
 
-/// The Places section for `places` over the prior record's path numbering,
-/// as [`encode_record`] lays it out; `None` when a place's path is unnumbered.
 fn place_section(
     prior: &Reach,
     places: &[crate::native_sources::SourceRow<'_>],
@@ -937,7 +869,6 @@ fn place_section(
     }
     Some(out)
 }
-/// Row `i` of a Places section: placed, module, file, file offset.
 fn write_place(out: &mut [u8], i: usize, row: &crate::native_sources::SourceRow<'_>) {
     let at = i * PLACE;
     for (k, word) in [1, row.module.0, row.source.0, row.file_offset]

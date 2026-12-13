@@ -1,5 +1,5 @@
-//! Linux System V / AAPCS64 scalar-struct returns. Like rustc_codegen_cranelift,
-//! physical register carriers follow aggregate classification, not source arity.
+//! Linux System V / AAPCS64 scalar-struct returns. Physical register carriers
+//! follow aggregate classification, not source arity.
 use super::*;
 use cranelift_codegen::ir::{
     ArgumentPurpose, MemFlagsData as MemFlags, StackSlotData, StackSlotKind, Value,
@@ -158,8 +158,8 @@ impl Signature {
             clif.params
                 .push(AbiParam::special(types::I64, ArgumentPurpose::StructReturn));
         }
-        // FORM #38 uses context plus a trailing u8 result status for every
-        // function row. Raw runtime C signatures omit both additions.
+        // Every Hirsel function row takes context plus a trailing u8 result status.
+        // Raw runtime C signatures omit both.
         if context {
             clif.params.push(AbiParam::new(types::I64));
         }
@@ -188,7 +188,7 @@ impl Signature {
             }
         }
         if context {
-            // FORM#91: activation fallback, after every source parameter.
+            // Activation fallback, after every source parameter.
             // The process/task C callbacks keep their published signatures.
             clif.params.push(AbiParam::new(types::I64));
         }

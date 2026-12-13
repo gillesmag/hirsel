@@ -86,7 +86,7 @@ impl Function<'_, '_, '_> {
                     kind,
                 ],
             )?;
-            // #93 guarantees the returned data on success, the exact requested
+            // The runtime guarantees the returned data on success, the exact requested
             // capacity, unchanged length, and untouched words on refusal.
             let null = self.b.ins().icmp_imm_s(IntCC::Equal, values[0], 0);
             let data = self.b.ins().select(null, old, values[0]);

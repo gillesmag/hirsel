@@ -1,4 +1,3 @@
-//! Loop queries used by the inlining policy.
 use super::*;
 
 fn successors(body: &Body, block: usize) -> Option<Vec<usize>> {
@@ -18,7 +17,6 @@ fn successors(body: &Body, block: usize) -> Option<Vec<usize>> {
         _ => return None,
     })
 }
-/// Whether `body`'s blocks reachable from its entry form no cycle.
 pub(super) fn loop_free(body: &Body) -> bool {
     // 0 unvisited, 1 on the current path, 2 finished.
     let mut state = vec![0u8; body.blocks.len()];
@@ -42,8 +40,6 @@ pub(super) fn loop_free(body: &Body) -> bool {
     }
     true
 }
-/// The blocks of `body` that lie on a control-flow cycle (a strongly connected
-/// component with an edge inside it).
 fn looped(body: &Body) -> Vec<bool> {
     let n = body.blocks.len();
     let next: Vec<Vec<usize>> = (0..n)
@@ -105,8 +101,6 @@ fn looped(body: &Body) -> Vec<bool> {
     looped
 }
 
-/// Per function, whether some body in `module` calls it directly from a block
-/// on a loop.
 pub(super) fn called_in_loop(module: &Module) -> Vec<bool> {
     let mut called = vec![false; module.functions.len()];
     for f in &module.functions {

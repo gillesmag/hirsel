@@ -7,14 +7,9 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::{fs, net::Shutdown};
 
-/// Edits after the cold build. They alternate between two files, so each
-/// file's retained rows are replaced while the other's are reused.
 const EDITS: usize = 50;
-/// Settled bytes may move this much over the edits after the fifth.
 const SLACK: u64 = 32 << 20;
 
-/// One edit: generation `g` rewrites one body in `main.hirsel` (odd) or in
-/// `auth.hirsel` (even), each with a text no earlier generation had.
 fn edit(app: &Path, originals: &[(&str, String)], generation: usize) {
     let (file, from, to) = match generation % 2 {
         1 => (
@@ -88,7 +83,6 @@ fn packed_body_edits_keep_the_worker_bounded() {
             json!("--output"),
             json!(image),
         ];
-        // The worker's `RequestKind::Build` names the resident image.
         writeln!(channel.get_mut(), "{}", json!([args, { "Build": active }])).unwrap();
         let mut reply = String::new();
         channel.read_line(&mut reply).unwrap();
@@ -111,15 +105,11 @@ fn packed_body_edits_keep_the_worker_bounded() {
         assert_ne!(previous_root, Some(module.header.coreir));
         previous_root = Some(module.header.coreir);
         resident_image = Some(hirsel_mod::digest(&bytes));
-        // The worker's output is read; only its digest is compared later.
         fs::remove_file(&image).unwrap();
     }
     channel.get_ref().shutdown(Shutdown::Write).unwrap();
     let peak = peak_rss(child);
     let log = fs::read_to_string(log).unwrap();
-    // The worker's own resident bytes once each request settled, which it
-    // does after it replies: total, anonymous and file-backed; and its peak
-    // so far.
     let settled = log
         .lines()
         .filter_map(|line| line.strip_prefix("hirsel-dev-settled "))
@@ -136,7 +126,6 @@ fn packed_body_edits_keep_the_worker_bounded() {
         .collect::<Vec<_>>();
     assert_eq!(settled.len(), EDITS + 1);
     let mib = |at: usize| settled[at].map(|bytes| bytes >> 20);
-    // The requests that raised the peak, by more than the slack's eighth.
     let raised = settled
         .iter()
         .enumerate()
@@ -153,8 +142,6 @@ fn packed_body_edits_keep_the_worker_bounded() {
         mib(5),
         mib(EDITS)
     );
-    // Nothing the worker keeps grows with the number of edits: after the
-    // fifth, every settled size stays within the slack of the fifth's.
     for (kind, name) in ["total", "anonymous", "file-backed"]
         .into_iter()
         .enumerate()
@@ -168,8 +155,6 @@ fn packed_body_edits_keep_the_worker_bounded() {
             );
         }
     }
-    // The full non-resident source table is the oracle for every relocated
-    // site word and byte emitted after the edits.
     let clean = dir.path().join("clean.mod");
     let args = vec![
         "build".into(),
@@ -214,7 +199,6 @@ fn packed_body_edits_keep_the_worker_bounded() {
             compiled.push(count);
         }
     }
-    // Each edit rewrites one body, so each checks one body again.
     assert_eq!(checks.len(), EDITS + 1, "{checks:?}");
     assert!(
         checks[0] > 1 && checks[1..].iter().all(|&count| count == 1),
@@ -227,7 +211,6 @@ fn packed_body_edits_keep_the_worker_bounded() {
             .all(|&count| count > 0 && count < compiled[0]),
         "{compiled:?}"
     );
-    // Last, so a peak over the bound still reports whether the image held.
     assert!(peak < 2560 << 20, "{summary}");
 }
 

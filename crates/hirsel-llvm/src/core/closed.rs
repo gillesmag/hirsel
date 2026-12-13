@@ -1,4 +1,4 @@
-//! The closed sequence instructions and `exchange` (normal form 11). A sequence
+//! The closed sequence instructions and `exchange`. A sequence
 //! carrier's header holds data, length and capacity at bytes 0, 8 and 16; a columns
 //! carrier's scatters and gathers a row across its columns; a map carrier's holds
 //! its entries, `slots` and capacity there, and its elements are entries, of which
@@ -13,13 +13,11 @@ enum CarrierShape {
     },
     Columns {
         row_size: u64,
-        /// `(field_offset_in_row, column_stride)` for each column.
         parts: Vec<(u64, u64)>,
     },
 }
 
 impl FunctionEmitter<'_> {
-    /// Lower `seq.push`, `seq.pop`, `seq.truncate` or `exchange`.
     pub(super) fn closed(&mut self, inst: &Inst) {
         let i64 = Type::I64;
         match *inst {
@@ -95,7 +93,6 @@ impl FunctionEmitter<'_> {
         }
     }
 
-    /// The element layout of the sequence, columns or map carrier at `carrier`.
     fn carrier_shape(&self, carrier: AddressId) -> CarrierShape {
         let place = self.body.addresses[carrier.index()].ty;
         match hirsel_core_ir::closed_edge(&self.module.types, place) {
@@ -138,7 +135,6 @@ impl FunctionEmitter<'_> {
         }
     }
 
-    /// Column base pointers of a `Columns` block of capacity `cap`.
     fn column_bases(&mut self, data: &Value, cap: &Value, parts: &[(u64, u64)]) -> Vec<Value> {
         let mut bases = Vec::with_capacity(parts.len());
         let mut base = data.clone();
@@ -154,7 +150,6 @@ impl FunctionEmitter<'_> {
         bases
     }
 
-    /// Scatter row at `from` into row `index` of each column.
     fn scatter_columns(
         &mut self,
         bases: &[Value],
@@ -177,7 +172,6 @@ impl FunctionEmitter<'_> {
         }
     }
 
-    /// Gather row `index` of each column into row place `to`.
     fn gather_columns(&mut self, bases: &[Value], parts: &[(u64, u64)], to: &Value, index: &Value) {
         for (base, &(field_off, stride)) in bases.iter().zip(parts) {
             if stride == 0 {
@@ -194,14 +188,12 @@ impl FunctionEmitter<'_> {
         }
     }
 
-    /// The address of element `index` of the carrier whose header is at `at`.
     fn element_at(&mut self, at: &Value, index: &Value, stride: u64) -> Value {
         let data = self.load(&Type::Ptr, at, 8);
         let off = self.bin(Binary::Mul, &Type::I64, index, &int(stride));
         self.offset_by(&data, &off)
     }
 
-    /// Copy `bytes` bytes between two places that do not overlap.
     fn copy_bytes(&mut self, to: &Value, from: &Value, bytes: u64) {
         self.intrinsic_void(
             "llvm.memcpy.p0.p0.i64",

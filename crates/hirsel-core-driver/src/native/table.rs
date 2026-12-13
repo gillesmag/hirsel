@@ -1,7 +1,5 @@
 use super::*;
 
-/// The table entries a Cranelift development build's objects give the reach
-/// record, with their closures.
 #[derive(Default)]
 pub(crate) struct Table {
     pub(super) entries: Vec<crate::reach::Fresh>,
@@ -30,8 +28,6 @@ impl Table {
         items: Vec<DefPath>,
         closures: impl IntoIterator<Item = &'c Arc<hirsel_core_ir::Closure>>,
     ) {
-        // A child's position in the prior record is its position here when
-        // the instance there is the same.
         let index = |(hint, c): (Option<u32>, &Identity)| match hint {
             Some(k) if instances.get(k as usize) == Some(c) => k,
             _ => instances

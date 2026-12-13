@@ -417,7 +417,7 @@ pub fn net_rule(rule: &hirsel_core_net::GrantRule) -> String {
     }
 }
 
-/// R3: an executable build must grant every entry parameter. Bindings follow
+/// An executable build must grant every entry parameter. Bindings follow
 /// parameter order. `Args` is always present (CAP-4).
 pub(super) fn refuse_ungranted(
     bindings: &[GrantBinding],

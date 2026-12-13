@@ -97,7 +97,6 @@ pub(super) fn refusal_order(w: &mut Wasm) {
     }
 }
 
-/// Fixed tables refuse with the native charge when full and reuse released slots.
 pub(super) fn capacity(w: &mut Wasm) {
     let secret = [0x33; 32];
     let mut schedules: Vec<_> = (0..TABLE)

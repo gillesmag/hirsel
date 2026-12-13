@@ -4,7 +4,6 @@ use hirsel_core_layout::FuncRef;
 
 #[test]
 fn ordered_join_resolves_forward_declarations_and_keeps_encounter_ordinals() {
-    // Each unit reads one shared literal at its own alignment.
     fn unit(name: &str, callee: &str, value: u64, align: u32) -> Module {
         let ir = format!(
             r#"core v1
@@ -39,7 +38,6 @@ b0:
             .map(|module| module.identity(module.functions[0].instance))
             .collect::<Vec<_>>();
         let mut staged = OrderedUnits::new(tempfile::tempfile().unwrap(), modules.len());
-        // Physical pack order differs from semantic encounter order.
         for (index, module) in modules.iter().cloned().enumerate().rev() {
             staged.insert(index, module)?;
         }
@@ -156,14 +154,6 @@ b0:
     }
 }
 
-/// Regression for `specialize input: g844: static pointee p678 is not allowed in a
-/// signature` (`//:mixed-place-llvm-starter`, `//:hirsel-starter-module-*`):
-/// specialization drops the body no call reaches, here one that fails with a
-/// literal, and the join kept every row of its unit, so the dropped body's
-/// `rt.static_string` signature stayed as a row no call uses, naming its literal's
-/// static pointee. The join keeps the rows its live bodies name and what those name:
-/// the signature, both pointees it names and the static go, and the live body's
-/// literal is renumbered to the one static left.
 #[test]
 fn a_join_keeps_only_the_rows_its_live_bodies_name() {
     let module = text::parse(

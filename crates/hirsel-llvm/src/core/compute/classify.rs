@@ -1,4 +1,4 @@
-//! W2: the form each function of a closed compute module gets, a pure function of
+//! The form each function of a closed compute module gets, a pure function of
 //! the module and [`Options`].
 //!
 //! A D function is an ordinary Wasm function; an F function runs in an explicit
@@ -13,7 +13,6 @@ use hirsel_core_layout::{FieldTy, PhysicalLayout, RecipeRow, Repr, Scalar, TypeR
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 
-/// A Wasm value type of a lowered D signature.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub enum Val {
     I32,
@@ -23,7 +22,7 @@ pub enum Val {
     V128,
 }
 
-/// The Wasm function type of a lowered D signature (W3.1, W3.2, W3.5).
+/// The Wasm function type of a lowered D signature.
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct WasmType {
     pub params: Vec<Val>,
@@ -31,7 +30,7 @@ pub struct WasmType {
 }
 
 impl WasmType {
-    /// The type of every F step function, `(i64) -> ()` (W4.2).
+    /// The type of every F step function, `(i64) -> ()`.
     pub fn step() -> Self {
         Self {
             params: vec![Val::I64],
@@ -100,14 +99,14 @@ pub fn lower(sig: &Signature, site: bool) -> WasmType {
     WasmType { params, result }
 }
 
-/// The result slots a caller passes for `sig` (W3.2): one per result after the
+/// The result slots a caller passes for `sig`: one per result after the
 /// first, and one for the second half of a 256-bit first result.
 pub fn out_slots(sig: &Signature) -> usize {
     let wide = matches!(sig.results.first().map(|r| r.ty()), Some(Ty::Vector(v)) if v.size() > 16);
     sig.results.len().saturating_sub(1) + usize::from(wide)
 }
 
-/// W2.3's caps and the per-activation base of `depth`.
+/// Frame-weight caps and the per-activation base of `depth`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Constants {
     pub slot_cap: u64,
@@ -116,14 +115,14 @@ pub struct Constants {
 }
 
 impl Constants {
-    /// W2.3 as written.
+    /// Specification frame-weight caps.
     pub const SPEC: Self = Self {
         slot_cap: 16 << 10,
         depth_base: 64,
         depth_cap: 64 << 10,
     };
-    /// W2.3 with G0's measured activation base (S2.1, 672 bytes) and a quarter of
-    /// its provisional engine stack budget (88 KiB).
+    /// Measured activation base (672 bytes) and a quarter of the provisional
+    /// engine stack budget (88 KiB).
     pub const G0: Self = Self {
         slot_cap: 16 << 10,
         depth_base: 672,
@@ -131,16 +130,15 @@ impl Constants {
     };
 }
 
-/// The hooks a hook drop can enter.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Hooks {
-    /// Finalizers and clone hooks, as W2.1 starts.
+    /// Finalizers and clone hooks.
     FinalizerAndClone,
     /// Finalizers only: the hooks the drop worklist enters.
     Finalizer,
 }
 
-/// Where the site word of W3.5 goes on an indirect call.
+/// Where the site word goes on an indirect call.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SiteWord {
     /// Every address-taken function and every indirect site takes it, so one
@@ -163,7 +161,6 @@ pub enum Form {
     F,
 }
 
-/// What makes a function F on its own.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub enum Cause {
     Cycle,
@@ -174,7 +171,6 @@ pub enum Cause {
     PackExport,
 }
 
-/// Why a function is F.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Reason {
     Own(Cause),
@@ -206,7 +202,6 @@ impl Reason {
 #[derive(Clone, Debug, Default)]
 pub struct Class {
     pub members: Vec<FuncId>,
-    /// Indirect call sites of this type.
     pub sites: usize,
     /// A frame class: the step type, or a class with an F member (the first found).
     pub frame: Option<Frame>,
@@ -225,13 +220,12 @@ pub struct Classification {
     pub form: Vec<Option<Form>>,
     pub reason: BTreeMap<FuncId, Reason>,
     pub classes: BTreeMap<WasmType, Class>,
-    /// W2.3's `slots` and `depth`, for functions not F by cycle, hook or class.
+    /// `slots` and `depth`, for functions not F by cycle, hook or class.
     pub slots: BTreeMap<FuncId, u64>,
     pub depth: BTreeMap<FuncId, u64>,
-    /// The functions whose code pointer is taken.
     pub taken: BTreeSet<FuncId>,
     /// The `Drop` and `Release` instructions, by function and instruction
-    /// index, whose type can reach a hook: frame transfers (W6.2).
+    /// index, whose type can reach a hook (frame transfers).
     pub hook_drops: BTreeSet<(FuncId, usize)>,
     /// The hooks each `Drop`, `Release` or environment `Alloc` can enter, by
     /// function and instruction index: what lowering one makes reachable.
@@ -241,7 +235,6 @@ pub struct Classification {
 }
 
 impl Classification {
-    /// The Wasm type of an indirect call site of signature `sig`.
     pub fn site_type(&self, module: &Module, sig: SigId) -> WasmType {
         lower(
             &module.signatures[sig.index()],
@@ -249,7 +242,6 @@ impl Classification {
         )
     }
 
-    /// Whether an indirect call of signature `sig` is a D call.
     pub fn direct_site(&self, module: &Module, sig: SigId) -> bool {
         let ty = self.site_type(module, sig);
         ty != WasmType::step() && self.classes.get(&ty).is_none_or(|c| c.frame.is_none())
@@ -318,7 +310,6 @@ impl HookWalk<'_> {
 }
 
 struct Graph {
-    /// By function: its edges, and whether it reaches `FRAME` directly.
     edges: Vec<Vec<Target>>,
     frame: Vec<bool>,
     pack: Vec<bool>,
@@ -434,7 +425,6 @@ fn graph(module: &Module, recipes: &[RecipeRow], options: Options) -> Graph {
     }
 }
 
-/// Nodes on a cycle: Tarjan over functions `0..n` and classes `n..`, iteratively.
 fn on_cycle(module: &Module, graph: &Graph) -> Vec<bool> {
     let n = module.functions.len();
     let total = n + graph.classes.len();
@@ -518,7 +508,6 @@ fn on_cycle(module: &Module, graph: &Graph) -> Vec<bool> {
     cyclic
 }
 
-/// Classify every function of `module`, a closed compute module.
 pub fn classify(module: &Module, options: Options) -> Classification {
     let recipes = PhysicalLayout::Wasm32
         .recipes(&module.types)
@@ -528,7 +517,6 @@ pub fn classify(module: &Module, options: Options) -> Classification {
     let has_body = |f: FuncId| module.functions[f.index()].body.is_some();
     let step = WasmType::step();
 
-    // Callers by direct edge, and callers and members by class.
     let mut callers: Vec<Vec<FuncId>> = vec![Vec::new(); n];
     let mut class_callers: Vec<Vec<FuncId>> = vec![Vec::new(); graph.classes.len()];
     let mut member_of: Vec<Vec<usize>> = vec![Vec::new(); n];
@@ -620,7 +608,6 @@ pub fn classify(module: &Module, options: Options) -> Classification {
     };
     propagate(&mut queue, &mut reason, &mut classes);
 
-    // Weights over the rest, a DAG whose classes have no F member.
     let (mut slots, mut depth) = (BTreeMap::new(), BTreeMap::new());
     let callees = |f: FuncId| -> Vec<FuncId> {
         graph.edges[f.index()]

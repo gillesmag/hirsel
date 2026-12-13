@@ -3,9 +3,6 @@ use super::*;
 
 pub enum Linked {
     Built(BuildProduct),
-    /// The stored objects (or debug rows) of these instances failed their
-    /// check: the instances, how many objects this pass compiled, and its
-    /// work counters.
     Damaged(Vec<Identity>, usize, crate::reach::ReachCounters),
 }
 
@@ -79,7 +76,6 @@ pub(super) fn link_objects(
         options,
         link_mode,
     )?;
-    // Every link key is bound to the remote builders whose content it used.
     let bind = |key| crate::remote::bind(options, key);
     let link_key = match (&assembly, &slab) {
         (Some(assembly), _) => assembly.key(options)?,
@@ -160,7 +156,6 @@ pub(super) fn link_objects(
             Err(refused) => return Ok(Linked::Damaged(refused, compiled, counters)),
         };
         let private_variants = objects.iter().map(|o| o.private_variants).sum();
-        // A slab program has no detached debug file (CS-1).
         let mut binary = NativeImage::new(script.into(), Vec::new(), private_variants);
         slots::keep(link_store, slot_key, &mut binary)?;
         (binary, true)
@@ -170,8 +165,6 @@ pub(super) fn link_objects(
         let (sources, sources_key) = sources()?;
         let temp = store.scratch()?;
         let entry = temp.path().join("entry.o");
-        // The entry's and the described instances' revisions are a function
-        // of the objects, so of the key: they are made only for a miss.
         let revisions: Vec<_> = revisions()?
             .into_iter()
             .map(|(identity, revision)| {
@@ -212,7 +205,6 @@ pub(super) fn link_objects(
             objects.iter().partition(|o| {
                 image.is_some_and(|image| o.store.as_ref().is_some_and(|s| s.same_entries(image)))
             });
-        // The objects' checked bytes, bundled only for lld (`link_input::Members`).
         let mut members: Vec<crate::native::link_input::Member> = Vec::new();
         let unit = match image.filter(|_| !in_image.is_empty()) {
             None => None,
@@ -220,7 +212,6 @@ pub(super) fn link_objects(
                 let identities: Vec<_> = in_image.iter().map(|o| o.identity).collect();
                 let unit_key =
                     crate::image_unit::key(toolchain, &recipe, &options.target, &identities)?;
-                // The unit and whether this link prelinked it, which a test reads.
                 let (_unit, bytes, _prelinked) = match crate::image_unit::load(image, unit_key)? {
                     Some((unit, bytes)) => (unit, bytes, false),
                     None => match crate::image_unit::prelink_members(
@@ -253,8 +244,6 @@ pub(super) fn link_objects(
             Err(refused) => return Ok(Linked::Damaged(refused, compiled, counters)),
         };
         let mut inputs = vec![entry.clone()];
-        // Each member is named by the key its bytes are a function of: the
-        // unit by its key, an object by its identity and read check.
         let keys: Vec<_> = unit
             .iter()
             .map(|key| (*key, 0))

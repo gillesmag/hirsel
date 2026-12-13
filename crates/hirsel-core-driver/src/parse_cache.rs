@@ -473,8 +473,6 @@ mod tests {
             (derived, Source, Some(&derive), true),
             (shadow, Source, None, true),
         ]);
-        // Delete the first file, insert an earlier name, then restore it after
-        // its former sibling. The derive emits identifiers absent in source.
         attach(&[(shadow, Source, None, false)]);
         attach(&[
             ("fn earlier() {}", Source, None, true),
@@ -553,7 +551,6 @@ mod tests {
                 [revision == 0, true, revision == 0],
             );
             if revision == 0 {
-                // The next edit must fit without evicting the unread tail.
                 cache.budget = cache.retained_bytes();
             }
             assert_eq!(cache.retained_bytes(), cache.budget);

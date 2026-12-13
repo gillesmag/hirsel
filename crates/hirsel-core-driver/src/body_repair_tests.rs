@@ -31,8 +31,6 @@ fn damaged_and_orphaned_body_records_self_heal_and_persist_tombstones() {
         .live(&helper)
         .unwrap();
 
-    // Case 1: orphaned HEAD whose IR entry is missing from every pack index
-    // heals proactively on the very first check pass.
     store.forget(IR, record);
     let healed_orphan = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request(APP, dir.path()), &mut Meter::new(false))
@@ -45,10 +43,6 @@ fn damaged_and_orphaned_body_records_self_heal_and_persist_tombstones() {
     );
     assert!(healed_orphan.demand(&helper).unwrap().ir().is_ok());
 
-    // Case 2: same-length IR damage triggers a recoverable DamagedBody error on
-    // raw `ir()`, persists the tombstone immediately to disk, marks the product
-    // damaged so retained working sets cannot reuse it, and heals inline when
-    // checked with `verify_body_ir = true` (the CLI self-heal retry path).
     let (_, record2) = check_index::ProgramIndex::open(&store)
         .unwrap()
         .live(&helper)
@@ -68,7 +62,6 @@ fn damaged_and_orphaned_body_records_self_heal_and_persist_tombstones() {
         product.is_damaged(),
         "damaged product must mark itself invalid for retained working sets"
     );
-    // Tombstone must already be durable on disk without an extra commit_all().
     let mut fresh_packs = crate::store::packs::Packs::new(
         store_path.join("packs"),
         crate::store::hpack::Key::user().unwrap(),
@@ -80,7 +73,6 @@ fn damaged_and_orphaned_body_records_self_heal_and_persist_tombstones() {
         .expect("tombstone persisted on disk");
     assert!(persisted.as_ref().is_empty());
 
-    // Repair pass rechecks and heals cleanly.
     let mut repair = Driver::new(hirsel_compiler_id::IDENTITY);
     repair.verify_body_ir = true;
     let healed = repair
@@ -96,7 +88,6 @@ mod published_body_record_test {
     use crate::tests::{library_request, request};
     use hirsel_core_eval as eval;
     use hirsel_core_ir::FuncId;
-    /// Oracle: an independent encode and digest.
     #[test]
     fn publishes_a_checked_body_record_that_runs_like_the_checked_body() {
         let full = |ir: &Module| {
@@ -145,7 +136,6 @@ mod published_body_record_test {
                 full(reopened.definitions[&d.definition].ir().unwrap()),
                 expected
             );
-            // The scratch holds the previous, unequal module's bytes.
             assert_eq!(
                 crate::body::ir_hash(d.ir().unwrap(), &mut scratch).unwrap(),
                 expected

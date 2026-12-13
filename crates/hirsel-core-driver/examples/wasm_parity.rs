@@ -75,8 +75,6 @@ fn main() -> Result<(), Box<dyn Error>> {
             .or_else(|| std::env::var_os("HIRSEL_PARITY_CHECKOUT").map(PathBuf::from))
             .unwrap_or_else(|| PathBuf::from(".")),
     )?;
-    // An installation (//:wasm32-compute-install): the kit at `compute/` links with its
-    // `bin/ld.lld`.
     let kit_dir = absolute_input(
         install_path
             .or_else(|| std::env::var_os("HIRSEL_COMPUTE_INSTALL").map(PathBuf::from))
@@ -133,7 +131,6 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let mut reports: Vec<CorpusReport> = Vec::new();
     for name in selected {
-        // `--classify DIR` runs no engine: each corpus's report rows go to DIR/<corpus>.jsonl.
         if let Some(dir) = &classify {
             fs::create_dir_all(dir)?;
             let file = dir.join(format!("{name}.jsonl"));

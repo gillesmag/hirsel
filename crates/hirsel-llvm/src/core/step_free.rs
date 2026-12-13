@@ -4,7 +4,6 @@
 //! Direct calls already know their context and reach a body by its own symbol.
 use super::*;
 
-/// The checked body's symbol beside the selecting entry `name`.
 pub(super) fn checked(name: &str) -> String {
     format!("{name}.checked")
 }

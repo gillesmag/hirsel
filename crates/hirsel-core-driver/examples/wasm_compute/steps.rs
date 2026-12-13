@@ -1,13 +1,13 @@
 use super::{ComputeKit, Error, PROFILE, Raw, link};
 use hirsel_core_ir::{Identity, text, wf};
 
-/// W8 law: batched steps spend exactly what the steps one at a time would.
-/// Every step is followed by a bump of the marker at `p`, so under a budget
-/// of `b` steps a body of `total` steps fails OutOfTime (kind 8, `abi.h`)
-/// with the marker at `b` when `b < total`, and returns `1000 + total` when
-/// it finishes. `group` is one block of four steps; `region` loops `word` times
-/// through a header step and an arm of one step (trips 0 and 1) or two;
-/// `call` takes two steps, calls `callee`'s three, and takes one more.
+/// Batched steps spend exactly what the steps one at a time would. Every step
+/// is followed by a bump of the marker at `p`, so under a budget of `b` steps a
+/// body of `total` steps fails OutOfTime (kind 8, `abi.h`) with the marker at
+/// `b` when `b < total`, and returns `1000 + total` when it finishes. `group`
+/// is one block of four steps; `region` loops `word` times through a header
+/// step and an arm of one step (trips 0 and 1) or two; `call` takes two steps,
+/// calls `callee`'s three, and takes one more.
 pub(super) fn check(kit: &ComputeKit) -> Result<(), Box<dyn Error>> {
     let source = "core v1
 type t0 = own \"Marker\" { steps: u64 }

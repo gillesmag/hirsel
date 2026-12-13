@@ -1,6 +1,6 @@
-//! The slab host's own entry object (Gavel CS-3): a C `main` that hands the
-//! runtime's `hirsel_core_slab_main` its arguments and the table of every symbol a
-//! slab image may import. A static executable has no dynamic symbol table to ask,
+//! The slab host's own entry object: a C `main` that hands the runtime's
+//! `hirsel_core_slab_main` its arguments and the table of every symbol a slab
+//! image may import. A static executable has no dynamic symbol table to ask,
 //! so the host carries its names itself, sorted, each with its linked address.
 use super::*;
 use cranelift_codegen::ir::InstBuilder;
@@ -13,7 +13,6 @@ const ROW: usize = 24;
 /// composition puts in a runtime archive.
 pub(crate) const MAIN: &str = "hirsel_core_slab_main";
 
-/// The object of a host that defines `names`.
 pub(crate) fn emit(target: Target, names: &[String]) -> Result<Vec<u8>> {
     let mut sorted: Vec<&str> = names.iter().map(String::as_str).collect();
     sorted.sort_unstable();

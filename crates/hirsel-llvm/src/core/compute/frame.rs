@@ -1,10 +1,10 @@
-//! The frame form (W4–W7): F functions as step functions over `activations[]`,
+//! The frame form: F functions as step functions over `activations[]`,
 //! code pointers and descriptors, thunks into D functions, and hook drops.
 //!
 //! A step function `<symbol>.f(i64 frame)` runs from its frame's `pc` until it
 //! transfers, returns or stops, and names the frame that runs next in
-//! `hirsel_next_frame` (W4.5): the callee's on a call, the parent's on a return
-//! or a failure, none on a stop. Its values live in entry allocas, as in a D
+//! `hirsel_next_frame`: the callee's on a call, the parent's on a return or a
+//! failure, none on a stop. Its values live in entry allocas, as in a D
 //! function; those live across a transfer are spilled to its frame there and
 //! reloaded on resume. Its slots and frame charges live in the frame.
 //!
@@ -12,7 +12,7 @@
 //! charges, rounded to `FRAME_ALIGN`; a callee's frame starts where its
 //! caller's ends. The transfer area holds one cell per entry parameter, then
 //! one per result over them: a word in 8 bytes, a packet in one 16-byte cell
-//! per `v128` half, aligned to 16 (W4.1).
+//! per `v128` half, aligned to 16.
 
 use super::*;
 mod writer_append;
@@ -22,7 +22,7 @@ const START: Label = Label::plain("start");
 const NO_ROOM: Label = Label::plain("no_room");
 const FRAME: Local = Local::Named("frame");
 
-/// The entry frame's header and cells (W4.1); an F entry's frame follows it.
+/// The entry frame's header and cells; an F entry's frame follows it.
 pub(in crate::core::compute) const ENTRY_STRIDE: u64 = (compute_rt::FRAME_HEADER
     + compute_rt::FRAME_CELL * compute_rt::ENTRY_CELLS.len() as u64)
     .next_multiple_of(compute_rt::FRAME_ALIGN);
@@ -37,8 +37,6 @@ const DROP_CELLS: [u64; compute_rt::DROP_FRAME_CELLS as usize] = [
     compute_rt::FRAME_HEADER + compute_rt::DROP_FRAME_LIMIT * compute_rt::FRAME_CELL,
 ];
 
-/// The bytes a value of type `t` takes in a frame (W4.1): a word, or a
-/// 16-byte cell per `v128` half of a packet.
 fn width(t: Ty) -> u64 {
     match t {
         Ty::Vector(v) => v.size(),
@@ -46,7 +44,6 @@ fn width(t: Ty) -> u64 {
     }
 }
 
-/// Places `bytes` at `at` or past it, a packet aligned to 16; returns its offset.
 fn place_cell(at: &mut u64, bytes: u64) -> u64 {
     *at = at.next_multiple_of(bytes.min(compute_rt::FRAME_ALIGN));
     let offset = *at;
@@ -54,16 +51,12 @@ fn place_cell(at: &mut u64, bytes: u64) -> u64 {
     offset
 }
 
-/// The offsets of the cells of values of `widths`, from the header, and the
-/// end of the last.
 fn cells(widths: impl IntoIterator<Item = u64>) -> (Vec<u64>, u64) {
     let mut at = compute_rt::FRAME_HEADER;
     let offsets = widths.into_iter().map(|w| place_cell(&mut at, w)).collect();
     (offsets, at)
 }
 
-/// The cells of `f`'s transfer area: its entry parameters', its results' over
-/// them, and where the area ends.
 fn transfer_cells(module: &Module, f: FuncId) -> (Vec<u64>, Vec<u64>, u64) {
     let function = &module.functions[f.index()];
     let body = function.body.as_ref().unwrap();
@@ -83,11 +76,8 @@ pub(super) fn drops(module: &Module, recipes: &[RecipeRow], body: &Body, inst: &
     }
 }
 
-/// W8.4: the step-neutral functions, native's fixpoint with Wasm32's entries.
-/// A runtime operation native counts neutral lowers to an entry
-/// `compute-rt.json` marks neutral, but `hirsel_rt_drop` and
-/// `hirsel_rt_release` are not, and neither is an F function, whose transfers
-/// leave the window.
+/// The step-neutral functions, native's fixpoint with Wasm32's entries.
+/// `hirsel_rt_drop`, `hirsel_rt_release` and F functions are not neutral.
 fn neutral(
     module: &Module,
     recipes: &[RecipeRow],
@@ -116,14 +106,11 @@ fn neutral(
     }
 }
 
-/// What lowering a module reads from its classification (W2), and each
-/// function's names (P2, P4).
 pub(in crate::core::compute) struct Plan {
     pub classes: classify::Classification,
-    /// The most a frame writes past its own end before a transfer (W4.7): any
-    /// callee's header and cells, or the drop step's.
+    /// The most a frame writes past its own end before a transfer: any callee's
+    /// header and cells, or the drop step's.
     pub max_transfer: u64,
-    /// W8.4: whether each function is step-neutral on Wasm32.
     pub neutral: Vec<bool>,
     /// Each function's link symbol: its D function's name, and the root of
     /// its step entry's and descriptor's, so no edit elsewhere renames them.
@@ -151,12 +138,11 @@ impl Plan {
             symbols,
         }
     }
-    /// D function `f`'s name.
     pub fn name(&self, f: FuncId) -> String {
         self.symbols[f.index()].clone()
     }
-    /// The linkage of what `f`'s partition defines for it (P4): hidden when
-    /// another object names it, internal otherwise.
+    /// The linkage of what `f`'s partition defines for it: hidden when another
+    /// object names it, internal otherwise.
     pub fn linkage(&self, f: FuncId) -> Linkage {
         if self.shared[f.index()] {
             Linkage::Hidden
@@ -175,13 +161,12 @@ impl Plan {
         self.classes.form.contains(&Some(classify::Form::F))
     }
     /// Whether `f` takes a site word: it inherits its caller's, or its code
-    /// pointer is taken and every indirect site passes one (W3.5).
+    /// pointer is taken and every indirect site passes one.
     pub fn takes_site(&self, module: &Module, f: FuncId) -> bool {
         inherits(module, f)
             || (self.classes.options.site_word == classify::SiteWord::Indirect
                 && self.classes.taken.contains(&f))
     }
-    /// Whether a code pointer to `f` is called by transfer (W5.2).
     fn in_frame_class(&self, module: &Module, f: FuncId) -> bool {
         let sig = module.functions[f.index()].signature;
         !self.classes.direct_site(module, sig)
@@ -201,7 +186,6 @@ impl Plan {
             format!("{symbol}.t")
         }
     }
-    /// The function a code pointer to `f` names (W5.1).
     pub fn code_name(&self, module: &Module, f: FuncId) -> String {
         if self.is_f(f) || self.in_frame_class(module, f) {
             self.step_entry(f)
@@ -211,17 +195,14 @@ impl Plan {
     }
 }
 
-/// An F function's frame.
 pub(super) struct FrameLayout {
     pub stride: u64,
     writer_buffer: u64,
-    /// The cells of the entry parameters and of the results.
     params: Vec<u64>,
     results: Vec<u64>,
     slots: Vec<u64>,
     charges: Vec<(usize, u64)>,
     spills: BTreeMap<usize, u64>,
-    /// By instruction index: the resume point and the names live across it.
     transfers: BTreeMap<usize, (usize, Vec<usize>)>,
 }
 
@@ -239,7 +220,6 @@ fn emit_at(sink: &mut dyn Sink, local: Local, base: &Value, offset: u64) {
 }
 
 impl Dfn<'_, '_> {
-    /// Whether instruction `i`, `inst`, leaves the step function (W4.3, W6.2).
     pub(super) fn transfers(&self, i: usize, inst: &Inst) -> bool {
         let classes = &self.plan.classes;
         match *inst {
@@ -338,12 +318,10 @@ impl Dfn<'_, '_> {
     fn stride(&self) -> u64 {
         self.layout_ref().stride
     }
-    /// The address of byte `offset` of this frame.
     fn own(&mut self, offset: u64) -> Value {
         let frame: Value = FRAME.into();
         self.offset(&frame, offset as i128)
     }
-    /// The address of byte `offset` of the callee's frame.
     fn callee(&mut self, offset: u64) -> Value {
         let stride = self.stride();
         self.own(stride + offset)
@@ -359,8 +337,8 @@ impl Dfn<'_, '_> {
     }
 
     /// The entry: the frame's places, then the resume point its `pc` names.
-    /// The start checks that the frame and its next transfer fit (W4.7), then
-    /// takes the parameters from the cells.
+    /// The start checks that the frame and its next transfer fit, then takes the
+    /// parameters from the cells.
     pub(super) fn step_prologue(&mut self) {
         let body = self.body;
         let param: Value = Local::Param(0).into();
@@ -430,7 +408,6 @@ impl Dfn<'_, '_> {
         self.br(Label::block(0));
     }
 
-    /// The shared exits of a step function.
     pub(super) fn step_exits(&mut self) {
         self.block(NO_ROOM);
         let status = self.code.invocation(compute_rt::INVOCATION_STATUS);
@@ -452,7 +429,6 @@ impl Dfn<'_, '_> {
         self.effect(Operation::Return(None));
     }
 
-    /// W4.4: the results to this frame's cells, then the parent runs.
     pub(super) fn step_return(&mut self, values: &[ValueId]) {
         let results = self.layout_ref().results.clone();
         for (&v, off) in values.iter().zip(results) {
@@ -467,13 +443,11 @@ impl Dfn<'_, '_> {
         self.effect(Operation::Return(None));
     }
 
-    /// Value `v` from the cell at `p`.
     fn take_cell(&mut self, v: ValueId, p: &Value) {
         let t = ty(self.vty(v));
         let x = self.code.cell_load(&t, p);
         self.put(v, &x);
     }
-    /// Name `n` (a value, then an address) as a cell's contents.
     fn spill(&mut self, n: usize) -> (Value, Type) {
         let values = self.body.values.len();
         if n < values {
@@ -494,9 +468,8 @@ impl Dfn<'_, '_> {
         }
     }
 
-    /// W4.3: writes the callee's header and `cells` (their contents, then their
-    /// offsets) past this frame, spills what lives across, and returns to the
-    /// loop; the callee's return resumes here.
+    /// Writes the callee's header and `cells` past this frame, spills what lives
+    /// across, and returns to the loop; the callee's return resumes here.
     fn transfer(&mut self, resume: &Value, cells: &[(Value, Type)], offsets: &[u64]) {
         let (pc, across) = self.layout_ref().transfers[&self.at].clone();
         let stride = self.stride();
@@ -544,7 +517,6 @@ impl Dfn<'_, '_> {
         self.branch_failure(&flag, fail, None);
     }
 
-    /// The cells of a transfer's arguments, then their offsets.
     fn cell_args(&mut self, args: &[Arg]) -> (Vec<(Value, Type)>, Vec<u64>) {
         let mut widths = Vec::with_capacity(args.len());
         let mut values = Vec::with_capacity(args.len());
@@ -566,8 +538,6 @@ impl Dfn<'_, '_> {
         }
     }
 
-    /// A call by transfer: of an F function, or through a frame class's code
-    /// pointer, `resume`.
     pub(super) fn call_by_transfer(
         &mut self,
         resume: &Value,
@@ -584,7 +554,6 @@ impl Dfn<'_, '_> {
         self.cell_results(results);
     }
 
-    /// W5: a call through a code pointer.
     pub(super) fn indirect(
         &mut self,
         code: ValueId,
@@ -724,8 +693,8 @@ impl Dfn<'_, '_> {
         Ok(())
     }
 
-    /// W6.2: a drop or release whose type can reach a hook runs in the drop
-    /// step, whose return resumes here with the hooks' failure merged.
+    /// A drop or release whose type can reach a hook runs in the drop step,
+    /// whose return resumes here with the hooks' failure merged.
     pub(super) fn hook_drop(&mut self, inst: &Inst) {
         match *inst {
             Inst::Drop { address, ty, fail } => {
@@ -745,11 +714,10 @@ impl Dfn<'_, '_> {
         }
     }
 
-    /// W6.2: a `seq.truncate` whose rows can reach a hook cuts elements
-    /// `[to, old)` of the data at `data` in the drop step, as one range item of
-    /// drop function `element` (ascending, FAIL-12); the step's return resumes
-    /// here with every element's failure merged. A cut of nothing transfers
-    /// nothing, since a range item's limit is never 0.
+    /// A `seq.truncate` whose rows can reach a hook cuts elements `[to, old)` in
+    /// the drop step, as one range item of drop function `element` (ascending,
+    /// FAIL-12). A cut of nothing transfers nothing, since a range item's limit
+    /// is never 0.
     pub(super) fn hook_cut(
         &mut self,
         element: u64,
@@ -770,8 +738,6 @@ impl Dfn<'_, '_> {
         self.block(done);
     }
 
-    /// Transfers to the drop step with its first item (`kind`, `aux`, `at`,
-    /// `index`, `limit`).
     fn drop_step(&mut self, kind: &str, aux: u64, at: Value, (index, limit): (Value, Value)) {
         let step = "hirsel_rt_drop_step";
         self.code
@@ -828,8 +794,8 @@ impl Dfn<'_, '_> {
         self.block(ok);
     }
 
-    /// W5.1: a code pointer is the table index of the function that enters
-    /// it; a descriptor holds one (PROG-9).
+    /// A code pointer is the table index of the function that enters it;
+    /// a descriptor holds one (PROG-9).
     pub(super) fn code_ref(&mut self, inst: &Inst) -> Lower<()> {
         let module = self.input.module;
         let (Inst::FunctionRef { result, function }
@@ -856,8 +822,6 @@ impl Dfn<'_, '_> {
     }
 }
 
-/// The LLVM signature of an indirect site of `sig`, with its site word: as
-/// [`signature`] gives a D function of that signature that takes one.
 fn site_signature(module: &Module, sig: SigId) -> FnSig {
     let sig = &module.signatures[sig.index()];
     let mut params: Vec<Type> = Vec::new();
@@ -880,7 +844,7 @@ fn site_signature(module: &Module, sig: SigId) -> FnSig {
 }
 
 /// `<symbol>.t(i64 frame)`: enters D function `f` by transfer, its arguments and
-/// results in the frame's cells (W5.2, W6.3).
+/// results in the frame's cells.
 pub(super) fn thunk(
     input: &Input<'_>,
     plan: &Plan,

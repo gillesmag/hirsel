@@ -44,7 +44,6 @@ pub(crate) struct Import<'a> {
     mapping: BTreeMap<u64, ActiveMapping>,
     images: HashMap<Identity, Rc<Image>>,
     vdso: Option<Rc<Image>>,
-    /// The slab image a slab host runs, whose text it maps anonymously.
     pub(crate) slab: Option<Rc<Image>>,
     pub(crate) kernel_symbols: Option<KernelSymbols>,
     threads: HashMap<u32, Thread>,
@@ -133,7 +132,6 @@ impl<'a> Import<'a> {
         Ok(())
     }
 
-    /// A live capture keeps the perf mappings.
     pub(crate) fn store_memory(
         &mut self,
         observations: &Observation,
@@ -911,7 +909,6 @@ mod tests {
             }
             wire.len()
         };
-        // File order differs from timestamp order. TID 41 is reused.
         record(30, 41, 65_535, &[0, 12]);
         record(10, 99, 65_535, &[7, 19]);
         let no_end = record(20, 41, 65_535, &[5, 23]);

@@ -1,5 +1,5 @@
 fn check_failure_inheritance() {
-    // FORM #95's core and generated fallbacks are real calls, even when the
+    // Core and generated fallbacks are real calls, even when the
     // source frontend elects to inline a particular library operation.
     let inheritance = text::parse(
         r#"core v1

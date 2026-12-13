@@ -22,7 +22,6 @@ fn text_fixed_span_and_pointer_views_use_packed_unaligned_bytes() {
     );
 }
 
-/// A locator stores its data-relative offset at word two and W at word three.
 #[test]
 fn locator_at_word_reads_back_with_facts() {
     let source = r#"core v1

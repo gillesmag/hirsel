@@ -56,7 +56,6 @@ pub fn process_fd_count(pid: u32) -> Option<usize> {
 #[cfg(any(test, feature = "native-test-fixtures"))]
 use std::{io, path::Path};
 
-/// A Mac runs and verifies the arm64 Darwin images a test links.
 #[cfg(any(test, feature = "native-test-fixtures"))]
 pub(crate) const RUNS_DARWIN_IMAGES: bool = true;
 

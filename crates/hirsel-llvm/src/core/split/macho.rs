@@ -57,7 +57,6 @@ pub(super) fn commands(object: &[u8]) -> Result<Vec<Command<'_>>, String> {
 /// An LC_SYMTAB command with its symbol and string tables, each inside the
 /// object: `symbols` is exactly `nsyms` nlist_64 entries.
 pub(super) struct Symtab<'a> {
-    /// The command's file offset.
     pub(super) command: usize,
     pub(super) symoff: usize,
     pub(super) symbols: &'a [u8],
@@ -86,7 +85,6 @@ impl<'a> Symtab<'a> {
         })
     }
 
-    /// The object's symbol table, if it has one.
     fn of(object: &'a [u8]) -> Result<Option<Self>, String> {
         commands(object)?
             .iter()
@@ -96,7 +94,6 @@ impl<'a> Symtab<'a> {
     }
 }
 
-/// One nlist_64: its offset, name, n_type and n_desc.
 struct Symbol<'a> {
     entry: usize,
     name: &'a [u8],
@@ -146,14 +143,12 @@ fn external(symbol: &Symbol<'_>) -> bool {
     !symbol.name.is_empty() && symbol.kind & N_STAB == 0 && symbol.kind & N_EXT != 0
 }
 
-/// External definitions in a section that are not weak.
 pub(super) fn strong_definitions(object: &[u8]) -> Result<Vec<Vec<u8>>, String> {
     names(object, |s| {
         s.kind & N_TYPE == N_SECT && s.desc & N_WEAK_DEF == 0
     })
 }
 
-/// External names the object does not define.
 pub(super) fn undefined_symbols(object: &[u8]) -> Result<Vec<Vec<u8>>, String> {
     names(object, |s| s.kind & N_TYPE == N_UNDF)
 }

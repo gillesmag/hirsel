@@ -4,8 +4,6 @@ use crate::tests::request;
 use crate::{CheckRequest, Driver, Meter, PackageManifest, package};
 use std::path::Path;
 
-/// `source` as module `main` of package `app@1`, checked with core and std,
-/// and the directory holding its store, which reads of the product need.
 fn product(source: &str) -> (tempfile::TempDir, std::sync::Arc<crate::CheckProduct>) {
     let dir = tempfile::tempdir().unwrap();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -25,7 +23,6 @@ fn product(source: &str) -> (tempfile::TempDir, std::sync::Arc<crate::CheckProdu
     (dir, product)
 }
 
-/// The refusal messages of checking `source` with core and std, and its hook artifacts.
 fn check(source: &str) -> (Vec<String>, Vec<super::Artifact>) {
     let (_store, product) = product(source);
     let refused = product
@@ -60,11 +57,6 @@ fn pool(compare: &str, doc: &str) -> String {
     )
 }
 
-/// The hook's only use of `<=` is in a helper it calls. An identity that
-/// covered the hook's own body alone would let a reader keep a stale verdict
-/// after the helper changed, so the helper's code must reach the digest. A
-/// comment on a field changes no code: only the source map, which carries the
-/// field's position, may differ.
 #[test]
 fn helper_code_changes_the_artifact_and_a_comment_changes_only_the_source_map() {
     let base = artifact(&pool("<=", ""));
@@ -75,13 +67,6 @@ fn helper_code_changes_the_artifact_and_a_comment_changes_only_the_source_map() 
     assert_ne!(base.source_map.digest, documented.source_map.digest);
 }
 
-/// The closed call graph takes in every function a member names, so a hook
-/// may call through the std codec, whose encoder and decoder are described
-/// functions called by value. A walk that refused every call through a value
-/// refuses this hook. The codecs are derived, a record's and a sum's, and a
-/// derived codec's describer reaches `code.revision` through
-/// `std.codec.schema_of`: a walk that refused every closed-list function
-/// refuses this hook too (6316).
 #[test]
 fn a_hook_that_round_trips_its_value_through_the_std_codec_is_admitted() {
     artifact(
@@ -109,10 +94,6 @@ fn a_hook_that_round_trips_its_value_through_the_std_codec_is_admitted() {
     );
 }
 
-/// HCFG-VALIDATE-1 admits `code.revision` and no other closed-list function.
-/// `check_read` reads a revision and then draws a process-unique identity in
-/// the same body. A walk that stopped looking at a function once it admitted
-/// the revision read would admit the hook.
 #[test]
 fn a_hook_reading_a_revision_is_still_refused_for_a_later_closed_call() {
     let (refused, _) = check(
@@ -133,10 +114,6 @@ fn a_hook_reading_a_revision_is_still_refused_for_a_later_closed_call() {
     );
 }
 
-/// `stamp` draws a process-unique identity, and the hook reaches it only
-/// through a descriptor that `described` makes and `run` calls by value. A
-/// walk that admitted calls through values but did not follow descriptors
-/// would admit the hook, and two decodes of the same bytes would differ.
 #[test]
 fn a_hook_reaching_a_refused_function_only_through_a_descriptor_is_refused() {
     let (refused, _) = check(
@@ -153,8 +130,6 @@ fn a_hook_reaching_a_refused_function_only_through_a_descriptor_is_refused() {
     let [refusal] = refused.as_slice() else {
         panic!("one refusal, found {refused:?}");
     };
-    // The path runs from the offending function back to the hook, through the
-    // callable that `code.callable` makes of the descriptor.
     let path: Vec<&str> = refusal
         .split(", in ")
         .nth(1)
@@ -174,11 +149,6 @@ fn a_hook_reaching_a_refused_function_only_through_a_descriptor_is_refused() {
     );
 }
 
-/// PACK-3 `evaluate`: the worker's adapter over the std codec is admitted
-/// under the hook rule and runs on the hook executor. `spin(n)` returns
-/// `n + 1`, and a u64 is its 8-byte little-endian word (SEM-10), so 41 gives
-/// 42. A run returns with exactly the steps it takes as its limit and stops
-/// with one fewer, and each loop cycle adds the same positive count.
 #[test]
 fn an_evaluate_adapter_is_admitted_and_its_step_limit_is_exact() {
     use hirsel_core_eval::validate::{Evaluated, evaluate};
@@ -210,24 +180,11 @@ fn an_evaluate_adapter_is_admitted_and_its_step_limit_is_exact() {
     assert!(cycle > 0);
     assert_eq!([cost[2] - cost[1], cost[3] - cost[2]], [cycle, cycle]);
     assert_eq!(taken, cost[0] + 41 * cycle);
-    // Input that does not decode fails the guest.
     let (module, entry) = product.evaluate_code(&adapter, target).unwrap();
     let (short, _) = evaluate(module, entry, vec![1, 2, 3], 1 << 30, 1 << 20);
     assert!(matches!(short, Evaluated::Failed(_)), "{short:?}");
 }
 
-/// HCFG-VALIDATE-1 and PACK-3 `evaluate` admit `code.revision`, and the hook
-/// executor assembles code without revisions (PROG-9): a read gives `None`
-/// for the guest's own function and, for `float.widen`, which the compiler
-/// implements, the builtin revision from the compiler's table. The guest's
-/// argument is a derived record and its result a derived sum, so both derived
-/// codecs run through the adapter. `Span`'s storage fingerprint needs its
-/// `via` functions' revisions, so it is `None`: `schema_of` takes its
-/// unavailable branch and the guest goes on. Encodings by SEM-10: the record
-/// is its fields in order (`Inline[u8, 32]` is its 32 bytes, a u64 its
-/// little-endian word), and a sum is its tag as a little-endian u32 and then
-/// the payload. Before 6316 every derived codec was refused with
-/// `it reaches code.revision, on the closed list`.
 #[test]
 fn an_evaluated_guest_reads_revisions_without_a_revision_table() {
     use hirsel_core_eval::validate::{Evaluated, evaluate};
@@ -276,11 +233,6 @@ fn an_evaluated_guest_reads_revisions_without_a_revision_table() {
     assert_eq!(value, Evaluated::Returned(matched));
 }
 
-/// The host leg of the `core/std/tests/data_validate.hirsel` report corpus:
-/// the corpus's own types and hooks, compiled here, read by the host reader
-/// on the installed canonical evaluator with each hook's shipped artifact.
-/// Each case states the same oracle as its guest case (the price schedule and
-/// admission order in docs/spec/hcfg.md, applied by hand to the document).
 mod host_corpus {
     use super::*;
     use hirsel_data::{Descriptor, Limits, Outcome, Report};
@@ -311,7 +263,6 @@ mod host_corpus {
 
     struct Corpus(std::collections::HashMap<&'static str, Descriptor>);
 
-    /// The corpus's witnessed roots; `Tree` carries `Leaf`'s hook.
     const TYPES: [&str; 9] = [
         "Port", "Bag", "Pair", "Spin", "Grow", "Deep", "Tree", "Many", "Trap",
     ];
@@ -389,8 +340,6 @@ mod host_corpus {
             }
         }
 
-        /// The fewest steps (or bytes) that admit the document, after
-        /// checking that one fewer stops at that limit.
         fn need(&self, ty: &str, source: &str, kind: Verdict) -> u64 {
             let at = |n| match kind {
                 Verdict::Steps => self.verdict(ty, source, n, 65536),
@@ -410,17 +359,11 @@ mod host_corpus {
         }
     }
 
-    /// Every guest case of the corpus, on the host reader. Bugs: a host
-    /// reader that publishes a value its hook rejects, prices transfer or
-    /// comparison differently from the guest, leaves a loop, allocation or
-    /// recursion unmetered, runs a hook once per type, keeps issues past the
-    /// cap, lets a trap escape, or keeps steps after a refusal.
     #[test]
     fn host_reader_matches_the_guest_report_corpus() {
         use Verdict::*;
         let c = Corpus::compile();
         let l = limits();
-        // no_invalid_escape
         assert_eq!(c.read("Port", "app.Port(n: 7)", l).unwrap()["n"], "7");
         let e = c.read("Port", "app.Port(n: 101)", l).unwrap_err();
         assert_eq!(
@@ -433,7 +376,6 @@ mod host_corpus {
             ("port.range", &["n".to_owned()][..])
         );
         assert_eq!((issue.primary.span.start, issue.primary.span.end), (12, 15));
-        // transfer_prices: each u64 element adds eight transfer steps and bytes.
         let bag = [
             "app.Bag(xs: [1])",
             "app.Bag(xs: [1, 2])",
@@ -446,14 +388,12 @@ mod host_corpus {
             (8, 8, 8, 8)
         );
         assert_eq!(c.verdict("Bag", bag[0], 0, 4194304), Steps);
-        // comparison_prices: one more shared byte adds two transfer and two compared bytes.
         let pair = |n: usize| {
             let x = "x".repeat(n);
             format!("app.Pair(a: \"{x}y\", b: \"{x}z\")")
         };
         let p: Vec<u64> = (8..11).map(|n| c.need("Pair", &pair(n), Steps)).collect();
         assert_eq!((p[1] - p[0], p[2] - p[1]), (4, 4));
-        // looping_rule: each turn costs the same steps; an endless one stops.
         let spin: Vec<u64> = (1..4)
             .map(|n| c.need("Spin", &format!("app.Spin(n: {n})"), Steps))
             .collect();
@@ -462,7 +402,6 @@ mod host_corpus {
             c.verdict("Spin", "app.Spin(n: 1152921504606846976)", 65536, 4194304),
             Steps
         );
-        // allocating_rule: one more u64 of capacity is eight more bytes.
         let grow: Vec<u64> = (4..7)
             .map(|n| c.need("Grow", &format!("app.Grow(n: {n})"), Bytes))
             .collect();
@@ -471,13 +410,11 @@ mod host_corpus {
             c.verdict("Grow", "app.Grow(n: 1048576)", 4194304, 4194304),
             Bytes
         );
-        // recursive_rule: n = 62 fills the 64 activations, n = 63 needs a 65th.
         assert_eq!(c.verdict("Deep", "app.Deep(n: 62)", 4194304, 4194304), Ok);
         assert_eq!(
             c.verdict("Deep", "app.Deep(n: 63)", 4194304, 4194304),
             Activations
         );
-        // nested_occurrences: each zero leaf is its own issue, in document order.
         let tree = c
             .read("Tree", "app.Tree(leaves: [Leaf(n: 1), Leaf(n: 2)])", l)
             .unwrap();
@@ -501,7 +438,6 @@ mod host_corpus {
             (e.outcome, starts),
             (Outcome::Invalid, vec![("leaf.zero", 38), ("leaf.zero", 62)])
         );
-        // issue_overflow: the cap keeps the first two, in order, and truncates.
         let e = c
             .read(
                 "Many",
@@ -517,7 +453,6 @@ mod host_corpus {
             (e.outcome, e.truncated, codes),
             (Outcome::Invalid, true, vec!["many.a", "many.b"])
         );
-        // trap_is_a_fault
         match c.read("Trap", "app.Trap(n: 0)", l).unwrap_err().outcome {
             Outcome::ValidatorFault(site) => {
                 assert!(site.source.ends_with("check_trap"), "{site:?}")
@@ -529,8 +464,6 @@ mod host_corpus {
             c.verdict("Trap", "app.Trap(n: 10)", 4194304, 4194304),
             Invalid
         );
-        // refusals_refund: after each kind of refusal the passing document
-        // needs exactly the steps and bytes it needed before.
         let pass = "app.Deep(n: 3)";
         let (steps, bytes) = (c.need("Deep", pass, Steps), c.need("Deep", pass, Bytes));
         assert_eq!(
@@ -635,11 +568,6 @@ fn guest_checked_cache_reuses_code_across_inputs_and_rechecks_edits() {
     run(5, source, 4, 5, true);
 }
 
-/// C2-03 bug law: a worker killed mid-stage leaves a keyed directory (empty or
-/// holding a torn `adapter`) inside `staged`. Subsequent `stage` calls for the
-/// same key must repair that directory and atomically publish a valid record
-/// rather than failing on `create_dir`'s `AlreadyExists`, and a persistent
-/// write failure must be recorded on the meter instead of silently swallowed.
 #[test]
 fn guest_checked_cache_recovers_from_killed_staging_dir_and_meters_failures() {
     use crate::guest_cache::GuestCache;
@@ -686,7 +614,6 @@ fn guest_checked_cache_recovers_from_killed_staging_dir_and_meters_failures() {
         (cache, code)
     };
 
-    // First, learn the exact keyed directory name by staging once into a clean dir.
     let (cache, code) = build_cache(&dir.path().join("scratch0"), &staging);
     let mut meter = Meter::new(false);
     cache.stage(&code, &mut meter);
@@ -698,7 +625,6 @@ fn guest_checked_cache_recovers_from_killed_staging_dir_and_meters_failures() {
         .file_name();
     let poisoned = staging.join(&key_name);
 
-    // Idempotent when a valid staged record already exists.
     cache.stage(&code, &mut meter);
     assert!(
         !meter
@@ -709,7 +635,6 @@ fn guest_checked_cache_recovers_from_killed_staging_dir_and_meters_failures() {
         "valid pre-existing staged entry should not report stage failure"
     );
 
-    // Case 1: worker killed right after `create_dir` -> empty keyed directory.
     std::fs::remove_dir_all(&poisoned).unwrap();
     std::fs::create_dir(&poisoned).unwrap();
     cache.stage(&code, &mut meter);
@@ -718,11 +643,9 @@ fn guest_checked_cache_recovers_from_killed_staging_dir_and_meters_failures() {
         "empty leftover staging dir poisoned the key"
     );
 
-    // Case 2: worker killed mid-write -> torn `adapter` inside keyed directory.
     std::fs::write(poisoned.join("adapter"), b"torn").unwrap();
     cache.stage(&code, &mut meter);
 
-    // Promote and verify the repaired entry loads and evaluates cleanly.
     std::fs::rename(&poisoned, accepted.join(&key_name)).unwrap();
     let (module, entry) = cache
         .load(&mut meter)
@@ -736,7 +659,6 @@ fn guest_checked_cache_recovers_from_killed_staging_dir_and_meters_failures() {
     );
     assert_eq!(result, Evaluated::Returned(42u64.to_le_bytes().to_vec()));
 
-    // Case 3: persistent write failure (non-directory staging root) is metered.
     let blocked = dir.path().join("not-a-dir");
     std::fs::write(&blocked, b"blocker").unwrap();
     let (blocked_cache, _) = build_cache(&dir.path().join("scratch1"), &blocked);

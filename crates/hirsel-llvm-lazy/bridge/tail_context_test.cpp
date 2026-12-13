@@ -150,7 +150,6 @@ int part_delivery() {
         SmallVector<size_t, 4> lengths;
         for (auto &part : code) lengths.push_back(part.size());
         auto read = [](const void *context, size_t i, uint8_t *bytes, size_t length) {
-            // The input bytes themselves are immutable for all workers.
             auto &input = *static_cast<const Input *>(context);
             // The largest part starts first even at one job. Do not let
             // ordinal zero read until ordinal one enters the worker.
@@ -230,7 +229,7 @@ std::string decoded_part(StringRef code) {
     raw_string_ostream out(text);
     // Compare what LLVM decodes, including the recorded use-list order.
     // Reading bitcode can normalize its attribute encoding.
-    part->print(out, nullptr, /*ShouldPreserveUseListOrder=*/true);
+    part->print(out, nullptr,true);
     return text;
 }
 
@@ -326,7 +325,7 @@ Law key_law(StringRef input, StringRef ir) {
     }
     return intrinsic ? Law::Reread : Law::Built;
 }
-} // namespace
+}
 
 int main(int argc, char **argv) {
     InitializeNativeTarget();
@@ -365,7 +364,6 @@ int main(int argc, char **argv) {
         if (!value || link.getAsInteger(10, linkage) ||
             tail.split(' ').first.getAsInteger(10, visibility))
             return 2;
-        // External declarations in the part stand in for other bodies.
         if (!value->isDeclaration()) {
             value->setVisibility(static_cast<GlobalValue::VisibilityTypes>(visibility));
             value->setLinkage(static_cast<GlobalValue::LinkageTypes>(linkage));

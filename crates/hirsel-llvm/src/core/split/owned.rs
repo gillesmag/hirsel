@@ -3,7 +3,6 @@
 use super::{InputSymbol, Section, raw};
 use std::collections::HashMap;
 
-/// A definition's owned symbols by its text section, and each one's owner.
 type Owned = (HashMap<usize, Vec<usize>>, HashMap<usize, usize>);
 
 /// [`Input::owned`] and [`Input::owner`]: each strong descriptor whose code

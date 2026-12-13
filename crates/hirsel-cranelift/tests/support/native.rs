@@ -3,7 +3,6 @@ mod fixture_entry;
 trait NativeInput {
     fn module(&self) -> &c::Module;
     fn object(&self, optimize: bool, debug: bool, observing: bool) -> Vec<u8>;
-    /// By item, its first site word (`SourceMap::item_sites`).
     fn sites(&self) -> Vec<u64> {
         c::source::module_sites(self.module())
     }
@@ -38,7 +37,6 @@ use std::{fmt::Write as _, fs, path::PathBuf, process::Command};
 #[path = "../../../hirsel-core-rt/testdata/host_memory.rs"]
 mod host_memory;
 use host_memory::NativeArtifacts;
-/// The site word of an evaluator anchor under `sites`, 0 for none.
 fn anchor_word(sites: &[u64], anchor: Option<hirsel_core_ir::Anchor>) -> u64 {
     anchor.map_or(0, |a| sites[a.item.index()] + u64::from(a.start))
 }
@@ -884,7 +882,6 @@ b0(v0: u64):
         }),
     ];
     for optimize in [false, true] {
-        // Two same-kind cold edges must retain their distinct raising anchors.
         execute(
             &module,
             &[
@@ -959,7 +956,6 @@ b0(v0: u64):
         let plain = cranelift_object::object::File::parse(&*without_rows.bytes).unwrap();
         assert!(plain.section_by_name(".debug_line").is_none());
         assert!(plain.section_by_name(".debug_info").is_none());
-        // Row collection is a side product; the same code still reports sites.
         fn text_sections<'a>(
             file: &cranelift_object::object::File<'a>,
         ) -> Vec<(&'a str, &'a [u8])> {
@@ -968,7 +964,6 @@ b0(v0: u64):
                 .map(|s| (s.name().unwrap(), s.data().unwrap()))
                 .collect()
         }
-        // Per-function ELF sections can have identical names.
         assert_eq!(text_sections(&file), text_sections(&plain));
         assert!(file.section_by_name(".debug_line").is_none());
         assert!(file.section_by_name(".debug_info").is_none());

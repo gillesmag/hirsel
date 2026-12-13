@@ -16,9 +16,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-// ---------------------------------------------------------------------------
-// Corpus 4: Pure authority:[] packages under core/programs/*
-// ---------------------------------------------------------------------------
 fn has_empty_authority(pkg: &pkg_v1::Package) -> bool {
     pkg.foreign.is_none()
         && pkg.dependencies.iter().all(|(_, dep)| match dep {
@@ -119,7 +116,6 @@ pub fn run_packages(
             continue;
         }
 
-        // A package that fails to resolve or check is one failing item; the sweep goes on.
         let temp = tempfile::tempdir()?;
         let (request, pkg_id, roots, calls, profile) = match prepare_package(
             &libraries,
@@ -171,8 +167,6 @@ pub fn run_packages(
     Ok(report)
 }
 
-/// One package's check request and its scalar `@test` wrappers; `None` when every test is
-/// excluded.
 #[allow(clippy::type_complexity)]
 fn prepare_package(
     libraries: &Path,
@@ -206,7 +200,6 @@ fn prepare_package(
         hirsel_core_driver::installation::installed_packages,
     )?;
 
-    // Collect all @test functions per module from test sources and append thin scalar wrappers.
     let mut roots = Vec::new();
     let mut calls = Vec::new();
     let mut wrappers_by_module: BTreeMap<Vec<String>, String> = BTreeMap::new();
@@ -295,9 +288,6 @@ fn prepare_package(
     Ok(Some((request, pkg_id, roots, calls, profile)))
 }
 
-// ---------------------------------------------------------------------------
-// Corpus 5a: All 14 AWFY benchmarks (bench/awfy/hirsel)
-// ---------------------------------------------------------------------------
 fn awfy_json_fixture() -> String {
     // Deterministic JSON matching bench/awfy/hirsel/json_parse.hirsel::verify_object:
     // top-level object with "head" object and "operations" array of length 156.
@@ -329,7 +319,6 @@ pub fn run_awfy(
     };
     let awfy_dir = env.checkout.join("bench/awfy/hirsel");
     let harness_src = fs::read_to_string(awfy_dir.join("harness.hirsel"))?;
-    // Enumerate workload names directly from harness.hirsel's `if name == "..."`.
     let mut names = Vec::new();
     for line in harness_src.lines() {
         let trimmed = line.trim();
@@ -384,9 +373,9 @@ pub fn run_awfy(
         let lower = name.to_lowercase();
         let fn_name = format!("__awfy_{lower}");
         let escaped_input = serde_json::to_string(&input)?;
-        // Hirsel gap: compute admission refuses `harness.run`'s call through the
-        // `Entry` its `entry(name)` picks ("unresolved indirect call"), so each
-        // wrapper calls its workload's `run_<name>` directly.
+        // Compute admission refuses `harness.run`'s call through the `Entry`
+        // its `entry(name)` picks ("unresolved indirect call"), so each wrapper
+        // calls its workload's `run_<name>` directly.
         writeln!(
             wrapper,
             "pub fn {fn_name}() -> u64 {{\n    match harness.run_{lower}({inner}, {escaped_input}) {{\n        Ok(true) => 1,\n        Ok(false) => 0,\n        Error(_) => 2,\n    }}\n}}"
@@ -406,7 +395,6 @@ pub fn run_awfy(
             let stem = p.file_stem().unwrap().to_string_lossy().to_string();
             if stem == "harness" {
                 let mut src = fs::read_to_string(&p)?;
-                // The wrappers call each workload, `run_<name>`.
                 src = src.replace("\nfn run_", "\npub fn run_");
                 let out_p = temp.path().join("harness.hirsel");
                 fs::write(&out_p, src)?;
@@ -487,9 +475,6 @@ pub fn run_awfy(
     Ok(report)
 }
 
-// ---------------------------------------------------------------------------
-// Corpus 5b: Pure core/langarena tasks (enumerated from core/langarena/rust/test.js)
-// ---------------------------------------------------------------------------
 #[derive(Deserialize)]
 struct ArenaTask {
     name: String,
@@ -543,7 +528,6 @@ pub fn run_langarena(
     let raw_json = fs::read_to_string(arena_dir.join("rust/test.js"))?;
     let rows: Vec<serde_json::Value> = serde_json::from_str(&raw_json)?;
 
-    // Group selected tasks by module so each module builds one compact .wasm + native binary.
     let mut by_module: BTreeMap<String, Vec<(ArenaTask, String)>> = BTreeMap::new();
     for (ord, row_val) in rows.into_iter().enumerate() {
         let task: ArenaTask = serde_json::from_value(row_val.clone())?;
@@ -658,9 +642,6 @@ pub fn run_langarena(
     Ok(report)
 }
 
-// ---------------------------------------------------------------------------
-// Corpus 6: G4's call-heavy UI-frame microbenchmark (examples/wasm_compute/frame.hirsel)
-// ---------------------------------------------------------------------------
 /// Frames per run: enough calls (about 1,500 a frame) to time, few enough for
 /// the evaluator.
 const FRAMES: u64 = 64;

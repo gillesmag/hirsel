@@ -17,7 +17,6 @@ pub(crate) type ItemAt = (SourceId, u32);
 pub(crate) fn item_at(site: &Site) -> Option<ItemAt> {
     site.source.map(|source| (source, site.item))
 }
-/// Point `site` at the item `anchor` (module, file, ordinal) names.
 pub(crate) fn bind(site: &mut Site, anchor: (ModuleId, SourceId, u32)) {
     site.module = anchor.0;
     site.source = Some(anchor.1);
@@ -37,7 +36,6 @@ impl CheckProduct {
     pub fn authority_violations(&self) -> &[reachability::authority::AuthorityViolation] {
         &self.authority_violations
     }
-    /// The authority facts of `inputs`' packages, for an image that holds them.
     pub(crate) fn own_authority(&self, inputs: &CorpusManifest) -> reachability::authority::Facts {
         self.authority
             .iter()
@@ -420,8 +418,6 @@ impl Driver {
     }
 }
 
-/// A request's snapshot: its request-wide `parts`, then each source by
-/// module, `digest` and manifest-relative name.
 pub(super) fn snapshot(
     parts: &[u8],
     sources: &[CapturedSource],
@@ -453,7 +449,6 @@ pub(super) fn capture(
     meter: &mut Meter,
 ) -> io::Result<(Vec<CapturedSource>, usize)> {
     let _phase = crate::meter::trace::span("capture");
-    // The source digest is reused by file publication.
     let mut sources = Vec::new();
     let mut bytes_total = 0;
     for package in &request.inputs.packages {

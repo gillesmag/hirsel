@@ -23,7 +23,7 @@ pub struct RetainedSymbol {
 
 const HEADER: &str = "    Addr      Off     Size Out     In      Symbol";
 
-/// The module functions by link symbol (V2 P2): a D function is its symbol,
+/// The module functions by link symbol: a D function is its symbol,
 /// and its F step entry, thunk or descriptor adds a `.` suffix.
 pub(super) struct Functions(std::collections::BTreeMap<String, FuncId>);
 
@@ -39,13 +39,11 @@ impl Functions {
         )
     }
 
-    /// The module function a linked function's name lowers.
     pub(super) fn function(&self, name: &str) -> Option<FuncId> {
         let base = name.split_once('.').map_or(name, |(base, _)| base);
         self.0.get(base).copied()
     }
 
-    /// The Hirsel definition a linked function's name lowers.
     pub(super) fn definition(&self, name: &str, module: &Module) -> Option<String> {
         let function = &module.functions[self.function(name)?.index()];
         Some(

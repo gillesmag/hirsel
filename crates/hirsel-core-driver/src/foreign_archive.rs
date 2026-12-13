@@ -14,7 +14,6 @@ pub mod late_load;
 #[cfg(test)]
 mod macho;
 
-/// A sealed archive or module as the release recipe names it.
 pub(crate) fn archive_ref(row: &ForeignArchiveCapture) -> ObjectRef {
     ObjectRef {
         hash: ContentHash(row.pin.0),
@@ -36,9 +35,6 @@ pub fn native_bindings(
     })
 }
 
-/// A module's code as the release recipe records it: its thread declaration and
-/// archives by target, or its one contained module and import table (FFI-2,
-/// FFI-10, FFI-16).
 pub(crate) fn recipe_code(
     capture: &ForeignModuleCapture,
     imports: impl FnOnce() -> hirsel_core_ir::release_recipe::ContainedImports,
@@ -62,7 +58,6 @@ pub(crate) fn recipe_code(
     }
 }
 
-/// FFI-3: a linked module's archive for `target`, of its `archives`.
 pub(crate) fn select<'a>(
     module: &DefPath,
     archives: &'a BTreeMap<String, ForeignArchiveCapture>,
@@ -209,7 +204,6 @@ impl LinkArchives {
     }
 }
 
-/// The binary inputs of the toolchain's recipe.
 pub(crate) fn recipe_binaries(
     recipe: &crate::tool_inputs::LinkRecipe,
     macho: bool,

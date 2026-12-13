@@ -1,12 +1,8 @@
 //! The producer's side of a package image's numbering.
 use super::*;
 
-/// The producer's side of an image's numbering: the checking request's
-/// ordinals to the image's, listing each row of another image as it is named.
 pub(super) struct Producing {
-    /// The toolchain image's rows.
     pub(super) shared: Counts,
-    /// Where the rows of the images the package was checked over end.
     pub(super) base: Counts,
     pub(super) own: Counts,
     pub(super) imports: Mutex<[Imported; KINDS]>,
@@ -56,7 +52,6 @@ impl Producing {
         base: &Library,
         types: &Types,
     ) -> io::Result<Imports> {
-        // A type's kind names further types, declarations and symbols.
         let mut entries = vec![];
         loop {
             let next = self.imports.lock().unwrap()[Kind::Type as usize]

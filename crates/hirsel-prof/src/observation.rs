@@ -69,8 +69,6 @@ pub(crate) enum RecordKind {
         status: u8,
     },
     Mapping(Vec<u8>),
-    /// A thread stack the runtime sampled itself: the interrupted PC, then
-    /// each return address.
     CpuSample {
         tid: u32,
         period: u64,
@@ -386,7 +384,6 @@ impl Observation {
     }
 
     pub(crate) fn store_loss_footers(&self, db: &Connection) -> Result<()> {
-        // Each capture imports at most one runtime observation stream.
         let mut insert = db.prepare(
             "INSERT INTO runtime_loss_footer (stream_id, ordinal, tid, lost, memory_emitted)
              VALUES (0, ?1, ?2, ?3, ?4)",

@@ -1,4 +1,3 @@
-//! A release part's own rows of its program's debug data.
 use hirsel_core_ir::source::{CodeSection, NativeDebug, ScopeKind};
 use std::collections::HashMap;
 

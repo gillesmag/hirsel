@@ -208,7 +208,6 @@ pub fn recording_image(
 }
 
 pub fn recording_limits(limits: &AdmissionLimits) -> Result<AdmissionLimits, AdmissionError> {
-    // The incident root (two hashes) and its assembly record.
     let mut initial = recipe_limits(limits, [64, AssemblyRecord::LEN])?;
     initial.closure_objects = initial
         .closure_objects

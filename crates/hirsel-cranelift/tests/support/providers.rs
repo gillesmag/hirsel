@@ -1,4 +1,4 @@
-//! Run FORM's provider sample and the closed operation ABI through C callbacks
+//! Run the provider sample and the closed operation ABI through C callbacks
 //! beneath the real runtime adapters. No provider export is mocked.
 use super::*;
 
@@ -364,7 +364,6 @@ fn whole_sample_in_dev_and_speed_matches_evaluator() {
             }
         }
     }
-    // Full-width indices and a non-ASCII argv carrier are outside the small sample.
     for (index, argv) in [(u64::MAX, vec!["prog", "hello"]), (1, vec!["", "α"])] {
         let args = vec![0, 0, index];
         let report = eval::run_args(&module, FuncId(0), &args, 1000, &argv);
@@ -391,7 +390,7 @@ fn every_host_row_preserves_c_fields_and_status() {
     let mut source = String::from(
         "core v1\ntype t0 = own \"Bytes\" { data: seq u8 }\ntype t1 = own \"Buf\" { data: array 64 u8 }\ntype t2 = own \"BytesList\" { items: seq t0 }\n",
     );
-    // FORM #50's file, directory, stream, random and clock C callbacks.
+    // File, directory, stream, random and clock C callbacks.
     // The capability-specific adapters have separate fixtures and cannot be
     // driven by the mock Dir grant and common request below.
     const CALLBACK_ROWS: &[HostOp] = &[
@@ -455,8 +454,6 @@ fn every_host_row_preserves_c_fields_and_status() {
             .map(|p| ty(p.value().expect("a host op takes word params")));
         let params = words.clone().collect::<Vec<_>>();
         let results = s.results.iter().map(|&t| ty(t)).collect::<Vec<_>>();
-        // The signature states each pointer's mode: borrowed as the operation
-        // borrows it, and a returned pointer owned.
         let modes = s
             .params
             .iter()

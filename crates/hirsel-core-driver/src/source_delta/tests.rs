@@ -1,7 +1,5 @@
 use super::*;
 
-/// A contributor: its unit symbol and its sites in body order. Each distinct
-/// site anchors one item, numbered from 2 so item and point indices differ.
 #[derive(Clone)]
 struct Unit {
     symbol: &'static str,
@@ -47,7 +45,6 @@ fn contributions(owned: &[Owned]) -> Vec<Contribution<'_>> {
         .collect()
 }
 
-/// The full build's map: the oracle a rebase must equal.
 fn full(owned: &[Owned], extra: &FilePoints, files: &[SourceRow]) -> SourceMap {
     let mut points = BTreeMap::<String, (ContentHash, BTreeSet<(u32, u32)>)>::new();
     for (file, (digest, at)) in extra {
@@ -68,9 +65,6 @@ fn full(owned: &[Owned], extra: &FilePoints, files: &[SourceRow]) -> SourceMap {
     prepare(points, bindings).unwrap().finish()
 }
 
-/// Every item whose binding differs between `old` and `new`, and every file
-/// whose sites differ, is one the transition reports, so a lookup it keeps
-/// resolves the same in both maps.
 fn check_transition(old: &SourceMap, new: &SourceMap, transition: &Transition) {
     let mut items = old.items.clone();
     for item in &transition.removed {
@@ -155,7 +149,6 @@ fn rebased_maps_equal_full_builds_and_their_transitions_name_every_change() {
             })
             .collect(),
     };
-    // The source rows, with a.hirsel's text numbered `a`.
     let rows = |a: u8| {
         vec![
             SourceRow {
@@ -169,15 +162,12 @@ fn rebased_maps_equal_full_builds_and_their_transitions_name_every_change() {
         ]
     };
     let steps: Vec<(&str, Vec<Unit>, u8, bool)> = vec![
-        // An edit that keeps every position changes only a.hirsel's digest.
         (
             "text edited, positions kept",
             step(&main, &tail, Some(&helper)),
             2,
             true,
         ),
-        // A line inserted at the top of a.hirsel moves every unit in it;
-        // b.hirsel's sites stay, though main has sites there too.
         (
             "insert at the top",
             step(
@@ -188,7 +178,6 @@ fn rebased_maps_equal_full_builds_and_their_transitions_name_every_change() {
             2,
             true,
         ),
-        // A line inserted between main and tail moves only tail.
         (
             "insert in the middle",
             step(
@@ -199,7 +188,6 @@ fn rebased_maps_equal_full_builds_and_their_transitions_name_every_change() {
             2,
             true,
         ),
-        // A new site ahead of tail's renumbers tail's unchanged items.
         (
             "site added before an unchanged unit",
             step(
@@ -213,7 +201,6 @@ fn rebased_maps_equal_full_builds_and_their_transitions_name_every_change() {
             2,
             true,
         ),
-        // A site on a std line only the std had, and a unit that goes.
         (
             "std site shared, unit gone",
             step(
@@ -227,7 +214,6 @@ fn rebased_maps_equal_full_builds_and_their_transitions_name_every_change() {
             2,
             true,
         ),
-        // Lines deleted at the end of b.hirsel, and helper comes back.
         (
             "delete at the end, unit back",
             step(
@@ -241,7 +227,6 @@ fn rebased_maps_equal_full_builds_and_their_transitions_name_every_change() {
             2,
             true,
         ),
-        // The last site in b.hirsel goes with helper's: the files change.
         (
             "file goes",
             step(

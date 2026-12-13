@@ -136,7 +136,6 @@ pub struct NativeInputs {
     pub toolchain: crate::tool_inputs::Toolchain,
     pub recipe: crate::tool_inputs::LinkRecipe,
     pub records: Option<crate::instances::Records>,
-    /// The image's library objects (`Store::library`), when there is an image.
     pub library: Option<Store>,
 }
 pub(crate) fn native_inputs(
@@ -180,11 +179,8 @@ pub(crate) fn native_inputs(
     })
 }
 
-/// A link's outcome: the build, or the instance whose stored object or debug
-/// rows failed their check and were removed.
 pub(crate) use link_objects::Linked;
 
-/// A release image's objects and what its link needs to know of them.
 struct Emitted {
     objects: Vec<ObjectProduct>,
     /// The image was specialized for the hirsel launcher alone entering it
@@ -239,8 +235,6 @@ impl CheckProduct {
         let store = Store::cas(&options.cas)?;
         Ok(release::release_objects(units, &root, std, options, generator, &store, false)?.objects)
     }
-    /// The reached instances' objects in link order, and for a Cranelift
-    /// development build whose walk drafted a reach record, their table.
     fn emit_reached(
         &self,
         entry: &DefPath,
@@ -262,9 +256,6 @@ impl CheckProduct {
             options,
         )
     }
-    /// Emit `instances` for `options`, each a hit on its stored object or
-    /// compiled and published under its key, with the table `reach`'s draft
-    /// gathers; an instance `reach` expanded is read from its prior record.
     pub(crate) fn emit_instances(
         &self,
         instances: &[Identity],
@@ -293,14 +284,11 @@ impl CheckProduct {
                 .filter(|_| options.output_kind != OutputKind::Module)
                 .and_then(|r| r.draft.as_ref())
                 .map(|_| Table::default());
-            // A hit's instances are its record's, in order.
             let hit = reach.is_some_and(|r| r.hit);
             let mut expansions = materialized.expansions(instances);
             let expanded: Vec<Option<u32>> = (0..instances.len())
                 .map(|k| expansions.next().flatten().or(hit.then_some(k as u32)))
                 .collect();
-            // The instances with neither a prior nor a stored record compile in
-            // worker batches on the jobs pool; their products join in order.
             let misses: Vec<&Identity> = instances
                 .iter()
                 .zip(&expanded)
@@ -426,8 +414,6 @@ impl CheckProduct {
             }
             return Ok((objects, table));
         }
-        // LLVM development: the v4 key, the environment, the instance, its
-        // body key and its module's hash.
         let env = environment(options, inputs.toolchain.runtime)?;
         let target = hirsel_core_layout::Target::from_triple(&options.target)
             .expect("supported target")
@@ -509,8 +495,6 @@ impl CheckProduct {
             let address = reached.address(entry)?;
             let reach = reached.reach.as_ref();
             let prior = reach.and_then(|r| r.prior.as_ref());
-            // The items of instances expanded from the record, by its path
-            // indices, and those of the rest.
             let mut recorded_items: Vec<u32> = Vec::new();
             let mut seen_items = rustc_hash::FxHashSet::default();
             let mut item_paths: Vec<DefPath> = Vec::new();
@@ -608,8 +592,6 @@ impl CheckProduct {
             let reach = reached.reach.as_ref();
             let prior = reach.and_then(|r| r.prior.as_ref());
             let hit = reach.is_some_and(|r| r.hit);
-            // A hit's items are its record's: with the same request files they
-            // have the record's sources, and the rows are built only for a link.
             let same_files = prior.is_some_and(|p| Some(p.head.files) == files);
             let recorded = prior.filter(|_| hit && same_files).map(|p| p.head.sources);
             let source_rows = match recorded {
@@ -672,8 +654,6 @@ impl CheckProduct {
         let reach = reached.reach.as_ref();
         let prior = reach.and_then(|r| r.prior.as_ref());
         let rows = || self.link_rows(prior, &recorded_items, &item_refs, same_files);
-        // The record is published once the executable is stored: a walk's
-        // pre-encoded draft, or a hit's sections under its current head.
         let record = |executable: ContentHash| -> io::Result<u64> {
             let Some(reach) = reach else {
                 return Ok(0);
@@ -804,8 +784,6 @@ impl CheckProduct {
             .transpose()
             .map_err(String::from)
     }
-    /// The entry's ABI from its declaration part and its body's IR, and its
-    /// result cleanup module.
     fn entry_abi(
         &self,
         entry: &DefPath,

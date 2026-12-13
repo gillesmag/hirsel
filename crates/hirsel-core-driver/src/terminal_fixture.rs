@@ -28,7 +28,6 @@ Ok(())
 }
 "#;
 
-/// Writes `sizes` as "<stdout> <stderr>", each "COLSxROWS" or "none".
 const SIZES: &str = r#"
 pub fn main(d: Dir, i: Stdin, o: Stdout, e: Stderr) -> Result[(), Exit] waits {
 let _ = stdin.is_terminal(i)
@@ -152,8 +151,6 @@ fn terminal_bits_follow_each_granted_descriptor() {
     }
 }
 
-/// A pty whose window is `cols` by `rows`, set on the master as a terminal
-/// emulator does.
 fn sized_pty(cols: u16, rows: u16) -> (OwnedFd, OwnedFd) {
     let (master, slave) = pty();
     let size = libc::winsize {
@@ -175,7 +172,6 @@ fn sizes(dir: &Path) -> String {
     text
 }
 
-/// TERM_SIZE frames in a sealed tape, issued or answered.
 fn size_frames(tape: &Path) -> usize {
     use std::io::Read;
     let sealed = std::fs::read(tape).unwrap();
@@ -198,8 +194,6 @@ fn size_frames(tape: &Path) -> usize {
     count
 }
 
-// A size law (FABLE-RULING R4): a pty set to 132x43 reports 132 and 43 on both
-// streams, and a pipe reports none.
 #[test]
 fn terminal_size_follows_each_granted_descriptor() {
     let dir = tempfile::tempdir().unwrap();
@@ -230,8 +224,6 @@ fn terminal_size_follows_each_granted_descriptor() {
     }
 }
 
-// A size law (R4): a run recorded on a pty replays on pipes with the recorded
-// sizes and ends Sealed, and a piped run's recording holds no size frame.
 #[test]
 fn terminal_size_replays_from_the_tape_and_a_pipe_records_none() {
     let dir = tempfile::tempdir().unwrap();
@@ -257,7 +249,6 @@ fn terminal_size_replays_from_the_tape_and_a_pipe_records_none() {
         .unwrap();
     assert!(output.status.success(), "{:?}", output.stderr);
     assert_eq!(sizes(dir.path()), "132x43 none");
-    // The pty's query is the one size frame; the piped stderr records none.
     assert_eq!(size_frames(&tape), 1);
 
     let piped_tape = dir.path().join("piped.tape");
@@ -279,8 +270,6 @@ fn terminal_size_replays_from_the_tape_and_a_pipe_records_none() {
         diagnose: true,
     });
     let replay = product.build(&entry, &options).unwrap();
-    // On pipes a live query answers none, so the recorded write of
-    // "132x43 none" would diverge unless the size comes from the tape.
     let output = Command::new(replay.executable)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -289,7 +278,6 @@ fn terminal_size_replays_from_the_tape_and_a_pipe_records_none() {
         .unwrap();
     let err = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{err}");
-    // A replay that ends short of Sealed names its fault on a "replay: " line.
     assert!(!err.contains("replay: "), "{err}");
     assert!(!dir.path().join("sizes").exists());
 }

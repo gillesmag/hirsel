@@ -14,12 +14,10 @@ type Raw = (Option<Arc<Image>>, usize);
 struct Cell {
     shared: Arc<Shared>,
     version: AtomicU64,
-    /// The slot's handles. Worker rows hold the cell without counting here.
     handles: AtomicUsize,
     current: Mutex<Option<Raw>>,
 }
 
-/// The version of a slot whose last handle is gone. No activation reaches it.
 const CLOSED: u64 = u64::MAX;
 
 /// One handle of a slot. Workers hold the cell and not this, so the last handle
@@ -45,7 +43,6 @@ impl Drop for Lease {
 }
 
 impl Lease {
-    /// An empty version-0 slot of `shared`'s pool.
     fn new(shared: Arc<Shared>) -> Self {
         Self(Arc::new(Cell {
             shared,
@@ -57,8 +54,6 @@ impl Lease {
 }
 
 impl Cell {
-    /// Give up the slot's code and move its version to `CLOSED`, so every worker row
-    /// for it is stale and goes at that worker's next park (PACK-6).
     fn close(&self) {
         let old = {
             let mut current = self.current.lock().unwrap();
@@ -81,7 +76,6 @@ impl Cell {
         self.version.load(Ordering::Acquire)
     }
 
-    /// Check the version under the current lock, leaving room for `CLOSED`.
     fn next_version(&self, expected: u64) -> Result<u64, Stop> {
         let version = self.version.load(Ordering::Relaxed);
         if version != expected {
@@ -93,8 +87,6 @@ impl Cell {
             .ok_or(Stop::Capacity)
     }
 
-    /// Install `(image, entry)` at `expected` version. Checks pool identity
-    /// before taking the slot lock or mutating state (PACK-14).
     fn activate(
         &self,
         expected: u64,
@@ -186,8 +178,6 @@ pub struct Registered<F> {
     order: RegistrationOrder,
 }
 
-/// Consecutive ordinals borrow the image's own entry order. Only a selection
-/// with gaps, repeats or reversals needs a separate array of indices.
 #[derive(Clone)]
 enum RegistrationOrder {
     Empty,
@@ -475,18 +465,14 @@ impl CodePin {
     }
 }
 
-/// Token tracking one in-flight worker borrow from `begin_dispatch` to `end_dispatch`.
 pub struct BorrowToken {
     worker: u64,
     kind: BorrowKind,
 }
 
 enum BorrowKind {
-    /// Borrowed from worker-private row `index` (zero shared-line writes on hit).
     Row(usize),
-    /// All worker rows were pinned by nested calls; this call holds its own pin.
     Owned(Option<Arc<Image>>),
-    /// Promoted to a continuation's `CodePin` before leaving worker custody.
     Promoted,
 }
 
@@ -495,8 +481,6 @@ struct Row {
     version: u64,
     code: Raw,
     used: u64,
-    /// Worker-private count of active calls borrowing this row. Never written by
-    /// another thread. Blocks eviction, in-place refresh, and `park` while > 0.
     borrows: u32,
 }
 
@@ -541,9 +525,6 @@ impl Worker {
         );
     }
 
-    /// Begin a dispatch through `cell`, borrowing a worker-owned generation on hit
-    /// with a single version load and zero shared-line writes or refcount increments.
-    /// Returns `None` if the slot is empty.
     fn begin_cell(&mut self, cell: &Arc<Cell>) -> Option<(usize, u64, BorrowToken)> {
         let updates = self.shared.updates.load(Ordering::Relaxed);
         if updates != self.seen {
@@ -561,7 +542,6 @@ impl Worker {
             row.borrows = row.borrows.checked_add(1).expect("worker borrow overflow");
             return Some((row.code.1, version, self.token(BorrowKind::Row(at))));
         }
-        // Miss: acquire entry and version together under the slot lock.
         let (version, code) = {
             let current = cell.current.lock().unwrap();
             (cell.version.load(Ordering::Relaxed), current.clone()?)
@@ -813,7 +793,6 @@ impl Worker {
         }
     }
 
-    /// Whether any row in this worker table currently has an active borrow.
     pub fn active_borrows(&self) -> u32 {
         self.rows
             .iter()

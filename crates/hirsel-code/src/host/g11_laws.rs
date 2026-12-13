@@ -1,4 +1,3 @@
-//! Platform-specific completion checks for the shared-page law.
 use super::*;
 
 #[cfg(target_os = "linux")]
@@ -42,24 +41,17 @@ pub(super) fn check(loader: &Loader, replacement: Code<Leaf>) {
                         0
                     );
                 }
-                // The live replacement still runs but a fresh publication fails.
                 assert_eq!(load(loader, &bytes).err(), Some(Refusal::Unsynchronized));
                 assert_eq!(call(&replacement, 1), 9);
                 drop(replacement);
                 assert_eq!(loader.reclaim(), Err(Refusal::Unsynchronized));
-                // The dead text resolves to nothing, and while this thread's host
-                // refuses to synchronize it, its cohort keeps its run and its bytes.
                 assert_eq!(loader.resolve(at), None);
                 assert!(loader.installed() >= expected);
-                // Every installed byte but the replacement's data: its import slots,
-                // `k` and its fixup word.
                 assert!(loader.unrevoked() >= expected - (hirsel_mod::SLOTS as u64 + 16));
             })
             .join()
             .unwrap();
     });
-    // The refusal was that thread's. This one's reclaim synchronizes the withheld
-    // text, its cohorts are recycled, and the pool loads again.
     assert_eq!(loader.reclaim(), Ok(()));
     assert_eq!((loader.unrevoked(), loader.installed()), (0, 0));
     assert_eq!(call(&load(loader, &bytes).unwrap(), 1), 10);
@@ -122,10 +114,6 @@ fn smaps_for_range(base: usize, bytes: usize) -> VmaSmaps {
     stats
 }
 
-/// PACK-4 / G-33: after publication and retirement on Linux, the writer VMA holds
-/// 0 KiB RSS/PSS (zero dual-map `VmRSS` double-counting), cold/unexecuted pages stay
-/// out of both writer and RX RSS until demand-executed, strict W^X holds, and
-/// hot-swap + reclaim reuse the same band cleanly.
 #[cfg(target_os = "linux")]
 #[test]
 fn writer_vma_releases_ptes_after_publish_and_reclaim_preserving_wx_and_hot_swap() {
@@ -220,7 +208,6 @@ fn writer_vma_releases_ptes_after_publish_and_reclaim_preserving_wx_and_hot_swap
     let (rx_init, _) = assert_wx_and_clean_writer("empty slab");
     assert_eq!(rx_init.rss_kib, 0);
 
-    // Install a 4 MiB module; before executing any entry, neither writer nor rx holds RSS.
     let first_bytes = build_wide(100);
     let first_module = Module::parse(&first_bytes).unwrap();
     loader.admit(first_module.header.key(), hirsel_mod::digest(&first_bytes));
@@ -232,7 +219,6 @@ fn writer_vma_releases_ptes_after_publish_and_reclaim_preserving_wx_and_hot_swap
         "unexecuted band must not fault into rx RSS"
     );
 
-    // Execute only the hot entry at offset 0: cold ~3.9 MiB stays out of both VMAs.
     assert_eq!(call(&hot, 21), 142);
     let (rx_hot, _) = assert_wx_and_clean_writer("after hot exec");
     assert!(rx_hot.rss_kib > 0, "executed page must fault into rx RSS");
@@ -242,8 +228,6 @@ fn writer_vma_releases_ptes_after_publish_and_reclaim_preserving_wx_and_hot_swap
         rx_hot.rss_kib
     );
 
-    // Demand-execute the cold entry at 2 MiB: backing memfd bytes remain intact and
-    // fault cleanly into rx while writer stays 0 KiB.
     let cold = loader
         .load::<Leaf>(&first_bytes, &COLD_IDENTITY, true)
         .unwrap();
@@ -259,14 +243,12 @@ fn writer_vma_releases_ptes_after_publish_and_reclaim_preserving_wx_and_hot_swap
         rx_cold.rss_kib
     );
 
-    // Drop and reclaim: trap-filling 4 MiB via writer must leave writer at 0 KiB RSS.
     drop(hot);
     drop(cold);
     loader.reclaim().unwrap();
     assert_eq!(loader.installed(), 0);
     assert_wx_and_clean_writer("after reclaim");
 
-    // Hot-swap / second install reuses the reclaimed text range and runs cleanly.
     let second_bytes = build_wide(200);
     let second_module = Module::parse(&second_bytes).unwrap();
     loader.admit(
@@ -281,8 +263,6 @@ fn writer_vma_releases_ptes_after_publish_and_reclaim_preserving_wx_and_hot_swap
 
 #[cfg(target_os = "macos")]
 pub(super) fn check(loader: &Loader, replacement: Code<Leaf>) {
-    // A thread publishes while it is inside a call of loaded code: no thread holds
-    // anything a publication waits for.
     let bytes = image(8).encode();
     let fresh = replacement.with_entry(|entry| {
         // SAFETY: `replacement` is live through the call.
@@ -295,8 +275,6 @@ pub(super) fn check(loader: &Loader, replacement: Code<Leaf>) {
     assert_eq!(loader.installed(), 0);
 }
 
-/// PACK-5: a publication stops a thread that is running user code, and one that exits
-/// meanwhile does not refuse it.
 #[cfg(target_os = "macos")]
 #[test]
 fn a_publication_stops_running_threads_and_outlasts_exiting_ones() {

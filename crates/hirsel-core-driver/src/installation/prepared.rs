@@ -226,7 +226,6 @@ impl Installed {
             .map(|selection| selection.record)
     }
 
-    /// Every registered prepared library `(image, record)` for `target`.
     pub(crate) fn prepared_digests(&self, target: &str) -> Vec<(ContentHash, ContentHash)> {
         self.registration
             .prepared

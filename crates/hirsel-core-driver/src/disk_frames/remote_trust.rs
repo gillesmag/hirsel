@@ -30,7 +30,6 @@ fn installed_test_hirsel(root: &Path) -> PathBuf {
     install.join("hirsel")
 }
 
-/// A tester is listed at `Sentinel`, or `<key>@<Tier>` at that tier.
 fn write_remote_config(
     config_home: &Path,
     url: &str,
@@ -66,10 +65,6 @@ fn write_remote_config(
     .unwrap();
 }
 
-/// `hirsel run app --json` with `extra`, under `slot`'s cache, config and
-/// state homes: the run's executable identity, objects compiled and whether it
-/// linked. `build` is never request-recorded; `run` is, so a run reaches
-/// `request_record::lookup` (guest stdout and stderr go to fds 3 and 4, `docs/spec/cli.md`).
 fn run_json(hirsel: &Path, root: &Path, slot: &Path, extra: &[&str]) -> (ContentHash, u64, bool) {
     let out = std::process::Command::new("/bin/sh")
         .args(["-c", "exec \"$0\" \"$@\" 3>/dev/null 4>/dev/null"])
@@ -126,15 +121,6 @@ fn write_locked_app(hirsel: &Path, root: &Path) {
     );
 }
 
-/// S04-F1 (Revocation): withdrawing a trusted builder (or moving a trusted
-/// checker to `trusted`) after a remote cache hit must withdraw every artifact
-/// built from it, including any cached request record (`docs/spec/cli.md`,
-/// "Remote cache"). Bug: `request_record::lookup` ignores remote trust state
-/// and serves the prior remote-built `native.identity`; slab links omit
-/// `remote::bind`. A reader's build warm from the builder's `file://` depot
-/// compiles nothing and links an executable byte-identical to the builder's
-/// cold one, in release and in development. Bug: a received object or std
-/// side whose bytes differ from what the builder linked.
 #[test]
 fn remote_withdrawn_builder_is_not_served_by_request_record() {
     use crate::remote::Builder;
@@ -167,7 +153,6 @@ fn remote_withdrawn_builder_is_not_served_by_request_record() {
         ),
     ];
     for (label, extra) in modes {
-        // An executable mode keeps each slot's executable at `<slot>/exe`.
         let kept = |slot: &Path| -> Vec<String> {
             let mut args: Vec<String> = extra.iter().map(|arg| arg.to_string()).collect();
             if label != "dev-slab" {
@@ -196,8 +181,6 @@ fn remote_withdrawn_builder_is_not_served_by_request_record() {
         let (local_id, _, _) = run_json(&hirsel, root, &r_slot, extra);
         let _ = std::fs::remove_dir_all(r_slot.join("cache"));
 
-        // The spec's oracle: an executable linked over received content is
-        // keyed apart from one linked over none.
         write_remote_config(&r_slot.join("config"), &url, &[&b_hex], &[], &[], None);
         let (hit_id, compiled, _) = run_json(&hirsel, root, &r_slot, extra);
         assert_eq!(
@@ -223,7 +206,6 @@ fn remote_withdrawn_builder_is_not_served_by_request_record() {
             "{label}: warm hit"
         );
 
-        // Withdraw B by replacing `trusted` with C, then also test empty `trusted = []`.
         write_remote_config(&r_slot.join("config"), &url, &[&c_hex], &[], &[], None);
         let (rev_id, _, rev_linked) = run_json(&hirsel, root, &r_slot, extra);
         assert_eq!(
@@ -253,12 +235,6 @@ fn remote_withdrawn_builder_is_not_served_by_request_record() {
     }
 }
 
-/// S04-F2 (Warm bind): a warm local hit on `Remote::std_side` must record
-/// `builder.id` in `self.used` exactly as a cold remote fetch does, so
-/// `remote::bind` produces byte-equal builder-bound keys for `ReleaseUnit` and
-/// executable `keys/`/`links/` and never poisons the unbound local key.
-/// Bug: `Remote::std_side` returns `Ok(Some(side))` on a warm local hit
-/// without inserting `builder.id` into `self.used`.
 #[test]
 fn remote_std_side_warm_hit_binds_builder_as_cold_fetch() {
     use crate::remote::{Builder, Remote};
@@ -349,7 +325,6 @@ fn remote_std_side_warm_hit_binds_builder_as_cold_fetch() {
         .put_keyed(cold_ru, b"release-unit-from-B")
         .unwrap();
 
-    // Fresh session over an empty remote: MUST hit the unpacked local side.
     let (empty_url, _) = remote_fixture(Files::default(), Serve::default());
     let warm_remote = session(&empty_url, None);
     let warm_side = warm_remote.std_side(&local_cas, std_key).unwrap().unwrap();
@@ -370,13 +345,6 @@ fn remote_std_side_warm_hit_binds_builder_as_cold_fetch() {
     );
 }
 
-/// S04-F1 (Frozen, 6376 G3 semantics): `--frozen` (`--locked --offline`) skips
-/// an HTTP remote cache as if none were configured (`docs/spec/cli.md`), so a
-/// `--frozen` or `--offline` build after a prior HTTP remote hit must not serve
-/// the remote-bound request record and must rebuild locally; a `file://` remote
-/// makes no connection and stays in use while its builder remains trusted.
-/// Bug: `request_record::lookup` ignores remote trust/offline policy and serves
-/// the prior HTTP remote-built `native.identity` under `--frozen`.
 #[test]
 fn remote_frozen_request_never_serves_remote_request_record() {
     use crate::remote::Builder;
@@ -430,8 +398,6 @@ fn remote_frozen_request_never_serves_remote_request_record() {
         );
         assert_eq!(online_id, expected_b, "{label}: online build bound to B");
 
-        // Config still lists the HTTP remote and trusts B; `--frozen` must skip it
-        // and miss the remote-bound request record, rebuilding locally.
         let mut frozen = extra.to_vec();
         frozen.push("--frozen");
         let (frozen_id, _, frozen_linked) = run_json(&hirsel, root, &r_slot, &frozen);
@@ -444,7 +410,6 @@ fn remote_frozen_request_never_serves_remote_request_record() {
             "{label}: --frozen hit prior HTTP remote request record"
         );
 
-        // Second `--frozen` build hits the newly published 100%-local request record.
         let (frozen2_id, frozen2_compiled, frozen2_linked) =
             run_json(&hirsel, root, &r_slot, &frozen);
         assert_eq!(
@@ -454,8 +419,6 @@ fn remote_frozen_request_never_serves_remote_request_record() {
     }
 }
 
-/// A cold, relocated reader accepts only complete observations under today's
-/// three role assignments, even after materializing the records or going offline.
 #[test]
 fn signed_test_verdicts_require_the_original_tester() {
     use crate::store::hpack::{Pack, Verifier};
@@ -527,7 +490,6 @@ fn signed_test_verdicts_require_the_original_tester() {
         let slot = root.join(slot);
         let config = slot.join("config");
         write_remote_config(&config, &url, builders, checkers, testers, signing);
-        // `host-epoch=<n>` in `extra` raises the slot's host verdict epoch.
         let (epochs, extra): (Vec<&str>, Vec<&str>) =
             (extra.iter().copied()).partition(|arg| arg.starts_with("host-epoch="));
         if let Some(epoch) = epochs
@@ -682,8 +644,6 @@ fn signed_test_verdicts_require_the_original_tester() {
             "2"
         ));
     }
-    // A verdict counts only while its tester is still listed at the tier it
-    // was sealed at (`m/`, Sentinel): a tester demoted since misses.
     let demoted = format!("{tester}@Ephemeral");
     assert!(!run(
         &relocated,
@@ -695,7 +655,6 @@ fn signed_test_verdicts_require_the_original_tester() {
         &[],
         "2"
     ));
-    // Raising the host verdict epoch misses every key sealed under the old one.
     assert!(!run(
         &relocated,
         "epoch",
@@ -706,8 +665,6 @@ fn signed_test_verdicts_require_the_original_tester() {
         &["host-epoch=1"],
         "2"
     ));
-    // Fetch the locked source online, using a separate pass store so the
-    // frozen request still has to admit the signed verdict.
     let warmup = root.join("source-warmup");
     assert!(run(
         &relocated,
@@ -752,9 +709,6 @@ fn signed_test_verdicts_require_the_original_tester() {
             "3"
         ));
     }
-    // Damage every nonempty evidence row in the independent tester's signed
-    // packs. The payload must be named by its raw SHA-256, with a matching
-    // signed length. A cold client cannot claim either pass.
     let mut damaged = Vec::new();
     for file in std::fs::read_dir(root.join("depot/m/p")).unwrap() {
         let path = file.unwrap().path();
@@ -834,8 +788,6 @@ fn signed_test_verdicts_require_the_original_tester() {
     )
     .unwrap()
     .unwrap();
-    // A second authenticated tester attests a different stdout on the same
-    // execution key. Its seal covers the new bytes and the original basis.
     let store = Store::flat_reader(&root.join("attestation/store"));
     let mut records = Vec::new();
     for file in std::fs::read_dir(root.join("depot/m/p")).unwrap() {
@@ -885,8 +837,6 @@ fn signed_test_verdicts_require_the_original_tester() {
         &["--rerun"],
         "2"
     ));
-    // The contradiction quarantines only the tester it contradicted: the
-    // other tester's record of the key still serves.
     assert!(run(
         &relocated,
         "audit",
@@ -908,8 +858,6 @@ fn signed_test_verdicts_require_the_original_tester() {
         &[],
         "2"
     ));
-    // Materialize the same signed records afresh under this reader's MAC
-    // and restore their packs into the disputed store.
     let download = root.join("download");
     assert!(run(
         &relocated,

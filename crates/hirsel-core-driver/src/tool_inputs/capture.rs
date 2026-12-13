@@ -459,9 +459,6 @@ fn link_recipe(
     Ok(recipe)
 }
 
-/// The link editor, every file the link reads ([`crate::link_closure`]) and
-/// `configuration`, each observed, and the paths the link's searches found
-/// absent.
 fn recipe_files(
     format: ObjectFormat,
     linker: &Path,
@@ -526,10 +523,6 @@ fn host_link_input_error(format: ObjectFormat, error: io::Error) -> io::Error {
     io::Error::new(error.kind(), format!("{error}; {help}"))
 }
 
-/// The recipe's identity: the driver's and editor's bytes, the editor's
-/// invocation name, the argv,
-/// every other file the link reads by its path and bytes (the argv and the
-/// scripts name them so), and the paths the searches found absent.
 fn recipe_identity(
     target: &str,
     driver: ContentHash,

@@ -1,4 +1,4 @@
-//! Steps (W8): native's batching plan over a local window.
+//! Steps: native's batching plan over a local window.
 //!
 //! A body with steps keeps the remaining account in `hirsel.step.counter`, an
 //! entry alloca LLVM promotes. It is loaded from `hirsel_steps_now` at entry,
@@ -13,14 +13,10 @@ use crate::core::steps::{self, Group, Region};
 
 const WINDOW: Local = Local::Named("hirsel.step.counter");
 
-/// The body's window and the copy being lowered.
 #[derive(Default)]
 pub(super) struct Window {
-    /// Whether the body has steps, and so a window.
     open: bool,
-    /// Lowering a paid copy: each step is a debit.
     paid: bool,
-    /// In a region's copy, the copies of its blocks other than its header.
     labels: BTreeMap<usize, Label>,
 }
 
@@ -29,7 +25,6 @@ fn region_label(number: usize, blocks: usize, block: usize) -> Label {
 }
 
 impl Dfn<'_, '_> {
-    /// Opens the window at entry, before any resume point.
     pub(super) fn open_window(&mut self) {
         if !self
             .body
@@ -43,7 +38,6 @@ impl Dfn<'_, '_> {
         self.window.open = true;
         self.reload_steps();
     }
-    /// Writes the window back to the account.
     pub(super) fn flush_steps(&mut self) {
         if self.window.open {
             let c = self.load(&Type::I64, &WINDOW.into(), 8);
@@ -51,7 +45,6 @@ impl Dfn<'_, '_> {
             self.store(&Type::I64, &c, &now, 8);
         }
     }
-    /// Reads the account into the window.
     pub(super) fn reload_steps(&mut self) {
         if self.window.open {
             let now = Value::global(compute_rt::STEPS_NOW);
@@ -59,7 +52,6 @@ impl Dfn<'_, '_> {
             self.store(&Type::I64, &c, &WINDOW.into(), 8);
         }
     }
-    /// Whether a call of runtime entry `name` can spend steps (W8.4).
     pub(super) fn spends(name: &str) -> bool {
         !compute_rt::ENTRIES
             .iter()
@@ -67,8 +59,6 @@ impl Dfn<'_, '_> {
             .is_some_and(|e| e.neutral)
     }
 
-    /// One step: a debit in a paid copy, else one step from the window or
-    /// OutOfTime at the site.
     pub(super) fn step(&mut self, fail: Option<BlockId>) {
         let c = self.load(&Type::I64, &WINDOW.into(), 8);
         let left = self.bin(Binary::Sub, &Type::I64, &c, &int(1));
@@ -86,8 +76,6 @@ impl Dfn<'_, '_> {
         self.block(ok);
         self.store(&Type::I64, &left, &WINDOW.into(), 8);
     }
-    /// `StepRoom`: whether the window holds more than `cost` steps, unsigned
-    /// (W8.5).
     fn room(&mut self, cost: u64) -> Value {
         let c = self.load(&Type::I64, &WINDOW.into(), 8);
         self.cmp(Predicate::Ugt, &Type::I64, &c, &int(cost))
@@ -113,7 +101,6 @@ impl Dfn<'_, '_> {
         (regions, groups)
     }
 
-    /// The jump target of an edge to `block`: its copy within a region's.
     pub(super) fn target(&self, block: usize) -> Label {
         self.window
             .labels
@@ -122,8 +109,6 @@ impl Dfn<'_, '_> {
             .unwrap_or_else(|| Label::block(block))
     }
 
-    /// Block `bi`'s instructions, a group at a time where `groups` has one,
-    /// then its terminator.
     pub(super) fn block_body(&mut self, bi: usize, groups: &BTreeMap<usize, Group>) -> Lower<()> {
         let range = self.body.blocks[bi].insts;
         let mut i = range.start as usize;
@@ -148,7 +133,6 @@ impl Dfn<'_, '_> {
         self.site = self.site_of(body.inst_anchors[i]);
         self.inst(&body.insts[i])
     }
-    /// A group's paid copy when the window holds it, else its checked copy.
     fn group(&mut self, group: Group) -> Lower<()> {
         let room = self.room(group.cost);
         let (paid, checked, ready) = (
@@ -169,8 +153,6 @@ impl Dfn<'_, '_> {
         self.block(ready);
         Ok(())
     }
-    /// At a region's header: its copy when the window holds the region's
-    /// longest path, else on into the header itself.
     pub(super) fn region_dispatch(&mut self, region: &Region, number: usize) {
         let room = self.room(region.cost);
         let checked = self.label("steps_region_checked");
@@ -178,8 +160,6 @@ impl Dfn<'_, '_> {
         self.cond(&room, copy, checked);
         self.block(checked);
     }
-    /// A region's paid copy. An edge back to the header tests the window
-    /// again; an edge out of the region leaves for the block itself.
     pub(super) fn region_copy(&mut self, region: &Region, number: usize) -> Lower<()> {
         let blocks = self.body.blocks.len();
         self.window.labels = region

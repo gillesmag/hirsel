@@ -1,7 +1,5 @@
 use super::*;
 
-/// Byte offsets of the code words of a value of declared type `t`: each
-/// plain `fn`, `own fn` and borrowed field, through inline records and variants.
 pub(crate) fn code_words(shapes: &[Row], recipes: &[RecipeRow], t: TypeRef) -> Vec<u64> {
     word_offsets(PhysicalLayout::Native64, shapes, recipes, t, false)
 }
@@ -101,8 +99,6 @@ fn word_offsets(
     out
 }
 
-/// Whether function `f` of `m` takes known code a caller can bind: an immutable
-/// callable parameter, or a viewed record holding a code word.
 pub(crate) fn takes_code(m: &Module, f: FuncId) -> bool {
     let function = &m.functions[f.index()];
     function
@@ -135,7 +131,6 @@ fn field_holds_code(shapes: &[Row], mut ty: &FieldTy) -> bool {
     }
 }
 
-/// Whether a value of declared type `t` holds a code word.
 pub(crate) fn holds_code(shapes: &[Row], t: TypeRef) -> bool {
     let mut pending = vec![t];
     let mut visited = BTreeSet::new();

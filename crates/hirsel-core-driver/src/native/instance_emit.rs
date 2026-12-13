@@ -3,9 +3,6 @@
 //! their materialized bodies and published as their per-instance records.
 use super::*;
 
-/// What [`CheckProduct::emit_record_batch`] published for an instance: the
-/// bare and debug blobs it wrote to the store, its cleanup definitions and its
-/// module's items.
 pub(super) type Emitted = (Bare, Option<Bare>, glue::Definitions, Vec<DefPath>);
 
 /// Bound worker concurrency for per-instance codegen when a process memory
@@ -34,8 +31,6 @@ fn batches<'a>(misses: &'a [&'a Identity], workers: usize) -> Vec<&'a [&'a Ident
 }
 
 impl CheckProduct {
-    /// Compile all missed development instances in worker batches and join
-    /// their products in instance order.
     pub(super) fn emit_record_misses(
         &self,
         misses: &[&Identity],
@@ -61,8 +56,6 @@ impl CheckProduct {
         Ok(emitted.into_iter())
     }
 
-    /// Compile a worker batch of missed instances of `materialized` and
-    /// publish each instance's record in the store `records` keeps it in.
     fn emit_record_batch(
         &self,
         batch: &[&Identity],

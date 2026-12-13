@@ -22,7 +22,6 @@ struct Decl {
     params: Vec<Slot>,
 }
 
-/// Splits `s` at commas outside (), {}, [] and <>.
 fn split_top(s: &str) -> Vec<&str> {
     let (mut depth, mut start, mut out) = (0i32, 0, Vec::new());
     for (i, c) in s.char_indices() {
@@ -48,8 +47,6 @@ fn type_start(word: &str) -> bool {
         || (word.starts_with('i') && word[1..].parse::<u32>().is_ok())
 }
 
-/// The type and attributes of one parameter (`ty attrs...`) or of a result
-/// (`attrs... ty`).
 fn slot(text: &str, result: bool) -> Slot {
     let words: Vec<&str> = text.split_whitespace().collect();
     let at = if result {
@@ -96,7 +93,6 @@ fn slot(text: &str, result: bool) -> Slot {
     }
 }
 
-/// Every `declare` of a `hirsel_core_*` symbol in `ir`.
 fn declarations(ir: &str, into: &mut BTreeMap<String, Decl>) {
     for line in ir.lines().filter(|l| l.starts_with("declare ")) {
         // Test hooks are defined by each test's C harness, not the runtime.
@@ -194,8 +190,6 @@ fn clang_declarations(triple: &str) -> BTreeMap<String, Decl> {
     out
 }
 
-/// The declarations Hirsel emits for `target` across the Core samples and
-/// one call of every provider row.
 fn hirsel_declarations(target: Target) -> BTreeMap<String, Decl> {
     let samples = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../hirsel-core-ir/samples");
     let mut sources: Vec<String> = std::fs::read_dir(samples)
@@ -336,7 +330,6 @@ fn class(ty: &str) -> String {
     out.iter().map(|t| word(t)).collect::<Vec<_>>().join(",")
 }
 
-/// Every difference between Hirsel's and clang's declaration of a symbol.
 fn mismatches(hirsel: &BTreeMap<String, Decl>, clang: &BTreeMap<String, Decl>) -> Vec<String> {
     let mut out = Vec::new();
     for (name, ours) in hirsel {

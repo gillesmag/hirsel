@@ -29,7 +29,6 @@ pub(super) fn reset_and_exhaustion(w: &mut Wasm) {
 
     let (answer, send) = w.import(TLS13, AES128_GCM, SEND, &secret);
     assert_eq!(answer, Answer::OK);
-    // Seed the last two values through the fixture's raw memory access.
     w.write(counter, &(u32::MAX - 1).to_le_bytes());
     let (answer, receive) = w.import(TLS13, AES128_GCM, RECEIVE, &secret);
     assert_eq!(answer, Answer::OK);

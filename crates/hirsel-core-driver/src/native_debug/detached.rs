@@ -165,8 +165,6 @@ pub fn assert_rl1_image_symbols(
     }
 }
 
-/// Write the bundle at `target` for `image` from `debug`, the
-/// detached debug object whose `.debug_*` sections it carries.
 fn write_dsym(target: &Path, image: &[u8], debug: &[u8]) -> io::Result<()> {
     let bytes = dsym(image, debug)?;
     let dwarf = target.parent().unwrap();
@@ -238,13 +236,11 @@ fn deliver(
 /// counted against `RLIMIT_DATA` (crate::read_only_map).
 #[derive(Clone)]
 pub(crate) enum ImageBytes {
-    /// Shared with the resident incremental link, which patches it next time.
     Built(Arc<Vec<u8>>),
     Mapped(Arc<crate::read_only_map::ReadOnlyMap>),
 }
 
 impl ImageBytes {
-    /// The finished file `path`, mapped.
     pub(crate) fn map(path: &Path) -> io::Result<Self> {
         Self::map_file(&File::open(path)?)
     }
@@ -287,7 +283,6 @@ pub(crate) struct NativeImage {
     pub(crate) private_variants: usize,
     pub(crate) bytes: ImageBytes,
     pub(crate) debug: Vec<u8>,
-    /// Raw SHA-256 computed with the detached digest on a fresh ELF assembly.
     pub(crate) assembly_digest: Option<ContentHash>,
     /// The slot files the checked bytes were read from or written to, which
     /// delivery reflinks: whatever later evicts the slot, these descriptors
@@ -316,7 +311,6 @@ pub(crate) mod slots {
     use std::path::{Path, PathBuf};
     use std::time::SystemTime;
 
-    /// How many linked images a store keeps.
     pub(crate) const CAPACITY: usize = 8;
     const RECORD: &str = "record";
     const IMAGE: &str = "image";
@@ -334,7 +328,6 @@ pub(crate) mod slots {
         }
     }
 
-    /// The link slots of the content store at `cas`.
     pub fn root(cas: &Path) -> PathBuf {
         cas.join(crate::store::collect::LINKS)
     }
@@ -357,7 +350,6 @@ pub(crate) mod slots {
         }
     }
 
-    /// The file at `path`, read by `read`, when its bytes check against `check`.
     fn checked<T: std::ops::Deref<Target = [u8]>>(
         path: &Path,
         check: u64,
@@ -370,8 +362,6 @@ pub(crate) mod slots {
         Ok((crate::store::checksum(&bytes) == check).then_some((bytes, file)))
     }
 
-    /// The image kept under `key` beside the store at `cas`, when its slot
-    /// checks whole.
     pub(crate) fn load(cas: &Path, key: ContentHash) -> io::Result<Option<NativeImage>> {
         let _phase = crate::meter::trace::span("link slot probe");
         let path = slot(cas, key);
@@ -404,9 +394,6 @@ pub(crate) mod slots {
         }))
     }
 
-    /// Keep `image` under `key` beside the store at `cas`, then remove every
-    /// slot past the newest [`CAPACITY`]. Without a store (a test's image),
-    /// keep nothing.
     pub(crate) fn keep(
         store: Option<&Store>,
         key: ContentHash,
@@ -507,7 +494,6 @@ impl NativeImage {
             Some([image, detached]) => [Some(image), Some(detached)],
             None => [None, None],
         };
-        // A slab script (crate::slab) has no debug file.
         let debug = (!self.debug.is_empty())
             .then(|| deliver(path, &self.bytes, &self.debug, detached))
             .transpose()?;

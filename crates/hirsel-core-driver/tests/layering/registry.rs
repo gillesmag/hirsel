@@ -31,14 +31,11 @@ pub(super) enum Class {
 pub(super) const CRATES: &[(&str, Class)] = &[
     ("hirsel-guard", Class::LeafUtility),
     ("hirsel-stack", Class::LeafUtility),
-    // The one HTTPS client: rustls over native roots.
     ("hirsel-http", Class::LeafUtility),
     ("hirsel-client", Class::LeafUtility),
-    // Zstandard frames, read only under a caller's byte cap.
     ("hirsel-zstd", Class::LeafUtility),
     ("hirsel-dirs", Class::LeafUtility),
     ("hirsel-durable-publish", Class::LeafUtility),
-    // Wasmtime artifact utility. The driver supplies the target's ISA baseline.
     ("hirsel-core-contained", Class::LeafUtility),
     ("hirsel-reviewed-corpus", Class::TestFixture),
     ("hirsel-driver-fixtures", Class::TestFixture),
@@ -63,7 +60,6 @@ pub(super) const CRATES: &[(&str, Class)] = &[
     ("hirsel-code-admission", Class::Implementation),
     ("hirsel-code-admission-host", Class::Implementation),
     ("hirsel-compute", Class::Implementation),
-    // Toolchain releases: `hirsel version`, `hirsel upgrade` and `hirsel-install`.
     ("hirsel-distribution", Class::Implementation),
     ("hirsel-sdk", Class::Data),
     ("hirsel-intern", Class::Data),
@@ -79,31 +75,20 @@ pub(super) const CRATES: &[(&str, Class)] = &[
     ("hirsel-core-net", Class::Data),
     ("hirsel-rt-reactor", Class::Implementation),
     ("hirsel-tape-format", Class::Data),
-    // The `.hirsel-mod` format and the import row table.
     ("hirsel-mod", Class::Data),
-    // The runtime observation stream format shared by its writer and readers.
     ("hirsel-observation-format", Class::Data),
-    // The `Compiler` service's supervisor: a pack host links it and no compiler.
     ("hirsel-compiler", Class::Implementation),
-    // The code loader: a pack host links it to run the modules a worker built.
     ("hirsel-code", Class::Implementation),
     ("hirsel-core-resolve", Class::Implementation),
     ("hirsel-core-front", Class::Implementation),
-    // One instance's module from its identity and its arguments' closures.
     ("hirsel-core-materialize", Class::Implementation),
     ("hirsel-core-rt", Class::Implementation),
-    // The Linux contained engine: Wasmtime behind the kernel's descriptors.
     ("hirsel-rt-contained", Class::Implementation),
-    // The concrete host owners: files, processes, sockets, TLS, secrets and
-    // the entry tables, over the kernel's system primitives.
     ("hirsel-rt-host", Class::Implementation),
     ("hirsel-cranelift", Class::Implementation),
     ("hirsel-llvm", Class::Implementation),
     ("hirsel-llvm-lazy", Class::Implementation),
-    // The evaluator runs compile-time constants. Its test world is the oracle
-    // for backend and front-end cases.
     ("hirsel-core-eval", Class::Implementation),
-    // Native profiles: samples, symbolization and the profile store.
     ("hirsel-prof", Class::Implementation),
     ("hirsel-cli-args", Class::Implementation),
     ("hirsel-compiler-id", Class::Data),
@@ -115,7 +100,6 @@ pub(super) const CRATES: &[(&str, Class)] = &[
     ("hirsel-cli-bin", Class::Wiring),
     ("hirsel-test-runner", Class::Wiring),
     ("hirsel-core-driver", Class::Wiring),
-    // The shipped Exec helper is a composition root for the runtime.
     ("hirsel-exec-helper", Class::Wiring),
     ("hirsel-pack", Class::Wiring),
     ("hirsel-native-host", Class::Wiring),

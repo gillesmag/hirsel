@@ -19,21 +19,15 @@ use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
-/// The most times a catalog write is retried after another writer moved it.
 const CATALOG_TRIES: usize = 8;
 
-/// What an upload carries: a record of `kind` under `key` in `store`, the
-/// std side under `key` whole, or a package image.
 pub(super) enum Offer {
     Record(Kind, Store, ContentHash),
     Side(Store, ContentHash),
-    /// A package image this host's checker produced: its directory, its key
-    /// and the builders of the received images its check rested on.
     Image(PathBuf, ContentHash, Vec<ContentHash>),
 }
 
 impl Offer {
-    /// The name an offer is written under once per session.
     fn name(&self) -> (u8, ContentHash) {
         match self {
             Self::Record(Kind::Object, _, key) => (0, *key),
@@ -45,14 +39,11 @@ impl Offer {
     }
 }
 
-/// One offer's entries to write: a std side's go in one pack (`whole`), any
-/// other's in order, each blob before the record naming it.
 pub(super) struct Unit {
     pub(super) whole: bool,
     pub(super) puts: Vec<Put<Entry>>,
 }
 
-/// An entry of `bytes`.
 pub(super) fn put(kind: u8, name: ContentHash, origin: [u8; 32], bytes: Entry) -> Put<Entry> {
     Put {
         kind,
@@ -67,13 +58,9 @@ pub(super) fn owned(bytes: Vec<u8>) -> Entry {
     Entry::Pending(bytes.into())
 }
 
-/// A session's uploads: its offers, written by one background thread once
-/// the session ends.
 pub(super) struct Uploads {
-    /// The session as an uploader sees it: no listed builders.
     remote: Remote,
     queue: Mutex<Queue>,
-    /// Signalled when the writer stops.
     idle: Condvar,
 }
 
@@ -139,7 +126,6 @@ impl Uploads {
         }
     }
 
-    /// Start the writer for the queued offers, unless it runs.
     pub(super) fn release(self: &Arc<Self>, background: bool) {
         drop(self.release_with(background, Remote::publish));
     }
@@ -194,7 +180,6 @@ impl Uploads {
         }
     }
 
-    /// Start the writer and report whether it drained within `bound`.
     pub(super) fn drain(self: &Arc<Self>, bound: Duration) -> bool {
         self.release(false);
         let queue = self.queue.lock().unwrap();
@@ -218,7 +203,6 @@ impl Signer {
         .map_err(|_| io::Error::other("the signing key did not sign"))
     }
 
-    /// `puts` as one pack this key signs: its bytes and its listing.
     pub(super) fn pack(&self, puts: Vec<Put<Entry>>) -> io::Result<(Vec<u8>, Listing)> {
         let mut bytes = Vec::new();
         let cosign = hpack::Cosign {
@@ -233,7 +217,6 @@ impl Signer {
 }
 
 impl Remote {
-    /// Upload the record under `key` in `store`, of `kind`, with its blobs.
     pub(crate) fn offer(&self, kind: Kind, store: &Store, key: ContentHash) {
         self.send(Offer::Record(kind, store.clone(), key));
     }
@@ -276,8 +259,6 @@ impl Remote {
         }
     }
 
-    /// Write `offers` the signer's catalog does not list yet as new packs,
-    /// then list them.
     fn publish(&self, offers: Vec<Offer>) {
         let signer = self.signer.as_ref().expect("an uploading session");
         if !self.endpoint.writable() {
@@ -345,9 +326,6 @@ impl Remote {
         self.list(signer, catalog, &packs);
     }
 
-    /// Extend the signer's `catalog` by `packs`: a write conditional on the
-    /// catalog read, which, when another writer moved it first, is read again
-    /// and retried.
     fn list(&self, signer: &Signer, mut catalog: Catalog, packs: &[Listing]) {
         let path = depot::catalog_path(self, self.root(), &signer.builder);
         for _ in 0..CATALOG_TRIES {
@@ -378,7 +356,6 @@ impl Remote {
         }
     }
 
-    /// The entries of `offer` the signer's packs in `depot` do not hold.
     fn unit(&self, offer: Offer, depot: &Depot) -> Option<Unit> {
         let builder = &self.signer.as_ref()?.builder;
         let local = |origin: &[u8; 32]| *origin == hpack::LOCAL;

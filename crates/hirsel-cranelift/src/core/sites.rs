@@ -1,4 +1,4 @@
-//! FORM#91 relocatable sites and activation fallback. Files and line positions
+//! Relocatable sites and activation fallback. Files and line positions
 //! are debug/link inputs; only stable item identities occur in failure code.
 use super::function::Function;
 use super::*;

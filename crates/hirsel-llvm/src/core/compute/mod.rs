@@ -1,11 +1,11 @@
-//! The Wasm32 compute path of V2: CoreIR lowered through LLVM to Wasm.
+//! The Wasm32 compute path: CoreIR lowered through LLVM to Wasm.
 //!
-//! A closed module, its functions classified D or F (W2), is planned once
+//! A closed module, its functions classified D or F, is planned once
 //! ([`plan`]); then each partition's D functions lower as ordinary functions
-//! (W3) and its F functions as step functions over their frames (W4), into
-//! their own object, and the closing unit (P5) into the last. A module this path
-//! does not lower is refused whole, naming the function and what it needs;
-//! there is no per-function fallback.
+//! and its F functions as step functions over their frames, into their own
+//! object, and the closing unit into the last. A module this path does not
+//! lower is refused whole, naming the function and what it needs; there is no
+//! per-function fallback.
 
 pub mod classify;
 mod close;
@@ -28,16 +28,15 @@ pub struct Profile {
     pub memory_bytes: u64,
     pub stack_bytes: u32,
     pub cleanup_bytes: u32,
-    /// G1's cleanup trace: each drop function of a resource with a `u64` field
-    /// appends that field to [`TRACE`], counting in [`TRACE_COUNT`], as Eval's
-    /// `Report::trace` names it. Only the gate harnesses' links set it.
+    /// Cleanup trace: each drop function of a resource with a `u64` field appends
+    /// that field to [`TRACE`], counting in [`TRACE_COUNT`]. Only test links set it.
     pub trace: bool,
     /// The private packet fixture: `Secret` and `Media` are present leaves
     /// ([`hirsel_core_layout::compute_rt::present`]).
     pub packet_fixture: bool,
 }
 
-/// What crosses an entry's boundary (P5).
+/// What crosses an entry's boundary.
 #[derive(Clone, Copy, Debug)]
 pub enum Boundary<'a> {
     /// The gate harnesses' boundary: argument words in through the source
@@ -56,7 +55,7 @@ pub enum Boundary<'a> {
     },
 }
 
-/// What compiles each object beside its IR, which its key names (P2).
+/// What compiles each object beside its IR, which its key names.
 #[derive(Clone, Copy, Debug)]
 pub struct Toolchain {
     /// The compiler's identity: the lowering and the bridge that runs [`PIPELINE`].
@@ -65,7 +64,7 @@ pub struct Toolchain {
     pub engine: hirsel_core_ids::ContentHash,
 }
 
-/// The pipeline shared by compute object identity and emission (W13).
+/// The pipeline shared by compute object identity and emission.
 /// The bridge receives the pass pipeline, the code generation level
 /// (`LLVMCodeGenOptLevel`) and the relocation model (`LLVMRelocMode`).
 #[derive(Clone, Copy, Debug)]
@@ -103,17 +102,17 @@ pub const PIPELINE: Pipeline = Pipeline {
     reloc: 1,
 };
 
-/// How [`sites`] ranks a module's sites (W1.5). A partition names a site by
+/// How [`sites`] ranks a module's sites. A partition names a site by
 /// its rank, so a change to the ranking changes this and every key.
 pub const SITE_RANK: u32 = 1;
-/// How drop functions are numbered (D1): by type index, then the elements,
+/// How drop functions are numbered: by type index, then the elements,
 /// led by the rows of hook-reaching cuts. A partition names a drop by its
 /// number, so a change to the numbering changes this and every key.
 pub const DROP_NUMBERING: u32 = 2;
 
-/// What an object's key hashes (P2): its constructed module printed, the
-/// target, the pipeline, the toolchain, and by value or version the
-/// module-wide numbers a partition reads as immediates.
+/// What an object's key hashes: its constructed module printed, the target,
+/// the pipeline, the toolchain, and by value or version the module-wide
+/// numbers a partition reads as immediates.
 pub struct ObjectKey<'a> {
     pub ir: &'a str,
     pub triple: &'a str,
@@ -121,7 +120,7 @@ pub struct ObjectKey<'a> {
     pub features: &'a str,
     pub pipeline: Pipeline,
     pub toolchain: Toolchain,
-    /// `MAX_TRANSFER` (W4.7), which every step function's guard reads.
+    /// `MAX_TRANSFER`, which every step function's guard reads.
     pub max_transfer: u64,
     pub site_rank: u32,
     pub drop_numbering: u32,
@@ -214,14 +213,13 @@ impl From<std::io::Error> for Lowering {
     }
 }
 
-/// Whether any function of `module` is F under G0's options: G1's eligible
-/// programs are those with none.
+/// Whether any function of `module` is F under the default compute options.
 pub fn has_f(module: &Module) -> bool {
     let classes = classify::classify(module, g0_options());
     (0..module.functions.len()).any(|i| classes.form(FuncId(i as u32)) == Some(classify::Form::F))
 }
 
-/// The classification lowering is gated on: G0's options.
+/// The default classification options for compute lowering.
 pub fn g0_options() -> classify::Options {
     classify::Options {
         constants: classify::Constants::G0,
@@ -316,9 +314,8 @@ pub fn lowered(input: &Input<'_>) -> BTreeSet<FuncId> {
     live(input, &classify::classify(input.module, g0_options()))
 }
 
-/// Every non-core source site, numbered from 1 (W1.5: sites are words). The
-/// compute descriptor lists them in this order, so a detail's site word names
-/// its entry.
+/// Every non-core source site, numbered from 1. The compute descriptor lists
+/// them in this order, so a detail's site word names its entry.
 pub fn sites(module: &Module) -> BTreeMap<(u32, u32), u64> {
     module
         .functions
@@ -340,28 +337,25 @@ pub fn sites(module: &Module) -> BTreeMap<(u32, u32), u64> {
         .collect()
 }
 
-/// What every object of a module reads (P1, P2, W4.7): its classification
-/// and names, the functions the exports reach, its sites, its frames' bytes,
-/// and the descriptors it takes, each with its identity.
+/// What every object of a module reads: its classification and names, the
+/// functions the exports reach, its sites, its frames' bytes, and the
+/// descriptors it takes, each with its identity.
 pub(in crate::core) struct ModulePlan {
     frame: dform::Plan,
     pub(in crate::core) live: BTreeSet<FuncId>,
     sites: BTreeMap<(u32, u32), u64>,
     frame_bytes: u64,
     descriptors: BTreeMap<FuncId, StaticId>,
-    /// Each live function by its link symbol.
     by_symbol: BTreeMap<String, FuncId>,
 }
 
 impl ModulePlan {
-    /// `MAX_TRANSFER` (W4.7).
     pub(in crate::core) fn max_transfer(&self) -> u64 {
         self.frame.max_transfer
     }
 }
 
-/// The module's plan, or the lane that owns what it needs. Every function is
-/// unshared until the cut is known.
+/// Build the module plan; every function is unshared until the cut is known.
 pub(in crate::core) fn plan(input: &Input<'_>) -> Lower<ModulePlan> {
     let module = input.module;
     let frame = dform::Plan::new(module, input.recipes);
@@ -398,15 +392,13 @@ pub(in crate::core) fn plan(input: &Input<'_>) -> Lower<ModulePlan> {
 }
 
 impl ModulePlan {
-    /// Each function's link symbol.
     pub(in crate::core) fn symbols(&self) -> &[String] {
         &self.frame.symbols
     }
 
-    /// Mark each function an object other than its partition's names (P4):
-    /// the exports, which the closing unit enters; the hooks, which its drop
-    /// dispatch enters; each descriptor's function, whose code its descriptor
-    /// holds; and each body another partition calls or takes the code of.
+    /// Mark each function an object other than its partition's names:
+    /// the exports, the hooks, each descriptor's function, and each body another
+    /// partition calls or takes the code of.
     pub(in crate::core) fn share(&mut self, input: &Input<'_>, parts: &[Vec<FuncId>]) {
         let module = input.module;
         let mut part = vec![usize::MAX; module.functions.len()];
@@ -447,8 +439,6 @@ impl ModulePlan {
     }
 }
 
-/// Lowers the functions `members` of one partition into `sink`, with the
-/// statics they read and the declarations of what they name (P2, P4).
 #[cfg(hirsel_lazy_core)]
 pub(in crate::core) fn lower_part(
     input: &Input<'_>,
@@ -465,7 +455,6 @@ pub(in crate::core) fn lower_part(
     declare(input, plan, sink, &unit)
 }
 
-/// Lowers the closing unit (P5) into `sink`.
 #[cfg(hirsel_lazy_core)]
 pub(in crate::core) fn lower_closing(
     input: &Input<'_>,
@@ -527,9 +516,8 @@ mod tests {
     use super::*;
     use hirsel_core_ids::ContentHash;
 
-    /// P2: equal keys must compile to equal bytes, so every input an object's
-    /// bytes depend on is in its key. A field left out of the hash would let a
-    /// cached object outlive a change to it.
+    /// Equal keys must compile to equal bytes, so every input an object's bytes
+    /// depend on is in its key.
     #[test]
     fn every_object_key_field_reaches_the_hash() {
         let base = || ObjectKey {

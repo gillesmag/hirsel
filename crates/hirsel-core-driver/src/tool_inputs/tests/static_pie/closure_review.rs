@@ -199,7 +199,6 @@ fn audited_closures_match_traced_launch() {
     }
 }
 
-/// Compile the declared archive through checked Hirsel reachability and P3 admission.
 fn foreign_place(libraries: &Path, dir: &Path, installed: &Path, runtime: &Path) {
     let source = libraries.join("programs/ffi_laws");
     let app = dir.join("ffi_laws");

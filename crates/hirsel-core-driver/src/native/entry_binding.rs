@@ -5,7 +5,6 @@ pub(crate) fn cleanup_identity(module: &Module) -> Identity {
     module.identity(module.functions[0].instance)
 }
 
-/// Check's part of an entry binding, from the declaration table alone.
 pub(crate) fn bind_entry(p: &mut Program<'_>, entry: &DefPath, test: bool) -> EntryBinding {
     use hirsel_core_front::TyKind;
     let binding = (|| {
@@ -92,7 +91,6 @@ pub struct EntryAbi {
 pub struct EntryDecl {
     pub(crate) unit: bool,
     pub(crate) exit: bool,
-    /// `E` described from its declarations, unless it is `Exit`.
     pub(crate) error: Option<crate::entry_show::ErrorShown>,
     pub parameters: Vec<EntryParameter>,
 }
@@ -110,7 +108,6 @@ pub fn entry_record(store: &Store, key: ContentHash) -> io::Result<Option<EntryR
     let record: Option<EntryRecord> = store.get(key)?.as_deref().and_then(crate::decode);
     Ok(record.filter(|r| r.schema == ENTRY_SCHEMA))
 }
-/// The build's part of an entry binding, from the entry body's module.
 pub(super) fn entry_abi(
     decl: &EntryDecl,
     entry: &DefPath,

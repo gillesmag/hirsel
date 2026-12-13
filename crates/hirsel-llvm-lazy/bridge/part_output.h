@@ -116,5 +116,5 @@ private:
     }
 };
 
-} // namespace hirsel_llvm
+}
 #endif

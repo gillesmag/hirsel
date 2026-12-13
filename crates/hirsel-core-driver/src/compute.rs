@@ -334,7 +334,6 @@ impl Driver {
             map_key,
         )?;
         let pipeline = hirsel_llvm_lazy::core::compute::Pipeline::for_goal(goal)?;
-        // K3: every input of the link, beside the objects' own keys (P2).
         let key = crate::native::key(
             "hirsel.compute.product.v4",
             &(
@@ -606,7 +605,6 @@ impl Selection<'_> {
                 abi: 2,
                 target: self.target.triple().into(),
                 layout: self.target.layout_id().into(),
-                // W12: the features every compute object is compiled for.
                 features: if self.target == BuildTarget::Wasm32 {
                     BuildTarget::Wasm32
                         .llvm_features()

@@ -99,7 +99,6 @@ pub fn policy(options: &NativeOptions) -> Policy<'_> {
         *cores,
     )
 }
-/// [`policy`]'s value.
 pub type Policy<'a> = (
     u64,
     u64,

@@ -1,4 +1,3 @@
-//! Lower the closed writer and locator operations to their native entries.
 use super::*;
 
 impl FunctionEmitter<'_> {

@@ -41,8 +41,6 @@ struct Known {
     // A generated closure belongs to its checked source product, not to an
     // independently demanded definition. Edits of that product change this key.
     owner: ContentHash,
-    /// The code identity of the body: a unit's root's is its instance's, and a
-    /// body a unit carries has its own.
     code: ContentHash,
 }
 /// Known code by (entry parameter, byte offset of the code word in its place).
@@ -53,8 +51,6 @@ struct Variant<'a> {
     code: ContentHash,
     bindings: Vec<(&'a (u32, u64), &'a Known)>,
 }
-/// A code word of a callee's parameter whose known code the callee can use: it
-/// calls through it, or passes, stores or copies the place holding it.
 #[derive(Clone, Copy)]
 struct Demand {
     param: u32,
@@ -118,8 +114,6 @@ fn specialize<'m>(
         if generic {
             eligible.insert(instance.clone());
         }
-        // A unit's root is its instance; every other body is the unit's own copy,
-        // found by its private code identity.
         for (i, f) in m.functions.iter().enumerate() {
             let function = FuncId(i as u32);
             let identity = || targets::original_identity(identities, m, unit, function);
@@ -253,7 +247,6 @@ struct Work<'a, 'm> {
     frames: Option<&'a mut ordered::Frames>,
     identities: &'a [Vec<Identity>],
     originals: BTreeMap<Identity, Target>,
-    /// Every body of every unit, by code identity.
     bodies: BTreeMap<ContentHash, Target>,
     owners: Vec<ContentHash>,
     eligible: BTreeSet<Identity>,
@@ -261,7 +254,6 @@ struct Work<'a, 'm> {
     /// How many of `variants` only save an indirect call: those spend a limit
     /// of their own, never a generic callee's.
     optional: usize,
-    /// What each variant binds, by its code identity, for the inventory.
     bound: BTreeMap<ContentHash, Vec<Known>>,
     /// Resolution of a local function row. Collection appends rows and
     /// redirects calls, so a row's semantic instance and code identity stay fixed.
@@ -271,9 +263,7 @@ struct Work<'a, 'm> {
     semantic_count: usize,
     limit: InstanceLimit,
     recipes: RefCell<recipes::Recipes>,
-    /// What each body can use of known code, by its code identity.
     demands: RefCell<BTreeMap<ContentHash, Rc<Vec<Demand>>>>,
-    /// The bodies whose demands are being computed, to end a recursive forward.
     computing: RefCell<BTreeSet<ContentHash>>,
 }
 impl Work<'_, '_> {
@@ -442,8 +432,6 @@ impl Work<'_, '_> {
                     &body,
                 );
                 for (i, call) in body.calls.iter().enumerate() {
-                    // A call through known code is direct to that code's body,
-                    // which may itself bind what this call passes it.
                     let (to, devirtualized) = match call.callee {
                         Callee::Indirect(v) => {
                             match self.resolve(unit, bindings, origins.value(v)) {
@@ -778,7 +766,6 @@ b0(v0: ptr(token env), v1: u64):
         );
         let forward = m.identity(hirsel_core_ir::InstanceId(1)).digest();
         assert_ne!(units[1].code_identity(FuncId(4)), forward);
-        // The original row continues to denote the unspecialised function value.
         assert_eq!(units[1].code_identity(FuncId(1)), forward);
     }
     #[test]
@@ -877,8 +864,6 @@ fn unknown(f: fn(u64) -> u64) -> u64 { forward(41u64, f) }
                 .iter()
                 .map(|k| Cow::Borrowed(reached.materialized.get(k).ir().unwrap()))
                 .collect();
-            // Bodies a unit carries already have their own code identity; only the
-            // collector's variants are new.
             let carried: BTreeSet<_> = modules
                 .iter()
                 .flat_map(|m| m.code_variants.values().copied())
@@ -908,8 +893,6 @@ fn unknown(f: fn(u64) -> u64) -> u64 { forward(41u64, f) }
         }
     }
 
-    /// The callee of each non-runtime call in each live body of `name` that
-    /// `entry` reaches: the definition of a direct callee, None if indirect.
     fn reached_calls(source: &str, entry: &str, name: &str) -> Vec<Vec<Option<String>>> {
         let dir = tempfile::tempdir().unwrap();
         let req = crate::tests::request(source, dir.path());
@@ -968,8 +951,6 @@ fn unknown(f: fn(u64) -> u64) -> u64 { forward(41u64, f) }
     }
     #[test]
     fn record_carried_code_is_direct_only_where_every_write_agrees() {
-        // `second` is at a nonzero offset and `forward` passes the viewed record on.
-        // Closures number in lowering order: `first` is $closure0, `second` is $closure1.
         let source = r#"
 scoped type Pair {
     first: scoped fn(u64) -> u64,
@@ -1016,7 +997,6 @@ fn reassigned() -> u64 {
             let calls = reached_calls(source, entry, "call_second");
             assert_eq!(calls, [vec![None]], "{why}");
         }
-        // After a mutable loan or field write, `second` holds other code.
         for entry in ["lent", "reassigned"] {
             let calls = reached_calls(source, entry, "call_second");
             assert!(!calls.is_empty());

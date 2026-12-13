@@ -16,20 +16,14 @@ mod tests;
 /// last drop of a handle allocates nothing and takes no lock.
 pub(super) struct Retire {
     pub(super) next: *mut Retire,
-    /// Which install of its digest this was.
     pub(super) serial: u64,
     pub(super) digest: ContentHash,
     pub(super) cohort: Option<u64>,
-    /// Its text's offset in the band and its length.
     pub(super) text: (usize, usize),
-    /// Includes the private tail of a partial final AArch64 instruction.
     pub(super) owned: usize,
-    /// Its literal range `(offset, length)` in the data band (0, 0 when none).
     pub(super) data: (usize, usize),
     pub(super) bytes: u64,
-    /// Whether its bytes counted against the retired-code budget when it died.
     pub(super) retired: bool,
-    /// Independent R/NX cause data owner held by this image (released at reclaim).
     pub(super) cause_data: Option<CauseDataHandle>,
 }
 
@@ -128,7 +122,6 @@ impl Shared {
         trap_write_range(TARGET.arch(), self.writer, self.config.band_bytes, from, to)
     }
 
-    /// Fill `[from, to)` of the text band with the trap pattern.
     pub(super) fn trap(&self, from: usize, to: usize) {
         if let Some((at, bytes)) = self.trap_range(from, to) {
             // SAFETY: the range was checked above and the slab lock owns this code-free extent.
@@ -140,10 +133,6 @@ impl Shared {
         host::publish(self.writer + start, self.text(start), end - start)
     }
 
-    /// Retire every image that died since the last call (PACK-4 step 5): its interning
-    /// entry and PC table row go before its instructions are overwritten. Dead text the
-    /// host would not synchronize keeps its cohort out of use and is tried again first;
-    /// `Unsynchronized` says some is left.
     pub(super) fn reclaim(&self, slab: &mut Slab) -> Result<(), Refusal> {
         if self.unrevoked.load(Ordering::Relaxed) != 0 {
             self.resynchronize(slab);
@@ -229,8 +218,6 @@ impl Shared {
         }
     }
 
-    /// Ask the host again to synchronize the dead text it refused, stopping at the
-    /// first refusal. A cohort with none left and nothing live is recycled.
     fn resynchronize(&self, slab: &mut Slab) {
         let waiting = slab.cohorts.iter();
         let waiting = waiting.filter(|(_, cohort)| !cohort.unsynchronized.is_empty());
@@ -252,7 +239,6 @@ impl Shared {
         }
     }
 
-    /// Return a dead cohort’s runs after the last successful trap fill (PACK-4 step 5).
     pub(super) fn recycle(&self, slab: &mut Slab, id: u64) {
         let Some(cohort) = slab.cohorts.remove(&id) else {
             return;

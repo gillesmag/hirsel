@@ -111,8 +111,6 @@ impl Drop for DevRequest {
     fn drop(&mut self) {
         MODE.store(self.0, Ordering::Relaxed);
         sets().settle();
-        // No request reads a store pack now: the next one faults back what
-        // it reads.
         settle_packs();
         release_unused_pages();
     }
@@ -174,10 +172,8 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 struct SetId(usize);
 
 static ACTIVE: AtomicUsize = AtomicUsize::new(0);
-/// The serial number of the request being served.
 static REQUEST: AtomicU64 = AtomicU64::new(0);
 
-/// The set being served and its request's serial number.
 fn current() -> (SetId, u64) {
     (
         SetId(ACTIVE.load(Ordering::Relaxed)),
@@ -189,7 +185,6 @@ fn current() -> (SetId, u64) {
 /// never substitutes for a memo key or validates a previous result.
 #[derive(PartialEq, Eq)]
 pub enum Input {
-    /// The dev compiler child belongs to one supervisor and one package.
     Dev,
     Package(PathBuf, Option<String>),
     Manifest(PathBuf, Option<String>),
@@ -213,7 +208,6 @@ impl Input {
 struct Set {
     id: SetId,
     input: Input,
-    /// The serial number of the set's request before its latest one.
     previous: u64,
     latest: u64,
 }
@@ -225,10 +219,8 @@ pub struct WorkingSets {
     requests: u64,
 }
 
-/// The server's working sets, which a request's pressure checks also evict.
 static SETS: Mutex<WorkingSets> = Mutex::new(WorkingSets::new());
 
-/// The server's working sets, between requests.
 pub fn sets() -> MutexGuard<'static, WorkingSets> {
     SETS.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -277,7 +269,6 @@ pub fn trim_links(allowance: u64) {
     }
 }
 
-/// The pressure line of the requests being served; none outside a server.
 static PRESSURE: AtomicU64 = AtomicU64::new(u64::MAX);
 
 /// Serve requests under `pressure` ([`Budget::pressure`]).
@@ -285,11 +276,6 @@ pub fn serve_under(pressure: u64) {
     PRESSURE.store(pressure, Ordering::Relaxed);
 }
 
-/// During a request: evict the sets beside the request's once resident
-/// memory passes the pressure line, and if the single active set alone
-/// exceeds it, shed its pure build/materialisation memo tiers. Every 64th
-/// new entry looks, holding no memo's lock; a look that finds the sets busy
-/// (another worker evicting) leaves them to it.
 fn relieve() {
     if probing() {
         return;
@@ -310,12 +296,8 @@ fn relieve() {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum ShedTier {
-    /// Decoded IR bodies and interned type closures (`MATERIALISED`, `TYPE_CLOSURES`).
     Materialisation,
-    /// Heavy build/object/image/debug caches rebuilt on demand from the store.
     HeavyBuild,
-    /// Frontend parse/resolve/recipe/pack caches; `RESIDENT` incremental link
-    /// stays bounded separately by [`trim_links`].
     FrontendAndRecipes,
 }
 
@@ -381,18 +363,12 @@ impl WorkingSets {
         release(&|_, _| true);
     }
 
-    /// Evict the least recently used sets while over budget, leaving at most
-    /// the set being served or just served.
     fn trim(&mut self, mut over_budget: impl FnMut() -> bool, mut evict: impl FnMut(SetId)) {
         while self.age.len() > 1 && over_budget() {
             evict(self.age.pop_front().unwrap().id);
         }
     }
 
-    /// Evict other sets first, then shed the single remaining set's memos in
-    /// `tiers` order while `over_budget()` remains true. The set entry and its
-    /// separately bounded incremental link (`RESIDENT`) stay so the next
-    /// request can still patch incrementally.
     fn trim_with_tiers(
         &mut self,
         mut over_budget: impl FnMut() -> bool,
@@ -426,9 +402,6 @@ impl WorkingSets {
         );
     }
 
-    /// Mid-request pressure relief: evict other sets first, then shed only
-    /// pure build/materialisation memo tiers of the active set without
-    /// dropping in-flight working memos or open pack handles.
     fn fit_pressure(&mut self, max_memory: u64) {
         self.fit_tiers(
             max_memory,
@@ -462,7 +435,6 @@ pub use allocator::{configure_allocator, release_unused_pages};
 
 struct Value<V> {
     value: V,
-    /// Each set that used it, with the request that last did.
     owners: Vec<(SetId, u64)>,
 }
 
@@ -481,7 +453,6 @@ impl<V> Value<V> {
         }
     }
 
-    /// Drop the ownerships `drop` names; false when none remains.
     fn release(&mut self, drop: &dyn Fn(SetId, u64) -> bool) -> bool {
         self.owners
             .retain(|&(owner, request)| !drop(owner, request));
@@ -489,16 +460,11 @@ impl<V> Value<V> {
     }
 }
 
-/// A pure derivation, keyed by every input it reads. Outside a server or a
-/// workspace session it remembers nothing.
 pub(crate) struct Memo<K, V> {
-    /// The most entries it keeps: past it, the least recently used keys go.
     cap: usize,
     keep_in_dev: bool,
     keep_in_link_batch: bool,
     entries: LazyLock<Mutex<HashMap<K, Value<V>>>>,
-    /// The keys whose values a thread is making, which [`Memo::get_or`]
-    /// waits for rather than making them again.
     making: LazyLock<(Mutex<std::collections::HashSet<K>>, std::sync::Condvar)>,
 }
 
@@ -543,13 +509,11 @@ impl<K: std::hash::Hash + Eq + Clone, V: Clone> Memo<K, V> {
         }
     }
 
-    /// The same memo keeping at most `entries` entries.
     pub(crate) const fn capped(mut self, entries: usize) -> Self {
         self.cap = entries;
         self
     }
 
-    /// Each value it remembers.
     pub(crate) fn each(&self, mut visit: impl FnMut(&V)) {
         if let Some(entries) = LazyLock::get(&self.entries) {
             for entry in entries.lock().unwrap().values() {
@@ -572,10 +536,6 @@ impl<K: std::hash::Hash + Eq + Clone, V: Clone> Memo<K, V> {
         Some(entry.value.clone())
     }
 
-    /// The value under `key`, made by `make` unless remembered. A None key
-    /// is a derivation this memo does not key. While another thread makes
-    /// the value under `key`, this one waits for it, and makes it itself
-    /// only if that thread failed.
     pub(crate) fn get_or<E>(
         &self,
         key: Option<K>,
@@ -591,7 +551,6 @@ impl<K: std::hash::Hash + Eq + Clone, V: Clone> Memo<K, V> {
         let (making, made) = &*self.making;
         let mut keys = making.lock().unwrap();
         loop {
-            // A maker remembers its value before it gives up its key.
             if let Some(value) = self.remembered(&key, owner) {
                 return Ok(value);
             }
@@ -675,8 +634,6 @@ impl<K: std::hash::Hash + Eq + Clone, V: Clone> Memo<K, V> {
     }
 }
 
-/// Past `cap` entries, forget the least recently used keys until `cap` remain.
-/// The entry just used is the most recently used, so it stays.
 fn fit_cap<K: std::hash::Hash + Eq + Clone, V>(entries: &mut HashMap<K, Value<V>>, cap: usize) {
     if entries.len() <= cap {
         return;
@@ -695,8 +652,6 @@ fn fit_cap<K: std::hash::Hash + Eq + Clone, V>(entries: &mut HashMap<K, Value<V>
 
 pub(crate) use hirsel_code_admission::{GENERATION_ROWS, cap_rows};
 
-/// A separate previous result for each set, with the supplied keys intact.
-/// A workspace session's members are one set, so it remembers nothing there.
 pub(crate) struct WorkingMemo<K, V>(Memo<(SetId, K), V>);
 
 impl<K: std::hash::Hash + Eq + Clone, V: Clone> WorkingMemo<K, V> {
@@ -708,7 +663,6 @@ impl<K: std::hash::Hash + Eq + Clone, V: Clone> WorkingMemo<K, V> {
         Self(Memo::for_dev())
     }
 
-    /// A dev memo keeping at most `entries` entries over all sets.
     pub(crate) const fn for_dev_capped(entries: usize) -> Self {
         Self(Memo::for_dev().capped(entries))
     }
@@ -739,7 +693,6 @@ impl<T: Default> WorkingMemo<(), Arc<Mutex<T>>> {
     }
 }
 
-/// Materialised instances, by identity, definition record and target.
 pub(crate) static MATERIALISED: Memo<
     (
         hirsel_core_ir::Identity,
@@ -770,27 +723,19 @@ pub(crate) fn share_retained_closures(closures: &mut [Arc<hirsel_core_ir::Closur
     }
 }
 
-/// The last accepted recipe header walk for an entry and its check inputs.
 pub(crate) static RECIPE_REACH: WorkingMemo<
     ContentHash,
     Arc<Mutex<Option<crate::reachability::RecipeGraph>>>,
 > = WorkingMemo::for_dev();
 
-/// The last accepted offline Replay adapter instance walk, keyed by check
-/// inputs, adapter identity, instance limit and target.
 pub(crate) static REPLAY_WALKS: WorkingMemo<
     ContentHash,
     Arc<Mutex<Option<Arc<crate::instances::RecipeWalk>>>>,
 > = WorkingMemo::for_dev_capped(RELEASE_TABLES_CAP);
 
-/// Package images composed over a toolchain image, keyed by the identities
-/// and store roots of both, so a resident compiler decodes each image body
-/// once rather than once per request.
 pub(crate) static COMPOSED_IMAGES: Memo<ContentHash, Arc<crate::image::CoreImage>> =
     Memo::for_dev();
 
-/// Release pack chunks a resident compiler encoded, keyed by the digest of
-/// their members' body and annex references.
 pub(crate) static PUBLISHED_PACKS: Memo<ContentHash, hirsel_core_ir::release_recipe::ObjectRef> =
     Memo::for_dev();
 
@@ -799,24 +744,17 @@ pub(crate) static CHUNK_RANGES: WorkingMemo<
     Arc<Mutex<crate::code_admission::packed::ChunkRanges>>,
 > = WorkingMemo::for_dev();
 
-/// The release units and address plan of an entry's last local build, by
-/// its unit index key. Each holds one closure: a build replaces its rows.
 pub(crate) static RELEASE_TABLES: WorkingMemo<
     ContentHash,
     Arc<Mutex<crate::native::recipe_groups::ReleaseTable>>,
 > = WorkingMemo::for_dev_capped(RELEASE_TABLES_CAP);
 
-/// Release tables kept: one per entry and target a worker builds.
 const RELEASE_TABLES_CAP: usize = 16;
 
-/// Source texts whose hash and layout digest a worker keeps.
 const SOURCE_TEXTS_CAP: usize = 4096;
 
-/// Prepared library indexes kept: an installation registers one per image
-/// a target ships.
 const PREPARED_COVERAGE_CAP: usize = 8;
 
-/// What names one installed prepared library index as a publication reads it.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(crate) struct PreparedKey {
     pub(crate) root: PathBuf,
@@ -827,22 +765,16 @@ pub(crate) struct PreparedKey {
     pub(crate) file: crate::store::hpack::verified::FileId,
 }
 
-/// The installed prepared libraries a publication's coverage reads, checked
-/// once per version of each index file.
 pub(crate) static PREPARED_COVERAGE: Memo<
     PreparedKey,
     Arc<crate::installation::prepared::PreparedObjects>,
 > = Memo::for_dev().capped(PREPARED_COVERAGE_CAP);
 
-/// The site items each link input references, by the input's content key.
 pub(crate) static REFERENCED: Memo<
     (hirsel_core_ids::ContentHash, u64),
     crate::native_entry::Referenced,
 > = Memo::for_link_batch();
 
-/// The source map and optional runtime entry points a link's inputs reference,
-/// by the map's key and the digest of what each input
-/// references.
 pub(crate) static RUNTIME_SOURCES: Memo<
     (
         hirsel_core_ids::ContentHash,
@@ -854,9 +786,6 @@ pub(crate) static RUNTIME_SOURCES: Memo<
     ),
 > = Memo::new();
 
-/// Where each location of a shared product's debug rows lands in a source
-/// map (`native_debug::side`), by the map's key and the rows' address; the
-/// entry holds the rows, so that address names them while it is remembered.
 pub(crate) static DEBUG_POSITIONS: Memo<
     (ContentHash, usize),
     (
@@ -880,8 +809,6 @@ struct SourceHash {
 
 static SOURCE_HASHES: Memo<PathBuf, SourceHash> = Memo::for_dev().capped(SOURCE_TEXTS_CAP);
 
-/// Hash a captured file once per content change. The path selects the
-/// previous capture; an exact byte comparison confirms the hit.
 pub(crate) fn source_hash(path: &Path, bytes: &bytes::Bytes) -> ContentHash {
     if !retaining() {
         return ContentHash::of_bytes(bytes);
@@ -912,7 +839,6 @@ pub(crate) fn source_hash(path: &Path, bytes: &bytes::Bytes) -> ContentHash {
     hash
 }
 
-/// Each Source-mode text's dev `Unchanged` layout, by the text's digest.
 pub(crate) static SOURCE_LAYOUTS: Memo<ContentHash, ContentHash> =
     Memo::for_dev().capped(SOURCE_TEXTS_CAP);
 
@@ -926,9 +852,6 @@ pub(crate) fn remember_parsed(key: ContentHash, parsed: crate::parse_cache::Loca
     PARSED.insert(key, Arc::new(Mutex::new(parsed)));
 }
 
-/// File syntax plus its occurrence, the whole request's index shape and
-/// final symbol assignments. Diagnostics with cross-file sites are rebuilt
-/// against the current index.
 pub(crate) static RESOLVED: Memo<
     (ContentHash, ContentHash, ContentHash, ModuleId, SourceId),
     Vec<Arc<Resolution>>,
@@ -972,7 +895,6 @@ fn release_tier(tier: ShedTier, drop: &dyn Fn(SetId, u64) -> bool) {
     }
 }
 
-/// Drop, from every memo, the ownerships `drop` names.
 fn release(drop: &dyn Fn(SetId, u64) -> bool) {
     release_tier(ShedTier::Materialisation, drop);
     release_tier(ShedTier::HeavyBuild, drop);

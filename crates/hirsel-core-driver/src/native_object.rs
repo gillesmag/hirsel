@@ -22,8 +22,6 @@ struct Root {
     definitions: Definitions,
 }
 
-/// Native names from a finished LLVM std part. Its record also names the
-/// checked blob these facts describe.
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Adjacency {
     pub defined: Vec<Vec<u8>>,
@@ -45,15 +43,11 @@ impl Adjacency {
 pub(crate) type StdObject = (Bare, NativeObject, Option<Adjacency>);
 
 const DEBUG_SCHEMA: u32 = 2;
-/// The name of the coverage map fragment stored with the object whose
-/// record is under `key`.
 fn coverage_name(key: ContentHash) -> ContentHash {
     ContentHash::of_parts("hirsel.core-object-coverage.v2", [&key.0[..]])
 }
 const COVERAGE_SCHEMA: u32 = 1;
 
-/// Store `native`'s object and debug rows as blobs, and its coverage
-/// fragment under `key`'s name.
 fn put_parts(
     store: &Store,
     key: ContentHash,
@@ -72,8 +66,6 @@ fn put_parts(
     Ok((object, debug))
 }
 
-/// Store `fragment` as the map fragment of the coverage object whose record
-/// is under `key`, beside the object ([`join_coverage`]).
 fn put_coverage(
     store: &Store,
     key: ContentHash,
@@ -83,8 +75,6 @@ fn put_coverage(
     Ok(())
 }
 
-/// The map fragment stored with the coverage object whose record is under
-/// `key` ([`crate::native::ObjectProduct::key`]), when it checks.
 fn load_coverage(
     store: &Store,
     key: ContentHash,
@@ -123,8 +113,6 @@ pub(crate) fn join_coverage<'s>(
     Ok(map)
 }
 
-/// Publish an emitted object and its debug rows with their record under
-/// `key`: the object.
 pub(crate) fn publish(store: &Store, key: ContentHash, native: &NativeObject) -> io::Result<Bare> {
     publish_with(store, key, native, vec![])
 }
@@ -155,7 +143,6 @@ pub(crate) fn publish_parts(
     Ok((object, debug))
 }
 
-/// Publish a std part's object, debug and adjacency with one record write.
 pub(crate) fn publish_std(
     store: &Store,
     key: ContentHash,
@@ -195,8 +182,6 @@ pub fn load(store: &Store, key: ContentHash) -> io::Result<Option<(Bare, NativeO
     }
 }
 
-/// The object a record's `payload` names, its blobs read from `store`: a
-/// part record, local or a listed builder's (`crate::remote`).
 pub(crate) fn load_payload(
     store: &Store,
     payload: &[u8],
@@ -224,9 +209,6 @@ fn load_native(store: &Store, root: Root) -> io::Result<Option<(Bare, NativeObje
     )))
 }
 
-/// The parts of the record under `key`, which are a function of the key:
-/// the object blob it names and its decoded debug rows, when every part
-/// checks.
 fn checked_root(
     store: &Store,
     root: Root,
@@ -244,8 +226,6 @@ fn checked_root(
     Ok(Some((root.object, debug, root.definitions)))
 }
 
-/// A stored record's key-determined parts ([`record`]) and its object's
-/// checked bytes, shared by a resident compiler's requests.
 pub(crate) type Shared = (
     Bare,
     Option<std::sync::Arc<NativeDebug>>,
@@ -352,10 +332,8 @@ pub struct Instance {
     pub schema: u32,
     pub identity: hirsel_core_ir::Identity,
     pub own: Option<ContentHash>,
-    /// The module's PROG-10 body hash, which a hit's revision reads.
     pub body: ContentHash,
     pub pass: std::sync::Arc<crate::test_inputs::PassFacts>,
-    /// The digest of the encoded environment the key was made with.
     pub env: ContentHash,
     pub object: Bare,
     pub debug: Option<Bare>,
@@ -366,16 +344,12 @@ pub struct Instance {
     pub slots: Vec<hirsel_core_ir::Identity>,
     pub signatures: crate::instances::CodeSignatures,
     pub adapters: Vec<crate::instances::Adapter>,
-    /// The instances the module describes (`revision::described`).
     pub described: Vec<hirsel_core_ir::Identity>,
     pub items: Vec<hirsel_core_ids::DefPath>,
-    /// Every closure a child's arguments name, deduplicated, by hash.
     pub closures: Vec<std::sync::Arc<hirsel_core_ir::Closure>>,
 }
 pub(crate) const INSTANCE_SCHEMA: u32 = 11;
 
-/// Publish an emitted instance's object, debug rows and record under its
-/// key; the object and the debug rows' blobs.
 pub(crate) fn publish_instance(
     store: &Store,
     key: ContentHash,
@@ -399,9 +373,6 @@ pub(crate) fn load_instance(store: &Store, key: ContentHash) -> io::Result<Optio
     Ok(store.get(key)?.as_deref().and_then(instance))
 }
 
-/// The instance record `payload` holds, local or a listed builder's
-/// (`crate::remote`), when it decodes and every closure's hash checks. Its
-/// identical closures share storage across records ([`shared_closure`]).
 pub(crate) fn instance(payload: &[u8]) -> Option<Instance> {
     let mut record = decode::<Instance>(payload)?;
     if record.schema != INSTANCE_SCHEMA {
@@ -421,7 +392,6 @@ static CLOSURES: std::sync::LazyLock<std::sync::Mutex<SharedClosures>> =
 #[derive(Default)]
 struct SharedClosures {
     closures: rustc_hash::FxHashMap<ContentHash, std::sync::Weak<hirsel_core_ir::Closure>>,
-    /// Entries when dead ones were last dropped.
     pruned: usize,
 }
 
@@ -474,8 +444,6 @@ fn shared_closure(
     Some(std::sync::Arc::clone(decoded))
 }
 
-/// The blobs a part record's (`instance` false) or an instance record's
-/// payload names, which travel with it to a remote cache.
 pub(crate) fn blobs(payload: &[u8], instance: bool) -> Option<Vec<Bare>> {
     let (object, debug, defs) = match instance {
         true => self::instance(payload).map(|r| (r.object, r.debug, r.definitions))?,
@@ -520,7 +488,6 @@ pub(crate) fn load_debug_shared(
 mod tests {
     use super::*;
     use hirsel_core_ir::source::*;
-    /// Write each of the blobs `a` and `b` under the other's name.
     fn swap(store: &Store, a: Bare, b: Bare) {
         let (x, y) = (
             store.get_blob(a).unwrap().unwrap(),
@@ -529,14 +496,6 @@ mod tests {
         store.write_blob(a, &y).unwrap();
         store.write_blob(b, &x).unwrap();
     }
-    /// Law: a record, object blob or debug-row blob swapped for another
-    /// key's, or a blob whose bytes are damaged, is a miss: an object record
-    /// or instance record never reads through to bytes that are not the
-    /// ones it was published with, and publishing again makes it a hit.
-    /// Frames carry their key and schema; a blob's check travels in the
-    /// record that names it. Bug: a blob read that skipped the check (or a
-    /// record read that skipped the frame's key) would hand the linker the
-    /// other object's bytes.
     #[test]
     fn records_stored_under_each_others_names_are_misses() {
         let object = |bytes: &[u8]| NativeObject {
@@ -577,8 +536,6 @@ mod tests {
             let store = Store::cas(dir.path()).unwrap();
             (dir, store)
         };
-        // A pack's Mac binds every entry to its name, so only a write under
-        // a blob's name can put other bytes there.
         let kinds: [(&str, fn((Bare, Option<Bare>)) -> Bare); 2] = [
             ("object blob", |(o, _)| o),
             ("debug blob", |(_, d)| d.unwrap()),
@@ -595,7 +552,6 @@ mod tests {
             })
         };
         for (kind, part) in kinds {
-            // Object records: the link reads the object and debug rows.
             let (_dir, store) = fresh();
             let parts = |key, bytes: &[u8]| {
                 let object = object(bytes);
@@ -627,8 +583,6 @@ mod tests {
             );
             publish(&store, a, &object(b"a")).unwrap();
             assert!(load(&store, a).unwrap().is_some(), "object a rebuilt");
-            // Instance records: a hit names the object and debug rows, which
-            // the link reads through the record's checks.
             let (_dir, store) = fresh();
             let pa = publish_instance(&store, a, &object(b"a"), instance("a")).unwrap();
             let pb = publish_instance(&store, b, &object(b"b"), instance("b")).unwrap();
@@ -683,12 +637,6 @@ mod tests {
         }
     }
 
-    /// Law: decoded instance records that name one closure hold one copy of
-    /// it, and a record whose closure's rows are not the ones its hash names
-    /// is a miss even while the sound copy is held. A walk loads every
-    /// instance's record. Bug (Figments `packages/mcp`, 3.9 to 6.3 GB peak
-    /// at `-j1`): each record decoded its own copy of every closure, which
-    /// since closures state their signatures is most of a record.
     #[test]
     fn decoded_records_share_one_copy_of_each_closure() {
         use hirsel_core_layout::{Body, Carried, Field, FieldTy, Repr, Scalar, Shape};

@@ -45,7 +45,6 @@ fn unresolved_library_path_edits_name_existing_public_declarations() {
         assert_eq!(&fixed[start..start + replacement.len()], replacement);
     }
     assert!(fixes("time.unknown").is_empty());
-    // diagnostics.md: the qualifying member ranks before module-head corrections to a `len`.
     let alternatives = fixes("string.len");
     assert_eq!(alternatives.len(), 3);
     assert_eq!(alternatives[0].edits[0].text, "byte_len");
@@ -89,8 +88,6 @@ fn installed_library_candidate_carries_its_signature() {
     assert_eq!(image.decoded_bodies(), 0);
 }
 
-/// `source` with one fix of the machine format applied by the applier, which
-/// checks each edit's expected old text against `source`.
 fn apply_json_fix(source: &str, fix: &serde_json::Value) -> String {
     use crate::diagnostics::{Fix, apply};
     let fix: Fix = serde_json::from_value(fix.clone()).expect("machine fix");
@@ -175,7 +172,6 @@ mod call_repair_tests;
 
 #[test]
 fn own7_fixes_apply_and_compile_cleanly() {
-    // Missing `take` at a move parameter -> `safe`.
     let (fixed, rendered) = assert_fix_compiles(
         "fn eat(take xs: List[u64]) {}\nfn f(take xs: List[u64]) { eat(xs) }\n",
         "OWN-7",
@@ -184,7 +180,6 @@ fn own7_fixes_apply_and_compile_cleanly() {
     assert!(fixed.contains("eat(take xs)"), "got: {fixed}");
     assert!(rendered.contains("insert \"take \""), "got:\n{rendered}");
 
-    // Missing `mut` at a `mut` parameter on a writable place -> `safe`.
     let (fixed, rendered) = assert_fix_compiles(
         "fn f(mut xs: List[u64]) { list.clear(xs) }\n",
         "OWN-7",
@@ -193,7 +188,6 @@ fn own7_fixes_apply_and_compile_cleanly() {
     assert!(fixed.contains("list.clear(mut xs)"), "got: {fixed}");
     assert!(rendered.contains("insert \"mut \""), "got:\n{rendered}");
 
-    // Extra `mut` on a view parameter -> `safe` deletion.
     let (fixed, rendered) = assert_fix_compiles(
         "fn f(mut xs: List[u64]) -> u64 { list.len(mut xs) }\n",
         "OWN-7",
@@ -202,7 +196,6 @@ fn own7_fixes_apply_and_compile_cleanly() {
     assert!(fixed.contains("list.len(xs)"), "got: {fixed}");
     assert!(rendered.contains("delete "), "got:\n{rendered}");
 
-    // Missing `bytes` mark -> `safe`.
     let (fixed, _) = assert_fix_compiles(
         "fn reserve(bytes n: u64) {}\nfn f() { reserve(64) }\n",
         "OWN-7",
@@ -210,7 +203,6 @@ fn own7_fixes_apply_and_compile_cleanly() {
     );
     assert!(fixed.contains("reserve(bytes 64)"), "got: {fixed}");
 
-    // Moving a view parameter -> `maybe` fixes (both `take` param and `clone` work).
     let view_param_src = "fn f(s: String) -> String { s }\n";
     let (_, rows) = check_single_source(view_param_src);
     let fixes = rows[0]["fixes"].as_array().unwrap();
@@ -229,7 +221,6 @@ fn own7_fixes_apply_and_compile_cleanly() {
         );
     }
 
-    // Passing a record field to a `take` parameter must NOT suggest invalid `take m.items` (OWN-14).
     let (fixed, _) = assert_fix_compiles(
         "type Inbox { items: List[String] }\nfn eat(take xs: List[String]) {}\nfn f(m: Inbox) { eat(m.items) }\n",
         "OWN-7",
@@ -237,7 +228,6 @@ fn own7_fixes_apply_and_compile_cleanly() {
     );
     assert!(fixed.contains("eat(clone(m.items))"), "got: {fixed}");
 
-    // Missing `take` on a view parameter updates both parameter and argument (or clones).
     let (fixed, _) = assert_fix_compiles(
         "fn eat(take xs: List[u64]) {}\nfn f(xs: List[u64]) { eat(xs) }\n",
         "OWN-7",
@@ -248,7 +238,6 @@ fn own7_fixes_apply_and_compile_cleanly() {
         "got: {fixed}"
     );
 
-    // Missing `mut` on an immutable local updates both `let` and call argument.
     let (fixed, _) = assert_fix_compiles(
         "fn f() { let xs: List[u64] = list.new(); list.clear(xs) }\n",
         "OWN-7",
@@ -262,7 +251,6 @@ fn own7_fixes_apply_and_compile_cleanly() {
 
 #[test]
 fn own5_fixes_apply_and_compile_cleanly() {
-    // Use after move in `let`: `let t = s; s` -> `let t: String = clone(s); s`.
     let (fixed, rendered) = assert_fix_compiles(
         "fn g(take s: String) -> String { let t = s; s }\n",
         "OWN-5",
@@ -272,7 +260,6 @@ fn own5_fixes_apply_and_compile_cleanly() {
     assert!(rendered.contains("moved here:"), "got:\n{rendered}");
     assert!(rendered.contains("clone(s)"), "got:\n{rendered}");
 
-    // Use after move at a call site: `eat(take xs); list.len(xs)` -> `eat(clone(xs))`.
     let (fixed, _) = assert_fix_compiles(
         "fn eat(take xs: List[u64]) {}\nfn f(take xs: List[u64]) -> u64 { eat(take xs); list.len(xs) }\n",
         "OWN-5",
@@ -280,7 +267,6 @@ fn own5_fixes_apply_and_compile_cleanly() {
     );
     assert!(fixed.contains("eat(clone(xs))"), "got: {fixed}");
 
-    // Use after move where later use is only a read offers both `clone` and `view`.
     let read_after_move = "fn f(take s: String) -> u64 { let t = s; string.byte_len(s) }\n";
     let (_, rows) = check_single_source(read_after_move);
     let fixes = rows[0]["fixes"].as_array().unwrap();
@@ -295,7 +281,6 @@ fn own5_fixes_apply_and_compile_cleanly() {
         );
     }
 
-    // Immutable local lent `mut` -> `safe` insertion of `mut ` in `let`.
     let (fixed, _) = assert_fix_compiles(
         "fn f() { let xs: List[u64] = list.new(); list.push(mut xs, 1) }\n",
         "OWN-5",
@@ -303,7 +288,6 @@ fn own5_fixes_apply_and_compile_cleanly() {
     );
     assert!(fixed.contains("let mut xs: List[u64]"), "got: {fixed}");
 
-    // View parameter lent `mut` -> `maybe` insertion of `mut ` on parameter.
     let (fixed, _) = assert_fix_compiles(
         "fn f(xs: List[u64]) { list.clear(mut xs) }\n",
         "OWN-5",
@@ -314,7 +298,6 @@ fn own5_fixes_apply_and_compile_cleanly() {
 
 #[test]
 fn own10_fixes_apply_and_compile_cleanly() {
-    // View freezes mutation (unused view after mutation): scope-limiting block AND clone both compile.
     let source = "type Inbox { items: List[String] }\n\
                   fn h(mut m: Inbox) {\n\
                     let items = view m.items\n\
@@ -341,7 +324,6 @@ fn own10_fixes_apply_and_compile_cleanly() {
     assert!(rendered.contains("viewed here:"), "got:\n{rendered}");
     assert!(rendered.contains("insert \"{ \""), "got:\n{rendered}");
 
-    // When the viewed binding IS used after the mutation, do not break scope; emit `clone` fix.
     let used_after = "type Inbox { items: List[String] }\n\
                       fn h(mut m: Inbox) -> u64 {\n\
                         let items = view m.items\n\
@@ -354,7 +336,6 @@ fn own10_fixes_apply_and_compile_cleanly() {
         "got: {fixed}"
     );
 
-    // Same-line semicolon-separated `view` freezing a tail move.
     let (fixed, _) = assert_fix_compiles(
         "type Inbox { items: List[String] }\nfn f(take m: Inbox) -> Inbox { let v = view m.items; m }\n",
         "OWN-10",
@@ -368,7 +349,6 @@ fn own10_fixes_apply_and_compile_cleanly() {
 
 #[test]
 fn cap1_fixes_apply_and_compile_cleanly() {
-    // Empty parameter list: inserts `c: Clock` and passes `c`.
     let (fixed, rendered) =
         assert_fix_compiles("fn stamp() -> u64 { host.mono_ns() }\n", "CAP-1", "maybe");
     assert_eq!(fixed, "fn stamp(c: Clock) -> u64 { host.mono_ns(c) }\n");
@@ -377,7 +357,6 @@ fn cap1_fixes_apply_and_compile_cleanly() {
         "got:\n{rendered}"
     );
 
-    // Non-empty parameter list + name collision (`c` already taken): picks `clock` and adds `, `.
     let (fixed, _) = assert_fix_compiles(
         "fn stamp(c: u64) -> u64 { c + host.mono_ns() }\n",
         "CAP-1",
@@ -388,7 +367,6 @@ fn cap1_fixes_apply_and_compile_cleanly() {
         "fn stamp(c: u64, clock: Clock) -> u64 { c + host.mono_ns(clock) }\n"
     );
 
-    // Enclosing function already has `Clock`: passes existing parameter without duplicating it.
     let (fixed, _) = assert_fix_compiles(
         "fn stamp(clk: Clock) -> u64 { host.mono_ns() }\n",
         "CAP-1",
@@ -396,7 +374,6 @@ fn cap1_fixes_apply_and_compile_cleanly() {
     );
     assert_eq!(fixed, "fn stamp(clk: Clock) -> u64 { host.mono_ns(clk) }\n");
 
-    // Helper function requiring `Dir` as trailing argument after an existing argument.
     let (fixed, _) = assert_fix_compiles(
         "fn touch(p: String, d: Dir) -> Result[HostFile, IoError] waits { host.open(d, p, Read) }\n\
          fn run_touch(p: String) -> Result[HostFile, IoError] waits { touch(p) }\n",
@@ -408,7 +385,6 @@ fn cap1_fixes_apply_and_compile_cleanly() {
         "got: {fixed}"
     );
 
-    // Missing `Net` and `Env` capabilities insert idiomatic `net: Net` / `env: Env`.
     let (fixed, _) = assert_fix_compiles(
         "fn open_port(n: Net) {}\nfn start() { open_port() }\n",
         "CAP-1",
@@ -431,31 +407,25 @@ fn cap1_fixes_apply_and_compile_cleanly() {
 
 #[test]
 fn lang11_untyped_literal_fixes_apply_and_compile_cleanly() {
-    // Plain `let n = 7` -> annotates `: u64` (and `: i64` as alternative).
     let let_src = "fn f() -> u64 { let n = 7; n }\n";
     let (fixed, rendered) = assert_fix_compiles(let_src, "LANG-11", "maybe");
     assert_eq!(fixed, "fn f() -> u64 { let n: u64 = 7; n }\n");
     assert!(rendered.contains("insert \": u64\""), "got:\n{rendered}");
 
-    // Return-type hint (`u8`) picks `: u8` first so the function compiles cleanly!
     let (fixed, _) =
         assert_fix_compiles("fn f() -> u8 {\n  let x = 1\n  x\n}\n", "LANG-11", "maybe");
     assert!(fixed.contains("let x: u8 = 1"), "got: {fixed}");
 
-    // Negated integer literal picks signed `: i64` (never invalid `: u64`).
     let (fixed, _) = assert_fix_compiles("fn f() { let n = -7; let _ = n }\n", "LANG-11", "maybe");
     assert!(fixed.contains("let n: i64 = -7"), "got: {fixed}");
 
-    // Float literal picks `: f64`.
     let (fixed, _) =
         assert_fix_compiles("fn f() { let x = 3.14; let _ = x }\n", "LANG-11", "maybe");
     assert!(fixed.contains("let x: f64 = 3.14"), "got: {fixed}");
 
-    // Literal comparison operand `1 < 2` suffixes the literal `1u64 < 2`.
     let (fixed, _) = assert_fix_compiles("fn g() -> bool { 1 < 2 }\n", "LANG-11", "maybe");
     assert_eq!(fixed, "fn g() -> bool { 1u64 < 2 }\n");
 
-    // Generic call literal argument `id(7)` suffixes `id(7u64)`.
     let (fixed, _) = assert_fix_compiles(
         "fn id[T](take x: T) -> T { x }\nfn g() { let _ = id(7) }\n",
         "LANG-11",
@@ -466,7 +436,6 @@ fn lang11_untyped_literal_fixes_apply_and_compile_cleanly() {
 
 #[test]
 fn ds_learnings_refusals_name_their_fix_and_the_fix_compiles() {
-    // LANG-12: in arithmetic only the literal operand types the call; alone, the `let` does.
     let (fixed, nested_rendered) = assert_fix_compiles(
         "fn f(i: u32) -> u64 { let j = 8 + int.widen(i); j }\n",
         "LANG-12",
@@ -566,7 +535,6 @@ fn ds_learnings_refusals_name_their_fix_and_the_fix_compiles() {
         );
     }
 
-    // LANG-21: a shift count has the shifted value's type.
     let (fixed, rendered) = assert_fix_compiles(
         "fn f(x: u64, s: u32) -> u64 { x >> s }\n",
         "LANG-21",
@@ -578,7 +546,6 @@ fn ds_learnings_refusals_name_their_fix_and_the_fix_compiles() {
         "got:\n{rendered}"
     );
 
-    // LANG-17: `mut` in a `let` pattern is not a mutable binding.
     let (fixed, rendered) = assert_fix_compiles(
         "fn pair() -> (u64, u64) { (1u64, 2u64) }\n\
          fn f() -> u64 { let (mut a, b) = pair(); a += b; a }\n",
@@ -595,7 +562,6 @@ fn ds_learnings_refusals_name_their_fix_and_the_fix_compiles() {
         "got:\n{rendered}"
     );
 
-    // LANG-5: a two-key order as a block-ending `if` subject.
     let (fixed, rendered) = assert_fix_compiles(
         "fn f(a: u64, b: u64, c: u64, d: u64) -> u64 {\n\
          \x20 if if a != b { a < b } else { c < d } { 1u64 } else { 2u64 }\n}\n",
@@ -822,7 +788,6 @@ fn literal() -> u64 { let n = 7; n }
             row.message
         );
     }
-    // Verify request_record accepts the answer and disk-cached checks return identical fixes.
     assert!(
         crate::request_record::Value::of(crate::request_record::Answer {
             product: &product,

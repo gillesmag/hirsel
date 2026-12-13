@@ -100,7 +100,6 @@ fn fixed_scalar(schema: &Schema) -> Option<(&'static str, u8)> {
     })
 }
 
-/// How the frame package spells a definition of the subject package.
 fn spelled(path: &DefPath) -> String {
     let path = &path.0;
     let short = hirsel_core_resolve::short_name(&path.package.name);
@@ -125,8 +124,6 @@ fn adapter(out: &mut String, id: usize, entry: &str, export: &ComputeExport, sta
     let mut types = Vec::new();
     let state = state.unwrap_or_default();
     let transport = "input: Bytes, max: u64, mut output: Bytes, mut detail: u64";
-    // What `invoke` takes after the transport, what the raw entry takes, and
-    // what the raw entry passes on.
     let (held, slot, lend) = match export.role {
         Role::Call => (String::new(), String::new(), ""),
         Role::Open => (
@@ -195,7 +192,6 @@ fn adapter(out: &mut String, id: usize, entry: &str, export: &ComputeExport, sta
         .unwrap();
     }
     let fallible = export.role == Role::Open && export.result.root().get(0) != Some(&0.into());
-    // The type `f` returns, the type whose bytes cross back, and the encoding.
     let (result, crossing, write) = if export.role == Role::Open {
         let keep = "state = list.with_capacity(1)
             list.push(mut state, take made)";
@@ -296,8 +292,6 @@ pub fn {entry}_identity() -> Inline[u8, 80] {{
     .unwrap();
 }
 
-/// The native twin of the instance: `main` runs one trace of frames against
-/// one state, which it owns for the whole trace.
 fn runner(out: &mut String, exports: &[ComputeExport], state: Option<&str>) {
     let transport = "id: u32, input: Bytes, max: u64, mut output: Bytes, mut detail: u64";
     let stop = "        _ => fail(\"invalid native compute export ID\"),\n    }\n}\n";

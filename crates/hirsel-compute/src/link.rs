@@ -1,6 +1,6 @@
-//! The compute link (V2 W3, W4, P1-P7, K2): a closed module lowered through
-//! LLVM, one object per partition and the closing unit last, linked with the
-//! kit's runtime archive and admitted by S1 and S2.
+//! The compute link: a closed module lowered through LLVM, one object per
+//! partition and the closing unit last, linked with the kit's runtime archive
+//! and admitted by the C and engine stack bounds.
 use super::attribution::{self, RetainedSymbol};
 use hirsel_core_ids::ContentHash;
 use hirsel_core_ir::{CodeRow, FuncId, Identity, Module, code_addresses, code_revision};
@@ -134,7 +134,7 @@ impl ComputeKit {
                 directory.display()
             )));
         }
-        // V2 R3: the kit's runtime was built for exactly this compiler's surface.
+        // The kit's runtime was built for exactly this compiler's surface.
         let surface = Self::contained_input(&root, "compute-rt.json")?;
         let digest = |bytes: &[u8]| <sha2::Sha256 as sha2::Digest>::digest(bytes);
         if digest(&std::fs::read(&surface)?)
@@ -174,7 +174,7 @@ impl ComputeKit {
         Self::contained_input(&self.prefix, name)
     }
 
-    /// K3: the runtime archive, the linker and the linker's library.
+    /// The runtime archive, the linker and the linker's library.
     pub fn identity(
         &self,
         linker: &str,
@@ -200,8 +200,8 @@ macro_rules! c_stack_bytes {
 const C_STACK_BYTES: u32 = c_stack_bytes!();
 const _: () = assert!(C_STACK_BYTES == hirsel_core_contained::compile::C_STACK_BYTES);
 
-/// K2: the link of every compute module. Partition objects are compiled
-/// already (W13), so the link runs no LTO.
+/// The link of every compute module. Partition objects are compiled already,
+/// so the link runs no LTO.
 pub const LINK_PROFILE: &[&str] = &[
     "--no-entry",
     "--gc-sections",
@@ -296,12 +296,10 @@ fn execute_link(
     Ok(())
 }
 
-/// Where a link finds the objects it compiled before (V2 P7).
+/// Where a link finds the objects it compiled before.
 #[derive(Clone, Copy)]
 pub enum ObjectCache<'a> {
-    /// A harness's objects, held for the run.
     Memory(&'a Mutex<BTreeMap<ContentHash, Vec<u8>>>),
-    /// The build's content store.
     Store(&'a hirsel_store::Store),
 }
 
@@ -333,11 +331,11 @@ pub struct ModuleBuild<'a> {
     /// The partitions constructed and compiled at once.
     pub workers: usize,
     /// The identity of the compiler that lowers the module, which every
-    /// object's key names (P2).
+    /// object's key names.
     pub compiler: ContentHash,
-    /// Objects by key: a held key is not compiled again (P7).
+    /// Objects by key: a held key is not compiled again.
     pub cache: Option<ObjectCache<'a>>,
-    /// Every resource drop records the G1 cleanup trace; product builds
+    /// Every resource drop records the cleanup trace; product builds
     /// carry none.
     pub trace: bool,
 }
@@ -356,7 +354,7 @@ impl ModuleBuild<'_> {
     }
 }
 
-/// A linked module that S1 and S2 admitted, and the objects it linked, in
+/// A linked and stack-admitted module, and the objects it linked, in
 /// link order.
 pub struct ModuleLink {
     pub wasm: Vec<u8>,
@@ -364,7 +362,7 @@ pub struct ModuleLink {
     pub lowered: BTreeSet<FuncId>,
     /// Where a harness reads what a call left in memory and its cleanup trace.
     pub observe: Observe,
-    /// S4: each D function's proven engine depth beside the classifier's W2.3
+    /// Each D function's proven engine depth beside the classifier's
     /// estimate, for the functions the classifier estimated.
     pub depths: Vec<EngineDepth>,
     /// Each object's key; the closing unit's is last.
@@ -428,7 +426,7 @@ pub fn link_module(
     )
 }
 
-/// Whether any function of `module` is F (W2).
+/// Whether any function of `module` is F.
 pub fn has_f(module: &Module) -> bool {
     compute::has_f(module)
 }
@@ -514,7 +512,7 @@ pub fn link(
     let lowered = compute::lowered(&input);
     let dir = tempfile::tempdir()?;
     // Each object is written as it is made, so a build holds no more than
-    // its workers' objects (P3).
+    // its workers' objects.
     let objects = hirsel_llvm_lazy::lower_compute(
         &input,
         build.bound,
@@ -606,7 +604,6 @@ pub fn link(
     };
     let functions = attribution::Functions::new(module);
     let refused = |refusal| io::Error::other(stack_refusal(refusal, &names, module, &functions));
-    // S1 on the machine stack, then S2 on the engine's.
     graph.deepest(abort(&names)).map_err(refused)?;
     let engine = graph.engine(abort(&names)).map_err(refused)?;
     let estimate = compute::classify::classify(module, compute::g0_options()).depth;
@@ -640,7 +637,7 @@ pub fn link(
 const ABORT_DEPTH: u32 = 6;
 
 /// The one recursion a compute module may hold: the runtime abort renderer,
-/// which stops at [`ABORT_DEPTH`] levels. No D function recurses (W2).
+/// which stops at [`ABORT_DEPTH`] levels. No D function recurses.
 fn abort(names: &[String]) -> impl Fn(&[u32]) -> Option<u32> + '_ {
     |members: &[u32]| {
         members
@@ -650,7 +647,6 @@ fn abort(names: &[String]) -> impl Fn(&[u32]) -> Option<u32> + '_ {
     }
 }
 
-/// Name a refused stack path in the words of the program that grew it.
 fn stack_refusal(
     refusal: hirsel_core_contained::compile::StackRefusal,
     names: &[String],

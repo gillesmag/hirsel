@@ -7,7 +7,6 @@ use hirsel_core_ir::{Identity, InstanceId, Module, Scalar, SigId, TypeId};
 use hirsel_core_layout::{Carried, FieldTy, Repr, TypeRef};
 use std::collections::BTreeMap;
 
-/// `source` as module `main` of an app over the bundled core and std.
 fn check(source: &str, dir: &Path, driver: &mut Driver) -> Arc<CheckProduct> {
     let app = dir.join("app");
     std::fs::create_dir_all(&app).unwrap();
@@ -24,7 +23,6 @@ fn check(source: &str, dir: &Path, driver: &mut Driver) -> Arc<CheckProduct> {
     );
     product
 }
-/// Every instance `root` reaches, with its materialised module's IR hash.
 fn snapshot(product: &CheckProduct, root: &str) -> BTreeMap<Identity, ContentHash> {
     let reached = product
         .reachable(&DefPath::from_full(root).unwrap(), Limit::fixed(256))
@@ -52,8 +50,6 @@ fn row(module: &Module, name: impl Fn(&str) -> bool) -> TypeId {
             .unwrap_or_else(|| panic!("no such row in {names:?}")) as u32,
     )
 }
-/// `closure` imported into a module that already numbers other rows: its root's
-/// closure there.
 fn imported(identity: &Identity, closure: &hirsel_core_ir::Closure) -> hirsel_core_ir::Closure {
     let mut module = Module::default();
     for i in 0..5 {
@@ -90,13 +86,6 @@ type Outer { g: Guard[u64], p: Probe, b: Box[Probe], c: Option[char], s: String 
 fn keep[T](take x: T) -> T { x }\n\
 fn root(take x: Outer) -> Outer { keep(take x) }\n";
 
-/// Field sensitivity at both boundaries, and renumbering. Law: two rows that differ
-/// in one layout-read field (grant, repr, carried, held, a hook's type argument, a
-/// hook's `dest`, a holder's encoding, a niche-bearing field) are two types: their
-/// closures' hashes differ, and so do the identities of the instance they argue;
-/// and each closure, imported into a module that numbers its rows otherwise, is the
-/// same closure there. Oracle: the rule that a closure is the type (ir.rs,
-/// `Closure`), applied to rows that differ only where stated.
 #[test]
 fn closure_rows_differ_in_every_layout_field_and_import_unchanged() {
     let dir = tempfile::tempdir().unwrap();
@@ -221,7 +210,6 @@ fn closure_rows_differ_in_every_layout_field_and_import_unchanged() {
         assert_eq!(imported(&identity, &edited), edited, "{field}: import");
     }
 }
-/// The first field of row `ty` that `edit` rewrites, rewritten.
 fn edit_field(module: &mut Module, ty: TypeId, edit: impl Fn(&FieldTy) -> Option<FieldTy>) {
     let fields: Vec<&mut hirsel_core_layout::Field> =
         match &mut std::sync::Arc::make_mut(&mut module.types[ty.index()]).body {
@@ -239,9 +227,6 @@ fn edit_field(module: &mut Module, ty: TypeId, edit: impl Fn(&FieldTy) -> Option
     panic!("no field to edit");
 }
 
-/// Renumbering at the producer. Law: the instance a program argues with a type has
-/// one identity however the program orders its declarations and whatever unrelated
-/// rows lowering numbers first. Oracle: the two programs declare the same types.
 #[test]
 fn reordered_declarations_argue_the_same_identities() {
     let dir = tempfile::tempdir().unwrap();
@@ -270,9 +255,6 @@ fn reordered_declarations_argue_the_same_identities() {
     assert_eq!(ids(&first), ids(&second));
 }
 
-/// `R[u64]`: a generic resource's finalizer is the instance of its own arguments.
-/// Law: `Guard[u64]`'s finalizer is `Guard` at `u64`, in the module and in the
-/// closure, and the build reaches that instance. Oracle: the source's `Guard[u64]`.
 #[test]
 fn a_generic_finalizer_binds_its_scalar_argument() {
     let dir = tempfile::tempdir().unwrap();
@@ -308,8 +290,6 @@ fn a_generic_finalizer_binds_its_scalar_argument() {
     assert!(keys.contains(&expect), "{keys:?}");
 }
 
-/// PROG-5 and PROG-10. The template `hold[T]` uses `Guard[T]` with a finalizer,
-/// but `root` only calls `hold[u64]`. Reached instances retain concrete rows.
 #[test]
 fn a_hook_at_a_rigid_parameter_is_not_reached() {
     let dir = tempfile::tempdir().unwrap();
@@ -357,15 +337,8 @@ type Outer { i: Inner, n: u64 }\n\
 fn keep[T](take x: T) -> T { x }\n\
 fn root(take x: Outer) -> u64 { let y = keep(take x); y.n }\n";
 
-/// The retained universe (975). Law: in one resident driver, with product A
-/// retained, a nested field edited at the same path builds B exactly as a fresh
-/// driver does; then rebuilding A builds it exactly as fresh, and the retained A is
-/// unchanged. Oracle: a fresh driver over a fresh store. Red if any closure, row or
-/// instance memo outlived its request keyed by a name or a row number.
 #[test]
 fn a_resident_driver_builds_each_universe_like_a_fresh_one() {
-    // Each fresh product is built on a thread of its own, so nothing the process
-    // keeps per thread reaches it.
     let fresh = |source: &str| {
         let source = source.to_owned();
         std::thread::spawn(move || {
@@ -507,9 +480,6 @@ const CODEC_BODIES: [&str; 8] = [
     "fn eight(m: Option[u8], x: List[u8]) -> u64 { let _: std.codec.Codec[Option[u8]] = std.codec.of(); let _: std.codec.Codec[List[u8]] = std.codec.of(); let _: std.codec.Codec[(u8, u64)] = std.codec.of(); 8u64 }\n",
 ];
 
-/// A shared physical row must keep its shape, hooks and local operands when the
-/// function is checked among other users of the row. Each function checked
-/// alone supplies the reference, including its body-local template.
 #[test]
 fn shared_row_recipes_keep_the_body_local_shape() {
     let open = [
@@ -550,10 +520,6 @@ fn shared_row_recipes_keep_the_body_local_shape() {
     assert!(hooked, "fixture did not reach a codec hook");
 }
 
-/// One instance, two callers. Law: an instance's module is a function of its
-/// identity, so `keep` at `List[String]` is one IR whether its argument row was
-/// substituted from a generic caller's `List[T]` or built for a caller that names
-/// `List[String]`. Oracle: both programs argue `keep` with the same type.
 #[test]
 fn a_substituted_argument_row_is_the_row_built_for_its_type() {
     const KEEP: &str = "fn keep[C](x: C) -> u64 { 1u64 }\n";
@@ -737,8 +703,6 @@ fn check_two_file_app(
     (product, entry)
 }
 
-/// After clearing materialisation, warm edits must reuse unchanged instances
-/// and release units and match a cold driver's closure and durable Place root.
 #[test]
 fn incremental_recipe_walk_and_place_publication_match_fresh_across_edits() {
     // DevRequest changes process-wide compiler mode and working-set ownership.
@@ -864,9 +828,6 @@ fn main() -> Result[(), ()] {
         }
     }
 
-    // Durable pack-chunk miss with warm RecipeWalk + ReleaseTable: forces
-    // deferred body materialization (`materialize_from_walk`) for every skipped
-    // instance, and the resulting recipe must still admit cleanly.
     let (cold_instances, cold_root) = cold_publish(&main_line_shift, helper_base);
     let fresh_store = crate::code_store::CodeStore::new(warm_dir.path().join("fresh-code"));
     {
@@ -896,7 +857,6 @@ fn main() -> Result[(), ()] {
         drop(dev);
     }
 
-    // Refusal followed by recovery must keep warm == cold exact.
     {
         let dev = crate::working_sets::DevRequest::begin();
         let (bad, entry) =
@@ -923,8 +883,6 @@ fn main() -> Result[(), ()] {
     }
 }
 
-/// Test closures and law sites must match cold results for both full and
-/// partial reuse of the previous recipe walk.
 #[test]
 fn warm_recipe_walk_retained_test_closure_and_law_sites_match_cold() {
     let dir = tempfile::tempdir().unwrap();

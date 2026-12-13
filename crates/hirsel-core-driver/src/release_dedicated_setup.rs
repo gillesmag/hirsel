@@ -53,7 +53,6 @@ pub(super) fn dedicated_setup(
         "hirsel.release-codegen.v2",
         &(
             std.map(|std| std.key),
-            // The bodies the program imports shape its code.
             std.and_then(StdSide::lent_key),
             (emitter, optimised.then_some(options.instance_limit)),
             tools.environment,

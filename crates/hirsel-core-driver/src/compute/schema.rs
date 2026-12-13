@@ -5,11 +5,8 @@ use hirsel_core_layout::Scalar;
 use hirsel_core_materialize::Resolver;
 use serde_json::{Value, json};
 
-/// A nominal boundary type with no `codec` declaration: no structural
-/// encoding is guessed for it.
 const NOT_CODEC: &str = "is not declared codec";
 
-/// A boundary type's schema refusal after the parameter's or result's name.
 pub(super) fn refused(name: &str, why: &str) -> String {
     if why == NOT_CODEC {
         format!("{name} {why}")

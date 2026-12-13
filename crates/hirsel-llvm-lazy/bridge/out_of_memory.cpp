@@ -9,7 +9,7 @@ using Handler = void (*)(const char *reason);
 Handler handler = nullptr;
 void bad_alloc(void *, const char *reason, bool) { handler(reason); }
 void new_failed() { handler("operator new failed"); }
-} // namespace
+}
 
 // `handler` does not return. Installed once, before any LLVM work.
 extern "C" __attribute__((visibility("default"))) void hirsel_llvm_out_of_memory_v1(Handler h) {
@@ -18,5 +18,4 @@ extern "C" __attribute__((visibility("default"))) void hirsel_llvm_out_of_memory
     std::set_new_handler(new_failed);
 }
 
-// The engine's and builder's own buffers fail the same way.
 extern "C" [[noreturn]] void hirsel_llvm_allocation_failed(const char *what) { llvm::report_bad_alloc_error(what); }

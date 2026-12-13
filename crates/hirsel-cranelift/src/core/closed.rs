@@ -1,4 +1,4 @@
-//! The closed sequence instructions and `exchange` (normal form 11). A sequence
+//! The closed sequence instructions and `exchange`. A sequence
 //! carrier's header holds data, length and capacity at words 0, 1 and 2; a columns
 //! carrier's scatters and gathers a row across its columns; a map carrier's holds
 //! its entries, `slots` and capacity there, and its elements are entries, of which
@@ -15,13 +15,11 @@ enum CarrierShape {
     },
     Columns {
         row_size: u64,
-        /// `(field_offset_in_row, column_stride)` for each column.
         parts: Vec<(u64, u64)>,
     },
 }
 
 impl Function<'_, '_, '_> {
-    /// Lower `seq.push`, `seq.pop`, `seq.truncate` or `exchange`.
     pub(super) fn closed(&mut self, inst: &Inst) -> Result<()> {
         match *inst {
             Inst::SeqPush { carrier, from } => {
@@ -97,7 +95,6 @@ impl Function<'_, '_, '_> {
         Ok(())
     }
 
-    /// The element layout of the sequence, columns or map carrier at `carrier`.
     fn carrier_shape(&self, carrier: c::AddressId) -> CarrierShape {
         let place = self.body.addresses[carrier.index()].ty;
         match c::closed_edge(&self.input.types, place) {
@@ -146,7 +143,6 @@ impl Function<'_, '_, '_> {
         }
     }
 
-    /// Column base addresses of a `Columns` block of capacity `cap`.
     fn column_bases(&mut self, data: Value, cap: Value, parts: &[(u64, u64)]) -> Vec<Value> {
         let mut bases = Vec::with_capacity(parts.len());
         let mut base = data;
@@ -162,7 +158,6 @@ impl Function<'_, '_, '_> {
         bases
     }
 
-    /// Scatter row at `from` into row `index` of each column.
     fn scatter_columns(
         &mut self,
         bases: &[Value],
@@ -186,7 +181,6 @@ impl Function<'_, '_, '_> {
         Ok(())
     }
 
-    /// Gather row `index` of each column into row place `to`.
     fn gather_columns(
         &mut self,
         bases: &[Value],
@@ -210,14 +204,12 @@ impl Function<'_, '_, '_> {
         Ok(())
     }
 
-    /// The address of element `index` of the carrier whose header is at `at`.
     fn element_at(&mut self, at: Value, index: Value, stride: u64) -> Value {
         let data = self.load_word(at, 0);
         let off = self.b.ins().imul_imm_s(index, stride as i64);
         self.b.ins().iadd(data, off)
     }
 
-    /// Copy `bytes` bytes between two places that do not overlap.
     fn copy_bytes(&mut self, to: Value, from: Value, bytes: u64) -> Result<()> {
         let n = self.b.ins().iconst(types::I64, bytes as i64);
         if !self.small_copy(to, from, n) {

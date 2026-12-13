@@ -276,8 +276,6 @@ fn assert_retired_frames(harness: &Harness) {
         AdmissionError::Unsupported("code frame version")
     ));
 
-    // An annex of version 8, whose sites held their file's digest: the
-    // recipe's source rows hold it now, so the old annex is refused.
     let mut annexed = Fixture::new("entry");
     let entry = annexed.body("entry", "()", "", "return");
     let mut old = annexed
@@ -338,8 +336,6 @@ fn assert_retired_frames(harness: &Harness) {
     }
 }
 
-// V-09: a recipe read back from a code store is refused by the caller's recipe byte
-// limit and decoded under its decode budget, never with an unlimited payer.
 #[test]
 fn stored_recipe_reads_within_the_admission_limits() {
     let harness = Harness::new(LARGE);
@@ -368,8 +364,6 @@ fn stored_recipe_reads_within_the_admission_limits() {
     crate::code_admission::read_stored_recipe(&store, root, &limits()).unwrap();
 }
 
-// 9389b + 9389f: an assembly record re-reads its recipe within the length and decode size
-// admission recorded, so a stored recipe over either bound is refused, not decoded unbounded.
 #[test]
 fn recorded_recipe_reads_within_its_listed_length() {
     use hirsel_core_ir::release_recipe::ObjectRef;
@@ -414,10 +408,6 @@ fn recorded_recipe_reads_within_its_listed_length() {
         .unwrap();
 }
 
-// 9389e + 9389f: the admission envelope governs new admissions only (launch.md), so a
-// recipe admitted earlier still re-reads after the operator lowers `admission.decoded_bytes`
-// below its decode: the record's own admitted `decoded_bytes` bounds the re-read, not the
-// current setting.
 #[test]
 fn admitted_recipe_rereads_after_the_envelope_is_lowered() {
     use hirsel_core_ir::release_recipe::ObjectRef;
@@ -541,8 +531,6 @@ fn registered_with_limits(
     })
 }
 
-/// Drive the runtime socket twice with the same pack, then repack one changed
-/// byte. Dropping each release also drops its assembly input between requests.
 #[test]
 fn runtime_reuses_wf_for_authenticated_packed_bodies() {
     fn packed(literal: u8) -> (Fixture, Vec<u8>) {
@@ -704,8 +692,6 @@ fn runtime_pack_workers_preserve_cumulative_edges_and_verdicts() {
             },
         )
     };
-    // The group consumes one edge. The entry needs the other, even
-    // when an even division between the packs would give it zero.
     let passes = Verdicts::new(COMPILER);
     assert_eq!(check(&passes, 2).unwrap(), 2);
     assert_eq!(check(&passes, 2).unwrap(), 0);

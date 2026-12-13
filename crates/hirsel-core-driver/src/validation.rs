@@ -52,8 +52,6 @@ impl SourceMap {
 }
 
 impl CheckProduct {
-    /// Admit the code checking evaluates or attaches: each computed constant
-    /// (LANG-20) and each validation hook, whose artifact is recorded.
     pub(crate) fn admit_checked_code(
         &mut self,
         constants: &[(DefPath, hirsel_core_resolve::Site)],
@@ -70,8 +68,6 @@ impl CheckProduct {
         Ok(())
     }
 
-    /// Admit each hook's code and record its artifact. A hook whose code a
-    /// body refusal already reports adds no refusal of its own.
     fn validation(
         &self,
         hooks: &[ValidationHook],
@@ -161,7 +157,7 @@ impl CheckProduct {
     /// Like [`eval_code`], optionally admitting local `isolate` and sub-budget
     /// (`bound bytes`/`bound steps`/`byte_grant`) scopes for `hirsel dev replay`
     /// executing package `store` schemas/transactions against `DeskHost`.
-    /// `Stop::Run(PureStop::*)` (all root/host caps) remains uncatchable (Law E-L2).
+    /// `Stop::Run(PureStop::*)` (all root/host caps) remains uncatchable.
     pub fn eval_code_with_scopes(
         &self,
         entry: &DefPath,
@@ -227,8 +223,6 @@ impl CheckProduct {
         }
     }
 
-    /// The code address of `hook`'s closure on `target`, once every function
-    /// it reaches is admitted, with its joined module and entry.
     fn validation_code(
         &self,
         hook: &DefPath,
@@ -240,7 +234,6 @@ impl CheckProduct {
         Ok((address, module, entry))
     }
 
-    /// The closed module of `function` on `target`, and its code address.
     fn joined(
         &self,
         function: &DefPath,
@@ -277,7 +270,6 @@ impl CheckProduct {
         Ok((address, module, entry))
     }
 
-    /// The closure hash and row of `core.String` in `module`, if it reaches it.
     fn string_row(module: &Module) -> Option<(ContentHash, usize)> {
         module
             .types
@@ -286,9 +278,6 @@ impl CheckProduct {
             .map(|i| (module.closure(hirsel_core_ir::TypeId(i as u32)).hash, i))
     }
 
-    /// The rule image a witness's [`RULES`] constant names on `target`: each
-    /// hook's closed module with its constants bound, in plan order. Its
-    /// address follows the hooks' artifact identities.
     pub(crate) fn rule_image(&self, path: &DefPath, target: Target) -> Rules {
         let entries = path.0.name.strip_prefix(RULES).expect("a rules constant");
         let mut digests = Vec::new();
@@ -367,7 +356,6 @@ impl CheckProduct {
 pub const RULES: &str = "#rules:";
 const RULES_DOMAIN: &str = "hirsel validation rules";
 
-/// A rule image on one target, or why it is refused.
 pub(crate) struct Rules {
     pub address: Option<ContentHash>,
     pub value: Result<(hirsel_core_ir::StaticValue, ContentHash), String>,
@@ -384,8 +372,6 @@ impl Rules {
     }
 }
 
-/// A hook's artifact identity: its code address with the report ABI, the cost
-/// schedule and the validated type.
 fn artifact_digest(ty: &str, code: ContentHash) -> ContentHash {
     ContentHash::of_parts(
         ARTIFACT_DOMAIN,
@@ -409,10 +395,7 @@ pub enum EvaluateRefused {
 }
 
 enum Refused {
-    /// The closed call graph reaches something a hook may not: the cause.
     Code(String),
-    /// A body the code reaches is refused or unbuilt, which is reported there:
-    /// why the closed module could not be formed.
     Elsewhere(String),
 }
 
@@ -504,7 +487,6 @@ fn admit_with_scopes(
         for call in &body.calls {
             match call.callee {
                 Callee::Direct(g) => members.push(g),
-                // Its target is a member: see above.
                 Callee::Indirect(_) | Callee::Closure(_) => {}
                 Callee::PackExport(_) => {
                     return Err(refuse(&parent, "it calls a pack export".into()));
@@ -542,7 +524,6 @@ fn admit_with_scopes(
     Ok(())
 }
 
-/// Why a hook may not reach runtime operation `op`, if it may not.
 fn refused_operation(op: RtOp, allow_scopes: bool) -> Option<&'static str> {
     Some(match op {
         RtOp::Host(_) => "a host operation",

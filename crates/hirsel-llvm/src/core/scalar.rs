@@ -9,7 +9,6 @@ pub(super) trait Scalars: Build {
     fn numeric(&mut self, v: ValueId) -> Value;
     fn put(&mut self, v: ValueId, x: &Value);
     fn fail_if(&mut self, flag: &Value, fail: Option<BlockId>, cause: u8) -> Result<()>;
-    /// The value's constant, where known.
     fn constant(&self, v: ValueId) -> Option<u64>;
 
     /// Puts whether `x` is in range for the narrower integer `to` in `flag`,
@@ -35,7 +34,6 @@ pub(super) trait Scalars: Build {
         // The extended value, so a signed source widened by a narrow keeps its sign.
         self.cast(Cast::Trunc, &i128, &wide, &ty(to))
     }
-    /// Checked multiplication: the wrapped product and its overflow flag.
     fn checked_mul(&mut self, t: Ty, a: &Value, b: &Value) -> (Value, Value) {
         let tt = ty(t);
         let sign = if t.int().unwrap().0 { "s" } else { "u" };
@@ -49,7 +47,6 @@ pub(super) trait Scalars: Build {
         let flag = self.extract(&rt, &x, 1);
         (v, flag)
     }
-    /// Rounds half away from zero.
     fn round(&mut self, t: Ty, x: &Value) -> Value {
         let tt = ty(t);
         let suffix = format!("f{}", size(t) * 8);
@@ -59,7 +56,6 @@ pub(super) trait Scalars: Build {
             &[arg(tt, x.clone())],
         )
     }
-    /// Lowers a scalar instruction; false if `inst` is not one.
     fn scalar_inst(&mut self, inst: &Inst) -> Result<bool> {
         match *inst {
             Inst::Unary {
@@ -278,7 +274,6 @@ pub(super) trait Scalars: Build {
             }
         }
     }
-    /// The low and high words of the full unsigned 64 by 64 product.
     fn unsigned_product_halves(&mut self, a: &Value, b: &Value) -> [Value; 2] {
         let wide = Type::Int(128);
         let a = self.zext(&Type::I64, a, &wide);
@@ -455,7 +450,6 @@ pub(super) trait Scalars: Build {
         let value = self.fma(name, lt, [a, b, c]);
         self.put(result, &value);
     }
-    /// A fused multiply-add through the intrinsic `name`.
     fn fma(&mut self, name: &str, lt: Type, [a, b, c]: [Value; 3]) -> Value {
         self.intrinsic(
             name,
@@ -629,7 +623,7 @@ impl Scalars for FunctionEmitter<'_> {
         self.body.values[v.index()]
     }
     // Moves and numerical operations preserve arbitrary NaN representations.
-    // Reinterpret from a float is the sole bit observer (FORM #97).
+    // Reinterpret from a float is the sole bit observer.
     fn numeric(&mut self, v: ValueId) -> Value {
         if let Some(Some(x)) = self.literals.get(v.index()) {
             return x.clone();

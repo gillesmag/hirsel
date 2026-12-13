@@ -1,12 +1,12 @@
-//! The printed-module oracle (ORACLE.md).
+//! The printed-module oracle.
 
 use super::*;
 
-/// The printed-module oracle (ORACLE.md), a check that never changes emission:
-/// the raw native module must print exactly as the text producer's module
-/// parsed in a fresh context. Each compared unit appends a row to `units.tsv`;
-/// a mismatch keeps its text, both prints and the first differing line, and
-/// fails this unit's compilation so no later object equality can hide it.
+/// The printed-module oracle, a check that never changes emission: the raw
+/// native module must print exactly as the text producer's module parsed in a
+/// fresh context. Each compared unit appends a row to `units.tsv`; a mismatch
+/// keeps its text, both prints and the first differing line, and fails this
+/// unit's compilation so no later object equality can hide it.
 #[cfg(hirsel_lazy_core)]
 pub(super) fn printed_oracle(
     dir: &std::path::Path,

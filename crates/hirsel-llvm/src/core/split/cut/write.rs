@@ -1,4 +1,3 @@
-//! Writing a cut part as a Mach-O relocatable object.
 use super::*;
 
 impl Part<'_, '_> {
@@ -76,7 +75,6 @@ impl Part<'_, '_> {
         let segment = 72 + 80 * self.sections.len();
         let commands = segment + build.len() + if hints.is_empty() { 0 } else { 16 } + 24 + 80;
         let start = HEADER + commands;
-        // Section addresses: each aligned, contents back to back.
         let mut addresses = Vec::with_capacity(self.sections.len());
         let mut size = 0u64;
         for s in &self.sections {
@@ -173,7 +171,6 @@ impl Part<'_, '_> {
         strings.resize(strings.len().next_multiple_of(8), 0);
         let stroff = file.len();
         file.extend_from_slice(&strings);
-        // Header and load commands.
         let mut c = Vec::with_capacity(commands);
         let w = |c: &mut Vec<u8>, v: u32| c.extend_from_slice(&v.to_le_bytes());
         w(&mut c, LC_SEGMENT_64);

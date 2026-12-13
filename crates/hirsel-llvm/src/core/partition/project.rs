@@ -24,8 +24,6 @@ pub(super) struct Projection {
     pub(super) items: std::sync::Arc<[hirsel_core_ids::DefPath]>,
 }
 
-/// One table of the projection: each unit row's place in it, numbered as
-/// first named, and the unit rows in that order.
 struct Rows {
     new: Vec<u32>,
     old: Vec<u32>,
@@ -84,8 +82,6 @@ impl Renumber for Intern {
 }
 
 impl Projection {
-    /// The partition of `members` (in their order) of the prepared `module`,
-    /// whose analyses are `analyses` and `roles`.
     pub(super) fn new(
         module: &Module,
         analyses: &Analyses,
@@ -298,7 +294,6 @@ impl Projection {
                     .iter()
                     .map(|&old| analyses.failures.drop_is_mechanical(TypeId(old)))
                     .collect(),
-                // By value of each body the partition lowers.
                 constants: order
                     .iter()
                     .enumerate()
@@ -348,7 +343,6 @@ impl Projection {
         })
     }
 
-    /// The link symbols of every function the partition defines or declares.
     pub(super) fn symbols(&self) -> Vec<String> {
         let mut symbols = self.analyses.items.function_symbols.clone();
         symbols.sort_unstable();

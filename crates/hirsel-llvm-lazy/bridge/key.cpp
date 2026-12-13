@@ -354,7 +354,6 @@ static uint64_t getOptimizationFlags(const Value *V) {
     if (FPMO->hasApproxFunc())
       Flags |= bitc::ApproxFunc;
 
-    // Handle uitofp.
     if (const auto *NNI = dyn_cast<PossiblyNonNegInst>(V)) {
       Flags <<= 1;
       if (NNI->hasNonNeg())
@@ -383,7 +382,6 @@ static uint64_t getOptimizationFlags(const Value *V) {
   return Flags;
 }
 
-
 using CleanupLayouts = DenseMap<const GlobalObject *, ArrayRef<uint8_t>>;
 
 class KeyWriter {
@@ -395,7 +393,6 @@ class KeyWriter {
 
   DenseMap<Type *, unsigned> Types;
   DenseMap<const Value *, unsigned> Values;
-  // Every numbered value, in number order, for the use lists.
   std::vector<const Value *> Numbered;
   DenseMap<const BasicBlock *, unsigned> Blocks;
   std::vector<const BasicBlock *> NumberedBlocks;
@@ -406,7 +403,6 @@ class KeyWriter {
   unsigned NextType = 0, NextValue = 0, NextMD = 1, NextAttributeList = 1,
            NextAttributeGroup = 1, NextComdat = 1, NextName = 0;
 
-  // A definition: a block holding its number and its records.
   struct Define {
     Sink &S;
     Define(Sink &S, unsigned Kind, unsigned ID) : S(S) {
@@ -428,7 +424,6 @@ public:
   SmallVector<const GlobalObject *> *cleanupEdges = nullptr;
 
 private:
-  // The enumerator.
   unsigned getTypeID(Type *T);
   unsigned getValueID(const Value *V);
   unsigned getMetadataID(const Metadata *MD);
@@ -469,7 +464,6 @@ private:
   void writeInstruction(const Instruction &I, unsigned InstID,
                         SmallVectorImpl<unsigned> &Vals);
 
-  // The writer's metadata records.
   void writeValueAsMetadata(const ValueAsMetadata *MD,
                             SmallVectorImpl<uint64_t> &Record);
   void writeMDTuple(const MDTuple *N, SmallVectorImpl<uint64_t> &Record,
@@ -552,7 +546,6 @@ private:
 
 void KeyWriter::writeValueAsMetadata(
     const ValueAsMetadata *MD, SmallVectorImpl<uint64_t> &Record) {
-  // Mimic an MDNode with a value as one operand.
   Value *V = MD->getValue();
   Record.push_back(VE.getTypeID(V->getType()));
   Record.push_back(VE.getValueID(V));
@@ -595,7 +588,7 @@ void KeyWriter::writeGenericDINode(const GenericDINode *N,
                                              unsigned &Abbrev) {
   Record.push_back(N->isDistinct());
   Record.push_back(N->getTag());
-  Record.push_back(0); // Per-tag version field; unused for now.
+  Record.push_back(0);
 
   for (auto &I : N->operands())
     Record.push_back(VE.getMetadataOrNullID(I));
@@ -852,7 +845,7 @@ void KeyWriter::writeDICompileUnit(const DICompileUnit *N,
                                              SmallVectorImpl<uint64_t> &Record,
                                              unsigned Abbrev) {
   assert(N->isDistinct() && "Expected distinct compile units");
-  Record.push_back(/* IsDistinct */ true);
+  Record.push_back( true);
 
   auto Lang = N->getSourceLanguage();
   Record.push_back(Lang.getName());
@@ -870,7 +863,7 @@ void KeyWriter::writeDICompileUnit(const DICompileUnit *N,
   Record.push_back(N->getEmissionKind());
   Record.push_back(VE.getMetadataOrNullID(N->getEnumTypes().get()));
   Record.push_back(VE.getMetadataOrNullID(N->getRetainedTypes().get()));
-  Record.push_back(/* subprograms */ 0);
+  Record.push_back( 0);
   Record.push_back(VE.getMetadataOrNullID(N->getGlobalVariables().get()));
   Record.push_back(VE.getMetadataOrNullID(N->getImportedEntities().get()));
   Record.push_back(N->getDWOId());
@@ -1021,7 +1014,6 @@ void KeyWriter::writeDIModule(const DIModule *N,
 void KeyWriter::writeDIAssignID(const DIAssignID *N,
                                           SmallVectorImpl<uint64_t> &Record,
                                           unsigned Abbrev) {
-  // There are no arguments for this metadata type.
   Record.push_back(N->isDistinct());
   Stream.EmitRecord(bitc::METADATA_ASSIGN_ID, Record, Abbrev);
   Record.clear();
@@ -1180,7 +1172,6 @@ void KeyWriter::writeDIImportedEntity(
   Record.clear();
 }
 
-
 bool KeyWriter::pushValueOrMetadata(const Value *V, unsigned InstID,
                                               SmallVectorImpl<unsigned> &Vals) {
   bool IsMetadata = V->getType()->isMetadataTy();
@@ -1211,8 +1202,6 @@ void KeyWriter::writeOperandBundles(const CallBase &CS,
   }
 }
 
-/// pushValue - Like pushValueAndType, but where the type of the value is
-/// omitted (perhaps it was already encoded in an earlier operand).
 void KeyWriter::pushValue(const Value *V, unsigned InstID,
                                     SmallVectorImpl<unsigned> &Vals) {
   unsigned ValID = VE.getValueID(V);
@@ -1226,7 +1215,6 @@ void KeyWriter::pushValueSigned(const Value *V, unsigned InstID,
   emitSignedInt64(Vals, diff);
 }
 
-/// WriteInstruction - Emit an instruction to the specified stream.
 void KeyWriter::writeInstruction(const Instruction &I,
                                            unsigned InstID,
                                            SmallVectorImpl<unsigned> &Vals) {
@@ -1330,7 +1318,6 @@ void KeyWriter::writeInstruction(const Instruction &I,
     break;
   case Instruction::ICmp:
   case Instruction::FCmp: {
-    // compare returning Int1Ty or vector of Int1Ty
     Code = bitc::FUNC_CODE_INST_CMP2;
     AbbrevToUse = FUNCTION_INST_CMP_ABBREV;
     if (pushValueAndType(I.getOperand(0), InstID, Vals))
@@ -1414,14 +1401,12 @@ void KeyWriter::writeInstruction(const Instruction &I,
     Vals.push_back(VE.getTypeID(FTy));
     pushValueAndType(Callee, InstID, Vals);
 
-    // Emit value #'s for the fixed parameters.
     for (unsigned i = 0, e = FTy->getNumParams(); i != e; ++i)
-      pushValue(I.getOperand(i), InstID, Vals); // fixed param.
+      pushValue(I.getOperand(i), InstID, Vals);
 
-    // Emit type/value pairs for varargs params.
     if (FTy->isVarArg()) {
       for (unsigned i = FTy->getNumParams(), e = II->arg_size(); i != e; ++i)
-        pushValueAndType(I.getOperand(i), InstID, Vals); // vararg
+        pushValueAndType(I.getOperand(i), InstID, Vals);
     }
     break;
   }
@@ -1495,14 +1480,12 @@ void KeyWriter::writeInstruction(const Instruction &I,
     Vals.push_back(VE.getTypeID(FTy));
     pushValueAndType(Callee, InstID, Vals);
 
-    // Emit value #'s for the fixed parameters.
     for (unsigned i = 0, e = FTy->getNumParams(); i != e; ++i)
-      pushValue(I.getOperand(i), InstID, Vals); // fixed param.
+      pushValue(I.getOperand(i), InstID, Vals);
 
-    // Emit type/value pairs for varargs params.
     if (FTy->isVarArg()) {
       for (unsigned i = FTy->getNumParams(), e = CBI->arg_size(); i != e; ++i)
-        pushValueAndType(I.getOperand(i), InstID, Vals); // vararg
+        pushValueAndType(I.getOperand(i), InstID, Vals);
     }
     break;
   }
@@ -1528,7 +1511,6 @@ void KeyWriter::writeInstruction(const Instruction &I,
     if (Flags != 0)
       Vals64.push_back(Flags);
 
-    // Emit a Vals64 vector and exit.
     Stream.EmitRecord(Code, Vals64, AbbrevToUse);
     Vals64.clear();
     return;
@@ -1555,7 +1537,7 @@ void KeyWriter::writeInstruction(const Instruction &I,
     const AllocaInst &AI = cast<AllocaInst>(I);
     Vals.push_back(VE.getTypeID(AI.getAllocatedType()));
     Vals.push_back(VE.getTypeID(I.getOperand(0)->getType()));
-    Vals.push_back(VE.getValueID(I.getOperand(0))); // size.
+    Vals.push_back(VE.getValueID(I.getOperand(0)));
     using APV = AllocaPackedValues;
     unsigned Record = 0;
     unsigned EncodedAlign = getEncodedAlign(AI.getAlign());
@@ -1580,7 +1562,7 @@ void KeyWriter::writeInstruction(const Instruction &I,
       pushValueAndType(I.getOperand(0), InstID, Vals);
     } else {
       Code = bitc::FUNC_CODE_INST_LOAD;
-      if (!pushValueAndType(I.getOperand(0), InstID, Vals)) // ptr
+      if (!pushValueAndType(I.getOperand(0), InstID, Vals))
         AbbrevToUse = FUNCTION_INST_LOAD_ABBREV;
     }
     Vals.push_back(VE.getTypeID(I.getType()));
@@ -1598,9 +1580,9 @@ void KeyWriter::writeInstruction(const Instruction &I,
       Code = bitc::FUNC_CODE_INST_STORE;
       AbbrevToUse = FUNCTION_INST_STORE_ABBREV;
     }
-    if (pushValueAndType(I.getOperand(1), InstID, Vals)) // ptrty + ptr
+    if (pushValueAndType(I.getOperand(1), InstID, Vals))
       AbbrevToUse = 0;
-    if (pushValueAndType(I.getOperand(0), InstID, Vals)) // valty + val
+    if (pushValueAndType(I.getOperand(0), InstID, Vals))
       AbbrevToUse = 0;
     Vals.push_back(getEncodedAlign(cast<StoreInst>(I).getAlign()));
     Vals.push_back(cast<StoreInst>(I).isVolatile());
@@ -1612,9 +1594,9 @@ void KeyWriter::writeInstruction(const Instruction &I,
     break;
   case Instruction::AtomicCmpXchg:
     Code = bitc::FUNC_CODE_INST_CMPXCHG;
-    pushValueAndType(I.getOperand(0), InstID, Vals); // ptrty + ptr
-    pushValueAndType(I.getOperand(1), InstID, Vals); // cmp.
-    pushValue(I.getOperand(2), InstID, Vals);        // newval.
+    pushValueAndType(I.getOperand(0), InstID, Vals);
+    pushValueAndType(I.getOperand(1), InstID, Vals);
+    pushValue(I.getOperand(2), InstID, Vals);
     Vals.push_back(cast<AtomicCmpXchgInst>(I).isVolatile());
     Vals.push_back(
         getEncodedOrdering(cast<AtomicCmpXchgInst>(I).getSuccessOrdering()));
@@ -1627,8 +1609,8 @@ void KeyWriter::writeInstruction(const Instruction &I,
     break;
   case Instruction::AtomicRMW:
     Code = bitc::FUNC_CODE_INST_ATOMICRMW;
-    pushValueAndType(I.getOperand(0), InstID, Vals); // ptrty + ptr
-    pushValueAndType(I.getOperand(1), InstID, Vals); // valty + val
+    pushValueAndType(I.getOperand(0), InstID, Vals);
+    pushValueAndType(I.getOperand(1), InstID, Vals);
     Vals.push_back(getEncodedRMWOperation(cast<AtomicRMWInst>(I)));
     Vals.push_back(cast<AtomicRMWInst>(I).isVolatile());
     Vals.push_back(getEncodedOrdering(cast<AtomicRMWInst>(I).getOrdering()));
@@ -1663,24 +1645,22 @@ void KeyWriter::writeInstruction(const Instruction &I,
       Vals.push_back(Flags);
 
     Vals.push_back(VE.getTypeID(FTy));
-    pushValueAndType(CI.getCalledOperand(), InstID, Vals); // Callee
+    pushValueAndType(CI.getCalledOperand(), InstID, Vals);
 
-    // Emit value #'s for the fixed parameters.
     for (unsigned i = 0, e = FTy->getNumParams(); i != e; ++i)
-      pushValue(CI.getArgOperand(i), InstID, Vals); // fixed param.
+      pushValue(CI.getArgOperand(i), InstID, Vals);
 
-    // Emit type/value pairs for varargs params.
     if (FTy->isVarArg()) {
       for (unsigned i = FTy->getNumParams(), e = CI.arg_size(); i != e; ++i)
-        pushValueAndType(CI.getArgOperand(i), InstID, Vals); // varargs
+        pushValueAndType(CI.getArgOperand(i), InstID, Vals);
     }
     break;
   }
   case Instruction::VAArg:
     Code = bitc::FUNC_CODE_INST_VAARG;
-    Vals.push_back(VE.getTypeID(I.getOperand(0)->getType()));   // valistty
-    pushValue(I.getOperand(0), InstID, Vals);                   // valist.
-    Vals.push_back(VE.getTypeID(I.getType())); // restype.
+    Vals.push_back(VE.getTypeID(I.getOperand(0)->getType()));
+    pushValue(I.getOperand(0), InstID, Vals);
+    Vals.push_back(VE.getTypeID(I.getType()));
     break;
   case Instruction::Freeze:
     Code = bitc::FUNC_CODE_INST_FREEZE;
@@ -1692,13 +1672,9 @@ void KeyWriter::writeInstruction(const Instruction &I,
   Vals.clear();
 }
 
-/// Write a GlobalValue VST to the module. The purpose of this data structure is
-/// to allow clients to efficiently find the function body.
-
 bool KeyWriter::pushValueAndType(const Value *V, unsigned InstID,
                                  SmallVectorImpl<unsigned> &Vals) {
   unsigned ValID = VE.getValueID(V);
-  // Make encoding relative to the InstID.
   Vals.push_back(InstID - ValID);
   if (ValID >= InstID) {
     Vals.push_back(VE.getTypeID(V->getType()));
@@ -1839,7 +1815,7 @@ unsigned KeyWriter::getAttributeGroupID(
       Record.push_back(7);
       Record.push_back(Attr.getKindAsEnum());
       emitConstantRange(Record, Attr.getValueAsConstantRange(),
-                        /*EmitBitWidth=*/true);
+                        true);
     } else {
       assert(Attr.isConstantRangeListAttribute());
       Record.push_back(8);
@@ -1848,7 +1824,7 @@ unsigned KeyWriter::getAttributeGroupID(
       Record.push_back(Val.size());
       Record.push_back(Val[0].getBitWidth());
       for (auto &CR : Val)
-        emitConstantRange(Record, CR, /*EmitBitWidth=*/false);
+        emitConstantRange(Record, CR,false);
     }
   }
 
@@ -1878,25 +1854,21 @@ void KeyWriter::writeType(Type *T, unsigned ID) {
   case Type::X86_AMXTyID:   Code = bitc::TYPE_CODE_X86_AMX;   break;
   case Type::TokenTyID:     Code = bitc::TYPE_CODE_TOKEN;     break;
   case Type::ByteTyID:
-    // BYTE: [width]
     Code = bitc::TYPE_CODE_BYTE;
     TypeVals.push_back(T->getByteBitWidth());
     break;
   case Type::IntegerTyID:
-    // INTEGER: [width]
     Code = bitc::TYPE_CODE_INTEGER;
     TypeVals.push_back(cast<IntegerType>(T)->getBitWidth());
     break;
   case Type::PointerTyID: {
     PointerType *PTy = cast<PointerType>(T);
-    // OPAQUE_POINTER: [address space]
     Code = bitc::TYPE_CODE_OPAQUE_POINTER;
     TypeVals.push_back(PTy->getAddressSpace());
     break;
   }
   case Type::FunctionTyID: {
     FunctionType *FT = cast<FunctionType>(T);
-    // FUNCTION: [isvararg, retty, paramty x N]
     Code = bitc::TYPE_CODE_FUNCTION;
     TypeVals.push_back(FT->isVarArg());
     TypeVals.push_back(VE.getTypeID(FT->getReturnType()));
@@ -1906,9 +1878,7 @@ void KeyWriter::writeType(Type *T, unsigned ID) {
   }
   case Type::StructTyID: {
     StructType *ST = cast<StructType>(T);
-    // STRUCT: [ispacked, eltty x N]
     TypeVals.push_back(ST->isPacked());
-    // Output all of the element types.
     for (Type *ET : ST->elements())
       TypeVals.push_back(VE.getTypeID(ET));
 
@@ -1921,7 +1891,6 @@ void KeyWriter::writeType(Type *T, unsigned ID) {
         Code = bitc::TYPE_CODE_STRUCT_NAMED;
       }
 
-      // Emit the name if it is present.
       if (!ST->getName().empty())
         writeStringRecord(Stream, bitc::TYPE_CODE_STRUCT_NAME, ST->getName());
     }
@@ -1929,7 +1898,6 @@ void KeyWriter::writeType(Type *T, unsigned ID) {
   }
   case Type::ArrayTyID: {
     ArrayType *AT = cast<ArrayType>(T);
-    // ARRAY: [numelts, eltty]
     Code = bitc::TYPE_CODE_ARRAY;
     TypeVals.push_back(AT->getNumElements());
     TypeVals.push_back(VE.getTypeID(AT->getElementType()));
@@ -1938,8 +1906,6 @@ void KeyWriter::writeType(Type *T, unsigned ID) {
   case Type::FixedVectorTyID:
   case Type::ScalableVectorTyID: {
     VectorType *VT = cast<VectorType>(T);
-    // VECTOR [numelts, eltty] or
-    //        [numelts, eltty, scalable]
     Code = bitc::TYPE_CODE_VECTOR;
     TypeVals.push_back(VT->getElementCount().getKnownMinValue());
     TypeVals.push_back(VE.getTypeID(VT->getElementType()));
@@ -1961,7 +1927,6 @@ void KeyWriter::writeType(Type *T, unsigned ID) {
     llvm_unreachable("Typed pointers cannot be added to IR modules");
   }
 
-  // Emit the finished record.
   Stream.EmitRecord(Code, TypeVals);
 }
 
@@ -2004,12 +1969,10 @@ void KeyWriter::writeConstant(const Value *V, unsigned ID) {
         unsigned(IA->hasSideEffects()) | unsigned(IA->isAlignStack()) << 1 |
         unsigned(IA->getDialect() & 1) << 2 | unsigned(IA->canThrow()) << 3);
 
-    // Add the asm string.
     StringRef AsmStr = IA->getAsmString();
     Record.push_back(AsmStr.size());
     Record.append(AsmStr.begin(), AsmStr.end());
 
-    // Add the constraint string.
     StringRef ConstraintStr = IA->getConstraintString();
     Record.push_back(ConstraintStr.size());
     Record.append(ConstraintStr.begin(), ConstraintStr.end());
@@ -2031,7 +1994,7 @@ void KeyWriter::writeConstant(const Value *V, unsigned ID) {
       emitSignedInt64(Record, V);
       Code = bitc::CST_CODE_INTEGER;
       AbbrevToUse = CONSTANTS_INTEGER_ABBREV;
-    } else {                             // Wide integers, > 64 bits in size.
+    } else {
       emitWideAPInt(Record, IV->getValue());
       Code = bitc::CST_CODE_WIDE_INTEGER;
     }
@@ -2041,7 +2004,7 @@ void KeyWriter::writeConstant(const Value *V, unsigned ID) {
       emitSignedInt64(Record, V);
       Code = bitc::CST_CODE_BYTE;
       AbbrevToUse = CONSTANTS_BYTE_ABBREV;
-    } else { // Wide bytes, > 64 bits in size.
+    } else {
       emitWideAPInt(Record, BV->getValue());
       Code = bitc::CST_CODE_WIDE_BYTE;
     }
@@ -2069,9 +2032,7 @@ void KeyWriter::writeConstant(const Value *V, unsigned ID) {
   } else if (isa<ConstantDataSequential>(C) &&
              cast<ConstantDataSequential>(C)->isString()) {
     const ConstantDataSequential *Str = cast<ConstantDataSequential>(C);
-    // Emit constant strings specially.
     uint64_t NumElts = Str->getNumElements();
-    // If this is a null-terminated string, use the denser CSTRING encoding.
     if (Str->isCString()) {
       Code = bitc::CST_CODE_CSTRING;
       --NumElts;  // Don't encode the null, which isn't allowed by char6.
@@ -2147,7 +2108,7 @@ void KeyWriter::writeConstant(const Value *V, unsigned ID) {
       Record.push_back(getOptimizationFlags(GO));
       if (std::optional<ConstantRange> Range = GO->getInRange()) {
         Code = bitc::CST_CODE_CE_GEP_WITH_INRANGE;
-        emitConstantRange(Record, *Range, /*EmitBitWidth=*/true);
+        emitConstantRange(Record, *Range,true);
       }
       for (const Value *Op : CE->operands()) {
         Record.push_back(VE.getTypeID(Op->getType()));
@@ -2237,12 +2198,9 @@ void KeyWriter::writeMetadata(const Metadata *MD, unsigned ID) {
   writeValueAsMetadata(cast<ValueAsMetadata>(MD), Record);
 }
 
-// The context's tables the writer copies whole.
 void KeyWriter::writeContextTables() {
   SmallVector<uint64_t, 64> Record;
 
-  // Write metadata kinds
-  // METADATA_KIND - [n x [id, name]]
   SmallVector<StringRef, 8> Names;
   M.getMDKindNames(Names);
   Stream.EnterSubblock(bitc::METADATA_KIND_BLOCK_ID, 3);
@@ -2279,7 +2237,6 @@ void KeyWriter::writeContextTables() {
 }
 
 void KeyWriter::writeModuleInfo() {
-  // Emit various pieces of data attached to a module.
   if (!M.getTargetTriple().empty())
     writeStringRecord(Stream, bitc::MODULE_CODE_TRIPLE,
                       M.getTargetTriple().str());
@@ -2300,12 +2257,10 @@ void KeyWriter::writeModuleInfo() {
     writeStringRecord(Stream, bitc::MODULE_CODE_ASM, Frag.Asm);
   }
 
-  // Emit information about sections and GC, computing how many there are.
   std::map<std::string, unsigned> SectionMap;
   std::map<std::string, unsigned> GCMap;
   for (const GlobalVariable &GV : M.globals()) {
     if (GV.hasSection()) {
-      // Give section names unique ID's.
       unsigned &Entry = SectionMap[std::string(GV.getSection())];
       if (!Entry) {
         writeStringRecord(Stream, bitc::MODULE_CODE_SECTIONNAME,
@@ -2316,7 +2271,6 @@ void KeyWriter::writeModuleInfo() {
   }
   for (const Function &F : M) {
     if (F.hasSection()) {
-      // Give section names unique ID's.
       unsigned &Entry = SectionMap[std::string(F.getSection())];
       if (!Entry) {
         writeStringRecord(Stream, bitc::MODULE_CODE_SECTIONNAME,
@@ -2325,7 +2279,6 @@ void KeyWriter::writeModuleInfo() {
       }
     }
     if (F.hasGC()) {
-      // Same for GC names.
       unsigned &Entry = GCMap[F.getGC()];
       if (!Entry) {
         writeStringRecord(Stream, bitc::MODULE_CODE_GCNAME, F.getGC());
@@ -2334,7 +2287,6 @@ void KeyWriter::writeModuleInfo() {
     }
   }
 
-  // Emit the module's source file name.
   writeStringRecord(Stream, bitc::MODULE_CODE_SOURCE_FILENAME,
                     M.getSourceFileName());
 
@@ -2349,12 +2301,7 @@ void KeyWriter::writeModuleInfo() {
   Stream.EmitRecord(bitc::MODULE_CODE_GUIDLIST, Vals);
   Vals.clear();
 
-  // Emit the global variable information.
   for (const GlobalVariable &GV : M.globals()) {
-    // GLOBALVAR: [strtab offset, strtab size, type, isconst, initid,
-    //             linkage, alignment, section, visibility, threadlocal,
-    //             unnamed_addr, externally_initialized, dllstorageclass,
-    //             comdat, attributes, DSO_Local, GlobalSanitizer, code_model]
     Vals.push_back(addToStrtab(GV.getName()));
     Vals.push_back(GV.getName().size());
     Vals.push_back(VE.getTypeID(GV.getValueType()));
@@ -2388,13 +2335,7 @@ void KeyWriter::writeModuleInfo() {
     Vals.clear();
   }
 
-  // Emit the function proto information.
   for (const Function &F : M) {
-    // FUNCTION:  [strtab offset, strtab size, type, callingconv, isproto,
-    //             linkage, paramattrs, alignment, section, visibility, gc,
-    //             unnamed_addr, prologuedata, dllstorageclass, comdat,
-    //             prefixdata, personalityfn, DSO_Local, addrspace,
-    //             partition_strtab, partition_size, prefalign]
     Vals.push_back(addToStrtab(F.getName()));
     Vals.push_back(F.getName().size());
     Vals.push_back(VE.getTypeID(F.getFunctionType()));
@@ -2427,11 +2368,7 @@ void KeyWriter::writeModuleInfo() {
     Vals.clear();
   }
 
-  // Emit the alias information.
   for (const GlobalAlias &A : M.aliases()) {
-    // ALIAS: [strtab offset, strtab size, alias type, aliasee val#, linkage,
-    //         visibility, dllstorageclass, threadlocal, unnamed_addr,
-    //         DSO_Local]
     Vals.push_back(addToStrtab(A.getName()));
     Vals.push_back(A.getName().size());
     Vals.push_back(VE.getTypeID(A.getValueType()));
@@ -2450,10 +2387,7 @@ void KeyWriter::writeModuleInfo() {
     Vals.clear();
   }
 
-  // Emit the ifunc information.
   for (const GlobalIFunc &I : M.ifuncs()) {
-    // IFUNC: [strtab offset, strtab size, ifunc type, address space, resolver
-    //         val#, linkage, visibility, DSO_Local]
     Vals.push_back(addToStrtab(I.getName()));
     Vals.push_back(I.getName().size());
     Vals.push_back(VE.getTypeID(I.getValueType()));
@@ -2474,13 +2408,11 @@ void KeyWriter::writeModuleMetadata() {
   SmallVector<uint64_t, 64> Record;
 
   for (const NamedMDNode &NMD : M.named_metadata()) {
-    // Write name.
     StringRef Str = NMD.getName();
     Record.append(Str.bytes_begin(), Str.bytes_end());
     Stream.EmitRecord(bitc::METADATA_NAME, Record);
     Record.clear();
 
-    // Write named metadata operands.
     for (const MDNode *N : NMD.operands())
       Record.push_back(VE.getMetadataID(N));
     Stream.EmitRecord(bitc::METADATA_NAMED_NODE, Record, 0);
@@ -2508,7 +2440,6 @@ void KeyWriter::writeModuleMetadata() {
 
 void KeyWriter::pushGlobalMetadataAttachment(
     SmallVectorImpl<uint64_t> &Record, const GlobalObject &GO) {
-  // [n x [id, mdnode]]
   SmallVector<std::pair<unsigned, MDNode *>, 4> MDs;
   GO.getAllMetadata(MDs);
   for (const auto &I : MDs) {
@@ -2528,15 +2459,12 @@ void KeyWriter::writeFunctionMetadataAttachment(const Function &F) {
     Record.clear();
   }
 
-  // Write metadata attachments
-  // METADATA_ATTACHMENT - [m x [value, [n x [id, mdnode]]]
   SmallVector<std::pair<unsigned, MDNode *>, 4> MDs;
   for (const BasicBlock &BB : F)
     for (const Instruction &I : BB) {
       MDs.clear();
       I.getAllMetadataOtherThanDebugLoc(MDs);
 
-      // If no metadata, ignore instruction.
       if (MDs.empty()) continue;
 
       Record.push_back(VE.getInstructionID(&I));
@@ -2552,7 +2480,6 @@ void KeyWriter::writeFunctionMetadataAttachment(const Function &F) {
   Stream.ExitBlock();
 }
 
-// The function's value symbol table, in value order.
 void KeyWriter::writeFunctionNames(const Function &F) {
   Stream.EnterSubblock(bitc::VALUE_SYMTAB_BLOCK_ID, 4);
   SmallVector<uint64_t, 64> NameVals;
@@ -2580,7 +2507,6 @@ void KeyWriter::writeFunction(const Function &F) {
 
   SmallVector<unsigned, 64> Vals;
 
-  // The function, and the number of basic blocks.
   Vals.push_back(VE.getValueID(&F));
   Vals.push_back(F.size());
   Stream.EmitRecord(bitc::FUNC_CODE_DECLAREBLOCKS, Vals);
@@ -2598,19 +2524,15 @@ void KeyWriter::writeFunction(const Function &F) {
   DILocation *LastDL = nullptr;
   SmallSetVector<Function *, 4> BlockAddressUsers;
 
-  // Finally, emit all the instructions, in order.
   for (const BasicBlock &BB : F) {
     for (const Instruction &I : BB) {
       unsigned InstID = Values.lookup(&I);
       writeInstruction(I, InstID, Vals);
 
-      // If the instruction has metadata, write a metadata attachment later.
       NeedsMetadataAttachment |= I.hasMetadataOtherThanDebugLoc();
 
-      // If the instruction has a debug location, emit it.
       if (DILocation *DL = I.getDebugLoc()) {
         if (DL == LastDL) {
-          // Just repeat the same debug loc as last time.
           Stream.EmitRecord(bitc::FUNC_CODE_DEBUG_LOC_AGAIN, Vals);
         } else {
           Vals.push_back(DL->getLine());
@@ -2632,9 +2554,6 @@ void KeyWriter::writeFunction(const Function &F) {
       // when reading the bitcode, even though conceptually the debug locations
       // start "before" the instruction.
       if (I.hasDbgRecords()) {
-        /// Try to push the value only (unwrapped), otherwise push the
-        /// metadata wrapped value. Returns true if the value was pushed
-        /// without the ValueAsMetadata wrapper.
         auto PushValueOrMetadata = [&Vals, InstID,
                                     this](Metadata *RawLocation) {
           assert(RawLocation &&
@@ -2732,7 +2651,6 @@ void KeyWriter::writeFunction(const Function &F) {
     Vals.clear();
   }
 
-  // Emit names for all the instructions etc.
   if (!cleanupEdges) writeFunctionNames(F);
 
   if (NeedsMetadataAttachment)
@@ -2746,7 +2664,6 @@ void KeyWriter::writeFunction(const Function &F) {
 void KeyWriter::writeUseLists() {
   Stream.EnterSubblock(bitc::USELIST_BLOCK_ID, 3);
   SmallVector<uint64_t, 64> Record;
-  // A value with fewer than two uses has no order to record.
   auto List = [&](const Value &V, unsigned Code) {
     if (!V.hasUseList() || !V.hasNUsesOrMore(2)) {
       Record.clear();
@@ -2764,7 +2681,6 @@ void KeyWriter::writeUseLists() {
       Stream.EmitRecord(Code, Record);
     Record.clear();
   };
-  // `Numbered[ID]` is the value numbered `ID`.
   for (unsigned ID = 0, E = Numbered.size(); ID != E; ++ID) {
     Record.push_back(ID);
     List(*Numbered[ID], bitc::USELIST_CODE_DEFAULT);
@@ -2819,7 +2735,7 @@ Digest KeyWriter::write() {
   return Stream.digest();
 }
 
-} // namespace
+}
 
 // Hash a rooted ordered graph so unrelated globals and local type numbers
 // have no effect on the symbol. Keep backreferences for recursive recipes.
@@ -2878,4 +2794,4 @@ Digest module_key(const Module &M) {
   return std::make_unique<KeyWriter>(M)->write();
 }
 
-} // namespace hirsel_key
+}

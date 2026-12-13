@@ -48,9 +48,6 @@ fn host_stop_is_not_admission_evidence() {
         .unwrap();
     assert!(image.is_some() && p.accepted());
 
-    // A build reach that evaluates the constant itself and stops on the host:
-    // the check was clean, so only the reach knows, and it measured nothing
-    // though the walk's own limit came from the setting.
     let program = tempfile::tempdir().unwrap();
     let p = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(
@@ -97,7 +94,6 @@ fn host_stop_is_not_admission_evidence() {
         .is_none(),
         "a host stop only a build reach met must not become a recorded reply"
     );
-    // Nor is it remembered: the next reach evaluates again and completes.
     let again = p.reachable(&entry, limit).unwrap();
     assert!(
         again.instances.is_ok() && again.resources.is_empty(),
@@ -106,8 +102,6 @@ fn host_stop_is_not_admission_evidence() {
     );
 }
 
-/// Every refusal is the host stop: located and refused, with no budget in
-/// the refusal or in its JSON.
 fn assert_unmeasured(refusals: &[crate::ResourceRefusal], rows: &[hirsel_envelope::Diagnostic]) {
     assert!(!refusals.is_empty());
     assert_eq!(refusals.len(), rows.len());
@@ -130,9 +124,6 @@ fn path(full: &str) -> DefPath {
     DefPath::from_full(full).unwrap()
 }
 
-/// A program reading a library's computed constant through its image takes the
-/// image's value and runs no initialiser; the library's passing assertion does
-/// not refuse the import. 12 * 12 = 144, by hand.
 #[test]
 fn image_values_answer_library_constants_without_a_run() {
     let lib = tempfile::tempdir().unwrap();
@@ -171,8 +162,6 @@ fn image_values_answer_library_constants_without_a_run() {
             "{knob}"
         );
     }
-    // Both initializers return. The source-product shortcut must still check
-    // their aggregate before returning an image; an exact repeat may import it.
     let cache = tempfile::tempdir().unwrap();
     for limit in [1, 2, 1, 2] {
         let mut req = library_request(source, lib.path());
@@ -303,8 +292,6 @@ fn derived_assertions_do_not_grant_image_bounds_or_mask_producer_edits() {
     }
 }
 
-/// The k-th assertion of a module, its files in index order and each file's items
-/// in order, is `_$k` (PROG-10): the failing one here is the third, `_$2`.
 #[test]
 fn assertions_are_numbered_across_a_module_files_in_index_order() {
     let dir = tempfile::tempdir().unwrap();
@@ -384,7 +371,6 @@ fn run_identity_is_not_value_or_code_identity() {
     }
 }
 
-/// Entry + call + three back edges: five steps per declaration even on a hit.
 #[test]
 fn package_budget_refuses_the_constant_past_it() {
     let dir = tempfile::tempdir().unwrap();
@@ -421,8 +407,6 @@ fn package_budget_refuses_the_constant_past_it() {
     assert!(!super::spend(&mut (u64::MAX - 1), 2, u64::MAX));
 }
 
-/// Linux crosses in the first module; the other targets first cross in the
-/// second. A package fold shared across targets attributes this incorrectly.
 #[test]
 fn target_costs_choose_the_first_crossing_across_modules() {
     let dir = tempfile::tempdir().unwrap();
@@ -459,8 +443,6 @@ fn target_costs_choose_the_first_crossing_across_modules() {
     );
 }
 
-/// A closed-list function without a body, called through a function value, still
-/// stops the run that reaches it (LANG-20): its value adapter carries the mark.
 #[test]
 fn closed_kernel_called_through_a_value_refuses_the_constant() {
     let dir = tempfile::tempdir().unwrap();
@@ -489,8 +471,6 @@ fn closed_kernel_called_through_a_value_refuses_the_constant() {
     );
 }
 
-/// A diamond read does not charge its producer again, nor transfer the
-/// producer's admission to the consumer. Unused assertions still spend once.
 #[test]
 fn package_folds_cover_all_files_and_only_charge_their_owner() {
     let app = tempfile::tempdir().unwrap();

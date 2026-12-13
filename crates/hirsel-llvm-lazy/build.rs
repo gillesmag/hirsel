@@ -172,16 +172,11 @@ fn main() -> Result<(), String> {
     Ok(())
 }
 
-/// How this host builds the engine component. The driver is a host binary, so the
-/// target OS Cargo builds for is the host the compiler runs on.
 struct Host<'a> {
     os: Os,
     sysroot: PathBuf,
-    /// The component's file name, embedded in the driver.
     component: &'static str,
-    /// The shared library path in both a pinned tree and an installation.
     library: &'a Path,
-    /// The engine inside the LLVM prefix the build checks the component against.
     engine: PathBuf,
     shared: &'static [&'static str],
     cxx_runtime: &'static str,
@@ -189,9 +184,7 @@ struct Host<'a> {
 
 #[derive(Clone, Copy)]
 enum Os {
-    /// The pinned tree's clang with its hermetic C++ sysroot; libstdc++.
     Linux,
-    /// The host's Xcode clang and SDK; libc++.
     Macos,
 }
 
@@ -257,7 +250,6 @@ impl<'a> Host<'a> {
 
     fn c(&self) -> Command {
         match self.os {
-            // The component links against the build host's C runtime, as before the split.
             Os::Linux => Command::new(self.tool("hirsel-clang")),
             Os::Macos => self.xcrun("clang"),
         }

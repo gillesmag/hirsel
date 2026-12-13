@@ -1,16 +1,14 @@
-//! The closed sequence instructions and `exchange` (normal form 11) over wasm32
-//! memory. A sequence carrier's header holds its data address (an `i32`), its
-//! length and its capacity at bytes 0, 8 and 16; a columns carrier's scatters and
+//! The closed sequence instructions and `exchange` over wasm32 memory.
+//! A sequence carrier's header holds its data address (an `i32`), its length
+//! and its capacity at bytes 0, 8 and 16; a columns carrier's scatters and
 //! gathers a row across its columns; a map carrier's holds its entries, `slots`
-//! and capacity there, and its elements are entries, of which only the Live ones
-//! (`meta` not 0) hold a key and value.
+//! and capacity there, and its elements are entries, of which only the Live
+//! ones (`meta` not 0) hold a key and value.
 
 use super::*;
 use hirsel_core_layout::{Body as RowBody, Layout};
 
-/// The entry place `exchange` swaps through, sized to the body's largest exchange.
 const EXCHANGE: Local = Local::Named("exchange");
-/// A cut's next element, merged drop failure, and gathered columns row.
 const CUT_INDEX: Local = Local::Named("cut_index");
 const CUT_FAILED: Local = Local::Named("cut_failed");
 const CUT_ROW: Local = Local::Named("cut_row");
@@ -27,7 +25,6 @@ enum CarrierShape {
 }
 
 impl Dfn<'_, '_> {
-    /// The entry places the body's closed instructions use.
     pub(super) fn closed_places(&mut self) -> Lower<()> {
         let body = self.body;
         let mut exchange = 0;
@@ -62,7 +59,6 @@ impl Dfn<'_, '_> {
         Ok(())
     }
 
-    /// Lower `seq.push`, `seq.pop`, `seq.truncate` or `exchange`.
     pub(super) fn closed(&mut self, inst: &Inst) -> Lower<()> {
         let i64 = Type::I64;
         match *inst {
@@ -152,8 +148,6 @@ impl Dfn<'_, '_> {
         Ok(())
     }
 
-    /// The wasm32 element layout of the sequence, columns or map carrier at
-    /// `carrier`.
     fn carrier_shape(&self, carrier: AddressId) -> CarrierShape {
         let place = self.body.addresses[carrier.index()].ty;
         let types = &self.module().types;
@@ -203,7 +197,6 @@ impl Dfn<'_, '_> {
         }
     }
 
-    /// Column base guest addresses of a `Columns` block of capacity `cap`.
     fn column_bases(&mut self, data: &Value, cap: &Value, parts: &[(u64, u64)]) -> Vec<Value> {
         let mut bases = Vec::with_capacity(parts.len());
         let mut base = data.clone();
@@ -219,7 +212,6 @@ impl Dfn<'_, '_> {
         bases
     }
 
-    /// Scatter row at guest address `from` into row `index` of each column.
     fn scatter_columns(
         &mut self,
         bases: &[Value],
@@ -238,7 +230,6 @@ impl Dfn<'_, '_> {
         }
     }
 
-    /// Gather row `index` of each column into row place at guest address `to`.
     fn gather_columns(&mut self, bases: &[Value], parts: &[(u64, u64)], to: &Value, index: &Value) {
         for (base, &(field_off, stride)) in bases.iter().zip(parts) {
             if stride == 0 {
@@ -251,20 +242,17 @@ impl Dfn<'_, '_> {
         }
     }
 
-    /// The carrier at `at`'s data address.
     fn data(&mut self, at: &Value) -> Value {
         let data = self.load_at(&Type::I32, at, 4);
         self.zext(&Type::I32, &data, &Type::I64)
     }
 
-    /// The address of element `index` of the carrier at `at`.
     fn element_at(&mut self, at: &Value, index: &Value, stride: u64) -> Value {
         let data = self.data(at);
         let off = self.bin(Binary::Mul, &Type::I64, index, &int(stride));
         self.bin(Binary::Add, &Type::I64, &data, &off)
     }
 
-    /// Copy `bytes` bytes from address `from` to address `to`, each tested (W9).
     fn move_bytes(&mut self, to: &Value, from: &Value, bytes: u64) {
         let to = self.checked(to, bytes);
         let from = self.checked(from, bytes);

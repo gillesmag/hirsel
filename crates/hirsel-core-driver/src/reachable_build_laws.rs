@@ -29,9 +29,6 @@ fn reachable_build_refuses_and_censuses_the_incomplete_callee() {
     assert_eq!(reachable.census().values().sum::<usize>(), 1);
 }
 
-/// Bug: a caller whose body stops at a callee with a refused signature has no
-/// native product of its own, and the build reported that internal stop (the
-/// caller sorts first) in place of the callee's refusal and its location.
 #[test]
 fn reachable_build_reports_the_refusal_ahead_of_the_instance_stop_it_causes() {
     let dir = tempfile::tempdir().unwrap();
@@ -54,7 +51,6 @@ fn reachable_build_reports_the_refusal_ahead_of_the_instance_stop_it_causes() {
 
 #[test]
 fn reachable_build_keeps_refusals_in_named_signature_declarations() {
-    // The declaration's refusal is kept wherever the declaration sits in its file.
     for source in [
         "type Broken = Missing\nfn inspect(x: Broken) -> u8 { 7u8 }\nfn answer() -> u8 { inspect(7u8) }\n",
         "fn inspect(x: Broken) -> u8 { 7u8 }\nfn answer() -> u8 { inspect(7u8) }\ntype Broken = Missing\n",

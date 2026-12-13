@@ -774,7 +774,6 @@ fn spelling_rank(written: &str, name: &str) -> Option<Rank> {
 
 /// Edit distance with a cost of one for an adjacent transposition.
 pub fn spelling_distance(written: &str, name: &str) -> usize {
-    // Restricted Damerau-Levenshtein: an adjacent transposition costs one edit.
     let written: Vec<_> = written.chars().collect();
     let mut previous: Vec<_> = (0..=written.len()).collect();
     let mut before_previous = previous.clone();

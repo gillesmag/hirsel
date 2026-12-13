@@ -13,9 +13,6 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Origin {
     Function(FuncId),
-    /// The code word at this byte offset of the entry parameter's frozen
-    /// place, or, at offset zero, the value of an immutable callable
-    /// parameter.
     Parameter(u32, u64),
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
@@ -80,8 +77,6 @@ mod words;
 use resolve::{declared, exact_place_origin, place_origin, width};
 pub(crate) use words::{call_words, code_words, takes_code};
 
-/// The entry parameters whose place no write touches during the call, with
-/// the place's declared type: callable carriers and viewed records.
 pub(super) fn frozen_parameters(
     signature: &Signature,
     body: &Body,
@@ -111,7 +106,6 @@ pub(super) fn frozen_parameters(
         .collect()
 }
 
-/// Entry parameters whose place is passed mutably, with the place's declared type.
 fn mut_parameters(signature: &Signature, body: &Body) -> Vec<(ValueId, u32, Option<TypeId>)> {
     let entry = body.blocks[0].params.get(&body.pools.values).unwrap();
     let dest = usize::from(signature.dest.is_some());
@@ -150,20 +144,14 @@ pub(crate) struct Origins<'a> {
     pointees: &'a [Pointee],
     recipes: &'a [RecipeRow],
     defs: Vec<Def>,
-    /// Immutable callable entry values: plain code, or a carrier's pointer.
     callables: BTreeMap<ValueId, u32>,
-    /// Entry pointers to frozen places, with the place's declared type.
     frozen: BTreeMap<ValueId, (u32, Option<TypeId>)>,
-    /// Entry pointers to mutable places (tracked in compute mode only).
     mut_params: BTreeMap<ValueId, (u32, Option<TypeId>)>,
-    /// Entry pointer to the function's return destination place, if any.
     dest_param: Option<(ValueId, TypeId)>,
     addresses: Vec<Option<Location>>,
     projections: Vec<Option<FieldTy>>,
     writes: BTreeMap<Root, Vec<Write>>,
     escaped: BTreeSet<Root>,
-    /// Parameters whose callable or frozen place is stored, copied from or
-    /// passed to a call.
     used: BTreeSet<u32>,
     cells: BTreeMap<(Root, u64), Option<Origin>>,
     visiting: BTreeSet<(Root, u64)>,
@@ -597,7 +585,6 @@ impl<'a> Origins<'a> {
         }
         s
     }
-    /// The slot a value or address name points into, if any, no longer followed.
     fn escape(&mut self, name: usize) {
         let values = self.body.values.len();
         let loc = if name < values {
@@ -684,7 +671,6 @@ impl<'a> Origins<'a> {
             _ => None,
         }
     }
-    /// The byte offset and type of field `i` of a place of type `ty` (or case `case`).
     fn field(
         &self,
         ty: Option<&FieldTy>,

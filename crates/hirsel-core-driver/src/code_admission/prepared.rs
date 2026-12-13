@@ -21,8 +21,6 @@ pub(super) struct CachedPrepared {
     index_bytes: usize,
 }
 
-/// The installation whose prepared libraries a recipe may name, and the identity
-/// of the running compiler those libraries must have been prepared by.
 pub(super) enum HostInstallation<'a> {
     Current(CompilerIdentity),
     Selected(&'a Installed, CompilerIdentity),

@@ -60,7 +60,6 @@ pub struct PolicyDir<'a> {
     pub display: &'a Path,
 }
 
-/// The text of `file` beneath the open directory `dir`, bounded as a configuration file.
 fn read_beneath(dir: std::os::fd::BorrowedFd<'_>, file: &str) -> std::io::Result<String> {
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
     let name = std::ffi::CString::new(file)

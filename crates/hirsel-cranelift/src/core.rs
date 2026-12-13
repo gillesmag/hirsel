@@ -100,7 +100,6 @@ fn unsupported(message: impl Into<String>) -> Error {
 fn error(e: impl std::fmt::Display) -> Error {
     Error::Backend(e.to_string())
 }
-/// A codegen failure, with the verifier's findings when it refused the body.
 fn codegen(e: cranelift_codegen::CodegenError) -> Error {
     match e {
         cranelift_codegen::CodegenError::Verifier(errors) => {
@@ -146,7 +145,6 @@ pub(super) struct Tables<'a> {
     call_layouts: &'a c::native_layout::CallLayouts,
     functions: &'a [cranelift_module::FuncId],
     statics: &'a [cranelift_module::DataId],
-    /// By function, its static descriptor when a body of this unit describes it.
     descriptors: &'a [Option<cranelift_module::DataId>],
     glues: &'a drop::Glues,
     task_entries: &'a task_entry::Glues,
@@ -155,7 +153,6 @@ pub(super) struct Tables<'a> {
     observe_charge: bool,
     debug: bool,
     c_abi: CAbi,
-    /// The backtracking ISA used to compact a large single-pass frame.
     fallback: Option<&'a dyn cranelift_codegen::isa::TargetIsa>,
     unwind: &'a std::cell::RefCell<crate::unwind::Unwind>,
     site_symbols: std::cell::RefCell<std::collections::HashMap<ItemId, cranelift_module::DataId>>,
@@ -178,8 +175,6 @@ impl Tables<'_> {
     }
 }
 
-/// Functions compiled with the single-pass allocator in this process, and
-/// those of them recompiled with backtracking (`hirsel-build-work`).
 static SINGLE_PASS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static FALLBACKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -277,8 +272,6 @@ fn define(
         .map_err(error)
 }
 
-/// The ISA for `target`: optimizing or not, with the single-pass or the
-/// backtracking register allocator.
 fn isa(
     target: Target,
     profile: hirsel_core_ids::CodegenProfile,
@@ -348,7 +341,7 @@ fn isa(
 
 /// Emit scalar-only CoreIR directly to a Linux x86-64 or AArch64 C-ABI object. Modules with
 /// declared types use [`emit_object_with_layouts`] and producer layout recipes. CoreIR is a trusted compiler product;
-/// this entry does not invoke its well-formedness checker or the old pipeline.
+/// this entry does not invoke its well-formedness checker.
 pub fn emit_object(
     input: &c::Module,
     options: &Options<'_>,
@@ -482,8 +475,6 @@ pub fn emit_instance(
     )
 }
 
-/// A descriptor this unit defines: its symbol, the function and revision
-/// carrier it names, and its bytes with both distance words zero.
 struct Descriptor {
     id: cranelift_module::DataId,
     code: cranelift_module::FuncId,

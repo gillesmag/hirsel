@@ -22,18 +22,14 @@ impl Helper {
 mod refusal;
 use refusal::refuse_factory;
 
-/// A class helper's projection of one changed member. A dev build keeps it
-/// by its inputs, so the next build takes it without reading the member.
 pub(super) struct Projected {
     code: BodyRef,
     module: Arc<hirsel_core_ir::Module>,
     annex: Arc<hirsel_core_ir::normal::Annex>,
-    /// The identities the projected body calls or whose revision it carries.
     reached: Vec<Identity>,
     revisions: Vec<Identity>,
 }
 
-/// One generation of helper projections, by input key.
 #[derive(Default)]
 pub(crate) struct Helpers(BTreeMap<ContentHash, Arc<Projected>>);
 
@@ -43,8 +39,6 @@ fn private(id: &Identity, helper: Helper) -> Identity {
     id
 }
 
-/// Keep the ordinary members in the verified Serve maps. The helper
-/// traversal has collected the extra units, builtins and carried revisions.
 pub(super) fn select(
     serving: &mut ExportClosure<AdmittedModule>,
     ordinary: &FxHashSet<ContentHash>,
@@ -336,7 +330,6 @@ fn project_helper<'a>(
     Ok(private(main, helper))
 }
 
-/// Project the changed member `id` of the Serve closure into `helper`.
 #[expect(clippy::too_many_arguments, reason = "one member of a helper walk")]
 fn project_member(
     helper: Helper,

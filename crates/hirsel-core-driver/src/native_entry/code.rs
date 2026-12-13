@@ -52,7 +52,6 @@ impl Code<'_, '_> {
         let call = self.b.ins().call(reference, args);
         Ok(result.map(|_| self.b.inst_results(call)[0]))
     }
-    /// The address of the linked function `name`, which takes `parameters`.
     pub fn function(&mut self, name: &str, parameters: &[ir::Type]) -> Result<Value> {
         let signature = signature(self.object, parameters, Some(I8));
         let id = self

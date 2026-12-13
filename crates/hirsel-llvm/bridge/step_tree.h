@@ -732,7 +732,7 @@ static void tryCall(CallInst &At) {
     replace(At, Proof, *Cost);
 }
 
-} // namespace step_tree
+}
 
 static void prepayStepTrees(llvm::Module &M) {
   using namespace llvm;
@@ -755,5 +755,5 @@ static void prepayStepTrees(llvm::Module &M) {
   for (CallInst *C : Roots) step_tree::tryCall(*C);
 }
 
-} // namespace hirsel_llvm
+}
 #endif

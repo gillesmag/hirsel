@@ -52,14 +52,12 @@ impl RawCode {
             .and_then(|img| img.cause_data.map(|h| h.owner))
     }
 
-    /// Convert to an owning [`CodePin`].
     pub fn pin(&self) -> CodePin {
         CodePin(self.image.clone())
     }
 }
 
 impl Want<'_> {
-    /// The handle to the entry this names in `image`.
     fn code(&self, image: Arc<Image>) -> Result<RawCode, Refusal> {
         let index = image.entry_index(self).ok_or(Refusal::NoEntry)?;
         let (entry, descriptor) = image.addresses(index);
@@ -163,8 +161,6 @@ impl Loader {
         want.code(self.load_image(bytes, digest, Some(&want), flush, None)?)
     }
 
-    /// The live image whose text holds `pc`, counted. The PC table row names it, so
-    /// this takes no lock and searches nothing else.
     fn image_at(&self, pc: usize) -> Option<Arc<Image>> {
         self.0.table.find(pc, 1, |row, _| row.image.upgrade())?
     }
@@ -212,7 +208,6 @@ impl Loader {
         Some(CodePin(Some(self.image_at(pc)?)))
     }
 
-    /// Create an empty untyped version-0 slot belonging to this loader's pool.
     pub fn raw_slot(&self) -> RawSlot {
         RawSlot::new(self.0.clone())
     }

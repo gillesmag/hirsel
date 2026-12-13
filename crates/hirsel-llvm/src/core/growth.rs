@@ -1,8 +1,7 @@
 //! A small sequence backing whose charge fits grows inline: admit, allocate,
-//! copy, free. Every other case (possible native reuse, refusal,
-//! overflow) shares one cold runtime call that makes the same decisions, as
-//! Rust's `RawVec` keeps one non-generic `finish_grow` behind each element
-//! type's `grow_one`. Zero-sized elements keep the inline replacement.
+//! copy, free. Every other case (possible native reuse, refusal, overflow)
+//! shares one cold runtime call that makes the same decisions. Zero-sized
+//! elements keep the inline replacement.
 use super::memory_layout::*;
 use super::storage::{Payer, zeroext};
 use super::*;
@@ -199,7 +198,7 @@ impl FunctionEmitter<'_> {
             self.likely(&present, native_copy, native_refused);
             self.block(native_copy);
             // Read the helper's carrier word to avoid threading the requested
-            // operand through loop-carried values; publish #93's fact on success.
+            // operand through loop-carried values.
             let grown_capacity = self.load_native(&shadow, 16, Type::I64);
             if self.facts {
                 let exact = self.cmp(Predicate::Eq, &i64, &grown_capacity, capacity);
@@ -294,9 +293,7 @@ impl FunctionEmitter<'_> {
     }
 }
 
-/// Storage bytes from a capacity, by the one rule every engine shares.
 impl FunctionEmitter<'_> {
-    /// The bytes of `form`'s storage for `capacity`.
     pub(super) fn storage_bytes(&mut self, form: &FieldTy, capacity: &Value) -> Value {
         hirsel_core_layout::storage::StorageBytes::of(
             hirsel_core_layout::PhysicalLayout::Native64,
@@ -308,7 +305,6 @@ impl FunctionEmitter<'_> {
         .lower(&mut super::build::Steps(self), capacity)
     }
 
-    /// The bytes an alloc of `kind` takes for `size`.
     pub(super) fn alloc_bytes(&mut self, kind: &AllocKind, size: AllocSize) -> Value {
         match (size, kind) {
             (AllocSize::Bytes(v), _) => self.numeric(v),
@@ -325,8 +321,6 @@ impl FunctionEmitter<'_> {
 /// wherever nothing was moved into it, so an unwritten holder word is null
 /// and an unwritten carrier empty, as in the evaluator.
 impl FunctionEmitter<'_> {
-    /// A `grow` of `carrier`: the grown block, zeroed past `moved`, and the
-    /// refused room.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn grow_carrier(
         &mut self,
@@ -360,12 +354,10 @@ impl FunctionEmitter<'_> {
         (block, room)
     }
 
-    /// Zero an `alloc` block.
     pub(super) fn zero_allocated(&mut self, extent: AllocSize, block: &Value, bytes: &Value) {
         self.zero_block(block, None, bytes, matches!(extent, AllocSize::Capacity(_)));
     }
 
-    /// Zero bytes `from..bytes` of the block at `at`, unless it is null.
     fn zero_block(&mut self, at: &Value, from: Option<&Value>, bytes: &Value, sparse: bool) {
         let n = self.counter();
         let (fill, done) = (Label::new("zero_fill", n), Label::new("zero_done", n));

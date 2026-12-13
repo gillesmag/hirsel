@@ -48,8 +48,6 @@ fn installed_record_checks_the_selected_digest_and_body() {
         installed.prepared_digest(TARGET, ContentHash::of_bytes(b"other image")),
         None
     );
-    // A publisher may only leave an exact installed pair out of its
-    // chunks, even if a different annex names a known body.
     let library = installed
         .prepared_coverage(COMPILER, TARGET, digest)
         .unwrap();
@@ -311,7 +309,6 @@ fn multiple_prepared_libraries_cover_disjoint_packages_and_refuse_unused_or_tamp
     fixture.recipe.exports[0].address =
         fixture.group(&[(entry, vec![Binding::External(helper_addr)])], 0);
 
-    // Extra unrelated body for a 3rd prepared library that covers nothing in this recipe.
     let mut unused_fixture = Fixture::new("unused");
     let unused_body = unused_fixture.body("unused", "()", "", "return");
 
@@ -383,7 +380,6 @@ fn multiple_prepared_libraries_cover_disjoint_packages_and_refuse_unused_or_tamp
     };
     admit(&fixture.recipe).expect("two disjoint prepared libraries admit together");
 
-    // Socket Need must omit bodies and annexes from BOTH prepared libraries.
     let mut covered: Vec<ObjectKey> = fixture
         .recipe
         .bodies
@@ -414,7 +410,6 @@ fn multiple_prepared_libraries_cover_disjoint_packages_and_refuse_unused_or_tamp
     );
     crate::code_admission::code_store::assert_installed_delta(&fixture, &installed, &covered);
 
-    // Listing an unused 3rd prepared library is refused.
     let mut with_unused = fixture.recipe.clone();
     with_unused.prepared.push(dig_unused);
     with_unused.prepared.sort_unstable();
@@ -423,7 +418,6 @@ fn multiple_prepared_libraries_cover_disjoint_packages_and_refuse_unused_or_tamp
         Err(AdmissionError::Binding("unused prepared library"))
     ));
 
-    // Tampering one library's digest is refused.
     let mut bad_digest = fixture.recipe.clone();
     bad_digest.prepared[1].0[0] ^= 1;
     bad_digest.prepared.sort_unstable();
@@ -432,7 +426,6 @@ fn multiple_prepared_libraries_cover_disjoint_packages_and_refuse_unused_or_tamp
         Err(AdmissionError::Binding("prepared library digest"))
     ));
 
-    // Tampering one library's on-disk record is refused.
     let helper_record = prefix
         .path()
         .join("core-packages/prepared")

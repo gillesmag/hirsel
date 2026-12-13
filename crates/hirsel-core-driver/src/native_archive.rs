@@ -656,8 +656,6 @@ pub(super) fn pack(
 mod tests {
     use super::*;
 
-    /// One objcopy run rewrites the whole archive, however many members it
-    /// holds, and it keeps each member's own rename and strip verdicts.
     #[test]
     fn archive_rewrite_runs_objcopy_once_for_any_member_count() {
         use object::write::{Mangling, Object, Relocation, StandardSection, Symbol, SymbolSection};
@@ -670,8 +668,6 @@ mod tests {
             .join("bin")
             .canonicalize()
             .unwrap();
-        // `defines` are text symbols, `refers` are relocated undefined symbols,
-        // `declares` are undefined symbols no relocation names.
         let member = |target: Target, defines: &[&str], refers: &[&str], declares: &[&str]| {
             let (format, architecture, flags) = match target.object_format() {
                 ObjectFormat::MachO => (
@@ -757,8 +753,6 @@ mod tests {
                     fs::write(&wrapper, script).unwrap();
                     fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
                 }
-                // A defines `a` and refers to B's `b`; it declares B's `b2`, C's
-                // import `imp` and the nowhere-defined `gone` without using them.
                 let a = member(target, &["a"], &["b"], &["b2", "imp", "gone"]);
                 let b = member(target, &["b", "b2", start], &[], &[]);
                 let c = member(target, &[], &["imp"], &[]);
@@ -802,7 +796,6 @@ mod tests {
                 };
                 let plain = |name: &str, undefined| (names.source(name), undefined);
                 assert_eq!(table.len(), inputs.len() + 1, "{target:?}");
-                // The public exports stay first and keep their unrenamed names.
                 assert_eq!(table[0].0, "exports.o");
                 assert!(table[0].1.contains(&plain(start, false)), "{target:?}");
                 assert!(table[2].1.contains(&row(start, false)), "{target:?}");
@@ -811,7 +804,6 @@ mod tests {
                 let a = &table[1].1;
                 assert!(a.contains(&row("a", false)) && a.contains(&row("b", true)));
                 match target.object_format() {
-                    // Each unused declaration leaves A, in every spelling.
                     ObjectFormat::Elf => {
                         let expected = BTreeSet::from([row("a", false), row("b", true)]);
                         assert_eq!(a, &expected);

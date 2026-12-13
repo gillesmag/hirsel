@@ -1,6 +1,5 @@
 import {load, type HeldRefusal, type IntoOutcome, type Machine, type Outcome} from './sdk/index.js';
 
-// The declared machine surface of a stateful artifact, checked by the compiler only.
 export async function drive(source: ArrayBuffer, payload: Uint8Array) {
     const binding = await load(source);
     const limits = {bytes: 1_000_000n, steps: 1_000_000n};

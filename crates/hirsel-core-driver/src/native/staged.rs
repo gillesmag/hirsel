@@ -11,8 +11,6 @@ use std::borrow::Cow;
 #[path = "staged_cranelift.rs"]
 mod cranelift;
 
-/// One pre-emitted Cranelift object row shared across every test in a
-/// `--link-only` batch that links that object.
 pub(super) struct PreemittedRow {
     pub(super) instance: Identity,
     pub(super) key: ContentHash,
@@ -23,8 +21,6 @@ pub(super) struct PreemittedRow {
     pub(super) compiled: bool,
 }
 
-/// One staged row's emitted development object metadata, shared across every
-/// test in the batch that reaches that row under the same emission environment.
 #[derive(Clone)]
 struct EmittedRow {
     key: ContentHash,
@@ -46,29 +42,19 @@ pub struct StagedObjects(Arc<std::sync::RwLock<SharedRows>>);
 
 #[derive(Default)]
 struct SharedRows {
-    /// Every staged body, materialised once by identity, dropped once
-    /// `pre_emit_and_release` has emitted every unique row in the batch.
     materialized: crate::instances::InstanceSet,
-    /// By row of `materialized`: its identity, whether the package image
-    /// owns its definition, and its published definition's key.
     identities: Vec<Identity>,
     library: Vec<bool>,
     keys: Vec<Option<DefinitionKey>>,
-    /// Source files by path and digest.
     files: Vec<hirsel_core_ir::source::SourceFile>,
     file_rows: BTreeMap<(String, ContentHash), u32>,
-    /// Source map items, storing `SharedRows::files` index as `ItemSource::file`.
     source_items: Vec<(DefPath, ItemSource)>,
     source_item_rows: FxHashMap<(DefPath, u32, u32), u32>,
-    /// Source point tables, deduplicated by path and content digest.
     source_points: Vec<(String, Vec<(u32, u32)>)>,
     source_point_rows: FxHashMap<(String, ContentHash), u32>,
-    /// Revision pairs, deduplicated across tests.
     revisions: Vec<(Identity, ContentHash)>,
     revision_rows: FxHashMap<(Identity, ContentHash), u32>,
-    /// Emitted objects by emission-environment key and row index.
     emitted: FxHashMap<ContentHash, Vec<Option<EmittedOutcome>>>,
-    /// Pre-emitted Cranelift objects shared across staged builds.
     pub(super) preemitted: Vec<PreemittedRow>,
     pub(super) preemitted_rows: FxHashMap<(Identity, ContentHash, ContentHash, u64, bool), u32>,
     /// The stores staging or pre-emission read or committed objects in, held
@@ -77,7 +63,6 @@ struct SharedRows {
     pub(super) stores: Vec<Store>,
 }
 
-/// A staged build's source map, by row indices into [`SharedRows`].
 pub(super) struct StagedSources {
     pub(super) files: Vec<u32>,
     pub(super) items: Vec<u32>,
@@ -88,9 +73,7 @@ pub(super) struct StagedSources {
 /// drop `CheckProduct` before lowering and linking with LLVM or Cranelift.
 pub struct StagedObjectBuild {
     shared: StagedObjects,
-    /// The instances to emit, by row of the shared bodies.
     rows: Vec<u32>,
-    /// Pre-emitted Cranelift object rows and optional cleanup symbol.
     preemitted: Option<(Vec<u32>, Option<String>)>,
     revisions: Vec<u32>,
     sources: StagedSources,
@@ -381,8 +364,6 @@ impl StagedObjectBuild {
                 let env = environment(&self.options, self.inputs.toolchain.runtime)?;
                 let cache_key =
                     emit_cache_key(&env, &self.options, &self.inputs, self.reach.as_ref())?;
-                // Emit any rows not yet cached in `SharedRows` (e.g. single-test or
-                // TestSession callers that did not pre-emit the batch up front).
                 let newly_emitted = {
                     let shared = self
                         .shared
@@ -502,7 +483,6 @@ impl StagedObjectBuild {
                 };
                 (objects, instances, sources, revisions, cleanup)
             };
-        // Drop our handle to the shared staging pool before `ld.lld`.
         self.shared = StagedObjects::default();
         self.rows = Vec::new();
         self.revisions = Vec::new();
@@ -642,8 +622,6 @@ impl CheckProduct {
             .0
             .write()
             .unwrap_or_else(|poison| poison.into_inner());
-        // The facts of each instance the shared bodies lack. A body staged by
-        // an earlier build is the same body: one product materialised both.
         let mut fresh = Vec::new();
         for instance in &instances {
             if pool.materialized.row(instance).is_some() {

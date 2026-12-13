@@ -1,5 +1,5 @@
 //! Variant cases. Every read and write of a tag word goes through
-//! hirsel-core-layout's `read_case` and `case_word`, so a niche variant (NICHES-14)
+//! hirsel-core-layout's `read_case` and `case_word`, so a niche variant
 //! and a direct one are told apart in one place.
 use cranelift_codegen::ir::{InstBuilder, MemFlagsData, Type, Value, condcodes::IntCC, types};
 use cranelift_frontend::FunctionBuilder;
@@ -41,7 +41,6 @@ fn native(width: u64) -> Type {
     }
 }
 
-/// The case ordinal, as an I32, of the variant at `base`.
 pub(super) fn case_value(
     b: &mut FunctionBuilder<'_>,
     tag: &Tag,

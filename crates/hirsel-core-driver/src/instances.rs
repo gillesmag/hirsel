@@ -226,19 +226,11 @@ pub struct InstanceSet {
     addresses: std::sync::OnceLock<Option<BTreeMap<Identity, ContentHash>>>,
     rows: std::collections::BTreeMap<Identity, usize>,
     bodies: Vec<InstanceBody>,
-    /// Each walked instance's key and the store its record lives in, when the
-    /// walk was over instance records.
     pub keys: std::collections::BTreeMap<Identity, (ContentHash, Location)>,
-    /// The record of each instance whose record hit. Its object is read
-    /// only by a link, through its descriptor.
     pub hits: std::collections::BTreeMap<Identity, Arc<crate::native_object::Instance>>,
-    /// Each instance expanded from the reach record's table, by its index there.
     pub table: std::collections::BTreeMap<Identity, u32>,
-    /// Each instance expanded from a resident recipe walk summary, by its index there.
     pub(crate) recipe_table: recipe_walk::RecipeHits,
-    /// The prior recipe walk summary that `recipe_table` indexes into.
     pub(crate) recipe_prior: Option<Arc<RecipeWalk>>,
-    /// The record fields of each materialised instance, for its record.
     pub fields: std::collections::BTreeMap<Identity, Fields>,
     teardown_constructor: Option<DefPath>,
     summarize_foreign: bool,
@@ -246,7 +238,6 @@ pub struct InstanceSet {
     /// object and still needs the instance's module for its recipe object.
     materialize_hits: bool,
     target: Option<hirsel_core_layout::BuildTarget>,
-    /// A reached module reads the target or binds a computed constant's value.
     target_inputs: bool,
     pub(crate) foreign: BTreeSet<Identity>,
     pub(crate) foreign_addresses: BTreeMap<Identity, ContentHash>,
@@ -254,12 +245,9 @@ pub struct InstanceSet {
     pub(crate) contained_imports:
         BTreeMap<String, hirsel_core_ir::release_recipe::ContainedImports>,
 }
-/// Which store an instance's object and record live in.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) enum Location {
-    /// The request's store: a program definition or a glue instance.
     Request,
-    /// The package image's store: an image definition.
     Library,
 }
 /// The ABI of the reached definition and its external references. Intrinsic
@@ -284,7 +272,6 @@ pub(crate) struct Adapter {
 
 type GroupRows<'a> = BTreeMap<&'a Identity, (ContentHash, &'a [Identity], &'a CodeSignatures)>;
 
-/// The fields of an instance record that are read from its module.
 pub(crate) struct Fields {
     pub own: Option<ContentHash>,
     pub children: Vec<Identity>,
@@ -354,23 +341,16 @@ impl Expand<'_> {
 }
 pub struct InstanceBody {
     pub(crate) pass: Arc<crate::test_inputs::PassFacts>,
-    /// The published definition; None for a glue instance.
     pub product: Option<Arc<DefinitionProduct>>,
     module: Option<Arc<MaterializedModule>>,
     pub function: hirsel_core_ir::FuncId,
-    /// The module's PROG-10 body hash.
     pub body: ContentHash,
-    /// The normal-form body bytes `body` hashes; the module is their decoding.
     pub code: BodyCode,
     pub slots: Arc<[Identity]>,
     pub signatures: Arc<CodeSignatures>,
     pub adapters: Arc<[Adapter]>,
-    /// The instances the module describes (`revision::described`).
     pub described: Arc<[Identity]>,
-    /// The module's signature-only rows the walk reached, by ascending row, with
-    /// the instance each names.
     externals: Arc<[(hirsel_core_ir::FuncId, Identity)]>,
-    /// The values its constant slots bind, for each decoding of `code`.
     pub values: Bindings,
     pub(crate) own: Option<ContentHash>,
     pub(crate) from_image: bool,
@@ -379,7 +359,6 @@ pub struct InstanceBody {
     pub(crate) target_inputs: bool,
 }
 impl InstanceSet {
-    /// The row of `key`, if it is materialised here.
     pub(crate) fn row(&self, key: &Identity) -> Option<usize> {
         self.rows.get(key).copied()
     }
@@ -471,8 +450,6 @@ impl InstanceBody {
     }
 }
 impl InstanceSet {
-    /// A set that keeps each materialised module as a compact recipe and
-    /// otherwise walks as the default set does.
     pub(crate) fn compact() -> Self {
         Self::default()
     }
@@ -482,8 +459,6 @@ impl InstanceSet {
             ..Self::default()
         }
     }
-    /// Release `DefinitionProduct` references once every body's key and view
-    /// imports have been captured for a staged build.
     pub(crate) fn drop_products(&mut self) {
         for body in &mut self.bodies {
             debug_assert!(
@@ -857,8 +832,6 @@ impl InstanceSet {
             })
             .collect()
     }
-    /// The materialised instance of `definition` whose type arguments' row names are
-    /// `arguments`, for tests that name an instance by its source text.
     #[cfg(any(test, feature = "native-test-fixtures"))]
     pub fn named(&self, definition: &DefPath, arguments: &[&str]) -> Option<Identity> {
         self.rows.iter().find_map(|(identity, &row)| {
@@ -906,8 +879,6 @@ impl CheckProduct {
             observe,
         )
     }
-    /// The instances `roots` reach, walked on up to `jobs` workers into
-    /// `instances`. The result and the set are the same at any job count.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn instances_observed(
         &self,

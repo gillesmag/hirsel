@@ -982,8 +982,6 @@ mod tests {
             .result
         };
         let grouped = get(Group::DefPath);
-        // Two instances of recur appear in the only sample. The period
-        // belongs to both instances but only once to the source definition.
         assert_eq!(
             grouped["rows"],
             json!([{

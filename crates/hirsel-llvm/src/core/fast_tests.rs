@@ -186,7 +186,6 @@ fn byte_scope_partition_key_tracks_the_consumed_callee_proof() {
     }
     let source = include_str!("../../tests/core_runtime/byte-scope-call.core");
     let (base_key, base_ir) = caller(source);
-    // Release partitions discard local labels. Only the full path debits the payer.
     assert!(!base_ir.contains(" = sub i64 "), "{base_ir}");
     let (same_key, _) = caller(&source.replace("lt v2, v1", "lt v1, v2"));
     assert_eq!(base_key, same_key, "both comparisons preserve the payer");
@@ -280,7 +279,6 @@ b8:
         }
     }
     agree_cases(&module, &cases, true);
-    // Root allocations exercise repeated fast bumps and a physical chunk refill.
     let source = text::print(&module)
         .replace(
             "v15: bool, v16: u64 = limit_enter v5",
@@ -466,7 +464,6 @@ fn arc_initialization_share_release_and_unwrap_preserve_provider_events() {
     );
     assert_eq!(reports[0].outcome, eval::Outcome::Returned(vec![]));
     assert_eq!(reports[0].used, 0);
-    // Reuse the same ownership/unwrapping program with Arc carriers and operations.
     let source = source.replace(" rc", " arc");
     let mut module = text::parse(&source).unwrap();
     module.intern();
@@ -491,9 +488,6 @@ fn arc_initialization_share_release_and_unwrap_preserve_provider_events() {
     assert_eq!(reports[0].used, 0);
 }
 
-/// FAIL-15 (docs/spec/failure.md): sharing a node whose holder count is
-/// `2^64 - 1` stops the run with CountOverflow. The inline share adds before it
-/// tests, so this is the wrapped-word case the runtime's own share never sees.
 #[test]
 fn inlined_count_increment_overflow_is_the_runtime_stop() {
     let scratch = tempfile::tempdir().unwrap();

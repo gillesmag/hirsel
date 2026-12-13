@@ -70,10 +70,10 @@ pub struct Metrics {
     pub original_wall_ms: u64,
 }
 
-/// The trust a record's sealer claims, lowest first (plan §2.4): `Local` a
-/// single user's own store (T0), `Ephemeral` a pull request's namespace
-/// `e/` (T1), `Sentinel` the main namespace `m/` (T2), `Release` the offline
-/// release root (T3).
+/// The trust a record's sealer claims, lowest first: `Local` a single user's
+/// own store (T0), `Ephemeral` a pull request's namespace `e/` (T1),
+/// `Sentinel` the main namespace `m/` (T2), `Release` the offline release
+/// root (T3).
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 pub enum Tier {
     Local,
@@ -292,8 +292,6 @@ impl Record {
         (crate::encode(&record).ok().as_deref() == Some(bytes)).then_some(record)
     }
 
-    /// The record as `tester` uploads it at `tier`: it rests on that
-    /// tester, and on no tester it does not seal for.
     pub(super) fn sealed_by(mut self, tester: ContentHash, tier: Tier) -> Self {
         self.tier = tier;
         self.basis.testers = BTreeSet::from([tester]);

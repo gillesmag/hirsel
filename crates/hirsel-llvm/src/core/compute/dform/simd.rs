@@ -1,16 +1,14 @@
-//! W11: SEM-11 packets in D form, as `simd128` vectors. The operations are the
+//! SEM-11 packets in D form, as `simd128` vectors. The operations are the
 //! native ones ([`Packets`], [`FloatPackets`]); this file holds the Wasm32 arms:
 //! the checked packet load, `i8x16.swizzle`, per-lane FMA through the runtime
 //! ([`Scalars::fma`]), the checked prefix store of `PutLanes`, and the 256-bit
-//! call shape: two `v128` halves in, the high result half through an out slot (W3.2).
+//! call shape: two `v128` halves in, the high result half through an out slot.
 
 use super::*;
 use crate::core::simd::vector_type;
 
-/// The slot a call's 256-bit first result writes its high half to (W3.2).
 pub(super) const HIGH_HALF: Local = Local::Named("high_half");
 
-/// The low half a 256-bit packet result returns by value (W3.2).
 pub(super) fn wide(t: Ty) -> Option<Type> {
     match t {
         Ty::Vector(v) if v.size() > 16 => Some(Type::Vector(
@@ -21,25 +19,21 @@ pub(super) fn wide(t: Ty) -> Option<Type> {
     }
 }
 
-/// The out slots of a call with `results` (classify::out_slots): one per result
-/// past the first, then one for the high half of a 256-bit first result.
 pub(super) fn out_slots(results: &[hirsel_core_ir::Result_]) -> usize {
     results.len().saturating_sub(1)
         + usize::from(results.first().and_then(|r| wide(r.ty())).is_some())
 }
 
-/// W11.3: `llvm.fma` is never emitted; the default per-lane FMA calls
+/// `llvm.fma` is never emitted; the default per-lane FMA calls
 /// `hirsel_rt_fma_f32` / `hirsel_rt_fma_f64` through [`Scalars::fma`].
 impl FloatPackets for Dfn<'_, '_> {}
 
 impl Packets for Dfn<'_, '_> {
-    /// W9: the packet's bytes are checked as one access.
     fn packet_load(&mut self, first: ValueId, packet: &Type, bytes: u64) -> Value {
         let p = self.pointer(first);
         self.load_at(packet, &p, bytes)
     }
 
-    /// W11.2: one `i8x16.swizzle` per 16-byte table half and output half.
     fn swizzle(
         &mut self,
         table: Vector,
@@ -103,7 +97,6 @@ impl Packets for Dfn<'_, '_> {
 }
 
 impl Dfn<'_, '_> {
-    /// The instructions of W11.
     pub(super) fn packet(&mut self, inst: &Inst) -> Lower<()> {
         match *inst {
             Inst::Simd {
@@ -162,7 +155,7 @@ impl Dfn<'_, '_> {
         self.bin(Binary::Or, &half, &from_low, &from_high)
     }
 
-    /// The first `count` bytes of `vector` to `to`: the span is checked (W9),
+    /// The first `count` bytes of `vector` to `to`: the span is checked,
     /// then copied from an entry `alloca` of the packet.
     fn put_lanes(&mut self, to: AddressId, vector: ValueId, count: ValueId) {
         if self.constant(count) == Some(0) {

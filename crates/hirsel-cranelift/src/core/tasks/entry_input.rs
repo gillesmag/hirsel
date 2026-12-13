@@ -1,8 +1,6 @@
-//! The entry buffer and type description a task or provider row passes to the runtime.
 use super::*;
 
 impl Function<'_, '_, '_> {
-    /// Returns the entry buffer with its code word and the offset of its wrapped input.
     pub(super) fn task_input(
         &mut self,
         x: TypeId,

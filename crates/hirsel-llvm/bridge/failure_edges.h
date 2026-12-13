@@ -4,13 +4,9 @@
 #include <llvm-c/Core.h>
 #include <string.h>
 
-// Every failure edge is cold, for code generation only. Runs after the IR
-// pipeline: the inliner and the loop passes still see the unhinted module.
-// Under IR-level hints the inliner takes call sites out of its cold-call-site
-// bucket, and the larger loops then miss non-trivial unswitching
-// (Template::Parse +25%, Etc::Sieve +24%). Block placement and register
-// allocation see the hints: raise calls are `cold`, and a two-way branch
-// whose one side reaches a raise is weighted 2000:1 away from it.
+// Mark failure edges cold for codegen only, after the IR pipeline, so IR
+// inlining and loop unswitching still see unhinted weights. Raise calls become
+// `cold` and two-way branches reaching a raise are weighted 2000:1 away from it.
 static inline int hirsel_failure_is_raise(LLVMValueRef call) {
   LLVMValueRef callee = LLVMGetCalledValue(call);
   size_t len = 0;
@@ -33,15 +29,10 @@ static inline int hirsel_failure_reaches_raise(LLVMBasicBlockRef block) {
   return 0;
 }
 
-// A shared return block `phi ...; ret phi` whose incoming value on a cold
-// conditional edge is a constant (a callee's failure, returned as
-// `{ 0, 1 }`) gets a return of its own on that edge. Left to the shared
-// block, the edge is critical, and instruction selection materializes the
-// constant ahead of the branch in the hot predecessor: a move per call on the
-// success path, and a register held across the test, which in
-// Binarytrees::Arena's recursive builder moved the node index into `r13` and
-// split its `lea` (+1.6% instructions). Branch folding merges the identical
-// cold returns again.
+// Give a cold constant incoming edge of a shared `phi; ret phi` its own return.
+// Otherwise the edge is critical and isel materializes the constant in the hot
+// predecessor, adding a move and holding a register across the test. Branch
+// folding merges identical cold returns afterward.
 static inline int hirsel_owns_return(LLVMValueRef phi, unsigned k,
                                      LLVMBasicBlockRef block,
                                      LLVMValueRef to_first,

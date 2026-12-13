@@ -43,8 +43,6 @@ type Header = elf::FileHeader64<LE>;
 /// and every alignment the compiler gives its data.
 const MAX_ALIGN: u64 = 1 << 16;
 
-/// The Hirsel object format of a 64-bit little-endian object LLVM emitted,
-/// by its magic.
 fn format(object: &[u8]) -> Result<ObjectFormat, String> {
     match object.get(..5) {
         // ELFCLASS64.
@@ -55,7 +53,6 @@ fn format(object: &[u8]) -> Result<ObjectFormat, String> {
     }
 }
 
-/// The ELF constants as the raw numbers the file holds.
 mod raw {
     use object::elf as e;
     pub const ET_REL: u16 = e::ET_REL.0;
@@ -117,7 +114,6 @@ pub fn split_native_object(
         ObjectFormat::MachO => return cut::split(object, parts, debug_lines),
     }
     let input = Input::parse(object)?;
-    // The debug rows and each code section's id among them, by object index.
     let debug = if debug_lines {
         let (debug, indices) = super::debug::object_debug(object)?;
         let ids: HashMap<usize, u32> = indices
@@ -184,17 +180,13 @@ struct Section<'a> {
     size: u64,
     data: &'a [u8],
     text: bool,
-    /// Its relocations: offset, symbol, type, addend.
     relocations: Vec<(u64, usize, u32, i64)>,
-    /// Its symbols other than its section symbol.
     symbols: Vec<usize>,
 }
 impl Section<'_> {
     fn merge(&self) -> bool {
         self.flags & u64::from(raw::SHF_MERGE) != 0
     }
-    /// The positions in `relocations` (sorted by offset) of those whose
-    /// places lie in `start..end`.
     fn relocations_in(&self, start: u64, end: u64) -> std::ops::Range<usize> {
         let at = |x: u64| self.relocations.partition_point(|r| r.0 < x);
         at(start)..at(end)
@@ -206,7 +198,6 @@ struct InputSymbol<'a> {
     bind: u8,
     kind: u8,
     other: u8,
-    /// None for an undefined symbol.
     section: Option<usize>,
     value: u64,
     size: u64,
@@ -236,10 +227,8 @@ struct Input<'a> {
     /// the function) and the spawnable markers named after that descriptor
     /// (`…$spawnable$…`), in symbol order.
     owned: HashMap<usize, Vec<usize>>,
-    /// The text section that owns each owned symbol.
     owner: HashMap<usize, usize>,
     unwind: Option<usize>,
-    /// The FDEs of each text section, in `.eh_frame` order.
     fdes: HashMap<usize, Vec<Fde>>,
     note: Option<usize>,
 }
@@ -381,12 +370,10 @@ impl<'a> Input<'a> {
         })
     }
 
-    /// Whether `symbol` is owned, and then whether by the definition `text`.
     fn owned_by(&self, symbol: usize, text: usize) -> Option<bool> {
         self.owner.get(&symbol).map(|&owner| owner == text)
     }
 
-    /// The text section that defines `name`, which starts there.
     fn definition(&self, name: &str) -> Result<usize, String> {
         let &symbol = self
             .functions
@@ -408,7 +395,6 @@ struct OutSection {
     entsize: u64,
     size: u64,
     data: Vec<u8>,
-    /// Offset, out symbol, type, addend.
     relocations: Vec<(u64, usize, u32, i64)>,
     symbol: Option<usize>,
 }
@@ -418,7 +404,6 @@ struct Symbol {
     bind: u8,
     kind: u8,
     other: u8,
-    /// Out section index; None for an undefined symbol.
     section: Option<usize>,
     value: u64,
     size: u64,
@@ -428,9 +413,7 @@ struct Part<'i, 'a> {
     input: &'i Input<'a>,
     text: usize,
     sections: Vec<OutSection>,
-    /// Source section copied whole -> out section.
     copied: HashMap<usize, usize>,
-    /// Source mergeable section -> out section and its pieces by source offset.
     merged: HashMap<usize, (usize, HashMap<u64, u64>)>,
     symbols: Vec<Symbol>,
     mapped: HashMap<usize, usize>,
@@ -490,8 +473,6 @@ impl<'i, 'a> Part<'i, 'a> {
         Ok(())
     }
 
-    /// Copy a section whole with its symbols; its relocations follow from the
-    /// queue. Its symbols bind as `copied` says.
     fn copy(&mut self, source: usize) -> Result<usize, String> {
         if let Some(&out) = self.copied.get(&source) {
             return Ok(out);
@@ -582,7 +563,6 @@ impl<'i, 'a> Part<'i, 'a> {
         index
     }
 
-    /// The out symbol a relocation against source `symbol` uses.
     fn target(&mut self, symbol: usize) -> Result<usize, String> {
         if let Some(&index) = self.mapped.get(&symbol) {
             return Ok(index);
@@ -687,8 +667,6 @@ impl<'i, 'a> Part<'i, 'a> {
         Ok(index)
     }
 
-    /// The part as a relocatable ELF file: its sections, their relocation
-    /// sections, then the symbol, string and section-name tables.
     fn write(self) -> Vec<u8> {
         // Locals first, in creation order, then globals.
         let mut order: Vec<usize> = (0..self.symbols.len())

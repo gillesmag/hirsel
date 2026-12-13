@@ -172,8 +172,8 @@ fn open(name: &CStr) -> Result<*mut libc::c_void, String> {
 }
 
 fn open_with(name: &CStr, scope: libc::c_int) -> Result<*mut libc::c_void, String> {
-    // SAFETY: the name is terminated. Handles remain loaded for process life,
-    // like rustc's codegen backend, so no callback can outlive its code.
+    // SAFETY: the name is terminated. Handles remain loaded for process life
+    // so no callback can outlive its code.
     let handle = unsafe { libc::dlopen(name.as_ptr(), libc::RTLD_NOW | scope) };
     if handle.is_null() {
         Err(dl_error())
@@ -393,7 +393,6 @@ pub(crate) fn compile(
     }
 }
 
-/// Compile one natively constructed module standalone, keeping its order.
 pub(crate) fn compile_module(
     module: crate::construction::NativeModule,
     profile: hirsel_core_ids::CodegenProfile,
@@ -415,9 +414,6 @@ pub(crate) fn compile_module(
         .expect("a standalone module is one object"))
 }
 
-/// A program's parts, in order, and the objects generated for the parts
-/// `held` did not hold: one per part on `jobs` threads, or with
-/// `jobs` 0 one for them all.
 pub(crate) fn program(
     profile: hirsel_core_ids::CodegenProfile,
     units: Vec<ProgramUnit>,
@@ -435,8 +431,6 @@ struct Receiver<'a> {
     held: &'a mut dyn crate::Held,
     program: crate::Program,
     folds: Option<&'a mut crate::CounterRangeFolds>,
-    /// The last tail `find_tail` answered with, borrowed by the engine until
-    /// its next call.
     tail: Vec<u8>,
 }
 unsafe extern "C" fn reuse_part(
@@ -673,8 +667,6 @@ fn emit(
     folds: Option<&mut crate::CounterRangeFolds>,
     lend: crate::Lend<'_>,
 ) -> Result<crate::Program, String> {
-    // A library defers its parts: a program over it generates the parts it
-    // links ([`generate`]).
     let (lent, limit, namespace, lend_to, defer): (_, _, _, Option<Deliver>, Option<Code>) =
         match lend {
             crate::Lend::None => (&[][..], 0, "", None, None),
@@ -789,8 +781,6 @@ pub(crate) fn join_lent(modules: &[Vec<u8>]) -> Result<Vec<u8>, String> {
     }
 }
 
-/// The Wasm32 object of one natively constructed compute module (its D forms
-/// and closing unit), consumed, compiled under `pipeline`.
 pub(crate) fn compute(
     module: crate::construction::NativeModule,
     pipeline: crate::core::compute::Pipeline,
@@ -844,7 +834,6 @@ pub(crate) enum DeferredInput<'a> {
     },
 }
 
-/// Deliver the objects of the deferred parts in input order.
 pub(crate) fn generate(
     profile: hirsel_core_ids::CodegenProfile,
     code: DeferredInput<'_>,

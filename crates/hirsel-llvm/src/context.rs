@@ -59,7 +59,6 @@ fn c_string(text: &str) -> CString {
     CString::new(text).expect("LLVM strings built by hirsel-llvm contain no NUL")
 }
 
-/// An owned `LLVMContext`.
 pub(crate) struct Context {
     raw: LLVMContextRef,
 }
@@ -80,14 +79,12 @@ impl Drop for Context {
     }
 }
 
-/// An owned `LLVMModule` within a borrowed `Context`.
 pub(crate) struct Module<'context> {
     raw: LLVMModuleRef,
     _context: &'context Context,
 }
 
 impl<'context> Module<'context> {
-    /// Parses textual IR. The parser's diagnostic is the error.
     pub(crate) fn parse(
         context: &'context Context,
         name: &str,
@@ -147,7 +144,6 @@ impl<'context> Module<'context> {
         unsafe { hirsel_llvm_release_tail(self.raw, machine.raw) };
     }
 
-    /// Sets the module's triple and data layout to the machine's.
     pub(crate) fn set_target(&self, machine: &TargetMachine) {
         let triple = c_string(&machine.triple);
         // SAFETY: the module and machine are live; LLVM copies the triple and the layout,
@@ -160,7 +156,6 @@ impl<'context> Module<'context> {
         }
     }
 
-    /// Runs the LLVM verifier. The verifier's report is the error.
     #[cfg(test)]
     pub(crate) fn verify(&self) -> Result<(), String> {
         let mut message = ptr::null_mut();
@@ -177,7 +172,6 @@ impl<'context> Module<'context> {
         if failed != 0 { Err(message) } else { Ok(()) }
     }
 
-    /// Runs the shared release pipeline and its native lowering passes.
     pub(crate) fn run_core_passes(&self, machine: &TargetMachine) -> Result<(), String> {
         unsafe extern "C" {
             fn hirsel_llvm_run_standalone_release(
@@ -258,7 +252,6 @@ impl Drop for Module<'_> {
         unsafe { LLVMDisposeModule(self.raw) };
     }
 }
-/// An owned `LLVMTargetMachine` for one target.
 pub(crate) struct TargetMachine {
     raw: LLVMTargetMachineRef,
     triple: String,

@@ -1,12 +1,12 @@
-//! The closing unit (P5): what the runtime archive takes from each module.
+//! The closing unit: what the runtime archive takes from each module.
 //!
 //! `hirsel_profile` fixes the module's memory, stack and wire sizes;
 //! `hirsel_entry_run` passes an entry its arguments, calls its D function or
-//! runs its F function's frames to their end (W4.5), and hands back what it
+//! runs its F function's frames to their end, and hands back what it
 //! returned: a product's frame adapter takes the entry cells and returns its
-//! refusal kind to cell 0, and a gate harness's entry takes argument words and
+//! refusal kind to cell 0, and a harness entry takes argument words and
 //! publishes result words (`Boundary`). `hirsel_drop_dispatch` calls the
-//! module's drop functions (D1, `drop.rs`). Each descriptor a module takes is
+//! module's drop functions (`drop.rs`). Each descriptor a module takes is
 //! defined here (PROG-9).
 
 use super::dform::{Code, ENTRY_STRIDE, OUTS, Plan, signature};
@@ -14,19 +14,15 @@ use super::*;
 use hirsel_core_layout::compute_rt;
 
 /// What one object's code names beside its functions: what it calls, and
-/// the statics and unwrap programs it reads, each private to it (P2, P4).
+/// the statics and unwrap programs it reads, each private to it.
 #[derive(Default)]
 pub(super) struct Unit {
-    /// The functions the object calls, defined in it or not.
     pub declared: BTreeMap<String, FnSig>,
-    /// The unwrap programs (W3.4), `u{n}` by first use in the object.
     unwraps: Vec<Vec<u8>>,
-    /// The module statics the object reads, `data{n}` by first use.
     statics: Vec<StaticId>,
 }
 
 impl Unit {
-    /// The global that holds static `id`.
     pub fn data(&mut self, id: StaticId) -> String {
         let n = match self.statics.iter().position(|&s| s == id) {
             Some(n) => n,
@@ -38,7 +34,6 @@ impl Unit {
         format!("data{n}")
     }
 
-    /// The global that holds `program`.
     pub fn unwrap_program(&mut self, program: Vec<u8>) -> String {
         let n = match self.unwraps.iter().position(|p| *p == program) {
             Some(n) => n,
@@ -53,7 +48,7 @@ impl Unit {
 
 const BAD: Label = Label::plain("bad");
 const DONE: Label = Label::plain("done");
-/// The root frame, then the entry frame's header and cells (W4.1).
+/// The root frame, then the entry frame's header and cells.
 const ENTRY_BYTES: u64 = compute_rt::ROOT_FRAME_BYTES + ENTRY_STRIDE;
 
 fn external(name: &'static str, ty: Type) -> Global {
@@ -86,7 +81,6 @@ fn private_bytes(name: String, mut bytes: Vec<u8>, align: u32) -> Global {
     }
 }
 
-/// The runtime's fixed words, which every object declares.
 pub(super) fn runtime_words(sink: &mut dyn Sink) {
     sink.global(&external(
         compute_rt::INVOCATION,
@@ -96,8 +90,6 @@ pub(super) fn runtime_words(sink: &mut dyn Sink) {
     sink.global(&external(compute_rt::NEXT_FRAME, Type::I32));
 }
 
-/// The read-only statics and unwrap programs `unit`'s code read, each
-/// private to its object.
 pub(super) fn statics(input: &Input<'_>, sink: &mut dyn Sink, unit: &Unit) {
     let module = input.module;
     for (n, id) in unit.statics.iter().enumerate() {
@@ -114,7 +106,6 @@ pub(super) fn statics(input: &Input<'_>, sink: &mut dyn Sink, unit: &Unit) {
     }
 }
 
-/// A static no compute build can hold: one bound only when its program runs.
 pub(super) fn unbound(input: &Input<'_>) -> Lower<()> {
     for data in &input.module.statics {
         if let Static::Computed { constant, .. } = data {
@@ -124,8 +115,6 @@ pub(super) fn unbound(input: &Input<'_>) -> Lower<()> {
     Ok(())
 }
 
-/// An entry's boundary shape: its argument words, its result words, and under
-/// `Boundary::Words` the size and alignment of the place its result goes to.
 #[derive(Clone, Copy)]
 struct Shape {
     args: usize,
@@ -191,7 +180,7 @@ fn exported(input: &Input<'_>, f: FuncId) -> Lower<Shape> {
     })
 }
 
-/// `activations[]` (W4.7): the root and entry frames, then the stack and its
+/// `activations[]`: the root and entry frames, then the stack and its
 /// cleanup reserve, one frame of each F function past them, the drop step's
 /// frame, and the largest transfer.
 fn activations_bytes(input: &Input<'_>, plan: &ModulePlan) -> Lower<u64> {
@@ -308,7 +297,7 @@ pub(super) fn close(
         absolute_symbol: false,
         section: None,
     };
-    // The step functions of every partition run on it (P4).
+    // The step functions of every partition run on it.
     sink.global(&Global {
         linkage: Linkage::Hidden,
         ..internal("activations", Type::bytes(activations), false, 16)
@@ -413,8 +402,7 @@ fn hashes_map_keys(module: &Module) -> bool {
 /// Under `Boundary::Frame`, the entry's frame adapter takes the entry cells as
 /// its parameters, in order, and its refusal kind goes to cell 0. A wrong
 /// entry is refusal kind 1. An F entry's frame follows the entry frame, its
-/// parent the root, and the frames run in turn until one names none next
-/// (W4.5).
+/// parent the root, and the frames run in turn until one names none next.
 fn entry_run(
     input: &Input<'_>,
     plan: &Plan,
@@ -456,7 +444,6 @@ fn entry_run(
         c.cast(Cast::IntToPtr, &Type::I64, &at, &Type::Ptr)
     };
     let source_cell = cell(&mut c, 0);
-    // The argument words and their length, under `Boundary::Words`.
     let source = words.then(|| {
         let source = c.load(&Type::I64, &source_cell, 8);
         let source = c.cast(Cast::IntToPtr, &Type::I64, &source, &Type::Ptr);
@@ -466,7 +453,6 @@ fn entry_run(
         let length = c.load(&Type::I64, &length_at, 8);
         (data, length)
     });
-    // Argument `j` as a word: from the argument words, or from cell `j`.
     let argument = |c: &mut Code<'_>, j: usize| match &source {
         Some((data, _)) => {
             let at = c.offset(data, 8 * j as i128);
@@ -641,7 +627,6 @@ fn entry_run(
     Ok(())
 }
 
-/// Cell `j` of the F entry frame at `frame`.
 fn callee_at_cell(c: &mut Code<'_>, frame: &Value, j: u64) -> Value {
     c.offset(
         frame,

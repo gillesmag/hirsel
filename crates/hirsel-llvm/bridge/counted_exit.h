@@ -12,18 +12,10 @@
 namespace hirsel_llvm {
 using namespace llvm;
 // SimplifyCFG folds a latch's short-circuit `i < n && x <= limit` into one
-// branch on `select i1 %counted, i1 %x, false`. Codegen splits it back into
-// two branches, but the loop now has one exit whose count SCEV cannot compute,
-// so loop strength reduction keeps the counter and its compare instead of
-// counting down to zero (langarena Mandelbrot's escape loop: one more
-// instruction per iteration than the same loop written with two exits). A
-// latch branch on a logical and (or) of a counter compare and one other
-// condition becomes two branches again: the other condition leaves first, then
-// a new latch leaves on the counter. With the counted exit last, loop rotation
-// keeps the shape; with it first, rotation moves it to the latch and carries
-// the other condition into the next iteration as a flag. The release pipeline
-// runs it before indvars and the release tail runs it last, after the final
-// simplifycfg has fused the branches again.
+// branch on `select`, hiding the counted exit from SCEV and loop strength
+// reduction. Split it back so the non-counted condition leaves first and the
+// counted exit stays on the latch. Run before indvars and again after the
+// final simplifycfg.
 class CountedExitSplitPass : public OptionalPassInfoMixin<CountedExitSplitPass> {
 public:
     PreservedAnalyses run(Function &f, FunctionAnalysisManager &analyses) {
@@ -90,4 +82,4 @@ public:
         return PreservedAnalyses::none();
     }
 };
-} // namespace hirsel_llvm
+}

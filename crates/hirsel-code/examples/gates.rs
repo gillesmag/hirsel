@@ -1,4 +1,4 @@
-//! The loader's G3 and G1c measurements: `gates [module]...`.
+//! Loader install, density and hot-swap measurements: `gates [module]...`.
 //!
 //! Loads distinct 8 KiB modules of 200 fixups, each published at once, then swaps one
 //! slot while sixteen workers dispatch through it. Each named `--emit module` file is
@@ -33,12 +33,10 @@ const FIXUPS: u32 = 200;
 
 extern "C" fn stub() {}
 
-/// `leaf() = n`, padded to 8 KiB, with a data table of 200 text addresses.
 fn module(n: u32) -> Vec<u8> {
     shaped(n, TEXT, 64, FIXUPS)
 }
 
-/// `leaf() = n` in `length` bytes of text at `align`, with `fixups` data words.
 fn shaped(n: u32, length: usize, align: u32, fixups: u32) -> Vec<u8> {
     let mut text = match TARGET.arch() {
         // mov eax, n; ret
@@ -129,7 +127,6 @@ fn check_code_mappings(loader: &Loader) {
     }
 }
 
-/// 50,000 distinct small images loaded in batches, then a mixed-lifetime die-off.
 fn density(loader: &Loader, align: u32) {
     const IMAGES: u32 = 50_000;
     const LENGTH: usize = 256;
@@ -173,7 +170,6 @@ fn density(loader: &Loader, align: u32) {
     );
     check_code_mappings(loader);
     println!("  all live: code mappings {:?}", loader.mappings());
-    // Each image dies with the same chance, whatever its neighbours do.
     let mut state = 0x9e37_79b9_7f4a_7c15u64;
     let mut live = IMAGES as usize;
     for dead in [50, 90, 99, 100] {
@@ -201,9 +197,9 @@ fn density(loader: &Loader, align: u32) {
     }
 }
 
-/// G1c and G3 while every swap's old code dies: each round loads a module the slab does
-/// not hold, activates it and drops the handle, so the code it replaces dies when the
-/// last worker moves on and the next load reclaims it.
+/// Measure install and dispatch while every swap's old code dies: each round loads a
+/// module the slab does not hold, activates it and drops the handle, so the code it
+/// replaces dies when the last worker moves on and the next load reclaims it.
 fn releases(loader: &Loader) {
     let modules: Vec<_> = (0..256).map(module).collect();
     for bytes in &modules {
@@ -302,8 +298,6 @@ fn main() {
         _ => {}
     }
 
-    // G3: each load installs, patches and publishes one unseen-by-the-slab module, and
-    // each drop leaves its cohort dead, so the slab recycles as it goes.
     const LOADS: u32 = 20_000;
     let modules: Vec<_> = (0..256).map(module).collect();
     for bytes in &modules {
@@ -329,8 +323,6 @@ fn main() {
         resident() - before
     );
 
-    // G1c: sixteen workers dispatch while one thread swaps the slot between two codes,
-    // back to back and then once every 50 microseconds.
     let codes: Vec<Code<Leaf>> = modules[..2]
         .iter()
         .map(|bytes| loader.load(bytes, &IDENTITY, true).expect("a load"))

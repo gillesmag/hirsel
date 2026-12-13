@@ -50,7 +50,6 @@ pub fn finish_native_object(
     })
 }
 
-/// The Hirsel object format of an object LLVM emitted.
 fn format(file: &object::File<'_>) -> Result<ObjectFormat, String> {
     match file.format() {
         object::BinaryFormat::Elf => Ok(ObjectFormat::Elf),
@@ -117,7 +116,6 @@ struct Section {
 struct Addresses {
     format: ObjectFormat,
     sections: Vec<Section>,
-    /// The pieces of each object section, by its index.
     pieces: HashMap<usize, Range<usize>>,
 }
 
@@ -198,14 +196,11 @@ impl Addresses {
             pieces,
         })
     }
-    /// The pieces of object section `index`.
     fn of(&self, index: usize) -> &[Section] {
         self.pieces
             .get(&index)
             .map_or(&[], |pieces| &self.sections[pieces.clone()])
     }
-    /// The synthetic address of object address `address` in section `index`,
-    /// or its offset in that section when no code piece holds it.
     fn rebase(&self, file: &object::File<'_>, index: usize, address: u64) -> u64 {
         let pieces = self.of(index);
         if let Some(piece) = holding(pieces, |s| s.start, address) {
@@ -222,7 +217,6 @@ impl Addresses {
             .map(|id| (id as u32, value - self.sections[id].base))
             .ok_or_else(|| format!("native debug address {value:#x} has no code section"))
     }
-    /// The synthetic end of the code piece that holds `value`.
     fn end_of(&self, value: u64) -> Result<u64, String> {
         let (piece, _) = self.address(value)?;
         let piece = &self.sections[piece as usize];

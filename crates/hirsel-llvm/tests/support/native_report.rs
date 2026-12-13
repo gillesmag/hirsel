@@ -1,4 +1,3 @@
-//! The driver's report of each case, and the run stop that may end it.
 use super::*;
 
 pub(super) struct NativeReport {
@@ -12,7 +11,6 @@ pub(super) struct NativeReport {
     pub(super) peak_reserved: Option<u64>,
 }
 impl NativeReport {
-    /// A run stop ends the process where it is: it has only its name.
     pub(super) fn stopped(name: &'static str) -> Self {
         NativeReport {
             outcome: eval::Outcome::Stopped(name),
@@ -26,7 +24,6 @@ impl NativeReport {
         }
     }
 }
-/// One case's line of the driver's output.
 pub(super) fn native_report(
     module: &Module,
     case: &Case,
@@ -84,7 +81,6 @@ pub(super) fn native_report(
     }
 }
 
-/// The output of a driver run, and the name of the run stop that ended it.
 pub(super) fn stopped_output(command: &mut Command) -> (String, Option<&'static str>) {
     let out = command
         .output()

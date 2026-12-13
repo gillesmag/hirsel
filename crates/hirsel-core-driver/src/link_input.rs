@@ -18,8 +18,6 @@ use std::path::PathBuf;
 /// a heap copy counted against the data limit.
 pub(crate) type Member = crate::store::Entry;
 
-/// `member`'s bytes, owned, for a reader that keeps them (`module_link`, the
-/// resident incremental link): a member read in place is copied.
 pub(crate) fn shared(member: &Member) -> std::sync::Arc<[u8]> {
     match member {
         Member::Pending(bytes) => bytes.clone(),
@@ -37,18 +35,15 @@ pub(crate) fn shared(member: &Member) -> std::sync::Arc<[u8]> {
 /// once sealed nothing changes them.
 pub(crate) struct Bundle {
     file: hirsel_host_tools::SealedFile,
-    /// Each member's bytes: offset and length.
     members: Vec<(u64, usize)>,
 }
 
 const MAGIC: &[u8; 8] = b"!<arch>\n";
 
 impl Bundle {
-    /// The path through which another process reads the bundle.
     pub(crate) fn path(&self) -> io::Result<PathBuf> {
         self.file.path()
     }
-    /// The bundle of `members`, in order.
     pub(crate) fn of(members: &[Member], format: ObjectFormat) -> io::Result<Self> {
         let mut bundle = BundleWriter::new(format)?;
         for member in members {
@@ -109,7 +104,6 @@ impl Bundle {
         )?;
         Ok(bundle.finish()?)
     }
-    /// Member `n`'s bytes.
     pub(crate) fn member(&self, n: usize) -> io::Result<Vec<u8>> {
         let (at, len) = self.members[n];
         let mut bytes = vec![0; len];
@@ -159,10 +153,8 @@ impl std::ops::Deref for Members {
     }
 }
 
-/// A [`Bundle`] being written.
 pub(crate) struct BundleWriter {
     sealed: hirsel_host_tools::SealedFile,
-    /// A buffered writer on a second descriptor of `sealed`.
     file: io::BufWriter<File>,
     at: u64,
     members: Vec<(u64, usize)>,
@@ -182,7 +174,6 @@ impl BundleWriter {
             format,
         })
     }
-    /// Append checked `bytes` as the next member.
     pub(crate) fn push(&mut self, bytes: &[u8]) -> io::Result<()> {
         self.push_parts(&[bytes])
     }
@@ -228,7 +219,6 @@ impl BundleWriter {
         }
         Ok(())
     }
-    /// The bundle, sealed against every further write.
     pub(crate) fn finish(mut self) -> io::Result<Bundle> {
         drop(
             self.file
@@ -309,11 +299,6 @@ pub(crate) fn refused_objects(objects: &[ObjectProduct]) -> io::Result<Vec<Ident
     }
     Ok(refused)
 }
-
-/// Each object's checked bytes, in order: the bytes an object this request
-/// read or emitted holds, or a stored object's, read in place and checked
-/// here. Every stored object is checked; the instances of each that fails
-/// are returned.
 
 pub(crate) fn object_members(
     objects: &[&ObjectProduct],

@@ -31,7 +31,6 @@ pub use parts::TAIL_FIXTURES;
 use parts::{Generation, Held, Joined, Parts, load_parts};
 use serde::{Deserialize, Serialize};
 
-/// The release unit's key: its inputs and the role facts each unit consumed.
 fn unit_key(
     inputs: &impl serde::Serialize,
     consumed: &[&[hirsel_core_ir::roles::BodyFacts]],
@@ -77,7 +76,6 @@ struct ReleaseUnit {
     private_variants: usize,
 }
 
-/// Whether a stored payload is a release unit's record.
 #[cfg(any(test, feature = "native-test-fixtures"))]
 pub fn is_unit_record(payload: &[u8]) -> bool {
     decode::<Parts>(payload).is_some_and(|r| r.schema == PARTS_SCHEMA)
@@ -143,7 +141,6 @@ fn emit_release_image(
         "building the release image of {}",
         instance.definition.0.name
     ));
-    // The bodies a program imports shape its code, so they key its parts.
     let lent_key = std.lent_key();
     let std_key = std.key;
     let summaries = &std.summaries;
@@ -203,7 +200,6 @@ fn emit_release_image(
             eprint!("{}", hirsel_core_ir::returnable::report(&joined, &applied));
         }
     }
-    // The separate result cleanup is considered when selecting the entry plan.
     let launch_digest_unused =
         contained && !hirsel_core_ir::step_contexts::uses_launch_digest(&joined, &roots, summaries);
     let private_variants = joined
@@ -239,7 +235,6 @@ fn emit_release_image(
         std::slice::from_ref(&std_key),
         contained,
     )?;
-    // The facts are read off the rewritten bodies.
     let facts_key = if options.capture {
         crate::native::key(
             "hirsel.native-program-facts.v2",
@@ -298,12 +293,9 @@ fn emit_release_image(
     let consumed_facts = consumed.iter().map(Vec::as_slice).collect::<Vec<_>>();
     let unit = unit_key(&inputs, &consumed_facts)?;
     drop(consumed_facts);
-    // The map fragment of the module, which a coverage build generates whole.
     let fragment = hirsel_core_ir::coverage::fragment(module).map_err(NativeStop::Coverage)?;
     drop(consumed);
-    // The Core modules and facts are read only until the unit is lowered.
     let mut core = Some((modules, facts));
-    // Every part, whichever program reached it, is in the content store.
     let shared = store;
     let remote = crate::remote::for_build(options);
     let emit = |message: String| NativeStop::Emit {
@@ -364,7 +356,6 @@ fn emit_release_image(
             crate::working_sets::release_unused_pages();
             let hirsel_jobs = hirsel_guard::jobs();
             let schedule = program_workers(bound);
-            // The partitions lowering now, which share the jobs.
             let running = std::sync::atomic::AtomicUsize::new(0);
             let peak = std::sync::atomic::AtomicUsize::new(0);
             let lent = std::sync::Mutex::new(None::<std::sync::Arc<Vec<u8>>>);
@@ -538,10 +529,6 @@ fn emitted(
     }
 }
 
-/// The release objects of `units`, which hold `entry`'s closure apart from
-/// the exports of `std`, over `std`: the program's image parts and the std's
-/// objects. `closed_executable`: the hirsel launcher alone enters the image,
-/// at `entry` and, for a Place, at each of `entered`.
 pub(super) fn release_objects(
     units: BTreeMap<Identity, Unit>,
     entry: &Identity,
@@ -625,7 +612,6 @@ fn prepare_release_unit(
     let bind = crate::meter::trace::span("release bind and stage bodies");
     let reached = units.keys().cloned().collect::<Vec<_>>();
     let mut units = units;
-    // A coverage build's unit decisions, by the symbol its anchors name.
     let rebound: hirsel_core_ir::coverage::Rebound = units
         .iter_mut()
         .filter_map(|(identity, unit)| {
@@ -633,7 +619,6 @@ fn prepare_release_unit(
             Some((hirsel_core_ir::symbol(identity.digest()), decisions))
         })
         .collect();
-    // Load packed bodies in chunk order, then restore identity order for codegen.
     let mut ordered: Vec<_> = units.into_iter().enumerate().collect();
     ordered.sort_by_key(|(_, (_, unit))| unit.pack());
     let mut prepared = crate::callable_variants::OrderedUnits::new(
@@ -787,14 +772,9 @@ b0(v0: ptr(place t1)):
   return
 }}
 ",
-                // Force the large-unit path while both library definitions
-                // would fit in the same chunk. Only the plain one moves to
-                // the installed library on the second build.
                 steps = "step\n  ".repeat(128)
             ))
             .unwrap();
-            // The Hub gets the maker from its installed library. The shared
-            // body's type names the maker but the body never calls it.
             if name == "hub" {
                 module.functions[2].body = None;
             }
@@ -825,8 +805,6 @@ b0(v0: ptr(place t1)):
             )
             .unwrap();
             store.commit().unwrap();
-            // A step helper can also be common to both applications. Observe
-            // the object defining the generic, regardless of link order.
             use object::{Object, ObjectSymbol};
             let value_part = parts
                 .2

@@ -65,7 +65,6 @@ impl CheckRequest {
         Ok(true)
     }
 
-    /// Match the normalized captured sources without changing checker provenance.
     pub(crate) fn includes_packages(&self, image: &CoreImage) -> io::Result<bool> {
         let directory = image.directory()?;
         for in_image in &directory.inputs.packages {
@@ -118,14 +117,12 @@ pub enum LibraryInput {
     ProduceOver(Arc<CoreImage>),
 }
 impl LibraryInput {
-    /// The image the request is checked over.
     pub(crate) fn image(&self) -> Option<Arc<CoreImage>> {
         match self {
             Self::Image(i) | Self::ReachableImage(i) | Self::ProduceOver(i) => Some(Arc::clone(i)),
             _ => None,
         }
     }
-    /// Whether the accepted check is kept as an image's rows.
     pub(crate) fn produces(&self) -> bool {
         matches!(self, Self::Produce | Self::ProduceOver(_))
     }
@@ -177,7 +174,6 @@ pub(crate) struct PackageStamp {
     /// content alone, equal for every checkout path (PKG §10).
     pub content: ContentHash,
     pub namespace: Option<hirsel_core_resolve::PackageNamespace>,
-    /// Bundled files use their module names in every installation.
     canonical_names: bool,
 }
 
@@ -332,10 +328,7 @@ pub struct CoreImage {
     files: Sparse<Arc<FileProduct>>,
     bodies: Sparse<Arc<DefinitionProduct>>,
     indexed: Arc<crate::image_index::DiskIndex>,
-    /// This image's tables, over its own store and no other reader's.
     reader: Arc<Reader>,
-    /// The package images this image composes over its toolchain image; the
-    /// fields above are then the toolchain image's.
     composition: Option<Composition>,
 }
 impl CoreImage {
@@ -555,7 +548,6 @@ impl CoreImage {
             Ok(self.directory()?.definitions.contains_key(path))
         })
     }
-    /// The value of the computed constant whose initialiser has `address`.
     pub(crate) fn constant_value(
         &self,
         address: &ContentHash,
@@ -692,7 +684,6 @@ impl CoreImage {
     }
 }
 impl CoreImage {
-    /// A body record the image names that is missing or damaged.
     fn body_miss(&self, record: ContentHash) -> io::Error {
         io::Error::other(format!(
             "core image cache miss: the body record {} is missing or damaged; rebuild the image",

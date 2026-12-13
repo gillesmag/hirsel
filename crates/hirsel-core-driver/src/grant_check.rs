@@ -169,7 +169,6 @@ fn check_entry(
             continue;
         };
         let satisfied = match kind {
-            // Host-supplied or always-present grants, plus host-CLI-approved Exec.
             GrantKind::Args
             | GrantKind::Places
             | GrantKind::Seed
@@ -179,7 +178,6 @@ fn check_entry(
                 Some(interface) if product.contains_foreign_module(interface) => {
                     grants.foreign.contains(interface)
                 }
-                // External Foreign requires explicit host CLI approval.
                 _ => true,
             },
             GrantKind::Dir => {
@@ -346,9 +344,6 @@ pub fn grant_insertion(bytes: &[u8], manifest_key: &str, literal: &str) -> Optio
     })
 }
 
-/// Locate the `[...]` list span for `tests.grants`, `program.grants`, or
-/// `tests.runs[<test>].grants` inside `hirsel.hcfg`.
-/// Returns `(list_span, has_items, editable)`.
 fn find_grants_list(bytes: &[u8], manifest_key: &str) -> Option<(Span, bool, bool)> {
     let text = std::str::from_utf8(bytes).ok()?;
     let mut symbols = Symbols::default();

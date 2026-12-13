@@ -110,7 +110,7 @@ static void finish_worker_debug(LLVMDIBuilderRef debug) {
 // The parameters a function marks "hirsel-carriers" = "I:K[:N],...": LLVM parameter
 // I points to a sequence header (data pointer, length, capacity) lent as K, where
 // `m` (mut or take) comes back, r also returns the exact input address, and `v` (view) does not. N, when present, is the
-// exclusive bound of its length and capacity words (FORM #113's `!range`).
+// exclusive bound of its length and capacity words (its `!range`).
 #define MAX_CARRIERS 8
 typedef struct { unsigned index; char kind; uint64_t bound; } Carrier;
 static unsigned carriers_of(LLVMValueRef f, Carrier *out) {
@@ -180,9 +180,6 @@ static unsigned return_words(LLVMTypeRef t) {
     }
 }
 
-// The attributes `f` gives its index `from` (a parameter's is its number plus
-// one, the result's LLVMAttributeReturnIndex), added at index `to` of `target`:
-// a call site's when `site`, else a function's.
 static void copy_attributes(LLVMValueRef f, unsigned from, LLVMValueRef target, unsigned to,
                             int site) {
     unsigned na = LLVMGetAttributeCountAtIndex(f, from);
@@ -195,9 +192,6 @@ static void copy_attributes(LLVMValueRef f, unsigned from, LLVMValueRef target, 
     free(attrs);
 }
 
-// One call of a carrier twin: each carried header's words are loaded from its
-// pointer, and a `mut` header's words are stored back before anything reads the
-// call's status. Returns the call's original result (or the call when void).
 static LLVMValueRef call_twin(LLVMBuilderRef builder, LLVMContextRef context,
                               LLVMValueRef twin, LLVMTypeRef new_ty, LLVMValueRef *args,
                               unsigned count, const int *carried, const uint64_t *bounds,
@@ -344,7 +338,6 @@ static void register_carriers(LLVMModuleRef module, LLVMContextRef context,
             bounds[cs[i].index] = cs[i].bound;
             outs += cs[i].kind != 'v';
         }
-        // Twin parameters: each carried pointer becomes three words.
         LLVMTypeRef *old_params = malloc(count * sizeof(*old_params));
         LLVMGetParamTypes(old_ty, old_params);
         LLVMTypeRef *params = malloc((count + 2 * n) * sizeof(*params));
@@ -393,8 +386,6 @@ static void register_carriers(LLVMModuleRef module, LLVMContextRef context,
             at += 3;
         }
         if (!outs) copy_attributes(f, LLVMAttributeReturnIndex, twin, LLVMAttributeReturnIndex, 0);
-        // The twin's body: the words into fresh places, the definition's call,
-        // the `mut` words back out.
         LLVMMetadataRef scope = worker_scope(module, &debug, twin, LLVMGetSubprogram(f));
         LLVMPositionBuilderAtEnd(builder, LLVMAppendBasicBlockInContext(context, twin, "entry"));
         LLVMSetCurrentDebugLocation2(builder, scope
@@ -448,7 +439,6 @@ static void register_carriers(LLVMModuleRef module, LLVMContextRef context,
                 }
             LLVMBuildRet(builder, output);
         }
-        // Each cold call: the caller's header words in, `mut` words back out.
         LLVMValueRef *new_args = malloc(np * sizeof(*new_args));
         for (unsigned k = 0; k < edges; ++k) {
             LLVMValueRef old_call = sites[k];

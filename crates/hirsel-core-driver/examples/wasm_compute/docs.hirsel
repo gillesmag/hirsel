@@ -16,7 +16,6 @@ pub fn apply_patch(input: PatchInput) -> Result[doc.Doc, PatchIssue] {
     )
 }
 
-// The document machine: the state is the canonical document.
 pub type Document {
     content: doc.Doc
 }

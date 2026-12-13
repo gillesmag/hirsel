@@ -25,4 +25,4 @@ private:
     std::unique_ptr<Trace> trace;
 };
 
-} // namespace hirsel_llvm
+}

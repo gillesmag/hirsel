@@ -11,7 +11,6 @@ enum AdmittedBody {
     Verified(Box<[u8]>),
 }
 
-/// An admitted module decoded on demand from its verified bytes or already owned by an emitter.
 pub(crate) struct AdmittedModule {
     source: Option<AdmittedBody>,
     values: Vec<(hirsel_core_ids::DefPath, Arc<hirsel_core_ir::StaticValue>)>,
@@ -56,8 +55,6 @@ impl AdmittedModule {
         self.source.is_none()
     }
 
-    /// Keep a packed body's encoded bytes when the projection is already visiting its pack.
-    /// A later consumer can decode it in identity order without reopening the pack.
     pub(crate) fn retain_packed_bytes(mut self) -> Self {
         if let Some(AdmittedBody::Stored(source, code)) = &self.source
             && code.pack.is_some()
@@ -108,8 +105,6 @@ impl AdmittedModule {
     }
 }
 
-/// An admitted annex, decoded from its verified bytes when first read. A unit
-/// whose retained product answers for its annex hash never reads it.
 #[derive(Clone)]
 pub(crate) struct AdmittedAnnex(Arc<AnnexCell>);
 
@@ -118,8 +113,6 @@ struct AnnexCell {
     decoded: std::sync::OnceLock<Arc<Annex>>,
 }
 
-/// A lazy annex's source, and the export declaration admission verified in
-/// it, so a caller that needs only the declaration does not decode the annex.
 struct Stored {
     source: Arc<BodySource>,
     code: BodyRef,
@@ -152,7 +145,6 @@ impl AdmittedAnnex {
         }))
     }
 
-    /// Decodes the annex now and keeps no handle on its source.
     fn read(source: &BodySource, code: &BodyRef, functions: usize) -> Self {
         Self::decoded(Self::decode(source, code, functions))
     }
@@ -202,7 +194,6 @@ impl AdmittedAnnex {
         })
     }
 
-    /// The member's export declaration, without decoding a stored annex.
     pub(crate) fn declaration(&self) -> Option<&hirsel_core_ir::normal::ExportDeclaration> {
         match &self.0.stored {
             Some(stored) => stored.declaration.as_ref(),
@@ -254,10 +245,6 @@ impl VerifiedRelease {
         &self.recipe
     }
 
-    /// The Serve closure. When `lazy`, a member's annex is read on first use
-    /// (a dev request, whose retained products answer for unchanged members and
-    /// whose source holds the request's packs); otherwise every annex is decoded
-    /// here, in pack order.
     pub(crate) fn serving<M>(
         &mut self,
         lazy: bool,

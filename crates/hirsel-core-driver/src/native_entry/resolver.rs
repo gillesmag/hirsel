@@ -87,8 +87,6 @@ mod tests {
                 "{}",
                 String::from_utf8_lossy(&output.stderr)
             );
-            // Two oracle lookups, two complete Net queries, two limited ones
-            // and one STS query. Refusals below never enter NSS.
             assert_eq!(
                 String::from_utf8_lossy(&output.stderr)
                     .matches("resolver called\n")

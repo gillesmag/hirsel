@@ -3,34 +3,24 @@
 use super::*;
 use crate::instance_walk::Reads;
 
-/// The instance walk's state: the closures its instances' arguments name and
-/// the set it fills. Instances read it while a level is prepared and the
-/// level's merges, serial in identity order, write it.
 pub(crate) struct Walk<'s> {
     pub resolver: Resolver,
     pub instances: &'s mut InstanceSet,
     pub recipe_prior: Option<&'s RecipeWalk>,
 }
-/// What one instance's walk found, merged into the set by [`InstanceSet::merge`].
 pub(crate) enum Stepped {
-    /// A foreign instance the set summarises, and the functions its imports
-    /// may bind (FFI-11).
     Foreign {
         children: Vec<Identity>,
     },
-    /// An unchanged instance: its table entry, by M2 rule 1.
     Table {
         entry: u32,
         closures: Vec<Arc<hirsel_core_ir::Closure>>,
         children: Vec<Identity>,
     },
-    /// An unchanged recipe instance: its summary entry in `recipe_prior`.
     RecipeTable {
         entry: u32,
         target_inputs: bool,
     },
-    /// An instance walked over instance records: its key and store, its
-    /// record on a hit, and its body unless the hit is all the set keeps.
     Record {
         key: (ContentHash, Location),
         hit: Option<Arc<crate::native_object::Instance>>,
@@ -38,21 +28,16 @@ pub(crate) enum Stepped {
     },
     Made(Box<Made>),
 }
-/// A materialised instance, to be added to the set.
 pub(crate) struct Made {
     own: Option<ContentHash>,
     imports: hirsel_core_ir::extent::ViewImports,
     target_inputs: bool,
-    /// Whether the set keeps the instance's record fields.
     fields: bool,
-    /// Every closure a child's arguments name.
     closures: Vec<Arc<hirsel_core_ir::Closure>>,
-    /// The instances it reaches, sorted and deduplicated.
     children: Vec<Identity>,
     body: InstanceBody,
 }
 impl InstanceSet {
-    /// Add what `key`'s walk found; the instances it reaches.
     pub(crate) fn merge(
         &mut self,
         resolver: &mut Resolver,
@@ -137,8 +122,6 @@ impl InstanceSet {
     }
 }
 impl CheckProduct {
-    /// Walk one instance into `instances` on the calling thread; the instances
-    /// it reaches.
     pub(crate) fn instance_step(
         &self,
         key: &Identity,
@@ -154,9 +137,6 @@ impl CheckProduct {
         };
         Ok(children)
     }
-    /// Walk one instance: its record on a hit, else its materialised body
-    /// (both when the set materialises hits). It reads `instances`' settings
-    /// and `resolver`, and changes neither; [`InstanceSet::merge`] adds it.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn instance_prepare(
         &self,
@@ -185,7 +165,6 @@ impl CheckProduct {
             if let Some((_, expand)) = records
                 && let Some(i) = expand.entry(key)
             {
-                // An unchanged instance: its table entry, by M2 rule 1.
                 let prior = expand.prior.unwrap();
                 let entry = prior.entry(i);
                 observe(key, "table");
@@ -212,7 +191,6 @@ impl CheckProduct {
             };
             let placement = self.placement_adapter(key)?;
             let glue = hirsel_core_front::is_glue(&key.definition);
-            // Glue and placement adapters have no separate source definition.
             let product = if glue || placement.is_some() {
                 None
             } else {
@@ -334,7 +312,6 @@ impl CheckProduct {
                     .collect::<Result<_, _>>()?;
                 let arguments: Vec<&hirsel_core_ir::Closure> =
                     owned_args.iter().map(|c| &**c).collect();
-                // A resident compiler retains both code and its representation.
                 crate::working_sets::MATERIALISED.get_or(memo_key.clone(), || {
                     materialise(
                         key,
@@ -364,7 +341,6 @@ impl CheckProduct {
             let mut prepared = None;
             let mut views = Views::default();
             if has_imports {
-                // Known view imports need no materialisation before the record.
                 views = self.shared.views(share, || {
                     let made = make()?;
                     let module = made.module.as_ref().expect("materialized module");

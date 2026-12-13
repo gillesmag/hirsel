@@ -32,10 +32,6 @@ fn parser_budget_refusal_carries_the_attempted_depth_and_fixed_limit() {
 
 #[test]
 fn prog7_terminal_sites_count_scalar_columns_and_crlf_lines() {
-    // Bugs: a column that counts bytes, and a CR before LF counted as a column.
-    // Oracle: positions counted by hand below (docs/spec/diagnostics.md,
-    // "Terminal sites"). On line 3, 49 scalars (55 bytes) precede the refused
-    // `n`, so it is column 50; a byte count would say 56.
     let dir = tempfile::tempdir().unwrap();
     let source = "// \u{fc}\r\nfn good() -> u64 { 42 }\r\nfn bad() -> u64 { let _ = \"\u{e9}\u{2192}\u{1f600}\"; let n: u16 = 7; n }\r\n";
     let mut req = request(source, dir.path());
@@ -54,7 +50,6 @@ fn prog7_terminal_sites_count_scalar_columns_and_crlf_lines() {
         files.render(refusal.primary.as_ref().unwrap()),
         format!("{}:3:50-51", path.display())
     );
-    // "// \u{fc}" is four scalars: its CR is the line end, so the LF is column 5.
     let lf = source.find('\n').unwrap();
     assert_eq!(super::line_column(source.as_bytes(), lf), (1, 5));
     assert_eq!(super::line_column(source.as_bytes(), lf + 1), (2, 1));
@@ -62,8 +57,6 @@ fn prog7_terminal_sites_count_scalar_columns_and_crlf_lines() {
 
 #[test]
 fn frame_renders_the_source_line_and_a_caret_at_the_scalar_column() {
-    // Tabs pass through the indent so a terminal's tab stop keeps the caret
-    // under the column. Each scalar before the column is one indent cell.
     let site = super::SourceSite {
         module: "app@1/main".into(),
         span: hirsel_envelope::Span { start: 0, end: 0 },
@@ -137,7 +130,6 @@ fn refusal_renders_the_frame_then_the_explain_hint_only_for_catalogued_rules() {
         "got:\n{text}"
     );
 
-    // Gap and resource rows are not refusals; a synthetic rule must stay silent.
     let mut synthetic = refusal.clone();
     synthetic.rule = "SYNTH-999".into();
     let text = product.render_refusal(&synthetic).unwrap();

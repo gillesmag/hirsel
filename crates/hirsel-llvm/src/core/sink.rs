@@ -82,7 +82,6 @@ fn plain_symbol(name: &str) -> bool {
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'$' | b'.' | b'_'))
 }
-/// A global symbol as LLVM prints it, quoted where its characters need it.
 pub(super) fn write_global(out: &mut impl Write, name: &str) -> fmt::Result {
     out.write_char('@')?;
     if plain_symbol(name) {
@@ -102,14 +101,12 @@ pub(super) fn write_global(out: &mut impl Write, name: &str) -> fmt::Result {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Value {
     Local(Local),
-    /// An integer of the operand's type, printed in decimal.
     Int(i128),
     Bool(bool),
     Null,
     Poison,
     Zero,
     Global(Name),
-    /// A floating constant given by its bit pattern.
     Bitcast {
         from: Type,
         bits: u64,
@@ -120,14 +117,12 @@ pub(super) enum Value {
     /// `sub (i64 ptrtoint (left), i64 ptrtoint (right))`: how far one symbol
     /// lies past another, which a linker resolves and a loader never slides.
     Difference(Name, Name),
-    /// `add (i64 left, i64 right)` over a constant expression.
     Add(Box<Value>, i64),
     Struct {
         packed: bool,
         fields: Vec<(Type, Value)>,
     },
     Bytes(Vec<u8>),
-    /// `metadata !{!a, !b}` as a call argument.
     Metadata(Vec<usize>),
     RegisterName(&'static str),
 }
@@ -287,7 +282,6 @@ impl Predicate {
         (self as u32) < 32
     }
 }
-/// LLVM's `AtomicOrdering` numbering.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub(super) enum Ordering {
@@ -302,7 +296,6 @@ impl Ordering {
         }
     }
 }
-/// Alias scope lists of one access. `!alias.scope` is always present.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Scoped {
     pub alias: Vec<usize>,
@@ -440,7 +433,7 @@ pub(super) struct FnAttrs {
     pub inline: Inline,
     /// LANG-8 `cold fn`: the definition is cold (with `inline: Never`).
     pub cold: bool,
-    /// Optimise for size over speed (the compute path's drop functions, D1).
+    /// Optimise for size over speed (the compute path's drop functions).
     pub minsize: bool,
     pub noreturn: bool,
     pub nounwind: bool,
@@ -505,7 +498,6 @@ pub(super) struct Global {
     pub init: Option<Value>,
     pub align: u32,
     pub absolute_symbol: bool,
-    /// The object section that holds the definition, when it names one.
     pub section: Option<&'static str>,
 }
 #[derive(Clone, Debug)]
@@ -554,7 +546,6 @@ pub(super) enum Metadata {
     },
 }
 
-/// One synchronous instruction. The sink consumes it immediately.
 pub(super) enum Operation<'a> {
     Binary(Binary, &'a Type, &'a Value, &'a Value),
     Cast(Cast, &'a Type, &'a Value, &'a Type),

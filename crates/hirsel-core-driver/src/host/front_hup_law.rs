@@ -109,7 +109,6 @@ fn copy_tree(from: &Path, to: &Path) {
     }
 }
 
-/// One HTTP/1.1 connection that reads Content-Length framed responses.
 struct Http<S> {
     stream: S,
     incoming: BufReader<S>,
@@ -186,8 +185,6 @@ impl<S: Read + Write> Http<S> {
     }
 }
 
-/// Answers each relayed POST with `<Host>:<body>` and records the transfer.
-/// Answers `GET /slow` with `<Host>:tail`, pausing after `<Host>:` until gated open.
 fn upstream() -> (
     u16,
     Arc<Mutex<Vec<String>>>,
@@ -291,12 +288,10 @@ impl Front {
         self.child.id()
     }
 
-    /// The next refusal the coordinator reports for a HUP-driven attempt.
     fn refusal(&self) -> String {
         self.errors.recv_timeout(WAIT).expect("no refusal reported")
     }
 
-    /// Send one HUP and return the writer of the FIFO that attempt is reading.
     fn hold(&self) -> File {
         let path = self.state.join("reload.json");
         let _ = fs::remove_file(&path);
@@ -313,7 +308,6 @@ impl Front {
             .unwrap()
     }
 
-    /// One HUP-driven attempt that reads `body`. Returns once it has the manifest.
     fn attempt(&self, body: &str) {
         self.hold().write_all(body.as_bytes()).unwrap();
     }
@@ -362,7 +356,6 @@ fn hup_reloads_the_compiled_front_and_coalesces_wakes() {
     let (old_digest, new_digest) = (bundle(old.as_bytes()), bundle(new.as_bytes()));
     let invalid = bundle(b"not an HCFG document");
     let moved = bundle(new.replace("\"origin.sock\"", "\"moved.sock\"").as_bytes());
-    // The name claims a digest the bytes do not have.
     let mismatched = "0".repeat(64);
     fs::write(state.join(format!("bundle-{mismatched}.hcfg")), &new).unwrap();
 
@@ -386,7 +379,6 @@ fn hup_reloads_the_compiled_front_and_coalesces_wakes() {
         .current_dir(work)
         .arg("build")
         .arg(&package)
-        // `assets@1` comes from the package's committed vendor store, offline.
         .args(["--frozen", "--package-store"])
         .arg(package.join("vendor"))
         .args(["--entry", ENTRY, "--output"])
@@ -413,7 +405,6 @@ fn hup_reloads_the_compiled_front_and_coalesces_wakes() {
         String::from_utf8_lossy(&built.stderr)
     );
 
-    // The direct systemd entry: argv `--serve`, nothing on stdin, no wrapper.
     let mut child = Command::new(&image)
         .arg("--serve")
         .current_dir(work)
@@ -482,28 +473,22 @@ fn hup_reloads_the_compiled_front_and_coalesces_wakes() {
         (conn, gate)
     };
 
-    // Admitted on epoch 1, before the HUP: its body arrives after publication, while
-    // two slow-sink responses hold both slots of class `slow` (active: 2 -> 1 on reload).
     let mut held = Http::unix(&origin).unwrap();
     assert_eq!(held.upload(1).0, 100);
     let (mut slow1, gate1) = open_slow("old.example");
     let (mut slow2, gate2) = open_slow("old.example");
     front.attempt(&manifest(1, &new_digest));
-    // A refusal is reported only after the publishing attempt has finished.
     front.attempt("{}");
     assert_eq!(front.refusal(), "error invalid reload manifest");
     assert_eq!(keep.get("/payload", SOURCE), (200, b"new\n".to_vec()));
     let published = front.committed();
     assert_ne!(published, bootstrap);
-    // Epoch 2 shrank `slow` to 1 while 2 epoch-1 credits are mid-wire -> refused.
     assert_eq!(keep.get("/slow", SOURCE).0, 503);
-    // Settling 1 of 2 old credits leaves 1 in flight == new cap 1 -> still refused.
     gate1.send(()).unwrap();
     assert_eq!(slow1.read_bytes(4), b"tail");
     drop(slow1);
     std::thread::sleep(Duration::from_millis(30));
     assert_eq!(keep.get("/slow", SOURCE).0, 503);
-    // Settling the 2nd old credit moves 1 slot into epoch 2's cap-1 channel.
     gate2.send(()).unwrap();
     assert_eq!(slow2.read_bytes(4), b"tail");
     drop(slow2);
@@ -570,7 +555,6 @@ fn hup_reloads_the_compiled_front_and_coalesces_wakes() {
     assert_eq!(front.refusal(), "error invalid reload manifest");
     assert_eq!(keep.get("/payload", SOURCE), (200, b"old\n".to_vec()));
     assert_ne!(front.committed(), published);
-    // Rolling back to cap 2 recovers both slots without losing any across the shrink.
     let (mut rb1, rbg1) = open_slow("old.example");
     let (mut rb2, rbg2) = open_slow("old.example");
     assert_eq!(keep.get("/slow", SOURCE).0, 503);
@@ -580,7 +564,6 @@ fn hup_reloads_the_compiled_front_and_coalesces_wakes() {
     assert_eq!(rb2.read_bytes(4), b"tail");
     drop((rb1, rb2));
 
-    // Five HUPs during one attempt leave one pending signal and one further attempt.
     let mut writer = front.hold();
     for _ in 0..5 {
         front.signal(libc::SIGHUP);
@@ -594,7 +577,6 @@ fn hup_reloads_the_compiled_front_and_coalesces_wakes() {
     drop(writer);
     assert_eq!(front.refusal(), "error invalid reload manifest");
     assert_eq!(front.refusal(), "error stale epoch, current is 3");
-    // A third attempt would read the stale manifest again before this oversized one.
     front.attempt(&" ".repeat(2048));
     assert_eq!(front.refusal(), "error could not read bounded reload input");
     assert!(!hup_pending(pid));

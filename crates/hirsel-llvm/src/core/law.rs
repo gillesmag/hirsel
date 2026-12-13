@@ -59,7 +59,6 @@ impl FunctionEmitter<'_> {
         }
     }
 
-    /// What a build observes of the branch that ends `block`, before it.
     pub(super) fn observe_branch(&mut self, block: usize, condition: &Value) {
         self.law_reach(block, condition);
         self.set_branch_flag(block, condition);

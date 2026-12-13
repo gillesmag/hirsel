@@ -21,7 +21,7 @@ default = ["mimalloc"]
 mimalloc = ["dep:mimalloc"]
 # Driver probes for the separate native test harness.
 native-test-fixtures = ["hirsel-store/native-test-fixtures", "hirsel-core-ir/test-fixtures", "hirsel-native-link/test-dwarf"]
-# The opt-in comptime G1 and compile_module measurements.
+# Opt-in comptime-g1 and compile_module measurements.
 comptime-g1 = ["hirsel-core-eval/host-instructions"]
 
 [dependencies]

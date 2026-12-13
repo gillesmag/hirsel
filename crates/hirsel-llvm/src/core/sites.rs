@@ -542,7 +542,6 @@ impl ReleaseDebug {
 }
 
 impl FunctionEmitter<'_> {
-    /// A private constant holding a text program, named by its content.
     pub(super) fn constant_bytes(&mut self, what: &str, bytes: Vec<u8>) -> (String, u64) {
         let len = bytes.len() as u64;
         let name = format!(
@@ -587,7 +586,6 @@ impl FunctionEmitter<'_> {
         );
     }
 
-    /// A failed comparison assertion with both operands rendered.
     pub(super) fn record_assert(&mut self, cause: RaiseCause) {
         let RaiseCause::Assert {
             text,

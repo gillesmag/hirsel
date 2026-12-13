@@ -9,8 +9,6 @@ use hirsel_core_contained::compile::{
 
 const PAGES: u32 = 65536;
 
-/// One `() -> ()` function: its frame, its direct callees, and whether it calls
-/// table slot 0 indirectly.
 struct Function<'a> {
     frame: Option<i32>,
     calls: &'a [u32],
@@ -53,7 +51,6 @@ fn vector(items: &[Vec<u8>]) -> Vec<u8> {
     out
 }
 
-/// The graph of a module whose one export is function 0, `run`.
 fn check_compute(bytes: &[u8], pages: u32) -> Result<CallGraph, String> {
     const RUN: &[(&str, ExternalKind, &[ValType], &[ValType])] = &[
         ("memory", ExternalKind::Memory, &[], &[]),
@@ -62,7 +59,6 @@ fn check_compute(bytes: &[u8], pages: u32) -> Result<CallGraph, String> {
     check_compute_exports(bytes, pages, RUN)
 }
 
-/// A module whose function 0 is the export `run`; `table` fills table slot 0.
 fn module(functions: &[Function], table: u32, body: impl Fn(&Function) -> Vec<u8>) -> Vec<u8> {
     let mut m = b"\0asm\x01\0\0\0".to_vec();
     section(&mut m, 1, &vector(&[vec![0x60, 0, 0]]));
@@ -107,7 +103,6 @@ fn module(functions: &[Function], table: u32, body: impl Fn(&Function) -> Vec<u8
     m
 }
 
-/// The prologue and epilogue LLVM emits around a frame of `frame` bytes.
 fn framed(function: &Function) -> Vec<u8> {
     let mut code = vec![1, 1, 0x7f];
     let frame = function.frame.unwrap_or(0);
@@ -146,8 +141,6 @@ fn c_stack_paths_past_the_placed_stack_are_refused() {
         calls,
         indirect,
     };
-    // Neither frame alone reaches the stack; the chain does, directly and through
-    // the table the dispatcher calls step functions through.
     for (functions, table, expected) in [
         (
             vec![f(40_000, &[1], false), f(40_000, &[], false)],
@@ -166,12 +159,12 @@ fn c_stack_paths_past_the_placed_stack_are_refused() {
         }
     }
     // Recursion through the table has no bound unless it is declared, and none
-    // on the engine stack (S2): no call in it is a tail call.
+    // on the engine stack: no call in it is a tail call.
     let cycle = module(&[f(16, &[], true), f(16, &[0], false)], 1, framed);
     assert!(matches!(deepest(&cycle), StackRefusal::Cycle(members) if members == [0, 1]));
     let engine = check_compute(&cycle, PAGES).unwrap().engine(|_| None);
     assert!(matches!(engine, Err(StackRefusal::Cycle(members)) if members == [0, 1]));
-    // S2 charges every activation even with no C stack frame: `framed` has one
+    // Every activation is charged even with no C stack frame: `framed` has one
     // local and an operand height of two, so 672 + 16 * 3 = 720 bytes each, and
     // 129 fit the 93,184-byte budget where 130 do not.
     let next: Vec<[u32; 1]> = (1..130).map(|i| [i]).collect();
@@ -213,7 +206,6 @@ fn c_stack_paths_past_the_placed_stack_are_refused() {
     ));
     let escaped = module(&leaf, 0, red_zone(&[0x1a, 0x0b]));
     assert!(check_compute(&escaped, PAGES).is_err());
-    // A frame sized at run time cannot be summed.
     let dynamic = module(&[f(0, &[], false)], 0, |_| {
         vec![1, 1, 0x7f, 0x23, 0, 0x20, 0, 0x6b, 0x24, 0, 0x0b]
     });

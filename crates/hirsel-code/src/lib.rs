@@ -23,7 +23,7 @@ mod install;
 mod raw;
 mod serving;
 pub use serving::{PrepareInstallation, ServingInstallation, ServingInstaller};
-/// Development slab images (Gavel CS-3), which only a Linux host runs.
+/// Development slab images, which only a Linux host runs.
 pub mod slab {
     pub use crate::host::install_slab as install;
     pub use crate::host::set_slab_process_name as set_process_name;
@@ -53,7 +53,6 @@ mod tests;
 /// The target whose modules this host loads.
 pub const TARGET: hirsel_core_layout::Target = host::HOST_TARGET;
 
-/// How much of each band an open cohort maps writable ahead of its installs.
 const WINDOW: usize = 256 << 10;
 
 /// Why a load installed nothing (PACK-10).
@@ -204,21 +203,16 @@ struct Cohort {
     data: (usize, usize),
     state: State,
     first: Instant,
-    /// Images with a count above zero.
     live: usize,
     bytes: u64,
-    /// Bytes of images that were retired when their count reached zero.
     retired: u64,
-    /// Every live image installed in it: its PC table row and its module digest.
     images: Vec<(Owner, ContentHash)>,
-    /// Every live image's literal-range row in the data band (PACK-9.7).
     data_owners: Vec<DataRow>,
     /// Dead text `(offset, length)` that holds traps the host has not synchronized
     /// its cores with. While there is any, the cohort is neither published nor recycled.
     unsynchronized: Vec<(usize, usize)>,
 }
 
-/// The writable pages ahead of the open cohort: `(next free offset, end)` per band.
 struct Window {
     text: (usize, usize),
     data: (usize, usize),
@@ -231,11 +225,9 @@ struct Slab {
     cohorts: HashMap<u64, Cohort>,
     open: Option<u64>,
     next: u64,
-    /// The live image of each digest and which install it is.
     images: HashMap<ContentHash, (u64, Weak<Image>)>,
     installs: u64,
     admitted: HashMap<ContentHash, ContentHash>,
-    /// Optional local module bytes registered for admitted digests (`code.load` by key).
     admitted_bytes: HashMap<ContentHash, Arc<[u8]>>,
     quarantined: HashSet<ContentHash>,
     installed: u64,
@@ -252,7 +244,6 @@ struct Slab {
 
 struct Shared {
     config: Config,
-    /// The text band's address; the data band follows it.
     base: usize,
     /// Loader-private writable text base. Only RX addresses escape in handles and fixups.
     writer: usize,
@@ -263,15 +254,11 @@ struct Shared {
     retired: Mutex<Retirement>,
     updates: AtomicU64,
     table: Table<Owner>,
-    /// Lock-free lookup from data-band literal addresses to independent `CauseData` owners.
     data_table: Table<DataRow>,
-    /// The dead images whose retirement the loader has not done yet.
     pending: AtomicPtr<Retire>,
-    /// Bytes of dead text in the cohorts' `unsynchronized` lists.
     unrevoked: AtomicU64,
 }
 
-/// The entry a load asks for: its identity, its signature and whether it waits.
 pub(crate) struct Want<'a> {
     pub(crate) identity: &'a ContentHash,
     pub(crate) signature: &'a ContentHash,
@@ -288,8 +275,6 @@ impl Want<'_> {
     }
 }
 
-/// Native rows keep their PACK-2 offsets and validated identity order. Prelinked
-/// addresses already belong to the host image and use its static directory.
 enum ImageEntries {
     Native {
         entries: Box<[hirsel_mod::Entry]>,
@@ -334,20 +319,16 @@ struct Retirement {
     reserved: u64,
 }
 
-/// One installed module.
 struct Image {
     private_runner_row: Option<u32>,
     shared: Arc<Shared>,
     digest: ContentHash,
-    /// Its cohort; a prelinked image has none.
     cohort: Option<u64>,
     text: usize,
     data: usize,
     bytes: u64,
     cause_data: Option<CauseDataHandle>,
     entries: ImageEntries,
-    /// How many slots name this image, and whether none does after one did. Both
-    /// change only under the retired lock.
     slots: AtomicU32,
     retired: AtomicBool,
     retire: Option<Box<Retire>>,
@@ -366,7 +347,6 @@ impl Shared {
         bytes.next_multiple_of(self.page)
     }
 
-    /// Close the open cohort and publish it (PACK-4 step 4).
     fn publish(&self, slab: &mut Slab) {
         let Some(id) = slab.open.take() else { return };
         let (Some(window), Some(cohort)) = (slab.window.as_mut(), slab.cohorts.get_mut(&id)) else {
@@ -405,7 +385,6 @@ impl Shared {
         self.published.notify_all();
     }
 
-    /// Give the unused window back, publishing the cohort that was filling it.
     fn close(&self, slab: &mut Slab) {
         self.publish(slab);
         if let Some(window) = slab.window.take() {
@@ -419,8 +398,6 @@ impl Shared {
         }
     }
 
-    /// Wait until `image`'s cohort is published: whether it was. The cohort is
-    /// published by whoever asks for an immediate flush or first finds its batch over.
     fn settle<'a>(
         &'a self,
         mut slab: MutexGuard<'a, Slab>,
@@ -448,8 +425,6 @@ impl Shared {
         }
     }
 
-    /// `image` once its cohort is published, or `Unsynchronized` when the host
-    /// refused to publish it.
     fn settled(
         &self,
         slab: MutexGuard<'_, Slab>,
@@ -647,9 +622,6 @@ impl Loader {
             .map(Installed)
     }
 
-    /// The image of the module `bytes`, whose digest is `digest`, installed and
-    /// published. Every load takes this path. The module must have the entry `want`
-    /// names, and every refusal comes before anything is installed (PACK-14).
     fn load_image(
         &self,
         bytes: &[u8],
@@ -662,7 +634,6 @@ impl Loader {
         self.load_module(&module, digest, want, flush, serving)
     }
 
-    /// [`Self::load_image`] of the parsed bytes `module`, whose digest the caller checked.
     fn load_module(
         &self,
         module: &Module<'_>,
@@ -781,23 +752,19 @@ impl Loader {
         Ok(image)
     }
 
-    /// An empty slot at version 0.
     pub fn slot<F: Signature>(&self) -> Slot<F> {
         Slot::new(self.0.clone())
     }
 
-    /// An empty worker table.
     pub fn worker(&self) -> Worker {
         Worker::new(self.0.clone())
     }
 }
 
-/// A counted handle to an installed image.
 #[derive(Clone)]
 pub struct Installed(Arc<Image>);
 
 impl Installed {
-    /// The module digest of the image.
     pub fn digest(&self) -> ContentHash {
         self.0.digest
     }
@@ -901,7 +868,6 @@ impl<F: Signature> Code<F> {
 }
 
 impl<F> Code<F> {
-    /// The module digest of the image.
     pub fn digest(&self) -> ContentHash {
         self.image.digest
     }

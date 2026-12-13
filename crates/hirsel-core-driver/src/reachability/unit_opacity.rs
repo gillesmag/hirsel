@@ -1,4 +1,4 @@
-//! Per-Unit `FFI-8` static opacity analysis (P6b / `R3 = A`).
+//! Per-Unit `FFI-8` static opacity analysis.
 //!
 //! Computes which materialized instances (units) can reach a native foreign
 //! function without crossing an `RtOp::SpawnUnit` boundary:
@@ -79,7 +79,6 @@ enum Node {
 struct NodeSummary {
     local_edges: BTreeSet<Node>,
     dynamic_calls: BTreeSet<ContentHash>,
-    /// Escaping callables referenced by this node: `(callee_node, convention_hash)`.
     escaping: Vec<(Node, ContentHash)>,
 }
 
@@ -137,14 +136,11 @@ pub fn analyze(
         );
     }
 
-    // Monotone fixed-point: `reaches_native[node]` holds the least native
-    // foreign `DefPath` (by `definition_identity()`) reachable from `node`.
     let mut reaches_native: BTreeMap<Node, DefPath> = BTreeMap::new();
     for native in &native_foreign {
         reaches_native.insert(Node::External(native.clone()), native.definition.clone());
     }
 
-    // Gather all escaping callables globally across all analyzed nodes.
     let all_escaping: Vec<(Node, ContentHash)> = summaries
         .values()
         .flat_map(|s| s.escaping.iter().cloned())
@@ -153,7 +149,6 @@ pub fn analyze(
     loop {
         let mut changed = false;
 
-        // Collect canonical conventions of all escaping callables that reach native.
         let mut escaping_native_sigs: BTreeMap<ContentHash, DefPath> = BTreeMap::new();
         for (callee, sig) in &all_escaping {
             if let Some(native) = reaches_native.get(callee) {
@@ -202,8 +197,6 @@ pub fn analyze(
             opaque_spawn_set.entry(key).or_insert(desc_identity);
         }
     }
-    // Also include any opaque external instance that may be matched by its own
-    // `$static` descriptor symbol if referenced indirectly via a spawn table.
     let opaque_spawns = opaque_spawn_set.into_values().collect();
 
     Ok(UnitOpacity {
@@ -247,7 +240,6 @@ fn node_for(owner: &Identity, module: &Module, root_func: FuncId, f: FuncId) -> 
     }
 }
 
-/// The descriptor identity for `f` inside `module` (matching `Module::descriptor_symbol`).
 fn descriptor_identity_for(module: &Module, f: FuncId) -> Identity {
     let instance = module.functions[f.index()].instance;
     let key = &module.instances[instance.index()];
@@ -261,9 +253,6 @@ fn descriptor_identity_for(module: &Module, f: FuncId) -> Identity {
     module.identity(instance)
 }
 
-/// Inspect `owner`'s module: analyze `root_func` and any internal functions
-/// (such as closure bodies, same-unit task adapters, or helpers) that are
-/// referenced inside the module.
 fn collect_module_nodes(
     owner: &Identity,
     module: &Module,
@@ -296,15 +285,12 @@ fn collect_module_nodes(
     }
 }
 
-/// Information about a single `RtOp::Spawn` or `RtOp::SpawnUnit` call site in `body`.
 struct SpawnCallInfo {
     is_unit: bool,
     adapter_val: Option<ValueId>,
     adapter_func: Option<FuncId>,
     callee_val: Option<ValueId>,
     callee_func: Option<FuncId>,
-    /// True when `adapter_func` is an internal task-entry adapter whose sole
-    /// `Callee::Indirect` invokes `callee_func` with matching signature.
     direct_adapter_indirect: Option<hirsel_core_ir::CallId>,
 }
 
@@ -319,7 +305,6 @@ fn analyze_body(
 ) -> NodeSummary {
     let mut summary = NodeSummary::default();
 
-    // Map ValueId -> FuncId for `Inst::FunctionRef` instructions, and count value uses.
     let mut fn_refs: HashMap<ValueId, FuncId> = HashMap::new();
     let mut desc_refs: HashMap<ValueId, (FuncId, bool)> = HashMap::new();
     let mut uses: HashMap<ValueId, usize> = HashMap::new();
@@ -353,8 +338,6 @@ fn analyze_body(
         }
     }
 
-    // Identify all `RtOp::Spawn` and `RtOp::SpawnUnit` call sites and the
-    // `FunctionRef` values solely consumed by them (matching `returnable/spawns.rs`).
     let mut non_escaping_fn_refs: BTreeSet<ValueId> = BTreeSet::new();
     let mut spawn_calls: Vec<SpawnCallInfo> = Vec::new();
     let mut has_flow_stage = false;
@@ -383,7 +366,6 @@ fn analyze_body(
             Some(Arg::Address(a)) => Some(*a),
             _ => None,
         };
-        // Find the callee value stored into field 0 of `input` (if any).
         let callee_val = input_addr.and_then(|input| {
             body.insts.iter().find_map(|i| match *i {
                 Inst::Store { address, value } => {
@@ -397,7 +379,6 @@ fn analyze_body(
         });
         let callee_func = callee_val.and_then(|v| fn_refs.get(&v).copied());
 
-        // Check if `adapter_func` has a single `Callee::Indirect` matching `callee_func`.
         let direct_adapter_indirect = adapter_func.zip(callee_func).and_then(|(ad, cal)| {
             let entry_body = module.functions[ad.index()].body.as_ref()?;
             let indirects: Vec<hirsel_core_ir::CallId> = entry_body
@@ -450,8 +431,6 @@ fn analyze_body(
                 }
             }
         } else {
-            // Same-unit `RtOp::Spawn`: if both adapter and callee are statically
-            // resolved sole-use refs, follow them directly without marking escaping.
             if direct_adapter_indirect.is_some() {
                 if let Some(v) = adapter_val
                     && uses.get(&v) == Some(&1)
@@ -476,7 +455,6 @@ fn analyze_body(
         });
     }
 
-    // Record same-unit `RtOp::Spawn` direct edges.
     for info in &spawn_calls {
         if info.is_unit {
             continue;
@@ -508,7 +486,6 @@ fn analyze_body(
                     );
                 }
             } else {
-                // Dynamic same-unit spawn: follow the adapter as a local edge.
                 summary
                     .local_edges
                     .insert(node_for(owner, module, root_func, ad));
@@ -521,7 +498,6 @@ fn analyze_body(
         }
     }
 
-    // Walk instructions for direct calls, dynamic calls, escaping callables, and flow stages.
     for inst in &body.insts {
         match *inst {
             Inst::FunctionRef { result, function } => {
@@ -599,8 +575,6 @@ fn analyze_body(
         }
     }
 
-    // Collect type hooks (`finalizer`, `clone`, `codec`, `key_codec`) for all
-    // types referenced in this body (matching `FastReach::visit_shape_hooks`).
     let mut type_collector = TypeHookCollector::new(module);
     type_collector.visit_body(body);
     for hook in type_collector.hooks {
@@ -661,8 +635,6 @@ fn collect_adapter_non_dispatch_edges(
     }
 }
 
-/// Collects all type hooks (`finalizer`, `clone`, `codec`, `key_codec`) reachable
-/// from the types referenced in a single function body.
 struct TypeHookCollector<'m> {
     module: &'m Module,
     types_seen: Vec<bool>,

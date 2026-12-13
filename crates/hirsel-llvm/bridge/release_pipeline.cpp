@@ -178,25 +178,10 @@ public:
     Value *incomingAt(CallBase &call) { return resolve(nullptr, &call); }
 };
 
-// FAIL-17: an inlined callee's entry check tests the caller's frame again.
-// Without sharing, each inlined callee keeps a branch and a refusal block, and
-// the inliner prices them in every later decision (awfy/Richards ran 11% more
-// instructions, langarena Json::ParseMapping 19% more).
-//
-// A later check is dropped only against one earlier check, when all hold:
-// both read the stack limit of the same task and refuse to it (an inlined
-// external entry installs its own task, and a nested entry's tighter limit
-// must still refuse); the earlier check's passing edge dominates the later
-// one, so a check reached from the failing edge (a finalizer in the refused
-// entry's cleanup) keeps its branch; the frame is fixed; and the later limit
-// is no higher than the earlier one. The last has two proofs:
-//  - The earlier check is the function's own: in the entry block with no call
-//    before it, so no `isolate` of this activation is open and no callee has
-//    run. A task's limit never rises during an activation: a refusal lowers
-//    it, and an `isolate` restores the limit it saved at its own entry, which
-//    this activation or a callee made later.
-//  - Both loads have the same reaching memory definition, so they read the
-//    same word. This is what lets checks under a nested entry's task share.
+// FAIL-17: drop a redundant inlined callee entry stack check when an earlier
+// check on the same task dominates it, the frame is fixed, and the later limit
+// is no higher (either the earlier check is the function's own entry check
+// before any call, or both loads share the same reaching memory definition).
 class SharedFrameCheckPass : public PassInfoMixin<SharedFrameCheckPass> {
     static CallBase *firstCall(BasicBlock &block) {
         for (Instruction &i : block)
@@ -359,7 +344,6 @@ public:
     }
 };
 
-// See `hirsel_llvm_defer_specialized_unroll`.
 struct DeferSpecializedUnrollPass : PassInfoMixin<DeferSpecializedUnrollPass> {
     PreservedAnalyses run(Function &f, FunctionAnalysisManager &) {
         hirsel_llvm_defer_specialized_unroll(wrap(&f));
@@ -376,17 +360,10 @@ struct DeferredUnrollPass : PassInfoMixin<DeferredUnrollPass> {
     }
 };
 
-// FAIL-17: tail-recursion elimination turns a self tail call into a branch
-// back to the body's first block, entry check included. The reused frame is
-// the one the entry check already passed and the limit has not risen since,
-// so the check cannot fail on that edge. Send those edges past the check and
-// leave it on the function's entry alone. The loop header then starts with
-// the body's own first test, which loop rotation gives back to the entry as
-// a test of the argument: the recursive-leaf inliner looks for exactly that
-// (awfy/Towers lost its inlined one-disk case to the check in the header).
-//
-// Only a header that holds nothing but its phis and the check is handled, so
-// nothing else is skipped on the back edges.
+// FAIL-17: tail-recursion elimination branches back to the body's entry check,
+// which cannot fail on the reused frame. Redirect back edges past the check
+// when the header holds only phis and the check, exposing the body's own test
+// for loop rotation and recursive-leaf inlining.
 class FrameCheckHoistPass : public PassInfoMixin<FrameCheckHoistPass> {
 public:
     PreservedAnalyses run(Function &f, FunctionAnalysisManager &analyses) {
@@ -470,25 +447,11 @@ public:
     }
 };
 
-// GVN asks MemoryDependence about a read's pointer and keeps one cached answer
-// per pointer value. Once two reads of one pointer carry different alias
-// metadata, it answers every later read of that pointer with no metadata at
-// all, TBAA included. Inlining a callee with a `noalias` parameter does exactly
-// that to the argument: the callee's reads gain the call's scope and the
-// caller's reads have none. A store TBAA alone keeps apart then clobbers the
-// caller's read (std.omap's `next` reloaded the path length and frame after
-// the inlined `ready`, behind the store to a frame's position: the range walk
-// ran 15% more instructions).
-//
-// After GVN, ask again for the reads of such a pointer, each carrying only the
-// metadata they all share, and forward a read whose every path ends at a
-// store or read of the same value. GVN itself keeps the reads' own metadata:
-// a first answer under a read's own scope proves more than the shared one
-// (awfy/Richards ran 2.4% more instructions when GVN saw only the shared
-// metadata), and a second whole GVN run cost the compiler 1% more
-// instructions on LangArena.
+// GVN caches one MemoryDependence answer per pointer; once two reads carry
+// different alias metadata (e.g. after inlining a `noalias` callee), later
+// reads lose all metadata including TBAA. Forward reads using the metadata
+// shared across accesses of that pointer without weakening GVN's first pass.
 class SharedTagForwardPass : public PassInfoMixin<SharedTagForwardPass> {
-    // The value `at` leaves in memory for a read of `type`, if it is one.
     static Value *left_by(Instruction *at, Type *type) {
         if (auto *write = dyn_cast<StoreInst>(at))
             return write->isSimple() && write->getValueOperand()->getType() == type
@@ -642,7 +605,7 @@ public:
     PassBuilder builder;
 
     ReleasePipeline(LLVMModuleRef raw_module, LLVMTargetMachineRef raw_machine)
-        : module(*unwrap(raw_module)), instrumentation(module.getContext(), /*DebugLogging=*/false),
+        : module(*unwrap(raw_module)), instrumentation(module.getContext(),false),
           builder(reinterpret_cast<TargetMachine *>(raw_machine), PipelineTuningOptions(),
                   std::nullopt, &callbacks) {
         builder.registerLoopAnalyses(loops);
@@ -708,18 +671,10 @@ LLVMErrorRef runPasses(LLVMModuleRef module, LLVMTargetMachineRef machine,
     return LLVMErrorSuccess;
 }
 
-// HotColdSplit outlines each growth arm (a `cold` call into a body this
-// module defines: list/grow and its carrier twin) before the inliner, so every
-// inlining decision prices the hot body. Once the last inlining pass is done, an
-// arm goes back into its caller when the sequence it fills is held behind a
-// pointer the caller does not own, such as an element of a heap array: the loop
-// then shares the header's loads with the arm instead of reloading them past an
-// outlined call (awfy/Havlak's identify_edges, 2% of its instructions). An arm
-// whose sequence is the caller's own stack slot stays outlined: the loop reaches
-// that header through memory either way, and the returned arm only adds register
-// pressure to the loop (langarena Maze's queue, Compress's output buffers). The
-// header is the parameter the outline both loads and stores back. A returned arm
-// keeps its 2000:1 edge and its `cold` call for block placement.
+// HotColdSplit outlines growth arms before inlining so the inliner prices hot
+// loops. After the last inliner, re-inline an arm whose sequence lives behind
+// a non-owned pointer (so the loop shares header loads); leave caller-alloca
+// sequence arms outlined to avoid loop register pressure.
 class GrowthArmsBackPass : public OptionalPassInfoMixin<GrowthArmsBackPass> {
 public:
     PreservedAnalyses run(Module &module, ModuleAnalysisManager &) {
@@ -764,8 +719,8 @@ public:
         for (auto &[arm, sites] : calls) back.append(sites.begin(), sites.end());
         for (CallBase *call : back) {
             InlineFunctionInfo info;
-            InlineFunction(*call, info, /*MergeAttributes=*/false, /*CalleeAAR=*/nullptr,
-                           /*InsertLifetime=*/false);
+            InlineFunction(*call, info,false,nullptr,
+                           false);
         }
         return back.empty() ? PreservedAnalyses::all() : PreservedAnalyses::none();
     }
@@ -779,33 +734,15 @@ public:
     }
 };
 
-// A loop that keeps C running values in a stack array and updates the one its
-// counter selects modulo C, C a power of two, runs C copies of its body per
-// iteration instead (langarena Hash::SHA256 updates `hashes[at % 8]` per byte:
-// 20.9G instructions, as Rust's; Goose strip-mines the loop by 8 in its own
-// front end and runs 5.1G). The loop vectorizer cannot widen the original
-// loop, since lanes 8 apart write the same cell, and the SLP vectorizer sees
-// one cell per iteration. In copy j the index is `(counter + j) & (C - 1)`
-// with the counter a multiple of C, so it folds to a constant; the cells then
-// stay in registers across iterations, and SLP packs the C independent
-// updates into vectors.
-//
-// The rule: an innermost loop whose only exit is its latch and which makes no
-// calls, where every load or store of a static alloca indexes it by `and (P +
-// k), C - 1`, C in [2, 16] and the same for each alloca, P a header phi
-// counting up by 1 from a constant that is a multiple of C. Its body has at
-// most 64 instructions and at most 320 once copied. LLVM's unroller makes the
-// copies with a remainder loop after them for the last trip count modulo C
-// iterations, which keeps the main loop's counter a multiple of C. Before
-// that, when the cells provably cannot alias the loop's other accesses,
-// `separateCells` records it in alias scopes so LICM can keep the cells in
-// registers. The function then takes one instcombine and LICM pass, and the
-// loop is not unrolled again. This adds no semantics: every check that remains stays in
-// each copy with its site and cause.
+// Unroll an innermost single-exit call-free loop by C (power of two in [2, 16])
+// when every static-alloca access indexes by `(P + k) & (C - 1)` for a unit-step
+// header phi P starting at a multiple of C (<= 64 insts, <= 320 unrolled), so
+// indices fold to constants, cells stay in registers, and SLP can vectorize.
+// Runs `separateCells` first when no cell alloca is captured, then instcombine
+// and LICM.
 class MaskedCellUnrollPass : public OptionalPassInfoMixin<MaskedCellUnrollPass> {
     static constexpr unsigned MaxBody = 64, MaxCopied = 320;
 
-    // The C of a GEP whose last index is `and x, C - 1` on a static alloca.
     static unsigned cellWidth(const Value *pointer, Value **counted = nullptr) {
         auto *gep = dyn_cast<GetElementPtrInst>(pointer);
         if (!gep || gep->getNumIndices() == 0) return 0;
@@ -822,7 +759,6 @@ class MaskedCellUnrollPass : public OptionalPassInfoMixin<MaskedCellUnrollPass> 
         return unsigned(mask->getZExtValue()) + 1;
     }
 
-    // The C to unroll `loop` by, or 0.
     static unsigned width(Loop &loop, ScalarEvolution &scev) {
         BasicBlock *latch = loop.getLoopLatch(), *header = loop.getHeader();
         BasicBlock *preheader = loop.getLoopPreheader();
@@ -870,15 +806,9 @@ class MaskedCellUnrollPass : public OptionalPassInfoMixin<MaskedCellUnrollPass> 
         return cells;
     }
 
-    // Puts the loop's cell accesses in a fresh alias scope that its other
-    // accesses are noalias to, when that holds: no cell alloca is captured,
-    // so a pointer whose underlying objects, traced through every phi, select,
-    // GEP and cast, are all other than a cell alloca cannot reach a cell.
-    // Without this LICM cannot sink the cell stores past a load whose base is
-    // a phi of phis (SHA256 reads its bytes through `phi [null, phi [call,
-    // load]]`, which BasicAA gives up on), and the cells stay in memory. The
-    // tags state a fact about the pointers, so they stay true wherever later
-    // passes move the accesses. Returns whether it tagged anything.
+    // Tag uncaptured cell allocas with a fresh alias scope that non-cell accesses
+    // are noalias to, so LICM can sink cell stores past phi-of-phi loads that
+    // BasicAA cannot disambiguate.
     static bool separateCells(Loop &loop) {
         SmallVector<Instruction *, 32> cells, others;
         SmallPtrSet<const Value *, 4> allocas;
@@ -894,10 +824,10 @@ class MaskedCellUnrollPass : public OptionalPassInfoMixin<MaskedCellUnrollPass> 
                 }
         if (cells.empty() || others.empty()) return false;
         for (const Value *alloca : allocas)
-            if (PointerMayBeCaptured(alloca, /*ReturnCaptures=*/true)) return false;
+            if (PointerMayBeCaptured(alloca,true)) return false;
         for (Instruction *i : others) {
             SmallVector<const Value *, 4> objects;
-            getUnderlyingObjects(getLoadStorePointerOperand(i), objects, nullptr, /*MaxLookup=*/0);
+            getUnderlyingObjects(getLoadStorePointerOperand(i), objects, nullptr,0);
             for (const Value *object : objects)
                 if (allocas.contains(object) || getUnderlyingObject(object, 0) != object) return false;
         }
@@ -945,7 +875,7 @@ public:
             options.ForgetAllSCEV = false;
             options.SCEVExpansionBudget = 4;
             LoopUnrollResult result = UnrollLoop(loop, options, &loops, &scev, &tree, &assumptions,
-                                                 &target, &remarks, /*PreserveLCSSA=*/true);
+                                                 &target, &remarks,true);
             if (result == LoopUnrollResult::Unmodified) continue;
             if (result == LoopUnrollResult::PartiallyUnrolled) loop->setLoopAlreadyUnrolled();
             changed = true;
@@ -954,7 +884,7 @@ public:
         analyses.invalidate(f, PreservedAnalyses::none());
         FunctionPassManager cleanup;
         cleanup.addPass(InstCombinePass());
-        cleanup.addPass(createFunctionToLoopPassAdaptor(LICMPass(LICMOptions()), /*UseMemorySSA=*/true));
+        cleanup.addPass(createFunctionToLoopPassAdaptor(LICMPass(LICMOptions()),true));
         cleanup.run(f, analyses);
         return PreservedAnalyses::none();
     }
@@ -963,7 +893,7 @@ public:
 // Keep the price before nontrivial unswitching duplicates an infallible
 // helper's loop. The late inliner still checks the full size of each copy.
 class PriceUnswitchPass : public OptionalPassInfoMixin<PriceUnswitchPass> {
-    SimpleLoopUnswitchPass unswitch{/*NonTrivial=*/true};
+    SimpleLoopUnswitchPass unswitch{true};
 
 public:
     PreservedAnalyses run(Loop &loop, LoopAnalysisManager &analyses,
@@ -980,16 +910,10 @@ public:
     }
 };
 
-// The unroller prices a memcpy or memset as one call whatever its length,
-// but SROA then splits each copy of an alloca it has split into slices
-// into one store per slice. A repeat of an aggregate (`[e; 32]`) is a
-// counted loop of element copies, so full unrolling it and its nested
-// repeats made one store per 8 bytes of the whole value: suite_stack's
-// `Inline[Inline[Inline[Inline[u64, 32], 32], 32], 32]` became 98k stores
-// in one function, and SROA, LoopAccessAnalysis and counter-range took
-// minutes over them. A loop whose iterations together move more bytes than
-// the O3 full-unroll threshold (300 instructions) would allow at 8 bytes
-// a store is kept a loop.
+// LLVM's unroller prices memcpy/memset as one call, but SROA then splits each
+// copied slice into individual stores, causing nested aggregate repeats to
+// explode into tens of thousands of stores. Keep loops moving more bytes than
+// the O3 full-unroll threshold (300 insts at 8 B/store) rolled.
 class BulkCopyUnrollLimitPass : public OptionalPassInfoMixin<BulkCopyUnrollLimitPass> {
     static constexpr uint64_t Limit = 300 * 8;
 
@@ -1043,7 +967,7 @@ void registerReleasePasses(PassBuilder &builder, CounterRangeReport report, hirs
                 return true;
             }
             if (name == "counter-range<version>") {
-                passes.addPass(hirsel_llvm::CounterRangePass(report, source, receiver, /*version=*/true));
+                passes.addPass(hirsel_llvm::CounterRangePass(report, source, receiver,true));
                 return true;
             }
             if (name == "counted-exit-split") {
@@ -1075,7 +999,7 @@ void registerReleasePasses(PassBuilder &builder, CounterRangeReport report, hirs
                 return true;
             }
             if (name != "early-vector-combine") return false;
-            passes.addPass(VectorCombinePass(/*TryEarlyFoldsOnly=*/true));
+            passes.addPass(VectorCombinePass(true));
             return true;
         });
     builder.registerPipelineParsingCallback(
@@ -1098,7 +1022,7 @@ void registerReleasePasses(PassBuilder &builder, CounterRangeReport report, hirs
         });
 }
 
-} // namespace
+}
 
 extern "C" void hirsel_llvm_configure_codegen(LLVMModuleRef module, LLVMBool frame_pointers, uint64_t frame_limit) {
     Module &m = *unwrap(module);
@@ -1125,9 +1049,8 @@ extern "C" void hirsel_llvm_configure_codegen(LLVMModuleRef module, LLVMBool fra
     }
 }
 
-// Fix a hot loop's layout modulo 64 B so its alignment in the uop cache
-// does not depend on preceding functions. In AWFY Sieve, the moving layout
-// changed cycles from -14% to +36% at the same instruction count.
+// Align hot loops to 64 B so uop-cache layout does not shift with preceding
+// functions.
 extern "C" void hirsel_llvm_align_release_functions(LLVMModuleRef module) {
     SmallVector<std::pair<const BasicBlock *, const BasicBlock *>, 8> backedges;
     for (Function &f : *unwrap(module)) {
@@ -1413,7 +1336,7 @@ void runRelease(ReleasePipeline &release, ModulePassManager &pipeline, Module &m
     reportPipelineSelected(module, report, receiver, variant);
 }
 
-} // namespace
+}
 
 // Whether `module` is a release partition. The mark stays for its parts
 // (`with_part`); it names no node, so no object holds it.
@@ -1458,10 +1381,10 @@ extern "C" LLVMErrorRef hirsel_llvm_optimize_release_partition(
 
     FunctionPassManager full_threaded, full_no_thread, huge_linear;
     if (auto error = builder.parsePassPipeline(
-            full_threaded, releasePartitionFunctionPasses(size, /*jump_threading=*/true)))
+            full_threaded, releasePartitionFunctionPasses(size,true)))
         return wrap(std::move(error));
     if (auto error = builder.parsePassPipeline(
-            full_no_thread, releasePartitionFunctionPasses(size, /*jump_threading=*/false)))
+            full_no_thread, releasePartitionFunctionPasses(size,false)))
         return wrap(std::move(error));
     if (auto error = builder.parsePassPipeline(huge_linear, releaseHugePartitionFunctionPasses()))
         return wrap(std::move(error));
@@ -1512,9 +1435,9 @@ extern "C" LLVMErrorRef hirsel_llvm_optimize_release(
 
     // Select the pinned Oz or O3 threshold before running the inliner.
     auto params = size ? getInlineParams(InlineConstants::OptMinSizeThreshold) : getInlineParamsFromOptLevel(3);
-    ModuleInlinerWrapperPass inliner(params, /*MandatoryFirst=*/false,
+    ModuleInlinerWrapperPass inliner(params,false,
         InlineContext{ThinOrFullLTOPhase::None, InlinePass::CGSCCInliner},
-        InliningAdvisorMode::Default, /*MaxDevirtIterations=*/4);
+        InliningAdvisorMode::Default,4);
     ModulePassManager inline_analyses;
     if (auto error = builder.parsePassPipeline(inline_analyses,
         "require<globals-aa>,function(invalidate<aa>),require<profile-summary>"))
@@ -1532,7 +1455,7 @@ extern "C" LLVMErrorRef hirsel_llvm_optimize_release(
 
     if (auto error = builder.parsePassPipeline(pipeline,
         "deadargelim,globalopt,globaldce,rpo-function-attrs,recompute-globalsaa,"
-        "function<eager-inv>(" + releaseLateFunctionPasses(size, /*defer_specialized_unroll=*/true) + "),"
+        "function<eager-inv>(" + releaseLateFunctionPasses(size,true) + "),"
         "globaldce,constmerge,mergefunc,rel-lookup-table-converter"))
         return wrap(std::move(error));
 
@@ -1542,7 +1465,6 @@ extern "C" LLVMErrorRef hirsel_llvm_optimize_release(
     return LLVMErrorSuccess;
 }
 
-// See guarded_check.h. Runs on the final IR, before failure edges are weighted.
 extern "C" void hirsel_llvm_if_convert_guarded_checks(LLVMModuleRef module) {
     for (Function &function : *unwrap(module))
         if (!function.isDeclaration()) hirsel_llvm::ifConvertGuardedChecks(function);

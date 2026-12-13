@@ -374,8 +374,6 @@ impl MemoryImport {
         Ok(())
     }
 
-    /// The runtime reads both process RSS and sampled backing residency.
-    /// Each worker stamps changes with the monotonic clock instead of a replay epoch.
     fn live_snapshots(&mut self, db: &Connection, unknown: i64) -> Result<()> {
         #[derive(Default)]
         struct Member {

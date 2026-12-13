@@ -1,4 +1,3 @@
-//! Executed C ABI oracle, including padding, mixed classes and ARM HFAs.
 use super::*;
 use hirsel_core_layout::Target;
 use std::path::PathBuf;
@@ -400,7 +399,6 @@ fn wasm_target_features(object: &[u8]) -> Vec<String> {
 
 #[test]
 fn wasm32_object_requires_exactly_the_compute_features() {
-    // A vector add needs simd128; without it LLVM scalarises the add.
     let ir = "define <4 x i32> @add(<4 x i32> %a, <4 x i32> %b) {
   %sum = add <4 x i32> %a, %b
   ret <4 x i32> %sum
@@ -412,7 +410,7 @@ fn wasm32_object_requires_exactly_the_compute_features() {
     llvm.set_target(&machine);
     llvm.verify().unwrap();
     let object = llvm.emit_object(&machine).unwrap();
-    // W12's four features; LLVM 23 implies bulk-memory-opt from bulk-memory.
+    // Required wasm32 features; LLVM 23 implies bulk-memory-opt from bulk-memory.
     assert_eq!(
         wasm_target_features(&object),
         [

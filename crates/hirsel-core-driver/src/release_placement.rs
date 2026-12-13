@@ -37,8 +37,6 @@ impl CheckProduct {
         })
     }
 
-    /// Whether the entry hosts a Place, and what a `Place(binding)` executable's
-    /// entry activates and enters (PACK-17).
     pub(crate) fn place(
         &self,
         instances: &[Identity],

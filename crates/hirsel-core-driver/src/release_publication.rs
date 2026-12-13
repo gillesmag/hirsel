@@ -205,12 +205,9 @@ impl AssemblyRecord {
 pub(super) struct Unit {
     pub(super) code: BodyRef,
     module: UnitModule,
-    /// The values the constant slots of `code` bind (PROG-10).
     values: crate::instances::Bindings,
     annex: Arc<Annex>,
     builtins: Vec<u32>,
-    /// The unit's key in its store's unit index, when its publication keeps
-    /// one ([`Memo`]).
     memo: Option<ContentHash>,
     /// In a coverage build, the decisions of the unit's bodies as their source
     /// gives them, which binding their anchors to the unit's sites loses
@@ -221,9 +218,7 @@ pub(super) struct Unit {
 #[derive(Clone)]
 enum UnitModule {
     Decoded(Box<Module>),
-    /// Keep the instance's compact body until this unit is decoded for assembly.
     Encoded(crate::instances::BodyCode, crate::instances::Bindings),
-    /// Reopen the admitted body only when release lowering needs it.
     Admitted(Arc<crate::code_admission::AdmittedModule>),
 }
 
@@ -236,20 +231,15 @@ enum UnitModule {
 /// recipe that the unit's preparation would not give.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct Memo {
-    /// The values the stored body's constant slots bind.
     values: Vec<(DefPath, hirsel_core_ir::StaticValue)>,
     body: (ContentHash, u64),
     annex: (ContentHash, u64),
     builtins: Vec<u32>,
-    /// The distinct sites of the unit's annex.
     points: Vec<crate::source_delta::Point>,
-    /// Each item binding added to the unit's module: its index and its site
-    /// in `points`.
     anchored: Vec<(u32, u32)>,
     defines_view: bool,
     view_uses: hirsel_core_ir::extent::ViewUses,
     imports: hirsel_core_ir::extent::ViewImports,
-    /// An emitter, and the key of the unit's bound object under it.
     object: (ContentHash, ContentHash),
 }
 
@@ -260,11 +250,8 @@ impl Memo {
     }
 }
 
-/// The units a publication took from its memos: each one's memo key and memo.
 type Hits = BTreeMap<Identity, (ContentHash, Arc<Memo>)>;
 
-/// Each unit's preparation key and the address of its memo. A build writes
-/// and releases each memo as it emits that unit.
 #[derive(Default, PartialEq, Serialize, Deserialize)]
 struct UnitIndex {
     schema: u32,
@@ -272,8 +259,6 @@ struct UnitIndex {
 }
 const UNIT_INDEX_SCHEMA: u32 = 7;
 
-/// Where a publication's unit memos come from and go: its index's key, the
-/// index as read, and the code store its bodies are in.
 pub(super) struct Memos {
     key: ContentHash,
     read: UnitIndex,
@@ -292,13 +277,10 @@ impl Unit {
 
 pub struct Publication {
     pub(crate) root: ContentHash,
-    /// The encoded length of the recipe `root` names.
     recipe_len: u64,
-    /// The admitting envelope's stated decode size.
     decoded_bytes: u64,
     pub(crate) recipe: Recipe,
     pub(super) units: BTreeMap<Identity, Unit>,
-    /// The units an earlier publication's memo gave, apart from `units`.
     memos: Hits,
     index: Option<Memos>,
     addresses: Arc<BTreeMap<Identity, ContentHash>>,
@@ -844,11 +826,6 @@ impl CheckProduct {
         })
     }
 
-    /// The units of `entry`'s reached closure, each body and annex put in
-    /// `store`, with its groups and each unit's address; `launch` is a program
-    /// entry's checked parameters and error description. A unit
-    /// other than the entry whose memo `index` holds, with its body and annex
-    /// still in `store`, is taken from it and not prepared.
     pub(super) fn release_units<'a>(
         &self,
         entry: &Identity,
@@ -962,9 +939,6 @@ fn store_values<'a>(
     Ok(())
 }
 
-/// A closure's units ([`CheckProduct::release_units`]): those prepared now,
-/// those an earlier publication's memo gave, its groups and each unit's
-/// address.
 pub(super) struct Released<'a> {
     pub(super) units: BTreeMap<Identity, Unit>,
     codes: Vec<(&'a Identity, BodyRef)>,
@@ -974,6 +948,5 @@ pub(super) struct Released<'a> {
     raw_bodies: BTreeMap<ContentHash, crate::code_admission::packed::Payload>,
     deferred_bodies: rustc_hash::FxHashMap<ContentHash, (u32, Arc<crate::instances::RecipeWalk>)>,
     addresses: Arc<BTreeMap<Identity, ContentHash>>,
-    /// The source rows of the files the units' sites are in.
     pub(super) files: Vec<wire::SourceRow>,
 }

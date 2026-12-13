@@ -5,12 +5,9 @@ use super::{InputSymbol, OutSection, Part, Section};
 use std::collections::HashMap;
 use std::ops::Range;
 
-/// One FDE of `.eh_frame`: its bytes, its CIE's and the positions of its
-/// relocations in the section's.
 pub(super) struct Fde {
     record: Range<usize>,
     cie: Range<usize>,
-    /// The end of the CIE's fixed fields (`cie_header`).
     cie_floor: usize,
     relocations: Range<usize>,
 }
@@ -23,8 +20,6 @@ fn word(data: &[u8], offset: usize) -> Result<u32, String> {
         .ok_or_else(|| "truncated unwind record".into())
 }
 
-/// The FDEs of `.eh_frame` (`s`) by the text section each covers, in section
-/// order.
 pub(super) fn fdes(
     s: &Section<'_>,
     symbols: &[InputSymbol<'_>],
@@ -90,7 +85,6 @@ pub(super) fn fdes(
 }
 
 impl Part<'_, '_> {
-    /// The part's unwind records: each FDE of its text with its CIE.
     pub(super) fn unwind(&mut self) -> Result<(), String> {
         let Some(source) = self.input.unwind else {
             return Ok(());

@@ -11,7 +11,6 @@ use hirsel_core_layout::{case_of, map_hash};
 
 type Result<T> = std::result::Result<T, ReadFault>;
 
-/// How one hook invocation ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Exit {
     Returned,
@@ -80,7 +79,6 @@ impl Descriptor {
         Ok(schema)
     }
 
-    /// Why a host reader cannot run this root's hooks, if it cannot.
     pub(crate) fn unrunnable(&self) -> Option<&'static str> {
         self.hooked()?;
         if self.validation.is_none() {
@@ -97,7 +95,6 @@ impl Descriptor {
     }
 }
 
-/// Run a host-read root's hooks, if it has any, on the installed engine.
 pub(crate) fn host(
     schema: &Descriptor,
     value: &Decoded,
@@ -111,7 +108,6 @@ pub(crate) fn host(
     admit(schema, &validation.plan, value, index, limits, &mut *rules)
 }
 
-/// The validated root, or the report that rejects it.
 pub(crate) fn admit(
     schema: &Descriptor,
     plan: &Plan,
@@ -146,7 +142,6 @@ pub(crate) fn admit(
     }))
 }
 
-/// Why validation ended before the last hook returned.
 enum Halt {
     Full,
     Limit(&'static str),
@@ -181,7 +176,6 @@ fn shapes<'a>(fields: &'a Fields) -> Vec<(&'a Shape, Option<&'a str>)> {
 }
 
 impl<'s> Walk<'s, '_> {
-    /// Visit each occurrence below `value`, then `value`'s own hook.
     fn visit(&mut self, shape: &'s Shape, value: &Decoded, index: &Index) -> Step {
         let kids = &index.children;
         match (shape, value) {
@@ -338,8 +332,6 @@ impl<'s> Walk<'s, '_> {
         }))
     }
 
-    /// The origin `mark` selects from the occurrence, extending `path` with
-    /// the schema field names it passes.
     fn place(
         &self,
         nominal: usize,
@@ -486,7 +478,6 @@ pub fn canonical(types: &[Nominal], shape: &Shape, value: &Decoded) -> u64 {
     }
 }
 
-/// A fresh `data.Check[T]`: no findings, `room` issues left, not truncated.
 fn sink(plan: &Plan, hook: &Hook, key: map_hash::PreparedKey, room: u64) -> Result<Image> {
     let node = &plan.nodes[hook.check];
     let mut free = |_: u64| -> Result<()> { Ok(()) };
@@ -511,8 +502,6 @@ fn field<'p>(fields: &'p [Field], name: &str) -> &'p Field {
         .expect("std.data layout")
 }
 
-/// A place a hook named, before it is resolved: a selector and the ordinal
-/// of its `[]` step.
 struct Mark {
     selector: String,
     ordinal: Option<u64>,
@@ -525,7 +514,6 @@ struct Finding {
     related: Option<Mark>,
 }
 
-/// The findings of the sink at `at` and whether its cap was exceeded.
 fn findings(
     plan: &Plan,
     check: usize,
@@ -585,7 +573,6 @@ fn read_mark(plan: &Plan, node: usize, memory: &dyn Memory, at: u64) -> Result<M
     })
 }
 
-/// The payload address and row of a present option at `at`.
 fn some(plan: &Plan, node: usize, memory: &dyn Memory, at: u64) -> Option<(u64, usize)> {
     let Construction::Sum { tag, cases } = &plan.nodes[node].body else {
         unreachable!("an option is a sum")

@@ -6,11 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) struct Glues {
     pub entries: BTreeMap<(TypeId, TypeId), cranelift_module::FuncId>,
-    /// A transfer's entry (`RtOp::Transfer`): a function's own root, which
-    /// takes no environment.
     pub transfers: BTreeMap<(TypeId, TypeId), cranelift_module::FuncId>,
-    /// By `RtOp::SpawnUnit` rows, the spawn entry `task.spawn_unit` passes
-    /// ([`c::spawn_entry_symbol`]), defined by [`Self::define_units`].
     pub units: BTreeMap<(TypeId, TypeId), cranelift_module::DataId>,
 }
 impl Glues {
@@ -179,7 +175,6 @@ impl Glues {
                 return Err(unsupported("a transfer root that carries a vector value"));
             }
             let params = match xc {
-                // The task takes its input (RtOp::Spawn).
                 Carried::Address => vec![Param::Address {
                     place: c::PlaceTy::Declared(x),
                     loan: c::Loan::Take,
@@ -276,8 +271,6 @@ pub(super) fn input_offset(
     Ok(align.max(8))
 }
 
-/// The function a spawn's input names as its adapter: `RtOp::SpawnUnit`'s
-/// third operand, which the front makes a reference to the adapter it built.
 fn spawn_adapter(body: &c::Body, call: &CallSite) -> Result<c::FuncId> {
     let args = call.args.get(&body.pools.args).unwrap();
     let Some(&Arg::Value(code)) = args.get(2) else {
@@ -292,8 +285,6 @@ fn spawn_adapter(body: &c::Body, call: &CallSite) -> Result<c::FuncId> {
         .ok_or_else(|| unsupported("a unit spawn's adapter is not a function reference"))
 }
 
-/// A `ValueLayout`'s words before its cleanup: bytes, alignment and logical
-/// size. A task input's bytes and alignment cover its entry's code word.
 pub(super) fn layout_words(
     input: &c::Module,
     layouts: &[hirsel_core_layout::RecipeRow],
@@ -314,10 +305,6 @@ pub(super) fn layout_words(
     Ok([bytes, alignment, logical])
 }
 
-/// A `Cross` of a value of `ty` at `shift` bytes into a buffer of `shift +
-/// size(ty)`: its words, the second (the owner rows' address) zero, and its
-/// owner rows. It spans the value a recorder writes (a task entry's `x`
-/// when `entry`).
 pub(super) fn cross_words(
     input: &c::Module,
     layouts: &[hirsel_core_layout::RecipeRow],

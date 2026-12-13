@@ -1,4 +1,4 @@
-//! Installing a development slab image (Gavel CS-3) in the Linux process that runs it.
+//! Installing a development slab image in the Linux process that runs it.
 //!
 //! A slab host maps one image once, before any program thread starts, and never
 //! replaces it, so this is not a [`Loader`](crate::Loader): no second view, no

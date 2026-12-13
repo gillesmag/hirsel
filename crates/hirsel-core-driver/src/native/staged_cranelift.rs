@@ -4,8 +4,6 @@
 //! parallel.
 use super::*;
 
-/// Pre-encoded reach record staged on disk during Cranelift object staging so
-/// `build_with_options` publishes it once the executable link key is known.
 pub(super) struct StagedReach {
     pub(super) selection: ContentHash,
     pub(super) head: crate::reach::Head,
@@ -121,8 +119,6 @@ impl CheckProduct {
         }
     }
 
-    /// One staging of `reached`, or the instances whose stored objects failed
-    /// their check.
     fn stage_cranelift_once(
         &self,
         entry: &DefPath,
@@ -383,8 +379,6 @@ impl CheckProduct {
     }
 }
 
-/// Emit or load the v4-keyed entry result cleanup object for a non-record
-/// development build.
 pub(in crate::native) fn emit_v4_cleanup(
     entry: &DefPath,
     module: &Module,

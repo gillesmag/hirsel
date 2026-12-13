@@ -1,15 +1,5 @@
 #[cfg(test)]
 mod tests {
-    /// FFI-3's Mach-O rows and its import check on Apple targets.
-    /// Each expected line is the spec's diagnostic (docs/spec/foreign.md, FFI-3,
-    /// "Mach-O members" and "Imports") filled in by hand: the C name without
-    /// Mach-O's leading `_`, the feature named as LLVM's `MachO.h` names it.
-    /// Bugs: a member admitted for the wrong CPU (arm64e) or a later macOS than
-    /// the floor; a load command that loads a library (`LC_LINKER_OPTION`) or an
-    /// initializer section passing as an object feature; the `_` of a Mach-O
-    /// symbol breaking the definition or prefix rows; and an archive whose
-    /// member calls `fsync`, which the libSystem allowlist leaves out, reaching
-    /// the linker.
     #[test]
     fn macho_foreign_archives_check_the_mach_o_rows_and_imports() {
         use crate::code_store::ObjectKind;
@@ -41,7 +31,6 @@ static const char abi[sizeof("hfl_touch stack () -> i32\n") - 1] = "hfl_touch st
                 String::from_utf8_lossy(&output.stderr)
             );
         };
-        // One member, laws.o, compiled for `triple` from `source`.
         let compile = |triple: &str, source: &str| {
             std::fs::write(fixture.path().join("laws.c"), source).unwrap();
             let _ = std::fs::remove_file(fixture.path().join("laws.a"));
@@ -74,8 +63,6 @@ static const char abi[sizeof("hfl_touch stack () -> i32\n") - 1] = "hfl_touch st
                 header: "(core@1/core/Foreign[ffi_laws@1/laws/Laws])->i32".into(),
             }],
         };
-        // The class and metaclass match the module prefix, so it is the metadata
-        // check that keeps Objective-C's +load from entering archive code.
         let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../core/front/cases/ffi/admission/load.a");
         let bytes = std::fs::read(source).unwrap();
@@ -215,7 +202,6 @@ static const char abi[sizeof("hfl_touch stack () -> i32\n") - 1] = "hfl_touch st
             error.contains("defines counter") && error.contains("-fno-common"),
             "{error}"
         );
-        // ABI text in a section other than __TEXT,__hirsel_abi is no ABI text.
         let built = compile(
             arm64,
             "int hfl_touch(void) { return 0; }\n\
@@ -228,7 +214,6 @@ static const char abi[sizeof("hfl_touch stack () -> i32\n") - 1] = "hfl_touch st
             format!("{} has no ABI text", prefix(object))
         );
 
-        // Imports: the recipe's text stub is the only system library.
         let stub = fixture.path().join("libSystem.tbd");
         let tbd_target = format!("arm64-{}", apple.platform_version_name);
         std::fs::write(

@@ -2,8 +2,6 @@
 //! its key, and composing them over the toolchain image (PKG §10).
 use super::*;
 
-/// A package's image key: its stamp, the toolchain's content identity and, in alias
-/// order, each binding's alias with the key of the package it selects.
 fn image_key(
     compiler: hirsel_core_ids::CompilerIdentity,
     stamp: ContentHash,
@@ -21,8 +19,6 @@ fn image_key(
         ],
     ))
 }
-/// The aliases a package's source names its dependencies by: those its
-/// manifest gives, and the last name component of each dependency without one.
 fn bindings(package: &PackageManifest) -> BTreeMap<String, PackageId> {
     let mut aliases = package
         .namespace
@@ -44,8 +40,6 @@ fn bindings(package: &PackageManifest) -> BTreeMap<String, PackageId> {
     aliases
 }
 
-/// The directory, below the user's images, of the images that rest on
-/// `builders`' received images.
 fn resting(images: &Path, builders: &[ContentHash]) -> PathBuf {
     let id = ContentHash::of_parts(
         "hirsel.image-builders.v1",
@@ -53,8 +47,6 @@ fn resting(images: &Path, builders: &[ContentHash]) -> PathBuf {
     );
     images.join(RECEIVED).join(id.to_string())
 }
-/// Where received images, their records and their pages are kept, apart
-/// from the images this host checked.
 const RECEIVED: &str = "received";
 
 /// Whether `package` has an image (PKG §10): a published package, or a
@@ -153,21 +145,17 @@ impl<'a> Plan<'a> {
 struct Built {
     key: ContentHash,
     image: Arc<PackageImage>,
-    // Packages in composition order, with this job last.
     closure: Vec<usize>,
     files: usize,
 }
 
 type Outcome = Result<Option<Built>, Arc<io::Error>>;
 
-/// The images of a request's imaged packages, each opened by its key or
-/// produced on a miss, children first.
 struct Images<'a> {
     compiler: hirsel_core_ids::CompilerIdentity,
     request: &'a CheckRequest,
     toolchain: &'a Arc<CoreImage>,
     stores: &'a ImageStores<'a>,
-    /// The build or test request's remote, the only way to a received image.
     remote: Option<&'a crate::remote::Remote>,
 }
 impl Images<'_> {
@@ -276,9 +264,6 @@ impl Images<'_> {
             files,
         }))
     }
-    /// The image under `key` that a trusted checker signed, received or kept
-    /// from an earlier request, with each page checked against its digest and
-    /// its root against the format before it opens.
     fn received(&self, key: ContentHash) -> io::Result<Option<Arc<PackageImage>>> {
         let Some(remote) = self.remote else {
             return Ok(None);
@@ -415,8 +400,6 @@ pub fn use_package_images(
     let mut order: Vec<PackageId> = vec![];
     let mut indices = vec![];
     let mut files = 0;
-    // Read each root and the alias-ordered result it inherited, regardless of
-    // which image resolved first.
     for root in roots {
         let built = match finished(&done, root) {
             Ok(Some(built)) => built,

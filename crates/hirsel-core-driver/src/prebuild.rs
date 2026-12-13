@@ -26,8 +26,6 @@ pub struct Prebuilt {
 }
 
 impl CheckProduct {
-    /// Share the immutable image tables, but release decoded bodies, files and
-    /// materialization memo entries when a batch of offline work finishes.
     pub(crate) fn prebuild_batch(&self, image: &CoreImage) -> Self {
         Self {
             image: Some(Arc::new(image.prebuild_reader())),
@@ -86,7 +84,6 @@ impl CheckProduct {
             .image
             .as_ref()
             .ok_or_else(|| NativeStop::Entry("a prebuild emits an image's instances".into()))?;
-        // An installation writes its image's shipped objects themselves.
         let library = Store::cas_artifact(
             &image
                 .store_root()
@@ -127,12 +124,9 @@ impl CheckProduct {
             ));
         let mut resolver = hirsel_core_materialize::Resolver::default();
         let mut prebuilt = Prebuilt::default();
-        // No prior reach record: every instance walks its own record or body.
         let no_damage = std::collections::BTreeSet::new();
         let mut instances = Vec::new();
         for key in roots {
-            // A plain body reads no closure argument, so each walks alone; its
-            // children are emitted as their own roots or by the program.
             match self.instance_step(
                 &key,
                 options.instances(),

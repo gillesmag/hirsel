@@ -113,7 +113,7 @@ void writeRecord(std::FILE *file, json::Object fields) {
         report_fatal_error("could not write LLVM pass cost record");
 }
 
-} // namespace
+}
 
 namespace hirsel_llvm {
 
@@ -189,4 +189,4 @@ void PassCost::registerCallbacks(PassInstrumentationCallbacks &callbacks) {
         [this](StringRef, const PreservedAnalyses &) { trace->after(); }, true);
 }
 
-} // namespace hirsel_llvm
+}

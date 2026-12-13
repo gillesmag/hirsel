@@ -6,7 +6,6 @@
 //! counted by neither: its pages are the page cache's and come back from the
 //! file. Map only a file no one writes again; unlinking it keeps the mapping.
 
-/// The bytes of an open file, mapped read-only until dropped.
 #[cfg(unix)]
 pub(crate) struct ReadOnlyMap {
     at: *mut libc::c_void,

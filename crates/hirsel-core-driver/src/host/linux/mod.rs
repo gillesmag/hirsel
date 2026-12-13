@@ -53,7 +53,6 @@ mod pack_laws;
 #[cfg(any(test, feature = "native-test-fixtures"))]
 mod report_laws;
 
-/// Linux cannot run or verify an arm64 Darwin image.
 #[cfg(any(test, feature = "native-test-fixtures"))]
 pub(crate) const RUNS_DARWIN_IMAGES: bool = false;
 

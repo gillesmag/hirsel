@@ -22,8 +22,7 @@ pub const EVALUATE_TAGS: [u8; 4] = [0, 12, 13, 14];
 /// The result cannot fit in the worker reply format.
 pub const OUTPUT_STATUS: i32 = 5;
 /// Off by default. When the host process has this variable, the module
-/// worker writes its `Meter` stages to the path it names (Slice 0
-/// measurement); nothing reads it back.
+/// worker writes its `Meter` stages to the path it names; nothing reads it back.
 pub const METRICS: &str = "HIRSEL_MODULE_METRICS";
 
 pub struct Submission<'a> {

@@ -1,6 +1,5 @@
 use super::*;
 
-// Evaluate the classic BPF policy on synthetic seccomp_data words.
 fn decision(filter: &[SockFilter], arch: u32, nr: u32, pid: u32) -> u32 {
     let mut acc = 0;
     let mut pc = 0;
@@ -70,7 +69,7 @@ fn g22_check_library_boundary_worker_syscalls() {
 }
 
 // Probe the executor independently of CgroupGuard. A writable parent and
-// child memory/pids control files require the complete positive G22 matrix.
+// child memory/pids control files require the complete positive matrix.
 pub(crate) fn missing_confinement() -> Option<&'static str> {
     let membership = std::fs::read_to_string("/proc/self/cgroup").unwrap();
     let path = membership.lines().find_map(|row| row.strip_prefix("0::"));

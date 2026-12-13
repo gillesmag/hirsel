@@ -13,18 +13,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32};
 use std::time::Instant;
 
-/// The room `place` gave one install. Dropped before the install keeps it, it takes
-/// the room back, and a cohort the install opened never existed.
 struct Room<'a> {
     shared: &'a Shared,
     slab: &'a mut Slab,
-    /// Where the window's free space started before this install.
     before: Option<(usize, usize)>,
-    /// Writable `(text_offset, text_owned, data_offset, data_len)` mutated by this
-    /// install; restored to traps/zeros if dropped before `kept`.
     written: Option<(usize, usize, usize, usize)>,
     cohort: u64,
-    /// Whether this install opened the cohort.
     leads: bool,
     kept: bool,
 }
@@ -59,8 +53,6 @@ impl Drop for Room<'_> {
 }
 
 impl Shared {
-    /// Room for an image in the open cohort, opening a window or a cohort as needed:
-    /// its text and data offsets and its cohort.
     fn place(
         &self,
         slab: &mut Slab,
@@ -140,8 +132,6 @@ impl Shared {
 }
 
 impl Loader {
-    /// Copy a module into the open cohort. Nothing of the image is reachable until its
-    /// cohort is published, and a refusal leaves the slab as it was.
     pub(super) fn install(
         &self,
         slab: &mut Slab,

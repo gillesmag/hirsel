@@ -30,13 +30,11 @@ pub(crate) fn addresses<'a>(
     }
 }
 
-/// An interface that a contained module names (FFI-14 Grants).
 pub(crate) fn names(product: &crate::CheckProduct, interface: &str) -> bool {
     let mut headers = product.foreign_headers.iter();
     headers.any(|(f, (i, _))| i.to_string() == interface && product.is_contained(f))
 }
 
-/// A build's link inputs: its runtime, link recipe and part cache.
 pub(crate) type Link<'a> = (
     &'a std::path::Path,
     ContentHash,

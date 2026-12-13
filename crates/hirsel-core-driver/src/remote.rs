@@ -1,6 +1,6 @@
-//! The remote cache: a depot of builders' signed `.hpack` packs (CAS S5,
-//! ruling G1 = B), configured by `[cache.remote]` in
-//! `$XDG_CONFIG_HOME/hirsel/config.hcfg` (docs/spec/cli.md, "Remote cache").
+//! The remote cache: a depot of builders' signed `.hpack` packs, configured by
+//! `[cache.remote]` in `$XDG_CONFIG_HOME/hirsel/config.hcfg`
+//! (docs/spec/cli.md, "Remote cache").
 //!
 //! A depot holds namespaces: `m/`, the main one, and `e/<namespace>/`, a
 //! pull request's ([`Root`]). A session without a `namespace` reads and
@@ -9,11 +9,10 @@
 //! bytes, and `c/<key id>/<scope>`, a builder's catalog of its packs for one
 //! [`scope`]. Both are `store::hpack`'s signed form: the builder's Ed25519
 //! key signs the root over the index, which carries the SHA-256 of every
-//! entry. A
-//! catalog's `DEPOT` rows name its packs, each with its length and where its
-//! index starts. Only a listed builder's catalog is read, and only a pack
-//! whose every entry is a record, or a blob named by its own SHA-256, is
-//! used. Origin 0 of a depot pack is the builder's own namespace: object
+//! entry. A catalog's `DEPOT` rows name its packs, each with its length and
+//! where its index starts. Only a listed builder's catalog is read, and only
+//! a pack whose every entry is a record, or a blob named by its own SHA-256,
+//! is used. Origin 0 of a depot pack is the builder's own namespace: object
 //! records (release parts and development unit objects), development
 //! instances and package images under their keys, with the blobs they name.
 //! Any other origin is a release std side's key: the side's records and
@@ -73,9 +72,6 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use verdict::{Domain, Tier};
 
-/// The transfer policy: `record_bytes` bounds each record, `blob_bytes` each
-/// blob and the entries of one uploaded pack (so a whole std side), and
-/// `work_bytes` the entries one lookup fetches and each catalog and index.
 #[derive(Clone, Copy)]
 struct Policy {
     down: Duration,
@@ -130,7 +126,6 @@ impl Policy {
         Ok(policy)
     }
 
-    /// The bound of one entry of `kind`.
     fn entry_bytes(self, kind: u8) -> u64 {
         match kind {
             kind::BLOB => self.blob_bytes,
@@ -138,8 +133,6 @@ impl Policy {
         }
     }
 
-    /// Whether one transfer of entries, each `(kind, len)`, is allowed: each
-    /// within its bound, all within `work_bytes`.
     fn allows(self, entries: impl IntoIterator<Item = (u8, u64)>) -> bool {
         let mut remaining = self.work_bytes;
         for (kind, len) in entries {
@@ -152,13 +145,9 @@ impl Policy {
     }
 }
 
-/// The kinds of record that travel in a builder's own namespace.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Kind {
-    /// An object record (`native_object::publish`): a release program
-    /// part, or a development build's unit object.
     Object,
-    /// A Cranelift development instance's record.
     Instance,
     /// A package image (PKG §10), under its image key (`image`). Only a key
     /// in `trusted_checkers` admits one.
@@ -167,7 +156,6 @@ pub(crate) enum Kind {
 }
 
 impl Kind {
-    /// Received checker pages share the record's builder origin.
     fn blobs(self, store: &Store, builder: &Builder) -> Store {
         match self {
             Self::Image => store.clone().origin(builder.id),
@@ -176,8 +164,6 @@ impl Kind {
     }
 }
 
-/// The names of the blobs the record `payload` of `kind` names, sorted;
-/// `None` when it is no such record.
 fn blob_names(remote: &Remote, kind: Kind, payload: &[u8]) -> Option<Vec<ContentHash>> {
     let mut names: Vec<ContentHash> = match kind {
         Kind::Object | Kind::Instance => native_object::blobs(payload, kind == Kind::Instance)?
@@ -195,7 +181,6 @@ fn blob_names(remote: &Remote, kind: Kind, payload: &[u8]) -> Option<Vec<Content
     Some(names)
 }
 
-/// A builder key a user listed: its Ed25519 public key and its id.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Builder {
     pub public: [u8; 32],
@@ -211,7 +196,6 @@ impl Builder {
     }
 }
 
-/// The signing key this host uploads with.
 #[derive(Clone)]
 struct Signer {
     pkcs8: Vec<u8>,
@@ -233,8 +217,6 @@ fn scope(tag: &str, domain: &Domain, prefix: &str) -> ContentHash {
     )
 }
 
-/// One depot namespace a session reads: its path prefix (`m/` or
-/// `e/<namespace>/`) and its catalogs' scopes.
 #[derive(Clone)]
 pub(crate) struct Root {
     pub(crate) prefix: String,
@@ -252,8 +234,6 @@ impl Root {
     }
 }
 
-/// The namespace `namespace` names: one or more `/`-separated segments of
-/// letters, digits, `.`, `_` and `-`, none of them `.` or `..`.
 fn namespace(namespace: &str) -> Result<String, String> {
     let segment = |s: &str| {
         !s.is_empty()
@@ -277,26 +257,17 @@ fn namespace(namespace: &str) -> Result<String, String> {
 pub struct Remote {
     endpoint: Endpoint,
     trusted: Vec<Builder>,
-    /// The builders whose package images this host uses (`trusted_checkers`).
     checkers: Vec<Builder>,
     testers: Vec<Builder>,
-    /// The highest tier each tester's verdicts count at.
     tiers: BTreeMap<ContentHash, Tier>,
-    /// The tier this session writes at and the least it counts: `Ephemeral`
-    /// in a namespace, else `Sentinel`.
     tier: Tier,
     epochs: BTreeMap<String, u64>,
-    /// The namespaces this session reads, the one it writes first.
     roots: Vec<Root>,
     signer: Option<Signer>,
     policy: Policy,
-    /// The content store the depot's catalogs and indexes are kept in.
     cache: PathBuf,
-    /// The builders and checkers whose records this session used.
     used: Mutex<Basis>,
-    /// The depot, once a lookup missed locally.
     depot: Arc<Mutex<Option<Arc<Depot>>>>,
-    /// The session's uploads, when it has a signing key.
     uploads: Option<Arc<Uploads>>,
     owns_uploads: bool,
     /// Whether depot reads persist catalogs, pack indexes and fetched verdicts
@@ -507,8 +478,6 @@ impl Drop for Remote {
 }
 
 impl Remote {
-    /// The scope of `signer`'s catalog under `root`: a tester's verdicts
-    /// are scoped apart from every other builder's records.
     fn catalog_scope(&self, root: &Root, signer: &Builder) -> ContentHash {
         match self.tester(signer) {
             true => root.verdict_scope,
@@ -520,7 +489,6 @@ impl Remote {
         self.testers.iter().any(|key| key.id == signer.id)
     }
 
-    /// The namespace this session writes.
     fn root(&self) -> &Root {
         &self.roots[0]
     }
@@ -588,9 +556,6 @@ impl Remote {
             .is_some_and(|signer| self.tester(&signer.builder))
     }
 
-    /// The remote `config` describes for `compiler`'s builds, or none when
-    /// it would read nothing and write nothing. Its depot's catalogs and
-    /// indexes are kept in the content store at `cache`.
     pub(crate) fn new(
         config: Config,
         transport: &Transport,
@@ -713,8 +678,6 @@ impl Remote {
         Ok(Some(session(trusted, checkers, uploads)))
     }
 
-    /// `each` of `items`, run on up to `host.remote.requests` threads at
-    /// once, in `items`' order.
     fn fan<T: Sync, R: Send>(&self, items: &[T], each: impl Fn(&T) -> R + Sync) -> Vec<R> {
         let threads = self.policy.requests.min(items.len());
         if threads <= 1 {
@@ -741,7 +704,6 @@ impl Remote {
             .collect()
     }
 
-    /// The depot, opened on the first call (`Depot::open`).
     fn depot(&self) -> io::Result<Arc<Depot>> {
         let mut depot = self.depot.lock().unwrap();
         if let Some(depot) = &*depot {
@@ -759,7 +721,6 @@ impl Remote {
         Ok(opened)
     }
 
-    /// The object record under `key`, kept or received.
     pub(crate) fn object(
         &self,
         store: &Store,
@@ -816,8 +777,6 @@ impl Remote {
         Ok(found)
     }
 
-    /// A listed builder's std side under `key`: the side of `cache` under
-    /// that builder's origin, kept or received.
     pub(crate) fn std_side(&self, cache: &Store, key: ContentHash) -> io::Result<Option<Store>> {
         let side = |builder: &Builder| cache.clone().origin(builder.id).side(key);
         let mut found = None;
@@ -843,7 +802,6 @@ impl Remote {
     }
 }
 
-/// Whether every blob of `names` is in `store`.
 fn all_blobs(store: &Store, names: &[ContentHash]) -> io::Result<bool> {
     for &name in names {
         if !store.has_blob(name)? {
@@ -854,8 +812,6 @@ fn all_blobs(store: &Store, names: &[ContentHash]) -> io::Result<bool> {
 }
 
 impl Records {
-    /// The instance record under `key` in the store for `location`, this
-    /// host's or a listed builder's.
     pub(crate) fn load(
         &self,
         location: Location,
@@ -885,8 +841,6 @@ impl Records {
                 record
             }))
     }
-    /// Publish an emitted instance ([`native_object::publish_instance`]) and
-    /// offer it to the remote.
     pub(crate) fn offer(
         &self,
         store: &Store,

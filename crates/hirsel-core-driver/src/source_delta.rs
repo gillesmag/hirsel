@@ -8,9 +8,8 @@
 //! unit and bound to their site's rank. An edit changes only the
 //! contributors whose sites it moves. A resident compiler keeps each
 //! contributor's sites by file, renumbers only the files whose sites
-//! changed, and rebinds only the items in them, as rust-analyzer keeps one
-//! line index per file and Zig's incremental compiler re-derives only what
-//! an edit reaches. The rebased map equals the full build's, item for item.
+//! changed, and rebinds only the items in them. The rebased map equals the
+//! full build's, item for item.
 //!
 //! A [`Transition`] names what a rebase changed, so the site filter and the
 //! debug positions remembered for the previous map carry over to this one.
@@ -26,7 +25,6 @@ use std::sync::{Arc, Mutex};
 pub(crate) type Point = (String, u32, u32);
 pub(crate) type FilePoints = BTreeMap<String, (ContentHash, Vec<(u32, u32)>)>;
 
-/// The digest of `file`'s source row in `files`, which are in path order.
 pub(crate) fn file_digest(files: &[SourceRow], file: &str) -> Option<ContentHash> {
     files
         .binary_search_by(|row| (*row.path).cmp(file))
@@ -34,7 +32,6 @@ pub(crate) fn file_digest(files: &[SourceRow], file: &str) -> Option<ContentHash
         .map(|index| files[index].digest)
 }
 
-/// Add a lowered std partition's file bindings to the side product.
 pub(crate) fn extend_file_points(output: &mut FilePoints, map: SourceMap) -> Result<(), String> {
     let mut points = map.points;
     for file in map.files {
@@ -52,12 +49,10 @@ pub(crate) fn extend_file_points(output: &mut FilePoints, map: SourceMap) -> Res
     Ok(())
 }
 
-/// The source item of a site.
 pub(crate) fn site_item(file: &str, line: u32, column: u32) -> DefPath {
     source_item(vec![file.to_owned()], format!("{line}_{column}"))
 }
 
-/// The source item `name` of the relocated unit whose symbol is `symbol`.
 pub(crate) fn unit_item(symbol: &str, name: String) -> DefPath {
     source_item(vec!["unit".into(), symbol.into()], name)
 }
@@ -73,19 +68,13 @@ fn source_item(modules: Vec<String>, name: String) -> DefPath {
     })
 }
 
-/// A contributor's distinct sites, and each item its binding adds: the
-/// item's index and its site in `points`.
 pub(crate) struct Contribution<'a> {
-    /// The unit's symbol, which names its items.
     pub(crate) symbol: String,
-    /// What `points` and `anchored` are a function of, when known: a memo's
-    /// stored body and annex.
     pub(crate) of: Option<(ContentHash, ContentHash)>,
     pub(crate) points: &'a [Point],
     pub(crate) anchored: &'a [(u32, u32)],
 }
 
-/// Checked file ranks and unit anchors, before allocation of named source items.
 pub(crate) struct SourcePlan {
     files: Vec<SourceFile>,
     points: BTreeMap<String, Vec<(u32, u32)>>,
@@ -244,25 +233,17 @@ impl hirsel_native_link::native_debug::SourceBindings for SourcePlan {
     }
 }
 
-/// What a rebase changed between the maps keyed `from` and `to`, whose files
-/// are the same.
 pub(crate) struct Transition {
     pub(crate) from: ContentHash,
     pub(crate) to: ContentHash,
-    /// The files whose sites were renumbered, by path and by map index.
     touched: HashSet<String>,
     touched_index: Vec<bool>,
-    /// The symbols of the contributors that changed, came or went.
     changed: HashSet<String>,
-    /// The items `to` no longer holds.
     pub(crate) removed: Vec<DefPath>,
-    /// The items `to` binds that `from` did not, or bound elsewhere.
     pub(crate) bound: Vec<DefPath>,
 }
 
 impl Transition {
-    /// Whether positions resolved through `uses` in `from` resolve the same
-    /// in `to`.
     pub(crate) fn keeps(&self, uses: &Uses) -> bool {
         !uses.opaque
             && !uses
@@ -321,12 +302,10 @@ impl Uses {
     }
 }
 
-/// A contributor as a resident compiler holds it.
 struct Held {
     of: Option<(ContentHash, ContentHash)>,
     points: Vec<Point>,
     anchored: Vec<(u32, u32)>,
-    /// `points` by file, each file's sorted.
     files: BTreeMap<String, Vec<(u32, u32)>>,
 }
 
@@ -358,14 +337,12 @@ impl Held {
     }
 }
 
-/// A resident compiler's last recipe map and what made it.
 pub(crate) struct State {
     key: ContentHash,
     std: Option<ContentHash>,
     map: Arc<SourceMap>,
     extra: FilePoints,
     held: HashMap<String, Held>,
-    /// The contributors with sites in each file.
     by_file: HashMap<String, HashSet<String>>,
     transition: Option<Arc<Transition>>,
 }
@@ -461,7 +438,6 @@ impl State {
                 }
             }
         }
-        // Each touched file's sites, from every contributor with sites there.
         let mut renumbered = Vec::with_capacity(touched.len());
         for file in &touched {
             if !self.map.points.contains_key(file) {
@@ -495,7 +471,6 @@ impl State {
             }
             renumbered.push((file.clone(), points, contributors));
         }
-        // Each file's digest is its source row's, or the std's.
         let mut digests = Vec::with_capacity(self.map.files.len());
         for file in &self.map.files {
             let row = file_digest(files, &file.path);
@@ -570,8 +545,6 @@ impl State {
                 }
             }
         }
-        // An unchanged contributor's items in a renumbered file move with
-        // their sites' ranks.
         for (file, _, contributors) in &renumbered {
             for symbol in contributors.iter().filter(|s| !changed.contains(*s)) {
                 let held = &self.held[symbol];
@@ -607,11 +580,9 @@ impl State {
     }
 }
 
-/// Each resident working set's last recipe map.
 pub(super) static STATE: crate::working_sets::WorkingMemo<(), Arc<Mutex<Option<State>>>> =
     crate::working_sets::WorkingMemo::new();
 
-/// How a recipe's map was made.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Made {
     Full,
@@ -619,9 +590,6 @@ pub(crate) enum Made {
     Rebased,
 }
 
-/// The map keyed `key` of `contributions` over the std keyed `std`, whose
-/// points are `extra`, and the source rows `files`: a resident compiler's
-/// last map, or that map rebased, or else `full`'s.
 pub(crate) fn map<E>(
     key: Option<ContentHash>,
     std: Option<ContentHash>,
@@ -649,7 +617,6 @@ pub(crate) fn map<E>(
     Ok((map, Made::Full))
 }
 
-/// What the rebase that made the map keyed `to` changed, if one did.
 pub(crate) fn transition(to: ContentHash) -> Option<Arc<Transition>> {
     let slot = STATE.previous()?;
     let slot = slot.lock().unwrap();

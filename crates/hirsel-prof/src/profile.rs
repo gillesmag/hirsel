@@ -294,7 +294,6 @@ mod tests {
             "SELECT self_total,inclusive_total,sample_count FROM fn_cpu_summary WHERE function_id=1",
             [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         ).unwrap();
-        // recur -> recur weighs 3, and recur -> recur -> leaf weighs 5.
         assert_eq!(totals, (3, 8, 2));
         let saved: String = db
             .query_row("SELECT text FROM source_snippet", [], |r| r.get(0))

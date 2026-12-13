@@ -1,4 +1,4 @@
-//! Explicit failure edges and FORM #38 status returns. A callee has already
+//! Explicit failure edges and status returns. A callee has already
 //! recorded its cause; only the instruction that raises one records a new cell.
 use super::function::{Function, PendingRaise};
 use super::*;
@@ -98,7 +98,7 @@ impl Function<'_, '_, '_> {
                 .ins()
                 .store(MemFlagsData::trusted(), zero, addr, offset as i32);
         }
-        // The kind is the message's niche word (FORM #75).
+        // The kind is the message's niche word.
         let word = super::memory_layout::cause_kind_word(kind);
         let kind = self.b.ins().iconst(types::I64, word as i64);
         self.b.ins().store(
@@ -154,7 +154,6 @@ impl Function<'_, '_, '_> {
         Ok(())
     }
 
-    /// A failed comparison assertion with both operands rendered.
     pub fn record_assert(&mut self, cause: c::RaiseCause) -> Result<()> {
         let c::RaiseCause::Assert {
             text,

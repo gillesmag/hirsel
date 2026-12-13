@@ -168,8 +168,6 @@ impl Drop for Context {
     }
 }
 
-/// A module built in a context retained until the destination loader consumes
-/// the module handle.
 pub(crate) struct NativeModule {
     pub(crate) cleanup_plans: std::collections::HashMap<String, hirsel_core_ids::ContentHash>,
     context: Rc<Context>,
@@ -185,7 +183,6 @@ impl NativeModule {
             consumed: Cell::new(false),
         }
     }
-    /// Name each cleanup definition by its lowered graph and coalesce equal roots.
     pub(crate) fn share_cleanup(
         &mut self,
         target: hirsel_core_layout::Target,
@@ -243,7 +240,6 @@ impl NativeModule {
     pub(crate) fn consume(&self) {
         self.consumed.set(true);
     }
-    /// The module exactly as LLVM prints it before optimisation.
     pub(crate) fn print(&self) -> Result<String, String> {
         let mut out = Output::default();
         // SAFETY: the live module is read through the synchronous print.
@@ -260,7 +256,6 @@ impl Drop for NativeModule {
         }
     }
 }
-/// The printed module of LLVM text parsed in its own fresh context.
 pub(crate) fn print_text(text: &str, anonymous: bool) -> Result<String, String> {
     let api = crate::loader::construction_api()?;
     let mut out = Output::default();

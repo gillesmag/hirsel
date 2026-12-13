@@ -31,7 +31,6 @@ pub(super) fn static_vectors(body: &Body) -> Box<[(ValueId, StaticId)]> {
 /// SEM-11 integer packets and the dispatch of every `Simd` instruction, over
 /// [`FloatPackets`]. A target supplies the packet load and the swizzle.
 pub(super) trait Packets: FloatPackets {
-    /// The packet of `bytes` bytes at pointer value `first` (From, Lanes).
     fn packet_load(&mut self, first: ValueId, packet: &Type, bytes: u64) -> Value;
     /// `table`'s bytes selected by each byte of `indices`; an index past the
     /// table selects zero.
@@ -44,7 +43,6 @@ pub(super) trait Packets: FloatPackets {
         index_value: ValueId,
     ) -> Value;
 
-    /// `Bitmask`: lane `i`'s top bit as bit `i` of a `u64`.
     fn bitmask(&mut self, packet: &Type, a: &Value, count: u64) -> Value {
         let top = self.cmp(Predicate::Slt, packet, a, &Value::Zero);
         let compact = Type::Int(count as u32);

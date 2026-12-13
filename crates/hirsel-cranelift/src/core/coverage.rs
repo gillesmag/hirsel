@@ -19,13 +19,11 @@ pub fn place_record(data: &mut DataDescription, format: hirsel_core_layout::Obje
     });
 }
 
-/// A coverage body's sites and the record its flags live in.
 pub(super) struct Record {
     pub sites: Sites,
     pub data: cranelift_module::DataId,
 }
 
-/// Define the record of `function`'s sites, when the module flags it.
 pub(super) fn declare(
     object: &mut ObjectModule,
     input: &c::Module,
@@ -43,9 +41,7 @@ pub(super) fn declare(
     Ok(Some(Record { sites, data: id }))
 }
 
-/// The record a body being emitted writes its flags into.
 pub(super) struct Flags {
-    /// By block, the flag of its decision's first arm ([`Sites::decisions`]).
     decisions: Vec<Option<u32>>,
     table: ir::GlobalValue,
 }
@@ -60,13 +56,10 @@ impl Flags {
 }
 
 impl Function<'_, '_, '_> {
-    /// The flag of the first arm of the decision that ends `block`, in a
-    /// coverage body.
     pub fn decision(&self, block: usize) -> Option<u32> {
         self.coverage.as_ref()?.decisions[block]
     }
 
-    /// Set flag `flag`, plus `taken` when given (a branch's condition, 0 or not).
     pub fn set_flag(&mut self, flag: u32, taken: Option<ir::Value>) {
         let Some(coverage) = &self.coverage else {
             return;

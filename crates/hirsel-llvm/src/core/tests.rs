@@ -182,8 +182,6 @@ fn loan_facts_and_diagnostic_off_preserve_abi_and_legal_aliases() {
             assert!(!off.contains(fact), "fact retained: {fact}");
         }
     }
-    // Views may overlap, and a copyable take can alias another view. A view
-    // can escape through a returned pointer; mut writes remain observable.
     agree(&module, &[(FuncId(0), vec![])]);
 }
 
@@ -303,8 +301,6 @@ fn scalar_checked_add_keeps_wrapped_results_and_failure_edges() {
             }
         }
     }
-    // The explicit checked row returns wrapped bits even on overflow. Binary
-    // rows instead leave via Overflow before the result can be used.
     agree(&module, &cases);
 }
 
@@ -742,8 +738,6 @@ fn numerical_chains_observe_bits_after_memory_copies_and_calls() {
             "max_number",
         ] {
             let i = source.matches("\nfn ").count();
-            // Memory, byte copies, edges and calls carry floats transparently.
-            // Typed float reads followed by reinterpret observe their bits.
             writeln!(source, "inst n{i} = tests@0/numeric/{kind}_{op} [] []\nfn f{i} = n{i} g{} {{\n slot s0 = {kind}\n slot s1 = {kind}\n slot s2 = {kind}\n slot s3 = {kind}\n addr a0 = s0 : {kind}\n addr a1 = v9 : {kind}\n addr a2 = s1 : {kind}\n addr a3 = s2 : {kind}\n addr a4 = s3 : {kind}\nb0(v0: {kind}, v1: {kind}):\n v2: {kind} = {op} v0, v1\n jump b1(v2)\nb1(v3: {kind}):\n v4: {kind} = neg v3\n v5: {kind} = abs v4\n v6: {kind} = sqrt v5\n v7: {kind} = mul_add v6, v6, v3\n live s0\n address a0\n store a0, v7\n live s1\n live s2\n live s3\n address a2\n address a3\n address a4\n store a2, v7\n store a3, v7\n v13: u64 = const {bytes}\n copy a4, a3, whole\n v14: {kind} = read a2\n v15: {word} = reinterpret v14\n v16: {kind} = read a4\n v17: {word} = reinterpret v16\n v8: u64 = const 0\n v9: ptr(place {kind}) = pointer a0\n address a1\n v10: {kind} = read a1\n v18: {word} = reinterpret v10\n v11: {word} = reinterpret v7\n v12: {kind} = call f{identity} g{g_id} (v7)\n dead s3\n dead s2\n dead s1\n dead s0\n return v12, v18, v11, v15, v17\n}}", g_id + 1).unwrap();
             for &a in &inputs {
                 for &b in &inputs {
@@ -838,10 +832,6 @@ fn every_whole_v0_sample_matches_the_evaluator() {
     }
     println!("whole-v0 sample executions: {count}");
 }
-
-/// Carrier words: only a program build (`emit_program`) gives a place-blind List or
-/// String parameter its word twin on cold calls, so these cases run there and must
-/// match the evaluator in result and in bytes still admitted, on both status edges.
 
 /// A carrier beside three results with no status, on a cold call: the results return
 /// through `sret`, which must return void. A `mut` header therefore stays in memory (an
@@ -947,7 +937,6 @@ b2:
             target,
         )
         .unwrap();
-        // f0 is infallible, so its body and twin carry the `.infallible` name.
         let twin = format!("{}.infallible.words", symbol(&module, FuncId(0)));
         assert_eq!(
             object.windows(twin.len()).any(|w| w == twin.as_bytes()),
@@ -969,8 +958,6 @@ b2:
     }
 }
 
-/// The release IR of `module` with its program role facts, `relocatable` as a cached
-/// library's sites are.
 fn carrier_ir(
     module: &Module,
     facts: &hirsel_core_ir::roles::Facts,
@@ -1175,12 +1162,6 @@ fn counted_sequences_destroy_deep_chains_with_constant_stack() {
     }
 }
 
-/// LANG-19: ordinary release of a 10^6-deep `Box` chain, of one whose rows
-/// carry a finalizer, of a closure whose environment captures a closure 10^6
-/// deep, of a node whose List holds the next node 10^6 deep, and of a resource
-/// whose field owns the next resource 10^6 deep, completes under the default
-/// stack, and every block is refunded (hand-derived: n + 1 boxes, n
-/// environments, n buffers, n resources and their n boxes).
 #[test]
 fn box_chain_releases_with_constant_stack() {
     for (source, boxes, links) in [
@@ -1232,12 +1213,6 @@ fn box_chain_releases_with_constant_stack() {
     }
 }
 
-/// LANG-19 through receivers: a value whose depth runs through channel
-/// queues releases under the default stack. One chain of 10^6 receiver hops,
-/// and a capacity-2 queue holding two chains of 5 * 10^5 hops each, cleaned
-/// last published first (hand-derived: m (n + 1) + 1 admissions, Toks traced
-/// m..1, nothing used). The small rows and every admission refusal agree
-/// with the evaluator.
 #[test]
 fn receiver_chain_releases_with_constant_stack() {
     let source = include_str!("../../../hirsel-core-ir/samples/receiver-chain.core");
@@ -1274,9 +1249,6 @@ fn receiver_chain_releases_with_constant_stack() {
     }
 }
 
-/// A suspended fixed block is found again only through its record: an array
-/// element reuses one record, and two cases of one enum suspend at the same
-/// cursor with different offsets.
 #[test]
 fn counted_frames_recover_the_block_from_the_record() {
     let source = include_str!("../../../hirsel-core-ir/samples/counted-frames.core");
@@ -1411,8 +1383,6 @@ fn terminal_results_forward_without_abandoning_cleanup_or_local_arguments() {
     assert!(ending(1).unwrap().frame_safe);
     assert!(!ending(3).unwrap().frame_safe);
     let ir = emit_ir(&module).unwrap();
-    // Pair has two leaves, so its destination crosses the call as scalars: the
-    // terminal call's results are this function's results, with no local copy.
     assert!(ir.contains(&format!(
         "tail call {{ i64, i64, i8 }} @{}.body(",
         symbol(&module, FuncId(2))
@@ -1546,7 +1516,7 @@ fn static_capacity_zero_carriers_drop_and_grow_through_runtime_cleanup() {
         })
         .collect();
     // Map cleanup is not implemented by the evaluator. These expected balances
-    // follow the literal and two declared container sizes directly from FORM #48.
+    // follow the literal and two declared container sizes directly.
     let actual = execute(&module, &cases);
     for (case, got) in cases.iter().zip(actual) {
         assert_eq!(got.outcome, eval::Outcome::Returned(vec![]));
@@ -1621,7 +1591,6 @@ fn string_literals_growth_and_byte_order_match_the_evaluator() {
     wf::module(&module).unwrap();
     let cases = sample_cases(&module, source);
     assert_eq!(cases.len(), 10);
-    // Refuse each growth/probe admission without ever freeing the static carrier.
     let mut refusals = Vec::new();
     for case in &cases {
         let baseline = eval::run(&module, case.function, &case.args, case.limit);
@@ -1825,7 +1794,6 @@ struct ProviderCase {
 }
 fn provider_cases() -> Vec<ProviderCase> {
     use eval::Outcome::{Failed, Returned};
-    // The eight hand-derived runs in providers.core, in their documented order.
     [
         (
             0,
@@ -1928,7 +1896,6 @@ fn provider_samples_match_the_hand_oracle_and_every_closed_row_emits() {
         };
         let storage = format!("sret([{size} x i8])");
         assert!(ir.contains(&storage), "{}: {storage}", op.name());
-        // Every provider row branches on its failure status.
         assert!(ir.contains("icmp ne i8"), "{} status", op.name());
     }
 }
@@ -1943,8 +1910,6 @@ fn log_append_facts_on_and_off_never_store_through_the_handle() {
         let body = (ir.split("\ndefine"))
             .find(|d| d.lines().next().is_some_and(|l| l.contains(&name)))
             .unwrap_or_else(|| panic!("no definition of f{append}: {ir}"));
-        // The one-leaf handle crosses the call by value and is spilled once to
-        // its home; after that, nothing may write the home.
         let spill = body
             .lines()
             .find(|line| line.trim_start().starts_with("store ptr %p0_0, ptr "))
@@ -2010,7 +1975,6 @@ fn native_provider_samples_and_refusals_match_the_hand_oracle() {
                 limit: case.call.limit,
                 injection,
             };
-            // World's mock handles are zero; real capabilities are configured indices.
             if call.function == FuncId(0) {
                 call.args[0] = 2;
                 call.args[1] = 1;
@@ -2154,7 +2118,6 @@ fn dynamic_overflow_and_local_like_admissions_keep_exact_refusal_counts() {
 
 #[test]
 fn private_register_results_keep_the_public_destination_and_failure_abi() {
-    // A 24-byte destination plus status keeps the ordinary destination ABI.
     for (source, function) in [
         (
             include_str!("../../tests/core_runtime/forward.core"),

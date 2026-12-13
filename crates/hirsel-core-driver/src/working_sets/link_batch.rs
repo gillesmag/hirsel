@@ -8,11 +8,8 @@ use rustc_hash::FxHashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
-/// Maximum object bytes held across a `--link-only` batch.
 const BLOB_BUDGET: usize = 256 << 20;
-/// Maximum estimated decoded `NativeDebug` bytes held across a `--link-only` batch.
 const DEBUG_BUDGET: usize = 128 << 20;
-/// Maximum estimated decoded Cranelift `Instance` record bytes held across a `--link-only` batch.
 const INSTANCE_BUDGET: usize = 128 << 20;
 
 static DEPTH: AtomicUsize = AtomicUsize::new(0);

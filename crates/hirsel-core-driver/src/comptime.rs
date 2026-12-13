@@ -13,7 +13,6 @@ use hirsel_core_layout::{BuildTarget as Target, FieldTy, Ty};
 use crate::CheckProduct;
 use crate::instances::{InstanceSet, Units};
 
-/// A computed constant's value on one target, with its PROG-10 value hash.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Value {
     pub value: StaticValue,
@@ -67,9 +66,6 @@ fn spend(spent: &mut u64, steps: u64, budget: u64) -> bool {
     true
 }
 
-/// An evaluation: the initialiser's code address on the target, when every
-/// instance it reaches has one, and its value or the cause that refused it.
-/// The cause names neither the constant nor the target: the caller adds both.
 #[derive(Clone, Debug)]
 pub(crate) struct Evaluation {
     pub address: Option<ContentHash>,
@@ -77,12 +73,9 @@ pub(crate) struct Evaluation {
     /// The initialiser reaches a body refused or not built already, or reads
     /// a constant that does: that report stands for the constant's.
     pub refused_elsewhere: bool,
-    /// The complete initializer closure takes the same inputs on every target.
     target_independent: bool,
 }
 
-/// Each constant's evaluation for one product, by path and target, and each
-/// run's result by its checker-, closure- and policy-qualified key.
 #[derive(Default)]
 pub(crate) struct Values {
     evaluations: Mutex<HashMap<(DefPath, Target), Evaluation>>,
@@ -90,7 +83,6 @@ pub(crate) struct Values {
 }
 
 impl Values {
-    /// The values a library image stores: every returning run, by exact run key.
     pub(crate) fn published(&self) -> hirsel_core_ids::published::Map<ContentHash, Value> {
         let mut map = hirsel_core_ids::published::Map::default();
         for (address, run) in self.runs.lock().unwrap().iter() {
@@ -103,12 +95,10 @@ impl Values {
 }
 
 thread_local! {
-    /// The constants this thread is evaluating, outermost first.
     static ACTIVE: RefCell<Vec<(DefPath, Target)>> = const { RefCell::new(Vec::new()) };
 }
 
 impl CheckProduct {
-    /// Constant `path`'s value on `target`, or why it is refused.
     pub(crate) fn computed(&self, path: &DefPath, target: Target) -> Evaluation {
         let key = (path.clone(), target);
         if let Some(done) = self.constant_values.evaluations.lock().unwrap().get(&key) {
@@ -288,7 +278,6 @@ impl CheckProduct {
     }
 }
 
-/// Run the initialiser `root` names over `units`' joined module.
 fn run(units: &Units, root: &Identity, policy: ComptimeEnvelope) -> Run {
     #[cfg(test)]
     if tests::fail_host_once(&root.definition) {
@@ -339,7 +328,6 @@ fn run(units: &Units, root: &Identity, policy: ComptimeEnvelope) -> Run {
             let recipes =
                 hirsel_core_layout::compute(&module.types).map_err(|e| tool(format!("{e:?}")))?;
             let value = match (&ty, &run.destination) {
-                // A String or FrozenBytes: its bytes, stored static (LANG-20).
                 (Some(FieldTy::Inline(_)), Some(_)) if run.held_bytes.is_some() => {
                     StaticValue::Bytes(run.held_bytes.take().unwrap_or_default())
                 }
@@ -367,7 +355,6 @@ fn run(units: &Units, root: &Identity, policy: ComptimeEnvelope) -> Run {
                 Some((ty, closure)) => {
                     data::value_hash(closure, ty, &value, &module.types, &recipes)
                 }
-                // `()` reaches no row and has no value bytes.
                 None => ContentHash::of_parts(
                     data::VALUE_HASH_DOMAIN,
                     [
@@ -433,9 +420,6 @@ fn run(units: &Units, root: &Identity, policy: ComptimeEnvelope) -> Run {
     Err(Failure::Language(format!("{cause}{}", chain()).into()))
 }
 
-/// The calls of a stopped run, innermost first: a run of calls to one
-/// function is named once with its count, and past [`CHAIN_NAMES`] names the
-/// rest are counted.
 fn call_chain(calls: impl Iterator<Item = String>) -> String {
     let mut runs: Vec<(String, usize)> = Vec::new();
     for call in calls {
@@ -463,8 +447,6 @@ fn call_chain(calls: impl Iterator<Item = String>) -> String {
 
 const CHAIN_NAMES: usize = 16;
 
-/// The refusal text of constant `path`'s `cause`, with its target when the
-/// constant depends on it.
 pub(crate) fn refusal(path: &DefPath, cause: &str, target: Option<Target>) -> String {
     match target {
         Some(target) => format!(
@@ -476,9 +458,6 @@ pub(crate) fn refusal(path: &DefPath, cause: &str, target: Option<Target>) -> St
 }
 
 impl CheckProduct {
-    /// The refusal of each computed constant in `constants` (LANG-20): each is
-    /// evaluated on every target; one that depends on the target, its code
-    /// address differing between targets, names the first target that fails.
     pub(crate) fn constant_refusals(
         &mut self,
         constants: &[(DefPath, hirsel_core_resolve::Site)],
@@ -496,8 +475,6 @@ impl CheckProduct {
             callee: None,
             comparison: None,
         };
-        // By package and target, the steps its accepted constants took so far,
-        // and the first constant past the package budget (MEM-34).
         type Spent = ([u64; Target::ALL.len()], [Option<usize>; Target::ALL.len()]);
         let mut packages: std::collections::BTreeMap<&hirsel_core_ids::PackageId, Spent> =
             std::collections::BTreeMap::new();
@@ -607,8 +584,6 @@ impl CheckProduct {
         constants.sort();
         Ok(constants)
     }
-    /// The value on `target` of each constant in `computed`, which
-    /// `definition`'s body reads; the first refused one stops its instance.
     pub(crate) fn constant_values(
         &self,
         definition: &DefPath,
@@ -634,9 +609,6 @@ impl CheckProduct {
     }
 }
 
-/// `path`'s instance own on `target` (the walk's default when `None`): its
-/// body record with its constant values folded in, or the zero hash when one
-/// is refused, which no published record holds.
 pub(crate) fn instance_own(
     product: &CheckProduct,
     path: &DefPath,

@@ -545,8 +545,6 @@ mod tests {
             }],
         }
     }
-    /// Adding a duplicate declaration in another file of the same module must
-    /// invalidate the cached package and surface the refusal.
     #[test]
     fn a_package_record_is_keyed_by_its_source_traversal() {
         let dir = tempfile::tempdir().unwrap();
@@ -606,8 +604,6 @@ mod tests {
         assert!(error.contains("duplicate definition"), "{error}");
         assert_eq!(primed, fresh);
     }
-    /// An image is a function of its sources and request: one library imaged
-    /// under two checkout paths gives the same root and byte-equal records.
     #[test]
     fn image_records_do_not_depend_on_the_checkout_path() {
         let dir = tempfile::tempdir().unwrap();
@@ -706,7 +702,6 @@ mod tests {
             packages: vec![PackageManifest::directory(dir.path(), package("core"), true).unwrap()],
         };
         assert_eq!(manifest().packages[0].sources.len(), 1);
-        // The exclusion is a core-library convention, not a rule for application modules.
         assert_eq!(
             PackageManifest::directory(dir.path(), package("app"), false)
                 .unwrap()
@@ -735,7 +730,6 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
-        // A real source refusal must still reject publication.
         std::fs::write(&source, "pub fn answer(x: Missing) -> u64 { 7u64 }\n").unwrap();
         assert!(
             PackageProduct::sources(
@@ -798,7 +792,6 @@ mod tests {
         .unwrap();
         assert!(!warm.rebuilt);
         assert_eq!(first.image.identity, warm.image.identity);
-        // A valid store envelope carrying a different compiler is a miss, not data.
         let mut wrong = CoreImage::open(hirsel_compiler_id::IDENTITY, &first.image.store_root())
             .unwrap()
             .unwrap();
@@ -831,8 +824,6 @@ mod tests {
         assert!(changed.rebuilt);
         assert_ne!(changed.image.identity, first.image.identity);
         let answer = DefPath::from_full("core@1/core/answer").unwrap();
-        // A valid image from a different source revision in this cache location
-        // is also a miss, even if its compiler and record digests are valid.
         let (original_path, original_identity) = (first.image.store_root(), first.image.identity);
         drop((first, warm, wrong, rebuilt));
         std::fs::remove_dir_all(&original_path).unwrap();

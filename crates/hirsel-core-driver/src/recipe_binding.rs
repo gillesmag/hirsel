@@ -47,7 +47,6 @@ pub(super) fn source_bindings<'a>(
     ))
 }
 
-/// The source rows of `map`'s files, in path order.
 pub(in crate::native) fn source_rows(map: &SourceMap) -> Result<Vec<SourceRow>, NativeStop> {
     let mut rows: Vec<SourceRow> = map
         .files
@@ -67,9 +66,6 @@ pub(in crate::native) fn source_rows(map: &SourceMap) -> Result<Vec<SourceRow>, 
     Ok(rows)
 }
 
-/// The anchor of `site` in a unit whose source items are `items`, adding its
-/// item on first sight: the unit's own with a unit `symbol`, else the site's.
-/// Keyed by the borrowed site, so each distinct site builds its DefPath once.
 fn anchor<'a>(
     seen: &mut HashMap<(&'a str, u32, u32), ItemId>,
     added: &mut Vec<(ItemId, &'a Site)>,
@@ -135,8 +131,6 @@ pub(in crate::native) fn bind_annexes(
             }
         }
     }
-    // A unit's sites and items are its binding's; a memo's are its stored
-    // body's and annex's.
     let key = remember
         .filter(|_| relocate)
         .map(|std| {
@@ -207,8 +201,6 @@ pub(in crate::native) fn bind_annexes(
     })
 }
 
-/// Source bindings of the unrelocated std, in unit order, whose files'
-/// digests are `files`.
 pub(in crate::native) fn std_sources(
     annexes: &[Arc<Annex>],
     files: &[SourceRow],
@@ -226,8 +218,6 @@ pub(in crate::native) fn std_sources(
     .finish())
 }
 
-/// Assemble the source map after emitting and releasing the projected bodies,
-/// whose files' digests are `files`.
 pub(super) fn projected_sources<'a>(
     bound: impl Iterator<Item = (&'a Identity, &'a Bound)> + Clone,
     files: &[SourceRow],
@@ -260,12 +250,9 @@ pub(super) fn projected_positions(
     projected_sources(bound.iter().map(|(id, row)| (id, &**row)), &rows)
 }
 
-/// A program's bound source map, and its key when it is remembered
-/// ([`bind_annexes`]); and each relocated unit's binding.
 pub(in crate::native) struct Bindings {
     pub(in crate::native) sources: Sources,
     pub(super) key: Option<ContentHash>,
-    /// Whether a resident compiler rebased its last map to make `sources`.
     pub(super) rebased: bool,
     pub(super) bound: BTreeMap<Identity, Bound>,
 }
@@ -307,10 +294,6 @@ impl Sources {
     }
 }
 
-/// The source map of every site `units`, `memos` and `extra` name, with the
-/// items of each unit's binding in `bound` and of each memo bound as their
-/// sites. A file's digest is its row in `files`, or `extra`'s; a site whose
-/// file has neither is refused.
 fn source_plan<'a, 'b>(
     sites: impl Iterator<Item = (&'a str, u32, u32)>,
     files: &[SourceRow],
@@ -368,15 +351,10 @@ fn source_plan<'a, 'b>(
     crate::source_delta::prepare(points, bindings).map_err(NativeStop::Entry)
 }
 
-/// The source item of a relocated unit's item `index`, named by the unit's
-/// `symbol`.
 fn unit_item(symbol: &str, index: ItemId) -> DefPath {
     crate::source_delta::unit_item(symbol, index.0.to_string())
 }
 
-/// Anchor `module`'s sites to source items and apply its annex's hints; with
-/// a unit `symbol`, each site's item is the unit's own. The items added, by
-/// index, with their sites.
 pub(super) fn bind_module<'a>(
     module: &mut Module,
     annex: &'a Annex,
@@ -469,7 +447,6 @@ pub(super) fn emission_shape(annex: &Annex) -> Result<ContentHash, NativeStop> {
     Ok(key("hirsel.place-annex-shape.v1", &functions)?)
 }
 
-/// A prepared unit's binding as its memo keeps it.
 #[derive(PartialEq)]
 pub(in crate::native) struct Bound {
     pub(super) points: Vec<Point>,
@@ -500,13 +477,10 @@ impl Bound {
         Self { points, anchored }
     }
 
-    /// This binding with the sites of `annex`, whose emission shape is the
-    /// same: the items keep their site ordinals.
     pub(super) fn at(&self, annex: &Annex) -> Self {
         Self::with(annex, self.anchored.clone())
     }
 
-    /// The binding whose added items are `anchored`, at the sites of `annex`.
     pub(super) fn with(annex: &Annex, anchored: Vec<(u32, u32)>) -> Self {
         Self {
             points: Self::of(annex, None).points,

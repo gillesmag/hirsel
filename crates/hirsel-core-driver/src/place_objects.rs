@@ -55,8 +55,6 @@ impl PlaceMember {
 
 const SCHEMA: u32 = 1;
 
-/// A stored unit: its object, the cleanup objects it requires by identity,
-/// and the items its binding added with their sites (`binding::Bound`).
 #[derive(Serialize, Deserialize)]
 struct Record {
     schema: u32,
@@ -65,16 +63,12 @@ struct Record {
     anchored: Vec<(u32, u32)>,
 }
 
-/// A cleanup object in hand: its member handle, and its blob when the
-/// content store holds it.
 #[derive(Clone)]
 pub(super) struct Held {
     pub(super) member: PlaceMember,
     blob: Option<Bare>,
 }
 
-/// The cleanup objects of one build, each read or emitted once, by the first
-/// unit that requires it.
 pub(super) struct Cleanups<'a> {
     pub(super) retain: bool,
     pub(super) prior: Option<&'a FxHashMap<(bool, ContentHash), Member>>,
@@ -107,8 +101,6 @@ impl<'a> Cleanups<'a> {
         slots.entry(key).or_default().clone()
     }
 
-    /// The cleanup `identity` a stored unit names by `blob`, or None when
-    /// neither this build, the prior link nor the store has it.
     fn stored(
         &self,
         optimized: bool,
@@ -145,8 +137,6 @@ impl<'a> Cleanups<'a> {
         ))
     }
 
-    /// The cleanup `identity` an emission requires: this build's, the
-    /// prior link's, the store's, or `emit`'s, stored.
     fn require(
         &self,
         optimized: bool,
@@ -191,7 +181,6 @@ impl<'a> Cleanups<'a> {
     }
 }
 
-/// One emission's view of the build's cleanups: what it required.
 pub(super) struct Required<'c, 'a> {
     cleanups: &'c Cleanups<'a>,
     optimized: bool,
@@ -220,9 +209,6 @@ impl hirsel_core_ir::source::CleanupObjects for Required<'_, '_> {
     }
 }
 
-/// A unit read from the store: its object, the cleanups it requires and its
-/// binding's added items. None when the record, its object or any cleanup is
-/// missing or fails its check.
 pub(super) struct Stored {
     pub(super) member: PlaceMember,
     pub(super) definitions: BTreeMap<ContentHash, Held>,

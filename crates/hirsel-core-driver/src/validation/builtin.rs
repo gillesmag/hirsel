@@ -33,8 +33,6 @@ pub fn artifacts(
     Ok(out)
 }
 
-/// The compiler witness and rule image of one root: its module's joined
-/// schema source compiled as a package of its own against `core` and `std`.
 fn compile(
     compiler: CompilerIdentity,
     repo: &Path,
@@ -89,11 +87,6 @@ fn compile(
 
 #[cfg(test)]
 mod tests {
-    /// Bug: a shipped rule image the current compiler no longer builds. Its
-    /// source line still matches the schema, so the config-schema build keeps
-    /// it, and every host read of the root would run code a helper, std or
-    /// the compiler has since changed. The oracle is the generator itself:
-    /// the shipped bytes are exactly what it builds now.
     #[test]
     fn shipped_builtin_rules_are_current() {
         let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");

@@ -206,7 +206,6 @@ pub fn replay(
 pub(crate) const LIVE_EXACT: &str =
     "a live memory profile is sampled; record a tape and use 'hirsel prof replay --mem=exact'";
 
-/// The process's mappings from the runtime's own snapshot at startup.
 pub(crate) fn seed_mappings(import: &mut Import<'_>, observations: &Observation) -> Result<()> {
     let mut maps = observations
         .records
@@ -225,8 +224,6 @@ pub(crate) fn seed_mappings(import: &mut Import<'_>, observations: &Observation)
     import.initialize(Vec::new(), parse_mappings(&bytes)?, time)
 }
 
-/// The stacks the runtime sampled from its own threads, where the host
-/// samples a program from inside it.
 pub(crate) fn runtime_samples(import: &mut Import<'_>, observations: &Observation) -> Result<()> {
     for record in &observations.records {
         if let RecordKind::CpuSample {
@@ -250,7 +247,7 @@ pub(crate) fn cmdline(path: &Path, arguments: &[String]) -> Result<String> {
     )?)
 }
 
-/// The slab image of a development slab script (Gavel CS-3), which its host
+/// The slab image of a development slab script, which its host
 /// installs in anonymous memory. None when `script` is not a slab script.
 pub(crate) fn slab(script: &Path) -> Result<Option<Image>> {
     let bytes = std::fs::read(script)?;

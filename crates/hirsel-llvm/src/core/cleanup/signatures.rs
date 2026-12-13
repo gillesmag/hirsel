@@ -1,4 +1,3 @@
-//! Native entry points for typed drop and resumable cleanup.
 use super::*;
 
 /// Ordinary drop is called only by compiled Hirsel code.

@@ -667,7 +667,6 @@ fn app_program_argument_binding() {
     assert_eq!(conflict.sites.len(), 2);
     assert_ne!(conflict.sites[0].start, conflict.sites[1].start);
 
-    // Dev-only LocalProgram stays excluded from plain default build.
     let build = p.plan(source, Command::Build).unwrap();
     assert_eq!(build.selected, ["client"]);
     assert!(build.ship.input_digest.contains_key("client"));
@@ -902,13 +901,11 @@ fn app_owning_package_lazy_load_and_real_error_source() {
 }"#;
     p.write("app.hirsel", standalone);
     let c = p.capture(".").unwrap();
-    // Owning package has a compile error, but app.hirsel does not import it.
     let plan = evaluator()
         .check(&c, &request(Command::Inspect, &[]))
         .unwrap();
     assert_eq!(plan.release.roots, ["svc"]);
 
-    // When app.hirsel DOES reference the owning package, its compile error keeps its real source file.
     let importing = r#"pub fn compose() -> app.App {
     let _ = demo.main.main()
     let svc = app.place("svc", ".")
@@ -938,8 +935,6 @@ fn app_class_ceiling_excludes_store_dir_and_effective_grants_bind_explicitly() {
     ])
 }"#;
     let mut deploy = p.plan(source, Command::Deploy).unwrap();
-    // requested_grants retains the package's identity-bound Store Dir("."),
-    // while class_ceilings excludes that Store Dir slot.
     assert_eq!(
         deploy.requested_grants["worker"],
         vec!["Dir(\".\")", "ReadOnlyDir(\"assets\")", "Clock"]
@@ -949,7 +944,6 @@ fn app_class_ceiling_excludes_store_dir_and_effective_grants_bind_explicitly() {
         vec!["ReadOnlyDir(\"assets\")", "Clock"]
     );
 
-    // Effective grants start empty and remain explicitly unresolved until bound.
     assert!(deploy.effective_grants.is_empty());
     assert!(
         deploy
@@ -962,12 +956,10 @@ fn app_class_ceiling_excludes_store_dir_and_effective_grants_bind_explicitly() {
             .contains(&"missing required recipe sync".to_string())
     );
 
-    // Widening beyond requested_grants is refused.
     let too_wide =
         std::collections::BTreeMap::from([("sync".to_string(), vec!["Clock".to_string()])]);
     assert!(deploy.bind_effective_grants(&too_wide).is_err());
 
-    // Binding verified effective grants + verified recipes clears unresolved completely.
     let before_digest = deploy.desired_state_digest.clone();
     let verified_grants = std::collections::BTreeMap::from([(
         "sync".to_string(),

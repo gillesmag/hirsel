@@ -15,10 +15,8 @@ use producing::Producing;
 
 const KINDS: usize = Kind::ALL.len();
 type Counts = [u32; KINDS];
-/// The image format an image key names.
 pub(super) const FORMAT: u32 = 4;
 
-/// One composed package image: where its records are and how they are read.
 #[derive(Clone)]
 pub(crate) struct Layer {
     package: PackageId,
@@ -27,7 +25,6 @@ pub(crate) struct Layer {
     files: std::ops::Range<usize>,
     sources: std::ops::Range<u32>,
 }
-/// The package images composed over a toolchain image, children first.
 #[derive(Clone)]
 pub(crate) struct Composition {
     pub toolchain: Arc<CoreImage>,
@@ -46,7 +43,6 @@ impl Composition {
             .any(|layer| layer.store.overlay_damaged())
     }
 
-    /// The store and reader of the image that holds file `index`.
     pub fn file(&self, index: usize) -> Option<(&Store, &Arc<Reader>)> {
         let layer = self.layers.iter().find(|l| l.files.contains(&index))?;
         Some((&layer.store, &layer.reader))
@@ -61,7 +57,6 @@ impl Composition {
     }
 }
 
-/// How many rows of each kind an index and its library hold.
 fn counts(index: &NameIndex, library: &Library, files: usize) -> Counts {
     let mut counts = [0; KINDS];
     counts[Kind::Symbol as usize] = index.symbols.len() as u32;
@@ -76,7 +71,6 @@ fn counts(index: &NameIndex, library: &Library, files: usize) -> Counts {
     counts[Kind::File as usize] = files as u32;
     counts
 }
-/// A row of this kind is named across images by an identity.
 fn named(kind: Kind) -> bool {
     matches!(
         kind,
@@ -91,16 +85,11 @@ fn named(kind: Kind) -> bool {
     )
 }
 
-/// What a package image names outside its own rows, in the order its rows
-/// number them after its own.
 #[derive(Default, Serialize, Deserialize)]
 struct Imports {
-    /// The toolchain's content identity; the image numbers its rows as its image does.
     toolchain: ContentHash,
-    /// How many rows of each kind the image holds.
     own: Vec<u32>,
     symbols: Vec<String>,
-    /// Each type's kind, encoded in the image's numbering.
     types: Vec<Vec<u8>>,
     decls: Vec<DefPath>,
     functions: Vec<DefPath>,
@@ -110,8 +99,6 @@ struct Imports {
     packages: Vec<PackageId>,
 }
 
-/// A composing reader's side of an image's types: each is interned by its
-/// kind as it is first named, after the types its kind names.
 struct LoadingTypes {
     spans: Spans,
     shared: u32,
@@ -130,7 +117,6 @@ impl LoadingTypes {
         if let Some(done) = done {
             return Ok(done);
         }
-        // The kind's own ordinals pass through `ordinal` below.
         let kind: TyKind = decode(&self.entries[entry]).ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -161,13 +147,9 @@ pub struct PackageImage {
     root: ImageRoot,
     imports: Imports,
     indexed: Arc<crate::image_index::DiskIndex>,
-    /// The builders of the received images it is or rests on, sorted; empty
-    /// for an image this host checked over its own images only.
     builders: Vec<ContentHash>,
 }
 impl PackageImage {
-    /// The image stored at `path` under `key`, resting on `builders`. A root
-    /// of another compiler or stored under another key is a miss.
     fn open(
         compiler: hirsel_core_ids::CompilerIdentity,
         path: &Path,
@@ -229,8 +211,6 @@ fn read<T: serde::de::DeserializeOwned>(
 }
 
 impl CoreImage {
-    /// The toolchain image this image's rows are numbered over: itself,
-    /// unless it composes package images.
     pub(crate) fn toolchain(self: &Arc<Self>) -> &Arc<CoreImage> {
         self.composition.as_ref().map_or(self, |c| &c.toolchain)
     }
@@ -287,7 +267,6 @@ fn compose(toolchain: &Arc<CoreImage>, images: &[Arc<PackageImage>]) -> io::Resu
     let mut columns = base.columns.clone();
     let mut values = base.values.clone();
     let mut authority = base.authority.clone();
-    // The rows of the composed images, by the identity an image names them by.
     let mut decls = rustc_hash::FxHashMap::<DefPath, u32>::default();
     let mut functions = rustc_hash::FxHashMap::<DefPath, u32>::default();
     let mut constants = rustc_hash::FxHashMap::<DefPath, u32>::default();
@@ -512,9 +491,6 @@ fn compose(toolchain: &Arc<CoreImage>, images: &[Arc<PackageImage>]) -> io::Resu
 }
 
 impl Driver {
-    /// Check the one package of `request` over `base`, the composed images
-    /// of its closure, and publish its image in the request's store under
-    /// `key`. Only a complete accepted check publishes.
     pub(crate) fn produce_package_image(
         &mut self,
         mut request: CheckRequest,
@@ -568,7 +544,6 @@ impl Driver {
             0,
         );
         let mut below = counts(&base_directory.index, &base_library, 0);
-        // Every symbol and type past the toolchain's is named by identity.
         below[Kind::Symbol as usize] = u32::MAX;
         below[Kind::Type as usize] = u32::MAX;
         let mut own = [0; KINDS];
@@ -675,7 +650,6 @@ impl Driver {
                 };
                 let declarations = directory.declarations;
                 let directory = store.put(&encode(&directory)?)?;
-                // The writer encodes its tables' rows as it finishes.
                 let (sections, pages) = writer.finish(&store)?;
                 Ok((directory, declarations, sections, pages))
             })?;
@@ -704,8 +678,6 @@ impl Driver {
     }
 }
 
-/// Withhold the payload pack from a fresh reader. The parts needed for an
-/// authority walk must still resolve, but neither source nor IR may be there.
 #[test]
 fn image_interface_and_body_heads_are_packed_apart_from_source_and_ir() {
     let dir = tempfile::tempdir().unwrap();

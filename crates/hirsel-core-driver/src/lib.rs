@@ -275,7 +275,6 @@ impl Driver {
             &program_exports,
             grants_key,
         ))?;
-        // Dev's Unchanged key reads each source's tokens and their positions.
         if let Some((build, key)) = &mut dev
             && let Some(same) = build.compare_inputs(*key, &resolution_inputs, || {
                 checked::snapshot(&parts, &sources, |s| {
@@ -307,7 +306,6 @@ impl Driver {
                     )? =>
                 {
                     if trace_work && dev.is_some() {
-                        // The exact record bypassed both parsing and the dev parse cache.
                         meter::trace::parse_work(0, 0, 0);
                     }
                     meter.finish("request record/hit");
@@ -471,7 +469,6 @@ impl Driver {
                     .then(|| (package.package.clone(), namespace.foreign_inputs.clone()))
             })
             .collect();
-        // Modules are the sources in order, one file each.
         for (file, d) in syntax_diagnostics {
             let m = &modules[file];
             result.diagnostics.push(Refusal::syntax(m.id, m.source, &d));
@@ -482,8 +479,8 @@ impl Driver {
                 .push(ResourceRefusal::parser(&modules[file], &refusal));
         }
         meter.finish("index");
-        // The gate (OPTION-L L2): the shape reads the environment and every
-        // item header, never a resolution, so it is decided before resolve.
+        // The shape reads the environment and every item header, never a resolution,
+        // so it is decided before resolve.
         // The store selects this shape's record of declared tables, or not.
         let shape = reuse::Shape::new(
             &index,
@@ -533,8 +530,8 @@ impl Driver {
         }
         meter.finish("resolve");
         // Declaration stands on the image's declarations whenever an image is
-        // given, read or not, so the gate's shape holds every declaration
-        // input (OPTION-L L2): a body edit cannot move the library base.
+        // given, read or not, so the shape holds every declaration input: a body
+        // edit cannot move the library base.
         let rows = image.as_ref().map(|i| i.declarations()).transpose()?;
         let library = rows
             .as_deref()
@@ -701,7 +698,6 @@ impl Driver {
                 0..0
             };
             let scheduled = selected.iter().flatten().copied().chain(all);
-            // A duplicate definition is a refusal of the declarations.
             let duplicated: BTreeSet<&DefPath> = if declarations_accepted {
                 BTreeSet::new()
             } else {
@@ -713,8 +709,6 @@ impl Driver {
             };
             let retained_bodies = body_hits;
             let mut body_checks = 0;
-            // Each body in schedule order, with its product when the store or
-            // this request holds it; every other body is checked below.
             let mut order: Vec<(usize, Option<(Arc<DefinitionProduct>, ContentHash)>)> = vec![];
             let mut misses = vec![];
             let looked_up = body_pool::Lookup {
@@ -827,8 +821,6 @@ impl Driver {
                 {
                     fresh.retain(|(path, _)| *path != fd.path);
                 }
-                // The copies of a duplicate definition are published below,
-                // once the last copy is known.
                 if let Some(key_hash) = checked_copy {
                     fresh.push((fd.path.clone(), key_hash));
                 }

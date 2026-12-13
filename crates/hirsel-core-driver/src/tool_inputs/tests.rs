@@ -199,7 +199,6 @@ static const char abi[sizeof("hfl_other stack () -> i32\n") - 1] = "hfl_other st
             second_object.hash.to_string(),
         )
     );
-    // The path now names the second archive, which lacks hfl_touch.
     let caller = fixture.path().join("caller.o");
     let source = fixture.path().join("caller.c");
     std::fs::write(
@@ -349,7 +348,6 @@ __attribute__((ifunc("hfl_resolve"))) int hfl_indirect(void);
         format!("{} has no ABI text", prefix(object.hash))
     );
 
-    // llvm-ar indexes both definitions. A reached symbol must select one member.
     std::fs::copy(
         fixture.path().join("laws.o"),
         fixture.path().join("duplicate.o"),
@@ -392,7 +390,6 @@ __attribute__((ifunc("hfl_resolve"))) int hfl_indirect(void);
             prefix(valid_object.hash)
         )
     );
-    // An archive built for another pin (ABI text `waits` against header `initial`) is refused.
     std::fs::remove_file(fixture.path().join("laws.a")).unwrap();
     let (waits_archive, waits_object) = build_source(
         r#"
@@ -430,9 +427,6 @@ static const char abi[25] = "hfl_touch waits () -> i32";
     );
 }
 
-/// Law: LLVM keys take the loaded libLLVM's bytes, so a library one byte
-/// apart (same name and size) is another identity, and a copy the same.
-/// Oracle: the files' bytes.
 #[test]
 fn a_libllvm_one_byte_apart_is_another_llvm_identity() {
     let work = tempfile::tempdir().unwrap();
@@ -456,9 +450,6 @@ fn a_libllvm_one_byte_apart_is_another_llvm_identity() {
 
 #[test]
 fn a_rematerialised_toolchain_file_is_read_once() {
-    // Buck re-links toolchain files: same bytes, new inode and ctime. The request
-    // that sees it re-hashes once and records the new stat; later requests read
-    // nothing and rewrite nothing.
     let work = tempfile::tempdir().unwrap();
     let bin = work.path().join("bin");
     std::fs::create_dir(&bin).unwrap();
@@ -488,9 +479,6 @@ fn a_rematerialised_toolchain_file_is_read_once() {
         std::fs::copy(file, &copy).unwrap();
         std::fs::rename(&copy, file).unwrap();
     }
-    // The new stats are sighted, then settled by a sighting a window later.
-    // A request reads each moved file once, though both the recipe and the
-    // toolchain record name the linker and the CRT.
     CLOCK.set(Some(1));
     READS.set(0);
     assert_eq!(driver_toolchain(&cc, target, &runtime).unwrap().0, identity);
@@ -510,8 +498,6 @@ fn a_rematerialised_toolchain_file_is_read_once() {
 
 #[test]
 fn each_runtime_archive_keys_its_own_toolchain_identity() {
-    // Two builds share one C driver but link different runtime archives (the pool and
-    // openat2 host targets do). A recipe captured for one must not stand in for the other.
     let work = tempfile::tempdir().unwrap();
     let bin = work.path().join("bin");
     std::fs::create_dir(&bin).unwrap();
@@ -551,7 +537,6 @@ fn each_runtime_archive_keys_its_own_toolchain_identity() {
         driver_toolchain(&cc, target, &first).unwrap().0,
         first_identity
     );
-    // The archive's bytes are its identity, not the place its build left it.
     let moved = work.path().join("elsewhere/first.a");
     std::fs::create_dir(moved.parent().unwrap()).unwrap();
     std::fs::copy(&first, &moved).unwrap();
@@ -562,9 +547,6 @@ fn each_runtime_archive_keys_its_own_toolchain_identity() {
     );
 }
 
-/// Law: one installation copied
-/// to another root keys the same recipe and toolchain, so its prebuilt
-/// objects are hits there. Oracle: the two roots hold byte-equal files.
 #[test]
 fn a_relocated_installation_keys_the_same_toolchain() {
     let work = tempfile::tempdir().unwrap();
@@ -612,10 +594,6 @@ fn a_relocated_installation_keys_the_same_toolchain() {
 
 #[test]
 fn a_link_source_the_driver_adds_and_the_capture_cannot_replay_refuses() {
-    // A wrapper `cc "$@" support.c -Wl,--wrap=f` over gcc: gcc compiles support.c
-    // through cc1 and as, which the capture does not replay, so the link line names
-    // two transient objects. Folding both into the one input marker kept --wrap=f
-    // and dropped __wrap_f's definition (the 922 Arc recording sink).
     let work = tempfile::tempdir().unwrap();
     let bin = work.path().join("bin");
     std::fs::create_dir(&bin).unwrap();
@@ -636,9 +614,6 @@ fn a_link_source_the_driver_adds_and_the_capture_cannot_replay_refuses() {
 
 #[test]
 fn a_startup_file_the_driver_cannot_find_is_a_missing_link_input() {
-    // clang with no GCC installation for the target (a pool worker without an
-    // aarch64 cross libc) names its startup files bare. They are not sources
-    // the driver adds, so the capture names the missing file.
     let work = tempfile::tempdir().unwrap();
     let bin = work.path().join("bin");
     std::fs::create_dir(&bin).unwrap();
@@ -662,10 +637,6 @@ fn a_startup_file_the_driver_cannot_find_is_a_missing_link_input() {
 
 #[test]
 fn a_recipe_links_with_the_editor_its_own_path_selects() {
-    // gcc names ld.lld bare, so each request's PATH picks the editor. In 4838 a
-    // test whose PATH put a private LLVM copy first captured the one recipe of
-    // the ARM gcc; the next request linked through that copy, then relinked
-    // through its own once the copy was gone.
     let work = tempfile::tempdir().unwrap();
     let bin = work.path().join("tree/bin");
     std::fs::create_dir_all(&bin).unwrap();
@@ -719,8 +690,6 @@ fn a_recipe_links_with_the_editor_its_own_path_selects() {
     );
 }
 
-/// The key a capture through `cc` under this process's environment
-/// names its records with.
 fn capture_key(cc: &Path) -> String {
     let environment = CaptureEnvironment::new(&search(), Target::X86_64Linux).unwrap();
     environment.key(&driver_file_key(cc).unwrap()).unwrap()

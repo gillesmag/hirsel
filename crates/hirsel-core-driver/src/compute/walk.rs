@@ -2,8 +2,6 @@ use super::*;
 use hirsel_core_ir::Module;
 use hirsel_core_materialize::{Published, Resolver};
 
-/// Why a reached function is refused, and the instruction that holds the
-/// refused operation when there is one: the function and its anchor.
 pub(super) struct Refused {
     reason: String,
     site: Option<(DefPath, String)>,
@@ -21,9 +19,6 @@ impl From<&str> for Refused {
     }
 }
 
-/// The two-line refusal of cli.md "Compute admission", after `<export>: `:
-/// the reason, then the reach chain from the export to the function holding
-/// the refused instruction and its anchor.
 pub(super) fn refusal(chain: &[DefPath], reason: &str, site: Option<(&DefPath, &str)>) -> String {
     let mut line = chain
         .iter()

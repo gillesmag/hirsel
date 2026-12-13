@@ -1,5 +1,5 @@
 //! Variant cases. Every read and write of a tag word goes through
-//! hirsel-core-layout's `read_case` and `case_word`, so a niche variant (NICHES-14)
+//! hirsel-core-layout's `read_case` and `case_word`, so a niche variant
 //! and a direct one are told apart in one place.
 use super::{Binary, Build, Cast, FunctionEmitter, Predicate, Type, Value, int};
 use hirsel_core_layout::{CaseOps, Encoding, Tag, case_word, read_case};
@@ -60,7 +60,6 @@ impl FunctionEmitter<'_> {
             self.offset(base, tag.offset as i128)
         }
     }
-    /// The case ordinal, as an `i32`, of the variant at `base`.
     pub(super) fn case_value(&mut self, tag: &Tag, base: &Value) -> Value {
         let at = self.tag_at(tag, base);
         let bits = Type::Int(tag.width as u32 * 8);

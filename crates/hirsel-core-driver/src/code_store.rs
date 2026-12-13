@@ -32,7 +32,6 @@ pub(crate) struct DurableFresh {
     objects: FxHashMap<ContentHash, u64>,
 }
 
-/// TTL for skipping redundant `utimensat` refreshes on durable dev code stores.
 const DURABLE_FRESH_TTL: Duration = Duration::from_secs(30);
 
 pub(crate) static DURABLE_FRESH: crate::working_sets::WorkingMemo<
@@ -134,12 +133,9 @@ fn stat_and_touch_at(dir_fd: libc::c_int, hash: ContentHash) -> io::Result<Optio
     Ok(Some(stat.st_size as u64))
 }
 
-/// Each cache store's packs as a resident compiler has read them, by its
-/// directory.
 pub(crate) static PACKS: crate::working_sets::Memo<PathBuf, Arc<Mutex<packs::Packs>>> =
     crate::working_sets::Memo::for_dev_and_link_batch();
 
-/// Between requests: settle each cache store's packs ([`packs::Packs::settle`]).
 pub(crate) fn settle_packs() {
     PACKS.each(|packs| packs.lock().unwrap().settle());
 }
@@ -191,7 +187,6 @@ enum Source {
 }
 
 impl Object {
-    /// A regular file's object.
     pub(crate) fn file(file: File) -> io::Result<Self> {
         let metadata = file.metadata()?;
         if !metadata.is_file() {
@@ -231,7 +226,6 @@ impl Read for Object {
 #[derive(Clone)]
 pub struct CodeStore {
     root: PathBuf,
-    /// A cache store's pack directory; `None` for a durable store.
     packs: Option<Arc<Mutex<packs::Packs>>>,
     recipe_stage: Option<PathBuf>,
     // A queued test reads its protected request packs and publishes to the ordinary cache.
@@ -317,12 +311,10 @@ impl CodeStore {
         Ok(code)
     }
 
-    /// Whether this is a build's own cache store.
     pub(crate) fn is_cache(&self) -> bool {
         self.packs.is_some()
     }
 
-    /// A loose object's path.
     pub fn path(&self, kind: ObjectKind, hash: ContentHash) -> PathBuf {
         self.root
             .join(directory(kind))
@@ -480,7 +472,6 @@ impl CodeStore {
         self.put_addressed(kind, hash, bytes)
     }
 
-    /// `put` of an object whose name the caller computed.
     pub(crate) fn put_addressed(
         &self,
         kind: ObjectKind,
@@ -490,7 +481,6 @@ impl CodeStore {
         self.put_addressed_with(kind, hash, bytes, || Arc::from(bytes))
     }
 
-    /// Keep the producer's existing immutable bytes in a pending cache pack.
     pub(crate) fn put_shared(
         &self,
         kind: ObjectKind,
@@ -765,31 +755,15 @@ impl CodeStore {
 mod tests {
     use super::*;
 
-    /// How a pack may come to be damaged or forged.
     #[derive(Clone, Copy, Debug)]
     enum Damage {
-        /// Cut short at a record boundary, as a power loss may leave it.
         Cut(usize),
-        /// Zero-filled from a record boundary to its end.
         Zeroed(usize),
-        /// One payload's bytes zero-filled.
         Payload(usize),
-        /// One payload replaced by other bytes of its length, its row's
-        /// check, the index root and the pack's check recomputed: everything
-        /// but the Mac, which only the store key can make.
         Forged(usize),
-        /// Whole, but written under another store's key.
         Foreign,
     }
 
-    /// A cache store's committed pack, damaged as a power loss may leave it
-    /// at each record boundary and in each payload, forged without the
-    /// store key, or written under another store's key: every object reads
-    /// back as the bytes put or is absent (`open` and `contains` agree),
-    /// never other bytes; a forged or foreign pack serves nothing; putting
-    /// every object again and committing makes each one read back whole.
-    /// The undamaged pack serves every object byte-identical. Oracle: the
-    /// bytes put, and the store key the forger lacks.
     #[test]
     fn a_damaged_or_forged_pack_is_a_miss_and_is_rebuilt() {
         let dir = tempfile::tempdir().unwrap();

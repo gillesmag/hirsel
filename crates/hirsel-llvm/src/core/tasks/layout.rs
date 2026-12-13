@@ -1,8 +1,6 @@
 use super::*;
 
 impl FunctionEmitter<'_> {
-    /// A task's entry buffer: the adapter code word, then the wrapped input at
-    /// its offset.
     pub(super) fn task_input(&mut self, x: TypeId, code: &Value, value: &Value) -> (Value, u64) {
         let (bytes, _) = self.place_layout(PlaceTy::Declared(x));
         let offset = task_entry::input_offset(self.module, self.recipes, x);

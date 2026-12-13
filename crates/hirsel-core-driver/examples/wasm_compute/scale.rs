@@ -1,16 +1,15 @@
-//! G3's #18-scale fixture and its measurement driver (spec V2 §15, lane L4).
+//! Scale fixture and measurement driver.
 //!
 //! `wasm_compute CHECKOUT KIT scale UNITS` generates one package of `UNITS`
 //! units. Each unit has eight functions and one droppable type, a record that
 //! owns a `List`. One root reaches every unit through a `group` function per 25
-//! units. The driver compiles the package
-//! through the compute pipeline twice: once cold, then again after one function
-//! body changes (P7), at the build's workers (`HIRSEL_JOBS`). The edited build
-//! reuses the cold build's objects. It prints the size and wall time of each
-//! build, the objects linked and how many were compiled. Measure the peak RSS
-//! with `/usr/bin/time -f %M` around it, which takes the largest process of the
-//! tree: the driver or the kit's wasm-ld.
-//! Full scale is 1,000 units: 8,041 functions and 1,000 droppable types.
+//! units. The driver compiles the package through the compute pipeline twice:
+//! once cold, then again after one function body changes, at the build's
+//! workers (`HIRSEL_JOBS`). The edited build reuses the cold build's objects.
+//! It prints the size and wall time of each build, the objects linked and how
+//! many were compiled. Measure the peak RSS with `/usr/bin/time -f %M` around
+//! it, which takes the largest process of the tree: the driver or the kit's
+//! wasm-ld. Full scale is 1,000 units: 8,041 functions and 1,000 droppable types.
 use hirsel_core_driver::{
     CheckRequest, Driver, Meter,
     compute::{ComputeKit, ComputeProfile, ModuleBuild, ObjectCache, link_module},
@@ -19,7 +18,6 @@ use hirsel_core_ids::{DefPath, PackageId};
 use hirsel_core_resolve::{ModuleSource, PackageManifest};
 use std::{error::Error, fmt::Write as _, fs, path::Path, time::Instant};
 
-/// The units one `group` function reaches.
 const GROUP: usize = 25;
 
 const PROFILE: ComputeProfile = ComputeProfile {
@@ -28,7 +26,6 @@ const PROFILE: ComputeProfile = ComputeProfile {
     cleanup_bytes: 32 * 1024,
 };
 
-/// The package source. `edited` changes the body of `mix0` alone.
 fn source(units: usize, edited: bool) -> String {
     let mut s = String::new();
     for i in 0..units {
@@ -49,7 +46,7 @@ fn source(units: usize, edited: bool) -> String {
         .unwrap();
     }
     // The root reaches the units through groups of [`GROUP`], so no one body
-    // holds a value per unit (a D body's frame is bounded, W2).
+    // holds a value per unit (a D body's frame is bounded).
     for g in 0..units.div_ceil(GROUP) {
         writeln!(s, "fn group{g}(n: u64) -> u64 {{\n    let mut acc = n").unwrap();
         for i in g * GROUP..units.min((g + 1) * GROUP) {
@@ -65,8 +62,6 @@ fn source(units: usize, edited: bool) -> String {
     s
 }
 
-/// The process's peak resident set so far, in KiB: its growth over a D-path
-/// lowering is what the lowering's workers held at once (P3).
 fn peak_kb() -> i64 {
     // SAFETY: getrusage fills the record it is given.
     let usage = unsafe {
@@ -91,7 +86,6 @@ pub fn measure(checkout: &Path, kit: &ComputeKit, units: usize) -> Result<(), Bo
         "scale units={units} functions={} droppable_types={units}",
         8 * units + units.div_ceil(GROUP) + 1
     );
-    // The objects of the cold build, which the edited build reuses (P7).
     let cache = std::sync::Mutex::default();
     let module_build = ModuleBuild {
         cache: Some(ObjectCache::Memory(&cache)),

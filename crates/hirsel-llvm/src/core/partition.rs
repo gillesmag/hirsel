@@ -23,24 +23,17 @@ pub(super) fn prepare<'m>(
     }
 }
 
-/// What lowering reads of the whole unit, which every partition shares.
 pub(super) struct Analyses {
-    /// The unit's symbols, levels, step dispatch and callback sites.
     pub(super) items: Items,
     pub(super) byte_scopes:
         std::collections::BTreeMap<FuncId, hirsel_core_ir::byte_scopes::NativeRows>,
     pub(super) failures: failure::Failures,
     pub(super) result_cases: hirsel_core_ir::result_cases::ResultCases,
-    /// Each defined body's definition-inline decision, read before any
-    /// partition body is freed.
     inline: Vec<Option<Inline>>,
-    /// No lowering of the body returns to its caller.
     noreturn: Vec<bool>,
     pub(super) step_neutral: Vec<bool>,
     pub(super) call_layouts: hirsel_core_ir::native_layout::CallLayouts,
     pub(super) local_roles: Option<hirsel_core_ir::roles::Facts>,
-    /// Read from every body before the first partition, which a later
-    /// partition may no longer hold.
     pub(super) descriptors: Descriptors,
     no_jump_tables: bool,
     /// The bodies a release partition lowers only for its always-inliner:
@@ -189,7 +182,6 @@ impl Analyses {
         (abi, has_status)
     }
 
-    /// A partition's items: the unit's, with nothing pending.
     pub(super) fn items(&self) -> Items {
         let items = &self.items;
         Items {
@@ -216,7 +208,6 @@ impl Analyses {
         }
     }
 
-    /// The attributes of a body, shared by its definition and declarations.
     pub(super) fn body_attrs(
         &self,
         module: &Module,
@@ -255,18 +246,15 @@ impl Analyses {
 }
 
 /// The `"hirsel-carriers"` marker: each LLVM parameter whose place the bridge
-/// may pass as words on cold calls (FORM #111), `m` when the callee may change it (`mut`,
+/// may pass as words on cold calls, `m` when the callee may change it (`mut`,
 /// `take`, so its words come back) and `v` when it is frozen (`view`).
 ///
 /// A parameter qualifies when its place is a carrier (`roles::carrier`: an own
-/// record whose one field is a sequence of plain elements, so the place is data
-/// pointer, length, capacity, three initialised words, and the copy is exact)
-/// and the body is place-blind there (`roles::Facts::place_blind`): its address
-/// is never a value, so no anchored result, stored pointer or callee can tell a
-/// stand-in from the place. A mutable carrier exposed only by returning its exact
-/// input address uses marker r so the caller can reconstruct that result.
-/// Every other parameter, and every parameter when the
-/// emitter has no role facts, keeps the pointer ABI.
+/// record whose one field is a sequence of plain elements) and the body is
+/// place-blind there (`roles::Facts::place_blind`). A mutable carrier exposed
+/// only by returning its exact input address uses marker `r` so the caller can
+/// reconstruct that result. Every other parameter, and every parameter without
+/// role facts, keeps the pointer ABI.
 pub(super) fn carriers(
     module: &Module,
     recipes: &[hirsel_core_layout::RecipeRow],
@@ -308,7 +296,7 @@ pub(super) fn carriers(
         };
         write!(out, "{at}:{kind}").unwrap();
         // The words travel as values, so the bound a len or capacity read
-        // carries (FORM #113) goes with them.
+        // carries goes with them.
         if let hirsel_core_layout::Body::Record(fields) = &module.types[t.index()].body
             && let [
                 hirsel_core_layout::Field {
@@ -330,7 +318,6 @@ pub(super) fn carriers(
 /// each of its symbols, the signature and attributes its definition has.
 pub(super) type Foreign = std::collections::HashMap<String, (FnSig, FnAttrs)>;
 
-/// Static `i`'s bytes, a private constant `s{i}`.
 pub(super) fn define_static(
     module: &Module,
     recipes: &[hirsel_core_layout::RecipeRow],
@@ -351,7 +338,6 @@ pub(super) fn define_static(
     });
 }
 
-/// The bodies of `module`, or of its `members`, with their indices.
 pub(super) fn bodies<'m>(
     module: &'m Module,
     members: Option<&'m [bool]>,
@@ -375,7 +361,6 @@ pub(super) fn bodies<'m>(
 /// partition defines it strong, and the others weak. A `$callable`
 /// adapter's revision root is read from its own body.
 pub(super) struct Descriptors {
-    /// Each reference: the body holding it, its function, identity, spawn.
     refs: Vec<(usize, FuncId, StaticId, Option<SpawnTypes>)>,
     pub(super) roots: std::collections::BTreeMap<FuncId, hirsel_core_ir::RevisionRoot>,
 }
@@ -428,16 +413,12 @@ impl Descriptors {
     }
 }
 
-/// A body another partition defines, as [`emit_prepared`] defines it.
 pub(super) struct ForeignBody<'n, P> {
     pub(super) name: &'n str,
-    /// A selecting entry: its checked body has its own symbol (`step_free`).
     pub(super) free: bool,
     pub(super) versioned: bool,
-    /// Versioned with dispatching stubs (`versions::stub`).
     pub(super) stubs: bool,
     pub(super) suffix: &'static str,
-    /// Its convention is private, behind a public wrapper.
     pub(super) private: bool,
     pub(super) body: FnSig,
     pub(super) public: P,
@@ -696,7 +677,6 @@ pub(crate) type LowerPartition<'a> =
 pub(crate) struct Visit<'a> {
     pub(crate) index: usize,
     pub(crate) key: Option<hirsel_core_ids::ContentHash>,
-    /// Absent for a partition lowered from the whole unit.
     pub(crate) symbols: Option<Vec<String>>,
     pub(crate) lower: LowerPartition<'a>,
 }
@@ -734,7 +714,6 @@ enum Input {
 
 #[cfg(hirsel_lazy_core)]
 impl Prepared<'_> {
-    /// Key partition `partition` and hand its lowering to `each`.
     fn visit<R, E>(
         &self,
         partition: usize,
@@ -953,7 +932,6 @@ pub(crate) fn emit_release_unit<R: Send, E: Send>(
                     .map(|partition| prepared.visit(partition, each))
                     .collect();
             }
-            // The first stop in link order is the unit's.
             let parent = ice::Parent::capture();
             hirsel_guard::in_order_on(
                 hirsel_guard::Pool {

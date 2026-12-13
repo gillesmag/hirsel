@@ -6,7 +6,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::sync::{Arc, OnceLock, Weak};
 
-/// The two private roots of a packed serving image and their checked Store schema.
 #[derive(Clone, Debug, serde::Serialize)]
 pub(crate) struct PlaceSelection {
     pub registration: ExportSelection,

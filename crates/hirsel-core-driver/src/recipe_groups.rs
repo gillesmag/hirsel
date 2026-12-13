@@ -13,14 +13,10 @@ use std::sync::Arc;
 /// changed package image starts the rows again.
 #[derive(Default)]
 pub(crate) struct ReleaseTable {
-    /// The package image the rows were prepared over.
     pub(super) image: Option<ContentHash>,
-    /// Interned source files referenced by `rows`: `(path, digest, requested)`.
     pub(super) files: Vec<(Arc<str>, ContentHash, bool)>,
-    /// In instance order. A warm walk merges the two sorted sequences.
     pub(super) rows: Vec<Box<UnitRow>>,
     pub(super) roots: BTreeMap<Identity, RootBody>,
-    /// Each group frame's class: its inline row, or none for a group object.
     pub(super) classes: Vec<(ContentHash, Option<InlineGroup>)>,
     pub(super) groups: Option<Groups>,
 }
@@ -47,16 +43,13 @@ impl RootBody {
 /// Equal inputs make an equal annex, as sites resolve by file path and offset.
 pub(super) struct UnitRow {
     pub(super) identity: Identity,
-    /// None for a glue instance, which has no published definition.
     pub(super) record: Option<ContentHash>,
     pub(super) body: ContentHash,
     pub(super) function: hirsel_core_ir::FuncId,
     pub(super) values: crate::instances::Bindings,
     pub(super) value_hashes: Vec<ContentHash>,
-    /// Indices into `ReleaseTable::files` for the files its anchored items are in.
     pub(super) files: Box<[u32]>,
     pub(super) memo: ContentHash,
-    /// Its body and annex refs, unless its unit came from the unit index.
     pub(super) made: Option<Made>,
 }
 
@@ -72,7 +65,6 @@ pub(super) struct Made {
 }
 
 impl UnitRow {
-    /// All of the memo inputs except the positions supplied by the files.
     pub(super) fn same_instance(&self, instance: InstanceMeta<'_>) -> bool {
         // An unframed definition has no record yet to compare.
         self.record != Some(ContentHash::default())

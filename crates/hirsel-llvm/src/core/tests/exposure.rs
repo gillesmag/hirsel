@@ -50,10 +50,6 @@ fn exposed_helpers_keep_imported_carrier_facts() {
 
 #[test]
 fn exposure_bounds_a_branching_recursion_by_its_growth_not_the_budget() {
-    // f0 recurses three times. Depth alone allows 3^7 copies, which the 2048
-    // budget would cut off. The copies f0 makes inside its own copies share
-    // one 450-instruction limit in the caller. The caller's terminal call
-    // keeps its forwarding boundary, so one entry is exposed.
     let module = text::parse(
         "core v1
 sig g0 = (u64) -> ()

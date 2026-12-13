@@ -38,7 +38,6 @@ pub(super) struct Function<'a, 'b, 'c> {
     pub instance: &'c InstanceKey,
     pub layouts: &'c [hirsel_core_layout::RecipeRow],
     pub values: Vec<Value>,
-    /// The upper 16 bytes of each 32-byte vector value.
     pub high: Vec<Value>,
     addresses: Vec<AddressValue>,
     pub blocks: Vec<ir::Block>,
@@ -64,16 +63,12 @@ pub(super) struct Function<'a, 'b, 'c> {
     pub signature: &'c abi::Signature,
     pub result_storage: Option<Value>,
     record_dest: Option<Value>,
-    /// By value: the constant an `Inst::Const` defines.
     pub constants: &'c [Option<u64>],
     pub put_lanes_scratch: Option<ir::StackSlot>,
-    /// This function's core signature, for how its copies split.
     pub core_signature: &'c c::Signature,
     pub raise_blocks: Vec<PendingRaise>,
     /// Which `address` bases are compared with null (FAIL-15 `Null`).
     pub null_guard: hirsel_core_ir::null_guard::NullGuard,
-    /// The shared cold block a null pointer an `address` would leave branches
-    /// to: it stops the run with `Null`.
     pub null_stop: Option<ir::Block>,
     pub raise_lookup: std::collections::HashMap<(u8, Option<BlockId>, Option<Anchor>), ir::Block>,
     pub site_reference: Option<ir::GlobalValue>,
@@ -400,7 +395,6 @@ pub(super) fn emit(
         ),
         coverage,
     };
-    // The entry flag, before anything in the body can stop it.
     f.set_flag(0, None);
     f.open_leave_credit();
     for i in order {
@@ -473,8 +467,6 @@ pub(super) fn emit(
                 f.law_reach(i)?;
                 let cond = f.get(*condition);
                 if let Some(flag) = f.decision(i) {
-                    // `no` then `yes`: the taken arm's flag is the first plus
-                    // whether the condition held.
                     f.set_flag(flag, Some(cond));
                 }
                 let mut ya = std::mem::take(&mut f.calls.edges[0]);

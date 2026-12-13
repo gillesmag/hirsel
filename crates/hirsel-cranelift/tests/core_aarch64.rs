@@ -1,4 +1,3 @@
-//! AArch64 execution through the declared QEMU/sysroot and a real C caller.
 #![allow(dead_code)] // The shared harness also serves the wider x86 fixture matrix.
 const NATIVE: hirsel_core_layout::Target = hirsel_core_layout::Target::Aarch64Linux;
 hirsel_guard::install!();
@@ -62,8 +61,6 @@ fn mixed_float_and_large_returns_through_indirect_calls() {
 
 #[test]
 fn own_row_finalizers() {
-    // This sample's hand-built Lifo assumes its buffer allocation succeeds.
-    // Keep the existing ordinary-case oracle; refusal-safe samples are above.
     let source = include_str!("../../hirsel-core-ir/samples/finalizer.core");
     let module = text::parse(source).unwrap();
     for optimize in [false, true] {

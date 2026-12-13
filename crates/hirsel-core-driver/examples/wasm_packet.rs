@@ -439,7 +439,6 @@ struct Packet<'a> {
     body: &'a [u8],
 }
 
-/// One direction on both sides: a Wasm sealer and opener with their native twins.
 struct Pair {
     wasm: [u64; 4],
     sealer: NativeSealer,
@@ -501,10 +500,6 @@ impl Pair {
     }
 }
 
-// ---- Cases ----
-
-/// Independent OpenSSL packets across block, batch and AAD boundaries, sealed and
-/// opened on both sides.
 fn oracle(w: &mut Wasm) {
     for v in vectors::VECTORS {
         let mut pair = pair(w, v.secret, 0);
@@ -564,14 +559,11 @@ fn netcode(w: &mut Wasm) {
     };
     assert_eq!(client.open(w, 0, 1, &c, 64).1, b"netcode");
     assert_eq!(server.open(w, 0, 1, &s, 64).1, b"netcode");
-    // The s2c opener refuses the c2s packet.
     assert_eq!(server.open(w, 0, 1, &c, 64).0, Answer::tag(4));
     client.release(w);
     server.release(w);
 }
 
-/// Sender floor, strictly increasing sequence, the u64 ceiling, and no advance on
-/// a refused seal.
 fn sequence(w: &mut Wasm) {
     let mut p = pair(w, &[7; 32], 5);
     let body = Packet {
@@ -597,9 +589,6 @@ fn sequence(w: &mut Wasm) {
     p.release(w);
 }
 
-/// Opener refusal order and statelessness: domain, capacity, short and forged
-/// packets, and a genuine packet accepted after a forgery at its sequence. That
-/// is the provider's half of Netcode's advance-only-on-authentication replay window.
 fn open_rules(w: &mut Wasm) {
     let mut p = pair(w, &[3; 32], 0);
     let header = [0x45, 0, 0, 9, 0, 0, 0];
@@ -655,8 +644,6 @@ fn open_rules(w: &mut Wasm) {
     p.release(w);
 }
 
-/// Direction, space and domain checks, one sealer per domain even after it is
-/// released, repeated openers, and keys that outlive their schedule.
 fn issue_rules(w: &mut Wasm) {
     let secret = [5; 32];
     let (_, send) = w.import(TLS13, AES128_GCM, SEND, &secret);
@@ -722,7 +709,6 @@ fn issue_rules(w: &mut Wasm) {
     // A traffic import has no handshake space to retire (the native adapter's Invalid).
     assert_eq!(w.retire(send, HANDSHAKE), INVALID);
 
-    // Released schedules leave issued resources working with their own keys.
     let (_, other) = w.import(TLS13, AES128_GCM, SEND, &[6; 32]);
     let (_, sealer) = w.sealer(other, APPLICATION, 0, 0);
     assert_eq!(w.release(SCHEDULE, other), OK);
@@ -751,7 +737,6 @@ fn issue_rules(w: &mut Wasm) {
         "another secret's opener refuses it"
     );
 
-    // Dead and wrong-kind handles fault.
     assert_eq!(w.release(SCHEDULE, other), FAULT);
     assert_eq!(w.seal(first, 4, &body, 64).0.tag, FAULT);
     assert_eq!(w.open(sealer, 0, 4, &wire, 64).0.tag, FAULT);
@@ -766,8 +751,6 @@ fn issue_rules(w: &mut Wasm) {
     }
 }
 
-/// Import refusal order and custody: refusals before issue leave the secret,
-/// a consumed secret is zeroed whatever the outcome.
 fn import_rules(w: &mut Wasm) {
     let secret = [0x11; 32];
     let (a, _) = w.import(TLS13, AES128_GCM, 7, &secret);
@@ -818,7 +801,6 @@ fn duplicates(w: &mut Wasm) {
     second.release(w);
 }
 
-/// Separate instances own their keys and counters even when their handle numbers match.
 fn isolation(a: &mut Wasm, b: &mut Wasm) {
     let first = [0x44; 32];
     let second = [0x45; 32];

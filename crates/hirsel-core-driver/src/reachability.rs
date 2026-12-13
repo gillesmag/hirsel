@@ -33,16 +33,11 @@ pub struct Reachable<'a> {
     pub instances: Result<Vec<Identity>, InstanceStop>,
     pub counters: crate::reach::ReachCounters,
     pub(crate) materialized: crate::instances::InstanceSet,
-    /// The header walk's nodes, when this walk ran it.
     pub(crate) graph: Option<Arc<Graph>>,
-    /// The native inputs of a development object build.
     pub(crate) native: Option<crate::native::NativeInputs>,
-    /// A Cranelift development request's reach record.
     pub(crate) reach: Option<crate::reach::Use>,
 }
 
-/// A complete recipe header walk. The instance walk still supplies the
-/// current bodies. Its result and the source constants are the graph roots.
 pub(crate) struct RecipeGraph {
     target: Option<hirsel_core_layout::Target>,
     instances: Vec<Identity>,
@@ -86,13 +81,11 @@ impl RecipeGraph {
     }
 }
 impl Reachable<'_> {
-    /// Whether this reach stores materialized instances as compact recipes.
     #[cfg(any(test, feature = "native-test-fixtures"))]
     pub fn is_compact(&self) -> bool {
         self.materialized.is_compact()
     }
 
-    /// Whether any materialized instance in this reach holds a decoded `Module`.
     #[cfg(any(test, feature = "native-test-fixtures"))]
     pub fn has_decoded_modules(&self) -> bool {
         self.materialized.has_decoded_modules()
@@ -145,7 +138,7 @@ impl Reachable<'_> {
             .filter(|function| !product.is_contained(function))
     }
 
-    /// Static per-unit native opacity analysis (FFI-8, P6b).
+    /// Static per-unit native opacity analysis (FFI-8).
     pub fn unit_opacity(
         &self,
         product: &CheckProduct,
@@ -276,8 +269,6 @@ impl Reachable<'_> {
                 NativeStop::Entry(format!("{entry}: a reached instance has no code address"))
             })
     }
-    /// The code revision of each instance this walk's instances describe:
-    /// the rows a link's entry object defines (`ir::revision_symbol`).
     pub(crate) fn revisions(&self) -> Result<BTreeMap<Identity, ContentHash>, NativeStop> {
         let prior = self.reach.as_ref().and_then(|r| r.prior.as_ref());
         self.materialized
@@ -290,7 +281,6 @@ impl Reachable<'_> {
             && self.resources.is_empty()
             && self.instances.is_ok()
     }
-    /// Whether the walk demanded `path`'s declaration part.
     #[cfg(test)]
     pub(crate) fn declares(&self, path: &DefPath) -> bool {
         match (
@@ -325,7 +315,6 @@ impl Reachable<'_> {
         counts
     }
 }
-/// Which nodes the walk reached: its own graph, or the reach record's.
 enum Reached<'g> {
     Graph(&'g Graph),
     Record(&'g crate::reach::Reach),
@@ -517,8 +506,6 @@ impl CheckProduct {
                         hit: true,
                         entry_live,
                         constants,
-                        // A hit keeps the record's sections; its build
-                        // writes them under a new head when the head moved.
                         draft: None,
                     }),
                 });
@@ -535,7 +522,6 @@ impl CheckProduct {
                 (false, _) => None,
                 (true, Some(graph)) => {
                     let mut rows = crate::reach::WalkRows::new(self, target);
-                    // The walk's rows, recorded again over the nodes it reached.
                     for (path, _) in graph.keys() {
                         rows.header(path);
                     }
@@ -563,8 +549,6 @@ impl CheckProduct {
         reached.native = Some(inputs);
         Ok(reached)
     }
-    /// One node of the header walk: the nodes it reaches, and whether its body
-    /// is unavailable. Every index read goes through `rows`.
     fn expand(
         &self,
         rows: &mut crate::reach::WalkRows<'_>,
@@ -658,7 +642,6 @@ impl CheckProduct {
             Some((_, _, constants)) => constants.to_vec(),
             None => self.own_constants()?,
         };
-        // The record's graph matches when its roots and changed edges match.
         let mut reuse = None;
         if let (Some((Some(prior), changed, _)), Ok(reached)) =
             (records.and_then(|(_, p, _)| p), &instances)
@@ -753,7 +736,6 @@ impl CheckProduct {
             Reached::Record(prior) => prior.counts(),
         });
         let mut first_stops = BTreeMap::new();
-        // Each stop's site, to render the leading one.
         let mut stop_sites: BTreeMap<String, Site> = BTreeMap::new();
         let mut diagnostics = vec![];
         let mut incomplete = vec![];

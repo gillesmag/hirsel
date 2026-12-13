@@ -17,11 +17,9 @@ use crate::store::{Bare, Entry};
 use hirsel_core_ids::ContentHash;
 use std::io;
 
-/// The prelink's flags, part of the key.
 // Keep each input section independently collectible by the final executable link.
 const FLAGS: &[&str] = &["-r", "--unique"];
 
-/// The unit's key.
 pub(crate) fn key(
     toolchain: ContentHash,
     recipe: &crate::tool_inputs::LinkRecipe,
@@ -41,13 +39,10 @@ pub(crate) fn key(
     )
 }
 
-/// The unit stored under `key`, with its checked bytes.
 pub(crate) fn load(store: &Store, key: ContentHash) -> io::Result<Option<(Bare, Entry)>> {
     store.get_keyed_blob(key)
 }
 
-/// Prelink `in_image` into a sealed bundle, dropping member heap copies and
-/// settling pack caches before invoking `ld -r`.
 pub(crate) fn prelink_members(
     store: &Store,
     key: ContentHash,
@@ -112,8 +107,6 @@ fn link_extended_indices(unit: &std::path::Path) -> Result<(), NativeStop> {
     Ok(())
 }
 
-/// Where an unbound `.symtab_shndx`'s `sh_link` lies in `bytes`, and the
-/// symbol table index it must name.
 fn extended_indices_link(bytes: &[u8]) -> Result<Option<(usize, u32)>, NativeStop> {
     use object::LittleEndian as Le;
     use object::elf::{self, FileHeader64, SectionHeader64};

@@ -70,7 +70,6 @@ impl Confinement {
     }
 }
 
-// Darwin refuses before starting a worker.
 pub(crate) fn seal_worker() -> std::io::Result<()> {
     Err(std::io::Error::other("compiler confinement unavailable"))
 }

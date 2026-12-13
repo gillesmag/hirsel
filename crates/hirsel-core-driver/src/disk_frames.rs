@@ -1,13 +1,5 @@
 use super::*;
 
-/// Each blob of a content store against its plain bytes under the checksum
-/// its referrer holds: every flipped byte, every power-loss shape (short,
-/// zero-filled, missing) and another blob's whole bytes at its name read as
-/// nothing; the whole blob reads back. An executable's link slot (`slots`)
-/// is checked the same way: its image damaged, or swapped for its own debug
-/// file's bytes, is a miss, so the build links again rather than run it. Bug:
-/// a read that skips the blob or slot check. Records and selections are pack
-/// entries, refused by their pack's Mac and row checks (`store::hpack`).
 #[test]
 fn damaged_disk_bytes_are_a_miss() {
     use sha2::Digest;
@@ -36,10 +28,6 @@ fn damaged_disk_bytes_are_a_miss() {
         .join(link_key.to_string())
         .join("image");
     let file = |bytes: &[u8]| std::fs::write(&slot, bytes).unwrap();
-    // Per kind: its whole bytes and another's; a write the read's own check
-    // must refuse (a blob's under its old row check, which the pack refuses),
-    // a write of another's bytes that passes every check but the reader's,
-    // a removal and a restoring write; and whether it reads.
     type Write<'a> = &'a dyn Fn(&[u8]);
     let kinds: [(
         &str,
@@ -69,8 +57,6 @@ fn damaged_disk_bytes_are_a_miss() {
             [&file, &file],
             &|| std::fs::remove_file(&slot).unwrap(),
             &file,
-            // Any image at all is a hit: a damaged one that loads would be
-            // run. The whole read's bytes are checked below.
             &|| slots::load(dir.path(), link_key).unwrap().is_some(),
         ),
     ];
@@ -100,11 +86,6 @@ fn damaged_disk_bytes_are_a_miss() {
     assert!(*loaded.bytes == *image && loaded.debug == debug);
 }
 
-/// G4: a store keeps at most `slots::CAPACITY` linked images, the most
-/// recently used. Twelve distinct links, with the first linked image hit
-/// again after the eighth, leave exactly the hit one and the last seven by
-/// hand: images 0, 5..=11. Bugs: a slot set that grows without bound (each
-/// image 11-58 MiB), or eviction by write time that drops a hot image.
 #[test]
 fn link_slots_keep_the_most_recently_used() {
     use crate::native_debug::detached::{NativeImage, slots};
@@ -145,19 +126,10 @@ fn link_slots_keep_the_most_recently_used() {
     assert_eq!(kept, [0, 5, 6, 7, 8, 9, 10, 11]);
 }
 
-/// A loopback depot over HTTP, serving the paths in `files`. A path's tag is
-/// the quoted SHA-256 of its bytes.
-/// - `GET`: a `Range` is answered 206 with exactly those bytes, and an
-///   `If-None-Match` naming the path's tag is answered 304.
-/// - `PUT`: stores, answering `serve.put`, unless `serve.put` refuses it, or
-///   its `If-None-Match: *` or `If-Match` does not hold (412).
-/// One request per connection, each answered on its own thread after
-/// `serve.latency`. Returns its base URL and the count of requests answered.
 type Files = std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, Vec<u8>>>>;
 #[derive(Clone, Copy)]
 struct Serve {
     latency: std::time::Duration,
-    /// The status line a `PUT` gets; only `200 OK` stores the body.
     put: &'static str,
     conditional_catalog_only: bool,
     read_bearer: Option<&'static str>,
@@ -288,8 +260,6 @@ fn remote_fixture(files: Files, serve: Serve) -> (String, Requests) {
     (url, requests)
 }
 
-/// A builder key written under `dir`: its PKCS#8 bytes, its path and its
-/// builder.
 fn builder_key(dir: &Path, name: &str) -> (Vec<u8>, PathBuf, crate::remote::Builder) {
     use hirsel_core_net::key_wrap;
     let pkcs8 = key_wrap::ed25519_generate();
@@ -299,9 +269,6 @@ fn builder_key(dir: &Path, name: &str) -> (Vec<u8>, PathBuf, crate::remote::Buil
     (pkcs8, path, builder)
 }
 
-/// A remote session over `url` trusting `trusted`, signing with `signer`,
-/// under the `RemoteSettings` fields `settings`, keeping its depot's
-/// catalogs and indexes in the content store at `cache`.
 fn remote_session(
     url: &str,
     trusted: &[&crate::remote::Builder],
@@ -332,22 +299,6 @@ fn native(bytes: &[u8]) -> hirsel_core_ir::source::NativeObject {
     }
 }
 
-/// A depot's packs and catalogs against their signatures (`store::hpack`'s
-/// signed form). A listed builder's object, published by its own session or
-/// signed by hand, is a hit whose bytes are the builder's. It is a miss that
-/// keeps neither blob nor record when:
-/// - a byte of its blob or its record differs from what the pack's signed
-///   SHA-256 names;
-/// - a byte of the pack's index differs, its check recomputed so only the
-///   signature can catch it;
-/// - the pack is another key's signature over the same entries, or the
-///   catalog is another key's;
-/// - the listed key signed a pack that also holds a selection, or a blob
-///   under another blob's name.
-///
-/// Bug: a read that uses received bytes before checking their hash, or uses
-/// a pack or catalog before checking its signer, or admits a kind that does
-/// not travel.
 #[test]
 fn remote_bytes_and_records_are_used_only_when_they_check() {
     use crate::remote::Kind;
@@ -366,7 +317,6 @@ fn remote_bytes_and_records_are_used_only_when_they_check() {
     let bare = crate::native_object::publish(&source, key, &native(&object)).unwrap();
     let payload = source.get(key).unwrap().unwrap().to_vec();
     let settings = "record_bytes: Some(4096), blob_bytes: Some(4096), work_bytes: Some(65536)";
-    // The depot `signer`'s own session writes for `key`.
     let depot = |signer: &Path| {
         let files = Files::default();
         let (url, _) = remote_fixture(files.clone(), Serve::default());
@@ -388,8 +338,6 @@ fn remote_bytes_and_records_are_used_only_when_they_check() {
     };
     let (pack, catalog) = (path(&mine, "m/p/"), path(&mine, "m/c/"));
     let (their_pack, their_catalog) = (path(&theirs, "m/p/"), path(&theirs, "m/c/"));
-    // Each case is a fresh remote serving `files`, a fresh session and a
-    // fresh local store.
     let case = |name: &str, files: HashMap<String, Vec<u8>>, hit: bool| {
         let (url, _) = remote_fixture(Files::new(std::sync::Mutex::new(files)), Serve::default());
         let scratch = tempfile::tempdir().unwrap();
@@ -438,7 +386,6 @@ fn remote_bytes_and_records_are_used_only_when_they_check() {
     hpack::tests::reseal_keeping_mac(tampered);
     case("a byte of the index, its check recomputed", resealed, false);
     let mut swapped = mine.clone();
-    // The same entries make the same pack but for its signature.
     assert_eq!(theirs[&their_pack].len(), bytes.len());
     swapped.insert(pack.clone(), theirs[&their_pack].clone());
     case(
@@ -466,8 +413,6 @@ fn remote_bytes_and_records_are_used_only_when_they_check() {
         revision: None,
         bytes: bytes.to_vec(),
     };
-    // A depot of one pack of `entries` and a catalog listing it, both signed
-    // by the listed key.
     let by_hand = |entries: Vec<hpack::Put<Vec<u8>>>| {
         let mut pack = Vec::new();
         let len = hpack::write_sealed(&mut pack, hpack::Seal::Signed(&cosign), entries).unwrap();
@@ -507,16 +452,6 @@ fn remote_bytes_and_records_are_used_only_when_they_check() {
     );
 }
 
-/// `host.remote` bounds. Each is refused when it is zero, absent, or a value
-/// its field cannot hold. Each holds at its exact edge in both directions:
-/// - A session whose record or blob bound is one byte under the object's
-///   uploads nothing.
-/// - A session whose record, blob or lookup bound is one byte under reads
-///   nothing and keeps no blob.
-/// - At the exact bounds the object travels and reads back as the builder's
-///   bytes.
-///
-/// Bug: an off-by-one bound, or a bound checked on one side only.
 #[test]
 fn remote_transfer_policy_bounds_both_directions() {
     use crate::remote::Kind;
@@ -561,8 +496,6 @@ fn remote_transfer_policy_bounds_both_directions() {
 
     let (_, signing_key, builder) = builder_key(dir.path(), "builder");
     let source = Store::cas(&dir.path().join("source")).unwrap();
-    // An object larger than a pack's index, so the lookup bound, not the
-    // index, is what one byte less refuses.
     let object: Vec<u8> = (0..65536u32).map(|i| (i * 7 % 251) as u8).collect();
     let key = ContentHash::of_bytes(b"one bounded remote object");
     let bare = crate::native_object::publish(&source, key, &native(&object)).unwrap();
@@ -650,14 +583,6 @@ fn body_resource_refusal_round_trips_and_follows_its_item() {
     assert_eq!(after.primary.item, 1);
 }
 
-/// A session whose `PUT`s the remote refuses with 403 (a read-only token)
-/// uploads nothing and still reads: a record already there is a hit after
-/// the refusal. Once its depot is open, a name that no listed builder's pack
-/// holds is a miss that asks the remote nothing. A later session that kept
-/// the depot's catalog and index asks for the catalog alone, by its tag.
-/// Bug: a refused write trips the process-wide breaker and every read of the
-/// session misses; a miss probes the remote; or every session fetches an
-/// index again.
 #[test]
 fn remote_refused_writes_keep_reads_and_a_miss_asks_nothing() {
     use crate::remote::{Kind, Remote};
@@ -718,7 +643,6 @@ fn remote_refused_writes_keep_reads_and_a_miss_asks_nothing() {
     );
 }
 
-/// Every GET, including ranged reads, uses only the read credential.
 #[test]
 fn remote_bearer_credentials_are_scoped_to_the_method() {
     use crate::remote::{Kind, Remote};
@@ -825,7 +749,6 @@ fn remote_bearer_credentials_are_scoped_to_the_method() {
         .unwrap();
     assert!(!error.contains("read.fixture") && !error.contains("write.fixture"));
 }
-/// A server's 200 and ETag authenticate neither its listing nor a base for publication.
 #[test]
 fn remote_corrupt_catalog_preserves_verified_copy_and_refuses_publication() {
     use crate::remote::Kind;
@@ -891,8 +814,6 @@ fn remote_corrupt_catalog_preserves_verified_copy_and_refuses_publication() {
         let altered = new_session();
         altered.offer(Kind::Object, &source, new);
         altered.finish_uploads();
-        // Revalidate the old ETag from a server that supplies no catalog body.
-        // A fresh object store can restore only with the verified catalog kept earlier.
         let snapshots = Files::new(std::sync::Mutex::new(files.lock().unwrap().clone()));
         snapshots
             .lock()
@@ -929,12 +850,6 @@ fn remote_corrupt_catalog_preserves_verified_copy_and_refuses_publication() {
     assert!(failures.is_empty(), "{failures:?}");
 }
 
-/// Three listed builders, of which only the last holds a record naming 48
-/// blobs of distinct bytes and lengths, written as several packs, behind a
-/// remote that answers each request after 5 ms. With one request in flight
-/// and with sixteen, the record is a hit and every blob kept is the bytes
-/// served under its own name. Bug: a pooled read that keeps one response
-/// under another request's name, or a short or foreign body.
 #[test]
 fn remote_request_pool_keeps_every_blob_under_its_own_name() {
     use crate::remote::Kind;
@@ -964,7 +879,6 @@ fn remote_request_pool_keeps_every_blob_under_its_own_name() {
     writer.offer(Kind::Object, &source, key);
     writer.finish_uploads();
     let served = files.lock().unwrap().clone();
-    // A precondition: the blobs span several packs, so reads fan over them.
     let packs = served.keys().filter(|path| path.starts_with("m/p/"));
     assert!(packs.count() > 2);
     let latency = Serve {

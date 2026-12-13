@@ -68,7 +68,6 @@ struct ToolchainManifest {
 }
 #[derive(Clone, Debug, Serialize, serde::Deserialize)]
 pub struct LinkRecipe {
-    /// Installed Linux link for FFI-3 native archives and embedded hosts.
     pub(crate) native_foreign: Option<Box<LinkRecipe>>,
     pub(crate) schema: u32,
     pub(crate) target: String,
@@ -76,8 +75,6 @@ pub struct LinkRecipe {
     pub(crate) args: Vec<String>,
     pub(crate) files: Vec<RecipeFile>,
     pub(crate) source_files: Vec<RecipeFile>,
-    /// The paths the link's searches tried before each match
-    /// ([`crate::link_closure`]): one that appears is read instead.
     pub(crate) absent: Vec<PathBuf>,
     pub(crate) directories: Vec<PathBuf>,
     pub(crate) binaries: Vec<PathBuf>,
@@ -196,13 +193,10 @@ fn write_record(store: &Store, key: ContentHash, value: &impl Serialize) -> io::
     store.put_keyed(key, &serde_json::to_vec(value).map_err(io::Error::other)?)
 }
 
-/// The toolchain manifest of `target` through the capture keyed `key`.
 fn toolchain_key(target: &str, key: &str) -> io::Result<ContentHash> {
     record_key("hirsel.toolchain-manifest.v1", &(target, key))
 }
 
-/// One host file's content under its own record: the stat rule decides
-/// whether the bytes are read again.
 fn recorded(path: &Path, store: &Store) -> io::Result<RecipeFile> {
     recorded_input(path, store, None)
 }
@@ -278,7 +272,6 @@ pub(crate) fn recapture_link_recipe(link: &Link, target: &str) -> io::Result<Lin
     }
 }
 
-/// An installed link's argv. File operands are relative to the bundle root.
 #[derive(Serialize, serde::Deserialize)]
 struct InstalledRecipe {
     native_foreign: Option<Vec<String>>,
@@ -454,10 +447,6 @@ fn driver_toolchain_checked(
         .expect("the runtime archive is a recorded toolchain input")
         .content;
     registered::require(runtime, expected, archive)?;
-    // The runtime archive is this request's input, wherever its build put it,
-    // and the C driver and libLLVM reach the link only through what they
-    // run: their bytes are their identity. The recipe's identity holds what
-    // the link reads.
     let mut tools = files
         .iter()
         .filter(|file| {
@@ -475,8 +464,6 @@ fn driver_toolchain_checked(
         runtime: runtime_identity(archive),
         environment,
     };
-    // A moved stat over equal bytes is a change to the record: rewrite it so
-    // the next request reads nothing. An unchanged record is not rewritten.
     if old.is_none_or(|old| old.files != files || old.identity != identity) {
         let manifest = ToolchainManifest {
             schema: TOOLCHAIN_SCHEMA,
@@ -502,7 +489,6 @@ fn find_llvm_library(cc: &Path) -> Option<PathBuf> {
         })
 }
 
-/// This request's `PATH`, which selects a link editor the driver names bare.
 fn search() -> std::ffi::OsString {
     std::env::var_os("PATH").unwrap_or_default()
 }
@@ -591,9 +577,6 @@ impl CaptureEnvironment {
             .collect()
     }
 
-    /// The keyed environment digest over the listed pairs: what a request
-    /// takes from the environment. The directory and umask key the capture
-    /// file.
     fn digest(&self) -> ContentHash {
         keyed_environment(&self.pairs())
     }
@@ -617,9 +600,6 @@ impl CaptureEnvironment {
     }
 }
 
-/// `hirsel.keyed-environment.v1` over `children`, the (name, value) pairs a
-/// toolchain's child tools run under, then the listed compiler reads. A
-/// request takes nothing else from the environment.
 pub(crate) fn keyed_environment(children: &[(&str, &[u8])]) -> ContentHash {
     use std::os::unix::ffi::OsStrExt;
     let compiler = COMPILER_VARIABLES
@@ -659,9 +639,6 @@ pub(crate) fn tool_command(program: impl AsRef<OsStr>) -> Command {
     command
 }
 
-/// The failure of a [`tool_command`] that ran as `shown` and returned `output`:
-/// the memory-limit refusal naming the tool when the limit stopped it, else its
-/// exit status or signal and its standard error.
 pub(crate) fn tool_failure(
     shown: impl std::fmt::Display,
     program: &OsStr,
@@ -693,7 +670,6 @@ fn image(files: &[RecipeFile]) -> Vec<(&Path, &ContentHash)> {
 #[derive(Debug, PartialEq, Eq)]
 enum RecipeInputs {
     Current,
-    /// Some stat moved over unchanged bytes; the recipe now records the new stat.
     Restated,
     Changed,
 }
@@ -764,8 +740,6 @@ pub(crate) fn recipe_file(path: &Path) -> io::Result<RecipeFile> {
 /// input changed during the request that reads it.
 const WINDOW: u64 = 2_000_000_000;
 
-/// Observe a file against its previous record: trust a settled stat, else
-/// re-hash and record the sighting.
 fn observe(path: &Path, previous: Option<&RecipeFile>) -> io::Result<RecipeFile> {
     if let Some(previous) = previous.filter(|record| record.trust == Trust::Settled)
         && recipe_stat(path)? == previous.stat
@@ -815,9 +789,7 @@ fn observe(path: &Path, previous: Option<&RecipeFile>) -> io::Result<RecipeFile>
     })
 }
 
-/// One reading of our own clock: the true time lies in `earliest..=latest`.
 struct Reading {
-    /// Which count this is: the boot and the time namespace.
     clock: String,
     earliest: u64,
     latest: u64,
@@ -825,19 +797,13 @@ struct Reading {
 
 #[cfg(test)]
 thread_local! {
-    /// A test's clock, in nanoseconds of one count; the real clock when unset.
     pub(crate) static CLOCK: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
-    /// A test's (seconds, nanoseconds) for every observed mtime and ctime, so a
-    /// test makes two stats collide on purpose.
     pub(crate) static TIMES: std::cell::Cell<Option<(i64, i64)>> =
         const { std::cell::Cell::new(None) };
-    /// Runs between a sighting's read and its classification.
     pub(crate) static AFTER_READ: std::cell::RefCell<Option<Box<dyn FnMut()>>> =
         const { std::cell::RefCell::new(None) };
-    /// A test's raw Linux boot id and time namespace link, in place of the host's.
     pub(crate) static SOURCE: std::cell::Cell<Option<(Option<&'static str>, Option<&'static str>)>> =
         const { std::cell::Cell::new(None) };
-    /// How many files this thread has read for their bytes.
     pub(crate) static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 

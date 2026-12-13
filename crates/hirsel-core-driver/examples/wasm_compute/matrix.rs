@@ -21,7 +21,6 @@ struct Fixtures {
 #[derive(Deserialize)]
 struct Fixture {
     entry: String,
-    /// The machine this open, step or view runs on.
     machine: Option<String>,
     input: String,
     limits: Option<Limits>,

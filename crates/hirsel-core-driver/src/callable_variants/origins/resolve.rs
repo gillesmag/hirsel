@@ -1,13 +1,9 @@
 use super::*;
 
 impl<'a> Origins<'a> {
-    /// Parameter `p`'s callable or frozen place is stored, copied from or
-    /// passed to a call.
     pub(crate) fn uses(&self, p: u32) -> bool {
         self.used.contains(&p)
     }
-    /// The code word at offset `k` of the place argument `a` points to, or
-    /// at offset zero the callable `a` is.
     pub(crate) fn word(&mut self, a: Arg, k: u64) -> Option<Origin> {
         let loc = match a {
             Arg::Value(v) => {
@@ -294,7 +290,6 @@ pub(super) fn declared(place: PlaceTy) -> Option<FieldTy> {
     }
 }
 
-/// The bytes a value of type `t` occupies when stored.
 pub(super) fn width(t: Ty, physical: PhysicalLayout) -> u64 {
     match t {
         Ty::Scalar(s) => s.size(),

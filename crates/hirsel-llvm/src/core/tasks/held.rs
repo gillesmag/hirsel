@@ -122,7 +122,6 @@ impl FunctionEmitter<'_> {
                 &[],
                 &[p(&args[0]), u(&args[1])],
             ),
-            // Telemetry rows lower in their own module.
             _ => return self.telemetry(op, args),
         };
         Some(out)

@@ -304,10 +304,8 @@ pub fn lower_release<R: Send, E: Send>(
     })
 }
 
-/// The Wasm32 objects of a closed compute module whose functions are all D
-/// (V2 W3, P1-P6), as `each` made them in link order, or the lane that owns
-/// what it needs. Only the gate harnesses reach it until it replaces the C
-/// path.
+/// The Wasm32 objects of a closed compute module whose functions are all D,
+/// as `each` made them in link order.
 #[doc(hidden)]
 pub fn lower_compute<R: Send>(
     input: &core::compute::Input<'_>,

@@ -119,7 +119,6 @@ pub fn section(
     const NAME: &[u8] = b"hirsel.compute.v2";
     let size = u32::try_from(data.len() + 1 + NAME.len()).map_err(io::Error::other)?;
     let mut section = vec![0];
-    // A Wasm section length is an unsigned LEB128.
     let mut n = size;
     while n >= 128 {
         section.push(n as u8 | 0x80);

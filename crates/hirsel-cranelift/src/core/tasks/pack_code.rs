@@ -1,4 +1,3 @@
-//! PACK-14 runtime row emission for Cranelift.
 use super::*;
 
 impl Function<'_, '_, '_> {

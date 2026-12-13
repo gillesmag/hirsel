@@ -4,14 +4,12 @@
 use super::*;
 use std::io::Write;
 
-/// One counted section's lengths and concatenated elements' bytes.
 #[derive(Default)]
 struct Vector {
     ends: Vec<u32>,
     blob: Vec<u8>,
 }
 
-/// A record whose payload does not fit u32 offsets: none is written.
 struct Overflow;
 
 impl Vector {
@@ -38,15 +36,11 @@ impl Vector {
     }
 }
 
-/// A pre-encoded reach record held on disk until linking produces its final head.
 pub(crate) struct Staged {
     _dir: crate::store::Scratch,
     pub(super) path: std::path::PathBuf,
 }
 
-/// Stream the record's sections into a scratch file in canonical order so
-/// neither the instance table nor the assembled record lives in RAM during
-/// linking. Equal content gives equal bytes.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn stage_record<'a>(
     store: &Store,

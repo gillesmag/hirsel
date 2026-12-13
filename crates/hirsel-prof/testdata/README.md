@@ -1,8 +1,8 @@
 # Saved profile PCs
 
-- `llvm-inline.debug` is the detached DWARF from the LLVM profile fixture
-  in the 2026-11-28 profiling audit. The inline ranges at `0xe8460` and
-  `0xe8504` have empty names and refer to `hot` and `cold` abstract DIEs.
+- `llvm-inline.debug` is the detached DWARF from the LLVM profile fixture.
+  The inline ranges at `0xe8460` and `0xe8504` have empty names and refer to
+  `hot` and `cold` abstract DIEs.
 - `libc-ifunc.elf` is an x86-64 test image with a zero-filled executable
   section, the saved glibc build ID, and a GNU debuglink. Its detached file
   keeps only the original build ID and the two local text symbols from

@@ -28,7 +28,6 @@ pub enum Link {
     Installed(PathBuf),
 }
 impl Link {
-    /// Tests drive the C driver they link through directly.
     #[cfg(any(test, feature = "native-test-fixtures"))]
     pub fn driver(&self) -> &Path {
         match self {
@@ -190,7 +189,7 @@ pub struct NativeOptions {
     pub cas: PathBuf,
     pub output: PathBuf,
     pub output_kind: OutputKind,
-    /// Standalone executable builds refuse entries with missing grants (R3).
+    /// Standalone executable builds refuse entries with missing grants.
     pub require_entry_grants: bool,
     /// Link a whole executable for delivery outside this store or for a
     /// reader that needs the native image's symbols or source sections.
@@ -325,13 +324,10 @@ impl NativeOptions {
         matches!(self.backend, Backend::Llvm) && self.codegen.optimized()
     }
 
-    /// The link-slot key under which this build's executable bytes are stored.
     pub(crate) fn slot_key(&self, identity: ContentHash) -> io::Result<ContentHash> {
         image_slot_key(identity, self.workers)
     }
 
-    /// Refuse a `build.workers` outside its range or on an image that is not a
-    /// standalone executable.
     pub(crate) fn check_workers(&self) -> Result<(), NativeStop> {
         let Some(workers) = self.workers else {
             return Ok(());
@@ -534,7 +530,6 @@ fn prepare_bound(
     options: &NativeOptions,
     reach: Option<&std::sync::Arc<hirsel_core_ir::law::Tripwires>>,
 ) -> Result<(Module, Vec<hirsel_core_layout::RecipeRow>), String> {
-    // The compiler identity in the cache key covers slot sharing and verification.
     shared.law_observation = options.recording;
     shared.law_reach = reach.cloned();
     shared.store_teardown = options.store_teardown;
@@ -581,8 +576,6 @@ pub fn environment(options: &NativeOptions, runtime: ContentHash) -> io::Result<
         !options.foreign_grants.is_empty(),
         matches!(options.backend, Backend::Llvm) && !hirsel_llvm_lazy::core::facts_enabled(),
     ))?;
-    // Coverage, store-teardown and capture switches append their tags only
-    // when set.
     if let Some(scope) = &options.coverage {
         environment.extend(encode(&(hirsel_core_ir::coverage::KEY_TAG, scope))?);
     }
@@ -676,8 +669,6 @@ pub(super) fn emit_bound(
     }
 }
 
-/// `domain` over the encoded `(environment, rest)`: a tuple encodes as its
-/// fields in order.
 pub(super) fn environment_key(
     domain: &str,
     environment: &[u8],

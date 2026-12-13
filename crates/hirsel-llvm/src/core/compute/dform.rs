@@ -1,10 +1,9 @@
-//! A D function (W3): an ordinary function over wasm32 linear memory.
+//! A D function: an ordinary function over wasm32 linear memory.
 //!
 //! Values and addresses live in entry allocas that LLVM promotes. An address is
-//! an `i64` byte offset checked as W9 says, once per run of constant-offset
-//! accesses: a failed test stops the invocation (status 2) and every frame
-//! returns. Steps are
-//! batched as native batches them, over a local window (W8, `window.rs`).
+//! an `i64` byte offset checked once per run of constant-offset accesses: a
+//! failed test stops the invocation (status 2) and every frame returns. Steps
+//! are batched as native batches them, over a local window (`window.rs`).
 //! A callee's failure comes back in `hirsel_invocation.failed`, its stop in
 //! `hirsel_invocation.status`, both tested after each call.
 
@@ -28,7 +27,6 @@ use super::close::Unit;
 use super::*;
 use hirsel_core_layout::{Encoding, FieldTy, TypeRef, compute_rt};
 
-/// The result slots past the first a call passes (W3.2).
 pub(super) const OUTS: [&str; 16] = [
     "o1", "o2", "o3", "o4", "o5", "o6", "o7", "o8", "o9", "o10", "o11", "o12", "o13", "o14", "o15",
     "o16",
@@ -38,7 +36,6 @@ const STOP_NULL: Label = Label::plain("stop_null");
 const STOPPED: Label = Label::plain("stopped");
 const PROPAGATE: Label = Label::plain("propagate");
 
-/// A value's size in wasm32 memory.
 pub(super) fn wsize(t: Ty) -> u64 {
     match t {
         Ty::Ptr(_) => PHYSICAL.pointer_bytes(),
@@ -52,8 +49,7 @@ pub(super) fn inherits(module: &Module, f: FuncId) -> bool {
 }
 
 /// The LLVM signature of D function `f`: its entry block's parameters (`dest`
-/// first), a pointer per out slot, then the site word when `site`
-/// ([`Plan::takes_site`]; W3.1, W3.2, W3.5).
+/// first), a pointer per out slot, then the site word when `site`.
 pub(super) fn signature(module: &Module, f: FuncId, site: bool) -> FnSig {
     let function = &module.functions[f.index()];
     let body = function.body.as_ref().unwrap();
@@ -86,7 +82,6 @@ pub(super) fn rt_type(v: compute_rt::Value) -> Type {
     }
 }
 
-/// The signature of runtime entry `name` (R4).
 pub(super) fn rt_signature(name: &str) -> FnSig {
     let entry = compute_rt::ENTRIES
         .iter()
@@ -99,7 +94,6 @@ pub(super) fn rt_signature(name: &str) -> FnSig {
     )
 }
 
-/// The shared emission state of a D function or the closing unit.
 pub(super) struct Code<'s> {
     pub sink: &'s mut dyn Sink,
     pub unit: &'s mut Unit,
@@ -150,7 +144,6 @@ impl Code<'_> {
             _ => unreachable!("no coercion from {from} to {to}"),
         }
     }
-    /// Calls runtime entry `name` with `args`, each coerced to its parameter.
     pub fn rt(&mut self, name: &str, args: &[(Value, Type)]) -> Option<Value> {
         let sig = rt_signature(name);
         let values: Vec<Value> = args
@@ -174,12 +167,11 @@ impl Code<'_> {
         self.unit.declared.entry(name.to_owned()).or_insert(sig);
         result
     }
-    /// The address of word `offset` of `hirsel_invocation`.
     pub fn invocation(&mut self, offset: u64) -> Value {
         let base = Value::global(compute_rt::INVOCATION);
         self.offset(&base, offset as i128)
     }
-    /// `x`, of type `t`, as a frame cell's contents (W4.1): a packet as itself,
+    /// `x`, of type `t`, as a frame cell's contents: a packet as itself,
     /// anything else as a word.
     pub fn cell_in(&mut self, x: &Value, t: &Type) -> (Value, Type) {
         match t {
@@ -191,7 +183,6 @@ impl Code<'_> {
         let align = if matches!(t, Type::Vector(..)) { 16 } else { 8 };
         self.store(t, x, p, align);
     }
-    /// The cell at `p` as a value of type `t`.
     pub fn cell_load(&mut self, t: &Type, p: &Value) -> Value {
         if matches!(t, Type::Vector(..)) {
             return self.load(t, p, 16);
@@ -200,7 +191,7 @@ impl Code<'_> {
         self.coerce(&word, &Type::I64, t)
     }
     /// A 256-bit result from its returned low half and the high half a call
-    /// wrote to [`HIGH_HALF`] (W3.2).
+    /// wrote to [`HIGH_HALF`].
     pub fn join_halves(&mut self, half: &Type, low: &Value) -> Value {
         let Type::Vector(lanes, _) = *half else {
             unreachable!("W3.2 selects vector halves")
@@ -241,25 +232,18 @@ impl Build for Code<'_> {
 struct Dfn<'a, 's> {
     input: &'a Input<'a>,
     plan: &'a Plan,
-    /// An F function's frame; `None` in a D function.
     frame: Option<frame::FrameLayout>,
-    /// The index of the instruction being lowered.
     at: usize,
     sites: &'a BTreeMap<(u32, u32), u64>,
     f: FuncId,
     body: &'a Body,
     code: Code<'s>,
-    /// The site of the instruction being lowered (W3.5).
     site: Value,
     inherits: bool,
     result: Type,
-    /// The entry block's parameter count: the out pointers follow.
     params: usize,
-    /// W9: the bounds tests the body's runs cover.
     runs: address::Runs,
-    /// W8: the step window.
     window: window::Window,
-    /// Which `address` bases are compared with null (FAIL-15 `Null`).
     null_guard: hirsel_core_ir::null_guard::NullGuard,
 }
 
@@ -267,7 +251,7 @@ impl Build for Dfn<'_, '_> {
     fn emit(&mut self, op: Operation<'_>) -> Value {
         self.code.emit(op)
     }
-    /// Every way out of the body writes the window back (W8.4).
+    /// Every way out of the body writes the window back.
     fn effect(&mut self, op: Operation<'_>) {
         if matches!(op, Operation::Return(_) | Operation::Unreachable) {
             self.flush_steps();
@@ -320,7 +304,7 @@ pub(super) fn function(
         }
         (plan.name(f), signature(module, f, site), locals)
     };
-    // A function another object names is hidden; the rest stay internal (P4).
+    // A function another object names is hidden; the rest stay internal.
     let attrs = FnAttrs {
         linkage: plan.linkage(f),
         nounwind: true,
@@ -365,7 +349,6 @@ pub(super) fn function(
     Ok(())
 }
 
-/// A refusal in `f`, naming it.
 fn located(module: &Module, f: FuncId, e: Lowering) -> Lowering {
     Lowering(format!(
         "{}: {}",
@@ -375,9 +358,9 @@ fn located(module: &Module, f: FuncId, e: Lowering) -> Lowering {
 }
 
 /// The frame strides of the live F functions, summed: what `activations[]`
-/// holds of them (W4.7). The closing unit reads it from the module, since
-/// the frames are laid out in other objects (P5). Every F entry is checked
-/// against `stack_bytes`, so a stack below the largest stride is refused.
+/// holds of them. The closing unit reads it from the module, since the frames
+/// are laid out in other objects. Every F entry is checked against
+/// `stack_bytes`, so a stack below the largest stride is refused.
 pub(super) fn frame_bytes(input: &Input<'_>, plan: &Plan, live: &BTreeSet<FuncId>) -> Lower<u64> {
     let module = input.module;
     let mut sink = sink::TextSink::default();
@@ -449,7 +432,6 @@ impl Dfn<'_, '_> {
     fn typed(&mut self, v: ValueId) -> (Value, Type) {
         (self.numeric(v), ty(self.vty(v)))
     }
-    /// Puts `x`, of type `from`, in `v`, coerced to `v`'s type.
     fn put_as(&mut self, v: ValueId, x: &Value, from: &Type) {
         let to = ty(self.vty(v));
         let x = self.code.coerce(x, from, &to);
@@ -459,7 +441,7 @@ impl Dfn<'_, '_> {
         self.load(&Type::I64, &Local::Address(a.index()).into(), 0)
     }
     /// Calls runtime entry `name`, with the window in the account around an
-    /// entry that can spend steps (W8.4).
+    /// entry that can spend steps.
     fn rt(&mut self, name: &str, args: &[(Value, Type)]) -> Option<Value> {
         let spends = Self::spends(name);
         if spends {
@@ -474,8 +456,6 @@ impl Dfn<'_, '_> {
 
     fn lower(&mut self) -> Lower<()> {
         let body = self.body;
-        // Entry: one home per value, address, slot and frame charge, and one
-        // result slot per out result of a call made here.
         for (i, &t) in body.values.iter().enumerate() {
             let align = if matches!(t, Ty::Vector(_)) { 16 } else { 8 };
             self.code.sink.alloca(Local::Value(i), &ty(t), align);
@@ -556,14 +536,12 @@ impl Dfn<'_, '_> {
         }
     }
 
-    /// Continues at `fail`, or leaves the function failing.
     fn propagate_to(&mut self, fail: Option<BlockId>) {
         match fail {
             Some(b) => self.br(Label::block(b.0)),
             None => self.br(PROPAGATE),
         }
     }
-    /// On `flag` (i1), records `cause` at the current site when given, then fails.
     fn branch_failure(&mut self, flag: &Value, fail: Option<BlockId>, cause: Option<u8>) {
         let ok = self.label("ok");
         match (cause, fail) {
@@ -586,7 +564,6 @@ impl Dfn<'_, '_> {
             &[(int(kind), Type::I32), (site, Type::I64)],
         );
     }
-    /// Returns when the invocation has stopped (status 2 or above).
     fn stop_test(&mut self) {
         let p = self.code.invocation(compute_rt::INVOCATION_STATUS);
         let status = self.load(&Type::I32, &p, 4);
@@ -627,7 +604,7 @@ impl Dfn<'_, '_> {
             | Inst::BuiltinUse { .. }
             | Inst::LoopIteration
             | Inst::Prefetch { .. } => {}
-            // A D function's depth is bounded by W2.3; the engine stack holds it.
+            // A D function's depth is bounded by classification; the engine stack holds it.
             Inst::StackCheck { fail } => {
                 if self.frame.is_some() {
                     self.stack_check(fail);
@@ -925,7 +902,7 @@ impl Dfn<'_, '_> {
             {
                 self.hook_drop(inst)
             }
-            // W6.1: a typed drop or release is one call into the worklist,
+            // A typed drop or release is one call into the worklist,
             // which can stop and, past a hook, fail.
             Inst::Drop { address, ty, fail } => {
                 if needs_drop(self.module(), self.input.recipes, ty) {

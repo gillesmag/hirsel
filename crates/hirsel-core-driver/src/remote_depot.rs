@@ -81,32 +81,26 @@ fn bearer(
 /// Two entries of one pack closer than this are fetched by one range.
 const GAP: u64 = 16 << 10;
 
-/// The directory of a `file://` endpoint `url`.
 pub(super) fn directory(url: &str) -> Option<&Path> {
     let path = Path::new(url.strip_prefix("file://")?);
     (path.is_absolute() && path.file_name().is_some()).then_some(path)
 }
 
-/// Where the pack named `name` lives in `root`.
 pub(super) fn pack_path(root: &Root, name: [u8; 32]) -> String {
     format!("{}p/{}", root.prefix, ContentHash(name))
 }
 
-/// Where `builder`'s catalog under `root` lives.
 pub(super) fn catalog_path(remote: &Remote, root: &Root, builder: &Builder) -> String {
     let scope = remote.catalog_scope(root, builder);
     format!("{}c/{}/{scope}", root.prefix, builder.id)
 }
 
-/// The name a catalog is kept under, in the builder's origin.
 fn kept_catalog(scope: ContentHash) -> ContentHash {
     ContentHash::of_parts("hirsel.depot-catalog.v1", [&scope.0[..]])
 }
 
-/// What a remote failed, by URL, for every session of the process.
 static HEALTH: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
 
-/// The requests in flight to one remote, bounded by `host.remote.requests`.
 struct Slots {
     limit: usize,
     busy: Mutex<usize>,
@@ -138,7 +132,6 @@ enum At {
     File(PathBuf),
 }
 
-/// A depot's endpoint, shared by a session and its uploads.
 #[derive(Clone)]
 pub(super) struct Endpoint {
     url: String,
@@ -147,33 +140,25 @@ pub(super) struct Endpoint {
     write_auth: Option<ureq::http::HeaderValue>,
     policy: Policy,
     slots: Arc<Slots>,
-    /// False once the remote refused a write as unauthorized.
     writes: Arc<AtomicBool>,
     touched: Arc<Mutex<std::collections::HashSet<String>>>,
 }
 
-/// A `GET`'s answer.
 pub(super) enum Got {
-    /// The bytes, with their tag when the remote gave one.
     Body(Vec<u8>, Option<String>),
-    /// The bytes are still those of the tag asked with.
     Unchanged,
     Missing,
-    /// Anything else: a failure, a refusal or a body over its bound.
     Failed,
 }
 
-/// What a `PUT` requires of the name it writes.
 #[derive(Clone, Copy)]
 pub(super) enum Condition<'a> {
     Absent,
     Matches(&'a str),
 }
 
-/// A `PUT`'s answer.
 pub(super) enum Wrote {
     Stored,
-    /// The condition did not hold.
     Conflict,
     Refused,
 }
@@ -225,8 +210,6 @@ impl Endpoint {
         })
     }
 
-    /// Whether a write may still succeed: the remote refused none as
-    /// unauthorized.
     pub(super) fn writable(&self) -> bool {
         self.writes.load(Ordering::Relaxed)
     }
@@ -270,7 +253,6 @@ impl Endpoint {
         }
     }
 
-    /// The status of `response`, a failure or 5xx tripping the remote.
     fn status<B>(&self, response: &Result<ureq::http::Response<B>, ureq::Error>) -> u16 {
         let status = response.as_ref().map_or(0, |r| r.status().as_u16());
         if status == 0 || status >= 500 {
@@ -279,7 +261,6 @@ impl Endpoint {
         status
     }
 
-    /// `path`, at most `limit` bytes, unless its tag is still `etag`.
     pub(super) fn get(&self, path: &str, limit: u64, etag: Option<&str>) -> Got {
         let agent = match &self.at {
             At::File(dir) => return file_get(&dir.join(path), limit, etag),
@@ -317,7 +298,6 @@ impl Endpoint {
         }
     }
 
-    /// The bytes of `path` from `start` to `end`.
     pub(super) fn range(&self, path: &str, start: u64, end: u64) -> Option<Vec<u8>> {
         let len = end - start;
         if len == 0 {
@@ -358,7 +338,6 @@ impl Endpoint {
         }
     }
 
-    /// Write `bytes` to `path` when `condition` holds.
     pub(super) fn put(&self, path: &str, bytes: &[u8], condition: Condition<'_>) -> Wrote {
         if !self.writable() {
             return Wrote::Refused;
@@ -466,10 +445,8 @@ fn file_put(dir: &Path, path: &str, bytes: &[u8], condition: Condition<'_>) -> i
     Ok(Wrote::Stored)
 }
 
-/// A pack a catalog lists: its name, length, and where its index starts.
 pub(super) type Listing = ([u8; 32], u64, u64);
 
-/// The packs `builder`'s catalog `bytes` lists, when `builder` signed it.
 pub(super) fn read_catalog(
     bytes: Vec<u8>,
     builder: &Builder,
@@ -493,7 +470,6 @@ pub(super) fn read_catalog(
         .collect()
 }
 
-/// The condition under which a session may extend a builder's listing.
 #[derive(Clone, Default)]
 pub(super) enum CatalogBase {
     Missing,
@@ -510,13 +486,11 @@ pub(super) struct Catalog {
     pub(super) packs: Vec<Listing>,
 }
 
-/// One of a builder's packs, by its path and its index.
 struct Listed {
     path: String,
     pack: Pack,
 }
 
-/// The listed builders' catalogs and packs, as a session opened them.
 pub(super) struct Depot {
     catalogs: HashMap<ContentHash, Catalog>,
     packs: HashMap<ContentHash, Vec<Listed>>,
@@ -524,7 +498,6 @@ pub(super) struct Depot {
 
 type Want<'a> = (&'a Listed, usize);
 
-/// One range of a pack, and the wanted entries in it.
 struct Span<'a> {
     listed: &'a Listed,
     start: u64,
@@ -533,9 +506,6 @@ struct Span<'a> {
 }
 
 impl Depot {
-    /// The depot as `builders` list it: each one's catalog, asked for at
-    /// once against the copy kept, and the index of each pack it lists,
-    /// kept or fetched.
     pub(super) fn open(remote: &Remote, builders: &[Builder]) -> io::Result<Self> {
         Self::open_roots(remote, &remote.roots, builders)
     }
@@ -590,14 +560,10 @@ impl Depot {
         Ok(depot)
     }
 
-    /// `builder`'s catalog in the namespace this session writes, as this
-    /// depot opened it.
     pub(super) fn catalog(&self, builder: &Builder) -> Catalog {
         self.catalogs.get(&builder.id).cloned().unwrap_or_default()
     }
 
-    /// The first of `builder`'s packs holding the `kind` entry `name` of an
-    /// origin `admit` takes, with its row.
     fn find(
         &self,
         builder: &Builder,
@@ -611,8 +577,6 @@ impl Depot {
             .find_map(|listed| Some((listed, listed.pack.find(kind, &name.0, admit)?)))
     }
 
-    /// Whether one of `builder`'s packs holds the `kind` entry `name` of an
-    /// origin `admit` takes.
     pub(super) fn holds(
         &self,
         builder: &Builder,
@@ -623,9 +587,6 @@ impl Depot {
         self.find(builder, kind, name, admit).is_some()
     }
 
-    /// `builder`'s record of `kind` under `key`, received with every blob it
-    /// names that `store` lacks: the blobs kept in `store`'s own origin,
-    /// then the record in the builder's.
     pub(super) fn record(
         &self,
         remote: &Remote,
@@ -771,9 +732,6 @@ impl Depot {
         Ok(None)
     }
 
-    /// Receive `builder`'s std side under `key` into `side`: every entry of
-    /// the side's origin in the pack holding its record, the record last.
-    /// Whether it was received.
     pub(super) fn side(
         &self,
         remote: &Remote,
@@ -823,9 +781,6 @@ impl Depot {
     }
 }
 
-/// The bytes of every `wanted` entry, in order, each checked against its
-/// signed SHA-256: the entries of one pack close together are fetched by one
-/// range, and the ranges at once.
 fn fetch(remote: &Remote, wanted: &[Want<'_>]) -> Option<Vec<Vec<u8>>> {
     let mut order: Vec<usize> = (0..wanted.len()).collect();
     let place = |i: usize| {
@@ -873,9 +828,6 @@ fn fetch(remote: &Remote, wanted: &[Want<'_>]) -> Option<Vec<Vec<u8>>> {
     Some(out)
 }
 
-/// `builder`'s catalog under `root`: asked for against the copy kept in
-/// `keep`, a new one kept; the kept one when the remote fails; none when it
-/// has none.
 pub(super) fn catalog(
     remote: &Remote,
     keep: Option<&Store>,
@@ -936,10 +888,6 @@ pub(super) fn catalog(
     })
 }
 
-/// The index of `builder`'s pack `listing` under `root`, kept in `keep` or
-/// fetched by its range and kept: `None` when it is not a depot pack
-/// `builder` signed, whose every entry is a record or a blob named by its
-/// SHA-256.
 fn index(
     remote: &Remote,
     keep: Option<&Store>,

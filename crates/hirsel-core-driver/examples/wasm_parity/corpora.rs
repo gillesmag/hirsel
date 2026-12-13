@@ -43,7 +43,6 @@ pub struct Exclusions {
 }
 
 impl Exclusions {
-    /// Refuse an entry with an empty reason or owner.
     pub fn check(&self) -> Result<(), String> {
         for (corpus, entries) in [
             ("core_ir", &self.core_ir),
@@ -78,7 +77,6 @@ pub struct CorpusReport {
 }
 
 impl CorpusReport {
-    /// One executed item's failures.
     pub(super) fn record(&mut self, fails: Vec<String>) {
         if fails.is_empty() {
             self.passed += 1;
@@ -132,9 +130,6 @@ pub fn profile_for(limit: u64) -> ComputeProfile {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Corpus 1: crates/hirsel-core-ir/samples/*.core
-// ---------------------------------------------------------------------------
 pub fn run_core_ir(
     env: &ParityEnv,
     exclusions: &Exclusions,
@@ -176,7 +171,6 @@ pub fn run_core_ir(
                 continue;
             };
             let head_trimmed = head.trim();
-            // Skip constant/budget/refuse/args directive lines (not plain pure runs).
             if head_trimmed.starts_with("constant")
                 || head_trimmed.starts_with("budget")
                 || head_trimmed.contains("refuse")
@@ -303,9 +297,6 @@ pub fn run_core_ir(
     Ok(report)
 }
 
-// ---------------------------------------------------------------------------
-// Corpus 2: core/front/cases/**/*.hirsel
-// ---------------------------------------------------------------------------
 fn collect_hirsel_recursive(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), Box<dyn Error>> {
     for entry in fs::read_dir(dir)? {
         let path = entry?.path();
@@ -469,7 +460,6 @@ pub fn run_front_cases(
                 waits += 1;
                 continue;
             }
-            // An excluded run line is keyed `case:function`, so the case's other lines still run.
             let fn_key = format!("{rel}:{}", fn_name.trim());
             if let Some(reason) = exclusions.front_cases.get(&fn_key) {
                 report
@@ -537,10 +527,6 @@ pub fn run_front_cases(
     Ok(report)
 }
 
-// ---------------------------------------------------------------------------
-// Corpus 3: Pure std@1 laws (core/std/tests/*.hirsel)
-// ---------------------------------------------------------------------------
-/// One `main` module of package `app` holding `source`, over core (and std when it uses it).
 pub(super) fn app_request(
     env: &ParityEnv,
     source: &str,

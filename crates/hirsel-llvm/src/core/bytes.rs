@@ -3,7 +3,6 @@
 use super::*;
 use hirsel_core_ids::native_import;
 
-/// Fact attributes of the read-only byte helpers.
 fn read_only(facts: bool) -> FnAttrs {
     FnAttrs {
         nounwind: facts,

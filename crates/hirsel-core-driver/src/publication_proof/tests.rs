@@ -85,8 +85,6 @@ fn publication_library_evidence_uses_checked_bodies_and_submitted_source_on_cach
             )]),
         };
         if name == "foreign" {
-            // Authority is empty: there is no callable foreign function in this header.
-            // The archive nevertheless prevents the pin from claiming a source-only boundary.
             use hirsel_pkg::package_content::{ArchiveRow, ForeignCode, ForeignModule};
             let bytes = b"!<arch>\n";
             content.files.insert(
@@ -298,8 +296,6 @@ fn publication_library_evidence_uses_checked_bodies_and_submitted_source_on_cach
         ),
     );
 
-    // Reusing the resolution cannot attest different submitted source, even when
-    // every library record and the submitted lock still match.
     files
         .get_mut("main.hirsel")
         .unwrap()

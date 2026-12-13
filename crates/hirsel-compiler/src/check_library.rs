@@ -61,7 +61,7 @@ impl CheckLibraryCaps {
     };
 }
 
-/// One closure entry in a [`CheckLibraryRequest`]: its claimed Phase 0 library
+/// One closure entry in a [`CheckLibraryRequest`]: its claimed library
 /// root and expanded canonical `C` bytes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct LibraryEntry<'a> {
@@ -78,7 +78,6 @@ pub struct HistoryRow {
     pub root: ContentHash,
 }
 
-/// Input to [`Service::check_library`].
 #[derive(Clone, Copy, Debug)]
 pub struct CheckLibraryRequest<'a> {
     pub root: ContentHash,
@@ -87,7 +86,6 @@ pub struct CheckLibraryRequest<'a> {
     pub history: &'a [HistoryRow],
 }
 
-/// Checked library header returned in [`CheckedLibrary`].
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CheckedHeader {
@@ -289,7 +287,6 @@ pub struct AuthorityCard {
     pub verdict: AuthorityVerdict,
 }
 
-/// Checked library facts returned by [`Service::check_library`].
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CheckedLibrary {
@@ -401,7 +398,6 @@ pub(super) fn run_cancellable(
     caps: CheckLibraryCaps,
     cancelled: &AtomicBool,
 ) -> Result<CheckedLibrary, Refusal> {
-    // 1. Validate all input caps before taking a seat, allocating, or spawning.
     validate_input_limits(
         request.content.len() as u64,
         request

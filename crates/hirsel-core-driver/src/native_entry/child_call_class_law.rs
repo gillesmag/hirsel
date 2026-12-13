@@ -50,15 +50,12 @@ fn child_call_needs_its_manager_class_before_launch() {
             .iter()
             .any(|p| p.binding == LaunchBinding::ChildCall(Some(("kids".into(), "wake".into()))))
     );
-    // A class the entry never declares, a parameter that is not a manager Places, and a
-    // manager whose Places is delegated to another group each refuse before launch.
     for (class, delegated) in [("missing", false), ("h", false), ("kids", true)] {
         assert!(
             matches!(plan(class, delegated), Err(crate::native::NativeStop::Entry(why)) if why.starts_with("ChildCall:c ")),
             "ChildCall to {class} (delegated: {delegated}) was planned"
         );
     }
-    // A ChildCall parameter with no valued grant is a missing composition fact.
     assert!(matches!(
         super::launch_plan("main", &parameters, &options()),
         Err(crate::native::NativeStop::Entry(why)) if why == "ChildCall:c requires a valued grant"

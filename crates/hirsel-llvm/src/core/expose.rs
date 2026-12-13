@@ -618,9 +618,7 @@ fn price(b: &Body) -> usize {
         .count()
 }
 
-/// The callee price one caller may expose in total. LangArena's cold release
-/// compile spent 1.1G instructions more at 2048 with every Guard B row within
-/// +3% cycles at 128; Richards and Permute run 1-3% fewer instructions at 128.
+/// The callee price one caller may expose in total.
 const EXPOSE_BUDGET: usize = 128;
 
 /// Spend exposure first where a literal can specialize a short helper.
@@ -695,8 +693,6 @@ pub(super) fn module<'m>(
             })
         })
         .collect();
-    // The unexposed body of each eligible callee whose own body has been
-    // exposed already.
     let mut unexposed: Vec<Option<Body>> = vec![None; module.functions.len()];
     for i in 0..module.functions.len() {
         let Some(body) = expose_caller(
@@ -740,7 +736,7 @@ fn expose_caller(
             .then(|| unexposed[f].as_ref().or(module.functions[f].body.as_ref()))
             .flatten()
     };
-    // An unmetered terminal call already has FORM's forwarding ABI. Keep
+    // An unmetered terminal call already has a forwarding ABI. Keep
     // that call boundary; exposing it cannot join any Step reservations.
     let mut forwarded = BTreeSet::new();
     if !original
@@ -772,15 +768,10 @@ fn expose_caller(
     // combined size, including copies along nested expansions.
     let mut room = hirsel_core_ir::STACK_LEAF_SLOT_BYTES.saturating_sub(slot_bytes[i]);
     let literal_calls = literal_calls(original);
-    // A recursive callee unrolls at most 8 copies deep along one chain of
-    // expansions (GCC's max-inline-recursive-depth-auto), as LLVM's loop
-    // helpers do after O3: unbounded, Havlak's loop nesting pass spent the
-    // budget on 15 nested copies, and SLP searched each loop's 15-wide
-    // PHI lists. Each expanded callee with the copy it was expanded into
-    // (None for the caller's own body), and each block's copy.
+    // Cap recursive expansion at 8 copies deep along one chain so recursive
+    // helpers cannot exhaust the exposure budget or bloat PHI lists.
     let mut copies: Vec<(usize, Option<usize>)> = Vec::new();
     let mut chain: Vec<Option<usize>> = vec![None; body.blocks.len()];
-    // Copies of f on the chain that ends in this copy.
     let depth = |copies: &[(usize, Option<usize>)], mut copy: Option<usize>, f: usize| {
         let mut n = 0;
         while let Some(c) = copy {
@@ -789,13 +780,8 @@ fn expose_caller(
         }
         n
     };
-    // Depth alone does not bound a callee that recurses more than once:
-    // its copies grow with the fan-out to the depth, until the budget
-    // runs out. The copies a callee makes inside its own copies also
-    // share one size limit per caller (GCC's
-    // max-inline-insns-recursive-auto). Unbounded, the median-of-nine
-    // pivot sample, with three recursive calls, spent the budget on 55
-    // copies of itself, each with its comparator calls.
+    // Depth alone does not bound multi-recursive callees whose fan-out grows
+    // exponentially; cap each callee's recursive growth per caller as well.
     let mut recursive_growth = std::collections::BTreeMap::<usize, usize>::new();
     loop {
         let mut fallback = None;

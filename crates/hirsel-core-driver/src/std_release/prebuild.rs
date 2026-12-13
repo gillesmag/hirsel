@@ -45,7 +45,6 @@ impl PrebuiltStd {
             .collect::<io::Result<Vec<_>>>()?;
         let named: Vec<_> = files.iter().map(|row| (&*row.path, row.digest)).collect();
         let store = &self.store;
-        // The variants the store does not hold yet; a prebuilt side is taken whole.
         let mut generating = Vec::new();
         let mut records = Vec::new();
         let shared_symbols: BTreeSet<String> = self
@@ -220,8 +219,6 @@ impl StdRecord {
         }
     }
 
-    /// Add the next module: what every variant keeps of it, its parts and
-    /// its lent bodies' frame.
     fn keep(
         &mut self,
         kept: &Kept,
@@ -245,7 +242,6 @@ impl StdRecord {
         Ok(())
     }
 
-    /// Put the record's rows in the order its key and readers take.
     fn close(&mut self) {
         self.roots.sort();
         self.summaries.sort_by_key(|(code, _)| *code);
@@ -256,8 +252,6 @@ impl StdRecord {
     }
 }
 
-/// Lower a program's side into its pinned cache directory as one module of
-/// bitcode parts, whose objects a link generates. A hit lowers no units.
 pub(super) fn lower<U: LowerUnit>(
     options: &Generator<'_>,
     kin: ContentHash,
@@ -324,19 +318,13 @@ pub(super) fn lower<U: LowerUnit>(
     Ok((store, key, record, lowered))
 }
 
-/// A module's code before any generator: its roots' bodies specialised,
-/// summarised and versioned once for every variant it is lowered for.
 struct Prepared {
     module: hirsel_core_ir::Module,
-    /// The root failures name.
     first: Identity,
-    /// Symbols exported from LLVM during optimization/splitting: public roots
-    /// (`kept.exports`) plus any cross-module shared internal helpers.
     emit_exports: Vec<String>,
     kept: Kept,
 }
 
-/// What a side's record keeps of a module, whatever its variant.
 struct Kept {
     roots: Vec<Identity>,
     codes: Vec<ContentHash>,
@@ -345,10 +333,6 @@ struct Kept {
     sources: hirsel_core_ir::source::SourceMap,
 }
 
-/// Join `units` into one module exporting `roots` (plus any `shared` internal
-/// helpers kept alive for cross-module calls), and run every pass a program's
-/// release image runs before lowering (`emit_release_image`). `recording` and
-/// `capture` are the generator's, which every variant of a prebuilt side shares.
 #[allow(clippy::too_many_arguments)]
 fn prepare<U: LowerUnit>(
     roots: Vec<Identity>,
@@ -404,7 +388,6 @@ fn prepare<U: LowerUnit>(
         .ok_or_else(|| NativeStop::Entry("the release std has no root".into()))?;
     let (mut module, _) = prepared.join(&first, &reached)?;
     module.law_observation = recording;
-    // Each root's function: the row holding its own body.
     let mut functions: BTreeMap<Identity, FuncId> = BTreeMap::new();
     let wanted: BTreeSet<&Identity> = all_roots.iter().collect();
     for (f, function) in module.functions.iter().enumerate() {
@@ -492,15 +475,11 @@ fn prepare<U: LowerUnit>(
     })
 }
 
-/// A module's code for one variant: each part's bitcode, and the bodies it
-/// lends a program's inliner.
 struct Emitted {
     parts: Vec<(StdPart, deferred::Code)>,
     lent: Vec<u8>,
 }
 
-/// Lower and optimise the module `prepared` holds under `options`, as module
-/// `index` of its side, and stage each part's bitcode.
 fn emit_module(
     options: &Generator<'_>,
     prepared: &Prepared,
@@ -573,16 +552,12 @@ fn emit_module(
     })
 }
 
-/// A prebuilt module's variant as its store keeps it: its parts, each
-/// part's object frame and adjacency, and its lent bodies' frame.
 struct Generated {
     parts: Vec<StdPart>,
     objects: Vec<(Vec<u8>, Adjacency)>,
     lent: Vec<u8>,
 }
 
-/// Generate every part's object of `emitted`, cut and renamed under its
-/// module's namespace ([`finish`]).
 fn generate_module(
     codegen: hirsel_core_ids::CodegenProfile,
     target: hirsel_core_layout::Target,

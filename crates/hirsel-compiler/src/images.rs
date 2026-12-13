@@ -35,7 +35,6 @@ fn private(directory: &Path) -> std::io::Result<()> {
     std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o700))
 }
 
-/// The summed file lengths below `directory`.
 fn bytes(directory: &Path) -> u64 {
     let Ok(entries) = std::fs::read_dir(directory) else {
         return 0;
@@ -50,7 +49,6 @@ fn bytes(directory: &Path) -> u64 {
 }
 
 impl Service {
-    /// The staging directory of the job named `job`, when this service keeps images.
     pub(crate) fn stage(&self, job: &str) -> std::io::Result<Option<Staging>> {
         let Some((cache, limit)) = &self.images else {
             return Ok(None);

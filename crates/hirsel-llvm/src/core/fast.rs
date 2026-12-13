@@ -4,7 +4,6 @@ use super::memory_layout::*;
 use super::storage::{Payer, zeroext};
 use super::*;
 
-/// `void core_release_last_N_{rc,arc}(ptr node)`.
 pub(super) fn release_last_signature() -> FnSig {
     FnSig::plain(Type::Void, [Type::Ptr])
 }
@@ -31,7 +30,6 @@ fn empty_exit_sig() -> FnSig {
     }
 }
 
-/// Emit the cold callees requested by inline memory operations in this partition.
 pub(super) fn private_glue(
     module: &Module,
     target: Target,
@@ -404,7 +402,6 @@ impl FunctionEmitter<'_> {
         (admitted, room)
     }
 
-    /// Reusable-slot fast path for non-fused `bound bytes` exit.
     pub(super) fn limit_exit_fast(&mut self) {
         if self.observe_charge || self.test_hooks {
             self.runtime_void(hirsel_core_limit_exit, &[ptr(CONTEXT)]);
@@ -890,7 +887,7 @@ impl FunctionEmitter<'_> {
     }
     /// Every release site keeps only the decrement, its branch and the
     /// non-last event guard. The last holder's cleanup is one cold call to the
-    /// type's out-of-line `last` body, as Rust's `Arc::drop_slow` is.
+    /// type's out-of-line `last` body.
     pub(super) fn release_fast(&mut self, node: &Value, last: &str, atomic: bool) {
         let n = self.counter();
         let is_last = self.decrement_node(node, atomic);

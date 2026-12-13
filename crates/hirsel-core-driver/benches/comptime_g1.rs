@@ -1,7 +1,6 @@
-//! The comptime G1 probe (COMPTIME-DIRECTION 3.2): host instructions retired on
-//! the calling thread for crc and three small loops on the flat executor, with
-//! the module prepared once. It is a measurement, not a test, and builds only
-//! with the `comptime-g1` feature:
+//! Host instructions retired on the calling thread for crc and three small loops
+//! on the flat executor, with the module prepared once. It is a measurement, not
+//! a test, and builds only with the `comptime-g1` feature:
 //!
 //! ```text
 //! cargo bench -p hirsel-core-driver --profile release --features comptime-g1 \

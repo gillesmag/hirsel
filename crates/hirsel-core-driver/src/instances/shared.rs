@@ -4,8 +4,6 @@ use super::*;
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError, Weak};
 
-/// An instance by identity, definition record and target: everything its
-/// materialisation and its view imports read.
 pub(super) type ShareKey = (
     Identity,
     Option<ContentHash>,
@@ -32,7 +30,6 @@ impl Shared {
         make: impl FnOnce() -> Result<Materialised, InstanceStop>,
     ) -> Result<Materialised, InstanceStop> {
         match key {
-            // Each walk decodes into its own cache, which goes with its walk.
             Some(key) => self
                 .instances
                 .get_or(key, || {
@@ -52,8 +49,6 @@ impl Shared {
         }
     }
 
-    /// Share one encoded body slice per PROG-10 body digest across every unit
-    /// and identity in the request.
     pub(super) fn intern_body(&self, digest: ContentHash, code: BodyCode) -> BodyCode {
         let mut bodies = self.bodies.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(shared) = bodies.get(&digest).and_then(Weak::upgrade) {
@@ -63,8 +58,6 @@ impl Shared {
         code
     }
 
-    /// Share one `Arc<Closure>` per content hash across memoized recipes and
-    /// concurrent walk frontiers so identical type closures are never held twice.
     pub(super) fn intern_closure(
         &self,
         closure: Arc<hirsel_core_ir::Closure>,
@@ -94,7 +87,6 @@ impl Shared {
         }
     }
 
-    /// Drop dead weak closure and body entries once a walk or emit completes.
     pub(crate) fn prune(&self) {
         let mut closures = self.closures.lock().unwrap_or_else(PoisonError::into_inner);
         closures.retain(|_, weak| weak.strong_count() > 0);
@@ -118,7 +110,6 @@ impl Shared {
         }
     }
 
-    /// The instance's record is written: later walks load it instead.
     pub(crate) fn recorded(&self, identity: &Identity) {
         self.instances.forget(identity);
     }
@@ -154,8 +145,6 @@ impl<V> Variants<V> {
     }
 }
 
-/// Each key's value, made by the first caller while later callers of the
-/// same key wait for it, so tests walking side by side make it once.
 struct Once<V>(Mutex<HashMap<Identity, Variants<V>>>);
 
 impl<V> Default for Once<V> {

@@ -104,14 +104,11 @@ impl Keys {
             Ok(())
         })
     }
-    /// A symbol's interned text with its length.
     fn text(index: &NameIndex, symbol: Symbol, row: &mut Vec<u8>) {
         let text = index.symbols.text(symbol);
         row.extend_from_slice(&(text.len() as u32).to_le_bytes());
         row.extend_from_slice(text.as_bytes());
     }
-    /// A lookup target: a tag, then its identity, binder, text or, for a
-    /// contextual constructor, its name and its candidates' identities in order.
     fn target(
         &self,
         index: &NameIndex,

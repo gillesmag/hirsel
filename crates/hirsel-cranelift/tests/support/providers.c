@@ -1,6 +1,6 @@
-/* Scripted callbacks beneath the real FORM #50 adapters and process runtime.
-   Sample expectations come from providers.core; matrix words deliberately differ
-   in every field so C padding, widths and every row's status are visible. */
+/* Scripted callbacks beneath the real runtime adapters and process runtime.
+ Sample expectations come from providers.core; matrix words deliberately differ
+ in every field so C padding, widths and every row's status are visible. */
 #include "hirsel_core_rt.h"
 #include <stdio.h>
 #include <stdlib.h>

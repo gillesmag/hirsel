@@ -182,9 +182,6 @@ mod tests {
     use hirsel_core_ids::ContentHash;
     use hirsel_core_syntax::ParseMode;
 
-    /// Bug: dev keyed sources by their bytes, so a comment-only save built and
-    /// restarted the Place instead of answering Unchanged (dev_laws
-    /// package_dev_s1_recovers_before_state_publication_and_after_refused_edits).
     #[test]
     fn dev_key_ignores_comments_that_move_no_token() {
         let key = |text: &str| {

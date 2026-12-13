@@ -110,7 +110,6 @@ fn runtime_place_projection_reads_each_selected_pack_once() {
     assert_eq!(canonical_order, ["a", "b", "c", "d"]);
     assert_eq!(projected.addresses.len(), canonical_order.len());
 
-    // Describe joins in identity order, which alternates packs for a, b, c and d.
     fixture.recipe.packs = packs.clone();
     fixture.recipe.packs.sort_by_key(|pack| pack.hash);
     for code in &mut fixture.recipe.bodies {
@@ -130,8 +129,6 @@ fn runtime_place_projection_reads_each_selected_pack_once() {
     let root = store
         .put(ObjectKind::Recipe, &fixture.recipe.encode())
         .unwrap();
-    // A previous generation can lack a new body and contain a retired one.
-    // The verified projection must still match independent pack-order assembly.
     let mut warm = crate::code_admission::admit_local(
         hirsel_compiler_id::IDENTITY,
         &store,

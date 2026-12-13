@@ -1,8 +1,8 @@
-// G4's call-heavy microbenchmark: the compute of one UI frame, `frames` times. Each
-// frame lays out four panels of 28 widgets through small acyclic helpers (no
-// recursion), and paints each widget through a closure that captures its tint, so
-// almost every operation is a call. `bench` returns a checksum of every frame; the
-// parity sweep's `frame` corpus checks it against the evaluator and the native build.
+// Compute of one UI frame, `frames` times. Each frame lays out four panels of
+// 28 widgets through small acyclic helpers (no recursion), and paints each
+// widget through a closure that captures its tint, so almost every operation is
+// a call. `bench` returns a checksum of every frame; the parity sweep's `frame`
+// corpus checks it against the evaluator and the native build.
 
 type Rect {
     x: u64,

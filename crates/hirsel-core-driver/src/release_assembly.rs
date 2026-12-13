@@ -879,9 +879,8 @@ pub fn parse_root(text: &str) -> Result<ContentHash, &'static str> {
 
 #[cfg(any(test, feature = "native-test-fixtures"))]
 impl Publication {
-    /// The B4 fixture installs a second version of the inline widening
-    /// operation. The serialized body does not change, just the version
-    /// binding and the backend's emitted constant in this closed fixture.
+    /// Install a second version of the inline widening operation without changing
+    /// the serialized body, only the version binding and emitted constant.
     pub(crate) fn bump_inline_builtin(&mut self, store: &CodeStore) {
         let unit = self
             .units

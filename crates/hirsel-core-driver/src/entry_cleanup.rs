@@ -1,4 +1,4 @@
-//! Return destinations belong to the run boundary. Use the ordinary FORM drop
+//! Return destinations belong to the run boundary. Use the ordinary drop
 //! instruction so an Error's owner is cleaned before the process reports it.
 use hirsel_core_ids::DefPath;
 use hirsel_core_ir::*;

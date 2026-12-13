@@ -136,7 +136,6 @@ impl Glue<'_, '_, '_> {
         self.b.ins().return_(&[status]);
     }
 
-    /// Release one holder of an `Rc` or `Arc` node of `t`.
     pub(super) fn release(&mut self, p: Value, t: TypeRef, atomic: bool) -> Result<()> {
         let charge = charge::counted(self.tables.layouts[t.index()].logical_size.unwrap()).unwrap();
         fast::release(
@@ -160,7 +159,6 @@ impl Glue<'_, '_, '_> {
             atomic,
         )
     }
-    /// The next suspension point of fixed glue, or 0 in buffer glue.
     fn next_point(&mut self) -> Value {
         let cursor = self.rank.map(|r| r + 1);
         let k = self.point.as_mut().map_or(0, |points| {
@@ -169,7 +167,6 @@ impl Glue<'_, '_, '_> {
         });
         self.icon(k)
     }
-    /// Whether cleaning `field` frees at most terminal storage and yields nothing.
     fn flat(&self, field: &FieldTy) -> bool {
         match field {
             FieldTy::Box(_)

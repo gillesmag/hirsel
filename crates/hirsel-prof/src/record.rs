@@ -60,7 +60,6 @@ pub(crate) struct Mapping {
 pub(crate) struct Sample {
     pub(crate) pc: u64,
     pub(crate) kernel: bool,
-    /// The CPU, when the host reports it.
     pub(crate) cpu: Option<u32>,
     pub(crate) period: u64,
     pub(crate) event: Event,

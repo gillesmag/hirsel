@@ -9,15 +9,12 @@ use hirsel_core_ir::{FuncId, Module};
 use serde::ser::{self, Serialize};
 use std::collections::{BTreeMap, HashMap};
 
-/// Each code identity recorded so far, with the encoding of its body and the
-/// instance that carried it first, and the first identity found naming two bodies.
 #[derive(Default)]
 pub(crate) struct Carried {
     first: BTreeMap<ContentHash, (ContentHash, String)>,
     pub conflict: Option<String>,
 }
 impl Carried {
-    /// Records every body `module` defines.
     pub fn add(&mut self, module: &Module) {
         let mut canon = Canon {
             module,
@@ -77,7 +74,6 @@ impl Canon<'_> {
             .entry(row)
             .or_insert_with(|| m.closure(hirsel_core_ir::TypeId(row)).hash)
     }
-    /// [`Module::code_identity`], with each argument row's closure taken once.
     fn code(&mut self, f: u32) -> ContentHash {
         if let Some(&code) = self.codes.get(&f) {
             return code;
@@ -104,7 +100,6 @@ impl Canon<'_> {
             .extend_from_slice(&(bytes.len() as u64).to_le_bytes());
         self.out.extend_from_slice(bytes);
     }
-    /// A module row, by what it means rather than by its index.
     fn row(&mut self, name: &str, index: u32) -> Option<R> {
         let m = self.module;
         let i = index as usize;

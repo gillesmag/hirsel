@@ -9,7 +9,6 @@ fn slot() -> (Loader, RawSlot) {
     })
     .unwrap();
     let slot = loader.raw_slot();
-    // The test borrows the row without calling its entry.
     let code = RawCode {
         image: None,
         entry: 1,

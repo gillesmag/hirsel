@@ -97,8 +97,6 @@ impl CheckProduct {
             })
             .collect();
         let phase = crate::meter::trace::span("release unit rows");
-        // The units whose inputs are the previous build's, with their memo
-        // when the unit index holds it. Only the rest are prepared.
         let mut kept = Vec::with_capacity(instances.len());
         let mut used_prev_files = vec![false; previous_files.len()];
         let mut rebind = FxHashMap::default();
@@ -215,8 +213,6 @@ impl CheckProduct {
         for row in source_rows(&map)? {
             seen_rows.insert(row.path, row.digest);
         }
-        // Interned file table for the next `ReleaseTable` generation, with
-        // remapping from `previous_files` and from `map.files`.
         let mut next_files: Vec<(Arc<str>, ContentHash, bool)> = Vec::new();
         let mut next_file_index: FxHashMap<(Arc<str>, ContentHash, bool), u32> =
             FxHashMap::default();
@@ -260,7 +256,6 @@ impl CheckProduct {
                 intern_file((path, file.digest, requested))
             })
             .collect();
-        // The files a prepared unit's anchored items are in.
         let unit_files = |anchored: &[DefPath]| -> Box<[u32]> {
             let mut at = anchored
                 .iter()
@@ -293,8 +288,6 @@ impl CheckProduct {
         let phase = crate::meter::trace::span("release unit preparation");
         let write_loose = store.is_cache();
         let mut units = BTreeMap::new();
-        // Both walks return distinct identities in order. Publication reads
-        // these pairs once, without looking up a code by identity.
         let mut codes = Vec::with_capacity(instances.len());
         let mut memos = BTreeMap::new();
         let mut raw_bodies = BTreeMap::new();
@@ -585,7 +578,6 @@ impl CheckProduct {
     }
 }
 
-/// A group frame's inline row, or none when it is a group object.
 fn classify(hash: ContentHash, bytes: &[u8]) -> io::Result<Option<wire::InlineGroup>> {
     let decoded = Group::decode(
         bytes,

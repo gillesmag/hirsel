@@ -41,7 +41,6 @@ fn extraction_preserves_forward_origins_disjoint_ranges_and_generated_rows() {
             );
             let text = object.add_section(vec![], b".text".to_vec(), object::SectionKind::Text);
             object.section_mut(text).set_data(vec![0; 32], 4);
-            // All relocations refer to a symbol four bytes into its section.
             let symbol = object.add_symbol(object::write::Symbol {
                 name: b"worker".to_vec(),
                 value: 4,
@@ -247,12 +246,8 @@ fn extraction_preserves_forward_origins_disjoint_ranges_and_generated_rows() {
     }
 }
 
-/// Rows per function in `many_items`, one per two bytes of its code.
 const ROWS: u64 = 32;
 
-/// An ELF object of `n` functions of 2 * ROWS bytes, each in its own text
-/// section and line sequence, its rows all of item `app@1/main/f{i}`: row j
-/// at offset 2j, line j + 1.
 fn many_items(n: usize) -> Vec<u8> {
     let mut object = object::write::Object::new(
         object::BinaryFormat::Elf,
@@ -355,13 +350,8 @@ fn many_items(n: usize) -> Vec<u8> {
     object.write().unwrap()
 }
 
-/// Debug extraction costs O(rows log rows): each row's item and code piece
-/// are found by index, where a scan of the items so far and of every code
-/// piece per row, and of every piece per debug relocation, makes it
-/// O(rows x items) (V-03). 16x the functions costs about 16x the time; the
-/// scans, which outweigh the rest from about 32 functions of 32 rows, cost
-/// 256x. The bound, 64x, is 4x from each. Each function's rows keep their
-/// own section and item, numbered by first use.
+/// Debug extraction costs O(rows log rows) rather than O(rows x items): 16x
+/// the functions costs ~16x the time, well under the 64x bound (quadratic is 256x).
 #[test]
 fn debug_extraction_cost_grows_with_rows_not_rows_times_items() {
     let time = |n: usize| {

@@ -34,11 +34,8 @@ impl Class {
         }
     }
 }
-/// The mean encoded row size at or below which a keyed section is dense.
 const DENSE_ROW: usize = 17;
 
-/// Every page of an image's sections and each published table's place in them,
-/// by its descriptor's table number.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub(crate) struct Sections {
     pub pages: Vec<ContentHash>,
@@ -46,7 +43,6 @@ pub(crate) struct Sections {
     pub outwards: Vec<Outward>,
 }
 impl Sections {
-    /// The record the image root names.
     pub fn encode(&self) -> io::Result<Vec<u8>> {
         encode_row(self)
     }
@@ -143,7 +139,6 @@ impl Outward {
         }
         Ok(Self { bits, ranks, count })
     }
-    /// Row `row`'s place in its section's run.
     fn position(&self, row: u32) -> Option<u32> {
         let word = row as usize / 64;
         let below = *self.ranks.get(word)?;
@@ -209,15 +204,12 @@ fn put_varint(out: &mut Vec<u8>, mut value: usize) {
 pub(crate) struct Writer {
     reader: Arc<Reader>,
     pages: Vec<Vec<u8>>,
-    /// Each page's item count and the offset of every `STRIDE`th item.
     items: Vec<(u16, Vec<u16>)>,
-    /// The page still taking items in each class.
     open: [Option<u32>; 3],
     tables: Vec<Section>,
     outwards: Vec<Outward>,
 }
 impl Writer {
-    /// The written tables read back through `reader`, the published image's own.
     pub fn new(reader: Arc<Reader>) -> Self {
         Self {
             reader,
@@ -442,8 +434,6 @@ impl Writer {
         slots.per = per as u32;
         Ok(slots)
     }
-    /// Write the pages and give the sections the image root names, with the
-    /// pages as published, to install in the publishing request's index.
     pub fn finish(self, store: &Store) -> io::Result<(Sections, Vec<Arc<[u8]>>)> {
         let mut hashes = Vec::with_capacity(self.pages.len());
         let mut pages = Vec::with_capacity(self.pages.len());
@@ -473,8 +463,6 @@ fn encode_rows<'a, T: Serialize + 'a>(
 ) -> io::Result<Vec<Vec<u8>>> {
     rows.map(encode_row).collect()
 }
-/// A map's rows in key order: each is its key's bytes followed by its
-/// value's, with the key byte lengths and the values.
 fn map_rows<K: Ord + std::hash::Hash + Serialize, V: Serialize>(
     map: &Map<K, V>,
 ) -> io::Result<(Vec<Vec<u8>>, Vec<usize>, Vec<&V>)> {
@@ -646,7 +634,6 @@ impl Publisher for Writer {
     }
 }
 
-/// A loaded page: its bytes, where its items end, and how many there are.
 struct Page {
     bytes: crate::store::Entry,
     end: usize,
@@ -715,7 +702,6 @@ struct Pages {
 }
 pub(crate) struct DiskIndex {
     store: Store,
-    /// The image and its sections record, once the image has a root.
     root: OnceLock<(ContentHash, ContentHash)>,
     pages: OnceLock<Pages>,
     checked: AtomicUsize,
@@ -734,11 +720,9 @@ impl DiskIndex {
             rows: AtomicUsize::new(0),
         })
     }
-    /// An opened image's sections are read on the first table access.
     pub fn open(&self, identity: ContentHash, sections: ContentHash) {
         let _ = self.root.set((identity, sections));
     }
-    /// The sections this process just published, with their pages.
     pub fn publish(&self, identity: ContentHash, sections: Sections, written: Vec<Arc<[u8]>>) {
         let _ = self.pages.set(Pages {
             // A page that does not parse stays unloaded and reads as damaged.
@@ -816,7 +800,6 @@ impl DiskIndex {
         let page = Page::parse(bytes).ok_or_else(|| damaged(pages))?;
         Ok(cell.get_or_init(|| page))
     }
-    /// The item at `position` of `run`.
     #[inline]
     fn item<'a>(&self, pages: &'a Pages, run: &Run, position: u32) -> io::Result<&'a [u8]> {
         let k = match run.starts.as_slice() {
@@ -855,7 +838,6 @@ impl DiskIndex {
         let width = slots.width();
         let mut i = home(hash, slots.homes);
         while i < slots.len {
-            // Slot `i` and the rest of its chunk, scanned as fixed-width words.
             let n = i / slots.per;
             let bytes = self.item(pages, &slots.run, n)?;
             let first = (i - n * slots.per) as usize;
@@ -911,7 +893,6 @@ fn section(pages: &Pages, table: Descriptor) -> io::Result<&Section> {
         .get(table.table as usize)
         .ok_or_else(|| damaged(pages))
 }
-/// Row `index`'s bytes, which the caller has checked is below the table's length.
 fn row_bytes<'a>(
     index: &DiskIndex,
     pages: &'a Pages,

@@ -16,7 +16,6 @@ pub(super) fn lock(root: &Path) -> io::Result<File> {
     Ok(directory)
 }
 
-/// One materialised instance: what it reads, and its body and annex until verified.
 struct Walked {
     reads: Vec<Identity>,
     unit: Option<(std::sync::Arc<[u8]>, Vec<u8>)>,
@@ -433,7 +432,6 @@ impl Installed {
             checked: &[],
             produced: &self.images(),
         };
-        // No package of the request is its head: every toolchain package is imaged.
         crate::image::use_package_images(compiler, &mut request, None, &stores, None, meter)?
             .ok_or_else(|| io::Error::other("an installed toolchain package does not check"))?;
         request

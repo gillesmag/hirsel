@@ -55,8 +55,6 @@ impl Headers {
             prelude_reads: self.prelude_reads,
         })
     }
-    /// A package image's header rows (PKG §10): those of the definitions past
-    /// `index`'s image prefix, each with its closure hash.
     pub(crate) fn publish_own(
         &self,
         index: &NameIndex,
@@ -89,7 +87,6 @@ impl Headers {
             prelude_reads: None,
         })
     }
-    /// Append a package image's own rows, read in this table's numbering.
     pub(crate) fn import(&mut self, image: &Headers) {
         self.rows.extend(image.rows.iter().cloned());
         for (path, id) in image.names.iter() {

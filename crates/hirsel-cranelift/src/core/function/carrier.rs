@@ -1,4 +1,3 @@
-//! Construction of checked carrier and locator descriptors.
 use super::*;
 
 impl Function<'_, '_, '_> {

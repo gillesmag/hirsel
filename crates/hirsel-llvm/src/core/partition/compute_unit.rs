@@ -1,17 +1,15 @@
-//! The partitions of a compute module (V2 P1-P7): the release cut over its
-//! live functions, one object per partition and the closing unit last.
+//! The partitions of a compute module: the release cut over its live
+//! functions, one object per partition and the closing unit last.
 use super::*;
 
 /// The bound, in Core instructions, above which a compute module lowers in
-/// several partitions (V2 P1).
+/// several partitions.
 pub const COMPUTE_PARTITION_INSTRUCTIONS: usize = 32_000;
 
 /// One object of a compute module as [`emit_compute_unit`] visits it: its
 /// place in link order (the closing unit is last), its key, and its
-/// compilation, which runs the selected [`compute::Pipeline`] and emits the object on the
-/// calling thread. The key ([`compute::ObjectKey`]) is the hash of the
-/// object's constructed module and of what compiles it, so equal keys compile
-/// to equal bytes (V2 P2).
+/// compilation, which runs the selected [`compute::Pipeline`] and emits the
+/// object on the calling thread. Equal keys compile to equal bytes.
 pub struct ComputeVisit<'a> {
     pub index: usize,
     pub key: hirsel_core_ids::ContentHash,
@@ -19,10 +17,9 @@ pub struct ComputeVisit<'a> {
 }
 
 /// Cut the live functions of a compute module into partitions of at most
-/// `bound` Core instructions by the release cut (one partition when
-/// they fit), then construct each partition and the closing unit on up to
-/// `workers` threads and hand each to `each`. What `each` made of them comes
-/// back in link order, which no thread count changes (V2 P1, P3, P5, P6).
+/// `bound` Core instructions by the release cut (one partition when they fit),
+/// then construct each partition and the closing unit on up to `workers`
+/// threads and hand each to `each`, returning results in link order.
 pub fn emit_compute_unit<R: Send>(
     input: &compute::Input<'_>,
     bound: usize,

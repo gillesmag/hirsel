@@ -116,7 +116,6 @@ impl Driver {
             }
             Ok(())
         };
-        // Adopt only this image's reachable body records from the scratch check store.
         let mut definitions = Map::default();
         if !retain_product && let Some(owned) = Arc::get_mut(&mut product) {
             // Drain ASTs, raw source buffers, and checked bodies as each is
@@ -219,7 +218,6 @@ impl Driver {
         };
         let directory_hash = store.put(&encode(&directory)?)?;
         if !retain_product {
-            // Drop the remaining check product and declarations before pack commit.
             drop((product, library, directory));
             crate::working_sets::release_unused_pages();
             let (sections, pages) = writer.finish(&store)?;

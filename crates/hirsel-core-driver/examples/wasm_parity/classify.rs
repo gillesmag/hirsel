@@ -1,7 +1,7 @@
-//! `--classify FILE`: the rows of W2.6's classifier report. Each module the corpus
-//! would run is classified under each variant and its calls are counted on Eval;
-//! one JSON line per module and variant is appended to FILE. A D function that
-//! calls an F function or holds a frame-class site fails the row (W2.4).
+//! `--classify FILE`: classify each module the corpus would run under each
+//! variant and count its calls on Eval; one JSON line per module and variant is
+//! appended to FILE. A D function that calls an F function or holds a
+//! frame-class site fails the row.
 use super::exec::{CallSpec, Outcome, describe_outcome, eval_args, eval_outcome};
 use hirsel_core_eval::{self as eval, CallKey};
 use hirsel_core_ir::{Callee, FuncId, Module};
@@ -11,7 +11,6 @@ use hirsel_llvm_lazy::core::compute::classify::{
 use serde_json::json;
 use std::{collections::BTreeMap, error::Error, fs, io::Write as _, path::Path};
 
-/// The verdict variant first; each other one changes one input.
 const VARIANTS: [(&str, Options); 4] = [
     (
         "g0",
@@ -75,8 +74,8 @@ fn kind(r: &Reason) -> String {
     }
 }
 
-/// The W2.4 law, from the module's own calls: every direct callee of a D
-/// function is D, and its every indirect site is in a direct class.
+/// Every direct callee of a D function is D, and its every indirect site is in
+/// a direct class.
 fn violations(module: &Module, c: &Classification) -> Vec<String> {
     let mut out = Vec::new();
     for (i, function) in module.functions.iter().enumerate() {
@@ -158,7 +157,6 @@ pub fn record(
                 Form::F => f += 1,
             }
         }
-        // Dynamic calls by the form they land in, F calls by why.
         let (mut dyn_d, mut dyn_f, mut external) = (0u64, 0u64, 0u64);
         let mut f_by: BTreeMap<String, u64> = BTreeMap::new();
         let mut results: BTreeMap<usize, u64> = BTreeMap::new();

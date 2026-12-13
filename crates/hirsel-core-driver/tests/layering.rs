@@ -33,7 +33,6 @@ fn class(name: &str) -> Option<Class> {
     CRATES.iter().find(|(n, _)| *n == name).map(|(_, c)| *c)
 }
 
-/// The rule for one edge between workspace crates; `Err` names the violation.
 fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
     let (Some(source), Some(target)) = (class(from), class(to)) else {
         return Err(format!("unclassified crate in {from} -> {to}"));
@@ -851,9 +850,6 @@ fn workspace_edges_respect_the_crate_layering() {
     );
 }
 
-/// Walks the workspace crates the `hirsel` binary links, from `hirsel-cli-bin`
-/// through production edges, and refuses any external dependency they declare
-/// that [`NOT_IN_HIRSEL`] names.
 #[test]
 fn the_hirsel_binary_links_no_sqlite() {
     let (_, edges) = edges(&metadata());

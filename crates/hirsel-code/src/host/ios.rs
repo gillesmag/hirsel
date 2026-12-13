@@ -36,8 +36,6 @@ pub(crate) fn protect(_at: usize, _bytes: usize, _access: Access) -> io::Result<
 
 pub(crate) fn discard(_at: usize, _bytes: usize) {}
 
-/// How many mappings `[low, high)` is in, and how many of them allow no access. This
-/// host does not count them.
 pub(crate) fn mappings(_rx: usize, _rw: usize, _bytes: usize) -> Option<(usize, usize)> {
     None
 }
@@ -50,7 +48,6 @@ pub(crate) fn publish(_writer: usize, _at: usize, _bytes: usize) -> io::Result<(
     none()
 }
 
-/// Whether this process can have a slab; the laws of one run only where it can.
 #[cfg(test)]
 pub(crate) fn slab() -> bool {
     false

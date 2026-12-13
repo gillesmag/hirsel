@@ -1,4 +1,3 @@
-//! Release bridge rewrites must preserve every partial update, failure order and raised cause.
 use crate::context::{Context, Module, TargetMachine};
 use std::{fmt::Write as _, path::PathBuf, process::Command};
 
@@ -187,10 +186,6 @@ fn guarded_copy_requires_buffer_and_carrier_alias_proofs() {
     }
 }
 
-/// A built-in cause built in a stack temporary (an inherited site) reaches the
-/// runtime with the kind and site its bytes hold: two zero words, the kind word
-/// `1 << 63 | kind`, then the site, whichever raise entry the release passes
-/// leave in place.
 #[test]
 fn stack_built_cause_keeps_its_kind_and_site() {
     let source = r#"
@@ -252,15 +247,6 @@ int main(void) {
     assert!(result.status.success(), "{result:?}");
 }
 
-/// Closed stack memory in `counter-range` (counter_range.h): hand IR for cell
-/// rules no Hirsel lowering reaches. Each function fills or copies an alloca so
-/// that a cell holds a value the rule must not lose, then checks a load of it in
-/// a counted loop; the check must still raise, with its own site. The oracles
-/// come from the constants: a0 reads bytes 00 00 00 ff (-16777216) and
-/// subtracts 2130706433, past i32::MIN; a1 reads o+0 = s+4 = i32::MAX; a2
-/// stores i32::MAX through o + 12k + (2^63 - 8) = o + 8 (mod 2^64) for
-/// k = (2^63 + 16) / 12 and reads +8; a8 reads FLT_MAX's bits 0x7f7fffff at +40
-/// and adds 8388609, past i32::MAX.
 #[test]
 fn closed_cells_keep_admitted_failures() {
     let source = r#"
@@ -436,10 +422,6 @@ int main(void) {
     assert!(result.status.success(), "{result:?}");
 }
 
-/// A view of a page's nonzero-offset row used to copy the entire row.
-/// Count the actual native memmove traffic (`copy` may overlap) and check the
-/// address against the caller's page. Calling the ordinary destination entry
-/// calibrates each counter.
 #[test]
 fn borrowed_page_row_copies_no_bytes() {
     use hirsel_core_ids::ContentHash;
@@ -560,10 +542,6 @@ int main(void) {{
     }
 }
 
-/// Wide non-plain `take` parameters mutated through a local move chain copy
-/// only once (into the distinct caller destination), and wide return slots
-/// construct directly in the caller destination with zero copied bytes on both
-/// Cranelift and LLVM (`forward_inputs` + `forward_moves` + `ReturnSlots`).
 #[test]
 fn wide_take_param_and_return_slot_eliminate_redundant_copies() {
     use hirsel_core_ids::ContentHash;

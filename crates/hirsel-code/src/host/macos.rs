@@ -20,7 +20,6 @@ pub(crate) fn page() -> usize {
     unsafe { libc::sysconf(libc::_SC_PAGESIZE) as usize }
 }
 
-/// Say why a host call failed, in the laws' output.
 fn failed(what: &str) -> io::Error {
     let error = io::Error::last_os_error();
     #[cfg(test)]
@@ -109,14 +108,11 @@ pub(crate) fn protect(at: usize, bytes: usize, access: Access) -> io::Result<()>
     }
 }
 
-/// Give the pages of a range back. They may keep their bytes.
 pub(crate) fn discard(at: usize, bytes: usize) {
     // SAFETY: the range is inside the caller's reservation and holds no live image.
     unsafe { libc::madvise(at as *mut libc::c_void, bytes, libc::MADV_FREE) };
 }
 
-/// How many mappings `[low, high)` is in, and how many of them allow no access. This
-/// host does not count them.
 pub(crate) fn mappings(_rx: usize, _rw: usize, _bytes: usize) -> Option<(usize, usize)> {
     None
 }
@@ -227,7 +223,6 @@ pub(crate) fn stopped(thread: u32) -> i32 {
     }
 }
 
-/// A Mach call's refusal, said in the laws' output.
 fn refused(what: &str, code: i32) -> io::Error {
     #[cfg(test)]
     eprintln!("hirsel-code: {what}: kern_return {code:#x}");
@@ -244,7 +239,6 @@ pub(crate) fn publish(_writer: usize, at: usize, bytes: usize) -> io::Result<()>
     synchronize()
 }
 
-/// Whether this process can have a slab; the laws of one run only where it can.
 #[cfg(test)]
 pub(crate) fn slab() -> bool {
     register().is_ok()
@@ -256,7 +250,6 @@ pub(crate) const OPEN: &str = "rwxp";
 #[cfg(test)]
 pub(crate) const FAULT: i32 = libc::SIGILL;
 
-/// The protection letters of the region that holds `at`, as the kernel reports them.
 #[cfg(test)]
 pub(crate) fn protection(at: usize) -> String {
     /// `vm_region_basic_info_64`, which is packed to four bytes.
@@ -310,7 +303,6 @@ pub(crate) fn protection(at: usize) -> String {
         .collect()
 }
 
-/// The faulting code address a signal handler was given.
 #[cfg(test)]
 pub(crate) fn pc(
     _signal: libc::c_int,

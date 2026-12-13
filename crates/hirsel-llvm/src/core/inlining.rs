@@ -21,7 +21,6 @@ impl CallbackSites {
         self.0.iter().map(|role| (role.caller, role.output_loop))
     }
 
-    /// The sites of another module whose function `j` is `functions[j]` here.
     #[cfg(hirsel_lazy_core)]
     pub(super) fn project(&self, functions: &[FuncId]) -> Self {
         Self(
@@ -137,7 +136,6 @@ pub(super) fn definition(
         | "std@1/codec/take_with"
         | "std@1/codec/take_payload"
         | "std@1/codec/encode_octets" => Inline::Always,
-        // pivot.rs leaves the recursive sample to the inliner.
         "core@1/list/median3_rec" => Inline::Default,
         "std@1/float/shortest64" | "std@1/float/push_fixed64" => Inline::Always,
         // Small mutable loops, and larger ones a caller runs in a loop, carry their scopes in.

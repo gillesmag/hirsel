@@ -14,13 +14,11 @@ const PAGE_COMMIT_ON_DEMAND: libc::c_int = 40;
 /// Make the memory limit count what the process holds. Call it first in
 /// `main`, before any other thread starts.
 ///
-/// The limit counts every writable page, touched or not (Linux
-/// `RLIMIT_DATA`). mimalloc commits a whole page, up to 4 MiB, when it opens
-/// one. Committing on demand keeps the count near resident memory: a release
-/// build of `platform_main` counted 1.99 GiB at 1.13 GiB resident before, and
-/// 1.60 GiB after. mimalloc reads its options before `main`, so this sets the
-/// option rather than its default. On Linux, freed memory also stops counting
-/// (`host::limit_region`).
+/// Linux `RLIMIT_DATA` counts every writable page, touched or not, and
+/// mimalloc commits a whole page (up to 4 MiB) when opening one. Enabling
+/// on-demand commit keeps the count near resident memory. mimalloc reads its
+/// options before `main`, so this sets the option rather than its default. On
+/// Linux, freed memory also stops counting (`host::limit_region`).
 pub fn configure_allocator() {
     #[cfg(feature = "mimalloc")]
     // SAFETY: no other thread exists yet; setting an option does not allocate.

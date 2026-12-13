@@ -1,8 +1,6 @@
 //! The Darwin cross-link of a foreign archive, through FFI-3 and the driver's
 //! Mach-O link.
 
-/// Admit a Mach-O archive under FFI-3 and link a caller against the
-/// shipped libSystem stub. Then check the executable structure under §8.1.
 #[test]
 fn darwin_archive_admits_and_links_against_the_kit() {
     use crate::code_store::ObjectKind;

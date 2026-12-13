@@ -1,16 +1,13 @@
 use super::*;
 
 impl Work<'_, '_> {
-    /// The binding-owner inventory (std-reuse S1): a JSON line per live body
-    /// with the packages its definition, its type arguments' rows and hooks,
-    /// and each callable it binds come from, appended to `path`.
+    /// Append a JSON line per live body with the packages its definition, its type
+    /// arguments' rows and hooks, and each callable it binds come from.
     pub(super) fn inventory(&self, path: &std::path::Path) -> Result<(), NativeStop> {
         use std::io::Write as _;
         fn package(definition: &DefPath) -> String {
             definition.0.package.name.clone()
         }
-        // The packages a unit's instance reads through its type arguments: each
-        // row's shape name (a builtin row names none) and each hook.
         let closures = |unit: usize, f: FuncId| -> BTreeSet<String> {
             let m = &self.modules[unit];
             let key = &m.instances[m.functions[f.index()].instance.index()];

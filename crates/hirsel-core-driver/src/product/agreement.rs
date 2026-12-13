@@ -140,7 +140,6 @@ fn front_cases_agree_with_published_core(part: usize) {
                 },
             ],
         };
-        // Entry policy is the same one used by the front corpus.
         let text = std::fs::read_to_string(&file).unwrap();
         let entry = text
             .contains("fn main(")

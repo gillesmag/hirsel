@@ -165,8 +165,6 @@ const CORE_INSTRUCTIONS: usize = 25_000;
 /// well within memory limits while cutting module count and duplication.
 const DEFERRED_CORE_INSTRUCTIONS: usize = 60_000;
 
-/// Pack `items` into module chunks of at most `max_instructions` CoreIR
-/// instructions, stopping each root's closure walk at any node in `stop`.
 fn pack_chunks(
     items: &[usize],
     rows: &[Row],
@@ -357,7 +355,6 @@ fn partition_deferred(
     }
 }
 
-/// A fixed function is callable across modules through its exported symbol.
 fn partition(
     roots: &[Identity],
     rows: &[Row],
@@ -505,7 +502,6 @@ mod partition_laws {
             id("runner@1/mod/r2"),
             id("store@1/mod/s1"),
         ];
-        // Tight budget forces r1, r2, s1 into separate chunks.
         let modules = partition_with_limits(&roots, &rows, &index, true, 100, 100);
         let lending: Vec<_> = modules.iter().filter(|m| m.lends).collect();
         let deferred: Vec<_> = modules.iter().filter(|m| !m.lends).collect();
@@ -513,7 +509,6 @@ mod partition_laws {
         assert!(lending[0].shared.is_empty());
         assert_eq!(lending[0].roots, vec![id("core@1/base/len")]);
 
-        // Every non-root helper appears in at most one deferred module.
         let mut counts = BTreeMap::<Identity, usize>::new();
         let mut promoted = BTreeSet::new();
         for module in &deferred {

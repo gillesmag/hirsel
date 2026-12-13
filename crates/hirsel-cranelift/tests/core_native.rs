@@ -1,4 +1,3 @@
-//! CoreIR native conformance through an independently compiled C caller.
 include!("support/native_host_target.rs");
 hirsel_guard::install!();
 include!("support/native.rs");
@@ -316,7 +315,7 @@ fn every_whole_v1a_sample_matches_evaluator() {
     }
 }
 
-/// Bug: Cranelift skips an own row's finalizer (FORM v1c) in ordinary or counted
+/// Bug: Cranelift skips an own row's finalizer in ordinary or counted
 /// cleanup, or brackets it with a resource's grant switch, so a Lifo drops its items
 /// in push order or leaks.
 #[test]
@@ -377,7 +376,7 @@ fn counted_variant_chain_uses_constant_stack_and_refunds_every_node() {
         Some(&[eval::Report {
             outcome: Outcome::Returned(vec![n]),
             used: 0,
-            peak_reserved: 0, // This independent fixture specifies outcomes/ledger, not its high water.
+            peak_reserved: 0,
             trace: vec![],
             admissions: n as usize + 1,
             ..Default::default()
@@ -385,15 +384,6 @@ fn counted_variant_chain_uses_constant_stack_and_refunds_every_node() {
     );
 }
 
-/// A suspended fixed block is found again only through its record: an array
-/// element reuses one record, and two cases of one enum suspend at the same
-/// cursor with different offsets.
-/// LANG-19: ordinary release of a 10^6-deep `Box` chain, of one whose rows
-/// carry a finalizer, of a closure whose environment captures a closure 10^6
-/// deep, of a node whose List holds the next node 10^6 deep, and of a resource
-/// whose field owns the next resource 10^6 deep, completes under the default
-/// stack, and every block is refunded (hand-derived: n + 1 boxes, n
-/// environments, n buffers, n resources and their n boxes).
 #[test]
 fn box_chain_releases_with_constant_stack() {
     let n = 1_000_000;
@@ -445,11 +435,6 @@ fn box_chain_releases_with_constant_stack() {
     }
 }
 
-/// LANG-19 through receivers: a value whose depth runs through channel
-/// queues releases under the default stack. One chain of 10^6 receiver hops,
-/// and a capacity-2 queue holding two chains of 5 * 10^5 hops each, cleaned
-/// last published first (hand-derived: m (n + 1) + 1 admissions, Toks traced
-/// m..1, nothing used).
 #[test]
 fn receiver_chain_releases_with_constant_stack() {
     let source = include_str!("../../hirsel-core-ir/samples/receiver-chain.core");
@@ -525,8 +510,6 @@ fn string_literals_grow_and_clean_in_dev_and_speed() {
         }
     }
 
-    // The sample's fixed-size push folds its room test. Exercise a real loop,
-    // then Seq/Map cleanup with nonnull static data in both count modes.
     let source = include_str!("support/literal-storage.core");
     for counted in ["rc", "arc"] {
         let source = source
@@ -545,8 +528,6 @@ fn string_literals_grow_and_clean_in_dev_and_speed() {
         }
         for optimize in [false, true] {
             execute(&module, &runs, optimize);
-            // Three growth admissions exercise literal -> owned, owned -> owned,
-            // and the non-growing push path, with the live prefix cleaned on refusal.
             let run = (FuncId(0), vec![12]);
             let baseline = eval::run(&module, run.0, &run.1, 1000);
             for n in 1..=baseline.admissions {
@@ -574,7 +555,7 @@ fn string_literals_grow_and_clean_in_dev_and_speed() {
                     Some(&[eval::Report {
                         outcome: Outcome::Returned(vec![]),
                         used: 0,
-                        peak_reserved: 0, // This independent fixture specifies outcomes/ledger, not its high water.
+                        peak_reserved: 0,
                         trace: vec![],
                         admissions: usize::from(counted_drop),
                         ..Default::default()
@@ -591,7 +572,7 @@ fn string_literals_grow_and_clean_in_dev_and_speed() {
                             Some(&[eval::Report {
                                 outcome: Outcome::Failed(vec!["Unwrap".into()]),
                                 used: 0,
-                                peak_reserved: 0, // This independent fixture specifies outcomes/ledger, not its high water.
+                                peak_reserved: 0,
                                 trace: vec![],
                                 admissions: 1,
                                 ..Default::default()
@@ -676,7 +657,7 @@ fn owned_callable_captures_and_captureless_cleanup_use_function_row_abi() {
         eval::Report {
             outcome: Outcome::Returned(vec![12345]),
             used: 0,
-            peak_reserved: 0, // This independent fixture specifies outcomes/ledger, not its high water.
+            peak_reserved: 0,
             trace: vec![],
             admissions: 1,
             ..Default::default()
@@ -684,7 +665,7 @@ fn owned_callable_captures_and_captureless_cleanup_use_function_row_abi() {
         eval::Report {
             outcome: Outcome::Returned(vec![13]),
             used: 0,
-            peak_reserved: 0, // This independent fixture specifies outcomes/ledger, not its high water.
+            peak_reserved: 0,
             trace: vec![],
             admissions: 0,
             ..Default::default()
@@ -721,7 +702,6 @@ fn nested_counted_sequences_clean_refused_prefixes_and_deep_chains() {
         &[(FuncId(0), vec![0]), (FuncId(0), vec![8])],
         false,
     );
-    // Every admission in a two-link construction, including the root.
     for n in 1..=7 {
         for later in [false, true] {
             execute_injected(
@@ -743,7 +723,7 @@ fn nested_counted_sequences_clean_refused_prefixes_and_deep_chains() {
         Some(&[eval::Report {
             outcome: Outcome::Returned(vec![n]),
             used: 0,
-            peak_reserved: 0, // This independent fixture specifies outcomes/ledger, not its high water.
+            peak_reserved: 0,
             trace: vec![],
             admissions: 1 + 3 * n as usize,
             ..Default::default()
@@ -753,8 +733,6 @@ fn nested_counted_sequences_clean_refused_prefixes_and_deep_chains() {
 
 #[test]
 fn maps_clean_live_entries_in_order_and_continue_after_finalizer_failure() {
-    // The C producer writes four 24-byte grouped Map entries and poisons the
-    // removed payloads and unused index. Cleanup reads the live entry prefix.
     let module = text::parse(
         r#"core v1
 type t0 = resource "R" drop f2 { id: u64 }
@@ -1205,7 +1183,7 @@ fn static_capacity_zero_carriers_drop_and_grow_through_runtime_cleanup() {
         .map(|(f, _)| eval::Report {
             outcome: Outcome::Returned(vec![]),
             used: 0,
-            peak_reserved: 0, // This independent fixture specifies outcomes/ledger, not its high water.
+            peak_reserved: 0,
             trace: vec![],
             admissions: [0, 1, 1, 2][f.index()],
             ..Default::default()
@@ -1220,7 +1198,7 @@ fn joined_cause_views_use_core_layout() {
     let expected = eval::Report {
         outcome: Outcome::Returned(vec![1, 1, 4, 4]),
         used: 0,
-        peak_reserved: 0, // This independent fixture specifies outcomes/ledger, not its high water.
+        peak_reserved: 0,
         trace: vec![7],
         admissions: eval::run(&module, FuncId(6), &[], 1000).admissions,
         ..Default::default()
@@ -1283,7 +1261,7 @@ fn dynamic_overflow_and_local_like_admissions_keep_exact_refusal_counts() {
                         if success { 0 } else { 64 },
                     ]),
                     used: 0,
-                    peak_reserved: 0, // This independent fixture specifies outcomes/ledger, not its high water.
+                    peak_reserved: 0,
                     trace: vec![],
                     admissions: 1,
                     ..Default::default()
@@ -1384,8 +1362,6 @@ fn byte_fill_ranges_keep_canaries_counter_and_last_address_snapshot() {
     for optimize in [false, true] {
         execute(&module, &runs, optimize);
     }
-    // Similar loops must keep their ordinary stores: non-unit stride, an
-    // inclusive bound, and an extra observable store are different operations.
     let source = text::print(&module);
     let non_unit = source
         .replace("wrapping_mul v10, v4", "wrapping_mul v10, v14")

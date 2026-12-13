@@ -2,10 +2,6 @@
 use super::*;
 
 impl CheckProduct {
-    /// Emit the recipe object of every plain instance in `instances` (each
-    /// materialized in `materialized`) under `options` into `store`, as a
-    /// development build of a program reaching it emits it. A store only
-    /// adds what it lacks; the number of objects emitted now.
     pub(crate) fn prebuild_recipe_objects(
         &self,
         instances: &[Identity],

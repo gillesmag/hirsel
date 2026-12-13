@@ -17,7 +17,6 @@ impl FunctionEmitter<'_> {
         // status through the public ABI must not leave that call a second time.
         self.law = None;
         self.view_invariants.clear();
-        // The wrapper has no slots of its own.
         self.scoped = hirsel_core_ir::extent::ScopedSlots::none(0);
         self.live = None;
         self.next = 0;

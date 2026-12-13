@@ -120,7 +120,6 @@ impl Fixture {
         }
     }
 
-    /// The admission request for this recipe: its root and the request frame.
     pub fn request(&self) -> (ContentHash, Vec<u8>) {
         let bytes = self.recipe.encode();
         let root = Recipe::hash(&bytes);
@@ -130,7 +129,6 @@ impl Fixture {
         (root, frame)
     }
 
-    /// The object frames answering `need`, ending with the final tag.
     pub fn objects(&self, need: &[ObjectKey]) -> Vec<u8> {
         let mut frames = Vec::new();
         for key in need {

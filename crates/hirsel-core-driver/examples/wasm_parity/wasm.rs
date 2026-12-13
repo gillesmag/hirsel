@@ -1,12 +1,13 @@
-//! The Wasm32 leg: the compute path (W3, W4, P5) through the compute ABI's
-//! `hc_*` exports. An entry takes its argument words as its wire input and
-//! returns its result words; a module the path refuses is a failure.
+//! The Wasm32 leg: the compute path through the compute ABI's `hc_*` exports.
+//! An entry takes its argument words as its wire input and returns its result
+//! words; a module the path refuses is a failure.
 //!
 //! Beside the outcome, each call compares what Eval's `Report` says about
 //! memory and cleanup: `used`, the root's live bytes once the call has
 //! returned or failed, less the result sequence the boundary holds; and
-//! `trace`, the ids of the resources whose cleanup started, in order. A skipped or leaked drop leaves bytes in `used`; a drop run twice
-//! repeats an id in `trace` (and refunds twice); a misordered one permutes it.
+//! `trace`, the ids of the resources whose cleanup started, in order. A skipped
+//! or leaked drop leaves bytes in `used`; a drop run twice repeats an id in
+//! `trace` (and refunds twice); a misordered one permutes it.
 use super::exec::{
     CallSpec, Cause, CauseSite, MAP_KEY_HI, MAP_KEY_LO, Outcome, describe_outcome, outcomes_match,
 };
@@ -24,8 +25,8 @@ use std::{
     sync::Mutex,
 };
 
-/// One call as G1 compares it: its outcome, and unless it stopped, the bytes
-/// it left used and its cleanup trace.
+/// One call's outcome, and unless it stopped, the bytes it left used and its
+/// cleanup trace.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Observed {
     pub outcome: Outcome,
@@ -34,7 +35,6 @@ pub struct Observed {
 }
 
 impl Observed {
-    /// A stop ends the run where it is, so only its kind is compared.
     fn new(outcome: Outcome, used: u64, trace: Vec<u64>) -> Self {
         match outcome {
             Outcome::Stopped(_) => Self {
@@ -56,7 +56,6 @@ impl Observed {
             && self.trace == other.trace
     }
 
-    /// As a `; run` line writes it: `OUTCOME | used N | trace a, b`.
     pub fn describe(&self) -> String {
         let trace: Vec<String> = self.trace.iter().map(u64::to_string).collect();
         format!(
@@ -68,7 +67,6 @@ impl Observed {
     }
 }
 
-/// Each call's outcome, `used` and `trace` on Eval.
 pub fn run_eval_observed(module: &IrModule, calls: &[CallSpec]) -> Vec<Observed> {
     calls
         .iter()
@@ -81,23 +79,21 @@ pub fn run_eval_observed(module: &IrModule, calls: &[CallSpec]) -> Vec<Observed>
         .collect()
 }
 
-/// What G1 exercised: the modules by whether they hold an F function and how
-/// the lowering took them, and over the modules it lowered, the instructions,
+/// The modules exercised by whether they hold an F function and how the
+/// lowering took them, and over the modules it lowered, the instructions,
 /// runtime operations, raises and outcomes their compared calls reached.
 #[derive(Default)]
 pub struct Census {
     pub modules: BTreeMap<String, usize>,
     pub insts: BTreeMap<String, usize>,
     pub outcomes: BTreeMap<String, usize>,
-    /// S4: D functions by their proven engine depth over the classifier's estimate.
+    /// D functions by their proven engine depth over the classifier's estimate.
     pub engine: BTreeMap<String, usize>,
-    /// The largest of those ratios and the function it was read on.
     pub engine_max: Option<(f64, String)>,
-    /// The largest proven depth less its estimate: the callee tail W2.3 omits.
+    /// The largest proven depth less its estimate.
     pub engine_gap: Option<(u64, String)>,
 }
 
-/// Bucket each D function's S2 depth against the W2.3 estimate.
 fn engine_census(module: &IrModule, lowered: &BTreeSet<FuncId>, depths: &[EngineDepth]) {
     let mut guard = CENSUS.lock().unwrap();
     let c = guard.get_or_insert_with(Census::default);
@@ -140,7 +136,6 @@ fn tally(map: &mut BTreeMap<String, usize>, key: String) {
     *map.entry(key).or_default() += 1;
 }
 
-/// The variant name of a `Debug` rendering.
 fn variant(debug: String) -> String {
     debug
         .split(|c: char| !c.is_alphanumeric() && c != '_')
@@ -149,8 +144,6 @@ fn variant(debug: String) -> String {
         .to_owned()
 }
 
-/// Census of one module: over a lowered one, only the functions the exports
-/// reach, which are the ones `compute::lowered` emits.
 fn census(
     module: &IrModule,
     result: &Result<(Vec<Observed>, BTreeSet<FuncId>), String>,
@@ -302,7 +295,6 @@ impl Hc {
         Ok((used, trace))
     }
 
-    /// Word `i` of the control record.
     fn control(&self, i: u32) -> Result<u32, Box<dyn Error>> {
         let mut word = [0u8; 4];
         self.memory
@@ -424,7 +416,6 @@ impl Hc {
     }
 }
 
-/// Each call as the Wasm32 leg observed it, or the path's refusal of the module.
 pub fn run_wasm_module(
     module: &IrModule,
     exports: &[Identity],
@@ -455,10 +446,8 @@ fn run_lowered(
     kit: &ComputeKit,
     profile: ComputeProfile,
 ) -> Result<(Vec<Observed>, BTreeSet<FuncId>), Box<dyn Error>> {
-    // The release build, whose partitions hold many bodies (P1), and every
-    // body in its own object, so each call between bodies crosses objects
-    // (P2, P4); built on one worker and on four, the bytes are the same (P6,
-    // G6), and both builds reach the same outcomes, `used` and trace.
+    // Compare the release build (multi-body partitions) against single-body
+    // objects across 1 and 4 workers for identical bytes and observations.
     let traced = ModuleBuild {
         trace: true,
         ..hirsel_core_driver::compute::module_build(hirsel_compiler_id::IDENTITY.0)

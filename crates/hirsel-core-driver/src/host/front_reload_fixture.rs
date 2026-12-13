@@ -134,7 +134,6 @@ fn hup_pending(pid: u32) -> bool {
     u64::from_str_radix(pending.trim(), 16).unwrap() & (1 << (libc::SIGHUP - 1)) != 0
 }
 
-/// Each listening socket the process holds, by FD number.
 fn listeners(pid: u32) -> BTreeMap<String, PathBuf> {
     let mut listening = HashSet::new();
     for table in ["net/tcp", "net/tcp6", "net/unix"] {
@@ -233,7 +232,6 @@ fn direct_front_coalesces_hup_and_retains_its_listeners() {
     assert_eq!(service.line(), "first");
     assert!(!service.hup_pending());
 
-    // The coordinator is processing the first wake and has no read in flight.
     service.marked_hup(2);
     for _ in 0..3 {
         service.signal(libc::SIGHUP);

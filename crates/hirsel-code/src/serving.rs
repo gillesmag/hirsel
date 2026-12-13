@@ -9,10 +9,8 @@ use std::sync::{Arc, Weak};
 #[path = "tests/serving.rs"]
 mod tests;
 
-/// A live serving installation's checked directory, as `install_place` built it.
 pub(crate) struct Place {
     recipe: ServingRecipe,
-    /// Class Install entry offset in the image's text.
     class_install: usize,
     bindings: Weak<Bindings>,
 }

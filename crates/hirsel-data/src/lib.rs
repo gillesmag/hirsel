@@ -174,7 +174,6 @@ pub struct Descriptor {
     types: Vec<Nominal>,
     #[serde(skip)]
     digest: String,
-    /// The compiler's plan and rule image of a hooked root a host reader runs.
     #[serde(skip)]
     validation: Option<std::sync::Arc<validate::Validation>>,
 }

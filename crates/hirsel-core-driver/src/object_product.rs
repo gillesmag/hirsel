@@ -26,7 +26,6 @@ impl AsRef<[u8]> for LinkBytes {
 }
 
 impl LinkBytes {
-    /// The bytes as a link member, without copying an entry read in place.
     pub(super) fn into_member(self) -> super::link_input::Member {
         match self {
             Self::Shared(bytes) => crate::store::Entry::Pending(bytes),
@@ -40,24 +39,14 @@ pub struct ObjectProduct {
     pub(crate) definitions: super::glue::Definitions,
     pub private_variants: usize,
     pub instance: Identity,
-    /// The key of the object's record; its coverage fragment is named from it.
     pub(crate) key: ContentHash,
     pub identity: ContentHash,
-    /// The store that holds the object and, for a coverage object, its map
-    /// fragment, which the link joins from here; none for an object held
-    /// outside every store.
     pub(crate) store: Option<Store>,
-    /// The object's read check (`Bare::check`).
     pub(crate) check: u64,
-    /// The bytes this request checked or wrote, which the link hands the
-    /// linker. None: a stored object named by a record, which the link reads
-    /// and checks.
     pub(crate) bytes: Option<std::sync::Arc<[u8]>>,
     pub(super) range: Option<LinkRange>,
     pub(super) staged_debug: Option<LinkRange>,
     pub debug: Option<std::sync::Arc<hirsel_core_ir::source::NativeDebug>>,
-    /// Stored debug rows: their store and blob. A link with debug lines
-    /// reads them when `debug` is not in hand.
     pub(crate) debug_record: Option<(Store, Bare)>,
     pub compiled: bool,
 }
@@ -68,7 +57,6 @@ impl ObjectProduct {
         instances
     }
 
-    /// A stored object named by a record this request did not write.
     pub(super) fn stored(
         instance: Identity,
         key: ContentHash,
@@ -113,7 +101,6 @@ impl ObjectProduct {
             compiled,
         }
     }
-    /// An object this request read and checked, or emitted and wrote.
     pub(super) fn held(
         (instance, key): (Identity, ContentHash),
         store: &Store,
@@ -132,8 +119,6 @@ impl ObjectProduct {
         product.debug_record = debug.map(|d| (store.clone(), d));
         product
     }
-    /// An object whose checked `bytes` this request holds, its debug rows
-    /// `debug` in hand.
     pub(crate) fn shared(
         (instance, key): (Identity, ContentHash),
         store: &Store,

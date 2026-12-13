@@ -53,7 +53,6 @@ mod profiles;
 pub use platform::PlatformPack;
 pub(crate) use prepared::{PreparedLibrary, PreparedObjects};
 
-/// The installed compiler's name in its prefix.
 const EXECUTABLE: &str = "hirsel";
 
 pub use hirsel_code_admission_host::registration::{Flavour, Observation, check_runtime_slot};
@@ -739,9 +738,6 @@ pub fn prebuild_release(
     Ok(())
 }
 
-/// Prebuild the installed std image's plain instances for a development
-/// request on `target`, through the check and emission that request
-/// runs, into the image's store.
 fn prebuild(
     compiler: hirsel_core_ids::CompilerIdentity,
     image: &std::sync::Arc<CoreImage>,
@@ -786,8 +782,6 @@ fn install_executable(root: &Path, consumer_compiler: Option<&Path>) -> io::Resu
     install_file(&bytes, &root.join(EXECUTABLE), 0o755)
 }
 
-/// Copy a shared library and every library it loads from its own directory
-/// or its search path into `directory`, under the names they are loaded by.
 fn install_libraries(library: &Path, directory: &Path) -> io::Result<()> {
     let name = library
         .file_name()
@@ -831,7 +825,6 @@ fn install_dependencies_from(source: &Path, installed: &Path, directory: &Path) 
     Ok(())
 }
 
-/// Write `bytes` at `path` atomically, unless the file already holds them.
 pub(crate) fn install_file(bytes: &[u8], path: &Path, mode: u32) -> io::Result<()> {
     if std::fs::read(path).is_ok_and(|existing| existing == bytes) {
         return Ok(());

@@ -20,7 +20,6 @@ impl FunctionEmitter<'_> {
             self.store_steps(&value, &counter);
         }
     }
-    /// `StepPaid`: spend `count` with no check. A `StepRoom` answer covers it.
     pub(in crate::core) fn step_paid(&mut self, count: &Value) {
         let counter = self.step_counter();
         let before = self.load_steps(&counter);
@@ -41,12 +40,10 @@ impl FunctionEmitter<'_> {
         let counted = self.cmp(Predicate::Sge, &Type::I64, count, &int(0));
         self.bin(Binary::And, &Type::I1, &counted, &fits)
     }
-    /// The `StepPaid` row: no results.
     pub(in crate::core) fn step_paid_row(&mut self, count: &Value) -> Vec<Value> {
         self.step_paid(count);
         vec![]
     }
-    /// The `StepRoom` row: its answer as a byte.
     pub(in crate::core) fn step_room_row(&mut self, count: &Value) -> Vec<Value> {
         let room = self.step_room(count);
         vec![self.zext(&Type::I1, &room, &Type::I8)]

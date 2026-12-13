@@ -213,7 +213,6 @@ fn dev_workspace_edit_sequence_matches_fresh_artifacts_and_linked_code() {
     fs::write(app.join("hirsel.hcfg"), r#"pkg_v1.Package(name: "local/app", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1, sources: [("main.hirsel", "main"), ("calc.hirsel", "calc")], dependencies: [("lib", Path(package: "local/lib", major: 1, path: "../dep", authority: []))], program: Some(Program(exports: Some([("total", Export(role: Publish, module: Some("calc"), function: "total"))]))))"#).unwrap();
     fs::write(dep.join("hirsel.hcfg"), r#"pkg_v1.Package(name: "local/lib", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1, sources: [("lib.hirsel", "lib")], dependencies: [])"#).unwrap();
 
-    // Fixed seed for the initial value and both replacement literals.
     let seed = 0x5e_ed_u64;
     let [base, main_delta, dep_delta] = [seed % 31, (seed >> 3) % 31 + 1, (seed >> 7) % 31 + 3];
     let main = concat!(

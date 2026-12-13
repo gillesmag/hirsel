@@ -2,8 +2,6 @@
 use super::*;
 use hirsel_core_ir::extent::ViewImports;
 
-/// The identity of the emitter a recipe's objects are made by under
-/// `options`, linking the runtime whose identity is `runtime`.
 pub(super) fn emitter(
     options: &NativeOptions,
     runtime: ContentHash,
@@ -23,8 +21,6 @@ pub(super) fn emitter(
     )
 }
 
-/// The key of a bound unit's object: every input of its emission. An
-/// installation's prebuild and a program's assembly both key by it.
 pub(super) fn unit_object_key(
     emitter: ContentHash,
     identity: &Identity,

@@ -1,4 +1,3 @@
-//! Recipe-driven storage and runtime memory operations.
 use super::*;
 use hirsel_core_layout::{FieldTy, Layout, Repr, TypeRef, field_size};
 
@@ -7,15 +6,12 @@ mod copy;
 mod fill;
 mod null_walk;
 
-/// A C argument the x86-64 ABI zero-extends.
 pub(super) fn zeroext(ty: Type, value: impl Into<Value>) -> CArg {
     (Parameter::extended(ty, Extension::Zero), value.into())
 }
 
-/// Where an allocation is charged, resolved to operands.
 pub(super) enum Payer {
     Current,
-    /// Like the block at this pointer (null charges the current limit).
     Region(Value),
 }
 
@@ -73,15 +69,10 @@ pub(super) enum At {
     Env(TypeId),
     PtrVal(PtId),
     Array(Box<FieldTy>, u64),
-    /// A carrier field (`Seq`, `Columns`, `Map`).
     Carrier(Box<FieldTy>),
-    /// Storage entered by `deref` on a carrier.
     Storage(Box<FieldTy>),
-    /// Region `r` of a multi-region carrier's storage (`Columns` or `Map`).
     StorageRegion(Box<FieldTy>, u32),
-    /// One entry `(meta, k, v)` of a `Map(k, v)`'s region 0.
     MapEntry(Box<FieldTy>, Box<FieldTy>),
-    /// A built-in 8-byte-word field (`FrozenBytes`): fields at `8 * f`.
     Words,
     Other,
 }
@@ -176,7 +167,7 @@ impl FunctionEmitter<'_> {
             }
         }
     }
-    /// FORM #113: the exclusive end of a typed len or capacity read's value,
+    /// The exclusive end of a typed len or capacity read's value,
     /// `seq_len_bound` of the element's logical size (MEM-24), when there is one.
     pub(super) fn seq_word_range(&self, address: AddressId) -> Option<u64> {
         let info = &self.body.addresses[address.index()];
@@ -378,8 +369,6 @@ impl FunctionEmitter<'_> {
     fn kind_at(&self, address: AddressId) -> At {
         self.walk(address, usize::MAX)
     }
-    /// The kind of `address`'s place after the first `last` steps of its own
-    /// address (all of its bases' steps).
     fn walk(&self, address: AddressId, last: usize) -> At {
         let top = address;
         let mut chain = Vec::new();

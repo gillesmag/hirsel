@@ -1,4 +1,3 @@
-//! LLVM text attributes for function signatures, declarations and calls.
 use super::*;
 
 pub(super) fn parameter(out: &mut String, p: &Parameter) {
@@ -28,7 +27,6 @@ pub(super) fn function_parameter(out: &mut String, p: &Parameter) {
         write!(out, " \"{TASK_CONTEXT_ATTRIBUTE}\"").unwrap();
     }
 }
-/// A call's attributes and metadata, after its argument list.
 pub(super) fn call_attrs(out: &mut String, attrs: &CallAttrs) {
     match attrs.inline {
         Inline::Default => {}

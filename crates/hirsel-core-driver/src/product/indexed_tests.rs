@@ -52,8 +52,6 @@ fn one_name_does_not_walk_unrelated_library_rows() {
             rows < 16,
             "{count} unrelated bodies demanded {rows} index rows"
         );
-        // A keyed row reads its slot, its two offsets and its bytes: each may
-        // straddle a page boundary, and none depends on the table's size.
         assert!(image.checked_index_pages() <= rows * 6);
         assert_eq!((image.decoded_bodies(), image.decoded_files()), (0, 0));
         assert!(

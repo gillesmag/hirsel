@@ -1,4 +1,4 @@
-//! D1, D2: the module's drop functions and the closing unit's direct dispatch.
+//! The module's drop functions and the closing unit's direct dispatch.
 //!
 //! The runtime's worklist (`drop.h`) runs every item kind but `TYPED` itself. A
 //! `TYPED` item names a number, and `hirsel_drop_dispatch` calls the one drop
@@ -8,8 +8,8 @@
 //! their functions drop element `index` of the range the item covers. A drop
 //! function reads guest memory, pushes items and returns; it never runs user
 //! code, so the worklist keeps constant stack. A type with a finalizer returns
-//! the hook's step entry (W6.2), and its fields drop after the hook, under a
-//! number of their own that follows the column rows.
+//! the hook's step entry, and its fields drop after the hook, under a number of
+//! their own that follows the column rows.
 
 use super::close::Unit;
 use super::dform::{self, Code};
@@ -17,7 +17,7 @@ use super::*;
 use hirsel_core_layout::{Encoding, FieldTy, Handle, TypeRef, compute_rt};
 
 /// `(i32 drop_frame, i32 address, i64 index, i64 limit) -> i32`, the hook to run
-/// next or 0 (D1).
+/// next or 0.
 fn drop_signature() -> FnSig {
     FnSig::plain(Type::I32, [Type::I32, Type::I32, Type::I64, Type::I64])
 }
@@ -40,7 +40,6 @@ fn intern<T: PartialEq + Clone>(list: &mut Vec<T>, x: &T) -> usize {
     })
 }
 
-/// What the module's drops, releases and environments can reach.
 #[derive(Default)]
 struct Plan {
     types: BTreeSet<TypeRef>,
@@ -52,9 +51,8 @@ struct Plan {
 }
 
 /// The rows of every `seq.truncate` that can reach a hook, in `hook_drops`
-/// order: each cuts as one range item of an element drop function (W6.2), and
-/// these lead the element numbers, so a partition names one from the
-/// classification alone.
+/// order: each cuts as one range item of an element drop function, and these
+/// lead the element numbers so a partition names one from classification alone.
 fn cut_rows(module: &Module, classes: &classify::Classification) -> Vec<FieldTy> {
     let mut rows = Vec::new();
     for &(f, i) in &classes.hook_drops {
@@ -105,8 +103,8 @@ impl Plan {
         if !needs_drop(module, recipes, TypeId(t.0)) || !self.types.insert(t) {
             return Ok(());
         }
-        // W6.3: a hook is reached only through the frame protocol; the
-        // classification makes every drop that can reach one a transfer.
+        // A hook is reached only through the frame protocol; classification
+        // makes every drop that can reach one a transfer.
         if module.types[t.index()].finalizer.is_some() && recipes[t.index()].drop.is_some() {
             self.finalized.push(t);
         }
@@ -201,7 +199,6 @@ impl Plan {
     }
 }
 
-/// The plan and the number space it is emitted in.
 struct Drops<'a> {
     input: &'a Input<'a>,
     frame: &'a dform::Plan,
@@ -229,7 +226,6 @@ impl Drops<'_> {
             .0
     }
 
-    /// Every drop function, by number.
     fn numbers(&self) -> Vec<u64> {
         let plan = &self.plan;
         plan.types
@@ -242,7 +238,7 @@ impl Drops<'_> {
             .collect()
     }
 
-    /// W9 in a drop function: stops unless `n` bytes at `p` lie in memory.
+    /// Stops unless `n` bytes at `p` lie in memory.
     fn within(&self, c: &mut Code<'_>, p: &Value, n: u64) {
         let ok = Label::new("in", c.counter());
         let mem = self.mem();
@@ -312,7 +308,6 @@ impl Drops<'_> {
         }
     }
 
-    /// Pushes the item that drops `field` at `at`, if any.
     fn push_field(&self, c: &mut Code<'_>, field: &FieldTy, at: &Value) -> Lower<()> {
         let (types, recipes) = (&self.input.module.types, self.input.recipes);
         let plan = &self.plan;
@@ -425,9 +420,9 @@ impl Drops<'_> {
         Ok(())
     }
 
-    /// A finalized value's end (W6.2): its fields drop after the hook, which
-    /// runs next on `value` with the resource's grant as payer, as the
-    /// worklist's `DROP_FIELDS` item does.
+    /// A finalized value's end: its fields drop after the hook, which runs next
+    /// on `value` with the resource's grant as payer, as the worklist's
+    /// `DROP_FIELDS` item does.
     fn hook(
         &self,
         c: &mut Code<'_>,
@@ -495,7 +490,6 @@ impl Drops<'_> {
         c.block(after);
     }
 
-    /// The body of drop function `number`, from its address parameter.
     fn body(&self, c: &mut Code<'_>, number: u64) -> Lower<()> {
         let module = self.input.module;
         let at = c.coerce(&Local::Param(1).into(), &Type::I32, &Type::I64);
@@ -577,8 +571,7 @@ fn attrs() -> FnAttrs {
 }
 
 /// Every drop function of the module and `hirsel_drop_dispatch`, a switch over
-/// their numbers that calls each directly (D1). A number with no function
-/// returns 0.
+/// their numbers that calls each directly. A number with no function returns 0.
 pub(super) fn dispatch(
     input: &Input<'_>,
     frame: &dform::Plan,

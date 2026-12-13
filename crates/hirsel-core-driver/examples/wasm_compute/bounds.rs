@@ -1,12 +1,12 @@
 use super::{ComputeKit, Error, PROFILE, Raw, link};
 use hirsel_core_ir::{Identity, text, wf};
 
-/// W9 law: one test covers a run of accesses at constant offsets from one
-/// root, and stops exactly where the per-access tests would. Every pair here
-/// covers `[p, p + 16)` of a memory of `PROFILE.memory_pages` pages, so by the
-/// spec's bounds semantics `p = mem - 16` fits and `p = mem - 15` stops
-/// (status 2). A division that fails between the two accesses ends the run:
-/// its failure (status 1) comes before the later access's stop.
+/// One test covers a run of accesses at constant offsets from one root, and
+/// stops exactly where the per-access tests would. Every pair here covers
+/// `[p, p + 16)` of a memory of `PROFILE.memory_pages` pages, so by the spec's
+/// bounds semantics `p = mem - 16` fits and `p = mem - 15` stops (status 2).
+/// A division that fails between the two accesses ends the run: its failure
+/// (status 1) comes before the later access's stop.
 pub(super) fn check(kit: &ComputeKit) -> Result<(), Box<dyn Error>> {
     let source = "core v1
 type t0 = own \"Pair\" { x: u64, y: u64 }
@@ -64,7 +64,6 @@ b0(v0: ptr, v1: u64):
     let mem = u64::from(PROFILE.memory_pages) * 65536;
     let mut calls = 0;
     for (root, name) in ["stored", "read", "divided"].into_iter().enumerate() {
-        // (p, word, status): a call that ends returns `word`.
         let mut cases = vec![
             (mem - 16, 7, 0),
             (mem - 15, 7, 2),
@@ -73,7 +72,6 @@ b0(v0: ptr, v1: u64):
             (u64::from(u32::MAX) - 7, 7, 2),
         ];
         if name == "divided" {
-            // The first word fits and the second does not.
             cases.push((mem - 12, 0, 1));
             cases.push((mem - 12, 7, 2));
         }

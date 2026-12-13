@@ -128,12 +128,9 @@ fn serving_executor(place: bool, plan: &hirsel_core_net::LaunchPlan) -> ServingE
 #[path = "place_image/executor_laws.rs"]
 mod executor_laws;
 
-/// The executor a served release runs in.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ServingExecutor {
-    /// Its own OS process.
     Dedicated(&'static str),
-    /// An Execution in a pack host shared with other Places.
     Packed,
 }
 

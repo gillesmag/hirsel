@@ -1,9 +1,7 @@
-//! Admission of releases the `hirsel build` command publishes, oracled by their source.
 use super::*;
 use hirsel_core_ids::launch::GrantKind;
 use hirsel_native_fixtures::process::{harness, request_command_at, tape_request_output};
 
-/// Publishes the package in `dir` to `dir/code` with `extra` build flags.
 fn publish(dir: &Path, extra: &[&str]) -> (Option<i32>, String, String) {
     let libraries = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../core")
@@ -30,7 +28,6 @@ fn publish(dir: &Path, extra: &[&str]) -> (Option<i32>, String, String) {
     tape_request_output(request)
 }
 
-/// Publishes the package in `dir`, admits its release and reads its recipe.
 fn admitted<T>(dir: &Path, extra: &[&str], read: impl FnOnce(&Recipe) -> T) -> T {
     let (status, stdout, stderr) = publish(dir, extra);
     assert_eq!(status, Some(0), "{stdout}\n{stderr}");
@@ -53,8 +50,6 @@ fn release_requires_a_root_limit_and_development_defaults() {
     .unwrap();
     let (status, stdout, stderr) = publish(dir.path(), &["--release"]);
     assert_eq!(status, Some(2), "{stdout}\n{stderr}");
-    // Oracle: launch-settings.md `build.root_limit` (required for release, development default
-    // 67108864) and hcfg.md's `Build.root_limit`, the two spellings admitted below.
     assert_eq!(
         stderr,
         "hirsel: build.root_limit is required for release builds\n  \
@@ -74,9 +69,6 @@ fn release_requires_a_root_limit_and_development_defaults() {
     assert_eq!(root_limit(&["--release"]), 2_097_152);
 }
 
-// CAP-4: every grant kind admits when the entry parameter is its type, whatever
-// that type's carriage: `Secret` is a resource, passed by address, beside the
-// capability words. Oracle: the entry signature.
 #[test]
 fn launch_grants_admit_every_entry_parameter_carriage() {
     let dir = tempfile::tempdir().unwrap();

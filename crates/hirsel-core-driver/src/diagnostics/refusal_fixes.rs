@@ -124,7 +124,6 @@ impl<'a> FixContext<'a> {
         })
     }
 
-    /// Return the root-to-node path for the deepest node matching `span`.
     pub(super) fn path_to_span(&self, span: Span) -> Option<Vec<NodeId>> {
         let mut path = Vec::new();
         self.find_span(self.item.root, span, &mut path)
@@ -149,7 +148,6 @@ impl<'a> FixContext<'a> {
         false
     }
 
-    /// Find the deepest node whose span encloses `span`.
     pub(super) fn enclosing_path(&self, span: Span) -> Vec<NodeId> {
         let mut path = Vec::new();
         self.collect_enclosing(self.item.root, span, &mut path);
@@ -254,8 +252,6 @@ impl<'a> FixContext<'a> {
         is_type_kind(self.node_kind(ty)).then(|| self.slice(self.node_span(ty)))?
     }
 
-    /// Resolve the written type of a place expression (e.g. `s` or `m.items`)
-    /// using declarations in the current item and same-file record definitions.
     pub(super) fn place_written_type(&self, node: NodeId) -> Option<&'a str> {
         match self.node_kind(node) {
             NodeKind::Path => {
@@ -321,8 +317,6 @@ impl<'a> FixContext<'a> {
         None
     }
 
-    // ---- 4. CAP-1: missing capability argument ----
-
     fn cap1_fixes(&self) -> Vec<Fix> {
         let Some(RefusalDetail::MissingCapability { capability }) = self.refusal.detail.as_deref()
         else {
@@ -372,8 +366,6 @@ impl<'a> FixContext<'a> {
             self.insert(call_insert_pos, text)
         };
 
-        // If the enclosing function already has a parameter of this capability type,
-        // pass that parameter directly instead of adding a duplicate one.
         if let Some(existing) = self.existing_param_of_type(params_node, cap_type) {
             return vec![self.fix(Applicability::Maybe, vec![call_arg_edit(existing)])];
         }
@@ -513,8 +505,6 @@ impl<'a> FixContext<'a> {
         }
     }
 
-    // ---- 5. LANG-11: untyped integer / float literals ----
-
     fn lang11_fixes(&self) -> Vec<Fix> {
         match self.refusal.detail.as_deref() {
             Some(RefusalDetail::MissingArguments { parameters }) => {
@@ -539,8 +529,6 @@ impl<'a> FixContext<'a> {
             return Vec::new();
         };
 
-        // Check whether the refused literal (or its enclosing `-lit`) is the direct
-        // initializer of an untyped `let` / `let mut` binding.
         if let Some((pat, bound_name)) = self.enclosing_untyped_let(&path) {
             let ret_hint = bound_name.and_then(|name| self.tail_return_scalar_hint(name, flavor));
             let types = literal_type_candidates(flavor, ret_hint);
@@ -560,7 +548,6 @@ impl<'a> FixContext<'a> {
                 .collect();
         }
 
-        // Otherwise, suffix the literal token directly (`7` -> `7u64`, `3.14` -> `3.14f64`).
         let lit_span = self.node_span(lit_node);
         let types = literal_type_candidates(flavor, None);
         types
@@ -610,8 +597,6 @@ impl<'a> FixContext<'a> {
         }
     }
 
-    /// If `path` ends at the direct initializer (or unary `-` / binary operand of it)
-    /// of an untyped `let` / `let mut` with a simple binder pattern, return `(pat, name)`.
     fn enclosing_untyped_let(&self, path: &[NodeId]) -> Option<(NodeId, Option<&'a str>)> {
         let mut idx = path.len() - 1;
         while idx > 0 {
@@ -654,8 +639,6 @@ impl<'a> FixContext<'a> {
         None
     }
 
-    /// If `name` is returned directly as the enclosing function's tail expression
-    /// and the function's return type is a compatible numeric scalar, return it.
     fn tail_return_scalar_hint(&self, name: &str, flavor: LiteralFlavor) -> Option<&'a str> {
         if self.node_kind(self.item.root) != NodeKind::Function {
             return None;
@@ -697,8 +680,6 @@ impl<'a> FixContext<'a> {
             .then_some(ty_text)
     }
 
-    // ---- LANG-12: an open type parameter of the callee ----
-
     fn lang12_fixes(&self) -> Vec<Fix> {
         let (at, text) = match self.refusal.detail.as_deref() {
             Some(RefusalDetail::BindingType(ty)) => {
@@ -730,8 +711,6 @@ impl<'a> FixContext<'a> {
         vec![self.single_fix(Applicability::Maybe, Span { start: at, end: at }, text)]
     }
 
-    // ---- LANG-21: a narrower second integer operand ----
-
     fn lang21_fixes(&self) -> Vec<Fix> {
         let Some(RefusalDetail::WidenOperand { operand }) = self.refusal.detail.as_deref() else {
             return Vec::new();
@@ -745,9 +724,6 @@ impl<'a> FixContext<'a> {
         )]
     }
 
-    // ---- LANG-17: `mut` in a `let` pattern ----
-
-    /// `let (mut a, mut b) = pair()`: bind fresh names, then declare `let mut a = a0`.
     fn lang17_fixes(&self) -> Vec<Fix> {
         if !matches!(
             self.refusal.detail.as_deref(),

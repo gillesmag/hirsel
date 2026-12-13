@@ -437,7 +437,6 @@ impl PerfGroup {
         Ok(self.sorter.advance(watermark, done))
     }
 
-    /// Wait up to 10 ms for drained records.
     pub(crate) fn wait(&self) -> io::Result<()> {
         let state = lock(&self.backlog.state);
         if state.records.is_empty() && state.error.is_none() {

@@ -45,10 +45,8 @@ fn tail_key(
 /// program after generation; until then nothing more is loaded or kept.
 struct SharedParts<'a, G> {
     generator: &'a G,
-    /// The digest of a coverage unit's map fragment ([`part_key`]).
     coverage: Option<ContentHash>,
     shared: &'a Store,
-    /// The remote cache a part this host lacks is read from.
     remote: Option<&'a crate::remote::Remote>,
     spool: &'a Spool,
     stage_failure: &'a mut Option<NativeStop>,
@@ -154,7 +152,6 @@ impl<G: serde::Serialize> hirsel_llvm_lazy::Held for SharedParts<'_, G> {
         }
     }
 
-    /// A test that collects tail fixtures replays each tail from its input.
     #[cfg(any(test, feature = "native-test-fixtures"))]
     fn witness(&self) -> bool {
         TAIL_FIXTURES.with(|fixtures| fixtures.borrow().is_some())
@@ -200,8 +197,6 @@ impl<G> SharedParts<'_, G> {
     }
 }
 
-/// The release unit's record: its parts' keys in link order. A program whose
-/// module cannot be cut is one part.
 #[derive(Serialize, Deserialize)]
 pub(super) struct Parts {
     pub(super) schema: u32,
@@ -241,10 +236,8 @@ impl Held {
     }
 }
 
-/// Where a release program's parts are generated and kept.
 pub(super) struct Generation<'a, G> {
     pub(super) generator: &'a G,
-    /// The digest of a coverage unit's map fragment ([`part_key`]).
     pub(super) coverage: Option<ContentHash>,
     pub(super) fragment: Option<hirsel_core_ir::coverage::Fragment>,
     pub(super) shared: &'a Store,
@@ -253,9 +246,6 @@ pub(super) struct Generation<'a, G> {
 }
 
 impl<G: serde::Serialize> Generation<'_, G> {
-    /// Generate `program`'s parts, each the store holds reused, and publish
-    /// each part generated. Returns its record, without sites, and its
-    /// objects in link order.
     pub(super) fn parts(
         &self,
         program: impl FnOnce(

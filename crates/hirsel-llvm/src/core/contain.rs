@@ -39,14 +39,12 @@ impl FunctionEmitter<'_> {
             self.store(&Type::I64, &int(0), &CREDIT.into(), 8);
         }
     }
-    /// For a fused enter's later row: what its first row made.
     pub(super) fn entered_by_first(&mut self) -> (Value, Value) {
         (
             self.load(&Type::I64, &MADE.into(), 8),
             self.load(&Type::I64, &ROOM.into(), 8),
         )
     }
-    /// A row's `admitted` result from the count of enters made.
     pub(super) fn made(&mut self, test: Predicate, made: &Value, count: u64) -> Value {
         let yes = self.cmp(test, &Type::I64, made, &int(count));
         self.zext(&Type::I1, &yes, &Type::I8)

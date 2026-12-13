@@ -1,7 +1,5 @@
-//! Native LLVM module construction and shared cleanup objects.
 use super::*;
 
-/// Lower one owned unit directly into a native module of `context`.
 #[cfg(hirsel_lazy_core)]
 pub(crate) fn emit_native_module_in_context(
     module: &Module,

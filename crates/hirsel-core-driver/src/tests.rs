@@ -94,18 +94,6 @@ fn runner_describe_launch_is_bounded_and_precedes_serve() {
     assert_eq!(ordinary.outcome, eval::Outcome::Returned(vec![71]));
     assert!(ordinary.stdout.is_empty());
 }
-/// A body record runs like the checked body, and every product's module hash
-/// is the `hirsel.core-ir.v1` hash of its module's whole serialization: fresh, reopened from
-/// the store, demanded from an image, and the helper for modules no record
-/// carries, with a scratch buffer left holding another module's bytes.
-/// A body record is a head entry (the head and its module's hash) and an IR
-/// entry (the module, then its debug rows) under the body's address, the
-/// digest of the head entry. Oracles: `ContentHash::of_parts` over the
-/// hand-built head entry and the IR alone. Bugs: an address over the debug
-/// rows would rename a body whenever its rows change; a damaged IR entry
-/// served behind a valid head would hand a check the wrong module; a body
-/// read taking an ordinary record, or an ordinary read a body, would decode
-/// one kind as the other.
 #[test]
 fn a_body_record_reads_back_only_whole() {
     let dir = tempfile::tempdir().unwrap();
@@ -172,7 +160,6 @@ fn refused_body_is_published_and_unreached_demand_is_explicit() {
             .contains("outside reached")
     );
 }
-/// The root a store publishes.
 fn published(store: &Path) -> ContentHash {
     Store::cas(store)
         .unwrap()
@@ -185,8 +172,6 @@ fn published(store: &Path) -> ContentHash {
 fn signature_edits_recheck_readers_and_leave_independent_bodies() {
     let dir = tempfile::tempdir().unwrap();
     let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);
-    // `outer` reads only `caller`'s signature, which a body name of `caller`
-    // does not enter, wherever `caller` sits in the file.
     let a = "fn callee() -> u64 { 1 }\nfn caller() -> u64 { callee() }\nfn independent() -> u64 { 42 }\nfn outer() -> u64 { caller() }\n";
     driver
         .check(request(a, dir.path()), &mut Meter::new(false))
@@ -209,12 +194,6 @@ fn signature_edits_recheck_readers_and_leave_independent_bodies() {
         encode(&reused.diagnostics).unwrap()
     );
 }
-/// A duplicate definition (LANG-7) checked against a store that holds its
-/// copies reports what a fresh store reports. The copies share one name,
-/// whose key hashes one copy's text, so none is a hit; the path's product is
-/// the last copy's. Found as a panic framing a stored hit that replaced the
-/// fresh copy before it (the second pair); the third pair's type refusal was
-/// lost to a hit under the other copy's text.
 #[test]
 fn a_duplicate_definition_over_a_stored_copy_reports_as_fresh() {
     for (stored, duplicate) in [
@@ -315,8 +294,6 @@ fn damaged_disk_results_recompute() {
         .check(request(source, dir.path()), &mut Meter::new(false))
         .unwrap();
     let store = Store::cas(&dir.path().join("store")).unwrap();
-    // The body record is the result; its key pointer would answer a damaged
-    // index root alone.
     let index = check_index::ProgramIndex::open(&store).unwrap();
     let record = index.rows().next().unwrap().1.body;
     assert!(store.damage(HEAD, record, |b| *b = b"damaged".to_vec()));
@@ -418,8 +395,6 @@ fn image_signature_use_skips_source_and_body_decoding() {
     );
     assert_eq!(names(&checked), ["caller"]);
     assert_eq!((opened.decoded_files(), opened.decoded_bodies()), (0, 0));
-    // The caller's key reads the installed signatures it names: an image
-    // header edit changes it and an image body edit does not.
     let caller_signatures = |library: &str| {
         let lib = tempfile::tempdir().unwrap();
         let (_, image) = Driver::new(hirsel_compiler_id::IDENTITY)
@@ -467,7 +442,6 @@ fn image_signature_use_skips_source_and_body_decoding() {
         sources.files[source.file as usize].text,
         "pub type Number = u64\npub fn answer() -> Number { 42 }\n"
     );
-    // The executable names the file by its module and basename, not by where it was read.
     assert_eq!(
         sources.files[source.file as usize].path,
         "@toolchain/core@1/@module/lib/main.hirsel"
@@ -489,7 +463,6 @@ fn image_signature_use_skips_source_and_body_decoding() {
 }
 #[test]
 fn corrupt_unused_image_body_is_a_miss_on_demand_only() {
-    // The whole record, then only its module part under a valid address.
     for damage in ["record", "module part"] {
         let dir = tempfile::tempdir().unwrap();
         let (_, image) = Driver::new(hirsel_compiler_id::IDENTITY)
@@ -517,8 +490,6 @@ fn corrupt_unused_image_body_is_a_miss_on_demand_only() {
             .check(req, &mut Meter::new(false))
             .unwrap();
         assert!(checked.accepted(), "{:?}", checked.diagnostics);
-        // A demand reads the head alone: damage behind it refuses the first
-        // read of the module, names the record and removes it.
         let error = match opened.demand(&answer) {
             Err(e) => e.to_string(),
             Ok(body) => {
@@ -568,9 +539,6 @@ fn refused_library_never_publishes_an_image() {
     );
 }
 
-/// A request given an image declares over the image's declarations whether
-/// its program reads them or not (OPTION-L L2), so a damaged declaration
-/// section refuses both, never answers over a silently missing library.
 #[test]
 fn a_damaged_image_declaration_section_refuses_every_request_given_the_image() {
     let dir = tempfile::tempdir().unwrap();
@@ -621,7 +589,6 @@ fn a_damaged_section_page_refuses_the_request_and_names_the_image() {
         hirsel_core_ids::published::decode_row(&store.get(root.sections).unwrap().unwrap())
             .unwrap();
     for page in &sections.pages {
-        // One payload byte, its row check failing.
         assert!(store.damage(RECORD, *page, |b| *b.last_mut().unwrap() ^= 1));
     }
     let opened = CoreImage::open(hirsel_compiler_id::IDENTITY, &dir.path().join("store"))
@@ -712,8 +679,6 @@ fn generic_templates_survive_disk_reuse_and_materialize_the_call_closure() {
         .unwrap();
         assert!(!object.bytes.is_empty());
     }
-    // T remains potentially owned in the once-checked body. Its placeholder
-    // must retain cleanup even when no particular instantiation has been requested.
     let discard = cached
         .demand(&DefPath::from_full("app@1/main/discard").unwrap())
         .unwrap();
@@ -914,8 +879,6 @@ fn nested_cost_views_exclude_bookkeeping_without_double_counting() {
     }
     let profile = finish();
     let row = |name: &str| profile.rows.iter().find(|r| r.name == name).unwrap();
-    // Six event boundaries, each with ten instructions of bookkeeping and ten
-    // of compiler work. Only same-view descendants reduce self cost.
     assert_eq!((row("body").inclusive, row("body").exclusive), (50, 40));
     assert_eq!((row("layout").inclusive, row("layout").exclusive), (10, 10));
     assert_eq!((row("call").inclusive, row("call").exclusive), (30, 30));
@@ -1112,8 +1075,6 @@ fn copied_indexed_image_reads_its_live_store() {
             .unwrap()
             .unwrap()
     };
-    // Another open of the same image, dropped or left without its store, never
-    // reaches a cold open's reads.
     let (first, spare) = (open(&original.store_root()), copy("spare"));
     drop(open(&spare));
     assert!(reads(&first));
@@ -1121,7 +1082,6 @@ fn copied_indexed_image_reads_its_live_store() {
     std::fs::remove_dir_all(&spare).unwrap();
     assert!(reads(&first));
     drop(second);
-    // And a copy reads its own store, not the one it was copied from.
     let reopened = open(&copy("copied"));
     std::fs::remove_dir_all(original.store_root()).unwrap();
     assert!(reads(&reopened));
@@ -1198,7 +1158,6 @@ fn prog4_source_std_excludes_contract_directory() {
             2 * usize::from(expected_tests == 0)
         );
     }
-    // A marker on a library source must never hide a real source refusal.
     std::fs::write(
         &library,
         "// test-of: std.probe\npub fn answer() -> u64 { true }\n",
@@ -1216,8 +1175,6 @@ fn prog4_source_std_excludes_contract_directory() {
     );
 }
 
-/// Sources of a small program over four modules: a shared helper, a mutually
-/// recursive pair, the edited module and an independent reader of the helper.
 fn program_sources(kind: &str) -> [(&'static str, String); 4] {
     let helper = "pub fn config(x: u64) -> u64 { x }\npub fn checksum(x: u64) -> u64 { x + 1 }\npub type Settings { n: u64 }\n";
     let shapes = "pub type Even = Zero | Next(Box[Odd])\npub type Odd = One(Box[Even])\npub fn depth(e: Even) -> u64 { 0 }\npub fn top(o: Odd) -> u64 { 1 }\n";
@@ -1283,9 +1240,6 @@ fn program_request(kind: &str, dir: &Path, store: &Path) -> CheckRequest {
     }
     req
 }
-/// §2d edit-kind gate. Law: an incremental build publishes the root of a
-/// fresh build of the same sources: the same rows and file records, and no
-/// row for a path the edit took away. Oracle: the fresh build.
 #[test]
 fn edit_kinds_publish_the_fresh_build() {
     for kind in [
@@ -1346,10 +1300,6 @@ fn edit_kinds_publish_the_fresh_build() {
                 "{kind}: file record {module:?}"
             );
         }
-        // Hand-derived fan-out. A signature edit of `helper.config` rechecks
-        // config and its four readers. Trivia before an item changes only its
-        // file record, as does trivia after its last token; trivia inside an
-        // item changes its key.
         let (rechecked, files): (&[&str], usize) = match kind {
             "body" | "import" | "body_blank" => (&["dispatch"], 1),
             "comment" | "between" | "trailing" | "same_line_comment" | "whitespace" => (&[], 1),
@@ -1361,7 +1311,6 @@ fn edit_kinds_publish_the_fresh_build() {
             _ => unreachable!(),
         };
         assert_eq!(names(&built), rechecked, "{kind}: rechecked");
-        // The paths the edit took away: their rows leave their leaves.
         let removed: Vec<DefPath> = base
             .definitions
             .keys()
@@ -1373,11 +1322,6 @@ fn edit_kinds_publish_the_fresh_build() {
             usize::from(matches!(kind, "remove" | "rename")),
             "{kind}: removed"
         );
-        // Every write the request made. With under 48 rows the trie is the
-        // root over one leaf per first nibble of H(path): each changed row
-        // rewrites its leaf. Records: the rechecked bodies, the changed file
-        // records, those leaves and the root, then each rechecked body's key
-        // pointer; then the selection. Nothing is synced (`store`).
         let leaves: std::collections::BTreeSet<u8> = built
             .rechecked
             .iter()
@@ -1398,11 +1342,6 @@ fn edit_kinds_publish_the_fresh_build() {
     }
 }
 
-/// §2g record cases. Law: a damaged record, or a record of another toolchain,
-/// is a miss and a rebuild whose publication equals a fresh build's; never a
-/// different product. Oracle: a fresh build of the same sources in a new store.
-/// The store is never synced, so a power loss can leave any record a live
-/// selection names short, zero-filled or missing: each is such a miss.
 #[test]
 fn damaged_and_foreign_records_rebuild_the_fresh_publication() {
     let fresh_dir = tempfile::tempdir().unwrap();
@@ -1450,9 +1389,6 @@ fn damaged_and_foreign_records_rebuild_the_fresh_publication() {
         let pointer = |p: &DefPath| check_index::key_pointer(p, index.live(p).unwrap().0).unwrap();
         let half = |b: &mut Vec<u8>| b.truncate(b.len() / 2);
         let zeros = |b: &mut Vec<u8>| b.fill(0);
-        // A row the index no longer yields is found by its key pointer, which
-        // names a record whose own path and key are checked: damage to the
-        // index alone rechecks nothing (README, d3428ec4).
         let expect: Vec<&str> = match case {
             "torn root" => {
                 assert!(store.damage(RECORD, base.root, half));
@@ -1463,10 +1399,7 @@ fn damaged_and_foreign_records_rebuild_the_fresh_publication() {
                 vec!["dispatch"]
             }
             "truncated leaf" => {
-                // The leaf holding dispatch's row, cut to fewer rows under its
-                // old check: a decodable leaf the read refuses.
                 let leaf_of = |bytes: &[u8]| {
-                    // Node::Leaf is the second variant of the node encoding.
                     (bytes.len() > 4 && bytes[..4] == [1, 0, 0, 0])
                         .then(|| decode::<Vec<(DefPath, check_index::Row)>>(&bytes[4..]))
                         .flatten()
@@ -1486,7 +1419,6 @@ fn damaged_and_foreign_records_rebuild_the_fresh_publication() {
                     bytes.truncate(4);
                     bytes.extend(encode(&rows).unwrap());
                 }));
-                // Every row below a damaged node misses the index.
                 vec![]
             }
             "swapped body records" => {
@@ -1496,7 +1428,6 @@ fn damaged_and_foreign_records_rebuild_the_fresh_publication() {
                 }
                 vec!["dispatch"]
             }
-            // A head byte, under a check that passes.
             "corrupted body payload, valid envelope" => {
                 assert!(store.forge(HEAD, body(&dispatch), |b| b[0] ^= 1));
                 vec!["dispatch"]
@@ -1536,7 +1467,6 @@ fn damaged_and_foreign_records_rebuild_the_fresh_publication() {
                 store.forget(RECORD, base.root);
                 vec!["dispatch"]
             }
-            // A well-formed pointer must still name the record of its own path.
             "missing root, key pointer to another path's record" => {
                 store
                     .put_keyed(pointer(&dispatch), &index.live(&main).unwrap().1.0)
@@ -1544,8 +1474,6 @@ fn damaged_and_foreign_records_rebuild_the_fresh_publication() {
                 store.forget(RECORD, base.root);
                 vec!["dispatch"]
             }
-            // Valid body records referenced in each other's places: a body
-            // record must name the path and key of the row that cites it.
             "body records under each other's rows" => {
                 let dispatch_body = index.live(&dispatch).unwrap().1;
                 let main_body = index.live(&main).unwrap().1;
@@ -1569,8 +1497,6 @@ fn damaged_and_foreign_records_rebuild_the_fresh_publication() {
             published(&fresh_dir.path().join("store")),
             "{case}"
         );
-        // Key pointers answer a damaged index, so the repair is the index
-        // itself: it reads back every row of the fresh publication.
         let repaired = check_index::ProgramIndex::open(&Store::cas(&path).unwrap()).unwrap();
         let fresh_index =
             check_index::ProgramIndex::open(&Store::cas(&fresh_dir.path().join("store")).unwrap())
@@ -1600,8 +1526,6 @@ fn damaged_and_foreign_records_rebuild_the_fresh_publication() {
 
 include!("reached_closure_laws.rs");
 
-/// One module per file; `pkg/m` puts module `m` in package `pkg`, which the
-/// app package depends on.
 fn modules_request(files: &[(&str, &str)], dir: &Path, store: &Path) -> CheckRequest {
     let mut req = request("", dir);
     req.store = store.to_owned();
@@ -1725,18 +1649,6 @@ fn legal() -> u64 {
     assert!(product.instances([legal], Limit::fixed(8)).is_ok());
 }
 
-/// Attack 960's resolution counterexamples 1 and 6, and attack 979's H1 both
-/// ways and across a package, as edit-kind cases. Law: after an edit, an
-/// incremental build reports the diagnostics, holds the products and publishes
-/// the root of a fresh build of the same sources. Oracle: the fresh build. Red
-/// before an unresolved body stopped recording the resolver's refusals: its
-/// record kept the foreign type's old span. Red before a header's digest
-/// covered its item's parse failure: a callee whose body fails to parse has an
-/// unresolved header, so its caller halts, and that halted record was reused
-/// once the body parsed (979 H1), or the caller's whole record once it stopped.
-/// Red on a body key reused from its record when only the body's own source
-/// and the resolved targets are compared (B2): a variant added to a file the
-/// body does not name takes over its construction, a new candidate.
 #[test]
 fn resolution_edges_rebuild_like_fresh() {
     let cases: [(&str, &[(&str, &str)], &[(&str, &str)]); 7] = [
@@ -1866,7 +1778,6 @@ fn resolution_edges_rebuild_like_fresh() {
 
 include!("program_inputs_law.rs");
 
-/// Copies `shipped`'s `core` and `std` trees to `copy`, each source text through `edit`.
 fn copy_libraries(shipped: &Path, copy: &Path, edit: &dyn Fn(String) -> String) {
     let mut pending = vec![PathBuf::from("core"), PathBuf::from("std")];
     while let Some(at) = pending.pop() {
@@ -1886,13 +1797,6 @@ fn copy_libraries(shipped: &Path, copy: &Path, edit: &dyn Fn(String) -> String) 
     }
 }
 
-/// A body whose lowering calls a core helper by a path it builds (list growth)
-/// is rechecked when that helper's header moves; here the helper is
-/// renamed away, so lowering no longer finds it. The sets are read off the
-/// lowering by hand, not from the key's table: `list.push` calls `grow`
-/// (body/lists.rs `list_push`); `reserve` at a fresh amount, `append`, `fill`
-/// and String's `push` and `reserve` call `grow_by` (`list_reserve_shared`).
-/// A body that calls neither is never rechecked (cx-reuse-key-refs-1726).
 #[test]
 fn renamed_lowering_helpers_recheck_the_bodies_that_lower_through_them() {
     const APP: &str = "\
@@ -1939,7 +1843,6 @@ fn reserve_string(mut s: String, n: u64) { string.reserve(mut s, n) }
     for (module, helper, readers) in cases {
         let file = root.join("core").join(format!("{module}.hirsel"));
         let text = std::fs::read_to_string(&file).unwrap();
-        // Every use of the name as a whole word: its definition and its calls.
         let (mut renamed, mut copied) = (String::new(), 0);
         for (at, _) in text.match_indices(helper) {
             let end = at + helper.len();
@@ -1973,18 +1876,7 @@ fn reserve_string(mut s: String, n: u64) { string.reserve(mut s, n) }
     }
 }
 
-/// The `.hirsel` files under `dir` as modules named by their relative path;
-/// `tests/` modules only when `tests`. Core sources are signatures.
 use hirsel_driver_fixtures::{corpus_files, langarena_inputs};
-/// The edit-kind gate on the suite program. Law: after each edit, an
-/// incremental build reports the diagnostics, holds the products and
-/// publishes the fresh build's file records and live rows, tombstones the
-/// paths it took away, and rechecks the fan-out hand-derived from the
-/// source: an item's own text moves its body alone; a header moves every
-/// body that reads it (the direct callers of `helper.checksum_str`, found by
-/// reading the corpus); placement moves nothing; a clone hook moved, added or
-/// removed moves the hook and every body whose signatures reach its type. Attack 960's resolution cases run here suite-shaped, under the
-/// law alone, and so does a core field reorder of a type lowering builds unnamed.
 #[test]
 fn suite_edit_kinds_recheck_their_fan_out_and_publish_the_fresh_build() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -2011,8 +1903,6 @@ fn suite_edit_kinds_recheck_their_fan_out_and_publish_the_fresh_build() {
     }
     let helper = std::fs::read_to_string(arena.join("helper.hirsel")).unwrap();
     let prelude = std::fs::read_to_string(core.join("core.hirsel")).unwrap();
-    // `held.P` is a core type and `hooked` its clone hook, which core alone
-    // may declare (MEM-17); `probe_copies` clones a `P`.
     let held = "pub type P { value: u64 }\npub fn make(v: u64) -> P { P(value: v) }\npub fn value(p: P) -> u64 { p.value }\n";
     let hooked = |other: &str| {
         format!("{other}clone(p: held.P) {{ Ok(held.make(held.value(p) + 1u64)) }}\n")
@@ -2030,7 +1920,6 @@ fn suite_edit_kinds_recheck_their_fan_out_and_publish_the_fresh_build() {
             ("probe_copies.hirsel", Some(copies.into())),
         ]
     };
-    // A capacity refusal `bound` builds: the reader names no core type.
     let refused = "fn bounded() -> u64 { 7u64 }\npub fn refused() -> u64 {\n    let r = bound bytes 1152921504606846976u64 { bounded() }\n    match r {\n        Ok(_) => 1u64,\n        Error(c) => c.requested\n    }\n}\n";
     let edited = |from: &str, to: &str| {
         assert!(helper.contains(from), "{from}");
@@ -2039,8 +1928,6 @@ fn suite_edit_kinds_recheck_their_fan_out_and_publish_the_fresh_build() {
     let spare = format!("{helper}\npub fn spare() -> u32 {{ 0u32 }}\n");
     let probe_a = "type R { x: u64 }\nfn make() -> R { R(x: 1u64) }\nconst K: R = R(x: 1u64)\n";
     let hidden_a = "fn f(x: probe_hidden.Hidden) -> u64 { 0 }\n";
-    // A local binding that shadows a module function, and a local a later
-    // module function shadows: the lookup rows outside the item carry both.
     let shadow = "fn f() -> u64 {\n    let g = 1u64\n    g\n}\n";
     let local = "fn h() -> u64 {\n    let y = 1u64\n    y\n}\n";
     type Files = Vec<(&'static str, Option<String>)>;
@@ -2055,7 +1942,6 @@ fn suite_edit_kinds_recheck_their_fan_out_and_publish_the_fresh_build() {
             )),
             Some(vec!["checksum_str"]),
         ),
-        // A parameter's name is no reader's input: calls are positional.
         (
             "parameter_name",
             vec![],
@@ -2248,8 +2134,6 @@ fn suite_edit_kinds_recheck_their_fan_out_and_publish_the_fresh_build() {
             "{case}: diagnostics"
         );
         assert_eq!(records(&built), records(&fresh), "{case}: products");
-        // The publication is the fresh one, root and all: a path the edit
-        // took away has no row.
         let rows = |store: &Path| {
             let index = check_index::ProgramIndex::open(&Store::cas(store).unwrap()).unwrap();
             let rows: BTreeMap<DefPath, check_index::Row> =
@@ -2272,15 +2156,6 @@ fn suite_edit_kinds_recheck_their_fan_out_and_publish_the_fresh_build() {
     }
 }
 
-/// FORM #111: the growth arm's calls stay cold through every rebuild between the
-/// front and the LLVM emitter: in a generic core body reached as a materialised
-/// instance (deque push_back[u64]: grow when len == capacity) and in a published
-/// std body (io write: flush when the buffer is full). A rebuild that writes
-/// `cold: false` instead of copying the flag drops the fact on exactly these.
-/// FORM #113 in the same program: a List[(u64, u8)] len read is ranged by the
-/// element's logical size 9, floor((2^64 - 8) / 9) + 1, not by its stride 16
-/// (2^60 + 1); a Bytes len (size 1) is not ranged, since a view's length may
-/// exceed its capacity.
 #[test]
 fn growth_calls_are_cold_and_len_reads_ranged_in_emitted_ir() {
     let dir = tempfile::tempdir().unwrap();

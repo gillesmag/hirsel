@@ -3,7 +3,6 @@ use super::{Unit, held, library};
 use hirsel_core_ir::{Callee, FuncId, Identity, Param};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The plain library roots assigned to the side and the units they reach.
 pub(super) fn program_side(
     units: &BTreeMap<Identity, Unit>,
     entry: &Identity,

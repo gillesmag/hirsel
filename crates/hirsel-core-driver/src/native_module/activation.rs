@@ -11,8 +11,6 @@ pub(super) struct Dependencies {
     pub binding: Option<link::Binding>,
 }
 
-/// The Runner functions whose closed adapters a binding row can name, with the
-/// registration kind each serves.
 use hirsel_mod::BindingOperation;
 
 const CANDIDATES: &[(&str, BindingOperation)] = &[
@@ -36,7 +34,6 @@ struct PlaceLayout {
     plain: bool,
 }
 
-/// Native layout and copyability of the place an adapter's first parameter lends.
 fn first_place(
     module: &hirsel_core_ir::Module,
     function: hirsel_core_ir::FuncId,
@@ -72,8 +69,6 @@ fn first_place(
     })
 }
 
-/// Every closed adapter of a Runner binding function among `ids`, by the code
-/// identity its local callable descriptor carries.
 fn binding(
     ids: &[Identity],
     materialized: &crate::instances::InstanceSet,
@@ -151,8 +146,6 @@ pub(in crate::native) fn collect_bindings(
     Ok(())
 }
 
-/// Add one unit's collected bindings to `found`, as collecting that unit
-/// after the units already in `found` would.
 pub(in crate::native) fn merge_bindings(
     found: &mut link::Binding,
     unit: &link::Binding,
@@ -180,8 +173,6 @@ pub(in crate::native) fn merge_bindings(
     Ok(())
 }
 
-/// Whether `definition` is Runner's serving handoff, which a Place factory
-/// reaches once per registration type it serves.
 pub(in crate::native) fn is_handoff(definition: &DefPath) -> bool {
     let item = &definition.0;
     item.modules == ["runner"]
@@ -214,8 +205,6 @@ pub(in crate::native) fn admit_handoff<'m>(
     Ok(())
 }
 
-/// Seed the ordinary instance walk with the closed arguments the checked
-/// adapter uses. These include the concrete grant and Store handle types.
 pub(super) fn dependencies(
     product: &CheckProduct,
     decl: &PackExportDecl,

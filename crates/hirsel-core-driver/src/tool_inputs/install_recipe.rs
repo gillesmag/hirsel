@@ -2,7 +2,6 @@ use super::kit_identity::{StaticTarget, elf_flags, installed_key};
 use super::*;
 use hirsel_config_schema::install_layout;
 
-/// Install the host linker and the target's link inputs.
 pub(crate) fn install_recipe(
     kit: &Path,
     linker: &[u8],
@@ -21,7 +20,6 @@ pub(crate) fn install_recipe(
         nonshared: String,
         end: Vec<String>,
     }
-    /// The system stubs in a Mach-O link kit.
     #[derive(serde::Deserialize)]
     struct DarwinTarget {
         libraries: Vec<String>,

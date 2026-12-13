@@ -15,7 +15,6 @@ const LEVEL: i32 = 9;
 /// or object would be more is refused when it is published.
 const FRAME_CONTENT_LIMIT: usize = 512 << 20;
 
-/// One Zstandard frame of `bytes`.
 fn compress(bytes: &[u8]) -> io::Result<Vec<u8>> {
     if bytes.len() > FRAME_CONTENT_LIMIT {
         return Err(io::Error::other(format!(
@@ -26,27 +25,22 @@ fn compress(bytes: &[u8]) -> io::Result<Vec<u8>> {
     hirsel_zstd::encode(bytes, LEVEL)
 }
 
-/// The bytes one frame [`compress`] wrote holds, at the size it records.
 fn decompress(frame: &[u8]) -> io::Result<Vec<u8>> {
     Ok(hirsel_zstd::decode_bounded(frame, FRAME_CONTENT_LIMIT)?)
 }
 
-/// A side's lent bodies, as the frame [`StdSide::lent_bytes`] reads.
 pub(super) fn put_lent(store: &Store, lent: &[u8]) -> io::Result<Bare> {
     store.put_blob(&lent_frame(lent)?)
 }
 
-/// The frame a side keeps a module's lent bodies in.
 pub(super) fn lent_frame(lent: &[u8]) -> io::Result<Vec<u8>> {
     compress(lent)
 }
 
-/// The frame a prebuilt side keeps a part's object in.
 pub(super) fn object_frame(object: &NativeObject) -> io::Result<Vec<u8>> {
     compress(&encode(object)?)
 }
 
-/// Put a part's object frame ([`object_frame`]) and its adjacency under `key`.
 pub(super) fn put_prebuilt_object(
     store: &Store,
     key: ContentHash,
@@ -63,8 +57,6 @@ pub(super) fn write_legacy_object(store: &Store, key: ContentHash, object: &Nati
     store.put_keyed_blob(key, &frame).unwrap();
 }
 
-/// A linker input only for a prebuilt part the program actually reaches,
-/// named by its compressed blob and checked as the bytes it links.
 pub(super) fn read_prebuilt_object(
     store: &Store,
     key: ContentHash,
@@ -88,9 +80,6 @@ pub(super) fn read_prebuilt_object(
     )))
 }
 
-/// The record stored under `key` when it decodes, is of `kin` and its own
-/// content derives `key`, with every part assigned to a module. Anything
-/// else is a miss.
 pub(super) fn load_record(
     store: &Store,
     key: ContentHash,
@@ -131,9 +120,9 @@ pub(super) fn load_record(
 /// Whether the side under `key` still holds what a link of it may read:
 /// its lent bodies and every part's bitcode, from which a part whose object
 /// is missing is generated. A side missing any is a miss and is lowered
-/// again, so a cache that lost a file never fails a build (2834). A prebuilt
-/// side ships in its image, where nothing collects it, and is taken whole.
-/// A blob present but damaged is still a stop when it is read.
+/// again, so a cache that lost a file never fails a build. A prebuilt side
+/// ships in its image, where nothing collects it, and is taken whole. A blob
+/// present but damaged is still a stop when it is read.
 pub(super) fn whole(store: &Store, key: ContentHash, record: &StdRecord) -> io::Result<bool> {
     if record.prebuilt {
         return Ok(true);
@@ -163,9 +152,6 @@ pub(super) fn code_name(key: ContentHash, i: usize) -> io::Result<ContentHash> {
 /// the image's store.
 pub const PREBUILT: &str = "release-std";
 
-/// What a release std's lowering reads besides its units: the toolchain and
-/// variant its key names. A side is lowered under `SIDE_INSTANCE_LIMIT`,
-/// whatever a program's own limit.
 pub(super) struct Generator<'a> {
     pub(super) codegen: hirsel_core_ids::CodegenProfile,
     pub(super) compiler: hirsel_core_ids::CompilerIdentity,
@@ -215,7 +201,6 @@ impl<'a> Generator<'a> {
         if self.pack_module {
             kin = crate::native::key("hirsel.core-std-kin.v2", &(kin, hirsel_mod::abi()))?;
         }
-        // A capture build appends its tag; any other kin is as it was.
         if self.capture {
             return crate::native::key(
                 "hirsel.core-std-kin.v2",
@@ -226,14 +211,10 @@ impl<'a> Generator<'a> {
     }
 }
 
-/// The name the key of the side prebuilt for `kin` is stored under.
 pub(super) fn prebuilt_name(kin: ContentHash) -> io::Result<ContentHash> {
     crate::native::key("hirsel.core-std-prebuilt.v1", &kin)
 }
 
-/// A side's key: its kin's, its roots', its own units' content, and the
-/// digest of each file its units' sites name, which their annexes do not
-/// hold.
 pub(super) fn side_key(
     kin: ContentHash,
     prebuilt: bool,
@@ -248,7 +229,6 @@ pub(super) fn side_key(
     )
 }
 
-/// The files a side's record binds, with their digests, in path order.
 pub(super) fn record_files(record: &StdRecord) -> Vec<(&str, ContentHash)> {
     (record.points.iter())
         .map(|(file, (digest, _))| (file.as_str(), *digest))
@@ -299,7 +279,6 @@ impl StdSide {
     }
 }
 
-/// The rows of `rows` that name a file a site of `units` is in.
 pub(super) fn named_rows<'a>(
     names: impl Iterator<Item = &'a std::sync::Arc<str>>,
     rows: &[SourceRow],
@@ -325,8 +304,6 @@ pub(super) fn named_rows<'a>(
 mod frame_laws {
     use super::*;
 
-    /// A stored prebuilt object whose frame header records more than a std
-    /// frame holds is refused before anything is reserved for it.
     #[test]
     fn a_prebuilt_frame_recording_past_the_limit_is_refused() {
         let dir = tempfile::tempdir().unwrap();

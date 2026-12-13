@@ -376,8 +376,6 @@ pub fn open_pair(take tx: Secret, take rx: Secret, plan: u64) -> Result[Keys, Re
     assert_eq!(left.finish().status, BAD_ARGUMENT);
     assert_eq!(left.held(), (IDLE, 0));
 
-    // The ordinary codec frame contains no authority, even when its word
-    // matches the first schedule handle that either instance will issue.
     assert_eq!(
         left.call(open, NORMAL_BYTES, &0x1_0000_0001u64.to_le_bytes())
             .status,
@@ -406,7 +404,6 @@ pub fn open_pair(take tx: Secret, take rx: Secret, plan: u64) -> Result[Keys, Re
         Err(DeliveryError::Phase)
     );
 
-    // Independent RFC 8446/HKDF and OpenSSL vectors from the installed provider oracle.
     let header = [0x45, 0x34, 0x12, 0x01, 0, 0, 0];
     let left_wire = [
         header.as_slice(),

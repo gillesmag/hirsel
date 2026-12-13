@@ -119,7 +119,6 @@ fn type_boundary(
     }
 }
 
-/// Walk the checked call and computed-constant links of a closed direct body.
 fn body(product: &CheckProduct, path: &DefPath) -> io::Result<Result<BTreeSet<DefPath>, Failure>> {
     let failed = |detail| Ok(Err(Failure::new(Condition::BodyBoundary, path, detail)));
     let Some(record) = product.definitions.get(path) else {

@@ -6,7 +6,6 @@ use cranelift_codegen::ir::{
 };
 
 impl Function<'_, '_, '_> {
-    /// Move each (offset, width) integer piece, all loads before any store.
     fn piece_copy(&mut self, to: Value, from: Value, pieces: &[(u64, u64)]) {
         let loaded: Vec<_> = pieces
             .iter()
@@ -81,7 +80,6 @@ impl Function<'_, '_, '_> {
         self.calls
             .c(self.object, &mut self.b, name, params, results, args)
     }
-    /// `StepPaid`: spend `count` with no check. A `StepRoom` answer covers it.
     pub(super) fn step_paid(&mut self, count: Value) -> usize {
         let field = memory_layout::CONTEXT_STEPS as i32;
         let flags = MemFlagsData::trusted();
@@ -91,7 +89,6 @@ impl Function<'_, '_, '_> {
         0
     }
 
-    /// `StepRoom`: whether more than `count` steps fit in the window.
     pub(super) fn step_room(&mut self, count: Value, output: &mut Value) -> usize {
         let field = memory_layout::CONTEXT_STEPS as i32;
         let flags = MemFlagsData::trusted();
@@ -230,8 +227,7 @@ impl Function<'_, '_, '_> {
                     _ => self.b.ins().iconst(types::I64, 0),
                 };
                 // Allocation = {pointer, Capacity{requested,available}}, a C
-                // struct of three words. On refusal only the pointer is null;
-                // there is no guessed function status or call to the old runtime.
+                // struct of three words. On refusal only the pointer is null.
                 let values = if let AllocPlace::LentFrame(frame) = place {
                     let frame = self.addr(frame);
                     let overflow = overflow.map_or_else(

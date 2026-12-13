@@ -142,9 +142,6 @@ pub(super) fn refuse_factory(module: &mut Module, row: usize, helper: Helper) {
 mod tests {
     use super::super::Helper;
 
-    /// Bug (wf.rs carrier words): the refusal stored the pinned literal's data
-    /// and cap words directly, so every Place unit holding a refused factory
-    /// failed `specialize_unit input` before emission.
     #[test]
     fn refused_factory_body_is_well_formed() {
         let source = "core v1

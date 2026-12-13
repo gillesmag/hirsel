@@ -1,6 +1,5 @@
 use std::fmt::{self, Write};
 
-/// A basic block label: a prefix, an optional number and an optional edge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(in crate::core) struct Label {
     pub name: &'static str,

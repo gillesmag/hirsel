@@ -21,7 +21,6 @@ pub fn encode(bytes: &[u8], level: i32) -> io::Result<Vec<u8>> {
 pub struct Encoder(CCtx<'static>);
 
 impl Encoder {
-    /// An encoder at `level`, with its window at `window_log` when given.
     pub fn new(level: i32, window_log: Option<u32>) -> Result<Self, String> {
         let mut context = CCtx::try_create().ok_or("could not allocate a Zstandard encoder")?;
         let window = window_log.map(CParameter::WindowLog);
@@ -39,7 +38,6 @@ impl Encoder {
         Ok(Self(context))
     }
 
-    /// Replace `frame` with one frame of `bytes`.
     pub fn encode_into(&mut self, frame: &mut Vec<u8>, bytes: &[u8]) -> Result<(), String> {
         frame.clear();
         frame.reserve(zstd_safe::compress_bound(bytes.len()));
@@ -50,14 +48,10 @@ impl Encoder {
     }
 }
 
-/// Why a frame is not read.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Refused {
-    /// The frame's header records no content size.
     NoSize,
-    /// The frame records more content than the reader admits.
     OverCap { recorded: u64, max: usize },
-    /// The frame is not valid Zstandard, or does not hold what it records.
     Invalid(&'static str),
 }
 
@@ -151,8 +145,6 @@ mod frame_laws {
 
     #[test]
     fn a_header_recording_a_terabyte_allocates_nothing() {
-        // Without the cap the reader reserved the recorded size before
-        // decoding a byte: a 16-byte frame asked for 1 TiB.
         let frame = forged_frame(1 << 40);
         assert_eq!(
             decode_bounded(&frame, 64 << 20),
@@ -161,7 +153,6 @@ mod frame_laws {
                 max: 64 << 20
             })
         );
-        // Within the cap the same lie is caught when its content runs short.
         let frame = forged_frame(16);
         assert!(matches!(
             decode_bounded(&frame, 64),

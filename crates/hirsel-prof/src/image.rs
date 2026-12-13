@@ -46,7 +46,7 @@ pub(crate) struct Image {
     linked_dwarf: Option<addr2line::Context<Reader>>,
     symbols: Vec<Symbol>,
     segments: Vec<Segment>,
-    /// A slab image's text (Gavel CS-3), which its host maps anonymously.
+    /// A slab image's text, which its host maps anonymously.
     slab: bool,
 }
 
@@ -343,7 +343,7 @@ impl Image {
         })
     }
 
-    /// A slab image's text (Gavel CS-3) as its host installed it: one executable
+    /// A slab image's text as its host installed it: one executable
     /// band at address zero whose symbols name their definitions. It carries no
     /// unwind tables, so stacks above a slab frame follow frame pointers.
     pub(crate) fn slab(script: &[u8], image: &hirsel_mod::slab::Image) -> Self {
@@ -418,7 +418,6 @@ impl Image {
         })
     }
 
-    /// Whether `address` lies in the main image's Mach-O entry function.
     pub(crate) fn in_entry(&self, address: u64) -> bool {
         let name = |address| self.physical_name(address);
         self.main
@@ -752,7 +751,6 @@ mod tests {
     #[test]
     fn sampled_x86_return_uses_the_restored_frame_pointer() {
         let elf = include_bytes!("../testdata/host-guest.elf");
-        // Replace the `ret` and its alignment padding with a jump to fixture_guest.
         let mut tail_jump = elf.to_vec();
         tail_jump[0x100a..0x100f].copy_from_slice(&[0xe9, 1, 0, 0, 0]);
         let pc = 0x40100a;

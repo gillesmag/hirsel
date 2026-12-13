@@ -45,9 +45,7 @@ pub(crate) fn module_key(path: &DefPath) -> ModuleKey {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Row {
-    /// H(the canonical encoding of the `DefinitionKey`).
     pub key: ContentHash,
-    /// The body record's address (its content hash).
     pub body: ContentHash,
 }
 
@@ -67,7 +65,6 @@ enum Node {
 }
 #[derive(Serialize, Deserialize)]
 struct RootNode {
-    /// Every row's body record holds its key under this shape.
     shape: ContentHash,
     files: Vec<(ModuleKey, ContentHash)>,
     children: Vec<(u8, ContentHash)>,
@@ -121,15 +118,12 @@ fn nibble(hash: &[u8; 32], depth: usize) -> u8 {
     if depth % 2 == 0 { byte >> 4 } else { byte & 15 }
 }
 
-/// The prior publication as read at the start of a request.
 #[derive(Default)]
 pub struct ProgramIndex {
     pub root: Option<ContentHash>,
-    /// The key shape of the selected root.
     pub shape: Option<ContentHash>,
     rows: FxHashMap<DefPath, Row>,
     files: Vec<(ModuleKey, ContentHash)>,
-    /// Nodes and file records this publication already holds, verified or referenced.
     published: FxHashSet<ContentHash>,
 }
 impl ProgramIndex {
@@ -161,11 +155,9 @@ impl ProgramIndex {
         }
         Ok(index)
     }
-    /// The row of a live definition.
     pub fn live(&self, path: &DefPath) -> Option<(ContentHash, ContentHash)> {
         self.rows.get(path).map(|row| (row.key, row.body))
     }
-    /// The published file record of each source file, in source order.
     #[cfg(any(test, feature = "native-test-fixtures"))]
     pub fn files(&self) -> Vec<(ModuleKey, ContentHash)> {
         self.files.clone()
@@ -175,14 +167,10 @@ impl ProgramIndex {
     }
 }
 
-/// Records of one request, written before its single selection rename.
 pub(crate) struct Publication {
-    /// The key shape every row's key was derived under.
     pub shape: ContentHash,
     pub rows: BTreeMap<DefPath, Row>,
-    /// Each body checked by this request: its [`key_pointer`] and its record.
     pub keyed: Vec<(ContentHash, ContentHash)>,
-    /// One record per source file, in normalised source order.
     pub files: Vec<FileRecord>,
 }
 impl Publication {
@@ -209,8 +197,6 @@ impl Publication {
         self.enter(product, key, pointer);
         Ok(())
     }
-    /// Enter a body whose record is written (`DefinitionProduct::publish_into`):
-    /// its row, and its key pointer when it is found by its key.
     pub fn enter(
         &mut self,
         product: &crate::body::DefinitionProduct,
@@ -326,7 +312,6 @@ pub fn forge_bodies(store: &Store, bodies: &[(&DefPath, ContentHash)]) {
     store.select(SELECTION, root).unwrap();
 }
 
-/// The file record: namespace map and anchor map (item ordinal, line base).
 pub(super) fn file_record(
     index: &NameIndex,
     module: &ModuleInput,

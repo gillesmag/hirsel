@@ -165,7 +165,6 @@ struct Spans : AssemblyAnnotationWriter {
     }
 };
 
-// Rename every program-named definition from its content.
 void name_from_content(Module &m) {
     std::vector<GlobalObject *> named;
     StringMap<unsigned> index;
@@ -192,11 +191,9 @@ void name_from_content(Module &m) {
             if (at == spans.at.end()) report_fatal_error("a definition's printed span is missing");
             auto [start, end] = at->second;
             if (isa<Function>(g)) {
-                // The last block ends with the body's closing "}\n".
                 if (printed.compare(end, 2, "}\n") != 0) report_fatal_error("a printed body does not close");
                 end += 2;
             } else {
-                // A global variable prints on one line, ending at its info comment.
                 size_t line = printed.rfind('\n', end ? end - 1 : 0);
                 start = line == std::string::npos ? 0 : line + 1;
             }
@@ -631,7 +628,6 @@ void with_part(Module &m, Function &f, const StringMap<std::string> &sets, std::
     f.splice(f.end(), own);
 }
 
-// The bitcode of `f`'s part (`with_part`).
 void part_bitcode(Module &m, Function &f, const StringMap<std::string> &sets,
                   SmallVectorImpl<char> &out, std::string *linkage = nullptr,
                   SmallVectorImpl<MDNode *> *debug = nullptr) {
@@ -1116,10 +1112,10 @@ void lent_bodies(const Module &m, const StringMap<std::string> &sets, size_t lim
         if (lent.count(&f)) c->setLinkage(GlobalValue::AvailableExternallyLinkage);
         else c->deleteBody();
     }
-    bitcode(*p, out, /*preserve_use_list_order=*/false);
+    bitcode(*p, out,false);
 }
 
-}  // namespace
+}
 
 // Generate every definition of `module` a caller does not hold. Each
 // out-of-line definition is a part keyed by what its bitcode records
@@ -1146,7 +1142,6 @@ extern "C" int hirsel_llvm_emit_parts(LLVMModuleRef module, LLVMTargetMachineRef
     TargetMachine &tm = *reinterpret_cast<TargetMachine *>(machine);
     part_options(tm);
     std::string machine_key = machine_text(tm);
-    // Local value names label printed IR only.
     for (Function &f : m) {
         for (Argument &a : f.args()) a.setName("");
         for (BasicBlock &b : f) {
@@ -1155,7 +1150,7 @@ extern "C" int hirsel_llvm_emit_parts(LLVMModuleRef module, LLVMTargetMachineRef
         }
     }
     name_from_content(m);
-    bool whole = !unsplittable(m, /*shared=*/true).empty();
+    bool whole = !unsplittable(m,true).empty();
     if (!whole && tm.getTargetTriple().isOSBinFormatMachO())
         macho_part_layout(m, tm.getTargetFeatureString());
     if (lend || code) {
@@ -1178,7 +1173,7 @@ extern "C" int hirsel_llvm_emit_parts(LLVMModuleRef module, LLVMTargetMachineRef
         // and generated whole: its local functions become hidden globals, as
         // its parts' are, so the names the lent bodies call are the names the
         // library's link contract gives its object's definitions.
-        if (std::string content = unsplittable_content(m, /*shared=*/false); !content.empty()) {
+        if (std::string content = unsplittable_content(m,false); !content.empty()) {
             *error = strdup(("a library that lends its bodies is cut per definition: " + content).c_str());
             return 1;
         }
@@ -1199,7 +1194,7 @@ extern "C" int hirsel_llvm_emit_parts(LLVMModuleRef module, LLVMTargetMachineRef
         // The std hashes these bytes for its ELF debug aliases.
         SmallVector<char, 0> bytes;
         if (whole) {
-            bitcode(m, bytes, /*preserve_use_list_order=*/false);
+            bitcode(m, bytes,false);
             code(context, "", 0, 1, (const uint8_t *)bytes.data(), bytes.size());
             return 0;
         }
@@ -1210,7 +1205,7 @@ extern "C" int hirsel_llvm_emit_parts(LLVMModuleRef module, LLVMTargetMachineRef
             with_part(m, f, sets, nullptr, nullptr, [&](auto &part) {
                 Module &p = *part;
                 bytes.clear();
-                bitcode(p, bytes, /*preserve_use_list_order=*/false);
+                bitcode(p, bytes,false);
                 bool strong = !p.getFunction(f.getName())->isWeakForLinker();
                 code(context, f.getName().data(), f.getName().size(), strong,
                      (const uint8_t *)bytes.data(), bytes.size());
@@ -1260,7 +1255,7 @@ extern "C" int hirsel_llvm_emit_parts(LLVMModuleRef module, LLVMTargetMachineRef
         }
         if (misses.empty()) return 0;
         return generate_replayed(tm, misses, jobs, spool_directory, deliver, context, error,
-                                 /*ordinal=*/jobs == 1,
+                                 jobs == 1,
                                  [&](size_t i, SmallVectorImpl<char> &code, std::string &failure) {
             spool->read(misses[i].source, code, failure);
             return StringRef(code.data(), code.size());
@@ -1329,7 +1324,7 @@ extern "C" int hirsel_llvm_generate_parts(LLVMTargetMachineRef machine, const ui
     part_options(tm);
     std::vector<Replayed> parts(count);
     for (size_t i = 0; i < count; ++i) parts[i].source.length = lens[i];
-    return generate_replayed(tm, parts, jobs, spool_directory, deliver, context, error, /*ordinal=*/false,
+    return generate_replayed(tm, parts, jobs, spool_directory, deliver, context, error,false,
                              [&](size_t i, SmallVectorImpl<char> &scratch, std::string &failure) {
         if (!read) return StringRef(reinterpret_cast<const char *>(codes[i]), lens[i]);
         scratch.resize(lens[i], char{0});
@@ -1631,12 +1626,9 @@ struct Tail {
     std::string key;
     hirsel_key::Digest ir{};
     SmallVector<MDNode *, 8> debug;
-    // The part at the cut, which a worker reads and `keep` may get.
     SmallVector<char, 0> input;
     bool witness = false;
-    // The part after the tail, as `find` answers and `keep` gets it.
     std::string value;
-    // The program's globals the part names.
     std::vector<const GlobalValue *> names;
     // A worker's tail changed what the part declares, or could not run:
     // the tail runs in place, where its changes are the module's.
@@ -1720,7 +1712,7 @@ void tail_part(TargetMachine &tm, TailPipeline &tail, Tail &t, size_t machine_te
     t.value.append(after.data(), after.size());
     use_orders(*own, t.value);
 }
-}  // namespace
+}
 
 // The release tail (`hirsel_llvm_tail_run`) of every definition of `module`,
 // in module order. The tail of a definition is a function of its part at the
@@ -1763,7 +1755,7 @@ extern "C" void hirsel_llvm_release_tails(LLVMModuleRef module, LLVMTargetMachin
     std::vector<Function *> bodies;
     for (Function &f : m)
         if (!f.isDeclaration()) bodies.push_back(&f);
-    bool keyed = find && unsplittable(m, /*shared=*/false).empty();
+    bool keyed = find && unsplittable(m,false).empty();
     const bool debug_info = keyed && m.getModuleFlag("Debug Info Version");
     // The pinned reader's UpgradeDebugInfo verifier looks up both names
     // even on x86. A key records the context's kind registry, as the
@@ -1780,7 +1772,6 @@ extern "C" void hirsel_llvm_release_tails(LLVMModuleRef module, LLVMTargetMachin
     std::string machine_key = keyed ? machine_text(tm) : "";
     StringMap<std::string> sets = keyed ? asm_lines(m) : StringMap<std::string>();
     void *tail = hirsel_llvm_tail_open(module, machine);
-    // Keys `t`'s part as the module is now and asks the caller for its tail.
     auto ask = [&](Tail &t) {
         t.key = machine_key;
         t.key += t.changed ? TailChangedKey : TailUnchangedKey;
@@ -1833,7 +1824,6 @@ extern "C" void hirsel_llvm_release_tails(LLVMModuleRef module, LLVMTargetMachin
             };
         });
     }
-    // Globals whose declaration an applied tail changed.
     DenseSet<const GlobalValue *> changed;
     auto stale = [&](const Tail &t) {
         return any_of(t.names, [&](const GlobalValue *g) { return !g || changed.contains(g); });
@@ -1852,7 +1842,6 @@ extern "C" void hirsel_llvm_release_tails(LLVMModuleRef module, LLVMTargetMachin
             at->second = std::move(now);
         }
     };
-    // Runs `t`'s tail in place, noting what it changed besides the body.
     auto run_live = [&](Tail &t) {
         if (!keyed) return hirsel_llvm_tail_run(tail, wrap(t.f), t.changed);
         SmallPtrSet<const GlobalVariable *, 32> variables;
@@ -1864,7 +1853,6 @@ extern "C" void hirsel_llvm_release_tails(LLVMModuleRef module, LLVMTargetMachin
         for (const Function &f : m) recheck(f);
         for (const GlobalVariable *v : variables) recheck(*v);
     };
-    // Runs `t`'s tail in place and gives `keep` the part after it.
     auto run_kept = [&](Tail &t) {
         run_live(t);
         SmallVector<char, 0> after;
@@ -1876,7 +1864,6 @@ extern "C" void hirsel_llvm_release_tails(LLVMModuleRef module, LLVMTargetMachin
         keep(context, t.key.data(), t.key.size(), t.ir.data(), t.ir.size(), (const uint8_t *)t.input.data(),
              t.witness ? t.input.size() : 0, (const uint8_t *)value.data(), value.size());
     };
-    // Restores `t`'s body from the part after its tail.
     auto restored = [&](Tail &t) {
         AttributeList was = t.f->getAttributes();
         if (!restore(m, *t.f, t.value, t.debug)) return false;
@@ -1889,7 +1876,6 @@ extern "C" void hirsel_llvm_release_tails(LLVMModuleRef module, LLVMTargetMachin
             run_live(t);
             continue;
         }
-        // What the part names changed since it was keyed: key it again, now.
         if (stale(t)) {
             ask(t);
             if (t.kind == Tail::Missed) t.live = true;

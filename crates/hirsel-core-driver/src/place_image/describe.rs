@@ -508,7 +508,6 @@ b0:
         let result = evaluate_packed_describe(&snapshot, header.root, header.digest).unwrap();
         assert_eq!(result.status, 37, "{:?}", result.stderr);
 
-        // Link the same two units in reverse order, both from pools.
         let mut builder = normal::PackedClosureBuilder::default();
         let entry_ref = object(&entry_body.bytes);
         builder

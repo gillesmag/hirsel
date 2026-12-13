@@ -1,8 +1,6 @@
 use super::*;
 use hirsel_core_ids::{DefPath, published::decode_row};
 
-/// Two string keys whose hashes agree in the compact tag, so in a small map
-/// they share a home slot and a tag and only the row bytes tell them apart.
 fn colliding() -> (String, String) {
     let mut seen = std::collections::HashMap::new();
     for i in 0u64.. {
@@ -15,8 +13,6 @@ fn colliding() -> (String, String) {
     unreachable!()
 }
 
-/// Law: a query encodes as the stored key it names, for every published
-/// key type and the type it is queried by; a new pair belongs here.
 #[test]
 fn queries_encode_as_their_stored_keys() {
     use hirsel_core_front::{TyId, TyKind};
@@ -41,8 +37,6 @@ fn queries_encode_as_their_stored_keys() {
     same(&kind, &kind);
 }
 
-/// Law: every query against the published sections answers what a linear
-/// scan of the published rows answers: the row with that key, or none.
 #[test]
 fn section_lookups_agree_with_a_linear_scan_of_the_rows() {
     let dir = tempfile::tempdir().unwrap();
@@ -96,8 +90,6 @@ fn section_lookups_agree_with_a_linear_scan_of_the_rows() {
     let names = writer
         .indexed_table(&Table::from(spellings.map(Arc::<str>::from).to_vec()))
         .unwrap();
-    // Outward rows move ahead of the others within and across words of 64
-    // marks, and an entry is found by its key wherever its row is placed.
     let marks: Vec<bool> = (0..200)
         .map(|i| i % 3 == 0 || (64..70).contains(&i))
         .collect();
@@ -113,7 +105,6 @@ fn section_lookups_agree_with_a_linear_scan_of_the_rows() {
         .unwrap();
     let (sections, _) = writer.finish(&store).unwrap();
     let hash = store.put(&sections.encode().unwrap()).unwrap();
-    // Read back through the store, as an opened image is.
     index.open(hash, hash);
     let lens: Vec<u32> = [0, strings.len(), 2, numbers.len(), 1, 0, rows.len(), 1]
         .map(|n| n as u32)
@@ -190,9 +181,6 @@ fn a_wide_slot_preserves_a_row_ordinal_above_the_compact_range() {
     assert_eq!(map.get(&(high_row + 1)), None);
 }
 
-/// Law: lookups racing from several threads on a cold image answer what
-/// the published rows say, the first decode of a row winning for all,
-/// whether they ask the image's map or race one request's clone of it.
 #[test]
 fn concurrent_lookups_on_a_cold_image_answer_as_the_rows() {
     let dir = tempfile::tempdir().unwrap();

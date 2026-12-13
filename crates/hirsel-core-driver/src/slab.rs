@@ -1,12 +1,12 @@
-//! Development slab programs (Gavel CS-3, part 1; CS-1).
+//! Development slab programs.
 //!
 //! A pure development program on its own Linux host without an assembly record
-//! needs no link editor. `module_link` places its objects and entry object into one slab
-//! image of two bands, binding every name the objects do not define to the slab
-//! host by name. The delivered script uses a fixed shell interpreter and execs
-//! `HOST SCRIPT ARGS...`. The host maps the image, binds its
-//! imports and runs its `main` (`hirsel_native_host::slab_host`). Under CS-1 a slab
-//! program owes an executable's observable behaviour, not its bytes.
+//! needs no link editor. `module_link` places its objects and entry object into
+//! one slab image of two bands, binding every name the objects do not define to
+//! the slab host by name. The delivered script uses a fixed shell interpreter
+//! and execs `HOST SCRIPT ARGS...`. The host maps the image, binds its imports
+//! and runs its `main` (`hirsel_native_host::slab_host`). A slab program owes
+//! an executable's observable behaviour, not its bytes.
 //!
 //! The host is the runtime archive and a generated entry that tables every name
 //! the runtime defines. It is linked once per compiler, toolchain, recipe and
@@ -34,8 +34,6 @@ use hirsel_core_layout::Target;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-/// The C library names the entry object calls (`native_entry`): its start, its
-/// argument and error paths, and its report writer.
 const ENTRY_LIBC: &[&str] = &[
     "calloc", "fclose", "fopen", "fputs", "free", "fwrite", "perror", "stderr", "strlen",
 ];
@@ -52,10 +50,6 @@ fn libc_libcall(call: cranelift_codegen::ir::LibCall) -> bool {
     }
 }
 
-/// The libc names a development object reaches besides the runtime's: the
-/// native import table's rows outside the runtime (the lowering's own C calls),
-/// Cranelift's C library libcalls under the names the objects import them by,
-/// and the entry object's calls.
 fn libc() -> impl Iterator<Item = String> {
     let libcall = cranelift_module::default_libcall_names();
     hirsel_mod::ROWS
@@ -81,10 +75,6 @@ pub fn hosts(target: Option<Target>) -> bool {
         }
 }
 
-/// Whether the program `plan` enters runs in a slab host: a Cranelift
-/// development build for this host that is not a standalone `hirsel build`
-/// executable, without detached debug lines, of a program that links no
-/// foreign archive (`Plan::runs_in_slab`).
 pub(super) fn runs(
     options: &NativeOptions,
     plan: &crate::native_entry::Plan<'_>,
@@ -101,9 +91,6 @@ pub(super) fn runs(
         && plan.runs_in_slab()
 }
 
-/// The launcher prefix of every script this build delivers, naming its slab host,
-/// linked first when the store holds none under its key. None when the runtime
-/// archive defines no host start, so this build links an executable.
 pub(super) fn host(
     store: &Store,
     options: &NativeOptions,
@@ -169,8 +156,6 @@ pub(super) fn host(
     }
 }
 
-/// The slab host's bytes, linked from the runtime archive and an entry that
-/// tables its names; none when the archive defines no host start.
 fn link_host(
     store: &Store,
     options: &NativeOptions,
@@ -223,8 +208,6 @@ pub fn runtime_names(archive: &[u8]) -> Result<Vec<String>, String> {
     Ok(names)
 }
 
-/// The script of the program `entry` starts: the host's launcher prefix, then the slab
-/// image of `entry` and `members`.
 fn script(
     prefix: &[u8],
     target: &str,
@@ -271,9 +254,6 @@ fn script(
     Ok(image.encode_with_prefix(prefix))
 }
 
-/// The script of the development program `entry_plan` starts, from `objects`, run
-/// by the slab host named in `prefix`. `Err` names the objects whose stored bytes failed their
-/// check.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn link(
     prefix: &[u8],

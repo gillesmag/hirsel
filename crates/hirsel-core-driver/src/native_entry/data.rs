@@ -367,7 +367,6 @@ pub(crate) fn encode_module_sources(sources: &SourceMap) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-/// One row per retained file. File starts use the original site space.
 fn source_files(sources: &SourceMap) -> Result<(Vec<u8>, usize)> {
     let starts = sources.site_starts()?;
     let mut rows = Vec::new();

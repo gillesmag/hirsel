@@ -10,9 +10,6 @@ fn identity_follows_moved_items_and_tracks_their_own_bytes() {
         )
         .syntax
     };
-    // Item 1 is `main`. Moving it (item 0 gains lines) keeps its bytes and
-    // a comment line above it is owned trivia outside its body key, while
-    // the item-relative sites continue to bind from the first token.
     let original = parse("fn a() -> u64 { 1 }\nfn main() -> u64 {\n    7u64\n}\n");
     let moved = parse("fn a() -> u64 {\n    1\n}\nfn main() -> u64 {\n    7u64\n}\n");
     let commented = parse("fn a() -> u64 { 1 }\n// above main\nfn main() -> u64 {\n    7u64\n}\n");
@@ -35,8 +32,6 @@ fn identity_follows_moved_items_and_tracks_their_own_bytes() {
 
 #[test]
 fn compiler_link_id_changes_identity_and_missing_notes_keep_full_hashing() {
-    // Minimal ELF64 executable: one PT_NOTE at byte 120, a GNU build ID of
-    // twenty bytes. The note and ELF field offsets are from the ELF ABI.
     let mut elf = vec![0u8; 156];
     elf[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
     elf[16..18].copy_from_slice(&2u16.to_le_bytes());
@@ -59,7 +54,6 @@ fn compiler_link_id_changes_identity_and_missing_notes_keep_full_hashing() {
     for (i, b) in elf[136..].iter_mut().enumerate() {
         *b = i as u8;
     }
-    // Independent SHA-256 of the domain and ID, each framed by u64 LE length.
     assert_eq!(
         hirsel_native_link::link_identity::read(&mut io::Cursor::new(&elf))
             .unwrap()
@@ -130,8 +124,6 @@ fn check(driver: &mut Driver, request: CheckRequest) -> Arc<CheckProduct> {
     driver.check(request, &mut Meter::new(false)).unwrap()
 }
 
-// Count completed checks, including refused calls. None of these fixtures has
-// a parser or resolver resource refusal that would bypass check_lower.
 fn checked(product: &CheckProduct) -> Vec<&str> {
     assert!(product.resources.is_empty());
     let mut names: Vec<_> = product

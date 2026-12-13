@@ -77,7 +77,6 @@ fn app_place_entry_resolution_and_plan_lowering() {
         plan.ship.input_digest["default_svc"]
     );
 
-    // Missing or private entry function is refused cleanly.
     for bad in ["api.missing", "api.hidden"] {
         let err = p
             .plan(&source.replace("api.serve", bad), Command::Deploy)
@@ -86,7 +85,6 @@ fn app_place_entry_resolution_and_plan_lowering() {
         assert!(err.message.contains("missing public entry"), "{err}");
     }
 
-    // place_assets validates Dir parameter against the specific place_entry function.
     let wrong_target = source.replace(
         r#"app.place_assets(api, "static", "assets/static"),"#,
         r#"app.place_assets(worker, "static", "assets/static"),"#,
@@ -116,14 +114,12 @@ fn app_grants_narrowing_accepted_and_widening_refused() {
     );
     assert!(plan.requested_grants["worker"].is_empty());
 
-    // Binding within narrowed ceiling succeeds.
     let ok = BTreeMap::from([
         ("api".to_string(), vec!["Clock".to_string()]),
         ("worker".to_string(), Vec::new()),
     ]);
     plan.bind_effective_grants(&ok).unwrap();
 
-    // Binding a grant that existed on the package but was narrowed away is refused.
     let mut plan2 = p.plan(source, Command::Deploy).unwrap();
     let narrowed_out = BTreeMap::from([(
         "api".to_string(),
@@ -131,7 +127,6 @@ fn app_grants_narrowing_accepted_and_widening_refused() {
     )]);
     assert!(plan2.bind_effective_grants(&narrowed_out).is_err());
 
-    // Widening past declared package grants is refused cleanly.
     let widened = source.replace(
         r#"app.grants(api, ["Env([\"PEER\"])", "Clock"]),"#,
         r#"app.grants(api, ["Clock", "Process"]),"#,
@@ -141,13 +136,11 @@ fn app_grants_narrowing_accepted_and_widening_refused() {
     assert!(err.message.contains("widens declared ceiling"), "{err}");
     assert!(err.sites[0].line > 1);
 
-    // Empty grant entry is refused by app-check.
     let empty_entry = source.replace(r#"app.grants(worker, []),"#, r#"app.grants(worker, [""]),"#);
     let err = p.plan(&empty_entry, Command::Deploy).unwrap_err();
     assert_eq!(err.category, "APP-RESOLVE", "{err}");
     assert!(err.message.contains("invalid grant ceiling"), "{err}");
 
-    // Duplicate grants declarations for the same Place are refused with both sites.
     let duplicate = source.replace(
         r#"app.grants(worker, []),"#,
         r#"app.grants(worker, []), app.grants(worker, ["Clock"]),"#,
@@ -182,19 +175,16 @@ fn app_per_key_root_limit_recorded_and_invalid_refused() {
             .any(|f| f.kind == Kind::RootLimit && f.key == "api" && f.amount == 67_108_864)
     );
 
-    // Dev carries root_limits on CheckedPlan without leaking into release.configuration.
     let dev = p.plan(source, Command::Dev).unwrap();
     assert_eq!(dev.root_limits.get("api"), Some(&67_108_864));
     assert_eq!(dev.root_limits.get("worker"), Some(&134_217_728));
     assert!(dev.release.configuration.is_empty());
 
-    // Changing a member's root_limit changes desired_state_digest.
     let larger = p
         .plan(&source.replace("67108864", "268435456"), Command::Deploy)
         .unwrap();
     assert_ne!(larger.desired_state_digest, deploy.desired_state_digest);
 
-    // Zero and below-minimum root limits are refused cleanly.
     for invalid in ["0", "287"] {
         let err = p
             .plan(&source.replace("67108864", invalid), Command::Deploy)
@@ -203,7 +193,6 @@ fn app_per_key_root_limit_recorded_and_invalid_refused() {
         assert!(err.message.contains("invalid root limit"), "{err}");
     }
 
-    // Duplicate root_limit for the same member is refused with both sites.
     let duplicate = source.replace(
         "app.root_limit(api, 67108864),",
         "app.root_limit(api, 67108864), app.root_limit(api, 134217728),",
@@ -305,13 +294,11 @@ fn app_template_root_limit_recorded_and_invalid_refused() {
         f.kind == Kind::RootLimit && f.key == "published_tpl" && f.amount == 134_217_728
     }));
 
-    // Dev carries root_limits on CheckedPlan without leaking into release.configuration.
     let dev = p.plan(source, Command::Dev).unwrap();
     assert_eq!(dev.root_limits.get("pinned_tpl"), Some(&67_108_864));
     assert_eq!(dev.root_limits.get("published_tpl"), Some(&134_217_728));
     assert!(dev.release.configuration.is_empty());
 
-    // Changing a template's root_limit changes desired_state_digest.
     let larger = p
         .plan(
             &source.replace(
@@ -323,7 +310,6 @@ fn app_template_root_limit_recorded_and_invalid_refused() {
         .unwrap();
     assert_ne!(larger.desired_state_digest, deploy.desired_state_digest);
 
-    // Zero and below-minimum template root limits are refused cleanly.
     for invalid in ["0", "287"] {
         let err = p
             .plan(
@@ -339,7 +325,6 @@ fn app_template_root_limit_recorded_and_invalid_refused() {
         assert!(err.sites[0].line > 1);
     }
 
-    // Unknown template is refused cleanly.
     let unknown = source.replace(
         "app.template_root_limit(pinned_tpl, 67108864),",
         r#"app.template_root_limit(app.template("missing_tpl", "templates/pinned_worker"), 67108864),"#,
@@ -348,7 +333,6 @@ fn app_template_root_limit_recorded_and_invalid_refused() {
     assert_eq!(err.category, "APP-RESOLVE", "{err}");
     assert!(err.message.contains("unknown template"), "{err}");
 
-    // Duplicate template_root_limit is refused with both sites.
     let duplicate = source.replace(
         "app.template_root_limit(pinned_tpl, 67108864),",
         "app.template_root_limit(pinned_tpl, 67108864), app.template_root_limit(pinned_tpl, 134217728),",
@@ -373,17 +357,14 @@ fn app_program_grants_narrowing_accepted_and_widening_refused() {
     let mut plan = p.plan(source, Command::Run).unwrap();
     assert_eq!(plan.requested_grants["cli"], vec!["Stdout", "Clock"]);
 
-    // Binding within narrowed ceiling succeeds.
     let ok = BTreeMap::from([("cli".to_string(), vec!["Stdout".to_string()])]);
     plan.bind_effective_grants(&ok).unwrap();
 
-    // Binding a grant that existed on the package but was narrowed away is refused.
     let mut plan2 = p.plan(source, Command::Run).unwrap();
     let narrowed_out =
         BTreeMap::from([("cli".to_string(), vec!["Env([\"ENDPOINT\"])".to_string()])]);
     assert!(plan2.bind_effective_grants(&narrowed_out).is_err());
 
-    // Widening past declared package grants is refused cleanly.
     let widened = source.replace(
         r#"app.program_grants(cli, ["Stdout", "Clock"]),"#,
         r#"app.program_grants(cli, ["Stdout", "Process"]),"#,
@@ -393,7 +374,6 @@ fn app_program_grants_narrowing_accepted_and_widening_refused() {
     assert!(err.message.contains("widens declared ceiling"), "{err}");
     assert!(err.sites[0].line > 1);
 
-    // Empty grant entry is refused by app-check.
     let empty_entry = source.replace(
         r#"app.program_grants(cli, ["Stdout", "Clock"]),"#,
         r#"app.program_grants(cli, [""]),"#,
@@ -402,7 +382,6 @@ fn app_program_grants_narrowing_accepted_and_widening_refused() {
     assert_eq!(err.category, "APP-RESOLVE", "{err}");
     assert!(err.message.contains("invalid grant ceiling"), "{err}");
 
-    // Duplicate program_grants for the same ProgramRef is refused with both sites.
     let duplicate = source.replace(
         r#"app.program_grants(cli, ["Stdout", "Clock"]),"#,
         r#"app.program_grants(cli, ["Stdout"]), app.program_grants(cli, ["Clock"]),"#,
@@ -427,7 +406,6 @@ fn app_program_root_limit_recorded_and_invalid_refused() {
     let plan = p.plan(source, Command::Run).unwrap();
     assert_eq!(plan.root_limits.get("cli"), Some(&67_108_864));
 
-    // Zero and below-minimum program root limits are refused cleanly.
     for invalid in ["0", "287"] {
         let err = p
             .plan(&source.replace("67108864", invalid), Command::Run)
@@ -437,7 +415,6 @@ fn app_program_root_limit_recorded_and_invalid_refused() {
         assert!(err.sites[0].line > 1);
     }
 
-    // Duplicate program_root_limit is refused with both sites.
     let duplicate = source.replace(
         "app.program_root_limit(cli, 67108864),",
         "app.program_root_limit(cli, 67108864), app.program_root_limit(cli, 134217728),",

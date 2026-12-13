@@ -1,4 +1,4 @@
-//! Diagnostic object builder for the external M1 hot-loop C/Rust harness.
+//! Diagnostic object builder for the external hot-loop C/Rust harness.
 use hirsel_core_driver::{Backend, CheckRequest, Driver, LibraryInput, Meter, NativeOptions};
 use hirsel_core_ids::DefPath;
 use hirsel_core_resolve::CorpusManifest;

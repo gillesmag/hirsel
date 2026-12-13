@@ -1,9 +1,6 @@
-//! Edges and terminators: returns, raises and propagation (W3.3, W3.4).
-
 use super::*;
 
 impl Dfn<'_, '_> {
-    /// A D function's entry: its places, then its parameters.
     pub(super) fn entry(&mut self) -> Lower<()> {
         let body = self.body;
         for (i, &slot) in body.slots.iter().enumerate() {
@@ -35,9 +32,9 @@ impl Dfn<'_, '_> {
         Ok(())
     }
 
-    /// Where edge `e` jumps: its target, or the block of its copy when it
-    /// has arguments. Each lowering of an edge gets its own block, since a
-    /// step region lowers its blocks twice (W8).
+    /// Where edge `e` jumps: its target, or the block of its copy when it has
+    /// arguments. Each lowering of an edge gets its own block, since a step region
+    /// lowers its blocks twice.
     pub(super) fn edge(&mut self, e: EdgeId) -> Label {
         let edge = &self.body.edges[e.index()];
         if edge.args.len == 0 {
@@ -46,7 +43,6 @@ impl Dfn<'_, '_> {
             Label::edge(self.code.counter(), e.0)
         }
     }
-    /// The parallel copy of an edge with arguments, in its own block `at`.
     pub(super) fn edge_block(&mut self, at: Label, e: EdgeId) {
         let body = self.body;
         let edge = &body.edges[e.index()];
@@ -187,7 +183,7 @@ impl Dfn<'_, '_> {
         Ok(())
     }
 
-    /// W3.2: a 256-bit first result's high half goes through the out slot past
+    /// A 256-bit first result's high half goes through the out slot past
     /// the results' own; its low half is returned.
     fn split_return(&mut self, t: &Type, x: &Value, half: &Type, results: usize) -> Value {
         let Type::Vector(lanes, _) = *half else {

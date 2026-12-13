@@ -36,12 +36,10 @@ fn ends_chunk(body: ContentHash, raw: usize) -> bool {
     u128::from(word) * PACK_CHUNK_MEAN < (raw as u128) << 32
 }
 
-/// Compress one encoded `PackedClosure` payload into a zstd frame recording its exact size.
 pub(crate) fn compress_pack(raw: &[u8]) -> io::Result<Vec<u8>> {
     hirsel_zstd::encode(raw, PACK_ZSTD_LEVEL)
 }
 
-/// Local bytes for a newly prepared pair. An absent payload is in the store.
 pub(crate) type Payload = (BodyCode, Arc<[u8]>);
 pub(crate) type PackInput = (ObjectRef, ObjectRef, Option<Payload>);
 
@@ -68,11 +66,6 @@ pub(crate) fn pack_body_bytes(
     )
 }
 
-/// Pack canonical pairs into zstd-compressed `PackedClosure` chunks, store
-/// each chunk in `store` under `ObjectKind::Body`, and return
-/// `(sorted_packs, body_hash -> pack_idx)`. A chunk is a pure function of its
-/// members' references, so a resident publisher republishes the object it
-/// encoded for the same members instead of encoding them again.
 pub(crate) fn pack_bodies(
     store: &CodeStore,
     items: Vec<PackInput>,
@@ -121,8 +114,6 @@ impl ChunkRanges {
     }
 }
 
-/// Like [`pack_bodies`], resolving absent payloads only for chunks that miss
-/// `PUBLISHED_PACKS` (or whose published pack is absent from `store`).
 pub(crate) fn pack_bodies_with(
     store: &CodeStore,
     mut items: Vec<PackInput>,
@@ -153,8 +144,6 @@ pub(crate) fn pack_bodies_with(
         load_missing(body, annex)
     };
     items.sort_unstable_by_key(|(body, ..)| body.hash);
-    // Members are contiguous in body order. Keep the range through the
-    // canonical pack sort instead of copying member indices and hashes.
     let mut chunks = Vec::new();
     let mut frames = BTreeMap::new();
     let mut remaining = PACK_CHUNK_RAW_CAP;
@@ -207,7 +196,6 @@ pub(crate) fn pack_bodies_with(
             frames,
         };
     }
-    // Order pack chunks canonically by ascending ObjectRef hash.
     chunks.sort_unstable_by_key(|(object, _)| object.hash);
     let mut packs = Vec::with_capacity(chunks.len());
     let mut body_to_pack = FxHashMap::with_capacity_and_hasher(items.len(), Default::default());
@@ -221,8 +209,6 @@ pub(crate) fn pack_bodies_with(
     Ok((packs, body_to_pack))
 }
 
-/// Store the chunk of `items`, republishing the object a
-/// resident publisher encoded for exactly these member references.
 fn pack_chunk(
     store: &CodeStore,
     items: &[PackInput],

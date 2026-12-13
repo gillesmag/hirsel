@@ -31,7 +31,6 @@ impl Spool {
         self.put(&bytes, checksum(&bytes))
     }
 
-    /// Stage bytes in a private range independently of their Store identity.
     pub(in crate::native) fn put(&self, bytes: &[u8], check: u64) -> io::Result<LinkRange> {
         let mut writer = self
             .writer
@@ -60,7 +59,6 @@ impl Spool {
     }
 }
 
-/// An authenticated range for one object or one deferred bitcode input.
 #[derive(Clone)]
 pub(in crate::native) struct LinkRange {
     file: Arc<File>,

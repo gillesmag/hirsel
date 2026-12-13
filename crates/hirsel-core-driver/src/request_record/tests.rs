@@ -15,8 +15,6 @@ let _ = f()
     let mut req = request(source, dir.path());
     req.entry = Some(DefPath::from_full("app@1/main/main").unwrap());
     let entry = driver.check(req, &mut Meter::new(false)).unwrap();
-    // PROG-3 refuses unit main. Only the entry is allowed to call the
-    // waiting signature without declaring waits.
     assert!(entry.diagnostics.iter().any(|d| d.rule == "PROG-3"));
     assert!(!entry.diagnostics.iter().any(|d| d.rule == "LANG-8"));
     let library = driver
@@ -93,10 +91,6 @@ fn request_hit_preserves_diagnostic_edit_coordinates() {
     }
 }
 
-/// A walk's limit names the setting that chose it, and only that one: the
-/// configured instance limit names `build.native.instance_limit`; the same
-/// count fixed, and the fixed recursive-instantiation bound, name none.
-/// Each survives a recorded reply.
 #[test]
 fn recorded_resource_refusals_keep_the_setting_that_chose_each_limit() {
     let dir = tempfile::tempdir().unwrap();
@@ -121,9 +115,7 @@ pub fn main() -> u64 { status() }
         };
         refusal.clone()
     };
-    // `main` then `status`: the second instance passes a limit of 1.
     let configured = refusal("app@1/main/main", crate::InstanceLimit::native(1));
-    // The same walk and count, but no setting chose it.
     let same_count = refusal("app@1/main/main", crate::InstanceLimit::fixed(1));
     assert!(
         configured
@@ -135,8 +127,6 @@ pub fn main() -> u64 { status() }
         "{}",
         same_count.message
     );
-    // `grow` changes its argument type 13 times, past the fixed 12, under
-    // the same configured instance limit.
     let fixed = refusal(
         "app@1/main/probe",
         crate::InstanceLimit::native(crate::native::DEFAULT_INSTANCE_LIMIT),

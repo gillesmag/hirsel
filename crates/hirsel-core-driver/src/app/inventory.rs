@@ -413,7 +413,6 @@ pub(super) fn ship(files: &mut Vec<File>, r: &Fact, inventory: &BTreeMap<String,
     }
 }
 
-// Read the captured entry headers without selecting a target or building the package.
 fn entries(
     member: &hirsel_pkg::package_workspace::Member,
 ) -> BTreeMap<String, Vec<(String, String)>> {

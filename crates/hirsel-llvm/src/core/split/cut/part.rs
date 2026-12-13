@@ -54,7 +54,6 @@ impl<'a> Part<'_, 'a> {
         self.unwind()
     }
 
-    /// The out section of source `source`, made on first use.
     fn section(&mut self, source: usize) -> usize {
         if let Some(&out) = self.placed.get(&source) {
             return out;
@@ -71,7 +70,6 @@ impl<'a> Part<'_, 'a> {
         self.sections.len() - 1
     }
 
-    /// Append `bytes` to out section `out` at alignment `align` (log2).
     fn append(&mut self, out: usize, align: u32, bytes: &[u8]) -> u64 {
         let section = &mut self.sections[out];
         section.align = section.align.max(align);
@@ -81,8 +79,6 @@ impl<'a> Part<'_, 'a> {
         at as u64
     }
 
-    /// Copy the atom of `source` that starts at `start` with its symbols;
-    /// its relocations follow from the queue.
     fn copy(&mut self, source: usize, start: u64) -> Result<u64, String> {
         if let Some(&at) = self.atoms.get(&(source, start)) {
             return Ok(at);
@@ -164,7 +160,6 @@ impl<'a> Part<'_, 'a> {
         index
     }
 
-    /// The out symbol a relocation against source `symbol` uses.
     fn target(&mut self, symbol: usize) -> Result<usize, String> {
         if let Some(&index) = self.mapped.get(&symbol) {
             return Ok(index);
@@ -201,7 +196,6 @@ impl<'a> Part<'_, 'a> {
         Ok(index)
     }
 
-    /// One literal: a fixed-size entry or a C string with its terminator.
     fn piece(&mut self, section: usize, symbol: usize) -> Result<usize, String> {
         let s = &self.input.sections[section];
         let y = &self.input.symbols[symbol];

@@ -398,8 +398,6 @@ fn only_selected_closed_compute_roots_are_admitted() {
         "argon2_hash_len",
         "ed25519_bad",
         "net_loopback",
-        // Types are admitted by name: a reached layout or signature may name a
-        // handle compute lacks (cli.md "Compute admission").
         "core_run",
         "untimed_tick",
         "hold_handles_none",
@@ -490,11 +488,7 @@ fn only_selected_closed_compute_roots_are_admitted() {
         ("decoded", "runtime.root_limit"),
         ("cleaned", "runtime.root_limit"),
         ("timed_tick", "unavailable runtime operation Host(MonoNs)"),
-        // A nominal type crosses only by its declared codec.
         ("configured", "ServerConfig is not declared codec"),
-        // Non-pure runtime ops, host ops, boundary handles, @test and PROG-6
-        // refuse at check time (docs/spec/cli.md "Compute admission", core.md,
-        // language.md closed list, programs.md PROG-6).
         ("data_decode_op", "unavailable runtime operation DataDecode"),
         (
             "secret_seal_op",
@@ -562,8 +556,6 @@ fn only_selected_closed_compute_roots_are_admitted() {
             "{name}: {err}"
         );
     }
-    // Reach is not narrowed by what a value can be: the `Some` arm is retained,
-    // and the refusal names the function whose code reads the clock.
     let err = check(&request, &["timed_tick"], None);
     let chain = [path("timed_tick"), path("hot_tick"), path("phase_ns")]
         .map(|p| p.to_string())
@@ -656,7 +648,6 @@ pub fn probe() -> u64 { native.count(token()) }"#,
             .unwrap_err();
         assert!(err.to_string().contains(reason), "{err}");
     }
-    // The role comes from the signature, and the refusals are those of the state table.
     let mut machine = |state: &str, names: &[&str]| {
         let roots = names.iter().map(|name| path(*name)).collect::<Vec<_>>();
         driver.check_compute(
@@ -682,8 +673,6 @@ pub fn probe() -> u64 { native.count(token()) }"#,
         roles,
         [Role::Call, Role::Open, Role::Step, Role::Open, Role::View]
     );
-    // A state type may name handles compute lacks when no reached code makes
-    // one: `Bench` holds `Core`'s socket, opener and clock fields, all None.
     let roles = machine("Bench", &["bench_open", "bench_step"])
         .unwrap()
         .exports
@@ -742,8 +731,6 @@ pub fn probe() -> u64 { native.count(token()) }"#,
             &["identity"][..],
             "compute_state: expected a closed owned type",
         ),
-        // The state position follows rule A like any other: an open that
-        // makes a clock is refused for the operation, not for the type.
         ("Timed", &["timed_open"][..], "provide.clock"),
         (
             "Caller",
@@ -754,7 +741,6 @@ pub fn probe() -> u64 { native.count(token()) }"#,
         let err = machine(state, names).unwrap_err().to_string();
         assert!(err.contains(reason), "{state} {names:?}: {err}");
     }
-    // With no state type a `mut` first parameter is no step.
     let err = check_stateless(
         &mut driver,
         &request,
@@ -764,13 +750,6 @@ pub fn probe() -> u64 { native.count(token()) }"#,
     );
     assert!(err.contains("m_step: mutable export parameter"), "{err}");
 
-    // Only an activation that can recurse is checked against the stack
-    // (FAIL-17's Wasm32 clause), so admission refuses a stack below the
-    // largest such frame and states it, and admits that size. Exports with no
-    // recursion need no activation stack at all.
-    // A kit opens only with this compiler's runtime surface. This kit holds
-    // nothing else, so a profile refusal must come before the compiler opens
-    // any other kit input.
     let kit_dir = dir.path().join("kit");
     std::fs::create_dir(&kit_dir).unwrap();
     std::fs::write(
@@ -938,9 +917,6 @@ fn compute_admits_pure_exports_with_transitive_authority_ceilings() {
     );
 }
 
-/// A host operation compute has no capability for refuses the module whole,
-/// naming the instance that reached it, before any kit input past the runtime
-/// surface is read.
 #[test]
 fn net_permits_connect_refuses_standalone_compute() {
     let module = hirsel_core_ir::text::parse(

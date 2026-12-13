@@ -36,7 +36,6 @@ impl std::fmt::Display for Unsupported {
     }
 }
 
-/// `at`'s chain from its root, by each instance's first-discovered parent.
 pub(crate) fn chain<'a>(
     parents: &'a BTreeMap<Identity, Identity>,
     mut at: &'a Identity,

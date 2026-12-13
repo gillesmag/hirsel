@@ -2,9 +2,6 @@ use crate::store::hpack::{self, Key, Pack, Put};
 use std::fs::{self, File};
 use std::os::unix::fs::MetadataExt;
 
-/// The mapping of a scanned pack can outlive its directory entry. Check the
-/// mapping's own resident pages and the contents of a borrowed entry held
-/// across the scan and unlink.
 #[test]
 fn scanning_an_unlinked_pack_releases_pages_and_keeps_borrowed_entries() {
     let dir = tempfile::tempdir().unwrap();

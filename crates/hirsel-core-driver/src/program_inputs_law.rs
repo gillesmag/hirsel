@@ -1,5 +1,3 @@
-/// Reuse keys include the codec makers selected during lowering and the implicit
-/// codec hooks on closed rows. After an edit, the cached check must match a fresh one.
 #[test]
 fn program_inputs_rebuild_bodies_like_fresh() {
     const CODEC: &str = "fn c() -> std.codec.Codec[u64] { std.codec.of() }\n";
@@ -10,13 +8,11 @@ fn program_inputs_rebuild_bodies_like_fresh() {
     let without = |maker: &str| {
         let copy = libraries.path().join(maker);
         copy_libraries(&shipped, &copy, &|text| {
-            // Keep explicit calls bound while removing the implicit lookup name.
             let renamed = format!("{maker}_renamed");
             let text = text
                 .replace(&format!("fn {maker}["), &format!("fn {renamed}["))
                 .replace(&format!("{maker}("), &format!("{renamed}("));
             if maker == "of_list" {
-                // Give the simulation trace its List[A] codec explicitly.
                 text.replace(
                     "codec.of() : codec.Codec[List[A]]",
                     "codec.of_list_renamed() : codec.Codec[List[A]]",
@@ -65,8 +61,6 @@ fn program_inputs_rebuild_bodies_like_fresh() {
         check(base, "incremental");
         let built = check(edit, "incremental");
         let fresh = check(edit, "fresh");
-        // Without the List maker, derived types in the shipped core are
-        // incomplete. The app's plain List operation must still check.
         let missing_list_maker = edit == &no_list;
         assert_eq!(
             fresh.accepted() && fresh.incomplete.is_empty(),

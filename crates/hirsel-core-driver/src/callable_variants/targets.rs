@@ -30,7 +30,6 @@ pub(super) fn original_identity(
 }
 
 impl Work<'_, '_> {
-    /// The semantic instance of `f` in `unit`.
     fn identity(&self, unit: usize, f: FuncId) -> Identity {
         original_identity(self.identities, &self.modules[unit], unit, f)
     }

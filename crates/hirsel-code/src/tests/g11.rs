@@ -1,4 +1,3 @@
-//! Whole-slab retirement, same-address reuse, and synchronization failure.
 use super::*;
 #[path = "../host/g11_laws.rs"]
 mod platform;
@@ -18,10 +17,6 @@ extern "C" fn retired_fault(signal: i32, info: *mut libc::siginfo_t, context: *m
     }
 }
 
-/// PACK-4 step 5 and PACK-9: when an image dies in a cohort that lives on, its address
-/// stops resolving in every chunk it spanned and its whole extent traps, while a
-/// batch neighbour on its last page still runs and resolves. Dropping
-/// the last handle does not wait for the loader.
 #[test]
 fn retired_text_traps_while_its_shared_page_neighbor_runs() {
     if !host::slab() {
@@ -33,7 +28,6 @@ fn retired_text_traps_while_its_shared_page_neighbor_runs() {
         ..config()
     })
     .unwrap();
-    // The first image's text runs past the first 2 MiB chunk and ends inside a page.
     const SHARED_ENTRY: usize = (2 << 20) + 4096;
     const WIDE: usize = SHARED_ENTRY
         + match TARGET.arch() {
@@ -41,8 +35,6 @@ fn retired_text_traps_while_its_shared_page_neighbor_runs() {
             Arch::Aarch64 => 127, // The final UDF owns one byte of private padding.
         };
     let mut wide = image(1);
-    // The callable entry itself sits on the shared page. Keep a PC row spanning
-    // the chunk boundary so the same retirement also exercises multi-chunk removal.
     let body = std::mem::take(&mut wide.text);
     wide.text.resize(WIDE, 0);
     wide.text[SHARED_ENTRY..SHARED_ENTRY + body.len()].copy_from_slice(&body);
@@ -108,7 +100,6 @@ fn retired_text_traps_while_its_shared_page_neighbor_runs() {
         }
     });
     ready.recv().unwrap();
-    // The remote worker keeps its count through a suspended call scope.
     let (resume, parked) = std::sync::mpsc::channel();
     let (warmed, active) = std::sync::mpsc::channel();
     let (last, released) = std::sync::mpsc::channel();
@@ -160,8 +151,6 @@ fn retired_text_traps_while_its_shared_page_neighbor_runs() {
     released
         .recv_timeout(Duration::from_secs(10))
         .expect("last drop waited for the slab");
-    // Pinning the image of a code address does not wait for the slab either, and the
-    // dead image, whose row the loader has not removed yet, pins nothing.
     let (pinned, pin) = std::sync::mpsc::channel();
     let (pool, live, dead) = (loader.clone(), small.text(), text + SHARED_ENTRY);
     std::thread::spawn(move || {
@@ -205,7 +194,6 @@ fn retired_text_traps_while_its_shared_page_neighbor_runs() {
             host::LIVE.into()
         ]
     );
-    // The neighbour runs, and the dead image's bytes stay installed until the cohort goes.
     assert_eq!((call(&small, 1), loader.installed()), (4, installed));
     assert_eq!(neighbor_bytes(), original);
     assert_eq!(loader.unrevoked(), 0);
@@ -225,7 +213,6 @@ fn retired_text_traps_while_its_shared_page_neighbor_runs() {
     replacement.text.resize(WIDE, 0);
     replacement.spans[0].length = WIDE as u32;
     replacement.data.extend_from_slice(&[0; 8]);
-    // The word after `k`, past the import slots.
     let at = hirsel_mod::SLOTS + 8;
     replacement
         .data_fixups

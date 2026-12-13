@@ -1,4 +1,4 @@
-; FORM #48: nonnull static data owns nothing at capacity zero, even when length is zero.
+; Nonnull static data owns nothing at capacity zero, even when length is zero.
 ; f0 plain carrier, f1 counted carrier, f2 Map value, f3 Map value in a counted node.
 ; Each case returns no values and retains zero charge. MEM-24 charges 48 bytes
 ; (8 + 24 + 16) for Map storage and 32 more for a counted holder.

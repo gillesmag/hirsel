@@ -712,10 +712,10 @@ pub struct ParityEnv {
     pub kit: ComputeKit,
     pub runtime_archive: PathBuf,
     pub cc: PathBuf,
-    /// `--emit DIR`: each source module's bytes, and each of its returning
-    /// calls timed under Wasmtime, for the G4 size and speed baselines.
+    /// `--emit DIR`: write each source module's bytes, and time each returning
+    /// call under Wasmtime.
     pub emit: Option<PathBuf>,
-    /// `--classify`: the file W2.6 report rows are appended to; no engine runs.
+    /// `--classify`: file to append classifier report rows to; no engine runs.
     pub classify: Option<PathBuf>,
 }
 
@@ -736,11 +736,9 @@ pub fn run_source_batch(
     let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);
     let mut meter = Meter::new(false);
 
-    // 1. The closed module compute admission hands the Wasm32 lowering.
     let (_, module) =
         driver.compute_module(request.clone(), package, roots, profile, &mut meter)?;
 
-    // 2. Lower the exact same source request to CoreIR for Eval and Native x86_64.
     let product = driver.check(request, &mut meter)?;
     if let Some(d) = product.diagnostics.first() {
         return Err(product.render_refusal(d)?.into());
@@ -787,7 +785,6 @@ pub fn run_source_batch(
         );
     }
 
-    // 3. Execute on all three independent engines.
     let eval_outcomes = run_eval_observed(&ir_module, &native);
     let native_outcomes = run_native(&ir_module, &native, env, Backend::Cranelift)?;
     let wasm_outcomes = run_wasm_module(&module, &identities, &counted, &env.kit, profile)?;
@@ -833,7 +830,6 @@ pub fn run_source_batch(
         }
     }
     if let Some(dir) = &env.emit {
-        // The product bytes: the same module untraced (G4).
         let build = hirsel_core_driver::compute::module_build(hirsel_compiler_id::IDENTITY.0);
         let wasm = link_module(&module, &identities, &env.kit, profile, &build)?.wasm;
         let mut hc = Hc::new(&wasm, None, Vec::new())?;
@@ -869,7 +865,6 @@ pub fn run_source_batch(
     Ok(failures)
 }
 
-/// The module's non-generic functions with bodies, by definition.
 fn plain_functions(module: &IrModule) -> BTreeMap<DefPath, FuncId> {
     let mut out = BTreeMap::new();
     for (idx, fun) in module.functions.iter().enumerate() {
@@ -907,8 +902,6 @@ fn time_call(
     Ok(best)
 }
 
-/// Writes a module as `DIR/<first call>.wasm` and appends its record to
-/// `DIR/modules.jsonl`.
 fn emit_module(
     dir: &Path,
     first: &str,

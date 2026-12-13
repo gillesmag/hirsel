@@ -119,8 +119,6 @@ fn diff_compares_sampled_periods_at_the_same_achieved_scope() {
             .unwrap()[field]
             .clone()
     };
-    // The outer frame adds its own period and sees the inner frame's period
-    // only inclusively. The definition includes each sample once.
     for (by, field, outer_delta) in [
         (By::SelfCost, "self_total", "9223372036854775811"),
         (By::Inclusive, "inclusive_total", "9223372036854775812"),

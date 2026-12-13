@@ -1,7 +1,7 @@
-//! Package images on the remote (PKG L50): a record under the image key in
-//! a checker's own namespace, whose payload is the root, the contributors
-//! and each page's path and SHA-256, the pages travelling as blobs. Only
-//! `trusted_checkers` admit one.
+//! Package images on the remote: a record under the image key in a checker's
+//! own namespace, whose payload is the root, the contributors and each page's
+//! path and SHA-256, the pages travelling as blobs. Only `trusted_checkers`
+//! admit one.
 use super::upload::{Offer, Unit, owned, put};
 use super::{Kind, Remote, depot::Depot};
 use crate::store::{Bare, Store, hpack, kind};
@@ -10,12 +10,10 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-/// A package image record's payload.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct ImageRecord {
     root: ContentHash,
     contributors: Vec<ContentHash>,
-    /// Each page's path in the image and its blob.
     pages: Vec<(String, ContentHash)>,
 }
 
@@ -48,8 +46,6 @@ pub(super) fn pages(remote: &Remote, payload: &[u8]) -> Option<Vec<(String, Cont
     Some(ImageRecord::checked(remote, payload)?.pages)
 }
 
-/// A package image record a trusted checker signed: its root and the
-/// builders it rests on, the signer and every contributor, sorted.
 pub(crate) struct ImageOffer {
     signer: ContentHash,
     pub root: ContentHash,
@@ -125,7 +121,6 @@ impl Remote {
         }
     }
 
-    /// Whether every one of `builders` is in `trusted_checkers`.
     pub(crate) fn trusts_checkers(&self, builders: &[ContentHash]) -> bool {
         builders
             .iter()
@@ -138,9 +133,6 @@ impl Remote {
         (self.used.lock().unwrap().checkers).extend(builders.iter().copied());
     }
 
-    /// Upload the package image this host's checker produced at `image`,
-    /// under `key`, naming `contributors`: the builders of the received
-    /// images its check rested on.
     pub(crate) fn offer_image(
         &self,
         image: &Path,
@@ -150,8 +142,6 @@ impl Remote {
         self.send(Offer::Image(image.to_owned(), key, contributors));
     }
 
-    /// The image at `image` as entries to write: the pages the signer's
-    /// packs in `depot` do not hold, then its record.
     pub(super) fn image_unit(
         &self,
         depot: &Depot,
@@ -199,8 +189,6 @@ impl Remote {
     }
 }
 
-/// Each file of the image at `root` below `dir`, by its path in the image;
-/// a store's `tmp/` holds no page.
 fn image_pages(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
@@ -218,8 +206,6 @@ fn image_pages(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> io::Result<()
     Ok(())
 }
 
-/// Whether `page` names a file inside an image: relative, with plain
-/// components only.
 fn page_name(page: &str) -> bool {
     !page.is_empty()
         && page.split('/').all(|part| {

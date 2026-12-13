@@ -7,7 +7,7 @@ repository.workspace = true
 rust-version.workspace = true
 
 [features]
-# Seeded permutation of session id assignment, for the id-invariance oracle (O1).
+# Seeded permutation of session id assignment for id-invariance testing.
 id-salt = []
 
 [dev-dependencies]

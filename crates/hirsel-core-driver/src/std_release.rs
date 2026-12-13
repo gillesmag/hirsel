@@ -87,45 +87,23 @@ fn library(definition: &DefPath) -> bool {
             .is_none_or(|name| name != "tests")
 }
 
-/// A release std's publication record, stored under its side key.
 #[derive(Serialize, Deserialize)]
 struct StdRecord {
     schema: u32,
     prebuilt: bool,
-    /// The plain roots the side was asked to lower, in identity order.
     requested: Vec<Identity>,
-    /// The plain roots the side defines under their instance symbols, in
-    /// identity order.
     roots: Vec<Identity>,
-    /// Every unit the side lowered, with its owner (its body, annex, builtins
-    /// and bound constant values), in identity order. The side's code is a
-    /// function of these and of its toolchain and variant alone.
     units: Vec<(Identity, ContentHash)>,
-    /// Each root's step summary, by the root's code identity.
     summaries: Vec<(ContentHash, Summary)>,
-    /// The source points the unit's site references name, by file.
     points: crate::source_delta::FilePoints,
-    /// The symbols the unit exports, which keep their names.
     exports: Vec<BTreeSet<String>>,
-    /// The unit's parts, in link order. Each part's bitcode is stored under
-    /// [`code_name`]; its object, generated when a program first links the
-    /// part ([`StdSide::objects`]), under [`part_name`] in the side's store.
     parts: Vec<StdPart>,
-    /// One checked bitcode frame per module, in the order of its exports.
     lent: Vec<Bare>,
-    /// Whether each module lends bodies (`true`) or defers a non-lending
-    /// partition (`false`), in the order of `exports`.
     lends: Vec<bool>,
-    /// Symbols of internal helpers promoted to single shared definitions across
-    /// non-lending modules under [`SHARED_NAMESPACE`].
     shared: BTreeSet<String>,
-    /// Direct dependencies in the installed packed closure, indexed by `units`.
-    /// The ordinary std product has no packed library closure.
     dependencies: Option<Vec<Vec<u32>>>,
 }
 
-/// One part of a release std: its definition's symbol (empty for a unit
-/// generated whole) and whether its object defines that symbol strong.
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
 struct StdPart {
     name: String,
@@ -135,26 +113,19 @@ struct StdPart {
 
 /// A separately lowered release std, as a program's assembly takes it.
 pub struct StdSide {
-    /// The key the std's record is stored under: its own content's.
     pub key: ContentHash,
     pub roots: BTreeSet<Identity>,
     pub summaries: BTreeMap<ContentHash, Summary>,
     pub points: crate::source_delta::FilePoints,
-    /// The std's parts, which [`StdSide::objects`] links.
     pub(crate) parts: StdParts,
-    /// The bodies the std lends a program's inliner, loaded only when it runs.
     pub(crate) lent: Vec<Bare>,
-    /// How many units this build lowered for the side: none when the shared
-    /// cache held it.
     pub lowered: u64,
 }
 
-/// The units a side lowers, each reached from its roots.
 #[derive(Clone)]
 struct SideUnits<U> {
     roots: Vec<Identity>,
     units: BTreeMap<Identity, U>,
-    /// The source rows of the files the units' sites name.
     files: Vec<SourceRow>,
     dependencies: Option<Vec<Vec<u32>>>,
 }
@@ -185,15 +156,11 @@ impl LowerUnit for StagedStdUnit {
 #[derive(Clone, Default)]
 struct ModuleRoots {
     roots: Vec<Identity>,
-    /// Shared internal helpers owned by this module (not exported to programs,
-    /// renamed into [`SHARED_NAMESPACE`] so every non-lending module shares
-    /// one definition).
     shared: Vec<Identity>,
     reached: BTreeSet<Identity>,
     lends: bool,
 }
 
-/// The suffix of the std's own hidden names.
 const STD_NAMESPACE: &str = hirsel_llvm_lazy::LENT_NAMESPACE;
 /// The suffix of internal helpers shared across non-lending packed modules.
 /// Ends with [`STD_NAMESPACE`] so reach resolution treats it as std-owned.
@@ -265,13 +232,6 @@ fn part_final_name(
     name
 }
 
-/// The release std a program's publication assembles against under
-/// `options`' generator: the side `library` (a library image's store)
-/// prebuilt for this generator when each unit it holds that the program also
-/// holds is the program's own (equal owner); else the selected plain library
-/// roots with every unit they reach, lowered once into the shared parts
-/// cache. A program that selects no roots takes the empty side. `rows` are
-/// the source rows of the files the units' sites name.
 pub(crate) fn std_side(
     units: &BTreeMap<Identity, Unit>,
     entry: &Identity,
@@ -374,9 +334,6 @@ fn installed_record(
     Ok(load_record(store, key, kin)?.map(|record| (key, record)))
 }
 
-/// The side `library`'s store holds prebuilt for `kin`, when each unit it
-/// holds that `units` also holds has the same owner, and each file it binds
-/// that `rows` also name has the same digest.
 fn prebuilt_side(
     units: &BTreeMap<Identity, Unit>,
     library: Option<&Path>,
@@ -387,7 +344,6 @@ fn prebuilt_side(
     prebuilt_side_with(units, library, kin, rows, options, None)
 }
 
-/// A registered profile may replace the std side for a packed Place.
 pub(super) fn packed_library_side(
     units: &BTreeMap<Identity, Unit>,
     libraries: &[std::path::PathBuf],
@@ -554,8 +510,6 @@ pub use stored::PREBUILT;
 use stored::prebuilt_name;
 
 impl CheckProduct {
-    /// Prepare an installed std for `target`. The caller can drop the checked
-    /// image before [`PrebuiltStd::lower`] optimizes and publishes the parts.
     pub(crate) fn prebuilt_std(&self, target: &str) -> Result<PrebuiltStd, NativeStop> {
         let image = self
             .image
@@ -622,7 +576,6 @@ const SIDE_INSTANCE_LIMIT: usize = crate::native::DEFAULT_INSTANCE_LIMIT;
 
 use stored::{Generator, side_key};
 
-/// Hold the side's store through inlining and object generation.
 fn side(
     store: &Store,
     key: ContentHash,
@@ -655,17 +608,12 @@ fn side(
     })
 }
 
-/// A release std's parts, as [`StdSide::objects`] links them.
 #[derive(Default)]
 pub(crate) struct StdParts {
-    /// The std's key, which each part's names derive from.
     key: ContentHash,
     prebuilt: bool,
     packed_library: bool,
-    /// The root each part's object is recorded under.
     instance: Option<Identity>,
-    /// The shared cache holding each part's bitcode, and its object once
-    /// generated.
     store: Option<Store>,
     exports: Vec<BTreeSet<String>>,
     lends: Vec<bool>,
@@ -728,7 +676,6 @@ impl StdSide {
             })
             .collect();
         let mut taken = vec![false; parts.parts.len()];
-        // The parts that define what `names` name, not taken before.
         let mut reach = |names: Vec<Vec<u8>>| -> Result<Vec<usize>, NativeStop> {
             let mut next = Vec::new();
             for name in names {
@@ -738,7 +685,6 @@ impl StdSide {
                             next.push(i);
                         }
                     }
-                    // A name in the std's namespace is a part's.
                     None if name.ends_with(STD_NAMESPACE.as_bytes()) => {
                         return Err(emit(format!(
                             "no part of the release std defines {}",
@@ -751,7 +697,6 @@ impl StdSide {
             Ok(next)
         };
         let mut next = if by_name.is_empty() {
-            // The target emits one whole object per module.
             (0..parts.parts.len()).collect()
         } else {
             let mut named = Vec::new();
@@ -880,7 +825,6 @@ impl StdSide {
         Ok(products)
     }
 
-    /// Each part's bitcode, in part order.
     #[cfg(any(test, feature = "native-test-fixtures"))]
     pub fn codes(&self) -> Vec<Vec<u8>> {
         let parts = &self.parts;

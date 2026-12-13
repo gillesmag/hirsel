@@ -7,8 +7,6 @@ use std::fmt::Write as _;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-/// An x86-64 ELF object of `n` functions, each in its own text section with
-/// its own FDE, as a split module generates them.
 fn functions(dir: &Path, n: usize) -> Vec<u8> {
     let mut source = String::new();
     for i in 0..n {
@@ -46,13 +44,6 @@ fn cut(object: &[u8], n: usize) -> Result<Vec<Vec<u8>>, String> {
     Ok(parts.into_iter().map(|part| part.bytes).collect())
 }
 
-/// Cutting every part of an object of n functions, each with an FDE, costs
-/// O(n log n): each part takes its own FDE and its relocations from an
-/// index built once, where a part that walks the whole `.eh_frame` and its
-/// relocations makes the cut at least O(n^2) (V-02; 8x the functions took
-/// 137x on that walk). 16x the functions costs about 16x the time; the walk
-/// costs over 256x. The bound, 64x, is 4x from each. Each part keeps
-/// exactly its own FDE.
 #[test]
 fn elf_cut_cost_grows_with_the_object_not_its_parts_squared() {
     let dir = tempfile::tempdir().unwrap();
@@ -82,8 +73,6 @@ fn elf_cut_cost_grows_with_the_object_not_its_parts_squared() {
     );
 }
 
-/// A section alignment that is not a power of two, or past 2^16, is refused
-/// before a part is laid out by it.
 #[test]
 fn elf_cut_refuses_malformed_section_alignment() {
     let dir = tempfile::tempdir().unwrap();

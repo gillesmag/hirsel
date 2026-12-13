@@ -124,7 +124,6 @@ pub(crate) fn recipe_contracts<'a>(
     let Some(&(entry, _)) = units.peek() else {
         return Ok(ViewContracts::default());
     };
-    // Drop each decoded unit as soon as the join has taken its bodies and rows.
     let mut join = hirsel_core_materialize::Join::new(entry);
     for (identity, module) in units {
         join.add(identity, module, FuncId(0))

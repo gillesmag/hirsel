@@ -3,8 +3,6 @@ use crate::context::{Context, Module as LlvmModule, TargetMachine};
 
 #[test]
 fn every_memory_sample_admission_refusal_matches_the_evaluator() {
-    // Each sample run is checked as written, then once with a one-shot and once
-    // with a persistent refusal at every admission the evaluator saw it attempt.
     for source in [
         include_str!("../../../../hirsel-core-ir/samples/admission.core"),
         include_str!("../../../../hirsel-core-ir/samples/cleanup.core"),
@@ -38,9 +36,6 @@ fn every_memory_sample_admission_refusal_matches_the_evaluator() {
     }
 }
 
-/// Bug: an engine that hands out a block or an inline-array slot without
-/// zeroing it shows a dead value's words where nothing was written, so an
-/// unwritten holder word reads as a wild pointer and its cleanup frees it.
 #[test]
 fn unwritten_holder_words_read_null_after_dirty_memory() {
     let source = include_str!("../../../../hirsel-core-ir/samples/zeroed.core");
@@ -51,8 +46,6 @@ fn unwritten_holder_words_read_null_after_dirty_memory() {
 
 #[test]
 fn shared_inline_variants_do_not_duplicate_counted_cleanup_code() {
-    // Each level adds two paths to the same owned child. The cursor and frame
-    // record distinguish those paths, but both perform the same leaf release.
     let mut source = String::from("core v1\ntype t0 = own \"Leaf\" { task: task }\n");
     let depth = 9;
     for i in 1..=depth {
@@ -76,7 +69,6 @@ fn shared_inline_variants_do_not_duplicate_counted_cleanup_code() {
 
 #[test]
 fn branch_slots_share_a_machine_frame_unless_a_backedge_can_keep_both() {
-    // One array fits FAIL-17's post-register-allocation bound, two do not.
     let bytes = hirsel_core_layout::stack::FRAME_CEILING / 2 + 1;
     for repeat in [false, true] {
         let join = if repeat {

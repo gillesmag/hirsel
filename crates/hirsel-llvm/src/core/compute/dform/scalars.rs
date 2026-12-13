@@ -1,5 +1,3 @@
-//! The shared scalar lowering's hooks on a D or F function (`Scalars`).
-
 use super::*;
 
 impl Scalars for Dfn<'_, '_> {
@@ -22,7 +20,7 @@ impl Scalars for Dfn<'_, '_> {
         self.input.failures.constants[self.f.index()][v.index()]
     }
 
-    // W10: no i128 and no libcall on wasm32.
+    // No i128 and no libcall on wasm32.
     fn try_narrow(&mut self, from: Ty, to: Ty, x: &Value, flag: ValueId) -> Value {
         let ft = ty(from);
         let (fs, fw) = from.int().unwrap();
@@ -142,7 +140,7 @@ impl Scalars for Dfn<'_, '_> {
 }
 
 impl Dfn<'_, '_> {
-    /// W10: the low and high words of the unsigned 64 by 64 product, from four
+    /// The low and high words of the unsigned 64 by 64 product, from four
     /// 32 by 32 products, inline: no `i128` and no call.
     fn product_halves(&mut self, a: &Value, b: &Value) -> [Value; 2] {
         let w = Type::I64;

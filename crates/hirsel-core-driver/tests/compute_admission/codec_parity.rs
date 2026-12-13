@@ -4,11 +4,6 @@ use hirsel_core_ir::Identity;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-/// Bug class: the compute ABI describes a codec-derivable type differently from
-/// `std.codec.of()`, so a host decodes a value with the wrong schema. Oracle: the schema
-/// bytes `std.codec.of()` writes on the evaluator. A vector shape also has the schema and
-/// fingerprint of `Inline[T, n]` on both sides (SEM-11): a vector codec family of its own
-/// would stop reading rows written as the array.
 #[test]
 fn codec_derivable_types_compute_abi_parity() {
     use hirsel_core_layout::Vector;
@@ -136,8 +131,6 @@ fn append_entry[T](mut out: Bytes, c: std.codec.Codec[T]) {
         .map(|e| (e.definition.0.name.clone(), e))
         .collect();
 
-    // Evaluate `std_schemas` on the evaluator to obtain the oracle schema bytes and
-    // storage fingerprints from `std.codec.of()`.
     let mut eval_req = request.clone();
     let entry = DefPath::from_full("local/app@1/main/std_schemas").unwrap();
     eval_req.entry = Some(entry.clone());

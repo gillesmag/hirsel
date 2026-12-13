@@ -14,7 +14,6 @@ export async function echo(source: ArrayBuffer, payload: Uint8Array) {
     return {number, bytes, nested, wire, scoped};
 }
 
-// A trap narrows to the exported class with its fields typed.
 export function faultCode(error: unknown): 'EngineFault' | undefined {
     return error instanceof EngineFault ? error.code : undefined;
 }

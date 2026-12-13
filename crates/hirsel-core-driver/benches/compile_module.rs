@@ -1,4 +1,4 @@
-//! Slice 0 of the compile_module design: wall time of one guest compiled to
+//! Wall time of one guest compiled to
 //! keep, split by stage, against the same guest evaluated once on the flat
 //! pure executor. It is a measurement, not a test, and builds only with the
 //! `comptime-g1` feature:
@@ -47,7 +47,6 @@ fn ms(ns: u64) -> String {
     format!("{:.3} ms", ns as f64 / 1e6)
 }
 
-/// Check the guest as package `p`, run `tick` once, and return its row and pinned type.
 fn evaluate(root: &Path, dir: &Path) -> (serde_json::Value, (ContentHash, String)) {
     let mut request = CheckRequest::libraries(&root.join("core"), &dir.join("store")).unwrap();
     let file = dir.join("p.hirsel");
@@ -131,7 +130,6 @@ fn text(out: &mut Vec<u8>, s: &str) {
     out.extend_from_slice(s.as_bytes());
 }
 
-/// The template package `foo.bar/bot` as an archive, packed by the toolchain.
 fn archive(hirsel: &Path, dir: &Path) -> Vec<u8> {
     let bot = dir.join("bot");
     std::fs::create_dir(&bot).unwrap();

@@ -176,7 +176,6 @@ impl FunctionEmitter<'_> {
         let ready = Label::new("step_effect_ready", n);
         self.likely(&enough, fast, checked);
         self.block(fast);
-        // Both copies start with the same slots live.
         let live = self.live.clone();
         for paid in [true, false] {
             self.live = live.clone();

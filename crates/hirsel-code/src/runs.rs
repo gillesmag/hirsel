@@ -1,5 +1,3 @@
-//! The free page runs of one band.
-
 use std::collections::BTreeMap;
 
 /// Free runs by start offset; neighbours are always merged.
@@ -10,7 +8,6 @@ impl Runs {
         Self(BTreeMap::from([(0, length)]))
     }
 
-    /// The lowest run of at least `least` bytes, cut to at most `most`.
     pub(crate) fn take(&mut self, least: usize, most: usize) -> Option<(usize, usize)> {
         let (&start, &length) = self.0.iter().find(|(_, length)| **length >= least.max(1))?;
         let taken = length.min(most);

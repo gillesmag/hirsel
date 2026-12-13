@@ -11,20 +11,12 @@
 #include <llvm/IR/Module.h>
 namespace hirsel_llvm {
 using namespace llvm;
-// `if primes[k] == 1 { count += 1 }` lowers to a guard branch into a block that
-// adds and branches to the overflow raise, then a join that picks the old or
-// the new count. On a data-dependent guard every iteration pays a mispredicted
-// branch (langarena Sieve's count, 1.4x the cycles of the same loop counting
-// with wrapping_add). The guarded block's arithmetic now runs unconditionally,
-// the join takes it through a select on the guard, and one branch raises when
-// both the guard and the block's own failure condition hold. The raise block,
-// its cause record and therefore its failure site are unchanged; the guard
-// branch is gone. Fires only on a triangle inside a loop: the guarded block has
-// the guard as its single predecessor, at most four instructions that touch no
-// memory and cannot trap, and ends in a branch to the join or to a block that
-// raises. A guard the emitter already weighted is left alone. Runs after the
-// last IR cleanup and before failure edges are weighted, so the new raise
-// branch gets the 2000:1 weight like every other.
+// If-convert a guarded checked step inside a loop (a single-predecessor
+// triangle of <= 4 non-memory, non-trapping instructions ending in a branch to
+// the join or a raise) into unconditional arithmetic, a select at the join,
+// and a combined raise branch. Preserves failure sites and causes while
+// removing the data-dependent guard branch. Runs after final IR cleanup and
+// before failure-edge weighting.
 inline bool reachesRaise(BasicBlock *block) {
   for (int hop = 0; block && hop < 4; hop++) {
     for (Instruction &i : *block)
@@ -39,10 +31,10 @@ inline bool reachesRaise(BasicBlock *block) {
 }
 
 struct GuardedCheck {
-  BranchInst *guard;     // in A: br c, B, J (or br c, J, B)
-  BasicBlock *body;      // B
-  BasicBlock *join;      // J
-  BasicBlock *raise;     // T
+  BranchInst *guard;
+  BasicBlock *body;
+  BasicBlock *join;
+  BasicBlock *raise;
 };
 
 inline bool matchGuardedCheck(BasicBlock &a, GuardedCheck &out) {
@@ -96,7 +88,7 @@ inline void ifConvertGuardedCheck(const GuardedCheck &m) {
     Value *merged = skipped == taken ? taken
         : enter_on_true ? builder.CreateSelect(c, taken, skipped)
                         : builder.CreateSelect(c, skipped, taken);
-    phi.removeIncomingValue(m.body, /*DeletePHIIfEmpty=*/false);
+    phi.removeIncomingValue(m.body,false);
     phi.setIncomingValue(phi.getBasicBlockIndex(a), merged);
   }
   for (PHINode &phi : m.raise->phis())
@@ -130,4 +122,4 @@ inline void ifConvertGuardedChecks(Function &f) {
     ifConvertGuardedCheck(m);
   }
 }
-} // namespace hirsel_llvm
+}

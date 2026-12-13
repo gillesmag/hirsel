@@ -5,8 +5,6 @@ use hirsel_core_syntax::{NodeId, NodeKind, Span};
 use std::collections::BTreeSet;
 
 impl<'a> FixContext<'a> {
-    // ---- 1. OWN-7: mode marks at call sites and moving view parameters ----
-
     pub(super) fn own7_fixes(&self) -> Vec<Fix> {
         let primary = self.refusal.primary.span;
         let declared = self.refusal.declared.as_deref();
@@ -269,8 +267,6 @@ impl<'a> FixContext<'a> {
         fixes
     }
 
-    // ---- 2. OWN-5: use after move and non-writable places ----
-
     pub(super) fn own5_fixes(&self) -> Vec<Fix> {
         match self.refusal.detail.as_deref() {
             Some(RefusalDetail::UnwritablePlace { .. }) => self.own5_not_writable(),
@@ -320,7 +316,6 @@ impl<'a> FixContext<'a> {
         let Some(mut moved_path) = self.path_to_span(moved_span) else {
             return Vec::new();
         };
-        // Lift a bare operand inside `take x` to the `take x` unary node.
         if moved_path.len() >= 2 {
             let parent = moved_path[moved_path.len() - 2];
             if self.node_kind(parent) == NodeKind::Unary
@@ -431,7 +426,6 @@ impl<'a> FixContext<'a> {
         if kids.get(1) != Some(&site) {
             return None;
         }
-        // Only suggest `view` when the later use is a read/view, not a move or write.
         let primary_path = self.path_to_span(self.refusal.primary.span)?;
         if self.primary_looks_like_write_or_move(&primary_path) {
             return None;
@@ -472,8 +466,6 @@ impl<'a> FixContext<'a> {
         }
     }
 
-    // ---- 3. OWN-10: view / mutation conflict ----
-
     pub(super) fn own10_fixes(&self) -> Vec<Fix> {
         let Some(viewed_span) = self.same_item_cause(CausalRole::ViewedHere) else {
             return Vec::new();
@@ -488,13 +480,9 @@ impl<'a> FixContext<'a> {
         fixes
     }
 
-    /// Wrap the `let` binding that created the view (and any intermediate
-    /// statements before the conflicting mutation) in `{ ... }` when none of
-    /// its bindings are referenced at or after the mutation.
     fn own10_scope_view_block(&self, viewed_span: Span) -> Option<Fix> {
         let view_path = self.path_to_span(viewed_span)?;
         let conflict_path = self.enclosing_path(self.refusal.primary.span);
-        // Find the deepest shared `Block` containing both statements.
         let mut shared_block = None;
         for (&a, &b) in view_path.iter().zip(conflict_path.iter()) {
             if a == b {
@@ -593,8 +581,6 @@ impl<'a> FixContext<'a> {
             .any(|&child| self.subtree_uses_any(child, names))
     }
 
-    /// Replace `view <place>` with `clone(<place>)` (with a binding type when
-    /// needed for `clone[T, U]`).
     fn own10_clone_view(&self, viewed_span: Span) -> Option<Fix> {
         let path = self.path_to_span(viewed_span)?;
         let view_node = *path.last()?;

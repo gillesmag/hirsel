@@ -71,8 +71,6 @@ fn dev_request_keeps_verified_bytes_not_decoded_packs_between_phases() {
             read_stored_object(&store, kind, object, budget)
         })
         .unwrap();
-    // Assembly uses the bytes admission authenticated, even if the store
-    // cannot reopen the pack between phases.
     std::fs::remove_file(store.path(kind, object.hash)).unwrap();
 
     let first = source.load_pack(0).unwrap();
@@ -157,7 +155,6 @@ fn retained_serve_entry_releases_its_wire_debit() {
 
 #[test]
 fn streaming_verify_bounds_live_decoded_bytes_and_formats_rich_limit_context() {
-    // Build a 40-body chain where every body embeds a shared 48-row type graph.
     let mut type_defs = String::from("type t0 = own \"app@1/main/T0\" { v: u64 }\n");
     for i in 1..48 {
         writeln!(
@@ -241,9 +238,6 @@ fn streaming_verify_bounds_live_decoded_bytes_and_formats_rich_limit_context() {
     fixture.recipe.exports[0].address = prev_addr.unwrap();
     fixture.recipe.bodies.sort_by_key(|row| row.body.hash);
 
-    // Monolithic decode of all 40 bodies simultaneously would require > 40 * one_body_bytes.
-    // Streaming verification drops each body's Module+Annex after WF/slot/engine checks,
-    // so it succeeds under a budget strictly smaller than half of 40 * one_body_bytes.
     let streaming_cap = one_body_bytes * 12;
     assert!(
         streaming_cap < one_body_bytes * count / 2,
@@ -265,7 +259,6 @@ fn streaming_verify_bounds_live_decoded_bytes_and_formats_rich_limit_context() {
         .expect("streaming verification must fit well below monolithic decode bytes");
     assert_eq!(verified.body_count(), count);
 
-    // Verify rich Limit Display context includes recipe, object_kind/hash, used, and limit.
     let too_tight = AdmissionLimits {
         decoded_bytes: one_body_bytes / 2,
         ..crate::code_admission::limits::control_limits()
@@ -285,12 +278,6 @@ fn streaming_verify_bounds_live_decoded_bytes_and_formats_rich_limit_context() {
     );
 }
 
-/// A pack chunk ends after a member that member alone selects, so an edit of
-/// one member's annex re-encodes exactly the chunk holding it and every other
-/// chunk keeps its exact object. A resident publisher republishes those
-/// chunks without encoding them (one encode on the second publication), and
-/// its packs and assignment equal a non-resident publisher's. Oracle: the
-/// member-local cut rule, and a fresh publisher's output for the same items.
 #[test]
 fn an_edited_member_reencodes_only_its_pack_chunk() {
     use crate::code_admission::packed::{PackItem, pack_body_bytes};
@@ -374,12 +361,6 @@ fn an_edited_member_reencodes_only_its_pack_chunk() {
     }
 }
 
-/// A resident verifier replays a pack whose exact object it verified before,
-/// with the same member table, instead of decoding it. It still reads and
-/// hash-checks durable bytes, still refuses a recipe whose members disagree
-/// with the pack, and keeps its previous frames when an admission fails.
-/// An edited chunk authenticates each member and replays its verified pairs.
-/// Oracle: the non-resident verifier's verdict on the same store and root.
 #[test]
 fn resident_admission_replays_unchanged_packs_and_keeps_durable_refusals() {
     use crate::code_admission::DevFrames;
@@ -394,8 +375,6 @@ fn resident_admission_replays_unchanged_packs_and_keeps_durable_refusals() {
     let mut next = None;
     let mut entry = None;
     let mut leaf = None;
-    // The leaf reads one computed constant (PROG-10); its group binds the
-    // value's claim, and the recipe carries the value object.
     let mut constant = None;
     let claim_of = |module: &hirsel_core_ir::Module, value: &StaticValue| {
         let hirsel_core_ir::Static::Computed { ty, .. } = &module.statics[0] else {
@@ -494,7 +473,6 @@ fn resident_admission_replays_unchanged_packs_and_keeps_durable_refusals() {
     recipe.bodies.sort_by_key(|b| b.body.hash);
     items.sort_by_key(|item| item.0.hash);
 
-    // Four packs of ten members; exactly one holds the Serve entry.
     let dir = tempfile::tempdir().unwrap();
     let store = CodeStore::new(dir.path());
     let publish_packs = |recipe: &mut Recipe, items: &[PackItem]| {
@@ -558,14 +536,9 @@ fn resident_admission_replays_unchanged_packs_and_keeps_durable_refusals() {
         (verdict, work)
     };
 
-    // The Serve entry's chunk replays too: the session kept the entry's decode.
-    // The leaf's constant slot binds again without its decode.
     assert_eq!(resident(root), (Ok(40), [0, 4, 0, 0]));
     assert_eq!(resident(root), (Ok(40), [4, 0, 0, 1]));
 
-    // A member whose annex differs from the pack's row: the table differs, so
-    // the pack decodes and refuses exactly as a cold verifier does. The failed
-    // admission keeps the previous frames.
     let mut tampered = recipe.clone();
     tampered.bodies[0].annex.hash.0[0] ^= 1;
     let tampered = put(&tampered);
@@ -580,10 +553,6 @@ fn resident_admission_replays_unchanged_packs_and_keeps_durable_refusals() {
         .find(|pair| Some(pair.body.hash) == entry)
         .unwrap()
         .pack;
-    // Edit a member of a chunk this session replayed whole, so repacking forces
-    // exactly that chunk through decoding while its other nine members keep
-    // their verified pairs. The entry's chunk is left alone, and the leaf has
-    // no call row to edit.
     let index = items
         .iter()
         .position(|item| {
@@ -611,14 +580,10 @@ fn resident_admission_replays_unchanged_packs_and_keeps_durable_refusals() {
     items[index].1 = annex_ref;
     publish_packs(&mut edit, &items);
 
-    // The pair is still claimed under its previous digest. The new pack's
-    // address alone cannot authenticate its individual members.
     let wrong_member = put(&edit);
     let refusal = cold(wrong_member);
     assert!(refusal.is_err());
     assert_eq!(resident(wrong_member).0, refusal);
-    // The decoded edited chunk replays its nine reusable members; the three
-    // untouched chunks replay whole.
     let work = [3, 1, 9, 1];
     edit.bodies[index].annex = annex_ref;
     let edited_root = put(&edit);
@@ -626,9 +591,6 @@ fn resident_admission_replays_unchanged_packs_and_keeps_durable_refusals() {
     assert_eq!(resident(edited_root), (Ok(40), work));
     assert_eq!(resident(root), (Ok(40), work));
 
-    // An input of the leaf's constant-slot pair other than its body and annex
-    // changes: the replay misses and the verdict is the cold verifier's.
-    // The value object its claim names holds another value.
     let mut rebound = recipe.clone();
     rebound.values = vec![value_object(&StaticValue::Bits(6))];
     let rebound = put(&rebound);
@@ -636,8 +598,6 @@ fn resident_admission_replays_unchanged_packs_and_keeps_durable_refusals() {
     assert!(refusal.is_err());
     assert_eq!(resident(rebound), (refusal, [4, 0, 0, 0]));
     assert_eq!(resident(root), (Ok(40), [4, 0, 0, 1]));
-    // Another compiler checks the same recipe from no facts, and the facts it
-    // leaves are not this compiler's.
     compiler.set(hirsel_core_ids::CompilerIdentity::new(
         ContentHash::of_bytes(b"another compiler"),
     ));
@@ -647,7 +607,6 @@ fn resident_admission_replays_unchanged_packs_and_keeps_durable_refusals() {
     assert_eq!(resident(root), (Ok(40), [0, 4, 0, 0]));
     assert_eq!(resident(root), (Ok(40), [4, 0, 0, 1]));
 
-    // Durable bytes of a replayable pack changed on disk: still refused.
     let entry = recipe
         .bodies
         .iter()
@@ -799,7 +758,6 @@ fn packed_closure_and_inline_groups_collapse_objects_and_bytes_with_exact_refusa
     let recipe_bytes = recipe.encode();
     let root = store.put(ObjectKind::Recipe, &recipe_bytes).unwrap().hash;
 
-    // A few pack objects + recipe vs 120 loose objects (40 bodies + 40 annexes + 40 groups).
     let pack_bytes: usize = recipe.packs.iter().map(|p| p.len as usize).sum();
     let total_packed_bytes = recipe_bytes.len() + pack_bytes;
     assert!(
@@ -811,7 +769,6 @@ fn packed_closure_and_inline_groups_collapse_objects_and_bytes_with_exact_refusa
         "expected >= 6x total closure wire reduction incl. recipe (loose={total_loose_bytes}, packed={total_packed_bytes})"
     );
 
-    // Streaming admission fits under tight decode budget and Publication::open decodes cleanly.
     let streaming_limits = AdmissionLimits {
         decoded_bytes: one_body_bytes * 12,
         timeout: Some(std::time::Duration::from_secs(30)),
@@ -820,9 +777,6 @@ fn packed_closure_and_inline_groups_collapse_objects_and_bytes_with_exact_refusa
     let verified = admit_local(COMPILER, &store, root, &streaming_limits, &NativeSemantics)
         .expect("packed closure admits under streaming decode budget");
     assert_eq!(verified.body_count(), count);
-    // A cold local pack must still consult the embedding engine after the
-    // independent body checks. Both the shared-budget and local paths refuse
-    // the return terminator, including when a worker has seen that tag before.
     let no_return = TestSemantics {
         version: 1,
         disabled: Some(EngineTag::Terminator(
@@ -844,7 +798,6 @@ fn packed_closure_and_inline_groups_collapse_objects_and_bytes_with_exact_refusa
     let _pub_open = crate::Publication::open(COMPILER, &store, root, &streaming_limits)
         .expect("Publication::open unpacks packed closure");
 
-    // The standalone receiver admits and retains the same packed closure.
     use hirsel_code_admission::publication::bundle_key;
     use hirsel_code_admission_host::admit_publication;
     let bundle = export_bundle(COMPILER, &store, root, &streaming_limits, &NativeSemantics)
@@ -862,7 +815,6 @@ fn packed_closure_and_inline_groups_collapse_objects_and_bytes_with_exact_refusa
         })
         .unwrap();
 
-    // Socket admission transfers ONLY the pack chunks over the wire.
     let harness = Harness::new(1 << 24);
     let admitted = harness
         .run(streaming_limits.clone(), &NativeSemantics, |peer| {
@@ -873,7 +825,6 @@ fn packed_closure_and_inline_groups_collapse_objects_and_bytes_with_exact_refusa
     assert_eq!(admitted.release().body_count(), count);
     drop(admitted);
 
-    // Adversarial refusal 1: corrupt zstd pack payload (with valid outer hash).
     let mut bad_zstd = recipe.clone();
     bad_zstd.packs[0] = store.put(ObjectKind::Body, b"not a zstd frame").unwrap();
     let bad_root = store
@@ -891,7 +842,6 @@ fn packed_closure_and_inline_groups_collapse_objects_and_bytes_with_exact_refusa
         Err(AdmissionError::Malformed(_))
     ));
 
-    // Adversarial refusal 2: pack contains an extra body not listed in recipe.bodies.
     let mut extra_builder = PackedClosureBuilder::default();
     for (body_ref, _, body, annex) in &to_pack {
         if body_to_pack[&body_ref.hash] == 0 {
@@ -915,7 +865,6 @@ fn packed_closure_and_inline_groups_collapse_objects_and_bytes_with_exact_refusa
         Err(AdmissionError::Extra(h)) if h == extra_hash
     ));
 
-    // Adversarial refusal 3: unreachable inline group.
     let mut extra_inline = recipe.clone();
     let extra_group = Group {
         members: vec![Member {
@@ -936,7 +885,6 @@ fn packed_closure_and_inline_groups_collapse_objects_and_bytes_with_exact_refusa
         Err(AdmissionError::Extra(h)) if h == extra_inline_hash
     ));
 
-    // Adversarial refusal 4: tampered inline group hash.
     let mut bad_inline_hash = recipe.clone();
     bad_inline_hash.inline_groups[0].hash.0[0] ^= 1;
     bad_inline_hash.inline_groups.sort_by_key(|g| g.hash);

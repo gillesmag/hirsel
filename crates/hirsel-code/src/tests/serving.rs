@@ -1,6 +1,3 @@
-//! Laws for in-place text/data relocation (`install.rs`) and file-backed
-//! edit-density `slab.base` admission (`serving.rs`).
-
 use super::*;
 use crate::tests::config;
 use crate::{Config, Loader, Refusal, Signature, TARGET};
@@ -126,15 +123,12 @@ fn descriptor_identity(path: &str) -> Vec<u8> {
     out
 }
 
-/// Append a PROG-9 descriptor and its 32-byte revision carrier into `data`
-/// (relative to the post-`SLOTS` literal buffer), returning its data-section offset.
 fn push_descriptor(data: &mut Vec<u8>, pinned: &PinnedDescriptor) -> u32 {
     while !data.len().is_multiple_of(8) {
         data.push(0);
     }
     let at = SLOTS + data.len();
     let carrier_rel = (DESCRIPTOR + pinned.identity.len()).next_multiple_of(8);
-    // Code distance (unused by metadata checks), identity length, revision carrier distance.
     data.extend_from_slice(&0i64.to_le_bytes());
     data.extend_from_slice(&(pinned.identity.len() as u64).to_le_bytes());
     data.extend_from_slice(&(carrier_rel as i64).to_le_bytes());
@@ -175,7 +169,6 @@ fn serving_module(density: Density, blocks: usize, edit_byte: u8) -> (Vec<u8>, S
     for chunk in text.chunks_exact_mut(4) {
         chunk.copy_from_slice(&0xd503_201fu32.to_le_bytes()); // nop
     }
-    // Place minimal valid code spans at block 0 and block 2 (for edits).
     text[0..ret.len()].copy_from_slice(ret);
     text[16..16 + ret.len()].copy_from_slice(ret);
     text[32..32 + ret.len()].copy_from_slice(ret);
@@ -345,9 +338,6 @@ impl Source for Counted<'_> {
     }
 }
 
-/// In-place text/data copy and relocation in `install.rs` produces byte-identical
-/// code and data to a reference heap `fixup::apply`, executes cleanly, and re-traps
-/// the text window on a refused fixup so a subsequent install succeeds.
 #[test]
 fn in_place_fixup_matches_reference_and_retraps_on_refusal() {
     if !crate::host::slab() {
@@ -422,7 +412,6 @@ fn in_place_fixup_matches_reference_and_retraps_on_refusal() {
     loader.admit(module.header.key(), digest);
     let code: crate::Code<ServingLeaf> = loader.load(&bytes, &LEAF_ID, true).unwrap();
 
-    // Compute reference relocated text and data for the exact installed addresses.
     let (t, d) = (code.image.text, code.image.data);
     let mut ref_text = module.text().to_vec();
     let mut ref_data = module.data().to_vec();
@@ -444,10 +433,8 @@ fn in_place_fixup_matches_reference_and_retraps_on_refusal() {
     assert_eq!(installed_data, ref_data.as_slice());
     assert_eq!(code.with_entry(|entry| unsafe { (entry.0)(10) }), 41);
 
-    // Refused fixup must leave the text window re-trapped and allow a later install.
     let mut bad = img;
     bad.header.coreir = ContentHash([0x78; 32]);
-    // Corrupt the x86-64 ModRM byte (or AArch64 instruction word) so `fixup::apply` refuses it.
     #[cfg(target_arch = "x86_64")]
     {
         bad.text[2] = 0x00;
@@ -465,7 +452,6 @@ fn in_place_fixup_matches_reference_and_retraps_on_refusal() {
         Some(Refusal::Fixup(0))
     );
     assert_eq!(loader.installed(), before_installed);
-    // Verify trap bytes were restored in the open window after the refused install.
     let window_text = loader
         .0
         .slab
@@ -486,9 +472,6 @@ fn in_place_fixup_matches_reference_and_retraps_on_refusal() {
     drop(code);
 }
 
-/// `ServingInstaller::install_place` retains a file-backed edit base instead of
-/// pinning a heap `Vec<u8>`, leaves no transient file mapping alive after install,
-/// and preserves incremental edit reuse, tamper resistance, and packed/quarantine rules.
 #[test]
 fn serving_install_place_uses_file_backed_base_and_preserves_incremental_hotswap() {
     if !crate::host::slab() {
@@ -502,8 +485,6 @@ fn serving_install_place_uses_file_backed_base_and_preserves_incremental_hotswap
     })
     .unwrap();
 
-    // 1. Cold edit-density install populates a file-backed `slab.base` and
-    // unmaps the transient read-only mapping before `install_place` returns.
     let (v1, recipe) = serving_module(Density::Edit, 16, 0x90);
     let d1 = hirsel_mod::digest(&v1);
     let held1 = installer.install_place(&recipe, &v1[..], d1).unwrap();
@@ -515,7 +496,6 @@ fn serving_install_place_uses_file_backed_base_and_preserves_incremental_hotswap
         "transient backing file remained mapped after install_place"
     );
 
-    // 2. Incremental hot-swap edit reads only front + table + the 1 changed block.
     let (v2, _) = serving_module(Density::Edit, 16, 0x91);
     let d2 = hirsel_mod::digest(&v2);
     assert_ne!(d1, d2);
@@ -539,7 +519,6 @@ fn serving_install_place_uses_file_backed_base_and_preserves_incremental_hotswap
         "transient backing file remained mapped after hot-swap install_place"
     );
 
-    // 3. Tampering an unchanged block in `source` serves verified base bytes.
     let text_off = file2.sections[hirsel_mod::SectionId::Text as usize].0;
     let mut tampered = v2.clone();
     tampered[text_off + BLOCK + 7] ^= 0xff;
@@ -547,7 +526,6 @@ fn serving_install_place_uses_file_backed_base_and_preserves_incremental_hotswap
     assert!(Arc::ptr_eq(held2_dup.bindings(), held2.bindings()));
     drop(held2_dup);
 
-    // 4. Quarantine drops `slab.base` so tampered bytes are now read and refused.
     installer.loader().quarantine(d2);
     assert_eq!(installer.base_meta(), None);
     assert_eq!(
@@ -555,7 +533,6 @@ fn serving_install_place_uses_file_backed_base_and_preserves_incremental_hotswap
         Some(Refusal::NotAdmitted)
     );
 
-    // 5. Packed install never populates `slab.base`.
     let (packed, packed_recipe) = serving_module(Density::Packed, 4, 0x90);
     let dp = hirsel_mod::digest(&packed);
     let held_packed = installer

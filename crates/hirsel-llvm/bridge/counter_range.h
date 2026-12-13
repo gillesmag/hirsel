@@ -31,92 +31,23 @@
 #include <vector>
 namespace hirsel_llvm {
 using namespace llvm;
-// A counter that starts at 0, counts up and is reset to 0 when it reaches 8
-// stays in [0, 7], so `1u8 << (7u8 - pos)` and `pos += 1` can never fail
-// (LangArena HuffEncode's per-bit loop). LLVM does not see it: LVI and
-// ConstraintElimination stop at the loop-carried phi, and SCEV has no
-// recurrence for a counter with a reset. Rust with overflow checks keeps the
-// same checks.
+// Proves overflow and failure checks unreachable via a range fixed point over
+// loop-carried integer phis (including counters with resets), closed static
+// allocas, and index-bounded counters.
 //
-// The rule: the checks are the overflow intrinsics and the compares that
-// branch into a failure whose operands depend on a loop header's integer phi.
-// Every integer value those operands read, transitively, gets a range that
-// holds for each value it ever takes; any other value has its type's whole
-// range. A phi's range is the union of its incoming values from reachable
-// blocks, each one narrowed by the conditions that hold on its edge (branch
-// conditions on the chain of single-predecessor blocks above the edge, and a
-// select's condition for its arms); any other instruction applies its
-// operation to its operands' ranges. The ranges grow from empty to a fixed
-// point. A check whose operands' ranges cannot make it fail is removed: an
-// overflow flag becomes false, and the condition of a branch into a failure
-// becomes its non-failing constant. Nothing else changes, so the failures
-// that remain keep their sites and causes, and the control flow graph is
-// unchanged.
+// Soundness: arithmetic uses ConstantRange's modular ops; no-wrap flags narrow
+// only where violation would be poison; branch conditions narrow a value only
+// when neither the value nor the compared operands are redefined between the
+// branch and the edge. Termination: phi ranges only grow, widen to comparison
+// thresholds from the third change, and to the full type after 2 + T changes.
+// Closed-memory summaries widen per round alongside reverse-postorder sweeps.
 //
-// Soundness. Arithmetic uses ConstantRange's modular operations, which cover
-// wrapping, and the value an overflow intrinsic returns is the wrapped one.
-// No-wrap flags only narrow where a violation would be poison. A condition
-// narrows a value only when neither the value nor the compared operands are
-// defined in a block between the branch and the edge, so they are the values
-// the branch tested. Termination. A phi only grows (its new range is joined
-// with its old one); from its third change on it widens to the nearest
-// thresholds (c-1, c and c+1 for each constant c that a value of its width in
-// the slice is compared with), and after 2 + T changes, T being the number of
-// those thresholds, to its type's whole range, so it changes at most 3 + T
-// times. Every cycle of values passes through a phi, so the worklist, which
-// re-evaluates only the readers of a changed value, empties; the widened
-// ranges stay sound because they only grow, and the fixed point satisfies
-// every value's equation, so each range covers every value it takes.
-//
-// Closed memory. Loads from a closed object (see `close`) are values of the
-// slice too: Bounce's balls are an `Inline[Ball, 100]` whose x and vx stay
-// in [0, 500] and [-150, 150], which no SSA value carries across iterations.
-// Each integer cell of an object has a summary range holding every value any
-// element's field has where the object is initialised, except the fields of
-// one materialised element, written through one SSA base pointer since the
-// last flush, whose current contents are tracked as slots (a range and the
-// SSA values equal to it, narrowed on edges like a phi). The slots flush into
-// the summaries on a store through another base, at a join that disagrees on
-// the base, on an edge leaving the base's dominance, at every retreating edge
-// and at every fill, copy or lifetime marker. Where `init` (a must-fact over
-// all edges) does not hold, a load has its type's whole range. Rounds
-// alternate the SSA fixed point with one reverse-postorder sweep over memory;
-// a summary is widened like a phi per round, so the rounds end. The full
-// argument is the design note of collection-ranges-1529.
-//
-// Bounded counters. `count += if alive {1} else {0}` over a list of neighbours
-// (LangArena GameOfLife) keeps its overflow check: the count has no range of
-// its own, since it can grow by one per element of a list of any length.
-// What bounds it is the index: the count grows by at most one for each step
-// of an index that stays below the list's length `n`, so it stays at most
-// its start plus `n`. The rule: for a check that fails only when `count`
-// exceeds `limit`, find an index `i` with `i < n` wherever the check runs, and
-// an upper bound `D` on `count - i` over the integers that holds wherever both
-// are defined; then `count <= n - 1 + D`, and the check cannot fail when
-// `n + D <= limit + 1`. `D` is a fixed point over pairs of values: a count
-// plus a constant or a zero-extended bool adds it, an index plus k that
-// cannot wrap subtracts k, a select joins its arms, and a pair that has a phi
-// joins the pairs on the phi's incoming edges (both phis of one block in
-// step, or a phi against a value that dominates its block). A pair with no
-// phi is constants or bounds itself as `count - i`; joining two different
-// such pairs is unbounded, and so is a variable whose bound grows a fifth
-// time. `i < n` is a dominating branch outcome or assumption at the check, or
-// for a phi a coinductive fact: every value it receives is below `n` on its
-// edge, as zero where `n` is nonzero, as `x + 1` with `x < n` where it is not
-// `n`, or as a phi with the fact; an assumption an edge refutes is withdrawn
-// until the rest hold. Every path, early exit and nested loop is in the fixed
-// point; a count that grows faster than its index has no bound.
-// Only loops that call nothing but intrinsics and failures are discharged: a
-// check beside a call costs little, and folding it moves the unroller's and
-// the specialize inliner's choices (AWFY Queens unrolled its ten solves and
-// lost the inlined levels of its recursion, +17% instructions).
-// Discharges. When `n + D <= limit + 1` holds for every value (constant
-// operands, or the range of `n`), the check is removed as above. Otherwise
-// the outermost loop around the check whose preheader sees
-// the same `n` and pair is versioned (loop_version.h): the preheader tests the
-// condition once, in 128 bits, frozen; the loop runs without the check when
-// it holds, and its unchanged checked copy runs when it does not, so a
-// reachable overflow fails at the same step with the same effects.
+// Bounded counters: for a check failing when `count > limit`, find an index
+// `i < n` and an integer upper bound `D` on `count - i`; then `count <= n - 1 + D`.
+// Only loops calling nothing but intrinsics and failures are discharged so
+// folding checks does not distort unrolling/inlining around real calls. When
+// `n + D <= limit + 1` is not constant, version the outermost invariant loop
+// (loop_version.h) with a 128-bit frozen preheader test.
 class CounterRangePass : public OptionalPassInfoMixin<CounterRangePass> {
     using Report = void (*)(void *, const char *, size_t, unsigned);
     Report report;
@@ -435,7 +366,6 @@ private:
                     }
                 }
             }
-            // One partition per group.
             DenseMap<unsigned, unsigned> groupOf;
             for (unsigned k = 0; k < objects.size(); k++) {
                 unsigned r = root(parent, k);
@@ -936,7 +866,6 @@ private:
             return true;
         }
 
-        // The values `i`'s range is computed from.
         void inputs(Instruction *i, SmallVectorImpl<Value *> &out) const {
             if (auto *phi = dyn_cast<PHINode>(i)) {
                 for (unsigned k = 0; k < phi->getNumIncomingValues(); k++)
@@ -1038,7 +967,6 @@ private:
             return i && blocks.contains(i->getParent());
         }
 
-        // Whether narrowing `v` by `condition` can change it.
         static bool tests(Value *v, Value *condition) {
             using namespace PatternMatch;
             Value *a, *b;
@@ -1088,7 +1016,6 @@ private:
             return list;
         }
 
-        // The value `phi` receives from its incoming block `k`.
         ConstantRange incoming(PHINode *phi, unsigned k) const {
             Value *v = phi->getIncomingValue(k);
             ConstantRange range = get(v);
@@ -1284,7 +1211,6 @@ private:
         }
     };
 
-    // Bounded counters (see the rule at the top of the file).
     struct Bounded {
         Function &f;
         DominatorTree &tree;
@@ -1483,7 +1409,6 @@ private:
             if (auto *c = dyn_cast<ConstantInt>(n)) return !c->isZero();
             Value *zero = ConstantInt::get(n->getType(), 0);
             if (holds(facts, n, zero, {CmpInst::ICMP_NE, CmpInst::ICMP_UGT})) return true;
-            // x < n for any x.
             for (auto [condition, truth] : facts)
                 if (auto *compare = dyn_cast<ICmpInst>(condition))
                     for (unsigned side = 0; side < 2; side++)
@@ -1493,7 +1418,6 @@ private:
             return false;
         }
 
-        // Whether `v < n` (unsigned) wherever `facts` hold.
         bool lt(Value *v, Value *n, const Facts &facts, unsigned depth) {
             if (depth > 6 || !spend()) return false;
             if (auto *c = dyn_cast<ConstantInt>(v)) {
@@ -1502,7 +1426,6 @@ private:
             }
             if (holds(facts, v, n, {CmpInst::ICMP_ULT})) return true;
             if (auto *phi = dyn_cast<PHINode>(v); phi && phiBelow(phi, n)) return true;
-            // v != n and v <= n.
             if (!holds(facts, v, n, {CmpInst::ICMP_NE})) return false;
             if (holds(facts, v, n, {CmpInst::ICMP_ULE})) return true;
             using namespace PatternMatch;
@@ -1547,7 +1470,6 @@ private:
             return withdrawn;
         }
 
-        // Whether `index < n` wherever `site` runs.
         bool indexBelow(Value *index, Value *n, Instruction *site) {
             for (unsigned round = 0; round < 16 && budget; round++) {
                 size_t before = assumed.size();
@@ -1650,7 +1572,6 @@ private:
             return result;
         }
 
-        // A value equal to `v` on the edge, by the branch taken there.
         static Value *equal(BasicBlock *from, BasicBlock *to, Value *v) {
             auto *branch = dyn_cast<CondBrInst>(from->getTerminator());
             if (!branch || branch->getSuccessor(0) == branch->getSuccessor(1)) return nullptr;
@@ -1734,7 +1655,6 @@ private:
             return __int128(plan.check.limit.getZExtValue()) + 1 - plan.bound.offset;
         }
 
-        // True when the plan's condition holds for every value of its operands.
         bool always(const Plan &plan) const {
             auto t = threshold(plan);
             if (!t || *t < 0) return false;
@@ -1783,7 +1703,6 @@ private:
             return true;
         }
 
-        // A copy of the loop must behave like the loop.
         static bool clonable(Loop &loop) {
             unsigned size = 0;
             for (BasicBlock *block : loop.blocks()) {
@@ -1893,4 +1812,4 @@ private:
         return true;
     }
 };
-} // namespace hirsel_llvm
+}

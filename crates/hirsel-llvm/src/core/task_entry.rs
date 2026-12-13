@@ -32,8 +32,6 @@ pub(super) fn transfer_resume_name(x: TypeId, r: TypeId) -> String {
 fn transfer_zero_name(x: TypeId) -> String {
     format!("core_transfer_zero_{}", x.0)
 }
-/// Which entry a glue is: a spawned task's, a transfer root's, or a transfer
-/// root's resume after its job was freed.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Glue {
     Task,
@@ -352,8 +350,6 @@ fn spawn_entries(
     Ok(())
 }
 
-/// The function a spawn's input names as its adapter: `RtOp::SpawnUnit`'s
-/// third operand, which the front makes a reference to the adapter it built.
 fn spawn_adapter(body: &Body, call: &CallSite) -> Result<FuncId> {
     let args = call.args.get(&body.pools.args).unwrap();
     let Some(&Arg::Value(code)) = args.get(2) else {

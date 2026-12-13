@@ -61,7 +61,6 @@ fn multicall_editor_links_cold_and_warm_recipes() {
     let root = work.path();
     let llvm = PathBuf::from(std::env::var_os("LLVM_SYS_231_PREFIX").unwrap()).join("bin");
     let kit = PathBuf::from(std::env::var_os("HIRSEL_LINK_KIT").unwrap());
-    // Like the distribution's multicall binary, the resolved name is "lld".
     let lld = root.join("lld");
     std::fs::copy(llvm.join("ld.lld"), &lld).unwrap();
     let source = root.join("main.c");
@@ -276,7 +275,6 @@ fn multicall_editor_links_cold_and_warm_recipes() {
         let prefix = target_root.join("install");
         let recipe =
             install_recipe(&kit, &std::fs::read(&lld).unwrap(), &llvm, triple, &prefix).unwrap();
-        // The installed static Linux recipe gets compiler builtins from the runtime.
         let installed_runtime = match target {
             Target::X86_64Linux => Some("HIRSEL_CORE_RT_ARCHIVE"),
             Target::Aarch64Linux => Some("HIRSEL_LINK_TEST_AARCH64_RUNTIME"),

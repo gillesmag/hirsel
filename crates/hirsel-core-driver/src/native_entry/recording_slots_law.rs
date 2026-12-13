@@ -1,5 +1,5 @@
-//! G-131 §1.6: a recording entry's private call slots reach its launch plan with the
-//! exact bindings a tape's `Slot` grant is rebuilt from; the tape runtime, not the
+//! A recording entry's private call slots reach its launch plan with the exact
+//! bindings a tape's `Slot` grant is rebuilt from; the tape runtime, not the
 //! plan, decides what it can record.
 use crate::native::{Link, NativeOptions};
 use hirsel_core_ids::{CompilerIdentity, ContentHash};

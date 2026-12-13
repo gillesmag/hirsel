@@ -1,7 +1,6 @@
 use super::*;
 use std::cell::{Cell, RefCell};
 
-// Each fixture defines one CoreIR body. Its public C bridge is a separate function.
 fn fixture_body(object: &ObjectModule, function: cranelift_module::FuncId) -> bool {
     object
         .declarations()
@@ -90,7 +89,6 @@ fn apple_targets_resolve_the_cranelift_c_abi() {
     }
 }
 
-/// The machine frame of each compilation of a fixture body, in order.
 struct Frames(RefCell<Vec<u64>>);
 impl profile::Observer for Frames {
     type Span = ();
@@ -112,11 +110,6 @@ impl profile::Observer for Frames {
     }
 }
 
-/// The frames of an x86-64 body that runs `steps` Step checks, each
-/// followed by doubling each of `chains` accumulators of type `ty` (`u64`
-/// or `f64`), and returns their sum. A doubling uses its operand twice, so
-/// instruction selection cannot fold it into a later use: every accumulator
-/// is a register value.
 fn step_chain_frames(ty: &str, chains: usize, steps: usize, optimize: bool) -> Vec<u64> {
     use std::fmt::Write as _;
     let mut source = String::from(
@@ -602,7 +595,6 @@ fn cranelift_isa_enables_verifier_and_rejects_malformed_clif() {
             let entry = b.create_block();
             b.switch_to_block(entry);
             b.seal_block(entry);
-            // Return I32 from a function whose signature returns I64.
             let bad = b.ins().iconst(types::I32, 1);
             b.ins().return_(&[bad]);
             b.finalize(target_isa.frontend_config());
@@ -648,7 +640,6 @@ fn frame_obligation_accesses_pass_the_cranelift_verifier() {
     }
 }
 
-/// The CLIF of the fixture body, as built before lowering.
 #[derive(Default)]
 struct Clif(RefCell<String>);
 impl profile::Observer for Clif {
@@ -668,7 +659,6 @@ impl profile::Observer for Clif {
     }
 }
 
-/// The CLIF of a body that switches its `ty` parameter over `arms` (values to `b1`).
 fn switch_clif(ty: &str, arms: &[u64]) -> String {
     let arms: Vec<_> = arms.iter().map(|v| format!("{v} -> b1")).collect();
     let source = format!(

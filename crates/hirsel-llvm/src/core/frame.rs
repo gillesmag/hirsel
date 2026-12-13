@@ -1,6 +1,5 @@
 use super::*;
 
-/// Reverse postorder of reachable blocks from block 0 (for `ReturnSlots`).
 fn block_order(body: &Body) -> Vec<usize> {
     let mut seen = vec![false; body.blocks.len()];
     let mut pending = vec![(0usize, false)];
@@ -46,7 +45,6 @@ fn block_order(body: &Body) -> Vec<usize> {
     result
 }
 
-/// The native size of a parameter's place.
 pub(super) fn place_size(
     module: &Module,
     recipes: &[hirsel_core_layout::RecipeRow],
@@ -103,7 +101,6 @@ pub(super) fn return_slots_and_scoped(
     (returns, scoped)
 }
 
-/// An emitter for module-level glue: no CoreIR body, no debug locations.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn glue_emitter<'a>(
     module: &'a Module,

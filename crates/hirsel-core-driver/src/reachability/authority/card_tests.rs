@@ -9,15 +9,6 @@ fn grant_ordinals_name_the_same_authority_in_carried_and_reached() {
     assert_eq!(carried_names(1 << 31), ["function"]);
 }
 
-/// Authority solved from the links each body's record keeps is authority
-/// solved from a fresh walk of each body's IR (`authority_dependencies`, the
-/// oracle), over core, std, store, runner and the programs bound over them,
-/// each checked a second time by a new driver so every body is read back
-/// from its record. Bug: a record whose links are not its body's (kept from
-/// before an edit, lost in the head's encoding, or numbered against another
-/// module) passes a package whose code reaches an ungranted authority.
-/// Control: the record of the body a witness ends at, made to keep no
-/// runtime operations, solves differently.
 #[test]
 fn persisted_declarations_solve_as_a_fresh_walk() {
     use crate::reachability::authority::{collect_with, persisted};
@@ -62,7 +53,6 @@ fn persisted_declarations_solve_as_a_fresh_walk() {
         "wasm_numbers",
         "wasm_laws",
     ];
-    // A nested member is copied with the member that holds it.
     for member in members.into_iter().filter(|member| !member.contains('/')) {
         copy(&core.join("programs").join(member), &staged.join(member));
     }
@@ -117,10 +107,6 @@ fn persisted_declarations_solve_as_a_fresh_walk() {
     assert!(controlled, "the corpus reaches an authority");
 }
 
-/// Persisted authority summaries reuse verified facts across separate Driver
-/// instances (separate processes) when a body edit preserves its authority
-/// declaration, and soundly invalidate when a body gains authority or a stored
-/// summary is damaged or forged.
 #[test]
 fn persisted_authority_summary_reuses_across_drivers_and_invalidates_soundly() {
     use crate::reachability::authority::SUMMARY_HITS;
@@ -177,12 +163,9 @@ fn persisted_authority_summary_reuses_across_drivers_and_invalidates_soundly() {
         result
     };
 
-    // 1. Cold check populates the persistent authority summary in `store`.
     let first = run("pub fn value(c: Clock) -> u64 { 1u64 }\n").unwrap();
     assert!(first.accepted());
 
-    // 2. Body edit preserving authority declaration hits the persisted summary
-    //    from a fresh Driver instance (no in-process dev session).
     let hits_before = SUMMARY_HITS.load(Ordering::Relaxed);
     let second = run("pub fn value(c: Clock) -> u64 { let x = 2u64; x }\n").unwrap();
     assert!(second.accepted());
@@ -192,7 +175,6 @@ fn persisted_authority_summary_reuses_across_drivers_and_invalidates_soundly() {
         "fresh Driver must reuse the persisted authority summary when declarations are unchanged"
     );
 
-    // 3. Body edit introducing ungranted Clock authority invalidates and refuses.
     let refused = run("pub fn value(c: Clock) -> u64 { host.wall_ms(c) }\n")
         .err()
         .expect("body gaining ungranted Clock must be refused");
@@ -201,7 +183,6 @@ fn persisted_authority_summary_reuses_across_drivers_and_invalidates_soundly() {
         "expected Clock refusal, got: {refused}"
     );
 
-    // 4. Damaged or forged records in the store are never trusted as valid summaries.
     let third = run("pub fn value(c: Clock) -> u64 { 3u64 }\n").unwrap();
     assert!(third.accepted());
     let store = Store::cas(&store_path).unwrap();

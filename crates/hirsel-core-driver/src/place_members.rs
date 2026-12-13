@@ -11,8 +11,6 @@ type Definitions = Arc<[(ContentHash, Member)]>;
 type PlaceDefinitions = BTreeMap<ContentHash, PlaceMember>;
 type Unit = crate::code_admission::AssemblyUnit<crate::code_admission::AdmittedModule>;
 
-/// Cold links can reopen admitted frames in pack order. Other misses carry
-/// their assembly unit, which may still be lazy.
 enum PendingUnit<'a> {
     Decoded(Box<Unit>),
     Stored {
@@ -98,8 +96,6 @@ struct UnitProduct {
     definitions: UnitDefs,
 }
 
-/// What a unit's body decides alone. An equal body hash decodes to an equal
-/// module, so these are kept by that hash.
 pub(super) struct Facts {
     uses: ViewUses,
     pub(super) bindings: Binding,
@@ -118,7 +114,6 @@ impl Facts {
     }
 }
 
-/// The contracts of the view-defining units, named by identity and body.
 type Contracts = (Vec<(Identity, ContentHash)>, Arc<ViewContracts>);
 
 /// A single generation. A new recipe only takes products whose full emission
@@ -126,7 +121,6 @@ type Contracts = (Vec<(Identity, ContentHash)>, Arc<ViewContracts>);
 #[derive(Default)]
 pub struct PlaceLink {
     pub(super) admission: crate::code_admission::DevFrames,
-    /// Last Serve projection's body hashes in identity order.
     pub(super) order: Vec<ContentHash>,
     units: Vec<Product>,
     contracts: Option<Contracts>,
@@ -136,11 +130,8 @@ pub struct PlaceLink {
     cleanup_environment: Option<ContentHash>,
     definitions: FxHashMap<(bool, ContentHash), Member>,
     pub(super) layout: Layout,
-    /// Retained block digests and Merkle tree from the last written Place module.
     pub(super) written: Option<hirsel_mod::WriteState>,
-    /// The class helper projections of the last build (`class_install::project`).
     pub(super) helpers: super::place_image::Helpers,
-    /// What the Place link roots read from their bodies, by root key.
     pub(super) roots: Option<Arc<Roots>>,
 }
 
@@ -191,10 +182,8 @@ pub(super) struct Roots {
 pub(super) struct ProjectionSources {
     target: hirsel_core_layout::Target,
     bound: Vec<(Identity, Arc<binding::Bound>)>,
-    /// The table's files, in row order, and each one's digest.
     files: Vec<String>,
     digests: Vec<ContentHash>,
-    /// Absolute site words in the program's complete coordinate table.
     pub(super) table: Member,
     pub(super) encoded: Vec<u8>,
 }
@@ -385,7 +374,6 @@ impl Members {
         Previous(rows)
     }
 
-    /// The facts of every unit, computing only unique misses in pack order.
     pub(super) fn facts_all(
         previous: &Previous<'_>,
         units: &BTreeMap<Identity, Unit>,
@@ -413,8 +401,6 @@ impl Members {
             .collect())
     }
 
-    /// The view contracts of `units`. They are a function of the units that
-    /// define a view, so an equal set of those keeps the previous contracts.
     pub(super) fn contracts(
         &mut self,
         prior: Option<&PlaceLink>,
@@ -443,9 +429,6 @@ impl Members {
         Ok(contracts)
     }
 
-    /// The members of `units`, in order, with their bound sites. A unit is
-    /// the previous recipe's product, else the content store's, else
-    /// emitted; the misses are emitted on several threads (`place_objects`).
     pub(super) fn units(
         &mut self,
         prior: Option<&PlaceLink>,
@@ -482,8 +465,6 @@ impl Members {
         if self.retain {
             self.units.reserve(units.len());
         }
-        // Stream hits straight into link order. Only misses need a separate
-        // buffer to visit each pack together.
         let mut pending = units
             .into_iter()
             .enumerate()

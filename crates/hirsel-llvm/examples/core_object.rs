@@ -1,4 +1,3 @@
-//! Developer entry for the CoreIR object-cost protocol.
 hirsel_guard::install!();
 use hirsel_intern::instructions::InstructionCounter;
 use hirsel_llvm::core::{Optimization, emit_object_observed};

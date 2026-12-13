@@ -294,7 +294,7 @@ impl CheckProduct {
         inputs: &crate::native::NativeInputs,
     ) -> Result<(LinkArchives, ForeignModules), NativeStop> {
         // A recording build whose root unit reaches native code is refused after this (FFI-8).
-        // When only spawned helper units reach native code, native archives MUST still link (P6b).
+        // When only spawned helper units reach native code, native archives must still link.
         if reached.materialized.foreign.is_empty()
             || options.recording && reached.unit_opacity(self, entry)?.root_reaches_native()
         {
@@ -384,7 +384,6 @@ impl CheckProduct {
         Ok(modules)
     }
 
-    /// A function of a contained module (FFI-10).
     pub(crate) fn is_contained(&self, function: &DefPath) -> bool {
         self.foreign_capture(function)
             .is_ok_and(|(_, capture)| capture.wasm().is_some())

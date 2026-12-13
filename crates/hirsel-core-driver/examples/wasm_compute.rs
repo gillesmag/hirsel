@@ -31,7 +31,6 @@ mod net_cases {
     include!("../../hirsel-core-net/src/class/cases.rs");
 }
 
-/// Link a closed module behind the words boundary on the release build.
 fn link(
     module: &hirsel_core_ir::Module,
     roots: &[hirsel_core_ir::Identity],

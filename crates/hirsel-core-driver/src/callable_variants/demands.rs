@@ -1,14 +1,11 @@
 use super::*;
 
-/// A pending carry query over another body, or a carry proven by this body's
-/// own call. Local instructions and origins can leave before recursion.
 enum Carry {
     Forwarded(Target, Vec<u32>),
     Local,
 }
 
 impl Work<'_, '_> {
-    /// The code words body `t` can use of what a caller knows.
     pub(super) fn demands(&self, t: Target) -> Result<Rc<Vec<Demand>>, NativeStop> {
         let m = &self.modules[t.unit];
         let code = self.callable(t.unit, t.function).code;
@@ -103,9 +100,6 @@ impl Work<'_, '_> {
         self.demands.borrow_mut().insert(code, keys.clone());
         Ok(keys)
     }
-    /// Whether `t`'s callable parameter `p` carries record-held code: `t` calls
-    /// through it passing a viewed record with a code word it knows or is bound,
-    /// or passes it on to a callee whose parameter carries.
     fn carry_routes(
         &self,
         t: Target,

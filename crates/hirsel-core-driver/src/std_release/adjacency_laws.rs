@@ -28,8 +28,6 @@ pub fn capture<R>(run: impl FnOnce() -> R) -> (R, Trace) {
     collect(Trace::default(), run)
 }
 
-/// Require the installed side before any request-side std lowering is attempted.
-/// The negative control moves one real std site just before owner comparison.
 pub fn capture_installed<R>(change_site: Option<Identity>, run: impl FnOnce() -> R) -> (R, Trace) {
     collect(
         Trace {
@@ -323,9 +321,6 @@ fn std_adjacency_preserves_reach_after_a_provider_changes() {
             write_part(&indexed, i, reference, false);
         }
 
-        // entry reaches relay first. leaf reaches relay again, forming a cycle.
-        // Replacing relay's object under the same demand drops leaf, adds replacement
-        // and changes the reached object order.
         for (callee, expected) in [("leaf", [0, 1, 2]), ("replacement", [1, 2, 3])] {
             write_part(&legacy, 2, Some(callee), true);
             write_part(&indexed, 2, Some(callee), false);
@@ -479,7 +474,6 @@ fn deferred_content_named_glue_and_bodies_share_namespace_while_words_stay_priva
             part_final_name(&part, &empty, false, &empty),
             format!("{name}{expected_suffix}").into_bytes()
         );
-        // Lending modules keep every private symbol under their module namespace.
         assert_eq!(
             part_final_name(&part, &empty, true, &empty),
             format!("{name}$part3$std").into_bytes()

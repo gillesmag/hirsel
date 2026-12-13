@@ -111,12 +111,6 @@ impl CheckProduct {
         self.source_map(&self.source_rows(&items)?)
     }
 
-    /// The rows of a link's items: those of `prior`'s items at `recorded`
-    /// (path indices) borrowed from the record where the record's place still
-    /// holds, the rest and `items` found. A recorded place holds when its file
-    /// is the image's, which the record's key names, or when the request's
-    /// files are the record's (`same_files`), which fixes every file and
-    /// offset. Each distinct item, in path order.
     pub(crate) fn link_rows<'p>(
         &self,
         prior: Option<&'p crate::reach::Reach>,
@@ -151,7 +145,6 @@ impl CheckProduct {
         Ok(rows)
     }
 
-    /// Each distinct item, in path order, with its module and file offset.
     pub(crate) fn source_rows<'p>(&self, items: &[&'p DefPath]) -> io::Result<Vec<SourceRow<'p>>> {
         hirsel_core_ids::published::catch_io(|| {
             let mut items = items.to_vec();
@@ -183,7 +176,6 @@ impl CheckProduct {
         })
     }
 
-    /// The source map of `rows`, files numbered by first use.
     pub(crate) fn source_map(&self, rows: &[SourceRow<'_>]) -> io::Result<SourceMap> {
         hirsel_core_ids::published::catch_io(|| {
             let mut result = SourceMap {
@@ -223,7 +215,6 @@ impl CheckProduct {
                     },
                 ));
             }
-            // Rows are in path order and distinct: the map is built in bulk.
             result.items = items.into_iter().collect();
             Ok(result)
         })
@@ -295,9 +286,6 @@ pub struct SourceRow<'p> {
     pub(crate) file_offset: u32,
 }
 
-/// What a source map rests on besides the image (which the record's key
-/// names) and its items: each request file's occurrence, module, name and
-/// text. Equal files give each item the same file and offset.
 pub(crate) fn files_digest(product: &CheckProduct) -> io::Result<ContentHash> {
     let files: Vec<_> = product
         .files

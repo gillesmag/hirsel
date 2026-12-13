@@ -1,4 +1,3 @@
-//! Lower a buffer continuation and capture its cleanup plan.
 use super::*;
 
 impl Glues {

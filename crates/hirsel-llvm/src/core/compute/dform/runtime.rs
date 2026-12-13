@@ -1,5 +1,3 @@
-//! Allocation and calls: of D functions (W3) and of runtime entries (R4).
-
 use super::*;
 use hirsel_core_ir::HostOp;
 
@@ -7,7 +5,6 @@ use hirsel_core_ir::HostOp;
 const PACKET_FAULT: u64 = 255;
 
 impl Dfn<'_, '_> {
-    /// The bytes of `form`'s storage for `capacity`, in the Wasm32 layout.
     pub(super) fn storage_bytes(&mut self, form: &FieldTy, capacity: ValueId) -> (Value, Type) {
         let (c, t) = self.typed(capacity);
         let c = self.code.coerce(&c, &t, &Type::I64);
@@ -21,7 +18,6 @@ impl Dfn<'_, '_> {
         let bytes = rule.lower(&mut crate::core::build::Steps(self), &c);
         (bytes, Type::I64)
     }
-    /// The bytes an alloc of `kind` takes for `size`.
     fn alloc_bytes(&mut self, kind: &AllocKind, size: AllocSize) -> (Value, Type) {
         match (size, kind) {
             (AllocSize::Bytes(v), _) => self.typed(v),
@@ -204,7 +200,6 @@ impl Dfn<'_, '_> {
         }
     }
 
-    /// W3: a D call. The callee's stop and failure come back in the invocation.
     pub(super) fn direct(
         &mut self,
         g: FuncId,
@@ -782,8 +777,8 @@ impl Dfn<'_, '_> {
         Ok(())
     }
 
-    /// A packet service (R4): its value comes back, then its tag, code and
-    /// room in `result[0..3]`; a fault tag is cause 1 at the caller's site.
+    /// A packet service: its value comes back, then its tag, code and room in
+    /// `result[0..3]`; a fault tag is cause 1 at the caller's site.
     fn packet_call(
         &mut self,
         host: HostOp,

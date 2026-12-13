@@ -4,8 +4,6 @@ use super::*;
 use hirsel_core_ir::release_recipe::ContainedImport;
 use hirsel_core_layout::abi_layout::contained_v3::{self as v3, Lane};
 
-/// One guest import as the entry object binds it: its names and lanes, and the
-/// Hirsel function its wrapper calls.
 #[derive(Serialize)]
 pub(in crate::native_entry) struct Import {
     namespace: String,
@@ -88,8 +86,6 @@ pub(super) fn module_data(
     define(object, &format!("hirsel.contained.module.{index}"), &data)
 }
 
-/// The import table, one row per import in binary order; none when the module
-/// imports nothing, which leaves its address null.
 fn table(
     object: &mut ObjectModule,
     unwind: &mut Unwind,

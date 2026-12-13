@@ -18,7 +18,6 @@ pub(super) struct Function<'a> {
     hirsel_symbol: String,
     c_symbol: String,
     header: &'a str,
-    /// One-based index into the reached native interfaces' pin table.
     interface: u32,
     /// The contained module (FFI-12) whose export `c_symbol` this calls.
     /// Absent from a native function's encoding, which keeps its link key.
@@ -80,15 +79,12 @@ impl<'a> Function<'a> {
     }
 }
 
-/// The runtime entry a slot calls with its descriptor.
 #[derive(Clone, Copy)]
 enum Runtime {
     Foreign,
     Contained,
 }
 
-/// How a function is entered: through its native C thunk, or through the
-/// runtime's contained call into a module.
 #[derive(Clone, Copy)]
 enum Route {
     Native(FuncId),

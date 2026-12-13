@@ -508,7 +508,6 @@ impl CheckProduct {
             r.detail.as_deref(),
             Some(RefusalDetail::UnparenthesizedSubject)
         ) {
-            // A syntax refusal's span is the whole subject, in file bytes.
             let module = source_name(file.name.as_deref(), &self.index.module_path(file.module));
             let at = |offset: u32, text: &str| Edit {
                 module: module.clone(),
@@ -541,7 +540,6 @@ impl CheckProduct {
             let Some(receiver_text) = span_text(*receiver) else {
                 return Ok(vec![]);
             };
-            // Retain the argument list and any trivia after the member name.
             let start = (base + callee_end) as usize;
             let end = (base + call.end) as usize;
             let Some(open) = file.syntax.tree.tokens.iter().find(|t| {
@@ -738,7 +736,6 @@ pub(crate) fn resolve_method_edits(program: &hirsel_core_front::Program<'_>, row
         if members.is_empty() {
             continue;
         }
-        // Find a written module path from this request's visible module heads.
         let qualified = [false, true].into_iter().find_map(|package_head| {
             let names = if package_head {
                 let mut qualified = vec![path.package.name.as_str()];

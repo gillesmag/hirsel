@@ -99,8 +99,6 @@ fn main() {
     }
 }
 
-/// The C++ compiler for this host's bridge: the pinned tree's clang with its hermetic
-/// libstdc++ headers on Linux, the host's Xcode clang and SDK with libc++ on macOS.
 fn cxx(prefix: &Path) -> Command {
     match env::var("CARGO_CFG_TARGET_OS").unwrap().as_str() {
         "linux" => {

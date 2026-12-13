@@ -9,11 +9,8 @@ use super::sink::Name;
 use super::*;
 use hirsel_core_ir::coverage::{RECORD_HEADER, section};
 
-/// The record a body being emitted writes its flags into.
 pub(super) struct Flags {
     record: Name,
-    /// By block, the flag of its decision's first arm
-    /// ([`hirsel_core_ir::coverage::Sites::decisions`]).
     decisions: Vec<Option<u32>>,
 }
 
@@ -71,7 +68,6 @@ pub(super) fn records(
     })
 }
 
-/// `@llvm.used` over the records `records` defined, when there are any.
 pub(super) fn retain(records: &[Option<Flags>], sink: &mut dyn Sink) {
     let names: Vec<Name> = records.iter().flatten().map(|f| f.record.clone()).collect();
     if !names.is_empty() {
@@ -80,13 +76,10 @@ pub(super) fn retain(records: &[Option<Flags>], sink: &mut dyn Sink) {
 }
 
 impl FunctionEmitter<'_> {
-    /// The flag of the first arm of the decision that ends `block`, in a
-    /// coverage body.
     pub(super) fn decision(&self, block: usize) -> Option<u32> {
         self.coverage.as_ref()?.decisions[block]
     }
 
-    /// Set flag `flag`, plus one when `taken` (an `i1`) holds.
     pub(super) fn set_flag(&mut self, flag: u32, taken: Option<&Value>) {
         let Some(coverage) = &self.coverage else {
             return;
@@ -108,8 +101,6 @@ impl FunctionEmitter<'_> {
         ));
     }
 
-    /// Set the arm flag of the branch that ends `block` on `condition` (an
-    /// `i8`, taken when nonzero), in a coverage body.
     pub(super) fn set_branch_flag(&mut self, block: usize, condition: &Value) {
         if let Some(flag) = self.decision(block) {
             let yes = self.cmp(Predicate::Ne, &Type::I8, condition, &int(0));

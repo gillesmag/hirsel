@@ -309,7 +309,6 @@ pub(super) trait FloatPackets: Scalars {
         self.put(result, &lane);
     }
 
-    /// A packet's fused multiply-add, lane by lane through [`Scalars::fma`].
     fn packet_fma(&mut self, shape: Vector, packet: &Type, operands: [&Value; 3]) -> Value {
         let lane = ty(Ty::Scalar(shape.lane()));
         let name = if shape.lane().size() == 4 {

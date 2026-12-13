@@ -200,7 +200,6 @@ impl CheckProduct {
                 }
                 101
             }
-            // The evaluator's report already ends with `run stop: NAME`.
             Outcome::Stopped(stop) => {
                 outcome_record = Some(hirsel_rt_kernel::outcome::encode(
                     &hirsel_rt_kernel::outcome::OutcomeRecord::RunStop {

@@ -11,7 +11,6 @@ use hirsel_core_ir::release_recipe::{
 use hirsel_core_resolve::ForeignModuleCapture;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The checked source a contained module's imports bind against.
 struct Live<'p> {
     product: &'p CheckProduct,
     package: &'p PackageId,

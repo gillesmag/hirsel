@@ -4,7 +4,6 @@ use super::*;
 /// or from blocks that are cold themselves; Cranelift lays them out last.
 pub(super) fn cold_blocks(body: &Body) -> Vec<bool> {
     let n = body.blocks.len();
-    // Each block's predecessors, with whether that entry is a cold edge.
     let mut incoming: Vec<Vec<(usize, bool)>> = vec![Vec::new(); n];
     for b in 0..n {
         let mut edges = Vec::new();

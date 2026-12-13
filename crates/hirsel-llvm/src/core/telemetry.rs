@@ -1,6 +1,3 @@
-//! The telemetry rows: plain C calls. The four sink rows return nothing; the
-//! three read rows return one word.
-
 use super::*;
 use hirsel_core_ids::native_import::*;
 

@@ -18,7 +18,6 @@ pub struct BindingHandoff {
 /// it holds, so one directory serves every generation of that installation.
 pub struct Bindings {
     image: Installed,
-    /// Closed registration named by the activation root.
     registration: ExportSelection,
     schema: Option<hirsel_core_ids::ContentHash>,
     serving_factory: Option<usize>,
@@ -26,7 +25,6 @@ pub struct Bindings {
     fact: usize,
     key: usize,
     release: usize,
-    /// `(identity, descriptor offset, entry offset, output)`.
     handoff: Option<(
         hirsel_core_ids::ContentHash,
         usize,
@@ -36,7 +34,6 @@ pub struct Bindings {
     size: usize,
     align: usize,
     candidates: Box<[BindingCandidate]>,
-    /// Each candidate's descriptor offset in the data, sorted, with its row in `candidates`.
     described: Box<[(usize, usize)]>,
 }
 
@@ -50,8 +47,6 @@ impl Installed {
         self.directory(&Module::parse(bytes).map_err(Refusal::Malformed)?)
     }
 
-    /// The binding contract of this image read from `module`, the parsed bytes
-    /// its digest names.
     pub(crate) fn directory(&self, module: &Module<'_>) -> Result<Option<Bindings>, Refusal> {
         let Some(table) = module.binding_table().map_err(Refusal::Malformed)? else {
             return Ok(None);
@@ -200,7 +195,6 @@ impl Bindings {
         Some((candidate, self.text(candidate.adapter as usize)))
     }
 
-    /// The image these addresses are in.
     pub fn image(&self) -> &Installed {
         &self.image
     }

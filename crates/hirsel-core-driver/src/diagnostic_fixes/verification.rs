@@ -19,8 +19,6 @@ fn rendered_edits_follow_the_current_index_on_warm_and_cold_checks() {
     let common = "pub type Darth { n: u64 }\n\
                   pub type Record { grain: u64 }\n\
                   pub type Choice = Ready | Waiting\n";
-    // Each visible correction costs one edit. Darth is a type, so it
-    // cannot tie with a candidate for the value position in helpers.carth.
     let edits = [
         ("pub const cart: u64 = 1u64\n", &["cart"][..]),
         ("pub const carts: u64 = 1u64\n", &["carts"]),
@@ -118,7 +116,6 @@ fn rendered_edits_follow_the_current_index_on_warm_and_cold_checks() {
         assert_eq!(warm_cache.parse.state(), parse);
         assert_eq!(warm_cache.body_state(), bodies);
         if step > 0 {
-            // The exact lookup of carth still fails, so this body is reused.
             let member = DefPath::from_full("app@1/main/member").unwrap();
             assert!(!warm.rechecked.contains(&member));
         }
@@ -138,7 +135,6 @@ fn rendered_edits_follow_the_current_index_on_warm_and_cold_checks() {
         for product in [warm, disk, cold] {
             let rows = product.machine_diagnostics().unwrap();
             assert_eq!(rows.len(), 3, "edit {step}");
-            // LANG-7 names a missing variant of the expected type (33208506).
             for (rule, written, expected, signatures) in [
                 ("LANG-7", "carth", expected, Vec::new()),
                 ("LANG-9", "grein", &["grain"][..], vec!["grain: u64"]),

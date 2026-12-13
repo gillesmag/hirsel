@@ -1,4 +1,4 @@
-//! Closed FORM runtime rows use their published C shapes. Layout descriptors
+//! Closed runtime rows use their published C shapes. Layout descriptors
 //! carry producer-computed storage, charge and the value's drain recipe.
 use super::storage::zeroext;
 use hirsel_core_layout::abi_layout::contained_v3;
@@ -408,7 +408,6 @@ impl FunctionEmitter<'_> {
             RtOp::Host(op) => self.host_call(op, &args, rec),
             RtOp::Returnable(_) => unreachable!("lowered as its row"),
             RtOp::Transfer { x, r } => {
-                // The job packed as a task input behind the root's code word.
                 let (packed, offset) = self.task_input(x, &args[1], &args[0]);
                 let (bytes, _) = self.place_layout(PlaceTy::Declared(x));
                 self.native_call(

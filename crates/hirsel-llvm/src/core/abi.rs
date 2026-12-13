@@ -1,7 +1,7 @@
 //! Linux C result classification, adapted from rustc_target's callconv/{x86_64,
 //! aarch64}.rs. SysV merges eightbyte classes; AAPCS64 uses homogeneous floating
 //! aggregates or integer carriers, and otherwise the dedicated sret register.
-//! Only FORM's naturally aligned scalar fields occur.
+//! Only naturally aligned scalar fields occur.
 use super::*;
 use hirsel_core_ir::native_layout::{
     CallLayouts, OUTCOME_OK, OUTCOME_OTHER, OUTCOME_RAISED, OkResult, ScalarRecord,
@@ -30,7 +30,6 @@ pub(super) struct Return {
     pub ok: Option<OkResult>,
 }
 
-/// The target's C extension of `t` (`hirsel_core_layout::c_extension`).
 pub(super) fn extension(target: hirsel_core_layout::Target, t: Ty) -> Extension {
     match hirsel_core_layout::c_extension(target.c_abi(), t) {
         hirsel_core_layout::CExtension::None => Extension::None,
@@ -142,7 +141,6 @@ impl Return {
         }
     }
 
-    /// A CoreIR value argument as caller and callee type it.
     pub fn value_parameter(&self, t: Ty) -> Parameter {
         Parameter::extended(ty(t), extension(self.target, t))
     }
@@ -195,9 +193,9 @@ impl Return {
                     // `dereferenceable` for the whole body, so a carrier's data
                     // word can be loaded once ahead of a checked loop.
                     noalias: true,
-                    // FORM address arguments lend a live place throughout the
-                    // call. Its readable extent lets argument promotion load
-                    // fields even when a Step failure precedes their first use.
+                    // Address arguments lend a live place throughout the call.
+                    // Its readable extent lets argument promotion load fields even
+                    // when a Step failure precedes their first use.
                     dereferenceable: extent(*place),
                     // Loan::View freezes the place for the whole call, including
                     // cleanup. Shared read-only aliases may still overlap.
@@ -352,7 +350,6 @@ impl FunctionEmitter<'_> {
         self.intrinsic_void("llvm.memcpy.p0.p0.i64", &memcpy(original, shadow, int(24)));
         self.intrinsic_void("llvm.lifetime.end.p0", &[ptr(shadow.clone())]);
     }
-    /// The arguments of a direct or indirect CoreIR call, after the context.
     pub(super) fn load_record(&mut self, record: ScalarRecord, address: &Value) -> Vec<Value> {
         record
             .fields()
@@ -898,7 +895,6 @@ impl FunctionEmitter<'_> {
         self.block(done);
     }
 
-    /// Return the `Result` at `Local::DEST` in this body's register convention.
     pub(super) fn return_ok(&mut self, ok: OkResult) {
         let dest = Value::Local(Local::DEST);
         let n = self.counter();

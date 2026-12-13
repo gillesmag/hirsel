@@ -1,4 +1,4 @@
-//! FORM storage roles are disjoint within one activation. Scope declarations
+//! Storage roles are disjoint within one activation. Scope declarations
 //! let LLVM clone that activation's domains when it inlines the function.
 use super::*;
 use hirsel_core_ir::roles::{Facts, Role, Root};
@@ -191,7 +191,7 @@ const PROGRAM_ACCESS: usize = 6;
 // Program storage splits into the words of `seq` carriers and the scalar
 // leaves of declared fields, array elements and element buffers. A
 // collection's backing never holds its own carrier, so an element store leaves
-// every length and data pointer in place (Goose's typed kills, LLVM's TBAA).
+// every length and data pointer in place.
 pub(super) const SEQ_WORD_ACCESS: usize = 11;
 pub(super) const DATA_ACCESS: usize = 12;
 pub(super) fn private_steps(sink: &mut dyn Sink) -> usize {

@@ -131,7 +131,6 @@ pub fn read_wire_request<R: From<[u8; 32]> + Copy>(
             "invalid check_library request magic".into(),
         ));
     }
-    // The supervisor writes the limits before copying any request fields.
     let mut size = |field| {
         usize::try_from(read_u64(&mut reader, field)?)
             .map_err(|_| Failure::InputLimit(format!("{field} exceeds the address space")))
@@ -244,7 +243,6 @@ pub fn write_wire_request(
     write_wire_history(writer, request.history)
 }
 
-// The reader supplies the expanded bytes for one advertised extent.
 pub(super) struct PackageInput<R> {
     pub(super) root: ContentHash,
     pub(super) len: u64,
@@ -346,7 +344,6 @@ pub enum CanonicalError {
     /// An integer that is not exactly an IEEE 754 double. ECMAScript would
     /// round it, so it has no canonical spelling of its own value.
     Number(String),
-    /// The sink refused a write.
     Sink,
 }
 

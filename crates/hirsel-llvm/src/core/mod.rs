@@ -131,14 +131,14 @@ impl std::error::Error for Error {}
 
 type Result<T> = std::result::Result<T, Error>;
 
-/// The FORM instance link name, shared by declarations, definitions and callers.
+/// The instance link name, shared by declarations, definitions and callers.
 pub fn symbol(module: &Module, function: FuncId) -> String {
     hirsel_core_ir::symbol(module.code_identity(function))
 }
 
 /// Emit x86-64 System V LLVM IR directly from CoreIR.
 ///
-/// Functions take FORM v1a's hidden task context before the destination.
+/// Functions take a hidden task context before the destination.
 /// Exports and function pointers return scalar results followed by failure status.
 /// Proven infallible bodies use a private direct-call ABI without that status,
 /// and a body returning a `Result` with a scalar `Ok` returns that case in
@@ -227,18 +227,14 @@ fn emit_ir_target_with_role_facts(
     Ok(text.finish())
 }
 
-/// Deferred module items in the order of their LLVM text lines: globals, then
-/// declarations by result type and name, then the shared byte order.
 struct Items {
     empty_scope_calls: bool,
     function_symbols: Vec<String>,
     versioned: Option<Vec<bool>>,
-    /// The free body each selecting entry chooses with no step bound current.
     step_dispatch: Vec<Option<FuncId>>,
     callback_sites: Option<inlining::CallbackSites>,
     pending: std::collections::BTreeMap<String, Item>,
     release_sites: Option<ReleaseSites>,
-    /// The types ordinary glue cleans with `core_direct_T` (cleanup::direct_types).
     direct: BTreeSet<usize>,
     inline_steps: cleanup::InlineSteps,
 }
@@ -246,7 +242,6 @@ struct Items {
 struct ReleaseSites {
     partition: Option<u64>,
     names: std::collections::HashMap<(ItemId, u32), String>,
-    /// The next ordinal of each owner's release sites.
     next: std::collections::HashMap<hirsel_core_ids::DefPath, u32>,
     bindings: Vec<source::ReleaseSite>,
 }
@@ -254,8 +249,6 @@ enum Item {
     Global(Global),
     Declare(String, FnSig, FnAttrs),
     CompareBytes(bool),
-    /// A counted type's out-of-line last release, defined after every body
-    /// that may call it (cleanup::release_lasts).
     ReleaseLast(u32, bool),
 }
 impl Items {
@@ -301,7 +294,6 @@ impl Items {
             Item::CompareBytes(facts),
         );
     }
-    /// Request `t`'s last-release body and return its name.
     pub fn release_last(&mut self, t: u32, atomic: bool) -> String {
         let name = release_last_name(t, atomic);
         self.insert(
@@ -321,7 +313,6 @@ impl Items {
         });
         lasts
     }
-    /// Emit the pending items; the release sites go on to a next partition.
     fn emit(self, sink: &mut dyn Sink) -> Option<ReleaseSites> {
         for item in self.pending.into_values() {
             match item {
@@ -1045,7 +1036,7 @@ pub fn emit_ir_relocatable_for_target(
     )
 }
 
-/// Release emission with FORM facts derived over the publication/dependency
+/// Release emission with role facts derived over the publication/dependency
 /// graph. The diagnostic facts-off switch still suppresses emitted attributes.
 pub fn emit_ir_relocatable_with_role_facts_for_target(
     module: &Module,
@@ -1070,9 +1061,8 @@ pub fn emit_ir_relocatable_with_role_facts_for_target(
     )
 }
 
-/// Compile CoreIR to an owned ELF object for x86-64 Linux. This uses the
-/// retained LLVM target/handle machinery, without the old product pipeline.
-/// The caller supplies its linker and entry harness; objects have FORM symbols.
+/// Compile CoreIR to an owned ELF object for x86-64 Linux. The caller supplies
+/// its linker and entry harness.
 pub fn emit_object(module: &Module, opt: Optimization) -> Result<Vec<u8>> {
     emit_object_with_charge_observation(module, opt, false)
 }
@@ -1171,7 +1161,6 @@ fn emit_object_site_binding(
 }
 
 use values::{bits_ty, size, ty};
-/// A typed call argument.
 type CArg = (Parameter, Value);
 fn arg(ty: Type, value: impl Into<Value>) -> CArg {
     (Parameter::plain(ty), value.into())
@@ -1232,32 +1221,19 @@ struct FunctionEmitter<'a> {
     fixed_sites: &'a [u64],
     test_hooks: bool,
     value_slots: Vec<bool>,
-    /// Static inline arrays converted directly into constant vectors.
     static_vectors: Option<Box<[(ValueId, StaticId)]>>,
-    /// Each constant's literal, used in place of the value.
     literals: Vec<Option<Value>>,
     address_slots: Vec<bool>,
-    /// Which `address` bases are compared with null (FAIL-15 `Null`).
     null_guard: hirsel_core_ir::null_guard::NullGuard,
-    /// Private return slots coalesced directly into `Local::DEST` and the
-    /// final return copies that no longer need to run.
     returns: hirsel_core_ir::extent::ReturnSlots,
     /// Slots whose `StorageLive` and `StorageDead` begin and end their storage
     /// (hirsel_core_ir::extent::scoped_slots). Every return ends those that
     /// may be live there too, so an inlined copy's storage ends where the
     /// callee would have returned.
     scoped: hirsel_core_ir::extent::ScopedSlots,
-    /// The slots that may be live at the point being emitted, one bit per
-    /// slot, or `None` where unknown (a return then ends every scoped slot).
     live: Option<Vec<u64>>,
-    /// Whether a forwarded tail call has already ended the scoped slots
-    /// before the return that follows it.
     scoped_ended: bool,
-    /// The block being emitted, or `None` in the entry block.
     current: Option<Label>,
-    /// Returns that branched to the shared exit: each one's value and block,
-    /// and the scoped slots that may be live at any of them (`None`: every
-    /// scoped slot). The exit ends those slots once and returns.
     exits: Vec<(Option<(Type, Value)>, Label)>,
     exit_live: Option<Vec<u64>>,
     raised_exit: Option<RaisedExit>,
@@ -1266,7 +1242,6 @@ struct FunctionEmitter<'a> {
     step_neutral: Option<&'a [bool]>,
     step_counter: Option<Value>,
     neutral_step_call: bool,
-    /// PACK-12: this body's fused scope rows, and the row being lowered.
     contain: hirsel_core_ir::contain::Plan,
     row: usize,
     view_invariants: Vec<(Value, Value, u64)>,
@@ -1274,11 +1249,8 @@ struct FunctionEmitter<'a> {
     sink: &'a mut dyn Sink,
     items: &'a mut Items,
     next: usize,
-    /// Suspension cursors in frame order, relative to the enclosing inline value or block.
     fixed_point: Option<cleanup::Points>,
-    /// Current field's cursor offset from that origin, or None inside an array.
     fixed_rank: Option<u64>,
-    /// The record a coverage body's flags live in.
     coverage: Option<&'a coverage::Flags>,
 }
 impl FunctionEmitter<'_> {
@@ -1405,7 +1377,6 @@ impl FunctionEmitter<'_> {
             self.emit_failure_return();
         }
     }
-    /// Ends every scoped slot's storage that may be live before a return, once.
     fn end_scoped(&mut self) {
         if std::mem::take(&mut self.scoped_ended) {
             return;
@@ -1481,8 +1452,6 @@ impl FunctionEmitter<'_> {
         }
     }
 
-    /// Starts tracking which slots may be live at `block`'s entry, and ends
-    /// the scoped slots `block` no longer needs.
     fn enter_block(&mut self, block: usize) {
         self.live = Some(self.scoped.may_live_at(block));
         let ends = self.scoped.ends_at_entry(block);
@@ -1493,7 +1462,6 @@ impl FunctionEmitter<'_> {
         }
     }
 
-    /// Ends a scoped slot's storage, unless it is known to have ended.
     fn end_slot(&mut self, slot: usize) {
         if !self.scoped.slots[slot] {
             return;
@@ -1509,8 +1477,6 @@ impl FunctionEmitter<'_> {
         self.intrinsic_void("llvm.lifetime.end.p0", &[ptr(home)]);
     }
 
-    /// Emits instruction `index`, then ends the scoped slots it was the last
-    /// to need.
     fn inst(&mut self, inst: &Inst, index: usize) -> Result<()> {
         self.inst_body(inst, index)?;
         self.ends_after(index);
@@ -1545,7 +1511,6 @@ impl FunctionEmitter<'_> {
             return Ok(());
         }
         match *inst {
-            // Its literal stands at each use.
             Inst::Const { .. } => {}
             Inst::LayoutConst { .. } => unreachable!("engine-private operands are resolved"),
             Inst::ReadStatic { result, data } => {
@@ -1760,7 +1725,6 @@ impl FunctionEmitter<'_> {
                 self.observe_branch(block, &c);
                 let y = self.edge_label(yes);
                 let n = self.edge_label(no);
-                // An edge into a block that makes a cold call is unlikely.
                 match (self.cold_edge(yes), self.cold_edge(no)) {
                     (true, false) => {
                         let c = self.cmp(Predicate::Eq, &Type::I8, &c, &int(0));
@@ -1785,7 +1749,6 @@ impl FunctionEmitter<'_> {
             } => {
                 let v = self.numeric(value);
                 let t = ty(self.vty(value));
-                // A coverage arm sets its flag on its own edge.
                 let flag = self.decision(block);
                 let arm_label = |e: &mut Self, edge: EdgeId| match flag {
                     Some(_) => Label::edge(e.counter(), edge.0),

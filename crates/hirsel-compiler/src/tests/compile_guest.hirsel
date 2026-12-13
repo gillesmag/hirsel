@@ -98,7 +98,6 @@ pub fn main(c: Compiler) -> Result[(), Exit] waits {
             fail("export reference identity")
         }
     }
-    // A new path adds the module its path names.
     let added = compiler.Guest(
         sources: one_source("more.hirsel", "pub fn tick() -> u64 { 9 }"),
         module: "more",
@@ -201,7 +200,6 @@ pub fn main(c: Compiler) -> Result[(), Exit] waits {
     let Error(Refused(Limit(Input))) = compiler.compile_module(k, small, abi) else {
         fail("source over caller cap")
     }
-    // PACK-3 `evaluate`, typed through std.guest: a u64 is its 8-byte word both ways.
     let counted: compiler.ExportAbi[fn(u64) -> u64] = compiler.export_abi()
     let Ok(caps) = compiler.limits(c) else {
         fail("limits refused")
@@ -218,7 +216,6 @@ pub fn main(c: Compiler) -> Result[(), Exit] waits {
         Error(Refused(Internal(reason))) => fail(take reason),
         Error(_) => fail("evaluate stopped or refused"),
     }
-    // A limit over the designation's setting is refused before any worker.
     let Error(
         Refused(Limit(Input)),
     ) = std.guest.evaluate(k, spin(), counted, 41u64, steps + 1, room) else {
@@ -240,8 +237,6 @@ pub fn main(c: Compiler) -> Result[(), Exit] waits {
     if stopped.steps != 1 {
         fail("step stop lost its limit")
     }
-    // The guest's steps are the caller's: a bound that holds the request and a guest that
-    // returns at once cannot hold five million more loop cycles.
     let Ok(Ok(1u64)) = (
         bound steps 4000000 {
             std.guest.evaluate(k, spin(), counted, 0u64, steps, room)
@@ -274,8 +269,6 @@ pub fn main(c: Compiler) -> Result[(), Exit] waits {
     if list.len(causes) != 1 || causes[0u64] != "é guest 41" {
         fail("evaluate lost the guest failure text")
     }
-    // A guest that reaches a host operation is refused at its export, naming the
-    // function and the adapter that calls it; nothing of it runs.
     let Error(
         Diagnostics(effect),
     ) = std.guest.evaluate(

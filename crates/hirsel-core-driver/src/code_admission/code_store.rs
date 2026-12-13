@@ -106,7 +106,6 @@ fn failure(result: Result<AdmittedRelease<'_>, AdmissionError>) -> AdmissionErro
     result.err().expect("admission must refuse before assembly")
 }
 
-// DESIGN §6.2 M1: the attested hash covers the exact bytes in every object kind.
 #[test]
 fn m1_hashes_every_frame() {
     let harness = Harness::new(LARGE);
@@ -156,7 +155,6 @@ fn m1_hashes_every_frame() {
     );
 }
 
-// DESIGN §6.2 M2: a recipe has exactly the entry's typed closure.
 #[test]
 fn m2_requires_exact_closure() {
     let harness = Harness::new(LARGE);
@@ -211,7 +209,6 @@ fn m2_requires_exact_closure() {
     );
 }
 
-// DESIGN §6.2 M3: content hashes cannot attest an identity binding.
 #[test]
 fn m3_checks_bound_identity() {
     let harness = Harness::new(LARGE);
@@ -231,7 +228,6 @@ fn m3_checks_bound_identity() {
     );
 }
 
-// DESIGN §6.2 M4: group order and membership follow the canonical SCC partition.
 #[test]
 fn m4_requires_canonical_groups() {
     let harness = Harness::new(LARGE);
@@ -286,7 +282,6 @@ fn m4_requires_canonical_groups() {
     );
 }
 
-// DESIGN §6.2 M5: the whole program has one address and one ABI per identity.
 #[test]
 fn m5_requires_coherent_identities_and_signatures() {
     let harness = Harness::new(LARGE);
@@ -340,7 +335,6 @@ fn annex(fixture: &Fixture, row: BodyRef) -> Annex {
     Annex::decode(raw, &decoded.module, &budget).unwrap()
 }
 
-// DESIGN §6.2 M6: malformed bytes are refused before map normalization.
 #[test]
 fn m6_requires_canonical_object_frames() {
     let harness = Harness::new(LARGE);
@@ -356,7 +350,6 @@ fn m6_requires_canonical_object_frames() {
     let mut duplicate = fixture.recipe.clone();
     duplicate.bodies.push(BodyRef::loose(row.body, second));
     let mut uleb = fixture.recipe.encode();
-    // The export count starts immediately after the recipe headers.
     let len = b"HIRRECIP\0\x0d\x00\x07\x00".len();
     uleb.splice(len..=len, [uleb[len] | 128, 0]);
     let mut trailing = fixture.recipe.encode();
@@ -405,7 +398,6 @@ impl BackendSemantics for TestSemantics {
     }
 }
 
-// DESIGN §6.2 M7: a backend running a newer implementation must refuse the old number.
 #[test]
 fn m7_requires_exact_backend_semantics() {
     let harness = Harness::new(LARGE);
@@ -515,7 +507,6 @@ fn refused_before_need(
     );
 }
 
-// DESIGN §6.2 M8: bounded transfer and release after refusal, disconnect and restart.
 #[test]
 fn m8_bounds_and_releases_every_reservation() {
     let fixture = Fixture::leaf();
@@ -615,8 +606,6 @@ fn m8_bounds_and_releases_every_reservation() {
                 rejected = needed[0];
                 send_object(peer, rejected, &fixture.objects[&rejected]);
             }
-            // The peer has sent only a key and remains connected. A refusal
-            // must precede any read of this object's length or payload.
             peer.write_all(&object_header(rejected)).unwrap();
             assert_eq!(peer.read(&mut [0]).unwrap(), 0);
         }));

@@ -1,4 +1,4 @@
-// G4 size and speed baselines from a `wasm_parity --emit DIR` directory:
+// Size and speed baselines from a `wasm_parity --emit DIR` directory:
 //
 //   node bench.mjs DIR [OUT.json]
 //
@@ -34,7 +34,6 @@ for (const record of records) {
   const { instance } = await WebAssembly.instantiate(bytes, {});
   const { memory, hc_control, hc_begin, hc_run, hc_release } = instance.exports;
   const control = hc_control();
-  // A call through the compute ABI, `hc_begin` to `hc_release`, as Wasmtime ran it.
   const run = ({ export: id, args, limit, word0, label }) => {
     const input = new BigUint64Array(args.map(BigInt));
     const begun = hc_begin(id, input.byteLength, BigInt(limit), STEPS, KEY, KEY);

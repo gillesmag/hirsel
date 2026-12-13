@@ -85,8 +85,6 @@ fn omit_digest_entry_selection_for_standalone_and_digest_readers() {
         ..RuntimeUses::default()
     };
 
-    // 1. Static IR proved no launch digest read (e.g. non-digest LaunchWord(0)):
-    //    omit_digest is true even when linked objects still reference hirsel_core_launch_word.
     let static_unused = Plan::new(
         "h_entry".into(),
         "app@1/main/main".into(),
@@ -104,9 +102,6 @@ fn omit_digest_entry_selection_for_standalone_and_digest_readers() {
     assert!(relocs.contains("hirsel_core_os_run_output_streams"));
     assert!(!relocs.contains("hirsel_core_os_run_with_sources"));
 
-    // 2. Static IR conservative (launch_digest_unused = false), but post-LLVM closed
-    //    objects contain zero launch-digest relocations (e.g. dead-stripped runner paths):
-    //    omit_digest is true.
     let post_llvm_dead = Plan::new(
         "h_entry".into(),
         "app@1/main/main".into(),
@@ -124,8 +119,6 @@ fn omit_digest_entry_selection_for_standalone_and_digest_readers() {
     assert!(relocs.contains("hirsel_core_os_run_output_streams"));
     assert!(!relocs.contains("hirsel_core_os_run_with_sources"));
 
-    // 3. Actual digest reader (launch_digest_unused = false AND object references digest op):
-    //    omit_digest stays false and emits full metadata runner.
     assert!(!post_llvm_dead.omit_digest(digest_reader_uses));
     assert!(!post_llvm_dead.omit_digest(units_digest_reader));
     let relocs = emit_relocs(&post_llvm_dead, digest_reader_uses);
@@ -133,7 +126,6 @@ fn omit_digest_entry_selection_for_standalone_and_digest_readers() {
     assert!(!relocs.contains("hirsel_core_os_run_without_digest"));
     assert!(!relocs.contains("hirsel_core_os_run_output_streams"));
 
-    // 4. Place images, non-closed images, and cleanup-bearing entries stay fail-closed.
     let place_plan = Plan::new(
         "h_entry".into(),
         "app@1/main/main".into(),

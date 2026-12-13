@@ -31,8 +31,6 @@ fn assemble(dir: &Path, name: &str, source: &str) -> Vec<u8> {
     std::fs::read(output).unwrap()
 }
 
-/// The oracle: lld's own link of the objects, through the driver's Mach-O
-/// link (its flags and its output name, which enters the UUID).
 fn lld(dir: &Path, objects: &[&[u8]]) -> Vec<u8> {
     let mut inputs: Vec<PathBuf> = objects
         .iter()
@@ -79,7 +77,6 @@ fn lld(dir: &Path, objects: &[&[u8]]) -> Vec<u8> {
     std::fs::read(image).unwrap()
 }
 
-/// On macOS: the image's signature verifies and it exits with `status`.
 fn runs(dir: &Path, name: &str, image: &[u8], status: i32) {
     if let Some(output) = std::env::var_os("HIRSEL_EXPORT_DARWIN_IMAGES") {
         let case = std::thread::current();
@@ -130,9 +127,6 @@ _shared:
 .subsections_via_symbols
 "#;
 
-/// A unit as the compiler emits one: code that loads another object's
-/// symbol through the GOT, read-only data named by a local symbol that
-/// carries the unit's key, and a private-extern debug symbol of that key.
 fn unit(constant: &str, data: u8, key: char) -> String {
     let key = key.to_string().repeat(64);
     format!(
@@ -159,10 +153,6 @@ _hirsel_data_{key}:
     )
 }
 
-/// Law: a resident compiler's patched arm64 executable is lld's link of the
-/// same objects byte for byte, its UUID and its ad-hoc signature included;
-/// an edit the patch cannot place is linked by lld again, after which edits
-/// patch over that link.
 #[test]
 fn a_patched_macho_link_is_the_lld_link_of_the_edited_objects() {
     let dir = tempfile::tempdir().unwrap();
@@ -201,10 +191,8 @@ fn a_patched_macho_link_is_the_lld_link_of_the_edited_objects() {
         runs(dir, name, &image, status);
     };
     step("cold", unit("mov w0, #1", 5, 'a'), 1, false);
-    // The constant, the data byte and both keyed names.
     step("constant", unit("mov w0, #2", 6, 'b'), 2, true);
     step("constant-again", unit("mov w0, #3", 6, 'c'), 3, true);
-    // A longer body moves everything after it.
     step(
         "longer",
         unit("mov w0, #3\n    add w0, w0, #1", 6, 'c'),
@@ -220,7 +208,6 @@ fn a_patched_macho_link_is_the_lld_link_of_the_edited_objects() {
     assert_eq!(patched, 3, "the patch path was not taken");
 }
 
-/// A member defining `_shared_fn` weak, returning `n`.
 fn weak(n: u8) -> String {
     format!(
         r#"
@@ -237,9 +224,6 @@ _shared_fn:
     )
 }
 
-/// Law: lld keeps the first of two weak copies, so an edit to the second
-/// copy leaves the image as it was and falls back to lld; patching it would
-/// write the edit over the copy lld kept.
 #[test]
 fn an_edited_weak_copy_is_not_patched_over_the_copy_lld_kept() {
     let dir = tempfile::tempdir().unwrap();
@@ -280,15 +264,10 @@ fn an_edited_weak_copy_is_not_patched_over_the_copy_lld_kept() {
     runs(dir, "weak", &want, 1);
 }
 
-/// A member defining `_shared_fn` strong, returning `n`.
 fn strong(n: u8) -> String {
     weak(n).replace(".weak_definition _shared_fn\n", "")
 }
 
-/// Law: lld keeps a strong definition over a weak one, from a later slot or
-/// from an input outside the slots, so an edit to the weak copy leaves the
-/// image as it was and falls back to lld; patching it would write over the
-/// strong copy, whose bytes are the same.
 #[test]
 fn an_edited_weak_copy_under_a_strong_definition_falls_back() {
     let dir = tempfile::tempdir().unwrap();
@@ -343,8 +322,6 @@ fn an_edited_weak_copy_under_a_strong_definition_falls_back() {
     }
 }
 
-/// A Cranelift arm64 Darwin unit with one static, `d0`, holding `byte`,
-/// which its function names; the function returns `value`.
 fn cranelift_unit(name: &str, byte: u8, value: u8) -> Vec<u8> {
     let text = format!(
         "core v1\nstatic d0 = align 1 hex {byte:02x}\nsig g0 = () -> (u64)\ninst n0 = app@1/main/{name} [] []\nfn f0 = n0 g0 {{\nb0():\n  v0: ptr(static d0) = static d0\n  v1: u64 = const {value}\n  return v1\n}}\n"
@@ -360,9 +337,6 @@ fn cranelift_unit(name: &str, byte: u8, value: u8) -> Vec<u8> {
         .bytes
 }
 
-/// Law: as for ELF, two Cranelift members whose statics share an index
-/// each place their own, so an edit to one member's static patches the
-/// arm64 image to lld's link of the edited objects.
 #[test]
 fn an_edited_static_patches_a_macho_image() {
     let dir = tempfile::tempdir().unwrap();
@@ -398,9 +372,6 @@ fn an_edited_static_patches_a_macho_image() {
     runs(dir, "static", &patched, 0);
 }
 
-/// Law: as for ELF, a function-body edit to a Cranelift member patches the
-/// arm64 image to lld's link of the edited objects when lld keeps that
-/// member's weak copy, and the patched image verifies and runs the new body.
 #[test]
 fn a_function_body_edit_patches_a_macho_image() {
     let dir = tempfile::tempdir().unwrap();
@@ -408,7 +379,6 @@ fn a_function_body_edit_patches_a_macho_image() {
     let frame = ContentHash::of_bytes(b"frame");
     let left = cranelift_unit("left", 5, 0);
     let right = |value| cranelift_unit("right", 5, value);
-    // The one weak function the right member defines, which `_main` calls.
     use object::{Object as _, ObjectSymbol as _};
     let object = right(1);
     let object = object::File::parse(object.as_slice()).unwrap();

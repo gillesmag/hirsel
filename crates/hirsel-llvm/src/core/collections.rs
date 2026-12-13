@@ -65,7 +65,6 @@ impl<'a> Entries<'a> {
         }
     }
 }
-/// The step glue of one collection carrier type.
 pub(super) fn symbol(field: &FieldTy) -> String {
     format!("core_collection_drop_{field:?}")
 }

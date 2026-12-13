@@ -8,14 +8,10 @@ use std::collections::HashMap;
 const P: Ty = RAW_PTR;
 const U: Ty = Ty::Scalar(Scalar::U64);
 
-/// One function's fused scope rows and what lowering them has made so far.
 pub(super) struct State {
     plan: Plan,
-    /// The instruction being lowered, as its index in `Body::insts`.
     pub row: usize,
-    /// By a fused enter's first row: the enters made and the byte bound's room.
     entered: HashMap<usize, (Value, Value)>,
-    /// The leaves a fused leave has made ahead of their own rows.
     leave_credit: Option<StackSlot>,
 }
 
@@ -32,7 +28,6 @@ impl State {
 }
 
 impl Function<'_, '_, '_> {
-    /// The leave credit starts at zero: no row has left ahead of another.
     pub fn open_leave_credit(&mut self) {
         if self.contain.plan.left.is_empty() {
             return;
@@ -44,7 +39,6 @@ impl Function<'_, '_, '_> {
         self.b.ins().stack_store(types::I64, zero, slot, 0);
         self.contain.leave_credit = Some(slot);
     }
-    /// For a fused enter's later row: what its first row made.
     pub fn entered_by_first(&self) -> Option<(Value, Value)> {
         let first = self.contain.plan.entered.get(&self.contain.row)?;
         Some(self.contain.entered[first])
@@ -79,7 +73,6 @@ impl Function<'_, '_, '_> {
         self.contain.entered.insert(self.contain.row, made);
         Ok(made)
     }
-    /// Lower a byte bound's enter that a fused enter makes, or say it is not one.
     pub fn fused_limit_enter(
         &mut self,
         admitted: ValueId,
@@ -99,7 +92,6 @@ impl Function<'_, '_, '_> {
         self.set(available, room);
         Ok(true)
     }
-    /// The same for a step bound's enter.
     pub fn fused_step_enter(&mut self, call: &CallSite, steps: Value) -> Result<bool> {
         let ok = if let Some((made, _)) = self.entered_by_first() {
             self.b.ins().icmp_imm_s(IntCC::Equal, made, 2)

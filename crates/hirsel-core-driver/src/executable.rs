@@ -30,7 +30,6 @@ pub(crate) fn fill(file: &mut File, bytes: &[u8], source: Option<&File>) -> io::
     crate::store::write_bounded(file, &[bytes])
 }
 
-/// `write`, the bytes reflinked from `source` where it can be (`fill`).
 pub(crate) fn write_from(
     path: &Path,
     bytes: &[u8],
@@ -40,9 +39,6 @@ pub(crate) fn write_from(
     write_with(path, mode, |file| fill(file, bytes, source))
 }
 
-/// Publish at `path`, its directory made, with `mode` the file `fill` writes,
-/// as `write` does: a writer that produces its bytes as it goes holds no copy
-/// of them.
 pub(crate) fn write_with(
     path: &Path,
     mode: u32,
@@ -66,8 +62,6 @@ pub(crate) fn write_new(path: &Path, bytes: &[u8], mode: u32) -> io::Result<bool
     }
 }
 
-/// Name the staged file `fill` writes at `path` by `commit`, which takes the
-/// staged name and `path`.
 fn publish(
     path: &Path,
     mode: u32,
@@ -97,10 +91,6 @@ fn publish(
 pub fn output_stop(error: &io::Error) -> String {
     format!("output: {error}")
 }
-/// Write a checked executable's `bytes` to `output`, its directory made,
-/// reflinked from `source` where it can be (`fill`). The stored blob keeps
-/// its own mode: only the delivered file is executable. A build output, so
-/// not synced ([`publish_output`]).
 pub(crate) fn deliver(output: &Path, bytes: &[u8], source: Option<&File>) -> io::Result<()> {
     publish(
         output,
@@ -110,7 +100,6 @@ pub(crate) fn deliver(output: &Path, bytes: &[u8], source: Option<&File>) -> io:
     )
 }
 
-/// `write_with` for a build output: atomic, not synced ([`publish_output`]).
 pub(crate) fn deliver_with(
     path: &Path,
     mode: u32,
@@ -119,14 +108,12 @@ pub(crate) fn deliver_with(
     publish(path, mode, fill, publish_output)
 }
 
-/// Rename the complete file `staged` to `target`, a build output the driver
-/// writes for its user (`-o`, the debug files beside it), without a sync.
-/// Build outputs are not durable publications (compiler ruling 2026-12-06;
-/// docs/spec/launch.md "Durable publication" names only the host's stores and
-/// records), as rustc's, clang's and go's are not: a power cut at worst loses
-/// a file the next build writes again. The rename still keeps a reader from
-/// ever seeing a partial file. Host assembly reads its executable back from
-/// staging and publishes it durably itself.
+/// Rename `staged` to `target` atomically without fsync. Build outputs are
+/// not durable host publications (docs/spec/launch.md "Durable publication"
+/// names only the host's stores and records), so a power cut at worst requires
+/// rebuilding, while the rename keeps readers from seeing a partial file.
+/// Host assembly reads its executable back from staging and publishes it
+/// durably itself.
 pub(crate) fn publish_output(staged: &Path, target: &Path) -> io::Result<()> {
     #[expect(
         clippy::disallowed_methods,
@@ -135,8 +122,6 @@ pub(crate) fn publish_output(staged: &Path, target: &Path) -> io::Result<()> {
     std::fs::rename(staged, target)
 }
 
-/// Make the directory `output` goes in, as cargo and go do for `-o`; a
-/// failure names that directory.
 pub(crate) fn output_directory(output: &Path) -> io::Result<&Path> {
     let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) else {
         return Ok(Path::new("."));
@@ -158,8 +143,6 @@ mod tests {
     use std::process::Command;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    /// A file the driver writes runs at once while another thread forks: the
-    /// fork never copies the writer's descriptor (no ETXTBSY).
     #[test]
     fn a_written_executable_runs_while_another_thread_forks() {
         let dir = tempfile::tempdir().unwrap();

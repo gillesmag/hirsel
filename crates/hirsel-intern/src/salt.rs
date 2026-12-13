@@ -2,10 +2,9 @@
 //! (Symbol, DefId, TypeId, Anchor). Normally id = position + 1. Under the
 //! `id-salt` feature, `salt_ids(seed)` makes each kind multiply that by an odd
 //! seed-derived constant, a bijection on the nonzero u32s, so hash order and
-//! relative id order both move with the seed while output must not (oracle O1).
+//! relative id order both move with the seed while output must not.
 use std::num::NonZeroU32;
 
-/// One id kind's assignment rule.
 pub struct Scramble {
     #[cfg(feature = "id-salt")]
     kind: &'static str,
@@ -60,7 +59,6 @@ impl Scramble {
     }
 }
 
-/// splitmix64 over the seed and the kind's spelling, forced odd.
 #[cfg(feature = "id-salt")]
 fn multiplier(seed: u64, kind: &str) -> u32 {
     if seed == 0 {
@@ -75,7 +73,6 @@ fn multiplier(seed: u64, kind: &str) -> u32 {
     (z ^ (z >> 31)) as u32 | 1
 }
 
-/// The multiplicative inverse of an odd number modulo 2^32 (Newton's iteration).
 #[cfg(feature = "id-salt")]
 fn inverse(odd: u32) -> u32 {
     let mut x = odd;
@@ -111,7 +108,6 @@ pub fn salt_ids(seed: u64) {
     seed::set(seed);
 }
 
-/// Environment variable carrying a child test run's seed.
 #[cfg(feature = "id-salt")]
 const SEED_VARIABLE: &str = "HIRSEL_ID_SALT";
 #[cfg(feature = "id-salt")]

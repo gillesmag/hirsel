@@ -86,10 +86,7 @@ fn name16(bytes: &[u8]) -> &[u8] {
 
 #[derive(Clone, Copy)]
 struct Reloc {
-    /// Offset in its section.
     address: u32,
-    /// A symbol index (extern), a section ordinal (not extern), or an
-    /// ADDEND's value.
     symbol: u32,
     pcrel: bool,
     length: u8,
@@ -101,19 +98,14 @@ struct Section<'a> {
     header: &'a [u8],
     addr: u64,
     size: u64,
-    /// log2.
     align: u32,
     flags: u32,
     data: &'a [u8],
-    /// By address; a pair's two entries keep their order.
     relocations: Vec<Reloc>,
-    /// Atom starts, as offsets: every symbol but an alt entry or `ltmpN`.
     starts: Vec<u64>,
-    /// Its symbols by offset: (offset, symbol index).
     symbols: Vec<(u64, usize)>,
 }
 impl Section<'_> {
-    /// The relocations whose places lie in `start..end`.
     fn relocations_in(&self, start: u64, end: u64) -> &[Reloc] {
         let at = |x: u64| {
             self.relocations
@@ -147,7 +139,6 @@ impl Section<'_> {
             _ => None,
         }
     }
-    /// The atom holding `offset`: its start and end.
     fn atom(&self, offset: u64) -> (u64, u64) {
         let at = self.starts.partition_point(|&s| s <= offset);
         let start = if at == 0 { 0 } else { self.starts[at - 1] };
@@ -158,10 +149,8 @@ impl Section<'_> {
 struct Symbol<'a> {
     name: &'a [u8],
     kind: u8,
-    /// 0-based section index; None when not in a section.
     section: Option<usize>,
     desc: u16,
-    /// Offset in its section, or the raw value outside one.
     value: u64,
 }
 impl Symbol<'_> {
@@ -175,12 +164,9 @@ impl Symbol<'_> {
     }
 }
 
-/// A DWARF unwind record of one function.
 struct Fde {
-    /// The function's symbol and its offset in the text.
     symbol: usize,
     function: u64,
-    /// The record's bytes in `__eh_frame`, and its CIE's start.
     record: (usize, usize),
     cie: usize,
     /// The pc-begin field's in-place value, less its own place: what the
@@ -188,8 +174,6 @@ struct Fde {
     past: u64,
 }
 
-/// A linker optimisation hint: its kind and the addresses it names, with
-/// their least and greatest.
 struct Hint {
     low: u64,
     high: u64,
@@ -202,16 +186,12 @@ struct Input<'a> {
     build: Option<&'a [u8]>,
     sections: Vec<Section<'a>>,
     symbols: Vec<Symbol<'a>>,
-    /// By least address.
     hints: Vec<Hint>,
     text: usize,
     compact: Option<usize>,
     unwind: Option<usize>,
-    /// Text definitions by name.
     names: HashMap<&'a [u8], usize>,
-    /// Compact unwind entries by function offset: (offset, entry offset).
     entries: Vec<(u64, usize)>,
-    /// DWARF unwind records by function offset.
     fdes: Vec<Fde>,
     /// The strong data symbols each definition owns, by its text atom's
     /// start, in symbol order, and the owner of each: as the ELF cut's
@@ -495,7 +475,6 @@ impl<'a> Input<'a> {
         }
     }
 
-    /// Whether `symbol` is owned, and then whether by the text atom at `start`.
     fn owned_by(&self, symbol: usize, start: u64) -> Option<bool> {
         self.owner.get(&symbol).map(|&owner| owner == start)
     }
@@ -615,7 +594,6 @@ impl<'a> Input<'a> {
         Ok(())
     }
 
-    /// The text atom `name` starts.
     fn definition(&self, name: &str) -> Result<(u64, u64), String> {
         let symbol = self
             .names
@@ -630,7 +608,6 @@ impl<'a> Input<'a> {
     }
 }
 
-/// Cut a Mach-O release object, as [`super::split_native_object`] cuts an ELF one.
 pub(super) fn split(
     object: &[u8],
     parts: &[(&str, ContentHash)],
@@ -707,9 +684,7 @@ struct Part<'i, 'a> {
     input: &'i Input<'a>,
     atom: (u64, u64),
     sections: Vec<OutSection>,
-    /// Source section -> out section.
     placed: HashMap<usize, usize>,
-    /// Source atom (section, start) or literal piece -> its offset out.
     atoms: HashMap<(usize, u64), u64>,
     symbols: Vec<OutSymbol>,
     mapped: HashMap<usize, usize>,

@@ -1,15 +1,10 @@
 use super::*;
 
-/// One step of a stat-trust case: at `at` on the test clock, the file holds
-/// `bytes` stamped `time` (mtime and ctime), and a request asks for the
-/// recipe's inputs; `during` runs between that request's read and its
-/// classification.
 struct Step {
     at: u64,
     time: (i64, i64),
     bytes: &'static [u8],
     during: Option<(&'static [u8], u64)>,
-    /// The boot id this request runs under; the record's when unset.
     boot: Option<Option<&'static str>>,
     expect: RecipeInputs,
     reads: usize,
@@ -37,10 +32,6 @@ const BOOT: Option<&str> = Some("3a0fcf86-35cb-41c6-8348-cdf6518ffb7a\n");
 const OTHER_BOOT: Option<&str> = Some("5d2e9a41-0b7c-4f3e-9a8d-61c0ffee0042\n");
 const NAMESPACE: Option<&str> = Some("time:[4026531834]");
 
-/// Record the file as `first` bytes at clock 0, stamped `time`, under boot
-/// id `boot` and namespace `namespace`; then run `steps` in order. A step
-/// stamped like the record asserts that its stat really collides with the
-/// recorded one. Returns the first step that went otherwise.
 fn stat_trust_in(
     case: &str,
     (boot, namespace): (Option<&'static str>, Option<&'static str>),
@@ -118,7 +109,7 @@ fn a_stat_stands_for_bytes_only_after_two_sightings_a_window_apart() {
     let tick = (1_700_000_000, 4_000_000);
     let later = (1_700_000_001, 4_000_000);
     let earlier = (1_699_999_999, 4_000_000);
-    let future = (4_102_444_800, 0); // 2100-01-01, ahead of any clock here
+    let future = (4_102_444_800, 0);
     let ms = 1_000_000;
     let mut results = vec![];
     results.push(stat_trust(
@@ -188,10 +179,6 @@ fn a_stat_stands_for_bytes_only_after_two_sightings_a_window_apart() {
             step(WINDOW + ms, earlier, b"later", Changed, 1),
         ],
     ));
-    // By contract (README, "Tool inputs"): an edit that repeats the settled
-    // stat exactly is trusted unread. Closing it means hashing every tool on
-    // every request: about 230 MB, 615 M instructions against a no-change
-    // request's 56 M.
     results.push(stat_trust(
         "by contract: an edit repeating the settled stat exactly",
         tick,
@@ -272,9 +259,6 @@ fn a_settled_stat_holds_in_another_boot_and_a_sighting_does_not() {
 
 #[test]
 fn a_record_written_by_the_earlier_stat_rule_is_not_read() {
-    // e4b65f6c recorded stats it could not trust. A manifest it wrote names
-    // runtime bytes that the file no longer holds, under the live stat; it
-    // is shaped like a current record, so only its schema keeps it out.
     let work = tempfile::tempdir().unwrap();
     let bin = work.path().join("bin");
     std::fs::create_dir(&bin).unwrap();

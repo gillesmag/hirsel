@@ -18,7 +18,6 @@ fn open_reads_only_the_fixed_root_and_not_the_package_index() {
             .unwrap(),
     )
     .unwrap();
-    // A u32 format, five hashes and an empty optional import table.
     assert_eq!(encode(&root).unwrap().len(), 4 + 5 * 32 + 1);
     assert!(
         product

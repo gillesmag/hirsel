@@ -70,8 +70,6 @@ fn run_with(
     }
     let seat = service.seat(input_bytes)?;
 
-    // 2. Create private per-job scratch directory (removed on drop; zero bytes
-    //    persist on refusal).
     let name = format!(
         "worker-{}-{}",
         std::process::id(),
@@ -90,7 +88,6 @@ fn run_with(
         Ok(())
     };
     setup().map_err(unavailable)?;
-    // The checked images this worker may read and where it stages its own.
     let guest = arg == EVALUATE_WORKER;
     let staging = if guest {
         service.stage_guest(&name).ok().flatten()
@@ -100,8 +97,6 @@ fn run_with(
         None
     };
 
-    // 3. Prepare OS confinement before spawning; fail closed with Unavailable if
-    //    confinement or resource caps cannot be enforced on this host.
     let spec = host::ConfinementSpec {
         worker: &service.worker,
         scratch: &job.0,
@@ -157,7 +152,6 @@ fn run_with(
     if confinement.is_none()
         && let Some(path) = std::env::var_os(crate::grant::module::METRICS)
     {
-        // The PACK-3 module worker's opt-in stage timings.
         command.env(crate::grant::module::METRICS, path);
     }
 

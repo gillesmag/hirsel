@@ -1,5 +1,5 @@
 // A guarded copy retains its original scalar partial-failure loop. The fast
-// version requires both complete ranges and existing FORM alias scopes.
+// version requires both complete ranges and existing alias scopes.
 #include <version>
 #ifdef __GLIBC__
 #if !__GLIBC_PREREQ(2, 30)
@@ -392,7 +392,7 @@ static bool versionReadLoop(Loop &L, LoopInfo &LI, DominatorTree &DT,
   // the new loads only on its loop-entry edge, after that check succeeded.
   BasicBlock *PH = L.getLoopPreheader();
   if (!PH) {
-    PH = InsertPreheaderForLoop(&L, &DT, &LI, nullptr, /*PreserveLCSSA=*/true);
+    PH = InsertPreheaderForLoop(&L, &DT, &LI, nullptr,true);
     if (!PH) return false;
     SE.forgetLoop(&L);
   }
@@ -1017,29 +1017,12 @@ static BasicBlock *loopCallUnwind(CallInst &Call, const Loop &L) {
 // Metering expands tiny helpers with checked slow paths before the ordinary
 // inliner prices them. Revisit direct loop calls after O3 has simplified those
 // paths, sharing one finite expansion budget across introduced helper calls.
-// The whole expansion budget prices each helper too: a separate small-callee
-// cutoff would still reject the hot body of a metered structured helper.
-// A recursive helper unrolls at most 8 copies deep along one inlining chain
-// (GCC's max-inline-recursive-depth-auto): unbounded, Havlak's loop nesting
-// pass spent its whole budget on 41 copies of one helper.
-// A helper recursive with its caller (one call-graph SCC) grows that caller
-// at most 450 instructions (GCC's max-inline-insns-recursive-auto, as the
-// front end's exposure pass): 8 copies deep still let LangArena's sort and
-// parser cycles take in each other's whole recursion. A helper's own
-// recursion into a caller outside its cycle keeps the depth bound alone:
-// Queens' search specializes 8 levels into its driver loop.
-// A caller in a call-graph cycle of several functions (the list sorts, the
-// JSON writer) expands helpers on a quarter of the budget: the whole budget
-// cost 1.5G cold compile instructions in the sorts and sped no runtime row.
-// A quarter still takes in the JSON writer's string helper (ParseDom +4%
-// without it). A caller recursive only into itself keeps the whole budget:
-// Towers' disk loop runs 3.4% more instructions on a quarter.
-// A slow path of loop L: between L's header and BB, the dominator chain
-// enters a block only through a two-way edge whose weights make it rarer than
-// one in eight. Those are Hirsel's 2000:1 failure and growth weights and the
-// edges into blocks LLVM estimates cold or unreachable. Data tests and switch
-// arms keep a static estimate near one half however deeply they nest, and an
-// inner loop's exit is not a slow edge.
+// A recursive helper unrolls at most 8 copies deep along one chain, and a
+// helper recursive with its caller (one call-graph SCC) grows that caller by
+// at most 450 instructions. A caller in a multi-function call-graph cycle uses
+// a quarter of the budget so mutual recursion cannot spend it on dead copies.
+// A slow path of loop L enters through a two-way edge weighted rarer than 1/8
+// (failure and growth edges, or cold/unreachable blocks).
 static bool slowPath(BasicBlock &BB, Loop &L, DominatorTree &DT, LoopInfo &LI,
                      BranchProbabilityInfo &BPI) {
   for (DomTreeNode *N = DT.getNode(&BB); N && N->getBlock() != L.getHeader();
@@ -1094,13 +1077,9 @@ static void inlineLoopHelpers(Module &M) {
     };
     SmallVector<Candidate, 16> Pending;
     DenseMap<BasicBlock *, SmallVector<size_t, 4>> UnwindGroups;
-    // Only calls on a loop's hot path: a call on a slow path (failure arms,
-    // growth slow paths) stays a call, since its inlined body would carry every
-    // cold path of its own. The test is the path's edges, not the block's
-    // estimated frequency: in a dispatch loop the static estimate of an
-    // ordinary arm falls below any fixed share of the header as tests nest, so
-    // a frequency cutoff kept a call or not depending on whether O3 had
-    // already inlined the function around it (Richards' queue_packet, +10.7%).
+    // Only calls on a loop's hot path: calls on slow paths stay out of line so
+    // their own cold paths do not bloat the loop. Test the path's edges rather
+    // than block frequency, which decays below a fixed cutoff in nested dispatches.
     PostDominatorTree PDT(F);
     BranchProbabilityInfo BPI(F, LI, nullptr, &DT, &PDT);
     for (BasicBlock &BB : F) if (Loop *L = LI.getLoopFor(&BB)) {
@@ -1178,12 +1157,9 @@ static void inlineLoopHelpers(Module &M) {
   }
 }
 // `inlineLoopHelpers` specializes a recursive callee into a loop's hot call
-// once per static call. LLVM's unroller runs first and prices the call as one
-// instruction: ten copies of the loop leave nine calls for a budget that buys
-// one specialization (awfy/Queens ran 40% more instructions when the call lost
-// an operand and the loop fell under the unroll threshold). A loop whose hot
-// path holds such a call stays rolled until the specializer has run, and the
-// unroller then prices the body it really has.
+// once per static call. Defer unrolling loops containing such calls until
+// specialization runs, so the unroller prices the real body instead of a single
+// call instruction.
 constexpr StringLiteral DeferredUnroll = "hirsel.unroll.deferred";
 
 static bool reaches(Function &From, Function &To, bool PastSelf) {
@@ -1662,14 +1638,11 @@ static bool stackCause(CallInst *Call, uint64_t &KindWord, Value *&Site,
   return true;
 }
 
-// A built-in cause is a constant: zero words around its kind and site. SysV
-// passes it by value, so every raise copies 32 bytes onto the outgoing stack.
-// Pass the kind and site in registers instead, after the IR pipeline: a
-// cheaper raise seen by O3 changes inlining and unswitching, and Etc::Sieve's
-// marking loop then spills its index (+51% instructions). Raises inside a loop
-// keep the copy; their argument registers change greedy allocation of the hot
-// loop around them (StoragePool's fill counter moves to a spilled r8, +0.68%).
-// A cause built in a stack temporary (an inherited site) is passed the same way.
+// A built-in cause is a constant (zero words around its kind and site) passed
+// by value on SysV, copying 32 bytes onto the outgoing stack per raise. Pass
+// kind and site in registers after the IR pipeline so cheaper raises do not
+// skew O3 inlining/unswitching, and leave raises inside loops alone so their
+// argument registers do not perturb hot-loop register allocation.
 static void scalarRaises(Module &M) {
   auto *Raise = M.getFunction("hirsel_core_raise");
   if (!Raise) return;
@@ -1956,7 +1929,7 @@ public:
   PreservedAnalyses run(Loop &L, LoopAnalysisManager &AM, LoopStandardAnalysisResults &AR,
                         LPMUpdater &Updater) {
     if (!specializesInnerCompare(L, AR.LI)) return PreservedAnalyses::all();
-    return SimpleLoopUnswitchPass(/*NonTrivial=*/true).run(L, AM, AR, Updater);
+    return SimpleLoopUnswitchPass(true).run(L, AM, AR, Updater);
   }
 };
 
@@ -1985,7 +1958,7 @@ struct ReleaseTail {
         "sroa,early-cse,correlated-propagation,instcombine<no-verify-fixpoint>,jump-threading,"
         "constraint-elimination,gvn,simplifycfg,dse,loop-simplify,lcssa,"
         "instcombine<no-verify-fixpoint>,simplifycfg"));
-    Specialize.addPass(createFunctionToLoopPassAdaptor(NestedCompareUnswitch(), /*UseMemorySSA=*/true));
+    Specialize.addPass(createFunctionToLoopPassAdaptor(NestedCompareUnswitch(),true));
     cantFail(PB.parsePassPipeline(Specialize,
         "gvn,correlated-propagation,constraint-elimination,instcombine<no-verify-fixpoint>,simplifycfg"));
     cantFail(PB.parsePassPipeline(Clean,
@@ -2035,7 +2008,7 @@ struct ReleaseTail {
     FAM.clear(F, F.getName());
   }
 };
-} // namespace
+}
 
 extern "C" void *hirsel_llvm_tail_open(LLVMModuleRef Module, LLVMTargetMachineRef Machine) {
   return new ReleaseTail(*unwrap(Module), reinterpret_cast<TargetMachine *>(Machine));
@@ -2051,7 +2024,6 @@ extern "C" void hirsel_llvm_tail_run(void *Tail, LLVMValueRef Function, LLVMBool
 }
 extern "C" void hirsel_llvm_tail_close(void *Tail) { delete static_cast<ReleaseTail *>(Tail); }
 
-// Every function's tail, in module order.
 extern "C" void hirsel_llvm_release_tail(LLVMModuleRef Module, LLVMTargetMachineRef Machine) {
   ReleaseTail Tail(*unwrap(Module), reinterpret_cast<TargetMachine *>(Machine));
   SmallVector<std::pair<Function *, bool>> Functions;

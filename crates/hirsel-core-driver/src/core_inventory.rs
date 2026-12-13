@@ -1,6 +1,5 @@
-//! The core declarations a library reaches, read from its checked IR (M4-PLAN
-//! §3, W5): the deciding experiment fails when a library reaches a core
-//! declaration outside the frozen allowlist `core/HOOK-ALLOWLIST`.
+//! The core declarations a library reaches, read from its checked IR and
+//! verified against `core/HOOK-ALLOWLIST`.
 //!
 //! An item reaches a core declaration two ways, and the inventory takes both:
 //! - by name: every core definition its resolution finds (a function, a
@@ -118,7 +117,6 @@ fn recipes(template: &GenericTemplate, reached: &mut BTreeSet<String>) {
     template.nested.values().for_each(|t| recipes(t, reached));
 }
 
-/// Each `core@1/…` definition path in canonical text, without its type arguments.
 fn names(text: &str, reached: &mut BTreeSet<String>) {
     let mut rest = text;
     while let Some(at) = rest.find(CORE) {
@@ -140,7 +138,6 @@ mod tests {
     use hirsel_core_resolve::{CorpusManifest, ModuleSource, PackageManifest};
     use std::path::Path;
 
-    /// core or std as installed, by the driver's own library discovery.
     fn installed(root: &Path, name: &str) -> PackageManifest {
         if name == "std" {
             CheckRequest::source_std(&root.join("core/std")).unwrap()
@@ -173,10 +170,6 @@ mod tests {
         product
     }
 
-    /// Law: an item reaches every core declaration it names (a function, a
-    /// header-only host operation, a type written only in a signature) and
-    /// every one its checked body holds without naming it (a string literal
-    /// is a core String, LANG-2). Each route is the only one to its entry.
     #[test]
     fn the_inventory_holds_what_items_name_and_what_bodies_hold() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -226,9 +219,6 @@ mod tests {
         assert!(unknown.is_empty(), "not core declarations: {unknown:?}");
     }
 
-    /// The deciding experiment's fail line (M4-PLAN §3): every entry of
-    /// core/HOOK-ALLOWLIST is a core declaration, and every library it gates
-    /// reaches nothing outside it.
     #[test]
     fn gated_libraries_reach_only_allowlisted_core() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -274,7 +264,6 @@ mod tests {
         }
     }
 
-    /// `name` and the packages of `manifest` it depends on, core and std aside.
     fn manifest_closure(root: &Path, manifest: &str, name: &str) -> Vec<PackageManifest> {
         #[derive(serde::Deserialize)]
         struct Manifest {

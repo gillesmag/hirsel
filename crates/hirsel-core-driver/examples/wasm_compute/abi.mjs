@@ -66,7 +66,6 @@ const {data, base, control, check, begin, cause, hc_close, hc_detail, hc_release
 check(0);
 assert.equal(hc_run(), 4);
 assert.equal(hc_close(), 4);
-// A step or a view has no state to run on.
 assert.equal(begin(PUSH, 8, 4096n), 4);
 assert.equal(begin(SNAPSHOT, 0, 4096n), 4);
 check(0);
@@ -226,7 +225,6 @@ const empty = Uint8Array.of(1, 0, 0, 0, 0, 0, 0, 0); // Error(Empty)
 const drained = Uint8Array.of(1, 0, 0, 0, 1, 0, 0, 0); // Error(Drained)
 function machine() {
     const m = instantiate();
-    // One frame from begin to release: the status, and the result bytes or the detail kind.
     m.frame = (entry, input, {bytes = 4096n, steps = 100000n, key = [0n, 0n], failed} = {}) => {
         assert.equal(m.begin(entry, input.length, bytes, steps, ...key), 0);
         new Uint8Array(m.data.buffer, m.control()[2], input.length).set(input);
@@ -243,33 +241,28 @@ function machine() {
     return m;
 }
 const a = machine();
-// An open that returns Error, and one that fails, leave an idle instance.
 assert.deepEqual(a.frame(RESTORE, cells()), [0, empty]);
 a.rest(0, 0);
 assert.deepEqual(a.frame(RESTORE, join(cells(1), [0]), {failed: () => a.cause(0, 20, 12n)}), [1, 20]);
 a.rest(0, 0);
 assert.deepEqual(a.frame(OPEN, u64s(4), {key: [1n, 2n]}), [0, none]);
 a.rest(5, 32);
-// Held: no second open, no map key, and no budget under the held bytes.
 assert.equal(a.begin(OPEN, 8, 4096n), 4);
 assert.equal(a.begin(SNAPSHOT, 0, 4096n, 1000n, 1n, 0n), 4);
 assert.equal(a.begin(SNAPSHOT, 0, 4096n, 1000n, 0n, 1n), 4);
 assert.equal(a.begin(SNAPSHOT, 0, 31n), 4);
 a.rest(5, 32);
-// A step that returns Error is a return, and the state stays held.
 assert.deepEqual(a.frame(TAKE, u64s(1)), [0, drained]);
 a.rest(5, 32);
 [10, 20, 30, 40].forEach((x, i) => {
     assert.deepEqual(a.frame(PUSH, u64s(x)), [0, u64s(i + 1)]);
     a.rest(5, 32);
 });
-// M2: a view and a call return every block they took.
 const four = cells(10, 20, 30, 40);
 assert.deepEqual(a.frame(SNAPSHOT, none), [0, four]);
 a.rest(5, 32);
 assert.deepEqual(a.frame(SUM, cells(1, 2, 3)), [0, u64s(106)]);
 a.rest(5, 32);
-// A call entry gives on a held machine the bytes it gives on an idle instance.
 assert.deepEqual(a.frame(7, nested, {bytes: 1400000n}), [0, nested]);
 assert.deepEqual(a.frame(6, max64), [0, max64]);
 a.rest(5, 32);
@@ -277,19 +270,16 @@ a.rest(5, 32);
 assert.deepEqual(a.frame(SUM, cells(), {bytes: 40n}), [0, u64s(100)]);
 assert.deepEqual(a.frame(SUM, cells(), {bytes: 39n, failed: () => a.cause(0, 7, 8n, 7n)}), [2, 7]);
 a.rest(5, 32);
-// Capacity point: four cells in four slots, which is what a restore of the snapshot makes.
 const twin = machine();
 assert.deepEqual(twin.frame(RESTORE, four, {key: [3n, 4n]}), [0, ok()]);
 twin.rest(5, 32);
 
-// M3: each failure of a view crosses a copy of the cells and the decoded `extra`.
 const fail = (how, input = join(u64s(how), cells(7, 8)), options) => a.frame(FAIL, input, options);
 const clean = () => {
     a.rest(5, 32);
     assert.deepEqual(a.frame(SNAPSHOT, none), twin.frame(SNAPSHOT, none));
     a.rest(5, 32);
 };
-// Bounds, then Division in a finalizer.
 assert.deepEqual(fail(0, undefined, {failed: () => {
     assert.notEqual(a.cause(0, 2), a.cause(1, 3));
     assert.equal(a.hc_detail(2), 6);
@@ -303,19 +293,16 @@ clean();
 // One byte after the last argument: Trailing at 28, once `extra` has decoded.
 assert.deepEqual(fail(3, join(u64s(3), cells(7, 8), [0]), {failed: () => a.cause(0, 20, 28n)}), [1, 20]);
 clean();
-// The result is six bytes over the wire limit.
 const wire = descriptor.wireBytes;
 assert.equal(fail(wire, undefined, {bytes: BigInt(4 * wire)})[0], 5);
 clean();
 
-// M2 between capacity points: the fifth cell doubles four slots to eight, and nothing shrinks.
 assert.deepEqual(a.frame(PUSH, u64s(50)), [0, u64s(5)]);
 a.rest(5, 64);
 assert.deepEqual(a.frame(TAKE, u64s(5)), [0, ok(...u64s(10))]);
 a.rest(5, 64);
 [50, 60, 70, 80].forEach(x => a.frame(PUSH, u64s(x)));
 a.rest(5, 64);
-// Capacity point: eight cells in eight slots.
 const eight = cells(10, 20, 30, 40, 50, 60, 70, 80);
 assert.deepEqual(a.frame(SNAPSHOT, none), [0, eight]);
 const second = machine();
@@ -323,20 +310,17 @@ assert.deepEqual(second.frame(RESTORE, eight), [0, ok()]);
 second.rest(5, 64);
 a.rest(5, 64);
 
-// A close frees the state without a call, and the instance opens again.
 assert.equal(second.hc_close(), 0);
 second.rest(0, 0);
 assert.equal(second.hc_close(), 4);
 assert.deepEqual(second.frame(OPEN, u64s(2)), [0, none]);
 second.rest(5, 16);
 assert.deepEqual(second.frame(SNAPSHOT, none), [0, cells()]);
-// A run stop retires a held machine with no release.
 assert.equal(second.begin(4, 0, 0xffffffffffffffffn), 0);
 assert.equal(second.hc_run(), 3);
 assert.deepEqual(second.control(), [2, 4, 0, 0, 0, 0, 32, 0, 0, 0]);
 assert.equal(second.hc_release(), 4);
 
-// M4: the step popped 80 and then divided by zero, so the state is torn.
 assert.deepEqual(a.frame(TAKE, u64s(0), {failed: () => {
     a.check(3, 3);
     a.cause(0, 3);
@@ -369,15 +353,12 @@ if (process.argv[4]) {
     const mismatch = binary.slice();
     mismatch[mismatch.length-1] ^= 1;
     await assert.rejects(load(mismatch), /digest mismatch/);
-    // A Response compiles from its stream and is still refused unless its digest matches.
     const served = bytes => new Response(bytes, {headers:{'Content-Type':'application/wasm'}});
     await assert.rejects(load(served(mismatch)), /digest mismatch/);
     assert.ok((await load(served(binary))).open);
     const limits = {bytes:1400000n,steps:10000000n};
     const original = WebAssembly.Instance, later = WebAssembly.instantiate;
-    // `instances` counts every instance made, `sync` those made by `new WebAssembly.Instance`.
     let memory, inject, instances = 0, sync = 0;
-    // `memory` is the memory of the instance that began the latest call.
     const wrap = instance => {
         instances++;
         const exports = instance.exports;
@@ -397,14 +378,12 @@ if (process.argv[4]) {
         return wrap(Reflect.construct(ctor,args));
     }});
     WebAssembly.instantiate = async (...args) => wrap(await later(...args));
-    // Background instances land after a few tasks.
     const until = async n => {
         for (let i = 0; i < 1000 && instances < n; i++) await new Promise(r => setTimeout(r,1));
         assert.equal(instances,n);
     };
     try {
         const binding = await load(binary);
-        // The call instance and the idle one for the first open, neither synchronous.
         assert.deepEqual([instances,sync],[2,0]);
         const {call:{compute:call},rawInto:{compute:raw}} = binding;
         const dest = new Uint8Array(64);
@@ -468,7 +447,6 @@ if (process.argv[4]) {
         finally { ar.prototype.set = set; }
         empty();
         assert.equal(instances,2);
-        // A retire refills the call seat in the background.
         assert.deepEqual(call.abi4_memory({...limits,bytes:0xffffffffffffffffn}),{tag:'Stopped',reason:'HostMemory'});
         await until(3);
         empty();
@@ -482,10 +460,7 @@ if (process.argv[4]) {
             empty();
         }
         assert.equal(sync,0);
-        // Each machine owns an instance beside the binding's own.
         const {open:{compute:open}} = binding;
-        // The first open takes the idle instance. A second open that outruns its
-        // background refill makes one synchronously.
         let count = instances;
         const {value:first} = open.m0_open(4n,limits);
         assert.deepEqual([instances,sync],[count,0]);
@@ -500,27 +475,23 @@ if (process.argv[4]) {
         assert.deepEqual(first.view.modules.compute.entries.m5_sum([1n],{...limits,bytes:31n}),
             {tag:'Refused',error:{kind:'Held',required:32n}});
         assert.deepEqual(first.view.modules.compute.entries.m5_sum([1n],limits),{tag:'Returned',value:6n});
-        // An open that makes no machine leaves its instance to the next open.
         count = instances;
         assert.equal(open.m1_restore([],limits).value.tag,'Error');
         const restored = open.m1_restore([1n,2n],limits).value;
         assert.equal(restored.tag,'Ok');
         assert.equal(instances,count);
         await until(count+1);
-        // An open that traps still refills the idle instance in the background.
         inject = 'trap';
         assert.throws(() => open.m0_open(1n,limits),e => e instanceof EngineFault);
         inject = undefined;
         await until(count+2);
         assert.deepEqual(restored.value.view.modules.compute.entries.m4_snapshot(limits),{tag:'Returned',value:[1n,2n]});
-        // A failed step retires its machine and no other.
         const torn = first.step.modules.compute.entries.m3_take(0n,limits);
         assert.equal(torn.tag,'Failed');
         assert.equal(torn.causes[0].kind,'Division');
         assert.deepEqual([first.retired,first.held],[true,0n]);
         assert.throws(() => first.view.modules.compute.entries.m4_snapshot(limits),/not held/);
         assert.deepEqual(other.view.modules.compute.entries.m4_snapshot(limits),{tag:'Returned',value:[9n]});
-        // A closed machine's instance opens the next one, with nothing of the old state.
         other.close();
         assert.equal(other.retired,false);
         assert.throws(() => other.step.modules.compute.entries.m2_push(1n,limits),/not held/);

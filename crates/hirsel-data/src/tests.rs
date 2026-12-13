@@ -151,7 +151,6 @@ fn host_and_guest_structure_preserve_values_and_error_spans() {
 #[cfg(fuzzing)]
 #[path = "../../../tools/decoder-fuzz/host_target.rs"]
 mod host_target;
-/// The limits every reviewed and discovered `.hcfg` document is read under.
 const REVIEWED_LIMITS: Limits = Limits {
     input_bytes: 4096,
     depth: 16,
@@ -168,9 +167,7 @@ const REVIEWED_LIMITS: Limits = Limits {
 #[serde(rename_all = "snake_case")]
 enum Observed {
     Decoded(serde_json::Value),
-    /// The document is not a value of the schema.
     Invalid(String),
-    /// The document is past one of the limits.
     Limit(String),
 }
 
@@ -274,7 +271,6 @@ fn reviewed_hcfg() {
             matches!(case.schedules.as_slice(), [one] if one.kind == "contiguous"),
             "{id}"
         );
-        // Two replays, each from a newly lowered schema.
         let first = observe(&orders(), &bytes);
         assert_eq!(observe(&orders(), &bytes), first, "{id}: replay");
         assert_eq!(first, case.expected, "{id}");
@@ -286,7 +282,6 @@ fn reviewed_hcfg() {
         statuses[status] += 1;
         eprintln!("{id}: {} twice", ["decoded", "invalid", "limit"][status]);
     }
-    // A value, a semantic refusal and a budget refusal are separate cases.
     assert!(statuses.iter().all(|&count| count > 0), "{statuses:?}");
 }
 
@@ -502,7 +497,6 @@ fn human_readable_hcfg_errors_render_location_line_suggestion_and_legal_fields()
     assert!(!fault_text.contains("Invalid("), "{fault_text}");
     assert!(fault_text.contains("wrong nominal root"), "{fault_text}");
 
-    // Old user_v1.Config fields (`contexts`, `default_context`) include a migration hint.
     let user_schema = Descriptor::lower(
         "user_v1",
         "pub type Config { host: Option[String], routes: List[String], cache: Option[String] }",

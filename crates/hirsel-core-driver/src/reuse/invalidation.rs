@@ -11,8 +11,6 @@ pub(super) struct Changed {
 /// in this context. Propagate changed signature rows along the same header
 /// edges used to hash SCCs, including cycles.
 impl Keys {
-    /// The definitions whose signatures a body reads directly: its own header,
-    /// every resolved name and every non-negative lookup result, each once.
     pub(super) fn signature_start_into(
         &self,
         index: &NameIndex,

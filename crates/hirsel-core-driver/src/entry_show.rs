@@ -7,7 +7,6 @@ use hirsel_core_layout::show::{Case, Node, Part, Show};
 use hirsel_core_layout::{Body, FieldTy, Layout, RecipeRow, Row, Scalar, TypeRef, field_size};
 use std::collections::HashMap;
 
-/// A source type, as its text needs it.
 pub(crate) use hirsel_code_admission::entry_show::{ErrorShown, Shown, ShownCase, ShownDef};
 
 pub(crate) fn describe(
@@ -101,8 +100,6 @@ impl Describe<'_> {
     }
 }
 
-/// Place `shown` on the entry module's rows: `E` is the `Error` case's field of
-/// the `Result` row at index `dest`.
 pub(crate) fn place(
     shown: &ErrorShown,
     shapes: &[Row],
@@ -205,7 +202,6 @@ impl Place<'_> {
     fn unknown(&mut self) -> u32 {
         self.push(Node::Text("<value>".into()))
     }
-    /// Row `r`'s fields and offsets, when it is a fixed record of `n` fields.
     fn record(&self, r: TypeRef, n: usize) -> Option<(Vec<hirsel_core_layout::Field>, Vec<u64>)> {
         let (Body::Record(fields), Layout::Fixed(fixed)) = (
             &self.shapes[r.index()].body,

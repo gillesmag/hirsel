@@ -91,16 +91,14 @@ fn item_digests(module: &ModuleInput, need_names: bool) -> Arc<[ItemDigest]> {
         .collect()
 }
 
-/// The gate's inputs (OPTION-L L2): the environment, and every module's
-/// identity and item header digests in order. Both read the manifests and the
-/// parse, and a module's path from the index, never a resolution, so the gate
-/// decides after the index and before resolve.
+/// The environment, and every module's identity and item header digests in
+/// order. Both read the manifests and the parse, and a module's path from the
+/// index, never a resolution, so the shape is decided before resolve.
 pub(crate) struct Shape {
     pub(super) environment: ContentHash,
     items: ContentHash,
     pub(crate) signatures_context: Option<ContentHash>,
     pub(super) modules: Demand<ContentHash>,
-    /// Each item's header end and signature digest.
     pub(super) headers: Vec<Arc<[ItemDigest]>>,
 }
 impl Shape {

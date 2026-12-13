@@ -1,4 +1,4 @@
-//! W9: addresses as `i64` byte offsets, checked against memory once per run.
+//! Addresses as `i64` byte offsets, checked against memory once per run.
 //!
 //! A run is the addresses and accesses one block makes at constant offsets
 //! (Seq, Field, CaseField) from one root, with no instruction between them
@@ -20,29 +20,22 @@ pub(super) enum WalkTy {
     MapEntry(FieldTy, FieldTy),
 }
 
-/// What a run's address is an offset from.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Root {
     Value(u32),
-    /// An address another step (Deref, Index, Byte, Element) produced.
     Address(u32),
     Slot(u32),
 }
 
-/// The bounds tests the runs of a body replace, by instruction index.
 #[derive(Default)]
 pub(super) struct Runs {
-    /// Instructions whose own test is covered by a run's test or a slot's extent.
     covered: BTreeSet<usize>,
-    /// Instructions that test a run: their address's offset from the root, and
-    /// the highest in-bounds root (`None`: the run never fits).
     tests: BTreeMap<usize, (u64, Option<u64>)>,
 }
 
 struct Run {
     first: usize,
     offset: u64,
-    /// The highest root every member fits below; negative when none does.
     limit: i128,
     members: Vec<usize>,
 }
@@ -95,7 +88,6 @@ fn passes(inst: &Inst, body: &Body) -> bool {
 }
 
 impl Dfn<'_, '_> {
-    /// The offset an address's own steps add, when every one is a constant.
     fn constant_steps(&self, id: AddressId) -> Option<u64> {
         let body = self.body;
         let info = &body.addresses[id.index()];
@@ -150,7 +142,6 @@ impl Dfn<'_, '_> {
         Some(offset)
     }
 
-    /// W9: the runs of the body and the slot accesses that need no test.
     pub(super) fn runs(&self) -> Runs {
         let body = self.body;
         let mem = self.mem();
@@ -253,8 +244,6 @@ impl Dfn<'_, '_> {
         runs
     }
 
-    /// The pointer to an access of `n` bytes at `p` by the current
-    /// instruction: tested alone, by its run, or not at all.
     pub(super) fn reach(&mut self, p: &Value, n: u64) -> Value {
         if let Some(&(offset, limit)) = self.runs.tests.get(&self.at) {
             self.run_test(p, offset, limit);
@@ -265,7 +254,6 @@ impl Dfn<'_, '_> {
             self.checked(p, n)
         }
     }
-    /// Stops unless the root `p - offset` lies at or below `limit`.
     fn run_test(&mut self, p: &Value, offset: u64, limit: Option<u64>) {
         let ok = self.label("in");
         match limit {
@@ -279,7 +267,6 @@ impl Dfn<'_, '_> {
         self.block(ok);
     }
 
-    /// W9: stops unless `n` bytes at `p` lie in memory; the pointer to them.
     pub(super) fn checked(&mut self, p: &Value, n: u64) -> Value {
         let mem = self.mem();
         let ok = self.label("in");
@@ -311,7 +298,6 @@ impl Dfn<'_, '_> {
         let at = self.checked(p, n);
         self.store(t, v, &at, 1);
     }
-    /// A pointer value as an `i64` address.
     pub(super) fn pointer(&mut self, v: ValueId) -> Value {
         let (x, t) = self.typed(v);
         self.code.coerce(&x, &t, &Type::I64)
@@ -522,7 +508,6 @@ impl Dfn<'_, '_> {
         })
     }
 
-    /// W9: the address's `i64` byte offset, its projection checked as it goes.
     pub(super) fn address(&mut self, id: AddressId, fail: Option<BlockId>) -> Lower<()> {
         let body = self.body;
         let info = &body.addresses[id.index()];
@@ -738,7 +723,6 @@ impl Dfn<'_, '_> {
         self.cond(&null, STOP_NULL, ok);
         self.block(ok);
     }
-    /// The 8-byte word `offset` bytes into the carrier at `p`.
     pub(super) fn load_word(&mut self, p: &Value, offset: u64) -> Value {
         let at = self.offset_word(p, offset);
         self.load_at(&Type::I64, &at, 8)

@@ -60,7 +60,6 @@ impl Glues {
         for body in input.functions.iter().filter_map(|f| f.body.as_ref()) {
             for inst in &body.insts {
                 match inst {
-                    // The drain releases an environment from its descriptor.
                     Inst::Alloc {
                         kind: c::AllocKind::Environment { ty },
                         ..
@@ -72,7 +71,6 @@ impl Glues {
                     Inst::Drop { ty, .. } => {
                         needed.insert(ty.index());
                     }
-                    // A cut row is dropped in place, as by `Inst::Drop`.
                     Inst::SeqTruncate { .. } => {
                         needed.extend(c::cut_row(inst).map(|t| t.index()));
                     }
@@ -295,7 +293,6 @@ impl Glues {
         let mut environment = vec![None; layouts.len()];
         for (i, function) in resumes.iter().enumerate() {
             if let Some(function) = *function {
-                // The block of a box or counted resource holds its pointer.
                 let logical = if resources.contains(&i) {
                     8
                 } else {
@@ -400,7 +397,6 @@ impl Glues {
                 }
             }
         }
-        // Inline types are already in the descendant closure.
         for (i, t) in types.into_iter().enumerate() {
             let function = object
                 .declare_function(&format!("hirsel.core.buffer.{i}"), linkage, &resume_sig)
@@ -631,7 +627,6 @@ impl Glue<'_, '_, '_> {
         self.calls
             .c(self.object, &mut self.b, name, params, results, args)
     }
-    /// Resource type `index`'s recipe address and logical storage.
     fn resource_recipe(&mut self, index: usize) -> (Value, Value) {
         let function = self.glues.resources[index].expect("a resource recipe");
         let reference = self.calls.reference(self.object, &mut self.b, function);
@@ -639,7 +634,7 @@ impl Glue<'_, '_, '_> {
         let storage = self.icon(self.tables.layouts[index].logical_size.unwrap());
         (recipe, storage)
     }
-    /// Row `index`'s finalizer on `base`, its status merged (FORM v1c).
+    /// Row `index`'s finalizer on `base`, its status merged.
     fn finalize(&mut self, index: usize, base: Value) -> Result<()> {
         self.store_db_teardown(index, base)?;
         let resource = self.tables.input.types[index].repr == Repr::Resource;

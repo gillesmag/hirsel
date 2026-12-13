@@ -64,7 +64,6 @@ fn resolved_entry_stays_with_its_installation_through_replacement() {
         worker.dispatch_entry(&second, 0, &old, |_| ()),
         Err(Refusal::NoEntry)
     );
-    // A second checkout of B can have a different selection or grant binding.
     let bound = reversed
         .rebind([sibling.candidate(), new.candidate()])
         .unwrap();
@@ -92,7 +91,6 @@ fn resolved_entry_stays_with_its_installation_through_replacement() {
         worker.dispatch_registered(&second, 0, |_: Leaf| unreachable!()),
         Err::<Option<()>, _>(Refusal::NoEntry)
     );
-    // A repeated executable can serve two registrations with different bound arguments.
     assert!(matches!(
         reversed.rebind([sibling.candidate(), new.candidate(), old.candidate()]),
         Err(Refusal::NoEntry)
@@ -118,8 +116,6 @@ fn resolved_entry_stays_with_its_installation_through_replacement() {
     assert_eq!((loader.installed(), loader.retired()), (0, 0));
 }
 
-/// A serving pool is shared by Places of several owners, so no pool may run
-/// child processes: a Place that takes Exec is served in its own process.
 #[test]
 fn serving_pool_refuses_a_mask_that_admits_exec() {
     let refused = ServingInstaller::new(Config {
@@ -135,7 +131,6 @@ fn serving_pool_refuses_a_mask_that_admits_exec() {
     assert_eq!(refused.err(), Some(Refusal::Unsupported));
 }
 
-/// A wider host mask must never lend its launch imports to a serving installation.
 #[test]
 fn serving_mask_applies_before_interning() {
     let installer = ServingInstaller::new(Config {

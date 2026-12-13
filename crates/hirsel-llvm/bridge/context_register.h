@@ -124,11 +124,9 @@ static bool hoistReads(Function &F) {
   return RemovedWrites || Moved || Reads.size() > 1;
 }
 
-// An external entry reads its caller's register once and writes it back at
-// each return. Held in a register, that value takes a callee-saved register
-// from the whole body (Etc::GameOfLife reloaded its grid width in the cell
-// loop). It moves to a frame slot just before code generation: volatile
-// accesses, since nothing after this may promote it again.
+// An external entry reads its caller's register once and restores it at each
+// return. Move the saved value to a volatile frame slot just before codegen so
+// it does not occupy a callee-saved register across the whole body.
 static void spillCallerRegister(Function &F) {
   // In a leaf the saved value can stay in a caller-saved register. Forcing
   // a spill there gives even register-only kernels a stack frame.
@@ -151,9 +149,9 @@ static void spillCallerRegister(Function &F) {
                                 "caller.register", F.getEntryBlock().getFirstInsertionPt());
     SmallVector<Use *, 2> Restores(make_pointer_range(Save->uses()));
     for (Use *U : Restores)
-      U->set(new LoadInst(Save->getType(), Slot, "", /*isVolatile=*/true,
+      U->set(new LoadInst(Save->getType(), Slot, "",true,
                           cast<Instruction>(U->getUser())->getIterator()));
-    new StoreInst(Save, Slot, /*isVolatile=*/true, std::next(Save->getIterator()));
+    new StoreInst(Save, Slot,true, std::next(Save->getIterator()));
   }
 }
-} // namespace hirsel_llvm::context_register
+}

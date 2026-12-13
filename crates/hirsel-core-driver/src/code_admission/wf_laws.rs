@@ -36,9 +36,6 @@ fn limits() -> AdmissionLimits {
     }
 }
 
-/// Build a complete single-group release recipe from parsed CoreIR modules where
-/// index 0 is the entry body (`app@1/main/entry`) and every other module provides
-/// an external callee bound in the same group.
 struct ReleaseFixture {
     recipe: Recipe,
     objects: BTreeMap<ObjectKey, Vec<u8>>,
@@ -93,8 +90,6 @@ impl ReleaseFixture {
             bodies.push(body_ref);
         }
 
-        // Bind each member's external slots to its sibling group or internal index.
-        // Put each helper in its own leaf group so the entry group is a valid SCC.
         let mut groups = Vec::new();
         let mut member_addr: BTreeMap<Identity, ContentHash> = BTreeMap::new();
         for i in (1..bodies.len()).rev() {
@@ -422,7 +417,6 @@ fn f3 = n3 g3 extern
 
 #[test]
 fn admission_rejects_escaping_borrow_and_dangling_view_before_codegen() {
-    // Case A: anchored view used after its anchor is dropped.
     let dangling_view_entry = r#"core v1
 type t0 = resource "app@1/main/R" drop f4 { id: u64 }
 sig g0 = () -> ()
@@ -477,7 +471,6 @@ fn f4 = n4 g4 extern
         other => panic!("expected InvalidCoreIr dangling-view refusal, got {other:?}"),
     }
 
-    // Case B: helper returning a raw pointer into its own local stack slot.
     let leak_ptr_helper = r#"core v1
 sig g0 = () -> (own(place u64))
 inst n0 = app@1/main/leak_ptr [] []
@@ -522,7 +515,6 @@ fn f1 = n1 g1 extern
         other => panic!("expected InvalidCoreIr escaping-pointer refusal, got {other:?}"),
     }
 
-    // Case C: helper returning a dest view anchored on a local slot.
     let leak_dest_helper = r#"core v1
 type t0 = resource "app@1/main/R" drop f3 { id: u64 }
 sig g0 = () -> () dest t0
@@ -663,8 +655,6 @@ b3:
         admit_strict(&invalid, &limits()),
         Err(AdmissionError::InvalidCoreIr(_))
     ));
-    // The strict gate also checks storage-bearing cycles. This loop still
-    // terminates after two iterations and reads only an initialized local.
     let storage_loop = unpaid
         .replace("b0:\n", "  slot s0 = u64\n  addr a0 = s0 : u64\nb0:\n")
         .replace(

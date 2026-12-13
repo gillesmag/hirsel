@@ -1,4 +1,3 @@
-//! Closed runtime rows bind the published task and provider C ABI.
 mod argon2;
 mod conn;
 mod entry_input;
@@ -308,7 +307,6 @@ impl Function<'_, '_, '_> {
                 Self::host_outputs(op, values, &mut outputs)
             }
             RtOp::Transfer { x, r } => {
-                // The job packed as a task input behind the root's code word.
                 let (packed, offset) = self.task_input(x, args[1], args[0])?;
                 let (bytes, _) = place::storage(self.input, self.layouts, PlaceTy::Declared(x))?;
                 let bytes = self.b.ins().iconst(types::I64, (bytes + offset) as i64);
@@ -374,7 +372,6 @@ impl Function<'_, '_, '_> {
                 2
             }
             RtOp::Returnable(Wait::Host(op)) => {
-                // The host row with the record word after the context.
                 let symbol = op
                     .returnable_symbol()
                     .expect("only owned waits have a returnable form");

@@ -3,7 +3,6 @@ mod fixture_entry;
 #[path = "native_report.rs"]
 mod native_report;
 use native_report::{NativeReport, native_report, stopped_output};
-/// The site word of an evaluator anchor under `sites`, 0 for none.
 fn anchor_word(sites: &[u64], anchor: Option<hirsel_core_ir::Anchor>) -> u64 {
     anchor.map_or(0, |a| sites[a.item.index()] + u64::from(a.start))
 }
@@ -12,7 +11,6 @@ trait NativeInput {
     fn site_bindings(&self) -> String {
         String::new()
     }
-    /// By item, its first site word (`SourceMap::item_sites`).
     fn sites(&self) -> Vec<u64> {
         hirsel_core_ir::source::module_sites(self.module())
     }
@@ -851,8 +849,6 @@ fn assert_native_debug_product(bytes: &[u8]) -> hirsel_core_ir::source::NativeDe
     debug
 }
 
-/// The pinned C compiler and link line for a native program on `target`;
-/// the caller adds its sources and output.
 fn c_linker(target: Target, memcheck: bool) -> Command {
     let prefix =
         PathBuf::from(std::env::var_os("LLVM_SYS_231_PREFIX").expect("pinned LLVM prefix"));
@@ -902,8 +898,6 @@ fn c_linker(target: Target, memcheck: bool) -> Command {
         .arg(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../hirsel-core-rt/include"));
     compiler
 }
-/// Ends a link line: the core runtime archive and the system libraries, after
-/// the objects that reference them.
 fn link_runtime(compiler: &mut Command, target: Target) -> &mut Command {
     let runtime = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
@@ -923,7 +917,6 @@ fn link_runtime(compiler: &mut Command, target: Target) -> &mut Command {
         }
     }
 }
-/// The command that runs `binary` on `target`.
 fn c_executable(target: Target, memcheck: bool, binary: &std::path::Path) -> Command {
     match target {
         Target::X86_64Linux if memcheck => {

@@ -122,7 +122,6 @@ pub struct Request<'a> {
     pub policy: u64,
 }
 
-/// A module a worker built.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Built {
     pub bytes: Vec<u8>,
@@ -151,7 +150,6 @@ pub enum Refusal {
         running: String,
     },
     Limit(Limit),
-    /// The service's queue is full.
     Busy,
     /// The worker completed with an explicit tool refusal.
     ToolRefusal(String),
@@ -166,12 +164,10 @@ pub struct Service {
     pub(crate) scratch: PathBuf,
     caps: Caps,
     grant: Grant,
-    /// The image cache directory and its byte limit, for `check_library` workers.
     pub(crate) images: Option<(PathBuf, u64)>,
     pub(crate) jobs: AtomicU64,
 }
 
-/// A job's directory, removed when it drops.
 pub(crate) struct Job(pub(crate) PathBuf);
 
 impl Drop for Job {
@@ -201,7 +197,6 @@ pub fn write_export_selection(
     out.write_all(b"\n")
 }
 
-/// Measure the wire input using the same encoder that will write it to the worker.
 struct InputBudget(u64);
 
 impl InputBudget {

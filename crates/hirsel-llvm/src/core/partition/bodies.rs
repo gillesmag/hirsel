@@ -38,7 +38,6 @@ impl Bodies {
     }
 }
 
-/// Writes definition frames in the order of the body directory.
 pub(super) struct Writer {
     bodies: Bodies,
     offset: u64,

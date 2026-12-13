@@ -1,4 +1,3 @@
-//! Recipe cleanup and resumable counted destruction.
 use super::storage::zeroext;
 use super::*;
 use hirsel_core_layout::{FieldTy, Repr, TypeRef, field_size};
@@ -15,7 +14,6 @@ use signatures::{DEPTH, DIRECT_DEPTH, direct_signature};
 pub(super) use signatures::{STEP_PARAMS, drop_signature, step_signature};
 pub(super) use steps::{InlineSteps, Points};
 
-/// A box of a fixed (non-terminal, non-resource) type.
 fn fixed_box(
     module: &Module,
     recipes: &[hirsel_core_layout::RecipeRow],
@@ -86,7 +84,6 @@ fn direct_types(
             _ => pending.extend(fixed_box(module, recipes, field)),
         }
     }
-    // The roots: the boxes and the elements of the lists ordinary glue releases.
     let mut pending = Vec::new();
     for &t in normal {
         if let Some(drop) = &recipes[t].drop {
@@ -171,7 +168,6 @@ pub(super) fn drop_glue(
                     pending.push((ty.index(), true));
                 }
                 Inst::Drop { ty, .. } => pending.push((ty.index(), false)),
-                // A cut row is dropped in place, as by `Inst::Drop`.
                 Inst::SeqTruncate { .. } => {
                     pending.extend(hirsel_core_ir::cut_row(inst).map(|t| (t.index(), false)))
                 }
@@ -389,7 +385,6 @@ pub(super) fn drop_glue(
 }
 
 impl FunctionEmitter<'_> {
-    /// Clean `field` of a direct type's payload at box depth `depth`.
     pub(super) fn direct_field(
         &mut self,
         field: &FieldTy,
@@ -435,7 +430,6 @@ impl FunctionEmitter<'_> {
                 let block = self.load(&Type::Ptr, p, 1);
                 self.direct_box(&block, *t, depth);
             }
-            // A terminal box: freed as the drain's recipe frees it.
             FieldTy::Box(t) => {
                 let block = self.load(&Type::Ptr, p, 1);
                 let logical = self.recipes[t.index()].logical_size.unwrap();
@@ -748,7 +742,7 @@ impl FunctionEmitter<'_> {
         self.br(Label::plain("resume"));
         Ok(())
     }
-    /// Row `t`'s finalizer on `base`, its failure ORed into `status` (FORM v1c).
+    /// Row `t`'s finalizer on `base`, its failure ORed into `status`.
     fn finalize(&mut self, t: usize, base: &Value, status: &Value) {
         self.store_db_teardown(t, base, status);
         let Some(f) = self.module.types[t].finalizer else {
@@ -817,7 +811,6 @@ impl FunctionEmitter<'_> {
             );
         }
     }
-    /// Whether cleaning `field` frees at most terminal storage and yields nothing.
     fn flat(&self, field: &FieldTy) -> bool {
         flat_field(self.module, self.recipes, field)
     }

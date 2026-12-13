@@ -10,8 +10,6 @@ use super::*;
 // The smallest page an x86-64 target maps sets the minimum fiber guard size there.
 const MIN_GUARD_BYTES: usize = 4096;
 
-/// A frame several guards wide, a small frame and a declaration, whose attributes the IR
-/// sets none of.
 const IR: &str = r#"
 declare void @external(ptr)
 
@@ -28,7 +26,6 @@ define void @narrow() {
 }
 "#;
 
-/// The machine code `object` defines for `name`, each relocated field zeroed.
 fn code(object: &[u8], name: &str) -> Option<Vec<u8>> {
     use object::{Object as _, ObjectSection as _, ObjectSymbol as _};
     let file = object::File::parse(object).ok()?;
@@ -49,7 +46,6 @@ fn code(object: &[u8], name: &str) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-/// The value of `name` in each defined function's attribute group, by function name.
 fn defined_attribute(text: &str, name: &str) -> Vec<(String, Option<String>)> {
     let key = format!("\"{name}\"=\"");
     let group = |id: &str| {

@@ -9,12 +9,6 @@ use std::path::{Path, PathBuf};
 
 mod batch;
 
-/// `_first` loads `_table[2]` through a PAGE21/PAGEOFF12 pair with addend
-/// 16 (frameless); `_second` keeps a frame, calls `_first`, addresses a
-/// local C string and calls `_odd`, so the link's dead strip keeps it;
-/// `_odd`'s CFA is x1+32, which no compact encoding holds, so it unwinds
-/// through DWARF. `extra` goes after `_second`'s calls. Every definition is
-/// 16-aligned, as a split module generates it (`parts.cpp`).
 fn source(extra: &str, odd: bool) -> String {
     let odd = if odd {
         ".globl _odd\n.p2align 4\n_odd:\n.cfi_startproc\n.cfi_def_cfa x1, 32\nret\n.cfi_endproc\n"
@@ -115,9 +109,6 @@ fn read<'a>(image: &'a object::File<'_>, address: u64, len: u64) -> &'a [u8] {
         .unwrap()
 }
 
-/// The address an `adrp; add` pair at `at` forms, decoded as the Arm ARM
-/// encodes ADRP (immhi:immlo pages from the instruction's page) and ADD
-/// (immediate, imm12 unshifted).
 fn adrp_add(image: &object::File<'_>, at: u64) -> u64 {
     let (adrp, add) = (word(image, at), word(image, at + 4));
     assert_eq!(adrp & 0x9f00_0000, 0x9000_0000, "not ADRP at {at:#x}");
@@ -128,7 +119,6 @@ fn adrp_add(image: &object::File<'_>, at: u64) -> u64 {
     page + u64::from(add >> 10 & 0xfff)
 }
 
-/// The image of the three parts cut from the probe, linked by the driver.
 #[test]
 fn macho_parts_keep_their_page_pairs_and_unwind() {
     use gimli::UnwindSection as _;
@@ -144,17 +134,13 @@ fn macho_parts_keep_their_page_pairs_and_unwind() {
     let macho = object::File::parse(bytes.as_slice()).unwrap();
     let address = |name: &str| macho.symbol_by_name(name).unwrap().address();
     let (first, second, odd) = (address("_first"), address("_second"), address("_odd"));
-    // `_first` addresses `_table` + 16, whose quad is the third: 3.
     assert_eq!(adrp_add(&macho, first), address("_table") + 16);
     assert_eq!(read(&macho, address("_table") + 16, 8), 3u64.to_le_bytes());
-    // `_second`: BL (imm26 words from itself) to `_first`, then "hi".
     let bl = word(&macho, second + 8);
     assert_eq!(bl >> 26, 0b100101, "not BL");
     let words = i64::from((bl & 0x3ff_ffff) as i32) << 38 >> 38;
     assert_eq!((second + 8).wrapping_add_signed(words * 4), first);
     assert_eq!(read(&macho, adrp_add(&macho, second + 12), 3), b"hi\0");
-    // Compact unwind (compact_unwind_encoding.h): UNWIND_ARM64_MODE_FRAMELESS,
-    // _FRAME, and _DWARF for `_odd`, each at its own function.
     let (entries, dump) = compact_unwind(&bin(), &image);
     let text = macho
         .segments()
@@ -173,7 +159,6 @@ fn macho_parts_keep_their_page_pairs_and_unwind() {
             "{address:#x}:\n{dump}"
         );
     }
-    // `_odd`'s FDE: CFA = x1 + 32.
     let section = macho.section_by_name("__eh_frame").unwrap();
     let bases = BaseAddresses::default().set_eh_frame(section.address());
     let frame = EhFrame::new(section.data().unwrap(), LittleEndian);
@@ -190,9 +175,6 @@ fn macho_parts_keep_their_page_pairs_and_unwind() {
     );
 }
 
-/// A part is a function of its definition alone: `_first` cut from an
-/// object whose neighbours differ (a longer `_second`, no `_odd`) is the
-/// same bytes.
 #[test]
 fn macho_part_does_not_depend_on_its_neighbours() {
     let dir = tempfile::tempdir().unwrap();
@@ -203,13 +185,6 @@ fn macho_part_does_not_depend_on_its_neighbours() {
     assert_eq!(one[0], two[0]);
 }
 
-/// Every Mach-O header field the cut and the symbol queries read is checked
-/// against the object: a malformed one is refused by error, never a panic,
-/// a spin, an allocation the object does not hold or a silently empty
-/// answer. Each case writes one field of a good object; a new parse path is
-/// covered by adding its case. `queries` marks the fields the symbol
-/// queries (`strong_definitions`, `undefined_symbols`, the std rename) read
-/// as well as the cut.
 #[test]
 fn malformed_macho_headers_are_refused() {
     let dir = tempfile::tempdir().unwrap();
@@ -326,16 +301,6 @@ fn malformed_macho_headers_are_refused() {
     }
 }
 
-/// LLVM's own Darwin release objects cut per part with their debug rows, as
-/// `release_native` cuts them: a switch wide enough for a jump table, which
-/// Mach-O addresses from its section's start with no length (so a split
-/// module generates none); a 13-byte constant followed, beside, by a
-/// neighbour's 16-aligned one, since Mach-O records no atom's size or
-/// alignment (so a split module aligns each definition to 16); a shared constant (a weak
-/// definition each part that reaches it carries),
-/// a private constant whose pointers are UNSIGNED relocations, a C string;
-/// the parts link, and a part cut from a module with other neighbours is
-/// the same bytes.
 #[test]
 fn macho_llvm_release_parts_cut_link_and_stand_alone() {
     use hirsel_core_layout::Target;
@@ -494,9 +459,6 @@ fn macho_llvm_release_parts_cut_link_and_stand_alone() {
             .collect();
         named
     };
-    // The release std's route: a library lends its bodies and defers its
-    // parts, each generated from its bitcode alone on its own thread's
-    // machine (`generate_parts`), and cut alone.
     let threaded = |ir: &str, names: &[&str]| {
         let exports: Vec<String> = names.iter().map(|n| format!("hirsel_{n}")).collect();
         let program = emit_program_parts(
@@ -537,10 +499,6 @@ fn macho_llvm_release_parts_cut_link_and_stand_alone() {
     let beside = cut(&ir(neighbour), &with);
     let lent = threaded(&ir(""), &names);
     let lent_beside = threaded(&ir(neighbour), &with);
-    // `peek`'s one constant, 13 bytes, ends its section alone and runs into
-    // the neighbour's padding beside; `sum`, hot and looping, is aligned past
-    // 16 by the release pipeline unless the split lowers it; `clamp`'s
-    // 32-bit compare and select are a pair Apple tuning aligns to 64.
     for name in [
         "hirsel_live",
         "hirsel_pick",
@@ -558,8 +516,6 @@ fn macho_llvm_release_parts_cut_link_and_stand_alone() {
             "threaded {name} depends on its neighbours"
         );
     }
-    // `pick`'s copy of the private table points at the zero-filled global,
-    // then at `live`, through the relocations the IR's initialiser implies.
     let pick = object::File::parse(beside["hirsel_pick"].as_slice()).unwrap();
     let table = pick
         .sections()
@@ -583,8 +539,6 @@ fn macho_llvm_release_parts_cut_link_and_stand_alone() {
             (8, "_hirsel_live".to_owned())
         ]
     );
-    // The shared constant travels whole with the part that reaches it, as a
-    // weak definition the link keeps one copy of: 61 zero bytes.
     let zero = pick.symbol_by_name("_hirsel_zero").unwrap();
     assert!(zero.is_definition() && zero.is_weak());
     let section = pick
@@ -602,7 +556,6 @@ fn macho_llvm_release_parts_cut_link_and_stand_alone() {
         &image,
         true,
     );
-    // dyld refuses an executable without LC_UUID, so a dev link keeps one too.
     link_macho(
         &bin().join("ld.lld"),
         objects,
@@ -613,9 +566,6 @@ fn macho_llvm_release_parts_cut_link_and_stand_alone() {
     macho_structure(&std::fs::read(&image).unwrap());
 }
 
-/// Split Mach-O arm64 release parts must keep the target machine's
-/// `+reserve-x21` context-register reservation instead of overriding
-/// `target-features` with `-align-cmp-csel-pairs` alone.
 #[test]
 fn macho_llvm_release_parts_preserve_context_register() {
     use hirsel_core_layout::Target;

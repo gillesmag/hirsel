@@ -85,8 +85,6 @@ impl NativeSink {
         }
     }
 
-    /// A release unit's (or partition's) sink, numbering debug lines on from
-    /// `debug`.
     pub fn release(context: Rc<llvm::Context>, debug: ReleaseDebug) -> Self {
         let mut sink = Self::new(context);
         sink.release_debug = Some(debug);

@@ -104,8 +104,6 @@ mod tests {
         use crate::profile::{Profile, ProfileWriter, RunMeta, Timestamp};
         use crate::query::{Query, query};
 
-        // Exercise ordinary SQLite integers above 2^53, the decimal width
-        // transition, and adjacent unsigned timestamps near u64::MAX.
         for base in [1 << 53, 9_999_999_999_999_999_980, u64::MAX - 100] {
             let at = |offset| Timestamp(base + offset);
             let dir = tempfile::tempdir().unwrap();

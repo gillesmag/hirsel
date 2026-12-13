@@ -27,7 +27,6 @@ impl FunctionEmitter<'_> {
         }
         value
     }
-    /// Declare `name` once and call it with `args` and `attrs`.
     pub(in crate::core) fn call_declared(
         &mut self,
         name: &str,
@@ -58,7 +57,6 @@ impl FunctionEmitter<'_> {
         };
         self.runtime_returning(name, result, extension, args, attrs)
     }
-    /// A runtime entry whose C `bool` result is a failure byte.
     pub(in crate::core) fn runtime_bool(
         &mut self,
         symbol: native_import::Symbol,

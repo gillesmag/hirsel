@@ -136,7 +136,6 @@ impl ModulePlacement {
         Self::from_imports(roots, imports)
     }
 
-    /// The host binds runtime rows after the PACK-7 check.
     fn new(roots: Vec<Root>, module: &Module<'_>) -> Self {
         let imports: Vec<u32> = module.imports().collect();
         Self::from_imports(roots, &imports)

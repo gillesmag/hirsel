@@ -57,7 +57,6 @@ impl Writer {
     }
 }
 
-/// A single definition fixes the read and write order of each aggregate.
 trait Wire: Sized {
     fn read(r: &mut Reader<'_>) -> Result<Self>;
     fn write(&self, w: &mut Writer);
@@ -121,7 +120,6 @@ impl<T: Wire> Wire for Vec<T> {
 }
 impl<T: Wire> Wire for Box<T> {
     fn read(r: &mut Reader<'_>) -> Result<Self> {
-        // The one-element allocation has the exact layout of T.
         let mut cell = storage(1)?;
         cell.push(T::read(r)?);
         let cell: Box<[T; 1]> = cell.try_into().ok().unwrap();

@@ -44,7 +44,6 @@ pub(crate) fn register() -> io::Result<()> {
     })
 }
 
-/// Reserve `bytes` of address space that nothing can touch.
 fn reserve_bands(bytes: usize) -> io::Result<usize> {
     // SAFETY: a fresh anonymous mapping at an address the kernel picks.
     let at = unsafe {
@@ -185,7 +184,6 @@ pub(crate) fn protect(at: usize, bytes: usize, access: Access) -> io::Result<()>
     done(unsafe { libc::mprotect(at as *mut libc::c_void, bytes, protection) }.into())
 }
 
-/// Give the pages of a range back; it reads as zero when next mapped writable.
 pub(crate) fn discard(at: usize, bytes: usize) {
     // SAFETY: the range is inside the caller's reservation and holds no live image.
     unsafe { libc::madvise(at as *mut libc::c_void, bytes, libc::MADV_DONTNEED) };
@@ -376,7 +374,6 @@ fn release_writer_ptes(writer: usize, bytes: usize) {
     }
 }
 
-/// Complete publication or retirement after the final store.
 pub(crate) fn publish(writer: usize, rx: usize, bytes: usize) -> io::Result<()> {
     synchronize(writer, rx, bytes);
     // SAFETY: membarrier takes three integers.
@@ -464,14 +461,11 @@ pub(crate) fn protection(at: usize) -> String {
     map_permissions(at).unwrap()
 }
 
-/// Whether this process can have a slab; the laws of one run only where it can.
 #[cfg(test)]
 pub(crate) fn slab() -> bool {
     true
 }
 
-/// The protection letters of a published text run and of one being filled, and the
-/// signal a jump into a recycled run raises.
 #[cfg(test)]
 pub(crate) const LIVE: &str = "r-xs";
 #[cfg(test)]
@@ -483,7 +477,6 @@ pub(crate) const FAULT: i32 = if cfg!(target_arch = "x86_64") {
     libc::SIGILL
 };
 
-/// The faulting code address a signal handler was given.
 #[cfg(test)]
 pub(crate) fn pc(
     signal: libc::c_int,

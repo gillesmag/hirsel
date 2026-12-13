@@ -1,6 +1,5 @@
 use std::fmt::{self, Write};
 
-/// A function-local name. Numbered families share one prefix each.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(in crate::core) enum Local {
     Temp(usize),

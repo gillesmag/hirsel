@@ -4,7 +4,6 @@ use super::*;
 fn app_edge_claim_front_parity() {
     let p = Project::new();
 
-    // 1. Private denial: public under private refused; private under public & sibling prefix admitted.
     let private_ok = r#"pub fn compose() -> app.App {
     let web = app.place("web", "services/sync")
     let api = app.place("api", "services/sync")
@@ -37,7 +36,6 @@ fn app_edge_claim_front_parity() {
     let err = p.plan(private_fallback, Command::Deploy).unwrap_err();
     assert!(err.message.contains("conflicting destination"), "{err}");
 
-    // 2. Same-name HTTP /api + TURN refused regardless of path/case; distinct names admitted.
     let distinct_turn = r#"pub fn compose() -> app.App {
     let web = app.place("web", "services/sync")
     let relay = app.place("relay", "services/sync")
@@ -57,7 +55,6 @@ fn app_edge_claim_front_parity() {
         .unwrap_err();
     assert!(err.message.contains("conflicting destination"), "{err}");
 
-    // 3. Canonical host/path/trailing-slash/percent-encoding/wildcard/IP validation.
     let canonical_ok = r#"pub fn compose() -> app.App {
     let web = app.place("web", "services/sync")
     app.new("edge_canonical", [
@@ -85,7 +82,6 @@ fn app_edge_claim_front_parity() {
         );
     }
 
-    // 4. Zero-TTL and out-of-range TURN refused; 1 and u32::MAX admitted.
     for bad_ttl in ["0", "4294967296"] {
         assert!(
             p.plan(&distinct_turn.replace("3600", bad_ttl), Command::Deploy)
@@ -98,7 +94,6 @@ fn app_edge_claim_front_parity() {
             .unwrap();
     }
 
-    // 5. Partial member selection widening fallback over dropped path or dropped private denial refused.
     let multi_site = r#"pub fn compose() -> app.App {
     let web = app.place("web", "services/sync")
     let api = app.place("api", "services/sync")

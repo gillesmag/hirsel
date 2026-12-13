@@ -614,7 +614,6 @@ fn build_landlock_ruleset(
         | LANDLOCK_ACCESS_FS_TRUNCATE)
         & handled_fs;
 
-    // 1. Worker / installed toolchain prefix (read-only + execute).
     if let Some(toolchain) = installed_toolchain_root(worker) {
         add_path_rule(&ruleset, &toolchain, ro_dir, ro_file)?;
     } else {
@@ -626,17 +625,13 @@ fn build_landlock_ruleset(
         }
     }
 
-    // 2. Private per-job scratch directory (read-write, no execute, no sockets/devices).
     add_path_rule(&ruleset, scratch, rw_scratch, rw_null)?;
-    // The accepted package images (read-only, no execute) and this worker's
-    // staging directory (as its scratch).
     if let Some((accepted, staged)) = images {
         let read = LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_READ_DIR;
         add_path_rule(&ruleset, accepted, read, LANDLOCK_ACCESS_FS_READ_FILE)?;
         add_path_rule(&ruleset, staged, rw_scratch, rw_null)?;
     }
 
-    // 3. Minimal OS runtime libraries and dynamic loader paths (read-only).
     for path in [
         "/usr/lib",
         "/usr/lib64",

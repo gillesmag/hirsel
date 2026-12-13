@@ -41,8 +41,6 @@ impl CompactUnwind {
         Some(u16::from_le_bytes(*half).into())
     }
 
-    /// The encoding of the function containing `address`: `None` outside the
-    /// table, and `Err` when the table is malformed.
     pub(crate) fn encoding(&self, address: u64) -> Result<Option<u32>, ()> {
         let Some(target) = address
             .checked_sub(self.base)
@@ -80,7 +78,6 @@ impl CompactUnwind {
         let half = |at: usize| self.u16(at).ok_or(());
         let entries = page + half(page + 4)?;
         let count = half(page + 6)?;
-        // The last entry at or below `target` in a page sorted by offset.
         let last_at_or_below = |offset: &dyn Fn(usize) -> Result<u32, ()>| {
             let (mut lo, mut hi) = (0, count);
             while lo < hi {
@@ -124,8 +121,6 @@ impl CompactUnwind {
         Ok(Some(encoding))
     }
 
-    /// One step from the frame containing `address`, or `None` when the
-    /// table has no rules for it.
     pub(crate) fn step(
         &self,
         address: u64,

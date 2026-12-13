@@ -18,9 +18,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Reads one secret and writes `out`: the 32-byte `hmac_sha256(secret, "data")`
-/// on success, else the error's number. After `NotTerminal` it reads stdin
-/// again and appends what it got.
 const PROMPT: &str = r#"
 pub fn main(d: Dir, i: Stdin, PARAMS) -> Result[(), Exit] waits {
 PRELUDE
@@ -60,8 +57,6 @@ Other(_) => 9u8,
 
 "#;
 
-/// Reads in a task that main cancels once `host.stopped` returns, and
-/// writes the task's error number.
 const CANCELLED: &str = r#"
 fn reader(take i: Stdin) -> u8 waits {
 let r = stdin.read_secret(i, "mac", Never)
@@ -88,9 +83,6 @@ Ok(())
 }
 "#;
 
-/// A secret read in task `a`, with a plain `stdin.read` in task `b` queued
-/// behind it. Main runs STOP, then writes `a`'s error number and what `b`
-/// read.
 const QUEUED: &str = r#"
 type Reader: send {
 i: Stdin,
@@ -157,7 +149,6 @@ fn prompt(params: &str, prelude: &str, until: &str) -> String {
         .replace("UNTIL", until)
 }
 
-/// Grants the directory, `Stdin` and `grants`, one for each parameter of main.
 fn granted(backend: Backend, dir: &Path, grants: &[&str]) -> NativeOptions {
     let mut options = options(backend, dir);
     options.grant_mask = 0;
@@ -189,7 +180,6 @@ impl Built {
     }
 }
 
-/// The modes a law compares.
 #[derive(Debug, PartialEq)]
 struct Modes {
     iflag: libc::tcflag_t,
@@ -273,7 +263,6 @@ fn spawn(built: &Built, slave: &OwnedFd) -> Child {
 
 const PATIENCE: Duration = Duration::from_secs(60);
 
-/// Waits until the read has armed: echo is off on the pty.
 fn armed(slave: &OwnedFd, child: &mut Child) {
     let start = Instant::now();
     while termios(slave.as_raw_fd()).c_lflag & libc::ECHO != 0 {
@@ -323,8 +312,6 @@ fn finish_on(mut child: Child, master: &OwnedFd) -> (std::process::ExitStatus, S
     (status, String::from_utf8_lossy(&err).into_owned(), written)
 }
 
-/// What the program's terminal has written to the master side, read without
-/// waiting.
 fn master_output(master: &OwnedFd) -> Vec<u8> {
     let fd = master.as_raw_fd();
     // SAFETY: fcntl on a live descriptor this test owns.
@@ -359,8 +346,6 @@ fn type_on(master: &OwnedFd, bytes: &[u8]) {
         .unwrap();
 }
 
-// The prompt contract, via the real terminal port. The first CR in CRCRLF
-// remains part of the line. An empty line and terminal EOF both decline.
 #[test]
 fn cli_prompts_follow_the_terminal_contract() {
     const SOURCE: &str = r#"
@@ -524,8 +509,6 @@ pub fn main(d: Dir, i: Stdin, e: Stderr) -> Result[(), Exit] waits {
     assert_eq!(err, "Secret: Line: Empty? [y/N] Yes? [y/N] EOF? [y/N] ");
 }
 
-// Law A: the typed line becomes a secret whose tag is the hand-computed one,
-// and the master sees no typed byte and exactly one newline.
 #[test]
 fn a_line_becomes_a_secret_and_is_not_echoed() {
     for backend in [Backend::Cranelift, Backend::Llvm] {
@@ -539,13 +522,10 @@ fn a_line_becomes_a_secret_and_is_not_echoed() {
         assert!(status.success(), "{backend:?}: {status} {err}");
         let tag = hirsel_core_ids::hex::encode(&built.out());
         assert_eq!(tag, HUNTER2_TAG, "{backend:?}");
-        // ECHONL echoes the Enter; output processing makes it "\r\n".
         assert_eq!(written, b"\r\n", "{backend:?}");
         assert_eq!(modes(&slave), before, "{backend:?}");
     }
 
-    // A terminal left in non-canonical mode still gives the whole line: the
-    // first byte, read alone, is not the secret, and the modes come back raw.
     let built = build(&prompt("", "", "Never"), Backend::Cranelift, &[]);
     let (master, slave) = pty();
     let mut raw = termios(slave.as_raw_fd());
@@ -570,10 +550,6 @@ fn a_line_becomes_a_secret_and_is_not_echoed() {
     assert_eq!(written, b"\r\n", "non-canonical");
     assert_eq!(modes(&slave), before, "non-canonical");
 
-    // The line is edited by Hirsel's own rules, with the terminal's erase and
-    // kill keys: erase takes one character (all of a UTF-8 one), kill the
-    // whole line, and once a byte past 1025 has been dropped the line stays
-    // TooLong (4) whatever is erased.
     let built = build(&prompt("", "", "Never"), Backend::Cranelift, &[]);
     let (master, slave) = pty();
     let keys = termios(slave.as_raw_fd()).c_cc;
@@ -617,8 +593,6 @@ fn a_line_becomes_a_secret_and_is_not_echoed() {
     }
 }
 
-// Law B: with no Process grant, each terminating signal kills a program
-// blocked in the read by that signal, with the modes restored.
 #[test]
 fn b_terminating_signals_restore_the_modes() {
     let built = build(&prompt("", "", "Never"), Backend::Cranelift, &[]);
@@ -634,9 +608,6 @@ fn b_terminating_signals_restore_the_modes() {
     }
 }
 
-// Law C: with Process, the first SIGINT completes `host.stopped`, the program
-// cancels the read and gets Aborted, restored. A program that ignores
-// `host.stopped` and gets SIGINT until it dies is restored too.
 #[test]
 fn c_the_stop_relay_keeps_the_first_signal() {
     let built = build(CANCELLED, Backend::Cranelift, &["Process", "Tasks"]);
@@ -672,7 +643,6 @@ fn c_the_stop_relay_keeps_the_first_signal() {
     assert_eq!(modes(&slave), before);
 }
 
-// Law D: a 200 ms deadline gives TimedOut, restored.
 #[test]
 fn d_a_timeout_restores_the_modes() {
     let timed = build(
@@ -692,8 +662,6 @@ fn d_a_timeout_restores_the_modes() {
 
 mod supervised;
 
-/// The `STDIN_SECRET` issue and the outcome that answers it, and every
-/// decoded payload, in a sealed tape.
 fn secret_frames(tape: &Path) -> (Vec<hirsel_tape_format::Frame>, Vec<u8>) {
     use hirsel_tape_format::{Blocks, Decoder, END, Frame, op};
     use std::io::Read;
@@ -728,8 +696,6 @@ fn secret_frames(tape: &Path) -> (Vec<hirsel_tape_format::Frame>, Vec<u8>) {
     (frames, payloads)
 }
 
-// Law F: two recorded runs typing secrets of different lengths hold neither
-// secret and the same STDIN_SECRET frames; a replay on pipes ends Sealed.
 #[test]
 fn f_the_recording_holds_no_secret() {
     let dir = tempfile::tempdir().unwrap();
@@ -788,10 +754,8 @@ fn f_the_recording_holds_no_secret() {
         .unwrap();
     let err = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{err}");
-    // A replay that ends short of Sealed names its fault on a "replay: " line.
     assert!(!err.contains("replay: "), "{err}");
 
-    // A recorded TimedOut replays too: the tape takes the read's own failures.
     let product = product_of(
         dir.path(),
         &prompt("c: Clock", "", "At(c, host.mono_ns(c) + 200000000u64)"),
@@ -835,12 +799,6 @@ fn f_the_recording_holds_no_secret() {
     assert!(!err.contains("replay: "), "{err}");
 }
 
-// Law H: a plain read queued behind the secret read gets nothing typed
-// into the secret read, whichever way it ends. The test stops the terminal's
-// output (Ctrl-S) and holds a write to it from a thread of its own, so the
-// restore's TCSAFLUSH waits in its drain, and types into that window. After
-// Ctrl-Q the queued read must get only the next line. A kill after an
-// over-long line starts it afresh, so that case reads its line (0).
 #[test]
 fn h_nothing_reaches_a_read_queued_behind() {
     const STOP_OUTPUT: u8 = 0x13;
@@ -873,7 +831,6 @@ fn h_nothing_reaches_a_read_queued_behind() {
         let before = modes(&slave);
         let mut child = spawn(&built, &slave);
         armed(&slave, &mut child);
-        // Let the queued read reach the queue behind the secret read.
         std::thread::sleep(Duration::from_millis(600));
         type_on(&master, &[STOP_OUTPUT]);
         std::thread::sleep(Duration::from_millis(100));
@@ -921,8 +878,6 @@ fn h_nothing_reaches_a_read_queued_behind() {
     }
 }
 
-// Law G: on a pipe holding "abc" the read gives NotTerminal and consumes
-// nothing, so a following `stdin.read` reads "abc".
 #[test]
 fn g_not_a_terminal_reads_nothing() {
     let built = build(&prompt("", "", "Never"), Backend::Cranelift, &[]);

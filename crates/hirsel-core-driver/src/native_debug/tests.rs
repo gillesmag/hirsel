@@ -26,7 +26,7 @@ fn interrupted_link_slots_are_swept() {
         let store = crate::store::Store::cas(root.as_ref()).unwrap();
         slots::STEP.set(Some(pause_at_step));
         let key = if std::env::var("HIRSEL_LINK_CRASH_STEP").unwrap() == "retired" {
-            0 // Replace an existing slot, exercising the old-image rename.
+            0
         } else {
             slots::CAPACITY as u8
         };
@@ -384,8 +384,6 @@ fn llvm_unwind_covers_live_whole_split_and_reused_code() {
             }
         }
     }
-    // Mach-O: LLVM gives each function a compact unwind entry of its own
-    // (§5.4), never a DWARF-mode one, in an image the driver links.
     let ir = "define i64 @hirsel_entry(ptr %p) {
                 %v = call i64 @hirsel_live(ptr %p)
                 ret i64 %v
@@ -465,7 +463,6 @@ fn cranelift_unwind_links_into_pie_from_whole_and_cached_objects() {
         Target::Aarch64Linux,
         Target::Aarch64Darwin,
     ] {
-        // The linked image names a C symbol with the target's prefix.
         let linked_name = |instance| {
             format!(
                 "{}{}",
@@ -532,7 +529,6 @@ fn cranelift_unwind_links_into_pie_from_whole_and_cached_objects() {
                             String::from_utf8_lossy(&linked.stderr)
                         );
                     }
-                    // The driver's own Mach-O link of its BSD bundle.
                     ObjectFormat::MachO => link_macho(
                         &bin.join("ld.lld"),
                         paths
@@ -549,7 +545,6 @@ fn cranelift_unwind_links_into_pie_from_whole_and_cached_objects() {
                 assert_eq!(
                     image.kind(),
                     match target.object_format() {
-                        // A PIE is ET_DYN; a Mach-O executable is MH_EXECUTE.
                         ObjectFormat::Elf => object::ObjectKind::Dynamic,
                         ObjectFormat::MachO => object::ObjectKind::Executable,
                     }
@@ -562,8 +557,6 @@ fn cranelift_unwind_links_into_pie_from_whole_and_cached_objects() {
                     .unwrap();
                 let base = BaseAddresses::default().set_eh_frame(frame.address());
                 let eh = EhFrame::new(frame.data().unwrap(), LittleEndian);
-                // Cranelift emits each function in its own section, even in a
-                // whole object, so the link collects the unreferenced function.
                 assert!(image.symbol_by_name(&dead_name).is_none(), "{target:?}");
                 let text = image.section_by_name(match target.object_format() {
                     ObjectFormat::Elf => ".text",
@@ -601,9 +594,6 @@ fn cranelift_unwind_links_into_pie_from_whole_and_cached_objects() {
                 }
                 match target.object_format() {
                     ObjectFormat::Elf => {}
-                    // The §5.4 oracle: lld gives each function a DWARF-mode
-                    // compact unwind entry (mode 3) whose low 24 bits are the
-                    // offset of that function's FDE in __eh_frame.
                     ObjectFormat::MachO => {
                         let (entries, dump) = compact_unwind(&bin, &executable);
                         let text_base = image
@@ -629,10 +619,6 @@ fn cranelift_unwind_links_into_pie_from_whole_and_cached_objects() {
     }
 }
 
-/// Each function's compact unwind encoding in the Mach-O image at `image`,
-/// by its offset from `__TEXT`, as `llvm-objdump --unwind-info` prints the
-/// second-level rows ("[k]: function offset=F, encoding[i]=E" or
-/// "encoding=E"); and the dump.
 fn compact_unwind(
     bin: &std::path::Path,
     image: &std::path::Path,
@@ -667,8 +653,6 @@ fn compact_unwind(
     (entries, dump)
 }
 
-/// Link `objects` into `executable` with the driver's Mach-O link of its
-/// bundle, with no libSystem, entering at `entry`; a dev link unless `optimize`.
 fn link_macho(
     linker: &std::path::Path,
     objects: Vec<std::sync::Arc<[u8]>>,
@@ -721,13 +705,11 @@ fn link_macho(
     .unwrap();
 }
 
-/// The linked image and its dSYM retain the same arm64 CPU and UUID.
 fn macho_structure(bytes: &[u8]) {
     use object::{Object as _, ObjectSection as _};
     let uuid = hirsel_native_link::native_debug::executable_uuid(bytes).unwrap();
     let dsym = hirsel_native_link::native_debug::dsym(bytes, &elf_debug_object()).unwrap();
     let dword = |at: usize| u32::from_le_bytes(dsym[at..at + 4].try_into().unwrap());
-    // MH_DSYM of the image's CPU.
     assert_eq!(
         [dword(0), dword(4), dword(12)],
         [0xfeed_facf, 0x0100_000c, 0xa]
@@ -738,7 +720,6 @@ fn macho_structure(bytes: &[u8]) {
     assert_eq!(line.data().unwrap(), b"line rows");
 }
 
-/// A detached debug object with one `.debug_line` section.
 fn elf_debug_object() -> Vec<u8> {
     let mut object = object::write::Object::new(
         object::BinaryFormat::Elf,

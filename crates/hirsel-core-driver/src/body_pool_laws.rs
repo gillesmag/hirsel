@@ -47,17 +47,6 @@ impl Rendezvous {
     }
 }
 
-/// Bodies are checked side by side once signatures and layouts are resolved
-/// (LANG-8). Law: a cold check on eight body workers is the check on one,
-/// which checks in schedule order as the serial loop did: the same
-/// diagnostics, incomplete bodies and resource refusals, in the same order,
-/// the same rechecked order, and the same program index root, which hashes
-/// every row's key and body record (head with its authority links, module and
-/// debug rows). Over runner with store, std and core, and over an app whose
-/// bodies are refused (LANG-11, a type mismatch), duplicated (LANG-7) and
-/// share codec row closures. Bug: a diagnostic emitted in the order bodies
-/// finish, or a record whose bytes depend on which body first built a shared
-/// row closure or recipe layout.
 #[test]
 fn bodies_checked_side_by_side_are_the_serial_check() {
     fn copy(from: &Path, to: &Path) {
@@ -151,9 +140,6 @@ fn bodies_checked_side_by_side_are_the_serial_check() {
     }
 }
 
-/// Cold and warm checks must bind symbols and emit refusals in source order.
-/// Reuse the same source text in two modules to exercise the editor parse cache
-/// and give each module differently typed and unresolved bodies.
 #[test]
 fn parallel_front_end_preserves_symbols_diagnostics_and_body_records() {
     fn check(root: &Path, jobs: usize) -> Vec<Arc<CheckProduct>> {

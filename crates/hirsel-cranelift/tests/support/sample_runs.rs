@@ -23,8 +23,6 @@ fn sample_runs(m: &c::Module, text: &str) -> Vec<(FuncId, Vec<u64>)> {
         .collect()
 }
 
-/// Run each hand-derived sample row, its explicit limits, and both refusal
-/// injection modes at every admission, using the same oracle on either ISA.
 fn check_sample_with_refusals(source: &str, optimize: bool) {
     let module = text::parse(source).unwrap();
     run_sample_with_refusals(&module, source, optimize);

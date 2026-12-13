@@ -268,8 +268,6 @@ impl Graph {
         id
     }
 
-    /// Sort each node's children into definition order, the order a
-    /// witness path is searched in.
     fn order_children(&mut self) {
         let mut order: Vec<u32> = (0..self.paths.len() as u32).collect();
         order.sort_unstable_by(|a, b| self.paths[*a as usize].cmp(&self.paths[*b as usize]));
@@ -614,8 +612,6 @@ fn test_sources(
     Ok(test_sources)
 }
 
-/// Every bound package's facts from the links `links` gives each checked
-/// body, with no cache and no image facts.
 #[cfg(test)]
 pub(crate) fn collect_with(
     product: &CheckProduct,

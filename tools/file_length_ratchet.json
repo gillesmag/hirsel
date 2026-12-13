@@ -158,7 +158,7 @@
     "reason": "CoreIR v11 ownership slice 2: pointer modes, copy transfers, closed sequence instructions"
   },
   "crates/hirsel-core-driver/src/tests.rs": {
-    "lines": 2354,
+    "lines": 2229,
     "raise_revision": 4,
     "reason": "tape-debugger-c1-6281: debug rows and bundle call sites"
   },
@@ -384,16 +384,11 @@
     "reason": "coverage-c3-2578"
   },
   "crates/hirsel-llvm/bridge/counter_range.h": {
-    "lines": 1896
+    "lines": 1815
   },
   "crates/hirsel-llvm/src/core/cleanup.rs": {
     "lines": 1179,
     "raise_revision": 9,
-    "reason": "CoreIR v11 ownership slice 2: pointer modes, copy transfers, closed sequence instructions"
-  },
-  "crates/hirsel-llvm/src/core/compute/dform.rs": {
-    "lines": 1007,
-    "raise_revision": 4,
     "reason": "CoreIR v11 ownership slice 2: pointer modes, copy transfers, closed sequence instructions"
   },
   "crates/hirsel-llvm/src/core/mod.rs": {

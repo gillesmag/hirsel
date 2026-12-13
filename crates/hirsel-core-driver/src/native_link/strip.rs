@@ -330,7 +330,6 @@ pub(crate) fn strip_elf_metadata(
     Ok(out.finish(&header)?)
 }
 
-/// A stripped image, written front to back to an unnamed scratch file.
 struct Stripped {
     file: std::io::BufWriter<std::fs::File>,
     len: usize,
@@ -363,7 +362,6 @@ impl Stripped {
         Ok(())
     }
 
-    /// Writes the patched ELF header over the copied one and maps the image.
     fn finish(self, header: &[u8]) -> std::io::Result<ImageBytes> {
         use std::io::{Seek as _, Write as _};
         let mut file = self.file.into_inner().map_err(|error| error.into_error())?;

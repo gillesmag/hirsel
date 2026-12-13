@@ -1,6 +1,5 @@
 use super::*;
 
-/// One function that calls provider row `op` and returns its results.
 pub(super) fn provider_source(op: HostOp) -> String {
     use hirsel_core_ir::{PlaceTy, RtOp, RtPtr, RtTy, Ty, text};
     let sig = RtOp::Host(op).descriptor();
@@ -34,7 +33,6 @@ pub(super) fn provider_source(op: HostOp) -> String {
         .iter()
         .map(|p| ty(p.value().expect("a host op takes word params")))
         .collect::<Vec<_>>();
-    // `t1` is the plain out slot; it holds the largest `PlainMut` the row asks for.
     let plain = sig
         .params
         .iter()
@@ -44,8 +42,6 @@ pub(super) fn provider_source(op: HostOp) -> String {
         })
         .fold(64, u64::max);
     let results = sig.results.iter().map(|&t| ty(t)).collect::<Vec<_>>();
-    // The signature states each pointer's mode as the operation does, and a
-    // returned pointer owned.
     let modes = sig
         .params
         .iter()
@@ -158,7 +154,6 @@ int main(void) {
     output(&mut c_executable(target, false, &dir.join("nested")));
 }
 
-/// The C-boundary poison law (`c_boundary_poison.rs`) under one seed.
 fn check_c_boundary_poison(target: Target, seed: u64) {
     check_nested_frame_limit(target);
     let law = super::c_boundary_poison::law(seed);
@@ -206,8 +201,6 @@ fn check_c_boundary_poison(target: Target, seed: u64) {
     }
 }
 
-/// Poisoned upper register and stack-slot bits must not change a value
-/// crossing the C boundary in either direction (`c_boundary_poison.rs`).
 #[test]
 fn c_boundary_poison_bits() {
     check_c_boundary_poison(Target::X86_64Linux, 0x2496_c0de_5eed);

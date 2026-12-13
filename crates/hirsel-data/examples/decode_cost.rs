@@ -1,4 +1,3 @@
-//! Individual warm parse + decode samples and a separate live-allocation sample.
 use hirsel_data::{Descriptor, Limits, decode};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};

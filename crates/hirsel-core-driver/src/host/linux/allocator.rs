@@ -24,19 +24,14 @@ unsafe extern "C" {
 
 /// Give mimalloc arenas whose freed pages leave the data limit's count.
 ///
-/// mimalloc's Linux purge only discards a free range's pages
-/// (`MADV_DONTNEED`); the range stays writable, so `RLIMIT_DATA` goes on
-/// counting it. The count then rises to the highest the process ever held:
-/// a `hirsel dev` worker that settled at 1.1 GiB resident counted 1.87 GiB, and
-/// the next full Place link crossed a 2 GiB limit. These arenas commit through
-/// [`commit`], which also makes a purged range inaccessible again, so the
-/// limit counts the memory in use. The build sets `MI_DEFAULT_ARENA_RESERVE=0`
-/// (`third-party/fixups/libmimalloc-sys`), so mimalloc reserves no arena of
-/// its own. Before this runs, and for any block these arenas cannot place, it
-/// maps memory from the OS and unmaps it when freed.
-///
-/// The arenas are reserved address space as large as the limit. A reserved
-/// `PROT_NONE` range is not counted.
+/// mimalloc's Linux purge only discards a free range's pages (`MADV_DONTNEED`);
+/// the range stays writable, so `RLIMIT_DATA` goes on counting it up to the
+/// process high-water mark. These arenas commit through [`commit`], which makes
+/// purged ranges `PROT_NONE` again so the limit tracks memory in use. The build
+/// sets `MI_DEFAULT_ARENA_RESERVE=0` (`third-party/fixups/libmimalloc-sys`), so
+/// mimalloc reserves no arena of its own. Before this runs, and for any block
+/// these arenas cannot place, it maps memory from the OS and unmaps it when
+/// freed. A reserved `PROT_NONE` range is not counted against `RLIMIT_DATA`.
 pub(crate) fn limit_region() {
     // mimalloc takes arenas below 16 GiB.
     const PIECE: u64 = 8 << 30;
@@ -110,18 +105,12 @@ unsafe extern "C" fn commit(
 
 #[cfg(test)]
 mod tests {
-    /// Bug law: memory freed and returned to the system stops counting
-    /// against the data limit. Red while mimalloc's purge left the range
-    /// writable: `RLIMIT_DATA` went on counting a `hirsel dev` worker's
-    /// highest use, 1.87 GiB at 1.1 GiB resident, and a 2 GiB limit refused
-    /// its next full Place link.
     #[test]
     fn freed_memory_leaves_the_data_limit_count() {
         const HELD: u64 = 1 << 30;
         crate::working_sets::configure_allocator();
         let counted = || hirsel_guard::data_used().unwrap();
         let before = counted();
-        // Large and small blocks, each written, so every page is committed.
         let blocks = (0..HELD >> 19)
             .map(|i| vec![1u8; if i % 2 == 0 { 1 << 20 } else { 16 << 10 }])
             .collect::<Vec<_>>();

@@ -9,7 +9,6 @@ pub(crate) struct Region {
 }
 
 impl Region {
-    /// Whether this plan pays ahead for steps of `block`.
     pub(crate) fn covers(&self, block: usize) -> bool {
         self.nodes.contains(&block)
     }

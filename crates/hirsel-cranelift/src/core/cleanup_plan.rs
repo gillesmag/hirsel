@@ -329,7 +329,6 @@ impl Node {
 /// an import of its keyed cleanup object, or a preemptible definition in the
 /// unit. [`Graph::place`] names it `hirsel.core.{family}.{identity}`.
 impl drop::Glues {
-    /// The foreign-path table of resource row `index`.
     pub(super) fn declare_paths(&self, object: &mut ObjectModule, index: usize) -> Result<DataId> {
         let name = format!("hirsel.core.foreign-paths.{index}");
         object

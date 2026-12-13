@@ -1,4 +1,4 @@
-//! SITES revision2: the linker owns site ordinals, never their load address.
+//! The linker owns site ordinals, never their load address.
 use super::*;
 use cranelift_object::object as emitted_object;
 use object::{Object as _, ObjectSymbol as _};
@@ -60,8 +60,6 @@ pub(crate) fn runtime_sources_checked<B: AsRef<[u8]>>(
     let digests: Vec<_> = scans.iter().map(|scan| scan.digest).collect();
     let key = map.map(|map| (map, digests.clone()));
     crate::working_sets::RUNTIME_SOURCES.get_or(key, || {
-        // A resident compiler that rebased its map carries over what it kept
-        // of the previous map for the same inputs.
         let rebased = map
             .and_then(crate::source_delta::transition)
             .and_then(|transition| {
@@ -73,7 +71,6 @@ pub(crate) fn runtime_sources_checked<B: AsRef<[u8]>>(
     })
 }
 
-/// Bind only the planned source items used by the cold link.
 pub(crate) fn runtime_sources_planned<B: AsRef<[u8]>>(
     plan: &crate::source_delta::SourcePlan,
     map: Option<hirsel_core_ids::ContentHash>,
@@ -138,16 +135,12 @@ pub(super) fn descriptors(
     })
 }
 
-/// The link's descriptor index and spawn table, by link names.
 #[derive(Default)]
 pub(crate) struct Descriptors {
     pub(crate) names: Vec<Vec<u8>>,
-    /// `(descriptor, spawn entry)`, one row per spawnable function.
     pub(crate) spawns: Vec<(Vec<u8>, Vec<u8>)>,
 }
 
-/// [`filter`]'s result for `sources` from its result `prior` for the map
-/// `transition` was rebased from: none when the files it keeps would change.
 fn rebase(
     sources: &SourceMap,
     scans: &[Referenced],
@@ -158,7 +151,6 @@ fn rebase(
         return None;
     }
     let names = names(scans);
-    // The kept files, in map order, are a subsequence of the map's.
     let mut kept = prior.files.iter().enumerate().peekable();
     let numbers: Vec<Option<u32>> = sources
         .files
@@ -210,7 +202,6 @@ fn names(scans: &[Referenced]) -> HashSet<&[u8]> {
         .collect()
 }
 
-/// The part of `sources` the inputs reference and their optional runtime uses.
 fn filter(sources: &SourceMap, scans: &[Referenced]) -> (std::sync::Arc<SourceMap>, RuntimeUses) {
     let uses = runtime_uses(scans);
     if sources.items.is_empty() {
@@ -231,8 +222,6 @@ fn filter(sources: &SourceMap, scans: &[Referenced]) -> (std::sync::Arc<SourceMa
             if !hirsel_core_ir::source::numbers_unit_sites(item) {
                 return false;
             }
-            // Numbered items of the same unit share one owner symbol and are
-            // adjacent in the source map's item order.
             let owner = (&item.0.package, item.0.modules.as_slice());
             if let Some((prior, used)) = last_owner
                 && owner == prior
@@ -286,8 +275,6 @@ fn keep_used_files(sources: &mut SourceMap) {
     }
 }
 
-/// Whether each of `sources`' items, in map order, is one of `names` by its
-/// own site symbol. The site scan shares the driver's worker budget.
 fn named_items(sources: &SourceMap, names: &HashSet<&[u8]>) -> Vec<bool> {
     let items: Vec<&hirsel_core_ids::DefPath> = sources.items.keys().collect();
     let threads = if crate::working_sets::in_link_batch() {
@@ -317,18 +304,12 @@ fn named_items(sources: &SourceMap, names: &HashSet<&[u8]>) -> Vec<bool> {
     })
 }
 
-/// The site items an input object's allocated sections reference, and
-/// whether they call the unit spawn ABI: a function of the object's bytes;
-/// and the digest of both.
 #[derive(Clone)]
 pub(crate) struct Referenced {
     items: std::sync::Arc<[Vec<u8>]>,
     uses: RuntimeUses,
-    /// The code descriptors (PROG-9) the object defines, by link name.
     descriptors: std::sync::Arc<[Vec<u8>]>,
-    /// The spawnable markers it defines, as `(descriptor, spawn entry)`.
     spawnables: std::sync::Arc<[(Vec<u8>, Vec<u8>)]>,
-    /// The spawn entries it defines.
     entries: std::sync::Arc<[Vec<u8>]>,
     digest: hirsel_core_ids::ContentHash,
 }
@@ -825,9 +806,6 @@ mod tests {
         }
     }
 
-    /// A Mach-O C name `x` is the symbol `_x`, which is what the code naming a
-    /// site refers to; an unprefixed definition leaves every site undefined at
-    /// the link.
     #[test]
     fn macho_site_symbols_take_the_global_prefix() {
         let mut object = emitted_object::write::Object::new(

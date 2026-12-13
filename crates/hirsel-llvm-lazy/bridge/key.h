@@ -1,4 +1,3 @@
-// The key of a module: see key.cpp.
 #pragma once
 
 #include <array>
@@ -20,4 +19,4 @@ using Digest = std::array<uint8_t, 32>;
 // the same bitcode, up to its layout.
 std::vector<Digest> share_cleanup(llvm::Module &, llvm::StringRef triple, const HirselCleanupPlan *, size_t);
 Digest module_key(const llvm::Module &M);
-} // namespace hirsel_key
+}

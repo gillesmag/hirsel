@@ -40,8 +40,6 @@ pub(super) struct Lookup<'a> {
 type LookupResult = (BodyCheck, Option<Arc<DefinitionProduct>>);
 
 impl Lookup<'_> {
-    /// Prepare keys and read records in parallel. The caller applies editor
-    /// hits and publishes rows in the returned schedule order.
     pub(super) fn bodies<const MEASURE: bool>(
         &self,
         scheduled: impl Iterator<Item = usize>,
@@ -173,9 +171,6 @@ impl Lookup<'_> {
     }
 }
 
-/// A checked body: its product, its key, the types an editor asked for, and
-/// the key pointer of its published record, which a copy of a duplicate
-/// definition lacks until the last copy is known.
 pub(crate) struct Checked {
     pub(crate) product: DefinitionProduct,
     pub(crate) key_hash: ContentHash,
@@ -270,8 +265,6 @@ pub(crate) fn check(
     })
 }
 
-/// The anchors `check`'s and `incomplete`'s sites name, of `anchors`
-/// ([`crate::reuse::Keys::anchors`]).
 pub(crate) fn capture_anchors(
     anchors: &published::Map<ItemAt, DefPath>,
     check: &CoreCheck,

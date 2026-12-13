@@ -1,7 +1,6 @@
-// A CI pipeline evaluated for one event: the plan-shaped guest of the
-// compile_module design's Slice 0. It declares the jobs, keeps those the event
-// selects, expands each one's matrix, orders the steps by dependency level and
-// folds the plan into one digest word. `tick(salt)` is the export.
+// A CI pipeline evaluated for one event. It declares the jobs, keeps those the
+// event selects, expands each one's matrix, orders the steps by dependency
+// level and folds the plan into one digest word. `tick(salt)` is the export.
 
 type Trigger = Push | PullRequest | Tag | Nightly
 

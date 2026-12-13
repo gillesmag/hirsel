@@ -6,12 +6,9 @@ use std::sync::Arc;
 
 pub(super) type Exports = BTreeMap<DefPath, BTreeSet<DefPath>>;
 
-/// The links a checked body declares. Compiled code reads the ones its
-/// record keeps; the differential law also walks the body's IR afresh.
 pub(crate) type Links<'a> =
     &'a dyn Fn(&DefPath, &DefinitionProduct) -> io::Result<Arc<Dependencies>>;
 
-/// The links a body's record keeps.
 pub(crate) fn persisted(_: &DefPath, body: &DefinitionProduct) -> io::Result<Arc<Dependencies>> {
     Ok(Arc::clone(&body.authority))
 }
@@ -22,7 +19,6 @@ pub(crate) fn persisted(_: &DefPath, body: &DefinitionProduct) -> io::Result<Arc
 pub(crate) struct Declaration {
     node: Node,
     dependencies: Arc<Dependencies>,
-    /// The body could not be read: a later read may succeed under the same record.
     unread: bool,
 }
 
@@ -109,17 +105,14 @@ impl Source<'_> {
     }
 }
 
-/// A definition while the fixpoint is solved, by its dense id.
 struct State {
     declaration: Arc<Declaration>,
     /// Each of the declaration's calls' callee: `DEAD` while the call is not
     /// live, `LIVE` until its callee is taken, `OUTSIDE` for a callee outside
     /// the closure, else the callee's id.
     callees: Vec<u32>,
-    /// The live calls, by their position in the declaration.
     calls: Vec<u32>,
     bound: BTreeSet<BoundUse>,
-    /// The definitions with a live call to this one; a repeat is harmless.
     callers: Vec<u32>,
     queued: bool,
 }
@@ -166,7 +159,6 @@ impl Solver<'_, '_> {
         id
     }
 
-    /// The callee of `state`'s `call`, once per call.
     fn callee(&mut self, state: u32, call: u32) -> Option<u32> {
         let at = &self.states[state as usize];
         match at.callees[call as usize] {
@@ -343,9 +335,6 @@ impl Summary {
         }
     }
 
-    /// Record every declaration `source` read under its body's current
-    /// record. False when any read body could not be read or a non-imaged
-    /// body has no record to key it by.
     fn absorb(&mut self, source: Source<'_>) -> bool {
         for (path, declaration) in source.declarations {
             if declaration.unread {
@@ -537,8 +526,6 @@ pub(super) fn collect(
     Ok(facts)
 }
 
-/// Each bound package's facts: an image's where it holds them, else from one
-/// fixpoint over the union of the other bound packages' closures.
 fn collect_packages(
     source: &mut Source<'_>,
     inputs: &CorpusManifest,

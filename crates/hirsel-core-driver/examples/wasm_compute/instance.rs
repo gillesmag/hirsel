@@ -20,9 +20,7 @@ pub(super) struct Raw {
     /// The last call's result words, or its first cause's kind, site, `a`
     /// and `b`.
     words: Vec<u64>,
-    /// Each cause of the last failed call: its kind and site.
     causes: Vec<(u64, u64)>,
-    /// A stop retires the instance.
     stopped: bool,
 }
 
@@ -55,7 +53,6 @@ impl Raw {
         })
     }
 
-    /// Word `i` of the control record.
     fn control(&self, i: u32) -> Result<u32, Box<dyn Error>> {
         let mut word = [0u8; 4];
         self.memory
@@ -151,14 +148,10 @@ impl Raw {
         Ok(self.store.get_fuel()?)
     }
 
-    /// Word `i` of the last call: a result word, or after a failure its first
-    /// cause's kind, site, `a` and `b`.
     pub(super) fn word(&self, i: usize) -> Result<u64, Box<dyn Error>> {
         Ok(self.words.get(i).copied().unwrap_or(0))
     }
 
-    /// The sites of the last failed call's causes, which have the `expected`
-    /// kinds in order.
     pub(super) fn cause_sites(&self, expected: &[u64]) -> Result<Vec<u64>, Box<dyn Error>> {
         let kinds: Vec<u64> = self.causes.iter().map(|c| c.0).collect();
         assert_eq!(kinds, expected);
@@ -168,7 +161,7 @@ impl Raw {
     }
 }
 
-/// Each site word's item path and source offset (W1.5: a site is its rank).
+/// Each site word's item path and source offset.
 pub(super) struct Sites(std::collections::BTreeMap<u64, (String, u32)>);
 
 impl Sites {

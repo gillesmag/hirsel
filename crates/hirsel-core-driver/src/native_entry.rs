@@ -45,7 +45,6 @@ pub(crate) use sites::{
     runtime_sources_checked, runtime_sources_planned,
 };
 type Result<T> = std::result::Result<T, String>;
-/// The link's members and their keys (`runtime_sources`).
 type Inputs<'a> = (
     &'a [crate::native::link_input::Member],
     &'a [(hirsel_core_ids::ContentHash, u64)],
@@ -64,7 +63,6 @@ const PLACE_HOST_ROOTS: &[&str] = &[
     "operate_with_report_body",
 ];
 
-/// Whether the entry reaches a host of the place-only launch protocol.
 pub(crate) fn reaches_place<'d>(
     definitions: impl IntoIterator<Item = &'d hirsel_core_ids::DefPath>,
     supplied_by_toolchain: impl Fn(&hirsel_core_ids::PackageId) -> bool,
@@ -98,14 +96,10 @@ impl crate::CheckProduct {
     }
 }
 
-/// The private activation of a `Place(binding)` executable and the factory its
-/// entry enters once the registration is installed (PACK-17).
 #[derive(Clone, Serialize)]
 pub(crate) struct Activation {
     symbol: String,
     factory: String,
-    /// The layout of the activation's `BoundTable`, and where that table keeps
-    /// the descriptors of its `fact` and `release` adapters.
     size: u64,
     align: u64,
     fact: u64,
@@ -113,7 +107,6 @@ pub(crate) struct Activation {
 }
 
 impl Activation {
-    /// `function` is the activation in `module`; its result is the table.
     pub(crate) fn of(
         module: &hirsel_core_ir::Module,
         function: hirsel_core_ir::FuncId,
@@ -232,7 +225,7 @@ pub struct Plan<'a> {
     replay: Option<&'a crate::native::ReplayPlan>,
     foreign: Vec<foreign::Function<'a>>,
     /// Descriptor link symbols (`{symbol}$static`) of spawnable helper entries
-    /// whose unit-local closure reaches native foreign code (P6b `SPAWN_OPAQUE`).
+    /// whose unit-local closure reaches native foreign code (`SPAWN_OPAQUE`).
     #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     opaque_spawns: std::collections::BTreeSet<Vec<u8>>,
     /// Thread declarations (`0 = Any`, `1 = Own`, `2 = Initial`) of reached native
@@ -404,20 +397,14 @@ fn default_stack_reserve(bytes: &u64) -> bool {
     *bytes == hirsel_core_layout::stack::RESERVATION
 }
 impl<'a> Plan<'a> {
-    /// A non-default task stack reserve, which the entry hands the runtime
-    /// before any task stack is mapped.
     pub(super) fn stack_reserve(&self) -> Option<u64> {
         (!default_stack_reserve(&self.stack_reserve)).then_some(self.stack_reserve)
     }
 
-    /// A recording or replay entry of a program that can spawn units: it
-    /// hands the runtime the link's descriptor index and spawn table.
     pub(crate) fn recording_units(&self, spawns_units: bool) -> bool {
         (self.recording || self.replay.is_some()) && spawns_units
     }
 
-    /// The link's descriptor names and spawn table for
-    /// [`Self::recording_units`], else none.
     pub(crate) fn descriptors(
         &self,
         spawns_units: bool,
@@ -526,7 +513,6 @@ impl<'a> Plan<'a> {
         })
     }
 
-    /// Whether the entry takes the launcher's `places` stream (`LaunchPlan::uses_places_stream`).
     pub(super) fn uses_places_stream(&self) -> bool {
         self.accepts_place_links || self.parameters.iter().any(|r| r.uses_places_stream())
     }
@@ -585,10 +571,10 @@ impl<'a> Plan<'a> {
         self.contained.is_empty() && !self.coverage && !self.is_place() && !self.sim_world()
     }
 
-    /// Whether the program runs in a slab host (Gavel CS-3, part 1): nothing it
-    /// links is foreign or contained code, its entry maps no coverage file, and it
-    /// hosts no Runner launch protocol, whose launcher checks the running
-    /// executable against the image it launched.
+    /// Whether the program runs in a slab host: nothing it links is foreign or
+    /// contained code, its entry maps no coverage file, and it hosts no Runner
+    /// launch protocol, whose launcher checks the running executable against the
+    /// image it launched.
     pub(crate) fn runs_in_slab(&self) -> bool {
         self.foreign.is_empty()
             && self.contained.is_empty()
@@ -609,7 +595,7 @@ impl<'a> Plan<'a> {
     }
 
     /// Marks spawnable helper identities whose unit-local closure reaches native
-    /// foreign code so their spawn-table rows carry `SPAWN_OPAQUE` (P6b).
+    /// foreign code so their spawn-table rows carry `SPAWN_OPAQUE`.
     pub(crate) fn with_opaque_spawns<'b>(
         mut self,
         spawns: impl IntoIterator<Item = &'b hirsel_core_ir::Identity>,
@@ -621,8 +607,6 @@ impl<'a> Plan<'a> {
         self
     }
 
-    /// Marks a program that hosts the Runner launch protocol. A `Place(binding)`
-    /// executable's entry activates its registration.
     pub(crate) fn with_place(
         mut self,
         (place, activation): (bool, Option<Activation>),
@@ -644,14 +628,11 @@ impl<'a> Plan<'a> {
         Ok(self)
     }
 
-    /// The entry defines each tripwire's index word and names the sites to
-    /// the reach table at startup.
     pub(crate) fn with_reach(mut self, sites: Option<&hirsel_core_ir::law::Tripwires>) -> Self {
         self.reach = sites.map(|sites| (sites.keys().collect(), sites.symbols().collect()));
         self
     }
 
-    /// Registers `store@1/store/verify_teardown` in `@test` builds when present.
     pub(crate) fn with_store_teardown<'b>(
         mut self,
         enabled: bool,
@@ -688,13 +669,12 @@ impl<'a> Plan<'a> {
 
     /// The entry object of the executable. It also defines
     /// `hirsel_code_revision`, the entry's code revision, which a Run tape's
-    /// header carries (REPLAY-SPEC v2.3 R10): a rebuild or another engine keeps
-    /// it, a changed reachable body changes it. And it defines each `revisions`
-    /// row's carrier, the length 32 then the revision's bytes, under its
-    /// symbol: these override the empty carriers the units define (PROG-9).
-    /// A recording or replay entry also holds `build`, the digest of the
-    /// build without its launch policy: a Run tape records it and a replay
-    /// whose own differs writes `replay: build differs`.
+    /// header carries: a rebuild or another engine keeps it, a changed reachable
+    /// body changes it. And it defines each `revisions` row's carrier, the length
+    /// 32 then the revision's bytes, under its symbol: these override the empty
+    /// carriers the units define (PROG-9). A recording or replay entry also holds
+    /// `build`, the digest of the build without its launch policy: a Run tape
+    /// records it and a replay whose own differs writes `replay: build differs`.
     #[allow(clippy::too_many_arguments)]
     pub fn emit(
         &self,
@@ -802,8 +782,6 @@ impl<'a> Plan<'a> {
 }
 
 impl Plan<'_> {
-    /// The fixed host entry ABI around a packed factory with the Serve entry's
-    /// checked grant parameters and result layout.
     pub(crate) fn emit_place_entries(
         &self,
         target: Target,
@@ -838,7 +816,6 @@ impl Plan<'_> {
         product.object.write().map_err(error)
     }
 
-    /// The entry function's symbol.
     pub(crate) fn symbol(&self) -> &str {
         &self.symbol
     }
@@ -847,8 +824,6 @@ impl Plan<'_> {
         &self.identity
     }
 
-    /// The digest of the entry's lowered signature: its result's layout, where an
-    /// `Exit` status sits in it, and its provider parameters.
     pub(crate) fn signature(&self) -> std::io::Result<hirsel_core_ids::ContentHash> {
         let parameters: Vec<_> = self
             .parameters

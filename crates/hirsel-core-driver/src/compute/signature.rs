@@ -1,7 +1,6 @@
 use super::*;
 use hirsel_core_front::{DeclBody, DeclId, Mode, Repr, TyId, TyKind, TyRead};
 
-/// The artifact's state type and what the selected exports showed of it.
 pub(super) struct State<'a> {
     path: &'a DefPath,
     seen: Option<TyId>,
@@ -51,7 +50,6 @@ impl<'a> State<'a> {
         state
     }
 
-    /// Whether `ty` holds the state type anywhere, itself included.
     fn within(&self, program: &Program<'_>, ty: TyId, active: &mut BTreeSet<DeclId>) -> bool {
         match program.types.kind(ty) {
             TyKind::Tuple(items) => items.iter().any(|&t| self.within(program, t, active)),
@@ -138,7 +136,6 @@ pub(super) fn export(
     if params.iter().any(|param| param.mode == Mode::Mut) {
         return Err(fail("mutable export parameter"));
     }
-    // An open's result is the state, or a `Result` whose success type is.
     let mut made = None;
     if let Some(state) = state.as_deref_mut() {
         if params.iter().any(|param| state.outside(program, param.ty)) {

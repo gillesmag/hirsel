@@ -2,8 +2,6 @@
 //! read is armed, from a child that allocates nothing after its fork.
 use super::*;
 
-/// An exec of `built` prepared before a fork, so the forked child allocates
-/// nothing.
 struct Exec {
     path: CString,
     argv: [*const libc::c_char; 2],
@@ -52,7 +50,6 @@ impl Exec {
     }
 }
 
-/// How a supervisor saw its program end.
 const SUPERVISED_OK: i32 = 0;
 const NEVER_ARMED: i32 = 10;
 const STOPPED: i32 = 20;
@@ -70,7 +67,6 @@ unsafe fn nap() {
     unsafe { libc::nanosleep(&pause, std::ptr::null_mut()) };
 }
 
-/// Up to 60 s of 5 ms naps.
 const NAPS: u32 = 12_000;
 
 /// # Safety
@@ -103,8 +99,6 @@ unsafe fn end(pid: libc::pid_t, code: i32) -> ! {
     }
 }
 
-/// Runs `law` in a forked supervisor that becomes the pty's session leader
-/// with the slave as its controlling terminal, and returns its exit code.
 fn supervise(slave: &OwnedFd, law: impl FnOnce(i32) -> i32) -> i32 {
     let slave = slave.as_raw_fd();
     // SAFETY: the forked child calls only async-signal-safe functions until
@@ -125,8 +119,6 @@ fn supervise(slave: &OwnedFd, law: impl FnOnce(i32) -> i32) -> i32 {
     }
 }
 
-// Law E: a run moved to the background during the read still restores on
-// SIGTERM and dies by it instead of stopping.
 #[test]
 fn e_sigttou_during_restore_does_not_stop_the_run() {
     let built = build(&prompt("", "", "Never"), Backend::Cranelift, &[]);
@@ -142,8 +134,6 @@ fn e_sigttou_during_restore_does_not_stop_the_run() {
     let code = supervise(&slave, |tty| {
         // SAFETY: in the forked supervisor: async-signal-safe calls only.
         unsafe {
-            // The supervisor takes the foreground back later from the
-            // background.
             let mut ttou: libc::sigset_t = std::mem::zeroed();
             libc::sigemptyset(&mut ttou);
             libc::sigaddset(&mut ttou, libc::SIGTTOU);
@@ -184,16 +174,11 @@ fn e_sigttou_during_restore_does_not_stop_the_run() {
     assert_eq!(modes(&master), before);
 }
 
-// Law E2: a read started in a background group is stopped by SIGTTOU and
-// leaves the modes unchanged. Killed from there as a shell's `kill %1` does
-// (SIGTERM, then SIGCONT), it dies by SIGTERM and puts back nothing over the
-// modes the foreground has set since.
 #[test]
 fn e2_a_background_read_changes_nothing() {
     let built = build(&prompt("", "", "Never"), Backend::Cranelift, &[]);
     let exec = Exec::new(&built);
     let null = File::options().write(true).open("/dev/null").unwrap();
-    // Read on the master, as in law E.
     let (master, slave) = pty();
     let mut foreground = modes(&master);
     foreground.lflag ^= libc::ECHOK;
@@ -208,12 +193,10 @@ fn e2_a_background_read_changes_nothing() {
             libc::setpgid(pid, pid);
             match settle(pid) {
                 Some(s) if libc::WIFSTOPPED(s) && libc::WSTOPSIG(s) == libc::SIGTTOU => {}
-                // SIGTTIN: the modes changed and the read began.
                 Some(s) if libc::WIFSTOPPED(s) => end(pid, STOPPED),
                 Some(_) => return OTHER_END,
                 None => end(pid, STILL_RUNNING),
             }
-            // The foreground changes a mode while the read is stopped.
             let mut t: libc::termios = std::mem::zeroed();
             libc::tcgetattr(tty, &mut t);
             t.c_lflag ^= libc::ECHOK;

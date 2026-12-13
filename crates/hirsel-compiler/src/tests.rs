@@ -100,8 +100,6 @@ fn a_worker_that_breaks_a_cap_ends_as_that_limit() {
         Refusal::Limit(Limit::Cpu)
     );
 
-    // The script's child holds the worker's standard error too: the whole group ends
-    // at the deadline, long before the sleep would.
     let started = Instant::now();
     let brief = Caps {
         wall_ms: 200,
@@ -111,7 +109,6 @@ fn a_worker_that_breaks_a_cap_ends_as_that_limit() {
     assert!(started.elapsed() < Duration::from_secs(20));
 
     assert_eq!(refusal("exit 71", caps()), Refusal::Limit(Limit::Memory));
-    // One byte past the cap is the largest file the worker can write.
     assert_eq!(
         refusal("/usr/bin/head -c 4097 /dev/zero > \"${10}\"", caps()),
         Refusal::Limit(Limit::Output)
@@ -181,10 +178,8 @@ fn a_worker_s_end_is_classified_and_its_module_is_checked() {
     assert_eq!(built.bytes, bytes);
     assert_eq!(built.digest, hirsel_mod::digest(&bytes));
     assert_eq!(built.key, Module::parse(&bytes).unwrap().header.key());
-    // The same reply to a request for another target is not that request's module.
     let other = service.compile(&request(Target::Aarch64Linux));
     assert!(matches!(other, Err(Refusal::Internal(_))));
-    // A source path cannot leave the job's package directory.
     for name in ["../escape", "/escape", "a/../../escape", ""] {
         let files = [(name, &b"x"[..])];
         let leaving = Request {
@@ -196,7 +191,6 @@ fn a_worker_s_end_is_classified_and_its_module_is_checked() {
             "{name}"
         );
     }
-    // Every job's directory is gone once it is answered.
     let left: Vec<_> = std::fs::read_dir(dir.path().join("scratch"))
         .unwrap()
         .collect();
@@ -221,10 +215,6 @@ fn a_full_queue_answers_busy_and_a_queued_request_runs_later() {
         });
     }
 }
-
-// ---------------------------------------------------------------------------
-// G22: Registry check_library boundary, graph/history rules, and confinement
-// ---------------------------------------------------------------------------
 
 fn real_worker_path() -> PathBuf {
     let raw = std::env::var_os("HIRSEL_COMPILER_WORKER")
@@ -287,11 +277,6 @@ fn g22_check_library_boundary() {
         }
     }
 
-    // -----------------------------------------------------------------------
-    // 1. Pre-spawn input caps refuse Limit(Input) on all hosts; hosts without
-    //    OS aggregate memory confinement fail closed with Unavailable before
-    //    spawning. On supported hosts, exact 64 MiB raw C reaches decoding.
-    // -----------------------------------------------------------------------
     const SIXTY_FOUR_MIB: usize = 64 << 20;
     let absent_service = Service::new(
         dir.path().join("never-spawned"),
@@ -319,7 +304,6 @@ fn g22_check_library_boundary() {
     );
     drop(over_64_bytes);
 
-    // >4,096 packages and >64 MiB history metadata also refuse Limit(Input) before spawning.
     let tiny = [0u8; 1];
     let many: Vec<LibraryEntry<'_>> = (0..4096)
         .map(|_| entry(ContentHash([1; 32]), &tiny))
@@ -370,9 +354,6 @@ fn g22_check_library_boundary() {
     drop(exact_64_bytes);
     assert_scratch_empty(&scratch);
 
-    // -----------------------------------------------------------------------
-    // 2 & 3. Independently constructed valid graph + refusal matrix.
-    // -----------------------------------------------------------------------
     let (leaf_root, leaf_bytes) = encode_c_v7(
         "github.com/acme/leaf",
         (1, 2, 3),
@@ -432,7 +413,6 @@ fn g22_check_library_boundary() {
         hist("github.com/acme/exactdep@0", "0.1.0-alpha.1", exact_root),
     ];
 
-    // Valid check returns exact CheckedLibrary.
     let checked = real_service
         .check_library(&req(head_root, &head_bytes, &valid_closure, &valid_history))
         .expect("valid head + closure + verified history must check");
@@ -446,7 +426,6 @@ fn g22_check_library_boundary() {
             charge: "charge-v1".into(),
         }
     );
-    // Bindings must be returned in canonical C order (sorted by alias).
     assert_eq!(
         checked.bindings,
         vec![
@@ -463,7 +442,6 @@ fn g22_check_library_boundary() {
             },
         ]
     );
-    // InterfaceV1 must match unfiltered inspect output.
     assert_eq!(checked.interface.version, 1);
     assert_eq!(
         checked.interface.package,
@@ -489,7 +467,6 @@ fn g22_check_library_boundary() {
     );
     assert_eq!(head_mod.items[1].name, "with_clock");
     assert_eq!(head_mod.items[1].doc, None);
-    // Authority Card must reflect §11 CoreIR analysis.
     assert_eq!(
         checked.authority.carried.get("head/with_clock"),
         Some(&CarriedAuthority {
@@ -503,7 +480,6 @@ fn g22_check_library_boundary() {
         checked.authority.verdict,
         AuthorityVerdict::Status("conditional".into())
     );
-    // RFC 8785 canonical JSON round-trips with no trailing newline.
     let canonical = checked.to_canonical_json().unwrap();
     assert!(!canonical.ends_with('\n'));
     assert_eq!(checked.facts_bytes, canonical.as_bytes());
@@ -541,7 +517,6 @@ fn g22_check_library_boundary() {
         ));
     };
 
-    // 2a. Wrong head root & wrong closure root refuse.
     let mut bad_head_root = head_root;
     bad_head_root.0[0] ^= 1;
     assert_rejected(req(
@@ -555,7 +530,6 @@ fn g22_check_library_boundary() {
     let bad_closure = [valid_closure[0], entry(bad_leaf_root, &leaf_bytes)];
     assert_rejected(req(head_root, &head_bytes, &bad_closure, &valid_history));
 
-    // 2b. Missing logged floor history refuses.
     assert_rejected(req(
         head_root,
         &head_bytes,
@@ -563,8 +537,6 @@ fn g22_check_library_boundary() {
         &valid_history[1..],
     ));
 
-    // 2c. False child version: header claims 1.2.4 while floor binds 1.2.3, and
-    //     header claims 1.2.3 while verified history says 1.2.2.
     let (false_leaf_root, false_leaf_bytes) = encode_c_v7(
         "github.com/acme/leaf",
         (1, 2, 4),
@@ -609,7 +581,6 @@ fn g22_check_library_boundary() {
         &[hist("github.com/acme/leaf@1", "1.2.2", leaf_root)],
     ));
 
-    // 2d. Mismatched exact-child history, missing closure entry, and extra closure entry refuse.
     let bad_exact_hist = [
         valid_history[0].clone(),
         hist("github.com/acme/exactdep@0", "0.1.1", exact_root),
@@ -635,7 +606,6 @@ fn g22_check_library_boundary() {
     ];
     assert_rejected(req(head_root, &head_bytes, &extra_closure, &valid_history));
 
-    // 2e. Dependency cycle (A@1 -> B@1 -> A@1) refuses cleanly.
     let (a_leaf_root, a_leaf_bytes) = encode_c_v7(
         "github.com/acme/cyca",
         (1, 0, 0),
@@ -680,9 +650,6 @@ fn g22_check_library_boundary() {
     );
     assert_scratch_empty(&scratch);
 
-    // -----------------------------------------------------------------------
-    // 4. Real confined worker fixtures (single-process, no fork).
-    // -----------------------------------------------------------------------
     let fixture_dir = tempfile::tempdir().unwrap();
     let secret_file = fixture_dir.path().join("service-secret.txt");
     std::fs::write(&secret_file, b"TOP_SECRET_CREDENTIAL_DO_NOT_LEAK").unwrap();
@@ -728,7 +695,6 @@ fn g22_check_library_boundary() {
         ..CheckLibraryCaps::REGISTRY
     };
 
-    // 4a. Host secret file read must be denied by OS confinement (no fork).
     let read_secret_py = format!(
         "\
 import errno, sys
@@ -746,7 +712,6 @@ sys.stderr.write('confinement-denied-secret\\n'); sys.exit(1)",
         Refusal::Rejected("confinement-denied-secret\n".into())
     );
 
-    // 4b. Inherited host env vars must not leak; HOME/XDG must stay in private scratch.
     let env_dir = tempfile::tempdir().unwrap();
     let env_scratch = env_dir.path().join("scratch");
     let parent_home = std::env::var("HOME").unwrap_or_default();
@@ -795,7 +760,6 @@ sys.stderr.write('env-clean\\n'); sys.exit(1)"
         Refusal::Rejected("env-clean\n".into())
     );
 
-    // 4c. Extra inherited non-CLOEXEC file descriptor must be closed before worker runs.
     let raw_secret_fd = {
         use std::os::fd::IntoRawFd;
         let file = std::fs::File::open(&secret_file).unwrap();
@@ -820,7 +784,6 @@ sys.stderr.write('fd-closed\\n'); sys.exit(1)"
     unsafe { libc::close(raw_secret_fd) };
     assert_eq!(fd_res, Refusal::Rejected("fd-closed\n".into()));
 
-    // 4d. OS confinement denies both network/Unix sockets and process creation (fork).
     let isolate_py = "\
 import errno, os, socket, sys
 for family in (socket.AF_INET, socket.AF_UNIX):
@@ -845,7 +808,6 @@ sys.stderr.write('sockets-and-fork-denied\\n'); sys.exit(1)";
         Refusal::Rejected("sockets-and-fork-denied\n".into())
     );
 
-    // 4e. Enforced CPU, wall, real OS memory allocation, output, diagnostics, and unsupported caps.
     assert_eq!(
         run_sh(
             "while :; do :; done",
@@ -935,7 +897,6 @@ sys.stderr.write('MEMORY_CAP_BYPASSED\\n'); sys.exit(1)";
         Refusal::Unsupported("missing toolchain pkg".into())
     );
 
-    // Queue busy law on check_library.
     let busy_dir = tempfile::tempdir().unwrap();
     let busy_scratch = busy_dir.path().join("scratch");
     let busy_worker = make_worker(

@@ -33,7 +33,7 @@ const PACKED_PEAK: u64 = 256 << 20;
 
 /// The memory one compute partition takes at its peak, from construction
 /// through `default<O2>` and object emission, at the bound
-/// ([`hirsel_llvm_lazy::core::compute::COMPUTE_PARTITION_INSTRUCTIONS`]) (V2 P3).
+/// ([`hirsel_llvm_lazy::core::compute::COMPUTE_PARTITION_INSTRUCTIONS`]).
 pub(crate) const COMPUTE_PARTITION_PEAK: u64 = 192 << 20;
 
 /// An extra codegen worker can need 64 MiB in LLVM and a 16 MiB stack.
@@ -87,13 +87,10 @@ fn program_width(jobs: usize, limit: Option<u64>, left: Option<u64>) -> (usize, 
         return (workers, jobs);
     };
     let spare = left.saturating_sub(workers as u64 * PARTITION_PEAK);
-    // Each pipeline can run codegen on its own thread.
     let extra = spare / EXTRA_CODEGEN_PEAK / workers as u64;
     (workers, (jobs / workers).min(1 + extra as usize))
 }
 
-/// [`program_workers`] for a compute module's partitions, at
-/// [`COMPUTE_PARTITION_PEAK`] each.
 pub(crate) fn compute_partition_workers() -> usize {
     workers(COMPUTE_PARTITION_PEAK)
 }
@@ -113,7 +110,6 @@ pub(crate) fn std_module_workers() -> usize {
     std_module_width(jobs, left)
 }
 
-/// [`std_module_workers`] for `jobs` and `left` bytes under the limit.
 fn std_module_width(jobs: usize, left: Option<u64>) -> usize {
     width(
         jobs,
@@ -127,8 +123,6 @@ fn workers(peak: u64) -> usize {
     width(jobs, left, peak)
 }
 
-/// The build's jobs, and the memory the limit leaves (none without a limit),
-/// or a test's.
 fn budget() -> (usize, Option<u64>) {
     let jobs = hirsel_guard::jobs();
     let left = hirsel_guard::limit()
@@ -148,8 +142,6 @@ fn width(jobs: usize, left: Option<u64>, peak: u64) -> usize {
     jobs.min(held).max(1)
 }
 
-/// The size above which the direct release unit lowers in partitions
-/// ([`hirsel_llvm_lazy::core::partition_instructions`]), or a test's.
 pub(super) fn partition_bound(packed: bool) -> usize {
     #[cfg(any(test, feature = "native-test-fixtures"))]
     if let Some(bound) = RELEASE_PARTITION.get() {
@@ -185,9 +177,6 @@ mod tests {
     #[test]
     fn program_workers_reserve_memory_for_sibling_llvm_pipelines() {
         let left = (2048 - 850) << 20;
-        // A 2 GiB Actor with 850 MiB already committed can run two
-        // pipelines, with one extra codegen worker each. Both teams draw
-        // from the same headroom.
         assert_eq!(program_width(32, Some(2 << 30), Some(left)), (2, 2));
         assert_eq!(
             program_width(32, Some(2 << 30), Some(2 * PARTITION_PEAK)),
@@ -204,11 +193,6 @@ mod tests {
         );
     }
 
-    /// The platform pack under the default 4 GiB limit on 32 CPUs, with the
-    /// 370 MiB it held when the prebuild started: 8 workers at
-    /// [`PARTITION_PEAK`] took all 3.7 GiB left and LLVM failed to allocate.
-    /// (4096 - 370 - 1024) MiB / 450 MiB is 6 workers. At every width above
-    /// one, the workers' peaks and the reserve fit in what is left.
     #[test]
     fn std_module_workers_keep_the_reserve() {
         const MIB: u64 = 1 << 20;

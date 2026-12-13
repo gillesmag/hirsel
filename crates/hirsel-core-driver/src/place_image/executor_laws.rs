@@ -54,9 +54,6 @@ fn plan(kinds: &[GrantKind], granted: &[GrantKind]) -> LaunchPlan {
     }
 }
 
-/// A Place holding only grants one Execution can be given shares a pack host.
-/// Each kind the launcher keeps to one process, bound or unbound, takes the
-/// Place out of the pool; so does a Program.
 #[test]
 fn process_only_grants_select_a_dedicated_process() {
     use GrantKind::*;
@@ -160,10 +157,6 @@ fn process_only_grants_select_a_dedicated_process() {
     );
 }
 
-/// Bug law (O3, PACK-7): `check_serving_pack7` admits every row inside the serving pool's
-/// mask (`Pure`, `Metered`, `Task`, `Provider`, including Runner-only `Provider` rows) and
-/// refuses every row outside it (`Launch`, `Foreign`, `Exec`) with `NativeStop::Pack7` naming
-/// the exact row, symbol and class.
 #[test]
 fn serving_pack7_refuses_disallowed_import_rows() {
     use hirsel_core_ids::ContentHash;
@@ -252,9 +245,6 @@ fn serving_pack7_refuses_disallowed_import_rows() {
     );
 }
 
-/// Regression law (6478): the superseded 1-fn-at-a-time LLVM packed-module loop
-/// is deleted; both `Members::units` and optimised `OutputKind::Module`
-/// `emit_bound` refuse `Backend::Llvm` explicitly.
 #[test]
 fn llvm_packed_module_refuses_single_unit_loop() {
     use crate::native::{Backend, Link, NativeOptions};

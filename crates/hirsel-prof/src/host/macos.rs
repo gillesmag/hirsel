@@ -22,7 +22,6 @@ use crate::record::{CPU_CLOCK, Identity, Mapping};
 pub(crate) const TARGET: &str = "aarch64-apple-darwin";
 /// The runtime's monotonic clock on Darwin, which stamps its samples.
 pub(crate) const CLOCK: &str = "CLOCK_UPTIME_RAW";
-/// The rates the runtime's sampler accepts.
 const FREQUENCIES: std::ops::RangeInclusive<u64> = 1..=1_000_000;
 
 /// Profile a just-built Hirsel executable: its runtime samples its own
@@ -121,7 +120,6 @@ pub fn run(
             cmdline: cmdline(&path, launch.arguments)?,
             start,
             end,
-            // Records the runtime could not buffer, samples among them.
             samples_lost: observations.lost,
             freq: options.freq,
             fallback: String::new(),
@@ -157,7 +155,6 @@ pub(crate) fn monotonic_ns() -> io::Result<u64> {
     Ok(now.tv_sec as u64 * 1_000_000_000 + now.tv_nsec as u64)
 }
 
-/// The runtime samples user stacks only.
 pub(crate) fn kernel_address(_pc: u64) -> bool {
     false
 }

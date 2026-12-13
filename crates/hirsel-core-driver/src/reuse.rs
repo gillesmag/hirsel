@@ -24,7 +24,7 @@ use std::sync::{Mutex, OnceLock, RwLock};
 /// not a recorded per-body read set, because the key is computed before the body
 /// is lowered: a recorded set would have to be stored with each record and its
 /// inputs re-hashed on every lookup (a second key phase on every hit), and some
-/// forms read beyond their names (see the reuse-history-fault-1031 audit).
+/// forms read beyond their names.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct DefinitionKey {
     pub body: ContentHash,
@@ -63,7 +63,6 @@ fn body_identity(item: Item<'_>) -> ContentHash {
     )
 }
 
-/// The tokens before the function body, or the entire range for other items.
 fn header_tokens(item: Item<'_>, end: usize) -> Range<u32> {
     let mut tokens = item.range.tokens.clone();
     if matches!(
@@ -122,7 +121,6 @@ fn signature_identity(
         return shape;
     }
     let (start, stop) = (tokens.start as usize, tokens.end as usize);
-    // Parameter names are identifiers, interned by spelling in this token stream.
     for (i, token) in (start..stop).zip(&tree.tokens[start..stop]) {
         if token.kind == TokenKind::Ident
             && let Ok(binding) = bindings.binary_search_by_key(&token.symbol, |&(name, _)| name)
@@ -133,7 +131,6 @@ fn signature_identity(
     }
     bindings.sort_unstable_by_key(|&(_, i)| i);
     ContentHash::of_parts_stream("hirsel.signature-tokens.v1", |parts| {
-        // The frame holds a one-byte token kind and no spelling.
         const BINDING: [u8; 9] = [1, 0, 0, 0, 0, 0, 0, 0, TokenKind::Ident as u8];
         let mut from = start;
         for &(_, binding) in bindings.iter() {
@@ -149,10 +146,7 @@ fn signature_identity(
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Header {
-    /// The signature as readers depend on it (`signature_identity`).
     pub digest: ContentHash,
-    /// The item's source bytes from its first token to its last
-    /// (`body_identity`), the body key's `body`.
     source: ContentHash,
     // Publication preserves definition IDs, and requests append to that index.
     // Signature dependencies are already resolved by the producing request.
@@ -164,7 +158,6 @@ pub struct Header {
     pub(crate) has_body: bool,
     pub(crate) site: Site,
     pub(crate) formals: Box<[hirsel_core_syntax::Span]>,
-    /// The item's module, its file and its ordinal in that file.
     pub anchor: (ModuleId, SourceId, u32),
 }
 /// Numeric signature rows are separate from the path index. Already resolved
@@ -239,8 +232,6 @@ impl Headers {
 }
 mod lookups;
 use image::Demand;
-/// The core prelude types' definitions (`hirsel_core_front::PRELUDE`), when
-/// the index has core.
 fn prelude(index: &NameIndex) -> Vec<usize> {
     let Some(core) = index
         .symbols
@@ -260,31 +251,19 @@ pub(crate) struct Keys {
     pub(crate) headers: Headers,
     changed: Option<invalidation::Changed>,
     environments: BTreeMap<PackageId, ContentHash>,
-    // One identity digest per definition, module and package a request's keys
-    // name; see `definition_identity`, `module_identity`, `package_identity`.
     definitions: Demand<ContentHash>,
     modules: Demand<ContentHash>,
     packages: Demand<ContentHash>,
     anchors: hirsel_core_ids::published::Map<crate::ItemAt, DefPath>,
-    // One closure hash per own definition, memoised across the bodies of a request.
     closures: RwLock<Vec<Option<ContentHash>>>,
-    // `closure`'s traversal state, emptied by each traversal and kept for the next.
     walk: Mutex<Walk>,
-    // Contextual constructor candidates in index order, per (module, name).
     constructors:
         Mutex<rustc_hash::FxHashMap<(u32, Symbol, Option<ModuleId>, bool), Arc<[DefinitionId]>>>,
-    // The core prelude types every body's signatures read
-    // (`hirsel_core_front::PRELUDE`), and their closures' hash once per request.
     prelude: Vec<usize>,
     prelude_closure: OnceLock<ContentHash>,
-    // The prelude's closures with std's structural codec makers', once per
-    // request (`Keys::prelude_reads`).
     prelude_reads: OnceLock<ContentHash>,
-    /// The forms whose lowering reads a program input beyond their names
-    /// (see `DefinitionKey`), by definition, as the index holds them.
     forms: Vec<(DefinitionId, usize)>,
     siblings: Vec<Siblings>,
-    /// `forms`' definitions as a bit set, tested for every name of every body.
     form_bits: Vec<u64>,
 }
 
@@ -296,8 +275,6 @@ pub(super) struct BodyKeyScratch {
     encoded: Vec<u8>,
     lookups: lookups::LookupRows,
 }
-/// `Keys::closure`'s traversal: visit order and low link per node, the node
-/// stack, the frames, and the component being hashed.
 #[derive(Default)]
 struct Walk {
     order: rustc_hash::FxHashMap<usize, (u32, u32)>,
@@ -306,7 +283,6 @@ struct Walk {
     rows: Vec<(ContentHash, ContentHash)>,
     successors: Vec<ContentHash>,
 }
-/// Marks definition IDs for the body whose signature reads are being collected.
 #[derive(Default)]
 struct SignatureReads {
     stamps: Vec<u8>,
@@ -327,15 +303,11 @@ impl SignatureReads {
     }
 }
 
-/// What a form's lowering reads beyond its names.
-/// One `hirsel_core_front::SIBLING_READS` callee: its row, its package's root
-/// module, and the hash of the read closures once a body names the callee.
 struct Siblings {
     row: usize,
     root: ModuleId,
     hash: OnceLock<ContentHash>,
 }
-/// Each core operation whose lowering resolves sibling definitions.
 fn forms(index: &NameIndex) -> (Vec<(DefinitionId, usize)>, Vec<Siblings>) {
     let (mut forms, mut siblings) = (vec![], vec![]);
     for (row, &(package, module, name, _)) in hirsel_core_front::SIBLING_READS.iter().enumerate() {
@@ -540,8 +512,6 @@ impl Keys {
             ))
         })
     }
-    /// A definition's identity: its canonical path, under its own domain so
-    /// no module or package identity can share an input with it.
     fn definition_identity(&self, index: &NameIndex, id: DefinitionId) -> io::Result<ContentHash> {
         self.definitions.get_or_try_init(id.0 as u64, || {
             self.hash_encoded(
@@ -569,7 +539,6 @@ impl Keys {
             self.hash_encoded("hirsel.key-identity.package.v1", &package)
         })
     }
-    /// A module's contextual constructor candidates for `name`, in index order.
     fn constructors(
         &self,
         index: &NameIndex,
@@ -592,8 +561,6 @@ impl Keys {
             .or_insert(ids)
             .clone()
     }
-    /// The anchor of each item a body's head may name, for
-    /// [`crate::body_pool::capture_anchors`].
     pub(crate) fn anchors(&self) -> &hirsel_core_ids::published::Map<crate::ItemAt, DefPath> {
         &self.anchors
     }
@@ -604,8 +571,6 @@ impl Keys {
             crate::bind(site, h.anchor);
         }
     }
-    /// A closure already known: hashed earlier in this request, or sealed in
-    /// the image this request's prefix comes from.
     #[inline]
     fn known(&self, id: usize) -> Option<ContentHash> {
         let base = self.headers.closures.len();
@@ -768,7 +733,6 @@ impl Keys {
         let makers: Vec<_> = codec_reads(index)
             .map(|id| id.map(|id| self.closure(index, id.0 as usize)).transpose())
             .collect::<io::Result<_>>()?;
-        // Without std the component is the prelude's own hash.
         let hash = match makers.is_empty() {
             true => prelude,
             false => ContentHash::of_parts(
@@ -778,8 +742,6 @@ impl Keys {
         };
         Ok(*self.prelude_reads.get_or_init(|| hash))
     }
-    /// A body's own item source digest (`body_identity`): the one input of
-    /// its key that a recorded key under the same shape is checked against.
     pub fn body_source(
         &self,
         index: &NameIndex,
@@ -825,7 +787,6 @@ impl Keys {
             &mut scratch.reads,
             &mut scratch.pending,
         );
-        // The forms among the definitions the body names.
         let mut named = vec![];
         let signatures = {
             hirsel_core_ids::cost_scope!("key work", "signature closure");
@@ -886,9 +847,6 @@ impl Keys {
             hirsel_core_ids::cost_scope!("key work", "lookup rows");
             self.lookups(index, module, resolution, &mut scratch.lookups, tests)?
         };
-        // Program inputs a body's lowering reads beyond its resolved names'
-        // closures, each keyed only for the bodies that name the form that
-        // reads it.
         let mut siblings = vec![];
         if !named.is_empty() {
             for &(id, sibling) in &self.forms {
@@ -911,7 +869,6 @@ impl Keys {
             } else {
                 *environment
             },
-            // One callee's hash is its own; several are hashed together.
             siblings: match siblings[..] {
                 [] => None,
                 [one] => Some(one),
@@ -922,9 +879,6 @@ impl Keys {
             },
         })
     }
-    /// The closures of the items lowering builds beside a
-    /// `hirsel_core_front::SIBLING_READS` callee (`Keys::siblings[k]`), each
-    /// or its absence, once per request.
     fn sibling_reads(&self, index: &NameIndex, k: usize) -> io::Result<ContentHash> {
         let siblings = &self.siblings[k];
         if let Some(hash) = siblings.hash.get() {
@@ -941,8 +895,6 @@ impl Keys {
         Ok(*siblings.hash.get_or_init(|| hash))
     }
 }
-/// The item-relative end of the header: a function's body block start, else
-/// the item's end. Node spans are item-relative.
 fn header_end(item: Item<'_>) -> usize {
     if !matches!(
         item.tree.node(item.root).kind,
