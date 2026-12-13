@@ -129,11 +129,43 @@ static int valid_scalar_bits(word code, word bits, unsigned *size) {
     return 0;
 }
 
+// The arrays and variant cases being encoded. An array resumes at its next
+// element; a case pads to its packed size. Both continue at `after` with the
+// enclosing `src`. A case's `count` is its packed size from `start`. No
+// encoding calls out, so one stack serves every encoding.
+static struct {
+    word array, after, body, index, count, off, stride;
+    addr src, start;
+} writer_plain_stack[WRITER_TABLE_DEPTH];
+
 static int writer_encode_plain(addr table, word pc, addr src, addr *dst) {
+    unsigned depth = 0;
     for (;;) {
         word op = load(table + pc * 8, 8);
-        if (op == 0) return 1;
-        if (op == 1) {
+        if (op == 0) {
+            if (!depth) return 1;
+            unsigned top = depth - 1;
+            if (writer_plain_stack[top].array) {
+                word i = writer_plain_stack[top].index + 1;
+                if (i < writer_plain_stack[top].count) {
+                    writer_plain_stack[top].index = i;
+                    src = writer_plain_stack[top].src +
+                          (addr)(writer_plain_stack[top].off + i * writer_plain_stack[top].stride);
+                    pc = writer_plain_stack[top].body;
+                    continue;
+                }
+            } else {
+                addr end = writer_plain_stack[top].start + (addr)writer_plain_stack[top].count;
+                if (*dst > end) return 0;
+                while (*dst < end) {
+                    store(*dst, 0, 1);
+                    *dst += 1;
+                }
+            }
+            src = writer_plain_stack[top].src;
+            pc = writer_plain_stack[top].after;
+            depth = top;
+        } else if (op == 1) {
             word code = load(table + (pc + 1) * 8, 8);
             word off = load(table + (pc + 2) * 8, 8);
             unsigned sz = 0;
@@ -150,11 +182,20 @@ static int writer_encode_plain(addr table, word pc, addr src, addr *dst) {
             word stride = load(table + (pc + 3) * 8, 8);
             word body_words = load(table + (pc + 4) * 8, 8);
             word body_pc = pc + 5;
-            for (word i = 0; i < count; ++i) {
-                if (!writer_encode_plain(table, body_pc, src + (addr)(off + i * stride), dst))
-                    return 0;
-            }
             pc = body_pc + body_words;
+            if (!count) continue;
+            if (depth == WRITER_TABLE_DEPTH) return 0;
+            writer_plain_stack[depth].array = 1;
+            writer_plain_stack[depth].after = pc;
+            writer_plain_stack[depth].body = body_pc;
+            writer_plain_stack[depth].index = 0;
+            writer_plain_stack[depth].count = count;
+            writer_plain_stack[depth].off = off;
+            writer_plain_stack[depth].stride = stride;
+            writer_plain_stack[depth].src = src;
+            ++depth;
+            src += (addr)off;
+            pc = body_pc;
         } else if (op == 3) {
             word packed = load(table + (pc + 1) * 8, 8);
             word off = load(table + (pc + 2) * 8, 8);
@@ -187,16 +228,17 @@ static int writer_encode_plain(addr table, word pc, addr src, addr *dst) {
                 if (i == c) chosen_pc = body_pc;
                 body_pc += blen;
             }
-            addr start = *dst;
+            if (depth == WRITER_TABLE_DEPTH) return 0;
+            writer_plain_stack[depth].array = 0;
+            writer_plain_stack[depth].after = body_pc;
+            writer_plain_stack[depth].count = packed;
+            writer_plain_stack[depth].src = src;
+            writer_plain_stack[depth].start = *dst;
+            ++depth;
             store(*dst, c, 8);
             *dst += 8;
-            if (!writer_encode_plain(table, chosen_pc, base, dst)) return 0;
-            if (*dst > start + (addr)packed) return 0;
-            while (*dst < start + (addr)packed) {
-                store(*dst, 0, 1);
-                *dst += 1;
-            }
-            pc = body_pc;
+            src = base;
+            pc = chosen_pc;
         } else {
             return 0;
         }

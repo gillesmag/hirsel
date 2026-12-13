@@ -434,22 +434,15 @@ static int writer_advance(word *at, word end, word bytes) {
     return 1;
 }
 
-static int writer_skip(addr table, word node, word width, addr data, word *at, word end) {
-    addr p = table + 8 * node;
-    word kind = load(p, 8), start = *at;
+// Levels of the explicit stacks that walk a writer table without recursing: a
+// table nests one level per by-value type level, and the checker refuses a
+// declaration whose types nest past hirsel_core_front::TYPE_DEPTH.
+#define WRITER_TABLE_DEPTH 256
+
+// One extent entry with no inline cases: fixed, counted, sequence or indexed.
+static int writer_skip_leaf(addr p, word kind, word width, addr data, word *at, word end) {
+    word start = *at;
     if (kind == 0) return writer_advance(at, end, load(p + 8, 8));
-    if (kind == 4) {
-        word tag = load(p + 8, 8);
-        if (!writer_advance(at, end, tag)) return 0;
-        word which = tag ? load(data + start, tag) : 0;
-        if (which >= load(p + 16, 8)) return 0;
-        addr fields = table + 8 * load(p + 24 + which * 8, 8);
-        word count = load(fields, 8);
-        for (word i = 0; i < count; ++i) {
-            if (!writer_skip(table, load(fields + 8 + i * 8, 8), width, data, at, end)) return 0;
-        }
-        return 1;
-    }
     if (!writer_advance(at, end, width)) return 0;
     word count = load(data + start, width);
     if (kind == 1) {
@@ -461,6 +454,43 @@ static int writer_skip(addr table, word node, word width, addr data, word *at, w
     word second = *at;
     if (!writer_advance(at, end, width) || !writer_advance(at, end, load(data + second, width))) return 0;
     return kind == 2 || (count <= UINT64_MAX / width && writer_advance(at, end, count * width));
+}
+
+// The inline cases being walked and the next field of each. No skip calls out,
+// so one stack serves every skip.
+static struct {
+    addr fields;
+    word next;
+} writer_skip_stack[WRITER_TABLE_DEPTH];
+
+static int writer_skip(addr table, word node, word width, addr data, word *at, word end) {
+    unsigned depth = 0;
+    for (;;) {
+        addr p = table + 8 * node;
+        word kind = load(p, 8);
+        if (kind == 4) {
+            word tag = load(p + 8, 8), start = *at;
+            if (!writer_advance(at, end, tag)) return 0;
+            word which = tag ? load(data + start, tag) : 0;
+            if (which >= load(p + 16, 8) || depth == WRITER_TABLE_DEPTH) return 0;
+            writer_skip_stack[depth].fields = table + 8 * load(p + 24 + which * 8, 8);
+            writer_skip_stack[depth].next = 0;
+            ++depth;
+        } else if (!writer_skip_leaf(p, kind, width, data, at, end)) {
+            return 0;
+        }
+        for (;;) {
+            if (!depth) return 1;
+            addr fields = writer_skip_stack[depth - 1].fields;
+            word next = writer_skip_stack[depth - 1].next;
+            if (next < load(fields, 8)) {
+                writer_skip_stack[depth - 1].next = next + 1;
+                node = load(fields + 8 + next * 8, 8);
+                break;
+            }
+            --depth;
+        }
+    }
 }
 
 uint32_t hirsel_rt_writer_close_sequence(addr frame, addr fit, addr id, addr offset, addr table, word site) {
