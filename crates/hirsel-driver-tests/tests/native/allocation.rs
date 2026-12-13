@@ -81,6 +81,15 @@ fn core_operations(backend: Backend) {
             (1_048_576, 1 << 9),
             0,
         ),
+        // MEM-24: provide cells charged to a helper Unit's root limit must be
+        // withdrawn and refunded when that Unit ends, not pinned into its owner's
+        // run_grants across repeated stopped lives.
+        (
+            "helper unit root provide cells refund on exit",
+            "fn inner(take n:u64) -> u64 { let (_c, take hand) = provide.clock(0u64, 0u64); drop(take hand); n + 1u64 }\nfn outer(take tasks:Tasks) -> u64 waits { let (_net, take served) = provide.net(bytes 65536); let h = result.unwrap(task.spawn_unit(tasks, bytes 65536, 7u64, inner)); let got = result.unwrap(task.join(take h)); drop(take served); got }\nfn room() -> u64 { let attempt = isolate(fn() { let (tx,rx): (Sender[u64], Receiver[u64]) = channel.new(18446744073709551615u64); let _ = take tx; let _ = take rx; }); let Ok(Error(take causes)) = take attempt else { return 0u64 }; for c in causes { return match c.kind { Capacity(k) => k.available, _ => 0u64 } }; 0u64 }\npub fn main(tasks:Tasks) -> Result[(), Exit] waits { let h0 = result.unwrap(task.spawn_unit(tasks, bytes 262144, tasks, outer)); if result.unwrap(task.join(take h0)) != 8u64 { return Error(Exit(status:1)) }; let before = room(); let mut i: u64 = 0u64; while i < 4u64 { let h = result.unwrap(task.spawn_unit(tasks, bytes 262144, tasks, outer)); if result.unwrap(task.join(take h)) != 8u64 { return Error(Exit(status:2)) }; i = i + 1u64 }; if room() == before { Ok(()) } else { Error(Exit(status:3)) } }",
+            (1_048_576, 1 << 9),
+            0,
+        ),
     ];
     let mut cases: Vec<_> = cases
         .into_iter()

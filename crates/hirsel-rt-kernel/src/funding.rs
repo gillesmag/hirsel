@@ -862,6 +862,9 @@ impl Drop for Funding {
     fn drop(&mut self) {
         let domain = self.payer.get().slot().domain;
         let d = self.payer.get().domain();
+        if d.handles.get() == 1 {
+            self.withdraw_root_cells();
+        }
         d.handles.set(d.handles.get() - 1);
         if d.handles.get() != 0 {
             if !d.compact() {

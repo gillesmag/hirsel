@@ -624,6 +624,9 @@ fn helper_end(
             .map(|charges| *charges)
             .unwrap_or_default();
         let survivors = kept.drain_survivors();
+        // MEM-24: withdraw provide cells charged to this helper's root limit
+        // before sampling `usage()` and `run_owned()` for hand-over to the owner.
+        context.current.withdraw_root_cells();
         let payer = context.current.payer();
         // What the limit holds before the hand-over refunds: replay must hold
         // the same (recording.md, helper `END`).

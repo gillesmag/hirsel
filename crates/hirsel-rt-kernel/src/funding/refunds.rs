@@ -945,4 +945,43 @@ impl Funding {
                 && (*payer.local()).available == (*payer.links()).live.capacity
         }
     }
+
+    /// MEM-24: withdraw any provide cells charged to a Unit's root limit when
+    /// the Unit ends, applying their refunds to the root record before its
+    /// remaining `run_owned()` and `usage()` are read.
+    #[cold]
+    pub fn withdraw_root_cells(&self) {
+        let payer = self.payer.get().canonical();
+        let d = payer.domain();
+        if d.compact() {
+            return;
+        }
+        // SAFETY: `d` is expanded and the ending Unit owns its root exclusively.
+        if !unsafe { payer.slot().state_expanded().has_cells.replace(false) } {
+            return;
+        }
+        if crate::cell::withdraw_limit(payer.address()) {
+            // SAFETY: the ending Unit exclusively owns `remote` and `forest`.
+            let remote = unsafe { &mut *d.remote() };
+            let f = payer.forest();
+            remote.route_unassigned();
+            while let Some(slot) = remote.pop(None) {
+                let target = Payer(slot);
+                let slot = target.slot();
+                if let Some(handover) = slot.state().handover.take() {
+                    (handover.settle)(f, remote, target, handover.unused);
+                }
+                let bytes = slot.state().pending.replace(0);
+                let zeros = slot.state().pending_zeros.replace(0);
+                if bytes != 0 {
+                    f.refund(target, bytes);
+                }
+                for _ in 0..zeros {
+                    f.refund(target, 0);
+                }
+            }
+            d.mail.publish_pending(&d.pending, remote.pending());
+            remote.reap(d);
+        }
+    }
 }
