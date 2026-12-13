@@ -139,21 +139,9 @@ first_red = "f27d4d58"
 
 # Sentinel cycle 18944b78 triage (lane 5503). Classified from the fa62c787 chunk logs; see the ticket.
 
-# Passed at fa62c787 (intermittent, or fixed by a commit not named).
-# Passed at fa62c787 (intermittent, or fixed by a commit not named).
-[reds."//:cli-native-openat2.native.tests.dev_laws.place_starter.workspace_serves_edits_and_restarts"]
-ticket = "orchestrators/verification/SENTINEL-REDS-18944B78.md#compiler-dev-first-release"
-owner = "Compiler"
-first_red = "c22dad01cf66"
-
 [reds."//:hirsel-driver-tests-test-native_laws-shard-7"]
 # store_recovery::allocation_sweep: the recovery worker returns an unexpected
 # Capacity cause at mode 0, ordinal 80 after all package refusal checks pass.
 ticket = "designs-20261212/TESTSMASH-COVERAGE-KNOWN-REDS-20261212.md#line-236-failure-inventory"
 owner = "S&R"
-first_red = "c22dad01cf66"
-
-[reds."//:hirsel-cli-unittest-openat2.native.tests.dev_laws.place_starter.workspace_serves_edits_and_restarts"]
-ticket = "orchestrators/verification/SENTINEL-REDS-18944B78.md#unclassified-no-log"
-owner = "Compiler"
 first_red = "c22dad01cf66"

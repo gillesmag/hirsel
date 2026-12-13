@@ -228,6 +228,7 @@ type HeadHttp[A: send]: send {
 type HttpSource[A: send]: send {
     raw: std.router.Builder[std.http.PlannedState[HttpShared[A], HttpContext[A]]],
     managed: List[HttpHandlerRoute[A]],
+    configured_key_max: u64,
     fallback: Option[HttpFallback],
     http: std.http.Config,
     err: Stderr,
@@ -402,6 +403,31 @@ type ServeHttp[A: send]: send {
     ops: PlaceHttpOps[A],
 }
 
+// These callers stay with the front across generations. Only keys named by
+// their routes or service policies can reach the relay through them.
+fn configured_relay_key_max[A: send](
+    managed: List[HttpHandlerRoute[A]],
+    services: Services[A],
+) -> u64 {
+    let mut maximum = 0u64
+    for route in managed {
+        for key in route.calls {
+            maximum = order.max(maximum, list.len(key))
+        }
+    }
+    for policy in services.policies {
+        for callee in policy.callees {
+            maximum = order.max(maximum, list.len(callee.key))
+        }
+    }
+    for worker in services.workers {
+        for callee in worker.policy.callees {
+            maximum = order.max(maximum, list.len(callee.key))
+        }
+    }
+    maximum
+}
+
 fn split_place_http_parts[A: send](
     take app: PlaceHttpParts[A],
     take funds: HttpFunding,
@@ -441,10 +467,12 @@ fn split_place_http_parts[A: send](
         direct: funds.direct,
     )
     let serve_fallback = clone(fallback)
+    let configured_key_max = configured_relay_key_max(managed, services)
     let head = HeadHttp(
         source: HttpSource(
             raw: take raw,
             managed: take managed,
+            configured_key_max,
             fallback: take fallback,
             http: clone(http),
             err,
@@ -829,11 +857,11 @@ fn place_http_sizing[A: send](
     }
     let sessions = quote_place_http_sessions(source.admission) ?=> hosting_shortage
     let mut reply_max = http_reg_template_reply_max(reg)
-    let mut relay_key = http_reg_relay_key_max(reg)
+    let mut relay_key = http_reg_relay_key_max(reg, source.configured_key_max)
     if let Some(earlier) = previous {
+        relay_key = order.max(relay_key, http_stream_key_max(earlier.bindings))
         for entry in earlier.exported {
             reply_max = order.max(reply_max, entry.described.reply_max)
-            relay_key = order.max(relay_key, entry_key_bytes(entry.described.identity))
         }
     }
     let Some(

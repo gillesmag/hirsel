@@ -13,6 +13,7 @@ use std::io::{self, BufRead, BufReader, Write};
 use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Stdio};
 use std::time::Duration;
@@ -95,7 +96,10 @@ impl LocalBucketProcess {
         let requested = persisted.unwrap_or(profile.port);
         let bin = std::path::absolute(bin)?;
         let mut cmd = local_bucket_command(&bin);
-        cmd.current_dir(bucket_dir)
+        // Keep terminal signals to the supervisor from stopping storage
+        // before the Places that use it have drained.
+        cmd.process_group(0)
+            .current_dir(bucket_dir)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit());

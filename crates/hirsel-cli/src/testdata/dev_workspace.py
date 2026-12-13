@@ -372,16 +372,28 @@ def exercise(cli, host, root):
         until(lambda e: is_state(e, "arena", "Activated") and e["operation"] != "1")
         assert b'update_note' in ts.read_bytes() and before != ts.read_bytes()
         assert swift.stat().st_mtime_ns == stamp
-        assert all(e["operation"] in (None, "1") for e in events if
-                   e["subject"].get("place") in ("lobby", "studio"))
+        # Lifecycle events omit operation. Each untouched member must still
+        # have exactly its initial build among the operation-bearing events.
+        for name in ("lobby", "studio"):
+            assert {e["operation"] for e in events if e["subject"].get("place") == name
+                    and "operation" in e} == {"1"}
         swift_source = root / "sdk/Lobby/Sources/Lobby/Place.swift"
         prior_swift = swift_source.read_bytes()
         lobby_source = root / "lobby/main.hirsel"
-        lobby_source.write_text(lobby_source.read_text().replace("write_note", "record_note"))
+        # Grow a wire-only key by more than one allocation word. Neither edit
+        # changes the fallback HTTP front or needs a new serving process.
+        lobby_source.write_text(lobby_source.read_text().replace("write_note", "record_note_from_lobby"))
         ts_stamp = ts.stat().st_mtime_ns
         until(lambda e: is_state(e, "lobby", "Activated") and e["operation"] != "1")
         assert prior_swift != swift_source.read_bytes()
         assert ts.stat().st_mtime_ns == ts_stamp
+        for name in ("arena", "lobby"):
+            edited = ready()[name]
+            assert edited["generation"] != places[name]["generation"]
+            assert edited["listen"] == places[name]["listen"]
+            if sys.platform == "linux":
+                assert edited["pid"] == places[name]["pid"]
+            assert b"<title>Hirsel Place</title>" in body(edited)
         prior = ready()["lobby"]
         if sys.platform == "linux":
             status = Path(f"/proc/{prior['pid']}/status").read_text().splitlines()

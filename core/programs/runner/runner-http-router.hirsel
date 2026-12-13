@@ -289,14 +289,21 @@ fn http_reg_template_reply_max(r: HttpRegData) -> u64 {
     maximum
 }
 
-fn http_reg_relay_key_max(r: HttpRegData) -> u64 {
+// A generated transaction sends its entry key, including on a retired stream
+// alias. Reads and subscriptions never post to the transaction relay.
+fn http_stream_key_max(bindings: List[HttpDescribe]) -> u64 {
     let mut maximum = 0u64
-    for row in r.rows {
-        maximum = order.max(maximum, list.len(row.key))
+    for saved in bindings {
+        if saved.binding.mode == Stream {
+            maximum = order.max(maximum, list.len(saved.binding.entry))
+        }
     }
-    for (key, _) in r.gone {
-        maximum = order.max(maximum, list.len(key))
-    }
+    maximum
+}
+
+fn http_reg_relay_key_max(r: HttpRegData, configured: u64) -> u64 {
+    let mut maximum = order.max(configured, http_stream_key_max(r.bindings))
+    // Keyed requests send the operation name.
     for (key, _) in r.keyed {
         maximum = order.max(maximum, list.len(key))
     }
