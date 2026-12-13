@@ -80,7 +80,7 @@ impl<'a, 'p> Proof<'a, 'p> {
         }
         crate::instance_walk::collect_instances(
             roots,
-            crate::InstanceLimit::fixed(crate::native::DEFAULT_INSTANCE_LIMIT),
+            crate::InstanceLimit::fixed(crate::instance_walk::DEFAULT_INSTANCE_LIMIT),
             |id| {
                 let chain = crate::unsupported_reach::chain(&parents, id);
                 let children = self.expand(id, &chain).map_err(|refused| {
@@ -187,7 +187,7 @@ impl<'a, 'p> Proof<'a, 'p> {
             slots: made.code.slots.iter().map(|s| s.identity(module)).collect(),
             values: constants.iter().map(|(_, hash)| *hash).collect(),
         };
-        let hash = crate::native::key(
+        let hash = hirsel_core_ids::encoding::key(
             "hirsel.compute.body.v1",
             &(row.body, &children, constants, &row.slots),
         )

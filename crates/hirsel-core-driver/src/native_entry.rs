@@ -830,7 +830,7 @@ impl Plan<'_> {
             .iter()
             .map(|p| (p.kind() as u8, p.index, p.name.as_str()))
             .collect();
-        crate::native::key(
+        hirsel_core_ids::encoding::key(
             "hirsel.mod-entry-signature.v1",
             &(self.layout, self.exit_offset, parameters),
         )

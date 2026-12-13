@@ -51,7 +51,7 @@ pub(crate) fn key(
     derive: Option<&Derive>,
 ) -> io::Result<ContentHash> {
     let style = derive.map(|d| (&d.codec, &d.package, &d.path));
-    crate::native::key("hirsel.parse-cache.v2", &(hash, mode, style))
+    hirsel_core_ids::encoding::key("hirsel.parse-cache.v2", &(hash, mode, style))
 }
 
 struct Pending {

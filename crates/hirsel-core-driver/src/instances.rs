@@ -215,7 +215,7 @@ impl std::error::Error for InstanceStop {
         }
     }
 }
-pub use crate::instance_walk::{InstanceLimit, collect_instances};
+pub use crate::instance_walk::{DEFAULT_INSTANCE_LIMIT, InstanceLimit, collect_instances};
 /// Per-build instances retain their materialized modules for native emission.
 /// Nongeneric bodies keep the already-published module by reference. A walk
 /// over instance records (`Records`) materialises only its misses unless the

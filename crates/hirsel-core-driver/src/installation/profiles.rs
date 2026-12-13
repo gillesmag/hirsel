@@ -165,7 +165,7 @@ impl Installed {
             }
             let reached = crate::instance_walk::collect_instances(
                 [root_id],
-                crate::InstanceLimit::fixed(crate::native::DEFAULT_INSTANCE_LIMIT),
+                crate::InstanceLimit::fixed(crate::instance_walk::DEFAULT_INSTANCE_LIMIT),
                 |id| {
                     let stopped = || InstanceStop::Incomplete {
                         definition: id.definition.clone(),
@@ -180,7 +180,7 @@ impl Installed {
                     let mut set = InstanceSet::compact().for_target(Some(target));
                     let step = reader.instance_step(
                         id,
-                        crate::InstanceLimit::fixed(crate::native::DEFAULT_INSTANCE_LIMIT),
+                        crate::InstanceLimit::fixed(crate::instance_walk::DEFAULT_INSTANCE_LIMIT),
                         &mut set,
                         None,
                         &mut resolver,

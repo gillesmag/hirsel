@@ -34,7 +34,7 @@ pub(super) fn link(
         .units(
             roots.iter().cloned(),
             hirsel_core_driver::InstanceLimit::fixed(
-                hirsel_core_driver::native::DEFAULT_INSTANCE_LIMIT,
+                hirsel_core_driver::DEFAULT_INSTANCE_LIMIT,
             ),
         )
         .map_err(|error| error.to_string())?;

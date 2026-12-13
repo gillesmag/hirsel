@@ -381,7 +381,7 @@ impl CheckProduct {
                 self.reachable_inner(entry, limit, None, None, Some(target), td)
             });
         }
-        let key = crate::native::key(
+        let key = hirsel_core_ids::encoding::key(
             "hirsel.recipe-reach.v1",
             &(
                 self.environment,
@@ -951,9 +951,11 @@ impl CheckProduct {
 }
 
 /// The target a native build retains code for (PROG-10).
+pub const TARGET: &str = "x86_64-unknown-linux-gnu";
+
 /// The target a build without `--target`, and an in-process evaluation, retains code for.
 pub fn default_target() -> hirsel_core_layout::Target {
-    hirsel_core_layout::Target::from_triple(crate::native::TARGET).expect("a supported target")
+    hirsel_core_layout::Target::from_triple(crate::reachability::TARGET).expect("a supported target")
 }
 pub(crate) fn build_target(options: &NativeOptions) -> io::Result<hirsel_core_layout::Target> {
     hirsel_core_layout::Target::from_triple(&options.target).ok_or_else(|| {

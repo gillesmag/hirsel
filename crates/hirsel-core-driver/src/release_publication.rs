@@ -495,7 +495,7 @@ impl CheckProduct {
                     let target = hirsel_core_layout::Target::from_triple(&options.target);
                     let retain = crate::working_sets::retaining();
                     let replay_slot = if retain {
-                        let key = crate::native::key(
+                        let key = hirsel_core_ids::encoding::key(
                             "hirsel.replay-walk.v1",
                             &(
                                 self.environment,

@@ -74,7 +74,7 @@ pub fn prepare<'m>(
     prepare_inputs(modules, reached, entry, limit, |instance| {
         let body = materialized.get(instance);
         let product = body.product.as_ref();
-        let owner = crate::native::key("hirsel.callable-owner.v1", &product.map(|p| &p.key))?;
+        let owner = hirsel_core_ids::encoding::key("hirsel.callable-owner.v1", &product.map(|p| &p.key))?;
         Ok((
             body.function,
             owner,
@@ -294,7 +294,7 @@ impl Work<'_, '_> {
         strict: bool,
     ) -> Result<Option<Target>, NativeStop> {
         let instance = self.instance(base);
-        let hash = crate::native::key(
+        let hash = hirsel_core_ids::encoding::key(
             "hirsel.callable-code.v2",
             &Variant {
                 base: &instance,

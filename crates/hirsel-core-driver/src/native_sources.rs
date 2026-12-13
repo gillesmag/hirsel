@@ -292,7 +292,7 @@ pub(crate) fn files_digest(product: &CheckProduct) -> io::Result<ContentHash> {
         .iter()
         .map(|f| (f.file, f.module, &f.logical, f.source))
         .collect();
-    crate::native::key("hirsel.core-reach-files.v2", &files)
+    hirsel_core_ids::encoding::key("hirsel.core-reach-files.v2", &files)
 }
 
 /// The digest of the source map `source_map(rows)` builds: each item's path,
@@ -317,7 +317,7 @@ pub fn sources_digest(product: &CheckProduct, rows: &[SourceRow<'_>]) -> io::Res
         .iter()
         .map(|r| (r.path, r.source, r.file_offset))
         .collect();
-    crate::native::key(
+    hirsel_core_ids::encoding::key(
         "hirsel.core-source-map.v3",
         &(rows, files.into_iter().collect::<Vec<_>>()),
     )

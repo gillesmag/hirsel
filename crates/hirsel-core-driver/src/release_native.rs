@@ -236,7 +236,7 @@ fn emit_release_image(
         contained,
     )?;
     let facts_key = if options.capture {
-        crate::native::key(
+        hirsel_core_ids::encoding::key(
             "hirsel.native-program-facts.v2",
             &(facts_key, hirsel_core_ir::capture::KEY_TAG),
         )?
@@ -305,7 +305,7 @@ fn emit_release_image(
     let generation = Generation {
         generator: &generator,
         coverage: (fragment.as_ref())
-            .map(|f| crate::native::key("hirsel.core-release-part-coverage.v1", f))
+            .map(|f| hirsel_core_ids::encoding::key("hirsel.core-release-part-coverage.v1", f))
             .transpose()?,
         fragment,
         shared,
@@ -341,7 +341,7 @@ fn emit_release_image(
                 partition
                     .key
                     .map(|input| {
-                        crate::native::key(
+                        hirsel_core_ids::encoding::key(
                             "hirsel.core-release-partition.v6",
                             &(
                                 &generator,

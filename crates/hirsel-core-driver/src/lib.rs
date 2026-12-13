@@ -80,7 +80,7 @@ pub use diagnostics::*;
 pub use hirsel_core_layout::OutputKind;
 use hirsel_meter as meter;
 pub use image::{CoreImage, LibraryInput};
-pub use instances::{InstanceLimit, InstanceStop, Units, collect_instances};
+pub use instances::{DEFAULT_INSTANCE_LIMIT, InstanceLimit, InstanceStop, Units, collect_instances};
 pub use native::recipe_build::{AssemblyRecord, Publication};
 pub use native::{
     Backend, BuildProduct, Link, NativeOptions, NativeStop, ObjectProduct, ReplayPlan,
@@ -380,7 +380,7 @@ impl Driver {
         // final interner, independently of the file-local parse identities.
         let symbol_assignment = (resident_parse || dev.is_some())
             .then(|| {
-                native::key(
+                hirsel_core_ids::encoding::key(
                     "hirsel.resident-symbols.v2",
                     &(
                         image.as_ref().map(|i| i.identity),

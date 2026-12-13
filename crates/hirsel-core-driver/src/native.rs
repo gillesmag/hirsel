@@ -55,7 +55,6 @@ pub use options::BuildProduct;
 pub use options::{EntryProvider, Link, NativeOptions, ReplayPlan, placement};
 pub use staged::{StagedObjectBuild, StagedObjects};
 
-pub const TARGET: &str = "x86_64-unknown-linux-gnu";
 
 #[cfg(any(test, feature = "native-test-fixtures"))]
 std::thread_local! {
@@ -104,8 +103,6 @@ impl std::str::FromStr for Backend {
         }
     }
 }
-pub const DEFAULT_INSTANCE_LIMIT: usize =
-    hirsel_config_schema::launch::DEFAULT_NATIVE_INSTANCE_LIMIT as usize;
 
 pub use stop::NativeStop;
 /// The libLLVM an LLVM object's key takes (`tool_inputs::llvm_library`):

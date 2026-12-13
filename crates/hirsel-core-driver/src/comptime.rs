@@ -174,7 +174,7 @@ impl CheckProduct {
         // An initializer's walk has a fixed limit: no build setting changes it.
         let reached = match self.instances_into(
             [root.clone()],
-            crate::InstanceLimit::fixed(crate::native::DEFAULT_INSTANCE_LIMIT),
+            crate::InstanceLimit::fixed(crate::instance_walk::DEFAULT_INSTANCE_LIMIT),
             &mut set,
         ) {
             Ok(reached) => reached,
@@ -214,7 +214,7 @@ impl CheckProduct {
             && self
                 .bind_foreign_addresses(
                     &mut set,
-                    crate::InstanceLimit::fixed(crate::native::DEFAULT_INSTANCE_LIMIT),
+                    crate::InstanceLimit::fixed(crate::instance_walk::DEFAULT_INSTANCE_LIMIT),
                 )
                 .is_err()
         {

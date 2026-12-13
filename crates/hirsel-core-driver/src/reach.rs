@@ -775,7 +775,7 @@ pub(crate) fn selection(
     let Some((decl, test)) = decl else {
         return Ok(None);
     };
-    crate::native::key(
+    hirsel_core_ids::encoding::key(
         "hirsel.core-reach.v8",
         &(
             records.digest,

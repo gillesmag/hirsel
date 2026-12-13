@@ -244,7 +244,7 @@ impl CheckProduct {
         let reached = self
             .instances_into(
                 [root.clone()],
-                crate::InstanceLimit::fixed(crate::native::DEFAULT_INSTANCE_LIMIT),
+                crate::InstanceLimit::fixed(crate::instance_walk::DEFAULT_INSTANCE_LIMIT),
                 &mut set,
             )
             .map_err(|stop| Refused::Elsewhere(format!("{stop:?}")))?;
@@ -252,7 +252,7 @@ impl CheckProduct {
             && self
                 .bind_foreign_addresses(
                     &mut set,
-                    crate::InstanceLimit::fixed(crate::native::DEFAULT_INSTANCE_LIMIT),
+                    crate::InstanceLimit::fixed(crate::instance_walk::DEFAULT_INSTANCE_LIMIT),
                 )
                 .is_err()
         {

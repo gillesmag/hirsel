@@ -20,8 +20,8 @@ fn part_key(
 ) -> io::Result<ContentHash> {
     let part = (generator, machine, ContentHash(*ir));
     match coverage {
-        None => crate::native::key("hirsel.core-release-part.v3", &part),
-        Some(fragment) => crate::native::key("hirsel.core-release-part.v3", &(part, fragment)),
+        None => hirsel_core_ids::encoding::key("hirsel.core-release-part.v3", &part),
+        Some(fragment) => hirsel_core_ids::encoding::key("hirsel.core-release-part.v3", &(part, fragment)),
     }
 }
 
@@ -34,7 +34,7 @@ fn tail_key(
     key: &[u8],
     ir: &[u8; 32],
 ) -> io::Result<ContentHash> {
-    crate::native::key(
+    hirsel_core_ids::encoding::key(
         "hirsel.core-release-tail.v3",
         &(generator, ContentHash::of_bytes(key), ContentHash(*ir)),
     )

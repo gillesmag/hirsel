@@ -20,6 +20,9 @@ use std::sync::Arc;
 /// arguments spends nothing. Other call paths have independent budgets.
 pub(crate) const RECURSIVE_INSTANTIATIONS: usize = 12;
 
+pub const DEFAULT_INSTANCE_LIMIT: usize =
+    hirsel_config_schema::launch::DEFAULT_NATIVE_INSTANCE_LIMIT as usize;
+
 /// How many instances one walk may reach, and the setting that chose that
 /// count. A walk whose count is fixed names no setting: changing a setting
 /// does not change it.
@@ -499,7 +502,7 @@ fn probe(n: u64) -> u64 { grow(n, n) }
         let reached = product
             .reachable(
                 &entry,
-                crate::InstanceLimit::fixed(crate::native::DEFAULT_INSTANCE_LIMIT),
+                crate::InstanceLimit::fixed(crate::instance_walk::DEFAULT_INSTANCE_LIMIT),
             )
             .unwrap();
         let [refusal] = reached.resources.as_slice() else {

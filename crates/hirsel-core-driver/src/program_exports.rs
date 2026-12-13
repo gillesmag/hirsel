@@ -282,7 +282,7 @@ pub(crate) fn check(
     }
     let retained = match retained {
         Some((shape, slot)) if product.accepted() => {
-            let key = crate::native::key(
+            let key = hirsel_core_ids::encoding::key(
                 "hirsel.dev-export-adapters.v1",
                 &(shape, entry, exports, pack, &selection, implemented),
             )?;

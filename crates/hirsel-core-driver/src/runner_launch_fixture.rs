@@ -344,7 +344,7 @@ fn admission_derives_serving_placement_from_the_checked_root() {
         Backend::Cranelift,
         directory,
     );
-    options.instance_limit = crate::native::DEFAULT_INSTANCE_LIMIT;
+    options.instance_limit = crate::instance_walk::DEFAULT_INSTANCE_LIMIT;
     let recipe = |request: CheckRequest, size| -> Result<_, String> {
         let entry = request.entry.clone().unwrap();
         let product = Driver::new(hirsel_compiler_id::IDENTITY)
@@ -489,7 +489,7 @@ fn launch_kind_distinguishes_runner_clients_from_place_hosts() {
         let reached = product
             .reachable(
                 &entry,
-                crate::InstanceLimit::fixed(crate::native::DEFAULT_INSTANCE_LIMIT),
+                crate::InstanceLimit::fixed(crate::instance_walk::DEFAULT_INSTANCE_LIMIT),
             )
             .unwrap();
         let instances = reached.require().unwrap();

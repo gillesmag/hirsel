@@ -61,7 +61,7 @@ fn host_stop_is_not_admission_evidence() {
     assert!(p.accepted() && p.resources.is_empty() && !p.comptime_resource_stop);
     p.constant_values.evaluations.lock().unwrap().clear();
     p.constant_values.runs.lock().unwrap().clear();
-    let limit = crate::InstanceLimit::native(crate::native::DEFAULT_INSTANCE_LIMIT);
+    let limit = crate::InstanceLimit::native(crate::instance_walk::DEFAULT_INSTANCE_LIMIT);
     let entry = path("app@1/main/main");
     REFUSE_HOST.set(true);
     let reached = p.reachable(&entry, limit).unwrap();

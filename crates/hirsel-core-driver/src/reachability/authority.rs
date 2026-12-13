@@ -571,7 +571,7 @@ pub(crate) fn collect(
                 })
                 .collect();
             let image = product.image.as_ref().map(|image| image.identity);
-            crate::native::key(
+            hirsel_core_ids::encoding::key(
                 "hirsel.authority-summary.v1",
                 &(
                     product.compiler.checker().0,

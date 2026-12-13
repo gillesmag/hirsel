@@ -129,7 +129,7 @@ pub fn main() -> u64 { status() }
     );
     let fixed = refusal(
         "app@1/main/probe",
-        crate::InstanceLimit::native(crate::native::DEFAULT_INSTANCE_LIMIT),
+        crate::InstanceLimit::native(crate::instance_walk::DEFAULT_INSTANCE_LIMIT),
     );
     let expected = [
         serde_json::json!({

@@ -670,7 +670,7 @@ fn generic_templates_survive_disk_reuse_and_materialize_the_call_closure() {
             ir,
             &layouts,
             &hirsel_cranelift::core::Options {
-                target: native::TARGET,
+                target: crate::reachability::TARGET,
                 codegen: hirsel_core_ids::CodegenProfile::Dev,
                 debug_lines: false,
             },

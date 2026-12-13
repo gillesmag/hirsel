@@ -572,7 +572,7 @@ pub struct PrebuiltStd {
 
 /// The instance limit every release std is walked and lowered under: the
 /// side is a function of the std's content, never of the program it serves.
-const SIDE_INSTANCE_LIMIT: usize = crate::native::DEFAULT_INSTANCE_LIMIT;
+const SIDE_INSTANCE_LIMIT: usize = crate::instance_walk::DEFAULT_INSTANCE_LIMIT;
 
 use stored::{Generator, side_key};
 

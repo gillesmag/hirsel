@@ -901,7 +901,7 @@ pub(crate) fn run(compiler: hirsel_core_ids::CompilerIdentity, invocation: Reque
     if coreir {
         let target = target
             .as_deref()
-            .unwrap_or(hirsel_core_driver::native::TARGET);
+            .unwrap_or(hirsel_core_driver::reachability::TARGET);
         let target = hirsel_core_layout::Target::from_triple(target)
             .ok_or_else(|| format!("unsupported target `{target}`"))?;
         let snapshot = coreir::capture(&product, module, &invocation.arguments, target)?;

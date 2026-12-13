@@ -168,7 +168,7 @@ impl<'a> Build<'a> {
                 Some((&package.package, &ns.authority, &ns.published_sources))
             })
             .collect();
-        let snapshot = crate::native::key("hirsel.dev-build.v1", &(snapshot, policy))?;
+        let snapshot = hirsel_core_ids::encoding::key("hirsel.dev-build.v1", &(snapshot, policy))?;
         let key = request.key(snapshot);
         self.candidate = Some(key);
         self.unchanged = self.active == Some(key);

@@ -141,11 +141,11 @@ pub(super) fn whole(store: &Store, key: ContentHash, record: &StdRecord) -> io::
 }
 
 pub(super) fn part_name(key: ContentHash, i: usize) -> io::Result<ContentHash> {
-    crate::native::key("hirsel.core-std-part.v1", &(key, i as u64))
+    hirsel_core_ids::encoding::key("hirsel.core-std-part.v1", &(key, i as u64))
 }
 
 pub(super) fn code_name(key: ContentHash, i: usize) -> io::Result<ContentHash> {
-    crate::native::key("hirsel.core-std-code.v1", &(key, i as u64))
+    hirsel_core_ids::encoding::key("hirsel.core-std-code.v1", &(key, i as u64))
 }
 
 /// Where `std-product` publishes its image's prebuilt release std, inside
@@ -184,7 +184,7 @@ impl<'a> Generator<'a> {
     /// runtime a program links is not one: the side's code reads none of it.
     pub(super) fn kin(&self, llvm: ContentHash) -> io::Result<ContentHash> {
         let compiler = self.compiler.0;
-        let mut kin = crate::native::key(
+        let mut kin = hirsel_core_ids::encoding::key(
             "hirsel.core-std-kin.v2",
             &(
                 STD_SCHEMA,
@@ -199,10 +199,10 @@ impl<'a> Generator<'a> {
             ),
         )?;
         if self.pack_module {
-            kin = crate::native::key("hirsel.core-std-kin.v2", &(kin, hirsel_mod::abi()))?;
+            kin = hirsel_core_ids::encoding::key("hirsel.core-std-kin.v2", &(kin, hirsel_mod::abi()))?;
         }
         if self.capture {
-            return crate::native::key(
+            return hirsel_core_ids::encoding::key(
                 "hirsel.core-std-kin.v2",
                 &(kin, hirsel_core_ir::capture::KEY_TAG),
             );
@@ -212,7 +212,7 @@ impl<'a> Generator<'a> {
 }
 
 pub(super) fn prebuilt_name(kin: ContentHash) -> io::Result<ContentHash> {
-    crate::native::key("hirsel.core-std-prebuilt.v1", &kin)
+    hirsel_core_ids::encoding::key("hirsel.core-std-prebuilt.v1", &kin)
 }
 
 pub(super) fn side_key(
@@ -223,7 +223,7 @@ pub(super) fn side_key(
     files: &[(&str, ContentHash)],
     dependencies: Option<&[Vec<u32>]>,
 ) -> io::Result<ContentHash> {
-    crate::native::key(
+    hirsel_core_ids::encoding::key(
         "hirsel.core-std-side.v5",
         &(kin, prebuilt, roots, units, files, dependencies),
     )

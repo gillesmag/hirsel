@@ -26,7 +26,7 @@ pub(crate) fn key(
     target: &str,
     objects: &[ContentHash],
 ) -> io::Result<ContentHash> {
-    crate::native::key(
+    hirsel_core_ids::encoding::key(
         "hirsel.core-image-unit.v3",
         &(
             toolchain,

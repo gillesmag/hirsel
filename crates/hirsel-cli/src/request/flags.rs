@@ -92,7 +92,7 @@ impl CompilerFlags {
         let mut settings = settings::Assignments::default();
         let mut flags = Self {
             place_timeout: Duration::from_millis(settings::PLACE_TIMEOUT_MS),
-            instance_limit: hirsel_core_driver::native::DEFAULT_INSTANCE_LIMIT,
+            instance_limit: hirsel_core_driver::DEFAULT_INSTANCE_LIMIT,
             target: hirsel_core_driver::host::HOST_TARGET.triple().to_owned(),
             ..Self::default()
         };

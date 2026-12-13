@@ -334,7 +334,7 @@ impl Driver {
             map_key,
         )?;
         let pipeline = hirsel_llvm_lazy::core::compute::Pipeline::for_goal(goal)?;
-        let key = crate::native::key(
+        let key = hirsel_core_ids::encoding::key(
             "hirsel.compute.product.v4",
             &(
                 &descriptor,

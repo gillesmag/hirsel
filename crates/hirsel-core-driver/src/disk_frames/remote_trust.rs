@@ -290,7 +290,7 @@ fn remote_std_side_warm_hit_binds_builder_as_cold_fetch() {
     let make_opts = |remote: std::sync::Arc<Remote>| {
         let mut opts = NativeOptions::development(
             hirsel_compiler_id::IDENTITY,
-            crate::native::TARGET.to_owned(),
+            crate::reachability::TARGET.to_owned(),
             PathBuf::new(),
             Link::Driver(PathBuf::new()),
             dir.path().join("out"),

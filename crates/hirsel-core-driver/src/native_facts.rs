@@ -23,7 +23,7 @@ pub(crate) fn key(
     recorded: &[ContentHash],
     step_contexts: bool,
 ) -> io::Result<ContentHash> {
-    native::key(
+    hirsel_core_ids::encoding::key(
         "hirsel.native-program-facts.v2",
         &(
             FACTS_SCHEMA,
