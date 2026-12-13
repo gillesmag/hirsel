@@ -173,6 +173,7 @@ pkg_v1.Package(
         ("runner-trigger-context.hirsel", "runner"),
         ("runner-mint.hirsel", "runner"),
         ("runner-reexec.hirsel", "runner"),
+        ("runner-replay.hirsel", "runner"),
         ("runner-transact.hirsel", "runner"),
         ("runner-lifecycle.hirsel", "runner"),
         ("runner-telemetry.hirsel", "runner"),

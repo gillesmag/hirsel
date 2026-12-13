@@ -332,17 +332,48 @@ fn backup_law_replay(dir: Dir) waits {
     ) = result.unwrap(store.open_backup_mount(dir, Latest)) else {
         fail("online backup could not be mounted for replay")
     }
-    let identity = code.identity(code.describe(backup_law_query))
-    let path = result.unwrap(string.from_utf8(triggers.identity_path(identity)))
-    assert(result.unwrap(replay_query(backup_law_entry(), mounted, path, "\"1\"")) == b"\"10\"")
-    let Error(ReplayArguments(_)) = replay_query(backup_law_entry(), mounted, path, "true") else {
-        fail("replay accepted an argument outside the registered input schema")
-    }
-    let Error(ReplayNoQuery) = replay_query(backup_law_entry(), mounted, "missing", "1") else {
-        fail("replay ran an unregistered entry")
-    }
+    backup_law_host_replay(mounted)
 }
 
-fn backup_law_entry() -> ReplayEntry[(), store.Table[u64, u64]] {
-    replay_entry(backup_law_register, backup_law_schema, 4194304)
+// G-161 (DRV-5): Replay is a grant-free Host operation. This function holds
+// only the mounted read-only Timeline (no Clock, Random, Dir, Net, Tasks or
+// ServingConfig) and hands `host_replay` the pure registration and schema, so
+// replay can run no serving closure. Oracles are hand-derived: the head wrote
+// 1 -> 10, `true` is outside the u64 input schema, "missing" names no entry,
+// and one byte cannot hold the registry, so the recorded allowance is the one
+// registration runs within.
+fn backup_law_host_replay(mounted: store.ReadOnly) waits {
+    let identity = code.identity(code.describe(backup_law_query))
+    let path = result.unwrap(string.from_utf8(triggers.identity_path(identity)))
+    let replayed = host_replay(
+        backup_law_register,
+        backup_law_schema,
+        4194304,
+        mounted,
+        clone(path),
+        "\"1\"",
+    )
+    assert(result.unwrap(take replayed) == b"\"10\"")
+    let Error(
+        ReplayArguments(_),
+    ) = host_replay(
+        backup_law_register,
+        backup_law_schema,
+        4194304,
+        mounted,
+        clone(path),
+        "true",
+    ) else {
+        fail("replay accepted an argument outside the registered input schema")
+    }
+    let Error(
+        ReplayNoQuery,
+    ) = host_replay(backup_law_register, backup_law_schema, 4194304, mounted, "missing", "1") else {
+        fail("replay ran an unregistered entry")
+    }
+    let Error(
+        ReplayRegistration(GrantFull(_)),
+    ) = host_replay(backup_law_register, backup_law_schema, 1, mounted, path, "\"1\"") else {
+        fail("replay registered beyond the recorded allowance")
+    }
 }

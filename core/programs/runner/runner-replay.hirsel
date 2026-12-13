@@ -1,0 +1,117 @@
+// DRV-5: Replay is a grant-free Host operation. The host mounts the admitted
+// read-only replay input and passes it here with the recorded allowance; the
+// client supplies only its pure registration and schema. Nothing here holds a
+// Clock, Random, Dir, Net, Tasks, listener, credential or ServingConfig, and no
+// serving closure, binding, handler or migration runs.
+
+/// Refusals at the boundary of a one-query Timeline replay.
+pub type ReplayQueryError =
+    ReplaySchema(store.Error)
+    | ReplayRegistration(RegisterError)
+    | ReplayNoQuery
+    | ReplayAmbiguousQuery
+    | ReplayCallerRequired
+    | ReplayArgumentSchema(BindCheck)
+    | ReplayArguments(std.json.TypedError)
+    | ReplayResult
+    | ReplayStopped(Outcome)
+    | ReplayRead(store.Error)
+
+/// Run the registered, Caller-independent query `definition` (the declaration's
+/// full definition path) on one immutable Timeline. Registration runs within
+/// the recorded `allowance`; the application receives only the read Tx.
+pub fn host_replay[G: send, H: shareable + inert + send](
+    place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
+    schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
+    allowance: u64,
+    source: store.ReadOnly,
+    definition: String,
+    arguments: String,
+) -> Result[Bytes, ReplayQueryError] waits {
+    let handles = store.bind_timeline(source, code.callable(schema))
+        ?=> |take e| ReplaySchema(take e)
+    let mut registered = placed(place, allowance) ?=> |take e| ReplayRegistration(take e)
+    let (take key, take input, take output) = replay_query_plans(registered, definition)?
+    let mut argument_bytes: Bytes = list.new()
+    std.json.wire_bytes(mut argument_bytes, input, arguments) ?=> |take e| ReplayArguments(take e)
+    bind_query_slots(mut registered, handles) ?=> |take e| ReplayRegistration(take e)
+    let request = SubscriptionInput(
+        required: None,
+        grants: None,
+        room: None,
+        key: arc.new(take key),
+        arg: take argument_bytes,
+        caller: arc.new(store.Caller(issuer: 1, subject: list.new())),
+    )
+    let reader = store.read_only_reader(source, store.READER_PIN_MIN)
+        ?=> |take e| ReplayRead(take e)
+    let snap = store.read_only_snapshot(source)
+    let rows = row_log() ?=> |c| ReplayRegistration(Full(c))
+    let queried = run_query(
+        registered,
+        handles,
+        publisher_reads(),
+        reader,
+        snap,
+        request,
+        snap,
+        None,
+        rows,
+    )
+    let viewed = match take queried {
+        Covered(take viewed) => take viewed,
+        Stopped(take why) | Faulted(take why, _) => return Error(ReplayStopped(take why)),
+        Lost(take why, _) => return Error(ReplayRead(take why)),
+    }
+    let mut text: Bytes = list.new()
+    let mut chunk: Bytes = list.with_capacity(4096)
+    let written = std.json.write_wire(
+        output,
+        output.root,
+        viewed.value,
+        mut chunk,
+        scoped fn(data: Bytes) -> bool {
+            list.append(mut text, data)
+            true
+        },
+    )
+        ?=> |_| ReplayResult
+    if !written {
+        return Error(ReplayResult)
+    }
+    Ok(take text)
+}
+
+fn replay_query_plans[G: send, H: shareable + inert + send](
+    registered: Registry[G, H],
+    definition: String,
+) -> Result[(Bytes, std.json.JsonPlan, std.json.JsonPlan), ReplayQueryError] {
+    let mut ordinal: Option[u64] = None
+    for i in 0u64 .. list.len(registered.t.exported) {
+        let row = view registered.t.exported[i]
+        if triggers.names_path(row.described.identity, string.as_bytes(definition)) {
+            if option.is_some(ordinal) {
+                return Error(ReplayAmbiguousQuery)
+            }
+            ordinal = Some(i)
+        }
+    }
+    let Some(i) = ordinal else {
+        return Error(ReplayNoQuery)
+    }
+    let row = view registered.t.exported[i]
+    if row.described.kind != Query {
+        return Error(ReplayNoQuery)
+    }
+    let key = entry_key(row.described.identity, row.args_fp, row.result_fp, row.described.recovery)
+    let Some(Query(_, _, found)) = registered_adapter(registered, key) else {
+        return Error(ReplayNoQuery)
+    }
+    if found.by_caller {
+        return Error(ReplayCallerRequired)
+    }
+    let input = bind_shape(row.described.args) ?=> |e| ReplayArgumentSchema(e)
+    let (take value, _) = decode_query_schema(row.described.result) ?=> |_| ReplayResult
+    let output = bind_shape(value) ?=> |_| ReplayResult
+    Ok((take key, take input, take output))
+}
