@@ -82,8 +82,8 @@ RUNNER_R1_SPLITS = (
         for part in (*(f"r1-calls-eval-{i}" for i in range(1, 9)),
                      "r1-calls-eval-refusals", "r1-calls-eval-charge")
     ),
-    ("core-runner-r1-calls-persistent", "r1-calls-persistent", ("evaluator", "cranelift"), True, True, True,
-     {"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic"}, ()),
+    ("core-runner-r1-calls-persistent", "r1-calls-persistent", ("evaluator", "cranelift"), True, False, True,
+     RUNNER_PLACES_ENV, ()),
     ("core-runner-r1-calls-counts-cranelift", "r1-calls-counts", ("cranelift",), False, False, False,
      {**RUNNER_PLACES_ENV, **RUNNER_HUNG_ENV}, ()),
     *(

@@ -408,10 +408,9 @@ def activation_body_edit(root, work):
     assert source.count(original) == 1
     edited.write_text(source.replace(original, '    match store.put(mut tx, h.t, k, 42u64) {'))
     selection = runner_inputs(root)
-    for module in selection['packages'][-1]['sources']:
-        if module['modules'] == ['runner_calls']:
-            module['file'] = str(edited)
-            break
+    rows = [row for row in selection['packages'][-1]['sources'] if Path(row['file']).resolve() == cases.resolve()]
+    assert len(rows) == 1
+    rows[0]['file'] = str(edited)
     selected = work / 'activation-body-edit.json'
     selected.write_text(json.dumps(selection))
     return selected
