@@ -12,14 +12,26 @@
 //! Admission yields only the inputs the operation consumes. An input the
 //! operation does not consume may be absent from the kit and is never handed
 //! to the operation.
+//!
+//! The Direct roles are their own roles and operations, never a native
+//! engine, an optional engine grant or a null provider. Neither holds an
+//! engine, linker, child process or writable-code grant; only a standalone
+//! Direct layout holds executable output and consumes the target shell.
 
 pub mod batch;
+pub mod shell;
 
 use hirsel_core_layout::Target;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The version of the operation table and batch envelope this host speaks.
-pub const OPERATION_ABI_VERSION: u16 = 1;
+/// Version 2 adds the Direct operations (tags 10 and 11).
+pub const OPERATION_ABI_VERSION: u16 = 2;
+
+/// Operation tags retired at the Direct cutover. A retired tag is never
+/// assigned to another operation; it decodes only to the operation it named
+/// while that operation still ships.
+pub const RETIRED_AT_CUTOVER: [u8; 1] = [5];
 
 /// A SHA-256 digest.
 pub type Digest = [u8; 32];
@@ -50,13 +62,22 @@ pub enum Role {
     Check,
     GuestEval,
     RegistryCheck,
-    ModuleGen { engine: Engine },
+    ModuleGen {
+        engine: Engine,
+    },
     Link,
     Admission,
+    /// Direct emission: a Hirsel computation in the running root.
+    DirectEmit,
+    /// Direct layout. A standalone layout writes a closed executable
+    /// into the target shell; otherwise it lays out a packed or slab image.
+    DirectLayout {
+        standalone: bool,
+    },
 }
 
 impl Role {
-    pub const ALL: [Role; 9] = [
+    pub const ALL: [Role; 12] = [
         Role::Cli,
         Role::Check,
         Role::GuestEval,
@@ -72,6 +93,9 @@ impl Role {
         },
         Role::Link,
         Role::Admission,
+        Role::DirectEmit,
+        Role::DirectLayout { standalone: false },
+        Role::DirectLayout { standalone: true },
     ];
 
     /// The one operation this role runs.
@@ -84,12 +108,17 @@ impl Role {
             Role::ModuleGen { engine } => Operation::Emit(engine),
             Role::Link => Operation::Link,
             Role::Admission => Operation::Admit,
+            Role::DirectEmit => Operation::DirectEmit,
+            Role::DirectLayout { .. } => Operation::DirectLayout,
         }
     }
 
     /// Whether this role produces output for a target kit.
     pub fn uses_target_kit(self) -> bool {
-        matches!(self, Role::ModuleGen { .. } | Role::Link)
+        matches!(
+            self,
+            Role::ModuleGen { .. } | Role::Link | Role::DirectEmit | Role::DirectLayout { .. }
+        )
     }
 
     /// The grants this role may hold on `side`.
@@ -106,8 +135,18 @@ impl Role {
                 return GrantSet::of(&[ArtifactRead, ArtifactPublish, Engine(engine)]);
             }
             (Side::Producer, Role::Link) => &[ArtifactRead, ArtifactPublish, Linker],
-            (Side::Target, Role::ModuleGen { .. }) => &[ProviderBindings],
-            (Side::Target, Role::Link) => &[ProviderBindings, ExecutableOutput],
+            (Side::Producer, Role::DirectEmit | Role::DirectLayout { .. }) => {
+                &[ArtifactRead, ArtifactPublish]
+            }
+            (
+                Side::Target,
+                Role::ModuleGen { .. }
+                | Role::DirectEmit
+                | Role::DirectLayout { standalone: false },
+            ) => &[ProviderBindings],
+            (Side::Target, Role::Link | Role::DirectLayout { standalone: true }) => {
+                &[ProviderBindings, ExecutableOutput]
+            }
             (
                 Side::Target,
                 Role::Cli | Role::Check | Role::GuestEval | Role::RegistryCheck | Role::Admission,
@@ -122,10 +161,19 @@ impl Role {
         GrantSet::of(match (side, self) {
             (Side::Producer, Role::Cli) => &[Exec],
             (Side::Producer, Role::Check | Role::RegistryCheck) => &[SourceRoots],
-            (Side::Producer, Role::GuestEval | Role::Admission) => &[ArtifactRead],
+            (
+                Side::Producer,
+                Role::GuestEval | Role::Admission | Role::DirectEmit | Role::DirectLayout { .. },
+            ) => &[ArtifactRead],
             (Side::Producer, Role::ModuleGen { engine }) => return GrantSet::of(&[Engine(engine)]),
             (Side::Producer, Role::Link) => &[Linker],
-            (Side::Target, Role::ModuleGen { .. } | Role::Link) => &[ProviderBindings],
+            (Side::Target, Role::DirectLayout { standalone: true }) => {
+                &[ProviderBindings, ExecutableOutput]
+            }
+            (
+                Side::Target,
+                Role::ModuleGen { .. } | Role::Link | Role::DirectEmit | Role::DirectLayout { .. },
+            ) => &[ProviderBindings],
             (Side::Target, _) => &[],
         })
     }
@@ -144,7 +192,13 @@ impl Role {
             }
             (Side::Producer, Role::Link) => execution.into_iter().chain([Linker]).collect(),
             (Side::Producer, _) => execution.into(),
-            (Side::Target, Role::ModuleGen { .. }) => vec![Provider],
+            (
+                Side::Target,
+                Role::ModuleGen { .. }
+                | Role::DirectEmit
+                | Role::DirectLayout { standalone: false },
+            ) => vec![Provider],
+            (Side::Target, Role::DirectLayout { standalone: true }) => vec![Provider, TargetShell],
             (Side::Target, Role::Link) => vec![
                 Kernel,
                 Provider,
@@ -169,20 +223,27 @@ pub enum Operation {
     Emit(Engine),
     Link,
     Admit,
+    DirectEmit,
+    DirectLayout,
 }
 
 impl Operation {
+    /// The explicit stable wire tag. Tags are never reindexed or recycled;
+    /// see [`RETIRED_AT_CUTOVER`].
     pub fn tag(self) -> u8 {
         match self {
             Operation::Launch => 1,
             Operation::Check => 2,
             Operation::Evaluate => 3,
             Operation::RegistryCheck => 4,
+            // Retired at the Direct cutover; never reassigned.
             Operation::Emit(Engine::Cranelift) => 5,
             Operation::Emit(Engine::Llvm) => 6,
             Operation::Emit(Engine::Wasm) => 7,
             Operation::Link => 8,
             Operation::Admit => 9,
+            Operation::DirectEmit => 10,
+            Operation::DirectLayout => 11,
         }
     }
 
@@ -197,6 +258,8 @@ impl Operation {
             7 => Operation::Emit(Engine::Wasm),
             8 => Operation::Link,
             9 => Operation::Admit,
+            10 => Operation::DirectEmit,
+            11 => Operation::DirectLayout,
             _ => return None,
         })
     }
@@ -279,10 +342,13 @@ pub enum KitInput {
     Engine(Engine),
     Linker,
     RuntimeObjects,
+    /// The verified closed-executable shell ([`shell::TargetShellDescriptor`]
+    /// digest), consumed only by a standalone Direct layout.
+    TargetShell,
 }
 
 impl KitInput {
-    pub const ALL: [KitInput; 10] = [
+    pub const ALL: [KitInput; 11] = [
         KitInput::Kernel,
         KitInput::Provider,
         KitInput::Supervisor,
@@ -293,6 +359,7 @@ impl KitInput {
         KitInput::Engine(Engine::Wasm),
         KitInput::Linker,
         KitInput::RuntimeObjects,
+        KitInput::TargetShell,
     ];
 
     fn tag(self) -> u8 {

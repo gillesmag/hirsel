@@ -32,6 +32,10 @@ use hirsel_test_platform::openat2_required;
 #[cfg(hirsel_fault_laws)]
 pub mod fault;
 #[cfg(test)]
+mod native_kit_direct_laws;
+#[cfg(test)]
 mod native_kit_laws;
+#[cfg(test)]
+mod native_kit_shell_laws;
 #[cfg(test)]
 mod sealed_laws;

@@ -15,9 +15,9 @@ use std::collections::BTreeSet;
 use std::io;
 use std::path::Path;
 
-const HOST: Target = Target::X86_64Linux;
-const OUTPUT: Target = Target::Aarch64Linux;
-const ALL_OPERATIONS: [Operation; 9] = [
+pub(crate) const HOST: Target = Target::X86_64Linux;
+pub(crate) const OUTPUT: Target = Target::Aarch64Linux;
+pub(crate) const ALL_OPERATIONS: [Operation; 11] = [
     Operation::Launch,
     Operation::Check,
     Operation::Evaluate,
@@ -27,9 +27,11 @@ const ALL_OPERATIONS: [Operation; 9] = [
     Operation::Emit(Engine::Wasm),
     Operation::Link,
     Operation::Admit,
+    Operation::DirectEmit,
+    Operation::DirectLayout,
 ];
 
-fn input_digest(origin: u8, input: KitInput) -> [u8; 32] {
+pub(crate) fn input_digest(origin: u8, input: KitInput) -> [u8; 32] {
     let at = KitInput::ALL
         .iter()
         .position(|each| *each == input)
@@ -40,7 +42,7 @@ fn input_digest(origin: u8, input: KitInput) -> [u8; 32] {
 }
 
 /// A kit approving every grant for every role, holding `inputs`.
-fn kit(origin: u8, target: Target, inputs: &[KitInput]) -> Kit {
+pub(crate) fn kit(origin: u8, target: Target, inputs: &[KitInput]) -> Kit {
     let every = GrantSet::of(&Grant::ALL);
     Kit {
         origin: [origin; 32],
@@ -57,7 +59,7 @@ fn kit(origin: u8, target: Target, inputs: &[KitInput]) -> Kit {
     }
 }
 
-fn pin(kit: &Kit, role: Role, side: Side) -> KitPin {
+pub(crate) fn pin(kit: &Kit, role: Role, side: Side) -> KitPin {
     KitPin {
         origin: kit.origin,
         abi: digest(&kit.operation_table),
@@ -68,7 +70,7 @@ fn pin(kit: &Kit, role: Role, side: Side) -> KitPin {
     }
 }
 
-fn edge(role: Role, producer: &Kit, target: &Kit) -> BuildEdge {
+pub(crate) fn edge(role: Role, producer: &Kit, target: &Kit) -> BuildEdge {
     BuildEdge {
         producer: pin(producer, role, Side::Producer),
         target: role
@@ -80,16 +82,19 @@ fn edge(role: Role, producer: &Kit, target: &Kit) -> BuildEdge {
 type Reply = Box<dyn Fn(&BatchRequest) -> Vec<u8>>;
 
 /// Answers every item with `out:<payload>` unless `reply` overrides it.
-struct Provider {
-    calls: Vec<(BTreeSet<KitInput>, Option<BTreeSet<KitInput>>, BatchRequest)>,
+pub(crate) struct Provider {
+    pub(crate) calls: Vec<(BTreeSet<KitInput>, Option<BTreeSet<KitInput>>, BatchRequest)>,
     reply: Option<Reply>,
+    /// The raw operation byte of each request, read before any decoding.
+    pub(crate) wire_operations: Vec<u8>,
 }
 
 impl Provider {
-    fn honest() -> Self {
+    pub(crate) fn honest() -> Self {
         Self {
             calls: Vec::new(),
             reply: None,
+            wire_operations: Vec::new(),
         }
     }
 
@@ -97,6 +102,7 @@ impl Provider {
         Self {
             calls: Vec::new(),
             reply: Some(Box::new(reply)),
+            wire_operations: Vec::new(),
         }
     }
 }
@@ -127,7 +133,7 @@ fn honest_reply(request: &BatchRequest) -> Vec<u8> {
 /// Decodes the request independently of the host's reply decoder: the
 /// envelope is fixed-width up to the input digests.
 fn parse_request(bytes: &[u8], operation: Operation, target: Target) -> BatchRequest {
-    assert_eq!(u16::from_le_bytes([bytes[0], bytes[1]]), 1);
+    assert_eq!(u16::from_le_bytes([bytes[0], bytes[1]]), 2);
     assert_eq!(bytes[2], operation.tag());
     let request = u64::from_le_bytes(bytes[3..11].try_into().unwrap());
     let provider_revision: [u8; 32] = bytes[11..43].try_into().unwrap();
@@ -170,6 +176,7 @@ fn parse_request(bytes: &[u8], operation: Operation, target: Target) -> BatchReq
 
 impl NativeProvider for Provider {
     fn call(&mut self, admitted: &AdmittedEdge, bytes: &[u8]) -> io::Result<Vec<u8>> {
+        self.wire_operations.push(bytes[2]);
         let request = parse_request(bytes, admitted.role.operation(), admitted.output_target());
         assert_eq!(request.items, [b"a".to_vec(), b"bc".to_vec()]);
         let reply = self
@@ -188,7 +195,7 @@ impl NativeProvider for Provider {
     }
 }
 
-fn run(
+pub(crate) fn run(
     role: Role,
     edge: &BuildEdge,
     producer: &Kit,
@@ -215,18 +222,23 @@ fn run(
     )
 }
 
-fn listing(out: &Path) -> BTreeSet<String> {
+pub(crate) fn listing(out: &Path) -> BTreeSet<String> {
     std::fs::read_dir(out)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
         .collect()
 }
 
-fn set(inputs: &[KitInput]) -> BTreeSet<KitInput> {
+pub(crate) fn set(inputs: &[KitInput]) -> BTreeSet<KitInput> {
     inputs.iter().copied().collect()
 }
 
-fn refused_kit(role: Role, edge: &BuildEdge, producer: &Kit, target: Option<&Kit>) -> KitRefusal {
+pub(crate) fn refused_kit(
+    role: Role,
+    edge: &BuildEdge,
+    producer: &Kit,
+    target: Option<&Kit>,
+) -> KitRefusal {
     let out = tempfile::tempdir().unwrap();
     let mut provider = Provider::honest();
     let refusal = match run(role, edge, producer, target, &mut provider, out.path()) {
@@ -244,7 +256,7 @@ fn refused_kit(role: Role, edge: &BuildEdge, producer: &Kit, target: Option<&Kit
     refusal
 }
 
-const EXECUTION: [KitInput; 4] = [
+pub(crate) const EXECUTION: [KitInput; 4] = [
     KitInput::Kernel,
     KitInput::Provider,
     KitInput::Supervisor,
@@ -343,7 +355,7 @@ fn set_names(names: &[&str]) -> BTreeSet<String> {
     names.iter().map(|name| (*name).to_owned()).collect()
 }
 
-fn full(origin: u8, target: Target) -> Kit {
+pub(crate) fn full(origin: u8, target: Target) -> Kit {
     kit(origin, target, &KitInput::ALL)
 }
 
@@ -457,20 +469,29 @@ fn native_kit_every_widened_or_unapproved_grant_refuses_on_its_side() {
             );
         }
     }
-    // Spot the authorities the closed roles must never hold.
+    // Spot the authorities the closed roles must never hold on either side:
+    // no emitter for check, guest, registry or admission, and no native
+    // engine, linker or child process for either Direct role.
     for role in [
         Role::Check,
         Role::GuestEval,
         Role::RegistryCheck,
         Role::Admission,
+        Role::DirectEmit,
+        Role::DirectLayout { standalone: false },
+        Role::DirectLayout { standalone: true },
     ] {
-        let authority = role.authority(Side::Producer);
-        assert!(!authority.contains(Grant::Linker));
-        assert!(
-            Engine::ALL
-                .iter()
-                .all(|engine| !authority.contains(Grant::Engine(*engine)))
-        );
+        for side in [Side::Producer, Side::Target] {
+            let authority = role.authority(side);
+            assert!(!authority.contains(Grant::Linker), "{role:?}");
+            assert!(!authority.contains(Grant::Exec), "{role:?}");
+            assert!(
+                Engine::ALL
+                    .iter()
+                    .all(|engine| !authority.contains(Grant::Engine(*engine))),
+                "{role:?}"
+            );
+        }
     }
 }
 
@@ -638,13 +659,13 @@ fn native_kit_malformed_reply_publishes_nothing() {
             BatchRefusal::Operation(Operation::Admit.tag()),
         ),
         (
-            "version",
+            "version 1 reply under the v2 ABI",
             Box::new(|r| {
                 let mut bytes = honest_reply(r);
-                bytes[0] = 2;
+                bytes[0] = 1;
                 bytes
             }),
-            BatchRefusal::Version(2),
+            BatchRefusal::Version(1),
         ),
         (
             "too few answers",
