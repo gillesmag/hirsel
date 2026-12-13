@@ -136,7 +136,7 @@ fn test_l69_cut_files_replaced_cold_frames(
         fail("L69: the last unpin at w drops the cell and charges exactly the leaf")
     }
     let later = l69_cold_root(db, rows.id)?
-    let later_width: u64 = int.widen(later.len)
+    let later_width: u64 = int.widen(later.wire)
     let later_before = l69_pack_live(db, later.pack)
     l68_write_rows(mut db, 5u64, 55u32, None)?
     let _ = checkpoint(mut db)?

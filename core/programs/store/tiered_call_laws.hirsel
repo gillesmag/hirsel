@@ -45,6 +45,15 @@ fn l63_call_fixture(
 }
 
 fn law_start_directory_pager(mut db: Db, fixtures: Dir, tasks: Tasks) -> Result[Task[()], Error] {
+    let link = law_directory_pager_link(mut db, fixtures, tasks)?
+    Ok(attach_tiered_pager(mut db, take link))
+}
+
+fn law_directory_pager_link(
+    mut db: Db,
+    fixtures: Dir,
+    tasks: Tasks,
+) -> Result[pager.TieredPagerLink, Error] {
     let _ = pager.replace_writer_pin_bytes(mut db.pager, 1048576)
     let funding = pager.TieredPagerFunding(
         queue_slots: DEFAULT_PAGER_QUEUE,
@@ -53,7 +62,7 @@ fn law_start_directory_pager(mut db: Db, fixtures: Dir, tasks: Tasks) -> Result[
         pager_task_bytes: 1048576,
         cut_pins: false,
     )
-    let link = failure_result_from_rep(object_writer.start_tiered_pager_link(
+    failure_result_from_rep(object_writer.start_tiered_pager_link(
         tasks,
         store_key_to_rep(db.store),
         open_number(db),
@@ -61,8 +70,7 @@ fn law_start_directory_pager(mut db: Db, fixtures: Dir, tasks: Tasks) -> Result[
         Own,
         None,
         funding,
-    ))?
-    Ok(attach_tiered_pager(mut db, take link))
+    ))
 }
 
 // Reads `marks` back through a Hot body.
@@ -784,10 +792,16 @@ fn l63_batched_writes(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), E
     }
     let path = failure_result_from_rep(types.capacity(manifest.disk_path("j-", seq, "")))?
     let wire = read_journal_prefix(directory, path, file_end(db))?
-    let frame = journal_decode_commit(
+    let kind: u16 = int.truncate(format.read_le(wire, start, 2))
+    let Commit(
+        frame,
+    ) = journal_decode(
         path,
+        kind,
         failure_result_from_rep(types.copied(list.slice(wire, start + 16, file_end(db))))?,
-    )?
+    )? else {
+        fail("L63 (k): the batch is one commit frame")
+    }
     let mut priced = 0u64
     for op in frame.data {
         if let Row(row) = view op {

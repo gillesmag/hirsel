@@ -704,8 +704,7 @@ fn l92_tiered_unit_read(
     let r = read_only_reader(ro, READER_PIN_MIN)?
     let s = read_only_snapshot(ro)
     let t = read_only_table(ro, "rows", std.codec.key_u64(), std.codec.of_u64())?
-    // visit_scan on Tiered table must return Tiered(Scan).
-    match visit_scan(
+    match visit_scan_resident(
         r,
         s,
         t,
@@ -716,7 +715,9 @@ fn l92_tiered_unit_read(
         },
     ) {
         Error(Tiered(Scan)) => (),
-        _ => fail("L92 S3: visit_scan on Tiered SharedCapture did not return Tiered(Scan)"),
+        _ => fail(
+            "L92 S3: visit_scan_resident on Tiered SharedCapture did not return Tiered(Scan)",
+        ),
     }
     let g3 = get(r, s, t, 3u64)?
     let g4 = get(r, s, t, 4u64)?
@@ -726,7 +727,7 @@ fn l92_tiered_unit_read(
 }
 
 // S3 (Tiered): open_shared on Tiered Directory reads Cold + suffix rows in helper units,
-// refuses visit_scan with Tiered(Scan), and follower_share on Tiered returns Tiered(Shared).
+// refuses visit_scan_resident with Tiered(Scan), and follower_share on Tiered returns Tiered(Shared).
 @test
 fn l92_tiered_open_shared_and_refusals(
     d: Dir,
@@ -781,7 +782,7 @@ fn l92_tiered_open_shared_and_refusals(
         fail("L92 Tiered: suffix commit failed")
     }
     durable(mut db, tail.ticket)?
-    close(take db)?
+    close_without_cut(take db)?
 
     // open_shared on Tiered Directory + read from remote unit!
     let cap = open_shared(dir, c, read_only_opening_at(dir, 200135528u64)?)?

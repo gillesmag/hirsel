@@ -449,7 +449,7 @@ fn test_l68_fold_cut_publishes_emptied_table(
     )? else {
         fail("L68: the served deletes commit")
     }
-    close(take cold)?
+    close_without_cut(take cold)?
     let mut replayed = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     if l68_read_rows(mut replayed)? != (None, None, None) || accounts(replayed).tiered != 0 {
         fail("L68: the overlay reads the emptied table")

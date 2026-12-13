@@ -73,9 +73,23 @@ fn cold_expiry_fixture(d: Dir, tasks: Tasks, drift: bool) -> Result[(), Error] w
         .id
     l62_prepare_snapshot_pages(mut db, fixtures, index_id, 8)?
     l62_prepare_snapshot_pages(mut db, fixtures, rows.id, 9)?
-    let worker = law_start_directory_pager(mut db, fixtures, tasks)?
+    // A writer's misses park and go out on the writer port.
+    let pager.TieredPagerLink(
+        requests: take requests,
+        writer: take forward,
+        notices: take notices,
+        worker: take pager_worker,
+    ) = law_directory_pager_link(mut db, fixtures, tasks)?
     let (take intercept, take incoming, _) = pager.pager_channel(1)
-    let forward = option.unwrap(pager.replace_requests(mut db.pager, Some(take intercept)))
+    let worker = attach_tiered_pager(
+        mut db,
+        pager.TieredPagerLink(
+            requests: take requests,
+            writer: take intercept,
+            notices: take notices,
+            worker: take pager_worker,
+        ),
+    )
     let observer = task.spawn(
         tasks,
         bytes 262144,

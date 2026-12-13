@@ -452,10 +452,11 @@ fn test_close_follow(c: Clock) -> Result[(), ()] waits {
 }
 
 // The read log (24), issued-id cell (8), info-observed cell (8) and isolate
-// cause cell (32) are live alongside the Option[TxView] cell (152).
+// cause cell (32) are live alongside the draft's Option[TxView] cell (152),
+// catalog cache cell (88) and path cache cell (128).
 const LAW_ISOLATE_ENTRY_BYTES: u64 = 24 + 8 + 8 + 32
 
-const LAW_EMPTY_DRAFT_BYTES: u64 = LAW_ISOLATE_ENTRY_BYTES + 152
+const LAW_EMPTY_DRAFT_BYTES: u64 = LAW_ISOLATE_ENTRY_BYTES + 152 + 88 + 128
 
 // L2: an aborted body needs no COMMIT allocation once its draft fits.
 pub fn law_abort_budget(c: Clock) -> bool {
