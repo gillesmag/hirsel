@@ -1,0 +1,152 @@
+// A static x86-64 Linux executable from a checked module: every function compiled by
+// the direct backend, a start member that calls the entry and exits with its value (or
+// with the failure status), all linked into one image and loaded as one segment.
+
+pub const BASE: u64 = 4194304
+
+// The ELF header and the one program header, padded to the image's alignment.
+pub const HEADER: u64 = 128
+
+pub const START: u32 = 1
+
+// call f<entry>; test rdx, rdx; jne fail; mov rdi, rax; mov eax, 231; syscall;
+// fail: mov rdi, rdx; mov eax, 231; syscall.
+fn start(entry: u32) -> member.Member {
+    let code: List[u8] = [
+        0xE8u8, 0, 0, 0, 0, 0x48, 0x85, 0xD2, 0x0F, 0x85, 10, 0, 0, 0, 0x48, 0x89, 0xC7, 0xB8,
+        0xE7, 0, 0, 0, 0x0F, 0x05, 0x48, 0x89, 0xD7, 0xB8, 0xE7, 0, 0, 0, 0x0F, 0x05,
+    ]
+    let len = list.len(code)
+    member.Member(
+        header: member.Header(
+            schema: member.SCHEMA,
+            target: member.X86_64Linux,
+            backend: member.DIRECT,
+            origin: member.Runtime(START),
+            revision: 0,
+            sections: 1,
+            limit: 64,
+        ),
+        bytes: code,
+        sections: [member.Section(role: member.Code, align: 16, start: 0, len: len, zero: 0)],
+        defs: [
+            member.Def(
+                symbol: member.Runtime(START),
+                revision: 0,
+                visibility: member.Exported,
+                section: 0,
+                offset: 0,
+                extent: len,
+                role: member.Code,
+            ),
+        ],
+        refs: [
+            member.Reference(
+                kind: member.CallRel32,
+                section: 0,
+                insn: 0,
+                field: 1,
+                width: 4,
+                addend: -4,
+                pc: member.FieldStart,
+                target: member.Function(entry),
+            ),
+        ],
+        exec: member.Exec(
+            entry: 0,
+            frame: 0,
+            status: 0,
+            insns: [0u64, 5, 8, 14, 17, 22, 24, 27, 32],
+            calls: [0u64],
+            returns: [],
+            fails: [],
+        ),
+    )
+}
+
+/// The raw graph body of every function, in source order.
+pub fn bodies(m: source.syntax.Module, c: check.Checked) -> List[ir.Body] {
+    let mut out: List[ir.Body] = list.new()
+    for i in 0u64 .. list.len(m.functions) {
+        list.push(mut out, lower.function(m, c, i))
+    }
+    out
+}
+
+fn compile(b: ir.Body, id: u32) -> Result[member.Member, String] {
+    let Ok(take plan) = direct.select(b) else {
+        return Error("f\(id): selection refused")
+    }
+    if direct_check.plan(b, plan) != Ok(()) {
+        return Error("f\(id): plan check refused")
+    }
+    let Ok(take m) = x86_64.encode(plan, id, 0) else {
+        return Error("f\(id): encoding refused")
+    }
+    Ok(m)
+}
+
+/// The linked code image: the start member, then each function's member.
+pub fn image(m: source.syntax.Module, c: check.Checked) -> Result[List[u8], String] {
+    let Some(entry) = c.entry else {
+        return Error("no `main` function")
+    }
+    let sig = view c.signatures[int.widen(entry)]
+    if list.len(sig.params) != 0 || sig.result != check.I64 {
+        return Error("`main` must take no parameters and return i64")
+    }
+    let mut members: List[member.Member] = list.new()
+    list.push(mut members, start(entry))
+    let bs = bodies(m, c)
+    for i in 0u64 .. list.len(bs) {
+        list.push(mut members, compile(bs[i], int.narrow(i))?)
+    }
+    for i in 0u64 .. list.len(members) {
+        if direct_check.references(members[i], members) != Ok(()) {
+            return Error("member \(i): reference check refused")
+        }
+    }
+    let Ok(take link) = layout.link(layout.Plan(cell: 64, fill: 0xCC), members) else {
+        return Error("link refused")
+    }
+    if link.starts[0] != 0 {
+        return Error("link refused")
+    }
+    let layout.Link(image: take image, ..) = take link
+    Ok(take image)
+}
+
+/// An ELF64 executable that loads `image` read-execute at `BASE + HEADER` and enters
+/// at its first byte.
+pub fn elf(image: List[u8]) -> Bytes {
+    let size = HEADER + list.len(image)
+    let mut b: Bytes = list.with_capacity(size)
+    let ident: List[u8] = [0x7Fu8, 0x45, 0x4C, 0x46, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    list.append(mut b, ident)
+    list.put_word_le(mut b, 2u16)
+    list.put_word_le(mut b, 0x3Eu16)
+    list.put_word_le(mut b, 1u32)
+    list.put_word_le(mut b, BASE + HEADER)
+    list.put_word_le(mut b, 64u64)
+    list.put_word_le(mut b, 0u64)
+    list.put_word_le(mut b, 0u32)
+    list.put_word_le(mut b, 64u16)
+    list.put_word_le(mut b, 56u16)
+    list.put_word_le(mut b, 1u16)
+    list.put_word_le(mut b, 64u16)
+    list.put_word_le(mut b, 0u16)
+    list.put_word_le(mut b, 0u16)
+    list.put_word_le(mut b, 1u32)
+    list.put_word_le(mut b, 5u32)
+    list.put_word_le(mut b, 0u64)
+    list.put_word_le(mut b, BASE)
+    list.put_word_le(mut b, BASE)
+    list.put_word_le(mut b, size)
+    list.put_word_le(mut b, size)
+    list.put_word_le(mut b, 4096u64)
+    while list.len(b) < HEADER {
+        list.push(mut b, 0)
+    }
+    list.append(mut b, image)
+    b
+}

@@ -2,7 +2,7 @@
 // live just after every instruction, the capture frame's homes and saved names by
 // site, and the resume plan or its refusal. GRAPH.md describes both formats. Input
 // that starts with `bundle v1` is a bundle request instead, answered as `bundle`
-// describes.
+// describes. Given a mode argument, the input is a Hirsel source module instead.
 
 fn name(mut out: String, values: u64, n: u64) {
     if n < values {
@@ -64,7 +64,74 @@ pub fn report(b: ir.Body) -> Result[String, liveness.LiveError] {
     Ok(take out)
 }
 
-pub fn main(input: Stdin, out: Stdout, err: Stderr) -> Result[(), Exit] waits {
+// `line:column` of byte `at`, both from one.
+fn position(src: Bytes, at: u64) -> String {
+    let mut line = 1u64
+    let mut col = 1u64
+    for i in 0u64 .. at {
+        if src[i] == 0x0A {
+            line += 1
+            col = 1
+        } else if src[i] & 0xC0 != 0x80 {
+            col += 1
+        }
+    }
+    "\(line):\(col)"
+}
+
+// Check the module on standard input and answer `mode`: `check` reports it accepted,
+// `lower` writes each function's raw graph, `native` writes the executable.
+fn source_mode(take raw: Bytes, mode: String, out: Stdout, err: Stderr) -> Result[(), Exit] waits {
+    if mode != "check" && mode != "lower" && mode != "native" {
+        let _ = stderr.write(err, "unknown mode `\(mode)`: expected check, lower or native\n")
+        return Error(Exit(status: 64))
+    }
+    let m = match source.syntax.read(take raw, 16777216) {
+        Ok(take m) => m,
+        Error(source.syntax.Lexical(r)) => {
+            let _ = stderr.write(err, "lexical refusal \(r.code)\n")
+            return Error(Exit(status: 65))
+        }
+        Error(source.syntax.Syntax(code: code, span: span)) => {
+            let _ = stderr.write(err, "syntax refusal: \(source.syntax.fault_text(code))\n")
+            let _ = span
+            return Error(Exit(status: 65))
+        }
+    }
+    let c = match check.check(m) {
+        Ok(take c) => c,
+        Error(r) => {
+            let at = position(m.source, int.widen(r.span.start))
+            let _ = stderr.write(err, "\(at): \(r.message)\n")
+            return Error(Exit(status: 65))
+        }
+    }
+    if mode == "check" {
+        stdout.write(out, "accepted: \(list.len(m.functions)) functions\n") ?=> |_| Exit(status: 74)
+        return Ok(())
+    }
+    if mode == "lower" {
+        let bs = native.bodies(m, c)
+        let mut text = string.new()
+        for i in 0u64 .. list.len(bs) {
+            string.push(mut text, "f\(i)\n")
+            string.push(mut text, graph.print(bs[i]))
+        }
+        stdout.write(out, text) ?=> |_| Exit(status: 74)
+        return Ok(())
+    }
+    let image = match native.image(m, c) {
+        Ok(take i) => i,
+        Error(why) => {
+            let _ = stderr.write(err, "\(why)\n")
+            return Error(Exit(status: 70))
+        }
+    }
+    stdout.write_bytes(out, native.elf(image)) ?=> |_| Exit(status: 74)
+    Ok(())
+}
+
+pub fn main(argv: Args, input: Stdin, out: Stdout, err: Stderr) -> Result[(), Exit] waits {
     let mut raw: Bytes = list.new()
     loop {
         let mut chunk: Bytes = list.with_capacity(65536)
@@ -73,6 +140,9 @@ pub fn main(input: Stdin, out: Stdout, err: Stderr) -> Result[(), Exit] waits {
             break
         }
         list.append(mut raw, list.slice(chunk, 0, n))
+    }
+    if args.len(argv) > 0 {
+        return source_mode(take raw, clone(option.unwrap(args.get(argv, 0))), out, err)
     }
     let Ok(take text) = string.from_utf8(take raw) else {
         return Error(Exit(status: 65))

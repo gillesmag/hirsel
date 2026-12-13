@@ -1,0 +1,580 @@
+// Names and types of a module of plain functions over `i64` and `bool`. Every name
+// resolves to a parameter, an earlier `let` of an enclosing block or a function of the
+// module; every expression gets its type, with unsuffixed numbers typed from their
+// context and literal operands evaluated here by checked `i64` arithmetic. Anything the
+// subset does not type is refused at its token.
+
+pub const NO_TYPE: u8 = 0
+
+pub const I64: u8 = 1
+
+pub const BOOL: u8 = 2
+
+pub const UNIT: u8 = 3
+
+// The type of an expression that never completes.
+pub const NEVER: u8 = 4
+
+pub const NONE: u32 = 4294967295
+
+pub type Signature {
+    params: List[u8],
+    result: u8
+}
+
+/// Per expression: its type, the local or function a name or call resolves to, and the
+/// value a literal operand or a constant evaluated to. Per statement: the local a `let`
+/// binds. Locals of a function are its parameters, then its `let`s in source order.
+pub type Checked {
+    types: List[u8],
+    target: List[u32],
+    constant: List[bool],
+    bits: List[u64],
+    binds: List[u32],
+    signatures: List[Signature],
+    locals: List[u32],
+    entry: Option[u32]
+}
+
+pub type Refusal {
+    span: source.lex.Span,
+    message: String
+}
+
+type Scope {
+    names: List[u32],
+    locals: List[u32]
+}
+
+type Ctx {
+    types: List[u8],
+    target: List[u32],
+    constant: List[bool],
+    bits: List[u64],
+    binds: List[u32],
+    local_types: List[u8],
+    scope: Scope,
+    result: u8
+}
+
+fn refuse(m: source.syntax.Module, token: u32, take message: String) -> Refusal {
+    Refusal(span: source.syntax.token(m, token).span, message: take message)
+}
+
+fn same_name(m: source.syntax.Module, a: u32, b: u32) -> bool {
+    let sa = source.syntax.token(m, a).span
+    let sb = source.syntax.token(m, b).span
+    if sa.len != sb.len {
+        return false
+    }
+    let x: u64 = int.widen(sa.start)
+    let y: u64 = int.widen(sb.start)
+    for i in 0u64 .. int.widen(sa.len) {
+        if m.source[x + i] != m.source[y + i] {
+            return false
+        }
+    }
+    true
+}
+
+fn spelled(m: source.syntax.Module, t: u32, text: String) -> bool {
+    source.lex.spelled(m.source, source.syntax.token(m, t).span, text)
+}
+
+pub fn type_text(t: u8) -> String {
+    if t == I64 {
+        "i64"
+    } else if t == BOOL {
+        "bool"
+    } else if t == UNIT {
+        "()"
+    } else if t == NEVER {
+        "Never"
+    } else {
+        "no type"
+    }
+}
+
+fn type_of(m: source.syntax.Module, t: u32) -> Result[u8, Refusal] {
+    if spelled(m, t, "i64") {
+        Ok(I64)
+    } else if spelled(m, t, "bool") {
+        Ok(BOOL)
+    } else {
+        Error(refuse(m, t, "type outside the subset: only i64 and bool"))
+    }
+}
+
+fn function_index(m: source.syntax.Module, t: u32) -> Option[u32] {
+    for i in 0u64 .. list.len(m.functions) {
+        if same_name(m, m.functions[i].name, t) {
+            return Some(int.narrow(i))
+        }
+    }
+    None
+}
+
+fn local_of(m: source.syntax.Module, c: Ctx, t: u32) -> Option[u32] {
+    let n = list.len(c.scope.names)
+    for k in 0u64 .. n {
+        let i = n - 1 - k
+        if same_name(m, c.scope.names[i], t) {
+            return Some(c.scope.locals[i])
+        }
+    }
+    None
+}
+
+fn token_of(m: source.syntax.Module, e: source.syntax.ExprId) -> u32 {
+    match source.syntax.expr(m, e) {
+        Literal(token: t) => t,
+        Name(token: t) => t,
+        Unary(token: t, ..) => t,
+        Binary(token: t, ..) => t,
+        Call(callee: t, ..) => t,
+        If(token: t, ..) => t,
+        Block(token: t, ..) => t,
+        Return(token: t, ..) => t,
+    }
+}
+
+// A literal operand: an unsuffixed number, or `-`, a binary operator or parentheses over
+// literal operands only. It has no type of its own.
+fn literal_operand(m: source.syntax.Module, e: source.syntax.ExprId) -> bool {
+    match source.syntax.expr(m, e) {
+        Literal(token: t) => {
+            let k = source.syntax.token(m, t)
+            k.kind == source.lex.INTEGER && source.number.suffix_type(m.source, k.span) == 0
+        }
+        Unary(op: op, operand: x, ..) => op == source.syntax.NEG && literal_operand(m, x),
+        Binary(op: op, left: l, right: r, ..) => op <= source.syntax.SUB && literal_operand(
+            m, l,
+        ) && literal_operand(m, r),
+        _ => false,
+    }
+}
+
+fn set(mut c: Ctx, e: source.syntax.ExprId, t: u8) -> u8 {
+    c.types[int.widen(e.index)] = t
+    t
+}
+
+fn fold(mut c: Ctx, e: source.syntax.ExprId, bits: u64) {
+    c.constant[int.widen(e.index)] = true
+    c.bits[int.widen(e.index)] = bits
+}
+
+fn signed(bits: u64) -> i64 {
+    int.truncate(bits)
+}
+
+fn word(x: i64) -> u64 {
+    int.truncate(x)
+}
+
+// The value of an INTEGER token at `i64`, negated when `negative`.
+fn integer(
+    m: source.syntax.Module,
+    t: u32,
+    negative: bool,
+) -> Result[u64, Refusal] {
+    let k = source.syntax.token(m, t)
+    let ty = source.number.suffix_type(m.source, k.span)
+    if ty != 0 && ty != source.number.I64 {
+        return Error(refuse(m, t, "integer type outside the subset: only i64"))
+    }
+    match source.number.integer(m.source, k, source.number.I64, negative) {
+        Ok(v) => Ok(source.number.word(v)),
+        Error(_) => out_of_range(m, t),
+    }
+}
+
+fn out_of_range(m: source.syntax.Module, t: u32) -> Result[u64, Refusal] {
+    Error(refuse(m, t, "literal out of range for i64"))
+}
+
+// Evaluate a literal operand at `i64` as the run-time operators would.
+fn evaluate(m: source.syntax.Module, e: source.syntax.ExprId) -> Result[u64, Refusal] {
+    match source.syntax.expr(m, e) {
+        Literal(token: t) => integer(m, t, false),
+        Unary(operand: x, token: t, ..) => {
+            match source.syntax.expr(m, x) {
+                Literal(token: lt) => return integer(m, lt, true),
+                _ => {}
+            }
+            let v = evaluate(m, x)?
+            match int.checked_sub(0i64, signed(v)) {
+                Some(r) => Ok(word(r)),
+                None => Error(refuse(m, t, "literal operand overflows i64")),
+            }
+        }
+        Binary(op: op, left: l, right: r, token: t) => {
+            let a = signed(evaluate(m, l)?)
+            let b = signed(evaluate(m, r)?)
+            let out = if op == source.syntax.ADD {
+                int.checked_add(a, b)
+            } else if op == source.syntax.SUB {
+                int.checked_sub(a, b)
+            } else {
+                int.checked_mul(a, b)
+            }
+            match out {
+                Some(v) => Ok(word(v)),
+                None => Error(refuse(m, t, "literal operand overflows i64")),
+            }
+        }
+        _ => Error(refuse(m, token_of(m, e), "not a literal operand")),
+    }
+}
+
+fn mark_literal(mut c: Ctx, m: source.syntax.Module, e: source.syntax.ExprId) {
+    set(mut c, e, I64)
+    match source.syntax.expr(m, e) {
+        Unary(operand: x, ..) => mark_literal(mut c, m, x),
+        Binary(left: l, right: r, ..) => {
+            mark_literal(mut c, m, l)
+            mark_literal(mut c, m, r)
+        }
+        _ => {}
+    }
+}
+
+// Type `e` against `want` (NO_TYPE when the context gives none) and return its type.
+fn expr(
+    m: source.syntax.Module,
+    mut c: Ctx,
+    e: source.syntax.ExprId,
+    want: u8,
+) -> Result[u8, Refusal] {
+    if literal_operand(m, e) {
+        if want != I64 {
+            return Error(refuse(m, token_of(m, e), "an unsuffixed number needs an i64 context"))
+        }
+        let v = evaluate(m, e)?
+        mark_literal(mut c, m, e)
+        fold(mut c, e, v)
+        return Ok(I64)
+    }
+    let got = match source.syntax.expr(m, e) {
+        Literal(token: t) => {
+            let k = source.syntax.token(m, t)
+            if k.kind == source.lex.BOOL {
+                fold(mut c, e, if spelled(m, t, "true") { 1 } else { 0 })
+                BOOL
+            } else {
+                let v = integer(m, t, false)?
+                fold(mut c, e, v)
+                I64
+            }
+        }
+        Name(token: t) => {
+            let Some(local) = local_of(m, c, t) else {
+                if function_index(m, t) != None {
+                    return Error(refuse(m, t, "a function is not a value in the subset"))
+                }
+                return Error(refuse(m, t, "unknown name"))
+            }
+            c.target[int.widen(e.index)] = local
+            c.local_types[int.widen(local)]
+        }
+        Unary(op: op, operand: x, token: t) => {
+            if op == source.syntax.NEG {
+                let _ = operand(m, mut c, x, I64, t)?
+                I64
+            } else if op == source.syntax.NOT {
+                let _ = operand(m, mut c, x, BOOL, t)?
+                BOOL
+            } else {
+                return Error(refuse(m, t, "operator outside the subset"))
+            }
+        }
+        Binary(op: op, left: l, right: r, token: t) => binary(m, mut c, op, l, r, t)?,
+        Call(callee: f, args: args) => call(m, mut c, e, f, args)?,
+        If(condition: x, yes: y, no: n, token: t) => {
+            let _ = operand(m, mut c, x, BOOL, t)?
+            match n {
+                Some(other) => {
+                    let a = expr(m, mut c, y, want)?
+                    let next = if want != NO_TYPE || a == NEVER { want } else { a }
+                    let b = expr(m, mut c, other, next)?
+                    if a == NEVER {
+                        b
+                    } else if b == NEVER || a == b {
+                        a
+                    } else {
+                        return Error(
+                            refuse(
+                                m,
+                                t,
+                                "branches differ: \(type_text(a)) and \(type_text(b))",
+                            ),
+                        )
+                    }
+                }
+                None => {
+                    let a = expr(m, mut c, y, UNIT)?
+                    if a != UNIT && a != NEVER {
+                        return Error(refuse(m, t, "an `if` without `else` must be ()"))
+                    }
+                    UNIT
+                }
+            }
+        }
+        Block(stmts: stmts, tail: tail, ..) => block(m, mut c, stmts, tail, want)?,
+        Return(value: v, token: t) => {
+            match v {
+                Some(x) => {
+                    let _ = operand(m, mut c, x, c.result, t)?
+                }
+                None => if c.result != UNIT {
+                    return Error(refuse(m, t, "return needs a \(type_text(c.result)) value"))
+                },
+            }
+            NEVER
+        }
+    }
+    if want != NO_TYPE && got != want && got != NEVER {
+        return Error(
+            refuse(
+                m,
+                token_of(m, e),
+                "expected \(type_text(want)), found \(type_text(got))",
+            ),
+        )
+    }
+    Ok(set(mut c, e, got))
+}
+
+// An operand that must have type `want`.
+fn operand(
+    m: source.syntax.Module,
+    mut c: Ctx,
+    e: source.syntax.ExprId,
+    want: u8,
+    at: u32,
+) -> Result[u8, Refusal] {
+    let t = expr(m, mut c, e, want)?
+    if t != want && t != NEVER {
+        return Error(refuse(m, at, "expected \(type_text(want)), found \(type_text(t))"))
+    }
+    Ok(t)
+}
+
+fn binary(
+    m: source.syntax.Module,
+    mut c: Ctx,
+    op: u8,
+    l: source.syntax.ExprId,
+    r: source.syntax.ExprId,
+    t: u32,
+) -> Result[u8, Refusal] {
+    let arith = op == source.syntax.ADD || op == source.syntax.SUB || op == source.syntax.MUL
+    let order = op >= source.syntax.LT && op <= source.syntax.GE
+    let equal = op == source.syntax.EQ || op == source.syntax.NE
+    let logic = op == source.syntax.AND || op == source.syntax.OR
+    if logic {
+        let _ = operand(m, mut c, l, BOOL, t)?
+        let _ = operand(m, mut c, r, BOOL, t)?
+        return Ok(BOOL)
+    }
+    if !arith && !order && !equal {
+        return Error(refuse(m, t, "operator outside the subset"))
+    }
+    let lit_l = literal_operand(m, l)
+    let lit_r = literal_operand(m, r)
+    if (order || equal) && lit_l && lit_r {
+        return Error(refuse(m, t, "comparison of two literal operands has no type"))
+    }
+    let operands = if lit_l && !lit_r {
+        let b = expr(m, mut c, r, NO_TYPE)?
+        let a = expr(m, mut c, l, b)?
+        if a == NEVER { b } else { a }
+    } else {
+        let a = expr(m, mut c, l, NO_TYPE)?
+        let b = expr(m, mut c, r, if a == NEVER { NO_TYPE } else { a })?
+        if a == NEVER { b } else { a }
+    }
+    if operands == NEVER {
+        return Ok(NEVER)
+    }
+    if arith || order {
+        if operands != I64 {
+            return Error(refuse(m, t, "operator needs i64 operands"))
+        }
+    } else if operands != I64 && operands != BOOL {
+        return Error(refuse(m, t, "equality needs i64 or bool operands"))
+    }
+    Ok(if arith { I64 } else { BOOL })
+}
+
+fn call(
+    m: source.syntax.Module,
+    mut c: Ctx,
+    e: source.syntax.ExprId,
+    f: u32,
+    args: source.syntax.Range,
+) -> Result[u8, Refusal] {
+    if local_of(m, c, f) != None {
+        return Error(refuse(m, f, "only functions are called in the subset"))
+    }
+    let Some(index) = function_index(m, f) else {
+        return Error(refuse(m, f, "unknown function"))
+    }
+    let def = m.functions[int.widen(index)]
+    if def.params.len != args.len {
+        return Error(refuse(m, f, "expected \(def.params.len) arguments, found \(args.len)"))
+    }
+    for i in 0u64 .. int.widen(args.len) {
+        let a = m.args[int.widen(args.start) + i]
+        let p = m.params[int.widen(def.params.start) + i]
+        let want = type_of(m, p.ty)?
+        let _ = operand(m, mut c, a, want, token_of(m, a))?
+    }
+    c.target[int.widen(e.index)] = index
+    match def.result {
+        Some(r) => type_of(m, r),
+        None => Ok(UNIT),
+    }
+}
+
+fn block(
+    m: source.syntax.Module,
+    mut c: Ctx,
+    stmts: source.syntax.Range,
+    tail: Option[source.syntax.ExprId],
+    want: u8,
+) -> Result[u8, Refusal] {
+    let mark = list.len(c.scope.names)
+    let mut diverges = false
+    for i in 0u64 .. int.widen(stmts.len) {
+        let s = int.widen(stmts.start) + i
+        match m.stmts[s] {
+            Let(name: n, ty: ty, value: v) => {
+                let declared = match ty {
+                    Some(tt) => type_of(m, tt)?,
+                    None => NO_TYPE,
+                }
+                let got = expr(m, mut c, v, declared)?
+                if got == UNIT || got == NEVER {
+                    return Error(refuse(m, n, "a binding needs an i64 or bool value"))
+                }
+                let local: u32 = int.narrow(list.len(c.local_types))
+                list.push(mut c.local_types, got)
+                list.push(mut c.scope.names, n)
+                list.push(mut c.scope.locals, local)
+                c.binds[s] = local
+            }
+            Eval(x) => {
+                let got = expr(m, mut c, x, NO_TYPE)?
+                if got == NEVER {
+                    diverges = true
+                } else if got != UNIT {
+                    return Error(
+                        refuse(
+                            m,
+                            token_of(m, x),
+                            "a statement's value must be (), found \(type_text(got))",
+                        ),
+                    )
+                }
+            }
+        }
+    }
+    let out = match tail {
+        Some(x) => expr(m, mut c, x, want)?,
+        None => if diverges { NEVER } else { UNIT },
+    }
+    list.truncate(mut c.scope.names, mark)
+    list.truncate(mut c.scope.locals, mark)
+    Ok(out)
+}
+
+/// Check every function of `m`. `main`, when present, is the entry.
+pub fn check(m: source.syntax.Module) -> Result[Checked, Refusal] {
+    let n = list.len(m.exprs)
+    let mut c = Ctx(
+        types: list.new(),
+        target: list.new(),
+        constant: list.new(),
+        bits: list.new(),
+        binds: list.new(),
+        local_types: list.new(),
+        scope: Scope(names: list.new(), locals: list.new()),
+        result: UNIT,
+    )
+    list.fill(mut c.types, n, NO_TYPE)
+    list.fill(mut c.target, n, NONE)
+    list.fill(mut c.constant, n, false)
+    list.fill(mut c.bits, n, 0)
+    list.fill(mut c.binds, list.len(m.stmts), NONE)
+    let mut signatures: List[Signature] = list.new()
+    let mut entry: Option[u32] = None
+    for i in 0u64 .. list.len(m.functions) {
+        let f = m.functions[i]
+        for j in 0u64 .. i {
+            if same_name(m, m.functions[j].name, f.name) {
+                return Error(refuse(m, f.name, "function defined twice"))
+            }
+        }
+        if f.params.len > 6 {
+            return Error(refuse(m, f.name, "more than six parameters"))
+        }
+        let mut params: List[u8] = list.new()
+        for k in 0u64 .. int.widen(f.params.len) {
+            let p = m.params[int.widen(f.params.start) + k]
+            for q in 0u64 .. k {
+                if same_name(m, m.params[int.widen(f.params.start) + q].name, p.name) {
+                    return Error(refuse(m, p.name, "parameter named twice"))
+                }
+            }
+            list.push(mut params, type_of(m, p.ty)?)
+        }
+        let result = match f.result {
+            Some(r) => type_of(m, r)?,
+            None => UNIT,
+        }
+        if spelled(m, f.name, "main") {
+            entry = Some(int.narrow(i))
+        }
+        list.push(mut signatures, Signature(params: params, result: result))
+    }
+    let mut locals: List[u32] = list.new()
+    for i in 0u64 .. list.len(m.functions) {
+        let f = m.functions[i]
+        list.clear(mut c.local_types)
+        list.clear(mut c.scope.names)
+        list.clear(mut c.scope.locals)
+        for k in 0u64 .. int.widen(f.params.len) {
+            let p = m.params[int.widen(f.params.start) + k]
+            list.push(mut c.local_types, signatures[i].params[k])
+            list.push(mut c.scope.names, p.name)
+            list.push(mut c.scope.locals, int.narrow(k))
+        }
+        c.result = signatures[i].result
+        let got = expr(m, mut c, f.body, c.result)?
+        if got != c.result && got != NEVER {
+            return Error(refuse(m, f.name, "body is \(type_text(got)), not \(type_text(c.result))"))
+        }
+        list.push(mut locals, int.narrow(list.len(c.local_types)))
+    }
+    let Ctx(
+        types: take types,
+        target: take target,
+        constant: take constant,
+        bits: take bits,
+        binds: take binds,
+        local_types: _,
+        scope: _,
+        result: _,
+    ) = take c
+    Ok(Checked(
+        types: take types,
+        target: take target,
+        constant: take constant,
+        bits: take bits,
+        binds: take binds,
+        signatures: take signatures,
+        locals: take locals,
+        entry: entry,
+    ))
+}

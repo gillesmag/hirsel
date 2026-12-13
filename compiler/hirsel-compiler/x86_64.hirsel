@@ -182,6 +182,13 @@ fn op(mut a: Asm, p: machine.Plan, at: At, o: machine.Op) -> Result[(), EncodeFa
         machine.Lea(dst: d, slot: off) => frame_op(mut a, at, 0x8D, d, off)?,
         machine.Arith(op: machine.Add, dst: d, src: s) => reg_op(mut a, 0x01, s, d)?,
         machine.Arith(op: machine.Sub, dst: d, src: s) => reg_op(mut a, 0x29, s, d)?,
+        machine.Arith(op: machine.Mul, dst: d, src: s) => {
+            start(mut a)
+            byte(mut a, rex(true, d, s))?
+            byte(mut a, 0x0F)?
+            byte(mut a, 0xAF)?
+            byte(mut a, modrm(3, d, s))?
+        }
         machine.Cmp(left: l, right: r) => reg_op(mut a, 0x39, r, l)?,
         machine.Select(cond: c, dst: d, src: s) => {
             start(mut a)

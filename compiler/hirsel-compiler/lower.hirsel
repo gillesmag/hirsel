@@ -1,0 +1,406 @@
+// Lowering of a checked module to raw graph bodies, one per function in source order.
+// Values are single assignments: a parameter is the entry block's parameter, a `let`
+// names the value of its initializer, and a valued `if` or `&&`/`||` joins in a block
+// parameter. Checked arithmetic and calls continue on failure in one shared block that
+// propagates the status. Function `i` is the direct callee `f<i>`.
+
+type Draft {
+    params: ir.Range,
+    insts: List[ir.Inst],
+    term: ir.Terminator
+}
+
+type Lower {
+    values: u32,
+    drafts: List[Draft],
+    calls: List[ir.CallRow],
+    edges: List[ir.Edge],
+    pool: List[ir.ValueId],
+    args: List[ir.Arg],
+    locals: List[ir.ValueId],
+    // The block instructions go to, or none after a return.
+    cur: Option[u32],
+    fail: Option[ir.BlockId]
+}
+
+fn value(mut l: Lower) -> ir.ValueId {
+    let v = ir.ValueId(id: l.values)
+    l.values += 1
+    v
+}
+
+fn block(mut l: Lower, params: u32) -> u32 {
+    let start: u32 = int.narrow(list.len(l.pool))
+    for _ in 0u32 .. params {
+        let v = value(mut l)
+        list.push(mut l.pool, v)
+    }
+    let id: u32 = int.narrow(list.len(l.drafts))
+    list.push(
+        mut l.drafts,
+        Draft(params: ir.Range(start: start, len: params), insts: list.new(), term: ir.Unreachable),
+    )
+    id
+}
+
+fn param(l: Lower, b: u32) -> ir.ValueId {
+    l.pool[int.widen(l.drafts[int.widen(b)].params.start)]
+}
+
+fn emit(mut l: Lower, take inst: ir.Inst) {
+    let Some(b) = l.cur else {
+        return
+    }
+    list.push(mut l.drafts[int.widen(b)].insts, take inst)
+}
+
+fn close(mut l: Lower, take term: ir.Terminator) {
+    let Some(b) = l.cur else {
+        return
+    }
+    l.drafts[int.widen(b)].term = take term
+    l.cur = None
+}
+
+fn edge(mut l: Lower, target: u32, arg: Option[ir.ValueId]) -> ir.EdgeId {
+    let start: u32 = int.narrow(list.len(l.pool))
+    let mut len = 0u32
+    match arg {
+        Some(v) => {
+            list.push(mut l.pool, v)
+            len = 1
+        }
+        None => {}
+    }
+    let id: u32 = int.narrow(list.len(l.edges))
+    list.push(
+        mut l.edges,
+        ir.Edge(target: ir.BlockId(id: target), args: ir.Range(start: start, len: len)),
+    )
+    ir.EdgeId(id: id)
+}
+
+fn fail_block(mut l: Lower) -> ir.BlockId {
+    match l.fail {
+        Some(b) => b,
+        None => {
+            let id = block(mut l, 0)
+            l.drafts[int.widen(id)].term = ir.Propagate
+            let b = ir.BlockId(id: id)
+            l.fail = Some(b)
+            b
+        }
+    }
+}
+
+fn constant(mut l: Lower, bits: u64) -> ir.ValueId {
+    let r = value(mut l)
+    emit(mut l, ir.Const(result: r, bits: bits))
+    r
+}
+
+fn arith(mut l: Lower, op: ir.BinaryOp, a: ir.ValueId, b: ir.ValueId) -> ir.ValueId {
+    let r = value(mut l)
+    let f = fail_block(mut l)
+    emit(mut l, ir.Binary(op: op, result: r, left: a, right: b, fail: Some(f)))
+    r
+}
+
+fn compare(mut l: Lower, op: ir.CompareOp, a: ir.ValueId, b: ir.ValueId) -> ir.ValueId {
+    let r = value(mut l)
+    emit(mut l, ir.Compare(op: op, result: r, left: a, right: b))
+    r
+}
+
+// Jump from the current block to `join`, made on first use with one parameter when
+// `valued`, passing `v`.
+fn reach(mut l: Lower, mut join: Option[u32], valued: bool, v: Option[ir.ValueId]) {
+    if l.cur == None {
+        return
+    }
+    let target = match join {
+        Some(j) => j,
+        None => {
+            let j = block(mut l, if valued { 1 } else { 0 })
+            join = Some(j)
+            j
+        }
+    }
+    let e = edge(mut l, target, if valued { v } else { None })
+    close(mut l, ir.Jump(e))
+}
+
+fn enter(mut l: Lower, join: Option[u32], valued: bool) -> Option[ir.ValueId] {
+    match join {
+        Some(j) => {
+            l.cur = Some(j)
+            if valued { Some(param(l, j)) } else { None }
+        }
+        None => {
+            l.cur = None
+            None
+        }
+    }
+}
+
+fn some(v: Option[ir.ValueId]) -> ir.ValueId {
+    match v {
+        Some(x) => x,
+        None => ir.ValueId(id: 0),
+    }
+}
+
+// The value of `e`, or none when it is `()` or does not complete.
+fn expr(
+    m: source.syntax.Module,
+    c: check.Checked,
+    mut l: Lower,
+    e: source.syntax.ExprId,
+) -> Option[ir.ValueId] {
+    if l.cur == None {
+        return None
+    }
+    let at: u64 = int.widen(e.index)
+    if c.constant[at] {
+        return Some(constant(mut l, c.bits[at]))
+    }
+    let ty = c.types[at]
+    match source.syntax.expr(m, e) {
+        Literal(..) => None,
+        Name(..) => Some(l.locals[int.widen(c.target[at])]),
+        Unary(op: op, operand: x, ..) => {
+            let v = some(expr(m, c, mut l, x))
+            if op == source.syntax.NEG {
+                let zero = constant(mut l, 0)
+                Some(arith(mut l, ir.Sub, zero, v))
+            } else {
+                let zero = constant(mut l, 0)
+                Some(compare(mut l, ir.Eq, v, zero))
+            }
+        }
+        Binary(op: op, left: a, right: b, ..) => {
+            if op == source.syntax.AND || op == source.syntax.OR {
+                return Some(logic(m, c, mut l, op == source.syntax.AND, a, b))
+            }
+            let x = some(expr(m, c, mut l, a))
+            let y = some(expr(m, c, mut l, b))
+            if l.cur == None {
+                return None
+            }
+            let v = if op == source.syntax.ADD {
+                arith(mut l, ir.Add, x, y)
+            } else if op == source.syntax.SUB {
+                arith(mut l, ir.Sub, x, y)
+            } else if op == source.syntax.MUL {
+                arith(mut l, ir.Mul, x, y)
+            } else if op == source.syntax.EQ {
+                compare(mut l, ir.Eq, x, y)
+            } else if op == source.syntax.NE {
+                compare(mut l, ir.Ne, x, y)
+            } else if op == source.syntax.LT {
+                compare(mut l, ir.Lt, x, y)
+            } else if op == source.syntax.LE {
+                compare(mut l, ir.Le, x, y)
+            } else if op == source.syntax.GT {
+                compare(mut l, ir.Gt, x, y)
+            } else {
+                compare(mut l, ir.Ge, x, y)
+            }
+            Some(v)
+        }
+        Call(args: args, ..) => {
+            let mut values: List[ir.ValueId] = list.new()
+            for i in 0u64 .. int.widen(args.len) {
+                let v = some(expr(m, c, mut l, m.args[int.widen(args.start) + i]))
+                list.push(mut values, v)
+            }
+            if l.cur == None {
+                return None
+            }
+            let start: u32 = int.narrow(list.len(l.args))
+            for i in 0u64 .. list.len(values) {
+                list.push(mut l.args, ir.ByValue(values[i]))
+            }
+            let valued = ty == check.I64 || ty == check.BOOL
+            let results: u32 = int.narrow(list.len(l.pool))
+            let mut r: Option[ir.ValueId] = None
+            if valued {
+                let v = value(mut l)
+                list.push(mut l.pool, v)
+                r = Some(v)
+            }
+            let f = fail_block(mut l)
+            let id: u32 = int.narrow(list.len(l.calls))
+            list.push(
+                mut l.calls,
+                ir.CallRow(
+                    callee: ir.Direct(c.target[at]),
+                    args: ir.Range(start: start, len: args.len),
+                    results: ir.Range(start: results, len: if valued { 1 } else { 0 }),
+                    fail: Some(f),
+                ),
+            )
+            emit(mut l, ir.Call(call: ir.CallId(id: id)))
+            r
+        }
+        If(condition: x, yes: y, no: n, ..) => {
+            let cond = some(expr(m, c, mut l, x))
+            if l.cur == None {
+                return None
+            }
+            let valued = ty == check.I64 || ty == check.BOOL
+            let yes = block(mut l, 0)
+            let mut join: Option[u32] = None
+            match n {
+                Some(other) => {
+                    let no = block(mut l, 0)
+                    let ey = edge(mut l, yes, None)
+                    let en = edge(mut l, no, None)
+                    close(mut l, ir.Branch(condition: cond, yes: ey, no: en))
+                    l.cur = Some(yes)
+                    let a = expr(m, c, mut l, y)
+                    reach(mut l, mut join, valued, a)
+                    l.cur = Some(no)
+                    let b = expr(m, c, mut l, other)
+                    reach(mut l, mut join, valued, b)
+                }
+                None => {
+                    let j = block(mut l, 0)
+                    join = Some(j)
+                    let ey = edge(mut l, yes, None)
+                    let en = edge(mut l, j, None)
+                    close(mut l, ir.Branch(condition: cond, yes: ey, no: en))
+                    l.cur = Some(yes)
+                    let _ = expr(m, c, mut l, y)
+                    reach(mut l, mut join, false, None)
+                }
+            }
+            enter(mut l, join, valued)
+        }
+        Block(stmts: stmts, tail: tail, ..) => {
+            for i in 0u64 .. int.widen(stmts.len) {
+                let s = int.widen(stmts.start) + i
+                match m.stmts[s] {
+                    Let(value: v, ..) => {
+                        let x = some(expr(m, c, mut l, v))
+                        let local: u64 = int.widen(c.binds[s])
+                        l.locals[local] = x
+                    }
+                    Eval(x) => {
+                        let _ = expr(m, c, mut l, x)
+                    }
+                }
+                if l.cur == None {
+                    return None
+                }
+            }
+            match tail {
+                Some(x) => expr(m, c, mut l, x),
+                None => None,
+            }
+        }
+        Return(value: v, ..) => {
+            let r = match v {
+                Some(x) => expr(m, c, mut l, x),
+                None => None,
+            }
+            ret(mut l, r)
+            None
+        }
+    }
+}
+
+fn ret(mut l: Lower, r: Option[ir.ValueId]) {
+    if l.cur == None {
+        return
+    }
+    let start: u32 = int.narrow(list.len(l.pool))
+    let len: u32 = match r {
+        Some(v) => {
+            list.push(mut l.pool, v)
+            1
+        }
+        None => 0,
+    }
+    close(mut l, ir.Return(ir.Range(start: start, len: len)))
+}
+
+// `a && b` or `a || b`: the right operand runs only when the left one does not decide.
+fn logic(
+    m: source.syntax.Module,
+    c: check.Checked,
+    mut l: Lower,
+    and: bool,
+    a: source.syntax.ExprId,
+    b: source.syntax.ExprId,
+) -> ir.ValueId {
+    let x = some(expr(m, c, mut l, a))
+    if l.cur == None {
+        return x
+    }
+    let decided = constant(mut l, if and { 0 } else { 1 })
+    let right = block(mut l, 0)
+    let join = block(mut l, 1)
+    let er = edge(mut l, right, None)
+    let ej = edge(mut l, join, Some(decided))
+    if and {
+        close(mut l, ir.Branch(condition: x, yes: er, no: ej))
+    } else {
+        close(mut l, ir.Branch(condition: x, yes: ej, no: er))
+    }
+    l.cur = Some(right)
+    let y = expr(m, c, mut l, b)
+    if l.cur != None {
+        let e = edge(mut l, join, y)
+        close(mut l, ir.Jump(e))
+    }
+    l.cur = Some(join)
+    param(l, join)
+}
+
+/// The body of function `index` of a checked module.
+pub fn function(m: source.syntax.Module, c: check.Checked, index: u64) -> ir.Body {
+    let f = m.functions[index]
+    let mut l = Lower(
+        values: 0,
+        drafts: list.new(),
+        calls: list.new(),
+        edges: list.new(),
+        pool: list.new(),
+        args: list.new(),
+        locals: list.new(),
+        cur: None,
+        fail: None,
+    )
+    let entry = block(mut l, f.params.len)
+    list.fill(mut l.locals, int.widen(c.locals[index]), ir.ValueId(id: 0))
+    for k in 0u64 .. int.widen(f.params.len) {
+        l.locals[k] = l.pool[k]
+    }
+    l.cur = Some(entry)
+    let r = expr(m, c, mut l, f.body)
+    ret(mut l, r)
+    let mut b = ir.empty()
+    b.values = l.values
+    for i in 0u64 .. list.len(l.drafts) {
+        let d = view l.drafts[i]
+        let start: u32 = int.narrow(list.len(b.insts))
+        for k in 0u64 .. list.len(d.insts) {
+            list.push(mut b.insts, d.insts[k])
+        }
+        list.push(
+            mut b.blocks,
+            ir.Block(
+                params: d.params,
+                insts: ir.Range(start: start, len: int.narrow(list.len(d.insts))),
+                term: d.term,
+            ),
+        )
+    }
+    let Lower(calls: take calls, edges: take edges, pool: take pool, args: take args, ..) = take l
+    b.calls = take calls
+    b.edges = take edges
+    b.pool = take pool
+    b.args = take args
+    b
+}

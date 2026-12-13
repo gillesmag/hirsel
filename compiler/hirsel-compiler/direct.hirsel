@@ -270,7 +270,7 @@ pub fn transfer(mut ops: List[machine.Op], dst: machine.Loc, src: machine.Loc) {
     }
 }
 
-// Whether instruction `k` leaves through a failure stub: a checked add or sub with a
+// Whether instruction `k` leaves through a failure stub: a checked add, sub or mul with a
 // failure block, a step, a call, and a drop with a failure block.
 pub fn has_stub(b: ir.Body, k: u64) -> bool {
     match b.insts[k] {
@@ -331,6 +331,7 @@ fn inst_ops(
             let arith = match op {
                 ir.Add => machine.Add,
                 ir.Sub => machine.Sub,
+                ir.Mul => machine.Mul,
                 _ => return Error(Unsupported(inst: k)),
             }
             transfer(mut ops, machine.Reg(machine.RAX), h.locs[ir.value_name(l)])

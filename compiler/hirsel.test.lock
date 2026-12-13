@@ -34,7 +34,7 @@ pkg_v1.Lock(
                 version: "0.1.0",
                 dir: "hirsel-compiler",
             ),
-            edges: ["std@1"],
+            edges: ["hirsel.ai/source@1", "std@1"],
         )),
         ("std@1", LockRow(
             kind: Toolchain,

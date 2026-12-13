@@ -163,6 +163,7 @@ fn fallible(b: ir.Body, k: u64) -> bool {
     match b.insts[k] {
         ir.Binary(op: ir.Add, fail: Some(_), ..) => true,
         ir.Binary(op: ir.Sub, fail: Some(_), ..) => true,
+        ir.Binary(op: ir.Mul, fail: Some(_), ..) => true,
         ir.Tick(..) => true,
         ir.Call(..) => true,
         ir.Drop(fail: Some(_), ..) => true,
@@ -722,9 +723,9 @@ pub fn decode(code: List[u8]) -> Result[List[Insn], RefFault] {
                 need(code, pc, 4)?
                 rel = Some(read32(code, pc))
                 pc += 4
-            } else if second >= 0x40 && second <= 0x4F {
+            } else if second >= 0x40 && second <= 0x4F || second == 0xAF {
                 pc += modrm_tail(code, pc)?
-            } else if second != 0x0B {
+            } else if second != 0x0B && second != 0x05 {
                 return Error(Undecodable(at: at))
             }
         } else if op == 0x89

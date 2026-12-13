@@ -49,7 +49,7 @@ pub type Cond: key =
     | Greater
     | GreaterEq
 
-pub type ArithOp: key = Add | Sub
+pub type ArithOp: key = Add | Sub | Mul
 
 pub type Op =
 // Save the frame pointer and open a frame of `bytes` below it.
