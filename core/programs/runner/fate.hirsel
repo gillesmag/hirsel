@@ -1,8 +1,4 @@
-// The activation fate (RUNNER-SPEC v2.66 §14.6): the activation that would
-// hold a run settles it in its own commit, by the fate its operator gives it. The fates
-// (`places.Fates`) are core's, so a Hub's `places.upgrade` names them without the runner.
-// `Cut` is a started run that is not parked; `same_code` is true when the row's
-// revision stamp equals NEW's identity digest.
+// `Cut` is a started non-parked run; `same_code` is true when the row's revision matches NEW's digest.
 pub type HeldBy: codec + key + send = Cut | Revision(bool) | Request(bool) | InDoubt(bool)
 
 pub type HeldGroup: codec + send {
@@ -23,7 +19,6 @@ pub fn none() -> places.Fates {
     places.Fates(all: None, entries: list.new())
 }
 
-/// The fate of a held row on `path`: its `entries` element, else `all`.
 pub fn resolve(f: places.Fates, path: Bytes) -> Option[places.HeldFate] {
     for e in f.entries {
         if e.path == path {
@@ -43,8 +38,6 @@ fn parse_fate(text: String) -> Option[places.HeldFate] {
     None
 }
 
-/// Adds the value of one `--hirsel-held=` option to `f`. Refuses a bad value
-/// and a repeated `--hirsel-held`.
 pub fn add_held(mut f: places.Fates, value: String) -> Result[(), ()] {
     if let Some(_) = f.all {
         return Error(())
@@ -56,8 +49,6 @@ pub fn add_held(mut f: places.Fates, value: String) -> Result[(), ()] {
     Ok(())
 }
 
-/// Adds the `PATH=FATE` value of one `--hirsel-held-entry=` option to `f`.
-/// Refuses a bad value and a repeated entry path.
 pub fn add_held_entry(mut f: places.Fates, spec: String) -> Result[(), ()] {
     // A path never holds '=', so the fate follows the last one.
     let raw = string.as_bytes(spec)
@@ -90,8 +81,6 @@ pub fn add_held_entry(mut f: places.Fates, spec: String) -> Result[(), ()] {
     Ok(())
 }
 
-/// The held class of the prepare scan: not cancelling, and held on start
-/// against NEW's identity digest.
 pub fn is_held(p: triggers.Pending, image: Bytes) -> bool {
     !triggers.cancelling(p) && triggers.held_on_start(p, image)
 }
@@ -106,10 +95,6 @@ pub fn held_by(p: triggers.Pending, image: Bytes) -> HeldBy {
     }
 }
 
-/// Settles every held row of the staged install in `staged` (RUNNER-SPEC §14.6,
-/// "One commit"). `registered` lists the entry paths OLD and NEW register.
-/// Returns the report, and stages nothing, when a held row has no fate or an
-/// `entries` element is unmatched.
 pub fn settle(
     db: store.Db,
     mut staged: store.StagedMigration,
@@ -124,9 +109,6 @@ pub fn settle(
     Ok(take report)
 }
 
-/// `settle` over a reader and snapshot of the staged store, which the prepare
-/// child reads through `store.staged_reader` (launch.md "Preparing the pending
-/// trigger report").
 pub fn settle_read(
     read_handle: store.Reader,
     snap: store.Snapshot,
@@ -213,10 +195,6 @@ pub fn settle_read(
     Ok(None)
 }
 
-/// What OLD's settlement check expects PREPARED to apply (RUNNER-SPEC §14.3 "Preparing"):
-/// for each stored row of OLD's pending table at the exported base, in key order, its key,
-/// the value it must hold after the import, and whether `settle` changes it. None when a row
-/// does not decode, or a held row has no fate in `f`.
 pub fn expected_settlement(
     origin: store.StoreId,
     catalog: triggers.Catalog,
@@ -291,8 +269,6 @@ fn fate_name(chosen: Option[places.HeldFate]) -> String {
     )
 }
 
-/// The `Unsettled` refusal of a standalone install: one line per held group and
-/// per unmatched `--hirsel-held-entry` path, after the reason.
 pub fn push_report(mut line: String, report: HeldReport) {
     string.push(
         mut line,
@@ -323,8 +299,6 @@ pub fn push_report(mut line: String, report: HeldReport) {
     }
 }
 
-/// The value-codec bytes of `f`: the prepare launch's fourth argument and the
-/// operator Begin's `held` (docs/spec/launch.md).
 pub fn encode(f: places.Fates) -> Option[Bytes] {
     let codec: std.codec.Codec[places.Fates] = std.codec.of()
     let mut raw: Bytes = list.new()
@@ -334,8 +308,6 @@ pub fn encode(f: places.Fates) -> Option[Bytes] {
     }
 }
 
-/// Decodes `encode`'s bytes. None when they do not decode, or when `entries`
-/// is not sorted by path or repeats one.
 pub fn decode(raw: Bytes) -> Option[places.Fates] {
     let codec: std.codec.Codec[places.Fates] = std.codec.of()
     let Ok(take f) = std.codec.decode(codec, raw) else {
@@ -347,7 +319,6 @@ pub fn decode(raw: Bytes) -> Option[places.Fates] {
     Some(take f)
 }
 
-/// `entries` is sorted by path with no path repeated.
 pub fn well_formed(f: places.Fates) -> bool {
     for i in 1 .. list.len(f.entries) {
         match list.compare_bytes(f.entries[i - 1u64].path, f.entries[i].path) {

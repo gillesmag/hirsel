@@ -1,4 +1,3 @@
-// One session's row in the Place's session task.
 type WireRowWithWork[C: send, W, T] {
     transport: WireTransport,
     service: Option[Box[Service[C]]],
@@ -256,8 +255,6 @@ fn wire_owner_carry(mut work: WireWork) -> WireProgress {
     replace(mut work.state, wire_progress())
 }
 
-// The work a step gave back: the row takes the tasks it spawned and drops those of the
-// granted calls it let go.
 fn wire_owner_install[C: send](
     mut st: WireRow[C],
     take state: WireProgress,
@@ -302,7 +299,6 @@ fn wire_owner_install[C: send](
     }
 }
 
-// Drained frames a step did not run go back to the front of the mail, in order.
 fn wire_owner_requeue[C: send](mut st: WireRow[C], take unrun: Deque[WireQueued]) {
     let mut back = take unrun
     while let Some(take q) = deque.pop_back(mut back) {
@@ -602,8 +598,6 @@ fn wire_binding_turn() -> WireBindingTurn {
     )
 }
 
-// A bound Hello whose session the head is deciding (on_connect). The owner takes its
-// other events meanwhile; the Hello deadline bounds the wait.
 type HelloHeld {
     identity: Result[Caller, BindRefusal],
     auth_end: Option[u64],
@@ -612,8 +606,6 @@ type HelloHeld {
     active: Sender[()],
 }
 
-// What one step of the owner's loop asks of it: go on with this frame (if
-// any), start the next event, or leave the loop with this result.
 type WireStep = Go(Option[Frame]) | Again | Stop(Result[(), std.wsock.Error])
 
 fn step_ready_row[C: send, S: send](
@@ -752,8 +744,6 @@ fn step_ready_row_cross[C: send, S: send](
     }
 }
 
-// Runs the row until it waits for an event or a deadline, or ends. Every exit of a
-// session goes through here, including service refusal and the Front's Closed.
 fn wire_row_run[C: send](
     mut row: WireRow[C],
     mut shared: WireShared[C],

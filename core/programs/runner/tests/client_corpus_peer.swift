@@ -63,7 +63,6 @@ let memoryPlace = PlaceConfiguration(digest: digest, target: "corpus", allowance
         let kind: EntryValidation.Kind = index == 6 || index == 11 ? .query : .call
         let want = Want(identity: Data([UInt8(index)]), args_fp: UInt64(index * 2 + 1),
                         result_fp: UInt64(index * 2 + 2), recovery: kind == .query ? nil : .recovered)
-        // Equal versions records malformed arguments Runner is expected to refuse.
         return EntryValidation(want: want, arguments: { _ in }, result: { _ in },
             slots: [SlotValidation(key: { _ = try HirselCodec(UInt64.self, key: true).decode($0) },
                                    value: { _ = try u64.decode($0) })], kind: kind)

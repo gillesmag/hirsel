@@ -1,7 +1,3 @@
-// W3-1: Serve Unit engine, single-reader Posted state, and Publisher cross-Unit coalescing.
-
-// ---- 8. Serve-side single-reader Posted state & relays ----
-
 // Held strictly by ONE owner (`serve_rows_loop`) inside Serve Unit.
 // Obeys Format 36 single-reader caveat: NEVER cloned; `link_writer` reads `local_released`.
 type ServeCrossState {
@@ -120,7 +116,6 @@ fn new_serve_cross_state(
     )
 }
 
-// Polls all three single-reader Posted registers in Serve Unit (0 alloc, 0 refund when unchanged).
 fn sync_serve_posted_init(mut cross: ServeCrossState) {
     if let Some(got) = posted.read_if_newer(cross.released_reader, cross.last_released_ver) {
         let next = ReleaseWatermark(
@@ -173,7 +168,6 @@ fn sync_serve_posted_init(mut cross: ServeCrossState) {
     }
 }
 
-// Polls Posted registers and emits coalesced `DrainAccept` / `Watermark` / `Advanced` to Front.
 fn sync_serve_posted_front(mut cross: ServeCrossState, fence: FrontFence) waits {
     sync_serve_posted_init(mut cross)
     if !cross.drain_sent_to_front && cross.has_local_front {
@@ -207,7 +201,6 @@ fn sync_serve_posted_front(mut cross: ServeCrossState, fence: FrontFence) waits 
     }
 }
 
-// Relay tasks inside Serve Unit so `serve_rows_loop` has ONE unified wait (ServeInput).
 fn run_head_to_serve_relay(
     take args: (Inbox[HeadToServe], Sender[ServeInput], Receiver[()]),
 ) waits {
@@ -235,7 +228,6 @@ fn run_root_to_serve_relay(take args: (Inbox[ServeControl], Sender[ServeInput]))
     let _ = channel.send(serve_to, ServeRetire)
 }
 
-// Local 4 KiB bridge inside Serve Unit forwarding `std.stream_watch.Probe` across `ServeToHead`.
 type ServeWatchBridgeJob: send {
     inbox: Receiver[std.stream_watch.Probe],
     to_head: core.Client[ServeToHead],
@@ -279,8 +271,6 @@ fn run_serve_watch_bridge(take job: ServeWatchBridgeJob) waits {
         }
     }
 }
-
-// ---- 9. Publisher cross-Unit batch coalescing & codecs ----
 
 type CrossPubBatch: send {
     to_serve: Option[core.Client[HeadToServe]],
@@ -610,8 +600,6 @@ fn decode_cross_bind_answer(
         CrossBindErr(take refusal) => (Error(take refusal), None),
     }
 }
-
-// ---- 10. Root-side relay handles & Serve Unit / in-Root runners ----
 
 type ServeHandle = UnitServe(Task[ServeUnitExit]) | LocalServe(Task[()])
 
@@ -1210,7 +1198,6 @@ cold fn start_serve_infra(
             ),
         )
     }
-    // Handshake: send `ServeStarted` back to Root before waiting on `LifePrepared`.
     if let Error(
         _,
     ) = conn.send(ready_reply, ServeStarted(take h2s_client, take ctrl_client, None, bound_addr)) {
@@ -1634,8 +1621,6 @@ fn finish_serve_http[A: send](
     None
 }
 
-// Unified Serve wire loop: parameterized only on `G` so both `run_serve_unit` and
-// `run_serve_in_root` share one monomorphized Serve engine per grant type.
 fn run_serve_core[G: send](
     take seed: ServeLoopSeed,
     events_enabled: bool,
@@ -1777,7 +1762,6 @@ fn report_serve_start_error(
     }
 }
 
-// Entry point for the dedicated Serve Unit (`task.spawn_unit`).
 fn run_serve_unit[G: send, H: shareable + inert + send](
     take input: (ServeUnitStart[G, H], Option[core.Client[GenerationPort[G, H]]]),
 ) -> ServeUnitExit waits {
@@ -1835,8 +1819,6 @@ fn run_serve_unit[G: send, H: shareable + inert + send](
     finalize_serve_exit(take tail, take served, None)
 }
 
-// In-Root fallback using the EXACT SAME `run_serve_core` & cross-Unit protocol when
-// non-`cross` hooks (`app_http`, `members`, `probe`) are supplied.
 type ServeInRootJob[G: send, H: shareable + inert + send, A: send]: send {
     start: ServeUnitStart[G, H],
     registration: Registry[G, H],

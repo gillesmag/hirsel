@@ -1,6 +1,3 @@
-// Law (9424 §11.3, STORE-SPEC §15.9 "Reserved collections"): a staged activation creates the
-// Hub's class registry, a committed record keeps every field across a reopen, and no Place
-// schema declares either table, before or after it exists.
 @test
 fn place_registry_round_trips_and_stays_reserved(
     d: Dir,
@@ -90,7 +87,6 @@ fn place_registry_round_trips_and_stays_reserved(
     store.close(take reopened)
 }
 
-// 9424 §11.3 (D12 + A4d ruling 2): 41-character PlaceKey vectors and tag decoding.
 @test
 fn place_key_vectors_and_tag_round_trip() -> Result[(), ()] {
     let tag = place_class_tag("hub", "repos")
@@ -201,7 +197,6 @@ fn hub_upgrade_defers_missing_child_to_catalog(n: Net, tasks: Tasks) -> Result[(
     Ok(())
 }
 
-// 9424 §11.3: Hub Store registry ensure/list/remove/HostChild and A4d ruling 1 wipe on restore.
 @test
 fn place_registry_ops_and_restore_wipe(c: Clock, r: Random) -> Result[(), store.Error] waits {
     let options = store.writer_opening(Memory, 268435456u64, store.default_settings())
@@ -328,7 +323,6 @@ fn place_registry_ops_and_restore_wipe(c: Clock, r: Random) -> Result[(), store.
     if list.len(place_registry_retirements(db)?) != 0u64 {
         fail("mark_retired did not clear unretired list")
     }
-    // Simulate restore into a different StoreId (A4d ruling 1): rewrite ClassRecord.store.
     let (class_table, _) = place_registry(db)?
     let other_store = store.StoreId(hi: 99999u64, lo: 88888u64)
     let _ = store.run(
@@ -376,7 +370,6 @@ fn place_registry_ops_and_restore_wipe(c: Clock, r: Random) -> Result[(), store.
     store.close(take db)
 }
 
-// A Place schema's `declare_table` of either name is refused as reserved.
 fn registry_declare_refused(db: store.Db, stage: String) -> Result[(), store.Error] {
     let mut declaration = store.declare(db, Migrate)?
     let classes: std.codec.Codec[ClassRecord] = std.codec.of()
@@ -443,11 +436,6 @@ fn ensured_by_slot(
     place_registry_ensure(mut db, class, key, b"seed", None, 256u64, 65536u64)
 }
 
-// G-96 #2 (9424 §11.3): a launch slot binds to its class's Hub-side identity, the class tag.
-// Swapping two populated `Places` slots leaves each grant with only its own class's children
-// and PlaceKeys. Dropping and approving one class again (its bound carries the Catalog's new
-// drop fence) ends that class's registry on the same Store: an empty list and fresh PlaceKeys,
-// the other class unchanged, and a reopen under the same fence adopts the replacement.
 @test
 fn place_registry_slots_follow_class_identity(
     c: Clock,
@@ -471,7 +459,6 @@ fn place_registry_slots_follow_class_identity(
     let RegistryCreated(take pb) = ensured_by_slot(mut db, first, 1u64, b"b-1")? else {
         fail("slot 1 did not create b-1")
     }
-    // The redeploy swaps the two parameters' positions.
     let mut swapped: List[PlaceClassBound] = list.new()
     list.push(mut swapped, place_class(1u32, a, 4u32))
     list.push(mut swapped, place_class(0u32, b, 4u32))
@@ -495,7 +482,6 @@ fn place_registry_slots_follow_class_identity(
     if a_again != pa || b_again != pb {
         fail("the swap changed a PlaceKey")
     }
-    // Class a is dropped and approved again: its bound carries the drop's fence.
     let mut fenced_a = place_class(1u32, a, 4u32)
     fenced_a.fence = registry_bytes(16u64, 23u8)
     let mut reapproved: List[PlaceClassBound] = list.new()
@@ -517,7 +503,6 @@ fn place_registry_slots_follow_class_identity(
     if listed_by_slot(db, reapproved, 0u64) != "b-1=\(pb)" {
         fail("dropping class a changed class b: \(listed_by_slot(db, reapproved, 0u64))")
     }
-    // A later open under the same fence adopts the replacement.
     reconcile_place_registry(mut db, r, reapproved)?
     let RegistryExists(kept) = ensured_by_slot(mut db, reapproved, 1u64, b"a-1")? else {
         fail("a reopen under the same fence did not keep the replacement")
@@ -658,9 +643,6 @@ fn hub_lifecycle_literal_frames() -> Result[(), ()] {
     Ok(())
 }
 
-// Frames from crates/hirsel-core-ids/testdata/places-exchanges.tsv without the outer
-// length: id 0x0102030405060708, slot 3, 2500 ms, argument u16 0x1234. A `0a` goes to the
-// launcher relay; a `09` has no called slot on a manager stream.
 @test
 fn manager_stream_answers_numbered_frames_by_id() -> Result[(), ()] {
     let mut issue: Bytes = list.new()

@@ -153,6 +153,5 @@ export async function seedOlder(stores) {
       for (const [key, value] of entries) store.put(value, key);
     }
   };
-  // Keep the connection open through the real versionchange event.
   return result(open);
 }

@@ -1,5 +1,3 @@
-// One bind's job holds the binding, credential and fresh anonymous Caller.
-// A minted grant belongs to this job and drops when the binding task ends.
 type BindingJob[G: send]: send {
     grant: Option[G],
     bind: Binder[G],
@@ -9,7 +7,6 @@ type BindingJob[G: send]: send {
     steps: u64
 }
 
-// A bind before its mint: the bind mint's inbox and the rest of the job.
 type BindAsk[G: send]: send {
     to: Option[Sender[MintRequest[(), G]]],
     bind: Binder[G],
@@ -40,8 +37,6 @@ fn bind_ask[G: send](
     ))
 }
 
-// The bind mint's G for this bind, and the job that owns it. A failed mint is
-// not a credential failure, and the binding does not run (RUNNER-SPEC v2.70 F5).
 fn prepare_binding[G: send](
     take ask: BindAsk[G],
     take anonymous: Caller,
@@ -77,14 +72,10 @@ fn anonymous_caller(random: Random) -> Option[Caller] {
     Some(store.Caller(issuer: 1u8, subject: take nonce))
 }
 
-// §3 "Anonymous": the session of a place with no binding, or of a binding that answered
-// `Anonymous`, under its fresh issuer-1 Caller.
 fn anonymous_binding(take caller: Caller) -> LiveBinding {
     LiveBinding(binding: BoundCaller(caller: take caller, expires_at_ms: None), guard: None)
 }
 
-// §3 "Binding": a binding whose exclusive expiry the wall clock has reached is refused like
-// any other, so a credential already expired at bind never yields a session.
 fn unexpired(
     clock: Clock,
     take given: Result[LiveBinding, BindRefusal],
@@ -113,10 +104,6 @@ fn run_binding[G: send](take job: BindingJob[G]) -> Result[LiveBinding, BindRefu
     invoke_binding(bind_app, probes, made, credential, take anonymous, steps)
 }
 
-// A watched binding's guard sends its key to the place's bind reader (§3 "Watched binding").
-// Without a running bind reader no check could answer, so the bind is `Unavailable`.
-// An `Anonymous` answer takes the same fresh issuer-1 Caller as a place with no binding
-// (§3 "Anonymous"), with no expiry and no release guard.
 fn invoke_binding[G](
     bind_app: Binder[G],
     probes: Option[Sender[std.stream_watch.Probe]],
@@ -147,8 +134,7 @@ fn invoke_binding[G](
     }
     match take result {
         Ok(Ok(Anonymous)) => Ok(anonymous_binding(take anonymous)),
-        // Issuer 1 is the anonymous sessions' (RUNNER-SPEC §3 "Caller"): a binding that
-        // names it is refused by name, never as a credential failure.
+        // Issuer 1 is reserved for anonymous sessions; a binding naming it is refused as ReservedIssuer.
         Ok(Ok(Named(given))) if given.binding.caller.issuer == 1u8 => Error(ReservedIssuer),
         Ok(Ok(Named(take given))) => {
             check_subject_length(list.len(given.binding.caller.subject))?
@@ -168,10 +154,6 @@ fn deadline_binding(
     }
 }
 
-// A front outside `operate` makes its own G for each bind and applies the same
-// bound, expiry and anonymous rules before it opens a private session: an `Anonymous`
-// answer gives a fresh issuer-1 Caller drawn from `random`. The G is dropped when the
-// bind ends.
 pub fn bind_credential[G: send](
     tasks: Tasks,
     clock: Clock,
@@ -231,7 +213,6 @@ fn read_exact(mut input: ReadHalf, mut out: Bytes, size: u64, until: Until) -> b
     }
 }
 
-// One length-prefixed frame of up to the supplied maximum, or None at the stream's end.
 pub fn read_frame(mut input: ReadHalf, maximum: u64, until: Until) -> Option[Bytes] waits {
     let mut header: Bytes = list.with_capacity(4u64)
     if !read_exact(mut input, mut header, 4u64, until) {
@@ -341,8 +322,6 @@ fn invalidate_idle(mut state: IdleState) {
     }
 }
 
-// The runtime exposes immutable launch words. Variable-length payloads are
-// allocated only by the operation that uses them, under that operation's bound.
 type LaunchBytes {
     field: u64,
     size: u64
@@ -369,10 +348,6 @@ type LaunchEnv {
     embedded: bool,
 }
 
-// Launch word 20: what an isolated store launch does instead of serving.
-// Store repair runs in place. Dry run, verify and store snapshot use a
-// private copy. Release snapshot and snapshot dry run open no store; their
-// directory is empty or holds the snapshot file.
 type StoreOp =
     Serving
     | DryRun
@@ -468,12 +443,7 @@ fn managed_store_launch(env: LaunchEnv) -> bool noalloc {
     env.wake || option.is_some(env.install) || option.is_some(env.predecessor)
 }
 
-// RUNNER-SPEC §14.6: the one source of a Bucket open's ClaimAuth. A managed
-// launch (a wake or install child, the only launches the runtime gives a move
-// envelope) takes the envelope's auth and nothing else: auth on the Options or
-// the backing is dropped, so a managed launch without an envelope opens with
-// None and Store refuses it Missing("claim_auth"). Only an embedding that is not
-// a managed launch keeps the auth it put on its backing.
+// A managed launch takes ClaimAuth only from its move envelope; any auth on Options/backing is dropped.
 fn launch_open_auth(mut opening: store.Opening) -> Result[(), store.Error] {
     let env = launch_env()
     if managed_store_launch(env) {
@@ -590,7 +560,6 @@ fn embed_on_result(
     take result
 }
 
-/// `operate` with the operator settings `operator.read` resolved for this Place.
 pub fn operate_settled[G: send, H: shareable + inert + send, S: send, A: send](
     take p: PlaceConfig[G, H, S, A],
     take stop: Receiver[()],
@@ -616,9 +585,6 @@ pub fn operate_settled[G: send, H: shareable + inert + send, S: send, A: send](
     take ended
 }
 
-// Starts one Place on the activation its caller made in place. `held` is what this task
-// holds of that activation: n_place when it registered here, nothing when its host did.
-// The caller releases the activation after this returns, when every task has ended.
 fn operate_with_report[G: send, H: shareable + inert + send, S: send, A: send](
     mut made: Activation[G, H],
     take p: PlaceConfig[G, H, S, A],
@@ -684,8 +650,6 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send, A: se
     if let Some(take problem) = serving_grant_refusal(shape, p) {
         return Error(Open(take problem))
     }
-    // A launcher can supply a lifecycle stream to a Place that binds its own listener.
-    // Charge its host tasks before assigning the Store its share of the root grant.
     if let LocalStartup(None) = p.startup {
         p.startup = LocalStartup(execution_lifecycle()?)
     }
@@ -737,9 +701,6 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send, A: se
     )
 }
 
-// The launches that work on the store and serve nothing, each by its own branch of
-// `store_launch`: an install child, a dev predecessor's install, a prepare, a store operation
-// or dry run, and an install the package selected.
 fn stores_only(launch: LaunchEnv, selection: Selection) -> bool {
     if let Some(_) = launch.install {
         return true
@@ -761,8 +722,6 @@ fn stores_only(launch: LaunchEnv, selection: Selection) -> bool {
     }
 }
 
-// `head` is the registration's head owner; only an install reads it. It opens no listener
-// and takes no Front, so a factory that reaches it stays inside the serving mask (PACK-7).
 fn store_launch[G: send, H: shareable + inert + send, S: send, A: send](
     launch: LaunchEnv,
     take head: Result[Registry[G, H], RegisterError],
@@ -816,8 +775,6 @@ fn store_launch[G: send, H: shareable + inert + send, S: send, A: send](
         )
     }
     if let Some(selection) = install {
-        // A hosted `InstallAt` has no fates, so a held run refuses it `Unsettled`
-        // (RUNNER-SPEC CHANGES-v2.72); dev's `InstallFrom` releases.
         return finish_install(install_phase(take head, take access, kept, selection, shortage))
     }
     let _ = install_phase(take head, take access, kept, selected, shortage)?
@@ -968,13 +925,10 @@ fn validate_argument(check: CheckedArgument, arg: Bytes, maximum: u64) -> Option
     }
 }
 
-// The composition root supplies previous/current activation keys. A current key
-// always wins; retaining a gone key never substitutes a newly registered entry.
 pub fn retain_gone[G: send, H: shareable + inert + send](
     mut r: Registry[G, H],
     take key: Bytes,
 ) -> Result[(), RegisterError] {
-    // An explicit tombstone has no previous activation description to recover the bound from.
     retain_gone_bound(mut r, take key, REPLY_CEILING)
 }
 
@@ -995,8 +949,6 @@ fn retain_gone_bound[G: send, H: shareable + inert + send](
     Ok(())
 }
 
-// `expires_at_ms` is the binding's exclusive wall-clock expiry (§3 "Binding"). It stays in
-// the transport: no store key, transaction or CallInfo carries it.
 pub opaque type Admitted: send {
     guard: Option[std.stream_watch.Guard],
     caller: Caller,
@@ -1061,7 +1013,6 @@ pub opaque type Send: send {
     expires_at_ms: Option[u64],
     claim: Option[Bytes],
     reply_max: u64,
-    // The activation a service admission bound the call under; the head refuses it on another.
     activation: Option[u64],
 }
 
@@ -1336,8 +1287,6 @@ fn wire_bind_hello[G: send](take job: WireHello[G]) -> () waits {
         reader: take reader,
     ) = take job
     let identity = match take binding {
-        // A failed bind mint closes 1013, never 1008 (RUNNER-SPEC v2.70 F5). The
-        // binding's task owns the G, so it is dropped before HelloBound is sent.
         Some(take ask) => match prepare_binding(take ask, take anonymous) {
             Ok((take bind_job, allowance)) => bound_caller(tasks, take bind_job, allowance),
             Error(_) => Error(Unavailable),
@@ -1355,13 +1304,8 @@ fn wire_bind_hello[G: send](take job: WireHello[G]) -> () waits {
     let _ = port_send(to, wire_event(HelloBound(take identity, sample)))
 }
 
-// §3 "Binding": a binding's answer for a credential it accepts. `Named` names the session's
-// Caller. `Anonymous` admits the session as a guest under a fresh issuer-1 Caller, exactly as
-// a place with no binding does (§3 "Anonymous").
 pub type BindAnswer[T: send]: send = Named(T) | Anonymous
 
-// §3 "Binding": what a wire binding names. `expires_at_ms` is the binding's exclusive expiry
-// in Unix milliseconds, None for a binding that does not expire; it stays in the transport.
 pub type BoundCaller: send {
     caller: Caller,
     expires_at_ms: Option[u64]
@@ -1372,8 +1316,6 @@ pub type LiveBinding: send {
     guard: Option[std.stream_watch.Guard]
 }
 
-// §3 "Watched binding": what a watched binding returns. `key` names what the binding's
-// release check reads; the bind reader passes it to `live` at every release probe.
 pub type WatchedCaller: send {
     binding: BoundCaller,
     key: Bytes
@@ -1403,7 +1345,6 @@ pub fn check_subject_length(actual: u64) -> Result[(), BindRefusal] {
     Ok(())
 }
 
-// A wire authenticates a caller. With a mint, each bind borrows its own grant.
 pub opaque type Wire[G: send]: send {
     bind: Binder[G],
     bind_bytes: u64,
@@ -1418,7 +1359,6 @@ pub fn wire[G: send](
     Wire(bind: DeadlineOnly(bind_app), bind_bytes: bind_bytes, bind_steps: bind_steps)
 }
 
-/// A bounded credential binder that runs without a bind mint.
 pub fn wire_plain[G: send](
     bind_app: StaticFn[fn(Bytes) -> Result[BindAnswer[BoundCaller], BindRefusal] waits],
     bind_bytes: u64,
@@ -1427,9 +1367,6 @@ pub fn wire_plain[G: send](
     Wire(bind: Plain(bind_app), bind_bytes: bind_bytes, bind_steps: bind_steps)
 }
 
-/// A wire whose transports stay open only while `live` says so. The place's bind reader
-/// calls `live` with a Reader of the place's own Store, the newest committed Snapshot and
-/// the key `bind_app` returned, at bind and at every release probe (§3 "Watched binding").
 pub fn watched_wire[G: send](
     bind_app: StaticFn[fn(G, Bytes) -> Result[BindAnswer[WatchedCaller], BindRefusal] waits],
     live: StaticFn[fn(G, store.Reader, store.Snapshot, Bytes) -> bool waits],
@@ -1439,8 +1376,6 @@ pub fn watched_wire[G: send](
     Wire(bind: Watched(bind_app, live), bind_bytes: bind_bytes, bind_steps: bind_steps)
 }
 
-// A session owner's room for its hello's bind child: the child's 4096 plus the
-// wire's bind_bytes, apart from n_granted (granted calls) and the room term.
 pub fn bind_owner_bytes[G: send](supplied: Option[BindGrant[G]]) -> u64 {
     match supplied {
         Some(b) => hello_bytes(b.wire.bind_bytes),
@@ -1463,7 +1398,6 @@ fn copy_wire[G: send](w: Wire[G]) -> Wire[G] {
     Wire(bind: w.bind, bind_bytes: w.bind_bytes, bind_steps: w.bind_steps)
 }
 
-// What a session or HTTP front holds to bind: the wire and the bind mint's inbox.
 pub opaque type BindGrant[G: send]: send {
     wire: Wire[G],
     to: Option[Sender[MintRequest[(), G]]],
@@ -1501,9 +1435,6 @@ pub fn copy_bind_grant[G: send](supplied: Option[BindGrant[G]]) -> Option[BindGr
     }
 }
 
-// Why a guarded or expiring session may carry no further private byte. A bind-reader
-// answer of "no longer allowed" is 4402 `BindingRevoked`. A lapsed expiry, and a probe
-// that got no answer, is 4401 `AuthExpired`: the client may bind again.
 fn auth_refusal(
     check: Option[std.stream_watch.Guard],
     c: Clock,
@@ -1520,8 +1451,6 @@ fn auth_refusal(
     }
 }
 
-// Latches the end of the binding: once it is revoked or at its expiry the session
-// closes with 4402 or 4401 and no further data frame is admitted or written.
 fn wire_auth_lapsed[C: send](mut st: WireRow[C]) -> bool waits {
     if st.transport.closing {
         return false
@@ -1539,13 +1468,7 @@ fn wire_auth_lapsed[C: send](mut st: WireRow[C]) -> bool waits {
     }
 }
 
-// No private byte leaves for a binding that lapsed or a guard that was revoked. The
-// Front holds the unit to the binding's expiry and reports it written. A refusal found
-// here drops the unit unhanded and ends the session as the owner's other checks do:
-// the same Close (4402 or 4401) and the same cause. A unit that continues a frame
-// already begun (`starts_frame` false) cannot be followed by a Close, so the session
-// ends there with that cause alone. A link's writer holds the unit the same way: to its
-// release version, then the binding check; no data is a link's Event gate.
+// A unit continuing an already-started frame (`starts_frame` false) cannot be followed by a Close.
 fn wire_hand_unit[C: send](
     mut st: WireRow[C],
     take data: Option[Bytes],
@@ -1571,8 +1494,6 @@ fn wire_hand_unit[C: send](
         return
     }
     let guarded = std.stream_watch.guarded(st.turn.binding.auth_guard)
-    // The Front rechecks while it holds this unit. The Place still checks input
-    // and handoff, and starts a fresh idle probe once the unit is sent.
     if guarded {
         st.turn.binding.auth_watch = None
     }
@@ -1590,7 +1511,6 @@ fn wire_hand_unit[C: send](
             }
             queue_front_output(front.output, take out_msg)
         },
-        // A link's writer always holds a unit to its real version.
         Linked(link) => {
             let message = match take data {
                 Some(take unit_bytes) => LinkUnit(dep, release, take unit_bytes),
@@ -1632,8 +1552,6 @@ fn answer_wire_front_probe(take check: WireFrontProbe) waits {
     let _ = row_emit(check.port, RowGuard(verdict))
 }
 
-// This uses the row's bind-child room after Hello. The listener can keep serving
-// other rows while the authority reader answers or the probe times out.
 fn wire_front_probe(
     take port: RowPort,
     auth_end: Option[u64],
@@ -1663,7 +1581,6 @@ fn wire_front_probe(
     }
 }
 
-/// Starts a Place and optionally provides a local guest-charge probe to its fixture.
 pub fn operate_probed[G: send, H: shareable + inert + send, S: send, A: send](
     take p: PlaceConfig[G, H, S, A],
     take stop: Receiver[()],

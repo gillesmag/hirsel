@@ -1,21 +1,10 @@
-// G-124 S4 member side (§4.4 steps 2-4 as amended by §9): one open wave per member across
-// every root, owner-scoped watermarks in a fixed four-slot array, the stale-message
-// fence, the ordered-channel invariant, `C1` recovery and member deadline, and the `C3`
-// recorder bound. Every row change is one Store transaction that fetches, decides and
-// writes, so the `cut` slot and Wire receipt never race on a stale read.
-
 pub const CUT_GROUP_MEMBER_STATE_TABLE: String = "runner.cut_group.member_state"
 
 pub const CUT_GROUP_MEMBER_POSITIONS_TABLE: String = "runner.cut_group.member_positions"
 
-// §9.2: one watermark per ancestor owner. Nesting depth is at most 4 (`D-16`), so four
-// slots hold every owner whose waves can reach a member; a fifth owner is refused
-// (`RefuseWatermarksFull`) and no slot is ever evicted, so the fence never forgets.
+// Four watermark slots cover max nesting depth 4; slots are never evicted so the fence never forgets.
 pub const CUT_GROUP_MAX_WATERMARKS: u64 = 4u64
 
-// §9.4: how a channel between cut members delivers. `Lanes(n)` is a multi-lane Wire with
-// no order across lanes; `Linked(stamped)` is a `G-131` `HC-6` linked wire, which counts
-// only when the Place stamps it with the 24-byte prefix on one ordered stream.
 pub type CutTransport: codec + send = Ordered | Lanes(u32) | Linked(bool)
 
 pub type CutChannel: codec + send {
@@ -54,8 +43,6 @@ pub type CutMemberCompleted: codec + send {
     full: bool,
 }
 
-// `stamp` is the last wave this member locally cut for (§9.3); `watermarks` hold, per
-// owner, the highest counter it ever cut for. Abandonment keeps both.
 pub type CutMemberRow: codec + send {
     stamp: CutEpoch,
     watermarks: Inline[CutEpoch, 4],
@@ -117,8 +104,6 @@ fn cut_member_empty_row() -> CutMemberRow {
     )
 }
 
-// Opens a member over its Store and recovers it: an open wave left by a crash was never
-// answered under this execution, so it is abandoned with its watermark kept (§9.5 `C1`).
 pub fn cut_member_open(
     take key: Bytes,
     take db: store.Db,
@@ -224,7 +209,6 @@ fn cut_watermark_room(marks: Inline[CutEpoch, 4], owner: Inline[u8, 16]) -> bool
     false
 }
 
-// Raises the owner's watermark to `e`; the caller checked `cut_watermark_room`.
 fn cut_watermark_raise(mut marks: Inline[CutEpoch, 4], e: CutEpoch) noalloc {
     for i in 0u64 .. CUT_GROUP_MAX_WATERMARKS {
         if marks[i].counter != 0u64 && marks[i].owner_id == e.owner_id {
@@ -242,8 +226,6 @@ fn cut_watermark_raise(mut marks: Inline[CutEpoch, 4], e: CutEpoch) noalloc {
     }
 }
 
-// Whether `e` is at or under its owner's watermark: a wave this member already cut for,
-// completed or abandoned, which no request, marker or message may reopen (§9.2).
 fn cut_fenced(marks: Inline[CutEpoch, 4], e: CutEpoch) -> bool noalloc {
     match cut_watermark(marks, e.owner_id) {
         Some(n) => e.counter <= n,
@@ -259,8 +241,6 @@ type CutMemberEvent: send =
     | EvRoute(Bytes)
     | EvRecover
 
-// What the transaction decided. `OutBegun` took a local cut (markers follow); its shard
-// is present when no inbound channel was left unmarked.
 type CutMemberOutcome: send =
     OutNone
     | OutBegun(CutEpoch, Inline[u8, 32], u64, Option[ShardCut], bool)
@@ -281,8 +261,6 @@ type CutMemberEnv {
     event: CutMemberEvent,
 }
 
-// The start of a local cut for `epoch`: its position, the unmarked inbound channels and
-// the row written, complete at once when every inbound channel is already marked.
 type CutBegin {
     epoch: CutEpoch,
     roster_digest: Inline[u8, 32],
@@ -366,7 +344,6 @@ fn cut_member_begin(
     Ok(OutBegun(b.epoch, b.roster_digest, b.deadline_ms, None, false))
 }
 
-// Closes `from` on the open wave; completes it when no inbound channel is left.
 fn cut_member_mark(
     mut tx: store.Tx,
     env: CutMemberEnv,
@@ -433,7 +410,6 @@ fn cut_member_mark(
     Ok(OutNone)
 }
 
-// Drops the open wave, keeping `stamp` and every watermark.
 fn cut_member_drop(
     mut tx: store.Tx,
     env: CutMemberEnv,
@@ -445,9 +421,6 @@ fn cut_member_drop(
     Ok(take next)
 }
 
-// §4.4 step 4 with the §9.5 `C3` bound: a pre-cut message joins its channel's log only
-// while the member's whole encoded answer still fits; otherwise the wave is marked full
-// and refuses at its answer. The message itself is always delivered by the caller.
 fn cut_member_record(
     mut tx: store.Tx,
     env: CutMemberEnv,
@@ -509,7 +482,6 @@ fn cut_member_record(
     Ok(OutNone)
 }
 
-// A copy of what the decisions read from the open wave, so no view outlives a move.
 type CutOpenView: send {
     epoch: CutEpoch,
     has_digest: bool,
@@ -600,12 +572,9 @@ fn cut_member_on_request(
             }
             return Ok(OutPending)
         }
-        // One open wave per member across all roots (§9.3). The same owner asking for a
-        // later wave has abandoned this one, since an owner holds one open wave.
         if st.epoch.owner_id != req.epoch.owner_id || req.epoch.counter < st.epoch.counter {
             return Ok(OutRefused(RefuseBusy))
         }
-        // Hirsel gap: a variable reserved by its own `take` cannot be assigned directly.
         let dropped = cut_member_drop(mut tx, env, take current)?
         current = take dropped
     }
@@ -632,8 +601,6 @@ fn cut_member_on_request(
     )
 }
 
-// A marker or a stamp of a wave this member has not cut for forces its local cut, with
-// `from` marked, when it may join (§4.4 step 3); otherwise nothing changes.
 fn cut_member_force(
     mut tx: store.Tx,
     env: CutMemberEnv,
@@ -662,11 +629,7 @@ fn cut_member_force(
     )
 }
 
-// A marker or stamp of another wave reaching a member that holds a different wave open
-// is post-cut at its sender for that wave. Were the member to join that wave later, its
-// cut would count the send a second time, so the member fences the wave instead (§9.2).
-// With no watermark slot left the wave stays unfenced and a later request for it is
-// refused `RefuseWatermarksFull`.
+// A marker/stamp from another wave while holding a different wave open is fenced rather than joined.
 fn cut_member_fence_other(mut row: CutMemberRow, e: CutEpoch) noalloc {
     if cut_epoch_is_none(e) {
         return
@@ -697,7 +660,6 @@ fn cut_member_on_marker_tx(
             store.put(mut tx, env.state_table, 0u8, take current)?
             return Ok(OutNone)
         }
-        // Hirsel gap: a variable reserved by its own `take` cannot be assigned directly.
         let dropped = cut_member_drop(mut tx, env, take current)?
         current = take dropped
     }
@@ -716,15 +678,12 @@ fn cut_member_on_message_tx(
     if let Some(st) = cut_open_view(current, from) {
         let unmarked = st.unmarked
         if cut_epoch_same(st.epoch, stamp) {
-            // A stamp of the open wave on an unmarked channel is that channel's marker.
             if unmarked {
                 return cut_member_mark(mut tx, env, take current, from)
             }
             return Ok(OutNone)
         }
         if st.epoch.owner_id == stamp.owner_id && stamp.counter > st.epoch.counter {
-            // The owner moved on to a later wave, so this one was abandoned.
-            // Hirsel gap: a variable reserved by its own `take` cannot be assigned directly.
             let dropped = cut_member_drop(mut tx, env, take current)?
             current = take dropped
         } else {
@@ -773,8 +732,7 @@ fn cut_member_tx(mut tx: store.Tx, env: CutMemberEnv) -> Result[CutMemberOutcome
             Ok(OutDropped(epoch))
         },
         EvRoute(peer) => {
-            // §9.4: a route change loses the delivered-prefix guarantee of a channel whose
-            // marker has not crossed it yet, so the open wave abandons cleanly.
+            // A route change breaks the delivered-prefix guarantee on unmarked channels, so the open wave abandons.
             let Some(st) = cut_open_view(row, peer) else {
                 return Ok(OutNone)
             }
@@ -804,7 +762,6 @@ fn cut_member_peers(channels: List[CutChannel]) -> List[Bytes] {
     take peers
 }
 
-// Runs one event in one transaction and makes it durable.
 fn cut_member_step(
     mut member: CutMember,
     take event: CutMemberEvent,
@@ -839,9 +796,6 @@ fn cut_member_step(
     Ok(take outcome)
 }
 
-// After a local cut commits: capture its exact snapshot before any later commit, arm the
-// in-memory deadline, emit markers on every outbound channel, then checkpoint a complete
-// cut so its position resolves. Phase 1 never waits on capture.
 fn cut_member_after_begin(
     mut member: CutMember,
     epoch: CutEpoch,
@@ -866,8 +820,6 @@ fn cut_member_after_begin(
     Ok(None)
 }
 
-// The member deadline (§9.5 `C1`): an open wave past its in-memory monotonic deadline is
-// abandoned before any other event is applied.
 fn cut_member_expire(mut member: CutMember) -> Result[(), places.HubError] waits {
     let Some((epoch, end_ns)) = member.open_end else {
         return Ok(())
@@ -880,7 +832,6 @@ fn cut_member_expire(mut member: CutMember) -> Result[(), places.HubError] waits
     Ok(())
 }
 
-// A shard answers the wave when its encoded answer fits (`C3`), else `InflightFull`.
 fn cut_member_answer(take shard: ShardCut, full: bool) -> CutMemberProgress {
     if full {
         return CutMemberRefused(RefuseInflightFull)
@@ -892,7 +843,6 @@ fn cut_member_answer(take shard: ShardCut, full: bool) -> CutMemberProgress {
     CutMemberDone(take shard)
 }
 
-// Stamps an outbound application message with the last wave this member cut for.
 pub fn cut_member_send(
     member: CutMember,
     take body: Bytes,
@@ -1002,9 +952,7 @@ pub fn cut_member_on_marker(
     cut_member_settle(mut member, take outcome, send_marker)
 }
 
-// Receive rule and recording rule (§4.4 steps 3-4, §9.2-§9.4). The cut decision commits
-// before `deliver` runs, so a post-cut message never lands in pre-cut state; the message
-// is delivered whatever the cut decided, a full recorder included.
+// The cut decision commits before `deliver` runs so post-cut messages never land in pre-cut state.
 pub fn cut_member_on_epoched(
     mut member: CutMember,
     from: Bytes,
@@ -1027,14 +975,11 @@ pub fn cut_member_on_epoched(
     Ok(take completed)
 }
 
-// Idempotently drops the open wave `epoch` and its in-flight logs; watermarks stay.
 pub fn cut_member_abandon(mut member: CutMember, epoch: CutEpoch) -> Result[(), store.Error] waits {
     let _ = cut_member_step(mut member, EvAbandon(epoch))?
     Ok(())
 }
 
-// §9.4: the route to `peer` changed (a new route generation or lane). An open wave whose
-// marker on that channel has not crossed yet abandons; answers whether it did.
 pub fn cut_member_route_changed(
     mut member: CutMember,
     peer: Bytes,

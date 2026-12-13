@@ -1,5 +1,3 @@
-// A Wire opening keeps the virtual socket alive until Framed or refusal. Its bytes and
-// write reports arrive on the Front link, so neither half needs a waiting task.
 type OpeningRead {
     input: Bytes,
     head: std.http1.Head,
@@ -12,15 +10,12 @@ type OpeningState = LocalOpening | Reading(Box[OpeningRead]) | Writing(Bytes, u6
 type WireOpening {
     socket: Socket,
     pending: std.wsock.Pending,
-    // The socket peer until the complete head supplies the admitted source.
     source: Ip,
     credential: Option[Bytes],
     until: u64,
     state: OpeningState,
 }
 
-// The routes the Front itself answers before any upgrade: the upgrade, the Place's status,
-// and the v2 SDK manifest `hirsel call --url` reads its schemas from.
 fn opening_routes() -> List[(String, String)] {
     let mut table: List[(String, String)] = list.new()
     list.push(mut table, ("GET", "/hirsel"))
@@ -31,7 +26,6 @@ fn opening_routes() -> List[(String, String)] {
     take table
 }
 
-// Any other target reads no status, so an upgrade copies nothing.
 fn opening_document(
     target: Bytes,
     status: Latest[Status],
@@ -276,10 +270,8 @@ resource type ExchangeCompletion: send {
     id: u64,
 } drop(completion) {
     // try_send-drop-ok: dedicated completion channel strictly sized to SERVE_REFUSALS (16)
-    // for the refusing pool in start_socket_refusal; slots are not freed until RowEnded drains.
     let _ = channel.try_send(completion.completed, completion.id)
     // wake-only: if the shared ServeInput inbox is full, its queued input already wakes
-    // the serve loop to drain completed_rx.
     let _ = channel.try_send(completion.wake, ServeWake)
 }
 
@@ -318,9 +310,6 @@ fn start_socket_refusal(
     id: u64,
     mut refusing: Map[u64, Task[()]],
 ) {
-    // A dial is answered at once: its answer connection holds one item, so the send
-    // never waits. A socket's 503 is written by a refusal task, at most SERVE_REFUSALS
-    // (16) at a time.
     let socket = match take arrival {
         Web(std.http.Exchange(stream: take stream, ..)) => take stream,
         FrontDial(_) => return,

@@ -1,12 +1,5 @@
-// The Hirsel-side room client (docs/spec/webrtc.md RTC-8, follow-up F1): one runner.room
-// membership on a hirsel.15 session (wire_client), the roster as the relay tells it, and the
-// RoomIn and RoomOut the signaling adapter reads and writes. The roster follows the SDK's
-// (crates/hirsel-sdk/client/room.ts, docs/spec/sdk.md#rooms), so both clients agree on every Part.
-// One life of a room's roster: the 16 bytes the relay drew, in order.
 pub type Incarnation: key + send = Incarnation(Inline[u8, 16])
 
-// Gap counts missed inbound messages. Dropped counts this member's values and messages
-// whose decode ran out of capacity at the place. Both precede the Part head. Lost ends the membership. Message retains the wire's direct flag.
 pub type RoomIn[
     S,
     M,
@@ -45,11 +38,6 @@ pub type Peer[S]: send {
     state: Option[S],
 }
 
-// The roster as the relay has told it. A Part from another incarnation replaces it. A
-// `Complete` Part on the same incarnation starts a new membership's image: each peer it shows
-// continues, and a peer it has not shown by the Part with `snapshot` set has left. `revision`
-// is the membership revision at which `peers` is complete, None while an image is partial;
-// `at` is the newest revision told in this incarnation, which a later Part never lowers.
 pub type Roster[S]: send {
     incarnation: Option[(u64, u64)],
     revision: Option[u64],
@@ -58,14 +46,12 @@ pub type Roster[S]: send {
     unconfirmed: Option[List[u32]],
 }
 
-// What one Part changed. `renewed` marks a new incarnation: every earlier peer is in `left`.
 pub type Change: send {
     renewed: bool,
     joined: List[u32],
     left: List[u32],
 }
 
-// Where the session dials, and the room it subscribes to (entry and argument).
 pub type Dial: send {
     tasks: Tasks,
     budget: client.WorkerBudget,
@@ -82,16 +68,12 @@ pub type Dial: send {
     idle_ms: u64,
 }
 
-// One membership as the client sees it: the roster, its own peer number while admitted,
-// and whether the room was full when it asked.
 pub type Member[S]: send {
     roster: Roster[S],
     you: Option[u32],
     full: bool,
 }
 
-// The byte-state room used by native service peers. Membership also supports a distinct
-// registered state type, such as a record shared with a generated SDK.
 pub type Room[M] = Membership[Bytes, M]
 
 pub opaque type Membership[S, M] {
@@ -108,21 +90,17 @@ pub opaque type Membership[S, M] {
     playback: Option[Playback[S]],
     stored: Option[Latest[wire_client.RoomState]],
     pending: Option[Receiver[()]],
-    // The caller's note-out (notify), and where the current session's reader takes it.
     note: Option[wire_client.Note],
     noting: Option[Sender[wire_client.Note]],
     tick: Option[Tick],
 }
 
-// A declared tick: tick n is at `origin_ns + n * period_ns` on the member's monotonic
-// clock. `waited` is the last tick `wait_tick` returned.
 type Tick {
     origin_ns: u64,
     period_ns: u64,
     waited: Option[u64]
 }
 
-// The client's one room subscription on its session.
 const ROOM_SUB: u32 = 0u32
 
 pub fn empty_roster[S]() -> Roster[S] {
@@ -246,7 +224,6 @@ fn decode_states[S: codec](
     Ok(take states)
 }
 
-// Apply roster changes without consuming messages.
 pub fn apply[S: codec](mut r: Roster[S], part: runner.Part) -> Result[Change, RoomError] {
     let state: std.codec.Codec[S] = std.codec.of()
     match part {
@@ -262,7 +239,6 @@ pub fn apply[S: codec](mut r: Roster[S], part: runner.Part) -> Result[Change, Ro
     }
 }
 
-// Decode the entire Part before changing the roster or exposing any events.
 pub fn take_part[S: codec, M: codec](
     mut m: Member[S],
     state: std.codec.Codec[S],
@@ -388,15 +364,12 @@ fn connect(
     Ok(take conn)
 }
 
-// Opens a session and asks to join the room. The admission arrives as the first Part.
 pub fn join[S: codec, M: codec](take dial: Dial) -> Result[Membership[S, M], RoomError] waits {
     let mut room: Membership[S, M] = membership(take dial)?
     rejoin(mut room)?
     Ok(take room)
 }
 
-// Keeps the source across initial transport failures. A service can retry
-// rejoin on this same membership before it has ever reached Welcome.
 pub fn membership[S: codec, M: codec](take dial: Dial) -> Result[Membership[S, M], RoomError] {
     let mut d = take dial
     let auth = credential.session(d.tasks, d.budget, replace(mut d.credential, Anonymous))
@@ -441,7 +414,6 @@ fn reopen[S: codec, M: codec](
     clear_playback(mut room.playback)
     room.grant = None
     room.pending = None
-    // Each session's reader gets the registration before it reads a frame.
     let (noting, notes): (Sender[wire_client.Note], Receiver[wire_client.Note]) = channel.new(1u64)
     if let Some(note) = room.note {
         // try_send-drop-ok: fresh note channel; this is its first send
@@ -469,13 +441,7 @@ fn reopen[S: codec, M: codec](
     Ok(())
 }
 
-// Registers a note-out: whenever the reader queues a frame for this membership, or the end of
-// its session, it try_sends `note` on `to`. The note coalesces: a full channel already holds
-// one, and the waiter drains every source after any wake. The registration lasts for the
-// membership's life and every rejoin re-registers it. A membership takes one registration:
-// a second returns false and changes nothing. The caller waits with `channel.receive_until`
-// on its own channel, then drains with `try_next` until it says None (docs/spec/tasks.md
-// CONC-12, one inbox per task).
+// Registers a single coalescing wake notification; a second registration returns false.
 pub fn notify[S, M](mut room: Membership[S, M], to: Sender[u64], note: u64) -> bool {
     if let Some(_) = room.note {
         return false
@@ -488,10 +454,6 @@ pub fn notify[S, M](mut room: Membership[S, M], to: Sender[u64], note: u64) -> b
     true
 }
 
-// Sends one message under the session's send credit (RUNNER-SPEC §4 "Send credit"), so
-// the place never drops it for want of a block. With no credit left it waits for the
-// place to return one; frames that arrive meanwhile stay queued for `next` and `try_next`.
-// Closed when the session or the membership has ended; the next `next` then says Lost.
 pub fn send[S: codec, M: codec](
     mut room: Membership[S, M],
     take out: RoomOut[S, M],
@@ -514,8 +476,6 @@ pub fn send[S: codec, M: codec](
     Ok(())
 }
 
-// Retain the newest encoded value through admission and rejoin. While the writer owns a
-// wake, later calls replace its value without putting another frame on the command queue.
 pub fn set[S: codec, M](
     mut room: Membership[S, M],
     take state: Option[S],
@@ -564,8 +524,6 @@ fn flush_state[S, M](mut room: Membership[S, M]) -> Result[(), RoomError] waits 
     Ok(())
 }
 
-// The session's round trip from its own Ping and Pong frames, None before the first sample
-// and between sessions. A new session starts a new estimate.
 pub fn round_trip[S, M](room: Membership[S, M]) -> Option[wire_client.RoundTrip] {
     match room.conn {
         Some(conn) => wire_client.round_trip(conn),
@@ -573,8 +531,6 @@ pub fn round_trip[S, M](room: Membership[S, M]) -> Option[wire_client.RoundTrip]
     }
 }
 
-// The first tick at or after `now_ns` that is past `waited`: a tick is never given twice,
-// and ticks whose instant has passed are skipped.
 pub fn tick_after(origin_ns: u64, period_ns: u64, now_ns: u64, waited: Option[u64]) -> u64 {
     let due = if now_ns <= origin_ns {
         0u64
@@ -587,16 +543,11 @@ pub fn tick_after(origin_ns: u64, period_ns: u64, now_ns: u64, waited: Option[u6
     }
 }
 
-// Declares the member's tick. The simulation and its publishers share one origin and period,
-// so each publisher wakes on the simulation's edge. Declaring again starts a new count.
 pub fn tick_at[S, M](mut room: Membership[S, M], origin_ns: u64, period_ns: u64) {
     assert(period_ns != 0)
     room.tick = Some(Tick(origin_ns, period_ns, waited: None))
 }
 
-// Sleeps to the next tick boundary and returns that tick's number: one timer wait, no poll.
-// Every deadline is computed from the origin, so the wakes do not drift. A caller that
-// overran sees the jump in the number. `set` after it goes to the writer at once.
 pub fn wait_tick[S, M](mut room: Membership[S, M]) -> u64 waits {
     let c = room.dial.clock
     let Some(declared) = room.tick else {
@@ -628,9 +579,6 @@ fn ended[S, M](mut room: Membership[S, M], mut into: List[RoomIn[S, M]]) waits {
     list.push(mut into, Lost)
 }
 
-// Reads the session's next frame and appends what it says of the room (take_part). Returns
-// A Denied grant appends Lost and keeps the subscription open. A terminal Ended returns
-// false after Lost. Malformed data ends the session and returns the error after Lost.
 pub fn next[S: codec, M: codec](
     mut room: Membership[S, M],
     mut into: List[RoomIn[S, M]],
@@ -643,8 +591,6 @@ pub fn next[S: codec, M: codec](
     took(mut room, take frame, mut into)
 }
 
-// `next` without waiting for a frame: None when no frame has come, else what `next` says. A
-// waiter drains with it until None after each note (notify).
 pub fn try_next[S: codec, M: codec](
     mut room: Membership[S, M],
     mut into: List[RoomIn[S, M]],
@@ -766,7 +712,6 @@ fn took[S: codec, M: codec](
     Ok(true)
 }
 
-// Leaves the room and ends the session.
 pub fn leave[S, M](take room: Membership[S, M]) -> bool waits {
     let Membership(conn: take conn, ..) = take room
     let Some(open) = take conn else {

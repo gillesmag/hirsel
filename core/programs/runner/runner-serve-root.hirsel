@@ -1,7 +1,3 @@
-// W3-1: Root-side cross-Unit bridges (`serve_head_ingress`, `serve_pub_relay`, `serve_life_relay`).
-
-// ---- 7. Root-side bridges (serve_head_ingress, serve_pub_relay, serve_life_relay) ----
-
 type RootRowLease: send {
     row_id: u64,
     live: Latest[HeadLife],
@@ -185,7 +181,6 @@ fn root_head_ingress[G: send, H: shareable + inert + send](
         ) {
             break
         }
-        // Tight non-blocking drain per wake so batched calls reach Head without extra wakes.
         while let Ok(take more) = conn.try_receive(from_serve) {
             if !handle_serve_to_head(
                 take more,
@@ -209,7 +204,6 @@ fn root_head_ingress[G: send, H: shareable + inert + send](
     while let Some(take h) = list.pop(mut helpers) {
         let _ = task.cancel_join(take h)
     }
-    // Retire all row leases when Serve Unit disconnects.
     for (_, entry) in rows {
         if latest.read(entry.live).active {
             latest.publish(entry.live, arc.new(HeadLife(active: false)))
@@ -859,7 +853,6 @@ fn handle_serve_to_head[G: send, H: shareable + inert + send](
                 if let Error(
                     Closed(CrossHeadAnonymousHello(_, _, take caller, _)),
                 ) = channel.send(head_to, take ask) {
-                    // As for a closed stream_time reply, the owner sees no Head sample.
                     send_cross_bind_answer(
                         to_serve,
                         row_id,
@@ -1188,7 +1181,6 @@ fn run_root_granted_call[G: send](take job: RootGrantedCallJob[G]) waits {
     let _ = conn.send(to_serve, CrossGrantedCallDone(row_id, req_id, generation, take raw))
 }
 
-// Head-internal cross-Unit requests forwarded by `serve_head_ingress`.
 type CrossHeadCursorBatch: send {
     row_id: u64,
     cursors: List[CrossQueueCursorItem],
@@ -1214,7 +1206,6 @@ type CrossHeadCheckRequest: send {
     to_serve: core.Client[HeadToServe],
 }
 
-// 16 KiB relay task in Root bridging `Inbox[CrossPubIn]` -> `PublisherPost`.
 type RootPubRelayJob: send {
     from_serve: Inbox[CrossPubIn],
     pub_to: PublisherPost,
@@ -1272,7 +1263,6 @@ fn run_root_pub_relay(take job: RootPubRelayJob) waits {
     }
 }
 
-// 16 KiB relay task in Root bridging `Inbox[ServeLifeEvent]` -> `serve_place_loop`.
 type RootLifeRelayJob: send {
     from_serve: Inbox[ServeLifeEvent],
     events: Sender[LifeEvent],

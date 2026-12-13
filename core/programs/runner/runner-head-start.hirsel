@@ -1,13 +1,8 @@
-// Where a starting head waits for the Place (RUNNER-SPEC invariant A): the order cell and the
-// drain window. The head's inbox wakes it.
 type HeadStartWait {
     orders: Latest[PlaceOrder],
     window: Latest[Option[DrainWindow]],
 }
 
-// One look at a startup wait. It passes once the Place's stage has risen past `served`, and
-// fails once the Place has closed the head or published a drain window. A wake looks again;
-// any other message fails the wait.
 fn head_start_turn(
     inbox: Receiver[HeadInput],
     wait: HeadStartWait,
@@ -34,7 +29,6 @@ fn head_start_wait(inbox: Receiver[HeadInput], wait: HeadStartWait, served: u64)
     }
 }
 
-// The first startup wait: Recovered, then stage 1.
 fn head_advance(
     to: Sender[LifeEvent],
     inbox: Receiver[HeadInput],
@@ -47,7 +41,6 @@ fn head_advance(
     head_start_wait(inbox, wait, 0u64)
 }
 
-// The second startup wait: Activated, then stage 2.
 fn head_await_store_acceptance(
     inbox: Receiver[HeadInput],
     wait: HeadStartWait,
@@ -60,8 +53,6 @@ fn head_await_store_acceptance(
     head_start_wait(inbox, wait, 1u64)
 }
 
-// The last startup wait: Published, then stage 3, taking the Front's start hint when the
-// Place left one.
 fn head_await_serving[G: send, H: shareable + inert + send](
     mut hd: Head[G, H],
     events: Sender[LifeEvent],

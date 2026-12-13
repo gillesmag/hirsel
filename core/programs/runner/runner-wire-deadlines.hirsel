@@ -1,5 +1,3 @@
-// The serving task's deadline heap, one entry per armed seat.
-// Moving a deadline updates its existing position.
 type ServeDeadlines {
     heap: List[(u64, u64)],
     positions: Map[u64, u32]

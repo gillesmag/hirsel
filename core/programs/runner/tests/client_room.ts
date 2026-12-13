@@ -1,5 +1,3 @@
-// The native variant names come from the checked Runner interface. Keep both directions
-// exhaustive: a new SDK handler or write, or a new native variant, needs a counterpart.
 import type {LiveRoom, RoomHandlers} from './client/room.js';
 import type {Subscription} from './client/image.js';
 import type {Publication} from './client/publication.js';

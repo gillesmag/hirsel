@@ -531,7 +531,6 @@ pub fn resolve[G: send, A: codec, R: codec, E: codec](
     unkeyed_outside(mut ctx, take a, take request, lookup)
 }
 
-/// Passes the encoded step id to a fresh outside call. Replay returns the stored result.
 pub fn keyed[G: send, A: codec, R: codec, E: codec](
     mut ctx: Ctx[G],
     take a: A,
@@ -567,8 +566,6 @@ pub fn deliver[G: send, A: codec, R: codec, E: codec](
     finish_run(mut ctx, take returned)
 }
 
-/// Repeats an ambiguous send only within the provider's idempotency horizon,
-/// measured in milliseconds from the first durable start.
 pub fn resend_keyed[G: send, A: codec, R: codec, E: codec](
     mut ctx: Ctx[G],
     id: StepId,

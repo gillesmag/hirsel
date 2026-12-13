@@ -1,4 +1,3 @@
-/// Facts a caller must bind before it can claim a complete executable fit.
 pub type SizeRequirement: codec + send {
     path: String,
     input: String,
@@ -9,8 +8,6 @@ pub opaque type ResolvedSizing: codec + send {
     report: SizeReport,
 }
 
-/// Capability-free reservations for an executable. Parent indices refer to earlier rows.
-/// Declared debits overlap unless a caller has already priced exclusive phases as one row.
 pub type SizingDeclaration: codec + send {
     profile: SizeProfile,
     owners: List[SizeDebit],
@@ -28,8 +25,6 @@ const SIZING_DECLARATION_VERSION: u32 = 1u32
 
 const SIZING_DECLARATION_BYTES: u64 = 1048576u64
 
-/// Describe a closed plan when the executable already owns the full Place quote.
-/// The result is only valid for the target and root under which it was fitted.
 pub fn describe_size_plan(plan: SizePlan) -> SizingDeclaration {
     let report = sizing_report(plan)
     SizingDeclaration(
@@ -148,7 +143,6 @@ fn take_sizing_declaration(
     }
 }
 
-/// Register the same pure declaration that check and serve use.
 pub fn declare_sizing[G: send, H: shareable + inert + send](
     mut r: Registry[G, H],
     take declaration: SizingDeclaration,
@@ -160,8 +154,6 @@ pub fn declare_sizing[G: send, H: shareable + inert + send](
     Ok(())
 }
 
-/// Resolve the declared executable owners against the selected recipe root and target.
-/// Even an open declaration must fund all its known owners.
 pub fn fit_declared_sizing(
     declaration: SizingDeclaration,
     target: String,
@@ -184,8 +176,6 @@ pub fn fit_declared_sizing(
     Ok(SizingFit(sizing_report(plan)))
 }
 
-/// Resolve an executable's declared owners for startup. Closed Place
-/// declarations preserve their original SizePlan at the consuming entry.
 pub fn plan_sizing_declaration(
     declaration: SizingDeclaration,
     target: String,
@@ -288,8 +278,6 @@ pub fn sizing_error(error: SizeError) -> String {
     }
 }
 
-/// Adapter for a package's `program.sizing` function. The caller supplies the
-/// same immutable declaration that it registers for Describe.
 pub fn check_sizing(input: Bytes, declaration: SizingDeclaration) -> Bytes {
     let codec: std.codec.Codec[(String, Option[u64])] = std.codec.of()
     let answer: Result[SizingEvidence, String] = match std.codec.decode(codec, input) {
@@ -318,7 +306,6 @@ pub fn check_sizing(input: Bytes, declaration: SizingDeclaration) -> Bytes {
     take out
 }
 
-/// Resolve the same declaration using this executable's launch facts.
 pub fn plan_launch_sizing(declaration: SizingDeclaration) -> Result[SizePlan, SizeError] {
     plan_sizing_declaration(
         declaration,

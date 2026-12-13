@@ -1,4 +1,3 @@
-// Pure model and test observer. Production drivers are added only after store S5.
 pub type State {
     latest: Map[Bytes, u64],
     store_latest: Map[Bytes, u64],

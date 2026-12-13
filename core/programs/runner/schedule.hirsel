@@ -203,7 +203,6 @@ fn overlap(tx: store.Tx, t: Tables, previous: Option[triggers.Id]) -> Result[boo
     }
 }
 
-/// The head's settlement transaction. There is no user tick body and no second settlement.
 pub fn settle(
     mut tx: store.Tx,
     env: (Tables, triggers.Entries, triggers.Pending),

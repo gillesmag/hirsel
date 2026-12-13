@@ -1,5 +1,3 @@
-// Keyed claims through the HTTP router: retired routes across a result-type
-// change, quota refusal and the expiry horizon (http.md H9, K decisions).
 fn keyed_http_other_token() -> Bytes {
     b"other"
 }
@@ -68,8 +66,6 @@ fn keyed_http_retired(mut r: Registry[(), HttpLawHandles]) -> Result[(), Registe
     )
 }
 
-// The entry's result type changes from u64 to String: a new entry key under a
-// new op, while the old op stays answerable through its Retired binding.
 fn http_op_increment_text(
     mut tx: store.Tx,
     h: HttpLawHandles,
@@ -112,8 +108,6 @@ fn keyed_http_changed_result(mut r: Registry[(), HttpLawHandles]) -> Result[(), 
     )
 }
 
-// L20: the principal is the Authorization value and the key the
-// Idempotency-Key value, so two principals share one op.
 fn keyed_http_principal_claim(_grant: (), request: ClaimRequest) -> Result[Claimed, ()] {
     let mut subject: Bytes = list.new()
     let mut key: Bytes = list.new()
@@ -264,13 +258,9 @@ fn keyed_http_law_drive(take job: KeyedHttpLawDrive) waits {
         stop: None,
     )
     let server = task.spawn(tasks, bytes 4194304u64, take server_job, http_op_serve)
-    // The claim reads the Idempotency-Key whole; its streams are minted at the test clock's 100.
     let birth = host.wall_ms(clock)
     let until = Some(b"10100")
     if stage == 3u8 {
-        // L20 (K-5, K-6): principal_keys_max 1 and keys_max 2 on each of two ops.
-        // A full scope of live rows is 503 with nothing committed, so the
-        // counter the bodies increment counts only the admitted sends.
         keyed_http_expect(
             http_law_post(
                 net,
@@ -445,8 +435,6 @@ fn keyed_http_law_drive(take job: KeyedHttpLawDrive) waits {
             )
         }
     } else if stage == 1u8 {
-        // The first of two deploys: the result type changed under a new op,
-        // and the old op answers through its Retired binding.
         keyed_http_expect(
             http_law_post(
                 net,
@@ -570,9 +558,6 @@ fn keyed_http_law_drive(take job: KeyedHttpLawDrive) waits {
                 || absent.body != b"{\"fault\":\"gone\"}" {
                 fail("absent retired claim was presented as a committed reply")
             }
-            // The Admitted half of the pair on the same retired route: a changed
-            // argument is 422, an equal one is recovered as gone (K-9) and
-            // commits that reply, which a retry then replays.
             let held_mismatch = http_law_post(
                 net,
                 clock,
@@ -703,8 +688,6 @@ fn keyed_http_law_cycle(
     }
 }
 
-// K-9: a deploy that drops the keyed op while its claim is live refuses the
-// open, naming the claim's expiry (reply at 100 + retention 10000).
 fn keyed_http_dropped_open(
     dir: Dir,
     clock: Clock,
@@ -758,7 +741,6 @@ fn keyed_http_dropped_open(
     let _ = take head
 }
 
-// An Admitted claim that no worker ran, as a crash after its admit leaves it.
 fn keyed_http_seed_admitted(dir: Dir, clock: Clock, random: Random, tasks: Tasks) waits {
     let reg = result.unwrap(placed(keyed_http_place, HTTP_LAW_PLACE_BYTES))
     let entry = http_law_key(reg.t.exported[0u64])
@@ -793,9 +775,6 @@ fn keyed_http_seed_admitted(dir: Dir, clock: Clock, random: Random, tasks: Tasks
     result.unwrap(store.close(take db))
 }
 
-// L-retire (http.md H9, K-9) and K-1-K-3: the keyed route, then a deploy that
-// drops the op (refused), two deploys with the op Retired across a result-type
-// change, and a Replied and an Admitted claim on the one retired route.
 @test
 fn keyed_http_claim_route_and_alias(
     d: Dir,
@@ -817,7 +796,6 @@ fn keyed_http_claim_route_and_alias(
     Ok(())
 }
 
-// L20 HTTP half (http.md H9, K-5, K-6): two bindings and three principals.
 @test
 fn keyed_http_quota_refuses_with_503(
     d: Dir,
@@ -921,7 +899,6 @@ fn keyed_horizon_drive(take job: KeyedHorizonDrive) waits {
         stop: None,
     )
     let server = task.spawn(tasks, bytes 4194304u64, take server_job, http_op_serve)
-    // The first reply commits at 100, so retention 10000 ends it at 10100.
     let first = task.spawn(
         tasks,
         bytes 1048576u64,
@@ -940,8 +917,6 @@ fn keyed_horizon_drive(take job: KeyedHorizonDrive) waits {
     if let Error(_) = task.join(take first) {
         fail("first keyed post failed")
     }
-    // A retry the relay accepts at 10099 reaches the head at 10100: the
-    // deciding admission reads 10100, so it is a new operation, not a replay.
     clock.set_wall(mut wall, 10099u64)
     let retry = task.spawn(
         tasks,
@@ -969,8 +944,6 @@ fn keyed_horizon_drive(take job: KeyedHorizonDrive) waits {
     let _ = take wall
 }
 
-// Carry 7 (http.md H9, K-6): expiry is decided by the admitting commit's
-// keyed time, never by the time the relay accepted the request.
 @test
 fn keyed_http_horizon_at_deciding_admission(
     d: Dir,
@@ -1182,8 +1155,6 @@ fn keyed_held_drive(take job: KeyedHorizonDrive) waits {
         fail("Keyed OpenAPI was unavailable")
     }
     keyed_500_openapi(result.unwrap(string.from_utf8(take body)))
-    // A commits "1" at 100, expiring at 10100. Its Told is held after the
-    // commit, so A's delivery is still owed when the claim expires.
     let first = task.spawn(
         tasks,
         bytes 1048576u64,
@@ -1202,8 +1173,6 @@ fn keyed_held_drive(take job: KeyedHorizonDrive) waits {
     let (during, held_from): (Sender[RelayEvent], Receiver[RelayEvent]) = channel.new(1u64)
     let answer_to = l15_forward(head, during, l15_head_request(waiting))
     let told = result.unwrap(channel.receive(held_from))
-    // At 10100 the same key with other arguments is a new claim: the entry
-    // refuses the name, a committed 500 under error_status, expiring at 20100.
     clock.set_wall(mut wall, 10100u64)
     let second = task.spawn(
         tasks,
@@ -1234,9 +1203,6 @@ fn keyed_held_drive(take job: KeyedHorizonDrive) waits {
     let _ = take wall
 }
 
-// L19r (http.md H9, K-5): a claim expires while its old reply's delivery is
-// held; the same key is admitted again with other arguments, and each send
-// gets its own claim's outcome.
 @test
 fn keyed_http_held_reply_across_expiry(
     d: Dir,
@@ -1335,9 +1301,6 @@ fn keyed_join_spawn(tasks: Tasks, take job: KeyedJoinPost) -> Task[()] {
     task.spawn(tasks, bytes 1048576u64, take job, keyed_join_post)
 }
 
-// L17's body: the counter increment with L15's 37-send marker after its read,
-// so the native trace counts only executions that got past the cold page (a
-// parked attempt stops at the read and is run again, RUNNER-SPEC H2).
 fn keyed_join_body(
     mut tx: store.Tx,
     h: HttpLawHandles,
@@ -1420,11 +1383,6 @@ fn keyed_cold_join_drive(take job: KeyedHorizonDrive) waits {
         stop: None,
     )
     let server = task.spawn(tasks, bytes 4194304u64, take server_job, http_op_serve)
-    // Two sends of one key with equal arguments, both held at the relay. They
-    // reach the head back to back: the first is admitted and its body parks on
-    // the counter's cold page, and the second joins that run (K-5). Seeded at
-    // 41, the one run replies 42 to both, neither as a replay; a second run
-    // would reply 43 to one of them, and a Duplicate would be a replay.
     let first = keyed_join_spawn(
         tasks,
         KeyedJoinPost(
@@ -1461,8 +1419,6 @@ fn keyed_cold_join_drive(take job: KeyedHorizonDrive) waits {
     if let Error(_) = task.join(take second) {
         fail("the joined send failed")
     }
-    // The store's oracle: a retry of the key replays 42, and the next key's
-    // increment reads 42 back and replies 43, so exactly one run committed.
     let replay = keyed_join_spawn(
         tasks,
         KeyedJoinPost(
@@ -1503,12 +1459,6 @@ fn keyed_cold_join_drive(take job: KeyedHorizonDrive) waits {
     let _ = take clock_hand
 }
 
-// L17 (http.md H9, K-5): two keyed sends with equal digests run one body, and
-// both get its outcome. The counter table is Tiered (STORE-SPEC §13.8,
-// set_residency) and the store is reopened, so the first run parks on a cold
-// read and the second send arrives while it is parked. The oracle is the body's
-// execution count: core/tools/runner_http_delivery_test.py runs this law under
-// the native trace and requires 2 completed runs (this claim and "other").
 @test
 fn keyed_http_join_on_cold_read(
     d: Dir,
@@ -1521,7 +1471,6 @@ fn keyed_http_join_on_cold_read(
     let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(d, mut name))
     let definition: HttpOpPlace = code.describe(keyed_join_place)
-    // The Tiered plan's floor at a 2 GiB share (STORE-SPEC §1.1, L70).
     let mut sizes = store.default_settings()
     sizes.resident_limit = Some(200135528u64)
     let mut options = store.writer_opening(Directory, 2147483648u64, sizes)
@@ -1776,8 +1725,6 @@ fn keyed_http_refuse_changed_claim(
     }
 }
 
-// The HTTP harness builds this entry twice from the same source package and
-// changes the claim body and its helper before the second build.
 pub fn keyed_http_claim_deploy(
     dir: Dir,
     random: Random,

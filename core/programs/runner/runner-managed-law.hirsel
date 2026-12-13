@@ -127,9 +127,6 @@ fn managed_budget[G: send, S: send, A: send](
     settings: runner.PlaceConfig[G, Hd, S, A],
 ) -> (u64, u64) {
     let plan = result.unwrap(store.planned(Directory, 18446744073709551615u64, settings.sizes))
-    // Operate includes the head, serving and supervisor, and starts the Front from its own
-    // task. Its keep is PLACE_KEEP and the Template operate registers in its own task,
-    // bounded by n_place.
     let share = store.planned_bytes(plan)
     (
         result.unwrap(runner.operate_bytes(settings))
@@ -178,7 +175,6 @@ fn test_stop_unstarted(
         Error(Full(cap)) if cap.requested == need && cap.available == need - 1 => (),
         _ => fail("stop: sizing refusal lost before the phase handoff"),
     }
-    // Exercise a stop before the grace deadline. Recovery at the deadline may return Forced(0).
     let (time, take held_time) = provide.clock(0u64, 0u64)
     let config = managed_settings(dir, time, random, tasks, net, listen, stop, trace_sink)
     let (running, stop_to, phases, _) = start_managed(tasks, take config, true)
@@ -199,7 +195,6 @@ fn test_stop_unstarted(
     Ok(())
 }
 
-// The head's refusal, named for stderr.
 fn opened_text(e: runner.OpenError) -> String {
     string.from(
         match e {
@@ -232,10 +227,6 @@ fn opened_text(e: runner.OpenError) -> String {
     )
 }
 
-// RUNNER-SPEC "The stop input": only a sent `()` is an orderly stop. A helper that
-// holds the only stop Sender and dies closes the channel without a stop. Wrong
-// implementation: the Place reads that `Closed` as a stop and ends Ok, so the process
-// exits 0 after its stop source crashed. A sent stop still ends Ok (test_stop_unstarted).
 @test
 fn test_stop_channel_lost(
     parent: Dir,

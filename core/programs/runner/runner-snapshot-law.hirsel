@@ -1,9 +1,3 @@
-// Live catalog snapshot law (STORE-SPEC §1.2 "The catalog snapshot"): `host_snapshot`
-// asks a live `serve_head` that is taking writes for its Store's catalog snapshot. The
-// oracle is `catalog_snapshot` at a quiescent point: the head is stopped and the store
-// closed to writes. A snapshot taken after every write equals it byte for byte. One taken
-// between the writes differs only in the table's row count, which is exactly the writes
-// the head had committed when it read its head.
 fn snapshot_law_write(
     mut tx: store.Tx,
     rows: store.Table[u64, u64],
@@ -20,8 +14,6 @@ type SnapshotLawDrive: send {
     half: u64,
 }
 
-// Sends the first half of the writes, takes a snapshot, sends the rest, takes another,
-// then stops the head.
 fn snapshot_law_drive(take drive: SnapshotLawDrive) -> (HostReply, HostReply) waits {
     let SnapshotLawDrive(to_head: take to_head, requests: take requests, half: half) = take drive
     let mut at = 0u64
@@ -34,7 +26,6 @@ fn snapshot_law_drive(take drive: SnapshotLawDrive) -> (HostReply, HostReply) wa
         at += 1u64
     }
     let last = host_snapshot(to_head)
-    // The closed inbox ends the head.
     let _ = take to_head
     let Some(take first) = take middle else {
         fail("the drive took no snapshot between the writes")

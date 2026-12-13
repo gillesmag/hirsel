@@ -1,14 +1,5 @@
-// A session owner's inbox capacity: C, the run of takes after which a joined owner wakes the
-// publisher (v2.13).
 const INBOX: u64 = 64u64
 
-// ---- R2's subscription law (RUNNER-SPEC §8.2: subs25's main_two_sessions, as hand-written
-// steps). Table "data" holds perm (key 0), row0 (key 1) and row1 (key 2). Q1 reads perm and,
-// when it is not 0, covers row0 and row1; otherwise it covers nothing. Qf reads row1 and
-// covers it, and faults when row1 is 2. The client applies each owe to its cache per
-// (session, sub); the expected caches are written out by hand from the store's values at each
-// version, as a from-scratch run of the query would give them (K1), never from the publisher.
-// A value is the u64 codec's 8 bytes little-endian (codec.md), so `word` is the oracle's.
 type Qh: shareable + send {
     t: store.Table[u64, u64]
 }
@@ -83,8 +74,6 @@ pub fn law_subs_main(c: Clock, r: Random) -> bool waits {
     let mut cl = Client(caches: list.new(), last: list.new())
     let k1 = query_key(q1)
     let kf = query_key(qf)
-    // subscribe_at_latest: w0 commits and is released, then session 0 subscribes Q1 before the
-    // round. Its result is the base's (row0 = 0), labelled with the base.
     law_set(mut db, mut model, t, 1u64, 1u64)
     b.newest = Some(store.snapshot(db))
     let first = at_base(mut b, 0u64, 1u32, clone(k1), no_arg())
@@ -100,8 +89,6 @@ pub fn law_subs_main(c: Clock, r: Random) -> bool waits {
         || !image_matches(cl, keys, model, watched) {
         return false
     }
-    // shared_cache: session 1 subscribes Q1 with the same sub id; session 0 subscribes Qf.
-    // Then row1 = 5 is a cover change for both Q1s and a re-run for Qf.
     if !apply(mut cl, at_base(mut b, 1u64, 1u32, clone(k1), no_arg()))
         || !holds(cl, keys, 1u64, 1u32, Some(1u8), Some(0u8)) {
         return false
@@ -123,8 +110,6 @@ pub fn law_subs_main(c: Clock, r: Random) -> bool waits {
         || !image_matches(cl, keys, model, watched) {
         return false
     }
-    // rerun_without_retract: revoke re-runs both Q1s, whose Covers become empty, so both lose
-    // row0 and row1. A Subscribe of Q1 now completes with an empty result (L17).
     law_set(mut db, mut model, t, 0u64, 0u64)
     if !apply_all(mut cl, step(mut b, db))
         || !holds(cl, keys, 0u64, 1u32, None, None)
@@ -144,8 +129,6 @@ pub fn law_subs_main(c: Clock, r: Random) -> bool waits {
     if !image_matches(cl, keys, model, watched) {
         return false
     }
-    // K7: grant, then the call's row1 = 2. Qf's re-run faults and ends Qf alone, with
-    // Failed(Raised(5)) (Fail); session 0's Q1 follows row1 by its Cover.
     law_set(mut db, mut model, t, 0u64, 1u64)
     if !apply_all(mut cl, step(mut b, db))
         || !holds(cl, keys, 0u64, 1u32, Some(1u8), Some(5u8))
@@ -175,9 +158,6 @@ pub fn law_subs_main(c: Clock, r: Random) -> bool waits {
         || !image_matches(cl, keys, model, watched) {
         return false
     }
-    // Moving the selector invalidates the Point and moves the read Span from [4,5) to
-    // [3,4). A write at the old lower bound must miss both Spans. The new lower bound
-    // must rerun the query and move its Cover from row0 to row1.
     let moving = at_base(mut b, 2u64, 1u32, query_key(q_moving), no_arg())
     list.push(mut watched, Watched(who: 2u64, sub: 1u32, q: QMoving))
     if !apply(mut cl, take moving)
@@ -207,8 +187,6 @@ fn range_limit(n: u32) -> Bytes {
     take out
 }
 
-// A tail insert misses a prefix subscription but hits a cursor that received
-// None. An insert before the prefix's first row also changes its Cover.
 pub fn law_range_reruns(c: Clock, r: Random) -> bool waits {
     let mut db = result
         .unwrap(store.memory(
@@ -253,8 +231,6 @@ pub fn law_range_reruns(c: Clock, r: Random) -> bool waits {
     b.newest = Some(store.snapshot(db))
     let mut fenced = Fenced(sessions: map.new())
     let projected = owe_rows(round(mut b, mut fenced))
-    // Both read sets hit. The prefix moves its cover from key 3 to key 2.
-    // The exhausted cursor still covers key 8, so its unit result and rows send no group.
     if map.len(fenced.sessions) != 2
         || !map.contains(fenced.sessions, 1u64)
         || !map.contains(fenced.sessions, 2u64) {
@@ -291,10 +267,6 @@ fn test_range_reruns(c: Clock, r: Random) -> Result[(), ()] waits {
     }
 }
 
-// RUNNER-SPEC §1.1 "Unfunded views". funded_place declares qf at 65,536 B and then q1 at
-// 2,097,152 B. A view runs inside the publisher's staging bound derived from the funded
-// remaining room after slot binding and the outcome reserve, so 2,097,152 B + deficit opens
-// at the exact boundary and one byte below refuses q1, the largest.
 fn funded_place(mut r: Registry[(), Qh]) -> Result[(), RegisterError] {
     query(mut r, qf, law_query_slots()?, 65536u64, DEFAULT_STEPS)?
     query(mut r, q1, law_query_slots()?, 2097152u64, DEFAULT_STEPS)
@@ -329,7 +301,6 @@ fn view_allowance_funded_at_open(c: Clock, r: Random, tasks: Tasks) -> Result[()
         store.writer_opening(Memory, 1074790400u64, store.default_settings()),
     ))
     let h = result.unwrap(install_subs_data(mut db))
-    // Probe at 2,097,152 B: leaves less than 2,097,152 B after slot binding + outcome reserve.
     let deficit = match open_funded(db, h, tasks, 2097152u64) {
         Error(
             Place(Unfunded(u)),

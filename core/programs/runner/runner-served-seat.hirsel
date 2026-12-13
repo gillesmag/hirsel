@@ -1,5 +1,3 @@
-// The simulator supplies the bucket port, launch rights and the two connected
-// sockets that a native actuator installs in the child.
 pub type ServedSeat: send {
     endpoint: s3.sim.Endpoint,
     bucket: s3.Bucket,
@@ -54,7 +52,6 @@ fn open_served_seat(
     Ok((open_remote(take authority, opening, tasks, clock, random, op_ms)?, None))
 }
 
-/// Run the installed Seat startup with a served bucket and the fixture image's registration.
 pub fn serve_simulated_seat[G: send, H: shareable + inert + send, S: send, A: send](
     take launch: SeatStartup,
     take cfg: PlaceConfig[G, H, S, A],
@@ -120,7 +117,6 @@ fn serve_simulated_run[G: send, H: shareable + inert + send, S: send, A: send](
     take answer
 }
 
-/// Describe or preview the fixture loader's admitted image using its real registration.
 pub fn describe_served_image[G: send, H: shareable + inert + send](
     take image: ReleaseImage,
     take preview: Option[Bytes],
@@ -132,7 +128,6 @@ pub fn describe_served_image[G: send, H: shareable + inert + send](
     describe_response(FromImage(take image, take preview), n_place, place, clock, schema)
 }
 
-/// Prepare the fixture loader's admitted image in the real export directory.
 pub fn prepare_served_image[G: send, H: shareable + inert + send](
     p: PrepareConfig[G, H],
     take image: ReleaseImage,

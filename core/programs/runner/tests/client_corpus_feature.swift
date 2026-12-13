@@ -77,8 +77,6 @@ func liveFeature(event: EventBinding<UInt8, HirselUnit, UInt8>,
         throw LawFailure("event admission did not deny the other topic")
     }
     try await remote.submit(.reconnect)
-    // The gap is still queued, so the first driver's new attempt has not read Welcome
-    // or subscribed. A different session commits two exact events during that gap.
     let writer = try session(Data("allow".utf8))
     try await writer.submit(.open(config))
     let missed = Data([2])

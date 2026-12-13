@@ -43,7 +43,6 @@ pub fn admission(settings: BoundPlace) -> Option[AdmissionSettings] noalloc {
     settings.admission
 }
 
-/// `place.telemetry.*`: the Runner's own telemetry (RUNNER-SPEC §Telemetry).
 pub type TelemetrySettings {
     sample_ppm: Option[u64],
 }
@@ -88,7 +87,6 @@ pub type WindowOrigin: shareable + cross + send {
     item_bytes: Source,
 }
 
-// One effective setting outside its declared range, with the assignment that chose it.
 pub type OutOfRange: shareable + cross + send {
     source: Source,
     key: String,
@@ -402,7 +400,6 @@ fn sample_ppm_setting() -> Setting {
     )
 }
 
-/// The root sampling rate bound at activation, in parts per million.
 pub fn sample_ppm(settings: BoundPlace) -> u64 {
     settings.sample_ppm
 }
@@ -448,8 +445,6 @@ pub type StoreRefusal =
     StoreData(std.data.Report)
     | StoreSetting(binding: String, detail: store.SettingRefusal)
 
-/// Validate the settings selected for this binding and Store kind. The opener
-/// still binds the share, the recorded genesis settings and its authority.
 pub fn read_store(
     input: Bytes,
     limits: std.data.Limits,
@@ -502,7 +497,6 @@ fn range(setting: Setting, value: u64, source: Source, document: String, place: 
     )
 }
 
-// `value` when it lies outside `setting`'s declared range.
 fn outside(setting: Setting, value: u64, source: Source) -> Option[OutOfRange] {
     if value < setting.min || value > setting.max {
         return Some(OutOfRange(
@@ -938,7 +932,6 @@ fn resolve_window(
     if list.len(ranges) > 0u64 {
         return Error(Range(document: clone(document), place: clone(place), ranges: take ranges))
     }
-    // The delay passed its range, so its conversion to nanoseconds fits.
     let reclaim_ns = delay * NS_PER_MS
     let Some(_) = int.checked_add(now_ns, reclaim_ns) else {
         return Error(Deadline(

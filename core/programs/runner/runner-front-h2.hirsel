@@ -1,25 +1,5 @@
-// Module runner (Front HTTP/2): mounts `hirsel.ai/h2` into the Front's exchange path so
-// HTTP/2 request streams enter the same Place router and handler contract as HTTP/1.1.
-//
-// Structural invariants:
-// - A4 (credit follows work): `hirsel.ai/h2` holds a peer stream's concurrency credit until
-//   `h2.engine.release_stream`, which this module calls only when the stream's handler work
-//   is released, never when the client resets the stream (`PeerReset`) or provokes a server
-//   reset (`StreamError` / MadeYouReset).
-// - RFC 9218 Extensible Priority defaults (MOONSHOT A2): route kinds get default urgency
-//   and incremental flags, overridden by a request's `Priority` header (`h2.absprio`), and
-//   the connection's DATA pump takes streams from the engine's RFC 9218 scheduler.
-// - Two-phase graceful GOAWAY on the edge's Stop(D): `h2.engine.begin_goaway` sends
-//   `GOAWAY(2^31-1)` + `PING`; its ACK (or the 1 s cap, or D) runs `finish_goaway`, which
-//   sends `GOAWAY(last_accepted)` so streams below the boundary finish and higher streams
-//   are unprocessed and retriable. At D the connection closes.
-// - HTTP-5 clocks on the connection: a header block (HEADERS through its END_HEADERS
-//   CONTINUATION) must complete `head_ms` after its first frame header arrives, or the
-//   connection fails with GOAWAY(PROTOCOL_ERROR); CONTINUATION never extends it. Once our
-//   SETTINGS are acknowledged, a connection with no stream, handler work or open header block
-//   gets GOAWAY(NO_ERROR) `idle_ms` after it became idle; PING and WINDOW_UPDATE do not extend it.
-// ---------------------------------------------------------------------------------------
-// Configuration & sizing for the Front HTTP/2 driver.
+// HTTP/2 concurrency credit is released only when handler work ends (`h2.engine.release_stream`),
+// never on peer or server stream reset.
 pub type H2FrontConfig: key + send {
     max_concurrent_streams: u64,
     initial_window_size: u64,
@@ -71,8 +51,6 @@ pub fn h2_front_defaults(max_concurrent_streams: u64) -> H2FrontConfig noalloc {
     )
 }
 
-/// The `h2.engine` limits for `cfg`: server-only (`local_streams_max = 0`), negotiating
-/// 128-byte HPACK dynamic tables in each direction.
 pub fn h2_front_limits(cfg: H2FrontConfig) -> h2.Limits {
     let mut t = h2.tuning()
     t.header_table_size = 128u64
@@ -85,7 +63,6 @@ pub fn h2_front_limits(cfg: H2FrontConfig) -> h2.Limits {
     h2.Limits(tuning: t, max_concurrent_streams: cfg.max_concurrent_streams)
 }
 
-/// Exact charge of `h2.engine.new(Server, h2_front_limits(cfg), pool)` for an idle connection.
 pub fn h2_idle_engine_bytes(cfg: H2FrontConfig) -> u64 {
     h2.engine.reservation(h2_front_limits(cfg))
 }
@@ -102,8 +79,6 @@ fn h2_conn_id_from_key(key: u64) -> u64 noalloc {
     key & (H2_SHARED_KEY_BIT - 1u64)
 }
 
-// ---------------------------------------------------------------------------------------
-// Front <-> HTTP/2 connection commands delivered through the owning FrontGroup's inbox.
 type H2FrontCmd: send =
     H2ReadOrder(u32, ClientReadOrder)
     | H2WriteOrder(u32, ClientWriteOrder)
@@ -112,8 +87,6 @@ type H2FrontCmd: send =
     | H2PlaceFound(u32, u64, PlaceAnswer)
     | H2Stop(u64)
 
-// ---------------------------------------------------------------------------------------
-// HTTP/2 <-> HTTP/1.1 Front exchange translation wrappers over `runner-front-mux.hirsel`.
 fn h2_build_http1_request(f: h2.hpack.Fields, end_stream: bool) -> Result[MuxParsedRequest, u16] {
     let mut method: Bytes = list.new()
     let mut path: Bytes = list.new()
@@ -190,8 +163,6 @@ fn h2_status_fields(
     Ok(take fields)
 }
 
-// ---------------------------------------------------------------------------------------
-// Per-stream state inside one HTTP/2 connection (runs inside the owning FrontGroup).
 type H2StreamState: key = StreamResolving | StreamActive | StreamAborted | StreamDirect
 
 type H2StreamReceipt {
@@ -213,11 +184,8 @@ type H2WriteReceipt {
 type H2StreamReq {
     policy: Option[EdgeRequestPolicy],
     received: u64,
-    // Synthesized HTTP/1.1 head bytes (forwarded before req_body; not charged to engine.consumed).
     req_head: Bytes,
-    // Raw (or chunk-framed) request body bytes awaiting FrontGroup ReadCredit.
     req_body: Bytes,
-    // Raw H2 DATA bytes delivered by engine.receive not yet passed to engine.consumed.
     req_unconsumed: u64,
     opening: Option[FrontHead],
     resolver: Option[Task[()]],
@@ -226,7 +194,6 @@ type H2StreamReq {
 type H2StreamOut {
     resp_buf: Bytes,
     gzip: Option[Box[FrontGzip]],
-    // Decoded response body bytes waiting for H2 send window / out buffer.
     send_buf: Bytes,
     receipts: Deque[H2StreamReceipt],
 }
@@ -241,16 +208,13 @@ type H2Stream {
     gzip_wanted: bool,
     place_done: bool,
     own_target: bool,
-    // Reached below `/place/<key>/`: its response head takes the inert relay's step.
     inert: bool,
-    // Place exchange identifiers.
     leg_id: LegId,
     session: Option[u64],
     read_credit: u64,
     body_queued: u64,
     body_sent: u64,
     port: Option[Sender[FrontEvent]],
-    // Boxed cold state: freed as soon as request forwarding / response buffering drains.
     req: Option[Box[H2StreamReq]],
     resp: MuxRespPhase,
     out: Option[Box[H2StreamOut]],
@@ -1078,7 +1042,6 @@ fn h2_on_wire_reset(
             return
         }
     }
-    // StreamResolving (not yet dispatched to any Place): no handler started, release now.
     h2_drop_stream(mut conn, mut pool, take s)
 }
 
@@ -1250,7 +1213,6 @@ fn h2_on_engine_event(
         PeerReset(stream, ..) => h2_on_wire_reset(mut conn, mut pool, group_events, stream),
         StreamError(stream, ..) => h2_on_wire_reset(mut conn, mut pool, group_events, stream),
         Pong(ping_data) => {
-            // The engine ran finish_goaway on this ACK; phase 2 holds until D.
             if let DrainingPhase1(_, hard) = conn.stop_phase {
                 if ping_data == H2_STOP_PING_BYTES {
                     conn.stop_phase = DrainingPhase2(hard)
@@ -1386,8 +1348,6 @@ fn h2_stream_wants_send(conn: H2FrontConn, pool: h2.engine.StreamPool, stream_id
     front_mux_body_done(s.resp)
 }
 
-// RFC 9218 scheduling is the engine's: each stream with runnable DATA is scheduled, the
-// rest are unscheduled, and `next_scheduled` picks the next one.
 fn h2_pick_next_stream(mut conn: H2FrontConn, mut pool: h2.engine.StreamPool) -> Option[u32] {
     let order: List[u32] = clone(conn.stream_order)
     for sid in order {
@@ -1478,8 +1438,6 @@ fn h2_emit_committed_receipts(
     !blocked
 }
 
-// Pump control credit and one RFC 9218 scheduled DATA turn into `conn.out`.
-// Returns true if another pump turn may still have work.
 fn h2_pump_conn(mut conn: H2FrontConn, mut pool: h2.engine.StreamPool, out_max: u64) -> bool {
     let credit_room = h2_out_room(conn, out_max)
     if credit_room >= h2.frame.HEADER_LEN + 4u64 {
@@ -1497,7 +1455,6 @@ fn h2_pump_conn(mut conn: H2FrontConn, mut pool: h2.engine.StreamPool, out_max: 
     }
     let mut s = box.unbox(take held)
     let mut o = h2_take_out(mut s)
-    // Incremental streams write at most one frame quantum per turn so peers interleave.
     let quantum = if h2.engine.stream_priority(conn.c, pool, sid).incremental {
         order.min(avail, 16384u64 + h2.frame.HEADER_LEN)
     } else {
@@ -1629,7 +1586,6 @@ fn h2_settled(conn: H2FrontConn) -> bool {
         && !conn.req_flush_pending
 }
 
-/// No stream, handler work or open header block, after our SETTINGS were acknowledged.
 fn h2_conn_idle(conn: H2FrontConn) -> bool {
     conn.acked
         && conn.stop_phase == NotStopping
@@ -1641,7 +1597,6 @@ fn h2_conn_idle(conn: H2FrontConn) -> bool {
         && !conn.req_flush_pending
 }
 
-/// Arms the idle deadline when `conn` became idle and clears it when it is not; true when armed.
 fn h2_refresh_idle(mut conn: H2FrontConn, now: u64, idle_ms: u64) -> bool {
     if !h2_conn_idle(conn) {
         conn.idle_at = H2_NEVER_NS

@@ -1,4 +1,3 @@
-// Opens the Store on a managed head's backing.
 fn resolve_bucket_not_current(
     take authority: store.Authority,
     opening: store.Opening,
@@ -70,18 +69,8 @@ fn open_remote(
 pub const PURGE_REFUSAL: String =
     "the bucket credential may delete versions: deny s3:DeleteObjectVersion to it"
 
-/// What the seat credential's purge probe found short of the required denial.
-pub type ProbeWhy: send =
-// The bucket deleted a version by its ID: the credential may purge.
-    Purges
-    // The probe got no version ID or no answer it can read; the caller retries.
-    | Unanswered
+pub type ProbeWhy: send = Purges | Unanswered
 
-/// SPEC 9424 §12.3: with the credential runners are handed, write `key` twice, delete the
-/// first version by its version ID, and require 403 `AccessDenied`; then delete the probe
-/// plainly under its own deadline. `key` lies under `place/0/`, which is never a Place, so
-/// a purge that succeeds destroys only the probe's own old version. The probe never touches
-/// the bucket's configuration.
 pub fn probe_purge(mut c: s3.Client, key: String, op_ms: u64) -> Result[(), ProbeWhy] waits {
     let deadline = s3.deadline_after_ms(c, op_ms)
     let (first, _) = s3.store(mut c, key, string.into_bytes(string.from("probe")), deadline)
@@ -101,7 +90,6 @@ pub fn probe_purge(mut c: s3.Client, key: String, op_ms: u64) -> Result[(), Prob
     answer
 }
 
-// Extract the Fleet prefix from a Place prefix of the form `<fleet_prefix>place/<P>/`.
 fn fleet_probe_prefix(place_prefix: String) -> Option[String] {
     let body = string.strip_suffix(place_prefix, "/")?
     let raw = string.as_bytes(body)
@@ -137,9 +125,6 @@ fn fleet_probe_prefix(place_prefix: String) -> Option[String] {
     Some(take fleet)
 }
 
-/// Probe the seat credential for a standalone bucket seat (a host with `host.bucket.cred`
-/// and no `host.journal`, so no janitor ran). Runs under `<fleet_prefix>place/0/` when
-/// `place_prefix` has the Fleet shape, and restores the client's prefix before returning.
 pub fn probe_standalone_seat(
     mut client: s3.Client,
     place_prefix: String,
@@ -299,7 +284,6 @@ pub fn checkpoint_authority(
     }
 }
 
-// The custody's checkpoint signer from set 3, when the launcher conveyed its key.
 fn seat_key_signer() -> Option[store.CheckpointSign] {
     let Some(take key) = seat_checkpoint_key() else {
         return None
@@ -319,8 +303,6 @@ fn seat_checkpoint_authority(take authority: store.Authority) -> store.Authority
     checkpoint_authority(take authority, seat_key_signer())
 }
 
-/// A Bucket fork worker's client on its link to the fork's Place root, taken once: the
-/// seat's coordinates, every request relayed to the journal helper (G-103 C1).
 pub fn fork_place_client(
     tasks: Tasks,
     clock: Clock,
@@ -332,8 +314,6 @@ pub fn fork_place_client(
     fork_link_client(tasks, clock, random, take link, seat_text(3))
 }
 
-/// A reader's or founder plan's client on its link to `code/objects/`, taken once, at
-/// the code `prefix` the launcher names.
 pub fn fork_code_client(
     tasks: Tasks,
     clock: Clock,
@@ -367,8 +347,6 @@ fn fork_link_client(
     )
 }
 
-/// The journal helper's custody signer and the custody's tenant (STORE-SPEC §15.3):
-/// the helper signs a streamed seat's base MANIFESTs only for a Place of that tenant.
 pub fn journal_custody_signer() -> Option[(store.CheckpointSign, String)] {
     let sign = seat_key_signer()?
     Some((take sign, seat_text(7)))
@@ -392,8 +370,6 @@ fn open_seat(
     ) = take journal
     match (take seat_frames, take seat_control, take seat_object) {
         (Some(take frames), Some(take control), Some(take object)) => {
-            // A streamed seat holds no bucket credential or Net in set 3: its slot and its
-            // end of the object link are its whole Authority.
             let (
                 take journal_slot,
                 take object_link,
@@ -418,7 +394,6 @@ fn open_seat(
                 None => take authority,
             }
             let opening = backing_open_options(options, None, true)
-            // `streamed_seat` gave the seat its helper's signer (§15.3) and its slot's pool.
             let db = match open_remote(take attached, opening, tasks, clock, random, op_ms) {
                 Ok(take opened) => take opened,
                 Error(
@@ -472,7 +447,6 @@ fn open_seat(
     }
 }
 
-// A serving Place and the standalone eraser receive the same private Bucket seat.
 fn seat_connection(
     clock: Clock,
     op_ms: u64,
@@ -496,8 +470,6 @@ fn seat_connection(
     Ok((net, take place, take credentials))
 }
 
-// A client on the private Bucket seat a launcher helper receives: the eraser's, and the
-// publish helper's at the code prefix.
 pub fn helper_seat_client(
     tasks: Tasks,
     clock: Clock,

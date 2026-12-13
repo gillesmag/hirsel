@@ -1,5 +1,3 @@
-// RUNNER-SPEC H6 and H7: unrecovered entries that take the head's boot stamp and the
-// writer-open session, and the takeover hook that establishes that session.
 type StampedRun[H: shareable + inert + send]: send {
     go: own[send] fn(
         mut store.BodyDraft,
@@ -80,14 +78,8 @@ fn run_stamped[H: shareable + inert + send, S, Env: inert + send, A, R, E](
     local_outcome(take ran)
 }
 
-// `Participating` is an unrecovered entry whose body takes the head's boot stamp and the
-// writer-open session (RUNNER-SPEC H6). `Head.session` holds that session for one open,
-// encoded by the takeover hook's own codec (H7).
 pub type Recovery: codec + key + shareable + send = Recovered | Unrecovered | Participating
 
-/// Registers an unrecovered entry whose body takes the head's boot reading for this call
-/// and the session the Place's takeover hook established at this writer open. The caller
-/// supplies neither. The Place must also register `takeover`.
 pub fn transact_participating[
     G: send,
     H: shareable + inert + send,
@@ -241,9 +233,6 @@ fn run_takeover[H: shareable + inert + send, S, E](
     }
 }
 
-/// Registers the Place's takeover hook. Each exclusive writer open runs it once, in a
-/// transaction over the recovered Store, with the head's boot reading at that open. Its
-/// value is the session every participating call of that open receives.
 pub fn takeover[G: send, H: shareable + inert + send, S: codec, E](
     mut r: Registry[G, H],
     hook: StaticFn[fn(mut store.Tx, H, u64) -> Result[S, E]],

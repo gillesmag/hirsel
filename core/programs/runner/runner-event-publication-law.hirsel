@@ -108,7 +108,6 @@ fn board_packet(
         || list.len(local) != 1u64 {
         return Error("batch boundaries or outcomes changed")
     }
-    // One delta: R unchanged, the intermediate row, and one occurrence per letter in order.
     let Delta(1u32, None, rows, events) = view groups[0u64] else {
         return Error("the update was not a delta that leaves the value alone")
     }
@@ -428,7 +427,6 @@ fn board_socket_trial(
             result.unwrap(channel.try_receive(event_messages(released))),
         ))
     }
-    // Stage both updates at the owner before allowing its writer to take the first frame.
     for _ in 0 .. 2u64 {
         let Ok(WireEvent(e: FromRunner(take notice))) = channel.receive(peer.inbox) else {
             return Error("missing event update")
@@ -484,7 +482,6 @@ fn encoded_u64(value: u64) -> Bytes {
     take raw
 }
 
-// The disconnect hook records both the last emitted payload and its close cause.
 const WITNESS_PAYLOAD: u8 = 65u8
 
 const WITNESS_TIMEOUT: CloseCause = TimedOut
@@ -616,7 +613,6 @@ fn witness_network(take job: SseLawProvider) waits {
     )
 }
 
-// Retain the retry directive and any heartbeat bytes preceding this event.
 fn witness_sse(mut client: std.http_client.Connection) -> Bytes waits {
     let mut raw: Bytes = list.with_capacity(4096u64)
     let mut offset = 0u64
@@ -870,8 +866,6 @@ fn witness_trial(
     result.unwrap(store.durable(mut db, clean))
     result.unwrap(recover_sessions(mut db, reg, handles))
     let reader = result.unwrap(store.reader(db))
-    // The timeout control disagrees at the first stdout write, which carries
-    // the disconnect hook's committed row before the wire transcript.
     let timed_row = option
         .unwrap(option
         .unwrap(result
@@ -925,7 +919,6 @@ fn witness_trial(
     )
 }
 
-// A native loopback listener may be moved to the HTTP front's intake task.
 @test
 fn runner_event_sequence(
     tasks: Tasks,
@@ -962,9 +955,6 @@ pub fn runner_event_witness(tasks: Tasks, out: Stdout, err: Stderr) -> Result[()
     Ok(())
 }
 
-// RUNNER-SPEC §4 "Commit-bound events": registration refuses limits it computes at run time
-// with the field, its value and the allowed range, as check does for a manifest
-// constant. The byte range ends at the lesser of 65,536 and the entry allowance n.
 @test
 fn event_limits_refusal_names_range() -> Result[(), String] {
     let cases = [

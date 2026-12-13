@@ -1,4 +1,3 @@
-/// Workload bounds supplied by the program independently of its protocol defaults.
 pub type SizePlaceDemand {
     sessions: u64,
     pending: u64,
@@ -7,7 +6,6 @@ pub type SizePlaceDemand {
     http: Option[SizeHttpDemand],
     store: SizeStoreFacts,
     previous_http: Option[(u64, u64)],
-    /// None runs the Place in the root. Some supplies the result width of a spawned Place.
     task_result_bytes: Option[u64],
 }
 
@@ -24,9 +22,6 @@ pub opaque type SizePlaceBinding {
     rooms: RoomPlan,
     room_sources: (String, String),
     fixed: u64,
-    // The head's park relay. The Store row charges it when its quote's plan starts a tiered
-    // pager (store_park), so it follows the share the root funds; persistent says whether that
-    // Store is persistent.
     park_bytes: u64,
     persistent: bool,
     wire: WireConfig,
@@ -58,8 +53,6 @@ fn size_place_capacity(take _cap: Capacity) -> SizeError {
     SizeOverflow(path: "place", operation: "Place reservation")
 }
 
-/// Collects layout and registration facts from a configuration opting into sizing.
-/// Wire and HTTP count fields are automatic unless the caller supplies a pin.
 pub fn place_sizing[G: send, H: shareable + inert + send, S: send, A: send](
     config: PlaceConfig[G, H, S, A],
     demand: SizePlaceDemand,
@@ -605,7 +598,6 @@ fn size_place_growth(
     }
     let grant = size_sum("store.share", pool.grant, quota)?
     let store = size_store_share(binding.store, base.settings, grant)?
-    // Growth into the Tiered plan starts a pager, so the quota also funds the head's park relay.
     if size_store_parks(binding, store)?
         && !size_store_parks(binding, base.store)?
         && quota > binding.park_bytes {

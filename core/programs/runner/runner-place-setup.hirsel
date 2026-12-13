@@ -1,7 +1,3 @@
-// What an install and serving share (launch.md "Place activation"): a Place package's
-// configure returns it, and a launch that only works on the store runs on it alone.
-// `credentials.secret` is a sealed grant. The head starts the client and opens it
-// through `open_authority`.
 pub type PlaceSetup[G: send, H: shareable + inert + send, A: send]: send {
     startup: Option[ServingStartup],
     backing: Backing,
@@ -19,19 +15,14 @@ pub type PlaceSetup[G: send, H: shareable + inert + send, A: send]: send {
     tasks: Tasks,
     clock: Clock,
     random: Random,
-    /// The Place's telemetry sink; the Runner reaches the same points with or without a reader.
     telemetry: Telemetry,
     stop: Stop,
-    /// The trigger entries shared by preparation and serving.
     trigger_entries: triggers.Entries,
     idle: Option[u64],
-    /// App HTTP routes on the Place's own listener. None serves only the Wire.
     http: Option[PlaceHttp[G, H, A]],
-    /// Room handles for the Place's own tasks (RUNNER-SPEC §4 "In-process members").
     members: Option[LocalMembers[G, H]],
 }
 
-/// Add the binding, mints and trigger author in the serving factory.
 pub fn place_config[G: send, H: shareable + inert + send, S: send, A: send](
     take setup: PlaceSetup[G, H, A],
     take served_wire: Option[Wire[G]],
@@ -106,7 +97,6 @@ fn setup_config[G: send, H: shareable + inert + send, S: send, A: send](
     (take config, take trigger_entries)
 }
 
-// A store-only launch uses the declared entries to classify pending rows during prepare.
 fn store_run[G: send, H: shareable + inert + send, A: send](
     take setup: PlaceSetup[G, H, A],
 ) -> PlaceRun[G, H, (), A] {
@@ -119,7 +109,6 @@ fn store_run[G: send, H: shareable + inert + send, A: send](
     take run
 }
 
-/// A Place whose Front and lifecycle streams come from its launcher.
 pub type HostedConfig[G: send, H: shareable + inert + send, S: send, A: send]: send {
     directory: Dir,
     sizes: store.Settings,
@@ -128,7 +117,6 @@ pub type HostedConfig[G: send, H: shareable + inert + send, S: send, A: send]: s
     n_place: u64,
     schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
     session: WireConfig,
-    /// Maximum admitted session rows, including pending handshakes and disconnect cleanup. Pending obligations retain their admission slots.
     max_sessions: u64,
     proxies: List[std.net.Prefix],
     publisher_bytes: Option[u64],
@@ -140,9 +128,7 @@ pub type HostedConfig[G: send, H: shareable + inert + send, S: send, A: send]: s
     grants: Option[Grants[G, H, S]],
     triggers: Option[TriggerConfig],
     idle: Option[u64],
-    /// App HTTP routes on the launcher's Front. None serves only the Wire.
     http: Option[PlaceHttp[G, H, A]],
-    /// Room handles for the Place's own tasks (RUNNER-SPEC §4 "In-process members").
     members: Option[LocalMembers[G, H]],
 }
 
@@ -165,26 +151,21 @@ type PlaceRun[G: send, H: shareable + inert + send, S: send, A: send]: send {
     n_place: u64,
     schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
     session: WireConfig,
-    /// Maximum admitted session rows, including pending handshakes and disconnect cleanup. Pending obligations retain their admission slots.
     max_sessions: u64,
     proxies: List[std.net.Prefix],
     publisher_bytes: Option[u64],
-    /// Selects the generation's Front ingress. The Front takes the TCP listener or admits local opens. Both reach the Place over one multiplexed connection.
     listen: PlaceListen,
     net: Option[Net],
     tasks: Tasks,
     clock: Clock,
     random: Random,
-    /// The Place's telemetry sink; the Runner reaches the same points with or without a reader.
     telemetry: Option[Telemetry],
     stop: Stop,
     wire: Option[Wire[G]],
     grants: Option[Grants[G, H, S]],
     triggers: PlaceTriggers,
     idle: Option[u64],
-    /// App HTTP routes on the Place's own listener. None serves only the Wire.
     http: Option[PlaceHttp[G, H, A]],
-    /// Room handles for the Place's own tasks (RUNNER-SPEC §4 "In-process members").
     members: Option[LocalMembers[G, H]],
 }
 
@@ -250,8 +231,6 @@ fn local_place_run[G: send, H: shareable + inert + send, S: send, A: send](
     )
 }
 
-// The run a legacy HostedConfig names, through the DRV-5 serving split. A HostedConfig's
-// trigger author always comes with its entries, so the split never refuses one.
 fn hosted_place_run[G: send, H: shareable + inert + send, S: send, A: send](
     take config: HostedConfig[G, H, S, A],
 ) -> PlaceRun[G, H, S, A] {

@@ -1,17 +1,7 @@
-// Laws L1 and L1b for the inert place relay (RUNNER-SPEC §14.11 "The inert place relay"):
-// what a Place reached below `/place/<key>/` is sent and what its client reads, on each
-// protocol the Front speaks.
 fn route_law_inert_ok() -> Bytes {
     b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Security-Policy: sandbox\r\nX-Content-Type-Options: nosniff\r\n\r\nok"
 }
 
-/// bug: a Place relayed below `/place/<key>/` on a name with no route policy receives the
-/// dialed name's `Cookie` on plain HTTP and on an upgrade, sets or clears that name's
-/// cookies, site data or host-scoped state (HSTS, NEL, Alt-Svc) from an interim, a final
-/// or a 101 head, and serves an active document there; or the relay drops the `Authorization` and bearer subprotocol the page
-/// sent on purpose, or rewrites the name's own Place.
-/// oracle: the exact request bytes each hand-played Place reads and the exact response
-/// bytes the client reads, written out from the rule (L1, L1b).
 @test
 fn place_relay_is_inert_on_cleartext_h1(n: Net, c: Clock, tasks: Tasks) -> Result[(), u64] waits {
     let (take directory, take serving) = result.unwrap(front_directory(tasks, None))
@@ -58,7 +48,6 @@ fn place_relay_is_inert_on_cleartext_h1(n: Net, c: Clock, tasks: Tasks) -> Resul
         return Error(3u64)
     }
     swap_law_send(mut left.output, Reusable(plain))
-    // An upgrade: the cookie goes, the bearer subprotocol and Authorization stay.
     route_law_send(
         mut to,
         b"GET /place/left/hirsel HTTP/1.1\r\nHost: test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nCookie: hub=1\r\nSec-WebSocket-Protocol: bearer.t\r\nAuthorization: Bearer t\r\n\r\n",
@@ -83,7 +72,6 @@ fn place_relay_is_inert_on_cleartext_h1(n: Net, c: Clock, tasks: Tasks) -> Resul
     if route_law_read(mut left, upgrade, 5u64) != b"hello" {
         return Error(5u64)
     }
-    // The name's own Place keeps its cookies in both directions and gains no field.
     let own = result.unwrap(host.connect(n, lobby.address, Never))
     let (take own_source, take own_sink) = net.split(take own)
     let mut own_from = take own_source
@@ -97,12 +85,9 @@ fn place_relay_is_inert_on_cleartext_h1(n: Net, c: Clock, tasks: Tasks) -> Resul
     if !route_law_got(mut own_from, own_reply) {
         return Error(6u64)
     }
-    // A Place reached under its own bound name is not relayed either.
     if place_relay_inert(edge_policy_target(EdgePlace(clone(b"left")), b"/x")) {
         return Error(7u64)
     }
-    // A head the Place leaves unfinished at a clean close was never rewritten: none of it
-    // reaches the client.
     let cut = result.unwrap(host.connect(n, lobby.address, Never))
     let (take cut_source, take cut_sink) = net.split(take cut)
     let mut cut_from = take cut_source
@@ -114,7 +99,6 @@ fn place_relay_is_inert_on_cleartext_h1(n: Net, c: Clock, tasks: Tasks) -> Resul
     if !route_law_ended(mut cut_from) {
         return Error(8u64)
     }
-    // The origin's group ends only once no other Place owns an exchange on its listener.
     route_law_crash(take left)
     route_law_crash(take lobby)
     let _ = take directory
@@ -130,8 +114,6 @@ fn route_law_seen(mut body: Bytes, label: Bytes, value: Option[View[Bytes]]) {
     }
 }
 
-// The fields with which a child would write state scoped to the whole origin or host,
-// written out from the rule (RUNNER-SPEC §14.11), beside the cookie and site-data fields.
 fn route_law_kid_state() -> List[(Bytes, Bytes)] {
     let mut sent: List[(Bytes, Bytes)] = list.new()
     list.push(mut sent, (clone(b"strict-transport-security"), clone(b"max-age=0")))
@@ -150,7 +132,6 @@ fn route_law_kid_state() -> List[(Bytes, Bytes)] {
     take sent
 }
 
-// A child that reports the credentials it was sent and tries every header the relay bars.
 fn route_law_kid_page(
     req: std.http.Request,
     _scratch: Region,
@@ -179,8 +160,6 @@ fn route_law_kid_router() -> std.router.Builder[()] {
     take built
 }
 
-// `hub_name` is the Hub's name, whose route policy writes its own two fields, and with
-// `hsts` its own HSTS too; `kid.test` is the child's own name.
 fn route_law_inert_routes(hub_name: String, hsts: bool) -> List[EdgeFeedRow] {
     let mut hub_policy = edge_default_policy()
     list.push(
@@ -223,8 +202,6 @@ fn route_law_inert_names() -> List[String] {
     take names
 }
 
-// The fields a Hub page's request carries: the Hub's ambient cookie, and the two
-// credentials a page sends a child on purpose.
 fn route_law_credentials() -> List[(Bytes, Bytes)] {
     let mut sent: List[(Bytes, Bytes)] = list.new()
     list.push(mut sent, (clone(b"cookie"), clone(b"hub=1")))
@@ -255,8 +232,6 @@ fn route_law_absent(fields: List[(Bytes, Bytes)], name: Bytes) -> bool {
     true
 }
 
-// Each state field the child sent reaches the client once and unchanged (`kept`), or not
-// at all; `hsts` is the one value a route policy wrote in place of the child's.
 fn route_law_state_check(fields: List[(Bytes, Bytes)], kept: bool, hsts: Option[Bytes]) -> bool {
     for (nm, val) in route_law_kid_state() {
         let ok = match hsts {
@@ -271,9 +246,6 @@ fn route_law_state_check(fields: List[(Bytes, Bytes)], kept: bool, hsts: Option[
     true
 }
 
-// What a client must read from `route_law_kid_page`: through the relay, where `hsts` is
-// the route policy's own HSTS if it wrote one, or at the child's own name, where the
-// relay's rule does not apply.
 fn route_law_inert_check(
     via: String,
     relayed: bool,
@@ -351,7 +323,6 @@ fn route_law_tls(
     Ok((take r, take w))
 }
 
-// `name` is the TLS server name; `head_lines` is the request line and its `Host` line.
 fn route_law_h1_page(
     n: Net,
     addr: Addr,
@@ -394,7 +365,6 @@ fn route_law_h1_page(
     Ok((head.status, take fields, clone(list.slice(raw, head.end, list.len(raw)))))
 }
 
-// `name` is the TLS server name; `host` is a `host` field sent beside `:authority`.
 fn route_law_h2_page(
     n: Net,
     addr: Addr,
@@ -413,7 +383,6 @@ fn route_law_h2_page(
     if !edge_law_h2_settings(mut r, mut w, preface) {
         return Error("h2 settings failed")
     }
-    // A zero HPACK table, then each credential as a literal that is never indexed.
     let mut block: Bytes = clone(b"\x20")
     list.append(mut block, h2_law_block(path, authority))
     let mut sent = route_law_credentials()
@@ -485,14 +454,6 @@ fn route_law_also(mut why: String, checked: Result[(), String]) {
     }
 }
 
-/// bug: over TLS HTTP/1.1 or HTTP/2, a child relayed below `/place/<key>/` on the Hub's
-/// name receives the Hub's `Cookie`, sets or clears the Hub's cookies and site data, turns
-/// off the Hub's HSTS, registers reporting or an alternative service for the Hub's origin,
-/// or serves `text/html` that runs in the Hub's origin, whether the child or the name's
-/// route policy wrote the `Content-Security-Policy`; or the relay drops `Authorization`,
-/// the bearer subprotocol, or the HSTS the name's route policy wrote.
-/// oracle: a real child router that reports what it was sent, behind `serve_edge_https`,
-/// read by an independent TLS client (L1, L1b).
 @test
 fn place_relay_is_inert_over_tls_h1_and_h2(
     clock: Clock,
@@ -523,7 +484,6 @@ fn place_relay_is_inert_over_tls_h1_and_h2(
         None,
     )
     host.sleep_until(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 5u64))
-    // `wire.test` is the one name this package's TLS grant lets a law dial.
     let (take e, roots) = h2_edge_law_ca_and_edge(r, clock)
     assert(publish_edge_routes(e, route_law_inert_routes("wire.test", false)))
     let (handoff, arrivals): (Sender[EdgeArrival], Receiver[EdgeArrival]) = channel.new(16u64)
@@ -552,8 +512,6 @@ fn place_relay_is_inert_over_tls_h1_and_h2(
         ),
         run_edge_law_https,
     )
-    // Every exchange is read before any is judged, so a failure names each. The second
-    // pair is the control: the same relay once the name's route policy writes its own HSTS.
     let wrote: Bytes = clone(b"max-age=63072000")
     let mut why = string.from("")
     let h1 = b"GET /place/kid/x HTTP/1.1\r\nHost: wire.test\r\n"
@@ -630,14 +588,6 @@ fn route_law_h3_page(
     Ok((status, take fields, clone(body)))
 }
 
-/// bug: over HTTP/3, a child relayed below `/place/<key>/` on the Hub's name receives the
-/// Hub's `Cookie`, sets or clears the Hub's cookies and site data, turns off the Hub's
-/// HSTS, registers reporting or an alternative service for the Hub's origin, or serves
-/// `text/html` that runs in the Hub's origin; or the relay drops the HSTS the name's route
-/// policy wrote, or its rule reaches a child served under its own name, whose cookies and
-/// host state are its own.
-/// oracle: a real child router that reports what it was sent, behind `serve_edge_h3`, read
-/// by an independent HTTP/3 client at both names (L1, L1b).
 @test
 fn place_relay_is_inert_over_h3(r: Random, tasks: Tasks) -> Result[(), String] waits {
     let env = h3_sim_env(tasks, 306140u64, 1000000u64)
@@ -696,7 +646,6 @@ fn place_relay_is_inert_over_h3(r: Random, tasks: Tasks) -> Result[(), String] w
         body,
     ) = route_law_h3_page(n, clock, server_addr, "hub.test", hub_pin, b"hub.test", b"/place/kid/x")?
     route_law_inert_check("h3", true, None, status, fields, body)?
-    // The control: the same relay once the name's route policy writes its own HSTS.
     assert(publish_edge_routes(e, route_law_inert_routes("hub.test", true)))
     let (
         hsts_status,
@@ -770,12 +719,6 @@ fn fallback_relay_law_handler(
     Ok(take r)
 }
 
-/// bug: a child Place serving static HTML via PlaceHttp.fallback over a Dir grant behind the
-/// shared `/place/<key>/` relay must remain inert (sandbox + nosniff, cookies and host-state
-/// stripped, explicit Authorization and Server-Timing preserved) and never expose files under
-/// `/hirsel` or `/place`.
-/// oracle: real `http_fallback_handler` router bound via `http_router_with_policy` over a Dir
-/// grant behind `serve_edge_https`, exercised over both TLS HTTP/1.1 and HTTP/2.
 @test
 fn place_http_fallback_dir_is_inert_over_place_relay(
     d: Dir,
@@ -805,7 +748,6 @@ fn place_http_fallback_dir_is_inert_over_place_relay(
         take hub_router,
         Some(take commands),
     )
-    // Start a real PlaceHttp fallback router under key "kid" on the same Front directory.
     let (take kid_host_link, take kid_place_link) = local_front_link()
     let funding = result.unwrap(place_front_funding(4u64, 8u64, 262144u64))
     let mut group_cfg = std.http.defaults()

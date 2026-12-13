@@ -2,7 +2,6 @@ pub const WIRE_OWNER_LIMIT: u64 = 10000u64
 
 const WIRE_OVERHEAD: u64 = 67108864u64
 
-/// Bounds pooled work charged to one admitted session, including credit backing and live subscription inputs.
 const WIRE_SESSION_CEILING: u64 = 16777216u64
 
 pub const WIRE_POOL_BYTES: u64 = 384u64 * 1024u64 * 1024u64
@@ -14,19 +13,14 @@ pub const WIRE_POOL_BYTES: u64 = 384u64 * 1024u64 * 1024u64
 const CREDIT_RETURN_BATCH: u64 = 64u64
 
 pub type WireConfig: send {
-    /// Shared backing for admitted grants and pooled session work. The session task checks Place and session room before raising a grant.
     n_pool: u64,
-    /// Reserves the session's admitted granted-call work. Completions return to the session task by session and send identity.
     n_granted: u64,
-    /// Maximum live and deferred subscriptions on an admitted session row.
     max_subs: u64,
     socket: std.wsock.Config,
-    /// Per-session publication budget. Content stays charged while staged or held for a blocked write.
     budget: u64,
     n_service: u64,
     n_relay: u64,
     room_policy: RoomPolicy,
-    /// Room handles the Place grants its own tasks (RUNNER-SPEC §4 "In-process members").
     local_members: u64
 }
 
@@ -50,10 +44,6 @@ pub fn wire_defaults(n_service: u64, take origin: std.http_origin.OriginPolicy) 
     )
 }
 
-/// Exact minimum `WireConfig.n_pool` that funds the serving frame and `window` credit floors for
-/// `max_sessions` sessions under `c`, or an error when the settings or window cannot fit within
-/// `WIRE_POOL_BYTES`. It reads no launch word, so a serving factory can call it (PACK-7). The
-/// launch target does not move the floor; serve checks the Welcome that carries it.
 pub fn wire_pool_floor(
     c: WireConfig,
     max_sessions: u64,
@@ -100,7 +90,6 @@ fn wire_pool_floor_for_target(
     Ok(floor)
 }
 
-// Adjusts a candidate pool in `[pool_floor, max_pool]` past any return-channel step boundary.
 fn wire_settle_pool(
     c: WireConfig,
     max_sessions: u64,
@@ -120,12 +109,6 @@ fn wire_settle_pool(
     candidate
 }
 
-/// Builds a `WireConfig` whose `n_pool` is sized coherently with `root_limit` for `max_sessions`
-/// sessions while leaving room for the Place head and Store. At `root_limit >= 4 * WIRE_POOL_BYTES`
-/// (1536 MiB) with sufficient spare headroom it preserves the full `WIRE_POOL_BYTES` pool; when
-/// `root_limit` cannot fund the wire base plus `wire_pool_floor`, it returns an `ExecutableRoot`
-/// shortage naming the exact minimum required bytes. Like `wire_pool_floor`, it reads no launch
-/// word (PACK-7).
 pub fn wire_for_root(
     root_limit: u64,
     max_sessions: u64,
@@ -175,17 +158,13 @@ const REFUSAL_ROW_BYTES: u64 = 48u64
 // Conflict carries a Store catalog index name (up to 255 UTF-8 bytes).
 const MIN_REPLY_MAX: u64 = DONE_POSITION_BYTES + 12u64 + 255u64
 
-/// Largest reply_max accepted by with_reply_max at registration.
 pub const REPLY_CEILING: u64 = (WIRE_FRAME_MAX - BATCH_HEADER_BYTES) / SESSION_OUTPUT_C -
     REFUSAL_ROW_BYTES
 
-/// Encoded result bytes that fit in a Returned outcome at a valid reply_max.
 pub fn returned_room(reply_max: u64) -> u64 noalloc {
     reply_max - DONE_POSITION_BYTES - RETURNED_OUTCOME_PREFIX_BYTES
 }
 
-// A `length`-byte result over the returned room `available`, counted against the
-// entry's reply_max (returned_room's inverse).
 fn reply_over(available: u64, length: u64) -> ReplyOver noalloc {
     ReplyOver(
         reply_max: available + DONE_POSITION_BYTES + RETURNED_OUTCOME_PREFIX_BYTES,
@@ -193,19 +172,14 @@ fn reply_over(available: u64, length: u64) -> ReplyOver noalloc {
     )
 }
 
-// The store's ReplyMax counts the encoded outcome against Plan.reply_max,
-// which is the entry's reply_max less the Done position.
 fn stored_reply_over(c: Capacity) -> ReplyOver noalloc {
     ReplyOver(reply_max: c.available + DONE_POSITION_BYTES, size: c.requested + DONE_POSITION_BYTES)
 }
 
-/// Encoded result bytes available to the running transaction handler.
 pub fn reply_room(tx: store.Tx) -> u64 noalloc {
     option.unwrap(store.bound_reply_room(tx))
 }
 
-// WIRE W3b. The service owns admission, dedup and outcomes.
-// Each owner holds the one publisher sender. Another transport calls the same dispatch.
 pub type ServiceInput: send =
     WAttach(Ip, WirePort, PublisherPost, Option[Bytes])
     | WClient(Frame, u64)
@@ -237,7 +211,6 @@ pub type Service[C: send]: send {
     finish: fn(mut C) -> Option[PubIn],
     check: fn(C, Frame, Deque[CreditParts]) -> Option[u16],
     retirement: Option[WireRetirement],
-    // The publisher inputs the subscriptions owe, in order; the row sends them.
     flush_subscriptions: fn(mut C, mut WireWork) -> List[PubIn]
 }
 
@@ -265,7 +238,6 @@ fn wire_take_mail(mut mail: Deque[WireEvent]) -> Option[WireEvent] {
     Some(take arrived)
 }
 
-/// Where a session's events go.
 pub opaque type WirePort: send =
     OwnInbox(Sender[WireEvent])
     | RowInbox(u64, Sender[ServeInput])
@@ -300,19 +272,16 @@ fn wire_port_row_id(port: WirePort) -> u64 noalloc {
     }
 }
 
-// The address of row `id` in the session task that reads `to`.
 fn row_port(id: u64, to: Sender[ServeInput]) -> WirePort {
     RowInbox(id, channel.sender(to))
 }
 
-// Wakes carry no heap payload and need no admission even when the sender is out of room.
 type WireNudge: send =
     CreditReady
     | GrantRooms
     | JoinedPublisher
     | Retire
     | Drain
-    // Wakes a row to read the drain window's deadline; only Drain tells it of the drain.
     | Rouse
     | Renew(u64)
     | Written
@@ -376,7 +345,6 @@ fn port_try(port: WirePort, take sent: WireEvent) -> Result[(), SendError[WireEv
         NotedInbox(to, note, value) => {
             let sent_event = channel.try_send(to, take sent)
             // wake-only: the event is already in the waiter's inbox; the note only wakes it, and it
-            // drains the inbox on every wake
             let _ = channel.try_send(note, value)
             take sent_event
         },
@@ -395,7 +363,6 @@ fn port_send(port: WirePort, take sent: WireEvent) -> Result[(), Closed[WireEven
         NotedInbox(to, note, value) => {
             let sent_event = channel.send(to, take sent)
             // wake-only: the event is already in the waiter's inbox; the note only wakes it, and it
-            // drains the inbox on every wake
             let _ = channel.try_send(note, value)
             take sent_event
         },
@@ -487,8 +454,6 @@ type WireStepChannel[C: send] {
     spare_call: Option[Box[WireCallSlot[C]]],
 }
 
-// What a Place's sessions share in its session task: the §3.1 ledger and the sessions it
-// tells of a grant, and the Registry's allocator.
 type WireShared[C: send] {
     front_activation: Option[u64],
     steps: Option[WireStepChannel[C]],
@@ -508,8 +473,6 @@ type WireShared[C: send] {
     allocate: own[send] fn(mut C, take ServiceAllocation) -> Result[ServicePlan, u16]
 }
 
-// Unit-served rows report retirement back to Root, which also owns granted
-// jobs. Local rows release their handle directly.
 type SessionRetire: send = LocalRetire(u64) | UnitRetire(core.Client[()])
 
 fn retire_sessions(take retired: SessionRetire) {
@@ -521,8 +484,6 @@ fn retire_sessions(take retired: SessionRetire) {
     }
 }
 
-// The allocator of an activated generation, its stamp, and the handle of the
-// generation it replaces.
 type SessionAllocator[C: send]: send {
     allocate: own[send] fn(mut C, take ServiceAllocation) -> Result[ServicePlan, u16],
     generation: u64,
@@ -530,8 +491,6 @@ type SessionAllocator[C: send]: send {
     deployment: Arc[Bytes],
 }
 
-// Where the head leaves an activated generation's allocator for the Place's session
-// task, and the wake that makes the task take it.
 type SessionPool[C: send]: send {
     to: Sender[SessionAllocator[C]],
     wake: Sender[ServeInput],
@@ -541,10 +500,6 @@ fn copy_session_pool[C: send](pool: SessionPool[C]) -> SessionPool[C] {
     SessionPool(to: channel.sender(pool.to), wake: channel.sender(pool.wake))
 }
 
-// The publisher's side of the switch. The session task never waits on it, so both
-// sends end. The session task releases `retired` once the last session bound to it
-// has ended; a session task that is gone holds none, so the generation is released
-// here.
 fn regenerate_sessions[C: send](
     pool: SessionPool[C],
     take allocate: own[send] fn(mut C, take ServiceAllocation) -> Result[ServicePlan, u16],
@@ -581,15 +536,11 @@ fn regenerate_sessions[C: send](
 // count up from zero, so none reaches it.
 const APP_HTTP_HOLDER: u64 = 18446744073709551615u64
 
-// The replaced generations of a switch and the rows that may still hold them. A switch
-// taken before the one it follows settles supersedes it: it takes over that switch's
-// handles and remaining holders, and releases every handle once no row holds any.
 type Renewal: send {
     retired: List[SessionRetire],
     holding: Map[u64, ()],
 }
 
-// Whether `row` still holds a replaced generation.
 fn renew_holds(renewing: Option[Renewal], row: u64) -> bool {
     match renewing {
         Some(r) => map.contains(r.holding, row),
@@ -597,7 +548,6 @@ fn renew_holds(renewing: Option[Renewal], row: u64) -> bool {
     }
 }
 
-// Starts renewing the rows in `holding` off `retired`, superseding a renewal still open.
 fn renew_begin(
     mut renewing: Option[Renewal],
     take retired: SessionRetire,
@@ -617,7 +567,6 @@ fn renew_begin(
     renew_settle(mut renewing, None)
 }
 
-// Forgets a row of the replaced generations, and releases them once no row holds one.
 fn renew_settle(mut renewing: Option[Renewal], row: Option[u64]) {
     let mut released = false
     if let Some(mut r) = renewing {
@@ -639,8 +588,6 @@ fn renew_settle(mut renewing: Option[Renewal], row: Option[u64]) {
 // only after those Closes and cannot take a session's cause from them.
 type CutWait: send = DrainCut | RenewCut(Sender[()])
 
-// Asks the Front for a cut on behalf of `wait`. Answers `wait` back when no Front relay can
-// carry an earlier Close, so it is reached at once.
 fn cut_ask(
     mut cuts: Deque[CutWait],
     relay_live: bool,
@@ -654,7 +601,6 @@ fn cut_ask(
     Some(take wait)
 }
 
-// A reached drain cut lets the session task tell its rows; a reached switch renews them.
 fn cut_reached(take wait: CutWait, mut drain_cut: bool, mut effects: Deque[ServeInput]) {
     match take wait {
         DrainCut => {
@@ -664,8 +610,6 @@ fn cut_reached(take wait: CutWait, mut drain_cut: bool, mut effects: Deque[Serve
     }
 }
 
-// Takes the activated generation's allocator. Returns its stamp and the handle of
-// the generation it replaced.
 fn shared_regenerate[C: send](
     mut shared: WireShared[C],
     from: Receiver[SessionAllocator[C]],
@@ -697,9 +641,6 @@ pub type ServiceAllocation: send =
     | PlanCall
     | ValidateSubscribe(u32, u32, Bytes, Option[Bytes], Option[Freshness], Option[u32])
     | DeliverUpdate(DeliveryJob)
-    // A generation switch: the activated allocator rebinds a quiet session that it
-    // answers as at Hello (RUNNER-SPEC §6 "Resident switch"). It names the generation
-    // the session was found quiet for.
     | RebindSession(u64)
 
 pub opaque type DeliveryJob: send {
@@ -711,7 +652,6 @@ pub opaque type DeliveryJob: send {
 type AllocatedState[C: send]: send {
     service: Box[Service[C]],
     status: Result[Box[ServicePlan], u16],
-    // The service's ready, read in the isolate after the allocation.
     ready: bool,
 }
 
@@ -775,8 +715,6 @@ fn wire_apply_call_input[C: send](
             }
             work.state.requests.plan_call = false
             let planned = allocate(mut service.context, PlanCall)?
-            // A lone refusal skips PlannedCalls. Give it the same owner's credit
-            // here so its V1 mark still holds the loan until writer completion.
             if let PlanRefusal(..) = planned {
                 let popped = deque.pop_front(mut work.state.requests.call_credits)
                 work.state.requests.active_credit = popped
@@ -835,7 +773,6 @@ fn try_head(head: WireHead, take batch: Requests) -> HeadOffer {
     }
 }
 
-// What a full head inbox leaves of a session's requests.
 type HeadPost = PostTaken | PostHeld | PostLost
 
 // The session never waits to post to Head. Head's completions come back to this task.
@@ -892,8 +829,6 @@ fn wire_post(mut work: WireWork, me: WirePort) -> HeadPost {
     }
 }
 
-// Ordered queue retry deadline, suppressed while held QueueCursor/QueueClaim work
-// blocks wire_ordered_output behind DuePost.
 fn wire_queue_retry_due(work: WireWork) -> Option[u64] noalloc {
     if list.len(work.state.requests.queue_cursors) != 0u64
         || option.is_some(work.state.requests.queue_claim)
@@ -972,8 +907,6 @@ fn wire_preflight(
     Ok(limit)
 }
 
-// One whole message: its frame, the credit halves of a Call's items, and the scratch
-// claim that backed it.
 fn wire_message(
     payload: Bytes,
     trailer: Bytes,
@@ -1040,8 +973,6 @@ fn wire_message(
     }
 }
 
-// The Front held a framed non-Call message over the fixed loan against its own
-// scratch. Here it is charged to the Place's ledger until its frame is handled.
 fn wire_message_scratch(
     payload: Bytes,
     epoch: u64,
@@ -1129,8 +1060,6 @@ fn end_argument(
 ) -> Result[Box[ArgumentFailure], u16] {
     let HeldArgument(route: take route, credit: take parts, length, ..) = take row
     if offset < length {
-        // Only offsets survive a cut. A peer that accumulates more incomplete
-        // discarded sends than the transport can track must reconnect.
         if map.len(draining) >= int.widen(CALLS_MAX) {
             return Error(1008u16)
         }
@@ -1173,8 +1102,6 @@ fn start_assembly(
     ))
 }
 
-// The ledger has charged the complete starts. Retain only incomplete arguments,
-// leaving complete successors free to reach H1's gap queue in this turn.
 fn assemble_starts(
     handles: Map[StreamId, WireQueueHandle],
     mut pending: Map[u64, HeldArgument],
@@ -1283,8 +1210,6 @@ fn assemble_piece(
     Ok(Some(Decoded(Call([take start], list.new()), arrival, take parts, None)))
 }
 
-// A whole message of the session at `epoch`: charged against the ledger and decoded.
-// Ok(Some(Fragment)) is a Window message the ledger took.
 fn shared_message[C: send](
     mut shared: WireShared[C],
     message: Bytes,
@@ -1334,7 +1259,6 @@ fn shared_message[C: send](
         ),
         Error(e) => Error(e),
     }
-    // A Call that spent a floor is raised a fresh F at once, ahead of its reply.
     if shared.ledger.floor_raise || shared.ledger.floor_refresh {
         let _ = credit_publish_raises(mut shared.ledger, shared.owners, false)
     }
@@ -1359,7 +1283,6 @@ fn shared_message[C: send](
     wire_apply_window(mut shared.ledger, shared.owners, epoch, shared.maximum, take assembled)
 }
 
-// A session joins the ledger at its Hello. Error(1013) past the Place's session cap.
 fn shared_join[C: send](
     mut shared: WireShared[C],
     take owner: CreditOwner,
@@ -1382,8 +1305,6 @@ fn shared_join[C: send](
     if shared.ledger.next_epoch == 0u64 {
         shared.ledger.limit.calls = order.min(sample.stream_max, shared.window.calls)
         shared.ledger.caller_max = sample.caller_max
-        // Reserve backing for the largest logical item, including CallPieces.
-        // Only a single frame needs unconditional byte room beside idle floors.
         let largest = credit_item_maximum(shared.ledger, shared.maximum, REPLY_CEILING)
         credit_floor_setup(
             mut shared.ledger,
@@ -1406,7 +1327,6 @@ fn shared_join[C: send](
     Ok((take lease, item_max))
 }
 
-// Credit halves the relay brought back; the emptied list returns to the relay.
 fn shared_released[C: send](mut shared: WireShared[C], take filled: List[CreditRelease]) {
     let mut batch = take filled
     let mut returned = false
@@ -1448,8 +1368,6 @@ fn shared_released[C: send](mut shared: WireShared[C], take filled: List[CreditR
             },
         }
     }
-    // Each release pays back its own backing. Publish the cumulative grant once
-    // per drain, including a drain with a single release and an empty client window.
     if returned || refresh {
         let _ = credit_publish_raises(mut shared.ledger, shared.owners, refresh)
     }
@@ -1468,8 +1386,6 @@ fn shared_observed[C: send](shared: WireShared[C], epoch: u64) -> CreditAmount n
     }
 }
 
-// One encoded frame in the row's framing. An encoding the Place cannot fund refuses its
-// session (1013).
 fn shared_pack(
     framing: RowFraming,
     take frame: Frame,
@@ -1511,8 +1427,6 @@ fn wire_isolated_step[C: send](
     }
 }
 
-// A bounded, isolated allocation: its body takes the job from a slot charged to the
-// bound, so a failure drops the session (None).
 fn shared_allocate[C: send](
     shared: WireShared[C],
     take owned: Box[Service[C]],
@@ -1543,15 +1457,11 @@ fn shared_allocate[C: send](
     }
 }
 
-// A call's application in its bounded isolate through the reusable boxed call slot:
-// None when it failed and took the service.
 fn wire_isolated_call[C: send](
     steps: WireStepChannel[C],
     shared: WireShared[C],
     take job: Box[WireCallSlot[C]],
 ) -> Option[(Box[WireCallSlot[C]], Option[Box[WireTasks]])] {
-    // Planning validates one item at a time. Its encoded bytes are still held;
-    // the second copy in its admitted grant backs the typed check.
     let mut largest = 0u64
     if let Some(BatchInput(_, _, parts)) = view job.input {
         for i in 0u64 .. deque.len(parts) {
@@ -1674,7 +1584,6 @@ fn wire_apply_window(
     )))
 }
 
-/// One whole binary frame for f, its codec bytes written once behind the header.
 pub fn wire_encode(out: std.wsock.Outbound, f: Frame) -> Result[Bytes, std.wsock.Error] {
     let codec: std.codec.Codec[Frame] = std.codec.of()
     let mut b: Bytes = list.new()
@@ -1780,8 +1689,6 @@ fn wire_credit_budget(
     None
 }
 
-// The ledger of a Place with `n` pooled bytes and `sessions` sessions, and the relay that
-// brings freed credit halves back to the session task reading `to`.
 fn wire_shared[C: send](
     tasks: Tasks,
     c: WireConfig,
@@ -1860,9 +1767,6 @@ fn wire_shared[C: send](
     ))
 }
 
-// What the session has at the Front until its Sent: a whole frame, with the
-// stream's first-write notice; an Event frame's public first octet, whose suffix is
-// decided on that Sent; or a room's live buffer.
 type WireSending: send =
     Whole(Option[Sender[u64]])
     | EventOctet(Box[EventFrame], Option[Sender[u64]])
@@ -1874,9 +1778,6 @@ type EventFrame: send {
     check: WireCheck,
 }
 
-// One encoded frame to write. A content unit carries its version and handles to the
-// round register and its session's fence root; the owner applies the release check before
-// its first byte (§3).
 type WireUnit: send {
     frame: Bytes,
     check: Option[WireCheck],
@@ -1889,8 +1790,6 @@ type WireCheck: send {
     fence: Latest[Fence]
 }
 
-// A content unit is built only with both handles; the owner has them from the join that let
-// the content in, so a missing one is a broken invariant and ends the session, unwritten.
 fn wire_unit(
     work: WireWork,
     take frame: Bytes,
@@ -1945,7 +1844,6 @@ fn wire_control_payload(payload: Bytes) -> Box[std.websocket.Control] {
     box.new(std.websocket.Control(data: data, len: count))
 }
 
-// busy is set from staging until Sent or Dropped, so the session holds one frame to write.
 fn wire_ready(busy: bool) -> bool noalloc {
     !busy
 }
@@ -1975,8 +1873,6 @@ fn wire_close_payload(code: u16) -> Bytes {
     b
 }
 
-// The service's check of a frame in its own isolate, with the frame back; None when the
-// check failed and took the service.
 fn wire_owner_check[C: send](
     mut st: WireRow[C],
     take f: Frame,

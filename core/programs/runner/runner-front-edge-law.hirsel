@@ -1,6 +1,3 @@
-// Laws for E0 (slim edge connections & admission caps) and Stop(D) graceful drain
-// on `serve_edge_https` and `serve_edge_http`, and for plain routing on
-// `serve_edge_plain`, under `std.sim.net`.
 const EDGE_LAW_BUDGET_180M: u64 = 188743680u64
 
 const EDGE_LAW_IDLE_LIMIT: u64 = 16384u64
@@ -80,7 +77,6 @@ fn edge_law_setup(r: Random) -> (Edge, Bytes) waits {
     (take e, take roots)
 }
 
-// A web.test row whose key is wrapped under the KEK of generation 1 but which names `kek_gen`.
 fn edge_law_cert_row(
     kek: Secret,
     issuer: std.x509_build.Issuer,
@@ -116,9 +112,6 @@ fn edge_law_cert_row(
     )
 }
 
-// VC-07, CERT-5: an answer whose web.test row names an ungranted KEK generation is refused at
-// proof step 1 (`kek`). The ingress reports web.test with that answer's version and reason,
-// keeps serving the row it proved before, and sends no readiness for it.
 @test
 fn edge_refused_row_is_reported_and_keeps_serving(tasks: Tasks) -> Result[(), String] waits {
     let v = provide.random(30384u64)
@@ -413,7 +406,6 @@ fn edge_names_cover_each_front_of_one_owner() -> Result[(), u64] {
     Ok(())
 }
 
-// A valid Host owns the exchange. A Place path cannot supply a missing authority.
 @test
 fn edge_plain_routes_by_host(r: Random, tasks: Tasks) -> Result[(), u64] waits {
     let (clock, _clock_hand) = provide.clock(1000000u64, 1700000000000u64)
@@ -655,8 +647,6 @@ fn edge_law_h2_settings(mut r: ReadHalf, mut w: WriteHalf, preface: Bytes) -> bo
         && edge_law_send_all(mut w, h2_law_raw_frame(4u8, 1u8, 0u32, b""), Never)
 }
 
-// Hold 10,000 live handoffs in the serving FrontGroup, past TLS and SETTINGS.
-// The old 512 KiB driver reservation exhausts the group's grant before this many peers.
 @test
 fn edge_h2_serves_10000_idle_connections(r: Random, tasks: Tasks) -> Result[(), u64] waits {
     let (clock, _clock_hand) = provide.clock(1000000u64, 1700000000000u64)
@@ -801,10 +791,6 @@ fn edge_law_answer_one(
     let _ = edge_law_send_all(mut writer, reply, until)
 }
 
-// E0 bug law: 10,000 idle accepted TLS connections under std.sim fit inside <= 180 MiB of the
-// acceptor's budget (<= 16 KiB per idle connection); connection (connections_max + 1) is refused
-// immediately without stalling the acceptor; handshakes_max caps in-flight handshakes separately;
-// and port 80 grows request head buffers on demand past 4 KiB while refusing cap + 1.
 @test
 fn edge_slim_idle_connections_and_cap(r: Random, tasks: Tasks) -> Result[(), u64] waits {
     if edge_idle_connection_bytes() > EDGE_LAW_IDLE_LIMIT {
@@ -825,7 +811,6 @@ fn edge_slim_idle_connections_and_cap(r: Random, tasks: Tasks) -> Result[(), u64
     let (n, take sim_driver) = edge_law_sim_net(tasks, clock, 256u64, 134217728u64)
     let (take e, roots) = edge_law_setup(r)
     let (take directory, take dir_task) = result.unwrap(front_directory(tasks, None))
-    // Part 1: 10,000 idle TLS connections inside a strict 180 MiB acceptor budget.
     let cap_10k = EdgeLimits(connections_max: 10000u64, handshakes_max: 64u64)
     let Some(budget_10k) = edge_https_task_bytes(cap_10k) else {
         return Error(5u64)
@@ -860,11 +845,9 @@ fn edge_slim_idle_connections_and_cap(r: Random, tasks: Tasks) -> Result[(), u64
         }
         list.push(mut idle_conns, take pair)
     }
-    // Connection 10,001 (cap + 1) must be refused immediately without stalling the acceptor.
     if let Some(_) = edge_law_dial_tls(n, addr, roots) {
         return Error(11u64)
     }
-    // One of the 10,000 idle connections wakes and completes a request cleanly.
     let Some((take live_r, take live_w)) = list.pop(mut idle_conns) else {
         return Error(12u64)
     }
@@ -894,16 +877,13 @@ fn edge_slim_idle_connections_and_cap(r: Random, tasks: Tasks) -> Result[(), u64
     if !edge_law_has(reply, b"200 OK") || !edge_law_has(reply, b"\r\n\r\nok") {
         return Error(15u64)
     }
-    // After freeing one slot, a new connection succeeds.
     let Some(take replacement) = edge_law_dial_tls(n, addr, roots) else {
         return Error(16u64)
     }
     list.push(mut idle_conns, take replacement)
-    // Stop cleanly and release all 10,000 idle connections.
     let _ = channel.send(stop_tx, host.mono_ns(clock) + 1000000000u64)
     let _ = task.join(take server)
     list.clear(mut idle_conns)
-    // Part 2: handshakes_max caps in-flight handshakes separately from connections_max.
     let hs_limits = EdgeLimits(connections_max: 8u64, handshakes_max: 2u64)
     let Some(hs_budget) = edge_https_task_bytes(hs_limits) else {
         return Error(20u64)
@@ -931,7 +911,6 @@ fn edge_slim_idle_connections_and_cap(r: Random, tasks: Tasks) -> Result[(), u64
         ),
         run_edge_law_https,
     )
-    // Establish 3 idle connections (> handshakes_max = 2) to prove established != handshake slots.
     let mut hs_idle: List[(ReadHalf, WriteHalf)] = list.with_capacity(3u64)
     for _ in 0 .. 3u64 {
         let Some(take pair) = edge_law_dial_tls(n, hs_addr, roots) else {
@@ -939,10 +918,8 @@ fn edge_slim_idle_connections_and_cap(r: Random, tasks: Tasks) -> Result[(), u64
         }
         list.push(mut hs_idle, take pair)
     }
-    // Stall 2 handshakes (raw TCP connects without ClientHello) to saturate handshakes_max = 2.
     let stall1 = result.unwrap(host.connect(n, hs_addr, Never))
     let stall2 = result.unwrap(host.connect(n, hs_addr, Never))
-    // Wait a virtual tick so the acceptor spawns both stalled handshake tasks.
     let mut stalled_ok = false
     for _ in 0 .. 4u64 {
         if let None = edge_law_dial_tls(n, hs_addr, roots) {
@@ -953,7 +930,6 @@ fn edge_slim_idle_connections_and_cap(r: Random, tasks: Tasks) -> Result[(), u64
     if !stalled_ok {
         return Error(22u64)
     }
-    // Release one stalled handshake and advance clock past handshake timeout if needed.
     let _ = take stall1
     let _ = take stall2
     core.clock.advance_to(mut clock_hand, host.mono_ns(clock) + 1000000u64)
@@ -964,7 +940,6 @@ fn edge_slim_idle_connections_and_cap(r: Random, tasks: Tasks) -> Result[(), u64
     let _ = channel.send(hs_stop_tx, host.mono_ns(clock) + 1000000000u64)
     let _ = task.join(take hs_server)
     list.clear(mut hs_idle)
-    // Part 3: port 80 grows request head buffer on demand past 4 KiB and refuses cap + 1.
     let http_limits = EdgeLimits(connections_max: 2u64, handshakes_max: 2u64)
     let Some(http_budget) = edge_http_task_bytes(http_limits) else {
         return Error(30u64)
@@ -989,7 +964,6 @@ fn edge_slim_idle_connections_and_cap(r: Random, tasks: Tasks) -> Result[(), u64
     )
     let p80_idle1 = result.unwrap(host.connect(n, p80_addr, Never))
     let p80_idle2 = result.unwrap(host.connect(n, p80_addr, Never))
-    // 3rd connection exceeds connections_max = 2 and must close without stalling.
     let mut refused_80 = false
     for _ in 0 .. 4u64 {
         let Ok(take extra) = host.connect(n, p80_addr, Never) else {
@@ -1009,7 +983,6 @@ fn edge_slim_idle_connections_and_cap(r: Random, tasks: Tasks) -> Result[(), u64
     if !refused_80 {
         return Error(31u64)
     }
-    // Send a 10 KiB request head (> 4 KiB initial buffer) on p80_idle1 to prove on-demand growth.
     let (take r80, take w80) = net.split(take p80_idle1)
     let mut big_r = take r80
     let mut big_w = take w80
@@ -1035,11 +1008,6 @@ fn edge_slim_idle_connections_and_cap(r: Random, tasks: Tasks) -> Result[(), u64
     Ok(())
 }
 
-// Stop(D) drain law: for both serve_edge_https and serve_edge_http:
-// 1) a request in flight at Stop completes (HTTP/1.1 carries Connection: close), and a live h2
-//    connection receives the same D for its two-phase GOAWAY;
-// 2) a new connection after Stop is refused;
-// 3) idle connections close in Phase 1 and nothing is held past deadline D (Phase 2).
 @test
 fn edge_stop_drain_https_and_http(r: Random, tasks: Tasks) -> Result[(), u64] waits {
     let (clock, take clock_hand0) = provide.clock(1000000u64, 1700000000000u64)
@@ -1047,7 +1015,6 @@ fn edge_stop_drain_https_and_http(r: Random, tasks: Tasks) -> Result[(), u64] wa
     let (n, take sim_driver) = edge_law_sim_net(tasks, clock, 4096u64, 8388608u64)
     let (take e, roots) = edge_law_setup(r)
     let (take directory, take dir_task) = result.unwrap(front_directory(tasks, None))
-    // --- HTTPS Stop(D) drain ---
     let limits = EdgeLimits(connections_max: 16u64, handshakes_max: 8u64)
     let Some(https_budget) = edge_https_task_bytes(limits) else {
         return Error(1u64)
@@ -1072,13 +1039,11 @@ fn edge_stop_drain_https_and_http(r: Random, tasks: Tasks) -> Result[(), u64] wa
         ),
         run_edge_law_https,
     )
-    // Idle TLS connection (sends nothing).
     let Some((take idle_r0, take idle_w0)) = edge_law_dial_tls(n, addr, roots) else {
         return Error(2u64)
     }
     let mut idle_r = take idle_r0
     let _idle_w = take idle_w0
-    // In-flight keep-alive HTTP/1.1 request that waits on `release_tx`.
     let Some((take live_r0, take live_w0)) = edge_law_dial_tls(n, addr, roots) else {
         return Error(3u64)
     }
@@ -1100,8 +1065,6 @@ fn edge_stop_drain_https_and_http(r: Random, tasks: Tasks) -> Result[(), u64] wa
             edge_law_answer_one(take a, Some(take release_gate), c)
         },
     )
-    // A live h2 connection handed off before Stop: the same Stop(D) reaches it as D on its
-    // h2 stop, which serve_h2_front_connection turns into the two-phase GOAWAY.
     let Some((take h2_r0, take h2_w0)) = edge_law_dial_alpn(n, addr, roots, "h2") else {
         return Error(20u64)
     }
@@ -1120,29 +1083,23 @@ fn edge_stop_drain_https_and_http(r: Random, tasks: Tasks) -> Result[(), u64] wa
     let Some(take h2_stop) = take h2_stop0 else {
         return Error(24u64)
     }
-    // Stalled handshake that never sends ClientHello and must be killed at Phase 2 deadline D.
     let hung = result.unwrap(host.connect(n, addr, Never))
     let (take hung_r0, take _hung_w0) = net.split(take hung)
     let mut hung_r = take hung_r0
-    // Trigger Stop(D) at D = now + 500 ms.
     let deadline = host.mono_ns(clock) + 500000000u64
     result.unwrap(channel.send(stop_tx, deadline))
-    // Phase 1 closes idle connection immediately before D.
     let idle_got = edge_law_read_all(mut idle_r, 64u64, Never)
     if list.len(idle_got) != 0u64 || host.mono_ns(clock) >= deadline {
         return Error(6u64)
     }
-    // New connection after Stop must be refused.
     if let Ok(_) = host.connect(n, addr, Never) {
         return Error(7u64)
     }
-    // The h2 connection hears the same D before D, then finishes and releases its slot.
     match channel.receive(h2_stop) {
         Ok(d) if d == deadline && host.mono_ns(clock) < deadline => (),
         _ => return Error(25u64),
     }
     let _ = take h2_lease
-    // Release the in-flight request: it must complete before D with Connection: close.
     result.unwrap(channel.send(release_tx, ()))
     let live_reply = edge_law_read_all(mut live_r, 1024u64, Never)
     let _ = task.join(take inflight)
@@ -1152,14 +1109,12 @@ fn edge_stop_drain_https_and_http(r: Random, tasks: Tasks) -> Result[(), u64] wa
         || host.mono_ns(clock) >= deadline {
         return Error(8u64)
     }
-    // Phase 2 at D closes the stalled connection and stops the acceptor.
     core.clock.advance_to(mut clock_hand, deadline)
     let _ = task.join(take server)
     let hung_got = edge_law_read_all(mut hung_r, 64u64, Never)
     if list.len(hung_got) != 0u64 || host.mono_ns(clock) > deadline {
         return Error(9u64)
     }
-    // --- Port 80 HTTP Stop(D) drain ---
     let Some(http_budget) = edge_http_task_bytes(limits) else {
         return Error(10u64)
     }
@@ -1181,11 +1136,9 @@ fn edge_stop_drain_https_and_http(r: Random, tasks: Tasks) -> Result[(), u64] wa
         ),
         run_edge_law_http,
     )
-    // Idle port-80 connection (0 bytes).
     let p80_idle = result.unwrap(host.connect(n, p80_addr, Never))
     let (take p80_idle_r0, take _p80_idle_w0) = net.split(take p80_idle)
     let mut p80_idle_r = take p80_idle_r0
-    // In-flight port-80 request (partial head sent before Stop).
     let p80_live = result.unwrap(host.connect(n, p80_addr, Never))
     let (take p80_live_r0, take p80_live_w0) = net.split(take p80_live)
     let mut p80_live_r = take p80_live_r0
@@ -1193,7 +1146,6 @@ fn edge_stop_drain_https_and_http(r: Random, tasks: Tasks) -> Result[(), u64] wa
     if !edge_law_send_all(mut p80_live_w, b"GET /drain ", Never) {
         return Error(11u64)
     }
-    // Stalled port-80 request (partial head that never finishes).
     let p80_hung = result.unwrap(host.connect(n, p80_addr, Never))
     let (take p80_hung_r0, take p80_hung_w0) = net.split(take p80_hung)
     let mut p80_hung_r = take p80_hung_r0
@@ -1201,7 +1153,6 @@ fn edge_stop_drain_https_and_http(r: Random, tasks: Tasks) -> Result[(), u64] wa
     if !edge_law_send_all(mut p80_hung_w, b"GET /hung ", Never) {
         return Error(12u64)
     }
-    // Let the acceptor process the partial bytes so both move into active work before Stop.
     let probe = result.unwrap(host.connect(n, p80_addr, Never))
     let (take pr, take pw) = net.split(take probe)
     let mut probe_r = take pr
@@ -1213,16 +1164,13 @@ fn edge_stop_drain_https_and_http(r: Random, tasks: Tasks) -> Result[(), u64] wa
     }
     let p80_deadline = host.mono_ns(clock) + 500000000u64
     result.unwrap(channel.send(p80_stop_tx, p80_deadline))
-    // Idle port-80 connection closes before D.
     let p80_idle_got = edge_law_read_all(mut p80_idle_r, 64u64, Never)
     if list.len(p80_idle_got) != 0u64 || host.mono_ns(clock) >= p80_deadline {
         return Error(14u64)
     }
-    // New port-80 connection after Stop is refused.
     if let Ok(_) = host.connect(n, p80_addr, Never) {
         return Error(15u64)
     }
-    // In-flight port-80 request finishes its head and gets 308 with Connection: close before D.
     if !edge_law_send_all(mut p80_live_w, b"HTTP/1.1\r\nHost: web.test\r\n\r\n", Never) {
         return Error(16u64)
     }
@@ -1232,7 +1180,6 @@ fn edge_stop_drain_https_and_http(r: Random, tasks: Tasks) -> Result[(), u64] wa
         || host.mono_ns(clock) >= p80_deadline {
         return Error(17u64)
     }
-    // Phase 2 at D closes the stalled port-80 request and stops the acceptor.
     core.clock.advance_to(mut clock_hand, p80_deadline)
     let _ = task.join(take p80_server)
     let p80_hung_got = edge_law_read_all(mut p80_hung_r, 64u64, Never)
@@ -1245,9 +1192,6 @@ fn edge_stop_drain_https_and_http(r: Random, tasks: Tasks) -> Result[(), u64] wa
     Ok(())
 }
 
-// EdgeTlsHttp2 via IngressH2 accepts HandedClient cleanly without requiring PlaceOutput(Routes)
-// and routes the default wildcard route to the default group via directory seek rather than an
-// empty local Place link.
 @test
 fn front_h2_ingress_edge_default_route(c: Clock, n: Net, tasks: Tasks) -> Result[(), String] waits {
     let (seek, seek_rx) = law_seek(16u64)
@@ -1662,8 +1606,6 @@ fn run_supervised_edge_law(take job: SupervisedEdgeLawJob) -> Result[(), StartEr
     )
 }
 
-// P0-1: Port-80 ACME HTTP-01 and 308 redirects must serve immediately on supervised ingress
-// startup without blocking behind `rows_ready` from the certificate rows feed.
 @test
 fn edge_supervised_http01_responds_before_rows_ready(
     r: Random,
@@ -1711,7 +1653,6 @@ fn edge_supervised_http01_responds_before_rows_ready(
         ),
         run_supervised_edge_law,
     )
-    // Deliver a routes table while `rows_ready` stays false (no `certs@1` Place registered).
     let table = EdgeRoutesTable(
         catalog: store.StoreId(hi: 1u64, lo: 1u64),
         position: 1u64,
@@ -1733,7 +1674,6 @@ fn edge_supervised_http01_responds_before_rows_ready(
         return Error("failed to send INGRESS_ROUTES to supervised ingress")
     }
     let _ = core.clock.idle(mut clock_hand)
-    // Port-80 HTTP-01 challenge must answer 200 OK BEFORE `rows_ready`.
     let acme_sock = result.unwrap(host.connect(n, http_addr, Never))
     let (take acme_r0, take acme_w0) = net.split(take acme_sock)
     let mut acme_r = take acme_r0
@@ -1766,7 +1706,6 @@ fn edge_supervised_http01_responds_before_rows_ready(
         let _ = task.cancel_join(take sim_driver)
         return Error("port-80 ACME HTTP-01 blocked behind rows_ready")
     }
-    // Port-80 redirect also works before `rows_ready`.
     let redir_sock = result.unwrap(host.connect(n, http_addr, Never))
     let (take rr0, take rw0) = net.split(take redir_sock)
     let mut rr = take rr0
@@ -1787,7 +1726,6 @@ fn edge_supervised_http01_responds_before_rows_ready(
         let _ = task.cancel_join(take sim_driver)
         return Error("port-80 redirect did not answer before rows_ready")
     }
-    // Now deliver `IngressRowsReady` and confirm 443 begins serving HTTPS.
     let _ = channel.send(rows_ready_tx, IngressRowsReady)
     let _ = core.clock.idle(mut clock_hand)
     let Some((take _tls_r, take _tls_w)) = edge_law_dial_tls(n, https_addr, roots) else {
@@ -1797,7 +1735,6 @@ fn edge_supervised_http01_responds_before_rows_ready(
         let _ = task.cancel_join(take sim_driver)
         return Error("443 did not start after IngressRowsReady")
     }
-    // Close launcher session so supervised ingress drains cleanly.
     let _ = take ctrl_w
     let _ = core.clock.idle(mut clock_hand)
     core.clock.advance_to(mut clock_hand, host.mono_ns(clock) + EDGE_STOP_GRACE_NS + 1000000000u64)
@@ -1808,9 +1745,6 @@ fn edge_supervised_http01_responds_before_rows_ready(
     Ok(())
 }
 
-// P0-1a (9232): Supervised ingress with public HTTP + HTTPS + QUIC sockets must keep its
-// HTTP/3 task allowance inside platform_main's 1 GiB root budget so `IngressRowsReady`
-// never crashes `supervise_ingress_loop` with `Error(Full(_))`.
 @test
 fn edge_supervised_h3_budget_fits_platform_root_and_survives_rows_ready(
     r: Random,
@@ -1975,8 +1909,6 @@ fn edge_law_supervised_rows_ready(
     }
 }
 
-// P0-2: TLS-ALPN-01 must accept `"acme-tls/1"` anywhere in the client's ALPN offer list
-// (RFC 8737 §3), even when offered alongside `"h2"` or `"http/1.1"`.
 @test
 fn edge_tls_alpn01_accepts_acme_among_multiple_offers(
     r: Random,
@@ -2009,7 +1941,6 @@ fn edge_tls_alpn01_accepts_acme_among_multiple_offers(
         ),
         run_edge_law_https,
     )
-    // 1. Unrouted name offering ["h2", "acme-tls/1"] selects index 1 ("acme-tls/1") and closes.
     let sock1 = result.unwrap(host.connect(n, addr, Never))
     let alpn1: List[String] = [string.from("h2"), string.from("acme-tls/1")]
     let Ok(
@@ -2031,7 +1962,6 @@ fn edge_tls_alpn01_accepts_acme_among_multiple_offers(
     if list.len(edge_law_read_all(mut r1, 64u64, Never)) != 0u64 {
         return Error("acme.test TLS-ALPN-01 handshake sent unexpected data")
     }
-    // 2. Routed name offering ["h2", "acme-tls/1"] still answers TLS-ALPN-01, never normal h2.
     let sock2 = result.unwrap(host.connect(n, addr, Never))
     let alpn2: List[String] = [string.from("h2"), string.from("acme-tls/1")]
     let Ok(
@@ -2058,7 +1988,6 @@ fn edge_tls_alpn01_accepts_acme_among_multiple_offers(
     if let Ok(_) = channel.try_receive(arrivals) {
         return Error("TLS-ALPN-01 validation was handed off to HTTP")
     }
-    // 3. ["acme-tls/1", "http/1.1"] selects index 0 ("acme-tls/1").
     let sock3 = result.unwrap(host.connect(n, addr, Never))
     let alpn3: List[String] = [string.from("acme-tls/1"), string.from("http/1.1")]
     let Ok(
@@ -2076,7 +2005,6 @@ fn edge_tls_alpn01_accepts_acme_among_multiple_offers(
     if hs3.protocol != Some(0u64) {
         return Error("web.test with [acme-tls/1, http/1.1] did not select acme-tls/1")
     }
-    // 4. Normal traffic ["h2", "http/1.1"] still selects h2 and reaches handoff.
     let sock4 = result.unwrap(host.connect(n, addr, Never))
     let alpn4: List[String] = [string.from("h2"), string.from("http/1.1")]
     let Ok(
@@ -2101,7 +2029,6 @@ fn edge_tls_alpn01_accepts_acme_among_multiple_offers(
     if let Error(_) = channel.receive(arrivals) {
         return Error("normal h2 connection did not reach handoff")
     }
-    // 5. Unknown name offering ["h2", "acme-tls/1"] with no registered challenge is declined.
     let sock5 = result.unwrap(host.connect(n, addr, Never))
     let alpn5: List[String] = [string.from("h2"), string.from("acme-tls/1")]
     if let Ok(
@@ -2116,8 +2043,6 @@ fn edge_tls_alpn01_accepts_acme_among_multiple_offers(
     Ok(())
 }
 
-// P1-1: Port-80 308 Permanent Redirect strips explicit `:80` (and trailing dot) from Location
-// while preserving non-80 ports and bracketed IPv6 literals, and strips `?query` on HTTP-01.
 @test
 fn edge_port80_redirect_strips_port_80_and_trailing_dot(tasks: Tasks) -> Result[(), String] waits {
     let (clock, _clock_hand) = provide.clock(1000000u64, 1700000000000u64)
@@ -2184,7 +2109,6 @@ fn edge_port80_redirect_strips_port_80_and_trailing_dot(tasks: Tasks) -> Result[
             return Error("port-80 308 redirect Location did not match expected canonical host")
         }
     }
-    // Degenerate dot-only Host must be refused 400.
     let bad_reqs: List[
         Bytes,
     ] = [
@@ -2205,7 +2129,6 @@ fn edge_port80_redirect_strips_port_80_and_trailing_dot(tasks: Tasks) -> Result[
             return Error("degenerate Host was not refused with 400")
         }
     }
-    // HTTP-01 challenge with query suffix resolves the token consistently with 443.
     let q_sock = result.unwrap(host.connect(n, addr, Never))
     let (take qr0, take qw0) = net.split(take q_sock)
     let mut qr = take qr0
@@ -2230,8 +2153,6 @@ fn edge_port80_redirect_strips_port_80_and_trailing_dot(tasks: Tasks) -> Result[
     Ok(())
 }
 
-// P1-2: ACME challenge lookups must respect a bounded deadline (and non-blocking queue send)
-// so a stalled directory returns 503 and releases worker slots instead of wedging port 80 / 443.
 @test
 fn edge_acme_challenge_lookup_respects_deadline(
     r: Random,
@@ -2248,7 +2169,6 @@ fn edge_acme_challenge_lookup_respects_deadline(
         },
     )
     let (n, take sim_driver) = edge_law_sim_net(tasks, clock, 4096u64, 8388608u64)
-    // A stalled FrontDirectory whose orders channel is never drained.
     let (
         stalled_tx,
         _stalled_rx,
@@ -2269,7 +2189,6 @@ fn edge_acme_challenge_lookup_respects_deadline(
         ),
         run_edge_law_http,
     )
-    // 1. Stalled directory reply times out cleanly with 503 and frees the sole worker slot.
     let s1 = result.unwrap(host.connect(n, addr, Never))
     let (take r1_0, take w1_0) = net.split(take s1)
     let mut w1 = take w1_0
@@ -2299,7 +2218,6 @@ fn edge_acme_challenge_lookup_respects_deadline(
         let _ = task.cancel_join(take sim_driver)
         return Error("stalled port-80 ACME lookup wedged instead of returning 503 at deadline")
     }
-    // 2. Worker slot (handshakes_max = 1) must be free for a subsequent request.
     let s2 = result.unwrap(host.connect(n, addr, Never))
     let (take r2_0, take w2_0) = net.split(take s2)
     let mut r2 = take r2_0
@@ -2313,7 +2231,6 @@ fn edge_acme_challenge_lookup_respects_deadline(
         let _ = task.cancel_join(take sim_driver)
         return Error("port-80 worker slot remained wedged after stalled ACME lookup")
     }
-    // 3. Full directory orders channel must return 503 immediately without blocking on send.
     let _ = channel.try_send(stalled_dir.orders, ClearChallenge(clone(b"pad1")))
     let _ = channel.try_send(stalled_dir.orders, ClearChallenge(clone(b"pad2")))
     let s3 = result.unwrap(host.connect(n, addr, Never))
@@ -2333,7 +2250,6 @@ fn edge_acme_challenge_lookup_respects_deadline(
         let _ = task.cancel_join(take sim_driver)
         return Error("full directory queue wedged port-80 ACME lookup instead of returning 503")
     }
-    // 4. Stalled directory on 443 TLS-ALPN-01 also respects deadline and frees handshake slot.
     let (take e, roots) = edge_law_setup(r)
     let (take tls_l, tls_addr) = result.unwrap(host.listen(n, std.net.localhost(443u16), 8u16))
     let (handoff, _arrivals): (Sender[EdgeArrival], Receiver[EdgeArrival]) = channel.new(4u64)
@@ -2380,9 +2296,6 @@ fn edge_acme_challenge_lookup_respects_deadline(
     Ok(())
 }
 
-// P1-4: An upstream/Place 101 Switching Protocols response on an HTTP/2 stream must reset
-// ONLY that stream with HTTP_1_1_REQUIRED (0x0d) without sending GOAWAY or tearing down
-// sibling in-flight or subsequent streams on the same H2 connection.
 @test
 fn front_h2_status_101_resets_stream_only_and_keeps_siblings(
     tasks: Tasks,
@@ -2482,7 +2395,6 @@ fn front_h2_status_101_resets_stream_only_and_keeps_siblings(
             let _ = h2_law_send(mut cli_w, h2_law_raw_frame(0x4u8, 0x1u8, 0u32, b""))
         }
     }
-    // Open stream 1 (/upgrade -> 101) and concurrent sibling stream 3 (/sibling -> 200).
     let mut reqs: Bytes = list.new()
     let mut b1: Bytes = clone(b"\x20")
     list.append(mut b1, h2_law_block(b"/upgrade", b"localhost"))
@@ -2509,7 +2421,6 @@ fn front_h2_status_101_resets_stream_only_and_keeps_siblings(
     }
     let up_sess = option.unwrap(s_upgrade)
     let sib_sess = option.unwrap(s_sibling)
-    // Place responds 101 Switching Protocols on stream 1.
     let resp_101 =
         b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n"
     let mut spans1: List[(u64, u64)] = list.with_capacity(1u64)
@@ -2519,7 +2430,6 @@ fn front_h2_status_101_resets_stream_only_and_keeps_siblings(
         option.unwrap(encode_front_output(Frames(take spans1, clone(resp_101)))),
         16384u64,
     ))
-    // Expect RST_STREAM(stream=1, code=HTTP_1_1_REQUIRED=0x0d) and NO GOAWAY.
     let mut got_reset_1: Option[u32] = None
     while option.is_none(got_reset_1) {
         let Ok(f) = h2_law_read_frame(mut cli_r, until) else {
@@ -2535,7 +2445,6 @@ fn front_h2_status_101_resets_stream_only_and_keeps_siblings(
     if got_reset_1 != Some(0xdu32) {
         return Error("H2 101 reset stream with wrong error code instead of HTTP_1_1_REQUIRED (0xd)")
     }
-    // Place receives Closed(up_sess, Lost) and releases it.
     let mut got_closed_1 = false
     while !got_closed_1 {
         let Ok(A4FromFront(take msg)) = channel.receive_until(ev_rx, until) else {
@@ -2552,7 +2461,6 @@ fn front_h2_status_101_resets_stream_only_and_keeps_siblings(
         option.unwrap(encode_front_output(Close(up_sess, 0u16))),
         16384u64,
     ))
-    // Sibling stream 3 completes 200 OK with full body on the SAME H2 connection.
     let resp_sib = b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nsibling-ok"
     let mut spans3: List[(u64, u64)] = list.with_capacity(1u64)
     list.push(mut spans3, (sib_sess, list.len(resp_sib)))
@@ -2585,7 +2493,6 @@ fn front_h2_status_101_resets_stream_only_and_keeps_siblings(
     if sib_body != b"sibling-ok" {
         return Error("sibling stream 3 returned wrong body")
     }
-    // A subsequent stream 5 on the SAME H2 connection also succeeds.
     let mut req5: Bytes = list.new()
     let mut b5: Bytes = clone(b"\x20")
     list.append(mut b5, h2_law_block(b"/after", b"localhost"))
@@ -2810,15 +2717,11 @@ fn accept_fault_check_backoff(times: List[u64], label: String) -> Result[(), Str
     Ok(())
 }
 
-// V-B2: Edge HTTP, Edge HTTPS, and Front ingress accept loops survive repeated
-// `Error(Exhausted)` (EMFILE/ENFILE/ENOBUFS/ENOMEM) with ~50ms backoff and still
-// serve subsequent connections, while non-Exhausted accept errors still tear down.
 @test
 fn edge_and_front_accept_survive_exhausted_backoff(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), String] waits {
-    // 1. accept_edge_http (serve_edge_http)
     let (clock1, take hand1_0) = provide.clock(1000000000u64, 1700000000000u64)
     let mut hand1 = take hand1_0
     let (n1, take served1) = provide.net(bytes 262144u64)
@@ -2872,7 +2775,6 @@ fn edge_and_front_accept_survive_exhausted_backoff(
         || !edge_law_has(http_bytes, b"https://web.test/after-emfile") {
         return Error("accept_edge_http did not serve the connection after Exhausted backoff")
     }
-    // 2. accept_edge_https (serve_edge_https)
     let (clock2, take hand2_0) = provide.clock(1000000000u64, 1700000000000u64)
     let mut hand2 = take hand2_0
     let (n2, take served2) = provide.net(bytes 262144u64)
@@ -2955,7 +2857,6 @@ fn edge_and_front_accept_survive_exhausted_backoff(
         return Error("accept_edge_https handed off wrong route owner")
     }
     accept_fault_check_backoff(accept_fault_drain_times(acc_rx2), "accept_edge_https")?
-    // 3. front_accept (run_front_group)
     let (clock3, take hand3_0) = provide.clock(1000000000u64, 1700000000000u64)
     let mut hand3 = take hand3_0
     let (n3, take served3) = provide.net(bytes 262144u64)

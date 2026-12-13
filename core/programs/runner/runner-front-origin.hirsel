@@ -1,11 +1,3 @@
-// Isolated birth origins (docs/spec/launch.md "Front route"). A class with an `origin`
-// gives each child the browser origin `<PlaceKey>.<suffix>`. The Front reads the birth
-// from the request's host on every protocol with the one matcher below: HTTP/1.1 reads
-// `Host`, and HTTP/2 and HTTP/3 read `:authority`, which the Front writes as the `Host`
-// of the head it routes by.
-
-// A request authority: its name in lower case without one trailing dot, and the port when
-// one is written.
 type FrontAuthority {
     name: String,
     port: Option[u16],
@@ -32,7 +24,6 @@ fn front_authority(value: Bytes) -> Option[FrontAuthority] {
     Some(FrontAuthority(name: take lower, port))
 }
 
-// A birth label followed by one dot and the complete suffix.
 fn birth_of(name: String, suffix: String) -> Option[(Bytes, Bytes)] {
     let raw = string.as_bytes(name)
     let n = list.len(raw)
@@ -73,8 +64,6 @@ fn names_birth(name: String) -> bool noalloc {
 
 type BirthHost = BirthOrigin(u64, Bytes) | BirthRefused | NoBirth
 
-// The same host matcher decides HTTP/1.1's Host and HTTP/2 and HTTP/3's :authority
-// (carried in the common request head), and the localhost name on a dev listener.
 fn edge_birth_host(
     routes: List[EdgeRoute],
     host: FrontAuthority,
@@ -119,8 +108,6 @@ fn birth_target(key: Bytes, uri: Bytes) -> FrontTarget {
     }
 }
 
-// The wildcard is also announced to certificate management. Its class tags belong
-// to this exact suffix, including when several Hubs use it.
 pub type EdgeBirths: codec + shareable + send {
     suffix: String,
     classes: List[EdgeBirthClass],
@@ -133,7 +120,6 @@ pub type EdgeBirthClass: codec + shareable + send {
     local: Option[Addr],
 }
 
-// A class origin claims its one wildcard for every path; a loopback origin may have no name.
 fn births_claim(
     mut claims: EdgeRouteClaims,
     names: List[EdgeFeedName],
@@ -185,8 +171,6 @@ fn front_origin_routes(routing: Option[FrontRouting]) -> Option[Arc[List[EdgeRou
     }
 }
 
-// The socket's own loopback port and the group whose listener accepted it bind the
-// request to that listener. A class with an origin is served there by its Hub only.
 fn loopback_birth_target(
     routing: Option[FrontRouting],
     listener: Option[Addr],
@@ -202,7 +186,6 @@ fn loopback_birth_target(
     let uri = list.slice(raw, head.target.start, head.target.end)
     let host = match edge_authority(raw, head) {
         Ok(take host) => take host,
-        // The direct request parser has already validated any Host field.
         Error(_) if head.version == 0u8 => return Ok(None),
         Error(status) => return Error(status),
     }

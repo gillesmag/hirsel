@@ -1,4 +1,3 @@
-// A sign-up process over the store step library.
 pub type Signup: codec + send {
     id: u64,
     email: String,
@@ -173,7 +172,6 @@ fn payment_service(take inbox: Receiver[Payment]) -> () waits {
     while let Ok(take request) = channel.receive(inbox) {
         match take request {
             Charge(take key, _, take reply) => {
-                // This service charges for every request, even a repeated key.
                 charged += 1u64
                 let _ = map.insert(mut charges, take key, charged)
                 let _ = channel.send(reply, charged)
@@ -351,7 +349,6 @@ fn client_call[R: codec](
     }
 }
 
-// Run with a scratch Dir, then inspect the account and its stored step rows.
 fn exercise(
     parent: Dir,
     clock: Clock,
@@ -489,7 +486,6 @@ fn exercise(
         position += 1u64
         host.sleep_until(clock, int.saturating_add(host.mono_ns(clock), 50000000u64))
     }
-    // Stop the place gracefully after observing the terminal commit, then reopen its store.
     let _ = wire_client.close(take conn)
     result.unwrap(channel.send(stop, ()))
     if let Ok(Ok(Stopped(_))) = task.join(take running) {} else {
@@ -527,7 +523,6 @@ fn exercise(
     if let Ok(Some(Ok(1u64))) = paid {} else {
         fail("sign-up: missing payment receipt")
     }
-    // StepId is the trigger id's fixed-width little-endian fields followed by the step index.
     let mut key: Bytes = list.with_capacity(44u64)
     list.put_word_le(mut key, run_id.store_hi)
     list.put_word_le(mut key, run_id.store_lo)

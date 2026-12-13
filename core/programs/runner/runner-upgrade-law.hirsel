@@ -214,7 +214,6 @@ fn pending_handshakes_leave_seated_rows_runnable(tasks: Tasks) -> Result[(), Str
     let (reply, count): (Sender[u64], Receiver[u64]) = channel.new(1u64)
     result.unwrap(channel.send(to, OpeningWorkers(take reply)))
     let workers = result.unwrap(channel.receive(count))
-    // One session seat remains. Only four still-held pending leases can refuse this open.
     opening_law_send(
         mut output,
         Open(
@@ -382,13 +381,6 @@ fn completion_law_serve(
     )
 }
 
-/// bug: ExchangeCompletion::drop sends RowEnded via try_send into the shared ServeInput inbox,
-/// so completions arriving while the serve loop is busy with a full inbox are silently dropped,
-/// permanently leaking max_sessions seats and the 16-slot refusal pool.
-/// oracle: Fill all max_sessions seats with Wire openings and all 16 refusal-pool slots, pause
-/// the serve loop, fill ServeInput to capacity, expire all openings and complete all 16 refusal
-/// workers, then unblock the loop and confirm every seat and refusal slot is returned and new
-/// sessions admit.
 @test
 fn exchange_completions_release_seats_and_refusals_under_full_inbox(
     tasks: Tasks,
@@ -402,8 +394,6 @@ fn exchange_completions_release_seats_and_refusals_under_full_inbox(
     let limit = 4u64
     let front_slots = limit + SERVE_REFUSALS + 8u64
     let expired = std.clock.deadline_after_ms(0u64, config.socket.upgrade_ms) + 1u64
-    // Keep one far-future timer armed so `clock.idle` settles runnable tasks without
-    // triggering global quiescence on the virtual Front's `provide.next` port.
     let keepalive = task.spawn(
         tasks,
         bytes 4096u64,
@@ -472,7 +462,6 @@ fn exchange_completions_release_seats_and_refusals_under_full_inbox(
         return Error("missing Wire routes")
     }
     let peer = std.net.localhost(3031u16)
-    // Fill every seat (max_sessions = 4) with non-passing Wire openings.
     for id in 1u64 .. limit + 1u64 {
         opening_law_send(
             mut output,
@@ -496,7 +485,6 @@ fn exchange_completions_release_seats_and_refusals_under_full_inbox(
             }
         }
     }
-    // Every arrival beyond max_sessions hits the refusing pool (16 slots).
     for offset in 1u64 .. SERVE_REFUSALS + 1u64 {
         let id = limit + offset
         opening_law_send(
@@ -530,11 +518,9 @@ fn exchange_completions_release_seats_and_refusals_under_full_inbox(
         let _ = task.cancel_join(take keepalive)
         return Error("expected \(SERVE_REFUSALS) live refusing workers, got \(live_before)")
     }
-    // Pause the serve loop deterministically on a full capacity-1 LifeEvent channel.
     result.unwrap(channel.send(to, CheckServeIdle))
     result.unwrap(channel.send(to, CheckServeIdle))
     let _ = clock.idle(mut ticks)
-    // Fill the shared ServeInput inbox to capacity so any try_send into it fails with Full.
     let mut stuffed = 0u64
     while let Ok(()) = channel.try_send(to, ServeWake) {
         stuffed += 1u64
@@ -545,11 +531,8 @@ fn exchange_completions_release_seats_and_refusals_under_full_inbox(
         let _ = task.cancel_join(take keepalive)
         return Error("expected ServeInput inbox to accept filler wakes")
     }
-    // Complete all 16 refusing tasks and expire all limit openings while the serve loop
-    // is busy and ServeInput is completely full.
     clock.advance_to(mut ticks, expired)
     let _ = clock.idle(mut ticks)
-    // Unblock the serve loop so it drains both ServeInput and completed completions.
     for _ in 0 .. 2u64 {
         if let Ok(ServeIdleChecked(Error(_))) = channel.receive(events_rx) {} else {
             let _ = task.cancel_join(take server)
@@ -568,7 +551,6 @@ fn exchange_completions_release_seats_and_refusals_under_full_inbox(
         let _ = task.cancel_join(take keepalive)
         return Error("completions leaked opening workers under full inbox: \(live_after)")
     }
-    // Confirm every seat is free and admits a new session.
     let first_new = limit + SERVE_REFUSALS + 1u64
     for offset in 0 .. limit {
         let id = first_new + offset
@@ -594,7 +576,6 @@ fn exchange_completions_release_seats_and_refusals_under_full_inbox(
             }
         }
     }
-    // Confirm the refusal pool is also free: an overflow arrival receives a real 503.
     let overflow_id = first_new + limit
     opening_law_send(
         mut output,

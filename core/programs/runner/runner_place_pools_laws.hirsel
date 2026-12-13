@@ -1,7 +1,3 @@
-// Laws of scoped-pool classes at the Hub: partitions count until their last birth retires,
-// scoped `ensure` frames gate the partition, and delegated births take their caller's partition.
-
-// A Hub Store whose class `hub`/`pools` (bound 8) is `ScopedPool(max_pools: max)`.
 fn pools_hub(c: Clock, r: Random, max: u32) -> (store.Db, PlaceClassBound) waits {
     let mut settings = store.default_settings()
     settings.limits = Some(store.small_place_limits())
@@ -34,9 +30,6 @@ fn pools_ensure(
     result.unwrap(place_registry_ensure_in(mut db, class, key, b"", None, take partition))
 }
 
-// A scoped class's `max_pools` counts each partition holding a live birth or an unpaid
-// retirement debt (G-122): a second partition is `Pools(1)` while the first still owes, a
-// birth keeps its founding partition, and each debt releases its charge once.
 @test
 fn scoped_partitions_count_until_their_last_birth_retires(
     c: Clock,
@@ -84,7 +77,6 @@ fn scoped_partitions_count_until_their_last_birth_retires(
     Ok(())
 }
 
-// An `ensure` of `key` with parameter 0, no prefixes or template, and manager partition `part`.
 fn pools_frame(key: Bytes, part: Option[Bytes]) -> Bytes {
     let mut out: Bytes = b"\x01"
     hub_put_bytes(mut out, key)
@@ -102,9 +94,6 @@ fn pools_frame(key: Bytes, part: Option[Bytes]) -> Bytes {
     take out
 }
 
-// G-122 on the Hub's `Places` stream: a scoped class refuses an unnarrowed ensure before the
-// Catalog is asked, and a partition past `max_pools` answers `Full(Pools(n))` as limit 13,
-// `01 0d u64le(n)`, never another limit.
 @test
 fn scoped_ensure_frames_gate_the_partition_and_answer_pools(
     c: Clock,
@@ -169,7 +158,6 @@ fn pools_delegated(
     ))
 }
 
-// A live birth of `class` in manager partition `a`, handed to the Catalog `catalog`.
 fn pools_caller(mut db: store.Db, class: PlaceClassBound, key: Bytes) -> String waits {
     let RegistryCreated(take place) = pools_ensure(mut db, class, key, Some("a")) else {
         fail("the calling birth was not founded")
@@ -178,9 +166,6 @@ fn pools_caller(mut db: store.Db, class: PlaceClassBound, key: Bytes) -> String 
     take place
 }
 
-// G-122: a delegated birth in a scoped class is seated in its caller's partition, which no
-// manager label can name even with the same text, and a delegated request naming a partition
-// is Denied; each caller's partition counts against `max_pools`.
 @test
 fn delegated_births_take_their_callers_partition(c: Clock, r: Random) -> Result[(), ()] waits {
     let (take hub, class) = pools_hub(c, r, 2u32)

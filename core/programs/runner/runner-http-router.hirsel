@@ -21,21 +21,17 @@ pub opaque type HttpRoutes: shareable + send {
     gone: List[(Bytes, u64)],
 }
 
-// Per-generation projection seed shared by every request head on a Place front.
 type HttpPlanSeed: shareable + send {
     handle: u64,
     data: Arc[HttpRegData],
     labels: Arc[Map[u32, String]],
 }
 
-// Standalone test-only registration state held by `http_connection`.
 type HttpDirectReg: send {
     data: Arc[HttpRegData],
     compute: Map[Bytes, own[send] fn(Bytes) -> Outcome],
 }
 
-// A Place front connection's link to the serving task for generation cut checks
-// and release wakeups.
 type HttpFrontLink: send {
     published: Latest[u64],
     draining: Latest[bool],
@@ -50,8 +46,6 @@ pub opaque type HttpShared[A: send]: shareable + send {
 }
 
 pub opaque type HttpContext[A: send]: send {
-    // Set only by standalone test servers (`http_serve` / `http_serve_connections`);
-    // a Place front reads `HttpShared.seed` directly.
     registered: Option[HttpDirectReg],
     rooms: RoomPlan,
     app: A,
@@ -59,7 +53,6 @@ pub opaque type HttpContext[A: send]: send {
     producer_rx: Option[Receiver[A]],
     wire: Option[HttpBindOps],
     grants: Option[HttpClaimOps],
-    // The Place's call grant, for the Granted entries a managed route lists.
     calls: Option[HttpGrantOps],
     relay: Relay,
     random: Random,
@@ -70,7 +63,6 @@ pub opaque type HttpContext[A: send]: send {
     retire: Latest[Option[Bytes]],
     sessions: Option[Box[HttpSessions]],
     front: Option[HttpFrontLink],
-    // This connection's holds on the service policies, by slot.
     services: List[ServicePolicy],
     trace: Option[HeadTelemetry],
 }
@@ -289,8 +281,6 @@ fn http_reg_template_reply_max(r: HttpRegData) -> u64 {
     maximum
 }
 
-// A generated transaction sends its entry key, including on a retired stream
-// alias. Reads and subscriptions never post to the transaction relay.
 fn http_stream_key_max(bindings: List[HttpDescribe]) -> u64 {
     let mut maximum = 0u64
     for saved in bindings {
@@ -303,7 +293,6 @@ fn http_stream_key_max(bindings: List[HttpDescribe]) -> u64 {
 
 fn http_reg_relay_key_max(r: HttpRegData, configured: u64) -> u64 {
     let mut maximum = order.max(configured, http_stream_key_max(r.bindings))
-    // Keyed requests send the operation name.
     for (key, _) in r.keyed {
         maximum = order.max(maximum, list.len(key))
     }
@@ -469,14 +458,12 @@ fn http_set_managed[A: send](
     connection.shared = arc.new(take shared)
 }
 
-/// The app state `PlaceHttp.app` made for this connection, read by a raw route handler.
 pub fn http_app[A: send](
     connection: std.http.PlannedState[HttpShared[A], HttpContext[A]],
 ) -> View[A] in connection {
     view connection.connection.app
 }
 
-/// Hands the raw route's stream state to its app driver once the Front admits it.
 pub fn http_offer[A: send](
     connection: std.http.PlannedState[HttpShared[A], HttpContext[A]],
     take state: A,
@@ -488,7 +475,6 @@ pub fn http_offer[A: send](
     Ok(())
 }
 
-// A keyed claim runs with a G from the place's claim mint (http.md K-2, RUNNER-SPEC v2.69).
 pub fn http_grant_claims[G: send, A: send](
     mut connection: std.http.PlannedState[HttpShared[A], HttpContext[A]],
     take keyed: Map[Bytes, Claim[G]],
@@ -527,7 +513,6 @@ fn previous_http_keys[G: send, H: shareable + inert + send](
     previous_http_keys_data(http_reg_data(registered), previous)
 }
 
-/// Reads the preceding activation of the current Place.
 pub fn http_previous(db: store.Db) -> Result[Option[Describe], store.Error] waits {
     let Some(raw) = activation_description_at(db, 1u8)? else {
         return Ok(None)
@@ -535,8 +520,6 @@ pub fn http_previous(db: store.Db) -> Result[Option[Describe], store.Error] wait
     Ok(Some(decode_description(raw)?))
 }
 
-// The current activation, which a staged candidate binds against before its commit
-// makes it the previous one.
 fn http_current(db: store.Db) -> Result[Option[Describe], store.Error] waits {
     let Some(raw) = activation_description_at(db, 0u8)? else {
         return Ok(None)
@@ -544,7 +527,6 @@ fn http_current(db: store.Db) -> Result[Option[Describe], store.Error] waits {
     Ok(Some(decode_description(raw)?))
 }
 
-/// Adds the previous activation's absent entries before sizing the relay.
 pub fn retain_http_previous[G: send, H: shareable + inert + send](
     mut registered: Registry[G, H],
     previous: Describe,
@@ -678,8 +660,6 @@ fn add_compiled_http_operation[A: send](
             std.http.PlannedState[HttpShared[A], HttpContext[A]],
         ] = std.router.raw(http_generated_handler)
         route_desc.body_max = Some(binding.body_max)
-        // The promoted owner's reservation is computed from the server's output
-        // capacity and the bounded seed actually handed over by this request.
         if binding.mode == Subscribe {
             route_desc.stream_bytes = Some(plan.managed_stream_bytes)
         }
@@ -712,8 +692,6 @@ fn add_compiled_http_operation[A: send](
     Ok(())
 }
 
-/// Builds one router for raw routes, current generated bindings and the
-/// previous activation's gone-entry aliases.
 pub fn http_router[G: send, H: shareable + inert + send, A: send](
     registered: Registry[G, H],
     previous: Option[Describe],
@@ -727,7 +705,6 @@ pub opaque type HttpRetirements: send {
     policies: Map[Bytes, store.KeyedPolicy]
 }
 
-/// Loads the immutable policies used to assemble and render retired routes.
 pub fn http_retirements[G: send, H: shareable + inert + send](
     db: store.Db,
     registered: Registry[G, H],
@@ -922,8 +899,6 @@ fn http_has_op(bindings: List[HttpDescribe], op: String) -> bool noalloc {
     false
 }
 
-/// The stored-call `(StreamId, position)` carried by `req`'s `Idempotency-Key` field. Answers
-/// `None` when the key is missing, repeated or malformed.
 pub fn http_request_identity(req: std.http.Request) -> Option[(StreamId, u64)] noalloc {
     let field = string.as_bytes("idempotency-key")
     if let Some(_) = std.http.field_at(req, field, 1u64) {
@@ -935,12 +910,8 @@ pub fn http_request_identity(req: std.http.Request) -> Option[(StreamId, u64)] n
     http_identity(raw)
 }
 
-/// The form a malformed `Idempotency-Key` refusal names.
 pub const HTTP_IDENTITY_FORMAT: String = "\"<32 hex t‖n>.<p>\""
 
-/// The 400 for a missing, repeated or malformed `Idempotency-Key`: `{"refused":"idempotency_key",
-/// "expected":"\"<32 hex t‖n>.<p>\""}`. A handler that reads the key with `http_request_identity`
-/// or `http_identity` answers its `None` with this reply.
 pub fn http_identity_refusal() -> Result[std.http.Response, std.http.HandlerError] {
     let mut body_text = string.from("{\"refused\":\"idempotency_key\",\"expected\":")
     std.json.push_quoted(mut body_text, HTTP_IDENTITY_FORMAT)
@@ -948,8 +919,6 @@ pub fn http_identity_refusal() -> Result[std.http.Response, std.http.HandlerErro
     http_reply(400u16, take body_text, false, None, false)
 }
 
-// An `Idempotency-Key` value, `"<32 lowercase hex: t ‖ n>.<decimal p>"`: the stream and position
-// of a stored HTTP call (SDK §HTTP transport).
 pub fn http_identity(raw: Bytes) -> Option[(StreamId, u64)] noalloc {
     let n = list.len(raw)
     if n < 36u64 || n > 55u64 || raw[0] != b'"' || raw[33] != b'.' || raw[n - 1u64] != b'"' {
@@ -1027,8 +996,6 @@ fn http_credential(req: std.http.Request) -> Option[Bytes] {
     }
 }
 
-/// Bind the request's Authorization value with the Place's binder. Raw routes
-/// that require a stable caller refuse anonymous bindings.
 pub fn http_named_binding[A: send](
     req: std.http.Request,
     state: std.http.PlannedState[HttpShared[A], HttpContext[A]],
@@ -1173,7 +1140,6 @@ fn http_generated_handler[A: send](
     if !reserve_http_session(conn.sessions, conn.clock, std.http.handler_deadline(req)) {
         return Ok(Reply(http_reply(503u16, "", false, None, false)?))
     }
-    // B-13: a malformed Hirsel-Freshness, or one on an entry that is not a state query, is 400.
     let fresh = http_freshness(req, http_reads_store(conn.reads))
     let misplaced = operation.kind != Query && http_freshness_sent(req)
     let Ok(at_least) = fresh else {
@@ -1431,7 +1397,6 @@ fn http_keyed_handler[A: send](
         Some(seed) => seed.handle,
         None => 0u64,
     }
-    // K-2: a failed mint is 503 for capacity and B-7's 500 for a fault or step bound.
     let classified = match copy_http_claim_request(
         req,
         body,

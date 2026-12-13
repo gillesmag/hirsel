@@ -1,29 +1,3 @@
-// A std.model of the place's grant mints (RUNNER-SPEC v2.69 CHANGES F1, F3 and F5,
-// v2.70 F4 and F5, and §12.1 "Mint tasks"), with v2.67's single grant task (CHANGES-v2.67 item 1) as
-// the variant that must fail.
-//
-// Each request is one use's ask for a G: a trigger attempt that came due, a wire call
-// to a listed granted entry, a keyed claim's pre-authentication mint, or a bind
-// (v2.70), the two unauthenticated requests. Each use's requests arrive in their own order, and the
-// uses interleave freely. A minted G stays charged to the mint task that made it
-// until its call, attempt or claim ends (MEM-20). Every G here costs one unit.
-//
-// v2.69 and v2.70: one mint task per use, each with its own queue and `bytes`. A mint never
-// waits, and runs as `isolate` around `bound steps`, so a fault is `Raised` and a
-// step overrun `OutOfTime` for that request alone, and the task keeps serving.
-// v2.67: one grant task owns the seed, runs every mint from one queue in arrival
-// order, so a waiting mint delays the next one, and charges every G to one `bytes`.
-// Claims mint from `call` (item 4), and there is no bind mint. Its mint runs outside `isolate`, so a fault ends
-// the task (v2.69 F1(b)). v2.67 states no step bound, so its runs use no looping mint.
-//
-// A mint asked to Refuse returns Error(c) with room left in its own allowance (RUNNER-SPEC
-// v2.71 §12.1 "Mint tasks", Outcomes, line 2153: "`Error(c)` from the mint, or an allocation
-// refused by the mint's `mint_bytes`, fails that request with `Failed(OutOfBytes(room))`
-// ... The mint task keeps serving the next request"). So it fails its own request as
-// OutOfBytes, takes no room, and its task goes on. Its asker sees what a full allowance
-// gives: a wire call `Failed(OutOfBytes)` with no body run, and a bind Close 1013 with no
-// binding run (v2.70 F5, line 58; v2.71 B4, line 37; §3 "Binding", line 1418: each bind
-// first asks the bind mint, and a failed bind mint is not a credential failure).
 type Use: key = Attempt | Call | Claim | Bind
 
 type Ask: key = Plain | Faults | Loops | Refuses
@@ -82,8 +56,6 @@ fn add_requests(mut requests: List[Request], u: Use, asks: List[Ask]) {
     }
 }
 
-// own_bytes is (attempt, call, claim, bind). v2.67's one allowance is their sum, so
-// both variants have the same total room.
 fn place(
     shared: bool,
     own_bytes: List[u64],
@@ -223,8 +195,6 @@ fn newly_failed(prev: Place, next: Place, i: u64) -> Option[Cause] {
     }
 }
 
-// F1/F3: a fault, step overrun or refusal fails its own request, and its mint task keeps
-// serving the requests queued behind it.
 fn fault_contained(prev: Place, action: GrantAction, next: Place) -> bool {
     for t in 0 .. list.len(prev.tasks) {
         if prev.tasks[t].serving && !next.tasks[t].serving {
@@ -255,9 +225,6 @@ fn holding(p: Place, u: Use) -> u64 {
     count
 }
 
-// F1/F3: a due attempt never queues behind a call or claim, never waits on their
-// mint, and is refused for bytes only when attempts' own allowance is full or its own
-// mint returned Error(c).
 fn attempt_unblocked(prev: Place, action: GrantAction, next: Place) -> bool {
     for task in next.tasks {
         if let Some(i) = task.busy {
@@ -323,7 +290,6 @@ fn served_after_contained_failure(p: Place) -> bool {
     false
 }
 
-// A mint that returned Error(c) with room left, and a later request of its use served.
 fn served_after_refusal(p: Place) -> bool {
     for i in 0 .. list.len(p.requests) {
         if p.requests[i].ask == Refuses && p.requests[i].phase == Failed(OutOfBytes) {
@@ -425,21 +391,6 @@ fn all_laws() -> List[Law] {
     take laws
 }
 
-// Trace conformance (lane 2563): the mints a built place's law saw, checked against this
-// model with std.model.conforms.
-//
-// A law logs, in the order it saw them: each mode token it sent a mint (kind, then 1 to
-// raise, 2 to loop, 3 to return Error(Capacity)); each mint's start record,
-// kind * 100 + serial, with kind 1 for call, 2 for attempt and 3 for bind; and what that
-// mint's asker then saw. The asks come from the tokens, which are the law's input, and the
-// observations from the build.
-//
-// A mint's resolution is observed as (use, serial, what its asker saw), and the end of a
-// served call or bind as SawDrop. Arrivals and the end of an attempt are internal: no law
-// sees them. Every use's room is its request count, so no allowance is ever full, as in
-// the laws, whose mint_bytes hold every G they mint.
-//
-// Token 3 is the Refuses ask, so every mint a law starts is in the walk.
 pub type Saw: key = SawG | SawNoBytes | SawFault | SawSteps | SawClosed | SawDrop | SawOther
 
 pub type MintEvent = MintMode(u64, u64) | MintStart(u64) | MintAnswer(u64, Saw)
@@ -462,7 +413,6 @@ fn serial_of(p: Place, i: u64) -> u64 {
     n
 }
 
-// A failed bind mint closes its Hello 1013 whatever the cause (v2.70 F5).
 fn seen_mint(next: Place, i: u64) -> Option[Record] {
     let saw = match next.requests[i].phase {
         Holding => SawG,
@@ -567,7 +517,6 @@ type MintCase {
     trace: List[std.model.Seen[Step, Record]]
 }
 
-// modes and asks are indexed by kind - 1: call, attempt, bind.
 fn mint_case(shared: bool, events: List[MintEvent]) -> MintCase {
     let mut modes: List[List[u64]] = list.new()
     let mut asks: List[List[Ask]] = list.new()
@@ -630,7 +579,6 @@ fn mint_case(shared: bool, events: List[MintEvent]) -> MintCase {
     )
 }
 
-/// Checks a law's mint log against the per-use mints.
 pub fn check_mints(events: List[MintEvent]) -> Result[(), ()] {
     let MintCase(start: take start, trace: take trace) = mint_case(false, events)
     std.model.conforms_check(

@@ -411,7 +411,6 @@ fn http_sse_batch(
     held: store.StoreId,
 ) -> Result[HttpEventBody, std.json.TypedWriteError] {
     let plan = http_batch_plan(operation, tables)
-    // B-9: a state batch's id is its position; Event streams carry no id.
     let id: Option[String] = match plan.event {
         Some(_) => None,
         None => Some(http_position(held, version)),

@@ -1,4 +1,3 @@
-// Mock peers ignore the client's background RTT Ping frames while waiting for protocol frames.
 fn event_client_receive(
     mut r: std.wsock.Reader,
     mut w: std.wsock.Writer,
@@ -47,8 +46,6 @@ type LanePeer: send {
     lanes: u64,
 }
 
-// Withhold every reply until all lanes have sent one item. The next wave must use
-// exactly the same streams and the next position. Return each batch in reverse order.
 fn lane_peer(take job: LanePeer) waits {
     let mut peer = take job
     let config = std.wsock.defaults(std.http_origin.native_origin())
@@ -194,8 +191,6 @@ fn lane_client(
     )
 }
 
-/// The peer must observe K distinct streams before releasing any reply. Each stream has
-/// exactly one item in each wave, even with both waves queued and the Done rows reordered.
 @test
 fn started_wire_lanes(
     clock: Clock,
@@ -290,15 +285,8 @@ fn prefixed_row(slot: u16, suffix: Bytes, take value: Option[Bytes]) -> runner.R
     runner.Row(slot: slot, key: take key, value: take value)
 }
 
-/// bug: remote client constructors diverge from server-linked entry keys, decoded slots copy rows
-/// or drop present Option::None values, or non-key ordered suffixes require a Hirsel `key` bound.
-/// oracle: remote_view_entry/remote_callee/remote_event_entry produce byte-identical keys, Desc
-/// ordered keys decode in descending order with Arc-shared list/map access, SuffixSlot indexes
-/// non-key `(String, f64)` keys by canonical suffix bytes, and PendingBook retains failed intents
-/// until explicitly acknowledged.
 @test
 fn remote_client_slots_and_pending_book() -> Result[(), String] {
-    // 1. Remote entry keys match server-constructed Callee/ViewEntry/EventEntry byte-for-byte.
     let srv_compute = compute_entry(event_client_unrelated)
     let rem_compute: Callee[
         (),
@@ -343,7 +331,6 @@ fn remote_client_slots_and_pending_book() -> Result[(), String] {
     if view_entry_key(rem_query) != view_entry_key(srv_query) {
         return Error("remote_view_entry key diverged from query_entry")
     }
-    // 2. KeyedSlot with composite Desc[String] key: descending order, Arc sharing, deletions vs Some(None).
     let desc_codec: std.codec.Key[(u32, std.codec.Desc[String])] = std.codec.key_of()
     let mut ka: Bytes = list.new()
     std.codec.encode_key(desc_codec, mut ka, (1u32, std.codec.Desc(value: string.from("alpha"))))
@@ -365,7 +352,6 @@ fn remote_client_slots_and_pending_book() -> Result[(), String] {
     if list.len(rlist) != 2u64 {
         return Error("expected two decoded rows")
     }
-    // Descending order puts "zeta" before "alpha".
     if rlist[0u64].key.1.value != "zeta" || rlist[0u64].value != None {
         return Error("Desc ordering or Option::None row failed")
     }
@@ -384,7 +370,6 @@ fn remote_client_slots_and_pending_book() -> Result[(), String] {
     if map.len(keyed_slot_map(shared_slot)) != 2u64 {
         return Error("share_keyed_slot lost entries")
     }
-    // 3. Deletion removes a row while bad prefix is rejected.
     list.push(mut rows, prefixed_row(0u16, clone(ka), None))
     let after_delete: KeyedSlot[
         (u32, std.codec.Desc[String]),
@@ -405,7 +390,6 @@ fn remote_client_slots_and_pending_book() -> Result[(), String] {
     ) {
         return Error("short prefix row was not rejected")
     }
-    // 4. SuffixSlot for non-key composite type (String, f64): no `key` bound on NonKeyScore!
     let k1 = NonKeyScore(bucket: string.from("hot"), score: 1.5)
     let k2 = NonKeyScore(bucket: string.from("cold"), score: 2.25)
     let str_codec: std.codec.Codec[String] = std.codec.of()
@@ -430,7 +414,6 @@ fn remote_client_slots_and_pending_book() -> Result[(), String] {
     if hot_val != "first" {
         return Error("suffix_slot_get returned wrong value")
     }
-    // 5. PendingBook acknowledge checks.
     let mut book = pending_book()
     if list.len(pending_list(book)) != 0u64 {
         return Error("fresh pending book not empty")
@@ -450,8 +433,6 @@ fn covered_lookup(
     Ok(arg[0u64])
 }
 
-/// A lost reply must not cause a second dispatch. The TCP peer sees exactly one
-/// 64-byte request followed by a fresh 65-byte request on the next session.
 @test
 fn covered_read_boundary_and_reopen(
     clock: Clock,

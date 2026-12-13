@@ -1,12 +1,9 @@
-// The journal law harness provides one host directory and a 64 MiB task.
-// Give each law its own directory and the standard small-store fixture.
 pub fn law_directory(d: Dir) -> Dir waits {
     let mut name = string.with_capacity(64u64)
     string.push(mut name, "trigger-law-")
     result.unwrap(host.mkdtemp(d, mut name))
 }
 
-// The trigger row table's collection, for laws that change its residency.
 pub fn law_rows_collection(t: Tables) -> u32 {
     let (_, id) = store.table_identity(t.rows)
     id
@@ -17,9 +14,6 @@ fn sample_granted(g: Clock, caller: store.Caller, take arg: u64) -> Result[u64, 
     Ok(arg)
 }
 
-// ENDSTATE steps law 9 and trigger Start. The existing attempt remains fenced
-// while held. Starting on r2 without release, or releasing without restamping,
-// makes this trace fail.
 pub fn journal_law_trigger_revision(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
     let dir = law_directory(d)
     let mut before = result.unwrap(store.open(tasks, dir, c, r, law_options()))
@@ -144,7 +138,6 @@ fn journal_test_trigger_revision(
     }
 }
 
-// The `due` index of a store written before this release: its keys run in reverse due order.
 fn law_old_due(_key: TriggerKey, raw: Bytes) -> Result[List[u64], Capacity] {
     let mut keys: List[u64] = list.new()
     if let Ok(row) = decode_stored_subrow_bytes(raw) {
@@ -187,11 +180,6 @@ fn law_old_tables(mut d: store.Declare) -> Result[Tables, store.Error] {
     ))
 }
 
-// A release whose `due` extractor differs reaches a disk store only as a Migrate
-// declaration (a deploy), which rebuilds `due` in its one commit; a restart declares in
-// Open, commits nothing, and refuses an extractor that differs from the stored one. A
-// deploy that kept the old entries answers the due-5 row first; a restart that rebuilt
-// moves the version.
 pub fn journal_law_due_rebuild(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
     let dir = law_directory(d)
     let mut db = result.unwrap(store.open(tasks, dir, c, r, law_options()))

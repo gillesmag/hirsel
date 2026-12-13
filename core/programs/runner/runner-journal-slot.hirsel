@@ -1,10 +1,3 @@
-// The private Fleet local_slot pair. A data stream begins with Bind, or with a park
-// wake's Lease (store, epoch, holder, prefix) and its Admit, then Bind when the wake
-// is refused (STORE-SPEC §12.11.16). Each Frame header is followed by exactly width raw
-// bytes. A Sign (store, generation, epoch, digest) comes between frames once the slot
-// is bound, and the helper answers it on the data stream's other direction (§15.3).
-// The other stream carries only reports towards the helper and only Store
-// decisions towards the Place.
 type JournalData: codec + send =
     Bind(u64, u64, u64, String)
     | Frame(u64, u64)
@@ -12,13 +5,10 @@ type JournalData: codec + send =
     | Admit(bool)
     | Sign(u64, u64, u64, u64, Inline[u8, 48])
 
-// A Store decision towards the Place: an ack, or a lease's answer.
 type JournalDecision: codec + send =
     Acked(store.journal.SlotAck)
     | Answered(store.host_stream.LeaseWire)
 
-// What the decision writer sends next: a lease's answer, or the Place's acks
-// (after the first, when the attach answered one) until they end.
 type DecisionFeed: send =
     FeedAnswer(store.host_stream.LeaseWire)
     | FeedAcks(Option[store.journal.SlotAck], Inbox[store.journal.SlotAck])
@@ -31,29 +21,18 @@ const SLOT_REPORT_BYTES: u64 = 512
 
 const SLOT_DECISION_BYTES: u64 = 256
 
-// Child-side `send_frames` holds either one data chunk (`slot_bytes / 2`) plus
-// its `Frame` header, or one `Bind`/`Lease` prefix and encoded header.
 const SLOT_SEND_FRAMES_OVERHEAD: u64 = 1024
 
 const SLOT_HEADER_PUMP_BYTES: u64 = 4096
 
-// Helper-side `receive_frames` holds one assembled frame (`max_batch_bytes`),
-// one copied chunk (`slot_bytes / 2`), the opening/wake prefix + reply
-// connections, and one sign answer with its record and message (§15.3).
 const SLOT_RECEIVE_FRAMES_BYTES: u64 = 6144 + 2 * store.host_stream.SIGN_ANSWER_BYTES
 
-// Fixed-size `SlotReport` (`ReportHead` <= 264 B) and `JournalDecision`
-// (`WireLeased` <= 96 B) relay pump grants on both ends.
 const SLOT_REPORT_PUMP_BYTES: u64 = 2048
 
 const SLOT_DECISION_PUMP_BYTES: u64 = 1024
 
-// Child-side `receive_signs` holds one encoded `SignAnswer` (at most
-// `SIGN_ANSWER_BYTES`), its decoded copy and its reply route.
 const SLOT_SIGN_PUMP_BYTES: u64 = 3072
 
-// Parent task room in `export_journal_slot` for `SlotGrant`, its wire encoding,
-// and the three one-slot coordination channels.
 const SLOT_EXPORT_OWN_BYTES: u64 = 24576
 
 fn slot_chunk_bytes(slot_bytes: u64) -> u64 {
@@ -117,8 +96,6 @@ type SlotBinding: send {
     inc: u64
 }
 
-// The custody signer the helper signs a bound Place's base MANIFESTs with (§15.3):
-// present only when the Place's tenant is the custody's.
 type SlotSigner: send {
     sign: Option[store.CheckpointSign],
     random: Random
@@ -130,7 +107,6 @@ type ReceiveFrames: send {
     prefix: String,
     maximum: u64,
     input: ReadHalf,
-    // The data stream's other direction: the helper's sign answers.
     answers: WriteHalf,
     signer: SlotSigner,
     ready: Sender[DecisionFeed],
@@ -138,8 +114,6 @@ type ReceiveFrames: send {
     done: Sender[()]
 }
 
-// The helper's answer to a bound Place's Sign: a signature only for the slot's own
-// Store, and only with the custody signer for the Place's tenant.
 fn sign_answer(
     id: store.types.StoreKey,
     signer: SlotSigner,
@@ -157,8 +131,6 @@ fn sign_answer(
     }
 }
 
-// Relays frames and answers sign asks until the Place's data stream ends or a
-// frame is refused.
 fn relay_frames(
     local_slot: store.host_stream.ServiceSlotHandle,
     id: store.types.StoreKey,
@@ -169,7 +141,6 @@ fn relay_frames(
     maximum: u64,
 ) waits {
     let answer_co: std.codec.Codec[store.host_stream.SignAnswer] = std.codec.of()
-    // Unbounded: one round per frame or sign ask the Place sends.
     loop forever {
         match journal_read(mut r, co, SLOT_HEADER_BYTES) {
             Some(Frame(width, seq)) => {
@@ -211,8 +182,6 @@ fn relay_frames(
 
 type WakeEnd = WakeAdmitted | WakeRefused | WakeEnded
 
-// A park wake on the local slot (§12.11.16): the lease, its answer, then the
-// Place's Admit and the service's. Admitted binds the slot at the parked epoch.
 fn relay_wake(
     local_slot: store.host_stream.ServiceSlotHandle,
     id: store.types.StoreKey,
@@ -292,9 +261,7 @@ fn receive_frames(take work: ReceiveFrames) waits {
     let mut r = take input
     let mut answers = take answer_output
     let co: std.codec.Codec[JournalData] = std.codec.of()
-    // A refused wake is followed by the claim's Bind; each wake takes one Lease.
     let mut opening = journal_read(mut r, co, SLOT_HEADER_BYTES)
-    // Unbounded: one round per Lease the Place's data stream sends.
     loop forever {
         let (hi, lo, epoch, holder_hi, holder_lo, same) = match view opening {
             Some(
@@ -433,9 +400,6 @@ pub type JournalStreams: send {
     object: Socket
 }
 
-/// One fork transfer's helper ends: the link to the fork's Place root, and for a reader or
-/// founder plan the link to `code/objects/`. A fork transfer never shares a number with a
-/// journal slot transfer.
 pub type ForkLinks: send {
     place: Socket,
     code: Option[Socket]
@@ -444,15 +408,12 @@ pub type ForkLinks: send {
 pub type ExportSlot: send {
     tasks: Tasks,
     local_slot: store.JournalSlot,
-    // The seat's frames and control sockets; the service took its object
-    // socket at the slot's admission (§12.11.12).
     data: Socket,
     control: Socket,
     prefix: String,
     id: store.StoreId,
     genesis: bool,
     predecessor: store.host_stream.StreamPredecessor,
-    // The custody signer for the Place's tenant, when the host holds one (§15.3).
     sign: Option[store.CheckpointSign],
     random: Random,
     admission: Sender[bool]
@@ -558,8 +519,6 @@ fn write_exact(mut output: WriteHalf, body: Bytes, until: Until) -> bool waits {
     true
 }
 
-// Where the Place's next decisions go: its acks, or a lease's answer (with the
-// answer client the lease takes), or an Admit's answer.
 type SeatRoute: send =
     RouteAcks(core.Client[store.journal.SlotAck])
     | RouteLease(core.Client[store.journal.SlotAck], core.Client[store.host_stream.SlotLeaseReply])
@@ -661,8 +620,6 @@ fn send_frames(take work: SendFrames) waits {
                 }
                 remaining -= order.min(remaining, list.len(piece))
             },
-            // A seat's link is its object socket, never a local one: the
-            // dropped clients refuse the ask.
             SlotServe(..) => (),
             SlotSign(take ask, take reply) => {
                 if remaining > 0 {
@@ -687,7 +644,6 @@ type ReceiveSigns: send {
     signs: Receiver[core.Client[store.host_stream.SignAnswer]]
 }
 
-// Each sign answer goes to the ask `send_frames` routed before writing its Sign.
 fn receive_signs(take work: ReceiveSigns) waits {
     let ReceiveSigns(input: take input, signs: take signs) = take work
     let mut r = take input
@@ -708,13 +664,11 @@ type SendReports: send {
     heads: Inbox[store.host_stream.SlotReport]
 }
 
-// Writes what the Place's heads lane holds.
 fn write_heads(
     mut w: WriteHalf,
     co: std.codec.Codec[store.host_stream.SlotReport],
     heads: Inbox[store.host_stream.SlotReport],
 ) -> bool waits {
-    // Unbounded: drains the heads lane, which the Place may still add to.
     while let Ok(take head) = conn.try_receive(heads) forever {
         if !journal_write(mut w, co, head, SLOT_REPORT_BYTES) {
             return false
@@ -731,7 +685,6 @@ fn write_reports(
     heads: Inbox[store.host_stream.SlotReport],
 ) -> bool waits {
     let co: std.codec.Codec[store.host_stream.SlotReport] = std.codec.of()
-    // Unbounded: drains the lanes, which the Place may still add to.
     loop forever {
         if !write_heads(mut w, co, heads) {
             return false
@@ -753,8 +706,6 @@ fn write_reports(
     }
 }
 
-// The Place rings its slot's bell after each report and frame chunk: each
-// ring sends what the report lanes hold, and the last pass follows the close.
 fn send_reports(take work: SendReports) waits {
     let SendReports(
         output: take output,

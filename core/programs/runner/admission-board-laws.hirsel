@@ -1,5 +1,3 @@
-// A whole board of sub 1 as a repair's rows: REPAIR_KEYS keys, each holding `mark` bytes of
-// REPAIR_VALUE, so one repair is about a fifth of `budget` and fits a frame.
 const REPAIR_KEYS: u64 = 10u64
 
 const REPAIR_VALUE: u64 = 20000u64
@@ -18,11 +16,6 @@ fn repair_board(mark: u8) -> List[SubRow] {
     take rows
 }
 
-// L24 (v2.20, repair_delivered), the owner's half: a reader that is slow but responsive gets
-// one repair after another while its writer is still busy. Each `complete` replaces sub 1's
-// image from empty (v2.20 item 5), so the client reaches the newest board with no `Reset`
-// (item 6 counts only coalesced rows against `budget`). Red when the owner keeps every
-// superseded repair queued: the sixth whole board puts it over `budget`, and it resets.
 pub fn law_repair_coalesced(tasks: Tasks, c: Clock, r: Random) -> bool {
     let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
     let reg = result.unwrap(placed(subs_place, 1048576u64))
@@ -80,7 +73,6 @@ pub fn law_repair_coalesced(tasks: Tasks, c: Clock, r: Random) -> bool {
             delivered = false
         }
     }
-    // The client's image: every `complete` naming sub 1 replaces it from empty.
     let mut image: Map[Bytes, Bytes] = map.new()
     let mut reset = false
     while let Some(take frame) = transport_receive(mut owner, mut work) {
@@ -137,11 +129,6 @@ fn held_quiet(from: PublisherInbox) -> bool {
     }
 }
 
-// L28 (v2.19.2, remove_while_held): an owner removal (an Unsubscribed, a Subscribed that
-// replaces a live sub, or the leave a Reset makes) reaches the publisher only while the
-// writer holds no content unit. Otherwise the publisher forgets the read set the held unit
-// was computed from, a later hit no longer fences it, and the writer releases it stale.
-// Red on v2.19.1, which sent each removal at once.
 pub fn law_removal_waits_for_writer(tasks: Tasks, c: Clock, r: Random) -> bool waits {
     let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
     let reg = result.unwrap(placed(subs_place, 1048576u64))
@@ -209,9 +196,6 @@ pub fn law_removal_waits_for_writer(tasks: Tasks, c: Clock, r: Random) -> bool w
         ) => true,
         _ => false,
     }
-    // The writer holds a content unit. RUNNER-SPEC §3 "Subscription instances"
-    // requires a fresh, strictly increasing id for a successor, and "The owner
-    // asks for removal" posts deferred successors only after the removals.
     work.state.writes.check = Some(4u64)
     let unsubscribed = result
         .is_ok(wire_step(mut owner, mut work, WClient(Unsubscribe(8u32), 0u64)))
@@ -243,7 +227,6 @@ pub fn law_removal_waits_for_writer(tasks: Tasks, c: Clock, r: Random) -> bool w
             _ => false,
         }
         && held_quiet(from)
-    // A Reset made while the writer holds a unit keeps the session joined until it is sent.
     work.state.writes.check = Some(5u64)
     let reset: ServicePlan = ResumeReset
     let reset_made = result.is_ok(wire_step(mut owner, mut work, WPrepared(box.new(take reset))))
@@ -293,13 +276,6 @@ fn owner_takes(mut owner: WireSession[()], mut work: WireWork, inbox: Receiver[W
     }
 }
 
-// L24 (v2.22, repair_one_unsent): a repair is sent only when the session holds no other repair
-// `complete` the owner has not sent; until then the sub stays due. Session 7's sub 1 is due and
-// its owner has drained, so the publisher hands it one repair. The owner takes it, but its
-// writer has not sent it when the sub bounces again and the owner drains again: the publisher
-// owes nothing, and the sub stays due. Once the writer sends the first repair, the owner wakes
-// the publisher, and the next pass owes exactly one `complete` of sub 1. Red when the publisher
-// repairs on the drain token alone (v2.20), which queues a second whole repair behind the first.
 pub fn law_repair_one_unsent(tasks: Tasks, c: Clock, r: Random) -> bool waits {
     let mut db = result
         .unwrap(store.memory(
@@ -386,18 +362,15 @@ pub fn law_repair_one_unsent(tasks: Tasks, c: Clock, r: Random) -> bool waits {
             signals: join_signals(None, None, Some(DrainInbox(take progress))),
         ),
     )
-    // The first repair: due, and the owner drained.
     let _ = mark_due(mut b.subs, 7u64, 1u32)
     joined[0].due = true
     let _ = channel.try_send(token, ())
     let first = repair_offer(mut b, mut joined)
     let took = owner_takes(mut owner, mut work, inbox)
-    // The sub bounces again and the owner drains again, while the first repair is unsent.
     let _ = mark_due(mut b.subs, 7u64, 1u32)
     joined[0].due = true
     let _ = channel.try_send(token, ())
     let held = repair_offer(mut b, mut joined) == 0u64 && joined[0].due
-    // The writer sends the first repair; the owner wakes the publisher.
     let sent_complete = match wire_step(mut owner, mut work, WPoll(true)) {
         Ok(
             Some(Batch(_, _, _, groups, _, _, _, _)),
@@ -430,8 +403,6 @@ type BurstDrain: send {
     back: Sender[PublisherInbox]
 }
 
-// The publisher's side of a full PubIn: it takes the message that filled the inbox, then hands
-// the inbox back to the law.
 fn burst_drain(take d: BurstDrain) -> Result[(), ()] waits {
     let BurstDrain(from: take from, back: take back) = take d
     let _ = channel.receive(plain_messages(from))
@@ -439,12 +410,6 @@ fn burst_drain(take d: BurstDrain) -> Result[(), ()] waits {
     Ok(())
 }
 
-// L23 (v2.22, join_waits): a Subscribe that makes its owner join is not refused because PubIn
-// is full while the place is not overloaded. Its Join waits in PubIn like `connect`'s, and it
-// carries that first Subscribe, so a PubIn that fills again before the Admit arrives refuses
-// nothing either. The owner answers `Refused(Overloaded)` to neither, and sub 1 is live at the
-// generation its Join named. Red when the owner `try_send`s its Join (v2.12 item 3), and when
-// it sends the first Subscribe as its own `WireSubscribed` after the Admit.
 pub fn law_join_waits(tasks: Tasks, c: Clock, r: Random) -> bool waits {
     let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
     let reg = result.unwrap(placed(subs_place, 1048576u64))
@@ -468,7 +433,6 @@ pub fn law_join_waits(tasks: Tasks, c: Clock, r: Random) -> bool waits {
     owner.me = Some(wire_port(take to_owner))
     owner.publisher = Some(share_post(to_pub))
     wire_law_open(mut owner, law_caller(1u64))
-    // Another session's message fills PubIn.
     result.unwrap(try_input(to_pub, Drained))
     let subscribe: ServicePlan = PlannedSubscribe(
         1u32,
@@ -514,7 +478,6 @@ pub fn law_join_waits(tasks: Tasks, c: Clock, r: Random) -> bool waits {
         told = Some(take answer)
         carried = take sub
     }
-    // PubIn fills again before the owner sees its Admit.
     result.unwrap(try_input(to_pub, Drained))
     let round_at = arc.new(std.http.ReleaseRound(at: 0u64))
     let rounds = latest.new(take round_at)

@@ -1,18 +1,11 @@
-/// The policy entry for a typed Transact callee: its key, kind and recovery mode.
 pub fn callee[A, R](e: client.Callee[A, R]) -> runner.ServiceCallee {
     runner.service_callee(client.entry_key(e), client.callee_kind(e), client.callee_local(e))
 }
 
-/// The service principal this transaction is admitted as, or none when its admission was
-/// refused, so that every call is refused.
 pub fn caller(tx: runner.LocalTx) -> Option[runner.Caller] {
     runner.local_tx_caller(tx)
 }
 
-/// Calls a Transact entry the policy names as the admitted service principal. A recovered
-/// call takes the transaction's next stream position; one posted whose result was not
-/// released is `Unsettled`, for `settle`. An unrecovered call is sent once, and one posted
-/// whose result was not released is `LocallyUnknown`.
 pub fn call[A: codec, R: codec](
     tx: runner.LocalTx,
     e: client.Callee[A, R],
@@ -36,10 +29,6 @@ pub fn call[A: codec, R: codec](
     answered(tx, e, take answer, take kept)
 }
 
-/// Asks again for a recovered call this service left pending, under the same policy,
-/// principal, entry and position. The recorded result answers a call that ran; one that did
-/// not runs. A call another policy left pending is not this transaction's to settle, even
-/// when that policy admits the same principal and entry.
 pub fn settle[A: codec, R: codec](
     tx: runner.LocalTx,
     e: client.Callee[A, R],
@@ -47,8 +36,6 @@ pub fn settle[A: codec, R: codec](
     deadline_ms: u32,
 ) -> Result[client.Answer[R], client.CallError] waits {
     let (take who, stream, p, take key, take arg, take policy) = client.pending_parts(take pending)
-    // Without an admission nothing is sent; with another principal or policy the call is
-    // not its own.
     let Some(admitted) = runner.local_tx_caller(tx) else {
         return Ok(Refused(NotAllowed))
     }

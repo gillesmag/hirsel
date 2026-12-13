@@ -1,5 +1,3 @@
-// A mint never waits (RUNNER-SPEC v2.69 F3), so a Mint's mint is a plain fn: one
-// that waits does not type-check as a Mint.
 fn waiting(c: Clock, _handles: (), _input: ()) -> Result[(), Capacity] waits {
     std.clock.sleep_ns(c, 1u64)
     Ok(())

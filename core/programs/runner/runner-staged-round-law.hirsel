@@ -1,5 +1,3 @@
-// L61. The head seals a real Directory ticket, and the publisher prepares
-// its update before the head calls durable. Only the Release installs it.
 fn staged_law_table(mut d: store.Declare) -> Result[store.Table[u64, u64], store.Error] {
     let declared = store.declare_table_with(mut d, "data", std.codec.key_u64(), std.codec.of_u64())?
     store.finish(mut d, take declared)
@@ -10,7 +8,6 @@ fn staged_law_write(mut tx: store.Tx, data: store.Table[u64, u64]) -> Result[(),
     store.put(mut tx, data, 1u64, 7u64)
 }
 
-// What a woken head sees at a completion: every acknowledgement taken, then the watermark.
 fn acknowledged_now(mut db: store.Db, t: store.Ticket) -> Result[bool, store.Error] {
     store.acknowledge(mut db)?
     store.ticket_acknowledged(db, t)
@@ -128,7 +125,6 @@ fn staged_round_checks(
     if let Error(Empty) = channel.try_receive(plain_messages(inbox)) {} else {
         return Error("head released before durable")
     }
-    // Losing the prepared pass leaves the read, fence and output work for Release.
     b.reads = failing_reads(ReclaimedBlock, ViewRead)
     if let Some(_) = stage_round(b, next, 1048576u64) {
         return Error("partial reads were staged")
@@ -197,7 +193,6 @@ type StagedRecorder: send {
     writes: Sender[StagedSocket]
 }
 
-// Record actual bytes at the socket boundary, including the WebSocket header.
 fn staged_record(take input: StagedRecorder) waits {
     let StagedRecorder(
         port: take incoming,
@@ -497,7 +492,6 @@ fn staged_socket_trial(
         Serial(selected) => Some(selected),
         Poison => None,
     }
-    // Keep the object request from reaching its deadline during the held observation.
     if let Some(selected) = bucket {
         let (ready, paused): (Sender[()], Receiver[()]) = channel.new(1u64)
         result.unwrap(channel.send(selected.commands, Pause(take ready)))
@@ -555,15 +549,11 @@ fn staged_socket_trial(
         result.unwrap(close_group(mut hd))
     }
     if let Some(selected) = bucket {
-        // Bootstrap writes two heads, then the schema and each of three base
-        // writes take one each. The latch holds the effect's seventh PUT.
         result.unwrap(s3.sim.requested(selected.endpoint, "PUT", "head", 7u64))
         if let Ok(false) = acknowledged_now(mut hd.db, ticket) {} else {
             return Error("L61 the latch did not hold durable")
         }
     }
-    // Run the publisher to its next receive while the head is held at the gate.
-    // An inbox probe would itself discard the pending staged plan.
     let released_at = 1u64
     let release_tick = task.spawn(
         tasks,
@@ -590,7 +580,6 @@ fn staged_socket_trial(
         return Error("L61 unexpected write at the durability gate")
     }
     if let Some(selected) = bucket {
-        // Requested is a transport latch. The marker needs no object access.
         let marker =
             b"GET /release-l61 HTTP/1.1\r\nHost: bucket.s3.test:8080\r\nConnection: close\r\n\r\n"
         let bucket_net = s3.sim.endpoint_network(selected.endpoint)
@@ -772,13 +761,6 @@ fn test_release_after_durable(
     Ok(())
 }
 
-// L91 (E1, F5): (1) behind the S3 PUT head latch, a zero-mutation run reading
-// the un-durable commit emits no extra PUT head, returns Done.info == None,
-// keeps the ticket unacknowledged and 0 socket bytes while latched, resolves
-// position == (store, 0, v) after release, and releasing a zero-write attempt
-// at unchanged version v emits reply-only socket bytes with no second
-// subscription frame; (2) on the Poison arm, durable on the skipped ticket
-// returns Poisoned, discards output, and passes std.sim.history.recovered.
 @test
 fn test_zero_mutation_behind_latch(
     d: Dir,
@@ -787,7 +769,6 @@ fn test_zero_mutation_behind_latch(
     tasks: Tasks,
     trace_sink: Telemetry,
 ) -> Result[(), String] waits {
-    // --- Arm 1: sim@1 bucket with S3 PUT head #7 latch (E1 + F5) ---
     let seed = 9161u64
     let mut spec = s3.bucket.spec(seed)
     list.push(
@@ -906,7 +887,6 @@ fn test_zero_mutation_behind_latch(
         return Error("L91 E1: initial Batch version mismatch")
     }
     let _ = result.unwrap(channel.receive(writes))
-    // Pause virtual clock while Commit A is held behind PUT head #7.
     let (ready, paused): (Sender[()], Receiver[()]) = channel.new(1u64)
     result.unwrap(channel.send(control, Pause(take ready)))
     result.unwrap(channel.receive(paused))
@@ -959,7 +939,6 @@ fn test_zero_mutation_behind_latch(
     if let Ok(false) = acknowledged_now(mut hd.db, ticket_a) {} else {
         return Error("L91 E1: latch did not hold Commit A")
     }
-    // Zero-mutation run B reads Commit A's row 0 behind the latch.
     let read_b: Result[
         store.Outcome[Option[u64], store.Error],
         store.Error,
@@ -986,7 +965,6 @@ fn test_zero_mutation_behind_latch(
     if let Ok(_) = channel.try_receive(writes) {
         return Error("L91 E1: socket received bytes while latched")
     }
-    // Open the S3 latch and release Commit A first.
     let marker =
         b"GET /release-l91 HTTP/1.1\r\nHost: bucket.s3.test:8080\r\nConnection: close\r\n\r\n"
     let bucket_net = s3.sim.endpoint_network(endpoint)
@@ -1024,8 +1002,6 @@ fn test_zero_mutation_behind_latch(
     if pos_b.branch != 0u32 || pos_b.version != v {
         return Error("L91 E1: position(done_b.ticket) did not equal (store, 0, v)")
     }
-    // F5: zero-write attempt at unchanged version v -> stage + release ->
-    // socket bytes equal the reply only, with no second subscription frame.
     let req_b2 = std.sim.history.request(history, 1u64, Fresh)
     let read_b2: Result[
         store.Outcome[Option[u64], store.Error],
@@ -1052,7 +1028,6 @@ fn test_zero_mutation_behind_latch(
     let raw_stream = result.unwrap(store.stream_key_bytes(skey))
     let held_slot = slot_key(raw_stream, 0u64)
     let mut owed_list: List[WireOwed] = list.with_capacity(1u64)
-    // The session reserves each reply's backing at admission (payload + 32).
     list.push(
         mut owed_list,
         WireOwed(generation: 1u64, reply: list.with_capacity(33u64), credit: None),
@@ -1151,11 +1126,9 @@ fn test_zero_mutation_behind_latch(
     let report = result.unwrap(task.join(take sim))
     result.unwrap(task.join(take driver))
     let _ = take ticks
-    // Only 7 PUT head writes total (B and B2 wrote 0 PUT head).
     if list.len(report.head_writes) != 7u64 {
         return Error("L91 E1/F5: skipped runs issued an extra PUT head")
     }
-    // --- Arm 2: Poison arm on Directory store (E1 Poison + OutputGate) ---
     let mut dir_name = string.with_capacity(64u64)
     let dir = result.unwrap(std.dir.create_temp(d, mut dir_name))
     let opts = store.writer_opening(Directory, 134217728u64, store.default_settings())
@@ -1221,9 +1194,7 @@ fn test_zero_mutation_behind_latch(
     if let Error(Poisoned(Closed)) = store.durable(mut pdb, pdone_b.ticket) {} else {
         return Error("L91 E1 Poison: durable on skipped ticket did not return Poisoned")
     }
-    // Because B's output was never released, history.recovered at pa passes cleanly.
     std.sim.history.check(std.sim.history.recovered(phistory, pa))
-    // This arm poisons the store on purpose, so the trust teardown is waived.
     store.allow_unverified_teardown(mut pdb)
     let _ = store.close(take pdb)
     result.unwrap(std.dir.remove_all(d, dir_name))

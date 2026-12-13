@@ -1,4 +1,3 @@
-// The client-visible version half of calls25 C5 and subs25 K2.
 pub type State {
     last: Map[u64, u64],
     ran: Map[Bytes, u64],

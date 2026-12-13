@@ -8,7 +8,6 @@ pub type Described: codec + shareable + send {
     reads: Option[Reads],
 }
 
-// The export list in registration order: the codec of List[Described].
 pub fn describe[G: send, H: shareable + inert + send](
     r: Registry[G, H],
     mut out: Bytes,
@@ -32,8 +31,6 @@ pub type Exported: codec + shareable + send {
     revision: Bytes
 }
 
-// Wire deployment identity covers the executable and the immutable files selected
-// for this start. Store activation and manifest compatibility use contract_release.
 fn deployment_digest(executable: Bytes, assets: Bytes) -> Bytes {
     if list.len(assets) == 0u64 || list.len(executable) == 0u64 {
         return clone(executable)
@@ -92,7 +89,6 @@ pub fn release_digest(exported: List[Exported]) -> Result[Bytes, std.codec.Encod
 // metadata and launch response bound, so an older reader refuses the document.
 const DESCRIBE_MAGIC: u32 = 0xffffffffu32
 
-// CoreIR literals from the description format shared with the SDK reader.
 fn describe_version() -> u32 {
     fail("Runner description version requires the toolchain")
 }
@@ -284,8 +280,6 @@ pub fn decode_preview(raw: Bytes) -> Result[Preview, store.Error] {
     Ok(Preview(describe: take description, release: take release, answers: take answers))
 }
 
-// `Migrate` carries the store error's text when the schema's declaration over
-// an empty memory store fails, the text a start prints after `migration failed: `.
 pub type DescribeError: codec + send =
     PlaceCapacity(Room)
     | AlreadyRegistered(Bytes)
@@ -391,10 +385,6 @@ fn preview_schema[H](
 
 type DescribeSource = FromLaunch(LaunchEnv) | FromImage(ReleaseImage, Option[Bytes])
 
-/// Describe an admitted release image (DRV-5): register `place` at `n_place` and declare
-/// `schema` over an empty scratch catalog, and encode the `Describe`. A grant-free Host
-/// operation: it takes no Clock, Random, Dir, Net or Tasks, no serving configuration, and
-/// opens no Store or listener.
 pub fn describe_release[G: send, H: shareable + inert + send](
     take image: ReleaseImage,
     n_place: u64,
@@ -404,10 +394,6 @@ pub fn describe_release[G: send, H: shareable + inert + send](
     describe_error(describe_place(FromImage(take image, None), n_place, place, schema))
 }
 
-/// Preview an admitted release image against the served release (DRV-5). `previous` is
-/// the codec of (old exported list, `store.CatalogSnapshot`). The answer is the encoded
-/// `Preview` (tag 0), or the schema plan's refusal text (tag 1, `decode_preview_refusal`).
-/// Grant-free as `describe_release`: the snapshot is planned on an empty scratch catalog.
 pub fn preview_release[G: send, H: shareable + inert + send](
     take image: ReleaseImage,
     take previous: Bytes,
@@ -423,7 +409,6 @@ pub fn preview_release[G: send, H: shareable + inert + send](
     ))
 }
 
-// The Clock-taking form `describe_served_image` still calls; the Clock is unused.
 fn describe_response[G: send, H: shareable + inert + send](
     input: DescribeSource,
     n_place: u64,
@@ -434,7 +419,6 @@ fn describe_response[G: send, H: shareable + inert + send](
     describe_place(input, n_place, place, schema)
 }
 
-// Describe and Preview's one body, for a launch and for an admitted image alike.
 fn describe_place[G: send, H: shareable + inert + send](
     input: DescribeSource,
     n_place: u64,
@@ -516,8 +500,6 @@ fn describe_place[G: send, H: shareable + inert + send](
     }
 }
 
-// The checked Serve entry supplies three named, closed functions. A describe
-// launch finishes before the package factory receives its grants.
 pub fn launch_factory[G: send, H: shareable + inert + send, F](
     clock: Clock,
     place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
@@ -563,7 +545,6 @@ fn describe_launch[G: send, H: shareable + inert + send](
     Error(Exit(status: 2u8))
 }
 
-// The reported form of a Describe or Preview failure.
 fn describe_error(
     take answer: Result[Result[Bytes, RegisterError], store.Error],
 ) -> Result[Bytes, DescribeError] {
@@ -587,7 +568,6 @@ fn describe_error(
                     let UnservableBound(entry: take entry, requested, available) = take u
                     UnservableView(take entry, Room(requested, available))
                 },
-                // Registration alone never raises it; the publisher does at open.
                 Unfunded(take u) => {
                     let UnservableBound(entry: take entry, requested, available) = take u
                     UnservableView(take entry, Room(requested, available))

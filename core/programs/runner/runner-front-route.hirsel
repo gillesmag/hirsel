@@ -1,12 +1,3 @@
-// Module runner (Front place routes): `/place/<key>/` and everything below it goes to the
-// Place registered under `<key>` (docs/spec/launch.md "Place routes"), and
-// `/.well-known/acme-challenge/<token>` is answered from the challenge registered under
-// `<token>` (docs/spec/certs.md CERT-4). Each Place
-// has its own Front loop. The loop that accepted a client keeps the connection, and the
-// loop of the registered Place serves the exchange through two queues made for that one
-// exchange. Dropping those queues is how the serving loop ends the exchange, so a client
-// never waits on a loop that has gone.
-/// The accepting group, its connection, and the exchange's number on that connection.
 type LegId = (u64, u64, u64)
 
 type RouteLeg: send {
@@ -25,20 +16,14 @@ fn front_leg_refusal_status(refusal: FrontLegRefusal) -> u16 noalloc {
     }
 }
 
-/// What a group's registration is to its key (RUNNER-SPEC §16.6). A key has at most one
-/// holder, which runs on this host or is reached over a peer link to `node`, and at most
-/// one local reader. A later registration of either kind replaces the earlier one of
-/// that kind and leaves the other.
 pub type RouteRole: codec + send = HolderRoute | RemoteRoute(u64) | ReaderRoute
 
-/// Identity of the live group whose launcher stream opened an exchange.
 pub type PlaceCaller: codec + send {
     key: Bytes,
     role: RouteRole,
     registration: u64,
 }
 
-// `LocalHolder(origin)` is a group of this host; `RemoteHolder(node)` is the peer link's.
 type PlaceHolder = LocalHolder(u64) | RemoteHolder(u64)
 
 type HolderEntry = LiveHolder(PlaceHolder, u64, Sender[FrontEvent]) | NoHolder
@@ -53,9 +38,6 @@ type PlaceAnswer: send =
     | PlaceStopped
     | PlaceUnknown
 
-// Where a `0c` link to a key's holder goes (G-131 §4.1): the holder of this host with its
-// registration, the public route for a holder over a peer link, or a refusal's status byte.
-// A link reaches only a holder, never a reader.
 type PlaceLink: send = LinkLocal(u64) | LinkPublic | LinkRefused(u8)
 
 fn holder_link(entry: PlaceEntry) -> Option[PlaceLink] {
@@ -66,12 +48,8 @@ fn holder_link(entry: PlaceEntry) -> Option[PlaceLink] {
     }
 }
 
-/// What the host says of a key under which no Place is live (docs/spec/launch.md "Place
-/// routes"): no registered Place has it, its Place cannot be woken, or its Place is waking
-/// and registers when it serves.
 pub type PlaceFinding: send = FoundUnknown | FoundStopped | FoundWaking
 
-// A write leg carries the origin of the launcher stream on which the Front received its open.
 type DirectoryOrder: send =
     RegisterPlace(Bytes, u64, RouteRole, Sender[FrontEvent])
     | AdmitEdge(EdgeQuotaRequest)
@@ -88,16 +66,11 @@ type DirectoryOrder: send =
     | ClearChallenge(Bytes)
     | ResolveChallenge(Bytes, Sender[Option[Bytes]])
 
-/// The keys of one host's live Places. Every Front group that shares a directory can
-/// reach every Place registered in it.
 pub opaque type FrontDirectory: send {
     origins: Latest[Option[Arc[List[EdgeRoute]]]],
     orders: Sender[DirectoryOrder]
 }
 
-/// One group's place in a directory: `origin` is unique among the directory's groups for
-/// its whole life, and a `key` makes the group's Place reachable below `/place/<key>/` in
-/// its `role`.
 pub opaque type FrontRouting: send {
     origins: Latest[Option[Arc[List[EdgeRoute]]]],
     orders: Sender[DirectoryOrder],
@@ -106,10 +79,8 @@ pub opaque type FrontRouting: send {
     role: RouteRole,
 }
 
-/// The longest key a directory registers.
 pub const PLACE_KEY_MAX: u64 = 128u64
 
-/// A key is 1 to 128 bytes of ASCII letters, digits, `-`, `.`, `_` and `~`.
 pub fn place_key(key: Bytes) -> bool noalloc {
     let n = list.len(key)
     if n == 0u64 || n > PLACE_KEY_MAX {
@@ -130,8 +101,6 @@ fn role_reads(role: RouteRole) -> bool noalloc {
     }
 }
 
-// The live registrant a resolve reaches: the key's reader unless the exchange is a write
-// leg, else its holder (RUNNER-SPEC §16.6).
 fn live_place(key: Bytes, entry: PlaceEntry, reader: Option[u64]) -> Option[PlaceAnswer] {
     if let Some(origin) = reader {
         let Some((registered, _)) = view entry.reader else {
@@ -176,16 +145,12 @@ fn local_certs_port(entry: PlaceEntry, holder_only: bool) -> Option[Sender[Front
     }
 }
 
-// The exchanges and links one key with no live registration holds. One ask to the host
-// serves both.
 type PlaceWaiters {
     asked: bool,
     replies: List[(Option[u64], Sender[PlaceAnswer])],
     links: List[Sender[PlaceLink]],
 }
 
-// `asked` is false when the host could not be asked: a link then answers Unavailable,
-// since the key may yet have a holder, and an exchange answers as for a stopped Place.
 fn answer_place_waiters(take waiting: PlaceWaiters, stopped: bool, asked: bool) {
     for link in waiting.links {
         // try_send-drop-ok: requester-owned reply; failure means it gave up
@@ -246,15 +211,11 @@ fn serve_place_waiters(key: Bytes, entry: PlaceEntry, mut waiting: Map[Bytes, Pl
     }
 }
 
-/// Where a directory asks the host about a key with no live registration, and
-/// `host.wake.waiters`: the exchanges it holds for one such key (docs/spec/launch.md
-/// "Place routes"). The exchange past them is answered 503 with `Retry-After: 1` at once.
 pub type PlaceSeek: send {
     asks: Sender[Bytes],
     waiters: u64,
 }
 
-/// `host.wake.waiters`'s default.
 pub const WAKE_WAITERS: u64 = 64u64
 
 fn ask_place_host(seek: Option[PlaceSeek], key: Bytes) -> bool {
@@ -267,13 +228,6 @@ fn ask_place_host(seek: Option[PlaceSeek], key: Bytes) -> bool {
     }
 }
 
-// The directory holds only live registrations: a stop removes its registration, and the
-// host is asked about a key with none that the exchange can reach. A registration
-// replaces the earlier one of its kind under the key and serves every exchange waiting on
-// the key that it reaches. A stop applies only to the registration that asks, so a Place
-// that ends after its successor registered changes nothing. A session goes to the key's
-// reader when it has one, else to its holder (RUNNER-SPEC §16.6). With no host to ask, a
-// key with no live registration is unknown.
 fn serve_front_directory(take job: (Receiver[DirectoryOrder], Option[PlaceSeek])) waits {
     let (take orders, take seek) = take job
     let mut places: Map[Bytes, PlaceEntry] = map.new()
@@ -446,16 +400,12 @@ fn serve_front_directory(take job: (Receiver[DirectoryOrder], Option[PlaceSeek])
                     None => PlaceWaiters(asked: false, replies: list.new(), links: list.new()),
                 }
                 if list.len(parked.replies) + list.len(parked.links) >= bound.waiters {
-                    // Past `host.wake.waiters`: answered at once. A held exchange that gave
-                    // up still counts, so the host is still asked when no ask is out, and
-                    // its answer releases them.
                     // try_send-drop-ok: requester-owned reply; failure means it gave up
                     let _ = channel.try_send(reply, PlaceStopped)
                 } else {
                     list.push(mut parked.replies, (reader, take reply))
                 }
                 if !parked.asked {
-                    // A host that cannot be asked cannot wake the Place.
                     if !ask_place_host(seek, key) {
                         answer_place_waiters(take parked, true, false)
                         continue
@@ -472,8 +422,6 @@ fn serve_front_directory(take job: (Receiver[DirectoryOrder], Option[PlaceSeek])
                         continue
                     }
                 }
-                // A cold key: the same one ask to the host as an exchange's, and the link is
-                // answered when a holder registers or the host finds none.
                 let Some(bound) = view seek else {
                     // try_send-drop-ok: requester-owned reply; failure means it gave up
                     let _ = channel.try_send(reply, LinkRefused(3u8))
@@ -528,9 +476,6 @@ fn front_directory_bytes(group_pool: u64) -> u64 {
     262144u64 + option.unwrap(charge.map(bytes[Bytes], bytes[PlaceEntry], slots))
 }
 
-/// Start a directory. It ends when its last handle and routing are dropped. A `seek`
-/// receives each key under which no Place is live while an exchange waits on it, and the
-/// host answers with `found_front_place`.
 pub fn front_directory(
     tasks: Tasks,
     take seek: Option[PlaceSeek],
@@ -554,7 +499,6 @@ fn front_directory_for_pool(
     Ok((FrontDirectory(origins: empty_front_origins(), orders: take to), take serving))
 }
 
-/// Another handle on the same directory, for one task.
 pub fn share_directory(directory: FrontDirectory) -> FrontDirectory {
     FrontDirectory(
         origins: latest.handle(directory.origins),
@@ -562,15 +506,10 @@ pub fn share_directory(directory: FrontDirectory) -> FrontDirectory {
     )
 }
 
-/// The host's answer about `key`, which the directory sought.
 pub fn found_front_place(directory: FrontDirectory, take key: Bytes, finding: PlaceFinding) waits {
     let _ = channel.send(directory.orders, FoundPlace(take key, finding))
 }
 
-/// The directory's answer to a `0c` link to `key`'s holder (G-131 §4.1–§4.2), which the
-/// ingress sends the launcher as `Linked`: `00 00` for the public route, `00 01 ‖
-/// registration` for a holder on this host, or one status byte. A cold key waits for the holder to register until `end_ns` on `clock`, then
-/// answers Deadline (`20`).
 pub fn link_front_place(
     directory: FrontDirectory,
     take key: Bytes,
@@ -602,8 +541,6 @@ pub fn link_front_place(
     }
 }
 
-/// A group's routing in `directory`. With no key the group reaches other Places and is
-/// not reachable itself. A key that `place_key` refuses gives None.
 pub fn front_routing(
     directory: FrontDirectory,
     origin: u64,
@@ -652,7 +589,6 @@ fn forward_certificate_dial(take job: CertificateDial) waits {
     }
 }
 
-// Only the supervised ingress has this dialer to its private directory.
 fn certificate_dialer(
     directory: FrontDirectory,
     holder: bool,
@@ -677,7 +613,6 @@ fn certificate_dialer(
     Ok((take dialer, take forwarding))
 }
 
-/// A token is 1 to 128 bytes of the base64url alphabet (RFC 8555 §8.3).
 pub fn challenge_token(token: Bytes) -> bool noalloc {
     let n = list.len(token)
     if n == 0u64 || n > PLACE_KEY_MAX {
@@ -697,8 +632,6 @@ pub fn challenge_token(token: Bytes) -> bool noalloc {
     true
 }
 
-/// Answer HTTP-01 for `token` with `key_authorization` on every group that shares the
-/// directory, replacing an earlier answer. A token `challenge_token` refuses is ignored.
 pub fn register_challenge(
     directory: FrontDirectory,
     take token: Bytes,
@@ -712,7 +645,6 @@ pub fn register_challenge(
     }
 }
 
-/// Stop answering `token`; its route answers 404 from then on.
 pub fn clear_challenge(directory: FrontDirectory, take token: Bytes) waits {
     let _ = channel.send(directory.orders, ClearChallenge(take token))
 }
@@ -740,8 +672,6 @@ fn resolve_challenge(
     }
 }
 
-// The key authorisation as application/octet-stream, 404 without a registration, or 503 if
-// the directory lookup is unavailable or exceeds its deadline.
 fn challenge_answer(take found: ChallengeLookup, head_only: bool) -> Bytes {
     match take found {
         ChallengeFound(take body) => {
@@ -792,7 +722,6 @@ fn register_front_place(routing: Option[FrontRouting], port: Sender[FrontEvent])
     }
 }
 
-// A holder's hint goes to the reader under its key. A reader's own group sends none.
 fn hint_front_reader(routing: Option[FrontRouting], at: store.Position) {
     if let Some(held) = routing {
         if role_reads(held.role) {
@@ -815,12 +744,6 @@ fn stop_front_place(routing: Option[FrontRouting]) waits {
 
 type FrontTarget = OwnTarget | NoPlaceTarget | PlaceTarget(Bytes, u64) | ChallengeTarget(Bytes)
 
-// `/place` and everything below it is reserved for these routes: `/place/<key>/` and every
-// path below it go to the Place registered under `<key>`, its Wire under `/hirsel` and its
-// app routes alike. The second value of a PlaceTarget is the length of `/place/<key>`,
-// which the registered Place never sees. `/.well-known/acme-challenge/<token>` is a
-// challenge route; a token with a byte outside the base64url alphabet resolves to nothing
-// and gets 404.
 fn place_target(uri: Bytes) -> FrontTarget {
     let n = list.len(uri)
     let well_known = b"/.well-known/acme-challenge/"
@@ -856,8 +779,6 @@ fn place_target(uri: Bytes) -> FrontTarget {
     PlaceTarget(take key, end)
 }
 
-// The refusals name their cause in a JSON body. The close is WebSocket code 1012
-// (service restart) with the reason `place_stopped`.
 fn place_refusal(stopped: bool) -> Bytes {
     if stopped {
         b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nRetry-After: 1\r\nContent-Type: application/json\r\nContent-Length: 27\r\n\r\n{\"refused\":\"place_stopped\"}"
@@ -866,8 +787,6 @@ fn place_refusal(stopped: bool) -> Bytes {
     }
 }
 
-// Where the frames a Place wrote to an upgraded client stand: between two frames, and
-// whether the last complete frame was a Close.
 type FrontSentFrames {
     head: Inline[u8, 14],
     have: u64,
@@ -930,8 +849,6 @@ fn track_front_frames(mut seen: FrontSentFrames, data: Bytes, count: u64) noallo
     }
 }
 
-// A Place the host is waking that has not registered by `until` is answered as one that
-// cannot be woken.
 fn resolve_front_place(
     routing: Option[FrontRouting],
     take key: Bytes,
@@ -1060,7 +977,6 @@ fn front_leg_connection(group: FrontGroup, leg: LegId) -> Option[u64] noalloc {
     }
 }
 
-// The accepting group owns the physical reply, including when a live destination is full.
 fn admit_front_leg(mut group: FrontGroup, take leg: RouteLeg, out: Sender[FrontIn]) -> bool waits {
     let RouteLeg(id, opening: take opening, orders: take orders, writes: take writes) = take leg
     if option.is_some(front_leg_connection(group, id)) {
@@ -1120,8 +1036,6 @@ fn admit_front_leg(mut group: FrontGroup, take leg: RouteLeg, out: Sender[FrontI
     )
 }
 
-// Admit one HTTP/2 or HTTP/3 stream leg into this group's Front loop. Refusal reports
-// LegClosed immediately so the mux connection can reply 503 and release its A4 work slot.
 fn admit_front_mux_leg(
     mut group: FrontGroup,
     take leg: MuxRouteLeg,
@@ -1223,8 +1137,6 @@ fn front_leg_session(group: FrontGroup, session: u64) -> bool noalloc {
     }
 }
 
-// After the 101 the writer follows the Place's frames, so a close it must add lands
-// between two of them.
 fn switch_front_leg(mut group: FrontGroup, session: u64, out: Sender[FrontIn]) -> bool waits {
     let Some(id) = front_connection_of(group, session) else {
         return true
@@ -1246,8 +1158,6 @@ fn switch_front_leg(mut group: FrontGroup, session: u64, out: Sender[FrontIn]) -
     finish_front_client(mut group, id, out)
 }
 
-// A finished relayed exchange leaves this loop, and its connection returns to the loop
-// that accepted it. False means the connection is this loop's own.
 fn retire_front_leg(mut group: FrontGroup, id: u64) -> bool {
     {
         let Some(client) = map.get(group.connections, id) else {
@@ -1276,8 +1186,6 @@ fn retire_front_leg(mut group: FrontGroup, id: u64) -> bool {
     true
 }
 
-// The originating Place link ended. Close its own exchanges, then finish the
-// physical sockets whose exchange is already running on another Place.
 fn drain_routed_clients(mut group: FrontGroup, inbox: Receiver[FrontEvent]) waits {
     let mut close: List[u64] = list.new()
     for (id, client) in group.connections {
@@ -1326,15 +1234,12 @@ fn drain_routed_clients(mut group: FrontGroup, inbox: Receiver[FrontEvent]) wait
 
 fn close_front_inbox(take inbox: Receiver[FrontEvent]) {}
 
-// A loop that ends tells each serving loop that its client is gone. An exchange this
-// loop served itself went with its own connections.
 fn release_front_legs(take away: List[(LegId, Sender[FrontEvent])]) waits {
     for (leg, port) in away {
         let _ = channel.send(port, RelayGone(leg))
     }
 }
 
-// RFC 6066 HostName uses DNS labels in ASCII without a trailing dot.
 pub fn edge_listener_valid(listen: String) -> bool {
     option.is_some(edge_listener_addr(listen))
 }

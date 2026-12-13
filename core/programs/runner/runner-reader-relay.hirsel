@@ -1,5 +1,3 @@
-// The Front has already framed the external socket. The holder leg is an
-// ordinary Wire client and each direction admits one buffered message.
 type ReaderLegCommand: send = LegSend(Frame) | LegPong(std.websocket.Control)
 
 type ReaderRelay: send {
@@ -157,12 +155,10 @@ fn reader_leg_send(take job: ReaderLegSend) waits {
     let _ = port_send(to, reader_wire_event(ReaderLegLost(1012u16)))
 }
 
-// ---- §16.6 Named reader session write-leg client and R4/R5 holding.
 type ReaderWriteCommand: send =
     WriteFrame(Frame)
     | WriteCall(Frame, u64, u64)
     | WritePong(std.websocket.Control)
-    // A Credit arrived: forfeit unused credit above the advertised share (§3.1).
     | WriteCredit
     | WriteClose
 
@@ -285,8 +281,7 @@ fn reader_write_leg_receive(take job: ReaderWriteLegReceive) waits {
                     break 1007u16
                 }
                 if let Batch(_, _, _, _, _, _, _, Some(grant)) = view reply {
-                    if grant.calls >= cur_grant.calls
-                        && grant.byte_count >= cur_grant.byte_count {
+                    if grant.calls >= cur_grant.calls && grant.byte_count >= cur_grant.byte_count {
                         cur_grant = grant
                         latest.publish(
                             credit_state,

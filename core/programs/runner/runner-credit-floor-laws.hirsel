@@ -1,6 +1,3 @@
-// RUNNER-SPEC §3.1 "Idle floor" on the Place's credit book. A floor is F = (1, f), with
-// f = min(4096, max), and the cap is N = min(W.calls/2, W.bytes/2f, (W.bytes - max)/f).
-
 const FLOOR_LAW_DELAY: u64 = 1000u64
 
 fn floor_law_book(limit: CreditAmount, maximum: u64, pool: u64) -> PlaceCredit {
@@ -23,7 +20,6 @@ fn floor_law_caller(caller: u8) -> Bytes {
     key
 }
 
-// A connection of `caller` asks for one item of `size` bytes, is raised and sends it at `now`.
 fn floor_law_call(mut book: PlaceCredit, caller: u8, size: u64, now: u64) -> Option[u64] {
     let epoch = credit_join(
         mut book,
@@ -38,7 +34,6 @@ fn floor_law_call(mut book: PlaceCredit, caller: u8, size: u64, now: u64) -> Opt
     Some(epoch)
 }
 
-// The connection reports an idle Want with nothing forfeited, then its Call arrives at `now`.
 fn floor_law_send(mut book: PlaceCredit, epoch: u64, size: u64, now: u64) -> bool {
     let spent = option.unwrap(seat_value(book.peers, epoch)).window.arrived
     if credit_window_update(mut book, epoch, spent, wire_idle_want()) == InvalidWindow
@@ -70,8 +65,6 @@ fn floor_law_share(book: PlaceCredit, epoch: u64) -> CreditAmount {
     option.unwrap(seat_value(book.peers, epoch)).window.share
 }
 
-// Exercise the actual Place window and Hello path. A synthetic floor_law_book
-// with an inline-item maximum misses the distinct multi-frame Welcome limit.
 fn floor_law_place(
     tasks: Tasks,
     clock: Clock,
@@ -145,7 +138,6 @@ fn wire_floor_warm_calls_need_no_window(tasks: Tasks, clock: Clock) -> Result[()
     let mut draining: Map[u64, (u32, u32)] = map.new()
     let handles: Map[StreamId, WireQueueHandle] = map.new()
     let trailer: Option[Bytes] = Some(list.filled(digest_trailer_bytes(1u64), 0u8))
-    // Withdraw the initial Hello demand once, just as the client does before its first Call.
     let idle = wire_client.report_window(mut client, wire_idle_want(), want)
     let Ok(
         Some(Fragment),
@@ -192,7 +184,6 @@ fn wire_floor_warm_calls_need_no_window(tasks: Tasks, clock: Clock) -> Result[()
         ) else {
             return Error("funded Call refused")
         }
-        // The refill must already be published while both halves still hold the call.
         wire_client.grant(mut client, epoch, floor_law_grant(shared.owners, epoch))
         if !wire_client.can_send(client, size) {
             return Error("no refill before reply, next write needs Window and Credit")
@@ -225,7 +216,6 @@ fn wire_floor_exhaustion_and_chunked_head(tasks: Tasks, clock: Clock) -> Result[
         return Error("missing floor after 16 KiB item")
     }
     assert(!credit_arrived(mut shared.ledger, first, floor_law_item(size)))
-    // The same Caller must retain one stream slot for another FIFO head.
     let mut key: Bytes = list.new()
     result.unwrap(caller_key(store.Caller(issuer: 1u8, subject: b"writer"), mut key))
     let second = credit_join(
@@ -238,8 +228,6 @@ fn wire_floor_exhaustion_and_chunked_head(tasks: Tasks, clock: Clock) -> Result[
     assert(floor_law_send(mut shared.ledger, second, size, 3u64))
     floor_law_finish(mut shared.ledger, second, size, 4u64)
     assert(shared.ledger.floors == 1u64 && shared.ledger.held == floor)
-    // Fill the rest of the window. An additional byte, or a second call,
-    // cannot be spent. An arriving full-window head must wait for real returns.
     let rest = maximum - FLOOR_ITEM_BYTES
     let busy = credit_join(
         mut shared.ledger,
@@ -279,7 +267,6 @@ fn wire_floor_exhaustion_and_chunked_head(tasks: Tasks, clock: Clock) -> Result[
     Ok(())
 }
 
-/// Refreshing a lone holder's reclaim deadline leaves its charge constant.
 @test
 fn floor_refresh_retains_no_additional_charge() -> Result[(), String] {
     let mut book = floor_law_book(
@@ -305,8 +292,6 @@ fn floor_refresh_retains_no_additional_charge() -> Result[(), String] {
     Ok(())
 }
 
-/// bug: an idle connection forfeited every unspent grant, so each idle call paid a
-/// Window → Credit round trip before its Call could leave.
 @test
 fn idle_floor_funds_the_next_call() -> Result[(), String] {
     let floor = floor_law_item(FLOOR_ITEM_BYTES)
@@ -321,14 +306,12 @@ fn idle_floor_funds_the_next_call() -> Result[(), String] {
     if !floor_law_holds(book, epoch) {
         return Error("the first call did not admit a floor")
     }
-    // The refill is raised on arrival, ahead of the reply.
     let _ = credit_raises(mut book)
     if credit_available(book, epoch) != floor
         || !credit_within(floor, floor_law_share(book, epoch)) {
         return Error("the spent floor was not refilled inside the share")
     }
     floor_law_finish(mut book, epoch, 100u64, 10u64)
-    // An idle Window forfeiting nothing keeps the floor past the reclaim delay.
     let spent = option.unwrap(seat_value(book.peers, epoch)).window.arrived
     if credit_window_update(mut book, epoch, spent, wire_idle_want()) == InvalidWindow {
         return Error("the idle Window was refused")
@@ -337,7 +320,6 @@ fn idle_floor_funds_the_next_call() -> Result[(), String] {
     if !floor_law_holds(book, epoch) || credit_available(book, epoch) != floor {
         return Error("an idle holder lost its floor while no connection waited")
     }
-    // The next idle call of up to f bytes rides the floor: no Window before it.
     if !credit_arrived(mut book, epoch, floor) {
         return Error("the floor did not fund an idle call of f bytes")
     }
@@ -349,7 +331,6 @@ fn idle_floor_funds_the_next_call() -> Result[(), String] {
     Ok(())
 }
 
-/// bug: an item above f was held back on the floor, or its grant took the floor with it.
 @test
 fn floor_large_item_asks_for_credit() -> Result[(), String] {
     let floor = floor_law_item(FLOOR_ITEM_BYTES)
@@ -384,7 +365,6 @@ fn floor_large_item_asks_for_credit() -> Result[(), String] {
     Ok(())
 }
 
-// Two floors (W = (4, 4f), max = f): N = min(2, 2, 3).
 fn floor_law_two() -> PlaceCredit {
     floor_law_book(
         CreditAmount(calls: 4u64, byte_count: 4u64 * FLOOR_ITEM_BYTES),
@@ -393,8 +373,6 @@ fn floor_law_two() -> PlaceCredit {
     )
 }
 
-/// bug: floors went in first-call order, so one Caller opening connections took every
-/// floor ahead of a Caller that held none.
 @test
 fn floors_go_round_robin_by_caller() -> Result[(), String] {
     let mut book = floor_law_two()
@@ -426,8 +404,6 @@ fn floors_go_round_robin_by_caller() -> Result[(), String] {
     Ok(())
 }
 
-/// bug: a withdrawn, released or departed floor kept its share or its pool backing, so the
-/// queued connection never got it, or the Place leaked the floor budget.
 @test
 fn floor_budget_returns() -> Result[(), String] {
     let floor = floor_law_item(FLOOR_ITEM_BYTES)
@@ -436,39 +412,33 @@ fn floor_budget_returns() -> Result[(), String] {
         FLOOR_ITEM_BYTES,
         credit_backing(floor, DEFAULT_REPLY_MAX),
     )
-    // The pool backs one floor.
     let Some(h) = floor_law_call(mut book, 1u8, 100u64, 0u64) else {
         return Error("h was not funded")
     }
     floor_law_finish(mut book, h, 100u64, 0u64)
     let held_share = floor_law_share(book, h)
-    // w queues before the delay: h keeps its floor.
     let Some(w) = floor_law_call(mut book, 2u8, 100u64, FLOOR_LAW_DELAY / 2u64) else {
         return Error("w was not funded")
     }
     if !floor_law_holds(book, h) || floor_law_holds(book, w) {
         return Error("a floor moved before the reclaim delay or past the pool")
     }
-    // The delay passes on w's finish: h is withdrawn and w admitted.
     floor_law_finish(mut book, w, 100u64, 2u64 * FLOOR_LAW_DELAY)
     if floor_law_holds(book, h)
         || !floor_law_holds(book, w)
         || floor_law_share(book, h) != credit_left(held_share, floor) {
         return Error("the idle floor was not withdrawn to the waiting connection")
     }
-    // h forfeits the withdrawn floor as ordinary excess.
     let granted = option.unwrap(seat_value(book.peers, h)).window.granted
     if credit_window_update(mut book, h, granted, wire_idle_want()) == InvalidWindow {
         return Error("h's forfeit was refused")
     }
-    // h calls again and queues; w gives back every unspent grant, which releases its floor.
     let _ = credit_raises(mut book)
     let spent = option.unwrap(seat_value(book.peers, h)).window.arrived
     if credit_window_update(mut book, h, spent, floor_law_want(100u64)) == InvalidWindow {
         return Error("h's Window was refused")
     }
     let _ = credit_raises(mut book)
-    // Within the delay of w's admission at 2 * FLOOR_LAW_DELAY.
     let later = 2u64 * FLOOR_LAW_DELAY + FLOOR_LAW_DELAY / 2u64
     if !floor_law_send(mut book, h, 100u64, later) || floor_law_holds(book, h) {
         return Error("h's call did not queue behind w's floor")
@@ -490,7 +460,6 @@ fn floor_budget_returns() -> Result[(), String] {
     Ok(())
 }
 
-/// bug: the cap or the pool check let floors take the window or pool the oldest head needs.
 @test
 fn floor_cap_at_defaults() -> Result[(), String] {
     let mut book = floor_law_book(
@@ -526,12 +495,9 @@ fn floor_cap_at_defaults() -> Result[(), String] {
     Ok(())
 }
 
-/// bug: an idle client forfeited its floor or re-reported an unchanged idle Want, so its
-/// next idle call paid a Window → Credit round trip.
 @test
 fn idle_client_keeps_its_floor() -> Result[(), String] {
     let f = FLOOR_ITEM_BYTES
-    // Granted (5, 5f + 300), spent (4, 4f + 300): exactly F = (1, f) unused, inside a share of F.
     let mut w = wire_client.ClientWindow(
         epoch: 1u64,
         grant: CallCredit(
@@ -553,7 +519,6 @@ fn idle_client_keeps_its_floor() -> Result[(), String] {
     if !wire_client.can_send(w, f) {
         return Error("the kept floor did not fund an item of f bytes")
     }
-    // Unused (3, f + 700) is above the share: the Window forfeits all but F.
     w.spent_calls = 2u64
     w.spent_bytes = 4u64 * f - 400u64
     if !wire_client.window_news(w, wire_client.IDLE_WINDOW, wire_client.IDLE_WINDOW) {
@@ -577,8 +542,6 @@ fn idle_client_keeps_its_floor() -> Result[(), String] {
     Ok(())
 }
 
-/// Exact boundary pairs for `floor_idle_ns` (`delay - 1` vs `delay`), including in-flight
-/// call protection and restart of the delay on finish.
 @test
 fn floor_reclaim_delay_boundaries() -> Result[(), String] {
     let floor = floor_law_item(FLOOR_ITEM_BYTES)
@@ -587,14 +550,12 @@ fn floor_reclaim_delay_boundaries() -> Result[(), String] {
         FLOOR_ITEM_BYTES,
         credit_backing(floor, DEFAULT_REPLY_MAX),
     )
-    // Pool backs 1 floor. h finishes at t = 100, starting the reclaim delay.
     let Some(h) = floor_law_call(mut book, 1u8, 100u64, 0u64) else {
         return Error("h was not funded")
     }
     floor_law_finish(mut book, h, 100u64, 100u64)
     let held_share = floor_law_share(book, h)
 
-    // At delay - 1 (t = 100 + FLOOR_LAW_DELAY - 1): h MUST keep its floor, w MUST stay queued.
     let Some(w) = floor_law_call(mut book, 2u8, 100u64, 100u64 + FLOOR_LAW_DELAY - 1u64) else {
         return Error("w was not funded")
     }
@@ -602,7 +563,6 @@ fn floor_reclaim_delay_boundaries() -> Result[(), String] {
         return Error("floor reclaimed at delay - 1")
     }
 
-    // At exact delay (t = 100 + FLOOR_LAW_DELAY): h MUST yield its floor and w MUST be admitted.
     floor_law_finish(mut book, w, 100u64, 100u64 + FLOOR_LAW_DELAY)
     if floor_law_holds(book, h)
         || !floor_law_holds(book, w)
@@ -610,14 +570,12 @@ fn floor_reclaim_delay_boundaries() -> Result[(), String] {
         return Error("floor not reclaimed at exact delay")
     }
 
-    // In-flight guard at exact delay: w starts a call at t = 2000 and keeps it in flight.
     let t_start = 2000u64
     let _ = credit_raises(mut book)
     if !credit_arrived(mut book, w, floor_law_item(100u64)) {
         return Error("w second call did not ride floor")
     }
     credit_floor_arrived(mut book, w, t_start)
-    // h requests a call at t_start + delay while w's call is still in flight: w MUST keep floor!
     let _ = credit_raises(mut book)
     let h_spent = option.unwrap(seat_value(book.peers, h)).window.arrived
     if credit_window_update(mut book, h, h_spent, floor_law_want(100u64)) == InvalidWindow {
@@ -630,18 +588,15 @@ fn floor_reclaim_delay_boundaries() -> Result[(), String] {
     if !floor_law_holds(book, w) || floor_law_holds(book, h) {
         return Error("in-flight holder lost floor at delay")
     }
-    // w finishes at t_fin = t_start + delay + 50, restarting its reclaim delay from t_fin.
     let t_fin = t_start + FLOOR_LAW_DELAY + 50u64
     floor_law_finish(mut book, w, 100u64, t_fin)
     if !floor_law_holds(book, w) || floor_law_holds(book, h) {
         return Error("holder lost floor immediately upon finishing in-flight call")
     }
-    // At t_fin + delay - 1: w MUST still keep its floor.
     floor_law_finish(mut book, h, 100u64, t_fin + FLOOR_LAW_DELAY - 1u64)
     if !floor_law_holds(book, w) || floor_law_holds(book, h) {
         return Error("holder lost floor at t_fin + delay - 1")
     }
-    // At exact t_fin + delay: w MUST yield its floor to queued h.
     credit_floor_finished(mut book, h, t_fin + FLOOR_LAW_DELAY)
     if floor_law_holds(book, w) || !floor_law_holds(book, h) {
         return Error("holder did not yield floor at exact t_fin + delay")
@@ -649,12 +604,9 @@ fn floor_reclaim_delay_boundaries() -> Result[(), String] {
     Ok(())
 }
 
-/// Exact boundary pairs for `f` vs `f + 1` item size, the 3-way `floor_cap` formula,
-/// and `floor_pool` (`backing - 1` vs `backing`).
 @test
 fn floor_item_cap_and_pool_boundaries() -> Result[(), String] {
     let f = FLOOR_ITEM_BYTES
-    // 1. Item size f (4096) vs f + 1 (4097) on an idle floor.
     let mut book = floor_law_book(
         CreditAmount(calls: 4096u64, byte_count: 786432u64),
         262132u64,
@@ -671,8 +623,6 @@ fn floor_item_cap_and_pool_boundaries() -> Result[(), String] {
         return Error("item of exact f bytes did not ride floor")
     }
 
-    // 2. credit_floor_setup: maximum = 0 disables floors; maximum < 4096 sets f = maximum;
-    //    each of the 3 min terms in floor_cap tested at T - 1 vs T.
     let zero_book = floor_law_book(
         CreditAmount(calls: 10u64, byte_count: 100000u64),
         0u64,
@@ -689,13 +639,11 @@ fn floor_item_cap_and_pool_boundaries() -> Result[(), String] {
     if small_max.floor_item.byte_count != f - 1u64 {
         return Error("maximum = f - 1 did not set floor_item.byte_count = f - 1")
     }
-    // Term 1 dominates (W.calls / 2): calls = 5 -> 2 vs calls = 6 -> 3.
     let t1_lo = floor_law_book(CreditAmount(calls: 5u64, byte_count: 100u64 * f), f, 1000000u64)
     let t1_hi = floor_law_book(CreditAmount(calls: 6u64, byte_count: 100u64 * f), f, 1000000u64)
     if t1_lo.floor_cap != 2u64 || t1_hi.floor_cap != 3u64 {
         return Error("term 1 floor_cap mismatch: lo=\(t1_lo.floor_cap) hi=\(t1_hi.floor_cap)")
     }
-    // Term 2 dominates (W.bytes / (2*f)): bytes = 4*f - 1 -> 1 vs bytes = 4*f -> 2.
     let t2_lo = floor_law_book(
         CreditAmount(calls: 100u64, byte_count: 4u64 * f - 1u64),
         f,
@@ -705,7 +653,6 @@ fn floor_item_cap_and_pool_boundaries() -> Result[(), String] {
     if t2_lo.floor_cap != 1u64 || t2_hi.floor_cap != 2u64 {
         return Error("term 2 floor_cap mismatch: lo=\(t2_lo.floor_cap) hi=\(t2_hi.floor_cap)")
     }
-    // Term 3 dominates ((W.bytes - max) / f): max = 10*f, bytes = 12*f - 1 -> 1 vs bytes = 12*f -> 2.
     let max_big = 10u64 * f
     let t3_lo = floor_law_book(
         CreditAmount(calls: 100u64, byte_count: max_big + 2u64 * f - 1u64),
@@ -721,7 +668,6 @@ fn floor_item_cap_and_pool_boundaries() -> Result[(), String] {
         return Error("term 3 floor_cap mismatch: lo=\(t3_lo.floor_cap) hi=\(t3_hi.floor_cap)")
     }
 
-    // 3. floor_pool exact boundary: backing - 1 refuses admission; exact backing admits 1.
     let one_floor_backing = credit_backing(floor_law_item(f), DEFAULT_REPLY_MAX)
     let mut pool_short = floor_law_book(
         CreditAmount(calls: 4u64, byte_count: 4u64 * f),
@@ -752,7 +698,6 @@ fn floor_item_cap_and_pool_boundaries() -> Result[(), String] {
     Ok(())
 }
 
-// Reference model for `PlaceCredit`: naive linear-scan floor, share, and accounting oracle.
 const CREDIT_REF_F: u64 = 64u64
 
 const CREDIT_REF_DELAY: u64 = 10u64
@@ -827,7 +772,7 @@ fn credit_ref_floor_backing(st: CreditRefState) -> u64 {
 fn credit_ref_admit(mut st: CreditRefState) {
     let one_backing = credit_backing(st.floor_item, DEFAULT_REPLY_MAX)
     while credit_ref_floor_count(st) < st.floor_cap && credit_ref_waiting_count(st) != 0u64 {
-        let mut chosen: Option[(u64, u64, u64)] = None // (idx, caller_floors, queue_seq)
+        let mut chosen: Option[(u64, u64, u64)] = None
         for i in 0u64 .. list.len(st.peers) {
             let p = st.peers[i]
             if !p.live || !p.floor_queued {
@@ -859,12 +804,10 @@ fn credit_ref_admit(mut st: CreditRefState) {
 }
 
 fn credit_ref_sweep(mut st: CreditRefState) {
-    // Reclaim idle holders in touch order whose touch_time + delay <= floor_now and arrived == returned.
-    // Holders with in-flight calls are skipped without halting older-than-cutoff scan.
     let mut checked: List[bool] = list.with_capacity(list.len(st.peers))
     list.fill(mut checked, list.len(st.peers), false)
     while credit_ref_waiting_count(st) != 0u64 {
-        let mut oldest: Option[(u64, u64, u64)] = None // (idx, touch_time, touch_seq)
+        let mut oldest: Option[(u64, u64, u64)] = None
         for i in 0u64 .. list.len(st.peers) {
             let p = st.peers[i]
             if !p.live || !p.floor || checked[i] {
@@ -896,7 +839,6 @@ fn credit_ref_sweep(mut st: CreditRefState) {
     }
 }
 
-// Compute exact expected share for every live peer via naive two-level max-min + floor.
 fn credit_ref_expected_shares(st: CreditRefState) -> List[(u64, CreditAmount)] {
     let mut callers: List[u8] = list.new()
     let mut caller_peers: List[List[u64]] = list.new()
@@ -1064,7 +1006,6 @@ fn credit_ref_trial(ops: List[CreditRefOp]) -> Result[(), String] {
     for step in 0u64 .. list.len(ops) {
         let op = ops[step]
         if op.kind == 0u64 {
-            // Join (cap total peers at 6 so contention stays dense).
             if list.len(st.peers) < 6u64 {
                 let caller: u8 = int.narrow((op.slot % 3u64) + 1u64)
                 let calls: u32 = int.narrow(1u64 + (op.arg1 % 2u64))
@@ -1100,7 +1041,6 @@ fn credit_ref_trial(ops: List[CreditRefOp]) -> Result[(), String] {
                 )
             }
         } else if op.kind == 1u64 {
-            // Raises: sync granted amounts from production raises into reference state.
             let grants = credit_raises(mut book)
             for (epoch, grant) in grants {
                 for i in 0u64 .. list.len(st.peers) {
@@ -1115,7 +1055,6 @@ fn credit_ref_trial(ops: List[CreditRefOp]) -> Result[(), String] {
                 }
             }
         } else if op.kind == 2u64 {
-            // Arrive on a live peer if it has enough available credit.
             if list.len(st.peers) > 0u64 {
                 let idx = op.slot % list.len(st.peers)
                 if st.peers[idx].live {
@@ -1151,7 +1090,6 @@ fn credit_ref_trial(ops: List[CreditRefOp]) -> Result[(), String] {
                 }
             }
         } else if op.kind == 3u64 {
-            // Finish one in-flight call on a peer (or advance clock via credit_floor_finished).
             if list.len(st.peers) > 0u64 {
                 let idx = op.slot % list.len(st.peers)
                 now += credit_ref_dt(op.arg2)
@@ -1181,7 +1119,6 @@ fn credit_ref_trial(ops: List[CreditRefOp]) -> Result[(), String] {
                 }
             }
         } else if op.kind == 4u64 {
-            // WindowUpdate (idle, new demand, or full forfeit).
             if list.len(st.peers) > 0u64 {
                 let idx = op.slot % list.len(st.peers)
                 if st.peers[idx].live {
@@ -1223,7 +1160,6 @@ fn credit_ref_trial(ops: List[CreditRefOp]) -> Result[(), String] {
                 }
             }
         } else if list.len(st.peers) > 0u64 {
-            // Leave on a live peer.
             let idx = op.slot % list.len(st.peers)
             if st.peers[idx].live {
                 let epoch = st.peers[idx].epoch
@@ -1241,8 +1177,6 @@ fn credit_ref_trial(ops: List[CreditRefOp]) -> Result[(), String] {
     Ok(())
 }
 
-/// Differential reference-model law: verifies exact share, floor admission, idle reclaim,
-/// forfeit release, and accounting equivalence between `PlaceCredit` and a naive linear-scan oracle.
 @test
 fn place_credit_differential_model() -> Result[(), String] {
     let op_gen = std.prop.make(

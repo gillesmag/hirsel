@@ -15,8 +15,6 @@ fn release_law_push(mut batch: CrossPubBatch, id: u64, n: u64, value: u8) {
     )
 }
 
-// Hold the first reply in Serve mail across the next full-size receive. The
-// relay can hold exactly one inbox worth of content, even after a local send.
 @test
 fn w3_1_single_ordered_release_keeps_relay_room(tasks: Tasks) -> Result[(), String] waits {
     let n = 65536u64
@@ -30,7 +28,6 @@ fn w3_1_single_ordered_release_keeps_relay_room(tasks: Tasks) -> Result[(), Stri
     batch.owner_fence_epoch = 8u64
     release_law_push(mut batch, 1u64, n, 1u8)
     flush_cross_pub_batch(mut batch)
-    // A second slot is free, but the first payload occupies all byte room.
     let Error(Full(_)) = conn.try_send(to, CrossQueueChecked(17u64, 4u64, b"x")) else {
         return Error("release did not occupy the full connection room")
     }
@@ -96,8 +93,6 @@ fn w3_1_single_ordered_release_keeps_relay_room(tasks: Tasks) -> Result[(), Stri
     Ok(())
 }
 
-// An ordered reply may share its release with room grants, owner updates or
-// other sends. Keep all of them on the one FIFO connection in the same batch.
 @test
 fn w3_1_ordered_release_keeps_companions() -> Result[(), String] waits {
     let (
@@ -175,8 +170,6 @@ fn w3_1_ordered_release_keeps_companions() -> Result[(), String] waits {
     Ok(())
 }
 
-// Hold Head still while Root dispatches. A helper would have to remain live
-// waiting for the sample, even if it eventually produced the same answer.
 @test
 fn w3_1_anonymous_hello_direct_head(
     tasks: Tasks,
@@ -234,7 +227,6 @@ fn w3_1_anonymous_hello_direct_head(
     assert(sample.queue_limits == store.queue_window_caps(rig.head.db))
     assert((sample.stream_max, sample.caller_max) == store.stream_caps(rig.head.db))
 
-    // A bookmark must still reach ReadStreamTime, where Head fences unreleased commits.
     let (bookmarked, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
     assert(handle_serve_to_head(
         CrossBindAsk(18u64, 30u64, None, clone(caller), false, Some(sample.position)),
@@ -271,9 +263,6 @@ fn cross_session_noop_disconnect(
     Ok(())
 }
 
-// Serve -> Head cross-Unit batches carry the calling session ID once per row batch
-// and rebuild Head-Unit SessionWork handles on both CrossRunBatch and CrossTurnBatch,
-// gating CrossCloseSession until in-flight Head requests release their handles.
 @test
 fn w3_1_cross_batch_preserves_call_session(
     tasks: Tasks,
@@ -399,7 +388,6 @@ fn w3_1_cross_batch_preserves_call_session(
         assert(option.is_none(reply_session(r_plain, origin)))
     }
 
-    // CrossTurnBatch carries per-row Option[SessionId] independently across rows.
     let turn_payload = CrossTurnBatchPayload(
         cursors: list.new(),
         batches: [
@@ -478,8 +466,6 @@ fn w3_1_cross_batch_preserves_call_session(
     }
     assert(option.is_none(reply_session(r_hooked, req3.origin)))
 
-    // While row 41's Head requests remain live, CrossOwnerLeft + CrossCloseSession wait
-    // to send CloseSession until those requests drop their Head-Unit SessionWork handles.
     assert(handle_serve_to_head(
         CrossOwnerLeft(41u64),
         mut rows,

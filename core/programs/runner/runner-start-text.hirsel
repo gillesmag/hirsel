@@ -25,7 +25,6 @@ fn push_bind_check(mut line: String, check: BindCheck) {
     }
 }
 
-// The text a failed start prints: each StartError and the causes under it.
 fn push_hex_prefix(mut line: String, digest: Bytes) {
     let short = if list.len(digest) > 6u64 {
         list.slice(digest, 0u64, 6u64)
@@ -240,7 +239,6 @@ fn grant_shortage(grant: StartGrant, limit: u64, cap: Capacity) -> StartCapacity
     )
 }
 
-// The toolchain Runner binds this query to the calling Unit's meter.
 fn current_byte_grant() -> (u64, u64) {
     fail("current byte grant requires the Runner meter")
 }
@@ -278,7 +276,6 @@ fn push_start_shortage(mut line: String, short: StartCapacity) {
     string.push(mut line, "; raise \(setting) to at least \(short.minimum) bytes")
 }
 
-// One line naming why a place did not start and what to change (RUNNER-SPEC §12.1).
 pub fn start_text(problem: StartError) -> String {
     let mut line = string.from("place: ")
     match problem {
@@ -407,8 +404,6 @@ pub fn start_text(problem: StartError) -> String {
             string.push(mut line, " refused: ")
             push_bind_check(mut line, refused.check)
         },
-        // STORE-SPEC §1.2 "The platform boundary": no upgrade exists, so this
-        // is not a migration that failed.
         Open(NewStore(found)) => {
             string.push(mut line, "this release needs a new Store: ")
             string.push(mut line, store.new_store_text(found))
@@ -417,8 +412,6 @@ pub fn start_text(problem: StartError) -> String {
             string.push(mut line, "migration failed: ");
             push_store_error(mut line, e)
         },
-        // STORE-SPEC §1.2 "The evolution plan": the first refusal in full, the same text
-        // `hirsel store rehearse` prints after `refuse `.
         Open(Refused(found)) => {
             string.push(mut line, "migration refused: ")
             string.push(mut line, store.refusal_line(found[0]))
@@ -513,16 +506,12 @@ fn store_capacity(cause: store.StoreCapacity) -> Capacity {
     }
 }
 
-// `Exceeds` names a PlaceConfig or WireConfig setting, its value and the most this
-// place accepts for it (RUNNER-SPEC §12.1, runner.md "Sizing a place").
 pub type Bound: shareable + cross {
     name: String,
     value: u64,
     limit: u64
 }
 
-// `ServerReserve` names the field that funds a Place's HTTP server, the bytes it funds and
-// the bytes the server's transport, sessions and relay need (RUNNER-SPEC §12.1).
 pub type Shortfall: shareable + cross {
     name: String,
     funded: u64,

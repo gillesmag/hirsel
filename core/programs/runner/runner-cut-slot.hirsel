@@ -1,8 +1,3 @@
-// G-124 §4.4 / §9.5: the live `cut` slot. A member Place answers the owner's `cut` call
-// through `cut_slot_answer`; the slot is a FromHub host entry whose answer bound is the
-// `C3` 64 KiB cap, checked here first so an oversized answer becomes a typed
-// `InflightFull` refusal rather than the registry's untyped `Failed`.
-
 pub const CUT_SLOT_NAME: String = "cut"
 
 pub const CUT_SLOT_STEPS: u64 = 900u64
@@ -23,7 +18,6 @@ fn cut_slot_hub_refusal(e: places.HubError) -> CutSlotRefusal noalloc {
     }
 }
 
-// Bounds a finished answer by the whole encoded `C3` cap.
 pub fn cut_slot_bounded(take answer: CutSlotAnswer) -> CutSlotAnswer {
     if cut_answer_fits(answer, cut_answer_bound()) {
         return take answer
@@ -31,7 +25,6 @@ pub fn cut_slot_bounded(take answer: CutSlotAnswer) -> CutSlotAnswer {
     SlotRefused(RefuseInflightFull)
 }
 
-// One `cut` call on a leaf member.
 pub fn cut_slot_answer(
     mut member: CutMember,
     take op: CutSlotOp,
@@ -49,8 +42,6 @@ pub fn cut_slot_answer(
     }
 }
 
-// The answer of a sub-hub member: its own shard plus the nested cut it owned under the
-// parent's epoch (`CutGroupConfig.parent`), bounded as one answer.
 pub fn cut_slot_sub_hub_answer(
     take own: CutSlotAnswer,
     take nested: Result[MultiCut, CutGroupRefused],
@@ -69,12 +60,10 @@ pub fn cut_slot_sub_hub_answer(
     }
 }
 
-// Registers the `cut` slot on a Place's registry.
 pub fn register_cut_slot[G: send, H: shareable + inert + send](
     mut r: Registry[G, H],
     f: StaticFn[fn(G, take CutSlotOp) -> Result[CutSlotAnswer, Capacity] waits],
 ) -> Result[(), RegisterError] {
-    // The slot's Done row carries a whole cut answer, so it declares the Hub ceiling.
     with_reply_max(
         mut r,
         REPLY_CEILING,

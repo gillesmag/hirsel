@@ -61,7 +61,6 @@ fn owner_subscription_hold(
     }
 }
 
-// An Ended the owner makes itself passes unchecked; a publisher-made one is content (§3).
 fn wire_end[G: send](
     mut s: WireSession[G],
     mut output: List[WireOutput],
@@ -327,8 +326,6 @@ fn wire_apply_subscribe[G: send](
         return Ok(())
     }
     let (told, hear): (Sender[Admit], Receiver[Admit]) = channel.new(1u64)
-    // v2.19: the session's fence root, at {0, 0}; the publisher gets a handle in the Join.
-    // Under CrossHead, reuse the pre-installed row fence root so ServeCrossState updates it.
     let fence = match replace(mut work.state.retained.fence, None) {
         Some(take existing) if work.state.retained.cross_unit => {
             latest.publish(existing, arc.new(std.http.ReleaseFence(prior: 0u64, latest: 0u64)))
@@ -345,7 +342,6 @@ fn wire_apply_subscribe[G: send](
             return Ok(())
         },
     }
-    // v2.22: the first Subscribe rides in the Join, so its room is reserved now.
     reserve_seat_entry(mut s.seat.subs)
     reserve_seat_entry(mut s.seat.pub_subs)
     let taken = latest.new(arc.new(Taken(n: 0u64)))
@@ -377,7 +373,6 @@ fn wire_apply_subscribe[G: send](
         first: take first,
         http_credit: None,
     )
-    // v2.22: the owner's loop sends the Join with a waiting send (§3); it holds no sub yet.
     work.state.writes.join = Some(box.new(take join))
     work.state.retained.fence = Some(take fence)
     s.seat.progress = Some(take token)
@@ -424,8 +419,6 @@ fn wire_leave[G: send](mut s: WireSession[G]) {
     }
 }
 
-// The publisher inputs the session's subscriptions owe, in order: an Unsubscribed for each
-// it left and a WireSubscribed for each it deferred. Sending is the row's (wire_flush_post).
 fn wire_flush_subscriptions[G: send](mut s: WireSession[G], mut work: WireWork) -> List[PubIn] {
     let mut owed: List[PubIn] = list.new()
     if let Some(_) = work.state.writes.check {
@@ -468,7 +461,6 @@ fn wire_flush_subscriptions[G: send](mut s: WireSession[G], mut work: WireWork) 
     take owed
 }
 
-// Sends a flush's inputs in order; a closed publisher takes the rest with it.
 fn wire_flush_post(to: PublisherPost, take owed: List[PubIn]) waits {
     let mut left = take owed
     list.reverse(mut left)
@@ -479,7 +471,6 @@ fn wire_flush_post(to: PublisherPost, take owed: List[PubIn]) waits {
     }
 }
 
-// A session's flush, sent to its publisher.
 fn wire_flush_send[G: send](mut s: WireSession[G], mut work: WireWork) waits {
     let owed = wire_flush_subscriptions(mut s, mut work)
     if list.len(owed) != 0u64 {
@@ -498,10 +489,6 @@ fn wire_check_room_input[G: send](s: WireSession[G], sub: u32) -> Result[(), u16
     Ok(())
 }
 
-// v2.22 (§3): the owner's Join goes into PubIn with a waiting send, like connect's. The
-// publisher never waits on an owner, so the wait is at most one drain; the owner holds no sub
-// and no content of this join until it is admitted. A closed inbox drops the Join, and the
-// next poll refuses its first Subscribe.
 fn wire_join_send_checked(mut work: WireWork, to: PublisherPost) -> bool waits {
     if let Some(take join) = replace(mut work.state.writes.join, None) {
         return result.is_ok(send_input(to, Joined(box.unbox(take join))))
@@ -513,9 +500,6 @@ fn wire_join_send(mut work: WireWork, to: PublisherPost) waits {
     let _ = wire_join_send_checked(mut work, to)
 }
 
-// The publisher's answer to this session's Join. Id 0 (it could not reserve the session's fence
-// Arcs) or a Join the publisher never took (its inbox closed) refuses the first Subscribe;
-// otherwise that Subscribe, carried in the Join (v2.22), is live at the generation it was sent with.
 fn wire_poll_admit[G: send](mut s: WireSession[G], mut work: WireWork) {
     if let Some(_) = work.state.writes.join {
         return

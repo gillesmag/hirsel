@@ -1,21 +1,15 @@
-/// Returns the principal admitted for this request.
 pub fn caller(context: runner.Ctx) -> runner.Caller {
     runner.context_caller(context)
 }
 
-/// Returns the Place's `Random` capability for per-request entropy (such as nonces or tokens)
-/// without mutating Store state or starting a transaction.
 pub fn random(context: runner.Ctx) -> Random noalloc {
     runner.context_random(context)
 }
 
-/// Calls a recovered or compute entry named by the matched route.
 pub fn call(context: runner.Ctx, take want: runner.CallWant) -> runner.Outcome waits {
     runner.context_call(context, take want)
 }
 
-/// Calls an unrecovered, participating or compute entry named by the matched route
-/// without a client retry identity (H5).
 pub fn call_unrecovered(
     context: runner.Ctx,
     take key: Bytes,
@@ -25,7 +19,6 @@ pub fn call_unrecovered(
     runner.context_call_unrecovered(context, take key, take arg, deadline_ms)
 }
 
-/// Calls a listed Granted entry with the admitted request Caller and one fresh Place call grant.
 pub fn call_granted(
     context: runner.Ctx,
     take key: Bytes,
@@ -35,7 +28,6 @@ pub fn call_granted(
     runner.context_call_granted(context, take key, take arg, deadline_ms)
 }
 
-/// Reads an allowed query through the managed publisher.
 pub fn read(
     context: runner.Ctx,
     resp: std.http.Responder,
@@ -45,7 +37,6 @@ pub fn read(
     runner.context_read(context, resp, take key, take arg)
 }
 
-/// Opens an SSE subscription to an allowed query.
 pub fn subscribe(
     context: runner.Ctx,
     take key: Bytes,
@@ -54,7 +45,6 @@ pub fn subscribe(
     runner.context_subscribe(context, take key, take arg)
 }
 
-/// Visits each row of the group passed to a route's renderer.
 pub fn rows(batch: runner.HttpRenderBatch, visit: scoped fn(runner.HttpRenderRow)) {
     runner.http_render_rows(batch, visit)
 }

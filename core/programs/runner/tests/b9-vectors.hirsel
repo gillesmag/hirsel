@@ -1,4 +1,3 @@
-// Hand-derived wire bytes from HTTP B-9. The laws supply the fixture version.
 const B9_EMPTY: String =
     "retry: 1000\n\nevent: batch\ndata: {\"version\":\"@version@\",\"groups\":[{\"kind\":\"complete\",\"sub\":0,\"value\":{},\"rows\":[]}],\"outcomes\":[]}\n\n"
 

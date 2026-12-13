@@ -1,15 +1,3 @@
-// G-124 Amendment v1.2 §9 laws for the cut group (`runner-cut-group.hirsel`,
-// `runner-cut-member.hirsel`, `runner-cut-slot.hirsel`):
-// 1. A pre-cut message held on an ordered stream is counted exactly once, a route change
-//    abandons the wave instead, and an unordered or unstamped link refuses `Uninstrumented`.
-// 2. Two owners at equal counters never collide, a stale or replayed wave never reopens,
-//    watermarks are four fixed slots never evicted, and the Wire prefix is 24 B / 65,512 B.
-// 3. One open wave per member across roots, between a parent and its sub-hub both ways.
-// 4. `C1`: owner recovery under its own tenure only, CAS on every seal/install/clear, and
-//    a member deadline held in memory, never persisted as absolute monotonic time.
-// 5. `C3`: the whole encoded answer is bounded; a full recorder refuses the cut with
-//    `InflightFull` while every application message is still delivered.
-
 const HL_WAITING: u64 = 1u64
 
 const HL_DONE: u64 = 2u64
@@ -157,7 +145,6 @@ fn hl_drain(
     Ok(take done)
 }
 
-// A leaf whose one inbound peer `X` is outside the group: the test delivers X's marker.
 fn hl_leaf_answer(mut leaf: CutMember, req: CutRequest) -> CutSlotAnswer waits {
     let first = cut_slot_answer(
         mut leaf,
@@ -233,7 +220,6 @@ fn hl_shard_with(take key: Bytes, at: store.Position, take body: Bytes) -> Shard
     ShardCut(key: take key, at, inflight: InflightLog(channels: take channels))
 }
 
-// Law 1 (§9.4).
 @test
 fn cut_group_held_pre_cut_message_counted_once(r: Random) -> Result[(), store.Error] waits {
     let (c, take _hand) = provide.clock(1000000u64, 1000000u64)
@@ -245,7 +231,6 @@ fn cut_group_held_pre_cut_message_counted_once(r: Random) -> Result[(), store.Er
     list.push(mut roster, b"A")
     let mut q_ab: List[CutLawWireItem] = list.new()
 
-    // Wave 1: A's transfer of 7 is held on the ordered A->B stream while B cuts first.
     let _ = cut_law_adjust_balance(mut member_a.db, 7u64, false)?
     list.push(
         mut q_ab,
@@ -296,9 +281,6 @@ fn cut_group_held_pre_cut_message_counted_once(r: Random) -> Result[(), store.Er
     assert(cut_a + cut_b + cut_law_inflight_sum(cut.members) == 150u64)
     assert(cut_law_balance_live(mut member_b.db)? == 57u64)
 
-    // Wave 2: a route change on A->B after B cut and before A's marker crosses loses the
-    // delivered-prefix guarantee, so the wave abandons; the held 5 is delivered once and
-    // the late marker never reopens the wave.
     let _ = cut_law_adjust_balance(mut member_a.db, 5u64, false)?
     list.push(
         mut q_ab,
@@ -352,7 +334,6 @@ fn cut_group_held_pre_cut_message_counted_once(r: Random) -> Result[(), store.Er
     assert(option.is_none(hl_open_epoch(member_b)?))
     assert(cut_law_balance_live(mut member_b.db)? == 62u64)
 
-    // Wave 3: nothing is held, so the cut state holds every token exactly once.
     let cut3 = match cut_group_with(
         mut owner_db,
         c,
@@ -396,7 +377,6 @@ fn cut_group_held_pre_cut_message_counted_once(r: Random) -> Result[(), store.Er
     assert(a3 == 88u64)
     assert(b3 == 62u64)
 
-    // Unordered or unstamped links cannot carry the receive rule.
     let mut lanes = hl_member(c, r, b"U", 0u64, hl_one(b"A", Lanes(4u32)), list.new())?
     let uninst = cut_group_with(
         mut owner_db,
@@ -445,7 +425,6 @@ fn cut_group_held_pre_cut_message_counted_once(r: Random) -> Result[(), store.Er
     Ok(())
 }
 
-// Law 2 (§9.1-§9.2).
 @test
 fn cut_group_owner_scoped_epochs_and_stale_fence(r: Random) -> Result[(), store.Error] waits {
     let (c, take _hand) = provide.clock(1000000u64, 1000000u64)
@@ -453,7 +432,6 @@ fn cut_group_owner_scoped_epochs_and_stale_fence(r: Random) -> Result[(), store.
     let mut o2 = cut_law_owner_db(c, r)?
     assert(cut_owner_id(o1) != cut_owner_id(o2))
 
-    // Two owners at counter 1 are two waves: the second is a fresh cut, not a replay.
     let mut m = hl_member(c, r, b"M", 10u64, list.new(), list.new())?
     let cut1 = match cut_group_with(
         mut o1,
@@ -514,7 +492,6 @@ fn cut_group_owner_scoped_epochs_and_stale_fence(r: Random) -> Result[(), store.
     assert(cut_law_balance_at(mut m.db, take s1)? == 10u64)
     assert(cut_law_balance_at(mut m.db, take s2)? == 20u64)
 
-    // A stale marker, message or request of an abandoned wave never reopens it.
     let mut f = hl_member(c, r, b"F", 1u64, hl_one(b"P", Ordered), list.new())?
     let w2 = hl_req(hl_owner(3u8), 2u64, 1000u64)
     assert(hl_ask(mut f, w2) == HL_WAITING)
@@ -540,8 +517,6 @@ fn cut_group_owner_scoped_epochs_and_stale_fence(r: Random) -> Result[(), store.
     assert(hl_ask(mut f, hl_req(hl_owner(3u8), 1u64, 1000u64)) == HL_ABANDONED)
     assert(hl_ask(mut f, hl_req(hl_owner(3u8), 3u64, 1000u64)) == HL_WAITING)
 
-    // Four owner slots, never evicted: a fifth owner is refused, and an old owner's
-    // fenced wave stays fenced after another owner moves on.
     let mut z = hl_member(c, r, b"Z", 0u64, list.new(), list.new())?
     for n in 1u64 .. 5u64 {
         assert(hl_ask(mut z, hl_req(hl_owner(int.truncate(n)), 1u64, 1000u64)) == HL_DONE)
@@ -550,7 +525,6 @@ fn cut_group_owner_scoped_epochs_and_stale_fence(r: Random) -> Result[(), store.
     assert(hl_ask(mut z, hl_req(hl_owner(2u8), 2u64, 1000u64)) == HL_DONE)
     assert(hl_ask(mut z, hl_req(hl_owner(1u8), 1u64, 1000u64)) == HL_ABANDONED)
 
-    // Wire: `owner_id[16] || counter u64 LE`, 24 bytes, then at most 65,512 body bytes.
     let e = CutEpoch(owner_id: cut_owner_id(o1), counter: 7u64)
     let encoded = result.unwrap(epoched_encode_wire(e, b"hello", false))
     assert(list.len(encoded) == 29u64)
@@ -601,14 +575,12 @@ fn cut_group_owner_scoped_epochs_and_stale_fence(r: Random) -> Result[(), store.
     Ok(())
 }
 
-// Law 3 (§9.3).
 @test
 fn cut_group_busy_across_roots_and_sub_hubs(r: Random) -> Result[(), store.Error] waits {
     let (c, take _hand) = provide.clock(1000000u64, 1000000u64)
     let mut o1 = cut_law_owner_db(c, r)?
     let mut o2 = cut_law_owner_db(c, r)?
 
-    // Root 1's wave is open at M; root 2's cut over M is Busy and leaves it open.
     let mut m = hl_member(c, r, b"M", 0u64, hl_one(b"P", Ordered), list.new())?
     let w = CutRequest(
         epoch: CutEpoch(owner_id: cut_owner_id(o1), counter: 1u64),
@@ -657,13 +629,11 @@ fn cut_group_busy_across_roots_and_sub_hubs(r: Random) -> Result[(), store.Error
     assert(cut_epoch_same(still, w.epoch))
     assert(option.is_none(option.unwrap(cut_owner_row(mut o2)?).open))
 
-    // A parent P over sub-hub S, which owns leaf L under P's epoch.
     let mut parent_db = cut_law_owner_db(c, r)?
     let mut sub_db = cut_law_owner_db(c, r)?
     let mut s = hl_member(c, r, b"S", 5u64, list.new(), list.new())?
     let mut leaf = hl_member(c, r, b"L", 7u64, hl_one(b"X", Ordered), list.new())?
 
-    // Parent -> sub-hub: L holds S's own-root wave, so P's wave is Busy.
     let sub_own = hl_req(cut_owner_id(sub_db), 1u64, 5000u64)
     assert(hl_ask(mut leaf, sub_own) == HL_WAITING)
     let down = cut_group_with(
@@ -718,7 +688,6 @@ fn cut_group_busy_across_roots_and_sub_hubs(r: Random) -> Result[(), store.Error
     assert(cut_epoch_same(kept, sub_own.epoch))
     cut_member_abandon(mut leaf, sub_own.epoch)?
 
-    // Sub-hub -> parent: L holds P's wave (the refused wave 1), so S's own root is Busy.
     let from_parent = hl_req(cut_owner_id(parent_db), 1u64, 5000u64)
     assert(hl_ask(mut leaf, from_parent) == HL_WAITING)
     let up = cut_group_with(
@@ -743,7 +712,6 @@ fn cut_group_busy_across_roots_and_sub_hubs(r: Random) -> Result[(), store.Error
     )
     cut_member_abandon(mut leaf, from_parent.epoch)?
 
-    // With L free, P's wave runs through S under one epoch.
     let whole = match cut_group_with(
         mut parent_db,
         c,
@@ -793,9 +761,6 @@ fn cut_group_busy_across_roots_and_sub_hubs(r: Random) -> Result[(), store.Error
     assert(option.is_some(map.get(leaf.cut_snapshots, whole.epoch)))
     assert(option.is_none(option.unwrap(cut_owner_row(mut sub_db)?).open))
 
-    // A marker and a message of root X reaching MX while MX holds root Y's wave are
-    // post-cut for X at their sender, so MX never joins X afterwards and X's cut cannot
-    // count the 10 both in SX's sent state and in MX's.
     let mut sx = hl_member(c, r, b"SX", 50u64, list.new(), hl_one(b"MX", Ordered))?
     let mut mx = hl_member(c, r, b"MX", 0u64, hl_one(b"SX", Ordered), list.new())?
     let y = hl_req(hl_owner(11u8), 1u64, 5000u64)
@@ -825,12 +790,10 @@ fn cut_group_busy_across_roots_and_sub_hubs(r: Random) -> Result[(), store.Error
     Ok(())
 }
 
-// Law 4 (§9.5 `C1`).
 @test
 fn cut_group_c1_recovery_cas_and_member_deadline(r: Random) -> Result[(), store.Error] waits {
     let (c, take _hand) = provide.clock(1000000u64, 1000000u64)
 
-    // Owner recovery under its own tenure abandons the uninstalled wave, keeps the counter.
     let mut o = cut_law_owner_db(c, r)?
     let own = cut_owner_id(o)
     let e5 = CutEpoch(owner_id: own, counter: 5u64)
@@ -896,7 +859,6 @@ fn cut_group_c1_recovery_cas_and_member_deadline(r: Random) -> Result[(), store.
     }
     assert(cut_epoch_same(next.epoch, CutEpoch(owner_id: own, counter: 6u64)))
 
-    // A row of another tenure (a fork's copy) is never recovered; a fresh tenure starts.
     let mut o3 = cut_law_owner_db(c, r)?
     hl_forge_owner(
         mut o3,
@@ -944,7 +906,6 @@ fn cut_group_c1_recovery_cas_and_member_deadline(r: Random) -> Result[(), store.
     assert(fresh.epoch.owner_id == cut_owner_id(o3))
     assert(option.unwrap(cut_owner_row(mut o3)?).owner_id == cut_owner_id(o3))
 
-    // CAS: seal, install and clear each apply only to the open wave they expect.
     let mut o4 = cut_law_owner_db(c, r)?
     let own4 = cut_owner_id(o4)
     let e3 = CutEpoch(owner_id: own4, counter: 3u64)
@@ -1005,8 +966,6 @@ fn cut_group_c1_recovery_cas_and_member_deadline(r: Random) -> Result[(), store.
         },
     )
 
-    // Member restart: a new execution over the same Store, on a clock that restarted
-    // lower, abandons the open wave and keeps its watermark.
     let mut before = hl_member(c, r, b"R", 3u64, hl_one(b"P", Ordered), list.new())?
     let w3 = hl_req(hl_owner(4u8), 3u64, 10000u64)
     assert(hl_ask(mut before, w3) == HL_WAITING)
@@ -1029,8 +988,6 @@ fn cut_group_c1_recovery_cas_and_member_deadline(r: Random) -> Result[(), store.
     assert(option.is_none(hl_open_epoch(after)?))
     assert(hl_ask(mut after, w3) == HL_ABANDONED)
 
-    // Member deadline from this execution's monotonic clock: another root is Busy until
-    // the open wave's deadline passes, then that wave is abandoned and stays fenced.
     let w4 = hl_req(hl_owner(4u8), 4u64, 100u64)
     assert(hl_ask(mut after, w4) == HL_WAITING)
     let other = hl_req(hl_owner(6u8), 1u64, 10000u64)
@@ -1050,7 +1007,6 @@ fn hl_cut_slot_entry(
     Ok(SlotAbandonAck)
 }
 
-// Law 5 (§9.5 `C3`).
 @test
 fn cut_group_c3_inflight_full_refuses_cut_not_message(r: Random) -> Result[(), store.Error] waits {
     let (c, take _hand) = provide.clock(1000000u64, 1000000u64)
@@ -1063,7 +1019,6 @@ fn cut_group_c3_inflight_full_refuses_cut_not_message(r: Random) -> Result[(), s
     let mut q_ab: List[CutLawWireItem] = list.new()
     let mut delivered = 0u64
 
-    // Two held 40,000-byte messages: together the answer would pass 64 KiB.
     for _ in 0u64 .. 2u64 {
         list.push(
             mut q_ab,
@@ -1127,7 +1082,6 @@ fn cut_group_c3_inflight_full_refuses_cut_not_message(r: Random) -> Result[(), s
     assert(delivered == 80000u64)
     assert(option.is_none(option.unwrap(cut_owner_row(mut owner_db)?).open))
 
-    // One held 40,000-byte message fits and is recorded exactly once.
     list.push(mut q_ab, WireApp(result.unwrap(cut_member_send(member_a, hl_big(40000u64, 4u8)))))
     let fits = match cut_group_with(
         mut owner_db,
@@ -1186,7 +1140,6 @@ fn cut_group_c3_inflight_full_refuses_cut_not_message(r: Random) -> Result[(), s
     }
     assert(recorded == 40000u64)
 
-    // The bound covers the whole encoded answer, a sub-hub's nested cut included.
     let at = store.Position(store: store.identity(member_a.db), branch: 0u32, version: 1u64)
     assert(
         hl_answer_code(cut_slot_bounded(SlotLeaf(hl_shard_with(b"A", at, hl_big(70000u64, 5u8)))))
@@ -1219,8 +1172,6 @@ fn cut_group_c3_inflight_full_refuses_cut_not_message(r: Random) -> Result[(), s
     )
     assert(hl_answer_code(combined) == HL_INFLIGHT_FULL)
 
-    // The registered `cut` slot carries the 40,000-byte answer the member accepted, and
-    // an answer past the slot's Hub reply bound is the typed refusal, never `Failed`.
     let (_, take registered, _, _, _) = hub_law_setup(c, r)?
     let mut reg = take registered
     result.unwrap(register_cut_slot(mut reg, hl_cut_slot_entry))

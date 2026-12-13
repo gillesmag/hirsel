@@ -1,9 +1,3 @@
-// fixture_via_unrecovered (RUNNER-SPEC §12.3, H5): the fixture calls an entry an access module
-// registers through `transact_via_unrecovered`, as a live client does. The module's adapter turns
-// the runner's Caller into its own proof (`Scope`), so the body sees only the proof, and the
-// proof's scope is the Caller the session's binding named. Credential [b] binds Caller(2, [b]).
-// Expected values are hand-derived from `claim`: row k holds its claimant's subject byte, and a
-// claim by another subject is refused with 3 and changes nothing.
 type Scope: send {
     who: runner.Caller
 }
@@ -13,7 +7,6 @@ type Claimed: codec + send {
     scope: runner.Caller
 }
 
-// The one place a Scope is made: the adapter the registration names.
 fn scope_adapter[A, R, E](
     mut tx: store.Tx,
     h: Hd,
@@ -24,7 +17,6 @@ fn scope_adapter[A, R, E](
     (code.callable(f))(mut tx, h, Scope(who: clone(c)), take a)
 }
 
-// Claims row k for the proof's subject, or refuses (3) a row another subject holds.
 fn claim(mut tx: store.Tx, h: Hd, p: Scope, take k: u64) -> Result[Claimed, u32] {
     if p.who.issuer != 2u8 || list.len(p.who.subject) != 1u64 {
         return Error(2u32)
@@ -41,7 +33,6 @@ fn claim(mut tx: store.Tx, h: Hd, p: Scope, take k: u64) -> Result[Claimed, u32]
     }
 }
 
-// The oracle's read: row k as the Store holds it, or 4 when it has none.
 fn held_row(mut tx: store.Tx, h: Hd, author: runner.Caller, take k: u64) -> Result[u64, u32] {
     match store.fetch(tx, h.t, k) {
         Ok(Some(v)) => Ok(v),
@@ -63,7 +54,6 @@ fn one_byte_caller(
 
 type ClaimBody = StaticFn[fn(mut store.Tx, Hd, Scope, take u64) -> Result[Claimed, u32]]
 
-// The adapter at claim's types: the run a client names the entry by.
 fn claim_run() -> fn(mut store.Tx, Hd, runner.Caller, take u64, ClaimBody) -> Result[Claimed, u32] {
     scope_adapter
 }
@@ -102,7 +92,6 @@ fn claim_answer(a: fixture.Answer[Result[Claimed, u32]]) -> Result[Claimed, u32]
     }
 }
 
-// Row k as the Store holds it, read by a recovered call; 0 when the read did not commit.
 fn held_of(mut c: fixture.Client, k: u64) -> u64 waits {
     let read = fixture.transact_entry(held_row)
     match result.unwrap(fixture.call(mut c, read, k, 2000u32)).answer {
@@ -111,8 +100,6 @@ fn held_of(mut c: fixture.Client, k: u64) -> u64 waits {
     }
 }
 
-/// bug: `runner.fixture` answers an entry registered through `transact_via_unrecovered` with `NoEntry`, or reaches its body with a scope other than the session's bound Caller, so a law cannot drive a scoped-proof body through the fixture.
-/// oracle: hand-derived from `claim` and the one-byte binding: client [2]'s claim of row 5 returns value 2 with scope Caller(2, [2]) and the Store then holds 5 = 2; client [3]'s claim of row 5 is refused (3) and leaves 5 = 2, and its claim of row 6 returns scope Caller(2, [3]).
 @test
 fn fixture_via_unrecovered(
     clock: Clock,
@@ -168,7 +155,6 @@ fn fixture_via_unrecovered(
     Ok(())
 }
 
-// An available row stores twice the number of items left. Its low bit marks a live lease.
 type QueueOp: codec + send = Load(u64, u64) | Claim(u64) | Complete(u64, u64)
 
 type QueueReply: codec + key + send = Done | Work(u64) | Idle
@@ -260,8 +246,6 @@ fn queue_expect(
     }
 }
 
-/// bug: A Directory session stops receiving Outcomes when a Claim immediately follows Complete.
-/// oracle: Each lease counts down once, Complete acknowledges that lease and the first Claim after the last Complete returns Idle within its deadline.
 @test
 fn directory_claim_complete_rounds(
     parent: Dir,

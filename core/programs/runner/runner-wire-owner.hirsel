@@ -1,4 +1,3 @@
-// What a seated session's row is opened from.
 type WireOwner[C: send]: send {
     source: Ip,
     credential: Option[Bytes],
@@ -13,20 +12,15 @@ type WireOwner[C: send]: send {
     managed: Option[OwnerControl],
     port: RowPort,
     to: WirePort,
-    // Messages the Front may send before the row has handled one.
     read_window: u64,
 }
 
-// A framed session's place on the Front link: its Front session and the link's ordered
-// output, which takes its Bound, Credit, units and Close.
 type FrontPort: send {
     session: u64,
     output: Sender[Bytes],
     generation: u64,
 }
 
-// One more inbound message may reach the row; the Front learns of it when the row next
-// waits.
 fn wire_grant_read[C: send](mut st: WireRow[C]) -> () {
     if st.transport.read_have == 0u64 {
         st
@@ -39,10 +33,8 @@ fn wire_grant_read[C: send](mut st: WireRow[C]) -> () {
     st.transport.read_have += 1u64
 }
 
-// What a run of a row left: it waits for its next event or deadline, or it ended.
 type RowRun = Waiting | OtherRowReady | Finished(Result[(), std.wsock.Error])
 
-// Opens a seated session's row. Error(e) is its result when it ends before its first event.
 fn wire_row_open[C: send](
     take x: WireOwner[C],
     id: u64,
@@ -148,8 +140,6 @@ fn wire_row_open[C: send](
     Ok(take st)
 }
 
-// A whole message the Front decoded for this session: charged and decoded against the
-// ledger, then the row's next event. A Window message is taken by the ledger alone.
 fn wire_row_message[C: send](
     mut transport: WireTransport,
     retained: WireRetainedProgress,
@@ -206,7 +196,6 @@ fn wire_row_message[C: send](
     }
 }
 
-// A Ping (9) or Pong (10) the Front decoded: either answers a probe, a Ping is answered.
 fn wire_row_signal(
     mut transport: WireTransport,
     kind: u8,
@@ -238,12 +227,10 @@ fn wire_transport_read_over(mut transport: WireTransport, why: CloseCause, code:
     deque.push_back(mut transport.mail, wire_event(ReadClosed(why, wire_close_control(code))))
 }
 
-// The read side ends: the row closes with `code`, and later messages are dropped.
 fn wire_row_read_over[C: send, W, T](mut st: WireRowWithWork[C, W, T], why: CloseCause, code: u16) {
     wire_transport_read_over(mut st.transport, why, code)
 }
 
-// Tells the Front of the read credit the row gained since it last waited.
 fn wire_row_credit[C: send](mut st: WireRow[C]) waits {
     if st.transport.read_over || st.transport.read_lent >= st.transport.read_have {
         return
@@ -338,7 +325,6 @@ fn wire_row_turn[C: send](
                     wire_grant_read(mut row);
                     continue
                 }
-                // Taking a client frame is the session's last admission point.
                 if wire_auth_lapsed(mut row) {
                     wire_grant_read(mut row)
                     let refused: Option[Frame] = None
@@ -667,7 +653,6 @@ fn wire_row_turn[C: send](
                 }
                 match take answer {
                     Some(take f) => Some(take f),
-                    // The head ended or its Store failed: the session cannot answer.
                     None => {
                         wire_owner_refuse(mut row, 1013u16)
                         None
@@ -679,7 +664,6 @@ fn wire_row_turn[C: send](
                 Again => continue,
                 Stop(take r) => break take r
             },
-            // The Front wrote the session's one unit.
             Sent => {
                 if std.stream_watch.guarded(row.turn.binding.auth_guard) {
                     row.turn.binding.auth_watch = Some(std.stream_watch.polled())
@@ -713,7 +697,6 @@ fn wire_row_turn[C: send](
                             row.work.state.writes.sending_reader_reset = false
                             wire_owner_refuse(mut row, 1000u16)
                         }
-                        // Its answer is not read: it runs in the poll's isolate.
                         deque.push_back(mut row.turn.requests.queued, QOther(WSent))
                     },
                     None => {},
@@ -733,7 +716,6 @@ fn wire_row_turn[C: send](
                 Again => continue,
                 Stop(take r) => break take r
             },
-            // The Front ended the session; nothing more can be read or written.
             FrontGone(_) => {
                 row.transport.read_closed = true
                 row.transport.write_closed = true
@@ -744,8 +726,6 @@ fn wire_row_turn[C: send](
                 wire_owner_refuse(mut row, 1012u16)
                 None
             },
-            // A quiet session answered as at Hello is rebound; any other drains its jobs and
-            // closes 1012 (RUNNER-SPEC §6 "Resident switch").
             RenewWire(generation) => {
                 let renewed = wire_owner_renew(mut row, mut shared, generation)
                 match renewed {
@@ -774,7 +754,6 @@ fn wire_row_turn[C: send](
                 }
             }
         }
-        // The event's queued inputs, its flush and the service's poll share one isolate.
         let polled = wire_owner_poll(mut row, mut frame)
         row.turn.requests.flush_open = false
         if list.len(row.turn.requests.flush_posts) != 0u64 {
@@ -794,7 +773,6 @@ fn wire_row_turn[C: send](
     Finished(take result)
 }
 
-// The row's end: its rooms and service finish. Returns the sends its work abandoned.
 // A row that ends before it wrote its Close tells the Front with code 0, so the Front
 // ends the connection now and never waits out the close deadline for a gone session.
 fn wire_row_end[C: send](take row: WireRow[C]) -> u64 waits {
@@ -824,7 +802,6 @@ fn wire_row_end[C: send](take row: WireRow[C]) -> u64 waits {
     abandoned
 }
 
-// Offer held work again after each event or a millisecond without an event.
 fn wire_owner_post[C: send](mut st: WireRow[C]) {
     st.transport.post_retry = None
     match wire_post(mut st.work, st.turn.turn_route.to) {
@@ -855,10 +832,6 @@ fn wire_owner_join[C: send](mut st: WireRow[C]) waits {
     let _ = wire_owner_step(mut st, WPoll(false))
 }
 
-// The session's service step, in a bounded isolate (RUNNER-SPEC §3): the step takes the
-// service and the session's work, which come back with its answer. A step that fails
-// takes both with it. The session keeps fresh, empty work, its later steps do nothing, and
-// it closes 1011; the Place, its ledger and its other sessions do not see the failure.
 fn wire_owner_step[C: send](
     mut st: WireRow[C],
     take input: ServiceInput,
@@ -869,12 +842,8 @@ fn wire_owner_step[C: send](
     }
 }
 
-// An input a step runs before its own: a drained client frame, whose answer the session
-// queues, or an input whose answer the row does not read.
 type WireQueued: send = QClient(Frame, u64, Deque[CreditParts]) | QOther(ServiceInput)
 
-// What a step gave the row: the check's refusal, the step's answer, an input it did not
-// step, and the poll's answer when it polled.
 type WireJobDone {
     checked: Option[u16],
     answer: Result[Option[Frame], u16],
@@ -882,11 +851,6 @@ type WireJobDone {
     polled: Option[Result[Option[Frame], u16]],
 }
 
-// The service's user code for one job, all in one bounded isolate: the queued inputs, each
-// with its check, step, flush and ready; the frame's check (`check`); the step
-// (`stepping`); the subscriptions' flush when the row's event is due one; and, given the
-// row's side of writability (`poll`), the service's poll. Returns None when the service is
-// gone or failed (the session then closes 1011).
 fn wire_owner_job[C: send](
     mut st: WireRow[C],
     take input: Option[ServiceInput],
@@ -941,7 +905,6 @@ fn wire_owner_job[C: send](
             (take after, take spawned),
         ) => Some(wire_owner_stepped(mut st, take after, take spawned)),
         None => {
-            // The batch's frames went with the service: each frees its read credit.
             for _ in 0 .. clients {
                 wire_grant_read(mut st)
             }
@@ -951,8 +914,6 @@ fn wire_owner_job[C: send](
     }
 }
 
-// The row takes a step's results: the service, the work, and each drained frame's read
-// credit and refusal as wire_owner_handled takes a single frame's.
 fn wire_owner_stepped[C: send](
     mut st: WireRow[C],
     take held: Box[WireStepSlot[C]],
@@ -1016,7 +977,6 @@ fn wire_step_ok(answer: Result[Option[Frame], u16]) -> bool noalloc {
     result.is_ok(answer)
 }
 
-// The flush a step owes at its end, if it may.
 fn wire_step_flush[C: send](
     mut service: Box[Service[C]],
     mut work: WireWork,
@@ -1051,8 +1011,6 @@ fn wire_step_job[C: send](
     let mut served_ready = true
     let mut refused: Option[u16] = None
     let mut fault: Option[std.wsock.Error] = None
-    // Drained frames run in arrival order while the service takes input; a refusal or an
-    // answer the output cannot take stops them, as it closes the session.
     while let Some(take next) = deque.pop_front(mut pending) {
         let stepped: Result[Option[Frame], u16] = match take next {
             QClient(take f, at, take parts) => {
@@ -1080,7 +1038,6 @@ fn wire_step_job[C: send](
                         Some(take out),
                     ) => match wire_queue_external(mut work, max_frame, budget, take out, None) {
                         Ok(()) => Ok(None),
-                        // An answer flood refuses 1008, as the event's own answer does (§3).
                         Error(Busy) => Error(1008u16),
                         Error(e) => {
                             fault = Some(e)
@@ -1130,7 +1087,6 @@ fn wire_step_job[C: send](
             wire_step_flush(mut service, mut work, mut posts)
         }
     } else if flush && !flushed {
-        // The event's own flush, before its poll.
         wire_step_flush(mut service, mut work, mut posts)
         flushed = true
     }
@@ -1190,8 +1146,6 @@ fn wire_step_job[C: send](
     (take slot, take tasks)
 }
 
-// Whether the service takes input now, as its last isolate found it. A service a failure
-// took is closing and takes none it could hold.
 fn wire_service_ready[C: send](st: WireRow[C]) -> bool noalloc {
     match st.service {
         Some(_) => st.transport.ready,
@@ -1199,8 +1153,6 @@ fn wire_service_ready[C: send](st: WireRow[C]) -> bool noalloc {
     }
 }
 
-// A service allocation in its bounded isolate. One that fails takes the service, and the
-// session closes 1011 as after a failed step (None).
 fn wire_owner_allocate[C: send](
     mut st: WireRow[C],
     shared: WireShared[C],
@@ -1287,8 +1239,6 @@ fn wire_owner_next[C: send](mut st: WireRow[C]) {
     wire_owner_admission(mut st)
 }
 
-// Admission closes when the session task tells the row of the drain; the deadline cut needs no
-// telling.
 fn wire_owner_admission[C: send](mut st: WireRow[C]) {
     if !st.transport.drain_told {
         return
@@ -1308,15 +1258,12 @@ fn wire_owner_admission[C: send](mut st: WireRow[C]) {
     }
 }
 
-// A decision taken once admission closed waits for the drain's telling, which comes behind
-// any Close the Front sent first; the deadline cut ends the wait.
 fn wire_open_awaits_tell[C: send](row: WireRow[C]) -> bool {
     !row.transport.drain_told
         && wire_admission_closed(row.work, row.turn.turn_route.clock)
         && !wire_cut(row.work, row.turn.turn_route.clock)
 }
 
-// The session's deadlines. One wait covers the earliest; none of them has a task.
 type WireDue =
     DueService(u64)
     | DueHello
@@ -1344,7 +1291,6 @@ fn wire_sooner(
     Some((at, what))
 }
 
-// A closing session keeps only its close deadline and a held batch's next offer.
 fn wire_owner_due[C: send](mut st: WireRow[C]) -> Option[(u64, WireDue)] {
     let mut first: Option[(u64, WireDue)] = None
     if let Some(at) = st.transport.post_retry {
@@ -1407,8 +1353,6 @@ fn wire_owner_due[C: send](mut st: WireRow[C]) -> Option[(u64, WireDue)] {
     first
 }
 
-// Leaves a due deadline's event in the completion slot. A probe that was answered and
-// an expiry the wall clock moved away leave none.
 fn wire_owner_fire[C: send](mut st: WireRow[C], what: WireDue) {
     match what {
         DueService(_) => {},
@@ -1468,7 +1412,6 @@ fn wire_owner_fire[C: send](mut st: WireRow[C], what: WireDue) {
             st.transport.post_retry = None
             st.turn.output.done = Some(box.new(wire_event(HeadRetry)))
         },
-        // A peer silent for the idle time is probed once, then timed out (1001).
         DueIdle => if st.transport.probing {
             wire_row_read_over(mut st, TimedOut, 1001u16)
         } else {
@@ -1511,8 +1454,6 @@ fn wire_owner_deadline[C: send](mut st: WireRow[C], generation: u64) {
     st.turn.output.done = Some(box.new(wire_deadline_notice(mut st.work, generation)))
 }
 
-// Whether the work's cut has passed; the service is then forced and the owner
-// expires.
 fn wire_owner_cut[C: send](mut st: WireRow[C]) -> bool {
     if !wire_cut(st.work, st.turn.turn_route.clock) {
         return false
@@ -1522,14 +1463,12 @@ fn wire_owner_cut[C: send](mut st: WireRow[C]) -> bool {
     true
 }
 
-// The session's service or work failed: it closes 1011, once.
 fn wire_owner_fault[C: send](mut st: WireRow[C]) {
     if !st.transport.closing {
         wire_owner_refuse(mut st, 1011u16)
     }
 }
 
-// Queues a close with this code and starts closing.
 fn wire_owner_refuse[C: send](mut st: WireRow[C], code: u16) {
     if option.is_none(st.turn.binding.auth_close) {
         if code == 4402u16 {
@@ -1542,7 +1481,6 @@ fn wire_owner_refuse[C: send](mut st: WireRow[C], code: u16) {
     st.transport.closing = true
 }
 
-// The service's answer to a frame from the client.
 fn wire_owner_input[C: send](
     mut st: WireRow[C],
     shared: WireShared[C],
@@ -1551,8 +1489,6 @@ fn wire_owner_input[C: send](
     take parts: Deque[CreditParts],
     take backing: Option[WireScratch],
 ) -> WireStep waits {
-    // A plain frame and those queued behind it run in the poll's isolate, each with its
-    // check, step, flush and ready.
     if wire_batchable_frame(given) && wire_service_ready(st) {
         deque.push_back(mut st.turn.requests.queued, QClient(take given, at, take parts))
         wire_owner_drain(mut st)
@@ -1615,9 +1551,6 @@ fn wire_batchable_frame(f: Frame) -> bool noalloc {
     }
 }
 
-// The plain client frames already in the mail behind a plain frame join its batch, in
-// arrival order: up to the next frame of another kind, an event or deadline due first, a
-// lapsed binding, or the take that owes the publisher its drain wake.
 fn wire_owner_drain[C: send](mut st: WireRow[C]) waits {
     if list.len(st.turn.deferred.deferred) != 0u64
         || option.is_some(st.turn.deferred.held)
@@ -1649,7 +1582,6 @@ fn wire_owner_drain[C: send](mut st: WireRow[C]) waits {
     }
 }
 
-// A client frame's answer, or its refusal: the read credit it frees and the close it sends.
 fn wire_owner_handled[C: send](
     mut st: WireRow[C],
     take handled: Result[Option[Frame], u16],
@@ -1670,7 +1602,6 @@ fn wire_owner_handled[C: send](
     take outcome
 }
 
-// The service's answer to a publisher notice.
 fn wire_owner_runner[C: send](
     mut st: WireRow[C],
     shared: WireShared[C],
@@ -1709,7 +1640,6 @@ fn wire_owner_runner[C: send](
     take next
 }
 
-// Installs the Hello binding's result and joins the session to the ledger.
 fn wire_owner_hello[C: send](
     mut st: WireRow[C],
     mut shared: WireShared[C],
@@ -1785,7 +1715,6 @@ fn wire_owner_hello[C: send](
     }
 }
 
-// The call's grant backs its decoded input, reply and deadline state.
 fn wire_owner_call[C: send](
     mut st: WireRow[C],
     shared: WireShared[C],
@@ -1890,8 +1819,6 @@ fn wire_owner_read_closed[C: send](
     Go(None)
 }
 
-// After an event: queues its frame, polls the service, and decides the frame to
-// write now, if any.
 fn wire_owner_poll[C: send](
     mut st: WireRow[C],
     mut frame: Option[Frame],
@@ -1916,7 +1843,6 @@ fn wire_owner_poll[C: send](
                 Error(e) => return Error(e),
             }
         }
-        // The output's own side of writability is the step's: its queued frames come first.
         let open = wire_ready(st.transport.busy)
             && !st.transport.write_closed
             && option.is_none(st.turn.output.control)
@@ -1961,7 +1887,6 @@ fn wire_owner_send[C: send](
     take outgoing: Option[Frame],
 ) -> WireStep waits {
     let mut data_frame: Option[(Bytes, bool, Option[u64], Option[Arc[CreditUpdate]])] = None
-    // Outbound delivery is the second check: nothing reaches the client past expiry.
     let _ = wire_auth_lapsed(mut st)
     if wire_ready(st.transport.busy)
         && !st.transport.write_closed
@@ -2060,9 +1985,6 @@ fn wire_owner_send[C: send](
         if let Some(take owed) = replace(mut st.turn.output.control, None) {
             st.turn.output.room_pass = None
             let RowControl(op, payload: take b) = take owed
-            // A Close goes to the transport: the Front writes the frame and holds the
-            // connection for the peer's answer; a link closes its half after the units
-            // owed before it.
             if op == 8u8 {
                 // An empty Close (the echo of one) stays empty: 1005 tells the Front so.
                 let mut code = 1005u16
@@ -2078,7 +2000,6 @@ fn wire_owner_send[C: send](
                 }
                 return Again
             }
-            // A link has no Ping or Pong.
             let mut encoded: Bytes = list.new()
             match st.turn.framing {
                 WsFraming(

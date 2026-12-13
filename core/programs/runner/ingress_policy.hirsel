@@ -1,4 +1,3 @@
-/// The one request field a trusted peer uses to name the source.
 pub type SourceHeader: send = ForwardedFor | FlyClientIp
 
 // Only a trusted peer can name a request's source. `pre_head_max` bounds trusted sockets
@@ -68,7 +67,6 @@ fn literal(b: Bytes) -> Option[Ip] noalloc {
     Some(std.net.unmap_v4(ip))
 }
 
-/// Tests the ingress prefixes against the peer and its IPv4-mapped equivalent.
 pub fn trusted(peer: Ip, ingress: List[std.net.Prefix]) -> bool noalloc {
     for p in ingress {
         if std.net.contains(p, peer) || std.net.contains(p, std.net.unmap_v4(peer)) {
@@ -103,7 +101,6 @@ fn forwarded_source(b: Bytes, h: std.http1.Head, header: SourceHeader) -> Result
     }
 }
 
-/// Source key from a head the caller has already parsed. Error is HTTP 400.
 pub fn source_for_head(
     b: Bytes,
     h: std.http1.Head,
@@ -118,10 +115,6 @@ pub fn source_for_head(
     }
 }
 
-/// Source key for a complete HTTP request. Trusted ingress must supply one
-/// canonical literal in the selected field; other peers' fields are ignored. Error is HTTP 400.
-/// O(head + ingress prefixes), no allocation.
-/// Ex: `ingress_policy.source(b, peer, ingress, FlyClientIp)`.
 pub fn source(
     b: Bytes,
     peer: Ip,

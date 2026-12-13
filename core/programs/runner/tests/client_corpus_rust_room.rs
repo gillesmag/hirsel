@@ -1,4 +1,3 @@
-// The Room cases of the Rust conformance driver, against the in-memory peer.
 use super::*;
 
 pub fn room_image(image: &Json, sub: u32) -> Frame {
@@ -57,7 +56,6 @@ pub fn grant_bytes(name: &Json) -> Vec<u8> {
     vec![tag as u8, 0, 0, 0]
 }
 
-/// Opens a Room subscription with handle 90 and returns its wire ID.
 pub fn room_subscribe(peer: &mut Peer, want: &Want) -> Law<u32> {
     peer.open()?;
     peer.host(HostCommand::Subscribe(90, want.clone(), Vec::new()))?;
@@ -131,8 +129,6 @@ pub fn empty_update() -> RoomUpdate {
     }
 }
 
-/// RUNNER-SPEC section 4 "Send credit": the Runner closes a session with 1002 for a `Send` it
-/// holds no credit for, so the kernel writes one only while its count is below the newest total.
 pub fn room_send_credit() -> Law {
     let (want, place) = room_place();
     let mut peer = Peer::new(place);
@@ -150,7 +146,6 @@ pub fn room_send_credit() -> Law {
     require(!send(&mut peer, 1) && sent(&peer).is_empty(), "Send before any credit was written")?;
     peer.received(Frame::SendCredit(1))?;
     require(send(&mut peer, 2) && !send(&mut peer, 3), "one credit did not carry exactly one Send")?;
-    // A total the kernel has already seen, or an older one, returns nothing.
     peer.received(Frame::SendCredit(1))?;
     peer.received(Frame::SendCredit(0))?;
     require(!send(&mut peer, 4), "a repeated total carried a Send")?;
@@ -197,7 +192,6 @@ pub fn room_full(file: &Path) -> Law {
             _ => return Err(reason.to_owned()),
         }
     }
-    // Complete and subsequent Delta retain both snapshot values and message order.
     let mut peer = Peer::new(place);
     let wire = room_subscribe(&mut peer, &want)?;
     let caller = Caller { issuer: 2, subject: vec![1] };

@@ -1,4 +1,3 @@
-// Module runner (package store): the entries of a place (RUNNER-SPEC v2.10).
 // Room and Bad mirror Capacity and DecodeError, which are not codec (OWN-4).
 pub type Room: codec + shareable + send {
     requested: u64,
@@ -34,7 +33,7 @@ pub type Outcome: codec + shareable + send =
     | Abandoned
     | InDoubt
 
-// RUNNER-SPEC §3. Declared variant order fixes the u32 wire tags, Hello 0 to Live 11.
+// Declared variant order fixes the u32 wire tags (Hello = 0 through Live = 11).
 pub type Want: codec + send {
     identity: Bytes,
     args_fp: u64,
@@ -104,8 +103,6 @@ pub type Step: send = Recovering | Activating | Publishing | Listening(Addr)
 
 pub type Phase: send = Starting(Step) | Ready | Draining | Paused
 
-// A hosted Place reports the Store's identity and its `PlaceRead` image in `PlaceReady`.
-// An in-process launcher reads both here; `read` is empty until the Store is activated.
 pub type Status: shareable + send {
     phase: Phase,
     digest: Bytes,
@@ -127,8 +124,6 @@ pub type Stop: codec + send {
     grace_ms: u64
 }
 
-// A serving objects@1 place (RUNNER-SPEC v2.50): its setup and the serving-only
-// arguments, the binding and the mints, which `serve` supplies through `place_config`.
 pub type PlaceConfig[G: send, H: shareable + inert + send, S: send, A: send]: send {
     startup: Option[ServingStartup],
     backing: Backing,
@@ -138,30 +133,24 @@ pub type PlaceConfig[G: send, H: shareable + inert + send, S: send, A: send]: se
     n_place: u64,
     schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
     session: WireConfig,
-    /// Maximum admitted session rows, including pending handshakes and disconnect cleanup. Pending obligations retain their admission slots.
     max_sessions: u64,
     proxies: List[std.net.Prefix],
     publisher_bytes: Option[u64],
-    /// Selects the generation's Front ingress. The Front takes the TCP listener or admits local opens. Both reach the Place over one multiplexed connection.
     listen: Listen,
     net: Net,
     tasks: Tasks,
     clock: Clock,
     random: Random,
-    /// The Place's telemetry sink; the Runner reaches the same points with or without a reader.
     telemetry: Telemetry,
     stop: Stop,
     wire: Option[Wire[G]],
     grants: Option[Grants[G, H, S]],
     triggers: Option[TriggerConfig],
     idle: Option[u64],
-    /// App HTTP routes on the Place's own listener. None serves only the Wire.
     http: Option[PlaceHttp[G, H, A]],
-    /// Room handles for the Place's own tasks (RUNNER-SPEC §4 "In-process members").
     members: Option[LocalMembers[G, H]],
 }
 
-// A granted attempt takes its G from the place's `Grants.attempt` mint.
 pub type TriggerConfig: shareable + send {
     entries: triggers.Entries,
     author: Caller,
@@ -187,7 +176,6 @@ fn capacity_room(c: Capacity) -> Room {
     Room(requested: c.requested, available: c.available)
 }
 
-// RUNNER-SPEC §1.1's fixed Bad.kind table.
 fn bad(e: std.codec.DecodeError) -> Bad {
     match e {
         Truncated(at) => Bad(kind: 0u32, at: at),
@@ -200,7 +188,7 @@ fn bad(e: std.codec.DecodeError) -> Bad {
     }
 }
 
-// RUNNER-SPEC v2.10 §1.1: fixed wire kinds, independent of core ordinals.
+// Fixed wire kinds, independent of core ordinals.
 fn raised(cs: Causes) -> u32 {
     for c in cs {
         return match c.kind {
@@ -230,9 +218,6 @@ fn encoded[R](cr: std.codec.Codec[R], r: R, reply_max: u64) -> Outcome {
     }
 }
 
-// The compute adapter: decode A, call f and encode R, all inside `bound bytes n` and
-// `isolate`. A budget the place cannot grant is Refused(Budget); exhaustion after entry
-// is Failed(OutOfBytes); a fault is Failed(Raised).
 fn adapt_compute[A, R](
     f: StaticFn[fn(take A) -> Result[R, Capacity]],
     ca: std.codec.Codec[A],
@@ -403,8 +388,6 @@ pub fn activation_version(db: store.Db) -> Result[u64, store.Error] waits {
     Ok(version)
 }
 
-// The scan validates every release. Retain the last decoded row so a starting
-// head can verify its binding and report that same activation under the lock.
 fn latest_release(db: store.Db) -> Result[(u64, ReleaseRecord), store.Error] waits {
     let codec: std.codec.Codec[ReleaseRecord] = std.codec.of()
     let table = store.system_table(db, "hirsel.runner.releases", std.codec.key_u64(), codec)?
@@ -422,8 +405,6 @@ fn latest_release(db: store.Db) -> Result[(u64, ReleaseRecord), store.Error] wai
 
 pub type MainError: send = Usage(Exit) | Start(StartError)
 
-// The first branch precedes the caller's ordinary serve callback, including its
-// store open, listener and every capability use. No n_place runtime argument.
 pub fn launch_server[G: send, H: shareable + inert + send](
     _a: Args,
     clock: Clock,
@@ -446,8 +427,6 @@ fn launch_with[G: send, H: shareable + inert + send](
     describe_launch(launch, place, schema)
 }
 
-// A compute call in the caller's task, under the entry's n. A key that names no compute
-// entry is NoEntry.
 pub fn call[G: send, H: shareable + inert + send](
     r: Registry[G, H],
     key: Bytes,
@@ -459,8 +438,6 @@ pub fn call[G: send, H: shareable + inert + send](
     }
 }
 
-// A granted call: a task under the entry's `bytes n` holding g. A key that names no
-// granted entry is NoEntry; a task the place cannot grant is Budget.
 pub fn start[G: send, H: shareable + inert + send](
     r: Registry[G, H],
     tasks: Tasks,
@@ -488,13 +465,6 @@ pub fn finish(take t: Task[Outcome]) -> Outcome waits {
     }
 }
 
-// ---- P2: the head (H1-H4) and its gate (V3, V4).
-// A request at the head. The session computed its digest at ingress (store.request_digest
-// over the requested key and the exact argument bytes, v2.11.3) and never takes one from a
-// client.
-// One session's requests, in order, as one message. `to` names the session's port once for
-// the batch; a request carries none. An HTTP relay's batch has no port: its call names its
-// own recipient.
 pub opaque type Requests: send {
     to: Option[WirePort],
     items: List[HeadIn]
@@ -515,7 +485,6 @@ type LocalRequest: send {
     lease: Latest[HeadLife],
     identity: Latest[OwnerNumber],
     seed: Option[Arc[OwnerNumber]],
-    // A service call's admitting activation: the head refuses it once another serves.
     activation: Option[u64],
 }
 
@@ -543,7 +512,6 @@ type Recipient: send {
     to: WirePort
 }
 
-// An answer the head owes, named by its session's owner number.
 type CallAnswer: send =
     CallAnswer(u64, DeliveryRow)
     | RelayAnswer(RelayDone)
@@ -554,18 +522,12 @@ type Replies: send {
     rows: List[DeliveryRow]
 }
 
-// A durable release advances the round (V4). A commitless release carries
-// answers at the current round (V3). A registry with queries needs its image.
 pub opaque type Release: send {
     version: Option[u64],
     snapshot: Option[store.Snapshot],
     owed: Owed
 }
 
-// The publisher's one inbox (v2.12, ruled 2026-11-17: one mailbox per actor). The head's
-// Releases, a session's join, its Subscribes and Unsubscribes, its leaving and the head's
-// last word arrive here in send order, so a Subscribe is ordered against every Release (G3)
-// without selection, which v1 lacks.
 pub opaque type PubIn: send =
     Released(Release)
     | RelayJoined(List[Option[RelayTell]])
@@ -587,8 +549,6 @@ pub opaque type PubIn: send =
     | CrossProgress(u64, bool)
     | SetCrossServe(core.Client[HeadToServe])
 
-// v2.19 (§3 "The release check"): `latest` is the newest commit that hit a read set of the
-// session, and `prior` the value `latest` had before it.
 pub type Fence = std.http.ReleaseFence
 
 // The round register's value R: the newest version whose fences are all published.
@@ -597,13 +557,8 @@ type RoundAt = std.http.ReleaseRound
 
 const ROUND_HALTED: u64 = 18446744073709551615u64
 
-// The publisher's `PubIn` capacity in an operated place (§3 queue table: 64 in the reference
-// server). A full `PubIn` ends an owner's Join or Subscribe with Refused(Overloaded).
 const PUBLISHER_INBOX: u64 = 64u64
 
-// The publisher's inbox, both ends, and the place's round register with its reserved Arcs.
-// `post` gives each session a sender; place_head then takes the mailbox whole, its head
-// sending Releases on the same channel.
 pub opaque type Mailbox: send {
     to: PublisherPost,
     from: PublisherInbox,
@@ -632,7 +587,6 @@ resource type RoundRegister: send {
     }
 }
 
-// `Halt`: the publisher stops on the head's word, and R stays where it is.
 fn round_disarm(take rounds: RoundRegister) {
     let RoundRegister(
         round: _,
@@ -677,9 +631,6 @@ fn mailbox_with_posted(
     Ok(Mailbox(to: take to, from: take from, rounds: take rounds))
 }
 
-// A session's fence root and the Arcs its fence step publishes from: the current one (the
-// publisher's own share) and two spares. Its writer holds at most one share at a time, so
-// one spare is always unshared.
 type FenceSet: send {
     root: Latest[Fence],
     current: Arc[Fence],
@@ -687,7 +638,6 @@ type FenceSet: send {
     b: Arc[Fence]
 }
 
-// A join reserves two fence spares and ensures the round has room for its writer.
 fn fence_reserve(
     mut rounds: RoundRegister,
     take root: Latest[Fence],
@@ -702,9 +652,6 @@ fn fence_reserve(
     Ok(FenceSet(root: take root, current: take current, a: take a, b: take b))
 }
 
-// Publishes Fence{prior: the current latest, latest: b} from an unshared spare, the old
-// current becoming that spare. A fence already at b is left. False only if no spare is
-// unshared and no Arc can be made.
 fn fence_advance(mut fences: FenceSet, b: u64) -> bool {
     let prior = fences.current.latest
     if prior >= b {
@@ -740,9 +687,6 @@ fn fence_advance(mut fences: FenceSet, b: u64) -> bool {
     true
 }
 
-// Publishes R = at from an unshared spare, the old current becoming that spare, and frees
-// spares beyond one per joined session plus one, keeping every shared spare and one unshared
-// one.
 fn round_advance(mut rounds: RoundRegister, at: u64, live: u64) -> bool {
     let mut chosen: Option[u64] = None
     let mut i = 0u64
@@ -797,7 +741,6 @@ pub fn post(m: Mailbox) -> PublisherPost {
     share_post(m.to)
 }
 
-// A stream's worker, from its commit until the gate releases its group.
 type Worker: send {
     p: u64,
     digest: store.RequestDigest,
@@ -825,11 +768,7 @@ type Head[G: send, H: shareable + inert + send] {
     waiting: List[Waiting],
     group: List[GroupReply],
     last: Option[store.Ticket],
-    // Closed groups waiting for their own sync, oldest first, and the commitless
-    // Releases that arrived behind them (V3 FIFO). Their workers stay in `busy`.
     held: List[Held],
-    // Sync notices reach the inbox as SyncWake, so the head runs later work while
-    // a group's sync is outstanding; without them each group waits at its close.
     wakes: bool,
     minted: u64,
     ports: HeadPorts,
@@ -837,8 +776,6 @@ type Head[G: send, H: shareable + inert + send] {
     // head commits nothing more and the place ends with OpenError.PublisherStopped.
     cut: bool,
     trigger_drive: Option[Box[TriggerDrive[G]]],
-    // Admitted served calls whose attempt latched a Cold miss, oldest first
-    // (STORE-SPEC §13.3a). Their streams count as running.
     parked: List[ParkedCall],
     recovery: Option[Box[RecoverClaims]],
     session: Option[Bytes],
@@ -847,9 +784,6 @@ type Head[G: send, H: shareable + inert + send] {
     tel: HeadTelemetry,
 }
 
-// H1: a request for its stream's worker position joins the waiters if its digest equals the
-// worker's, and is otherwise answered Refused(RequestMismatch) as V3 without running (v2.11.3);
-// another position waits.
 fn route_admission[G: send, H: shareable + inert + send](
     mut hd: Head[G, H],
     take q: Request,
@@ -919,7 +853,6 @@ fn route_admission[G: send, H: shareable + inert + send](
     }
 }
 
-// The first unparked waiting request whose stream has no worker starts.
 fn next_waiting[G: send, H: shareable + inert + send](
     mut hd: Head[G, H],
     drain: Option[HeadDrain],
@@ -1003,7 +936,6 @@ fn duplicate_reply[G: send, H: shareable + inert + send](
         Ok(take value) => take value,
         _ => fail("runner: a stored reply does not decode"),
     }
-    // A duplicate gets its saved reply as it was committed (ruling 73 as amended).
     publish_commitless(mut hd, take q, take outcome, true)
 }
 
@@ -1014,7 +946,6 @@ type Held =
     | EventSealed(Box[PendingEvent])
     | Loose(Release)
 
-// One try_send to an owner: taken, bounced back by a full inbox, or shut.
 type Offered = Took | Bounced(Notice) | Shut
 
 fn offer(to: WirePort, take e: Notice) -> Offered {
@@ -1025,14 +956,10 @@ fn offer(to: WirePort, take e: Notice) -> Offered {
     }
 }
 
-// One mark per session for the union of this round's read-set hits.
 type Fenced {
     sessions: Map[u64, ()]
 }
 
-// G2 step 3 (§3 "The release check"): publish every fence of round b, then R = b, each from
-// its reservation. A publisher that cannot is stopped, which publishes R = u64::MAX as it is
-// cleaned (RoundRegister), and the head ends the place when its next Release is refused.
 fn fence_round(mut joined: List[Joiner], take fenced: Fenced, b: u64, mut rounds: RoundRegister) {
     fence_before_round(mut joined, take fenced, b, mut rounds, fn() {})
 }
@@ -1109,7 +1036,6 @@ fn reply_bucket(waiting: List[Replies], owner: u64) -> Option[u64] {
     None
 }
 
-// A resubscribed sub's waiting Ended is moot: the new Subscribe's Batch replaces it.
 fn unend(mut ended: List[TerminalUpdate], sub: u32) {
     let mut i = 0u64
     while i < list.len(ended) {
@@ -1121,8 +1047,6 @@ fn unend(mut ended: List[TerminalUpdate], sub: u32) {
     }
 }
 
-// A full inbox bounced this content: a Reset waits and covers it all; otherwise each live sub
-// it named (complete or a row) is due for repair (§3 "Repair") and its Ended subs wait.
 fn overloaded(mut subs: Subscriptions, mut j: Joiner, take o: Owe) {
     let Owe(session: who, body: take body, ..) = take o
     // A token taken before this bounce never counts after it (§3 "Repair").
@@ -1149,11 +1073,6 @@ fn overloaded(mut subs: Subscriptions, mut j: Joiner, take o: Owe) {
     }
 }
 
-// §3 "Repair", before the offers of each pass: every owner's drain token is taken, so a token
-// sent before a bounce never counts after it. A due session that progressed (or has no token
-// channel) reruns each due sub at the base, with its generation and input, into its owe as a
-// complete. Removing the sub drops its old read set: any commit since that read set's run
-// that hit it has fenced the session, and if none did the rerun reads the same keys.
 fn repair[G: send, H: shareable + inert + send](
     mut b: Board[G, H],
     mut joined: List[Joiner],
@@ -1191,8 +1110,6 @@ fn repair[G: send, H: shareable + inert + send](
     }
 }
 
-// v2.22 (§3 "Repair"): the owner holds no `complete` it took and has not sent. A session with
-// no taken register (the HTTP and one-shot sessions) is always caught up.
 fn caught_up(j: Joiner) -> bool {
     match j.taken {
         Some(t) => {
@@ -1218,9 +1135,6 @@ fn joiner(joined: List[Joiner], who: u64) -> Option[u64] {
     None
 }
 
-// v2.14: after every message but Halt, in join order, a marked session whose mark answers
-// Closed has ended, and is retired: its subscriptions, its ledger and mark (in its Joiner)
-// go. The retry pass that follows drops its waiting replies, whose inbox is closed (Shut).
 fn sweep_retiring[T](
     mut subs: Subscriptions,
     mut joined: List[Joiner],
@@ -1322,12 +1236,6 @@ pub fn head_outcome(take received_event: WireEvent) -> Option[KeyedDone] {
     }
 }
 
-// What a session hands its client, before the wire Frame (WIRE-SPEC §3): the Frame's Batch,
-// Ended and Reset with each answered send named by the store's stream key, until R3 gives
-// sessions stream slots. A KeyedBatch at `version` names in `complete` each sub whose whole
-// initial result it carries (F11), and carries the wire's subscription Rows (F10: the
-// data-tree key and the published value at `version`, None for a removal) and KeyedDone
-// rows, one per send answered.
 pub type KeyedDone: send {
     stream: Bytes,
     p: u64,
@@ -1349,16 +1257,12 @@ pub opaque type Tick: send {
     generation: u64
 }
 
-// The wire owner receives publisher answers, subscription content and deadline timers
-// through the same WireEvent inbox as its reader and writer.
 type PublisherEvent: send = Updated(Update) | Expired(Tick)
 
 type HeadLife: shareable + send {
     active: bool
 }
 
-// Only the head assigns a number. The publisher and every subscription join can
-// read the same number, including after a wire Reset replaced its Joiner.
 type OwnerNumber: shareable + send {
     number: u64
 }
@@ -1374,7 +1278,6 @@ resource type HeadLease: send {
         match lease.head {
             LifecycleHead(to) => {
                 // wake-only: the lease publishes dead to live first; note_port sweeps ports whose
-                // live is inactive and next_waiting skips inactive requests
                 let _ = channel.try_send(to, OwnerLeft(latest.read(lease.identity).number))
             },
             CrossHead(port) => {
@@ -1415,8 +1318,6 @@ pub opaque type Notice: send {
     e: PublisherEvent
 }
 
-// v2.14: a marked session's joiner. A failed or cancelled session skipped its own end, so
-// whatever the outcome, the joiner offers the publisher one Drained, never waiting.
 pub fn join_marked[R: send](
     take t: Task[R],
     to_publisher: PublisherPost,
@@ -1433,9 +1334,7 @@ fn slot_key(stream: Bytes, p: u64) -> Bytes {
     k
 }
 
-// The publisher's content for this session: one Batch with its complete subs and rows (G3:
-// a sub's whole initial result in the Batch that names it), then its Ended subs; or a Reset.
-// `dropped` holds the subs whose Unsubscribe met a full PubIn (v2.12 item 3): the publisher
+// `dropped` holds the subs whose Unsubscribe met a full PubIn: the publisher
 // keeps them, and the owner drops their rows and Endeds until a Batch completes the sub's
 // resubscription, an Ended ends it, or a Reset ends them all.
 fn hand(
@@ -1500,7 +1399,6 @@ fn forgive(mut dropped: List[u32], sub: u32) {
     }
 }
 
-// The rows of subs not in `dropped`.
 fn unheard(take rows: List[SubRow], dropped: List[u32]) -> List[SubRow] {
     if list.len(dropped) == 0u64 {
         return take rows
@@ -1566,8 +1464,6 @@ fn drop_cache(mut c: Client, who: u64, sub: u32) {
     }
 }
 
-// The client's side of one owe: versions never decrease (K2); a complete sub starts its cache
-// empty; a row for a sub with no cache is a row before its complete (L17).
 fn apply(mut c: Client, take o: Owe) -> bool {
     let mut seen = false
     let mut i = 0u64
@@ -1629,8 +1525,6 @@ fn first_of(c: Client, who: u64) -> Option[u64] {
     None
 }
 
-// The cache of (who, sub) holds exactly row0 and row1 (keys[1], keys[2]) with these values;
-// None leaves a row out.
 fn holds(
     c: Client,
     keys: List[Bytes],

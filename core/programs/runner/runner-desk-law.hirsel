@@ -1,8 +1,3 @@
-// Served desk laws (RUNNER-SPEC §14.13). Each sends frames through `desk_frame`, which the
-// host-control reader answers `HostDesk` with, to a live `serve_head`. The oracle is the
-// fixture's own rows: `rows` and `few` hold key k with value 7k + 1, `wrapped` holds a
-// stand-in for a wrapped copy of the canary, and `platform.classes` holds the canary itself,
-// as a tenant class's secret does.
 const DESK_LAW_ROWS: u64 = 10000
 
 const DESK_LAW_FEW: u64 = 300
@@ -15,7 +10,6 @@ fn desk_law_canary() -> Bytes {
     take out
 }
 
-// The canary under a fixed mask: what a row may hold of a secret, and not the canary.
 fn desk_law_wrapped() -> Bytes {
     let mut out: Bytes = list.new()
     for byte in desk_law_canary() {
@@ -24,7 +18,6 @@ fn desk_law_wrapped() -> Bytes {
     take out
 }
 
-// Whether `wanted` is a run of bytes in `all`.
 fn desk_law_holds(all: Bytes, wanted: Bytes) -> bool {
     let (n, m) = (list.len(all), list.len(wanted))
     let mut at = 0u64
@@ -64,7 +57,6 @@ fn desk_law_ask(
     desk_frame(to_head, asker, pin, list.slice(sent, 4, list.len(sent)))
 }
 
-// The six requests, each over `source`.
 fn desk_law_requests(source: String) -> List[store.desk_frame.Request] {
     let mut keys: List[Bytes] = list.new()
     list.push(mut keys, desk_law_key(0))
@@ -95,9 +87,6 @@ fn desk_law_requests(source: String) -> List[store.desk_frame.Request] {
     take all
 }
 
-// L-D12 (operator only): every frame from a Caller is refused `Denied` at pin 0. The Place
-// holds at most one pin, so the operator's first frame is answered only when no refused
-// frame took it. A Caller that names the operator's live pin is refused the same way.
 fn desk_law_denied(to_head: Sender[HeadInput]) -> Result[(), String] waits {
     let other = DeskCaller(store.Caller(issuer: 1u8, subject: list.new()))
     for request in desk_law_requests("few") {
@@ -130,10 +119,6 @@ fn desk_law_denied(to_head: Sender[HeadInput]) -> Result[(), String] waits {
     Ok(())
 }
 
-// L-D8 (no secret) and L-D12 (reserved): the operator sends every request over every
-// collection the catalog lists. `platform.classes` is listed with its row count and no
-// schema, and each read of it is refused `Reserved`. Every reply frame and every note,
-// together, hold the wrapped copy and never the canary.
 fn desk_law_secret(to_head: Sender[HeadInput]) -> Result[(), String] waits {
     let note_codec: std.codec.Codec[DeskNote] = std.codec.of()
     let mut seen: Bytes = list.new()
@@ -181,8 +166,6 @@ fn desk_law_secret(to_head: Sender[HeadInput]) -> Result[(), String] waits {
     Ok(())
 }
 
-// Reads all of `source` (keys 0 .. total, in order, each with value 7k + 1) through Page
-// frames of `page` at one pin. Returns how many frames it sent.
 fn desk_law_scan(
     to_head: Sender[HeadInput],
     source: String,
@@ -236,10 +219,6 @@ fn desk_law_scan(
     Ok(cell.get(frames))
 }
 
-// E-L3 (served): whatever the page, in rows or bytes, a scan returns the same rows in the
-// same order. E-L7: under the default bounds a scan of 10,000 rows at the client's page
-// (1,024 rows, 1 MiB) takes at most 11 frames, and 5,000 keys asked GET_KEYS_MAX at a time
-// are answered in 5 frames, each key with its value.
 fn desk_law_pages(to_head: Sender[HeadInput]) -> Result[(), String] waits {
     for (
         rows,
@@ -330,7 +309,6 @@ fn desk_law_drive_pages(take to_head: Sender[HeadInput]) -> Result[(), String] w
     take verdict
 }
 
-// A head over the fixture store under `policy`, served while `drive` sends it frames.
 fn desk_law_served(
     random: Random,
     tasks: Tasks,
@@ -384,7 +362,6 @@ fn desk_law_served(
     if let Committed(_) = wrote {} else {
         fail("the desk law's fixture did not commit")
     }
-    // The Place's own copy of the secret, as a `Secret` grant holds it.
     let _granted = result.unwrap(secret.seal(desk_law_canary(), "verify"))
     let entries: Registry[(), store.Table[u64, u64]] = registry()
     let (to_head, from_head): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(4u64)
@@ -694,7 +671,6 @@ fn drive_dev_timeline(take arg: TimelineDriveArg) -> Result[(), String] waits {
     let v2 = desk_timeline_commit(to_head, key, 2u64, 1u64, desk_timeline_payload(22u8, 64u64))?
     clock.set_wall(mut clk, 12000u64)
     let v3 = desk_timeline_commit(to_head, key, 3u64, 2u64, desk_timeline_payload(33u8, 64u64))?
-    // Historical reads at v1, v2, and wall_ms=2000 see exact pre-update state while latest sees v3.
     let at_v1 = desk_timeline_get_bytes(to_head, DeskVersion(0u32, v1), 1u64)
     let at_v2 = desk_timeline_get_bytes(to_head, DeskVersion(0u32, v2), 1u64)
     let at_latest = desk_timeline_get_bytes(to_head, DeskLatest, 2u64)
@@ -713,7 +689,6 @@ fn drive_dev_timeline(take arg: TimelineDriveArg) -> Result[(), String] waits {
         || !desk_expect_payload(at_latest, Some(desk_timeline_payload(33u8, 64u64))) {
         return Error("dev timeline leaked newer key into older snapshot")
     }
-    // Secret canary and credential-bearing reserved table never leak on historical reads either.
     let (
         _,
         cls_reply,
@@ -761,7 +736,6 @@ fn drive_dev_timeline(take arg: TimelineDriveArg) -> Result[(), String] waits {
     if desk_law_holds(seen, desk_law_canary()) || !desk_law_holds(seen, desk_law_wrapped()) {
         return Error("dev timeline leaked canary or missed wrapped row")
     }
-    // Drive commits past `budget` (4096 B) and assert oldest entries evict + bound holds.
     let mut last_v = v3
     for i in 4 .. 12u64 {
         clock.set_wall(mut clk, 12000u64 + i * 1000u64)
@@ -779,7 +753,6 @@ fn drive_dev_timeline(take arg: TimelineDriveArg) -> Result[(), String] waits {
             return Error("dev timeline exceeded budget: retained \(retained) > \(budget)")
         }
     }
-    // Oldest version v1 and wall_ms 2000 must now be evicted while latest retained version works.
     match desk_timeline_get_bytes(to_head, DeskVersion(0u32, v1), 1u64) {
         Error(Store(name)) if name == "BelowFloor" => (),
         _ => {
@@ -798,7 +771,6 @@ fn drive_dev_timeline(take arg: TimelineDriveArg) -> Result[(), String] waits {
     ) {
         return Error("newest retained dev timeline version did not return its row")
     }
-    // A single commit larger than `budget` leaves retained == 0 <= budget.
     let _ = desk_timeline_commit(to_head, key, 12u64, 999u64, desk_timeline_payload(99u8, 6144u64))?
     let Some((after_entries, after_retained, _)) = desk_timeline_stats(to_head) else {
         return Error("missing timeline stats after oversize commit")

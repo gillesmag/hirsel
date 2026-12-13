@@ -219,8 +219,6 @@ fn slow_budget_reader(steps: u64) -> PublisherReads {
     PublisherReads(changes: store.changes_page, span: take next_row)
 }
 
-// The membership-only commit must fence sub 7 after it ends. A later
-// cover-only commit must still reach sub 8 on the same session.
 fn budget_projection_stop(
     mut db: store.Db,
     h: Qh,
@@ -351,8 +349,6 @@ fn budget_cover_stop(mut db: store.Db, h: Qh, input: BudgetQuery, steps: u64) ->
     let other_key = budget_data_key(input.rows)
     let prior_other = option.unwrap(result.unwrap(store.get(read_handle, base, h.t, other_key)))
     set(mut db, h.t, other_key, prior_other + 1)
-    // The initial image leaves gaps. A delta can insert into those gaps
-    // as well as update the initial rows, while the cover stays fixed.
     let last = other_key - 1
     let mut versions: List[store.Snapshot] = list.with_capacity(last + 1)
     list.push(mut versions, store.snapshot(db))

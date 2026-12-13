@@ -59,8 +59,6 @@ pub fn read_restored_release(
     ))
 }
 
-/// Verifier for the trusted class founder. Unlike an operator's Store-only
-/// restore, a class fork must have a selected, activated Runner release.
 pub fn verified_fork_release(db: store.Db) -> Result[store.RestoreRelease, store.Error] waits {
     let release = restored_release(db)?
     if release.activation == 0 {
@@ -69,8 +67,6 @@ pub fn verified_fork_release(db: store.Db) -> Result[store.RestoreRelease, store
     Ok(release)
 }
 
-/// The trusted founder's Directory seam. The broker supplies a durable plan
-/// and an exclusive destination; operator restores continue to use Store directly.
 pub fn found_class_directory(
     tasks: Tasks,
     take source: Option[store.RestoreSource],
@@ -95,7 +91,6 @@ pub fn found_class_directory(
     )
 }
 
-/// The same founder seam for a standalone Bucket before any streamed seating.
 pub fn found_class_bucket(
     tasks: Tasks,
     take source: Option[store.RestoreSource],
@@ -194,8 +189,6 @@ pub fn verified_restored_child(
     Ok(take receipt)
 }
 
-// `policies` is the entire current class-scope delivery, independent of the
-// assembly selected for this open. Store verifies the scope and revision chain.
 pub fn deliver_class_retention(
     mut opening: store.Opening,
     policies: List[store.format.SignedHorizonPolicy],
@@ -307,8 +300,6 @@ fn digest_inline(raw: Bytes) -> Option[Inline[u8, 32]] {
     Some(digest)
 }
 
-// The recipe and binding travel with the selected release; only the retention
-// revisions are taken from current class scope.
 fn retention_code(
     activation: Option[u64],
     binding: Bytes,
@@ -352,8 +343,6 @@ pub fn described_release(description: Describe) -> Result[Bytes, std.codec.Encod
     )
 }
 
-// The host uses the saved Describe to select a retained executable for this
-// child. Read the provenance and the Describe under the same Directory lock.
 pub fn restored_description(
     db: store.Db,
     take claimed: store.Restored,
@@ -416,15 +405,11 @@ pub fn select_bucket_fork(
         Error(Backup(Unsigned)) => SelectionRefused(Unverified),
         Error(Store(Missing("horizon"))) => SelectionRefused(NoHistory),
         Error(Store(Foreign)) => SelectionRefused(SourceMissing),
-        // The journal helper refuses a request outside the link's terms: a host fault.
         Error(Store(Remote(Fatal(Malformed)))) => SelectionRefused(Denied),
         Error(take why) => SelectionRefused(directory_fork_refusal(take why)),
     }
 }
 
-// The Catalog's half of a Bucket founder dispatch. The launcher puts the source
-// checkpoint identity and the parent and code prefixes before it, and checks that
-// the attempt and generation in the first 24 bytes name its job.
 pub type FounderSource: codec + key + send = FromParent | FromCut(String)
 
 pub type BucketFounderJob: codec + send {
@@ -436,13 +421,9 @@ pub type BucketFounderJob: codec + send {
     resident: u64,
     capture: u64,
     reseal: u64,
-    // The child's pool root, from the Catalog's held or pending reservation (G-124 v1.3
-    // §5.2 ruling (1)); the worker never derives it. None founds an `Own` child.
     pool: Option[String],
 }
 
-// The plan dispatch returns the founder's write keys; the found dispatch recovers
-// the destination first and reads only the synced foundation, never the source.
 pub type BucketFoundation: codec + send =
     ReadPinnedSource
     | BucketFounded(store.Claim, Bytes)
@@ -454,7 +435,6 @@ pub type BucketFoundation: codec + send =
 fn bucket_founder_refusal(take error: store.DeployError) -> places.ForkRefused {
     match take error {
         Store(Exists(_)) => Conflict,
-        // The journal helper refuses a request outside the link's terms (G-103 §4).
         Store(Remote(Fatal(Malformed))) => Denied,
         take other => directory_fork_refusal(take other),
     }

@@ -75,7 +75,10 @@ fn ready_head(mut c: Client, lane: u64, now: u64) -> bool {
         } else if f.slot == None {
             Ok(Landed(outcome: Refused(NoEntry), version: c.images.version))
         } else if list.len(f.arg) > int.widen(c.window.argument_max) {
-            Error(WindowRefused(int.narrow(order.min(list.len(f.arg), int.widen(int.U32_MAX))), c.window.argument_max))
+            Error(WindowRefused(
+                int.narrow(order.min(list.len(f.arg), int.widen(int.U32_MAX))),
+                c.window.argument_max,
+            ))
         } else if amount > int.widen(c.window.item_max) {
             Error(WindowRefused(int.narrow(order.min(amount, 4294967295u64)), c.window.item_max))
         } else {
@@ -83,7 +86,6 @@ fn ready_head(mut c: Client, lane: u64, now: u64) -> bool {
             return true
         }
         let settled = if f.sent {
-            // A new connection can refuse a request without answering its previous send.
             Error(unresolved(mut c, lane, f))
         } else {
             take result
@@ -109,8 +111,6 @@ fn report_demand(mut c: Client, next: runner.WindowWant, keep: runner.WindowWant
     true
 }
 
-// Pack the credit-backed prefix of eligible lane heads. Each item retains its own
-// position and remaining deadline. A ready singleton needs no additional arrival.
 fn advance(mut c: Client) -> bool waits {
     if let None = c.conn {
         return true
@@ -313,8 +313,6 @@ fn publish_lanes(
     publish(mut images, take frame, select)
 }
 
-// One publication may complete several lanes. Validate the entire frame before
-// installing its version or landing any of its replies.
 fn absorb(
     mut c: Client,
     take frame: runner.Frame,

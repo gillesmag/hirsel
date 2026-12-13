@@ -20,7 +20,6 @@ fn value_group_place(mut r: Registry[(), Qh]) -> Result[(), RegisterError] {
     query(mut r, value_group_query, take declarations, 65536u64, DEFAULT_STEPS)
 }
 
-// `value` is empty for a delta that leaves R unchanged.
 type GroupLawPayload {
     value: Bytes,
     rows: List[Row],
@@ -64,10 +63,6 @@ fn group_number(encoded_value: Bytes, expected: u64) -> bool {
     }
 }
 
-// VM1 client image of the view: a subscriber's R and its slot rows, rebuilt only from
-// the groups it receives. A complete starts the image empty, an empty encoded value
-// keeps R, and each row replaces or removes its (slot, key). The oracle runs
-// value_group_query over the law's own model of the table at each version.
 type ViewImage {
     who: u64,
     value: Bytes,
@@ -121,7 +116,6 @@ fn apply_view(mut images: List[ViewImage], owing: Owe) -> bool {
     true
 }
 
-// R is row0 mod 2, and slot "left" (0) or "right" (1), chosen by row2, covers row1.
 fn view_images_match(images: List[ViewImage], key1: Bytes, model: List[Option[u64]]) -> bool {
     let number = match model_at(model, 0u64) {
         Some(v) => v,

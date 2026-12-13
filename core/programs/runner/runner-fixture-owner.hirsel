@@ -1,6 +1,3 @@
-// Publisher harness: a joined inbox whose consumer the law can hold still.
-// This fixture does not create a session or a second call transport.
-// The owner subscribes as `caller`, the Caller a session binds at Hello.
 pub type FixtureOwner {
     inbox: Receiver[WireEvent],
     out: Sender[Down],

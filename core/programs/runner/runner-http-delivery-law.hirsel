@@ -1,5 +1,3 @@
-// L15. The head inbox is the cut before admission. Timers and reply channels
-// are the relay's real ones; the test controls when the head's Told arrives.
 fn l15_timers(tasks: Tasks) waits {
     let (take world, time) = std.sim.world.new(15u64, 0u64, 0u64)
     let clock_task = task.spawn(
@@ -12,23 +10,8 @@ fn l15_timers(tasks: Tasks) waits {
     let key = http_law_key(reg.t.exported[0u64])
     let cfg = RelayConfig(http_max: 2u64, sends_max: 2u64, positions_max: 6u64, arg_max: 1024u64)
     let reserve = option.unwrap(relay_bytes(reg, cfg))
-    // Twelve RelayEvents cost 64 + 12 * 249. The widest is RelayAsk: an
-    // 8-byte tag, a 24-byte reply Sender and a 217-byte Send (a 41-byte
-    // stream key, 24 key, 8, 24 argument, 32 digest, 8, 8, a 16-byte
-    // optional expiry, a 32-byte optional claim, an 8-byte reply_max and
-    // a 16-byte optional activation).
-    // The two credit queues cost 128.
-    // HeadLease costs 56 fields + 32 cause, two 32-byte roots and three 16-byte Arc nodes.
-    // Two send slots cost 2 * 56, and their alarms cost 2 * (288 + 4096).
-    // Six positions cost round8(6 * 90) for the records. Each also costs
-    // 16 owner seed + 64 subject + 2 * 88 for the widened stream keys
-    // + 8192 reply + 1024 argument + the longest rounded registry key.
-    // Three delivered buffers cost 3 * 8192. Startup adds 288 for the task record,
-    // 64 + 96 for its ready channel and round8(6 * 97) = 584 for pending tells.
-    // The optional reply expiry and release round each add 8 bytes for the value and 8 for the tag.
     let mut longest = 0u64
     for entry in reg.t.exported {
-        // Each key is the exported identity followed by two eight-byte codec fingerprints.
         let length = list.len(entry.described.identity) + 16u64
         longest = order.max(longest, length)
     }
@@ -116,8 +99,6 @@ fn l15_timers(tasks: Tasks) waits {
                 if let Error(Closed) = channel.try_receive(reply_from) {} else {
                     fail("L15 an expired send kept a reply sender")
                 }
-                // The earlier connection can still own its delivery block
-                // while the relay allocates the next connection's block.
                 last_delivery = Some(take result)
             }
             if let Error(Empty) = channel.try_receive(from) {} else {
@@ -134,8 +115,6 @@ fn l15_timers(tasks: Tasks) waits {
         }
         let (a, a_from): (Sender[RelayResult], Receiver[RelayResult]) = channel.new(1u64)
         let (b, b_from): (Sender[RelayResult], Receiver[RelayResult]) = channel.new(1u64)
-        // The long timer must cancel. The short timer has finished already,
-        // but its Expired sits behind Told in the relay inbox.
         relay_step(mut state, RelayAsk(l15_send(reg, key, time, 1u32, 0u64, 1u64), take a))
         let short = state.generation
         relay_step(mut state, RelayAsk(l15_send(reg, key, time, 1u32, 0u64, 30u64), take b))
@@ -371,7 +350,6 @@ fn relay_handler_expiry_leaves_ask_queued(tasks: Tasks) -> Result[(), ()] waits 
     let endpoint = result.unwrap(channel.receive(from))
     let send = l15_send(reg, key, time, 1u32, 0u64, 30u64)
     let short = std.clock.deadline_after_ms(host.mono_ns(time), 1u64)
-    // The relay has not taken the Ask. Only its handler deadline can answer.
     match relay_call(endpoint, take send, time, tasks, short) {
         Unanswered(Deadline) => (),
         _ => fail("an expired handler certified an Ask that the relay can still forward"),
@@ -427,8 +405,6 @@ fn http_retire_end_credit_survives_owner_failure(tasks: Tasks) -> Result[(), ()]
     if let Unanswered(Deadline) = relay_call(endpoint, take send, time, tasks, short) {} else {
         return Error(())
     }
-    // The older Ask is still charged. An anonymous owner publishes End and
-    // fails before consuming its ack. The supervisor resumes that retirement.
     let caller = store.Caller(issuer: 1u8, subject: clone(b"retired subject!"))
     let (ack, failed): (Sender[()], Receiver[()]) = channel.new(1u64)
     result.unwrap(channel.try_send(endpoint.end_credit, ()))
@@ -565,8 +541,6 @@ fn l15_body(
     caller: Caller,
     take input: HttpOpInput,
 ) -> Result[u64, ()] {
-    // The CONC-10 sink counts the 37 sends on this body-local channel. The
-    // trace still sees a body whose effects get rolled back.
     let (to, _from): (Sender[()], Receiver[()]) = channel.new(37u64)
     for _ in 0 .. 37u64 {
         let _ = channel.try_send(to, ())
@@ -634,15 +608,12 @@ fn l15_native(take job: L15Drive) waits {
             l15_response(mut replay, int.widen(stream_id), true)
         }
     } else {
-        // No argument reached the handler before this peer disconnected.
         std.http_client.close(l15_post(net, clock, address, 1u32, 0u64, false))
         let mut first = l15_post(net, clock, address, 1u32, 0u64, true)
         result.unwrap(channel.send(head, l15_head_request(waiting)))
         l15_response(mut first, 1u64, false)
         std.http_client.close(take first)
         {
-            // The first request's position is already held by the relay.
-            // The retry joins it while the head is still processing that send.
             let second = l15_post(net, clock, address, 2u32, 0u64, true)
             let request = l15_head_request(waiting)
             std.http_client.close(take second)
@@ -653,8 +624,6 @@ fn l15_native(take job: L15Drive) waits {
             std.http_client.close(take recovery)
         }
         {
-            // Publisher owns Told only after commit. Hold it there, drop the
-            // original peer, then release it before issuing the retry.
             let third = l15_post(net, clock, address, 3u32, 0u64, true)
             let (
                 result_to,
@@ -679,8 +648,6 @@ fn l15_native(take job: L15Drive) waits {
     let _ = take head
 }
 
-// A test relay observes Ask decisions before letting the fixture release the
-// head. It runs the same charged state and event step as the serving relay.
 type L15Relay: send {
     seed: RelayStart,
     joined: Sender[()]
@@ -924,7 +891,6 @@ fn l15_disk(
     trace_sink: Telemetry,
 ) waits {
     let mut options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
-    // Keep the replay fixture's fixed IDs across separate process phases.
     options.settings.stream_retention_ms = Some(18446744073709551615u64)
     let db = result.unwrap(store.open(tasks, directory, clock, random, options))
     let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(16u64)
@@ -1051,8 +1017,6 @@ fn l15_retire_drive(take seed: L15RetireDrive) waits {
     if retired[0u64].caller == retired[1u64].caller {
         fail("keep-alive reused an anonymous Caller")
     }
-    // Fail the owner after it has received Told and before it can run the
-    // post-response callback. The supervisor recovers the published subject.
     let mut fault = l15_request(3u32, 0u64, false)
     fault.target = "/fail"
     result.unwrap(std.http_client.start(mut client, fault, until))
@@ -1064,8 +1028,6 @@ fn l15_retire_drive(take seed: L15RetireDrive) waits {
     list.push(mut retired, take failed_caller)
     std.http_client.close(take client)
     client = result.unwrap(std.http_client.open(net, address, "a", clock, until))
-    // Stop the next connection while its Ask is already forwarded and it is
-    // still waiting for the head. The supervisor must send End after joining.
     result.unwrap(std.http_client.start(mut client, l15_request(4u32, 0u64, false), until))
     result.unwrap(std.http_client.write(mut client, b"{}"))
     let forwarded = l15_head_request(waiting)
@@ -1242,8 +1204,6 @@ fn delivery_carry_drive(take job: DeliveryCarryDrive) waits {
     )
     let server = task.spawn(tasks, bytes 4194304u64, take server_job, http_op_serve)
     if stage == 0u8 {
-        // The binding refuses the credential before any head: 401 with no
-        // attempt marker, no committed marker and nothing recorded.
         let refused = http_law_post(
             net,
             clock,
@@ -1262,7 +1222,6 @@ fn delivery_carry_drive(take job: DeliveryCarryDrive) waits {
             || list.len(refused.body) != 0u64 {
             fail("a binding 401 carried a marker or a body")
         }
-        // The same identity with a credential the binding accepts runs once.
         let accepted = http_law_post(
             net,
             clock,
@@ -1401,9 +1360,6 @@ fn delivery_carry_cycle(
     }
 }
 
-// Carry 9 (http.md B-7, sdk.md credential recovery): a binding 401 is
-// unmarked and records nothing, so the SDK resends the same identity after a
-// fresh credential and it commits once.
 @test
 fn http_binding_401_unmarked_records_nothing(
     d: Dir,
@@ -1431,10 +1387,6 @@ fn http_binding_401_unmarked_records_nothing(
     Ok(())
 }
 
-// Carry 8, HTTP half: stream t = 100, minted at wall 100, commits there under retention
-// 3600000. At wall 3600100 its age floor is 100, so the same identity is a
-// marked 410. Reopened with retention 10800000 the floor would be absent, but
-// the recorded cutoff keeps the marked 410 instead of a replayed 201.
 @test
 fn http_age_refusal_survives_longer_retention(
     d: Dir,
@@ -1487,7 +1439,6 @@ fn invisible_retry_drive(take job: KeyedHorizonDrive) waits {
         net,
     ) = take job
     let mut hand_of = take clock_hand
-    // X, Y and the new stream are minted at wall 100, so Y (n 8) is newer than X (n 7).
     let birth = host.wall_ms(time)
     let definition: HttpOpPlace = code.describe(http_op_original)
     let reg = result.unwrap(placed(definition, HTTP_LAW_PLACE_BYTES))
@@ -1523,8 +1474,6 @@ fn invisible_retry_drive(take job: KeyedHorizonDrive) waits {
         stop: None,
     )
     let server = task.spawn(tasks, bytes 4194304u64, take server_job, http_op_serve)
-    // X's first delivery is held before the head until its 1000 ms send
-    // deadline passes, so its client sees only the unmarked 409.
     let first = task.spawn(
         tasks,
         bytes 1048576u64,
@@ -1536,10 +1485,6 @@ fn invisible_retry_drive(take job: KeyedHorizonDrive) waits {
     if let Error(_) = task.join(take first) {
         fail("X's lost delivery failed")
     }
-    // The held delivery then commits X's one effect, invisible to X. Its
-    // Told is in the relay's inbox before X retries, so the position is
-    // released first (http.md B-8: the position stays until its Told) and
-    // the retry is forwarded: the head answers it from the Duplicate.
     let (during, held_from): (Sender[RelayEvent], Receiver[RelayEvent]) = channel.new(1u64)
     let answer_to = l15_forward(head, during, take held)
     result.unwrap(channel.try_send(answer_to, result.unwrap(channel.receive(held_from))))
@@ -1564,7 +1509,6 @@ fn invisible_retry_drive(take job: KeyedHorizonDrive) waits {
         true,
         b"\"1\"",
     )
-    // Y on a newer stream evicts X at one stream per Caller.
     invisible_expect(
         http_law_post(
             net,
@@ -1597,7 +1541,6 @@ fn invisible_retry_drive(take job: KeyedHorizonDrive) waits {
         || aged.refused != Some(b"history_unavailable;key=\"00000000000000640000000000000007.0\"") {
         fail("X's retry after eviction was not a marked 410")
     }
-    // The 410 ran no body: the next new stream's effect is the third.
     invisible_expect(
         http_law_post(
             net,
@@ -1662,10 +1605,6 @@ fn invisible_pump(take job: InvisiblePump) waits {
     }
 }
 
-// Carry 1 (http.md B-7, B-8; transition rows 4 and 6c): X's first delivery
-// commits after its client saw an unmarked 409, the retry replays the one
-// effect, Y evicts X, X's next retry is a marked 410 that runs nothing, and
-// the effects are X = 1, Y = 2, then a new stream 3.
 @test
 fn http_invisible_retry_keeps_one_effect(
     d: Dir,

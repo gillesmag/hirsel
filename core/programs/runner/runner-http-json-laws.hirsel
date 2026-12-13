@@ -405,7 +405,6 @@ fn key_wire_query(_tx: store.Tx, h: KeyWireTables, take _arg: ()) -> Result[Answ
     Ok(Answer(value: (), covers: take visible))
 }
 
-// Writes 256 before 1, so key order differs from write order.
 fn key_wire_insert(
     mut tx: store.Tx,
     h: KeyWireTables,
@@ -458,8 +457,6 @@ fn key_wire_subscribe(
     ctx.subscribe(context, key_wire_query_key(), list.new())
 }
 
-// Each event is `data: ` and the group tag, then every row's key bytes in lowercase hex, in the
-// order the batch carries them.
 fn key_wire_render(batch: HttpRenderBatch, _previous: Bytes) -> HttpRendered {
     let mut text = string.from("data: ")
     string.push(
@@ -495,11 +492,6 @@ fn key_wire_mint(_seed: (), _h: KeyWireTables, _request: ()) -> Result[(), Capac
     Ok(())
 }
 
-/// bug: a route renderer reads a row key in a second byte form (K's value codec, little-endian)
-/// instead of the ordered Store key every other reader gets, so `decode_key` reads key 1 as
-/// 72057594037927936.
-/// oracle: the ordered u64 key is 8 big-endian bytes (STORE key codec), written by hand:
-/// 1 is `0000000000000001`, 256 is `0000000000000100`, and rows come in that key order.
 @test
 fn http_renderer_rows_carry_ordered_store_keys(
     c: Clock,
@@ -639,7 +631,6 @@ fn http_renderer_rows_carry_ordered_store_keys(
     Ok(())
 }
 
-// An open `text/event-stream` response and the bytes read past its last whole event.
 type KeyWireEvents {
     conn: std.http_client.Connection,
     pending: Bytes
@@ -690,7 +681,6 @@ fn key_wire_events(
     KeyWireEvents(conn: take conn, pending: list.with_capacity(4096u64))
 }
 
-// The next event through its blank line, skipping `:` comments and `retry:` hints.
 fn key_wire_event(mut e: KeyWireEvents) -> Bytes waits {
     loop {
         let mut size = 0u64

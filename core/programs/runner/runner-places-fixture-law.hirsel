@@ -1,7 +1,3 @@
-// Law (launch.md "Launcher services", hcfg.md `TestRun`): the `places` provider fixture pins
-// every class a test does not open. Its seed role is registered once and every later start
-// reads the same row with the role's key and body. A seed key over the host's limit
-// registers nothing.
 @test
 fn places_fixture_seeds_once_and_pins_unopened_classes(
     c: Clock,

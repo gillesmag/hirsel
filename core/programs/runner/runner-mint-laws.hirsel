@@ -1,10 +1,3 @@
-// L36's mint laws (RUNNER-SPEC §12.1 "Mint tasks", CHANGES-v2.69 F1-F7, CHANGES-v2.70
-// F4-F5). Every mint here takes its serial from a channel the test filled with 1, 2, ..,
-// and a mode token the test may send first: 1 raises, 2 loops, 3 returns Error(Capacity).
-// The mint trace (lane 2513): a mint's start record is kind * 100 + serial on the test's
-// report channel (kind 1 call, 2 attempt, 3 bind), sent before its mode applies; its
-// outcome record is what the asker saw (the call's answer, the Hello's close code, or the
-// trigger run's report 1000 + kind * 100 + serial).
 type Mn: send {
     kind: u64,
     serial: u64,
@@ -20,7 +13,6 @@ type MnSeed: send {
     arrive: Sender[Sender[()]]
 }
 
-// The test's ends of each mint's mode channel.
 type MnModes {
     calls: Sender[u64],
     attempts: Sender[u64],
@@ -51,7 +43,6 @@ fn mn_seed(kind: u64, report: Sender[u64], arrive: Sender[Sender[()]]) -> (MnSee
     )
 }
 
-// A mint cannot wait (RUNNER-SPEC v2.69), so it reports with try_send.
 fn mn_make(s: MnSeed) -> Result[Mn, Capacity] {
     let serial = match channel.try_receive(s.serials) {
         Ok(n) => n,
@@ -89,14 +80,12 @@ fn mn_attempt(
     mn_make(s)
 }
 
-// Hands the test a sender that lets this use go on, and waits for it.
 fn hold(g: Mn) -> () waits {
     let (go, wait): (Sender[()], Receiver[()]) = channel.new(1u64)
     result.unwrap(channel.send(g.arrive, take go))
     let _ = channel.receive(wait)
 }
 
-// The listed granted entry: held on the test's gate when asked, then answers its G.
 fn mn_called(g: Mn, caller: runner.Caller, take held: u64) -> Result[u64, Capacity] waits {
     if held == 1u64 {
         hold(g)
@@ -104,20 +93,16 @@ fn mn_called(g: Mn, caller: runner.Caller, take held: u64) -> Result[u64, Capaci
     Ok(g.kind * 100u64 + g.serial)
 }
 
-// A granted entry the call list does not name (call_mint_scope's F).
 fn mn_unlisted(g: Mn, caller: runner.Caller, take unused: u64) -> Result[u64, Capacity] {
     Ok(g.serial)
 }
 
-// Registered by no place, so a call list naming it refuses the open.
 fn mn_stray(g: Mn, caller: runner.Caller, take unused: u64) -> Result[u64, Capacity] {
     Ok(g.serial)
 }
 
-// A trigger run armed with this k is held on the test's gate after it reports.
 const MN_HELD_RUN: u64 = 7u64
 
-// The granted trigger run reports its G.
 fn mn_run(g: Mn, caller: runner.Caller, take k: u64) -> Result[u64, Capacity] waits {
     result.unwrap(channel.send(g.report, 1000u64 + g.kind * 100u64 + g.serial))
     if k == MN_HELD_RUN {
@@ -133,7 +118,6 @@ fn mn_run_entries() -> (triggers.Entries, triggers.Entry[u64]) {
     (take entries, take target)
 }
 
-// Writes one granted trigger run after this commit.
 fn mn_arm(mut tx: store.Tx, h: Hd, author: runner.Caller, take k: u64) -> Result[u64, u32] {
     let Some(t) = view h.triggers else {
         return Error(1u32)
@@ -159,8 +143,6 @@ fn mn_place(mut r: runner.Registry[Mn, Hd]) -> Result[(), runner.RegisterError] 
     runner.granted(mut r, mn_run, 65536u64, runner.DEFAULT_STEPS)
 }
 
-// Credential [2] binds at once and [3] is held on the test's gate first; both are
-// Caller(2, [c]). The binding sees only the bind mint's G.
 fn mn_binding(
     g: Mn,
     offered: Bytes,
@@ -319,7 +301,6 @@ fn both(a: u64, b: u64, x: u64, y: u64) -> bool {
     (a == x && b == y) || (a == y && b == x)
 }
 
-// A call's answer as one number: its value, or 9000 + a code for the refusal or fault.
 fn answer_code(a: fixture.Answer[u64]) -> u64 {
     match a {
         Returned(v) => v,
@@ -352,7 +333,6 @@ fn mn_ok[R](got: Result[fixture.Replied[Result[R, u32]], fixture.CallError]) -> 
     }
 }
 
-// One session on its own task: binds with credential [3] (held), then makes one held call.
 type CallJob: send {
     tasks: Tasks,
     net: Net,
@@ -437,7 +417,6 @@ fn mn_ended(take f: fixture.Fixture) -> bool waits {
 
 type MintLog = List[grant_mint_model.MintEvent]
 
-// A call's answer as its mint's asker saw it: a served call answers its own G's record.
 fn call_saw(got: u64, record: u64) -> grant_mint_model.Saw {
     if got == record {
         SawG
@@ -452,7 +431,6 @@ fn call_saw(got: u64, record: u64) -> grant_mint_model.Saw {
     }
 }
 
-// One unheld call and its mint's start record, logged in that order.
 fn logged_ask(
     mut log: MintLog,
     mut c: fixture.Client,
@@ -466,7 +444,6 @@ fn logged_ask(
     (got, record)
 }
 
-// The start record of a bind whose Hello was welcomed.
 fn logged_bind(mut log: MintLog, clock: Clock, reports: Receiver[u64]) -> u64 waits {
     let record = next_report(clock, reports)
     list.push(mut log, MintStart(record))
@@ -474,7 +451,6 @@ fn logged_bind(mut log: MintLog, clock: Clock, reports: Receiver[u64]) -> u64 wa
     record
 }
 
-// An attempt mint's start record and its trigger run's report.
 fn logged_attempt(mut log: MintLog, clock: Clock, reports: Receiver[u64]) -> (u64, u64) waits {
     let record = next_report(clock, reports)
     list.push(mut log, MintStart(record))
@@ -502,11 +478,6 @@ fn both_are(got: (u64, u64), a: u64, b: u64) -> bool {
     got.0 == a && got.1 == b
 }
 
-// mint_per_call (v2.69 F7), bind_mint_per_bind's wire half (v2.70 F4), mint_step_bound
-// (F3) and mint_allowance_apart's fault and capacity halves (F1): each bind and each
-// granted call has its own mint, held uses take serials 1 and 2 at once, and a mint's
-// loop, fault or Capacity fails only its own call while the next call and a due trigger
-// run.
 pub fn law_mint_per_use(
     mut log: MintLog,
     clock: Clock,
@@ -537,7 +508,6 @@ pub fn law_mint_per_use(
     let (out, outs): (Sender[u64], Receiver[u64]) = channel.new(4u64)
     let first = spawn_call(tasks, net, clock, random, address, out)
     let second = spawn_call(tasks, net, clock, random, address, out)
-    // Two Hellos held in their binds at once: two bind mints, serials 1 and 2.
     let bind_a = next_arrival(clock, arrivals)
     let bind_b = next_arrival(clock, arrivals)
     let bind_first = next_report(clock, reports)
@@ -546,11 +516,8 @@ pub fn law_mint_per_use(
     list.push(mut log, MintStart(bind_second))
     let binds_apart = both(bind_first, bind_second, 301u64, 302u64) && quiet(reports)
     let binds_go = mn_release(take bind_a) && mn_release(take bind_b)
-    // Two granted calls held at once: two call mints, serials 1 and 2.
     let call_a = next_arrival(clock, arrivals)
     let call_b = next_arrival(clock, arrivals)
-    // Both sessions reached their held call, so both Hellos were welcomed; which first was
-    // not seen.
     if option.is_some(call_a) && option.is_some(call_b) {
         list.push(mut log, MintAnswer(bind_first, SawG))
         list.push(mut log, MintAnswer(bind_second, SawG))
@@ -561,7 +528,6 @@ pub fn law_mint_per_use(
     list.push(mut log, MintStart(call_second))
     let calls_apart = both(call_first, call_second, 101u64, 102u64) && quiet(reports)
     let calls_go = mn_release(take call_a) && mn_release(take call_b)
-    // A served held call answers its own G's record, which names its mint.
     let answer_first = next_report(clock, outs)
     let answer_second = next_report(clock, outs)
     for held_answer in [answer_first, answer_second] {
@@ -572,7 +538,6 @@ pub fn law_mint_per_use(
     let answered = both(answer_first, answer_second, 101u64, 102u64)
     let _ = task.join(take first)
     let _ = task.join(take second)
-    // A third session after both ended: bind serial 3; a transact call mints nothing.
     let mut c = result
         .unwrap(fixture.client(
         wired,
@@ -583,12 +548,9 @@ pub fn law_mint_per_use(
     let third_bound = logged_bind(mut log, clock, reports) == 303u64
     let pure = mn_ok(fixture.call(mut c, fixture.transact_entry(write), 5u64, 2000u32))
         && quiet(reports)
-    // The stored calls come before the granted ones: a granted call records no stream
-    // position, and the store admits only latest + 1 (open red, RUNNER-SPEC v2.71).
     let armed = mn_ok(fixture.call(mut c, fixture.transact_entry(mn_arm), 3u64, 2000u32))
     let attempted = both_are(logged_attempt(mut log, clock, reports), 201u64, 1201u64)
     let third_call = both_are(logged_ask(mut log, mut c, clock, reports), 103u64, 103u64)
-    // A looping mint fails only its call, with the mint's own step bound.
     send_mode(mut log, modes.calls, 1u64, 2u64)
     let looped = both_are(logged_ask(mut log, mut c, clock, reports), 9003u64, 104u64)
     let after_loop = both_are(logged_ask(mut log, mut c, clock, reports), 105u64, 105u64)
@@ -599,7 +561,6 @@ pub fn law_mint_per_use(
     let after_faults = both_are(logged_ask(mut log, mut c, clock, reports), 108u64, 108u64)
         && quiet(reports)
     fixture.close(take c)
-    // The attempt mint still serves after the call mint's failures.
     let mut d = result
         .unwrap(fixture.client(
         wired,
@@ -635,8 +596,6 @@ pub fn law_mint_per_use(
         && stopped
 }
 
-// bind_mint_refused's wire half (v2.70 F5): a bind mint that returns Error(Capacity),
-// faults or loops closes the Hello 1013, never 1008, and the next Hello binds.
 pub fn law_bind_mint_refused(
     mut log: MintLog,
     clock: Clock,
@@ -710,10 +669,6 @@ pub fn law_bind_mint_refused(
     refused && session_bound && stopped
 }
 
-// bind_no_grant (v2.70 F5) and call_mint_scope's call half (v2.69 F4). A wire without a
-// bind mint refuses the open; with no wire the place opens and binds anonymously,
-// minting nothing. A call list naming an unregistered entry refuses the open; a wire
-// call to a granted entry the list does not name is refused before any mint.
 pub fn law_mint_scope(
     mut log: MintLog,
     clock: Clock,
@@ -792,8 +747,6 @@ pub fn law_mint_scope(
     bind_refused && stray_refused && opens_quiet && anonymous_bound && unlisted && listed && stopped
 }
 
-// grants_without_triggers' call half (v2.69 F5): a place with a call mint and no trigger
-// config answers a granted call with the call mint's G.
 pub fn law_grants_without_triggers(
     mut log: MintLog,
     clock: Clock,
@@ -836,10 +789,6 @@ pub fn law_grants_without_triggers(
     session_bound && called && stopped
 }
 
-// stop_in_flight_attempt (lane 30046): the head stops while an installed granted trigger run
-// holds its attempt mint's G. The stop cancels the run, which releases its job once; the
-// place ends Stopped. Red before the fix: the cancelled call's failure edge dropped the job
-// the adapter already owned, and the stop aborted on the freed grant.
 pub fn law_stop_in_flight_attempt(
     clock: Clock,
     random: Random,
@@ -871,7 +820,6 @@ pub fn law_stop_in_flight_attempt(
     fixture.close(take c)
     let minted = next_report(clock, reports) == 201u64
     let started = next_report(clock, reports) == 1201u64
-    // The run is held in its body, so the stop finds it in flight.
     let held = next_arrival(clock, arrivals)
     let in_flight = option.is_some(held)
     let stopped = mn_ended(take serving)
@@ -880,7 +828,6 @@ pub fn law_stop_in_flight_attempt(
     armed && minted && started && in_flight && stopped
 }
 
-// One pending granted run for mn_run, row_written straight to the store and due at once.
 fn mn_pending(dir: Dir, clock: Clock, random: Random, tasks: Tasks) -> triggers.Id waits {
     let mut db = result.unwrap(store.open(tasks, dir, clock, random, disk_options()))
     let mut declaration = result.unwrap(store.declare(db, Migrate))
@@ -905,7 +852,6 @@ fn mn_pending(dir: Dir, clock: Clock, random: Random, tasks: Tasks) -> triggers.
     row_written.value
 }
 
-// The row's attempt count and terminal outcome, read after the place has closed.
 fn mn_row(
     dir: Dir,
     clock: Clock,
@@ -957,9 +903,6 @@ fn mn_disk(
     take config
 }
 
-// trigger_no_grant_refuses (v2.69 F2): a store holds one pending granted row for mn_run.
-// Opened with mn_run listed and no attempt mint, operate refuses TriggerNoGrant(its path)
-// and the row is unchanged; reopened with an attempt mint, it runs once with that mint's G.
 fn trigger_no_grant_case(
     mut log: MintLog,
     parent: Dir,
@@ -1127,12 +1070,6 @@ fn test_stop_in_flight_attempt(
     }
 }
 
-/// bug: `grant_attempts_of` was package-private while `grant_calls_of`, `grant_claims_of` and
-/// `grant_binds_of` were public, preventing external callers from inspecting or passing a
-/// `PlaceGrants` attempt mint inbox into `run_due_triggers`.
-/// oracle: RUNNER-SPEC §12.1: `runner.grant_attempts_of` returns `None` when no attempt mint is
-/// installed, and `Some(inbox)` when one is installed; passing that inbox to `runner.run_due_triggers`
-/// mints a fresh `G` with `TriggerContext` and settles the granted trigger row.
 @test
 fn test_grant_attempts_of_public(
     parent: Dir,

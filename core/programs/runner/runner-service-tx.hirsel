@@ -1,16 +1,7 @@
-// Service transactions (RUNNER-SPEC §3 "Service transactions"): a managed callback or an
-// installed worker calls Transact entries as a service principal its own credential
-// provider binds, through the head and relay as any request does. The policy names the
-// provider, the principal the binder must answer and the entries the service may call.
-
-// How long a service admission's binding may take, and how long a worker waits before its
-// next pass after an admission or a spawn fails.
 const SERVICE_BIND_MS: u64 = 10000u64
 
 const SERVICE_RETRY_MS: u64 = 1000u64
 
-/// A Transact entry a service policy allows: its key and recovery mode, from the typed
-/// callee that names it (`local.callee`).
 pub opaque type ServiceCallee: shareable + send {
     key: Bytes,
     kind: Kind,
@@ -21,14 +12,10 @@ pkg fn service_callee(take key: Bytes, kind: Kind, local: bool) -> ServiceCallee
     ServiceCallee(key: take key, kind, local)
 }
 
-/// One service registration: the provider whose credential the configured binder binds,
-/// the principal it must bind to, and the entries the service may call. Registration
-/// consumes it, so it serves one callback or one worker.
 pub opaque type ServicePolicy: send {
     provider: credential.Handle,
     expected: Caller,
     callees: List[ServiceCallee],
-    // Each registration has its own identity, preserved by internal policy copies.
     id: Bytes,
 }
 
@@ -58,16 +45,12 @@ fn copy_policy(p: ServicePolicy) -> ServicePolicy {
     )
 }
 
-/// A managed service route's handler and the registration it serves: the slot that holds
-/// its policy and that policy's identity. Only `managed_service_route` makes one. A route
-/// copied into another app finds another policy at its slot, or none, and admits nothing.
 pub opaque type ServiceBinding[A: send]: shareable + send {
     slot: u64,
     policy: Bytes,
     run: ServiceHandler[A],
 }
 
-// The slot whose policy `binding` was registered with, while it still holds that policy.
 fn bound_slot[A: send](policies: List[ServicePolicy], binding: ServiceBinding[A]) -> Option[u64] {
     if binding.slot >= list.len(policies) || policies[binding.slot].id != binding.policy {
         return None
@@ -75,10 +58,8 @@ fn bound_slot[A: send](policies: List[ServicePolicy], binding: ServiceBinding[A]
     Some(binding.slot)
 }
 
-/// A worker pass's answer: run again after the given milliseconds, or end.
 pub type WorkerPass: send = Again(u64) | Finished
 
-/// Whether the worker's generation is stopping: a pass that sees it should return.
 pub opaque type WorkerStop: send {
     stop: Latest[bool],
 }
@@ -87,8 +68,6 @@ pub fn worker_stopping(s: WorkerStop) -> bool {
     latest.read(s.stop)
 }
 
-/// A managed callback with a service transaction: the usual `Ctx`, the connection's app
-/// state as `WithApp` receives it, and the route's own `LocalTx`.
 pub type ServiceHandler[
     A: send,
 ] = fn(
@@ -100,7 +79,6 @@ pub type ServiceHandler[
     LocalTx,
 ) -> Result[std.http.Outcome, std.http.HandlerError] waits
 
-/// One pass of an installed worker over its own state.
 pub type ServiceWork[A: send] = fn(mut A, WorkerStop, LocalTx) -> WorkerPass waits
 
 type ServiceWorker[A: send]: send {
@@ -109,8 +87,6 @@ type ServiceWorker[A: send]: send {
     reservation: u64,
 }
 
-/// The service registrations of a Place's app HTTP: each managed service route's policy,
-/// by route_slot, and each installed worker.
 pub opaque type Services[A: send]: send {
     policies: List[ServicePolicy],
     workers: List[ServiceWorker[A]],
@@ -121,8 +97,6 @@ pub fn no_services[A: send]() -> Services[A] {
     Services(policies: list.new(), workers: list.new(), ops: default_place_http_ops())
 }
 
-/// Serves `route` with `handler`, which alone receives a `LocalTx` under `policy`. The
-/// route's own `handler` is replaced.
 pub fn managed_service_route[G: send, H: shareable + inert + send, A: send](
     mut app: PlaceHttp[G, H, A],
     take route: HttpHandlerRoute[A],
@@ -140,9 +114,6 @@ pub fn managed_service_route[G: send, H: shareable + inert + send, A: send](
     list.push(mut app.managed, take served)
 }
 
-/// Runs `work` in a task the serving generation owns, with `bytes` of its own, from the
-/// time the Place opens until that generation stops. Each published generation runs a
-/// fresh one over a fresh copy of the app state.
 pub fn installed_worker[G: send, H: shareable + inert + send, A: send](
     mut app: PlaceHttp[G, H, A],
     take policy: ServicePolicy,
@@ -152,16 +123,11 @@ pub fn installed_worker[G: send, H: shareable + inert + send, A: send](
     list.push(mut app.services.workers, ServiceWorker(policy: take policy, work, reservation))
 }
 
-/// A service's transactions for one callback or one worker pass. It holds the stream its
-/// recovered calls take positions on.
-// Hirsel gap: a `mut` parameter of a scoped type that holds a scoped callable cannot be lent
-// `mut` again (OWN-9 against itself), so a handler could not pass on a `mut LocalTx`. The
-// stream position lives in cells and every function views the transaction.
+// Stream position lives in cells so handlers can view `LocalTx` without recursive `mut` borrows.
 pub opaque scoped type LocalTx {
     stream: core.Cell[StreamId],
     next: core.Cell[u64],
     caller: Option[Caller],
-    // The admitting policy's id, which a withheld call's `Pending` carries.
     policy: Bytes,
     random: Random,
     clock: Clock,
@@ -174,12 +140,9 @@ pkg type LocalAsk: send {
     local: bool,
     arg: Bytes,
     deadline_ms: u32,
-    // A recovered call's stream position; none for an unrecovered one.
     at: Option[(StreamId, u64)],
 }
 
-// What a service call answers: its outcome, a recovered call posted without a released
-// result, an unrecovered one posted without one, or a refusal before any post.
 pkg type LocalAnswer: send =
     LocalOutcome(Outcome)
     | LocalPending(Caller, StreamId, u64)
@@ -194,8 +157,6 @@ pkg fn local_tx_policy(tx: LocalTx) -> Bytes {
     clone(tx.policy)
 }
 
-// A recovered call takes the next position on the transaction's stream. A position whose
-// answer is unknown, or that the head refused as out of order, ends that stream.
 pkg fn local_tx_call(
     tx: LocalTx,
     take key: Bytes,
@@ -225,8 +186,6 @@ pkg fn local_tx_call(
     take answer
 }
 
-// Asks a recovered call's original position again; the head answers a decided one with its
-// recorded outcome.
 pkg fn local_tx_settle(
     tx: LocalTx,
     take key: Bytes,
@@ -279,8 +238,7 @@ fn admit_service(
     credential.close_session(take session)
     let presented = match take token {
         Ok(Some(Clear(take raw))) => take raw,
-        // Hirsel gap: the binder reads the credential as bytes, so a Sealed token, which
-        // only a TLS route may send, cannot be presented to it in-process.
+        // The in-process binder reads raw credential bytes, so Sealed tokens cannot be presented here.
         _ => return None,
     }
     if list.len(presented) == 0u64 {
@@ -314,8 +272,6 @@ fn service_entry_kind(r: HttpRegData, key: Bytes) -> Option[Kind] {
     Some(r.exported[exported].described.kind)
 }
 
-// The policy names the callee with this kind and mode, and the generation registers it so:
-// a Transact entry, recovered or not as the callee says, that ingress alone may not call.
 fn service_allows(r: HttpRegData, callees: List[ServiceCallee], ask: LocalAsk) -> bool {
     let mut listed = false
     for callee in callees {
@@ -340,22 +296,16 @@ fn service_allows(r: HttpRegData, callees: List[ServiceCallee], ask: LocalAsk) -
     }
 }
 
-// Where a service call goes and what else must hold for its result to be released.
 type ServiceRoute: send {
     relay: Relay,
     clock: Clock,
     tasks: Tasks,
-    // The admitting activation, which the receiving head checks; none outside a generation.
     activation: Option[u64],
-    // The latest a call may wait: the request's deadline or the binding's expiry.
     deadline: u64,
-    // The admissions a waiting call watches, and the earliest of their wall expiries: a
-    // revocation or expiry ends the wait.
     watch: Option[std.stream_watch.Guard],
     expires: Option[u64],
 }
 
-// The earlier of two wall expiries, none when neither has one.
 fn earlier_expiry(a: Option[u64], b: Option[u64]) -> Option[u64] {
     match (a, b) {
         (Some(x), Some(y)) => Some(order.min(x, y)),
@@ -475,8 +425,6 @@ fn service_dispatch(
     }
 }
 
-// A managed callback's service transaction: admitted when the handler starts, on the
-// generation the request bound. A failed admission leaves every call refused.
 fn http_service_call[A: send](
     state: std.http.PlannedState[HttpShared[A], HttpContext[A]],
     reg: HttpRegData,
@@ -528,7 +476,6 @@ fn http_service_call[A: send](
     take answer
 }
 
-// The monotonic time a binding's wall-clock expiry falls at, so a call waits no longer.
 fn service_wait_end(service: Option[Admitted], clock: Clock) -> u64 {
     let Some(bound) = view service else {
         return 18446744073709551615u64
@@ -566,9 +513,6 @@ fn http_service_admission[A: send](
     )
 }
 
-// A result a service call released reaches the client only while both admissions hold:
-// checked now, then guarded by both watches with the earlier of the two expiries, so
-// revoking or expiring either stops the reply or stream that carries it.
 fn release_service_result(
     take outcome: std.http.Outcome,
     request: Admitted,
@@ -600,7 +544,6 @@ fn release_service_result(
     Ok(take answer)
 }
 
-// What a worker task owns: its generation, until it is joined, and the ends its calls use.
 type ServiceWorkerJob[A: send]: send {
     generation: Arc[HttpGeneration[A]],
     rooms: RoomPlan,
@@ -617,8 +560,6 @@ type ServiceWorkerJob[A: send]: send {
     arg_max: u64,
 }
 
-// Each pass admits afresh, on this worker's generation, and its calls wait no later than the
-// binding's expiry. The stream carries over between passes; the admission does not.
 fn run_service_worker[A: send](take job: ServiceWorkerJob[A]) waits {
     let ServiceWorkerJob(
         generation: take generation,
@@ -707,8 +648,6 @@ fn run_service_worker[A: send](take job: ServiceWorkerJob[A]) waits {
     }
 }
 
-// The serving task's workers: their registrations, the app state each copy starts from,
-// the ends their calls use, and the tasks running on the published generation.
 type PlaceWorkers[A: send] {
     registered: List[ServiceWorker[A]],
     seed: A,
@@ -722,7 +661,6 @@ type PlaceWorkers[A: send] {
     budget: u64,
     arg_max: u64,
     err: Stderr,
-    // Set once the Place opens; a front that never opens runs none.
     open: bool,
     stop: Option[Latest[bool]],
     running: List[Task[()]],
@@ -736,13 +674,11 @@ fn copy_policies(policies: List[ServicePolicy]) -> List[ServicePolicy] {
     take copied
 }
 
-// The Place has opened: its workers start on the published generation.
 fn open_place_workers[A: send](mut running: PlaceHttpTasks[A]) waits {
     running.workers.open = true
     start_place_workers(mut running.workers, latest.read(running.generations))
 }
 
-// Runs one worker per registration on `generation`.
 fn start_place_workers[A: send](mut w: PlaceWorkers[A], generation: Arc[HttpGeneration[A]]) waits {
     if !w.open || list.len(w.registered) == 0u64 || list.len(w.running) != 0u64 {
         return

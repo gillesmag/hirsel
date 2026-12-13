@@ -28,7 +28,6 @@ fn http_granted_call[A: send](
     let GrantedRow(allowance) = reg.row_kinds[ordinal] else {
         return Refused(NotAllowed)
     }
-    // Lifecycle refusals are Overloaded: a retry binds the published generation.
     let Some(seed) = view state.shared.seed else {
         return Refused(Overloaded)
     }
@@ -52,8 +51,6 @@ fn http_granted_call[A: send](
     if let Some(take why) = http_grant_refusal(authority) {
         return Refused(take why)
     }
-    // The one lifecycle refusal: the generation this head bound was cut, so a retry
-    // binds its successor.
     let published_handle: u64 = latest.read(front.published)
     if published_handle != seed.handle {
         return Refused(Overloaded)
@@ -125,8 +122,6 @@ fn wait_http_granted(
     }
 }
 
-// Keeps a granted call launched on the published generation until the cut. A call on a
-// generation already cut, or past what this task can hold, is cut at once.
 fn watch_place_http_grant[A: send](
     mut running: PlaceHttpTasks[A],
     take watch: Box[HttpGrantWatch],
@@ -154,7 +149,6 @@ fn watch_place_http_grant[A: send](
     list.push(mut running.granted, take entry)
 }
 
-// At the cut: every granted call on a generation other than the published one is cut.
 fn cut_place_http_grants[A: send](mut running: PlaceHttpTasks[A]) {
     let current = latest.read(running.generations).handle
     list.retain(

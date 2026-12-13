@@ -112,8 +112,6 @@ fn delegated_ensure_checks_the_handed_birth_at_commit(
         fail("source class substituted")
     }
     invocation.class_name = "tenants"
-    // The registry uses a four-byte class number. A binding with a different
-    // fifth byte must still fail before it can address that registry row.
     table.rows[0u64].source.tag[4u64] = table.rows[0u64].source.tag[4u64] ^ 1u8
     let RegistryDenied = registry_delegated_ensure(
         mut db,
@@ -403,8 +401,6 @@ fn law_owner_cancel(grant: Sender[String], take run: String) -> Result[String, C
     Ok(take run)
 }
 
-// One key space spans the public table and both host directions, and a FromHub
-// export, even when its key is in the call mint, never answers a child's call.
 @test
 fn from_hub_export_is_distinct_and_never_a_child_to_hub_target(
     tasks: Tasks,
@@ -435,7 +431,6 @@ fn from_hub_export_is_distinct_and_never_a_child_to_hub_target(
     assert(list.len(decoded.host_entries) == 2u64)
     assert(decoded.host_entries[1u64].direction == FromHub)
     assert(decoded.host_entries[1u64].entry == export.entry)
-    // A table row naming the FromHub export, with a mint that lists it as FromHub.
     let mut forged = take fields
     let Some(installed) = replace(mut forged.hub_bindings, None) else {
         fail("bindings")
@@ -518,7 +513,6 @@ fn law_hub_echo(
     let attested = string.from(places.key_text(caller))
     let _ = channel.send(grant, string.from(attested))
     if claim == caller {
-        // Keep this body in a cancellable wait after the observer sees its side effect.
         let (keep, held): (Sender[()], Receiver[()]) = channel.new(1u64)
         let _ = channel.receive(held)
         let _ = take keep
@@ -825,7 +819,6 @@ fn hub_law_catalog(take work: (Socket, Clock, u64, Bytes)) -> () waits {
         assert(hub_places_word(frame, mut at) == Some(0u64))
         assert(hub_places_word(frame, mut at) == Some(1u64))
         assert(hub_places_field(frame, mut at) == Some(registry_bytes(32u64, template_byte)))
-        // The Catalog reads a partition flag on every tail; neither ensure names one.
         assert(at + 1u64 == list.len(frame) && frame[at] == 0u8)
         assert(hub_write_u64_frame(mut cat_write, b"\x00"))
     }
@@ -902,7 +895,6 @@ fn hub_law_drive(take p: HubLawPeer) -> () waits {
         mut output,
         hub_law_command(who, ([9u8; 16], 6u64), 1u32, "tenant", end, requested),
     )
-    // Enqueue the manager's ensure before receiving the delegated completion.
     let (take from_manager, take to_manager) = net.split(take manager_socket)
     let mut manager_in = take from_manager
     let mut manager_out = take to_manager
@@ -1019,8 +1011,6 @@ fn hub_law_drive(take p: HubLawPeer) -> () waits {
     )
     assert(hub_law_answer(mut input, c, ([9u8; 16], 12u64)) == expected)
     assert(result.unwrap(channel.receive_until(observed, At(c, end - origin))) == who.birth)
-    // Launcher drained the previous control session. The surviving Hub accepts counter 1
-    // under the replacement nonce and never dispatches a replay from the previous Catalog.
     let next: HubTicket = ([10u8; 16], 1u64)
     deploy_law_send(mut output, hub_law_command(who, next, 0u32, "tenant", end, claim))
     assert(hub_law_answer(mut input, c, next) == expected)
@@ -1030,8 +1020,6 @@ fn hub_law_drive(take p: HubLawPeer) -> () waits {
     deploy_law_send(mut output, hub_law_command(who, witness, 0u32, "sibling", end, claim))
     assert(hub_law_answer(mut input, c, witness) == b"\x04")
     assert(result.is_err(channel.try_receive(observed)))
-    // A `0c` link to the delegated birth is decided on the Hub, never run as a call: its
-    // in-scope answer is a bare `00` (G-131 §4.1).
     let linked: HubTicket = ([10u8; 16], 3u64)
     let packet = link_law_packet(
         end,
@@ -1334,13 +1322,6 @@ fn writable_hub_restore_fences_the_parent_call(
     store.close(take reopened)
 }
 
-/// bug: a `0c` link admits a birth `list` hides, tells a hidden birth's fate, accepts a
-/// forged `reach.base`, or consults the Front directory before refusing.
-/// oracle: G131-HC6 contract §4.1–§4.2. Scope is `list`'s row filter; the base is
-/// `https://{birth}.apps.example/hirsel`; unknown, out of scope or forged answers `04` and
-/// in scope but not Live answers `03`, both decided by the Hub before any directory resolve.
-/// The Called slot runs `hub_link_turn`; the Manager slot runs `hub_link_scope` against a
-/// played registry Head. Only an in-scope Live birth goes on to `link_front_place`.
 @test
 fn link_scope_is_the_list_scope_and_refuses_before_the_directory(
     c: Clock,
@@ -1437,7 +1418,6 @@ fn link_scope_is_the_list_scope_and_refuses_before_the_directory(
     }
     let tampered = clone(string.as_bytes("https://\(mine).else.example/hirsel"))
     let shared_alias = clone(string.as_bytes("https://web.test/place/\(mine)/hirsel"))
-    // Delegated (Called) slot: the tail's one prefix is the caller's stamped partition.
     let cases: List[
         (String, Bytes, List[Bytes], Option[Bytes], Result[(), u8]),
     ] = [
@@ -1456,7 +1436,6 @@ fn link_scope_is_the_list_scope_and_refuses_before_the_directory(
         ),
         (string.from(mine), base(mine), [clone(partition), b""], None, Error(4u8)),
         (string.from(failing), base(failing), [clone(partition)], None, Error(3u8)),
-        // Out of scope and not Live: Denied, never Gone.
         (string.from(failing), base(failing), [clone(first)], None, Error(4u8)),
     ]
     for (birth, reach, prefixes, template, want) in cases {
@@ -1468,8 +1447,6 @@ fn link_scope_is_the_list_scope_and_refuses_before_the_directory(
             fail("delegated link scope")
         }
     }
-    // Manager slot: `list`'s row filter with fate last, decided in the registry's Head turn.
-    // The class, partition and base checks precede it.
     let manager: List[
         (Bytes, Result[(), u8]),
     ] = [
@@ -1509,7 +1486,6 @@ fn link_scope_is_the_list_scope_and_refuses_before_the_directory(
     let mut torn = link_law_packet(end, mine, base(mine), 1u64, [], None, None)
     torn[9u64] = 98u8
     assert(option.is_none(hub_link_ask(torn)))
-    // Only a birth in scope reaches the Front directory, which answers its local holder.
     let (seek, asked) = law_seek(4u64)
     let (take directory, take serving) = result.unwrap(front_directory(tasks, Some(take seek)))
     let (port, _inbox): (Sender[FrontEvent], Receiver[FrontEvent]) = channel.new(1u64)
@@ -1529,8 +1505,6 @@ fn link_scope_is_the_list_scope_and_refuses_before_the_directory(
     store.close(take db)
 }
 
-// `0c ‖ end_ns ‖ birth ‖ base_len ‖ base ‖ param ‖ n ‖ n×(len ‖ prefix) ‖ template ‖ partition`
-// (G-131 §4.2), the relay packet the Hub reads.
 fn link_law_packet(
     end: u64,
     birth: String,
@@ -1570,7 +1544,6 @@ fn link_law_packet(
     take out
 }
 
-// Rewrites one birth's fate to a failed fork, as a fork that never seated leaves it.
 fn link_law_fail(mut db: store.Db, take place: String) -> Result[(), store.Error] waits {
     let (_, children) = place_registry(db)?
     let wrote = store.run(

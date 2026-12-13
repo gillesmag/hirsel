@@ -54,7 +54,6 @@ fn effect_budget_law_body(
         if let Ok(Returned(_)) = trigger_call(ctx, take key, take arg) {} else {
             fail("first effect failed to settle")
         }
-        // Keep this watcher charged until the Head has tried another turn.
         if let Error(StaleAttempt) = trigger_boundary(ctx) {} else {
             fail("finished effect still had an open fence")
         }

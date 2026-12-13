@@ -1,8 +1,4 @@
-// ---- The publisher's subscriptions (G2, G3). A view keeps its CoverSet and read set at
-// the base. Rows are enumerated from the snapshots the publisher holds (F4).
 // Fields drop in reverse order: return the room after freeing the Caller, argument and key.
-// `caller` is the subscribing session's, the one a caller-dependent query runs with at
-// subscribe, at every rerun and at repair (rule 2).
 pub opaque type SubscriptionInput: send {
     required: Option[Box[store.Position]],
     grants: Option[RoomGrants],
@@ -16,9 +12,6 @@ type SubscriptionLease: send {
     debit: Arc[u64],
     ledger: u64,
     frame_limit: u64,
-    // The HTTP JSON envelope renders this subscription's row keys through `key_json`, so the
-    // publisher re-encodes them in K's value codec (http.md B-11). Every other reader, a route
-    // renderer included, gets the ordered Store key.
     json_keys: bool
 }
 
@@ -91,7 +84,6 @@ fn subscription_hold_for(
     json_keys: bool,
 ) -> Result[SubscriptionInput, Capacity] {
     subscription_refunds(mut quota)
-    // The fixed input term covers the lease, the counted debit and its list entry.
     let charge = wire_round(list.capacity(key))
         + wire_round(list.capacity(arg))
         + wire_round(list.capacity(caller.subject))
@@ -120,11 +112,6 @@ fn subscription_hold_for(
     ))
 }
 
-// A live sub has its Cover. An ended entry (§3 "Ended entries") has none: it no longer runs,
-// but its read set stays indexed and its input stays charged until the owner retires it.
-// Only a populated slot holds the subscription input.
-// `due` (§3 "Repair"): a full owner inbox bounced content of this live sub. Its hits still
-// fence, its diffs stop, and on its owner's progress one full `complete` replaces it.
 type Sub {
     serial: u64,
     generation: u64,
@@ -141,9 +128,6 @@ type SubId {
     serial: u64
 }
 
-// The publisher holds one balanced interval tree for the data-tree keys of its open.
-// Points have an inclusive upper endpoint and Covers and Spans have an exclusive one.
-// Each node also holds the greatest upper endpoint in its subtree.
 type RouteEnd {
     at: Arc[Bytes],
     included: bool
@@ -541,7 +525,6 @@ fn end_entry(mut subs: Subscriptions, who: u64, sub: u32) {
     }
 }
 
-// A publisher-made Reset ends every live sub of the session; each stays as an ended entry.
 fn end_session(mut subs: Subscriptions, who: u64) {
     let mut live: List[u32] = list.new()
     if let Some(group) = seat_value(subs.by_session, who) {
@@ -566,7 +549,6 @@ fn ended_entry(subs: Subscriptions, id: SubId) -> bool {
     }
 }
 
-// Marks a live sub for repair (§3 "Repair"); an ended entry or a removed sub is not marked.
 fn mark_due(mut subs: Subscriptions, who: u64, sub: u32) -> bool {
     match seat_change(
         mut subs.by_session,
@@ -667,7 +649,6 @@ fn stamp_rows(mut generations: List[(u32, u64)], sub: u32, generation: u64) {
     }
 }
 
-// The index of the session's owe, made empty at `version` if the round owes it nothing yet.
 fn owe(mut owes: Owes, who: u64, version: u64) -> u64 {
     owes.compared += 1u64
     if let Some(k) = map.get(owes.at, who) {
@@ -889,8 +870,6 @@ fn at_base_generation[G: send, H: shareable + inert + send](
     take o
 }
 
-// A publisher-made Ended can only be sent with its read dependencies indexed. `over` names a
-// refusal by the subscription's read-set ledger, which its Ended or Reset carries.
 fn retain_initial_failure(
     mut subs: Subscriptions,
     mut out: Owe,
@@ -1060,8 +1039,6 @@ fn project_changes[G: send, H: shareable + inert + send](
     }
 }
 
-// A session Reset ends all its subscriptions, whose read sets stay as ended entries, and
-// replaces its owed content.
 fn reset_session(mut subs: Subscriptions, mut owes: Owes, who: u64, version: u64) {
     end_session(mut subs, who)
     let k = owe(mut owes, who, version)
@@ -1081,10 +1058,8 @@ fn reset_subscriptions(mut subs: Subscriptions, mut owes: Owes, version: u64) {
     }
 }
 
-// What a switch does to a live subscription (RUNNER-SPEC §6 "Resident switch", Regenerate).
 type Regenerated = Kept | Rerun | Unregistered
 
-// A subscription the activated generation evaluates again, as its session subscribed it.
 type Resubscribe {
     who: u64,
     sub: u32,
@@ -1092,8 +1067,6 @@ type Resubscribe {
     input: Box[SubscriptionInput],
 }
 
-// A Query keeps its view only when its exported record, whose revision covers its code
-// and every callee, is unchanged and has a revision. Room and Event entries keep theirs.
 fn regenerated_entry[G: send, H: shareable + inert + send](
     replaced: Registry[G, H],
     activated: Registry[G, H],
@@ -1130,11 +1103,6 @@ fn regenerated_entry[G: send, H: shareable + inert + send](
     Rerun
 }
 
-// The publisher's side of a switch: a session in `replanned` (an app HTTP read on replaced
-// plans) or with a live subscription whose entry the activated generation does not
-// register is Reset; every other session keeps its
-// subscriptions, and each changed Query among them is removed here and returned, so the
-// publisher subscribes it again on the activated generation once no session holds its view.
 fn regenerate_subscriptions[G: send, H: shareable + inert + send](
     mut subs: Subscriptions,
     mut owes: Owes,
@@ -1202,7 +1170,6 @@ fn publication_page_limits() -> store.Limits {
     store.Limits(rows: 64u64, byte_limit: store.VALUE_LIMIT + 1048576u64, postings: 4096)
 }
 
-// The exclusive upper end of the clock keys up to `to`.
 fn clock_end(to: u64) -> Bytes {
     let mut end = store.clock_key(to)
     list.push(mut end, 0u8)
@@ -1306,7 +1273,6 @@ fn affected_routes[G: send, H: shareable + inert + send](
     for (serial, read) in hits {
         list.push(mut ordered, (serial, read))
     }
-    // Both projection and reruns observe the same subscription order as G3.
     list.sort(
         mut ordered,
         scoped fn(a: (u64, bool), right: (u64, bool)) -> Order {
@@ -1322,7 +1288,6 @@ fn affected_routes[G: send, H: shareable + inert + send](
     Ok(AffectedRoutes(hits: take ordered, resets: take resets))
 }
 
-// The sub keeps the read set of its last run as its ended entry.
 fn end_round_sub(
     mut subs: Subscriptions,
     mut out: Owe,
@@ -1441,9 +1406,6 @@ fn advance_view[G: send, H: shareable + inert + send](
     }
 }
 
-// G2: one round from the base to the newest snapshot released.
-// `fenced` gets every session with a read-set hit, found before any sub is advanced or ended;
-// a lost diff fences them all.
 fn round[G: send, H: shareable + inert + send](
     mut b: Board[G, H],
     mut fenced: Fenced,

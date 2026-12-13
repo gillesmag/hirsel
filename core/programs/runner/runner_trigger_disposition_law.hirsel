@@ -1,6 +1,3 @@
-// Each order has either one live invocation, or its typed outcome, never both.
-// A periodic order also has one future alarm. The oracle names the expected
-// rows from the admission receipts; it does not call the settlement classifier.
 type DispositionHandles: shareable + send {
     pending: triggers.Tables,
     calendar: schedule.Tables,
@@ -74,8 +71,6 @@ fn disposition_body(
                 result.unwrap(triggers.allow(mut allowed, wake))
                 list.fill(mut reply, 4097u64, 0u8)
             }
-            // rearm: the successor is unlisted. deadline: it is listed and
-            // written, then its parked state exceeds the store's value limit.
             let _ = park.until(mut tx, h.parks, allowed, wake, reply, arg.anchor + 1u64)
                 ?=> |_| arg.anchor
         }
@@ -428,8 +423,6 @@ fn disposition_matrix(kind: DispositionKind, emitting: bool, tasks: Tasks, rando
             _ => fail("wrong trigger disposition"),
         }
     }
-    // The last body returned, but its journal group never reached disk. Drop
-    // the live head without closing and check what survives a power cut.
     drop(take db)
     let (image, _) = fate_crash_unmount(take dir, take server)
     let mut cut = take image
@@ -440,8 +433,6 @@ fn disposition_matrix(kind: DispositionKind, emitting: bool, tasks: Tasks, rando
     let mut after = result.unwrap(store.bind_declaration(mut reopened, Open, disposition_schema))
     disposition_verify(reopened, after, runs, alarms, kind, false)
     after.repaired = true
-    // Drive the index, not the list of expected retries. A consumed business
-    // refusal must never be selected again; a periodic alarm is not due yet.
     loop {
         let next = result
             .unwrap(triggers.next_pending(

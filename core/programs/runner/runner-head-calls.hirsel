@@ -1,9 +1,6 @@
-// A Head's calls into the store (STORE-SPEC §13.3a): a call is served, settled
-// into its answer, or parked, and a parked call is resumed when its pages land.
 type ParkedCall {
     req: Request,
     served: store.Parked,
-    // The call's `wire.call` span, open until the call settles, and its record's facts.
     span: Option[HeldSpan],
     facts: CallFacts
 }
@@ -17,8 +14,6 @@ fn parked_stream[G: send, H: shareable + inert + send](hd: Head[G, H], stream: B
     false
 }
 
-// STORE-SPEC §13.3a: poll the store's parked calls and resume each ready one in the order
-// returned. A parked request past its deadline is cancelled and answered Refused(Deadline).
 fn rerun_parked[G: send, H: shareable + inert + send](
     mut hd: Head[G, H],
     drain: Option[HeadDrain],
@@ -152,7 +147,6 @@ fn execute_with_ordinal[G: send, H: shareable + inert + send](
         Some(Checked(Transact(n, s, _, go))) => {
             let trace = match hd.tel.t {
                 Some(sink) => {
-                    // Every root is a new root until the Wire carries a caller's context.
                     let at = trace_root(mut hd.tel.ids)
                     span = open_span(Some(sink), at, WIRE_CALL)
                     Some(std.telemetry.scope(sink, Some(at)))
@@ -185,12 +179,8 @@ fn execute_with_ordinal[G: send, H: shareable + inert + send](
     }
 }
 
-// What a Head call's entry selected: an ordinary result, an emitting entry still to run with
-// its completion or parked call, or no entry.
 type HeadRun[P] = Ran(Result[store.Served, store.ServeError]) | Emits(P) | Unlisted(store.Pending)
 
-// Settles a served call and closes its `wire.call` span with how it ended. A parked call
-// keeps its span open; a store error drops it, which closes it Abandoned.
 fn settle_served[G: send, H: shareable + inert + send](
     mut hd: Head[G, H],
     take q: Request,
@@ -320,10 +310,6 @@ fn sweep_head_streams(
     )
 }
 
-// H2 on the store's admit (STORE-SPEC v2.24). Below latest the store cannot say whether p
-// ran these bytes (AH2), and at latest another digest is not this request (AH1): both are
-// answered commitless (V3), Refused(HistoryUnavailable) or Refused(RequestMismatch), and
-// neither marks the stream.
 fn begin[G: send, H: shareable + inert + send](
     mut hd: Head[G, H],
     take q: Request,
@@ -341,8 +327,6 @@ fn begin_checked[G: send, H: shareable + inert + send](
     if option.is_some(q.claim) {
         return begin_keyed_request(mut hd, take q)
     }
-    // A service call runs only on the activation that admitted it (RUNNER-SPEC §3 "Service
-    // transactions"): one posted before a switch and run after it records nothing.
     if !activation_serves(hd.r, q.activation) {
         return commitless(mut hd, take q, Refused(NotAllowed))
     }
@@ -428,7 +412,6 @@ fn worker[G: send, H: shareable + inert + send](
     Ok(())
 }
 
-// Only the head assigns an owner number, at a lease's first request.
 fn owner_number[G: send, H: shareable + inert + send](
     mut hd: Head[G, H],
     identity: Latest[OwnerNumber],
@@ -489,7 +472,6 @@ fn execute_local[G: send, H: shareable + inert + send](
             route.decision = RetireSend
         }
     }
-    // The Head owns Db through the body and its commit, including H6 and event bodies.
     let fenced = !ordered_ok || !activation_serves(hd.r, request.activation)
     let LocalRequest(
         dispatch_ns,
@@ -681,9 +663,7 @@ fn send_front_watermark(front: Sender[Bytes], generation: u64, version: u64) wai
     let _ = queue_front_output(front, Watermark(generation, version))
 }
 
-// One producer for both consumers: the link writers read the watermark, and the Front
-// is told it. Under W3-1 cross-Unit Serve, Head publishes `Posted[ReleaseWatermark]`
-// strictly AFTER `DirJournaled` and BEFORE `Released` reaches Publisher/Serve (L61).
+// Publish `Posted[ReleaseWatermark]` strictly after `DirJournaled` and before `Released` reaches Publisher/Serve.
 fn watermark_released[G: send, H: shareable + inert + send](
     mut hd: Head[G, H],
     version: u64,
@@ -715,9 +695,6 @@ fn unreleased[G: send, H: shareable + inert + send](hd: Head[G, H]) -> bool {
     option.is_some(hd.last) || list.len(hd.held) != 0u64
 }
 
-// V3: a commitless answer decided while a commit is unreleased is a row of the open
-// group, or a snapshot-less Release behind the held ones. With nothing unreleased it
-// goes at once.
 fn commitless[G: send, H: shareable + inert + send](
     mut hd: Head[G, H],
     take q: Request,
@@ -799,8 +776,6 @@ fn fund_publisher[G: send, H: shareable + inert + send](
     Ok(())
 }
 
-// H3: the open group closes behind the held ones with the version and snapshot it
-// committed; later commits never reach its Release.
 fn close_group[G: send, H: shareable + inert + send](
     mut hd: Head[G, H],
 ) -> Result[(), store.Error] waits {
@@ -904,7 +879,6 @@ fn head_arrival[G: send, H: shareable + inert + send](
     Ok(())
 }
 
-// Read the owner's mark before keeping an old request or admitting replacement work.
 fn refresh_waiting[G: send, H: shareable + inert + send](mut hd: Head[G, H], unpark: bool) {
     let mut i = 0u64
     while i < list.len(hd.waiting) {
@@ -919,13 +893,11 @@ fn refresh_waiting[G: send, H: shareable + inert + send](mut hd: Head[G, H], unp
     }
 }
 
-// H3, V4: every commit so far is durable and released, in commit order.
 fn gate[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Result[(), store.Error] waits {
     close_group(mut hd)?
     release_held(mut hd, true)
 }
 
-// Cancels a parked call as its head closes admission: refused Overloaded, its span closed so.
 fn refuse_parked[G: send, H: shareable + inert + send](
     mut hd: Head[G, H],
     take entry: ParkedCall,
@@ -1078,9 +1050,6 @@ fn retire_wrong_queue[G: send, H: shareable + inert + send](
     commitless(mut hd, take q, Refused(NotAllowed))
 }
 
-// A numbered worker's decision is already in Store's logical prefix. Keep
-// its exact reply in this group so that the next position can execute before
-// the group syncs. Equal sends that waited on its parked body share this ticket.
 fn stage_queue_worker[G: send, H: shareable + inert + send](
     mut hd: Head[G, H],
     take q: Request,
@@ -1175,8 +1144,6 @@ fn queue_park_live(db: store.Db, q: Request, parked: store.Parked) -> Result[boo
     }
 }
 
-// W3-2 S4: Flush accumulated turn-ordered replies into `hd.group` as one QueuedBatch
-// (preserving exact decision order before any non-batch reply or group close).
 fn flush_queued_batch[G: send, H: shareable + inert + send](
     mut hd: Head[G, H],
     mut queued_batch: List[QueueDelivery],
@@ -1241,9 +1208,6 @@ fn stage_turn_queue_reply[G: send, H: shareable + inert + send](
     Ok(())
 }
 
-// W3-2 S4: Fused ordered-queue execution inside `run_requests_turn` (also used on N=1
-// without TurnBatch). Single `ordered_route_current_owner` check, zero `OpenAdmit`,
-// zero `queue_completion_active`, and O(1) QueuedBatch staging.
 fn begin_ordered_in_turn[G: send, H: shareable + inert + send](
     mut hd: Head[G, H],
     mut queued_batch: List[QueueDelivery],

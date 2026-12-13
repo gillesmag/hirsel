@@ -1,6 +1,3 @@
-// RUNNER-SPEC L40, parts of trigger_scan_classes: the held rows of its exports
-// prepared under fates (d), and the image whose last entry is removed.
-// The report's `held` group on `name`, keyed by `hold`, carries `chosen`.
 fn trigger_scan_held(
     report: TriggerReport,
     name: String,
@@ -28,10 +25,6 @@ fn trigger_scan_fate(
     take f
 }
 
-// L40 (d) (RUNNER-SPEC §14.6, every expectation derived by hand): the prepare
-// of (a)'s or (b)'s export under several fates. An unsettled report writes no
-// PREPARED; a settled one writes one rewrite per held row and none for any
-// other row. Returns the rows of the report with no fates, for (a) and (b).
 fn trigger_scan_fates[G: send, H: shareable + inert + send](
     mut setup: PrepareConfig[G, H],
     mut source: store.Preparation,
@@ -44,7 +37,6 @@ fn trigger_scan_fates[G: send, H: shareable + inert + send](
         fail("L40 (d): a report with unfated held rows wrote PREPARED")
     }
     if same_image {
-        // (b): the Request-parked run is held under its equal digest.
         if !trigger_scan_held(bare, "trigger_law_granted_body", Request(true), None) {
             fail("L40 (d): the Request-parked run is not held Request(same_code: true)")
         }
@@ -75,7 +67,6 @@ fn trigger_scan_fates[G: send, H: shareable + inert + send](
         || trigger_scan_prepared(d) != None {
         fail("L40 (d): an unmatched path did not leave the report unsettled")
     }
-    // (v2.66) A Cancel for an entry with only unheld rows is matched and changes no row.
     setup
         .fates = trigger_scan_fate(
         Some(Release),
@@ -221,8 +212,6 @@ fn trigger_scan_last_entry(
         || rows[0u64].earliest_due != due {
         fail("L40: final entry did not scan as Gone")
     }
-    // The import accepts only the preview's exact Describe (launch.md "Hot
-    // deploy"), whose tables come from describe mode's Migrate run of `schema`.
     let launch = launch_env()
     let shown_reg = result.unwrap(placed(trigger_scan_law_empty, n_place))
     let shown: List[Exported] = clone(shown_reg.t.exported)
@@ -335,8 +324,6 @@ fn trigger_scan_last_entry(
     }
     host.sleep_until_wall(c, due)
     order_head(orders, head_to, true, false, false)
-    // The head answers this no-op after the turn that took the wake above, so the serving loop
-    // has dispatched the due rows before it sees the close order.
     let (barrier_to, barrier): (Sender[bool], Receiver[bool]) = channel.new(1u64)
     result.unwrap(channel.send(head_to, ResumeRowWrites(list.new(), take barrier_to)))
     let _ = channel.receive(barrier)
@@ -365,8 +352,6 @@ fn trigger_scan_last_entry(
     }
 }
 
-// The head's next life event, past the store sections it reports to Status
-// (RUNNER-SPEC CHANGES-v2.75), which this law does not observe.
 fn next_life_event(events: Receiver[LifeEvent]) -> Result[LifeEvent, Closed[()]] waits {
     loop {
         match channel.receive(events) {

@@ -1,16 +1,4 @@
-// DRV-5 serving inputs. A ServingConfig holds only what a serving execution needs beyond
-// the Store phases: the application network and telemetry, session policy, the Wire and
-// mints, the trigger author, app HTTP routes and assets, in-process members, and the
-// shutdown policy. It holds no directory, backing, Store settings, selection, registration,
-// schema, allowance, trigger declaration, Clock, Random or Tasks, so no serving value can
-// replace what the Store phases chose. Only `anonymous` and `authenticated` build one, and
-// each names its admission explicitly; `serve_grants` adds mints and a trigger author
-// without touching it.
-
-/// The serving-only configuration of one Place. Grant, Tables, Seed and App are the
-/// application's bind/call grant, schema handles, mint seed and HTTP app state.
 pub opaque type ServingConfig[G: send, H: shareable + inert + send, S: send, A: send]: send {
-    /// The application network. Serving never listens on it: the host attaches the Front.
     net: Option[Net],
     telemetry: Option[Telemetry],
     session: WireConfig,
@@ -26,10 +14,6 @@ pub opaque type ServingConfig[G: send, H: shareable + inert + send, S: send, A: 
     members: Option[LocalMembers[G, H]],
 }
 
-/// A Place whose sessions are anonymous: no binding runs, and every session is a fresh
-/// issuer-1 Caller (RUNNER-SPEC §3 "Anonymous"). It starts with no mints and no trigger
-/// author, so a Store policy that declares triggers refuses to serve it until
-/// `serve_grants` names an author.
 pub fn anonymous[G: send, H: shareable + inert + send, S: send, A: send](
     net: Net,
     trace: Telemetry,
@@ -37,8 +21,6 @@ pub fn anonymous[G: send, H: shareable + inert + send, S: send, A: send](
     Ok(serving_defaults(net, trace, None, None, None))
 }
 
-/// A Place whose sessions bind through `wire`, with `grants` as its mints and `author`
-/// as the Caller its triggers run as. A policy that declares triggers needs an author.
 pub fn authenticated[G: send, H: shareable + inert + send, S: send, A: send](
     net: Net,
     trace: Telemetry,
@@ -49,8 +31,6 @@ pub fn authenticated[G: send, H: shareable + inert + send, S: send, A: send](
     Ok(serving_defaults(net, trace, Some(take wire), Some(take grants), take author))
 }
 
-// The starter's serving defaults (crates/hirsel-cli/src/place_starter): the native origin
-// with a 64 KiB service grant, eight sessions, an 8 MiB publisher and a one-second grace.
 fn serving_defaults[G: send, H: shareable + inert + send, S: send, A: send](
     net: Net,
     trace: Telemetry,
@@ -75,7 +55,6 @@ fn serving_defaults[G: send, H: shareable + inert + send, S: send, A: send](
     )
 }
 
-/// Replace the session policy (pool, socket, origin, relay, rooms, sites).
 pub fn serve_session[G: send, H: shareable + inert + send, S: send, A: send](
     mut config: ServingConfig[G, H, S, A],
     take session: WireConfig,
@@ -83,10 +62,6 @@ pub fn serve_session[G: send, H: shareable + inert + send, S: send, A: send](
     config.session = take session
 }
 
-/// Size the session's room relay for `rooms` rooms of `peers` peers and `spokes` spokes
-/// with `args`-byte arguments, from the config's own sessions and local members (as
-/// `room_relay_bytes` does for a PlaceConfig). False, leaving the config unchanged, when
-/// the counts are past the Wire limits or the size overflows.
 pub fn serve_room_relay[G: send, H: shareable + inert + send, S: send, A: send](
     mut config: ServingConfig[G, H, S, A],
     rooms: u64,
@@ -103,7 +78,6 @@ pub fn serve_room_relay[G: send, H: shareable + inert + send, S: send, A: send](
     true
 }
 
-/// Maximum admitted session rows, including pending handshakes and disconnect cleanup.
 pub fn serve_max_sessions[G: send, H: shareable + inert + send, S: send, A: send](
     mut config: ServingConfig[G, H, S, A],
     max_sessions: u64,
@@ -111,7 +85,6 @@ pub fn serve_max_sessions[G: send, H: shareable + inert + send, S: send, A: send
     config.max_sessions = max_sessions
 }
 
-/// Trusted proxy prefixes whose forwarded peer address the Front believes.
 pub fn serve_proxies[G: send, H: shareable + inert + send, S: send, A: send](
     mut config: ServingConfig[G, H, S, A],
     take proxies: List[std.net.Prefix],
@@ -126,7 +99,6 @@ pub fn serve_publisher_bytes[G: send, H: shareable + inert + send, S: send, A: s
     config.publisher_bytes = publisher_bytes
 }
 
-/// The shutdown policy: stop lag and drain grace.
 pub fn serve_stop[G: send, H: shareable + inert + send, S: send, A: send](
     mut config: ServingConfig[G, H, S, A],
     stop: Stop,
@@ -141,7 +113,6 @@ pub fn serve_idle[G: send, H: shareable + inert + send, S: send, A: send](
     config.idle = idle
 }
 
-/// App HTTP routes and optional assets on the Place's Front, after the Wire routes.
 pub fn serve_http[G: send, H: shareable + inert + send, S: send, A: send](
     mut config: ServingConfig[G, H, S, A],
     take http: PlaceHttp[G, H, A],
@@ -149,9 +120,6 @@ pub fn serve_http[G: send, H: shareable + inert + send, S: send, A: send](
     config.http = Some(take http)
 }
 
-/// Replace the mints and the trigger author, leaving the Wire, and so the admission
-/// the constructor named, unchanged: an `anonymous` Place with granted triggers needs no
-/// Wire. A policy that declares triggers still needs `author`.
 pub fn serve_grants[G: send, H: shareable + inert + send, S: send, A: send](
     mut config: ServingConfig[G, H, S, A],
     take grants: Grants[G, H, S],
@@ -161,9 +129,6 @@ pub fn serve_grants[G: send, H: shareable + inert + send, S: send, A: send](
     config.author = take author
 }
 
-/// Room handles for the Place's own tasks (RUNNER-SPEC §4 "In-process members"): a
-/// sidecar such as a media loop receives them through `local_members`' Sender. Size
-/// them with `WireConfig.local_members` in `serve_session`.
 pub fn serve_members[G: send, H: shareable + inert + send, S: send, A: send](
     mut config: ServingConfig[G, H, S, A],
     take members: LocalMembers[G, H],
@@ -171,8 +136,6 @@ pub fn serve_members[G: send, H: shareable + inert + send, S: send, A: send](
     config.members = Some(take members)
 }
 
-// The trigger declaration a serving execution runs with: the policy's entries under the
-// config's author. Declared entries without an author are refused, never dropped.
 fn serving_triggers(
     take entries: triggers.Entries,
     take author: Option[Caller],
@@ -184,8 +147,6 @@ fn serving_triggers(
     }
 }
 
-// What the Store side of a serving execution chose: the backing, selection, registration,
-// schema and Store policy, and the Store-opening grants.
 type ServingStore[G: send, H: shareable + inert + send]: send {
     backing: Backing,
     selection: Selection,
@@ -197,8 +158,6 @@ type ServingStore[G: send, H: shareable + inert + send]: send {
     random: Random,
 }
 
-// A hosted serving execution's run: the Store side and the serving config, over the
-// Front and lifecycle streams its host attaches. No listener and no network grant reach it.
 fn serving_place_run[G: send, H: shareable + inert + send, S: send, A: send](
     take side: ServingStore[G, H],
     take config: ServingConfig[G, H, S, A],
@@ -257,8 +216,6 @@ fn serving_place_run[G: send, H: shareable + inert + send, S: send, A: send](
     ))
 }
 
-/// The local library form of a serving config: a PlaceConfig that `operate` runs on its
-/// own listener. The Store side is the caller's; the serving side is exactly `config`.
 pub fn serving_place_config[G: send, H: shareable + inert + send, S: send, A: send](
     take backing: Backing,
     take selection: Selection,
@@ -322,11 +279,6 @@ pub fn serving_place_config[G: send, H: shareable + inert + send, S: send, A: se
     ))
 }
 
-/// DRV-5 primary serve: serve the installed Place in `directory` over the Front and
-/// lifecycle streams its host attaches, with the Store side from `place`, `schema` and the
-/// client's pure `policy` (its allowance admitted first) and the serving side from
-/// `config` alone. `launch` is the execution's
-/// launch transport, which carries the host's private serving fields.
 pub fn serve[G: send, H: shareable + inert + send, S: send, A: send](
     launch: Args,
     directory: Dir,
@@ -357,8 +309,6 @@ pub fn serve[G: send, H: shareable + inert + send, S: send, A: send](
     hosted_exit(serve_store(launch, take side, take config, reported), reported)
 }
 
-/// DRV-5 producer pair: run `configure` (the client's `configure`) once and move its
-/// config into `serve`. A producer error is the outcome, and serving never starts.
 pub fn serve_configured[G: send, H: shareable + inert + send, S: send, A: send](
     launch: Args,
     directory: Dir,
@@ -375,7 +325,6 @@ pub fn serve_configured[G: send, H: shareable + inert + send, S: send, A: send](
     serve(launch, directory, clock, random, tasks, errors, place, schema, take policy, take config)
 }
 
-// One hosted serving execution from its Store side and serving config.
 fn serve_store[G: send, H: shareable + inert + send, S: send, A: send](
     launch: Args,
     take side: ServingStore[G, H],
@@ -401,8 +350,6 @@ fn serve_store[G: send, H: shareable + inert + send, S: send, A: send](
     )
 }
 
-// A HostedConfig split into the Store side and the serving config it names. The legacy
-// hosted entries run through this until the driver switch deletes HostedConfig.
 fn hosted_split[G: send, H: shareable + inert + send, S: send, A: send](
     take config: HostedConfig[G, H, S, A],
     telemetry: Option[Telemetry],

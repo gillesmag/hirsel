@@ -29,8 +29,6 @@ fn event_law_dial(
     (take upgraded, take peer, result.unwrap(conn.receive(answer)))
 }
 
-// The owner's decision once the Front reports the public octet written: the frame
-// whose suffix it hands over next.
 fn decide_held_packet(
     config: WireConfig,
     take check: WireCheck,
@@ -71,9 +69,6 @@ fn decide_held_packet(
     Ok(result.unwrap(std.codec.decode(codec, full)))
 }
 
-/// bug: an Event frame whose fence, round or subscription instance changed while the
-/// Front held its first octet is finished as the stale Batch, or its owed outcome is lost.
-/// oracle: RUNNER-SPEC §3, the recheck at the Event octet's acknowledgement.
 @test
 fn event_blocked_writer(clock: Clock, random: Random, tasks: Tasks) -> Result[(), String] waits {
     let config = wire_defaults(1048576u64, std.http_origin.native_origin())
@@ -164,7 +159,6 @@ fn event_blocked_writer(clock: Clock, random: Random, tasks: Tasks) -> Result[()
     Ok(())
 }
 
-// Connection B must receive the answer before the test frees a slot on A.
 fn event_observe_answer(
     time: Clock,
     config: WireConfig,
@@ -200,8 +194,6 @@ type EventLawBacklog: send {
     inbox: Receiver[ServeInput],
 }
 
-// One row driven as the session task drives it. Queue both events before the row
-// starts writing.
 fn event_law_backlog_owner(take seed: EventLawBacklog) -> () waits {
     let EventLawBacklog(
         owner: take owner,
@@ -275,8 +267,6 @@ fn event_law_backlog_owner(take seed: EventLawBacklog) -> () waits {
     let _ = wire_row_end(take row)
 }
 
-// Each scripted draw takes the largest legal fragment. The pipe capacity
-// alone determines how many bytes the first write can transfer.
 const EVENT_PIPE: u64 = 4096u64
 
 fn event_law_net(take args: (Served[NetOp], Clock, Tasks, Net)) waits {
@@ -300,7 +290,6 @@ fn event_law_net(take args: (Served[NetOp], Clock, Tasks, Net)) waits {
     let _ = std.sim.net.serve(tasks, link, network, mut plan, time, take port)
 }
 
-// The Front's end of one client connection whose pipe has `space` bytes free.
 fn event_stream_pair(link: Net, space: u64) -> (WriteHalf, ReadHalf, WriteHalf, ReadHalf) waits {
     let (take listening, addr) = result.unwrap(host.listen(link, std.net.localhost(0u16), 1u16))
     let mut listener = take listening
@@ -337,8 +326,6 @@ fn event_law_write_all(mut writer: WriteHalf, data: Bytes, until: Until) -> bool
     true
 }
 
-// The session's place at the Front: its units and its Close go through the Front's
-// wire boundary rules in link order, and each unit's Sent comes back as its row's event.
 fn event_law_front(take job: EventLawFront) waits {
     let EventLawFront(
         sink: take sink,
@@ -405,13 +392,21 @@ fn event_law_front(take job: EventLawFront) waits {
     }
 }
 
-// Encode the expected Batch from its domain values.
 fn event_law_batch() -> Bytes {
     let mut groups: List[Group] = list.new()
     let mut payload: Bytes = list.with_capacity(128u64)
     list.fill(mut payload, 128u64, 65u8)
     list.push(mut groups, Delta(1u32, Some(take payload), list.new(), list.new()))
-    let frame: Frame = Batch(6u64, Holder, 0u64, take groups, list.new(), list.new(), list.new(), None)
+    let frame: Frame = Batch(
+        6u64,
+        Holder,
+        0u64,
+        take groups,
+        list.new(),
+        list.new(),
+        list.new(),
+        None,
+    )
     let codec: std.codec.Codec[Frame] = std.codec.of()
     let mut raw: Bytes = list.new()
     result.unwrap(std.codec.encode(codec, mut raw, frame))
@@ -426,8 +421,6 @@ fn event_law_packet() -> Bytes {
     take packet
 }
 
-// A full pipe holds the first octet. With one byte free, the first
-// octet fits and its suffix waits while a second event is already queued.
 fn event_expiry_trial(tasks: Tasks, space: u64) -> Result[(), String] waits {
     let (time, take control) = provide.clock(0u64, 0u64)
     let mut timer = take control
@@ -446,7 +439,6 @@ fn event_expiry_trial(tasks: Tasks, space: u64) -> Result[(), String] waits {
     enable_event_wire(mut service)
     let register = latest.new(arc.new(std.http.ReleaseRound(at: 7u64)))
     let fence = latest.new(arc.new(std.http.ReleaseFence(prior: 0u64, latest: 0u64)))
-    // The peer sends nothing, so the seat carries only the session's writes.
     let (seat_output, seat_sent): (Sender[Bytes], Receiver[Bytes]) = channel.new(4u64)
     let (
         seat_grant,
@@ -499,8 +491,6 @@ fn event_expiry_trial(tasks: Tasks, space: u64) -> Result[(), String] waits {
         ),
         event_law_backlog_owner,
     )
-    // Only the event write uses the binding's remaining 10 ms as a monotonic
-    // deadline. The wall alarm waits separately.
     if clock.idle(mut timer) != Some(10000000u64) {
         return Error("event write did not block before expiry")
     }
@@ -598,8 +588,6 @@ fn reply_ceiling_subscribe(clock: Clock, random: Random, tasks: Tasks) -> Result
             ValidateSubscribe(sub, 0u32, no_arg(), None, None, None),
         )
             ?=> |_| string.from("Subscribe closed the session during admission")
-        // The frame leaves 262144 - BATCH_HEADER_BYTES bytes after its envelope. Each of five
-        // outcome rows reserves reply_max + 48 bytes. An empty Complete is 16 bytes.
         let available = 262144u64 - BATCH_HEADER_BYTES - 5u64 * (reply_max + 48u64)
         if available < 16u64 {
             let _ = wire_step(mut service.context, mut work, WPrepared(box.new(take plan)))
@@ -621,11 +609,6 @@ fn reply_ceiling_subscribe(clock: Clock, random: Random, tasks: Tasks) -> Result
     Ok(())
 }
 
-// RUNNER-SPEC §1.1 "Unservable bounds". Every session that can subscribe to a view has the
-// view's own reply bound m among its slots, so the most room any session gives the view's
-// Complete is the 262,144 B frame less the 44 B Batch envelope and the outcome reserve
-// C·(m + 48) with C = 5: 262,100 − 5·(m + 48). An empty Complete is 16 B. At m = 52,368 that
-// leaves 20 B; at m = 52,369 it leaves 15 B, and registration refuses the view.
 fn unservable_view_at(reply_max: u64) -> Result[(), RegisterError] {
     let mut r: Registry[(), Qh] = registry()
     with_reply_max(
@@ -700,8 +683,6 @@ fn event_writer_budget(clock: Clock, random: Random, tasks: Tasks) -> Result[(),
         || owner_output_budget(service.context) != service.context.budget - held {
         return Error("held charge differs from encoded buffer capacity")
     }
-    // The next event fits the empty queue by itself. Keeping the first frame at
-    // its blocked writer leaves one byte too little.
     let measured = event_budget_update(1u32, 1u64, 11u64, None)
     let Some(sample) = view measured.content else {
         return Error("sample")
@@ -766,8 +747,6 @@ type LatestFloodOwner: send {
     inbox: Receiver[ServeInput],
 }
 
-// Seven Latest answers reach a row whose first write is blocked: one goes to the writer,
-// five fill the owner inbox, and the seventh overruns it.
 fn latest_flood_owner(take seed: LatestFloodOwner) -> () waits {
     let LatestFloodOwner(owner: take owner, to: take to, inbox: take inbox) = take seed
     let window = operator.call_window(operator.defaults())
@@ -814,11 +793,6 @@ fn latest_flood_owner(take seed: LatestFloodOwner) -> () waits {
     let _ = wire_row_end(take row)
 }
 
-/// bug: answers a peer is owed (pipelined Latest reads) that outrun the session's blocked
-/// writer overrun the owner inbox and end the connection with no Close frame, so the peer
-/// cannot tell its own overrun from a network fault.
-/// oracle: RUNNER-SPEC §3 threat table, "answer flood": the frame at the writer, then Close
-/// 1008 (the hand-written bytes 88 02 03 f0).
 @test
 fn latest_flood_closes_1008(tasks: Tasks) -> Result[(), String] waits {
     let (time, _control) = provide.clock(0u64, 0u64)
@@ -911,11 +885,6 @@ fn latest_flood_closes_1008(tasks: Tasks) -> Result[(), String] waits {
     Ok(())
 }
 
-// G-131 D-4 split Event frames on a link: the row hands a zero-byte LinkGate at the
-// Event's real version, and only after the writer reports it written does it hand the whole
-// Batch as bare codec bytes behind the same version. Bug: a linked Event that skips the
-// release fence (dep 0, as a Front row of an unmanaged serve sends) or carries a WebSocket
-// header.
 @test
 fn linked_event_gates_then_sends_its_bare_frame(tasks: Tasks) -> Result[(), String] waits {
     let (time, _control) = provide.clock(0u64, 0u64)

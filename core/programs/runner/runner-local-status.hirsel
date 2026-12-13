@@ -1,5 +1,3 @@
-// The Place's image and allowance come from its serving fields when it starts serving, before
-// the first publication, so a serving factory that makes its status reads no launch words.
 pub fn status_root() -> Result[Latest[Status], Capacity] {
     let initial = Status(
         phase: Starting(Recovering),
@@ -35,7 +33,7 @@ type IncomingStop: send {
 
 // Only a `()` sent is a stop, `StopRequested(RequestedStop)`; a channel whose last sender dropped
 // unsent is a lost stop, `StopRequested(LostStop)`, which the Place drains and then ends as the
-// failure StopLost (RUNNER-SPEC "The stop input").
+// failure StopLost.
 fn watch_stop(take seed: IncomingStop) -> () waits {
     let requested = match seed.from {
         InUnit(from) => match channel.receive(from) {
@@ -59,7 +57,6 @@ fn watch_stop(take seed: IncomingStop) -> () waits {
     )
 }
 
-// A stop already waiting when the Place starts: a `()` is a stop, a closed channel a lost stop.
 fn pending_stop(stop: StopInput) -> Option[LifeEvent] {
     match stop {
         InUnit(from) => match channel.try_receive(from) {
@@ -174,7 +171,6 @@ pub type StatusObserver: send {
 }
 
 fn send_status(observer: StatusObserver, s: Status) -> Result[(), StartError] waits {
-    // The Front answers its dialer once, before the place first reports Ready.
     let dial: Option[std.wsock.Dialer] = if let Ready = s.phase {
         match conn.try_receive(observer.dialing) {
             Ok(take made) => Some(take made),
@@ -243,8 +239,6 @@ pub fn status_of_image(s: Shared[StatusImage]) -> Status {
     )
 }
 
-// Ends keep the full StartError that unload and watch return. The only open
-// error with a noncross field is the install report's list of owned groups.
 type OpenImage: shareable + cross =
     Store(store.Error)
     | Place(RegisterError)

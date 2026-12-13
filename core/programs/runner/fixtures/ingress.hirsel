@@ -1,4 +1,3 @@
-// The fixtures' binding: every accepted credential names its Caller.
 pub fn caller(
     _seed: (),
     supplied: Bytes,
@@ -6,8 +5,6 @@ pub fn caller(
     Ok(Named(named_caller(runner.fixture.presented(supplied))?))
 }
 
-// Fixed credential policy used by the Runner and wire test fixtures.
-// The client supplies a random 16-byte credential and keeps it across reconnects.
 pub fn named_caller(supplied: Bytes) -> Result[runner.BoundCaller, runner.BindRefusal] {
     if list.len(supplied) != 16u64 {
         return Error(Rejected)
@@ -31,8 +28,6 @@ pub fn binding() -> runner.Wire[()] {
     runner.wire(caller, 4096u64, 65536u64)
 }
 
-// The unit G each bind of `binding` takes (RUNNER-SPEC v2.70 F4): this binding
-// needs no authority, so its bind mint makes ().
 fn unit_grant[H: shareable + inert + send](
     _seed: (),
     _handles: H,
@@ -46,26 +41,21 @@ pub fn bind_mint[H: shareable + inert + send]() -> runner.Mint[(), H, (), ()] {
     runner.Mint(seed: (), mint: mint, mint_bytes: 4096u64, mint_steps: runner.DEFAULT_STEPS)
 }
 
-// A place's grants when its only mint is the unit bind mint.
 pub fn bind_grants[H: shareable + inert + send]() -> runner.Grants[(), H, ()] {
     runner.Grants(attempt: None, call: None, claim: None, bind: Some(bind_mint()))
 }
 
-// The serving config of `setup` with `binding` and `bind_grants`.
 pub fn serving[H: shareable + inert + send, A: send](
     take setup: runner.PlaceSetup[(), H, A],
 ) -> runner.PlaceConfig[(), H, (), A] {
     result.unwrap(runner.place_config(take setup, Some(binding()), Some(bind_grants()), None))
 }
 
-// The unit bind mint's task, for a session front served without a place's head.
-// The front stops it with runner.stop_grants when its sessions end.
 pub fn bind_task(tasks: Tasks) -> runner.PlaceGrants[()] {
     let given: runner.Grants[(), (), ()] = bind_grants()
     runner.grant_task(tasks, (), take given)
 }
 
-// `binding` with the bind mint `running` serves.
 pub fn bound_wire(running: runner.PlaceGrants[()]) -> Option[runner.BindGrant[()]] {
     runner.grant_binds_of(running, binding())
 }
@@ -76,19 +66,15 @@ pub fn credential(random: Random) -> Bytes {
     bytes_out
 }
 
-// The token a wire session presents for a credential's bytes, which `caller` reads back.
 pub fn presented_token(raw: Bytes) -> Bytes {
     runner.fixture.token(raw)
 }
 
-// Source for the wire fixture's non-expiring credential.
 pub fn source(random: Random) -> runner.credential.Credential {
     let supplied = credential(random)
     runner.credential.fixed(runner.fixture.token(supplied))
 }
 
-// `pair` bound by ingress's binding. Its unit bind mint serves only this
-// connection's Hello, so it stops once the pair is welcomed or refused.
 pub fn pair[H: shareable + inert + send](
     tasks: Tasks,
     n: Net,
@@ -109,7 +95,6 @@ pub fn pair[H: shareable + inert + send](
     pair_probed(tasks, n, sockets, c, random, head, post, place, keys, token, q, n_session, None)
 }
 
-// `pair`, whose server hands `probe` its serve pool's charge probe (runner.place_charge_serve).
 pub fn pair_probed[H: shareable + inert + send](
     tasks: Tasks,
     n: Net,
@@ -129,7 +114,6 @@ pub fn pair_probed[H: shareable + inert + send](
     runner.wire_client.ConnectError,
 ] waits {
     let binds = bind_task(tasks)
-    // `token` is the law's credential bytes: the upgrade carries their hex token.
     let offered = match token {
         Some(raw) => Some(runner.fixture.token(raw)),
         None => None,

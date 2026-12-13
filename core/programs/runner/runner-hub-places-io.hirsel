@@ -1,10 +1,3 @@
-// The Hub's Places broker I/O (G-122 §3). The manager stream and the launcher stream each
-// have one reader task and one writer task. Management requests go one at a time, as
-// before. An owning Hub's `0a` call goes upstream as soon as it is read, is answered by its
-// id around management replies, and is held to the cutoff its first byte set: the relay
-// times the forwarded frame again from its own first byte, so the frame carries only the
-// budget left and this side answers `InDoubt` at its own cutoff.
-
 const HUB_ANSWER: u8 = 128u8
 
 const CALL_UNAVAILABLE: u8 = 5u8
@@ -17,33 +10,23 @@ const CALL_IN_DOUBT: u8 = 24u8
 
 const CALL_MAX_TIMEOUT_MS: u64 = 10000u64
 
-// An issue's `timeout_ms`, after its opcode, id and slot; a `0c` link open's, after its
-// opcode and id.
 const CALL_TIMEOUT_AT: u64 = 17u64
 
 const LINK_TIMEOUT_AT: u64 = 9u64
 
-// `0c ‖ id ‖ timeout_ms u32 ‖ birth[41] ‖ base_len`, then the base and the designation tail,
-// which opens with its u64 param, followed by one carrier policy byte.
 const LINK_HEADER: u64 = 62u64
 
 const HUB_LOCAL_QUEUE: u64 = 16u64
 
 const HUB_FORWARD_BYTES: u64 = 32768u64
 
-// What goes up the launcher stream. A management ask hears whether its frame was written;
-// a call carries its id, its cutoff and the clock that set it.
 type HubUpOut: send = UpAsk(Bytes, Sender[bool]) | UpCall(Bytes, u64, u64, Clock) | UpCancel(Bytes)
 
-// The broker's end of the launcher stream: asks go out through the writer task, and the
-// reader task hands back each reply that is not a call answer.
 type HubUpstream: send {
     out: Sender[HubUpOut],
     replies: Receiver[Bytes]
 }
 
-// What the manager stream's writer task hears. It alone holds the calls in flight, by id
-// and cutoff, so an answer, a refusal and the cutoff settle each call once.
 type HubLocalOut: send =
     LocalReply(Bytes)
     | CallOpened(u64, u64, bool)
@@ -51,9 +34,6 @@ type HubLocalOut: send =
     | CallAnswered(Bytes)
     | UpstreamLost
 
-// What a numbered frame on a manager stream comes to. An id that is missing, zero or
-// not larger than every earlier issue's closes the stream, as does a cancel of an id never
-// issued. A cancel has no answer.
 type HubNumbered = HubAnswer(Bytes) | HubForward(u64) | HubCancel | HubClose
 
 fn hub_numbered_op(frame: Bytes) -> bool noalloc {
@@ -69,8 +49,6 @@ fn hub_timeout_at(frame: Bytes) -> u64 noalloc {
     }
 }
 
-// A manager stream has no called slot, so a `09` is denied. A well-formed `0a` or `0c`
-// from the owning Hub goes to the launcher relay, which checks its slot.
 fn hub_numbered(frame: Bytes, mut last_id: u64) -> HubNumbered {
     if list.len(frame) < 9u64 {
         return HubClose
@@ -114,8 +92,6 @@ fn hub_numbered(frame: Bytes, mut last_id: u64) -> HubNumbered {
     HubAnswer(hub_call_answer(id, status))
 }
 
-// A `0c` carries a birth key, a base of at most `MAX_ARGUMENT` with its tail, and a tail
-// that holds at least its param; the launcher checks the rest.
 fn hub_link(frame: Bytes, id: u64) -> HubNumbered {
     let status = if list.len(frame) < LINK_HEADER + 9u64 || !hub_birth_at(frame, 13u64) {
         CALL_MALFORMED
@@ -130,7 +106,6 @@ fn hub_link(frame: Bytes, id: u64) -> HubNumbered {
     HubAnswer(hub_call_answer(id, status))
 }
 
-// A `0a` names its start (0 RunningOnly, 1 Wake) and a 41-byte birth key: `c` and base32.
 fn hub_call_target(frame: Bytes) -> bool noalloc {
     frame[21u64] <= 1u8 && hub_birth_at(frame, 22u64)
 }
@@ -143,7 +118,6 @@ fn hub_call_answer(id: u64, status: u8) -> Bytes {
     take answer
 }
 
-// The cutoff an issue read first at `first` keeps: its own timeout, at most ten seconds.
 fn hub_call_cutoff(frame: Bytes, first: u64) -> u64 noalloc {
     let mut ms = 0u64
     for i in 0u64 .. 4u64 {
@@ -153,8 +127,6 @@ fn hub_call_cutoff(frame: Bytes, first: u64) -> u64 noalloc {
     first + std.order.min(ms, CALL_MAX_TIMEOUT_MS) * 1000000u64
 }
 
-// One manager frame and the monotonic time its first byte was read. A numbered frame must
-// arrive whole within the longest call timeout of its first byte.
 fn hub_read_local_frame(mut input: ReadHalf, clock: Clock) -> Option[(Bytes, u64)] waits {
     let mut header: Bytes = list.with_capacity(8u64)
     if !read_exact(mut input, mut header, 1u64, Never) {
@@ -204,7 +176,6 @@ fn hub_exchange_upstream(up: HubUpstream, frame: Bytes) -> Option[Bytes] waits {
     hub_exchange_upstream_until(up, frame, Never)
 }
 
-// Starts the launcher stream's reader and writer. Call answers go to `local`.
 fn hub_open_upstream(
     tasks: Tasks,
     take upstream: Socket,
@@ -304,11 +275,6 @@ fn hub_upstream_writer(take job: (WriteHalf, Receiver[HubUpOut], Sender[HubLocal
     }
 }
 
-// The manager stream's one writer. A call is settled once: by its answer, by a refusal
-// before it was written, or `InDoubt` at its cutoff or when the launcher stream is lost.
-// A link open's answer passes through as its bytes, Tier 0 and Tier 1 alike: a Tier 1
-// carrier reaches the app through rt-host's carrier table, not through this relay. Past its
-// cutoff it is `Deadline`, since an open has no effect.
 fn hub_local_writer(take job: (WriteHalf, Receiver[HubLocalOut], Clock)) -> () waits {
     let (take output, take inbox, clock) = take job
     let mut to = take output
@@ -380,9 +346,6 @@ fn hub_take_call(mut open: List[(u64, u64, bool)], id: u64) -> Option[(u64, bool
     found
 }
 
-// Answers `InDoubt` each call whose cutoff is at or before `now`. A link open has no
-// effect, so it is `Deadline` at its cutoff and `Unavailable` when the launcher stream is
-// lost.
 fn hub_settle_calls(mut to: WriteHalf, mut open: List[(u64, u64, bool)], now: u64) -> bool waits {
     let mut kept: List[(u64, u64, bool)] = list.with_capacity(list.len(open))
     let mut late: List[(u64, u8)] = list.new()
@@ -409,8 +372,6 @@ fn hub_settle_calls(mut to: WriteHalf, mut open: List[(u64, u64, bool)], now: u6
     true
 }
 
-// The manager stream's reader. It never waits on the broker's turn: management requests go
-// through `asks` one at a time, and numbered frames are answered here or forwarded.
 fn hub_local_reader(
     take job: (ReadHalf, Sender[HubLocalOut], Sender[HubUpOut], Sender[Bytes], Clock),
 ) -> () waits {
@@ -449,8 +410,6 @@ fn hub_local_reader(
     }
 }
 
-// Hands each management request to the broker's turn and its reply to the manager
-// stream's writer, so the reader never parks on a broker busy with another turn.
 fn hub_manager_turns(
     take job: (Receiver[Bytes], Sender[HubPlacesTurn], Sender[HubLocalOut]),
 ) -> () waits {
@@ -462,8 +421,6 @@ fn hub_manager_turns(
     }
 }
 
-// The broker's five I/O tasks around `serve`: the manager stream's reader, writer and turn
-// hand-off, and the launcher stream's reader and writer.
 type HubPlacesIo {
     up: HubUpstream,
     tasks: List[Task[()]]

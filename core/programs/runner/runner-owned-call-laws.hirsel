@@ -1,6 +1,3 @@
-// G-122 Cut 2b: the owning Hub's call into a FromHub entry of one class child, driven over
-// a real lifecycle stream. Observers are the reply bytes and the body's witness channel.
-
 fn owned_law_scope() -> CallScope {
     CallScope(class_name: "runs", tag: [1u8, 2u8, 3u8, 4u8, 5u8], fence: b"", incarnation: 1u64)
 }
@@ -118,8 +115,6 @@ fn owned_child_drive(take p: OwnedChildPeer) -> () waits {
         fail("acceptance")
     }
     result.unwrap(channel.send(ack, ()))
-    // Valid owner authority from the wrong owner Store, a stale target execution, a row
-    // outside the installed table and the wrong Catalog: each is refused before the mint.
     let foreign = owned_law_stamp((5u64, 7u64), birth, [7u8; 16])
     deploy_law_send(mut output, owned_law_call((session, 2u64), foreign, target, 0u32, end, arg))
     assert(hub_law_answer(mut input, c, (session, 2u64)) == b"\x04")
@@ -132,13 +127,11 @@ fn owned_child_drive(take p: OwnedChildPeer) -> () waits {
     deploy_law_send(mut output, owned_law_call((session, 5u64), elsewhere, target, 0u32, end, arg))
     assert(hub_law_answer(mut input, c, (session, 5u64)) == b"\x04")
     assert(result.is_err(channel.try_receive(observed)))
-    // The owning Hub's call runs the body once and returns its encoded result.
     deploy_law_send(mut output, owned_law_call((session, 6u64), stamp, target, 0u32, end, arg))
     let mut expected: Bytes = b"\x00"
     list.append(mut expected, arg)
     assert(hub_law_answer(mut input, c, (session, 6u64)) == expected)
     assert(result.unwrap(channel.receive_until(observed, At(c, end - origin))) == "run-7")
-    // A replayed ticket is not dispatched or answered; the next answer is ticket 7's.
     deploy_law_send(mut output, owned_law_call((session, 6u64), stamp, target, 0u32, end, arg))
     let claim = HostHubCall(
         (session, 7u64),
@@ -154,7 +147,6 @@ fn owned_child_drive(take p: OwnedChildPeer) -> () waits {
         end,
         clone(arg),
     )
-    // The same child has no ToHub table, so a child-to-Hub ticket never selects FromHub.
     deploy_law_send(mut output, take claim)
     assert(hub_law_answer(mut input, c, (session, 7u64)) == b"\x04")
     assert(result.is_err(channel.try_receive(observed)))
@@ -228,9 +220,6 @@ fn owned_law_drain(
     ))
 }
 
-// A child serving with an installed ChildIn answers its owning Hub's tag-27 call through
-// the shared ticket ledger, and only after the whole stamp, its Store and activation,
-// its registered FromHub export and its call mint all agree.
 @test
 fn owner_call_dispatches_only_the_installed_stamp(
     d: Dir,
@@ -423,20 +412,15 @@ fn pin_hub_drive(take p: PinHubPeer) -> () waits {
         fail("acceptance")
     }
     result.unwrap(channel.send(ack, ()))
-    // A pin, its release, and a repeated finish of the same ticket.
     deploy_law_send(mut output, HostPinOwned((session, 2u64), clone(valid), end))
     pin_law_live(mut input, c, (session, 2u64))
     deploy_law_send(mut output, HostFinishOwned((session, 2u64), true))
     assert(pin_law_finished(mut input, c, (session, 2u64)))
     deploy_law_send(mut output, HostFinishOwned((session, 2u64), true))
     assert(!pin_law_finished(mut input, c, (session, 2u64)))
-    // Valid authority from the wrong scope, a sibling class's slot (for a live birth and
-    // for one that does not exist alike), another owner Store and another Catalog.
     let refenced = pin_law_stamp(id, pin_law_scope("tenant", b"x"), 0u32, birth, [7u8; 16])
     deploy_law_send(mut output, HostPinOwned((session, 3u64), take refenced, end))
     assert(pin_law_refused(mut input, c, (session, 3u64)) == 4u8)
-    // The registry's `ClassRecord.incarnation` has counted two births; the stamp's class line
-    // is still 1 and stays live above. A stamp of another class line is refused.
     let mut relined = pin_law_scope("tenant", b"")
     relined.incarnation = 2u64
     let other_line = pin_law_stamp(id, take relined, 0u32, birth, [7u8; 16])
@@ -457,9 +441,6 @@ fn pin_hub_drive(take p: PinHubPeer) -> () waits {
     let unknown = pin_law_stamp(id, tenant, 0u32, stray, [7u8; 16])
     deploy_law_send(mut output, HostPinOwned((session, 7u64), take unknown, end))
     assert(pin_law_refused(mut input, c, (session, 7u64)) == 3u8)
-    // A Catalog reattach is the first ticket of a new session on this same stream: the old
-    // session's pins end there, not at stream end. Their finish never releases, and a pin
-    // of the old session is refused.
     deploy_law_send(mut output, HostPinOwned((session, 12u64), clone(valid), end))
     pin_law_live(mut input, c, (session, 12u64))
     let later = [10u8; 16]
@@ -471,7 +452,6 @@ fn pin_hub_drive(take p: PinHubPeer) -> () waits {
     assert(pin_law_refused(mut input, c, (session, 13u64)) == 5u8)
     deploy_law_send(mut output, HostFinishOwned((later, 1u64), true))
     assert(pin_law_finished(mut input, c, (later, 1u64)))
-    // A remove of a pinned birth closes the pin first and does not commit past it.
     deploy_law_send(mut output, HostPinOwned((later, 2u64), clone(valid), end))
     pin_law_live(mut input, c, (later, 2u64))
     let (
@@ -494,7 +474,6 @@ fn pin_hub_drive(take p: PinHubPeer) -> () waits {
     assert(result.is_err(channel.try_receive(removal)))
     deploy_law_send(mut output, HostPinOwned((later, 3u64), clone(valid), end))
     assert(pin_law_refused(mut input, c, (later, 3u64)) == 3u8)
-    // The closed pin finishes without release; only then does the remove commit.
     deploy_law_send(mut output, HostFinishOwned((later, 2u64), true))
     assert(!pin_law_finished(mut input, c, (later, 2u64)))
     let Ok(
@@ -519,9 +498,6 @@ fn pin_hub_supervise(
     assert(result.is_ok(ran))
 }
 
-// The serving Hub's Head pins an exact birth for its own out slot, refuses valid authority
-// from any other scope, class, Store or Catalog, and orders a remove of a pinned birth
-// after its closing notice and the pin's finish.
 @test
 fn hub_head_pins_close_before_a_remove_commits(
     d: Dir,
@@ -537,7 +513,6 @@ fn hub_head_pins_close_before_a_remove_commits(
     list.push(mut slots, pin_law_slot(4u32, pin_law_scope("tenant", b"")))
     list.push(mut slots, pin_law_slot(5u32, pin_law_scope("sessions", b"")))
     fields.out_slots = take slots
-    // Install admits a slot only for the class line the launch carries.
     assert(call_tables_valid(fields))
     let mut relined = clone(fields)
     relined.out_slots[0u64].class.incarnation = 2u64
@@ -573,7 +548,6 @@ fn hub_head_pins_close_before_a_remove_commits(
     }
     let orders = place_order()
     let id = store.identity(db)
-    // A well-formed tenant birth that this Hub never made.
     let stray = place_key_from(class.tag, b"another secret", 0u64, b"Z")
     let driver = task.spawn(
         tasks,

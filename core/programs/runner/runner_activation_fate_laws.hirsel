@@ -1,8 +1,3 @@
-// RUNNER-SPEC L70 `activation_settles_held` (§14.6 "The activation fate"), cases
-// (a) to (c), on a disk store through the install's own `head_prepare`. Every
-// expected row comes from §14.6's rules: Release leaves a held row `Waiting`
-// with NEW's stamp, Cancel leaves it `Waiting` with `cancel` set and its old
-// stamp, and every other row is byte-identical.
 fn fate_law_run(
     ctx: TriggerContext,
     caller: Caller,
@@ -38,7 +33,6 @@ fn fate_law_f(ctx: TriggerContext, caller: Caller, take v: u64) -> Result[u64, C
     fate_law_run(ctx, caller, v)
 }
 
-// r2: the effect and entries A to E.
 fn fate_law_r2(mut reg: Registry[TriggerContext, TriggerLawTables]) -> Result[(), RegisterError] {
     use_trigger_tables(
         mut reg,
@@ -54,7 +48,6 @@ fn fate_law_r2(mut reg: Registry[TriggerContext, TriggerLawTables]) -> Result[()
     granted(mut reg, fate_law_e, 131072u64, DEFAULT_STEPS)
 }
 
-// r1: r2 and entry F.
 fn fate_law_r1(mut reg: Registry[TriggerContext, TriggerLawTables]) -> Result[(), RegisterError] {
     fate_law_r2(mut reg)?
     granted(mut reg, fate_law_f, 131072u64, DEFAULT_STEPS)
@@ -130,8 +123,6 @@ fn fate_law_path(name: String) -> Bytes {
     clone(string.as_bytes(qualified))
 }
 
-// Builds A to F under r1 (stamps r0 and r1 as §14.7's L70 row describes), and
-// returns them with attempt 1 of A, whose step 0 has committed.
 fn fate_law_setup(
     mut db: store.Db,
     t: triggers.Tables,
@@ -380,7 +371,6 @@ fn activation_settles_held(
     }
     let (rows, a1) = fate_law_setup(mut db, t, h, reg1, r1)
     let before = fate_law_bytes(db, t, rows)
-    // (c) No default: no fates, and a typo beside an `all` fate.
     let bare = fate_law_unsettled(mut db, t, rows, list.new(), before, tasks)
     fate_law_report(bare, None, list.new())
     let typo = fate_law_unsettled(
@@ -397,7 +387,6 @@ fn activation_settles_held(
     let mut typo_paths: List[Bytes] = list.new()
     list.push(mut typo_paths, clone(string.as_bytes("no.such")))
     fate_law_report(typo, Some(Release), typo_paths)
-    // (a) Release for all, Cancel for C, in the activation's own commit.
     let mut entry_flag: String = clone("--hirsel-held-entry=")
     string.push(mut entry_flag, "runner@1/runner/fate_law_c")
     string.push(mut entry_flag, "=cancel")
@@ -443,7 +432,6 @@ fn activation_settles_held(
     if after[3u64] != before[3u64] || after[4u64] != before[4u64] {
         fail("L70 (a): an unheld row changed")
     }
-    // (b) Fence: attempt 1 of A has no current attempt after the cut.
     let (to, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(4u64)
     let config = trigger_law_config(fate_law_entries(false))
     let running = trigger_law_grant_task(tasks, h2)
@@ -500,7 +488,6 @@ fn activation_settles_held(
     if trigger_law_value(head) != Some(7u64) {
         fail("L70 (b): A's step 0 row changed")
     }
-    // NEW's head: A at 2, B at 3, C Cancelled, D at 1, E Cancelled, F Gone.
     fate_law_done(mut head, inbox, 2u64)
     fate_law_done(mut head, inbox, 3u64)
     if !result.unwrap(advance_triggers(mut head)) {
@@ -570,7 +557,6 @@ fn resident_install_settles_held_at_staged_binding(
     let version = store.version(store.snapshot(db))
     let (raw, _) = result.unwrap(prepare_activation(old, n_place, list.new()))
     let mut description = result.unwrap(decode_description(raw))
-    // The admitted recipe has a different revision. The live writer still runs OLD.
     description.revision = trigger_scan_law_bytes(32u64, 23u8)
     let new_binding = result.unwrap(identity_digest(description))
     if new_binding == old_binding {
@@ -685,8 +671,6 @@ fn resident_install_settles_held_at_staged_binding(
     Ok(())
 }
 
-// A Tiered trigger table keeps its held rows Cold. The resident writer has no
-// other install path, so the release must reach them too.
 @test
 fn resident_install_releases_cold_held_run(
     d: Dir,
@@ -759,10 +743,6 @@ fn resident_install_releases_cold_held_run(
     Ok(())
 }
 
-// RUNNER-SPEC §6 "Restart and rebuild" and §14.6 "Who supplies a fate":
-// `is_selection_arg` recognises exactly the arguments `launch_selection` reads,
-// malformed values included, and nothing else. Each expectation is written from
-// the four option names alone.
 fn selection_law_argv(text: String) -> List[String] {
     let mut out: List[String] = list.new()
     let mut at = 0u64
@@ -840,8 +820,6 @@ fn selection_args_share_one_classifier() -> Result[(), String] {
     selection_law_case("--hirsel-installed", false, false)?
     selection_law_case("--hirsel-install-child=2", false, false)?
     selection_law_case("--listen", false, false)?
-    // Replay order: the place's own arguments keep their order around the options in
-    // `Args`, and the options select the same install wherever they stand.
     let argv =
         "--listen 127.0.0.1:1 --hirsel-held=release --hirsel-install --hirsel-held-entry=p=cancel --ingress x"
     let mut own: List[String] = list.new()
@@ -857,7 +835,6 @@ fn selection_args_share_one_classifier() -> Result[(), String] {
     selection_law_fates(
         "--hirsel-install --hirsel-held-entry=p=cancel --listen --hirsel-held=release",
     )?
-    // Held options belong to an install, and each selection is read once.
     for incompatible in [
         "--hirsel-held=release",
         "--hirsel-held=release --hirsel-activation=3",

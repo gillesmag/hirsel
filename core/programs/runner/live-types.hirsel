@@ -1,4 +1,3 @@
-// Native Place client `live` actor types and UI-task endpoint contract (DESIGN.md, CLIENT-SPEC.md).
 pub type Budget: codec + key + shareable + send {
     byte_count: u64,
     work: u64,

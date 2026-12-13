@@ -5,8 +5,6 @@ pub opaque type CoveredReader[A, R] {
     entry: Callee[A, R],
 }
 
-/// Bind a runner.covered_read entry. Open lazily so the encoded argument determines
-/// the carrier before the first handshake. Use wire_client.place_route for a Place.
 pub fn covered_reader[H, A: codec, R: codec, E: codec](
     tasks: Tasks,
     budget: WorkerBudget,
@@ -62,7 +60,6 @@ fn prepare_read(mut c: Client, policy: places.WirePolicy, ms: u64) -> Result[(),
         disconnect(mut c, ignore_event)
     }
     if let None = c.conn {
-        // There is no outstanding work to migrate across a new anonymous binding.
         let _ = reconnect_session(mut c, order.min(ms, c.destination.within_ms))?
     }
     Ok(())

@@ -201,7 +201,6 @@ fn reserve_local_store[G: send, H: shareable + inert + send, S: send, A: send](
     )
 }
 
-// The Store a launch of `p` would size when its own task registers the place.
 fn place_store[G: send, H: shareable + inert + send, S: send, A: send](
     p: PlaceConfig[G, H, S, A],
 ) -> Result[
@@ -233,24 +232,6 @@ fn budget_task(n: u64) -> u64 {
     option.unwrap(charge.task(bytes[()], n))
 }
 
-// The fixture's charge, term by term (RUNNER-SPEC §12.1 "Store sizes"), from its declared
-// limits and the tasks and channels each part makes.
-// Head: the publisher's 1 MiB staging, then its own bytes: the 64 KiB sync relay, the 64 KiB park
-// relay when its Store starts a tiered pager, the 4 KiB claim timer, the 65-slot inbox, the
-// pause and wall alarms, 256 KiB of state and the call reserve's cause cell (no entries).
-// Serving uses the Wire reservation for the fixture's policy and seat count. Operate
-// holds 256 KiB and keeps 64 KiB plus its own 256 KiB activation registration.
-// Front: one owner and its refusal slot make two connections inside the bounded
-// opening window. A link frame is the 256 KiB WebSocket frame plus its 128-byte
-// header. The link's reader and writer each hold two frames, and the group keeps
-// its refusal pool, shared-readiness relay task, compact per-seat FrontGroup rows
-// (connections, sessions, boxed FrontRow, writers, local inbox and deadline heap), its opening
-// window scratch and dial credentials, its Place-link backlog, its end of the link (a 64-byte record,
-// 64 Bytes slot headers and one frame with a 16-byte length prefix) and a 64-byte start answer.
-// The served Net holds 128 KiB, one frame and one row with its 1,052-byte record
-// per opening exchange, charged once as its task and once as its Unit, beside a
-// 64 KiB link, the bounded admission and output pipes, the Place's end of the
-// link and its 256 bytes of start answers.
 fn budget_front_bytes() -> u64 {
     let frame = 262144u64 + 128u64 + 256u64 * 32u64
     let reader = 131072u64
@@ -272,8 +253,6 @@ fn budget_front_bytes() -> u64 {
                     + std.wsock.local_session_bytes()
             )
         + option.unwrap(charge.seq(bytes[FrontDeadline], 2u64))
-    // The Place-link backlog: 4 reports per connection plus twice the 2-connection opening
-    // window is a ring of 12 entries, and the window's 2 boxed announcements.
     let outbound = option.unwrap(charge.seq(bytes[Option[FrontOwed]], 12u64))
         + 2u64 * option.unwrap(charge.boxed(bytes[FrontIn]))
     let group = 262144u64
@@ -301,10 +280,6 @@ fn budget_front_bytes() -> u64 {
         + 256u64
 }
 
-/// bug: the Place's reservation left out the Front, so a Place sized to its grant ran
-/// its Front's rows, scratch and link out of memory the grant never held.
-/// oracle: RUNNER-SPEC §12 "WebSocket serving memory": admission funds the Front's
-/// transport rows, scratch and link.
 fn keyed_budget_runner_bytes(config: PlaceConfig[(), (), (), ()], park: bool) -> u64 {
     let relays = if park {
         2u64
@@ -320,8 +295,6 @@ fn keyed_budget_runner_bytes(config: PlaceConfig[(), (), (), ()], park: bool) ->
     let serving = result.unwrap(serving_bytes(config.session, config.max_sessions))
     let serve_unit = result.unwrap(serve_unit_root_overhead(config.session))
         + result.unwrap(serve_unit_grant_extra(config.session, launch_n_place(config.n_place)))
-    // With no configured keys, the startup allowance adds the periodic task
-    // and a single input slot. The declared quota test prices the maps.
     let recovery = budget_task(4096u64) + bytes[HeadInput]
     head
         + serving
@@ -336,8 +309,6 @@ fn bucket_budget_store(config: PlaceConfig[(), (), (), ()]) -> u64 {
     let Bucket(backing, _) = view config.backing.source else {
         fail("L60: expected Bucket backing")
     }
-    // The fixture fixes resident, pack, checkpoint and group bytes. Its
-    // unbounded plan therefore prices the same allocation as its floor plan.
     let plan = result
         .unwrap(store.planned(Bucket(Lanes(backing.lanes)), 18446744073709551615u64, config.sizes))
     store.planned_bytes(plan)
@@ -451,8 +422,6 @@ fn exercise_bucket_capture(
     let (take listener, address) = result.unwrap(host.listen(n, std.net.localhost(0u16), 16u16))
     let mut endpoint = string.from("http://127.0.0.1:")
     string.push(mut endpoint, "\((int.widen(address.port): u64))")
-    // The fixture only writes small activation records and uses a 64 KiB pack.
-    // 512 KiB leaves room beside the exact child root for the loopback peer.
     let server = task.spawn(
         tasks,
         bytes 524288u64,
@@ -473,7 +442,6 @@ fn exercise_bucket_capture(
     let id = seed_budget_bucket(capture_budget_config(c, r, tasks, n, endpoint, key, trace_sink))?
     let mut stale = capture_budget_config(c, r, tasks, n, endpoint, key, trace_sink)
     stale.selection = Current(2u64)
-    // A Bucket opened without limits has no plan before MANIFEST, so its head keeps the relay.
     let root = keyed_budget_runner_bytes(stale, true) + bucket_budget_store(stale)
     let refused = task.spawn(tasks, bytes root, take stale, refused_bucket_place)
     let response = task.join(take refused)
@@ -525,9 +493,6 @@ fn exercise_local_budgets(
         )
     }
     open_sized_place(take memory, 0u64)?
-    // bug: a head whose Store starts a tiered pager dropped the relay that drains its park
-    // notices. oracle: the hand-summed charge with both relays; a 512 MiB resident funds the
-    // Tiered plan (STORE-SPEC "The place plan", planned_pager).
     let mut tiered = budget_config(temp_backing(d), c, r, tasks, n, trace_sink)
     tiered.sizes.resident_limit = Some(536870912u64)
     let floor = result.unwrap(store.place_need(backing_kind(tiered.backing), tiered.sizes))
@@ -589,8 +554,6 @@ fn default_disk_share_with_room(config: PlaceConfig[(), (), (), ()], available: 
     )
 }
 
-/// bug: A persistent writer sized from the original task limit consumes a live executor's grant.
-/// oracle: RUNNER-SPEC §12.1. Each extra byte available beyond the Runner reservation funds one byte of the Directory grant, and the executor can spend its own allowance at Ready.
 @test
 fn default_disk_share_funds_executor(
     d: Dir,
@@ -602,8 +565,6 @@ fn default_disk_share_funds_executor(
 ) -> Result[(), String] waits {
     let mut leaf = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let directory = result.unwrap(host.mkdtemp(d, mut leaf))
-    // The executor reserves its work before operate. It spends that allowance at Ready,
-    // while the Directory writer and the serving task are both live.
     let config = budget_config(disk_backing(directory), c, r, tasks, n, trace_sink)
     let work = 16777216u64
     let available = 67108864u64
@@ -627,8 +588,6 @@ fn operate_derived_budgets(
     n: Net,
     trace_sink: Telemetry,
 ) -> Result[(), String] waits {
-    // Keep the local executable at 64 MiB. Bucket's exact grant and the
-    // loopback peer instead draw on the enclosing test's reservation.
     let local = task.spawn(
         tasks,
         bytes 67108864u64,
@@ -639,8 +598,6 @@ fn operate_derived_budgets(
     exercise_bucket_budget(c, r, tasks, n, trace_sink)?
     exercise_bucket_capture(c, r, tasks, n, trace_sink)?
     let low = budget_config(memory_backing(), c, r, tasks, n, trace_sink)
-    // Two MiB fund the resident and keep. The 12,816-byte head grant (12,720
-    // hashbank + 96 registry handles) and the 8,192-byte walk belong to the writer.
     let minimum = 2 * 1048576u64 + 12816u64 + 8192u64
     for (owners, hooked) in [(1u64, false), (3u64, false), (3u64, true)] {
         let admission = result.unwrap(plan_place_admission(owners, 0u64, hooked, None))
@@ -794,8 +751,6 @@ fn loopback_seat_refuses_release_cache(dir: Dir) -> Result[(), String] {
     }
 }
 
-// Keep the floor plan's pager partitions and fund the seeded catalog and rows
-// during first live promotion (STORE-SPEC §1.1). Reopen at the original floor.
 fn tiered_fixture_source(opening: store.Opening) -> store.Opening {
     let pager = result.unwrap(store.writer_sizes(opening))
     let mut source: store.Opening = clone(opening)
@@ -971,11 +926,7 @@ fn bucket_reopens_without_objects_cache(
         dir,
         trace_sink,
     ))?
-    // This store has no pager, so its cut writes nothing to the slab; the
-    // first reopen's recovery fills it (STORE-SPEC §13.2), and the second
-    // reads its tiles back.
     reopen_cached_bucket(restart_cache_config(c, r, tasks, n, endpoint, key, dir, trace_sink), id)?
-    // One of the 7 slots a 1 MiB tier funds now has a nonzero generation.
     let cache = result.unwrap(std.dir.narrow(dir, "objects-cache"))
     let mut table: Bytes = list.with_capacity(7 * 48)
     let mut slab = result.unwrap(host.open(cache, "tiles.slab", Read))
@@ -1071,8 +1022,6 @@ fn serve_default_disk(take config: PlaceConfig[(), (), (), ()]) -> Result[(), St
     open_sized_place(take config, 0)
 }
 
-/// bug: the host had to guess the child grant for a Directory with the default wire pool.
-/// oracle: the host pays the derived child allowance, and both the serving and Store tasks reach Ready.
 @test
 fn default_disk_open(
     d: Dir,
@@ -1111,9 +1060,6 @@ fn insufficient_operate(take cfg: PlaceConfig[(), (), (), ()]) -> StartError wai
     }
 }
 
-/// bug: a refusal returned from a child told the parent to rebuild the executable.
-/// oracle: the refusing grant travels through join. The wire reservation grows by the pool
-/// delta. The Memory writer needs its 1 MiB resident, 1 MiB keep, head directory grant and walk.
 @test
 fn startup_binding_grant(
     c: Clock,
@@ -1183,7 +1129,6 @@ fn startup_binding_grant(
     Ok(())
 }
 
-// Both engines run this law with a 64 MiB executable root.
 fn task_byte_grant(take _input: ()) -> (u64, u64) {
     current_byte_grant()
 }
@@ -1219,12 +1164,6 @@ fn serve_sized_in_child(take config: PlaceConfig[(), (), (), ()]) -> Result[(), 
     open_sized_place(take config, 0u64)
 }
 
-/// bug: wire_defaults hardcoded a 384 MiB pool that exceeded small executable root limits (such
-/// as 128 MiB) without a coherent root-sizing constructor, forcing manual n_pool guesses.
-/// oracle: RUNNER-SPEC §12.1 "Root-coherent wire pool sizing": wire_pool_floor finds the exact
-/// credit-window floor; wire_for_root and place_wire_for_root fit a 128 MiB root cleanly with
-/// headroom, preserve full 384 MiB (WIRE_POOL_BYTES) at 1536 MiB, and refuse 1 byte below the
-/// exact minimum with ExecutableRoot before starting any task.
 @test
 fn wire_for_root_small_host_and_full_throughput(
     d: Dir,
@@ -1245,7 +1184,6 @@ fn wire_for_root_small_host_and_full_throughput(
     if option.is_none(wire_credit_budget(base_wire, floor - 1u64, 4u64, default_window)) {
         return Error("wire_pool_floor was not the exact minimum for the call window")
     }
-    // 1. Small host (128 MiB) via pure wire_for_root: no manual n_pool override needed.
     let small_wire = wire_for_root(small_root, 4u64, 65536u64, std.http_origin.native_origin())
         ?=> |e| start_text(e)
     if small_wire.n_pool < floor || small_wire.n_pool >= WIRE_POOL_BYTES {
@@ -1260,7 +1198,6 @@ fn wire_for_root_small_host_and_full_throughput(
     }
     let mem_child = task.spawn(tasks, bytes small_root, take mem_cfg, serve_sized_in_child)
     result.unwrap(task.join(take mem_child))?
-    // 2. Small host (128 MiB) via place_wire_for_root on a Disk Place starting from wire_defaults.
     let mut small_leaf = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let small_dir = result.unwrap(host.mkdtemp(d, mut small_leaf))
     let mut small_disk = budget_config(disk_backing(small_dir), c, r, tasks, n, trace_sink)
@@ -1286,7 +1223,6 @@ fn wire_for_root_small_host_and_full_throughput(
     let small_disk_res = result.unwrap(task.join(take small_disk_child))
     result.unwrap(host.remove_tree(d, small_leaf))
     small_disk_res?
-    // 3. Full throughput host (1536 MiB): preserves exact WIRE_POOL_BYTES (384 MiB).
     let full_wire = wire_for_root(full_root, 16u64, 65536u64, std.http_origin.native_origin())
         ?=> |e| start_text(e)
     if full_wire.n_pool != WIRE_POOL_BYTES {
@@ -1312,7 +1248,6 @@ fn wire_for_root_small_host_and_full_throughput(
     let full_res = result.unwrap(task.join(take full_child))
     result.unwrap(host.remove_tree(d, full_leaf))
     full_res?
-    // 4. Itemized shortage refusal before starting any task: 1 byte below exact minimum fails.
     let mut probe = budget_config(memory_backing(), c, r, tasks, n, trace_sink)
     probe.max_sessions = 4u64
     probe.session = wire_defaults(65536u64, std.http_origin.native_origin())
@@ -1359,12 +1294,6 @@ fn check_n_relay_error(result_err: StartError) -> Result[u64, String] {
     Ok(value)
 }
 
-/// bug: a Place declaring rooms with wire_defaults (n_relay == 0) reported a misleading
-/// ExecutableRoot capacity shortage from operate_bytes, operate_task_bytes and fixture.start
-/// instead of naming session.n_relay.
-/// oracle: RUNNER-SPEC §4 "The relay" and §12.1: all sizing and start entry points report
-/// Exceeds(Bound(name: "n_relay", value: relay_min, limit: 0)) with actionable start_text, and
-/// setting session.n_relay via room_relay_bytes + place_wire_for_root starts cleanly in 128 MiB.
 @test
 fn room_zero_relay_reports_n_relay(
     c: Clock,
@@ -1406,8 +1335,6 @@ fn room_zero_relay_reports_n_relay(
     if need_fixture != need_bytes || need_operate != need_bytes {
         return Error("fixture/operate n_relay minimum differed from operate_bytes")
     }
-    // Positive check: funding n_relay via room_relay_bytes and sizing n_pool via
-    // place_wire_for_root starts the same room_via Place cleanly inside 128 MiB.
     let mut ready_cfg = budget_config(memory_backing(), c, r, tasks, n, trace_sink)
     ready_cfg.place = code.describe(via_law_entries)
     ready_cfg.max_sessions = 4u64
@@ -1441,13 +1368,6 @@ fn policy_access(c: Clock, r: Random, tasks: Tasks) -> StoreAccess[(), ()] {
     )
 }
 
-/// bug: install, prepare, class install and the Store operations sized their Store from the
-/// serving configuration (head, Front, Wire pool, rooms, HTTP), so an offline phase could not
-/// run without one and was refused at the serving grant.
-/// oracle: RUNNER-SPEC §12.1 "Launch modes" and DRV-5: with `default_policy()` and no serving
-/// input, the phase prices operate's own 256 KiB, the 64 KiB keep, the 16 MiB allowance it
-/// holds and the Memory writer's 2 MiB + 12816 + 8192 (as `startup_binding_grant`). A child
-/// granted exactly that opens; one byte less is refused naming it.
 @test
 fn offline_store_policy(c: Clock, r: Random, tasks: Tasks) -> Result[(), String] waits {
     let writer = 2 * 1048576u64 + 12816u64 + 8192u64
@@ -1470,11 +1390,6 @@ fn offline_store_policy(c: Clock, r: Random, tasks: Tasks) -> Result[(), String]
     }
 }
 
-/// bug: a zero allowance, or one above the executable root, reached registration and the Store.
-/// oracle: DRV-5 "Sizing and identity": `1 <= allowance <= effective executable root`, with
-/// the root read from `runtime.root_limit()` whatever the asking task's grant. Zero is an
-/// allowance not given. `store_access` runs this check and builds the only `StoreAccess`, so
-/// no phase checks it again.
 @test
 fn store_policy_allowance_bounds() -> Result[(), String] {
     let root = runtime.root_limit()
@@ -1501,8 +1416,6 @@ fn store_policy_allowance_bounds() -> Result[(), String] {
         || capacity.minimum != root + 1u64 {
         return Error(start_text(Full(clone(capacity))))
     }
-    // A task granted less than the allowance still admits it: the bound is the root, not the
-    // asking task's grant (its registration can be charged to another task).
     let nested = bound bytes 65536u64 {
         admit_allowance(1048576u64)
     }
@@ -1514,8 +1427,6 @@ fn store_policy_allowance_bounds() -> Result[(), String] {
     }
 }
 
-// One offline phase entry on `access`, holding the allowance it registers at: 0 prepare,
-// 1 install, 2 dry run. No serving input reaches any of them.
 fn offline_phase(take job: (u8, StoreAccess[(), ()])) -> Result[Ended, StartError] waits {
     let (phase, take access) = take job
     let held = access.policy.allowance
@@ -1540,16 +1451,6 @@ fn offline_phase(take job: (u8, StoreAccess[(), ()])) -> Result[Ended, StartErro
     }
 }
 
-/// bug: an offline phase entry sized its Store from something other than its StoreAccess (a
-/// serving term, another allowance), or did its own work before sizing, so it needed a
-/// serving input or met its Store unfunded.
-/// oracle: DRV-5 "Prepare, install, class install, Store maintenance" and RUNNER-SPEC §12.1
-/// "Launch modes": each entry prices only operate's own 256 KiB, the 64 KiB keep, the 16 MiB
-/// allowance it holds and the Memory writer's 2 MiB + 12816 + 8192, the hand-derived minimum
-/// of `offline_store_policy`. One byte under, each is refused naming that minimum; granted it,
-/// each passes sizing and meets its own refusal of a Memory backing (prepare: no scratch;
-/// install: no disk store; dry run: no directory store). Class install is `install_phase` under
-/// its own registration and answers the host, which a law has no launch stream to read.
 @test
 fn offline_phase_entries(c: Clock, r: Random, tasks: Tasks) -> Result[(), String] waits {
     let writer = 2 * 1048576u64 + 12816u64 + 8192u64

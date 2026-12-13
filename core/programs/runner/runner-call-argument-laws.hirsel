@@ -1,4 +1,3 @@
-// The session and keyed route in this fixture admit 8193 encoded bytes.
 const ARG_LAW_LIMIT: u64 = 8193
 
 fn argument_law_bytes(n: u64) -> Bytes {
@@ -81,8 +80,6 @@ fn argument_law_local(mut rig: W3cRig, wire_slot: u32, take raw: Bytes) -> Frame
     w3c_deliver(mut rig, take requests)
 }
 
-// A frame-limited session and an item-credit-limited session grant the same
-// largest item. The request's header counts against that item on both routes.
 fn argument_law_credit(raw: Bytes, local: bool) {
     let header = if local {
         LOCAL_ITEM_HEADER_BYTES
@@ -165,8 +162,6 @@ fn law_call_argument_bounds(
         }
         let mut keys: List[Bytes] = list.new()
         list.push(mut keys, clone(key))
-        // The HTTP stream handler validates the assembled argument. Leave room for codec
-        // validation and make the session budget the binding input-size limit.
         let context = admitted(law_caller(1), None, take keys, 0, 0, ARG_LAW_LIMIT, 65536)
         let http = validate_call(rig.head.r, context, key, raw, 10000)
         let before = store.version(store.snapshot(rig.head.db))
@@ -314,7 +309,6 @@ fn argument_law_binding(mut r: Registry[(), W3cHandles], entry: Bytes, empty: bo
 }
 
 fn argument_disk_entries(mut rig: W3cRig) -> (Bytes, Bytes) {
-    // Reconnect the same principal. Only call outcomes are subscribed on this session.
     if let Open(caller: mut caller, ..) = rig.owner.seat.handshake {
         caller = arc.new(law_caller(1))
     }
@@ -419,7 +413,6 @@ fn law_call_argument_crash_recovery(
     let row = option
         .unwrap(result
         .unwrap(triggers.pending_at(reader, store.snapshot(rig.head.db), tables, probe)))
-    // Store prefixes a typed table value with its two-byte schema number.
     let overhead = 2 + list.len(result.unwrap(triggers.row_value(row))) - 4
     let limit = limits.value - overhead
     let mut runs: List[(triggers.Id, u64)] = list.new()
@@ -753,8 +746,6 @@ fn assembled_argument_transacts(
     Ok(())
 }
 
-// A numbered answer is bounced while its successor occupies the last grant with
-// a partial argument. Transfer the live claim before the final piece arrives.
 @test
 fn fenced_piece_behind_bounced_answer(
     tasks: Tasks,
@@ -932,8 +923,6 @@ fn fenced_piece_behind_bounced_answer(
     assert(list.len(done) + list.len(local) + list.len(rows) == 0u64)
     wire_sent(mut rig.owner, mut rig.work)
     for id in 0 .. 2u64 {
-        // Head checks both staged rows together. The second Revoked is
-        // already fenced and waits only for the first writer completion.
         let frame = if id == 0u64 {
             queue_law_writer(mut rig)
         } else {

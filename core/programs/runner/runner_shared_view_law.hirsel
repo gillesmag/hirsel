@@ -47,8 +47,6 @@ fn shared_view_once(clock: Clock, random: Random) -> Result[(), String] waits {
         newest: None,
         subs: subscriptions(),
     )
-    // The tight ledger holds exactly the first image (72 B). RUNNER-SPEC §3 "The HTTP ledger":
-    // the ledger charges the view bytes alone; the lease's 64 B input charge is the room's.
     let first = at_base_generation(mut b, 1u64, 10u32, 1u64, shared_input(key, 72u64, 1u8))
     let joined = at_base_generation(mut b, 2u64, 20u32, 1u64, shared_input(key, 65536u64, 2u8))
     if list.len(owe_completes(owe_content_view(first))) != 1u64
@@ -334,7 +332,6 @@ fn projection_transcript(
         feed(caller_cover, std.codec.of_u8()),
         result.unwrap(caller_cover_slots()),
     ))
-    // Two registered adapters can project the same collection bytes differently.
     let ordinal = option.unwrap(registered_ordinal(reg, alt))
     let CheckedSlot(position) = reg.t.rows[ordinal].index else {
         fail("expected query")
@@ -363,7 +360,6 @@ fn projection_transcript(
     let mut waiting: List[Replies] = list.new()
     let mut relays: List[Option[RelayTell]] = list.new()
     for who in first .. end {
-        // Adjacent variants isolate the registered adapter, upper bound, lower bound and slot.
         let variant = (who - 1u64 + seed) % 10u64
         let caller = if variant == 3u64 || variant == 4u64 {
             3u64
@@ -477,7 +473,6 @@ fn test_caller_cover_projection_differential(
     for seed in 0 .. 6u64 {
         let end = 11u64 + seed % 4u64
         let together = projection_transcript(db, h, images, seed, 1u64, end, c, r, tasks)
-        // These peers have equal table spans and log key bounds, but distinct moving tail lengths.
         if seed == 0u64 && map.get(together, (1u64, 9u64)) == map.get(together, (1u64, 10u64)) {
             return Error("moving log tails produced indistinguishable frames")
         }
@@ -496,10 +491,6 @@ fn test_caller_cover_projection_differential(
     Ok(())
 }
 
-// S15-F3: a round finds each session's owe with one lookup. A Reset of every subscription
-// (a generation switch or a failed read) owes each of S = 512 sessions once, so its S lookups
-// compare at most S owes; a scan from the first owe compares S(S - 1)/2 = 130816. A later
-// lookup of a session already owed finds its owe and adds none.
 @test
 fn reset_owes_each_session_with_one_lookup() -> Result[(), u64] {
     let sessions = 512u64

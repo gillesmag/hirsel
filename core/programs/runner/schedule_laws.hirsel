@@ -1,5 +1,3 @@
-// A pending run spans anchor 2. Its typed refusal commits an outcome, so
-// anchor 3 must dispatch. The next tick and the history survive reopening.
 type ScheduleLaw: shareable + send {
     triggers: triggers.Tables,
     schedules: schedule.Tables
@@ -147,8 +145,6 @@ fn every_no_double_no_gap(d: Dir, random: Random, tasks: Tasks) -> Result[(), ()
     let mut reopened = result.unwrap(store.open(tasks, dir, c, random, triggers.law_options()))
     let h2 = result.unwrap(store.bind_declaration(mut reopened, Open, schedule_law_schema))
     clock.set_wall(mut time, base + 2000u64)
-    // The prior run is open, so this tick must skip dispatch. Refuse the successor
-    // alarm at rearm, not the business body. Settlement must leave exactly the old wake.
     clock.set_wall(mut time, 18446744073709551615u64)
     if let TriggerRetry = schedule_law_attempt(mut reopened, h2, prior.tick) {} else {
         fail("expected the unrepresentable next interval to refuse rearm")
@@ -221,7 +217,6 @@ fn every_no_double_no_gap(d: Dir, random: Random, tasks: Tasks) -> Result[(), ()
     if kept.next != resumed.next || kept.tick != resumed.tick || kept.last_run != resumed.last_run {
         return Error(())
     }
-    // 2024-02-29 00:15 at UTC+01:00 is 2024-02-28 23:15 UTC.
     let added = store.run(
         mut reopened,
         None,
@@ -276,10 +271,6 @@ fn every_no_double_no_gap(d: Dir, random: Random, tasks: Tasks) -> Result[(), ()
     Ok(())
 }
 
-// Store 4.1, TTL (STORE-SPEC §1.2 "Expiry", RUNNER-SPEC §12.5). A row's
-// value is its expiry time in keyed ms; 0 never expires. Oracle: each case's
-// rows and clock are chosen by hand, so the rows left are those whose time is
-// 0 or after the clock, taken in (time, key) order up to each sweep's limits.
 fn expiry_law_at(_k: u64, v: u64) -> Option[u64] {
     if v == 0u64 {
         None
@@ -299,8 +290,6 @@ type ExpiryLaw: shareable + send {
     parity: store.Index[u64, u64, u64, ()]
 }
 
-// A memory store whose "sessions" rows k in 1..7 expire at times[k - 1],
-// with a parity index beside the expiry.
 fn expiry_law_store(
     time: Clock,
     random: Random,
@@ -346,8 +335,6 @@ fn expiry_law_store(
     Ok((take db, ExpiryLaw(rows: rows, parity: parity)))
 }
 
-// The keys in `s`, in order, as the digits of one number: keys 3, 4 and 6
-// read 346.
 fn expiry_law_keys(
     db: store.Db,
     s: store.Snapshot,
@@ -377,7 +364,6 @@ fn expiry_law_sweep(mut db: store.Db, rows: u64, cap: u64) -> Result[u64, store.
 fn expiry_sweep_keeps_time_and_limits(random: Random) -> Result[(), store.Error] waits {
     let (time, take control) = provide.clock(0u64, 1000u64)
     let mut wall_hand = take control
-    // Rows 1..7 expire at 1500, 1200, never, 2000, 1200, 1800, 1500.
     let (
         take made,
         h,
@@ -389,22 +375,18 @@ fn expiry_sweep_keeps_time_and_limits(random: Random) -> Result[(), store.Error]
     let mut db = take made
     let big = 1073741824u64
     clock.set_wall(mut wall_hand, 1600u64)
-    // Rows 2, 5, 1 and 7 are due, and no read consults the clock: before a
-    // sweep every row is visible, by scan and by point read.
     if expiry_law_keys(db, store.snapshot(db), h.rows)? != 1234567u64 {
         fail("an expired row was hidden before the sweep")
     }
     if store.get(store.reader(db)?, store.snapshot(db), h.rows, 2u64)? != Some(1200u64) {
         fail("an expired row was hidden from a point read")
     }
-    // A byte limit of 1 takes one row, the first due: (1200, 2).
     if expiry_law_sweep(mut db, 100u64, 1u64)? != 1u64 {
         fail("the sweep ignored its byte limit")
     }
     if expiry_law_keys(db, store.snapshot(db), h.rows)? != 134567u64 {
         fail("the first sweep took the wrong row")
     }
-    // Two rows: (1200, 5) and (1500, 1).
     if expiry_law_sweep(mut db, 2u64, big)? != 2u64 {
         fail("the sweep ignored its row limit")
     }
@@ -417,7 +399,6 @@ fn expiry_sweep_keeps_time_and_limits(random: Random) -> Result[(), store.Error]
     if expiry_law_sweep(mut db, 100u64, big)? != 0u64 {
         fail("a sweep deleted a row before its time")
     }
-    // One ms before row 4's time, only row 6 (1800) is due.
     clock.set_wall(mut wall_hand, 1999u64)
     if expiry_law_sweep(mut db, 100u64, big)? != 1u64 {
         fail("row 6 was not swept past its time")
@@ -436,8 +417,6 @@ fn expiry_sweep_keeps_time_and_limits(random: Random) -> Result[(), store.Error]
     if expiry_law_keys(db, store.snapshot(db), h.rows)? != 3u64 {
         fail("the rows left are not the unexpired ones")
     }
-    // The sweep deletes through the ordinary path: the parity index holds
-    // row 3 alone, and a full walk of both indexes finds nothing.
     let r = store.reader(db)?
     for (p, want) in [(0u64, 0u64), (1u64, 1u64)] {
         let mut found = store.find(r, store.snapshot(db), h.parity, Included(p), Included(p))?
@@ -462,8 +441,6 @@ fn expiry_sweep_keeps_time_and_limits(random: Random) -> Result[(), store.Error]
     store.close(take db)
 }
 
-// Lets the head go idle at each wall time in turn, waking it after each
-// change, then closes its inbox, which ends it.
 fn expiry_law_drive(take job: (ClockHand, Sender[HeadInput])) waits {
     let (take handed, take to) = take job
     let mut ticks = take handed
@@ -473,7 +450,6 @@ fn expiry_law_drive(take job: (ClockHand, Sender[HeadInput])) waits {
         let _ = channel.send(to, HeadWake)
     }
     let _ = clock.idle(mut ticks)
-    // The closed inbox ends the idle head.
     let _ = take to
 }
 
@@ -484,9 +460,6 @@ fn head_sweeps_expired_rows(
     trace_sink: Telemetry,
 ) -> Result[(), store.Error] waits {
     let (time, take control) = provide.clock(0u64, 1000u64)
-    // Rows 1..7 expire at 1100, 1200, never, 1200, 1300, never, never.
-    // Nothing is due at 1000; at 1199 row 1 is; at 1200 rows 2 and 4 are; at
-    // 5000 row 5.
     let (
         take made,
         h,
@@ -538,7 +511,6 @@ fn head_sweeps_expired_rows(
     let _ = task.join(take driving)
     let Head(db: take kept, ..) = take hd
     let db = take kept
-    // One release per sweep commit, in order, each serving the rows left.
     let mut served: List[u64] = list.new()
     while let Ok(Command(take message)) = channel.try_receive(plain_messages(published)) {
         if let Released(Release(snapshot: Some(take at), ..)) = take message {

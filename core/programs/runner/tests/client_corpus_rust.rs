@@ -1,6 +1,3 @@
-// The Rust port's client conformance driver. core/tools/client_corpus.py --rust compiles it with
-// the kernel and Place crates `hirsel sdk rust-remote` published, and runs the cases the
-// TypeScript and Swift clients run.
 use hirsel_client::bindings::{
     CallBinding, EntryRole, EntryValidation, EventBinding, PlaceConfiguration, RoomBinding,
     SlotValidation,
@@ -45,8 +42,6 @@ fn codec<T>(result: Result<T, hirsel_client::codec::CodecError>) -> Law<T> {
     result.map_err(|error| format!("codec: {error}"))
 }
 
-// ---------------------------------------------------------------------------
-// The in-memory peer: a kernel whose effects the test answers.
 
 const DIGEST: [u8; 2] = [37, 99];
 const NOW: u64 = 1_369_353_600_000;
@@ -107,7 +102,6 @@ fn memory_place() -> PlaceConfiguration {
                     result_fp: u64::from(index) * 2 + 2,
                     recovery: matches!(kind, EntryRole::Call).then_some(Recovery::Recovered),
                 };
-                // The corpus records malformed arguments the Runner is expected to refuse.
                 let mut entry = entry(want, kind);
                 entry.slots = vec![SlotValidation {
                     key: |bytes| Codec::<u64>::key().check(bytes),
@@ -141,8 +135,6 @@ struct Peer {
     state: ClientState,
     attempt: u64,
     sends: Vec<Frame>,
-    /// Corpus wire ID to host handle, corpus wire ID to the wire ID this kernel chose, and the
-    /// arguments each corpus subscription carried.
     subscriptions: HashMap<u32, u32>,
     handles: HashMap<u32, u32>,
     arguments: HashMap<u32, Vec<u8>>,
@@ -583,7 +575,6 @@ fn malformed_and_budget() -> Law {
         bytes: size.bytes,
         work: 1,
     };
-    // Bug: a pull that cannot afford the head consumes it, or a second ask changes the price.
     for _ in 0..2 {
         require(
             peer.host(HostCommand::Pull(short.clone()))?
@@ -603,7 +594,6 @@ fn malformed_and_budget() -> Law {
         page.unit == Publication::Batch(delivered),
         "sufficient budget changed the held unit or exposed a wire ID",
     )?;
-    // Bug: the unit is delivered twice, or the session reads past a page its host still holds.
     require(
         peer.host(HostCommand::Pull(budget()))? == Some(PullResult::Empty),
         "a sufficient retry delivered the unit more than once",
@@ -822,8 +812,6 @@ fn crashed_process() -> Law {
         child.status.code() == Some(86) && child.stdout == b"sent",
         "process did not exit with an unsettled Send",
     )?;
-    // The supervising host knows the child accepted a Send, but has no recorded reply or
-    // recoverable identity, so the interrupted submission has an unknown outcome.
     let restarted = ClientState::new(memory_place(), 3801);
     require(
         restarted.pending().is_empty(),
@@ -850,8 +838,6 @@ fn close_loss(file: &Path) -> Law {
     for test in Json::read(file).list() {
         let name = test.get("name").text().unwrap_or("");
         let mut peer = Peer::new(memory_place());
-        // The driver sends the credential with each upgrade, so the kernel asks for it once per
-        // attempt and no frame carries it (RUNNER-SPEC "Upgrade credential").
         peer.credential = Some(vec![17, 21]);
         peer.hello(false, config())?;
         require(

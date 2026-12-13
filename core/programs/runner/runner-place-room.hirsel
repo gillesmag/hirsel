@@ -1,17 +1,8 @@
-// Module runner: where a Place class's births run (G-122 §2, launch.md "Place classes").
-// A class line approves a Room policy; each birth resolves it once, in the Hub registry
-// transaction that founds it, and keeps that Room for life. Room here is an executor
-// boundary, not a realtime Room's membership.
-
-// A class's Room policy, with the Catalog's default pool name already resolved: a named
-// pool shared by every class that names it, one process per child, or a pool the Hub
-// partitions at birth into at most `max_pools` registered partitions.
 pub type PlaceRoomPolicy: codec + key + shareable + send =
     Pool(String)
     | Process
     | ScopedPool(max_pools: u32)
 
-// A birth's Room: the typed pool its Places share a process with, or its own process.
 pub type ResolvedRoom: codec + key + shareable + send = Pool(PoolId) | Process
 
 // A pool's identity. A static name keeps the operator's cross-class sharing. A scoped pool
@@ -21,13 +12,9 @@ pub type PoolId: codec + key + shareable + send =
     Static(String)
     | Scoped(OwnerSpace, CallScope, Partition)
 
-// The owner of a scoped pool's namespace: the tenant charged for the Hub (empty for a Hub
-// without one) and the Hub's birth.
 pub type OwnerSpace: codec + key + shareable + send {
     tenant: String,
     owner: OwnerBirth,
 }
 
-// A scoped partition: the manager's label from `places.in_pool`, or the calling child's
-// PlaceKey for a birth made through a delegated `Places`.
 pub type Partition: codec + key + shareable + send = Chosen(String) | DelegateBirth(String)

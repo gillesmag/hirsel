@@ -226,7 +226,6 @@ fn subscription_charge(
     let Some(lease) = view input.room else {
         return Ok(0u64)
     }
-    // The input record is charged to the subscription room; the ledger holds the view.
     let requested = size
     let limit = lease.ledger
     let mut held = 0u64
@@ -290,7 +289,6 @@ fn subscription_frame_limit(input: SubscriptionInput) -> u64 {
 fn slot_payload_size(value_len: u64, projected: List[Row]) -> u64 noalloc {
     let mut wanted = value_len
     for row in projected {
-        // Slot u16, key length u32, and Option tag u32 precede the key and optional value.
         wanted = int.saturating_add(
             wanted,
             10u64 + list.len(row.key) + wire_optional_bytes(row.value),

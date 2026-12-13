@@ -1,6 +1,3 @@
-// Module runner: the Runner's telemetry ids and the scope an entry's handle gives.
-// RUNNER-SPEC §Telemetry. Nothing here reads the sink.
-// W3C Trace Context version 00. The header has fixed length, lower-case hex and nonzero ids.
 fn parse_traceparent(value: Bytes) -> Option[std.telemetry.Context] noalloc {
     if list.len(value) != 55
         || list.slice(value, 0, 3) != string.as_bytes("00-")
@@ -34,13 +31,11 @@ fn parse_traceparent(value: Bytes) -> Option[std.telemetry.Context] noalloc {
 /// open, so every id is a run value: a replay draws the same seed and makes the same ids.
 pub type Ids: send {
     pcg: std.rand.Pcg,
-    // A new root is sampled when the low 56 bits of its trace id are below this.
     threshold: u64
 }
 
 const PPM: u64 = 1000000
 
-// 2^56: the low 56 bits of a trace id range below it.
 const SAMPLE_SPACE: u64 = 0x0100000000000000
 
 const LOW_56: u64 = 0x00FFFFFFFFFFFFFF
@@ -53,7 +48,6 @@ pub fn trace_ids(seed_hi: u64, seed_lo: u64, ppm: u64) -> Ids noalloc {
     Ids(pcg: std.rand.new(seed_hi, seed_lo), threshold: whole + part)
 }
 
-// The next nonzero word. A zero draw is drawn again.
 fn draw_id(mut g: Ids) -> u64 noalloc {
     let mut x = std.rand.next(mut g.pcg)
     while x == 0 forever {
@@ -62,8 +56,6 @@ fn draw_id(mut g: Ids) -> u64 noalloc {
     x
 }
 
-/// A new root: trace hi, trace lo, then the span id, each a nonzero draw. The sampled flag
-/// is set when the low 56 bits of the trace id are below the threshold.
 pub fn trace_root(mut g: Ids) -> std.telemetry.Context noalloc {
     let hi = draw_id(mut g)
     let lo = draw_id(mut g)
@@ -79,7 +71,6 @@ pub fn trace_root(mut g: Ids) -> std.telemetry.Context noalloc {
     }
 }
 
-/// A child of parent: one draw for its span id; the trace id and flags are the parent's.
 pub fn trace_child(mut g: Ids, parent: std.telemetry.Context) -> std.telemetry.Context noalloc {
     let (hi, lo) = std.telemetry.trace_id(parent)
     let span = draw_id(mut g)
@@ -89,21 +80,17 @@ pub fn trace_child(mut g: Ids, parent: std.telemetry.Context) -> std.telemetry.C
     }
 }
 
-/// Ids for a task the holder starts: a generator seeded by two draws of g.
 pub fn fork_ids(mut g: Ids) -> Ids noalloc {
     let hi = draw_id(mut g)
     let lo = draw_id(mut g)
     Ids(pcg: std.rand.new(hi, lo), threshold: g.threshold)
 }
 
-/// The head's sink and id generator for one serving start.
 pub type HeadTelemetry: send {
     t: Option[Telemetry],
     ids: Ids
 }
 
-/// The head's telemetry: one 16-byte seed drawn from random, the serving start's only telemetry
-/// provider operation, and the threshold for ppm.
 pub fn head_telemetry(t: Telemetry, random: Random, ppm: u64) -> HeadTelemetry {
     place_telemetry(Some(t), random, ppm)
 }
@@ -114,8 +101,6 @@ fn place_telemetry(t: Option[Telemetry], random: Random, ppm: u64) -> HeadTeleme
     HeadTelemetry(t, ids: trace_ids(list.word_le(seed, 0), list.word_le(seed, 8), ppm))
 }
 
-// The Runner's record names, ids 0 to RUNNER_NAMES - 1 in this order (RUNNER-SPEC
-// §Telemetry). store.txn is the store's `TXN_NAME`.
 pub const WIRE_CALL: u32 = 0
 
 pub const STORE_TXN: u32 = 1
@@ -136,7 +121,6 @@ pub const PLACE_END: u32 = 8
 
 pub const HTTP_REQUEST: u32 = 10
 
-/// The names `runner_names` registers first, in id order.
 pub fn runner_name_texts() -> List[String] {
     let mut texts: List[String] = list.with_capacity(9)
     list.push(mut texts, "wire.call")
@@ -151,8 +135,6 @@ pub fn runner_name_texts() -> List[String] {
     texts
 }
 
-/// How a served call ended, the dimension of the `wire.calls` counter and the first byte of
-/// its `wire.call` record.
 pub type CallTag: key =
     Returned
     | Raised
@@ -163,7 +145,6 @@ pub type CallTag: key =
     | Refused
     | ReplyMax
 
-/// The Runner's first counter, `wire.calls`: one cell per `CallTag`, cells 0 to 7.
 pub const WIRE_CALLS_NAME: u32 = 9
 
 pub fn wire_calls() -> telemetry.Counter[CallTag] noalloc {
@@ -215,8 +196,6 @@ fn note_admission_refusal(
     }
 }
 
-/// A registry holding the Runner's names at their fixed ids. A Place's own names and
-/// counters are numbered after them.
 pub fn runner_names() -> std.telemetry.Names {
     let mut r = std.telemetry.names()
     for text in runner_name_texts() {
@@ -330,7 +309,6 @@ fn close_http_request(
         | int.widen(binding) << 24
         | int.widen(issuer) << 32
         | int.widen(end_code) << 40
-    // Public ingress links to the inbound trace. It always starts a new root.
     if let Some(link) = trace.linked {
         let inbound = std.telemetry.w3c(link)
         record[9] = inline.word_le(inbound, 0)
@@ -343,13 +321,10 @@ fn close_http_request(
 // The result tag a record closed by a finalizer carries.
 const ABANDONED: u8 = 255
 
-// What a span closed on a failure or cancellation edge records: its tag alone.
 type Dropped {
     result: u8
 }
 
-// An open Runner span. Dropped on a failure or cancellation edge, it closes Abandoned under
-// its name with the failed bit.
 resource type CallSpan: send {
     t: Telemetry,
     id: u64,
@@ -363,7 +338,6 @@ resource type CallSpan: send {
     )
 }
 
-// Opens a span named name with context at. A refused span block leaves it unrecorded.
 fn open_span(sink: Option[Telemetry], at: std.telemetry.Context, name: u32) -> Option[CallSpan] {
     let t = sink?
     let id = std.telemetry.span_id(at)
@@ -381,15 +355,11 @@ fn open_span(sink: Option[Telemetry], at: std.telemetry.Context, name: u32) -> O
     }
 }
 
-// Takes the span apart without its finalizer: its sink, id and name.
 fn end_span(take s: CallSpan) -> (Telemetry, telemetry.SpanId, telemetry.Name) {
     let CallSpan(t: t, id: id, name: name) = take s
     (t, telemetry.SpanId(id), telemetry.Name(id: name))
 }
 
-// A served call's wide record: its result and that result's number (the Raised reason, the
-// refusal's tag), the entry's registration ordinal, the argument's length, the version it
-// committed (0 for none), its deadline and whether the answer was a replay.
 type CallRecord {
     result: u8,
     number: u32,
@@ -400,20 +370,16 @@ type CallRecord {
     replayed: bool
 }
 
-/// The scope of the attempt a transaction body runs in: the call's sink and the attempt's
-/// context. None for a body the Runner did not run (a store law's own transaction).
 pub fn scope(tx: store.Tx) -> Option[std.telemetry.Scope] noalloc {
     store.tx_scope(tx)
 }
 
-// What a call's record says beyond how it ended, read from its request before it settles.
 type CallFacts {
     entry: u32,
     arg_bytes: u64,
     deadline: u64
 }
 
-// `at` is the entry's registration ordinal, looked up once when the call is executed.
 fn call_facts(at: Option[u64], q: Request) -> CallFacts noalloc {
     let entry: u32 = match at {
         Some(i) if i < 0xFFFFFFFF => int.narrow(i),
@@ -422,8 +388,6 @@ fn call_facts(at: Option[u64], q: Request) -> CallFacts noalloc {
     CallFacts(entry, arg_bytes: list.len(q.arg), deadline: q.deadline)
 }
 
-// The tag and number of a body's stop: Raised with its reason, OutOfBytes, OutOfTime,
-// Conflict, ReplyMax.
 fn stop_tag(stop: store.Stop) -> (CallTag, u32) noalloc {
     match stop {
         Raised(reason) => (Raised, reason),
@@ -434,8 +398,6 @@ fn stop_tag(stop: store.Stop) -> (CallTag, u32) noalloc {
     }
 }
 
-// Counts a settled call and closes its span with its record. number is the Raised reason
-// or the Refusal's variant ordinal. A call with no span is still counted.
 fn end_call(
     t: Option[Telemetry],
     take span: Option[CallSpan],
@@ -471,7 +433,6 @@ fn end_call(
     )
 }
 
-// A park or unpark point record: the call's span id and entry ordinal.
 type ParkRecord {
     span: u64,
     entry: u32
@@ -577,7 +538,6 @@ fn end_held_call(
     )
 }
 
-// Plain data representation of an active granted trigger's `Fire` span on `TriggerDrive`.
 type HeldFire: send {
     span: Option[HeldSpan],
     facts: FireFacts,
@@ -619,14 +579,8 @@ fn abandon_held_fire(take fire: HeldFire) {
     abandon_held_span(take span)
 }
 
-/// How a trigger attempt ended, the first byte of its `trigger.fire` record: its work
-/// committed, the business refused it or its launch was refused, its entry is gone, it waits
-/// for a retry, it was not yet due, a revision change held it, or its granted body failed.
 pub type FireTag: key = Settled | Refused | Gone | Retry | NotDue | Held | Failed
 
-// What a trigger attempt's record says beyond how it ended, read when the head picks its row:
-// the entry's registration ordinal, the row's attempt number, and how many ms after its due
-// time the head's clock read was.
 type FireFacts {
     entry: u32,
     attempt: u64,
@@ -646,8 +600,6 @@ fn fire_facts(at: Option[u64], attempt: u64, due_ms: u64, now_ms: u64) -> FireFa
     FireFacts(entry, attempt, lateness_ms)
 }
 
-// A trigger attempt's wide record: its FireTag, the facts and the retry delay in ms (0 when
-// it does not wait for a retry).
 type FireRecord {
     result: u8,
     entry: u32,
@@ -656,20 +608,16 @@ type FireRecord {
     retry_ms: u64
 }
 
-// An open `trigger.fire` span and its record's facts.
 type Fire {
     span: Option[CallSpan],
     facts: FireFacts
 }
 
-// Opens a trigger attempt's consumer span on a new root, and its context.
 fn open_fire(mut tel: HeadTelemetry, facts: FireFacts) -> (Fire, std.telemetry.Context) {
     let at = trace_root(mut tel.ids)
     (Fire(span: open_span(tel.t, at, TRIGGER_FIRE), facts), at)
 }
 
-// Closes a trigger attempt's span with its record. Refused, Gone, Retry and Failed carry the
-// failed bit.
 fn end_fire(take fire: Fire, tag: FireTag, retry_ms: u64) {
     let Fire(span: take span, facts: facts) = take fire
     let Some(take s) = take span else {
@@ -696,9 +644,6 @@ fn end_fire(take fire: Fire, tag: FireTag, retry_ms: u64) {
     )
 }
 
-// A Room value a session owner lost: the pen's subscription id (a Room key is application
-// bytes, which no record holds), whether it was a state set rather than a message, and the
-// pen's `lost` count with this one.
 type RoomDrop {
     sub: u32,
     state: bool,
@@ -711,34 +656,27 @@ fn note_room_drop(t: Option[Telemetry], sub: u32, state: bool, lost: u32) {
     }
 }
 
-// A serving start's `place.wake` span: open from the head's start until the Place serves.
 type Wake {
     span: Option[CallSpan],
     at: std.telemetry.Context,
     woken: bool
 }
 
-// The phase a `place.wake` mark records: the store opened, the registration prepared.
 const WAKE_STORE_OPEN: u64 = 1
 
 const WAKE_REGISTERED: u64 = 2
 
-// A serving start's wide record: whether a wake launch started it, whether its schema was
-// declared Migrate rather than Open, and whether the Place reached serving rather than a
-// stop that came while it opened.
 type WakeRecord {
     woken: bool,
     migrated: bool,
     served: bool
 }
 
-// Opens the head's `place.wake` span on a new root. woken is the launch's wake word.
 fn open_wake(mut tel: HeadTelemetry, woken: bool) -> Wake {
     let at = trace_root(mut tel.ids)
     Wake(span: open_span(tel.t, at, PLACE_WAKE), at, woken)
 }
 
-// A phase mark under the wake span: one keyed record, stamped when the phase is reached.
 fn mark_wake(w: Wake, phase: u64) {
     if let Some(s) = w.span {
         std.telemetry.annotate(
@@ -749,8 +687,6 @@ fn mark_wake(w: Wake, phase: u64) {
     }
 }
 
-// Closes the wake span with its record. A failed start never reaches here: its span closes
-// Abandoned with the failed bit.
 fn end_wake(take w: Wake, migrated: bool, served: bool) {
     let Wake(span: take span, at: _, woken: woken) = take w
     let Some(take s) = take span else {
@@ -760,13 +696,10 @@ fn end_wake(take w: Wake, migrated: bool, served: bool) {
     telemetry.close(sink, id, name, WakeRecord(woken, migrated, served))
 }
 
-// An idle stop's point record: the idle window in ms that passed with no work.
 type IdleStop {
     idle_ms: u64
 }
 
-// Writes `place.idle_stop` when a drain that starts is an idle stop of a Place with an idle
-// window, and returns whether it is one.
 fn note_idle_stop(t: Option[Telemetry], idle: Option[u64], idle_stop: bool) -> bool {
     if let (Some(sink), Some(idle_ms)) = (t, idle) {
         if idle_stop {
@@ -800,8 +733,6 @@ fn start_error_number(e: StartError) -> u8 noalloc {
     }
 }
 
-// The `place.end` point record of a serving that returned ended. A Forced end and a start
-// error carry the failed bit.
 fn note_place_end(t: Option[Telemetry], ended: Result[Ended, StartError]) {
     let Some(sink) = t else {
         return

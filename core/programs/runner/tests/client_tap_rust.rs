@@ -1,5 +1,3 @@
-// Tap laws for the Rust client. client_corpus_rust.rs includes this module only under
-// `--cfg hirsel_tap`, so the plain build compiles none of it.
 use crate::{Emit, Law, Live, View, advance, codec, config, hex, require, submit, unhex};
 use hirsel_client::bindings::EventBinding;
 use hirsel_client::codec::decode;
@@ -11,15 +9,12 @@ use hirsel_client_tap::{
     tap_replay,
 };
 
-/// The image the host's own view holds, in the recorder's spelling. `View::fold` folds it
-/// independently of the recorder.
 fn view_image(view: &View, handle: u32) -> Option<TapImage> {
     let (_, (value, rows)) = view.images.get(&handle)?;
     let rows = rows.iter().map(|((slot, key), value)| (format!("{slot}:{}", hex(key)), hex(value)));
     Some(TapImage { value: hex(value), rows: rows.collect() })
 }
 
-/// Subscribes, takes the first image, then commits `writes` values and takes each update.
 fn traffic(
     live: &Live,
     event: &EventBinding<u8, (), u8>,
@@ -50,15 +45,9 @@ pub fn tap_laws(live: &Live, event: &EventBinding<u8, (), u8>, write: &Emit) -> 
     };
     let serving = |verdict: &str| TapServingEvidence { tape: "tape:1".into(), verdict: verdict.into() };
 
-    // Bug: a payload capture exports the supplied credential, or claims a grade its evidence does
-    // not establish. Oracle: the credential literal; the image `View` folded from the same
-    // pulls; the grade table of DESIGN.md Step 4.
     let whole = TapRecorder::new("law", TapCapture::Payload, 4096);
     let (mut first, first_view) = traffic(live, event, write, &whole, &[9])?;
     let recording = whole.recording();
-    // This Place binds the credential bytes as the caller's subject, so the Welcome and the
-    // principal legitimately carry them. Decode every exported step instead: no completed
-    // credential request may still hold a credential. No frame carries one.
     for entry in &recording.entries {
         if let Some(text) = &entry.payload_input {
             if let StepInput::Completed(_, Completion::Credential(value)) = codec(decode(&unhex(text)))? {
@@ -102,8 +91,6 @@ pub fn tap_laws(live: &Live, event: &EventBinding<u8, (), u8>, write: &Emit) -> 
     )?;
     println!("PASS tap_recording_redacts_and_grades");
 
-    // Bug: Observe leaks a private entry or field, hands out the credential, raises the capture
-    // level, or changes the session. Oracle: the denial table of DESIGN.md Step 4.
     let all = [ObserveField::State, ObserveField::Timeline, ObserveField::Pending, ObserveField::Images];
     let want = live.place.entries[event.query.index].want.clone();
     let granted = whole.observe(&[want.clone()], &all);
@@ -144,8 +131,6 @@ pub fn tap_laws(live: &Live, event: &EventBinding<u8, (), u8>, write: &Emit) -> 
     submit(&mut first, HostCommand::Close)?;
     println!("PASS tap_observe_denies");
 
-    // Bug: a bounded ring drops steps silently, or a metadata capture keeps payload bytes.
-    // Oracle: sequences are 0..next and a ring of four keeps the last four.
     let small = TapRecorder::new("law", TapCapture::Metadata, 4);
     let (mut second, _) = traffic(live, event, write, &small, &[11, 12])?;
     let bounded = small.recording();
@@ -176,8 +161,6 @@ pub fn tap_laws(live: &Live, event: &EventBinding<u8, (), u8>, write: &Emit) -> 
     )?;
     submit(&mut second, HostCommand::Close)?;
 
-    // A payload ring that overflows folds evicted steps into its checkpoint, so the projection
-    // stays whole.
     let ring = TapRecorder::new("law", TapCapture::Payload, 4);
     let (mut third, third_view) = traffic(live, event, write, &ring, &[13, 14, 15])?;
     let wrapped = ring.recording();

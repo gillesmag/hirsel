@@ -1,10 +1,3 @@
-// 9429 (30434 S4): live journal-slot relay law verifying that both ends'
-// tightened pump grants (`export_journal_slot` and `send_frames` /
-// `send_reports` / `receive_acks` / `receive_signs`) relay Lease, Attach,
-// multi-chunk Frame, Ack, Sign and Report records without OutOfMemory at the
-// 4,096 B minimum slot room. The helper signs a base MANIFEST only for the
-// slot's own Store (STORE-SPEC §15.3), and a sign ask that lands inside a
-// frame's chunks waits for the frame to end.
 fn slot_law_pair(network: Net, clock: Clock) -> (Socket, Socket) waits {
     let (
         take listening,
@@ -82,7 +75,6 @@ fn journal_slot_relay_tight_grants(
     clock: Clock,
     random: Random,
 ) -> Result[(), String] waits {
-    // Wire caps must cover the in-memory fixed-size record types.
     if bytes[store.host_stream.SlotReport] > SLOT_REPORT_BYTES {
         fail("9429: SLOT_REPORT_BYTES smaller than SlotReport")
     }
@@ -168,8 +160,6 @@ fn journal_slot_relay_tight_grants(
         ),
         export_journal_slot,
     )
-    // Child side: read SlotGrant and start the three child relay pumps under
-    // their exact tight grants (`import_journal_slot` formulas).
     let (take ack_in, take report_out) = net.split(take child_control)
     let mut ack_reader = take ack_in
     let grant_co: std.codec.Codec[store.host_stream.SlotGrant] = std.codec.of()
@@ -247,7 +237,6 @@ fn journal_slot_relay_tight_grants(
         ReceiveAcks(input: take ack_reader, routes: take ack_rx),
         receive_acks,
     )
-    // 1. Exercise SlotLease (long prefix) -> NoPark round trip.
     let (
         take lease_ack_tx,
         take _lease_ack_rx,
@@ -277,7 +266,6 @@ fn journal_slot_relay_tight_grants(
         Ok(NoPark(_)) => (),
         _ => fail("9429: expected NoPark reply across tightened pumps"),
     }
-    // 2. Exercise SlotAttach (long prefix) -> SlotGranted.
     let (
         take attach_ack_tx,
         take attach_ack_rx,
@@ -294,8 +282,6 @@ fn journal_slot_relay_tight_grants(
         Ok(SlotGranted(inc, _)) => inc,
         _ => fail("9429: expected SlotGranted across tightened pumps"),
     }
-    // 3. Exercise multi-chunk SlotFrame + SlotMore (4 x 2,048 B = 8,192 B) -> SlotAcked,
-    // with the writer's sign ask for its own Store landing after the frame's first chunk.
     let chunk = slot_chunk_bytes(grant.slot_bytes)
     let total = 4u64 * chunk
     let digest: Inline[u8, 48] = [0x33u8; 48]
@@ -339,7 +325,6 @@ fn journal_slot_relay_tight_grants(
         || signed.record.manifest_digest != digest {
         fail("§15.3: the helper's signature does not cover the asked Store MANIFEST")
     }
-    // A sign ask for any other Store is refused: the seat cannot borrow the key.
     let (
         take foreign_answer_tx,
         take foreign_answer_rx,
@@ -357,8 +342,6 @@ fn journal_slot_relay_tight_grants(
     let Ok(SignRefused) = conn.receive(foreign_answer_rx) else {
         fail("§15.3: the helper answered a foreign Store's sign ask")
     }
-    // 4. Exercise SlotReport variants (ReportSettled, ReportParked with 64-byte tag,
-    // ReportDetached) across send_reports -> receive_reports.
     let mut tag_octets: Inline[u8, 64] = [0x41u8; 64]
     let parked = store.host_stream.ParkedHead(holder: store_key, octets: tag_octets, len: 64u64)
     result
@@ -371,7 +354,6 @@ fn journal_slot_relay_tight_grants(
     let _ = conn.try_send(bell_tx, grant.slot)
     result.unwrap(conn.send(step_tx, ReportDetached(grant.slot, store_key, 1u64)))
     let _ = conn.try_send(bell_tx, grant.slot)
-    // Shut down child senders so all six pump tasks exit cleanly without OOM.
     drop(take msg_tx)
     drop(take bell_tx)
     drop(take step_tx)

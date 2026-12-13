@@ -20,8 +20,6 @@ fn law_wire_shared(
     ))
 }
 
-// Feed Front link bytes through the Place decoder and Call planner. Observe the
-// requests on the real head inbox against the independently codec-decoded items.
 fn digest_law_seat(
     mut rig: W3cRig,
     session: u64,
@@ -195,7 +193,6 @@ fn digest_law_hello(
         }
         list.push(mut keys, clone(entries[slot].0))
     }
-    // The transport exists before renewal and the prior registry has neither key.
     let old: Registry[(), W3cHandles] = registry()
     assert(option.is_none(registered_ordinal(old, keys[0u64])))
     result
@@ -313,8 +310,6 @@ fn front_digest_two_sessions(
         }
         assert(at == list.len(batch))
     }
-    // Seed a cross-item attachment on the private link. Both calls reach the
-    // head and the same independent equality check must reject their digests.
     placed_call_send(mut first, digest_law_call(a_rig, 57u32))
     let mut crossed = digest_law_message(mut front, a)
     let end = result.unwrap(wire_message_end(crossed))
@@ -409,8 +404,6 @@ pub fn law_gone_slot_v5(
     trace_sink: Telemetry,
 ) -> bool waits {
     let mut rig = w3c_rig(tasks, clock, random, trace_sink)
-    // Before the switch the quiet session's retired slot was unknown. The
-    // activated Registry retains its prior reservation.
     let mut old = w3c_registry()
     edit_template(
         mut old,
@@ -512,8 +505,6 @@ pub fn law_gone_slot_v5(
 
 @test
 fn front_retired_digest_table_charge(n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
-    // One nine-byte sequence and one shared owner, exactly. A second table fits
-    // only after the row that holds the expired first table has closed.
     let room = option.unwrap(charge.seq(bytes[u8], 9u64))
         + option.unwrap(charge.shared(bytes[Bytes]))
     let mut front = framed_law_sized(n, c, tasks, 4096u64, room)
@@ -554,7 +545,6 @@ fn front_retired_digest_table_charge(n: Net, c: Clock, tasks: Tasks) -> Result[(
         store.read_request_digest(got, result.unwrap(wire_message_end(got)))
             == Some(store.request_digest(b"z", b"refund")),
     )
-    // A bound Hello slot with no registered or retained key has no digest.
     framed_law_send(mut front, DigestBind(fresh, 1u64, [NO_DIGEST_KEY]))
     framed_law_send(mut front, Bound(fresh, 2u64, 128u64))
     framed_law_send(mut front, Credit(fresh, 1u64))
@@ -577,8 +567,6 @@ fn front_retired_digest_table_charge(n: Net, c: Clock, tasks: Tasks) -> Result[(
     Ok(())
 }
 
-// An isolated malformed Call returns its unused Head half immediately. The
-// other half belongs to the refusal until the writer confirms its Batch.
 @test
 fn single_refusal_holds_credit_until_sent(
     tasks: Tasks,

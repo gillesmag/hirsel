@@ -1,7 +1,3 @@
-// VM1 client image. The law keeps the table as it wrote it (`model[k]` is key k's
-// value, None when absent) and runs each watched query over that model from scratch.
-// After each published version every client cache must equal the query's rows over
-// the model at that version: the expected image never comes from the publisher's owes.
 type LawQuery = Q1 | Qf | QMoving
 
 type Watched {
@@ -32,7 +28,6 @@ fn model_at(model: List[Option[u64]], k: u64) -> Option[u64] {
     }
 }
 
-// The u64 codec's value bytes, little-endian (codec.md), written out here.
 fn le_word(v: u64) -> Bytes {
     let mut out: Bytes = list.new()
     for i in 0 .. 8u64 {
@@ -41,7 +36,6 @@ fn le_word(v: u64) -> Bytes {
     out
 }
 
-// The rows (key, value) a from-scratch run of `q` covers over `model`.
 fn law_query_rows(model: List[Option[u64]], q: LawQuery) -> List[(u64, u64)] {
     let mut covered: List[u64] = list.new()
     match q {
@@ -80,8 +74,6 @@ fn law_query_rows(model: List[Option[u64]], q: LawQuery) -> List[(u64, u64)] {
     rows
 }
 
-// Every cache of `c` is a watched (who, sub), and each holds exactly its query's rows.
-// `keys[k]` is table key k's tree key.
 fn image_matches(
     c: Client,
     keys: List[Bytes],

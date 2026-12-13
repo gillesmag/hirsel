@@ -8,7 +8,6 @@ pub fn park_id(id: PromiseId) -> ParkId {
 
 pub type Completion: codec + send = Recorded | AlreadyComplete
 
-/// Persists the waiting state. A deadline, when supplied, will wake it without a payload.
 pub fn create[S](
     mut tx: store.Tx,
     tables: Tables[S],
@@ -20,7 +19,6 @@ pub fn create[S](
     Ok(PromiseId(park: defer(mut tx, tables, entries, wake, state, PromiseRequest(deadline))?))
 }
 
-/// Completes a promise once and schedules a fresh wake with its payload.
 pub fn complete[S](
     mut tx: store.Tx,
     tables: Tables[S],

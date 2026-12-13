@@ -426,7 +426,6 @@ fn take_ordered_rows(mut wire: WireOrdered, maximum: u64) -> List[QueueStaged] {
         room = int.saturating_sub(room, size)
         list.push(mut rows, option.unwrap(deque.pop_front(mut wire.staged)))
     }
-    // Ready receivers can be visited in any order. Head issues a queue's durable prefix in order.
     let port = view wire.port
     list.sort_stable(
         mut rows,
@@ -437,8 +436,6 @@ fn take_ordered_rows(mut wire: WireOrdered, maximum: u64) -> List[QueueStaged] {
     take rows
 }
 
-// Poll only while writable. Authorize the rows of one frame together at Head,
-// then keep every writer credit until Front reports Sent.
 fn wire_ordered_output[G: send](
     s: WireSession[G],
     mut work: WireWork,
@@ -1130,8 +1127,7 @@ fn wire_report_cursors[G: send](
             ) = option.copied(map.get(work.state.retained.cross_queue_ids, cursor.handle)) else {
                 return Error(1008u16)
             }
-            // Local stalled-writer safety: reject any SettledCursor past emitted_through
-            // before forwarding to Head (W3-1 §2.3).
+            // Reject any SettledCursor past emitted_through before forwarding to Head.
             match option.copied(map.get(work.state.retained.cross_emitted, cursor.handle)) {
                 Some(Some(emitted)) if through <= emitted => (),
                 _ => return Error(1008u16),

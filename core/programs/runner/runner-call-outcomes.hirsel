@@ -2,8 +2,6 @@ pub fn wake_report_replay() -> runner.ReplayEntry[(), Hd] {
     runner.replay_entry(place, schema, N_PLACE)
 }
 
-// The host lifecycle socket remains live while the Place votes idle. Advance the
-// served monotonic clock from the host clock while wall time stays before the trigger.
 fn wake_clock(take seed: (ClockHand, Clock)) waits {
     let (take hand, wall) = take seed
     let mut ticks = take hand
@@ -53,7 +51,6 @@ pub fn wake_report_main(
     n: Net,
     trace_sink: Telemetry,
 ) -> Result[(), Exit] waits {
-    // The mode is the place's serving argument: an install needs none.
     let configure = scoped fn() -> Result[runner.PlaceSetup[(), Hd, ()], runner.MainError] {
         let mut settings = managed_setup(
             d,
@@ -114,13 +111,6 @@ pub fn wake_report_main(
     )
 }
 
-// L3 (§8): a Failed position re-sent k times runs its handler exactly once. A Failed
-// run's effects are aborted, so no row the body writes survives to count its runs
-// (followups to runner-spec-1020). The count is tally's TRY_SEND events, which the
-// harness reads from the evaluator's event log: exactly 1 for this case. A head that
-// runs the body again for a Duplicate and discards the run gives 4. The data half runs
-// on every engine: only the terminal reply commits, at 2, and each of the
-// three re-sends returns that stored reply.
 fn drive_runs_once(take d: Drive) -> () waits {
     let s0 = conn(d, 0u64)
     for _ in 0 .. 4u64 {
@@ -145,9 +135,6 @@ pub fn law_calls_runs_once(
     served(c, r, tasks, n, sockets, drive_runs_once, trace_sink)
 }
 
-// Commit p0 so this stream has a durable predecessor. The Store refuses
-// p1's effect commit at the resident limit. With no p1 reply, p2 waits until
-// its deadline, and retrying p1 executes the same flood again.
 fn drive_store_refusal(take d: Drive) -> () waits {
     let s0 = conn(d, 1u64)
     ask(s0, d.clock, 0u64, 0u64, k_write(), u64_arg(0u64), LATER)
@@ -177,8 +164,6 @@ fn drive_store_refusal(take d: Drive) -> () waits {
     hang(take s0)
 }
 
-// Each row's resident charge is 62 + 16 (key) + 8 (value) bytes.
-// This exceeds the remaining 32,768 bytes while the draft fits the entry grant.
 const FLOOD: u64 = 512u64
 
 fn refusal_schema(mut declaration: store.Declare) -> Result[Hd, store.Error] {
@@ -241,7 +226,6 @@ pub fn law_calls_store_refusal(
     )
 }
 
-// G1 may coalesce the Releases for the predecessor and its held successor.
 fn held_replies(cn: Conn, stream: u64, predecessor: u64, sends: u64) -> () waits {
     let stream_id = sid(stream)
     let Batched(take first) = down(cn) else {
@@ -285,18 +269,6 @@ fn held_replies(cn: Conn, stream: u64, predecessor: u64, sends: u64) -> () waits
     }
 }
 
-// Rule 5: every send ends in exactly one Outcome (review 1042, law_abandoned_no_resend).
-// Each position runs once, with one terminal commit after the schema commit. A new
-// stream admits only p0 (STORE-SPEC §1.8), so each stream first commits p0.
-// - Stream 0: p0 at 2. p2 sent alone before p1 is Abandoned at its deadline. p1 commits
-//   at 3; p2 runs behind it at 4 and produces no further outcome row.
-// - Another stream proceeds at 5, then stream 0's p3 commits at 6.
-// - Stream 2: p0 at 7. Two sends of p2 wait behind p1 (8) and receive two outcomes in
-//   one frame at 9, which can also carry p1.
-// - Stream 3: p0 at 10. A p2 that expires and is re-sent twice waits behind p1 (11) and
-//   receives two outcomes at 12. Its next position commits at 13.
-// - Stream 4: p0 at 14. p2 Abandoned in a session that then ends: a different session
-//   can send p1, p2 and p3, with one answer for each position (15, 16, 17).
 fn drive_one_outcome_per_send(take d: Drive) -> () waits {
     let s0 = conn(d, 2u64)
     ask(s0, d.clock, 0u64, 0u64, k_write(), u64_arg(0u64), LATER)
@@ -374,13 +346,6 @@ pub fn law_calls_one_outcome_per_send(
     served(c, r, tasks, n, sockets, drive_one_outcome_per_send, trace_sink)
 }
 
-// L7/deadline_held (v2.4), on the real head. p0 commits at 2. p2, sent before p1, waits in
-// the head's FIFO (S7: Rejected(0)); the session answers Abandoned at its deadline (V1), at
-// its last version 2, and keeps the slot (V2). Then p1 is sent and p2 re-sent: p1 commits
-// at 3, and p2, which the re-send joins locally, runs once and commits at 4. The
-// publisher can deliver both replies in the Batch at 4. The next position is the next
-// frame, at 5, so p2 was answered once. (A new stream admits only
-// p0, STORE-SPEC §1.8, so the held successor follows a committed p0.)
 fn drive_deadline_held(take d: Drive) -> () waits {
     let s0 = conn(d, 1u64)
     ask(s0, d.clock, 0u64, 0u64, k_write(), u64_arg(10u64), LATER)
@@ -395,7 +360,6 @@ fn drive_deadline_held(take d: Drive) -> () waits {
         is(a.outcome, Abandoned) && a.p == 2u64 && a.version == 2u64,
         "deadline_held: Abandoned at the deadline",
     )
-    // Join p2 while p1 is still absent, so its retained head request must answer the re-send.
     ask(s0, d.clock, 0u64, 2u64, k_write(), u64_arg(12u64), LATER)
     ask(s0, d.clock, 0u64, 1u64, k_write(), u64_arg(11u64), LATER)
     held_replies(s0, 0u64, 3u64, 1u64)
@@ -416,11 +380,6 @@ pub fn law_calls_deadline_held(
     served(c, r, tasks, n, sockets, drive_deadline_held, trace_sink)
 }
 
-// The head answers the Hello stream-time read and holds each distinct request.
-// A credited send reaches its own deadline (V1). The position stays live (V2),
-// so another send for that position joins the held request. Distinct positions
-// reach the head independently, including two positions of the same stream.
-// L15 requires a terminal reply at each send's deadline, including equal joins.
 type Holding: send {
     from: Receiver[runner.HeadInput],
     hold: Sender[runner.HeadInput],
@@ -454,8 +413,6 @@ fn holding(take h: Holding) -> () waits {
     }
 }
 
-// L21/V2: a second digest at a live position closes the session with 1008.
-// Withhold the first committed reply so the first position stays live.
 fn drive_session_mismatch(take d: Drive) -> () waits {
     let (head, inbox) = calls_inbox()
     let (ready, held): (Sender[()], Receiver[()]) = channel.new(1u64)
@@ -576,9 +533,6 @@ pub fn law_calls_held_head(
     true
 }
 
-// H2 and V2: a live successor may wait for a predecessor from another session.
-// A departed session's successor no longer owns a position in that FIFO. Stream 0 first
-// commits p0 at 2, since a new stream admits only p0 (STORE-SPEC §1.8).
 fn drive_retired_head(take d: Drive) -> () waits {
     let old = conn(d, 0u64)
     ask(old, d.clock, 0u64, 0u64, k_write(), u64_arg(9u64), LATER)
@@ -796,8 +750,6 @@ fn schema_refuses_late(mut d: store.Declare) -> Result[Hd, store.Error] {
     Error(MigrationFault)
 }
 
-// L33. The declaration fails after it staged the table. Reopen the backing store: the
-// version is 0 and the schema's table "data" is not in the recovered catalog.
 pub fn law_atomic_migration(
     d: Dir,
     c: Clock,
@@ -851,9 +803,6 @@ fn test_atomic_migration(
     }
 }
 
-// L32 (RUNNER-SPEC v2.19.1, `duplicate_own_reply`). note_write refuses a Caller
-// with no membership row and otherwise counts that Caller's writes, so a re-run
-// or a re-check of a duplicate answers differently from the saved reply.
 type NoteHandles: shareable + send {
     notes: store.Table[u64, u64],
     members: store.Table[u64, u64]
@@ -949,7 +898,6 @@ fn note_send(
     take outcome
 }
 
-// Caller 1 is A, caller 2 is B, caller 0 is the administrator. A and B are members.
 fn drive_notes(take d: NoteDriver) -> () waits {
     let entry = code.describe(note_write)
     let first = note_send(d, 1u8, 7u32, 0u64, entry, 0u64)
@@ -1046,8 +994,6 @@ fn test_duplicate_own_reply(
 }
 
 fn reserve_registration() -> bool {
-    // The byte reserve is n + A_b with A_b = 32 (L33): 2^64 - 32 is the
-    // smallest n whose reserve does not fit in u64. Every u64 step grant fits.
     let wrap = 18446744073709551584u64
     let entry = code.describe(write)
     let mut first: Calls = runner.registry()

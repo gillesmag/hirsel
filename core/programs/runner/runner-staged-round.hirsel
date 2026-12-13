@@ -1,5 +1,3 @@
-// A staged round owns its read results and encoded bytes in the publisher.
-// It has no session reservation and cannot reach an owner until Release.
 type ViewRound {
     key: Arc[ViewKey],
     members: List[SubId],
@@ -29,9 +27,6 @@ fn mark_round_hits(subs: Subscriptions, hits: List[(u64, bool)], mut fenced: Fen
     }
 }
 
-// One round fixes both snapshots. A cover-only update reads the entry's bound
-// slot adapters and its admitted normalized covers. Caller admission and its read
-// set are still evaluated on each distinct view. Retain one successful result.
 type CoverProjection {
     entry: Arc[Bytes],
     image: Arc[Viewed],

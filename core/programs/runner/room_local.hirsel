@@ -1,5 +1,3 @@
-// One in-process room membership, typed (RUNNER-SPEC §4 "In-process members"): the roster
-// and the RoomIn and RoomOut of room_client, over a runner.RoomHandle in place of a session.
 pub type Error: send = Refused(runner.LocalRefusal) | Room(room_client.RoomError) | Malformed
 
 pub opaque type Membership[S, M]: send {
@@ -13,7 +11,6 @@ pub opaque type Membership[S, M]: send {
     state: std.codec.Codec[S],
     grant: Option[runner.Grant],
     member: room_client.Member[S],
-    // The newest state set, kept through admission and rejoin.
     stored: Option[Option[Bytes]],
     parts: List[runner.Part],
 }
@@ -25,8 +22,6 @@ fn note_of(note: Option[(Sender[u64], u64)]) -> Option[runner.LocalNote] {
     }
 }
 
-/// Joins the room `key` names. `note` is the caller's own channel and the value the Place
-/// `try_send`s on it after each event, for a waiter that parks on that channel.
 pub fn join[S: codec, M: codec](
     take handle: runner.RoomHandle,
     random: Random,
@@ -66,7 +61,6 @@ pub fn join[S: codec, M: codec](
     Ok(take room)
 }
 
-/// A membership not yet joined: `rejoin` joins it.
 pub fn membership[S: codec, M: codec](
     take handle: Option[runner.RoomHandle],
     random: Random,
@@ -90,7 +84,6 @@ pub fn membership[S: codec, M: codec](
     )
 }
 
-/// Joins again after Lost, with the same room, argument and note.
 pub fn rejoin[S: codec, M: codec](mut room: Membership[S, M]) -> Result[(), Error] waits {
     release(mut room)
     let Some(take handle) = replace(mut room.handle, None) else {
@@ -142,7 +135,6 @@ fn flush_state[S, M](mut room: Membership[S, M]) -> Result[(), Error] {
     Ok(())
 }
 
-/// Publishes this member's state, or clears it. The newest value is kept until admission.
 pub fn set[S: codec, M](mut room: Membership[S, M], take state: Option[S]) -> Result[(), Error] {
     let value: Option[Bytes] = match take state {
         Some(take v) => {
@@ -156,8 +148,6 @@ pub fn set[S: codec, M](mut room: Membership[S, M], take state: Option[S]) -> Re
     flush_state(mut room)
 }
 
-/// Sends one message under the member's send credit, waiting for the Place to return one
-/// when none is left. Closed when the membership has ended; the next `next` then says Lost.
 pub fn send[S: codec, M: codec](
     mut room: Membership[S, M],
     take out: room_client.RoomOut[S, M],
@@ -201,8 +191,6 @@ pub fn member[S: codec, M](room: Membership[S, M]) -> room_client.Member[S] {
     clone(room.member)
 }
 
-/// Waits for the room's next events and appends them. False after Lost, when the
-/// membership has ended.
 pub fn next[S: codec, M: codec](
     mut room: Membership[S, M],
     mut into: List[room_client.RoomIn[S, M]],
@@ -214,7 +202,6 @@ pub fn next[S: codec, M: codec](
     }
 }
 
-/// `next` without waiting: None when nothing has come.
 pub fn try_next[S: codec, M: codec](
     mut room: Membership[S, M],
     mut into: List[room_client.RoomIn[S, M]],
@@ -287,7 +274,6 @@ fn turn[S: codec, M: codec](
     Ok(Some(true))
 }
 
-/// Leaves the room and returns the handle.
 pub fn leave[S, M](take room: Membership[S, M]) -> runner.RoomHandle waits {
     release(mut room)
     let Membership(handle: take handle, ..) = take room

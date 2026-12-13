@@ -1,9 +1,3 @@
-// Module runner (Front rows): a framed session's row on the Front. It decodes the peer's
-// frames against the Place's grant, carries the close handshake both ways, and keeps the
-// group's close and slow deadlines.
-//
-// Assembly belongs to a Live row. Close wait belongs to a row leaving Live,
-// so the two kinds share one reserved heap slot per socket.
 type FrontDeadline {
     at: u64,
     session: u64,
@@ -11,15 +5,6 @@ type FrontDeadline {
 
 type RowState: key = Live | Echoing | Dismissed
 
-// One framed session. The Front decodes its WebSocket frames, checks each message
-// against the grant the Place issued, and hands whole messages on as the Place
-// credits them. An Echoing row has the peer's Close: it still writes the units the
-// Place owes, and the Place's Close is the echo. A Dismissed row is ending and only
-// waits for the peer or its writer. Each row reports exactly one Closed: `told` when
-// it already has, else when it goes, with `cause` if the wait learned one. An Echoing
-// row that goes before the Place's Close reports Gone as well. A told row still reads
-// and discards the peer's input, so the socket is drained to the peer's end (`ended`)
-// before it closes.
 type FrontRow {
     connection: u64,
     writer_slot: u64,
@@ -39,12 +24,9 @@ type FrontRow {
     timer: Option[u64],
     state: RowState,
     told: bool,
-    // The peer's end of input has arrived.
     ended: bool,
     cause: Option[FrontCause],
-    // Until the Place states a grant, a Call waits in the backlog unjudged (kind 0).
     stated: bool,
-    // A Call before the session's Hello is refused when it arrives.
     hello: bool,
     digest: DigestIngress,
     hashes: ArgumentHashes,
@@ -80,8 +62,6 @@ fn front_reindex(mut group: FrontGroup, at: u64) {
     assert(option.is_some(changed))
 }
 
-// The node at start may move in either direction. Other nodes pass through
-// their final positions one at a time, and only their row indices change.
 fn front_fix_deadline(mut group: FrontGroup, initial: u64) -> u64 {
     let mut at = initial
     while at > 0u64 {
@@ -116,8 +96,6 @@ fn front_fix_deadline(mut group: FrontGroup, initial: u64) -> u64 {
     at
 }
 
-// Callers have taken row out of the map. A sift updates the rows it passes
-// and returns the final index of the moving node to its owner.
 fn front_set_deadline(
     mut group: FrontGroup,
     session: u64,
@@ -146,9 +124,6 @@ fn front_set_deadline(
     }
 }
 
-// Tell the Place the session ended and send the peer the Close frame. With `last`
-// the writer ends the connection after the frame; otherwise the row waits for the
-// peer's end or its close deadline. False when the connection has to go now.
 fn front_dismiss(
     mut group: FrontGroup,
     session: u64,
@@ -183,7 +158,6 @@ fn front_dismiss(
     Some(queued)
 }
 
-// The connection writer has stopped serving application data.
 fn front_binding_ended(
     mut group: FrontGroup,
     session: u64,
@@ -200,9 +174,6 @@ fn front_binding_ended(
     option.is_some(told)
 }
 
-// The peer's Close: the Place learns it at once and undelivered input is dropped. The
-// row writes what the Place still owes, and the Place's Close carries the echo; the
-// close deadline bounds the wait.
 fn front_echoing(
     mut group: FrontGroup,
     session: u64,
@@ -227,13 +198,10 @@ fn front_echoing(
     Some(true)
 }
 
-// The writer ends once what is queued is written.
 fn front_drain(mut group: FrontGroup, connection: u64) -> bool {
     front_conn_write(mut group, connection, Drain)
 }
 
-// Whole messages of framed sessions gather in one batch. Everything else the
-// group sends follows what the batch already holds.
 fn front_flush(mut group: FrontGroup, out: Sender[FrontIn]) -> bool {
     if list.len(group.spans) == 0u64 {
         return true
@@ -359,9 +327,6 @@ fn front_row_flush(
     Some(true)
 }
 
-// A Window states the peer's cumulative spend. What it gives up beyond the calls
-// that arrived is spent here too, in inbound order, so the grant the Front
-// holds admits no Call against it. The head checks the epoch and the want.
 fn front_forfeit(mut row: Box[FrontRow], window: Bytes) -> bool noalloc {
     let spent = CreditAmount(
         calls: list.word_le(window, 28u64),
@@ -374,8 +339,6 @@ fn front_forfeit(mut row: Box[FrontRow], window: Bytes) -> bool noalloc {
     true
 }
 
-// Preflight and scratch reservation belong to the same decode, even when the
-// last byte of a partial message arrives with the start of another frame.
 fn front_row_next(
     mut row: Box[FrontRow],
     data: Bytes,
@@ -384,8 +347,6 @@ fn front_row_next(
 ) -> (std.websocket.Event, CreditAmount) {
     let maximum = row.maximum
     let fixed = order.min(maximum, std.wsock.RECEIVE_LOAN_BYTES)
-    // A Call sent behind the Hello is judged against the grant its Welcome issues.
-    // Until then it may fill no more than the fixed loan.
     let stated = row.stated
     let remaining = if !row.hello {
         NO_CREDIT
@@ -431,9 +392,6 @@ fn front_row_next(
     (take decoded, remaining)
 }
 
-// Decode this session's next bytes. A message the grant does not cover, a text
-// or malformed frame and an unknown tag end this session alone; the bytes of
-// other sessions in the same take are untouched. None when the Place is gone.
 fn front_row_decode(
     mut group: FrontGroup,
     session: u64,
@@ -453,7 +411,6 @@ fn front_row_decode(
             if row.told {
                 return Some(true)
             }
-            // The Place asked for this end. Only the peer's Close frame matters now.
             match std.websocket.next(mut row.decoder, data, mut cursor) {
                 Need => return Some(true),
                 Closed(control) => {
@@ -597,7 +554,6 @@ fn front_row_decode(
         }
         if refusal == 0u16
             && row.uncovered > maximum + FRONT_ITEM_BYTES + row.credit * FRONT_ITEM_BYTES {
-            // A peer that exceeds the Place's grant and the row's allowance is refused.
             return front_dismiss(
                 mut group,
                 session,
@@ -640,8 +596,6 @@ type FrontPieceSource = SharedPiece | RelayedPiece | LocalPiece
 
 fn front_pause_piece(mut row: Box[FrontRow], source: FrontPieceSource) -> bool {
     if row.state == Live && row.credit == 0u64 && map.len(row.hashes.partial) != 0u64 {
-        // The Start already paid for its pieces. Leave further bytes at the transport
-        // until Serve can take a message instead of accumulating uncovered frames.
         row.paused_piece = Some(source)
         return true
     }
@@ -653,7 +607,6 @@ type FrontPieceRead =
     | PausedBytes
     | DrainBytes(Option[(std.websocket.Event, CreditAmount)])
 
-// Return the next transport loan for a surviving row after it decodes this piece.
 fn front_row_bytes(
     mut group: FrontGroup,
     session: u64,
@@ -661,8 +614,6 @@ fn front_row_bytes(
     source: FrontPieceSource,
     out: Sender[FrontIn],
 ) -> bool waits {
-    // A continuation that still needs bytes keeps its heap slot and its decoder
-    // in the map. Only return the loan or drain an owned event after the borrow.
     let clock = group.clock
     let mut spare = group.scratch_left
     let mut cursor = 0u64
@@ -737,9 +688,6 @@ fn front_next_piece(
     }
 }
 
-// The peer's end of a framed session's socket. What the connection owes the peer is
-// still written: an Echoing row's last units and echo, a Dismissed row's Close, and
-// Close 1001 for a message the end left incomplete.
 fn front_row_end(mut group: FrontGroup, session: u64, out: Sender[FrontIn]) -> bool waits {
     let Some(id) = front_connection_of(group, session) else {
         return true
@@ -795,7 +743,6 @@ fn front_close_flushed(mut group: FrontGroup, id: u64, out: Option[Sender[FrontI
     if let Some(mut shared) = group.shared {
         let _ = std.net.shared_credit(mut shared, key, std.wsock.RECEIVE_LOAN_BYTES)
     }
-    // An Echoing row's wait already stands; this bounds a row told without one.
     let mut row = option.unwrap(map.remove(mut group.rows, session))
     row.writer_slot = NO_WRITER_SLOT
     front_start_close_wait(mut group, session, mut row)
@@ -980,8 +927,6 @@ fn front_watch_local(mut group: FrontGroup, session: u64, out: Sender[FrontIn]) 
     armed || front_row_end(mut group, session, out)
 }
 
-// Framed(session, frame maximum, close wait, assembly interval): the Place wrote the 101 and from
-// here the Front owns this session's WebSocket decoding.
 fn front_framed(
     mut group: FrontGroup,
     session: u64,
@@ -1155,12 +1100,6 @@ fn front_row_credit(
     }
 }
 
-// Close(session, code) with a code: send the Close frame and wait for the peer's
-// end. A framed session's one Closed follows when it goes: the peer's code, Slow
-// when the wait ran out, else Lost. On an Echoing row the frame is the echo, and the
-// connection ends once it is written. Code 0 drops a Live row's transport at once. A
-// row already closing keeps what it owes the peer. The close deadline, the peer's end
-// or the writer's end finishes the connection.
 fn front_place_close(
     mut group: FrontGroup,
     session: u64,
@@ -1246,8 +1185,6 @@ fn front_place_close(
     finish_front_client(mut group, id, out)
 }
 
-// End the connections whose close wait or message deadline has passed, and
-// answer the earliest deadline still standing.
 fn front_deadlines(mut group: FrontGroup, out: Sender[FrontIn]) -> Option[u64] waits {
     let now = host.mono_ns(group.clock)
     let mut earliest = H1_NEVER_NS
@@ -1277,8 +1214,6 @@ fn front_deadlines(mut group: FrontGroup, out: Sender[FrontIn]) -> Option[u64] w
         map.insert(mut group.rows, session, take row)
         if live {
             if close_queued {
-                // The writer pump already ran. A silent peer supplies no next
-                // event to write Close 1001 before its linger expires.
                 earliest = now
             } else {
                 let _ = stop_front_client(mut group, id)
@@ -1525,7 +1460,6 @@ fn front_refusal_pool_bytes(cfg: std.http.Config) -> u64 {
         + count * charged_task(front_refusal_worker_bytes(cfg))
 }
 
-// Fund the full refusal limit at startup. Only a socket being refused needs a task.
 fn front_refusal_slots(count: u64) -> Result[List[Option[Task[()]]], NetError] {
     let mut slots: List[Option[Task[()]]] = list.new()
     list.try_reserve(mut slots, count) ?=> |_| Exhausted

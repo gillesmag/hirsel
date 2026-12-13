@@ -134,7 +134,6 @@ fn test_l14(c: Clock, tasks: Tasks, n: Net) -> Result[(), ()] waits {
         HttpStatusListener(listener: take listener, clock: c, tasks: tasks),
         http_status_serve,
     )
-    // The status route reads only the position; the stream is the law's minted one.
     let stream = http_law_stream(host.wall_ms(c), 0u32)
     let mut position = 0u64
     for (

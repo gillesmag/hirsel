@@ -1,29 +1,5 @@
-// Module runner (Front HTTP/3): mounts `hirsel.ai/h3` + `hirsel.ai/quic` onto the Edge
-// Front's UDP 443 socket so HTTP/3 request streams enter the same Place router and handler
-// contract as HTTP/1.1 and HTTP/2.
-//
-// Structural invariants:
-// - A4 (credit follows work): `hirsel.ai/h3` holds a peer request stream's QUIC bidi stream
-//   credit via `quic.hold_bidi_credit` before emitting `Requested`; this module calls
-//   `h3.release` only when the stream's handler work is released, never when the client
-//   resets/stops the stream (`Cancelled`) or provokes a server reset (`reset_stream`).
-// - A5 (narrow signing key) + multi-SNI certs: identities are synced dynamically from
-//   `Edge`'s `std.https.Server` (`tls_serve` keys only, never arbitrary signing), with no
-//   default fallback identity so unknown/unrouted SNI is declined with `unrecognized_name`.
-// - `Alt-Svc: h3` advertisement: published onto `Edge` only while `serve_edge_h3` is active
-//   and cleared as soon as `Stop(D)` starts draining or the server exits.
-// - RFC 9218 Extensible Priorities: route defaults overridden by `Priority` request header
-//   via `h3.set_default_priority`, preserving any early `PRIORITY_UPDATE` sent before
-//   `HEADERS` and letting later `PRIORITY_UPDATE` frames take precedence.
-// - Explicit rejections (DECISIONS.md): `enable_connect_protocol: false` (no WS-over-H3),
-//   plain `CONNECT` answers 501, no 0-RTT writes, no kTLS.
-// - RFC 9114 §5.2 graceful `GOAWAY` drain tied into `Stop(D)`: Phase 1 sends
-//   `GOAWAY(MAX_VARINT - 3)`; after one PTO (clamped to half the stop budget and 1 s)
-//   Phase 2 sends `GOAWAY(cutoff)` so streams below the cutoff finish and streams at or
-//   above it are refused `H3_REQUEST_REJECTED` without entering a handler; at D whatever
-//   remains closes.
-// ---------------------------------------------------------------------------------------
-// Configuration & sizing for the Edge HTTP/3 server.
+// HTTP/3 bidi stream credit is released (`h3.release`) only when handler work ends,
+// never on peer or server stream reset. `enable_connect_protocol` stays false.
 pub type EdgeH3Limits: shareable + send {
     connections_max: u32,
     unvalidated_max: u32,
@@ -35,7 +11,6 @@ pub type EdgeH3Limits: shareable + send {
     head_ms: u64,
     qpack_blocked_ms: u64,
     max_mtu: u16,
-    /// Limits inbox messages and simultaneous Place lookups, including canceled work awaiting join.
     inbox_cap: u64,
     grace_ms: u64,
 }
@@ -62,7 +37,6 @@ const H3_STOP_WATCH_BYTES: u64 = 4096u64
 
 const H3_RESOLVE_BYTES: u64 = 65536u64
 
-/// Default operator-bounded limits for Edge Front HTTP/3 serving on UDP 443.
 pub fn edge_h3_limits() -> EdgeH3Limits {
     EdgeH3Limits(
         connections_max: 4096u32,
@@ -80,7 +54,6 @@ pub fn edge_h3_limits() -> EdgeH3Limits {
     )
 }
 
-/// Byte budget needed by a `serve_edge_h3` task for `limits`.
 pub fn edge_h3_task_bytes(limits: EdgeH3Limits) -> Option[u64] {
     match quote_edge_h3(limits) {
         Ok(grant) => Some(grant),
@@ -165,8 +138,7 @@ fn h3_lookup_slots(limits: EdgeH3Limits, conns: u64) -> u64 noalloc {
     conns * limits.max_streams_bidi
 }
 
-/// HTTP/3 protocol limits for the Edge Front: explicit `enable_connect_protocol: false`
-/// (DECISIONS.md rejects WS-over-H3).
+/// HTTP/3 protocol limits (`enable_connect_protocol: false`).
 pub fn h3_front_limits() -> h3.Limits {
     let mut lim = h3.defaults()
     lim.enable_connect_protocol = false
@@ -190,8 +162,6 @@ fn h3_transport_config(limits: EdgeH3Limits) -> quic.TransportConfig {
     )
 }
 
-// ---------------------------------------------------------------------------------------
-// Front <-> HTTP/3 driver messages.
 type H3FrontInbox: send =
     H3UdpReceived(Bytes, List[UdpPacket], u64)
     | H3UdpSent(Result[u64, NetError], u64)
@@ -203,10 +173,6 @@ type H3FrontInbox: send =
     | H3PlaceFound(u64, u32, u64, u64, PlaceAnswer)
     | H3Stop(u64)
 
-// ---------------------------------------------------------------------------------------
-// Dedicated UDP socket owner task: interrupted via a private virtual clock whenever the
-// H3 driver has a datagram batch to send, avoiding busy-polling while staying responsive
-// to Place replies and Stop(D).
 type H3UdpCmd: send =
     H3UdpSend(Bytes, List[UdpTx], u64)
     | H3UdpReuse(Bytes, List[UdpPacket])
@@ -299,8 +265,6 @@ fn h3_forward_stop(take job: (Receiver[u64], Sender[H3FrontInbox])) waits {
     }
 }
 
-// ---------------------------------------------------------------------------------------
-// HTTP/3 <-> HTTP/1.1 Front exchange translation wrappers over `runner-front-mux.hirsel`.
 fn h3_build_http1_request(
     req: h3.message.Request,
     end_stream: bool,
@@ -354,12 +318,9 @@ fn h3_status_fields(
     take fields
 }
 
-// ---------------------------------------------------------------------------------------
-// Per-stream and per-connection state inside the Edge HTTP/3 driver.
 type H3PlaceRequest {
     body_max: Option[u64],
     response: EdgeResponsePolicy,
-    // Reached below `/place/<key>/`: its response head takes the inert relay's step.
     inert: bool,
     received: u64,
     is_head: bool,
@@ -394,7 +355,6 @@ type H3Stream {
     order_idx: u32,
     state: H3StreamState,
     credit_held: bool,
-    // The quota reservation follows the exchange until its response retires.
     guard: Option[Sender[()]],
     resp: H3ResponsePhase,
     resp_buf: Bytes,
@@ -585,8 +545,6 @@ fn h3_send_udp_cmd(mut m: H3FrontMachine, take cmd: H3UdpCmd) -> bool {
     }
 }
 
-// ---------------------------------------------------------------------------------------
-// Multi-SNI certificate synchronization from `Edge` (`std.https.Server` + `EdgeRoute`s).
 type H3CertEntry: send {
     names: List[String],
     chain: List[Bytes],
@@ -594,8 +552,6 @@ type H3CertEntry: send {
     alg: SignAlg,
 }
 
-// Choose the serving identity for `name` using the same precedence as TCP-TLS `std.https`:
-// ASCII case-insensitive exact match first, then single-label wildcard (`*.suffix`).
 fn h3_choose_identity(certs: List[H3CertEntry], name: String) -> Option[u64] {
     let wanted = string.as_bytes(name)
     if list.len(wanted) == 0u64 {
@@ -690,8 +646,6 @@ fn h3_sync_edge(mut m: H3FrontMachine) {
         }
     }
     let mut next_names: List[String] = list.new()
-    // 1. Install every EdgeHttp route name with the best matching cert (exact > wildcard),
-    //    so exact routes covered by a wildcard cert never expose unrouted or Stream siblings.
     for r_idx in 0 .. list.len(routes_arc.items) {
         let route = routes_arc.items[r_idx]
         if let EdgeHttp(..) = route.forward {
@@ -702,8 +656,6 @@ fn h3_sync_edge(mut m: H3FrontMachine) {
             }
         }
     }
-    // 2. Install exact (non-wildcard) cert overrides covered by a wildcard EdgeHttp route so
-    //    exact certificates take precedence over wildcard certificates just as in TCP-TLS.
     for i in 0 .. list.len(certs) {
         for cname in certs[i].names {
             let raw = string.as_bytes(cname)
@@ -724,8 +676,6 @@ fn h3_sync_edge(mut m: H3FrontMachine) {
     m.synced_route_ver = route_ver
 }
 
-// ---------------------------------------------------------------------------------------
-// A4 work-credit release and stream retirement.
 fn h3_release_stream_credit(mut conn: H3Conn, mut ep: quic.Endpoint, mut s: H3Stream) {
     if s.credit_held {
         s.credit_held = false
@@ -786,7 +736,6 @@ fn h3_pump_stream(mut conn: H3Conn, mut ep: quic.Endpoint, sid: u64) waits {
                 }
             },
             Error(State) => {
-                // Previous DATA frame still draining into QUIC flow control; retry on Writable.
                 s.pending_chunk = Some((take slice, fin))
                 break
             },
@@ -857,8 +806,6 @@ fn h3_queue_direct_reply(
     s.resp_buf = list.new()
     s.pending_chunk = None
     s.pending_written = None
-    // No Place handler runs for a direct reply; release A4 work hold immediately while QUIC
-    // finishes transmitting the response stream.
     h3_release_stream_credit(mut conn, mut ep, mut s)
     if empty {
         h3_remove_stream_id_at(mut conn, sid, s.order_idx)
@@ -869,8 +816,6 @@ fn h3_queue_direct_reply(
     true
 }
 
-// Forward queued HTTP/1.1 request head and H3 DATA body bytes to the serving FrontGroup
-// strictly within granted `ReadCredit`, returning false if the body exceeds `policy.body_max`.
 fn h3_flush_req_bytes(
     mut conn: H3Conn,
     mut ep: quic.Endpoint,
@@ -1136,8 +1081,6 @@ fn h3_open_stream(
         gzip,
         http1_head: take http1_head,
     ) = take parsed
-    // Apply route default overridden by Priority header; `set_default_priority` preserves
-    // any early PRIORITY_UPDATE frame that arrived on the control stream before HEADERS.
     let prio = front_h3_route_priority(method, path, accept_events, priority_header)
     let _ = h3.set_default_priority(mut conn.h3, mut m.ep, id, prio)
     let is_head = method == b"HEAD"
@@ -1316,7 +1259,6 @@ fn h3_consume_place_response(
         None
     }
     let H3Responding(take responding) = replace(mut s.resp, H3FinSent) else {
-        // After the FIN the response takes bytes into its buffer and sends nothing.
         list.append(mut s.resp_buf, data)
         return true
     }
@@ -1372,8 +1314,6 @@ fn h3_finish_place_stream(
         H3StreamActive(H3PlaceLeg(id, port: take port, ..), _) => H3StreamDraining(id, take port),
         take state => take state,
     }
-    // Place handler work has completed; release A4 QUIC bidi credit (QUIC restores MAX_STREAMS
-    // only after both this release and transport stream end).
     h3_release_stream_credit(mut conn, mut ep, mut s)
     if h3_stream_aborted(s.state) {
         h3_drop_stream(mut conn, mut ep, take s)
@@ -1418,8 +1358,6 @@ fn h3_finish_place_stream(
     h3_pump_stream(mut conn, mut ep, sid)
 }
 
-// ---------------------------------------------------------------------------------------
-// QUIC endpoint event dispatch.
 fn h3_abort_conn_legs(mut m: H3FrontMachine, take conn: H3Conn) {
     let H3Conn(streams: take streams, stream_ids: take ids, ..) = take conn
     let mut held = take streams
@@ -1451,7 +1389,6 @@ fn h3_hold_early_event(mut pending: Map[u32, H3EarlyEvents], cid: u32, ev: quic.
         Some(take saved) => take saved,
         None => H3EarlyEvents(events: list.new(), seen: std.set.new()),
     }
-    // QUIC owns the bytes. Keep one notification of each kind per stream until Connected.
     if std.set.insert(mut held.seen, key) {
         list.push(mut held.events, clone(ev))
     }
@@ -1463,7 +1400,6 @@ fn h3_handle_quic_events(
     raw: List[quic.Event],
     peer_hint: Option[Addr],
 ) waits {
-    // 1. Handle Connected (open H3 connection if SNI routes to EdgeHttp and not stopping).
     let mut declined: std.set.Set[u32] = std.set.new()
     for ev in raw {
         if let Connected(c: handle, alpn: alpn) = ev {
@@ -1520,7 +1456,6 @@ fn h3_handle_quic_events(
             h3_insert_conn(mut m, take entry)
         }
     }
-    // 2. Collect distinct connections touched by stream/close events in `raw`.
     let mut touched: List[u32] = list.new()
     for ev in raw {
         let handle_opt: Option[quic.ConnectionHandle] = match ev {
@@ -1558,7 +1493,6 @@ fn h3_handle_quic_events(
             }
         }
     }
-    // 3. Drive `h3.receive`, pump writable/readable streams, and retire closed connections.
     for cid in touched {
         let Some(take held) = map.remove(mut m.conns, cid) else {
             continue
@@ -1573,7 +1507,6 @@ fn h3_handle_quic_events(
         if list.len(h3_events) > 0u64 {
             h3_process_events(mut m, mut conn, h3_events)
         }
-        // Pump any stream that became Writable or Readable.
         for ev in raw {
             match ev {
                 Writable(
@@ -1620,8 +1553,6 @@ fn h3_handle_quic_events(
     }
 }
 
-// ---------------------------------------------------------------------------------------
-// Inbox command handling, Stop(D) two-phase GOAWAY drain, and UDP poll/commit.
 fn h3_begin_stop(mut m: H3FrontMachine, deadline: u64) {
     if m.stopping {
         return
@@ -1960,10 +1891,6 @@ fn h3_all_closed_or_closing_drained(m: H3FrontMachine) -> bool {
     true
 }
 
-/// Serve HTTP/3 over `socket` (UDP 443 in production) into the Edge Front's `directory`
-/// using `e`'s multi-SNI certificate set (`std.https`) and route table. Publishes
-/// `Alt-Svc: h3=":<port>"; ma=86400` onto `e` while active and clears it when `Stop(D)`
-/// begins draining or the server exits.
 pub fn serve_edge_h3(
     take socket: UdpSocket,
     e: Edge,
@@ -2120,7 +2047,6 @@ pub fn serve_edge_h3(
         }
     }
     set_edge_h3_alt_svc(m.edge, None)
-    // Flush any final CONNECTION_CLOSE frames within a bounded grace window.
     let grace_deadline = std.clock.deadline_after_ms(
         host.mono_ns(clock),
         order.min(limits.grace_ms, 250u64),
@@ -2145,7 +2071,6 @@ pub fn serve_edge_h3(
             Error(_) => break,
         }
     }
-    // Abort any legs still open in serving FrontGroups so Places release them.
     let final_cids: List[u32] = clone(m.conn_ids)
     for cid in final_cids {
         if let Some(take conn) = map.remove(mut m.conns, cid) {

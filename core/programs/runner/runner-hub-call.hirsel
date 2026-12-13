@@ -1,5 +1,3 @@
-// The immutable row selected by Catalog, bound to this Hub Store and serving
-// activation. The lifecycle envelope supplies the caller; application data never does.
 type HubCaller: shareable + send {
     place: String,
     store_id: store.StoreId,
@@ -140,8 +138,6 @@ pub type HubCallSource: codec + shareable + send {
     binding: u32,
 }
 
-// The owning Hub's pinned call into one FromHub row of this exact target execution
-// (G-122 §1). The lifecycle envelope carries it; application data never does.
 type OwnerCall: shareable + send {
     stamp: OwnerStamp,
     target: CallExecution,
@@ -149,8 +145,6 @@ type OwnerCall: shareable + send {
     row: u32,
 }
 
-// Who one ticketed call comes from: a class child calling its Hub's ToHub entry or
-// delegated Places, or the owning Hub calling this child's FromHub entry.
 type CallSource: shareable + send = FromChild(HubCallSource) | FromOwner(OwnerCall)
 
 fn delegate_target(
@@ -208,8 +202,6 @@ fn delegate_context(
     Ok((take source, view target))
 }
 
-// Catalog admits the destination template before this Head turn. The source
-// birth and both class fences are rechecked with the destination write.
 fn registry_delegated_ensure(
     mut db: store.Db,
     table: HubBindings,
@@ -279,8 +271,6 @@ fn delegate_read_scope(
     Ok(())
 }
 
-// The caller's own live row and the target class, both under their fences, read in the
-// snapshot the rows come from. Answers the target's class number.
 fn delegate_read_rows(
     reader: store.Reader,
     snap: store.Snapshot,
@@ -305,8 +295,6 @@ fn delegate_read_rows(
     Ok(n)
 }
 
-// Whether a delegated read reaches a row, fate aside. `list` returns a reached row that is
-// Live; a link (G-131 §4.1) uses the same predicate.
 fn delegate_row_reached(
     caller: HubCaller,
     prefix: Bytes,
@@ -322,9 +310,6 @@ fn delegate_row_reached(
         && place_key_tag(birth) == Some(clone(target.tag))
 }
 
-// A delegated `0c` link's scope (G-131 §4.1): the birth `delegate_list` would return under
-// the tail's one prefix. A birth unknown or outside that scope is Denied whatever its fate;
-// only one inside it answers Gone when it is not Live.
 fn delegate_link(
     db: store.Db,
     table: HubBindings,
@@ -385,7 +370,6 @@ fn delegate_list(
     }
     let mut rows = store.scan(reader, snap, children, take from, Unbounded) ?=> |_| Unavailable
     let mut found: List[places.Child] = list.new()
-    // DelegateReply.ListedResult, Result.Ok and the list count.
     let mut size = 12u64
     if reply_bytes < size {
         return Error(TooLarge)
@@ -425,8 +409,6 @@ fn delegate_list(
     Ok(ListedResult(Ok(take found)))
 }
 
-// The lifecycle worker holds the reply and the local monotonic cutoff. An
-// ensure reaches the Head only after Catalog has admitted its target template.
 type HubRegistryWork: send {
     control: HubControl,
     request: places.DelegateReq,
@@ -503,8 +485,6 @@ fn hub_registry_turn(
     Ok(take reply)
 }
 
-// A delegated `0c` link's scope as the registry turn decides it, before any directory is
-// consulted (G-131 §4.1). Answers the link's status byte when the link is refused.
 fn hub_link_turn(
     db: store.Db,
     fields: ServingFields,
@@ -524,9 +504,6 @@ fn hub_link_turn(
     Ok(())
 }
 
-// A delegated `0c` link in the Head's prepare turn (G-131 §4.1): only a DelegatedPlaces row
-// links, and the scope is decided here, before any directory. An admitted link runs no
-// body; its answer is a bare `00`.
 fn prepare_link(
     db: store.Db,
     drain: Option[HeadDrain],
@@ -551,8 +528,6 @@ fn prepare_link(
     Ok(HubJob(bytes_max: 1024u64, steps: DEFAULT_STEPS, run: HubLinked))
 }
 
-// A link's status byte as the Hub error the ticket answers with: the inverse of
-// `hub_link_status` on `{3, 4, 5, 10, 20}`.
 fn hub_link_error(status: u8) -> places.HubError noalloc {
     match status {
         3u8 => Gone,
@@ -585,7 +560,6 @@ fn answer_hub_registry(
     fences: Map[u32, Bytes],
     take work: HubRegistryWork,
 ) -> () waits {
-    // Only a child's delegated-Places call reaches the registry; an owner call never does.
     let FromChild(invocation) = view work.control.source else {
         // try_send-drop-ok: a worker that lost the call withholds its reply.
         let _ = channel.try_send(work.answer, Error(Denied))

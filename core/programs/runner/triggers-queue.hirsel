@@ -1,7 +1,3 @@
-// Work a trigger hands to a client (RUNNER-SPEC §12.6). A queue item is a trigger row
-// whose observer is `Queued`: it keeps the trigger Id, the outcome table and
-// `request_cancel`. `store.triggers.ready` holds one slot per item a client may claim,
-// and one marker row per queue that has a slot. The marker is all a ready view covers.
 pub type Phase: codec + send = Scheduled | Ready | Leased(store.Caller)
 
 pub type Lease: codec + send {
@@ -9,7 +5,6 @@ pub type Lease: codec + send {
     key: Bytes,
     lease_ms: u64,
     max_attempts: u64,
-    // The item's due time. Ready slots of one queue sort by it, then by Id.
     order: u64,
     phase: Phase
 }
@@ -21,7 +16,6 @@ pub type Slot: codec + key + send {
     id: Id
 }
 
-/// The argument of a family's release entry, and the value a queue row stores.
 pub type Released[A: codec]: codec + send {
     id: Id,
     arg: A
@@ -68,7 +62,6 @@ pub fn ready_table(t: Tables) -> store.Table[Slot, ()] {
     clone(t.ready)
 }
 
-/// The name a ready view declares its slot under (`runner.table_slot`).
 pub fn ready_slot() -> String {
     READY_SLOT
 }
@@ -80,7 +73,6 @@ fn lease_of(row: StoredSubRow) -> Option[Lease] {
     }
 }
 
-// A Ready item waits for a claim, not for the head, so it has no due-index entry.
 fn awaits_claim(row: StoredSubRow) -> bool {
     if row.cancel {
         return false
@@ -141,7 +133,6 @@ fn offer(mut tx: store.Tx, t: Tables, take slot: Slot) -> Result[(), Error] {
     stored(store.put(mut tx, t.ready, marker, ()))
 }
 
-// Removes the queue's marker when no slot is left, so its ready view shows no row.
 fn settle_marker(mut tx: store.Tx, t: Tables, name: Bytes, key: Bytes) -> Result[(), Error] {
     if let Some(_) = stored(first_slot(tx, t, name, key))? {
         return Ok(())
@@ -153,8 +144,6 @@ fn settle_marker(mut tx: store.Tx, t: Tables, name: Bytes, key: Bytes) -> Result
     Ok(())
 }
 
-/// Writes one item to the family's queue `key`. Due now, a client may claim it once
-/// this transaction commits; due later, the head makes it claimable at its due time.
 pub fn enqueue[A: codec](
     mut tx: store.Tx,
     t: Tables,
@@ -267,9 +256,6 @@ fn leased_to(row: StoredSubRow, stamp: u64, who: store.Caller) -> bool {
     }
 }
 
-/// Extends the lease `who` holds under fence `stamp` by the family's `lease_ms` from now.
-/// `Cancelled` when a cancel was requested: the lease is not extended. A fence or
-/// holder that is no longer current is `StaleAttempt`.
 pub fn renew(
     mut tx: store.Tx,
     t: Tables,
@@ -297,8 +283,6 @@ pub fn renew(
     Ok(Until(until))
 }
 
-/// Consumes the item `who` holds under fence `stamp`, in the caller's transaction. A stale
-/// fence or holder is `StaleAttempt`; a requested cancel is `CancelRequested`.
 pub fn complete(
     mut tx: store.Tx,
     t: Tables,
@@ -335,8 +319,6 @@ pub fn is_queued(p: Pending) -> bool {
     }
 }
 
-/// True when the head runs the row's release entry: its lease ran out on the last
-/// hand-out the family allows.
 pub fn exhausted(p: Pending) -> bool {
     match p.stored.observer {
         Queued(lease) => match lease.phase {
@@ -347,8 +329,6 @@ pub fn exhausted(p: Pending) -> bool {
     }
 }
 
-/// The head's step for a due queue row that is not exhausted: a scheduled item, or one
-/// whose lease expired, becomes claimable.
 pub fn requeue(mut tx: store.Tx, t: Tables, p: Pending) -> Result[(), Error] {
     let at = store.info(mut tx).at
     let (key, take row0) = read_with_key(mut tx, t, p.id)?
@@ -370,8 +350,6 @@ pub fn requeue(mut tx: store.Tx, t: Tables, p: Pending) -> Result[(), Error] {
     offer(mut tx, t, take slot)
 }
 
-// A cancelled item is no longer claimable: its slot goes, and the row returns to the
-// due index so the head consumes it.
 fn withdraw(mut tx: store.Tx, t: Tables, id: Id, row: StoredSubRow) -> Result[(), Error] {
     if !awaits_claim(row) {
         return Ok(())

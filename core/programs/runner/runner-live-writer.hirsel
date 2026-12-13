@@ -1,15 +1,8 @@
-// Live Place pre-admission writer hook (RUNNER-SPEC §14.9, §14.11):
-// exposes bounded writer-authority operations (named application pins and pinned-snapshot
-// readers) on a serving in-process Place without cold-reopening its Store. All mutations
-// serialize through the Place's single head task while the Place is serving; projections run
-// off the head task on a `store.Reader` and `store.Snapshot`.
-/// Proof of a durable named application pin installed on a live Place's Store.
 pub type PinProof: codec + shareable + cross {
     version: u64,
     branch: u64,
 }
 
-/// Why a live Place pre-admission writer operation was refused.
 pub type LiveWriterError: shareable + cross =
     PinAbsent(String)
     | PinMismatch(u64, u64)
@@ -17,7 +10,6 @@ pub type LiveWriterError: shareable + cross =
     | PinBusy
     | PinCapacity
 
-/// Cross-unit result of one live Place pre-admission writer operation.
 pub type LivePinAnswer: shareable + cross =
     PinSet(PinProof)
     | PinRemoved
@@ -28,8 +20,6 @@ pub type LivePinResult: shareable + cross {
     answer: LivePinAnswer,
 }
 
-/// Same-unit handle to a live Place's head for bounded pre-admission writer operations.
-/// Holds no `Tx` and no `Db`.
 pub opaque type LiveWriter: send {
     head: Sender[HeadInput],
 }
@@ -57,14 +47,12 @@ fn publish_ready(
     if let Some(obs) = observer {
         if let Some(to) = obs.writer {
             // try_send-drop-ok: fresh cap-1 slot per Place; Ready is published once, so this is its
-            // only send
             let _ = channel.try_send(to, LiveWriter(head: channel.sender(head_to)))
         }
     }
     publish_phase(status, watch, observer, mut current, Ready)
 }
 
-/// Durably sets or replaces the named application pin `name` at the live Place's head snapshot.
 pub fn live_set_pin(
     writer: LiveWriter,
     take name: String,
@@ -87,7 +75,6 @@ pub fn live_set_pin(
     }
 }
 
-/// Durably removes the named application pin `name` from the live Place's Store.
 pub fn live_unpin(writer: LiveWriter, take name: String) -> Result[(), LiveWriterError] waits {
     let (
         reply,
@@ -107,8 +94,6 @@ pub fn live_unpin(writer: LiveWriter, take name: String) -> Result[(), LiveWrite
     }
 }
 
-/// Opens a `store.Reader` and the pinned `store.Snapshot` named `name` from the live Place's
-/// head so a caller can project it off the head task.
 pub fn live_open_pin(
     writer: LiveWriter,
     take name: String,

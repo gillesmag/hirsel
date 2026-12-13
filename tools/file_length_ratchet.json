@@ -15,57 +15,57 @@
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/programs/runner/client-events-law.hirsel": {
-    "lines": 2479,
+    "lines": 2433,
     "raise_revision": 1,
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/programs/runner/runner-call-restart.hirsel": {
-    "lines": 2085,
+    "lines": 2006,
     "raise_revision": 2,
     "reason": "30390 VN-01: the Place order cell (RUNNER-SPEC invariant A) threads through this file"
   },
   "core/programs/runner/runner-front-edge-law.hirsel": {
-    "lines": 3029,
+    "lines": 2930,
     "raise_revision": 3,
     "reason": "30384: VC-07 refused edge row is reported and keeps serving law"
   },
   "core/programs/runner/runner-front-edge.hirsel": {
-    "lines": 2421,
+    "lines": 2295,
     "raise_revision": 3,
     "reason": "30384: VC-07 per-row install outcome, refusal record and Unproven retry"
   },
   "core/programs/runner/runner-front-h2-law.hirsel": {
-    "lines": 3168,
+    "lines": 3018,
     "raise_revision": 4,
     "reason": "30380: V-B1 H2 full-inbox ReadPart/Written/OwnTarget backpressure laws"
   },
   "core/programs/runner/runner-front-h2.hirsel": {
-    "lines": 2463,
+    "lines": 2418,
     "raise_revision": 5,
     "reason": "30614: the inert place relay carries its flag through each protocol's relay"
   },
   "core/programs/runner/runner-front-h3-law.hirsel": {
-    "lines": 2913,
+    "lines": 2809,
     "raise_revision": 2,
     "reason": "30614: the inert place relay carries its flag through each protocol's relay"
   },
   "core/programs/runner/runner-front-h3.hirsel": {
-    "lines": 2166,
+    "lines": 2091,
     "raise_revision": 3,
     "reason": "30614: the inert place relay carries its flag through each protocol's relay"
   },
   "core/programs/runner/runner-reader-relay-law.hirsel": {
-    "lines": 2123,
+    "lines": 2090,
     "raise_revision": 2,
     "reason": "30390 VN-01: the Place order cell (RUNNER-SPEC invariant A) threads through this file"
   },
   "core/programs/runner/runner-wire-owner.hirsel": {
-    "lines": 2128,
+    "lines": 2049,
     "raise_revision": 3,
     "reason": "30387 sweep B: a try_send drop marker that cannot share its statement's line"
   },
   "core/programs/runner/runner_owner_laws.hirsel": {
-    "lines": 2496,
+    "lines": 2448,
     "raise_revision": 4,
     "reason": "runner-rebind-30385: a publisher join records its HTTP plan, so a switch resets only replaced app HTTP reads"
   },
@@ -75,27 +75,27 @@
     "reason": "30390 VN-01: the Place order cell (RUNNER-SPEC invariant A) threads through this file"
   },
   "core/programs/store/bucket_laws.hirsel": {
-    "lines": 2196,
+    "lines": 2195,
     "raise_revision": 1,
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/programs/store/store_crash_sim_laws.hirsel": {
-    "lines": 2120,
+    "lines": 2109,
     "raise_revision": 1,
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/programs/store/store_declare_laws.hirsel": {
-    "lines": 2157,
+    "lines": 2154,
     "raise_revision": 1,
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/programs/store/store_schema_laws.hirsel": {
-    "lines": 2330,
+    "lines": 2328,
     "raise_revision": 1,
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/programs/store/tiered_residency_laws.hirsel": {
-    "lines": 2153,
+    "lines": 2147,
     "raise_revision": 1,
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
@@ -145,15 +145,15 @@
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/twins/json/matched_float.rs": {
-    "lines": 1263
+    "lines": 1261
   },
   "crates/hirsel-cli/src/request.rs": {
-    "lines": 1065,
+    "lines": 1064,
     "raise_revision": 18,
     "reason": "tape-debugger-c1-6281: debug rows and bundle call sites"
   },
   "crates/hirsel-core-driver/src/callable_variants.rs": {
-    "lines": 1032,
+    "lines": 1012,
     "raise_revision": 2,
     "reason": "CoreIR v11 ownership slice 2: pointer modes, copy transfers, closed sequence instructions"
   },
@@ -298,7 +298,7 @@
     "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
   },
   "crates/hirsel-core-program-tests/src/cases.rs": {
-    "lines": 2410,
+    "lines": 2378,
     "raise_revision": 8,
     "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
   },
@@ -328,7 +328,7 @@
     "reason": "run-crate-split-r4-9041: host owner paths"
   },
   "crates/hirsel-core-rt/src/provider_s0_tests.rs": {
-    "lines": 2157,
+    "lines": 2137,
     "raise_revision": 1,
     "reason": "run-crate-split-r4-9041: host owner paths"
   },
@@ -343,7 +343,7 @@
     "reason": "run-crate-split-r4-9041: host owner paths"
   },
   "crates/hirsel-core-rt/src/tape/tests.rs": {
-    "lines": 1878,
+    "lines": 1874,
     "raise_revision": 5,
     "reason": "run-crate-split-r4-9041: host owner paths"
   },
@@ -364,17 +364,17 @@
     "reason": "schema-evolution-c2-was-alias-6275: SEM-10 earlier names in the parser, derive, checker and resolver"
   },
   "crates/hirsel-cranelift/src/core/function.rs": {
-    "lines": 1020,
+    "lines": 1012,
     "raise_revision": 4,
     "reason": "CoreIR v11 ownership slice 2: pointer modes, copy transfers, closed sequence instructions"
   },
   "crates/hirsel-cranelift/tests/core_native.rs": {
-    "lines": 1440,
+    "lines": 1416,
     "raise_revision": 3,
     "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
   },
   "crates/hirsel-cranelift/tests/support/native.rs": {
-    "lines": 1097,
+    "lines": 1092,
     "raise_revision": 2,
     "reason": "CoreIR v11 ownership slice 2: pointer modes, copy transfers, closed sequence instructions"
   },
@@ -387,32 +387,32 @@
     "lines": 1815
   },
   "crates/hirsel-llvm/src/core/cleanup.rs": {
-    "lines": 1179,
+    "lines": 1172,
     "raise_revision": 9,
     "reason": "CoreIR v11 ownership slice 2: pointer modes, copy transfers, closed sequence instructions"
   },
   "crates/hirsel-llvm/src/core/mod.rs": {
-    "lines": 1876,
+    "lines": 1839,
     "raise_revision": 14,
     "reason": "CoreIR provenance slice 5: carrier deref, storage bounds, delete At::Untyped"
   },
   "crates/hirsel-llvm/src/core/sink.rs": {
-    "lines": 1051,
+    "lines": 1042,
     "raise_revision": 4,
     "reason": "packing-p2b-s3-typed-export-loader-3340"
   },
   "crates/hirsel-llvm/src/core/storage.rs": {
-    "lines": 1188,
+    "lines": 1177,
     "raise_revision": 7,
     "reason": "CoreIR v11 ownership slice 2: pointer modes, copy transfers, closed sequence instructions"
   },
   "crates/hirsel-llvm/src/core/tests.rs": {
-    "lines": 2503,
+    "lines": 2466,
     "raise_revision": 2,
     "reason": "comptime-eval-split-2612"
   },
   "crates/hirsel-rt-kernel/src/units_check.rs": {
-    "lines": 1096,
+    "lines": 1090,
     "raise_revision": 1,
     "reason": "9397b-ffi-followups: checker allow under the units panic deny"
   }

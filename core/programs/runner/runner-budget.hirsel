@@ -1,44 +1,25 @@
-// What the task that runs `operate` keeps beside operate's own state (OPERATE_OWN_BYTES):
-// the caller's locals around the call (serve_main's launch words, a host place task's
-// lease plumbing). The task that makes a Place's activation also holds its one
-// registration, built under `bytes n_place`, so that task's keep adds n_place.
 pub const PLACE_KEEP: u64 = 65536
 
-// operate's own state: its locals and Status copies, the drain and identity roots, its
-// life, head and finish channels, the status watch, and the stop watcher, drain timer and
-// idle alarm (4 KiB each).
 const OPERATE_OWN_BYTES: u64 = 262144
 
-// The head's own state beside its declared bounds: the Head record and its maps, the
-// call and park queues, upkeep scratch, and the store handle's locals. The store's own
-// working set is the store term; an entry's body runs within head_entry.
 const HEAD_STATE_BYTES: u64 = 262144
 
-// An attempt mint allows overlapping granted triggers, so leave at least this much
-// room in the head for small attempts without promising that every overlap fits.
 const HEAD_ATTEMPT_FLOOR: u64 = 2097152
 
-// The Serve Unit's own state beside its tasks and channels: the cross-Unit state, the
-// session factory, the target, proxies and id lists.
 const SERVE_STATE_BYTES: u64 = 65536
 
-// A socket listener's 503 writers: at most 16 at once, 16 KiB each (start_socket_refusal).
 const SERVE_REFUSALS: u64 = 16
 
 const SERVE_REFUSAL_BYTES: u64 = 16384
 
-// The acceptor, or a dialed place's forwarder.
 const SERVE_TRANSPORT_BYTES: u64 = 8192
 
-// The dev host-control writer and acknowledger; the reader runs under `bytes n_place`.
 const HOST_WRITER_BYTES: u64 = 16384
 
 const HOST_ACK_BYTES: u64 = 4096
 
 const HUB_WRITE_EXTRA: u64 = 16384u64
 
-// A serving Hub funds the class broker on the Head and one complete call from the
-// lifecycle reader. Additional concurrent calls must fit that reader's remaining room.
 type HubTaskFunding {
     head: u64,
     reader: u64,
@@ -106,16 +87,11 @@ fn multiply_place_bytes(count: u64, bytes_each: u64) -> Result[u64, Capacity] {
     }
 }
 
-// The head, the publisher and the serving task take their owners from the one registration
-// (RUNNER-SPEC §3 "One Registry"), which stays charged to the task that made the
-// activation, so none of them holds an n_place.
 fn place_head_bytes(n_publisher: u64, grant: u64, own: u64) -> Result[u64, Capacity] {
     let head = add_place_bytes(n_publisher, own)?
     add_place_bytes(head, grant)
 }
 
-// These handles and counted cells belong to n_publisher. The serving inbox
-// has one entry per publication slot in serve_inbox_capacity.
 fn publisher_join_slot_bytes() -> u64 {
     let handles = option.unwrap(charge.seq(bytes[Arc[()]], SESSION_OUTPUT_C))
     let cell = option.unwrap(charge.counted(bytes[()]))
@@ -126,14 +102,6 @@ fn charged_task(n: u64) -> u64 {
     option.unwrap(charge.task(bytes[()], n))
 }
 
-// What the head spends beyond its Registry, publisher and mints: its wake helpers (the
-// sync relay at 64 KiB, the park relay at 64 KiB when `park`, and the inbox of 65 inputs
-// operate makes for it), its pause and wall alarms (4 KiB each), its state, and the largest
-// entry it runs with that entry's call reserve (store.call_reserves: n and one block
-// charge). An attempt watcher can run alongside that entry. Granted effects armed by its
-// settlement wait for its watcher to join. An operated head drains through
-// operate's inbox, so head_wakes spawns no forwarder for it, and the claim timer is the
-// claims term's (claim_recovery_bytes).
 fn head_own_bytes(rooms: RoomPlan, attempting: bool, park: bool) -> Result[u64, Capacity] {
     let relays = if park {
         2u64 * charged_task(65536u64)
@@ -170,7 +138,6 @@ fn head_bytes[G: send, H: shareable + inert + send, S: send](
         Some(g) => option.is_some(g.attempt),
         None => false,
     }
-    // The grant term: the mint tasks, and a watched wire's bind reader.
     let grant_term = add_place_bytes(place_grant_bytes(grants)?, bind_reader_bytes(supplied)?)?
     place_head_bytes(n_publisher, grant_term, head_own_bytes(rooms, attempting, park)?)
 }
@@ -187,7 +154,6 @@ fn unbound_opening(backing: Backing, sizes: store.Settings) -> bool {
     persistent_backing(backing) && option.is_none(sizes.limits)
 }
 
-// The Store plan at the share operate funds: the pinned share, or the least one.
 fn floor_park(backing: Backing, sizes: store.Settings) -> bool {
     let kind = backing_kind(backing)
     let share = match backing.share {
@@ -213,7 +179,6 @@ fn hosted_head_bytes[G: send, H: shareable + inert + send, S: send](
     Ok(head_bytes(n_publisher, grants, rooms, supplied, park) ?=> hosting_shortage)
 }
 
-// Price the parked payload and the optional box for calls still in flight.
 fn parked_wire_service_bytes(seat_bytes: u64, calls: u64) -> u64 {
     seat_bytes
         + option.unwrap(charge.boxed(calls))
@@ -282,11 +247,6 @@ fn place_wire_serving_bytes[G: send](
     }
 }
 
-// What serve_sockets spends beside its owners, pool and relay: its state, the
-// pending-upgrade tokens, the acceptor or
-// forwarder, a socket listener's refusal writers, the session factory's `bytes
-// n_service`, and the serve inbox that operate makes before it starts the task. A caller
-// that serves fewer owners uses a correspondingly smaller allowance; WIRE_OVERHEAD caps it.
 fn serve_supervisor_bytes(c: WireConfig, owners: u64, sockets: bool) -> Result[u64, Capacity] {
     let state = SERVE_STATE_BYTES
     let Some(pending) = charge.channel(bytes[()], c.socket.pending_max) else {
@@ -317,8 +277,6 @@ fn serve_supervisor_bytes(c: WireConfig, owners: u64, sockets: bool) -> Result[u
     add_place_bytes(fixed, c.n_service)
 }
 
-// The cap funds pooled rows and the owner, seat, deadline and ready tables.
-// A generic service keeps its application context. Managed seats park their mutable state inline.
 fn session_rows_bytes(owners: u64, parked: u64, service: u64) -> Result[u64, Capacity] {
     let seated = multiply_place_bytes(owners, service)?
     // Map.reserve grows an empty map to the requested count, with four slots as its minimum.
@@ -334,13 +292,10 @@ fn session_rows_bytes(owners: u64, parked: u64, service: u64) -> Result[u64, Cap
     let rows = option.unwrap(charge.seq(bytes[(u64, SessionTask[(), ()])] + parked, owners))
     let ready = option.unwrap(charge.seq(bytes[u64], 2u64 * owners))
     let tables = ownership + seats + rows + ready + 2u64 * (indices + heap)
-    // Only the binding can stay boxed on a quiet seat. Active rows run in
-    // the Wire pool and opening work has its own pending window.
     let binding = option.unwrap(charge.boxed(bytes[WireBindingTurn]))
     add_place_bytes(seated, tables + owners * binding)
 }
 
-// Each pending token funds one head scan.
 fn opening_bytes(c: WireConfig, owners: u64, service: u64) -> Result[u64, Capacity] {
     let held = option.unwrap(charge.boxed(bytes[OpeningSeat[()]]))
     let scan = option.unwrap(charge.boxed(bytes[OpeningRead])) + wire_round(std.http1.HEAD_MAX)
@@ -417,9 +372,6 @@ fn room_serving_bytes(
     Ok(wires)
 }
 
-/// The grant of `p`'s Front: the Unit that serves its sockets and its Wire and app routes,
-/// and the Place's end of their one link. Operate starts the Front from the task that runs
-/// it, so that task's limit funds this beside operate_bytes and the keep.
 pub fn front_bytes[G: send, H: shareable + inert + send, S: send, A: send](
     p: PlaceConfig[G, H, S, A],
 ) -> Result[u64, StartError] {
@@ -438,8 +390,6 @@ fn front_config_bytes[G: send, H: shareable + inert + send, A: send](
     front_grant_bytes(sessions, app_sockets, wire_config.socket.max_frame)
 }
 
-/// The Front grant for `sessions` Wire sessions and `app_sockets` app router sockets whose
-/// sockets carry frames up to `max_frame`.
 pub fn front_grant_bytes(
     sessions: u64,
     app_sockets: u64,
@@ -448,16 +398,12 @@ pub fn front_grant_bytes(
     Ok(place_front_bytes(sessions, app_sockets, max_frame) ?=> hosting_shortage)
 }
 
-/// What operate's tasks take from the task that runs it, beside that task's keep and
-/// the Front's grant (front_bytes). It registers `p`'s place to read the sizes and keeps
-/// nothing of it.
 pub fn operate_bytes[G: send, H: shareable + inert + send, S: send, A: send](
     p: PlaceConfig[G, H, S, A],
 ) -> Result[u64, StartError] {
     shaped_bytes(shape_of(placed(p.place, launch_n_place(p.n_place))), operator.defaults(), p)
 }
 
-/// operate_bytes read from an activation already made for this start of `p`.
 pub fn activation_bytes[G: send, H: shareable + inert + send, S: send, A: send](
     made: Activation[G, H],
     p: PlaceConfig[G, H, S, A],
@@ -469,8 +415,6 @@ fn room_publisher_floor(envelope: Option[RoomEnvelope]) -> u64 {
     let Some(e) = envelope else {
         return 0u64
     }
-    // Both owner populations have been checked against WIRE_OWNER_LIMIT. The
-    // grant set has at most u32.MAX elements of the fixed RoomGrant width.
     e.owners * e.grant_publisher_bytes
 }
 
@@ -660,12 +604,6 @@ fn host_transfer_bytes(backing: Backing, sizes: store.Settings) -> Result[u64, C
     }
 }
 
-// A launch with a host control channel (`hirsel dev`) also runs its three tasks, and the
-// one stage task an Execution allows at a time (packing.md, "refuses a second stage"). The
-// stage task describes the candidate's registration under `bytes n_place`, as the reader
-// reads under it, so the Store share never takes the room a `HostStage` needs. When a disk
-// store is hosted, `host_reader` also copies round tails and writes `STEPS`, which allocates
-// `store.transfer.frame_batch` bytes in that task.
 fn host_control_bytes(n_place: u64, hosted: bool, transfer_bytes: u64) -> Result[u64, Capacity] {
     if !hosted {
         return Ok(0u64)
@@ -676,8 +614,6 @@ fn host_control_bytes(n_place: u64, hosted: bool, transfer_bytes: u64) -> Result
     add_place_bytes(root, generation_control_bytes(n_place)?)
 }
 
-// The control task can still fund the current allocator when it builds the
-// next one. Include both registrations and the launch inbox and payload.
 fn generation_worker_bytes(n_place: u64) -> Result[u64, Capacity] {
     add_place_bytes(add_place_bytes(n_place, n_place)?, SERVE_CONTROL_BYTES + 16384u64)
 }
@@ -686,9 +622,6 @@ fn generation_control_bytes(n_place: u64) -> Result[u64, Capacity] {
     add_place_bytes(charged_task(generation_worker_bytes(n_place)?), SERVE_CONTROL_BYTES + 4096u64)
 }
 
-// STORE-SPEC §12.9: the relay a streamed head runs to ask the place for its phases' room,
-// and its one-slot ask channel (runner-managed-head attach_place_workspace). The head is
-// spawned with the plan's idle bytes, one phase need for its open, and the relay.
 pub const WORKSPACE_RELAY_BYTES: u64 = 4096
 
 fn workspace_relay_charge(opening: store.Opening) -> u64 {
@@ -782,8 +715,6 @@ fn operate_task_bytes_with_wire[G: send, H: shareable + inert + send, S: send, A
     Ok(add_place_bytes(base, share) ?=> hosting_shortage)
 }
 
-/// The hosting task's grant for operate, including its registration, the Front's grant and
-/// the Store's minimum writer share. The spawner pays the task record separately under MEM-19.
 pub fn operate_task_bytes[G: send, H: shareable + inert + send, S: send, A: send](
     p: PlaceConfig[G, H, S, A],
 ) -> Result[u64, StartError] waits {
@@ -797,11 +728,6 @@ pub fn operate_task_bytes_settled[G: send, H: shareable + inert + send, S: send,
     operate_task_bytes_with_wire(p, p.session, settings)
 }
 
-/// Sizes `p.session.n_pool` so `p` fits cleanly inside `root_limit` while leaving headroom for
-/// the Store. Preserves the full `WIRE_POOL_BYTES` pool when `root_limit` funds it with spare
-/// headroom, refuses rooms with insufficient `session.n_relay` as `Exceeds(Bound(name: "n_relay",
-/// ...))`, and refuses an infeasible `root_limit` before starting any task with `ExecutableRoot`
-/// naming the exact minimum required bytes.
 pub fn place_wire_for_root[G: send, H: shareable + inert + send, S: send, A: send](
     p: PlaceConfig[G, H, S, A],
     root_limit: u64,
@@ -829,9 +755,6 @@ pub fn place_wire_for_root[G: send, H: shareable + inert + send, S: send, A: sen
     Ok(take resolved_wire)
 }
 
-// `held` is what the calling task holds of the Place's activation: n_place when it made
-// the activation itself, nothing when its host or another task did (RUNNER-SPEC §12.1
-// "Store sizes").
 fn reserve_place_store[G: send, H: shareable + inert + send, S: send, A: send](
     made: Shape[G],
     settings: operator.BoundPlace,
@@ -1091,7 +1014,6 @@ fn reserve_store(
             )))
         }
         if unbound_opening(backing, sizes) {
-            // No plan until the opener reads MANIFEST: the head reserves its park relay.
             return Ok((take request, store_share, total, None, true))
         }
         share = store_share

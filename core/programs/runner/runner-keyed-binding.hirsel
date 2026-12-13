@@ -330,7 +330,6 @@ fn keyed_template_count[G: send](t: Template[G]) -> Option[u64] {
     Some(maximum)
 }
 
-// A keyed claim runs with a G from the place's claim mint (http.md K-2).
 fn check_keyed_grants[G: send, H: shareable + inert + send, S: send](
     made: Shape[G],
     supplied: Option[Grants[G, H, S]],

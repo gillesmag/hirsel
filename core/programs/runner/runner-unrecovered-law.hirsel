@@ -1,4 +1,3 @@
-// The effect counter of L75: one more in the entry's own table for each run.
 fn bump(mut tx: store.Tx, h: Hd, author: runner.Caller, take unused: ()) -> Result[u64, u32] {
     let seen = match store.fetch(tx, h.t, 0u64) {
         Ok(Some(count)) => count,
@@ -71,8 +70,6 @@ fn unrecovered_client(
     ))
 }
 
-/// bug: A client that loses an unrecovered call's reply sends the call again, or reports an ordinary close, so the effect lands twice or the caller assumes it never ran.
-/// oracle: RUNNER-SPEC H5 and L75: one send, `LocallyUnknown` after possible dispatch, and one effect per call in the entry's table across a place crash and a new client.
 @test
 fn unrecovered_send_once(
     parent: Dir,
@@ -98,7 +95,6 @@ fn unrecovered_send_once(
     ) = client.call(mut c, bump_entry, (), 2000u32) {} else {
         fail("L75: an unrecovered call did not return its first effect")
     }
-    // The unrecovered call took no position: the stream's first stored call is still p 0.
     if client.resume_at(c).next != 0u64 {
         fail("L75: an unrecovered call moved the client's stream position")
     }
@@ -107,7 +103,6 @@ fn unrecovered_send_once(
     ) = client.call(mut c, write_entry, 5u64, 2000u32) {} else {
         fail("L75: the store holds a stream row at p 0 for the unrecovered call")
     }
-    // The place commits and releases the reply (H3). The relay loses it and drops the socket.
     fixture.relay_cut(relay)
     if let Error(LocallyUnknown) = client.call(mut c, bump_entry, (), 2000u32) {} else {
         fail("L75: a call cut after its send was not reported LocallyUnknown")
@@ -115,7 +110,6 @@ fn unrecovered_send_once(
     if let Error(Deadline(2000u64)) = client.call(mut c, bump_entry, (), 2000u32) {} else {
         fail("L75: the cut connection carried another LocalItem")
     }
-    // H3 releases the lost outcome after commit. A second caller still gets a reply before the crash.
     let mut witness = unrecovered_client(tasks, address, clock, random, net)
     if let Ok(
         client.Replied(answer: Returned(Ok(_)), ..),
@@ -125,7 +119,6 @@ fn unrecovered_send_once(
     client.close(take witness)
     client.close(take c)
     fixture.relay_end(take relay)
-    // The place crashes with the effect committed. A new client knows nothing of the lost call.
     let _ = task.cancel_join(take running)
     let (take reopened, stop, again) = unrecovered_start(dir, clock, random, tasks, net, trace_sink)
     let mut fresh = unrecovered_client(tasks, again, clock, random, net)

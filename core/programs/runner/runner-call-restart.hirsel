@@ -14,8 +14,6 @@ type DrainCloser: send {
     birth: u64,
 }
 
-// Closes admission once the head has taken the barrier, then sends the calls that arrive
-// after the close: the next position behind the admitted call and a fresh call.
 fn drain_close(
     take job: DrainCloser,
 ) -> (Receiver[runner.WireEvent], Receiver[runner.WireEvent]) waits {
@@ -33,10 +31,6 @@ fn drained(take fresh: store.Db, tasks: Tasks, birth: u64, trace_sink: Telemetry
     let (to, from): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(8u64)
     let orders = runner.place_order()
     let first = drain_send(to, "held", birth, 0u64, 40u64)
-    // The head answers this no-op only after it has taken the call above, and the join behind
-    // it keeps the inbox from emptying, so the admitted call is still held when the head takes
-    // the join, on either side of the close. The close is read at the top of a turn (RUNNER-SPEC
-    // invariant A), so the calls sent after it are refused when they arrive.
     let (barrier_to, barrier): (Sender[bool], Receiver[bool]) = channel.new(1u64)
     result.unwrap(channel.send(to, ResumeRowWrites(list.new(), take barrier_to)))
     let join = drain_send(to, "held", birth, 0u64, 40u64)
@@ -236,8 +230,6 @@ fn unit_call(seed: (), unused_handles: Hd, _call: ()) -> Result[(), Capacity] {
     Ok(())
 }
 
-// `call` gives the place ingress's binding with its unit bind mint and a call mint for
-// ping; without it the place has neither.
 fn fixture_settings(
     clock: Clock,
     random: Random,
@@ -301,9 +293,6 @@ fn fixture_settings(
     )
 }
 
-// RUNNER-SPEC §12.3: a fixture's typed Callee names the key registration computes, a
-// granted call runs only when the place's Grants has a call mint, and V4 releases a
-// reply that reports a commit only at or after that commit's version.
 pub fn law_fixture_granted(
     clock: Clock,
     random: Random,
@@ -350,7 +339,6 @@ pub fn law_fixture_granted(
         Refused(NotAllowed) => true,
         _ => false
     }
-    // The client stays open across end: the drain ends its session, so the next call is Closed.
     let bare_stopped = result.is_ok(fixture.end(take without_wire, 5000u64))
     let after_end = match fixture.call(mut d, ping_entry, 9u64, 2000u32) {
         Error(Closed) => true,
@@ -373,22 +361,13 @@ fn frame_place(mut r: Calls) -> Result[(), runner.RegisterError] {
     runner.transact_recovered(mut r, frame_argument, FRAME_ARG_N, runner.DEFAULT_STEPS)
 }
 
-// The largest Bytes value a Call frame carries after its frame header, recovered item
-// header (including the absent trace tag), and the Bytes codec's 4 B length prefix.
 const FRAME_ARG_MAX: u64 = 262144u64 -
     runner.CALL_FRAME_HEADER_BYTES -
     runner.CALL_ITEM_HEADER_BYTES -
     4u64
 
-// The entry allowance holds one decoded copy of that argument and not two.
 const FRAME_ARG_N: u64 = 393216
 
-/// bug: The packed serve path copies the call's encoded argument inside the entry's byte bound
-/// before decoding it, so a frame-sized argument fails with `OutOfBytes` under an allowance that
-/// holds it once; and a client reports an item over the frame as a closed connection.
-/// oracle: RUNNER-SPEC §1.1 rule 4 and §3.1: the body decodes from the call record's bytes, so
-/// 262,088 B returns under n = 393,216; one byte more is a 262,133 B item against the largest
-/// item 262,144 − 12 = 262,132, refused before sending with the connection still open.
 pub fn law_frame_argument_decodes_once(
     clock: Clock,
     random: Random,
@@ -452,10 +431,6 @@ fn test_fixture_granted(
     }
 }
 
-// SDK §Transport and STORE-SPEC AH2: the native client names its call stream by the keyed
-// time in Welcome, so under a live wall clock (past the stream retention) the place admits
-// it and two calls at p 0 and p 1 both commit. A stream named at t = 0 is older than the
-// retention and is refused HistoryUnavailable.
 pub fn law_client_live_stream(
     clock: Clock,
     random: Random,
@@ -525,9 +500,6 @@ fn test_client_live_stream(
     }
 }
 
-// via_entries: an access-module place. Each entry's adapter hands its body a value derived
-// from the descriptor, never the Caller's own key range, and the registration names the entry
-// by the body's `definition`.
 type ViaPut: shareable + send {
     body: StaticFn[fn(mut store.Tx, Hd, u64, take u64) -> Result[u64, u32]],
     base: u64
@@ -548,7 +520,6 @@ fn via_put(
     (code.callable(d.body))(mut tx, h, d.base, take k)
 }
 
-// Writes k with value base + k and returns that value.
 fn via_put_body(mut tx: store.Tx, h: Hd, base: u64, take k: u64) -> Result[u64, u32] {
     match store.put(mut tx, h.t, k, base + k) {
         Ok(()) => Ok(base + k),
@@ -605,8 +576,6 @@ fn via_value(k: u64) -> Bytes {
     out
 }
 
-/// bug: the typed client names a `transact_via_recovered` or `query_as_via` entry by a key the place's Hello does not list (the call or subscribe is refused), or the named entry reaches another body.
-/// oracle: the Hello's keys (`client.entry_keys`) for the key case; hand-derived from the bodies for the answers: writes 3 and 7 return 103 and 107, and the view from 7 holds the one row 7 = 107.
 @test
 fn client_via_entries(
     clock: Clock,
@@ -664,13 +633,6 @@ fn client_via_entries(
     Ok(())
 }
 
-// STORE-SPEC §1.8 P1 and RUNNER-SPEC §1.3 Positions: a stream position is a call the head
-// admits. Bug law: a client that moves its position on an answer the store did not record
-// strands the stream's next stored call. On one connection, in order: stored, compute,
-// granted, stored. The compute and granted answers record nothing, so the second stored
-// call goes out at the position the first one left, is admitted, and reports a later commit.
-// Mutant: advance_on_unrecorded (the second stored call goes out at p = 3, the store answers
-// Rejected(0), and the call ends Abandoned).
 fn stored_after_unrecorded(
     first: Option[u64],
     computed: bool,
@@ -773,8 +735,6 @@ pub fn law_client_positions_stored(
     through_fixture && through_client && stopped
 }
 
-/// bug: a client moves its stream position on a compute or granted answer the store did not record, so the next stored call is held and Abandoned (study 2555).
-/// oracle: STORE-SPEC §1.8 P1 and RUNNER-SPEC §1.3 Positions: only a reply the head commits consumes a position.
 @test
 fn test_client_positions_stored(
     clock: Clock,
@@ -976,7 +936,6 @@ fn serve_until_ready(tasks: Tasks, take settings: runner.PlaceConfig[(), Hd, (),
         }
     }
     let observed = latest.read(status)
-    // The launch word is the 16 MiB default here; the place configures N_PLACE.
     want(observed.n_place == N_PLACE, "restart: Status reports the launch n_place, not the place's")
     let activation = observed.activation
     result.unwrap(channel.send(stop_to, ()))
@@ -986,11 +945,6 @@ fn serve_until_ready(tasks: Tasks, take settings: runner.PlaceConfig[(), Hd, (),
     activation
 }
 
-// RUNNER-SPEC §6 "Restart and rebuild": a launch without --hirsel-activation (Reopen)
-// runs genesis on an empty store, reopens the same registry's store at its current
-// activation without writing, and refuses another registry's Describe before handles.
-// That registry's documented upgrade, one --hirsel-install start, keeps the rows and is
-// then what a plain restart reopens.
 pub fn law_restart_reopens(
     parent: Dir,
     clock: Clock,
@@ -1006,7 +960,6 @@ pub fn law_restart_reopens(
     let mut first = managed_settings(dir, clock, random, tasks, net, ephemeral, bounds, trace_sink)
     first.selection = Reopen
     let installed = serve_until_ready(tasks, take first)
-    // One application commit between the starts: genesis is version 1, this row is version 2.
     let mut db = result.unwrap(store.open(tasks, dir, clock, random, disk_options()))
     let h = result.unwrap(open_data(mut db))
     let seeded = result
@@ -1216,7 +1169,6 @@ fn test_lag_window(
         clipped,
         trace_sink,
     )
-    // The first launch installed release 1 (RUNNER-SPEC §6).
     restarted_settings.selection = Current(1u64)
     let (
         cutting,
@@ -1258,10 +1210,6 @@ fn test_lag_window(
     Ok(())
 }
 
-// A place whose granted trigger run has finished stops gracefully (RUNNER-SPEC §12.1).
-// The finished run leaves a removed entry in the head's map of active runs, which the
-// stop walks with a consuming loop. A client stays connected through the stop.
-// The run hands its argument through a channel, so it waits as a granted entry must.
 fn ping(g: (), caller: runner.Caller, take k: u64) -> Result[u64, Capacity] waits {
     let (to, from): (Sender[u64], Receiver[u64]) = channel.new(1u64)
     result.unwrap(channel.send(to, k))
@@ -1275,7 +1223,6 @@ fn ping_entries() -> (triggers.Entries, triggers.Entry[u64]) {
     (take entries, take target)
 }
 
-// Schedules one ping run after this commit and returns that commit's version.
 fn schedule_ping(mut tx: store.Tx, h: Hd, author: runner.Caller, take k: u64) -> Result[u64, u32] {
     let Some(t) = view h.triggers else {
         return Error(1u32)
@@ -1287,7 +1234,6 @@ fn schedule_ping(mut tx: store.Tx, h: Hd, author: runner.Caller, take k: u64) ->
     }
 }
 
-// Returns the ping's result once the run scheduled at `version` has its terminal row, else 0.
 fn ping_outcome(
     mut tx: store.Tx,
     h: Hd,
@@ -1464,8 +1410,6 @@ pub fn law_stop_after_trigger_run(
         position += 1u64
         host.sleep_until(clock, host.mono_ns(clock) + 10000000u64)
     }
-    // The connected client keeps reading: a session that owes no send ends at Close (§12.1
-    // step 5), so the client sees its connection end, and operate closes the Db.
     result.unwrap(channel.send(stop_to, ()))
     let ended = match wire_client.next(client) {
         Error(Closed) => true,
@@ -1476,7 +1420,6 @@ pub fn law_stop_after_trigger_run(
         _ => false
     }
     let _ = wire_client.close(take client)
-    // Stopped means operate closed the Db, so the store opens again here.
     let mut options = disk_options()
     options.settings.create = Some(false)
     result.unwrap(store.close(result.unwrap(store.open(tasks, dir, clock, random, options))))
@@ -1500,7 +1443,6 @@ fn test_stop_after_trigger_run(
     }
 }
 
-// The settle law's read: the effect counter `bump` writes, without writing.
 fn bump_seen(mut tx: store.Tx, h: Hd, author: runner.Caller, take unused: ()) -> Result[u64, u32] {
     match store.fetch(tx, h.t, 0u64) {
         Ok(Some(count)) => Ok(count),
@@ -1571,8 +1513,6 @@ fn settle_client(
     ))
 }
 
-/// bug: a recovered call whose reply was lost is not recoverable across a place reopen, or `settle` runs its body a second time.
-/// oracle: hand-derived from one increment: `settle` after the reopen returns count 1, and a later read of the counter returns 1.
 @test
 fn settle_after_reopen(
     parent: Dir,
@@ -1597,8 +1537,6 @@ fn settle_after_reopen(
         clone(supplied),
         1u32,
     )
-    // The place commits the increment and releases its reply (H3). The relay loses it and takes
-    // no second connection, so the call's deadline passes.
     fixture.relay_cut(relay)
     let Error(Unsettled(take pending)) = client.call(mut c, bump_entry, (), 2000u32) else {
         fail("settle: a lost recovered reply under a bound Caller was not Unsettled")
@@ -1625,8 +1563,6 @@ fn settle_after_reopen(
     Ok(())
 }
 
-// The presence recipe of RUNNER-SPEC §4 on the call table: row PRESENCE + room holds the
-// version of the session that reported a seat there.
 const PRESENCE: u64 = 5000u64
 
 fn present(mut tx: store.Tx, h: Hd, author: runner.Caller, take room: u64) -> Result[u64, u32] {
@@ -1639,7 +1575,6 @@ fn present(mut tx: store.Tx, h: Hd, author: runner.Caller, take room: u64) -> Re
     }
 }
 
-// The session's version on `room`'s row, or 0 when no live session reported a seat there.
 fn seated(mut tx: store.Tx, h: Hd, author: runner.Caller, take room: u64) -> Result[u64, u32] {
     match store.fetch(tx, h.t, PRESENCE + room) {
         Ok(Some(version)) => Ok(version),
@@ -1737,7 +1672,6 @@ fn presence_call(
     }
 }
 
-// The disconnect hook commits after the session ends; read until `room`'s row is gone.
 fn presence_cleared(mut c: client.Client, clock: Clock, room: u64) waits {
     for _ in 0 .. 500u64 {
         if presence_call(mut c, seated, room) == 0u64 {
@@ -1748,8 +1682,6 @@ fn presence_cleared(mut c: client.Client, clock: Clock, room: u64) waits {
     fail("presence: an ended session's row was not removed")
 }
 
-/// bug: `runner.call_session(tx)` names another session than the one that sent the call, so a session's disconnect removes another session's presence row or leaves its own, after a close and after a crash (`Orphaned`).
-/// oracle: hand-derived from RUNNER-SPEC §3 "Session hooks": two sessions of one Caller seat rooms 1 and 2 and the first ends, so only room 2 stays, under the version `present` returned to the second; after a crash both rows go and a new session's seat stays.
 @test
 fn presence_follows_session(
     parent: Dir,
@@ -1775,7 +1707,6 @@ fn presence_follows_session(
     if presence_call(mut second, seated, 2u64) != two {
         fail("presence: the first session's end removed the second session's row")
     }
-    // The Place crashes with the second session open. Reopen ends it as Orphaned.
     let _ = task.cancel_join(take running)
     client.close(take second)
     let (take reopened, stop, again) = presence_start(dir, clock, random, tasks, net, trace_sink)
@@ -1847,8 +1778,6 @@ fn disk_u64_bytes(n: u64) -> Bytes {
     out
 }
 
-/// bug: `fixture.start` rejects `runner.disk_backing(dir)` with `Start(Missing("backing"))`, preventing disk reopen, crash-cut, and `Install` upgrade laws from running through `fixture.start`.
-/// oracle: RUNNER-SPEC §12.3: a `runner.disk_backing(dir)` Place started via `fixture.start` persists committed rows across `fixture.end` + reopen, across drop-without-end + reopen, and across an `Install` upgrade reopen; `Temp(d)` still deletes its subdirectory on close, and remote/seat backings remain refused with `Start(Missing("backing"))`.
 @test
 fn fixture_disk_backing_persists_and_upgrades(
     parent: Dir,
@@ -1865,7 +1794,6 @@ fn fixture_disk_backing_persists_and_upgrades(
     let put_entry = fixture.transact_entry(write)
     let read_entry = fixture.transact_entry(disk_fixture_read)
     let all_entry = fixture.query_entry(everything, result.unwrap(query_slots()))
-    // 1. Genesis on runner.disk_backing(disk_dir), write two rows, close cleanly.
     let f1 = result
         .unwrap(fixture.start(
         disk_fixture_config(
@@ -1898,8 +1826,6 @@ fn fixture_disk_backing_persists_and_upgrades(
     let mut disk_entries: List[std.dir.Entry] = list.new()
     result.unwrap(std.dir.list(disk_dir, mut disk_entries, None))
     want(list.len(disk_entries) > 0u64, "fixture disk: directory was cleared on close")
-    // 2. Reopen on same disk_dir at the exact activation, verify persisted rows, write a third row,
-    // then drop the fixture without calling end (crash cut).
     let f2 = result
         .unwrap(fixture.start(
         disk_fixture_config(
@@ -1933,7 +1859,6 @@ fn fixture_disk_backing_persists_and_upgrades(
     }
     fixture.close(take c2)
     let _ = take f2
-    // 3. Reopen after drop-without-end (crash cut), verify all three rows survived.
     let f3 = result
         .unwrap(fixture.start(
         disk_fixture_config(
@@ -1959,8 +1884,6 @@ fn fixture_disk_backing_persists_and_upgrades(
     if let Ok(Stopped(None)) = fixture.end(take f3, 5000u64) {} else {
         fail("fixture disk: close after crash reopen did not return Stopped(None)")
     }
-    // 4. Upgrade via Install + reopen through fixture.start: mismatched release is refused before
-    // Install, then Install activates v2 and fixture.start reopens v2 with all prior rows intact.
     if let Error(
         Start(Open(NotCurrent(_))),
     ) = fixture.start(
@@ -2033,7 +1956,6 @@ fn fixture_disk_backing_persists_and_upgrades(
     if let Ok(Stopped(None)) = fixture.end(take f4, 5000u64) {} else {
         fail("fixture disk: close after upgrade did not return Stopped(None)")
     }
-    // 5. Temp(d) still deletes its subdirectory on close without leaking temp state.
     let f_temp = result
         .unwrap(fixture.start(
         disk_fixture_config(
@@ -2054,7 +1976,6 @@ fn fixture_disk_backing_persists_and_upgrades(
     let mut temp_entries: List[std.dir.Entry] = list.new()
     result.unwrap(std.dir.list(temp_parent, mut temp_entries, None))
     want(list.len(temp_entries) == 0u64, "fixture temp: leaked temporary subdirectory after close")
-    // 6. Remote/seat backings remain refused with Start(Missing("backing")).
     let seat_backing = runner
         .seat(runner.SeatTuning(
         lanes: s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64),

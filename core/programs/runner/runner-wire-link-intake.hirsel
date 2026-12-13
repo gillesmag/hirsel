@@ -1,7 +1,3 @@
-// G-131 HC-6 D-3: a managed serve's same-host links. One accept task per serve hands
-// each link to the session task; each admitted link runs one reader and one writer task.
-
-// An accepted link waiting for admission. Dropping it closes the link.
 type LinkOpening: send {
     input: places.WireIn,
     output: places.WireOut,
@@ -14,19 +10,12 @@ type LinkAccept: send {
     clock: Clock,
 }
 
-// What a link's two tasks cost the serve's task pool; a link they do not fit is refused.
 const LINK_TASK_BYTES: u64 = 8192u64
 
-// A linked row's LinkOut queue: its units in flight (the output credit) and the controls
-// of a turn. A row that finds it full ends, as a Front row ends on a stalled Front.
 const LINK_OUT_SLOTS: u64 = SESSION_OUTPUT_C + 27u64
 
 const LINK_GRANT_SLOTS: u64 = 32u64
 
-// The accept task (D-3.1, D-8). It holds one arrival at a time and waits for the session
-// task to take it before the next accept, which is the backpressure. A lifecycle link is
-// dropped, which closes it. Any accept error ends the task quietly: a run without links
-// answers Denied or Unavailable.
 fn accept_links(take job: LinkAccept) -> () waits {
     loop {
         let Ok(take inbound) = places.accept(job.args) else {
@@ -50,7 +39,7 @@ fn accept_links(take job: LinkAccept) -> () waits {
     }
 }
 
-// The opening record (D-5.2): `00`, or `01` and the dial's Authorization value. Anything
+// Opening record: `00`, or `01` and the dial's Authorization value. Anything
 // else refuses the link.
 fn link_record_credential(take record: Bytes) -> Option[Option[Bytes]] {
     if list.len(record) == 1u64 && record[0u64] == 0u8 {
@@ -72,8 +61,6 @@ type LinkReading: send {
     id: u64,
 }
 
-// The reader task of one admitted link. Its first receive is the opening record, which
-// takes no read grant; every later frame goes through link_reader.
 fn read_link_row(take job: LinkReading) -> () waits {
     let LinkReading(max_frame, input: take input, grants: take grants, to: take to, id) = take job
     let opened = match places.recv_in(input) {
@@ -116,8 +103,6 @@ type LinkWriting: send {
     id: u64,
 }
 
-// The writer task of one admitted link. Its end, after every unit it owed, drops the
-// link's out half and tells the session task, which joins it.
 fn write_link_row(take job: LinkWriting) -> () waits {
     let LinkWriting(
         output: take output,
@@ -144,16 +129,12 @@ fn write_link_row(take job: LinkWriting) -> () waits {
     let _ = channel.send(to, LinkWriterEnded(id))
 }
 
-// A linked session waiting for its opening record: its admitted slot and service, and the
-// row's end of its writer's queue.
 type LinkSeat[C: send] {
     pending: std.wsock.Pending,
     service: Box[Service[C]],
     out: Sender[LinkOut],
 }
 
-// One admitted link's tasks. The reader is cancelled when the row ends; the writer ends
-// on its own after what it owes and is joined then.
 type LinkTasks {
     reader: Option[Task[()]],
     writer: Option[Task[()]],
@@ -173,7 +154,6 @@ fn link_reader_bytes(frame: u64, reads: u64) -> u64 {
         + reads * (option.unwrap(charge.seq(bytes[u8], frame)) + digest_trailer_charge())
 }
 
-// The accept task and up to one reader/writer pair for each admitted session.
 fn link_transport_bytes(owners: u64, frame: u64, single: bool) -> Result[u64, Capacity] {
     let pair = charged_task(link_reader_bytes(frame, link_window(single)))
         + charged_task(LINK_TASK_BYTES)
@@ -214,7 +194,6 @@ fn start_link_accept(
     (take ack, Some(task.spawn(tasks, bytes LINK_TASK_BYTES, take job, accept_links)))
 }
 
-// Starts an admitted link's reader and writer. None when the pool cannot fund them.
 fn start_link_tasks(
     tasks: Tasks,
     take opening: Box[LinkOpening],
@@ -264,7 +243,6 @@ fn start_link_tasks(
     Some((LinkTasks(reader: Some(take reader), writer: Some(take writer)), take out_tx))
 }
 
-// The row ended: its reader stops now. Its writer still sends what it owes.
 fn stop_link_reader(mut links: Map[u64, LinkTasks], id: u64) waits {
     let Some(take entry) = map.remove(mut links, id) else {
         return
@@ -289,7 +267,6 @@ fn join_link_writer(mut links: Map[u64, LinkTasks], id: u64) waits {
     }
 }
 
-// The serve ends: every link task stops.
 fn stop_links(take links: Map[u64, LinkTasks]) waits {
     for take (_, take entry) in take links {
         let LinkTasks(reader: take reader, writer: take writer) = take entry
@@ -302,9 +279,6 @@ fn stop_links(take links: Map[u64, LinkTasks]) waits {
     }
 }
 
-// Seats a link whose opening record arrived (G-131 D-3.4): no Framed and no upgrade. The
-// row's source is the loopback address a local dial is given, and its credential is the
-// record's.
 fn seat_link_row[C: send, S: send](
     mut owners: SeatTable[u64, SessionTask[C, S]],
     mut shared: WireShared[C],

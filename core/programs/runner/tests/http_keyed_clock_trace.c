@@ -1,4 +1,3 @@
-/* Provider samples for the keyed replay laws. Each provided clock has a fixture ordinal. */
 #include "hirsel_core_rt_host.h"
 #include <inttypes.h>
 #include <stddef.h>

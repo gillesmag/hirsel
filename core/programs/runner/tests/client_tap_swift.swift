@@ -1,4 +1,3 @@
-// Tap laws for the Swift client. This file compiles to nothing in the plain build.
 #if HIRSEL_TAP
 import Foundation
 import HirselCore
@@ -18,7 +17,6 @@ private func unhex(_ text: String) throws -> Data {
     return bytes
 }
 
-/// The image the Observable adapter holds, in the recorder's spelling. Observable.swift folds it independently.
 @MainActor
 private func adapterImage(_ adapter: ObservableSession, _ handle: UInt32) -> TapImage? {
     guard let image = adapter.publication.images[handle] else { return nil }
@@ -39,7 +37,6 @@ func tapLaws(event: EventBinding<UInt8, HirselUnit, UInt8>,
     let world = TapWorldEvidence(fixture: "store.fixture", driver: "driver.seed", verdict: "Pass",
                                  concurrentWritersRecorded: false)
 
-    // Subscribes, takes the first image, then commits `writes` values and takes each update.
     func traffic(_ recorder: TapRecorder, writes: [UInt64]) async throws -> (RemoteSession, ObservableSession) {
         let remote = try session(secret)
         await recorder.attach(remote)
@@ -54,15 +51,9 @@ func tapLaws(event: EventBinding<UInt8, HirselUnit, UInt8>,
         return (remote, adapter)
     }
 
-    // Bug: a payload capture exports the supplied credential, or claims a grade its evidence does not establish.
-    // Oracle: the credential literal; the image Observable.swift folded from the same pulls; the grade table of
-    // DESIGN.md Step 4.
     let whole = TapRecorder(scope: "law", capture: .payload)
     let (first, firstAdapter) = try await traffic(whole, writes: [9])
     let recording = whole.recording()
-    // This Place binds the credential bytes as the caller's subject, so the Welcome and the principal
-    // legitimately carry them. Decode every exported step instead: no completed credential request may
-    // still hold a credential. No frame carries one.
     let exported = try JSONDecoder().decode(TapRecording.self, from: JSONEncoder().encode(recording))
     for entry in exported.entries {
         if let text = entry.payloadInput, case let .completed(_, .credential(value)) = try StepInputCodec.decode(unhex(text)) {
@@ -86,8 +77,6 @@ func tapLaws(event: EventBinding<UInt8, HirselUnit, UInt8>,
                 "a tape without its replay verdict was exported as grade 3")
     print("PASS tap_recording_redacts_and_grades")
 
-    // Bug: Observe leaks a private entry or field, hands out the credential, raises the capture level,
-    // or changes the session. Oracle: the denial table of DESIGN.md Step 4.
     let granted = whole.observe(entries: [event.query.want], fields: [.state, .timeline, .pending, .images])
     let stranger = whole.observe(entries: [], fields: [.state, .images])
     let commands = { whole.recording().entries.map(\.input).filter { $0.hasPrefix("host.") } }
@@ -108,8 +97,6 @@ func tapLaws(event: EventBinding<UInt8, HirselUnit, UInt8>,
     await first.close()
     print("PASS tap_observe_denies")
 
-    // Bug: a bounded ring drops steps silently, or a metadata capture keeps payload bytes.
-    // Oracle: sequences are 0..<next and a ring of four keeps the last four.
     let small = TapRecorder(scope: "law", capture: .metadata, ring: 4)
     let (second, _) = try await traffic(small, writes: [11, 12])
     let bounded = small.recording()
@@ -126,7 +113,6 @@ func tapLaws(event: EventBinding<UInt8, HirselUnit, UInt8>,
                     == .denied(.captureEscalation), "Observe read payload from a metadata capture")
     await second.close()
 
-    // A payload ring that overflows folds evicted steps into its checkpoint, so the projection stays whole.
     let ring = TapRecorder(scope: "law", capture: .payload, ring: 4)
     let (third, thirdAdapter) = try await traffic(ring, writes: [13, 14, 15])
     let wrapped = ring.recording()

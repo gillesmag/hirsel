@@ -1,4 +1,3 @@
-// Definitions shared by the client and the certificate Place's private Wire entries.
 pub fn edge() -> () {}
 
 pub fn reconcile_names() -> () {}

@@ -4,8 +4,6 @@ type EventBoundary: send {
     owed: Owed,
 }
 
-// The ordinary release and the event boundary consume the same worker ledger.
-// H3: the rows leave in decision order, one span per run of a session's rows.
 fn group_answers(
     mut busy: Map[Bytes, Worker],
     ports: HeadPorts,
@@ -191,7 +189,6 @@ fn owed_row_bytes(row: DeliveryRow) -> u64 {
     }
 }
 
-// A release's first row rides the reservation.
 fn owed_window_charge(owed: Owed, reserved: u64) -> u64 {
     let mut used = reserved
     let mut first = true
@@ -267,8 +264,6 @@ fn window_charge[G: send, H: shareable + inert + send](hd: Head[G, H]) -> u64 {
     used
 }
 
-// The head is the only allocator of a new boundary. Reserve the complete
-// transfer before calling user code, including answers still in worker ledgers.
 fn reserve_event_turn[G: send, H: shareable + inert + send](
     mut hd: Head[G, H],
     key: Bytes,
@@ -346,7 +341,6 @@ fn held_ticket(item: Held) -> Option[store.Ticket] {
     }
 }
 
-// Each side of a failed physical group can be in the same logical window.
 fn handoff_confirmed[G: send, H: shareable + inert + send](
     mut hd: Head[G, H],
 ) -> Result[bool, store.Error] waits {
@@ -404,10 +398,6 @@ fn newest_held_ticket(held: List[Held]) -> Option[store.Ticket] {
     None
 }
 
-// H3 "One pass at the completion": one acknowledgement take (or, at a gate, one wait on
-// the newest held ticket) releases every held group it covers, oldest first. A failed
-// completion, or any failure inside an event window, first releases the acknowledged
-// prefix; a failed gate wait outside one releases nothing.
 fn release_held[G: send, H: shareable + inert + send](
     mut hd: Head[G, H],
     wait: bool,

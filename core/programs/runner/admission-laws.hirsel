@@ -8,7 +8,6 @@ fn wire_call_ready[G: send, H: shareable + inert + send](
     wire_apply_plan(mut s, mut work, take plan)
 }
 
-// WIRE W3c: hand-sized replies and the exact 41,200-byte outcome reserve.
 fn w3c_bytes(take count: u32) -> Result[Bytes, Capacity] {
     let mut b: Bytes = list.new()
     let n: u64 = int.widen(count)
@@ -120,7 +119,6 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
             return false
         }
     }
-    // One durable group retains its units and V1 rows until Sent.
     let mut answers: List[DeliveryRow] = list.new()
     for stream in 0 .. 5u32 {
         let mut arg: Bytes = list.new()
@@ -176,7 +174,6 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
     if wire_units(s) != 5u64 || list.len(work.state.writes.output) != 1u64 {
         return false
     }
-    // Five additional credited Calls fail V1. Attach the real credit parts to their rows.
     let item = CreditAmount(calls: 1u64, byte_count: CALL_ITEM_HEADER_BYTES)
     let limit = CreditAmount(calls: 5u64, byte_count: 5u64 * item.byte_count)
     let mut book = place_credit(limit, 5u64, WIRE_SESSION_CEILING, WIRE_SESSION_CEILING)
@@ -256,7 +253,6 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
     ) {} else {
         return false
     }
-    // The unused head halves returned at refusal. The row halves survive Reset until Sent.
     for seq in 5 .. 10u64 {
         if let Ok(CallReleased(part)) = channel.try_receive(returned) {
             if part.sequence != seq
@@ -661,13 +657,9 @@ type W3cRig {
     requests: Receiver[HeadInput],
     releases: PublisherInbox,
     inbox: Receiver[WireEvent],
-    // The keyed time every rig stream is named at (STORE-SPEC stream retention).
     t: u64
 }
 
-// The real wire owner, head and publisher delivery path, stepped without sockets.
-// The schema is version 1. Dropping a stream reservation consumes no version (STORE-SPEC S7).
-// Each terminal put or conclude commits once. Duplicates, refusals and computes commit nothing.
 fn w3c_rig(tasks: Tasks, clock: Clock, random: Random, trace_sink: Telemetry) -> W3cRig waits {
     w3c_rig_on(
         result
@@ -858,7 +850,6 @@ fn w3c_send(mut rig: W3cRig, stream: u32, p: u64, wire_slot: u32, take arg: Byte
     w3c_deliver(mut rig, take q)
 }
 
-// A law hands the head one batch whole, in order.
 fn head_batch[G: send, H: shareable + inert + send](
     mut hd: Head[G, H],
     take batch: Requests,
@@ -884,7 +875,6 @@ fn only_request(take batch: Requests) -> Request {
     take q
 }
 
-// A law names its session's port to the head as the session's first batch would.
 fn law_port[G: send, H: shareable + inert + send](mut hd: Head[G, H], owner: u64, to: WirePort) {
     map.insert(
         mut hd.ports.known,
@@ -978,9 +968,6 @@ fn w3c_close(take rig: W3cRig) -> () waits {
     result.unwrap(store.close(take db))
 }
 
-// RUNNER-SPEC v2.23 (§3 queue table): a full head inbox does not refuse. Other sessions fill
-// the shared head; this owner's sends are still admitted, each keeping its deadline task, and
-// reach the head in send order once it has room.
 pub fn law_full_head_waits(
     tasks: Tasks,
     clock: Clock,
@@ -1131,7 +1118,6 @@ pub fn law_reply_over_done_max(
     trace_sink: Telemetry,
 ) -> bool waits {
     let mut rig = w3c_rig(tasks, clock, random, trace_sink)
-    // The default reply_max 8,192 leaves 8,160 result bytes; 8,161 need 8,193.
     let over = Failed(ReplyMax(ReplyOver(reply_max: 8192u64, size: 8193u64)))
     let large = w3c_send(mut rig, 1u32, 0u64, 1u32, w3c_arg(8153u32))
     let mut ok = w3c_answer(large, 2u64, w3c_stream(rig, 1u32), 0u64, over)
@@ -1164,11 +1150,9 @@ fn reply_at_done_max_survives_claim_reopen(
     let mut sizes = store.default_settings()
     sizes.group_bytes = Some(65536u64)
     sizes.pack_bytes = Some(65536u64)
-    // Claim admission reserves the worst-case terminal update's keyed pages.
     sizes.resident_limit = Some(25165824u64)
     let mut options = store.writer_opening(Directory, 67108864u64, sizes)
     let mut rig = w3c_rig(tasks, clock, random, trace_sink)
-    // A 4-byte Result tag, 4-byte Bytes count, and 8152 bytes fill the reply.
     let args = w3c_arg(8152u32)
     let mut value = b"\x00\x00\x00\x00\xd8\x1f\x00\x00"
     for _ in 0 .. 8152u64 {
@@ -1278,8 +1262,6 @@ fn wire_initial_count(frame: Option[Frame], sub: u32, count: u64) -> bool {
     }
 }
 
-// G3 permits replacing a live id. Both the publisher's deliveries and the
-// frames waiting for the writer can outlive the query that produced them.
 pub fn law_wire_replacement_generation(tasks: Tasks, c: Clock, r: Random) -> bool waits {
     let mut db = result
         .unwrap(store.memory(
@@ -1382,8 +1364,6 @@ pub fn law_wire_replacement_generation(tasks: Tasks, c: Clock, r: Random) -> boo
         ),
     )
     wire_deliver_content(mut owner, mut work, inbox)
-    // RUNNER-SPEC §3 "Subscription instances" requires strictly increasing
-    // hirsel.15 sub ids: the replacement removes the old id and uses a fresh one.
     let _ = wire_step(mut owner, mut work, WClient(Unsubscribe(sub), 0u64))
     wire_flush_send(mut owner, mut work)
     wire_subscribed(
@@ -1448,7 +1428,6 @@ pub fn law_wire_replacement_generation(tasks: Tasks, c: Clock, r: Random) -> boo
     }
     let renewed = transport_receive(mut owner, mut work)
     let stale_end_discarded = other_sub_kept && wire_initial_count(renewed, 11u32, 2u64)
-    // The old complete can still be in the owner inbox when a replacement arrives.
     wire_subscribed(
         mut owner,
         mut work,
@@ -1507,8 +1486,6 @@ fn test_wire_replacement_generation(
     }
 }
 
-// L33. The store has published new roots, then the frame handoff fails.
-// The head leaves without any Release for the outstanding caller.
 pub fn law_after_publication(
     d: Dir,
     tasks: Tasks,
@@ -1605,8 +1582,6 @@ fn keep_answers(mut waiting: List[Replies], take answers: Owed) {
     keep_owed(mut waiting, take spans, take outcomes)
 }
 
-// Forward the first call to the real head and withhold its publisher reply so the
-// session still owes an outcome when the fixture sends the conflicting call.
 pub fn hold_session_mismatch_reply(
     take seed: (Sender[HeadInput], Receiver[HeadInput], Sender[()]),
 ) waits {
@@ -1621,8 +1596,6 @@ pub fn hold_session_mismatch_reply(
         fail("session_mismatch: expected the first Call to contain one request")
     }
     let (answer, received): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
-    // The head keeps a session's port from its first batch, so the law ends the borrowed
-    // one once it has the reply and the session's next batch names its own again.
     let identity = match batch.items[0u64] {
         Requested(q) => latest.handle(q.identity),
         _ => fail("session_mismatch: expected a wire request"),
@@ -1697,7 +1670,6 @@ fn stream_close_record(
         store.put(mut tx, h.unit_rows, 1u32, ())?
         return store.put(mut tx, h.option_rows, 2u32, None)
     }
-    // Each Place's first stream is still open at its stop.
     if let Draining = cause {
         if id.version == 2u64 {
             return Ok(())
@@ -1711,8 +1683,6 @@ fn stream_close_place(mut r: Registry[(), SseLawTables]) -> Result[(), RegisterE
     on_disconnect(mut r, stream_close_record, 65536u64, DEFAULT_STEPS)
 }
 
-/// bug: A managed stream's writer can close its response inside a declared chunk, so the observer never sees the admitted snapshots or the cleanup that follows them.
-/// oracle: HTTP B-9 requires whole groups in each delivered batch, and RUNNER-SPEC §3 "Session hooks" requires durable cleanup after a peer disconnect; RUNNER-SPEC §3 cuts an app exchange still open at `http.drain_ms`, so the Place ends inside its grace.
 @test
 fn lifecycle_stream_cancellation(
     c: Clock,
@@ -1748,8 +1718,6 @@ fn lifecycle_stream_cancellation(
     }
     app_http_law_end(take served)
     std.http_client.close(take observer)
-    // A stream still open at a zero drain is cut at the stop, so it cannot hold the Place
-    // open past its grace.
     let mut undrained = app_http_law_http()
     undrained.drain_ms = 0u64
     let mut next = app_http_law_config(c, r, tasks, n, app_http_law_app(undrained), trace_sink)

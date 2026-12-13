@@ -1,4 +1,3 @@
-// Reopen selects the Store's current activation, or genesis on an empty Store.
 pub type Selection: send =
     Current(u64)
     | Reopen
@@ -270,8 +269,6 @@ fn head_prepare_for[G: send, H: shareable + inert + send](
     Ok((take reg, take h, take release, None))
 }
 
-// The opened release's v2 SDK manifest, which the Front serves, and, for a hosted head,
-// its full Describe with tables as describe mode reports it.
 fn opened_description[G: send, H: shareable + inert + send](
     r: Registry[G, H],
     clock: Clock,
@@ -291,9 +288,6 @@ fn opened_description[G: send, H: shareable + inert + send](
     Ok((take payload, take manifest))
 }
 
-// Register a candidate once under its allowance and derive its Describe and release
-// record here, from the rows it bound and the image its admitted recipe names. The
-// resident process's own launch words describe the generation it replaces.
 fn stage_resident[G: send, H: shareable + inert + send](
     place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
     clock: Clock,
@@ -313,8 +307,6 @@ fn stage_resident[G: send, H: shareable + inert + send](
     Ok((take reg, take description, take record))
 }
 
-// The head serializes this call with its write turns. The predecessor identifies
-// the last activation, independent of ordinary commits since that activation.
 fn install_resident[G: send, H: shareable + inert + send](
     mut db: store.Db,
     reg: Registry[G, H],
@@ -526,8 +518,6 @@ fn close_store(take db: store.Db) -> Result[(), OpenError] waits {
     }
 }
 
-// An idle stop's end (STORE-SPEC §12.11.16): a streamed Place parks, and any other Store
-// closes as `close_store` does.
 fn park_store(take db: store.Db) -> Result[(), OpenError] waits {
     let mut owned = take db
     if let Some(_) = store.observe_teardown_poison(mut owned) {
@@ -539,9 +529,6 @@ fn park_store(take db: store.Db) -> Result[(), OpenError] waits {
     }
 }
 
-// The activation fate of a disk install (RUNNER-SPEC §14.6): every held row is
-// rewritten in the activation's own staging, or the install is refused
-// `Unsettled` before it stages any activation.
 fn settle_held[G: send, H: shareable + inert + send](
     db: store.Db,
     mut stage: store.StagedMigration,
@@ -599,9 +586,6 @@ fn settle_held_triggers[G: send, H: shareable + inert + send](
     }
 }
 
-// The launch-selection options a place reads from `Args` (RUNNER-SPEC §6
-// "Restart and rebuild", §14.6 "Who supplies a fate"), each recognised by its
-// name with the text after its `=`. Recognition only: `select_arg` judges the value.
 type SelectionArg = InstallOption | ActivationOption | HeldOption | HeldEntryOption
 
 fn selection_arg(name: String) -> Option[(SelectionArg, View[String])] in name {
@@ -623,10 +607,6 @@ fn selection_arg(name: String) -> Option[(SelectionArg, View[String])] in name {
     None
 }
 
-/// True when `arg` is a launch-selection option that `launch_selection` reads
-/// from `Args`: `--hirsel-install`, `--hirsel-activation=`, `--hirsel-held=` or
-/// `--hirsel-held-entry=`. Recognition only: an option with a malformed value is
-/// still one, and `launch_selection` refuses it.
 pub fn is_selection_arg(arg: String) -> bool {
     match selection_arg(arg) {
         Some(_) => true,
@@ -644,7 +624,6 @@ fn selecting() -> Selecting {
     Selecting(selected: None, fates: fate.none(), held: false)
 }
 
-// Reads one argument; any argument that is not a selection option is the place's own.
 fn select_arg(mut s: Selecting, name: String) -> Result[(), Exit] {
     let Some((arg, value)) = selection_arg(name) else {
         return Ok(())
@@ -677,7 +656,6 @@ fn select_arg(mut s: Selecting, name: String) -> Result[(), Exit] {
 
 fn selection_of(take s: Selecting) -> Result[Selection, Exit] {
     let Selecting(selected: take chosen, fates: take fates, held: held) = take s
-    // Held fates are install options (RUNNER-SPEC §14.6 "Who supplies a fate").
     Ok(
         match take chosen {
             Some(Install(_)) => Install(take fates),
@@ -742,8 +720,6 @@ pub fn launch_selection(a: Args) -> Result[Selection, Exit] {
     Error(Exit(status: 1u8))
 }
 
-// Installation shares the serving head's open and activation, then closes the store
-// before it sends proof. No publisher, triggers, or listener start for this launch.
 fn operate_install[G: send, H: shareable + inert + send](
     take head: Result[Registry[G, H], RegisterError],
     take p: StoreAccess[G, H],
@@ -970,8 +946,6 @@ fn declared_debt(debt: store.OwedReply) -> store.OwedReply {
     )
 }
 
-// A failed Migrate declaration: its refusals when Store recorded any (STORE-SPEC §1.2
-// "The evolution plan"), else its error.
 fn migrate_refused(d: store.Declare, take problem: store.Error) -> OpenError {
     let found = store.declaration_refusals(d)
     if list.len(found) == 0 {
@@ -981,7 +955,6 @@ fn migrate_refused(d: store.Declare, take problem: store.Error) -> OpenError {
     }
 }
 
-// Every stored collection the declaration does not name is one refusal.
 fn complete_migration(mut d: store.Declare) -> Result[(), OpenError] {
     match store.refuse_undeclared(mut d) {
         Ok(()) => Ok(()),

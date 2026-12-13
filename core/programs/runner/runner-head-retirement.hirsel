@@ -1,5 +1,4 @@
 type AnonymousStreams {
-    // Each anonymous caller the head has seen, and whether it is retiring.
     callers: Map[Caller, bool],
     // Retiring callers in the order they are tried. A caller that is busy or Held goes to the
     // back, so it never keeps the callers behind it from being reclaimed.
@@ -59,8 +58,6 @@ fn anonymous_quiet[G: send, H: shareable + inert + send](hd: Head[G, H], caller:
     true
 }
 
-// Tries each retiring caller at most once and reclaims the first quiet one whose streams are
-// free. Busy and Held callers go to the back of the queue.
 fn advance_stream_retirement[G: send, H: shareable + inert + send](
     mut hd: Head[G, H],
 ) -> Result[bool, store.Error] waits {

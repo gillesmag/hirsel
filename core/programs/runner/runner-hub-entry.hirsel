@@ -4,7 +4,6 @@ type HubWorker[G: send]: send {
 
 }
 
-// A host export is unique by name and key across the public table and both host directions.
 fn host_definition[G: send, H: shareable + inert + send, A: codec, R: codec](
     r: Registry[G, H],
     direction: HostDirection,
@@ -111,10 +110,6 @@ pub fn hub_entry[G: send, H: shareable + inert + send, A: codec, R: codec](
     Ok(())
 }
 
-// An entry only this child's owning Hub may call, through an approved ChildCall slot.
-// The body receives a freshly minted grant and the argument; there is no caller key,
-// because the principal is always the owning Hub. Selecting the export also needs
-// triggers.from_hub_entry(f) in the child's call mint.
 pub fn from_hub_entry[G: send, H: shareable + inert + send, A: codec, R: codec](
     mut r: Registry[G, H],
     name: String,

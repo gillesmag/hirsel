@@ -1,8 +1,3 @@
-// G-122 §2 on the Hub's `Places` stream: a handle narrowed to one partition (`places.in_pool`)
-// lists, removes, upgrades and forks only the births founded in that partition's Room. A
-// manager label never reaches a delegated partition of the same text.
-
-// The class tail with parameter 0, no prefixes, `template` and manager partition `part`.
 fn narrow_tail(mut out: Bytes, template: Option[Bytes], part: Option[Bytes]) {
     list.put_word_le(mut out, 0u64)
     list.put_word_le(mut out, 0u64)
@@ -56,7 +51,6 @@ fn narrow_fork(dest: Bytes, source: Bytes, part: Option[Bytes]) -> Bytes {
     take out
 }
 
-// The keys an `Ok` list reply names, in order.
 fn narrow_listed(reply: Bytes) -> List[Bytes] {
     if list.len(reply) < 9u64 || reply[0u64] != 0u8 {
         fail("the list was not answered Ok")
@@ -72,11 +66,6 @@ fn narrow_listed(reply: Bytes) -> List[Bytes] {
     take keys
 }
 
-// Births `k1` in `a`, `k2` in `b`, a caller `c1` in `a` and its delegated birth `d1`, whose
-// partition is `c1`'s PlaceKey. That key is itself a valid manager label, so the law can name
-// it: a manager handle narrowed to it lists, removes and upgrades nothing. A narrowed remove
-// or upgrade of another partition's birth is Denied before the Catalog is asked; the owning
-// partition's remove reaches it.
 @test
 fn narrowed_handles_reach_only_their_partition(
     c: Clock,
@@ -128,7 +117,6 @@ fn narrowed_handles_reach_only_their_partition(
     if replies[6u64] != b"\x00" || narrow_listed(replies[7u64]) != [b"c1"] {
         fail("the owning partition's remove did not withdraw its birth")
     }
-    // Only the owning partition's retire reached the Catalog.
     if list.len(asked) != 1u64 || asked[0u64][0u64] != 7u8 {
         fail("a refused narrowed operation asked the Catalog")
     }
@@ -138,11 +126,6 @@ fn narrowed_handles_reach_only_their_partition(
     Ok(())
 }
 
-// A scoped fork names its partition, and both its keys must be births of that partition. An
-// unnarrowed fork is Denied before the grant ask; a fork of another partition's source is
-// Denied before any capture; a grant of another partition's Room is Denied; a retry of a
-// pending destination through another partition is Denied even with a source of that
-// partition. The founded destination charges its partition.
 @test
 fn scoped_forks_stay_inside_their_partition(
     c: Clock,
@@ -193,7 +176,6 @@ fn scoped_forks_stay_inside_their_partition(
     if replies[4u64] != b"\x04" {
         fail("a retry through another partition reached the pending destination")
     }
-    // Grants for the four narrowed forks and one fork handoff; nothing for the unnarrowed one.
     if list.len(asked) != 5u64
         || asked[0u64][0u64] != 128u8
         || asked[1u64][0u64] != 128u8

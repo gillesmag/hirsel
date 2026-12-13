@@ -1,6 +1,3 @@
-// The client's open over a same-host link (RUNNER-SPEC §3 "Same-host links"), driven through
-// `link_greeting`'s send and receive so a law needs no host link.
-
 fn link_open_welcome() -> runner.Frame {
     Welcome(
         store.Caller(issuer: 2u8, subject: b"owner"),
@@ -24,7 +21,6 @@ fn link_open_welcome() -> runner.Frame {
     )
 }
 
-// One wanted key, `e`, with zero fingerprints and no recovery.
 fn link_open_keys() -> List[Bytes] {
     let mut key: Bytes = list.new()
     list.push(mut key, 101u8)
@@ -36,8 +32,6 @@ fn link_open_keys() -> List[Bytes] {
     keys
 }
 
-// `link_greeting` over a link that takes `room` client frames and answers `answers`, then
-// ends. Returns the result, the frames the client sent and whether it was welcomed.
 fn link_open_run(
     random: Random,
     keys: List[Bytes],
@@ -80,9 +74,6 @@ fn link_open_run(
     (take outcome, take frames, greeting.welcomed)
 }
 
-// Bug: a link that ends before Welcome is reported as the open's error, so a routine cutover
-/// ends a healthy client instead of sending the open to the public route; or the link's first
-/// frame is not the opening record followed by Hello.
 @test
 fn link_open_unanswered_before_welcome_goes_public(random: Random) -> Result[(), String] waits {
     let mut anonymous: Bytes = list.new()
@@ -107,8 +98,6 @@ fn link_open_unanswered_before_welcome_goes_public(random: Random) -> Result[(),
     }
 }
 
-// Bug: a link that ends after Welcome sends the open to the public route, which opens a
-/// second session for one open, instead of reporting the lost connection.
 @test
 fn link_open_lost_after_welcome_is_not_retried(random: Random) -> Result[(), String] waits {
     let mut anonymous: Bytes = list.new()
@@ -128,8 +117,6 @@ fn link_open_lost_after_welcome_is_not_retried(random: Random) -> Result[(), Str
     }
 }
 
-// Bug: a Sealed token leaves the run over a link, or the opening record's bearer differs from
-/// the Authorization value a dial carries, so the holder refuses a good credential.
 @test
 fn opening_record_carries_the_dial_bearer_and_never_a_sealed_token() -> Result[(), String] {
     let mut anonymous: Bytes = list.new()
@@ -152,8 +139,6 @@ fn opening_record_carries_the_dial_bearer_and_never_a_sealed_token() -> Result[(
     }
 }
 
-// B has another write ready while A stalls. Retain the grant for that write
-// instead of returning it as an idle client and immediately asking for it back.
 pub fn repair_write_reply(c: Conn) -> runner.Frame waits {
     loop {
         let event = match deferred(c) {

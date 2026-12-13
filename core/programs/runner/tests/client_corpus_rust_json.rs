@@ -1,4 +1,3 @@
-// JSON and SHA-256 for the Rust conformance driver, so it needs nothing but the kernel.
 use super::*;
 
 #[derive(Clone, Debug, PartialEq)]

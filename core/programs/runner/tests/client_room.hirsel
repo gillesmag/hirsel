@@ -1,5 +1,3 @@
-// A generated SDK joins this Place over loopback. The native publisher waits for the
-// first SDK reader before consuming its admission, so ten pending sets must become one.
 fn room_sample(value: u8) -> List[Bytes] {
     let mut payload: Bytes = list.new()
     list.push(mut payload, value)
@@ -68,8 +66,6 @@ fn room_exchange(clock: Clock, mut membership: room_client.Membership[List[Bytes
     }
 }
 
-// These legal Parts exercise both loss counters and a full room without depending on
-// socket pressure. Send the very same bytes to the TypeScript reader.
 fn room_status_parts(out: Stdout) waits {
     let mut parts: List[Part] = list.new()
     let mut joined: List[(u32, store.Caller)] = list.new()
@@ -203,8 +199,6 @@ fn room_sdk_entries(mut reg: Registry[(), ()]) -> Result[(), RegisterError] {
     compute(mut reg, room_law_barrier, 4096u64, DEFAULT_STEPS)
 }
 
-// The test binding reads an exclusive Unix-ms expiry. All valid renewals bind
-// the same Caller, so both the pending state and the call stream must continue.
 fn sdk_bind(_g: (), offered: Bytes) -> Result[BindAnswer[BoundCaller], BindRefusal] {
     let raw = fixture.presented(offered)
     if raw == b"device" {
@@ -283,7 +277,6 @@ type RejectSource: send {
     asks: Sender[()],
 }
 
-// Reply 0 issues serial 1 and reply 4 a second token under serial 2; the binding refuses both.
 fn sdk_rejected(seed: RejectSource) -> Option[credential.Issued] waits {
     result.unwrap(channel.send(seed.asks, ()))
     match result.unwrap(channel.receive(seed.replies)) {

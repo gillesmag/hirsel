@@ -1,4 +1,3 @@
-// Native publication state. The socket and fixture drivers perform the returned effects.
 type Sub {
     argument: Bytes,
     wire_id: u32,
@@ -8,7 +7,6 @@ type Sub {
     row_checks: List[runner.RowCheck],
     value: Option[Bytes],
     rows: Map[(u16, Bytes), runner.Row],
-    // The version of the last Batch whose group for this sub carried a non-empty diff.
     changed_at: u64,
 }
 
@@ -16,7 +14,6 @@ pub opaque type PublicationState {
     next_sub: u32,
     subs: Map[u32, Sub],
     handles: Map[u32, u32],
-    // The Ended outcome of a subscription the place ended, kept until `unsubscribe`.
     ended: Map[u32, runner.Outcome],
     version: u64,
 }
@@ -130,7 +127,6 @@ fn validate_reply(
     Ok(true)
 }
 
-// Groups apply in wire order: a Complete replaces the sub's image, a Delta edits it.
 fn apply(mut images: PublicationState, version: u64, take groups: List[runner.Group]) {
     for take group in take groups {
         let Some(sub) = map.get(images.handles, runner.group_sub(group)) else {
@@ -205,7 +201,6 @@ pub type Publication =
     | SubscriptionClosed(u32, runner.Outcome)
     | NoContent
 
-// Validate the whole unit before installing any change or returning its effects.
 pub fn publish(
     mut images: PublicationState,
     take frame: runner.Frame,
@@ -279,8 +274,6 @@ fn subscriptions(mut images: PublicationState, ids: List[u32]) -> List[runner.Fr
     take frames
 }
 
-// A subscription the client no longer holds: the place's Ended outcome, a refusal by name
-// such as Budget's Room, or Closed when the connection lost it.
 fn gone(images: PublicationState, sub: u32) -> PublicationError {
     match map.get(images.ended, sub) {
         Some(why) => SubscriptionEnded(clone(why)),
@@ -288,7 +281,6 @@ fn gone(images: PublicationState, sub: u32) -> PublicationError {
     }
 }
 
-// Whether `sub` holds an image and, given `after`, a Batch after that version changed it.
 pub fn opened(
     images: PublicationState,
     sub: u32,

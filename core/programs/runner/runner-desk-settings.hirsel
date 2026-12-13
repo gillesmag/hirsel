@@ -1,4 +1,3 @@
-// `place.desk.*`: the bounds of the Place's host desk service (RUNNER-SPEC §14.13).
 pub type Desk {
     rows_max: Option[u64],
     read_bytes_max: Option[u64],

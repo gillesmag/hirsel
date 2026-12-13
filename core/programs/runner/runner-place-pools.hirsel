@@ -1,22 +1,13 @@
-// G-122 §3: a class child's birth Room and the scoped partitions it charges. The Room is
-// resolved once, in the transaction that founds the birth; a scoped class counts each
-// partition holding a live birth or an unpaid retirement debt against its `max_pools`.
-
-// One registered scoped partition of a class and its nonzero birth count.
 pub type PoolRef: codec + send {
     pool: PoolId,
     refs: u32
 }
 
-// A removed birth whose retirement is owed, and the partition its debt still holds.
 pub type OwedRoom: codec + send {
     place: String,
     pool: PoolId
 }
 
-// The Room a birth of `class` takes in the Hub whose Store is `hub_store`. A scoped class
-// needs a partition and only a scoped class takes one; `None` is Denied. The owner and the
-// class scope come from the launch and this Store, never from the request.
 pub fn birth_room(
     class: PlaceClassBound,
     hub_store: store.StoreId,
@@ -77,7 +68,6 @@ fn narrowed_room(
     }
 }
 
-// Whether a birth in `room` is reachable through the narrowing `want` from `narrowed_room`.
 fn room_reachable(want: Option[Option[ResolvedRoom]], room: ResolvedRoom) -> bool {
     match view want {
         None => true,
@@ -86,7 +76,6 @@ fn room_reachable(want: Option[Option[ResolvedRoom]], room: ResolvedRoom) -> boo
     }
 }
 
-// The scoped partition a Room holds, if any.
 fn scoped_pool(room: ResolvedRoom) -> Option[PoolId] {
     match view room {
         Pool(
@@ -96,8 +85,6 @@ fn scoped_pool(room: ResolvedRoom) -> Option[PoolId] {
     }
 }
 
-// Charges one birth to `pool` under `rec`: the first birth of a partition reserves one of
-// `max_pools`. Answers the bound when no partition is left.
 fn reserve_pool(mut rec: ClassRecord, take pool: PoolId, max_pools: u32) -> Option[u32] {
     for i in 0u64 .. list.len(rec.pools) {
         if rec.pools[i].pool == pool {
@@ -112,7 +99,6 @@ fn reserve_pool(mut rec: ClassRecord, take pool: PoolId, max_pools: u32) -> Opti
     None
 }
 
-// Drops one birth's charge on `pool`; the last one releases the partition.
 fn release_pool(mut rec: ClassRecord, pool: PoolId) {
     for i in 0u64 .. list.len(rec.pools) {
         if rec.pools[i].pool == pool {
@@ -128,15 +114,12 @@ fn release_pool(mut rec: ClassRecord, pool: PoolId) {
     }
 }
 
-// A removed birth's owed retirement keeps its partition charge until the debt is paid.
 fn owe_room(mut rec: ClassRecord, place: String, room: ResolvedRoom) {
     if let Some(pool) = scoped_pool(room) {
         list.push(mut rec.owed, OwedRoom(place: string.from(place), pool))
     }
 }
 
-// Whether a removed birth's owed retirement is reachable through the narrowing `want`: a
-// narrowed handle reaches only a debt still charged to its own partition.
 fn owed_reachable(rec: ClassRecord, place: String, want: Option[Option[ResolvedRoom]]) -> bool {
     let Some(only) = view want else {
         return true
@@ -152,7 +135,6 @@ fn owed_reachable(rec: ClassRecord, place: String, want: Option[Option[ResolvedR
     false
 }
 
-// Pays a retirement debt's partition charge, once: a debt with no owed Room releases nothing.
 fn pay_owed_room(mut rec: ClassRecord, place: String) -> bool {
     for i in 0u64 .. list.len(rec.owed) {
         if rec.owed[i].place == place {
@@ -175,7 +157,6 @@ fn class_max_pools(class: PlaceClassBound) -> u32 {
     }
 }
 
-// An unnarrowed ensure: a scoped class refuses it.
 pub fn place_registry_ensure(
     mut db: store.Db,
     class: PlaceClassBound,
@@ -188,7 +169,6 @@ pub fn place_registry_ensure(
     place_registry_ensure_for(mut db, class, key, seed, template, key_max, seed_max, None, None)
 }
 
-// A manager's ensure through a handle narrowed to one partition (`places.in_pool`).
 pub fn place_registry_ensure_in(
     mut db: store.Db,
     class: PlaceClassBound,
@@ -226,7 +206,6 @@ pub fn place_registry_mark_retired(
             let Some(debt) = store.fetch(tx, env.0, env.1)? else {
                 return Ok(false)
             }
-            // The retired birth's partition is released with its debt, in one commit.
             if let Some(found) = store.fetch(tx, env.2, debt.0)? {
                 let mut rec = found
                 if pay_owed_room(mut rec, env.1) {

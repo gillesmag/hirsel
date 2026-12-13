@@ -1,5 +1,3 @@
-// Wire oracle for R = (), P = u8. Expected bytes come from the declared
-// widths. In particular Some(()) and None each occupy exactly four bytes.
 @test
 fn event_group_contract() -> Result[(), String] {
     let declared_slots: List[SlotSchema] = list.new()
@@ -7,8 +5,6 @@ fn event_group_contract() -> Result[(), String] {
     if description_bytes != b"\x0f\0\0\0hirsel.event.v1\x01\0\0\0R\0\0\0\0\x01\0\0\0P" {
         return Error("event result description")
     }
-    // A delta payload is Option[Bytes], List[Row], List[GroupEvent]: None, no rows, then each
-    // occurrence as its order and its length-prefixed P bytes.
     let mut visible: List[OrderedEvent] = list.new()
     let payload = arc.new(b"A")
     list.push(mut visible, OrderedEvent(order: 0u32, payload: clone(payload)))

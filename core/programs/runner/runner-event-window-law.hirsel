@@ -289,8 +289,6 @@ fn window_probe(
         Ok(value) => value,
         Error(_) => (false, false),
     }
-    // Grants, fences, R, content, commit and call replies all cross this one FIFO.
-    // Reject every message, including future kinds, and any direct owner delivery.
     let silent = match (
         channel.try_receive(event_messages(messages)),
         channel.try_receive(delivery),

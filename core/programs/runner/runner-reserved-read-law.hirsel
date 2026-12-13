@@ -1,10 +1,3 @@
-// Law (STORE-SPEC §1.2 "Application readers", RUNNER-SPEC §12.1 "What a granted run may
-// read"): a granted trigger's Reader and Snapshot read the Place's own rows and no byte of
-// the Hub's class registry, through every read they offer: typed reads with a leaked
-// handle (get, scan, count, a keyset page and a look's fetch), a span over the whole
-// keyspace, its cursor, change pages from the empty Snapshot and from a base, the
-// two-Snapshot diff and the replaced-table events, with the registry Memory or Tiered.
-// The head's own Reader at the same Snapshot reads the registry, so each check is live.
 @test
 fn granted_trigger_snapshot_hides_the_class_registry(
     d: Dir,
@@ -27,7 +20,6 @@ fn granted_trigger_snapshot_hides_the_tiered_class_registry(
     reserved_read_law(d, c, r, tasks, trace_sink, true)
 }
 
-// The class secret's and the child seed's fill bytes: no application row holds a run of either.
 const RESERVED_SECRET_FILL: u8 = 0xa7u8
 
 const RESERVED_SEED_FILL: u8 = 0xb9u8
@@ -172,7 +164,6 @@ fn reserved_read_law(
     let Ok((take app, pinned)) = trigger_law_snap(mut head, attempt) else {
         fail("reserved read law: a live attempt's snapshot was refused")
     }
-    // Tiered: the run's Reader reads a later Snapshot whose registry rows are Cold.
     let seen = if tiered {
         store.set_residency(mut head.db, classes_id, Tiered(compress: true))?
         store.set_residency(mut head.db, children_id, Tiered(compress: true))?
@@ -199,8 +190,6 @@ fn reserved_read_law(
             fail("the stamped capture did not cover the labelled entry")
         }
         assert(point.token.parent == hub && point.branch == 0 && point.version == marked)
-        // The cut a `Version` fork reports founds the same point through selector 3, and
-        // one flipped root byte is refused `CutMismatch` before anything is founded.
         let cut = result.unwrap(fork_point_cut(at, point))
         let named: places.ForkAt = Cut(cut)
         let again = result
@@ -236,7 +225,6 @@ fn reserved_read_law(
     let whole = store.reader(head.db)?
     let (_, effects_id) = store.table_identity(head.h.effects)
     let hidden: List[u32] = [classes_id, children_id]
-    // The application row reads; the registry rows the head reads are refused to the run.
     if store.get(app, seen, head.h.effects, 9u64)? != Some(4242u64) {
         fail("reserved read law: the granted run lost its own row")
     }
@@ -268,7 +256,6 @@ fn reserved_read_law(
     if let Ok(_) = store.scan_page(app, seen, classes, Unbounded, Unbounded, one_page) {
         fail("reserved read law: a granted run paged the class table by handle")
     }
-    // A look lends a Tx: the head's reads the class record through it, the run's does not.
     if !reserved_look_reads(whole, seen, classes)? {
         fail("reserved read law: the head's look lost the class record")
     }
@@ -277,7 +264,6 @@ fn reserved_read_law(
     }
     let lo: Bytes = list.new()
     let hi = registry_bytes(16u64, 255u8)
-    // The head's span is the control: it holds both registry rows and the application row.
     let all = store.span_changes(whole, seen, lo, hi)?
     if !reserved_rows_hold(all, classes_id)
         || !reserved_rows_hold(all, children_id)
@@ -309,7 +295,6 @@ fn reserved_read_law(
     store.close(take kept)
 }
 
-// A registered fenced callback receives the two live handles and a writable application Tx.
 fn reserved_write_probe(
     mut tx: store.Tx,
     h: TriggerLawTables,
@@ -515,7 +500,6 @@ fn check_visible_replacement(
     Ok(())
 }
 
-// Every change page from `a` to `b` over [lo, hi), two rows a page, following `next`.
 fn reserved_paged_changes(
     reading: store.Reader,
     a: Option[store.Snapshot],
@@ -550,7 +534,6 @@ fn reserved_paged_changes(
     Ok(take out)
 }
 
-// Whether a `look` through `reading` fetches class 3's record.
 fn reserved_look_reads(
     reading: store.Reader,
     s: store.Snapshot,
@@ -574,7 +557,6 @@ fn reserved_look_reads(
     Ok(read.value)
 }
 
-// Whether a collection key falls in one of the hidden collections.
 fn reserved_key_in(key: Bytes, hidden: List[u32]) -> bool {
     if list.len(key) < 4u64 {
         return false
@@ -597,7 +579,6 @@ fn reserved_rows_absent(rows: List[store.Change], hidden: List[u32], app: u32, s
     }
 }
 
-// Whether a row is in a hidden collection or carries a run of either credential fill.
 fn reserved_rows_leak(rows: List[store.Change], hidden: List[u32]) -> bool {
     for row in rows {
         if reserved_key_in(row.tree_key, hidden) {
@@ -627,7 +608,6 @@ fn reserved_rows_hold(rows: List[store.Change], id: u32) -> bool {
     false
 }
 
-// A run of 16 secret or seed fill bytes.
 fn reserved_fill_run(raw: Bytes) -> bool {
     let mut secret = 0u64
     let mut seed = 0u64

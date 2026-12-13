@@ -29,7 +29,6 @@ type StoredSignal =
 
 type ParkRequest = TimerRequest(u64) | PromiseRequest(Option[u64])
 
-// Input codec for the atomic evolution of the named signal table.
 type Signal: codec + send {
     due: Option[u64],
     trigger: Option[triggers.Id],
@@ -201,7 +200,6 @@ fn named(prefix: String, suffix: String) -> String {
     take name
 }
 
-/// Each declaration owns its ParkId namespace. Route its wake entry to these tables.
 pub fn declare_tables[S: codec](
     mut d: store.Declare,
     name: String,
@@ -228,7 +226,6 @@ pub fn declare_tables[S: codec](
     ))
 }
 
-/// Gives a migration the typed state table independently of pending wake arguments.
 pub fn state_table[S](tables: Tables[S]) -> store.Table[ParkId, S] {
     clone(tables.states)
 }
@@ -319,7 +316,6 @@ fn inline_timer_coords(id: ParkId) -> (u64, u64) {
     (id.number >> INLINE_VERSION_SHIFT, (id.number >> 1u64) & INLINE_INDEX_MASK)
 }
 
-// The compact states collection and ParkId identify the state that still needs a wake after rollback.
 fn arm_wake_key[S](
     mut tx: store.Tx,
     tables: Tables[S],
@@ -431,7 +427,6 @@ fn drop_signal[S](mut tx: store.Tx, tables: Tables[S], id: ParkId) -> Result[(),
     Ok(())
 }
 
-/// Claims the state inside the wake transaction. A duplicate or early wake changes nothing.
 pub fn take_wake[S: send](
     mut tx: store.Tx,
     tables: Tables[S],
@@ -484,7 +479,6 @@ pub fn take_wake[S: send](
     ))
 }
 
-/// Suppresses a wake and discards its state. Returns whether the park was open.
 pub fn cancel[S](mut tx: store.Tx, tables: Tables[S], id: ParkId) -> Result[bool, Error] {
     let Some(raw) = store.fetch(tx, tables.signals, id) ?=> Store else {
         if !is_inline_timer(id) {

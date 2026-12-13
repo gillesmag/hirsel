@@ -1,8 +1,3 @@
-// Replays the Runner corpus (client-corpus.json) into the TypeScript client. Every expected
-// value is the manifest's: the probe took the Cut digests and reply values from the Store
-// (client-corpus.hirsel). The client's own stream and subscription numbers are mapped onto
-// the recorded ones, so this witness checks meaning. A port of the step kernel checks the
-// recorded bytes directly.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
@@ -10,13 +5,11 @@ import {readFile} from 'node:fs/promises';
 const hex = bytes => Buffer.from(bytes).toString('hex');
 const unhex = text => Uint8Array.from(Buffer.from(text,'hex'));
 const field = (hash, bytes) => { const n=Buffer.alloc(4); n.writeUInt32BE(bytes.length); hash.update(n); hash.update(bytes); };
-// The Cut digest of an image: its rows in key order, each key and value length-prefixed.
 function cut(rows) {
   const hash=createHash('sha256');
   for(const row of [...rows].sort((a,b)=>Buffer.compare(a.key,b.key))) { field(hash,row.key); field(hash,row.value.value); }
   return hash.digest('hex');
 }
-// The current TypeScript client cannot send a position of its own choosing.
 export const unsupported = {
   positions_across_reconnect: 'the case resends chosen positions; the client API owns positions',
 };
@@ -99,7 +92,6 @@ async function roomFull({setup,ready,want,caller,bytes,settle,codec}) {
     assert.deepEqual(seen,[{tag:reason}],reason);
     assert.equal(messages.length,0,`${reason} delivers no message`);
     assert.equal(room.full,true,reason);
-    // Trailing 49-byte old roster trailer must refuse decode before any callback fires.
     const hBad=await setup(undefined,{wants:[roomWant],kinds:['room']});
     await ready(hBad);
     const badCallbacks=[];
@@ -120,7 +112,6 @@ async function roomFull({setup,ready,want,caller,bytes,settle,codec}) {
     assert.deepEqual(badCallbacks,[],`${reason} trailing bytes must refuse before callbacks`);
     assert.equal(hBad.client.state,'Incompatible',`${reason} trailing bytes end Incompatible`);
   }
-  // Complete and subsequent Delta retain both snapshot values and message order.
   const hOrder=await setup(undefined,{wants:[roomWant],kinds:['room']});
   await ready(hOrder);
   const heard=[];
@@ -169,7 +160,6 @@ async function roomPlayout({setup,ready,want,caller,bytes,settle}) {
         const [tick,us]=test.arrivals[pos++];
         arrivalUs=us;
         await emit({tag:'Delta',values:[sub,update({states:[[1,{tag:'Some',value:state.encode({tick,value:255-tick})}]]})]});
-        // Playout observes a replaced state only if it was read; an unread one is never decoded.
         assert.equal(room.peers().get(1).state.tick,tick);
       }
       const sample=room.sample(1,now);
@@ -232,7 +222,6 @@ export function corpusLaws({tap,setup,ready,settle,streamKey,codec,corpus,caller
       const [length,item]=start.values;
       assert.equal(length,item.arg.length);
       const record={};
-      // The recorded calls overlap, so each takes its own queue.
       const pending=p.h.client.call(wants[item.slot],item.arg,x=>x,{queue:item.stream.n+':'+item.p});
       const stop=p.h.client.observe(unit=>{
         if(unit.tag==='Room'||unit.tag==='Latest')return;
@@ -264,7 +253,6 @@ export function corpusLaws({tap,setup,ready,settle,streamKey,codec,corpus,caller
       assert.deepEqual(p.h.server.sent.at(-1),{tag:'Unsubscribe',value:entry.id},'the Unsubscribe names the live instance');
     } else assert.fail('the corpus sends only Call, Subscribe and Unsubscribe');
   }
-  // Runner's frame with the recorded stream and subscription numbers replaced by the client's.
   function translate(p, frame) {
     const replies=rows=>rows.map(row=>{
       const record=p.calls.get(row.stream.n+':'+row.p);
@@ -304,7 +292,6 @@ export function corpusLaws({tap,setup,ready,settle,streamKey,codec,corpus,caller
     p.h.server.check();
     const slice=p.log.slice(start);
     if(run.length>1) {
-      // Neighbouring reply-only frames.
       const all={fates:run.flatMap(step=>step.fates.map(fate=>({...fate,version:step.version})))}, rows=frames.flatMap(f=>f.values[4]);
       fates(p,all,{tag:'Batch',values:[0n, {tag:'Holder'}, 0n,[],rows,[]]},slice);
       if(observed)assert.deepEqual(slice.filter(e=>e.tag==='version').map(e=>e.version),run.map(step=>BigInt(step.version)),
@@ -341,11 +328,6 @@ export function corpusLaws({tap,setup,ready,settle,streamKey,codec,corpus,caller
       entry.live=false;
     }
   }
-  // Bug: the Tap build changes what the client publishes, or its recording cannot rebuild what the
-  // client showed. The first is caught by running the corpus assertions above on the tapped client,
-  // with a ring of 8 entries so every case overflows it. For the second, the recording's checkpoint
-  // and suffix replay to the images the live readers hold, which the corpus checked against the
-  // Store's Cut digests.
   function projection(p) {
     const verdict=tap.replay(p.h.tap.recording());
     assert.equal(verdict.tag,'Complete','a payload recording replays from its checkpoint after ring overflow');
@@ -480,10 +462,6 @@ export function corpusLaws({tap,setup,ready,settle,streamKey,codec,corpus,caller
     }
     h.server.check();
   };
-  // Bug: a client that publishes the valid part of a unit it then rejects. The peers here are
-  // scripted, not Runner: Runner never sends these frames. A valid first group followed by a
-  // Delta for a handle that holds no image publishes nothing of the unit: no content, no
-  // version and no Fate.
   out.corpus_malformed_peers=async()=>{
     const good=corpus.cases.find(test=>test.name==='ordered_units').steps;
     for(const shape of ['delta_without_value', 'delta_with_value']) {
@@ -500,7 +478,6 @@ export function corpusLaws({tap,setup,ready,settle,streamKey,codec,corpus,caller
       const frame={tag:'Batch',values:[version, {tag:'Holder'}, 0n,[groups[0],lateDelta],outcomes,[],update.values[6],{tag:'None'}]};
       const start=p.log.length;
       p.h.server.emit(p.socket(),frame); await settle();
-      // The protocol error ends the session, which invalidates the image. Nothing else is published.
       assert.deepEqual(p.log.slice(start).filter(e=>e.tag!=='write' && !(e.tag==='change' && e.invalidated)).map(e=>e.tag),[],
         `${shape}: zero partial publication`);
       assert.notEqual(first.handle.rows(0).tag,'Ready',`${shape}: the image keeps no part of the rejected unit`);
@@ -512,7 +489,6 @@ export function corpusLaws({tap,setup,ready,settle,streamKey,codec,corpus,caller
     const part={tag:'Waiting',values:[0,{tag:'RoomSeats'}]};
     const frame={tag:'Live',value:[part]}, raw=codec.encode(frame);
     assert.deepEqual(codec.decode(raw),frame);
-    // Live tag and part count precede the Part u32 variant tag.
     const words=new DataView(raw.buffer,raw.byteOffset,raw.byteLength);
     assert.equal(words.getUint32(8,true),0);
     words.setUint32(8,3,true);
@@ -629,8 +605,6 @@ export function corpusLaws({tap,setup,ready,settle,streamKey,codec,corpus,caller
     await settle();
     first.client.reconnect();
     await settle();
-    // CLIENT-SPEC §6 "Caller": the session goes on with the new Caller, and the old Caller's intent
-    // stays in storage untouched, unsent and unexposed.
     assert.equal(first.client.state,'Ready');
     assert.equal(first.server.calls.length,3,'the old Caller\'s pending call is never sent by the new Caller');
     await changed;

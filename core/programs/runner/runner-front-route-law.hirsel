@@ -1,6 +1,3 @@
-// Laws for the Front's place routes (docs/spec/launch.md "Place routes"). Each law plays
-// the Places by speaking their Front streams, and a client that connects only to the
-// first group's listener.
 type RouteLawPlace {
     address: Addr,
     control: Option[FrontControl],
@@ -76,8 +73,6 @@ fn route_law_stopped() -> Bytes {
     )
 }
 
-// Exercise the supervised Attach wire at the directory boundary for every
-// local route event, including reader withdrawal, loss, moves and hints.
 fn route_law_attachment(
     directory: FrontDirectory,
     origin: u64,
@@ -112,7 +107,6 @@ fn supervised_attach_refuses_invalid_roles(tasks: Tasks) -> Result[(), ()] waits
     Ok(())
 }
 
-// Start one Place's Front and publish its routes, which registers its key.
 fn route_law_start(
     n: Net,
     c: Clock,
@@ -148,7 +142,6 @@ fn route_law_start_config(
     let mut table: List[(String, String)] = list.new()
     list.push(mut table, ("GET", "/hirsel"))
     list.push(mut table, ("GET", "/hirsel/status"))
-    // App routes: an SSE stream and a keyed operation.
     list.push(mut table, ("GET", "/events"))
     list.push(mut table, ("POST", "/ops/{key}"))
     swap_law_send(mut output, Routes(take table))
@@ -161,7 +154,6 @@ fn route_law_start_config(
     )
 }
 
-// Start one Place's Front and prove its loop serves, so its key is registered.
 fn route_law_place(
     n: Net,
     c: Clock,
@@ -181,7 +173,6 @@ fn route_law_place(
     take place
 }
 
-// The host is asked about `key` and answers `finding`.
 fn route_law_asked(
     c: Clock,
     asked: Receiver[Bytes],
@@ -200,7 +191,6 @@ fn route_law_asked(
     true
 }
 
-// The Place's stream ends, as when its process dies, and its Front loop with it.
 fn route_law_crash(take place: RouteLawPlace) waits {
     let RouteLawPlace(input: take input, output: take output, group: take group, ..) = take place
     let _ = take input
@@ -239,7 +229,6 @@ fn route_law_read(mut place: RouteLawPlace, session: u64, count: u64) -> Bytes w
     take got
 }
 
-// The Place receives the exchange and reads exactly `head`.
 fn route_law_opened(mut place: RouteLawPlace, head: Bytes) -> u64 waits {
     let Open(session, ..) = swap_law_receive(mut place.input) else {
         fail("the Place missed the exchange")
@@ -338,7 +327,6 @@ fn front_reaches_two_places_by_key_through_one_origin(
     let (take source, take sink) = net.split(take client)
     let mut from = take source
     let mut to = take sink
-    // Plain HTTP reaches the first Place, which sees the request without the prefix.
     route_law_send(mut to, b"GET /place/left/hirsel/status?since=4 HTTP/1.1\r\nHost: test\r\n\r\n")
     let Open(
         session: first,
@@ -360,7 +348,6 @@ fn front_reaches_two_places_by_key_through_one_origin(
         return Error(3u64)
     }
     swap_law_send(mut left.output, Reusable(first))
-    // The same connection then upgrades to the second Place.
     route_law_send(
         mut to,
         b"GET /place/right.2/hirsel HTTP/1.1\r\nHost: test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n",
@@ -391,8 +378,6 @@ fn front_reaches_two_places_by_key_through_one_origin(
     if !route_law_got(mut from, b"\x81\x02hi") {
         return Error(8u64)
     }
-    // An app SSE route below the key reaches the Place's app routes without the prefix,
-    // and each event the Place writes reaches the client.
     let events = result.unwrap(host.connect(n, lobby.address, Never))
     let (take events_source, take events_sink) = net.split(take events)
     let mut stream_from = take events_source
@@ -430,7 +415,6 @@ fn front_reaches_two_places_by_key_through_one_origin(
             return Error(14u64)
         }
     }
-    // A keyed operation below the key reaches the Place with its key segment and body.
     let keyed = result.unwrap(host.connect(n, lobby.address, Never))
     let (take keyed_source, take keyed_sink) = net.split(take keyed)
     let mut op_from = take keyed_source
@@ -458,14 +442,12 @@ fn front_reaches_two_places_by_key_through_one_origin(
     if !route_law_got(mut op_from, route_law_inert_ok()) {
         return Error(17u64)
     }
-    // A key nobody registered, a key with nothing below it, and the bare reserved path.
     for missing in [b"/place/nobody/hirsel", b"/place/nobody/events", b"/place/left", b"/place"] {
         let mut reply = swap_law_request(n, lobby.address, missing)
         if !route_law_got(mut reply, route_law_unknown()) || !route_law_ended(mut reply) {
             return Error(9u64)
         }
     }
-    // The origin's own Place received none of these exchanges.
     let mut probe = swap_law_request(n, lobby.address, b"/hirsel/status")
     let Open(uri: own, route_key: Some(1u64), ..) = swap_law_receive(mut lobby.input) else {
         return Error(10u64)
@@ -473,8 +455,6 @@ fn front_reaches_two_places_by_key_through_one_origin(
     if own != b"/hirsel/status" {
         return Error(11u64)
     }
-    // Loss of the origin Place ends its own exchange. The other Place still owns
-    // the upgraded exchange on the same listener.
     let RouteLawPlace(input: take input, output: take output, group: take origin, ..) = take lobby
     drop(take input)
     drop(take output)
@@ -493,7 +473,6 @@ fn front_reaches_two_places_by_key_through_one_origin(
     Ok(())
 }
 
-// A keyed request on the reader group's own listener follows ordinary routing.
 @test
 fn outside_reader_address_reaches_registered_reader(
     n: Net,
@@ -540,17 +519,6 @@ fn outside_reader_address_reaches_registered_reader(
     Ok(())
 }
 
-// The client's one permitted outcome for a route change at a point of its exchange. The
-// key resolves when the head is complete, and the exchange stays with that registrant:
-// 0 served by the first registrant, 1 served by the next one, 2 refused as stopped,
-// 3 closed with the named code.
-// Events: 0 the first registrant is withdrawn, 1 it crashes, 2 another registers under
-// its key, 3 it crashes and another registers under its key, 4 a reader registers under
-// its key. In events 5 to 7 the first registrant is the key's reader and the key has a
-// holder: 5 the reader is behind and withdraws, 6 the reader is lost, 7 the holder moves
-// to another host. The next registrant of 5 and 6 is that holder, and of 7 the moved one.
-// Points: 0 before the head is complete, 1 head delivered and unanswered, 2 upgraded
-// and open, 3 inside a request body.
 fn route_law_outcome(change: u64, point: u64) -> u64 {
     let table = [
         [2u64, 0u64, 0u64, 0u64],
@@ -565,7 +533,6 @@ fn route_law_outcome(change: u64, point: u64) -> u64 {
     table[change][point]
 }
 
-// A later session exchange reaches `place`, which has seen no other exchange under the key.
 fn route_law_later(n: Net, lobby: Addr, mut place: RouteLawPlace) -> bool waits {
     let _later = swap_law_request(n, lobby, b"/place/room/hirsel/status")
     let Open(
@@ -579,7 +546,6 @@ fn route_law_later(n: Net, lobby: Addr, mut place: RouteLawPlace) -> bool waits 
     target == b"/hirsel/status"
 }
 
-// The serving Place answers the exchange from `point` and the client receives it.
 fn route_law_served(
     mut place: RouteLawPlace,
     mut from: ReadHalf,
@@ -615,7 +581,6 @@ fn route_law_case(
     change: u64,
     point: u64,
 ) -> Result[(), u64] waits {
-    // The host has `room` registered and does not wake it.
     let (seek, asked): (Sender[Bytes], Receiver[Bytes]) = channel.new(4u64)
     let (
         take directory,
@@ -623,7 +588,6 @@ fn route_law_case(
     ) = result
         .unwrap(front_directory(tasks, Some(PlaceSeek(asks: take seek, waiters: WAKE_WAITERS))))
     let lobby = route_law_place(n, c, tasks, directory, 1u64, None, HolderRoute)
-    // From event 5 the exchange starts on the key's reader, in front of its holder.
     let reads = change >= 5u64
     let mut home: Option[RouteLawPlace] = None
     if reads {
@@ -740,7 +704,6 @@ fn route_law_case(
     let outcome = route_law_outcome(change, point)
     if point == 0u64 {
         route_law_send(mut to, b"\r\n")
-        // The head completes with no live registrant only after a withdrawal or a crash.
         if outcome == 2u64 && !route_law_asked(c, asked, directory, b"room", FoundStopped) {
             return Error(6u64)
         }
@@ -766,8 +729,6 @@ fn route_law_case(
     if !held {
         return Error(2u64)
     }
-    // A later session reaches only the key's current reader, else its holder, and that
-    // registrant has seen no other exchange under the key.
     let reached = if change == 7u64 {
         match first {
             Some(mut place) => route_law_later(n, lobby.address, mut place),
@@ -802,7 +763,6 @@ fn route_law_case(
     Ok(())
 }
 
-// A law drives a Front group as a task of its own unit, over the link a Front Unit uses.
 fn local_front_link() -> (FrontLink, FrontLink) {
     let (to_a, take in_a) = result.unwrap(front_link_inbox(1048576u64))
     let (to_b, take in_b) = result.unwrap(front_link_inbox(1048576u64))
@@ -846,7 +806,6 @@ fn route_law_link(
     (take place_side, take running)
 }
 
-// The reader's session opens the holder leg and presents the original credential.
 fn route_law_write_leg(n: Net, c: Clock, tasks: Tasks, role: RouteRole) -> Result[(), u64] waits {
     let (take directory, take serving) = result.unwrap(front_directory(tasks, None))
     let mut holder = route_law_place(
@@ -1068,10 +1027,6 @@ fn front_reader_write_leg_preserves_credential(
     Ok(())
 }
 
-// Challenge events: 4 a challenge is registered under the token, 5 it is registered and
-// then cleared. Points: 0 before the request, 1 after the head began and before it is
-// complete. The token resolves when the head is complete, so a client gets the key
-// authorisation after a registration and 404 after a clear, and the connection closes.
 fn route_law_challenge(
     n: Net,
     c: Clock,
@@ -1143,11 +1098,6 @@ fn front_route_events_serve_refuse_or_close_by_name(
     Ok(())
 }
 
-// The host's answer about a key with no live registrant (launch.md "Place routes"). The
-// directory holds only live Places: once a Place's group ends, its key is asked about
-// again, and a removed or retiring Place answers 404 like a key never registered.
-// Created and cold: the host wakes the Place, and the exchange that asked is served once it
-// registers, below its key, at an app route. Unwakeable: 503. Gone: 404, never 503.
 @test
 fn front_place_route_asks_the_host_for_a_key_with_no_live_place(
     n: Net,
@@ -1161,7 +1111,6 @@ fn front_place_route_asks_the_host_for_a_key_with_no_live_place(
     ) = result
         .unwrap(front_directory(tasks, Some(PlaceSeek(asks: take seek, waiters: WAKE_WAITERS))))
     let lobby = route_law_place(n, c, tasks, directory, 1u64, None, HolderRoute)
-    // Created by ensure, then a cold wake: the host wakes the Place, which registers.
     let client = result.unwrap(host.connect(n, lobby.address, Never))
     let (take source, take sink) = net.split(take client)
     let mut from = take source
@@ -1187,7 +1136,6 @@ fn front_place_route_asks_the_host_for_a_key_with_no_live_place(
     if !route_law_got(mut from, route_law_inert_ok()) {
         return Error(4u64)
     }
-    // While it serves, the key resolves without the host.
     let mut live = swap_law_request(n, lobby.address, b"/place/cold/hirsel/status")
     let Open(session, route_key: Some(1u64), ..) = swap_law_receive(mut cold.input) else {
         return Error(5u64)
@@ -1207,8 +1155,6 @@ fn front_place_route_asks_the_host_for_a_key_with_no_live_place(
     if let Error(Empty) = channel.try_receive(asked) {} else {
         return Error(12u64)
     }
-    // Retiring, then gone: the Place's group ends and the directory forgets the key, so
-    // the host is asked again and answers that no Place is registered under it.
     route_law_crash(take cold)
     for missing in [b"/place/cold/hirsel", b"/place/cold/events"] {
         let mut reply = swap_law_request(n, lobby.address, missing)
@@ -1219,7 +1165,6 @@ fn front_place_route_asks_the_host_for_a_key_with_no_live_place(
             return Error(7u64)
         }
     }
-    // A registered Place the host does not wake: 503.
     let mut stopped = swap_law_request(n, lobby.address, b"/place/held/hirsel")
     if !route_law_asked(c, asked, directory, b"held", FoundStopped) {
         return Error(8u64)
@@ -1233,11 +1178,6 @@ fn front_place_route_asks_the_host_for_a_key_with_no_live_place(
     Ok(())
 }
 
-/// bug: a wake storm on one cold child holds exchanges without bound.
-/// oracle: launch.md "Place routes" and SPEC 9424 §11.9: with `host.wake.waiters` 2 and a key
-/// the host answers `FoundWaking`, the third exchange is answered 503 with `Retry-After: 1`
-/// at once, well inside the 30 s handler wait it would otherwise hold for, while the first
-/// two are still held; both are served when the key registers.
 @test
 fn wake_waiters_for_one_key_are_bounded(n: Net, c: Clock, tasks: Tasks) -> Result[(), u64] waits {
     let (seek, asked): (Sender[Bytes], Receiver[Bytes]) = channel.new(4u64)
@@ -1286,9 +1226,6 @@ fn wake_waiters_for_one_key_are_bounded(n: Net, c: Clock, tasks: Tasks) -> Resul
     Ok(())
 }
 
-// A keyed group whose Place is real, as a class child's is: the law relays the group's
-// Front stream byte for byte to that Place's own listener. `route_law_carry` owns the
-// stream's output and sends what the other two hand it.
 fn route_law_carry(take job: (FrontOutput, Receiver[FrontOut])) waits {
     let (take sink, take outs) = take job
     let mut output = take sink
@@ -1313,7 +1250,6 @@ fn route_law_frames(outs: Sender[FrontOut], session: u64, data: Bytes) waits {
     let _ = channel.send(outs, Frames(take spans, clone(data)))
 }
 
-// The Place's bytes go back as Frames, and the exchange is Upgraded after its 101 head.
 fn route_law_back(take job: (ReadHalf, u64, Sender[FrontOut])) waits {
     let (take source, session, take outs) = take job
     let mut input = take source
@@ -1350,8 +1286,6 @@ type RouteLawRelay: send {
     tasks: Tasks,
 }
 
-// Each exchange the group opens dials the Place, and its request bytes go there. Credit
-// fits a link frame and is granted again only once the last grant is spent.
 fn route_law_relay(take job: RouteLawRelay) waits {
     let RouteLawRelay(input: take source, outs: take outs, net: n, child, tasks) = take job
     let mut input = take source
@@ -1387,21 +1321,12 @@ fn route_law_relay(take job: RouteLawRelay) waits {
             _ => (),
         }
     }
-    // The Place sees its connection end and closes it, which ends `back`.
     let _ = take toward
     if let Some(take returning) = take back {
         let _ = task.join(take returning)
     }
 }
 
-/// bug: a wire client cannot reach a Place through a Front by key: `wire_client.route`
-/// refuses `/place/<key>/hirsel` (a class child's `Reach.base`), or upgrades `/hirsel`
-/// on the Front's origin and reaches the origin's own Place.
-/// oracle: RUNNER-SPEC "Routes" and launch.md "Place routes": the route of
-/// `http://<lobby>/place/child/hirsel` (a plain Hub's `Reach.base`) upgrades that path on the
-/// lobby's Front, which hands it to the group under `child`, whose real Place answers Hello
-/// and one compute call with its argument 7. A path below the key other than `hirsel`, and a
-/// key of two segments, are `InvalidUrl`.
 @test
 fn wire_route_reaches_a_keyed_place_through_the_front(
     n: Net,
@@ -1613,7 +1538,6 @@ fn front_dynamic_gzip_round_trip(
     Ok(())
 }
 
-// Save each actual client stream for an independent gzip -d comparison via --test-outputs.
 fn front_gzip_law_check(body: Bytes, compressed: Bytes, out: Stdout) -> Result[(), String] waits {
     let mut got: Bytes = list.new()
     result.unwrap(std.flate.decode(mut got, Gzip(), compressed, list.len(body)))
@@ -1924,13 +1848,11 @@ fn front_listener_full_returns_empty_503(
     Ok(())
 }
 
-// A Place seek with the default waiter bound, and the receiver of its asks.
 fn law_seek(depth: u64) -> (PlaceSeek, Receiver[Bytes]) {
     let (asks, seek_rx): (Sender[Bytes], Receiver[Bytes]) = channel.new(depth)
     (PlaceSeek(asks: take asks, waiters: WAKE_WAITERS), take seek_rx)
 }
 
-// Burst one read credit per routed socket before the listening group next runs.
 @test
 fn supervised_front_holds_one_relay_order_per_socket() -> Result[(), String] {
     let (take control, take commands) = ingress_group_control(1000u64)

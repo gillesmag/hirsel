@@ -21,7 +21,6 @@ type EdgeNamesJob: send {
     random: Random,
 }
 
-// The rows feed never retries a refusal sooner, nor waits longer between retries, than these.
 const EDGE_RETRY_FIRST_NS: u64 = 250000000u64
 
 const EDGE_RETRY_MAX_NS: u64 = 8000000000u64
@@ -46,7 +45,6 @@ fn edge_refusals_equal(a: List[EdgeRowRefused], b: List[EdgeRowRefused]) -> bool
     true
 }
 
-// Send the refused set when an answer or a retry changed it. False when the ingress is gone.
 fn report_edge_refusals(
     events: Sender[IngressEvent],
     before: List[EdgeRowRefused],
@@ -62,9 +60,6 @@ fn report_edge_refusals(
     }
 }
 
-/// Apply one rows answer at certificate Place version `version` and report it: the refused set
-/// when it changed, then `IngressRowsReady` after the first answer. False when the ingress is
-/// gone.
 fn edge_rows_answer(
     edge: Edge,
     directory: FrontDirectory,
@@ -129,8 +124,6 @@ fn edge_rows_session(
             Ok(None) => (),
             Error(_) => return observed,
         }
-        // An Unproven refusal is proven again on the feed's own tick, doubling from 250 ms to
-        // 8 s while it stays refused; an answer carrying other bytes replaces it sooner.
         if !edge_refusals_retry(held) {
             retry_ns = 0u64
             retry_at = EDGE_NEVER

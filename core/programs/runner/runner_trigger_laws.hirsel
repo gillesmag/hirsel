@@ -8,7 +8,6 @@ fn law_trigger_model(tasks: Tasks, seed_grant: Env) -> Result[(), ()] waits {
     Ok(())
 }
 
-// G3: the query runs at the base, and its whole result goes in one owe naming it complete.
 fn at_base[G: send, H: shareable + inert + send](
     mut b: Board[G, H],
     who: u64,
@@ -32,8 +31,6 @@ fn at_base[G: send, H: shareable + inert + send](
     )
 }
 
-// The in-file laws' sessions: session `who` is bound to its own Caller, as a session without
-// a binding is to its fresh anonymous one (issuer 1).
 fn law_caller(who: u64) -> Caller {
     let mut subject: Bytes = list.new()
     std.codec.put_u64(mut subject, who)
@@ -50,12 +47,6 @@ fn trigger_woken(from: Receiver[HeadInput]) -> List[u64] {
     take woken
 }
 
-// The head's trigger timer for an At(T) trigger armed one hour ahead. Monotonic and
-// wall time walk forward together, stopping at every deadline the clock reports, and
-// the head's re-arm after each early wake is replayed. The arm time plus the hour is
-// the oracle: the timer wakes the head never before T and once at T (0 wakeups in the
-// hour; the 1000 ms polling cap gave 3,600). A wall clock set back after arming must
-// not wake it early either.
 pub fn law_trigger_timer_wall_wait(tasks: Tasks) -> bool waits {
     let armed_ms = 1700000000000u64
     let hour_ms = 3600000u64
@@ -150,8 +141,6 @@ fn trigger_law_config(take entries: triggers.Entries) -> TriggerConfig {
     TriggerConfig(entries: take entries, author: store.Caller(issuer: 0u8, subject: list.new()))
 }
 
-// The law's attempt mint, served by a grant task the law starts beside the
-// drive and keeps: dropping a PlaceGrants cancels its worker.
 fn trigger_law_mints() -> Grants[TriggerContext, TriggerLawTables, ()] {
     Grants(
         attempt: Some(Mint(
@@ -348,10 +337,6 @@ fn trigger_law_invoked(outcome: Option[triggers.Terminal], expected: Result[u64,
     }
 }
 
-// ENDSTATE Triggers T1/T2 and Transact. A later-due row is written first,
-// followed by AfterCommit, a typed error and a fault. The clock crosses T
-// while the store is closed. The fault and error write a digit before failing,
-// so only the successful runs may publish. The error must settle, the fault must stay armed.
 pub fn journal_law_trigger_transact(
     d: Dir,
     c: Clock,
@@ -543,10 +528,6 @@ fn trigger_law_effect(db: store.Db, h: TriggerLawTables) -> Option[u64] waits {
     result.unwrap(store.get(result.unwrap(store.reader(db)), store.snapshot(db), h.effects, 0u64))
 }
 
-// `run_due_triggers` runs exactly the rows a transaction wrote, once each. A transaction that
-// wrote no trigger row calls no target; a row that settled is not run again by a later pass.
-// A helper that called targets without a row, or that skipped `finish_transact`, moves the
-// effect digit past 1.
 pub fn journal_law_run_due_once(
     d: Dir,
     c: Clock,
@@ -645,14 +626,6 @@ pub fn journal_law_run_due_once(
     none_ran && once && settled && recorded
 }
 
-// Item 1 (RUNNER-SPEC "Running due triggers in a law"): one plain transact row (digit 1) and
-// one granted row (digit 7), written in that order by one transaction and both due at once.
-// `run_due_triggers` settles both, in due order, through the head's code: the plain row
-// returns 1 and the granted body, attempt 1, makes its fenced call with digit 7, so the
-// effect is 1 * 10 + 7 = 17 and the granted row records `Returned` of its attempt number 1,
-// as journal_law_trigger_granted's head run records its attempt's. Wrong implementation:
-// a granted row refuses the pass (`Missing("granted trigger")`) or is skipped, so the count
-// is not 2 and the effect stays 1.
 pub fn journal_law_run_due_granted(
     d: Dir,
     c: Clock,
@@ -764,9 +737,6 @@ fn journal_test_run_due_once(
     }
 }
 
-// G2: a trigger names a `transact_via_recovered` entry through `triggers.transact_via`. The
-// adapter hands `trigger_via_app` the configured author's subject byte, and the body writes
-// `base + digit` to effect 0 and that byte to effect 1, where `base` is the descriptor's.
 type TriggerVia: shareable + send {
     body: StaticFn[fn(mut store.Tx, TriggerLawTables, u64, take u64, u64) -> Result[u64, u64]],
     base: u64
@@ -814,8 +784,6 @@ fn trigger_via_places(
     )
 }
 
-// The armed row runs the via entry once, with the descriptor's base (500) and the configured
-// author's subject byte (7): effect 0 is 501 and effect 1 is 7.
 pub fn journal_law_trigger_via(
     d: Dir,
     c: Clock,
@@ -932,15 +900,10 @@ fn trigger_law_granted_body(
     }
 }
 
-// A journaled commit adds in-flight bytes until the Store takes its acknowledgement.
 fn trigger_law_synced_next(db: store.Db, before: u64) -> bool {
     store.main_commit_version(db) == before + 1u64 && store.accounts(db).frames == 0u64
 }
 
-// ENDSTATE granted Start/End and steps law 7. After the start is durable,
-// close before a body can write. Reopen and run attempt 2, then try the old
-// attempt's write during attempt 2. The first attempt must have changed no row,
-// the late write must be refused, and exactly one terminal outcome must remain.
 pub fn journal_law_trigger_granted(
     d: Dir,
     c: Clock,
@@ -977,8 +940,6 @@ pub fn journal_law_trigger_granted(
     if !result.unwrap(advance_triggers(mut running_head)) {
         return false
     }
-    // The body is waiting at its first boundary. Close without answering it
-    // and leave its durable start as the last write.
     let pending = result.unwrap(channel.receive(first_inbox))
     let TriggerMessage(first_request) = view pending else {
         return false
@@ -1084,10 +1045,6 @@ fn trigger_law_snap[G: send, H: shareable + inert + send](
     result.unwrap(channel.receive(from))
 }
 
-// RUNNER-SPEC L47. The arming transaction writes row 9 = 4242. Attempt 1 is
-// cut at its first boundary; after reopen, attempt 2 waits at its boundary.
-// The oracle is the row the test wrote and the attempt numbers it observed:
-// attempt 1's Snap is refused, attempt 2's snapshot holds row 9.
 pub fn journal_law_trigger_snapshot(
     d: Dir,
     c: Clock,
@@ -1272,7 +1229,6 @@ fn trigger_scan_report(d: Dir) -> TriggerReport waits {
     result.unwrap(std.codec.decode(codec, raw))
 }
 
-// The activation rewrites PREPARED carries, or None when prepare wrote none.
 fn trigger_scan_prepared(d: Dir) -> Option[u64] waits {
     let mut prepared: Bytes = list.new()
     if let Error(_) = std.file.read(d, mut prepared, "PREPARED") {
@@ -1281,7 +1237,6 @@ fn trigger_scan_prepared(d: Dir) -> Option[u64] waits {
     Some(store.prepared_rewrites(result.unwrap(store.validate_prepared(d))))
 }
 
-// L40. Use the real export and prepare writer against a recorded OLD revision.
 @test
 fn trigger_scan_classes(
     d: Dir,
@@ -1327,7 +1282,6 @@ fn trigger_scan_image(
     let new_n_place = n_place
     let old_reg = result.unwrap(placed(trigger_scan_law_old, n_place))
     let mut exported: List[Exported] = clone(old_reg.t.exported)
-    // Model an older body at the same path and schema, as recorded by OLD.
     if !same_image {
         exported[0u64].revision = trigger_scan_law_bytes(32u64, 3u8)
     }
@@ -1684,8 +1638,6 @@ fn trigger_scan_image(
     Ok(())
 }
 
-// ENDSTATE steps law 7. A committed request reaches the waiting body at its
-// boundary. Its ordinary return cannot replace the Cancelled terminal outcome.
 pub fn journal_law_trigger_cancel(
     d: Dir,
     c: Clock,

@@ -1,11 +1,5 @@
-// Module runner (Remote Place-data route producer): wires `FrontDirectory`'s `RemoteRoute`
-// arm strictly to a verified `hirsel-place-data/1` reliable data binding. Until a reliable
-// binding exists, no `RemoteRoute` is advertised in the directory. A remote leg never carries
-// a local `PlaceCaller` stamp or `Ingress` origin, and `Denied` never falls back.
-/// Dedicated mutually-pinned reliable QUIC ALPN for Place data streams.
 pub const PLACE_DATA_ALPN: String = "hirsel-place-data/1"
 
-/// Verified reliable Place-data binding required before advertising `RemoteRoute(node)`.
 pub type RemoteHolderBinding: codec + key + send {
     alpn: String,
     node: u64,
@@ -16,8 +10,6 @@ pub type RemoteHolderBinding: codec + key + send {
     authority: Bytes,
 }
 
-/// Refusal reasons for remote Place-data route admission and leg open.
-/// `Denied` is terminal and never falls back to another carrier or public session.
 pub type RemoteRouteRefusal: codec + key + send =
     InvalidKey
     | WrongProtocol
@@ -30,14 +22,11 @@ pub type RemoteRouteRefusal: codec + key + send =
     | Busy
     | SessionReset(u64)
 
-/// Carrier choice for a remote Place target when deciding whether to use a reliable binding.
 pub type RemoteLegDecision: codec + key + send =
     UseRemoteBinding(RemoteHolderBinding)
     | UsePublicSession
     | RefuseRemote(RemoteRouteRefusal)
 
-/// Validate that a `RemoteHolderBinding` specifies `hirsel-place-data/1` (never `hirsel-fleet-5`),
-/// a live incarnation, a valid durable tenure `(epoch, 16-byte holder)`, and explicit route authority.
 pub fn validate_remote_binding(binding: RemoteHolderBinding) -> Result[(), RemoteRouteRefusal] {
     if binding.alpn != PLACE_DATA_ALPN {
         return Error(WrongProtocol)
@@ -54,9 +43,6 @@ pub fn validate_remote_binding(binding: RemoteHolderBinding) -> Result[(), Remot
     Ok(())
 }
 
-/// Choose how to open a remote target. Until a reliable `hirsel-place-data/1` binding exists,
-/// use an independently authorized public session only when that was the original designation,
-/// otherwise refuse. Never shim streams over lossy datagrams.
 pub fn select_remote_leg(
     take binding: Option[RemoteHolderBinding],
     public_authorized: bool,
@@ -74,8 +60,6 @@ pub fn select_remote_leg(
     }
 }
 
-/// Terminal refusal handler for remote opens: `Denied` (and any refusal on an attempted
-/// remote open) never falls back to a public session or datagram shim.
 pub fn after_remote_refusal(
     why: RemoteRouteRefusal,
     _public_authorized: bool,
@@ -83,7 +67,6 @@ pub fn after_remote_refusal(
     RefuseRemote(why)
 }
 
-/// One write-leg open routed through `FrontDirectory` to a registered `RemoteRoute` producer.
 pub type RemoteWriteLeg: send {
     key: Bytes,
     binding: RemoteHolderBinding,
@@ -92,7 +75,6 @@ pub type RemoteWriteLeg: send {
     accept: core.Client[std.wsock.Accepted],
 }
 
-/// Owns one live `RemoteRoute(node)` registration in a `FrontDirectory`.
 pub opaque type RemoteRouteProducer {
     directory: FrontDirectory,
     origin: u64,
@@ -156,9 +138,6 @@ fn serve_remote_route_producer(take job: RemoteProducerJob) waits {
     }
 }
 
-/// Register a verified `RemoteRoute(binding.node)` producer in `directory`.
-/// Refuses without advertising any route if `key` is invalid or `binding` is not a valid
-/// `hirsel-place-data/1` binding with live incarnation, tenure, and route authority.
 pub fn start_remote_route_producer(
     directory: FrontDirectory,
     tasks: Tasks,
@@ -209,7 +188,6 @@ pub fn start_remote_route_producer(
     ))
 }
 
-/// Withdraw a `RemoteRoute` registration from its `FrontDirectory` and stop its producer task.
 pub fn withdraw_remote_route(take producer: RemoteRouteProducer) waits {
     let RemoteRouteProducer(
         directory: take directory,
@@ -222,8 +200,6 @@ pub fn withdraw_remote_route(take producer: RemoteRouteProducer) waits {
     let _ = task.join(take running)
 }
 
-/// Complete the local WebSocket accept handshake for a `RemoteWriteLeg` once the remote
-/// `hirsel-place-data/1` stream has returned `SessionAdmitted`.
 pub fn remote_leg_accept(
     take leg: RemoteWriteLeg,
 ) -> Result[(core.Client[Bytes], Inbox[Bytes]), std.wsock.Error] {
@@ -237,7 +213,6 @@ pub fn remote_leg_accept(
     Ok((take back, take from))
 }
 
-/// Refuse a `RemoteWriteLeg` with an HTTP status reflecting `why`.
 pub fn remote_leg_refuse(take leg: RemoteWriteLeg, why: RemoteRouteRefusal) {
     let RemoteWriteLeg(back: take back, accept: take accept, ..) = take leg
     let code: u16 = match why {
@@ -250,8 +225,6 @@ pub fn remote_leg_refuse(take leg: RemoteWriteLeg, why: RemoteRouteRefusal) {
     )
 }
 
-/// Deliver a lossy `Advanced` hint (e.g., from a `hirsel-fleet-5` datagram) to any local
-/// reader registered under `key`. Carries no authority; the reader answers with `fresh`.
 pub fn hint_front_place(directory: FrontDirectory, take key: Bytes, at: store.Position) {
     if !place_key(key) {
         return
@@ -312,7 +285,6 @@ pub fn dial_local_place_holder(
     Ok((take to, take replies))
 }
 
-/// Inspect whether `directory` currently advertises a `RemoteHolder(node)` for `key`.
 pub fn front_directory_remote_holder(
     directory: FrontDirectory,
     take key: Bytes,
@@ -328,8 +300,6 @@ pub fn front_directory_remote_holder(
     }
 }
 
-/// Resolve `key` in `directory` and dial its registered Place (local reader, local holder,
-/// or verified `RemoteRoute` producer) with `credential`. Returns `(to_place, from_place)`.
 pub fn dial_front_place(
     directory: FrontDirectory,
     take key: Bytes,

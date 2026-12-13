@@ -1,4 +1,3 @@
-/// Answers an unmatched GET or HEAD request over a Place's granted read-only `Dir`.
 pub type HttpFallbackResponder = fn(
     std.http.Request,
     Dir,
@@ -6,10 +5,6 @@ pub type HttpFallbackResponder = fn(
     Stderr,
 ) -> Result[std.http.Response, std.http.HandlerError] waits
 
-/// Fallback GET/HEAD route mounted on `PlaceHttp` over a granted `Dir`.
-/// Runner attenuates `dir` via `host.read_only(dir)` and refuses `/hirsel` and `/place`
-/// prefixes before dispatch. When `respond` is `Some(f)`, `f` answers directly; when
-/// `None`, the active generation's `http_fallback` registration answers.
 pub type HttpFallback: shareable + send {
     dir: Dir,
     path: String,
@@ -23,39 +18,23 @@ type BoundFallback: shareable + send {
     respond: Option[HttpFallbackResponder],
 }
 
-/// App HTTP routes a Place serves on its own listener, next to its Wire. They join
-/// the Place's one Front route table after the Wire routes.
 pub type PlaceHttp[G: send, H: shareable + inert + send, A: send]: send {
     raw: std.router.Builder[HttpConnection[G, H, A]],
-    /// Builds the app state for one connection. Raw routes read it through `http_app(conn)`, and
-    /// managed routes that explicitly opt in with `WithApp` receive a read-only view alongside `Ctx`.
     app: HttpApp[A],
     managed: List[HttpHandlerRoute[A]],
-    /// Optional GET/HEAD catch-all fallback over a granted `Dir` (`/{asset...}`), tried after
-    /// Wire routes and every explicit app route.
     fallback: Option[HttpFallback],
     http: std.http.Config,
     err: Stderr,
     relay: RelayConfig,
-    /// Required positive server grant in bytes. It must cover the relay, supervisors, connections and handovers.
     server_bytes: Option[u64],
-    /// Required positive factory grant per connection, in bytes. It must cover the connection's adapters over the Place registration.
     state_bytes: Option[u64],
-    /// Required positive request grant in bytes, up to the HTTP handler's allowance.
     request_bytes: Option[u64],
-    /// Optional bytes that one HTTP subscription or one-shot read holds in the publisher while it lives: its view's read set, CoverSet and last value. The default is `place.publisher_bytes` divided by the subscription slots (`reads_max` plus the stream slots plus one retiring session), and a supplied value must be from 1 through that quotient. A view that needs more is refused with HTTP 503, naming this setting, its limit and the view's actual size.
     subscription_read_bytes: Option[u64],
-    /// Required positive maximum frame size in bytes. The publisher must fund every admitted read and subscription frame.
     frame_bytes: Option[u64],
-    /// Required queued stream deliveries, from zero through four.
     stream_queue: Option[u64],
-    /// Service transactions: managed service routes' policies and installed workers
-    /// (`managed_service_route`, `installed_worker`). `no_services()` registers none.
     services: Services[A],
 }
 
-/// A seed owned by the Place and a factory that borrows it for each connection.
-/// A driver, when supplied, receives the stream state a raw route offers.
 pub type HttpApp[A: send]: send {
     seed: A,
     connect: fn(A) -> A,
@@ -66,8 +45,6 @@ pub fn no_http_app() -> HttpApp[()] {
     HttpApp(seed: (), connect: fn(_seed: ()) {}, drive: None)
 }
 
-/// Builds a fallback-only `PlaceHttp` serving unmatched GET/HEAD requests over a granted `Dir`.
-/// When `respond` is `None`, the active generation's `http_fallback` registration answers.
 pub fn fallback_http[G: send, H: shareable + inert + send](
     dir: Dir,
     path: String,
@@ -123,7 +100,6 @@ pub fn fallback_http[G: send, H: shareable + inert + send](
     )
 }
 
-// The routes the Place's Wire publishes ahead of its app routes.
 fn wire_route_count() -> u64 {
     list.len(opening_routes())
 }
@@ -171,8 +147,6 @@ fn default_place_http_ops[A: send]() -> PlaceHttpOps[A] {
     )
 }
 
-// std.http still handles exhaustion when a live upgrade is offered. A Place
-// with no effective slot can refuse its declared routes before opening.
 fn check_place_upgrades[S: send](
     routes: std.router.Builder[S],
     cfg: std.http.Config,
@@ -201,7 +175,6 @@ fn check_place_upgrades[S: send](
     Ok(())
 }
 
-// What the app router's server task takes from the serving task.
 fn place_http_server_bytes(funding: HttpFunding) -> Result[u64, Capacity] {
     place_http_grant_bytes(funding.server_bytes)
 }
@@ -213,9 +186,6 @@ fn place_http_grant_bytes(server: u64) -> Result[u64, Capacity] {
     Ok(task_bytes)
 }
 
-// The head's share: it holds the Store that names the previous activation and
-// the retired keyed operations, so it builds the router and sends it to the serving
-// task on `prepared`.
 type HeadHttp[A: send]: send {
     source: HttpSource[A],
     prepared: Sender[Box[HttpPrepared[A]]],
@@ -223,8 +193,6 @@ type HeadHttp[A: send]: send {
     ops: PlaceHttpOps[A],
 }
 
-// The route source each generation's router is bound from. The head keeps it for its
-// whole life.
 type HttpSource[A: send]: send {
     raw: std.router.Builder[std.http.PlannedState[HttpShared[A], HttpContext[A]]],
     managed: List[HttpHandlerRoute[A]],
@@ -238,10 +206,6 @@ type HttpSource[A: send]: send {
     admission: PlaceAdmission,
 }
 
-// What sizing settles for one registration: the serving task's read allowance and
-// relay, and the publisher stream slots and server bytes the front needs besides the
-// relay. The head keeps its start sizing as the front's reservations for the life of
-// the head.
 type HttpSizing: send {
     read_bytes: u64,
     relay_key: u64,
@@ -250,9 +214,6 @@ type HttpSizing: send {
     front_bytes: u64,
 }
 
-// What the head keeps to bind a staged successor against the running front: the
-// route source, the running front's sizing, and where it sends the successor once
-// the switch commits.
 type HttpRebind[A: send]: send {
     source: HttpSource[A],
     running: HttpSizing,
@@ -260,23 +221,17 @@ type HttpRebind[A: send]: send {
     ops: PlaceHttpOps[A],
 }
 
-// A staged successor's bind, which the head completes after the commit.
 type HttpPlan[A: send]: send {
     bound: HttpBound[A],
     handle: u64,
     seed: HttpSeed,
 }
 
-// The activated generation the serving task publishes to the front when its sessions
-// take the activated allocator.
-// Hirsel gap: it travels on its own channel beside `GenerationRetire`, not in it. The
-// retire path erases the app type `A` through `own[send]` closures, and an owning
-// closure cannot hold the `Latest` it would publish to (LANG-14), so no erased cut fits.
+// Travels on its own channel beside `GenerationRetire` because the retire path erases `A` through `own[send]` closures.
 type HttpSuccessor[A: send]: send {
     generation: HttpGeneration[A],
 }
 
-// A generation's router, plans and handler table, bound from the head's source.
 type HttpBound[A: send]: send {
     routes: std.router.Router[std.http.PlannedState[HttpShared[A], HttpContext[A]]],
     plans: Arc[HttpRoutes],
@@ -290,7 +245,6 @@ type HttpPrepared[A: send]: send {
     labels: Map[u32, String],
     held: store.StoreId,
     read_bytes: u64,
-    // The head's registration metadata, with the retired routes its prepare added.
     reg_data: HttpRegData,
     claims: HttpClaimFactory,
     relay_key: u64,
@@ -298,10 +252,6 @@ type HttpPrepared[A: send]: send {
     trace: Option[HeadTelemetry],
 }
 
-// Everything the app HTTP front reads from one registration. Each request head binds
-// the published generation via `std.http.serve_planned`, so its router, plans, handler
-// table and session projection all come from one immutable value. The per-connection
-// grants, relay, sessions and claims live in `HttpContext`.
 type HttpGeneration[A: send]: shareable + send {
     routes: Arc[std.router.Router[std.http.PlannedState[HttpShared[A], HttpContext[A]]]],
     shared: Arc[HttpShared[A]],
@@ -318,8 +268,6 @@ fn http_plan_state[A: send](plan: HttpGeneration[A]) -> Arc[HttpShared[A]] noall
     arc.share(plan.shared)
 }
 
-// A bound generation over its registration metadata, its session seed and the
-// catalog's labels. A cold start and a switch both build theirs here.
 fn seeded_generation[A: send](
     take bound: HttpBound[A],
     handle: u64,
@@ -382,7 +330,6 @@ fn seeded_generation[A: send](
     HttpGeneration(routes: arc.new(take installed), shared: arc.new(take shared), handle)
 }
 
-// The serving task's share. `front` is set once the Place's Front is attached.
 type ServeHttp[A: send]: send {
     prepared: Receiver[Box[HttpPrepared[A]]],
     front: Option[http_front.Front],
@@ -398,13 +345,10 @@ type ServeHttp[A: send]: send {
     stop: Receiver[u64],
     stopping: Sender[u64],
     services: Services[A],
-    // Where the head sends each activated generation.
     successors: Receiver[Box[HttpSuccessor[A]]],
     ops: PlaceHttpOps[A],
 }
 
-// These callers stay with the front across generations. Only keys named by
-// their routes or service policies can reach the relay through them.
 fn configured_relay_key_max[A: send](
     managed: List[HttpHandlerRoute[A]],
     services: Services[A],
@@ -544,8 +488,6 @@ fn split_place_http[G: send, H: shareable + inert + send, A: send](
     )
 }
 
-// An app route may not sit under the Place's Wire (`/hirsel`) or under the Front's
-// routes to other Places (`/place/`).
 fn reserved_app_route(table: List[(String, String)]) -> Option[BindError] {
     for (method, pattern) in table {
         let raw = string.as_bytes(pattern)
@@ -564,9 +506,6 @@ fn reserved_app_route(table: List[(String, String)]) -> Option[BindError] {
     None
 }
 
-// Runs in the head once the registration is prepared and the grants are running:
-// sizes the front, binds the start generation and reads the catalog labels. The
-// sizing it returns is the running front's reservations.
 fn prepare_place_http_data[A: send](
     db: store.Db,
     reg: HttpRegData,
@@ -612,9 +551,6 @@ fn prepare_place_http_data[A: send](
     ))
 }
 
-// Binds a staged successor against the running front: the same sizing and bind a
-// cold start runs, against the current activation as previous, refused when the
-// successor needs more than the running front reserved.
 fn rebind_place_http_data[A: send](
     rebind: HttpRebind[A],
     db: store.Db,
@@ -634,9 +570,6 @@ fn rebind_place_http_data[A: send](
     Ok((HttpPlan(bound: take bound, handle, seed: take seed), take gone))
 }
 
-// After the commit: completes the successor's plan with the activated metadata and the
-// catalog's labels, and sends it to the serving task, which publishes it to the front
-// when its sessions take the activated allocator.
 fn send_place_http_data[A: send](
     rebind: HttpRebind[A],
     db: store.Db,
@@ -658,7 +591,6 @@ fn send_place_http_data[A: send](
         rebind.source.fallback,
         rebind.source.err,
     )
-    // A serving task that has ended takes no generation.
     let _ = channel.send(rebind.successor, box.new(HttpSuccessor(generation: take generation)))
     Ok(())
 }
@@ -677,7 +609,6 @@ fn step_place_http_running[A: send](
     false
 }
 
-// Applies a serving-loop step. Publication and checks report outstanding generation holds.
 fn step_place_http[A: send](
     mut front: Option[PlaceHttpTasks[A]],
     take asked: FrontStep,
@@ -688,15 +619,10 @@ fn step_place_http[A: send](
     false
 }
 
-// Runs at the sessions' regenerate, before any row renews: publishes the activated
-// generation to the front, so each request head parsed after it binds the successor, and
-// keeps the generation it replaced. Answers whether any in-flight head or stream still holds it.
 fn publish_place_http[A: send](mut running: PlaceHttpTasks[A]) -> bool waits {
     if let Ok(take next) = channel.try_receive(running.successors) {
         let HttpSuccessor(generation: take generation) = box.unbox(take next)
         let next_handle = generation.handle
-        // The replaced generation's workers end before it can be released; the successor's
-        // start fresh, resolving their policies against it.
         stop_place_workers(mut running.workers)
         let replaced = latest.read(running.generations)
         latest.publish(running.generations, arc.new(take generation))
@@ -734,8 +660,6 @@ fn place_http_holds[A: send](mut running: PlaceHttpTasks[A]) -> bool {
     true
 }
 
-// A successor fits when the running front's relay, publisher stream slots and server
-// task already cover what its sizing needs.
 fn http_fits_running(
     running: HttpSizing,
     next: HttpSizing,
@@ -757,7 +681,6 @@ fn http_fits_running(
     Ok(())
 }
 
-// A successor the head cannot bind or size is refused as a Place registration.
 fn generation_http_refusal(take problem: StartError) -> OpenError {
     match take problem {
         Open(take refused) => take refused,
@@ -773,9 +696,6 @@ fn generation_http_refusal(take problem: StartError) -> OpenError {
     }
 }
 
-// Sizing of one registration against `previous`: the configuration, the publisher's
-// slots and the server reservation. At start it is the reservation the front runs
-// within for the life of the head.
 fn place_http_sizing[A: send](
     reg: HttpRegData,
     source: HttpSource[A],
@@ -890,8 +810,6 @@ fn place_http_sizing[A: send](
     ))
 }
 
-// Binds one generation's router from the head's route source against `reg`, and
-// returns the retired routes the bind added so the head records them on its Template.
 fn bind_place_http[A: send](
     db: store.Db,
     mut reg: HttpRegData,
@@ -931,7 +849,6 @@ fn bind_place_http[A: send](
     Ok((HttpBound(routes: take routes, plans: take plans, managed: take callbacks), take gone))
 }
 
-// The catalog's table labels, which the serving task's read publisher names.
 fn place_http_labels(db: store.Db) -> Result[Map[u32, String], store.Error] waits {
     let mut labels: Map[u32, String] = map.new()
     let entries = store.catalog_entries(store.reader(db)?, store.snapshot(db))?
@@ -1033,22 +950,16 @@ type PlaceHttpTasks[A: send] {
     server: Task[Result[(), HttpServeError]],
     relaying: Task[()],
     stopping: Sender[u64],
-    // The serving task publishes each generation the front serves here.
     generations: Latest[HttpGeneration[A]],
     published_handle: Latest[u64],
     draining: Latest[bool],
     successors: Receiver[Box[HttpSuccessor[A]]],
-    // The generations publications replaced, each until no head or stream holds it.
     replaced: List[Arc[HttpGeneration[A]]],
-    // The granted calls in flight, each until its waiter ends or its generation is cut.
     granted: List[HttpGrantWatch],
-    // The installed workers, which run on the published generation once the Place opens.
     workers: PlaceWorkers[A],
     ops: PlaceHttpOps[A],
 }
 
-// Runs in the serving task before it publishes the route table. The app router
-// publishes its routes as it starts, and the Wire listener appends them to its own.
 fn start_place_http_data[A: send](
     take app: ServeHttp[A],
     seed_data: HttpRegData,
@@ -1119,7 +1030,6 @@ fn start_place_http_data[A: send](
         Error(RelayBudget(cap)) => return Error(hosting_shortage(cap)),
         Error(RelayFailure(_)) => return Error(Missing("HTTP relay")),
     }
-    // Each connection's labels come from the generation its state binds.
     let reads = http_read_labels(pub_to, map.new(), funds.frame_bytes, read_bytes, err, held)
     let start_seed = HttpSeed(
         deployment: arc.share(deployment),
@@ -1219,8 +1129,6 @@ fn start_place_http_data[A: send](
     ))
 }
 
-// The Wire side has ended. An app router still admitting stops now, and one
-// already draining keeps the deadline it was given.
 fn finish_place_http[A: send](
     take running: PlaceHttpTasks[A],
     clock: Clock,
@@ -1282,13 +1190,9 @@ type HttpFunding: send {
     subscription_read_bytes: Option[u64],
     frame_bytes: u64,
     stream_queue: u64,
-    // What the program supplied itself; the rest came from operator settings.
     direct: HttpAllowances,
 }
 
-// The field to change to clear a refusal on an allowance: the program's own field when it
-// supplied the value (`PlaceConfig.publisher_bytes`, `PlaceHttp.<key>`), else the operator
-// setting `place.<key>`.
 fn allowance_field(direct: Option[u64], owner: String, key: String) -> String {
     let mut field = if option.is_none(direct) {
         string.from("place.")
@@ -1309,8 +1213,6 @@ fn place_allowance(value: Option[u64], name: String, minimum: u64) -> Result[u64
     Ok(n)
 }
 
-// `input` is the resolved allowances; `direct` is what the program supplied itself, which
-// names the field a refusal points at.
 fn http_funding(input: HttpAllowances, direct: HttpAllowances) -> Result[HttpFunding, StartError] {
     Ok(HttpFunding(
         publisher_bytes: place_allowance(
@@ -1358,7 +1260,6 @@ fn publisher_http_slots(http: std.http.Config, has_subscriptions: bool) -> (u64,
     (read_slots, stream_slots)
 }
 
-// Every read and stream slot, and one retiring session, can hold a view in the publisher.
 fn publisher_read_slots(reads: u64, streams: u64) -> Option[u64] noalloc {
     int.checked_add(int.checked_add(reads, streams)?, 1u64)
 }
@@ -1391,7 +1292,6 @@ fn subscription_read_allowance(
     Ok(n)
 }
 
-// A just-retired session can hold its content until the next publisher sweep.
 fn publisher_frame_slots(reads: u64, streams: u64, queue: u64) -> Option[u64] {
     let per_stream = int.checked_add(queue, 1u64)?
     let live = int.checked_add(reads, int.checked_mul(streams, per_stream)?)?
@@ -1416,7 +1316,6 @@ type HttpPlaceFront[A: send]: send {
     generations: Latest[HttpGeneration[A]],
     published_handle: Latest[u64],
     draining: Latest[bool],
-    // Where a finished head or retired connection wakes the serving task while draining.
     released: Sender[ServeInput],
     reads: HttpReadAccess,
     rooms: RoomPlan,
@@ -1500,9 +1399,6 @@ fn serve_http_place_front[A: send](
         None => None,
     }
     let inbox_size = 1u64 + stream_queue
-    // Per-connection context `C`: holds app state, grants, relay, sessions, claims and the
-    // link to the serving task, never a generation plan. Each parsed request head binds the
-    // published generation via `serve_planned`.
     let make_connection: scoped[view] fn() -> HttpContext[A] = fn() -> HttpContext[A] {
         let (producer, producer_rx) = if option.is_some(raw_drive) {
             let (take to, take from): (Sender[A], Receiver[A]) = channel.new(1u64)

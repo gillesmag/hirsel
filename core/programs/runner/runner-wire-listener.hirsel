@@ -1,5 +1,3 @@
-// Every session reaches its owner through a Front exchange. Local dials have
-// already selected the Wire route and need no HTTP handshake.
 type WireArrival: send = Web(std.http.Exchange) | FrontDial(FrontLocalExchange)
 
 // What the Place's session task takes. RowDue never crosses a channel: the task makes it
@@ -18,15 +16,10 @@ type ServeInput: send =
     | CreditsBack(List[CreditRelease])
     | ServeWake
     | Regenerated(Sender[()])
-    // The switch's cut came back: the rows take the activated generation.
     | RenewRows(Sender[()])
-    // A switch committed: the replaced generation's installed workers stop before the head
-    // answers it, so none reports or calls after the host publishes the successor.
     | StopWorkers(Sender[()])
     | RowRenewed(u64)
-    // A connection state of the app HTTP front ended after its generation was replaced.
     | FrontReleased
-    // A granted call of the app HTTP front, kept until its generation is cut.
     | HttpGranted(Box[HttpGrantWatch])
     | ServeRetire
     | OpeningWorkers(Sender[u64])
@@ -40,9 +33,7 @@ type ServeInput: send =
     | HttpReserve(Box[HttpReservation])
     | FrontTraffic(FrontTrafficReport)
     | MeasureServe(Sender[ServeChargeSample])
-    // A same-host link the accept task took, and when (G-131 D-3).
     | LinkArrived(Box[LinkOpening], u64)
-    // An admitted link's first frame, its opening record.
     | LinkRecord(u64, Box[Bytes])
     | LinkTraffic(u64, Box[LinkEvent])
     | LinkWriterEnded(u64)
@@ -60,31 +51,24 @@ type OwnerControl: send {
     first_write: Option[Sender[u64]]
 }
 
-// A pending opening owns its socket, token and eventual service until the 101 is written.
 type OpeningSeat[C: send] {
     handshake: WireOpening,
     service: Box[Service[C]],
 }
 
-// Active sessions stay Resident across hot turns to avoid park/resume churn;
-// quiet idle sessions park down to compact ParkedWireRow + S storage.
 type SeatRow[C: send, S: send] = Parked(ParkedWireRow[C], S) | Resident(Box[WireRow[C]])
 
 type SessionTask[C: send, S: send] {
-    // The Front session; None for a linked row, which the Front never sees.
     front: Option[u64],
     opening: Option[Box[OpeningSeat[C]]],
-    // A link waiting for its opening record.
     link: Option[Box[LinkSeat[C]]],
     retirement: Option[WireRetirement],
     row: Option[SeatRow[C, S]],
     seated: bool,
     scheduled: bool,
-    // A plain exchange, answered within its request deadline.
     passing: bool,
 }
 
-// Read the next input no later than the earliest monotonic deadline.
 fn serve_next(
     inbox: Receiver[ServeInput],
     clock: Clock,
@@ -120,7 +104,6 @@ type ServeTransport {
     publisher: PublisherPost,
     inbox: Receiver[ServeInput],
     to: Sender[ServeInput],
-    // Serve this many sessions to their end, then return.
     only: Option[u64],
 }
 
@@ -133,7 +116,6 @@ type ServeDrain {
     events: Sender[LifeEvent],
     head: Sender[HeadInput],
     replace_front: bool,
-    // The Place's orders and its replacement-front slot (RUNNER-SPEC invariant A).
     orders: Latest[PlaceOrder],
     fronts: Receiver[Box[PlaceFront]],
     window: Latest[Option[DrainWindow]],
@@ -143,9 +125,7 @@ type ServeDrain {
     report: Option[Stderr],
     wake_phase: Option[ServeWakePhase],
     measure_charge: bool,
-    // The run's own launch, which accepts its same-host links (G-131 D-3); None without.
     links: Option[Args],
-    // The head's release watermark, which a link's writer holds each unit behind.
     released: Latest[u64],
 }
 
@@ -257,8 +237,6 @@ fn serve_row_removed(take reply: ServeRowReply) -> Option[(Option[u64], Option[W
     take removed
 }
 
-// Borrow the scheduler as a unit across row operations. The listener remains its
-// sole owner. Events produced here precede the inbox, in scheduling order.
 type ServeRowQueues {
     due: ServeDeadlines,
     // Wall time alone must never complete a monotonic deadline (B-9).
@@ -278,8 +256,6 @@ cold fn await_serve_start(
     inbox: Receiver[ServeInput],
     mut cross_state: Option[ServeCrossState],
 ) -> bool waits {
-    // The Place's next step starts this loop (RUNNER-SPEC invariant A); its retire or a
-    // drain window ends it unstarted. A wake looks again; any other message ends it.
     if let Some(mut cx) = cross_state {
         sync_serve_posted_init(mut cx)
         let served = latest.read(control.orders).stage
@@ -353,8 +329,6 @@ cold fn drain_serve_rows(
     if let Some(take accepting_links) = replace(mut linking, None) {
         let _ = task.cancel_join(take accepting_links)
     }
-    // The forwarder also carries each framed session's end, so it runs until
-    // the last owner is gone; an arrival it brings now is dropped below.
     if !cut_asked {
         cut_asked = true
         if let Some(take wait) = cut_ask(mut cuts, relay_live, front_fence, DrainCut) {
@@ -388,8 +362,6 @@ cold fn drain_serve_rows(
         if let Some(control) = view lifecycle {
             if let Some(cutoff) = drain_window(latest.read(control.window)) {
                 if host.mono_ns(time) >= cutoff.deadline {
-                    // Wake owners awaiting admission. Surviving obligations now
-                    // belong to recovery. Owners still report abandoned calls.
                     session_owners = None
                     stop_links(replace(mut link_tasks, map.new()))
                 }
@@ -570,7 +542,6 @@ cold fn admit_serve_link(
             seat_store(mut tracked.capacity, id, take capacity)
         }
     }
-    // The opening record is due within the upgrade time, as a dial's head is.
     deadline_set(mut queues.due, id, std.clock.deadline_after_ms(at, config.socket.upgrade_ms))
     map.insert(mut link_tasks, id, take started)
     Ok(())
@@ -619,8 +590,6 @@ cold fn admit_serve_arrival(
         }
         return Ok(())
     }
-    // A full place refuses only when sessions hold every slot. While a
-    // passing exchange holds one, the arrival waits for it to end.
     let count_now = serve_row_count(step_ops(front_fence, OwnersCount, mut queues)?)
     if count_now >= limit
         && option.is_none(parked)
@@ -1124,7 +1093,6 @@ fn serve_rows_loop(
     } else {
         0u64
     }
-    // Each framed session's owner, by its Front session.
     let mut seats: Map[u64, u64] = map.new()
     map.reserve(mut seats, limit)
     let after_seats = if measure {
@@ -1173,12 +1141,8 @@ fn serve_rows_loop(
     let mut drain_told = false
     let mut cut_asked = false
     let mut drain_cut = false
-    // The replaced generations' handles and the rows that may still hold them. The last
-    // one to end or to answer that it holds nothing releases the generations.
     let mut renewing: Option[Renewal] = None
-    // The Front admits one connection beyond the session limit, so one arrival can wait.
     let mut parked: Option[(WireArrival, u64)] = None
-    // The Place has opened: its installed workers start now, never before.
     let _ = step_ops(front_fence, FrontOpened, mut queues)?
     let mut link_tasks: Map[u64, LinkTasks] = map.new()
     let (
@@ -1194,15 +1158,12 @@ fn serve_rows_loop(
                 retiring = true
             }
         }
-        // The Place's retire and replacement front (RUNNER-SPEC invariant A), read each turn.
         if let Some(control) = lifecycle {
             if latest.read(control.orders).retire {
                 retiring = true
             }
             if option.is_none(cross_state) {
                 if let Ok(take front) = channel.try_receive(control.fronts) {
-                    // The newest front waits to replace the running one; the Place offers a newer
-                    // one once told this one is taken.
                     replacement = Some(box.unbox(take front))
                     let _ = channel.send(control.events, FrontTaken)
                 }
@@ -1258,11 +1219,9 @@ fn serve_rows_loop(
                 }
             }
         }
-        // One scoped call drains the ready queue and then flushes the cross-unit batch.
         if option.is_some(cross_state) || deque.len(queues.ready) != 0u64 {
             let _ = step_ops(front_fence, StepReadyRows, mut queues)?
         }
-        // Only bound seats with a wall expiry use this heap.
         if list.len(queues.wall_due.heap) == 0u64 && list.capacity(queues.wall_due.heap) != 0u64 {
             queues.wall_due = serve_deadlines(0u64)
         }
@@ -1323,8 +1282,6 @@ fn serve_rows_loop(
                 }
             }
         }
-        // The app HTTP front holds the replaced generation until no connection state made
-        // from it is left. A state's end wakes this loop, and every pass checks.
         if renew_holds(renewing, APP_HTTP_HOLDER)
             && !serve_row_flag(step_ops(front_fence, FrontHolds, mut queues)?) {
             renew_settle(mut renewing, Some(APP_HTTP_HOLDER))
@@ -1374,7 +1331,6 @@ fn serve_rows_loop(
                     let _ = channel.try_send(applied, ()) // try_send-drop-ok: requester-owned ack
                 },
                 RowRenewed(id) => renew_settle(mut renewing, Some(id)),
-                // The check before the next input settles the front.
                 FrontReleased => (),
                 HttpGranted(take watch) => {
                     let _ = step_ops(front_fence, FrontGrant(take watch), mut queues)?
@@ -1496,8 +1452,6 @@ fn serve_rows_loop(
                     refusing = map.new()
                     let _ = step_ops(front_fence, WakeSeated(Gone, true), mut queues)?
                 },
-                // The upgrade is done: the session's row opens here. A session the Front
-                // already closed, or one that arrives into a drain, ends at once.
                 Seat(id) => {
                     let closing_now = drain_told
                     let _ = step_ops(front_fence, SeatRow(id, closing_now), mut queues)?
@@ -1545,11 +1499,9 @@ fn serve_rows_loop(
                     }
                 },
                 CreditsBack(take batch) => {
-                    // A grant the ledger raises reaches its row as a CreditWake in the inbox.
                     let _ = step_ops(front_fence, ReleaseCredits(take batch), mut queues)?
                 },
                 HttpReserve(_) => fail("HTTP reservation reached a socket listener"),
-                // The Front sends a session no more than its read credit and one end.
                 FrontTraffic(take frame) => {
                     let cross_head_c: Option[core.Client[ServeToHead]] = match view cross_state {
                         Some(cx) => Some(conn.client(cx.to_head)),
@@ -1616,8 +1568,6 @@ fn serve_rows_loop(
                         step_ops,
                     )?
                 },
-                // G-131 D-3.3: a link is admitted as a local dial is, but a refusal only closes
-                // it, and a full place closes it rather than parking it.
                 LinkArrived(take opening, at) => {
                     admit_serve_link(
                         take opening,
@@ -1683,7 +1633,6 @@ fn serve_rows_loop(
                             mut queues,
                         )?
                     },
-                    // A link has no close code: its end is loss, or the pre-check's violation.
                     LinkEnded(violation) => {
                         let why: CloseCause = match violation {
                             Some(_) => Protocol,

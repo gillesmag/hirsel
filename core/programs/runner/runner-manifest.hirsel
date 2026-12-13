@@ -1,7 +1,3 @@
-// The v2 SDK manifest (docs/spec/sdk.md "Schema manifest") of this Place's Describe. The
-// Front serves it at `/hirsel/manifest.json`, where `hirsel call --url` reads its schemas.
-// Its bytes equal `hirsel sdk json` for the same release: compact, with sorted keys.
-
 type ManifestError: send = MalformedDescribe()
 
 type ManifestSlot {
@@ -21,7 +17,6 @@ type ManifestRoom {
     message_max: u64,
 }
 
-// What a subscribable entry's `Described.result` carries beyond a call's result codec.
 type ManifestProjection {
     value: (u64, u64),
     slots: List[ManifestSlot],
@@ -40,7 +35,6 @@ fn manifest_count(raw: Bytes, mut at: u64) -> Result[u64, ManifestError] noalloc
     Ok(int.widen(std.codec.take_u32(raw, mut at) ?=> |_| MalformedDescribe()))
 }
 
-// A length-prefixed byte string's bounds in `raw`.
 fn manifest_span(raw: Bytes, mut at: u64) -> Result[(u64, u64), ManifestError] noalloc {
     let n = manifest_count(raw, mut at)?
     if n > list.len(raw) - at {
@@ -76,7 +70,6 @@ fn manifest_decimal(mut out: String, n: u64) {
     string.push(mut out, "\"")
 }
 
-// A type expression: an array that starts with its codec schema opcode.
 fn manifest_type(
     mut out: String,
     raw: Bytes,
@@ -129,7 +122,6 @@ fn manifest_removed(raw: Bytes, mut at: u64) -> Result[String, ManifestError] no
     }
 }
 
-// A codec AST: `definitions`, `key` and `root` from one codec schema.
 fn manifest_schema(mut out: String, raw: Bytes, span: (u64, u64)) -> Result[(), ManifestError] {
     let schema = list.slice(raw, span.0, span.1)
     let mut at = 0u64
@@ -234,7 +226,6 @@ fn manifest_slots(raw: Bytes, mut at: u64) -> Result[List[ManifestSlot], Manifes
     Ok(take found)
 }
 
-// The projection a query, room or event entry describes in its `Described.result`.
 fn manifest_projection(kind: Kind, raw: Bytes) -> Result[ManifestProjection, ManifestError] {
     let mut at = 0u64
     let projection = match kind {
@@ -313,8 +304,6 @@ fn manifest_slot(mut out: String, raw: Bytes, entry: ManifestSlot) -> Result[(),
     Ok(())
 }
 
-// An entry's stub path (docs/spec/sdk.md section 4): its PROG-9 definition path without the
-// package, each component percent-decoded.
 fn manifest_path(identity: Bytes) -> Result[List[String], ManifestError] {
     if list.len(identity) == 0u64 || identity[0u64] != 3u8 {
         return Error(MalformedDescribe())

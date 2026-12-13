@@ -94,7 +94,6 @@ class Server {
     this.prefixes=placePrefixes.get(storage)??new Map();
     placePrefixes.set(storage,this.prefixes);
   }
-  // The credential rides the upgrade: the one `hirsel.bearer.<base64url>` entry offered beside the wire revision.
   socket=(_url,protocols=[])=>{
     const entry=protocols.find(p=>p.startsWith('hirsel.bearer.'));
     const s={protocols,token:entry===undefined?undefined:new Uint8Array(Buffer.from(entry.slice(14),'base64url')),epoch:BigInt(this.sockets.length+1),credit:this.emptyCredit(),spentCalls:0n,spentBytes:0n,
@@ -240,8 +239,6 @@ class Server {
   check(){if(this.errors.length)throw this.errors[0];}
 }
 
-// Keep the decided prefix across disconnects so an older pipelined position
-// replays its own outcome even after the Place commits its successor.
 class Ledger {
   streams=new Map();effects=0;byValue=new Map();
   attempt(principal,frame) {
@@ -258,7 +255,6 @@ class Ledger {
   }
 }
 
-// Subscription laws read the session stream using the handle returned at subscribe.
 function observeSubscription(client, want, args, read, end, decode) {
   const sub = client.subscribe(want, args, decode);
   const stop = client.observe(unit => {
@@ -276,8 +272,6 @@ function observeSubscription(client, want, args, read, end, decode) {
   return sub;
 }
 
-// The runtime sits in `client/` beside a generated `sdk/`, as in a built SDK: generated
-// modules import `../client/*`.
 export async function loadRuntime(mutant) {
   const root=await mkdtemp(join(tmpdir(),'hirsel-client-'));
   const dir=join(root,'client');
@@ -317,10 +311,6 @@ export async function recoveryLaws(compiler, executable, sdk, only) {
 export async function laws(codec, only, mutant, entries, http, corpus) {
   const runtime=await loadRuntime(mutant), tests={};
   const clients=[];
-  // `events` holds the outcome of each Fate the session stream published for a call no caller of
-  // this client was still awaiting: one recovered from storage, or one that outlived its caller.
-  // `tap` opens the Tap build, whose recorder supplies `diagnostics` and call timings. Without it
-  // `diagnostics` is a plain list a law may fill from its own adapter.
   async function setup(storage=new Memory(),{tap:tapped,...options}={}) {
     const time=new Time(),server=new Server(codec,storage),events=[],awaited=new Set();
     const opts={url:'ws://scripted',storage,frame:codec,wants:[want],kinds:['transact'],socket:server.socket,clock:time,
@@ -624,7 +614,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
       };
     }});
     await ready(h);
-    // A serial worker checks readiness, decodes the reply, and races its scenario against a deadline.
     async function invoke(n) {
       await h.client.whenReady();
       return await h.client.call(compute,bytes(n),x=>x);
@@ -655,8 +644,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     for(let i=1;i<=8;i++)
       assert.deepEqual(await h.client.call(want,bytes(i),x=>x,{queue:'transfers'}),returned(i));
     await settle();
-    // One serial call per Call frame. The first call advertises one outstanding
-    // item; each same-turn replacement needs the same share until the last reply.
     const calls=h.server.sent.filter(frame=>frame.tag==='Call');
     assert.deepEqual(calls.map(frame=>frame.values[0].map(start=>start.values[1].arg[0])),[[1],[2],[3],[4],[5],[6],[7],[8]]);
     assert.deepEqual(h.server.sent.filter(frame=>frame.tag==='Window').map(frame=>frame.values[1].calls),[1,0]);
@@ -744,10 +731,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     assert.deepEqual(await second,returned(8));
     h.server.check();
   };
-  // Bug: the client sizes an item differently from Runner's charge (the encoded Call less its
-  // 12-byte header), so it sends over its grant and earns 1008, or strands a grant that fits.
-  // The numbered and once Starts each carry 52 metadata bytes, an 18-byte entry
-  // key and a two-byte argument. The 12-byte Call envelope is outside the grant.
   tests.credit_exact_item_bytes=async()=>{
     const charge=72;
     for(const entry of [want,{...want,recovery:unrecovered}]){
@@ -770,8 +753,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
       await h.client.close();
     }
   };
-  // Bug: RUNNER-SPEC §3.1 credit riding on Batch is dropped, double-granted, or ignored on share
-  // withdrawal, stalling queued calls or triggering 1013 reclaim closes under backpressure.
   tests.piggybacked_credit_conserves_window=async()=>{
     const h=await setup(undefined,{prepare:server=>{server.windowCalls=1;}});
     await ready(h);
@@ -784,7 +765,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     const sent0=h.server.calls[0];
     const raised={calls:socket.credit.calls+1n,byte_count:socket.credit.byte_count+71n,share_calls:1,share_bytes:71n};
     socket.credit=raised;
-    // Ordered reply Batch with piggybacked CallCredit (exercises decodeReplyBatch + receiveAdjacent).
     h.server.emit(socket,batch(1n,[],[],[{
       send_id:sent0.send_id,handle:sent0.frame.handle,epoch:sent0.frame.epoch,position:sent0.frame.p,
       result:{tag:'Decided',value:returned(1)},
@@ -792,7 +772,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     assert.deepEqual(await first,returned(1));
     await settle();
     assert.equal(h.server.calls.length,2,'piggybacked Credit on Batch must unlock the waiting call');
-    // Stale/duplicate credit on the next Batch must neither lose credit nor double-grant.
     const sent1=h.server.calls[1];
     const third=h.client.call(want,bytes(3),x=>x);
     await third.stored;await settle();
@@ -804,11 +783,9 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     assert.deepEqual(await second,returned(2));
     await settle();
     assert.equal(h.server.calls.length,2,'stale piggybacked Credit must not grant extra room');
-    // Duplicate of current grant also adds zero room.
     h.server.emit(socket,batch(3n,[],[],[],{tag:'Some',value:raised}));
     await settle();
     assert.equal(h.server.calls.length,2,'duplicate piggybacked Credit must not double-grant');
-    // New piggybacked grant on empty Batch (receive path) unlocks third + leaves 1 spare call.
     const nextGrant={calls:raised.calls+2n,byte_count:raised.byte_count+142n,share_calls:2,share_bytes:142n};
     socket.credit=nextGrant;
     h.server.emit(socket,batch(4n,[],[],[],{tag:'Some',value:nextGrant}));
@@ -821,7 +798,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     }],{tag:'None'}));
     assert.deepEqual(await third,returned(3));
     await settle();
-    // Share withdrawal riding on a Batch must immediately trigger a forfeit Window (zero 1013 close).
     const windowsBefore=h.server.sent.filter(f=>f.tag==='Window').length;
     const withdrawn={...nextGrant,share_calls:0,share_bytes:0n};
     socket.credit=withdrawn;
@@ -835,8 +811,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     h.server.check();
     await h.client.close();
   };
-  // Bug: settled Window cursor fails to piggyback on the next same-turn Call (ordered or local),
-  // or stalls waiting for a Call when idle instead of flushing standalone Window.
   tests.window_cursor_piggybacks_on_call_and_flushes_when_idle=async()=>{
     const compute={...want,identity:bytes(9,9),recovery:{tag:'None'}};
     const h=await setup(undefined,{wants:[want,compute],kinds:['transact','compute'],prepare:server=>{
@@ -844,7 +818,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     }});
     await ready(h);
     const socket=h.server.sockets[0];
-    // Pre-grant room for c0, c1, and comp with a steady share so settling c0 needs no forfeit Window.
     h.server.pauseCredit=true;
     const steady={calls:4n,byte_count:1024n,share_calls:4,share_bytes:1024n};
     socket.credit=steady;
@@ -855,8 +828,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     await Promise.all([c0.stored,c1.stored]);await settle();
     const [s0,s1]=h.server.calls;
     const windowsBefore=h.server.sent.filter(f=>f.tag==='Window').length;
-    // Answer c0 and submit a compute Call in the same turn (on c0 resolution, before pump runs):
-    // cursor 0 must piggyback on the outgoing Call frame (sendCallFrame path) with zero extra Window.
     let comp;
     const sameTurn=c0.then(reply=>{
       assert.deepEqual(reply,returned(10));
@@ -872,7 +843,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
       'settled ordered cursor must piggyback on the same-turn outgoing Call frame');
     assert(!h.server.sent.slice(windowsBefore).some(f=>f.tag==='Window' && f.values[4].some(c=>c.through===0n)),
       'piggybacked cursor must not be duplicated on a standalone Window');
-    // Finish compute call and c1; now connection is idle with settled cursor 1 -> must flush standalone Window!
     const compSent=h.server.calls.find(c=>c.frame.arg[0]===42);
     h.server.answer(socket,compSent.frame.stream,compSent.frame.p,returned(42));
     assert.deepEqual(await comp,returned(42));
@@ -884,8 +854,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     h.server.check();
     await h.client.close();
   };
-  // Bug: a lone call on an idle connection waits for a timer or batch threshold instead of
-  // leaving in the turn it was made.
   tests.lone_call_leaves_in_same_turn=async()=>{
     const compute={...want,recovery:{tag:'None'}};
     const h=await setup(undefined,{wants:[compute],kinds:['compute'],prepare:server=>{
@@ -900,7 +868,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     }});
     await ready(h);
     const socket=h.server.sockets[0];
-    // Give the idle connection an existing floor credit before the lone call arrives.
     const floor={calls:1n,byte_count:4096n,share_calls:1,share_bytes:4096n};
     socket.credit=floor;
     h.server.emit(socket,{tag:'Credit',values:[socket.epoch,floor]});
@@ -927,7 +894,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     await h.time.advance(1000);
     assert.deepEqual(await answer,{tag:'LocallyUnknown'});
     assert.equal(items.length,1);
-    // The stored intent is retained with its outcome. Nothing else in storage moved.
     const after=await storage.read();
     assert.deepEqual(Object.values(after.queue).map(({sent,retained,args})=>({sent,retained,args})),
       [{sent:true,retained:{outcome:{tag:'LocallyUnknown'}},args:bytes(7)}]);
@@ -996,8 +962,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     const http={url:'https://scripted.invalid',fetch:async(_url,request)=>{
       const key=request.headers.get('Idempotency-Key');
       posts++;
-      // A proxy delivered the original request and lost the reply. The
-      // response visible to the SDK belongs to the proxy's repeat delivery.
       effects++;
       return new Response(null,{status:410,headers:{'Hirsel-Refused':`history_unavailable;key=${key}`}});
     }};
@@ -1007,7 +971,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     assert.equal(posts,1);assert.equal(effects,1);
   };
   tests.copied_storage_never_remints=async()=>{
-    // A cut after numbering but before send leaves an ambiguous position in both copies.
     const source=await setup();await ready(source);
     source.storage.afterWrite=state=>{
       if(Object.values(state.queue).some(r=>r.position===0n))throw new Error('cut before send');
@@ -1138,9 +1101,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     recovered.server.check();
     await recovered.client.close();
   };
-  // Q1 (CLIENT-SPEC §6). Bug: an intent stored with no transport is lost, applied twice or applied
-  // out of its queue's order when the run is cut at a storage write or a Send and the installation
-  // is reopened. Oracle: the model queues for the order, and the Ledger's stream rows for once.
   tests.queue_exactly_once_in_order=async()=>{
     const offline=await setup(new Memory(),{prepare:server=>{server.welcome=false;}});
     const commits=[];
@@ -1165,7 +1125,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
         if(dead)return;
         const effects=store.effects,outcome=store.attempt(s.principal,f);
         if(store.effects>effects)applied.push(f.arg[0]);
-        // The Place applied this Send and its reply never arrives.
         if(cut.at==='send' && ++sends===cut.n){dead=true;return;}
         server.answer(s,f.stream,f.p,outcome);
       };};
@@ -1181,7 +1140,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
       for(const socket of crashed?.server.sockets??[])socket.closed=true;
       await crashed?.client.close().catch(()=>{});await settle();
       dead=false;cut={};
-      // Another client opens the installation and adopts the queues.
       const adopter=await setup(storage,{prepare:serve});
       await ready(adopter);await settle();await adopter.time.advance(1000);await settle();
       const label=`queue_exactly_once_in_order: cut ${cutHit?cutAt:'none'}`;
@@ -1211,7 +1169,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     c.server.answer(c.server.sockets[0],newId,0n,returned(8));c.server.answer(c.server.sockets[0],recoveredId,0n,returned(7));await settle();
     assert.deepEqual(await next,returned(8));assert.deepEqual(c.events,[returned(7)]);c.server.check();
   };
-  // Calls multiplex as lanes, one store stream each, with at most two items outstanding under that fixture's grant.
   tests.calls_multiplex_within_width=async()=>{
     const compute={...want,identity:bytes(2),recovery:{tag:'None'}};
     const h=await setup(new Memory(),{tap:true,wants:[want,compute],kinds:['transact','compute'],prepare:server=>{server.windowCalls=2;}});await ready(h);
@@ -1223,7 +1180,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     const [ka,kb]=sent().map(([k])=>k);
     assert.notEqual(ka,kb);
     assert.deepEqual(sent(),[[ka,0n,7],[kb,0n,8]],'the third call waits for a unit');
-    // b's answer arrives first and reaches b alone; its unit sends c on b's stream at its next position.
     await h.time.advance(30);
     h.server.answer(h.server.sockets[0],h.server.calls[1].frame.stream,0n,returned(80));await settle();
     assert.deepEqual(await b,returned(80));
@@ -1275,7 +1231,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
         await gate;
       };
       const socket=h.server.sockets[0];
-      // Keep the reply Batches adjacent by suppressing automatic Credit frames.
       h.server.pauseCredit=true;
       try {
         for(const [i,{stream,p}] of calls.entries())
@@ -1296,8 +1251,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     }
   };
   tests.deadline_and_cancel_end_one_call=async()=>{
-    // Deadlines 64 ms apart collide in the same wheel slot. A cancelled middle
-    // item and repeated ring growth must leave the other calls at their own times.
     const offline=await setup(undefined,{prepare:server=>{server.welcome=false;}});
     const ends=[], receipts=[];
     for (let i=0;i<48;i++) {
@@ -1331,7 +1284,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     await settle();
     const [ia,ib,ic]=h.server.calls.map(({frame})=>frame.stream);
     assert.deepEqual(h.server.calls.map(({frame})=>callFields(frame)),[call(ia,0n,7,0,1500),call(ib,0n,8,0,1000),call(ic,0n,9,0,1500)]);
-    // No reply has arrived. Execution is possible and the stored lane still owes an answer.
     let local;
     b.then(outcome=>{local=outcome;});
     await h.time.advance(1000);
@@ -1339,14 +1291,12 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     assert.equal(Object.values(h.storage.raw.queue).find(r=>r.intent===b.intent).position,0n);
     h.server.answer(h.server.sockets[0],ib,0n,returned(8));await settle();
     const stored=h.storage.raw.streams[streamKey(ib)];assert.equal(stored.ordered.settled,0n);assert(!Object.values(h.storage.raw.queue).some(r=>r.intent===b.intent));
-    // Cancelling c ends c's caller only; its lane still learns the answer and reports it as recovered.
     stop.abort(new Error('cancelled'));
     await assert.rejects(c,/cancelled/);
     h.server.answer(h.server.sockets[0],ic,0n,returned(9));h.server.answer(h.server.sockets[0],ia,0n,returned(7));await settle();
     assert.deepEqual(await a,returned(7));assert.deepEqual(h.events,[returned(8),returned(9)]);
     const early=h.client.call(want,bytes(10),x=>x,{deadlineMs:1});await settle();
     const sent=h.server.calls.at(-1).frame;
-    // A post-dispatch deadline detaches the waiter. The position is still owed until a decision.
     await h.time.advance(1);
     assert.deepEqual(await early,{tag:'LocallyUnknown'});
     assert.equal(Object.values(h.storage.raw.queue).find(r=>r.intent===early.intent).position,sent.p);
@@ -1460,8 +1410,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     h.server.answer(latest,stream,p,returned(9));
     assert.deepEqual(await live,returned(9));h.server.check();
   };
-  // Close 1008 before Welcome is the place's binding refusing the Hello: its own terminal
-  // state, not Incompatible, naming the missing credential when none was sent.
   tests.unbound_before_welcome=async()=>{
     const refuse=server=>{server.onHello=s=>server.close(s,1008);};
     for(const given of [undefined,async()=>credential]) {
@@ -1473,7 +1421,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     }
   };
   tests.subject_length_refused_before_welcome=async()=>{
-    // A compute call: a transact call is stored and waits through this state.
     const compute={...want,recovery:{tag:'None'}};
     const h=await setup(undefined,{wants:[compute],kinds:['compute'],prepare:server=>{
       server.welcome=false;
@@ -1500,10 +1447,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     assert.equal(h.client.state,'ConnectDenied');assert.equal(h.server.sockets.length,1);
     assert.equal(c.asks.length,1);
   };
-  // bug: a Place on a newer wire revision answers Close 4405 after the neutral 101, and the client
-  // treats it as a network drop, backing off and reconnecting forever instead of asking for a reload.
-  // oracle: RUNNER-SPEC §3 "Frames" and sdk.md "Wire revision": 4405 ends as terminal
-  // `Incompatible` with code 4405, with no backoff and no reconnect until an explicit one.
   tests.wire_revision_close_is_terminal=async()=>{
     const states=[];
     const h=await setup(new Memory(),{prepare:server=>{server.welcome=false;}});
@@ -1678,9 +1621,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
       await assert.rejects(sub.done);
       assert.deepEqual(trace.slice(5),[['change','Ready',false]]);
     };
-    // HTTP B-13: positions are opaque. A write's position joins the bookmark; a Query stream
-    // sends every uncovered position as at-least, and its batch id covers what it was sent and
-    // resumes the stream as Last-Event-ID. A 503 reset is the place behind the bookmark: retry.
     tests.http_bookmark_reads_own_writes=async()=>{
       const sent=[], opened=[];
       const fetch=(url, options) => new Promise(resolve => {
@@ -1728,9 +1668,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
         assert.deepEqual(changes,[]);
       }
     };
-    // RUNNER-SPEC §15.6: a binding that cannot decide answers 503 with no body before the
-    // head. That is not a credential failure: the same bytes re-request after jittered
-    // backoff, the source is not called and the subscription stays open.
     tests.http_subscribe_retries_binding_unavailable=async()=>{
       const c=source();
       const h=await setup(new Memory(),{credential:c.fn});await c.give(0,credential);await ready(h);
@@ -1744,13 +1681,10 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
       assert.equal(sub.current(),true);assert.equal(c.asks.length,1);assert.equal(ended,false);
     };
   }
-  // A credential source answers in the order its promises are settled by the law.
   const source=()=>{
     const asks=[];const fn=()=>new Promise((resolve,reject)=>asks.push({resolve,reject}));
     return {fn,asks,give:async(i,b)=>{asks[i].resolve(b);await settle();},fail:async i=>{asks[i].reject(new Error('down'));await settle();}};
   };
-  // 4401 ends a Welcomed session: images clear at once, the expired bytes are never sent
-  // again, one refresh reconnects, and the pending call replays only after the same Caller's Welcome.
   tests.auth_expired_refreshes_once_and_recovers=async()=>{
     const c=source(),fresh=bytes(...Array(16).fill(2));
     const h=await setup(new Memory(),{credential:c.fn});await c.give(0,credential);await ready(h);
@@ -1772,7 +1706,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     h.server.answer(h.server.sockets[1],savedQueues(h.storage.raw)[0].id,0n,returned(7));await settle();
     assert.deepEqual(await answer,returned(7));assert.equal(h.client.state,'Ready');h.server.check();
   };
-  // An offline client whose ticket lapsed sees the expiry as 1008 before Welcome and recovers the same way.
   tests.offline_expiry_seen_as_1008_recovers=async()=>{
     const c=source(),fresh=bytes(...Array(16).fill(2));
     const h=await setup(new Memory(),{credential:c.fn});await c.give(0,credential);await ready(h);
@@ -1807,7 +1740,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
       assert.equal(c.asks.length,2);
     }
   };
-  // One refresh per recovery attempt: an error, the refused bytes again, or a second refusal is Unbound.
   tests.one_refresh_then_unbound=async()=>{
     for(const ending of ['error','same','refused']) {
       const c=source();
@@ -1821,10 +1753,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
       assert.equal(h.server.sockets.length,ending==='refused'?2:1,ending);
     }
   };
-  // bug: a binding the place revoked (Close 4402) is treated as an expired credential, so the
-  // client asks the credential source and binds the revoked Caller again instead of reporting it.
-  // oracle: docs/spec/sdk.md "Binding revoked": the state is `BindingRevoked`, images clear,
-  // outstanding calls reject with that code, and the source is asked only by an explicit reconnect.
   tests.binding_revoked_asks_no_credential=async()=>{
     const c=source(),states=[];
     const h=await setup(new Memory(),{credential:c.fn});h.client.observeState((state,code)=>states.push([state,code]));
@@ -1843,7 +1771,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     h.client.reconnect();await settle();
     assert.equal(c.asks.length,2);assert.equal(h.server.sockets.length,1,'the revoked bytes are never sent again');
   };
-  // WS and HTTP refusals share one refresh in flight; a refresh that settles after close is discarded.
   tests.refresh_shared_and_discarded_after_close=async()=>{
     const c=source(),states=[];let replies=[];
     const fetch=()=>new Promise(resolve=>replies.push(resolve));
@@ -1930,7 +1857,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     h.server.answer(h.server.sockets[2],id,p,returned(3));
     assert.deepEqual(await ws,returned(3));
   };
-  // The scripted Welcome serves n_place 1024; bindings generated for another value name both.
   tests.n_place_mismatch_names_both=async()=>{
     const h=await setup(new Memory(),{tap:true,identity:{digest:bytes(3),target:'test',n_place:2048n}});await ready(h);
     const named=h.diagnostics.filter(d=>d.startsWith('launch identity mismatch'));
@@ -1967,7 +1893,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     assert.deepEqual(committed,returned(7));
     const directory=[...storage.raw.directory];
     await h.client.close();assert.deepEqual(await a,{tag:'LocallyUnknown'});
-    // Keep the bound epoch and position, but replace the persisted bytes before adoption.
     const [intent]=Object.values(storage.raw.queue);
     assert.equal(intent.position,0n);
     intent.args=bytes(8);
@@ -2006,9 +1931,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     h.server.answer(h.server.sockets[1],0,0n,returned(8));await settle();
     assert.deepEqual(await fresh,returned(8));h.server.check();
   };
-  // Q2 (CLIENT-SPEC §6). Bug: a session bound to another Caller on a shared device sends or lists
-  // the stored intents of the Caller before it. Oracle: the rule, so the frames the scripted server
-  // received and the reads of the second session are empty, and the stored records are untouched.
   tests.other_caller_sees_nothing=async()=>{
     const h=await setup();await ready(h);
     for(const n of [7,8])void h.client.call(want,bytes(n),x=>x).catch(()=>{});
@@ -2128,8 +2050,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     assert.equal(changes.length,1,'identical images and no-op edits are silent');
     assert.strictEqual(sub.rows(0).value,original);
   };
-  // Bug: a client that keys a Batch's groups by sub keeps one of them, or lays the Delta
-  // over the Complete's image, and keeps showing a row the replacement dropped.
   tests.same_sub_groups_apply_in_wire_order=async()=>{
     const {sub,changes,send}=await subscribed();
     await send(1,[complete(0,[row(0,1,10)],bytes(9))]);
@@ -2219,10 +2139,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
       }
     }
   };
-  // Q4 (CLIENT-SPEC §6 "Image snapshot"): a stored image comes back at subscribe as one replacement
-  // with no Fate, held and not current; the first Complete replaces it whole, and a Welcome naming
-  // another Caller deletes every snapshot. Catches a restored image reported current, rows of the
-  // stored image that outlive the first Complete, and snapshots that outlive a Caller change.
   tests.restored_image_is_not_current=async()=>{
     const query={...want,identity:bytes(3),recovery:{tag:'None'}};
     const options={wants:[want,query],kinds:['transact','query']};
@@ -2282,7 +2198,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     assert.deepEqual(events[4].change,{replaced:true,value:{new:bytes(17)},rows:[{slot:0,key:'02',new:fresh}]});
     assert.deepEqual(events[4].view[1],bothPending[1]);
 
-    // A staged group waits for a durable outcome while the old socket closes.
     const result=h.client.call(want,bytes(5),v=>v);
     await settle();
     const [{frame:sent,send_id}]=h.server.calls;
@@ -2426,8 +2341,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     h.server.answer(h.server.sockets[0],0,0n,{tag:'Failed',value:{tag:'Raised',value:1}});await settle();
     assert.deepEqual(await a,{tag:'Failed',value:{tag:'Raised',value:1}});assert.equal(savedQueues(h.storage.raw)[0].ordered.settled,0n);
   };
-  // Q3 (CLIENT-SPEC §6). Bug: work that ended in a failure is gone after a restart, or a retained
-  // intent stops counting against the bounds. Oracle: the submitted bytes and the scripted outcome.
   tests.failure_is_retained=async()=>{
     const malformed={tag:'Refused',value:{tag:'Malformed',value:{kind:1,at:0n}}},raised={tag:'Failed',value:{tag:'Raised',value:1}};
     const runner=outcome=>({tag:'Runner',values:[outcome,1n]});
@@ -2440,7 +2353,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     ]) {
       const entry=lose?{...want,recovery:unrecovered}:want,storage=new Memory();
       const open=()=>setup(storage,{wants:[entry],settings:{'client.queue.intents_max':1},prepare:server=>{
-        // A deadline ends an intent only while it waits, so that case has no transport.
         if(options)server.welcome=false;
         server.onCall=(f,s)=>server.answer(s,f.stream,f.p,answer);
         server.onLocal=(_,s)=>server.close(s,1006);
@@ -2544,7 +2456,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
       'mutating a written object while a later write is aborted must keep the last commit');
   };
   tests.submissions_across_host_operation_never_share_receipt=async()=>{
-    // S3 condition 1: host operations seal submissions so calls on either side never share a receipt.
     for (const makeStorage of [() => new runtime.MemoryStorage(), () => new Memory()]) {
       const storage = makeStorage();
       const order = [];
@@ -2555,7 +2466,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
         };
       }});
       await ready(h);
-      // Warm the queue and create one retained intent so acknowledge() is a real host operation.
       const failed = h.client.call(want, bytes(99), x => x);
       assert.deepEqual(await failed, refused('Overloaded'));
       await settle();
@@ -2573,7 +2483,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
       h.server.check();
       await h.client.close();
     }
-    // Verify storage write boundaries explicitly on async storage with offline submissions.
     const storage = new Memory();
     const offline = await setup(storage, {prepare: server => { server.welcome = false; }});
     const commits = [];
@@ -2592,8 +2501,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     await offline.client.close();
   };
   tests.call_never_resolves_synchronously_inside_call=async()=>{
-    // S3 condition 3 + S2 conditions 1 & 2: a call() answer never resolves inside call(),
-    // even with synchronous MemoryStorage and a peer that answers synchronously inside send().
     const compute = {...want, identity: bytes(2), recovery: {tag: 'None'}};
     for (const makeStorage of [() => new runtime.MemoryStorage(), () => new Memory()]) {
       const storage = makeStorage();
@@ -2647,7 +2554,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
       });
       clients.push(client);
       await client.whenReady();
-      // Warm queue lease and ordered claim so the next call takes the synchronous fast path.
       assert.deepEqual(await client.call(want, bytes(1), x => x), returned(1));
       await settle();
 
@@ -2666,7 +2572,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
       assert.deepEqual(await computeAnswer, returned(43));
       await settle();
 
-      // Verify S2 condition 1 (committed before send) and condition 2 (settled before publish) on real MemoryStorage.
       if (storage instanceof runtime.MemoryStorage) {
         assert.equal(sendSnapshots.length, 1);
         const beforeSend = await sendSnapshots[0].read;
@@ -2693,7 +2598,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     }
   };
   tests.memory_storage_public_snapshot_isolation=async()=>{
-    // S2 condition 3 (snapshot isolation for public read/write/patch) & condition 4 (override bypass).
     const storage = new runtime.MemoryStorage();
     const streamName = '0'.repeat(31) + '1';
     const orderKey = '0'.repeat(31) + '2' + '-' + '0'.repeat(16);
@@ -2714,7 +2618,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
       directory: [streamName], streams: {[streamName]: streamRecord}, queue: {},
     });
     assert.equal(await storage.patch({installation: 2n, generation: 1n}, {[streamName]: streamRecord}, {[orderKey]: storedRow}), true);
-    // Mutate every object and buffer passed into patch() after it returns.
     streamRecord.ordered.allocated = 99n;
     streamRecord.caller.subject[0] = 99;
     args[0] = 99;
@@ -2729,13 +2632,11 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     assert.deepEqual(snap1.queue[orderKey].delivery.outcome.value, bytes(30, 40));
     assert.deepEqual(snap1.queue[orderKey].retained.outcome.value, bytes(30, 40));
 
-    // Subsequent writes/patches must not mutate a previously read snapshot.
     const nextStream = {...snap1.streams[streamName], ordered: {...snap1.streams[streamName].ordered, settled: 0n}};
     assert.equal(await storage.patch({installation: 2n, generation: 1n}, {[streamName]: nextStream}, {[orderKey]: null}), true);
     assert.equal(snap1.streams[streamName].ordered.settled, undefined, 'later patch must not mutate earlier read() snapshot');
     assert.equal(snap1.queue[orderKey].position, 0n, 'deleting a row must not mutate earlier read() snapshot');
 
-    // Live MemoryStorage slot-ledger transitions must not mutate an earlier read() snapshot.
     const liveStorage = new runtime.MemoryStorage();
     let holdCall;
     const h = await setup(liveStorage, {prepare: server => {
@@ -2751,20 +2652,17 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     assert.equal(inflightStream.ordered.settled, undefined);
     assert.equal(inflightRow.position, 0n);
     assert.equal(inflightRow.delivery, undefined);
-    // Mutating the read copy must not corrupt the live slot ledger.
     inflightStream.ordered.allocated = 777n;
     inflightRow.position = 777n;
     inflightRow.args[0] = 77;
     holdCall();
     assert.deepEqual(await pending, returned(55));
     await settle();
-    // Previously held snapshot must be untouched by settle/receipt slot transitions.
     assert.equal(inflightStream.ordered.settled, undefined, 'in-place settle must not mutate held read() stream');
     assert.equal(inflightRow.delivery, undefined, 'in-place settle must not mutate held read() row');
     assert.deepEqual((await liveStorage.read()).queue, {});
     await h.client.close();
 
-    // S2 condition 4: overriding patch() or read() on a MemoryStorage subclass takes the durable path.
     let patchCalls = 0, readCalls = 0;
     class SubclassedMemory extends runtime.MemoryStorage {
       async patch(scope, streams, queue) { patchCalls++; return super.patch(scope, streams, queue); }
@@ -2783,9 +2681,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     await h2.client.close();
   };
   tests.zero_alloc_scratch_buffer_isolation=async()=>{
-    // W2-7 (S4) mandatory soundness gate: reused scratch buffers in CallWriter, Inbox, OrderedDispatch,
-    // PublicationDriver, and kernel admission must never alias or mutate any retained reply, observer Fate,
-    // outbound socket frame, caller argument buffer, or pending() snapshot across many subsequent turns.
     const storage = new runtime.MemoryStorage();
     const time = new Time();
     const server = new Server(codec, storage);
@@ -2798,7 +2693,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
       s.send = data => {
         assert(data instanceof Uint8Array || data instanceof ArrayBuffer);
         const view = data instanceof Uint8Array ? data : new Uint8Array(data);
-        // Retain the exact buffer object passed to the injected socket alongside an independent copy.
         rawOutbound.push({retained: view, snapshot: view.slice()});
         return origSend(data);
       };
@@ -2807,13 +2701,11 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     server.onCall = (f, s) => {
       const tag = f.arg[0];
       seenServerArgs.push(f.arg.slice());
-      // Exercise 0-byte, small (<= 16 bytes), and large (> 16 bytes) reply payloads.
       const len = tag % 3 === 0 ? 0 : tag % 3 === 1 ? 8 : 37;
       const payload = new Uint8Array(len);
       for (let k = 0; k < len; k++) payload[k] = (tag * 13 + k * 7) & 0xff;
       server.answer(s, f.stream, f.p, {tag: 'Returned', value: payload});
     };
-    // Omit `frame` and `onPublication` so Phase 1 exercises the native CallWriter/Inbox/zero-observer fast path.
     const client = await runtime.Client.open({
       url: 'ws://scripted', storage, wants: [want], kinds: ['transact'],
       socket: wrappedSocket, clock: time, credential: async () => credential,
@@ -2822,7 +2714,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     await client.whenReady();
     server.check();
 
-    // Phase 1: zero-observer fast path across 48 calls (pipelined and serial) with immediate arg mutation.
     const retainedReplies = [];
     const expectedPayloads = [];
     const sharedArg = new Uint8Array(12);
@@ -2832,11 +2723,9 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
         const id = round * 16 + j;
         sharedArg.fill(id & 0xff);
         const p = client.call(want, sharedArg, x => x);
-        // Immediately clobber the caller's argument buffer before the async send pump runs.
         sharedArg.fill(0xee);
         pending.push({id, p});
       }
-      // Inspect pending('arguments') while calls are in flight: deferred intentBytes must materialize as 16 bytes.
       const inFlight = client.pending('arguments');
       assert(inFlight.length > 0);
       for (const row of inFlight) {
@@ -2855,19 +2744,16 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
         expectedPayloads.push(expected);
       }
     }
-    // Every retained reply across all 48 calls must remain intact and backed by its own distinct ArrayBuffer.
     const buffers = new Set();
     for (let i = 0; i < retainedReplies.length; i++) {
       assert.deepEqual(retainedReplies[i], expectedPayloads[i], `retained reply ${i} was mutated by later frames`);
       assert(!buffers.has(retainedReplies[i].buffer), `retained reply ${i} aliased another reply's ArrayBuffer`);
       buffers.add(retainedReplies[i].buffer);
     }
-    // Detach/transfer a 0-byte reply and a non-empty reply, and mutate another in place; subsequent calls stay intact.
     structuredClone(retainedReplies[0], {transfer: [retainedReplies[0].buffer]});
     structuredClone(retainedReplies[1], {transfer: [retainedReplies[1].buffer]});
     retainedReplies[2][0] ^= 0xff;
 
-    // Phase 2: attach an observer and send 24 more calls; verify observer Fates and returned replies never alias/mutate.
     const observedFates = [];
     const unobserve = client.observe(unit => {
       if (unit.tag === 'Batch') {
@@ -2896,16 +2782,13 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     for (let i = 0; i < observedFates.length; i++) {
       assert.deepEqual(observedFates[i].fate.outcome.value, observedFates[i].expected, `observer fate ${i} mutated`);
     }
-    // Earlier retained replies (except the ones we explicitly detached/mutated) are still untouched.
     for (let i = 3; i < retainedReplies.length; i++) {
       assert.deepEqual(retainedReplies[i], expectedPayloads[i], `earlier retained reply ${i} mutated after phase 2`);
     }
-    // Every outbound frame retained by the injected socket matches its original bytes (no CallWriter scratch overwrite).
     assert(rawOutbound.length > 20, `expected >20 outbound frames, got ${rawOutbound.length}`);
     for (let i = 0; i < rawOutbound.length; i++) {
       assert.deepEqual(rawOutbound[i].retained, rawOutbound[i].snapshot, `outbound frame ${i} overwritten by scratch buffer`);
     }
-    // Server saw the original caller args for all 72 calls, never 0xee/0xdd.
     assert.equal(seenServerArgs.length, 72);
     for (let i = 0; i < 72; i++) {
       assert.deepEqual(seenServerArgs[i], new Uint8Array(12).fill(i & 0xff), `server saw mutated args for call ${i}`);
@@ -2947,8 +2830,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
       const lease=await memory.lock(name,!options.ifAvailable);
       try{return await fn(lease?{}:null);}finally{await lease?.release();}
     }}}});
-    // `found` is the version of the database on disk: 0 for none. `blocked` keeps another tab's
-    // connection open, so a deletion waits on it.
     let found=0,blocked=false,deleted=0;
     Object.defineProperty(globalThis,'indexedDB',{configurable:true,value:{open:(_name,version)=>{
       const request={result:db,error:null};
@@ -3011,10 +2892,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
         error instanceof runtime.StorageVersion && error.found===7 && error.current===8);
       assert.deepEqual(stored,oldRecords);
       assert.equal(transactions.length,writeCount);
-      // Bug: a database of an earlier client version was refused as it stands, so every open of a
-      // returning browser failed until its site data was cleared by hand. The client deletes it, its
-      // pending intents with it, opens empty as on a first visit and reports the version it
-      // discarded (sdk.md "Storage records").
       assert(stored.state.size>0);
       found=2;
       const returning=new runtime.BrowserStorage();
@@ -3023,13 +2900,10 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
       returning.close();
       const reported=new Memory();reported.discarded=2;
       assert.equal((await setup(reported)).client.discardedStorage,2,'the open result reports the discarded version');
-      // Another tab holds the earlier database open, so it cannot be deleted: the open rejects with
-      // the typed refusal, never a bare Error.
       const refusal=(version)=>error=>error instanceof runtime.StorageVersion&&error.code==='StorageVersion'&&
         error.found===version&&error.current===3;
       found=2;blocked=true;
       await assert.rejects(new runtime.BrowserStorage().read(),refusal(2));
-      // A later version belongs to a newer client: it is kept and refused.
       found=4;blocked=false;
       await assert.rejects(new runtime.BrowserStorage().read(),refusal(4));
       assert.equal(deleted,1);assert.equal(found,4);
@@ -3130,8 +3004,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
   }
 }
 
-// The corpus laws on the unchanged client, then each named control, which must fail at its
-// named assertion.
 export async function corpusLaws(codec, path, controls) {
   const corpus=JSON.parse(await readFile(path,'utf8'));
   const {unsupported}=await import('./client_corpus.mjs');

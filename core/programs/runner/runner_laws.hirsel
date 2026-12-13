@@ -1,6 +1,3 @@
-// The runner's R0 laws and cases (RUNNER-SPEC v2.4 §9). Each law_ returns whether its
-// expectations, taken from the specification, the std codec and code.identity, hold;
-// core/tools/runner_tests.py runs them on the evaluator and their test_ twins natively.
 type Reg = runner.Registry[Clock, ()]
 
 fn toggle(take i: u32) -> Result[bool, Capacity] {
@@ -22,7 +19,6 @@ fn stamp(c: Clock, caller: runner.Caller, take n: u32) -> Result[u64, Capacity] 
     Ok(m + 1u64)
 }
 
-// v2.3's L4 case: an R of k bytes, whose encoding is 8 + k bytes more.
 fn grow(take k: u64) -> Result[String, Capacity] {
     let mut b: Bytes = list.with_capacity(k)
     for _ in 0 .. k {
@@ -42,8 +38,6 @@ fn e1(take x: u64) -> Result[u64, Capacity] {
     Ok(x + 1u64)
 }
 
-// A key as a client builds it: identity ++ fingerprint(A) ++ fingerprint(R), from
-// code.identity and the std codec, not from the runner.
 fn key_of[A, R](id: View[Bytes], ca: std.codec.Codec[A], cr: std.codec.Codec[R]) -> Bytes {
     runner.entry_key(
         id,
@@ -73,9 +67,6 @@ fn described(r: Reg) -> Bytes {
     b
 }
 
-// p01: a compute call answers Returned with R's bytes, Failed(Raised) for a fault,
-// Refused(NoEntry) for an unknown key or a key of another kind, Refused(Malformed) for
-// bytes that do not decode, and Refused(Budget) for an entry's bound the caller cannot grant.
 pub fn law_p01_call() -> bool {
     let r = three()
     let four = u32_arg(4u32)
@@ -119,7 +110,6 @@ pub fn law_p01_call() -> bool {
         Refused(Malformed(m)) => m.kind == 4u32 && m.at == 4u64,
         _ => false,
     }
-    // Inside a 64 KiB bound, an entry registered with 1 MiB cannot be granted.
     let mut big: Reg = runner.registry()
     result.unwrap(runner.compute(mut big, toggle, 1048576u64, runner.DEFAULT_STEPS))
     let inside = bound bytes 65536u64 {
@@ -135,8 +125,6 @@ pub fn law_p01_call() -> bool {
     ok && odd && fault && missing && other_kind && short && trailing && budget
 }
 
-// p09: describe is the codec of List[Described], in registration order, with each
-// entry's kind, identity and argument and result schemas.
 pub fn law_p09_describe() -> bool {
     let b = described(three())
     let c: std.codec.Codec[runner.Described] = std.codec.of()
@@ -173,8 +161,6 @@ pub fn law_p09_describe() -> bool {
         && d2.result == u64s
 }
 
-// p13: registering a key already present is refused with that key, and the registry
-// (its description and its calls) is unchanged.
 pub fn law_p13_duplicate_refused() -> bool {
     let mut r = three()
     let before = described(r)
@@ -310,7 +296,6 @@ fn trip(c: std.codec.Codec[runner.Outcome], take o: runner.Outcome) -> bool {
     }
 }
 
-// p15: every Outcome case, and a Described, round-trips through std.codec.of.
 pub fn law_p15_types_roundtrip() -> bool {
     let c: std.codec.Codec[runner.Outcome] = std.codec.of()
     let mut b: Bytes = list.new()
@@ -385,8 +370,6 @@ fn branching_under(n: u64) -> Bytes {
     }
 }
 
-// p19_place_bound: a place that branches on Capacity gives one list under one bound
-// (and, so the case can fail, different lists under 4,096 B and 32 MiB).
 pub fn law_p19_place_bound() -> bool {
     let small = branching_under(4096u64)
     let large = branching_under(33554432u64)
@@ -407,7 +390,6 @@ fn sized(n: u64) -> Reg {
     r
 }
 
-// The smallest outer bound in which one valid call answers Returned.
 fn valid_peak(r: Reg, key: Bytes, arg: Bytes, n: u64) -> u64 {
     let mut lo = 0u64
     let mut hi = 4u64 * n + 1048576u64
@@ -431,16 +413,6 @@ fn valid_peak(r: Reg, key: Bytes, arg: Bytes, n: u64) -> u64 {
     lo
 }
 
-// L4: the argument is decoded, and the result encoded, inside the entry's bound, so a
-// call's charge is its bound and nothing outside it. (a) A 4,096-byte String is
-// Failed(OutOfBytes) for an entry registered with 1,024 bytes, and Returned(4,096) for
-// one registered with 16,384. (b) 10,000 malformed calls (the same String plus one
-// trailing byte, so each decodes the whole String before it is refused) all answer
-// Refused(Malformed) inside the smallest bound that holds one valid call: the flood's
-// peak charge is at most one valid call's. (c) v2.3: an entry registered with 4,096
-// bytes whose body returns 3,000 bytes. Its 3,004-byte encoding charges 3,008 more
-// bytes (6,008 together). It is Failed(OutOfBytes), and the caller goes on to
-// a call that fits (100 bytes, encoded as 4 + 100 = 104).
 pub fn law_l4_malformed_flood() -> bool {
     let r = sized(16384u64)
     let key = key_of(code.identity(code.describe(size)), std.codec.of_string(), std.codec.of_u64())
@@ -565,8 +537,6 @@ fn test_l4_malformed_flood() -> Result[(), ()] {
     }
 }
 
-// p02: a granted entry runs as a task under `bytes n` holding its grant (the Clock),
-// and waits; start refuses a key of another kind.
 pub fn law_p02_start_finish(c: Clock, tasks: Tasks) -> bool waits {
     let r = three()
     let sk = key_of(code.identity(code.describe(stamp)), std.codec.of_u32(), std.codec.of_u64())
@@ -709,7 +679,6 @@ fn granted_forever(c: Clock, caller: runner.Caller, take x: u32) -> Result[u32, 
     loop {}
 }
 
-// Both forms return the registered allowance, including a stop in decode.
 pub fn law_step_bounds(c: Clock, tasks: Tasks) -> bool waits {
     let mut r: Reg = runner.registry()
     result.unwrap(runner.compute(mut r, forever, 65536u64, 65536u64))
@@ -744,7 +713,6 @@ pub fn law_step_bounds(c: Clock, tasks: Tasks) -> bool waits {
         Failed(OutOfTime(0)) => {},
         _ => return false,
     }
-    // The granted task owns its grant. Its finalizer gets no unmetered tail.
     let mut owned: runner.Registry[BusyGrant, ()] = runner.registry()
     result.unwrap(runner.granted(mut owned, grant_returns, 65536u64, 32u64))
     let ko = key_of(code.identity(code.describe(grant_returns)), ca, cr)

@@ -1,12 +1,3 @@
-// Decisive Slice 2a laws for `runner@1/live`:
-// - NeedBudget: 1-byte or 1-work-unit short tick exposes nothing (prior book intact), exact funded retry yields head once.
-// - Over-hard head: reserve-funded CapacityExceeded end accounts for every owed Fate & recovery identity.
-// - Admitted vs dropped submit: bounded FIFO slots & bytes refusal with zero side effect; order preserved.
-// - Stop under full output: close completes cleanly without deadlock when output channel is full.
-// - Release after close: Held[P] remains readable via publication(p) and releasable after close(take s).
-// - Stale attempts & operations: retired attempt/operation completions rejected cleanly.
-// - Insufficient worker admission: 1-task or 1-byte short fails upfront with Underfunded(WorkerShortage) and zero leaks.
-// - CrashDurable refused upfront with CapabilityUnavailable(CrashDurable).
 type LawBook: shareable + send {
     version: u64,
     values: Map[u32, u8],
@@ -295,8 +286,6 @@ fn script_peer(take job: ScriptPeer) waits {
     }
 }
 
-/// bug: NeedBudget exposes the post-state book early, misreports exact bytes/work, or delivers the head twice on retry.
-/// oracle: 1-byte short and 1-work-unit short ticks both return NeedBudget(exact_cost) while book(s) stays at version 0; an exact funded retry yields the page once and advances book(s) to version 7 with value 42; the next pull returns Empty.
 @test
 pub fn live_need_budget_exact_once(
     tasks: Tasks,
@@ -392,8 +381,6 @@ pub fn live_need_budget_exact_once(
     Ok(())
 }
 
-/// bug: an over-hard-cap frame drops owed Fates or recovery identities, or fails to publish a reserve-funded CapacityExceeded end.
-/// oracle: a session with usable byte cap 128 receives a >512-byte Batch carrying the reply for an in-flight transact intent; pulling with reserve budget yields UnitEnded(CapacityExceeded(cap), fates) accounting for the owed Fate and recovery identity.
 @test
 pub fn live_over_hard_accounts_owed_fates(
     tasks: Tasks,
@@ -468,15 +455,12 @@ pub fn live_over_hard_accounts_owed_fates(
     Ok(())
 }
 
-/// bug: bounded submit fails to enforce slot/byte limits cleanly or mutates ticket state on refusal; or close deadlocks when output is full; or Held[P] is invalidated by close.
-/// oracle: (1) command_slots=2 / command_bytes=8 refuses oversized arg with SubmitFullBytes while keeping ticket numbering contiguous on subsequent admitted submit; (2) full output closes cleanly without deadlock; (3) Held[P] held across close remains readable via publication(p) and releasable afterward; (4) WakeFailed is counted cleanly in CloseReport.
 @test
 pub fn live_submit_bounds_stop_and_release_after_close(
     tasks: Tasks,
     clock: Clock,
     random: Random,
 ) -> Result[(), ()] waits {
-    // Part 1: Bounded FIFO submit (slots & bytes) while offline (auto_connect: false) + WakeFailed accounting.
     let (dialer_off, _inbox_off) = result.unwrap(std.wsock.dials(1u64))
     let (wake_tx1, wake_rx1): (Sender[u64], Receiver[u64]) = channel.new(1u64)
     let mut access1 = default_access(Dial(dialer_off), Anonymous)
@@ -535,7 +519,6 @@ pub fn live_submit_bounds_stop_and_release_after_close(
     if report1.wake_failures == 0u64 {
         fail("WakeFailed was not accounted in CloseReport")
     }
-    // Part 2: Stop under full output (tiny page_slots=2, server floods 20 Batch frames, UI never pulls).
     let (dialer2, take inbox2) = result.unwrap(std.wsock.dials(1u64))
     let peer2 = task.spawn(
         tasks,
@@ -570,7 +553,6 @@ pub fn live_submit_bounds_stop_and_release_after_close(
         fail("stop under full output did not end cleanly")
     }
     result.unwrap(task.join(take peer2))
-    // Part 3: Release after close (Held[P] readable and releasable after close).
     let (dialer3, take inbox3) = result.unwrap(std.wsock.dials(1u64))
     let peer3 = task.spawn(
         tasks,
@@ -626,8 +608,6 @@ pub fn live_submit_bounds_stop_and_release_after_close(
     Ok(())
 }
 
-/// bug: stale attempt/operation completions mutate state, CrashDurable is accepted, or insufficient worker admission fails to report exact shortage / leaks workers.
-/// oracle: (1) AttemptTracker rejects stale attempts & operations; (2) CrashDurable returns CapabilityUnavailable(CrashDurable); (3) 1-task-short and 1-byte-short worker budgets return Underfunded(WorkerShortage(needed, available)) with zero leaked workers.
 @test
 pub fn live_stale_attempts_crash_durable_and_worker_admission(
     tasks: Tasks,
@@ -653,7 +633,6 @@ pub fn live_stale_attempts_crash_durable_and_worker_admission(
     if complete_operation(mut tracker, a2, a2) {
         fail("duplicate completion of a2 accepted")
     }
-    // 2. CrashDurable refused with CapabilityUnavailable(CrashDurable).
     let (dialer, _inbox) = result.unwrap(std.wsock.dials(1u64))
     let mut durable_access = default_access(Dial(std.wsock.copy_dialer(dialer)), Anonymous)
     durable_access.storage = CrashDurable
@@ -669,7 +648,6 @@ pub fn live_stale_attempts_crash_durable_and_worker_admission(
         Error(CapabilityUnavailable(CrashDurable)) => (),
         _ => fail("CrashDurable was not refused CapabilityUnavailable"),
     }
-    // 3. Upfront worker admission via `open`: Anonymous (3 tasks) and Provider (4 tasks).
     for with_provider in [false, true] {
         let cred_probe: credential.Credential = if with_provider {
             credential.fixed(b"tok")
@@ -767,10 +745,6 @@ pub fn live_stale_attempts_crash_durable_and_worker_admission(
     Ok(())
 }
 
-/// bug: a reader that holds more pages than the release inbox holds and then drops them all loses
-/// the overflow `ReleaseCredit`s, so those pages stay charged and held for the session's life.
-/// oracle: every page is released before close, so `held_pages_at_close` is 0 (DESIGN: a page is
-/// held from publication until its `Held` is released).
 @test
 pub fn live_release_credits_survive_a_full_release_inbox(
     tasks: Tasks,
@@ -782,7 +756,6 @@ pub fn live_release_credits_survive_a_full_release_inbox(
     let mut access = default_access(Dial(dialer), Anonymous)
     access.auto_connect = false
     let mut limits = default_limits(Anonymous)
-    // The release inbox holds page_slots + 8 = 10 credits.
     limits.page_slots = 2u64
     let mut s = result
         .unwrap(open_notifying(
@@ -796,7 +769,6 @@ pub fn live_release_credits_survive_a_full_release_inbox(
         1u64,
         posted_wake(),
     ))
-    // Thirty offline calls with deadlines 20 ms apart: each expiry publishes its own fate page.
     let calls = 30u64
     let mut ms = 0u32
     for _ in 0 .. calls {
@@ -821,7 +793,6 @@ pub fn live_release_credits_survive_a_full_release_inbox(
             },
         }
     }
-    // Drop every held page at once: more credits than the release inbox holds.
     for take p in take held {
         release(take p)
     }
@@ -843,7 +814,6 @@ pub fn live_release_credits_survive_a_full_release_inbox(
             },
         }
     }
-    // Let the actor take the last credits before it stops.
     let settle = std.clock.deadline_after_ms(host.mono_ns(clock), 200u64)
     while host.mono_ns(clock) < settle {
         let _ = channel.receive_until(wake_rx, At(clock, settle))

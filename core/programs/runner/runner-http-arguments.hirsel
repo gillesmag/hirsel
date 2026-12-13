@@ -351,7 +351,6 @@ fn http_scalar_text(
         }
         return Error(BadArgument(1u32))
     }
-    // The typed reader checks canonical spelling and the destination width.
     let b = string.as_bytes(value)
     let digits_at = if list.len(b) > 0u64 && b[0] == b'-' {
         1u64

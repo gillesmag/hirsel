@@ -2,7 +2,6 @@ type ReplyLawInput: codec {
     body: u32
 }
 
-// The encoded Result tag and Bytes count cost 8 bytes before the body.
 fn reply_law_write(
     mut tx: store.Tx,
     h: W3cHandles,
@@ -10,7 +9,6 @@ fn reply_law_write(
     take input: ReplyLawInput,
 ) -> Result[Bytes, u32] {
     let _ = w3c_put(mut tx, h, caller, input.body)?
-    // A page fills its declared room, or crosses it by the requested extra byte.
     let body: u32 = int.narrow(reply_room(tx) - 8)
     Ok(w3c_bytes(body + (input.body - 280u32)) ?=> |_| 1u32)
 }
@@ -51,8 +49,6 @@ fn reply_law_outcome(outcome: Outcome, success: bool) {
             fail("fitting reply changed")
         }
     } else if let Failed(ReplyMax(over)) = outcome {
-        // reply_max 320 leaves 320 − 24 (Done position) − 8 (outcome prefix) = 288
-        // result bytes; the 289-byte result needs 289 + 32 = 321.
         if over.reply_max != 320 || over.size != 321 {
             fail("wrong reply boundary")
         }
@@ -83,7 +79,6 @@ fn reply_law_calls(mut rig: W3cRig, stream: u32, retry: bool) -> () waits {
             fail("reply bound failed to roll back data")
         }
     }
-    // One success per form and a reply-only record for the recovered refusal.
     let commits = if retry {
         0u64
     } else {
@@ -509,7 +504,6 @@ fn reply_law_matrix(mut rig: W3cRig, tables: triggers.Tables, tasks: Tasks) wait
     let Body(active) = result.unwrap(trigger_commit(take started)).value else {
         fail("missing fenced attempt")
     }
-    // Each transaction registration with an attempt adapter runs under a live attempt fence.
     for row in [3u64, 4u64, 7u64, 8u64, 11u64, 12u64, 14u64] {
         let key: Bytes = clone(rig.head.r.t.rows[row].key)
         for ok in [true, false] {
@@ -697,7 +691,6 @@ fn reply_law_redeploy(mut rig: W3cRig, tasks: Tasks, mut wall: ClockHand) waits 
     let small = result.unwrap(encode_runner_reply(Returned(b"small")))
     let _ = result.unwrap(store.conclude_claim(mut rig.head.db, take complete, small))
     let version = store.main_commit_version(rig.head.db)
-    // The streams age first. Even a short keyed reply still carries its admission declaration.
     for age in [0u64, 100u64, 199u64] {
         clock.set_wall(mut wall, rig.t + age)
         let Error(
@@ -771,7 +764,6 @@ pub fn law_call_reply_bounds(
     net: Net,
     trace_sink: Telemetry,
 ) -> bool waits {
-    // The provided network is live until the simulated crash reaches quiescence.
     let mut matrix_db = result
         .unwrap(store.memory(
         clock,
@@ -868,8 +860,6 @@ fn queue_burst_count(
     Ok(next - first)
 }
 
-// Drive the ordered session writer and Place credit return with every reply ready before
-// the first poll. One Sent must free exactly the sends carried by that frame.
 fn queue_writer_burst(
     tasks: Tasks,
     clock: Clock,
@@ -1217,8 +1207,6 @@ fn ordered_cursor_and_calls_wait_for_full_head(
     Ok(())
 }
 
-// W1-8 bug law: zero 1013 closes when client outruns server across multiple full-Head waves
-// exceeding the initial dense ring capacity (16) while interleaving QueueCursor backpressure.
 @test
 fn ordered_outrun_server_zero_1013_closes(
     tasks: Tasks,
@@ -1312,11 +1300,6 @@ fn ordered_outrun_server_zero_1013_closes(
     Ok(())
 }
 
-// Lane 30676 P0 #2 bug law: when Head inbox is full (PostHeld) with a pending
-// QueueCursor AND an elapsed ordered-queue retry_at (DueQueue <= now),
-// wire_row_turn MUST return Waiting (yielding to Head) instead of spinning
-// forever on DueQueue -> CreditWake -> wire_ordered_output early-return, and
-// must make clean forward progress once Head drains with zero 1013 closes.
 @test
 fn wire_row_turn_full_head_due_queue_no_livelock(
     tasks: Tasks,
@@ -1338,7 +1321,6 @@ fn wire_row_turn_full_head_due_queue_no_livelock(
     let publishing = ordered_law_publisher(mut rig, tasks)
     let (release, _returned): (Sender[CreditRelease], Receiver[CreditRelease]) = channel.new(16u64)
 
-    // 1. Seed one completed ordered call so an ordered queue and cursor exist.
     cursor_backpressure_call(mut rig, release, 0u64, [])?
     cursor_backpressure_call(mut rig, release, 1u64, [])?
     if let PostTaken = wire_post(mut rig.work, wire_me(rig.owner)) {} else {
@@ -1346,8 +1328,6 @@ fn wire_row_turn_full_head_due_queue_no_livelock(
     }
     cursor_backpressure_replies(mut rig, 0u64)?
 
-    // 2. Fill Head's inbox to capacity (simulating Head paused on checkpoint I/O),
-    //    stage a QueueCursor + next ordered call, and let wire.retry_at elapse.
     {
         let LifecycleHead(head) = view rig.owner.head else {
             return Error("missing Head inbox")
@@ -1364,8 +1344,6 @@ fn wire_row_turn_full_head_due_queue_no_livelock(
         return Error("missing ordered wire state")
     }
 
-    // 3. Run wire_row_slice with contested=true: must settle to Waiting in <= 2 turns,
-    //    never returning OtherRowReady forever (which livelocks serve_rows_loop).
     let (pub_tx, _pub_rx) = publisher_channel(8u64, RowsOnly)
     rig.owner.publisher = Some(take pub_tx)
     let (take owned, take state, writes) = digest_law_seat(mut rig, 1u64, 1u64)
@@ -1402,7 +1380,6 @@ fn wire_row_turn_full_head_due_queue_no_livelock(
         return Error("held cursor/call was lost while Head inbox was full")
     }
 
-    // 4. Drain Head, trigger HeadRetry, and verify forward progress with zero closes.
     cursor_backpressure_drain(mut rig)
     deque.push_back(mut row.transport.mail, wire_event(HeadRetry))
     let Waiting = wire_row_run(mut row, mut shared, mut effects) else {
@@ -1440,7 +1417,6 @@ fn wire_row_turn_full_head_due_queue_no_livelock(
         return Error("ordered Batch reply never reached Front after Head drained")
     }
 
-    // 5. Complete Sent and verify a stale DueQueue with empty port also clears cleanly.
     deque.push_back(mut row.transport.mail, wire_event(Sent))
     let Waiting = wire_row_run(mut row, mut shared, mut effects) else {
         return Error("wire_row_run did not settle after Sent")
@@ -1474,9 +1450,6 @@ fn wire_row_turn_full_head_due_queue_no_livelock(
     Ok(())
 }
 
-// W1-8 L33 bug law: QueueSendPort's dense ring MUST NEVER reuse a ring index while its
-// position is still outstanding (including modulo wrap-around collisions) or after the
-// queue owner has changed (owner epoch rotation).
 @test
 fn ordered_dense_ring_l33_outstanding_and_owner_change(
     tasks: Tasks,
@@ -1528,8 +1501,6 @@ fn ordered_dense_ring_l33_outstanding_and_owner_change(
     let (release, _returned): (Sender[CreditRelease], Receiver[CreditRelease]) = channel.new(64u64)
     let mut port = queue_send_port(7u64)
 
-    // Subcase A: wrap-around collision in both position ring (p=0, p=8, p=16 share home 0
-    // on initial capacity 16) and outstanding ring (id=0 and id=16 share home 0).
     let _ = result
         .unwrap(ordered_law_prepare(
         rig,
@@ -1571,7 +1542,6 @@ fn ordered_dense_ring_l33_outstanding_and_owner_change(
     assert(queue_port_get(port, 1u64) == Some((1u64, 8u64)))
     assert(queue_port_get(port, 16u64) == Some((1u64, 16u64)))
 
-    // Duplicate send_id must be rejected even across ring wrap-around.
     if let Error(
         1008u16,
     ) = ordered_law_prepare(
@@ -1587,7 +1557,6 @@ fn ordered_dense_ring_l33_outstanding_and_owner_change(
     ) {} else {
         return Error("duplicate wrapped send_id accepted")
     }
-    // Conflicting digest for still-outstanding p=0 MUST be rejected (slot 0 was NOT overwritten by p=8).
     if let Error(
         1008u16,
     ) = ordered_law_prepare(
@@ -1603,7 +1572,6 @@ fn ordered_dense_ring_l33_outstanding_and_owner_change(
     ) {} else {
         return Error("conflicting digest for wrapped outstanding p=0 accepted")
     }
-    // Conflicting digest for still-outstanding p=8 MUST also be rejected.
     if let Error(
         1008u16,
     ) = ordered_law_prepare(
@@ -1619,7 +1587,6 @@ fn ordered_dense_ring_l33_outstanding_and_owner_change(
     ) {} else {
         return Error("conflicting digest for colliding outstanding p=8 accepted")
     }
-    // Matching retry for p=0 increments refcount without disturbing p=8 or p=16.
     let _ = result
         .unwrap(ordered_law_prepare(
         rig,
@@ -1634,7 +1601,6 @@ fn ordered_dense_ring_l33_outstanding_and_owner_change(
     ))
     assert(queue_port_len(port) == 4u64)
 
-    // Retire id=0 (one of two sends at p=0): p=0 is STILL live (count=1) and must still reject conflict!
     let CreditParts(owner: take c0, ..) = credit_parts(release, 7u64, 0u64, 40u64, 128u64, None)
     queue_writer_sent(mut port, QueueRevoked(0u64, take c0))
     if let Error(
@@ -1652,7 +1618,6 @@ fn ordered_dense_ring_l33_outstanding_and_owner_change(
     ) {} else {
         return Error("partially retired p=0 lost its conflict guard")
     }
-    // Retire id=4 (second send at p=0): backward-shift delete MUST keep p=8 and id=16 intact!
     let CreditParts(owner: take c4, ..) = credit_parts(release, 7u64, 4u64, 40u64, 128u64, None)
     queue_writer_sent(mut port, QueueRevoked(4u64, take c4))
     assert(queue_port_get(port, 16u64) == Some((1u64, 16u64)))
@@ -1677,9 +1642,6 @@ fn ordered_dense_ring_l33_outstanding_and_owner_change(
     queue_writer_sent(mut port, QueueRevoked(16u64, take c16))
     assert(queue_port_len(port) == 0u64)
 
-    // Subcase B: L33 owner change while p=0 is still outstanding under owner_e1.
-    // owner_e2 at the SAME position p=0 with a DIFFERENT digest must NOT reuse or clobber
-    // owner_e1's ring slot, and both owners keep independent conflict protection.
     let _ = result
         .unwrap(ordered_law_prepare(
         rig,
@@ -1737,7 +1699,6 @@ fn ordered_dense_ring_l33_outstanding_and_owner_change(
     ) {} else {
         return Error("owner_e2 lost its own conflict guard at p=0")
     }
-    // Retiring owner_e1 must NOT disturb owner_e2's slot.
     let CreditParts(owner: take c20, ..) = credit_parts(release, 7u64, 20u64, 40u64, 128u64, None)
     queue_writer_sent(mut port, QueueRevoked(20u64, take c20))
     assert(queue_port_get(port, 21u64) == Some((2u64, 0u64)))
@@ -1765,11 +1726,6 @@ fn ordered_dense_ring_l33_outstanding_and_owner_change(
     Ok(())
 }
 
-// Same-turn credit piggyback law (W1-11 / RUNNER-SPEC §3.1):
-// 1. A non-droppable Batch already ready to write carries pending CallCredit in one frame.
-// 2. When no Batch is ready, pending CallCredit leaves immediately as standalone Credit (no hold).
-// 3. A droppable content Batch (`check = Some(_)`) never steals pending CallCredit.
-// 4. An ordered reply Batch carries pending CallCredit in the same frame when checked and ready.
 @test
 fn wire_credit_piggybacks_on_batch_without_holding(
     tasks: Tasks,
@@ -1792,7 +1748,6 @@ fn wire_credit_piggybacks_on_batch_without_holding(
     rig.work.state.retained.announced = Some(latest.read(credit_root))
     rig.work.state.retained.window = Some(latest.handle(credit_root))
 
-    // Case 1: ready non-droppable Batch piggybacks pending CallCredit with zero duplicate Credit.
     list.push(
         mut rig.work.state.writes.output,
         WireOutput(
@@ -1830,7 +1785,6 @@ fn wire_credit_piggybacks_on_batch_without_holding(
         return Error("piggybacked Credit emitted a duplicate standalone frame")
     }
 
-    // Case 2: with no Batch ready, pending CallCredit leaves immediately without holding.
     let standalone = CallCredit(
         calls: 3u64,
         byte_count: 300u64,
@@ -1858,7 +1812,6 @@ fn wire_credit_piggybacks_on_batch_without_holding(
     assert(got_standalone == standalone)
     wire_sent(mut rig.owner, mut rig.work)
 
-    // Case 3: droppable content Batch (`check = Some(_)`) must not steal pending CallCredit.
     list.push(
         mut rig.work.state.writes.output,
         WireOutput(
@@ -1904,7 +1857,6 @@ fn wire_credit_piggybacks_on_batch_without_holding(
     }
     wire_sent(mut rig.owner, mut rig.work)
 
-    // Case 4: checked ordered reply Batch piggybacks pending CallCredit in one frame.
     let stream = w3c_stream(rig, 0u32)
     let owner = ordered_law_claim(mut rig, stream, 1u64)
     let digest = store.request_digest(b"entry", b"args")

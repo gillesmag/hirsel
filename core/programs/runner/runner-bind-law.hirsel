@@ -152,7 +152,6 @@ fn first_lifecycle_reply(take job: (std.wsock.Reader, Sender[u16])) waits {
     }
 }
 
-// The lifecycle probes each send one recovered u64 after admission.
 fn request_marker_credit(
     mut reader: std.wsock.Reader,
     mut writer: std.wsock.Writer,
@@ -737,7 +736,6 @@ fn close_with_admitted_work(
     }
     let address = managed_address(latest.read(status))
     let entry_keys = result.unwrap(fixture.entry_keys(close_place))
-    // A bare accept cannot owe cleanup.
     drop(result.unwrap(host.connect(net, address, Never)))
     {
         let mut token: Bytes = list.new()
@@ -945,8 +943,6 @@ fn lifecycle_force_and_reopen(
     Ok(())
 }
 
-// Hold the admission's journal write until the credential, handshake deadline,
-// or drain wins. A durable Open can arrive after its waiting owner has ended.
 fn close_while_opening(
     mark: u8,
     c: Clock,
@@ -1073,17 +1069,6 @@ fn close_while_opening(
     Ok(())
 }
 
-// §3 "Watched binding", "Fail closed": an open wire closes with 4402 when its key stops
-// being allowed. Credential [k] binds Caller(2, [k]) with key [k], which is allowed until
-// row 300 + k is committed. `std.stream_watch` rechecks an idle guarded wire at most
-// 100 ms apart and answers a probe within 100 ms.
-//
-// The pass makes the writer-first order certain. The owner probes twice for each write:
-// before it packs the frame and again as it hands the unit over. With a pass, the first
-// probe of key [12] that sees the revocation is answered "allowed", as a probe answered
-// from a Snapshot older than the revocation is, and takes the pass; every later probe
-// is denied. The wire of key [12] commits its own revocation, so the first probe to see
-// it is the one before its outcome is packed, and the hand-off probe is the first denied.
 type WatchClose: send {
     h: Hd,
     pass: Option[Sender[()]]
@@ -1289,7 +1274,6 @@ fn watched_wire_closes(
             return Error("a fault in live did not refuse the bind")
         }
     }
-    // Another session commits the revocation.
     let another = wire_client.open(
         n,
         address,
@@ -1311,12 +1295,9 @@ fn watched_wire_closes(
     let mut revoking = take other_encoder
     request_marker_credit(mut revoker_reader, mut revoker, mut revoking, c, window)
     if writer_first {
-        // The watched wire's own call commits its revocation; its outcome is the write
-        // whose hand-off probe is the first denied.
         request_marker_credit(mut reader, mut writer, mut outgoing, c, own_window)
         watch_close_call(mut writer, mut outgoing, c, own_stream, 312u64)
     } else {
-        // The watched wire neither reads nor writes: only its idle recheck can close it.
         watch_close_call(mut revoker, mut revoking, c, stream, 312u64)
     }
     let until = At(c, std.clock.deadline_after_ms(host.mono_ns(c), 2000u64))
@@ -1356,8 +1337,6 @@ fn watched_wire_closes(
     Ok(())
 }
 
-/// A fault refuses the offending bind. A different credential still binds and can revoke
-/// an existing key. The revoked key closes with 4402.
 @test
 fn watched_wire_closes_on_revocation(
     parent: Dir,
@@ -1370,10 +1349,6 @@ fn watched_wire_closes_on_revocation(
     watched_wire_closes(false, parent, c, r, t, n, trace_sink)
 }
 
-/// bug: when the probe at the hand-off of a write is the first to be denied, the wire
-/// ends with no Close frame (the client sees 1006) and its Place is told PeerLost.
-/// oracle: RUNNER-SPEC §3 "Fail closed": every denied probe of a frame not yet begun
-/// closes 4402 with cause Revoked.
 @test
 fn watched_wire_closes_on_revocation_at_write(
     parent: Dir,
@@ -1442,7 +1417,6 @@ fn canary_settings(
     )
 }
 
-// Binds exactly one token, the renewed canary, and refuses every other credential.
 fn canary_caller(
     _g: (),
     offered: Bytes,
@@ -1456,7 +1430,6 @@ fn canary_caller(
     )))
 }
 
-// Whether `wanted` occurs anywhere in `text`.
 fn canary_within(text: Bytes, wanted: Bytes) -> bool {
     let size = list.len(wanted)
     let mut at = 0u64
@@ -1481,8 +1454,6 @@ type CanaryLog: send {
     leaked: Sender[()],
 }
 
-// Serves the Place's stderr and says once on `leaked` when what it has written so far
-// spells a canary.
 fn canary_log(take job: CanaryLog) waits {
     let CanaryLog(port: take port, leaked: take leaked) = take job
     let mut sink = take port
@@ -1500,8 +1471,6 @@ fn canary_log(take job: CanaryLog) waits {
     }
 }
 
-// One upgrade request with the `offered` header lines and an empty Hello behind it. Returns
-// every byte the Place sends until it closes the connection or 300 ms pass.
 fn canary_exchange(n: Net, clock: Clock, addr: Addr, offered: Bytes) -> Bytes waits {
     let until = At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 300u64))
     let mut request: Bytes = clone(
@@ -1528,7 +1497,6 @@ fn canary_exchange(n: Net, clock: Clock, addr: Addr, offered: Bytes) -> Bytes wa
     let mut writer = take output
     let mut sent = 0u64
     while sent < list.len(request) {
-        // A refusal may close before it has read the Hello.
         match host.send_pair(mut writer, list.slice(request, sent, list.len(request)), b"", until) {
             Ok(count) => {
                 sent += count
@@ -1547,8 +1515,6 @@ fn canary_exchange(n: Net, clock: Clock, addr: Addr, offered: Bytes) -> Bytes wa
     take received
 }
 
-/// bug: a Place answers a credential with the credential: a refusal body or Close reason quotes the token it refused, the 101 echoes the `hirsel.bearer.` entry among the selected subprotocols, the Welcome carries the token it bound, or a stderr line records either.
-/// oracle: the canary bytes. Two tokens and their hand-derived unpadded base64url spellings (RFC 4648 §5) are searched for in every byte the Place returns and writes to stderr. The binding refuses `canary-30072-refused-kq7w` and binds `canary-30072-renewed-m2xd` as subject `canary-user`. Per Place run the law presents the refused token as the header and as the entry, the renewed token in both spellings at once, then the renewed token as the header and as the entry; the Place is then ended and a second one started for the same five. A bound upgrade's bytes hold `canary-user` and a refused one's do not, which shows each token reached the binding.
 @test
 fn credential_canary_stays_out(
     clock: Clock,

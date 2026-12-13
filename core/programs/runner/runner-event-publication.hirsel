@@ -129,7 +129,6 @@ type EventAudience {
     groups: Map[u32, u64],
 }
 
-/// One committed emission with its feed ordinal and encoded topic and payload.
 pub type EmittedEvent {
     feed_id: u32,
     topic: Bytes,

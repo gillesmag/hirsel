@@ -1,8 +1,3 @@
-// `main` after `launch_factory` in a Place that names its factory: the launches that work
-// on the store and serve nothing (an install child, a dev predecessor's install, a prepare,
-// a store operation or dry run, a selected install). A host serves such a Place through
-// its Front, which enters the factory and never this, so any other launch is refused. It
-// opens no listener.
 pub fn store_place[G: send, H: shareable + inert + send, A: send](
     process: Process,
     errors: Stderr,
@@ -33,7 +28,6 @@ pub fn store_place[G: send, H: shareable + inert + send, A: send](
     )
 }
 
-/// Run a hosted Place's executable install, preview or prepare without a diagnostic grant.
 pub fn store_hosted[G: send, H: shareable + inert + send, A: send](
     take config: HostedConfig[G, H, (), A],
 ) -> Result[(), Exit] waits {

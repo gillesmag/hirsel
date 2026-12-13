@@ -13,7 +13,6 @@ fn wire_units[G: send](s: WireSession[G]) -> u64 noalloc {
 }
 
 fn wire_output_charge(f: Frame, reserved: bool) -> u64 noalloc {
-    // Slot and V1 marks already hold the outcome reserve through handoff.
     match f {
         Batch(
             _,
@@ -390,10 +389,6 @@ fn wire_current_output(active: List[(u32, u64)], take output: WireOutput) -> Opt
     filter_output_groups(take next, live, true)
 }
 
-// A `complete` replaces its sub's image from empty (v2.20 item 5), so whatever the owner still
-// holds of the same instance ahead of it, rows or an earlier `complete`, is superseded and goes
-// before `budget` is checked: the rows a Reset weighs are coalesced (§3). Outcomes, their marks
-// and other subs' content stay.
 fn wire_supersede(mut output: List[WireOutput], replacing: List[(u32, u64)]) {
     let mut kept = 0u64
     for index in 0 .. list.len(output) {
@@ -733,9 +728,7 @@ type WireSendingRows: send {
     local: List[LocalDone],
 }
 
-// v2.19 (§3): the writer dropped the content unit it was handed. Every content component
-// the owner holds goes; every Outcome row, the dropped unit's included, rides in one Reset
-// that never counts toward the protocol-error close.
+// Dropped content unit: discard queued content and send all owed Outcomes in one Reset.
 fn wire_dropped[G: send](mut s: WireSession[G], mut work: WireWork) -> Result[(), u16] {
     if let Some(mut wire) = work.state.retained.ordered {
         let mut writing = replace(mut wire.writing, list.new())
@@ -877,7 +870,6 @@ fn wire_update[G: send](
             }
         }
     }
-    // The output leaves the boxed state for the call, which reads the drain beside it.
     let mut output = replace(mut work.state.writes.output, list.new())
     let result = wire_stage_update_with_held(
         mut s,
@@ -1172,8 +1164,6 @@ fn wire_stage_update_with_held[G: send](
     }
     for take e in ended {
         let TerminalUpdate(sub, generation, version: checked_at, outcome: take why, ..) = take e
-        // The ended sub stays in pub_subs: its flush retires the publisher's ended entry with
-        // Unsubscribed, the same path as a client Unsubscribe (§3 "Ended entries").
         if sub_generation(s.seat.subs, sub) == Some(generation) {
             wire_end_checked(mut s, mut output, sub, take why, Some(checked_at))
         }

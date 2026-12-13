@@ -1,10 +1,3 @@
-// Module runner (Front H1 shared reader): credit-controlled HTTP/1 head, body,
-// raw-upgrade and framed handoff reading driven by the FrontGroup's shared receive set.
-// Every H1 connection registers its ReadHalf with `std.net.shared_add_credit` and
-// updates its byte allowance with `std.net.shared_credit`, pausing at 0 without closing
-// while sibling connections on the same group continue progressing.
-// Opening and active exchange state live in optional boxes released on handoff so an
-// idle framed connection retains only a compact header.
 const FRONT_H1_READ_BIT: u64 = 0x2000000000000000u64
 
 const H1_NEVER_NS: u64 = 18446744073709551615u64

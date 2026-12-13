@@ -147,7 +147,6 @@ type FrontGzip {
 }
 
 fn front_gzip() -> Option[FrontGzip] {
-    // Includes both codec buffers and room for the writer's transient storage.
     if let Error(_) = (bound bytes 32768u64 {}) {
         return None
     }

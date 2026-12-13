@@ -1,7 +1,3 @@
-// Remote Place binding support: entry keys and codecs without server selectors or granted bodies,
-// zero-copy Arc-backed decoded slots, and tracked pending intents with explicit acknowledgement.
-/// One decoded row in a Place subscription slot. Both the ordered row list and the lookup map
-/// share each immutable `Arc[Row[K, V]]` allocation.
 pub type Row[K: shareable + send, V: shareable + send]: shareable + send {
     key: K,
     value: V
@@ -17,7 +13,6 @@ type KeyedSlotData[K: key + shareable + send, V: shareable + send]: shareable + 
     by_suffix: Map[Bytes, Arc[Row[K, V]]]
 }
 
-/// An immutable decoded slot indexed by typed Hirsel key `K`.
 pub opaque type KeyedSlot[K: key + shareable + send, V: shareable + send]: shareable + send {
     data: Arc[KeyedSlotData[K, V]]
 }
@@ -27,8 +22,6 @@ type SuffixSlotData[K: shareable + send, V: shareable + send]: shareable + send 
     by_suffix: Map[Bytes, Arc[Row[K, V]]]
 }
 
-/// An immutable decoded slot indexed by canonical ordered suffix `Bytes`, for keys whose SEM-10
-/// ordered codec exists without a Hirsel `key` bound.
 pub opaque type SuffixSlot[K: shareable + send, V: shareable + send]: shareable + send {
     data: Arc[SuffixSlotData[K, V]]
 }
@@ -487,8 +480,6 @@ pub fn apply_suffix_slot_delta[K: shareable + send, V: codec + shareable + send]
     Ok(build_suffix_slot(take pairs))
 }
 
-// Ordered-key primitive encoders and decoders matching SEM-10 and sdk_codec.js for keys outside
-// `std.codec.key_of()`.
 pub fn key_put_byte(mut out: Bytes, b: u8, inv: bool) {
     list.push(
         mut out,
@@ -780,7 +771,6 @@ pub fn key_finish_decode(b: Bytes, at: u64) -> Result[(), std.codec.DecodeError]
     Ok(())
 }
 
-// Tracked pending intents and explicit acknowledgement over `client.start` / `client.finished`.
 pub type IntentId: codec + key + ordered + shareable + send {
     id: u64
 }

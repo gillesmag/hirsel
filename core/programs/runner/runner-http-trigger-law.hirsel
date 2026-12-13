@@ -1,5 +1,3 @@
-// The callback acknowledges only after its fenced write returns from the head
-// that admitted the HTTP delivery.
 type WebhookTriggerGrant: send = Front | Attempt(Sender[u64])
 
 fn webhook_trigger_mint(
@@ -267,7 +265,6 @@ fn webhook_executes_trigger_on_http_head(
     Ok(())
 }
 
-// The native ring observer runs this entry through the installed Front.
 @test
 pub fn http_request_span_exchange(
     c: Clock,
@@ -554,7 +551,6 @@ fn cancel_in_flight_http_trigger(
     stop_grants(Some(take running))
     result.unwrap(store.close(take kept))
 
-    // Lose the cancel acknowledgement and retry it against the reopened writer.
     let mut reopened = result.unwrap(store.open(tasks, dir, c, r, opening))
     let handles = result.unwrap(store.bind_declaration(mut reopened, Open, trigger_law_schema))
     let id = option.unwrap(cancelled)

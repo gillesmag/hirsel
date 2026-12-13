@@ -253,7 +253,6 @@ def failed_read_barrier():
     next_base = ("replacement public row",)
     count = 0
     for fault, operation in product(("Reclaimed", "Remote", "Io"), ("changes", "look", "subscribe")):
-        # Each operation yields one row (or page of one row) before refusing.
         error, rows = read_result(source, fault, 1)
         groups = {"s1": ("Reset", rows, ("Told",))} if error else {"s1": ("Delta", rows, ("Told",))}
         groups["s2"] = ("Delta", ("unaffected row",), ())

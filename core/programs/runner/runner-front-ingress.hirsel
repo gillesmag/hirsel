@@ -16,7 +16,6 @@ type FrontHead: send {
     accepted: u64,
     trace: Option[std.telemetry.Context],
     caller: Option[PlaceCaller],
-    // A local dial's `Authorization` value. Empty for a network head, which carries its own.
     credential: Bytes,
 }
 
@@ -65,7 +64,6 @@ fn announce_front(take opening: FrontHead, session: u64) -> FrontIn noalloc {
     )
 }
 
-// The same route table that selects network upgrades selects bounded local dials.
 fn dial_front_head(
     index: std.router.RouteIndex,
     accepted: u64,
@@ -98,7 +96,6 @@ resource type PendingFrontDial: send {
     }
 }
 
-// Shared-owner read orders for relayed legs (H1, H2, H3).
 type ClientReadOrder: send =
     Assigned(u64)
     | ReadCredit(u64)
@@ -107,10 +104,6 @@ type ClientReadOrder: send =
     | FrameClient
     | FrameCredit(u64)
 
-// CloseFrame writes a WebSocket Close frame the Front made. With true the writer
-// then ends the connection; with false the Front waits for the peer's end.
-// WriteUnit writes the whole of a framed session's unit before it reports.
-// Drain ends the connection once the orders ahead of it are written.
 type ClientWriteOrder: send =
     WriteFrame(u64, Bytes)
     | RefuseHead(u16, bool)
@@ -126,7 +119,6 @@ type ClientWriteOrder: send =
     | LegRefuseStatus(u16)
     | Drain
 
-// Edge arrivals retain their negotiated transport, release lease, prior bytes and attachment.
 type FrontArrival: send =
     NetworkClient(Socket, Addr)
     | LocalClient(std.wsock.Dial, std.wsock.Config, FrontPeer, Option[PlaceCaller])
@@ -149,8 +141,6 @@ type FrontArrival: send =
         Option[EdgeLease],
     )
 
-// A group with no listener (a class child) accepts nothing of its own: its connections
-// arrive through the directory's Place route as relayed legs.
 type FrontIntake: send =
     NetworkListener(Listener)
     | LocalDials(Inbox[std.wsock.Dial], std.wsock.Config)
@@ -171,7 +161,6 @@ type FrontEvent: send =
     | WithdrawListener(Sender[Listener])
     | ListenerReleased
     | SharedReady
-    // The link writer took a message after the group asked for room (`room_wanted`).
     | LinkRoom
     | H1Order(u64, u64, ClientReadOrder)
     | H1WriteOrder(u64, u64, ClientWriteOrder)
@@ -205,7 +194,6 @@ pub type FrontChargeSample: send {
     refusing: u64,
 }
 
-/// Sample the guest byte budget and table occupancy inside a running FrontGroup.
 pub fn front_group_measure(
     control: FrontControl,
     until: Until,
@@ -215,7 +203,6 @@ pub fn front_group_measure(
     Ok(channel.receive_until(from, until) ?=> |_| ())
 }
 
-/// A supervisor keeps the command end for the lifetime of one attachment.
 pub opaque type FrontControl: send {
     events: Sender[FrontEvent]
 }
@@ -225,8 +212,6 @@ pub opaque type FrontMailbox: send {
     inbox: Receiver[FrontEvent],
 }
 
-/// Hand the group an HTTP/2 connection the edge accepted and decrypted. False when the
-/// group is gone or its command queue is full; the connection then closes.
 pub fn hand_front_h2_client(
     control: FrontControl,
     take reader: ReadHalf,
@@ -254,8 +239,6 @@ pub fn front_group_control(capacity: u64) -> (FrontControl, FrontMailbox) {
     (FrontControl(events: channel.sender(to)), FrontMailbox(events: take to, inbox: take inbox))
 }
 
-/// Receiving the listener acknowledges that this generation can no longer accept.
-/// The supervisor can close its copy or transfer it to the next local generation.
 pub fn withdraw_front_listener(take control: FrontControl) -> Result[Listener, NetError] waits {
     let (reply, released): (Sender[Listener], Receiver[Listener]) = channel.new(1u64)
     if let Error(_) = channel.send(control.events, WithdrawListener(take reply)) {
@@ -374,9 +357,7 @@ fn front_conn_write(mut group: FrontGroup, id: u64, take order_in: ClientWriteOr
 type FrontConnectionRelay {
     orders: ClientReadSink,
     writes: ClientWriteSink,
-    // Set on the accepting loop while another loop serves this client's exchange.
     away: Option[(LegId, Sender[FrontEvent])],
-    // Set on the serving loop for an exchange whose client another loop accepted.
     leg: Option[LegId],
     lease: Option[EdgeLease],
 }
@@ -461,7 +442,6 @@ type GroupLimits: cross + shareable + send {
     frame: u64,
     reader_bytes: u64,
     writer_bytes: u64,
-    /// Front-wide backing for framed non-Call input growing beyond 8,192 bytes. If the reservation does not fit, that session closes with 1013.
     scratch: u64,
 }
 
@@ -521,9 +501,7 @@ type FrontGroup {
     // this holds anything the group serves no socket readiness and grants no accept, so it
     // grows only from answers to the Place and timers, and `front_outbound_slots` bounds it.
     outbound: FrontBacklog,
-    // Socket readiness left to serve once `outbound` empties.
     readiness_deferred: bool,
-    // Asks the link writer for one `LinkRoom` event (capacity 1, so asking twice is free).
     room_wanted: Option[Sender[()]],
     // Control/report messages for peer Front/H3 loops that hit a full inbox; retried on
     // subsequent ticks without blocking so peer loops cannot mutually deadlock.
@@ -552,7 +530,6 @@ fn h2_stream_count(group: FrontGroup) -> u64 noalloc {
     }
 }
 
-// A relayed leg occupies an exchange row, but has no socket in this group.
 fn front_sockets_full(group: FrontGroup) -> bool {
     map.len(group.connections) - map.len(group.legs) + h2_conn_count(group) >= group.cfg.sockets_max
 }
@@ -778,9 +755,6 @@ fn start_front_client(
     }
 }
 
-// The session this connection carried and what the Place has yet to learn of its end:
-// its Closed, or Gone for a row that told the peer's Close and goes before the Place's
-// own, so a session with a unit here does not wait for a Sent that cannot come.
 fn stop_front_client(mut group: FrontGroup, id: u64) -> Option[(u64, Option[FrontIn])] waits {
     stop_front_client_notify(mut group, id, true)
 }
@@ -1045,8 +1019,6 @@ fn front_write_frames(
     at == list.len(data)
 }
 
-// A unit for a session the Front already ended is discarded; that session's
-// Closed is its report.
 fn front_write_unit(
     mut group: FrontGroup,
     session: u64,
@@ -1233,8 +1205,6 @@ fn on_place_output(mut group: FrontGroup, take msg: FrontOut, out: Sender[FrontI
             }
         },
         ReleaseExchange(session) => {
-            // Framed was queued before the Place dropped its virtual writer. The
-            // actual Wire session now ends only on its own Close or a transport end.
             map.contains(group.rows, session)
                 || front_finish_exchange(mut group, session, 0u16, out)
         },
@@ -1389,8 +1359,6 @@ fn write_place_stream(take job: HostStreamWriter) waits {
     let _ = channel.send(events, PlaceDisconnected)
 }
 
-// The owner admits this generation before transferring its listener. Read the
-// Place's routes before starting the acceptor, leaving the kernel backlog intact.
 fn run_front_group(
     take intake: FrontIntake,
     take stream: FrontLink,
@@ -1510,15 +1478,11 @@ fn run_front_group(
     let mut parked = false
     let mut withdrawn = false
     let mut released = false
-    // The listener ended on its own: a local Place's dials close when it stops. As
-    // after a withdrawal, nothing more is accepted and what is open still ends.
     let mut unlistened = false
     let mut needs_ack = false
     let mut deadline = 0u64
     let mut admission_cut: Option[u64] = None
     let mut intake_closed = false
-    // An arrival accepted while readiness was deferred. It is admitted after that readiness,
-    // for the ordering `AcceptedClient` keeps.
     let mut held_arrival: Option[(FrontArrival, u64)] = None
     let mut place_closed = false
     loop {
@@ -1808,7 +1772,6 @@ fn run_front_group(
                         true
                     }
                 },
-                // The answer queues behind every Closed this loop has sent, backlog included.
                 PlaceOutput(CutSessions(generation)) => {
                     if generation != limits.generation {
                         false

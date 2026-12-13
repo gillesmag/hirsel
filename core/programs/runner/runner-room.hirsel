@@ -110,9 +110,6 @@ pub fn room[G: send, H: shareable + inert + send, A: codec, S: codec, M: codec](
     )
 }
 
-/// A room whose admission view the registration reaches through `run` and `descriptor`, as
-/// `query_as_via` does for a view: `run` gets the member's Caller and makes the application's
-/// proof for the admission body. The entry is named by `definition`.
 pub fn room_via[
     G: send,
     H: shareable + inert + send,
@@ -185,7 +182,6 @@ pub fn room_via[
 }
 
 fn room_input_minimum(bounds: RoomBounds, arg_limit: u64) -> u64 {
-    // Subscribe with three absent options, Set(Some) and direct Send(Some).
     order.max(
         28u64 + arg_limit,
         order.max(16u64 + int.widen(bounds.state), 20u64 + int.widen(bounds.message)),
@@ -195,8 +191,6 @@ fn room_input_minimum(bounds: RoomBounds, arg_limit: u64) -> u64 {
 fn room_live_minimum(state: u32, message: u32) -> u64 {
     let s: u64 = int.widen(state)
     let m: u64 = int.widen(message)
-    // Frame prefix, Complete Part with a seat, left 4, joined 9 + 64,
-    // state tags and length 12, message peer, flag and length 9.
     ROOM_LIVE_PREFIX + room_part_fixed(Complete(Some(1u32))) + 98u64 + s + m
 }
 
@@ -274,10 +268,7 @@ type RoomPlan: send {
     per_sub: u64,
     decode: u64,
     hooks: Option[fn() -> RoomHooks],
-    // The largest n of a transact or fenced entry: the head runs those bodies, and
-    // retains n for a call's reserve, within its own bytes (head_own_bytes).
     head_entry: u64,
-    // The largest granted n, used by the head only when it has an attempt mint.
     head_granted: Option[u64],
     session_hooks: bool,
 }
@@ -301,7 +292,6 @@ fn no_rooms() -> RoomPlan {
     )
 }
 
-// The room sizes a registry's entries fold to; `close_rooms` finishes them for a WireConfig.
 fn fold_rooms[G: send, H: shareable + inert + send](r: Registry[G, H]) -> RoomPlan {
     if let TaskRows(held, _) = r.slots {
         return held
@@ -358,8 +348,6 @@ fn fold_rooms[G: send, H: shareable + inert + send](r: Registry[G, H]) -> RoomPl
     }
     if event_max != 0u64 {
         let transfer = event_reservation(event_max, template_reply_max(r.t))
-        // The allocating head owns the inbox transfers, a blocked send and the
-        // publisher's current item. A potentially emitting body also holds its predecessor.
         plan.head_entry = int.saturating_add(plan.head_entry, (PUBLISHER_INBOX + 3u64) * transfer)
     }
     plan
@@ -507,7 +495,6 @@ fn room_relay_charge(limit: u64, policy: RoomPolicy) -> u64 {
     option.unwrap(charge.channel(bytes[RoomRelayIn], policy.relay_tokens * limit))
 }
 
-// A decode of an n-byte value runs under 2n + 4 KiB (decode_room_value).
 fn room_decode_bytes(len: u64) -> u64 noalloc {
     2u64 * len + 4096u64
 }
@@ -557,9 +544,6 @@ fn room_session_charge(
 fn room_membership_charge(bounds: RoomBounds, arg_limit: u64) -> u64 {
     let state: u64 = int.widen(bounds.state)
     let peers: u64 = int.widen(bounds.peers)
-    // Pen, Carrier and Seat each hold one state; the Seat also holds the
-    // room key, the Caller and the per-peer told and changed slots. The two
-    // codec checks each capture one Codec, whose size does not depend on V.
     2u64 * option.unwrap(charge.round(bytes[std.codec.Codec[Bytes]]))
         + option.unwrap(charge.boxed(bytes[RoomPen]))
         + option.unwrap(charge.boxed(bytes[RoomCarrier]))
@@ -624,7 +608,6 @@ fn spawn_room_relay(
     if let Some(short) = room_shortage(plan, c, limit) {
         return Error(Exceeds(short))
     }
-    // Every session and every in-process member has a desk (§4 "In-process members").
     let owners = option.unwrap(plan.envelope).owners
     let relay_fixed = room_relay_fixed_bytes(owners, c.room_policy)
     let (answer, reply): (Sender[Latest[RoundAt]], Receiver[Latest[RoundAt]]) = channel.new(1u64)
@@ -663,8 +646,6 @@ fn spawn_room_relay(
     Ok(Some((take link, take spawned)))
 }
 
-// Every desk is queued at most once, with two entries more for desks dropped while queued;
-// growth holds the old and the new queue at once.
 fn room_due_bytes(owners: u64) -> u64 {
     3u64 * option.unwrap(charge.seq(bytes[RoomDue], owners + 2u64))
 }
@@ -676,9 +657,6 @@ fn room_relay_fixed_bytes(owners: u64, policy: RoomPolicy) -> u64 {
         + 4096u64
 }
 
-/// Relay grant for `rooms` rosters with the same registered seat and argument bounds, sized
-/// for the owners the relay keeps a desk for: the sessions `config` admits (`max_sessions`)
-/// and its in-process members (`session.local_members`), under its Room policy.
 pub fn room_relay_bytes[G: send, H: shareable + inert + send, S: send, A: send](
     config: PlaceConfig[G, H, S, A],
     rooms: u64,

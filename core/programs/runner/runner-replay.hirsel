@@ -1,10 +1,3 @@
-// DRV-5: Replay is a grant-free Host operation. The host mounts the admitted
-// read-only replay input and passes it here with the recorded allowance; the
-// client supplies only its pure registration and schema. Nothing here holds a
-// Clock, Random, Dir, Net, Tasks, listener, credential or ServingConfig, and no
-// serving closure, binding, handler or migration runs.
-
-/// Refusals at the boundary of a one-query Timeline replay.
 pub type ReplayQueryError =
     ReplaySchema(store.Error)
     | ReplayRegistration(RegisterError)
@@ -17,9 +10,6 @@ pub type ReplayQueryError =
     | ReplayStopped(Outcome)
     | ReplayRead(store.Error)
 
-/// Run the registered, Caller-independent query `definition` (the declaration's
-/// full definition path) on one immutable Timeline. Registration runs within
-/// the recorded `allowance`; the application receives only the read Tx.
 pub fn host_replay[G: send, H: shareable + inert + send](
     place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
     schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],

@@ -430,25 +430,14 @@ fn query_shape(plan: std.json.JsonPlan, shape: u64) -> bool noalloc {
     }
 }
 
-// Type-erased HTTP boundary types and ops table so Places without `PlaceHttp`
-// do not statically reach HTTP routing, JSON schema, SSE, or HTTP server code.
-
-// What a granted call's waiter receives: its job's outcome, or the cut of the generation
-// the call launched on.
 type HttpGrantNote: send = GrantFinished(Outcome) | GrantCut
 
-// A granted call in flight on the generation `handle`, which the serving task keeps until
-// that generation is cut. `alive` closes once the call's waiter has ended.
 type HttpGrantWatch: send {
     handle: u64,
     cut: Sender[HttpGrantNote],
     alive: Receiver[()],
 }
 
-// What the serving task asks of the app HTTP front: publish the activated generation and
-// cut the calls on the replaced one, check whether a connection state still holds the
-// replaced one, keep a granted call until its generation is cut, start the installed
-// workers once the Place opens, or stop them when it drains or retires.
 type FrontStep: send =
     PublishFront
     | CheckFront
@@ -456,8 +445,6 @@ type FrontStep: send =
     | OpenFront
     | CloseFront
 
-// What a granted call's job checks before and after its mint: the request's admission and
-// the call's deadline.
 type HttpGrantAuthority: send {
     clock: Clock,
     guard: Option[std.stream_watch.Guard],
@@ -491,8 +478,6 @@ fn http_grant_refusal(authority: HttpGrantAuthority) -> Option[Refusal] waits {
     None
 }
 
-// A call stopped before its result is released: refused while its mint has not been taken,
-// in doubt after.
 fn http_grant_unsettled(started: Latest[bool], take why: Refusal) -> Outcome {
     let minted: bool = latest.read(started)
     if minted {
@@ -502,12 +487,8 @@ fn http_grant_unsettled(started: Latest[bool], take why: Refusal) -> Outcome {
     }
 }
 
-// What a connection's projection runs of one registered row: a Compute body in its own
-// task, a Granted job with its byte allowance, or nothing.
 type HttpRowKind: shareable + send = OtherRow | ComputeRow | GrantedRow(u64)
 
-// What a generation's session registration seeds each connection's projection with:
-// its checked arguments and scalar limits, and what each of its rows runs.
 type HttpSeed: send {
     deployment: Arc[Bytes],
     fallback: Option[HttpFallbackResponder],
@@ -519,7 +500,6 @@ type HttpSeed: send {
     rows: List[HttpRowKind],
 }
 
-// Non-generic metadata of one keyed HTTP registration.
 type HttpKeyedInfo: shareable + send {
     route: String,
     method: Method,
@@ -531,8 +511,6 @@ type HttpKeyedInfo: shareable + send {
     claim_steps: u64,
 }
 
-// Type-erased projection of a `Registry[G, H]` and its `Template[G]` for HTTP routing,
-// request validation, and service dispatch.
 type HttpRegData: shareable + send {
     exported: List[Exported],
     rows: List[SlotRow],
@@ -646,7 +624,6 @@ fn apply_http_gone[G: send, H: shareable + inert + send](
     )
 }
 
-// Type-erased binder handle for HTTP connections and installed service workers.
 type HttpBindOps: send {
     bind: own[send] fn(
         take Option[Bytes],
@@ -711,7 +688,6 @@ fn no_http_bind_factory() -> HttpBindFactory {
     )
 }
 
-// Type-erased granted-call launcher for managed HTTP routes.
 type HttpGrantOps: send {
     entries: Arc[triggers.Entries],
     launch: own[send] fn(
@@ -782,7 +758,6 @@ fn no_http_grant_factory() -> HttpGrantFactory {
     )
 }
 
-// Type-erased keyed-claim runner for HTTP keyed operations.
 type ClaimJob[G: send]: send {
     seed: G,
     derive: StaticFn[fn(G, ClaimRequest) -> Result[Claimed, ()] waits],
@@ -825,7 +800,6 @@ fn claim_job_reply[G: send](take work: (ClaimJob[G], ClaimCompletionSignal)) wai
     completion.sent = true
 }
 
-// Runs a keyed claim over an already-assembled `ClaimRequest`.
 fn derive_claim_request[G: send](
     mint: Sender[MintRequest[(), G]],
     claim: Claim[G],
@@ -972,7 +946,6 @@ fn no_http_claim_factory() -> HttpClaimFactory {
     )
 }
 
-// Type-erased unpacked fields of `PlaceHttp[G, H, A]`.
 type PlaceHttpParts[A: send]: send {
     raw: std.router.Builder[std.http.PlannedState[HttpShared[A], HttpContext[A]]],
     app: HttpApp[A],

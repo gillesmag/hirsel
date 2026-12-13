@@ -21,7 +21,6 @@ fn add_worker(mut budget: WorkerBudget, grant: u64) {
     budget.byte_count += option.unwrap(charge.task(bytes[()], grant))
 }
 
-/// Worker reservations for a plain or room client, or for a separately owned credential source.
 pub fn worker_cost(form: WorkerForm) -> WorkerBudget {
     let mut budget = WorkerBudget(tasks: 0u64, byte_count: 0u64)
     if let CredentialSource = form {
@@ -84,10 +83,7 @@ pub type CallError: send =
     | BookmarkReset
     | SealedOffTls
 
-// A sent recovered transact call whose reply a bound Caller still owes (RUNNER-SPEC §3 "Native
-// call liveness"). `settle` re-sends exactly these bytes at this position.
-// A service transaction's call also names the policy it was made under, and only a
-// transaction under that policy settles it; a native client's names none.
+// A service transaction's pending call is bound to its policy and settles only under that policy.
 pub opaque type Pending: codec + send {
     caller: store.Caller,
     stream: store.StreamId,
@@ -97,19 +93,13 @@ pub opaque type Pending: codec + send {
     policy: Bytes
 }
 
-// The most started calls a client holds, sent or not, with results `finished` has not yet
-// returned. `start` refuses the next one with `Backlog(STARTED_MAX)`.
 pub const STARTED_MAX: u64 = 64u64
 
-// One call the client owes a result for (RUNNER-SPEC §3 "Started calls"). The head of the queue
-// of each lane is the only one on the wire for that lane.
 type Flight {
     validate: Validator,
     tag: u64,
-    // The waiting `call` or `settle` takes this result. A started call's goes to `finished`.
     held: bool,
     key: Bytes,
-    // None: the place has no such entry, so the call ends `Refused(NoEntry)` in its turn.
     slot: Option[u32],
     kind: runner.Kind,
     local: bool,
@@ -117,9 +107,7 @@ type Flight {
     ms: u64,
     until: u64,
     caller: store.Caller,
-    // A settle: `at` is the pending position, and the client's own stream does not move.
     fixed: bool,
-    // Where the call was first sent. Every later send repeats it.
     at: Option[(store.StreamId, u64)],
     local_id: u64,
     on_wire: bool,
@@ -138,7 +126,6 @@ type Lane {
     queue: Deque[Flight],
 }
 
-// A started call's result, in start order within its lane from `finished`. `outcome` decodes it.
 pub opaque type Finished {
     tag: u64,
     key: Bytes,
@@ -187,7 +174,6 @@ pub opaque type Client {
     lanes: List[Lane],
     send_from: u64,
     demand: runner.WindowWant,
-    // The last connection-local id an unrecovered call used (H5).
     next_local: u64,
     images: PublicationState,
     bookmark: Option[store.Position],
@@ -195,16 +181,13 @@ pub opaque type Client {
     window: wire_client.ClientWindow,
     landed: Deque[Finished],
     held: Option[Finished],
-    // The caller's note-out (notify), and where the current connection's reader takes it.
     note: Option[wire_client.Note],
     noting: Option[Sender[wire_client.Note]],
 }
 
-// A typed entry: the key registration computes, so a Callee cannot name another key.
 pub opaque type Callee[A, R]: shareable + send {
     key: Bytes,
     kind: runner.Kind,
-    // An unrecovered entry: its call travels once as a LocalItem (H5).
     local: bool,
     args: std.codec.Codec[A],
     reply: std.codec.Codec[R]
@@ -214,8 +197,6 @@ pub fn entry_key[A, R](e: Callee[A, R]) -> Bytes {
     clone(e.key)
 }
 
-// A service transaction (`local.call`) reads a callee's kind and recovery mode, encodes
-// its argument and decodes its answer with the callee's own codecs.
 pkg fn callee_kind[A, R](e: Callee[A, R]) -> runner.Kind {
     e.kind
 }
@@ -317,9 +298,6 @@ pub fn unrecovered_entry[H, A: codec, R: codec, E: codec](
     recovery_callee(f, Transact, Unrecovered, std.codec.of(), std.codec.of())
 }
 
-// A `transact_via_*` or `query_as_via` registration is named by its `definition`, whose type
-// says nothing of A or R, so each via form also takes the registration's `run`, which fixes them.
-// The descriptor and `Env` do not enter the key.
 pub fn transact_via_entry[F, H, Env, A: codec, R: codec, E: codec](
     definition: StaticFn[F],
     run: fn(mut store.Tx, H, runner.Caller, take A, Env) -> Result[R, E],
@@ -341,15 +319,12 @@ pub fn participating_via_entry[F, H, S, Env, A: codec, R: codec, E: codec](
     recovery_callee(definition, Transact, Participating, std.codec.of(), std.codec.of())
 }
 
-// The head supplies the boot stamp and the session; the caller sends only A (H6).
 pub fn participating_entry[H, S, A: codec, R: codec, E: codec](
     f: StaticFn[fn(mut store.Tx, H, runner.Caller, u64, S, take A) -> Result[R, E]],
 ) -> Callee[A, Result[R, E]] {
     recovery_callee(f, Transact, Participating, std.codec.of(), std.codec.of())
 }
 
-// A typed query. It is read through Subscribe (`subscribe`, `fence`) and is never a `Callee`:
-// the place refuses a Call that names a query (RUNNER-SPEC §1.2 "Reading a query").
 pub opaque type ViewEntry[A, R]: shareable + send {
     callee: Callee[A, R],
     row_checks: List[runner.RowCheck]
@@ -401,7 +376,6 @@ pub fn query_as_via_entry[H: send, F, Env, A: codec, R: codec](
     view_entry(definition, declared)
 }
 
-// The place's entry keys in registration order, as its Hello lists them.
 pub fn entry_keys[G: send, H: shareable + inert + send](
     place: StaticFn[fn(mut runner.Registry[G, H]) -> Result[(), runner.RegisterError]],
 ) -> Result[List[Bytes], runner.StartError] {
@@ -434,8 +408,6 @@ pub fn entry_keys[G: send, H: shareable + inert + send](
     Ok(take keys)
 }
 
-// A client on a fresh stream, or with `resume` (from `resume_at`) on the stream an earlier
-// connection of the same Caller called on, at that stream's next position.
 pub fn client_at(
     tasks: Tasks,
     budget: WorkerBudget,
@@ -462,8 +434,6 @@ pub fn client_at(
     new_client(tasks, take d, keys, take auth, resume, 1u64)
 }
 
-/// A client over any route (`wire_client.route` reads one from a `ws://` or `wss://` URL).
-/// A TLS refusal of the route's server name or trust is `Tls` with its failure.
 pub fn open(
     tasks: Tasks,
     budget: WorkerBudget,
@@ -644,7 +614,6 @@ fn empty_lane(stream: store.StreamId, next_p: u64) -> Lane {
     Lane(stream, next_p, head: None, queue: deque.new())
 }
 
-// Where a later connection of this Caller continues lane zero.
 pub fn resume_at(c: Client) -> wire_client.Resume {
     wire_client.Resume(
         caller: clone(c.caller),
@@ -672,8 +641,6 @@ pub fn wake(s: Signal) -> bool {
     }
 }
 
-/// Whether the client's open session rides a same-host link (RUNNER-SPEC §3 "Same-host
-/// links"). False with no session, and for a `Placed` route that fell to its public route.
 pub fn over_link(c: Client) -> bool {
     match view c.conn {
         Some(conn) => wire_client.linked(conn),
@@ -758,8 +725,6 @@ fn disconnect(mut c: Client, visit: EventVisitor) waits {
     let Some(take conn) = replace(mut c.conn, None) else {
         return
     }
-    // The call on the wire: a recovered one is sent again at its position on the next
-    // connection (H4). A dispatched LocalItem or granted call is never sent twice.
     for lane in 0u64 .. list.len(c.lanes) {
         if let Some(take flight) = replace(mut c.lanes[lane].head, None) {
             let mut f = take flight
@@ -804,14 +769,11 @@ fn reconnect(mut c: Client, within_ms: u64) -> Result[(), CallError] waits {
     Ok(())
 }
 
-// True when a fresh anonymous binding or first attach replaced the previous Caller.
-// A change of bound identity is fenced by establish before the session is attached.
 fn reconnect_session(mut c: Client, within_ms: u64) -> Result[bool, CallError] waits {
     if c.last_close_code == Some(4402u16) {
         return Error(BindingRevoked)
     }
     let expired = replace(mut c.expired, false)
-    // Each connection's reader gets the registration before it reads a frame.
     let (noting, notes): (Sender[wire_client.Note], Receiver[wire_client.Note]) = channel.new(1u64)
     if let Some(note) = c.note {
         // try_send-drop-ok: fresh note channel; this is its first send
@@ -879,7 +841,6 @@ fn remember(mut c: Client, version: u64) {
     }
 }
 
-// Wait for one transport frame, an external wake, or the caller's timer.
 pub fn wait_for(mut c: Client, tasks: Tasks, at: u64) -> Result[bool, CallError] waits {
     wait_visiting(mut c, tasks, at, ignore_event)
 }
@@ -957,9 +918,6 @@ fn call_encoded[A, R](
     outcome_of(e, await_held(mut c, 0u64, visit))
 }
 
-// Ask again for a call that ended `Unsettled`: the same Caller, stream, position and bytes,
-// so the place returns the saved reply or runs a call that never committed, once. The client's
-// own stream and next position do not move.
 pub fn settle[A: codec, R: codec](
     mut c: Client,
     e: Callee[A, R],
@@ -989,7 +947,6 @@ pub fn settle_visiting[A: codec, R: codec](
         return Ok(Replied(answer: Refused(NoEntry), version: c.images.version))
     }
     let Pending(caller: take who, stream, p, arg: take arg, ..) = take pending
-    // Cut again, or never reached the place: `land` hands the same handle back.
     let mut lane = 0u64
     for i in 0u64 .. list.len(c.lanes) {
         if c.lanes[i].stream == stream {
@@ -1012,10 +969,6 @@ pub fn settle_visiting[A: codec, R: codec](
     outcome_of(e, await_held(mut c, lane, visit))
 }
 
-// Start a transact call without waiting for its reply (RUNNER-SPEC §3 "Started calls"). Its
-// result comes from `finished`, carrying `tag`, after the earlier calls on its lane. The deadline runs from here. `Backlog`: STARTED_MAX calls already await `finished`.
-// `Closed`: the connection is lost, and `reopen` or a waiting call restores it. A refused start
-// queued nothing.
 pub fn start[A: codec, R: codec](
     mut c: Client,
     lane: u64,
@@ -1048,16 +1001,10 @@ pub fn start[A: codec, R: codec](
     let slot = slot_of(c, e.key)
     let who: store.Caller = clone(c.caller)
     enqueue(mut c, lane, e, slot, take arg, deadline_ms, tag, false, take who, None)
-    // With credit in hand and nothing ahead, the call leaves now. A dead writer shows as the
-    // reader's end at the next `finished`.
     let _ = advance(mut c)
     Ok(())
 }
 
-// The next started call's result in per-lane start order, or None when none is ready. It takes the
-// frames already received and never waits for the place. It does not reconnect: on a lost
-// connection every started call ends here, a sent one `Unsettled(pending)` under a bound
-// Caller and `LocallyUnknown` otherwise, an unsent one `Closed`.
 pub fn finished(mut c: Client) -> Option[Finished] waits {
     finished_visiting(mut c, ignore_event)
 }
@@ -1075,7 +1022,6 @@ pub fn finished_key(done: Finished) -> Bytes {
     clone(done.key)
 }
 
-// A finished call's result, as `call` returns it. `e` is the entry the call was started with.
 pub fn outcome_of[A, R](e: Callee[A, R], take done: Finished) -> Result[Replied[R], CallError] {
     let Finished(key: take key, result: take result, ..) = take done
     if key != e.key {
@@ -1085,7 +1031,6 @@ pub fn outcome_of[A, R](e: Callee[A, R], take done: Finished) -> Result[Replied[
     replied(e, take answer, version)
 }
 
-// When the earliest started call's deadline passes (host.mono_ns), for a waiter's own timer.
 pub fn due(c: Client) -> Option[u64] {
     let mut due: Option[u64] = None
     for l in c.lanes {
@@ -1100,12 +1045,7 @@ pub fn due(c: Client) -> Option[u64] {
     due
 }
 
-// Registers a note-out: whenever the reader queues a frame for this client, or the end of
-// its connection, it try_sends `note` on `to`. The note coalesces: a full channel already
-// holds one, and the waiter calls `finished` until None after any wake. The registration
-// lasts for the client's life and every reconnect re-registers it. A client takes one
-// registration: a second returns false and changes nothing (docs/spec/tasks.md CONC-12, one
-// inbox per task).
+// Registers a single coalescing wake notification; a second registration returns false.
 pub fn notify(mut c: Client, to: Sender[u64], note: u64) -> bool {
     if let Some(_) = c.note {
         return false
@@ -1118,7 +1058,6 @@ pub fn notify(mut c: Client, to: Sender[u64], note: u64) -> bool {
     true
 }
 
-// Connect again after a loss, within `within_ms`. A connected client returns at once.
 pub fn reopen(mut c: Client, within_ms: u64) -> Result[(), CallError] waits {
     if let Some(_) = c.conn {
         return Ok(())
@@ -1213,8 +1152,6 @@ fn unresolved(mut c: Client, lane: u64, f: Flight) -> CallError {
     LocallyUnknown
 }
 
-// Runs the queue until the waiting call's result lands, reconnecting between attempts within
-// the head call's deadline. Started calls ahead of it land for `finished` on the way.
 fn await_held(mut c: Client, lane: u64, visit: EventVisitor) -> Finished waits {
     let mut backoff_ms = 100u64
     loop {
@@ -1257,7 +1194,6 @@ fn await_held(mut c: Client, lane: u64, visit: EventVisitor) -> Finished waits {
                 let _ = absorb(mut c, take frame, visit)
             },
             Error(Closed) => disconnect(mut c, visit),
-            // The deadline: `expire` ends the head call at the top of the loop.
             Error(_) => (),
         }
     }
@@ -1274,8 +1210,6 @@ fn poll(c: Client) -> Option[wire_client.Incoming] {
     }
 }
 
-// Takes what has arrived without waiting. No waiting call is here to reconnect, so a lost
-// connection ends every call in the queue.
 fn pump(mut c: Client, visit: EventVisitor) waits {
     loop {
         tend(mut c, visit)
@@ -1424,12 +1358,6 @@ pub fn current[R](
     Ok(Some(Seen(version: c.images.version, value: take value, rows: ordered_rows(s.rows))))
 }
 
-/// Waits until a Batch at a version after `after` carries a change for `sub`: a `Complete`, a new
-/// value, or slot rows. A Batch that changes only other subscriptions does not end the wait. It
-/// returns the image as of the last Batch applied, so the next wait passes `Seen.version` as
-/// `after`. A change already applied when the call starts returns at once. The resubscribe after a
-/// reconnect sends a `Complete`, which counts as a change. `Ended` gives `SubscriptionEnded` with
-/// the place's outcome; `within_ms` passing gives `Deadline(within_ms)`.
 pub fn changed[R](
     mut c: Client,
     sub: Subscription[R],
@@ -1440,7 +1368,6 @@ pub fn changed[R](
     Ok(option.unwrap(current(c, sub, 0u64)?))
 }
 
-// A one-shot read: the query's complete image at the publisher's base, then Unsubscribe.
 pub fn fence[A: codec, R](
     mut c: Client,
     e: ViewEntry[A, R],
@@ -1489,9 +1416,6 @@ pub fn edge_names_entry() -> Callee[runner.EdgeNames, Result[(), runner.EdgeName
     callee(edge_protocol.reconcile_names, Transact, std.codec.of(), std.codec.of())
 }
 
-// Live-actor transport helpers: construct a disconnected Client inside the actor task, perform
-// non-blocking connect attempts via `wire_client.handshake_once`, attach connections with `notify`
-// already installed, and tear down every worker cleanly on disconnect/close.
 pub fn client_offline(
     tasks: Tasks,
     budget: WorkerBudget,

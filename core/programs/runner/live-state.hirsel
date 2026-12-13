@@ -1,5 +1,3 @@
-// Pure budget math, worker admission, limits validation, attempt/operation tracking, and
-// frame/publication staging for `runner@1/live`.
 pub fn budget_zero() -> Budget noalloc {
     Budget(byte_count: 0u64, work: 0u64)
 }
@@ -50,10 +48,6 @@ pub fn default_access(take route: AccessRoute, take source: credential.Credentia
     )
 }
 
-// Total upfront worker cost for a `live.Session`:
-// - 1 actor task whose own limit covers `actor_bytes` plus the child reservations it will spawn
-// - 2 socket workers (reader + writer; connect worker runs only while disconnected so shares headroom)
-// - +1 credential worker when `source` is `Provider(_)`
 pub fn live_worker_cost(actor_bytes: u64, source: credential.Credential) -> client.WorkerBudget {
     let children = client.client_cost(source)
     let actor_limit = int.saturating_add(actor_bytes, children.byte_count)
@@ -107,8 +101,6 @@ pub fn validate_limits(limits: Limits) -> Result[(), String] {
     Ok(())
 }
 
-// CLIENT-SPEC §3: bytes = encoded frame length (0 for locally synthesized units);
-// work = groups + rows + events + Fates.
 pub fn frame_cost(frame: runner.Frame, encoded_len: u64) -> Budget noalloc {
     let mut work = 0u64
     match frame {
@@ -165,7 +157,6 @@ pub fn local_unit_cost(unit: Unit) -> Budget noalloc {
     Budget(byte_count: 0u64, work)
 }
 
-// Pure driver attempt/operation tracker (CLIENT-SPEC §1 "Attempts").
 pub opaque type AttemptTracker: send {
     next_op: u64,
     current_attempt: Option[u64],
@@ -215,7 +206,6 @@ pub fn complete_operation(mut t: AttemptTracker, op: u64, attempt: u64) -> bool 
     t.current_attempt == Some(attempt)
 }
 
-// Entry helper builders for bindings and tests.
 pub fn query_entry_meta[A: codec, R: codec](
     entry: client.ViewEntry[A, R],
     take row_checks: List[runner.RowCheck],
@@ -357,7 +347,6 @@ pub fn entry_meta_keys(entries: List[EntryMeta]) -> List[Bytes] {
     take keys
 }
 
-// Helper to inspect `Held[P]` cost and id (useful for UI drain/diagnostics/laws).
 pub fn held_cost[P: send](p: Held[P]) -> Budget noalloc {
     p.cost
 }

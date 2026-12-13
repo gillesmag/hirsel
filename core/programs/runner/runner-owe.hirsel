@@ -1,5 +1,3 @@
-// What one step owes one session: at `version`, the subs whose whole initial result it
-// carries, its rows and its Ended subs; or a Reset and nothing else.
 type TerminalUpdate: send {
     sub: u32,
     generation: u64,
@@ -8,8 +6,6 @@ type TerminalUpdate: send {
     over: Option[ReadOver]
 }
 
-// A subscription refused because the view it would hold exceeds its read-set ledger: the
-// ledger's configured limit and the bytes the view needs (http.md B-9, RUNNER-SPEC §3).
 type ReadOver: shareable + send {
     limit: u64,
     actual: u64
@@ -79,7 +75,6 @@ fn empty_owe_content() -> OweContent {
     )
 }
 
-// The subs whose group in this content replaces their image from empty.
 fn owe_completes(content: OweContent) -> List[u32] {
     let mut complete: List[u32] = list.new()
     for group in content.groups {
@@ -94,9 +89,7 @@ fn empty_owe(session: u64, version: u64) -> Owe {
     Owe(session: session, version: version, body: Content(empty_owe_content()))
 }
 
-// A round's owes in the order first owed. `at` finds each session's first owe, so a round
-// that owes S sessions finds them with S lookups, not a scan per lookup (audit S15-F3).
-// `compared` counts the owes a lookup compares.
+// Round owes in first-owed order; `at` indexes each session's first owe for O(1) lookup.
 type Owes: send {
     rows: List[Owe],
     at: Map[u64, u64],
@@ -139,19 +132,6 @@ fn owe_is_reset(o: Owe) -> bool {
     }
 }
 
-// ---- The publisher, on its one inbox. A Release with a snapshot runs one G2 round to it
-// and moves the base there. Each owner's diff or Reset travels with all its
-// owed answers in one update (G1). A Release without a snapshot carries commitless
-// answers at the base (V3). A Subscribe runs at the base (G3), in its place among Releases.
-//
-// The publisher never blocks on a session (L23): every send to an owner is a try_send. A
-// closed inbox drops that session's subs. A full one marks each live sub whose content did
-// not fit due for repair (§3 "Repair"), with no Ended and no Reset: `due` says some sub of
-// the session is due. On the owner's progress the publisher reruns each due sub at its base
-// and sends its whole image as a `complete`. A bounced Ended (or Reset) and bounced answers
-// wait until the inbox takes them, retried at the current base with any new content.
-// v2.22: `handed` counts the `complete`s the owner's inbox took, and `taken` is the owner's
-// count of those it no longer holds unsent; a due session is repaired only when they agree.
 type Joiner {
     grants: Option[Box[RoomGrantPublisher]],
     who: u64,
@@ -165,8 +145,6 @@ type Joiner {
     taken: Option[Latest[Taken]],
     handed: u64,
     http_credit: Option[Box[HttpBatchCredit]],
-    // The generation handle whose plans render this session's app HTTP read; a switch
-    // that replaces it resets the session.
     plan: Option[u64],
     signals: JoinSignals
 }
@@ -315,7 +293,6 @@ fn rejoined_over(o: Owe, j: Joiner) -> Option[ReadOver] {
     first_over(owe_over(o), joiner_over(j))
 }
 
-// A bounced Reset keeps the joiner's waiting reasons and the first read-set refusal.
 fn bounced_reset(reset: OweReset, j: Joiner, failed: bool) -> OweReset {
     let mut again = reset_with(
         reset_gap(reset) || gap_waiting(j),
@@ -340,17 +317,6 @@ fn gap_waiting(j: Joiner) -> bool {
     }
 }
 
-// A session's join, on its first Subscribe: where its content goes, and where the
-// publisher answers with the id it mints for the session.
-// v2.14: a marked session (an HTTP group or one-shot read) sends the Receiver of its
-// retirement mark, a channel it keeps the only Sender of and never sends on.
-// v2.19: a session's fence root holds a handle the publisher publishes on (§3 "The release
-// check"), and the publisher answers with the session's id and a handle to the round register.
-// v2.20: `progress` is the owner's drain token (§3 "Repair"), a capacity-1 channel the owner
-// sends on before each `Drained`; with none, a due session repairs on every pass.
-// v2.22: `taken` is the session's taken register (§3 "Repair"): the count of `complete`s the
-// owner has taken and no longer holds unsent. `first` is the Subscribe that made the owner
-// join, registered as the publisher takes the Join, so a join needs one PubIn message.
 type Join: send {
     to: WirePort,
     told: Sender[Admit],
@@ -364,18 +330,13 @@ type Join: send {
     http_credit: Option[Box[HttpBatchCredit]]
 }
 
-// v2.22: the owner's first Subscribe, with its instance, carried in its Join.
 type JoinSubscribe: send {
     sub: u32,
     generation: u64,
     input: SubscriptionInput,
-    // The generation handle whose plans render this subscription, for an app HTTP read. The
-    // publisher resets it when another generation's Registry already replaced that one.
     plan: Option[u64]
 }
 
-// v2.22: how many `complete`s the owner has taken from its inbox, published only while it
-// holds none of them unsent (§3 "Repair").
 type Taken: shareable + send = Taken(n: u64) | LocalJoin | RetiredJoin
 
 type JoinProgress: send = DrainInbox(Receiver[()]) | DrainFlag(Latest[bool], Arc[bool])
@@ -448,8 +409,6 @@ fn join_progressed(signals: JoinSignals) -> bool noalloc {
     }
 }
 
-// ---- §3: publisher delivery to the wire owner.
-// One publisher update carries the owner's forwarded positions and subscription content.
 type Update: send {
     version: u64,
     content: Option[Owe],

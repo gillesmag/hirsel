@@ -1,16 +1,3 @@
-// Laws for HTTP/3 mounted at the Edge Front (Lane 30140):
-// 1. Multi-SNI cert routing (`std.https` / `certs@1`), ordinary H3 GET/POST into real
-//    Place routers over `std.sim.udp`, `/place/<key>/...` relay, `unrecognized_name`
-//    refusal for unknown/Stream SNI, plain CONNECT -> 501, and extended CONNECT rejected
-//    (`enable_connect_protocol: false`, no WS-over-H3).
-// 2. `Alt-Svc: h3` emitted on HTTP/1.1 & HTTP/2 HTTPS responses iff HTTP/3 is active.
-// 3. A4 work-bounded QUIC stream credit under a seeded reset adversary: live handler work
-//    stays <= cap at every Open and credit returns only after the Place releases work.
-// 4. RFC 9218 `PRIORITY_UPDATE` ordering including preservation of early `PRIORITY_UPDATE`
-//    frames sent before `HEADERS`.
-// 5. RFC 9114 §5.2 two-phase `GOAWAY` graceful drain under `Stop(D)`.
-// ---------------------------------------------------------------------------------------
-// Shared simulation & H3 client helpers.
 type H3SimEnv {
     clock: Clock,
     udp_net: Net,
@@ -356,7 +343,6 @@ fn h3_law_response(
     Ok((status, take resp_fields, take resp_body))
 }
 
-// Keep every request outstanding until the Place has received the entire wave.
 @test
 fn front_h3_edge_cold_stream_wave(r: Random, tasks: Tasks) -> Result[(), String] waits {
     let wave = 192u64
@@ -526,8 +512,6 @@ fn front_h3_edge_cold_stream_wave(r: Random, tasks: Tasks) -> Result[(), String]
     Ok(())
 }
 
-// Build an Edge with a seeded CA and install one certificate per name in `names`, returning
-// `(edge, roots_pem, leaf_sha256_by_name)`.
 fn h3_law_multi_sni_setup(
     r: Random,
     names: List[String],
@@ -607,10 +591,6 @@ fn h3_law_multi_sni_with_kek(
     (take e, take roots, take pins)
 }
 
-// ---------------------------------------------------------------------------------------
-// Law 1: Multi-SNI cert routing, GET/POST into real Place routers over UDP, `/place/<key>/`
-// relay, `unrecognized_name` for unrouted/Stream SNI, plain CONNECT -> 501, and extended
-// CONNECT (`:protocol=websocket`) refused (`enable_connect_protocol: false`).
 fn h3_law_hello_web(
     _req: std.http.Request,
     _scratch: Region,
@@ -689,8 +669,6 @@ fn h3_law_start_place(
     h3_law_start_routed_place(tasks, clock, directory, origin, key, take built, None)
 }
 
-// A Place under `key` serving `built`. `commands` is its group's mailbox when a listener
-// hands the group its TLS clients.
 fn h3_law_start_routed_place(
     tasks: Tasks,
     clock: Clock,
@@ -821,10 +799,6 @@ fn h3_law_start_routed_place(
     )
 }
 
-/// bug: HTTP/3 fails to route multi-SNI requests into distinct Place routers, serves Stream
-/// or unknown SNI names instead of declining with `unrecognized_name`, or accepts CONNECT /
-/// WebSocket-over-H3 (`enable_connect_protocol`).
-/// oracle: two real `std.router.Router` Places behind `FrontDirectory` over `std.sim.udp`.
 @test
 fn front_h3_edge_routes_sni_and_rejects_connect(
     r: Random,
@@ -836,7 +810,6 @@ fn front_h3_edge_routes_sni_and_rejects_connect(
     let (take directory, take dir_task) = result.unwrap(front_directory(tasks, None))
     let web_p = h3_law_start_place(tasks, clock, directory, 1u64, b"web", true)
     let api_p = h3_law_start_place(tasks, clock, directory, 2u64, b"api", false)
-    // Wait briefly so both FrontGroups publish routes and register in FrontDirectory.
     host.sleep_until(clock, int.saturating_add(host.mono_ns(clock), 5000000u64))
     let mut cert_names: List[String] = list.new()
     list.push(mut cert_names, string.from("web.test"))
@@ -900,7 +873,6 @@ fn front_h3_edge_routes_sni_and_rejects_connect(
         run_h3_law_server,
     )
     let deadline = int.saturating_add(host.mono_ns(clock), 5000000000u64)
-    // 1. Multi-SNI: web.test -> web Place (GET, POST with body, /place/api/hello relay, 404).
     let web_pin = option.unwrap(map.get(pins, string.from("web.test")))
     let Ok(
         take web_c0,
@@ -988,7 +960,6 @@ fn front_h3_edge_routes_sni_and_rejects_connect(
     if trusted_status != 400u16 {
         return Error("trusted H3 peer's malformed address claim did not return 400")
     }
-    // Plain CONNECT must answer 501.
     let mut connect_f: List[h3.qpack.Field] = list.with_capacity(2u64)
     list.push(mut connect_f, h3_law_field(b":method", b"CONNECT"))
     list.push(mut connect_f, h3_law_field(b":authority", b"web.test:443"))
@@ -996,7 +967,6 @@ fn front_h3_edge_routes_sni_and_rejects_connect(
     if st_conn != 501u16 {
         return Error("plain H3 CONNECT did not answer 501")
     }
-    // Extended CONNECT (:protocol=websocket) must be rejected because enable_connect_protocol=false.
     let ws_stream = result.unwrap(quic.open(mut web_c.ep, web_c.handle, true))
     let mut ws_fields: List[h3.qpack.Field] = list.with_capacity(5u64)
     list.push(mut ws_fields, h3_law_field(b":method", b"CONNECT"))
@@ -1021,7 +991,6 @@ fn front_h3_edge_routes_sni_and_rejects_connect(
     if !ws_reset {
         return Error("WS-over-H3 extended CONNECT was not rejected with H3_MESSAGE_ERROR")
     }
-    // 2. Multi-SNI: api.test -> api Place using api.test's own certificate.
     let api_pin = option.unwrap(map.get(pins, string.from("api.test")))
     let Ok(
         take api_c0,
@@ -1052,7 +1021,6 @@ fn front_h3_edge_routes_sni_and_rejects_connect(
     if st_api != 200u16 || body_api != b"api-hello" {
         return Error("untrusted H3 peer changed GET /hello with a forged address claim")
     }
-    // 3. Unknown SNI and Stream-only SNI must be declined with TLS unrecognized_name (0x170).
     match h3_law_connect(
         n,
         clock,
@@ -1092,8 +1060,6 @@ fn front_h3_edge_routes_sni_and_rejects_connect(
     Ok(())
 }
 
-// ---------------------------------------------------------------------------------------
-// Law 2: `Alt-Svc: h3` emitted on HTTP/1.1 & HTTP/2 HTTPS responses iff HTTP/3 is active.
 fn h3_law_h1_get(n: Net, addr: Addr, roots: Bytes, clock: Clock) -> Result[Bytes, String] waits {
     let until = At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 5000u64))
     let sock = host.connect(n, addr, until) ?=> |_| "h1 tcp connect failed"
@@ -1140,7 +1106,6 @@ fn h3_law_h2_get_alt_svc(
     if !edge_law_h2_settings(mut r, mut w, preface) {
         return Error("h2 settings failed")
     }
-    // After acknowledging SETTINGS, advertise this stateless encoder's zero HPACK table.
     let mut block: Bytes = clone(b"\x20")
     list.append(mut block, h2_law_block(b"/hello", b"wire.test"))
     let mut req: Bytes = list.new()
@@ -1179,9 +1144,6 @@ fn h3_law_h2_get_alt_svc(
     Ok(take found)
 }
 
-/// bug: `Alt-Svc: h3` is emitted when HTTP/3 is inactive or after HTTP/3 drains, or is
-/// missing on HTTP/1.1 or HTTP/2 while HTTP/3 is active.
-/// oracle: real `serve_edge_https` + `serve_edge_h3` sharing one `Edge`.
 @test
 fn front_h3_alt_svc_iff_active(
     clock: Clock,
@@ -1335,7 +1297,6 @@ fn front_h3_alt_svc_iff_active(
         ),
         run_edge_law_https,
     )
-    // Phase 1: H3 inactive -> neither HTTP/1.1 nor HTTP/2 may emit Alt-Svc.
     let h1_before = h3_law_h1_get(tcp_net, addr443, roots, clock)?
     if !edge_law_has(h1_before, b"web-hello") || edge_law_has(h1_before, b"Alt-Svc:") {
         let mut msg = string.from("h1_before unexpected (len=")
@@ -1350,7 +1311,6 @@ fn front_h3_alt_svc_iff_active(
     if option.is_some(h2_before) {
         return Error("HTTP/2 emitted alt-svc while H3 was inactive")
     }
-    // Phase 2: start serve_edge_h3 on UDP 443 -> both HTTP/1.1 and HTTP/2 emit Alt-Svc: h3.
     let udp_env = h3_sim_env(tasks, 301411u64, 1000000u64)
     let udp_net = udp_env.udp_net
     let (
@@ -1389,7 +1349,6 @@ fn front_h3_alt_svc_iff_active(
     if h2_active != Some(clone(b"h3=\":443\"; ma=86400")) {
         return Error("HTTP/2 missing alt-svc: h3 while H3 was active")
     }
-    // Phase 3: stop serve_edge_h3 -> Alt-Svc disappears on both HTTP/1.1 and HTTP/2.
     result
         .unwrap(channel.send(h3_stop_tx, std.clock.deadline_after_ms(host.mono_ns(clock), 100u64)))
     let _ = task.join(take h3_task)
@@ -1414,8 +1373,6 @@ fn front_h3_alt_svc_iff_active(
     Ok(())
 }
 
-// ---------------------------------------------------------------------------------------
-// Law 3: A4 work-bounded QUIC stream credit under a seeded reset & MadeYouReset adversary.
 fn h3_provoked_headers(kind: u64) -> Bytes {
     let mut fields: List[h3.qpack.Field] = list.with_capacity(5u64)
     list.push(mut fields, h3_law_field(b":method", b"GET"))
@@ -1556,7 +1513,6 @@ fn run_h3_a4_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(bool, bool, boo
     for st in 0 .. steps {
         let action = h2_lcg_next(mut rng) % 6u64
         if action == 0u64 {
-            // Honest request interleaved into the storm.
             match h3.request(
                 mut client.h,
                 mut client.ep,
@@ -1572,7 +1528,6 @@ fn run_h3_a4_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(bool, bool, boo
                 Error(_) => {},
             }
         } else if action == 1u64 {
-            // Rapid Reset: send HEADERS then immediate RESET_STREAM + STOP_SENDING.
             match h3.request(
                 mut client.h,
                 mut client.ep,
@@ -1600,7 +1555,6 @@ fn run_h3_a4_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(bool, bool, boo
                 Error(_) => {},
             }
         } else if action == 2u64 {
-            // Work stream left running, or late-cancelled via RESET_STREAM or STOP_SENDING.
             match h3.request(
                 mut client.h,
                 mut client.ep,
@@ -1614,7 +1568,6 @@ fn run_h3_a4_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(bool, bool, boo
                 Error(_) => {},
             }
         } else if action == 3u64 && list.len(live_work) > 0u64 {
-            // Late cancel of an in-flight stream (RESET_STREAM-only, STOP_SENDING-only, or both).
             let idx = h2_lcg_next(mut rng) % list.len(live_work)
             let id = list.remove(mut live_work, idx)
             let mode = h2_lcg_next(mut rng) % 3u64
@@ -1631,7 +1584,6 @@ fn run_h3_a4_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(bool, bool, boo
                 let _ = quic.stop(mut client.ep, client.handle, id, h3.wire.H3_REQUEST_CANCELLED)
             }
         } else if action == 4u64 {
-            // Provoked server reset (MadeYouReset-class): malformed HEADERS on raw bidi stream.
             match quic.open(mut client.ep, client.handle, true) {
                 Ok(id) => {
                     let _ = quic.write(
@@ -1649,7 +1601,6 @@ fn run_h3_a4_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(bool, bool, boo
                 Error(_) => {},
             }
         } else {
-            // Fill to cap and assert immediate extra open hits QUIC Limit while work is held.
             for _ in 0 .. cap {
                 match h3.request(
                     mut client.h,
@@ -1715,7 +1666,6 @@ fn run_h3_a4_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(bool, bool, boo
         }
         list.clear(mut client.raw)
     }
-    // Cancel any remaining attack work streams and wait for all live handlers to drain.
     for id in live_work {
         let _ = quic.reset(mut client.ep, client.handle, id, h3.wire.H3_REQUEST_CANCELLED, 0u64)
         let _ = quic.stop(mut client.ep, client.handle, id, h3.wire.H3_REQUEST_CANCELLED)
@@ -1770,8 +1720,6 @@ fn run_h3_a4_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(bool, bool, boo
             map.len(honest_live),
         ))
     }
-    // Zero-credit-leak proof: open `cap` concurrent honest streams simultaneously after the
-    // storm; even 1 leaked credit causes the cap-th stream to block on Limit.
     let mut post_ids: List[u64] = list.new()
     let mut post_done: Map[u64, ()] = map.new()
     let mut post_bodies: Map[u64, Bytes] = map.new()
@@ -1848,11 +1796,6 @@ fn run_h3_a4_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(bool, bool, boo
     Ok((peak_live == cap, hit_limit, saw_provoked_reset))
 }
 
-/// bug: an HTTP/3 reset or provoked-error flood returns QUIC MAX_STREAMS credit before
-/// Place handler work releases, allowing live handler work to exceed `max_streams_bidi`,
-/// or leaks credit so a full post-storm `cap` burst stalls.
-/// oracle: the mock Place's own live-handler counter vs `max_streams_bidi = 1..5` across
-/// 16 seeded storms (with UDP loss & reordering on odd seeds) plus non-vacuity checks.
 @test
 fn front_h3_a4_credit_follows_work_under_reset_adversary(
     r: Random,
@@ -1890,18 +1833,11 @@ fn front_h3_direct_reply_drops_place_opening(r: Random, tasks: Tasks) -> Result[
     h3_direct_reply_law(r, tasks)
 }
 
-// Law 4: RFC 9218 `PRIORITY_UPDATE` ordering and preservation of early `PRIORITY_UPDATE`.
-/// bug: H3 route defaults invert scripts/images, an early `PRIORITY_UPDATE` sent before
-/// `HEADERS` is clobbered by the route default, or higher-urgency streams fail to complete
-/// ahead of lower-urgency streams on the wire.
-/// oracle: MOONSHOT A2 priority table + wire completion order of 3 concurrent 32 KiB
-/// responses (`u=0` early update on `/hero.webp` < `u=1` `/index.html` < `u=5` `/photo.png`).
 @test
 fn front_h3_priority_update_and_early_preservation(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), String] waits {
-    // 1. Check RFC 9218 route defaults and Priority header override.
     let doc = front_h3_route_priority(b"GET", b"/", false, None)
     let script = front_h3_route_priority(b"GET", b"/app/main.mjs", false, None)
     let call_p = front_h3_route_priority(b"POST", b"/insert", false, None)
@@ -1922,9 +1858,6 @@ fn front_h3_priority_update_and_early_preservation(
         || overridden.incremental {
         return Error("front_h3_route_priority defaults or header override mismatch")
     }
-    // 2. Wire test: send early PRIORITY_UPDATE(stream 0, u=0, i=?0) BEFORE HEADERS for
-    // /hero.webp (default u=5), alongside stream 4 (/index.html, default u=1) and stream 8
-    // (/photo.png, default u=5). Place releases all three 32 KiB bodies together.
     let env = h3_sim_env(tasks, 301450u64, 2000000u64)
     let clock = env.clock
     let n = env.udp_net
@@ -2037,7 +1970,6 @@ fn front_h3_priority_update_and_early_preservation(
         return Error("priority law H3 connect failed")
     }
     let mut client = take c0
-    // Send early PRIORITY_UPDATE for stream 0 (u=0, non-incremental) BEFORE opening stream 0!
     result
         .unwrap(h3.update(
         mut client.h,
@@ -2045,7 +1977,6 @@ fn front_h3_priority_update_and_early_preservation(
         StreamId(0u64),
         http_wire.priority.priority(0u8, false),
     ))
-    // Let the control-stream PRIORITY_UPDATE arrive ahead of HEADERS.
     for _ in 0 .. 4u64 {
         h3_law_drive_step(mut client, clock, 2000000u64)?
     }
@@ -2071,7 +2002,6 @@ fn front_h3_priority_update_and_early_preservation(
         true,
     ))
     assert(s0 == StreamId(0u64) && s4 == StreamId(4u64) && s8 == StreamId(8u64))
-    // Wait until the Place receives all 3 Open messages.
     let mut sess_by_uri: Map[Bytes, u64] = map.new()
     while map.len(sess_by_uri) < 3u64 {
         if host.mono_ns(clock) >= deadline {
@@ -2084,9 +2014,6 @@ fn front_h3_priority_update_and_early_preservation(
             }
         }
     }
-    // Reply to lowest priority FIRST in Place order (s8, then s4, then s0) with 32 KiB bodies
-    // on a writer task so QUIC's urgency scheduler reorders delivery to s0 -> s4 -> s8 while
-    // the client concurrently drives UDP ACKs and flow control!
     let body_size = 32768u64
     let mut reply_plan: List[(u64, u32)] = list.new()
     list.push(mut reply_plan, (option.unwrap(map.get(sess_by_uri, b"/photo.png")) + 0u64, 8u32))
@@ -2190,8 +2117,6 @@ fn front_h3_priority_update_and_early_preservation(
     Ok(())
 }
 
-// ---------------------------------------------------------------------------------------
-// Law 5: RFC 9114 §5.2 graceful `GOAWAY` drain under `Stop(D)` (including UDP loss/reorder).
 fn run_h3_drain_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(), String] waits {
     let budget_ns = if seed % 3u64 == 0u64 {
         700000000u64
@@ -2334,7 +2259,6 @@ fn run_h3_drain_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(), String] w
         return Error("H3 drain client connect failed")
     }
     let mut client = take c0
-    // Open two streams before Stop(D): streams 0 and 4.
     let s0 = result
         .unwrap(h3.request(
         mut client.h,
@@ -2359,7 +2283,6 @@ fn run_h3_drain_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(), String] w
             let _ = drain_place_note(mut place, take ev)
         }
     }
-    // Fire Stop(D).
     let stop_at = host.mono_ns(clock)
     let deadline = int.saturating_add(stop_at, budget_ns)
     result.unwrap(channel.send(stop_tx, deadline))
@@ -2367,7 +2290,6 @@ fn run_h3_drain_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(), String] w
     let mut bodies: Map[u64, Bytes] = map.new()
     let mut ended: Map[u64, ()] = map.new()
     let mut rejected: Map[u64, u64] = map.new()
-    // Wait for Phase 1 GOAWAY(MAX_VARINT - 3).
     while list.len(goaways) < 1u64 {
         if host.mono_ns(clock) >= deadline {
             return Error("Phase 1 H3 GOAWAY did not arrive before D")
@@ -2385,7 +2307,6 @@ fn run_h3_drain_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(), String] w
     if option.is_some(edge_alt_svc_value(alt_handle)) {
         return Error("Alt-Svc was not cleared when Stop(D) began draining")
     }
-    // Open stream 8 between Phase 1 and Phase 2 (in-flight grace window).
     let s8 = result.unwrap(quic.open(mut client.ep, client.handle, true))
     let _ = result
         .unwrap(quic.write(
@@ -2396,7 +2317,6 @@ fn run_h3_drain_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(), String] w
         true,
     ))
     assert(s8 == StreamId(8u64))
-    // Wait for Phase 2 GOAWAY(cutoff).
     while list.len(goaways) < 2u64 {
         if host.mono_ns(clock) >= deadline {
             return Error("Phase 2 H3 GOAWAY did not arrive before D")
@@ -2419,8 +2339,6 @@ fn run_h3_drain_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(), String] w
             cutoff,
         ))
     }
-    // Send two raw streams at id >= cutoff (stream 12 and stream 16): BOTH MUST be rejected
-    // with H3_REQUEST_REJECTED (0x010b) and MUST NEVER reach the Place!
     let s12 = result.unwrap(quic.open(mut client.ep, client.handle, true))
     let s16 = result.unwrap(quic.open(mut client.ep, client.handle, true))
     assert(h3_stream_key(s12) >= cutoff && h3_stream_key(s16) >= cutoff)
@@ -2472,7 +2390,6 @@ fn run_h3_drain_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(), String] w
         || h3_map_u64(rejected, h3_stream_key(s16)) != Some(h3.wire.H3_REQUEST_REJECTED) {
         return Error("stream >= GOAWAY cutoff did not receive H3_REQUEST_REJECTED (0x010b)")
     }
-    // Answer streams < cutoff (optionally in reverse order, skipping stream 4 for straggler).
     let mut to_answer: List[u32] = list.new()
     if cutoff > 8u64 {
         while !map.contains(place.sessions, 8u32) && host.mono_ns(clock) < deadline {
@@ -2634,11 +2551,6 @@ fn run_h3_drain_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(), String] w
     Ok(())
 }
 
-/// bug: on Stop(D) an HTTP/3 request below the final GOAWAY cutoff is dropped or duplicated,
-/// one at or above the cutoff reaches a Place handler or is not refused `H3_REQUEST_REJECTED`,
-/// `Alt-Svc` remains advertised during drain, or the H3 edge acceptor outlives D.
-/// oracle: RFC 9114 §5.2 against the Place's own record of opened streams and exact bodies,
-/// across 16 seeds varying D, payload size, answer order, stragglers, and UDP loss/reordering.
 @test
 fn front_h3_edge_stop_drains_at_goaway_boundary(
     r: Random,
@@ -2650,13 +2562,6 @@ fn front_h3_edge_stop_drains_at_goaway_boundary(
     Ok(())
 }
 
-// P1-3: H3 SNI matching and normalization must match TCP-TLS SNI matching:
-// - exact HTTP routes covered by a wildcard cert do NOT expose unrouted or Stream sibling names
-//   under that wildcard cert on H3 (they decline with `unrecognized_name`, matching TCP-TLS);
-// - exact certificates beat wildcard certificates regardless of install order (both for exact
-//   routes and exact overrides under a wildcard HTTP route);
-// - ASCII case is matched case-insensitively, while multi-label, apex, and trailing-dot SNIs
-//   are declined with `unrecognized_name`.
 @test
 fn front_h3_sni_parity_with_tcp_tls(r: Random, tasks: Tasks) -> Result[(), String] waits {
     let env = h3_sim_env(tasks, 301911u64, 1000000u64)
@@ -2666,7 +2571,6 @@ fn front_h3_sni_parity_with_tcp_tls(r: Random, tasks: Tasks) -> Result[(), Strin
     let web_p = h3_law_start_place(tasks, clock, directory, 1u64, b"web", true)
     let api_p = h3_law_start_place(tasks, clock, directory, 2u64, b"api", false)
     host.sleep_until(clock, int.saturating_add(host.mono_ns(clock), 5000000u64))
-    // Install wildcard certs BEFORE exact certs to verify exact > wildcard precedence.
     let mut cert_names: List[String] = list.new()
     list.push(mut cert_names, string.from("*.example.test"))
     list.push(mut cert_names, string.from("exact.example.test"))
@@ -2733,7 +2637,6 @@ fn front_h3_sni_parity_with_tcp_tls(r: Random, tasks: Tasks) -> Result[(), Strin
     let exact_ex_pin = option.unwrap(map.get(pins, string.from("exact.example.test")))
     let wild_bd_pin = option.unwrap(map.get(pins, string.from("*.boards.test")))
     let vip_bd_pin = option.unwrap(map.get(pins, string.from("vip.boards.test")))
-    // 1. Exact HTTP route `app.example.test` (and mixed case) succeeds under wildcard cert.
     let Ok(
         take c1_0,
     ) = h3_law_connect(
@@ -2763,7 +2666,6 @@ fn front_h3_sni_parity_with_tcp_tls(r: Random, tasks: Tasks) -> Result[(), Strin
     if st1 != 200u16 || b1 != b"web-hello" {
         return Error("APP.EXAMPLE.TEST GET /hello failed on H3")
     }
-    // 2. Exact route `exact.example.test` picks exact cert over earlier wildcard cert.
     let Ok(
         take c2_0,
     ) = h3_law_connect(
@@ -2793,8 +2695,6 @@ fn front_h3_sni_parity_with_tcp_tls(r: Random, tasks: Tasks) -> Result[(), Strin
     if st2 != 200u16 || b2 != b"web-hello" {
         return Error("exact.example.test GET /hello failed on H3")
     }
-    // 3. Unrouted sibling `unrouted.example.test` under wildcard cert MUST decline with
-    // unrecognized_name (0x0170), matching TCP-TLS `edge_route` refusal.
     match h3_law_connect(
         n,
         clock,
@@ -2808,8 +2708,6 @@ fn front_h3_sni_parity_with_tcp_tls(r: Random, tasks: Tasks) -> Result[(), Strin
         Error(Some(Transport(code: 0x0170u64, ..))) => {},
         _ => return Error("unrouted.example.test was not declined with unrecognized_name on H3"),
     }
-    // 4. Stream sibling `stream.example.test` under wildcard cert MUST decline with
-    // unrecognized_name (0x0170) on H3.
     match h3_law_connect(
         n,
         clock,
@@ -2823,8 +2721,6 @@ fn front_h3_sni_parity_with_tcp_tls(r: Random, tasks: Tasks) -> Result[(), Strin
         Error(Some(Transport(code: 0x0170u64, ..))) => {},
         _ => return Error("stream.example.test was not declined with unrecognized_name on H3"),
     }
-    // 5. Wildcard HTTP route `*.boards.test`: ordinary label gets wildcard cert; `vip.boards.test`
-    // gets its exact cert override; multi-label, apex, and trailing dot decline unrecognized_name.
     let Ok(
         take c3_0,
     ) = h3_law_connect(

@@ -1,11 +1,7 @@
 const CREDIT_ITEM_FIXED: u64 = 228u64
 
-// RUNNER-SPEC §3.1 "Idle floor": the largest item an idle floor funds.
 const FLOOR_ITEM_BYTES: u64 = 4096u64
 
-// RUNNER-SPEC §3 per-session output staging capacity C: the units a session stages
-// ahead of its writer, the run of takes that offers a progress token and a Drained wake,
-// and the replies the F12 reserve sizes.
 const SESSION_OUTPUT_C: u64 = 5u64
 
 fn serve_inbox_capacity(limit: u64) -> u64 {
@@ -71,7 +67,6 @@ resource type CreditPart: send {
     byte_count: u32,
     reply_max: u32,
 } drop(part) {
-    // The return channel has one slot for each half of every outstanding item.
     // try_send-drop-ok: capacity is reserved for every outstanding return
     let _ = channel.try_send(
         part.to,
@@ -192,8 +187,6 @@ fn credit_totals(window: CallWindow) -> CallCredit noalloc {
     )
 }
 
-// Integer max-min: fill to a common level and distribute the leftover single
-// units, in input order, only to demands above that level.
 fn credit_shares(take demand: List[u64], total: u64) -> List[u64] {
     let mut wanted = 0u64
     for n in demand {
@@ -270,8 +263,6 @@ fn credit_wanted(window: CallWindow) -> CreditAmount noalloc {
     CreditAmount(calls: int.widen(window.want.calls), byte_count: window.want.byte_count)
 }
 
-// `floor` is the peer's idle floor F, or NO_CREDIT: its share holds F on top of the
-// division share, and the raise keeps F unused beside what is outstanding.
 fn plan_credit_raise(
     window: CallWindow,
     available: CreditAmount,
@@ -283,7 +274,6 @@ fn plan_credit_raise(
     let wanted = credit_wanted(window)
     let target = credit_min(wanted, credit_left(window.share, floor))
     let need = credit_head_need(window)
-    // A queued head may need credit while its predecessor still holds backing.
     if !credit_within(need, available) || credit_backing(need, maximum) > backing {
         return WaitForHead
     }
@@ -311,8 +301,6 @@ type CreditPeer: send {
     fifo_age: u64,
     waits_for_head: bool,
     live: bool,
-    // §3.1 "Idle floor": the peer holds a floor, or waits in the floor queue, and the
-    // stamp of its last admission, Call or finished call.
     floor: bool,
     floor_queued: bool,
     floor_touched: u64,
@@ -323,9 +311,6 @@ type PlaceCredit: send {
     // Live peers in join order. A departed epoch stays until departures are half the list.
     orders: List[u64],
     departed: u64,
-    // Waiting peers as (stamp, epoch) in the order they began waiting, those waiting for a head
-    // in the first queue. Stamps grow, so each queue is in stamp order. An entry whose stamp is no
-    // longer its peer's `wait_since` is stale and is skipped.
     head_waiting: Deque[(u64, u64)],
     plain_waiting: Deque[(u64, u64)],
     waiters: u64,
@@ -343,10 +328,7 @@ type PlaceCredit: send {
     next_epoch: u64,
     next_wait: u64,
     reclaiming_head: u64,
-    // Queue and order entries walked, for the work laws.
     scanned: u64,
-    // §3.1 "Idle floor": F (NO_CREDIT while floors are off), the cap N_floor, the backing
-    // admitted floors may reserve, and the reclaim delay after which an idle holder yields.
     floor_item: CreditAmount,
     floor_cap: u64,
     floor_pool: u64,
@@ -354,17 +336,10 @@ type PlaceCredit: send {
     floors: u64,
     floor_backing: u64,
     floor_callers: SeatTable[Arc[Bytes], u64],
-    // Peers waiting for a floor, in first-call order, and how many; an entry whose peer is
-    // no longer queued is stale.
     floor_queue: List[u64],
     floor_waiting: u64,
-    // Holders as (clock reading, stamp, epoch) in touch order, and the latest clock reading
-    // a floor event brought; an entry whose stamp is no longer its peer's `floor_touched` is
-    // stale.
     floor_idle: Deque[(u64, u64, u64)],
     floor_now: u64,
-    // A floor event the session task has not yet raised for, and one that changed a share
-    // no grant will carry.
     floor_raise: bool,
     floor_refresh: bool,
 }
@@ -413,10 +388,6 @@ fn place_credit(
     )
 }
 
-// §3.1 "Idle floor": F = (1, f) with f = min(FLOOR_ITEM_BYTES, max), and
-// N_floor = min(⌊W.calls/2⌋, ⌊W.bytes/2f⌋, ⌊(W.bytes − max)/f⌋). `pool` is the backing
-// floors may reserve beside one largest logical item. The byte-window
-// reservation uses the largest backed inline item.
 fn credit_floor_setup(mut book: PlaceCredit, maximum: u64, pool: u64, idle_ns: u64) noalloc {
     let f = order.min(FLOOR_ITEM_BYTES, maximum)
     if f == 0u64 || book.caller_max < 2u64 {
@@ -511,7 +482,6 @@ fn reply_slots_max(reply_bounds: List[u64]) -> u64 {
     maximum
 }
 
-// Once a frame has spent its fungible grant, the slot fixes each item's charge.
 fn credit_price_slot(mut book: PlaceCredit, epoch: u64, slot_index: u32) -> u64 {
     let (
         maximum,
@@ -540,7 +510,6 @@ fn window_demand(want: WindowWant) -> CreditAmount noalloc {
     CreditAmount(calls: int.widen(want.calls), byte_count: want.byte_count)
 }
 
-// The window the max-min division shares out: W less every admitted floor.
 fn credit_divided(book: PlaceCredit) -> CreditAmount noalloc {
     credit_gap(
         book.limit,
@@ -571,7 +540,6 @@ fn credit_change_demand(
 ) -> bool {
     let covered = credit_demand_fits(book)
     let cap = book.limit
-    // Each peer contributes at most the place cap. The owner limit bounds the sum.
     let share = credit_min(after, cap)
     book.demand = credit_add(credit_left(book.demand, credit_min(before, cap)), share)
     if !covered || !credit_demand_fits(book) {
@@ -582,7 +550,6 @@ fn credit_change_demand(
     false
 }
 
-// `share` is the division share; a holder's advertised share adds its floor.
 fn credit_set_share(mut book: PlaceCredit, epoch: u64, share: CreditAmount) {
     let floor = book.floor_item
     let _ = seat_change(
@@ -713,7 +680,6 @@ fn credit_mark_waiting(mut book: PlaceCredit, epoch: u64) {
     }
 }
 
-// The peer stops waiting. Its queue entry goes stale.
 fn credit_unmark(mut book: PlaceCredit, epoch: u64) {
     let _ = seat_change(
         mut book.peers,
@@ -733,7 +699,6 @@ fn credit_entry_live(book: PlaceCredit, stamp: u64, epoch: u64) -> bool noalloc 
     }
 }
 
-// The front live entry of one queue, with the stale entries ahead of it dropped.
 fn credit_queue_front(mut book: PlaceCredit, head: bool) -> Option[(u64, u64)] {
     loop {
         let popped = if head {
@@ -756,7 +721,6 @@ fn credit_queue_front(mut book: PlaceCredit, head: bool) -> Option[(u64, u64)] {
     }
 }
 
-// The oldest waiting peer as (stamp, epoch): a peer waiting for a head before any other.
 fn credit_oldest(mut book: PlaceCredit) -> Option[(u64, u64)] {
     match credit_queue_front(mut book, true) {
         Some(front) => Some(front),
@@ -944,8 +908,6 @@ fn credit_floor_count(mut book: PlaceCredit, caller: Arc[Bytes], backing: u64, o
     }
 }
 
-// Admits (on) or releases a live peer's floor. Its share gains or loses F, and the
-// division is redone when the demand does not fit the window left beside the floors.
 fn credit_floor_set(mut book: PlaceCredit, epoch: u64, on: bool) {
     let fits = credit_demand_fits(book)
     let floor = book.floor_item
@@ -986,8 +948,6 @@ fn credit_floor_set(mut book: PlaceCredit, epoch: u64, on: bool) {
     }
 }
 
-// While a floor is free: the queued peer whose Caller holds the fewest floors, the first
-// queued among them, unless the pool cannot back its floor beside one largest item.
 fn credit_floor_admit(mut book: PlaceCredit) {
     while book.floors < book.floor_cap && book.floor_waiting != 0u64 {
         let queue = replace(mut book.floor_queue, list.new())
@@ -1038,7 +998,6 @@ fn credit_floor_touch(mut book: PlaceCredit, epoch: u64) {
             peer.floor_touched = stamp
         },
     )
-    // A second touch of the same tail holder supersedes that entry in place.
     let same_holder = match deque.back(book.floor_idle) {
         Some(last) => last.2 == epoch,
         None => false,
@@ -1068,8 +1027,6 @@ fn credit_floor_current(book: PlaceCredit, stamp: u64, epoch: u64) -> bool noall
     }
 }
 
-// A charged Call arrived at `now`. A holder that spent its floor waits for a fresh F at
-// once; a connection without a floor queues for one.
 fn credit_floor_arrived(mut book: PlaceCredit, epoch: u64, now: u64) {
     if book.floor_cap == 0u64 {
         return
@@ -1118,7 +1075,6 @@ fn credit_floor_waits(book: PlaceCredit, epoch: u64) -> bool noalloc {
     }
 }
 
-// A call of the peer finished at `now`: a holder's reclaim delay restarts.
 fn credit_floor_finished(mut book: PlaceCredit, epoch: u64, now: u64) {
     if book.floor_cap == 0u64 {
         return
@@ -1134,8 +1090,6 @@ fn credit_floor_finished(mut book: PlaceCredit, epoch: u64, now: u64) {
     credit_floor_sweep(mut book)
 }
 
-// While a connection waits for a floor, each holder idle for the reclaim delay with no call
-// outstanding yields its floor. Its share falls by F and its client forfeits F as excess.
 fn credit_floor_sweep(mut book: PlaceCredit) {
     let mut rounds = deque.len(book.floor_idle)
     while book.floor_waiting != 0u64 && rounds != 0u64 {
@@ -1151,7 +1105,6 @@ fn credit_floor_sweep(mut book: PlaceCredit) {
             deque.push_front(mut book.floor_idle, (at, stamp, epoch))
             return
         }
-        // A call in flight: its finish touches the holder again.
         let window = option.unwrap(seat_value(book.peers, epoch)).window
         if window.arrived != window.returned {
             continue
@@ -1204,8 +1157,6 @@ fn credit_window_update(
         peer.backing -= freed
         book.backing -= freed
         credit_subtract(mut book, peer.caller, unused)
-        // A forfeit that leaves the holder less than F gives the floor back: the
-        // connection's next Call queues it again.
         released = peer.floor
             && unused != NO_CREDIT
             && !credit_within(book.floor_item, credit_left(peer.window.granted, spent))
@@ -1627,7 +1578,6 @@ fn wire_credit_sent[C: send](
     } else if option.is_none(st.transport.credit_end) {
         let elapsed_from = host.mono_ns(st.turn.turn_route.clock)
         let Some(end) = int.checked_add(elapsed_from, st.turn.turn_route.reclaim_ns) else {
-            // No monotonic reading can reach this deadline.
             return
         }
         st.transport.credit_end = Some(end)
@@ -1637,11 +1587,6 @@ fn wire_credit_sent[C: send](
     }
 }
 
-// Packs and offers the next data frame or the queued control frame, and arms
-// the close alarm once closing.
-
-// A standalone connection owns its pool. Reserve its session work, a progress
-// unit of call credit, and the return channel for the resulting pool size.
 fn wire_connection_pool_bytes(c: WireConfig, window: operator.Window) -> u64 {
     let work = wire_fixed_pool_bytes(c)
         + CREDIT_ITEM_FIXED

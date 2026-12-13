@@ -16,7 +16,6 @@ pub type RelayOutcome: send {
     payload: Bytes,
     replayed: bool,
     expires: Option[u64],
-    // The publisher round that released the answer (http.md B-13).
     at: Option[u64]
 }
 
@@ -25,8 +24,6 @@ pub type RelayDelivery: send =
     | RefusedBeforePost(Refusal)
     | Unanswered(Refusal)
 
-// `AdmissionEnded`: the watch a service call waits under found its admission revoked or
-// expired, so the wait ends without the result.
 type RelayResult: send = Delivered(RelayOutcome) | HandlerExpired | AdmissionEnded
 
 type RelayEvent: send =
@@ -60,8 +57,6 @@ type RelayPosition {
     stream_join: bool
 }
 
-// Allocate the work link in the sending request's reservation. A relay position
-// retains it through delivery even if its waiting HTTP handler has expired.
 type RelaySession: send {
     work: SessionWork,
     next: Option[Box[RelaySession]]
@@ -127,7 +122,6 @@ fn relay_position_bytes(
     reply_max: u64,
     with_claims: bool,
 ) -> Option[u64] {
-    // One stream backing for the slot table and one for the request, both made here.
     let stream = charge.round(SUBJECT_MAX + 18u64)?
     let seed = charge.counted(bytes[OwnerNumber])?
     let claim_key = if with_claims {
@@ -329,8 +323,6 @@ fn relay_call_with_work(
     relay_call_watched(r, take send, clock, tasks, handler_deadline, work, None, None)
 }
 
-// What a waiting call also ends on: its admissions' watch and their earliest wall expiry.
-// None of either waits for the deadline alone.
 fn relay_watch(
     tasks: Tasks,
     clock: Clock,

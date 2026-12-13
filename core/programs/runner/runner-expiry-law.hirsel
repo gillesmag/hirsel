@@ -1,6 +1,3 @@
-// L62 bind_expiry (RUNNER-SPEC CHANGES-v2.57). The place runs on a virtual Clock whose wall
-// starts at 1000 ms and moves only when the driver sets it. Credential [s, e] binds
-// Caller(2, [s]) with the exclusive expiry 990 + e ms, so e = 10 expires at the starting wall.
 type Expiring: send {
     d: Drive,
     hand: ClockHand
@@ -48,7 +45,6 @@ fn expiring_pair(
     expiring
 }
 
-// expiring_caller for a session whose G is the held call's ExpiryHold.
 fn expiring_hold_caller(
     _g: ExpiryHold,
     offered: Bytes,
@@ -57,8 +53,6 @@ fn expiring_hold_caller(
     expiring_caller((), credential)
 }
 
-// A binding whose expiry the wall has reached (before it, or equal to it) is refused at
-// Hello with 1008; one a millisecond later binds.
 fn drive_expiry_at_bind(take job: Expiring) -> () waits {
     let Expiring(d: take d, hand: _) = take job
     if let Error(Transport(Protocol(1008u16))) = expiring_pair(d, 9u8) {} else {
@@ -75,12 +69,13 @@ fn drive_expiry_at_bind(take job: Expiring) -> () waits {
     hang(Socket(take wire, take session, d.birth))
 }
 
-// The session's end: no data frame after the expiry may reach the client, and the
-// place closes with 4401 AuthExpired.
 fn expiry_ends(wire: wire_client.Conn, context: String) -> () waits {
     loop {
         match wire_client.wait(wire) {
-            Got(Batch(_, _, _, _, done, _, _, _), _) if list.len(done) != 0u64 => fail(clone(context)),
+            Got(
+                Batch(_, _, _, _, done, _, _, _),
+                _,
+            ) if list.len(done) != 0u64 => fail(clone(context)),
             Got(_, _) => (),
             Woke(_) => (),
             Gone => break,
@@ -92,8 +87,6 @@ fn expiry_ends(wire: wire_client.Conn, context: String) -> () waits {
     )
 }
 
-// An idle session stays open before its expiry; the wall alarm closes it with 4401 at it
-// (equality latches) though the client sends nothing.
 fn drive_expiry_idle(take job: Expiring) -> () waits {
     let Expiring(d: take d, hand: take h) = take job
     let mut hand = take h
@@ -111,9 +104,6 @@ fn drive_expiry_idle(take job: Expiring) -> () waits {
     let _ = task.join(take session)
 }
 
-// A Granted call taken before the expiry whose answer is ready only after it is never
-// delivered: the body waits on the virtual monotonic clock, which moves after the wall
-// passes the session's expiry.
 type ExpiryHold: send {
     clock: Clock
 }
@@ -212,7 +202,6 @@ fn drive_expiry_late(take job: Expiring) -> () waits {
     runner.stop_grants(Some(take running))
 }
 
-// One place on a virtual clock (wall 1000 ms, mono 0); the driver holds the clock's hand.
 fn served_expiring(
     r: Random,
     tasks: Tasks,
@@ -312,8 +301,6 @@ fn test_bind_expiry_late_delivery(
     }
 }
 
-// A watched binding: credential [s] binds Caller(2, [s]) with no expiry, and stays
-// allowed until row REVOKED_ROW exists. The place's own `write` call commits that row.
 const REVOKED_ROW: u64 = 200
 
 fn revocable_caller(
@@ -350,8 +337,6 @@ fn revocable_place(mut registry: runner.Registry[Hd, Hd]) -> Result[(), runner.R
     runner.transact_recovered(mut registry, write, 65536u64, runner.DEFAULT_STEPS)
 }
 
-// The caller revokes its own binding. The reply to that call is the next released
-// write, so it is never delivered, and the place closes with 4402 BindingRevoked.
 fn drive_revoked(take job: Revocable) -> () waits {
     let Revocable(d: take d, binding: take binding) = take job
     let mut requested: List[Bytes] = list.new()
@@ -396,9 +381,6 @@ fn drive_revoked(take job: Revocable) -> () waits {
     let _ = task.join(take session)
 }
 
-/// bug: a session whose watched binding was revoked closes with 4401, the code of an
-/// expired credential, so a client cannot tell revocation from expiry.
-/// oracle: RUNNER-SPEC §3 "Watched binding", "Fail closed": a denied probe closes 4402.
 fn bind_revoked_close(
     take initial_db: store.Db,
     c: Clock,

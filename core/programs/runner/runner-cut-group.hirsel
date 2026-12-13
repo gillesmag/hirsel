@@ -1,11 +1,3 @@
-// G-124 Slice S4 (`HC-4`): cooperative Chandy-Lamport epoch cuts over K = 1..64
-// instrumented Places (G124-ZERO-COPY-FORK-CUTS-CONTRACT.md §4 as amended by §9, v1.2).
-//
-// Cuts are named by core `places.CutId` and resolved under `places.CutMode`. Waves are
-// named by an owner-scoped `CutEpoch` (§9.1). This file holds the shared protocol types,
-// the 24-byte Wire prefix and the owner coordinator `cut_group_with`; the member state
-// machine is `runner-cut-member.hirsel` and the `cut` slot is `runner-cut-slot.hirsel`.
-
 pub const CUT_GROUP_MAX_LEAVES: u64 = 64u64
 
 pub const CUT_GROUP_MAX_DEPTH: u64 = 4u64
@@ -16,17 +8,12 @@ pub const CUT_GROUP_MAX_MARKER_DEADLINE_MS: u64 = 10000u64
 
 pub const CUT_GROUP_RESOLUTION_DEADLINE_MS: u64 = 60000u64
 
-// `MAX_ARGUMENT` of a Hub or child call and of one raw Wire frame body.
 pub const CUT_GROUP_MAX_ARGUMENT_BYTES: u64 = 65536u64
 
-// The Wire prefix: `owner_id[16] || counter u64 LE` (§9.1).
 pub const CUT_GROUP_EPOCH_PREFIX_BYTES: u64 = 24u64
 
-// MAX_ARGUMENT (65,536) minus the 24-byte `CutEpoch` prefix.
 pub const CUT_GROUP_MAX_PAYLOAD_BYTES: u64 = 65512u64
 
-// §9.5 `C3`: the bound on one entire encoded cut answer, every variant tag, key,
-// channel list, `Position` and nested `MultiCut` included.
 pub const CUT_GROUP_MAX_ANSWER_BYTES: u64 = 65536u64
 
 pub const CUT_GROUP_OWNER_STATE_TABLE: String = "runner.cut_group.owner_state"
@@ -39,10 +26,7 @@ const CUT_GROUP_ROSTER_DOMAIN: String = "hirsel.cut-group.roster.v1"
 
 const CUT_GROUP_ZERO_RETRY_CAP: u64 = 1024u64
 
-// §9.1: a wave is named by its owner's canonical identity and the owner's counter.
-// `owner_id` is the owner Store's 16-byte identity, so it survives restart and differs
-// between independent births. The all-zero epoch means outside any cut; an epoch with
-// exactly one zero half is unbound and refused wherever it appears.
+// All-zero epoch means outside any cut; an epoch with exactly one zero half is invalid.
 pub type CutEpoch: codec + key + shareable + send {
     owner_id: Inline[u8, 16],
     counter: u64,
@@ -65,7 +49,6 @@ pub fn cut_epoch_is_none(e: CutEpoch) -> bool noalloc {
     e.counter == 0u64 && cut_owner_is_zero(e.owner_id)
 }
 
-// The tag binding: a zero counter carries a zero owner and a nonzero counter a nonzero one.
 pub fn cut_epoch_bound(e: CutEpoch) -> bool noalloc {
     (e.counter == 0u64) == cut_owner_is_zero(e.owner_id)
 }
@@ -74,7 +57,6 @@ pub fn cut_epoch_same(a: CutEpoch, b: CutEpoch) -> bool noalloc {
     a.counter == b.counter && a.owner_id == b.owner_id
 }
 
-// The owner identity of the Store `db`: its StoreId words, little-endian `hi || lo`.
 pub fn cut_owner_id(db: store.Db) -> Inline[u8, 16] {
     let id = store.identity(db)
     let mut out: Inline[u8, 16] = [0u8; 16]
@@ -85,14 +67,11 @@ pub fn cut_owner_id(db: store.Db) -> Inline[u8, 16] {
     out
 }
 
-// §4.2 (`D-15`) as amended: payload envelope carrying the sender's stamp, the last wave it
-// locally cut for (§9.3). Zero frame header, tape, or host-op changes.
 pub type Epoched[A]: codec + send {
     cut_epoch: CutEpoch,
     body: A,
 }
 
-// §4.3 protocol types.
 pub type CutRequest: codec + send {
     epoch: CutEpoch,
     roster_digest: Inline[u8, 32],
@@ -120,7 +99,6 @@ pub type MemberCut: codec + send {
     inflight: InflightLog,
 }
 
-// The same `epoch` travels through every nested `MultiCut` (§9.1).
 pub type MultiCut: codec + send {
     epoch: CutEpoch,
     roster_digest: Inline[u8, 32],
@@ -144,8 +122,6 @@ pub type CutMarker: codec + send {
     roster_digest: Inline[u8, 32],
 }
 
-// The `cut` slot's argument and answer (`runner-cut-slot.hirsel`). `SlotPending` means the
-// member took its local cut and still waits for markers; the owner asks again.
 pub type CutSlotOp: codec + send = SlotCut(CutRequest) | SlotAbandon(CutEpoch)
 
 pub type CutSlotRefusal: codec + send =
@@ -175,10 +151,7 @@ pub type CutGroupConfig: send {
     poll_retry_ms: u64,
     depth: u64,
     recording: bool,
-    // A sub-hub serving its parent's wave runs under the parent's epoch (§9.1).
     parent: Option[CutEpoch],
-    // §9.5 `C3`: the bytes the installed Hub reserve priced against `Launch.memory` for
-    // one cut answer; the bound is the smaller of this and `CUT_GROUP_MAX_ANSWER_BYTES`.
     answer_reserve_bytes: u64,
 }
 
@@ -244,8 +217,6 @@ pub fn epoched_wrap[A: codec + send](cut_epoch: CutEpoch, take body: A) -> Epoch
     Epoched(cut_epoch, body: take body)
 }
 
-// Raw Wire 24-byte prefix `owner_id[16] || counter u64 LE` (§9.1). G-134: fails closed
-// under recording.
 pub fn epoched_encode_wire(
     cut_epoch: CutEpoch,
     body: Bytes,
@@ -301,9 +272,6 @@ fn cut_bounded_call_timeout(timeout_ms: u32) -> Result[u32, places.HubError] noa
     Ok(timeout_ms)
 }
 
-// Prepares an `Epoched[A]` call payload and bounded per-call timeout (<= MAX_TIMEOUT_MS 10,000)
-// for `places.hub_call` / `places.child_call`. The encoded body keeps the 65,512-byte
-// budget of the Wire prefix. G-134: fails closed under recording.
 pub fn epoched_prepare_call[A: codec + send](
     cut_epoch: CutEpoch,
     take body: A,
@@ -325,8 +293,6 @@ pub fn epoched_prepare_call[A: codec + send](
     Ok((Epoched(cut_epoch, body: take body), bounded))
 }
 
-// Wraps an outbound `hub_call` / `child_call` send in `Epoched[A]` with bounded timeout
-// and G-134 recording fail-closed.
 pub fn epoched_call_via[A: codec + send, R: codec + send](
     cut_epoch: CutEpoch,
     take body: A,
@@ -426,7 +392,6 @@ fn cut_multicut_leaves(cut: MultiCut) -> u64 {
     leaves
 }
 
-// Every nested `MultiCut` names the same wave as its parent (§9.1).
 fn cut_multicut_one_epoch(cut: MultiCut, epoch: CutEpoch) -> bool {
     if !cut_epoch_same(cut.epoch, epoch) {
         return false
@@ -451,13 +416,10 @@ fn cut_has_duplicate_keys(roster: List[Bytes]) -> bool noalloc {
     false
 }
 
-// §9.5 `C3`: the effective whole-answer cap. A cut answer rides the `cut` slot's Hub
-// reply, whose Done row cannot exceed `REPLY_CEILING`, so the 64 KiB cap binds below it.
 pub fn cut_answer_bound() -> u64 noalloc {
     std.order.min(REPLY_CEILING, CUT_GROUP_MAX_ANSWER_BYTES)
 }
 
-// §9.5 `C3`: the encoded width of a cut answer against its bound.
 pub fn cut_answer_fits(answer: CutSlotAnswer, bound: u64) -> bool {
     let codec: std.codec.Codec[CutSlotAnswer] = std.codec.of()
     match std.codec.encoded_len(codec, answer) {
@@ -481,8 +443,6 @@ type CutResolveStep: send =
     | CutResolveTimedOut
     | CutResolveRefused(places.ForkRefused)
 
-// §9.5 `C1`: every sealing, install and clear transaction compares the open wave it
-// expects under the current tenure and writes nothing on a mismatch.
 pub type CutOwnerCas: send =
     CasSeal(List[ShardCut], List[MultiCut])
     | CasInstall(MultiCut)
@@ -599,10 +559,7 @@ fn cut_abandon_all(
     let _ = cut_owner_cas(mut owner_db, tables, epoch, CasClear)
 }
 
-// §9.5 `C1`: on restart, the current tenure abandons its open wave, which was never
-// installed (install clears the open row in its own transaction), keeps `next_counter`
-// so the wave's counter is never reused, and tells the wave's roster to drop it. A row
-// written by another tenure is left alone. Answers the abandoned wave.
+// Restart abandons any unsealed open wave while keeping `next_counter` so wave counters are never reused.
 pub fn cut_owner_recover(
     mut owner_db: store.Db,
     member_op: scoped fn(CutMemberOp) -> Result[CutSlotAnswer, places.HubError] waits,
@@ -675,8 +632,6 @@ type CutOpenEnv {
     roster_digest: Inline[u8, 32],
 }
 
-// Step 1 (Owner): one open wave per owner Store, whether its own or a parent's (§9.3).
-// An own wave takes the next counter of the current tenure, persisted before any marker.
 fn cut_owner_open(
     mut owner_db: store.Db,
     tables: CutOwnerTables,
@@ -750,7 +705,6 @@ fn cut_owner_open(
     Ok(take opened)
 }
 
-// Maps a member's refused or failed answer to the group refusal and abandons the wave.
 fn cut_member_refused(
     member: Bytes,
     epoch: CutEpoch,
@@ -769,8 +723,6 @@ fn cut_member_refused(
     }
 }
 
-// Two-phase Chandy-Lamport epoch cut coordinator (§4.4–§4.5, §9) against an injected
-// `member_op` (the `cut` slot) and `resolve_cut` callback.
 pub fn cut_group_with(
     mut owner_db: store.Db,
     c: Clock,
@@ -784,7 +736,6 @@ pub fn cut_group_with(
         places.CutMode,
     ) -> Result[places.CutId, places.ForkRefused] waits,
 ) -> Result[MultiCut, CutGroupRefused] waits {
-    // G-134: fail closed under recording.
     if config.recording {
         return Error(Unavailable)
     }
@@ -813,8 +764,6 @@ pub fn cut_group_with(
         CutOpenMalformed => return Error(Unavailable),
     }
 
-    // Phase 1: collect K ShardCuts within the marker deadline (default 5 s, max 10 s).
-    // A member that answers `SlotPending` is asked again until the deadline.
     let marker_end_ns = std.clock.deadline_after_ms(host.mono_ns(c), effective_marker_ms)
     let mut got: List[Option[ShardCut]] = list.with_capacity(k)
     let mut subs: List[Option[MultiCut]] = list.with_capacity(k)
@@ -918,7 +867,6 @@ pub fn cut_group_with(
         return Error(TooMany)
     }
 
-    // Seal: persist positions + in-flight logs before Phase 2, under the open-wave CAS.
     match cut_owner_cas(mut owner_db, tables, epoch, CasSeal(clone(shards), clone(nested))) {
         Ok(CasApplied) => {},
         Ok(CasMismatch) => return Error(Abandoned(epoch)),
@@ -930,8 +878,6 @@ pub fn cut_group_with(
     let owner_ckpt = store.checkpoint(mut owner_db) ?=> |_| Unavailable
     store.durable(mut owner_db, owner_ckpt) ?=> |_| Unavailable
 
-    // Phase 2 (Seal): resolve owner + all K member positions via `resolve_cut`,
-    // retrying `Target` misses until the 60 s resolution deadline (`D-18`).
     let resolve_end_ns = std.clock.deadline_after_ms(host.mono_ns(c), config.resolution_deadline_ms)
     let owner_cut = match cut_resolve_position(
         config.owner_key,
@@ -986,14 +932,11 @@ pub fn cut_group_with(
         members: take members,
         nested: take nested,
     )
-    // §9.5 `C3`: the whole encoded receipt fits the reserved answer bytes, or the cut
-    // refuses; no application message is refused for it.
     if !cut_multicut_fits(multi, answer_bound) {
         cut_abandon_all(mut owner_db, tables, roster, epoch, member_op)
         return Error(InflightFull)
     }
 
-    // Install MultiCut into the owner Hub's reserved row and close the open wave.
     match cut_owner_cas(mut owner_db, tables, epoch, CasInstall(clone(multi))) {
         Ok(CasApplied) => Ok(take multi),
         Ok(CasMismatch) => Error(Abandoned(epoch)),
@@ -1004,9 +947,7 @@ pub fn cut_group_with(
     }
 }
 
-// §4.3 contract entry point. It stays fail-closed (`D-29`): Hub tag 7 `RESOLVE_CUT`
-// answers `Unsupported` until Platform's childless cut-select leg lands, so no wave can
-// seal; the live `cut` slot is `register_cut_slot` / `cut_slot_answer`.
+// Fail-closed until Hub tag 7 `RESOLVE_CUT` is supported.
 pub fn cut_group(
     p: places.Places,
     roster: List[Bytes],

@@ -1,4 +1,3 @@
-// A batch as one batch per request, each naming the batch's port.
 pub fn split_requests(take batch: Requests) -> List[Requests] {
     let Requests(to: take to, items: take items) = take batch
     let mut parts: List[Requests] = list.with_capacity(list.len(items))
@@ -14,7 +13,6 @@ pub fn split_requests(take batch: Requests) -> List[Requests] {
     take parts
 }
 
-// `more`'s requests follow `into`'s, under `into`'s port.
 pub fn merge_requests(mut into: Requests, take more: Requests) {
     let Requests(items: take items, ..) = take more
     for take item in take items {
@@ -22,16 +20,12 @@ pub fn merge_requests(mut into: Requests, take more: Requests) {
     }
 }
 
-// Where a call came from: a wire session, with the credit its answer returns and, under a
-// disconnect hook, the session's work handle; or an HTTP relay's reserved position.
 type Origin: send =
     Wire(Option[CreditPart])
     | Hooked(Box[(Option[CreditPart], SessionWork)])
     | Relayed(RelayRecipient)
     | Ordered(QueueRecipient)
 
-// The head's record of a session's port, by owner number, from the session's first batch
-// until its lease ends.
 type Port: send {
     to: WirePort,
     live: Latest[HeadLife]
@@ -42,18 +36,12 @@ type HeadPorts: send {
     hub_catalog: Option[Sender[HubPlacesTurn]],
     hub_flights: List[Receiver[()]],
     recorder: Option[FlightRecorder],
-    // The owner number the last batch item named, so a batch costs one lookup.
     seen: u64,
-    // The size at which the ports of ended leases are swept.
     mark: u64,
     known: Map[u64, Port],
-    // The active Front output channel, its Place generation and whether reader hints are enabled.
     front: Option[(Sender[Bytes], u64, bool)],
-    // The release watermark a managed head publishes for the serve's link writers.
     released: Option[Latest[u64]],
-    // W3-1 cross-Unit Posted[ReleaseWatermark] publisher (written strictly after DirJournaled).
     posted_watermark: Option[WatermarkPublisher],
-    // W3-1 cross-Unit queue ownership & pre-issued QueueIssue correlation tables.
     next_queue_id: u64,
     cross_queues: Map[u64, (u64, store.QueueOwner)],
     cross_issues: Map[(u64, u64), store.QueueIssue],
@@ -113,15 +101,12 @@ fn forget_port(mut ports: HeadPorts, owner: u64) {
     }
 }
 
-// A run of one session's consecutive rows in `Owed.outcomes`, with the session's port.
 type Span: send {
     owner: u64,
     to: WirePort,
     count: u64
 }
 
-// What a Release owes: the rows in decision order, and one span per run of a session's
-// rows. The spans cover `outcomes` in order. An HTTP relay's answers travel beside them.
 type Owed: send {
     spans: List[Span],
     outcomes: List[DeliveryRow],
@@ -137,7 +122,6 @@ fn owed_rows(owed: Owed) -> u64 {
     list.len(owed.outcomes) + list.len(owed.relay) + list.len(owed.queued)
 }
 
-// The row joins the last span when it is the same session's, and opens a span otherwise.
 fn owe_to(mut owed: Owed, owner: u64, to: WirePort, take row: DeliveryRow) {
     let last = list.len(owed.spans)
     if last != 0u64 && owed.spans[last - 1u64].owner == owner {
@@ -148,7 +132,6 @@ fn owe_to(mut owed: Owed, owner: u64, to: WirePort, take row: DeliveryRow) {
     list.push(mut owed.outcomes, take row)
 }
 
-// A session whose lease ended has no port, and its row is dropped.
 fn owe_answer(mut owed: Owed, ports: HeadPorts, take answer: CallAnswer) {
     match take answer {
         CallAnswer(owner, take row) => {
@@ -166,7 +149,6 @@ fn owe_answer(mut owed: Owed, ports: HeadPorts, take answer: CallAnswer) {
     }
 }
 
-// H3: the publisher takes each span's rows into its session's bucket, one lookup a span.
 fn keep_owed(mut waiting: List[Replies], take spans: List[Span], take outcomes: List[DeliveryRow]) {
     let mut places: List[(u64, u64)] = list.with_capacity(list.len(spans))
     for take span in spans {
@@ -208,8 +190,6 @@ type RelayDone: send {
     expires: Option[u64]
 }
 
-// These are Head/session port values. The session keeps the writer half of each
-// funded send through staging, handoff and any bounce of its content.
 type QueueOutputPosition: send =
     Numbered(store.QueueIssue)
     | CrossNumbered(u64, u64)
@@ -239,8 +219,6 @@ pub opaque type QueueWriteRequest: send {
     writer: Sender[List[QueueHandoff]]
 }
 
-// A writer takes one frame's rows in a single Head turn. The one-shot reply
-// channel belongs to that writer until completion or connection departure.
 fn take_queue_output(
     head: Sender[HeadInput],
     reset: bool,
@@ -458,7 +436,6 @@ pub opaque type QueueClaim: send {
     to: Sender[store.QueueResume]
 }
 
-// Take Caller and claim from the authenticated session and its Head lease.
 fn wire_queue_claim[G: send](
     s: WireSession[G],
     mut work: WireWork,
@@ -921,9 +898,7 @@ type OwnerRing: send {
     active: u64,
 }
 
-// One per connection. Dense power-of-two rings indexed by send sequence and queue position
-// replace per-call Map hashing. A ring index is never reused while its position is still
-// outstanding or after the queue owner has changed (L33).
+// Dense power-of-two rings; a ring index is never reused while outstanding or after the queue owner changes.
 type QueueSendPort: send {
     epoch: u64,
     next_owner_tag: u64,

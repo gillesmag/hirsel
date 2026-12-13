@@ -1,13 +1,10 @@
-/// Simultaneous TCP, feed and group demand for a supervised ingress executable.
 pub type SizeIngressDemand: codec {
     connections: u64,
     handshakes: u64,
     tls: bool,
     rows_feed: bool,
     names_feed: bool,
-    /// Host-side and root-local allocations outside the named Runner task grants.
     local_bytes: u64,
-    /// Parent charges of the maximum simultaneous attached and draining groups.
     group_bytes: u64,
     h3: Option[SizeH3Demand],
 }
@@ -26,7 +23,6 @@ pub type EffectiveIngressSizes {
     h3: Option[(EdgeH3Limits, u64)],
 }
 
-/// Parent bytes for a bounded set of simultaneous attached and draining groups.
 pub fn ingress_group_pool(sockets_max: u64, groups: u64) -> Result[u64, SizeError] {
     let funding = wire_front_funding(sockets_max, INGRESS_MAX_FRAME, false)
         ?=> |take shortage| InvalidField(

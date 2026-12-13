@@ -76,7 +76,6 @@ fn room_denied(g: Grant) -> bool {
     }
 }
 
-// A Spoke or Join membership holds a seat and a peer id, and may send.
 fn room_seated(g: Grant) -> bool {
     match g {
         Spoke => true,
@@ -85,7 +84,6 @@ fn room_seated(g: Grant) -> bool {
     }
 }
 
-// Only a Join membership holds a public seat: it may set a state and is told every seat.
 fn room_may_set(g: Grant) -> bool {
     match g {
         Join => true,

@@ -1,9 +1,3 @@
-// Service transactions (RUNNER-SPEC §3 "Service transactions"): a managed service route and
-// an installed worker call Transact entries as the principal their policy's credential
-// provider binds to. Request credentials `guest` and `member` bind the request; the
-// provider's token binds the service. The service's watch key reads unit row 99, the
-// member's row 98.
-
 fn svc_service() -> Caller {
     store.Caller(issuer: 7u8, subject: b"service")
 }
@@ -59,8 +53,6 @@ fn svc_bump(mut tx: store.Tx, h: SseLawTables, row: u32, delta: u32) -> Result[u
     Ok(current + delta)
 }
 
-// Adds to row 11 and revokes the service's own binding in the same transaction, so the
-// result is decided after the post and withheld from the caller.
 fn svc_revoking_add(
     mut tx: store.Tx,
     h: SseLawTables,
@@ -146,8 +138,6 @@ fn svc_place(mut r: Registry[SseLawTables, SseLawTables]) -> Result[(), Register
     require_ingress(mut r, client.entry_key(svc_ingress_entry()))
 }
 
-// What a worker pass reports: the order it served, its status, a value it read back and
-// whether its pass was admitted as the service.
 type SvcReport: send {
     order: u32,
     status: u16,
@@ -155,9 +145,6 @@ type SvcReport: send {
     as_service: bool,
 }
 
-// The app state each connection and each worker gets. `orders` tells the worker what to do
-// next (tens count orders, units name the action); `pending` carries a callback's withheld
-// call to the next request; `held` is a worker's withheld call, kept across passes.
 type SvcApp: send {
     orders: Latest[u32],
     reports: Sender[SvcReport],
@@ -210,7 +197,6 @@ fn svc_decode(raw: Bytes) -> Option[client.Pending] {
     }
 }
 
-// Settles a withheld call. None when there is none to settle.
 fn svc_settle(
     tx: LocalTx,
     raw: Bytes,
@@ -225,8 +211,6 @@ fn svc_text(status: u16, take body: Bytes) -> Result[std.http.Outcome, std.http.
     http_law_reply(status, take body, false)
 }
 
-// `/who` answers the principal the entry saw. `/add` and `/revoke?settle` answer a total;
-// the others name a callee the policy, the registry or the entry's mode refuses.
 fn svc_callback(
     req: std.http.Request,
     _scratch: Region,
@@ -257,7 +241,6 @@ fn svc_callback(
             return std.http.empty_reply(svc_status(answer), false)
         }
         latest.publish(app.pending, arc.new(svc_encode(pending)))
-        // The service's admission ended after the post: asking again is refused, never resent.
         let again = svc_settle(tx, latest.read(app.pending))
         if let Some(Ok(Refused(NotAllowed))) = again {
             return svc_text(409u16, b"unsettled")
@@ -272,7 +255,6 @@ fn svc_callback(
         return svc_text(status, string.into_bytes(string.from("total=\(svc_total(answer))")))
     }
     if path == b"/latch" {
-        // Withheld once its admission is revoked; then restored as the request's principal.
         let first = local.call(tx, svc_revoking_entry(), 5u32, 1000u32)
         let Error(Unsettled(_)) = view first else {
             return std.http.empty_reply(svc_status(first), false)
@@ -297,8 +279,6 @@ fn svc_callback(
         return Ok(Stream(std.stream.spec_owned(req, 200u16, bounds, None, svc_stream_drive)?))
     }
     if path == b"/release" {
-        // A result released, then the request's own admission revoked by a call whose result
-        // is therefore withheld: the released result must not reach the client.
         let answer = local.call(tx, svc_who_entry(), (), 1000u32)
         let Ok(Returned(Ok(subject))) = view answer else {
             return std.http.empty_reply(svc_status(answer), false)
@@ -327,7 +307,6 @@ fn svc_callback(
     std.http.empty_reply(status, false)
 }
 
-// `/stream` sends 20 `Z` chunks 100 ms apart.
 fn svc_stream_drive(take seed: std.stream.Seed, c: Clock, _dir: Option[Dir]) waits {
     let next = fn(mut state: (u32, Clock)) -> Result[Option[Bytes], Capacity] waits {
         if state.0 == 20u32 {
@@ -342,7 +321,6 @@ fn svc_stream_drive(take seed: std.stream.Seed, c: Clock, _dir: Option[Dir]) wai
     std.stream.produce_owned(take seed, (0u32, c), next)
 }
 
-// One call of a unit-argument entry as the request's own principal.
 fn svc_unit_call(context: Ctx, take key: Bytes) -> Outcome waits {
     let codec: std.codec.Codec[()] = std.codec.of()
     let mut arg: Bytes = list.new()
@@ -350,7 +328,6 @@ fn svc_unit_call(context: Ctx, take key: Bytes) -> Outcome waits {
     ctx.call_unrecovered(context, take key, take arg, 1000u32)
 }
 
-// A sibling route: no transaction, so its calls run as the request's own principal.
 fn svc_sibling(
     req: std.http.Request,
     _scratch: Region,
@@ -378,8 +355,6 @@ fn svc_sibling(
     }
 }
 
-// One pass: the units digit of a new order names the action. 1 adds to row 10, 2 makes
-// the revoking call and keeps it, 3 settles the kept call.
 fn svc_work(mut app: SvcApp, stop: WorkerStop, tx: LocalTx) -> WorkerPass waits {
     if worker_stopping(stop) {
         return Finished
@@ -412,7 +387,6 @@ fn svc_work(mut app: SvcApp, stop: WorkerStop, tx: LocalTx) -> WorkerPass waits 
     Again(20u64)
 }
 
-// The credential provider: its token follows `mode`, each mode its own serial.
 fn svc_token(mode: Latest[u32]) -> Option[credential.Issued] {
     let current: u32 = latest.read(mode)
     let token = if current == 1u32 {
@@ -470,7 +444,6 @@ fn svc_callees() -> List[ServiceCallee] {
     ]
 }
 
-// The law's credential sources: the service's, and one that never has a token.
 type SvcSources {
     service: credential.Handle,
     missing: credential.Handle,
@@ -521,8 +494,6 @@ fn svc_http(
     )
 }
 
-// `/stolen` takes slot zero in its own app. The receiving app's `/add` holds
-// slot zero with the same provider, principal and callees.
 fn svc_stolen(r: Random, sources: SvcSources) -> HttpHandlerRoute[SvcApp] {
     let (to, _reports): (Sender[SvcReport], Receiver[SvcReport]) = channel.new(1u64)
     let mut donor = svc_http(svc_seed(take to), list.new())
@@ -645,8 +616,6 @@ fn svc_expect(
     }
 }
 
-// Both paths call the same increment. Restoring the valid authority must add
-// exactly five to the last observed total, exposing any write by the refused call.
 fn svc_refused_authority_write(
     n: Net,
     c: Clock,
@@ -677,10 +646,6 @@ fn svc_end(take served: fixture.Fixture, take sources: SvcSources) waits {
     }
 }
 
-/// Gate: callback authority. Only the service route's transaction calls as the service,
-/// only the entries its policy names, only Transact entries of the named mode that ingress
-/// alone may not call; a sibling route calls as its request. Every credential the binder
-/// does not bind to the expected principal leaves every call refused.
 @test
 fn app_http_service_callback_authority(
     c: Clock,
@@ -705,7 +670,6 @@ fn app_http_service_callback_authority(
     for path in ["/unlisted", "/ingress", "/kind", "/mode", "/missing"] {
         svc_expect(n, c, addr, path, "guest", 403u16, b"")
     }
-    // Another principal, the anonymous issuer and a token the binder rejects.
     let mut total = 5u32
     for wrong in [2u32, 3u32, 4u32] {
         latest.publish(mode, arc.new(wrong))
@@ -717,11 +681,6 @@ fn app_http_service_callback_authority(
     Ok(())
 }
 
-/// Gate: revocation and expiry. A service call whose admission is revoked after the post
-/// is withheld as Unsettled and is not resent while the admission is refused; a later
-/// request's fresh admission settles it at its position with the recorded result. An
-/// expired binding admits nothing. A released result whose request admission was revoked
-/// before the answer is refused with 401.
 @test
 fn app_http_service_revocation_and_expiry(
     c: Clock,
@@ -743,7 +702,6 @@ fn app_http_service_revocation_and_expiry(
     svc_expect(n, c, addr, "/who", "guest", 403u16, b"")
     svc_expect(n, c, addr, "/revoke?settle", "guest", 403u16, b"total=0")
     svc_expect(n, c, addr, "/restore", "guest", 200u16, b"")
-    // The recorded result, not a second add (which would answer 10 and revoke again).
     svc_expect(n, c, addr, "/revoke?settle", "guest", 200u16, b"total=5")
     svc_expect(n, c, addr, "/revoke?settle", "guest", 200u16, b"total=5")
     latest.publish(mode, arc.new(1u32))
@@ -794,10 +752,6 @@ fn svc_order_expect(
     }
 }
 
-/// Gate: installed worker and recovery. The worker runs once the Place is ready, admits
-/// afresh each pass (an expired binding refuses one pass and a later one is admitted
-/// again), keeps a call withheld after its revocation across passes, settles it with the
-/// recorded result once a later pass is admitted, and is joined when the Place stops.
 @test
 fn app_http_service_installed_worker(
     c: Clock,
@@ -829,7 +783,6 @@ fn app_http_service_installed_worker(
     svc_order_expect(c, orders, reports, 73u32, 200u16, 1u32, true)
     svc_order_expect(c, orders, reports, 81u32, 200u16, 3u32, true)
     svc_end(take served, take sources)
-    // Every holder of the report channel, the worker's state among them, has ended.
     loop {
         match channel.try_receive(reports) {
             Ok(_) => continue,
@@ -840,8 +793,6 @@ fn app_http_service_installed_worker(
     Ok(())
 }
 
-/// A service result reaches a client only while both admissions hold: a stream carrying
-/// one to a `member` request stops once the member is revoked, though the service holds.
 @test
 fn app_http_service_stream_follows_both_admissions(
     c: Clock,
@@ -880,8 +831,6 @@ fn app_http_service_stream_follows_both_admissions(
     Ok(())
 }
 
-/// A managed service route runs only under the policy it was registered with: moved into
-/// an app whose slot holds another policy, its calls are refused.
 @test
 fn app_http_service_route_keeps_its_policy(
     c: Clock,
@@ -903,8 +852,6 @@ fn app_http_service_route_keeps_its_policy(
     Ok(())
 }
 
-/// Once a transaction finds its admission ended it calls nothing more, though a later
-/// probe would find it live again: only a fresh admission calls.
 @test
 fn app_http_service_denial_latches(
     c: Clock,
@@ -924,8 +871,6 @@ fn app_http_service_denial_latches(
     Ok(())
 }
 
-/// A withheld call is settled only under the policy that made it: another policy with the
-/// same principal and entry is refused, and the call still settles under its own.
 @test
 fn app_http_service_settle_keeps_its_policy(
     c: Clock,
@@ -947,8 +892,6 @@ fn app_http_service_settle_keeps_its_policy(
     Ok(())
 }
 
-// The cut law's worker: each pass adds one to effects row 7 and reports its instance, which
-// `connect` numbers as it makes each copy of the app state.
 type SvcCutReport: send {
     instance: u32,
     status: u16,
@@ -958,7 +901,6 @@ type SvcCutApp: send {
     reports: Sender[SvcCutReport],
     made: Latest[u32],
     instance: u32,
-    // Signalled as each copy is made and as `/hold` binds its generation.
     entered: Sender[()],
 }
 
@@ -975,7 +917,6 @@ fn svc_cut_connect(app: SvcCutApp) -> SvcCutApp {
     )
 }
 
-// `POST /hold` holds the generation its head bound until its body arrives.
 fn svc_cut_hold(
     _req: std.http.Request,
     _scratch: Region,
@@ -1043,15 +984,12 @@ fn svc_cut_tables(mut reg: Registry[(), TriggerLawTables]) {
     )
 }
 
-// Row 0 is the Compute entry the release probe reads.
 fn svc_cut_old(mut reg: Registry[(), TriggerLawTables]) -> Result[(), RegisterError] {
     svc_cut_tables(mut reg)
     compute(mut reg, http_switch_old_value, 65536u64, DEFAULT_STEPS)?
     transact_recovered(mut reg, svc_cut_bump, 65536u64, DEFAULT_STEPS)
 }
 
-// The successor registers the worker's entry at another row, so a call resolved against
-// the replaced generation would not reach it.
 fn svc_cut_new(mut reg: Registry[(), TriggerLawTables]) -> Result[(), RegisterError] {
     svc_cut_tables(mut reg)
     compute(mut reg, http_switch_old_value, 65536u64, DEFAULT_STEPS)?
@@ -1059,7 +997,6 @@ fn svc_cut_new(mut reg: Registry[(), TriggerLawTables]) -> Result[(), RegisterEr
     transact_recovered(mut reg, svc_cut_bump, 65536u64, DEFAULT_STEPS)
 }
 
-// A candidate without the entry a route calls, which the head refuses.
 fn svc_cut_dropped(mut reg: Registry[(), TriggerLawTables]) -> Result[(), RegisterError] {
     svc_cut_tables(mut reg)
     compute(mut reg, http_switch_old_value, 65536u64, DEFAULT_STEPS)
@@ -1114,11 +1051,6 @@ fn svc_cut_next(c: Clock, reports: Receiver[SvcCutReport], when: String) -> SvcC
     take report
 }
 
-/// Gate: cutover and shutdown. The installed worker starts only once the Place opens; a
-/// refused candidate leaves it running on the old generation; at the cut the old worker is
-/// stopped and joined before the successor's starts, the successor's resolves its callee
-/// against the new generation, and the replaced generation is released once no worker
-/// holds it.
 @test
 fn app_http_service_worker_follows_the_cut(
     d: Dir,
@@ -1132,9 +1064,6 @@ fn app_http_service_worker_follows_the_cut(
     Ok(())
 }
 
-/// The replaced generation's worker is stopped before the head answers the switch, so it
-/// neither calls nor reports while the cut waits on the host; and a generation an exchange
-/// still holds stays held across a later cut, released only once that exchange ends.
 @test
 fn app_http_service_worker_stops_before_the_answer(
     d: Dir,
@@ -1148,8 +1077,6 @@ fn app_http_service_worker_stops_before_the_answer(
     Ok(())
 }
 
-// The cut laws. With `strict`, the law also checks that no worker pass follows the verdict,
-// holds an exchange on the first generation across two cuts, and checks it stays held.
 fn svc_cut_law(
     d: Dir,
     c: Clock,
@@ -1463,7 +1390,6 @@ fn svc_cut_law(
     if let Ok(ServePrepared) = channel.receive(serve_events) {} else {
         fail("the serving task did not prepare")
     }
-    // Prepared but not yet ordered to open: no worker runs.
     std.clock.sleep_ns(c, 300000000u64)
     if let Error(Empty) = channel.try_receive(reports) {} else {
         fail("a worker ran before the Place opened")
@@ -1474,7 +1400,6 @@ fn svc_cut_law(
         fail("the serving task announced no pool")
     }
     let first = svc_cut_next(c, reports, "after the Place opened").instance
-    // A candidate the head refuses leaves the old worker running.
     let (
         _refused_publish,
         refused_published,
@@ -1533,14 +1458,11 @@ fn svc_cut_law(
     }
     let mut held: Option[(ReadHalf, WriteHalf)] = None
     if strict {
-        // The verdict comes after the old worker stopped: no pass follows it, though the
-        // host has not yet published the successor.
         while let Ok(_) = channel.try_receive(reports) {}
         std.clock.sleep_ns(c, 2500000000u64)
         if let Error(Empty) = channel.try_receive(reports) {} else {
             fail("the replaced generation's worker ran after the switch was answered")
         }
-        // An exchange whose head binds the replaced generation before it is published.
         while let Ok(_) = channel.try_receive(front.made) {}
         let (take input, take output) = http_switch_open(n, c, mut front, "POST", "/hold")
         let mut request_out = take output
@@ -1558,8 +1480,6 @@ fn svc_cut_law(
     let (applied, did_apply): (Sender[()], Receiver[()]) = channel.new(1u64)
     result.unwrap(channel.send(publish_to, take applied))
     result.unwrap(channel.receive(did_apply))
-    // The old worker's passes all precede the successor's: once one comes from the
-    // successor's worker, none comes from the old one.
     let mut successor = first
     let mut passes = 0u64
     while successor == first {
@@ -1579,7 +1499,6 @@ fn svc_cut_law(
         if http_switch_answers(old_handle) != Some(1u64) {
             fail("the first cut released a generation an exchange still holds")
         }
-        // A second cut while the exchange holds the first generation.
         let (
             _,
             _,
@@ -1620,7 +1539,6 @@ fn svc_cut_law(
         let (applied_again, did_apply_again): (Sender[()], Receiver[()]) = channel.new(1u64)
         result.unwrap(channel.send(third_to, take applied_again))
         result.unwrap(channel.receive(did_apply_again))
-        // The serving loop checks its retired generations before answering the sample.
         let (
             sample_to,
             sampled,

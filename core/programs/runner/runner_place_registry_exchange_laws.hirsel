@@ -1,10 +1,3 @@
-// Laws of the Hub's class-child exchanges (9424 §11.3, 9443 #6): a lookup the Hub's Store
-// refuses is a failed exchange, never an absent key, and a `remove` whose retire ask never
-// reached the Catalog is not a completed withdrawal; the Catalog admits each `ensure` and
-// sees each relayed publication with the templates the registry holds (9443 #10).
-
-// A Hub Store whose values are limited to `small_place_limits`, staged with the registry of
-// the class `hub`/`repos` (bound 2) holding the child of application key `r-1`.
 fn exchange_hub(c: Clock, r: Random) -> (store.Db, PlaceClassBound, String) waits {
     let mut settings = store.default_settings()
     settings.limits = Some(store.small_place_limits())
@@ -62,13 +55,10 @@ fn exchange_host_child(mut db: store.Db, place: String, instance: Bytes) -> Chil
 fn refused_first_handoff_is_unavailable_not_absent(c: Clock, r: Random) -> Result[(), ()] waits {
     let (take hub, _, take place) = exchange_hub(c, r)
     let mut db = take hub
-    // The first handoff writes `handed`; an instance past the Store's value limit makes the
-    // Store refuse that write.
     let refused = exchange_bytes(store.store_limits(db).value + 1u64, 7u8)
     let ChildUnavailable = exchange_host_child(mut db, place, refused) else {
         fail("a refused first-handoff write must answer ChildUnavailable, not an absent key")
     }
-    // Nothing was recorded: the retry is still the first handoff.
     let ChildLive(
         ChildFill(handed: First, ..),
     ) = exchange_host_child(mut db, place, b"catalog-a") else {
@@ -93,8 +83,6 @@ fn exchange_unretired(head: Sender[HeadInput]) -> u64 waits {
     list.len(rows)
 }
 
-// Sends `remove` of `r-1` through the Hub's Places handler, with a Catalog that answers the
-// retire ask with `answer`, or drops the exchange after receiving the ask when None.
 fn exchange_remove(
     n: Net,
     tasks: Tasks,
@@ -143,8 +131,6 @@ fn exchange_remove(
     reply
 }
 
-// The Catalog drops the first retire ask before answering and refuses the second; the
-// third `remove`, with no Hub restart, withdraws the route.
 fn exchange_removals(
     n: Net,
     tasks: Tasks,
@@ -184,8 +170,6 @@ fn unreceived_retire_is_not_a_completed_withdrawal(
     let mut classes: List[PlaceClassBound] = list.new()
     list.push(mut classes, take class)
     let (take head, take inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
-    // The Places handler runs beside the Hub's head, which answers every registry command
-    // until the handler drops its sender.
     let take running = task.spawn(
         tasks,
         bytes HUB_BROKER_BYTES + 524288u64,
@@ -222,9 +206,6 @@ fn exchange_socket_pair(n: Net) -> (Socket, Socket) waits {
     (take client, take server)
 }
 
-// Sends each of `requests` through the Hub's Places handler in turn, with a Catalog that
-// answers the handler's upstream asks with `answers` in order. Gives the handler's replies and
-// the asks the Catalog received.
 fn exchange_with_catalog(
     c: Clock,
     n: Net,
@@ -293,7 +274,6 @@ fn exchange_with_catalog(
     (take replies, take asked)
 }
 
-// An `ensure` of `key` with parameter 0, no prefixes and template `template`.
 fn exchange_ensure(key: Bytes, template: Bytes) -> Bytes {
     let mut out: Bytes = b"\x01"
     hub_put_bytes(mut out, key)
@@ -337,19 +317,16 @@ fn exchange_template_law(
     list.push(mut answers, b"\x00")
     list.push(mut answers, clone(full))
     let (replies, asked) = exchange_with_catalog(c, n, tasks, head, classes, requests, answers)
-    // A real Seed frame on the manager stream gets no seed, app key or Catalog ask.
     assert(replies[4u64] == b"\x04")
     if replies[0u64] != b"\x04" || replies[1u64] != b"\x06" {
         fail("#10: an ensure the Catalog refused must answer the Catalog's refusal")
     }
-    // The class is bounded at 2 and holds r-1: the refused ensures took no slot.
     if list.len(replies[2u64]) < 2u64 || replies[2u64][0u64] != 0u8 || replies[2u64][1u64] != 1u8 {
         fail("#10: the admitted ensure did not create its child")
     }
     if list.len(asked) != 4u64 || asked[0u64] != exchange_ensure(b"r-a", template) {
         fail("#10: the Catalog was not asked to admit the ensure")
     }
-    // The relayed publish names the template of r-2, which never woke.
     let mut relayed = clone(publication)
     list.put_word_le(mut relayed, 1u64)
     hub_put_bytes(mut relayed, template)
@@ -358,10 +335,6 @@ fn exchange_template_law(
     }
 }
 
-// G-96 #10: on the Hub's `Places` stream, an `ensure` the Catalog refuses under the class's
-// template authority (`Denied`, `Unpublished`) answers that refusal and registers nothing, so
-// no class slot is taken; and a `publish` relayed to the Catalog carries the templates the
-// registry's children hold, woken or not.
 @test
 fn hub_registry_follows_the_template_authority(
     c: Clock,
@@ -556,7 +529,6 @@ fn current_upgrade_repairs_the_reopened_hub_registry(
     hub_put_bytes(mut one_child, b"r-1")
     hub_put_bytes(mut one_child, string.as_bytes(place))
     hub_put_bytes(mut one_child, string.as_bytes("/place/\(place)/hirsel"))
-    // The Catalog installed and closed its connection before sending Moved.
     let (
         lost,
         asks,
@@ -908,8 +880,6 @@ fn ensure_without_a_durable_ack_withholds_the_birth(
     reconcile_place_registry(mut db, rnd, bounds)?
     assert(store.manage_journal_groups(mut db))
     let before = store.version(store.snapshot(db))
-    // The Head stages the registry transaction in its open journal group.
-    // Its next durable wait must submit that group to the disconnected writer.
     store.fixture_broken_handoff(mut db)
     let result = place_registry_ensure(mut db, class, b"k", b"s", None, 256, 65536)
     let after = store.version(store.snapshot(db))
@@ -940,7 +910,6 @@ fn scoped_fork_request(dest: Bytes, source: Bytes, param_pos: u64) -> Bytes {
     take out
 }
 
-// The Catalog's approval of a fork of `class` in `partition`, granting that birth's Room.
 fn exchange_fork_grant(
     db: store.Db,
     class: PlaceClassBound,
@@ -973,8 +942,6 @@ fn exchange_fork_grant(
     take reply
 }
 
-// A tag-7 resolve of `parent` at `Version(17)` in mode 0 `EvaluateOnly`, 1 `Promotable`
-// or an unknown mode, scoped to the `r-` prefix.
 fn exchange_resolve(parent: Bytes, mode: u8) -> Bytes {
     let mut frame: Bytes = b"\x07"
     hub_put_bytes(mut frame, parent)
@@ -1028,10 +995,6 @@ fn fork_ingress_checks_both_keys_and_approved_slot(
         off_asks,
     ) = exchange_registry_turn(mut db, c, n, tasks, class, [clone(fork_frame)], [b"\x04"])
     assert(off == [b"\x04"] && list.len(off_asks) == 1u64)
-    // `RESOLVE_CUT` (tag 7): an admitted `EvaluateOnly` resolve of a live parent is relayed
-    // to the Catalog as private 0x82 naming the parent's PlaceKey, and the Hub answers only
-    // the Catalog's `[0] ‖ CutId`, `Busy` or fork refusal; its own rows never answer a cut.
-    // Promotable carries its exact expiry and budget. An unknown mode is malformed.
     let resolves: List[
         Bytes,
     ] = [
@@ -1042,8 +1005,6 @@ fn fork_ingress_checks_both_keys_and_approved_slot(
         exchange_resolve(b"r-1", 0u8),
         exchange_resolve(b"r-1", 0u8),
     ]
-    // G-124 D-2 by hand: Store (3, 4), branch 0, a PLACE boundary of all-9 fields, and a
-    // root of 90s no Hub row holds.
     let mut catalog_cut: Bytes = b"\x00"
     list.append(
         mut catalog_cut,
@@ -1105,8 +1066,6 @@ fn fork_ingress_checks_both_keys_and_approved_slot(
     list.truncate(mut truncated, list.len(fork_frame) - 1u64)
     let mut trailing = clone(fork_frame)
     list.push(mut trailing, 0u8)
-    // A manager partition on a class that is not scoped is Denied; a label outside
-    // `[a-z0-9][a-z0-9_-]{0,63}` is malformed.
     let mut partitioned = clone(fork_frame)
     list.truncate(mut partitioned, list.len(fork_frame) - 1u64)
     let mut folded = clone(partitioned)
@@ -1598,7 +1557,6 @@ fn prepin_refusal_releases_only_the_answered_birth(
         assert(lost == [b"\x05"] && list.len(asks) == 2)
         let mut at = 1u64
         let handoff = option.unwrap(hub_places_field(asks[1], mut at))
-        // Private refusal tag, digest of the handoff, serial sampled by the Hub, public reason.
         let mut refusal: Bytes = b"\x82"
         list.append(mut refusal, sha256_bytes(handoff))
         list.put_word_le(mut refusal, 0u64)

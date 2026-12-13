@@ -1,4 +1,3 @@
-// The Front link owns these bytes. A slot names the length word of its entry key.
 const WIRE_WANTS_MAX: u64 = 64u64
 
 const CALL_DIGEST_BYTES_MAX: u64 = 8192u64
@@ -342,8 +341,6 @@ fn front_table_piece(mut group: FrontGroup, id: u64, size: u64, offset: u64, pie
     }
     if offset == 0u64 {
         front_expire_table(mut group)
-        // The fixed group scratch is shared with large receive loans. Reserve
-        // the complete backing before accepting the first chunk.
         if size > group.scratch_left {
             return true
         }

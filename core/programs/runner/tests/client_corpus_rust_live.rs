@@ -1,9 +1,7 @@
-// The Rust conformance driver against a real Runner, through the frame adapter.
 use super::*;
 
 pub type Image = (Vec<u8>, BTreeMap<(u16, Vec<u8>), Vec<u8>>);
 
-/// What a host keeps of a session: its images by handle and the last unit's events.
 #[derive(Default)]
 pub struct View {
     pub images: BTreeMap<u32, (Option<u64>, Image)>,
@@ -77,7 +75,6 @@ pub fn submit(driver: &mut Driver, command: HostCommand) -> Law {
     driver.submit(command).map_err(|refusal| format!("command refused {refusal:?}"))
 }
 
-/// The next unit, released.
 pub fn unit(driver: &mut Driver) -> Law<Publication> {
     match driver.next(&budget(), soon()) {
         PullResult::Page(page) => {
@@ -163,8 +160,6 @@ pub fn live_feature(live: &Live, event: &EventBinding<u8, (), u8>, write: &Emit)
         other => return Err(format!("event admission did not deny the other topic: {other:?}")),
     }
     submit(&mut remote, HostCommand::Reconnect)?;
-    // The gap is still queued, so the first driver's new attempt has not read Welcome or
-    // subscribed. A different session commits two exact events during that gap.
     let mut writer = live.session(b"allow");
     submit(&mut writer, HostCommand::Open(config()))?;
     let missed = vec![2];
@@ -268,8 +263,6 @@ pub fn room_feature<V: hirsel_client::codec::Wire>(live: &Live, room: &RoomBindi
     submit(&mut b, HostCommand::Close)
 }
 
-/// The frame workload: one write and one image update per frame at `hz`, for `seconds`.
-/// Prints each frame's arrival and driver timings, for the nightly frame gate.
 pub fn frames(
     live: &Live,
     event: &EventBinding<u8, (), u8>,
@@ -278,8 +271,6 @@ pub fn frames(
     seconds: u64,
 ) -> Law {
     let mut session = live.session(b"allow");
-    // The reserve holds every call in flight. A loaded Runner may answer a second late, so it
-    // has room for more than the default.
     let reserve = Budget {
         bytes: 65_536,
         work: 2048,
@@ -355,7 +346,6 @@ pub fn frames(
     submit(&mut session, HostCommand::Close)
 }
 
-/// Asks the Place for `stream`'s latest completed position.
 fn latest(session: &mut Driver, stream: &StreamId) -> Law<Option<(u64, Vec<u8>)>> {
     submit(session, HostCommand::Latest(stream.clone()))?;
     loop {
@@ -368,7 +358,6 @@ fn latest(session: &mut Driver, stream: &StreamId) -> Law<Option<(u64, Vec<u8>)>
     }
 }
 
-/// The one Fate of a call, as the Runner answered it.
 fn answer(session: &mut Driver, id: Vec<u8>) -> Law<Outcome> {
     loop {
         let fates = match unit(session)? {
@@ -382,10 +371,6 @@ fn answer(session: &mut Driver, id: Vec<u8>) -> Law<Outcome> {
     }
 }
 
-/// CLIENT-SPEC §4 "Latest position": `Latest` reads what the Runner holds for a stream, and a
-/// stream named at position q sends its next call at q. The oracle is the Runner's own answer:
-/// a call at position 1 of a stream whose latest is 0 is admitted, where position 0 with other
-/// arguments is a `RequestMismatch` and a fresh stream at 1 is `HistoryUnavailable`.
 pub fn latest_and_named_stream(live: &Live, write: &Emit) -> Law {
     let place = &live.place;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?;
@@ -406,7 +391,6 @@ pub fn latest_and_named_stream(live: &Live, write: &Emit) -> Law {
     require(digest.len() == 32, "the request digest is not a SHA-256")?;
     submit(&mut first, HostCommand::Close)?;
 
-    // A later process continues the stream at the position after the one the Place reports.
     let mut next = live.session(b"allow");
     submit(&mut next, HostCommand::Open(config()))?;
     let Some((q, _)) = latest(&mut next, &stream)? else {

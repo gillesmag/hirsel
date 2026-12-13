@@ -1,5 +1,3 @@
-// Module runner: trigger table registration and drive startup.
-
 fn default_trigger_ops[G: send, H: shareable + inert + send]() -> TriggerOps[G, H] {
     TriggerOps(
         open_drive: open_trigger_drive,
@@ -99,8 +97,6 @@ fn open_trigger_drive[G: send, H: shareable + inert + send](
     if option.is_some(tables) && option.is_none(reg.settle_alarm) && schedule.present(snapshot)? {
         return Error(Missing("schedule table selector"))
     }
-    // Without an attempt mint only a configuration's transact entries run (the
-    // grant check refused any granted one), and pending rows stay in place.
     let transact_only = match config {
         Some(cfg) => !triggers.is_empty(cfg.entries),
         None => false,

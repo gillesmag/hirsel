@@ -1,13 +1,7 @@
-// RUNNER-SPEC §12.5. The head runs one `tend` quantum, or when the Store's
-// debt is idle one bounded slice of the first eligible job in the
-// activation's order. A refused slice halts that job for this open; `tend`
-// itself skips a refused projector. Poison ends the head.
 type Upkeep {
     policy: operator.UpkeepPolicy,
-    // The last `tend` found the debt idle at this main-branch version.
     settled_at: Option[u64],
     building: bool,
-    // A build chunk has committed since the last release of the head.
     built: bool,
     sweeping: bool,
     swept: u64,
@@ -25,7 +19,6 @@ type Upkeep {
     walk_from: u64,
     walks: u64,
     walk_findings: u64,
-    // The main-branch version at the last tend quantum (R4).
     project_checked: u64,
     projected: u64
 }
@@ -57,8 +50,6 @@ fn upkeep(take policy: operator.UpkeepPolicy) -> Upkeep {
     )
 }
 
-// One `tend` quantum, or one slice of the first job that has work. False
-// when neither has, so the head waits for its inbox.
 fn advance_maintenance[G: send, H: shareable + inert + send](
     mut hd: Head[G, H],
 ) -> Result[bool, store.Error] waits {
@@ -129,9 +120,6 @@ fn upkeep_release[G: send, H: shareable + inert + send](
     Ok(())
 }
 
-// A sweep's commit is a data commit like a group's: it is released to
-// readers once its sync covers it, behind any held group. A drift the sweep
-// proved demoted an index, so readers must stop serving it.
 fn upkeep_sweep[G: send, H: shareable + inert + send](
     mut hd: Head[G, H],
 ) -> Result[bool, store.Error] waits {
@@ -168,8 +156,6 @@ fn upkeep_sweep[G: send, H: shareable + inert + send](
     }
 }
 
-// A retention sweep is a data commit like an expiry sweep's: it closes as a
-// group with no answers and is released once its sync covers it (V4).
 fn upkeep_retain[G: send, H: shareable + inert + send](
     mut hd: Head[G, H],
 ) -> Result[bool, store.Error] waits {
@@ -191,9 +177,6 @@ fn upkeep_retain[G: send, H: shareable + inert + send](
     }
 }
 
-// R4: one tend quantum between calls once `project_commits` main-branch
-// commits have accumulated since the last one. Earlier writes are released
-// first, so the projection's snapshot follows them.
 fn interleave_projector[G: send, H: shareable + inert + send](
     mut hd: Head[G, H],
 ) -> Result[bool, store.Error] waits {
@@ -211,8 +194,6 @@ fn interleave_projector[G: send, H: shareable + inert + send](
     tend_quantum(mut hd)
 }
 
-// The idle turn's quantum. Skipped once the debt was idle and nothing has
-// been written or followed since, so a quiet head waits for its inbox.
 fn upkeep_tend[G: send, H: shareable + inert + send](
     mut hd: Head[G, H],
 ) -> Result[bool, store.Error] waits {
@@ -224,9 +205,6 @@ fn upkeep_tend[G: send, H: shareable + inert + send](
     tend_quantum(mut hd)
 }
 
-// One `tend` quantum (STORE-SPEC TEND-1). True when it did work. A refused
-// quantum is no job's failure: `tend` skips a refused projector until reopen
-// and a refused cut falls due again (AP16), so only poison ends the head.
 fn tend_quantum[G: send, H: shareable + inert + send](
     mut hd: Head[G, H],
 ) -> Result[bool, store.Error] waits {
@@ -271,8 +249,6 @@ fn tend_quantum[G: send, H: shareable + inert + send](
     Ok(true)
 }
 
-// A tour ends when its last pack is read, and is dropped then, so it holds
-// no pack past its end. A store without a directory has nothing to scrub.
 fn upkeep_scrub[G: send, H: shareable + inert + send](
     mut hd: Head[G, H],
 ) -> Result[bool, store.Error] waits {
@@ -286,9 +262,7 @@ fn upkeep_scrub[G: send, H: shareable + inert + send](
             if started_ms < hd.upkeep.tour_from {
                 return Ok(false)
             }
-            // STORE-SPEC §11.17 (P2-2): read through the device by default
-            // (falling back to BufferedFallback only when O_DIRECT is
-            // unsupported) so upkeep checks on-disk bytes, not the page cache.
+            // Read through the device (O_DIRECT, falling back only if unsupported) to verify on-disk bytes rather than page cache.
             match store.begin_maintenance_scrub(mut hd.db, started_ms) {
                 Ok(take tour) => {
                     hd.upkeep.tour_start_version = store.main_commit_version(hd.db)
@@ -334,9 +308,6 @@ fn upkeep_scrub[G: send, H: shareable + inert + send](
                     hd.upkeep.scrubbing = false
                 }
             }
-            // STORE-SPEC §11.17: a step that found damage runs the one cut
-            // that repairs it. A cut that fails leaves the damage for the
-            // next tour to find again.
             if found != 0 {
                 match store.scrub_repair(mut hd.db) {
                     Ok(Some(ticket)) => {

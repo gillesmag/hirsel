@@ -65,7 +65,6 @@ type HttpLawError: codec {
 
 type HttpLawHandles: shareable + send {
     counter: store.Table[u64, u64],
-    // L21r's refused front writes its oversized rows here.
     blobs: store.Table[u64, Bytes]
 }
 
@@ -227,7 +226,6 @@ fn subject_law_place(mut reg: Registry[(), HttpLawHandles]) -> Result[(), Regist
     )
 }
 
-// The law's binding with the unit bind mint `running` serves.
 fn http_law_bind(running: PlaceGrants[()]) -> Option[BindGrant[()]] {
     grant_binds_of(running, wire(http_law_binding, 4096u64, 65536u64))
 }
@@ -362,8 +360,6 @@ fn http_law_reply(
     Ok(Reply(take response))
 }
 
-// The H5 raw arm forwards the original codec bytes. The route does not
-// decode a typed argument, make a Req, or build a digest.
 fn http_law_raw[H: shareable + inert + send](
     req: std.http.Request,
     _scratch: Region,
@@ -593,13 +589,10 @@ type HttpLawReply {
     served: bool
 }
 
-// The Store every HTTP law publisher stands for: B-13 positions carry it.
 fn http_law_store() -> store.StoreId {
     store.StoreId(hi: 1u64, lo: 2u64)
 }
 
-/// B-13 position text built from the spec's layout: store hi, store lo, branch 0, version,
-/// little-endian, unpadded base64url. `test_l_op` pins one value to a hand-derived literal.
 fn http_law_position(version: u64) -> Bytes {
     let mut raw: Bytes = list.new()
     std.codec.put_u64(mut raw, 1u64)
@@ -611,7 +604,6 @@ fn http_law_position(version: u64) -> Bytes {
     string.into_bytes(take text)
 }
 
-// The version of a law-store position, read back by the spec's layout.
 fn http_law_position_version(text: Bytes) -> u64 {
     let mut raw: Bytes = list.new()
     if !std.base64.decode_url(mut raw, text, false) {
@@ -698,7 +690,6 @@ fn http_law_request(
     )
 }
 
-// `fields` is zero or more whole header lines, each ending in CRLF.
 fn http_law_request_with(
     method: String,
     n: Net,
@@ -798,7 +789,6 @@ fn http_law_drive(take d: HttpLawDrive) waits {
     let server = task.spawn(d.tasks, bytes 4194304u64, take job, http_law_serve)
     let keys = http_law_keys(reg)
     if d.case == BindCodes || d.case == WorkerShortageBinding {
-        // Each refusal case opens and closes its own socket.
         http_law_binding_codes(d, addr, keys)
     } else if d.case == SubjectLengths {
         subject_law_http(d, addr)
@@ -888,9 +878,6 @@ fn http_law_wire(
     }
 }
 
-// The law's stream n, minted at `birth`: the keyed time its clock read when the law's
-// clients started, as a client mints from Welcome (STORE-SPEC §1.8 S7, SDK §Transport).
-// The HTTP form is `Idempotency-Key: "<16 hex t><16 hex n>.<p>"` (http.md B-6).
 fn http_law_stream(birth: u64, n: u32) -> store.StreamId {
     store.StreamId(t: birth, n: int.widen(n))
 }
@@ -917,8 +904,6 @@ fn http_law_reply_count(reply: HttpLawReply) -> u64 {
 fn http_law_parity(d: HttpLawDrive, addr: Addr, socket: wire_client.Conn) waits {
     let credential = http_law_credential()
     let mut p = 0u64
-    // The codec uses LE payloads and 32-bit tags and lengths. In the Map,
-    // "9", "-0", "2" appear in that order, each with a zero-byte unit value.
     for payload in [
         b"\x00\x00\x00\x00",
         b"\x01\x00\x00\x00\x01\xbb\x03\x00\x00\xff\x34\x12\x78\x56\x34\x12\x01\x00\x00\x00\x00\x00\x20\x00\xff\xfe\xff\xfd\xff\xff\xff\xfc\xff\xff\xff\xff\xff\xff\xff\x00\x00\x00\x80\x00\x00\x00\x00\x00\x00\xf8\x7f\x03\x00\x00\x00h\xc3\xa9",
@@ -1019,8 +1004,6 @@ fn http_law_binding_refusal(
     }
 }
 
-// The call entry at the ceiling; its view keeps the default bound, because a view at the
-// ceiling is refused at registration (RUNNER-SPEC §1.1 "Unservable bounds").
 fn large_reply_place(mut reg: Registry[(), HttpLawHandles]) -> Result[(), RegisterError] {
     with_reply_max(
         mut reg,
@@ -1063,7 +1046,6 @@ fn http_law_pairing_refusals(d: HttpLawDrive, keys: List[Bytes]) waits {
     }
 }
 
-// L67's transport cases use an application-selected refusal before any call is admitted.
 fn http_law_binding_codes(d: HttpLawDrive, address: Addr, keys: List[Bytes]) waits {
     if d.case == WorkerShortageBinding {
         http_law_binding_refusal(d, address, keys, b"underfunded", 1013u16, 503u16, Some(5u64))
@@ -1073,8 +1055,6 @@ fn http_law_binding_codes(d: HttpLawDrive, address: Addr, keys: List[Bytes]) wai
             (b"underfunded", 1013u16, 503u16, Some(5u64)),
             (b"rejected", 1008u16, 401u16, (None : Option[u64])),
             (b"expired", 1008u16, 401u16, (None : Option[u64])),
-            // A binding that returns the anonymous issuer is refused by name, not as a bad
-            // credential (RUNNER-SPEC §3 "Caller"). Mutant: the plain Rejected, 1008 and 401.
             (b"anonymous", 4404u16, 500u16, (None : Option[u64])),
         ]
         for (credential, close_code, status, retry_after) in refusals {
@@ -1104,8 +1084,6 @@ fn http_law_binding_codes(d: HttpLawDrive, address: Addr, keys: List[Bytes]) wai
 fn http_law_lexical(d: HttpLawDrive, addr: Addr, socket: wire_client.Conn) waits {
     let credential = http_law_credential()
     let mut position = 0u64
-    // These are L10's hand-derived codec bytes. The single record field
-    // changes the HTTP shape without adding any bytes to the codec value.
     for (
         text,
         binary,
@@ -1235,7 +1213,6 @@ fn http_law_refusals(
     let credential = http_law_credential()
     match http_law_socket(d, keys, std.http.copy_bytes(b"bad")) {
         Error(Transport(Protocol(1008u16))) => (),
-        // The fixture client refuses before its Hello when this task cannot fund its workers.
         Error(Underfunded(_)) => fail("L11 the law's client could not fund its socket workers"),
         _ => fail("L11 the wire binding did not refuse the credential"),
     }
@@ -1334,10 +1311,6 @@ fn http_law_refusals(
         != 1u64 {
         fail("L11 a refusal ran the body or closed the position")
     }
-    // Stream 9 commits p0 as the counter's second increment. Its p2, sent before p1, waits
-    // in the head's FIFO (S7: Rejected(0)). The send can expire (409), but release of its
-    // one relay position must wait for the head, so stream 10's p0 finds none (503). A new
-    // stream admits only p0 (STORE-SPEC §1.8), so the held successor follows a committed p0.
     if http_law_reply_count(http_law_post(
         d.net,
         d.clock,
@@ -1423,8 +1396,6 @@ fn http_law_run(
         case: case,
         birth: host.wall_ms(c),
     )
-    // The drive holds the HTTP server and one paired session, each 4 MiB, and that session's
-    // client workers while a refusal case pairs a second session and funds its client.
     let work = task.spawn(tasks, bytes 33554432u64, take drive, http_law_drive)
     result
         .unwrap(place_head(
@@ -1650,8 +1621,6 @@ fn bind_stall_run(take job: BindStall) -> () waits {
     let _ = channel.send(told, expired)
 }
 
-// A bind mint that never answers holds an HTTP bind no longer than the request's deadline,
-// which then ends it with BindingDeadline (§3 "Binding": the bind runs under the deadline).
 @test
 fn bind_waits_on_a_stalled_mint_only_until_its_deadline(
     c: Clock,
@@ -1754,10 +1723,6 @@ pub fn law_bind_worker_transport(
     }
 }
 
-// §3 "Watched binding". The place's row 7 holds 1 while credential [7] is live. The
-// stream_watch bound is the oracle: `revoked` is true when a probe is denied or is not
-// answered within 100 ms, so 100 probes sent together must all return false while the
-// row is live, and one probe sent after the commit that clears the row must return true.
 type WatchLawTables: shareable + send {
     live: store.Table[u64, u64]
 }

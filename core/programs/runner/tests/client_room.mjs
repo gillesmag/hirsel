@@ -40,7 +40,6 @@ async function exchange() {
     ['seat', 1], ['gap', 2], ['message', 11], ['message', 22], ['dropped', 3], ['seat', undefined], ['full'],
   ], 'deliver the Part gap before its messages');
   assert.equal(status.revision, 2n);
-  // State is latest-wins: 22 states between two reads cost one decode, of the newest.
   let decodes = 0;
   const counted = {decode: raw => { decodes++; return raw[0]; }};
   const burst = new RoomMember({state: counted, message}, {}, {clock: {monotonicUs: () => 1_000_000}}, {active: true});
@@ -58,12 +57,8 @@ async function exchange() {
   assert.deepEqual([newest.before, newest.after, newest.stale], [22, 22, false]);
   assert.equal(burst.peers.get(7).state, 22);
   assert.equal(decodes, 1, 'a burst of states decodes once, at the read');
-  // RFC 6298 by hand for samples 100 and 200: 100, 50, then (3*50 + 100)/4 = 62 and
-  // (7*100 + 200)/8 = 112. The native client's law holds the same numbers.
   assert.deepEqual(observeRoundTrip(observeRoundTrip(undefined, 100), 200),
     {srttUs: 112, rttvarUs: 62, minUs: 100, samples: 2});
-  // A link 40 ms each way, with 10 ms more on every other arrival: the round trip is 80 ms
-  // or 90 ms. Arrival order holds because each 10 ms step is under the frame spacing.
   function delayed(url, protocol) {
     const socket = new WebSocket(url, protocol);
     const send = socket.send.bind(socket);
@@ -84,9 +79,6 @@ async function exchange() {
   await far.whenReady();
   assert.equal(far.roundTrip, undefined, 'no estimate before the first Pong');
   while ((far.roundTrip?.samples ?? 0) < 8) await new Promise(resolve => setTimeout(resolve, 20));
-  // Bounds: no sample is under the injected 80 ms, less 2 ms of timer rounding; timers and loopback add at most 25 ms to
-  // the least one; the smoothed value sits between the two injected round trips, with the
-  // same allowance; and the variation is the 10 ms jitter, not the round trip.
   const trip = far.roundTrip;
   assert(trip.minUs >= 78_000 && trip.minUs <= 105_000, `least round trip ${trip.minUs}`);
   assert(trip.srttUs >= 78_000 && trip.srttUs <= 115_000, `smoothed round trip ${trip.srttUs}`);
@@ -167,15 +159,12 @@ async function exchange() {
   const options = () => ({url: `ws://127.0.0.1:${renewalPort}/hirsel`, frame: Frame,
     wants: want, kinds: kind, identity, storage: new MemoryStorage()});
   const token = raw => text.encode(Buffer.from(raw).toString('hex'));
-  // Exercise the generated browser entry point with the gate's loopback
-  // transport and session-memory storage. Leave its credential option intact.
   const open = Client.open;
   let transport;
   let readyAgain = Promise.withResolvers();
   let deviceAsks = 0;
   const device = async () => { deviceAsks++; return token(text.encode('device')); };
   globalThis.location = new URL('https://device.test');
-  // openPlace returns the bound entries, so the session's state is read from the client it opens.
   let session;
   Client.open = async opts => session = await open.call(Client, {...opts, crashDurable: false, storage: new MemoryStorage(),
     socket(_url, protocol) { return transport = new WebSocket(options().url, protocol); }});

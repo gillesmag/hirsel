@@ -1,8 +1,3 @@
-// RUNNER-SPEC L70 (e): the store of (a) under a hot deploy of r2 with (a)'s
-// fates. The prepare child stages the settle into PREPARED, the import carries
-// it, and the cutover's one commit holds the same rows (a) states: A, B and F
-// `Waiting` at r2 with their attempts, C a `Waiting` cancel with its r0 stamp,
-// and D and E byte-identical.
 fn settle_refused(checked: Result[(), store.DeployError]) -> bool {
     match checked {
         Error(Unsettled) => true,
@@ -58,7 +53,6 @@ fn refuse_newer_prepared(
         mut fates,
         Settlement(choices: fate.none(), rows: list.new()),
     ))
-    // A closed inbox makes any attempted reservation fail instead of waiting for a reply.
     let (head, _): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
     match host_import(head, exported, description, release, digest, fates) {
         Error(
@@ -131,13 +125,10 @@ fn activation_fate_hot_deploy(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
     if trigger_report_unsettled(report) {
         fail("L70 (e): the prepare report of (a)'s fates is unsettled")
     }
-    // One activation rewrite per held row: A, B, C and F.
     let validated = result.unwrap(store.validate_prepared(exported.dir))
     if store.prepared_rewrites(validated) != 4u64 {
         fail("L70 (e): PREPARED does not carry one rewrite per held row")
     }
-    // F2 (RUNNER-SPEC §14.3 "Preparing"): OLD settles its own rows at the base under the
-    // approved fates and accepts only a PREPARED that applies exactly those values.
     if let Error(
         _,
     ) = settlement_check(
@@ -162,7 +153,6 @@ fn activation_fate_hot_deploy(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
     )) {
         fail("OLD accepted a different held count from the operator's inventory")
     }
-    // A wildcard fate covers only the groups that were shown at decision time.
     if !settle_refused(settlement_check(
         db,
         validated,
@@ -171,7 +161,6 @@ fn activation_fate_hot_deploy(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
     )) {
         fail("OLD applied fates to groups absent from the approved report")
     }
-    // The operator approved Release for C; PREPARED cancels it.
     if !settle_refused(settlement_check(
         db,
         validated,
@@ -183,7 +172,6 @@ fn activation_fate_hot_deploy(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
     )) {
         fail("L70 (e): OLD accepts Cancel where Release was approved")
     }
-    // No fates were approved, yet PREPARED's 0x0085 frame releases held runs.
     if !settle_refused(settlement_check(
         db,
         validated,
@@ -192,8 +180,6 @@ fn activation_fate_hot_deploy(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
     )) {
         fail("L70 (e): OLD accepts a release no fate approved")
     }
-    // A forged TRIGGERS beside the honest PREPARED shows nothing held, so the host sends no
-    // fates; OLD refuses the settlement all the same.
     let quiet = TriggerReport(rows: list.new(), unmatched: list.new())
     let codec: std.codec.Codec[TriggerReport] = std.codec.of()
     let mut forged: Bytes = list.new()
@@ -714,8 +700,6 @@ fn hosted_cold_recovery_waits_for_store_acceptance(
     Ok(())
 }
 
-// Every source row reads one point. If a capped round calls this fold after
-// OLD writes 911, the child refuses on the very first row.
 fn deploy_law_fold(
     mut out: store.Seed,
     mut reading: store.Lookup,
@@ -835,8 +819,6 @@ fn deploy_law_receive(mut input: ReadHalf, c: Clock) -> Option[HostReply] waits 
     loop {
         let reply = result
             .unwrap(std.codec.decode(codec, read_frame(mut input, 1048576u64, At(c, limit))?))
-        // The head also reports its mailbox depth unasked whenever it changes, so a
-        // command that reaches its inbox can be followed by a depth before its answer.
         let unasked = match reply {
             PlaceWriteAck(_) => true,
             PlaceMailboxDepth(_, _) => true,
@@ -876,9 +858,6 @@ fn deploy_law_row_bytes(db: store.Db, table: store.Table[u64, u64]) -> List[(Byt
     take rows
 }
 
-// EV-7 and EV-11 run OLD's serving head and NEW's prepare child on their
-// lifecycle streams. The host policy's round cap and Hot text are checked at
-// its launcher boundary in platform_cutover_laws.
 @test
 fn hosted_row_refusal_releases_pause(
     d: Dir,
@@ -925,8 +904,6 @@ fn hosted_row_refusal_releases_pause(
     }
     let mut expected_rows = deploy_law_row_bytes(db, h.effects)
     assert(list.len(expected_rows) == DEPLOY_LAW_ROWS)
-    // OLD will acknowledge one lookup write. Its new value, 911, already
-    // occurs at key 910. Preserve the exact stored schema tag and value bytes.
     assert(list.word_be(expected_rows[7].0, 4u64) == 7u64)
     assert(list.word_be(expected_rows[910].0, 4u64) == 910u64)
     expected_rows[7].1 = clone(expected_rows[910].1)
@@ -1125,8 +1102,6 @@ fn hosted_row_refusal_releases_pause(
     if let Error(PinBusy) = live_open_pin(writer, "pause-probe", None) {} else {
         fail("OLD never paused")
     }
-    // A single lookup write dirties every source row. Even one evaluation
-    // would have returned a refusal because the looked-up value is now 911.
     deploy_law_send(mut child_out, row_command(EvaluateRows(Some(DEPLOY_LAW_ROWS - 1u64))))
     let Some(RowsEvaluated(over)) = deploy_law_row(mut child_in, c, "paused evaluation") else {
         fail("child ran the fold inside the pause")
@@ -1150,8 +1125,6 @@ fn hosted_row_refusal_releases_pause(
         fail("serving round accepted refusing fold")
     }
     assert(why == "seed refused source key 0x0000000000000000")
-    // A cut against the last kept round meets Drift. OLD must drop the pause
-    // before another export even if the host requests its historical retry.
     deploy_law_send(mut old_out, row_command(AdvanceRows(Some(30000u64))))
     let Some(TailReady(_)) = deploy_law_row(mut old_in, c, "advance before stale cut") else {
         fail("OLD did not enter the final pause")
@@ -1209,11 +1182,8 @@ fn hosted_row_refusal_releases_pause(
     Ok(())
 }
 
-// The idle interval of the deploy hold law, short enough for several rounds per case.
 const HELD_IDLE_MS: u64 = 100u64
 
-// The next idle round frame the Place sends its Front (ParkAccept, ResumeAccept or
-// CutSessions), or None when none comes within `ms`.
 fn held_front_next(mut input: ReadHalf, c: Clock, ms: u64) -> Option[FrontOut] waits {
     let limit = std.clock.deadline_after_ms(host.mono_ns(c), ms)
     loop {
@@ -1228,7 +1198,6 @@ fn held_front_next(mut input: ReadHalf, c: Clock, ms: u64) -> Option[FrontOut] w
     }
 }
 
-// False when the Place has closed its Front stream.
 fn held_front_offer(mut output: WriteHalf, take message: FrontIn) -> bool waits {
     let codec: std.codec.Codec[FrontIn] = std.codec.of()
     let mut raw: Bytes = list.new()
@@ -1240,7 +1209,6 @@ fn held_front_send(mut output: WriteHalf, take message: FrontIn) waits {
     assert(held_front_offer(mut output, take message))
 }
 
-// Waits for the Place's next park and answers that its Front holds nothing.
 fn held_park(mut input: ReadHalf, mut output: WriteHalf, c: Clock, stage: String) -> u64 waits {
     let Some(ParkAccept(g)) = held_front_next(mut input, c, 8000u64) else {
         fail("held deploy: \(stage): no idle round parked the Front")
@@ -1249,8 +1217,6 @@ fn held_park(mut input: ReadHalf, mut output: WriteHalf, c: Clock, stage: String
     g
 }
 
-// The answer to HostHold, or None when the place ended before it read the command: a place
-// that has ended answers nothing, and a live one answers well inside the wait.
 fn held_hold(
     mut out: WriteHalf,
     mut input: ReadHalf,
@@ -1277,8 +1243,6 @@ fn held_hold(
     }
 }
 
-// One hosted OLD with idle `HELD_IDLE_MS`. With `late`, HostHold arrives after the idle
-// vote is confirmed; otherwise it arrives while the first idle round is parked.
 fn held_deploy_case(
     d: Dir,
     c: Clock,
@@ -1353,7 +1317,6 @@ fn held_deploy_case(
         clock: c,
         random: r,
         telemetry: tel,
-        // An idle stop has no lag, and a place with no session ends without its Front's cut.
         stop: Stop(lag_ms: 0u64, grace_ms: 60000u64),
         wire: None,
         grants: None,
@@ -1383,7 +1346,6 @@ fn held_deploy_case(
         let Some(CutSessions(g)) = held_front_next(mut front_in, c, 8000u64) else {
             fail("held deploy: an idle round with nothing held did not stop the place")
         }
-        // The stop is decided. The place answers false, or has ended and answers nothing.
         if let Some(true) = held_hold(mut old_out, mut old_in, c, attempt) {
             fail("held deploy: a head whose idle vote was confirmed took a hold")
         }
@@ -1393,7 +1355,6 @@ fn held_deploy_case(
             Some(ParkAccept(g)) => g,
             _ => fail("held deploy: no idle round parked the Front"),
         }
-        // The hold is granted while the Front is parked, before the head is asked.
         let Some(true) = held_hold(mut old_out, mut old_in, c, attempt) else {
             fail("held deploy: an open head did not grant the hold")
         }
@@ -1403,8 +1364,6 @@ fn held_deploy_case(
             Some(CutSessions(_)) => fail("held deploy: the idle stop cut a held deploy"),
             _ => fail("held deploy: the parked Front was not resumed"),
         }
-        // A drift's reset releases the held attempt's export, never its hold: the check
-        // below that no idle round starts runs after it.
         deploy_law_send(mut old_out, HostExport(clone(attempt), false))
         let Some(PlaceExported(_, _)) = deploy_law_receive(mut old_in, c) else {
             fail("held deploy: the held head refused its export")
@@ -1413,18 +1372,14 @@ fn held_deploy_case(
         let Some(RowsReset) = deploy_law_row(mut old_in, c, "held deploy reset") else {
             fail("held deploy: ResetRows was not answered RowsReset")
         }
-        // Another attempt's abort releases nothing.
         let other = trigger_scan_law_bytes(16u64, 62u8)
         deploy_law_send(mut old_out, HostAbort(clone(other), None))
         let Some(PlaceAborted) = deploy_law_receive(mut old_in, c) else {
             fail("held deploy: another attempt's HostAbort was not answered PlaceAborted")
         }
-        // A held head reports busy, so no idle round starts across several intervals.
         if let Some(_) = held_front_next(mut front_in, c, 5u64 * HELD_IDLE_MS) {
             fail("held deploy: a held head started another idle round")
         }
-        // A drift retry's HostHold moves the hold to its attempt: the first attempt's abort
-        // then releases nothing.
         let Some(true) = held_hold(mut old_out, mut old_in, c, other) else {
             fail("held deploy: a held head did not take the retry's hold")
         }
@@ -1435,20 +1390,17 @@ fn held_deploy_case(
         if let Some(_) = held_front_next(mut front_in, c, 5u64 * HELD_IDLE_MS) {
             fail("held deploy: the first attempt's abort released the retry's hold")
         }
-        // An abort that names the holding attempt as the one it retries releases the hold.
         let third = trigger_scan_law_bytes(16u64, 63u8)
         deploy_law_send(mut old_out, HostAbort(take third, Some(take other)))
         let Some(PlaceAborted) = deploy_law_receive(mut old_in, c) else {
             fail("held deploy: HostAbort was not answered PlaceAborted")
         }
-        // The first idle round after the abort stops the place: no resume in between.
         let _ = held_park(mut front_in, mut front_out, c, "released")
         match held_front_next(mut front_in, c, 8000u64) {
             Some(CutSessions(released)) => released,
             _ => fail("held deploy: the released place did not stop on its next idle round"),
         }
     }
-    // The place may already have ended; its result is the oracle.
     let _ = held_front_offer(mut front_out, SessionsCut(cut))
     match task.join(take serving) {
         Ok(Ok(Stopped(None))) => (),
@@ -1462,10 +1414,6 @@ fn held_deploy_case(
     let _ = take front_out
 }
 
-// RUNNER-SPEC §14.4 "The deploy hold" (30409 law 3): a held head stays up past the idle
-// deadline and stops on the first idle round after HostAbort; a HostHold after a confirmed
-// idle vote is never granted (PlaceHeld(false), or no answer from a place that has ended)
-// and the place ends cleanly.
 pub fn law_idle_keeps_held_deploy(
     d: Dir,
     c: Clock,

@@ -1,5 +1,3 @@
-// The W2 parent stops only the server. Its independently running client reads
-// through EOF and must see just the fresh image, on both sides of the crash.
 fn event_crash_client(n: Net, argv: Args) waits {
     let Some(port_text) = args.get(argv, 3u64) else {
         fail("missing crash fixture port")

@@ -1,5 +1,3 @@
-/// bug: Take a percentile other than the 95th, count delay from a fixed origin instead of the history's smallest transit, keep packets past the history, or ignore the bounds.
-/// oracle: the module header of playout.hirsel by hand: delays 0..99 ms once each put the 95th of 100 in the 94 ms bucket, target 95 ms.
 @test
 fn playout_target_by_hand() -> Result[(), ()] {
     let mut p = playout.new(48000, 100, 0, 200000)
@@ -51,8 +49,6 @@ fn within(x: u64, centre: u64, slack: u64) -> bool {
     x + slack >= centre && x <= centre + slack
 }
 
-/// bug: Track the mean or a low percentile, or forget too fast or too slowly, so the target drifts from the jitter distribution's 95th percentile.
-/// oracle: the distributions' 95th percentiles: 95 ms for uniform 0-100 ms, and 205 ms when a tenth of packets are late by 200-210 ms on top of 0-10 ms.
 @test
 fn playout_converges_to_p95() -> Result[(), ()] {
     if !within(converge(false), 95000, 10000) || !within(converge(true), 205000, 10000) {

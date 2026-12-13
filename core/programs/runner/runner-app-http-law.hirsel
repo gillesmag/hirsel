@@ -77,7 +77,6 @@ fn http_law_front_from(
     ))
 }
 
-// The app routes of the law Place: one raw asset beside the generated routes.
 fn app_http_law_app(cfg: std.http.Config) -> PlaceHttp[(), SseLawTables, ()] {
     let mut raw: std.router.Builder[HttpConnection[(), SseLawTables, ()]] = std.router.builder()
     result.unwrap(std.router.add(mut raw, "GET", "/", std.router.raw(app_http_law_asset)))
@@ -99,7 +98,6 @@ fn app_http_law_app(cfg: std.http.Config) -> PlaceHttp[(), SseLawTables, ()] {
     )
 }
 
-// A Place that serves `app` on its own listener, next to its Wire.
 fn app_http_law_config(
     c: Clock,
     r: Random,
@@ -142,12 +140,10 @@ fn app_http_law_config(
     )
 }
 
-// The address the started Place listens on.
 fn app_http_law_addr(served: fixture.Fixture) -> Addr {
     option.unwrap(fixture.status(served).addr)
 }
 
-// Stops the Place and requires an orderly end inside its grace.
 fn app_http_law_end(take served: fixture.Fixture) waits {
     match result.unwrap(fixture.end(take served, 5000u64)) {
         Stopped(_) => (),
@@ -353,11 +349,9 @@ fn app_http_refuses_sse_handoff_over_budget(
     ) else {
         fail("the Place must refuse an oversized SSE handoff before serving")
     }
-    // 8192 + 2097152 is already a multiple of eight.
     if over.name != "http.handler_bytes" || over.value != 2105344u64 || over.limit != 262144u64 {
         fail("the SSE handoff refusal must name the handler allowance, its need and its size")
     }
-    // The Place's own PlaceHttp.server_bytes funds the reserve here, so the refusal names it.
     let mut starved = app_http_law_app(app_http_law_http())
     starved.server_bytes = Some(1u64)
     let Error(
@@ -400,7 +394,6 @@ fn app_http_refuses_sse_handoff_over_budget(
         ))
         let mut over_root = app_http_law_config(c, r, tasks, n, take unfunded, trace_sink)
         over_root.backing = disk_backing(dir)
-        // Fund the relay on its own so refusal isolates the combined host reservation.
         over_root
             .sizes
             .limits = Some(store.StoreLimits(
@@ -673,7 +666,6 @@ fn app_http_attenuates_managed_handlers(
     Ok(())
 }
 
-// A local shard's place task, as `hirsel dev` runs it: the host made the activation.
 type ShardedLawRun: send {
     made: Activation[(), SseLawTables],
     config: PlaceConfig[(), SseLawTables, (), ()],
@@ -692,12 +684,6 @@ fn run_sharded_law(take job: ShardedLawRun) -> Result[Ended, StartError] waits {
     operate_sharded(take made, take config, take stop, root, take observer)
 }
 
-/// bug: a Place whose host made its activation (`hirsel dev`'s local shards) is funded by
-/// activation_bytes, and app HTTP took more of operate's grant than that counted, so the
-/// serving spawn failed with Capacity and the Place never started.
-/// oracle: RUNNER-SPEC §12.1 "Store sizes", by hand: a task granted activation_bytes, PLACE_KEEP
-/// and the Store's minimum share, holding none of the activation, funds every task operate
-/// spawns, so the Place reaches Ready and stops in order.
 @test
 fn app_http_starts_on_a_host_made_activation(
     c: Clock,
@@ -731,7 +717,6 @@ fn app_http_starts_on_a_host_made_activation(
     )
     let running = task.spawn(tasks, bytes need, take job, run_sharded_law)
     let mut ready = false
-    // The Front ends when its last dialer goes, so the law holds the one Ready hands it.
     let mut _dialer: Option[std.wsock.Dialer] = None
     while !ready {
         let Ok(take seen) = conn.receive(inbox) else {
@@ -1173,16 +1158,6 @@ fn unrec_http_route(
     )
 }
 
-/// bug: managed HTTP handlers (`HttpHandlerRoute.calls`) refused `Unrecovered` `Transact` entries
-/// with `BindError(..., Mode)` and lacked an identity-less `Ctx` call path, forcing headerless
-/// browser `GET` SSR/session and `POST` form routes to fake `StreamId`s or fail registration.
-/// oracle: RUNNER-SPEC §1.2/H5 & docs/spec/http.md B-1/B-8: `HttpHandlerRoute.calls` admits
-/// `Unrecovered` `Transact` entries via `ctx.call_unrecovered` (no `Idempotency-Key`, no recovery
-/// stream row, durable-before-reply), while `Recovered` entries still refuse missing
-/// `Idempotency-Key` (`http_identity_refusal`) and refuse `ctx.call_unrecovered` (`NotAllowed`),
-/// `ctx.call` refuses `Unrecovered` (`NotAllowed`), undeclared/revoked calls return `NotAllowed`,
-/// `Query` in `calls` still fails `BindError(..., Mode)`, and generated `Stream` bindings still
-/// refuse `Unrecovered` with `BindError(..., Mode)`.
 @test
 fn app_http_managed_unrecovered_calls(
     c: Clock,
@@ -1191,7 +1166,6 @@ fn app_http_managed_unrecovered_calls(
     n: Net,
     trace_sink: Telemetry,
 ) -> Result[(), ()] waits {
-    // Generated HTTP Stream binding still refuses Unrecovered entries with BindError(..., Mode).
     let mut check_reg: Registry[SseLawTables, SseLawTables] = registry()
     result.unwrap(unrec_http_place(mut check_reg))
     let generated_refusal = bind(
@@ -1214,7 +1188,6 @@ fn app_http_managed_unrecovered_calls(
     if let Error(InvalidBinding(BindError(op: "add", check: Mode))) = generated_refusal {} else {
         fail("generated Stream HttpBinding accepted an Unrecovered entry")
     }
-    // Query entry in HttpHandlerRoute.calls still fails with BindError(..., Mode).
     let mut bad_app = unrec_http_app(app_http_law_http())
     let mut bad_calls: List[Bytes] = list.new()
     list.push(mut bad_calls, app_http_law_query_key())
@@ -1230,7 +1203,6 @@ fn app_http_managed_unrecovered_calls(
     ) {} else {
         fail("HttpHandlerRoute.calls did not refuse a Query entry with Mode")
     }
-    // Live Place with headerless GET/POST Unrecovered, Compute, Recovered, and revocation routes.
     let mut app = unrec_http_app(app_http_law_http())
     let mut read_calls: List[Bytes] = list.new()
     list.push(mut read_calls, unrec_http_read_key())
@@ -1302,7 +1274,6 @@ fn app_http_managed_unrecovered_calls(
     let served = result
         .unwrap(fixture.start(unrec_http_config(c, r, tasks, n, take app, trace_sink), 5000u64))
     let addr = app_http_law_addr(served)
-    // 1. Headerless GET SSR/session route (named + anonymous) without Idempotency-Key.
     let initial = http_law_exchange(
         n,
         c,
@@ -1321,7 +1292,6 @@ fn app_http_managed_unrecovered_calls(
     if anon.status != 200u16 || anon.body != b"<p>total=0</p>" {
         fail("anonymous headerless GET unrecovered route failed")
     }
-    // 2. Headerless POST form route twice without Idempotency-Key + domain error rollback.
     let post1 = http_law_exchange(
         n,
         c,
@@ -1358,7 +1328,6 @@ fn app_http_managed_unrecovered_calls(
     if after_forms.status != 200u16 || after_forms.body != b"<p>total=10</p>" {
         fail("headerless GET unrecovered route did not observe durable POST commits")
     }
-    // 3. Headerless Compute via ctx.call_unrecovered.
     let computed = http_law_exchange(
         n,
         c,
@@ -1368,8 +1337,6 @@ fn app_http_managed_unrecovered_calls(
     if computed.status != 200u16 || computed.body != b"42" {
         fail("headerless Compute call via ctx.call_unrecovered failed")
     }
-    // 4. Recovered entry still refuses missing Idempotency-Key (http_identity_refusal)
-    // and never silently falls back to unrecovered dispatch.
     let missing_key = http_law_exchange(
         n,
         c,
@@ -1392,7 +1359,6 @@ fn app_http_managed_unrecovered_calls(
     if wrong_unrec.status != 403u16 {
         fail("ctx.call_unrecovered did not refuse a Recovered entry with NotAllowed")
     }
-    // 5. ctx.call refuses an Unrecovered entry with NotAllowed (never writes a stream row).
     let stream = http_law_stream(host.wall_ms(c), 1u32)
     let wrong_rec = http_law_post(
         n,
@@ -1408,7 +1374,6 @@ fn app_http_managed_unrecovered_calls(
     if wrong_rec.status != 403u16 {
         fail("ctx.call did not refuse an Unrecovered entry with NotAllowed")
     }
-    // Real Recovered call at p = 0 succeeds and replays cleanly, proving zero stream leakage.
     let rec_first = http_law_post(n, c, addr, "/recovered", b"token", stream, 0u64, b"", 1000u32)
     if rec_first.status != 201u16 || rec_first.body != b"recovered=15" {
         fail("Recovered managed call at p=0 failed after unrecovered calls")
@@ -1417,7 +1382,6 @@ fn app_http_managed_unrecovered_calls(
     if rec_retry.status != 201u16 || rec_retry.body != b"recovered=15" {
         fail("Recovered managed call retry did not replay saved reply")
     }
-    // 6. Undeclared Unrecovered call is refused NotAllowed.
     let undeclared = http_law_exchange(
         n,
         c,
@@ -1427,8 +1391,6 @@ fn app_http_managed_unrecovered_calls(
     if undeclared.status != 403u16 {
         fail("undeclared unrecovered call was not refused NotAllowed")
     }
-    // 7. Revoked watched binding refuses subsequent ctx.call_unrecovered inside the same handler
-    // with NotAllowed, and subsequent requests fail auth with 401.
     let revoked_mid = http_law_exchange(
         n,
         c,
@@ -1514,11 +1476,6 @@ fn app_http_valid_hex32(body: Bytes) -> bool noalloc {
     true
 }
 
-/// bug: managed HTTP handlers had no access to the Place's `Random` capability through `runner.Ctx`,
-/// forcing per-response nonce or token generation through a Store transaction or mint.
-/// oracle: docs/spec/http.md B-1: `ctx.random(context)` exposes the Place's `Random` capability
-/// (`noalloc`, zero Store writes), producing distinct nonces across consecutive responses driven by
-/// the Place's supplied `Random` provider (never ambient randomness).
 @test
 fn app_http_managed_ctx_random(
     c: Clock,
@@ -1570,7 +1527,6 @@ fn app_http_managed_ctx_random(
     if r1.body == r2.body || r1.body == r3.body || r2.body == r3.body {
         fail("consecutive managed /nonce responses collided")
     }
-    // Zero Store writes: reading after all nonce responses still observes version 1 empty.
     let mut events = sse_law_dial(n, c, addr, "/events", false)
     result.unwrap(std.http_client.finish_request(mut events, 65536u64))
     let after = sse_law_event(mut events)
@@ -1580,7 +1536,6 @@ fn app_http_managed_ctx_random(
     sse_law_check_read(n, c, addr, after)
     std.http_client.close(take events)
     app_http_law_end(take served)
-    // Provenance: same Place Random seed reproduces the first nonce; a different seed diverges.
     let same = result
         .unwrap(fixture.start(
         app_http_nonce_config(c, provide.random(777u64), tasks, n, trace_sink),
@@ -1696,13 +1651,11 @@ fn cap_law_exchange(
     if !valid {
         return std.http.empty_reply(403u16, false)
     }
-    // WithApp still enforces Ctx route entry attenuation: undeclared entries return NotAllowed.
     if let Refused(
         NotAllowed,
     ) = ctx.call_unrecovered(context, unrec_http_revoke_key(), list.new(), 1000u32) {} else {
         fail("WithApp managed handler bypassed Ctx entry attenuation")
     }
-    // Outbound Net call to upstream peer using explicitly attached narrowed Net.
     let upstream_reply = http_law_exchange(
         app.net,
         app.clock,
@@ -1716,7 +1669,6 @@ fn cap_law_exchange(
         return std.http.empty_reply(502u16, false)
     }
     let delta: u32 = int.narrow(parsed)
-    // Direct in-process Store commit via Ctx with zero loopback self-dial.
     let outcome = ctx.call_unrecovered(
         context,
         unrec_http_add_key(),
@@ -1737,16 +1689,6 @@ fn cap_law_exchange(
     Ok(Reply(std.http.response(201u16, string.into_bytes(take out), false)?))
 }
 
-/// bug: managed HTTP routes could not opt into Place-supplied host capabilities (`Net`/`Secret`)
-/// alongside `runner.Ctx`, forcing handlers needing both outbound I/O or sealed secrets and Place
-/// reads/writes to self-dial loopback from raw routes.
-/// oracle: RUNNER-SPEC §12.1 & docs/spec/http.md B-1: `HttpHandler.WithApp` delivers a read-only
-/// view of `PlaceHttp.app` (`A: send`, supporting both plain `Net` and resource `Secret` via
-/// `HttpApp.connect`) alongside `runner.Ctx` so an opted-in route verifies/signs with `Secret`,
-/// dials an upstream peer with a narrowed `Net` that refuses connecting to the Place listener,
-/// and commits to Place Store via `ctx.call_unrecovered` with zero loopback self-dial; undeclared
-/// entries still refuse `NotAllowed` inside `WithApp`, and sibling `HttpHandler.Scoped` routes
-/// remain strictly attenuated with no `A` parameter.
 @test
 fn app_http_managed_with_app_host_caps(
     c: Clock,
@@ -1766,7 +1708,6 @@ fn app_http_managed_with_app_host_caps(
         CapLawUpstreamJob(listener: take upstream_listener, clock: c, hits: take hits_tx),
         cap_law_upstream_serve,
     )
-    // Narrow the Net handed to PlaceHttp.app to ONLY the upstream port (never the Place listener).
     let mut rules: List[Rule] = list.new()
     list.push(
         mut rules,
@@ -1903,7 +1844,6 @@ fn app_http_managed_with_app_host_caps(
     )
     let served = result.unwrap(fixture.start(take config, 5000u64))
     let addr = app_http_law_addr(served)
-    // Prove the app's narrowed Net genuinely cannot connect to the Place's own listener.
     match host.connect(
         app_net,
         addr,
@@ -1916,7 +1856,6 @@ fn app_http_managed_with_app_host_caps(
         },
         Error(_) => fail("expected Net Denied when dialing Place listener with narrowed app Net"),
     }
-    // 1. Binding failure (401) stops before running the WithApp handler or touching upstream.
     let unauth = http_law_exchange(
         n,
         c,
@@ -1926,7 +1865,6 @@ fn app_http_managed_with_app_host_caps(
     if unauth.status != 401u16 {
         fail("WithApp route did not enforce Place binding before running")
     }
-    // 2. Bad HMAC is refused 403 by attached Secret without hitting upstream or mutating Store.
     let bad_mac = http_law_exchange(
         n,
         c,
@@ -1939,7 +1877,6 @@ fn app_http_managed_with_app_host_caps(
     if let Ok(_) = channel.try_receive(hits_rx) {
         fail("refused WithApp requests unexpectedly contacted upstream")
     }
-    // 3. Valid signed request #1: verifies Secret, dials upstream over narrowed Net, commits via Ctx.
     let sig1 = cap_law_hmac_hex(hmac_key, b"pay1")
     let mut req1 = string.from(
         "POST /exchange HTTP/1.1\r\nHost: a\r\nAuthorization: token\r\nX-Sig: ",
@@ -1955,7 +1892,6 @@ fn app_http_managed_with_app_host_caps(
     if let Ok(1u64) = channel.try_receive(hits_rx) {} else {
         fail("first WithApp request did not dial upstream peer exactly once")
     }
-    // 4. Valid signed request #2 on a second connection exercises HttpApp.connect (secret.share).
     let sig2 = cap_law_hmac_hex(hmac_key, b"pay2")
     let mut req2 = string.from(
         "POST /exchange HTTP/1.1\r\nHost: a\r\nAuthorization: token\r\nX-Sig: ",
@@ -1971,7 +1907,6 @@ fn app_http_managed_with_app_host_caps(
     if let Ok(2u64) = channel.try_receive(hits_rx) {} else {
         fail("second WithApp request did not dial upstream peer")
     }
-    // 5. Sibling ordinary Scoped route reads durable state committed by WithApp route.
     let read = http_law_exchange(
         n,
         c,
@@ -1981,7 +1916,6 @@ fn app_http_managed_with_app_host_caps(
     if read.status != 200u16 || read.body != b"<p>total=10</p>" {
         fail("sibling Scoped route did not observe durable state committed by WithApp route")
     }
-    // 6. Sibling ordinary Scoped route with empty calls stays attenuated (403).
     let denied = http_law_exchange(
         n,
         c,

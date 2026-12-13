@@ -1,17 +1,11 @@
-/// How a wire client reaches a Place: plain TCP to an address with the Host authority and
-/// the upgrade's request target, TLS to an address (`TlsRoute`), an in-process dialer, or a
-/// Place a `Places` scope reaches (`PlaceRoute`). `Tls` is the one route a `Sealed`
-/// credential is sent on.
+/// `Tls` is the only route that may carry a `Sealed` credential.
 pub type Route: send =
     Tcp(Net, Addr, Bytes, String)
     | Tls(TlsRoute)
     | InProcess(std.wsock.Dialer)
     | Placed(PlaceRoute)
 
-/// A Place resolved again on every open (RUNNER-SPEC §3 "Same-host links"): `wire`
-/// answers a same-host link, which carries that open once, or `Public`, and the open
-/// dials `reach.base` under `trust` as `route` does. A link that closes before `Welcome`
-/// sends the open to the public route too. The `Net` is the authority both paths use.
+/// Re-resolved on every open; a same-host link that closes before `Welcome` falls back to the public route.
 pub type WireResolver = fn(
     places.Places,
     Net,
@@ -28,8 +22,6 @@ pub opaque type PlaceRoute: send {
     wire: WireResolver,
 }
 
-/// The route to `reach` through the `Places` scope `p`. The caller passes `places.wire`:
-/// binding it reaches the `Places` grant, which the caller holds and this package does not.
 pub fn place_route(
     p: places.Places,
     n: Net,
@@ -47,8 +39,6 @@ pub fn place_route(
     ))
 }
 
-// The serial reader picks SamePack or PublicOnly before connecting.
-// Changing the policy retires the previous session before another Call is issued.
 pkg fn select_read_route(mut route: Route, policy: places.WirePolicy) -> bool {
     if let Placed(mut p) = route {
         let changed = p.policy != policy
@@ -58,9 +48,6 @@ pkg fn select_read_route(mut route: Route, policy: places.WirePolicy) -> bool {
     false
 }
 
-/// A `wss://` route: TCP to `address`, `tls.connect` under `server_name` and `trust`
-/// (TLS-9), then the hirsel.15 upgrade of `target` with `authority` as Host. The `Net` needs
-/// Connect and a Tls rule for the name.
 pub type TlsRoute: send {
     net: Net,
     address: Addr,
@@ -70,14 +57,6 @@ pub type TlsRoute: send {
     target: String,
 }
 
-/// The route for a `ws://` or `wss://` URL (RFC 6455 section 3): `ws` is Tcp and `wss`
-/// is Tls under the URL's host name and `trust`. An `http://` or `https://` URL (a Hub's
-/// `Reach.base` origin) routes as `ws://` or `wss://` with the same host, port and path. The path names a Wire: empty, `/` or
-/// `/hirsel` is the Place's own and upgrades `/hirsel`; `/place/<key>/hirsel` is the Wire of
-/// the Place a Front serves under `<key>` (a class child's `Reach.base`) and upgrades that
-/// path, where `<key>` is one segment the Front's place routes accept. Any other path or
-/// a query is `InvalidUrl`. A host name resolves through the `Net`'s Resolve rule by
-/// `until`, and the route keeps its first address; an IP literal needs no lookup.
 pub fn route(
     n: Net,
     url: String,
@@ -117,7 +96,6 @@ pub fn route(
     }
 }
 
-// `url` with an `http`/`https` scheme read as `ws`/`wss`; any other URL unchanged.
 fn ws_url(url: String) -> String {
     if let Some(rest) = string.strip_prefix(url, "https://") {
         "wss://\(rest)"
@@ -128,8 +106,6 @@ fn ws_url(url: String) -> String {
     }
 }
 
-// The upgrade target of a wire URL's origin-form target, or None for a path that names no
-// Wire. A place key is checked by `runner.place_key`, the Front's own rule.
 fn wire_target(path: String) -> Option[String] {
     if path == "/" || path == "/hirsel" {
         return Some(string.from("/hirsel"))
@@ -209,10 +185,6 @@ pub fn copy_destination(d: Destination) -> Destination {
     )
 }
 
-// The socket that saw the refusal supplies its generation. Other sockets can
-// already have refreshed it while this one was offline. A `Placed` route opens its link
-// once, with no refresh, and an open the link does not answer runs here on the public
-// route with the same credential.
 pub fn establish(
     tasks: Tasks,
     d: Destination,
@@ -347,7 +319,6 @@ fn socket_idle(d: Destination) -> u64 noalloc {
     }
 }
 
-// The native transport keeps only the original argument and one outgoing piece at a time.
 pub fn send_starts(
     to: Sender[Command],
     take items: List[runner.CallStart],

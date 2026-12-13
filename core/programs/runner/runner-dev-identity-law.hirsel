@@ -361,8 +361,6 @@ fn incident_ordinary_requests(
     ))
 }
 
-// CAC-5. Ordinary recovered and unrecovered calls commit their effects without
-// creating the Store table that would hold an incident tape or its reference.
 @test
 fn ordinary_serving_keeps_no_incident(
     parent: Dir,

@@ -1,5 +1,3 @@
-// The recorder uses the existing serving lifecycle mailbox. The Head only offers
-// scalar timings, so a busy or closed diagnostic sink cannot delay a Store reply.
 type FlightRecorder: send {
     to: Sender[HostOut],
     clock: Clock,

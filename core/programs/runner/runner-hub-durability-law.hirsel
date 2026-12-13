@@ -42,7 +42,6 @@ fn delegated_creation_with_lost_sync_ack_is_indoubt(
         fail("delegated creation did not report ambiguous durability")
     }
     assert(string.starts_with(result.unwrap(channel.try_receive(lost)), "j-"))
-    // The failed acknowledgement poisons this writer. Verify the journal on reopen.
     store.allow_unverified_teardown(mut db)
     let Error(Poisoned(Closed)) = store.close(take db) else {
         fail("the failed journal acknowledgement did not poison the writer")

@@ -49,11 +49,7 @@ fn clear_playback[S](mut active: Option[Playback[S]]) {
     }
 }
 
-// The playout delay covers one publication interval plus the arrival jitter, as NetEq's does:
-// its buffer span counts the newest packet's duration on top of the arrival-delay quantile it
-// targets (webrtc modules/audio_coding/neteq/packet_buffer.cc, PacketBuffer::GetSpanSamples).
-// The estimator, built with no floor, gives the jitter; the interval is the lower median gap
-// between retained states' media times.
+// Playout delay covers one publication interval (lower median media-time gap) plus arrival jitter.
 fn delay_us[S](track: Track[S], min_delay_us: u64) -> u64 {
     let mut gaps: List[i64] = list.new()
     for i in 1 .. list.len(track.states) {

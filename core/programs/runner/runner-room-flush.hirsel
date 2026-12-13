@@ -95,8 +95,6 @@ type RoomPartSlots {
     blocked_state: bool,
 }
 
-// Reserve the head message and its sender's diff before visiting other slots.
-// The roster buffer holds the new peer id for each selected slot, or None.
 fn reserve_room_part(
     relay: RoomRelay,
     roster: RoomRoster,
@@ -127,7 +125,6 @@ fn reserve_room_part(
     if let Some((roster_index, peer)) = sender {
         selected[roster_index] = Some(peer)
     }
-    // Only the seats the member is told are visited.
     let width = room_told_width(roster, hub)
     let mut plan = RoomPartSlots(available, next: member.cursor % width, blocked_state: false)
     for _ in 0 .. width {
@@ -372,7 +369,6 @@ fn room_flush_part(
         mut live,
         identity,
         scoped fn(mut out: Bytes) {
-            // Every roster change marks its slot. An unblocked plan includes every pending slot.
             room_part_start(
                 mut out,
                 member.sub,
@@ -444,7 +440,6 @@ fn room_any_changed(roster: RoomRoster, member: RoomMember, hub: Option[u64]) ->
     false
 }
 
-// A Join member's private seat marks live in its strip on the roster.
 fn apply_room_strip(
     mut roster: RoomRoster,
     hub: Option[u64],
@@ -479,7 +474,6 @@ fn reconcile_room_senders(
     }
     relay.compared += cost
     let room_index = found?
-    // Only the senders the member is told can reach it.
     let width = room_told_width(relay.rooms[room_index], room_hub(relay.rooms[room_index], held))
     for i in 0 .. width {
         if let Some(peer) = relay.rooms[room_index].peers[i] {
@@ -586,7 +580,6 @@ fn room_desk_flush(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSessio
                 list.push(mut desk.free, take next_buffer)
             } else {
                 room_out(mut desk, Fill(take next_buffer))
-                // The buffer filled before every room was written, and another is free.
                 if more && list.len(desk.free) != 0u64 {
                     marked = room_desk_mark(mut desk)
                 }

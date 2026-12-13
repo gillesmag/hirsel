@@ -1,14 +1,7 @@
-// W3-1: Cross-Unit Serve split (`Root` ↔ `Serve` ↔ `Front`, plus `Log`).
-//
-// Posted registers (Format 36 single-reader safe):
-//   - `ReleaseWatermark`: written ONLY by `Head` strictly AFTER `DirJournaled` and BEFORE
-//     `ReleasedBatch`; read ONLY by ONE `posted.Reader[ReleaseWatermark]` in `Serve`.
-//   - `ServeLifecycle`: written ONLY by `serve_place_loop`; read ONLY by ONE
-//     `posted.Reader[ServeLifecycle]` in `Serve`.
-//   - `PubRoundState`: written ONLY by `Publisher` (`RoundRegister`); read ONLY by ONE
-//     `posted.Reader[PubRoundState]` in `Serve`.
-
-// ---- 1. Posted registers ----
+// Format 36 Posted registers are single-reader only:
+// - `ReleaseWatermark`: written by Head after `DirJournaled` and before `ReleasedBatch`; read by Serve.
+// - `ServeLifecycle`: written by `serve_place_loop`; read by Serve.
+// - `PubRoundState`: written by Publisher (`RoundRegister`); read by Serve.
 
 pub type ReleaseWatermark: shareable + cross {
     durable_version: u64,
@@ -177,8 +170,6 @@ fn new_pub_round_register() -> (core.Publisher[PubRoundState], core.Reader[PubRo
     posted.new(shared.new(PubRoundState(round: 0u64, halted: false)))
 }
 
-// ---- 2. Cross-Unit channel sizing & budget accounting ----
-
 const SERVE_TO_HEAD_CAP: u64 = 65u64
 
 const SERVE_TO_PUB_CAP: u64 = 64u64
@@ -209,14 +200,10 @@ fn head_to_serve_bytes(max_frame: u64, n_pool: u64) -> u64 noalloc {
     order.min(4194304u64, order.max(65536u64, order.max(4u64 * max_frame, n_pool / 8u64)))
 }
 
-// One release can batch multiple Wire replies. Fund any single message the
-// inbox can admit, plus its local wrapper.
 fn head_to_serve_relay_bytes(inbox_bytes: u64) -> u64 noalloc {
     inbox_bytes + option.unwrap(charge.boxed(bytes[HeadToServe]))
 }
 
-// Logical bytes charged in Root for the cross-Unit bridges, Posted registers,
-// Serve-to-Head/Pub/Root inboxes, and `task.spawn_unit` envelope.
 fn serve_unit_root_overhead(c: WireConfig) -> Result[u64, Capacity] {
     let max_frame = c.socket.max_frame
     let b_s2h = serve_to_head_bytes(max_frame, c.n_pool)
@@ -231,9 +218,6 @@ fn serve_unit_root_overhead(c: WireConfig) -> Result[u64, Capacity] {
     add_place_bytes(add_place_bytes(posted_roots, conns)?, add_place_bytes(relays, unit_record)?)
 }
 
-// Logical bytes added inside `serve_unit_grant` beyond `wire_total + place_front_bytes`:
-// serve-side registration (`n_place`), `HeadToServe` + `ServeControl` inboxes, and
-// internal relay tasks.
 fn serve_unit_grant_extra(c: WireConfig, n_place: u64) -> Result[u64, Capacity] {
     let max_frame = c.socket.max_frame
     let b_h2s = head_to_serve_bytes(max_frame, c.n_pool)
@@ -246,8 +230,6 @@ fn serve_unit_grant_extra(c: WireConfig, n_place: u64) -> Result[u64, Capacity] 
         + 32768u64
     add_place_bytes(add_place_bytes(n_place, inboxes)?, relays)
 }
-
-// ---- 3. Cross-Unit config & message protocol ----
 
 type CrossSocketConfig: cross {
     max_frame: u64,
@@ -446,16 +428,12 @@ fn from_cross_room_plan(r: CrossRoomPlan) -> RoomPlan {
     )
 }
 
-// ---- Codec payloads crossing Serve <-> Root ----
-
-// Pre-issuance tags evaluated by Head at `release_held` (eliminates +4 hops on steady state).
 const CROSS_PRE_ISSUED: u8 = 0u8
 
 const CROSS_PRE_REVOKED: u8 = 1u8
 
 const CROSS_PRE_AWAIT_PREFIX: u8 = 2u8
 
-// Queue output position kind tags.
 const CROSS_QPOS_NUMBERED: u8 = 0u8
 
 const CROSS_QPOS_UNNUMBERED: u8 = 1u8
@@ -702,8 +680,6 @@ type CrossTurnBatchPayload: codec + send {
     checks: List[CrossRowCheck],
 }
 
-// ---- Cross-Unit channel message enums (`: cross`) ----
-
 type ServeToHead: cross =
     CrossRunBatch(u64, Option[SessionId], Bytes)
     | CrossQueueCursors(u64, Bytes)
@@ -732,7 +708,6 @@ type CrossPubIn: cross =
     | CrossPubTaken(u64, u64)
     | CrossPubProgress(u64, bool)
 
-// A single ordered answer can cross directly. Lists of owning rows need the group codec.
 type CrossReleaseBody: cross =
     ReleaseOnly
     | ReleasedOrdered(CrossQueueReplyPayload)
@@ -860,9 +835,6 @@ type ServeUnitStart[G: send, H: shareable + inert + send]: cross {
     ready: core.Client[ServeReady],
 }
 
-// ---- 4. Cross-Unit handle types used inside Serve Unit ----
-
-// Passed in `WireHead::CrossHead` inside Serve Unit.
 type CrossHeadPort: send {
     row_id: u64,
     to_head: core.Client[ServeToHead],
@@ -885,8 +857,6 @@ fn copy_cross_head_port(p: CrossHeadPort) -> CrossHeadPort {
         },
     )
 }
-
-// ---- 5. Codec helpers ----
 
 fn stream_time_payload(t: StreamTime) -> StreamTimePayload {
     StreamTimePayload(
@@ -1287,8 +1257,6 @@ fn decode_cross_join_first(raw: Bytes) -> Option[JoinSubscribe] {
     ))
 }
 
-// ---- 6. Head-side eager PreIssued evaluation (at release_held, after DirJournaled) ----
-
 type CrossQueueDeliveryMeta: send {
     row_id: u64,
     send_id: u64,
@@ -1345,10 +1313,6 @@ fn pre_issue_queue_deliveries(
     Ok(())
 }
 
-// The generation control port is typed by the Place, unlike the common ServeControl
-// inbox. Only the candidate's static registration and launch data cross. Serve
-// returns a fresh publication port after it has built the allocator. Closing that
-// port without publishing aborts exactly that candidate.
 type PrepareSessions[G: send, H: shareable + inert + send]: cross {
     place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
     generation: u64,

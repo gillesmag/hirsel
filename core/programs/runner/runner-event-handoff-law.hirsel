@@ -6,8 +6,6 @@ type HandoffObservation: send {
     base: u64,
 }
 
-// Let every other task reach a wait. The only task that can run another
-// emitting body is the head, which is blocked on the full publisher inbox.
 fn observe_event_handoff(take test: HandoffObservation) -> Result[(), String] waits {
     let (_, take control) = provide.clock(0u64, 0u64)
     let mut ticks = take control

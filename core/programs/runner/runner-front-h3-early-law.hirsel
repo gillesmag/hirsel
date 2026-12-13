@@ -1,5 +1,3 @@
-/// The real Edge and Place exchange requests on a resumed H3 connection. Requests
-/// are queued before the client's first flight, without an Early-Data header.
 @test
 fn front_h3_edge_accepts_safe_early_data(
     r: Random,
@@ -385,8 +383,6 @@ fn h3_direct_reply_law(r: Random, tasks: Tasks) -> Result[(), String] waits {
     Ok(())
 }
 
-// These are ordinary encoded sections on one negotiated connection. The peer sends
-// a request in fragments and delays the encoder instructions for two other streams.
 fn h3_law_field_clocks(
     mut c: H3LawClient,
     clock: Clock,

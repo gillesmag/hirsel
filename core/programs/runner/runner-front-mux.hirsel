@@ -1,10 +1,3 @@
-// Module runner (Front H2/H3 HTTP-to-Place mux bridge): protocol-neutral translation
-// between multiplexed HTTP/2 / HTTP/3 request streams and the Front's HTTP/1.1 Place
-// exchange path (RFC 9218 priorities, request serialization, Place response parsing,
-// O(1) connection-scoped gzip gating, response header normalization, and unified
-// MuxRouteLeg / MuxPeer admission and A4 abort tracking).
-// ---------------------------------------------------------------------------------------
-// RFC 9218 Extensible Priorities (MOONSHOT A2 defaults + `Priority` header override).
 fn ascii_lower_byte(b: u8) -> u8 noalloc {
     if b >= b'A' && b <= b'Z' {
         b + 32u8
@@ -27,7 +20,6 @@ fn starts_with_bytes(haystack: Bytes, prefix: Bytes) -> bool noalloc {
     list.len(haystack) >= p && list.slice(haystack, 0u64, p) == prefix
 }
 
-// Path prefix without query string.
 fn uri_path_end(uri: Bytes) -> u64 noalloc {
     match list.find_byte(uri, 0u64, list.len(uri), b'?') {
         Some(at) => at,
@@ -35,12 +27,7 @@ fn uri_path_end(uri: Bytes) -> u64 noalloc {
     }
 }
 
-/// Default RFC 9218 urgency from route kind (MOONSHOT A2):
-/// - document (`GET`/`HEAD` HTML or root): urgency 1, non-incremental
-/// - scripts/modules/styles/wasm (`.js`, `.mjs`, `.css`, `.wasm`): urgency 2, non-incremental
-/// - subscriptions (`Accept: text/event-stream`): urgency 3, incremental
-/// - calls/API (`POST`/`PUT`/`PATCH`/`DELETE`, `/hirsel...`): urgency 3, non-incremental
-/// - images/fonts/media: urgency 5, incremental
+/// Default RFC 9218 urgency and incremental flags by route kind.
 pub fn front_default_priority(
     method: Bytes,
     uri: Bytes,
@@ -82,8 +69,6 @@ pub fn front_default_priority(
     if path == b"/" || ends_with_ascii(path, b".html") || ends_with_ascii(path, b".htm") {
         return http_wire.priority.priority(1u8, false)
     }
-    // Check whether the last segment has an extension; extensionless GET defaults to API/call
-    // unless it ends with '/'.
     let n = list.len(path)
     if n > 0u64 && path[n - 1u64] == b'/' {
         return http_wire.priority.priority(1u8, false)
@@ -91,7 +76,6 @@ pub fn front_default_priority(
     http_wire.priority.priority(3u8, false)
 }
 
-/// Effective RFC 9218 priority: route default overridden by any valid `Priority` header.
 pub fn front_route_priority(
     method: Bytes,
     uri: Bytes,
@@ -105,7 +89,6 @@ pub fn front_route_priority(
     }
 }
 
-/// Default RFC 9218 urgency from route kind for HTTP/3 (identical to HTTP/2).
 pub fn front_h3_default_priority(
     method: Bytes,
     uri: Bytes,
@@ -114,8 +97,6 @@ pub fn front_h3_default_priority(
     front_default_priority(method, uri, accept_events)
 }
 
-/// Effective RFC 9218 priority for HTTP/3: route default overridden by any valid `Priority`
-/// request header.
 pub fn front_h3_route_priority(
     method: Bytes,
     uri: Bytes,
@@ -125,8 +106,6 @@ pub fn front_h3_route_priority(
     front_route_priority(method, uri, accept_events, priority_header)
 }
 
-// ---------------------------------------------------------------------------------------
-// Unified H2/H3 leg admission, A4 abort draining, and async Place resolution.
 type MuxPeer: send =
     MuxH2Peer(u64, u32, Sender[FrontEvent])
     | MuxH3Peer(u32, u64, Sender[H3FrontInbox])
@@ -233,8 +212,6 @@ fn front_mux_resolve_place_task(take job: MuxResolveJob) waits {
     }
 }
 
-// ---------------------------------------------------------------------------------------
-// Shared formatting, request translation, policy selection, and response normalization.
 fn front_mux_append_u16_decimal(mut out: Bytes, v: u16) {
     let mut s = string.with_capacity(5u64)
     string.push(mut s, "\((int.widen(v): u64))")
@@ -332,7 +309,6 @@ type MuxParsedRequest {
     priority_header: Option[Bytes],
     has_content_length: bool,
     gzip: bool,
-    // Synthesized HTTP/1.1 request head bytes (excluding body).
     http1_head: Bytes,
 }
 
@@ -366,9 +342,6 @@ fn front_mux_req_accum(take authority: Option[Bytes]) -> MuxReqAccum {
     )
 }
 
-// Accumulate one non-pseudo HTTP/2 or HTTP/3 request field into `acc`.
-// Joins multiple `cookie` fields with `; ` (RFC 9113 §8.2.3 / RFC 9114 §4.2) and multiple
-// `priority` fields with `,` (RFC 9110 §5.3), and validates `host` against `:authority`.
 fn front_mux_req_field(mut acc: MuxReqAccum, nm: Bytes, val: Bytes) -> Result[(), u16] {
     if nm == b"host" {
         if acc.has_host {
@@ -521,9 +494,6 @@ fn front_mux_resolve_challenge(
     }
 }
 
-// Normalize a parsed HTTP/1.1 response head into lowercase protocol-neutral fields,
-// stripping hop-by-hop headers, weakening ETags on dynamic gzip, and appending
-// content-encoding / vary / alt-svc as needed.
 fn front_mux_emit_response_fields(
     raw: Bytes,
     head: std.http1.Head,
@@ -585,8 +555,6 @@ fn front_mux_emit_status_fields(
     push_field(b"content-length", len_bytes)
 }
 
-// ---------------------------------------------------------------------------------------
-// Shared Place HTTP/1.1 response parser, O(1) connection-scoped gzip gating, and body decode.
 type MuxRespHead {
     head: std.http1.Head,
     cursor: std.http1.Cursor,
@@ -594,9 +562,6 @@ type MuxRespHead {
 
 type MuxRespOutcome: key = MuxRespOk | MuxRespUpgrade101 | MuxRespError
 
-// Where a stream's Place response stands. Heading holds the partial parse of the final
-// head (None before its first byte and after each interim 1xx head); Body decodes after
-// the final head was sent; BodyDone has sent the final head and decodes nothing more.
 type MuxRespPhase =
     MuxRespHeading(Option[Box[MuxRespHead]])
     | MuxRespBody(Box[std.http.Decoder])
@@ -645,8 +610,6 @@ fn front_mux_finish_gzip(
     true
 }
 
-// Ends the body at the Place's EOF: true and BodyDone when the decoder accepts an end
-// there. On false every caller resets and drops the stream.
 fn front_mux_finish_body_eof(
     mut phase: MuxRespPhase,
     mut gzip_slot: Option[Box[FrontGzip]],

@@ -17,7 +17,6 @@ type HubIntake {
 type HubRelay: send {
     control: HubControl,
     arg: Bytes,
-    // A delegated `0c` link: the Head decides its scope and no body runs.
     link: bool,
     ticket: HubTicket,
     answer: Sender[HubWrite],
@@ -169,9 +168,6 @@ fn maybe_hub_call(
     )
 }
 
-// HostChildCall (27): the owning Hub's call into one FromHub row of this child. The
-// row index is checked against the installed ChildIn here only to charge its bound;
-// the Head checks the whole stamp before the mint and again after it.
 fn maybe_owner_call(
     mut intake: HubIntake,
     inbound: Option[ChildIn],
@@ -210,8 +206,6 @@ fn maybe_owner_call(
     )
 }
 
-// One ticketed flight in either direction shares the stream's high-water, its 32-flight
-// ledger, the 10 s cutoff and the one tag-30 terminal.
 fn admit_call(
     mut intake: HubIntake,
     clock: Clock,
@@ -465,7 +459,6 @@ fn write_hub_terminal(
     began: bool,
 ) -> () waits {
     let (done, ack): (Sender[()], Receiver[()]) = channel.new(1u64)
-    // Each admitted flight keeps its one cell until this writer acknowledges or is fenced.
     if let Ok(
         (),
     ) = channel.try_send(

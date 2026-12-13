@@ -82,12 +82,9 @@ class Fail(Exception):
 
 
 SCEN = {
-    # name: (main commits, fork allowed, subscriptions, crashes allowed)
     "main_two_sessions": (("revoke", "grant", "w0", "call"), False, ((0, "Q1"), (0, "Qf"), (1, "Q1")), False),
     "restart_resume": (("revoke", "w0", "call"), False, ((0, "Q1"), (0, "Qf"), (1, "Q1")), True),
     "branch_adopt": (("w0", "call", "adopt"), True, ((0, "Q1"), (1, "Q1")), True),
-    # session 0 subscribes to nothing: its only frames carry its call's outcome. Here a publisher
-    # that never sends the outcome passes K4 (L6: no frame is ever late) and fails only K5 (L7).
     "outcome_only": (("w0", "call"), False, ((1, "Q1"),), False),
 }
 
@@ -135,7 +132,6 @@ def explore(mutant, ref_self=False, fork_ok=True, crash_ok=True, machine=False):
     def succs(st):
         (order, fork, durable, pushed, base, subs, queues, ccache, clast, outv, crashed, conn, pend_out) = st
         out = []
-        # commits
         for c in MAIN:
             if c in order: continue
             if c == "adopt" and not fork: continue
@@ -149,7 +145,6 @@ def explore(mutant, ref_self=False, fork_ok=True, crash_ok=True, machine=False):
             out.append(("flush", (order, fork, durable + 1) + st[3:]))
         if durable > pushed:
             out.append(("push", (order, fork, durable, durable) + st[4:]))
-        # publisher round
         vc = vcall(order)
         if pushed > base or pend_out:
             u = pushed
@@ -199,7 +194,6 @@ def explore(mutant, ref_self=False, fork_ok=True, crash_ok=True, machine=False):
                     nq[se] = nq[se] + (("B", u, tuple(sorted(f["rows"].items())), f["outs"], tuple(f["ended"])),)
             nsubs = [None if s_ == "dropped" else s_ for s_ in nc_subs]
             out.append(("round", (order, fork, durable, pushed, u, tuple(nsubs), tuple(nq), ccache, clast, outv, crashed, conn, False)))
-        # Subscribe (client wants it, publisher has none for it)
         for idx, (se, q) in enumerate(SUBS):
             if ccache[idx] == "want" and subs[idx] is None:
                 at = pushed if mutant == "subscribe_at_latest" else base
@@ -215,7 +209,6 @@ def explore(mutant, ref_self=False, fork_ok=True, crash_ok=True, machine=False):
                 else:
                     nsubs[idx] = (frozenset(r[0].items()), r[1], r[2])
                     rows = tuple(sorted(((idx, k), v) for k, v in r[0].items()))
-                    # a full result replaces nothing; it is charged like any frame
                     queued = sum(len(fr[2]) for fr in nq[se] if fr[0] == "B")
                     if queued + len(rows) > B and mutant != "unbounded_queue":
                         nq[se] = (("R", base, (), any(fr[3] for fr in nq[se]), ()),)
@@ -224,7 +217,6 @@ def explore(mutant, ref_self=False, fork_ok=True, crash_ok=True, machine=False):
                         nq[se] = nq[se] + (("B", base, rows, False, ()),)
                 cc = list(ccache); cc[idx] = "asked"
                 out.append((f"subscribe{idx}", (order, fork, durable, pushed, base, tuple(nsubs), tuple(nq), tuple(cc), clast, outv, crashed, conn, pend_out)))
-        # the wire delivers one frame to a client
         for se in (0, 1):
             if not queues[se]: continue
             kind, u, rows, outs, ended = queues[se][0]
@@ -254,7 +246,6 @@ def explore(mutant, ref_self=False, fork_ok=True, crash_ok=True, machine=False):
             nq = list(queues); nq[se] = queues[se][1:]
             ncl = list(clast); ncl[se] = u
             out.append((f"wire{se}", (order, fork, durable, pushed, base, subs, tuple(nq), tuple(cc), tuple(ncl), nov, crashed, conn, pend_out)))
-        # crash, reopen and resume (once)
         if not crashed:
             if max(clast) > durable or any(fr[1] > durable for qq in queues for fr in qq if False):
                 out.append(("crash", "K3"))
@@ -266,13 +257,11 @@ def explore(mutant, ref_self=False, fork_ok=True, crash_ok=True, machine=False):
                 cc = list(ccache)
                 if mutant == "resume_foreign_as_empty":
                     nsubs = tuple((("dropped") if isinstance(s_, tuple) else s_) for s_ in subs)
-                    # the publisher keeps the old results and diffs nothing: caches stay as they are
                     nsubs = tuple(((frozenset(dict(c).items()), query(q, snap(norder))[1] if query(q, snap(norder)) else frozenset(), query(q, snap(norder))[2] if query(q, snap(norder)) else frozenset())
                                    if isinstance(c, frozenset) else (None if c != "ended" else "ended"))
                                   for c, (s2, q) in zip(cc, SUBS))
                     nst = (norder, fork, durable, durable, v_new, nsubs, ((), ()), tuple(cc), (v_new, v_new), outv, True, conn + 1, po)
                 else:
-                    # resume token Foreign -> Reset: the client re-subscribes everything not ended
                     for idx in range(NS):
                         if cc[idx] != "ended": cc[idx] = "want"
                     nsubs = tuple("ended" if c == "ended" else None for c in cc)
@@ -342,7 +331,6 @@ if __name__ == "__main__":
             print(f"[{m}] {MUTANTS[m]}: {'CAUGHT' if bad else 'NOT CAUGHT'}")
             for n, r in bad[:1]: print("    ", n, r["why"], " ".join(r["trace"][-14:]))
     if not sys.argv[1:]:
-        # L6 without L7: the outcome-only scenario alone, with outcome_never.
         MAIN, SUBS = SCEN["outcome_only"][0], SCEN["outcome_only"][2]
         r = explore("outcome_never", False, False, False)
         print(f"[outcome_never, outcome_only scenario] {'CAUGHT by ' + r['why'][0][:2] if not r['ok'] else 'NOT CAUGHT'}: {r['why'] if not r['ok'] else ''}")

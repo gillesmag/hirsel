@@ -1,4 +1,3 @@
-// Runner `live` actor owner task and non-waiting UI-task endpoint (`Session[B, P]`).
 type LiveSub {
     handle: u32,
     slot: u32,
@@ -90,8 +89,6 @@ fn run_connect_job(take job: ConnectJob) waits {
             },
             Error(take err) => {
                 // try_send-drop-ok: the 8-slot inbox holds every result; one attempt runs at a time
-                // and drain_completions empties it each turn, before which at most a cancelled
-                // attempt and its successor can send
                 let _ = channel.try_send(done, ConnectRouteErr(op_id, attempt_id, take err))
                 // wake-only: a pending wake already wakes the receiver
                 let _ = channel.try_send(wake, WAKE_COMPLETION)
@@ -102,8 +99,6 @@ fn run_connect_job(take job: ConnectJob) waits {
     match wire_client.handshake_once(dest, keys, take token, within_ms, bookmark) {
         Ok(take handshaked) => {
             // try_send-drop-ok: the 8-slot inbox holds every result; one attempt runs at a time and
-            // drain_completions empties it each turn, before which at most a cancelled attempt and
-            // its successor can send
             let _ = channel.try_send(
                 done,
                 ConnectOk(op_id, attempt_id, take handshaked, take resolved_route),
@@ -111,8 +106,6 @@ fn run_connect_job(take job: ConnectJob) waits {
         },
         Error((take err, code, welcomed)) => {
             // try_send-drop-ok: the 8-slot inbox holds every result; one attempt runs at a time and
-            // drain_completions empties it each turn, before which at most a cancelled attempt and
-            // its successor can send
             let _ = channel.try_send(done, ConnectErr(op_id, attempt_id, take err, code, welcomed))
         },
     }
@@ -268,8 +261,6 @@ fn ring_ui[B: shareable + send, P: send](mut a: ActorState[B, P]) {
     }
 }
 
-// The release inbox holds one credit for every page that has left the actor: a page the reader
-// holds, a page in the output channel, or a released page whose credit the actor has not drained.
 fn release_slots(limits: Limits) -> u64 noalloc {
     limits.page_slots + 8u64
 }
@@ -1176,9 +1167,6 @@ fn actor_main[B: shareable + send, P: send](take seed: ActorSeed[B, P]) -> Close
     )
 }
 
-// ============================================================================
-// Public UI-task endpoint (DESIGN.md lines 48–60)
-// ============================================================================
 pub fn open[B: shareable + send, P: send](
     tasks: Tasks,
     clock: Clock,

@@ -1,4 +1,3 @@
-// One HTTP law exchange: a request written to the front and its whole reply read back.
 fn http_law_exchange(n: Net, clock: Clock, addr: Addr, request: Bytes) -> HttpLawReply waits {
     let until = At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 4000u64))
     let (take read_half, take write_half) = net.split(result.unwrap(host.connect(n, addr, until)))
@@ -7,7 +6,6 @@ fn http_law_exchange(n: Net, clock: Clock, addr: Addr, request: Bytes) -> HttpLa
     http_law_answer(take read_half, until)
 }
 
-// Reads a response to its close and parses it.
 fn http_law_answer(take read_half: ReadHalf, until: Until) -> HttpLawReply waits {
     let mut input = take read_half
     let mut received: Bytes = list.with_capacity(8192u64)

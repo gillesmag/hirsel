@@ -34,7 +34,6 @@ pub type QueueCallItem: codec + send {
     trace: Option[std.telemetry.Context],
 }
 
-// The length is the whole encoded argument. The byte string in the item is its first piece.
 pub type CallStart: codec + send =
     StreamStart(u32, CallItem)
     | LocalStart(u32, LocalItem)
@@ -516,7 +515,6 @@ fn wire_output_size(f: Frame) -> u64 noalloc {
     }
 }
 
-// The local row callback carries its subscription id on each row.
 pub fn publication_rows(take groups: List[Group]) -> List[SubRow] {
     let mut output: List[SubRow] = list.new()
     for take group in groups {
@@ -532,7 +530,6 @@ pub fn publication_rows(take groups: List[Group]) -> List[SubRow] {
     take output
 }
 
-// The subs whose image a Batch replaces from empty, in wire order.
 pub fn complete_subs(groups: List[Group]) -> List[u32] {
     let mut complete: List[u32] = list.new()
     for group in groups {
@@ -838,8 +835,6 @@ fn place_wire_window(
     Ok(window)
 }
 
-// The first WireConfig setting a session cannot run with. The place's one Registry is
-// the serving task's (serving_bytes), not a session's.
 fn wire_problem(c: WireConfig, target_size: u64) -> Option[StartError] {
     if c.socket.max_frame > WIRE_FRAME_MAX {
         return exceeds("socket.max_frame", c.socket.max_frame, WIRE_FRAME_MAX)
@@ -875,8 +870,6 @@ fn wire_problem(c: WireConfig, target_size: u64) -> Option[StartError] {
     if peak > WIRE_SESSION_CEILING {
         return exceeds("session peak", peak, WIRE_SESSION_CEILING)
     }
-    // Welcome carries one issuer byte, at most SUBJECT_MAX subject bytes and a 32-byte digest.
-    // The launch target belongs to this run, so its size is known at serve.
     let welcome_fixed = WELCOME_HEADER_BYTES + 32u64 + SUBJECT_MAX
     let Some(welcome) = int.checked_add(welcome_fixed, target_size) else {
         return exceeds("target bytes", target_size, int.U64_MAX - welcome_fixed)
@@ -920,7 +913,6 @@ fn start_lengths(item: CallStart) -> (u32, u64, u32, u64) noalloc {
     }
 }
 
-// One call grant covers the whole start and the exact number of subsequent messages.
 fn start_charge(
     declared: u32,
     initial: u64,
@@ -945,7 +937,6 @@ fn start_charge(
     Ok(charge)
 }
 
-// A sender puts an incomplete start in its own frame, filling the available initial bytes.
 pub fn inline_capacity(metadata: u64, frame_max: u64) -> u64 noalloc {
     int.saturating_sub(frame_max, CALL_FRAME_HEADER_BYTES + metadata)
 }
@@ -975,7 +966,6 @@ type StartSpan {
     hi: u64,
 }
 
-// Inspect one tagged start without allocating its key or argument.
 fn wire_call_item(b: Bytes, mut next: u64) -> Result[StartSpan, u16] noalloc {
     let size = list.len(b)
     if next > size || size - next < 8u64 {
@@ -1008,7 +998,6 @@ fn wire_call_item(b: Bytes, mut next: u64) -> Result[StartSpan, u16] noalloc {
         },
         _ => return Error(1007u16),
     }
-    // Position or local ID, slot, deadline, byte count, then the trace option.
     if size - next < 20u64 {
         return Error(1007u16)
     }
@@ -1064,7 +1053,6 @@ const QUEUE_PENDING_MAX: u64 = 64u64
 
 const QUEUE_PENDING_BYTES: u64 = 16u64
 
-// The two control lists fit in the fixed receive loan, including both optional prefixes.
 fn queue_control_max(tag: u32) -> u64 noalloc {
     if tag == 12u32 {
         48u64 + 24u64 * WIRE_WANTS_MAX

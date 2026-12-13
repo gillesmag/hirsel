@@ -1,10 +1,3 @@
-// bind_granted (RUNNER-SPEC §3 "Binding", L36 v2.70): a place whose G holds a Sender, so
-// is not plain, binds each session with a G its bind mint makes and mints G for calls
-// and attempts from its `Grants`. The test chose seed 7 and subject byte 2 for credential
-// [2], so a bound session is Caller(2, [2]). Each mint reports the mint trace's start
-// record (runner-mint-laws.hirsel) on the test's channel: kind * 100 + serial, kind 1 for a
-// call, 2 for a trigger attempt, 3 for a bind, and serials 1, 2, .. per mint. The granted
-// trigger run reports 1000 + its G's record.
 type Probe: send {
     seed: u64,
     kind: u64,
@@ -35,8 +28,6 @@ fn probe_seed(report: Sender[u64]) -> ProbeSeed {
     ProbeSeed(seed: 7u64, serials: take serials, report: channel.sender(report))
 }
 
-// A mint cannot wait (RUNNER-SPEC v2.69), so it reports with try_send on a channel
-// the test sized for every report.
 fn probe_make(s: ProbeSeed, kind: u64) -> Result[Probe, Capacity] {
     let serial = match channel.try_receive(s.serials) {
         Ok(n) => n,
@@ -62,7 +53,6 @@ fn probe_attempt(
     probe_make(s, 2u64)
 }
 
-// A call list naming one granted entry.
 fn granted_list[G, A: codec, R](
     f: StaticFn[fn(G, runner.Caller, take A) -> Result[R, Capacity] waits],
 ) -> triggers.Entries {
@@ -94,7 +84,6 @@ fn probe_entries() -> (triggers.Entries, triggers.Entry[u64]) {
     (take entries, take target)
 }
 
-// Writes one granted trigger run after this commit.
 fn arm_probe(mut tx: store.Tx, h: Hd, author: runner.Caller, take k: u64) -> Result[u64, u32] {
     let Some(t) = view h.triggers else {
         return Error(1u32)
@@ -119,7 +108,6 @@ fn probe_place(mut r: runner.Registry[Probe, Hd]) -> Result[(), runner.RegisterE
     runner.granted_attempt(mut r, probed_run, 65536u64, runner.DEFAULT_STEPS)
 }
 
-// The bind's G is the bind mint's Probe, which this binding only checks the kind of.
 fn chosen_caller(
     g: Probe,
     offered: Bytes,
@@ -247,8 +235,6 @@ fn quiet(reports: Receiver[u64]) -> bool {
     }
 }
 
-// The next report, or 0 when none arrives within 5 s, so a missing mint fails the law
-// instead of hanging it.
 fn next_report(clock: Clock, reports: Receiver[u64]) -> u64 waits {
     let deadline = std.clock.deadline_after_ms(host.mono_ns(clock), 5000u64)
     loop {
@@ -263,8 +249,6 @@ fn next_report(clock: Clock, reports: Receiver[u64]) -> u64 waits {
     }
 }
 
-// Each place's mint log is checked against grant_mint_model; the second place's mints
-// start their serials again, so it has its own log.
 pub fn law_bind_granted(
     clock: Clock,
     random: Random,
@@ -291,24 +275,18 @@ pub fn law_bind_granted(
         5000u64,
     ))
     let welcome = fixture.bound_caller(c)
-    // (5) The bind mint made this session's G once, before the binding read it.
     let welcomed = welcome.issuer == 2u8
         && welcome.subject == b"\x02"
         && logged_bind(mut log, clock, reports) == 301u64
-    // (2) A pure call commits and mints nothing.
     let pure = match result.unwrap(fixture.call(mut c, put_entry, 5u64, 2000u32)).answer {
         Returned(Ok(_)) => quiet(reports),
         _ => false
     }
-    // (1) A granted trigger runs with an attempt-minted G.
     let armed = match result.unwrap(fixture.call(mut c, arm_entry, 3u64, 2000u32)).answer {
         Returned(Ok(_)) => true,
         _ => false
     }
     let attempted = both_are(logged_attempt(mut log, clock, reports), 201u64, 1201u64)
-    // A granted call records no stream position, so it comes after the stored calls: the
-    // store admits only latest + 1 and would hold a later stored call behind it.
-    // (1) A granted call runs with a call-minted G and the bound Caller.
     let called = match result.unwrap(fixture.call(mut c, probe_entry, 0u64, 2000u32)).answer {
         Returned(
             r,
@@ -333,8 +311,6 @@ pub fn law_bind_granted(
         ),
     )
     let call_minted = call_record == 101u64 && quiet(reports)
-    // (3) A rejected credential closes 1008 before any entry runs; its bind still minted
-    // and served the binding its G (v2.71 B6).
     let probe_keys = result.unwrap(fixture.entry_keys(probe_place))
     let address = option.unwrap(fixture.status(wired).addr)
     let rejected = match wire_client.connect_for(
@@ -360,7 +336,6 @@ pub fn law_bind_granted(
         Ok(Stopped(None)) => true,
         _ => false
     }
-    // (4) Without a call mint the granted call is refused and nothing is minted.
     let bare = result
         .unwrap(fixture.start(
         probe_settings(clock, random, tasks, net, report, false, trace_sink),

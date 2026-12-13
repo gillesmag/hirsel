@@ -11,9 +11,6 @@ type Publish[G: send, H: shareable + inert + send]: send {
     waker: Option[ClockWaker]
 }
 
-// Real working reserve kept outside the publisher's staging bound so owed
-// outcomes, session settle tables, and atomic per-round fallback stay funded
-// even when staging exhausts its allowance (RUNNER-SPEC §1.1).
 fn publisher_outcome_reserve() -> u64 {
     option.unwrap(charge.seq(bytes[Joiner], 4u64))
         + option.unwrap(charge.seq(bytes[Replies], 4u64))
@@ -32,9 +29,6 @@ fn publisher_staging_room(staging: u64) -> u64 {
     order.min(staging, int.saturating_sub(place_charge_free(), publisher_outcome_reserve()))
 }
 
-// The publisher binds its query selectors, derives its staging allowance from
-// its remaining funded working peak (optionally capped by configuration), and
-// checks that every registered view fits before reporting readiness to the head.
 fn publish[G: send, H: shareable + inert + send](take p: Publish[G, H]) -> () waits {
     let Publish(
         registration: take source,
@@ -156,8 +150,6 @@ fn publisher_of[G: send, H: shareable + inert + send](
     }
 }
 
-// Whether an app HTTP read's plans belong to a generation a switch replaced. Every plan
-// published before the first switch is current, and none after it precedes its Registry here.
 fn replaced_plan(plan: Option[u64], serving: Option[u64]) -> bool noalloc {
     match (plan, serving) {
         (Some(planned), Some(current)) => planned != current,
@@ -232,8 +224,6 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](
         subs: subscriptions(),
     )
     let mut joined: List[Joiner] = list.new()
-    // The handle of the generation whose Registry this publisher took at its last
-    // Regenerate; none before the first switch.
     let mut serving: Option[u64] = None
     let mut waiting: List[Replies] = list.new()
     let mut relay: List[Option[RelayTell]] = list.new()
@@ -242,7 +232,6 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](
     // owner channel or the inbox closes.
     let mut rounds = take register
     fence_round(mut joined, Fenced(sessions: map.new()), at, mut rounds)
-    // A message taken while coalescing Releases, handled next in inbox order.
     let mut held: Option[PublisherMessage[E]] = None
     let mut staged: Option[StagedRound] = None
     let mut alarm: Option[ArmedTimer] = None
@@ -315,12 +304,6 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](
                 staged = stage_round(b, newest, staging)
                 continue
             },
-            // The head sent the activated generation's Registry before this wake
-            // (RUNNER-SPEC §6 "Resident switch"). A session subscribed to an entry that
-            // generation does not register is reset; each changed Query is evaluated again
-            // on its code, and every other subscription keeps its view and its seat. No read
-            // of the replaced generation remains here, so its retirement moves on to the
-            // sessions.
             Regenerate => {
                 let _ = take previous
                 if let Some(next) = generations {
@@ -330,8 +313,6 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](
                             handle,
                             retire: take retired,
                         ) = box.unbox(take boxed)
-                        // An app HTTP read renders through its generation's plans; one
-                        // whose plans this switch replaces is reset.
                         let mut replanned: List[u64] = list.new()
                         for i in 0 .. list.len(joined) {
                             if replaced_plan(joined[i].plan, Some(handle)) {
@@ -403,10 +384,6 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](
                 collect_queue_answers(mut queued, mut waiting, mut relay, take answers)
                 let mut newest = take snap
                 let mut newest_at = v
-                // G1: drain the Releases queued behind this one, in order, and run one round at
-                // the newest snapshot, so a slow publisher coalesces. Every Release's answers are
-                // kept. A Drained carries nothing but the pass below, so it joins the run; any
-                // other message ends it and is handled next.
                 loop {
                     match channel.try_receive(from) {
                         Ok(Command(Released(take more))) => {
@@ -445,7 +422,6 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](
                     } else {
                         b.base = VersionAt(version)
                     }
-                    // G2 step 3: every fence of the round, then R, before anything is offered.
                     stage_room_grants(b.subs, mut joined, version)
                     collect_cross_room_grants(joined, mut cross_batch)
                     collect_cross_fences(joined, fenced, version, mut cross_batch)
@@ -568,7 +544,6 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](
                                 Admit(who: minted, round: latest.handle(rounds.round)),
                             )
                         }
-                        // v2.22: the Subscribe that made the owner join, at this base (G3).
                         if let Some(take f) = take first {
                             let JoinSubscribe(
                                 sub: sub,
@@ -576,8 +551,6 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](
                                 input: take input,
                                 plan,
                             ) = take f
-                            // A read whose plans a switch replaced before it joined is reset,
-                            // so its client asks again and binds the successor's plans.
                             if replaced_plan(plan, serving) {
                                 reset_session(mut b.subs, mut owes, minted, at)
                             } else {
@@ -641,8 +614,6 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](
             ) => subscribe(mut mode, mut b, mut joined, mut owes, who, sub, generation, take input),
             Unsubscribed(who, sub) => unsubscribe(mut mode, mut b.subs, who, sub),
             Left(who) => left(mut mode, mut b.subs, mut joined, who),
-            // An owner made room (v2.13), or a marked session ended (v2.14): the sweep and the
-            // retry below are the whole of it.
             Drained => (),
         }
         sweep_retiring(mut b.subs, mut joined, mut mode, leaving)
@@ -772,8 +743,6 @@ fn reserve_publication_slots() -> Result[List[Arc[()]], Capacity] {
     }
 }
 
-// Each staged Update shares a slot until the receiver takes or drops it.
-// The publisher owns the only handles from which new shares can be made.
 fn offer_joined(mut owner: Joiner, take notice: Notice) -> Offered {
     let mut pending = take notice
     for i in 0 .. list.len(owner.slots) {
@@ -855,8 +824,6 @@ fn publish_event_boundary[G: send, H: shareable + inert + send](
     at
 }
 
-// Reserve storage at join. Every element consumes a held relay position, so
-// gathering releases needs no more slots than the relay published at startup.
 fn collect_answers(
     mut waiting: List[Replies],
     mut relay: List[Option[RelayTell]],
@@ -921,8 +888,6 @@ fn tell_relay(mut relay: List[Option[RelayTell]], at: u64) {
     list.clear(mut relay)
 }
 
-// A query-free registry cannot admit a subscription during this activation.
-// Its publisher still advances the durable round and answers at that version.
 type PublisherBase: send =
     RowsAt(store.Snapshot)
     | VersionAt(u64)
@@ -976,8 +941,6 @@ fn publisher_base(db: store.Db, images: bool) -> PublisherBase {
     }
 }
 
-// The least clock read at or above `floor` in the route tree: clock keys lie above every
-// table's keys, so the first route from `floor` on is one.
 fn first_clock_read(root: Option[Box[Route]], floor: Bytes) -> Option[u64] {
     let Some(node) = view root else {
         return None
@@ -992,9 +955,6 @@ fn first_clock_read(root: Option[Box[Route]], floor: Bytes) -> Option[u64] {
     }
 }
 
-// One wall alarm for the earliest instant after the published commit time at which a view's
-// `store.is_due` answer changes. It wakes the head, whose tick commit moves the time (§4 "Clock
-// reads"). The alarm stays as it is while that instant does.
 fn arm_clock_wake(
     waker: Option[ClockWaker],
     subs: Subscriptions,
@@ -1062,8 +1022,6 @@ fn durable_release(take base: PublisherBase, take owed: Owed) -> Release {
     Release(version: Some(version), snapshot: take snapshot, owed: take owed)
 }
 
-// The publisher's way to wake its head at a wall time: one alarm at the earliest instant a
-// live view's `store.is_due` answer changes (§4 "Clock reads").
 type ClockWaker: send {
     tasks: Tasks,
     clock: Clock,
@@ -1143,7 +1101,6 @@ fn start_publisher_with_staging[G: send, H: shareable + inert + send](
             let _ = task.join(take publishing)
             return Error(Place(take e))
         },
-        // The task ended without a word: its own allowance could not hold `place`.
         Error(_) => {
             let _ = task.join(take publishing)
             return Error(Place(Full(Capacity(requested: funded, available: 0u64))))
@@ -1178,7 +1135,6 @@ fn retire_reader_content(
     take reset
 }
 
-// Fold the ledger and this round into the same attempt as the owner's pending outcomes.
 fn settle(
     mut subs: Subscriptions,
     mut joined: List[Joiner],
@@ -1223,7 +1179,6 @@ fn settle_retiring_cross(
     mut cross: CrossPubBatch,
 ) {
     let mut contents = take owes
-    // There is one entry per owner. The joined list walks increasing owner numbers.
     list.sort(
         mut contents,
         scoped fn(a: Owe, b: Owe) -> Order {

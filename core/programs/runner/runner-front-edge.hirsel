@@ -1,16 +1,3 @@
-// Module runner (edge): the ingress side of the host's public ports 443 and 80
-// (docs/spec/launch.md "The Front terminates public TLS", docs/spec/certs.md CERT-4).
-// On 443 a hello whose ALPN offers include `acme-tls/1` (RFC 8737 §3) is a TLS-ALPN-01
-// validation and is answered from the directory's challenge for its name. Any other hello is routed
-// by its name: an Http route is accepted under the certificate set, parked in a slim idle
-// task until bytes arrive, and served through the Front directory; a
-// Stream route is accepted and relayed to the Place's stream listener behind one PROXY v2
-// header. A name with no route, or with no certificate, is declined by dropping the hello.
-// Port 80 parks idle connections with no head buffer, grows the request head buffer on
-// demand once bytes arrive, answers HTTP-01 from the directory and redirects everything
-// else to https. A host whose TLS ends upstream serves port 80 alone and plain: each
-// request head is routed the way 443 routes a name, by its Host and path, keeping the bytes already read.
-/// Build the ingress certificate set with the launcher's granted KEK generations.
 pub fn edge_certificates_from_rights(rights: List[SecretRight]) -> std.https.Server {
     let mut keks: List[std.https.Kek] = list.new()
     for right in rights {
@@ -27,7 +14,6 @@ pub fn edge_certificates_from_rights(rights: List[SecretRight]) -> std.https.Ser
     std.https.edge(take keks)
 }
 
-/// A certificate row in the edge snapshot. Validity is measured in Unix milliseconds.
 pub type EdgeCertificate: codec + send {
     name: String,
     chain: Bytes,
@@ -36,14 +22,12 @@ pub type EdgeCertificate: codec + send {
     not_after_ms: u64,
 }
 
-/// A wrapped fleet TLS 1.3 ticket key row in the edge snapshot. Issuance is Unix milliseconds.
 pub type EdgeTicket: codec + shareable + send {
     key_wrap: Bytes,
     kek_gen: u32,
     issued_at: u64,
 }
 
-/// Certificates, challenges, and fleet ticket keys at the same certificate Place snapshot.
 pub type EdgeSnapshot: codec + send {
     certificates: List[EdgeCertificate],
     challenges: List[(String, Bytes)],
@@ -52,22 +36,17 @@ pub type EdgeSnapshot: codec + send {
 
 pub type EdgeRead: codec + send = Snapshot(EdgeSnapshot) | Unreadable | TooLarge(u64, u64)
 
-/// One complete answer must fit with the Wire batch and group headers.
 pub const EDGE_SNAPSHOT_MAX: u64 = WIRE_FRAME_MAX -
     SESSION_OUTPUT_C * (DEFAULT_REPLY_MAX + REFUSAL_ROW_BYTES) -
     BATCH_HEADER_BYTES -
     COMPLETE_HEADER_BYTES
 
-/// A certificate row of an edge answer that `install` refused (CERT-5): the row's name, the
-/// certificate Place snapshot version whose answer first carried these bytes, and the reason.
 pub type EdgeRowRefused: send {
     name: String,
     version: u64,
     reason: std.rotate.Kept,
 }
 
-// A refused row with its bytes, so the same bytes are not proven again on a later answer
-// unless the refusal can pass on a retry.
 type EdgeRefusal: send {
     row: EdgeCertificate,
     version: u64,
@@ -90,7 +69,6 @@ pub fn edge_proven() -> EdgeProven {
     )
 }
 
-/// The rows the ingress holds refused, by name: each keeps serving its last proven row, if any.
 pub fn edge_refusals(held: EdgeProven) -> List[EdgeRowRefused] {
     let mut out: List[EdgeRowRefused] = list.with_capacity(map.len(held.refused))
     for (name, r) in held.refused {
@@ -102,9 +80,6 @@ pub fn edge_refusals(held: EdgeProven) -> List[EdgeRowRefused] {
     take out
 }
 
-/// Whether a held refusal can pass on a retry of the same bytes. `Expired` never can; an
-/// `Unproven` refusal can, since the proof's unwrap is refused `Capacity` while the
-/// ingress's secret allowance is spent (docs/spec/tls.md TLS-8 `unwrap`).
 pub fn edge_refusals_retry(held: EdgeProven) -> bool {
     for (_, r) in held.refused {
         if let Unproven(_) = r.reason {
@@ -114,8 +89,6 @@ pub fn edge_refusals_retry(held: EdgeProven) -> bool {
     false
 }
 
-/// Prove each held `Unproven` row again. A row that installs serves from now on and leaves the
-/// refused set; one refused again keeps its version and takes the new reason.
 pub fn retry_edge_refusals(e: Edge, mut held: EdgeProven, clock: Clock, random: Random) waits {
     let certificates = edge_certificates(e)
     let now = int.saturating_mul(host.wall_ms(clock), 1000000u64)
@@ -176,9 +149,6 @@ fn edge_tickets_equal(a: List[EdgeTicket], b: List[EdgeTicket]) -> bool noalloc 
     true
 }
 
-/// Apply a complete rows snapshot, read at certificate Place version `version`, to the shared
-/// edge and its challenge directory. Each certificate row ends installed or held refused with
-/// `install`'s reason (`edge_refusals`); a refused name keeps serving its last proven row.
 pub fn apply_edge_rows(
     e: Edge,
     directory: FrontDirectory,
@@ -204,8 +174,6 @@ pub fn apply_edge_rows(
             Some(proven) => edge_rows_same(proven, row),
             None => false,
         }
-        // The version these bytes were first refused at, and whether that refusal stands
-        // without a new proof: `Expired` never passes on the same bytes.
         let (first, settled) = match prior {
             Some(r) if edge_rows_same(r.row, row) => (
                 r.version,
@@ -285,10 +253,8 @@ pub type EdgeNamesError: codec + send =
     | StoreRefused
     | ChallengeForIp(String)
 
-/// The largest encoded edge routes table (docs/spec/launch.md "The edge feed").
 pub const EDGE_ROUTES_MAX: u64 = 262144u64
 
-/// How one catalog group's `front` is carried on the edge routes feed.
 pub type EdgeFeedForward: codec + send =
     EdgeFeedHttp(String, List[EdgePolicy])
     | EdgeFeedStream(String, u64)
@@ -329,7 +295,6 @@ pub type EdgeFeedName: codec + shareable + send {
     challenge: EdgeChallenge,
 }
 
-/// One catalog group's `front` in the edge routes table.
 pub type EdgeFeedRow: codec + send {
     group: String,
     incarnation: u64,
@@ -343,7 +308,6 @@ pub type EdgeRoutesTable: codec + send {
     rows: List[EdgeFeedRow],
 }
 
-/// Encode the catalog table, or None when it exceeds `EDGE_ROUTES_MAX`.
 pub fn encode_edge_routes(table: EdgeRoutesTable) -> Option[Bytes] {
     let Ok(names_bytes) = std.codec.encoded_len(std.codec.of(), edge_names(table)) else {
         return None
@@ -368,10 +332,8 @@ pub fn encode_edge_routes(table: EdgeRoutesTable) -> Option[Bytes] {
     Some(take out)
 }
 
-/// Refusal while checking one Front route (std.edge_claim).
 pub type EdgeRouteError = std.edge_claim.EdgeRouteError
 
-/// Accumulates route identities for the catalog groups or feed rows a caller admits.
 pub type EdgeRouteClaims = std.edge_claim.EdgeRouteClaims
 
 pub fn edge_route_claims() -> EdgeRouteClaims {
@@ -395,7 +357,6 @@ fn edge_claim_path(policy: EdgePolicy) -> std.edge_claim.EdgeClaimPath {
     std.edge_claim.EdgeClaimPath(prefix: clone(policy.prefix), private: policy.exposure == Private)
 }
 
-/// Claim a row's names and paths with the Front's claim rules (std.edge_claim).
 pub fn claim_edge_route(
     mut claims: EdgeRouteClaims,
     row: EdgeFeedRow,
@@ -449,7 +410,6 @@ fn compile_edge_forward(forward: EdgeFeedForward) -> Result[Option[EdgeForward],
     }
 }
 
-/// Check the forwarding configuration of a row whose identity is checked by claim_edge_route.
 pub fn check_edge_forward(forward: EdgeFeedForward) -> Result[(), EdgeRouteError] {
     let _ = compile_edge_forward(forward)?
     Ok(())
@@ -537,18 +497,10 @@ fn edge_names(table: EdgeRoutesTable) -> EdgeNames {
     EdgeNames(catalog: table.catalog, position: table.position, groups: take groups)
 }
 
-/// How the edge forwards a name: into the Front of the group whose Place key is the
-/// bytes, or as a plaintext stream to a listener, idle for at most the given nanoseconds.
 pub type EdgeForward: shareable + send =
     EdgeHttp(Bytes, List[CompiledEdgePolicy])
     | EdgeStream(Addr, u64)
 
-/// The names one group serves at the edge and how they are forwarded. A name is exact or
-/// a wildcard for one leftmost label; an exact name wins over a wildcard.
-///
-/// `births` marks the names of a class origin. Their connections belong to the Front of
-/// the Hub that owns the class, as `forward` says, and each exchange goes to the birth its
-/// host names (`edge_birth_host`), never to the Hub.
 pub type EdgeRoute: shareable + send {
     names: List[String],
     forward: EdgeForward,
@@ -560,17 +512,14 @@ type EdgeRoutes: shareable + send {
     items: Arc[List[EdgeRoute]],
 }
 
-/// Live `Alt-Svc` advertisement value published while HTTP/3 is active on the edge.
 pub opaque type EdgeAltSvc: send {
     value: Latest[Option[Bytes]],
 }
 
-/// Share a handle to the edge's live `Alt-Svc` value.
 pub fn share_edge_alt_svc(s: EdgeAltSvc) -> EdgeAltSvc {
     EdgeAltSvc(value: latest.handle(s.value))
 }
 
-/// Read the current `Alt-Svc` header value (`Some(...)` iff HTTP/3 is active on the edge).
 pub fn edge_alt_svc_value(s: Option[EdgeAltSvc]) -> Option[Bytes] {
     match s {
         Some(held) => clone(latest.read(held.value)),
@@ -578,7 +527,6 @@ pub fn edge_alt_svc_value(s: Option[EdgeAltSvc]) -> Option[Bytes] {
     }
 }
 
-/// Format an RFC 7838 `Alt-Svc` value advertising HTTP/3 on UDP `port`.
 pub fn format_h3_alt_svc(port: u16) -> Bytes {
     let mut s = string.from("h3=\":")
     string.push(mut s, "\((int.widen(port): u64))")
@@ -586,8 +534,6 @@ pub fn format_h3_alt_svc(port: u16) -> Bytes {
     string.into_bytes(take s)
 }
 
-/// The edge's certificate set, routes, fleet ticket keys, and live HTTP/3 `Alt-Svc`
-/// advertisement, each read at connection or response time without disturbing exchanges in flight.
 pub opaque type Edge: send {
     certs: std.https.Server,
     routes: Latest[EdgeRoutes],
@@ -595,13 +541,10 @@ pub opaque type Edge: send {
     h3_alt_svc: Latest[Option[Bytes]],
 }
 
-/// Read the current fleet ticket key snapshot published on `e` (newest first, wrapped under edge KEKs).
 pub fn edge_tickets(e: Edge) -> List[EdgeTicket] {
     clone(latest.read(e.tickets))
 }
 
-/// Unwrap the edge's current fleet TLS 1.3 ticket keys (newest first) under `e`'s
-/// edge KEKs, omitting any row whose KEK is absent or cannot unwrap for `tls_ticket`.
 pub fn edge_ticket_keys(e: Edge) -> List[tls.TicketKey] {
     edge_unwrap_ticket_keys(e, edge_tickets(e))
 }
@@ -615,10 +558,6 @@ fn edge_unwrap_ticket_keys(e: Edge, take tickets: List[EdgeTicket]) -> List[tls.
     std.https.ticket_keys(e.certs, rows)
 }
 
-/// Completes a TLS 1.3 server handshake on `e` using its certificate set and current
-/// fleet ticket keys (`edge_tickets(e)`). Preserves newest-first active+retiring
-/// rotation order, keeps early data disabled, and falls back cleanly to a full
-/// handshake when no usable fleet ticket keys are provisioned.
 pub fn edge_accept(
     take hello: tls.Hello,
     e: Edge,
@@ -637,7 +576,6 @@ fn set_edge_h3_alt_svc(e: Edge, take val: Option[Bytes]) {
     latest.publish(e.h3_alt_svc, arc.new(take val))
 }
 
-/// Read the current `Alt-Svc` advertisement on `e` (`None` when HTTP/3 is not active).
 pub fn edge_alt_svc(e: Edge) -> Option[Bytes] {
     clone(latest.read(e.h3_alt_svc))
 }
@@ -646,11 +584,8 @@ fn edge_routes_snapshot(e: Edge) -> Arc[EdgeRoutes] {
     latest.read(e.routes)
 }
 
-// Which HTTP version TLS negotiated for an HTTP route.
 type EdgeProtocol: key + send = EdgeHttp1 | EdgeHttp2
 
-/// Drain signal shared with live edge connections once Stop(D) begins Phase 1.
-/// HTTP/1.1 handlers send `Connection: close` on the next reply and clamp I/O to D.
 pub opaque type EdgeStop: send {
     deadline: Latest[Option[u64]],
 }
@@ -670,7 +605,6 @@ fn accept_edge_candidate(
     Some((take table, take routes))
 }
 
-/// Another holder of the same edge stop signal.
 pub fn share_edge_stop(s: EdgeStop) -> EdgeStop {
     EdgeStop(deadline: latest.handle(s.deadline))
 }
@@ -682,7 +616,6 @@ fn share_opt_edge_stop(s: Option[EdgeStop]) -> Option[EdgeStop] {
     }
 }
 
-/// The absolute monotonic deadline once Stop(D) has fired, or None before Stop.
 pub fn edge_stop_deadline(s: Option[EdgeStop]) -> Option[u64] {
     match s {
         Some(held) => latest.read(held.deadline),
@@ -690,12 +623,10 @@ pub fn edge_stop_deadline(s: Option[EdgeStop]) -> Option[u64] {
     }
 }
 
-/// True once Stop(D) has begun draining live edge connections.
 pub fn edge_draining(s: Option[EdgeStop]) -> bool {
     edge_stop_deadline(s) != None
 }
 
-/// Clamp `own` to the active Stop(D) deadline, if any.
 pub fn clamp_edge_deadline(s: Option[EdgeStop], own: u64) -> u64 {
     match edge_stop_deadline(s) {
         Some(d) => order.min(d, own),
@@ -703,10 +634,8 @@ pub fn clamp_edge_deadline(s: Option[EdgeStop], own: u64) -> u64 {
     }
 }
 
-// The acceptor a lease wakes when it closes, so its loop counts the slot free.
 type EdgeWake: send = HttpsWake(Sender[EdgeEvent]) | PlainWake(Sender[HttpEdgeEvent])
 
-/// Holds one admitted edge connection slot until the handed-off HTTP connection closes.
 pub opaque resource type EdgeLease: send {
     id: u64,
     binding: EdgeBinding,
@@ -724,13 +653,11 @@ pub opaque resource type EdgeLease: send {
     }
 }
 
-/// Transport state needed by the receiving Front.
 pub type EdgeArrivalTransport: send =
     EdgePlainHttp1(Option[EdgeStop], Bytes)
     | EdgeTlsHttp1(Option[EdgeStop], EdgeAltSvc)
     | EdgeTlsHttp2(Option[Receiver[u64]], EdgeAltSvc)
 
-/// A connection the edge accepted and routed to a Front.
 pub type EdgeArrival: send {
     transport: EdgeArrivalTransport,
     reader: ReadHalf,
@@ -740,7 +667,6 @@ pub type EdgeArrival: send {
     lease: EdgeLease,
 }
 
-/// Wait for the receiving Front to take the edge's negotiated transport.
 pub fn hand_front_edge_client(
     control: FrontControl,
     take arrival: EdgeArrival,
@@ -818,7 +744,6 @@ fn start_handed_edge(
     }
 }
 
-/// An edge serving `certs` (a `std.https.edge` set) with no routes yet and HTTP/3 inactive.
 pub fn front_edge(take certs: std.https.Server) -> Edge {
     let empty: List[EdgeRoute] = list.new()
     let no_tickets: List[EdgeTicket] = list.new()
@@ -831,13 +756,10 @@ pub fn front_edge(take certs: std.https.Server) -> Edge {
     )
 }
 
-/// Another holder of the edge's certificate set, through which certificates are
-/// installed and removed (`std.https.install`, `std.https.remove`).
 pub fn edge_certificates(e: Edge) -> std.https.Server {
     std.https.share(e.certs)
 }
 
-/// Validate and publish new routes. A refusal leaves the current routes in place.
 pub fn publish_edge_routes(e: Edge, rows: List[EdgeFeedRow]) -> bool {
     let Some(take routes) = compile_edge_routes(rows) else {
         return false
@@ -855,7 +777,6 @@ fn install_shared_edge_routes(e: Edge, take routes: Arc[List[EdgeRoute]]) {
     latest.publish(e.routes, arc.new(EdgeRoutes(version: prev + 1u64, items: take routes)))
 }
 
-/// Another holder of the same edge, for one task.
 pub fn share_edge(e: Edge) -> Edge {
     Edge(
         certs: std.https.share(e.certs),
@@ -865,9 +786,6 @@ pub fn share_edge(e: Edge) -> Edge {
     )
 }
 
-/// Answer TLS-ALPN-01 for `name` with the SHA-256 `digest` of its key authorisation
-/// (RFC 8737 §3) on every edge that shares the directory, replacing an earlier answer.
-/// A digest that is not 32 bytes is ignored.
 pub fn register_alpn_challenge(directory: FrontDirectory, name: String, take digest: Bytes) waits {
     if list.len(digest) == 32u64 {
         let _ = channel.send(
@@ -877,7 +795,6 @@ pub fn register_alpn_challenge(directory: FrontDirectory, name: String, take dig
     }
 }
 
-/// Stop answering TLS-ALPN-01 for `name`; its validations are declined from then on.
 pub fn clear_alpn_challenge(directory: FrontDirectory, name: String) waits {
     let _ = channel.send(directory.orders, ClearChallenge(alpn_challenge_key(name)))
 }
@@ -889,27 +806,19 @@ fn alpn_challenge_key(name: String) -> Bytes {
     take key
 }
 
-/// Default cap on concurrent connections per edge acceptor (PROSPECT E6(2)).
 pub const EDGE_CONNECTIONS_MAX: u64 = 16384u64
 
-/// Default cap on concurrent TLS handshakes or active port-80 head reads (PROSPECT E6(2)).
 pub const EDGE_HANDSHAKES_MAX: u64 = 512u64
 
-/// Operator-bounded admission caps for an edge acceptor. `connections_max` caps total open
-/// connections (handshakes in flight plus established); `handshakes_max` caps concurrent TLS
-/// handshakes on 443 or active head reads on 80.
 pub type EdgeLimits: shareable + send {
     connections_max: u64,
     handshakes_max: u64,
 }
 
-/// Default operator-bounded edge admission limits.
 pub fn edge_limits() -> EdgeLimits noalloc {
     EdgeLimits(connections_max: EDGE_CONNECTIONS_MAX, handshakes_max: EDGE_HANDSHAKES_MAX)
 }
 
-// Per-phase task budgets: an idle connection holds no buffers and parks on recv_ready
-// inside a 2 KiB task; handshakes and active work run in separate bounded tasks.
 const EDGE_IDLE_BYTES: u64 = 2048u64
 
 const EDGE_HANDSHAKE_BYTES: u64 = 65536u64
@@ -944,7 +853,6 @@ fn edge_effective_handshakes(limits: EdgeLimits) -> u64 {
     order.min(limits.handshakes_max, limits.connections_max)
 }
 
-/// Byte budget needed by a `serve_edge_https` task for `limits`.
 pub fn edge_https_task_bytes(limits: EdgeLimits) -> Option[u64] {
     if limits.connections_max == 0u64 || limits.handshakes_max == 0u64 {
         return None
@@ -984,7 +892,6 @@ pub fn edge_https_task_bytes(limits: EdgeLimits) -> Option[u64] {
     Some(total)
 }
 
-/// Byte budget needed by a `serve_edge_http` or `serve_edge_plain` task for `limits`.
 pub fn edge_http_task_bytes(limits: EdgeLimits) -> Option[u64] {
     if limits.connections_max == 0u64 || limits.handshakes_max == 0u64 {
         return None
@@ -1010,7 +917,6 @@ pub fn edge_http_task_bytes(limits: EdgeLimits) -> Option[u64] {
     Some(total)
 }
 
-/// The logical byte budget one idle accepted connection holds in the acceptor.
 pub fn edge_idle_connection_bytes() -> u64 {
     option.unwrap(charge.task(bytes[()], EDGE_IDLE_BYTES))
         + bytes[u64]
@@ -1182,7 +1088,6 @@ type EdgeIdleHttps: send {
     events: Sender[EdgeEvent],
 }
 
-// Park an established HTTP TLS connection with zero read buffer until its first byte arrives.
 fn wait_https_idle(take job: EdgeIdleHttps) waits {
     let EdgeIdleHttps(
         id,
@@ -1312,11 +1217,6 @@ fn edge_handoff(
     (take to, take passing)
 }
 
-/// Accept on the shared 443 listener under `limits` until it fails or `stop` drains it.
-/// Handshakes in flight are capped separately from established connections. Established
-/// HTTP connections park in slim idle tasks until bytes arrive, then are sent on `handoff`.
-/// On Stop(D), Phase 1 stops accepting, closes idle connections, and signals active ones to
-/// finish (HTTP/1.1 `Connection: close`); Phase 2 at D closes what is left.
 pub fn serve_edge_https(
     take listener: Listener,
     e: Edge,
@@ -1586,8 +1486,6 @@ fn acme_tls_offer(offers: List[Bytes]) -> bool noalloc {
     false
 }
 
-// RFC 8738 uses reverse DNS notation in the SNI of an IP challenge. Parse exactly
-// four octets or 32 hexadecimal nibbles, then use the canonical IP as the challenge key.
 fn acme_reverse_ip(name: String) -> Option[String] {
     let mut lower = string.from(name)
     string.make_ascii_lower(mut lower)
@@ -1651,9 +1549,6 @@ fn acme_reverse_ip(name: String) -> Option[String] {
     Some(take canonical)
 }
 
-// RFC 8737 §3: a self-signed certificate for the name carrying the critical
-// acmeIdentifier extension with the stored digest, under a key made for this one
-// handshake, accepted with ALPN acme-tls/1 and closed. No challenge drops the hello.
 fn answer_alpn_challenge(
     take hello: tls.Hello,
     name: String,
@@ -1719,9 +1614,6 @@ fn answer_alpn_challenge(
     let _ = tls.accept(take hello, chain, key, alpn, until)
 }
 
-/// The PROXY protocol version 2 header (HAProxy proxy-protocol.txt §2.2) for a TCP
-/// connection from `source` to `destination`: PROXY command, TCP over IPv4 or IPv6.
-/// None when the two are of different families.
 pub fn proxy_v2_header(source: Addr, destination: Addr) -> Option[Bytes] {
     let mut out: Bytes = clone(b"\r\n\r\n\x00\r\nQUIT\n\x21")
     match (source.ip, destination.ip) {
@@ -1759,8 +1651,6 @@ type RelayHalf: send {
     clock: Clock,
 }
 
-// Park on recv_ready without holding a copy buffer while idle; allocate the relay chunk
-// on demand and clamp each wait to any active Stop(D) deadline.
 fn relay_half(take job: RelayHalf) waits {
     let RelayHalf(from: take source, to: take sink, idle_ns, stop: take stop, clock) = take job
     let mut input = take source
@@ -1860,8 +1750,6 @@ type HttpEdgeEvent: send =
     | HttpStopSignal(u64)
     | HttpStopExpired
 
-// What port 80 does with a request head: answer HTTP-01 and redirect to https, or route it
-// in plain HTTP through the edge's routes to the group serving its key.
 type HttpEdgeMode: send = HttpRedirect(FrontDirectory) | HttpPlain(Edge, Sender[EdgeArrival])
 
 type HttpAcceptJob: send {
@@ -1957,10 +1845,6 @@ type EdgeHttpWork: send {
     events: Sender[HttpEdgeEvent],
 }
 
-/// Accept on the shared port 80 listener under `limits` until it fails or `stop` drains it:
-/// answer HTTP-01 from the directory and redirect every other request to the same host and
-/// target under https. Idle connections park with no head buffer; active head buffers grow
-/// on demand up to `HEAD_MAX`.
 pub fn serve_edge_http(
     take listener: Listener,
     directory: FrontDirectory,
@@ -1979,11 +1863,6 @@ pub fn serve_edge_http(
     )
 }
 
-/// Accept on the shared port 80 listener of a host whose TLS ends upstream, under `limits`
-/// until it fails or `stop` drains it. Each request head is routed by its Host without the
-/// port through `e`'s Http routes, or else by a `/place/<key>/` target, and sent on
-/// `handoff` with the bytes read so far; a head with neither gets `404`. A handed
-/// connection holds its slot until it closes, as on 443.
 pub fn serve_edge_plain(
     take listener: Listener,
     e: Edge,
@@ -2213,7 +2092,6 @@ fn serve_http_request(take job: EdgeHttpWork) waits {
     ) = take job
     let mut input = take source
     let mut output = take sink
-    // Size the head buffer on demand: start at 4 KiB and grow only when a larger head arrives.
     let mut buffer: Bytes = list.with_capacity(EDGE_HTTP_INIT_BUF)
     let mut cursor = std.http1.cursor()
     let mut head = std.http1.head()
@@ -2369,8 +2247,6 @@ fn http_edge_reply(
     take reply
 }
 
-// Canonicalize a port-80 Host header for `Location: https://...`: validate authority syntax,
-// strip an explicit `:80` port (keeping IPv6 literals and non-80 ports), and strip a trailing dot.
 fn redirect_authority(named: Bytes) -> Option[Bytes] {
     if !redirect_host(named) || !std.http.valid_authority(named) {
         return None
@@ -2397,8 +2273,6 @@ fn redirect_authority(named: Bytes) -> Option[Bytes] {
     }
 }
 
-// A Host the redirect repeats: a DNS name or address with an optional port, nothing that
-// could end the Location field or add a path.
 fn redirect_host(named: Bytes) -> bool noalloc {
     if list.len(named) == 0u64 || list.len(named) > 255u64 {
         return false

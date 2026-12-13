@@ -21,7 +21,6 @@ fn declaration_law_replaced(mut d: store.Declare) -> Result[DeclarationLawHandle
     declaration_law_missing(mut d)
 }
 
-/// A managed Place must report the limiting grant to the Catalog even without Stderr.
 @test
 fn managed_place_reports_the_opening_capacity() -> Result[(), String] {
     let cap: Capacity = Capacity(requested: 5, available: 2)

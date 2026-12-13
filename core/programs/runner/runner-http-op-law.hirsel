@@ -372,10 +372,6 @@ fn http_op_serve(take job: HttpOpListener) waits {
         stop: take stop,
     ) = take job
     let reg = result.unwrap(placed(definition, HTTP_LAW_PLACE_BYTES))
-    // One grant task serves both unit mints: each HTTP bind takes a G from the
-    // bind mint, and each keyed request's claim function one from the claim
-    // mint (http.md K-2, RUNNER-SPEC v2.69). Without the claim mint every keyed
-    // request is 401 before its key is read.
     let given: Grants[
         (),
         (),
@@ -394,7 +390,6 @@ fn http_op_serve(take job: HttpOpListener) waits {
         ) => result.unwrap(http_router_with_retirements(reg, previous, rules, take builder)),
         None => result.unwrap(http_router(reg, previous, take builder)),
     }
-    // Stage 4 is the L15 retire law's listener (fault routes, no binding); 0-2 are L-op's deploys.
     let routes = if stage == HTTP_OP_FAULT_STAGE {
         let mut fault_routes: std.router.Builder[
             HttpConnection[(), HttpLawHandles, ()],
@@ -436,7 +431,7 @@ fn http_op_serve(take job: HttpOpListener) waits {
         let keyed_claims = extract_claims(registry_copy.t.keyed)
         let supplied: Option[BindGrant[()]] = match stage {
             1u8 => grant_binds_of(binds, wire(http_op_bind_changed, 8192u64, DEFAULT_STEPS)),
-            4u8 => None, // HTTP_OP_FAULT_STAGE
+            4u8 => None,
             _ => grant_binds_of(binds, wire(http_op_bind_original, 8192u64, DEFAULT_STEPS)),
         }
         let mut client_state = http_connection(
@@ -482,8 +477,6 @@ type HttpOpDrive: send {
     place: HttpOpPlace,
     previous: Option[Describe],
     stage: u8,
-    // Every stage names stream 0 minted at the test's start, so a restart's retry addresses
-    // the stream the first stage committed on.
     birth: u64,
 }
 
@@ -556,13 +549,10 @@ fn http_op_drive(take d: HttpOpDrive) waits {
             if read.status != 200u16 || read.body != body {
                 fail("L-op the one-shot read lost its completing Batch")
             }
-            // B-13: store hi 1, lo 2, branch 0, version 1, little-endian, base64url by hand.
             let v1 = b"AQAAAAAAAAACAAAAAAAAAAAAAAABAAAAAAAAAA"
             if read.position != Some(clone(v1)) || http_law_position(1u64) != v1 || !read.served {
                 fail("L-op B-13 the holder's read did not carry its position")
             }
-            // B-13: every malformed Freshness is 400 before the read. The truncated value is
-            // v1 short of its last byte; the padded one is v1 with base64 padding.
             let malformed = [
                 b"Hirsel-Freshness: latest\r\n",
                 b"Hirsel-Freshness: stale=\r\n",
@@ -618,7 +608,6 @@ fn http_op_drive(take d: HttpOpDrive) waits {
                     fail("L-op B-13 the holder refused a mode it serves")
                 }
             }
-            // B-13: an at-least the holder never reaches is a Reset, not a stale answer.
             let ahead = http_law_request_with(
                 "GET",
                 net,
@@ -636,8 +625,6 @@ fn http_op_drive(take d: HttpOpDrive) waits {
             if ahead.status != 503u16 || ahead.body != b"{\"refused\":\"reset\"}" {
                 fail("L-op B-13 the holder answered below the client's bookmark")
             }
-            // B-13: Freshness on a Transact entry is 400 and commits nothing: `first` below is
-            // still the first write on this key.
             let wrong_entry = http_law_request_with(
                 "POST",
                 net,
@@ -723,7 +710,6 @@ fn http_op_drive(take d: HttpOpDrive) waits {
                 || !second.replayed {
                 fail("L-op two operations changed a single store identity")
             }
-            // B-13 read-your-writes and the strictly forward position across a commit.
             let wrote_at: Option[Bytes] = clone(first.position)
             let wrote = option.unwrap(take wrote_at)
             let mut bookmark = b"Hirsel-Freshness: at-least="

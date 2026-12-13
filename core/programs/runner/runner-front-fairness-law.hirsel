@@ -1,5 +1,3 @@
-// A hot client's stream: one 1024-byte message in nine fragments, then batches of
-// small messages until the law stops it or the socket fails.
 fn cold_law_flood(take job: (WriteHalf, Receiver[()])) waits {
     let (take sink, take stop) = take job
     let mut writer = take sink
@@ -38,14 +36,8 @@ fn cold_law_flood(take job: (WriteHalf, Receiver[()])) waits {
 
 const COLD_LAW_LEAD: u64 = 4096u64
 
-// A hot message is 14 bytes on the wire. The reactor's receive ring holds 256
-// buffers of 4096 bytes and hands a starved socket the next buffer given back,
-// so a cold message waits behind at most two rings of hot bytes and the Front's
-// queues toward the Place: a bound in hot publications, however long the hot
-// stream runs.
 const COLD_LAW_BOUND: u64 = 2u64 * 256u64 * 4096u64 / 14u64 + 16384u64
 
-// The Place's reader: what the Front sends, with the hot session's messages counted.
 type ColdLawSeen: send = HotMessages(u64) | ColdMessage | FrontEnded
 
 fn cold_law_place(take job: (FrontInput, u64, u64, Sender[ColdLawSeen])) waits {
@@ -78,8 +70,6 @@ fn cold_law_place(take job: (FrontInput, u64, u64, Sender[ColdLawSeen])) waits {
     let _ = channel.send(seen, FrontEnded)
 }
 
-// The closed client never answers the Place's Close: the ms from the Close to the
-// Front ending its connection, or None when it is still open after five seconds.
 fn cold_law_closed(take job: (ReadHalf, Clock, u64, Sender[Option[u64]])) waits {
     let (take source, clock, from, take done) = take job
     let mut reader = take source
@@ -98,11 +88,6 @@ fn cold_law_closed(take job: (ReadHalf, Clock, u64, Sender[Option[u64]])) waits 
     let _ = channel.send(done, ended)
 }
 
-// Law 7 at the Front (rider 01.4): beside a hot session streaming small messages
-// and one maximum-size fragmented message, a cold session's message and a due
-// close deadline both make progress. The cold message reaches the Place within a
-// bound fixed by the Front's queues, not by the hot backlog, and the close wait
-// of a client that never answers ends on time.
 @test
 fn front_hot_session_starves_neither_a_cold_one_nor_a_deadline(
     n: Net,
@@ -131,7 +116,6 @@ fn front_hot_session_starves_neither_a_cold_one_nor_a_deadline(
     place_send(mut sink, Credit(hot, 1099511627776u64))
     let (stop_to, stop): (Sender[()], Receiver[()]) = channel.new(1u64)
     let flood = task.spawn(tasks, bytes 65536u64, (take hot_sink, take stop), cold_law_flood)
-    // The flood is under way: the Front has published thousands of hot messages.
     let mut hot_seen = 0u64
     while hot_seen < COLD_LAW_LEAD {
         match channel.receive(seen) {
@@ -188,15 +172,12 @@ fn front_hot_session_starves_neither_a_cold_one_nor_a_deadline(
     let _ = task.cancel_join(take place)
     let _ = task.cancel_join(take group)
     let _ = take closed_sink
-    // A Front that took only from the busy socket would never publish the cold
-    // message while the flood runs.
     let Some(arrived) = cold_at else {
         return Error(4u64)
     }
     if arrived - sent_at > COLD_LAW_BOUND {
         return Error(5u64)
     }
-    // The close wait is 1000 ms; the deadline is late by less than one more second.
     match closed_after {
         Some(Some(ms)) if ms >= 1000u64 && ms < 2000u64 => Ok(()),
         Some(Some(_)) => Error(6u64),
@@ -217,12 +198,6 @@ fn mux_law_check_h2_order(conn: H2FrontConn) -> Result[(), String] {
     Ok(())
 }
 
-/// bug: O(1) swap-remove `order_idx` drifts on interleaved stream retirement, or O(1)
-/// `active_gzip` counter leaks on reset, header-send error, or truncated-body EOF and
-/// permanently disables dynamic gzip on the connection.
-/// oracle: `conn.stream_order[s.order_idx] == s.id` holds after every removal (first,
-/// middle, last, down to empty), and `conn.active_gzip` returns to 0 on every finish,
-/// reset, send-header failure, or truncated EOF so later streams can still compress.
 @test
 fn front_mux_active_gzip_and_swap_remove_invariants() -> Result[(), String] {
     let cfg = h2_front_defaults(16u64)
@@ -264,7 +239,6 @@ fn front_mux_active_gzip_and_swap_remove_invariants() -> Result[(), String] {
         active_gzip: 0u32,
     )
     h2.engine.start(mut conn.c, mut conn.out)
-    // Open 8 streams through the engine so state transitions are real.
     let mut flight: Bytes = clone(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
     list.append(mut flight, h2_law_raw_frame(4u8, 0u8, 0u32, b""))
     for i in 0 .. 8u64 {
@@ -299,7 +273,6 @@ fn front_mux_active_gzip_and_swap_remove_invariants() -> Result[(), String] {
         h2_insert_stream(mut conn, take s)
         mux_law_check_h2_order(conn)?
     }
-    // 1. Stream 1 opens a compressible 1024-byte response (headers only) -> active_gzip == 1.
     let head_1024 = b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 1024\r\n\r\n"
     let Some(take s1_box) = map.remove(mut conn.streams, 1u32) else {
         return Error("missing stream 1")
@@ -313,7 +286,6 @@ fn front_mux_active_gzip_and_swap_remove_invariants() -> Result[(), String] {
     if conn.active_gzip != 1u32 {
         return Error("expected active_gzip == 1 after stream 1 headers")
     }
-    // 2. Concurrent stream 3 must not allocate a second gzip encoder -> active_gzip stays 1.
     let Some(take s3_box) = map.remove(mut conn.streams, 3u32) else {
         return Error("missing stream 3")
     }
@@ -330,12 +302,10 @@ fn front_mux_active_gzip_and_swap_remove_invariants() -> Result[(), String] {
     if s3_has_gz || conn.active_gzip != 1u32 {
         return Error("concurrent stream 3 should not allocate second gzip encoder")
     }
-    // 3. Reset stream 1 mid-body -> active_gzip must drop back to 0 immediately.
     h2_on_wire_reset(mut conn, mut pool, channel.sender(ev_tx), 1u32)
     if conn.active_gzip != 0u32 {
         return Error("active_gzip leaked after stream 1 wire reset")
     }
-    // 4. Stream 5 now acquires gzip, streams 1024 bytes, finishes -> active_gzip returns to 0.
     let Some(take s5_box) = map.remove(mut conn.streams, 5u32) else {
         return Error("missing stream 5")
     }
@@ -357,7 +327,6 @@ fn front_mux_active_gzip_and_swap_remove_invariants() -> Result[(), String] {
     if conn.active_gzip != 0u32 {
         return Error("active_gzip did not return to 0 after stream 5 completion")
     }
-    // 5. Failing send_headers right after gzip allocation must roll back active_gzip to 0.
     let mut err_phase = MuxRespHeading(None)
     let mut err_buf: Bytes = list.new()
     let mut err_gz: Option[Box[FrontGzip]] = None
@@ -381,7 +350,6 @@ fn front_mux_active_gzip_and_swap_remove_invariants() -> Result[(), String] {
     if fail_res != MuxRespError || err_active != 0u32 || option.is_some(err_gz) {
         return Error("active_gzip leaked on send_headers failure")
     }
-    // 6. Truncated EOF with active gzip must decrement active_gzip back to 0.
     let mut eof_active = 0u32
     let mut eof_gz: Option[Box[FrontGzip]] = None
     let mut eof_phase = MuxRespHeading(None)
@@ -409,7 +377,6 @@ fn front_mux_active_gzip_and_swap_remove_invariants() -> Result[(), String] {
     if eof_ok || eof_active != 0u32 || option.is_some(eof_gz) {
         return Error("active_gzip leaked on truncated body EOF")
     }
-    // 7. Interleaved swap-remove across middle, first, last, and remaining streams.
     for sid in [7u32, 1u32, 15u32, 9u32, 3u32, 13u32, 5u32, 11u32] {
         h2_retire_stream(mut conn, mut pool, sid)
         mux_law_check_h2_order(conn)?
@@ -421,16 +388,12 @@ fn front_mux_active_gzip_and_swap_remove_invariants() -> Result[(), String] {
     Ok(())
 }
 
-// ---------------------------------------------------------------------------------------
-// HTTP-5 connection clocks: an open header block and an idle acknowledged connection.
 const H2_CLOCK_LAW_HEAD_MS: u64 = 2000u64
 
 const H2_CLOCK_LAW_IDLE_MS: u64 = 6000u64
 
 const H2_CLOCK_LAW_MS: u64 = 1000000u64
 
-// Accepts one connection, hands it to the group, and completes the SETTINGS exchange. A
-// refused handoff (a full group) shows as EOF in place of the server SETTINGS.
 fn h2_clock_law_conn(
     n: Net,
     mut listen: Listener,
@@ -481,7 +444,6 @@ fn h2_clock_law_next(mut r: ReadHalf, until: Until) -> Result[H2WireFrame, Strin
     }
 }
 
-// Sends a PING and requires its ACK as the next frame.
 fn h2_clock_law_ping(mut r: ReadHalf, mut w: WriteHalf, clock: Clock) -> Result[(), String] waits {
     let ping_data = b"clocklaw"
     if !h2_law_send(mut w, h2_law_raw_frame(6u8, 0u8, 0u32, ping_data)) {
@@ -495,7 +457,6 @@ fn h2_clock_law_ping(mut r: ReadHalf, mut w: WriteHalf, clock: Clock) -> Result[
     Ok(())
 }
 
-// One complete GET of /honest on `stream`, answered 200 "ok"; returns when its DATA ends.
 fn h2_clock_law_get(
     mut r: ReadHalf,
     mut w: WriteHalf,
@@ -521,7 +482,6 @@ fn h2_clock_law_get(
     Ok(())
 }
 
-// GOAWAY with `code`, then EOF; returns when the GOAWAY arrived.
 fn h2_clock_law_goaway(
     mut r: ReadHalf,
     clock: Clock,
@@ -539,16 +499,6 @@ fn h2_clock_law_goaway(
     }
 }
 
-/// bug: a header block that never reaches END_HEADERS, or an acknowledged connection that
-/// only sends PINGs, holds its connection, header buffer and group socket slot forever;
-/// CONTINUATION or PING pushes the deadline out; a stream does not end the idle period; or
-/// the expiry stalls the group's other connections.
-/// oracle: HTTP-5 absolute deadlines (`docs/spec/http.md`) at this law's `head_ms` and
-/// `idle_ms`, RFC 9113 §6.8 GOAWAY codes and the group's two-socket limit. The open block
-/// gets GOAWAY(PROTOCOL_ERROR) and EOF within [HEADERS + head_ms, + 1 s) despite a
-/// CONTINUATION at half time; a third connection is then admitted into the freed slot and its
-/// request completes, as does one on the waiting connection; that connection then gets
-/// GOAWAY(NO_ERROR) and EOF within [its response + idle_ms, + 1 s) despite two PINGs.
 @test
 fn front_h2_head_and_idle_clocks_reclaim_and_serve(tasks: Tasks) -> Result[(), String] waits {
     let world = h2_sim_world(tasks, 30286u64, false)
@@ -604,7 +554,6 @@ fn front_h2_head_and_idle_clocks_reclaim_and_serve(tasks: Tasks) -> Result[(), S
     let mut xw = take x_w
     let mut yr = take y_r
     let mut yw = take y_w
-    // The peer applies our table size and splits a legal field section over frames.
     let mut block: Bytes = clone(b"\x20")
     list.append(mut block, h2_law_block(b"/honest", b"localhost"))
     let opened = host.mono_ns(world.clock)
@@ -650,7 +599,6 @@ fn front_h2_head_and_idle_clocks_reclaim_and_serve(tasks: Tasks) -> Result[(), S
         0u32,
         At(world.clock, int.saturating_add(idle_end, 1000u64 * H2_CLOCK_LAW_MS)),
     )?
-    // The idle period starts when the stream retires, at or just before its last DATA arrived.
     if idled + 100u64 * H2_CLOCK_LAW_MS < idle_end
         || idled >= int.saturating_add(idle_end, 1000u64 * H2_CLOCK_LAW_MS) {
         return Error(h2_law_why(
@@ -735,15 +683,6 @@ fn front_join_drain_wakes(
     Ok(())
 }
 
-/// bug: Front writer ordering loses FIFO order across interleaved sockets, holds a lone ready
-/// frame across turns, fails to join multiple frames already queued for the same socket in
-/// the same turn, or emits Sent/Written before a joined frame's final byte is committed.
-/// oracle: (1) a lone frame leaves immediately in the same turn with 1 Send and 1 Sent;
-/// (2) interleaved same-turn frames (`A: u1`, `B: v1`, `A: u2`, `A: u3`, `B: v2`) leave in
-/// strict FIFO order and join into 1 Send on A (`u1++u2++u3`) and 1 Send on B (`v1++v2`);
-/// (3) a partial commit of `len(u1)+2` bytes emits Sent only for `u1`, and the subsequent
-/// commit finishes `u2++u3` with zero duplication or loss; (4) WriteFrame + CloseFrame joins
-/// consecutive WriteFrames in FIFO order without reordering CloseFrame ahead of them.
 @test
 fn front_flat_writer_fifo_and_same_turn_join(
     n: Net,
@@ -808,7 +747,6 @@ fn front_flat_writer_fifo_and_same_turn_join(
     map.insert(mut group.sessions, 2u64, 2u64)
     let rel = FrontRelease(auth_end: None, guarded: false, starts_frame: true)
 
-    // 1. Lone frame on idle socket A leaves immediately in the same turn (no holding).
     let lone = b"\x82\x02A0"
     if !front_writer_order(mut group, 1u64, WriteUnit(1u64, rel, clone(lone), 1000u64)) {
         return Error("failed to queue lone unit")
@@ -830,7 +768,6 @@ fn front_flat_writer_fifo_and_same_turn_join(
         return Error("lone unit left writer active after completion")
     }
 
-    // 2. Interleaved same-turn frames across sockets A and B: strict FIFO + single joined Send per socket.
     let u1 = b"\x82\x02A1"
     let u2 = b"\x82\x02A2"
     let u3 = b"\x82\x02A3"
@@ -895,7 +832,6 @@ fn front_flat_writer_fifo_and_same_turn_join(
         return Error("missing Sent receipts or leaked active_writers after interleaved join")
     }
 
-    // 3. Partial commit across joined frames: Sent fires ONLY for completed frames, zero duplication.
     let _ = channel.send(caps_tx, (1u64, list.len(u1) + 2u64))
     if !front_writer_order(mut group, 1u64, WriteUnit(1u64, rel, clone(u1), 1000u64))
         || !front_writer_order(mut group, 1u64, WriteUnit(1u64, rel, clone(u2), 1000u64))
@@ -943,7 +879,6 @@ fn front_flat_writer_fifo_and_same_turn_join(
         return Error("partial-commit suffix duplicated/dropped bytes or miscounted Sent")
     }
 
-    // 4. WriteFrame same-turn join respects CloseFrame barrier in strict FIFO order.
     let p1 = b"\x82\x02F1"
     let p2 = b"\x82\x02F2"
     let close = front_close_frame(1000u16)
@@ -987,7 +922,6 @@ fn front_flat_writer_fifo_and_same_turn_join(
     let _ = stop_front_client(mut group, 2u64)
     let _ = task.cancel_join(take net_task)
 
-    // 5. End-to-end loopback TCP FramedLaw: synchronous shared_send fast path + same-turn inbox burst.
     let mut law = framed_law(n, clock, tasks)
     let (s1, take r1_in, _w1) = framed_law_client(mut law, n)
     let (s2, take r2_in, _w2) = framed_law_client(mut law, n)

@@ -1,6 +1,5 @@
 import Foundation
 
-// The remote Swift corpus and the embedded XCTest both replay client-room-playout.json.
 struct PlayoutCase: Decodable {
     let name: String
     let arrivals: [[UInt32]]

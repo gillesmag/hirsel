@@ -1,4 +1,3 @@
-// T2 fixture. Its argument identifies the client request without a product tap.
 pub type Request: codec + send {
     stream: Bytes,
     p: u64,
@@ -25,7 +24,6 @@ pub fn entry() -> Bytes {
     )
 }
 
-// STORE v2.24 section 1.8. This hashes fixture inputs, not store-private state.
 pub fn digest(key: Bytes, args: Bytes) -> Bytes {
     let mut input: Bytes = list.new()
     list.push(mut input, 17u8)
@@ -48,7 +46,6 @@ pub fn encoded(a: Request) -> Bytes {
 }
 
 pub fn law_digest() -> bool {
-    // Python hashlib over the section 1.8 domain and two empty u32-length fields.
     let expected: Inline[
         u8,
         32,

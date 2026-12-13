@@ -1,6 +1,3 @@
-// Module runner: the place's mint tasks (RUNNER-SPEC v2.69 §12.1 "Mint tasks").
-// Each present Mint has its own seed, task, allowance and step bound, so an
-// attempt, a wire call and a keyed claim never queue behind one another.
 pub type Mint[S: send, H: shareable + inert + send, I: send, G: send]: send {
     seed: S,
     mint: fn(S, H, I) -> Result[G, Capacity],
@@ -25,8 +22,6 @@ pub opaque type MintRequest[I: send, G: send]: send {
     reply: Sender[Result[G, Fault]]
 }
 
-// What a session holds to start a granted call: the call mint's inbox and the
-// entries it may start.
 pub opaque type CallGrant[G: send]: send {
     to: Sender[MintRequest[(), G]],
     entries: Arc[triggers.Entries],
@@ -38,7 +33,6 @@ type MintWorker[S: send, H: shareable + inert + send, I: send, G: send]: send {
     inbox: Receiver[MintRequest[I, G]],
 }
 
-// One request's mint, as isolate around bound steps (FAIL-16, MEM-30).
 fn mint_once[S: send, H: shareable + inert + send, I: send, G: send](
     given: Mint[S, H, I, G],
     h: H,
@@ -78,8 +72,6 @@ fn serve_mint[S: send, H: shareable + inert + send, I: send, G: send](
     }
 }
 
-// The mint's inbox exists before the head makes H, so the serving task can
-// hold a sender while the head starts the mint task.
 type MintStart[S: send, H: shareable + inert + send, I: send, G: send]: send {
     mint: Mint[S, H, I, G],
     to: Sender[MintRequest[I, G]],
@@ -94,8 +86,6 @@ type GrantStart[G: send, H: shareable + inert + send, S: send]: send {
     watch: Option[WatchStart[G]],
 }
 
-// A watched wire's probe inbox. It exists before the head opens the Store, like a mint's
-// inbox, so the serving task holds a sender while the head starts the bind reader.
 type WatchStart[G: send]: send {
     live: StaticFn[fn(G, store.Reader, store.Snapshot, Bytes) -> bool waits],
     allowance: u64,
@@ -104,12 +94,8 @@ type WatchStart[G: send]: send {
     inbox: Receiver[std.stream_watch.Probe],
 }
 
-// Release probes the bind reader's inbox holds. Each task that holds a guard has one probe
-// outstanding at most (`std.stream_watch`), so a full inbox, which denies, needs more than
-// this many waiting on one check.
 pub const BIND_PROBE_QUEUE: u64 = 256
 
-// The bind reader's terms of `operate_bytes`: its task and its probe inbox.
 fn bind_reader_bytes[G: send](supplied: Option[Wire[G]]) -> Result[u64, Capacity] {
     let Some(w) = view supplied else {
         return Ok(0u64)
@@ -158,9 +144,6 @@ fn watch_start[G: send, H: shareable + inert + send, S: send](
     take started
 }
 
-// §3 "Watched binding": the place's bind reader. It owns one application Reader of the place's own
-// Store and the branch's `store.follow` handle, and answers each release probe from the
-// newest committed Snapshot. It keeps one G of the bind mint for `live`.
 type BindReader[G: send]: send {
     reader: store.Reader,
     head: Latest[store.Snapshot],
@@ -178,7 +161,6 @@ resource type BindReaderLease[G: send]: send {
 } drop(lease) {
     if let Some(take job) = replace(mut lease.job, None) {
         // try_send-drop-ok: one cap-1 slot per supervisor holds its only job, which the supervisor
-        // takes before it lends the next
         let _ = channel.try_send(lease.returned, take job)
     }
 }
@@ -306,7 +288,6 @@ fn grant_calls[G: send, H: shareable + inert + send, S: send](
     }
 }
 
-// A place's wire with its bind mint's inbox, for the serving start (RUNNER-SPEC v2.70).
 fn grant_binds[G: send, H: shareable + inert + send, S: send](
     starting: Option[GrantStart[G, H, S]],
     supplied: Option[Wire[G]],
@@ -330,8 +311,6 @@ fn grant_binds[G: send, H: shareable + inert + send, S: send](
     Some(BindGrant(wire: copy_wire(w), to: Some(channel.sender(m.to)), probes: take probes))
 }
 
-// The running mint tasks and the attempt mint's inbox, which the trigger
-// drive keeps.
 pub opaque type PlaceGrants[G: send] {
     attempts: Option[Sender[MintRequest[TriggerContext, G]]],
     calls: Option[CallGrant[G]],
@@ -363,8 +342,6 @@ fn start_grants[G: send, H: shareable + inert + send, S: send](
     start_read_grants(tasks, h, take starting, None)
 }
 
-// What the bind reader reads: a Reader of the place's own Store and the served branch's
-// `store.follow` handle. None for a place whose wire is not watched.
 fn watch_reading[G: send, H: shareable + inert + send, S: send](
     mut db: store.Db,
     starting: GrantStart[G, H, S],
@@ -377,8 +354,6 @@ fn watch_reading[G: send, H: shareable + inert + send, S: send](
     Ok(Some((store.reader(db)?, take head)))
 }
 
-// The mint tasks, and the bind reader when the wire is watched. Without `reading` a
-// watched wire's probe inbox is dropped here, so its binds answer `Unavailable`.
 fn start_read_grants[G: send, H: shareable + inert + send, S: send](
     tasks: Tasks,
     h: H,
@@ -427,8 +402,6 @@ fn start_read_grants[G: send, H: shareable + inert + send, S: send](
                 to: take to,
                 inbox: take inbox,
             ) = take watching
-            // `live` is the application's: it reads through an application Reader (STORE-SPEC
-            // §1.2 "Application readers").
             let serving = BindReader(
                 reader: store.app_reader(take reader),
                 head: take head,
@@ -457,8 +430,6 @@ fn start_read_grants[G: send, H: shareable + inert + send, S: send](
     )
 }
 
-// Mint tasks and a bind reader outside a place's head, for a front that owns its Db and
-// serves a watched wire. `reader` and `head` are of the Store the wire's `live` reads.
 pub fn watched_grant_task[G: send, H: shareable + inert + send, S: send](
     tasks: Tasks,
     h: H,
@@ -475,8 +446,6 @@ pub fn watched_grant_task[G: send, H: shareable + inert + send, S: send](
     )
 }
 
-// Mint tasks outside a place's head, for a session served without one (the
-// wire fixtures). `h` is whatever the mints read; a place passes its handles.
 pub fn grant_task[G: send, H: shareable + inert + send, S: send](
     tasks: Tasks,
     h: H,
@@ -499,8 +468,6 @@ pub fn grant_claims_of[G: send](running: PlaceGrants[G]) -> Option[Sender[MintRe
     }
 }
 
-// A wire with the running bind mint's inbox, for a session or HTTP front served
-// without a place's head. A minted wire requires a running bind mint.
 pub fn grant_binds_of[G: send](running: PlaceGrants[G], take w: Wire[G]) -> Option[BindGrant[G]] {
     if let Plain(_) = w.bind {
         return Some(BindGrant(wire: take w, to: None, probes: None))
@@ -517,8 +484,6 @@ pub fn grant_binds_of[G: send](running: PlaceGrants[G], take w: Wire[G]) -> Opti
     }
 }
 
-/// Returns the running attempt mint's inbox for driving granted triggers outside `operate`
-/// (for example with `run_due_triggers`). None when there is no attempt mint.
 pub fn grant_attempts_of[G: send](
     running: PlaceGrants[G],
 ) -> Option[Sender[MintRequest[TriggerContext, G]]] {
@@ -536,7 +501,6 @@ pub fn stop_grants[G: send](take running: Option[PlaceGrants[G]]) -> () waits {
     }
 }
 
-// Ask a mint task for one G. A mint task that is gone is Failed(Gone).
 fn ask_mint[I: send, G: send](
     to: Sender[MintRequest[I, G]],
     take input: I,
@@ -551,8 +515,6 @@ fn ask_mint[I: send, G: send](
     }
 }
 
-// Where a granted run takes its G: given, or asked of the call or attempt mint
-// task (RUNNER-SPEC v2.69).
 type JobGrant[
     G: send,
 ]: send =
@@ -580,7 +542,6 @@ type Job[G: send, A, R]: send {
     reply_max: u64,
 }
 
-// The granted adapter, the body of the task `start` spawns under `bytes n`.
 fn adapt_granted[G: send, A, R](take j: Job[G, A, R]) -> Outcome waits {
     let allowance = j.steps
     let ran = bound steps allowance {
@@ -685,7 +646,6 @@ fn call_mint_of[G: send](grant: CallGrant[G]) -> Sender[MintRequest[(), G]] {
     channel.sender(grant.to)
 }
 
-// The head's terms for its mint tasks and the operate terms for their inboxes.
 fn mint_task_bytes[S: send, H: shareable + inert + send, I: send, G: send](
     m: Mint[S, H, I, G],
 ) -> Result[u64, Capacity] {
@@ -729,9 +689,6 @@ fn registered_grant_bytes[G: send, H: shareable + inert + send, S: send](
     Ok(total)
 }
 
-// A minted wire needs a bind mint, a trigger config that
-// lists a granted entry needs an attempt mint, and every call-list element names
-// a registered granted entry.
 fn check_grant_lists[G: send, H: shareable + inert + send, S: send](
     made: Shape[G],
     given: Option[Grants[G, H, S]],
@@ -814,11 +771,9 @@ fn registers_granted[G: send](t: Template[G], path: Bytes, schema: Bytes) -> boo
     false
 }
 
-// Authority for calls from a granted trigger attempt.
 pub opaque type TriggerContext: send {
     attempt: triggers.Attempt,
     to: Sender[HeadInput],
-    // The head's sink and the attempt's `trigger.fire` context.
     t: Option[Telemetry],
     at: std.telemetry.Context
 }
@@ -831,8 +786,6 @@ pub fn trigger_attempt(ctx: TriggerContext) -> triggers.Attempt {
     ctx.attempt
 }
 
-/// The scope of a granted trigger attempt: the head's sink and the attempt's `trigger.fire`
-/// context. The body's `std.telemetry.event` and `count` calls go through it.
 pub fn trigger_scope(ctx: TriggerContext) -> Option[std.telemetry.Scope] {
     let sink = ctx.t?
     Some(std.telemetry.scope(sink, Some(ctx.at)))
@@ -885,7 +838,6 @@ fn watch_granted[J: send](take watched: WatchedJob[J]) -> Outcome waits {
         Triggered(note) => {
             let _ = channel.send(note.to, TriggerDone(note.attempt, take finished))
         },
-        // The waiter's channel holds this note and the cut's.
         HttpGrant(to) => {
             // try_send-drop-ok: the waiter's channel holds this note and the cut's
             let _ = channel.try_send(

@@ -10,9 +10,7 @@ pub opaque resource type HttpReadAccess: send {
     frame_limit: u64,
     read_bytes: u64,
     err: Stderr,
-    // The Store whose main branch the publisher serves; it makes every Hirsel-Position (B-13).
     held: store.StoreId,
-    // The generation whose plans this endpoint's reads render, for a Place front's state.
     plan: Option[u64],
 } drop(access) {
     let _ = try_input(access.publisher, Drained)
@@ -46,7 +44,6 @@ fn http_reads_store(reads: Option[HttpReadAccess]) -> Option[store.StoreId] {
 
 const HTTP_POSITION_BYTES: u64 = 28
 
-/// B-13: unpadded base64url of store hi, store lo, branch and version, little-endian.
 fn http_position(held: store.StoreId, version: u64) -> String {
     let mut raw: Bytes = list.with_capacity(HTTP_POSITION_BYTES)
     std.codec.put_u64(mut raw, held.hi)
@@ -115,8 +112,6 @@ fn http_decimal_ms(text: Bytes) -> bool {
     true
 }
 
-/// B-13: the version a read must reach. `primary`, `stale=<ms>` and an absent header put no
-/// bound on the holder; `at-least=<p>[,<p>]…` bounds it by the highest position of this store.
 fn http_freshness(req: std.http.Request, held: Option[store.StoreId]) -> Result[u64, ()] {
     let Some(value) = std.http.field(req, b"hirsel-freshness") else {
         return Ok(0u64)
@@ -155,7 +150,6 @@ fn http_freshness(req: std.http.Request, held: Option[store.StoreId]) -> Result[
     Ok(limit)
 }
 
-/// B-9: a Last-Event-ID that is a position of this store is a bookmark; anything else is ignored.
 fn http_last_event(req: std.http.Request, held: Option[store.StoreId]) -> u64 {
     let Some(value) = std.http.field(req, b"last-event-id") else {
         return 0u64
@@ -361,8 +355,6 @@ fn http_join(
     Ok(())
 }
 
-// The request allowance `budget` holds the subscription's input record and its staged frames.
-// The view it holds while it lives is charged to `place.subscription_read_bytes`.
 fn http_subscription_input(
     take caller: Caller,
     take key: Bytes,
@@ -544,7 +536,6 @@ fn http_read_reply(
     at_least: u64,
 ) -> Result[std.http.Response, std.http.HandlerError] {
     match take answer {
-        // The holder cannot reach a bound above its own position: a Reset (RUNNER-SPEC §16.3 R5).
         Ok(HttpBatch(version, _)) if version < at_least => http_reset_reply(retry_s),
         Ok(HttpEnded(version, _)) if version < at_least => http_reset_reply(retry_s),
         Ok(HttpBatch(version, take groups)) if groups[0u64].complete => {
@@ -582,7 +573,6 @@ fn http_read_limit_applies(kind: Kind, mode: Mode) -> bool noalloc {
     kind == Query && (mode == Read || mode == Subscribe) || kind == Event && mode == Subscribe
 }
 
-// Both projections use these members. B-9 encodes byte counts as JSON integers.
 fn http_read_limit_json(over: ReadOver, schema: bool) -> String {
     let fields = [
         ("refused", ReadLimitTag("subscription_read_bytes")),
@@ -645,7 +635,6 @@ fn http_over_reply(over: ReadOver) -> Result[std.http.Response, std.http.Handler
     http_reply(HTTP_READ_LIMIT_STATUS, http_read_limit_json(over, false), false, None, false)
 }
 
-// One line per refusal. It names the route, never row content.
 fn http_over_log(err: Stderr, path: Bytes, over: ReadOver) waits {
     let mut line = string.from("place: subscription ")
     match string.from_utf8(clone(path)) {
@@ -688,7 +677,6 @@ type HttpStreamSeed: codec + send {
     arg: Bytes,
     budget: u64,
     expires_at_ms: Option[u64],
-    // B-9: the version the first complete group must reach (freshness and Last-Event-ID).
     at_least: u64
 }
 
@@ -724,7 +712,6 @@ type HttpStreamSite: send {
     inbox_size: u64,
     routes: Arc[HttpRoutes],
     held: store.StoreId,
-    // The generation whose plans `routes` holds.
     plan: Option[u64],
 }
 
@@ -793,7 +780,6 @@ fn http_routes_have_subscriptions(plans: HttpRoutes) -> bool noalloc {
     false
 }
 
-/// Serves the generated routes and promotes subscriptions into the configured stream slots.
 pub fn http_serve[A: send](
     take front: http_front.Front,
     clock: Clock,
@@ -1150,7 +1136,6 @@ fn http_stream_loop(
             FromRunner(take notice) if option.is_none(ending) => {
                 if let Some(take frame) = http_frame(take notice) {
                     match take frame {
-                        // The holder cannot reach the bookmark: a Reset (RUNNER-SPEC §16.3 R5).
                         HttpBatch(at, _) if lease == None && at < at_least => {
                             ending = Some((end_at, EndWithFrame(HttpReset(at))))
                         },
@@ -1316,7 +1301,6 @@ fn http_stream_loop(
                     ) {
                         return stream_close_cause(cause, PeerLost)
                     }
-                    // After the final event, close the chunked message under the same deadline.
                     ending = Some((until, EndNormally))
                 },
                 _ => {
@@ -1344,7 +1328,6 @@ fn http_stream_loop(
                     payload: take payload,
                     ..,
                 ) = list.remove(mut batches[0u64].groups, 0u64)
-                // The update owns one credit and its list storage through the last group.
                 let charge = if list.len(batches[0u64].groups) == 0u64 {
                     let packet = list.remove(mut batches, 0u64)
                     packet.charge

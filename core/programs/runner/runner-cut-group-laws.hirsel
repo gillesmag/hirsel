@@ -1,13 +1,3 @@
-// G-124 Slice S4 (§5.4) red-first laws for `runner-cut-group.hirsel`:
-// 1. Token-conservation oracle: two members exchange messages during a cut; sum of
-//    member cut states plus `inflight` equals the conserved total (plus K=1, bounds,
-//    concurrent Busy, Hub-of-Hubs, and G-134 recording).
-// 2. Uninstrumented member -> `Uninstrumented` and no member's epoch row stays open;
-//    phase-1 & phase-2 deadlines -> `Abandoned` and the next epoch succeeds; member
-//    `resolve_cut` refusal -> `Member(key, refusal)`.
-// 3. Receive rule: an `Epoched{e}` message reaching a member before its local cut is
-//    NOT in that member's cut state, and is applied after the cut without entering inflight.
-
 const CUT_LAW_BALANCE_TABLE: String = "balances"
 
 fn cut_law_owner_db(c: Clock, r: Random) -> Result[store.Db, store.Error] waits {
@@ -157,8 +147,6 @@ fn cut_law_stub_cut_id(key: Bytes, version: u64) -> places.CutId {
     )
 }
 
-// A stand-in sub-hub answer: a recorded nested cut relabelled with the parent's wave,
-// since every nested `MultiCut` names its parent's epoch (§9.1).
 fn cut_law_rewave(cut: MultiCut, epoch: CutEpoch) -> MultiCut {
     let mut out = clone(cut)
     out.epoch = epoch
@@ -189,10 +177,6 @@ fn cut_law_deliver_credit(
     Ok(())
 }
 
-// Law 1 (§5.4 S4): Two members exchange messages during a cut; sum of member cut
-// states plus `inflight` equals the conserved total (token-conservation oracle).
-// Also verifies phase-2 `Target` retry, K=1 zero-marker path, bounds (`TooMany`),
-// Wire 8-byte LE envelope, and G-134 recording fail-closed.
 @test
 fn cut_group_token_conservation_during_exchange(r: Random) -> Result[(), store.Error] waits {
     let (c, take hand) = provide.clock(1000000u64, 1000000u64)
@@ -210,11 +194,9 @@ fn cut_group_token_conservation_during_exchange(r: Random) -> Result[(), store.E
     list.push(mut out_b, b"A")
     let mut member_b = cut_law_member(c, r, b"B", 100u64, take in_b, take out_b)?
 
-    // FIFO queues A -> B and B -> A.
     let mut q_ab: List[CutLawWireItem] = list.new()
     let mut q_ba: List[CutLawWireItem] = list.new()
 
-    // Pre-cut sends in both directions: A sends 30 to B, B sends 15 to A.
     let _ = cut_law_adjust_balance(mut member_a.db, 30u64, false)?
     let msg_a1 = result.unwrap(cut_member_send(member_a, cut_law_encode_amount(30u64)))
     assert(cut_epoch_is_none(msg_a1.cut_epoch))
@@ -246,7 +228,6 @@ fn cut_group_token_conservation_during_exchange(r: Random) -> Result[(), store.E
             match view op {
                 CutMemberAbandon(_, _) => Ok(SlotAbandonAck),
                 CutMemberCall(key, req, _budget_ms) => if key == b"A" {
-                    // Step 1: A takes local cut at balance=70, emits Marker(1) on A->B.
                     let prog_a = cut_member_handle_request(
                         mut member_a,
                         req,
@@ -261,13 +242,11 @@ fn cut_group_token_conservation_during_exchange(r: Random) -> Result[(), store.E
                             _ => false,
                         },
                     )
-                    // A sends a post-cut transfer of 10 (stamped cut_epoch=1) on A->B.
                     let _ = result.unwrap(cut_law_adjust_balance(mut member_a.db, 10u64, false))
                     let post = cut_member_send(member_a, cut_law_encode_amount(10u64))?
                     assert(cut_epoch_same(post.cut_epoch, req.epoch))
                     list.push(mut q_ab, WireApp(take post))
 
-                    // Step 2: B takes local cut at balance=85, emits Marker(1) on B->A.
                     let prog_b = cut_member_handle_request(
                         mut member_b,
                         req,
@@ -283,7 +262,6 @@ fn cut_group_token_conservation_during_exchange(r: Random) -> Result[(), store.E
                         },
                     )
 
-                    // Step 3: Drain A->B into B (pre-cut 30 recorded, Marker(1) closes A->B, post-cut 10 not recorded).
                     let ab_items = replace(mut q_ab, list.new())
                     for take item in take ab_items {
                         match take item {
@@ -312,7 +290,6 @@ fn cut_group_token_conservation_during_exchange(r: Random) -> Result[(), store.E
                         }
                     }
 
-                    // Step 4: Drain B->A into A (pre-cut 15 recorded, Marker(1) closes B->A).
                     let ba_items = replace(mut q_ba, list.new())
                     for take item in take ba_items {
                         match take item {
@@ -342,7 +319,6 @@ fn cut_group_token_conservation_during_exchange(r: Random) -> Result[(), store.E
                     }
                     Ok(SlotLeaf(option.unwrap(replace(mut shard_a, None))))
                 } else {
-                    // B already completed during the exchange; requesting CutRequest(1) again is idempotent.
                     let ready = cut_member_handle_request(
                         mut member_b,
                         req,
@@ -385,7 +361,6 @@ fn cut_group_token_conservation_during_exchange(r: Random) -> Result[(), store.E
     assert(cut.roster_digest == cut_roster_digest(roster))
     assert(list.len(cut.members) == 2u64)
 
-    // Token-conservation oracle: cut_state(A) + cut_state(B) + inflight == 200.
     let snap_a = clone(option.unwrap(map.get(member_a.cut_snapshots, cut.epoch)))
     let snap_b = clone(option.unwrap(map.get(member_b.cut_snapshots, cut.epoch)))
     let bal_a = cut_law_balance_at(mut member_a.db, take snap_a)?
@@ -396,14 +371,12 @@ fn cut_group_token_conservation_during_exchange(r: Random) -> Result[(), store.E
     assert(inflight == 45u64)
     assert(bal_a + bal_b + inflight == 200u64)
 
-    // Live post-cut balances also conserve 200 (A=75, B=125).
     let live_a = cut_law_balance_live(mut member_a.db)?
     let live_b = cut_law_balance_live(mut member_b.db)?
     assert(live_a == 75u64)
     assert(live_b == 125u64)
     assert(live_a + live_b == 200u64)
 
-    // Installed row persisted in owner reserved table; no open rows anywhere.
     let Some(installed) = cut_owner_installed(mut owner_db, cut.epoch)? else {
         fail("cut law 1: installed MultiCut row missing")
     }
@@ -417,7 +390,6 @@ fn cut_group_token_conservation_during_exchange(r: Random) -> Result[(), store.E
     assert(option.is_none(option.unwrap(cut_member_row(member_a)?).open))
     assert(option.is_none(option.unwrap(cut_member_row(member_b)?).open))
 
-    // Verify K=0 and K=65 return TooMany, and G-134 recording on cut_group_with returns Unavailable.
     let empty_roster: List[Bytes] = list.new()
     assert(
         match cut_group_with(
@@ -494,7 +466,6 @@ fn cut_group_token_conservation_during_exchange(r: Random) -> Result[(), store.E
         },
     )
 
-    // K=1 single-member cut needs zero markers.
     let mut solo = cut_law_member(c, r, b"S", 42u64, list.new(), list.new())?
     let mut solo_roster: List[Bytes] = list.new()
     list.push(mut solo_roster, b"S")
@@ -541,8 +512,6 @@ fn cut_group_token_conservation_during_exchange(r: Random) -> Result[(), store.E
     assert(solo_cut.epoch.counter == 2u64)
     assert(list.len(solo_cut.members) == 1u64)
 
-    // Hub-of-Hubs: nested SubHubCut within depth <= 4 and leaves <= 64 succeeds;
-    // exceeding depth > 4 returns TooMany.
     let mut sub_hub_roster: List[Bytes] = list.new()
     list.push(mut sub_hub_roster, b"sub-hub")
     let sub_at = store.Position(store: store.identity(solo.db), branch: 0u32, version: 1u64)
@@ -630,7 +599,6 @@ fn cut_group_token_conservation_during_exchange(r: Random) -> Result[(), store.E
         },
     )
 
-    // Concurrent cut while an epoch is open -> Busy.
     let owner_state_tbl = store.table(
         mut owner_db,
         CUT_GROUP_OWNER_STATE_TABLE,
@@ -690,9 +658,6 @@ fn cut_group_token_conservation_during_exchange(r: Random) -> Result[(), store.E
     Ok(())
 }
 
-// Law 2 (§5.4 S4): An uninstrumented member -> `Uninstrumented` and no member's epoch
-// row stays open; a deadline yields `Abandoned` and the next epoch succeeds; a member
-// `resolve_cut` refusal yields `Member(key, refusal)` and abandons cleanly.
 @test
 fn cut_group_uninstrumented_and_abandoned_recovery(r: Random) -> Result[(), store.Error] waits {
     let (c, take hand) = provide.clock(1000000u64, 1000000u64)
@@ -703,8 +668,6 @@ fn cut_group_uninstrumented_and_abandoned_recovery(r: Random) -> Result[(), stor
     list.push(mut in_a, b"U")
     let mut member_a = cut_law_member(c, r, b"A", 10u64, take in_a, list.new())?
 
-    // Part A: Uninstrumented member U answers Denied -> Uninstrumented(b"U"),
-    // and A's open epoch row MUST be cleared by abandonment.
     let mut roster_u: List[Bytes] = list.new()
     list.push(mut roster_u, b"A")
     list.push(mut roster_u, b"U")
@@ -750,16 +713,13 @@ fn cut_group_uninstrumented_and_abandoned_recovery(r: Random) -> Result[(), stor
             _ => false,
         },
     )
-    // Neither A nor owner may have an open epoch row.
     assert(option.is_none(option.unwrap(cut_member_row(member_a)?).open))
     assert(option.is_none(option.unwrap(cut_owner_row(mut owner_db)?).open))
     let first = cut_law_epoch(owner_db, 1u64)
     assert(option.is_none(cut_owner_installed(mut owner_db, first)?))
-    // Abandonment is idempotent.
     cut_member_abandon(mut member_a, first)?
     assert(option.is_none(option.unwrap(cut_member_row(member_a)?).open))
 
-    // Part B: Marker deadline expires -> Abandoned(2), all open rows cleared, next epoch (3) succeeds.
     let mut member_b = cut_law_member(c, r, b"B", 20u64, list.new(), list.new())?
     let mut member_a2 = cut_law_member(c, r, b"A2", 10u64, list.new(), list.new())?
     let mut roster_ab: List[Bytes] = list.new()
@@ -814,7 +774,6 @@ fn cut_group_uninstrumented_and_abandoned_recovery(r: Random) -> Result[(), stor
     assert(option.is_none(option.unwrap(cut_owner_row(mut owner_db)?).open))
     assert(option.is_none(option.unwrap(cut_member_row(member_a2)?).open))
 
-    // Next epoch (epoch 3) succeeds cleanly.
     let next_ok = cut_group_with(
         mut owner_db,
         c,
@@ -856,8 +815,6 @@ fn cut_group_uninstrumented_and_abandoned_recovery(r: Random) -> Result[(), stor
     assert(sealed.epoch.counter == 3u64)
     assert(list.len(sealed.members) == 2u64)
 
-    // Part C: Phase-2 resolve_cut refusal -> Member(b"B", SourceMissing), and
-    // phase-2 Target miss past resolution deadline -> Abandoned(5).
     let member_fail = cut_group_with(
         mut owner_db,
         c,
@@ -950,9 +907,6 @@ fn cut_group_uninstrumented_and_abandoned_recovery(r: Random) -> Result[(), stor
     Ok(())
 }
 
-// Law 3 (§5.4 S4): Receive rule — an `Epoched{e}` message reaching a member before
-// its local cut forces the local cut BEFORE delivery so the post-cut message is NOT
-// in that member's cut state and NOT in `inflight`, while still conserving total tokens.
 @test
 fn cut_group_receive_rule_excludes_post_cut_message(r: Random) -> Result[(), store.Error] waits {
     let (c, take _hand) = provide.clock(1000000u64, 1000000u64)
@@ -987,7 +941,6 @@ fn cut_group_receive_rule_excludes_post_cut_message(r: Random) -> Result[(), sto
             match view op {
                 CutMemberAbandon(_, _) => Ok(SlotAbandonAck),
                 CutMemberCall(key, req, _budget) => if key == b"A" {
-                    // 1. A receives CutRequest(1) and takes its local cut at balance=100.
                     let prog_a = cut_member_handle_request(
                         mut member_a,
                         req,
@@ -999,14 +952,10 @@ fn cut_group_receive_rule_excludes_post_cut_message(r: Random) -> Result[(), sto
                             _ => false,
                         },
                     )
-                    // 2. After its local cut, A deducts 40 and sends Epoched{cut_epoch: 1, body: 40}.
                     let _ = result.unwrap(cut_law_adjust_balance(mut member_a.db, 40u64, false))
                     let post_msg = cut_member_send(member_a, cut_law_encode_amount(40u64))?
                     assert(cut_epoch_same(post_msg.cut_epoch, req.epoch))
 
-                    // 3. CRITICAL: Epoched{1, 40} arrives at B BEFORE B has received CutRequest(1) or any marker!
-                    // Receive rule MUST force B's local cut at balance=50 BEFORE applying +40,
-                    // AND count channel A->B as marked (not recorded in inflight).
                     let early_done = cut_member_on_epoched(
                         mut member_b,
                         b"A",
@@ -1018,7 +967,6 @@ fn cut_group_receive_rule_excludes_post_cut_message(r: Random) -> Result[(), sto
                         cut_law_deliver_credit,
                     )?
                     assert(option.is_some(early_done))
-                    // Deliver B's marker to A so A completes phase 1.
                     let marks = replace(mut b_markers_to_a, list.new())
                     for take m in take marks {
                         let done_a = cut_member_on_marker(
@@ -1032,7 +980,6 @@ fn cut_group_receive_rule_excludes_post_cut_message(r: Random) -> Result[(), sto
                     }
                     Ok(SlotLeaf(option.unwrap(replace(mut shard_a, None))))
                 } else {
-                    // 4. CutRequest(1) arrives at B AFTER B already cut via receive rule.
                     Ok(cut_slot_answer(
                         mut member_b,
                         SlotCut(clone(req)),
@@ -1056,18 +1003,15 @@ fn cut_group_receive_rule_excludes_post_cut_message(r: Random) -> Result[(), sto
         Error(_) => fail("cut law 3: receive-rule cut failed"),
     }
 
-    // B's cut snapshot at p_B MUST still be 50 (the post-cut Epoched{1} message of 40 is NOT in B's cut state).
     let snap_a = clone(option.unwrap(map.get(member_a.cut_snapshots, cut.epoch)))
     let snap_b = clone(option.unwrap(map.get(member_b.cut_snapshots, cut.epoch)))
     let cut_a = cut_law_balance_at(mut member_a.db, take snap_a)?
     let cut_b = cut_law_balance_at(mut member_b.db, take snap_b)?
     assert(cut_a == 100u64)
     assert(cut_b == 50u64)
-    // Post-cut message is NOT recorded in inflight.
     assert(cut_law_inflight_sum(cut.members) == 0u64)
     assert(cut_a + cut_b + cut_law_inflight_sum(cut.members) == 150u64)
 
-    // Live state AFTER the cut MUST reflect the delivered 40-token transfer (A=60, B=90).
     let live_a = cut_law_balance_live(mut member_a.db)?
     let live_b = cut_law_balance_live(mut member_b.db)?
     assert(live_a == 60u64)

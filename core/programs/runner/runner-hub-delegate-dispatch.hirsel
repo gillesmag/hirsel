@@ -5,8 +5,6 @@ type HubDelegateTurn: send {
     answer: Sender[Result[places.DelegateReply, places.HubError]],
 }
 
-// The manager and the built-in share the same Catalog stream and serialize a template
-// admission through its corresponding Head decision. No class authority goes to the child.
 fn serve_delegated_turn(up: HubUpstream, take turn: HubDelegateTurn) -> bool waits {
     let c = view turn.control
     if let Error(take why) = hub_control_open(c) {

@@ -141,7 +141,6 @@ export async function realRecoveryLaws(runtime, compiler, executable, sdk, only)
   const {bind, want, kind, identity} = await import(pathToFileURL(join(sdk, 'entries.js')));
   const tests = {
     async ordered_chunked_recovery(h) {
-      // Four length bytes precede the Bytes value in the immutable encoded argument.
       const bytes = Uint8Array.from({length: 4 * 1024 * 1024 - 4}, (_, i) => (i ^ (i >>> 13)) & 255);
       for (const cut of ['before-final', 'after-commit']) {
         const lost = Promise.withResolvers(), pieces = [];
@@ -363,8 +362,6 @@ export async function realRecoveryLaws(runtime, compiler, executable, sdk, only)
       assert.deepEqual(recorded, [key, key]);
       await h.checkEffects([1, 0, 0]);
     },
-    // Only a stored (transact) call consumes its position: the compute and granted calls
-    // use their separate raw stream. Its p0 stays free. The next bump consumes ordered p1.
     async positions_move_only_on_stored_calls(h) {
       const calls = [];
       const a = await h.client('mixed', {
@@ -380,8 +377,6 @@ export async function realRecoveryLaws(runtime, compiler, executable, sdk, only)
         ['StreamStart', raw, 0n, 2], ['NumberedStart', ordered, 1n, 0]]);
       await h.checkEffects([1, 1, 0]);
     },
-    // A granted body may have run once its Call was delivered, and nothing is stored to
-    // dedup a re-send, so a lost attempt ends LocallyUnknown and is never sent again.
     async granted_lost_attempt_is_not_resent(h) {
       const calls = [];
       let dropped = false;
@@ -409,9 +404,6 @@ export async function realRecoveryLaws(runtime, compiler, executable, sdk, only)
         ['NumberedStart', ordered, 1n, 0]]);
       await h.checkEffects([1, 1, 0]);
     },
-    // Q1 (CLIENT-SPEC §6). Bug: an intent submitted with no connection is lost when its process
-    // ends, runs twice when its reply is lost, or overtakes an earlier intent of its queue.
-    // Oracle: the Place's own effect counters and the submission order.
     async queue_exactly_once_in_order(h) {
       const offline = Promise.withResolvers();
       const a = await h.client('queue', {watch: state => { if (state === 'Backoff') offline.resolve(); }});
@@ -428,7 +420,6 @@ export async function realRecoveryLaws(runtime, compiler, executable, sdk, only)
       const fates = [], complete = Promise.withResolvers();
       await h.client('queue', {
         ready: false,
-        // The first reply is lost with its connection, so the head of one queue is sent again.
         socket: (url, protocol) => {
           const socket = observedSocket(Frame, undefined, (frame, deliver, owners) => {
             if (!dropped && outcomes(frame, owners).length) { dropped = true; socket.close(); }
@@ -519,13 +510,10 @@ export async function realRecoveryLaws(runtime, compiler, executable, sdk, only)
       assert.equal(recovered.every(outcome => outcome.tag === 'Returned'), true);
       await h.checkEffects([20, 20, 0]);
     },
-    // Bug: an Observe handle on one session can act for, or see into, a Drive session bound with
-    // another credential. Oracle: the Drive's own answer, and the Place's effect counters.
     async observe_beside_a_drive_call(h) {
       const a = await h.client('observed', {tap: {capture: 'payload'}});
       const observe = a.tap.observe({entries: [want[0]], fields: ['state', 'pending']});
       const before = observe.read({read: 'state'});
-      // The Drive is a second process with its own session, bound by the credential only it holds.
       const driven = exec(compiler, ['call', executable, '--url', h.ws(), '--set', 'place.n_place=1048576',
         '--credential-env', 'HIRSEL_DRIVE_CREDENTIAL', '--', 'runner/recovery_double', '--value', '21'],
         {env: {...process.env, HIRSEL_DRIVE_CREDENTIAL: Buffer.from('drive').toString('hex')}});
@@ -624,8 +612,6 @@ export async function realRecoveryLaws(runtime, compiler, executable, sdk, only)
       const fault = faultAfterCommit('503');
       const retry = Promise.withResolvers();
       const disconnected = Promise.withResolvers();
-      // Hold the retry timer across the Place restart. Explicit reconnect
-      // will replay the pending POST on the new transport.
       const clock = {
         now: Date.now,
         random: () => 0.5,

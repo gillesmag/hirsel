@@ -127,8 +127,6 @@ fn size_product(path: String, count: u64, bytes_each: u64) -> Result[u64, SizeEr
     Ok(total)
 }
 
-// Each row owns its local bytes and the parent charges of its children. The
-// row's multiplicity replicates one whole funded envelope under its parent.
 pub type SizeDebit: codec + send {
     path: String,
     parent: Option[u64],
@@ -354,8 +352,6 @@ type SizeSurplusResult {
     free: u64,
 }
 
-// Pools follow the canonical declaration order of the tree. The proposal
-// callback prices a larger logical grant using the owning subsystem.
 fn distribute_size_surplus(
     mut debits: List[SizeDebit],
     pools: List[SizePool],

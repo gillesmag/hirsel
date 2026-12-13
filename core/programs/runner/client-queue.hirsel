@@ -1,6 +1,3 @@
-// Claimed work (RUNNER-SPEC §12.6). A client names the queue family it serves by the
-// family's two registered entries: its ready view and its take entry, both keyed by the
-// queue's Bytes key.
 pub opaque type Serving[T, E] {
     ready: Subscription[()],
     take_entry: Callee[Bytes, Result[Option[T], E]],
@@ -12,8 +9,6 @@ pub type ClaimError[
     E,
 ] = Link(CallError) | Entry(E) | Faulted(runner.Fault) | Turned(runner.Refusal) | Unanswered
 
-/// Subscribes to the family's ready view for queue `key`. `call_ms` is the deadline of
-/// each take call `claim` makes.
 pub fn serve[T: codec, E: codec](
     mut c: Client,
     ready: ViewEntry[Bytes, ()],
@@ -30,11 +25,8 @@ pub fn leave[T, E](mut c: Client, take s: Serving[T, E]) -> () waits {
     unsubscribe(mut c, s.ready)
 }
 
-/// Waits up to `within_ms` for an item of the served queue and takes it. None when the
-/// time passes with nothing taken. It calls the take entry only while the ready view's
-/// image shows a slot, and otherwise waits in `changed`; no timer polls the Place.
-/// `Unanswered` means a take call was abandoned: if it committed, the item stays leased
-/// to this Caller until its lease expires.
+/// Waits up to `within_ms` for an item; `Unanswered` means a take call was abandoned
+/// and any committed lease remains held by this Caller until expiry.
 pub fn claim[T: codec, E: codec](
     mut c: Client,
     s: Serving[T, E],

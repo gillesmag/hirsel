@@ -83,13 +83,6 @@ fn test_subs_reset_keeps_diff(c: Clock, r: Random) -> Result[(), ()] waits {
     }
 }
 
-// L22 (RUNNER-SPEC v2.12, subscribe_order): a Subscribe runs at the version of the last
-// Released taken before it in PubIn's order, and each later Release reaches it in a round.
-// The publisher's own loop drains one inbox filled in that order: Joined, c1's Release, the
-// Subscribe, c2's Release, a Release outside the sub's reads, Halt. Sub 1's initial result
-// holds c1 (row 1 = 1, row 2 = 0) at c1's version. The two later Releases are queued
-// together, so G1 coalesces them (v2.23): c2 (row 2 = 7) follows in one round at the newest
-// version.
 pub fn law_subscribe_order(c: Clock, r: Random) -> bool waits {
     let mut db = result
         .unwrap(store.memory(
@@ -211,13 +204,6 @@ pub fn law_subscribe_order(c: Clock, r: Random) -> bool waits {
     n == 2u64
 }
 
-// L25 (RUNNER-SPEC v2.14, retired_without_waiting): a marked session's end waits on nothing,
-// and after the next message the publisher takes, Released or not, that session's
-// subscriptions, Joiner (its ledger and mark) and waiting replies are gone; a live session is
-// unchanged by every sweep. The oracle is the state itself, in place of §8's retained-bytes
-// figure: a closed event channel for the publisher's Joiner, the
-// Board's subs and the waiting list for the sweep, and the Drained messages on PubIn for the
-// session's end.
 pub fn law_retired_without_waiting(c: Clock, r: Random, tasks: Tasks) -> bool waits {
     retired_at_publisher(c, r, tasks, true)
         && retired_at_publisher(c, r, tasks, false)
@@ -228,14 +214,10 @@ pub fn law_retired_without_waiting(c: Clock, r: Random, tasks: Tasks) -> bool wa
         && retired_session(c, r, tasks, 3u64)
 }
 
-// A session joins the publisher and is told its id (0 if it could not): a sync point that is
-// not a Released, since the publisher has taken every message sent before it.
 fn join_as(to: PublisherPost, take ev: WirePort, take mark: Option[Receiver[()]]) -> u64 waits {
     join_with(to, take ev, take mark, None)
 }
 
-// A and B share the serving inbox. Hold A's events as the serving task would
-// hold unread row mail, and take B's after every release to prevent coalescing.
 @test
 fn publisher_join_row_slots(c: Clock, r: Random, tasks: Tasks) -> Result[(), String] waits {
     let mut db = result
@@ -425,8 +407,6 @@ fn slot_law_content(take publication: Update) -> Result[Owe, String] {
     }
 }
 
-// Takes every event `from` holds: each Content's version, and whether any names `sub`.
-// True if the channel is then closed, false if it is only empty.
 fn drain_content(
     from: Receiver[WireEvent],
     mut versions: List[u64],
@@ -455,12 +435,6 @@ fn drain_content(
     }
 }
 
-// The publisher, as a task. Marked sessions L and M and an unmarked filler F join; L and M
-// subscribe sub 1, and both take c1's round. M's mark then closes in a quiet place, and the
-// next message is M's wake (woken) or, with the wake dropped, F's Unsubscribe followed by M's
-// queued Subscribe of sub 2. After that and a Joined, with no Released between, M's event
-// channel holds its two contents and is closed (its Joiner is gone), and sub 2 registered
-// nothing. Then c2's round reaches L.
 fn retired_at_publisher(c: Clock, r: Random, tasks: Tasks, woken: bool) -> bool waits {
     let mut db = result
         .unwrap(store.memory(
@@ -532,7 +506,6 @@ fn retired_at_publisher(c: Clock, r: Random, tasks: Tasks, woken: bool) -> bool 
     }
     let (g_to, g_from): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
     let g = join_as(to, wire_port(take g_to), None)
-    // M ends: its mark's only Sender goes. Nothing is Released until M's channel is read.
     m_keep = None
     let mut quiet: List[PubIn] = list.new()
     if woken {
@@ -587,9 +560,6 @@ fn retired_at_publisher(c: Clock, r: Random, tasks: Tasks, woken: bool) -> bool 
         && option.is_none(m_keep)
 }
 
-// The sweep's own state: session 2's mark is closed, session 1's is open. One sweep and the
-// retry pass leave session 1's sub and Joiner, and remove session 2's two subs, its Joiner
-// (with its waiting Ended and its mark) and its waiting Told.
 fn retired_state(c: Clock, r: Random) -> bool waits {
     let mut db = result
         .unwrap(store.memory(
@@ -719,14 +689,6 @@ fn is_ended(take d: Down, sub: u32) -> bool {
     }
 }
 
-// The session's end. A WebSocket session (unmarked, RUNNER-SPEC §3) on a mailbox of 2, with
-// this law as its publisher, joins and subscribes sub 1; its join's taken register is live
-// while it lives. It ends (0) normally on an empty PubIn, (1) normally on a full one, (2) by a
-// fault, or (3) by cancellation. Its end waits on nothing: this law never reads PubIn before
-// the join returns, and the join lease's drop retires the register in each. (1) also holds
-// v2.12 item 3: on the full
-// PubIn, a Subscribe of sub 4 is answered Ended(4, Refused(Overloaded)), and an Unsubscribe of
-// sub 1 is applied at the owner, which drops sub 1's rows from later content.
 fn fixture_generations(g: u64) -> List[(u32, u64)] {
     let mut stamps: List[(u32, u64)] = list.new()
     list.push(mut stamps, (1u32, 1u64))
@@ -734,8 +696,6 @@ fn fixture_generations(g: u64) -> List[(u32, u64)] {
     stamps
 }
 
-// This unit driver feeds the production wire service, including its finish path.
-// It owns no public client transport. The existing publisher tests exercise marks.
 type RetiredOwner: send {
     service: Service[WireSession[()]],
     places: Registry[(), Qh],
@@ -762,7 +722,6 @@ fn retired_owner(take seed: RetiredOwner) -> Result[(), ()] waits {
         }
         let WireEvent(e: take input_event) = take message
         let input = match take input_event {
-            // As the real owner does, a Subscribe is planned against the Registry and stepped prepared.
             Input(
                 Subscribe(sub, wire_slot, take arg, take resume, _, _),
                 _,
@@ -842,7 +801,6 @@ fn retired_session(c: Clock, r: Random, tasks: Tasks, end: u64) -> bool waits {
         wire_defaults(1048576u64, std.http_origin.native_origin()),
         "fixture",
     )
-    // Past hello every session holds a Caller; a Subscribe without one ends it (1008).
     wire_law_open(mut service.context, law_caller(7u64))
     service.context.me = Some(wire_port(channel.sender(inbox)))
     service.context.publisher = Some(share_post(to))
@@ -874,7 +832,6 @@ fn retired_session(c: Clock, r: Random, tasks: Tasks, end: u64) -> bool waits {
         Error(_) => return false,
     }
     let Command(take first) = take joining
-    // v2.22: the Subscribe that made the owner join rides in its Join.
     let (ses, held, subscribed) = match take first {
         Joined(take j) => {
             let Join(
@@ -987,7 +944,6 @@ fn retired_session(c: Clock, r: Random, tasks: Tasks, end: u64) -> bool waits {
         }
     }
     if end == 2u64 {
-        // A Told whose stream is over the session's bytes: slot_key's allocation faults.
         let mut big: Bytes = list.new()
         list.fill(mut big, 8388608u64, 0u8)
         let mut answers: List[DeliveryRow] = list.new()
@@ -1010,7 +966,6 @@ fn retired_session(c: Clock, r: Random, tasks: Tasks, end: u64) -> bool waits {
     } else if let Error(_) = channel.send(inbox, wire_event(Ended(1000u16))) {
         return false
     }
-    // The session's end drops its client; this waits for that, never for the task.
     while let Ok(_) = channel.receive(down) {}
     let outcome = match task.join(take running) {
         Ok(Ok(_)) => end <= 1u64,
@@ -1031,14 +986,6 @@ fn test_retired_without_waiting(c: Clock, r: Random, tasks: Tasks) -> Result[(),
     }
 }
 
-// L28 (RUNNER-SPEC v2.19.2, stale_never_released): once commit b's round register value is
-// published, no writer accepts a content unit below b for a session whose read set b hit.
-// The decision rows are hand-derived from §3: R = u64::MAX drops; the fence acts at `latest`
-// once R has reached it and at `prior` before. The trace runs the publisher as a task: one
-// session joins with its fence root and subscribes q1 at v0 (q1 reads perm, covers rows 0
-// and 1). Commit c writes only a covered row, so the fence stays at 0 and R = c; commit b
-// clears perm, a read hit, so the fence becomes {0, b} and R = b, and the writer's check
-// then refuses a unit at c and accepts one at b.
 pub fn law_stale_never_released(c: Clock, r: Random, tasks: Tasks) -> bool waits {
     let table = !release_passes(
         ROUND_HALTED,
@@ -1052,16 +999,6 @@ pub fn law_stale_never_released(c: Clock, r: Random, tasks: Tasks) -> bool waits
     table && stale_trace(c, r, tasks) && trap_trace(c, r, tasks) && ended_trace(c, r)
 }
 
-// v2.19.2 ended entries (RECHECK B1, B1a): a sub the publisher ends keeps its read set
-// indexed until a read-set hit fences its session. Three sessions end at commit c with no
-// fence of their own: session 1's q1 by a Cover-only conversion that faults (Ended), session
-// 2's q1 by one that loses (a publisher-made Reset), and session 3's q_late by a re-run that
-// faults after reading perm, which its last good run never read. Session 4's q1 gets round
-// c's rows, which bounce at its full owner inbox after c's R is published (B1d), so it is due
-// for repair (§3 "Repair"): no Ended, no fence. Commit b then writes only perm: all four
-// sessions are fenced at b. The due view re-runs and owes no delta. A second write fences
-// all four again because the owners still hold their ended entries. Repair waits for session
-// 4's drain token and then owes q1's full image at the base, rows 1 and 2 in one `complete`.
 fn ended_trace(c: Clock, r: Random) -> bool waits {
     let mut db = result
         .unwrap(store.memory(
@@ -1208,10 +1145,6 @@ fn ended_trace(c: Clock, r: Random) -> bool waits {
         && image
 }
 
-// publisher_trap_open: a publisher that traps publishes R = u64::MAX before it goes, so the
-// head's next commit is never released unfenced. The trap is real: one commitless Release
-// carries more answers for one owner than the publisher's byte limit holds, and
-// keep_answers' push unwraps the refusal.
 fn trap_trace(c: Clock, r: Random, tasks: Tasks) -> bool waits {
     let mut db = result
         .unwrap(store.memory(
@@ -1381,7 +1314,6 @@ fn stale_trace(c: Clock, r: Random, tasks: Tasks) -> bool waits {
     }
     let (x_to, x_from): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
     let x = join_as(to, wire_port(take x_to), None)
-    // Round c named only q1's cover: no fence moved.
     let at_c = latest.read(register).at == vc
         && latest.read(root).latest == 0u64
         && release_load(register, root, v0)
@@ -1451,7 +1383,6 @@ fn queued_update(version: u64) -> WireEvent {
     )))
 }
 
-// Whether `updates` holds Updates 1 to n, in order.
 fn queued_versions(updates: List[Update], n: u64) -> bool {
     if list.len(updates) != n {
         return false
@@ -1550,8 +1481,6 @@ fn test_query_free_durable_round(c: Clock, r: Random) -> Result[(), String] wait
     }
 }
 
-// A retiring anonymous caller whose stream is still admitted (Held) does not hold up the others:
-// every quiet retiring caller whose streams are free is reclaimed and forgotten.
 @test
 fn retirement_passes_a_held_caller(
     tasks: Tasks,

@@ -1,22 +1,3 @@
-// A Hub's class registry (STORE-SPEC §15.9 "Reserved collections", 9424 §11.3): the class
-// secret and the class children of each `Places` parameter live in the Hub's own Store, in two
-// reserved tables that application code can neither declare nor bind. Store fixes the names and
-// keys.
-
-// One per class, keyed by `place_class_number` of its 5-byte tag: the class's Hub-side
-// identity, which neither a launch slot nor a redeploy changes. `store` is the serving Hub
-// StoreId: on restore, clear all copied child rows before deleting the class rows and
-// minting new secrets. `live` charges both routable children and hidden pending slots.
-// `unfinished_forks` bounds pending and failed receipts together by the class bound.
-//
-// `fence` is the Catalog's drop fence the class was minted under (empty for a class with no
-// drop history). A launch bound carrying another non-empty fence names a replacement for a
-// dropped class: its children and secret end before the replacement serves.
-//
-// `pools` is the class's registered scoped partitions, each with the number of births still
-// holding it: live, cold, pending or failed children, and removed ones whose retirement is
-// owed (`owed`). A partition is reserved by its first birth and released by its last
-// retirement, so `pools` never exceeds the class's `max_pools` (G-122 §2).
 pub type ClassRecord: codec + send {
     store: store.StoreId,
     secret: Bytes,
@@ -28,8 +9,6 @@ pub type ClassRecord: codec + send {
     owed: List[OwedRoom]
 }
 
-// The caller's canonical request is compared without reading the parent. The rest is
-// the Hub's durable handoff identity, never a caller-supplied key or attempt.
 pub type ForkIntent: codec + send {
     parent_key: Bytes,
     at: places.ForkAt,
@@ -41,9 +20,6 @@ pub type ForkIntent: codec + send {
 
 pub type ForkSeen: codec + send = Parent(u64) | Pin(u64)
 
-// The trusted seat receipt fixes what was founded. `origin` is Store's canonical 0x0071
-// payload; together with the selection metadata it identifies the exact RestorePoint.
-// `seat` is the verified backing-specific seating evidence, not a grant or credential.
 pub type ForkReceipt: codec + send {
     source: ForkSeen,
     child: store.StoreId,
@@ -56,7 +32,6 @@ pub type ForkReceipt: codec + send {
     recipe: Inline[u8, 32],
     describe: Bytes,
     seat: Bytes,
-    // The founded cut, root committed over the verified base manifest (G-124 §1.3).
     cut: places.CutId
 }
 
@@ -67,11 +42,6 @@ pub type ChildFate: codec + send =
     | Pending(ForkIntent, ForkGrant)
     | Failed(ForkIntent, places.ForkRefused, Bytes)
 
-// One per class child, keyed by its PlaceKey. `class` is its class record's key. Each
-// birth state in `fate` owns its Catalog identity once: an empty birth starts unhanded and
-// binds on its first `HostChild`, a pending fork derives its owner from its checked grant,
-// and a seated or failed fork carries that owner forward. `room` is resolved once, in the
-// transaction that founds the birth, and never rewritten.
 pub type ChildRecord: codec + send {
     class: u32,
     key: Bytes,
@@ -84,13 +54,6 @@ pub type ChildRecord: codec + send {
 
 pub type PlaceRegistry = (store.Table[u32, ClassRecord], store.Table[String, ChildRecord])
 
-// One `Places` parameter's launch-supplied class routing facts: its parameter position (the
-// launch slot a frame names), 5-byte class tag (the class's identity), child bound, and the
-// Catalog's drop fence for the tag (empty when the class was never dropped) (9424 §11.3).
-// The key and seed byte limits are the host's resolved policy.
-// `name` is the class's parameter name. `incarnation` is the Catalog's class line, not `ClassRecord.incarnation`; `room` is the
-// line's Room policy; `tenant` and `hub` name the owning Hub, whose Store completes the
-// `OwnerSpace` of a scoped pool (G-122 §2).
 pub type PlaceClassBound: codec + shareable + send {
     param: u32,
     tag: Bytes,
@@ -123,8 +86,6 @@ pub fn place_class(param: u32, tag: Bytes, bound: u32) -> PlaceClassBound {
     )
 }
 
-// The key of a class's record: the first four bytes of its tag, little-endian. A slot names
-// whichever class the launch put there; the record a grant reaches follows the tag.
 pub fn place_class_number(tag: Bytes) -> u32 noalloc {
     let b0: u32 = int.widen(tag[0u64])
     let b1: u32 = int.widen(tag[1u64])
@@ -143,7 +104,6 @@ const HUB_PLACES_FRAME_MAX: u64 = 33554432u64
 
 const HUB_PLACES_BYTES: u64 = 524288u64
 
-// The broker's own turn and its five I/O tasks (`runner-hub-places-io.hirsel`).
 const HUB_BROKER_BYTES: u64 = 5u64 * HUB_PLACES_BYTES + HUB_FORWARD_BYTES + 32768u64
 
 const PLACE_REPLY_OK: u8 = 0u8
@@ -156,10 +116,8 @@ const PLACE_REPLY_DENIED: u8 = 4u8
 
 const PLACE_REPLY_UNAVAILABLE: u8 = 5u8
 
-// `places.Limit` index of `Pools(n)`: a new partition past the class's `max_pools`.
 const PLACE_LIMIT_POOLS: u8 = 13u8
 
-// Creates or atomically evolves the registry tables in an activation.
 pub fn stage_place_registry(mut stage: store.StagedMigration) -> Result[(), store.Error] {
     store.stage_place_registry(
         mut stage,
@@ -216,8 +174,7 @@ fn base32lower_digit(b: u8) -> Option[u8] noalloc {
     }
 }
 
-// 9424 §11.3 (A4d ruling 2):
-// tag = SHA-256("hirsel.place.class.v1" ‖ le32(len(hub)) ‖ hub ‖ le32(len(param)) ‖ param)[0..5].
+// tag = SHA-256("hirsel.place.class.v1" || le32(len(hub)) || hub || le32(len(param)) || param)[0..5].
 pub fn place_class_tag(hub: String, param: String) -> Bytes {
     let domain = string.as_bytes("hirsel.place.class.v1")
     let hb = string.as_bytes(hub)
@@ -242,7 +199,6 @@ pub fn place_class_tag(hub: String, param: String) -> Bytes {
     take out
 }
 
-// The first eight bytes of the MAC input are the little-endian birth counter.
 pub fn place_key_from(tag: Bytes, secret: Bytes, incarnation: u64, key: Bytes) -> String {
     let n = list.len(key)
     let mut m = std.hmac.start(secret)
@@ -258,7 +214,6 @@ pub fn place_key_from(tag: Bytes, secret: Bytes, incarnation: u64, key: Bytes) -
     result.unwrap(string.from_utf8(take out))
 }
 
-// A label with the shape of a class PlaceKey: `c`, then 40 lower-case base32 digits.
 fn place_key_label(label: Bytes) -> bool noalloc {
     if list.len(label) != 41u64 || label[0u64] != b'c' {
         return false
@@ -271,7 +226,6 @@ fn place_key_label(label: Bytes) -> bool noalloc {
     true
 }
 
-// Validates a class PlaceKey and decodes its 5-byte class tag.
 pub fn place_key_tag(place: String) -> Option[Bytes] {
     let raw = string.as_bytes(place)
     if !place_key_label(raw) {
@@ -324,7 +278,6 @@ fn wipe_place_registry(
     Ok(ticket)
 }
 
-// At most `batches` transactions of `wipe_place_registry`; true once the wipe is whole.
 fn wipe_place_registry_batches(
     mut db: store.Db,
     class_table: store.Table[u32, ClassRecord],
@@ -437,13 +390,6 @@ fn wipe_place_registry_batches(
     }
 }
 
-// Runs at every writable serving open after HostStoreAccepted on a Store that holds a
-// registry, whatever classes the launch carries (9424 §11.3, A4d ruling 1). A registry copied from another StoreId (a class record
-// naming it, or child rows with no class record) is wiped whole. A class whose launch bound
-// carries a drop fence its record was not minted under was dropped and approved again: its
-// children and record end. Then each class in `classes` with no record draws a fresh 32-byte
-// secret under its bound's fence. `classes` decides only what is minted; records of classes
-// absent from it are left alone.
 pub fn reconcile_place_registry(
     mut db: store.Db,
     random: Random,
@@ -782,7 +728,6 @@ fn remove_registry_birth(
                 }
                 return Error(RemoveDone(RemoveAbsent))
             }
-            // A narrowed handle reaches only a birth founded in its own partition.
             if child.class != env.2 || child.key != env.4 || !room_reachable(env.10, child.room) {
                 return Error(RemoveDone(RemoveDenied))
             }
@@ -854,8 +799,6 @@ fn remove_registry_birth(
 
 type HostChildAbort: send = HostChildDone(ChildAnswer) | HostChildStore(store.Error)
 
-// Answers HostChild(PlaceKey, catalog_instance) in one Hub Store transaction (9424 §11.3).
-// When `handed` transitions None -> Some(instance), the commit is durable before returning.
 pub fn place_registry_host_child(
     mut db: store.Db,
     place: String,
@@ -971,15 +914,11 @@ pub fn place_registry_set_template(
     }
 }
 
-// A count is bound to the identity and drop fence that the Catalog is deciding on.
 pub type ClassCountKey: codec + send {
     tag: Bytes,
     fence: Bytes
 }
 
-// One counted class as the Hub's Store holds it: `live` births (routable children and hidden
-// pending slots), `owed` removed births whose retirement is still owed, and `pools` the
-// registered scoped partitions those births hold.
 pub type RegistryCount: codec + key + send {
     live: u32,
     owed: u32,
@@ -991,10 +930,6 @@ pub type RegistryCounts: codec + send {
     fenced: bool
 }
 
-// What a class decision needs of each counted class before the Hub fences it (G-122 §2): a
-// drop ends exactly the `live` children the operator was shown; a Room change needs no birth
-// live, pending or owed in the old Room; a narrowed `max_pools` needs no more registered
-// partitions than the new bound.
 pub type CountWant: codec + key + send = Children(u32) | Vacant | PoolsAtMost(u32)
 
 pub fn count_meets(c: RegistryCount, want: CountWant) -> bool {
@@ -1005,8 +940,6 @@ pub fn count_meets(c: RegistryCount, want: CountWant) -> bool {
     }
 }
 
-// Read all the counted classes from one snapshot. A missing or replaced record makes
-// the decision unavailable.
 fn registry_counts(
     db: store.Db,
     classes: List[ClassCountKey],
@@ -1089,7 +1022,6 @@ fn release_registry_decision(mut fences: Map[u32, Bytes], ask: Bytes) {
     }
 }
 
-// Head-serialized place registry operations (run on the Head task against `head.db`).
 pub type PlaceRegistryOp: send =
     RegistryHostChildOp(String, Bytes, Sender[ChildAnswer])
     | RegistryEnsureOp(
@@ -1195,7 +1127,6 @@ fn handle_place_registry(
                 Ok(take ans) => take ans,
                 Error(Poisoned(e)) => return Error(Poisoned(e)),
                 Error(Fenced(e)) => return Error(Fenced(e)),
-                // A refused or failed lookup says nothing of the key: the host retries.
                 Error(_) => ChildUnavailable,
             }
             // try_send-drop-ok: requester-owned reply; failure means it gave up
@@ -1402,8 +1333,6 @@ fn start_hub_places_task(
     }
 }
 
-// What a `KeyRetire` exchange with the Catalog came to. Only `RetireDone` and `RetireLost`
-// are Catalog answers. The Hub retries an outstanding withdrawal at start or on remove.
 type RetireExchange = RetireDone | RetireLost | RetireRefused | RetireBroken
 
 fn hub_retire_on_upstream(
@@ -1455,7 +1384,6 @@ fn serve_hub_places(take job: HubPlacesTask) -> () waits {
     ) = hub_open_places_io(tasks, clock, take local, take upstream, local_to)
     // Only the manager hand-off holds the turn's local sender, so the turns end with it.
     let _ = take local_to
-    // Start-time re-ask for each outstanding withdrawal (9424 §11.3).
     if let Some(
         Ok(unretired),
     ) = host_head(
@@ -1467,7 +1395,6 @@ fn serve_hub_places(take job: HubPlacesTask) -> () waits {
         },
     ) {
         for (number, place, handed) in unretired {
-            // A class the launch no longer carries was dropped; its Catalog drop retired it.
             let Some(param) = hub_class_slot(classes, number) else {
                 continue
             }
@@ -1485,7 +1412,6 @@ fn serve_hub_places(take job: HubPlacesTask) -> () waits {
             ManagerFrame(take frame, take answer) => {
                 let result = hub_handle_frame(head, classes, up, frame)
                 // try_send-drop-ok: a manager that stops reading loses its reply; the broker
-                // never parks on it.
                 let _ = channel.try_send(answer, LocalReply(take result))
             },
             ResumeFork(take work) => {
@@ -1503,10 +1429,6 @@ fn serve_hub_places(take job: HubPlacesTask) -> () waits {
     hub_close_places_io(take io)
 }
 
-// A manager slot's `0c` link scope (G-131 §4.1): the tail's class, a birth that `list`
-// under the same tail would return, and the base the Hub issued for it. Answers the link's
-// status byte otherwise: Denied for a birth unknown or out of scope or a different base,
-// Gone only for a birth in scope that is not Live.
 fn hub_link_scope(
     db: store.Db,
     classes: List[PlaceClassBound],
@@ -1574,8 +1496,6 @@ fn hub_handle_frame(
         let Some(bound) = hub_find_class(classes, param) else {
             return hub_place_tag_reply(PLACE_REPLY_DENIED)
         }
-        // A scoped class's birth needs the handle's partition, and only a scoped class takes
-        // one; the registry checks the same before it founds anything.
         let mut part_arg = match hub_narrowing(bound, take partition) {
             Ok(take narrow) => take narrow,
             Error(_) => return hub_place_tag_reply(PLACE_REPLY_DENIED),
@@ -1591,8 +1511,6 @@ fn hub_handle_frame(
         if list.len(seed) > bound.seed_bytes {
             return hub_place_full(3u8, bound.seed_bytes)
         }
-        // The Catalog holds the class's template authority: it admits the ensure first, and
-        // a refusal (`Denied`, `Unpublished`, `Gone`) registers nothing (9443 #10).
         let Some(take admission) = hub_exchange_upstream(up, frame) else {
             return hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE)
         }
@@ -1661,7 +1579,6 @@ fn hub_handle_frame(
         let Some(bound) = hub_find_class(classes, param) else {
             return hub_place_tag_reply(PLACE_REPLY_DENIED)
         }
-        // A narrowed remove reaches only a birth founded in its own partition.
         let mut part_arg = match hub_narrowing(bound, take partition) {
             Ok(take narrow) => take narrow,
             Error(_) => return hub_place_tag_reply(PLACE_REPLY_DENIED),
@@ -1684,8 +1601,6 @@ fn hub_handle_frame(
             },
         )
         return match take ans {
-            // The withdrawal is complete only once the Catalog answered the retire ask; until
-            // then a retried `remove` repeats the outstanding withdrawal for this birth.
             Some(
                 Ok(RemovedChild(take place, take handed)),
             ) => match hub_retire_on_upstream(head, up, bound.param, take place, take handed) {
@@ -1727,7 +1642,6 @@ fn hub_handle_frame(
         let Some(bound) = hub_find_class(classes, param) else {
             return hub_place_tag_reply(PLACE_REPLY_DENIED)
         }
-        // A narrowed list pages only the births founded in its own partition.
         let mut part_arg = match hub_narrowing(bound, take partition) {
             Ok(take narrow) => take narrow,
             Error(_) => return hub_place_tag_reply(PLACE_REPLY_DENIED),
@@ -1772,7 +1686,6 @@ fn hub_handle_frame(
         let Some((param, _, _, partition)) = hub_parse_tail(frame, mut at) else {
             return hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE)
         }
-        // A class-wide publish through a partitioned grant is Denied.
         if option.is_some(partition) {
             return hub_place_tag_reply(PLACE_REPLY_DENIED)
         }
@@ -1787,7 +1700,7 @@ fn hub_handle_frame(
         }
         // The relayed publish carries the templates the registry's children hold. This task
         // answers one frame at a time, so no `ensure` registers a child between this read
-        // and the Catalog's answer (9443 #10).
+        // and the Catalog's answer.
         let held = host_head(
             head,
             scoped fn(
@@ -1833,8 +1746,6 @@ fn hub_handle_frame(
         let Some(bound) = hub_find_class(classes, param) else {
             return hub_place_tag_reply(PLACE_REPLY_DENIED)
         }
-        // A narrowed upgrade reaches only a birth founded in its own partition; another
-        // partition's birth is Denied before the Catalog is asked.
         let mut part_arg = match hub_narrowing(bound, take partition) {
             Ok(take narrow) => take narrow,
             Error(_) => return hub_place_tag_reply(PLACE_REPLY_DENIED),
@@ -1867,7 +1778,6 @@ fn hub_handle_frame(
         }
         let mut upstream_req: Bytes = list.new()
         list.push(mut upstream_req, 6u8)
-        // The Catalog checks the class before answering for a missing child.
         match view registered {
             Some((name, _)) => hub_put_bytes(mut upstream_req, string.as_bytes(name)),
             None => hub_put_bytes(mut upstream_req, b""),

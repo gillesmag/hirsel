@@ -1,22 +1,9 @@
-// G-131 HC-6: a row's transport is the Front or a host link, and every way a row reaches
-// its transport or frames a message goes through here.
-
-// A row's transport: a framed session behind the Front, or a host link opened through
-// `places.wire` (G-131 HC-6). A linked row has no Front session id and is never seated in
-// the Front's `seats`.
 type RowPort: send = Fronted(FrontPort) | Linked(LinkPort)
 
-// A linked row's ordered output to its link's writer task.
 type LinkPort: send {
     out: Sender[LinkOut],
 }
 
-// What a linked row hands its writer, in order. LinkUnit is one bare encoded Frame behind
-// its release version and binding check. LinkGate is the same gate with no bytes: an Event
-// frame's recheck point, after which the row hands the frame it chose as one LinkUnit.
-// LinkRead grants messages to the reader; LinkBound is the cumulative call grant the reader
-// prices calls against; LinkGuard answers the writer's guard probe; LinkClose ends the link
-// after every earlier unit.
 type LinkOut: send =
     LinkUnit(u64, FrontRelease, Bytes)
     | LinkGate(u64, FrontRelease)
@@ -31,7 +18,6 @@ type LinkOut: send =
 // probe's answer.
 type RowOut = RowCredit(u64) | RowBound(u64, u64) | RowClose(u16) | RowGuard(Option[bool])
 
-// The one place a row reaches its transport.
 fn row_emit(port: RowPort, take out: RowOut) -> bool waits {
     match port {
         Fronted(front) => {
@@ -50,8 +36,6 @@ fn row_emit(port: RowPort, take out: RowOut) -> bool waits {
                 RowClose(_) => LinkClose,
                 RowGuard(verdict) => LinkGuard(verdict),
             }
-            // A full queue is a writer that cannot keep up: the row ends rather than
-            // stall the session task.
             match channel.try_send(link.out, take message) { // try_send-drop-ok: full ends the row
                 Ok(()) => true,
                 Error(_) => false,
@@ -73,7 +57,6 @@ fn copy_row_port(port: RowPort) -> RowPort {
     }
 }
 
-// A linked row has no idle probe (G-131 D-4): a dead peer is the carrier's loss.
 fn row_linked(port: RowPort) -> bool noalloc {
     match port {
         Fronted(_) => false,
@@ -81,8 +64,6 @@ fn row_linked(port: RowPort) -> bool noalloc {
     }
 }
 
-// How a row writes a frame: one WebSocket frame for the Front, or the bare codec bytes a
-// link carries, under the same frame maximum.
 type RowFraming: send = WsFraming(std.wsock.Outbound) | BareFraming(u64)
 
 fn row_framing(port: RowPort, socket: std.wsock.Config) -> Result[RowFraming, std.wsock.Error] {
@@ -92,8 +73,6 @@ fn row_framing(port: RowPort, socket: std.wsock.Config) -> Result[RowFraming, st
     }
 }
 
-// Appends one data frame whose n payload bytes append writes. An Error leaves out at its
-// entry length.
 fn row_frame_parts(
     framing: RowFraming,
     mut out: Bytes,
@@ -121,7 +100,6 @@ fn row_frame_parts(
     }
 }
 
-// One whole frame for f in the row's framing.
 fn row_frame(framing: RowFraming, f: Frame) -> Result[Bytes, std.wsock.Error] {
     let codec: std.codec.Codec[Frame] = std.codec.of()
     let mut b: Bytes = list.new()
@@ -137,8 +115,6 @@ fn row_frame(framing: RowFraming, f: Frame) -> Result[Bytes, std.wsock.Error] {
     Ok(take b)
 }
 
-// A control frame the row owes, kept unencoded until it is written: a Close becomes the
-// transport's close and any other control is a WebSocket frame for the Front only.
 type RowControl {
     op: u8,
     payload: Bytes,
@@ -148,27 +124,19 @@ fn front_row_port(session: u64, output: Sender[Bytes], generation: u64) -> RowPo
     Fronted(FrontPort(session, output: channel.sender(output), generation))
 }
 
-// What a link's tasks tell the session task about their row: a unit written (or a gate
-// passed), a guarded unit's probe, a message read, or the link's end with the violation
-// that ended it (None for loss or a lapsed binding).
 type LinkEvent: send = LinkWritten | LinkProbe | LinkMessage(Bytes, Bytes) | LinkEnded(Option[u16])
 
-// The writer's hand-off to its reader: read grants and the cumulative call grant.
 type LinkGrant: send = GrantRead(u64) | GrantBound(u64, u64) | GrantSlots(DigestIngress)
 
-// Hirsel gap: a task cannot wait on a Latest and a channel together, so a writer holding
-// a unit behind the release watermark rereads the watermark at this period.
+// Poll interval while holding a unit behind the release watermark (cannot select Latest and channel together).
 const LINK_RELEASE_POLL_MS: u64 = 1u64
 
-// How long a guarded unit waits for the row's answer, as the Front waits.
 const LINK_PROBE_MS: u64 = 100u64
 
 fn released_at(version: u64) -> u64 noalloc {
     version
 }
 
-// A unit or gate that has reached its release version passes its binding check here:
-// unguarded, its expiry alone; guarded, the row's verdict too. False closes the link.
 fn link_release_holds(clock: Clock, release: FrontRelease, verdict: Option[Option[bool]]) -> bool {
     match verdict {
         Some(Some(true)) | None => !std.stream.auth_lapsed(clock, release.auth_end),
@@ -176,11 +144,6 @@ fn link_release_holds(clock: Clock, release: FrontRelease, verdict: Option[Optio
     }
 }
 
-// The writer task of one link (G-131 D-3.6). It takes the row's LinkOut in order and holds
-// each unit until the head's release watermark reaches its version and its binding check
-// passes; a gate is the same hold with nothing sent. Read grants pass to the reader at
-// once, and a guard answer is taken while a unit is held. LinkClose ends the writer after
-// every earlier unit, and so drops the link's out half.
 fn link_writer(
     rx: Receiver[LinkOut],
     grants: Sender[LinkGrant],
@@ -190,7 +153,6 @@ fn link_writer(
     report: scoped fn(take LinkEvent) -> bool waits,
 ) waits {
     let mut owed: Deque[LinkOut] = deque.new()
-    // A guard probe's answer deadline: the Front's, and an unanswered probe closes.
     let mut probing: Option[u64] = None
     let mut verdict: Option[Option[bool]] = None
     let mut open = true
@@ -232,7 +194,6 @@ fn link_writer(
                 return
             }
         }
-        // The row is gone: the units it owed still go out, each behind the watermark.
         if !open {
             if deque.len(owed) == 0u64 {
                 return
@@ -291,7 +252,6 @@ fn link_writer(
     }
 }
 
-// The call grant a link's reader prices calls against, as the Front prices a session's.
 type LinkCredit {
     granted: CreditAmount,
     spent: CreditAmount,
@@ -320,9 +280,8 @@ fn link_credit_take(mut credit: LinkCredit, mut reads: u64, take grant: LinkGran
     }
 }
 
-// The Front's pre-check for one message (G-131 D-4): 0 delivers it, any other code ends
-// the link as that violation. A call needs the Place's first grant; until then the
-// reader waits for it rather than buffering.
+// Returns 0 to deliver, or a violation close code to end the link. A call needs the
+// Place's first grant; until then the reader waits for it rather than buffering.
 fn link_precheck(mut credit: LinkCredit, payload: Bytes, frame_max: u64) -> u16 {
     if list.len(payload) < 4u64 {
         return 1007u16
@@ -367,8 +326,6 @@ fn link_precheck(mut credit: LinkCredit, payload: Bytes, frame_max: u64) -> u16 
     0u16
 }
 
-// The reader task of one link (G-131 D-3.5): one read grant per message, then the
-// pre-check, then the message to the session task. Any receive error is the link's loss.
 fn link_reader(
     grants: Receiver[LinkGrant],
     max_frame: u64,
@@ -399,7 +356,6 @@ fn link_reader(
             let _ = report(LinkEnded(Some(1009u16)))
             return
         }
-        // A renewal or grant may have arrived while the reader waited on its peer.
         while let Ok(take grant) = channel.try_receive(grants) {
             link_credit_take(mut credit, mut reads, take grant)
         }

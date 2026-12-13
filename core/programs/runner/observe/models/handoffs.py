@@ -14,7 +14,6 @@ import model_v224_client as store
 ALLOWED = {
     'admit': {'Admitted', 'Duplicate.same', 'Joined.same', 'RequestMismatch.other',
               'HistoryUnavailable', 'Rejected', 'Full'},
-    # AH2 withdraws Superseded. It is not an allowed reply class.
     'reply': {'Returned', 'typed error', 'Failed(Gone)'},
     'join': {'joined-shared', 'RequestMismatch.H1', 'Close1008.V2',
              'own-deadline Abandoned', 'Overloaded'},
@@ -33,8 +32,6 @@ PAIRS = {
     'cancel': ('abandon_frees_slot', 'no_hangup'),
 }
 
-# None means the handoff distinction has no T1 observation. The open and
-# capacity distinctions are kept in the model-only inventory.
 PROJECTION = {
     'admit': {'Admitted': None, 'Duplicate.same': 'Returned',
               'Joined.same': None,
@@ -45,8 +42,6 @@ PROJECTION = {
     'join': {'joined-shared': 'shared-or-duplicate', 'RequestMismatch.H1': 'RequestMismatch',
              'Close1008.V2': 'Close1008', 'own-deadline Abandoned': 'Abandoned', 'Overloaded': 'Overloaded'},
     'publication': {c: c for c in ALLOWED['publication']},
-    # T1 cannot attribute an answer to head/publisher rather than the session,
-    # or show that a slot was freed. Keep those classifier cells model-only.
     'wake': {c: None for c in ALLOWED['wake']},
     'cancel': {'own-deadline Abandoned': 'Abandoned', 'hung-body Abandoned': 'Abandoned',
                'hang-up no Outcome': 'Closed-with-pending', 'resend joins': None},
@@ -98,8 +93,6 @@ def join(mutant):
     if mutant == 'join_without_digest':
         yield from join('none')
     for seam, same, capacity, expired in product(('H1', 'V2'), (False, True), (False, True), (False, True)):
-        # Digest comparisons precede sharing; a full slot or its own timer can
-        # refuse a send without sharing a body.
         if not same and mutant != 'join_without_digest':
             result = 'mismatch' if seam == 'H1' else 'close'
         elif not capacity or mutant == 'no_join':
@@ -118,7 +111,6 @@ def classify_join(e):
 
 
 def publication(mutant):
-    # A complete marker and a row are different observable frame kinds.
     yield dict(kind='complete', generation=0, current=0)
     yield dict(kind='row', generation=0, current=0)
     if mutant == 'no_reset':
@@ -210,8 +202,6 @@ def record_visible(trace, observed):
                 if signature in replies:
                     observed['join'].add('shared-or-duplicate')
                 replies.add(signature)
-            # Enable the S5 inventory with its digest-aware driver, not against
-            # the old runner's pre-v2.24 store stand-in.
             if trace['header']['has_digest']:
                 if outcome['kind'] == 'Returned':
                     observed['admit'].add('Returned')
@@ -272,8 +262,6 @@ def inventory_data(names):
 
 
 def boundary_traces(model):
-    # These are projections of actual boundary-model transitions. No observer
-    # implementation or verdict participates in their construction.
     import export
     result = []
     if model == 'calls25':

@@ -8,8 +8,6 @@ fn expect_size_part(parts: List[(String, u64)], name: String, amount: u64) -> ()
     fail("L60: missing shortage part")
 }
 
-// The floor fixtures fix resident bytes and pack bytes. Checkpoint and
-// journal defaults then depend on the pack override alone.
 fn fixed_bucket_plan(kind: store.Kind, o: store.Settings) -> store.PlacePlan {
     result.unwrap(store.planned(kind, 18446744073709551615u64, o))
 }
@@ -17,8 +15,6 @@ fn fixed_bucket_plan(kind: store.Kind, o: store.Settings) -> store.PlacePlan {
 fn maximal_plan(kind: store.Kind, share: u64, o: store.Settings) -> store.WriterSizes {
     let plan = result.unwrap(store.planned(kind, share, o))
     let options = result.unwrap(store.writer_sizes(store.planned_opening(plan)))
-    // The current resident fits. Another resident byte would either add one
-    // byte alone or also grow the cut workspace by two bytes.
     let mut larger: store.Settings = clone(o)
     larger.resident_limit = Some(options.resident_limit + 1)
     if store.planned_bytes(plan) > share {
@@ -36,9 +32,6 @@ fn derived_budgets() -> Result[(), String] {
     let mib = 1048576u64
     let o = store.default_settings()
     let memory = maximal_plan(Memory, share, o)
-    // 16,384 slots at the 128 MiB share: real hashbank (200,592) + four
-    // registry handles (96) + walk (8,192) = 208,880; at the 1 MiB floor
-    // (1,024 slots): 12,720 + 96 + 8,192 = 21,008.
     let envelope = 208880u64
     let memory_floor = 2 * mib + 21008u64
     if memory.resident_limit != share - mib - envelope
@@ -58,7 +51,6 @@ fn derived_budgets() -> Result[(), String] {
         },
         _ => fail("L60: below Memory floor"),
     }
-    // Directory derives pack and checkpoint from a sixteenth of its share.
     let directory = maximal_plan(Directory, share, o)
     if directory.pack_bytes != share / 16
         || directory.checkpoint_bytes != directory.pack_bytes
@@ -73,7 +65,6 @@ fn derived_budgets() -> Result[(), String] {
     oversized_group.pack_bytes = Some(mib)
     oversized_group.group_bytes = Some(32 * mib)
     let oversized = store.planned_bytes(fixed_bucket_plan(Bucket(Lanes(one_lane)), oversized_group))
-    // The journal worker alone needs four group buffers, plus its scratch and task.
     match store.planned(Bucket(Lanes(one_lane)), share, oversized_group) {
         Error(short) => {
             if short.need != oversized || short.have != share {
@@ -160,22 +151,6 @@ fn part_of(parts: List[(String, u64)], name: String) -> u64 {
     n
 }
 
-// G-81 A1, 30434 DESIGN §4, Lead G-85 (9424 §6), 9429 S4: a streamed seat's
-// idle need, its relayed client over the object link (`relayed_reservation(true)`)
-// and its child-side runner slot pumps (`runner.import_slot_pump_bytes(4096)`)
-// included, less the terms the gate excludes, fits the ruled ceiling:
-// ≤ 53,248 B (52 KiB) planner-only, ≤ 21,300 B runner slot pumps, and
-// ≤ 65,536 B (64 KiB) all-in. Settings are 30424's: one 1 MiB lane,
-// `group_bytes` 64 KiB, `group_commits` 1, `small_place_limits()`, the 1 MiB
-// resident floor. Excluded: `resident_limit`, the head directory, preparation
-// and walk; the two `group_bytes` entry buffers in `history_workspace`
-// (2 × 65,720 at 64 KiB, 30424 §1); the write room; and the phase grants.
-// Oracle, §4's hand-summed idle table: head buffers and key 10,336, the
-// worker's idle grant ≤ 16,736 (12,648 measured), the slot relay 4,384, the
-// worker's slot pump 2,920, `client_lanes == s3.relayed_reservation(true)`
-// (11,830), channels, writer state and follower ≤ 8,002, and S4's four
-// child-side slot pumps (`send_frames` 4,096 + `send_reports` 2,048 +
-// `receive_acks` 1,024 + `receive_signs` 3,072 + task/channel charges).
 @test
 fn streamed_seat_idle_need() -> Result[(), String] {
     let mib = 1048576u64
@@ -198,13 +173,10 @@ fn streamed_seat_idle_need() -> Result[(), String] {
         + part_of(parts, "phase_workspace")
         + 2 * 65720u64
     let planner_idle = idle - excluded
-    // 30434 DESIGN §4 S4: measured child-side runner slot-pump charge at the
-    // 4,096 B minimum slot room, outside the Store plan.
     let runner_pumps = runner.import_slot_pump_bytes(4096u64)
     if runner_pumps > 21300u64 {
         fail("L60: child-side runner slot pumps exceed the 21,300 B S4 budget")
     }
-    // Helper-side slot relay budget must also stay tightly bounded (no 6 * 65536 padding).
     let Some(export_budget) = runner.export_slot_budget(65536u64, 4096u64) else {
         fail("L60: helper-side export_slot_budget overflowed")
     }

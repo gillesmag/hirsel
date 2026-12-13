@@ -1,4 +1,3 @@
-/* L15 uses the normal scheduler. Count the sends on each body-local channel. */
 #include "hirsel_core_rt.h"
 #include "hirsel_core_rt_host.h"
 #include "hirsel_core_rt_sites.h"

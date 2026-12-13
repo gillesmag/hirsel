@@ -7,7 +7,6 @@ type RoomMember: send {
     peer: u32,
     admission: u64,
     room_slot: u32,
-    // The room's private seat count, so the relay can size a roster from any member.
     spokes: u32,
     state: Bytes,
     state_present: bool,

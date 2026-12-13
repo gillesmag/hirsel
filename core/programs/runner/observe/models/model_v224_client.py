@@ -61,7 +61,6 @@ def explore(store_mut, client, machine=False):
     def bind_ok(st, st2, trace, why):
         if machine is True and store_mut in ('digest_dropped_on_reply', 'mismatch_mutates'):
             return True  # Extend B's counterexample to its first client-visible consequence.
-        # law B: while latest stays, its digest stays
         if st['latest'] is not None and st2['latest'] == st['latest'] and st2['digest'] != st['digest']:
             fail('B', 'p%d re-bound %s -> %s by %s' % (st['latest'], st['digest'], st2['digest'], why), trace)
             return False
@@ -81,7 +80,6 @@ def explore(store_mut, client, machine=False):
             rest = st['net'][:n] + st['net'][n + 1:]
             succ.append(('refuse p%d r%d' % (p, r), dict(st, net=rest, resp=st['resp'] + ((p, r, ('Refused',)),))))
             d = digest(r, dl)
-            # law M: the request bound at p never mismatches
             a = admit(st, p, d)
             if a[0] == 'RequestMismatch' and st['latest'] == p and st['bound_r'] == r:
                 fail('M', 'r%d at p%d (deadline %d) mismatched its own binding %s' % (r, p, dl, st['digest']), trace); return
@@ -139,7 +137,6 @@ def explore(store_mut, client, machine=False):
             if ans[0] in ('RequestMismatch', 'HistoryUnavailable'):
                 if client == 'correct':
                     fail('Q', 'correct client got %s for r%d at p%d' % (ans[0], r, p), trace + ['recv']); return
-                # a buggy client: RequestMismatch ends this request; HistoryUnavailable retires the stream
                 nxt = dict(base, i=r + 1, sends=0) if ans[0] == 'RequestMismatch' else dict(base, i=R, lost=True)
                 succ.append(('recv %s p%d r%d' % (ans[0], p, r), nxt)); continue
             if ans[0] == 'Returned':
@@ -204,7 +201,6 @@ class Prefix:
     allocated: int = 0
     sent: int = 0
     worker: tuple | None = None
-    # Each terminal ticket contains its exact row, effect and the trim it installs.
     journal: tuple = ()
     durable: int = 0
     released: tuple = ()
@@ -224,7 +220,6 @@ def terminal(p, request):
     return p, request, reply, effect
 
 
-# Serial results of the three distinguishable bodies. Only the first succeeds.
 SERIAL = (
     (0, (b'entry-\x00', b'args-\x00'), ('ok', b'args-\x00'), (b'entry-\x00', b'args-\x00')),
     (1, (b'entry-\x01', b'args-\x01'), ('error', b'args-\x01'), None),
@@ -291,8 +286,6 @@ def ordered_steps(st, mutant):
     if st.staged_trim < len(st.settled) - 1:
         yield 'cursor', replace(st, staged_trim=len(st.settled) - 1)
 
-    # The client keeps its allocation patch, settlements and owed host deliveries.
-    # Losing every answer permits retransmission starting at the first unsettled p.
     yield 'client crash', replace(st, sent=len(st.settled), released=st.settled)
     surviving = journal[:st.durable]
     trim = surviving[-1][1] if surviving else -1
@@ -336,7 +329,6 @@ def ordered(mutant='none'):
 @dataclass(frozen=True)
 class Writer:
     owner: int = 1
-    # Position zero was emitted. Send 1 is its late retry, or an unsent U.
     slot: str = 'head'
     issued: int = 1
     send_owner: int = 1
@@ -358,7 +350,6 @@ def writer_steps(st, cut):
     if st.reset and st.owner == 2:
         yield replace(st, slot='staged', reset=False)
     if st.slot in ('writer', 'revoked') and st.owner == 2:
-        # Bytes already handed to the writer keep the old owner at settlement.
         fates = st.fates + (1,) if st.slot == 'writer' and st.send_owner == st.owner else st.fates
         yield replace(st, slot='idle', completed=st.completed + (st.issued,),
                       credit=st.credit + 1, fates=fates)
@@ -392,7 +383,6 @@ def check_fence_writer():
 
 @dataclass(frozen=True)
 class Mixed:
-    # slot A is numbered zero and Z is numbered one. U has only a local send ID.
     stage: str = 'A'
     epoch: int = 1
     marked: bool = False
@@ -423,10 +413,8 @@ def mixed_steps(st):
         if st.live_answer and not st.fence_needed:
             yield replace(st, stage='wait Z', owed=(('U', st.live_answer),))
         if not st.fence_needed:
-            # Lost live reply, or reconnect after the possibly-sent patch.
             yield replace(st, fence_needed=True, live_answer='')
         else:
-            # The durable transfer and worker publish serialize at the Head.
             yield replace(st, epoch=st.epoch+1, worker=0, stage='wait Z', owed=(('U', 'unknown'),))
     if st.owed:
         fate = st.owed[0]

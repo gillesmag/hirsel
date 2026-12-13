@@ -1,6 +1,3 @@
-// Boundary-pair and reference-model differential laws for the Edge Rate Limiter
-// and concurrency quota (`claim_edge_slot` in runner-front-policy.hirsel).
-
 fn edge_law_key(group: Bytes, prefix: Option[String]) -> Arc[EdgeQuotaKey] {
     arc.new(EdgeQuotaKey(group: clone(group), prefix: clone(prefix)))
 }
@@ -36,8 +33,6 @@ fn edge_law_claim(
     }
 }
 
-/// Exact boundary pairs for burst = 0, 1, 2: capacity = (burst + 1) * unit admits
-/// exactly `burst + 1` instantaneous requests and refuses the `(burst + 2)`-th with 429.
 @test
 fn edge_rate_burst_boundaries() -> Result[(), String] {
     let (
@@ -65,9 +60,6 @@ fn edge_rate_burst_boundaries() -> Result[(), String] {
     Ok(())
 }
 
-/// Exact refill boundary pairs (`dt - 1`, `dt`, `dt + 1`), fractional token refill edges,
-/// bucket eviction freeing a `clients_max` slot, clock non-monotonicity, policy refill
-/// refresh, and concurrency/rate interaction.
 @test
 fn edge_rate_refill_and_concurrency_boundaries() -> Result[(), String] {
     let (
@@ -78,8 +70,6 @@ fn edge_rate_refill_and_concurrency_boundaries() -> Result[(), String] {
     let client_a = V4(10u8, 0u8, 0u8, 1u8)
     let client_b = V4(10u8, 0u8, 0u8, 2u8)
 
-    // 1. Exact integer refill boundary: window_ms = 1 (unit = 1_000_000), requests = 2, burst = 1.
-    // Two requests at t = 0 fill debt to 2 * unit; 1 request refills after dt = 500_000 ns.
     let mut c1 = EdgeCounters(buckets: list.new(), active: list.new())
     let r1 = EdgeRate(requests: 2u64, window_ms: 1u64, burst: 1u64, clients_max: 4u64)
     if let Error(_) = edge_law_claim(mut c1, reply_tx, key, client_a, 0u64, Some(r1), None) {
@@ -88,44 +78,35 @@ fn edge_rate_refill_and_concurrency_boundaries() -> Result[(), String] {
     if let Error(_) = edge_law_claim(mut c1, reply_tx, key, client_a, 0u64, Some(r1), None) {
         return Error("r1 request 2 failed")
     }
-    // dt - 1 = 499_999 -> paid = 999_998, debt = 1_000_002 > capacity - unit (1_000_000) -> 429
     if let Ok(_) = edge_law_claim(mut c1, reply_tx, key, client_a, 499999u64, Some(r1), None) {
         return Error("r1 admitted at dt - 1")
     }
-    // dt = 500_000 -> paid = 2, debt = 1_000_000 <= 1_000_000 -> admitted, debt = 2_000_000
     if let Error(
         code,
     ) = edge_law_claim(mut c1, reply_tx, key, client_a, 500000u64, Some(r1), None) {
         return Error("r1 refused at exact dt with \(code)")
     }
-    // dt + 1 = 500_001 -> paid = 2, debt = 1_999_998 > 1_000_000 -> 429
     if let Ok(_) = edge_law_claim(mut c1, reply_tx, key, client_a, 500001u64, Some(r1), None) {
         return Error("r1 admitted immediately at dt + 1")
     }
 
-    // 2. Fractional token refill boundary: window_ms = 1, requests = 3, burst = 0.
-    // Exact refill time is ceil(1_000_000 / 3) = 333_334 ns.
     let mut c2 = EdgeCounters(buckets: list.new(), active: list.new())
     let r2 = EdgeRate(requests: 3u64, window_ms: 1u64, burst: 0u64, clients_max: 1u64)
     if let Error(_) = edge_law_claim(mut c2, reply_tx, key, client_a, 0u64, Some(r2), None) {
         return Error("r2 request 1 failed")
     }
-    // At t = 333_333: paid = 999_999 < 1_000_000 -> debt = 1 -> 429, and client_a stays in buckets.
     if let Ok(_) = edge_law_claim(mut c2, reply_tx, key, client_a, 333333u64, Some(r2), None) {
         return Error("r2 admitted at fractional dt - 1")
     }
-    // Because client_a still has debt = 1, client_b is blocked by clients_max = 1 at 333_333.
     if let Ok(_) = edge_law_claim(mut c2, reply_tx, key, client_b, 333333u64, Some(r2), None) {
         return Error("r2 admitted client_b while client_a still had debt = 1")
     }
-    // At t = 333_334: paid = 1 * 3 = 3 >= 1 -> client_a evicted, freeing the clients_max = 1 slot!
     if let Error(
         code,
     ) = edge_law_claim(mut c2, reply_tx, key, client_b, 333334u64, Some(r2), None) {
         return Error("r2 refused client_b at exact eviction dt with \(code)")
     }
 
-    // 3. Non-monotonic clock (now < bucket.at) must not pay debt or underflow.
     let mut c3 = EdgeCounters(buckets: list.new(), active: list.new())
     let r3 = EdgeRate(requests: 1u64, window_ms: 1u64, burst: 0u64, clients_max: 2u64)
     if let Error(_) = edge_law_claim(mut c3, reply_tx, key, client_a, 5000000u64, Some(r3), None) {
@@ -140,7 +121,6 @@ fn edge_rate_refill_and_concurrency_boundaries() -> Result[(), String] {
         return Error("r3 backward clock mutated bucket state")
     }
 
-    // 4. Policy refill refresh: decay uses stored refill; admission updates refill, 429 does not.
     let mut c4 = EdgeCounters(buckets: list.new(), active: list.new())
     let r4_slow = EdgeRate(requests: 1u64, window_ms: 1u64, burst: 1u64, clients_max: 2u64)
     let r4_fast = EdgeRate(requests: 4u64, window_ms: 1u64, burst: 1u64, clients_max: 2u64)
@@ -150,14 +130,12 @@ fn edge_rate_refill_and_concurrency_boundaries() -> Result[(), String] {
     if let Error(_) = edge_law_claim(mut c4, reply_tx, key, client_a, 0u64, Some(r4_slow), None) {
         return Error("r4 slow request 2 failed")
     }
-    // At t = 250_000 under r4_fast: stored refill is still 1, so paid = 250_000, debt = 1_750_000 -> 429
     if let Ok(_) = edge_law_claim(mut c4, reply_tx, key, client_a, 250000u64, Some(r4_fast), None) {
         return Error("r4 used new refill before admission")
     }
     if c4.buckets[0u64].refill != 1u64 {
         return Error("r4 429 overwrote stored refill")
     }
-    // At t = 1_000_000: paid = 750_000, debt = 1_000_000 <= 1_000_000 -> admitted, refill becomes 4!
     if let Error(
         _,
     ) = edge_law_claim(mut c4, reply_tx, key, client_a, 1000000u64, Some(r4_fast), None) {
@@ -166,14 +144,12 @@ fn edge_rate_refill_and_concurrency_boundaries() -> Result[(), String] {
     if c4.buckets[0u64].refill != 4u64 {
         return Error("r4 admission did not refresh refill")
     }
-    // Now 250_000 ns later (t = 1_250_000), paid = 250_000 * 4 = 1_000_000 -> admitted!
     if let Error(
         _,
     ) = edge_law_claim(mut c4, reply_tx, key, client_a, 1250000u64, Some(r4_fast), None) {
         return Error("r4 refreshed refill did not apply")
     }
 
-    // 5. Concurrency boundary (cap - 1 vs cap) + interaction with rate (429 leaks no slot, 503 charges no debt).
     let mut c5 = EdgeCounters(buckets: list.new(), active: list.new())
     let r5 = EdgeRate(requests: 1u64, window_ms: 10u64, burst: 0u64, clients_max: 4u64)
     let Ok(
@@ -181,7 +157,6 @@ fn edge_rate_refill_and_concurrency_boundaries() -> Result[(), String] {
     ) = edge_law_claim(mut c5, reply_tx, key, client_a, 0u64, Some(r5), Some(2u64)) else {
         return Error("c5 slot 1 failed")
     }
-    // Same client_a hits 429: must not consume concurrency slot 2.
     match edge_law_claim(mut c5, reply_tx, key, client_a, 0u64, Some(r5), Some(2u64)) {
         Error(429u16) => (),
         _ => return Error("c5 expected 429 for client_a"),
@@ -189,13 +164,11 @@ fn edge_rate_refill_and_concurrency_boundaries() -> Result[(), String] {
     if list.len(c5.active) != 1u64 {
         return Error("c5 429 leaked an active concurrency slot")
     }
-    // client_b takes slot 2 (cap - 1 -> cap).
     let Ok(
         take g2,
     ) = edge_law_claim(mut c5, reply_tx, key, client_b, 0u64, Some(r5), Some(2u64)) else {
         return Error("c5 slot 2 failed")
     }
-    // client_c hits 503 (live == cap): must not create a rate bucket for client_c.
     let client_c = V4(10u8, 0u8, 0u8, 3u8)
     match edge_law_claim(mut c5, reply_tx, key, client_c, 0u64, Some(r5), Some(2u64)) {
         Error(503u16) => (),
@@ -204,7 +177,6 @@ fn edge_rate_refill_and_concurrency_boundaries() -> Result[(), String] {
     if list.len(c5.buckets) != 2u64 {
         return Error("c5 503 mutated rate buckets")
     }
-    // Dropping g1 frees one slot so client_c succeeds immediately.
     drop(take g1)
     let Ok(
         take g3,
@@ -216,7 +188,6 @@ fn edge_rate_refill_and_concurrency_boundaries() -> Result[(), String] {
     Ok(())
 }
 
-// Reference model for `claim_edge_slot`: naive linear-scan bucket & active slot table.
 type EdgeRefBucket: send {
     key_id: u64,
     client_id: u64,
@@ -227,13 +198,13 @@ type EdgeRefBucket: send {
 
 type EdgeRefOp: send {
     kind: u64, // 0 = claim, 1 = release oldest live slot
-    key_id: u64, // 0..1
-    client_id: u64, // 0..2
+    key_id: u64,
+    client_id: u64,
     dt_kind: u64, // 0: 0, 1: 1, 2: dt-1, 3: dt, 4: dt+1, 5: large, 6: backward
-    requests: u64, // 1..4
-    window_ms: u64, // 1..2
-    burst: u64, // 0..2
-    clients_max: u64, // 1..2
+    requests: u64,
+    window_ms: u64,
+    burst: u64,
+    clients_max: u64,
     conc_cap: u64, // 0 = None, 1..2 = Some(cap)
 }
 
@@ -456,8 +427,6 @@ fn edge_ref_trial(ops: List[EdgeRefOp]) -> Result[(), String] {
     Ok(())
 }
 
-/// Differential reference-model law: asserts exact allow/deny and token-level bucket
-/// equivalence between `claim_edge_slot` and a naive linear-scan oracle across seeded traces.
 @test
 fn edge_rate_differential_model() -> Result[(), String] {
     let op_gen = std.prop.make(

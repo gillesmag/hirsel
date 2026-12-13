@@ -15,7 +15,6 @@ fn park_law_old(mut d: store.Declare) -> Result[(triggers.Tables, park.Tables[u6
     Ok((take pending, take tables))
 }
 
-// park-law.state's values move from u64 to ParkLawState.
 fn park_law_v2(
     mut _reads: store.Lookup,
     _env: (),
@@ -605,7 +604,6 @@ fn signal_states_survive_reopen(
     )
 }
 
-// The trace reports the encoded frames that reached the sync, including commit framing.
 fn park_law_synced_bytes(events: Inbox[store.journal.WaitEvent]) -> (u64, u64) {
     let mut frames = 0u64
     let mut total = 0u64

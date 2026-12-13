@@ -1,5 +1,3 @@
-// A stopped transaction is reply-only, is replayed for a Duplicate, and leaves
-// its writes absent. The second session's compute call also receives its answer.
 fn drive_deadline_hung(take d: Drive, steps: u64) -> () waits {
     let s0 = conn(d, 1u64)
     let s1 = conn(d, 1u64)
@@ -33,7 +31,6 @@ fn drive_deadline_hung(take d: Drive, steps: u64) -> () waits {
     want(stopped.version == 2u64, "hung: stop is not a reply-only commit")
     ask(s0, d.clock, 0u64, 0u64, take kh, u64_arg(5u64), LATER)
     want(is(frame(s0).outcome, stopped.outcome), "hung: duplicate reran")
-    // The next admitted position still runs after the reply-only stop.
     ask(s0, d.clock, 0u64, 1u64, k_write(), u64_arg(5u64), LATER)
     want(ok_value(frame(s0).outcome) == Some(3u64), "hung: next position did not run")
     hang(take s0)
@@ -85,8 +82,6 @@ pub fn law_calls_deadline_hung(
         )
 }
 
-// Keep both sessions and their transport on the scripted scheduler so kernel readiness
-// cannot defer the second call past the transaction's step slice.
 fn hung_law_network(take job: (Tasks, Net, Served[NetOp], Clock)) waits {
     let (tasks, net, take port, clock) = take job
     let mut plan = std.sim.world.plan(1u64)

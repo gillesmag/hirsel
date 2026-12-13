@@ -1,4 +1,3 @@
-// Module runner (place serving supervision and drain coordination).
 type DrainTimer: send {
     to: Sender[LifeEvent],
     clock: Clock,
@@ -31,21 +30,12 @@ type CutActivity: send {
     stopped: Arc[CutStatus]
 }
 
-// What the Place loop has ordered its head and serving loop (RUNNER-SPEC invariant A). Only
-// the Place loop writes it, and never waits to: each child reads it at the top of every turn,
 // and the Place's wake-only try_send brings a waiting child to that top.
 pub type PlaceOrder: shareable + send {
-    // Startup steps granted. The head passes a startup wait, and the serving loop starts,
-    // each time the stage rises past the last one it served.
     stage: u64,
-    // The head closes admission.
     closed: bool,
-    // The head gates its last group and ends.
     finish: bool,
-    // The serving loop retires.
     retire: bool,
-    // An idle stop: the head parks its Store rather than closing it, unless it retires
-    // (STORE-SPEC §12.11.16).
     parks: bool,
 }
 
@@ -55,7 +45,6 @@ pub fn place_order() -> Latest[PlaceOrder] {
         .new(PlaceOrder(stage: 0u64, closed: false, finish: false, retire: false, parks: false)))
 }
 
-// Every order only rises: one more step, or a flag that stays set.
 pub fn raise_order(
     orders: Latest[PlaceOrder],
     advance: bool,
@@ -80,7 +69,6 @@ pub fn raise_order(
     )
 }
 
-// An idle stop's order: the head parks its Store when it ends (STORE-SPEC §12.11.16).
 pub fn raise_park(orders: Latest[PlaceOrder]) {
     let now = latest.read(orders)
     latest.publish(
@@ -96,16 +84,11 @@ pub fn raise_park(orders: Latest[PlaceOrder]) {
     )
 }
 
-// Whether the ending head parks its Store: an idle stop that no retirement followed.
 pub fn order_parks(orders: Latest[PlaceOrder]) -> bool {
     let now = latest.read(orders)
     now.parks && !now.retire
 }
 
-// STORE-SPEC §12.9: the open, its recovery and its first cut run on the head's own limit
-// before it attaches the workspace, so the host lends the head its phase need first. A
-// host that cannot refuses the open before the head starts. Returns the head's grant and
-// whether the host lent the phase.
 fn fund_open(
     allowance: u64,
     phase: u64,
@@ -321,8 +304,6 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
         None => None
     }
     let orders = place_order()
-    // The Place's payload slot for its head's front hint (unused in W3-1 cross-Unit path;
-    // Serve emits Watermark/Advanced to Front directly from Posted[ReleaseWatermark]).
     let (
         _hint_to,
         hint_from,
@@ -431,7 +412,6 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
     let activity = cut_activity()?
     let cut = latest.handle(activity.root)
     let recorder = flight_recorder(flight, hosting, clock)
-    // The head takes the app HTTP front's rebind once it has prepared it.
     let rebind: Option[HttpRebind[A]] = None
     let head_job = ManagedHead(
         places: take places,

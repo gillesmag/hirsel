@@ -1,6 +1,3 @@
-// Law L2: a birth's isolated origin `<PlaceKey>.<suffix>` reaches that birth alone.
-
-// A class PlaceKey whose 40 digits are all `digit`.
 fn origin_law_key(digit: u8) -> Bytes {
     let mut key: Bytes = clone(b"c")
     for _ in 0u64 .. 40u64 {
@@ -19,7 +16,6 @@ fn origin_law_name(host: Bytes) -> String {
     result.unwrap(string.from_utf8(clone(host)))
 }
 
-// A child that names itself and reports the cookie it was sent, and sets one of its own.
 fn origin_law_page(
     tag: Bytes,
     req: std.http.Request,
@@ -68,7 +64,6 @@ fn origin_law_hub_router() -> std.router.Builder[()] {
     take built
 }
 
-// The Hub under `hub_name`, and the births of its class under `*.apps.test`.
 fn origin_law_routes(hub_name: String) -> List[EdgeFeedRow] {
     let mut routes: List[EdgeFeedRow] = list.new()
     list.push(
@@ -107,8 +102,6 @@ fn origin_law_names(hub_name: String) -> List[String] {
     take names
 }
 
-// An edge holding a certificate for each of `names`, issued by the CA this package's TLS
-// grant pins: the first draws of provide.random(6455), as in `h2_edge_law_ca_and_edge`.
 fn origin_law_tls_edge(r: Random, clock: Clock, names: List[String]) -> (Edge, Bytes) waits {
     let v = provide.random(6455u64)
     let mut ca_public: Bytes = list.with_capacity(65u64)
@@ -172,8 +165,6 @@ fn origin_law_tls_edge(r: Random, clock: Clock, names: List[String]) -> (Edge, B
     (take e, take roots)
 }
 
-// One answer the law read, against the status it must carry and, for a served page, the
-// child that must have written it with the browser's own cookie intact.
 fn origin_law_judge(
     mut wrong: String,
     case: String,
@@ -198,7 +189,6 @@ fn origin_law_judge(
             list.append(mut page, b" cookie=hub=1")
             body == page && route_law_only(fields, b"set-cookie", b"own=1; Path=/")
         },
-        // A refusal carries no child's page.
         None => !list.starts_with(body, b"a cookie=") && !list.starts_with(body, b"b cookie="),
     }
     if status == wanted && served {
@@ -224,14 +214,6 @@ fn origin_law_h1_head(target: Bytes, host: Bytes) -> Bytes {
     take head
 }
 
-/// bug: over TLS HTTP/1.1 or HTTP/2, the Front serves a birth's isolated origin
-/// `<PlaceKey>.<suffix>` from the Hub or from another child: it relays `/place/<other>/`
-/// there, serves the Hub's routes there, or accepts a host that only contains a PlaceKey
-/// (`x.<key>.<suffix>`, `<key>.<suffix>.evil`, `<key>.<othersuffix>`, a foreign port, an
-/// unknown key), an absolute-form target naming another authority, or a `host` field that
-/// disagrees with `:authority`; or it fails to serve the right child at its own origin.
-/// oracle: two real children that name themselves in every page, and a Hub, behind
-/// `serve_edge_https`, read by an independent TLS client; the statuses are the brief's (L2).
 @test
 fn birth_origin_reaches_only_its_child_over_tls_h1_and_h2(
     clock: Clock,
@@ -307,7 +289,6 @@ fn birth_origin_reaches_only_its_child_over_tls_h1_and_h2(
     let mut relay: Bytes = clone(b"/place/")
     list.append(mut relay, other)
     let mut wrong = string.new()
-    // (case, TLS server name, request target, Host, wanted status, serving child)
     let mut h1: List[(String, String, Bytes, Bytes, u16, Option[Bytes])] = list.new()
     list.push(
         mut h1,
@@ -399,7 +380,6 @@ fn birth_origin_reaches_only_its_child_over_tls_h1_and_h2(
         )
         origin_law_judge(mut wrong, case, wanted, child, got)
     }
-    // (case, :authority, :path, host, wanted status, serving child)
     let mut h2: List[(String, Bytes, Bytes, Option[Bytes], u16, Option[Bytes])] = list.new()
     list.push(
         mut h2,
@@ -433,7 +413,6 @@ fn birth_origin_reaches_only_its_child_over_tls_h1_and_h2(
         )
         origin_law_judge(mut wrong, case, wanted, child, got)
     }
-    // B remains registered, but withdrawing its class association closes its origin.
     let mut changed = origin_law_routes("wire.test")
     let _ = list.pop(mut changed)
     install_front_origins(directory, arc.new(option.unwrap(compile_edge_routes(changed))))
@@ -444,7 +423,6 @@ fn birth_origin_reaches_only_its_child_over_tls_h1_and_h2(
         None,
         route_law_h1_page(n, addr, roots, clock, clone(b_name), origin_law_h1_head(b"/", b)),
     )
-    // The Hub's own name still serves the Hub.
     let (
         hub_status,
         _,
@@ -475,11 +453,6 @@ fn birth_origin_reaches_only_its_child_over_tls_h1_and_h2(
     }
 }
 
-/// bug: over HTTP/3, the Front serves a birth's isolated origin from the Hub or from
-/// another child, or accepts an `:authority` that only contains a PlaceKey; or it fails to
-/// serve the right child at its own origin.
-/// oracle: two real children that name themselves in every page, and a Hub, behind
-/// `serve_edge_h3`, read by an independent HTTP/3 client (L2).
 @test
 fn birth_origin_reaches_only_its_child_over_h3(
     r: Random,
@@ -557,7 +530,6 @@ fn birth_origin_reaches_only_its_child_over_h3(
     list.append(mut relay, key_b)
     list.append(mut relay, b"/hirsel")
     let mut wrong = string.new()
-    // (case, TLS server name, :authority, :path, wanted status, serving child)
     let mut cases: List[(String, String, Bytes, Bytes, u16, Option[Bytes])] = list.new()
     list.push(
         mut cases,
@@ -654,10 +626,6 @@ fn origin_law_loopback_status(
     parsed.status
 }
 
-/// bug: a class origin on the local Hub listener allows a foreign listener port or a
-/// keyed relay, or fails to deliver the matching origin to its own child.
-/// oracle: the client sees the refusal and the real Place mailboxes receive no Open.
-/// The valid control reads the whole original head from the named child's mailbox.
 @test
 fn birth_origin_reaches_only_its_child_on_loopback(
     n: Net,

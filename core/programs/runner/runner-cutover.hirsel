@@ -1,4 +1,3 @@
-// Module runner (head cutover, write pause, and admission drain).
 type DrainWindow: shareable + send {
     admission: u64,
     deadline: u64
@@ -59,9 +58,6 @@ pub type CutoverOutcome =
     Installed(u64, Result[(), store.Error])
     | Refused(store.DeployError, store.Db)
 
-// The request reaches this point only after the head settles its admitted
-// calls. Once installed, the callback retires publication and the sessions;
-// the caller cannot regain a writer for the old image.
 pub fn cutover[G: send, H: shareable + inert + send](
     take db: store.Db,
     request: store.Cutover,
@@ -610,9 +606,6 @@ fn control_cut(
     Ok((installed, false))
 }
 
-// The reply to a seated open the Store refused: `PlaceDeposed` with the head's ORIGIN when
-// the head refused the claim (only `Superseded` names the pair that holds the Place), as a
-// serving open answers it (RUNNER-SPEC §14.6), and `PlaceRefused` for every other failure.
 fn refused_open_reply(problem: store.Error) -> HostReply {
     match problem {
         Superseded(
@@ -631,8 +624,6 @@ fn refused_open_reply(problem: store.Error) -> HostReply {
     }
 }
 
-/// The Store a group's hosted, Store-control or probe start opens: the group's Directory, or
-/// its Fleet seat when the launcher delivered one (9424 §4.2). The helper's only choice.
 pub fn group_store_target(d: Dir) -> Backing {
     if seat_text_len(0u64) == 0u64 {
         return disk_backing(d)
@@ -658,14 +649,6 @@ fn control_open_retention(
     deliver_class_retention(mut opening, selected.horizon, code)
 }
 
-/// Open `target` as a start of the group `selected` names would (9424 §4.2, RUNNER-SPEC
-/// §14.3 "objects@1 reading"). On a Directory the open takes LOCK and `control_ready`
-/// compares after it. On objects@1 the open presents the group's claim, and the Store
-/// compares the expected Store, activation and identity before that claim replaces the
-/// head, so a refused probe never deposes the holder. A failed open is answered with the
-/// reply the host gets: `PlaceDeposed` with the head's ORIGIN when the head refused the
-/// claim, `PlaceCurrent` with the follower's witness read when the Store holds another
-/// activation, and `PlaceRefused` for every other failure.
 pub fn open_group_store(
     take target: Backing,
     selected: StoreControl,
@@ -737,9 +720,6 @@ pub fn open_group_store(
     }
 }
 
-// The owner holds the Store (LOCK, or the head under the group's claim) until it closes.
-// Its entry has no application registry or Front. The sole reader of the lifecycle stream
-// owns all transfer state.
 pub fn serve_store_control(
     tasks: Tasks,
     take target: Backing,

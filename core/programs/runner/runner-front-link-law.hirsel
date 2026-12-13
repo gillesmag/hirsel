@@ -1,5 +1,3 @@
-// Laws for the launcher's Link order on the supervised ingress (G-131 §4.1.3).
-
 fn link_law_order(kind: u8, word: u64, end_ns: Option[u64], key: Bytes) -> Bytes {
     let mut order: Bytes = list.new()
     std.codec.put_u8(mut order, kind)
@@ -11,13 +9,6 @@ fn link_law_order(kind: u8, word: u64, end_ns: Option[u64], key: Bytes) -> Bytes
     take order
 }
 
-/// bug: the ingress answers a Link order on its order loop, so a cold key's wait blocks the
-/// Found order that would end it, or a Linked notice loses its ticket or drifts from the
-/// launcher's reader (`ingress.rs` `LINKED`).
-/// oracle: hand-written bytes of G131-HC6 §4.1.3 and the launcher ↔ ingress records:
-/// Link `05 ‖ ticket ‖ end_ns ‖ key`, Sought `05 ‖ 0 ‖ key`, Found `03 ‖ finding ‖ key`,
-/// Linked `08 ‖ ticket ‖ answer`; a local holder answers `00 01 ‖ u64le(origin)`, a key the
-/// host finds unknown `03`, a passed cutoff `14`.
 @test
 fn ingress_link_orders_answer_by_ticket_off_the_order_loop(
     n: Net,
@@ -67,7 +58,6 @@ fn ingress_link_orders_answer_by_ticket_off_the_order_loop(
     )
     let end = host.mono_ns(clock) + 5000000000u64
     let mut wanted: List[(Bytes, Bytes)] = list.new()
-    // A cold key asks the host, and its link parks while the loop answers a live holder.
     list.push(
         mut wanted,
         (
@@ -82,7 +72,6 @@ fn ingress_link_orders_answer_by_ticket_off_the_order_loop(
             b"\x08\x02\x00\x00\x00\x00\x00\x00\x00\x00\x01\x07\x00\x00\x00\x00\x00\x00\x00",
         ),
     )
-    // The host's Found for the cold key ends the parked link under its own ticket.
     list.push(
         mut wanted,
         (link_law_order(3u8, 1u64, None, b"cold"), b"\x08\x01\x00\x00\x00\x00\x00\x00\x00\x03"),
@@ -125,11 +114,6 @@ fn ingress_link_orders_answer_by_ticket_off_the_order_loop(
     }
 }
 
-/// bug: a `0c` link reaches a key's reader, takes a peer-link holder for a local one, asks the
-/// host once per link, or waits on a cold key past its cutoff.
-/// oracle: G131-HC6 contract §4.1 step 3 and the §4.2 `PlacesAnswered` bytes, hand-derived:
-/// local holder `00 01 ‖ u64le(origin)`, peer-link holder `00 00`, host finds none `03`,
-/// cutoff `14`.
 @test
 fn front_link_resolves_only_the_holder(c: Clock, tasks: Tasks) -> Result[(), u64] waits {
     let (seek, asked) = law_seek(4u64)
@@ -144,8 +128,6 @@ fn front_link_resolves_only_the_holder(c: Clock, tasks: Tasks) -> Result[(), u64
     if link_front_place(directory, b"far", c, end) != b"\x00\x00" {
         return Error(2u64)
     }
-    // Two links to a cold key ask the host once. A reader registering answers neither; the
-    // holder registering answers both.
     let (first, one): (Sender[PlaceLink], Receiver[PlaceLink]) = channel.new(1u64)
     let (second, two): (Sender[PlaceLink], Receiver[PlaceLink]) = channel.new(1u64)
     let _ = channel.send(directory.orders, LinkPlace(b"cold", take first))
@@ -165,7 +147,6 @@ fn front_link_resolves_only_the_holder(c: Clock, tasks: Tasks) -> Result[(), u64
     if let Error(Empty) = channel.try_receive(asked) {} else {
         return Error(5u64)
     }
-    // The host finds no Place, or one it will not wake: Gone.
     for (key, finding) in [(b"gone", FoundUnknown), (b"held2", FoundStopped)] {
         let (reply, linking): (Sender[PlaceLink], Receiver[PlaceLink]) = channel.new(1u64)
         let _ = channel.send(directory.orders, LinkPlace(clone(key), take reply))
@@ -176,7 +157,6 @@ fn front_link_resolves_only_the_holder(c: Clock, tasks: Tasks) -> Result[(), u64
             return Error(7u64)
         }
     }
-    // A cold key whose holder never registers answers Deadline at the cutoff.
     let soon = host.mono_ns(c) + 50000000u64
     if link_front_place(directory, b"late", c, soon) != b"\x14" {
         return Error(8u64)
@@ -257,7 +237,6 @@ fn front_message_bursts_share_the_relay_grant(
     let _ = channel.send(to, Traffic(Sent(4u64)))
     let _ = channel.send(to, Cut(5u64))
     drop(take to)
-    // Keep both copies live while the relay admits the third report.
     let first = channel.receive_until(inbox, until)
     let second = channel.receive_until(inbox, until)
     let third = channel.receive_until(inbox, until)

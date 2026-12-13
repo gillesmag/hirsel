@@ -11,8 +11,6 @@ pub type Queried =
     | Faulted(Outcome, List[store.Read])
     | Lost(store.Error, List[store.Read])
 
-// Every query form runs through one via body: `run` gets the session's Caller and the
-// registration's descriptor. `query` and `query_as` pass their definition as the descriptor.
 type QueryBody[H, Env: inert + send, A, R]: send {
     run: fn(store.Tx, H, Caller, take A, Env) -> Result[Answer[R], Capacity],
     env: Env
@@ -253,9 +251,6 @@ fn adapt_query_body[Outer: send](
     old: Option[View[List[Cover]]],
 ) -> Queried waits {
     let result = bound bytes n {
-        // The application prepares once, then the publisher lends a Tx for each Store attempt.
-        // The Tx is the application's (STORE-SPEC §1.2 "Application readers"): the
-        // publisher's own Reader reads every collection, the query body no reserved one.
         body(
             h,
             caller,
@@ -346,8 +341,6 @@ type QueryEntry[H: send]: send {
     run: QueryRun[H]
 }
 
-/// Registers a Caller-independent query view.
-///
 /// The body returns `Result[Answer[R], Capacity]`, where `Error(Capacity)` is reserved for actual
 /// byte exhaustion. Model application-domain query outcomes as a codec `R` (such as
 /// `Result[Value, Problem]`) inside `Answer.value`, with covers chosen deliberately for what the
@@ -385,12 +378,6 @@ pub fn query_with_reads[G: send, H: shareable + inert + send, A: codec, R: codec
     )
 }
 
-/// Registers a Caller-scoped query view.
-///
-/// The body returns `Result[Answer[R], Capacity]`, where `Error(Capacity)` is reserved for actual
-/// byte exhaustion. Model application-domain query failures (for example unauthorized or missing
-/// domain state) as a codec `R = Result[Value, Problem]` inside `Answer.value`, with covers chosen
-/// deliberately for what this Caller may observe, keeping capacity exhaustion distinct.
 pub fn query_as[G: send, H: shareable + inert + send, A: codec, R: codec](
     mut r: Registry[G, H],
     f: StaticFn[fn(store.Tx, H, Caller, take A) -> Result[Answer[R], Capacity]],
@@ -424,8 +411,6 @@ pub fn query_as_with_reads[G: send, H: shareable + inert + send, A: codec, R: co
     )
 }
 
-/// A Caller-scoped query whose body the registration reaches through `run` and `descriptor`,
-/// as `transact_via_recovered` does for transacts. The entry is named by `definition`.
 pub fn query_as_via[G: send, H: shareable + inert + send, F, Env: inert + send, A: codec, R: codec](
     mut r: Registry[G, H],
     definition: StaticFn[F],
@@ -569,7 +554,6 @@ fn register_query[
     )
 }
 
-// The typed capture of a packed query registration and its closed adapter (PACK-17).
 type BoundQuery[Outer, H, Env: inert + send, A, R]: send {
     body: QueryBody[H, Env, A, R],
     ca: std.codec.Codec[A],
@@ -683,8 +667,6 @@ pub opaque scoped type PackedRead[H: send] {
     ) -> Result[Queried, RegisterError] waits,
 }
 
-/// Run an initial packed query against the supplied snapshot. The publisher
-/// consumes its read set and projected rows under the same rules as a rerun.
 pub fn packed_query_at[H: send](
     read_handle: store.Reader,
     h: H,

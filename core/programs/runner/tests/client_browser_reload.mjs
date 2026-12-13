@@ -99,7 +99,6 @@ async function continuity() {
   assert.equal(storage.version, 3);
   assert.equal(storage.stores.queue.length, 2, 'both intents reached IndexedDB before the tab closed');
   assert(storage.stores.images.some(([, value]) => value instanceof Uint8Array), 'the SDK cached a query image');
-  // Closing the tab releases Chromium's Web Locks without asking the SDK to settle.
   await first.close();
 
   const successor = await upgrade(initial);
@@ -157,8 +156,6 @@ async function continuity() {
 
 async function incompatibleSchema(stores) {
   const held = await page();
-  // The earlier schema contains real, replayable queue and image records. The
-  // extra store distinguishes deleting/recreating the database from an in-place upgrade.
   stores['old-schema'] = [['sentinel', 'discard this store']];
   const before = await run(held, 'seed and hold version 2', async records => {
     globalThis.older = await law.seedOlder(records);
@@ -208,7 +205,6 @@ async function incompatibleSchema(stores) {
 }
 
 try {
-  // Serve test code and the unmodified generated SDK at the Place's origin.
   await context.route(origin + '/sdk-reload.mjs', route => route.fulfill({contentType: 'text/javascript', path: testModule}));
   await context.route(origin + '/sdk/**/*.js', route => route.fulfill({
     contentType: 'text/javascript', path: join(dirname(sdk), new URL(route.request().url()).pathname.slice('/sdk/'.length)),

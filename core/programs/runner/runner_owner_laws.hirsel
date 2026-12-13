@@ -1,5 +1,3 @@
-// With three of five events already taken, Updates 2 and 3 and Dropped cause one drain
-// wake. Dropped is held and Update 4 stays queued. A full batch takes four more Updates.
 pub fn law_owner_takes_queued() -> bool {
     let mut mail: Deque[WireEvent] = deque.new()
     deque.push_back(mut mail, queued_update(2u64))
@@ -79,7 +77,6 @@ pub fn law_owner_take_wakes() -> bool {
     wakes == 2u64 && run == 1u64
 }
 
-// No wire configuration, for unit drivers that bind nothing.
 fn no_wire() -> Option[BindGrant[()]] {
     None
 }
@@ -185,8 +182,6 @@ fn leaving_sub_does_not_block_successor(
     if let SubscriptionRefusal(9u32, Refused(NotAllowed)) = excess {} else {
         return Error(3u64)
     }
-    // The first successor owns the outgoing sub's slot. It occupies no PubIn
-    // cell until the writer finishes and the old read set can be removed.
     if list.len(ctx.seat.deferred_subs) != 1u64 || ctx.seat.deferred_subs[0u64].sub != 8u32 {
         return Error(4u64)
     }
@@ -216,7 +211,6 @@ fn leaving_sub_does_not_block_successor(
         return Error(10u64)
     }
     let _ = result.unwrap(wire_step(mut ctx, mut work, WClient(Set(7u32, None), 0u64)))
-    // With an idle writer there will be no Sent to push a lost unsubscribe.
     result.unwrap(try_input(wire_publisher(ctx), Drained))
     let _ = result.unwrap(wire_step(mut ctx, mut work, WClient(Unsubscribe(8u32), 0u64)))
     let idle = task.spawn(tasks, bytes 4096u64, take remaining, owner_receive_idle_unsubscribe)
@@ -410,7 +404,6 @@ fn room_law_full(connection: wire_client.Conn) -> bool waits {
     false
 }
 
-// The final broadcast from the same sender is the FIFO boundary for the preceding sends.
 fn room_law_count(
     connection: wire_client.Conn,
     sender: u32,
@@ -647,8 +640,6 @@ fn direct_destination_survives_full_block(
     let marker = room_law_bytes(1u64, 0x66u8)
     result.unwrap(wire_client.room_send(sender, 0u32, Some(p2), clone(msg)))
     result.unwrap(wire_client.room_send(sender, 0u32, Some(p3), clone(msg)))
-    // Peer 0 is the relay's broadcast sentinel and peer 9 is not in the room:
-    // both destination sets are empty, so neither send may reach anyone.
     result.unwrap(wire_client.room_send(sender, 0u32, Some(0u32), clone(msg)))
     result.unwrap(wire_client.room_send(sender, 0u32, Some(9u32), clone(msg)))
     result.unwrap(wire_client.room_send(sender, 0u32, None, clone(marker)))
@@ -709,7 +700,6 @@ fn room_law_reconnect_identity(trace_sink: Telemetry) -> Result[(), u64] {
         (2u32, 65536u64, Join),
         trace_sink,
     )
-    // Hand-written wire head: tape's first 16 bytes, 1 + 2 admissions in little endian, true.
     let head =
         b"\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x03\x00\x00\x00\x00\x00\x00\x00\x01"
     let Some(
@@ -721,7 +711,6 @@ fn room_law_reconnect_identity(trace_sink: Telemetry) -> Result[(), u64] {
         return Error(2u64)
     }
     room_law_disconnect(mut relay, rounds, inbox, mut watcher)
-    // Stop between removal and waiter selection to observe the retained, empty roster.
     room_drop_desk(mut relay, member_id)
     room_owner_drain(mut member)
     if relay.rooms[0u64].count != 0u64
@@ -851,8 +840,6 @@ fn room_law_churn_identity(trace_sink: Telemetry) -> Result[(), u64] {
         )
         list.push(mut members, take member)
     }
-    // 192 - 8 (Live) - 58 (Delta) = 126 bytes. A join and absent state take 23 bytes.
-    // The watcher gets five joins on the first Part and the last join on the second.
     let Some(Delta(_, first)) = room_law_part(mut relay, rounds, mut watcher, None) else {
         return Error(17u64)
     }
@@ -951,7 +938,6 @@ fn room_law_watch(trace_sink: Telemetry) -> Result[(), u64] {
     Ok(())
 }
 
-// Hold both output buffers while eight state changes and one message accumulate.
 @test
 fn message_delivered_under_full_state_churn(trace_sink: Telemetry) -> Result[(), u64] {
     let mut relay = room_relay_state(provide.random(0u64), 1048576u64, 9u64)
@@ -1002,7 +988,6 @@ fn message_delivered_under_full_state_churn(trace_sink: Telemetry) -> Result[(),
     if list.len(initial_update.joined) != 9u64 {
         return Error(4u64)
     }
-    // The other prefunded buffer is withheld as if a previous write was blocked.
     let held = map.update(
         mut relay.desks,
         id,
@@ -1073,9 +1058,6 @@ fn message_delivered_under_full_state_churn(trace_sink: Telemetry) -> Result[(),
     Ok(())
 }
 
-// Carry 4: a maximum head message leaves 65536 - 67 - 32777 bytes, three 8204-byte
-// state diffs. The blocked diffs then take the next Part first: seven fit, so all
-// eight states arrive within two Parts while a maximum message is always pending.
 @test
 fn roster_diffs_served_under_sustained_messages(trace_sink: Telemetry) -> Result[(), u64] {
     let mut relay = room_relay_state(provide.random(0u64), 1048576u64, 9u64)
@@ -1209,10 +1191,6 @@ fn room_decode_capacity_reports_loss(
     Ok(())
 }
 
-// MEM-20: Desk, Seats and MsgBlocks keep the owner's record when they move to the relay. The
-// owner's reservation must hold eight subs of the funded 300-peer room, the Desk, the MsgBlocks and
-// one maximum-size decode. The law's own isolate adds one 32-byte cause cell (MEM-24). Private
-// seats are charged to the roster, so spokes leave the reservation unchanged.
 @test
 fn room_session_charge_covers_maximum_session(trace_sink: Telemetry) -> Result[(), u64] {
     let bounds = RoomBounds(peers: 300u32, spokes: 0u32, state: 10000u32, message: 60000u32)
@@ -1440,7 +1418,6 @@ fn front_sessions_keep_credit_and_writes_with_their_exchange(
     Ok(())
 }
 
-// The reader keeps its write half while it reads: the Front ends an exchange its Place half-closes.
 fn probe_then_read_front_twice(take stream: Socket) -> Result[Bytes, NetError] waits {
     let (take source, take held) = net.split(take stream)
     let mut input = take source
@@ -1455,11 +1432,6 @@ fn probe_then_read_front_twice(take stream: Socket) -> Result[Bytes, NetError] w
     Ok(take data)
 }
 
-// A readiness probe is granted one byte. The Recv that follows finds only that byte queued and must
-// grant the rest of its room (8 - 1 queued = 7), or every later byte of a message crosses the Front
-// behind its own probe. The second probe-split Recv finds 6 bytes still granted and must grant
-// nothing: the host's reader takes no grant until it has spent the last, and its order queue holds
-// three, so grants issued over outstanding credit pile up until the host drops the client.
 @test
 fn front_read_after_a_probe_grants_the_rest_of_its_room(tasks: Tasks) -> Result[(), u64] waits {
     let (network, take port) = provide.net(bytes 131072u64)
@@ -1858,7 +1830,6 @@ fn front_idle_fence_preserves_partial_head(
     let mut reply_reader = take reply_stream
     let mut partial_writer = take stream
     result.unwrap(host.send_pair(mut partial_writer, b"GET /probe HTTP/1.1\r\nHost:", b"", Never))
-    // Open on the following connection proves the first was accepted before the fence.
     let witness = result.unwrap(host.connect(n, address, Never))
     let (_, take stream_b) = net.split(take witness)
     let mut witness_writer = take stream_b
@@ -1935,7 +1906,6 @@ fn front_idle_fence_preserves_partial_head(
     Ok(())
 }
 
-// A Place played by hand against a real Front over the in-process link.
 type FramedLaw {
     input: FrontInput,
     output: FrontOutput,
@@ -1955,7 +1925,6 @@ fn framed_law_receive(mut law: FramedLaw) -> FrontIn waits {
     option.unwrap(decode_front_input(option.unwrap(next_front_frame(mut law.input, law.frame))))
 }
 
-// One client frame of at most 125 payload bytes under the all-zero mask.
 fn framed_law_frame(first: u8, payload: Bytes) -> Bytes {
     let mut frame: Bytes = list.with_capacity(6u64 + list.len(payload))
     list.push(mut frame, first)
@@ -1967,8 +1936,6 @@ fn framed_law_frame(first: u8, payload: Bytes) -> Bytes {
     take frame
 }
 
-// Law 1: a message the protocol refuses ends its own session. The other
-// session's message from the same arrivals is delivered whole, and its later one too.
 @test
 fn front_malformed_message_drops_only_its_session(
     n: Net,
@@ -2015,8 +1982,6 @@ fn front_malformed_message_drops_only_its_session(
     if list.len(later_spans) != 1u64 || later_spans[0u64] != (good, 8u64) || later != second {
         return Error(7u64)
     }
-    // The Place ends the survivor with a code: the peer gets that Close frame, and
-    // the one Closed for the session carries the code the peer answered with.
     framed_law_send(mut law, Close(good, 4401u16))
     let mut good_reader = take good_source
     let mut leaving: Bytes = list.with_capacity(4u64)
@@ -2035,14 +2000,9 @@ fn front_malformed_message_drops_only_its_session(
     Ok(())
 }
 
-// Law 1b: the Front answers each CutSessions behind every Closed it sent before it, so the
-// Place tells its rows of a drain, or renews them on a generation switch, only after an
-// earlier violation has arrived. The cut is asked again for each: a second answer follows a
-// later violation too.
 @test
 fn front_cut_follows_an_earlier_close(n: Net, c: Clock, tasks: Tasks) -> Result[(), u64] waits {
     let mut law = framed_law(n, c, tasks)
-    // Every peer stays open to the end, so the Front sends nothing more for a closed session.
     let mut peers: List[(ReadHalf, WriteHalf)] = list.with_capacity(2u64)
     for pass in 0 .. 2u64 {
         let (broken, take bad_source, take bad_sink) = framed_law_client(mut law, n)
@@ -2055,7 +2015,6 @@ fn front_cut_follows_an_earlier_close(n: Net, c: Clock, tasks: Tasks) -> Result[
             b"",
             Never,
         ))
-        // The peer holds its 1007, so the Front has already sent this session's Closed.
         let mut close: Bytes = list.with_capacity(4u64)
         if !read_exact(mut bad_reader, mut close, 4u64, Never) || close != b"\x88\x02\x03\xef" {
             return Error(1u64 + 4u64 * pass)
@@ -2078,9 +2037,6 @@ fn front_cut_follows_an_earlier_close(n: Net, c: Clock, tasks: Tasks) -> Result[
     Ok(())
 }
 
-// Law 5: the Front runs the receive preflight against the grant the Place issued. A Call that
-// claims more calls than the grant is refused with 1008 on its first fragment, before the rest is
-// sent. A grant repeated after a Call spent it buys no second Call.
 @test
 fn front_preflight_holds_calls_to_the_issued_grant(
     n: Net,
@@ -2129,7 +2085,6 @@ fn front_preflight_holds_calls_to_the_issued_grant(
         || store.read_request_digest(data, 60u64) != Some(store.request_digest(b"k", b"")) {
         return Error(6u64)
     }
-    // The same grant again, after the Call that spent it reached the Place.
     framed_law_send(mut law, Bound(spender, 1u64, 48u64))
     framed_law_send(mut law, ParkAccept(1u64))
     let AcceptParked(..) = framed_law_receive(mut law) else {
@@ -2146,8 +2101,6 @@ fn front_preflight_holds_calls_to_the_issued_grant(
         || refusal != b"\x88\x02\x03\xf0" {
         return Error(9u64)
     }
-    // A Window gives up the one granted call. The grant is unchanged, and the
-    // Call that follows is refused.
     let (quitter, _quitter_source, take quitter_sink) = framed_law_client(mut law, n)
     let mut quitter_writer = take quitter_sink
     framed_law_hello(mut law, quitter, mut quitter_writer)
@@ -2398,7 +2351,6 @@ fn front_withdrawal_keeps_sessions_and_transfers_backlog(
     let released = result.unwrap(withdraw_front_listener(take old_control))
     let first = swap_law_request(n, address, b"/first")
     let second = swap_law_request(n, address, b"/second")
-    // Withdraw the intermediate generation even though its Place never published routes.
     let SwapLawFront(
         control: take middle,
         group: take unpublished,

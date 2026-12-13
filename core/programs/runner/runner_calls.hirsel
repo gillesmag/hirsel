@@ -1,14 +1,3 @@
-// The runner's R1 cases (RUNNER-SPEC v2.4 §2, §3 and §8): transact through sessions, the
-// head and the publisher, as law_ functions on the evaluator and test_ twins natively.
-// Expected values come from
-// the specification and the std codec:
-// - outcome bytes are std.codec.put_result of the body's Result[u64, u32];
-// - versions count commits from STORE-SPEC v2.8, where every commit, schema commits
-//   included, advances the branch version by one. Each case's store creates the table
-//   "data" (version 1). Ordinary admission reserves a position without advancing the version
-//   (STORE-SPEC §1.8 S7). Completing the position commits the outcome. A duplicate, an older
-//   completed position and a digest mismatch at the latest position advance nothing.
-//   A write returns its own commit's version.
 type Hd: shareable + send {
     t: store.Table[u64, u64],
     triggers: Option[triggers.Tables]
@@ -110,7 +99,6 @@ fn test_query_reads_contract() -> Result[(), String] {
     ))
     let mut description: Bytes = list.new()
     result.unwrap(runner.describe(registry, mut description))
-    // The exported query ends with Some(Primary): a present option and variant zero.
     let end = list.len(description)
     if end < 8u64
         || list.slice(description, end - 8u64, end) != b"\x01\x00\x00\x00\x00\x00\x00\x00" {
@@ -151,7 +139,6 @@ fn open_data(mut db: store.Db) -> Result[Hd, store.Error] waits {
     Ok(take handles)
 }
 
-// The body writes k and returns its commit's version.
 fn write(mut tx: store.Tx, h: Hd, author: runner.Caller, take k: u64) -> Result[u64, u32] {
     match store.put(mut tx, h.t, k, k) {
         Ok(()) => Ok(store.info(mut tx).id.version),
@@ -164,17 +151,12 @@ fn refuse(mut tx: store.Tx, h: Hd, author: runner.Caller, take k: u64) -> Result
     Error(7u32)
 }
 
-// A deterministic fault (Bounds, Raised(2)) after a write.
 fn crash(mut tx: store.Tx, h: Hd, author: runner.Caller, take k: u64) -> Result[u64, u32] {
     let _ = store.put(mut tx, h.t, k, k)
     let xs: List[u64] = list.new()
     Ok(xs[k])
 }
 
-// L3's handler: a write, one try_send on a channel of its own, then crash's fault
-// (Raised(2)). The only other try_sends are the publisher's, one per answer it tells (L23),
-// so the TRY_SEND events (kind 7) in the evaluator's event log count this handler's runs,
-// aborted ones included, plus the law's answers.
 fn tally(mut tx: store.Tx, h: Hd, author: runner.Caller, take k: u64) -> Result[u64, u32] {
     let _ = store.put(mut tx, h.t, k, k)
     let (to, _): (Sender[u64], Receiver[u64]) = channel.new(1u64)
@@ -183,12 +165,10 @@ fn tally(mut tx: store.Tx, h: Hd, author: runner.Caller, take k: u64) -> Result[
     Ok(xs[k])
 }
 
-// L2's entry: a String argument, decoded under 16,384 bytes.
 fn named(mut tx: store.Tx, h: Hd, author: runner.Caller, take s: String) -> Result[u64, u32] {
     Ok(string.byte_len(s))
 }
 
-// k rows in one commit: past a small resident_limit, the store refuses the commit.
 fn flood(mut tx: store.Tx, h: Hd, author: runner.Caller, take k: u64) -> Result[u64, u32] {
     for i in 0 .. k {
         if let Error(_) = store.put(mut tx, h.t, i, i) {
@@ -198,10 +178,8 @@ fn flood(mut tx: store.Tx, h: Hd, author: runner.Caller, take k: u64) -> Result[
     Ok(k)
 }
 
-// L7/MEM-30 counts sends across this loop's call and back edge.
 fn hung(mut tx: store.Tx, h: Hd, author: runner.Caller, take k: u64) -> Result[u64, u32] {
     let _ = store.put(mut tx, h.t, k, k)
-    // Keep the receiver alive so the hung body's sends can poll a full channel.
     let (to, inbox): (Sender[u64], Receiver[u64]) = channel.new(1u64)
     loop {
         let _ = channel.try_send(to, 0u64)
@@ -214,8 +192,6 @@ fn answer(take k: u64) -> Result[u64, Capacity] {
     Ok(k)
 }
 
-// The place's one `place` function (rule 10): the head, the publisher and every session
-// run it.
 fn place(mut r: Calls) -> Result[(), runner.RegisterError] {
     place_with_hung_steps(mut r, HUNG_STEPS)
 }
@@ -242,13 +218,10 @@ fn place_with_hung_steps(mut r: Calls, steps: u64) -> Result[(), runner.Register
     )
 }
 
-// subs_wired's query: keys 0 to 1,000 of "data".
 fn everything(tx: store.Tx, h: Hd, take _arg: u32) -> Result[runner.Answer[()], Capacity] {
     runner.table_answer("data", h.t, Included(0u64), Included(1000u64))
 }
 
-// query_as_caller's query, caller-dependent: keys from the Caller's first subject byte to
-// 1,000. It reads key 0 first, so a write to key 0 re-runs it (G2).
 fn mine(
     tx: store.Tx,
     h: Hd,
@@ -260,9 +233,6 @@ fn mine(
     runner.table_answer("data", h.t, Included(low), Included(1000u64))
 }
 
-// query_as_via_caller's entry: an access-module shape. `mine_via` reads the Caller and hands
-// `mine_low` only a key derived from it, shifted by the descriptor's `shift`, so the
-// descriptor's value and each session's own Caller both reach the body.
 type MineVia: shareable + send {
     body: StaticFn[fn(store.Tx, Hd, u64, take u32) -> Result[runner.Answer[()], Capacity]],
     shift: u64
@@ -311,8 +281,6 @@ fn k_everything() -> Bytes {
 
 const N_PLACE: u64 = 1048576u64
 
-// A key as a client builds it: identity ++ fingerprint(A) ++ fingerprint(reply), where the
-// reply is what Returned carries: Result[R, E] for transact, R for compute (v2.11.2).
 fn key_of[A, R](
     id: View[Bytes],
     ca: std.codec.Codec[A],
@@ -327,7 +295,6 @@ fn key_of[A, R](
     )
 }
 
-// The reply of every transact here: Result[u64, u32].
 fn reply() -> std.codec.Codec[Result[u64, u32]] {
     std.codec.of()
 }
@@ -374,7 +341,6 @@ fn want(ok: bool, take what: String) {
     }
 }
 
-// Outcomes compare by their std codec bytes (C3's byte-equality).
 fn is(a: runner.Outcome, b: runner.Outcome) -> bool {
     outcome_bytes(a) == outcome_bytes(b)
 }
@@ -390,7 +356,6 @@ fn empty(inbox: Receiver[runner.HeadInput]) -> bool {
     result.is_err(channel.try_receive(inbox))
 }
 
-// The value of a Returned(Ok(v)), from the std codec.
 fn ok_value(o: runner.Outcome) -> Option[u64] {
     match o {
         Returned(b) => {
@@ -427,9 +392,6 @@ fn err_value(o: runner.Outcome) -> Option[u32] {
 
 const NEVER: u64 = 18446744073709551615u64
 
-// Each fixture gives its connections the same credential, so two
-// connections naming one stream still address the same durable position.
-// A socket carries its Drive's birth: every stream it names is minted at that keyed time (S7).
 type Conn =
     Socket(wire_client.Conn, Task[Result[(), std.wsock.Error]], u64)
     | Held(runner.FixtureOwner)
@@ -492,7 +454,6 @@ fn conn_at(d: Drive, head: Sender[runner.HeadInput], q: u64) -> Conn waits {
     Socket(take cn, take h, d.birth)
 }
 
-// A fixture connection, or the law's failure naming why it could not be made.
 fn paired(
     take r: Result[(wire_client.Conn, Task[Result[(), std.wsock.Error]]), wire_client.ConnectError],
 ) -> (wire_client.Conn, Task[Result[(), std.wsock.Error]]) {
@@ -539,7 +500,6 @@ fn call_method(take key: Bytes) -> CallMethod {
     CallMethod(key: take key, slot: slot)
 }
 
-// A call with its deadline `after` ns from now.
 fn ask(
     cn: Conn,
     clock: Clock,
@@ -572,7 +532,6 @@ fn ask_slot(cn: Conn, s: u64, p: u64, method: CallMethod, take arg: Bytes, after
     }
 }
 
-// Read a Batch expected to contain only one outcome.
 type Got {
     version: u64,
     stream: Bytes,
@@ -611,8 +570,6 @@ fn hang(take cn: Conn) -> () waits {
 
 const LATER: u64 = 10000000000u64
 
-// One place: a fresh memory store with "data", place_head on this task, and the case's
-// client driver as a task that ends by dropping its head sender.
 fn served(
     c: Clock,
     r: Random,
@@ -685,8 +642,6 @@ fn served_on_with_place(
     trace_sink: Telemetry,
 ) -> bool waits {
     let db = take fresh
-    // The disk fixture drives one connection. Leave room in its existing root
-    // budget for the journal worker and the activation cut's buffer.
     let driving_bytes = if store.is_disk(db) {
         25165824u64
     } else {
@@ -748,9 +703,6 @@ fn served_on_with_place(
     }
 }
 
-// Hold the initial concurrency group until every socket owner has admitted it.
-// V4 groups two independent streams; H1 groups both equal sends and the mismatch.
-// Subsequent requests pass through normally.
 type Group: send {
     head: Sender[runner.HeadInput],
     from: Receiver[runner.HeadInput],
@@ -760,8 +712,6 @@ type Group: send {
 
 fn group(take g: Group) -> () waits {
     let mut initial: List[runner.HeadInput] = list.new()
-    // A session's Hello reads the head's stream time before any call (S7's mint); it is
-    // answered at once and is not one of the requests the group holds.
     while list.len(initial) < g.initial {
         match result.unwrap(channel.receive(g.from)) {
             ReadStreamTime(
@@ -793,8 +743,6 @@ fn accepted(d: Drive) -> () waits {
     }
 }
 
-// two_sessions_two_streams, and C5: each outcome arrives in a frame at its commit's
-// version or later, and a session's frame versions never go back.
 fn drive_two_streams(take d: Drive) -> () waits {
     let s0 = conn(d, 1u64)
     let s1 = conn(d, 1u64)
@@ -822,7 +770,6 @@ pub fn law_calls_two_streams(
     served(c, r, tasks, n, sockets, drive_two_streams, trace_sink)
 }
 
-// H3 and L6: the first frame at the group's durable version carries both outcomes.
 fn group_case(d: Drive, subscribed: bool) -> () waits {
     let s0 = conn(d, 1u64)
     if subscribed {
@@ -894,19 +841,8 @@ fn drive_group_subscribed(take d: Drive) -> () waits {
     group_case(d, true)
 }
 
-// L2 (v2.6): a refused frame leaves no retained charge in the session. One session takes
-// SESSION_CHARGE_FRAMES hostile frames (a 4,096-byte String plus one byte, so each decode
-// reads the whole String), each answered Refused(Malformed) at version 0 on an open
-// channel. After each, once the session is parked quiet, the serve pool's free bytes
-// (runner.place_charge_serve) equal their value after frame 1, with no tolerance. The
-// session then ends without a fault, and p0 of the stream commits at 2: the version and the
-// streams row did not move.
-// N: the smallest retained leak is one 8-byte element per refusal kept past the park. Its
-// collection grows to max(needed, 4, 2 x old) elements (MEM-24), so frame 1 already pays for
-// 4 and the charge next moves at frame 5, by G = 32 B: N = ceil(G / 8) + 1 = 5.
 const SESSION_CHARGE_FRAMES: u64 = 5u64
 
-// The serve pool's free bytes once its one session is seated and parked quiet.
 fn parked_free(probe: runner.PlaceChargeProbe, clock: Clock) -> u64 waits {
     let deadline = std.clock.deadline_after_ms(host.mono_ns(clock), 5000u64)
     while host.mono_ns(clock) < deadline {
@@ -953,7 +889,6 @@ fn drive_session_charge(take d: Drive) -> () waits {
     ))
     let cn = Socket(take wire, take server, d.birth)
     let bad = fixture.string_arg(4096u64, true)
-    // The entry key and its slot are the same for every frame, so they are resolved once.
     let method = call_method(k_named())
     let mut first = 0u64
     for i in 1u64 .. SESSION_CHARGE_FRAMES + 1u64 {
@@ -1069,11 +1004,6 @@ pub fn law_calls_group_version(
     plain && subscribed
 }
 
-// joiners (drop_joiner): two sessions send one position; both are answered with the one
-// run's outcome, and the run happened once (the next position commits at 5). L21/H1: a third
-// session sends that position with other argument bytes and is answered
-// Refused(RequestMismatch), never the run's reply, whether it meets the worker (H1) or the
-// store's admit after the release (AH1); it commits nothing, so p1 is still at 5.
 fn drive_joiners(take d: Drive) -> () waits {
     let s0 = conn(d, 1u64)
     let s1 = conn(d, 1u64)
@@ -1153,8 +1083,6 @@ fn test_calls_session_mismatch(
     }
 }
 
-// V3 and C3/C5 (direct_commitless): a re-send from another session gets the stored reply,
-// byte-equal, in a frame at or above its commit; an older position gets Refused(HistoryUnavailable).
 fn drive_duplicate(take d: Drive) -> () waits {
     let s0 = conn(d, 1u64)
     ask(s0, d.clock, 0u64, 0u64, k_write(), u64_arg(5u64), LATER)
@@ -1189,8 +1117,6 @@ pub fn law_calls_duplicate(
     served(c, r, tasks, n, sockets, drive_duplicate, trace_sink)
 }
 
-// A guest binding: it answers Anonymous for every credential, so each session takes the
-// runner's fresh issuer-1 Caller exactly as with no binding (RUNNER-SPEC §3 "Anonymous").
 fn guest_binding(
     _seed: (),
     _credential: Bytes,
@@ -1198,8 +1124,6 @@ fn guest_binding(
     Ok(Anonymous)
 }
 
-// A fresh anonymous session runs the same call, and the session's Caller. Retirement can add
-// an intervening commit. `guest` serves the session through guest_binding.
 fn anonymous_reply(d: Drive, birth: u64, guest: bool) -> (Option[u64], runner.Caller) waits {
     let requested = client_keys()
     let binds = ingress_fixture.bind_task(d.tasks)
@@ -1257,8 +1181,6 @@ fn fresh_anonymous(caller: runner.Caller) -> bool {
     caller.issuer == 1u8 && list.len(caller.subject) == 16u64
 }
 
-// Two sessions with no binding, then two whose binding answers Anonymous, all on one stream
-// id: each session has its own fresh Caller, so each call runs again and commits anew.
 fn drive_anonymous_fresh(take d: Drive) -> () waits {
     let birth = host.wall_ms(d.clock)
     let (first, take c0) = anonymous_reply(d, birth, false)
@@ -1333,7 +1255,6 @@ fn stamp_place(mut registry: runner.Registry[WireStamp, Hd]) -> Result[(), runne
     runner.granted(mut registry, stamp_wire, 65536u64, runner.DEFAULT_STEPS)
 }
 
-// The place's call mint: a fresh WireStamp for each Granted call.
 fn stamp_mint(seed: WireStamp, _h: (), _call: ()) -> Result[WireStamp, Capacity] {
     Ok(WireStamp(clock: seed.clock, offset: seed.offset))
 }
@@ -1392,7 +1313,6 @@ fn drive_granted_copies(take d: Drive) -> () waits {
         config,
         2097152u64 + config.n_granted,
     ))
-    // The minted offset is 40. Each call independently returns offset + input.
     for p in 0 .. 2u64 {
         wire_client.send_call(wire, wire.stream, p, 0u32, 10000u32, u64_arg(p + 1u64))
         let returned = match wire_client.next(wire) {
@@ -1563,10 +1483,6 @@ fn test_granted_budget_refused(
     }
 }
 
-// V1 refusals leave the Store at its schema commit. The valid call commits at 2,
-// the application error at 3 and the fault at 4. Replays read that fault, so
-// the next write commits at 5 (STORE-SPEC §7). One malformed call is enough here:
-// retention across repeated refusals is L2's (calls_session_charge) and L4's.
 fn drive_refusals(take d: Drive) -> () waits {
     let s0 = conn(d, 0u64)
     ask(s0, d.clock, 1u64, 0u64, k_write(), list.new(), LATER)

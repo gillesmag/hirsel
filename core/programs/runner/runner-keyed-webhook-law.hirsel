@@ -1,5 +1,3 @@
-// The Standard Webhooks "Signature scheme" example supplies the first delivery.
-// The two other ids have independently computed HMAC-SHA256 tags over the same body.
 const WEBHOOK_TIME: u64 = 1614265330000
 
 const WEBHOOK_SIGNATURE: String = "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE="
@@ -628,8 +626,6 @@ fn webhook_law_history(take job: WebhookLawHistory) waits {
         None,
         "claim sees repeated headers before malformed JSON is decoded",
     )
-    // GitHub's documented signed body passes the claim and then fails this
-    // application's JSON schema. The JSON example signs the same body twice.
     let example = github_law_post(
         net,
         time,
@@ -677,7 +673,6 @@ fn webhook_law_history(take job: WebhookLawHistory) waits {
     if limited.status != 401u16 || limited.committed {
         fail("a request that exceeds the claim allowance should give 401")
     }
-    // Both bodies would fail JSON preparation if the router ran it first.
     let fault = webhook_law_request(net, time, address, b"/fault", b"", b"fault")
     keyed_http_expect(
         fault,
@@ -762,8 +757,6 @@ fn webhook_law_history(take job: WebhookLawHistory) waits {
     let _ = take wall
 }
 
-// Run this law with hirsel test --replay on each native engine. It checks
-// the signed request and the stored outcomes under the same assertions on replay.
 @test
 fn keyed_http_webhook_history(
     d: Dir,

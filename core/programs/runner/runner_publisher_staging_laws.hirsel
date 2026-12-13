@@ -1,12 +1,3 @@
-// Ruling 3 = A law (#11): replace hardcoded 50% publisher staging cliff with
-// derived/configurable staging allowance based on real working peak.
-
-/// bug: #11 start_publisher hardcodes staging = n_publisher / 2, refusing a 2 MiB view
-/// whenever publisher_bytes < 4 MiB even though resident bindings + outcome reserve need
-/// far less than 2 MiB.
-/// oracle: a 2 MiB view opens cleanly with 2.25 MiB publisher_bytes (derived from real free
-/// bytes less outcome reserve), while a genuinely impossible 2 MiB publisher_bytes (leaving
-/// no room for bindings + outcome reserve) still refuses upfront with Open(Place(Unfunded(_))).
 @test
 fn test_ruling3_item11_publisher_derived_staging(
     c: Clock,
@@ -20,16 +11,12 @@ fn test_ruling3_item11_publisher_derived_staging(
         store.writer_opening(Memory, 1074790400u64, store.default_settings()),
     ))
     let h = result.unwrap(install_subs_data(mut db))
-    // funded_place declares q1 with 2,097,152 B (2 MiB). Under the old 50% cliff,
-    // 2,359,296 B (2.25 MiB) gave only 1,179,648 B staging and refused!
     if let Error(_) = open_funded(db, h, tasks, 2359296u64) {
         result.unwrap(store.close(take db))
         return Error(
             "R3 #11: 2 MiB view was refused at 2.25 MiB publisher_bytes by artificial 50% cliff",
         )
     }
-    // Genuinely underfunded: 2,097,152 B leaves no room for slot bindings + outcome reserve
-    // alongside the 2,097,152 B view allowance, so open MUST refuse upfront with Unfunded.
     let refused = match open_funded(db, h, tasks, 2097152u64) {
         Error(
             Place(Unfunded(u)),
@@ -46,8 +33,6 @@ fn test_ruling3_item11_publisher_derived_staging(
         result.unwrap(store.close(take db))
         return Error(take msg)
     }
-    // Independent staging configuration: capping staging at 1 MiB refuses the 2 MiB view
-    // even when publisher_bytes is 4 MiB, while a 2 MiB cap admits it cleanly.
     let capped_refusal = start_publisher_with_staging(
         db,
         true,
@@ -92,7 +77,6 @@ fn test_ruling3_item11_publisher_derived_staging(
             return Error("R3 #11: explicit 2 MiB staging cap inside 2.25 MiB publisher was refused")
         },
     }
-    // Operator settings: positive publisher_staging_bytes binds, zero refuses Range.
     let limits = std.data.Limits(
         input_bytes: 8192u64,
         depth: 32u64,

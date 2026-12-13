@@ -46,9 +46,6 @@ fn stream_law_handler(
     Ok(Stream(take stream))
 }
 
-// Uploads `size` pattern bytes to /transfer and requires the handler's 200 stream of
-// `size` bytes. Block k of either direction carries its 256-byte ordinal mod 251,
-// counted from the start upstream and from the end downstream.
 fn stream_law_round_trip(
     n: Net,
     c: Clock,
@@ -134,7 +131,6 @@ fn http_stream_route_round_trip(
     let served = result
         .unwrap(fixture.start(app_http_law_config(c, r, tasks, n, take app, trace_sink), 5000u64))
     let addr = app_http_law_addr(served)
-    // A body past the Front's first read reaches the handler through read credit.
     for size in [8192u64, STREAM_LAW_TOTAL - 1u64, STREAM_LAW_TOTAL] {
         stream_law_round_trip(n, c, addr, size, Fixed(size))
     }

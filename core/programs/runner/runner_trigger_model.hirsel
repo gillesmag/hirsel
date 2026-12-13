@@ -10,9 +10,6 @@ type ModelRow {
 
 type ModelReply = Written | StartedRun | Changed | Unlisted | Stale | Unheld | Cancelling
 
-// RUNNER-SPEC §12.1 and §14.6, STORE-SPEC §1.13, and ENDSTATE triggers/steps.
-// This trace uses due entries on one revision. Starting a running row models
-// replay after a cut. Each slot can be rearmed with a fresh identity after end.
 fn model_step(mut row: ModelRow, op: ModelOp) -> ModelReply {
     match op {
         WriteUnlisted => return Unlisted,
@@ -311,7 +308,6 @@ pub fn check_trigger_model(tasks: Tasks, seed: u64) waits {
         entries: take entries,
         slots: take slots,
     )
-    // Reach all four refusal guards on every seed.
     model_check(mut law, 0u64, WriteUnlisted)
     model_check(mut law, 0u64, Write)
     model_check(mut law, 0u64, Start)

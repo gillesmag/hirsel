@@ -1,26 +1,7 @@
-// local_dial_parity (RUNNER-SPEC §14.11): a session dialed in process is checked and
-// refused as a TCP session is. bind_granted's place (max_sessions 2, credential [b]
-// binds Caller(b, [b]), any other length is Rejected) runs once on loopback TCP and once
-// dialed, and each run must give the hand-derived outcomes:
-// - credential [2] binds Caller(2, [2]);
-// - with two sessions held, a third is refused HTTP 503 at transport admission (§9
-//   "excess sessions");
-// - credential [2, 2] closes 1008 before Welcome (§3 "Binding");
-// - a session the client closed (its Close carries no code) frees its slot and its Front
-//   connection at once: right after the close, and again after a second such close, a
-//   session is admitted, and with both slots held again the next arrival is refused 503
-//   at once (§9 "excess sessions"), not left to its connect bound.
-// Wrong implementations it catches: a dial admitted without the session limit (the third
-// connects), a dial whose Hello skips the binding (credential [2, 2] binds), and a
-// closed session whose connection the Front holds for `close_ms` (Fleet 8068: the echo
-// of a codeless Close was not encodable, so the Front waited out its close deadline and
-// the arrival past its socket limit waited out its connect bound).
 const REFUSED_HTTP: u64 = 1000u64
 
 const REFUSED_CLOSE: u64 = 2000u64
 
-// 0 for a connection the place admitted (it is closed again), else the refusal's code
-// offset by its kind, so both transports' answers compare as numbers.
 fn attempt_code(take attempt: Result[wire_client.Conn, wire_client.ConnectError]) -> u64 waits {
     match take attempt {
         Ok(take c) => {
@@ -79,7 +60,6 @@ fn parity_arm(
         return Error(arm_problem(arm, "a third session", full))
     }
     fixture.close(take second)
-    // Each admitted attempt is closed again at once, as the client's close does.
     let reopened = attempt_code(fixture.connect(
         wired,
         client.worker_cost(SocketWorkers),
@@ -111,7 +91,6 @@ fn parity_arm(
     }
     fixture.close(take first)
     let stopped = fixture.end(take wired, 5000u64)
-    // `reports` stays open until here: a bind mint unwraps its report.
     let _ = channel.try_receive(reports)
     match stopped {
         Ok(Stopped(None)) => Ok(()),

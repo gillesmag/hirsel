@@ -1,14 +1,9 @@
-// RUNNER-SPEC §12.5: the head builds a demoted index on its own. Nothing
-// here calls the build step; the head's idle turns do, and the release they
-// publish serves the index. Oracle: rows k in 0..3000 hold k % 7, so the
-// rows under value 3 are 3, 10, ..., 2997: (2997 - 3) / 7 + 1 = 429.
 fn upkeep_law_keys(_k: u64, v: u64) -> Result[List[u64], Capacity] {
     let mut keys: List[u64] = list.new()
     list.push(mut keys, v)
     Ok(take keys)
 }
 
-// Lets the head run until every task waits with no timer due, then finishes it.
 fn upkeep_law_finish(take job: (ClockHand, Sender[HeadInput], Latest[PlaceOrder])) waits {
     let (take handed, take stop_to, take orders) = take job
     let mut ticks = take handed
@@ -125,7 +120,6 @@ fn test_head_builds_demoted_index(
     let _ = task.join(take driving)
     let Head(db: take kept, ..) = take hd
     let mut built = take kept
-    // The head released the built index; a reader of that release is served.
     let mut served: Option[u64] = None
     while let Ok(Command(take message)) = channel.try_receive(plain_messages(published)) {
         if let Released(Release(snapshot: Some(take at), ..)) = take message {
@@ -141,9 +135,6 @@ fn test_head_builds_demoted_index(
     store.close(take built)
 }
 
-// RUNNER-SPEC §12.5, STORE-SPEC §14.4a: the head sweeps a Log to its declared
-// retention on its own, and releases the sweep. Oracle: 10 entries under
-// Keep(3) leave seqs [10 - 3, 10) = [7, 10).
 @test
 fn test_head_sweeps_log_retention(
     random: Random,
@@ -512,8 +503,6 @@ fn test_upkeep_rest_at_max_store_time(
     Ok(())
 }
 
-// Serves `db` from a head until every task waits with no timer due; returns
-// the Db and the head's last released snapshot.
 fn upkeep_law_serve(
     take db: store.Db,
     take clock_handle: ClockHand,
@@ -569,10 +558,6 @@ fn upkeep_law_serve(
     Ok((take kept, take last))
 }
 
-// The projector's fold: a generation's row per changed key, Some(value) for a
-// put and None for a delete, one posting each. This law publishes one
-// generation and never merges or retires, so `merge` and `drop` refuse,
-// which halts the projector.
 fn upkeep_law_apply(
     mut tx: store.Tx,
     images: store.Table[(u32, u64), Option[u64]],
@@ -611,9 +596,6 @@ fn upkeep_law_live(tx: store.Tx, env: (store.ProjectionDecl, store.Binding)) -> 
     }
 }
 
-// The head steps a registered projector to a published image of the whole
-// source, and releases it. Oracle: rows k in 0..300 hold k % 7, so the one
-// generation holds (g, k) -> Some(k % 7) for each k and nothing else.
 @test
 fn test_head_steps_projector(
     random: Random,
@@ -691,9 +673,6 @@ fn test_head_steps_projector(
     let Some(take image) = take shown else {
         fail("the head's release holds no image of the source")
     }
-    // The first step's rebind commits the projection row, so the pass's
-    // target, and the image's position, may follow the fill; no source row
-    // changed after it.
     if image.position < filled_at || list.len(image.generations) != 1u64 {
         fail("the image is not one generation of the fill")
     }
@@ -734,7 +713,6 @@ fn head_interleaves_projector_under_load(
         0,
     ))
     projector_under_load(random, operator.upkeep_policy(settings), 8, trace_sink)?
-    // `tend` is not a job: an empty jobs list still binds and publishes.
     let no_jobs = result
         .unwrap(window_settings(
         b"operator.Settings(place_template: Some(Place(upkeep: Some(Upkeep(jobs: Some([]), project_commits: Some(8))))))",
@@ -792,15 +770,9 @@ fn projector_under_load(
     let mut entries: Registry[(), store.Table[u64, u64]] = registry()
     result.unwrap(transact_recovered(mut entries, definition, 131072, 65536))
     let second_turn = 2 * commits
-    // TEND-5: the publishing pin is the cut class's, so the first publish takes
-    // the quanta of three more intervals after the bind: request the pin at
-    // the second, cut at the third, publish the second's target at the fourth.
     let last_write = 4 * commits
     let (to_head, from_head): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(last_write + 2)
     let (reply_to, _replies): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1)
-    // Each request commits its admission edits with the write. The queued writes leave
-    // no idle turn before the last one, and a write is waiting after each configured
-    // interval.
     for key in 0u64 .. last_write + 1 {
         let author = store.Caller(issuer: 1u8, subject: list.new())
         let mut arg: Bytes = list.new()
@@ -815,7 +787,6 @@ fn projector_under_load(
         )
         result.unwrap(channel.send(to_head, RunRequests(take req)))
     }
-    // The closed inbox ends the head once the queued requests have run.
     let _ = take to_head
     let (out, published): (PublisherPost, PublisherInbox) = publisher_channel(128, RowsOnly)
     let mut head = Head(
@@ -1140,8 +1111,6 @@ fn upkeep_proxy_serve(take args: UpkeepProxyArgs) -> u64 waits {
                     ) => if string.starts_with(entry.name, "j-")
                         && !string.ends_with(entry.name, ".end")
                         && option.is_some(lose_sync) {
-                        // A Directory journal group is a durable positional write. Persist all
-                        // bytes, then lose its acknowledgement while the caller still waits.
                         let seen = option.unwrap(replace(mut lose_sync, None))
                         result.unwrap(channel.send(seen, string.from(entry.name)))
                         WriteFailed(WriteError(written: len, error: Closed))
@@ -1237,10 +1206,6 @@ fn upkeep_proxy_serve(take args: UpkeepProxyArgs) -> u64 waits {
     device_opens
 }
 
-// P2-2: the head's always-on upkeep scrub slice requests Device reads so it
-// catches an on-disk rot byte that a buffered page-cache read would mask under
-// sim.fs, repairs it, and falls back to BufferedFallback when uncached reads
-// are unavailable.
 @test
 fn test_upkeep_scrub_catches_device_rot(
     random: Random,
@@ -1283,8 +1248,6 @@ fn test_upkeep_scrub_catches_device_rot(
         fail("device scrub fixture row did not commit")
     }
     let _ = store.checkpoint(mut db)?
-    // Pick a sealed pack, snapshot its clean bytes (modeling a clean OS page
-    // cache), and flip one on-disk byte in sim.fs behind the cache's back.
     let mut target_pack: Option[String] = None
     let mut listing: List[std.dir.Entry] = list.new()
     result.unwrap(std.dir.list(sim_dir, mut listing, None))
@@ -1348,7 +1311,6 @@ fn test_upkeep_scrub_catches_device_rot(
     }
     let Head(db: take kept, ..) = take hd
     store.close(take kept)?
-    // Reopen and verify exact provenance reloads from SCRUB sidecar.
     let mut reopened = store.open(tasks, proxy_dir, time, random, options)?
     let Some(reloaded_hist) = store.scrub_history(reopened)? else {
         fail("reopened store lost SCRUB history")
@@ -1359,8 +1321,6 @@ fn test_upkeep_scrub_catches_device_rot(
     if reloaded_round != first_round || reloaded_round.provenance != Some(Direct) {
         fail("reopened store did not reload exact Direct provenance")
     }
-    // Second tour with ReadDevice refused (DEVICE_READ_UNAVAILABLE): upkeep
-    // falls back cleanly to BufferedFallback and persists that provenance.
     result.unwrap(channel.send(ctrl_tx, SetMask(string.new(), list.new(), false)))
     let (out2, _from2): (PublisherPost, PublisherInbox) = publisher_channel(4u64, RowsOnly)
     let entries2: Registry[(), ()] = registry()
@@ -1428,12 +1388,6 @@ fn test_upkeep_scrub_catches_device_rot(
     Ok(())
 }
 
-// W1-8 bug law: hoisted per-turn upkeep MUST NOT be skipped on a turn that needs it.
-// (1) Draining a single multi-item RunRequests batch with project_commits=8 still interleaves
-//     the projector at the exact commit threshold before the next item runs.
-// (2) With a dev DeskTimeline enabled, draining a single multi-item batch records every commit.
-// (3) Running a Head with no telemetry sink attached (`place_telemetry(None, ...)`) serves
-//     and commits identically without error.
 @test
 fn head_hoisted_upkeep_runs_on_batch_turns(random: Random) -> Result[(), store.Error] waits {
     let commits = 8u64
@@ -1580,9 +1534,6 @@ fn head_hoisted_upkeep_runs_on_batch_turns(random: Random) -> Result[(), store.E
     store.close(take kept)
 }
 
-// W3-2 S4 law: N=1 single-item RunRequests turn bypasses TurnBatch completely (zero latency
-// hold) while still committing through `run_requests_turn`, and N>=2 multi-item turns flush
-// TurnBatch cleanly on exit (including when `project_commits` breaks mid-batch).
 @test
 fn head_turn_batch_single_item_bypass_and_multi_flush(
     random: Random,
@@ -1605,7 +1556,6 @@ fn head_turn_batch_single_item_bypass_and_multi_flush(
     result.unwrap(transact_recovered(mut entries, definition, 131072, 65536))
     let (to_head, from_head): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(8)
     let (reply_to, _replies): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(16)
-    // 1. N=1 single-item batch (bypasses TurnBatch).
     let mut arg0: Bytes = list.new()
     std.codec.put_u64(mut arg0, 0u64)
     let single = head_request(
@@ -1617,7 +1567,6 @@ fn head_turn_batch_single_item_bypass_and_multi_flush(
         wire_port(channel.sender(reply_to)),
     )
     result.unwrap(channel.send(to_head, RunRequests(take single)))
-    // 2. N=6 multi-item batch (enters TurnBatch, flushes cleanly at turn end).
     let mut multi: Option[Requests] = None
     for key in 1u64 ..= 6u64 {
         let mut arg: Bytes = list.new()
@@ -1698,16 +1647,6 @@ fn head_turn_batch_single_item_bypass_and_multi_flush(
     store.close(take kept)
 }
 
-// W3-2 S4 ordered-queue law: exercises real Ordered `RunRequests` batches through
-// `serve_head` -> `run_requests_turn` -> `begin_ordered_in_turn` -> `store.serve_ordered_in_turn`
-// -> `QueuedBatch` O(1) staging:
-//   1. N=1 ordered batch bypasses `TurnBatch` (zero latency hold).
-//   2. N=8 ordered batch commits inside `TurnBatch` and delivers all 8 replies in decision order.
-//   3. Mid-turn same-turn `TurnDuplicate` flushes `TurnBatch` so `window_reply` returns the exact
-//      stored reply (V3 held behind `hd.last`), and subsequent calls in the same batch re-enter
-//      `TurnBatch` and commit cleanly.
-//   4. Mid-turn `TurnMismatch` refuses only call k without undoing `1..k-1`, leaving
-//      `!store.turn_batch_active` on every boundary.
 fn ordered_turn_prepare(
     rig: W3cRig,
     mut port: QueueSendPort,
@@ -1739,7 +1678,6 @@ fn head_ordered_turn_batch_and_mid_turn_faults(
     let mut seq = 0u64
     let mut answers: List[Receiver[QueueStaged]] = list.new()
 
-    // 1. N=1 ordered batch (bypasses TurnBatch).
     let (
         take item0,
         take ans0,
@@ -1749,8 +1687,6 @@ fn head_ordered_turn_batch_and_mid_turn_faults(
     ordered_law_command(mut rig, RunRequests(Requests(to: None, items: [take item0])))
     assert(!store.turn_batch_active(rig.head.db))
 
-    // 2. N=8 multi-call ordered batch (enters TurnBatch, O(1) QueuedBatch move).
-    //    `serve_head` reverses `RunRequests.items` once on receipt, so pass items in arrival order.
     let mut batch8: List[HeadIn] = list.with_capacity(8u64)
     for i in 1u64 ..= 8u64 {
         let (
@@ -1764,7 +1700,6 @@ fn head_ordered_turn_batch_and_mid_turn_faults(
     ordered_law_command(mut rig, RunRequests(Requests(to: None, items: take batch8)))
     assert(!store.turn_batch_active(rig.head.db))
 
-    // Verify all 9 replies (p=0..8) arrived with exact increasing versions.
     let codec: std.codec.Codec[Outcome] = std.codec.of()
     let mut prev_ver = 0u64
     for i in 0u64 .. 9u64 {
@@ -1786,8 +1721,6 @@ fn head_ordered_turn_batch_and_mid_turn_faults(
         queue_writer_sent(mut port, QueueValue(take staged))
     }
 
-    // 3. Mid-turn same-turn duplicate + continuation in ONE RunRequests batch:
-    //    [p=9 (fresh), p=9 (same-turn duplicate!), p=10 (fresh), p=11 (fresh)].
     let (
         take p9a,
         take ans9a,
@@ -1808,7 +1741,6 @@ fn head_ordered_turn_batch_and_mid_turn_faults(
         take ans11,
     ) = ordered_turn_prepare(rig, mut port, owner, 11u64, 111u32, seq, release)
     seq += 1u64
-    // Forward arrival order: p9a, p9b, p10, p11 (`serve_head` reverses once on receipt).
     ordered_law_command(
         mut rig,
         RunRequests(Requests(to: None, items: [take p9a, take p9b, take p10, take p11])),
@@ -1843,9 +1775,6 @@ fn head_ordered_turn_batch_and_mid_turn_faults(
     queue_writer_sent(mut port, QueueValue(take s10))
     queue_writer_sent(mut port, QueueValue(take s11))
 
-    // 4. Mid-turn TurnMismatch in ONE RunRequests batch:
-    //    [p=12 (fresh), p=12 (conflicting digest -> RequestMismatch), p=13 (fresh)].
-    //    Use a second port for the conflicting digest so QueueSendPort's client guard doesn't block it.
     let mut bad_port = queue_send_port(8u64)
     let (
         take p12,
@@ -1885,7 +1814,6 @@ fn head_ordered_turn_batch_and_mid_turn_faults(
         return Error("p=13 after mid-turn mismatch must commit cleanly")
     }
 
-    // Verify Store image has all committed values (p=13 wrote value 113 to key 0).
     let reader = result.unwrap(store.reader(rig.head.db))
     let snap = store.snapshot(rig.head.db)
     assert(result.unwrap(store.get(reader, snap, rig.head.h.data, 0u64)) == Some(113u32))

@@ -1,4 +1,3 @@
-// Real transport of the Swift port's client conformance driver.
 type SwiftTables: shareable + send {
     rows: store.Table[u64, u64]
 }

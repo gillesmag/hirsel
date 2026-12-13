@@ -159,7 +159,6 @@ def main():
     from shared_views import MUTANTS as VIEW_MUTANTS, Violation, check_shared_views, failed_read_barrier
 
     if len(sys.argv) == 2 and sys.argv[1] in MUTANTS:
-        # The original model's fault injections remain selectable.
         name = sys.argv[1]
         result = explore(name)
         print(name, result)

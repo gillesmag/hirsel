@@ -1,4 +1,3 @@
-/// Identity of the Store attempt that durably admitted this connection.
 pub type SessionId: codec + key + shareable + cross {
     store_hi: u64,
     store_lo: u64,
@@ -8,8 +7,6 @@ pub type SessionId: codec + key + shareable + cross {
 
 pub type ConnectRefusal: codec + send = Denied()
 
-/// The client session that sent the call this transaction serves. None for a trigger run,
-/// a keyed claim recovered at open, and a Place with no `on_disconnect` hook.
 pub fn call_session(tx: store.Tx) -> Option[SessionId] {
     match store.bound_sent_by(tx) {
         Some(
@@ -37,7 +34,6 @@ fn bind_session(mut tx: store.Tx, sent_by: Option[SessionId]) {
     }
 }
 
-// The session a call answered at `to` reports to its body.
 fn reply_session[G: send, H: shareable + inert + send](
     r: Registry[G, H],
     from: Origin,
@@ -302,7 +298,6 @@ type SessionDecision: send = Accepted(SessionId) | Denied | Unavailable
 type SessionOpen: send {
     owner: u64,
     opening: Option[(Caller, Sender[ServeInput])],
-    // Reuse the request's backing to return the decision after commit.
     decision: SessionDecision,
 }
 
@@ -572,8 +567,6 @@ type AdmissionTransport: key + send = Wire | LocalDial | ManagedHttp
 
 type AdmissionStop: key + send = Rate | Pending | Live | RequestQueue | Stopped
 
-// The two credits return independently. Each resource owns one space in its
-// return channel, including while a losing caller drops a late response.
 resource type SessionCredit: send {
     returned: Sender[()]
 } drop(credit) {
@@ -899,8 +892,6 @@ fn finish_session_owner(
     }
 }
 
-// Each posted request owns a sender until the head decides it. The receiver
-// closes once the owner and all its admitted work have released their shares.
 type SessionWork: send {
     id: SessionId,
     active: Sender[()]
@@ -1071,16 +1062,12 @@ fn session_decision(
     }
 }
 
-// HTTP connections keep the current request's owner across response writing.
-// A stream takes its own copy at promotion.
 type HttpSessionPhase: shareable + send = Vacant | Active(u64) | Offering(u64) | Promoted(u64)
 
 fn current_http_phase(phase: HttpSessionPhase) -> HttpSessionPhase {
     phase
 }
 
-// Still armed at drop, the stream's task was cancelled, which only the drain's cut and the
-// serve group's stop do, so its session ends `Draining` (RUNNER-SPEC §3).
 resource type SessionStreamOwner: send {
     to: Sender[ServeInput],
     id: u64,
@@ -1088,7 +1075,6 @@ resource type SessionStreamOwner: send {
 } drop(guard) {
     if guard.armed {
         // try_send-drop-ok: session_inbox_capacity reserves a terminal observation per slot, and
-        // each seat sends this once
         let _ = channel.try_send(guard.to, SessionEnding(guard.id, Draining))
     }
 }
@@ -1214,8 +1200,6 @@ fn run_http_sessions(take hub: HttpSessionHub) waits {
     }
 }
 
-// Each slot can owe an Open decision, a terminal observation and a cleanup
-// acknowledgement in addition to the listener's existing control traffic.
 fn session_inbox_capacity(limit: u64, enabled: bool) -> u64 {
     let ordinary = serve_inbox_capacity(limit)
     if enabled {
@@ -1335,8 +1319,6 @@ fn end_http_session(link: HttpSessions, reason: CloseCause) waits {
     let _ = channel.send(link.to, SessionEnding(id, reason))
 }
 
-// Under a disconnect hook each queued request holds the session's work handle until it is
-// answered, so the hook runs after the session's last call.
 fn tag_wire_request(mut queued: HeadIn, work: SessionWork) {
     match queued {
         Requested(mut req) => {
@@ -1364,7 +1346,6 @@ fn tag_wire_request(mut queued: HeadIn, work: SessionWork) {
     }
 }
 
-// The serve side's idle term: an open session keeps it up (RUNNER-SPEC §14.4).
 fn serve_awake(idle: bool) -> Option[AwakeWhy] {
     if idle {
         None
@@ -1373,9 +1354,6 @@ fn serve_awake(idle: bool) -> Option[AwakeWhy] {
     }
 }
 
-// The owner parks while operate accepts or declines its idle vote. The sender
-// stays with operate until the drain window is published or the vote is refused.
-// `awake` names the first term that keeps the part up (RUNNER-SPEC §14.4); None is idle.
 fn idle_vote(to: Sender[LifeEvent], head: bool, awake: Option[AwakeWhy]) -> () waits {
     let Some(why) = awake else {
         let (release, parked): (Sender[()], Receiver[()]) = channel.new(1u64)
@@ -1461,10 +1439,8 @@ type LifeEvent: send =
     | ServePrepared
     | CrossServePrepared(Option[Addr])
     | StoreAccepted(Sender[()], bool)
-    // STORE-SPEC §12.9: the head's Store asks for, or gave back, a phase's room.
     | WorkspaceAsked(store.WorkspaceAsk)
     | ReplacementFront(Socket)
-    // The serving loop took the replacement front from its slot; the Place offers a newer one.
     | FrontTaken
     | Settled
     | HeadEnded(Result[Option[u64], StartError])

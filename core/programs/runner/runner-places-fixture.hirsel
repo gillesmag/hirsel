@@ -1,23 +1,10 @@
-// Runner's test-only provider fixture for the `places` provider (DRV-5, launch.md "Launcher
-// services"). It stands in for the authorized host role behind a test's HostOnly `seed`
-// input, chooses the code policy of each Named `places` input, and owns the harness Hub's
-// class registry. The `places_harness` helper builds one from its startup input and asks it
-// for every registry fact. It takes no serving input: no listener, Front, Wire, grant or
-// `ServingConfig`.
-
-/// The seed child the simulated host role names: its application key and seed body.
 pub type SeedRole: send {
     key: Bytes,
     body: Bytes,
 }
 
-/// A harness class's code. `FixturePinned` is `Code::Pinned`: `publish`, `upgrade` and
-/// `places.on` are refused. `FixturePublished` is `Code::Published` against the harness
-/// catalog.
 pub type FixtureCode: send = FixturePinned | FixturePublished
 
-/// One test's `places` provider fixture: the seed role and the launch slots approved as
-/// published classes. Every other slot is pinned.
 pub type PlacesFixture: send {
     seed: SeedRole,
     open: List[u64],
@@ -26,10 +13,8 @@ pub type PlacesFixture: send {
 /// The launch slot of the seed class, which no `Places` parameter occupies.
 pub const FIXTURE_SEED_PARAM: u32 = 4294967295u32
 
-// The harness registry's Memory Store opening, in bytes.
 const FIXTURE_REGISTRY_BYTES: u64 = 268435456u64
 
-// No harness class bounds its children.
 const FIXTURE_CHILD_BOUND: u32 = 4294967295u32
 
 pub fn places_fixture(take key: Bytes, take body: Bytes, take open: List[u64]) -> PlacesFixture {
@@ -48,7 +33,6 @@ fn fixture_seed_class(hub: String) -> PlaceClassBound {
     place_class(FIXTURE_SEED_PARAM, place_class_tag(hub, "seed"), FIXTURE_CHILD_BOUND)
 }
 
-/// Opens hub `hub`'s class registry in a fresh Memory Store with the seed class approved.
 pub fn fixture_registry(c: Clock, rnd: Random, hub: String) -> Result[store.Db, store.Error] waits {
     let mut db = store.memory(
         c,
@@ -65,7 +49,6 @@ pub fn fixture_registry(c: Clock, rnd: Random, hub: String) -> Result[store.Db, 
     Ok(take db)
 }
 
-/// Approves the class at launch slot `param` in the registry and returns its tag.
 pub fn fixture_admit(
     mut db: store.Db,
     rnd: Random,
@@ -79,8 +62,6 @@ pub fn fixture_admit(
     Ok(take tag)
 }
 
-/// Ensures the seed child the seed role names and returns its Place, or `None` when the
-/// registry refuses it, including a key or body over the host's limits.
 pub fn fixture_seed(mut db: store.Db, f: PlacesFixture, hub: String) -> Option[String] waits {
     match place_registry_ensure(
         mut db,

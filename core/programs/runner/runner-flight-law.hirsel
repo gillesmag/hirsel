@@ -93,7 +93,6 @@ fn flight_law_arm(random: Random, enabled: bool) -> (Bytes, Option[FlightSample]
     }
     result.unwrap(channel.send(to, RunRequests(take request)))
     clock.advance_to(mut ticks, 1300000000)
-    // The closed inbox ends the head once the request has run.
     drop(take to)
     let mut no_triggers: Option[triggers.Tables] = None
     let mut cleanup: Option[(SessionId, CloseCause)] = None

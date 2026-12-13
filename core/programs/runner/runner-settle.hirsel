@@ -1,17 +1,9 @@
-// OLD's side of the import (RUNNER-SPEC §14.3 "Preparing", v2.82): the facts the host
-// clears a deploy on come from the PREPARED bytes OLD validated and binds, never from a
-// file the prepare child wrote beside them.
-// The migration fact of the bound PREPARED (launch.md "The settler"): `digest` is the
-// SHA-256 of its 0x0082 payloads in order and its 0x0083 (id, kind) list, and `changes`
-// holds the catalog key of each 0x0082 change.
 pub type ImportedMigration: codec + send {
     digest: Bytes,
     changes: List[Bytes],
     plan_digest: Bytes
 }
 
-// Rows the operator saw and the choices made for them. OLD checks these keys
-// against its exported pending rows before reserving the import.
 pub type Settlement: codec + send {
     choices: places.Fates,
     rows: List[TriggerScanRow],
@@ -150,8 +142,6 @@ fn import_hash(hash: Inline[u8, 32]) -> Bytes {
     take wire_hash
 }
 
-// NEW's identity digest, as its prepare child computes it to classify held rows: empty for
-// a Describe with no revision.
 fn import_image(description: Bytes) -> Result[Bytes, store.DeployError] {
     let shown = decode_description(description) ?=> Store
     if list.len(shown.revision) == 0u64 {
@@ -163,12 +153,7 @@ fn import_image(description: Bytes) -> Result[Bytes, store.DeployError] {
     }
 }
 
-// OLD's settlement check (launch.md "From check to cutover" item 4). The prepare child runs
-// submitted code and `store.write_prepared` is public, so OLD settles its own pending rows
-// at the exported base under NEW's identity digest `image` and the approved fates, and
-// refuses the import `Unsettled` unless PREPARED applies exactly those values: as its
-// 0x0085 rewrites, or folded into the range it ships for the pending table. With no fate
-// for a held row there is no settlement, so a PREPARED that settles it is refused.
+// Re-settle OLD's own pending rows under NEW's digest and refuse unless PREPARED applies the exact same values.
 fn settlement_check(
     db: store.Db,
     imported: store.ValidatedImport,

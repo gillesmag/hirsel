@@ -1,18 +1,13 @@
-/// One route of an HTTP site: the Place key that serves it and its Front policy.
 pub type EdgeSiteRoute: codec + shareable + send {
     destination: String,
     policy: EdgePolicy,
 }
 
-/// One host's names and every route on them, across destinations. The Front
-/// checks the whole set before any destination's row is lowered.
 pub type EdgeSite: codec + shareable + send {
     names: List[EdgeFeedName],
     routes: List[EdgeSiteRoute],
 }
 
-/// Refusal while checking a site or lowering a selection of its destinations
-/// (std.edge_claim).
 pub type EdgeSiteError = std.edge_claim.EdgeSiteError
 
 fn edge_site_claims(site: EdgeSite) -> std.edge_claim.EdgeSite {
@@ -44,11 +39,6 @@ fn edge_site_row(site: EdgeSite, destination: String) -> EdgeFeedRow {
     )
 }
 
-/// Check the whole site with the Front's claim rules (std.edge_claim.claim_site) and
-/// every destination's forwarding, then lower one row per selected destination in order
-/// of first appearance. `claims` is shared with the other sites and TURN rows of the
-/// same App, so a name claimed by both HTTP and TURN is refused. A selection that would
-/// widen a remaining public route is refused (std.edge_claim.select_site).
 pub fn edge_site_rows(
     mut claims: EdgeRouteClaims,
     site: EdgeSite,

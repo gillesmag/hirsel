@@ -1,6 +1,3 @@
-/// The first lost reply proves at least one of the concurrent increments reached
-/// the release gate. After cancellation and Directory reopen, settle precisely
-/// the uncertain items. Never-sent items must leave no increment.
 @test
 fn settle_wire_lanes_after_reopen(
     parent: Dir,

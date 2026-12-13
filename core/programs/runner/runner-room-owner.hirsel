@@ -10,7 +10,6 @@ type RoomLink: send {
     max_message: u64,
     live_limit: u64,
     hooks: fn() -> RoomHooks,
-    // The Place's sink, for `room.drop`.
     t: Option[Telemetry],
 }
 
@@ -24,8 +23,6 @@ resource type RoomLease: send {
 } drop(lease) {
     if let Some(token) = lease.gone {
         // try_send-drop-ok: the relay inbox reserves relay_tokens per owner, one per token the
-        // owner holds (seats, carriers, blocks, desk, bell, gone, two buffers), and this send
-        // returns one
         let _ = channel.try_send(lease.relay, RoomGone(lease.id, token))
     }
     if lease.await_closed {
@@ -66,9 +63,6 @@ type RoomOwner: send {
     messages: List[Box[RoomMsgBlock]],
     fills: List[Box[RoomLiveBuffer]],
     marked: Option[(u64, bool)],
-    // Send credit (§4 "Message blocks"): `taken` counts the session's Send frames,
-    // `granted` is the blocks plus every finished Send, and `told` is the last
-    // `granted` the client was sent.
     taken: u64,
     granted: u64,
     told: u64,
@@ -134,7 +128,6 @@ fn room_owner(
         ?=> |(cap, _)| cap
     let fills: List[Box[RoomLiveBuffer]] = list.with_capacity(2u64)
     // try_send-drop-ok: the relay inbox reserves relay_tokens per owner, one per token the owner
-    // holds (seats, carriers, blocks, desk, bell, gone, two buffers), and this send returns one
     let _ = channel.try_send(link.relay, Desk(box.new(take desk)))
     Ok(RoomOwner(
         link: take link,
@@ -246,7 +239,6 @@ fn room_owner_join(
     )
     let _ = list.set(mut owner.pens, available, Some(box.new(take pen)))
     // try_send-drop-ok: the relay inbox reserves relay_tokens per owner, one per token the owner
-    // holds (seats, carriers, blocks, desk, bell, gone, two buffers), and this send returns one
     let _ = channel.try_send(owner.link.relay, Enter(owner.id, take room_seat))
     Ok(())
 }
@@ -277,7 +269,6 @@ fn room_post_pen(mut pen: RoomPen, id: RoomSession, relay: Sender[RoomRelayIn]) 
     pen.lost = 0u32
     pen.dirty = false
     // try_send-drop-ok: the relay inbox reserves relay_tokens per owner, one per token the owner
-    // holds (seats, carriers, blocks, desk, bell, gone, two buffers), and this send returns one
     let _ = channel.try_send(relay, RoomPost(id, take carrier))
 }
 
@@ -381,15 +372,12 @@ fn room_owner_drain(mut owner: RoomOwner) {
 
 fn room_owner_ring(owner: RoomOwner, token: RoomBell) {
     // try_send-drop-ok: the relay inbox reserves relay_tokens per owner, one per token the owner
-    // holds (seats, carriers, blocks, desk, bell, gone, two buffers), and this send returns one
     let _ = channel.try_send(owner.link.relay, Ring(owner.id, token))
 }
 
 fn room_owner_time_to_leave(mut owner: RoomOwner) {
     if let Some(token) = replace(mut owner.lease.gone, None) {
         // try_send-drop-ok: the relay inbox reserves relay_tokens per owner, one per token the
-        // owner holds (seats, carriers, blocks, desk, bell, gone, two buffers), and this send
-        // returns one
         let _ = channel.try_send(owner.link.relay, RoomGone(owner.id, token))
     }
 }
@@ -427,8 +415,6 @@ fn room_pen_grant(
     Some((current, adm))
 }
 
-// A value the owner could not decode for want of capacity: the pen loses it, and its
-// `room.drop` records the pen's subscription, whether it was a state set, and `lost` so far.
 fn room_count_loss(mut owner: RoomOwner, index: u64, state: bool) {
     let mut pen = option.unwrap(list.set(mut owner.pens, index, None))
     pen.lost = int.saturating_add(pen.lost, 1u32)
@@ -485,8 +471,6 @@ fn room_owner_set(mut owner: RoomOwner, sub: u32, state: Option[Bytes]) -> Resul
     Ok(())
 }
 
-// Every Send takes one credit, and one sent without credit closes the session. A Send
-// that takes no block returns its credit here. The relay returns the others (Spent).
 fn room_owner_send(
     mut owner: RoomOwner,
     sub: Option[u32],
@@ -504,7 +488,6 @@ fn room_owner_send(
     Ok(())
 }
 
-// Whether the message went to the relay in a block. `sub` is None for a retired id.
 fn room_owner_relay(
     mut owner: RoomOwner,
     sub: Option[u32],
@@ -554,12 +537,10 @@ fn room_owner_relay(
     list.clear(mut block.data)
     list.append(mut block.data, message)
     // try_send-drop-ok: the relay inbox reserves relay_tokens per owner, one per token the owner
-    // holds (seats, carriers, blocks, desk, bell, gone, two buffers), and this send returns one
     let _ = channel.try_send(owner.link.relay, RoomMessage(owner.id, take block))
     Ok(true)
 }
 
-// The client's next credit, once per change, when the owner's writer is free.
 fn room_owner_credit(mut owner: RoomOwner) -> Option[u64] {
     if owner.told == owner.granted {
         return None
@@ -619,8 +600,6 @@ fn room_owner_live(mut owner: RoomOwner) -> Option[Box[RoomLiveBuffer]] {
             }
         }
         // try_send-drop-ok: the relay inbox reserves relay_tokens per owner, one per token the
-        // owner holds (seats, carriers, blocks, desk, bell, gone, two buffers), and this send
-        // returns one
         let _ = channel.try_send(owner.link.relay, Back(owner.id, take buffer))
     }
     None
@@ -776,7 +755,6 @@ fn wire_room_message[G: send](
     to: Option[u32],
     value: Bytes,
 ) -> Result[(), u16] {
-    // A session without a room owner holds no send credit.
     let Some(take previous) = replace(mut work.state.retained.rooms, None) else {
         return Error(1002u16)
     }
@@ -844,8 +822,6 @@ fn wire_room_sent[C: send](mut st: WireRow[C], take buffer: Box[RoomLiveBuffer])
     st.turn.output.room_pass = None
     if let Some(rooms) = st.work.state.retained.rooms {
         // try_send-drop-ok: the relay inbox reserves relay_tokens per owner, one per token the
-        // owner holds (seats, carriers, blocks, desk, bell, gone, two buffers), and this send
-        // returns one
         let _ = channel.try_send(rooms.link.relay, Back(rooms.id, take buffer))
     }
 }

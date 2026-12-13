@@ -1,6 +1,3 @@
-// G-131 HC-6 link laws: a linked row's writer holds each unit to the head's release
-// watermark and its binding check, and its reader keeps the Front's read and call grants.
-
 type LinkWriterLaw: send {
     rx: Receiver[LinkOut],
     grants: Sender[LinkGrant],
@@ -77,8 +74,6 @@ fn link_writer_rig(clock: Clock, tasks: Tasks, watermark: u64) -> LinkWriterRig 
     )
 }
 
-// The writer takes LinkOut in order, so once a later read grant comes back it has taken
-// every earlier unit and looked at the watermark at least once since.
 fn link_writer_settled(rig: LinkWriterRig, n: u64) -> bool waits {
     result.unwrap(channel.send(rig.to, LinkRead(n)))
     match channel.receive(rig.grants) {
@@ -87,7 +82,6 @@ fn link_writer_settled(rig: LinkWriterRig, n: u64) -> bool waits {
     }
 }
 
-// Waits for the writer to end; true when it sent nothing more.
 fn link_writer_ended(take rig: LinkWriterRig) -> bool waits {
     let LinkWriterRig(running: take running, sent: take sent, ..) = take rig
     let _ = task.join(take running)
@@ -98,10 +92,6 @@ fn link_release(guarded: bool) -> FrontRelease {
     FrontRelease(auth_end: None, guarded, starts_frame: true)
 }
 
-// G-131 D-4 release fence: a link sends no unit and reports no write before the head's
-// watermark reaches the unit's version, then sends exactly that unit once. A LinkClose
-// behind an owed unit waits for it, then ends the writer. Bug: a link that bypasses the
-// release fence (a durability red), or a close that drops an owed reply.
 @test
 fn link_writer_holds_units_to_the_release_watermark(
     c: Clock,
@@ -130,7 +120,6 @@ fn link_writer_holds_units_to_the_release_watermark(
     }
     result.unwrap(channel.send(rig.to, LinkUnit(9u64, link_release(false), b"nine")))
     result.unwrap(channel.send(rig.to, LinkClose))
-    // The row ends, and its queue with it, before the head releases its last unit.
     let LinkWriterRig(
         to: take row,
         released: take released,
@@ -153,10 +142,6 @@ fn link_writer_holds_units_to_the_release_watermark(
     Ok(())
 }
 
-// G-131 D-4 expiry and watch: a guarded unit at its version asks the row, keeps taking
-// LinkOut while it waits, sends on a true verdict and closes the link on a false one with
-// nothing sent. Bug: a writer that deadlocks on the answer it is waiting for, or sends past
-// a revoked binding.
 @test
 fn link_writer_asks_the_row_before_a_guarded_unit(
     c: Clock,
@@ -194,9 +179,6 @@ fn link_writer_asks_the_row_before_a_guarded_unit(
     Ok(())
 }
 
-// A row that cannot answer its probe (no guard to copy, no task to run it) leaves the
-// writer to its deadline: the link closes with nothing sent. Bug: a writer and its row each
-// waiting on the other forever.
 @test
 fn link_writer_closes_on_an_unanswered_probe(c: Clock, tasks: Tasks) -> Result[(), String] waits {
     let rig = link_writer_rig(c, tasks, 1u64)
@@ -269,10 +251,6 @@ fn link_law_call() -> Frame {
     Call(take locals, list.new())
 }
 
-// G-131 D-4 read credit and call pre-check: the reader receives one message per read
-// grant, holds a call until the Place's first call grant, and ends the link as 1008 on
-// the call the grant does not cover. Bug: a link that reads past its credit or delivers
-// calls the Place never granted.
 @test
 fn link_reader_keeps_read_and_call_grants(c: Clock, tasks: Tasks) -> Result[(), String] waits {
     let (grant_to, grants): (Sender[LinkGrant], Receiver[LinkGrant]) = channel.new(8u64)
@@ -312,8 +290,6 @@ fn link_reader_keeps_read_and_call_grants(c: Clock, tasks: Tasks) -> Result[(), 
     if first != hello || list.len(plain) != 0u64 {
         return Error("delivered other bytes than the Hello")
     }
-    // Two more reads: the reader takes the first call and must hold it for the Place's
-    // call grant, which arrives only once the call has left the peer's queue.
     result.unwrap(channel.send(grant_to, GrantRead(2u64)))
     for _ in 0 .. 2u64 {
         result.unwrap(channel.receive(took))
@@ -349,8 +325,6 @@ fn link_reader_keeps_read_and_call_grants(c: Clock, tasks: Tasks) -> Result[(), 
     Ok(())
 }
 
-// G-131 D-2: a linked row's frame is the bare codec bytes of the Frame, under the same
-// frame maximum. Bug: a link carrying WebSocket headers, or a frame above max_frame.
 @test
 fn row_frame_bare_is_the_codec_bytes() -> Result[(), String] {
     let f = link_law_call()
@@ -365,9 +339,6 @@ fn row_frame_bare_is_the_codec_bytes() -> Result[(), String] {
     }
 }
 
-// G-131 D-5.2: the server reads the opening record the client writes: `00` is no
-// credential, `01` and a value is the dial's Authorization value, and nothing else opens a
-// session. Bug: a malformed or empty record seated as an anonymous session.
 @test
 fn link_opening_record_gives_the_dial_credential() -> Result[(), String] {
     let Some(None) = link_record_credential(b"\x00") else {

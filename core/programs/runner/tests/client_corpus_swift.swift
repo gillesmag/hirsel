@@ -239,7 +239,6 @@ func roomFull(_ fixture: RoomFullCases) throws {
               String(describing: reason) == test.reason.prefix(1).lowercased() + test.reason.dropFirst()
         else { throw LawFailure(test.reason) }
     }
-    // Complete and subsequent Delta retain both snapshot values and message order.
     var peer = Peer(place: place)
     try peer.open()
     _ = try peer.input(.host(.subscribe(90, want, Data())))
@@ -267,8 +266,6 @@ func roomFull(_ fixture: RoomFullCases) throws {
     else { throw LawFailure("Delta state and message order") }
 }
 
-/// RUNNER-SPEC section 4 "Send credit": the Runner closes a session with 1002 for a `Send` it
-/// holds no credit for, so the kernel writes one only while its count is below the newest total.
 func roomSendCredit() throws {
     let (want, place) = roomPlace()
     var peer = Peer(place: place)
@@ -283,7 +280,6 @@ func roomSendCredit() throws {
             return nil
         }
     }
-    // Peer.input throws on a refused command.
     func send(_ byte: UInt8) -> Bool {
         do {
             _ = try peer.input(.host(.send(90, nil, Data([byte]))))
@@ -297,7 +293,6 @@ func roomSendCredit() throws {
     _ = try peer.input(.received(peer.attempt, .sendCredit(1)))
     let (second, third) = (send(2), send(3))
     try require(second && !third, "one credit did not carry exactly one Send")
-    // A total the kernel has already seen, or an older one, returns nothing.
     _ = try peer.input(.received(peer.attempt, .sendCredit(1)))
     _ = try peer.input(.received(peer.attempt, .sendCredit(0)))
     let repeated = send(4)
@@ -542,8 +537,6 @@ func crashedProcess() throws {
     preflight.waitUntilExit()
     try require(preflight.terminationStatus == 86 && sent == Data("sent".utf8),
                 "process did not exit with an unsettled Send")
-    // The supervising host knows the child accepted a Send, but has no recorded reply
-    // or recoverable identity, so the interrupted submission has an unknown outcome.
     let restarted = ClientState(place: memoryPlace, nonce: 3801)
     try require(restarted.pendingIDs.isEmpty, "process restart exposed volatile intent")
 }
@@ -578,8 +571,6 @@ struct ClientCorpus {
         let losses = URL(fileURLWithPath: args[1]).deletingLastPathComponent().appendingPathComponent("client-close-loss.json")
         for test in try JSONDecoder().decode([CloseLossCase].self, from: Data(contentsOf: losses)) {
             var peer = Peer()
-            // The driver sends the credential with each upgrade, so the kernel asks for it once
-            // per attempt and no frame carries it (RUNNER-SPEC "Upgrade credential").
             peer.credential = Data([17, 21])
             try peer.hello()
             try require(peer.asked == 1, "\(test.name): the open did not ask for one credential")

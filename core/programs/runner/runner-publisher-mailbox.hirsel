@@ -1,4 +1,3 @@
-// A Place chooses its single FIFO when it opens the registered publisher.
 pub type PublicationMode: send = RowsOnly | WithEvents
 
 fn publication_mode[G: send, H: shareable + inert + send](reg: Registry[G, H]) -> PublicationMode {

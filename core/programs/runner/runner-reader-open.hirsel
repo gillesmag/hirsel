@@ -9,7 +9,6 @@ type ReaderWireHead: send {
     random: Random,
 }
 
-/// Serves Wire on the connected Front of a running reader.
 pub fn serve_reader_wire[G: send, H: shareable + inert + send](
     take listener: PlaceFront,
     tail: Sender[TailInput],
@@ -411,8 +410,6 @@ type ReaderLegOpen: send {
     until: Until,
 }
 
-// The home decision supplies the original Hello for a whole-session relay. A
-// named leg supplies an idle window and an expected Caller and store line.
 fn reader_leg_open(
     take job: ReaderLegOpen,
 ) -> Result[(std.wsock.Connected, Option[wire_client.ClientWindow]), ReaderLegError] waits {

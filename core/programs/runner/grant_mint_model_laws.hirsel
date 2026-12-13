@@ -1,5 +1,3 @@
-// The grant mint model's own laws and its trace mutants (grant_mint_model.hirsel holds the
-// model and `check_mints`, which runner's L36 laws and jwtbind call).
 fn one_each() -> List[u64] {
     let mut room: List[u64] = list.new()
     list.push(mut room, 1u64)
@@ -36,8 +34,6 @@ fn just(law: Law) -> List[Law] {
     take laws
 }
 
-/// bug: wire calls starve the attempt mint, or a mint fault or step overrun ends the mint task (review 2486 F1, F3).
-/// oracle: RUNNER-SPEC v2.69 CHANGES F1, F3, F5, v2.70 F4, F5 and §12.1 "Mint tasks": one task, queue and `bytes` per use; isolate around bound steps; a mint's Error(c) fails only its own request (v2.71 §12.1 Outcomes).
 @test
 fn grant_mints_v269_closed() -> Result[(), ()] {
     let mut calls = three(Plain, Faults, Plain)
@@ -71,10 +67,6 @@ fn v267_place() -> Place {
     )
 }
 
-// Each law runs alone, so each shows its own counterexample: explore stops at the
-// shallowest failure.
-/// bug: v2.67's one grant task, queue and allowance pass for a bulkhead (review 2486 F1, F3).
-/// oracle: CHANGES-v2.67 item 1 (one task, arrival order, a waiting mint delays the next, one `bytes`) against v2.69 F1 and F3.
 @test
 fn grant_mints_v267_shared_fails() -> Result[(), ()] {
     let contained = failed_as(
@@ -96,11 +88,6 @@ fn grant_mints_v267_shared_fails() -> Result[(), ()] {
     }
 }
 
-// The log of the v2.67 build (a332267e) under a faulting call mint, from a place with one
-// grant task and four granted calls: call 1 is served, call 2's mint faults and its asker
-// sees Failed(Gone), and calls 3 and 4 are answered Failed(Gone) with no mint started.
-/// bug: a build whose mint fault ends the grant task, as v2.67's does, passes the mint trace check (review 2486 F1).
-/// oracle: RUNNER-SPEC v2.69 CHANGES F1(b): a mint fault is `Raised` for its own request alone.
 @test
 fn grant_trace_v267_diverges() -> Result[(), ()] {
     let mut events: List[MintEvent] = list.new()
@@ -121,10 +108,6 @@ fn grant_trace_v267_diverges() -> Result[(), ()] {
     }
 }
 
-// A call mint asked to return Error(Capacity), after a served call: per RUNNER-SPEC v2.71
-// §12.1 "Mint tasks" (Outcomes, line 2153) its asker is answered Failed(OutOfBytes) and the
-// call mint goes on serving. A build that answers it Failed(Gone), as if the mint were
-// missing, must diverge at that mint, entry 2 (call 1 served, call 1 ended, call 2).
 fn refused_log(answer: Saw) -> List[MintEvent] {
     let mut events: List[MintEvent] = list.new()
     list.push(mut events, MintStart(101))
@@ -137,8 +120,6 @@ fn refused_log(answer: Saw) -> List[MintEvent] {
     take events
 }
 
-/// bug: a build answers a mint's Error(Capacity) with room left as Gone, or the model has no such refusal and rejects a conforming build (lane 2563's skips).
-/// oracle: RUNNER-SPEC v2.71 §12.1 "Mint tasks", Outcomes: Error(c) from the mint fails that request with Failed(OutOfBytes) and the task keeps serving; §12.1 "Mint tasks (M)": no request is answered Failed(Gone) for a missing mint before Forced.
 @test
 fn grant_trace_refused_as_gone_diverges() -> Result[(), ()] {
     let MintCase(start: take start, trace: take trace) = mint_case(false, refused_log(SawNoBytes))

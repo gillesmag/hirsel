@@ -1,5 +1,3 @@
-// T12 drives the existing Runner head, publisher and wire owner at two
-// boundaries. The W2 parent SIGKILLs this child on the synchronous cut request.
 fn staged_crash_cut(out: Stdout) waits {
     result.unwrap(stdout.write(out, "CUT L61"))
     fail("L61: host returned from the crash cut")
@@ -410,7 +408,6 @@ pub fn session_crash_main(
         None => fail("missing session hooks")
     }
     if phase == "read" {
-        // Each durable action reports its completion to the W2 parent before the next write.
         let Some(text) = args.get(argv, 3u64) else {
             fail("missing W2 acknowledgements")
         }

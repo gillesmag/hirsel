@@ -1,7 +1,5 @@
 const SSE_WIDE_SPANS: u32 = 16u32
 
-// Covers units 1 through SSE_WIDE_SPANS one key at a time: twenty spans, each an 8-byte low
-// key (table prefix and u32 key) and a 9-byte exclusive high key.
 fn sse_wide_query(
     _tx: store.Tx,
     h: SseLawTables,
@@ -53,7 +51,6 @@ fn sse_read_refusal_matches(schema: std.json.Json, body: std.json.Json) -> bool 
     false
 }
 
-// Evaluate the object, required, const and scalar constraints advertised by the 503.
 fn sse_refusal_object_matches(schema: std.json.Json, body: std.json.Json) -> bool {
     let Obj(members) = body else {
         return false
@@ -106,8 +103,6 @@ fn http_runtime_reply_openapi_matches_wire(
     tasks: Tasks,
     n: Net,
 ) -> Result[(), ()] waits {
-    // RUNNER-SPEC §3 "Charging": value bytes plus each span's 32-byte record and its two
-    // keys rounded up to 8 bytes (8 and 16).
     let value_codec: std.codec.Codec[SseLawValue] = std.codec.of()
     let mut value: Bytes = list.new()
     result.unwrap(std.codec.encode(value_codec, mut value, SseLawValue()))
@@ -149,7 +144,6 @@ fn http_runtime_reply_openapi_matches_wire(
     if let Ok(None) = channel.receive(ready_from) {} else {
         fail("wide publisher did not start")
     }
-    // The read ledger one byte short of the view: both read surfaces name the setting.
     let (
         short_addr,
         take short_stop,
@@ -212,7 +206,6 @@ fn http_runtime_reply_openapi_matches_wire(
     }
     result.unwrap(channel.send(short_stop, std.clock.deadline_after_ms(host.mono_ns(c), 1000u64)))
     result.unwrap(result.unwrap(task.join(take short_server)))
-    // A request allowance below the view and a ledger that holds it: the view is served.
     let (
         wide_addr,
         take wide_stop,

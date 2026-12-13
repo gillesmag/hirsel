@@ -15,7 +15,6 @@ fn encode_event_schema(
     Ok(take raw_value)
 }
 
-/// An event entry's Describe result: its value, slot and payload schemas.
 pub fn event_result_schema[H: send, R, P](
     value: std.codec.Codec[R],
     declared: Slots[H],

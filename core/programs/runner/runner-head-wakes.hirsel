@@ -32,8 +32,6 @@ type ParkRelay: send {
     to: Sender[HeadInput]
 }
 
-// One ParkWake per park notice; a full inbox drops it, since the head polls its parked
-// calls before it waits again.
 fn relay_parks(take relay: ParkRelay) -> () waits {
     while let Ok(()) = channel.receive(relay.notices) {
         // wake-only: a pending wake already wakes the receiver
@@ -46,8 +44,6 @@ type Forward: send {
     to: Sender[HeadInput]
 }
 
-// A head the caller feeds through its own channel gets one inbox that also carries the
-// relay's wakes. The caller closing its channel arrives as InboxEnded.
 fn forward_requests(take forward: Forward) -> () waits {
     loop {
         match head_next(forward.from, true) {
@@ -62,8 +58,6 @@ fn forward_requests(take forward: Forward) -> () waits {
     }
 }
 
-// A journaled store's syncs wake the head through its inbox (Head.wakes). A store
-// without a journal is durable at commit, so its groups release at close.
 fn head_wakes[G: send, H: shareable + inert + send](
     mut hd: Head[G, H],
     take inbox: Receiver[HeadInput],
@@ -112,7 +106,6 @@ fn head_wakes[G: send, H: shareable + inert + send](
         Error(Missing(_)) => Ok(()),
         other => take other,
     }
-    // Park notices wake the head to poll its parked calls (STORE-SPEC §13.3a).
     if let Some(take parks) = store.park_notices(mut hd.db) {
         let park_relay = ParkRelay(notices: take parks, to: channel.sender(to))
         if let Ok(

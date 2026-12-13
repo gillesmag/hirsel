@@ -1,5 +1,3 @@
-// Fixture client over the same wsock machines as the server. The HTTP challenge,
-// response checks, read-ahead tail and fresh client masks belong to std.wsock.
 pub type ConnectError: send =
     Transport(std.wsock.Error)
     | SubjectTooLong(u64, u64)
@@ -46,7 +44,6 @@ pub fn observe_round_trip(previous: RoundTrip, sample_us: u64) -> RoundTrip {
     )
 }
 
-// The first probes come quickly so a new session has an estimate within a second.
 const SETTLE_SAMPLES: u64 = 8u64
 
 const SETTLE_NS: u64 = 100000000u64
@@ -59,19 +56,13 @@ pub type Command: send =
     | Control(u8, std.websocket.Control)
     | Close
 
-// The reader posts each frame, then Gone when it ends. A bounded wait posts Woke into the
-// same queue through `alarm`, so one receive sees a frame, the end or the bound in order.
-// Got carries the encoded message payload length, excluding WebSocket framing.
 pub type Incoming: send = Got(runner.Frame, u64) | Woke(u64) | Gone
 
-// A note-out registration: after the reader queues a frame or Gone, it try_sends `value` on
-// the sender. A full channel drops the note, since one note already waits there.
 pub type Note: send {
     to: Sender[u64],
     value: u64
 }
 
-// `shut` holds the code of the peer's Close, once one arrives.
 pub type Conn {
     to: Sender[Command],
     from: Receiver[Incoming],
@@ -79,36 +70,26 @@ pub type Conn {
     credit: Sender[()],
     caller: runner.Caller,
     domain: (store.StoreId, u32),
-    // The connection's call stream, minted from Welcome (mint_stream).
     stream: store.StreamId,
     reading: Task[()],
     writing: Task[()],
     shut: Receiver[u16],
     window: Cell[ClientWindow],
     eager: bool,
-    // The session rides a same-host link, not a socket.
     linked: bool,
     read_pending: Cell[bool],
     deferred: Cell[Deque[Incoming]],
-    // Room send credit (RUNNER-SPEC §4 "Send credit"): the newest SendCredit total, and
-    // the Send frames written under it.
     room_credit: Cell[u64],
     room_sent: Cell[u64],
     round_trip: Latest[RoundTrip]
 }
 
-// A session's two directions: a WebSocket, or a same-host link's halves, which carry one
-// codec-encoded `Frame` per link frame and no control frames (RUNNER-SPEC §3 "Same-host
-// links").
 type Inward: send = SocketIn(std.wsock.Reader) | LinkIn(places.WireIn)
 
 type Outward: send = SocketOut(std.wsock.Writer, std.wsock.Outbound) | LinkOut(places.WireOut)
 
-// What a Welcome opens: the Caller, the minted call stream, the credit window and the
-// store and branch.
 type Welcomed = (runner.Caller, store.StreamId, ClientWindow, (store.StoreId, u32))
 
-// A greeted session and the idle bound of its reads, ready for its tasks.
 type Greeted: send {
     input: Inward,
     output: Outward,
@@ -139,7 +120,6 @@ type Read: send {
     round_trip: Latest[RoundTrip]
 }
 
-// The reader's registration and where a replacement comes from.
 type Noted {
     from: Option[Receiver[Note]],
     note: Option[Note]
@@ -155,7 +135,6 @@ fn note_out(mut n: Noted) {
     }
     if let Some(note) = n.note {
         // wake-only: the frame is already queued; a full note channel already holds a wake, and the
-        // waiter drains the queue on every wake
         let _ = channel.try_send(note.to, note.value)
     }
 }
@@ -270,8 +249,6 @@ fn read_frames(take seed: Read, mut noted: Noted) -> () waits {
         },
     }
     let mut r = take socket
-    // The SDK leaves half its idle window for the peer's Pong. A fixture
-    // supplies the interval between its two probes directly.
     let interval_ns = int.saturating_mul(
         idle_ms,
         if eager {
@@ -368,7 +345,6 @@ fn read_frames(take seed: Read, mut noted: Noted) -> () waits {
                         pending = false
                     }
                 },
-                // The probe's own deadline: the loop sends it.
                 Error(Network(TimedOut)) if measures && !pinged && host.mono_ns(c) >= ping_at => (),
                 Ok(Ping(p)) => {
                     probing = false;
@@ -410,8 +386,6 @@ fn read_frames(take seed: Read, mut noted: Noted) -> () waits {
     }
 }
 
-// A link's reader: bare frames, with no Ping, no idle bound and no close code. The link
-// ending is the session ending; a frame that does not decode drops both halves.
 fn read_link(
     input: places.WireIn,
     to: Sender[Incoming],
@@ -442,8 +416,6 @@ fn read_link(
     let _ = channel.send(control, Close)
 }
 
-// A link's writer: each frame is one link frame. A link has no control frames, so a Close
-// ends the writer, and dropping its half closes the link.
 fn write_link(output: places.WireOut, from: Receiver[Command]) waits {
     loop {
         let b = match channel.receive(from) {
@@ -546,12 +518,6 @@ pub fn connect(
     connect_for(tasks, budget, n, address, c, random, keys, take token, config, 5000u64, 5000u64)
 }
 
-// The Hello exchange completes within `within_ms`, and each later read waits at most `idle_ms`.
-// A fresh call stream (SDK §Transport): t is the keyed time the place sent in Welcome,
-// so the store's retention admits it (STORE-SPEC AH2), and n is a random 64-bit nonce,
-// so two clients minting in the same millisecond name different streams.
-// Where a client continues a stream it called on before: the stream and its next position.
-// A bound Caller names the same stream from any connection (STORE-SPEC §1.8 S7).
 pub type ClientWindow: shareable + send {
     epoch: u64,
     grant: runner.CallCredit,
@@ -560,7 +526,6 @@ pub type ClientWindow: shareable + send {
     argument_max: u32,
     spent_calls: u64,
     spent_bytes: u64,
-    // The Want of the last Window sent.
     reported: runner.WindowWant,
 }
 
@@ -588,8 +553,6 @@ pub fn one_call(amount: u64) -> runner.WindowWant {
     runner.WindowWant(calls: 1u32, byte_count: amount, head_bytes: int.narrow(amount))
 }
 
-// What a Window keeps: `keep`, and never less of the unused grant than the advertised
-// share, so an idle client keeps its floor (RUNNER-SPEC §3.1 "Idle floor").
 fn share_keep(w: ClientWindow, keep: runner.WindowWant) -> (u64, u64) noalloc {
     let unused_calls = int.saturating_sub(w.grant.calls, w.spent_calls)
     let unused_bytes = int.saturating_sub(w.grant.byte_count, w.spent_bytes)
@@ -599,15 +562,12 @@ fn share_keep(w: ClientWindow, keep: runner.WindowWant) -> (u64, u64) noalloc {
     )
 }
 
-// Whether a Window keeping `keep` forfeits any unspent grant.
 pub fn forfeits(w: ClientWindow, keep: runner.WindowWant) -> bool noalloc {
     let (calls, byte_count) = share_keep(w, keep)
     int.saturating_sub(w.grant.calls, w.spent_calls) > calls
         || int.saturating_sub(w.grant.byte_count, w.spent_bytes) > byte_count
 }
 
-// Whether a Window reporting `want` and keeping `keep` tells the place anything: a new
-// Want or a forfeit.
 pub fn window_news(
     w: ClientWindow,
     want: runner.WindowWant,
@@ -619,8 +579,6 @@ pub fn window_news(
         || forfeits(w, keep)
 }
 
-// Report the queue and forfeit any unspent grant beyond the item we will send and the
-// advertised share.
 pub fn report_window(
     mut w: ClientWindow,
     want: runner.WindowWant,
@@ -649,8 +607,6 @@ pub type Resume: send {
     next: u64
 }
 
-// Whether an answer consumed its position (RUNNER-SPEC §1.3 Positions, STORE-SPEC §1.8 P1): the
-// head committed it, as a transact entry's Returned or Failed, or a gone slot's Failed(Gone).
 pub fn consumed(kind: runner.Kind, o: runner.Outcome) -> bool {
     match o {
         Failed(Gone) => true,
@@ -682,7 +638,6 @@ type Greeting {
     bookmark: Option[store.Position]
 }
 
-// The `Authorization` value of a Clear token, as an upgrade writes it and a dial carries it.
 fn bearer_value(token: Bytes) -> Bytes {
     let mut out: Bytes = list.with_capacity(7u64 + list.len(token))
     list.append(mut out, b"Bearer ")
@@ -800,8 +755,6 @@ fn handshake(
                 Never,
             )
         },
-        // A Placed route resolves first (`place_open`), so a handshake sees only the route it
-        // resolved to.
         Placed(_) => return Error(Transport(Configuration)),
     }
     greet(take connected, d.clock, d.random, keys, until, mut greeting)
@@ -871,8 +824,6 @@ fn open_socket(
     greet(take connected, c, random, keys, until, mut greeting)
 }
 
-/// Open a reader's write leg on its group's Front stream and send the client's
-/// Hello. The session checks the returned Caller, store and branch before dispatch.
 pub fn open_write_leg(
     front: runner.FrontFence,
     c: Clock,
@@ -891,7 +842,6 @@ pub fn open_write_leg(
     greet(take connected, c, random, keys, until, mut greeting)
 }
 
-/// The reader relays the original Authorization value and Wire Hello.
 pub fn write_leg_transport(
     front: runner.FrontFence,
     c: Clock,
@@ -959,7 +909,6 @@ fn hello_frame(keys: List[Bytes], bookmark: Option[store.Position]) -> runner.Fr
     Hello(wants(keys), IDLE_WINDOW, bookmark)
 }
 
-// The session the open's first frame opens, or the open's answer when it is not Welcome.
 fn welcome_of(take first: runner.Frame, random: Random) -> Result[Welcomed, ConnectError] {
     match take first {
         Welcome(
@@ -1005,7 +954,6 @@ fn welcome_of(take first: runner.Frame, random: Random) -> Result[Welcomed, Conn
     }
 }
 
-// Each wanted key's answer after Welcome.
 fn placed(f: runner.Frame) -> Result[(), ConnectError] {
     match f {
         Placed(_) => Ok(()),
@@ -1061,8 +1009,6 @@ fn link_frame(b: Bytes) -> Result[runner.Frame, ConnectError] {
     Ok(std.codec.decode(codec, b) ?=> |_| Transport(Protocol(1007u16)))
 }
 
-// One open over the link `places.wire` answered. A Sealed token refuses before the link is
-// split or written, and the dropped link closes with no frame.
 fn link_handshake(
     take w: places.PlaceWire,
     keys: List[Bytes],
@@ -1072,8 +1018,7 @@ fn link_handshake(
 ) -> Result[Option[Greeted], ConnectError] waits {
     let opening = opening_record(token)?
     let (take input, take output) = places.split(take w)
-    // Hirsel gap: `places.recv_in` takes no deadline, so `within_ms` does not bound a
-    // link's Welcome; the holder's hello deadline closes a link it does not greet.
+    // `places.recv_in` takes no deadline; the holder's hello deadline closes an ungreeted link.
     let answer = link_greeting(
         opening,
         keys,
@@ -1102,9 +1047,6 @@ fn link_handshake(
 
 type PlaceOpen: send = OverLink(Greeted) | OverPublic(Route)
 
-// The open of a `Placed` route: the link `places.wire` answers, tried once with no
-// credential refresh, else the public route for this open, when there is no link or the
-// link ends before Welcome.
 fn place_open(
     p: PlaceRoute,
     d: Destination,
@@ -1209,8 +1151,6 @@ fn funded_socket(
     Ok(conn_over(tasks, over_socket(take made, idle_ms), c, false, mut mailbox, None) ?=> Transport)
 }
 
-/// `connect_socket` on an in-process place, through its dial client. Its reads have no
-/// idle bound (`open_dial`), so it takes none.
 pub fn connect_dial(
     tasks: Tasks,
     budget: client.WorkerBudget,
@@ -1338,7 +1278,6 @@ pub fn handshake_once(
     }
 }
 
-// One open of `d`, a `Placed` route's link or its public route included.
 fn handshake_greeted(
     d: Destination,
     keys: List[Bytes],
@@ -1397,8 +1336,6 @@ pub fn position(c: Conn, version: u64) -> store.Position {
     store.Position(store: c.domain.0, branch: c.domain.1, version)
 }
 
-// The session's round trip, None before its first Pong and on a connection that does not
-// probe: a credit-gated fixture socket or an in-process route.
 pub fn round_trip(c: Conn) -> Option[RoundTrip] {
     let seen = latest.read(c.round_trip)
     if seen.samples == 0u64 {
@@ -1412,13 +1349,10 @@ pub fn round_trip(c: Conn) -> Option[RoundTrip] {
     ))
 }
 
-// Whether the session rides a same-host link (RUNNER-SPEC §3 "Same-host links") rather than
-// a socket: a `Placed` route that fell to its public route is false.
 pub fn linked(c: Conn) -> bool noalloc {
     c.linked
 }
 
-// The code of the peer's Close, once the reader has seen it.
 pub fn shut_code(c: Conn) -> Option[u16] {
     match channel.try_receive(c.shut) {
         Ok(code) => Some(code),
@@ -1432,8 +1366,6 @@ pub fn send_frame(c: Conn, take f: runner.Frame) -> () waits {
     }
 }
 
-// A recovered call on the fixture socket. Waiting for credit may read outcomes
-// from earlier sends. Keep them in wire order for next, try_next or wait.
 pub fn send_call(
     c: Conn,
     name: store.StreamId,
@@ -1445,8 +1377,6 @@ pub fn send_call(
     result.unwrap(try_send_call(c, name, p, index, ms, take arg))
 }
 
-// Why a Call was not sent. `WindowRefused(item, max)` names the encoded item bytes and the
-// largest item the session admits (RUNNER-SPEC §3.1); the connection stays open.
 pub type SendError: send = Gone | WindowRefused(u32, u32)
 
 pub fn try_send_call(
@@ -1479,8 +1409,6 @@ pub fn send_window_cursors(c: Conn, take cursors: List[runner.SettledCursor]) ->
     send_frame(c, Window(window.epoch, IDLE_WINDOW, keep_calls, keep_bytes, take cursors))
 }
 
-// An unrecovered call (H5): one LocalItem with connection-local `id`, sent once under the same
-// call window as a stored call. Its outcome comes back as the LocalDone with that id.
 pub fn try_send_local(
     c: Conn,
     id: u64,
@@ -1504,9 +1432,6 @@ pub fn try_send_local(
     try_send_item(c, amount, Call(take items, list.new()))
 }
 
-// One Room message under the session's send credit. With none left it waits for the place's
-// next SendCredit, keeping every other frame in wire order for next, try_next or wait. It
-// ends with Eof when the session ends or `sub` is Ended, which no credit follows.
 pub fn room_send(
     c: Conn,
     sub: u32,
@@ -1560,8 +1485,6 @@ pub fn close(take cn: Conn) -> bool waits {
     }
 }
 
-// A one-session fixture Place. Each has an ephemeral loopback port; all in one
-// fixture share the head and publisher.
 type Server[G: send, H: shareable + inert + send]: send {
     listener: Listener,
     sockets: runner.WireSockets,
@@ -1596,7 +1519,6 @@ fn server[G: send, H: shareable + inert + send](
         place: place,
         probe: take probe,
     ) = take seed
-    // One session's work fits a pool far below the Place default.
     let mut config = take supplied
     config.n_pool = order.min(config.n_pool, 3145728u64)
     let allocate = match runner.wire_place_allocator(place, FIXTURE_REGISTRY_BYTES) {
@@ -1666,7 +1588,6 @@ pub fn pair[G: send, H: shareable + inert + send](
     )
 }
 
-// `pair`, whose server hands `probe` its serve pool's charge probe (runner.place_charge_serve).
 pub fn pair_probed[G: send, H: shareable + inert + send](
     tasks: Tasks,
     n: Net,
@@ -1706,8 +1627,6 @@ pub fn pair_probed[G: send, H: shareable + inert + send](
     )
 }
 
-// Cover retention needs one whole initial Batch of 1,954 rows. Its fixture
-// selects the frame bound explicitly, using the same listener and owner.
 pub fn pair_config[G: send, H: shareable + inert + send](
     tasks: Tasks,
     n: Net,
@@ -1870,7 +1789,6 @@ fn accept_wire_credit(c: Conn, epoch: u64, g: runner.CallCredit, idle: bool) {
         ) {
         let mut given = window
         let back = give_back(mut given)
-        // A full writer queue keeps the grant; the next Credit or send reports it.
         if let Ok(()) = channel.try_send(c.to, Send(take back)) {
             window = given
         }
@@ -1878,7 +1796,6 @@ fn accept_wire_credit(c: Conn, epoch: u64, g: runner.CallCredit, idle: bool) {
     cell.set(c.window, window)
 }
 
-// `idle`: no send waits for credit, so an unspent grant goes back (give_back).
 fn accept_wire(c: Conn, take event: Incoming, idle: bool) -> Option[Incoming] {
     if let Woke(_) = event {} else {
         cell.set(c.read_pending, false)
@@ -1948,7 +1865,6 @@ pub fn wait(c: Conn) -> Incoming waits {
     }
 }
 
-// Posts Woke(generation) to `wait` at `at` on the clock (host.mono_ns).
 pub fn alarm(c: Conn, tasks: Tasks, clock: Clock, at: u64, generation: u64) -> Task[()] {
     std.clock.alarm(tasks, clock, at, c.wake, Woke(generation))
 }
@@ -1963,7 +1879,6 @@ fn defer(c: Conn, take event: Incoming) {
     )
 }
 
-// Waits until any idle credit grant has been forfeited via give_back and acknowledged.
 pub fn settle_idle(c: Conn, tasks: Tasks, clock: Clock, at: u64) -> bool waits {
     let wake = alarm(c, tasks, clock, at, 0u64)
     let mut ok = false

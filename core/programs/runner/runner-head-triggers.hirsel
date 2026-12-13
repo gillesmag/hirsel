@@ -1,5 +1,3 @@
-// These messages travel on the existing head inbox, so a run can only write
-// through the same writer that starts and finishes attempts.
 pub type TriggerCallError: send =
     Closed
     | Capacity(Capacity)
@@ -72,10 +70,6 @@ pub fn trigger_call(
     )
 }
 
-/// Runs a fenced attempt entry and, if and only if that entry commits `Ok`, atomically
-/// finishes the current trigger attempt in the same Store transaction (eliminating the
-/// follow-up standalone `triggers.finish` commit). For `Work::Obligation`, `store.triggers.outcomes`
-/// is elided and only the pending row deletion commits alongside the settlement writes.
 pub fn trigger_call_finish(
     ctx: TriggerContext,
     take key: Bytes,
@@ -110,9 +104,6 @@ pub fn trigger_boundary(ctx: TriggerContext) -> Result[(), TriggerCallError] wai
     )
 }
 
-// A granted run reads the store through a read-only snapshot taken by the
-// head after the release gate and the attempt fence. A fenced-out attempt
-// gets StaleAttempt and never sees a snapshot.
 pub fn trigger_snapshot(
     ctx: TriggerContext,
 ) -> Result[(store.Reader, store.Snapshot), TriggerCallError] waits {
@@ -173,7 +164,6 @@ type TriggerDrive[G: send] {
     author: Caller,
     grants: Option[Sender[MintRequest[TriggerContext, G]]],
     active: Map[triggers.Id, Watcher],
-    // The `trigger.fire` span of each running granted attempt.
     fires: Map[triggers.Id, HeldFire],
     deferred: Map[triggers.Id, ()],
     retries: Deque[(u64, triggers.Id)],
@@ -228,8 +218,6 @@ fn arm_trigger_timer[G: send](
     Ok(())
 }
 
-// One absolute wall-time wait: no wakeup before `at`. The head still samples
-// wall time when TriggerWake arrives, before it starts a trigger.
 fn arm_wall_timer(
     take prior: Option[ArmedTimer],
     tasks: Tasks,
@@ -444,8 +432,6 @@ fn run_trigger_transaction[G: send, H: shareable + inert + send](
             let id = triggers.pending_id(p)
             map.insert(mut drive.deferred, id, ())
             deque.push_back(mut drive.retries, (retry, id))
-            // Yield to an inbox turn, then scan for other ready rows or arm a timer.
-            // A full inbox already guarantees another turn.
             // wake-only: a pending wake already wakes the receiver
             let _ = channel.try_send(drive.to, HeadWake)
             return Ok(false)
@@ -464,7 +450,6 @@ type TriggerDraft =
     | TriggerRetry
     | TriggerNotDue
 
-// The `trigger.fire` tag of a settlement its transaction committed.
 fn applied_tag(settled: TriggerSettlement) -> FireTag {
     match settled {
         WorkCommitted => Settled,
@@ -473,7 +458,6 @@ fn applied_tag(settled: TriggerSettlement) -> FireTag {
     }
 }
 
-// The `trigger.fire` tag of a granted body's outcome.
 fn body_tag(outcome: Outcome) -> FireTag {
     match outcome {
         Returned(_) => Settled,
@@ -482,7 +466,6 @@ fn body_tag(outcome: Outcome) -> FireTag {
     }
 }
 
-// The registration ordinal of a trigger's entry; None for a gone one.
 fn trigger_ordinal[G: send, H: shareable + inert + send](
     r: Registry[G, H],
     key: Option[Bytes],
@@ -493,7 +476,6 @@ fn trigger_ordinal[G: send, H: shareable + inert + send](
     }
 }
 
-// The one transaction that runs a non-granted trigger: the head's and `run_due_triggers`'s.
 fn invoke_trigger_transaction[G: send, H: shareable + inert + send](
     mut db: store.Db,
     r: Registry[G, H],
@@ -593,8 +575,6 @@ fn cancel_trigger(
     Ok(trigger_commit(take settled)?.ticket)
 }
 
-// A due queue row that is not exhausted becomes claimable. None when the Store's clock
-// has not reached its due time.
 fn requeue_trigger(
     mut db: store.Db,
     tables: triggers.Tables,
@@ -625,17 +605,6 @@ fn trigger_entry_key[G: send, H: shareable + inert + send](
     }
 }
 
-/// Runs each pending trigger that is due by the Store's clock once, in due order, through the
-/// head's own trigger code: a cancelled row settles `Cancelled`; a queue row that is not
-/// exhausted becomes claimable; a transact or emitting target decodes its argument, runs, and
-/// settles its row with `finish_transact` in the same transaction; a granted row starts an
-/// attempt stamped with `revision`, runs its body under the `attempts` mint, answers the body's
-/// boundaries, snapshots and calls as the head does, and settles with the body's outcome; a
-/// row whose target is not registered settles `Gone`. Each settlement is durable before the
-/// next row starts. A row whose run asks for a retry stays pending and is not run again in this
-/// call; a granted row held by a revision change stays parked. An emitting target's events are
-/// not published. The registry must name its trigger tables (`use_trigger_tables`). Hands back
-/// the Store and the registry with how many rows settled.
 pub fn run_due_triggers[G: send, H: shareable + inert + send](
     take db: store.Db,
     take r: Registry[G, H],
@@ -711,8 +680,6 @@ fn registry_tables[G: send, H: shareable + inert + send](
     }
 }
 
-// run_due_triggers' head inbox and publisher capacity. One granted row's turns send at most
-// one message each before the loop reads them.
 const DUE_INBOX: u64 = 8u64
 
 const DUE_PUBLISHED: u64 = 32u64
@@ -815,8 +782,6 @@ fn run_due_rows[G: send, H: shareable + inert + send](
     }
 }
 
-// One due granted row through the head's start, then the head's answers to its body until
-// the body's watcher reports it done. True when the row settled.
 fn run_due_granted[G: send, H: shareable + inert + send](
     mut hd: Head[G, H],
     p: triggers.Pending,
@@ -854,7 +819,6 @@ fn run_due_granted[G: send, H: shareable + inert + send](
             Some(live) => map.len(live.active) != 0u64,
             None => false,
         }
-        // finish_trigger's release gate made the settlement durable.
         if !running {
             return Ok(true)
         }
@@ -1057,10 +1021,6 @@ fn advance_trigger[G: send, H: shareable + inert + send](
 
 type GrantedStart = GrantedNotDue | GrantedCut | GrantedHeld | GrantedRunning | GrantedSettled
 
-// The head's start of a due granted row: the start transaction stamps the revision and
-// opens an attempt, then the body launches under the attempt mint. A launch the mint or
-// the task budget refuses, or a row whose entry is gone, settles at once (a refused
-// launch as `OutOfBytes`, like a body that failed for bytes).
 fn start_granted[G: send, H: shareable + inert + send](
     mut hd: Head[G, H],
     mut drive: Box[TriggerDrive[G]],
@@ -1469,8 +1429,6 @@ fn trigger_effect_with_finish[G: send, H: shareable + inert + send](
     }
 }
 
-// The W2 fixture calls the same release gate as trigger_message. It owns the
-// database and reads the volatile head separately from the answer.
 pub fn journal_attempt_gate[H: shareable + inert + send](
     take db: store.Db,
     take registered: Registry[(), H],

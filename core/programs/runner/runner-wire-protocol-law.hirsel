@@ -1,5 +1,3 @@
-// L58 exercises the first bytes sent by a real accept owner. Its Hello and
-// expected responses are literal wire bytes, independent of the frame codec.
 @test
 fn frame_sizer_matches_vectors() -> Result[(), u64] {
     let outcome: Outcome = Refused(Budget(Room(
@@ -29,7 +27,6 @@ fn frame_sizer_matches_vectors() -> Result[(), u64] {
         list.new(),
         None,
     ))
-    // batch_one_refusal: the 44-byte Batch envelope and one 48-byte Done.
     if size != 92u64 {
         return Error(size)
     }
@@ -61,7 +58,6 @@ fn call_charge(hex: Bytes, charge: u64) -> bool {
     fits && over
 }
 
-// Two argument bytes in a stream or local start. A grant one byte smaller must refuse each.
 @test
 fn call_charge_matches_vectors() -> Result[(), u64] {
     if !call_charge(
@@ -79,8 +75,6 @@ fn call_charge_matches_vectors() -> Result[(), u64] {
     Ok(())
 }
 
-// Welcome carries the head's stream clock and retention (2410c3d2), so the fixture's head
-// answers ReadStreamTime as the head loop does.
 type ProtocolTimeAnswers: send {
     requests: Receiver[HeadInput],
     clock: Clock
@@ -128,7 +122,6 @@ type ProtocolServing: send {
     config: WireConfig,
 }
 
-// The Place side of the exchange: one listener behind a local Front.
 fn protocol_serve(take job: ProtocolServing) -> Result[(), std.wsock.Error] waits {
     let ProtocolServing(
         listener: take listener,
@@ -163,7 +156,6 @@ fn protocol_serve(take job: ProtocolServing) -> Result[(), std.wsock.Error] wait
     )
 }
 
-// What an offer earns: hirsel.15 selected, the neutral hirsel selected and Close 4405, or 400.
 type ProtocolAnswer: key = Current | Revision | BadRequest | ResetBookmark(u64, u32, u64)
 
 fn protocol_exchange(
@@ -181,7 +173,6 @@ fn protocol_exchange(
     }
     let current = answer == Current || option.is_some(bookmark)
     let mut config = wire_defaults(65536u64, std.http_origin.native_origin())
-    // One session's work fits a pool far below the Place default.
     config.n_pool = order.min(config.n_pool, 3145728u64)
     let (
         take listener,
@@ -200,7 +191,6 @@ fn protocol_exchange(
         ProtocolTimeAnswers(requests: take requests, clock: clock),
         protocol_answer_time,
     )
-    // The serving bytes, plus room for the task's own registry and closures.
     let allowance = result
         .unwrap(serve_wire_bytes(config, bytes[Service[WireSession[()]]], 1u64, 0u64))
         + 1048576u64
@@ -224,7 +214,6 @@ fn protocol_exchange(
     list.append(mut request, b"\r\n")
     let mut encoder = std.websocket.client_encoder(config.socket.max_frame)
     let mut hello: Bytes = list.with_capacity(28u64)
-    // Hello tag, empty wants, and the zero window precede the u32 bookmark tag.
     for _ in 0 .. 24u64 {
         list.push(mut hello, 0u8)
     }
@@ -277,12 +266,10 @@ fn protocol_exchange(
             deadline,
         ))
     }
-    // A refusal may close as soon as it has the HTTP head. Queue the full pipeline first.
     let mut owner = task.spawn(tasks, bytes allowance, take job, protocol_serve)
     let expected = if current {
         b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\nSec-WebSocket-Protocol: hirsel.15\r\n\r\n"
     } else if answer == Revision {
-        // RFC 6455 §5.5.1: an unmasked Close, payload 4405 then the reason; the stream then ends.
         b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\nSec-WebSocket-Protocol: hirsel\r\n\r\n\x88\x0e\x11\x35WireRevision"
     } else {
         b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
@@ -375,9 +362,6 @@ fn protocol_policy_close(response: Bytes, at: u64) -> bool {
     false
 }
 
-/// bug: peers disagree on the Batch credit field and discover it only after Welcome.
-/// oracle: L58 requires the neutral 101 followed immediately by Close 4405 even with Hello queued.
-/// A peer offering only the previous revision must receive HTTP 400.
 @test
 fn previous_batch_revision_closes_before_welcome(
     tasks: Tasks,
@@ -393,8 +377,6 @@ fn previous_batch_revision_closes_before_welcome(
     }
 }
 
-/// bug: the holder admits a Hello whose bookmark is ahead of the holder's head.
-/// oracle: RUNNER-SPEC §16.3 R2 requires an empty Reset before Welcome.
 @test
 fn test_refuse_future_bookmark(
     tasks: Tasks,
@@ -402,7 +384,6 @@ fn test_refuse_future_bookmark(
     random: Random,
     network: Net,
 ) -> Result[(), ()] waits {
-    // The head is at store (0, 0), branch 0, version 0. Check each way a bookmark can miss.
     for bookmark in [
         ResetBookmark(0u64, 0u32, 1u64),
         ResetBookmark(0u64, 1u32, 0u64),
@@ -476,8 +457,6 @@ fn conflict_call(
     Error(2u32)
 }
 
-// The call's reply-only commit may advance the version. The writes in its
-// failed transaction must be absent at that version, including the first put.
 @test
 fn test_unique_conflict_wire(
     clock: Clock,
@@ -658,7 +637,6 @@ fn placed_call_next(mut owner: FrontInput, mut front: FramedLaw, session: u64) -
     }
 }
 
-// Relay the owner's grants in link order. Keep the next Unit until the test delivers it.
 fn placed_call_unit(mut owner: FrontInput, mut front: FramedLaw, session: u64) -> FrontOut waits {
     loop {
         let next = placed_call_next(mut owner, mut front, session)
@@ -790,7 +768,6 @@ fn placed_call_trial(tasks: Tasks, early: bool) waits {
     assert(credited == session && count >= 2u64)
     framed_law_send(mut front, Credit(credited, count))
     let keys = result.unwrap(fixture.entry_keys(placing_law_single))
-    // One hirsel.15 StreamStart charges 48 bytes plus this eight-byte argument.
     let call_bytes = 56u32
     placed_call_send(
         mut client_out,
@@ -836,11 +813,9 @@ fn placed_call_trial(tasks: Tasks, early: bool) waits {
     }
     let ack = placed_call_sent(mut front, session)
     if !early {
-        // Withhold the real Front's earlier Sent to challenge the owner with opposite link order.
         placed_call_messages(mut front, mut owner_out, session)
     }
     let _ = clock.idle(mut timer)
-    // A dispatched Call returns its read credit even if its reply still needs the writer.
     if let Mail(from) = view owner_in {
         if let Error(Empty) = conn.try_receive(from) {} else {
             fail("owner returned read credit or wrote output before final Sent")
@@ -851,7 +826,6 @@ fn placed_call_trial(tasks: Tasks, early: bool) waits {
     opening_law_send(mut owner_out, take ack)
     let reply = placed_call_unit(mut owner_in, mut front, session)
     let mut received = placed_call_deliver(mut front, mut peer, take reply)
-    // The session may grant the next Call before writing this one's answer (§3.1).
     if let Credit(refill_epoch, refill) = received {
         assert(
             refill_epoch == epoch
@@ -887,8 +861,6 @@ fn placed_call_trial(tasks: Tasks, early: bool) waits {
     let _ = task.cancel_join(take serving_net)
 }
 
-/// A credited Call may already be queued when the final Placed write completes. The owner
-/// waits for Sent, then executes it once. The peer receives the registered compute's value.
 @test
 fn call_at_final_placed(tasks: Tasks) -> Result[(), ()] waits {
     for early in [false, true] {
@@ -1056,9 +1028,6 @@ fn isolation_law_drain_ready(
     }
 }
 
-// W2-2 bug law (SR-4b): a panicking session inside wire_isolated_step must drop ONLY
-// that session (closing 1011) and must never crash Serve, clog the shared step channel,
-// or disrupt a healthy peer session sharing the same WireShared.
 @test
 fn wire_isolated_step_panic_drops_only_faulting_session(
     tasks: Tasks,
@@ -1211,9 +1180,6 @@ fn wire_isolated_step_panic_drops_only_faulting_session(
     Ok(())
 }
 
-// W2-2 bug law (SR-4b): sessions exceeding `service_bytes` inside wire_isolated_step or
-// wire_isolated_call must be refused/closed cleanly (1011) without leaking bytes across
-// repeated faults and without affecting a healthy peer session.
 @test
 fn wire_isolated_step_over_budget_closes_without_leak_or_peer_impact(
     tasks: Tasks,

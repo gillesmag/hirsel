@@ -80,7 +80,6 @@ MUTANTS = {
 
 # requests: (session, stream, p, kind, depends_on)   kind: ok | bad
 SCENARIOS = {
-    # the review's counterexample: p=1 sent while p=0 runs; p=0 may never return
     "review_deadline": dict(reqs=((0, 0, 0, "ok", None), (0, 0, 1, "ok", None)),
                             plans=("ok", "hang"), q=1, crashes=0, poison=0, gone=False),
     "two_sessions_two_streams": dict(reqs=((0, 0, 0, "ok", None), (0, 0, 1, "ok", 0), (1, 1, 0, "ok", None)),
@@ -95,23 +94,18 @@ SCENARIOS = {
                                plans=("ok",), q=0, crashes=0, poison=0, gone=False),
     "upgrade_gone": dict(reqs=((0, 0, 0, "ok", None), (0, 0, 1, "ok", 0)),
                          plans=("ok",), q=1, crashes=1, poison=0, gone=True),
-    # two sessions send one position with no deadline: a joiner must be answered by the worker itself
     "joiners": dict(reqs=((0, 0, 0, "ok", None), (1, 0, 0, "ok", None)),
                     plans=("ok",), q=1, crashes=0, poison=0, gone=False, deadlines=False),
     "poison": dict(reqs=((0, 0, 0, "ok", None), (1, 1, 0, "ok", None)),
                    plans=("ok",), q=1, crashes=1, poison=1, gone=False),
-    # v2.5: p1 alone, then p0 after p1's Outcome, then p2 (1033's scenario; review 1042)
     "abandoned_no_resend": dict(reqs=((0, 0, 1, "ok", None), (0, 0, 0, "ok", 0), (0, 0, 2, "ok", 1)),
                                 plans=("ok",), q=1, crashes=0, poison=0, gone=False),
-    # v2.5: one session sends one position twice before an Outcome (two sends, one run)
     "same_session_double_send": dict(reqs=((0, 0, 0, "ok", None), (0, 0, 0, "ok", None)),
                                      plans=("ok", "fault"), q=1, crashes=1, poison=0, gone=False),
     "same_session_join_nodeadline": dict(reqs=((0, 0, 0, "ok", None), (0, 0, 0, "ok", None)),
                                          plans=("ok",), q=1, crashes=0, poison=0, gone=False, deadlines=False),
-    # v2.5 A2: with q = 0 a joined send needs a second slot, so it is Refused(Overloaded) while the first is owed
     "join_overflow": dict(reqs=((0, 0, 0, "ok", None), (0, 0, 0, "ok", None)),
                           plans=("ok",), q=0, crashes=0, poison=0, gone=False),
-    # v2.5 C10: a Failed p re-sent runs once
     "failed_resent": dict(reqs=((0, 0, 0, "ok", None), (0, 0, 0, "ok", 0)),
                           plans=("fault",), q=1, crashes=1, poison=0, gone=False),
 }
@@ -134,7 +128,6 @@ def explore(name, mutant, machine=False):
     gof = [groups.index((r[0], key(r[1], r[2]))) for r in reqs]
     ng = len(groups)
 
-    # store: durable per stream (latest, st, rep, repver); durrep per key (rep, ver); vol ops
     def view(dur, vol):
         d = list(dur)
         for op in vol:
@@ -226,12 +219,10 @@ def explore(name, mutant, machine=False):
          owed, sent, rows, lost) = st
         out = []
         sv = view(dur, vol)
-        # ---- clients and sessions
         for i, (se, s, p, kind, dep) in enumerate(reqs):
             c = client[i]
             if c == "unsent" and (dep is None or client[dep] not in ("unsent", "inflight")):
                 k = key(s, p)
-                # one Call frame: the client counts the send and holds it open
                 st1 = sent_one(sset(st, client=tup_set(client, i, "inflight")), i)
                 if kind == "bad" and mutant != "decode_after_admit":
                     out.append((f"send{i}_malformed", wire(st1, se, k, "Refused(Malformed)", i)))
@@ -242,8 +233,6 @@ def explore(name, mutant, machine=False):
                     continue
                 u = used(fwd[se], owed[se], se)
                 if k in fwd[se]:
-                    # a local join (V2): a second owed send of a held position takes a slot (v2.5 A2);
-                    # a re-send of a held position with no owed send reuses its slot
                     need = u + (1 if owed_of(owed[se], se, k) and mutant != "join_outside_account" else 0)
                     if need > limit:
                         out.append((f"send{i}_full", wire(st1, se, k, "Refused(Overloaded)", i)))
@@ -257,14 +246,12 @@ def explore(name, mutant, machine=False):
                                                      inbox=inbox + ((se, s, p, g, kind == "bad"),))))
             if c in RESENDABLE and resends[i] < 1:
                 out.append((f"resend{i}", sset(st, client=tup_set(client, i, "unsent"), resends=tup_set(resends, i, resends[i] + 1))))
-            # the session's own deadline timer for this send (V1; each send its own, v2.5 A1)
             if i in owed[se] and mutant != "deadline_rides_release" and sc.get("deadlines", True):
                 nf = fwd
                 if mutant == "queue_outside_account":
                     nf = tup_set(fwd, se, fwd[se] - {key(s, p)})
                 st1 = sset(st, owed=tup_set(owed, se, owed[se] - {i}), fwd=nf)
                 out.append((f"deadline{i}", wire(st1, se, key(s, p), "Abandoned", i)))
-        # session delivers a frame from the publisher (or a direct frame)
         for se in range(nsess):
             if sessq[se]:
                 (fv, s, p, o, cv) = sessq[se][0]
@@ -283,7 +270,6 @@ def explore(name, mutant, machine=False):
                 for _ in range(nrows):
                     st1 = wire(st1, se, k, o)
                 out.append((f"deliver_s{se}", st1))
-        # ---- publisher
         if relq:
             (rv, entries) = relq[0]
             nb = base if rv is None else max(base, rv)
@@ -293,7 +279,6 @@ def explore(name, mutant, machine=False):
             for (se, s, p, o, cv) in entries:
                 sq[se] = sq[se] + ((nb, s, p, o, cv),)
             out.append(("publish", sset(st, relq=relq[1:], base=nb, sessq=tuple(sq))))
-        # ---- head (stops entirely while a body hangs)
         hung = any(w is not None and w[1] == "hung" for w in workers)
         if not hung:
             if inbox:
@@ -371,12 +356,9 @@ def explore(name, mutant, machine=False):
                     rep, cv = val
                     ok = dver >= cv
                     if ok or mutant == "answer_before_durable" or (poisoned and mutant == "poison_answers"):
-                        # H3: the Release carries the durable version the group reached (>= cv), so
-                        # Releases leave the head in version order whatever order workers finish in
                         rv = (cv if mutant == "release_at_commit_version" else dver) if ok else max(cv, lastrel)
                         st2 = push(st, rv, tuple((se, s, p, rep, cv) for se in waiters))
                         out.append((f"answer{s}{p}", end_worker(st2, s)))
-        # ---- journal
         if vol and not poisoned:
             op = vol[0]
             ndur = view(dur, (op,))
@@ -390,7 +372,6 @@ def explore(name, mutant, machine=False):
             out.append(("poison", sset(st, poisoned=True, poisons=poisons + 1)))
 
         def restart(st, label):
-            # every session ends: the client counts each open send lost and re-sends after reconnecting
             nl = list(lost)
             for i, x in enumerate(client):
                 if x == "inflight": nl[gof[i]] += 1
@@ -534,8 +515,6 @@ def model_fragmented_call():
                 assert not assemble(split, frame_max - header - 1, 1)[0]
                 assert not assemble(split, frame_max - header, 0)[0]
                 cases += 3
-    # The first count is split around a control frame. Two minimum recovered
-    # items fit the byte grant, but the second needs its own call grant.
     two = pack("<II", 1, 2) + bytes(2 * 40 + 4)
     parts = (two[:3], two[3:6], two[6:])
     assert assemble(parts, 4096, 2, len(two))[0]

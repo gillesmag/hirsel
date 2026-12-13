@@ -1,5 +1,3 @@
-// Journal cuts use the runner's actual fenced transaction adapter. The fixture
-// keeps the provider alive when it discards and reopens the place.
 type LawDb {
     db: store.Db,
     dir: Dir,
@@ -295,7 +293,6 @@ fn law_transaction[F, A: codec](
 }
 
 fn law_outside(clock: Clock, take n: u64) -> Result[u64, LawError] waits {
-    // This comment and the line breaks do not appear in the PROG-9 identity.
     host.sleep_until(clock, host.mono_ns(clock))
     Ok(n)
 }
@@ -362,7 +359,6 @@ fn law_history_call(mut db: store.Db, stream: store.StreamKey, position: u64) ->
     store.version(store.snapshot(db))
 }
 
-// Law 2. The checkpoint retains the step row even after the stream advances.
 pub fn journal_law_steps_own_rows(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
     let mut law = law_open(d, c, r, tasks)
     let id = law_enroll(mut law, 1u64)
@@ -399,7 +395,6 @@ pub fn journal_law_steps_own_rows(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
     }
 }
 
-// Law 3's typed error replays without the aborted user writes.
 pub fn journal_law_steps_typed_error(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
     let mut law = law_open(d, c, r, tasks)
     let id = law_enroll(mut law, 1u64)
@@ -424,8 +419,6 @@ pub fn journal_law_steps_typed_error(d: Dir, c: Clock, r: Random, tasks: Tasks) 
     if let Ok(Some(Error(Declined))) = old {} else {
         return false
     }
-    // The same callback would succeed against this new value. Replay must
-    // take the recorded error branch and leave the new value alone.
     let seeded = store.run(
         mut reopened.db,
         None,
@@ -540,8 +533,6 @@ fn law_fingerprint_hold(mut law: LawDb, saved: Fingerprint, now: Fingerprint) ->
     law_request_hold(law, id, saved, now)
 }
 
-// Law 4. Each schema change preserves the callback identity and argument bytes,
-// as a change to a named type's definition across revisions can do.
 pub fn journal_law_steps_fingerprint(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
     if !law_fingerprint_arg(d, c, r, tasks) {
         return false
@@ -569,8 +560,6 @@ pub fn journal_law_steps_fingerprint(d: Dir, c: Clock, r: Random, tasks: Tasks) 
     if !law_fingerprint_hold(mut law, same.fingerprint, changed_error) {
         return false
     }
-    // A compact `fn law_outside(clock:Clock,take n:u64)->Result[u64,LawError] waits`
-    // has these identity bytes by PROG-9. Replay against the commented source above.
     let mut prior_identity: Bytes = list.new()
     list.push(mut prior_identity, 3u8)
     list.append(
@@ -615,8 +604,6 @@ pub fn journal_law_steps_fingerprint(d: Dir, c: Clock, r: Random, tasks: Tasks) 
     }
 }
 
-// Law 5. Keep the script alive across the cut, make no result commit on
-// attempt 1, then look up the same payment key.
 pub fn journal_law_steps_in_doubt(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
     let mut law = law_open(d, c, r, tasks)
     let id = law_signup(mut law)
@@ -703,8 +690,6 @@ fn law_late(mut law: LawDb, release: Sender[()], take delayed: Task[LateReply]) 
     law_stale(take rejected) && store.version(store.snapshot(law.db)) == at
 }
 
-// Law 6. The retained request from attempt 1 reaches the reopened head after
-// attempt 2 consumed the trigger.
 pub fn journal_law_steps_sealed(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
     let mut law = law_open(d, c, r, tasks)
     let id = law_enroll(mut law, 2u64)
@@ -742,9 +727,6 @@ pub fn journal_law_steps_sealed(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bo
     }
 }
 
-// Law 7. Explicit re-send owns the new started row, and the old reply is
-// refused while the second attempt is still running. Then check cancellation
-// at a boundary and the terminal result.
 pub fn journal_law_steps_fence(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
     let mut law = law_open(d, c, r, tasks)
     let id = law_enroll(mut law, 3u64)
@@ -814,8 +796,6 @@ pub fn journal_law_steps_fence(d: Dir, c: Clock, r: Random, tasks: Tasks) -> boo
     }
 }
 
-// Law 9. A duplicate request at the insertion index would replay under
-// request matching alone. The revision mark has to stop it before entry.
 pub fn journal_law_steps_revision(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
     let mut law = law_open(d, c, r, tasks)
     let id = law_enroll(mut law, 5u64)
@@ -840,8 +820,6 @@ pub fn journal_law_steps_revision(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
     }
 }
 
-// Law 10's counter pair. Both attempts are current at 5 before either invokes
-// the transaction. Each invocation must make one commit.
 pub fn journal_law_steps_transaction_pair(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
     let mut law = law_open(d, c, r, tasks)
     let seeded = store.run(
@@ -874,8 +852,6 @@ pub fn journal_law_steps_transaction_pair(d: Dir, c: Clock, r: Random, tasks: Ta
     }
 }
 
-// Law 10's child cut. Reopen after the commit and replay the parent's step.
-// Its saved reply and the one child trigger must refer to the same identity.
 pub fn journal_law_steps_transaction_child(
     d: Dir,
     c: Clock,
@@ -1095,8 +1071,6 @@ fn law_barrier_cut(
         }
         return false
     }
-    // The sign-up activation was visible in the volatile head, but its failed
-    // sync kept it outside the durable prefix. The resumed step has to run.
     if triggers.number(a) != 2u64 || result.unwrap(signup.active(law.db, law.handles.app, 1u64)) {
         return false
     }

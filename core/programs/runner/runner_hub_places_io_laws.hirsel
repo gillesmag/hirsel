@@ -1,10 +1,3 @@
-// G-122 §3 on the Hub's `Places` stream: an owning Hub's `0a` goes up the launcher stream
-// with only the budget its first byte left, and is answered by its id around management
-// replies. Each call is settled once: by its answer, `Deadline` unwritten, or `InDoubt` at
-// its cutoff or when the launcher stream is lost. A cancel goes up only for a written call.
-
-// The `0a` of crates/hirsel-core-ids/testdata/places-exchanges.tsv with id `id` and
-// timeout `ms`.
 fn io_child(id: u64, ms: u64) -> Bytes {
     let mut frame: Bytes = list.new()
     assert(std.hex.decode(
@@ -36,7 +29,6 @@ fn io_numbered(op: u8, id: u64) -> Bytes {
     take frame
 }
 
-// The forwarded call is the issue byte for byte but for a budget no larger than its own.
 fn io_forwarded(mut from: ReadHalf, id: u64, ms: u64) -> Bytes waits {
     let Some(take call) = hub_read_u64_frame(mut from) else {
         fail("the launcher stream closed")
@@ -80,8 +72,6 @@ fn hub_forwards_child_calls_by_id_around_management_replies(
     let mut cr = take cr
     let mut cw = take cw
 
-    // A call read while a management request waits for its turn is forwarded and answered
-    // first, and the management reply follows.
     assert(hub_write_u64_frame(mut mw, b"\x03ask"))
     let Ok(ManagerFrame(ask, answer)) = channel.receive(turns) else {
         fail("the management request reached no turn")
@@ -96,8 +86,6 @@ fn hub_forwards_child_calls_by_id_around_management_replies(
     assert(result.is_ok(channel.send(answer, LocalReply(b"\x00managed"))))
     assert(io_answer(mut mr) == b"\x00managed")
 
-    // A cancel of a written call goes up. A `09` is denied here and never written, so its
-    // cancel stays local; a `0a` with no budget left is `Deadline` and never written.
     assert(hub_write_u64_frame(mut mw, io_numbered(11u8, 1u64)))
     let Some(cancelled) = hub_read_u64_frame(mut cr) else {
         fail("the launcher stream closed")
@@ -121,8 +109,6 @@ fn hub_forwards_child_calls_by_id_around_management_replies(
     assert(hub_write_u64_frame(mut mw, io_child(3u64, 0u64)))
     assert(io_answer(mut mr) == hub_call_answer(3u64, CALL_DEADLINE))
 
-    // Unanswered, a call is `InDoubt` at the cutoff its first byte set, and its late answer
-    // is dropped. The next frame upstream is that call: neither cancel 2 nor call 3 went up.
     let start = host.mono_ns(c)
     assert(hub_write_u64_frame(mut mw, io_child(4u64, 500u64)))
     let _ = io_forwarded(mut cr, 4u64, 500u64)
@@ -130,7 +116,6 @@ fn hub_forwards_child_calls_by_id_around_management_replies(
     assert(host.mono_ns(c) - start >= 500000000u64)
     assert(hub_write_u64_frame(mut cw, hub_call_answer(4u64, 0u8)))
 
-    // A lost launcher stream settles each call in flight `InDoubt` long before its cutoff.
     let lost = host.mono_ns(c)
     assert(hub_write_u64_frame(mut mw, io_child(5u64, 10000u64)))
     let _ = io_forwarded(mut cr, 5u64, 10000u64)
@@ -142,8 +127,6 @@ fn hub_forwards_child_calls_by_id_around_management_replies(
     Ok(())
 }
 
-// The `0c` of crates/hirsel-core-ids/testdata/places-exchanges.tsv with id `id` and
-// timeout `ms`.
 fn io_link(id: u64, ms: u64) -> Bytes {
     let mut frame: Bytes = list.new()
     assert(std.hex.decode(
@@ -159,7 +142,6 @@ fn io_link(id: u64, ms: u64) -> Bytes {
     take frame
 }
 
-// The forwarded open is the app's byte for byte but for a budget no larger than its own.
 fn io_link_forwarded(mut from: ReadHalf, id: u64, ms: u64) waits {
     let Some(take open) = hub_read_u64_frame(mut from) else {
         fail("the launcher stream closed")
@@ -178,10 +160,6 @@ fn io_link_forwarded(mut from: ReadHalf, id: u64, ms: u64) waits {
     assert(left > 0u64 && left <= ms)
 }
 
-// A Hub with classes opens same-host links through its Runner (RUNNER-SPEC "The places
-// relay"): its `0c` goes up the launcher stream, never to a management turn, and the
-// launcher's answer comes back as its bytes for Tier 0 and Tier 1 alike. An open has no
-// effect, so one lost with the launcher stream is `Unavailable`, never `InDoubt`.
 @test
 fn hub_relays_link_opens_and_their_answers(c: Clock, tasks: Tasks, n: Net) -> Result[(), ()] waits {
     let (take manager_client, take manager) = cold_control_pair(n)

@@ -1,6 +1,3 @@
-// Runner online backup law (STORE-SPEC §15.4): `host_backup` takes the online lease
-// through a live `serve_head`, copies while the Place keeps serving, releases the lease,
-// and produces a backup directory that `store.restore` recovers to the exact stamped head.
 fn backup_law_attempt(byte: u8) -> Bytes {
     let mut raw: Bytes = list.with_capacity(16u64)
     list.fill(mut raw, 16u64, byte)
@@ -40,7 +37,6 @@ fn backup_law_drive(
     let capture = HostCaptureForkDirectory(expected.hi, expected.lo, take attempt, 268435456u64)
     deploy_law_send(mut control, clone(capture))
     let r2 = backup_law_reply(replies)
-    // The caller loses the successful reply and redelivers the original command.
     deploy_law_send(
         mut control,
         HostCaptureForkDirectory(other.hi, other.lo, backup_law_attempt(2u8), 268435456),
@@ -67,7 +63,6 @@ fn backup_law_drive(
     }
     deploy_law_send(mut control, HostBackup(b"short"))
     let r3 = backup_law_reply(replies)
-    // Closing the control stream ends the reader and then the head.
     let _ = take control
     (take r1, take r2, take replay, take r3)
 }
@@ -247,7 +242,6 @@ fn runner_online_backup_copies_without_stopping_head(
     let PlaceRefused(_) = take bad_reply else {
         fail("short backup attempt was not refused")
     }
-    // Restore both backups and verify each opens with the exact store identity, head, and rows.
     let dir1 = result.unwrap(std.dir.narrow(scratch_dir, name1))
     backup_law_replay(dir1)
     let stamp1 = result
@@ -335,13 +329,6 @@ fn backup_law_replay(dir: Dir) waits {
     backup_law_host_replay(mounted)
 }
 
-// G-161 (DRV-5): Replay is a grant-free Host operation. This function holds
-// only the mounted read-only Timeline (no Clock, Random, Dir, Net, Tasks or
-// ServingConfig) and hands `host_replay` the pure registration and schema, so
-// replay can run no serving closure. Oracles are hand-derived: the head wrote
-// 1 -> 10, `true` is outside the u64 input schema, "missing" names no entry,
-// and one byte cannot hold the registry, so the recorded allowance is the one
-// registration runs within.
 fn backup_law_host_replay(mounted: store.ReadOnly) waits {
     let identity = code.identity(code.describe(backup_law_query))
     let path = result.unwrap(string.from_utf8(triggers.identity_path(identity)))

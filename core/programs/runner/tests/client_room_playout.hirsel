@@ -1,5 +1,3 @@
-// Input is client-room-playout.json. Each sample row names its own two states, fraction,
-// microseconds past the newest state and staleness (0 or 1).
 type Trace: codec {
     name: String,
     arrivals: List[(u32, u32)],
@@ -73,7 +71,6 @@ pub fn replay_room(take input: Bytes) {
         let mut reencoded: Bytes = list.new()
         result.unwrap(std.codec.encode(frame, mut reencoded, Live(clone(parts))))
         assert(reencoded == raw)
-        // Old trailing 49-byte zero roster payload must refuse before any callback.
         let mut trailing: Bytes = clone(raw)
         for _ in 0 .. 49u64 {
             list.push(mut trailing, 0u8)

@@ -22,8 +22,6 @@ fn http_switch_new_hold(take _arg: HttpSwitchHoldInput) -> Result[u64, Capacity]
     Ok(12u64)
 }
 
-// A POST route whose body names the argument of the entry this registration exported
-// last, so its exchange stays open until the body arrives.
 fn http_switch_hold_route(
     mut reg: Registry[TriggerContext, TriggerLawTables],
 ) -> Result[(), RegisterError] {
@@ -53,7 +51,6 @@ fn http_switch_effects(h: TriggerLawTables) -> store.Table[u64, u64] {
     clone(h.effects)
 }
 
-// A query over one effects row, the same entry in both registrations.
 fn http_switch_watch(
     _tx: store.Tx,
     h: TriggerLawTables,
@@ -65,7 +62,6 @@ fn http_switch_watch(
     Ok(Answer(value: 5u64, covers: take visible))
 }
 
-// The watch query and a subscription route `/events` over it.
 fn http_switch_events(
     mut reg: Registry[TriggerContext, TriggerLawTables],
 ) -> Result[(), RegisterError] {
@@ -92,7 +88,6 @@ fn http_switch_events(
     )
 }
 
-// A GET route over the entry this registration exported last.
 fn http_switch_route(
     mut reg: Registry[TriggerContext, TriggerLawTables],
     op: String,
@@ -181,7 +176,6 @@ fn http_switch_old(
     http_switch_events(mut reg)
 }
 
-// The successor binds `/value` to another body, updates the fallback responder, and adds `/added`.
 fn http_switch_new(
     mut reg: Registry[TriggerContext, TriggerLawTables],
 ) -> Result[(), RegisterError] {
@@ -201,9 +195,6 @@ fn http_switch_new(
     http_switch_events(mut reg)
 }
 
-// The app HTTP front the law plays: each exchange is a loopback stream it hands the Place
-// with its method and target, as the Front does, and the app state signals `made` once
-// the Place has made the exchange's connection state.
 type HttpSwitchFront {
     listener: Listener,
     addr: Addr,
@@ -225,8 +216,6 @@ fn http_switch_connect(made: Sender[()]) -> Sender[()] {
     channel.sender(made)
 }
 
-// Opens an exchange for `method` and `target` and waits until the Place has made its
-// state. The request is the caller's to write.
 fn http_switch_open(
     n: Net,
     c: Clock,
@@ -309,8 +298,6 @@ fn http_switch_has(text: Bytes, needle: Bytes) -> bool {
     false
 }
 
-// What a stream sent, and whether it closed, read until it closes, until `needle` arrives,
-// or for at most `ms`.
 type HttpSwitchStream {
     sent: Bytes,
     closed: bool,
@@ -342,8 +329,6 @@ fn http_switch_stream(
     }
 }
 
-// What the replaced generation's `/value` entry answers on `handle`: none once the
-// handle is released.
 fn http_switch_answers(handle: u64) -> Option[u64] {
     let arg: Bytes = list.new()
     let ran = isolate(
@@ -360,7 +345,6 @@ fn http_switch_answers(handle: u64) -> Option[u64] {
     }
 }
 
-// Waits a bounded time for `handle` to be released.
 fn http_switch_released(c: Clock, handle: u64) -> bool waits {
     let mut rounds = 0u64
     while option.is_some(http_switch_answers(handle)) {
@@ -373,25 +357,15 @@ fn http_switch_released(c: Clock, handle: u64) -> bool waits {
     true
 }
 
-// A user of the replaced generation that the law holds across the cut. `OpenExchange`
-// sends a POST head before the cut and its body after; `EarlyState` has its state made
-// before the cut and sends its GET head after. `OpenStream` has a subscription stream
-// streaming before the cut; `EarlyStream` has its state made before the cut and sends its
-// subscription head after.
 type HttpSwitchHold = NoHold | OpenExchange | EarlyState | OpenStream | EarlyStream
 
 type HttpSwitchSeen {
     before: HttpLawReply,
     after: HttpLawReply,
-    // With a hold: what the replaced generation answered after the cut while the hold
-    // was open, the hold's own reply, and whether the replaced generation was then
-    // released.
     held: Option[u64],
     holding: Option[HttpLawReply],
     released: bool,
-    // With a stream hold: what the stream sent after the cut, and whether it closed.
     streamed: Option[HttpSwitchStream],
-    // Raw HTTP wire bytes of `after` when requested (for header assertions like Server-Timing).
     after_raw: Bytes,
 }
 
@@ -404,10 +378,6 @@ fn http_switch_seen(when: String, reply: HttpLawReply) -> String {
     take seen
 }
 
-// A resident head with app HTTP and its serving task switch from `http_switch_old` to
-// `http_switch_new`. With `holder`, a Wire session said Hello on the replaced generation
-// and has not answered its close when the switch is applied. Returns what GET `path`
-// answered before and after the applied switch, and what `hold` saw.
 fn http_switch_law(
     d: Dir,
     c: Clock,
@@ -736,7 +706,6 @@ fn http_switch_law(
             let (take input, take output) = http_switch_open(n, c, mut front, "GET", "/events")
             let mut request_out = take output
             http_switch_send(c, mut request_out, http_switch_events_request())
-            // The stream is committed once its first event has arrived.
             let mut first = HttpSwitchStream(sent: list.new(), closed: false)
             let mut reading = take input
             http_switch_stream(c, mut reading, mut first, Some(b"data:"), 4000u64)
@@ -780,7 +749,6 @@ fn http_switch_law(
                 let mut reading = take input
                 let mut seen = HttpSwitchStream(sent: list.new(), closed: false)
                 http_switch_stream(c, mut reading, mut seen, Some(b"data:"), 4000u64)
-                // No writes follow the switch. The first event must resume at the activation.
                 let id = store.StoreId(hi: store_id.0, lo: store_id.1)
                 let position = http_position(id, activated)
                 if !http_switch_has(seen.sent, string.as_bytes("id: \(position)\n")) {
@@ -838,8 +806,6 @@ fn http_switch_law(
     )
 }
 
-// Bug (a): after a switch with no Wire session left on the replaced generation, the
-// app route answers with the successor's body, not from the released generation.
 @test
 fn switched_http_route_answers_from_successor(
     d: Dir,
@@ -863,8 +829,6 @@ fn switched_http_route_answers_from_successor(
     Ok(())
 }
 
-// Bug (a) with a Wire session still holding the replaced generation: the app route
-// answers with the successor's body, not the replaced one's.
 @test
 fn switched_http_route_answers_from_successor_while_a_session_holds(
     d: Dir,
@@ -888,7 +852,6 @@ fn switched_http_route_answers_from_successor_while_a_session_holds(
     Ok(())
 }
 
-// A route only the successor registers answers once the switch is applied.
 @test
 fn switched_http_serves_route_only_successor_binds(
     d: Dir,
@@ -935,9 +898,6 @@ fn http_switch_held_seen(seen: HttpSwitchSeen, body: Bytes) -> Result[(), String
     Ok(())
 }
 
-// An exchange open across the cut keeps the replaced generation: its handle still
-// answers until the exchange ends, the exchange is answered by the replaced generation's
-// body, and the handle is released after.
 @test
 fn switched_http_holds_generation_for_open_exchange(
     d: Dir,
@@ -951,12 +911,6 @@ fn switched_http_holds_generation_for_open_exchange(
     http_switch_held_seen(seen, b"\"11\"")
 }
 
-/// bug: PlaceHttp.fallback registered via http_fallback must swap cleanly across a resident
-/// generation switch, stamp the successor's deployment Server-Timing on HTML replies, and hold
-/// the replaced generation until in-flight exchanges drain.
-/// oracle: GET /page.html answers "old:hello" before the cut and "new:hello" with the new
-/// Server-Timing after the cut, while an open pre-cut exchange keeps old_handle alive until
-/// completion and then releases it.
 @test
 fn switched_http_fallback_updates_responder_and_drains_old_generation(
     d: Dir,
@@ -998,8 +952,6 @@ fn switched_http_fallback_updates_responder_and_drains_old_generation(
     Ok(())
 }
 
-// A connection admitted before the cut whose request head arrives after it pins no
-// replaced generation and is served by the successor.
 @test
 fn switched_http_serves_early_connection_from_successor(
     d: Dir,
@@ -1064,8 +1016,6 @@ fn http_switch_stopped_seen(seen: HttpSwitchSeen, end: Bytes) -> Result[(), Stri
     Ok(())
 }
 
-// A subscription streaming on the replaced plan ends at the cut with a reset event its
-// client reads, and the replaced generation is released after.
 @test
 fn switched_http_stops_open_subscription(
     d: Dir,
@@ -1079,8 +1029,6 @@ fn switched_http_stops_open_subscription(
     http_switch_stopped_seen(seen, b"event: reset")
 }
 
-// A connection admitted before the cut whose subscription head arrives after it pins no
-// replaced generation and subscribes on the successor.
 @test
 fn switched_http_serves_subscription_from_early_connection_on_successor(
     d: Dir,
@@ -1111,12 +1059,6 @@ fn switched_http_serves_subscription_from_early_connection_on_successor(
     Ok(())
 }
 
-// The switch's session half, over the session task's own pool (RUNNER-SPEC §6 "Resident
-// switch"). The adopted table stands in for the replaced generation's registration, so the
-// job and the law see its release through the same handle. A quiet session whose Want the
-// activated registry answers alike is rebound and keeps serving; a session with a granted
-// job in flight, or whose Want changed, closes 1012 after its job's reply. Either way the
-// pool releases the replaced generation only once no session holds it.
 const REGEN_LAW_WAKE: u64 = 50000000u64
 
 const REGEN_LAW_ITEM: u64 = CALL_ITEM_HEADER_BYTES + 8u64
@@ -1127,12 +1069,9 @@ fn regen_law_job(c: Clock, _author: Caller, take handle: u64) -> Result[u64, Cap
 }
 
 fn regen_law_place(mut reg: Registry[Clock, store.Table[u64, u32]]) -> Result[(), RegisterError] {
-    // The job's steps cover the probe's own compute budget.
     granted(mut reg, regen_law_job, 262144u64, 4u64 * DEFAULT_STEPS)
 }
 
-// A changed Want: the activated generation's job returns another type, so its entry key
-// differs ("Describe layout") and the session's Want is no longer registered.
 fn regen_law_changed(_c: Clock, _author: Caller, take handle: u64) -> Result[u32, Capacity] {
     Ok(int.truncate(handle))
 }
@@ -1228,7 +1167,6 @@ type RegenLawDrive: send {
     case: RegenLawCase,
 }
 
-// The session's next frame past credit: the job's one returned u64, or the close code.
 fn regen_law_answer(mut peer: ReclaimLawPeer, clock: Clock) -> Result[u64, u16] waits {
     if let Some(mut input) = peer.reader {
         loop {
@@ -1344,7 +1282,6 @@ fn regen_law_drive(take job: RegenLawDrive) -> () waits {
         _ => false,
     }
     if !in_flight {
-        // The job replies before the switch, so the session holds no call.
         clock.advance_to(mut timer, REGEN_LAW_WAKE)
         if let Ok(14u64) = regen_law_answer(mut peer, time) {} else {
             fail("the granted job did not reply before the switch")
@@ -1368,7 +1305,6 @@ fn regen_law_drive(take job: RegenLawDrive) -> () waits {
         applied: take ignored_ack,
     ))
     let _ = clock.idle(mut timer)
-    // A second switch while the first still waits on the session's job supersedes it.
     let mut superseding: Option[(BoundTable[(), ()], u64)] = None
     if let Overlapping = case {
         let table = bound_place(placing_law_single, 262144u64)
@@ -1429,8 +1365,6 @@ fn regen_law_drive(take job: RegenLawDrive) -> () waits {
         }
     }
     if let QuietRebind = case {
-        // Only the activated allocator is left in the pool, and it closes a session bound
-        // to another generation with 1012, so this reply is the activated generation's.
         let again = store.StreamId(t: peer.birth, n: 1u64)
         let codec: std.codec.Codec[Frame] = std.codec.of()
         let mut payload: Bytes = list.new()
@@ -1511,9 +1445,6 @@ fn switch_closes_old_sessions_after_their_jobs(
     regen_law_run(tasks, trace_sink, JobInFlight)
 }
 
-// Two switches overlap: the second comes while the first waits on a session's granted job.
-// The second supersedes the first, and once the job's session closes both replaced
-// generations are released.
 @test
 fn overlapping_switches_release_the_superseded_generation(
     tasks: Tasks,
@@ -1530,7 +1461,6 @@ fn switch_closes_sessions_whose_want_changed(
     regen_law_run(tasks, trace_sink, ChangedWant)
 }
 
-// Test-only harness for in-process app-HTTP generation-switch unit laws.
 type HttpSwitchServe[G: send, H: shareable + inert + send, A: send]: send {
     listener: PlaceFront,
     config: WireConfig,

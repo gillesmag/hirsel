@@ -182,8 +182,6 @@ def store_trace(history):
                 events.append(got(r, 0, p, version, answer('Returned', ans[1])))
                 break
             if (p, r) == (final['p'], final['i']) and ans[0] == 'Superseded':
-                # v2.11.4 has no Superseded on the wire: the same head bug sends the
-                # position's stored reply, the reply of the request that ran there.
                 events.append(got(r, 0, p, version, answer('Returned', final['hist'][str(p)])))
                 break
     elif law == 'M' and not (path and path[-1][1].startswith('stale ')):
@@ -202,8 +200,6 @@ def blob(b):
 
 
 def batch(version, rows=(), complete=(), outcome=False, reset=False):
-    # Frame::Batch(u64, Server, u64, List[Group], List[Done], List[LocalDone], List[QueueReply], Option[CallCredit])
-    # Frame::Reset(u64, Server, u64, List[Done], List[LocalDone], List[QueueReply])
     data = u32(8 if reset else 6) + struct.pack('<Q', version) + u32(0) + struct.pack('<Q', 0)
     if not reset:
         by_sub = {}
@@ -236,7 +232,6 @@ def batch(version, rows=(), complete=(), outcome=False, reset=False):
     if outcome:
         payload = struct.pack('<IQ', 0, 0)
         data += struct.pack('<QQQ', 0, 0, 0) + u32(0) + blob(payload)
-    # Empty LocalDone and QueueReply lists; a Batch also carries no CallCredit.
     data += u32(0) + u32(0) + (b'' if reset else u32(0))
     return list(data)
 
@@ -309,7 +304,6 @@ def subs_trace(history):
                             complete_ids = (sub_id,)
                         queued_completions[se].append(complete_ids)
                 else:
-                    # A Reset replaces the queue and drops every initial result.
                     queued_completions[se] = [()] * len(after)
                     if after_reset_subs[se]:
                         for sub_conn, idx, sub_id in after_reset_subs[se]:
@@ -387,8 +381,6 @@ def export_store(path):
                 found = (client, history)
                 break
         if found is None:
-            # A binding violation need not have an H/I/M consequence in this
-            # bounded one-client alphabet. Keep the original B witness internal.
             for client in store.CLIENTS[:4]:
                 machine = store.explore(mutant, client, machine='binding')
                 history = witness(machine)

@@ -1,4 +1,3 @@
-// Every control patches one source site in a temporary copy of the client.
 import assert from 'node:assert/strict';
 import {pathToFileURL} from 'node:url';
 import {readFile} from 'node:fs/promises';

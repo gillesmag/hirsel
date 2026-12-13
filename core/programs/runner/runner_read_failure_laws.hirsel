@@ -1,5 +1,3 @@
-// L56. The read fixture fails after the publisher has consumed one successful
-// page or staged the first row of a cover. Settlement uses the real owner mailbox.
 type FailedRead = ReclaimedBlock | RemoteRead | DeviceRead
 
 type ReadPhase: key = ChangesPage | ViewRead | SubscribeRead
@@ -237,7 +235,6 @@ fn read_failure_case(c: Clock, r: Random, problem: FailedRead, phase: ReadPhase)
     if !failed_read_reset(owner, at) {
         return false
     }
-    // The client takes the reset: it drops every cache of the session.
     while let Some(j) = first_of(cl, 1u64) {
         let _ = list.remove(mut cl.caches, j)
     }

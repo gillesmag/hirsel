@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict';
 
 export function signalLaws({signals,setup,ready,want,bytes,row,complete,delta,batch,queueReply,settle,returned,entries}) {
-  // The board's calls are one entry, registered as `main/board`. Each call's argument names the
-  // projection the law gave it, so every intent has its own preview body.
   const raw={decode:b=>b.slice()};
   async function board(second=false) {
     const h=await setup(undefined,{stubs:[{key:'main/board',args:raw}]}); await ready(h);
@@ -23,10 +21,8 @@ export function signalLaws({signals,setup,ready,want,bytes,row,complete,delta,ba
       h.server.emit(h.server.sockets.at(-1),batch(BigInt(version),groups,[],outcomes));
       await settle();
     };
-    // Answers the i-th Call the server received: each in-flight call has its own stream.
     const done=(i,outcome=returned(8))=>queueReply(h.server.calls[i],outcome);
     await emit(1,[complete(0,[row(0,1,10)],bytes(4)),...(second ? [complete(1,[row(0,1,20)])] : [])]);
-    // Each call names its own queue, so the calls of one law are in flight together.
     const call=project=>{
       const n=scripts.push(project)-1;
       return h.client.call(want,bytes(n),x=>x,{queue:'q'+n});
@@ -34,8 +30,6 @@ export function signalLaws({signals,setup,ready,want,bytes,row,complete,delta,ba
     return {...h,...left,right,emit,done,call};
   }
   const at=(sub,k=1)=>sub.get(0,bytes(k)).value?.value.value[0];
-  // Holds the next storage.write until released; a failing law still releases it
-  // so closing the client does not wait behind the held write.
   async function holdingWrite(storage,law) {
     let release=()=>{};
     storage.beforeWrite=()=>{storage.beforeWrite=undefined;return new Promise(r=>{release=r;});};
@@ -60,9 +54,6 @@ export function signalLaws({signals,setup,ready,want,bytes,row,complete,delta,ba
       assert.deepEqual((await Promise.all([first,second,third])).map(x=>x.tag),Array(3).fill('Returned'));
     },
     async preview_survives_reload() {
-      // CLIENT-SPEC §6 Q5. Two intents of the registered entry share the default queue and the
-      // second doubles what the first projected, so their order shows in the value; the third
-      // intent's entry has no preview. The Place answers none of them before the restart.
       const note={...want,identity:bytes(9),args_fp:5n};
       const keyed={decode:b=>({key:b[0],n:b[1]})};
       const options={wants:[want,note],kinds:['transact','transact'],
@@ -85,10 +76,8 @@ export function signalLaws({signals,setup,ready,want,bytes,row,complete,delta,ba
         void first.h.client.call(entry,args,x=>x).catch(()=>{});
       await settle();
       const before=[...first.subs[0].map(0).value];
-      // Hand-derived: 10, then 10*2+1 = 21, then 21*2+3 = 45. Key 2 has no preview.
       assert.deepEqual(before,[['01',row(0,1,45)]]);
       await first.h.client.close();await settle();
-      // Changing a lookup slot must not change which full identity a restored intent names.
       const again=await open(first.h.storage,[true,false],{
         wants:[note,want],kinds:options.kinds,stubs:options.stubs.toReversed(),
       });
@@ -131,7 +120,6 @@ export function signalLaws({signals,setup,ready,want,bytes,row,complete,delta,ba
       const api=entries.bind(h.client), decodedChanges=[];
       const inserted={slot:'rows',key:7n,value:{tag:'Some',value:bytes(9)}};
       let decoded;
-      // `main/commit` is the fixture's transact entry, so its call is a stored intent.
       const adapter=signals(h.client,{previews:{'main/commit':(n,projection)=>{
         assert.equal(n,8n);
         projection.put(decoded,'rows',7n,inserted);
@@ -148,7 +136,6 @@ export function signalLaws({signals,setup,ready,want,bytes,row,complete,delta,ba
       assert.deepEqual([...index],[['0000000000000007',inserted]]);
       assert.deepEqual(decodedChanges[0].rows,[{slot:'rows',key:'0000000000000007',new:inserted}]);
       const wire={slot:0,key:bytes(0,0,2,31,0,0,0,0,0,0,0,7),value:{tag:'Some',value:bytes(1,0,0,0,9)}};
-      // Ok(Reply {n: 8}): the u32 tag 0, then n as a u64.
       const outcome={tag:'Returned',value:bytes(0,0,0,0,8,0,0,0,0,0,0,0)};
       const reply=queueReply(h.server.calls.at(-1),outcome);
       await send(batch(2n,[delta(0,[wire])],[],[reply]));
@@ -203,8 +190,6 @@ export function signalLaws({signals,setup,ready,want,bytes,row,complete,delta,ba
       assert.equal(changes.length,1);
     },
     async 'L-D3f_preview_on_calling_tick'() {
-      // An earlier call holds the queue on its durable write; the next call's
-      // preview is still visible and notified before the caller's tick ends.
       const {sub,changes,call,server,storage,emit,done}=await board();
       await holdingWrite(storage,async release=>{
         const first=call();
@@ -224,9 +209,6 @@ export function signalLaws({signals,setup,ready,want,bytes,row,complete,delta,ba
       });
     },
     async 'L-D3h_preview_during_outcome_commit'() {
-      // A Batch is persisting the earlier call's outcome when the next call starts:
-      // its preview and change still arrive on the calling tick, and the batch then
-      // confirms the first preview with a single change.
       const {sub,changes,call,server,storage,emit,done}=await board();
       const first=call(projection=>projection.put(sub,0,bytes(2),row(0,2,20)));
       await settle();

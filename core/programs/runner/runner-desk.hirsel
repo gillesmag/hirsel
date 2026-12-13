@@ -1,12 +1,5 @@
-// The host desk service (RUNNER-SPEC §14.13): a hosted Place answers the Store desk's six
-// read frames for its host's operator. It runs on the host-control reader task, outside
-// the Place's registration, with a Reader and the Snapshot the head leases it. It has no
-// Tx and no Db, so it writes nothing.
-/// Who sent a desk frame. The host stamps `DeskOperator` on a frame from its operator
-/// socket. Any other asker is refused before a pin is taken.
 pub type DeskAsker: codec + send = DeskOperator | DeskCaller(Caller)
 
-/// What a desk frame read, by plan.
 pub type DeskPlan: codec + send =
     NoPlan
     | CatalogPlan
@@ -16,12 +9,8 @@ pub type DeskPlan: codec + send =
     | ChangesPlan
     | StatsPlan
 
-/// The longest collection name a note carries; a longer name is noted as empty.
 pub const DESK_NAME_MAX: u64 = 128
 
-/// What the host logs of one desk frame: the collection (at most DESK_NAME_MAX bytes), the
-/// plan, the rows and key and value bytes answered, and whether it was refused. It holds no
-/// key, value or bound.
 pub type DeskNote: codec + send {
     collection: String,
     plan: DeskPlan,
@@ -30,8 +19,6 @@ pub type DeskNote: codec + send {
     refused: bool
 }
 
-/// The head's answer to a desk frame: the pin it reads at, a Reader, that pin's Snapshot,
-/// an optional base Snapshot for two-boundary diffs, and the Place's per-frame bounds.
 pub type DeskGrant: send {
     pin: u64,
     reader: store.Reader,
@@ -40,8 +27,6 @@ pub type DeskGrant: send {
     most: store.DeskBounds
 }
 
-/// A head's desk state: its pins, its optional dev session timeline, and the Place's
-/// per-frame bounds. Production hosts keep a disabled (zero-byte) timeline.
 pub type HeadDesk: send {
     pins: store.DeskPins,
     timeline: store.DeskTimeline,
@@ -50,7 +35,6 @@ pub type HeadDesk: send {
     timeline_active: bool
 }
 
-/// The desk state of a head that serves no desk: every frame is refused `Busy`.
 pub fn no_desk() -> HeadDesk {
     HeadDesk(
         pins: store.desk_pins_none(),
@@ -61,7 +45,6 @@ pub fn no_desk() -> HeadDesk {
     )
 }
 
-/// The desk state of a production head on db under `policy`: zero timeline retained.
 pub fn head_desk_of(policy: operator.DeskPolicy, db: store.Db) -> HeadDesk {
     HeadDesk(
         pins: store.desk_pins(policy.pins_max, policy.lease_ns, policy.pin_ns, db),
@@ -72,7 +55,6 @@ pub fn head_desk_of(policy: operator.DeskPolicy, db: store.Db) -> HeadDesk {
     )
 }
 
-/// The desk state of a `hirsel dev` head with a bounded session timeline.
 pub fn head_desk_dev(policy: operator.DeskPolicy, db: store.Db, timeline_bytes: u64) -> HeadDesk {
     let mut tl = store.desk_timeline(timeline_bytes)
     store.desk_timeline_record(mut tl, db)
@@ -144,12 +126,10 @@ fn host_desk_at(
     PlaceDesk(ask, leased_pin, take body, take note)
 }
 
-/// Configures the Place's `hirsel dev` session timeline byte budget on the head.
 pub fn desk_set_timeline(head: Sender[HeadInput], timeline_bytes: u64) -> () waits {
     let _ = channel.send(head, DeskTimelineCommand(timeline_bytes))
 }
 
-/// Returns `(entries, retained_bytes, budget)` of the head's dev timeline.
 pub fn desk_timeline_stats(head: Sender[HeadInput]) -> Option[(u64, u64, u64)] waits {
     host_head(
         head,
@@ -185,7 +165,6 @@ fn desk_refused(
     (0, Refused(take why), take noted)
 }
 
-/// Answers one desk frame from `asker` at the latest head snapshot.
 pub fn desk_frame(
     head: Sender[HeadInput],
     asker: DeskAsker,

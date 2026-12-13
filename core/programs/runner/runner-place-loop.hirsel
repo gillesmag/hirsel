@@ -1,4 +1,3 @@
-// Non-generic serving loop for `serve_place_until_end`.
 type PlaceLoopSeed {
     report_wake: bool,
     front_generation: u64,
@@ -21,7 +20,6 @@ type PlaceLoopSeed {
     connected: Option[Socket],
     routes_to_readers: bool,
     hosting: Option[HostControl],
-    // The Place's orders and cross-Unit ServeLifecycle Posted register (RUNNER-SPEC invariant A).
     orders: Latest[PlaceOrder],
     lifecycle_pub: core.Publisher[ServeLifecycle],
     drain: Latest[Option[DrainWindow]],
@@ -34,9 +32,6 @@ type PlaceLoopSeed {
     heading: Option[Task[()]],
 }
 
-// RUNNER-SPEC invariant A: the Place loop never blocks on a child inbox. It raises the order
-// cell and wakes the child; a full inbox already holds a message that brings the child to
-// the top of its turn, where it reads the cell.
 pub fn order_head(
     orders: Latest[PlaceOrder],
     head_to: Sender[HeadInput],
@@ -194,7 +189,6 @@ fn serve_place_loop(
     let mut staging: Option[Task[()]] = None
     let mut phase: PlacePhase = OpeningPlace
     let mut awaiting_store = false
-    // The owed list last sent to the host; nothing is sent until one is owed.
     let mut owed_sent = owed_bytes(list.new())
     let mut replace_front = false
     let mut accept_answer: Option[Sender[()]] = None
@@ -414,7 +408,6 @@ fn serve_place_loop(
                 drain_waiter = Some(start_drain(bounds, started, clock, tasks, to, drain)?)
                 if let Some(app_to) = app_stop {
                     // try_send-drop-ok: the app's stop slot holds one deadline, and a Place starts
-                    // its drain once
                     let _ = channel.try_send(
                         app_to,
                         order.min(
@@ -437,7 +430,6 @@ fn serve_place_loop(
                 order_head(orders, head_to, false, close, false)
                 sync_serve_lifecycle(lifecycle_pub, orders, drain, current.phase)
                 send_serve_status(serve_relays, current)
-                // Always wake Serve on drain so Serve emits `DrainAccept` to Front promptly.
                 wake_serve_ctrl(serve_relays)
                 // No step between the idle vote and here waits on a child, so the voter's
                 // permit always comes back.
@@ -553,9 +545,6 @@ fn serve_place_loop(
                 accept_answer = Some(take done)
                 order_head(orders, head_to, true, false, false)
             },
-            // STORE-SPEC §12.9: the host lends the place one phase's room, which the place
-            // widens the head by. A give-back refunds this task's room, which goes back to
-            // the host.
             WorkspaceAsked(take ask) => match take ask {
                 Widen(n, take answer) => {
                     let lent = match replace(mut heading, None) {
@@ -776,7 +765,6 @@ fn serve_place_loop(
     }
 }
 
-// The codec of an owed list, as `PlaceOwed` carries it.
 fn owed_bytes(owed: List[store.Owed]) -> Bytes {
     let codec: std.codec.Codec[List[store.Owed]] = std.codec.of()
     let mut body: Bytes = list.new()
@@ -784,9 +772,6 @@ fn owed_bytes(owed: List[store.Owed]) -> Bytes {
     body
 }
 
-// A hosted Place whose idle deadline came due but which stayed up tells the host the first term
-// that kept it awake (RUNNER-SPEC §14.4). One deadline check sends at most one, so a Place sends
-// at most one per idle interval.
 fn report_awake(hosting: Option[HostControl], why: AwakeWhy) -> () {
     if let Some(control) = hosting {
         // try_send-drop-ok: a count in the node view; the next deadline reports again

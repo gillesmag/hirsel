@@ -1,6 +1,3 @@
-// Public end-to-end laws of the steps wrapper's resend and resolve API. The
-// harness drives a real place through runner.operate; inside the process it
-// uses only steps.run, step, resend, resolve and recorded.
 type LawError: codec + send = Broken | Unused
 
 type EffectCall: send {
@@ -73,8 +70,6 @@ fn process(
         Resolve => steps.resolve(mut ctx, id, arg.value, send, lookup)?,
         Resend => steps.resend(mut ctx, id, 60000, arg.value, send)?,
     }
-    // This second step is the test's happens-after edge: the wrapper cannot
-    // reach it before the first step's result row is durable.
     let _ = steps.step(mut ctx, 100u64 + value, send)?
     Ok(value)
 }
@@ -384,8 +379,6 @@ fn public_api_law(
     if first_call.value != 7u64 {
         return false
     }
-    // The request is now outside the store, but no result row exists. Stopping
-    // the place leaves exactly the in-doubt cut of the runner spec.
     stop_place(take first_place)
     let _ = take first_call
     let second_settings = settings_for(
@@ -400,7 +393,6 @@ fn public_api_law(
     let second_place = start_place(tasks, take second_settings)
     let expected = match recovery {
         Park => {
-            // The wrapper has returned InDoubt. Inspect its durable hold after shutdown.
             let acknowledged = option.unwrap(receive_within(lookup_in, c, 5000))
             stop_place(take second_place)
             let mut parked_db = result.unwrap(store.open(tasks, dir, c, r, triggers.law_options()))

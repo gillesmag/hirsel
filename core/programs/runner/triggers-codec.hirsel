@@ -1,4 +1,3 @@
-// Scalar helpers for SEM-10 checked key encoders.
 @codec_value
 fn kv_u8(v: u64) -> u8 {
     int.truncate(v)
@@ -165,7 +164,6 @@ pub fn take_key_varint(raw: Bytes, mut at: u64) -> Result[u64, std.codec.DecodeE
     Ok(v)
 }
 
-// Canonical LEB128 varint helpers for compact byte payloads.
 pub fn put_varint_bytes(mut out: Bytes, value: u64) {
     let mut v = value
     loop {

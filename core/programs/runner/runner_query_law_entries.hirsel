@@ -50,8 +50,6 @@ fn wire_law_open[G: send](mut s: WireSession[G], take caller: Caller) {
     s.seat.handshake = Open(caller: arc.new(take caller), entries: list.new())
 }
 
-// Tests seed an already-open session one entry at a time, recording each entry's
-// reply bound in its slot as Hello does.
 fn wire_know[G: send, H: shareable + inert + send](
     mut s: WireSession[G],
     r: Registry[G, H],
@@ -96,8 +94,6 @@ fn qf(tx: store.Tx, h: Qh, take _arg: u32) -> Result[Answer[()], Capacity] {
     table_answer("data", h.t, Included(2u64), Included(2u64))
 }
 
-// q_late reads row1 and covers it. When row1 is 2 it also reads perm, then faults, so its
-// partial read log holds a key its last good run never read.
 fn q_late(tx: store.Tx, h: Qh, take _arg: u32) -> Result[Answer[()], Capacity] {
     match store.fetch(tx, h.t, 2u64) {
         Ok(Some(v)) => if v == 2u64 {

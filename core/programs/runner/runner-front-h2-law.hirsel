@@ -1,13 +1,3 @@
-// Laws for HTTP/2 mounted at the edge Front (Lane 30088):
-// 1. A4 (credit follows work): seeded-adversary law under `std.sim` mixing Rapid Reset
-//    (CVE-2023-44487), MadeYouReset (CVE-2025-8671) and late cancels with honest streams;
-//    live handler work <= configured cap at every Open, and no credit leaks.
-// 2. Edge ALPN `["h2", "http/1.1"]` parity: an h2 client gets the same answers as HTTP/1.1
-//    for an asset, an authenticated call, and errors (401/404) through the same Place router.
-// 3. RFC 9218 priority defaults and the idle engine reservation.
-// 4. Stop(D) at the edge: the two-phase GOAWAY boundary of RFC 9113 §6.8 on 443, with port 80.
-// 5. HTTP-5 connection clocks: an open header block and an idle connection expire on their
-//    absolute deadlines, free their socket slot, and the group keeps serving.
 type H2SimLink: send {
     port: Served[NetOp],
     clock: Clock,
@@ -38,8 +28,6 @@ type H2SimWorld {
     link: Task[()],
 }
 
-// A virtual clock that advances at quiescence and a simulated network, with TLS server
-// handshakes when `tls`.
 fn h2_sim_world(tasks: Tasks, seed: u64, tls: bool) -> H2SimWorld {
     let (take initial, clock) = std.sim.world.new(seed, 1000000u64, 1700000000000u64)
     let mut world = take initial
@@ -146,12 +134,6 @@ fn h2_law_send(mut w: WriteHalf, data: Bytes) -> bool waits {
     true
 }
 
-// ---------------------------------------------------------------------------------------
-// A4 Seeded-Adversary Place Harness.
-// The mock Place is the oracle's witness: it counts its own handler work at every Open and
-// keeps each handler alive for a seeded 2..20 ms whatever the wire does to its stream, as a
-// real handler would under CVE-2023-44487 and CVE-2025-8671. It never reads the front's or
-// the engine's counters.
 type A4PlaceJob: send {
     input: FrontInput,
     output: FrontOutput,
@@ -312,15 +294,12 @@ fn h2_law_u32_frame(mut out: Bytes, kind: u8, stream: u32, value: u32) {
     list.append(mut out, h2_law_raw_frame(kind, 0x0u8, stream, payload))
 }
 
-// What the adversary's client saw. An honest stream is 0 (no answer yet), 1 (response head),
-// 2 (complete "ok") or 3 (refused as retriable).
 type A4Wire {
     honest: Map[u32, u8],
     refused: u64,
     provoked: u64,
 }
 
-// Reads to the ACK of the client's own PING, so every frame sent before it has been handled.
 fn a4_read_to_ack(
     mut r: ReadHalf,
     clock: Clock,
@@ -401,8 +380,6 @@ type A4SeedStats {
     provoked: u64,
 }
 
-// Exercise the Runner handoff and Place routing with a peer that delays its SETTINGS ACK.
-// The newest dynamic :path must remain usable when the peer switches to 128 bytes.
 @test
 fn front_h2_hpack_ack_preserves_newest_entry(tasks: Tasks) -> Result[(), String] waits {
     let world = h2_sim_world(tasks, 30168u64, false)
@@ -462,14 +439,12 @@ fn front_h2_hpack_ack_preserves_newest_entry(tasks: Tasks) -> Result[(), String]
     let mut w = take cli_w
     let mut flight: Bytes = clone(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
     list.append(mut flight, h2_law_raw_frame(4u8, 0u8, 0u32, b""))
-    // Prime the dynamic table with a large, legal entry that cannot survive the shrink.
     let mut prime = h2_law_block(b"/honest", b"localhost")
     list.append(mut prime, b"\x40\x01x\x7f\x01")
     for _ in 0 .. 128u64 {
         list.push(mut prime, b'a')
     }
     h2_law_headers(mut flight, 1u32, true, prime)
-    // Incremental indexing with the static :path name, making /honest dynamic index 62.
     h2_law_headers(mut flight, 3u32, true, b"\x82\x87\x01\x09localhost\x44\x07/honest")
     h2_law_headers(mut flight, 5u32, true, b"\x82\x87\x01\x09localhost\xbe")
     if !h2_law_send(mut w, flight) {
@@ -498,7 +473,6 @@ fn front_h2_hpack_ack_preserves_newest_entry(tasks: Tasks) -> Result[(), String]
         return Error("could not acknowledge the server SETTINGS")
     }
     let mut after: Bytes = list.new()
-    // Dynamic table size update 128 (0x3f, 0x61), followed by dynamic index 62.
     h2_law_headers(mut after, 7u32, true, b"\x3f\x61\x82\x87\x01\x09localhost\xbe")
     if !h2_law_send(mut w, after) {
         return Error("could not send post-ACK indexed HEADERS")
@@ -512,7 +486,6 @@ fn front_h2_hpack_ack_preserves_newest_entry(tasks: Tasks) -> Result[(), String]
     Ok(())
 }
 
-// Skip connection-level bookkeeping when waiting for a peer-visible response.
 fn h2_clock_law_frame(mut r: ReadHalf, until: Until) -> Result[Option[H2WireFrame], String] waits {
     loop {
         match h2_law_read_frame(mut r, until) {
@@ -525,9 +498,6 @@ fn h2_clock_law_frame(mut r: ReadHalf, until: Until) -> Result[Option[H2WireFram
     }
 }
 
-// Warm 32 streams in the shared pool, shrink to 1, and verify the pool shrinks cleanly,
-// a refused stream gets :status = 503 under zero DATA credit, and encoding alone emits
-// zero Written receipts when transport commit is withheld.
 @test
 fn front_h2_stream_pool_shrinks_and_receipt_waits_for_commit() -> Result[(), String] {
     let cfg = h2_front_defaults(32u64)
@@ -567,7 +537,6 @@ fn front_h2_stream_pool_shrinks_and_receipt_waits_for_commit() -> Result[(), Str
     if opened != 32u64 || h2.engine.live_streams(c) != 32u64 || h2.engine.live_work(c) != 32u64 {
         return Error("expected 32 live streams in bounded pool")
     }
-    // Answer and release 31 streams so only stream 1 remains.
     let Ok(ok_fields) = h2_status_fields(200u16, None, 0u64, None) else {
         return Error("could not build 200 fields")
     }
@@ -579,7 +548,6 @@ fn front_h2_stream_pool_shrinks_and_receipt_waits_for_commit() -> Result[(), Str
     if h2.engine.live_streams(c) != 1u64 || h2.engine.live_work(c) != 1u64 {
         return Error("stream pool did not shrink cleanly from 32 to 1")
     }
-    // Verify 503 HEADERS succeeds under zero DATA credit on the remaining stream.
     let Ok(refused_fields) = h2_status_fields(503u16, None, 0u64, Some(b"1")) else {
         return Error("could not build 503 fields")
     }
@@ -596,7 +564,6 @@ fn front_h2_stream_pool_shrinks_and_receipt_waits_for_commit() -> Result[(), Str
     if h2.engine.live_work(c) != 0u64 {
         return Error("single A4 handler release did not return work to 0")
     }
-    // Verify withholding commit emits zero Written receipts even after encoding into out.
     let (tx, rx): (Sender[FrontEvent], Receiver[FrontEvent]) = channel.new(4u64)
     let mut receipts: Deque[H2WriteReceipt] = deque.new()
     deque.push_back(
@@ -609,7 +576,6 @@ fn front_h2_stream_pool_shrinks_and_receipt_waits_for_commit() -> Result[(), Str
             port: take tx,
         ),
     )
-    // out_written is 0 < out_end: no receipt may fire before transport commit advances out_written.
     if let Ok(_) = channel.try_receive(rx) {
         return Error("encoding alone emitted a premature Written receipt")
     }
@@ -658,11 +624,6 @@ fn h2_hpack_law_responses(
     Ok(())
 }
 
-// One seeded run: a storm of 48..79 steps drawn in any order from honest requests, Rapid
-// Reset, work left running, late cancels of running work and five MadeYouReset provocations,
-// flushed and paced at seeded points. It stays inside the engine's abuse limits (at most
-// `cap` <= 5 resets pending, under 256 provoked resets, no malformed request), so the
-// connection must survive and only A4 admission stands between the storm and the Place.
 fn run_a4_seed(tasks: Tasks, seed: u64, cap: u64) -> Result[A4SeedStats, String] waits {
     let world = h2_sim_world(tasks, seed, false)
     let (take host_link, take place_link) = local_front_link()
@@ -707,7 +668,6 @@ fn run_a4_seed(tasks: Tasks, seed: u64, cap: u64) -> Result[A4SeedStats, String]
             )
         },
     )
-    // Wait briefly so the mock Place's Routes frame reaches FrontGroup.
     host.sleep_until(world.clock, int.saturating_add(host.mono_ns(world.clock), 1000000u64))
     let (take listener, addr) = result.unwrap(host.listen(world.net, std.net.localhost(0u16), 4u16))
     let client_sock = result.unwrap(host.connect(world.net, addr, Never))
@@ -761,7 +721,6 @@ fn run_a4_seed(tasks: Tasks, seed: u64, cap: u64) -> Result[A4SeedStats, String]
             action = 2u64
         }
         if action == 4u64 {
-            // STOP-like cancel: RST_STREAM(CANCEL) for a request whose handler may be running.
             let victim = std.list.swap_remove(mut running, h2_lcg_next(mut rng) % list.len(running))
             h2_law_u32_frame(mut burst, 0x3u8, victim, 0x8u32)
         } else {
@@ -771,33 +730,27 @@ fn run_a4_seed(tasks: Tasks, seed: u64, cap: u64) -> Result[A4SeedStats, String]
                 h2_law_headers(mut burst, sid, true, honest_hdr)
                 map.insert(mut heard.honest, sid, 0u8)
             } else if action == 2u64 {
-                // Rapid Reset (CVE-2023-44487): the request and its cancel in one flight.
                 h2_law_headers(mut burst, sid, true, work_hdr)
                 h2_law_u32_frame(mut burst, 0x3u8, sid, 0x8u32)
             } else if action == 3u64 {
                 h2_law_headers(mut burst, sid, true, work_hdr)
                 list.push(mut running, sid)
             } else if action == 5u64 {
-                // MadeYouReset (CVE-2025-8671): WINDOW_UPDATE with a zero increment.
                 h2_law_headers(mut burst, sid, false, work_hdr)
                 h2_law_u32_frame(mut burst, 0x8u8, sid, 0u32)
             } else if action == 6u64 {
-                // MadeYouReset: PRIORITY making the stream depend on itself.
                 h2_law_headers(mut burst, sid, false, work_hdr)
                 let mut prio: Bytes = list.with_capacity(5u64)
                 h2_law_put_u32(mut prio, sid)
                 list.push(mut prio, 16u8)
                 list.append(mut burst, h2_law_raw_frame(0x2u8, 0x0u8, sid, prio))
             } else if action == 7u64 {
-                // MadeYouReset: DATA after the request's END_STREAM.
                 h2_law_headers(mut burst, sid, true, work_hdr)
                 list.append(mut burst, h2_law_raw_frame(0x0u8, 0x0u8, sid, b"x"))
             } else if action == 8u64 {
-                // MadeYouReset: WINDOW_UPDATE that overflows the stream's send window.
                 h2_law_headers(mut burst, sid, false, work_hdr)
                 h2_law_u32_frame(mut burst, 0x8u8, sid, 0x7fffffffu32)
             } else {
-                // MadeYouReset: a second HEADERS after the request's END_STREAM.
                 h2_law_headers(mut burst, sid, true, work_hdr)
                 h2_law_headers(mut burst, sid, true, work_hdr)
             }
@@ -816,7 +769,6 @@ fn run_a4_seed(tasks: Tasks, seed: u64, cap: u64) -> Result[A4SeedStats, String]
             }
         }
     }
-    // Every handler finishes within 20 ms; 60 ms later all work is released.
     if list.len(burst) > 0u64 && !h2_law_send(mut cli_w, burst) {
         return Error(h2_law_why("storm write failed", seed, 1u64))
     }
@@ -836,7 +788,6 @@ fn run_a4_seed(tasks: Tasks, seed: u64, cap: u64) -> Result[A4SeedStats, String]
             int.widen(pending[0u64]),
         ))
     }
-    // No credit leaked: with all work released, `cap` honest requests at once all complete.
     let mut recovery: List[u32] = list.new()
     let mut wave: Bytes = list.new()
     for _k in 0 .. cap {
@@ -887,14 +838,6 @@ fn run_a4_seed(tasks: Tasks, seed: u64, cap: u64) -> Result[A4SeedStats, String]
     ))
 }
 
-/// bug: returning MAX_CONCURRENT_STREAMS credit on client RST_STREAM (CVE-2023-44487), on a
-/// late cancel, or on a server-provoked stream error (MadeYouReset, CVE-2025-8671) lets a
-/// peer start handler work above the configured cap; holding credit after the work ended
-/// starves honest streams.
-/// oracle: the configured cap. The Place's own count of running handlers never exceeds the
-/// cap this law configured, at every Open, for 32 seeded any-order storms at caps 1..5; each
-/// honest stream ends complete or refused (RFC 9113 §8.7), and a full cap of honest streams
-/// completes once the storm's work is released.
 @test
 fn front_h2_a4_credit_follows_work_under_seeded_adversary(
     tasks: Tasks,
@@ -910,15 +853,12 @@ fn front_h2_a4_credit_follows_work_under_seeded_adversary(
         refused += stats.refused
         provoked += stats.provoked
     }
-    // The storms must have pressed on the cap, or the bound above was never tested.
     if saturated == 0u64 || refused == 0u64 || provoked == 0u64 {
         return Error("adversary never saturated the cap, was never refused or provoked no reset")
     }
     Ok(())
 }
 
-// ---------------------------------------------------------------------------------------
-// Edge ALPN ["h2", "http/1.1"] Parity Law: asset, call, and error through a real Place.
 fn h2_edge_law_ca_and_edge(r: Random, clock: Clock) -> (Edge, Bytes) waits {
     let v = provide.random(6455u64)
     let mut ca_public: Bytes = list.with_capacity(65u64)
@@ -1212,10 +1152,6 @@ fn h2_law_call_handler(
     Ok(Reply(take rep))
 }
 
-/// bug: an h2 connection negotiated via edge ALPN diverges from HTTP/1.1 or fails to reach
-/// the same Place router and handler contract for assets, calls, and errors.
-/// oracle: identical status, headers, and body between HTTP/2 (`h2.conn.connect`) and
-/// HTTP/1.1 over TLS on the same edge listener and Place.
 @test
 fn front_h2_edge_matches_http1_for_asset_call_and_error(
     c: Clock,
@@ -1224,7 +1160,6 @@ fn front_h2_edge_matches_http1_for_asset_call_and_error(
     n: Net,
     trace_sink: Telemetry,
 ) -> Result[(), String] waits {
-    // Build a real Place served behind a FrontGroup connected to serve_edge_https.
     let mut http_cfg = app_http_law_http()
     http_cfg.sockets_max = 8u64
     http_cfg.http_max = 8u64
@@ -1273,19 +1208,12 @@ fn front_h2_edge_matches_http1_for_asset_call_and_error(
             )
         },
     )
-    // Run the Place's Front transport directly on place_link!
     let (
         take place_front,
         take front_tasks,
         take app_front,
     ) = result
         .unwrap(start_place_front(take place_link, tasks, 1u64, 12u64, funding, Some((3u64, 8u64))))
-    // Start a real Place app router on `app_front` by spinning up a fixture Place or serving
-    // directly via std.http.serve_ingress on `app_front`? Let's serve via real Place router
-    // (`http_router` + `serve_http_place_front`) or even simpler: use `local_http_front`
-    // routes + real `std.router.Router`! Wait: let's mount an actual asset route (`GET /`),
-    // an authenticated call route (`POST /call`), and a 401/404 error route on the SAME
-    // `std.router.Router` served by `std.http.serve_ingress(http_front.ingress(app_front), ...)`!
     let mut router_builder: std.router.Builder[()] = std.router.builder()
     result
         .unwrap(std.router.add(
@@ -1401,7 +1329,6 @@ fn front_h2_edge_matches_http1_for_asset_call_and_error(
         },
     )
     let _ = take place_cfg
-    // Start the real TLS 1.3 edge offering ALPN ["h2", "http/1.1"].
     let (take edge, take roots_pem) = h2_edge_law_ca_and_edge(r, c)
     let (handoff, arrivals): (Sender[EdgeArrival], Receiver[EdgeArrival]) = channel.new(16u64)
     let dispatch_task = task.spawn(
@@ -1433,7 +1360,6 @@ fn front_h2_edge_matches_http1_for_asset_call_and_error(
         ),
         h2_edge_server_loop,
     )
-    // 1. HTTP/1.1 client over TLS ALPN "http/1.1".
     let (
         h1_asset_st,
         h1_asset_body,
@@ -1521,7 +1447,6 @@ fn front_h2_edge_matches_http1_for_asset_call_and_error(
         || ip != b"192.0.2.7" {
         return Error("H1 body bounds, authority or trusted peer policy failed")
     }
-    // 2. HTTP/2 client over TLS ALPN "h2" via `hirsel.ai/h2`'s client driver.
     let until = At(c, std.clock.deadline_after_ms(host.mono_ns(c), 10000u64))
     let mut cli_opts = h2.conn.options()
     cli_opts.task_bytes = 2097152u64
@@ -1620,9 +1545,6 @@ fn front_h2_edge_matches_http1_for_asset_call_and_error(
     if stream_large != 413u16 {
         return Error("H2 streamed body refusal returned \(stream_large)")
     }
-    // Trigger Stop(D) on serve_edge_https while the H2 connection is still live: the edge
-    // forwards Stop(D) into serve_h2_front_connection, which runs two-phase GOAWAY and drains
-    // cleanly before deadline D without needing task cancellation.
     let drain_deadline = std.clock.deadline_after_ms(host.mono_ns(c), 3000u64)
     let _ = channel.try_send(edge_stop_tx, drain_deadline)
     let _ = task.join(take edge_task)
@@ -1673,15 +1595,8 @@ fn front_h2_edge_matches_http1_for_asset_call_and_error(
     Ok(())
 }
 
-// ---------------------------------------------------------------------------------------
-// RFC 9218 Priority Defaults Law.
-/// bug: route urgency defaults invert scripts/modules and images/fonts, a Priority header
-/// fails to override, or an idle h2 connection reserves more than the edge's 16 KiB.
-/// oracle: MOONSHOT A2 defaults (doc=1, script=2 non-inc, call=3, sse=3 inc, image/font=5 inc)
-/// and E0's 16 KiB per idle connection.
 @test
 fn front_h2_priority_defaults_and_idle_reservation() -> Result[(), String] {
-    // 1. Check RFC 9218 route defaults and Priority header override.
     let doc = front_route_priority(b"GET", b"/", false, None)
     let script = front_route_priority(b"GET", b"/app/main.mjs", false, None)
     let call_prio = front_route_priority(b"POST", b"/insert", false, None)
@@ -1710,8 +1625,6 @@ fn front_h2_priority_defaults_and_idle_reservation() -> Result[(), String] {
     if overridden.urgency != 1u8 || overridden.incremental {
         return Error("Priority header override did not apply")
     }
-    // E0: an idle h2 connection's engine reservation fits the edge's 16 KiB per idle
-    // connection, so a fixed per-connection reservation cannot creep back in.
     let idle_bytes = h2_idle_engine_bytes(h2_front_defaults(32u64))
     if idle_bytes > 16384u64 {
         let mut why = string.from("idle h2 engine reservation exceeds 16 KiB: ")
@@ -1721,13 +1634,8 @@ fn front_h2_priority_defaults_and_idle_reservation() -> Result[(), String] {
     Ok(())
 }
 
-// ---------------------------------------------------------------------------------------
-// Stop(D) drain law at the edge: the real 443 and 80 acceptors, dispatch and FrontGroup over
-// `std.sim` TLS, with a mock Place that answers each stream only when the law tells it to.
-// The h2 engine's documented wait for the phase-1 PING ACK before it sends the final GOAWAY.
 const DRAIN_LAW_PING_WAIT_NS: u64 = 1000000000u64
 
-// The Place's own record of handler work: which stream ids were opened, in order.
 type DrainPlace {
     output: FrontOutput,
     clock: Clock,
@@ -1759,7 +1667,6 @@ fn drain_stream_of(uri: Bytes) -> Option[u32] {
     Some(id)
 }
 
-// Records one Place event; returns the session of a Written receipt.
 fn drain_place_note(mut p: DrainPlace, take ev: A4PlaceEvent) -> Option[u64] {
     match take ev {
         A4FromFront(take msg) => match take msg {
@@ -1782,7 +1689,6 @@ fn drain_place_note(mut p: DrainPlace, take ev: A4PlaceEvent) -> Option[u64] {
     }
 }
 
-// None when nothing came from the front by `deadline`.
 fn drain_place_wait(
     events: Receiver[A4PlaceEvent],
     mut p: DrainPlace,
@@ -1818,7 +1724,6 @@ fn drain_body(id: u32, n: u64) -> Bytes {
     take body
 }
 
-// The Place answers stream `id` with `n` body bytes, one Front frame per Written receipt.
 fn drain_answer(
     events: Receiver[A4PlaceEvent],
     mut p: DrainPlace,
@@ -1877,20 +1782,17 @@ fn drain_answer(
     Ok(())
 }
 
-// Everything the client was sent, by stream.
 type DrainWire {
     heads: Map[u32, u64],
     bodies: Map[u32, Bytes],
     ended: Map[u32, ()],
     resets: Map[u32, u32],
-    // (last stream id, error code, virtual time of receipt)
     goaways: List[(u32, u32, u64)],
     ping: Option[Bytes],
     ping_after_goaway: bool,
     acks: List[Bytes],
 }
 
-// False when the connection ended or `deadline` passed.
 fn drain_read(mut r: ReadHalf, clock: Clock, mut heard: DrainWire, deadline: u64) -> bool waits {
     let Ok(f) = h2_law_read_frame(mut r, At(clock, deadline)) else {
         return false
@@ -1935,7 +1837,6 @@ fn drain_read(mut r: ReadHalf, clock: Clock, mut heard: DrainWire, deadline: u64
     true
 }
 
-// A complete response: one head, the Place's exact body, END_STREAM, never reset.
 fn drain_complete(heard: DrainWire, id: u32, n: u64) -> bool {
     let one_head = match map.get(heard.heads, id) {
         Some(k) => k == 1u64,
@@ -1957,10 +1858,6 @@ fn drain_has(ids: List[u32], id: u32) -> bool {
     false
 }
 
-// One seeded Stop(D). The seed fixes D (0.3 s, 0.7 s or 2.5 s after Stop), whether the client
-// acknowledges the phase-1 PING, whether one handler never answers, how many streams are
-// open before Stop, between the two GOAWAYs and after the final one, and the order and
-// sizes of the Place's answers.
 fn run_drain_seed(
     tasks: Tasks,
     r: Random,
@@ -1989,7 +1886,6 @@ fn run_drain_seed(
         opens: list.new(),
         stray: 0u64,
     )
-    // One route per client stream id, so the Place knows which stream each Open is.
     let mut table: List[(String, String)] = list.new()
     for k in 0 .. 24u64 {
         let mut path = string.from("/s")
@@ -2081,7 +1977,6 @@ fn run_drain_seed(
         ),
         run_edge_law_http,
     )
-    // The h2 client: 1 MiB stream and connection windows, so flow control never holds a body.
     let Some((take cr0, take cw0)) = edge_law_dial_alpn(n, addr443, roots, "h2") else {
         return Error(h2_law_why("h2 client could not reach the edge", seed, 0u64))
     }
@@ -2097,8 +1992,6 @@ fn run_drain_seed(
     if !edge_law_h2_settings(mut cr, mut cw, preface) {
         return Error(h2_law_why("h2 client got no SETTINGS from the edge", seed, 0u64))
     }
-    // An h2 connection past TLS that has sent nothing, and port 80 with one idle connection
-    // and one request cut off inside its head.
     let Some((take idle_r0, take idle_w0)) = edge_law_dial_alpn(n, addr443, roots, "h2") else {
         return Error(h2_law_why("idle h2 client could not reach the edge", seed, 0u64))
     }
@@ -2143,7 +2036,6 @@ fn run_drain_seed(
     let mut next_id: u32 = 1u32
     let mut sent: List[u32] = list.new()
     let mut replied: List[u32] = list.new()
-    // Streams in flight before Stop, each inside its handler.
     let before = 1u64 + h2_lcg_next(mut rng) % 4u64
     let mut burst: Bytes = list.new()
     for _k in 0 .. before {
@@ -2188,7 +2080,6 @@ fn run_drain_seed(
         }
         list.push(mut replied, id)
     }
-    // Stop(D) reaches both edge ports.
     let stop_at = host.mono_ns(clock)
     let deadline = stop_at + budget_ns
     result.unwrap(channel.send(stop443_tx, deadline))
@@ -2210,8 +2101,6 @@ fn run_drain_seed(
             int.widen(first_last),
         ))
     }
-    // Phase 1 on both ports: idle connections close, nothing new is accepted, and the
-    // port 80 request already in flight is answered with Connection: close.
     let idle_got = edge_law_read_all(mut idle_r, 64u64, At(clock, deadline))
     if list.len(idle_got) != 0u64 || host.mono_ns(clock) >= deadline {
         return Error(h2_law_why("idle 443 connection was not closed on Stop", seed, 0u64))
@@ -2239,7 +2128,6 @@ fn run_drain_seed(
         || host.mono_ns(clock) >= deadline {
         return Error(h2_law_why("port 80 request in flight was not answered before D", seed, 0u64))
     }
-    // Streams the client opens before it has seen the final GOAWAY.
     let between = h2_lcg_next(mut rng) % 3u64
     list.clear(mut burst)
     for _k in 0 .. between {
@@ -2289,7 +2177,6 @@ fn run_drain_seed(
     let mut above: List[u32] = list.new()
     let mut straggler: Option[u32] = None
     if final_at < deadline {
-        // RFC 9113 §6.8: every stream at or below the final GOAWAY id is processed.
         let reach_by = int.saturating_add(host.mono_ns(clock), 2000000000u64)
         let sent_all: List[u32] = clone(sent)
         for id in sent_all {
@@ -2301,8 +2188,6 @@ fn run_drain_seed(
                 ))
             }
         }
-        // What is still in its handler. With nothing in flight the connection is free to
-        // close on the final GOAWAY, so streams above it are only sent while one is.
         let mut pending: List[u32] = list.new()
         let sent_below: List[u32] = clone(sent)
         for id in sent_below {
@@ -2311,7 +2196,6 @@ fn run_drain_seed(
             }
         }
         if list.len(pending) > 0u64 {
-            // Streams above it, then a PING whose ACK shows the server has read them.
             let after = 1u64 + h2_lcg_next(mut rng) % 2u64
             list.clear(mut burst)
             for _k in 0 .. after {
@@ -2342,7 +2226,6 @@ fn run_drain_seed(
                 }
             }
         }
-        // The Place answers what is in flight, in seeded order and sizes.
         if want_straggler && list.len(pending) > 0u64 {
             straggler = Some(std.list.swap_remove(
                 mut pending,
@@ -2375,7 +2258,6 @@ fn run_drain_seed(
             }
         }
     }
-    // The connection closes: once drained, or at D with a handler still running.
     while drain_read(mut cr, clock, mut heard, deadline + 1000000000u64) {}
     let closed_at = host.mono_ns(clock)
     let emptied = final_at < deadline && option.is_none(straggler)
@@ -2391,7 +2273,6 @@ fn run_drain_seed(
     if host.mono_ns(clock) > deadline {
         return Error(h2_law_why("edge acceptors outlived D", seed, host.mono_ns(clock) - stop_at))
     }
-    // Let anything still on its way to the Place arrive, then read the Place's record.
     let settle_by = int.saturating_add(host.mono_ns(clock), 5000000u64)
     while option.is_some(drain_place_wait(events, mut place, settle_by)) {}
     if place.stray != 0u64 {
@@ -2417,8 +2298,6 @@ fn run_drain_seed(
             ))
         }
     }
-    // RFC 9113 §6.8: a stream above the final GOAWAY id is not processed. It may be refused
-    // (REFUSED_STREAM) or ignored, and it never gets a response or a handler.
     for id in place.opens {
         if id > last {
             return Error(h2_law_why(
@@ -2455,13 +2334,6 @@ fn run_drain_seed(
     Ok(())
 }
 
-/// bug: on Stop(D) a request at or below the final GOAWAY id is dropped or cut short, one
-/// above it runs, the final GOAWAY waits past the PING ACK or its limit, new connections or
-/// idle ones outlive Stop, or a connection or acceptor outlives D.
-/// oracle: RFC 9113 §6.8 against the Place's own record of what it opened and sent. Every
-/// stream at or below the final GOAWAY id reaches its handler once and returns the Place's
-/// exact bytes; none above it reaches a handler or gets a response; the connection closes
-/// once drained and never after D, on both edge ports, for 24 seeded Stops.
 @test
 fn front_h2_edge_stop_drains_at_goaway_boundary(
     r: Random,
@@ -2731,12 +2603,6 @@ fn run_h2_bp_own_place(take job: H2BpOwnPlaceJob) -> H2BpOwnPlaceReport waits {
     H2BpOwnPlaceReport(body_ok, got_body_len, written_sum, expected_written)
 }
 
-/// bug: V-B1 — `h2_flush_req_bytes` and `h2_emit_committed_receipts` silently drop `ReadPart`
-/// and `Written` when the target FrontEvent inbox is full, mutating buffers/credit/window first.
-/// oracle: With a capacity-1 remote PlaceTarget inbox held full while 40,000 bytes of DATA arrive,
-/// zero bytes and zero H2 credit are lost, no premature WINDOW_UPDATE fires, the stream completes
-/// an 80,000-byte upload (> 65,535 initial window) byte-identically once drained, and committed
-/// `Written` receipts held back by a full inbox arrive with exact byte total once drained.
 @test
 fn front_h2_full_inbox_preserves_read_part_and_written_receipts(
     tasks: Tasks,
@@ -2850,7 +2716,6 @@ fn front_h2_full_inbox_preserves_read_part_and_written_receipts(
     if let Error(_) = channel.send(owner, H2Cmd(conn_id, H2ReadOrder(sid, ReadCredit(16384u64)))) {
         return Error("could not send initial ReadCredit")
     }
-    // Wait for Assigned + initial ReadCredit to drain the synthesized request head into target_rx.
     let mut got_raw: Bytes = list.new()
     let mut head_end: Option[u64] = None
     while option.is_none(head_end) {
@@ -2861,7 +2726,6 @@ fn front_h2_full_inbox_preserves_read_part_and_written_receipts(
         head_end = h2_find_header_end(got_raw)
     }
     let body_offset = option.unwrap(head_end)
-    // Grant enough ReadCredit to cover the first 40,000 bytes, then plug target_tx (cap 1) FULL.
     if let Error(_) = channel.send(owner, H2Cmd(conn_id, H2ReadOrder(sid, ReadCredit(40000u64)))) {
         return Error("could not send 40000 ReadCredit")
     }
@@ -2869,7 +2733,6 @@ fn front_h2_full_inbox_preserves_read_part_and_written_receipts(
     if let Error(_) = channel.try_send(target_tx, LinkRoom) {
         return Error("could not pre-fill capacity-1 target_tx")
     }
-    // Send the first 40,000 bytes (> 32,768 half-window) in 5 DATA frames while target_tx is FULL.
     let mut first_half: Bytes = list.new()
     for i in 0 .. 5u64 {
         let lo = i * 8000u64
@@ -2881,7 +2744,6 @@ fn front_h2_full_inbox_preserves_read_part_and_written_receipts(
     if !h2_law_send(mut cli_w, first_half) {
         return Error("could not send first 40,000 DATA bytes")
     }
-    // Let FrontGroup read the socket and hit Full; no WINDOW_UPDATE may arrive while target_tx is full.
     let no_wu_until = At(world.clock, int.saturating_add(host.mono_ns(world.clock), 10000000u64))
     loop {
         match h2_law_read_frame(mut cli_r, no_wu_until) {
@@ -2893,7 +2755,6 @@ fn front_h2_full_inbox_preserves_read_part_and_written_receipts(
             Error(_) => return Error("connection closed while target inbox was full"),
         }
     }
-    // Unblock target_rx (remove sentinel) and drain the first 40,000 bytes.
     let Ok(LinkRoom) = channel.receive_until(target_rx, until) else {
         return Error("missing sentinel in target_rx")
     }
@@ -2905,7 +2766,6 @@ fn front_h2_full_inbox_preserves_read_part_and_written_receipts(
             list.append(mut got_raw, part)
         }
     }
-    // Stream credit must now be restored via WINDOW_UPDATE so the remaining 40,000 bytes fit (> 65,535).
     let mut stream_wu: u64 = 0u64
     let wu_until = At(world.clock, int.saturating_add(host.mono_ns(world.clock), 500000000u64))
     while stream_wu < half_body {
@@ -2946,7 +2806,6 @@ fn front_h2_full_inbox_preserves_read_part_and_written_receipts(
     if list.slice(got_raw, body_offset, list.len(got_raw)) != expected_body {
         return Error("received 80,000-byte request body was corrupted")
     }
-    // Now plug target_tx FULL again and commit a 4-chunk response; Written receipts must survive.
     if let Error(_) = channel.try_send(target_tx, LinkRoom) {
         return Error("could not pre-fill target_tx for Written receipt test")
     }
@@ -3006,12 +2865,6 @@ fn front_h2_full_inbox_preserves_read_part_and_written_receipts(
     Ok(())
 }
 
-/// bug: V-B1 OwnTarget — `OwnTarget` sets `s.port = group.events`; a burst of DATA frames or
-/// committed response frames when `group.events` is full either drops bytes/receipts (`try_send`)
-/// or self-deadlocks (blocking `send`).
-/// oracle: With `front_group_control(8u64)` plugged full before a 24-frame DATA burst and a
-/// 20-chunk response, `OwnTarget` neither deadlocks nor drops any `ReadPart` byte or `Written`
-/// receipt, completing with byte-identical request/response bodies and exact credit.
 @test
 fn front_h2_own_target_full_inbox_no_deadlock_or_loss(tasks: Tasks) -> Result[(), String] waits {
     let world = h2_sim_world(tasks, 30381u64, false)
@@ -3109,9 +2962,7 @@ fn front_h2_own_target_full_inbox_no_deadlock_or_loss(tasks: Tasks) -> Result[()
     if !h2_law_send(mut cli_w, open_flight) {
         return Error("could not send OwnTarget POST HEADERS")
     }
-    // Wait so OwnTarget opens the session and receives ReadCredit(16384) before the DATA burst.
     host.sleep_until(world.clock, int.saturating_add(host.mono_ns(world.clock), 5000000u64))
-    // Plug control.events (cap 8) full and blast 24 DATA frames in one TCP flight.
     for _ in 0 .. 8u64 {
         let _ = channel.try_send(control.events, LinkRoom)
     }
@@ -3147,7 +2998,6 @@ fn front_h2_own_target_full_inbox_no_deadlock_or_loss(tasks: Tasks) -> Result[()
     if got_resp != expected_resp {
         return Error("OwnTarget response body mismatch")
     }
-    // Wait briefly so the Place finishes reading all Written receipts before joining.
     host.sleep_until(world.clock, int.saturating_add(host.mono_ns(world.clock), 100000000u64))
     let _ = take cli_w
     let _ = take cli_r

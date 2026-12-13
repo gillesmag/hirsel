@@ -234,11 +234,6 @@ fn sse_law_render(batch: HttpRenderBatch, previous: Bytes) -> HttpRendered {
 fn sse_law_handlers(key: Bytes) -> List[HttpHandlerRoute[()]] {
     let mut handlers: List[HttpHandlerRoute[()]] = list.new()
     if key == app_http_law_query_key() {
-        // A render needs 192 B: a 128 B image, a 32 B event and a 32 B isolate cell.
-        // The one-row Complete reserves 92 B (32 + 60), so it fits at 284 B and refuses at 283 B.
-        // An insert Delta retains the 128 B previous image and reserves 96 B (40 + 56), so it fits at 416 B.
-        // A delete Delta omits the value length and reserves 88 B (32 + 56).
-        // The first of two staged deletes fits at 496 B (128 + 2 * 88 + 192).
         for (
             path,
             allowance,
@@ -646,8 +641,6 @@ fn sse_law_event(mut client: std.http_client.Connection) -> Bytes waits {
     framed
 }
 
-/// The next event without its `id:` line, and that line's value. B-13 ids are checked by
-/// test_l16; the B-9 vectors stay free of them.
 fn sse_law_event_id(mut client: std.http_client.Connection) -> (Bytes, Option[Bytes]) waits {
     let line = sse_law_raw_event(mut client)
     let n = list.len(line)
@@ -885,7 +878,6 @@ fn test_l16(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
     if patch != sse_law_vector(vectors.inserted, inserted) {
         fail("L16 present null rows")
     }
-    // B-13: each batch id is its position, and it moves strictly forward across a commit.
     let last_id = option.unwrap(take patch_id)
     if opening_id != Some(http_law_position(first_version))
         || last_id != http_law_position(inserted)
@@ -894,8 +886,6 @@ fn test_l16(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
         fail("L16 B-13 batch ids are not forward positions")
     }
     std.http_client.close(take first)
-    // B-9: a reconnect with Last-Event-ID still opens with a fresh Complete, whose id is the
-    // position it was read at.
     let mut resumed = sse_law_dial_from(n, c, address, "/events", Some(clone(last_id)), b"token")
     result.unwrap(std.http_client.finish_request(mut resumed, 65536u64))
     let resumed_status = std.http_client.status(std.http_client.head(resumed))
@@ -919,7 +909,6 @@ fn test_l16(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
     }
     sse_law_check_read(n, c, address, sse_law_vector(vectors.empty, removed))
     std.http_client.close(take resumed)
-    // An empty Complete needs the 36-byte Batch and 16-byte Complete headers.
     let (
         reset_addr,
         take reset_stop,
@@ -969,7 +958,6 @@ fn test_l16(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
         take ahead_server,
         take _ahead_server_owner,
     ) = sse_law_start(pub_in, n, c, r, tasks, 65536u64)
-    // B-13: a Last-Event-ID the holder has not reached ends before the head as a Reset.
     let mut ahead = sse_law_dial_from(
         n,
         c,
@@ -1018,7 +1006,6 @@ fn sse_law_pre_head(c: Clock, r: Random, tasks: Tasks, n: Net) waits {
         fail("L16 subscription lost retirement mark")
     }
     if let Error(Closed) = channel.try_receive(mark) {} else {
-        // The response may reach the client just before the owner completes.
         let _ = channel.receive(mark)
     }
     result.unwrap(channel.send(stop, std.clock.deadline_after_ms(host.mono_ns(c), 1000u64)))
@@ -1251,8 +1238,6 @@ fn sse_law_partial_reset(random: Random, tasks: Tasks, empty: String) waits {
             break
         }
     }
-    // The receive queue holds only the start of the Reset before the writer's
-    // unit deadline. The blank line is what dispatches the event.
     if !sse_law_reset_prefix(partial) || host.mono_ns(c) > until {
         let mut problem = string.from("L16 slow Reset bytes: ")
         string.push(mut problem, result.unwrap(string.from_utf8(take partial)))
@@ -1267,8 +1252,6 @@ fn sse_law_partial_reset(random: Random, tasks: Tasks, empty: String) waits {
     let _ = std.task.cancel_join(take ticker)
 }
 
-/// The reader stops with one delta in the writer and `staged` more queued. Two fill the
-/// "/stall" allowance exactly when the first is rendered. Three exceed it.
 fn sse_law_stalled(random: Random, tasks: Tasks, staged: u64) waits {
     let (take world, c) = std.sim.world.new(1u64, 0u64, 0u64)
     let (n, take port) = provide.net(bytes 65536u64)
@@ -1308,7 +1291,6 @@ fn sse_law_stalled(random: Random, tasks: Tasks, staged: u64) waits {
     if sse_law_event(mut client) != b"event: rows\ndata: C1-\n\n" {
         fail("stalled route lost the initial complete")
     }
-    // The chunk carrying this 23 B event exceeds the 24 B receive queue, so its write waits.
     let mut held: List[Row] = list.new()
     list.push(mut held, Row(slot: 1u16, key: b"\x00\x00\x00\x02\x00\x00\x00\x02", value: Some(b"")))
     sse_law_render_rows(events, 2u64, false, take held)
@@ -1374,8 +1356,6 @@ fn sse_law_retire_requests(c: Clock, r: Random, tasks: Tasks, n: Net) waits {
         take server,
         take _server_owner,
     ) = sse_law_start(to, n, c, r, tasks, 65536u64)
-    // Complete two refused one-shot reads with one slot. The second join can
-    // reach PubIn only if the first response gave its read slot back.
     for _ in 0 .. 2u64 {
         let mut read = sse_law_dial(n, c, addr, "/read", false)
         let Join(
@@ -1446,7 +1426,6 @@ fn sse_law_fill_publisher(to: PublisherPost) {
 fn sse_expiry_batch(events: WirePort, version: u64, complete: bool) waits {
     let mut frames = owes_new()
     let index = owe(mut frames, 1u64, version)
-    // A complete is an empty value and no rows; a delta adds its empty occurrence list.
     let payload = if complete {
         b"\x00\x00\x00\x00\x00\x00\x00\x00"
     } else {
@@ -1708,9 +1687,6 @@ fn sse_event_batch(mut client: std.http_client.Connection) -> Bytes waits {
     take line
 }
 
-/// bug: A measured writer can run out of bytes while emitting group punctuation or event ordinals.
-/// oracle: HTTP B-9 requires whole complete and delta groups and preserves equal occurrences
-/// in order. The delta crosses from one-digit ordinals to two digits, and reconnect starts fresh.
 @test
 fn event_managed_sse(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
     let mut db = result

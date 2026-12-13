@@ -1,5 +1,3 @@
-// A Front group on a loopback listener whose Place end the law plays: frames up to
-// `frame` bytes on the link and `scratch` bytes of Front-wide message scratch.
 fn framed_law_sized(n: Net, c: Clock, tasks: Tasks, frame: u64, scratch: u64) -> FramedLaw waits {
     framed_law_on(n, c, tasks, frame, scratch, None)
 }
@@ -64,8 +62,6 @@ fn framed_law(n: Net, c: Clock, tasks: Tasks) -> FramedLaw waits {
     framed_law_sized(n, c, tasks, 4096u64, 4096u64)
 }
 
-// One empty StreamStart with an absent trace and no settled cursors. The
-// greedy caller can overstate the item count in the prefix.
 fn framed_law_call(count: u8) -> Bytes {
     let mut item: Bytes = list.with_capacity(60u64)
     std.codec.put_u32(mut item, 1u32)
@@ -75,9 +71,6 @@ fn framed_law_call(count: u8) -> Bytes {
     take item
 }
 
-// Upgrade one client and switch its session to the Front's decoder with messages
-// up to `maximum` bytes. The 101 is on the client's socket before Framed, as the
-// Place's listener orders them.
 fn framed_law_open(mut law: FramedLaw, n: Net, maximum: u64) -> (u64, ReadHalf, WriteHalf) waits {
     let address = law.address
     framed_law_open_at(mut law, n, maximum, address, false, std.wsock.DEFAULT_ASSEMBLY_MS)
@@ -134,8 +127,6 @@ fn framed_law_client(mut law: FramedLaw, n: Net) -> (u64, ReadHalf, WriteHalf) w
     framed_law_open(mut law, n, 1024u64)
 }
 
-// The Place's view until `session` has published `count` messages: the
-// sessions it was told closed, with their causes.
 fn row_law_messages(mut law: FramedLaw, session: u64, count: u64) -> List[(u64, FrontCause)] waits {
     let mut closed: List[(u64, FrontCause)] = list.new()
     let mut seen = 0u64
@@ -172,10 +163,6 @@ fn row_law_told(closed: List[(u64, FrontCause)], session: u64) -> bool {
     false
 }
 
-// The Front's Place-link backlog for one connection is a ring of exactly 4 + 2 = 6 slots
-// (`front_outbound_slots`), no power of two. Hand-derived: 1..4 in, 1 and 2 out, 5..8 in
-// wraps the ring full and 9 is refused; 3 out and pushed back at the front, then a drain
-// reads 3..8. A SessionsCut rides inline, so popping it leaves the boxed count alone.
 @test
 fn front_place_backlog_wraps_at_its_bound() -> Result[(), String] {
     let mut b = front_backlog(1u64)
@@ -217,11 +204,6 @@ fn front_place_backlog_wraps_at_its_bound() -> Result[(), String] {
     Ok(())
 }
 
-// RUNNER-SPEC §3 (Network sessions): beyond transport credit the Front holds one
-// max_frame of backlog per session, item overhead included, and closes the
-// session that overflows it with 1013. A session within its backlog keeps it and
-// publishes all of it once credited. Messages of 8 bytes cost 40 against
-// 1024 + 32: 20 fit, 64 overflow.
 @test
 fn front_backlog_overflow_closes_its_session_alone(
     n: Net,
@@ -267,8 +249,6 @@ fn front_backlog_overflow_closes_its_session_alone(
     Ok(())
 }
 
-// A masked frame of a `total`-byte message whose first `sent` payload bytes are the
-// tag and filler: the header the decoder judges a message by, and a prefix of it.
 fn row_law_large(total: u64, sent: u64) -> Bytes {
     let mut frame: Bytes = list.with_capacity(8u64 + sent)
     list.append(mut frame, b"\x82\xfe")
@@ -289,10 +269,6 @@ fn row_law_fill(count: u64) -> Bytes {
     take fill
 }
 
-// RUNNER-SPEC §3 (Network sessions): a non-Call message larger than the 8,192-byte
-// receive loan needs a session maximum of Front-wide scratch. With scratch for one,
-// a second session that starts such a message while the first holds it is closed
-// with 1013; the first completes and publishes, and its scratch then serves a third.
 @test
 fn front_scratch_exhaustion_closes_the_session_that_needs_it(
     n: Net,
@@ -343,9 +319,6 @@ fn row_law_receive_until(mut law: FramedLaw, until: Until) -> Option[FrontIn] wa
     decode_front_input(list.slice(raw, 4u64, list.len(raw)))
 }
 
-// A Place may hand off the public prefix before deciding an Event's suffix.
-// While the decision is pending, the Front can end the stream but cannot put
-// a Close frame on it. Check the real peer after the prefix receipt.
 @test
 fn front_close_preserves_frame_boundary(
     n: Net,
@@ -448,8 +421,6 @@ fn row_law_guard_case(
         Some(front) => front.address,
         None => law.address,
     }
-    // An exchange on the serving Front establishes its registration before the
-    // guarded client opens through the other Front.
     let (other, take other_input, _other_output) = framed_law_client(mut law, network)
     let (
         session,
@@ -468,8 +439,6 @@ fn row_law_guard_case(
     let until = At(watchdog, std.clock.deadline_after_ms(host.mono_ns(watchdog), 5000u64))
     let mut filler: Bytes = list.new()
     if revoke {
-        // Fill the client pipe with one complete public frame. The guarded frame
-        // cannot send even its header until this frame is read.
         list.append(mut filler, b"\x82\x7e\x0f\xfc")
         list.fill(mut filler, EVENT_PIPE - 4u64, 0u8)
         framed_law_send(
@@ -577,13 +546,8 @@ fn front_guard_checks_blocked_writes_and_unanswered_probes(
     row_law_guard_case(clock, tasks, false, true)
 }
 
-// How the authority reader treats the probe that ends a watched session.
 type WatchEnd = InboxFull | NoAnswer | Denied | DeniedMidFrame
 
-// One guarded unit for `session`. The Front's GuardProbe goes to the Place's own
-// `answer_wire_front_probe`, whose `std.stream_watch` verdict is relayed back as the
-// Place relays it. The law plays the authority reader: `answer` is its reply, `None`
-// for none; with `full` its inbox is full before the probe is asked.
 fn row_law_watch_unit(
     mut law: FramedLaw,
     session: u64,
@@ -640,7 +604,6 @@ fn row_law_watch_unit(
                 let _ = channel.send(reply, allowed)
             },
             None => {
-                // Held, not dropped: only the 100 ms bound can end this probe.
                 list.push(mut held, take probe)
                 if core.clock.idle(mut watch_time) != Some(100000000u64) {
                     return Error("the verdict did not wait 100 ms for its answer")
@@ -662,8 +625,6 @@ fn row_law_watch_unit(
     Ok(())
 }
 
-// What the client holds: complete data frames, the Close code after them, and
-// how many bytes follow the last complete frame.
 fn row_law_watch_frames(got: Bytes) -> (u64, Option[u16], u64) {
     let mut at = 0u64
     let mut frames = 0u64
@@ -687,8 +648,6 @@ fn row_law_watch_frames(got: Bytes) -> (u64, Option[u16], u64) {
 }
 
 fn row_law_watch_case(watchdog: Clock, tasks: Tasks, end: WatchEnd) -> Result[(), String] waits {
-    // The Front's clock never moves, so its own 100 ms probe deadline never fires:
-    // every close below is the `std.stream_watch` verdict's.
     let (clock, take front_hand) = provide.clock(0u64, 0u64)
     let (watch, take watch_hand) = provide.clock(0u64, 0u64)
     let mut watch_time = take watch_hand
@@ -707,7 +666,6 @@ fn row_law_watch_case(watchdog: Clock, tasks: Tasks, end: WatchEnd) -> Result[()
         service,
         requests,
     ): (Sender[std.stream_watch.Probe], Receiver[std.stream_watch.Probe]) = channel.new(1u64)
-    // Two frames under Live verdicts; DeniedMidFrame also begins a third.
     let mut live = 0u64
     while live < 2u64 {
         row_law_watch_unit(
@@ -779,9 +737,7 @@ fn row_law_watch_case(watchdog: Clock, tasks: Tasks, end: WatchEnd) -> Result[()
         tasks,
         until,
     )?
-    // Read now so the Front can end the socket; judged after the client's count.
     let reaction = row_law_receive_until(mut law, until)
-    // Later units and a late Live answer must not reopen the session.
     framed_law_send(
         mut law,
         Unit(
@@ -815,7 +771,6 @@ fn row_law_watch_case(watchdog: Clock, tasks: Tasks, end: WatchEnd) -> Result[()
         return Error("the client holds \(frames) data frames, not the 2 Live verdicts allowed")
     }
     if mid {
-        // No Close can follow a partial frame: the transport ends after the prefix.
         if option.is_some(close) || rest != 4u64 {
             return Error("revocation inside a frame wrote past the frame prefix")
         }
@@ -829,7 +784,6 @@ fn row_law_watch_case(watchdog: Clock, tasks: Tasks, end: WatchEnd) -> Result[()
             return Error("the session did not end in its binding Close alone")
         }
     }
-    // The Place is told the session ended, with the verdict's cause.
     let Some(Closed(id, cause)) = reaction else {
         return Error("the Front did not report the session's end")
     }
@@ -851,11 +805,6 @@ fn row_law_watch_case(watchdog: Clock, tasks: Tasks, end: WatchEnd) -> Result[()
     Ok(())
 }
 
-// RUNNER-SPEC §3 "Watched binding", "Fail closed" and "Private writes": the Front
-// writes a guarded unit only on a Live `std.stream_watch` verdict. A full reader
-// inbox and a probe unanswered for 100 ms close 4401, a denial closes 4402, and a
-// denial inside a frame ends the transport after its prefix. The oracle is the
-// client's count of data frames: it stops at the first verdict that is not Live.
 @test
 fn front_watch_verdict_freezes_delivered_frames(
     clock: Clock,
@@ -911,7 +860,6 @@ fn local_write_law_got(inbox: Inbox[Bytes], until: Until, expected: Bytes) -> bo
     }
 }
 
-// A blocked writer wakes on inbox room while the Front's clock stands still.
 @test
 fn front_local_write_resumes_on_room(watchdog: Clock, tasks: Tasks) -> Result[(), String] waits {
     let (clock, take time) = provide.clock(0u64, 0u64)
@@ -1034,8 +982,6 @@ fn local_guard_receive_until(input: FrontInput, until: Until) -> Option[FrontIn]
     decode_front_input(list.slice(raw, 4u64, list.len(raw)))
 }
 
-// A blocked guarded local write re-probes at 100 ms and, when revoked, discards the
-// uncommitted private frame and delivers the exact 4402 Close frame once room frees.
 @test
 fn front_local_guard_revokes_blocked_write_with_4402(
     watchdog: Clock,
@@ -1108,8 +1054,6 @@ fn front_local_guard_revokes_blocked_write_with_4402(
         let raw = option.unwrap(encode_front_output(take msg))
         assert(write_front_frame(mut link, raw, 4096u64))
     }
-    // Fill the 1-slot local inbox with a public frame so the guarded write blocks without
-    // committing any private bytes.
     send_out(
         mut to,
         Unit(
@@ -1137,7 +1081,6 @@ fn front_local_guard_revokes_blocked_write_with_4402(
     if core.clock.idle(mut time) != Some(100000000u64) {
         return Error("Front did not wait for a guard verdict before writing locally")
     }
-    // Sibling local session still delivers while the guarded session awaits its verdict.
     send_out(
         mut to,
         Unit(
@@ -1154,8 +1097,6 @@ fn front_local_guard_revokes_blocked_write_with_4402(
         return Error("sibling local session did not receive its frame")
     }
     send_out(mut to, GuardReply(slow_session, Some(true)))
-    // Sending a second sibling frame on the same FIFO link guarantees GuardReply has been
-    // processed and slow has attempted its send, hit Full, and parked at the 100 ms re-probe.
     send_out(
         mut to,
         Unit(
@@ -1181,8 +1122,6 @@ fn front_local_guard_revokes_blocked_write_with_4402(
         return Error("Front did not report BindingRevoked for the blocked local write")
     }
     assert(closed_id == slow_session)
-    // Drain the public frame to free room; the Front must write exact Close 4402 next,
-    // with zero private bytes.
     if !local_write_law_got(slow, until, b"\x82\x04pub1") {
         return Error("Front lost or altered the public local frame")
     }
@@ -1310,10 +1249,6 @@ fn front_framed_provided_net_releases_open_reader(
     Ok(())
 }
 
-// Shared H1 reader law: exhausting read credit on one H1 connection pauses that
-// member at credit = 0 without closing it while a sibling connection on the same
-// FrontGroup progresses through pipelined/keep-alive requests, and refilling credit
-// resumes the paused member's remaining body bytes in exact stream order.
 @test
 fn front_h1_shared_credit_pauses_and_resumes_in_order(
     n: Net,
@@ -1359,7 +1294,6 @@ fn front_h1_shared_credit_pauses_and_resumes_in_order(
     list.push(mut published, ("GET", "/ping"))
     framed_law_send(mut law, Routes(take published))
     let until = At(c, std.clock.deadline_after_ms(host.mono_ns(c), 5000u64))
-    // Client A sends a 2048-byte deterministic body.
     let body_len = 2048u64
     let mut body: Bytes = list.with_capacity(body_len)
     for i in 0 .. body_len {
@@ -1377,7 +1311,6 @@ fn front_h1_shared_credit_pauses_and_resumes_in_order(
     let Some(Open(session: session_a, ..)) = row_law_receive_until(mut law, until) else {
         return Error("client A did not open")
     }
-    // Grant only head + first 64 bytes of body, then leave session A at credit = 0.
     let first_chunk = 64u64
     framed_law_send(mut law, Credit(session_a, list.len(head_a) + first_chunk))
     let mut seen_a: Bytes = list.with_capacity(list.len(head_a) + body_len)
@@ -1393,8 +1326,6 @@ fn front_h1_shared_credit_pauses_and_resumes_in_order(
     if list.len(seen_a) != list.len(head_a) + first_chunk {
         return Error("client A exceeded its granted credit")
     }
-    // While client A is paused at credit = 0 with 1984 unread bytes on its socket,
-    // client B completes two keep-alive requests on the same shared FrontGroup.
     let client_b = host.connect(n, address, until) ?=> |_| "client B could not connect"
     let (take b_read, take b_write) = net.split(take client_b)
     let mut b_reader = take b_read
@@ -1434,7 +1365,6 @@ fn front_h1_shared_credit_pauses_and_resumes_in_order(
         }
         framed_law_send(mut law, Reusable(session_b))
     }
-    // Refill client A's credit in staggered steps and assert exact byte-for-byte order.
     let grants = [128u64, 512u64, 1344u64]
     for grant in grants {
         let target = list.len(seen_a) + grant
@@ -1478,10 +1408,6 @@ fn front_h1_shared_credit_pauses_and_resumes_in_order(
     Ok(())
 }
 
-// RUNNER-SPEC §2 (H3 S4 throughput) and RunnerGate.tla: the Front holds gated outbound
-// units until the generation's cumulative durable watermark covers their dependency,
-// releases them in order, ignores retired-route notices and rows, and discards any
-// staged units above the acknowledged prefix when the Place disconnects.
 @test
 fn front_watermark_gate_orders_and_discards(
     n: Net,
@@ -1497,14 +1423,11 @@ fn front_watermark_gate_orders_and_discards(
     let msg1 = b"\x82\x02m1"
     let msg2 = b"\x82\x02m2"
     let msg3 = b"\x82\x02m3"
-    // Stage three units at dependencies 2, 3 and 5 before any watermark reaches 2.
     framed_law_send(mut law, GatedUnit(1u64, s1, 2u64, rel, clone(msg1)))
     framed_law_send(mut law, GatedUnit(1u64, s2, 3u64, rel, clone(msg2)))
     framed_law_send(mut law, GatedUnit(1u64, s1, 5u64, rel, clone(msg3)))
-    // Retired-route watermark and row (wrong generation 99) must be ignored.
     framed_law_send(mut law, Watermark(99u64, 100u64))
     framed_law_send(mut law, GatedUnit(99u64, s2, 0u64, rel, b"\x82\x02no"))
-    // Watermark 1 covers nothing yet.
     framed_law_send(mut law, Watermark(1u64, 1u64))
     let short_wait = At(c, std.clock.deadline_after_ms(host.mono_ns(c), 40u64))
     let mut probe: Bytes = list.with_capacity(4u64)
@@ -1512,7 +1435,6 @@ fn front_watermark_gate_orders_and_discards(
         Error(TimedOut) => (),
         _ => return Error("gated unit left before watermark covered its dependency"),
     }
-    // Watermark 3 releases dep 2 (s1) and dep 3 (s2) in order while holding dep 5 (s1).
     let until = At(c, std.clock.deadline_after_ms(host.mono_ns(c), 5000u64))
     framed_law_send(mut law, Watermark(1u64, 3u64))
     let Some(Sent(first_sent)) = row_law_receive_until(mut law, until) else {
@@ -1532,14 +1454,12 @@ fn front_watermark_gate_orders_and_discards(
     if !read_exact(mut r2, mut got2, 4u64, until) || got2 != msg2 {
         return Error("s2 did not receive dep 3 unit")
     }
-    // Dep 5 must still be held.
     let hold_wait = At(c, std.clock.deadline_after_ms(host.mono_ns(c), 40u64))
     list.clear(mut probe)
     match host.recv_bounded(mut r1, mut probe, 4u64, hold_wait) {
         Error(TimedOut) => (),
         _ => return Error("dep 5 unit left before watermark 5"),
     }
-    // Disconnect the Place (failed write): dep 5 must be discarded without reaching r1.
     let FramedLaw(input: take link_in, output: take link_out, group: take running, ..) = take law
     drop(take link_out)
     drop(take link_in)
@@ -1553,8 +1473,6 @@ fn front_watermark_gate_orders_and_discards(
     Ok(())
 }
 
-// The private link's old payload cannot create a framed row. The oracle fixes
-// its exact tag, widths and order independently of the link codec.
 @test
 fn front_assembly_wire_layout() -> Result[(), ()] {
     let old =
@@ -1669,7 +1587,6 @@ fn front_assembly_orders_and_cancels(watchdog: Clock, tasks: Tasks) -> Result[()
     assert(read_exact(mut renew_reader, mut drain, 4u64, until))
     assert(drain == b"\x88\x02\x03\xe9")
     list.clear(mut drain)
-    // The peers stay silent through their respective 1000 ms close waits.
     core.clock.advance_to(mut time, 1010000000u64)
     assert(result.unwrap(host.recv_bounded(mut short_reader, mut drain, 4u64, until)) == 0u64)
     core.clock.advance_to(mut time, 1019999999u64)
@@ -1757,7 +1674,6 @@ fn front_assembly_local_storage(watchdog: Clock, tasks: Tasks) -> Result[(), Str
         assert(id == cycling)
         let last = framed_law_frame(128u8, b"b")
         if cycle == 0u64 {
-            // Split the continuation header and mask across transport loans.
             for (lo, hi) in [(0u64, 2u64), (2u64, 6u64), (6u64, 7u64)] {
                 let piece: Bytes = clone(list.slice(last, lo, hi))
                 result.unwrap(conn.send(sending, take piece))
@@ -1826,7 +1742,6 @@ fn front_assembly_place_resolution() -> Result[(), ()] {
     Ok(())
 }
 
-// The client's Hello. The Front refuses a Call that arrives before it, so grant laws open with one.
 fn framed_law_hello(mut law: FramedLaw, session: u64, mut writer: WriteHalf) waits {
     result
         .unwrap(host.send_pair(

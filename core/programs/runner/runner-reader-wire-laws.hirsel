@@ -1,5 +1,3 @@
-// Drive Runner's listener and Wire owner against the reader publisher while the test
-// controls holder cuts. This clock sample is the holder's state at session open.
 fn omission_law_serve(
     take job: (Listener, Tasks, Clock, Random, PublisherPost, WireConfig, StreamTime),
 ) -> () waits {
@@ -160,8 +158,6 @@ fn test_reader_omission_fences_cached_content(
         || rows[0u64].value != Some(b"\x29\x00\x00\x00\x00\x00\x00\x00") {
         fail("omission: initial image did not contain the committed fixture row")
     }
-    // The reader has no connected hold carrier or hint here. Hold its old base in
-    // memory, cut at the same branch version, then hit the warmed query again.
     for _ in 0 .. 2u64 {
         let cut = result.unwrap(store.checkpoint(mut db))
         result.unwrap(store.durable(mut db, cut))
@@ -366,7 +362,6 @@ fn test_reader_hint(
             "B3: reader version \(delivered.version) after hint, \(before.version) before, holder release \(first_durable)",
         )
     }
-    // The holder still emits the next hint. With the reader's Front withdrawn it has no recipient.
     drop(take reader)
     finish_front_sessions(take reader_tasks)
     let _ = result.unwrap(task.join(take reader_group))

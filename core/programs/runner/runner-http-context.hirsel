@@ -1,4 +1,3 @@
-/// Request-scoped authority for an application-defined managed HTTP handler.
 pub opaque scoped type Ctx {
     caller: View[Caller],
     random: Random,
@@ -16,12 +15,6 @@ pub opaque scoped type Ctx {
     ) -> Result[std.http.Outcome, std.http.HandlerError] waits,
 }
 
-/// Handler callback for a managed HTTP route.
-/// - `Scoped`: receives only the request-scoped `Ctx` (attenuated to the route's declared entries
-///   and Place `Random`; cannot access `PlaceHttp.app` or host capabilities).
-/// - `WithApp`: explicitly opts in to also receive a read-only view of `PlaceHttp.app`'s
-///   per-connection state `A` (carrying caller-supplied host capabilities such as `Net` or
-///   `Secret`) alongside `Ctx`.
 pub type HttpHandler[
     A: send,
 ]: shareable + send =
@@ -42,12 +35,8 @@ pub type HttpHandler[
             A,
         ) -> Result[std.http.Outcome, std.http.HandlerError] waits,
     )
-    /// Set only by `managed_service_route`: `WithApp` and the route's own service transaction,
-    /// under the policy it was registered with.
     | WithService(ServiceBinding[A])
 
-/// Registers a handler with explicit entry keys and request bounds.
-/// Reads name Query entries. Subscriptions can also name Event entries.
 pub type HttpHandlerRoute[A: send]: shareable + send {
     method: String,
     path: String,
@@ -56,7 +45,6 @@ pub type HttpHandlerRoute[A: send]: shareable + send {
     reads: List[Bytes],
     subscriptions: List[Bytes],
     renderer: Option[HttpRenderer],
-    /// Additional reservation for an application-owned stream returned by this handler.
     stream_bytes: Option[u64],
     arg_max: u64,
     body_max: Option[u64],
@@ -75,7 +63,6 @@ pub fn context_caller(context: Ctx) -> Caller {
     clone(context.caller)
 }
 
-/// Returns the Place's `Random` capability for per-request entropy without a Store write.
 pub fn context_random(context: Ctx) -> Random noalloc {
     context.random
 }
@@ -211,7 +198,6 @@ fn add_http_handler[A: send](
     entry.steps = route.steps
     entry.stream_bytes = route.stream_bytes
     if list.len(route.subscriptions) != 0u64 {
-        // A rendered subscription also reserves its renderer's allowance.
         entry
             .stream_bytes = Some(int.saturating_add(
             order.max(

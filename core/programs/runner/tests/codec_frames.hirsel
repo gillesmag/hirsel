@@ -1,4 +1,3 @@
-// Protocol codec laws. std_native.py runs this second corpus root in runner@1.
 fn raw(s: String) -> Bytes {
     let input = string.as_bytes(s)
     let mut out: Bytes = list.new()
@@ -39,8 +38,6 @@ pub fn ts_frame_schema(out: Stdout) -> Result[(), Exit] waits {
     }
 }
 
-// The Describe document codec_frames.mjs binds: the Runner's own encoder over toggle (a
-// fingerprint above 2^53), a rows query, a recovered transaction, an events query and a feed.
 type Reply: codec {
     n: u64
 }
@@ -184,7 +181,6 @@ pub fn ts_frame_describe(out: Stdout) -> Result[(), Exit] waits {
     let mut bindings: List[runner.HttpDescribe] = list.new()
     list.push(mut bindings, subscribed("events", "/events", events))
     list.push(mut bindings, subscribed("feed", "/feed", feed))
-    // A Stream binding of the Transact entry: the client law's own writes.
     let commit_key = runner.entry_key(
         view commit.described.identity,
         commit.args_fp,

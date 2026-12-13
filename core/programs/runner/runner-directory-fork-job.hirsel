@@ -1,5 +1,3 @@
-// The launcher opens the capture read-only. For planning the writable directory is
-// private scratch. For founding and recovery it is the exclusive destination.
 pub type DirectoryForkStep: codec + send =
     SelectFork(store.StoreId, places.ForkAt, Inline[u8, 16])
     | FoundFork(store.ForkRestorePlan)
@@ -45,9 +43,6 @@ fn directory_fork_refusal(take e: store.DeployError) -> places.ForkRefused {
     }
 }
 
-// `capture` is the attempt of the capture the planner reads: a Directory fork's fresh
-// backup capture, or zeros for a Place source, whose boundaries name no capture. A `Cut`
-// of a backup boundary resolves only inside the capture that holds that boundary.
 fn main_restore_target(at: places.ForkAt, capture: Inline[u8, 16]) -> store.RestoreTarget {
     match at {
         Latest => Latest,
@@ -80,7 +75,6 @@ fn selected_fork_point(
     }
     let point = match take resolution {
         RestorePresent(take p) => take p,
-        // A named cut whose boundary the source no longer holds is a missing source.
         NoData | BelowFloor(_) if exact => return Error(SourceMissing),
         Past(_) => return Error(Target(Past)),
         Future(_) => return Error(Target(Future)),
@@ -93,9 +87,6 @@ fn selected_fork_point(
     Ok(take point)
 }
 
-/// The founder check (G-124 §1.2): the cut a resolved point names, with its root
-/// recomputed from the point's boundary and verified base manifest. A `Cut` selector
-/// founds only when every byte of that cut, root included, equals the one it named.
 pub fn fork_point_cut(
     at: places.ForkAt,
     point: store.RestorePoint,

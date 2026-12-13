@@ -1,17 +1,3 @@
-// The client conformance corpus (CLIENT-SPEC §7): real Runner scenarios under std.sim.world,
-// recorded as the canonical manifest tests/client-corpus.json. Every clock reading, random
-// byte and socket comes from the seed, so the transcript is a function of this file.
-//
-// Expected values never come from a client:
-// - A Cut is the rows a subscription's query selects from the fixture's Store at the unit's
-//   version, for the caller's range. Its digest is SHA-256 over each row in key order as
-//   u32 big-endian length and bytes of the key, then of the value. The oracle reads the rows
-//   with a Store reader from a snapshot at that version.
-// - A Fate for `write(k)` is Returned(Ok(v)) where v is the lowest Store version holding k.
-//   The other outcomes are the refusals RUNNER-SPEC §2.1 names for the scripted request.
-// The oracle keeps its own image per subscription from Runner's frames and requires it to
-// equal the Store's rows at every content unit, so a frame that disagrees with the Store
-// fails here before it reaches a manifest.
 const CORPUS_SEED: u64 = 3799u64
 
 const CORPUS_WALL_MS: u64 = 1369353600000u64
@@ -72,8 +58,6 @@ fn corpus_install(mut db: store.Db) -> Result[Hd, store.Error] waits {
     Ok(take handles)
 }
 
-// One place on a fresh memory Store under the seeded world: place_head on this task and the
-// case's driver as a task holding a Store reader and the branch head.
 fn corpus_served(
     tasks: Tasks,
     f: fn(take Corpus) -> String waits,
@@ -175,7 +159,6 @@ fn corpus_add_field(mut s: std.sha256.Sha256, b: Bytes) {
     std.sha256.add(mut s, b, 0u64, n)
 }
 
-// "data"'s row key on the wire: table id 1 as u32 big-endian, then the u64 key big-endian.
 fn corpus_wire_key(k: u64) -> Bytes {
     let mut out: Bytes = list.new()
     for x in [0u8, 0u8, 0u8, 1u8] {
@@ -203,7 +186,6 @@ fn corpus_tape_new() -> Tape {
     )
 }
 
-// Record the Store's head when it moved past the last recorded version.
 fn corpus_observe(mut t: Tape, c: Corpus) {
     let now = latest.read(c.head)
     let n = list.len(t.snaps)
@@ -221,7 +203,6 @@ fn corpus_snapshot_at(t: Tape, version: u64) -> u64 {
     fail("corpus: the oracle holds no Store snapshot at a delivered version")
 }
 
-// The Store's rows for keys low to 1,000 at snapshot i, hashed as a Cut.
 fn corpus_store_cut(t: Tape, c: Corpus, i: u64, low: u64) -> (u64, String) waits {
     let mut hash = std.sha256.start()
     let mut count = 0u64
@@ -250,7 +231,6 @@ fn corpus_image_cut(image: List[(Bytes, Bytes)]) -> String {
     corpus_digest_hex(hash)
 }
 
-// The lowest recorded Store version whose "data" holds k.
 fn corpus_written_at(t: Tape, c: Corpus, k: u64) -> u64 waits {
     for i in 0 .. list.len(t.snaps) {
         if let Some(_) = result.unwrap(store.get(c.rows, t.snaps[i], c.data, k)) {
@@ -316,8 +296,6 @@ fn corpus_open(mut t: Tape, take name: String, take cn: Conn) -> CorpusPeer {
     CorpusPeer(name: take name, cn: take cn, subs: list.new(), version: 0u64)
 }
 
-// The transport ends under the client: every instance and unsettled send of the session is
-// gone with it.
 fn corpus_lose(mut t: Tape, take p: CorpusPeer) -> () waits {
     let CorpusPeer(name: take name, cn: take cn, ..) = take p
     let mut line = string.from("{\"peer\":\"")
@@ -449,7 +427,6 @@ fn corpus_has(xs: List[u32], x: u32) -> bool {
     false
 }
 
-// Check the frame's reply rows against the oracle and append them as Fates.
 fn corpus_fates(mut t: Tape, c: Corpus, outcomes: List[runner.Done], mut line: String) -> () waits {
     string.push(mut line, ",\"fates\":[")
     let mut first = true
@@ -487,8 +464,6 @@ fn corpus_fates(mut t: Tape, c: Corpus, outcomes: List[runner.Done], mut line: S
     string.push(mut line, "]")
 }
 
-// Take the peer's next frame as one publication unit and record what the Store says the
-// client must hold after it.
 fn corpus_down(mut t: Tape, c: Corpus, mut p: CorpusPeer) -> runner.Frame waits {
     let f = corpus_next(p)
     corpus_deliver(mut t, c, mut p, take f)
@@ -632,8 +607,6 @@ fn corpus_batch_shape(
     }
 }
 
-// Bug: a client that exposes a reply before the content of the same update, drops an
-// outcome-only update, keeps a row after Unsubscribe, or lets a refused Subscribe publish.
 fn case_ordered_units(mut t: Tape, c: Corpus) -> () waits {
     let mut a = corpus_peer(c, mut t, string.from("a"))
     corpus_call(mut t, c, a, 0u64, 0u64, k_write(), u64_arg(10u64), Wrote(10u64))
@@ -679,16 +652,12 @@ fn case_ordered_units(mut t: Tape, c: Corpus) -> () waits {
     )
 }
 
-// Whether the peer's image of one handle equals the Store at the peer's last frame version.
 fn corpus_agrees(t: Tape, c: Corpus, p: CorpusPeer, id: u32) -> bool waits {
     let i = option.unwrap(corpus_sub_slot(p, id))
     let (_, digest) = corpus_store_cut(t, c, corpus_snapshot_at(t, p.version), p.subs[i].low)
     corpus_image_cut(p.subs[i].image) == digest
 }
 
-// Bug: a client that requires each unit's version to exceed the last, or that folds units
-// of one version into one publication. Refusals the session decides arrive as reply-only
-// units at the version the session already holds, between updates that carry content.
 fn case_equal_versions(mut t: Tape, c: Corpus) -> () waits {
     let mut a = corpus_peer(c, mut t, string.from("a"))
     let mut b = corpus_peer(c, mut t, string.from("b"))
@@ -750,8 +719,6 @@ fn case_equal_versions(mut t: Tape, c: Corpus) -> () waits {
     )
 }
 
-// Bug: a client that keeps an image across a Reset. A reader that stops taking frames makes
-// Runner's writer drop content, and Runner then resets the session.
 fn case_stalled_reset(mut t: Tape, c: Corpus) -> () waits {
     let mut a = corpus_peer(c, mut t, string.from("a"))
     let mut b = corpus_peer(c, mut t, string.from("b"))
@@ -776,8 +743,6 @@ fn case_stalled_reset(mut t: Tape, c: Corpus) -> () waits {
         }
     }
     want(deltas > 0u64 && deltas < 300u64, "stalled: the Reset replaces updates Runner dropped")
-    // Hold the outstanding reply at the transport while the client resubscribes.
-    // The publisher has then released the write before it computes the repair image.
     let held_reply: Option[runner.Frame] = if list.len(t.owed) == 0u64 {
         None
     } else {
@@ -806,8 +771,6 @@ fn case_stalled_reset(mut t: Tape, c: Corpus) -> () waits {
     )
 }
 
-// Bug: a client that reuses a stored position for new arguments, burns a position Runner
-// refused, or reads a stored reply's frame version as its commit version.
 fn case_positions(mut t: Tape, c: Corpus) -> () waits {
     let mut a = corpus_peer(c, mut t, string.from("a"))
     corpus_call(mut t, c, a, 20u64, 0u64, k_write(), u64_arg(500u64), Wrote(500u64))
@@ -864,9 +827,6 @@ fn case_positions(mut t: Tape, c: Corpus) -> () waits {
     )
 }
 
-// Give the head one request, then two in a single group after the peer receives
-// the first reply. G1 coalesces releases already in the inbox, so socket writes
-// alone cannot choose which commit versions the client will see together.
 fn corpus_adjacent_head(
     take job: (Sender[runner.HeadInput], Receiver[runner.HeadInput], Receiver[()]),
 ) -> () waits {
@@ -907,10 +867,6 @@ fn corpus_adjacent_head(
     }
 }
 
-// Bug: a client that settles neighbouring replies together and then reports one delivery
-// version for all of them, spends one durable write per reply, or reads a frame's version
-// as the commit version of each reply in it. Three writes sent together are the only
-// commits, so the Store's versions before and after name each one.
 fn case_adjacent_replies(mut t: Tape, c: Corpus) -> () waits {
     let (to, inbox) = calls_inbox()
     let (first_read, received): (Sender[()], Receiver[()]) = channel.new(1u64)
@@ -966,9 +922,6 @@ fn case_adjacent_replies(mut t: Tape, c: Corpus) -> () waits {
     )
 }
 
-// Bug: a client that waits for content after a successful reply, or keeps a handle Runner
-// ended. An update too large for the session's allowance delivers its reply alone and ends
-// the handle with a typed refusal. The next instance starts from a complete image.
 fn case_oversize(mut t: Tape, c: Corpus) -> () waits {
     let mut a = corpus_peer(c, mut t, string.from("a"))
     corpus_subscribe_as(mut t, mut a, 1u32, k_everything(), Some(0u64))

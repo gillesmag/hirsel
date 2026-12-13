@@ -1,8 +1,3 @@
-// G-96 #9 (9424 §11.3, A4d ruling 1): the accepted writable serving open ends a restored Store's
-// foreign Hub registry whatever classes the launch carries. Both laws restore a Hub Store whose
-// registry another StoreId minted, holding more children than one wipe batch, among them
-// `Pending` and `Failed` fork intents, then serve it with zero approved classes.
-
 fn registry_open_schema(mut d: store.Declare) -> Result[store.Table[u64, u64], store.Error] {
     let def = store.declare_table_with(
         mut d,
@@ -34,8 +29,6 @@ fn registry_open_operate(take job: RegistryOpenOperate) -> Result[Ended, StartEr
     operate(take cfg, take stop, status, Some(take watch))
 }
 
-// Serves `dir` under `fields` through `operate`: answers PlaceOpened with HostStoreAccepted,
-// waits until the Place is Ready, and stops it.
 fn registry_open_serve(
     d: Dir,
     dir: Dir,
@@ -197,10 +190,6 @@ fn registry_open_bytes(n: u64, fill: u8) -> Bytes {
     take out
 }
 
-// Serves a fresh Hub Store with one approved class, then rewrites its registry as if it were
-// restored from another node: the class record names another StoreId and the class holds
-// `children` children, with Live, Pending and Failed records and a separate pending withdrawal.
-// Returns the Store's activation.
 fn registry_open_restored(
     d: Dir,
     dir: Dir,
@@ -297,7 +286,6 @@ fn registry_open_restored(
     Ok(activation)
 }
 
-// (class records, child rows) of the Store at `dir`.
 fn registry_open_rows(dir: Dir, c: Clock, r: Random, tasks: Tasks) -> (u64, u64) waits {
     let db = result.unwrap(store.open(tasks, dir, c, r, triggers.law_options()))
     let (classes, children) = result.unwrap(place_registry(db))
@@ -332,9 +320,6 @@ fn registry_open_rows(dir: Dir, c: Clock, r: Random, tasks: Tasks) -> (u64, u64)
     counts
 }
 
-// A restored Hub Store served with zero approved classes has an empty registry once its
-// serving open is accepted: no foreign class record or child (parent key, fork intent or
-// pending withdrawal) is left to answer or resume.
 @test
 fn restored_registry_ends_with_zero_classes(
     d: Dir,
@@ -369,9 +354,6 @@ fn restored_registry_ends_with_zero_classes(
     Ok(())
 }
 
-// The same restored registry, its wipe interrupted after its first batch: the foreign class
-// record still marks the remainder foreign, and the next accepted open with zero approved
-// classes finishes the wipe.
 @test
 fn interrupted_registry_wipe_resumes_with_zero_classes(
     d: Dir,

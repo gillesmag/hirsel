@@ -1,6 +1,3 @@
-// One entry of `FrontGroup.outbound`. Every report a group owes per socket, and its
-// batches, sit inline; a session announcement or a reader hold is boxed, so a slot holds at
-// most a 48-byte payload and not a whole `FrontIn`.
 type FrontOwed =
     OwedChunk(List[(u64, u64)], Bytes)
     | OwedMessages(List[(u64, u64)], Bytes)
@@ -16,9 +13,6 @@ type FrontOwed =
     | OwedWriteLegOpened(u64, Option[u64])
     | OwedBoxed(Box[FrontIn])
 
-// A deque of exactly `slots` entries, allocated on the first refusal and reused for later
-// bursts within the group. Its storage is charged by `front_outbound_bytes`. At
-// most `boxed_max` entries are boxed (`front_announce_room`).
 type FrontBacklog {
     ring: Deque[FrontOwed],
     boxed: u64,
@@ -72,17 +66,12 @@ fn front_backlogged(group: FrontGroup) -> bool noalloc {
     deque.len(group.outbound.ring) > 0u64
 }
 
-// Whether the group may announce one more session to its Place. A backlog holds at most
-// an opening window of announcements; past that a new session is refused as one past
-// `sockets_max` is, and the group lives on.
 fn front_announce_room(group: FrontGroup) -> bool noalloc {
     let queued = deque.len(group.outbound.ring)
     queued == 0u64
         || (group.outbound.boxed < group.outbound.boxed_max && queued < group.outbound.slots)
 }
 
-// False past the bound. A reader hold is a datagram the Place may drop as well, so one
-// that does not fit is dropped here.
 fn front_backlog_push(mut b: FrontBacklog, take item: FrontIn, front: bool) -> bool {
     let (boxed, droppable) = match item {
         Open(..) => (true, false),
@@ -116,8 +105,6 @@ fn front_backlog_pop(mut b: FrontBacklog) -> Option[FrontIn] {
     Some(front_repay(take owed))
 }
 
-// Never waits (see `FrontGroup.outbound`). False when the link is gone or the backlog is
-// past its funded bound, both of which end the group.
 fn send_front_input(mut group: FrontGroup, out: Sender[FrontIn], take item: FrontIn) -> bool {
     if !front_backlogged(group) {
         match channel.try_send(out, take item) {
@@ -149,7 +136,6 @@ fn front_drain_outbound(mut group: FrontGroup, out: Sender[FrontIn]) -> bool {
             Ok(()) => {},
             Error(Closed(_)) => return false,
             Error(Full(take back)) => {
-                // The slot just freed takes it back.
                 let _ = front_backlog_push(mut group.outbound, take back, true)
                 if asked {
                     return true
@@ -295,10 +281,6 @@ fn front_writer_peek_joinable_frame(
     }
 }
 
-// Attempt one bounded write on `w.sink` for `prefix` + `tail`. Returns:
-//   Ok(Some(n)) => committed n > 0 bytes synchronously;
-//   Ok(None) => blocked (armed on SharedReceive, w.blocked is now true);
-//   Error(()) => terminal transport failure.
 fn front_writer_try_put_pair(
     mut group: FrontGroup,
     id: u64,
@@ -378,9 +360,6 @@ fn front_writer_try_put(
     front_writer_try_put_pair(mut group, id, mut w, slice, b"")
 }
 
-// Advance `act.current` by `n` committed bytes (from either synchronous try_put or a
-// served-Net writable wake). Returns Ok(true) to keep running, Ok(false) to close connection,
-// Error(()) if the Place link died.
 fn front_writer_advance(
     mut group: FrontGroup,
     mut w: FrontConnWriter,
@@ -546,7 +525,6 @@ fn front_writer_advance(
     }
 }
 
-// Coalesce additional already-queued same-turn compatible orders onto `act.current` in strict FIFO order.
 fn front_writer_coalesce_active(
     mut group: FrontGroup,
     mut w: FrontConnWriter,
@@ -660,8 +638,6 @@ fn front_writer_coalesce_active(
     }
 }
 
-// Execute `front_writer_try_put` + `front_writer_advance` on the slice currently in `act.current`.
-// Returns `(keep_open, healthy, more_work)`.
 fn front_writer_step_put(
     mut group: FrontGroup,
     id: u64,
@@ -706,8 +682,6 @@ fn front_writer_step_put(
     }
 }
 
-// Zero-box fast path for an idle, unblocked writer with unguarded WriteUnit or pass-through WriteFrame.
-// Returns `Some((keep_open, healthy, more_work))` if handled, or `None` to fall back to `w.active`.
 fn front_writer_fast_turn(
     mut group: FrontGroup,
     id: u64,
@@ -961,7 +935,6 @@ fn front_writer_fast_turn(
             },
         }
     }
-    // kind == 2u8: pass-through WriteFrame(s0, data0)
     let Some(WriteFrame(s0, take data0)) = front_writer_pop_pending(mut group, mut w) else {
         return None
     }

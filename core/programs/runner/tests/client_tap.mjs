@@ -1,6 +1,3 @@
-// Laws of the Tap build (`client/tap.js`) on the scripted peer. Expected values come from
-// DESIGN step 4 and CAP-9: what a recording may hold, what an Observe handle may read, and which
-// repro grade a capture supports.
 import assert from 'node:assert/strict';
 
 const hex = bytes => Buffer.from(bytes).toString('hex');
@@ -11,9 +8,6 @@ export function tapLaws({runtime, setup, ready, settle, want, bytes, returned}) 
   const secret = Uint8Array.from([0xc7, 0x5e, 0xc2, 0xe7, 0x9a, 0x3d, 0x41, 0xb6, 0x08, 0xf1, 0x6c, 0xd3, 0x27, 0x8e, 0x55, 0xa9]);
   const answerAll = server => { server.onCall = (item, socket) => server.answer(socket, item.stream, item.p, returned(item.arg[0])); };
 
-  // Bugs: a payload recording carries the credential the host supplied; a capture with a missing entry, start or
-  // capture level still claims Grade 1; a client capture claims Grade 2 or 3 by itself.
-  // Oracle: the credential the host supplied, and the grade table of DESIGN step 4.
   tests.tap_recording_redacts_and_grades = async () => {
     const {tap} = runtime;
     const h = await setup(undefined, {tap: {capture: 'payload'}, credential: async () => secret, prepare: answerAll});
@@ -50,8 +44,6 @@ export function tapLaws({runtime, setup, ready, settle, want, bytes, returned}) 
     assert.deepEqual([withheld.tag, withheld.holes], ['Partial', [{from: 4, to: 5, reason: 'Unencodable'}]]);
   };
 
-  // Bugs: a metadata capture holds argument or reply bytes; ring overflow drops entries without
-  // saying which. Oracle: the argument and reply bytes sent, and the sequence numbers 0..next.
   tests.tap_metadata_ring_names_its_holes = async () => {
     const h = await setup(undefined, {tap: {ring: 4}, prepare: server => {
       server.onCall = (item, socket) => server.answer(socket, item.stream, item.p, {tag: 'Returned', value: secret});
@@ -68,9 +60,6 @@ export function tapLaws({runtime, setup, ready, settle, want, bytes, returned}) 
     assert.deepEqual(repro.projection.holes.map(({reason}) => reason), ['CaptureLevel', 'Evicted']);
   };
 
-  // Bugs: an Observe handle reads a private entry's pending call, arguments it was not granted,
-  // credentials or storage arguments; raises the capture level; or reaches a way to call.
-  // Oracle: the grant.
   tests.tap_observe_denies = async () => {
     const hidden = {...want, identity: bytes(9)};
     const h = await setup(undefined, {tap: {capture: 'payload'}, wants: [want, hidden], kinds: ['transact', 'transact'],
@@ -98,7 +87,6 @@ export function tapLaws({runtime, setup, ready, settle, want, bytes, returned}) 
     assert.deepEqual(observe.read({read: 'state', capture: 'payload'}), denied('CaptureEscalation'));
     assert.deepEqual(observe.read({call: want, arguments: bytes(8)}), denied('Mutation'));
     assert.deepEqual(observe.read({read: 'close'}), denied('Mutation'));
-    // The handle is a reader only: one tool, no client, command or credential reachable from it.
     assert.deepEqual([...runtime.tap.Observe.tools], ['read']);
     assert.deepEqual(Reflect.ownKeys(observe), []);
     assert.deepEqual(Reflect.ownKeys(Object.getPrototypeOf(observe)), ['constructor', 'read']);

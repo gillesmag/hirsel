@@ -1,4 +1,3 @@
-// Laws for one registration per activation (runner-template.hirsel).
 fn placing_law_double(take v: u64) -> Result[u64, Capacity] {
     Ok(v + v)
 }
@@ -102,7 +101,6 @@ fn placing_law_duplicate(mut reg: Registry[(), ()]) -> Result[(), RegisterError]
     placing_law_single(mut reg)
 }
 
-// Row `row` of the table `handle` names, called with 7; zero when nothing answers.
 fn adopted_law_reply(handle: u64, row: u64) -> u64 {
     let mut arg: Bytes = list.new()
     std.codec.put_u64(mut arg, 7u64)
@@ -120,9 +118,6 @@ fn adopted_law_reply(handle: u64, row: u64) -> u64 {
     }
 }
 
-// A Program adopts the table of each Place it starts. A handle reaches only its own
-// table's rows and none once released, a refused registration is not adopted, and a
-// handle still held when the Execution ends (`second` here) is the runtime's to forget.
 @test
 fn adopted_tables_dispatch_by_handle() -> Result[(), u64] {
     let single = bound_place(placing_law_single, 262144u64)
@@ -274,8 +269,6 @@ fn placing_describe_schema(mut d: store.Declare) -> Result[store.Table[u64, u64]
     store.finish(mut d, take table)
 }
 
-// A preview's served release: `old`'s exported list and a catalog snapshot with
-// format word `format` and no collection.
 fn placing_preview_payload(old: Describe, format: u64) -> Bytes {
     let mut entries: Bytes = list.new()
     let list_codec: std.codec.Codec[List[Exported]] = std.codec.of_list()
@@ -296,8 +289,6 @@ fn placing_preview_payload(old: Describe, format: u64) -> Bytes {
     take out
 }
 
-// Describe or preview `place`, from a function that takes no Clock, Random, Dir,
-// Net or Tasks, no serving configuration, and does not wait (DRV-5).
 fn placing_describe(
     place: StaticFn[fn(mut Registry[(), store.Table[u64, u64]]) -> Result[(), RegisterError]],
     take previous: Option[Bytes],
@@ -334,13 +325,6 @@ fn placing_describe_swapped(
     placing_describe_single(mut reg)
 }
 
-// G-161 (DRV-5): the grant-free Describe keeps registration order and the image,
-// allowance and schema's declared collection; the grant-free Preview answers each
-// old entry by its key (Ready at its old slot, Gone when the candidate dropped it),
-// and refuses a snapshot of another Store format with the platform line. Bugs: a
-// Describe that sorts exports would equal pair and swapped; a Preview that answers
-// by candidate slot or drops the snapshot plan would answer [Ready(0), Ready(1)] or
-// serve a format 24 Store.
 @test
 fn describe_and_preview_hold_no_grant() -> Result[(), u64] {
     let double = code.identity(code.describe(placing_law_double))

@@ -1,16 +1,6 @@
-// An adaptive playout target in the manner of NetEQ's delay manager, reduced to a fixed
-// history. It sets the Room client's playout delay (room_playout.hirsel).
-//
-// new(rate, history, min_us, max_us) starts a bounded history for one stream. observe takes
-// an extended RTP timestamp in ticks and a local monotonic arrival in microseconds. A packet's
-// transit is arrival_us - ts * 10^6 / rate in integer microseconds; the last history transits
-// are kept. offset_us returns the smallest kept transit, or None when empty.
-//
-// target_us measures each delay as its transit minus that smallest transit, so clock offset
-// cancels. Delays are counted in 1 ms buckets, and delays at or past max_us share the last
-// bucket. The target is the end of the bucket holding the nearest-rank 95th percentile (the
-// ceil(0.95 n)-th smallest delay), (bucket + 1) * 1000 us, clamped to [min_us, max_us]. An
-// empty history yields min_us.
+// Adaptive playout delay estimator: keeps a bounded history of packet transits
+// (arrival_us - ts * 10^6 / rate) and targets the 95th-percentile 1 ms delay bucket
+// relative to the minimum kept transit, clamped to [min_us, max_us].
 pub type Playout {
     rate: u64,
     history: u64,
@@ -34,7 +24,6 @@ pub fn new(rate: u64, history: u64, min_us: u64, max_us: u64) -> Playout {
     )
 }
 
-// ts is the packet's extended RTP timestamp.
 pub fn observe(mut p: Playout, ts: i64, arrival_us: u64) {
     let rate: i64 = int.narrow(p.rate)
     let media_us = ts * 1000000 / rate
@@ -48,7 +37,6 @@ pub fn observe(mut p: Playout, ts: i64, arrival_us: u64) {
     p.next = (p.next + 1) % p.history
 }
 
-/// Smallest observed transit in microseconds, or None before the first arrival.
 pub fn offset_us(p: Playout) -> Option[i64] {
     if list.len(p.transits) == 0 {
         return None

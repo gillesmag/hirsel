@@ -1,11 +1,3 @@
-// DRV-5 ServingConfig: admission is what the constructor named. The same short
-// credential (the ingress binding rejects anything but 16 bytes) opens an anonymous
-// Place (RUNNER-SPEC §3 "Anonymous": no binding runs) and is refused by an authenticated
-// one (§3 "Binding", close 1008), whose 16-byte credential binds; mints added to an
-// anonymous Place leave it anonymous. A Store policy that declares triggers refuses a
-// config without a trigger author instead of dropping them, mints or not, and serves an
-// anonymous config whose mints name one with no Wire.
-
 fn serving_place[S: send](
     dir: Dir,
     clock: Clock,
@@ -46,8 +38,6 @@ fn serving_tuned[S: send](mut config: runner.ServingConfig[(), Hd, S, ()]) {
     runner.serve_publisher_bytes(mut config, Some(1048576u64))
 }
 
-// Serve `config` in a fresh directory and open one session presenting each credential in
-// `presented`, one at a time; true for each that opened.
 fn serving_opens[S: send](
     parent: Dir,
     clock: Clock,

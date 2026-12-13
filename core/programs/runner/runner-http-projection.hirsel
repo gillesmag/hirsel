@@ -6,7 +6,6 @@ fn http_group_keys(
     bindings: List[BoundSlot],
     maximum: u64,
 ) -> Result[Arc[Bytes], Outcome] {
-    // A group without rows already has the same layout on both transports.
     let mut row_count_at = result.unwrap(http_group_head(group, complete)).rows_at
     if result.unwrap(std.codec.take_u32(group, mut row_count_at)) == 0u32 {
         return Ok(arc.share(group))
@@ -80,7 +79,6 @@ fn http_recode_group(
         }
         list.append(mut output, list.slice(group, key_end, at))
     }
-    // A delta's occurrences carry no keys and pass through unchanged.
     if complete && at != list.len(group) {
         return Error(Limit(Value))
     }

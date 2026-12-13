@@ -2,7 +2,6 @@ pub type HeadInput: send =
     RunRequests(Requests)
     | OwnerLeft(u64)
     | RetireCaller(Caller)
-    // Brings the head to the top of its turn, where it reads the Place's orders.
     | HeadWake
     | HintFront(Sender[Bytes], u64, bool)
     | HoldReaderCapture(Box[ReaderHoldAdmission])
@@ -10,10 +9,7 @@ pub type HeadInput: send =
     | TriggerMessage(Box[TriggerInput])
     | TriggerDone(triggers.Attempt, Option[Outcome])
     | StartCutover(Box[CutoverWork])
-    // The attempt, the attempt it retries, and whether the attempt ends (a host abort)
-    // rather than restarting a row round; only an ending attempt releases its deploy hold.
     | AbortCutover(Bytes, Option[Bytes], bool, Sender[()])
-    // A hot deploy's hold (RUNNER-SPEC §14.4): true when held, false once the stop is decided.
     | HoldDeploy(Bytes, Sender[bool])
     | PauseDeadline(u64)
     | ExportCommand(Box[ExportCommand])
@@ -62,8 +58,6 @@ pub type HeadInput: send =
     | HubRegistryCommand(Box[HubRegistryWork])
     | HubPermission(Box[HubPermissionWork])
     | HubPrepare(Box[HubPrepareWork])
-    // G-122: a Catalog's owner pin on one birth, its finish, and the end of the stream
-    // that opened the pins.
     | OwnedPinCommand(Box[OwnedPinWork])
     | OwnedFinishCommand(Box[OwnedFinishWork])
     | OwnedPinsLost
@@ -76,32 +70,22 @@ type HeadLoop {
     settled: bool,
     live_sessions: u64,
     pause: Option[WritePause],
-    // The deploy attempt that keeps this head up (RUNNER-SPEC §14.4 "The deploy hold").
     hold: Option[Bytes],
     held_write: bool,
     resuming: bool,
     idle: bool,
-    // The forwarded request channel closed (InboxEnded); the head ends once idle.
     ended: bool,
     reported: Option[((u64, u64), (u64, u64, u64, u64, u64, u64))],
     mailbox_reported: Option[u64],
     mailbox_next_ns: u64,
     waiting: Deque[Requests],
     take_waiter: bool,
-    // H3: the Directory writer's completions clock the seal.
     clocked: bool,
-    // The last seal attempt found the writer's buffer out. Its completion's
-    // SyncWake clears this.
     flight: bool,
-    // A group closed since the head was last idle.
     closed_group: bool,
-    // A clock wake arrived and its tick commit is owed.
     clock_due: bool,
-    // The handle of the generation the head serves.
     serving: u64,
-    // Whether per-turn upkeep checks are owed before the next request turn.
     upkeep_due: bool,
-    // Remaining requests before the next R4 `project_commits` projector check.
     project_left: u64,
 }
 
@@ -245,8 +229,6 @@ fn abandon_parked_spans(mut parked: List[ParkedCall]) {
     }
 }
 
-// A retiring head parks until the Place orders it to finish. What reaches the inbox meanwhile
-// ends with the head, as it would unread.
 fn head_await_finish(inbox: Receiver[HeadInput], orders: Latest[PlaceOrder]) -> () waits {
     loop {
         if latest.read(orders).finish {
@@ -285,7 +267,6 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
             }
             check_store_health(head.db)?
             report_mailbox_depth(inbox, mailbox_to, mut state)
-            // An ended desk pin is dropped before this turn's writes (§14.13).
             if head.desk.pins_active {
                 store.desk_pins_sweep(mut head.desk.pins, head.db)
             }
@@ -318,7 +299,6 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
         }
         let mut trigger_progress = false
         if upkeep_ran {
-            // The Place's orders (RUNNER-SPEC invariant A), read every turn.
             let ordered = latest.read(orders)
             if ordered.finish {
                 gate(mut head)?;
@@ -333,8 +313,6 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
                 if let Some(_) = drain_window(latest.read(control.window)) {
                     drain_active = true
                     end_write_pause(mut head.db, mut state.pause, control, AttemptBusy)
-                    // A drain cuts running attempts. Their current rows stay until
-                    // the next open, which starts a higher attempt.
                     if let Some(take scheduled) = replace(mut head.trigger_drive, None) {
                         let stop_fn = scheduled.stop_fn
                         tables = Some(stop_fn(take scheduled))
@@ -376,7 +354,6 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
                     }
                     state.resuming = list.len(head.waiting) != 0u64
                 }
-                // One due trigger per turn, then give queued requests a dispatch opportunity.
                 trigger_progress = if option.is_some(head.trigger_drive) {
                     match view head.r.trigger_ops {
                         Some(ops) => (ops.advance)(mut head)?,
@@ -411,8 +388,6 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
                 || state.project_left == 0u64
                 || trigger_progress
         }
-        // A round takes one request from the oldest batch or one inbox message, in turn.
-        // Batches are taken whole and in arrival order, so a session's requests keep its order.
         let mut turn = false
         let next: Option[HeadInput] = if state.take_waiter && deque.len(state.waiting) != 0u64 {
             turn = true
@@ -508,9 +483,6 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
                 let _ = channel.try_send(to, head_stream_time(head.db))
                 continue
             },
-            // A read of the stream's latest completed position (STORE-SPEC §1.8): it admits,
-            // commits and runs nothing. A store error answers nothing; the asker sees the
-            // closed reply channel, and health is the head's ordinary concern.
             Some(ReadStreamLatest(take ask)) => {
                 if let Ok(latest) = store.stream_latest(head.db, ask.name) {
                     // try_send-drop-ok: requester-owned reply; failure means it gave up
@@ -563,7 +535,6 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
                 if count == 0u64 {
                     continue
                 }
-                // Reverse once so each round takes the next request from the tail.
                 for i in 0 .. count / 2u64 {
                     list.swap(mut batch.items, i, count - 1u64 - i)
                 }
@@ -683,7 +654,6 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
                 let _ = channel.try_send(host_result, take exported)
                 continue
             },
-            // A snapshot sees every request the head received before it (P2).
             Some(SnapshotCommand(take host_result)) => {
                 while let Some(take queued) = deque.pop_front(mut state.waiting) {
                     let mut batch = take queued
@@ -1015,7 +985,6 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
                 }
                 continue
             },
-            // The write's completion: the one release point (H3).
             Some(SyncWake) => {
                 state.flight = false
                 let held_before = list.len(head.held)
@@ -1047,8 +1016,6 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
             },
             Some(CheckHeadIdle) => {
                 if let Some(control) = drain {
-                    // A closed or paused head, or one with no idle time, is kept up by
-                    // the host's control of it.
                     let awake = match control.idle {
                         Some(ms) if !state.closed && option.is_none(state.pause) => {
                             head_awake(head, state.hold, ms)?
@@ -1068,7 +1035,6 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
                 }
                 continue
             },
-            // A write pause holds the tick until it ends.
             Some(ClockWake(_)) => {
                 state.clock_due = true;
                 continue
@@ -1129,7 +1095,6 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
             continue
         }
         if !state.clocked {
-            // A store with no completion notice: the group closes on an empty inbox.
             let _ = store.submit_journal_group(mut head.db, false)?
             if list.len(head.group) > 0u64 {
                 close_group(mut head)?
@@ -1147,7 +1112,6 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
             continue
         }
         if list.len(head.held) != 0u64 {
-            // A woken head's held groups leave at their completion's SyncWake.
             if head.wakes {
                 return Ok(AwaitHeld)
             }
@@ -1155,7 +1119,6 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
             continue
         }
         if option.is_some(head.last) {
-            // The open group seals at the completion of the write in flight.
             return Ok(AwaitHeld)
         }
         if option.is_none(state.pause) && advance_stream_retirement(mut head)? {
@@ -1177,9 +1140,6 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
     }
 }
 
-// H3: seal when the writer's buffer is back. The writer takes every unhanded record and the
-// open group (if any) closes behind the held ones; they leave at a completion. False while a
-// write is in flight: it is the only delay, and the calls run meanwhile seal at its completion.
 fn seal_open[G: send, H: shareable + inert + send](
     mut head: Head[G, H],
 ) -> Result[bool, store.Error] waits {
@@ -1190,8 +1150,6 @@ fn seal_open[G: send, H: shareable + inert + send](
     Ok(true)
 }
 
-// W3-2 S4: Execute one item inside a `RunRequests` turn. Returns true if it stayed
-// on the fast batched ordered path, false if it flushed TurnBatch and ran `head_arrival`.
 fn run_requests_turn_item[G: send, H: shareable + inert + send](
     mut head: Head[G, H],
     mut queued_batch: List[QueueDelivery],
@@ -1305,11 +1263,6 @@ fn run_requests_turn_body[G: send, H: shareable + inert + send](
     Ok(())
 }
 
-// W3-2 S4: Drain a `Requests` batch in one turn.
-// - N == 1 (`off` mode): bypasses `TurnBatch` completely (zero latency hold), still using
-//   fused `begin_ordered_in_turn` -> `store.serve_ordered_in_turn` + `queue_issue_committed`.
-// - N >= 2 (`p40` mode): wraps the batch in `store.begin_turn_batch` .. `store.flush_turn_batch`
-//   with O(1) `QueuedBatch` staging and guaranteed turn-exit flush on every return path.
 fn run_requests_turn[G: send, H: shareable + inert + send](
     mut head: Head[G, H],
     mut state: HeadLoop,
@@ -1366,9 +1319,6 @@ fn run_requests_turn[G: send, H: shareable + inert + send](
     flush_res
 }
 
-// Sends the store's attention to Status when its mark moved since the last
-// report (RUNNER-SPEC CHANGES-v2.75). An answer that cannot be allocated keeps the last
-// one, and the next turn tries again.
 fn report_attention(
     db: store.Db,
     done: Upkeep,
@@ -1400,9 +1350,6 @@ fn report_attention(
     }
 }
 
-// Report changes without waiting on the lifecycle writer. A positive sample
-// starts a one-second interval before the next positive sample; an empty
-// mailbox can clear the last positive reading immediately.
 fn report_mailbox_depth(
     inbox: Receiver[HeadInput],
     mailbox_to: Option[(Clock, Sender[HostOut])],
@@ -1427,11 +1374,6 @@ fn report_mailbox_depth(
     }
 }
 
-// `Status.store` is what the store reports to its operator (`store.attention`):
-// each index's state, drift and demotions, and owed work (STORE-SPEC §1.16). It is
-// empty until the head's first turn. `Status.upkeep` counts the head's idle
-// upkeep (Head.upkeep) beside it, republished when a count moves. Republished
-// at the current phase, so the watch channel gets no send.
 fn publish_store(
     status: Latest[Status],
     observer: Option[StatusObserver],
@@ -1449,9 +1391,6 @@ fn copy_status(value: Status) -> Status {
     clone(value)
 }
 
-// The first of RUNNER-SPEC §14.4's head terms that keeps the head awake, in its order, or
-// None when the head is idle: a worker or FIFO entry, an active run, a deploy hold, an export
-// lease, a trigger due within `idle`.
 fn head_awake[G: send, H: shareable + inert + send](
     head: Head[G, H],
     hold: Option[Bytes],
@@ -1486,9 +1425,6 @@ fn head_awake[G: send, H: shareable + inert + send](
     Ok(None)
 }
 
-// What the head's idle upkeep has done since it started (RUNNER-SPEC §12.5):
-// expired rows swept, finished scrub tours and index walks, the faults and
-// findings they reported, and projector steps that had work.
 pub type UpkeepCounts: shareable + send {
     swept: u64,
     tours: u64,
@@ -1502,7 +1438,6 @@ fn drain_window(window: Option[DrainWindow]) -> Option[DrainWindow] {
     window
 }
 
-// Keep the export lease and import when a counted round exceeds the pause budget.
 fn resume_row_writes[G: send, H: shareable + inert + send](
     mut head: Head[G, H],
     mut state: HeadLoop,
@@ -1570,8 +1505,6 @@ fn publish_trigger[G: send, H: shareable + inert + send](
     gate(mut hd)
 }
 
-// A commit with no writes: it observes its call info, so it commits and its commit time passes
-// the instant a view's `store.is_due` waits on. The publisher's round reruns that view.
 fn clock_tick[G: send, H: shareable + inert + send](
     mut hd: Head[G, H],
 ) -> Result[(), store.Error] waits {

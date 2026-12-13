@@ -175,7 +175,6 @@ fn finish_event_prefix[C: send](
     Ok(())
 }
 
-// The frame held behind the written octet, and the step that rechecks it.
 fn event_prefix_input(take starting: EventFrame) -> (Bytes, ServiceInput) {
     let EventFrame(packet: take original, instances: take stamps, check: take check) = take starting
     let permitted = release_load(check.round, check.fence, check.version)

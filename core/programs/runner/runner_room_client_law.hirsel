@@ -1,10 +1,3 @@
-// RTC-8 follow-up F1: the Hirsel room client (room_client) against the relay. The first law
-// feeds every Part the relay writes for one member into room_client.take_part, and at each
-// Part marked `snapshot` compares the client's roster with the relay's own (`relay.rooms[0]`:
-// its incarnation bytes, its revision and the peer number of every occupied slot). Between
-// the Parts of one split image the client's revision must be None. The second law runs the
-// client's session over a socket against a running place.
-// The relay's 16 incarnation bytes as the two little-endian words a Part carries.
 fn relay_words(raw: Inline[u8, 16]) -> (u64, u64) {
     let mut low = 0u64
     let mut high = 0u64
@@ -43,9 +36,6 @@ fn client_agrees(relay: RoomRelay, m: room_client.Member[u32]) -> bool {
     true
 }
 
-// Flushes one Part to the watcher, gives it to the client and checks it. Returns the Part.
-// After a Part without `snapshot`, the revision is None while a new image is partial (a
-// `Complete` Part, or a new incarnation) and otherwise stays at the last snapshot, as in F2.
 fn client_take(
     mut relay: RoomRelay,
     rounds: Latest[RoundAt],
@@ -111,7 +101,6 @@ fn room_client_follows_relay_roster(trace_sink: Telemetry) -> Result[(), u64] {
     let room_seat: (u32, u64, Grant) = (8u32, 65536u64, Join)
     let mut m: room_client.Member[u32] = room_client.new_member()
     let mut into: List[room_client.RoomIn[u32, u32]] = list.new()
-    // Joins: the watcher (peer 1, revision 2), then A (2, 3) and B (3, 4).
     let mut watcher = room_law_seed_desk(
         mut relay,
         rounds,
@@ -148,16 +137,12 @@ fn room_client_follows_relay_roster(trace_sink: Telemetry) -> Result[(), u64] {
         trace_sink,
     )
     let stale = client_take(mut relay, rounds, mut watcher, mut m, mut into, 120u64)?
-    // A leaves (revision 5): the roster is {1, 3}.
     let mut leaving = take a
     client_member_leaves(mut relay, rounds, inbox, mut leaving)
     let _ = client_take(mut relay, rounds, mut watcher, mut m, mut into, 130u64)?
     if m.roster.revision != Some(5u64) || list.len(m.roster.peers) != 2u64 {
         return Error(2u64)
     }
-    // A gap on one incarnation: the watcher's session ends (6), C joins as peer 4 (7), B
-    // leaves (8) and the watcher returns as peer 5 (9). The new membership's image shows
-    // 4 and 5 and no Left for 1 or 3, so both leave at its snapshot.
     room_law_disconnect(mut relay, rounds, inbox, mut watcher)
     let c = room_law_seed_desk(
         mut relay,
@@ -194,7 +179,6 @@ fn room_client_follows_relay_roster(trace_sink: Telemetry) -> Result[(), u64] {
         || m.roster.incarnation != Some((0x0706050403020100u64, 0x0f0e0d0c0b0a0908u64)) {
         return Error(3u64)
     }
-    // A Part replayed from before the gap is out of order and changes nothing.
     if let Error(
         Disorder(9u64, 4u64),
     ) = room_client.take_part(
@@ -209,19 +193,12 @@ fn room_client_follows_relay_roster(trace_sink: Telemetry) -> Result[(), u64] {
     if !client_agrees(relay, m) {
         return Error(5u64)
     }
-    // The room empties and refills: a new incarnation, whose roster replaces the old one.
     room_law_disconnect(mut relay, rounds, inbox, mut back)
     let mut last = take c
     room_law_disconnect(mut relay, rounds, inbox, mut last)
-    // An empty roster is freed, so the next admission makes the room's roster afresh.
     if list.len(relay.rooms) != 0u64 {
         return Error(6u64)
     }
-    // Three members refill it as peers 1 to 3, then the watcher returns as peer 4. Its image
-    // of four joins takes two Parts at a 146-byte Live limit (8 Live, 65 Complete, then 23 per
-    // join: three, then one): the revision is None after the first and 5 (the roster's 1 and
-    // four admissions) at the second. The old roster's peer 5 is in no new Part, so a client
-    // that kept the old roster would still hold it.
     let mut held: List[RoomOwner] = list.with_capacity(3u64)
     for i in 6 .. 9u64 {
         let member = room_law_seed_desk(
@@ -267,7 +244,6 @@ fn room_client_follows_relay_roster(trace_sink: Telemetry) -> Result[(), u64] {
         || !heads_incarnation(into, fresh) {
         return Error(7u64)
     }
-    // One more join is a one-Part diff on the new incarnation (peer 5, revision 6).
     let _late = room_law_seed_desk(
         mut relay,
         rounds,
@@ -320,7 +296,6 @@ fn client_peers(m: room_client.Member[List[Bytes]]) -> List[u32] {
     peers
 }
 
-// Reads until the client's roster image is complete at `revision` and holds exactly `peers`.
 fn client_until(
     mut joined_room: room_client.Membership[List[Bytes], Bytes],
     mut into: List[room_client.RoomIn[List[Bytes], Bytes]],
@@ -340,7 +315,6 @@ fn client_until(
     false
 }
 
-// Whether the client appended a Joined, Left or Message equal to `sought`.
 fn saw(
     into: List[room_client.RoomIn[List[Bytes], Bytes]],
     sought: room_client.RoomIn[List[Bytes], Bytes],
@@ -389,8 +363,6 @@ fn room_client_over_socket(
         Bytes,
     ] = room_client.join(client_dial(tasks, net, c, random, running)) ?=> |_| 2u64
     let mut into: List[room_client.RoomIn[List[Bytes], Bytes]] = list.new()
-    // Revisions by hand: the roster is made at 1, the client's admission is 2, the raw
-    // peer's is 3 and its removal 4.
     if !client_until(mut joined_room, mut into, one_peer(1u32), 2u64)
         || room_client.member(joined_room).you != Some(1u32) {
         return Error(3u64)
@@ -419,8 +391,6 @@ fn room_client_over_socket(
         || !saw(into, Left(2u32)) {
         return Error(9u64)
     }
-    // RFC 6298 by hand for samples 100 and 200: 100, 50, then (3*50 + 100)/4 = 62 and
-    // (7*100 + 200)/8 = 112. The TypeScript client's law holds the same numbers.
     let unmeasured = wire_client.RoundTrip(
         srtt_us: 0u64,
         rttvar_us: 0u64,
@@ -437,8 +407,6 @@ fn room_client_over_socket(
         || smoothed.samples != 2u64 {
         return Error(13u64)
     }
-    // Loopback has no delay to speak of, and the probe leaves 100 ms between samples: an
-    // estimate that counted the probe's own wait, or the consumer's, would read 100 ms or more.
     std.clock.sleep_ns(c, 400000000u64)
     match room_client.round_trip(joined_room) {
         Some(
@@ -446,8 +414,6 @@ fn room_client_over_socket(
         ) if seen.samples >= 2u64 && seen.min_us <= seen.srtt_us && seen.srtt_us < 50000u64 => (),
         _ => return Error(14u64),
     }
-    // Ticks by hand, origin 1000 and period 100: on or before the origin is tick 0, 1001 rounds
-    // up to 1, an overrun to 1250 skips 2, and a second wait inside tick 1 moves on to 2.
     if room_client.tick_after(1000u64, 100u64, 900u64, None) != 0u64
         || room_client.tick_after(1000u64, 100u64, 1000u64, None) != 0u64
         || room_client.tick_after(1000u64, 100u64, 1001u64, None) != 1u64
@@ -455,8 +421,6 @@ fn room_client_over_socket(
         || room_client.tick_after(1000u64, 100u64, 1050u64, Some(1u64)) != 2u64 {
         return Error(15u64)
     }
-    // A publisher with 15 ms of work in a 40 ms tick wakes on every boundary, within 10 ms.
-    // Sleeping one period after the work instead lands 15 ms later each round.
     let period = 40000000u64
     let origin = host.mono_ns(c) + period
     room_client.tick_at(mut joined_room, origin, period)
@@ -474,8 +438,6 @@ fn room_client_over_socket(
         std.clock.sleep_ns(c, 15000000u64)
         turn += 1u64
     }
-    // A new session: whichever of the old seat's removal and the new admission the relay
-    // takes first, the settled roster holds only the client's new peer.
     room_client.rejoin(mut joined_room) ?=> |_| 10u64
     if list.len(room_client.peers(joined_room)) != 0 {
         return Error(12u64)
@@ -490,10 +452,6 @@ fn room_client_over_socket(
     Ok(())
 }
 
-// A quiet link outlives the client's idle window: the client pings when a read waits
-// `idle_ms` with nothing, the server answers, and the session stays up across five windows.
-// The fixture server pings only after its own 30 s, so a client that waited for that ping
-// instead would end the session after 200 ms and the next read would say Lost.
 @test
 fn room_client_keeps_quiet_link(
     c: Clock,
@@ -514,7 +472,6 @@ fn room_client_keeps_quiet_link(
     if !client_until(mut joined_room, mut into, one_peer(1u32), 2u64) {
         return Error(3u64)
     }
-    // try_next owes the reader one read, so it waits on the quiet socket through the sleep.
     let _ = room_client.try_next(mut joined_room, mut into)
     std.clock.sleep_ns(c, 1000000000u64)
     let other = room_law_socket(tasks, net, c, random, running, true)
@@ -534,8 +491,6 @@ fn room_client_keeps_quiet_link(
     Ok(())
 }
 
-// A peer outside the waiting task: after `delay_ms` it joins the room and broadcasts
-// `message`, then holds its session until `hold` closes.
 type NotePeer: send {
     tasks: Tasks,
     net: Net,
@@ -587,7 +542,6 @@ fn note_peer(take p: NotePeer) waits {
     let _ = wire_client.close(take peer)
 }
 
-// Starts a NotePeer on the running place. Dropping the returned sender releases it.
 fn start_note_peer(
     tasks: Tasks,
     net: Net,
@@ -612,9 +566,6 @@ fn start_note_peer(
     (take release, task.spawn(tasks, bytes 16777216u64, take seed, run))
 }
 
-// Waits on the note channel alone: drains the membership until try_next says None, then
-// parks with a 20 s deadline. True once a broadcast of `sought` has arrived; false when a
-// park reaches its deadline, which is a lost wake.
 fn noted_message(
     mut joined_room: room_client.Membership[List[Bytes], Bytes],
     notes: Receiver[u64],
@@ -648,7 +599,6 @@ fn noted_message(
     false
 }
 
-// Reads until the client holds a seat and the settled roster is only that seat.
 fn settled_alone(
     mut joined_room: room_client.Membership[List[Bytes], Bytes],
     mut into: List[room_client.RoomIn[List[Bytes], Bytes]],
@@ -668,9 +618,6 @@ fn settled_alone(
     false
 }
 
-// The lost wake (room_client.notify): drained to None, the waiter parks on its note channel
-// with a far deadline, and a peer that joins and broadcasts afterwards wakes it before the
-// deadline with the frames that carry the broadcast.
 @test
 fn room_client_note_wakes_parked_waiter(
     c: Clock,
@@ -706,8 +653,6 @@ fn room_client_note_wakes_parked_waiter(
     Ok(())
 }
 
-// The registration survives rejoin: notify on the first session, rejoin, and a peer's
-// broadcast on the new session still wakes the parked waiter.
 @test
 fn room_client_note_survives_rejoin(
     c: Clock,
@@ -747,10 +692,6 @@ fn room_client_note_survives_rejoin(
     Ok(())
 }
 
-// Send credit (RUNNER-SPEC §4 "Send credit"): a sender that calls `send` as fast as it
-// returns loses none of its own messages. The watcher reads nothing during the burst. Every
-// message is then either delivered to it or counted in its `gap`, and the sender is told of
-// no drop. The small final broadcast always fits beside one maximal message in the ring.
 @test
 fn room_sender_burst_loses_nothing(
     c: Clock,
@@ -819,7 +760,6 @@ fn room_sender_burst_loses_nothing(
     if !marked || delivered + gap != burst {
         return Error(10u64)
     }
-    // The watcher's direct reply follows everything the relay took from the sender.
     result.unwrap(wire_client.room_send(watcher, 0u32, Some(1u32), room_law_bytes(1u64, 0x42u8)))
     let mut replied = false
     for _ in 0u64 .. 8u64 * burst {
@@ -850,7 +790,6 @@ fn room_sender_burst_loses_nothing(
     Ok(())
 }
 
-// Joins `owner` to the room named by `arg` on its next free sub, and steps the relay.
 fn room_law_join(
     mut relay: RoomRelay,
     rounds: Latest[RoundAt],
@@ -888,7 +827,6 @@ fn room_law_join(
     }
 }
 
-// Lets `owner` accept every Part the relay has for it, so its memberships can send.
 fn credit_law_settle(mut relay: RoomRelay, rounds: Latest[RoundAt], mut owner: RoomOwner) {
     loop {
         room_desk_flush(mut relay, rounds, owner.id)
@@ -900,10 +838,6 @@ fn credit_law_settle(mut relay: RoomRelay, rounds: Latest[RoundAt], mut owner: R
     }
 }
 
-// One session's rooms share one credit pool. A burst in room A spends it all. Until the
-// relay returns a block the owner announces no credit and refuses a Send in room B, so a
-// client must wait. The returned credit carries B's message, the owner never has more
-// than `blocks` messages out, and nothing is counted lost.
 @test
 fn room_credit_is_shared_across_rooms(trace_sink: Telemetry) -> Result[(), u64] {
     let mut relay = room_relay_state(provide.random(0u64), 1048576u64, 2u64)
@@ -1020,7 +954,6 @@ fn room_credit_is_shared_across_rooms(trace_sink: Telemetry) -> Result[(), u64] 
         || update.msgs[0u64].2 != b"in B" {
         return Error(13u64)
     }
-    // Hold a real direct frame across revocation of the last slot.
     room_owner_send(mut sender, Some(8u32), Some(2u32), b"before revoke") ?=> |_| 14u64
     room_law_pump(mut relay, rounds, inbox)
     room_desk_flush(mut relay, rounds, receiver.id)
@@ -1038,8 +971,6 @@ fn room_credit_is_shared_across_rooms(trace_sink: Telemetry) -> Result[(), u64] 
     Ok(())
 }
 
-// Runs the relay until it is idle: every event the owners have sent takes one round, and
-// every filled buffer goes back in a round of its own. Returns (rounds, buffers filled).
 fn visits_law_run(
     mut relay: RoomRelay,
     rounds: Latest[RoundAt],
@@ -1069,13 +1000,6 @@ fn visits_law_run(
     }
 }
 
-// A state set in one of eight two-peer rooms is the relay's work for that room alone. A
-// round visits the desk its event names and, when the event changes a seat, the desks of
-// that room's other members: here one. So T rounds visit at most 2T desks, whatever the
-// number of rooms; a relay that flushes every desk each round visits 16T. Each round
-// finds the roster of its event's seat and each visit the roster of the desk's one seat,
-// by one key each: at most T + visits keys. A search from the first roster compares
-// eight to reach the last room.
 @test
 fn room_round_visits_one_room(trace_sink: Telemetry) -> Result[(), u64] {
     let pairs = 8u64
@@ -1112,7 +1036,6 @@ fn room_round_visits_one_room(trace_sink: Telemetry) -> Result[(), u64] {
         room_law_join(mut relay, rounds, mut member, inbox, (take named, 32768u32), room_seat)
         list.push(mut members, take member)
     }
-    // Every member reads its image, and one state settles what the joins left queued.
     for i in 0u64 .. 2u64 * pairs {
         credit_law_settle(mut relay, rounds, mut members[i])
     }
@@ -1122,7 +1045,6 @@ fn room_round_visits_one_room(trace_sink: Telemetry) -> Result[(), u64] {
     let keys = relay.compared
     room_owner_set(mut members[14u64], 0u32, Some(b"last room")) ?=> |_| 2u64
     let (turns, fills) = visits_law_run(mut relay, rounds, inbox, mut members)
-    // The room's two members are told the state, and no one else is told anything.
     if fills != 2u64 {
         return Error(3u64)
     }
@@ -1136,22 +1058,12 @@ fn room_round_visits_one_room(trace_sink: Telemetry) -> Result[(), u64] {
     Ok(())
 }
 
-// A room's work reads its own members, watchers and waiters, whatever else the Place holds.
-// Room A has a Join member and a watcher; 300 other sessions each hold a room of their own,
-// made after A. Then A's member sets a state and sends to the room, the watcher leaves, the
-// member leaves and A is freed, and the last room's member sets a state. A round visits the
-// desk its event names and the desks told of its change, here at most A's member and
-// watcher: at most 3T desks in T rounds. A round finds its event's roster and a visit its
-// desk's roster by one key each: at most T + visits keys. A relay that reads every session
-// for watchers or waiters visits 302 desks in one round; one that frees a roster by
-// shifting the rest compares 301 keys to find the last room.
 @test
 fn room_work_reads_only_its_room(trace_sink: Telemetry) -> Result[(), u64] {
     let others = 300u64
     let sessions = others + 2u64
     let mut relay = room_relay_state(provide.random(0u64), 4194304u64, sessions)
     let rounds = latest.new(arc.new(std.http.ReleaseRound(at: 0u64)))
-    // One small message block and buffer per owner keeps 302 owners inside the law's memory.
     let policy = result
         .unwrap(room_policy(RoomRelaySettings(
         room_msg_blocks: Some(1u64),
@@ -1203,7 +1115,6 @@ fn room_work_reads_only_its_room(trace_sink: Telemetry) -> Result[(), u64] {
         )
         list.push(mut members, take member)
     }
-    // Every member reads its image, and one state settles what the joins left queued.
     for i in 0 .. sessions {
         credit_law_settle(mut relay, rounds, mut members[i])
     }
@@ -1228,7 +1139,6 @@ fn room_work_reads_only_its_room(trace_sink: Telemetry) -> Result[(), u64] {
     if relay.compared - keys > turns + visits {
         return Error(5u64)
     }
-    // A is freed, and the 300 rooms stay.
     if list.len(relay.rooms) != others {
         return Error(6u64)
     }
@@ -1269,7 +1179,6 @@ fn independent_room_sender_progress(trace_sink: Telemetry) -> Result[(), u64] {
             return Error(2u64)
         }
     }
-    // Peer 2 stops reading. Peer 1 spends its whole send credit; one more Send is refused.
     let payload = room_law_bytes(32764u64, 0x51u8)
     for _ in 0 .. policy.blocks {
         room_owner_send(mut desks[0u64], Some(0u32), Some(2u32), payload) ?=> |_| 3u64
@@ -1286,7 +1195,6 @@ fn independent_room_sender_progress(trace_sink: Telemetry) -> Result[(), u64] {
             if copies != warmup || lost != 0u32 || room_seat.member.gap == 0u32 {
                 return Error(4u64)
             }
-            // Only the flood's outstanding blocks can be ahead of this independent pair.
             room_owner_send(mut desks[2u64], Some(0u32), Some(4u32), b"marker") ?=> |_| 5u64
         }
         let Ok(take received_event) = channel.try_receive(inbox) else {
@@ -1484,7 +1392,6 @@ fn room_wait_reasons(trace_sink: Telemetry) -> Result[(), u64] {
     Ok(())
 }
 
-// Independent 20-byte Live([Waiting(0, reason)]) wire vector for each RoomFullReason.
 fn waiting_live_vector(reason: RoomFullReason) -> Bytes {
     match reason {
         RoomSeats =>
@@ -1498,13 +1405,6 @@ fn waiting_live_vector(reason: RoomFullReason) -> Bytes {
     }
 }
 
-/// bug: a Waiting Room Part can carry trailing roster/message bytes, or the bounded relay sizer
-/// reserves 61 bytes instead of 12, or hirsel.13 still negotiates, or Complete/Delta lose snapshot
-/// values or message order.
-/// oracle: RUNNER-SPEC hirsel.15 (R1.1): Part = Waiting(sub, reason) | Complete(sub, you, update)
-/// | Delta(sub, update). Every one-part Waiting Live frame is 20 bytes, old 49-byte roster trailers
-/// refuse before callbacks, hirsel.13 fails negotiation, and Complete+Delta preserve snapshot values
-/// and message order.
 @test
 fn waiting_room_part_has_only_subscription_and_reason(
     d: Dir,
@@ -1521,7 +1421,6 @@ fn waiting_room_part_has_only_subscription_and_reason(
         if list.len(expected) != 20u64 {
             return Error(1u64)
         }
-        // Codec + wire_output_size match the independent 20-byte vector.
         let mut parts: List[Part] = list.new()
         list.push(mut parts, Waiting(0u32, reason))
         let frame: Frame = Live(take parts)
@@ -1533,7 +1432,6 @@ fn waiting_room_part_has_only_subscription_and_reason(
         if encoded != expected {
             return Error(4u64)
         }
-        // Trailing 49-byte old roster payload must refuse before any client callback/state mutation.
         let mut trailing: Bytes = clone(expected)
         for _ in 0 .. 49u64 {
             list.push(mut trailing, 0u8)
@@ -1541,8 +1439,6 @@ fn waiting_room_part_has_only_subscription_and_reason(
         if result.is_ok(std.codec.decode(frame_codec, trailing)) {
             return Error(5u64)
         }
-        // Bounded relay sizer: 19-byte Live buffer refuses Waiting (BufferFull), 20-byte buffer
-        // writes the exact 20-byte vector.
         let mut relay = room_relay_state(provide.random(0u64), 1048576u64, 2u64)
         let rounds = latest.new(arc.new(std.http.ReleaseRound(at: 0u64)))
         let (to, inbox): (Sender[RoomRelayIn], Receiver[RoomRelayIn]) = channel.new(32u64)
@@ -1635,13 +1531,11 @@ fn waiting_room_part_has_only_subscription_and_reason(
             return Error(13u64)
         }
     }
-    // Old contract identity hirsel.13 must fail negotiation while hirsel.15 succeeds.
     if !protocol_exchange(tasks, clock, random, network, b"hirsel.13, hirsel", Revision, false)
         || !protocol_exchange(tasks, clock, random, network, b"hirsel.13", BadRequest, false)
         || !protocol_exchange(tasks, clock, random, network, b"hirsel.15", Current, false) {
         return Error(14u64)
     }
-    // Complete and subsequent Delta retain both snapshot values and message order.
     let mut relay = room_relay_state(provide.random(0u64), 1048576u64, 4u64)
     let rounds = latest.new(arc.new(std.http.ReleaseRound(at: 0u64)))
     let (to, inbox): (Sender[RoomRelayIn], Receiver[RoomRelayIn]) = channel.new(64u64)

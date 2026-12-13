@@ -145,9 +145,6 @@ fn test_bounced_ended_ages(tasks: Tasks, clock: Clock, random: Random) -> Result
     terminal_age_case(tasks, clock, random, false)
 }
 
-// Bug: a round that owes a session a Delta and then a repair Complete for the same sub
-// reaches the wire with the Complete first (or the two folded into one group). The client
-// then applies the stale delta onto the fresh image and keeps a row the Runner removed.
 @test
 fn test_repair_complete_follows_delta(
     tasks: Tasks,
@@ -506,7 +503,6 @@ fn terminal_room_capacity(
             )),
         )),
     ))
-    // The owner flushes at the end of every step (wire_step_flush), as for a client Unsubscribe.
     wire_flush_send(mut ctx, mut work)
     while let Ok(take ev) = channel.try_receive(relay_in) {
         room_relay_event(mut relay, rounds, take ev)

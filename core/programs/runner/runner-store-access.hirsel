@@ -1,19 +1,11 @@
-/// The Store registration allowance `default_policy` gives: 16 MiB (DRV-5 "Sizing and identity").
 pub const DEFAULT_STORE_ALLOWANCE: u64 = 16777216
 
-/// What a Place's Store phases are sized by (DRV-5): its Store settings, its trigger
-/// declarations and its registration allowance. A pure value: no directory, credential,
-/// network grant, listener, Wire, mint or member. Install, class install, prepare and the
-/// Store operations reserve their Store from it and the selected backing alone.
 pub type StorePolicy: send {
     settings: store.Settings,
     triggers: triggers.Entries,
-    /// The registration allowance, in bytes. `1 <= allowance <= effective executable root`,
-    /// checked once by `offline_access` in whichever task runs the phase.
     allowance: u64,
 }
 
-/// Normal Store settings, no triggers and a 16,777,216-byte allowance.
 pub fn default_policy() -> StorePolicy {
     StorePolicy(
         settings: store.default_settings(),
@@ -22,11 +14,6 @@ pub fn default_policy() -> StorePolicy {
     )
 }
 
-// What a Store-only phase reaches: install, class install, prepare and the Store operations.
-// The selected backing, the pure registration and schema, the Store policy, and the
-// Store-opening grants Clock, Random and Tasks. No Net, listener, telemetry, Wire, mint,
-// grant or member: a Store-only phase cannot reach a serving input through this record.
-// Only `offline_access` builds one, so its policy's allowance is already admitted.
 type StoreAccess[G: send, H: shareable + inert + send]: send {
     backing: Backing,
     place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
@@ -54,9 +41,6 @@ fn admit_allowance(allowance: u64) -> Result[u64, StartError] {
     Ok(allowance)
 }
 
-// The one constructor of a `StoreAccess`: a phase's backing, pure registration and schema,
-// its Store policy and the Store-opening grants. It admits the policy's allowance once,
-// before the phase sizes or opens its Store.
 fn offline_access[G: send, H: shareable + inert + send](
     take backing: Backing,
     place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
@@ -78,8 +62,6 @@ fn offline_access[G: send, H: shareable + inert + send](
     ))
 }
 
-// The Store-only projection of a launch's configuration at the phase's effective allowance.
-// Every serving field drops here, before the phase sizes or opens its Store.
 fn store_access[G: send, H: shareable + inert + send, S: send, A: send](
     take p: PlaceRun[G, H, S, A],
     allowance: u64,
@@ -111,11 +93,6 @@ fn store_access[G: send, H: shareable + inert + send, S: send, A: send](
     )
 }
 
-// The Store Opening of a Store-only phase, from its access alone. `held` is what the calling
-// task holds of the Place's activation (the allowance when it registered, else nothing).
-// The phase runs operate's own state and, for a persistent backing, one transfer batch
-// beside its Store; no head, Front, Wire, room, mint or HTTP term (RUNNER-SPEC §12.1
-// "Launch modes").
 fn reserve_offline_store[G: send, H: shareable + inert + send](
     access: StoreAccess[G, H],
     held: u64,

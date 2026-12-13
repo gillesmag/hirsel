@@ -82,7 +82,6 @@ fn invoke_events[H: shareable + inert + send, F, A, R, E](
 ) -> (Ran, EventTail) {
     store.bind_reply_room(mut raw, input.entry.room)
     bind_session(mut raw, input.sent_by)
-    // The entry's own code reads through an application-scoped Tx (§1.2 "Application readers").
     let result = store.app_tx(
         mut raw,
         (),
@@ -163,7 +162,6 @@ fn event_trigger_body[H: shareable + inert + send, F, A, R, E](
     let ran = bound bytes env.3 {
         invoke_events(mut tx, env.0)
     }
-    // event_attempt already discards the body's writes and tail on a domain error.
     let (take response, take tail) = ran ?=> |_| Retry
     let settled = settle_body(mut tx, env.1, env.2, trigger_result(Ok(take response)))?
     Ok((settled, take tail))

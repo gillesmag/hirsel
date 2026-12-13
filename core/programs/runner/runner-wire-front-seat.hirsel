@@ -1,6 +1,3 @@
-// A Front session's seating, its traffic from the Front and its removal from the serve's
-// owner table (split from runner-wire-listener.hirsel).
-
 fn seat_wire_row[C: send, S: send](
     mut owners: SeatTable[u64, SessionTask[C, S]],
     mut shared: WireShared[C],
@@ -299,7 +296,6 @@ fn forward_front_admissions(
         if let Error(_) = channel.send(out, take message) {
             return
         }
-        // One unbuffered envelope can draw on the reserved room at a time.
         if needs_ack {
             if let Error(_) = channel.receive(received) {
                 return
@@ -317,8 +313,6 @@ type FrontTrafficReport: send =
 
 fn front_traffic_report(take frame: FrontIn) -> FrontTrafficReport {
     if let Messages(spans, data) = view frame {
-        // Leave room for the next arrival or unbuffered report. The two copies
-        // charge their lengths to the relay and release the reader's backing.
         let envelope = option.unwrap(charge.boxed(order.max(bytes[WireArrival], bytes[FrontIn])))
         let room = envelope
             + option.unwrap(charge.boxed(bytes[(List[(u64, u64)], Bytes)]))

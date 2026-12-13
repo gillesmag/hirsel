@@ -9,8 +9,6 @@ fn child(path: String, grant: u64, result_bytes: u64) -> runner.SizeDebit {
     )
 }
 
-// Each task is allocated its declared grant. The Place rechecks its registration
-// and granular settings against its own grant before the listener opens.
 pub fn declaration(media: bool) -> runner.SizingDeclaration {
     let profile: runner.SizeProfile = if media {
         MediaEdge

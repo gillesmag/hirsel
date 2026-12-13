@@ -1,8 +1,3 @@
-// Module runner (Front shared writer & local dial owner): drives HTTP/1, TLS,
-// provided-Net, local-dial and reader write-leg output from the FrontGroup loop
-// without per-connection tasks. Idle connections retain only a compact header;
-// active write state, HTTP/1 response encoders and relayed leg metadata live in
-// an optional box released as soon as the writer drains.
 const FRONT_WRITE_ROUND: u64 = 32u64
 
 const FRONT_PROBE_MS: u64 = 100u64
@@ -11,7 +6,6 @@ const FRONT_JOIN_MAX_BYTES: u64 = 65536u64
 
 const FRONT_WRITE_NODE_TRIM: u64 = 64u64
 
-// Writable keys distinguish local write reservations from local inbox watches and H1/H2 sockets.
 const FRONT_LOCAL_WRITE_BIT: u64 = 0x4000000000000000u64
 
 type FrontWriteLeg {
@@ -505,8 +499,6 @@ fn front_writer_emit_probe(
     }
 }
 
-// Binding expiry or revocation during a guarded unit. Returns Ok(true) if a Close frame
-// was staged, Ok(false) if the connection must end now, or Error(()) if the Place link died.
 fn front_writer_binding_close(
     mut group: FrontGroup,
     id: u64,
@@ -694,8 +686,6 @@ fn front_writer_guard_reply(
     h1_finish(mut group, id, out)
 }
 
-// Start the next pending order on `act`. Returns Ok(true) if the connection stays open,
-// Ok(false) if the connection should close now, Error(()) if the Place link failed.
 fn front_writer_begin_order(
     mut group: FrontGroup,
     id: u64,
@@ -953,7 +943,6 @@ fn front_writer_begin_order(
     }
 }
 
-// Run one bounded turn for writer `slot`. Returns false only if the Place link died.
 fn front_writer_turn_slot(
     mut group: FrontGroup,
     slot: u64,
@@ -999,7 +988,6 @@ fn front_writer_turn_slot(
     let mut keep_open = true
     let mut healthy = true
     let mut more_work = false
-    // Pop non-blocking metadata orders until we have a byte-emitting task or drain pending.
     while option.is_none(act.current) && keep_open && healthy {
         let Some(take next_order) = front_writer_pop_pending(mut group, mut w) else {
             break
@@ -1409,7 +1397,6 @@ fn front_writer_deadlines(
             return None
         }
     }
-    // Recompute earliest among remaining active writers after handling due ones.
     let mut next_earliest = H1_NEVER_NS
     if group.active_writers > 0u64 {
         for slot in group.active_writer_slots {
@@ -1475,8 +1462,6 @@ fn front_writer_remove(mut group: FrontGroup, id: u64, notify_leg: bool) waits {
     front_writer_remove_slot(mut group, slot, notify_leg)
 }
 
-// ---------------------------------------------------------------------------------------
-// Shared-owner LocalClient dial reader and reader write-leg handshake.
 fn front_local_dial_start(
     mut group: FrontGroup,
     id: u64,

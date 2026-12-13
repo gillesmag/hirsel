@@ -1,6 +1,3 @@
-// Claimed work (RUNNER-SPEC §12.6): one family "jobs" with a 1.5 s lease and two
-// hand-outs, served by real clients over loopback. A completion adds 1 to data[n]; the
-// release entry adds 1 to data[Q_RELEASED + n]. Credential [b] binds Caller(2, [b]).
 const Q_LEASE_MS: u64 = 1500u64
 
 const Q_RELEASED: u64 = 1000000u64
@@ -141,7 +138,6 @@ fn q_renew(
     Ok(renewed)
 }
 
-// The claimant's own effect and the completion commit together.
 fn q_done(mut tx: store.Tx, h: Hd, author: runner.Caller, take held: QHeld) -> Result[u64, u32] {
     triggers.complete(mut tx, ping_tables(h), held.id, held.fence, author) ?=> q_code
     q_bump(mut tx, h, held.n)
@@ -165,7 +161,6 @@ fn q_count(mut tx: store.Tx, h: Hd, author: runner.Caller, take k: u64) -> Resul
     }
 }
 
-// Place A's entry: arms one granted run of `q_remote` for queue `key`.
 fn q_arm(mut tx: store.Tx, h: Hd, author: runner.Caller, take key: Bytes) -> Result[u64, u32] {
     let remote: triggers.Entry[Bytes] = result.unwrap(triggers.granted(q_remote))
     match triggers.write(mut tx, ping_tables(h), q_entries(), remote, key, AfterCommit) {
@@ -277,8 +272,6 @@ fn q_got(held: Option[QHeld], n: u64, fence: u64) -> bool {
     }
 }
 
-// Place B's claimant inside Place A: a granted trigger attempt dials B, claims one item
-// of queue `key`, completes it and reports the item.
 fn q_remote(g: QLink, caller: runner.Caller, take key: Bytes) -> Result[u64, Capacity] waits {
     let Some(address) = g.peer else {
         return Ok(0u64)
@@ -320,7 +313,6 @@ fn q_place(mut r: runner.Registry[QLink, Hd]) -> Result[(), runner.RegisterError
     runner.granted(mut r, q_remote, 8388608u64, runner.DEFAULT_STEPS)
 }
 
-// The release entry alone, which is a transact entry: such a list needs no attempt mint.
 fn q_release_only() -> triggers.Entries {
     let release: triggers.Entry[
         triggers.Released[u64],
@@ -342,7 +334,6 @@ fn q_settings(
     q_settings_with(clock, random, tasks, net, peer, report, true, trace_sink)
 }
 
-// With `attempts` false the Place has no attempt mint and lists only the release entry.
 fn q_settings_with(
     clock: Clock,
     random: Random,
@@ -467,15 +458,6 @@ fn q_extend(mut c: client.Client, held: QHeld) -> Result[triggers.Renewed, u32] 
     q_call(mut c, client.transact_entry(q_renew), QHeld(id: held.id, fence: held.fence, n: held.n))
 }
 
-// Bug law, exactly once across a lost claimant. Client 1 (Caller [2]) claims item 7 and
-// never renews. While the lease runs client 2 (Caller [3]) is handed nothing; after it,
-// client 2 is handed item 7 under fence 2. Client 1's completion and renew under fence 1
-// are refused StaleAttempt (4), client 2's completion commits, and data[7] is 1.
-// Wrong implementations it catches: a claim that hands out a leased item, an expiry that
-// keeps the fence, and a completion checked by Id alone.
-// Cancel shares the trigger path: a cancelled queued item (8) is never handed out; on a
-// cancelled claimed item (9) the renew answers Cancelled and the completion is refused
-// CancelRequested (5).
 pub fn law_queue_lost_claimant(
     clock: Clock,
     random: Random,
@@ -548,11 +530,6 @@ pub fn law_queue_lost_claimant(
         && stopped
 }
 
-// Reconnect keeps the claim. Caller [2] claims item 3 at t0, closes its session and
-// connects again. Caller [3] is handed nothing for 0.7 s (a session end releases
-// nothing). The new session renews under fence 1, and Caller [3] is handed nothing for a
-// further 1.1 s, which passes t0 + 1.5 s, the first lease's end. The completion under
-// fence 1 then commits and data[3] is 1.
 pub fn law_queue_reconnect_keeps_claim(
     clock: Clock,
     random: Random,
@@ -595,8 +572,6 @@ pub fn law_queue_reconnect_keeps_claim(
     handed && kept && carried && stopped
 }
 
-// What a claimant does with item n in sweep `seed`: 0 completes its first hand-out, 1
-// lets the first lease lapse and completes the second, 2 lets both lapse.
 fn q_mode(seed: u64, n: u64) -> u64 {
     (n * 7u64 + seed * 13u64 + (n * (seed + 1u64)) % 5u64) % 3u64
 }
@@ -613,7 +588,6 @@ type QWorker: send {
     out: Sender[u64]
 }
 
-// Reports each hand-out as n * 16 + fence, and Q_FAILED for a failed call.
 fn q_work(take j: QWorker) -> () waits {
     let mut c = q_client(j.tasks, j.net, j.clock, j.random, j.address, j.who)
     let serving = q_serve(mut c, j.key)
@@ -637,13 +611,6 @@ fn q_work(take j: QWorker) -> () waits {
     client.close(take c)
 }
 
-// No double hand-out, one seeded sweep. Three clients on their own tasks serve one queue
-// of 6 + seed % 3 items; odd items are written 200 ms ahead of their due time. The
-// expected record follows from the family (two hand-outs) and q_mode alone:
-// mode 0: hand-out (n, 1), data[n] = 1, no release;
-// mode 1: hand-outs (n, 1) and (n, 2), data[n] = 1, no release;
-// mode 2: hand-outs (n, 1) and (n, 2), data[n] = 0, data[Q_RELEASED + n] = 1.
-// Every (n, fence) is reported exactly once across the three clients.
 fn q_sweep(
     clock: Clock,
     random: Random,
@@ -754,10 +721,6 @@ pub fn law_queue_no_double_hand_out(
     held && stopped
 }
 
-// A Place as claimant. Place B holds queue "far" with item 11. Place A's granted trigger
-// attempt connects to B as Caller [5] with the client calls a process uses, claims the
-// item and completes it. A's run reports 11, B's data[11] is 1, and a second claimant on
-// B is handed nothing.
 pub fn law_queue_place_claims(
     clock: Clock,
     random: Random,
@@ -797,13 +760,6 @@ pub fn law_queue_place_claims(
     armed && reported && completed && no_more && stopped_a && stopped_b
 }
 
-// Bug law (RUNNER-SPEC §12.1, lane 30025 I): a Place whose trigger list holds only transact
-// entries needs no attempt mint. Started with the release entry alone and no attempt mint, it
-// starts, and an item due 200 ms later is handed out under fence 1: only the trigger drive
-// makes a delayed item claimable, so this also catches a drive that is not opened without a
-// mint. The unfixed check refused the start with TriggerNoGrant(q_released). It runs in a
-// 256 MiB root (hirsel.hcfg), so a fixture that sizes a Memory place past its own grant plus
-// the 64 MiB working room (H, §12.3) refuses the start too.
 pub fn law_queue_without_attempt_mint(
     clock: Clock,
     random: Random,

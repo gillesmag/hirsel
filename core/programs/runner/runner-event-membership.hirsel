@@ -1,5 +1,3 @@
-// A plain publisher has unit state. Event publishers retain their topic index
-// for the lifetime of the subscription that paid for each membership.
 fn plain_join[G: send, H: shareable + inert + send](
     mut _mode: (),
     mut b: Board[G, H],
@@ -13,8 +11,6 @@ fn plain_join[G: send, H: shareable + inert + send](
     publish_wire_subscription(mut b, mut joined, mut owes, who, sub, generation, take input)
 }
 
-// Each publisher message calls one mode function, so the plain loop carries no
-// call site an event publisher alone needs.
 fn plain_unsubscribe(mut _mode: (), mut all: Subscriptions, who: u64, sub: u32) {
     let _ = remove_sub(mut all, who, sub)
 }

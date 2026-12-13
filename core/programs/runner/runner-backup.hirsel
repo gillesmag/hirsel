@@ -1,7 +1,3 @@
-// Online backup through a live serving Place (STORE-SPEC §15.4).
-// Takes the online lease via `store.begin_backup`, runs `store.export_copy` on the
-// host-control reader task while the head keeps serving, and unconditionally releases
-// the lease before replying `PlaceBackedUp(store_hi, store_lo, head, name)`.
 pub fn store_mismatch(expected: (u64, u64), actual: (u64, u64)) -> String {
     let mut msg = string.from("store identity mismatch (expected ")
     string.push(
@@ -41,7 +37,6 @@ fn prepare_host_backup(
     Ok(CopyBackup(take job))
 }
 
-// Called only by the launcher's private lifecycle stream, never an application op.
 fn host_settle_for_fork(
     head: Sender[HeadInput],
     expected: store.StoreId,
@@ -179,9 +174,6 @@ fn host_backup(
     }
 }
 
-// `hirsel store snapshot --state DIR --group NAME` (STORE-SPEC §1.2 "The catalog
-// snapshot"): the head takes the catalog snapshot of its Store, a read at its
-// head, and the place answers its codec bytes. Writes go on around it.
 fn host_snapshot(head: Sender[HeadInput]) -> HostReply waits {
     let response = host_head(
         head,
@@ -206,8 +198,6 @@ fn snapshot_reply(take response: Result[Bytes, store.Error]) -> HostReply {
     }
 }
 
-// The codec bytes of the head's catalog snapshot, with the Describe layout
-// version of the Store's activation.
 fn head_snapshot(db: store.Db) -> Result[Bytes, store.Error] waits {
     let layout = store_describe_version(db)?
     let taken = store.catalog_snapshot(db, layout)?

@@ -1,4 +1,3 @@
-/// The Place publishes its routes and receives one stream per HTTP exchange.
 pub type Front: send {
     routes: Sender[List[(String, String)]],
     exchanges: Receiver[std.http.Exchange],

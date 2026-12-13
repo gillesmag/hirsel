@@ -1,5 +1,3 @@
-// A place's triggers are ordinary typed table rows. Store frames and recovery
-// treat these tables the same as the place's other tables.
 pub type Due: key + send = AfterCommit | At(u64)
 
 pub type Id: codec + key + send {
@@ -10,7 +8,6 @@ pub type Id: codec + key + send {
     index: u64
 }
 
-/// Compact internal primary key for `store.triggers.pending`, `due`, and `store.triggers.outcomes`.
 /// `origin` indexes the append-only origin list at key `0` of `store.triggers.defs` (1-based).
 pub type TriggerKey: codec + key + send {
     origin: u32,
@@ -25,8 +22,6 @@ pub type Hold: codec + send =
 
 pub type Work: codec + send = Invocation | Obligation(Bytes)
 
-/// A named alarm's argument is its schedule.Tick (name and anchor).
-/// A queued item is work a client claims (triggers-queue.hirsel).
 pub type Observer: codec + send = Run(Work) | NamedAlarm | Queued(Lease)
 
 pub type Terminal: codec + send =
@@ -267,8 +262,6 @@ pub fn transact[H, A: codec, R, E](
     entry(f, false)
 }
 
-/// The entry a `transact_via_*` registration names: `definition` with the argument `run`
-/// takes. The registration carries the descriptor and runs the body with the trigger's Caller.
 pub fn transact_via[F, H, Env, A: codec, R, E](
     definition: StaticFn[F],
     run: fn(mut store.Tx, H, store.Caller, take A, Env) -> Result[R, E],
@@ -288,7 +281,6 @@ pub fn granted[G, A: codec, R](
     entry(f, true)
 }
 
-/// A call-mint designation for a host-only Hub entry.
 pub fn hub_entry[G, A: codec, R: codec](
     f: StaticFn[fn(G, places.PlaceKey, take A) -> Result[R, Capacity] waits],
 ) -> Result[Entry[A], std.codec.EncodeError] {
@@ -319,7 +311,6 @@ fn host_entry[F, A: codec, R: codec](
     Ok(take target)
 }
 
-/// Names a trigger registered by `runner.granted_attempt`.
 pub fn granted_attempt[G, A: codec, R](
     f: StaticFn[fn(G, runner.TriggerContext, store.Caller, take A) -> Result[R, Capacity] waits],
 ) -> Result[Entry[A], std.codec.EncodeError] {
@@ -353,14 +344,10 @@ fn listed(entries: Entries, path_bytes: Bytes, schema: Bytes, carries_grants: bo
     false
 }
 
-/// Whether the list names the entry with this identity and argument schema as
-/// a granted entry (RUNNER-SPEC v2.69 `CallMint.entries`).
 pub fn lists_granted(entries: Entries, identity: Bytes, schema: Bytes) -> bool {
     listed(entries, definition_path(identity), schema, true)
 }
 
-/// The path of the first listed element `known` refuses, given its path,
-/// argument schema and whether it is granted.
 pub fn first_unlisted(
     entries: Entries,
     known: scoped[view] fn(Bytes, Bytes, bool) -> bool,
@@ -418,7 +405,6 @@ pub fn first_unlisted_call(
     None
 }
 
-/// Whether a registered identity names this entry path.
 pub fn names_path(identity: Bytes, path_bytes: Bytes) -> bool {
     definition_path(identity) == path_bytes
 }
@@ -435,7 +421,6 @@ pub fn write[A](
     write_at(mut tx, t, target, id, key, arg, when, at, Run(Invocation))
 }
 
-/// Arm a supervisor transaction. Its error means the obligation is still open.
 pub fn write_for[A](
     mut tx: store.Tx,
     t: Tables,
@@ -449,8 +434,6 @@ pub fn write_for[A](
     write_at(mut tx, t, target, id, key, arg, when, at, Run(take work))
 }
 
-/// Arms an obligation and returns its compact `TriggerKey` alongside its `Id`,
-/// for `park` wake signals.
 pub fn write_for_key[A](
     mut tx: store.Tx,
     t: Tables,
@@ -484,7 +467,6 @@ pub fn destination[A](target: Entry[A]) -> Destination {
     )
 }
 
-/// Interns `target`'s definition into `store.triggers.defs` and returns its compact id.
 pub fn intern_destination[A](mut tx: store.Tx, t: Tables, target: Entry[A]) -> Result[u32, Error] {
     intern_def_tx(
         mut tx,
@@ -515,7 +497,6 @@ pub fn saved_entry[A: codec](saved: Destination) -> Result[Entry[A], Error] {
     ))
 }
 
-/// Restores a saved `Entry[A]` from an interned definition id in `store.triggers.defs`.
 pub fn saved_entry_by_def[A: codec](
     tx: store.Tx,
     t: Tables,
@@ -605,7 +586,6 @@ fn next_index_for_version(
     Ok(next)
 }
 
-/// Next trigger index that will be allocated in the current transaction.
 pub fn next_tx_index(mut tx: store.Tx, t: Tables) -> Result[u64, Error] {
     let info = store.info(mut tx)
     let Some(
@@ -681,8 +661,6 @@ fn write_at[A](
     Ok(id)
 }
 
-// The place supplies its durable main snapshot. The index sorts by due time,
-// with the primary key as the tie breaker (store index order).
 pub fn next_pending(
     read_handle: store.Reader,
     s: store.Snapshot,
@@ -824,12 +802,10 @@ pub fn held_on_start(p: Pending, image: Bytes) -> bool {
         || (p.def.granted && revision_mismatch(p.stored.attempt, p.revision, image))
 }
 
-/// The entry path a registered identity names, as a row stores it.
 pub fn identity_path(identity: Bytes) -> Bytes {
     clone(definition_path(identity))
 }
 
-/// The hold that parks the row, if any.
 pub fn parked_by(p: Pending) -> Option[Hold] {
     match p.stored.state {
         Parked(mark) => Some(clone(mark)),
@@ -837,7 +813,6 @@ pub fn parked_by(p: Pending) -> Option[Hold] {
     }
 }
 
-/// True when the row's revision stamp equals `image`.
 pub fn stamped(p: Pending, image: Bytes) -> bool {
     p.revision == image
 }
@@ -853,8 +828,6 @@ pub fn waiting(p: Pending) -> bool {
     }
 }
 
-/// The row's stored value (as `std.codec.of_bytes()` encodes it behind Store's 2-byte schema
-/// tag), for laws that compare rows byte for byte or measure exact stored value overhead.
 pub fn row_value(p: Pending) -> Result[Bytes, std.codec.EncodeError] {
     let payload = encode_stored_subrow_bytes(p.stored)?
     let mut raw: Bytes = list.new()
@@ -862,8 +835,6 @@ pub fn row_value(p: Pending) -> Result[Bytes, std.codec.EncodeError] {
     Ok(take raw)
 }
 
-/// A pending row as the store keeps it: its encoded `TriggerKey` and its stored value (the
-/// 2-byte schema number, then the `Bytes` value), hydrated against `catalog`.
 pub fn stored_pending_with(catalog: Catalog, key: Bytes, value: Bytes) -> Option[Pending] {
     let mut at = 0u64
     let Ok(rk) = take_trigger_key(key, mut at) else {
@@ -904,7 +875,6 @@ pub fn stored_pending_with(catalog: Catalog, key: Bytes, value: Bytes) -> Option
     Some(Pending(id: id, key: rk, stored: take row, def: clone(def), revision: take rev))
 }
 
-/// Only the serving Store owns effects on its main branch.
 pub fn serving_origin(id: Id, origin: store.StoreId) -> bool {
     id.branch == 0u32 && id.store_hi == origin.hi && id.store_lo == origin.lo
 }
@@ -924,7 +894,6 @@ fn settled_subrow(p: Pending, restamp: bool, image: Bytes) -> StoredSubRow {
     take row
 }
 
-/// The stored value that `settle` stages for `p`, whose stored value is `value`.
 pub fn settled_value(p: Pending, value: Bytes, restamp: bool, image: Bytes) -> Option[Bytes] {
     let row = settled_subrow(p, restamp, image)
     let Ok(payload) = encode_stored_subrow_bytes(row) else {
@@ -959,9 +928,6 @@ pub fn pending_at(
     }
 }
 
-/// Stages the activation fate of a held row (RUNNER-SPEC §14.6): Release
-/// restamps it with `image`, Cancel requests its cancel. Either way the row is
-/// left `Waiting`, with its argument, due time and attempt unchanged.
 pub fn settle(
     mut staged: store.StagedMigration,
     t: Tables,
@@ -1134,9 +1100,6 @@ pub fn start(mut tx: store.Tx, t: Tables, p: Pending, revision: Bytes) -> Result
     Ok(Body(Attempt(id: p.id, number: n)))
 }
 
-/// Single-commit settlement for a due granted trigger whose target entry is absent:
-/// parks `Held` on a revision mismatch, otherwise consumes directly as `Gone` without
-/// writing an intermediate `Running` state.
 pub fn start_or_gone(
     mut tx: store.Tx,
     t: Tables,
@@ -1246,14 +1209,11 @@ fn cancel_obligation_row(
     consume_row(mut tx, t, key, row.observer, Cancelled)
 }
 
-/// Settles a transactional obligation in the caller's transaction.
-/// A granted obligation goes through the head's attempt cancellation fence.
 pub fn cancel_obligation(mut tx: store.Tx, t: Tables, id: Id) -> Result[(), Error] {
     let (key, take row) = read_with_key(mut tx, t, id)?
     cancel_obligation_row(mut tx, t, key, take row)
 }
 
-/// Compact-key counterpart of `cancel_obligation` for `park` wake signals.
 pub fn cancel_obligation_key(mut tx: store.Tx, t: Tables, key: TriggerKey) -> Result[(), Error] {
     let Some(take row) = read_owned_key(mut tx, t, key)? else {
         return Error(StaleAttempt)
@@ -1261,7 +1221,6 @@ pub fn cancel_obligation_key(mut tx: store.Tx, t: Tables, key: TriggerKey) -> Re
     cancel_obligation_row(mut tx, t, key, take row)
 }
 
-/// Cancels a pending transactional obligation on this Store's current branch by `(version, index)`.
 pub fn cancel_obligation_local(
     mut tx: store.Tx,
     t: Tables,
@@ -1277,7 +1236,6 @@ pub fn cancel_obligation_local(
     cancel_obligation_key(mut tx, t, TriggerKey(origin: origin_id, version: version, index: index))
 }
 
-/// Reads the due timestamp of a pending row on this Store's current branch by `(version, index)`.
 pub fn pending_due_local(
     mut tx: store.Tx,
     t: Tables,
@@ -1300,8 +1258,6 @@ pub fn pending_due_local(
     Ok(Some(row.due))
 }
 
-/// Atomically retires a pending `NamedAlarm` in the caller's transaction, removing it
-/// from `store.triggers.pending` and its `due` index immediately.
 pub fn cancel_alarm(mut tx: store.Tx, t: Tables, id: Id) -> Result[(), Error] {
     let (key, row) = read_with_key(mut tx, t, id)?
     if !alarm_owner(row.observer) {
@@ -1310,7 +1266,6 @@ pub fn cancel_alarm(mut tx: store.Tx, t: Tables, id: Id) -> Result[(), Error] {
     consume_row(mut tx, t, key, row.observer, Cancelled)
 }
 
-// request_cancel's write to the rows table. withdraw writes only the ready table.
 fn mark_cancel(
     mut tx: store.Tx,
     t: Tables,
@@ -1322,7 +1277,6 @@ fn mark_cancel(
     put_subrow_tx(mut tx, t, key, marked)
 }
 
-// The terminal receipt and deletion of the live row and its derived due index commit together.
 fn consume_key(
     mut tx: store.Tx,
     t: Tables,
@@ -1379,8 +1333,6 @@ pub fn finish(mut tx: store.Tx, t: Tables, a: Attempt, terminal: Terminal) -> Re
     finish_row(mut tx, t, key, row, a, terminal, false)
 }
 
-/// Records a byte refusal before the granted effect could run. The caller can
-/// read this outcome even when the pending effect was an obligation.
 pub fn finish_launch_refused(
     mut tx: store.Tx,
     t: Tables,
@@ -1392,10 +1344,6 @@ pub fn finish_launch_refused(
     finish_row(mut tx, t, key, row, a, OutOfBytes(requested, available), true)
 }
 
-/// Finishes `a` inside the current transaction if its pending row is still open.
-/// Intended for fused settlement paths after `triggers.fence` has already verified `a` was
-/// current at transaction start: if the body itself already finished `a` in this transaction,
-/// this returns `Ok(())`; if the body parked `a` or `a` is stale, it returns `StaleAttempt`.
 pub fn finish_if_open(
     mut tx: store.Tx,
     t: Tables,
@@ -1408,9 +1356,6 @@ pub fn finish_if_open(
     finish_row(mut tx, t, key, row, a, terminal, false)
 }
 
-/// Read-only check matching `finish`'s guard: returns `true` iff `finish(tx, t, a, ..)` can
-/// still consume `a` on snapshot `s`. Lets the head skip a redundant `triggers.finish` commit
-/// when a granted attempt already settled and finished itself atomically.
 pub fn can_finish(
     read_handle: store.Reader,
     s: store.Snapshot,
@@ -1454,7 +1399,6 @@ pub fn is_alarm(p: Pending) -> bool {
     alarm_owner(p.stored.observer)
 }
 
-/// Verifies `p` is still live and eligible for transactional settlement before its body runs.
 pub fn check_transact(mut tx: store.Tx, t: Tables, p: Pending) -> Result[(), Error] {
     let (_, row) = read_with_key(mut tx, t, p.id)?
     let Some(def) = stored(resolve_def_tx(tx, t, row.def_id))? else {
@@ -1507,7 +1451,6 @@ pub fn finish_transact_ran(
     consume_row(mut tx, t, key, row.observer, terminal)
 }
 
-/// Counts live rows in `store.triggers.outcomes` on snapshot `s`.
 pub fn count_outcomes(
     read_handle: store.Reader,
     s: store.Snapshot,
@@ -1521,8 +1464,6 @@ pub fn count_outcomes(
     Ok(count)
 }
 
-/// Deletes up to `limit` settled outcomes for this Store's current branch whose commit
-/// version is strictly below `before_version`. Pending rows and newer outcomes stay intact.
 pub fn prune_outcomes(
     mut tx: store.Tx,
     t: Tables,

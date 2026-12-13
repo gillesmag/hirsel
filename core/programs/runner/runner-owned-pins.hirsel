@@ -1,8 +1,3 @@
-// G-122 §2, §5, §6: the source Hub Head's owner pins. A Catalog pins one birth on this
-// Hub's serialized Head (26 → 35) before it forwards an owner call to the child, and
-// finishes the pin (28 → 37) once the call ends. Pins are bounded and in memory only; a
-// remove or a class decision closes first (36) and never commits past an open pin.
-
 const OWNED_PINS_MAX: u64 = 1024u64
 
 type OwnedPin: send {
@@ -16,10 +11,8 @@ type OwnedPin: send {
 
 type OwnedPins: send {
     open: List[OwnedPin],
-    // Births and classes whose open pins were told to close: no new pin until each releases.
     closing_births: Map[String, ()],
     closing_classes: Map[u32, ()],
-    // Removes that wait for the last open pin on their birth.
     waiting: List[(String, PlaceRegistryOp)],
 }
 
@@ -83,7 +76,6 @@ fn owned_birth_check(
         || control.fields.out_slots[at].class != stamp.class {
         return Error(4u8)
     }
-    // A birth names its class: `c`, the base32 of the 5-byte tag, then 20 MAC bytes.
     let tag = scope_tag(stamp.class)
     let mut prefix: Bytes = b"c"
     push_base32lower_bytes(tag, 5u64, mut prefix)
@@ -239,9 +231,6 @@ fn pin_owned(
     }
 }
 
-// HostFinishOwned (28): the pin closes whatever the answer. Release is consented only when
-// the pin is still open, not closing, and its birth, Store, template and handoff still hold.
-// Returns the removes that waited for this pin.
 fn finish_owned(
     mut pins: OwnedPins,
     db: store.Db,
@@ -278,7 +267,6 @@ fn finish_owned(
     settle_owned(mut pins)
 }
 
-// Clears closing marks that no open pin holds and returns the removes they released.
 fn settle_owned(mut pins: OwnedPins) -> List[PlaceRegistryOp] {
     let mut births: List[String] = list.new()
     for (birth, _) in pins.closing_births {
@@ -324,13 +312,11 @@ fn settle_owned(mut pins: OwnedPins) -> List[PlaceRegistryOp] {
     take ready
 }
 
-// The lifecycle stream ended: every pin it opened is gone and every waiting remove runs.
 fn drop_owned(mut pins: OwnedPins) -> List[PlaceRegistryOp] {
     pins.open = list.new()
     settle_owned(mut pins)
 }
 
-// Sends 36 once to each open pin that `closes` selects.
 fn close_owned(mut pins: OwnedPins, birth: Option[String], class: u32) -> bool {
     let mut any = false
     for i in 0 .. list.len(pins.open) {
@@ -353,12 +339,8 @@ fn close_owned(mut pins: OwnedPins, birth: Option[String], class: u32) -> bool {
     any
 }
 
-// Orders registry edits against open pins. A remove of a pinned birth closes it and waits
-// for the last pin; a class count over a pinned class closes the class and is never fenced
-// while a pin is open. Returns the op when it may run now.
 fn gate_owned_registry(mut pins: OwnedPins, take op: PlaceRegistryOp) -> Option[PlaceRegistryOp] {
     match take op {
-        // A fork's pending remove names a Pending birth, which no pin holds.
         RegistryRemoveOp(
             take class,
             take key,

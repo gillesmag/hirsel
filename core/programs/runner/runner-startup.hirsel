@@ -1,5 +1,3 @@
-// Each getter binds only in the toolchain Runner. The view is anchored to
-// the execution that owns the factory's Args and decoded before handoff.
 fn front_session() -> Option[Socket] {
     None
 }
@@ -24,8 +22,6 @@ fn serving_fields_view(a: Args) -> View[Bytes] in a {
     fail("serving fields require the Runner startup operation")
 }
 
-// The private serving descriptor binds the table to one Hub activation and one
-// handing Catalog. A lifecycle command may select only an index in these rows.
 pub type HubBindings: codec + shareable + send {
     hub: String,
     activation: u64,
@@ -61,7 +57,6 @@ pub type HubEntryBinding: codec + key + shareable + send {
     reply_max: u64,
 }
 
-// One class authority, with its five-byte tag, drop fence and incarnation (G-122 §1).
 pub type CallScope: codec + key + shareable + send {
     class_name: String,
     tag: Inline[u8, 5],
@@ -69,8 +64,6 @@ pub type CallScope: codec + key + shareable + send {
     incarnation: u64,
 }
 
-// One approved outgoing ChildCall slot of a serving Hub: the named FromHub entry of
-// births of one class, with the parameter's canonical argument and result schemas.
 pub type OutSlot: codec + shareable + send {
     position: u32,
     parameter: String,
@@ -80,13 +73,11 @@ pub type OutSlot: codec + shareable + send {
     result: Bytes,
 }
 
-// The owning Hub's birth: its group incarnation and Store, not a deploy generation.
 pub type OwnerBirth: codec + key + shareable + send {
     hub: (String, u64),
     store: (u64, u64),
 }
 
-// The launch facts frozen at start. A cold child's StoreId is not known yet.
 pub type TargetLaunch: codec + key + shareable + send {
     group: (String, u64),
     gen: u64,
@@ -94,7 +85,6 @@ pub type TargetLaunch: codec + key + shareable + send {
     assembly: Inline[u8, 32],
 }
 
-// An accepted class child's incoming FromHub table, sorted by entry name bytes.
 pub type ChildIn: codec + shareable + send {
     owner: OwnerBirth,
     class: CallScope,
@@ -105,7 +95,6 @@ pub type ChildIn: codec + shareable + send {
     rows: List[HubEntryBinding],
 }
 
-// One callable execution, after its Store was accepted.
 pub type CallExecution: codec + key + shareable + send {
     group: (String, u64),
     store: (u64, u64),
@@ -124,8 +113,6 @@ pub type OwnerStamp: codec + shareable + send {
 
 pub type PinResult: codec + send = PinNo(u8) | PinLive(Option[Inline[u8, 32]])
 
-// The private call tables one serving execution is installed with, as one descriptor.
-// Its encoding is the tail of `ServingFields`; the launcher keeps it as installed.
 pub type CallTables: codec + shareable + send {
     hub_bindings: Option[HubBindings],
     out_slots: List[OutSlot],
@@ -138,7 +125,6 @@ pub type ServingFields: codec + shareable + send {
     n_place: u64,
     n_place_explicit: bool,
     revision: Bytes,
-    // Executable SHA-256 followed by the optional AssetSet SHA-256.
     image_digests: Bytes,
     target: String,
     wake: bool,
@@ -353,7 +339,6 @@ type LifecycleStartup: send {
 
 pub opaque type ServingStartup: send {
     places: Option[(Socket, Socket)],
-    // The run's own launch, which accepts its same-host links (G-131 D-3).
     links: Option[Args],
     front: Socket,
     lifecycle: LifecycleStartup,
@@ -388,9 +373,6 @@ fn serving_startup(a: Args, read: HostControlRead) -> Result[Option[ServingStart
     )))
 }
 
-// A Place configured without a startup record still answers its host when a launcher
-// started this Execution: it takes the Execution's lifecycle stream and scratch
-// (launch.md "Runner startup"). Without them it is not hosted.
 fn execution_lifecycle() -> Result[Option[LifecycleStartup], StartError] {
     let Some(take control) = lifecycle_session() else {
         return Ok(None)
@@ -405,7 +387,6 @@ fn execution_lifecycle() -> Result[Option[LifecycleStartup], StartError] {
     )))
 }
 
-// The image a serving generation's release names, from its startup fields.
 fn release_image(fields: ServingFields) -> ReleaseImage {
     ReleaseImage(
         revision: clone(fields.revision),
@@ -469,9 +450,6 @@ fn serving_grant_refusal[G: send, H: shareable + inert + send, S: send, A: send]
     check_grant_lists(made, cfg.grants, configured, cfg.wire)
 }
 
-// One registration handed to its tasks: the Template and room sizes every sizing and grant
-// check reads, and the three task owners. Store admission uses the same reservation and
-// grant checks whoever ran the activation.
 type ServingActivation[G: send, H: shareable + inert + send]: send {
     place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
     n_place: u64,
@@ -491,8 +469,6 @@ fn installed_bindings[G: send, H: shareable + inert + send](
     fail("NoEntry")
 }
 
-// The one owner of the handoff adapter. A factory links one handoff identity, so
-// the serving start and a later stage both take their registration here.
 fn installed_activation[G: send, H: shareable + inert + send]() -> ServingActivation[G, H] {
     let transfer: BoundAdapter[
         fn(mut BoundTable[G, H], u64) -> ServingActivation[G, H],
@@ -510,7 +486,6 @@ pub fn serve_installed[G: send, H: shareable + inert + send, S: send, A: send](
     serve_installed_with_reader(a, take cfg, take stop, status, errors, read_control)
 }
 
-/// Serve the dedicated certificate Place with replacement Front rights from its launcher.
 pub fn serve_installed_reattaching_front[G: send, H: shareable + inert + send, S: send, A: send](
     a: Args,
     take cfg: PlaceConfig[G, H, S, A],
@@ -542,7 +517,6 @@ fn serve_installed_with_reader[G: send, H: shareable + inert + send, S: send, A:
     )
 }
 
-/// Serve an installed Place over its launcher's Front and lifecycle streams.
 pub fn serve_hosted[G: send, H: shareable + inert + send, S: send, A: send](
     a: Args,
     take cfg: HostedConfig[G, H, S, A],
@@ -550,7 +524,6 @@ pub fn serve_hosted[G: send, H: shareable + inert + send, S: send, A: send](
     serve_hosted_with_telemetry(a, take cfg, None)
 }
 
-/// Serve with an explicit sink for Runner and Store diagnostics.
 pub fn serve_hosted_with_telemetry[G: send, H: shareable + inert + send, S: send, A: send](
     a: Args,
     take cfg: HostedConfig[G, H, S, A],
@@ -573,16 +546,12 @@ fn hosted_run[G: send, H: shareable + inert + send, S: send, A: send](
     serve_store(a, take side, take serving, errors)
 }
 
-// A Place this Program starts itself (PACK-17 "adopted tables"): its one registration, made
-// in the calling task, the table that owns every capture, and the handle the task owners
-// name its rows by. Whoever holds it joins every task that took an owner before releasing.
 pub opaque type Activation[G: send, H: shareable + inert + send]: send {
     table: BoundTable[G, H],
     handle: Option[u64],
     serving: Option[ServingActivation[G, H]],
 }
 
-/// Register `p`'s place once, in this task, for one start of it.
 pub fn activate[G: send, H: shareable + inert + send, S: send, A: send](
     p: PlaceConfig[G, H, S, A],
 ) -> Activation[G, H] {
@@ -621,7 +590,6 @@ fn activation_shape[G: send, H: shareable + inert + send](made: Activation[G, H]
     }
 }
 
-// The task owners of an activation, once; a refused registration gives its refusal.
 fn activation_owners[G: send, H: shareable + inert + send](
     mut made: Activation[G, H],
 ) -> Result[ServingActivation[G, H], RegisterError] {
@@ -634,7 +602,6 @@ fn activation_owners[G: send, H: shareable + inert + send](
     }
 }
 
-// The head's owner for a launch that installs and starts no other task.
 fn head_owner[G: send, H: shareable + inert + send](
     take owners: Result[ServingActivation[G, H], RegisterError],
 ) -> Result[Registry[G, H], RegisterError] {
@@ -643,12 +610,10 @@ fn head_owner[G: send, H: shareable + inert + send](
     Ok(take head)
 }
 
-/// The registration bytes the task that made `made` holds for it.
 pub fn activation_place_bytes[G: send, H: shareable + inert + send](made: Activation[G, H]) -> u64 {
     made.table.n_place
 }
 
-/// Give up an activation. Every task started on it has ended.
 pub fn release_activation[G: send, H: shareable + inert + send](take made: Activation[G, H]) {
     let Activation(table: take table, handle, ..) = take made
     if let Some(named) = handle {
@@ -657,10 +622,6 @@ pub fn release_activation[G: send, H: shareable + inert + send](take made: Activ
     bound_release(take table)
 }
 
-// Private compiler operations (PACK-17) for the Places a Program starts itself. The bodies
-// are declaration placeholders. `adopt_bindings` reads the table's rows through its `fact`
-// adapter and returns the handle that names them in the `installed_*` calls;
-// `release_bindings` forgets the handle.
 type Adopted {
     handle: u64,
 }
@@ -846,8 +807,6 @@ fn task_projection[G: send, H: shareable + inert + send](
     )
 }
 
-// A task's projection of an activation from its seed: the shared Template, the
-// checked arguments and the scalar limits, with no slots yet.
 fn seeded_projection[G: send, H: shareable + inert + send](
     t: Arc[Template[G]],
     arguments: List[Option[CheckedArgument]],
@@ -1205,8 +1164,6 @@ pub fn operate[G: send, H: shareable + inert + send, S: send, A: send](
     take ended
 }
 
-// A local shard gets its stop from the owning unit and reports every status publication.
-// Its host made the activation (`activate`) and holds the registration's bytes.
 pub fn operate_sharded[G: send, H: shareable + inert + send, S: send, A: send](
     take made: Activation[G, H],
     take p: PlaceConfig[G, H, S, A],

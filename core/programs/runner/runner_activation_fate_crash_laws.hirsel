@@ -1,8 +1,3 @@
-// RUNNER-SPEC L70 (d) on a disk store: the install of r2 with (a)'s fates is
-// cut at each of its filesystem operations in turn (an Eio at that site, then a
-// crash that drops what was not synced), and the reopened store holds r1 with
-// all six rows unchanged, or r2 with all six settled as (a) states. The sweep
-// must see both, so cuts land before and after the MANIFEST rename.
 type FateCrashMount: send {
     fs: std.sim.fs.Fs,
     plan: std.sim.world.Plan,
@@ -51,8 +46,6 @@ fn fate_crash_flags() -> places.Fates {
 
 type FateCrashCut = CutAtR1 | CutAtR2 | CutBeyond
 
-// One cut: the install faults at operation `site` of its mount. CutBeyond is a
-// site the install never reached.
 fn fate_crash_case(c: Clock, r: Random, tasks: Tasks, site: u64) -> FateCrashCut waits {
     let n_place = 1048576u64
     let (dir, server) = fate_crash_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(0u64))

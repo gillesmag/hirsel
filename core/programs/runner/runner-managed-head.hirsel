@@ -10,8 +10,6 @@ pub type BucketBacking: send {
     claim_auth: Option[store.ClaimAuth]
 }
 
-/// A Place streamed through an in-process journal service: its slot is its
-/// whole bucket Authority (§12.11.1). `claim_auth` is the embedding's own.
 pub type StreamedBacking: send {
     slot: store.JournalSlot,
     op_ms: u64,
@@ -19,7 +17,6 @@ pub type StreamedBacking: send {
     claim_auth: Option[store.ClaimAuth]
 }
 
-/// Store settings chosen by the served group. The launch owns its namespace and rights.
 pub type SeatTuning: send {
     lanes: s3.LaneConfig,
     level: String,
@@ -157,7 +154,6 @@ pub fn disk_backing(dir: Dir) -> Backing {
     )
 }
 
-/// Use a local Directory backing and capture the Head's recovered-write waits.
 pub fn disk_backing_wait_trace(dir: Dir, take trace: store.journal.WaitOutput) -> Backing {
     Backing(
         source: Disk(dir, TraceDisk(take trace, store.open_wait_trace), store.directory_place_need),
@@ -194,7 +190,6 @@ pub fn seat(take tuning: SeatTuning) -> Backing {
     )
 }
 
-/// The history level Fleet Places open in their bucket.
 pub const FLEET_BUCKET_LEVEL: String = "primary-copy"
 
 pub fn sim_backing(take sim: SimBacking) -> Backing {
@@ -269,16 +264,12 @@ type ManagedHead[G: send, H: shareable + inert + send, S: send, A: send]: send {
     n_place: u64,
     n_publisher: u64,
     inbox: Receiver[HeadInput],
-    // The Place's orders and the payloads it hands the starting head (RUNNER-SPEC
-    // invariant A).
     orders: Latest[PlaceOrder],
     hint: Receiver[(Sender[Bytes], u64, bool)],
     to: Sender[LifeEvent],
     mailbox_to: Option[(Clock, Sender[HostOut])],
     drain: Latest[Option[DrainWindow]],
-    // The release watermark the head publishes for the serve's link writers.
     released: Latest[u64],
-    // W3-1 cross-Unit Posted[ReleaseWatermark] and Posted[PubRoundState] publishers.
     posted_watermark: Option[WatermarkPublisher],
     pub_posted: Option[core.Publisher[PubRoundState]],
     head_to: Sender[HeadInput],
@@ -287,7 +278,6 @@ type ManagedHead[G: send, H: shareable + inert + send, S: send, A: send]: send {
     granting: Option[GrantStart[G, H, S]],
     idle: Option[u64],
     fields: ServingFields,
-    // A hosted head reports its release's Describe with the activation.
     hosted: bool,
     generations: Option[Generations[G, H, A]],
     publishing: Option[PublisherGenerations[G, H]],
@@ -405,11 +395,6 @@ fn relay_workspace(take relay: WorkspaceRelay) -> () waits {
     }
 }
 
-// STORE-SPEC §12.9: the head opens a streamed Store with a bound plan on one phase need
-// of its own, then attaches the place's workspace, which gives that room back; each later
-// phase asks the place through this relay. The head's budget prices the relay
-// (workspace_relay_charge). A refused spawn attaches nothing, so the head keeps the phase
-// room and runs its phases on its own limit.
 fn attach_place_workspace(
     mut db: store.Db,
     opening: store.Opening,
@@ -435,7 +420,6 @@ fn attach_place_workspace(
     }
 }
 
-// Serves the Place, then writes its `place.end` record.
 fn serve_managed_place[G: send, H: shareable + inert + send, S: send, A: send](
     take registries: ServingRegistries[G, H],
     settings: operator.BoundPlace,
@@ -611,10 +595,7 @@ type ServingHead[G: send, H: shareable + inert + send, A: send] {
     tasks: Tasks,
     grants: Option[PlaceGrants[G]],
     temporary: Option[BackingGuard],
-    // STORE-SPEC §12.9: the workspace relay, held until the Store is gone.
     workspace: Option[Task[()]],
-    // The app router's route source, the running front's sizing and the serving task's
-    // successor channel, kept for the life of the head to bind each staged candidate.
     http: Option[HttpRebind[A]],
     http_claims: Option[HttpClaimStore[G]],
 }
@@ -626,7 +607,6 @@ fn managed_head_error(take problem: OpenError) -> StartError {
     }
 }
 
-// A fresh release watermark: nothing is released before the head opens.
 fn release_watermark() -> Latest[u64] {
     latest.new(arc.new(0u64))
 }
@@ -844,7 +824,6 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](
         note_wake_phase(sink, DIAG_PHASE_HEAD_PREPARED)
     }
     mark_wake(wake, WAKE_REGISTERED)
-    // A place directory reopens a disk store at this version (RUNNER-SPEC §13.3).
     let (version, take read) = if persistent {
         let selected = match take reopened {
             Some(take active) => Ok(take active),
@@ -898,8 +877,7 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](
         end_wake(take wake, migrated, false)
         return Ok(None)
     }
-    // A restored Store's foreign registry ends before serving even when this launch carries
-    // no class (A4d ruling 1); `fields.classes` only decides which records are minted.
+    // A restored Store's foreign registry is wiped before serving even when this launch carries no class.
     if let Error(take problem) = reconcile_place_registry(mut db, random, fields.classes) {
         let _ = close_store(take db)
         return Error(Open(Store(take problem)))
@@ -1065,7 +1043,6 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](
                 end_wake(take wake, migrated, false)
                 return Ok(None)
             }
-            // The head-state allowance funds this one allocation at startup.
             let head = box.new(take hd)
             end_wake(take wake, migrated, true)
             Ok(Some(ServingHead(
@@ -1468,7 +1445,6 @@ fn finish_head[G: send, H: shareable + inert + send](
     Ok(due)
 }
 
-// The head selects the release under the store's LOCK before opening handles.
 pub fn place_head[G: send, H: shareable + inert + send](
     take db: store.Db,
     place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
@@ -1530,7 +1506,6 @@ pub fn place_head_selected[G: send, H: shareable + inert + send](
     take ended
 }
 
-// The head on the owners of the activation its caller made and releases after it.
 fn place_head_on[G: send, H: shareable + inert + send](
     take db: store.Db,
     selection: Selection,

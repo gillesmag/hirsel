@@ -1,4 +1,3 @@
-// The TypeScript partner of codec_frames.hirsel, loaded by std_native.py.
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {Malformed as ProtocolMalformed} from '../../../../crates/hirsel-sdk/client/protocol/codec.js';
@@ -26,7 +25,6 @@ export function sharedVectors(frame) {
   return vectors.length;
 }
 
-// Exercise the SDK writer against independent bytes and the generated receiver.
 export function chunkedWriterLaws(schema, CallWriter, SendWindow) {
   const writer = new CallWriter();
   const {vectors} = JSON.parse(readFileSync(new URL('../frame-vectors.json', import.meta.url)));

@@ -1,7 +1,3 @@
-// A Place's one Front route table (docs/spec/launch.md "Place routes", RUNNER-SPEC §14
-// "Transport"): the listener that upgrades the Place's Wire also serves the app HTTP
-// routes the Place configured, and refuses at start an app route under a path the Front
-// reserves.
 fn shared_session(
     _req: std.http.Request,
     _scratch: Region,
@@ -85,7 +81,6 @@ fn shared_settings(
     take p
 }
 
-// Everything the server sends for one request that asks it to close the connection.
 fn shared_exchange(n: Net, clock: Clock, addr: Addr, request: Bytes) -> Bytes waits {
     let until = At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 4000u64))
     let (take read_half, take write_half) = net.split(result.unwrap(host.connect(n, addr, until)))
@@ -143,7 +138,6 @@ fn one_origin_serves_app_route_and_wire(
         5000u64,
     ))
     let address = option.unwrap(fixture.status(wired).addr)
-    // The Wire upgrade binds a session on the listener.
     let mut c = result
         .unwrap(fixture.client(
         wired,
@@ -154,7 +148,6 @@ fn one_origin_serves_app_route_and_wire(
     if fixture.bound_caller(c).subject != b"\x02" {
         fail("the Wire upgrade did not bind the session")
     }
-    // The same address answers the app route from the Place's handler.
     let answered = shared_exchange(
         net,
         clock,
@@ -167,7 +160,6 @@ fn one_origin_serves_app_route_and_wire(
         || list.slice(answered, size - 7u64, size) != b"session" {
         fail("the app route did not answer on the Wire's listener")
     }
-    // The session bound before the request still commits a call after it.
     let put_entry = fixture.transact_entry(write)
     match result.unwrap(fixture.call(mut c, put_entry, 5u64, 2000u32)).answer {
         Returned(Ok(_)) => (),
@@ -175,7 +167,6 @@ fn one_origin_serves_app_route_and_wire(
     }
     fixture.close(take c)
     let _ = result.unwrap(fixture.end(take wired, 5000u64))
-    // An app route under the Front's own prefixes never starts the Place.
     if !shared_refused(clock, random, tasks, net, report, "/hirsel/session", trace_sink)
         || !shared_refused(clock, random, tasks, net, report, "/place/lobby/session", trace_sink) {
         fail("a reserved app route was not refused at start")
@@ -207,7 +198,6 @@ fn one_origin_serves_app_route_and_wire(
     Ok(())
 }
 
-// What a Place's `main` loads for its raw routes: here a page read from its directory.
 type RawAppState: shareable + send {
     page: Bytes,
 }
@@ -233,8 +223,6 @@ fn loaded_page(d: Dir) -> Bytes waits {
     take page
 }
 
-// A raw route reaches the value the Place's `main` loaded through `runner.http_app`, on every
-// connection.
 @test
 fn raw_route_reads_place_http_app_state(
     d: Dir,
@@ -382,7 +370,6 @@ fn fallback_dir_law_handler(
     path: String,
     _report: Stderr,
 ) -> Result[std.http.Response, std.http.HandlerError] waits {
-    // Runner attenuates PlaceHttp.fallback.dir via host.read_only before dispatch.
     if let Ok(take leaked) = host.open(dir, "dist/write-probe", CreateNew) {
         let _ = host.close(take leaked)
         return std.http.response(500u16, b"writable-dir", false)
@@ -437,13 +424,6 @@ fn bytes_contains(haystack: Bytes, needle: Bytes) -> bool {
     false
 }
 
-/// bug: folding SiteMount/SiteHandler/WireConfig.site into PlaceHttp.fallback must serve static
-/// files over a read-only attenuated Dir grant, preserve Wire and explicit app route precedence,
-/// refuse /hirsel and /place prefixes from reaching the fallback handler, and reject duplicate
-/// catch-all routes at startup.
-/// oracle: real files in a granted Dir served via PlaceHttp.fallback alongside explicit raw routes
-/// and Wire on one listener, with negative controls for writable Dir, reserved prefixes, and
-/// catch-all conflicts.
 @test
 fn place_http_fallback_dir_serves_assets_precedence_and_readonly(
     d: Dir,
@@ -477,7 +457,6 @@ fn place_http_fallback_dir_serves_assets_precedence_and_readonly(
     config.http = Some(take app)
     let wired = result.unwrap(fixture.start(take config, 5000u64))
     let address = option.unwrap(fixture.status(wired).addr)
-    // Wire upgrade still works on the same listener.
     let mut c = result
         .unwrap(fixture.client(
         wired,
@@ -489,7 +468,6 @@ fn place_http_fallback_dir_serves_assets_precedence_and_readonly(
         fail("the Wire upgrade did not bind beside PlaceHttp.fallback")
     }
     fixture.close(take c)
-    // Wire status & manifest routes win over the fallback catch-all.
     let status = shared_exchange(
         net,
         clock,
@@ -508,7 +486,6 @@ fn place_http_fallback_dir_serves_assets_precedence_and_readonly(
     if !bytes_contains(manifest, b"HTTP/1.1 200") || !bytes_contains(manifest, b"{\"entries\":[") {
         fail("Wire /hirsel/manifest.json did not take precedence over PlaceHttp.fallback")
     }
-    // Explicit app route and OpenAPI route win over the fallback catch-all.
     let ping = shared_exchange(
         net,
         clock,
@@ -527,7 +504,6 @@ fn place_http_fallback_dir_serves_assets_precedence_and_readonly(
     if !bytes_contains(openapi, b"HTTP/1.1 200") {
         fail("OpenAPI route did not take precedence over PlaceHttp.fallback")
     }
-    // Unmatched GET and HEAD fall through to the Dir grant (attenuated read-only).
     let index = shared_exchange(
         net,
         clock,
@@ -570,7 +546,6 @@ fn place_http_fallback_dir_serves_assets_precedence_and_readonly(
     if !bytes_contains(missing, b"HTTP/1.1 404") {
         fail("PlaceHttp.fallback did not return 404 for a missing asset")
     }
-    // Reserved prefixes /hirsel/... and /place/... never reach the Dir fallback.
     let hirsel_secret = shared_exchange(
         net,
         clock,
@@ -592,7 +567,6 @@ fn place_http_fallback_dir_serves_assets_precedence_and_readonly(
         fail("PlaceHttp.fallback leaked a file under reserved /place prefix")
     }
     let _ = result.unwrap(fixture.end(take wired, 5000u64))
-    // Duplicate GET root catch-all in PlaceHttp.raw conflicts with PlaceHttp.fallback at startup.
     let mut conflicting_app = shared_http("GET", "/{other...}")
     conflicting_app
         .fallback = Some(runner.HttpFallback(
@@ -690,7 +664,6 @@ fn run_fallback_burst_client(take job: FallbackBurstJob) -> Result[(), String] w
             }
         }
     }
-    // Hold the keep-alive socket open until all peers finish, matching browser tab bursts.
     let _ = channel.try_send(ready, ())
     let _ = channel.receive_until(release, until)
     if !ok {
@@ -706,11 +679,6 @@ fn run_fallback_burst_client(take job: FallbackBurstJob) -> Result[(), String] w
     Ok(())
 }
 
-/// bug: `runner.fallback_http` capped `sockets_max`/`http_max`/`conns_max`/`ip_sockets_max` at 8,
-/// causing 5+ simultaneous browser tabs fetching static assets (`studio.js`, `studio.css`) over
-/// HTTP/1.1 keep-alive from loopback to hit spurious HTTP 503 refusals.
-/// oracle: 12 concurrent keep-alive static-asset requests through `runner.fallback_http` all
-/// return `200 OK` with exact bodies and zero `503`s.
 @test
 fn place_http_fallback_concurrent_asset_burst_returns_200(
     d: Dir,

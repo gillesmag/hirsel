@@ -1,9 +1,5 @@
-// Module fixture (package store): a place started in a test through runner.operate and
-// driven over the wire path (RUNNER-SPEC §12.3).
 pub type FixtureError: send = Start(runner.StartError) | Deadline(u64) | Full(Capacity)
 
-// `WindowRefused(item, max)`: the encoded Call item exceeds the largest item the session admits
-// (RUNNER-SPEC §3.1); nothing was sent and the connection stays open.
 pub type CallError: send =
     Deadline(u64)
     | Closed
@@ -27,8 +23,6 @@ pub type Seen {
     rows: List[runner.Row]
 }
 
-// What the fixture's own tasks spend beyond operate's allowance: the phase forwarder,
-// its channels and the alarms.
 const OWN_BYTES: u64 = 65536u64
 
 const WORKING_BYTES: u64 = 67108864u64
@@ -78,7 +72,6 @@ pub opaque type Client {
     conn: wire_client.Conn,
     keys: List[Bytes],
     next_p: u64,
-    // The last connection-local id an unrecovered call used (H5).
     next_local: u64,
     images: client.PublicationState,
     lost: bool,
@@ -87,11 +80,9 @@ pub opaque type Client {
     clock: Clock,
 }
 
-// A typed entry: the key registration computes, so a Callee cannot name another key.
 pub opaque type Callee[A, R]: shareable + send {
     key: Bytes,
     kind: runner.Kind,
-    // An unrecovered entry: its call travels once as a LocalItem (H5).
     local: bool,
     args: std.codec.Codec[A],
     reply: std.codec.Codec[R]
@@ -149,7 +140,6 @@ pub fn unrecovered_entry[H, A: codec, R: codec, E: codec](
     recovery_callee(f, Transact, Unrecovered, std.codec.of(), std.codec.of())
 }
 
-// A `transact_via_recovered` entry, named by `definition`; `run` fixes A, R and E.
 pub fn transact_via_entry[F, H, Env, A: codec, R: codec, E: codec](
     definition: StaticFn[F],
     run: fn(mut store.Tx, H, runner.Caller, take A, Env) -> Result[R, E],
@@ -157,9 +147,6 @@ pub fn transact_via_entry[F, H, Env, A: codec, R: codec, E: codec](
     callee(definition, Transact, std.codec.of(), std.codec.of())
 }
 
-// A `transact_via_unrecovered` entry, named by `definition`; `run` fixes A, R and E. The place
-// runs the registration's own adapter, so its body gets whatever the adapter makes of the
-// session's bound Caller.
 pub fn unrecovered_via_entry[F, H, Env, A: codec, R: codec, E: codec](
     definition: StaticFn[F],
     run: fn(mut store.Tx, H, runner.Caller, take A, Env) -> Result[R, E],
@@ -173,7 +160,6 @@ pub fn granted_entry[G, A: codec, R: codec](
     callee(f, Granted, std.codec.of(), std.codec.of())
 }
 
-// A typed query: subscribed, never called (RUNNER-SPEC §1.2 "Reading a query").
 pub opaque type ViewEntry[A, R]: shareable + send {
     key: Bytes,
     args: std.codec.Codec[A],
@@ -212,7 +198,6 @@ pub fn query_as_entry[H: send, A: codec, R: codec](
     view_entry(f, declared)
 }
 
-// A `query_as_via` entry, named by `definition`; `run` fixes A and R.
 pub fn query_as_via_entry[H: send, F, Env, A: codec, R: codec](
     definition: StaticFn[F],
     run: fn(store.Tx, H, runner.Caller, take A, Env) -> Result[runner.Answer[R], Capacity],
@@ -221,7 +206,6 @@ pub fn query_as_via_entry[H: send, F, Env, A: codec, R: codec](
     view_entry(definition, declared)
 }
 
-// The place's entry keys in registration order, as its Hello lists them.
 fn place_keys[G: send, H: shareable + inert + send](
     place: StaticFn[fn(mut runner.Registry[G, H]) -> Result[(), runner.RegisterError]],
 ) -> Result[List[Bytes], runner.StartError] {
@@ -355,7 +339,6 @@ pub fn start_probed[G: send, H: shareable + inert + send, S: send, A: send](
     started(take p, None, None, take probe, None, within_ms)
 }
 
-// `start` for a Place that reports on `errors`, as a launched Place does on its stderr.
 pub fn start_reported[G: send, H: shareable + inert + send, S: send, A: send](
     take p: runner.PlaceConfig[G, H, S, A],
     errors: Stderr,
@@ -370,7 +353,6 @@ pub fn start_reported[G: send, H: shareable + inert + send, S: send, A: send](
     started(take p, None, None, None, Some(errors), within_ms)
 }
 
-// `start` with the operator settings resolved for this Place.
 pub fn start_settled[G: send, H: shareable + inert + send, S: send, A: send](
     take p: runner.PlaceConfig[G, H, S, A],
     settings: runner.operator.BoundPlace,
@@ -385,8 +367,6 @@ pub fn start_settled[G: send, H: shareable + inert + send, S: send, A: send](
     started(take p, None, Some(clone(settings)), None, None, within_ms)
 }
 
-// `start` for a place reached in process (RUNNER-SPEC §14.11): the fixture makes the
-// place's dial connection, replaces `listen` with it, and its clients dial.
 pub fn start_dialed[G: send, H: shareable + inert + send, S: send, A: send](
     take p: runner.PlaceConfig[G, H, S, A],
     within_ms: u64,
@@ -423,8 +403,6 @@ fn started[G: send, H: shareable + inert + send, S: send, A: send](
         Ok(take k) => take k,
         Error(e) => return Error(Start(e))
     }
-    // The place's own grant plus a fixed working room for any backing; a larger store
-    // declares `sizes.resident_limit`, which raises the minimum (RUNNER-SPEC §12.3).
     let selected = match view settings {
         Some(held) => clone(held),
         None => runner.operator.defaults(),
@@ -491,7 +469,6 @@ fn started[G: send, H: shareable + inert + send, S: send, A: send](
         }
     }
     let _ = task.cancel_join(take alarm)
-    // A ready place has started its Front, which answered the dialer before serving.
     let dialer: Option[std.wsock.Dialer] = match take dialing {
         Some(take answer) => match conn.receive(answer) {
             Ok(take made) => Some(take made),
@@ -563,7 +540,6 @@ pub fn end(take f: Fixture, within_ms: u64) -> Result[runner.Ended, FixtureError
     }
 }
 
-// No read waits for longer than this; the fixture's own bounds and V1 end every wait first.
 const IDLE_MS: u64 = 0xffffffffffffffffu64
 
 pub fn client(
@@ -626,9 +602,6 @@ fn seated_client(
     }
 }
 
-// One connection to this fixture's place over the transport it was started with, and the
-// transport's own error when it is refused. `within_ms` bounds a TCP open; a dial has no
-// deadline (RUNNER-SPEC §14.11), and the place's Hello alarm ends a session it never binds.
 pub fn connect(
     f: Fixture,
     budget: client.WorkerBudget,
@@ -669,25 +642,18 @@ pub fn connect(
     }
 }
 
-// A law credential is any bytes. An upgrade carries a credential as a header value, so a
-// law presents its bytes as the hex Bearer token `token` gives, and its binding reads
-// them back with `presented`.
 pub fn token(raw: Bytes) -> Bytes {
     let mut text = string.new()
     string.push(mut text, "\(raw:x)")
     string.into_bytes(take text)
 }
 
-// The credential value a wire session presenting `raw` offers its binding: what a raw
-// upgrade or dial sends where a client's `token` would ride.
 pub fn bearer(raw: Bytes) -> Bytes {
     let mut value: Bytes = clone(b"Bearer ")
     list.append(mut value, token(raw))
     take value
 }
 
-// The law bytes of a credential a binding received: those `token` encoded when a wire
-// session presented them, else the value as an HTTP request sent it.
 pub fn presented(credential: Bytes) -> Bytes {
     let n = list.len(credential)
     if n >= 7u64 && list.slice(credential, 0u64, 7u64) == b"Bearer " {
@@ -699,16 +665,12 @@ pub fn presented(credential: Bytes) -> Bytes {
     clone(credential)
 }
 
-// The entry keys a client of a place registered by `place` may call.
 pub fn entry_keys[G: send, H: shareable + inert + send](
     place: StaticFn[fn(mut runner.Registry[G, H]) -> Result[(), runner.RegisterError]],
 ) -> Result[List[Bytes], runner.StartError] {
     place_keys(place)
 }
 
-// A client of a place this fixture did not start, such as a directory's (§13), found by its address.
-// It calls on a fresh stream, or with `resume` (from `resume_at`) continues the stream an
-// earlier connection of the same Caller called on, at that stream's next position.
 pub fn client_at(
     tasks: Tasks,
     budget: client.WorkerBudget,
@@ -747,9 +709,6 @@ pub fn client_at(
     fixture_client(take conn, keys, resume, tasks, clock)
 }
 
-// `client_at` on an in-process place, through the dialer its lease carries
-// (`platform.local.dialer`). It takes no deadline: an in-process read has none (CONC-17),
-// and the place's Hello alarm answers or closes the session.
 pub fn client_dial(
     tasks: Tasks,
     budget: client.WorkerBudget,
@@ -808,7 +767,6 @@ fn fixture_client(
     ))
 }
 
-// Identity returned by the place in Welcome after binding the credential.
 pub fn bound_caller(c: Client) -> store.Caller {
     clone(c.conn.caller)
 }
@@ -824,7 +782,6 @@ fn publication_error(take issue: client.PublicationError) -> CallError {
 
 type Step = Answered(runner.Outcome, u64) | Applied | Gone | Bad(CallError) | TimedOut
 
-// Takes the next event and applies it, and answers the awaited call's Outcome when it carries it.
 fn step(mut c: Client, want: client.ReplyTarget) -> Step waits {
     if c.lost {
         return Gone
@@ -917,7 +874,6 @@ pub fn call[A: codec, R: codec](
         std.codec.validate(e.reply, raw)
     }
     let (sent, awaited): (Result[(), wire_client.SendError], client.ReplyTarget) = if e.local {
-        // H5: the one send of an unrecovered call, on no stream position.
         c.next_local += 1u64
         (
             wire_client.try_send_local(c.conn, c.next_local, slot, deadline_ms, take arg),
@@ -960,7 +916,6 @@ pub fn call[A: codec, R: codec](
     }
 }
 
-// What a bounded wait waits for: a subscription's first complete image, or its image at a version.
 type Goal = Opened(u32) | Reached(u32, u64)
 
 fn met(c: Client, goal: Goal) -> Option[Result[(), CallError]] {
@@ -975,7 +930,6 @@ fn met(c: Client, goal: Goal) -> Option[Result[(), CallError]] {
     }
 }
 
-// Waits until `goal` holds of the client, or `within_ms` passes on the clock.
 fn wait_until(mut c: Client, within_ms: u64, goal: Goal) -> Result[(), CallError] waits {
     if let Some(r) = met(c, goal) {
         return r
@@ -1030,15 +984,12 @@ pub fn subscribe[A: codec, R](
     Ok(id)
 }
 
-// Ends a subscription. Rows a later Batch still carries for it are ignored.
 pub fn unsubscribe(mut c: Client, sub: u32) -> () waits {
     if let Some(wire_id) = client.forget_publication(mut c.images, sub) {
         let _ = channel.send(c.conn.to, Send(Unsubscribe(wire_id)))
     }
 }
 
-// Closes the client's connection and joins its reader and writer.
-// Where a later connection of this Caller continues this client's stream.
 pub fn resume_at(c: Client) -> wire_client.Resume {
     wire_client.Resume(caller: clone(c.conn.caller), stream: c.conn.stream, next: c.next_p)
 }
@@ -1146,7 +1097,6 @@ fn relay_run(take job: RelayJob) waits {
         j.clock,
         host.mono_ns(j.clock),
     ))
-    // The relay ends the client's upgrade, so it carries that upgrade's token to the place.
     let carried: Option[Bytes] = match take offered {
         Some(
             value,
@@ -1198,7 +1148,6 @@ fn relay_run(take job: RelayJob) waits {
     let _ = task.join(take replies)
 }
 
-// One TCP connection to a place, for a law that loses a reply in transit (RUNNER-SPEC L75).
 pub opaque type Relay {
     address: Addr,
     cut: Sender[()],
@@ -1235,20 +1184,16 @@ pub fn relay_address(r: Relay) -> Addr {
     r.address
 }
 
-// Forward credit and publication traffic until a reply carries a call outcome, then lose it.
 pub fn relay_cut(r: Relay) {
     // try_send-drop-ok: test fixture cut signal; one pending cut is enough
     let _ = channel.try_send(r.cut, ())
 }
 
-// Returns once the client has closed its side.
 pub fn relay_end(take r: Relay) waits {
     let Relay(running: take running, ..) = take r
     let _ = task.join(take running)
 }
 
-// A String of n bytes, encoded; with `trailing`, one byte more, so its decode reads the
-// whole String before it is refused Malformed.
 pub fn string_arg(n: u64, trailing: bool) -> Bytes {
     let mut s: Bytes = list.new()
     for _ in 0 .. n {

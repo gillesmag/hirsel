@@ -12,7 +12,6 @@ fn event_law_at_base[G: send, H: shareable + inert + send](
     take initial
 }
 
-// The group is a Delta that leaves R alone, has no rows and carries exactly this occurrence.
 fn event_law_occurrence(group: OwedGroup, order: u32, payload: Bytes) -> bool {
     let Delta(_, None, rows, events) = unpack_group(group) else {
         return false

@@ -1,10 +1,3 @@
-// ---- L16 (rows_normalized, RUNNER-SPEC v2.11.1 §3 Rows): a SubRow's key is the table id
-// big-endian ‖ the key codec, and its value is the table's current value codec without the
-// stored u16 schema prefix. 257 pad tables take ids 1..257, so "accounts" is 0x00000102,
-// whose bytes differ under the two byte orders. Its row 1 is stored under schema 0
-// ({balance}); the table is then opened at schema 1 ({balance, bonus = 7}) and row 2 is put.
-// The expected bytes are written out by hand: u64 keys are 8 bytes big-endian (codec.md's
-// order-preserving key format), u64 values 8 bytes little-endian.
 type Old {
     balance: u64
 }
@@ -83,7 +76,6 @@ fn push_bytes(mut out: Bytes, x: u8, n: u64) {
     }
 }
 
-// The tree key of accounts row k (k < 256), by hand.
 fn account_key(k: u8) -> Bytes {
     let mut out: Bytes = list.new()
     push_bytes(mut out, 0u8, 2u64)
@@ -94,7 +86,6 @@ fn account_key(k: u8) -> Bytes {
     out
 }
 
-// A New value by hand: balance then bonus, each 8 bytes little-endian (both < 256).
 fn account_value(balance: u8, bonus: u8) -> Bytes {
     let mut out: Bytes = list.new()
     push_bytes(mut out, balance, 1u64)
@@ -113,7 +104,6 @@ fn row_is(r: SubRow, key: Bytes, value: Bytes) -> bool {
         }
 }
 
-// 257 pad tables, so accounts' table id takes two bytes, then accounts at schema 0.
 fn padded_accounts(mut d: store.Declare) -> Result[store.Table[u64, Old], store.Error] {
     for i in 0 .. 257i64 {
         let mut name = string.from("pad")
@@ -188,14 +178,12 @@ pub fn law_rows_normalized(c: Clock, r: Random) -> bool waits {
         newest: None,
         subs: subscriptions(),
     )
-    // G3: the initial result, from span_changes, holds row 1 normalized from schema 0.
     let initial = at_base(mut b, 0u64, 7u32, take key, no_arg())
     if list.len(owe_completes(owe_content_view(initial))) != 1u64
         || list.len(owe_content_view(initial).rows) != 1u64
         || !row_is(owe_content_view(initial).rows[0], account_key(1u8), account_value(10u8, 7u8)) {
         return false
     }
-    // G2: row 2, put at schema 1, arrives from changes with the same normalization.
     let second = store.run(
         mut db,
         None,
@@ -291,8 +279,6 @@ fn faulting_projection(c: Clock, r: Random, balance: u64) -> bool waits {
         }
 }
 
-// The old stored layout takes the reader path and executes application code. The faulted
-// first run stays only as an ended entry (v2.19.2).
 pub fn law_projection_isolated(c: Clock, r: Random) -> bool waits {
     faulting_projection(c, r, 10u64) && faulting_projection(c, r, 11u64)
 }

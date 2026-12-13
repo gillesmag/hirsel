@@ -25,7 +25,6 @@ pub fn room_assigned(policy: RoomPolicy) -> bool {
     policy.assigned
 }
 
-// A resolved operator policy may be applied to a WireConfig and then reopened with the same settings.
 pub fn operator_room_policy(policy: RoomPolicy) -> RoomPolicy {
     let mut selected = policy
     selected.assigned = false
@@ -112,8 +111,6 @@ type RoomSeat: send {
     wait_order: u64,
     roster_slot: Option[u64],
     full_sent: bool,
-    // The seat's neighbours on the one list it is on: its room's watchers while it watches,
-    // or the relay's waiters, in wait order, while it waits.
     before: Option[RoomPeer],
     after: Option[RoomPeer],
 }
@@ -152,16 +149,10 @@ type RoomDesk: send {
     free: List[Box[RoomLiveBuffer]],
     seats: List[Option[Box[RoomSeat]]],
     cursor: u64,
-    // The relay numbers desks in the order they arrive, which is the order it flushes them.
     serial: u64,
-    // Whether the desk is in the relay's `due` queue.
     due: bool,
 }
 
-// A desk with work for a flush: an event of its own, a seat or strip marked changed, a
-// message in its ring, an admission, or a filled buffer with another free behind it. A
-// round flushes the desks due in it by `serial`; a desk that falls due at or behind the
-// one being flushed waits for the next round.
 type RoomDue: ordered + send {
     turn: u64,
     serial: u64,
@@ -187,16 +178,12 @@ type RoomRoster {
     hub_told: List[u32],
     hub_changed: List[u8],
     incarnation: Inline[u8, 16],
-    // 1 plus the public seat joins and removals.
     revision: u64,
-    // The private seat joins and removals, counted only in a Join member's revision.
     private_changes: u64,
     next_peer: u64,
     count: u64,
     watching: u64,
-    // The first of the room's watchers, linked through their seats.
     watchers: Option[RoomPeer],
-    // The last collection that found a waiter for the room.
     kept: u64,
 }
 
@@ -204,7 +191,6 @@ fn room_spokes(roster: RoomRoster) -> u64 {
     list.len(roster.peers) - roster.public
 }
 
-// The public seat of a Join member, whose strip holds its private seat marks.
 fn room_hub(roster: RoomRoster, held: Option[u64]) -> Option[u64] {
     match held {
         Some(at) if at < roster.public => Some(at),
@@ -212,7 +198,6 @@ fn room_hub(roster: RoomRoster, held: Option[u64]) -> Option[u64] {
     }
 }
 
-// The seats a member is told are the first `room_told_width` roster positions.
 fn room_told_width(roster: RoomRoster, hub: Option[u64]) -> u64 {
     match hub {
         Some(_) => list.len(roster.peers),
@@ -250,11 +235,8 @@ fn room_revision(roster: RoomRoster, hub: Option[u64]) -> u64 {
 type RoomRelay {
     random: Random,
     rooms: List[RoomRoster],
-    // Each roster's index in `rooms`.
     room_at: Map[RoomKey, u64],
     desks: Map[RoomSession, Box[RoomDesk]],
-    // The first and last seats waiting for admission, linked through their seats in wait
-    // order.
     waiters: Option[RoomPeer],
     last_waiter: Option[RoomPeer],
     collections: u64,
@@ -266,15 +248,9 @@ type RoomRelay {
     turn: u64,
     flushing: Option[u64],
     next_serial: u64,
-    // A waiter may have become ready: a seat or roster bytes were freed, a waiter took its
-    // place in the order, or a grant changed.
     seek: bool,
-    // A roster may hold no member: one was made, or lost its last member.
     vacant: bool,
-    // Desks visited by flushes and by walks of watchers and waiters.
     visits: u64,
-    // Roster keys compared to find the roster of a seat the relay reconciles, admits,
-    // leaves, updates or flushes.
     compared: u64,
 }
 
@@ -304,7 +280,6 @@ fn room_relay_state(random: Random, room_bytes: u64, owners: u64) -> RoomRelay {
     )
 }
 
-// Marks the desk due. Returns its serial when it was not, for `room_due_push`.
 fn room_desk_mark(mut desk: RoomDesk) -> Option[u64] {
     if desk.due {
         return None
@@ -358,7 +333,6 @@ fn room_out(mut desk: RoomDesk, take message: RoomOut) {
     }
 }
 
-// The roster named `sought` and the keys compared to find it.
 fn find_room(relay: RoomRelay, sought: RoomKey) -> (Option[u64], u64) {
     match map.get(relay.room_at, sought) {
         Some(at) => (Some(at), 1u64),
@@ -366,7 +340,6 @@ fn find_room(relay: RoomRelay, sought: RoomKey) -> (Option[u64], u64) {
     }
 }
 
-// Sets the seat's next neighbour when `forward`, else its previous one.
 fn room_link(mut relay: RoomRelay, peer: RoomPeer, forward: bool, to: Option[RoomPeer]) {
     let at: u64 = int.widen(peer.seat)
     let _ = map.update(
@@ -393,7 +366,6 @@ fn room_next_seat(relay: RoomRelay, peer: RoomPeer) -> Option[RoomPeer] {
     }
 }
 
-// Takes a seat with neighbours `before` and `after` off the room's watchers.
 fn room_unwatch(
     mut relay: RoomRelay,
     room_index: u64,
@@ -411,7 +383,6 @@ fn room_unwatch(
     }
 }
 
-// Takes a seat with neighbours `before` and `after` off the waiters.
 fn room_unwait(mut relay: RoomRelay, before: Option[RoomPeer], after: Option[RoomPeer]) {
     match before {
         Some(previous) => room_link(mut relay, previous, true, after),
@@ -441,7 +412,6 @@ fn room_roster_bytes(args: u64, peers: u64, spokes: u64) -> Option[u64] {
     }
 }
 
-// Report the operand and its actual remaining allowance when a roster cannot be represented.
 fn checked_room_roster(args: u64, peers: u64, spokes: u64) -> Result[u64, (u64, u64)] {
     let largest = order.max(args, order.max(peers, spokes))
     let maximum: u64 = int.widen(int.U32_MAX)
@@ -450,7 +420,6 @@ fn checked_room_roster(args: u64, peers: u64, spokes: u64) -> Result[u64, (u64, 
     }
     let seats = peers + spokes
     let strips = peers * spokes
-    // Each private seat keeps a peer-id strip and a change strip for every public seat.
     let width = bytes[u32]
     let max_strip = (int.U64_MAX - 7u64) / width
     if strips > max_strip {
@@ -538,7 +507,6 @@ fn make_room_roster(
     Some(index)
 }
 
-// The seat range a grant is admitted to: public for Join, private for Spoke.
 fn room_seat_range(roster: RoomRoster, g: Grant) -> (u64, u64) {
     if room_may_set(g) {
         (0u64, roster.public)
@@ -581,7 +549,6 @@ fn room_desk_slot(
     }
 }
 
-// Removes a member from its seat, or a watcher, whose watcher neighbours are `links`.
 fn room_remove_member(
     mut relay: RoomRelay,
     index: u64,
@@ -619,8 +586,6 @@ fn room_mark_seat(mut relay: RoomRelay, id: RoomSession, at: u64, peer_index: u6
     room_due_push(mut relay, id, marked)
 }
 
-// A change to a seat marks it for every member told it: a public seat for every
-// seat and watcher, a private seat for the Join members only.
 fn room_mark_changed(mut relay: RoomRelay, room_index: u64, peer_index: u64) {
     let public = relay.rooms[room_index].public
     if peer_index >= public {
@@ -794,7 +759,6 @@ fn room_admit_seat(mut relay: RoomRelay, id: RoomSession, index: u32) -> bool {
         relay.rooms[room_index].count += 1u64
         room_count_change(mut relay.rooms[room_index], peer_index)
         if peer_index < relay.rooms[room_index].public {
-            // A new Join member is told every private seat afresh.
             let strip = room_spokes(relay.rooms[room_index])
             for i in peer_index * strip .. (peer_index + 1u64) * strip {
                 relay.rooms[room_index].hub_told[i] = 0u32
@@ -1094,7 +1058,6 @@ fn room_relay_message(
     }
     let from = RoomPeer(session: id, seat: sender)
     let from_slot: u32 = int.narrow(peer_index)
-    // Only a Join member is told to the private seats and the watchers.
     let hub = peer_index < relay.rooms[room_index].public
     let reach = if hub {
         list.len(relay.rooms[room_index].peers)
@@ -1147,7 +1110,6 @@ fn room_wait_reason(
     None
 }
 
-// Frees the roster at `index`, moving the last roster into its place.
 fn room_free(mut relay: RoomRelay, index: u64) {
     let last = list.len(relay.rooms) - 1u64
     list.swap(mut relay.rooms, index, last)
@@ -1167,8 +1129,6 @@ fn room_free(mut relay: RoomRelay, index: u64) {
         .unwrap(room_roster_bytes(list.len(freed.key.arg), freed.public, room_spokes(freed)))
 }
 
-// Frees the rosters with no member and no waiter. An empty roster kept for a waiter
-// leaves `vacant` set.
 fn room_collect_empty(mut relay: RoomRelay) {
     if !relay.vacant {
         return
@@ -1255,7 +1215,6 @@ fn room_drop_desk(mut relay: RoomRelay, id: RoomSession) {
     if let Some(take removed) = map.remove(mut relay.desks, id) {
         let out = channel.sender(removed.out)
         // try_send-drop-ok: the owner inbox reserves owner_tokens, one per token the relay may
-        // return (seats, carriers, blocks, two buffers, the desk)
         let _ = channel.try_send(out, ClosedDesk(take removed))
     }
 }
@@ -1357,8 +1316,6 @@ type RoomRelaySeed: send {
     max_sessions: u64,
 }
 
-// One event, then a flush of every desk due in this round, in desk order. A desk not due
-// has a clean flush behind it and nothing marked since, so its flush would write nothing.
 fn room_relay_round(mut relay: RoomRelay, rounds: Latest[RoundAt], take input: RoomRelayIn) {
     room_relay_event(mut relay, rounds, take input)
     loop {

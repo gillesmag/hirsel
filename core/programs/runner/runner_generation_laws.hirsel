@@ -52,7 +52,6 @@ fn generation_law_key(identity: View[Bytes]) -> Bytes {
     )
 }
 
-// One call on its own stream, answered through the head's publisher.
 fn generation_law_call(
     to: Sender[HeadInput],
     birth: u64,
@@ -71,7 +70,6 @@ fn generation_law_outcome(take reply_from: Receiver[WireEvent]) -> Outcome waits
     take outcome
 }
 
-// Sends one call and returns where its outcome arrives.
 fn generation_law_send(
     to: Sender[HeadInput],
     birth: u64,
@@ -143,8 +141,6 @@ fn generation_law_stage(
     (take reply, take binding, take publish_to)
 }
 
-// Hands the head a candidate as the host's stage does, and returns where the head's
-// own verdict arrives.
 fn generation_law_submit(
     c: Clock,
     to: Sender[Box[StagedGeneration[TriggerContext, TriggerLawTables]]],
@@ -236,8 +232,6 @@ fn generation_law_want(identity: View[Bytes]) -> Want {
     )
 }
 
-// A session says Hello for the old and the new entry. Returns the session and
-// whether the serving Registry holds each.
 fn generation_law_hello(
     shared: WireShared[WireSession[TriggerContext]],
     random: Random,
@@ -294,7 +288,6 @@ fn generation_law_hello(
     (take greeted, old, new)
 }
 
-// The close code of the session's next request, if the session task refuses it.
 fn generation_law_request(
     shared: WireShared[WireSession[TriggerContext]],
     take service: Box[Service[WireSession[TriggerContext]]],
@@ -311,9 +304,6 @@ fn generation_law_request(
     (take back, refused)
 }
 
-// The resident head dispatches to a staged generation only after the Store
-// acknowledged its activation, and a refused candidate leaves the current one
-// answering on the same writer.
 @test
 fn resident_head_switches_generation(
     d: Dir,
@@ -325,9 +315,6 @@ fn resident_head_switches_generation(
     generation_law_switch(d, c, r, tasks, false, trace_sink)
 }
 
-// A host lost between the head's durable answer and its publication ends the
-// head. The activated generation never answered, and the next open reads the
-// acknowledged activation.
 @test
 fn resident_head_ends_when_host_is_lost(
     d: Dir,
@@ -474,7 +461,6 @@ fn generation_law_switch(
         fail("resident head did not recover")
     }
     order_head(orders, head_to, true, false, false)
-    // A hosted head reports its release's Describe with the tables its schema declares.
     let Ok(Activated(_, _, _, _, reported_open, _)) = channel.receive(events) else {
         fail("resident head did not activate")
     }
@@ -621,8 +607,6 @@ fn generation_law_switch(
         }
         return Ok(())
     }
-    // This write of the replaced generation arrives after the durable activation
-    // and before the publication.
     let crossing = generation_law_send(head_to, birth, 7u64, clone(old_key), 17u64)
     let (applied, did_apply): (Sender[()], Receiver[()]) = channel.new(1u64)
     result.unwrap(channel.send(publish_to, take applied))
@@ -643,7 +627,6 @@ fn generation_law_switch(
     ))) {
         fail("the replaced generation still answers")
     }
-    // The head wakes the session task once the allocator is in its slot.
     loop {
         match channel.receive(serve_inbox) {
             Ok(Regenerated(take done)) => {
@@ -709,10 +692,6 @@ fn generation_law_switch(
     Ok(())
 }
 
-// A resident switch keeps the running front's routes, so the head binds them against the
-// candidate before its commit. A candidate that drops the entry a running managed route
-// calls is refused there, naming that route, and the current generation keeps answering
-// the entry the route calls.
 @test
 fn resident_head_refuses_candidate_its_http_routes_cannot_bind(
     d: Dir,
@@ -947,10 +926,6 @@ fn resident_head_refuses_candidate_its_http_routes_cannot_bind(
     Ok(())
 }
 
-// A run held under the replaced generation is released by the activation and
-// runs on the activated one: the head's trigger drive takes the candidate's
-// stamp. B is L70's held run: two attempts started before the hold, so the
-// released one is its third.
 @test
 fn resident_head_runs_released_trigger(
     d: Dir,
@@ -1076,7 +1051,6 @@ fn resident_head_runs_released_trigger(
         _ => fail("resident head did not publish"),
     }
     order_head(orders, head_to, true, false, false)
-    // The switch hands the replaced generation to the session pool; no session holds it.
     let (
         regenerate_to,
         _regenerated,
@@ -1106,8 +1080,6 @@ fn resident_head_runs_released_trigger(
     }
     let (applied, _did_apply): (Sender[()], Receiver[()]) = channel.new(1u64)
     result.unwrap(channel.send(publish_to, take applied))
-    // The head answers this no-op in inbox order, after the turns that run the released
-    // trigger, so the close order reaches it where HeadClose did.
     let (barrier_to, barrier): (Sender[bool], Receiver[bool]) = channel.new(1u64)
     result.unwrap(channel.send(head_to, ResumeRowWrites(list.new(), take barrier_to)))
     let _ = channel.receive(barrier)
@@ -1134,8 +1106,6 @@ fn resident_head_runs_released_trigger(
         handles.triggers,
         rows.b,
     ))
-    // The head may close while the attempt's task still runs; its row then names
-    // the third attempt under the activated stamp.
     let ran = if option.is_none(outcome) {
         let row = fate_law_row(reopened, handles.triggers, rows.b)
         !triggers.waiting(row)
@@ -1173,10 +1143,6 @@ fn generation_law_take(from: Receiver[WireEvent], mut seen: Client, mut resets: 
     }
 }
 
-// The publisher answers subscriptions with the activated generation's queries:
-// a live subscription of the replaced generation is reset, the new
-// generation's query returns its own rows, and the replaced query no longer
-// starts a subscription.
 @test
 fn publisher_serves_switched_generation(c: Clock, r: Random, tasks: Tasks) -> Result[(), ()] waits {
     let mut db = result
@@ -1275,17 +1241,11 @@ fn publisher_serves_switched_generation(c: Clock, r: Random, tasks: Tasks) -> Re
     Ok(())
 }
 
-// q1's exported record changes under its entry key (its declared reads); qf's does not.
 fn generation_law_changed_reads(mut reg: Registry[(), Qh]) -> Result[(), RegisterError] {
     query_with_reads(mut reg, q1, law_query_slots()?, Follower(250u64), 65536u64, DEFAULT_STEPS)?
     query(mut reg, qf, law_query_slots()?, 65536u64, DEFAULT_STEPS)
 }
 
-// Regenerate (RUNNER-SPEC §6 "Resident switch") keeps a session whose entries are all still
-// registered and runs again only the Query whose exported record changed. The client
-// forgets both views before the switch, so only a complete can give one back: q1's sub is
-// completed again with the rows a from-scratch run gives (K1), qf's gets no frame, and the
-// session is not reset.
 @test
 fn publisher_reruns_only_changed_queries(
     c: Clock,
@@ -1464,9 +1424,6 @@ fn large_describe_operate(take job: LargeDescribeOperate) -> Result[Ended, Start
     operate(take cfg, take stop, status, Some(take watch))
 }
 
-// Startup control writer sizing (Item 4): `host_writer` runs at `HOST_WRITER_BYTES` (16 KiB)
-// and must stream `PlaceOpened` with a >16 KiB release `Describe`, as well as every other
-// large-payload `HostReply` variant, with byte-for-byte codec parity and no `Capacity` failure.
 @test
 fn runner_host_writer_streams_large_describe(
     d: Dir,
@@ -1595,8 +1552,6 @@ fn runner_host_writer_streams_large_describe(
         Ok(true) => (),
         _ => return Error("host_writer did not finish cleanly after WakeReport"),
     }
-    // End-to-end activation through `operate` with a >16 KiB release Describe on a real
-    // lifecycle stream: proves both `operate` and `host_writer` handle it without overdraft.
     let (
         take ctrl_listener_raw,
         ctrl_addr,
@@ -1727,7 +1682,6 @@ fn runner_host_writer_streams_large_describe(
     }
 }
 
-// Runtime's launcher encodes these tags; the Runner's codec must agree byte for byte.
 @test
 fn host_wire_tag_vectors() -> Result[(), String] {
     let cmds: std.codec.Codec[HostCommand] = std.codec.of()
@@ -1788,8 +1742,6 @@ fn generation_law_trapped(
     fail("trap during candidate registration")
 }
 
-// Use the production Serve Unit control task and pool. As in the resident
-// head law, drive the listener at its cut so we can inspect both allocators.
 fn generation_law_unit(
     take input: (Tasks, Clock, Random, core.Client[LawGenerationPort], core.Client[ServeToHead]),
 ) -> bool waits {
@@ -1882,8 +1834,6 @@ fn w3_1_cross_unit_generation_switch(tasks: Tasks, c: Clock, r: Random) -> Resul
     ) = prepare_unit_sessions(prepare, generation_law_trapped, 2u64, failed) else {
         fail("registration trap stopped Serve control")
     }
-    // A Head refusal after preparation drops the publication right. Retry the
-    // same activation number with a different registration and launch.
     let abort = result.unwrap(prepare_unit_sessions(prepare, generation_law_old, 2u64, failed))
     drop(take abort)
     let launch = WireLaunch(target: "next", release: arc.new(b"published"))

@@ -693,7 +693,6 @@ fn relay_law_net(take job: (Served[NetOp], Clock, Tasks, Net)) -> () waits {
     let _ = std.sim.net.serve(tasks, link, network, mut plan, clock, take port)
 }
 
-// Frames received while waiting for credit precede those still on the socket.
 fn relay_law_next(
     mut pending: List[Frame],
     mut input: std.wsock.Reader,
@@ -708,8 +707,6 @@ fn relay_law_next(
     wire_client.receive(mut input, mut writer, mut out, time, At(time, due))
 }
 
-// Delay the reader's catch-up request, leaving the holder free to commit. Forward
-// the original request at its deadline so the real tail and Wire timers decide R5.
 fn relay_law_lag_tail(
     take job: (Receiver[TailInput], Sender[TailInput], Clock, Sender[(u64, u64)]),
 ) waits {
@@ -726,14 +723,6 @@ fn relay_law_lag_tail(
     }
 }
 
-// RUNNER-SPEC §16.7 B-L2 (`outcome_with_its_state`, R4 + R5 + R2):
-// 1. On a named reader session, a write call's Outcome arrives at version >= commit with
-//    every local Follower subscription already at or past that commit, and a Primary query
-//    serves over the write leg.
-// 2. When the reader cannot catch up to the write's commit version by its deadline (R5),
-//    it retires subscription images, sends terminal Reset(v, Reader, ..., [Done], []) once
-//    and closes 1000. Reconnecting with bookmark v serves >= v under R2, and a foreign-domain
-//    bookmark gets pre-Welcome Reset.
 @test
 fn test_reader_b_l2_outcome_with_its_state(
     real: Clock,
@@ -741,7 +730,6 @@ fn test_reader_b_l2_outcome_with_its_state(
     tasks: Tasks,
     trace_sink: Telemetry,
 ) -> Result[(), ()] waits {
-    // Part 1: R4 one version line + Follower local query + Primary write-leg query.
     let mut spec = s3.bucket.spec(3017402u64)
     spec
         .cut = Some(s3.sim.Cut(
@@ -972,7 +960,6 @@ fn test_reader_b_l2_outcome_with_its_state(
         fail("B-L2: named reader session did not bind alice")
     }
     let due = clock.deadline_after_ms(host.mono_ns(time), 10000u64)
-    // Subscribe to local Follower query (slot 0, sub 1) and Primary query (slot 1, sub 2).
     relay_law_send_frame(
         mut writer_s,
         mut out,
@@ -1009,7 +996,6 @@ fn test_reader_b_l2_outcome_with_its_state(
             }
         }
     }
-    // Issue a recovered write call on the named reader session.
     let mut pre = relay_law_send_call(
         mut input,
         mut writer_s,
@@ -1052,7 +1038,6 @@ fn test_reader_b_l2_outcome_with_its_state(
     if done_version <= v0 {
         fail("B-L2: R4 Done version did not advance past initial version")
     }
-    // Foreign-domain bookmark gets pre-Welcome BookmarkReset.
     let bad_mark = store.Position(store: store_id, branch: branch + 1u32, version: done_version)
     let Error(
         BookmarkReset,
@@ -1086,8 +1071,6 @@ fn test_reader_b_l2_outcome_with_its_state(
     order_head(orders, head, false, false, true)
     result.unwrap(task.join(take writer))
     let _ = s3.bucket.finish(take bucket)
-    // Part 2: the reader stays behind the held commit through its deadline. Expect
-    // Reset with the owed Done, Close 1000 and a reconnect at or above the bookmark.
     let mut slow_spec = s3.bucket.spec(3017403u64)
     slow_spec
         .cut = Some(s3.sim.Cut(
@@ -1326,7 +1309,6 @@ fn test_reader_b_l2_outcome_with_its_state(
     ) else {
         fail("B-L2 R5: initial Follower subscribe did not answer from Reader")
     }
-    // Build a six-commit backlog through a separate anonymous session.
     let (
         take bg_rx,
         take bg_tx,
@@ -1465,7 +1447,6 @@ fn test_reader_b_l2_outcome_with_its_state(
     drop(take s_in)
     drop(take s_out_w)
     drop(take s_pack)
-    // Reconnect with bookmark reset_v under R2: client must never observe a state below reset_v.
     let mark = store.Position(store: s_store, branch: s_branch, version: reset_v)
     let (
         take r_rx,
@@ -1535,8 +1516,6 @@ fn test_reader_b_l2_outcome_with_its_state(
     Ok(())
 }
 
-// RUNNER-SPEC §16.7 B-L4 (forwarded writes, anonymous binding relay, leg drop dedup,
-// and named rebind mismatch dispatching zero calls on the second leg).
 @test
 fn test_reader_b_l4_write_leg_dedup_and_rebind(
     real: Clock,
@@ -1747,8 +1726,6 @@ fn test_reader_b_l4_write_leg_dedup_and_rebind(
     )
     let keys = relay_law_full_keys()
     let due = clock.deadline_after_ms(host.mono_ns(time), 15000u64)
-    // Case 1: binding returns Anonymous for a present credential -> relayed whole-session to
-    // holder, gets fresh 16-byte issuer-1 Caller, and a write call commits once.
     let (
         take a_rx,
         take a_tx,
@@ -1819,8 +1796,6 @@ fn test_reader_b_l4_write_leg_dedup_and_rebind(
     drop(take a_in)
     drop(take a_out)
     drop(take a_pack)
-    // Case 2: named session writes on leg 1, leg 1 is cut by replacing Holder Front, and
-    // recovered writes retry on leg 2 and deduplicate at (stream, p) with exact count.
     let (
         take c_rx,
         take c_tx,
@@ -1888,7 +1863,6 @@ fn test_reader_b_l4_write_leg_dedup_and_rebind(
     if c1_count != 2u64 {
         fail("B-L4: first named write returned wrong count")
     }
-    // Cut write leg 1 by stopping Holder Front 1, then mount Holder Front 2 under HolderRoute.
     let _ = task.cancel_join(take holder_wire)
     finish_front_sessions(take holder_front)
     let _ = task.join(take holder_group)
@@ -1916,7 +1890,6 @@ fn test_reader_b_l4_write_leg_dedup_and_rebind(
         ),
         relay_law_holder_bound,
     )
-    // Re-send already-committed (c_stream, 0) across the new leg: holder deduplicates (count stays 2).
     let dup_pre = relay_law_send_call(
         mut c_in,
         mut c_out,
@@ -1957,7 +1930,6 @@ fn test_reader_b_l4_write_leg_dedup_and_rebind(
     if dup_count != 2u64 {
         fail("B-L4: retried recovered call ran body twice across leg cut")
     }
-    // Send next position (c_stream, 1) on leg 2 -> commits once (count == 3).
     let c2_pre = relay_law_send_call(
         mut c_in,
         mut c_out,
@@ -1998,8 +1970,6 @@ fn test_reader_b_l4_write_leg_dedup_and_rebind(
     if c2_count != 3u64 {
         fail("B-L4: second named write on leg 2 returned wrong count")
     }
-    // Case 3: Named rebind mismatch on write leg dispatches ZERO calls there!
-    // Replace Holder Front 2 with Holder Front 3 whose binding maps "alice" -> "bob".
     let _ = task.cancel_join(take h2_wire)
     finish_front_sessions(take h2_front)
     let _ = task.join(take h2_group)
@@ -2028,8 +1998,6 @@ fn test_reader_b_l4_write_leg_dedup_and_rebind(
         ),
         relay_law_holder_bound,
     )
-    // Client sends (c_stream, 2) -> Reader opens leg 3 -> Holder welcomes bob != alice ->
-    // Reader closes client 1008 without dispatching (c_stream, 2)!
     let _ = relay_law_send_call(
         mut c_in,
         mut c_out,
@@ -2061,7 +2029,6 @@ fn test_reader_b_l4_write_leg_dedup_and_rebind(
     drop(take c_in)
     drop(take c_out)
     drop(take c_pack)
-    // Verify directly on the reader's Follower query that counter is still 3 (zero calls ran on leg 3).
     result.unwrap(channel.send(replica.to, Observe))
     let (
         take v_rx,
