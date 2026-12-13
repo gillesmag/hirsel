@@ -136,12 +136,3 @@
 ticket = "designs-20261212/TESTSMASH-COVERAGE-KNOWN-REDS-20261212.md#selector-evidence-by-toml-line"
 owner = "Compiler"
 first_red = "f27d4d58"
-
-# Sentinel cycle 18944b78 triage (lane 5503). Classified from the fa62c787 chunk logs; see the ticket.
-
-[reds."//:hirsel-driver-tests-test-native_laws-shard-7"]
-# store_recovery::allocation_sweep: the recovery worker returns an unexpected
-# Capacity cause at mode 0, ordinal 80 after all package refusal checks pass.
-ticket = "designs-20261212/TESTSMASH-COVERAGE-KNOWN-REDS-20261212.md#line-236-failure-inventory"
-owner = "S&R"
-first_red = "c22dad01cf66"

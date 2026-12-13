@@ -860,15 +860,22 @@ fn lazy_slot_stamp(edge: page_layout.Slot) -> u64 {
     }
 }
 
-fn lazy_state_account(
-    mut source: manifest.CheckpointReader,
-    mut loaded_pages: Map[u64, (page_layout.PagePtr, Arc[page_layout.Page])],
-    mut loaded_blobs: Map[u64, Arc[Bytes]],
-    state: pages.State,
-) -> Result[u64, Error] waits {
+type LazyAccount {
+    charge: u64,
+    collections: Map[u32, List[(page_layout.Slot, u64)]],
+    cells: Map[u32, List[(page_layout.Slot, Bytes)]]
+}
+
+// Build the resident part together. The row unions allocate their own walks,
+// frontiers and groups. Only the remaining collection and cell reads can wait.
+fn lazy_account_resident(state: pages.State) -> Result[LazyAccount, Error] {
     let roots = failure_result_from_rep(types.capacity(pages.state_roots(state)))?
     if list.len(roots) == 1 {
-        return Ok(pages.one_page_account(roots[0u64]))
+        return Ok(LazyAccount(
+            charge: pages.one_page_account(roots[0u64]),
+            collections: map.new(),
+            cells: map.new(),
+        ))
     }
     let mut streams: List[Arc[page_layout.Page]] = list.with_capacity(list.len(roots))
     let mut catalog_roots: List[Arc[page_layout.Page]] = list.with_capacity(list.len(roots))
@@ -938,7 +945,22 @@ fn lazy_state_account(
         }
     }
     charge = int.saturating_add(charge, int.saturating_mul(map.len(descriptors), 126))
-    for (_, group) in collections {
+    Ok(LazyAccount(charge, collections: take collections, cells: take cells))
+}
+
+fn lazy_state_account(
+    mut source: manifest.CheckpointReader,
+    mut loaded_pages: Map[u64, (page_layout.PagePtr, Arc[page_layout.Page])],
+    mut loaded_blobs: Map[u64, Arc[Bytes]],
+    state: pages.State,
+) -> Result[u64, Error] waits {
+    let account = disk_allocation(
+        scoped fn() -> Result[LazyAccount, Error] {
+            lazy_account_resident(state)
+        },
+    )?
+    let mut charge = account.charge
+    for (_, group) in account.collections {
         let mut seen: Map[u64, ()] = map.new()
         let mut distinct: List[page_layout.Slot] = list.new()
         let mut single_charge = 0u64
@@ -966,7 +988,7 @@ fn lazy_state_account(
             )
         }
     }
-    for (_, group) in cells {
+    for (_, group) in account.cells {
         let mut versions: List[Arc[Bytes]] = list.new()
         for (edge, desc) in group {
             if let Some(

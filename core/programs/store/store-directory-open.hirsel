@@ -813,6 +813,74 @@ fn disk_session(
     Ok(journal.DiskSession(lock: take lock, startup: take startup))
 }
 
+type DirectoryCaches {
+    lease: Option[Arc[pages.LazyCheckpointLease]],
+    index: Option[Arc[pages.CheckpointCache]],
+    reads: Latest[pages.CheckpointReadCache],
+    hydrated: Latest[Map[u64, Arc[page_layout.Page]]]
+}
+
+fn directory_caches(holders: pages.HolderTable) -> DirectoryCaches {
+    let mut lazy_lease: Option[Arc[pages.LazyCheckpointLease]] = None
+    let mut initial_index_cache: Option[Arc[pages.CheckpointCache]] = None
+    let mut initial_read_cache = pages.empty_checkpoint_read_cache()
+    for head in pages.holder_heads(holders) {
+        if let Some(tree) = view head.roots.collections.checkpoint {
+            if option.is_none(lazy_lease) {
+                if let Some(held) = view tree.lease {
+                    lazy_lease = Some(arc.share(held))
+                }
+            }
+            if option.is_none(initial_index_cache) {
+                if let Some(held_cache) = view tree.cache {
+                    initial_index_cache = Some(arc.share(held_cache))
+                    initial_read_cache = pages.seed_checkpoint_read_cache(
+                        tree.store,
+                        tree.index,
+                        held_cache,
+                    )
+                }
+            }
+            if option.is_some(lazy_lease) && option.is_some(initial_index_cache) {
+                break
+            }
+        }
+    }
+    if option.is_none(lazy_lease) || option.is_none(initial_index_cache) {
+        for held_pin in pages.holder_pins(holders) {
+            if let Some(tree) = view held_pin.roots.collections.checkpoint {
+                if option.is_none(lazy_lease) {
+                    if let Some(held) = view tree.lease {
+                        lazy_lease = Some(arc.share(held))
+                    }
+                }
+                if option.is_none(initial_index_cache) {
+                    if let Some(held_cache) = view tree.cache {
+                        initial_index_cache = Some(arc.share(held_cache))
+                        initial_read_cache = pages.seed_checkpoint_read_cache(
+                            tree.store,
+                            tree.index,
+                            held_cache,
+                        )
+                    }
+                }
+                if option.is_some(lazy_lease) && option.is_some(initial_index_cache) {
+                    break
+                }
+            }
+        }
+    }
+    DirectoryCaches(
+        lease: take lazy_lease,
+        index: take initial_index_cache,
+        reads: latest.new(arc.new(take initial_read_cache)),
+        hydrated: latest.new(arc.new(map.new())),
+    )
+}
+
+const PUBLICATION_CATALOG_KEY: FrozenBytes = bytebuf
+    .freeze(result.unwrap(catalog.table_key(PUBLICATION_TABLE)))
+
 fn open_started(
     tasks: Tasks,
     d: Dir,
@@ -884,6 +952,17 @@ fn open_started(
     db.accounting.resident = live_bytes
     db.call_streams.keyed_credit = credit
     db.accounting.tiered_reserve = writer_pager_reserve(pager_plan, options.dirty_bytes)
+    // Refuse cache allocation before starting the pager or the journal.
+    let DirectoryCaches(
+        lease: take lazy_lease,
+        index: take initial_index_cache,
+        reads: take read_cache,
+        hydrated: take hydrated,
+    ) = disk_allocation(
+        scoped fn() -> Result[DirectoryCaches, Error] {
+            Ok(directory_caches(db.holders))
+        },
+    )?
     // The pager starts before the journal tasks, so a refusal leaves none. It
     // reserves C + K + P (§1.1); a queued Cold frame needs it to drain (§13.6).
     let pager_task: Option[Task[()]] = if let Some(funding) = pager_plan {
@@ -927,55 +1006,6 @@ fn open_started(
         take start,
         take trace,
     ))?
-    let mut lazy_lease: Option[Arc[pages.LazyCheckpointLease]] = None
-    let mut initial_index_cache: Option[Arc[pages.CheckpointCache]] = None
-    let mut initial_read_cache = pages.empty_checkpoint_read_cache()
-    for head in pages.holder_heads(db.holders) {
-        if let Some(tree) = view head.roots.collections.checkpoint {
-            if option.is_none(lazy_lease) {
-                if let Some(held) = view tree.lease {
-                    lazy_lease = Some(arc.share(held))
-                }
-            }
-            if option.is_none(initial_index_cache) {
-                if let Some(held_cache) = view tree.cache {
-                    initial_index_cache = Some(arc.share(held_cache))
-                    initial_read_cache = pages.seed_checkpoint_read_cache(
-                        tree.store,
-                        tree.index,
-                        held_cache,
-                    )
-                }
-            }
-            if option.is_some(lazy_lease) && option.is_some(initial_index_cache) {
-                break
-            }
-        }
-    }
-    if option.is_none(lazy_lease) || option.is_none(initial_index_cache) {
-        for held_pin in pages.holder_pins(db.holders) {
-            if let Some(tree) = view held_pin.roots.collections.checkpoint {
-                if option.is_none(lazy_lease) {
-                    if let Some(held) = view tree.lease {
-                        lazy_lease = Some(arc.share(held))
-                    }
-                }
-                if option.is_none(initial_index_cache) {
-                    if let Some(held_cache) = view tree.cache {
-                        initial_index_cache = Some(arc.share(held_cache))
-                        initial_read_cache = pages.seed_checkpoint_read_cache(
-                            tree.store,
-                            tree.index,
-                            held_cache,
-                        )
-                    }
-                }
-                if option.is_some(lazy_lease) && option.is_some(initial_index_cache) {
-                    break
-                }
-            }
-        }
-    }
     db
         .disk = Some(DiskState(
         leases: None,
@@ -991,8 +1021,8 @@ fn open_started(
         lazy_lease: take lazy_lease,
         lazy_snapshots: map.new(),
         lazy_index_cache: take initial_index_cache,
-        lazy_read_cache: latest.new(arc.new(take initial_read_cache)),
-        hydrated_holders: latest.new(arc.new(map.new())),
+        lazy_read_cache: take read_cache,
+        hydrated_holders: take hydrated,
         reader_holds: ReaderHolds(retained: list.new(), requested: list.new()),
         dir: Some(take directory),
         object: None,
@@ -1005,7 +1035,7 @@ fn open_started(
         && option
             .is_some(pages.get_page_row(
             pages.holder_heads(db.holders)[0u64].roots.catalog,
-            failure_result_from_rep(catalog.table_key(PUBLICATION_TABLE))?,
+            bytebuf.as_bytes(PUBLICATION_CATALOG_KEY),
         )) {
         hydrate_checkpoint_holders(mut db)?
     }
