@@ -39,6 +39,26 @@ impl Capture {
         let mut helpers = Vec::new();
         // Only the owning package can contribute modules. No sibling is an implicit import.
         if let Some(id) = &workspace.member {
+            fn short(name: &str) -> &str {
+                name.rsplit('/').next().unwrap_or(name)
+            }
+            let needed = workspace.members.get(id).is_some_and(|member| {
+                self.source
+                    .referenced_roots
+                    .contains(short(&member.package.id.name))
+                    || member
+                        .package
+                        .dependencies
+                        .iter()
+                        .any(|(alias, _)| self.source.referenced_roots.contains(alias))
+                    || member
+                        .edges
+                        .keys()
+                        .any(|dep| self.source.referenced_roots.contains(short(&dep.name)))
+            });
+            if !needed {
+                return Ok(helpers);
+            }
             let directory = self
                 .resolution
                 .package_dir(id, false, crate::installation::installed_packages)

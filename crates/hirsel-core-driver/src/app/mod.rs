@@ -201,6 +201,7 @@ pub struct CheckedPlan {
     pub operator_decision_digest: Option<String>,
     pub provenance: Vec<(Fact, Span)>,
     pub requested_grants: BTreeMap<String, Vec<String>>,
+    pub class_ceilings: BTreeMap<String, Vec<String>>,
     pub effective_grants: BTreeMap<String, Vec<String>>,
     pub unresolved: Vec<String>,
 }
@@ -229,6 +230,7 @@ pub type MemberKey = String;
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub struct EndpointValue {
     pub consumer: MemberKey,
+    pub argv_index: Option<u64>,
     pub slot: String,
     pub provider: MemberKey,
     pub export: String,
@@ -242,6 +244,7 @@ impl EndpointValue {
     fn new(f: &Fact, source: Binding) -> Self {
         Self {
             consumer: f.key.clone(),
+            argv_index: (f.kind == Kind::Argument).then_some(f.amount),
             slot: f.slot.clone(),
             provider: f.peer.clone(),
             export: f.value.clone(),
@@ -258,6 +261,19 @@ impl CheckedPlan {
     pub fn local_group<'a>(&'a self, key: &str) -> Option<(&'a std::path::Path, &'a str, &'a str)> {
         let member = self.selected.iter().find(|m| m.as_str() == key)?;
         Some((&self.workspace, &self.key, member))
+    }
+
+    pub fn classes_for<'a>(&'a self, manager: &'a str) -> impl Iterator<Item = &'a Fact> {
+        self.own
+            .classes_for(manager)
+            .chain(self.release.classes_for(manager))
+    }
+}
+impl Own {
+    pub fn classes_for<'a>(&'a self, manager: &'a str) -> impl Iterator<Item = &'a Fact> {
+        self.configuration
+            .iter()
+            .filter(move |f| f.kind == Kind::Class && f.key == manager)
     }
 }
 impl Release {

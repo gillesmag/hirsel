@@ -451,7 +451,15 @@ fn app_routes_templates_and_recipe_identity() {
             r#"app.host(host), app.template_sdk_from(t, "other", "typescript", "sdk/item"),"#,
         );
     let sdk = p.plan(&source, Command::Dev).unwrap();
-    assert_eq!(sdk.own.configuration[0].selector, "other");
+    assert_eq!(
+        sdk.own
+            .configuration
+            .iter()
+            .find(|f| f.kind == Kind::TemplateSdk)
+            .unwrap()
+            .selector,
+        "other"
+    );
     let published = p.plan(&source, Command::Deploy).unwrap();
     assert_eq!(published.requested_grants["item"], ["Clock"]);
     assert!(!published.release.recipes.contains_key("item"));
@@ -665,4 +673,321 @@ fn app_program_argument_binding() {
     assert!(build.ship.input_digest.contains_key("client"));
     assert!(!build.ship.input_digest.contains_key("daemon"));
     assert!(build.release.roots.is_empty());
+}
+
+#[test]
+fn app_dev_carries_checked_classes_without_implicit_release() {
+    let p = Project::new();
+    let source = r#"pub fn compose() -> app.App {
+    let manager = app.place("manager", "services/sync")
+    let worker = app.template("worker", "other")
+    app.new("dev_classes", [
+        app.host(manager),
+        app.class(manager, "items", app.published(worker, 64), 8, 2048, app.Keep, app.Packed, false),
+        app.class(manager, "pinned", app.pinned(worker), 2, 1024, app.Delete, app.Process, false),
+    ])
+}"#;
+    let dev = p.plan(source, Command::Dev).unwrap();
+    assert_eq!(dev.own.providers, ["manager"]);
+    let mut dev_classes = dev
+        .own
+        .classes_for("manager")
+        .map(|f| (f.slot.as_str(), f.peer.as_str(), f.required))
+        .collect::<Vec<_>>();
+    dev_classes.sort();
+    assert_eq!(
+        dev_classes,
+        vec![("items", "worker", false), ("pinned", "worker", true)]
+    );
+    assert_eq!(dev.classes_for("manager").count(), 2);
+    assert!(
+        dev.release.roots.is_empty()
+            && dev.release.jobs.is_empty()
+            && dev.release.templates.is_empty()
+            && dev.release.configuration.is_empty()
+            && dev.release.recipes.is_empty()
+            && dev.release.packages.is_empty()
+    );
+    assert!(
+        dev.unresolved
+            .iter()
+            .all(|u| !u.starts_with("missing required recipe"))
+    );
+
+    let unselected = r#"pub fn compose() -> app.App {
+    let client = app.program("client", "cli")
+    let manager = app.place("manager", "services/sync")
+    let worker = app.template("worker", "other")
+    app.new("dev_classes_unselected", [
+        app.entry(client),
+        app.default(client),
+        app.host(manager),
+        app.class(manager, "pinned", app.pinned(worker), 2, 1024, app.Delete, app.Process, false),
+    ])
+}"#;
+    let dev_unselected = p.plan(unselected, Command::Dev).unwrap();
+    assert_eq!(dev_unselected.own.classes_for("manager").count(), 0);
+    assert_eq!(dev_unselected.classes_for("manager").count(), 0);
+}
+
+#[test]
+fn app_argument_declaration_order_preserved_in_dev_and_release() {
+    let p = Project::new();
+    let z_then_a = r#"pub fn compose() -> app.App {
+    let consumer = app.place("consumer", "services/sync")
+    let provider = app.place("provider", "services/sync")
+    let ep_z = app.endpoint(provider, "z_in", app.Stream)
+    let ep_a = app.endpoint(provider, "a_in", app.Stream)
+    app.new("arg_order", [
+        app.host(consumer),
+        app.host(provider),
+        app.expose(ep_z),
+        app.expose(ep_a),
+        app.argument(consumer, "z", ep_z),
+        app.argument(consumer, "a", ep_a),
+    ])
+}"#;
+    let dev = p.plan(z_then_a, Command::Dev).unwrap();
+    let dev_args = dev
+        .connect
+        .bindings
+        .iter()
+        .filter(|b| b.consumer == "consumer" && b.delivery == Kind::Argument)
+        .map(|b| (b.slot.as_str(), b.argv_index))
+        .collect::<Vec<_>>();
+    assert_eq!(dev_args, vec![("z", Some(1)), ("a", Some(2))]);
+    assert!(dev.connect.bindings.iter().all(|b| b.argv_index != Some(0)));
+
+    let deploy = p.plan(z_then_a, Command::Deploy).unwrap();
+    let deploy_bindings = deploy
+        .connect
+        .bindings
+        .iter()
+        .filter(|b| b.consumer == "consumer" && b.delivery == Kind::Argument)
+        .map(|b| (b.slot.as_str(), b.argv_index))
+        .collect::<Vec<_>>();
+    assert_eq!(deploy_bindings, vec![("z", Some(1)), ("a", Some(2))]);
+    let deploy_config = deploy
+        .release
+        .configuration
+        .iter()
+        .filter(|f| f.key == "consumer" && f.kind == Kind::Argument)
+        .map(|f| (f.slot.as_str(), f.amount))
+        .collect::<Vec<_>>();
+    assert_eq!(deploy_config, vec![("z", 1), ("a", 2)]);
+
+    let a_then_z = z_then_a.replace(
+        "        app.argument(consumer, \"z\", ep_z),\n        app.argument(consumer, \"a\", ep_a),",
+        "        app.argument(consumer, \"a\", ep_a),\n        app.argument(consumer, \"z\", ep_z),",
+    );
+    let swapped = p.plan(&a_then_z, Command::Deploy).unwrap();
+    let swapped_config = swapped
+        .release
+        .configuration
+        .iter()
+        .filter(|f| f.key == "consumer" && f.kind == Kind::Argument)
+        .map(|f| (f.slot.as_str(), f.amount))
+        .collect::<Vec<_>>();
+    assert_eq!(swapped_config, vec![("a", 1), ("z", 2)]);
+    assert_ne!(swapped.desired_state_digest, deploy.desired_state_digest);
+}
+
+#[test]
+fn app_indirect_bundle_cycles_are_refused() {
+    let p = Project(tempfile::tempdir().unwrap());
+    let members = ["pkg_a", "pkg_b", "pkg_c", "pkg_d"];
+    p.write(
+        "hirsel.hcfg",
+        &format!("pkg_v1.Workspace(members: {members:?})"),
+    );
+    for (i, dir) in members.iter().enumerate() {
+        p.package(
+            dir,
+            &format!("local/pkg{i}"),
+            r#"Exec(policy: "exec.hcfg", profiles: ["h1", "h2"])"#,
+        );
+        p.write(
+            &format!("{dir}/main.hirsel"),
+            "pub fn main(exec: Exec) -> Result[(), ()] { Ok(()) }\n",
+        );
+    }
+
+    let dag = r#"pub fn compose() -> app.App {
+    let a = app.program("a", "pkg_a")
+    let b = app.program("b", "pkg_b")
+    let c = app.program("c", "pkg_c")
+    app.new("bundle_dag", [
+        app.entry(a), app.entry(b), app.entry(c), app.default(a),
+        app.bundle(a, "h1", "pkg_b"), app.bundle(a, "h2", "pkg_c"),
+        app.bundle(b, "h1", "pkg_d"), app.bundle(c, "h1", "pkg_d"),
+    ])
+}"#;
+    p.plan(dag, Command::Inspect).unwrap();
+
+    let two_cycle = r#"pub fn compose() -> app.App {
+    let a = app.program("a", "pkg_a")
+    let b = app.program("b", "pkg_b")
+    app.new("bundle_two_cycle", [
+        app.entry(a), app.entry(b), app.default(a),
+        app.bundle(a, "h1", "pkg_b"), app.bundle(b, "h1", "pkg_a"),
+    ])
+}"#;
+    let err = p.plan(two_cycle, Command::Inspect).unwrap_err();
+    assert_eq!(err.category, "APP-INPUT", "{err}");
+    assert!(err.message.contains("circular bundle package"), "{err}");
+    assert!(
+        err.message.contains("pkg_a") && err.message.contains("pkg_b"),
+        "{err}"
+    );
+
+    let three_cycle = r#"pub fn compose() -> app.App {
+    let a = app.program("a", "pkg_a")
+    let b = app.program("b", "pkg_b")
+    let c = app.program("c", "pkg_c")
+    app.new("bundle_three_cycle", [
+        app.entry(a), app.entry(b), app.entry(c), app.default(a),
+        app.bundle(a, "h1", "pkg_b"), app.bundle(b, "h1", "pkg_c"), app.bundle(c, "h1", "pkg_a"),
+    ])
+}"#;
+    let err = p.plan(three_cycle, Command::Inspect).unwrap_err();
+    assert_eq!(err.category, "APP-INPUT", "{err}");
+    assert!(err.message.contains("circular bundle package"), "{err}");
+}
+
+#[test]
+fn app_place_assets_allows_plus_filenames_and_rejects_dot_segments() {
+    let p = Project::new();
+    p.write(
+        "services/sync/hirsel.hcfg",
+        r#"pkg_v1.Package(name: "local/p2", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1, sources: [("main.hirsel", "main")], dependencies: [], program: Some(Program(grants: Some([ReadOnlyDir("web")]))))"#,
+    );
+    p.write(
+        "services/sync/main.hirsel",
+        "pub fn main(web: Dir) -> Result[(), ()] { Ok(()) }\n",
+    );
+    p.write("web/routes/+layout.ts", "export const ok = true;\n");
+    let source = r#"pub fn compose() -> app.App {
+    let svc = app.place("svc", "services/sync")
+    app.new("assets_plus", [
+        app.host(svc),
+        app.place_assets(svc, "web", "web"),
+    ])
+}"#;
+    let plan = p.plan(source, Command::Build).unwrap();
+    assert!(
+        plan.ship
+            .files
+            .iter()
+            .any(|f| f.source == "web/routes/+layout.ts"
+                && f.destination == "assets/web/routes/+layout.ts")
+    );
+    p.write("web/routes/.hidden", "secret");
+    assert!(p.plan(source, Command::Build).is_err());
+}
+
+#[test]
+fn app_owning_package_lazy_load_and_real_error_source() {
+    let p = Project(tempfile::tempdir().unwrap());
+    p.write(
+        "hirsel.hcfg",
+        r#"pkg_v1.Package(name: "local/demo", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1, sources: [("src/main.hirsel", "main")], dependencies: [], program: Some(Program(grants: Some([]))))"#,
+    );
+    p.write(
+        "src/main.hirsel",
+        "pub fn main() {\n    let x: u64 = \"bad\"\n}\n",
+    );
+    let standalone = r#"pub fn compose() -> app.App {
+    let svc = app.place("svc", ".")
+    app.new("demo", [app.host(svc)])
+}"#;
+    p.write("app.hirsel", standalone);
+    let c = p.capture(".").unwrap();
+    // Owning package has a compile error, but app.hirsel does not import it.
+    let plan = evaluator()
+        .check(&c, &request(Command::Inspect, &[]))
+        .unwrap();
+    assert_eq!(plan.release.roots, ["svc"]);
+
+    // When app.hirsel DOES reference the owning package, its compile error keeps its real source file.
+    let importing = r#"pub fn compose() -> app.App {
+    let _ = demo.main.main()
+    let svc = app.place("svc", ".")
+    app.new("demo", [app.host(svc)])
+}"#;
+    let err = p.plan(importing, Command::Inspect).unwrap_err();
+    assert!(
+        err.sites[0].source.ends_with("src/main.hirsel"),
+        "expected error site in src/main.hirsel, got {err}"
+    );
+    assert_eq!(err.sites[0].line, 2, "{err}");
+}
+
+#[test]
+fn app_class_ceiling_excludes_store_dir_and_effective_grants_bind_explicitly() {
+    let p = Project::new();
+    p.write(
+        "ceiling/hirsel.hcfg",
+        r#"pkg_v1.Package(name: "local/worker", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1, sources: [], dependencies: [], program: Some(Program(grants: Some([Dir("."), ReadOnlyDir("assets"), Clock]))))"#,
+    );
+    let source = r#"pub fn compose() -> app.App {
+    let host = app.place("sync", "services/sync")
+    let t = app.template("worker", "ceiling")
+    app.new("ceilings", [
+        app.host(host),
+        app.class(host, "items", app.published(t, 16), 4, 2048, app.Keep, app.Packed, false),
+    ])
+}"#;
+    let mut deploy = p.plan(source, Command::Deploy).unwrap();
+    // requested_grants retains the package's identity-bound Store Dir("."),
+    // while class_ceilings excludes that Store Dir slot.
+    assert_eq!(
+        deploy.requested_grants["worker"],
+        vec!["Dir(\".\")", "ReadOnlyDir(\"assets\")", "Clock"]
+    );
+    assert_eq!(
+        deploy.class_ceilings["worker"],
+        vec!["ReadOnlyDir(\"assets\")", "Clock"]
+    );
+
+    // Effective grants start empty and remain explicitly unresolved until bound.
+    assert!(deploy.effective_grants.is_empty());
+    assert!(
+        deploy
+            .unresolved
+            .contains(&"effective grants sync".to_string())
+    );
+    assert!(
+        deploy
+            .unresolved
+            .contains(&"missing required recipe sync".to_string())
+    );
+
+    // Widening beyond requested_grants is refused.
+    let too_wide =
+        std::collections::BTreeMap::from([("sync".to_string(), vec!["Clock".to_string()])]);
+    assert!(deploy.bind_effective_grants(&too_wide).is_err());
+
+    // Binding verified effective grants + verified recipes clears unresolved completely.
+    let before_digest = deploy.desired_state_digest.clone();
+    let verified_grants = std::collections::BTreeMap::from([(
+        "sync".to_string(),
+        deploy.requested_grants["sync"].clone(),
+    )]);
+    deploy.bind_effective_grants(&verified_grants).unwrap();
+    assert_eq!(
+        deploy.effective_grants["sync"],
+        deploy.requested_grants["sync"]
+    );
+    assert_ne!(deploy.desired_state_digest, before_digest);
+    assert!(
+        !deploy
+            .unresolved
+            .contains(&"effective grants sync".to_string())
+    );
+
+    let hash = "b".repeat(64);
+    assert!(deploy.verify_recipes(&["sync".to_string()]).is_err());
+    deploy.bind_recipes(&[("sync".to_string(), hash)]).unwrap();
+    deploy.verify_recipes(&["sync".to_string()]).unwrap();
+    assert!(deploy.unresolved.is_empty(), "{:?}", deploy.unresolved);
 }

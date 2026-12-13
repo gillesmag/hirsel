@@ -37,26 +37,44 @@ pub(super) struct Package {
 }
 
 impl Package {
+    fn format_grant(g: &Grant) -> String {
+        match g {
+            Grant::Secret {
+                parameter,
+                source,
+                policy,
+            } => {
+                let name = match source {
+                    cfg::Binding::Sealed(name) => name.as_str(),
+                    _ => "[redacted]",
+                };
+                format!("Secret {parameter} {name} {policy}")
+            }
+            Grant::Cred {
+                parameter, policy, ..
+            } => format!("Cred {parameter} {policy}"),
+            other => format!("{other:?}"),
+        }
+    }
+
     pub fn requested(&self) -> Vec<String> {
+        self.grants.iter().map(Self::format_grant).collect()
+    }
+
+    /// Exclude the identity-bound Store `Dir` slot from class ceilings while keeping
+    /// `requested()` intact for the package itself.
+    pub fn class_ceiling(&self) -> Vec<String> {
+        let mut skipped_store_dir = false;
         self.grants
             .iter()
-            .map(|g| match g {
-                Grant::Secret {
-                    parameter,
-                    source,
-                    policy,
-                } => {
-                    let name = match source {
-                        cfg::Binding::Sealed(name) => name.as_str(),
-                        _ => "[redacted]",
-                    };
-                    format!("Secret {parameter} {name} {policy}")
+            .filter(|g| {
+                if !skipped_store_dir && matches!(g, Grant::Dir(_)) {
+                    skipped_store_dir = true;
+                    return false;
                 }
-                Grant::Cred {
-                    parameter, policy, ..
-                } => format!("Cred {parameter} {policy}"),
-                other => format!("{other:?}"),
+                true
             })
+            .map(Self::format_grant)
             .collect()
     }
     pub fn check(&self, r: &Fact, function: &str) -> Result<(), String> {
@@ -321,7 +339,7 @@ impl Capture {
                 let entry = entry.map_err(|e| e.to_string())?;
                 let next = path.join(entry.file_name());
                 let name = next.to_str().ok_or("invalid asset path")?;
-                path_rule(name, "")?;
+                asset_path_rule(name)?;
                 let kind = entry.file_type().map_err(|e| e.to_string())?;
                 if kind.is_dir() {
                     todo.push(next)
@@ -339,6 +357,26 @@ impl Capture {
         }
         Ok(files)
     }
+}
+
+fn asset_path_rule(path: &str) -> Result<(), String> {
+    if path.is_empty() || path.len() > 1024 {
+        return Err("path over 1024 bytes".into());
+    }
+    if path.starts_with('/') || path.ends_with('/') || path.contains('\0') || path.contains('\\') {
+        return Err(format!("bad asset path {path:?}"));
+    }
+    for component in path.split('/') {
+        if component.is_empty() || component.len() > 255 {
+            return Err("component over 255 bytes".into());
+        }
+        let mut bytes = component.bytes();
+        let first = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'+';
+        if !bytes.next().is_some_and(first) || !bytes.all(|b| first(b) || b".-".contains(&b)) {
+            return Err(format!("bad component {component:?}"));
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn ship(files: &mut Vec<File>, r: &Fact, inventory: &BTreeMap<String, String>) {

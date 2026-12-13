@@ -205,6 +205,7 @@ pub fn project(a: App, s: Selection) -> Projection {
         return take out
     }
     let mut keys: Map[String, u64] = map.new()
+    let mut arg_order: Map[String, u64] = map.new()
     let mut entries: List[String] = []
     let mut fallback = n
     for i in 0 .. n {
@@ -226,6 +227,15 @@ pub fn project(a: App, s: Selection) -> Projection {
                 return take out
             }
             fallback = i
+        }
+        if r.kind == Argument {
+            if r.amount != 0 {
+                refuse(mut out, "invalid argument position", i, n)
+                return take out
+            }
+            let next = map.get_or(arg_order, r.key, 0) + 1
+            map.insert(mut arg_order, string.from(r.key), next)
+            out.rows[i].amount = next
         }
     }
     for i in 0 .. n {
@@ -480,7 +490,7 @@ pub fn project(a: App, s: Selection) -> Projection {
             if dev_tool(r.kind) && !s.disconnected && !connected(s, r) {
                 add(mut out, i, DeveloperTool)
             }
-            if r.kind == Sdk || r.kind == Workdir {
+            if r.kind == Sdk || r.kind == Workdir || r.kind == Class {
                 add(mut out, i, Configuration)
             }
         }

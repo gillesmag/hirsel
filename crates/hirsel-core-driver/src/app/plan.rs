@@ -123,6 +123,7 @@ impl Evaluator {
             operator_decision_digest: None,
             provenance: Vec::new(),
             requested_grants: BTreeMap::new(),
+            class_ceilings: BTreeMap::new(),
             effective_grants: BTreeMap::new(),
             unresolved: Vec::new(),
         };
@@ -131,6 +132,8 @@ impl Evaluator {
         let workspace_packages = packages.keys().cloned().collect::<BTreeSet<_>>();
         let mut assets = BTreeMap::new();
         let mut roots = BTreeMap::new();
+        let mut class_templates = BTreeSet::new();
+        let mut bundle_edges: BTreeMap<&str, Vec<(&super::Fact, &super::Span)>> = BTreeMap::new();
         let mut destinations = BTreeSet::new();
         let functions = result
             .rows
@@ -162,6 +165,9 @@ impl Evaluator {
                     return Err(fail("missing runnable template or tool package".into()));
                 }
                 roots.insert(r.peer.clone(), r.selector.clone());
+                if r.kind == Kind::Class {
+                    class_templates.insert(r.peer.clone());
+                }
             }
             if matches!(
                 r.kind,
@@ -202,10 +208,17 @@ impl Evaluator {
             ) {
                 roots.insert(r.key.clone(), r.package.clone());
             }
-            if r.kind == Kind::Bundle
-                && (!workspace_packages.contains(&r.value) || r.package == r.value)
-            {
-                return Err(fail("unknown or circular bundle package".into()));
+            if r.kind == Kind::Bundle {
+                if !workspace_packages.contains(&r.value) || r.package == r.value {
+                    return Err(fail("unknown or circular bundle package".into()));
+                }
+                bundle_edges
+                    .entry(r.package.as_str())
+                    .or_default()
+                    .push((r, span));
+            }
+            if r.kind == Kind::Argument && r.amount == 0 {
+                return Err(fail("invalid argument position".into()));
             }
             owner
                 .check(r, functions.get(&r.key).copied().unwrap_or(""))
@@ -233,11 +246,16 @@ impl Evaluator {
                 assets.insert(r.value.clone(), capture.assets(&r.value).map_err(fail)?);
             }
         }
+        check_bundle_cycles(&bundle_edges)?;
         let (fingerprint, ids) = self.fingerprint(capture, &packages, &assets)?;
         plan.capture_digest = fingerprint;
         for (key, selector) in &roots {
             plan.requested_grants
                 .insert(key.clone(), packages[selector].requested());
+            if class_templates.contains(key) {
+                plan.class_ceilings
+                    .insert(key.clone(), packages[selector].class_ceiling());
+            }
         }
         for (index, decision) in result.choices {
             let r = &result.rows[index].0;
@@ -297,7 +315,11 @@ impl Evaluator {
                 Decision::Configuration
                     if matches!(
                         r.kind,
-                        Kind::Sdk | Kind::Workdir | Kind::TemplateSdk | Kind::ProtocolSdk
+                        Kind::Sdk
+                            | Kind::Workdir
+                            | Kind::TemplateSdk
+                            | Kind::ProtocolSdk
+                            | Kind::Class
                     ) =>
                 {
                     plan.own.configuration.push(r.clone())
@@ -319,7 +341,20 @@ impl Evaluator {
         plan.release.jobs.sort();
         plan.release.templates.sort();
         plan.release.templates.dedup();
-        plan.release.configuration.sort();
+        plan.release.configuration.sort_by(|a, b| {
+            (
+                &a.key,
+                a.kind,
+                (a.kind == Kind::Argument).then_some(a.amount),
+                a,
+            )
+                .cmp(&(
+                    &b.key,
+                    b.kind,
+                    (b.kind == Kind::Argument).then_some(b.amount),
+                    b,
+                ))
+        });
         for f in &plan.ship.files {
             if !destinations.insert((&f.owner, &f.destination)) {
                 return Err(site.error("APP-DESTINATION", "duplicate file destination"));
@@ -369,10 +404,65 @@ impl CheckedPlan {
             .iter()
             .filter(|f| self.release.packages.contains_key(&f.owner))
             .collect::<Vec<_>>();
+        let hosted_grants = self
+            .effective_grants
+            .iter()
+            .filter(|(k, _)| self.release.packages.contains_key(*k))
+            .collect::<BTreeMap<_, _>>();
         identity(
             "hirsel.app.desired.v1",
-            &(&self.key, &self.release, hosted_files),
+            &(&self.key, &self.release, hosted_files, hosted_grants),
         )
+    }
+
+    /// Populate effective grants only from verified operator settings/attestation,
+    /// monotonically bounded by `requested_grants`.
+    pub fn bind_effective_grants(
+        &mut self,
+        bindings: &BTreeMap<String, Vec<String>>,
+    ) -> Result<(), String> {
+        for (key, grants) in bindings {
+            let requested = self
+                .requested_grants
+                .get(key)
+                .ok_or_else(|| format!("unknown effective grants key {key}"))?;
+            if self.effective_grants.contains_key(key) {
+                return Err(format!("duplicate effective grants {key}"));
+            }
+            for grant in grants {
+                if !requested.contains(grant) {
+                    return Err(format!(
+                        "effective grant {grant:?} outside requested grants for {key}"
+                    ));
+                }
+            }
+        }
+        for (key, grants) in bindings {
+            self.effective_grants.insert(key.clone(), grants.clone());
+            self.unresolved
+                .retain(|e| e != &format!("effective grants {key}"));
+        }
+        self.unresolved.sort();
+        self.desired_state_digest = self.desired_digest();
+        self.operator_decision_digest = None;
+        Ok(())
+    }
+
+    /// Mark already-bound recipes as verified after operator object/target verification.
+    pub fn verify_recipes(&mut self, verified: &[String]) -> Result<(), String> {
+        for key in verified {
+            match self.release.recipes.get(key) {
+                Some(Some(_)) => {}
+                Some(None) => return Err(format!("recipe {key} is not bound")),
+                None => return Err(format!("unknown recipe key {key}")),
+            }
+        }
+        for key in verified {
+            self.unresolved
+                .retain(|e| e != &format!("unverified recipe {key}"));
+        }
+        self.unresolved.sort();
+        Ok(())
     }
 
     /// Keep a supplied hash unresolved until the operator verifies its object and target.
@@ -412,4 +502,53 @@ impl CheckedPlan {
     pub fn inspect_json(&self) -> serde_json::Result<serde_json::Value> {
         serde_json::to_value(self)
     }
+}
+
+fn check_bundle_cycles(
+    edges: &BTreeMap<&str, Vec<(&super::Fact, &super::Span)>>,
+) -> Result<(), Diagnostic> {
+    fn visit<'a>(
+        node: &'a str,
+        edges: &BTreeMap<&'a str, Vec<(&'a super::Fact, &'a super::Span)>>,
+        state: &mut BTreeMap<&'a str, u8>,
+        stack: &mut Vec<&'a str>,
+    ) -> Result<(), Diagnostic> {
+        state.insert(node, 1);
+        stack.push(node);
+        if let Some(outgoing) = edges.get(node) {
+            for &(fact, span) in outgoing {
+                let target = fact.value.as_str();
+                match state.get(target).copied().unwrap_or(0) {
+                    1 => {
+                        let start = stack.iter().position(|&n| n == target).unwrap_or(0);
+                        let cycle = stack[start..]
+                            .iter()
+                            .copied()
+                            .chain(std::iter::once(target))
+                            .collect::<Vec<_>>()
+                            .join(" -> ");
+                        let mut d =
+                            span.error("APP-INPUT", format!("circular bundle package: {cycle}"));
+                        d.key = fact.key.clone();
+                        d.slot = fact.slot.clone();
+                        return Err(d);
+                    }
+                    0 => visit(target, edges, state, stack)?,
+                    _ => {}
+                }
+            }
+        }
+        stack.pop();
+        state.insert(node, 2);
+        Ok(())
+    }
+
+    let mut state = BTreeMap::new();
+    let mut stack = Vec::new();
+    for &node in edges.keys() {
+        if state.get(node).copied().unwrap_or(0) == 0 {
+            visit(node, edges, &mut state, &mut stack)?;
+        }
+    }
+    Ok(())
 }

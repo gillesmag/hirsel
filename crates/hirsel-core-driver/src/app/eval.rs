@@ -27,6 +27,9 @@ fn diagnostic(product: &CheckProduct, site: &Span) -> Diagnostic {
         error.category = d.rule.unwrap_or_else(|| "APP-CHECK".into());
         error.message = d.message;
         if let Some(s) = d.primary {
+            if !s.module.is_empty() {
+                error.sites[0].source = s.module.into();
+            }
             error.sites[0].line = s.line.unwrap_or(1) as u32;
             error.sites[0].column = s.column.unwrap_or(1) as u32;
             error.sites[0].start = s.span.start;
@@ -61,6 +64,7 @@ fn location(path: &Path, text: &str, start: u32, end: u32) -> Span {
 pub(super) struct Source {
     pub unit: ModuleSource,
     pub sites: Vec<Span>,
+    pub referenced_roots: std::collections::BTreeSet<String>,
 }
 
 pub(super) fn composition(
@@ -165,6 +169,7 @@ pub(super) fn composition(
     }
     // The isolated composition prelude imports these three std modules by their short names.
     // Qualify syntax paths only, preserving literals, comments and other packages' paths.
+    let mut referenced_roots = std::collections::BTreeSet::new();
     for node in &tree.nodes {
         if !matches!(node.kind, NodeKind::Path | NodeKind::TypePath) {
             continue;
@@ -176,10 +181,13 @@ pub(super) fn composition(
         let Some(first) = tokens.next() else { continue };
         let spelling =
             |t: &hirsel_core_syntax::Token| &text[t.span.start as usize..t.span.end as usize];
-        if matches!(spelling(first), "app" | "http" | "turn")
-            && tokens.next().is_some_and(|t| spelling(t) == ".")
-        {
-            edits.push((first.span.start, "std.".to_string()));
+        if tokens.next().is_some_and(|t| spelling(t) == ".") {
+            let root = spelling(first);
+            if matches!(root, "app" | "http" | "turn") {
+                edits.push((first.span.start, "std.".to_string()));
+            } else if !matches!(root, "std" | "core") {
+                referenced_roots.insert(root.to_owned());
+            }
         }
     }
     edits.sort_by_key(|e| e.0);
@@ -194,6 +202,7 @@ pub(super) fn composition(
     Ok(Some(Source {
         unit: captured(path, "composition", source, false),
         sites,
+        referenced_roots,
     }))
 }
 
