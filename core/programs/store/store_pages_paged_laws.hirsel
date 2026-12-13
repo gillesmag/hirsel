@@ -555,7 +555,8 @@ fn test_paged_shrinking_overwrite(
         return Error(Missing("uncovered journal"))
     }
     check_shrunk_collection(mut db, rows, wide, short)?
-    close(take db)?
+    // Close without the clean-close cut so reopen replays the overwrite.
+    close_without_cut(take db)?
     let mut reopened = open_funded(tasks, dir, c, r, options)?
     let replayed_rows = table(mut reopened, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     check_shrunk_collection(mut reopened, replayed_rows, wide, short)?

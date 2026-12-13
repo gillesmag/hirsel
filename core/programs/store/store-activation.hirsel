@@ -522,7 +522,17 @@ fn leased_table_rows(
         return Ok(take base)
     }
     if pages.collection_descriptor(desc).residency == ResidentMemory {
-        let mut rows = deploy_result(byte_cursor(tree, Included(low), high))?
+        // A lazily opened Directory checkpoint leaves the collection's pages cold.
+        let resident = if option.is_some(tree.checkpoint) {
+            deploy_result(failure_result_from_rep(manifest.hydrate_collections(
+                deploy_result(log_directory(db))?,
+                tree,
+                Some(clone(low)),
+            )))?
+        } else {
+            pages.share_page_tree(tree)
+        }
+        let mut rows = deploy_result(byte_cursor(resident, Included(low), high))?
         // Unbounded: walks a cursor until its rows run out.
         while let Some(
             (take logical, raw),

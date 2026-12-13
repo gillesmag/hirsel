@@ -554,7 +554,8 @@ pub fn reserve_import(
     }
     // Check Memory rewrites synchronously; never read Cold pages inside reserve_import.
     if !payload.rewrites_checked && list.len(payload.rewrites) != 0 {
-        let mut has_cold_rewrite = false
+        // A lazily opened Directory checkpoint leaves Memory pages cold too.
+        let mut has_cold_rewrite = option.is_some(lease.collections.checkpoint)
         for row in payload.rewrites {
             let id_key = deploy_result(failure_result_from_rep(catalog.prefix(row.id)))?
             if let Some((_, desc)) = page_layout.collection_slot(lease.collections.root, id_key) {

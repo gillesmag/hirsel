@@ -615,7 +615,17 @@ fn validate_rewrite_base_tiered(
         let logical = failure_result_from_rep(catalog.logical_key(row.id, row.key))
             ?=> |_| ImportMalformed
         if fields.residency == ResidentMemory {
-            let Some(_) = pages.get_page_row(tree, logical) else {
+            // A lazily opened Directory checkpoint leaves the collection's pages cold.
+            let resident = if option.is_some(tree.checkpoint) {
+                deploy_result(failure_result_from_rep(manifest.hydrate_collections(
+                    deploy_result(log_directory(db))?,
+                    tree,
+                    Some(clone(id_key)),
+                )))?
+            } else {
+                pages.share_page_tree(tree)
+            }
+            let Some(_) = pages.get_page_row(resident, logical) else {
                 return Error(ImportMalformed)
             }
         } else {

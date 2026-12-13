@@ -647,7 +647,8 @@ fn log_dense_and_append_fill(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
     let before = snapshot(db)
     append_fill_law(before, target.binding.id)?
     cell_law_require(db.accounting.resident == baseline + 317 * 110, "live log charge")?
-    close(take db)?
+    // Close without the clean-close cut so reopen replays the appends.
+    close_without_cut(take db)?
     let replayed = open_funded(tasks, dir, c, r, options)?
     let current = snapshot(replayed)
     append_fill_law(current, target.binding.id)?
