@@ -3,6 +3,7 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 #[macro_use]
 mod prints;
+pub mod app;
 pub mod checked;
 pub use checked::Driver;
 pub use hirsel_core_ids::module_build::ExportSelection;

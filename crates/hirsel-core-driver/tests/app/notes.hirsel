@@ -1,0 +1,19 @@
+pub fn compose() -> app.App {
+    let editor = app.program("editor", "desktop")
+    let importer = app.program("import", "tools/importer")
+    let sync = app.place("sync", "services/sync")
+    let api = http.site("sync.example", sync)
+
+    app.new("notes", [
+        app.entry(editor),
+        app.entry(importer),
+        app.default(editor),
+        app.host(sync),
+        http.publish(api),
+
+        app.assets(editor, "themes", "art/themes"),
+        app.bundle(editor, "index", "tools/indexer"),
+        app.optional(editor, "NOTES_SYNC", api),
+        app.require(importer, "NOTES_SYNC", api),
+    ])
+}

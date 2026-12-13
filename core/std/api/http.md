@@ -408,3 +408,12 @@ boundary, malformed headers and the three limit overflows have typed
 errors. Each feed checks its total byte contribution before passing bytes
 to callbacks. An error is sticky. Parts delivered before an error have
 already been observed by the caller.
+
+## Application sites
+
+[Site constructors](../http-app.hirsel) borrow a host and a Place.
+`site` describes the fallback and `site_path` describes a path prefix.
+Pass the result to `publish` to claim the route in an [App](app.md).
+Use `private_path` to deny public access under a prefix. A public path
+cannot reopen a private prefix. DNS names are case insensitive. One name
+can serve several disjoint HTTP paths and cannot also serve [TURN](turn.md).

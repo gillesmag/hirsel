@@ -1,0 +1,430 @@
+/// Inert references. Only declarations passed to new register members.
+pub opaque type ProgramRef {
+    key: String,
+    package: String,
+    function: String
+}
+
+pub opaque type PlaceRef {
+    key: String,
+    package: String
+}
+
+pub opaque type SiteRef {
+    host: String,
+    path: String,
+    owner: PlaceRef
+}
+
+pub opaque type Endpoint {
+    owner: PlaceRef,
+    name: String,
+    protocol: Protocol,
+    program: bool,
+    address: String
+}
+
+pub opaque type Decl {
+    rows: List[Fact]
+}
+
+pub opaque type App {
+    key: String,
+    rows: List[Fact]
+}
+
+pub type Protocol: key = Http | Stream | Datagram | Runner | Turn
+
+pub type Predicate: key = Started | Healthy | CompletedJob
+
+pub opaque type TemplateRef {
+    key: String,
+    package: String
+}
+
+pub opaque type Code {
+    template: TemplateRef,
+    pinned: bool,
+    publications: u64
+}
+
+pub type Room: key = Process | Packed
+
+pub type Retire: key = Keep | Delete
+
+pub type Kind: key =
+    Entry
+    | Host
+    | Local
+    | Default
+    | Assets
+    | Bundle
+    | Publish
+    | Link
+    | Export
+    | Argument
+    | Sdk
+    | Workdir
+    | Tool
+    | Job
+    | Class
+    | Placement
+    | Limits
+    | Retention
+    | Readiness
+    | Policy
+    | PlaceAssets
+    | PrivateEnv
+    | TemplateSdk
+    | ProtocolSdk
+    | ProgramInput
+    | ProgramExport
+    | RouteTool
+    | LocalProgram
+
+/// Normalized compiler input. Constructing a Fact cannot register a declaration.
+pub type Fact {
+    kind: Kind,
+    key: String,
+    package: String,
+    slot: String,
+    value: String,
+    peer: String,
+    selector: String,
+    protocol: Protocol,
+    required: bool,
+    address: String,
+    room: Room,
+    fork: bool,
+    program: bool,
+    amount: u64,
+    memory: u64,
+    publications: u64,
+    origin: u64,
+}
+
+pub fn program(key: String, package: String) -> ProgramRef {
+    program_entry(key, package, "")
+}
+
+pub fn program_entry(key: String, package: String, function: String) -> ProgramRef {
+    ProgramRef(
+        key: string.from(key),
+        package: string.from(package),
+        function: string.from(function),
+    )
+}
+
+pub fn place(key: String, package: String) -> PlaceRef {
+    PlaceRef(key: string.from(key), package: string.from(package))
+}
+
+fn fact(kind: Kind, key: String, package: String, slot: String, value: String) -> Fact {
+    Fact(
+        kind,
+        key: string.from(key),
+        package: string.from(package),
+        slot: string.from(slot),
+        value: string.from(value),
+        peer: "",
+        selector: "",
+        protocol: Http,
+        required: false,
+        address: "",
+        room: Process,
+        fork: false,
+        program: false,
+        amount: 0,
+        memory: 0,
+        publications: 0,
+        origin: 0,
+    )
+}
+
+fn one(take row: Fact) -> Decl {
+    Decl(rows: [take row])
+}
+
+pub fn entry(p: ProgramRef) -> Decl {
+    one(fact(Entry, p.key, p.package, "", p.function))
+}
+
+pub fn default(p: ProgramRef) -> Decl {
+    one(fact(Default, p.key, p.package, "", ""))
+}
+
+pub fn host(p: PlaceRef) -> Decl {
+    one(fact(Host, p.key, p.package, "", ""))
+}
+
+pub fn local(p: PlaceRef) -> Decl {
+    one(fact(Local, p.key, p.package, "", ""))
+}
+
+pub fn job(p: PlaceRef) -> Decl {
+    one(fact(Job, p.key, p.package, "", ""))
+}
+
+pub fn assets(p: ProgramRef, slot: String, directory: String) -> Decl {
+    one(fact(Assets, p.key, p.package, slot, directory))
+}
+
+pub fn bundle(p: ProgramRef, profile: String, package: String) -> Decl {
+    one(fact(Bundle, p.key, p.package, profile, package))
+}
+
+pkg fn site_ref(host: String, path: String, owner: PlaceRef) -> SiteRef {
+    SiteRef(host: string.from(host), path: string.from(path), owner: clone(owner))
+}
+
+pkg fn publication(s: SiteRef) -> Decl {
+    one(fact(Publish, s.owner.key, s.owner.package, s.host, s.path))
+}
+
+fn binding(p: ProgramRef, name: String, s: SiteRef, required: bool) -> Decl {
+    let mut row = fact(Link, p.key, p.package, name, s.host)
+    row.peer = string.from(s.owner.key)
+    row.selector = string.from(s.owner.package)
+    row.required = required
+    string.push(mut row.value, s.path)
+    one(take row)
+}
+
+pub fn optional(p: ProgramRef, name: String, s: SiteRef) -> Decl {
+    binding(p, name, s, false)
+}
+
+pub fn require(p: ProgramRef, name: String, s: SiteRef) -> Decl {
+    binding(p, name, s, true)
+}
+
+pub fn endpoint(p: PlaceRef, name: String, protocol: Protocol) -> Endpoint {
+    Endpoint(owner: clone(p), name: string.from(name), protocol, program: false, address: "")
+}
+
+pub fn local_program(p: ProgramRef) -> Decl {
+    one(fact(LocalProgram, p.key, p.package, "", p.function))
+}
+
+pub fn program_endpoint(p: ProgramRef, name: String, protocol: Protocol) -> Endpoint {
+    Endpoint(
+        owner: place(p.key, p.package),
+        name: string.from(name),
+        protocol,
+        program: true,
+        address: "",
+    )
+}
+
+pub fn fixed(e: Endpoint, address: String) -> Endpoint {
+    let mut result = clone(e)
+    result.address = string.from(address)
+    take result
+}
+
+pub fn program_input(p: ProgramRef, name: String, e: Endpoint, required: bool) -> Decl {
+    let mut row = fact(ProgramInput, p.key, p.package, name, e.name)
+    row.peer = string.from(e.owner.key)
+    row.selector = string.from(e.owner.package)
+    row.protocol = e.protocol
+    row.program = e.program
+    row.address = string.from(e.address)
+    row.required = required
+    one(take row)
+}
+
+pub fn expose(e: Endpoint) -> Decl {
+    let mut row = fact(
+        if e.program {
+            ProgramExport
+        } else {
+            Export
+        },
+        e.owner.key,
+        e.owner.package,
+        e.name,
+        "",
+    )
+    row.protocol = e.protocol
+    row.program = e.program
+    row.address = string.from(e.address)
+    one(take row)
+}
+
+pub fn argument(p: PlaceRef, name: String, e: Endpoint) -> Decl {
+    let mut row = fact(Argument, p.key, p.package, name, e.name)
+    row.peer = string.from(e.owner.key)
+    row.selector = string.from(e.owner.package)
+    row.protocol = e.protocol
+    row.program = e.program
+    row.address = string.from(e.address)
+    row.required = true
+    one(take row)
+}
+
+pub fn sdk(p: PlaceRef, language: String, output: String) -> Decl {
+    one(fact(Sdk, p.key, p.package, language, output))
+}
+
+pub fn workdir(p: PlaceRef, directory: String) -> Decl {
+    one(fact(Workdir, p.key, p.package, "", directory))
+}
+
+pub fn tool(p: ProgramRef, input: String, tool: ProgramRef) -> Decl {
+    let mut row = fact(Tool, p.key, p.package, input, "")
+    row.peer = string.from(tool.key)
+    row.selector = string.from(tool.package)
+    one(take row)
+}
+
+pub fn route_tool(site: SiteRef, tool: ProgramRef) -> Decl {
+    let mut row = fact(RouteTool, site.owner.key, site.owner.package, site.host, site.path)
+    row.peer = string.from(tool.key)
+    row.selector = string.from(tool.package)
+    one(take row)
+}
+
+pub fn template(key: String, package: String) -> TemplateRef {
+    TemplateRef(key: string.from(key), package: string.from(package))
+}
+
+pub fn pinned(t: TemplateRef) -> Code {
+    Code(template: clone(t), pinned: true, publications: 0)
+}
+
+pub fn published(t: TemplateRef, publications: u64) -> Code {
+    Code(template: clone(t), pinned: false, publications)
+}
+
+pub fn class(
+    manager: PlaceRef,
+    name: String,
+    code: Code,
+    children: u64,
+    memory: u64,
+    retire: Retire,
+    room: Room,
+    fork: bool,
+) -> Decl {
+    let disposition = if retire == Keep {
+        "keep"
+    } else {
+        "delete"
+    }
+    let mut row = fact(Class, manager.key, manager.package, name, disposition)
+    row.peer = string.from(code.template.key)
+    row.selector = string.from(code.template.package)
+    row.required = code.pinned
+    row.amount = children
+    row.room = room
+    row.fork = fork
+    row.memory = memory
+    row.publications = code.publications
+    one(take row)
+}
+
+pub fn place_assets(p: PlaceRef, slot: String, directory: String) -> Decl {
+    one(fact(PlaceAssets, p.key, p.package, slot, directory))
+}
+
+pub fn private_env(p: PlaceRef, name: String, e: Endpoint, required: bool) -> Decl {
+    let mut row = fact(PrivateEnv, p.key, p.package, name, e.name)
+    row.peer = string.from(e.owner.key)
+    row.selector = string.from(e.owner.package)
+    row.protocol = e.protocol
+    row.program = e.program
+    row.address = string.from(e.address)
+    row.required = required
+    one(take row)
+}
+
+pub fn template_sdk(t: TemplateRef, language: String, output: String) -> Decl {
+    one(fact(TemplateSdk, t.key, t.package, language, output))
+}
+
+pub fn template_sdk_from(t: TemplateRef, source: String, language: String, output: String) -> Decl {
+    let mut row = fact(TemplateSdk, t.key, t.package, language, output)
+    row.selector = string.from(source)
+    one(take row)
+}
+
+pub fn sdk_protocol(output: String) -> Decl {
+    one(fact(ProtocolSdk, "", "", "", output))
+}
+
+pkg fn turn_publication(host: String, owner: PlaceRef, ttl: u64) -> Decl {
+    let mut row = fact(Publish, owner.key, owner.package, host, "/")
+    row.protocol = Turn
+    row.amount = ttl
+    one(take row)
+}
+
+pkg fn private_path(host: String, path: String, owner: PlaceRef) -> Decl {
+    let mut row = fact(Publish, owner.key, owner.package, host, path)
+    row.required = true
+    one(take row)
+}
+
+pub fn placement(p: PlaceRef, location: String) -> Decl {
+    one(fact(Placement, p.key, p.package, "", location))
+}
+
+pub fn limits(p: PlaceRef, memory_bytes: u64) -> Decl {
+    let mut row = fact(Limits, p.key, p.package, "", "")
+    row.amount = memory_bytes
+    one(take row)
+}
+
+pub fn retention(p: PlaceRef, seconds: u64) -> Decl {
+    let mut row = fact(Retention, p.key, p.package, "", "")
+    row.amount = seconds
+    one(take row)
+}
+
+pub fn policy(p: PlaceRef, name: String, enabled: bool) -> Decl {
+    let mut row = fact(Policy, p.key, p.package, name, "")
+    row.required = enabled
+    one(take row)
+}
+
+pub fn readiness(p: PlaceRef, other: PlaceRef, predicate: Predicate) -> Decl {
+    let condition = match predicate {
+        Started => "started",
+        Healthy => "healthy",
+        CompletedJob => "completed_job",
+    }
+    let mut row = fact(Readiness, p.key, p.package, other.key, condition)
+    row.peer = string.from(other.key)
+    row.selector = string.from(other.package)
+    one(take row)
+}
+
+// Flatten at construction so nesting costs evaluator steps and bytes, never host recursion.
+fn flatten(decls: List[Decl]) -> List[Fact] {
+    let mut rows: List[Fact] = []
+    for d in decls {
+        for row in d.rows {
+            list.push(mut rows, clone(row))
+        }
+    }
+    take rows
+}
+
+pub fn group(decls: List[Decl]) -> Decl {
+    Decl(rows: flatten(decls))
+}
+
+pub fn new(key: String, decls: List[Decl]) -> App {
+    App(key: string.from(key), rows: flatten(decls))
+}
+
+/// Compiler-supplied diagnostic metadata. Never participates in identity or selection.
+pub fn located(d: Decl, site: u64) -> Decl {
+    let mut rows = clone(d.rows)
+    for i in 0 .. list.len(rows) {
+        if rows[i].origin == 0 {
+            rows[i].origin = site
+        }
+    }
+    Decl(rows: take rows)
+}

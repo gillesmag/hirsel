@@ -1,0 +1,415 @@
+use super::inventory::{digest, identity, ship};
+use super::sink::Decision;
+use super::{
+    Binding, Capture, CheckedPlan, Connect, Diagnostic, Evaluator, Kind, Own, Release, Selection,
+    Ship,
+};
+use hirsel_pkg::package_dir::path_rule;
+use std::collections::{BTreeMap, BTreeSet};
+
+impl Evaluator {
+    fn fingerprint(
+        &self,
+        capture: &Capture,
+        packages: &BTreeMap<String, super::inventory::Package>,
+        assets: &BTreeMap<String, BTreeMap<String, String>>,
+    ) -> Result<(String, BTreeMap<String, String>), Diagnostic> {
+        let compiler = self.compiler.0.to_string();
+        let std = crate::PackageProduct::bundled_std_digest().to_string();
+        let ids = packages
+            .iter()
+            .map(|(name, p)| {
+                (
+                    name.clone(),
+                    identity(
+                        "hirsel.app.package.v1",
+                        &(&p.id, &p.files, &p.pins, &compiler, &std),
+                    ),
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        let root = capture
+            .resolution
+            .workspace
+            .root_manifest()
+            .map_err(|e| capture.source.sites[0].error("APP-PACKAGE", e.to_string()))?;
+        let fingerprint = identity(
+            "hirsel.app.capture.v1",
+            &(
+                &capture.path,
+                capture.explicit,
+                digest(&capture.bytes),
+                digest(root),
+                capture.lock.as_deref().map(digest),
+                &ids,
+                assets,
+                &compiler,
+                &std,
+            ),
+        );
+        Ok((fingerprint, ids))
+    }
+
+    /// Reopen only the reviewed inputs. Never evaluate a replacement composition.
+    /// Use the returned snapshot for compilation immediately before performing effects.
+    pub fn revalidate(&self, plan: &CheckedPlan) -> Result<Box<Capture>, Diagnostic> {
+        let at = super::Span {
+            source: plan.source.clone(),
+            line: 1,
+            column: 1,
+            start: 0,
+            end: 0,
+        };
+        let stale = |why: String| at.error("APP-STALE", format!("reviewed inputs changed: {why}"));
+        let selected = if plan.explicit {
+            &plan.source
+        } else {
+            plan.source
+                .parent()
+                .ok_or_else(|| stale("invalid source".into()))?
+        };
+        let super::Discovery::Composition(capture) =
+            super::discover(&plan.workspace, selected).map_err(|e| stale(e.to_string()))?
+        else {
+            return Err(stale("missing composition".into()));
+        };
+        let mut packages = capture.packages().map_err(stale)?;
+        let mut assets = BTreeMap::new();
+        for (r, _) in &plan.provenance {
+            if r.kind == Kind::Class && !packages.contains_key(&r.selector) {
+                packages.insert(
+                    r.selector.clone(),
+                    capture
+                        .ceiling(&r.selector, &mut Vec::new())
+                        .map_err(stale)?,
+                );
+            }
+            if matches!(r.kind, Kind::Assets | Kind::PlaceAssets) && !assets.contains_key(&r.value)
+            {
+                assets.insert(r.value.clone(), capture.assets(&r.value).map_err(stale)?);
+            }
+        }
+        if capture.root() != plan.workspace
+            || self.fingerprint(&capture, &packages, &assets)?.0 != plan.capture_digest
+        {
+            return Err(stale("capture fingerprint mismatch".into()));
+        }
+        Ok(capture)
+    }
+
+    pub fn check(
+        &mut self,
+        capture: &Capture,
+        selection: &Selection,
+    ) -> Result<CheckedPlan, Diagnostic> {
+        let result = self.evaluate(&capture.source, selection, capture.helpers()?)?;
+        let site = &capture.source.sites[0];
+        let mut packages = capture
+            .packages()
+            .map_err(|e| site.error("APP-PACKAGE", e))?;
+        let mut plan = CheckedPlan {
+            key: result.key,
+            explicit: capture.explicit,
+            workspace: capture.root().to_path_buf(),
+            source: capture.path.clone(),
+            selection: selection.clone(),
+            selected: result.selected,
+            ship: Ship::default(),
+            connect: Connect::default(),
+            own: Own::default(),
+            release: Release::default(),
+            capture_digest: String::new(),
+            desired_state_digest: String::new(),
+            operator_decision_digest: None,
+            provenance: Vec::new(),
+            requested_grants: BTreeMap::new(),
+            effective_grants: BTreeMap::new(),
+            unresolved: Vec::new(),
+        };
+        plan.selected.sort();
+        plan.selected.dedup();
+        let workspace_packages = packages.keys().cloned().collect::<BTreeSet<_>>();
+        let mut assets = BTreeMap::new();
+        let mut roots = BTreeMap::new();
+        let mut destinations = BTreeSet::new();
+        let functions = result
+            .rows
+            .iter()
+            .filter(|(r, _)| matches!(r.kind, Kind::Entry | Kind::LocalProgram))
+            .map(|(r, _)| (&r.key, r.value.as_str()))
+            .collect::<BTreeMap<_, _>>();
+        for (r, origin) in &result.rows {
+            let span = capture.source.sites.get(*origin).unwrap_or(site);
+            let fail = |e: String| {
+                let mut d = span.error("APP-INPUT", e);
+                d.key = r.key.clone();
+                d.slot = r.slot.clone();
+                d
+            };
+            plan.provenance.push((r.clone(), span.clone()));
+            if r.kind == Kind::Class && !packages.contains_key(&r.selector) && !r.required {
+                packages.insert(
+                    r.selector.clone(),
+                    capture
+                        .ceiling(&r.selector, &mut plan.unresolved)
+                        .map_err(fail)?,
+                );
+            }
+            if matches!(r.kind, Kind::Class | Kind::Tool | Kind::RouteTool) {
+                if (r.kind != Kind::Class || r.required)
+                    && !workspace_packages.contains(&r.selector)
+                {
+                    return Err(fail("missing runnable template or tool package".into()));
+                }
+                roots.insert(r.peer.clone(), r.selector.clone());
+            }
+            if matches!(
+                r.kind,
+                Kind::Sdk | Kind::TemplateSdk | Kind::ProtocolSdk | Kind::Workdir
+            ) {
+                path_rule(&r.value, "").map_err(fail)?;
+                let mut path = capture.root().to_owned();
+                for component in r.value.split('/') {
+                    path.push(component);
+                    if path.is_symlink() {
+                        return Err(fail("output or workdir crosses a symbolic link".into()));
+                    }
+                }
+                if r.kind == Kind::Workdir && !path.is_dir() {
+                    return Err(fail("missing workdir".into()));
+                }
+                let sdk_source = if r.selector.is_empty() {
+                    &r.package
+                } else {
+                    &r.selector
+                };
+                if r.kind == Kind::TemplateSdk && !workspace_packages.contains(sdk_source) {
+                    return Err(fail("unknown template SDK source".into()));
+                }
+                if matches!(r.kind, Kind::TemplateSdk | Kind::ProtocolSdk) {
+                    continue;
+                }
+            }
+            if !workspace_packages.contains(&r.package) {
+                return Err(fail("unknown member package".into()));
+            }
+            let owner = packages
+                .get(&r.package)
+                .ok_or_else(|| fail(format!("unknown package selector {}", r.package)))?;
+            if matches!(
+                r.kind,
+                Kind::Entry | Kind::Host | Kind::Local | Kind::LocalProgram | Kind::Job
+            ) {
+                roots.insert(r.key.clone(), r.package.clone());
+            }
+            if r.kind == Kind::Bundle
+                && (!workspace_packages.contains(&r.value) || r.package == r.value)
+            {
+                return Err(fail("unknown or circular bundle package".into()));
+            }
+            owner
+                .check(r, functions.get(&r.key).copied().unwrap_or(""))
+                .map_err(fail)?;
+            if matches!(
+                r.kind,
+                Kind::Bundle
+                    | Kind::Assets
+                    | Kind::PlaceAssets
+                    | Kind::Link
+                    | Kind::Argument
+                    | Kind::PrivateEnv
+                    | Kind::ProgramInput
+                    | Kind::Class
+                    | Kind::Export
+                    | Kind::ProgramExport
+            ) {
+                path_rule(&r.slot, "").map_err(fail)?;
+                if r.slot.contains('/') {
+                    return Err(fail("invalid destination name".into()));
+                }
+            }
+            if matches!(r.kind, Kind::Assets | Kind::PlaceAssets) && !assets.contains_key(&r.value)
+            {
+                assets.insert(r.value.clone(), capture.assets(&r.value).map_err(fail)?);
+            }
+        }
+        let (fingerprint, ids) = self.fingerprint(capture, &packages, &assets)?;
+        plan.capture_digest = fingerprint;
+        for (key, selector) in &roots {
+            plan.requested_grants
+                .insert(key.clone(), packages[selector].requested());
+        }
+        for (index, decision) in result.choices {
+            let r = &result.rows[index].0;
+            match decision {
+                Decision::Ship => {
+                    plan.ship.slots.push(r.clone());
+                    let files = match r.kind {
+                        Kind::Bundle => &packages[&r.value].files,
+                        Kind::Assets | Kind::PlaceAssets => &assets[&r.value],
+                        _ => &packages[&r.package].files,
+                    };
+                    ship(&mut plan.ship.files, r, files);
+                }
+                Decision::Absent => plan
+                    .connect
+                    .bindings
+                    .push(super::EndpointValue::new(r, Binding::Absent)),
+                Decision::External => plan
+                    .connect
+                    .bindings
+                    .push(super::EndpointValue::new(r, Binding::External)),
+                Decision::Session => plan
+                    .connect
+                    .bindings
+                    .push(super::EndpointValue::new(r, Binding::Session)),
+                Decision::Contract => plan
+                    .connect
+                    .bindings
+                    .push(super::EndpointValue::new(r, Binding::Contract)),
+                Decision::Route => plan.connect.exports.push(r.clone()),
+                Decision::Foreground => plan.own.foreground = Some(r.key.clone()),
+                Decision::Provider => plan.own.providers.push(r.key.clone()),
+                Decision::Attached => plan.own.attached.push(r.peer.clone()),
+                Decision::DeveloperTool => plan.own.tools.push(r.clone()),
+                Decision::Ready => plan.own.readiness.push(r.clone()),
+                Decision::Hosted => {
+                    if r.kind == Kind::Job {
+                        plan.release.jobs.push(r.key.clone())
+                    } else {
+                        plan.release.roots.push(r.key.clone())
+                    }
+                    plan.release
+                        .packages
+                        .insert(r.key.clone(), ids[&r.package].clone());
+                    plan.release.recipes.insert(r.key.clone(), None);
+                }
+                Decision::Recipe | Decision::OptionalRecipe => {
+                    plan.release.templates.push(r.peer.clone());
+                    plan.release
+                        .packages
+                        .insert(r.peer.clone(), ids[&r.selector].clone());
+                    plan.release.configuration.push(r.clone());
+                    if matches!(decision, Decision::Recipe) {
+                        plan.release.recipes.insert(r.peer.clone(), None);
+                    }
+                }
+                Decision::Configuration
+                    if matches!(
+                        r.kind,
+                        Kind::Sdk | Kind::Workdir | Kind::TemplateSdk | Kind::ProtocolSdk
+                    ) =>
+                {
+                    plan.own.configuration.push(r.clone())
+                }
+                Decision::Configuration => plan.release.configuration.push(r.clone()),
+            }
+        }
+        plan.ship.slots.sort();
+        plan.ship.files.sort();
+        plan.connect.bindings.sort();
+        plan.connect.exports.sort();
+        plan.own.providers.sort();
+        plan.own.tools.sort();
+        plan.own.attached.sort();
+        plan.own.attached.dedup();
+        plan.own.readiness.sort();
+        plan.own.configuration.sort();
+        plan.release.roots.sort();
+        plan.release.jobs.sort();
+        plan.release.templates.sort();
+        plan.release.templates.dedup();
+        plan.release.configuration.sort();
+        for f in &plan.ship.files {
+            if !destinations.insert((&f.owner, &f.destination)) {
+                return Err(site.error("APP-DESTINATION", "duplicate file destination"));
+            }
+        }
+        for key in &plan.selected {
+            let files = plan
+                .ship
+                .files
+                .iter()
+                .filter(|f| &f.owner == key)
+                .collect::<Vec<_>>();
+            let mut pins = vec![&ids[&roots[key]]];
+            let slots = plan
+                .ship
+                .slots
+                .iter()
+                .filter(|r| &r.key == key)
+                .collect::<Vec<_>>();
+            for (r, _) in &result.rows {
+                if r.key == *key && r.kind == Kind::Bundle {
+                    pins.push(&ids[&r.value])
+                }
+            }
+            pins.sort();
+            plan.ship.input_digest.insert(
+                key.clone(),
+                identity("hirsel.app.input.v1", &(files, pins, slots)),
+            );
+            plan.unresolved.push(format!("effective grants {key}"));
+        }
+        for key in plan.release.recipes.keys() {
+            plan.unresolved
+                .push(format!("missing required recipe {key}"));
+        }
+        plan.unresolved.sort();
+        plan.desired_state_digest = plan.desired_digest();
+        Ok(plan)
+    }
+}
+
+impl CheckedPlan {
+    fn desired_digest(&self) -> String {
+        let hosted_files = self
+            .ship
+            .files
+            .iter()
+            .filter(|f| self.release.packages.contains_key(&f.owner))
+            .collect::<Vec<_>>();
+        identity(
+            "hirsel.app.desired.v1",
+            &(&self.key, &self.release, hosted_files),
+        )
+    }
+
+    /// Keep a supplied hash unresolved until the operator verifies its object and target.
+    pub fn bind_recipes(&mut self, bindings: &[(String, String)]) -> Result<(), String> {
+        let mut slots = self.release.recipes.clone();
+        for (key, hash) in bindings {
+            let slot = slots
+                .get_mut(key)
+                .ok_or_else(|| format!("unknown recipe key {key}"))?;
+            if slot.is_some() {
+                return Err(format!("duplicate recipe {key}"));
+            }
+            let hex = hash.strip_prefix("sha256:").unwrap_or(hash);
+            hirsel_core_ids::hex::decode_lower_32(hex)
+                .ok_or_else(|| format!("invalid recipe {key}"))?;
+            *slot = Some(hex.to_string());
+        }
+        for (key, _) in bindings {
+            self.unresolved
+                .retain(|e| e != &format!("missing required recipe {key}"));
+            self.unresolved.push(format!("unverified recipe {key}"));
+        }
+        self.unresolved.sort();
+        self.release.recipes = slots;
+        self.desired_state_digest = self.desired_digest();
+        self.operator_decision_digest = None;
+        Ok(())
+    }
+
+    pub fn decision_digest(&self, reviewed_inputs: &[u8]) -> String {
+        identity(
+            "hirsel.app.decision.v1",
+            &(&self.desired_state_digest, digest(reviewed_inputs)),
+        )
+    }
+
+    pub fn inspect_json(&self) -> serde_json::Result<serde_json::Value> {
+        serde_json::to_value(self)
+    }
+}

@@ -1,0 +1,534 @@
+/// Inputs and outputs of the pure checker. Indices always address the same flattened list.
+pub type Command: key = Run | Dev | Build | Deploy | Inspect
+
+pub type Attachment {
+    key: String,
+    slot: String,
+    protocol: Protocol
+}
+
+pub type Selection {
+    command: Command,
+    members: List[String],
+    attached: List[Attachment],
+    disconnected: bool,
+    offline: bool,
+}
+
+pub type Decision: key =
+    Ship
+    | Absent
+    | External
+    | Session
+    | Contract
+    | Foreground
+    | Provider
+    | DeveloperTool
+    | Attached
+    | Ready
+    | Hosted
+    | Recipe
+    | OptionalRecipe
+    | Configuration
+    | Route
+
+pub type Choice {
+    index: u64,
+    decision: Decision
+}
+
+pub type Projection {
+    key: String,
+    rows: List[Fact],
+    selected: List[String],
+    choices: List[Choice],
+    error: String,
+    first: u64,
+    second: u64,
+}
+
+fn refuse(mut out: Projection, message: String, first: u64, second: u64) {
+    out.error = string.from(message)
+    out.first = first
+    out.second = second
+}
+
+fn member(k: Kind) -> bool {
+    k == Entry || k == Host || k == Local || k == LocalProgram || k == Job
+}
+
+fn service(k: Kind) -> bool {
+    k == Host || k == Local || k == LocalProgram
+}
+
+fn file_slot(k: Kind) -> bool {
+    k == Assets || k == Bundle || k == PlaceAssets
+}
+
+fn input(k: Kind) -> bool {
+    k == Link || k == Argument || k == PrivateEnv || k == ProgramInput
+}
+
+fn sdk_output(k: Kind) -> bool {
+    k == Sdk || k == TemplateSdk || k == ProtocolSdk
+}
+
+fn conflict(a: Fact, b: Fact) -> bool {
+    if a.kind == Publish && b.kind == Publish {
+        return a.slot == b.slot
+            && (
+                a.protocol != b.protocol
+                    || a.value == b.value
+                    || http.edge_route_shadows(a.value, a.required, b.value, b.required)
+            )
+    }
+    if sdk_output(a.kind) && sdk_output(b.kind) {
+        let mut left = string.from(a.value)
+        let mut right = string.from(b.value)
+        string.push(mut left, "/")
+        string.push(mut right, "/")
+        return string.starts_with(left, right) || string.starts_with(right, left)
+    }
+    if a.key != b.key || a.slot != b.slot {
+        return false
+    }
+    a.kind == b.kind || file_slot(a.kind) && file_slot(b.kind) || input(a.kind) && input(b.kind)
+}
+
+fn exported(rows: List[Fact], r: Fact) -> bool {
+    for s in rows {
+        if s.key != r.peer || s.package != r.selector {
+            continue
+        }
+        if (r.kind == Argument || r.kind == PrivateEnv || r.kind == ProgramInput)
+            && (s.kind == Export || s.kind == ProgramExport)
+            && r.program == s.program
+            && s.slot == r.value
+            && s.protocol == r.protocol
+            && s.address == r.address {
+            return true
+        }
+        if r.kind == Link && s.kind == Publish && s.protocol == Http && !s.required {
+            let mut url = string.from(s.slot)
+            string.push(mut url, s.value)
+            if url == r.value {
+                return true
+            }
+        }
+    }
+    false
+}
+
+fn dev_tool(k: Kind) -> bool {
+    k == Tool || k == RouteTool
+}
+
+fn bound(rows: List[Fact], tool: Fact) -> bool {
+    for r in rows {
+        if r.key == tool.key && r.slot == tool.slot {
+            if tool.kind == Tool && input(r.kind) {
+                return true
+            }
+            if tool.kind == RouteTool
+                && r.kind == Publish
+                && r.protocol == Http
+                && !r.required
+                && r.value == tool.value {
+                return true
+            }
+        }
+    }
+    false
+}
+
+// Only blocking edges constrain startup. Remove all vertices whose prerequisites are ready.
+fn blocked(rows: List[Fact]) -> u64 {
+    let n = list.len(rows)
+    let mut done: Map[String, bool] = map.new()
+    for pass in 0 .. n {
+        let mut changed = false
+        for r in rows {
+            if !member(r.kind) || map.contains(done, r.key) {
+                continue
+            }
+            let mut pending = false
+            for edge in rows {
+                if edge.kind == Readiness && edge.key == r.key && !map.contains(done, edge.peer) {
+                    pending = true
+                    break
+                }
+            }
+            if !pending {
+                map.insert(mut done, string.from(r.key), true)
+                changed = true
+            }
+        }
+        if !changed {
+            break
+        }
+    }
+    for i in 0 .. n {
+        if rows[i].kind == Readiness && !map.contains(done, rows[i].key) {
+            return i
+        }
+    }
+    n
+}
+
+fn connected(s: Selection, r: Fact) -> bool {
+    for a in s.attached {
+        if a.key == r.key && a.slot == r.slot {
+            return true
+        }
+    }
+    false
+}
+
+fn add(mut out: Projection, index: u64, decision: Decision) {
+    list.push(mut out.choices, Choice(index, decision))
+}
+
+pub fn project(a: App, s: Selection) -> Projection {
+    let rows = view a.rows
+    let n = list.len(rows)
+    let mut out = Projection(
+        key: string.from(a.key),
+        rows: clone(rows),
+        selected: [],
+        choices: [],
+        error: "",
+        first: n,
+        second: n,
+    )
+    if string.is_empty(a.key) || n > 4096 {
+        refuse(mut out, "invalid app or declaration limit", n, n)
+        return take out
+    }
+    let mut keys: Map[String, u64] = map.new()
+    let mut entries: List[String] = []
+    let mut fallback = n
+    for i in 0 .. n {
+        let r = view rows[i]
+        if member(r.kind) {
+            let prior = map.get_or(keys, r.key, n)
+            if prior != n || string.is_empty(r.key) {
+                refuse(mut out, "duplicate or empty key", i, prior)
+                return take out
+            }
+            map.insert(mut keys, string.from(r.key), i)
+            if r.kind == Entry {
+                list.push(mut entries, string.from(r.key))
+            }
+        }
+        if r.kind == Default {
+            if fallback != n {
+                refuse(mut out, "multiple defaults", i, fallback)
+                return take out
+            }
+            fallback = i
+        }
+    }
+    for i in 0 .. n {
+        let r = view rows[i]
+        if member(r.kind) {
+            continue
+        }
+        let owner = map.get_or(keys, r.key, n)
+        let program_owner = r.kind == Default
+            || r.kind == Assets
+            || r.kind == Bundle
+            || r.kind == Link
+            || r.kind == Tool
+            || r.kind == ProgramInput
+            || r.kind == ProgramExport
+        if !sdk_output(r.kind)
+            && (
+                owner == n
+                    || rows[owner].package != r.package
+                    || program_owner
+                        != (rows[owner].kind == Entry || rows[owner].kind == LocalProgram)
+                    || r.kind == Default && rows[owner].kind != Entry
+            ) {
+            refuse(mut out, "unknown owner, kind or selector", i, owner)
+            return take out
+        }
+        if r.kind == TemplateSdk {
+            let mut found = false
+            for binding_row in rows {
+                if binding_row.kind == Class
+                    && binding_row.peer == r.key
+                    && binding_row.selector == r.package {
+                    found = true
+                }
+            }
+            if !found {
+                refuse(mut out, "unknown template", i, n)
+                return take out
+            }
+        }
+        if r.kind == Sdk
+            && (owner == n || rows[owner].package != r.package || !service(rows[owner].kind)) {
+            refuse(mut out, "unknown sdk provider", i, owner)
+            return take out
+        }
+        if r.kind == Class && rows[owner].kind != Host
+            || r.kind == Publish && !service(rows[owner].kind) {
+            refuse(mut out, "host required", i, owner)
+            return take out
+        }
+        if r.kind == Publish
+            && (
+                r.protocol == Turn && (r.amount == 0 || r.amount > 4294967295)
+                    || !http.valid_claim(r.slot, r.value)
+            ) {
+            refuse(mut out, "invalid route", i, n)
+            return take out
+        }
+        for j in 0 .. i {
+            let prior = view rows[j]
+            if conflict(r, prior) {
+                refuse(mut out, "conflicting destination", i, j)
+                return take out
+            }
+            if (r.kind == Class || dev_tool(r.kind))
+                && prior.peer == r.peer
+                && (prior.kind == Class || dev_tool(prior.kind))
+                && (prior.selector != r.selector || prior.kind != r.kind) {
+                refuse(mut out, "conflicting provider", i, j)
+                return take out
+            }
+        }
+        let peer = map.get_or(keys, r.peer, n)
+        if r.kind == Class || dev_tool(r.kind) {
+            if peer != n
+                || string.is_empty(r.peer)
+                || r.kind == Class
+                    && (r.amount == 0 || r.memory == 0 || !r.required && r.publications == 0)
+                || dev_tool(r.kind) && !bound(rows, r) {
+                refuse(mut out, "invalid template or tool", i, peer)
+                return take out
+            }
+        }
+        if input(r.kind) || r.kind == Readiness {
+            if peer == n
+                || rows[peer].package != r.selector
+                || (rows[peer].kind == Entry || rows[peer].kind == LocalProgram) != r.program {
+                refuse(mut out, "unknown provider or selector", i, peer)
+                return take out
+            }
+            if input(r.kind)
+                && (!service(rows[peer].kind) && rows[peer].kind != Entry || !exported(rows, r)) {
+                refuse(mut out, "missing or incompatible export", i, peer)
+                return take out
+            }
+            if r.kind == Readiness
+                && (
+                    (r.value == "completed_job") != (rows[peer].kind == Job)
+                        || rows[owner].kind != Local && rows[peer].kind == Local
+                ) {
+                refuse(mut out, "invalid prerequisite", i, peer)
+                return take out
+            }
+        }
+    }
+    let cycle = blocked(rows)
+    if cycle != n {
+        refuse(mut out, "blocking readiness cycle", cycle, n)
+        return take out
+    }
+    for i in 0 .. list.len(s.attached) {
+        let t = view s.attached[i]
+        let mut found = false
+        for r in rows {
+            if input(r.kind) && r.key == t.key && r.slot == t.slot && r.protocol == t.protocol {
+                found = true
+            }
+        }
+        for j in 0 .. i {
+            if s.attached[j].key == t.key && s.attached[j].slot == t.slot {
+                found = false
+            }
+        }
+        if !found {
+            refuse(mut out, "invalid attachment", n, n)
+            return take out
+        }
+    }
+    let cmd = s.command
+    if s.disconnected && cmd != Dev
+        || s.offline && cmd != Deploy
+        || cmd == Deploy && !list.is_empty(s.attached) {
+        refuse(mut out, "disconnected is for dev and offline is for deploy", n, n)
+        return take out
+    }
+    if cmd == Deploy && !list.is_empty(s.members) || cmd == Run && list.len(s.members) > 1 {
+        refuse(mut out, "invalid member selection", n, n)
+        return take out
+    }
+    let mut selected = clone(s.members)
+    if list.is_empty(selected) {
+        if cmd == Run || cmd == Dev && !list.is_empty(entries) {
+            if fallback != n {
+                list.push(mut selected, string.from(rows[fallback].key))
+            } else if list.len(entries) == 1 {
+                list.push(mut selected, string.from(entries[0]))
+            } else {
+                out.selected = take entries
+                refuse(mut out, "select an entry", n, n)
+                return take out
+            }
+        } else {
+            for i in 0 .. n {
+                let r = view rows[i]
+                if member(r.kind)
+                    && (
+                        cmd == Inspect
+                            || cmd == Build && r.kind != Local && r.kind != LocalProgram
+                            || cmd == Dev && service(r.kind)
+                            || cmd == Deploy && (r.kind == Host || r.kind == Job)
+                    ) {
+                    list.push(mut selected, string.from(r.key))
+                }
+            }
+        }
+    }
+    let mut hosted_root = false
+    for r in rows {
+        if r.kind == Host {
+            hosted_root = true
+        }
+    }
+    if cmd == Deploy && !hosted_root {
+        refuse(mut out, "no hosted members", n, n)
+        return take out
+    }
+    let mut foreground = ""
+    for key in selected {
+        let i = map.get_or(keys, key, n)
+        if i == n || cmd == Run && rows[i].kind != Entry || cmd == Dev && rows[i].kind == Job {
+            refuse(mut out, "unknown entry or member", i, n)
+            return take out
+        }
+        if rows[i].kind == Entry && (cmd == Dev || cmd == Run) {
+            if !string.is_empty(foreground) {
+                refuse(mut out, "multiple foreground entries", i, n)
+                return take out
+            }
+            foreground = string.from(key)
+        }
+    }
+    if cmd == Dev {
+        for pass in 0 .. n {
+            let before = list.len(selected)
+            for i in 0 .. n {
+                let r = view rows[i]
+                if r.kind == Readiness
+                    && r.value == "completed_job"
+                    && list.contains(selected, r.key) {
+                    refuse(mut out, "dev requires a durable job completion receipt", i, n)
+                    return take out
+                }
+                if list.contains(selected, r.key)
+                    && !list.contains(selected, r.peer)
+                    && (
+                        r.kind == Readiness || input(r.kind) && !s.disconnected && !connected(s, r)
+                    ) {
+                    list.push(mut selected, string.from(r.peer))
+                }
+            }
+            if list.len(selected) == before {
+                break
+            }
+        }
+    }
+    for i in 0 .. n {
+        let r = view rows[i]
+        if r.kind == ProtocolSdk || r.kind == TemplateSdk {
+            if cmd == Dev || cmd == Inspect {
+                add(mut out, i, Configuration)
+            }
+            continue
+        }
+        if !list.contains(selected, r.key) {
+            continue
+        }
+        if r.kind == Publish && (cmd == Dev || cmd == Deploy) {
+            for j in 0 .. n {
+                let other = view rows[j]
+                if other.kind == Publish
+                    && other.slot == r.slot
+                    && !list.contains(selected, other.key) {
+                    refuse(mut out, "partial site selection", i, j)
+                    return take out
+                }
+            }
+        }
+        if member(r.kind) || file_slot(r.kind) {
+            add(mut out, i, Ship)
+        }
+        if r.kind == Entry && r.key == foreground {
+            add(mut out, i, Foreground)
+        }
+        if cmd == Dev {
+            if service(r.kind) || r.kind == Entry && r.key != foreground {
+                add(mut out, i, Provider)
+            }
+            if r.kind == Readiness {
+                add(mut out, i, Ready)
+            }
+            if dev_tool(r.kind) && !s.disconnected && !connected(s, r) {
+                add(mut out, i, DeveloperTool)
+            }
+            if r.kind == Sdk || r.kind == Workdir {
+                add(mut out, i, Configuration)
+            }
+        }
+        if r.kind == Publish || r.kind == Export || r.kind == ProgramExport {
+            add(mut out, i, Route)
+        }
+        if input(r.kind) {
+            if connected(s, r) {
+                add(mut out, i, External)
+                add(mut out, i, Attached)
+            } else if cmd == Dev && !s.disconnected {
+                add(mut out, i, Session)
+            } else if cmd == Run || cmd == Dev {
+                if r.required {
+                    refuse(mut out, "missing binding", i, n)
+                    return take out
+                }
+                add(mut out, i, Absent)
+            } else {
+                add(mut out, i, Contract)
+            }
+        }
+        if cmd == Deploy || cmd == Inspect || cmd == Build {
+            let role = rows[map.get_or(keys, r.key, n)].kind
+            if role == Host || role == Job {
+                if member(r.kind) {
+                    add(mut out, i, Hosted)
+                } else if r.kind == Class {
+                    let mut pinned = false
+                    for use_site in rows {
+                        if use_site.kind == Class && use_site.peer == r.peer && use_site.required {
+                            pinned = true
+                        }
+                    }
+                    add(
+                        mut out,
+                        i,
+                        if pinned {
+                            Recipe
+                        } else {
+                            OptionalRecipe
+                        },
+                    )
+                } else if r.kind != Workdir && r.kind != Sdk && !dev_tool(r.kind) {
+                    add(mut out, i, Configuration)
+                }
+            }
+        }
+    }
+    out.selected = take selected
+    take out
+}

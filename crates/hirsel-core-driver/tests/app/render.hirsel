@@ -1,0 +1,7 @@
+pub fn compose() -> app.App {
+    let render = app.program("render", "cli")
+    app.new("render", [
+        app.entry(render),
+        app.assets(render, "fonts", "assets/fonts"),
+    ])
+}

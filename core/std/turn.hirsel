@@ -1,0 +1,15 @@
+pub opaque type SiteRef {
+    host: String,
+    owner: app.PlaceRef,
+    ttl: u64
+}
+
+pub fn site(host: String, owner: app.PlaceRef, ttl: u64) -> SiteRef {
+    let mut normalized = string.from(host)
+    string.make_ascii_lower(mut normalized)
+    SiteRef(host: take normalized, owner: clone(owner), ttl)
+}
+
+pub fn publish(s: SiteRef) -> app.Decl {
+    app.turn_publication(s.host, s.owner, s.ttl)
+}

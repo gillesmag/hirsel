@@ -1,0 +1,137 @@
+/// Inert route descriptions. Publication is a separate declaration.
+pub fn site(host: String, owner: app.PlaceRef) -> app.SiteRef {
+    site_path(host, "/", owner)
+}
+
+pub fn site_path(host: String, path: String, owner: app.PlaceRef) -> app.SiteRef {
+    let mut normalized = string.from(host)
+    string.make_ascii_lower(mut normalized)
+    app.site_ref(normalized, path, owner)
+}
+
+pub fn publish(site: app.SiteRef) -> app.Decl {
+    app.publication(site)
+}
+
+pub fn private_path(host: String, path: String, owner: app.PlaceRef) -> app.Decl {
+    let mut normalized = string.from(host)
+    string.make_ascii_lower(mut normalized)
+    app.private_path(normalized, path, owner)
+}
+
+// Match the Front claim rules before a host is available.
+fn place_key_byte(b: u8) -> bool noalloc {
+    (b >= b'a' && b <= b'z')
+        || (b >= b'A' && b <= b'Z')
+        || (b >= b'0' && b <= b'9')
+        || b == b'-'
+        || b == b'.'
+        || b == b'_'
+        || b == b'~'
+}
+
+fn canonical_edge_path(path: Bytes) -> bool {
+    if list.len(path) == 0u64 || path[0u64] != b'/' {
+        return false
+    }
+    let mut at = 0u64
+    while at < list.len(path) {
+        let c = path[at]
+        if c == b'#' || c == b'?' || c == b'\\' || c <= 32u8 || c >= 127u8 {
+            return false
+        }
+        if c == b'%' {
+            let Ok((byte, end)) = uri.decode_next(path, at, list.len(path)) else {
+                return false
+            }
+            if byte == b'/'
+                || byte == b'\\'
+                || byte == b'%'
+                || byte < 32u8
+                || byte == 127u8
+                || place_key_byte(byte)
+                || path[at + 1u64] >= b'a'
+                || path[at + 2u64] >= b'a' {
+                return false
+            }
+            at = end
+        } else {
+            at += 1u64
+        }
+    }
+    let mut segments: List[String] = list.new()
+    match router.request_segments(mut segments, path) {
+        Ok(()) => true,
+        Error(_) => false,
+    }
+}
+
+fn edge_name_valid(name: String) -> bool {
+    let label = match string.strip_prefix(name, "*.") {
+        Some(suffix) => string.from(suffix),
+        None => string.from(name),
+    }
+    if let Ok(_) = net.parse_ip(label) {
+        return false
+    }
+    let raw = string.as_bytes(label)
+    if list.len(string.as_bytes(name)) > 253u64 {
+        return false
+    }
+    let mut width = 0u64
+    let mut last_hyphen = false
+    for b in raw {
+        if b == b'.' {
+            if width == 0u64 || last_hyphen {
+                return false
+            }
+            width = 0u64
+        } else {
+            let hyphen = b == b'-'
+            if width == 63u64
+                || (
+                    !(int.is_ascii_alpha(b) || int.is_ascii_digit(b)) && !(hyphen && width > 0u64)
+                ) {
+                return false
+            }
+            width += 1u64
+            last_hyphen = hyphen
+        }
+    }
+    width > 0u64 && !last_hyphen
+}
+
+pkg fn edge_route_shadows(
+    left: String,
+    left_private: bool,
+    right: String,
+    right_private: bool,
+) -> bool {
+    if left_private == right_private {
+        return false
+    }
+    if left_private {
+        return edge_contains_path(left, right)
+    }
+    edge_contains_path(right, left)
+}
+
+fn edge_contains_path(parent: String, child: String) -> bool {
+    if parent == "/" {
+        return true
+    }
+    let Some(suffix) = string.strip_prefix(child, parent) else {
+        return false
+    }
+    suffix == "" || string.starts_with(suffix, "/")
+}
+
+pkg fn valid_claim(name: String, path: String) -> bool {
+    if let Error(_) = net.parse_ip(name) {
+        if !edge_name_valid(name) {
+            return false
+        }
+    }
+    let raw = string.as_bytes(path)
+    canonical_edge_path(raw) && (list.len(raw) == 1 || raw[list.len(raw) - 1] != b'/')
+}
