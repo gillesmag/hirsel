@@ -214,9 +214,13 @@ class MandatoryRemovalAuditScannerTests(unittest.TestCase):
             "dedicated_place_linker",
             "manifest_place_sizing_roles",
             "launch_constants_codecs",
-            "heuristic_mismatch_guessing",
         ):
             self.assertFalse(report["rules"][expected_rule]["clean"], expected_rule)
+        # Heuristic mismatch guessing (`fn written_mismatch`) is already removed on main.
+        self.assertTrue(
+            report["rules"]["heuristic_mismatch_guessing"]["clean"],
+            "heuristic_mismatch_guessing",
+        )
 
 
 class Drv7PairedCostHarnessTests(unittest.TestCase):

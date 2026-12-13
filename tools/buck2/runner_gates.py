@@ -132,7 +132,7 @@ RUNNER_R1_SPLITS = (
 # tools/tests/runner_partition.py checks these tables against runner_rest.
 FRONT_FILES = ("h2", "h3", "route", "edge", "fairness", "row", "h3-early", "link")
 FRONT_FILE_LEAVES = tuple((name, "cranelift") for name in FRONT_FILES) + tuple(
-    (name, "evaluator") for name in ("h2", "h3", "route", "edge", "fairness", "row"))
+    (name, "evaluator") for name in FRONT_FILES)
 FRONT_GROUP_LEAVES = (("h3", "threads", "evaluator"), ("edge", "threads", "evaluator"),
                       ("edge", "idle", "evaluator"), ("edge", "idle", "cranelift"))
 RUNNER_FRONT_DATA = (

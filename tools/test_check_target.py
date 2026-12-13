@@ -104,7 +104,11 @@ class ChangedPaths(unittest.TestCase):
 
     def run_check(self, files, paths):
         errors = io.StringIO()
-        with patch.object(check_target, 'sources', return_value=files), contextlib.redirect_stderr(errors):
+        def fake_snapshot(_root, _rev, selected):
+            return {p: files[p] for p in selected if p in files}
+        with (patch.object(check_target, 'sources', return_value=files),
+              patch.object(check_target, 'snapshot', side_effect=fake_snapshot),
+              contextlib.redirect_stderr(errors)):
             return check_target.check(None, paths=paths), errors.getvalue()
 
     def test_a_change_checks_its_files_and_its_stale_host_entries(self):
