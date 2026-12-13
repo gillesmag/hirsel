@@ -297,11 +297,12 @@ fn st_cut(mode: u64, sectors: u64) -> std.sim.world.Plan {
     std.sim.world.plan_from(std.sim.world.Script(tail: Some(0), streams: take streams), 0)
 }
 
-// Checks the Torn receipt of `hit` against the cut's mode. Returns whether
-// the cut kept every candidate sector.
+// Checks the Torn receipt against `refused`, the write refused on the mount
+// whose image the cut tore, and against the cut's mode. Returns whether the
+// cut kept every candidate sector.
 fn st_check_torn(
     torn: List[std.sim.world.Receipt],
-    hit: StHit,
+    refused: std.sim.world.Receipt,
     mode: u64,
     wide: bool,
 ) -> Result[bool, String] {
@@ -309,11 +310,11 @@ fn st_check_torn(
         return Error("sector tear: the cut did not tear exactly the one pending write")
     }
     let t = torn[0]
-    if t.mount != hit.receipt.mount
-        || t.site != hit.site
-        || t.node != hit.receipt.node
-        || t.at != hit.receipt.at
-        || t.len != hit.receipt.len {
+    if t.mount != refused.mount
+        || t.site != refused.site
+        || t.node != refused.node
+        || t.at != refused.at
+        || t.len != refused.len {
         return Error("sector tear: the Torn receipt names another write than the refused one")
     }
     let Torn(tear) = t.outcome else {
@@ -433,13 +434,21 @@ fn st_cut_case(
     ) = st_trial(tasks, c, r, options, clone(image), rows, shape, edits, hit.site) else {
         return Error("sector tear: the refused journal write did not repeat")
     }
+    // The frame holds the commit's wall time, so its length may differ from
+    // the search's mount; the write is the same one at the same offset.
+    if refused.mount != hit.receipt.mount
+        || refused.site != hit.site
+        || refused.node != hit.receipt.node
+        || refused.at != hit.receipt.at {
+        return Error("sector tear: the refused journal write did not repeat")
+    }
     let mut crashed = take stopped
     let sector = std.sim.fs_disk.SECTOR
-    let mut cut = st_cut(mode, (hit.receipt.at % sector + hit.receipt.len + sector - 1) / sector)
+    let mut cut = st_cut(mode, (refused.at % sector + refused.len + sector - 1) / sector)
     std.sim.fs.crash(mut crashed, mut cut)
     let mut torn: List[std.sim.world.Receipt] = list.new()
     std.sim.fs.torn_writes(crashed, mut torn)
-    let whole = st_check_torn(torn, hit, mode, wide)?
+    let whole = st_check_torn(torn, refused, mode, wide)?
     // The oracle's evidence as the crash sim gathers it: the refusal drained
     // with two worlds recorded, a dropped Db, then the next mount's Torn
     // receipts. World 1 is acknowledged durable; nothing here excuses
@@ -467,18 +476,27 @@ fn st_cut_case(
     st_recover(tasks, c, r, options, take crashed, rows, take want, st_head(shape))
 }
 
+// The wall times of the search's mounts and of the cuts' mounts. A commit's
+// frame holds its wall time compressed, so the torn commit's frame is 8268
+// bytes long at the first and 8285 at the second: a cut must check the Torn
+// receipt against the write refused on its own mount, never on the search's.
+const ST_SEARCH_WALL: u64 = 1797000000000
+
+const ST_CUT_WALL: u64 = 1797000696872
+
 // A commit of `width` 808-byte rows under `group_bytes`, torn at its first
 // and at its last journal write. `pieces`: whether the frame must take more
 // than one write (an oversized frame), or exactly one (a group).
 fn st_law(
     tasks: Tasks,
-    c: Clock,
     shape: u64,
     group_bytes: Option[u64],
     width: u64,
     pieces: bool,
 ) -> Result[(), String] waits {
     let r = provide.random(1)
+    let (c, take hand) = provide.clock(0, ST_SEARCH_WALL)
+    let mut wall = take hand
     let options = st_options(group_bytes)
     let (image, rows, closed) = st_prefix(tasks, c, r, options, shape)?
     let mut before: CsimWorld = clone(closed)
@@ -492,6 +510,7 @@ fn st_law(
         string.push(mut text, " journal writes, not the shape this law drives")
         return Error(take text)
     }
+    clock.set_wall(mut wall, ST_CUT_WALL)
     for mode in 0u64 .. 3 {
         st_cut_case(
             tasks,
@@ -531,36 +550,36 @@ fn st_law(
 
 // The append begins in the partial block holding the preceding acknowledged frame.
 @test
-fn test_store_sector_tear_tail_block(tasks: Tasks, c: Clock) -> Result[(), String] waits {
-    st_law(tasks, c, ST_PLAIN, None, 10, false)
+fn test_store_sector_tear_tail_block(tasks: Tasks) -> Result[(), String] waits {
+    st_law(tasks, ST_PLAIN, None, 10, false)
 }
 
 @test
-fn test_store_sector_tear_tail_block_pinned(tasks: Tasks, c: Clock) -> Result[(), String] waits {
-    st_law(tasks, c, ST_PINNED, None, 10, false)
+fn test_store_sector_tear_tail_block_pinned(tasks: Tasks) -> Result[(), String] waits {
+    st_law(tasks, ST_PINNED, None, 10, false)
 }
 
 @test
-fn test_store_sector_tear_tail_block_forked(tasks: Tasks, c: Clock) -> Result[(), String] waits {
-    st_law(tasks, c, ST_FORKED, None, 10, false)
+fn test_store_sector_tear_tail_block_forked(tasks: Tasks) -> Result[(), String] waits {
+    st_law(tasks, ST_FORKED, None, 10, false)
 }
 
 // An oversized frame: with group_bytes 16384 the group buffer holds 8192
 // payload bytes and the worker writes a larger frame in 12288-byte pieces.
 // A cut that keeps all of the first piece still leaves the frame cut short.
 @test
-fn test_store_sector_tear_oversized(tasks: Tasks, c: Clock) -> Result[(), String] waits {
-    st_law(tasks, c, ST_PLAIN, Some(16384), 24, true)
+fn test_store_sector_tear_oversized(tasks: Tasks) -> Result[(), String] waits {
+    st_law(tasks, ST_PLAIN, Some(16384), 24, true)
 }
 
 @test
-fn test_store_sector_tear_oversized_pinned(tasks: Tasks, c: Clock) -> Result[(), String] waits {
-    st_law(tasks, c, ST_PINNED, Some(16384), 24, true)
+fn test_store_sector_tear_oversized_pinned(tasks: Tasks) -> Result[(), String] waits {
+    st_law(tasks, ST_PINNED, Some(16384), 24, true)
 }
 
 @test
-fn test_store_sector_tear_oversized_forked(tasks: Tasks, c: Clock) -> Result[(), String] waits {
-    st_law(tasks, c, ST_FORKED, Some(16384), 24, true)
+fn test_store_sector_tear_oversized_forked(tasks: Tasks) -> Result[(), String] waits {
+    st_law(tasks, ST_FORKED, Some(16384), 24, true)
 }
 
 // A power cut keeps any subset of the name changes no sync_dir has made
