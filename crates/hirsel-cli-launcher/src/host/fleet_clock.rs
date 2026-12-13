@@ -1,5 +1,3 @@
-//! Conservative UTC from the host's synchronized kernel clock. The controller signs a
-//! sampled lower bound only when consecutive observations also agree on elapsed time.
 use std::time::Instant;
 
 #[derive(Clone, Copy)]

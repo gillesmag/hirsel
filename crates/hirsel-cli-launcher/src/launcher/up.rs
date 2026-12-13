@@ -1,4 +1,3 @@
-//! Install the service and its public sockets in the system manager.
 use crate::operator_cli::pairing::Invitation;
 use std::fs;
 use std::io::{self, Write};
@@ -20,7 +19,6 @@ const MANAGED_HEADER: &str = "# Managed by hirsel up\n";
 const INVITATION_WAIT: Duration = Duration::from_secs(5);
 const READY_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
-/// Public edge ports installed for socket activation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Ports {
     pub http: u16,
@@ -593,7 +591,6 @@ fn transfer_joined_state(
             transfer_joined_state(&entry?.path(), device, set_owner)?;
         }
     }
-    // Keep the staging root private to the installer until all children have moved.
     set_owner(path)
 }
 

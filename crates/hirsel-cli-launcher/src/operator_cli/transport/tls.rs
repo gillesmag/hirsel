@@ -239,7 +239,6 @@ fn peer_key(conn: &quinn::Connection) -> io::Result<[u8; 32]> {
     }
 }
 
-/// Call after Connecting resolves, so CertificateVerify and Finished have succeeded.
 pub fn peer(conn: &quinn::Connection, profile: OwnedKex) -> io::Result<PeerEvidence> {
     let handshake = conn
         .handshake_data()

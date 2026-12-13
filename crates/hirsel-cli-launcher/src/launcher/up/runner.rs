@@ -1,5 +1,3 @@
-//! A single system-managed compiler slot. Only its supervisor receives TLS
-//! credentials and admission authority. The compiler runs on a fresh tmpfs.
 use super::{Error, fs, read_system_tool, run, unit_exe};
 use hirsel_config_schema::runner_profile::{self, RunnerProfileV1};
 use std::io::Write;

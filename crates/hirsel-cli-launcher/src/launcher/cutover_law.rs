@@ -1,10 +1,6 @@
 use super::*;
 use crate::launcher::session;
 
-/// Cutover retention (RUNNER-SPEC §14.5): OLD's first answer to a cutover is kept by
-/// (OLD, attempt) until `CutoverAck`, listed in the inventory, and returned to an identical
-/// re-send without forwarding it again; a different command for the key is refused; an OLD
-/// that ends unanswered leaves `Uncertain`, which a re-send after its end returns.
 #[test]
 fn cutover_reply_retained() {
     let cutover = |a: u64, digest: u8| {
@@ -26,8 +22,6 @@ fn cutover_reply_retained() {
     session::write_frame(&mut reply, &tagged).unwrap();
     let octal: String = reply.iter().map(|b| format!("\\{b:03o}")).collect();
     let n = frame.len();
-    // OLD 0 answers its first command and records every byte forwarded to it; OLD 1
-    // reads its command and ends without answering.
     let answers = format!("head -c {n} <&4 > got-0\nprintf '{octal}' >&4\nexec cat <&4 >> got-0");
     let silent = format!("head -c {n} <&4 > got-1");
     let mut rig = rig(&[&answers, &silent]);
@@ -142,9 +136,6 @@ fn missing_hub_endpoint_refuses_only_the_unforwarded_ticket() {
     );
 }
 
-/// G-122 owned calls: the owner pin (26), the call into the class child (27), its cancel and
-/// the pin's finish (28) reach the child in order, and the child's 35, 36, 30 and 37 reach
-/// the host. A 27 the endpoint can no longer take answers Unavailable on its own ticket.
 #[test]
 fn owned_child_call_lifecycle_is_forwarded() {
     let target = serving(1);

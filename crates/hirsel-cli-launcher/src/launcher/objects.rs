@@ -1,8 +1,3 @@
-//! The launcher's retained objects (launch.md "Recording and replay"): each assembled
-//! dedicated executable under `images/` by its SHA-256, each assembled packed Place module
-//! under `modules/` by its assembly identity, and each assembly record under `assemblies/`
-//! by its identity. A writer holds `LOCK`; a reader opened with `read_only` relies on its
-//! caller to exclude writers.
 use hirsel_core_driver::AssemblyRecord;
 use hirsel_core_ids::ContentHash;
 use hirsel_core_ids::sha256::Sha256Writer;
@@ -52,8 +47,6 @@ impl Records {
         })
     }
 
-    /// Write the assembled artifact (executable image OR packed Place module), then the
-    /// assembly record: a record that can be read always has the artifact it names.
     pub fn put_assembly(
         &self,
         record: &AssemblyRecord,
@@ -78,12 +71,6 @@ impl Records {
         )
     }
 
-    /// Find an existing retained assembly record matching `(recipe, toolchain, link_closure,
-    /// recording, packed)` whose on-disk artifact exists and passes digest verification.
-    /// This is a cache: a record that cannot be read, including one refused by
-    /// [`read_assembly`] for its length, is a miss and the caller assembles again.
-    /// Readers that need a named record ([`Self::assembly`], [`Self::for_image`],
-    /// collection) refuse it instead.
     pub(crate) fn find_cached(
         &self,
         recipe: ContentHash,
@@ -170,7 +157,6 @@ impl Records {
         self.key("modules", assembly)
     }
 
-    /// Runner supplies the full Describe for the artifact and allowance it opened.
     pub(crate) fn put_description(&self, record: &AssemblyRecord, bytes: &[u8]) -> io::Result<()> {
         let description = hirsel_sdk::Describe::read(bytes)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
@@ -221,7 +207,6 @@ impl Records {
         (hirsel_mod::digest(&module) == record.digest).then_some(description)
     }
 
-    /// Read and verify the Place module of a packed assembly against its recorded digest.
     pub(crate) fn open_module(
         &self,
         assembly: ContentHash,
@@ -235,9 +220,6 @@ impl Records {
         Ok(path)
     }
 
-    /// Check that the packed Place module of `assembly` exists and its header and block
-    /// table compose to `digest`, without reading or hashing block payloads. The pack host
-    /// verifies every block against `digest` when opening the module.
     pub(crate) fn open_module_named(
         &self,
         assembly: ContentHash,
@@ -302,8 +284,6 @@ impl Records {
     }
 }
 
-/// Read the assembly record at `path` named `identity`. A file of any other length,
-/// such as a short or older record, is refused by name.
 pub(crate) fn read_assembly(path: &Path, identity: ContentHash) -> io::Result<AssemblyRecord> {
     let mut bytes = Vec::with_capacity(AssemblyRecord::LEN + 1);
     File::open(path)?
@@ -377,7 +357,6 @@ pub(super) fn encode_test_describe(digest: [u8; 32], n_place: u64) -> Vec<u8> {
     push_bytes(&mut out, b"x86_64-unknown-linux-gnu");
     push_u64(&mut out, n_place);
     push_bytes(&mut out, &[0u8; 32]);
-    // exported, tables, bindings, hooks, host_entries, sizing=None
     for _ in 0..6 {
         push_u32(&mut out, 0);
     }
@@ -404,7 +383,6 @@ mod tests {
         );
         let first_ino = fs::metadata(&path).unwrap().ino();
 
-        // Second write with identical immutable bytes must neither rewrite nor sync_dir.
         write_record(&path, payload, 0o400, true).unwrap();
         assert_eq!(
             take_write_record_sync_dir_calls(),
@@ -417,7 +395,6 @@ mod tests {
             "already-matching immutable record must not rewrite the file"
         );
 
-        // Tampering with the on-disk bytes must be caught and durably replaced.
         fs::set_permissions(&path, Permissions::from_mode(0o600)).unwrap();
         fs::write(&path, b"tampered-record-payload!").unwrap();
         write_record(&path, payload, 0o400, true).unwrap();
@@ -453,7 +430,6 @@ mod tests {
         let _ = take_write_record_sync_dir_calls();
         records.put_description(&record, &describe).unwrap();
 
-        // Second put_description with identical bytes skips sync_dir.
         let _ = take_write_record_sync_dir_calls();
         records.put_description(&record, &describe).unwrap();
         assert_eq!(
@@ -462,7 +438,6 @@ mod tests {
             "repeat put_description must not call sync_dir"
         );
 
-        // Mismatched digest is still refused.
         let mut wrong_digest = record.digest.0;
         wrong_digest[0] ^= 1;
         let bad = encode_test_describe(wrong_digest, 1 << 16);
@@ -508,13 +483,11 @@ mod tests {
             .put_assembly(&record, AssembledArtifact::Packed(&mod_bytes))
             .unwrap();
 
-        // Valid module passes header/table naming check without full-block hashing.
         let path = records
             .open_module_named(record.identity, record.digest)
             .unwrap();
         assert_eq!(path, records.module_path(record.identity));
 
-        // Wrong expected digest is refused immediately.
         let mut wrong = record.digest;
         wrong.0[0] ^= 1;
         assert_eq!(
@@ -525,7 +498,6 @@ mod tests {
             io::ErrorKind::InvalidData
         );
 
-        // Truncated or malformed module is refused immediately.
         fs::set_permissions(&path, Permissions::from_mode(0o600)).unwrap();
         fs::write(&path, &mod_bytes[..mod_bytes.len() - 1]).unwrap();
         assert_eq!(
@@ -536,7 +508,6 @@ mod tests {
             io::ErrorKind::InvalidData
         );
 
-        // Full `open_module` still detects single-byte payload tampering even when header/table matches.
         let mut payload_tampered = mod_bytes.clone();
         *payload_tampered.last_mut().unwrap() ^= 0x01;
         fs::write(&path, &payload_tampered).unwrap();

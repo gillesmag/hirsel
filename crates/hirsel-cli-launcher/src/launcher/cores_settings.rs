@@ -1,5 +1,3 @@
-//! Host-wide physical slots. A supervised child owns its slots from before
-//! exec through reap, including pending and failed starts.
 use super::session::{Child, Launch, Mode};
 use hirsel_config_schema::host_v1::CoresSettings;
 use hirsel_rt_kernel::units::{CorePlan, select_core_plan};
@@ -88,8 +86,6 @@ impl Leases {
                 "CoreAllowance: not enough free physical cores",
             ));
         }
-        // A narrowed class still owns its full allowance through overlap.
-        // Expose only the number of shards actually granted by the image.
         let settings = if count == 0 {
             None
         } else {

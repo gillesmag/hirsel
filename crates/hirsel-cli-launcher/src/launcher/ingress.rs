@@ -1,9 +1,3 @@
-//! The launcher's ingress Execution (docs/spec/launch.md "Ingress rights"): a second
-//! process of the platform host image that holds the host-side Front of every attached
-//! serving child. The launcher keeps each group listener and sends a duplicate, with the
-//! Front end of one child's stream, under a transfer number it never reuses. A host with
-//! public sockets binds TCP 443/80 and UDP 443 once and passes a duplicate of each to
-//! every start; its own copies keep their queues across an ingress restart.
 use std::fs::File;
 use std::io;
 use std::net::{TcpListener, UdpSocket};
@@ -37,10 +31,8 @@ const WITHDRAW: u8 = 2;
 const FOUND: u8 = 3;
 const ROUTES: u8 = 4;
 const LINK: u8 = 5;
-/// The longest delay before a lost ingress is started again.
 const RESTART_MAX: Duration = Duration::from_secs(8);
 
-/// What the ingress reports about one transfer, or the key it asks the host about.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Notice {
     Attached(u64),
@@ -48,17 +40,11 @@ pub(super) enum Notice {
     FrontCapacity(u64, u64, u64),
     Withdrawn(u64),
     Ended(u64),
-    /// No Place is live under this key while an exchange waits on it.
     Sought(String),
-    /// The ingress's whole refused certificate row set, after it changed.
     RowsRefused(Vec<EdgeRefused>),
-    /// The Front directory's answer to the Link order under this ticket: `00 00` Public,
-    /// `00 01 ‖ registration` local, or one status byte.
     Linked(u64, Vec<u8>),
 }
 
-/// The rows of a refused-set frame after its count: each row's snapshot version, then its
-/// name and reason, each a u32 length and UTF-8 bytes.
 fn refused_rows(count: u64, mut rest: &[u8]) -> Option<Vec<EdgeRefused>> {
     fn take<'a>(rest: &mut &'a [u8], n: usize) -> Option<&'a [u8]> {
         let (head, tail) = rest.split_at_checked(n)?;
@@ -69,7 +55,6 @@ fn refused_rows(count: u64, mut rest: &[u8]) -> Option<Vec<EdgeRefused>> {
         let n = u32::from_le_bytes(take(rest, 4)?.try_into().ok()?) as usize;
         String::from_utf8(take(rest, n)?.to_vec()).ok()
     }
-    // Each row is at least its version and two lengths.
     if count > (rest.len() / 16) as u64 {
         return None;
     }
@@ -92,19 +77,15 @@ struct Running {
     process: spawn::Spawned,
     exit: Watch,
     start: IngressStart,
-    /// Readable until the ingress has answered its challenge.
     rights: Watch,
     confirmed: bool,
     control: Conn,
     _telemetry: Option<Lease>,
 }
 
-/// The host's shared public edge sockets: 80 (TCP) always, and 443 (TCP and UDP)
-/// unless TLS ends upstream.
 pub struct Edge {
     pub https: Option<TcpListener>,
     pub http: TcpListener,
-    /// UDP on the 443 address, present exactly when `https` is.
     pub(crate) quic: Option<UdpSocket>,
 }
 
@@ -120,7 +101,6 @@ pub(crate) struct Ingress {
     due: Option<Instant>,
     delay: Duration,
     next_transfer: u64,
-    /// The latest edge routing table from the catalog host and its monotonic serial.
     routes: Option<(u64, Vec<u8>)>,
     next_routes_serial: u64,
     next_link: u64,
@@ -163,16 +143,11 @@ fn edge_kek_path(state: &Path, generation: u32) -> PathBuf {
         .join(format!("edge.{generation}"))
 }
 
-/// Resolve every configured `host.edge.kek` generation with concrete file path and step
-/// diagnostics on failure. Returns an empty vector without touching `sealed/` when `keks`
-/// is empty.
 fn load_edge_kek_rights(keks: &[u32], state: &Path) -> io::Result<Vec<secret_rights::SecretRight>> {
     if keks.is_empty() {
         return Ok(Vec::new());
     }
     let host_path = sealed_host_path(state);
-    // Check every configured KEK file first so a missing or unreadable `edge.<gen>`
-    // always reports its exact path and provisioning instructions.
     for &generation in keks {
         let kek_path = edge_kek_path(state, generation);
         if let Err(error) = File::open(&kek_path) {
@@ -201,8 +176,6 @@ fn load_edge_kek_rights(keks: &[u32], state: &Path) -> io::Result<Vec<secret_rig
             return Err(io::Error::new(error.kind(), detail));
         }
     }
-    // Verify the host sealing store before unsealing individual KEKs so a missing,
-    // unreadable, or refused host seal names `sealed/host` directly.
     if let Err(error) = File::open(&host_path) {
         let detail = if error.kind() == io::ErrorKind::NotFound {
             format!(
@@ -246,17 +219,12 @@ fn load_edge_kek_rights(keks: &[u32], state: &Path) -> io::Result<Vec<secret_rig
     Ok(rights)
 }
 
-/// Validate at launcher startup that every configured `host.edge.kek` generation exists
-/// and can be unsealed, failing fast before holding bound sockets in a restart loop.
 pub(super) fn validate_edge_keks(keks: &[u32], state: &Path) -> io::Result<()> {
     load_edge_kek_rights(keks, state).map(drop)
 }
 
-/// `host.wake.waiters`'s default: the exchanges the Front holds for one key whose Place is
-/// not yet registered.
 pub(crate) const WAKE_WAITERS: u64 = 64;
 
-/// `host.wake.waiters` from the host file: the default when unset, else 1 through 4096.
 pub(crate) fn wake_waiters(
     settings: Option<&hirsel_config_schema::host_v1::WakeSettings>,
 ) -> Result<u64, String> {
@@ -267,8 +235,6 @@ pub(crate) fn wake_waiters(
     }
 }
 
-/// The ingress `program`'s command: its environment, its designation and
-/// `host.wake.waiters`.
 pub(super) fn command(program: &Path, https: Option<bool>, waiters: u64, dev: bool) -> Command {
     let mut command = crate::child_env::platform_command(program, dev);
     command.arg("ingress").arg(waiters.to_string());
@@ -279,7 +245,6 @@ pub(super) fn command(program: &Path, https: Option<bool>, waiters: u64, dev: bo
 }
 
 impl Ingress {
-    /// The platform host image at `program`, started on the launcher's next turn.
     pub fn new(
         program: PathBuf,
         cwd: PathBuf,
@@ -312,7 +277,6 @@ impl Ingress {
             .map(|at| at.saturating_duration_since(Instant::now()))
     }
 
-    /// The ingress has proved it is the child this launcher started.
     pub(super) fn ready(&self) -> bool {
         self.running.as_ref().is_some_and(|r| r.confirmed)
     }
@@ -498,10 +462,6 @@ impl Ingress {
         }
     }
 
-    /// Send the group's listener and the Front end of one serving child's stream, then
-    /// order the attachment. The caller closes its copy of `front` after a success, so
-    /// the Place sees the stream end when this ingress does. A `key` makes the group's
-    /// Place reachable from every attached listener below `/place/<key>/`.
     pub(super) fn attach(
         &mut self,
         listener: Option<&TcpListener>,
@@ -520,7 +480,6 @@ impl Ingress {
         Ok(transfer)
     }
 
-    /// Stop the transfer's Front from accepting. Its open exchanges finish.
     pub(super) fn withdraw(&mut self, transfer: u64) {
         if let Some(running) = &mut self.running {
             let mut order = vec![WITHDRAW];
@@ -529,8 +488,6 @@ impl Ingress {
         }
     }
 
-    /// The host's answer about a key the ingress sought: 1 no Place is registered under
-    /// it, 2 the Place cannot be woken, 3 the Place is waking.
     pub(super) fn found(&mut self, key: &str, finding: u64) {
         if let Some(running) = self.running.as_mut().filter(|r| r.confirmed) {
             let mut order = vec![FOUND];
@@ -540,9 +497,6 @@ impl Ingress {
         }
     }
 
-    /// Order `Link(5, ticket, end_ns, key)`: the directory's answer for a same-host link to
-    /// `key`'s holder, which a cold key waits for until `end_ns`. Returns the ticket its
-    /// Linked notice names, or None when no confirmed ingress takes orders.
     pub(super) fn link(&mut self, end_ns: u64, key: &[u8]) -> Option<u64> {
         let running = self.running.as_mut().filter(|r| r.confirmed)?;
         let ticket = self.next_link;
@@ -556,8 +510,6 @@ impl Ingress {
         Some(ticket)
     }
 
-    /// Keep the catalog's latest edge routing table under a raised serial and order
-    /// `Routes(4, serial, table)` to a running ingress.
     pub(super) fn set_routes(&mut self, table: Vec<u8>) {
         let serial = self.next_routes_serial;
         self.next_routes_serial += 1;
@@ -567,8 +519,6 @@ impl Ingress {
         self.routes = Some((serial, table));
     }
 
-    /// One launcher turn. Returns true when the ingress was lost on this turn: every
-    /// transfer it held is gone, and a new ingress is due.
     pub(super) fn turn(
         &mut self,
         poll: &Readiness,
@@ -869,10 +819,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let state = dir.path();
 
-        // Empty `edge.kek: []` must succeed even when no sealed store exists.
         validate_edge_keks(&[], state).unwrap();
 
-        // Missing KEK generation fails fast naming the exact missing KEK path.
         let missing = validate_edge_keks(&[1], state).unwrap_err();
         assert_eq!(missing.kind(), io::ErrorKind::NotFound);
         assert!(
@@ -882,7 +830,6 @@ mod tests {
             "missing path absent: {missing}"
         );
 
-        // Provision a real sealed vault with generation 1.
         let vault = crate::sealed_store::Vault::at(state);
         vault
             .init(hirsel_core_net::host_envelope::public(&[41; 32]).unwrap())
@@ -891,10 +838,8 @@ mod tests {
         let ciphertext = crate::sealed_store::encrypt("edge.1", 1, &recipient, &[7; 32]).unwrap();
         vault.install("edge.1", &ciphertext, false).unwrap();
 
-        // Valid single KEK succeeds.
         validate_edge_keks(&[1], state).unwrap();
 
-        // Second missing generation names generation 2 specifically.
         let missing_second = validate_edge_keks(&[1, 2], state).unwrap_err();
         assert_eq!(missing_second.kind(), io::ErrorKind::NotFound);
         let msg = missing_second.to_string();
@@ -903,7 +848,6 @@ mod tests {
             "expected edge.2 path in error: {msg}"
         );
 
-        // Corrupt KEK payload fails with unseal step and exact KEK path.
         fs::write(edge_kek_path(state, 1), b"not-valid-json").unwrap();
         let corrupt = validate_edge_keks(&[1], state).unwrap_err();
         assert_eq!(corrupt.kind(), io::ErrorKind::PermissionDenied);
@@ -950,7 +894,6 @@ mod tests {
             "unexpected sigkill loss log: {killed}"
         );
 
-        // Live child exiting with status 75 is detected and reaped cleanly via `Ingress::turn`.
         let dir = tempfile::tempdir().unwrap();
         let helper = dir.path().join("exit75.sh");
         fs::write(

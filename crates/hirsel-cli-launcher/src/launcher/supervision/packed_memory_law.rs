@@ -5,14 +5,12 @@ const GIB: u64 = 1 << 30;
 
 include!("packed_order_law.rs");
 
-/// Keep room for the counted mappings and default heaps at 1,000 Store-backed Places.
 #[test]
 fn a_pack_host_has_room_for_its_places() {
     let host_bytes = 64 * GIB + GIB / 2;
     assert_eq!(memory_limit(None, 2008, host_bytes), 64 * GIB);
     let limit = memory_limit(None, 1000, host_bytes);
     assert_eq!(limit, 35 * GIB);
-    // The 9454 Serving snapshot counted 15,455,052 KiB of writable mappings.
     let mapped_bytes = 15_455_052 << 10;
     let heap_allowance = 1000 * hirsel_config_schema::launch::PLACE_DEFAULT_BYTES;
     assert!(limit >= DEFAULT_LIMIT + mapped_bytes + heap_allowance);
@@ -114,7 +112,6 @@ fn serving_process_worker_caps_follow_the_launcher_mode() {
         assert_eq!(untied_workers(&cmd), Some(expected_cap), "{name}");
     }
 
-    // Dev child environment preparation bounds default workers and honors explicit HIRSEL_UNTIED.
     let mut dev_default = dev::plain(program, &[]);
     dev_default.env_remove(UNTIED_WORKERS_ENV);
     dev::prepare_environment(&mut dev_default);

@@ -1,4 +1,3 @@
-//! The pack host's notices: queued under `board`, written by one thread.
 use super::{Child, Notice, Phase, Wire};
 use crate::fd_message::write_message;
 use std::collections::BTreeMap;
@@ -7,12 +6,8 @@ use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
 
-/// How many notices may wait for the launcher to read them. A launcher that
-/// falls further behind has stopped serving this host.
 const NOTICE_BACKLOG: usize = 1024;
 
-/// The launcher stopped reading notices: the socket and the backlog are full.
-/// The host closes rather than park a thread that holds `board`.
 #[derive(Debug)]
 pub(super) struct NoticesStalled;
 
@@ -27,16 +22,9 @@ impl std::fmt::Display for NoticesStalled {
 
 impl std::error::Error for NoticesStalled {}
 
-/// The notice queue and the Places it reports on. An end is reported from a
-/// pool worker, so every notice is queued under this one lock, and no pool
-/// call or descriptor write is made while it is held: one writer thread
-/// drains the queue onto the launcher's stream.
 pub(super) struct Board {
     queue: SyncSender<Vec<u8>>,
-    /// Shut down when the queue is full, to wake the order read.
     stream: UnixStream,
-    /// Non-blocking wakeup pipe signaled when a Place ends so the order loop
-    /// reaps `Host::places` immediately instead of waiting for the next Order.
     reap_tx: UnixStream,
     reap_rx: Option<UnixStream>,
     stalled: bool,
@@ -54,7 +42,6 @@ impl Board {
             .name("pack-host-notices".into())
             .spawn(move || {
                 for notice in queued {
-                    // A launcher that has gone ends this host at its next order read.
                     if write_message(&mut writer, &notice, &[]).is_err() {
                         return;
                     }
@@ -80,7 +67,6 @@ impl Board {
 
     pub(super) fn tell(&mut self, notice: Notice) {
         match self.queue.try_send(notice.encode()) {
-            // A writer that stopped has seen the launcher go.
             Ok(()) | Err(TrySendError::Disconnected(_)) => {}
             Err(TrySendError::Full(_)) => {
                 self.stalled = true;
@@ -104,8 +90,6 @@ pub(super) struct OrderPoll {
     pub(super) timed_out: bool,
 }
 
-/// Wait for an incoming launcher order or an ended-Place reap wakeup, draining
-/// any pending wakeup bytes so the caller can immediately drop ended Places.
 pub(super) fn poll_orders(
     orders: &UnixStream,
     reap_rx: &mut UnixStream,

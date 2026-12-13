@@ -12,7 +12,6 @@ pub(super) const WRITE: Ready = Ready::WRITABLE;
 pub(super) const CHANGE: Ready = Ready::CHANGED;
 pub(super) const NONE: Ready = Ready::EMPTY;
 
-/// A watch token identifies one registration for the lifetime of this selector.
 pub(super) struct Readiness {
     selector: Rc<Selector>,
     exited_before_watch: Cell<bool>,
@@ -50,9 +49,6 @@ impl Readiness {
         Ok(watch)
     }
 
-    /// Watch `child`'s exit, reported once. A child that exited before the
-    /// watch could be registered (Darwin's `EVFILT_PROC` refuses it with
-    /// ESRCH) fires on every turn, and the next wait does not block.
     pub(super) fn watch_exit(&self, child: &super::spawn::Spawned) -> io::Result<Watch> {
         let (source, fd) = child.exit_source();
         self.watch_exit_source(source, fd)
@@ -75,7 +71,6 @@ impl Readiness {
         Ok(watch)
     }
 
-    /// An interrupted wait reports no events.
     pub(super) fn wait(
         &self,
         timeout: Option<Duration>,
@@ -97,11 +92,9 @@ impl Readiness {
 /// since a serving process can still hold a duplicate of the listener.
 pub(super) struct Watch {
     selector: Rc<Selector>,
-    /// The watched descriptor; none for an exit the host reports by PID.
     fd: Option<RawFd>,
     token: u64,
     interest: Ready,
-    /// The child exited before its watch was registered.
     exited: bool,
 }
 
@@ -110,7 +103,6 @@ impl Watch {
         if self.interest == interest {
             return Ok(());
         }
-        // A PID exit watch is one-shot and needs no removal.
         let Some(fd) = self.fd else {
             self.interest = interest;
             return Ok(());
@@ -149,7 +141,6 @@ impl Drop for Watch {
 
 pub(super) fn pipe() -> io::Result<(File, OwnedFd)> {
     let (read, write) = hirsel_host_tools::pipe()?;
-    // The writer is the child's; only the reader is nonblocking.
     // SAFETY: fcntl on an owned descriptor.
     if unsafe { libc::fcntl(read.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) } < 0 {
         return Err(io::Error::last_os_error());

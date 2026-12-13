@@ -43,8 +43,6 @@ impl Wire for TailOutcome {
     }
 }
 
-/// One Bucket founder dispatch. Place 0 plans on the parent with read-only keys;
-/// Place P founds the reserved child with a grant for exactly `keys`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BucketFounderRequest {
     pub source: Child,
@@ -57,12 +55,9 @@ pub struct BucketFounderRequest {
     pub image: Vec<u8>,
     pub keys: Vec<String>,
     pub job: Vec<u8>,
-    /// The parent's pool root a plan reads (G-124 v1.3 §5.2); empty for a found.
     pub pool: String,
 }
 
-/// A founder dispatched from one opened cut generation. Place zero reads the
-/// staged metadata and pool. Publication carries only the destination keys.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CutFounderRequest {
     pub target: Group,

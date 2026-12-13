@@ -1,4 +1,3 @@
-//! The host's bucket credential source and the private rights of one serving launch.
 use super::session::{Launch, Seat};
 use crate::sealed_store::{FLEET_WORKER, Vault};
 use hirsel_core_net::{CredSource, secret_rights::*};
@@ -42,8 +41,6 @@ impl Credentials {
             None if pinned => FLEET_WORKER.into(),
             None => return Ok(None),
         };
-        // Open the agreed envelope before admission. Serving resolves it again
-        // so the next process uses the current generation after rotation.
         vault.resolve(&name)?;
         Ok(Some(Self::Sealed(name)))
     }
@@ -79,17 +76,12 @@ pub(super) fn rights(
     if launch.recording.is_some() {
         return Err(io::Error::other("a Fleet seat cannot be recorded"));
     }
-    // A streamed seat never holds the custody key: the host's journal helper signs its
-    // base MANIFESTs for the Store the Catalog bound to its slot (STORE-SPEC §15.3).
     let mut checkpoint = if streamed {
         Vec::new()
     } else {
         checkpoint_rights(state, Some(tenant))?
     };
     let mut rights = if streamed {
-        // A streamed seat's set-3 right carries only its bucket coordinates; object
-        // traffic travels over its journal slot's third descriptor (the object link),
-        // so the child receives no bucket credential, Net or resolver.
         streamed_rights(seat)
     } else if let Some(Credentials::Local { root, broker, .. }) = credentials {
         let broker = broker
@@ -115,8 +107,6 @@ pub(super) fn rights(
     Ok(rights)
 }
 
-/// The host custody's checkpoint key and its record texts in set 3, for a seat of `tenant`,
-/// or for the journal helper (`None`), which signs only for Places of the custody's tenant.
 pub(super) fn checkpoint_rights(
     state: &Path,
     tenant: Option<&str>,
@@ -184,15 +174,10 @@ pub(super) fn bucket_rights(
     )
 }
 
-/// A fork worker's set-3 coordinates (G-103 C1): the helper's home bucket seated on
-/// `prefix`, with no credential, Net or resolver; its fork links carry every request.
 pub(super) fn fork_coordinates(home: &Seat, prefix: &str) -> Vec<SecretRight> {
     seat_coordinates([&home.endpoint, &home.region, &home.bucket, prefix])
 }
 
-/// A seat's bucket coordinates in set 3: endpoint, region, bucket and optional non-empty
-/// prefix. An empty prefix has no right, since a right holds at least one byte; the runtime
-/// reads its absence as empty.
 fn seat_coordinates([endpoint, region, bucket, prefix]: [&str; 4]) -> Vec<SecretRight> {
     let mut records = vec![
         text(FLEET_SEAT, SEAT_ENDPOINT, "text", endpoint),
@@ -205,8 +190,6 @@ fn seat_coordinates([endpoint, region, bucket, prefix]: [&str; 4]) -> Vec<Secret
     records
 }
 
-/// A bucket's rights in the seat's set: its endpoint, region, bucket and prefix as text,
-/// then its Net and credential.
 pub(super) fn seat_records(
     coords: [&str; 4],
     name: &str,
@@ -239,7 +222,6 @@ pub(super) fn bucket_records(
         ));
     }
     let rules = if host.parse::<std::net::IpAddr>().is_ok() {
-        // std.object resolves literal endpoints through Net as well.
         format!("Resolve {host};{rules}")
     } else {
         resolver.resolve(host);
@@ -260,9 +242,6 @@ pub(super) fn bucket_records(
 mod tests {
     use super::*;
 
-    /// A Fleet bucket with the default empty prefix still
-    /// encodes into the seat's rights descriptor, which refuses zero-length material; the
-    /// prefix right is absent, and any other prefix is carried byte for byte.
     #[test]
     fn empty_prefix_bucket_rights_encode() {
         for prefix in ["", "fleet/"] {
@@ -291,13 +270,8 @@ mod tests {
     }
 }
 
-/// The window over which the launcher aggregates its bucket failures (SPEC 9424 §11.9).
 pub(super) const BUCKET_LOG: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// One component's bucket failures since its last line: counts by error class and at most
-/// three example Place numbers. A window opens at the first flush that finds a failure and
-/// closes [`BUCKET_LOG`] later with one line; the first whole quiet window after a line
-/// logs one recovery line.
 pub(super) struct BucketLog {
     who: &'static str,
     since: Option<std::time::Instant>,
@@ -319,7 +293,6 @@ impl BucketLog {
         }
     }
 
-    /// Count one failure of `class`, for `place` when one is involved.
     pub(super) fn failed(&mut self, class: &str, place: Option<u64>) {
         *self.classes.entry(class.to_owned()).or_default() += 1;
         if let Some(place) = place
@@ -330,7 +303,6 @@ impl BucketLog {
         }
     }
 
-    /// The line due at `now`, if any.
     pub(super) fn line(&mut self, now: std::time::Instant) -> Option<String> {
         if self.classes.is_empty() {
             if !self.failing {
@@ -362,7 +334,6 @@ impl BucketLog {
         Some(line)
     }
 
-    /// Print the line due now, if any.
     pub(super) fn flush(&mut self) {
         if let Some(line) = self.line(std::time::Instant::now()) {
             eprintln!("{line}");

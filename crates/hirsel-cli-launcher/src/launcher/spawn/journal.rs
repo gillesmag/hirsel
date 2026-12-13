@@ -1,4 +1,3 @@
-//! Descriptor slots and rights for a dedicated streamed Store launch.
 use super::{Application, Destination, OwnedFd, above_launch_slots, io};
 use hirsel_core_net::secret_rights::SecretRight;
 use std::os::fd::AsRawFd;
@@ -9,8 +8,6 @@ pub(super) const APPLICATION_JOURNAL: [Application; 3] = [
     Application::JournalObject,
 ];
 
-/// Hand a seated child its journal slot (data, control, object link) at `targets` and the
-/// seat rights that name each descriptor, so its seat opens streamed.
 pub(super) fn push_journal<D: Destination>(
     slot: &crate::launcher::journal::SlotStreams,
     targets: [D; 3],

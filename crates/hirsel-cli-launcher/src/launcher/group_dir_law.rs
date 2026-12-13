@@ -1,34 +1,9 @@
-/// Group directories (launch.md "Group directories"; RUNNER-SPEC §14.5 "Removing a
-/// group", step 4). No request names a path. The law takes four group names: `g`, and the
-/// hostile `../b`, `A` and `a/b`. A launcher that joined the raw name would resolve these
-/// outside `STATE/groups`, into another directory, or to a leaf a case-insensitive file
-/// system merges. For each name, every request that reaches a group's directory (a serving
-/// start, a Store-control start, asset staging, an admission, `DeleteStore`) runs over each
-/// state of the name's leaf:
-/// - absent;
-/// - a directory holding links aimed at bystanders and entries whose names are not UTF-8;
-/// - a link to another group's directory.
-///
-/// After each request:
-/// - the bystanders keep their content: group `b`'s directory, `STATE/groups/a`, `STATE/b`
-///   and a tree outside `STATE`;
-/// - `STATE/groups` holds only bystanders and the spelled-out leaves;
-/// - a start or an admission over a link at the leaf is refused;
-/// - a Store-control start over a missing leaf is refused and makes none;
-/// - every child holds the leaf, by inode, as its cwd, and a Store-control child as its
-///   Store slot too;
-/// - `DeleteStore` answers `StoreDeleted` only once nothing is left at the leaf;
-/// - the offline reader that a cold group's backup uses opens the
-///   leaf's inode by the name alone, and refuses a link.
-///
-/// The oracle is inode identity and tree content, read at the leaves spelled out below.
 #[test]
 fn group_requests_touch_only_their_own_directory() {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::{MetadataExt, symlink};
 
-    /// Every entry beneath `root`, without following links: path, kind and content.
     fn tree(root: &Path) -> Vec<(PathBuf, String)> {
         let mut out = Vec::new();
         let mut stack = vec![root.to_owned()];
@@ -51,7 +26,6 @@ fn group_requests_touch_only_their_own_directory() {
         out
     }
 
-    /// What is at `path`, without following a link: its kind and inode.
     fn at(path: &Path) -> Option<(bool, bool, u64, u64)> {
         let meta = fs::symlink_metadata(path).ok()?;
         Some((
@@ -79,7 +53,6 @@ fn group_requests_touch_only_their_own_directory() {
 
     let record = |rig: &Rig| rig.dir.path().join("record");
     let mut rig = rig(&[SLEEP]);
-    // Image 0 records the inode of its cwd at an absolute path known once the rig exists.
     fs::write(
         rig.dir.path().join("image-0"),
         format!(
@@ -102,15 +75,12 @@ fn group_requests_touch_only_their_own_directory() {
 
     let state_dir = rig.dir.path().join("state");
     let groups = state_dir.join("groups");
-    // Each name and its leaf, spelled out by hand from launch.md's encoding.
     let names = [
         ("g", "g"),
         ("../b", "=2e=2e=2fb"),
         ("A", "=41"),
         ("a/b", "a=2fb"),
     ];
-    // The bystanders: group `b`'s directory, where a raw `a/b` and `../b` would land
-    // beneath and beside `STATE/groups`, and a tree outside `STATE` that links aim at.
     let other = groups.join("b");
     let sentinel = rig.dir.path().join("sentinel");
     let bystanders = [
@@ -180,8 +150,6 @@ fn group_requests_touch_only_their_own_directory() {
                 match state {
                     Leaf::Absent => {}
                     Leaf::Dir => {
-                        // Links beneath the leaf aimed at bystanders, and entries named by
-                        // bytes that are not UTF-8, which a child may write.
                         fs::create_dir_all(leaf.join("sub")).unwrap();
                         symlink(&sentinel, leaf.join("escape")).unwrap();
                         symlink(&other, leaf.join("b")).unwrap();
@@ -290,8 +258,6 @@ fn group_requests_touch_only_their_own_directory() {
                         assert_eq!(at(&leaf), before, "{case}: the leaf changed");
                     }
                     Op::Admit => {
-                        // This rig has no code store, so an admission the group's directory
-                        // lets through fails for that reason instead.
                         let events = rig.ask(Request::Admit(
                             group.clone(),
                             attempt(generation),
@@ -348,16 +314,6 @@ fn group_requests_touch_only_their_own_directory() {
     }
 }
 
-/// Place directories (`STATE/places/<P>/<I>/`, launch.md "Place directories", 9424 §3.3, §7):
-/// - planted symlinks at `places/41` or `places/41/1` refuse starts without touching the target;
-/// - non-incarnation entries (e.g. `bogus`, `01`) or incarnations above `I` refuse starts;
-/// - `DropPlace(41, 1)` unlinks a symlink at `places/41/1` without touching its target and
-///   removes `places/41` when empty, while leaving other incarnations intact;
-/// - a failed drop (link at `places/41`, unwritable parent, live child in that leaf, zero
-///   component) is NOT acknowledged with `PlaceDropped`;
-/// - reaping: with a file planted in `places/41/1`, starting `(41, 3)` leaves `places/41/3`
-///   empty and `places/41/1` gone, and a leaf a live child still works in is left until that
-///   child exits.
 #[test]
 fn place_directories_refuse_links_reap_older_and_drop_safely() {
     use std::ffi::OsStr;
@@ -388,7 +344,6 @@ fn place_directories_refuse_links_reap_older_and_drop_safely() {
     let places = state_dir.join("places");
     let groups = state_dir.join("groups");
 
-    // Provision a bucket credential so seated launches receive valid seat rights.
     let vault = crate::sealed_store::Vault::at(&state_dir);
     vault
         .init(hirsel_core_net::host_envelope::public(&[41; 32]).unwrap())
@@ -447,7 +402,6 @@ fn place_directories_refuse_links_reap_older_and_drop_safely() {
         })
     };
 
-    // 1. A symlink planted at places/41 refuses the start and refuses DropPlace(41, 1).
     let p41 = places.join("41");
     symlink(&sentinel, &p41).unwrap();
     let c1 = Child {
@@ -469,8 +423,6 @@ fn place_directories_refuse_links_reap_older_and_drop_safely() {
     assert_eq!(fs::read(sentinel.join("keep")).unwrap(), b"untouched");
     fs::remove_file(&p41).unwrap();
 
-    // 2. A symlink planted at places/41/1 refuses the start; DropPlace(41, 1) unlinks it
-    //    without touching the sentinel, removes empty places/41, and answers PlaceDropped.
     fs::create_dir_all(&p41).unwrap();
     symlink(&sentinel, p41.join("1")).unwrap();
     let c2 = Child {
@@ -492,8 +444,6 @@ fn place_directories_refuse_links_reap_older_and_drop_safely() {
     assert_eq!(at(&p41), None, "empty places/41 must be removed");
     assert_eq!(fs::read(sentinel.join("keep")).unwrap(), b"untouched");
 
-    // 3. Failed leaf removal (unwritable parent dir when non-root, and zero components) is
-    //    NOT acknowledged with PlaceDropped.
     rig.ask(Request::DropPlace(0, 1));
     rig.ask(Request::DropPlace(41, 0));
     assert!(
@@ -518,7 +468,6 @@ fn place_directories_refuse_links_reap_older_and_drop_safely() {
         );
     }
 
-    // 4. Non-incarnation entries and incarnations above I refuse the start.
     for bad in ["bogus", "01", "5"] {
         fs::create_dir_all(p41.join(bad)).unwrap();
         let generation = 10 + bad.len() as u64;
@@ -535,10 +484,6 @@ fn place_directories_refuse_links_reap_older_and_drop_safely() {
         fs::remove_dir_all(p41.join(bad)).unwrap();
     }
 
-    // 5. Reap: direct PlaceDirs::create(41, 3) with a file planted in places/41/1 leaves
-    //    places/41/3 empty and places/41/1 gone; a dedicated serving launch in (41, 3) reaps
-    //    places/41/1 (with links and non-UTF-8 entries), leaves places/41/3 with only `.xdg`,
-    //    sets cwd to places/41/3, and creates no group directory.
     {
         let direct = super::place_dir::PlaceDirs::open(&state_dir).unwrap();
         fs::create_dir_all(p41.join("1")).unwrap();
@@ -595,7 +540,6 @@ fn place_directories_refuse_links_reap_older_and_drop_safely() {
     assert!(!groups.join("g1").exists(), "no group directory is created");
     assert_eq!(fs::read(sentinel.join("keep")).unwrap(), b"untouched");
 
-    // DropPlace(41, 3) while c3 is live is refused (not acknowledged).
     rig.ask(Request::DropPlace(41, 3));
     assert!(
         rig.idle(Duration::from_millis(120)).is_empty(),
@@ -605,13 +549,10 @@ fn place_directories_refuse_links_reap_older_and_drop_safely() {
     rig.until(|e| ended(e, &c3));
     rig.ask(Request::Acknowledge(c3));
 
-    // DropPlace(41, 3) after exit removes the leaf and empty places/41.
     rig.ask(Request::DropPlace(41, 3));
     assert_eq!(rig.until(|e| !e.is_empty()), [Event::PlaceDropped(41, 3)]);
     assert_eq!(at(&p41), None);
 
-    // 6. Live child reap deferral: child A runs in places/42/1; child B starts in places/42/3.
-    //    places/42/1 stays while child A is live, and is removed when child A's exit is reaped.
     let p42 = places.join("42");
     let ca = Child {
         group: g1.clone(),
@@ -738,7 +679,6 @@ fn reap_directory_birth(discard: bool, same_birth: bool) {
         false,
         true,
     ));
-    // The following retry must be able to acquire the worker after a refused owner.
     for _ in 0..2 {
         let mut done = rig.ask(req.clone());
         if done.is_empty() {
@@ -901,9 +841,7 @@ exec cat <&4 > /dev/null"#,
             .unwrap()
             .ino(),
     );
-    // Crash after the exchange, before the final private name was synced.
     fs::rename(&saved, saved.with_file_name("capture-swap")).unwrap();
-    // Lose the correlated reply before the Catalog can dispatch RunFork.
     drop(rig.launcher);
     rig.launcher = Launcher::new(&state, Leader, || Ok(images(rig.dir.path(), &[]))).unwrap();
     assert!(!guessed.exists() && !foreign.exists());

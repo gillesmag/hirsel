@@ -1,4 +1,3 @@
-//! The pack host's order and notice codec on the launcher's order stream.
 use super::*;
 
 fn path(r: &mut Reader<'_>) -> io::Result<PathBuf> {

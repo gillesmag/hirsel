@@ -1,4 +1,3 @@
-//! Read the restore's code prefix over the read-only Bucket helper.
 use crate::operator_cli::bucket;
 use hirsel_core_driver::code_admission::{
     AdmissionError, AdmissionLimits, ObjectKey, ObjectKind, send_fetched_release,

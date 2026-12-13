@@ -3,7 +3,6 @@ use std::{fs::File, io, path::Path};
 #[cfg(target_os = "linux")]
 use std::os::{fd::AsFd, unix::fs::OpenOptionsExt};
 
-/// For a missing destination, inspect the nearest directory its creation would write to.
 #[cfg(target_os = "linux")]
 pub fn destination(path: &Path) -> Option<&'static str> {
     inspect_destination(path).ok().flatten()
@@ -24,7 +23,6 @@ fn inspect_destination(path: &Path) -> io::Result<Option<&'static str>> {
         {
             Ok(dir) => return opened(&dir),
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            // The caller reports its usual path or permission error.
             Err(_) => return Ok(None),
         }
     }

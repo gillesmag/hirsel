@@ -1,4 +1,3 @@
-//! Append each completed phase and its Store timings to the law board report.
 use hirsel_core_ids::law_report::{self, now};
 use serde::{Serialize, Serializer};
 use std::cell::RefCell;

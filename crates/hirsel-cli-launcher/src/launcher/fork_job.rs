@@ -1,5 +1,3 @@
-//! Private Directory founder. The Catalog supplies group births and a pinned job.
-//! The child gets a captured Directory read-only and one writable directory.
 use super::fork_target::ForkTarget;
 use super::group_dir::GroupDirs;
 use super::ready::{Readiness, ReadyEvent, Watch};
@@ -63,8 +61,6 @@ pub(super) fn private_child(parent: &File, name: &str) -> io::Result<File> {
     Ok(open_beneath(parent.as_fd(), name)?.into())
 }
 
-// The caller has synced the staged contents. Use only the open parent directories
-// to publish the name and sync both parents before acknowledging the move.
 pub(super) fn publish_synced_at(
     from: &File,
     staged: &str,
@@ -129,8 +125,6 @@ fn read_scope(root: &File, owner: &[u8; 32], generation: u64) -> io::Result<Opti
     Ok(Some(bytes))
 }
 
-// Before any source grant or child output, bind this attempt's owner and generation.
-// The two groups, approved selector and pinned plan have independent identities.
 fn bind_job(
     root: &File,
     source: &Group,
@@ -191,9 +185,6 @@ impl<I: super::Images> super::Launcher<I> {
     }
 }
 
-// Remove only the two private roots this fork could have written. The holder
-// barrier or its death closes the export writer. The same lock as RunFork
-// drains any founder which survived its launcher.
 pub(super) fn reclaim_capture(
     state: &Path,
     source: &Group,
@@ -213,8 +204,6 @@ pub(super) fn reclaim_capture(
             if let Some(groups) = discard_from {
                 super::fork_target::retire_unpublished(groups, &File::from(root), &target.name)?;
             }
-            // The reaper's directory name preserves ownership even if it dies
-            // after deleting scope and before removing the last directory.
             publish_synced_at(&forks, &key, &forks, &retired)?;
         }
         Err(e) if e.kind() == io::ErrorKind::NotFound => (),
@@ -295,8 +284,6 @@ impl<I: super::Images> super::Launcher<I> {
 }
 
 struct Running {
-    // The launcher keeps the lease through verified publication; the inherited
-    // helper descriptor also fences a worker which outlives its launcher.
     _lease: File,
     target: Option<ForkTarget>,
     reading: Option<point::Reading>,
@@ -311,7 +298,6 @@ pub(super) struct DirectoryForks {
     pub(super) state: PathBuf,
     groups: GroupDirs,
     running: Option<Running>,
-    // A fork whose links wait on the Catalog's decision; it holds the worker slot.
     pending: Option<point::Pending>,
 }
 
@@ -325,7 +311,6 @@ impl DirectoryForks {
         }
     }
 
-    // A running worker or a fork offer awaiting its decision holds the one worker slot.
     fn busy(&self) -> bool {
         self.running.is_some() || self.pending.is_some()
     }
@@ -452,8 +437,6 @@ impl DirectoryForks {
                 .is_ok()
             && answer.len() <= MAX_ANSWER as usize
         {
-            // A worker that answered nothing is retried; only the launcher itself
-            // sends the bare digest, for a fork no link can serve here.
             if let Some(reader) = job.reading.take_if(|_| !answer.is_empty()) {
                 let mut reply = reader.digest.to_vec();
                 reply.extend(answer);
@@ -519,19 +502,19 @@ mod tests {
         bytes.extend(7u64.to_le_bytes());
         bytes.extend(8u64.to_le_bytes());
         if step == 0 {
-            bytes.extend(0u32.to_le_bytes()); // Latest
+            bytes.extend(0u32.to_le_bytes());
         } else {
-            bytes.extend(attempt.bytes()); // stamped RestoreToken
+            bytes.extend(attempt.bytes());
             bytes.push(0);
             for field in [1u64, 101, 1, 0, 101, 72] {
                 bytes.extend(field.to_le_bytes());
             }
-            bytes.extend(0u32.to_le_bytes()); // main
+            bytes.extend(0u32.to_le_bytes());
             for field in [1u64, 10, 1, 10, 1] {
                 bytes.extend(field.to_le_bytes());
             }
-            bytes.extend([1; 32]); // release binding
-            bytes.extend([0; 32]); // no separate recipe
+            bytes.extend([1; 32]);
+            bytes.extend([0; 32]);
             bytes.extend(9u64.to_le_bytes());
             bytes.extend(10u64.to_le_bytes());
         }
@@ -682,7 +665,6 @@ else:
         assert!(refusal.is_none_or(|e| e == Event::ForkRan(a, 2, vec![])));
         fs::remove_dir_all(&occupied).unwrap();
 
-        // Another reservation wins the name while this private founder is running.
         run(&mut restarted, &dst, 2, 1).unwrap();
         fs::create_dir(&occupied).unwrap();
         assert_eq!(answer(&mut restarted, &poll), Event::ForkRan(a, 2, vec![]));

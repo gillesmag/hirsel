@@ -1,4 +1,3 @@
-//! Package dev's dedicated child observations.
 use super::{Child, ChildSupervisor, HostReply, Process, spawn};
 
 impl Process {
@@ -27,7 +26,6 @@ impl ChildSupervisor {
     }
 }
 
-/// Whether a reply settles dev's pending Stage: staged, or refused before publication.
 pub(super) fn stage_verdict(reply: &HostReply) -> Option<bool> {
     match reply {
         HostReply::Staged(..) => Some(true),

@@ -1,7 +1,5 @@
 use super::*;
 
-/// The package dev caller holds the listener. The Catalog still decides when a
-/// group may use it and which generation may accept new connections.
 pub(in crate::launcher) struct CatalogLink {
     listener: TcpListener,
     key: Option<String>,
@@ -87,8 +85,6 @@ impl Launcher<DevImages> {
             cli::bind_control,
         )?)?;
         let journal = crate::operator_cli::installed("fleet_janitor")?;
-        // A crash can leave the Place's pin in the journal until its next open.
-        // Allow a replacement to obtain a slot while that pin is still present.
         self.supervise_journal(journal, journal::Config::local(2)?, state.to_owned());
         self.dev = Some(CatalogLink {
             listener: listener.try_clone()?,
@@ -114,7 +110,6 @@ impl Launcher<DevImages> {
                 mode: bootstrap::CatalogMode::PackageDev,
             },
         )?;
-        // The founder and its Catalog exchange orders over private Unix sockets.
         let udp = std::net::UdpSocket::bind("127.0.0.1:0")?;
         let address = udp.local_addr()?;
         drop(udp);

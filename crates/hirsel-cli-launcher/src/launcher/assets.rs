@@ -1,24 +1,3 @@
-//! Static-asset staging for `deploy.assets` (`B10`).
-//!
-//! Blobs are stored content-addressed under `STATE/assets/blobs/<sha256>`. A staged manifest
-//! becomes an immutable generation `STATE/assets/generations/<digest>/`: `manifest` holds the
-//! canonical bytes `digest` is the SHA-256 of, and `tree/<root>/...` the read-only files
-//! (`0o444` files, `0o555` directories). A generation is built in a sibling `.stage-*`
-//! directory and published whole by one no-replace rename, so a generation name never
-//! names a partial tree; a collection renames one to a `.stage-` name before removing it.
-//! A start and a restaging each check a generation is whole before trusting it, reaching
-//! its manifest and tree from one descriptor without following a link. Nothing touches the
-//! group's directory: the launcher opens the tree of the
-//! generation a start names ([`open_tree`]) and hands that descriptor to the child, whose
-//! read-only Dir grants open in it first. Each child so reads the generation it was started
-//! with, and a failed or abandoned staging attempt leaves what serves untouched. Every path
-//! component is validated against traversal.
-//!
-//! A collection (`collect`) removes each generation that neither the host's root set, a
-//! child the launcher holds, nor a staging since the collection fence names, and each blob
-//! no kept generation or pending staging names. It deletes beneath the open `generations/`
-//! and `blobs/` directories without following a link, and an entry of any kind under a
-//! digest's name goes like a generation or blob would.
 use super::session::{Attempt, ClassAssetReuse, Event, ManifestFile, PackageRoot};
 use super::{Images, Launcher};
 use hirsel_core_ids::hex;
@@ -35,13 +14,10 @@ mod generation;
 use generation::materialize;
 pub use generation::open_tree;
 
-/// Maximum number of missing blob digests in one `AssetsNeed` frame.
 const NEED_PART: usize = 4096;
 
-/// Maximum total asset bytes staged in one deploy (decoupled from `source_bytes`).
 pub const MAX_ASSET_BYTES: u64 = 512 << 20;
 
-/// Maximum file count in one asset manifest.
 pub const MAX_ASSET_FILES: usize = 65_536;
 
 const EMPTY_SHA256: [u8; 32] = [
@@ -125,12 +101,9 @@ pub struct AssetStager {
     blobs_dir: PathBuf,
     generations_dir: PathBuf,
     pending: HashMap<Attempt, PendingStage>,
-    /// The generations staged since the last collection fence. The host's root set cannot
-    /// name them yet, so the next collection keeps them.
     fresh: BTreeSet<[u8; 32]>,
 }
 
-/// The directory that holds every staged generation on this host.
 pub(crate) fn generations_dir(state: &Path) -> PathBuf {
     state.join("assets").join("generations")
 }
@@ -419,7 +392,6 @@ impl AssetStager {
         }
     }
 
-    /// [`materialize`] the generation, kept as fresh until the next collection fence.
     fn materialize(
         &mut self,
         attempt: Attempt,
@@ -481,7 +453,6 @@ fn validate_roots(roots: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// Make a published generation writable again, so a law can damage or move it.
 #[cfg(test)]
 fn make_tree_writable(path: &Path) {
     if let Ok(meta) = fs::symlink_metadata(path) {
@@ -515,8 +486,6 @@ fn make_tree_readonly(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Whether the cached blob at `path` holds exactly the `len` bytes `digest` names. A blob
-/// that does not is removed, so the caller fetches it again.
 fn cached_blob_intact(path: &Path, digest: &[u8; 32], len: u64) -> bool {
     let Ok(meta) = fs::symlink_metadata(path) else {
         return false;
@@ -532,7 +501,6 @@ fn cached_blob_intact(path: &Path, digest: &[u8; 32], len: u64) -> bool {
     intact
 }
 
-/// Copy `reader` to `writer`, answering the byte count and the SHA-256 of what was copied.
 fn copy_hashed(reader: &mut impl Read, writer: &mut impl Write) -> io::Result<(u64, [u8; 32])> {
     let mut hasher = Sha256::new();
     let mut copied = 0u64;
@@ -585,7 +553,6 @@ mod tests {
         assert!(stager.pending.is_empty());
     }
 
-    /// The tree of the generation `digest` names, once [`open_tree`] accepts it.
     fn tree_of(state: &Path, digest: &[u8]) -> PathBuf {
         drop(open_tree(state, digest).unwrap());
         generations_dir(state)
@@ -593,8 +560,6 @@ mod tests {
             .join("tree")
     }
 
-    /// A cached blob whose bytes no longer match its digest is never served: staging asks
-    /// for it again and serves the fetched bytes.
     #[test]
     fn a_corrupt_cached_blob_is_refetched_not_served() {
         let tmp = tempfile::tempdir().unwrap();
@@ -619,7 +584,6 @@ mod tests {
         let staged = stager.end(a1);
         assert!(matches!(staged.as_slice(), [Event::AssetsStaged(a, _)] if *a == a1));
 
-        // Same length, other bytes: a length check alone would serve it.
         let blob = state.join("assets/blobs").join(hex::encode(&digest));
         fs::set_permissions(&blob, fs::Permissions::from_mode(0o644)).unwrap();
         fs::write(&blob, &b"<h1>corrupt</h1>"[..body.len()]).unwrap();
@@ -635,8 +599,6 @@ mod tests {
         make_tree_writable(&state);
     }
 
-    /// A generation left half-removed, or one its name reaches through a link, is never
-    /// handed to a start or taken as staged: restaging its manifest builds it again.
     #[test]
     fn a_half_removed_or_linked_generation_is_rebuilt_not_served() {
         let tmp = tempfile::tempdir().unwrap();
@@ -650,7 +612,6 @@ mod tests {
         let digest = staged_digest(stager.end(a1), a1);
         let generation = generations_dir(&state).join(hex::encode(&digest));
 
-        // A removal cut short: the file the manifest names is gone, then the manifest.
         make_tree_writable(&generation);
         fs::remove_file(generation.join("tree/web/index.html")).unwrap();
         assert!(open_tree(&state, &digest).unwrap_err().contains("partial"));
@@ -667,7 +628,6 @@ mod tests {
             body
         );
 
-        // The generation's name a link to that same whole generation elsewhere.
         let elsewhere = tmp.path().join("elsewhere");
         make_tree_writable(&generation);
         fs::rename(&generation, &elsewhere).unwrap();
@@ -699,7 +659,6 @@ mod tests {
         }
     }
 
-    /// Every file a generation's tree serves under `web`, by path.
     fn served(tree: &Path) -> BTreeMap<String, Vec<u8>> {
         fn walk(dir: &Path, rel: &str, out: &mut BTreeMap<String, Vec<u8>>) {
             for entry in fs::read_dir(dir).unwrap() {
@@ -728,9 +687,6 @@ mod tests {
             .collect()
     }
 
-    /// Staging a new generation that fails at any step leaves the served tree byte for
-    /// byte what the previous generation's manifest names and reports no `AssetsStaged`;
-    /// an interrupted swap of the served directory could serve neither generation.
     #[test]
     fn a_failed_staging_leaves_the_served_generation_untouched() {
         let tmp = tempfile::tempdir().unwrap();
@@ -786,7 +742,6 @@ mod tests {
             assert_eq!(names, [hex::encode(&first)], "step {k}");
             k += 1;
         };
-        // Every step through the publish failed once before staging succeeded.
         assert!(k > new.len() + 3, "only {k} failpoints");
         assert_eq!(served(&tree_of(&state, &second)), expect(new));
         assert_eq!(served(&tree_of(&state, &first)), expect(old));
@@ -827,7 +782,6 @@ mod tests {
             events,
             vec![Event::AssetsNeed(a1, vec![h1.to_vec(), h2.to_vec()], true)]
         );
-        // Stream across chunk boundary.
         let mut stream = Vec::new();
         stream.extend_from_slice(body1);
         stream.extend_from_slice(body2);
@@ -836,7 +790,6 @@ mod tests {
         let digest = staged_digest(stager.end(a1), a1);
         let tree = tree_of(&state, &digest);
 
-        // Verify dotfile preserved, contents exact, and permissions read-only (0o444 / 0o555).
         let dotfile = tree.join("web/.svelte-kit/immutable/entry.js");
         assert_eq!(fs::read(&dotfile).unwrap(), body1);
         assert_eq!(
@@ -854,12 +807,10 @@ mod tests {
         assert_eq!(fs::read(tree.join("web/index.html")).unwrap(), body2);
         assert_eq!(fs::read(tree.join("web/empty.txt")).unwrap(), b"");
 
-        // Second deploy with same blobs hits cache and completes immediately with 0 AssetsNeed.
         let a2 = Attempt { hi: 0, lo: 2 };
         let events2 = stager.start(a2, vec!["web".into()], files, None);
         assert_eq!(events2, vec![Event::AssetsStaged(a2, digest)]);
 
-        // Negative control: path traversal refused.
         let a4 = Attempt { hi: 0, lo: 4 };
         let events4 = stager.start(a4, vec!["../escape".into()], vec![], None);
         assert!(
@@ -867,7 +818,6 @@ mod tests {
             "expected traversal refusal, got {events4:?}"
         );
 
-        // Clean up read-only dirs so tempdir drops cleanly.
         make_tree_writable(&state);
     }
 }

@@ -1,4 +1,3 @@
-//! Client of the UID-checked local dev control socket, shared with operator commands.
 use crate::launcher::session::{DeskBoundary, DeskTarget};
 use hirsel_cli_output::{Envelope, Failure, RefusalCode};
 use hirsel_envelope::StreamKind;
@@ -61,7 +60,6 @@ pub fn query(socket: &Path, request: &[u8]) -> Result<Option<Value>, Failure> {
     query_waiting(socket, request, Some(IO_WAIT))
 }
 
-/// `query` with the reply's read wait, None for a request that waits on supervisor work.
 pub fn query_waiting(
     socket: &Path,
     request: &[u8],
@@ -204,8 +202,6 @@ fn encode_desk_boundary(boundary: DeskBoundary, out: &mut Vec<u8>) {
     out.extend_from_slice(&value.to_be_bytes());
 }
 
-/// Sends one `store.desk_frame` request to a live `hirsel dev` session's serving Place over
-/// its UID-verified control socket and returns `(pin, reply_bytes)`.
 pub fn desk_exchange(
     directory: &str,
     pin: u64,

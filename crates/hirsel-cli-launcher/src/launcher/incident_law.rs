@@ -81,7 +81,6 @@ fn incident_retain_refuses_wrong_build_and_defers_admission() {
     let mut rig = Rig { dir, launcher };
     rig.bind();
     let id = [12u8; 16];
-    // A recorded group's start writes its tape beneath its group's directory.
     let tape = state
         .join("groups")
         .join(super::group_dir::leaf(&group().name).unwrap())

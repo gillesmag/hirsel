@@ -1,5 +1,3 @@
-//! Exclusive counters for the serial request. No work is inferred from elapsed time.
-
 use hirsel_intern::instructions::InstructionCounter;
 use serde::Serialize;
 use std::cell::{Cell, RefCell};
@@ -17,38 +15,25 @@ pub struct Stage {
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Measurements {
     pub stages: Vec<Stage>,
-    /// Wall time spent acquiring the package inputs before compiler measurement starts.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub package_layer: Vec<Stage>,
     pub instructions: Option<u64>,
     pub counter_refusal: Option<String>,
-    /// Library selection for this request: an installed image or source check,
-    /// including the reason the selector made that choice.
     pub image_selection: Option<String>,
-    /// Nested instruction intervals. These overlap the serial `stages`, and
-    /// must not be added to them. Body keys retain the old check/lower boundary.
+    /// Nested instruction intervals; these overlap `stages` and must not be summed with them.
     pub substages: Vec<Stage>,
-    /// Bytes and semantic tokens actually parsed, excluding library image input.
     pub source_bytes: u64,
     pub tokens: u64,
     pub image_access: ImageAccess,
-    /// Image reads through the front/check boundary, before native emission.
     pub front_image_access: ImageAccess,
     /// Measured empty observer costs, [whole caller interval, inner scope].
-    /// Counter pause/resume excludes observer bodies; these remove the residual
-    /// entry/return instructions outside the paused window.
     pub observer_tares: [[u64; 2]; 3],
     pub observer_residual_instructions: u64,
-    /// The request's work counts, from the meter's creation to its last finish.
     pub counters: Counters,
-    /// The gate's class (OPTION-L L2): None when the request reached no front.
     pub layer_class: Option<LayerClass>,
-    /// Why the gate could not install a declared layer.
     pub layer_fallback: Option<LayerFallback>,
 }
 
-/// Whether the store selects the record of a request's shape, decided after
-/// the index and before resolve: Fast installs it in place of declaration.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LayerClass {
@@ -64,47 +49,27 @@ pub enum LayerFallback {
     ShapeMarked,
 }
 
-/// Counts of the work a request does, wherever in the process it happens.
-/// Each is counted at the one place that work is done.
 #[derive(Clone, Copy, Debug, Default, Serialize, PartialEq, Eq)]
 pub struct Counters {
-    /// Body keys derived (`Keys::for_body`), and the signature-closure parts
-    /// they hash, in bytes.
     pub body_keys: u64,
     pub body_key_bytes: u64,
-    /// Rows of the reach record decoded.
     pub record_rows_read: u64,
-    /// Stored native objects opened: for a link, or for their bytes.
     pub objects_opened: u64,
-    /// Files opened for their bytes: store records, selections and objects,
-    /// image records and pages, and sources.
     pub files_opened: u64,
-    /// Image bytes read, by what they are: the directory and the declaration
-    /// table (whole, for every module), index pages, one file's product, one
-    /// body, one module's source text.
     pub image_directory_bytes: u64,
     pub image_declaration_bytes: u64,
     pub image_page_bytes: u64,
     pub image_file_bytes: u64,
     pub image_body_bytes: u64,
     pub image_source_bytes: u64,
-    /// Image file products and bodies read: one per module or body demanded.
     pub image_files: u64,
     pub image_bodies: u64,
-    /// Records of a shape's declared tables installed in place of
-    /// declaration (OPTION-L v3.2): one per request on the fast path.
     pub declared_installs: u64,
-    /// Computed constants' initialisers run (LANG-20): one per initialiser
-    /// address no product, image or resident table answered.
     pub constant_runs: u64,
-    /// Link editors started (`LinkEditor::command`): ld.lld for an executable
-    /// or an image unit. A pure development program links none (Gavel CS-3).
     pub linker_launches: u64,
-    /// Body records read whole from a store and checked (`Store::get_body`).
     pub body_records_read: u64,
 }
 
-/// One kind of work [`Counters`] counts.
 #[derive(Clone, Copy)]
 pub enum Count {
     BodyKeys,
@@ -129,7 +94,6 @@ const COUNTS: usize = Count::BodyRecordsRead as usize + 1;
 static COUNTED: [std::sync::atomic::AtomicU64; COUNTS] =
     [const { std::sync::atomic::AtomicU64::new(0) }; COUNTS];
 
-/// Count `n` of `kind` for every meter now running.
 #[inline]
 pub fn count(kind: Count, n: u64) {
     COUNTED[kind as usize].fetch_add(n, std::sync::atomic::Ordering::Relaxed);
@@ -171,10 +135,8 @@ pub struct ImageAccess {
     pub bytes_read: u64,
     pub digests: u64,
     pub digest_bytes: u64,
-    /// Entire image Store::get interval, including its nested digest.
     pub read_instructions: u64,
     pub digest_instructions: u64,
-    /// Union of published-table, index, lookup and decode scopes. Includes reads/digests.
     pub index_instructions: u64,
     pub index_calls: u64,
     pub key_probes: u64,
@@ -194,8 +156,6 @@ thread_local! {
     static IMAGE_METER: RefCell<Weak<ImageMeter>> = const { RefCell::new(Weak::new()) };
 }
 
-/// A read of an installed image record. The request's counter is shared, so
-/// nested image reads use no extra PMU slot and include only actual disk reads.
 pub struct ImageRead {
     meter: Rc<ImageMeter>,
     start: u64,
@@ -449,7 +409,6 @@ impl Meter {
         meter.calibrate();
         meter
     }
-    /// Enable before opening images. Ordinary --metrics avoids per-lookup PMU work.
     pub fn profile_image_index(&mut self) {
         if let Some(image) = &self.image {
             image.index_enabled.set(true);
@@ -520,14 +479,10 @@ impl Meter {
         self.result.observer_tares = tares;
         image.tares.set(tares);
         *image.result.borrow_mut() = ImageAccess::default();
-        // Calibration is diagnostics, outside every compiler interval.
         self.first = image.read();
         self.last = self.first;
     }
-    /// Write optional diagnostics after the external cost counter has stopped.
-    /// PERF_CTL_FIFO is set only by the native cost harness; ordinary requests
-    /// have no external counter to control. perf acknowledges disable before
-    /// any timestamp or counter-value JSON is formatted.
+    /// Disables the external perf counter via `PERF_CTL_FIFO` before serializing JSON.
     pub fn write_metrics(&self, path: impl AsRef<std::path::Path>) -> std::io::Result<()> {
         if let Some(control) = hirsel_core_ids::dev_diag::DevDiag::PerfControl.get() {
             use std::io::{BufRead, Write};
@@ -551,7 +506,6 @@ impl Meter {
     pub fn enabled(&self) -> bool {
         self.counter.is_some()
     }
-    /// Measure a nested interval without moving the legacy phase boundary.
     #[inline(always)]
     pub fn measure<T>(&mut self, name: &'static str, f: impl FnOnce() -> T) -> T {
         if self.counter.is_none() {

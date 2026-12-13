@@ -51,7 +51,6 @@ fn launch(mode: Mode) -> Request {
     })
 }
 
-// A launch of Place 173 at incarnation 2 on its Bucket seat.
 fn seated(mode: Mode) -> Request {
     let Request::Start(mut start) = launch(mode) else {
         unreachable!("launch builds a Start")
@@ -70,8 +69,6 @@ fn seated(mode: Mode) -> Request {
     Request::Start(start)
 }
 
-// An independent encoder derived these vectors from core/std/api/codec.md.
-// The same bytes appear in core/programs/platform/launcher_wire.hirsel.
 #[test]
 fn session_vectors() {
     let requests = [
@@ -923,15 +920,12 @@ fn session_vectors() {
         assert_eq!(value.encode(), hex(expected), "{value:?}");
         assert_eq!(&Request::decode(&hex(expected)).unwrap(), value);
     }
-    // The same seated Serve as sent before the managed archive was removed: its
-    // trailing managed-archive option after `packed_only` is refused, never read as later fields.
     assert!(Request::decode(&hex("030000000100000067030000000000000020000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f0100000001000000610100000007000000000000000500000000000000fa0000000000000001000000060000000000000001000000010000000000000002000000000000000000000003000000ff008000000000010000000900000000000000200000000a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a030000000000000007000000000000000f00000068747470733a2f2f73332e746573740900000075732d656173742d31050000006472696c6c0e000000666c6565742f617263686976652f01000000010000000000000002000000000000000c00000000000000010000001e000000200000000b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0200000000000000200000000b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0300000000000000fa00000000000000000000000000000001000000ad0000000000000002000000000000000100000013000000687474703a2f2f3132372e302e302e313a34320900000075732d656173742d31050000006472696c6c10000000666c6565742f706c6163652f3137332f00000000")).is_err());
     assert!(Request::decode(&hex("030000000100000067030000000000000020000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f0100000001000000610100000007000000000000000500000000000000fa0000000000000001000000060000000000000001000000010000000000000002000000000000000000000003000000ff00800000000000000000010000000200000005000000010203040564000000000000000000000001000000ad0000000000000002000000000000000100000013000000687474703a2f2f3132372e302e302e313a34320900000075732d656173742d31050000006472696c6c10000000666c6565742f706c6163652f3137332f00000000")).is_err());
     for (value, expected) in &events {
         assert_eq!(value.encode(), hex(expected), "{value:?}");
         assert_eq!(&Event::decode(&hex(expected)).unwrap(), value);
     }
-    // Start, group, assembly, args, install tag, gen 1, genesis tag.
     let prefix = hex(
         "030000000100000067030000000000000020000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f01000000010000006100000000010000000000000000000000",
     );
@@ -939,7 +933,6 @@ fn session_vectors() {
         let mut bytes = prefix.clone();
         bytes.extend_from_slice(&(size as u32).to_le_bytes());
         bytes.resize(bytes.len() + size, 0xff);
-        // No recording, release generation, place, seat, memory, net or core allowances.
         bytes.extend_from_slice(&[0; 32]);
         for _ in 0..6 {
             bytes.extend_from_slice(&0u32.to_le_bytes());

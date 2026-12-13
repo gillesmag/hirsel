@@ -1,5 +1,3 @@
-//! Offline tape consistency verification (`hirsel tape verify TAPE [--json]`)
-//! across raw `.tape` files and sealed `.htseal` recordings (C1–C7).
 use std::fs::File;
 use std::io::{self, Read};
 use std::os::unix::fs::FileExt;
@@ -9,7 +7,6 @@ use hirsel_core_ids::hex;
 use hirsel_tape_format as format;
 use serde_json::{Value, json};
 
-/// Error opening or refusing a tape before consistency verification can run.
 #[derive(Debug)]
 pub enum VerifyCliError {
     Io(io::Error),
@@ -31,7 +28,6 @@ impl std::fmt::Display for VerifyCliError {
     }
 }
 
-/// Verify a raw `.tape` or sealed `.htseal` recording offline (C1–C7).
 pub fn verify_file(path: &Path) -> Result<format::verify::VerifyReport, VerifyCliError> {
     let mut magic = [0u8; 8];
     let is_sealed = {
@@ -61,7 +57,6 @@ pub fn verify_file(path: &Path) -> Result<format::verify::VerifyReport, VerifyCl
     })
 }
 
-/// Redacted structured JSON representation of a verification witness (never prints payload bytes).
 pub fn violation_json(v: &format::verify::Violation) -> Value {
     use format::verify::{RegisterWitness, Violation};
     let message = v.to_string();

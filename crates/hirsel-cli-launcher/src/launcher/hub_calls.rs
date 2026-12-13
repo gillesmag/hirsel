@@ -1,12 +1,9 @@
-//! Tickets outlive their Catalog attachment while a Hub execution can still finish work.
-//! Both packed and process endpoints report an answer or a confirmed execution exit.
 use super::session::{Child, Event, HostCommand, HostReply, HubTicket, Role};
 use super::{Images, Launcher};
 use std::collections::{BTreeMap, btree_map::Entry};
 
 const HUB_CALLS: usize = 32;
 const HOST_CALLS: usize = 1024;
-// Include the outbound control and lifecycle frames, their codec copies and maximal replies.
 const HOST_BYTES: usize = 256 << 20;
 const MAX_REPLY: usize = 65537;
 
@@ -16,13 +13,10 @@ struct Flight {
     cancelled: bool,
 }
 
-/// What the ledger charges for one ticketed call: a Hub's 09 call (22) or an owning Hub's
-/// call into its class child (27).
 pub(super) struct Ask {
     ticket: HubTicket,
     arg: usize,
     end_ns: u64,
-    /// The frame's bytes other than the argument.
     frame: usize,
 }
 
@@ -96,7 +90,6 @@ impl HubCalls {
                 call.ticket.session != last.session || call.ticket.sequence <= last.sequence
             })
         {
-            // A duplicate is not a terminal answer to the original ticket.
             return Admission::Ignore;
         }
         self.last = Some(call.ticket);

@@ -22,7 +22,6 @@ while True:
     tag, group_len = struct.unpack_from("<II", body)
     assert tag == 1 and len(fds) == 5
 
-    # Start carries the group, assembly and arguments before the Serving mode.
     offset = 8 + group_len + 8
     assembly_len, = struct.unpack_from("<I", body, offset)
     offset += 4 + assembly_len

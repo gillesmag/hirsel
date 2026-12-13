@@ -18,7 +18,6 @@ use std::{
     process::Stdio,
 };
 type Error = Box<dyn std::error::Error>;
-/// An incident root and its opaque Store reference. The reference grants no access by itself.
 #[derive(Clone, Debug)]
 pub struct RetainedIncident {
     pub incident: ContentHash,
@@ -60,8 +59,6 @@ fn take_file(mut file: File, room: u64) -> Result<Vec<u8>, Error> {
 }
 
 impl OwnerPublications {
-    /// Retain a completed recording while its launcher pin can still be resolved.
-    /// The caller supplies the tape from that explicit start and its host state.
     pub fn retain_incident(
         &self,
         state: &Path,
@@ -84,7 +81,6 @@ impl OwnerPublications {
         Err(AdmissionError::Unsupported("incident retention").into())
     }
 
-    /// Acquire the complete incident under its Store hold for transfer to an authorized host.
     pub fn export_incident(
         &self,
         held: &RetainedIncident,
@@ -93,8 +89,6 @@ impl OwnerPublications {
         self.export_hold(&held.hold, frame_limit(limits)?)
     }
 
-    /// Validate and retain an incident in this Store. The receiving owner approves the
-    /// recording assembly under local native trust before the Store can acknowledge it.
     pub fn import_incident(
         &self,
         incident: ContentHash,
@@ -108,8 +102,6 @@ impl OwnerPublications {
         Err(AdmissionError::Unsupported("incident retention").into())
     }
 
-    /// Replay from an acquired hold. The receiving owner authorizes this image to run.
-    /// On success the exact recording reader sealed the run.
     pub fn replay_incident(
         &self,
         held: &RetainedIncident,

@@ -1,8 +1,3 @@
-//! The launcher's Telemetry Unit (docs/spec/launch.md "The Telemetry Unit"). The launcher
-//! derives the Unit's grants from `host.telemetry`, builds the installation's own
-//! `telemetry` package with them, makes a sink region for each process it starts that
-//! gets one, and transfers every live region to the Unit, which it starts and restarts
-//! as it does the ingress.
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -29,12 +24,9 @@ use hirsel_rt_kernel::telemetry::{Config, Mapping};
 const ATTACH: u8 = 1;
 const DETACH: u8 = 2;
 const UNFUNDED: u8 = 3;
-/// The longest delay before a lost Unit is started again.
 const RESTART_MAX: Duration = Duration::from_secs(8);
-/// The Unit's exit status for settings it refuses: it is not started again.
 const REFUSED_SETTINGS: i32 = 64;
 
-/// The process a region belongs to, as `Attach` names it.
 #[derive(Clone, Copy)]
 pub(super) enum Kind {
     PackHost = 1,
@@ -43,20 +35,15 @@ pub(super) enum Kind {
     CatalogHost = 4,
 }
 
-/// What the launcher derives from `host.telemetry` at host start.
 pub(super) struct Plan {
     sealed: Option<super::sealed::Entry>,
     geometry: Config,
     region_bytes: u64,
-    /// `memory_bytes` less the Unit's batch: what every live region may take.
     allowance: u64,
-    /// The compiler's arguments, without the output.
     build: Vec<String>,
-    /// The Unit's arguments: endpoint, header, `batch_bytes`, `interval_ms`.
     args: Vec<String>,
 }
 
-/// The `Net` rules and the TLS peer name an endpoint `SCHEME://HOST[:PORT]` derives.
 pub(super) fn endpoint_grant(
     setting: &str,
     endpoint: &str,
@@ -121,8 +108,6 @@ pub(super) fn endpoint_grant(
 }
 
 impl Plan {
-    /// The plan of `settings`, or none when no endpoint is assigned. A refusal is the
-    /// host start's (SET-3).
     pub(super) fn resolve(settings: &TelemetrySettings) -> Result<Option<Self>, String> {
         let Some(endpoint) = &settings.endpoint else {
             return Ok(None);
@@ -230,9 +215,7 @@ struct Region {
     mapping: Option<Mapping>,
     kind: Kind,
     name: String,
-    /// Its process has not ended.
     live: bool,
-    /// The transfer the running Unit holds it under.
     transfer: Option<u64>,
     refused: bool,
     detaching: bool,
@@ -243,24 +226,20 @@ struct Regions {
     bytes: u64,
     allowance: u64,
     charged: u64,
-    /// Processes started with no region.
     unfunded: u64,
     next: u64,
     regions: BTreeMap<u64, Region>,
 }
 
-/// The host's sink regions, shared by every place that starts a process.
 #[derive(Clone)]
 pub(super) struct Sinks(Rc<RefCell<Regions>>);
 
-/// A process's hold on its region: dropped when the process has ended.
 pub(super) struct Lease {
     sinks: Sinks,
     id: u64,
 }
 
 impl Lease {
-    /// Non-consumingly peek bounded records from this dedicated child's telemetry region.
     pub(super) fn peek(
         &self,
         cursor: &[u8],
@@ -314,7 +293,6 @@ impl Sinks {
         })))
     }
 
-    /// A charged region for a process of `kind`, or none when it does not fit.
     fn make(&self, kind: Kind, name: &str) -> Option<(u64, RawFd)> {
         let mut regions = self.0.borrow_mut();
         let made = (regions.charged + regions.bytes <= regions.allowance)
@@ -350,9 +328,6 @@ impl Sinks {
     }
 }
 
-/// Give the process `command` starts its region on [`TELEMETRY_SINK_FD`] (the ingress on
-/// [`INGRESS_TELEMETRY_SINK_FD`]), when the host
-/// has telemetry and the region fits. Never refuses the start for telemetry.
 pub(super) fn inherit<D: super::spawn::layout::Destination>(
     sinks: Option<&Sinks>,
     kind: Kind,
@@ -388,11 +363,9 @@ struct Running {
     process: spawn::Spawned,
     exit: Watch,
     start: IngressStart,
-    /// Readable until the Unit has answered its challenge.
     rights: Watch,
     confirmed: bool,
     control: Conn,
-    /// The count of processes started with no region the Unit was last sent.
     unfunded: u64,
 }
 
@@ -400,7 +373,6 @@ pub(super) struct Unit {
     plan: Plan,
     compiler: PathBuf,
     cwd: PathBuf,
-    /// The content-addressed image the build writes.
     image: PathBuf,
     sinks: Sinks,
     building: Option<Building>,
@@ -416,7 +388,6 @@ enum StopReason {
     RefusedSettings,
 }
 
-/// The telemetry image `image`'s command: a helper's environment and its designation.
 pub(super) fn command(image: &std::path::Path) -> Command {
     let mut command = crate::child_env::helper_command(image);
     command.env(
@@ -427,8 +398,6 @@ pub(super) fn command(image: &std::path::Path) -> Command {
 }
 
 impl Unit {
-    /// The Unit of `plan`, built with `compiler` and run in `cwd` (the state directory)
-    /// from the launcher's next turn.
     pub(super) fn new(
         identity: hirsel_core_ids::CompilerIdentity,
         plan: Plan,
@@ -484,7 +453,6 @@ impl Unit {
         Ok(slots)
     }
 
-    /// Build the image, unless an earlier start built it from the same settings.
     fn build(&mut self, poll: &Readiness) -> io::Result<()> {
         let directory = self.image.parent().expect("under the state directory");
         std::fs::create_dir_all(directory)?;
@@ -576,8 +544,6 @@ impl Unit {
         self.due = Some(Instant::now() + self.delay);
     }
 
-    /// One launcher turn: finish a build, read the Unit's answers, transfer every live
-    /// region it does not hold, detach every ended one, and start what is due.
     pub(super) fn turn(
         &mut self,
         poll: &Readiness,
@@ -660,7 +626,6 @@ impl Unit {
             }
             lost |= running.control.closed || running.exit.fired(events);
             if !lost && running.confirmed {
-                // An `Attach` names the host's geometry, never what a header holds now.
                 let words = self.plan.geometry.words();
                 for region in regions.regions.values_mut() {
                     let order = match region.transfer {
@@ -726,7 +691,6 @@ impl Unit {
             drop((exit, rights, control));
             let _ = process.signal(libc::SIGKILL);
             let status = wait_pid(process.pid())?;
-            // Every region is let go; the live ones go to the next Unit.
             {
                 let mut regions = self.sinks.0.borrow_mut();
                 let ended: Vec<u64> = regions

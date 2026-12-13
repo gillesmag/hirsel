@@ -1,5 +1,3 @@
-//! Store openers on the launcher's loopback bucket use one grant per process.
-//! The service serializes grant changes and requests on its engine task.
 use crate::fleet_dev::LocalBucketProcess;
 use hirsel_core_ids::hex;
 use hirsel_core_net::host_envelope::PrivateBytes;
@@ -60,7 +58,7 @@ impl Broker {
             root,
             &attempt,
             |grant| {
-                grant.u32(1); // local_bucket.StoreOpener
+                grant.u32(1);
                 grant.u64(place);
             },
             "OK PROTECTED",

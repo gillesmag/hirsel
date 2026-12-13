@@ -34,7 +34,6 @@ unsafe impl hirsel_code::Signature for Answer {
     ]);
 }
 
-/// The repository root, the dev driver, the `store_tool` helper and the `store_desk` helper.
 fn store_tool(work: &Path) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
@@ -379,9 +378,7 @@ fn restored_publication_keeps_its_member_and_refuses_private_hashes() {
     let (loader, has_slab) = match module_target {
         Ok(()) => match start(16 << 20) {
             Ok(loader) => (loader, true),
-            // PACK-5: a macOS process without a per-thread write window, such
-            // as a virtual machine guest, has no slab and loads prelinked
-            // images only.
+            // A macOS process without a per-thread write window has no slab and loads prelinked images only.
             Err(hirsel_pack::Refused::Loader(hirsel_code::Refusal::Unsupported)) => {
                 match hirsel_code::TARGET.os() {
                     hirsel_core_layout::Os::Macos => (start(0).unwrap(), false),
@@ -416,8 +413,6 @@ fn restored_publication_keeps_its_member_and_refuses_private_hashes() {
         );
         match module_target {
             Ok(()) if has_slab => assert_eq!(outcome.unwrap(), expected),
-            // The worker compiles the selected member; a host without a slab
-            // refuses to load what no prelinked table holds.
             Ok(()) => assert!(
                 matches!(
                     outcome,
@@ -427,8 +422,6 @@ fn restored_publication_keeps_its_member_and_refuses_private_hashes() {
                 ),
                 "expected the restored publication to compile and its load to be refused: {outcome:?}"
             ),
-            // PACK-3 refuses a target the compiler does not build, after
-            // checking the member selected from the restored publication.
             Err(reason) => assert!(
                 matches!(
                     outcome,

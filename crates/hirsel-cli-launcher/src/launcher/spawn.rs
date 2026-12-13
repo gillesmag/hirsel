@@ -11,7 +11,6 @@ use std::ffi::{CString, OsStr};
 use std::fs::File;
 use std::io::{self, Seek, Write};
 
-/// A hosted launch's inputs come from its release; no invocation reserves an `Env` name.
 static NO_RESERVED_ENV: hirsel_core_net::ReservedEnv = hirsel_core_net::ReservedEnv::EMPTY;
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt as _;
@@ -23,7 +22,6 @@ use std::process::{Command, ExitStatus};
 use crate::host::spawn as platform;
 pub(super) use crate::host::spawn::{ExecPoll, PendingSpawn, Spawned, StartOutcome};
 
-/// Only verified application children receive the executable in this slot.
 pub(crate) const IMAGE_FD: RawFd = Application::Image as RawFd;
 
 mod journal;
@@ -41,8 +39,6 @@ pub(super) fn launch_arguments(
     boundary: impl AsRef<OsStr>,
     arguments: &[String],
 ) {
-    // Native entry parses only the leading host words. The selector is the last
-    // native word for install and dev, and the first program word for serving.
     let prefix = arguments
         .iter()
         .take_while(|word| {
@@ -61,9 +57,6 @@ pub(super) fn launch_arguments(
     command.args(host).arg(boundary).args(program);
 }
 
-/// What a child is started with: its absolute program path, its arguments
-/// (the program first) and its environment, all as C strings. The host
-/// provider adds the activation's `LISTEN_PID` for a serving child.
 pub(crate) struct Prepared {
     pub program: CString,
     pub layout: FdTable,
@@ -81,8 +74,6 @@ fn prepare(command: &Command, layout: layout::FdTable) -> io::Result<Prepared> {
     let argv: Vec<_> = std::iter::once(Ok(program.clone()))
         .chain(command.get_args().map(cstring))
         .collect::<io::Result<_>>()?;
-    // Only the names set on `command`: every child's environment is built
-    // (`crate::child_env`), never this process's.
     let environment: BTreeMap<_, _> = command
         .get_envs()
         .filter_map(|(key, value)| Some((key.to_owned(), value?.to_owned())))
@@ -103,8 +94,6 @@ fn prepare(command: &Command, layout: layout::FdTable) -> io::Result<Prepared> {
     })
 }
 
-/// Start `command` in `workdir` in a new session, with each slot's descriptor
-/// at its target and nothing else open, and pin it until it is reaped.
 pub(crate) fn start<D: Destination>(
     command: &Command,
     workdir: &Path,
@@ -113,8 +102,6 @@ pub(crate) fn start<D: Destination>(
     serving: bool,
 ) -> io::Result<Spawned> {
     let mut prepared = prepare(command, FdTable::program(slots)?)?;
-    // A development slab runs as `HOST SCRIPT` (`hirsel_launch::command`); the
-    // script path is already absolute, since the child changes directory first.
     let script = Path::new(OsStr::from_bytes(prepared.program.as_bytes()));
     let host = hirsel_launch::command(script)?;
     if host.get_program() != script.as_os_str() {
@@ -215,7 +202,6 @@ pub(super) enum ChildTelemetry {
     Dev(crate::dev_telemetry::Reader),
 }
 
-/// Prepared resources for a child whose exec acknowledgement is pending or just completed.
 pub(super) struct PreparedChild {
     pub(super) handover: Option<super::handover::Endpoint>,
     pub(super) opener: Option<super::local_opener::Lease>,
@@ -228,16 +214,11 @@ pub(super) struct PreparedChild {
     pub(super) install_target: Option<u64>,
     pub(super) triggers: Option<(PathBuf, u64)>,
     pub(super) cgroup: Option<cgroup::Group>,
-    /// A Hub's `places` stream, with each `Places` parameter's position and name.
     pub(super) places: Option<super::supervision::PlacesStream>,
-    /// A dedicated serving child's sink region.
     pub(super) telemetry: Option<ChildTelemetry>,
-    /// The tail of a child's standard error, logged if it fails.
     pub(super) stderr: Option<super::stderr_tail::StderrTail>,
 }
 
-/// Start only the installed Runner helper, with the selected Store and group scratch
-/// descriptors and the lifecycle stream. The OLD assembly is never resolved here.
 #[expect(clippy::too_many_arguments, reason = "Store control launch context")]
 pub(super) fn spawn_store_control(
     poll: &Readiness,
@@ -255,8 +236,6 @@ pub(super) fn spawn_store_control(
         unreachable!("Store control launch")
     };
     std::fs::create_dir_all(scratch)?;
-    // Seated Places work in STATE/places/<P>/<I>/; standalone Bucket groups keep their
-    // group directory; a Directory Store-control start never makes a missing Store dir.
     let store = File::from(match launch.place {
         Some((place, incarnation)) => open_place(place, incarnation)?.0,
         None if launch.seat.is_some() => groups.create(&launch.group.name)?,
@@ -367,8 +346,6 @@ pub(super) fn spawn_store_control(
     }
 }
 
-/// Build the mode-specific command, fd slots, and optional cgroup, then start the child
-/// via `begin` (nonblocking exec-ack on Linux, synchronous `posix_spawn` on Darwin).
 #[expect(clippy::too_many_arguments, reason = "child launch context")]
 pub(super) fn spawn_child(
     protected: &hirsel_rt_host::os::launcher_paths::LauncherPaths,
@@ -390,12 +367,6 @@ pub(super) fn spawn_child(
     dev: Option<(&Path, &Path, &crate::dev_telemetry::Session)>,
     #[cfg(test)] stderr: Option<&File>,
 ) -> io::Result<(StartOutcome, PreparedChild)> {
-    // An edge child works in the edge's own state; a seated Place works in
-    // STATE/places/<P>/<I>/; a describe or preview of a group with no Place binds no grant
-    // and holds no Store, so it works in the launch's scratch and creates no group
-    // directory; every other child works in its group's directory.
-    // A Place's seatless start receives that directory as its Store; package dev hands `<store>/app`.
-    // A program that is not a Place has no Store, and its runtime refuses one.
     let name = &launch.group.name;
     let dev_workdir = dev.map(|(workdir, _, _)| workdir);
     let dev_store = dev.map(|(_, store, _)| store);
@@ -517,10 +488,6 @@ pub(super) fn spawn_child(
     }
     move_envelope(&mut command, launch.mode.move_envelope());
     layout::launch_files(&mut command, &mut slots, launch)?;
-    // Every child that binds the program's grants (install, prepare and serving; launch.md
-    // "Child modes") gets its own `places` stream, relayed alike (RUNNER-SPEC §14.5). None
-    // of these modes has an inherited slot, so the stream takes the first. Describe and
-    // preview bind no grant.
     if !matches!(
         launch.mode,
         Mode::Describe(_) | Mode::Preview(..) | Mode::Reader(..)
@@ -580,8 +547,6 @@ pub(super) fn spawn_child(
     match &launch.mode {
         Mode::StoreControl(..) => unreachable!("a Store control launch has no app image"),
         Mode::Reader(generation, activation) => {
-            // A seated Front without --hirsel-wake is a follower. No Store
-            // directory, worker credential, signer, journal or move envelope.
             let (place, _) = launch.place.expect("validated reader Place");
             let (seat, _) = launch.seat.as_ref().expect("validated reader seat");
             let mut resolver = image.services.resolver.clone();
@@ -719,9 +684,6 @@ pub(super) fn spawn_child(
             ));
             front = Some(front_session_pair(&mut slots, Application::Front)?);
             endpoint = Some(Conn::new(poll, ours)?);
-            // The `certs@1` host takes the edge KEK generations and the DNS credentials
-            // as secret rights, read from their sources at this start, and each
-            // provider's public words as arguments (launch.md "Secret rights").
             if let Some(edge) = &image.edge {
                 let (edge_rights, words) = crate::launch_settings::edge_start(
                     &edge.settings,
@@ -801,7 +763,6 @@ pub(super) fn spawn_child(
             let selection = layout::install_fields(&mut command, kind);
             let class_install = matches!(kind, InstallKind::Class { .. });
             install_target = Some(if class_install { 0 } else { selection.max(1) });
-            // A class install can refuse a mismatched 32-byte predecessor.
             answer = Some((tempfile::tempfile()?, if class_install { 44 } else { 16 }));
             #[cfg(hirsel_fault_laws)]
             if dev_workdir.is_some()
@@ -826,8 +787,6 @@ pub(super) fn spawn_child(
         let slot = if image.edge.is_some() {
             Application::EdgeRights
         } else {
-            // Dedicated children have no activation listener on 3. Inherited
-            // slots may already hold the places hub or a directory.
             Application::Rights
         };
         secret_delivery = Some(SecretDelivery::prepare(
@@ -841,9 +800,6 @@ pub(super) fn spawn_child(
     let null = File::options().read(true).write(true).open("/dev/null")?;
     let stdin = input.as_ref().unwrap_or(&null);
     let stdout = answer.as_ref().map_or(&null, |(out, _)| out);
-    // An edge image writes to the launcher's own log. Any other child's
-    // standard error is a pipe whose bounded tail the launcher logs when the
-    // child fails, so its startup refusal reaches the operator.
     #[cfg(test)]
     let edge = stderr.is_some();
     #[cfg(not(test))]

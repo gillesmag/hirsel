@@ -1,4 +1,3 @@
-//! Laws for pipelined exec acknowledgement (perf #7) and indexed child/group state (perf #9).
 use super::session::tests::serve_fixture as serve;
 use super::session::{Child, Event, Group, Launch, Mode, Phase, Refusal, Request, Role};
 use super::{Artifact, Image, ImageFile, Images, Launcher, Lifecycle};
@@ -234,7 +233,6 @@ fn recording_image_requires_capture_to_serve() {
             ))
         )]
     );
-    // Two valid assemblies still cannot make a capture across recipes.
     use super::objects::AssembledArtifact;
     use hirsel_core_driver::AssemblyRecord;
     use hirsel_core_ids::ContentHash;
@@ -282,8 +280,6 @@ fn recording_image_requires_capture_to_serve() {
     assert!(!work.join("child-started").exists());
 }
 
-/// Pipelined exec acknowledgement (perf #7): a slow-exec child does not block an
-/// unrelated fast start from publishing `Launched(_, Phase::Started)` first.
 #[test]
 fn slow_exec_does_not_block_unrelated_start() {
     let dir = tempfile::tempdir().unwrap();
@@ -309,7 +305,6 @@ fn slow_exec_does_not_block_unrelated_start() {
     launcher.handle(start_req(g_slow, 0, Mode::Serving(1, serve(1, None))));
     launcher.handle(start_req(g_fast, 1, Mode::Serving(1, serve(1, None))));
 
-    // Darwin's posix_spawn has already acknowledged both execs when handle returns.
     if !crate::host::spawn::PENDING_EXEC {
         assert_eq!(
             launcher.take_events(),
@@ -338,18 +333,12 @@ fn slow_exec_does_not_block_unrelated_start() {
     );
 }
 
-/// Pipelined exec error path and store-holder claim release:
-/// 1. A non-executable image fails on the exec pipe with `Refusal::Spawn(...)`.
-/// 2. While it is pending exec, a second conflicting store-holder is refused `Held`.
-/// 3. Once exec fails, the store-holder claim is released, the listener watch re-arms
-///    for cold arrivals, and a subsequent valid start succeeds.
 #[test]
 fn exec_failure_releases_store_claim_and_rearms_listener() {
     let dir = tempfile::tempdir().unwrap();
     let work = dir.path();
     let state = work.join("state");
     fs::create_dir_all(&state).unwrap();
-    // Non-executable file with delay so we can test claim contention while pending exec.
     let bad = script(work, "bad-delay-60ms", "exec sleep 30", false);
     let good = script(work, "good", "exec sleep 30", true);
     let mut launcher = Launcher::new(&state, Lifecycle::Leader, || {
@@ -368,7 +357,6 @@ fn exec_failure_releases_store_claim_and_rearms_listener() {
     let c3 = serving_child(g.clone(), 3);
     launcher.handle(start_req(g.clone(), 0, Mode::Serving(1, serve(1, None))));
     if crate::host::spawn::PENDING_EXEC {
-        // While c1 is pending exec, its store-holder claim blocks c2.
         launcher.handle(start_req(g.clone(), 1, Mode::Serving(2, serve(2, None))));
         assert_eq!(
             launcher.take_events(),
@@ -376,7 +364,6 @@ fn exec_failure_releases_store_claim_and_rearms_listener() {
         );
     }
 
-    // Wait for c1's exec pipe failure.
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut refused = None;
     while refused.is_none() {
@@ -396,7 +383,6 @@ fn exec_failure_releases_store_claim_and_rearms_listener() {
         "expected EACCES error from exec pipe, got: {msg}"
     );
 
-    // Listener watch must be re-armed after exec failure.
     let _conn = TcpStream::connect(addr).unwrap();
     let mut arrived = false;
     while !arrived {
@@ -405,7 +391,6 @@ fn exec_failure_releases_store_claim_and_rearms_listener() {
         arrived = launcher.take_events().contains(&Event::Arrived(g.clone()));
     }
 
-    // Store-holder claim was released, so c3 starts cleanly.
     launcher.handle(start_req(g.clone(), 1, Mode::Serving(3, serve(3, None))));
     let mut started = false;
     while !started {
@@ -416,8 +401,6 @@ fn exec_failure_releases_store_claim_and_rearms_listener() {
             .contains(&Event::Launched(c3.clone(), Phase::Started));
     }
     if !crate::host::spawn::PENDING_EXEC {
-        // The failed posix_spawn released its claim immediately. The successful
-        // start holds the same store until exit.
         launcher.handle(start_req(
             c2.group.clone(),
             1,
@@ -490,8 +473,6 @@ fn exec_failure_with_unresolved_cleanup_keeps_custody_and_serves_other_groups() 
         "retain the original recovery name"
     );
 
-    // Once cleanup can reach cgroup.kill, the retry removes the group and permits
-    // retirement without a second Refused or a synthetic Ended for the failed start.
     fs::remove_dir(path.join("cgroup.kill")).unwrap();
     let mut rig = super::laws::Rig { dir, launcher };
     let retired = Event::Retired(group);
@@ -500,13 +481,9 @@ fn exec_failure_with_unresolved_cleanup_keeps_custody_and_serves_other_groups() 
     assert!(!rig.launcher.is_child_live(&failed));
 }
 
-/// Invariant C (VN-05): a supervisor that has a frame and never answers holds a
-/// kill for no longer than the drain deadline. The launcher kills and reaps it,
-/// and its next turn fails with the typed timeout instead of waiting forever.
 #[test]
 fn unanswering_supervisor_ends_by_sigkill_at_the_drain_deadline() {
     if !crate::host::spawn::PENDING_EXEC {
-        // A host whose spawn confirms exec at once has no pending kill to ask.
         return;
     }
     let dir = tempfile::tempdir().unwrap();
@@ -528,8 +505,6 @@ fn unanswering_supervisor_ends_by_sigkill_at_the_drain_deadline() {
     let pid = launcher.supervisor.control_pid().unwrap();
     // SAFETY: `pid` is this launcher's own unreaped supervisor child.
     assert_eq!(unsafe { libc::kill(pid, libc::SIGSTOP) }, 0);
-    // Without a deadline the kill below never returns; end the stopped
-    // supervisor so that run fails on the elapsed time instead of hanging.
     let (done, finished) = std::sync::mpsc::channel::<()>();
     std::thread::spawn(move || {
         let waited = finished.recv_timeout(Duration::from_secs(20));
@@ -546,7 +521,6 @@ fn unanswering_supervisor_ends_by_sigkill_at_the_drain_deadline() {
         waited < Duration::from_secs(5),
         "the kill waited {waited:?}"
     );
-    // An unreaped zombie still answers signal 0.
     // SAFETY: signal 0 only probes whether `pid` names a process.
     let probed = unsafe { libc::kill(pid, 0) };
     assert_eq!(
@@ -563,9 +537,6 @@ fn unanswering_supervisor_ends_by_sigkill_at_the_drain_deadline() {
     );
 }
 
-/// Never a double `Started`: duplicate `Start` while a child is pending exec coalesces
-/// into one `Launched(_, Phase::Started)` once exec completes, and `Hello` while pending
-/// does not duplicate it in `Inventory`.
 #[test]
 fn duplicate_start_and_hello_while_pending_never_double_started() {
     let dir = tempfile::tempdir().unwrap();
@@ -587,8 +558,6 @@ fn duplicate_start_and_hello_while_pending_never_double_started() {
     if !crate::host::spawn::PENDING_EXEC {
         let started = Event::Launched(c1.clone(), Phase::Started);
         assert_eq!(launcher.take_events(), [started.clone()]);
-        // A retry after synchronous exec replays the acknowledgement. Hello
-        // must inventory just the one running child.
         launcher.handle(req);
         assert_eq!(launcher.take_events(), [started]);
         launcher.handle(Request::Hello);
@@ -603,11 +572,9 @@ fn duplicate_start_and_hello_while_pending_never_double_started() {
         assert_eq!((&state.child, &state.phase), (&c1, &Phase::Started));
         return;
     }
-    // Duplicate Start while pending exec must coalesce.
     launcher.handle(req);
     assert!(launcher.take_events().is_empty());
 
-    // A replacement catalog adopts the outstanding start before its later Started.
     launcher.handle(Request::Hello);
     let inv = launcher.take_events();
     let [Event::Inventory(children, cold, attempts)] = inv.as_slice() else {
@@ -618,7 +585,6 @@ fn duplicate_start_and_hello_while_pending_never_double_started() {
         matches!(children.as_slice(), [state] if state.child == c1 && state.phase == Phase::Pending && state.selection == Some(super::session::Selection::new(1, vec![0; 32], [0; 32])) && !state.store_accepted)
     );
 
-    // Wait past the 80ms delay and verify exactly ONE Launched(_, Phase::Started).
     let end = Instant::now() + Duration::from_millis(250);
     let mut launched_count = 0usize;
     while Instant::now() < end {
@@ -632,16 +598,12 @@ fn duplicate_start_and_hello_while_pending_never_double_started() {
     assert_eq!(launched_count, 1, "expected exactly one Started event");
 }
 
-/// Hello lists all accepted children, including starts queued beyond the 64 pending execs.
-/// Each child subsequently starts and exits once.
 #[test]
 fn bounded_concurrent_starts_drain_overflow_queue() {
     let dir = tempfile::tempdir().unwrap();
     let work = dir.path();
     let state = work.join("state");
     fs::create_dir_all(&state).unwrap();
-    // Release each image after observing its launch so an early exit cannot
-    // turn this queue law into an ambiguous exec/exit race.
     let gate = work.join("release");
     assert!(
         std::process::Command::new("mkfifo")
@@ -655,7 +617,6 @@ fn bounded_concurrent_starts_drain_overflow_queue() {
         .write(true)
         .open(&gate)
         .unwrap();
-    // A child's cwd is its group's directory, so it reads the gate by its absolute path.
     let ok = script(
         work,
         "ok",
@@ -884,7 +845,6 @@ fn launch_resolves_launched_recipe_and_refuses_missing_recipe() {
         recipes: [Some(r1), Some(r2), None],
     };
 
-    // 1. Serving and ClassInstall resolve R from Launch.assembly's record and refuse mismatch/missing R.
     for (idx, expected) in [(0u8, r1), (1u8, r2)] {
         let asm = [idx; 32];
         let image = images.resolve(asm).unwrap();
@@ -935,7 +895,6 @@ fn launch_resolves_launched_recipe_and_refuses_missing_recipe() {
         assert!(ChildSupervisor::check_launched_recipe(&mismatched, asm, &image).is_err());
     }
 
-    // 2. An assembly record with no R is refused at launch (no fallback) and releases the Store claim.
     let mut launcher = Launcher::new(work, Lifecycle::Leader, || {
         Ok(RecipeImages {
             ok: ok.clone(),
@@ -956,7 +915,6 @@ fn launch_resolves_launched_recipe_and_refuses_missing_recipe() {
         matches!(&refused[..], [Event::Refused(c, Refusal::Image(why))] if c == &no_r_child && why.contains("no recipe")),
         "expected missing-recipe refusal, got {refused:?}"
     );
-    // Claim was released: a subsequent launch of assembly 0 (with R1) starts cleanly.
     let valid_child = serving_child(group.clone(), 2);
     assert_eq!(
         launcher.ask_request(start_req(group, 0, Mode::Serving(2, serve(1, None)))),

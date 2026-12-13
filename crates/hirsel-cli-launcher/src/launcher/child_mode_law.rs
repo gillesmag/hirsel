@@ -1,6 +1,3 @@
-/// `child_mode_authority`, launcher half (launch.md "Child modes"): the serving child holds
-/// its endpoint on 4 and its Front on 7. A prepare child holds only the private
-/// round endpoint and its export directory. Describe and preview answer on standard output.
 #[test]
 fn child_mode_authority() {
     // Darwin can report inode zero for the first Unix socket it stats. Check each
@@ -37,8 +34,6 @@ endpoint.sendall(Path("row-answer").read_bytes())
 print("connected prepare endpoint")
 ' >> "$out" 2>&1
 "#;
-    // Each stand-in writes its inherited descriptors 3-9 with what they are, then its
-    // arguments, to fds-<name>. The serving child also reports its socket roles.
     let report = |name: &str| {
         let sockets = match name {
             "serving" => serving_sockets,
@@ -84,8 +79,6 @@ print("connected prepare endpoint")
             "{events:?}"
         );
     };
-    // A standalone adoption carries a seat even though these modes only inspect
-    // the release or its export. The children report every inherited descriptor.
     let seat = Seat {
         endpoint: "http://127.0.0.1:9001".into(),
         region: "us-east-1".into(),
@@ -142,8 +135,6 @@ print("connected prepare endpoint")
     assert_eq!(lines.len(), 3, "{lines:?}");
     assert!(lines[0].starts_with("4 socket:["));
     assert_eq!(lines[1], "connected prepare endpoint");
-    // A describe or preview of a group with no Place works in the launch's scratch, not in
-    // the group's directory (launch.md "Working directory").
     let scratch = rig.launcher.scratch_of(&group());
     for name in ["describe", "preview"] {
         let report = format!("fds-{name}");
@@ -329,10 +320,6 @@ fn dev_start_drops_inherited_recording_and_launch_rights() {
     );
 }
 
-/// A development slab Hirsel starts sees the caller's environment and working
-/// directory unchanged, as an executable does: `/bin/sh` on the script's line
-/// would replace a `PWD` naming another directory and drop `A.B`. This test
-/// binary is the slab's host; started as `HOST SCRIPT LAW`, it reports what it saw.
 #[test]
 fn dev_slab_keeps_the_callers_environment() {
     const LAW: &str = "launcher::laws::dev_slab_keeps_the_callers_environment";
@@ -347,8 +334,6 @@ fn dev_slab_keeps_the_callers_environment() {
     fs::create_dir(&work).unwrap();
     let program = dir.path().join("place");
     let host = std::env::current_exe().unwrap();
-    // An empty image: the launcher reads its (empty) launch section; the host,
-    // this test binary, never maps it.
     let image = hirsel_mod::slab::Image {
         target: hirsel_core_layout::Target::X86_64Linux,
         text_align: 16,
@@ -388,10 +373,6 @@ fn dev_slab_keeps_the_callers_environment() {
     );
 }
 
-/// Launch carrier validation (9424 §3.2, §7): a launch with `place` and no `seat` in any
-/// Store-opening mode (Serving, every InstallKind, StoreControl), one whose Place or seat
-/// incarnation is 0, or one with both `recording` and `seat`, is refused. A non-Store-opening
-/// mode (Describe) with `place` and no `seat` is admitted in `STATE/places/<P>/<I>/`.
 #[test]
 fn launch_place_and_seat_carrier_invariants() {
     let mut rig = rig(&["printf '%s' \"$PWD\""]);
@@ -437,7 +418,6 @@ fn launch_place_and_seat_carrier_invariants() {
         })
     };
 
-    // 1. Zero Place or zero seat incarnation is refused in every mode.
     for (i, bad_place) in [(0, 1), (5, 0), (0, 0)].into_iter().enumerate() {
         let generation = i as u64 + 1;
         let serving_req = make(
@@ -463,7 +443,6 @@ fn launch_place_and_seat_carrier_invariants() {
         );
     }
 
-    // 2. `place: Some(_)` with `seat: None` is refused in every Store-opening mode.
     let store_opening_modes: Vec<(&str, Mode)> = vec![
         ("Serving", Mode::Serving(10, serve(0, None))),
         (
@@ -501,7 +480,6 @@ fn launch_place_and_seat_carrier_invariants() {
         );
     }
 
-    // 3. `recording: Some(_)` with `seat: Some(_)` is refused.
     let rec = Recording {
         id: vec![1; 16],
         capture: None,
@@ -522,8 +500,6 @@ fn launch_place_and_seat_carrier_invariants() {
         "refused launches must create neither Place nor group directory"
     );
 
-    // 4. Non-Store-opening Describe with `place: Some((5, 1))` and `seat: None` runs in
-    //    `STATE/places/5/1` and creates no group directory.
     let a = attempt(30);
     let desc = role(Role::Describe(a));
     rig.ask(make(Mode::Describe(a), Some((5, 1)), None, None));
@@ -541,22 +517,11 @@ fn launch_place_and_seat_carrier_invariants() {
     assert!(!state.join("groups/g").exists());
 }
 
-/// 30434 S3 (`launch.md` "Secret rights" and "Journal slot right"):
-/// - A dedicated streamed seat carries its workspace ceiling, bucket coordinates and three
-///   journal slot descriptor numbers (`10` data, `11` control, `14` object link); it holds no
-///   bucket credential (`7`, `9`) and no `Net` (`5`), while the journal helper and a standalone
-///   seat still hold both.
-/// - The journal slot right's third descriptor (transferred third to the helper and inherited
-///   at fd `14` by a dedicated child) is the connected unnamed Unix stream object link.
-///
-/// The oracle parses the v1 secret-rights binary format and checks the descriptor numbers
-/// directly from `launch.md`, independent of the launcher's builder.
 #[test]
 fn streamed_seat_rights_and_object_link() {
     const LAW: &str = "launcher::laws::streamed_seat_rights_and_object_link";
     const ISOLATED: &str = "HIRSEL_LAW_STREAMED_SEAT_ISOLATED";
     if std::env::var_os(ISOLATED).is_none() {
-        // Isolate XDG_CONFIG_HOME so the sealed vault never touches the user's host key.
         let dir = tempfile::tempdir_in("/tmp").unwrap();
         let xdg = dir.path().join("xdg");
         fs::create_dir_all(&xdg).unwrap();
@@ -585,7 +550,6 @@ fn streamed_seat_rights_and_object_link() {
             .unwrap()
     };
 
-    // Spec-derived Python decoder for launch.md "Secret rights" v1 records.
     let parse_rights_py = r#"
 import os, socket, struct, array
 
@@ -632,8 +596,6 @@ def check_unnamed_stream(fd):
     return s
 "#;
 
-    // 1. Streamed Fleet seat: journal helper gets 3 connected fds + cred/Net; child gets no
-    //    cred/Net in set 3 and receives data (10), control (11), and object link (14).
     let streamed_work = root.join("streamed");
     fs::create_dir_all(&streamed_work).unwrap();
     let streamed_state = super::private_dir(streamed_work.join("state")).unwrap();
@@ -822,9 +784,6 @@ with open("streamed-ok", "w") as f:
         streamed_checkpoint
     );
 
-    // A seated Store-control helper takes the same journal decision and the same slot: no
-    // bucket credential or Net, and the data, control and object link at 10, 11 and 14
-    // (9424 SPEC §4.2).
     let control_helper = streamed_work.join("store-control");
     fs::write(
         &control_helper,
@@ -926,8 +885,6 @@ with open("control-ok", "w") as f:
         "control-ok"
     );
 
-    // 2. Standalone Fleet seat (no journal helper): still receives bucket credential and Net,
-    //    and receives no journal descriptors.
     let standalone_work = root.join("standalone");
     fs::create_dir_all(&standalone_work).unwrap();
     let standalone_state = super::private_dir(standalone_work.join("state")).unwrap();

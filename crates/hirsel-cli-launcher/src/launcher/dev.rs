@@ -23,7 +23,6 @@ pub use desk::{DeskEndpoint, DevEndpoint};
 use images::DevImages;
 
 pub enum Open {
-    /// A child of its own, or none for a Place dev's pack host serves.
     Ready(Option<DevChild>, Option<PlaceReady>),
     Refused(HostReply),
     Unproved(String),
@@ -41,32 +40,23 @@ pub struct DevChild {
     child: RunningChild,
     endpoint: Arc<Mutex<Option<DevEndpoint>>>,
     telemetry: Option<dev_telemetry::Reader>,
-    /// The Front end of a Place child's stream, held until the ingress has it.
     front: Option<UnixStream>,
 }
 
-/// What a dev child is started for.
 enum Role<'a> {
-    /// A program that is not a Place inherits the listener as FD 3 with `LISTEN_FDS`.
     Plain(&'a TcpListener),
-    /// A Place that serves its Front session over the Store at this descriptor.
     Serving(&'a Path, RawFd, Option<dev_telemetry::Session>),
 }
 
-/// Dev's ingress Execution (docs/spec/launch.md "Ingress rights"). It holds the Front of
-/// the member's serving Place and accepts on a duplicate of the member's listener.
 pub struct DevIngress {
     poll: Readiness,
     ingress: Ingress,
     _staged: Option<tempfile::TempDir>,
-    /// The attached child's transfer, until the ingress reports that it stopped accepting.
     held: Option<u64>,
     key: Option<String>,
 }
 
 impl DevIngress {
-    /// Start the platform host at `program`, or the one embedded in this executable, as
-    /// the ingress.
     pub fn start(program: Option<&Path>, cwd: &Path, key: Option<&str>) -> io::Result<Self> {
         let (staged, program) = match program {
             Some(program) => (None, std::path::absolute(program)?),
@@ -80,8 +70,6 @@ impl DevIngress {
                 }
             },
         };
-        // The host image opens its one Dir grant, `catalog`, before it reads its mode. An
-        // ingress never creates a store in it.
         let cwd = cwd.join("ingress");
         std::fs::create_dir_all(cwd.join("catalog"))?;
         Ok(Self {
@@ -93,7 +81,6 @@ impl DevIngress {
         })
     }
 
-    /// One turn of the ingress. Returns whether it was lost and what it reported.
     fn turn(&mut self, wait: Duration) -> io::Result<(bool, Vec<Notice>)> {
         let mut events = [ReadyEvent::EMPTY; 8];
         let wait = self.ingress.timeout().map_or(wait, |due| due.min(wait));
@@ -112,16 +99,11 @@ impl DevIngress {
         Ok((lost, notices))
     }
 
-    /// Whether the attached child lost its Front since the last turn: the ingress ended,
-    /// and the child's stream ended with it.
     pub fn lost(&mut self) -> io::Result<bool> {
         let attached = self.held.is_some();
         Ok(self.turn(Duration::ZERO)?.0 && attached)
     }
 
-    /// Attach `listener` and a child's `front` at `generation`, after the last child's
-    /// group has stopped accepting. `front` stays open here until the ingress answers, so
-    /// an ingress lost on the way is replaced without the Place seeing its stream end.
     fn attach(
         &mut self,
         listener: &TcpListener,
@@ -225,7 +207,6 @@ impl DevChild {
         Ok(self.child.status)
     }
 
-    /// Ask the child to stop. Its exit is reported by `exited`.
     pub fn stop(&self) {
         let _ = self.child.signal(libc::SIGTERM);
     }
@@ -268,7 +249,6 @@ fn spawn_child(
     services.require_unhosted_places()?;
     services.designate(&mut command)?;
     let ceiling = services.resolver;
-    // A dev child inherits no directory slots, so the first inherited descriptor is free.
     if let (Some(grants), Some(places)) = (&services.places, places) {
         let target = hirsel_core_ids::launch::FIRST_INHERITED_FD;
         slots.push((
@@ -333,7 +313,6 @@ fn spawn_child(
     })
 }
 
-/// A Place child's command: it serves at `generation`, or installs over `predecessor`.
 pub fn command(
     executable: &Path,
     n_place: u64,
@@ -366,9 +345,6 @@ pub fn plain(executable: &Path, arguments: &[String]) -> Command {
     command
 }
 
-/// `hirsel dev` runs the program in the developer's own session, as `hirsel run` does, so
-/// it is given that session's environment (less the toolchain's own names, which
-/// `spawn_child` drops): `spawn::start` passes only the names set here.
 pub(super) fn session(executable: &Path) -> Command {
     #[expect(
         clippy::disallowed_methods,
@@ -388,9 +364,6 @@ pub(super) fn prepare_environment(command: &mut Command) {
 }
 
 pub(super) fn strip_launch_environment(command: &mut Command) {
-    // The session's own toolchain names (a launcher's descriptors, scratch, tape, asset
-    // tree and activation) belong to whatever started this session, never to this child:
-    // drop them all, then set this child's.
     let inherited: Vec<_> = command
         .get_envs()
         .filter_map(|(name, value)| value.and(name.to_str()))
@@ -419,8 +392,6 @@ pub fn start_plain(
     )
 }
 
-/// Start a Place child and, once its Store is accepted, attach `listener` and the child's
-/// Front to `ingress` at `generation`, the one `command` names.
 pub fn open(
     command: Command,
     workdir: &Path,
@@ -514,20 +485,17 @@ pub fn open(
 }
 
 impl Image {
-    /// Whether the image's run takes the `places` stream, which only a host answers.
     pub fn needs_places(&self) -> bool {
         self.services.needs_places()
     }
 }
 
-/// How the Catalog's serving open ended.
 pub enum Packing {
     Ready(PlaceReady),
     Refused(HostReply),
     Unproved(String),
 }
 
-/// The verdict on a candidate before publication.
 pub enum PackedStage {
     Staged(u64, Vec<u8>),
     Cold,
@@ -535,14 +503,9 @@ pub enum PackedStage {
     Unproved(String),
 }
 
-/// Dev's packed serving (docs/spec/launch.md "Serving executor"): an in-process launcher
-/// whose pack host serves the member's Place with one resident Runner, and whose ingress
-/// holds its Front on the member's listener. An edit stages the candidate in that Runner
-/// and publishes it, with no process start, link or describe child.
 pub struct Packed {
     launcher: Launcher<DevImages>,
     images: DevImages,
-    /// The serving child, once a start of it opened.
     child: Option<Child>,
     desk: Option<PackedDesk>,
     timing: DevTiming,
@@ -550,8 +513,6 @@ pub struct Packed {
 }
 
 impl Packed {
-    /// A launcher in `state` that serves on `listener` through the platform host at
-    /// `program`, or the one embedded in this executable, as its ingress.
     #[expect(clippy::too_many_arguments, reason = "package dev launch context")]
     pub fn start(
         compiler: hirsel_core_ids::CompilerIdentity,
@@ -629,8 +590,6 @@ impl Packed {
         self.desk.as_ref().map(PackedDesk::endpoint)
     }
 
-    /// The launcher owns the packed control stream. Route desk replies even
-    /// when a stage or publication is waiting for its own answer.
     fn events(&mut self) -> Vec<Event> {
         self.launcher
             .dev
@@ -652,7 +611,6 @@ impl Packed {
             .collect()
     }
 
-    /// Turn the launcher once without waiting. Returns whether the serving child ended.
     pub fn turn(&mut self) -> io::Result<Option<Status>> {
         if let (Some(child), Some(desk)) = (&self.child, &mut self.desk) {
             desk.forward(|command| self.launcher.supervisor.send_command(child, command));
@@ -672,7 +630,6 @@ impl Packed {
         Ok(ended)
     }
 
-    /// The Place's serving child's next answer, or why it gave none.
     fn answer(
         &mut self,
         child: &Child,
@@ -719,8 +676,6 @@ impl Packed {
         Ok(Err("the place did not answer".into()))
     }
 
-    /// Start `image` serving over the Store at `activation` (0 for a new one), and select
-    /// it once `validate` accepts its open report.
     pub fn open(
         &mut self,
         image: Image,
@@ -790,7 +745,6 @@ impl Packed {
         Ok(Packing::Ready(ready))
     }
 
-    /// Run a predecessor install on a dedicated child with a Catalog journal grant.
     pub fn install(
         &mut self,
         image: Image,
@@ -861,8 +815,6 @@ impl Packed {
         Ok(())
     }
 
-    /// Stage `image` over the serving Place's `activation`, whose Store holds
-    /// `predecessor`. The caller records the verdict before it orders publication.
     pub fn stage(
         &mut self,
         image: Image,
@@ -919,7 +871,6 @@ impl Packed {
         Ok(result)
     }
 
-    /// Stop the serving child, if one serves, and wait for its end.
     pub fn stop(&mut self) -> io::Result<()> {
         self.desk = None;
         let Some(child) = self.child.clone() else {
@@ -988,7 +939,6 @@ impl Packed {
         }
     }
 
-    /// The dedicated child or pack host that serves the Place.
     pub fn pid(&self) -> libc::pid_t {
         self.child
             .as_ref()

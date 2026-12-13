@@ -1,5 +1,3 @@
-//! Standalone Bucket restore and S3 coordinate helpers. The operator's destination profile
-//! identifies the source Place and host stream namespaces, including explicit absence.
 use super::{
     finite::{Envelope, Failure},
     pitr::{self, DirectoryId, Point, RestoreInput},
@@ -36,7 +34,6 @@ pub struct Coordinates {
 }
 
 impl Coordinates {
-    /// Canonical coordinates supplied by an external Fleet founder.
     pub(super) fn fleet(
         endpoint: &str,
         region: &str,
@@ -96,8 +93,6 @@ impl Coordinates {
         Ok(())
     }
 
-    /// The coordinates as a child's arguments: endpoint, region, bucket and prefix. An
-    /// endpoint with no canonical spelling is empty, which the child refuses.
     pub(super) fn arguments(&self) -> [String; 4] {
         [
             canonical_endpoint(&self.endpoint).unwrap_or_default(),
@@ -108,8 +103,6 @@ impl Coordinates {
     }
 
     pub(super) fn configure(&self, cmd: &mut std::process::Command, prefix: &str) {
-        // Namespace comparisons use these coordinates too. Equivalent endpoint
-        // spellings must identify the same bucket before any child reservation.
         if let Some(endpoint) = canonical_endpoint(&self.endpoint) {
             cmd.env(format!("{prefix}_ENDPOINT"), endpoint);
         }
@@ -153,10 +146,6 @@ fn canonical_endpoint(text: &str) -> Option<String> {
     })
 }
 
-/// The key pair an operator supplies for `role` as bucket helper credential right `number`:
-/// `{role}_ACCESS_KEY_ID` and `{role}_SECRET_ACCESS_KEY`, and for a temporary credential its
-/// `{role}_SESSION_TOKEN` and the RFC 3339 `{role}_SESSION_EXPIRATION` it lapses at. The
-/// helper receives it on its secret-rights pipe, never in its environment.
 pub(super) fn credentials(role: &str, number: u32) -> Result<SecretRight, Failure> {
     use std::os::unix::ffi::OsStringExt;
     let missing = |field: &str| {
@@ -183,7 +172,6 @@ pub(super) fn credentials(role: &str, number: u32) -> Result<SecretRight, Failur
     if access.is_empty() {
         return Err(missing("ACCESS_KEY_ID"));
     }
-    // A static key never expires; a session token lapses when its expiration says.
     let expiration = if token.is_empty() {
         Zeroizing::new(b"never".to_vec())
     } else {
@@ -253,7 +241,6 @@ pub(super) struct PlaceSourceProfile {
     pub checkpoint_signer: String,
     pub checkpoint_deployment: String,
     pub checkpoint_tenant: String,
-    /// The pool root of a Place pinned to a custody pool, where its packs live.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pool: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -308,7 +295,6 @@ impl PlaceSourceProfile {
         Ok(profile)
     }
 
-    /// Sets the Place's coordinates on `cmd` and returns its reader credential right.
     pub(super) fn configure(
         &self,
         cmd: &mut std::process::Command,
@@ -475,7 +461,6 @@ impl Destination {
         self.run_with(source, None, verb, args)
     }
 
-    /// Sets the Bucket's coordinates on `cmd` and returns its writer credential right.
     fn configure_child_env(&self, cmd: &mut std::process::Command) -> Result<SecretRight, Failure> {
         self.location.configure(cmd, "BUCKET_TOOL_CHILD");
         let writer = credentials("HIRSEL_RESTORE_BUCKET", BUCKET_WRITER)?;

@@ -151,7 +151,6 @@ fn bucket_point_reader_wire() {
         hex("3100000008070605040302011817161514131211050000000000000012000000000000000100000078");
     assert_eq!(founded.encode(), expected);
     assert_eq!(Event::decode(&expected).unwrap(), founded);
-    // The same hand-encoded frames as `launcher_wire.hirsel` `session_vectors`.
     let decision = Request::ForkLinkDecision(9, attempt(), 5, Some("x".into()));
     let wire = hex(
         "2d0000000900000000000000080706050403020118171615141312110500000000000000010000000100000078",

@@ -1,5 +1,3 @@
-//! Observe the compiler's receipt and the launcher's Green independently, over one
-//! serving tree with both a staged guest pin and host-only installed packages.
 use super::*;
 use hirsel_core_driver::{Driver, Meter, host::HOST_TARGET};
 use hirsel_pkg::package_content::{Content, Id, Source as PackageSource};

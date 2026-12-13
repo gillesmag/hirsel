@@ -1,5 +1,3 @@
-//! Propagate approved `NetAllowances` into a serving child's `HIRSEL_NETWORK_SETTINGS` file.
-
 use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};

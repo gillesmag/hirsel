@@ -54,7 +54,6 @@ fn cached_assembly_survives_collection_until_it_can_be_reserved() {
     let (selected, publishing) = cached_assembly(&ad.publish, || {
         let hit =
             records.find_cached(recipe.hash, toolchain, ContentHash::default(), false, true)?;
-        // Let the already-fenced collector take its turn whenever it can enter.
         if let Ok(available) = ad.publish.try_lock() {
             drop(available);
             assert!(matches!(

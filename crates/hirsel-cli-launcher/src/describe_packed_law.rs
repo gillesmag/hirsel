@@ -24,7 +24,6 @@ fn packed_describe_uses_the_grant_free_entry_and_reaps_early_exit() {
     }
     const CHILD: &str = "HIRSEL_PACKED_DESCRIBE_LAW_CHILD";
     if std::env::var_os(CHILD).is_none() {
-        // Admission resolves prepared libraries from its own executable.
         let harness = home.join("hirsel");
         fs::copy(std::env::current_exe().unwrap(), &harness).unwrap();
         let output = Command::new(harness)
@@ -101,8 +100,6 @@ fn packed_describe_uses_the_grant_free_entry_and_reaps_early_exit() {
         };
         let result = describe(recipe_len, decoded_limit);
         if entry == "main" {
-            // The child reads the recipe within the length its parent admitted: a
-            // recipe one byte over that length is refused before it is decoded.
             let error = describe(recipe_len - 1, decoded_limit).unwrap_err();
             assert!(
                 matches!(error, DescribeError::FailedExit { .. })
@@ -112,9 +109,6 @@ fn packed_describe_uses_the_grant_free_entry_and_reaps_early_exit() {
                         .contains(&format!("limit={}", recipe_len - 1)),
                 "{error}"
             );
-            // The child also bounds decoded closure bytes by the recorded admission
-            // envelope: a 1-byte decoded budget is refused instead of falling back
-            // to an unbounded limit.
             let over_decode = describe(recipe_len, 1).unwrap_err();
             assert!(
                 matches!(over_decode, DescribeError::FailedExit { .. })
@@ -320,14 +314,14 @@ fn describe_held_release(
 }
 
 fn empty_preview_catalog() -> fs::File {
-    let mut snapshot = 25u64.to_le_bytes().to_vec(); // Store format word.
+    let mut snapshot = 25u64.to_le_bytes().to_vec();
     snapshot.extend(hirsel_core_ids::launch::DESCRIBE_VERSION.to_le_bytes());
-    snapshot.extend(1u32.to_le_bytes()); // Next table.
-    snapshot.push(0); // Memory Store.
-    snapshot.extend(0u32.to_le_bytes()); // Empty catalog.
+    snapshot.extend(1u32.to_le_bytes());
+    snapshot.push(0);
+    snapshot.extend(0u32.to_le_bytes());
     let mut input = tempfile::tempfile().unwrap();
     input.write_all(&4u32.to_le_bytes()).unwrap();
-    input.write_all(&0u32.to_le_bytes()).unwrap(); // Empty List[Exported].
+    input.write_all(&0u32.to_le_bytes()).unwrap();
     input
         .write_all(&(snapshot.len() as u32).to_le_bytes())
         .unwrap();

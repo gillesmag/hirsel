@@ -1,8 +1,3 @@
-//! `store inspect`, `stats`, `rows`, `diff` and `export` (STORE-SPEC §15.9). A Directory SOURCE at
-//! `latest` is read by the `store_desk` helper through a read-only descriptor, a Bucket Place
-//! SOURCE (`@place.json`, serving or retired) through the §15.3 Replay mount inside `bucket_tool`,
-//! and `group:NAME[@INCARNATION]` through the group's host (`store_served`), which has only
-//! `latest`. `dev[:DIR]` reads the live dev Place and its in-memory dev timeline window.
 use super::{helper_output, pitr::selector, store_process, store_served};
 #[path = "store_export.rs"]
 mod export;
@@ -16,8 +11,6 @@ use std::{
 
 type Error = Box<dyn std::error::Error>;
 
-/// A selector as the three operands the helpers take. For `dev` sources, `version:V` is
-/// accepted as shorthand for `version:0,V`.
 fn operands(text: &str, dev_shorthand: bool) -> Result<[String; 3], Error> {
     if dev_shorthand
         && let Some(value) = text.strip_prefix("version:")
@@ -188,8 +181,6 @@ pub fn run(invocation: Request<O>) -> Result<i32, Error> {
     {
         return Err(misuse());
     }
-    // `--memory` funds, and `--values` widens, the helper's own capture of a directory at latest,
-    // and nothing else.
     if (memory.is_some() || values)
         && (is_dev
             || source.starts_with("group:")
@@ -198,7 +189,6 @@ pub fn run(invocation: Request<O>) -> Result<i32, Error> {
     {
         return Err(misuse());
     }
-    // The operands after the selectors, the same for either helper.
     let mut tail: Vec<String> = Vec::new();
     if verb == "diff" {
         tail.push(collection.unwrap_or_else(|| "-".to_owned()));
@@ -254,7 +244,6 @@ pub fn run(invocation: Request<O>) -> Result<i32, Error> {
         });
     }
     if let Some(written) = source.strip_prefix("group:") {
-        // A served source has no history window and no second boundary.
         if verb == "diff" {
             return Err(misuse());
         }
@@ -299,7 +288,6 @@ pub fn run(invocation: Request<O>) -> Result<i32, Error> {
     let latest = selectors.iter().all(|words| words[0] == "latest");
     if latest && !incremental {
         let dir = open_dir(source)?;
-        // Only the helper's own capture takes these, in this order: `stats --memory BYTES --values`.
         if memory.is_some() || values {
             tail = memory.map_or_else(Vec::new, |bytes| vec!["--memory".to_owned(), bytes]);
             if values {

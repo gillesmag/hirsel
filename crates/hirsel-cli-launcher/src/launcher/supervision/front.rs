@@ -1,7 +1,3 @@
-//! Front attachment (docs/spec/launch.md "Ingress rights"): the selected serving child
-//! of each group, once its Store is accepted, has the Front end of its stream sent to
-//! the ingress Execution with a duplicate of the group's listener. A cutover withdraws
-//! the old generation and attaches the new one only after the ingress has answered.
 use super::super::ingress::{Ingress, Notice, Route};
 use super::super::ready::{Readiness, ReadyEvent};
 use super::super::session::{Child, EdgeRefused, Event, Group, Role};
@@ -11,17 +7,11 @@ use std::io;
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
-/// The launcher's end of a serving child's Front stream.
 pub(super) enum FrontEnd {
-    /// Not a serving child.
     Absent,
-    /// Held until the child is selected with an accepted Store.
     Held(UnixStream),
-    /// Store accepted. The stream and its declared socket count transfer together.
     Accepted(UnixStream, u64),
-    /// Sent to the ingress Execution, which now holds the only host-side copy.
     Sent(u64),
-    /// A live certs child waiting for the next ingress challenge.
     Detached(u64),
 }
 
@@ -34,13 +24,9 @@ struct Accepting {
 #[derive(Default)]
 pub(super) struct Fronts {
     ingress: Option<Ingress>,
-    /// The transfer that accepts on each group's listener.
     accepting: FxHashMap<Group, Accepting>,
-    // Readers have no listener and cannot answer a holder Link.
     readers: FxHashMap<u64, Child>,
-    /// The certificate rows the running ingress last reported refused, for a host's `Hello`.
     refused: Vec<EdgeRefused>,
-    /// Each Link order the ingress has not answered: the caller and its `places` request.
     links: FxHashMap<u64, (Child, u64)>,
 }
 
@@ -54,7 +40,6 @@ impl Child {
     }
 }
 
-// Sought keys do not have a generation until the catalog authorizes Start.
 pub(super) fn wake_mark(group: &str, generation: u64, phase: &'static str) {
     use hirsel_rt_kernel::wake_phases;
     if wake_phases::enabled() {
@@ -70,8 +55,6 @@ pub(super) fn wake_mark(group: &str, generation: u64, phase: &'static str) {
 }
 
 impl Fronts {
-    /// The child whose Front the ingress accepts under `transfer`, unless it is
-    /// withdrawing: the holder a same-host link to that registration reaches.
     pub(super) fn holder(&self, transfer: u64) -> Option<&Child> {
         self.accepting
             .values()
@@ -79,15 +62,12 @@ impl Fronts {
             .map(|a| &a.child)
     }
 
-    /// Order the ingress to answer `caller`'s `0c` request `n` from its directory, the
-    /// Hub having admitted it. None when no ready ingress takes the order.
     pub(super) fn link(&mut self, caller: &Child, n: u64, end: u64, key: &[u8]) -> Option<u64> {
         let ticket = self.ingress.as_mut()?.link(end, key)?;
         self.links.insert(ticket, (caller.clone(), n));
         Some(ticket)
     }
 
-    /// The caller and request a Link order's answer is for, once.
     pub(super) fn unlink(&mut self, ticket: u64) -> Option<(Child, u64)> {
         self.links.remove(&ticket)
     }
@@ -112,7 +92,6 @@ impl Fronts {
 }
 
 impl ChildSupervisor {
-    /// The certificate rows the running ingress holds refused.
     pub(in crate::launcher) fn edge_refused(&self) -> &[EdgeRefused] {
         &self.fronts.refused
     }
@@ -136,7 +115,6 @@ impl ChildSupervisor {
             .is_some_and(|listener| !listener.retiring)
             && self.control.change_front(Input::SelectFront(child, cut))
         {
-            // SelectFront accepted this exact generation synchronously.
             self.attach_selected(&child.group, cut);
         }
     }
@@ -200,7 +178,6 @@ impl ChildSupervisor {
         }
     }
 
-    /// Move the group's Front toward its selected child.
     pub(super) fn sync_front(&mut self, group: &Group) {
         if self
             .listener(group)
@@ -262,8 +239,6 @@ impl ChildSupervisor {
             }
             Err(error) => {
                 eprintln!("hirsel launcher: cannot attach a Front: {error}");
-                // A failed datagram leaves us holding the right. The next ingress
-                // can take it without changing the selected certs child.
                 if !process.reattach_front {
                     self.signal(&wanted, libc::SIGTERM);
                 }
@@ -271,21 +246,18 @@ impl ChildSupervisor {
         }
     }
 
-    /// The host's answer about a key the ingress sought. A lost ingress asks again.
     pub(in crate::launcher) fn found_place(&mut self, key: &str, finding: u64) {
         if let Some(ingress) = &mut self.fronts.ingress {
             ingress.found(key, finding);
         }
     }
 
-    /// Keep the catalog's latest edge routing table and relay it to the ingress.
     pub(in crate::launcher) fn set_edge_routes(&mut self, table: Vec<u8>) {
         if let Some(ingress) = &mut self.fronts.ingress {
             ingress.set_routes(table);
         }
     }
 
-    /// The group stops accepting: its listener retires or closes.
     pub(super) fn withdraw_front(&mut self, group: &Group) {
         if let Some(held) = self.fronts.accepting.get_mut(group)
             && !held.withdrawing
@@ -296,8 +268,6 @@ impl ChildSupervisor {
         }
     }
 
-    /// Withdraw `group`'s Front and stop every live, pending or queued child of `group`
-    /// so retiring or closing never leaves a run alive and unregistered (G-131 v1.3 D-9).
     pub(super) fn withdraw_and_stop(&mut self, group: &Group) {
         self.withdraw_front(group);
         let mut live = Vec::new();
@@ -327,7 +297,6 @@ impl ChildSupervisor {
         }
     }
 
-    /// A serving child ended: its Front group ends with its stream.
     pub(super) fn front_ended(&mut self, child: &Child) {
         if matches!(child.role, Role::Reader(_)) {
             if let Some(process) = self
@@ -413,8 +382,6 @@ impl ChildSupervisor {
         Ok(())
     }
 
-    /// One launcher turn of the ingress Execution. A selected certs child takes a
-    /// new stream. Other children whose only Front stream ended must stop.
     pub(super) fn turn_ingress(
         &mut self,
         poll: &Readiness,
@@ -435,14 +402,12 @@ impl ChildSupervisor {
             _ => true,
         });
         if lost {
-            // A lost ingress answers none of its Link orders: each caller hears Unavailable.
             let tickets: Vec<u64> = self.fronts.links.keys().copied().collect();
             for ticket in tickets {
                 self.place_linked(ticket, &[5], out);
             }
             self.fronts.accepting.clear();
             self.fronts.readers.clear();
-            // A new ingress proves every row again and reports its own refusals.
             if !std::mem::take(&mut self.fronts.refused).is_empty() {
                 out.push(ChildNotice::Event(Event::EdgeRowsRefused(Vec::new())));
             }
@@ -519,8 +484,6 @@ impl ChildSupervisor {
                 continue;
             };
             let held = self.fronts.accepting.remove(&group).expect("found above");
-            // A refused attachment closed both rights, and an ended group closed its
-            // Place stream: the child has no Front left.
             if let Some(reason) = capacity {
                 out.push(ChildNotice::Event(Event::Refused(
                     held.child.clone(),

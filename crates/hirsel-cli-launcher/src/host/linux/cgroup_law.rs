@@ -1,6 +1,3 @@
-/// A lost launcher leaves cgroups as its process inventory. A direct child
-/// exiting normally still owns its descendants until the launcher reaps them.
-// The test uses systemd delegation and the cgroup v2 process inventory.
 #[cfg(target_os = "linux")]
 #[test]
 #[ignore = "requires a delegated cgroup v2 scope"]
@@ -50,14 +47,12 @@ fn cgroup_lifecycle() {
             first.wait_start_reply(&serving(1)),
             Event::Launched(serving(1), Phase::Started)
         );
-        // The workload runs in its group's directory, `STATE/groups/g`.
         let orphan = work.join("state/groups/g/orphan");
         let deadline = Instant::now() + Duration::from_secs(10);
         while !fs::read_to_string(&orphan).is_ok_and(|s| !s.is_empty()) {
             assert!(Instant::now() < deadline);
             first.turn(Duration::from_millis(20)).unwrap();
         }
-        // Model losing the launcher without running its Drop.
         std::process::exit(0);
     }
 
@@ -98,8 +93,6 @@ fn cgroup_lifecycle() {
     assert!(children.is_empty());
     assert!(directories().is_empty());
 
-    // Start a new live child after recovery. Hello and cgroupfs describe the
-    // same live inventory.
     assert!(
         rig.ask(launch(0, Mode::Serving(2, serve(2, None))))
             .contains(&Event::Launched(serving(2), Phase::Started))
@@ -120,7 +113,6 @@ fn cgroup_lifecycle() {
     rig.until(|events| ended(events, &serving(2)));
     fs::remove_file(rig.work().join("orphan")).unwrap();
 
-    // A natural leader exit must kill and reap the left-behind grandchild.
     let work = rig.work();
     let queue = TcpStream::connect(address).unwrap();
     rig.ask(launch(1, Mode::Serving(3, serve(3, None))));
@@ -142,9 +134,6 @@ fn cgroup_lifecycle() {
     assert!(directories().is_empty());
 }
 
-/// A system manager marks delegated system units. A user manager can delegate
-/// the same controllers without setting the marker, so the local gate marks
-/// its own freshly-created test service after checking its exact membership.
 #[cfg(target_os = "linux")]
 #[test]
 #[ignore = "requires systemd delegation with the memory controller"]
@@ -230,8 +219,6 @@ fn workload_exit_counters_survive_group_removal() {
     let root = super::cgroup::delegated(&state).unwrap();
     assert_eq!(membership.file_name().unwrap(), "hirsel-launcher");
     assert_eq!(root.parent(), membership.parent());
-    // With memory enabled in the root's subtree_control, cgroup v2 refuses a
-    // process in the root itself (EBUSY); the service preflight must use a leaf.
     assert!(
         fs::read_to_string(root.join("cgroup.subtree_control"))
             .unwrap()

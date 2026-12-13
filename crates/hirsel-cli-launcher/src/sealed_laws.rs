@@ -251,8 +251,6 @@ fn rights_on_host(host: &Path, state: &Path, phase: &str) {
 fn send_rights(state: &Path) {
     let mut child = hirsel_test_platform::process::command();
     child.env("HIRSEL_TEST_SEALED_RECEIVE", "1");
-    // A non-sealed Secret precedes the sealed one. The index comes from the
-    // admitted recipe, with independent ordinal spaces for Secret and Cred.
     use hirsel_core_ids::launch::GrantKind;
     use hirsel_core_ir::release_recipe::GrantBinding;
     use std::os::{fd::AsRawFd, unix::process::CommandExt};
@@ -294,8 +292,6 @@ fn check_rights(state: &Path, phase: &str) {
     };
     use hirsel_rt_host::secret::rights::receive;
 
-    // The launcher installs the pipe at the designated slot. Startup takes the
-    // owned descriptor; the application cannot reopen a store from the right.
     let designation = std::env::var(hirsel_core_net::secret_rights::SECRET_RIGHTS_ENV).unwrap();
     // SAFETY: getppid has no precondition.
     assert_eq!(
@@ -395,12 +391,10 @@ fn secret_status_manifest_reconciliation() {
         .unwrap()
         .to_owned();
 
-    // Install an edge key and a host-reserved fleet credential; neither should show up as stale.
     let edge_blob = run_ok(&["edge-key", "4", "--recipient", &host_recipient], b"");
     run_ok(&["set", "edge.4", "--encrypted"], edge_blob.as_bytes());
     run_ok(&["set", "fleet_bucket"], FIRST);
 
-    // Prepare both a directory manifest (hirsel.hcfg) and a direct *.hcfg manifest file.
     let recipe = "b".repeat(64);
     let manifest_text = format!(
         r#"pkg_v1.Stack(
@@ -453,7 +447,6 @@ fn secret_status_manifest_reconciliation() {
     let direct_manifest = root.join("deploy.hcfg");
     fs::write(&direct_manifest, &manifest_text).unwrap();
 
-    // 1. Only api_token installed -> api_token present, signing_key missing -> exit 1.
     run_ok(&["set", "api_token"], FIRST);
     let missing_out = invoke(
         &host,
@@ -505,8 +498,6 @@ fn secret_status_manifest_reconciliation() {
     assert_eq!(missing_doc["bindings"][1]["status"], "missing");
     assert_eq!(missing_doc["bindings"][1]["generation"], Value::Null);
 
-    // 2. Install signing_key (and rotate api_token to generation 2) -> all present -> exit 0
-    //    for both directory and direct .hcfg manifest paths.
     run_ok(&["set", "signing_key"], SECOND);
     run_ok(&["rotate", "api_token"], SECOND);
     for target in [
@@ -524,7 +515,6 @@ fn secret_status_manifest_reconciliation() {
         assert_eq!(doc["bindings"][1]["generation"], 1);
     }
 
-    // 3. Extra unused host secret -> reported as stale, exit 0 since all required are present.
     run_ok(&["set", "unused_legacy"], FIRST);
     let stale_text = run_ok(
         &["status", "--manifest", direct_manifest.to_str().unwrap()],
@@ -554,7 +544,6 @@ fn secret_status_manifest_reconciliation() {
     assert_eq!(stale_doc["bindings"][2]["generation"], 1);
     assert_eq!(stale_doc["bindings"][2]["members"], serde_json::json!([]));
 
-    // 4. Works via --context NAME (pinned local operator context) without --state.
     let hirsel_cfg = host.join("hirsel");
     fs::create_dir_all(&hirsel_cfg).unwrap();
     fs::set_permissions(&hirsel_cfg, fs::Permissions::from_mode(0o700)).unwrap();
@@ -607,7 +596,6 @@ fn secret_status_manifest_reconciliation() {
     assert_eq!(ctx_doc["summary"]["present"], 2);
     assert_eq!(ctx_doc["summary"]["stale"], 1);
 
-    // 5. Standalone pkg_v1.Package manifest (direct .hcfg) and missing manifest path.
     let standalone_manifest = root.join("standalone.hcfg");
     fs::write(
         &standalone_manifest,
@@ -641,14 +629,12 @@ fn secret_status_manifest_reconciliation() {
     assert_eq!(solo_doc["summary"]["missing"], 0);
     assert_eq!(solo_doc["summary"]["stale"], 2);
 
-    // 6. Plain `secret status --json` without --manifest reports host seal + installed names/generations.
     let host_json = run_ok(&["status", "--json"], b"");
     let host_env: Value = serde_json::from_str(&host_json).unwrap();
     let host_doc = &host_env["result"];
     assert_eq!(host_doc["recipient"], host_recipient);
     assert_eq!(host_doc["secrets"].as_array().unwrap().len(), 3);
 
-    // 7. Missing manifest path fails cleanly with non-zero exit.
     let bad_manifest = root.join("does-not-exist.hcfg");
     let bad_out = invoke(
         &host,
@@ -658,8 +644,6 @@ fn secret_status_manifest_reconciliation() {
     );
     assert!(!bad_out.status.success());
 
-    // 8. Host config (`state/host.hcfg`, `--settings FILE`, and `identity/dns.hcfg`)
-    //    `Sealed(...)` bindings are reported as `host` rather than `stale`.
     run_ok(&["set", "cloudflare_dns_token"], FIRST);
     run_ok(&["set", "route53_dns_secret"], FIRST);
     run_ok(&["set", "otel_bearer_token"], FIRST);
@@ -741,7 +725,6 @@ fn secret_status_manifest_reconciliation() {
         assert_eq!(by_name["unused_legacy"]["status"], "stale", "{doc}");
     };
 
-    // Via explicit `--settings FILE`.
     let explicit_json = run_ok(
         &[
             "status",
@@ -755,7 +738,6 @@ fn secret_status_manifest_reconciliation() {
     );
     assert_host_bound(&serde_json::from_str::<Value>(&explicit_json).unwrap());
 
-    // Via auto-discovered `state/host.hcfg`.
     fs::write(state.join("host.hcfg"), host_cfg_text).unwrap();
     let auto_json = run_ok(
         &[
@@ -781,7 +763,6 @@ fn secret_status_manifest_reconciliation() {
         "{auto_text}"
     );
 
-    // `--settings` without `--manifest` and `--settings` pointing to a missing file both refuse.
     let no_manifest = invoke(
         &host,
         &state,
@@ -844,7 +825,6 @@ fn store_backup_keys_are_host_reserved_and_generated_without_leaks() {
         .unwrap()
         .to_owned();
 
-    // `hirsel secret set` refuses every `store_backup_*` name (plain and --encrypted).
     for name in [
         "store_backup_checkpoint",
         "store_backup_opener",
@@ -883,10 +863,8 @@ fn store_backup_keys_are_host_reserved_and_generated_without_leaks() {
     assert!(!enc_set.status.success());
     assert!(String::from_utf8_lossy(&enc_set.stderr).contains("HostSealRefused"));
 
-    // Generate both backup custody keys inside `custody/sealed/` under `host`.
     let vault = Vault::staging(&custody, &host);
 
-    // 1. Checkpoint key: 48-byte Ed25519 PKCS#8 v1, returns 32-byte public key only.
     let cp_pub = vault.make_store_backup_checkpoint().unwrap();
     assert_eq!(
         vault.make_store_backup_checkpoint().unwrap_err().kind(),
@@ -912,7 +890,6 @@ fn store_backup_keys_are_host_reserved_and_generated_without_leaks() {
     let cp_on_disk = std::fs::read(custody.join("sealed/values/store_backup_checkpoint")).unwrap();
     assert!(!cp_on_disk.windows(cp_seed.len()).any(|w| w == cp_seed));
 
-    // 2. Opener key: 64-byte ML-KEM-1024 seed, returns 1,568-byte public key only.
     let op1_pub = vault.make_store_backup_opener(1).unwrap();
     assert_eq!(op1_pub.len(), 1568);
     assert_eq!(
@@ -930,8 +907,6 @@ fn store_backup_keys_are_host_reserved_and_generated_without_leaks() {
     let op2_pub = vault.make_store_backup_opener(2).unwrap();
     assert_ne!(op2_pub, op1_pub);
 
-    // 3. Recipes naming any host-reserved `store_backup_*` (or `fleet_control_write`)
-    //    under `kdf` (or any policy) are refused at admission and at start.
     for (kind, source, policy) in [
         (GrantKind::Secret, "sealed:store_backup_opener_1", "kdf"),
         (
@@ -967,7 +942,6 @@ fn store_backup_keys_are_host_reserved_and_generated_without_leaks() {
         );
     }
 
-    // `hirsel secret rotate` also refuses existing `store_backup_*` keys, and status hides them.
     for name in ["store_backup_checkpoint", "store_backup_opener_1"] {
         let rot = invoke(&host, &custody, &["rotate", name], &[0x77; 64]);
         assert!(!rot.status.success(), "rotate {name} was accepted");

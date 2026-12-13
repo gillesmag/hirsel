@@ -1,9 +1,3 @@
-//! The Store desk's served source (RUNNER-SPEC §14.13): `hirsel store rows|inspect|stats
-//! group:NAME[@INCARNATION]`. The `store_desk` helper runs the verb and opens no store. It
-//! writes each `store.desk_frame` request as a record on its stdout; this driver sends it as
-//! `Ask::Desk` on the host's operator socket, selected by `--state DIR` or a context, and
-//! writes the reply frame to the helper's stdin. Every frame of one command names the pin
-//! the first one took, so the command reads one Snapshot.
 use super::{
     context::{Target, selection},
     store_process,
@@ -20,24 +14,17 @@ use std::{
 type Error = Box<dyn std::error::Error>;
 
 const UNAVAILABLE: i32 = 75;
-/// A record of the helper's output for this process's stdout.
 const RECORD_TEXT: u8 = 0;
-/// A record holding one request frame's body.
 const RECORD_ASK: u8 = 1;
-/// A record naming the next export file.
 pub(super) const RECORD_FILE: u8 = 2;
-/// A record carrying a chunk of export file data.
 pub(super) const RECORD_DATA: u8 = 3;
-/// A record holding one request frame's body for a two-boundary diff's base (`from`) snapshot.
 const RECORD_ASK_FROM: u8 = 4;
 
-/// Where the host is: a state directory on this machine, or a pinned context.
 enum Host {
     State(PathBuf),
     Context(Target, u128),
 }
 
-/// Why a frame got no reply: the line to print and the exit status.
 struct Stop(String, i32);
 
 impl Stop {
@@ -83,7 +70,6 @@ impl Host {
     }
 }
 
-/// An empty directory for the helper's Directory slot, which a served verb never reads.
 fn empty_slot() -> io::Result<File> {
     let path = std::env::temp_dir().join(format!("hirsel-desk-{}", std::process::id()));
     fs::DirBuilder::new().mode(0o700).create(&path)?;
@@ -162,8 +148,6 @@ pub(super) fn run_with_output(
     )
 }
 
-/// Runs `argv` (a `served-` verb and its arguments) against a live `hirsel dev` session's
-/// serving Place over its local UID-checked dev desk ingress.
 pub(crate) fn run_dev(
     directory: &str,
     target: crate::launcher::session::DeskTarget,
@@ -240,7 +224,6 @@ fn run_helper(
             }
         }
     }
-    // Ending the helper's stdin ends a verb that still waits for a reply.
     drop(to_helper.take());
     drop(from_helper);
     let status = child.wait()?;

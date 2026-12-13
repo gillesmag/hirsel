@@ -1,9 +1,3 @@
-//! Streamed admission (docs/spec/launch.md "The launcher", "Publish and assemble"): each
-//! attempt runs the code-admission verifier on a worker thread over a socket pair, so the
-//! state loop keeps serving child ends and fences while an upload or an assembly runs.
-//! The verifier, its reservations and the assembly path are those of local admission; only
-//! the byte transport is the session's `AdmitData` chunks. A bounded child publishes
-//! submitted source under the host's caches before admission.
 use super::code_publication;
 use super::objects::Records;
 use super::recovery::{self, Release};
@@ -32,7 +26,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant, SystemTime};
 
-/// The authority `new`'s grants give that `old`'s do not, and the authority they drop.
 pub fn grant_diff(old: Option<&Recipe>, new: &Recipe) -> Grants {
     let (old, new) = (old.map(grant_units).unwrap_or_default(), grant_units(new));
     Grants {
@@ -41,7 +34,6 @@ pub fn grant_diff(old: Option<&Recipe>, new: &Recipe) -> Grants {
     }
 }
 
-/// The Foreign confirmation lines a deploy of `recipe` prints before it runs.
 pub fn deploy_foreign_lines(recipe: &Recipe, root: ContentHash) -> String {
     let mut output = String::new();
     for line in foreign_grant_lines(recipe, root) {
@@ -51,15 +43,12 @@ pub fn deploy_foreign_lines(recipe: &Recipe, root: ContentHash) -> String {
     output
 }
 
-/// How the launcher starts the compiler for submitted source: a `hirsel` command with the
-/// given arguments. The launcher runs its own executable, which is `hirsel`.
 pub type Compiler = Arc<dyn Fn(&[String]) -> io::Result<Command> + Send + Sync>;
 
 fn own_compiler() -> io::Result<Compiler> {
     Ok(compiler_at(std::env::current_exe()?))
 }
 
-/// The compiler at `program`, with the compiler's environment (`crate::child_env`).
 pub(super) fn compiler_at(program: PathBuf) -> Compiler {
     Arc::new(move |args| {
         let mut command = crate::child_env::command(&program, crate::child_env::Kind::Compiler);
@@ -68,8 +57,6 @@ pub(super) fn compiler_at(program: PathBuf) -> Compiler {
     })
 }
 
-/// The admission side of the launcher's stores: the code store with its staging, and the
-/// assembly records the image store shares with launches.
 pub struct Admission {
     pub(super) protected: hirsel_rt_host::os::launcher_paths::LauncherPaths,
     identity: hirsel_core_ids::CompilerIdentity,
@@ -83,8 +70,6 @@ pub struct Admission {
     state: PathBuf,
     limits: AdmissionLimits,
     compiler: Compiler,
-    /// Held from cache lookup or record publication until the worker tells the loop.
-    /// Collection takes the same lock and drains the worker notes before removing records.
     pub(super) publish: Mutex<()>,
 }
 
@@ -108,7 +93,6 @@ impl Admission {
         staging: u64,
         policy: crate::launch_settings::HostPolicy,
     ) -> io::Result<Self> {
-        // Scratch of attempts a lost launcher left behind.
         for scratch in ["assemble", "source"] {
             let dir = state.join(scratch);
             match fs::remove_dir_all(&dir) {
@@ -141,14 +125,12 @@ impl Admission {
         })
     }
 
-    /// This admission, compiling submitted source with `compiler`.
     #[cfg(test)]
     pub(crate) fn compile_with(mut self, compiler: Compiler) -> Self {
         self.compiler = compiler;
         self
     }
 
-    /// Return freed admission and assembly pages to the OS after an attempt.
     fn release_memory(&self) {
         hirsel_core_driver::working_sets::release_unused_pages();
         #[cfg(target_env = "gnu")]
@@ -158,8 +140,6 @@ impl Admission {
         }
     }
 
-    /// Run `action` under the admission store's collection lock, with the code objects
-    /// reserved by admissions in flight.
     pub(super) fn under_collection<R>(
         &self,
         action: impl FnOnce(&dyn Fn(ObjectKey) -> bool) -> R,
@@ -175,7 +155,6 @@ pub(super) enum Note {
         root: Vec<u8>,
         summary: Summary,
         display: String,
-        /// A Hub template's receipt for every pin of its lock.
         hub_evidence: Option<hirsel_pkg::root_evidence::RootEvidence>,
     },
     Assembled {
@@ -193,26 +172,20 @@ pub(super) enum Note {
     Failed(u64, Attempt, Failure),
 }
 
-/// A Hub's image bound and the package roots its class holds.
 pub(super) struct HubSource {
     pub image_bytes: u64,
     pub supplied: Vec<[u8; 32]>,
 }
 
-/// Where the worker's recipe comes from.
 enum Local {
     Publication(ContentHash),
     Tree(Tree, Option<[u8; 32]>, Option<HubSource>),
     Recovered(crate::operator::Recovery),
 }
 pub(super) enum Source {
-    /// The host streams the exchange; the loop holds this end of the pair.
     Attested(ContentHash, Vec<u8>),
-    /// The launcher's own code store sends it.
     Recovered(crate::operator::Recovery),
     Publication(ContentHash),
-    /// The worker publishes this source into the code store, which then sends it. With
-    /// the tree's digest, the law gate runs on it first.
     Tree(Tree, Option<[u8; 32]>, Option<HubSource>),
 }
 
@@ -228,11 +201,8 @@ pub(super) fn fixture_deadline_ms() -> u64 {
     .unwrap()
 }
 
-/// The loop's handle on one admitting attempt. Dropping it cancels the attempt: the worker
-/// sees its exchange end or its `Assemble` channel close, and drops its staging.
 pub(super) struct Worker {
     pub(super) id: u64,
-    /// The loop's end of an attested exchange.
     pub(super) conn: Option<Conn>,
     pub(super) received: u64,
     pub(super) ending: bool,
@@ -243,7 +213,6 @@ pub(super) struct Worker {
     approval: Option<(Group, ContentHash, Approvals)>,
     pub(super) held: bool,
     pub(super) deadline: Instant,
-    /// Set when the loop drops the attempt; a running compile is killed.
     cancel: Arc<AtomicBool>,
 }
 
@@ -258,7 +227,6 @@ impl Drop for Worker {
     }
 }
 
-/// The worker's single Need on the exchange: a u64 count, then that many 33-byte keys.
 #[derive(Default)]
 struct NeedReader {
     left: Option<u64>,
@@ -266,15 +234,11 @@ struct NeedReader {
     done: bool,
 }
 
-/// Keys per `Need` event, well inside one session frame.
 const NEED_BATCH: usize = 1 << 16;
 
-/// The group's directory as the launcher opened it, `None` while the group has none, and its
-/// path for refusals: Exec policy files are read beneath the descriptor, never by the path.
 pub(super) type PolicyDir = (Option<std::os::fd::OwnedFd>, PathBuf);
 
 impl Worker {
-    /// Begin admitting `attempt` on a new worker thread.
     #[expect(clippy::too_many_arguments, reason = "one worker's whole input")]
     pub(super) fn spawn(
         admission: Arc<Admission>,
@@ -321,8 +285,6 @@ impl Worker {
                 let mut green = None;
                 let mut recovered = None;
                 let mut hub = None;
-                // A recovered release keeps its own retained closure; every new
-                // admission answers for the installation before its recipe is read.
                 if !matches!(local, Some((Local::Recovered(_), _)))
                     && let Err(why) =
                         crate::toolchain::check_registered_runtime(approvals.recording)
@@ -349,7 +311,6 @@ impl Worker {
                     }
                     Some((Local::Publication(root), ours)) => Some((root, ours)),
                     Some((Local::Tree(tree, gate, hub_source), ours)) => {
-                        // A Hub's pins are checked by its sealed `View` instead.
                         if hub_source.is_none()
                             && let Err(why) = lock_roots_allowed(&tree, &approvals.packages)
                         {
@@ -451,15 +412,12 @@ impl Worker {
         true
     }
 
-    /// Let the worker assemble; with a code prefix, its answer waits on the publish.
     pub(super) fn assemble(&mut self, prefix: Option<CodePrefix>, describe: bool) {
         if let Some(go) = self.go.take() {
             let _ = go.send(Order::Assemble(prefix, describe));
         }
     }
 
-    /// Move queued input to the worker, close its input after `AdmitEnd`, and read its
-    /// Need; answer the `Need` parts now complete.
     pub(super) fn pump(&mut self) -> Vec<(Vec<ObjectKey>, bool)> {
         let Some(conn) = &mut self.conn else {
             return Vec::new();
@@ -533,7 +491,6 @@ fn failure(error: AdmissionError) -> Failure {
     }
 }
 
-/// A verifier or upload failure inside the exchange, with its wire phase attached.
 fn exchange_failure(error: AdmissionError) -> Failure {
     match failure(error) {
         Failure::Invalid(text) => Failure::Invalid(format!("admission exchange: {text}")),
@@ -570,13 +527,6 @@ pub(crate) use envelope::launcher_envelope;
 pub use envelope::read_envelope;
 pub use envelope::write_envelope;
 
-/// Publish `tree` into the launcher's code store with `hirsel build --emit recipe`, run on
-/// a fresh copy of the tree under the host's compiler store and its package `View`, and
-/// return its recipe root and, for a Hub (`image_bytes`), its checked receipt. The recipe
-/// stays private until the compiler exits successfully and, when `gate` holds the tree's
-/// digest, the law gate is green on the same scratch and view; the green verdict is
-/// returned beside the root. Both children run under `approvals.publish` (or the host
-/// policy's `host.places.publish.*` limits). `None` is a cancelled compile.
 #[expect(
     clippy::type_complexity,
     reason = "the recipe, its gate verdict and a Hub"
@@ -600,7 +550,6 @@ fn publish<'a>(
         return unrun(&"the admission deadline passed");
     }
     let old = approvals.old.as_deref();
-    // The gate's authority check costs no compile, so it comes first.
     if gate.is_some()
         && let Err(denied) = gate::authority(tree)
     {
@@ -630,8 +579,6 @@ fn publish<'a>(
         "--code-store".into(),
         path("code"),
     ];
-    // Source recompiles the group's program under its current recipe allowances.
-    // The verifier and host still check the resulting recipe and group memory.
     if let Some(old) = old {
         let old = match old_recipe(ad, old) {
             Ok(recipe) => recipe,
@@ -646,8 +593,6 @@ fn publish<'a>(
         }
     }
     let package = tree.source_package();
-    // A Hub checks the built recipe against the request even when its grants come
-    // from the manifest.
     if hub.is_none() || !package.as_ref().is_some_and(|p| p.program.is_some()) {
         for grant in &tree.grants {
             args.extend(["--grant".into(), grant.clone()]);
@@ -816,8 +761,6 @@ mod receipt_law;
 mod admission_summary;
 use admission_summary::{old_recipe, summary};
 
-/// The wake pipe's write end: a worker writes one byte after each note; a full pipe
-/// already wakes the loop.
 pub(super) fn waker(write: std::os::fd::OwnedFd) -> io::Result<Arc<File>> {
     use std::os::fd::AsRawFd;
     // SAFETY: fcntl on an owned descriptor.

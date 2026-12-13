@@ -5,16 +5,6 @@ mod pack_host_workspace_law;
 #[path = "packed_prepare_law.rs"]
 mod packed_prepare_law;
 
-/// A stand-in pack host (launch.md "Serving executor"). It answers its first Start with
-/// Started under the child the launcher named, sends the Place's open report on the
-/// lifecycle stream that came with the order, reports a clean end when ordered to stop,
-/// and exits without answering a last Start. It takes one Stage order, which it reports
-/// staged; it saves what the lifecycle stream carried after it staged. It then tests two
-/// head refusals, requiring an abandon after each. It refuses the Publish order that
-/// follows. It refuses a Stage for naming other grants, requires
-/// the head's stop, ends it, and requires the start of the staged release (assembly 2)
-/// under the same child, which it serves until ordered to stop. It fails if the lifecycle
-/// stream carried anything at another time.
 const PACK_HOST: &str = r#"#!/usr/bin/env python3
 import os, socket, struct
 orders = socket.socket(fileno=3)
@@ -78,8 +68,6 @@ while True:
     tell(struct.pack("<I", 3) + child + struct.pack("<Ii", 0, 0))
 "#;
 
-/// Images whose assemblies 0 and 2 have a Place module. Assembly 2 has no executable,
-/// so only the pack host can serve it.
 struct Modules(Scripts);
 
 impl Images for Modules {
@@ -209,15 +197,6 @@ fn packed_preview_passes_input_and_returns_the_helpers_answer() {
     );
 }
 
-/// An assembly with a Place module starts no process: the pack host is ordered to start
-/// it, and its lifecycle stream, stop and end carry the identity of a process child. An
-/// assembly without a module still runs as a process. A child the pack host never
-/// answered for is refused when that host is lost. The Place's head is told of a
-/// replacement only once the pack host has staged it, is not told of a publication the
-/// pack host refused, and a replacement without a Place module is refused unordered. A
-/// candidate the head refuses is abandoned before the next order. A replacement the pack
-/// host refuses for naming other grants is replaced cold: the head is stopped and ends,
-/// and the new release starts packed under the same child.
 #[test]
 fn assembly_with_a_place_module_is_served_by_the_pack_host() {
     let dir = tempfile::tempdir().unwrap();
@@ -403,10 +382,6 @@ fn assembly_with_a_place_module_is_served_by_the_pack_host() {
     ));
 }
 
-/// Stand-in pack host that mirrors `pack_host.rs`: checks that the third right and the last (the
-/// Store) are the group's directory (the same inode as `STATE/groups/g`), exchanges `places.Seed` on the inherited `places` stream *before* sending `Notice::Started`,
-/// then sends a second `places` request after `Started` to prove seamless promotion with zero
-/// double-watch, and finally refuses a second child mid-start to verify clean teardown.
 const SEED_PACK_HOST: &str = r#"#!/usr/bin/env python3
 import os, socket, struct
 orders = socket.socket(fileno=3)
@@ -465,7 +440,6 @@ places.close()
 
 "#;
 
-/// Packed image with a `places` stream (`places.Seed`), plus a dedicated executable image.
 struct SeedModules(Scripts);
 
 impl Images for SeedModules {
@@ -508,10 +482,6 @@ impl Images for SeedModules {
     }
 }
 
-/// A packed child whose group directory does not exist yet has it created and handed to the
-/// pack host as a right with `Order::Start`, completes `places.Seed` before `Notice::Started`
-/// without deadlocking, preserves the live `places` stream across `promote_started`, tears it
-/// down cleanly on `Notice::Refused`, and a process child of the group runs in that directory.
 #[test]
 fn packed_child_gets_its_group_directory_and_serves_seed_before_started() {
     let dir = tempfile::tempdir().unwrap();
@@ -559,7 +529,6 @@ fn packed_child_gets_its_group_directory_and_serves_seed_before_started() {
         work.clone(),
     );
 
-    // 1. Packed child with a missing group directory + places.Seed before Notice::Started.
     rig.launcher
         .handle(launch(0, Mode::Serving(10, serve(0, None))));
     assert!(
@@ -612,7 +581,6 @@ fn packed_child_gets_its_group_directory_and_serves_seed_before_started() {
     rig.until(|e| ended(e, &child1));
     assert!(!group.join("ran-packed-as-process").exists());
 
-    // 2. Packed child refused mid-start cleans up its places watch.
     fs::write(work.join("refuse-start"), []).unwrap();
     rig.launcher
         .handle(launch(0, Mode::Serving(11, serve(0, None))));
@@ -627,11 +595,9 @@ fn packed_child_gets_its_group_directory_and_serves_seed_before_started() {
         ),
         "expected Refused(Spawn(\"seed start refused\")), got {refused:?}"
     );
-    // Stale PlacesAnswered for the refused child must be ignored cleanly.
     rig.launcher
         .handle(Request::PlacesAnswered(child2, 0, b"\x00stale".to_vec()));
 
-    // 3. A dedicated process child of the group runs in the group's directory.
     let dedicated = serving(12);
     let dedicated_workdir = group.clone();
     rig.ask(launch(1, Mode::Serving(12, serve(0, None))));
@@ -652,9 +618,6 @@ fn packed_child_gets_its_group_directory_and_serves_seed_before_started() {
     rig.until(|e| ended(e, &dedicated));
 }
 
-/// A stand-in pack host that starts one child handed its asset tree after its lifecycle
-/// and front streams, then ends it when ordered to stop. It writes `ordered` once it has
-/// read the start order and reports Started only once `go` exists.
 const TREE_PACK_HOST: &str = r#"#!/usr/bin/env python3
 import os, socket, struct, time
 orders = socket.socket(fileno=3)
@@ -681,9 +644,6 @@ tell(struct.pack("<I", 3) + child + struct.pack("<Ii", 0, 0))
 order()
 "#;
 
-/// A packed Place keeps the asset generation it was started with through a collection
-/// no root names while the pack host has not yet reported it Started, and the first
-/// collection after it ends removes that generation.
 #[test]
 fn a_packed_place_keeps_its_asset_generation_while_held() {
     let dir = tempfile::tempdir().unwrap();
@@ -724,7 +684,6 @@ fn a_packed_place_keeps_its_asset_generation_while_held() {
         rig.launcher.turn(Duration::from_millis(20)).unwrap();
     }
 
-    // The staging is no longer fresh after this fence; only the starting Place keeps it.
     assert_eq!(rig.ask(Request::CollectBegin), [Event::Fenced]);
     rig.ask(Request::Collect(vec![]));
     assert!(
@@ -753,12 +712,6 @@ fn a_packed_place_keeps_its_asset_generation_while_held() {
     );
 }
 
-/// The launcher's `STATE/runtime.json` stamp (launch.md "Place directories", 9424 §11.8, §7):
-/// - a second launcher on a `STATE` whose `runtime.json` names a live process with the same
-///   `boot_id` and `start_time_ticks` refuses to start with `STATE is owned by pid N`;
-/// - an old-format or malformed stamp is refused;
-/// - a stamp naming a dead process, a live process with other `start_time_ticks` (recycled PID),
-///   or a different `boot_id` (reboot) is replaced and the launcher starts.
 #[test]
 fn runtime_stamp_fences_live_owner_and_replaces_dead_stamp() {
     use super::runtime_stamp::{RuntimeStamp, STAMP_FILE, live_owner};
@@ -773,7 +726,6 @@ fn runtime_stamp_fences_live_owner_and_replaces_dead_stamp() {
     let stamp_path = canonical.join(STAMP_FILE);
     let endpoint = canonical.join(hirsel_bundled::OPERATOR_SOCKET);
 
-    // Start a live process that does NOT hold launcher.lock so the stamp itself is what fences.
     let mut sleeper = crate::child_env::command("/bin/sleep", crate::child_env::Kind::Helper)
         .arg("30")
         .spawn()
@@ -793,7 +745,6 @@ fn runtime_stamp_fences_live_owner_and_replaces_dead_stamp() {
         canonical_root: canonical.display().to_string(),
     };
 
-    // 1. Live owner with matching boot_id and start_time_ticks refuses startup.
     write_stamp(&live_stamp);
     assert_eq!(live_owner(&state).unwrap(), Some(live_stamp.clone()));
     let err = Launcher::new(&state, Leader, || Ok(images(dir.path(), &[SLEEP])))
@@ -810,7 +761,6 @@ fn runtime_stamp_fences_live_owner_and_replaces_dead_stamp() {
         "refused startup must leave the live owner's stamp intact"
     );
 
-    // 2. Old-format / unknown-field stamp is refused (/wholehog).
     fs::write(
         &stamp_path,
         serde_json::json!({
@@ -840,7 +790,6 @@ fn runtime_stamp_fences_live_owner_and_replaces_dead_stamp() {
         canonical_root: canonical.display().to_string(),
     };
 
-    // 3. Live PID with different start_time_ticks (recycled PID) is read as dead and replaced.
     write_stamp(&RuntimeStamp {
         start_time_ticks: sleeper_ticks.wrapping_add(1).max(1),
         ..live_stamp.clone()
@@ -851,7 +800,6 @@ fn runtime_stamp_fences_live_owner_and_replaces_dead_stamp() {
         assert_eq!(live_owner(&state).unwrap(), Some(expected_self.clone()));
     }
 
-    // 4. Live PID with different boot_id (reboot) is read as dead and replaced.
     write_stamp(&RuntimeStamp {
         boot_id: "00000000-0000-0000-0000-000000000000".into(),
         ..live_stamp.clone()
@@ -862,7 +810,6 @@ fn runtime_stamp_fences_live_owner_and_replaces_dead_stamp() {
         assert_eq!(live_owner(&state).unwrap(), Some(expected_self.clone()));
     }
 
-    // 5. Dead PID with current boot_id and its former ticks is read as dead and replaced.
     let _ = sleeper.kill();
     let _ = sleeper.wait();
     write_stamp(&live_stamp);
@@ -875,8 +822,6 @@ fn runtime_stamp_fences_live_owner_and_replaces_dead_stamp() {
 
 const STDERR_PACK_HOST: &str = include_str!("../testdata/stderr_pack_host.py");
 
-/// A packed child's stderr pipe is drained while starting and running, and its bounded tail is
-/// logged when it ends in failure or is refused at startup, and omitted on a clean exit.
 #[test]
 fn packed_child_stderr_reaches_the_launcher_log_on_failure() {
     let dir = tempfile::tempdir().unwrap();

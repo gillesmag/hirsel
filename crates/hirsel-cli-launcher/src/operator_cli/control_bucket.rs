@@ -1,4 +1,3 @@
-//! The pinned coordinates and StoreId of an external Fleet's control Store.
 use super::{
     bucket::{Coordinates, bucket_access_key},
     fleet_settings::CONTROLLER_SETTINGS,

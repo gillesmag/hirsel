@@ -14,8 +14,6 @@ const LAW: &str =
 const CHILD: &str = "HIRSEL_PACK_HOST_RETIREMENT_LAW";
 const N_PLACE: u64 = 16 << 20;
 
-/// Exercise the binding switch used by PackHost Stage and Publish with the text
-/// and data charge observed on 3904, without linking a whole Place for each budget.
 #[test]
 fn warm_binding_publication_fits_the_default_retirement_budget() {
     const OUTGOING_BYTES: usize = 225_954_368;
@@ -58,7 +56,6 @@ fn warm_binding_publication_fits_the_default_retirement_budget() {
         } else {
             assert!(matches!(staged, Err(hirsel_code::Stop::Capacity)));
             assert_eq!(loader.retired(), 0);
-            // Staging the same image costs zero only while it is still the serving head.
             slot.stage(serving.version(), &first).unwrap();
         }
     }
@@ -122,14 +119,11 @@ fn binding_module(image_bytes: Option<usize>) -> Vec<u8> {
             },
         )
         .unwrap();
-    // The test switches the binding slot without ever calling the zero-filled entry.
     let text_bytes = image_bytes.map_or(4, |bytes| bytes - hirsel_mod::SLOTS - image.data.len());
     image.text.resize(text_bytes, 0);
     image.encode()
 }
 
-/// A separate process owns the native pool and discovers the same prepared
-/// libraries as the compiler that built the starter and its replacement.
 #[test]
 fn packed_retirement_reserves_headroom_before_runner_stage() {
     let install = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -292,7 +286,6 @@ fn build_fixture(install: &Path, work: &Path) {
             .args(["new", "app", "--place"]),
         work,
     );
-    // Hirsel gap: the generated starter lock omits the assets package.
     run(
         Command::new(&compiler)
             .current_dir(work.join("app"))
@@ -344,7 +337,6 @@ fn switch(install: &Path, work: &Path) {
         group: super::super::laws::group(),
         role: Role::Serving(1),
     };
-    // Dev keeps its head resident while the pack host admits a replacement.
     let mut serve = serve_fixture(0, None);
     serve.room = crate::launcher::session::ServingRoom::OwnerPool("apps".into());
     serve.idle = 0;
@@ -517,8 +509,6 @@ fn switch(install: &Path, work: &Path) {
             );
             check_status(&mut ingress, route, 2, &ready.release);
 
-            // Handle 1 is the starter. The abandoned stage takes handle 2, so the
-            // first published replacement has handle 3.
             for (switch, (release, draining)) in [(&next, 1), (&later, 3)].into_iter().enumerate() {
                 let activation = ready.version + switch as u64;
                 let request = |predecessor| HostCommand::Stage {
@@ -532,7 +522,6 @@ fn switch(install: &Path, work: &Path) {
                     max_pause_ms: 10_000,
                 };
                 if switch == 1 {
-                    // Discover the new binding through Runner's stale-predecessor refusal.
                     order(&mut host, runtime, stage(&child, release), &[]);
                     assert_eq!(notice(&mut launcher), Notice::Staged(child.clone()));
                     send(&mut head, request(predecessor));
@@ -572,7 +561,6 @@ fn switch(install: &Path, work: &Path) {
                     check_status(&mut other_ingress, other_route, 2, &other_ready.release);
                 }
 
-                // Until Published reaches Runner it still owns the old generation.
                 order(&mut host, runtime, stage(&child, release), &[]);
                 assert_eq!(
                     notice(&mut launcher),
@@ -599,7 +587,6 @@ fn switch(install: &Path, work: &Path) {
                     );
                     std::thread::sleep(Duration::from_millis(5));
                 }
-                // The next order visits each Place before it runs, even without a candidate.
                 order(&mut host, runtime, Order::Abandon(child.clone()), &[]);
                 let held = &host.places[&child];
                 assert!(

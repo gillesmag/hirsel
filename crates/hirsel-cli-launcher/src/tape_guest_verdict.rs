@@ -1,4 +1,3 @@
-//! Decode the recording runtime's verdict lines in their specified unit order.
 use hirsel_cli_args::ReplayExport;
 use hirsel_cli_output::{Envelope, Failure};
 use serde_json::{Value, json};

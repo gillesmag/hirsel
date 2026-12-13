@@ -1,7 +1,3 @@
-//! The code publisher: on a host with a code prefix, the helper `code_publish` puts an
-//! assembled release's closure at the prefix, and the launcher answers the assembly only
-//! after it exits 0 (launch.md "Durable publication"). It holds the seat's bucket rights,
-//! the job on standard input, and the code store read-only at descriptor 8.
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, Write};
@@ -22,11 +18,8 @@ use super::{Images, Launcher, above_launch_slots, spawn, wait_pid};
 use hirsel_core_driver::AssemblyRecord;
 use hirsel_core_driver::code_store::CodeStore;
 
-/// The most of the helper's reason a `CodeMissing` carries.
 const WHY_BYTES: u64 = 4096;
 
-/// An assembled release's publish to the Fleet's code prefix: the seat, the recipe R, the
-/// `code_publish` job or why it could not be built, and the attempt's deadline.
 pub(super) struct Publish {
     seat: Seat,
     recipe: Vec<u8>,
@@ -34,7 +27,6 @@ pub(super) struct Publish {
     deadline: Instant,
 }
 
-/// With a code prefix, the publish of `record`'s closure that its answer waits on.
 pub(super) fn publication(
     records: &Records,
     code: &CodeStore,
@@ -63,14 +55,11 @@ pub(super) fn publication(
 }
 
 impl<I: Images> Launcher<I> {
-    /// Apply the workers' notes; an assembled record is its attempt's reservation.
     pub(super) fn notes(&mut self) {
         let events = self.apply_admission_notes();
         self.session.extend(events);
     }
 
-    /// The workers' answers. One held for the code prefix waits on its publish; a publish
-    /// that cannot start answers `CodeMissing` now and ends the attempt's reservation.
     pub(super) fn apply_admission_notes(&mut self) -> Vec<Event> {
         let Some(admitting) = &mut self.admitting else {
             return Vec::new();
@@ -99,7 +88,6 @@ impl<I: Images> Launcher<I> {
         events
     }
 
-    /// The answers of the publishes that ended.
     pub(super) fn turn_publications(&mut self, events: &[ReadyEvent]) {
         let (answers, failed) = self.publications.turn(events);
         for attempt in failed {
@@ -126,13 +114,11 @@ impl Running {
     }
 }
 
-/// The publishes in flight, by attempt.
 pub(super) struct Publications {
     state: PathBuf,
     running: BTreeMap<Attempt, Running>,
 }
 
-/// The publish of attempt `a` failed: its `CodeMissing` answer.
 fn missing(a: Attempt, recipe: Vec<u8>, why: String) -> Event {
     Event::AdmissionFailed(a, Failure::CodeMissing(recipe, why))
 }
@@ -145,8 +131,6 @@ impl Publications {
         }
     }
 
-    /// Publish `publish`'s closure for `attempt` and hold its answer `held` until the helper
-    /// exits. `Err` is the attempt's `CodeMissing` answer now.
     pub(super) fn start(
         &mut self,
         poll: &Readiness,
@@ -200,7 +184,6 @@ impl Publications {
         })
     }
 
-    /// Until the first publish deadline.
     pub(super) fn timeout(&self) -> Option<Duration> {
         let now = Instant::now();
         self.running
@@ -209,8 +192,6 @@ impl Publications {
             .min()
     }
 
-    /// The answers of the publishes that ended: each held answer after exit 0, otherwise
-    /// `CodeMissing`, whose attempt's reservation the loop releases (the second list).
     pub(super) fn turn(&mut self, events: &[ReadyEvent]) -> (Vec<Event>, Vec<Attempt>) {
         let now = Instant::now();
         let mut ended = Vec::new();
@@ -264,14 +245,12 @@ impl Publications {
         (answers, failed)
     }
 
-    /// End `attempt`'s publish without an answer: the Catalog released it.
     pub(super) fn cancel(&mut self, attempt: Attempt) {
         if let Some(job) = self.running.remove(&attempt) {
             job.kill();
         }
     }
 
-    /// End every publish: a new session ends the old one's attempts.
     pub(super) fn clear(&mut self) {
         for job in std::mem::take(&mut self.running).into_values() {
             job.kill();
@@ -279,7 +258,6 @@ impl Publications {
     }
 }
 
-/// What the helper printed as its reason, if anything.
 fn reason(out: &mut File) -> Option<String> {
     let mut bytes = Vec::new();
     out.rewind().ok()?;

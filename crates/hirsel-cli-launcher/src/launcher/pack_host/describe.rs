@@ -1,4 +1,3 @@
-//! One-shot, grant-free Describe and Preview for a Packed Place.
 use super::*;
 use std::io::{Read, Write};
 
@@ -173,8 +172,6 @@ fn inspect_packed_inner(
         .map_err(|error| error.to_string().into())
 }
 
-// The verified dedicated executable can contain native imports. Evaluate the
-// checked Serve entry without grants, without loading or running that executable.
 fn inspect_executable(
     compiler: hirsel_core_ids::CompilerIdentity,
     code: &std::path::Path,

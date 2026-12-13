@@ -1,11 +1,9 @@
-//! Bind typed CLI assignments at the same boundaries as manifest settings.
 use std::time::{Duration, Instant};
 
 pub use hirsel_config_schema::launch::*;
 
 const REGISTRY_HOST_SETTINGS: &str = "--hirsel-registry-host-settings=";
 
-/// Consume the cache settings shared by the single-box and package launchers.
 pub fn require_loopback_cache_off(
     settings: &mut Assignments,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -22,7 +20,6 @@ pub fn require_loopback_cache_off(
     )
 }
 
-/// Read the discovery process's host settings before launching its image.
 pub fn registry_readiness_arguments(
     mut arguments: Vec<String>,
 ) -> Result<Vec<String>, Box<dyn std::error::Error>> {
@@ -75,7 +72,6 @@ pub fn duration(field: Number, value: u64) -> Result<Duration, String> {
         .ok_or_else(|| format!("{}: deadline does not fit this host's clock", field.key))
 }
 
-/// Fill omitted source settings using the group's approved recipe.
 pub fn forward_approved(
     package: &std::path::Path,
     approved: &hirsel_core_ir::release_recipe::Launch,
@@ -121,24 +117,19 @@ pub struct HostPolicy {
     pub publication_grace: u64,
     pub place_key_bytes: u64,
     pub place_seed_bytes: u64,
-    /// How many edge KEK generations `host.edge.kek` lists.
     pub edge_keks: u64,
     pub place_publish_cpu_seconds: u64,
     pub place_publish_memory_bytes: u64,
     pub place_publish_wall_ms: u64,
     pub place_publish_slots: u64,
     pub place_image_bytes: u64,
-    /// `host.places.pack_processes`: the pack host processes the launcher may hold at once.
     pub place_pack_processes: u64,
-    /// `host.places.workspace.*`, the pool each pack host keeps for its Places' phases.
     pub place_workspace: crate::launcher::pack_host::WorkspaceSettings,
     pub fleet_background: u64,
     pub dedicated_total: u32,
     pub retired_code_bytes: u64,
 }
 
-/// `host.edge` as the launcher holds it: the sources it reads at every start of the
-/// `certs@1` host (launch.md "Secret rights").
 pub type Edge = hirsel_config_schema::host_v1::EdgeSettings;
 pub type CertSettings = hirsel_config_schema::host_v1::CertSettings;
 
@@ -160,8 +151,6 @@ pub(crate) fn edge_kek_rights(
         .collect()
 }
 
-/// Typed refusal for a configured DNS-01 provider credential that is missing,
-/// unreadable, empty, or malformed. Never carries raw secret material.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum DnsCredentialFailure {
     MissingEnv(String),
@@ -228,8 +217,6 @@ impl std::fmt::Display for DnsCredentialError {
 
 impl std::error::Error for DnsCredentialError {}
 
-/// The secret rights and the provider words of one `certs@1` start. An unreadable KEK
-/// source or a missing, unreadable, or malformed DNS credential refuses the start.
 pub(crate) fn edge_start(
     edge: &Edge,
     certs: Option<&CertSettings>,
@@ -387,7 +374,6 @@ fn resolve_dns_credential_inner(
             DnsCredentialFailure::Malformed("contains non-ASCII bytes"),
         ));
     }
-    // A Route 53 key rides in a credential document whose members hold no escape.
     if matches!(provider, DnsProviderSpec::Route53 { .. })
         && material.iter().any(|&b| b == b'"' || b == b'\\')
     {
@@ -399,7 +385,6 @@ fn resolve_dns_credential_inner(
     Ok(material)
 }
 
-/// Why a Route 53 access key id cannot be a member of a credential document, if it cannot.
 fn access_key_id_fault(id: &str) -> Option<&'static str> {
     if id.is_empty() {
         Some("empty access key id")
@@ -468,8 +453,6 @@ fn dns_right(
             policy: "tls_send(api.cloudflare.com)".into(),
             material,
         },
-        // The whole key pair is one Cred right: no argument holds the key id. The key is
-        // static: no session token, and it never expires.
         DnsProviderSpec::Route53 { access_key_id, .. } => SecretRight {
             label: label(EDGE_DNS_CRED, number),
             policy: "kdf".into(),
@@ -514,8 +497,6 @@ fn encode_dns_grant(
     }
 }
 
-/// Bind the optional steering file before starting the controller. Only the public
-/// configuration is appended to its arguments, as one argument that is empty without a file.
 pub(crate) fn fleet_dns(
     state: &std::path::Path,
     command: &mut std::process::Command,

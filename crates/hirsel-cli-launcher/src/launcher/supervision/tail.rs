@@ -1,13 +1,9 @@
-//! Non-consuming bounded telemetry tail dispatch for dedicated and packed serving children.
 use super::ChildSupervisor;
 use crate::launcher::pack_host::Order;
 use crate::launcher::session::{Child, Event, Role, TailOutcome};
 use crate::launcher::spawn::ChildTelemetry;
 
 impl ChildSupervisor {
-    /// Poll bounded live telemetry records for `child`. Dedicated children are read
-    /// synchronously from their shared-memory region; packed children forward an
-    /// `Order::Tail` to their owning pack host and answer asynchronously via `Notice::Tailed`.
     pub(in crate::launcher) fn tail_telemetry(
         &mut self,
         conn: u64,
@@ -43,7 +39,6 @@ impl ChildSupervisor {
             };
             return Some(Event::TelemetryTailed(conn, outcome));
         }
-        // Packed serving child: dispatch to the owning pack host.
         for pack in self.named_packs.values_mut() {
             if pack.serving.contains(&child) {
                 pack.tailing.push((conn, child.clone()));

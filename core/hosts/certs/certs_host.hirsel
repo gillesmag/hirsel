@@ -1,18 +1,11 @@
-// The host of certs@1 (docs/spec/certs.md, CERT-9): the entry the catalog host starts as
-// the group's serving child. It takes the edge KEK generations and the DNS credentials
-// as the launcher's secret rights, and supervises the carrier beside the Place.
-/// How long one exchange with the CA or a DNS provider may take.
 const WAIT_MS: u64 = 30000u64
 
-/// The TTL of every challenge record.
 const TTL: u32 = 60u32
 
-/// The wait between two reads of a Route 53 change's status.
 const POLL_MS: u64 = 2000u64
 
 const EXCHANGES: u64 = 4u64
 
-// The carrier's task holds its lanes; each lane funds itself from this.
 const CARRIER_BYTES: u64 = 33554432u64
 
 type Carry: send {
@@ -24,7 +17,6 @@ type Carry: send {
     ended: Sender[()]
 }
 
-// The carrier ending stops the Place, so the entry ends and the host starts it again.
 fn carry(take c: Carry) waits {
     let Carry(
         line: take line,
@@ -120,8 +112,6 @@ fn launch_config(a: Args) -> Result[(certs.Config, List[runner.DnsGrantSpec]), E
     Ok((take config, take found))
 }
 
-// A Cloudflare entry takes its token from the secret rights; a Route 53 entry takes its
-// key pair from `resolve_r53`, by the entry's label.
 fn grants_of(
     take specs: List[runner.DnsGrantSpec],
     rights: List[runner.SecretRight],
@@ -179,8 +169,6 @@ fn grants_of(
     Ok(take grants)
 }
 
-// Describe answers here, then the launches that only work on the store. The host serves
-// through `serve`.
 pub fn main(
     n: Net,
     directory: Dir,
@@ -355,7 +343,6 @@ fn serve(
     )
 }
 
-// The serving mints, over the carrier's exchanges and the launch's DNS credentials.
 fn serving_config(
     take made: runner.PlaceSetup[certs.Grants, certs.Tables, ()],
     c: Clock,
@@ -370,8 +357,6 @@ fn serving_config(
 ] waits {
     let rights = runner.secret_rights()
     let (take config, take specs) = launch_config(a) ?=> Usage
-    // A Route 53 key pair is a credential right; the credentials are static, so one
-    // fetch at start holds for the serving.
     let resolve_r53 = scoped fn(label: u64) -> Option[std.cred.Credentials] waits {
         let cred = runner.dns_cred(label)?
         let until = std.clock.deadline_after_ms(host.mono_ns(c), 5000u64)

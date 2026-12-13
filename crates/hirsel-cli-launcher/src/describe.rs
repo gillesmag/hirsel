@@ -1,4 +1,3 @@
-//! Bounded describe and preview child requests.
 use std::{
     fmt,
     io::{self, Read},
@@ -63,9 +62,6 @@ impl Drop for Running {
     }
 }
 
-/// Capture one Describe value, or the status-2 error codec. No output files are
-/// written. Captured stdout is bounded by n_place or the fixed capacity error. The deadline covers the
-/// complete child lifetime, including a full pipe and exit after stdout closes.
 pub(crate) fn describe_child(
     executable: &Path,
     n_place: u64,
@@ -89,8 +85,6 @@ pub fn describe_child_at(
                 "packed Place module has no sibling launcher code store",
             )
         };
-        // A retained module sits at `<state>/objects/modules/<assembly>`; its
-        // assembly record names the recipe length the launcher admitted.
         let objects = abs.parent().and_then(Path::parent).ok_or_else(sibling)?;
         let code = objects
             .parent()
@@ -202,7 +196,6 @@ fn child(
     } else {
         ("--hirsel-describe", Stdio::null())
     };
-    // Describe and preview bind no grant, so an `Env` grant gives the child nothing here.
     let mut command = crate::child_env::command(
         std::path::absolute(executable)?,
         crate::child_env::Kind::Inspection,

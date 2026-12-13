@@ -12,8 +12,6 @@ const MIN_INTERVAL_MS: u64 = 60_000;
 const MAX_MEMORY_BYTES: u64 = 65_536;
 const MIN_MEMORY_BYTES: u64 = 8_192;
 
-/// The fixed-width Runner lifecycle diagnostic. The host retains only counters
-/// between emissions, including when many packed Places share the launcher.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Sample {
     pub(super) deadline_miss: bool,

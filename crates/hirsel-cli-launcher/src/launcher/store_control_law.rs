@@ -89,8 +89,6 @@ cat aborted
             core_allowances: None,
         })
     };
-    // Only assembly 0 is available. The control start must work even when the
-    // launcher cannot resolve OLD, and must never start it when it is available.
     for assembly in [0, 255] {
         assert_eq!(
             rig.ask(controlling(assembly)),
@@ -102,7 +100,6 @@ cat aborted
                 .any(|e| matches!(e, Event::Placed(c, HostReply::Opened(_)) if c == &control))
         });
         let input = fs::read_to_string(work.join("control-input")).unwrap();
-        // Two Some(byte-list) fields in candidate-then-installed order, then opening_generation.
         assert!(input.ends_with(&format!(
             "0100000020000000{}0100000020000000{}{}",
             "22".repeat(32),
@@ -145,10 +142,6 @@ cat aborted
     rig.until(|events| ended(events, &serving(2)));
 }
 
-/// Seated Store-control and Install launches (9424 §3.2, §3.3, §7): a Store-control launch
-/// (and an Install launch) with `place` and `seat` receives the seat rights on its rights
-/// descriptor and `STATE/places/<P>/<I>/` as its working directory, and no group directory
-/// is created under `STATE/groups/`.
 #[test]
 fn seated_store_control_and_install_receive_seat_rights_and_place_dir() {
     use hirsel_core_net::secret_rights::{
@@ -271,7 +264,6 @@ fn seated_store_control_and_install_receive_seat_rights_and_place_dir() {
     assert_eq!(find(SEAT_CRED), Some(b"sealed:fleet_bucket".as_slice()));
     assert_eq!(find(SEAT_CRED_MATERIAL), Some(cred.as_slice()));
 
-    // Also verify Mode::Install receives seat rights and Place dir with no group dir created.
     let inst_cwd = out_dir.join("inst-cwd");
     let inst_rights = out_dir.join("inst-rights");
     fs::write(

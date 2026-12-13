@@ -1,5 +1,3 @@
-//! A removal helper owns only the authorized seat descriptor and its Bucket client.
-//! The catalog resends the durable permit after a failed helper or launcher restart.
 use crate::launcher::spawn::layout::Eraser;
 use hirsel_core_net::secret_rights::{
     FLEET_SEAT, MAX_ERASE_JOB_BYTES, SEAT_ERASE_JOB, SecretRight, label,
@@ -48,7 +46,6 @@ pub(super) struct Erasures {
     failures: super::seat::BucketLog,
 }
 
-/// The eraser `program`'s command: a helper's environment and its `services`.
 pub(super) fn command(program: &Path, services: &hirsel_launch::Services) -> io::Result<Command> {
     let mut command = crate::child_env::helper_command(program);
     services.designate(&mut command)?;
@@ -251,8 +248,6 @@ mod tests {
         out
     }
 
-    /// bug: Erasures keys running jobs only by Place and drops a reassigned or newer designation while the old helper runs, or emits SeatStoreDeleted for a superseded helper; or fails to retry after a non-zero exit.
-    /// oracle: 9267 SLICES §3. A newer designation for the same Place replaces the running helper, drops its stale completion, delivers the exact new job bytes on the secret-rights pipe, and emits SeatStoreDeleted only for the new job. A failed helper emits nothing and permits a retry that completes with the matching claim.
     #[test]
     fn seat_erasure_reassignment_drops_stale_completion_and_retries_failed_exit() {
         let dir = tempfile::tempdir().unwrap();
@@ -305,20 +300,17 @@ sys.exit(0)
         let mut erasures = Erasures::new(&state);
         let seat = test_seat("fleet/place/2/");
 
-        // 1. Start designation 1 (slow/stalled) then resend it (deduped) then supersede with designation 2.
         erasures
             .start_program(&poll, 2, 8, &seat, vec![0x01, 0x01], Some(&creds), &helper)
             .unwrap();
         erasures
             .start_program(&poll, 2, 8, &seat, vec![0x01, 0x01], Some(&creds), &helper)
             .unwrap();
-        // Let secrets pipe flush to job 1 so it is running.
         let _ = drive_until(&poll, &mut erasures, Duration::from_secs(5), |_, _| {
             fs::read_to_string(&log)
                 .map(|s| s.lines().any(|l| l == "0101"))
                 .unwrap_or(false)
         });
-        // Reassign / advance to designation 2 while designation 1 is still running.
         erasures
             .start_program(&poll, 2, 8, &seat, vec![0x02, 0x02], Some(&creds), &helper)
             .unwrap();
@@ -337,7 +329,6 @@ sys.exit(0)
             .collect();
         assert_eq!(ran, vec!["0101", "0202"]);
 
-        // 2. Failed exit emits no SeatStoreDeleted and allows immediate retry.
         erasures
             .start_program(&poll, 2, 8, &seat, vec![0x03, 0x03], Some(&creds), &helper)
             .unwrap();

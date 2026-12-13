@@ -1,4 +1,3 @@
-//! Evidence captured under the Store lock before Runner starts serving.
 use super::session::{HostCommand, PlaceReady};
 use hirsel_sdk::Reader;
 
@@ -28,7 +27,7 @@ impl CurrentStore {
             1 => Some(r.word()?),
             _ => return Err("invalid Store registration allowance".into()),
         };
-        let _ = r.bytes()?; // Prepared release witness.
+        let _ = r.bytes()?;
         if r.byte()? > 1 {
             return Err("invalid store witness".into());
         }
@@ -55,7 +54,6 @@ impl CurrentStore {
 }
 
 impl PlaceReady {
-    /// Both supervisors require their caller's proof before issuing the Runner acknowledgement.
     pub(super) fn accept_with(
         &self,
         validate: impl FnOnce(&PlaceReady) -> Result<(), Error>,
@@ -109,8 +107,6 @@ impl PlaceReady {
     }
 }
 
-/// The production launch supplies the selected activation, Store and admitted allowance.
-/// The catalog verifies its durable binding before acknowledging this single open.
 pub(super) struct ServingOpen {
     pub version: Option<u64>,
     pub store: Option<StoreId>,

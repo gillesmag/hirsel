@@ -1,4 +1,3 @@
-//! Preserve only issuer-authorized holder exports across launcher restarts.
 use super::fork_job::{private_child, publish_synced_at};
 use super::session::{Child, Group, Reader, Wire, Writer, malformed};
 use crate::host::spawn::open_beneath;
@@ -81,7 +80,6 @@ fn adopt(state: &Path, job: &File, group: &Group, attempt: &[u8; 16]) -> io::Res
     let name = format!("backup-fork-{}", hirsel_core_ids::hex::encode(attempt));
     let export = File::from(open_beneath(holder.as_fd(), &name)?);
     let swap = private_child(job, "capture-swap")?;
-    // The marker is exposed in holder scratch. It must not alias any receipt or scope data.
     let anchor = File::from(rustix::fs::openat(
         job,
         "swap-anchor",
@@ -137,8 +135,6 @@ pub(super) fn group_scratch(g: &Group) -> String {
     )
 }
 
-// With no helper outstanding the Catalog can redeliver the capture command after
-// losing the launcher's reply. Bind the issuer before sending it to the holder.
 pub(super) fn begin(
     state: &Path,
     child: &Child,
@@ -233,8 +229,6 @@ pub(super) fn may_reap(root: &File, source: &Child, expected: (u64, u64)) -> io:
     Ok(claim_in(root)?.is_none_or(|claim| &claim.child == source && claim.expected == expected))
 }
 
-// The startup state lock and lifecycle recovery have fenced old serving children.
-// Keep only names tied to synced capture commands. A symlink never qualifies.
 pub(super) fn reset_scratch(state: &Path) -> io::Result<()> {
     let mut keep: BTreeMap<OsString, BTreeSet<OsString>> = BTreeMap::new();
     let state = File::open(state)?;

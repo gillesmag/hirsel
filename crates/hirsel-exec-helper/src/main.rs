@@ -1,11 +1,5 @@
-//! `hirsel-exec-helper`: the process that supervises an embedded launch's
-//! Exec children (EMB-3 "Exec in an embedded launch"). The embedded runtime
-//! starts it with its socket as descriptor 3; it runs the same Supervisor a
-//! standalone run does.
-//!
-//! It installs no `hirsel_guard`: the guard's data limit would be inherited
-//! by every child, and a child must start as a standalone run's would
-//! (EXEC-3). Nor does it run std's `main`, which would ignore `SIGPIPE`.
+//! No `hirsel_guard` (its data limit would be inherited by children) and no
+//! std `main` (which ignores `SIGPIPE`).
 #![no_main]
 
 // The host adapters reach the runtime through its link contracts.

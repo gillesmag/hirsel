@@ -1,11 +1,7 @@
-//! A child's standard error: drained while it runs, and logged when it ends in
-//! failure.
 use super::{Child, ChildSupervisor, Status};
 use crate::launcher::stderr_tail::StderrTail;
 
 impl ChildSupervisor {
-    /// Keep what a child wrote to its standard error. A closed pipe is no
-    /// longer watched.
     pub(super) fn drain_stderr(&mut self, child: &Child) {
         let tail = super::packed::starting_in(&mut self.named_packs, child)
             .and_then(|prepared| prepared.stderr.as_mut())
@@ -23,8 +19,6 @@ impl ChildSupervisor {
         }
     }
 
-    /// Read the rest of an ended child's standard error and, if it failed,
-    /// log what it wrote, as the launcher logs every other child failure.
     pub(super) fn end_stderr(&mut self, child: &Child, tail: Option<StderrTail>, status: Status) {
         let Some(mut tail) = tail else { return };
         if let Some(token) = tail.token() {

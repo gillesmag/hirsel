@@ -1,7 +1,3 @@
-//! The operator wire on `STATE/operator.sock` (launch.md "The operator socket"), as the CLI
-//! speaks it. The build derives the types and codecs from the declarations in
-//! `core/programs/platform/operator.hirsel` and `core/programs/runner/edge-policy-schema.hirsel`.
-//! One connection carries one exchange.
 use crate::launcher::session::{
     Attempt, Grants, Group, Reader, Wire, Writer, get_object_key, malformed, put_object_key,
 };
@@ -130,11 +126,8 @@ impl TryFrom<Input> for BeginInput {
     }
 }
 
-/// The largest frame either side accepts.
 pub const MAX_FRAME: usize = 16 << 20;
 
-/// Refuse `object` when its frame body of `bytes` exceeds `MAX_FRAME`. No retry can send
-/// it, so the error's kind is `FileTooLarge`, which the operator CLI reports as permanent.
 pub fn fits_frame(object: &str, bytes: usize) -> io::Result<()> {
     if bytes <= MAX_FRAME {
         return Ok(());
@@ -145,7 +138,6 @@ pub fn fits_frame(object: &str, bytes: usize) -> io::Result<()> {
     ))
 }
 
-/// The fate of a held run (RUNNER-SPEC §14.6, `runner.fate.HeldFate`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HeldFate {
     Release,
@@ -174,8 +166,6 @@ impl HeldFate {
     }
 }
 
-/// A deploy's fates, Begin's `held` (`places.Fates`): `all`, and `entries` sorted by
-/// path with no path repeated.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Fates {
     pub all: Option<HeldFate>,
@@ -202,8 +192,6 @@ impl Wire for Fates {
     }
 }
 
-/// What holds a held group (`runner.fate.HeldBy`): a cut run, or a `Revision` or `Request`
-/// hold, with whether the row's stamp equals NEW's identity digest.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HeldBy {
     Cut,
@@ -211,10 +199,6 @@ pub enum HeldBy {
     Request(bool),
 }
 
-/// One group of pending triggers in the prepare child's report (`runner.TriggerScanRow`):
-/// class tag (0 cancelling, 1 held, 2 gone, 3 changed, 4 unchanged), kind tag (0 compute,
-/// 1 transact, 2 query, 3 granted), path, schema, the hold and fate of a held group, count
-/// and earliest due time.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TriggerLine {
     pub class: u32,
@@ -227,8 +211,6 @@ pub struct TriggerLine {
     pub earliest_due: u64,
 }
 
-/// The prepare child's trigger report (`runner.TriggerReport`): its groups, and each held
-/// entry path that names no pending run and no entry OLD or NEW registers.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TriggerReport {
     pub rows: Vec<TriggerLine>,
@@ -301,14 +283,11 @@ impl Wire for TriggerReport {
 }
 
 impl Decision {
-    /// Whether the decision shows a held group or an unmatched path, which its Decide fates.
     pub(crate) fn shows_held(&self) -> bool {
         !self.triggers.unmatched.is_empty() || self.triggers.rows.iter().any(|t| t.class == 1)
     }
 }
 
-/// One key a `Need` asks for (`launcher.Wanted`): an object the launcher's verifier lacks,
-/// or a source blob, by SHA-256, the group's blob set lacks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Needed {
     Object(ObjectKey),
@@ -364,7 +343,6 @@ impl Wire for Vec<Needed> {
     }
 }
 
-/// One operator connection.
 pub struct Connection {
     pub(crate) peer_evidence: Option<hirsel_tls::PeerEvidence>,
     reply_bytes: u64,
@@ -373,13 +351,11 @@ pub struct Connection {
     relay: Option<Arc<ClientRelay>>,
 }
 
-/// The operator UID: this process's effective UID.
 pub fn operator_uid() -> u32 {
     // SAFETY: geteuid has no preconditions.
     unsafe { libc::geteuid() }
 }
 
-/// Resolve a Unix UID to a printable, whitespace-free passwd username if one exists.
 pub(crate) fn uid_name(uid: u32) -> Option<String> {
     let mut pwd = std::mem::MaybeUninit::<libc::passwd>::uninit();
     let mut buf = vec![0u8; 4096];
@@ -417,8 +393,6 @@ pub(crate) fn uid_name(uid: u32) -> Option<String> {
     Some(name)
 }
 
-/// Actionable command-prefix hint when the invoking UID differs from the owner of
-/// host state, sealing keys, or operator sockets (notably when running as `root`).
 pub(crate) fn service_user_hint(
     current_uid: u32,
     owner_uid: u32,
@@ -443,8 +417,6 @@ pub(crate) fn service_user_hint(
     ))
 }
 
-/// Return the installed service's `XDG_CONFIG_HOME` when `state` is the installed
-/// service state directory or when the installed credentials directory belongs to `owner_uid`.
 pub(crate) fn installed_config_hint(state: &Path, owner_uid: u32) -> Option<&'static Path> {
     let installed_state = Path::new(crate::launcher::up::STATE);
     if state == installed_state
@@ -498,8 +470,6 @@ pub(crate) fn check_state_for_uid(state: &Path, uid: u32) -> io::Result<()> {
     Ok(())
 }
 
-/// Connect to `state/operator.sock`. The state directory must be the operator's own and
-/// private, and the listener must run as the operator.
 pub fn connect(state: &Path) -> io::Result<Connection> {
     check_state(state)?;
     let stream = crate::host::connect_socket(state, hirsel_bundled::OPERATOR_SOCKET)?;
@@ -602,7 +572,6 @@ impl Connection {
         Ok(())
     }
 
-    /// The next answer, reassembled from its `Part`s; None at a clean end between frames.
     pub fn recv(&mut self) -> io::Result<Option<Answer>> {
         let Some(first) = self.frame()? else {
             return Ok(None);

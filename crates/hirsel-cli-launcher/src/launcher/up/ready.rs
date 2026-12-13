@@ -1,5 +1,3 @@
-//! Wait for the installed system service's catalog and Fleet controller,
-//! failing immediately if the service's `$MAINPID` exits early.
 use super::{Error, FLEET_CONTROL_UNIT, HOST_UNIT, READY_POLL_INTERVAL, STATE, validate_abs_dir};
 use crate::host::{ProcessLiveness, inspect_process};
 use std::io;
@@ -172,9 +170,6 @@ pub(super) fn ready_loop(
     }
 }
 
-/// ExecStartPost runs as the service UID. A completed start has answers from
-/// the stores served by the unit. The manager owns the startup deadline, and an
-/// early exit of `$MAINPID` fails immediately instead of waiting for timeout.
 pub fn ready(options: &[hirsel_cli_args::HostReadyOption]) -> Result<(), Error> {
     use hirsel_cli_args::HostReadyOption;
     let mut state = PathBuf::from(STATE);

@@ -1,5 +1,3 @@
-//! Source publishing laws (docs/spec/launch.md "Publish and assemble" step 1): the
-//! launcher publishes a submitted tree with the normal checker and admits the publication.
 use super::Launcher;
 use super::admit::Tree;
 use super::laws::{Rig, attempt, group};
@@ -22,13 +20,9 @@ enum Compile {
     Held,
 }
 
-/// Source byte limits (launch.md "Source by content", "Limits"): exactly 5 MiB of
-/// assembled tree codec bytes is admitted for publishing and one byte over it is refused
-/// `Invalid`; exactly 4 MiB of file content is admitted and one byte over it is refused.
 #[test]
 fn source_tree_byte_and_content_limits_are_exact() {
     let padded_tree = |bytes: usize| {
-        // The tag-free Tree record with "." and one grant has 25 bytes of framing.
         Tree {
             package: ".".into(),
             grants: vec!["g".repeat(bytes - 25)],
@@ -112,9 +106,6 @@ fn law_tree_limits_agree_with_launcher_hirsel() {
         )));
 }
 
-/// Submitted source is published by the normal checker under the launcher's own stores
-/// and admitted as that publication. A type error or exhaustion records no recipe.
-/// Releasing an attempt kills the compiler's group and discards its staged recipe.
 #[test]
 fn source_publishes_with_the_normal_checker() {
     use super::stores::Stores;
@@ -222,8 +213,6 @@ fn source_publishes_with_the_normal_checker() {
         match *next.lock().unwrap() {
             Compile::Normal => Ok(command),
             Compile::Held => {
-                // Hold the command after a real publish creates the recipe. Keep a
-                // descendant alive too, so killing only the group leader fails the law.
                 let mut held = Command::new("sh");
                 held.args([
                     "-ec",
@@ -268,7 +257,6 @@ fn source_publishes_with_the_normal_checker() {
             approvals,
             super::admit::fixture_deadline_ms(),
         ));
-        // A cold compile of core takes longer than `until` waits.
         let end = Instant::now() + Duration::from_secs(240);
         let mut seen = Vec::new();
         while !seen
@@ -326,9 +314,6 @@ fn source_publishes_with_the_normal_checker() {
         "a tree without its frozen lock was not refused: {answered:?}"
     );
 
-    // The lexer retains a token, a significant index and a canonical offset
-    // for each punctuation byte. This stays within SOURCE_BYTES while taking
-    // enough memory to exhaust the cap before reachability can omit the body.
     let large = format!(
         "pub fn main() -> Result[(), Exit] {{ Ok(()) }}\nfn filler() {{ {} }}",
         "();".repeat(1_300_000)
@@ -385,7 +370,6 @@ fn source_publishes_with_the_normal_checker() {
         assert!(rig.launcher.take_events().is_empty());
     };
     let leader_exists = || crate::host::fixtures::zombie(leader).is_some();
-    // A killed grandchild can remain a zombie until its new parent reaps it.
     let desc_alive = || crate::host::fixtures::zombie(descendant) == Some(false);
     assert!(leader_exists() && desc_alive());
     assert!(rig.ask(Request::Release(attempt(7))).is_empty());
@@ -410,8 +394,6 @@ fn source_publishes_with_the_normal_checker() {
     }
     *mode.lock().unwrap() = Compile::Normal;
 
-    // This is the same checked-in entry and native archive as the FFI law. It is a valid
-    // Foreign call with the capability granted. An untrusted tree submits no grant.
     let ffi_manifest = fs::read_to_string(ffi.join("hirsel.hcfg")).unwrap();
     let doc = hirsel_pkg::package_manifest::package_document(ffi_manifest.as_bytes(), &mut false)
         .unwrap();
@@ -455,10 +437,6 @@ fn source_publishes_with_the_normal_checker() {
     assert_eq!(recipes(), before, "refused source recorded a recipe");
 }
 
-/// The tree and the source failures share these bytes with
-/// core/programs/platform/launcher_wire.hirsel; both were derived by hand from
-/// core/std/api/codec.md (records in field order, a string or bytes as a u32 length and
-/// its bytes, a list as a u32 count and its items, a sum as a u32 tag and its payload).
 #[test]
 fn source_vectors() {
     let hex = |s: &str| -> Vec<u8> {
@@ -512,8 +490,6 @@ fn source_vectors() {
     }
 }
 
-/// A tree whose package could read as an option, or whose files could land outside the
-/// scratch directory or collide there, is refused before anything is written or run.
 #[test]
 fn source_trees_stay_inside_their_scratch() {
     let file = |path: &str| (path.to_owned(), b"x".to_vec());
@@ -560,13 +536,6 @@ fn source_trees_stay_inside_their_scratch() {
     );
 }
 
-/// The law gate (launch.md "The law gate"), driven by a gated `Admit(Source(tree, true))`:
-/// a test granted anything beyond the allow list, or a `Dir` that leaves its working
-/// directory, is `Denied` before any test runs or the pass cache is made; a failing test,
-/// or a test source that does not parse, is `Red` naming it and records no recipe; an
-/// all-passing tree admits with `Admitted.gate` naming the tree's digest, the published
-/// root and the toolchain, and its passes are recorded under `STATE/test-results`, never
-/// the user's cache. The same failing tree without the gate admits with no gate.
 #[test]
 fn law_gate_denies_authority_and_reads_the_verdict() {
     use super::stores::Stores;
@@ -664,7 +633,6 @@ fn law_gate_denies_authority_and_reads_the_verdict() {
             approvals,
             super::admit::fixture_deadline_ms(),
         ));
-        // A cold compile of core takes longer than `until` waits.
         let end = Instant::now() + Duration::from_secs(240);
         let mut seen = Vec::new();
         while !seen
@@ -761,7 +729,6 @@ fn law_gate_denies_authority_and_reads_the_verdict() {
     );
     assert_eq!(recipes(), before, "a red gate recorded a recipe");
 
-    // A test source that does not parse lists no tests; read alone, that run is green.
     let answered = admit(
         &mut rig,
         &tree("grants: [Tasks], runs: []", "@test\nfn broken( -> {\n"),
@@ -781,7 +748,6 @@ fn law_gate_denies_authority_and_reads_the_verdict() {
     );
 
     let green_tree = tree("grants: [Tasks, Dir(\"data\")], runs: []", green);
-    // The gate names the tree by its manifest's digest, which is what the operator sent.
     let digest = sha2::Sha256::digest(Tree::decode(&green_tree).unwrap().manifest()).to_vec();
     for pass in ["first", "cached"] {
         let answered = admit(&mut rig, &green_tree, true);
@@ -808,10 +774,6 @@ fn law_gate_denies_authority_and_reads_the_verdict() {
     );
 }
 
-/// A group links only the package roots its registration names (launch.md "Package roots
-/// per group"): the launcher's package store is shared by every group, so a lock that pins
-/// a root outside the group's list is Invalid before anything compiles, naming the
-/// package; a root in the list, or a lock that pins none, passes.
 #[test]
 fn source_links_only_its_groups_package_roots() {
     let root = |byte: u8| format!("sha256:{}", format!("{byte:02x}").repeat(32));
@@ -868,9 +830,6 @@ fn source_links_only_its_groups_package_roots() {
     );
 }
 
-/// The law gate reads its test run's whole report (launch.md "The law gate", step 2): a
-/// passing `hirsel test --json` report over 16 MiB is a green verdict, never a cut report
-/// that fails to parse; a report that is not JSON is red, saying it is not JSON.
 #[test]
 fn law_gate_reads_a_report_of_any_size() {
     use super::admit::gate::{Verdict, gate};

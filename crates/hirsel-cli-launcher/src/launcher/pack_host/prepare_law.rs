@@ -54,7 +54,6 @@ impl Candidate {
             .args(["0", "0"]);
         let (control, _launcher) = UnixStream::pair().unwrap();
         let mut fates = tempfile::tempfile().unwrap();
-        // Fates with no default and an empty entries list.
         fates.write_all(&[0; 8]).unwrap();
         fates.rewind().unwrap();
         let diagnostics = tempfile::tempfile().unwrap();
@@ -122,7 +121,6 @@ pub(super) fn migration_failure_and_retry(
     let next = [3; 16];
     let export = exported(life, next);
     assert_eq!(retry.run(allowance, &export, &next), 0);
-    // No pending triggers and no unmatched fates in this predecessor.
     assert_eq!(fs::read(export.join("TRIGGERS")).unwrap(), [0; 8]);
     assert!(export.join("PREPARED").is_file());
     write_message(life, &HostCommand::Abort(next.to_vec(), None).encode(), &[]).unwrap();

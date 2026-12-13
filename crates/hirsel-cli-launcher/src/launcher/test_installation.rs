@@ -1,4 +1,3 @@
-//! Run assembly laws with the installed runtime and link kit beside the harness.
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -24,7 +23,6 @@ fn stage_tree(from: &Path, to: &Path) {
     }
 }
 
-/// The parent verifies that its installed copy ran the requested law exactly once.
 pub(in crate::launcher) fn in_installed_harness(test: &str) -> bool {
     const CHILD: &str = "HIRSEL_INSTALLED_LAW_CHILD";
     if std::env::var_os(CHILD).is_some_and(|name| name == test) {
@@ -49,7 +47,6 @@ pub(in crate::launcher) fn in_installed_harness(test: &str) -> bool {
             std::os::unix::fs::symlink(&src, &dst).unwrap();
             continue;
         }
-        // Link-kit recipes refuse files whose canonical paths escape the installation root.
         if src.is_dir() {
             stage_tree(&src, &dst);
         } else if std::fs::hard_link(&src, &dst).is_err() {

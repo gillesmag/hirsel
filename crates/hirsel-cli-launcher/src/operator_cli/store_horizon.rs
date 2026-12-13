@@ -1,6 +1,3 @@
-//! `hirsel store horizon SOURCE [--state DIR]` (STORE-SPEC §15.6, G-72 (1)).
-//! Read-only erasure-horizon inspection: lists every holder that retains bytes
-//! and the earliest instant at which all of them have let go.
 use super::{
     bucket::{Coordinates, Destination, credentials},
     store_process,
@@ -40,7 +37,6 @@ fn read_bucket_coordinates(path: &Path) -> Result<Coordinates, Error> {
     Ok(coords)
 }
 
-/// Gives `cmd` the first operator Bucket key pair the environment holds as its writer right.
 fn configure_bucket_credentials(cmd: &mut Command) -> Result<store_process::SecretPipe, Error> {
     for role in ["HIRSEL_BUCKET", "HIRSEL_RESTORE_BUCKET", "HIRSEL_CHILD"] {
         if let Ok(writer) = credentials(role, BUCKET_WRITER) {
@@ -54,8 +50,6 @@ fn configure_bucket_credentials(cmd: &mut Command) -> Result<store_process::Secr
     Err("missing bucket credentials (set HIRSEL_BUCKET_ACCESS_KEY_ID and HIRSEL_BUCKET_SECRET_ACCESS_KEY)".into())
 }
 
-/// Collect recording pins from `STATE/catalog` (read-only via `store_desk horizon-pins`)
-/// and any raw `.tape` files under `STATE/tapes`. Never writes or takes LOCK.
 fn collect_state_lines(state: &Path, group_filter: Option<&str>) -> Result<Vec<u8>, Error> {
     let mut lines = Vec::new();
     let catalog = state.join("catalog");

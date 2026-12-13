@@ -1,13 +1,3 @@
-//! Packed serving children (docs/spec/launch.md "Serving executor"). A packed
-//! child has the identity, lifecycle stream and Front stream of a dedicated one,
-//! and no process of its own: the launcher orders its start, stop and kill from
-//! the pack host, which reports its end. Losing the pack host ends every child it
-//! served without a clean report. A replacement is registered and published by
-//! the pack host; the launcher relays the host session's Stage and Published
-//! commands to the Place's head only after the pack host has taken each step.
-//! A candidate the head refuses is abandoned at once. A replacement whose grants
-//! differ from its head's is replaced cold: the head is stopped, and the new
-//! release starts under the child's identity once the head has ended.
 use super::super::pack_host::{Notice, Order, Start, Unstaged, WorkspaceSettings};
 use super::super::ready::{READ, WRITE};
 use super::super::secret_rights::SecretDelivery;
@@ -38,7 +28,6 @@ struct Running {
     _telemetry: Option<Lease>,
 }
 
-/// A queued order owns its rights until the peer has received the first byte.
 struct OrderFrame {
     bytes: Vec<u8>,
     sent: usize,
@@ -103,24 +92,15 @@ impl Running {
     }
 }
 
-/// The serving pack host, started with the first packed child.
 pub(super) struct PackConfig {
     program: PathBuf,
-    /// `host.places.workspace`, passed to the pack host as its arguments.
     workspace: WorkspaceSettings,
     retired_code_bytes: u64,
-    /// The pack host's [`memory_limit`].
     memory_limit: u64,
     cwd: PathBuf,
     protected: hirsel_rt_host::os::launcher_paths::LauncherPaths,
-    /// Dev's per-store app directory (`<store>/app`), substituting for a Place's
-    /// first `Dir` grant so a manifest's `Dir(".")` does not cover `<store>/fleet`.
     dev_store: Option<OwnedFd>,
-    /// Dev's working directory, which its Place runs in instead of a group directory.
     dev_workdir: Option<(OwnedFd, PathBuf)>,
-    /// Optional default upper bound on untied worker threads (`Some` for dev
-    /// single-Place pack hosts; `None` for production pack hosts so they scale
-    /// to full `available_parallelism()` unless `HIRSEL_UNTIED` is set).
     default_worker_cap: Option<usize>,
     sinks: Option<Sinks>,
 }
@@ -131,24 +111,14 @@ pub(in crate::launcher) struct PackHost {
     config: std::sync::Arc<PackConfig>,
     room: crate::launcher::session::PoolId,
     running: Option<Running>,
-    /// Whether this host holds a [`PackSlots`] slot: from before its first spawn until its
-    /// process is reaped.
     slot: bool,
-    /// A process of this host outlived its kill: its slot is never given back.
     unreaped: bool,
-    /// Starts the pack host has not answered.
     pub(super) starting: FxHashMap<Child, PreparedChild>,
     pub(super) serving: FxHashSet<Child>,
-    /// In-flight telemetry tail requests forwarded to this pack host.
     pub(super) tailing: Vec<(u64, Child)>,
-    /// The launch of each child the pack host starts or serves.
     launches: FxHashMap<Child, Launch>,
-    /// Stage and Published commands whose step the pack host has not answered,
-    /// in the order it was asked.
     relays: VecDeque<Relay>,
-    /// Children whose head was told of a staged candidate and has not answered.
     answering: FxHashSet<Child>,
-    /// Heads stopped for a cold replacement, with the launch that replaces each.
     cold: FxHashMap<Child, Launch>,
 }
 
@@ -164,7 +134,6 @@ pub(super) fn starting_in<'a>(
 struct Relay {
     child: Child,
     command: HostCommand,
-    /// For a Stage, the launch that replaces the Place cold.
     cold: Option<Launch>,
 }
 
@@ -180,12 +149,6 @@ struct StartTokens {
 /// [`PLACE_DEFAULT_BYTES`](hirsel_config_schema::launch::PLACE_DEFAULT_BYTES).
 const PLACE_BYTES: u64 = (16 << 20) + hirsel_config_schema::launch::PLACE_DEFAULT_BYTES;
 
-/// The pack host's memory limit (docs/spec/launch.md "Serving executor"). An operator's
-/// `HIRSEL_MEMORY_LIMIT` (`explicit`, the launcher's own limit in force) holds as it is.
-/// Otherwise the limit is a helper's [`DEFAULT_LIMIT`](hirsel_guard::DEFAULT_LIMIT) for the
-/// pack host's own pools and code, plus [`PLACE_BYTES`] for each of `max_places`, at most
-/// `host_bytes` (the host's memory, 0 when unknown) and never under the helper default.
-/// It is whole GiB, which every allocator arena block divides.
 pub(in crate::launcher) fn memory_limit(
     explicit: Option<u64>,
     max_places: u64,
@@ -205,13 +168,10 @@ pub(in crate::launcher) fn memory_limit(
     (capped >> 30 << 30).max(hirsel_guard::DEFAULT_LIMIT)
 }
 
-/// The launcher's own memory limit when the operator set one with `HIRSEL_MEMORY_LIMIT`.
 fn explicit_limit() -> Option<u64> {
     std::env::var_os("HIRSEL_MEMORY_LIMIT").and_then(|_| hirsel_guard::limit())
 }
 
-/// The pack host `program`'s command: a helper's environment, its memory limit, the
-/// wake-phase sink and the workspace settings.
 pub(in crate::launcher) fn command(
     program: &std::path::Path,
     workspace: WorkspaceSettings,
@@ -229,9 +189,6 @@ pub(in crate::launcher) fn command(
     command
 }
 
-/// The pack host `program`'s command: a helper's environment, its memory limit,
-/// an optional default untied worker cap (used only for dev single-Place pack
-/// hosts), the wake-phase sink and the workspace settings.
 pub(in crate::launcher) fn command_with_worker_cap(
     program: &std::path::Path,
     workspace: WorkspaceSettings,
@@ -246,7 +203,6 @@ pub(in crate::launcher) fn command_with_worker_cap(
 }
 
 impl PackConfig {
-    /// A pack host for at most `max_places` live Places.
     pub(in crate::launcher) fn new(
         program: PathBuf,
         workspace: WorkspaceSettings,
@@ -297,13 +253,10 @@ impl PackHost {
         }
     }
 
-    /// The running pack host's process id.
     pub(in crate::launcher) fn pid(&self) -> Option<libc::pid_t> {
         self.running.as_ref().map(|running| running.process.pid())
     }
 
-    /// Kill and reap the running process, if any. One that outlives its kill marks the host
-    /// unreaped.
     fn reap(&mut self) {
         if let Some(running) = self.running.take() {
             let _ = running.process.signal(libc::SIGKILL);
@@ -313,7 +266,6 @@ impl PackHost {
         }
     }
 
-    /// Give this stopped host's slot back, unless one of its processes was never reaped.
     fn release(&mut self, slots: &mut PackSlots) {
         debug_assert!(self.running.is_none());
         if std::mem::take(&mut self.slot) && !self.unreaped {
@@ -334,14 +286,11 @@ impl PackHost {
             .filter(|generation| *generation != [0; 32])
     }
 
-    /// The relay the pack host answered for `child`: the oldest one asked.
     fn answered(&mut self, child: &Child) -> Option<Relay> {
         let at = self.relays.iter().position(|relay| &relay.child == child)?;
         self.relays.remove(at)
     }
 
-    /// Send an order that carries no rights to a running pack host. A failed
-    /// write marks the host lost for the launcher's next turn.
     pub(super) fn tell(&mut self, order: &Order) -> bool {
         self.running
             .as_mut()
@@ -400,8 +349,6 @@ impl PackHost {
         }
     }
 
-    /// Send one order. A failed write leaves the stream unusable, so the host
-    /// is treated as lost on the launcher's next turn.
     fn order(&mut self, poll: &Readiness, order: &Order, rights: Vec<OwnedFd>) -> io::Result<()> {
         if self.running.is_none() {
             assert!(self.slot, "a pack host spawns only under a held slot");
@@ -427,7 +374,6 @@ impl PackHost {
             unreachable!("a packed start is a serving launch")
         };
         let packed = image.place().expect("a packed image");
-        // The pack host receives the Place or group directory as a right, never a path.
         let (workdir, shown) = match (&self.config.dev_workdir, launch.place) {
             (Some((dev, shown)), _) => (dev.try_clone()?, shown.clone()),
             (None, Some((place, incarnation))) => open_place(place, incarnation)?,
@@ -455,8 +401,6 @@ impl PackHost {
         };
         let (ours, theirs) = UnixStream::pair()?;
         let (front, place) = UnixStream::pair()?;
-        // A Hub's `places` stream follows its lifecycle and Front streams.
-        // The pack host exchanges `places.Seed` before it sends Started.
         let (mut places, mut hub, mut places_token) = (None, None, None);
         if let Some(params) = &image.services.places {
             let (ours, theirs) = UnixStream::pair()?;
@@ -473,7 +417,6 @@ impl PackHost {
             self.config.dev_workdir.is_some(),
         )?;
         if let Some((seat, _)) = &launch.seat {
-            // A packed seat is streamed: its journal helper holds the custody key.
             rights.extend(super::super::seat::streamed_rights(seat));
         }
         let (entry_pipe, mut secret_delivery) = (!rights.is_empty())
@@ -486,7 +429,6 @@ impl PackHost {
             .needed()
             .then(|| image.services.resolver.channel(None))
             .transpose()?;
-        // The pack host reads the rights before it sends Started.
         let secret_token = if let Some(delivery) = &mut secret_delivery {
             delivery.watch.set(WRITE)?;
             Some(delivery.watch.token())
@@ -575,8 +517,6 @@ impl Drop for PackHost {
     }
 }
 
-/// A launch handed back for a dedicated process, with the journal streams and asset tree
-/// it was offered.
 type Unpacked = (
     Launch,
     Image,
@@ -585,8 +525,6 @@ type Unpacked = (
 );
 
 impl ChildSupervisor {
-    /// Serve at most `max_places` packed Places in a pack host process of the executable
-    /// at `program`.
     pub(in crate::launcher) fn supervise_pack_host(
         &mut self,
         program: PathBuf,
@@ -612,7 +550,6 @@ impl ChildSupervisor {
         workdir: &Path,
         app_dir: &Path,
     ) -> io::Result<()> {
-        // Dev sets no `host.max_places`: its pack host keeps a helper's default limit.
         let mut pack = PackConfig::new(
             program,
             WorkspaceSettings::DEFAULT,
@@ -639,10 +576,6 @@ impl ChildSupervisor {
         self.named_packs.values_mut().find(|pack| pack.holds(child))
     }
 
-    /// Order a serving start from the pack host when the image has a Place
-    /// module and the launch needs nothing only a process has: a recording, the
-    /// launch words its native entry parses.
-    /// Any other launch is handed back for a dedicated process.
     #[expect(clippy::too_many_arguments, reason = "packed start context")]
     pub(super) fn start_packed(
         &mut self,
@@ -694,7 +627,6 @@ impl ChildSupervisor {
             }
             return Some((launch, image, journal, assets));
         }
-        // A pool with a host keeps its slot; a new one takes a slot before its map entry.
         let held = self.named_packs.get(&pool).is_some_and(|pack| pack.slot);
         if !held && !self.pack_slots.try_take() {
             let limit = self.pack_slots.limit;
@@ -756,7 +688,6 @@ impl ChildSupervisor {
         None
     }
 
-    /// Stop asks the Place to drain; Kill requests a run stop on its Execution.
     pub(super) fn signal_packed(&mut self, child: &Child, signal: i32) -> bool {
         let Some(pack) = self.pack_for_child(child) else {
             return false;
@@ -769,8 +700,6 @@ impl ChildSupervisor {
         pack.tell(&order)
     }
 
-    /// Whether the pack host serves `child`, so that it stages and publishes
-    /// the child's replacements.
     pub(in crate::launcher) fn serves_packed(&self, child: &Child) -> bool {
         self.packs().any(|pack| pack.serving.contains(child))
     }
@@ -789,8 +718,6 @@ impl ChildSupervisor {
             .ok()
     }
 
-    /// The Place's head answered a staged candidate with `accepted`. A refused
-    /// candidate is given up now rather than at the next Stage.
     pub(super) fn answer_packed(&mut self, child: &Child, accepted: bool) {
         let Some(pack) = self.pack_for_child(child) else {
             return;
@@ -800,14 +727,11 @@ impl ChildSupervisor {
         }
     }
 
-    /// One launcher turn of the pack host: its answers to start orders, the
-    /// ends of the Places it serves, and its own loss.
     pub(super) fn turn_pack_host(
         &mut self,
         events: &[ReadyEvent],
         notices: &mut Vec<ChildNotice>,
     ) -> io::Result<()> {
-        // Each endpoint stays attached to its original room until its process exits.
         for room in self.named_packs.keys().cloned().collect::<Vec<_>>() {
             self.turn_room(&room, events, notices)?;
             if self

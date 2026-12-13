@@ -1,11 +1,7 @@
-//! Read a single Places request without collecting the following frame or allocating the
-//! advertised payload before the opcode and its length limit are known.
 use super::{Conn, REQUEST_BYTES};
 use hirsel_core_ids::launch::exchange;
 use std::io::{self, Read};
 
-/// Where a timed frame's `ms` starts: after the outer length, opcode and id, and for an
-/// issue its slot. A `0c` names no slot.
 fn timeout_at(op: u8) -> usize {
     if op == exchange::LINK {
         8 + 1 + 8
@@ -14,7 +10,6 @@ fn timeout_at(op: u8) -> usize {
     }
 }
 
-/// Whether a frame with this opcode carries a timeout that bounds its own arrival.
 fn timed(op: u8) -> bool {
     matches!(op, exchange::HUB | exchange::CHILD | exchange::LINK)
 }
@@ -59,7 +54,6 @@ impl Input {
                     {
                         return Err(io::ErrorKind::InvalidData.into());
                     }
-                    // Read the timeout before taking any argument payload.
                     let end = 8 + size as usize;
                     let at = timeout_at(bytes[8]);
                     if timed(bytes[8]) && bytes.len() < at + 4 {

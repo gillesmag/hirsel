@@ -1,4 +1,3 @@
-//! Local Fleet dev daemon, Unix control socket RPC, and pure-Hirsel `local_bucket` supervisor.
 use super::{
     CONTROL_SOCKET, ClusterStatus, Error, FleetDevCredentials, LocalFleetProfile, NodeConfig,
     RPC_TIMEOUT, load_or_create_credentials, prepare_node_layout, validate_profile,
@@ -18,7 +17,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Stdio};
 use std::time::Duration;
 
-/// Running pure-Hirsel `local_bucket` child process controlled over private stdin/stdout pipes.
 pub(crate) struct LocalBucketProcess {
     child: BucketChild,
     stdin: ChildStdin,
@@ -42,15 +40,11 @@ impl Drop for BucketChild {
     }
 }
 
-/// Build the `local_bucket` helper command with a bounded default untied worker count
-/// unless the caller explicitly set `HIRSEL_UNTIED`.
 pub(crate) fn local_bucket_command(bin: &Path) -> std::process::Command {
     crate::child_env::helper_command(bin)
 }
 
 impl LocalBucketProcess {
-    /// Starts the one loopback authority for `state`. The caller owns the state lock.
-    /// Refuse an incompatible profile before writing credentials or starting the helper.
     pub(crate) fn start(
         state: &Path,
         profile: &LocalFleetProfile,
@@ -198,7 +192,6 @@ impl LocalBucketProcess {
         })
     }
 
-    /// Revoke all in-memory grants when the control pipe cannot confirm revocation.
     pub(crate) fn fence_grants(&mut self) {
         self.child.stop();
     }
@@ -236,7 +229,6 @@ impl LocalBucketProcess {
     }
 }
 
-/// Wire RPC over `STATE/fleet-dev.sock`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub(crate) enum DaemonRpc {
@@ -301,7 +293,6 @@ fn daemon_lock(state: &Path) -> io::Result<File> {
     Ok(file)
 }
 
-/// Remove the managed directories/files under `STATE` ONLY after verifying no live owner exists.
 fn clean_state_contents(state: &Path) -> io::Result<()> {
     for dir in ["bucket", "nodes", "control", "restore"] {
         let p = state.join(dir);
@@ -327,13 +318,6 @@ fn clean_state_contents(state: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Safe `fleet dev reset` (VERIFIED-PROSPECT-SYNTHESIS §4 item 5 & 7, 9424 §11.8):
-/// - Checks `STATE/runtime.json` via PID-reuse-safe `live_owner`.
-/// - If a live daemon owns `STATE`, sends `DaemonRpc::Reset` over `stamp.endpoint` so the
-///   daemon closes `local_bucket` and releases all handles before any deletion, then waits
-///   boundedly for exit.
-/// - Only after confirming `live_owner(state) == None` and acquiring `fleet-dev.lock`,
-///   cleans the state tree (never blind `rm -rf`).
 pub(crate) fn reset_state(state: &Path, drain_wait: Duration) -> Result<(), Error> {
     if !state.exists() {
         return Ok(());
@@ -380,7 +364,6 @@ pub(crate) fn reset_state(state: &Path, drain_wait: Duration) -> Result<(), Erro
     Ok(())
 }
 
-/// Running unprivileged multi-node local Fleet dev daemon.
 pub(crate) struct FleetDevDaemon {
     state: PathBuf,
     control_socket: PathBuf,
@@ -399,8 +382,6 @@ pub(crate) enum DaemonStart {
 }
 
 impl FleetDevDaemon {
-    /// Start a fresh multi-node local Fleet dev cluster or reuse a live responding owner
-    /// via Rivet-style `runtime.json` `start_or_reuse`.
     pub(crate) fn start_or_reuse(
         state: &Path,
         profile: LocalFleetProfile,
@@ -481,8 +462,6 @@ impl FleetDevDaemon {
         }
     }
 
-    /// Serve control RPCs until `Stop` or `Reset` is received, then cleanly shut down
-    /// `local_bucket` and remove the control socket and stamps.
     pub fn serve(mut self) -> Result<(), Error> {
         let mut should_reset = false;
         loop {

@@ -1,4 +1,3 @@
-//! Deadline and interruption belong to the local observer of the host operation.
 use hirsel_cli_output::Failure;
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -73,8 +72,6 @@ impl Wait {
         self.observer.get()
     }
 
-    /// Renew on validated request progress. The stream and its writer each have
-    /// a snapshot of the deadline and must use the renewed observer.
     pub fn progress(&self) -> Result<Option<Observer>, Failure> {
         let Some(idle) = self.idle else {
             return Ok(None);

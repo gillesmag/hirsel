@@ -1,11 +1,3 @@
-//! The launcher's `STATE/runtime.json` ownership stamp (launch.md "Place directories",
-//! 9424 §11.8).
-//!
-//! Written atomically at launcher start (temporary file in `STATE`, sync, rename) with
-//! `{ pid, boot_id, start_time_ticks, endpoint, canonical_root }`. A process owns the
-//! stamp only while that `pid` exists, the current kernel `boot_id` matches, and field 22
-//! of its process stat equals `start_time_ticks`, so a recycled PID or a stamp from an
-//! earlier boot is read as dead. An old or malformed stamp is refused.
 use crate::host::{current_boot_id, process_start_ticks};
 use rustix::fs::{FileType, Mode, OFlags};
 use serde::{Deserialize, Serialize};
@@ -34,8 +26,6 @@ pub(crate) struct RuntimeStampGuard {
     path: Option<PathBuf>,
 }
 
-/// Outcome of [`start_or_reuse`]: either an already-live, responding daemon was reused,
-/// or this process claimed ownership and wrote a fresh `STATE/runtime.json`.
 pub(crate) enum StartOrReuse {
     Reused(RuntimeStamp),
     Started(RuntimeStampGuard),
@@ -102,8 +92,6 @@ fn is_live(stamp: &RuntimeStamp, boot_id: &str) -> io::Result<bool> {
     Ok(process_start_ticks(stamp.pid)? == Some(stamp.start_time_ticks))
 }
 
-/// Resolve `state`, read `STATE/runtime.json`, and return it when its recorded owner is
-/// still alive. Returns `Ok(None)` when absent or dead; refuses an old or corrupt stamp.
 pub(crate) fn live_owner(state: &Path) -> io::Result<Option<RuntimeStamp>> {
     let Some(boot_id) = current_boot_id()? else {
         return Ok(None);
@@ -119,9 +107,6 @@ pub(crate) fn live_owner(state: &Path) -> io::Result<Option<RuntimeStamp>> {
     Ok(is_live(&stamp, &boot_id)?.then_some(stamp))
 }
 
-/// Wait up to `timeout` for the process recorded in `stamp` to exit (PID-reuse-safe via
-/// `boot_id` and `start_time_ticks`). Returns `Ok(true)` once the owner is no longer live,
-/// `Ok(false)` if it is still live after `timeout`.
 pub(crate) fn wait_for_owner_exit(stamp: &RuntimeStamp, timeout: Duration) -> io::Result<bool> {
     let Some(boot_id) = current_boot_id()? else {
         return Ok(true);
@@ -168,13 +153,6 @@ fn write_self_stamp(
     })
 }
 
-/// Rivet-style `start_or_reuse` (9424 §11.8, 9426):
-/// - If `STATE/runtime.json` names a live owner (matching `boot_id` and `start_time_ticks`)
-///   and `probe(&stamp.endpoint)` succeeds, reuse that owner (`StartOrReuse::Reused`).
-/// - If a live owner is present but not accepting requests (draining), wait boundedly up to
-///   `drain_wait` for it to exit; if it exits in time, replace the stamp and start.
-/// - If the stamp is absent or names a dead/recycled/prior-boot PID, replace it and start.
-/// - An unknown-field or corrupt stamp is always refused (`InvalidData`).
 pub(crate) fn start_or_reuse(
     state: &Path,
     endpoint: &Path,
@@ -199,7 +177,6 @@ pub(crate) fn start_or_reuse(
         if probe(&existing.endpoint) {
             return Ok(StartOrReuse::Reused(existing));
         }
-        // Owner is live but not responding on its control endpoint: wait boundedly for drain.
         if !wait_for_owner_exit(&existing, drain_wait)? {
             if probe(&existing.endpoint) {
                 return Ok(StartOrReuse::Reused(existing));

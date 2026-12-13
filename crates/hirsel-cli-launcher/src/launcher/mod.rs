@@ -1,10 +1,3 @@
-//! The launcher holds the groups' listeners and starts their children for the platform host
-//! (docs/spec/launch.md "The launcher", RUNNER-SPEC §14.3–§14.5).
-//!
-//! Everything runs in one state loop ([`Launcher::wait_turn`]). The host talks to it over one
-//! control session at a time; each request is answered, and each child end, arrival and
-//! endpoint notice is reported, as one ordered event stream. Child state stays in memory;
-//! a new host learns it through the inventory that answers `Hello`.
 mod activation;
 pub mod admit;
 mod admitting;
@@ -81,7 +74,6 @@ use cli::bind_control;
 pub use cli::run;
 pub use joining::OutcomeUnknown;
 
-/// A group or dev member can register its name under `/place/` when it is a key.
 pub fn place_key(name: &str) -> Option<&str> {
     let routable = (1..=128).contains(&name.len())
         && name
@@ -120,7 +112,6 @@ pub use admit::{Admission, Compiler};
 #[cfg(test)]
 use hirsel_core_driver::code_admission::limits::control_limits as limits;
 
-/// Create `path` as a directory only its owner can enter, or check that it is one.
 pub fn private_dir(path: PathBuf) -> io::Result<PathBuf> {
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     match std::fs::DirBuilder::new().mode(0o700).create(&path) {
@@ -138,40 +129,27 @@ pub fn private_dir(path: PathBuf) -> io::Result<PathBuf> {
     path.canonicalize()
 }
 
-/// What the launcher runs for an assembly record: its image and the recipe's launch words.
 pub struct Image {
     sealed: Vec<sealed::Entry>,
     artifact: Artifact,
     services: hirsel_launch::Services,
     pub digest: [u8; 32],
-    /// The assembly this image was resolved from.
     pub assembly: [u8; 32],
-    /// The launched recipe R from the assembly record (none for `certs_host` or a record without R).
     pub recipe: Option<[u8; 32]>,
     pub n_place: u64,
-    /// The program is a Place: only a Place takes its group's directory as its Store.
     place: bool,
     recording: bool,
-    /// The recipe's runtime prefix words (`--hirsel-exec=` approvals).
     pub prefix: Vec<String>,
-    /// For the `certs@1` host: where it runs and the `host.edge` sources of its secret rights.
     edge: Option<Arc<EdgeHost>>,
-    /// The recipe's `Env` grant patterns: what a grant-binding child inherits (`crate::child_env`).
     env: Option<hirsel_core_net::EnvPatterns>,
 }
 
-/// The code an image runs.
 enum Artifact {
-    /// A linked executable at `path`, verified against the image digest, served in a
-    /// dedicated OS process.
     Executable { path: PathBuf, file: ImageFile },
-    /// A packed Place release (`hirsel_mod` with no standalone executable), which a pack
-    /// host serves.
     Packed(PackedRelease),
 }
 
 impl Image {
-    /// Where a pack host finds the release, for an image one can serve.
     fn place(&self) -> Option<&PackedRelease> {
         match &self.artifact {
             Artifact::Executable { .. } => None,
@@ -180,17 +158,13 @@ impl Image {
     }
 }
 
-/// The installation's `certs_host` helper as the launcher runs it (certs.md CERT-9).
 pub(crate) struct EdgeHost {
     pub program: PathBuf,
-    /// The host state directory: the helper's working directory, with its Store in `certs`.
     pub state: PathBuf,
     pub settings: crate::launch_settings::Edge,
     pub certs: Option<crate::launch_settings::CertSettings>,
 }
 
-/// The assembly name the catalog host starts `certs@1` under. It names no admitted
-/// record: the launcher resolves it to its own installation's helper.
 pub const CERTS_ASSEMBLY: [u8; 32] = {
     let mut name = [0; 32];
     let text = b"hirsel certs_host";
@@ -202,12 +176,9 @@ pub const CERTS_ASSEMBLY: [u8; 32] = {
     name
 };
 
-/// Where a pack host finds a packed assembly's admitted release and Place module.
 struct PackedRelease {
     code: PathBuf,
-    /// The admitted recipe and its listed length.
     root: hirsel_core_ir::release_recipe::ObjectRef,
-    /// The admitting envelope's stated decode size.
     decoded_bytes: u64,
     module: PathBuf,
 }
@@ -218,11 +189,8 @@ enum ImageFile {
     Script,
 }
 
-/// The launcher's content-addressed objects: assembly records, their images, and the code
-/// objects their recipes list.
 pub(crate) trait Images {
     fn resolve(&self, assembly: [u8; 32]) -> Result<Image, String>;
-    /// The one retained assembly whose executable image has `digest`.
     fn for_image(&self, digest: [u8; 32]) -> Result<Image, String>;
     fn remember_description(
         &self,
@@ -231,8 +199,6 @@ pub(crate) trait Images {
     ) -> io::Result<()> {
         Ok(())
     }
-    /// Remove every object that no kept assembly record reaches and that `reserved` does
-    /// not hold for an admission in flight; answer how many.
     fn collect(
         &self,
         keep: &BTreeSet<[u8; 32]>,
@@ -249,25 +215,18 @@ pub struct Launcher<I> {
     hub_calls: hub_calls::HubCalls,
     admitting: Option<Admissions>,
     deleting: deleting::Deletions,
-    /// The open `STATE/groups`, beneath which every group's directory is derived.
     groups: group_dir::GroupDirs,
     restoring: restoring::Restoring,
     forks: fork_job::DirectoryForks,
     captures: capture::Captures,
     erasures: seat_erasure::Erasures,
-    /// Assembled closures going to the Fleet's code prefix, each holding its answer.
     publications: code_publication::Publications,
     assets: assets::AssetStager,
     packages: package_staging::PackageStager,
-    /// The Fleet link helper the host starts (fleet.md FLT-10).
     link: link::Link,
-    /// The Fleet host journal helper the host starts (fleet.md FLT-10).
     journal: journal::Journal,
     controller: Option<found::Controller>,
-    /// The platform host, when this launcher starts it; then only its process may hold the
-    /// control session.
     pub(super) bootstrap: Option<bootstrap::Bootstrap>,
-    /// The Telemetry Unit, when `host.telemetry` assigns an endpoint.
     telemetry: Option<telemetry::Unit>,
     remote_operator: Option<operator_remote::Remote>,
     local_bucket: Option<loopback::Bucket>,
@@ -276,8 +235,6 @@ pub struct Launcher<I> {
     _lock: File,
 }
 
-/// Take the launcher lock in `state`: the OS lock that fences a lost launcher. The lock is
-/// released when its holder dies.
 pub fn lock(state: &Path) -> io::Result<File> {
     let file = File::options()
         .read(true)
@@ -294,7 +251,6 @@ pub fn lock(state: &Path) -> io::Result<File> {
     Ok(file)
 }
 
-/// Whether `fd` is readable now, without waiting.
 fn readable(fd: RawFd) -> bool {
     let mut record = libc::pollfd {
         fd,
@@ -306,7 +262,6 @@ fn readable(fd: RawFd) -> bool {
 }
 
 pub fn above_launch_slots(fd: RawFd) -> io::Result<OwnedFd> {
-    // Above the reserved launch slots, including the ingress KEK and telemetry sink.
     duplicate_from(fd, hirsel_core_ids::launch::INGRESS_TELEMETRY_SINK_FD + 1)
 }
 
@@ -321,8 +276,6 @@ pub(crate) fn duplicate_from(fd: RawFd, minimum: RawFd) -> io::Result<OwnedFd> {
 }
 
 impl<I: Images> Launcher<I> {
-    /// A launcher over `state`, which it locks before it opens its objects with `open`;
-    /// `state/scratch` holds each group's private scratch and export directories.
     #[cfg(test)]
     pub fn new(
         state: &Path,
@@ -404,13 +357,10 @@ impl<I: Images> Launcher<I> {
         })
     }
 
-    /// Serve the control session on `listener`; the socket's permission is the host's.
     pub fn listen(&mut self, listener: UnixListener) -> io::Result<()> {
         self.session.listen(&self.poll, listener)
     }
 
-    /// Keep the objects that `attempt` synced until the host releases it. Admission calls
-    /// this once steps 1-3 of "Durable publication" are synced.
     pub fn reserve(&mut self, attempt: Attempt, objects: BTreeSet<[u8; 32]>) {
         self.objects.reserve(attempt, objects);
     }
@@ -420,8 +370,6 @@ impl<I: Images> Launcher<I> {
         self.session.take_events()
     }
 
-    /// Drive the event loop until `child`'s `Launched` or `Refused` reply arrives, leaving
-    /// any other events queued.
     #[cfg(test)]
     pub(super) fn wait_start_reply(&mut self, child: &Child) -> Event {
         let end = std::time::Instant::now() + Duration::from_secs(10);
@@ -437,8 +385,6 @@ impl<I: Images> Launcher<I> {
         }
     }
 
-    /// The group's scratch directory, which a serving child gets as `HIRSEL_SCRATCH` and in
-    /// which a prepare child's export directory lies.
     pub(crate) fn scratch_of(&self, group: &Group) -> PathBuf {
         self.supervisor.scratch_of(group)
     }
@@ -453,7 +399,6 @@ impl<I: Images> Launcher<I> {
         self.supervisor.has_cgroup_root()
     }
 
-    /// The pack host's process id, while one runs.
     pub(crate) fn pack_host_pid(&self) -> Option<libc::pid_t> {
         self.supervisor.pack_host_pid()
     }
@@ -462,8 +407,6 @@ impl<I: Images> Launcher<I> {
         self.supervisor.listener_addr(group)
     }
 
-    /// Bind `group` to `listener`, which its caller already holds, as `Request::Bind`
-    /// binds an address.
     pub(crate) fn bind_listener(&mut self, group: Group, listener: TcpListener, key: Option<&str>) {
         let event = self
             .supervisor
@@ -512,8 +455,6 @@ impl<I: Images> Launcher<I> {
                     {
                         eprintln!("hirsel host: could not retain Packed Describe: {error}");
                     }
-                    // A round reply is framed twice. Its child identity must fit
-                    // beside the reply when relaying the result to the host.
                     let reply = match reply {
                         HostReply::Rows(body) => {
                             let envelope =
@@ -532,7 +473,6 @@ impl<I: Images> Launcher<I> {
                         self.settle_cut(Cut::Answer(&child, &id, &outcome));
                     } else {
                         if matches!(reply, HostReply::Deposed(..)) {
-                            // A deposed child's assignment is parked whether or not it opened.
                             self.supervisor.record_deposed(&child, &reply);
                         } else if matches!(reply, HostReply::Owed(_)) {
                             self.supervisor.record_owed(&child, &reply);
@@ -562,7 +502,6 @@ impl<I: Images> Launcher<I> {
         }
     }
 
-    /// Answer one request. Its events follow every event already queued.
     pub fn handle(&mut self, request: Request) {
         match request {
             Request::Hello => self.hello(),
@@ -739,10 +678,7 @@ impl<I: Images> Launcher<I> {
     }
 
     fn hello(&mut self) {
-        // Hello ends the old session: its unsent events are dropped, and its fence ends
-        // without removing anything.
         self.session.clear_out();
-        // A new session ends every reservation and admission of the old one (§14.5).
         self.collection(Collection::Reset);
         self.forks.clear();
         self.captures.clear();
@@ -761,8 +697,6 @@ impl<I: Images> Launcher<I> {
             self.emit(Event::Placed(child, reply));
             return;
         }
-        // A Hub's 09 call and an owning Hub's 27 share one ticket ledger, so each answer,
-        // cancel and exit reaches the call it belongs to.
         if let Some(ask) = hub_calls::Ask::of(command) {
             return self.forward_hub(child, command, ask);
         }
@@ -790,9 +724,6 @@ impl<I: Images> Launcher<I> {
         }
     }
 
-    /// A packed Place's replacement is registered and published by the pack host,
-    /// and its head hears of each step only after the host has taken it. `None`
-    /// is a command the launcher relays itself.
     fn replace_packed(
         &mut self,
         child: &Child,
@@ -816,9 +747,6 @@ impl<I: Images> Launcher<I> {
         Some(image.and_then(|image| self.supervisor.relay_packed(child, command, image.as_ref())))
     }
 
-    /// Run the Telemetry Unit that `settings` select, built by the compiler at
-    /// `compiler` and run in `cwd`, and give a sink region to every process started after
-    /// this. Settings the launcher refuses refuse the host start.
     pub(super) fn supervise_telemetry(
         &mut self,
         identity: hirsel_core_ids::CompilerIdentity,
@@ -839,15 +767,10 @@ impl<I: Images> Launcher<I> {
         Ok(())
     }
 
-    /// The host's sink regions, for a process the launcher starts itself.
     pub(super) fn sinks(&self) -> Option<telemetry::Sinks> {
         self.supervisor.sinks.clone()
     }
 
-    /// Run the host-side Front in an ingress Execution of the platform host at `program`.
-    /// A full host scales to the host worker budget, including under `dev launcher`.
-    /// With an `edge`, the ingress also holds the host's shared TCP 443/80 and UDP 443 sockets.
-    /// `waiters` is `host.wake.waiters`. Fails fast if any configured `host.edge.kek` generation is missing or unreadable.
     pub(crate) fn supervise_ingress(
         &mut self,
         program: PathBuf,
@@ -862,13 +785,10 @@ impl<I: Images> Launcher<I> {
         Ok(())
     }
 
-    /// Run the Fleet link helper when the host asks for it.
     pub(super) fn supervise_link(&mut self, link: link::Link) {
         self.link = link;
     }
 
-    /// Serve at most `max_places` packed Places in a pack host process of the executable
-    /// at `program`.
     pub(crate) fn supervise_pack_host(
         &mut self,
         program: PathBuf,
@@ -880,7 +800,6 @@ impl<I: Images> Launcher<I> {
             .supervise_pack_host(program, workspace, max_places, cwd);
     }
 
-    /// One wait for the host session, child lifecycle, endpoints and cold listeners.
     pub(super) fn wait_turn(&mut self, timeout: Option<Duration>) -> io::Result<()> {
         let backlogged = self.backlogged();
         self.session.prepare_watch(backlogged)?;

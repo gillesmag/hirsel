@@ -1,14 +1,3 @@
-//! The launcher's pack host (docs/spec/launch.md "Serving executor",
-//! docs/spec/packing.md): a second process of this executable that serves every
-//! packed Place as an Execution of one pool. The launcher orders each start with
-//! the Place's lifecycle and Front streams; the host installs the assembled Place
-//! module against the admitted recipe, stages and publishes it, and serves its
-//! factory with grants opened from that recipe's launch plan. A replacement is
-//! staged on the Execution of the Place it replaces and published in its slot;
-//! the launcher relays each step to the Place's head once the host has taken it.
-//! A candidate the head refuses is abandoned on the launcher's order. A
-//! replacement whose launch plan names other grants than its head's Execution
-//! was opened with is refused at Stage; the launcher replaces that Place cold.
 mod admitted;
 pub use admitted::dev_pack_service_refusal;
 use admitted::same_grants;
@@ -66,7 +55,6 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 impl super::Image {
-    /// Retain an admitted image for an `Images` that answers more than once.
     pub fn copy(&self) -> Option<Self> {
         let artifact = match &self.artifact {
             super::Artifact::Packed(place) => super::Artifact::Packed(super::PackedRelease {
@@ -104,20 +92,15 @@ impl super::Image {
 mod dev_module;
 pub use dev_module::{DevAdmission, DevModule};
 
-/// The pack host's end of the launcher's order stream.
 pub(super) const ORDER_FD: RawFd = 3;
 
-/// One packed start: the launch as the host session ordered it, and where the
-/// launcher keeps the admitted release and its assembled Place module.
 #[derive(Clone)]
 pub(super) struct Start {
     pub(super) launch: Launch,
     pub(super) code: PathBuf,
     pub(super) root: hirsel_core_ir::release_recipe::ObjectRef,
-    /// The admitting envelope's stated decode size.
     pub(super) decoded_bytes: u64,
     pub(super) module: PathBuf,
-    /// The module digest verified by the launcher.
     pub(super) digest: [u8; 32],
     pub(super) n_place: u64,
     pub(super) scratch: PathBuf,
@@ -125,16 +108,10 @@ pub(super) struct Start {
     pub(super) journal: bool,
     pub(super) entry_rights: bool,
     pub(super) resolver: Option<[u8; 16]>,
-    /// The staged asset tree the Place's read-only Dir grants open in first, sent after
-    /// the journal's streams.
     pub(super) assets: bool,
-    /// The Place's Store directory, the last descriptor in the order: the group's directory
-    /// for a start without a seat, dev's pinned directory under dev.
     pub(super) store: bool,
 }
 
-/// One replacement: the Place it replaces, and where the launcher keeps the
-/// admitted release and its assembled Place module.
 pub(super) struct Stage {
     pub(super) generation: [u8; 32],
     pub(super) child: Child,
@@ -147,34 +124,18 @@ pub(super) struct Stage {
 }
 
 pub(super) enum Order {
-    /// Comes with the Place's lifecycle stream, Front stream, working directory and
-    /// stderr pipe, in that order, then its `places` stream when its release uses it
-    /// (launch.md "Serving executor").
     Start(Box<Start>),
-    /// The ordinary drain: the Place's Process grant is asked to stop.
     Stop(Child),
-    /// A run stop on the Place's Execution.
     Kill(Child),
-    /// Register a replacement on the Place's Execution, in place of any
-    /// candidate still staged there. Its head takes the registration next.
     Stage(Box<Stage>),
-    /// Make the staged replacement the Place's checkout and Runner dispatch.
     Publish(Child),
-    /// Give up the candidate the Place's head refused: release its lease and
-    /// finish its table now.
     Abandon(Child),
-    /// Non-consuming bounded tail poll for one serving packed Place.
     Tail(u64, Child, Vec<u8>, u64),
 }
 
-/// Why a Stage or Publish order was not carried out. The Place serves on.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Unstaged {
-    /// The replacement's launch plan names other grants than the plan the
-    /// head's Execution was opened with. The grant table is fixed when an
-    /// Execution opens, so the Place can only be replaced cold.
     Grants,
-    /// Runner still owns the preceding generation's registration.
     Draining(u64),
     Failed(String),
 }
@@ -183,30 +144,23 @@ pub(super) enum Unstaged {
 pub(super) enum Notice {
     Started(Child),
     Refused(Child, String),
-    /// After the Place's last Unit and its registration have retired.
     Ended(Child, Status),
     Staged(Child),
     Published(Child),
-    /// A Stage or Publish order the host did not carry out.
     Unstaged(Child, Unstaged),
     Drain(Child),
     Tailed(u64, super::session::TailOutcome),
 }
 
-/// A Place between its start order and its end.
 enum Phase {
-    /// Its factory is being admitted; an end that arrives first waits here.
     Starting(Option<Status>),
     Serving {
         stop: PlaceStop,
         drain: Option<StopRequest>,
-        /// What a streamed seat holds of the pack host's workspace pool.
         workspace: Option<Arc<Hold>>,
     },
 }
 
-/// Stop a serving Place: drain it, or end its Execution when `kill`. A Place the pack
-/// host stops may take the workspace reserve for its close.
 fn stop_place(board: &mut Board, child: &Child, kill: bool) {
     let Some(Phase::Serving {
         stop,
@@ -228,8 +182,6 @@ fn stop_place(board: &mut Board, child: &Child, kill: bool) {
     }
 }
 
-/// Stop each Place that holds a workspace lend past `hold_ms`; one that still holds it
-/// `hold_ms` after its stop began is ended. Returns when the pack host's board goes.
 fn watch_holds(board: std::sync::Weak<Mutex<Board>>, hold: std::time::Duration) {
     let tick = (hold / 4).clamp(
         std::time::Duration::from_millis(10),
@@ -263,8 +215,6 @@ fn null() -> io::Result<OwnedFd> {
     Ok(File::options().write(true).open("/dev/null")?.into())
 }
 
-/// The Place's program arguments as its dedicated process receives them: the
-/// activation word, then the launch's arguments.
 fn program_arguments(launch: &Launch, activation: u64) -> Vec<Vec<u8>> {
     std::iter::once(format!("--hirsel-activation={activation}"))
         .chain(launch.args.iter().cloned())
@@ -272,19 +222,12 @@ fn program_arguments(launch: &Launch, activation: u64) -> Vec<Vec<u8>> {
         .collect()
 }
 
-/// What this thread holds for a live Place until its end has been seen.
-/// Each registration pins its own image.
 struct Held {
     generation: [u8; 32],
-    /// The candidate the last Stage order registered, until it is published.
     staged: Option<StagedPlace>,
-    /// The root generation's table, until its Runner retires it.
     root: ServedGeneration,
-    /// Published replacements until the Runner releases them and an order reaps them.
     published: Vec<PackedPlace>,
-    /// The checkout a replacement must succeed.
     head: HeadCheckout,
-    /// The plan the Execution's grants were opened from.
     plan: LaunchPlan,
     slot: PackedSlot,
     execution: usize,
@@ -292,8 +235,6 @@ struct Held {
 }
 
 impl Held {
-    /// Close the registrations the resident Runner released. The factory's
-    /// checkout stays pinned by `serve` until the last Unit ends.
     fn reap(&mut self, runtime: &mut ContainedWorker) {
         let _ = self.root.reap(runtime);
         for place in self.published.extract_if(.., |place| place.retired()) {
@@ -302,11 +243,6 @@ impl Held {
     }
 }
 
-/// Admit the release at `root` from the code store at `code` and take its launch plan,
-/// for a release whose launch plan a pool Execution can serve. The recipe is read within
-/// `root.len` and decoded within `decoded_bytes`, the bounds the admitting envelope stated
-/// (launch.md). Dev's supervisor passes the `frames` of its last admitted release, so
-/// unchanged bodies replay.
 pub(super) fn admit_packed(
     compiler: hirsel_core_ids::CompilerIdentity,
     code: &std::path::Path,
@@ -326,7 +262,6 @@ pub(super) fn admit_packed(
         Some(frames) => frames.admit_serving(compiler, &store, root, &limits)?,
         None => admit_local_serving(compiler, &store, root, &limits, &NativeSemantics)?,
     };
-    // The plan takes every grant field from the admitted recipe.
     let plan = release
         .launch_plan(&NativeOptions::development(
             compiler,
@@ -346,14 +281,12 @@ pub(super) fn admit_packed(
 #[derive(Default)]
 struct AdmittedCache {
     releases: admitted::AdmittedCache,
-    // One weak hint per pool, never an additional resident image or Place.
     prepared: PreparedRoutes,
 }
 
 struct Host<'a> {
     compiler: hirsel_core_ids::CompilerIdentity,
     pool: &'a HostPool,
-    /// The bytes this pack host keeps unspent for its streamed seats' phases.
     workspace: Arc<WorkspacePool>,
     installer: &'static hirsel_code::ServingInstaller,
     board: Arc<Mutex<Board>>,
@@ -362,7 +295,6 @@ struct Host<'a> {
 }
 
 impl Host<'_> {
-    /// Install the launcher-admitted module whose exact digest the order names.
     fn install(
         &mut self,
         code: &std::path::Path,
@@ -376,8 +308,6 @@ impl Host<'_> {
                 .releases
                 .get_or_load(self.compiler, code, root, decoded_bytes)?;
         let install = |refusal| format!("install: {refusal:?}");
-        // A live generation's checked directory serves Start and Stage without
-        // reading the module again.
         let (image, live) =
             match PackedImage::live(self.installer, &admitted.recipe, digest).map_err(install)? {
                 Some(image) => (image, true),
@@ -497,8 +427,6 @@ impl Host<'_> {
             assets,
             args: program_arguments(&start.launch, serve.activation),
             launch,
-            // Standard output goes to /dev/null; standard error rides the launcher's
-            // bounded tail pipe so a startup refusal reaches the host log.
             stdout: Some(null()?),
             stderr: Some(stderr),
             serving: Some(ServingScope {
@@ -628,8 +556,6 @@ impl Host<'_> {
         Ok(())
     }
 
-    /// Release the lease of the candidate still staged for `held`, if any, and
-    /// finish its table.
     fn abandon(runtime: &mut ContainedWorker, held: &mut Held) -> Result<(), Error> {
         if let Some(candidate) = held.staged.take() {
             candidate
@@ -741,8 +667,6 @@ impl Host<'_> {
                         .transpose()?;
                     let has_secret_rights = matches!(&start.launch.mode, Mode::Serving(..))
                         && start.launch.seat.is_some();
-                    // A seat backs the Store itself; package dev still supplies its `<store>/app`
-                    // directory so a manifest's `Dir(".")` does not cover `<store>/fleet`.
                     if has_secret_rights != start.journal {
                         return Err(absent());
                     }
@@ -820,7 +744,6 @@ impl Host<'_> {
                     self.board.lock().unwrap().tell(notice);
                 }
                 Order::Abandon(child) => {
-                    // A Place that has ended dropped its candidate with it.
                     if let Some(held) = self.places.get_mut(&child)
                         && let Err(error) = Self::abandon(runtime, held)
                     {
@@ -843,11 +766,7 @@ impl Host<'_> {
     }
 }
 
-/// The pack host's process: one pool, and the launcher's orders until its
-/// stream ends. The process's exit ends every Place it still serves.
-///
 /// # Safety
-///
 /// Call only at single-threaded process startup, with any telemetry descriptor
 /// transferred by the launcher and still unowned in this process.
 #[doc(hidden)]
@@ -912,9 +831,7 @@ pub unsafe fn run_worker(
     }
 }
 
-/// The pool's own root allowance, apart from each Place's.
 const POOL_BYTES: u64 = 256 << 20;
-/// Installed Place code slab band and capacity (`hirsel_code::Loader::new` caps at 1 GiB).
 const BAND_BYTES: usize = 1 << 30;
 const INSTALLED_BYTES: u64 = 1 << 30;
 

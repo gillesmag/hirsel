@@ -1,4 +1,3 @@
-//! Value codec field types used by the generated operator bindings.
 use super::{
     AssetFile, ClassCount, ClassLine, ClassRollout, EntryLine, FrontName, LifecycleEvent,
     NodeAssignment, NodeReservation, StackApproval, StackDependency, StackReceipt,
@@ -78,7 +77,6 @@ impl Wire for Vec<String> {
     }
 }
 
-/// A list the reply's own byte bound limits: one row per reservation or assigned group.
 macro_rules! list {
     ($element:ty) => {
         impl Wire for Vec<$element> {
@@ -154,7 +152,6 @@ impl Wire for Vec<[u8; 32]> {
     }
 }
 
-/// An Inline[u8, N] carries exactly N bytes, without a collection length.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InlineBytes<const N: usize>(pub [u8; N]);
 
@@ -192,7 +189,6 @@ impl<T: Wire> Wire for Option<T> {
     }
 }
 
-// A tuple: its components' bytes in order (core/std/api/codec.md).
 impl<A: Wire, B: Wire> Wire for (A, B) {
     fn put(&self, w: &mut Writer) {
         self.0.put(w);
@@ -216,7 +212,6 @@ impl<A: Wire, B: Wire, C: Wire> Wire for (A, B, C) {
     }
 }
 
-// A Store head claim (`store.Claim`): its epoch, then its holder bytes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StoreClaim {
     pub epoch: u64,
@@ -409,7 +404,6 @@ mod tests {
         assert_eq!(minimal_bytes, vec![0u8; 38]);
         assert_eq!(EdgePolicy::decode(&minimal_bytes).unwrap(), minimal);
 
-        // Outer operator wire boundary: Front -> Forward::Http(Vec<EdgePolicy>).
         let front = Front {
             names: vec![FrontName {
                 name: "app.example".into(),
@@ -428,7 +422,6 @@ mod tests {
         assert_eq!(front.encode(), expected_front);
         assert_eq!(Front::decode(&expected_front).unwrap(), front);
 
-        // Adversarial inputs: invalid tags, invalid bools, truncation, and trailing bytes.
         for bad_tag in [2u32, u32::MAX] {
             let err = Exposure::decode(&bad_tag.to_le_bytes()).unwrap_err();
             assert_eq!(err.kind(), io::ErrorKind::InvalidData);

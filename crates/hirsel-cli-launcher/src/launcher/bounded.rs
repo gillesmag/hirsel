@@ -1,6 +1,3 @@
-//! Bounded child execution for Source publish children (docs/spec/launch.md "Open classes",
-//! "Bounds"): enforces `RLIMIT_CPU`, `HIRSEL_MEMORY_LIMIT` (via `hirsel_guard`), and
-//! wall-clock process-group termination, producing typed `Failure::Limited` answers.
 use super::super::session::{Failure, PublishChild, PublishLimit, PublishLimits};
 use hirsel_rt_kernel::Joined;
 use std::io::{self, Read};
@@ -9,14 +6,12 @@ use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-/// Output of a bounded publish child that ended without hitting a configured limit.
 pub(in crate::launcher) struct BoundedOutput {
     pub(in crate::launcher) status: ExitStatus,
     pub(in crate::launcher) stdout: Vec<u8>,
     pub(in crate::launcher) stderr: Vec<u8>,
 }
 
-/// Validate that every bound in `limits` is strictly positive.
 pub(super) fn validate(limits: PublishLimits) -> Result<PublishLimits, Failure> {
     if limits.cpu_seconds == 0 {
         return Err(Failure::Invalid(
@@ -138,16 +133,6 @@ fn format_limit_detail(
     text
 }
 
-/// Run `command` as a bounded Source publish child (`PublishChild::Build` or
-/// `PublishChild::Gate`), enforcing `limits` inside `admission_deadline`.
-///
-/// - Sets `HIRSEL_MEMORY_LIMIT` from `limits.memory_bytes` (enforced by `hirsel_guard`).
-/// - Places the child in its own process group and sets `RLIMIT_CPU` before `exec`.
-/// - Kills the entire process group at expiry or cancellation, leaving no surviving
-///   grandchild.
-/// - Maps CPU, memory, and wall-clock limits to typed `Failure::Limited` errors naming
-///   both the child and the configured bound.
-/// - Returns `None` if `cancel` fired.
 #[expect(clippy::too_many_arguments, reason = "bounded child specification")]
 pub(in crate::launcher) fn run(
     command: &mut Command,

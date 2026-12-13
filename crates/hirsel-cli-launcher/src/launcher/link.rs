@@ -1,9 +1,3 @@
-//! The Fleet link helper (docs/spec/fleet.md FLT-10 "The link endpoint is a helper the
-//! host starts"): `libexec/hirsel/fleet_link`, which the launcher runs in the host state
-//! directory when the host asks with `StartLink`. One runs at a time, under the
-//! incarnation it was started for. A start for another incarnation ends the earlier
-//! helper first; its end is not reported, because the host that asked has no use for it.
-//! The host restarts an ended helper itself, under its own backoff.
 use crate::launcher::spawn::layout::Link as LinkSlot;
 use hirsel_core_net::ingress::FLEET_UDP_ENV;
 use std::fs::File;
@@ -24,15 +18,11 @@ struct Running {
 }
 
 pub(super) struct Link {
-    /// The helper, its configured UDP address and `fleet.place.batch`; None in a launcher
-    /// that starts no platform host.
     program: Option<(PathBuf, SocketAddr, u32)>,
     cwd: PathBuf,
     running: Option<Running>,
 }
 
-/// The link helper's positional arguments: LISTEN, NODE, INCARNATION, ROSTER-ROW and
-/// `fleet.place.batch`.
 fn args(listen: &str, node: u64, incarnation: u64, roster: &[u8], place_batch: u32) -> [String; 5] {
     [
         listen.to_owned(),
@@ -43,8 +33,6 @@ fn args(listen: &str, node: u64, incarnation: u64, roster: &[u8], place_batch: u
     ]
 }
 
-/// The link helper `program`'s command: a helper's environment, its socket's
-/// designation and its services.
 pub(super) fn command(program: &std::path::Path) -> io::Result<Command> {
     let mut command = crate::child_env::helper_command(program);
     command.env(FLEET_UDP_ENV, std::process::id().to_string());
@@ -61,9 +49,6 @@ impl Link {
         }
     }
 
-    /// Run the helper for `incarnation`. One already running for it is left as it is.
-    /// A start that fails is reported as the helper's end, so the host's backoff
-    /// governs the next attempt.
     pub(super) fn start(
         &mut self,
         poll: &Readiness,
@@ -144,7 +129,6 @@ impl Link {
         }
     }
 
-    /// The helper's end on this turn, if it ended.
     pub(super) fn turn(&mut self, events: &[ReadyEvent]) -> Option<Event> {
         if !self.running.as_ref()?.exit.fired(events) {
             return None;

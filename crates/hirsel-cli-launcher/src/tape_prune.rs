@@ -1,5 +1,3 @@
-//! Offline tape pruning (`hirsel tape prune TAPE --out FILE ...`) across raw
-//! `.tape` files and sealed `.htseal` recordings, staged via `write_staged_noclobber`.
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::unix::fs::FileExt;
@@ -8,7 +6,6 @@ use std::path::Path;
 use hirsel_tape_format as format;
 pub use hirsel_tape_format::prune::PruneOptions;
 
-/// Error refusing or failing an offline `hirsel tape prune` operation.
 #[derive(Debug)]
 pub enum PruneCliError {
     Io(io::Error),
@@ -24,9 +21,6 @@ impl std::fmt::Display for PruneCliError {
     }
 }
 
-/// Prune finished epoch streams from a raw `.tape` or sealed `.htseal` file
-/// and atomically publish the compacted single-file tape at `destination`
-/// without clobbering an existing file.
 pub fn prune_file(
     source: &Path,
     destination: &Path,
@@ -236,13 +230,11 @@ mod tests {
         assert_eq!(verified.pruned, 1);
         assert_eq!(verified.blobs, 1);
 
-        // Verify dead blob dropped and live blob retained.
         let pf = File::open(&dest).unwrap();
         let (idx, _) = format::Index::open(|off, buf| pf.read_at(buf, off)).unwrap();
         assert!(!idx.blobs().contains_key(&dead_d));
         assert!(idx.blobs().contains_key(&live_d));
 
-        // Refuses to clobber existing destination.
         let err = prune_file(
             &src,
             &dest,
@@ -257,7 +249,6 @@ mod tests {
             PruneCliError::Io(ref e) if e.kind() == io::ErrorKind::AlreadyExists
         ));
 
-        // Refusing to drop root leaves no destination and no temp files.
         let fail_dir = dir.path().join("fail");
         std::fs::create_dir(&fail_dir).unwrap();
         let fail_dest = fail_dir.join("nope.tape");

@@ -158,10 +158,6 @@ pub fn require_installation(
     })
 }
 
-/// The installation this executable belongs to and the options it assembles a release for
-/// `target` with: the registered runtime, link inputs and platform pack, and the native
-/// codegen profile of `backend`, writing the artifact to `output`. Launcher assembly and the
-/// deploy-time template audit assemble with the same options.
 pub fn assembly_options(
     identity: hirsel_core_ids::CompilerIdentity,
     request: &str,
@@ -199,15 +195,6 @@ pub fn assembly_options(
     Ok((installed, native))
 }
 
-/// PACK-7 for a fixed class template before it reaches a host: assemble the packed module a
-/// pack host would serve the stored template `recipe` from, with this installation, and
-/// return the refusal the host's class approval would give when its import table leaves the
-/// serving pool's mask (`check_serving_pack7`, the single rule both apply). A template the
-/// selection rule serves in a dedicated process has no packed module and passes.
-///
-/// Only that refusal is a verdict. When this installation cannot assemble for the template's
-/// target, or assembly fails for any other reason, the host's approval stays the only check
-/// and the result is `Ok(false)` (unchecked); `Ok(true)` means the packed module was checked.
 pub fn template_pack7(
     identity: hirsel_core_ids::CompilerIdentity,
     store: &hirsel_core_driver::code_store::CodeStore,
@@ -298,8 +285,6 @@ fn link_driver(path: &Path) -> io::Result<Link> {
         })
 }
 
-/// Before any recipe is admitted, hold this launcher's registered host
-/// runtime archive to the digest its registration recorded.
 pub(crate) fn check_registered_runtime(recording: bool) -> io::Result<()> {
     let executable = hirsel_host_tools::compiler_executable()?;
     let Some(installed) = Installed::discover(&executable)? else {

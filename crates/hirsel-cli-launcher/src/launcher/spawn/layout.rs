@@ -1,4 +1,3 @@
-//! Child descriptor ABIs. Rust rejects duplicate discriminants within a role.
 use std::collections::BTreeMap;
 use std::io::{self, Seek, Write};
 use std::os::fd::{AsFd, AsRawFd, OwnedFd, RawFd};
@@ -266,7 +265,6 @@ pub(super) fn handover(
     Ok(handover)
 }
 
-/// Reserve the child end in the launcher's private descriptor table.
 pub(in crate::launcher) fn front_session_pair<D: Destination>(
     slots: &mut Vec<(OwnedFd, D)>,
     slot: D,

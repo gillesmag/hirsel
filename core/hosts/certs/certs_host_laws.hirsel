@@ -1,4 +1,3 @@
-// Laws for certs_host DNS-01 credential refusals (CERT-9) and graceful-stop exit codes.
 fn expect(cond: bool, take message: String) {
     if !cond {
         fail(take message)
@@ -32,8 +31,6 @@ type AbortingCarrier: send {
     ended: Sender[()],
 }
 
-// Models a carrier that observes cancellation via `host.wait_until` returning `Aborted`
-// (consuming the pending cancel) and then runs the tail `channel.send(ended, ())`.
 fn aborting_carrier(take c: AbortingCarrier) waits {
     let AbortingCarrier(
         clock: clock,
@@ -54,11 +51,9 @@ fn dns_grants_refuse_missing_and_invalid_credentials(c: Clock) -> Result[(), ()]
         _from_dns,
     ): (Sender[certs.DnsExchange], Receiver[certs.DnsExchange]) = channel.new(1u64)
     let empty_rights: List[runner.SecretRight] = list.new()
-    // No Route 53 key pair is granted.
     let no_r53 = scoped fn(_label: u64) -> Option[std.cred.Credentials] {
         None
     }
-    // Non-DNS-01 (HTTP-01-only) hosts pass an empty spec list and succeed unaffected.
     let empty_specs: List[runner.DnsGrantSpec] = list.new()
     let http_only = grants_of(take empty_specs, empty_rights, no_r53, to_dns, c)
     let http_ok = match take http_only {
@@ -66,7 +61,6 @@ fn dns_grants_refuse_missing_and_invalid_credentials(c: Clock) -> Result[(), ()]
         Error(_) => false,
     }
     expect(http_ok, "HTTP-01-only host with empty DNS specs must succeed with 0 grants")
-    // Missing Cloudflare secret right must refuse loudly instead of silently dropping.
     let cf_label = (runner.EDGE_DNS_RIGHTS << 32u64) | 0u64
     let mut cf_specs: List[runner.DnsGrantSpec] = list.new()
     list.push(
@@ -86,8 +80,6 @@ fn dns_grants_refuse_missing_and_invalid_credentials(c: Clock) -> Result[(), ()]
         _ => false,
     }
     expect(cf_refused, "missing Cloudflare secret right must return MissingCredential")
-    // A Route 53 entry whose key pair is not granted must also refuse loudly, whatever
-    // secret rights the launch holds: its key pair is never a secret right.
     let r53_label = (runner.EDGE_DNS_CRED_RIGHTS << 32u64) | 1u64
     let mut wrong_rights: List[runner.SecretRight] = list.new()
     let wrong_secret = result.unwrap(secret.seal(clone(b"not-a-dns-right"), "kdf"))
@@ -110,8 +102,6 @@ fn dns_grants_refuse_missing_and_invalid_credentials(c: Clock) -> Result[(), ()]
         _ => false,
     }
     expect(r53_refused, "missing Route 53 key pair must return MissingCredential")
-    // Valid Cloudflare and Route 53 credentials succeed together; the Route 53 key pair
-    // comes only from its label's credential.
     let cf_secret = result
         .unwrap(secret.seal(clone(b"cf-test-token"), "tls_send(api.cloudflare.com)"))
     let mut valid_rights: List[runner.SecretRight] = list.new()
@@ -152,7 +142,6 @@ fn dns_grants_refuse_missing_and_invalid_credentials(c: Clock) -> Result[(), ()]
         list.len(asked) == 1u64 && option.unwrap(list.get(asked, 0u64)) == r53_label,
         "only the Route 53 entry asks for its key pair, by its label",
     )
-    // A granted key pair without a key id is incomplete.
     let mut keyless_specs: List[runner.DnsGrantSpec] = list.new()
     list.push(
         mut keyless_specs,
@@ -172,7 +161,6 @@ fn dns_grants_refuse_missing_and_invalid_credentials(c: Clock) -> Result[(), ()]
         _ => false,
     }
     expect(keyless_refused, "a Route 53 key pair without a key id must return InvalidSpec")
-    // Invalid spec coordinates (empty zone_id) must refuse with InvalidSpec.
     let mut bad_specs: List[runner.DnsGrantSpec] = list.new()
     list.push(
         mut bad_specs,
@@ -188,8 +176,6 @@ fn dns_grants_refuse_missing_and_invalid_credentials(c: Clock) -> Result[(), ()]
         _ => false,
     }
     expect(bad_refused, "empty Cloudflare zone_id must return InvalidSpec")
-    // Figments-style single Cloudflare entry ("cloudflare-figments") builds one grant
-    // whose name flows into certs@1's single-entry DEFAULT_DNS_ZONE ("*") auto-sync.
     let mut fig_specs: List[runner.DnsGrantSpec] = list.new()
     list.push(
         mut fig_specs,
@@ -216,8 +202,6 @@ fn certs_host_graceful_stop_exits_zero_and_carrier_loss_exits_75(
     c: Clock,
     tasks: Tasks,
 ) -> Result[(), ()] waits {
-    // 1a. Graceful stop via host stop signal (SIGTERM -> stop -> relay -> halt),
-    //     when the carrier finishes and writes `ended` BEFORE supervise cancels it.
     let (send_stop1a, recv_stop1a): (Sender[()], Receiver[()]) = channel.new(1u64)
     let (halt1a, halting1a): (Sender[()], Receiver[()]) = channel.new(2u64)
     let (lost1a, losing1a): (Sender[()], Receiver[()]) = channel.new(1u64)
@@ -255,8 +239,6 @@ fn certs_host_graceful_stop_exits_zero_and_carrier_loss_exits_75(
         _ => false,
     }
     expect(ok1a, "graceful stop with carrier finishing before cancel must exit 0, not 75")
-    // 1b. Graceful stop via host stop signal while carrier is running and writes `ended`
-    //     after observing cancellation via `host.wait_until` -> `Aborted`.
     let (send_stop1b, recv_stop1b): (Sender[()], Receiver[()]) = channel.new(1u64)
     let (halt1b, halting1b): (Sender[()], Receiver[()]) = channel.new(2u64)
     let (lost1b, losing1b): (Sender[()], Receiver[()]) = channel.new(1u64)
@@ -291,8 +273,6 @@ fn certs_host_graceful_stop_exits_zero_and_carrier_loss_exits_75(
         _ => false,
     }
     expect(ok1b, "graceful stop with carrier aborting on cancel must exit 0, not 75")
-    // 2. Graceful stop via launcher HostDrain (Place exits without `stop` firing),
-    //    while carrier is running and writes `ended` on cancel.
     let (_keep_stop2, recv_stop2): (Sender[()], Receiver[()]) = channel.new(1u64)
     let (halt2, halting2): (Sender[()], Receiver[()]) = channel.new(2u64)
     let (lost2, losing2): (Sender[()], Receiver[()]) = channel.new(1u64)
@@ -325,7 +305,6 @@ fn certs_host_graceful_stop_exits_zero_and_carrier_loss_exits_75(
         _ => false,
     }
     expect(ok2, "graceful stop via launcher drain must return Ok(Stopped) (exit 0), not 75")
-    // 3. Unexpected carrier death (no graceful stop) must still exit 75 so host restarts it.
     let (_keep_stop3, recv_stop3): (Sender[()], Receiver[()]) = channel.new(1u64)
     let (halt3, halting3): (Sender[()], Receiver[()]) = channel.new(2u64)
     let (lost3, losing3): (Sender[()], Receiver[()]) = channel.new(1u64)
@@ -360,7 +339,6 @@ fn certs_host_graceful_stop_exits_zero_and_carrier_loss_exits_75(
         _ => false,
     }
     expect(ok3, "unexpected carrier death must return Exit(75) for launcher restart")
-    // 4. Actual fatal Place errors (StartError / Forced) stay non-zero (not 0 and not 75).
     let (_keep_stop4, recv_stop4): (Sender[()], Receiver[()]) = channel.new(1u64)
     let (halt4, halting4): (Sender[()], Receiver[()]) = channel.new(2u64)
     let (lost4, losing4): (Sender[()], Receiver[()]) = channel.new(1u64)

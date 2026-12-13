@@ -1,5 +1,3 @@
-//! A host key lives outside the backed-up sealed store. Linux adds systemd's TPM2
-//! credential when the machine exposes a TPM2. The inner AEAD binds the seal mode.
 use crate::sealed_store::{PrivateBytes, is_refused, refused, refused_detail};
 use hirsel_core_net::{host_envelope::fresh, key_wrap};
 use serde::{Deserialize, Serialize};

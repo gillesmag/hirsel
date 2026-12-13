@@ -1,4 +1,3 @@
-//! Operator contexts saved by login. Resolution never consults the current package.
 use super::{Observer, PIN_WAIT, pairing, transport};
 use crate::launcher::session::Wire;
 use crate::operator::{self, Answer, Ask, Connection};
@@ -43,8 +42,6 @@ pub struct Target {
     bounds: std::cell::OnceCell<operator::Bounds>,
 }
 
-// A pin may live in a directory owned by root or the operator. A sticky system
-// temporary directory protects its operator-owned children against replacement.
 pub(super) fn trusted_path(path: &Path, uid: u32) -> Result<(), Failure> {
     if !path.is_absolute() || path.components().any(|c| c == Component::ParentDir) {
         return Err(Failure::context("expected an absolute path without '..'"));
@@ -218,7 +215,6 @@ pub(crate) fn pairing_identity(dir: &Path) -> io::Result<hirsel_core_net::sign_k
 }
 
 fn save(dir: &Path, name: String, pin: Pin) -> Result<(), Failure> {
-    // Serialize the read-modify-write across concurrent logins on this workstation.
     let lock = OpenOptions::new()
         .write(true)
         .create(true)
@@ -315,7 +311,6 @@ pub fn pair(req: hirsel_cli_args::Request<hirsel_cli_args::HostPairOption>) -> R
         .map_err(Failure::io)
 }
 
-/// Built-in host groups whose canonical name carries its own `@<version>` suffix.
 const BUILTIN_VERSIONED_GROUPS: &[&str] = &["certs@1"];
 
 pub fn selection(written: Option<&str>) -> Result<Option<(&str, Option<u64>)>, Failure> {

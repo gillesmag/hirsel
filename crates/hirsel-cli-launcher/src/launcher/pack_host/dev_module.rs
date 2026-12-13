@@ -1,5 +1,3 @@
-//! A dev build supplies the recipe before the module exists. Join the two
-//! only when the finished module names the independently admitted release.
 use super::{
     CodeStore, ContentHash, File, ObjectRef, PathBuf, admit_packed, dev_pack_service_refusal,
 };
@@ -19,7 +17,6 @@ pub struct DevAdmission {
 }
 
 impl DevAdmission {
-    /// Check the root in the supervisor's own store at its stored length.
     pub fn check(
         identity: CompilerIdentity,
         code: PathBuf,
@@ -58,8 +55,6 @@ impl DevAdmission {
     }
 }
 
-/// The launcher names the module by its head and block table. The pack host
-/// verifies the blocks against this digest on open.
 pub struct DevModule {
     path: PathBuf,
     root: ContentHash,

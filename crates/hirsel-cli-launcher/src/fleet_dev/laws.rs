@@ -1,12 +1,3 @@
-//! Red-first laws for `9426` (unprivileged multi-node local Fleet dev):
-//! - Project-relative state root (`HIRSEL_STATE` override, never `$HOME`).
-//! - `objects-cache=0` invariant enforcement on loopback & same-filesystem.
-//! - Rivet-style `runtime.json` `start_or_reuse` (reuse live owner, bounded wait on draining
-//!   owner, stale/recycled-PID/reboot recovery, corrupt-stamp refusal).
-//! - Safe `fleet dev reset` refusing blind deletion while a live owner holds handles.
-//! - 2-node layout (`STATE/nodes/<N>/places/<P>/<incarnation>/`) and distinct two-table
-//!   role credentials (`control`, `worker`, `restore`), plus live daemon `start_or_reuse`,
-//!   A6 `snapshot`/`rewind`, stop, restart, and daemon-mediated `reset`.
 use super::daemon::write_reply;
 use super::*;
 use crate::host::{current_boot_id, process_start_ticks};
@@ -26,7 +17,6 @@ fn project_relative_state_root_never_uses_home_and_honors_hirsel_state() {
     fs::create_dir_all(&nested).unwrap();
     fs::write(project.join("hirsel.hcfg"), "pkg_v1.Package()\n").unwrap();
 
-    // Default resolves project-relative `<project>/.hirsel/fleet-dev`, never `$HOME`.
     let resolved = resolve_state_root(None, &nested, None).unwrap();
     assert_eq!(resolved, project.join(PROJECT_STATE_REL));
     if let Ok(home) = std::env::var("HOME") {
@@ -38,12 +28,10 @@ fn project_relative_state_root_never_uses_home_and_honors_hirsel_state() {
         );
     }
 
-    // `HIRSEL_STATE` overrides project-relative default.
     let env_dir = dir.path().join("custom-env-state");
     let from_env = resolve_state_root(None, &nested, Some(env_dir.to_str().unwrap())).unwrap();
     assert_eq!(from_env, env_dir);
 
-    // Explicit `--state` overrides `HIRSEL_STATE`.
     let flag_dir = dir.path().join("explicit-flag-state");
     let from_flag = resolve_state_root(
         Some(flag_dir.to_str().unwrap()),
@@ -62,7 +50,6 @@ fn objects_cache_zero_invariant_refuses_loopback_and_same_filesystem() {
     fs::create_dir_all(&bucket_root).unwrap();
     fs::create_dir_all(&cache_dir).unwrap();
 
-    // Valid default profile (`objects_cache_bytes = 0`, `warmup_budget_bytes = 0`) passes.
     let ok = LocalFleetProfile::default();
     assert_eq!(ok.objects_cache_bytes, 0);
     assert_eq!(ok.warmup_budget_bytes, 0);
@@ -74,7 +61,6 @@ fn objects_cache_zero_invariant_refuses_loopback_and_same_filesystem() {
     )
     .unwrap();
 
-    // Non-zero `objects_cache_bytes` against loopback endpoints MUST be refused.
     for ep in [
         "http://127.0.0.1:9000",
         "http://localhost:9000",
@@ -90,7 +76,6 @@ fn objects_cache_zero_invariant_refuses_loopback_and_same_filesystem() {
         );
     }
 
-    // Non-zero `warmup_budget_bytes` against loopback MUST be refused.
     let mut bad_warm = LocalFleetProfile::default();
     bad_warm.warmup_budget_bytes = 4096;
     assert!(
@@ -103,7 +88,6 @@ fn objects_cache_zero_invariant_refuses_loopback_and_same_filesystem() {
         .is_err()
     );
 
-    // Same-filesystem `objects_cache` with `local_bucket` root MUST be refused even for a non-loopback URL.
     let mut bad_fs = LocalFleetProfile::default();
     bad_fs.objects_cache_bytes = 1024 * 1024;
     let err = validate_profile(
@@ -118,7 +102,6 @@ fn objects_cache_zero_invariant_refuses_loopback_and_same_filesystem() {
         "unexpected same-fs error: {err}"
     );
 
-    // `recover_days = 0` waiver is forbidden (G-84).
     let mut bad_days = LocalFleetProfile::default();
     bad_days.recover_days = 0;
     assert!(
@@ -144,7 +127,6 @@ fn runtime_stamp_start_or_reuse_draining_wait_and_stale_recovery() {
     let stamp_path = canonical.join(STAMP_FILE);
     let endpoint = canonical.join(CONTROL_SOCKET);
 
-    // 1. Live responding owner -> StartOrReuse::Reused.
     let mut sleeper = crate::child_env::command("/bin/sleep", crate::child_env::Kind::Helper)
         .arg("30")
         .spawn()
@@ -165,7 +147,6 @@ fn runtime_stamp_start_or_reuse_draining_wait_and_stale_recovery() {
         StartOrReuse::Started(_) => panic!("expected Reused for live responding owner"),
     }
 
-    // 2. Live owner NOT responding (stuck draining) -> times out with AddrInUse.
     let t0 = Instant::now();
     let err = start_or_reuse(&state, &endpoint, Duration::from_millis(120), |_| false)
         .err()
@@ -176,7 +157,6 @@ fn runtime_stamp_start_or_reuse_draining_wait_and_stale_recovery() {
         "must wait boundedly for draining owner"
     );
 
-    // 3. Safe reset refuses blind cleanup while live owner is unreachable.
     let reset_err = reset_state(&state, Duration::from_millis(100))
         .expect_err("reset must refuse blind rm -rf while live owner holds runtime.json");
     assert!(
@@ -185,7 +165,6 @@ fn runtime_stamp_start_or_reuse_draining_wait_and_stale_recovery() {
     );
     assert!(stamp_path.is_file(), "refused reset must not delete stamp");
 
-    // 4. Draining owner that exits within drain_wait -> start_or_reuse waits, then replaces stamp.
     let mut drainer = crate::child_env::command("/bin/sleep", crate::child_env::Kind::Helper)
         .arg("0.15")
         .spawn()
@@ -200,8 +179,6 @@ fn runtime_stamp_start_or_reuse_draining_wait_and_stale_recovery() {
         canonical_root: canonical.display().to_string(),
     };
     fs::write(&stamp_path, serde_json::to_vec(&draining_stamp).unwrap()).unwrap();
-    // Reap drainer asynchronously via background thread so it doesn't stay zombie? Wait:
-    // inspect_process treats zombie `'Z'` as Exited(Some('Z')) so wait_for_owner_exit detects it immediately!
     match start_or_reuse(&state, &endpoint, Duration::from_secs(2), |_| false).unwrap() {
         StartOrReuse::Started(guard) => {
             let owned = live_owner(&state).unwrap().expect("new owner stamp");
@@ -212,7 +189,6 @@ fn runtime_stamp_start_or_reuse_draining_wait_and_stale_recovery() {
     }
     let _ = drainer.wait();
 
-    // 5. Recycled PID (matching pid + boot_id, different start_time_ticks) -> treated as stale & replaced.
     let recycled_stamp = RuntimeStamp {
         pid: sleeper_pid,
         boot_id: boot_id.clone(),
@@ -227,7 +203,6 @@ fn runtime_stamp_start_or_reuse_draining_wait_and_stale_recovery() {
         StartOrReuse::Reused(_) => panic!("recycled PID stamp must not be reused"),
     }
 
-    // 6. Prior boot_id -> treated as stale & replaced.
     let old_boot = RuntimeStamp {
         pid: sleeper_pid,
         boot_id: "00000000-0000-0000-0000-000000000000".to_owned(),
@@ -242,7 +217,6 @@ fn runtime_stamp_start_or_reuse_draining_wait_and_stale_recovery() {
         StartOrReuse::Reused(_) => panic!("prior boot stamp must not be reused"),
     }
 
-    // 7. Corrupt / unknown-field stamp -> refused cleanly.
     fs::write(&stamp_path, b"{\"pid\":1,\"unknown\":true}").unwrap();
     assert!(start_or_reuse(&state, &endpoint, Duration::from_millis(50), |_| true).is_err());
     assert!(reset_state(&state, Duration::from_millis(50)).is_err());
@@ -260,11 +234,9 @@ fn two_node_layout_distinct_role_credentials_and_place_incarnation_dirs() {
     let profile = LocalFleetProfile::default();
     let creds = load_or_create_credentials(&state, &profile.bucket_name).unwrap();
     creds.validate().unwrap();
-    // Restart reloads the exact same credentials from `STATE/credentials.json`.
     let creds2 = load_or_create_credentials(&state, &profile.bucket_name).unwrap();
     assert!(creds == creds2, "the persisted credentials changed");
 
-    // Distinct role credentials: control != worker != restore, and permissions match FLT-6 L1 / §12.3.
     assert_ne!(creds.control.access_key_id, creds.worker.access_key_id);
     assert_ne!(creds.worker.access_key_id, creds.restore.access_key_id);
     let mut shared = creds.clone();
@@ -290,8 +262,6 @@ fn two_node_layout_distinct_role_credentials_and_place_incarnation_dirs() {
     let nodes = prepare_node_layout(&state, &profile, &creds, "http://127.0.0.1:19123").unwrap();
     assert_eq!(nodes.len(), 2);
 
-    // Each node has `STATE/nodes/<N>/places/<P>/<incarnation>/`, `objects_cache_bytes = 0`,
-    // and worker role credentials.
     for (idx, node) in nodes.iter().enumerate() {
         let expected_id = (idx + 1) as u64;
         assert_eq!(node.node_id, expected_id);
@@ -316,7 +286,6 @@ fn two_node_layout_distinct_role_credentials_and_place_incarnation_dirs() {
         );
     }
 
-    // With no live owner, `reset_state` safely cleans the managed state tree.
     assert_eq!(live_owner(&state).unwrap(), None);
     reset_state(&state, Duration::from_millis(100)).unwrap();
     assert!(!state.join("bucket").exists());
@@ -357,8 +326,6 @@ fn installed_local_bucket_reopens_named_snapshot() {
     assert_eq!(bucket.command("SNAPSHOT before-restart").unwrap(), "OK");
     bucket.shutdown().unwrap();
 
-    // Catalog enrollment pins the complete endpoint. Refuse an explicit change
-    // rather than opening the same bucket under a different identity.
     let wrong = LocalFleetProfile {
         port: if port == 65535 { 65534 } else { port + 1 },
         ..profile.clone()
@@ -396,8 +363,6 @@ fn daemon_socket_handles_reset_and_live_reuse_protocol() {
     let canonical = state.canonicalize().unwrap();
     let sock_path = canonical.join(CONTROL_SOCKET);
 
-    // Spawn a tiny mock daemon listener thread answering Ping -> Pong and Reset -> Ok,
-    // while recording a live stamp for a child sleeper that exits when Reset arrives.
     let mut owner_proc = crate::child_env::command("/bin/sleep", crate::child_env::Kind::Helper)
         .arg("30")
         .spawn()

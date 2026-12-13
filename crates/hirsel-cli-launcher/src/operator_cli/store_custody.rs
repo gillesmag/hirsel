@@ -1,5 +1,3 @@
-//! Backup custody record, anchor, ledger, and sealed backup helper orchestration
-//! (STORE-SPEC §15.1, §15.3, §15.4, §15.6; launch.md "Backup custody keys").
 use super::{
     finite::{Failure, RefusalCode},
     store_process::{self, SecretPipe},
@@ -516,8 +514,6 @@ fn check_anchor_step(
     }
 }
 
-/// STORE-SPEC §15.4 "A repeated backup": when `target` is non-empty and its `BACKUP`
-/// passes V1 under `custody`, repeat only the anchor step; otherwise refuse `Exists`.
 pub fn repeat_backup(target: &File, custody: &Path) -> Result<i32, Error> {
     let record = match read_custody_record(custody) {
         Ok(r) => r,
@@ -550,8 +546,6 @@ pub fn repeat_backup(target: &File, custody: &Path) -> Result<i32, Error> {
     }
 }
 
-/// Seals a complete capture (`capture`) into empty `target` under `custody`, advances the
-/// custody anchor for `store_id`, and prints `backup <id> head <H> pointer <seq>:<digest>`.
 pub fn seal_capture(
     capture: &File,
     target: &File,
@@ -780,8 +774,6 @@ pub(crate) fn run_bucket_open(
         false,
     )
     .map_err(|e| Failure::authority(crate::operator::Class::Store, e.to_string()))?;
-    // The writer key pair rides the opener's pipe; a recorded run has no pipe and the
-    // helper refuses to start.
     let writer = configure(&mut cmd)?;
     if let Some(pipe) = pipe.as_mut() {
         pipe.add(writer);

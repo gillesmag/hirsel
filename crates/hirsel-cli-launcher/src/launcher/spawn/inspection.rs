@@ -1,6 +1,5 @@
 use super::*;
 
-/// Run a Packed Place's grant-free Describe or Preview in a one-shot helper.
 #[cfg_attr(
     test,
     expect(

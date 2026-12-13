@@ -137,7 +137,6 @@ fn up_config_defaults_and_exclusions() {
     );
     assert_eq!(custom.invitation, Some(PathBuf::from("invite")));
 
-    // Runner conflicts with serving flags; join conflicts with founder --fleet-listen.
     assert!(
         UpConfig::parse(&[
             UpOption::HostRole("runner".into()),
@@ -177,7 +176,6 @@ fn up_config_defaults_and_exclusions() {
 fn units_preserve_defaults_and_support_custom_state_and_ports() {
     let exe = Path::new("/opt/hirsel/bin/hirsel");
 
-    // Default single-host install preserves exact defaults (80/443/443, /var/lib/hirsel, no extra flags).
     let default = unit_map(units(exe, Path::new(STATE), Ports::DEFAULT, false, None).unwrap());
     assert_eq!(default.len(), 4);
     assert!(default.contains_key("hirsel-http.socket"));
@@ -200,7 +198,6 @@ fn units_preserve_defaults_and_support_custom_state_and_ports() {
     assert!(default["hirsel-https.socket"].contains("ListenStream=[::]:443\n"));
     assert!(default["hirsel-quic.socket"].contains("ListenDatagram=[::]:443\n"));
 
-    // Behind an existing LB/nginx: HTTP-only non-80 port + custom /var/lib/cenote state.
     let behind_lb = unit_map(
         units(
             exe,
@@ -228,7 +225,6 @@ fn units_preserve_defaults_and_support_custom_state_and_ports() {
         "ExecStartPost=\"/opt/hirsel/bin/hirsel\" host ready --state \"/var/lib/cenote\"\n"
     ));
 
-    // State outside /var/lib uses ReadWritePaths alongside ProtectSystem=strict.
     let outside = unit_map(
         units(
             exe,
@@ -308,18 +304,15 @@ fn idempotent_managed_unit_upgrade_and_foreign_refusal() {
         Ok::<_, Error>(changes)
     };
 
-    // 1. Fresh install writes all 4 units.
     let v1 = units(old_exe, Path::new(STATE), Ports::DEFAULT, false, None).unwrap();
     let first = apply(&v1).unwrap();
     assert_eq!(first.changed.len(), 4);
     assert!(first.removed.is_empty());
 
-    // 2. Identical re-run makes zero modifications.
     let repeat = apply(&v1).unwrap();
     assert!(repeat.changed.is_empty());
     assert!(repeat.removed.is_empty());
 
-    // 3. In-place upgrade to new binary + HTTP-only port updates managed units and prunes obsolete managed sockets.
     let v2 = units(
         new_exe,
         Path::new("/var/lib/cenote"),
@@ -339,7 +332,6 @@ fn idempotent_managed_unit_upgrade_and_foreign_refusal() {
     assert!(svc.contains("/opt/hirsel/v0.4.3/bin/hirsel"));
     assert!(svc.contains("--ports 8080"));
 
-    // 4. Pre-marker legacy Hirsel-managed units (without "# Managed by hirsel up") also upgrade cleanly.
     let legacy_svc = "[Unit]\nDescription=Hirsel host\n\n[Service]\nUser=hirsel\nExecStart=\"/old/bin/hirsel\" host run\n";
     fs::write(dir.path().join("hirsel.service"), legacy_svc).unwrap();
     let from_legacy = apply(&v2).unwrap();
@@ -350,7 +342,6 @@ fn idempotent_managed_unit_upgrade_and_foreign_refusal() {
             .starts_with(MANAGED_HEADER)
     );
 
-    // 5. Foreign non-Hirsel unit file MUST be refused with zero partial writes to other units!
     let foreign_body = "[Unit]\nDescription=Custom site nginx proxy\n\n[Socket]\nListenStream=80\n";
     fs::write(dir.path().join("hirsel-http.socket"), foreign_body).unwrap();
     let svc_before = fs::read_to_string(dir.path().join("hirsel.service")).unwrap();
@@ -367,7 +358,6 @@ fn idempotent_managed_unit_upgrade_and_foreign_refusal() {
         err.to_string().contains("contains a different unit"),
         "unexpected error: {err}"
     );
-    // Preflight prevented mutating hirsel.service or creating new sockets!
     assert_eq!(
         fs::read_to_string(dir.path().join("hirsel.service")).unwrap(),
         svc_before
@@ -387,7 +377,6 @@ fn invitation_reads_file_from_existing_pairing_socket_and_refuses_when_missing()
         .unwrap();
     fs::set_permissions(state.path(), fs::Permissions::from_mode(0o700)).unwrap();
 
-    // Missing socket reports actionable configuration message.
     let missing = read_invitation(state.path(), Duration::from_millis(200))
         .err()
         .unwrap();
@@ -413,7 +402,6 @@ fn invitation_reads_file_from_existing_pairing_socket_and_refuses_when_missing()
     server.join().unwrap();
     assert!(got.encode() == invitation.encode());
 
-    // Insecure socket permissions (0644) must be refused.
     fs::set_permissions(&sock_path, fs::Permissions::from_mode(0o644)).unwrap();
     let bad_mode = read_invitation(state.path(), Duration::from_millis(200))
         .err()
@@ -426,12 +414,10 @@ fn invitation_reads_file_from_existing_pairing_socket_and_refuses_when_missing()
 
 #[test]
 fn host_ready_fast_fails_when_mainpid_exits_and_succeeds_when_catalog_and_fleet_answer() {
-    // 1. Parse /proc/<pid>/stat even when comm contains spaces and parentheses.
     let stat =
         "4242 (hirsel (host) run) Z 1 4242 4242 0 -1 4194304 10 0 0 0 0 0 0 0 20 0 1 0 987654 0 0";
     assert_eq!(parse_proc_stat(stat), Some(('Z', 987654)));
 
-    // 2. Fast-fail when MAINPID exits early (both zombie before wait and reaped after wait).
     let state = tempfile::Builder::new()
         .permissions(fs::Permissions::from_mode(0o700))
         .tempdir()
@@ -467,14 +453,12 @@ fn host_ready_fast_fails_when_mainpid_exits_and_succeeds_when_catalog_and_fleet_
         "diagnostic should name dead PID {child_pid}: {msg}"
     );
 
-    // Reaped PID fails immediately in MainProcess::from_pid too.
     let already_dead = MainProcess::from_pid(child_pid, HOST_UNIT).unwrap_err();
     assert!(
         already_dead.to_string().contains(&child_pid.to_string()),
         "expected dead PID in diagnostic: {already_dead}"
     );
 
-    // 3. Succeeds cleanly when live MAINPID + operator.sock (Ask::Identify -> Catalog) + fleet.sock answer.
     let envelope = hirsel_core_driver::code_admission::limits::control_limits();
     let policy =
         crate::launch_settings::HostPolicy::resolve(&mut Default::default(), None).unwrap();
@@ -838,8 +822,6 @@ fn joined_host_retries_enroll_after_a_read_timeout() {
         };
         let (mut slow, _) = listener.accept().unwrap();
         read(&mut slow);
-        // Keep the first exchange open without answering. The retry must send
-        // the same stored enrollment on a new connection.
         let (mut retry, _) = listener.accept().unwrap();
         read(&mut retry);
         let reply = Answer::Node(Node {

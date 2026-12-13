@@ -1,4 +1,3 @@
-//! Package roots use the class staging exchange and the launcher's package store.
 use super::assets::need_events;
 use super::session::{Attempt, Event};
 use bytes::Bytes;
@@ -74,7 +73,6 @@ impl PackageStager {
         let held: BTreeSet<_> = held.into_iter().collect();
         let mut pending = Pending::default();
         for entry in manifest {
-            // The Catalog names class-held roots. An unrelated cache hit cannot answer Need.
             if held.contains(&entry.root) {
                 match self
                     .store

@@ -14,7 +14,6 @@ pub enum InstallRefusal {
     Config,
     WrongVersion(u64),
     Predecessor(Vec<u8>),
-    /// A held run with no fate, or an unmatched entry path (RUNNER-SPEC §14.6).
     Unsettled,
 }
 
@@ -51,8 +50,6 @@ pub(super) fn install_reply(
     }
 }
 
-/// Read a finished child's bounded stdout answer or prepare `TRIGGERS` file, returning
-/// any resulting `Placed` (install) or `Answered` event plus any saved install reply.
 pub(super) fn read_child_outputs(
     child: &Child,
     status: Status,
@@ -85,8 +82,6 @@ pub(super) fn read_child_outputs(
     if let Some((path, bound)) = triggers
         && status == Status::Code(0)
     {
-        // An unreadable or oversized report is no answer: the host then fails the
-        // prepare, which ended without one.
         let mut bytes = Vec::new();
         let read = File::open(&path).and_then(|file| file.take(bound + 1).read_to_end(&mut bytes));
         if read.is_ok() && bytes.len() as u64 <= bound {

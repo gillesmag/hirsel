@@ -1,6 +1,3 @@
-//! A bound group's listener state, keyed in `ChildSupervisor::listeners` by name and
-//! matched by incarnation.
-
 use super::super::readable;
 use super::super::ready::{NONE, Watch};
 use super::super::ready::{READ, Readiness};
@@ -11,13 +8,8 @@ use std::os::fd::AsRawFd;
 
 pub(super) struct Listening {
     pub(super) incarnation: u64,
-    /// The Front route advertised when this binding's selected child is attached.
     pub(super) key: Option<Box<str>>,
-    /// None for a group with no listener (a class child): its only way in is its Place
-    /// route, and its wake causes come from the Front.
     pub(super) socket: Option<Box<Socket>>,
-    /// The host has been told this listener is readable, by `Arrived`, an inventory or an
-    /// end's sample; the watch stays off until a serving child has run again.
     pub(super) reported: bool,
     pub(super) retiring: bool,
 }
@@ -44,7 +36,6 @@ impl Listening {
         }
     }
 
-    /// A connection waits in the backlog.
     pub(super) fn readable(&self) -> bool {
         self.socket
             .as_ref()
@@ -90,7 +81,6 @@ impl ChildSupervisor {
         group: Group,
         address: &str,
     ) -> Event {
-        // An empty address binds no listener: the group is reached by its Place route.
         let key = if group.name == "certs@1" {
             Some(group.name.as_str())
         } else {
@@ -104,7 +94,6 @@ impl ChildSupervisor {
         })
     }
 
-    /// Bind `group` to a listener its caller already holds (dev's member listener).
     pub(in crate::launcher) fn bind_listener(
         &mut self,
         poll: &Readiness,
@@ -155,7 +144,6 @@ impl ChildSupervisor {
         self.bound(group)
     }
 
-    /// A pack host process id, while any room is live.
     pub(in crate::launcher) fn pack_host_pid(&self) -> Option<libc::pid_t> {
         self.packs().find_map(super::packed::PackHost::pid)
     }

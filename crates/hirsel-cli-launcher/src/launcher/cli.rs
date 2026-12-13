@@ -1,5 +1,3 @@
-//! CLI entry point for `hirsel launcher` (docs/spec/launch.md "Starting the host",
-//! "The launcher").
 use std::ffi::OsString;
 use std::io;
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -13,8 +11,6 @@ use super::{Launcher, private_dir};
 
 use crate::launch_settings as settings;
 
-/// Lock `state`, recover any child cgroups in managed mode, then serve the control
-/// session on `SOCKET`.
 pub fn run(
     compiler: hirsel_core_ids::CompilerIdentity,
     invocation: hirsel_cli_args::Request<hirsel_cli_args::LauncherOption>,
@@ -112,7 +108,6 @@ pub fn run(
             return Err("host.fleet.region requires a 1..128 byte label other than '-'".into());
         }
     }
-    // The Fleet link helper's UDP address (fleet.md FLT-10); the host runs the helper.
     let fleet_listen = settings::merge(
         settings::FLEET_LISTEN,
         settings.take(settings::FLEET_LISTEN),
@@ -239,8 +234,6 @@ pub fn run(
     let waiters = super::ingress::wake_waiters(file.as_ref().and_then(|host| host.wake.as_ref()))?;
     settings.finish()?;
     let state = private_dir(state_arg)?;
-    // A host with an edge KEK runs `certs@1` from this installation's helper, on a Store
-    // in STATE/certs (certs.md CERT-9).
     let edge_settings = file.as_mut().and_then(|host| host.edge.take());
     let keks = edge_settings
         .as_ref()
@@ -352,7 +345,6 @@ pub fn run(
     let mut embedded = None;
     if let Some((operator, program, max_places, idle_ms)) = bootstrap_spec {
         let bounds = bounds.expect("platform host has operator bounds");
-        // The host's argv names both sockets relative to its working directory, STATE.
         let name = control
             .file_name()
             .filter(|_| control.parent().and_then(|p| p.canonicalize().ok()) == Some(state.clone()))
@@ -496,8 +488,6 @@ pub(super) fn open_admission(
     Ok(opened)
 }
 
-/// Bind a control socket at `path` that only its owner can connect to. A stale socket
-/// nobody answers on is replaced; a live one is in use.
 pub(crate) fn bind_control(path: &Path) -> io::Result<UnixListener> {
     use std::os::unix::fs::{FileTypeExt, PermissionsExt};
     if let Ok(meta) = std::fs::symlink_metadata(path) {

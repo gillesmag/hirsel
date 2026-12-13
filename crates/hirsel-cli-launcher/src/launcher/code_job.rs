@@ -1,6 +1,3 @@
-//! A release's closure as the Fleet's code prefix holds it: the code objects a recipe lists,
-//! and the job `code_publish` reads on standard input to put them there (launch.md "Durable
-//! publication").
 use super::objects::Records;
 use super::session::{Writer, put_object_key};
 use hirsel_core_driver::AssemblyRecord;
@@ -11,9 +8,6 @@ use hirsel_core_ir::release_recipe::{ObjectRef, Recipe};
 use std::collections::BTreeSet;
 use std::io;
 
-/// Every code object `recipe` lists besides itself, once each: what `Stores::collect` keeps
-/// for a kept assembly and what `code_publish` puts at the prefix. A packed body is its
-/// pack's; a loose body brings its annex.
 pub fn members(recipe: &Recipe) -> Vec<(ObjectKind, ObjectRef)> {
     let mut seen = BTreeSet::new();
     let listed = (recipe.groups.iter().map(|g| (ObjectKind::Group, *g)))
@@ -42,10 +36,6 @@ pub fn members(recipe: &Recipe) -> Vec<(ObjectKind, ObjectRef)> {
         .collect()
 }
 
-/// The `code_publish` job for `record`'s release: its recipe, each member with the indexes
-/// of the `prior` assemblies whose recipes list it, those recipes, and what is left of the
-/// attempt's deadline. A prior assembly this host has no readable record or recipe for is
-/// left out: its members then cost a HEAD each, never a missed object.
 pub fn job(
     records: &Records,
     code: &CodeStore,

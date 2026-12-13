@@ -1,7 +1,3 @@
-//! The launcher's laws (docs/spec/launch.md "Laws"; RUNNER-SPEC §14.3-§14.5), run on the
-//! launcher's one state loop with stand-in children: shell scripts that take the
-//! descriptors of launch.md "Child modes" and behave as the law needs. In live_handover
-//! the scripts exec native Store owners under the Platform host's control.
 use super::session::tests::serve_fixture as serve;
 use super::session::*;
 use super::{Image, Images, Launcher, Lifecycle::*, bootstrap::Bootstrap, hex};
@@ -15,7 +11,6 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 impl<I: Images> Launcher<I> {
-    /// Handle `request` and wait for any pending start reply.
     pub(super) fn ask_request(&mut self, request: Request) -> Vec<Event> {
         let starting = match &request {
             Request::Start(launch) => Some(launch.child()),
@@ -29,8 +24,6 @@ impl<I: Images> Launcher<I> {
     }
 }
 
-/// Stand-in images: an assembly name's first byte picks a script. Objects are files named
-/// by the hex of a 32-byte name.
 #[derive(Default)]
 pub(super) struct Scripts {
     scripts: Vec<PathBuf>,
@@ -124,7 +117,6 @@ pub(super) struct Rig<I = Scripts> {
     pub(super) launcher: Launcher<I>,
 }
 
-/// A rig whose image `i` is the shell script body `scripts[i]`.
 pub(super) fn rig(scripts: &[&str]) -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let state = super::private_dir(dir.path().join("state")).unwrap();
@@ -132,11 +124,8 @@ pub(super) fn rig(scripts: &[&str]) -> Rig {
     Rig { dir, launcher }
 }
 
-/// A serving stand-in that runs until SIGTERM and then exits 0 with no report.
 const SLEEP: &str = "trap 'exit 0' TERM\nwhile :; do sleep 0.02; done";
 
-/// A stand-in that is one process with no descendant, so that once it is killed nothing
-/// still holds the group's listener (possible for descendants without delegation).
 const SINGLE: &str = "exec sleep 30";
 
 pub(super) fn group() -> Group {
@@ -189,16 +178,12 @@ fn ended(events: &[Event], child: &Child) -> bool {
 }
 
 impl<I: Images> Rig<I> {
-    /// Group `g`'s directory, made if missing: its children run there, so a law puts what
-    /// they read and finds what they write there.
     fn work(&self) -> PathBuf {
         let work = self.group_dir();
         fs::create_dir_all(&work).unwrap();
         work
     }
 
-    /// Group `g`'s directory, where its children run: `STATE/groups/g`, spelled out rather
-    /// than derived, so a law reads it independently of the launcher's derivation.
     fn group_dir(&self) -> PathBuf {
         self.dir.path().join("state/groups/g")
     }
@@ -215,7 +200,6 @@ impl<I: Images> Rig<I> {
         address
     }
 
-    /// Run the loop until `done` holds for the events seen so far, and return them.
     pub(super) fn until(&mut self, done: impl Fn(&[Event]) -> bool) -> Vec<Event> {
         let end = Instant::now() + Duration::from_secs(10);
         let mut seen = self.launcher.take_events();
@@ -227,7 +211,6 @@ impl<I: Images> Rig<I> {
         seen
     }
 
-    /// Run the loop for `period` and return every event.
     fn idle(&mut self, period: Duration) -> Vec<Event> {
         let end = Instant::now() + period;
         let mut seen = self.launcher.take_events();
@@ -261,8 +244,6 @@ fn launch_identity_is_the_verified_image() {
     use rustls::crypto::ring::cipher_suite::TLS13_AES_128_GCM_SHA256;
     use std::process::Command;
 
-    // The replacement happens after the real store has checked the image and
-    // before the launcher execs it. The next resolve sees the replacement.
     struct SwapImage {
         stores: Stores,
         replacement: PathBuf,
@@ -466,9 +447,6 @@ int main(int argc, char **argv) {
     assert!(!rig.work().join("incorrectly-executed").exists());
 }
 
-/// `group_one_head`, launcher half (RUNNER-SPEC §14.3): one store-holding launch per group,
-/// except the one candidate that names the live serving child's gen; a repeated key starts
-/// nothing; a child that opens no store is not counted, and an ended one holds nothing.
 #[test]
 fn group_one_head() {
     let mut rig = rig(&[SLEEP, "exit 0"]);
@@ -482,7 +460,6 @@ fn group_one_head() {
     assert_eq!(rig.ask(second(None)), held(serving(2)));
     assert_eq!(rig.ask(second(Some(7))), held(serving(2)));
     assert_eq!(rig.ask(second(Some(1))), started(serving(2)));
-    // A cutover has two heads at most: a second candidate is refused.
     assert_eq!(
         rig.ask(launch(0, Mode::Serving(3, serve(2, Some(1))))),
         held(serving(3))
@@ -490,7 +467,6 @@ fn group_one_head() {
     let preparing = role(Role::Prepare(attempt(9)));
     let prepare = Mode::Prepare(attempt(9), "x".into(), Vec::new());
     assert_eq!(rig.ask(launch(1, prepare)), started(preparing.clone()));
-    // The same identity again answers its phase and starts no second process.
     assert_eq!(rig.ask(first), started(serving(1)));
     assert_eq!(rig.inventory().0.len(), 3);
     rig.until(|e| ended(e, &preparing));
@@ -507,8 +483,6 @@ fn group_one_head() {
 
 #[test]
 fn workload_residents_sample_only_the_requested_live_leader() {
-    // Lifecycle tag 31: depth sampled at 17 ms with three queued messages.
-    // The following Awake frame lets the law wait for both frames to be read.
     let mut rig = rig(&[r#"
 while ! test -f report-depth; do sleep .01; done
 printf "\024\000\000\000\037\000\000\000\021\000\000\000\000\000\000\000\003\000\000\000\000\000\000\000" >&4
@@ -568,17 +542,12 @@ exec sleep 30
     assert_eq!(rig.ask(query), [Event::WorkloadsSampled(15, vec![])]);
 }
 
-/// L46 as amended (RUNNER-SPEC §14.3 "Event order"): a serving child's end carries the
-/// listener sample taken after it ended, and an `Arrived` can only follow that end. The
-/// watch is level-triggered and reports a readable listener once; each inventory repeats it.
 #[test]
 fn end_samples_listener_before_watch() {
-    // A length-prefixed WakeReport(Some(2000)) on the child's private control stream.
     let report = r#"printf "\020\000\000\000\016\000\000\000\001\000\000\000\320\007\000\000\000\000\000\000" >&4"#;
     let stopped = format!("trap '{report}; exit 0' TERM\n: > armed\nwhile :; do sleep 0.02; done");
     let clean = stopped.as_str();
 
-    // An arrival during the drain is in the end's sample, so no Arrived follows it.
     let mut rig = rig(&[clean]);
     let work = rig.work();
     let address = rig.bind();
@@ -604,7 +573,6 @@ fn end_samples_listener_before_watch() {
     assert_eq!(rig.inventory().1, [group()]);
     drop(waiting);
 
-    // With nothing waiting at the end, the sample is false and the arrival follows the end.
     let mut rig = self::rig(&[clean]);
     let work = rig.work();
     let address = rig.bind();
@@ -708,8 +676,6 @@ fn dev_host_options_precede_the_store_boundary() {
     );
 }
 
-/// A dev start strips recording variables and inherited launch rights. The runtime's
-/// network settings still pass.
 include!("child_mode_law.rs");
 include!("fork_link_law.rs");
 include!("local_opener_law.rs");
@@ -721,11 +687,6 @@ include!("telemetry_law.rs");
 
 include!("../host/linux/cgroup_law.rs");
 
-/// Admission over the session (launch.md "The launcher", Requests 12-16): the launcher
-/// relays the request and objects to the verifier, answers the verifier's Need as
-/// `Need` events, and reports the verified root; an attested root the recipe does not
-/// hash to refuses before any Need; a child's end and a collection are answered while an
-/// upload is half sent.
 #[test]
 fn session_admission() {
     use hirsel_core_driver::code_admission::ObjectKind;
@@ -738,7 +699,6 @@ fn session_admission() {
     let mut rig = rig(&[SLEEP]);
     rig.bind();
     let state = rig.dir.path().join("state");
-    // Not the rig's `objects`: the rig's image sweep owns that directory.
     let records = rig.dir.path().join("records");
     fs::create_dir_all(&records).unwrap();
     let records = Arc::new(super::objects::Records::open(&records).unwrap());
@@ -784,10 +744,10 @@ fn session_admission() {
             })
             .collect();
         let data = if n == 3 {
-            vec![0] // End the object set while the verified closure is still missing.
+            vec![0]
         } else {
             let mut frames = fixture.objects(&keys);
-            frames[41] ^= 1; // Change the first payload byte, keeping its declared key and length.
+            frames[41] ^= 1;
             frames
         };
         rig.ask(Request::AdmitData(attempt(n), data));
@@ -834,8 +794,6 @@ fn session_admission() {
         asked, wanted,
         "an empty store needs every object of the closure"
     );
-    // A slow upload: half the objects, then a child's end and a collection go through
-    // while the attempt waits for the rest.
     let objects = fixture.objects(&need);
     let (head, tail) = objects.split_at(objects.len() / 2);
     rig.ask(Request::AdmitData(attempt(2), head.to_vec()));
@@ -868,8 +826,6 @@ fn session_admission() {
         }
         other => panic!("after AdmitEnd: {other:?}"),
     }
-    // Verification completed within budget, but the host did not authorize assembly
-    // before the original Admit deadline.
     let finished =
         |event: &Event| matches!(event, Event::Assembled(..) | Event::AdmissionFailed(..));
     let late = rig.until(|events| events.iter().any(finished));
@@ -926,7 +882,6 @@ mod live_handover;
 #[path = "admission_hold_law.rs"]
 mod admission_hold_law;
 
-/// Run `script` as the platform host with an operator listener and published bounds.
 fn hosted(rig: &mut Rig, script: &str) -> PathBuf {
     let work = rig.dir.path().to_owned();
     let program = work.join("host");
@@ -947,9 +902,6 @@ fn hosted(rig: &mut Rig, script: &str) -> PathBuf {
     work
 }
 
-/// Only the host's own process holds the control session: another process of the same
-/// user that connects to launcher.sock is closed, so it can neither take over the session
-/// nor end the host's (launch.md "The operator socket").
 #[test]
 fn control_peer_is_the_host() {
     let mut rig = rig(&[]);
@@ -968,8 +920,6 @@ fn control_peer_is_the_host() {
     );
 }
 
-/// The host is started again after exit 75 at once, then after 1 s, 2 s ...; never after
-/// 74 (the catalog is unreadable) or 64 (usage), whose status the launcher ends with.
 #[test]
 fn host_restart_wired() {
     let mut rig = rig(&[]);

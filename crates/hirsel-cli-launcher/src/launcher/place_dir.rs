@@ -1,10 +1,3 @@
-//! Place directories (launch.md "Group directories", 9424 §3.3). The launcher opens
-//! `STATE/places` once and derives every seated Place's working directory as
-//! `STATE/places/<P>/<I>/`, where `P` is the Place number and `I` its seat incarnation
-//! (both nonzero decimal integers with no leading zero). No request carries a path.
-//! Every level is opened beneath its parent without following any symbolic link, so a
-//! link planted at either level refuses the start, and removing an entry unlinks a link
-//! rather than following it.
 use super::group_dir::remove_entry;
 use crate::host::spawn::open_beneath;
 use rustix::fs::{AtFlags, Mode, OFlags};
@@ -15,7 +8,6 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// The open `STATE/places` directory.
 #[derive(Clone)]
 pub(crate) struct PlaceDirs {
     root: Arc<OwnedFd>,
@@ -32,7 +24,6 @@ fn validate(place: u64, incarnation: u64) -> io::Result<()> {
     Ok(())
 }
 
-/// Parse a canonical nonzero decimal `u64` (no leading zero, ASCII digits only).
 fn parse_incarnation(raw: &[u8]) -> Option<u64> {
     if raw.is_empty() || raw[0] == b'0' || !raw.iter().all(u8::is_ascii_digit) {
         return None;
@@ -45,7 +36,6 @@ fn parse_incarnation(raw: &[u8]) -> Option<u64> {
 }
 
 impl PlaceDirs {
-    /// Create and open `state/places`.
     pub fn open(state: &Path) -> io::Result<Self> {
         let path = state.join("places");
         std::fs::create_dir_all(&path)?;
@@ -60,7 +50,6 @@ impl PlaceDirs {
         })
     }
 
-    /// Where `(place, incarnation)`'s directory is, for messages only: never opened.
     pub fn path(&self, place: u64, incarnation: u64) -> io::Result<PathBuf> {
         validate(place, incarnation)?;
         Ok(self
@@ -69,14 +58,6 @@ impl PlaceDirs {
             .join(incarnation.to_string()))
     }
 
-    /// Open `STATE/places/<place>/<incarnation>/`, creating both levels if missing and
-    /// refusing any symbolic link at either level.
-    ///
-    /// Scans `STATE/places/<place>/` first: an entry that is not a canonical nonzero
-    /// decimal number, or is numbered above `incarnation`, refuses the start. Every entry
-    /// numbered below `incarnation` for which `is_live(place, old)` is false is removed
-    /// relative to the open root; entries still in use by a live child are returned so
-    /// the supervisor can remove each when its last live child exits.
     pub fn create(
         &self,
         place: u64,
@@ -132,11 +113,6 @@ impl PlaceDirs {
         Ok((leaf, deferred))
     }
 
-    /// Remove `STATE/places/<place>/<incarnation>` and everything beneath it relative to
-    /// the open root, unlinking a link rather than following it, and then remove
-    /// `STATE/places/<place>` when it is empty. A leaf already gone succeeds; a link at
-    /// `STATE/places/<place>` or an I/O failure returns an error without removing any
-    /// bystander.
     pub fn remove(&self, place: u64, incarnation: u64) -> io::Result<()> {
         validate(place, incarnation)?;
         let p = place.to_string();

@@ -1,8 +1,3 @@
-//! The control session between the platform host and the launcher.
-//!
-//! Each frame carries one value from `core/programs/platform/launcher.hirsel`, prefixed by
-//! its u32 little-endian byte length. The field widths and sum tags follow the Hirsel
-//! value codec (core/std/api/codec.md).
 use hirsel_core_driver::code_admission::ObjectKey;
 use std::io;
 
@@ -36,18 +31,11 @@ pub struct Launch {
     pub args: Vec<String>,
     pub mode: Mode,
     pub recording: Option<Recording>,
-    /// The asset generation (`STATE/assets/generations/<digest>`) whose tree the launcher
-    /// opens and hands the child, so its read-only grants open there before the group directory;
-    /// an all-zero digest hands no tree.
     pub generation: [u8; 32],
-    /// The Fleet Place and its seat incarnation; `None` for a group with no Fleet seat.
     pub place: Option<(u64, u64)>,
-    /// The Bucket the launch's Store opens on.
     pub seat: Option<(Seat, String)>,
-    /// The group's memory ceiling, including any workspace widen.
     pub memory: Option<u64>,
     pub core_allowances: Option<crate::operator::CoreAllowances>,
-    /// Approved `NetAllowances` propagated into child network settings.
     pub net_allowances: Option<crate::operator::NetAllowances>,
 }
 
@@ -57,7 +45,6 @@ pub struct ClassCountKey {
     pub fence: Vec<u8>,
 }
 
-/// runner's `RegistryCount`, live/owed/partition counts for one class.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RegistryCount {
     pub live: u32,
@@ -65,7 +52,6 @@ pub struct RegistryCount {
     pub pools: u32,
 }
 
-/// runner's `CountWant`, what a class decision requires before fencing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CountWant {
     Children(u32),
@@ -73,7 +59,6 @@ pub enum CountWant {
     PoolsAtMost(u32),
 }
 
-/// runner's `HostCommand`, relayed to a serving child's private endpoint.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HostCommand {
     Export(Vec<u8>, bool),
@@ -90,7 +75,6 @@ pub enum HostCommand {
     Abort(Vec<u8>, Option<Vec<u8>>),
     StoreAccepted,
     Backup(Vec<u8>),
-    /// Stage the registration the host leased on the resident Execution.
     Stage {
         generation: [u8; 32],
         revision: Vec<u8>,
@@ -101,28 +85,16 @@ pub enum HostCommand {
         predecessor: Vec<u8>,
         max_pause_ms: u64,
     },
-    /// The host published the staged checkout and routes.
     Published,
-    /// Take the catalog snapshot of the serving Store at its head.
     Snapshot,
-    /// One Store desk read frame (RUNNER-SPEC §14.13): the ask number, who asked, the pin
-    /// (0 for a new one) and the `store.desk_frame.Request` bytes.
     Desk(u64, DeskAsker, u64, Vec<u8>),
-    /// Configures the `hirsel dev` Place's bounded session timeline byte budget.
     DeskTimeline(u64),
-    /// One Store desk read frame targeting a specific timeline boundary when `pin == 0`.
     DeskAt(u64, DeskAsker, u64, DeskTarget, Vec<u8>),
-    /// Stop a packed Place over its lifecycle stream when it lacks Process.
     Drain,
-    /// Acknowledgement sent only on the private certs child stream.
     StoreAcceptedFront,
     Rows(Vec<u8>),
-    /// Keep the serving head up for this deploy attempt (RUNNER-SPEC §14.4 "The deploy hold").
     Hold(Vec<u8>),
-    /// Look up a class child by PlaceKey, the attempt number its answer echoes, and the
-    /// asking Catalog's 16-byte instance.
     Child(String, u64, Vec<u8>),
-    /// Answer to `HostReply::HorizonTimeAsk` with the same ask number (9431 §4.2).
     HorizonTime(u64, HorizonTimeAnswer),
     SettleForFork(u64, u64, [u8; 16], u64),
     CaptureForkDirectory(u64, u64, [u8; 16], u64),
@@ -147,7 +119,6 @@ pub struct PlaceReady {
     pub ready_ns: u64,
     pub ingress_sockets: u64,
     pub read: Vec<u8>,
-    /// The opened release's encoded Describe.
     pub describe: Vec<u8>,
 }
 
@@ -180,7 +151,6 @@ pub(crate) struct ChildFill {
 pub(crate) enum ChildAnswer {
     Live(ChildFill),
     None,
-    /// The Hub did not answer the lookup; the host asks again at the next arrival.
     Unavailable,
     Seated(Vec<u8>),
 }
@@ -196,15 +166,12 @@ pub(crate) enum AwakeWhy {
     DeployHold,
 }
 
-/// runner's `HostReply`, a serving child's answer or notice.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HostReply {
     Opened(PlaceReady),
     Current(u64, Vec<u8>),
     Refused(String),
     Exported(u64, String),
-    /// The installed hash, then OLD's migration of the bound PREPARED: its digest and
-    /// changed catalog keys.
     Imported(Vec<u8>, Vec<u8>, Vec<Vec<u8>>, Vec<u8>),
     Installed(u64, bool),
     Drift,
@@ -214,34 +181,21 @@ pub enum HostReply {
     StoreMismatch(u64, u64, u64, u64),
     InstallRefused(InstallRefusal),
     BackedUp(u64, u64, u64, String),
-    /// The deposing head's pair and its ORIGIN (RUNNER-SPEC §14.6).
     Deposed(u64, Vec<u8>, Option<Origin>),
     WakeReport(Option<u64>),
-    /// The codec bytes of the serving Store's catalog snapshot.
     Snapshot(Vec<u8>),
-    /// A desk frame's answer: the ask number, the pin it was answered at, the
-    /// `store.desk_frame.Reply` bytes and the note the host logs.
     Desk(u64, u64, Vec<u8>, DeskNote),
-    /// The staged candidate is durable and waits for the host's publication; its
-    /// encoded Describe.
     Staged(u64, Vec<u8>),
     Rows(Vec<u8>),
     Flight(super::flight::Sample),
     Cutover(Vec<u8>, CutoverAnswer),
     Drained,
     Published,
-    /// The answer to `Hold`: true when held, false when the stop is decided and the End follows.
     Held(bool),
-    /// Unasked: the codec of the serving Store's `List[store.Owed]`, sent on each change;
-    /// the launcher keeps the last one and replays it after an inventory (RUNNER-SPEC §12.5).
     Owed(Vec<u8>),
-    /// The Hub's answer to `Child` for this PlaceKey and attempt number.
     Child(String, u64, ChildAnswer),
-    /// Why a Place stayed awake when its idle deadline expired (RUNNER-SPEC §14.4).
     Awake(AwakeWhy),
-    /// Ask the host for a fresh Fleet HorizonTime proof for this Place's scope (9431 §4.2).
     HorizonTimeAsk(u64),
-    /// Exact Store witness from the holder's completed settle barrier.
     ForkSettled([u8; 16], u64, Result<Vec<u8>, Vec<u8>>),
     RegistryCounts(Vec<u8>, Option<(Vec<RegistryCount>, bool)>),
     CallAnswer(HubTicket, Vec<u8>),
@@ -256,7 +210,6 @@ pub enum HostReply {
 
 pub use super::places::InstallRefusal;
 
-/// `store.ClaimClass`, as its codec tag.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ClaimClass {
     Permit,
@@ -264,7 +217,6 @@ pub(crate) enum ClaimClass {
     Adopt,
 }
 
-/// `store.Origin`: how the head's epoch was claimed (STORE-SPEC §12.3 "ORIGIN").
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Origin {
     pub epoch: u64,
@@ -274,13 +226,11 @@ pub struct Origin {
     pub(crate) permit_attempt: Vec<u8>,
 }
 
-/// The largest encoded edge routing table accepted on the control session (launch.md "The edge feed").
 pub(crate) const EDGE_ROUTES_MAX: usize = 262_144;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClassAssetReuse {
     pub byte_limit: u64,
-    /// Generations the authorizing Catalog retains for this class.
     pub generations: Vec<[u8; 32]>,
 }
 
@@ -317,7 +267,6 @@ pub struct ForkPointRequest {
     pub tenant: String,
     pub image: Vec<u8>,
     pub selection: Vec<u8>,
-    /// The pool root the reader's `place` link reads (G-124 v1.3 §5.2); empty reads none.
     pub pool: String,
 }
 
@@ -346,16 +295,10 @@ pub enum Request {
     CutoverAck(Child, Attempt),
     CollectAbort,
     SelectServing(Child, u64),
-    /// Delete the directory a `Delete` retirement owes for this group name; the launcher
-    /// derives the directory from the name.
     DeleteStore(String),
-    /// The reply body to the child's `places` request with this number.
     PlacesAnswered(Child, u64, Vec<u8>),
-    /// The host's answer about a key the ingress sought.
     PlaceFound(String, Finding),
-    /// Run the Fleet link helper for this node and incarnation (fleet.md FLT-10).
     StartLink(String, u64, u64, Vec<u8>),
-    /// The whole edge routing table from the catalog (launch.md "The edge feed").
     EdgeRoutes(Vec<u8>),
     StartJournal(u64, String, String, String, String),
     JournalDecision(u64, Child, Option<String>),
@@ -376,7 +319,6 @@ pub enum Request {
     ReadCapture(Attempt, u64, u64),
     DropCapture(Attempt),
     SampleWorkloads(u64, Vec<Child>),
-    /// Remove the Place directory of Place P at seat incarnation I.
     DropPlace(u64, u64),
     RunFork(Group, Group, Attempt, u64, Vec<u8>),
     ReapFork(Child, Group, Attempt, u64, u64, u64, bool, bool),
@@ -388,27 +330,19 @@ pub enum Request {
     FoundCutFork(CutFounderRequest),
     StagePackages(Attempt, Vec<PackageRoot>, Vec<[u8; 32]>),
     TailTelemetry(u64, Child, Vec<u8>, u64),
-    /// The Catalog's decision on fork transfer T for (attempt, generation): `None` starts
-    /// the fork worker on its links; `Some` drops every socket of T and answers empty.
     ForkLinkDecision(u64, Attempt, u64, Option<String>),
-    /// Hold a verified publication while its operator decision is pending.
     HoldAdmission(Attempt),
     AssembleDescribe(Attempt, Option<CodePrefix>),
 }
 
-/// What the host says of a key under which no Place is live.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Finding {
-    /// No Place is registered under the key: never registered, or removed.
     Unregistered,
-    /// The Place is registered and the host does not wake it.
     Unwakeable,
-    /// The host is waking the Place; it registers once it serves.
     Waking,
 }
 
 impl Finding {
-    /// The word the ingress control record carries.
     pub fn word(self) -> u64 {
         match self {
             Self::Unregistered => 1,
@@ -447,7 +381,6 @@ pub enum Event {
     Launched(Child, Phase),
     Refused(Child, Refusal),
     Ended(Child, End),
-    /// Old process exit and the socket decision form one supervisor report.
     HandoverEnded(Child, End, u64, HandoverDecision),
     HandoverCleanupFailed(Child, u64, HandoverDecision, CleanupFailure),
     HandoverClaimed(Child, u64, u32),
@@ -470,19 +403,13 @@ pub enum Event {
     AdmissionFailed(Attempt, Failure),
     CutoverResult(Child, Attempt, HostReply),
     RecoveredAssembly(Attempt, Vec<u8>, Vec<u8>, u64, u64, Vec<u8>),
-    /// Nothing is left of the store `DeleteStore` named for this group.
     StoreDeleted(String),
-    /// A Hub child's `places` request: its number on the child's stream, the name of the
-    /// `Places` parameter at its position, and the request body as the child sent it.
     PlacesAsked(Child, u64, String, Vec<u8>),
-    /// No Place is live under this key while a Front exchange waits on it.
     PlaceSought(String),
-    /// The link helper started for this incarnation ended.
     LinkEnded(u64, End),
     JournalConnected(u64),
     JournalOffered(u64, Child),
     JournalEnded(u64, End),
-    /// A Hub template's recipe and summary, with the compiler's receipt for every lock pin.
     PublishAdmitted(
         Attempt,
         Vec<u8>,
@@ -490,23 +417,18 @@ pub enum Event {
         hirsel_pkg::root_evidence::RootEvidence,
     ),
     PublishAssembled(Attempt, Vec<u8>, u64, u64, Vec<u8>),
-    /// The Telemetry Unit exited 64 and will not be restarted.
     TelemetryRefusedSettings,
     OperatorOffer(u64, Vec<u8>, bool),
     RestoreResult(u64, Vec<u8>),
     SeatStoreDeleted(u64, u64, Vec<u8>),
     AssetsNeed(Attempt, Vec<Vec<u8>>, bool),
-    /// The staged asset generation's digest: `Launch.generation` names it.
     AssetsStaged(Attempt, Vec<u8>),
     AssetsFailed(Attempt, String),
     CapturePart(Attempt, u64, Vec<u8>, bool),
     CaptureFailed(Attempt, String),
     WorkloadsSampled(u64, Vec<WorkloadSample>),
-    /// The ingress's whole set of refused certificate rows (docs/spec/certs.md CERT-5).
     EdgeRowsRefused(Vec<EdgeRefused>),
-    /// The sweep `Collect` started ended on an I/O error; the fence is released.
     CollectFailed,
-    /// Nothing is left of the Place directory `DropPlace` named.
     PlaceDropped(u64, u64),
     ForkRan(Attempt, u64, Vec<u8>),
     ForkReaped(Option<Child>, Group, Attempt, u64),
@@ -516,22 +438,14 @@ pub enum Event {
     DevEdit(u64, Child, HostCommand),
     InstalledHubBindings(Child, Vec<u8>),
     ForkPointRead(Attempt, u64, Vec<u8>),
-    /// A founder's answer for (attempt, generation, Place): the job digest, then the
-    /// encoded `runner.BucketFoundation`; only the digest when the founder failed.
     BucketForkFounded(Attempt, u64, u64, Vec<u8>),
-    /// The child cancelled the numbered call it sent as `PlacesAsked` request `n`.
     PlacesCancelled(Child, u64),
     TelemetryTailed(u64, TailOutcome),
     AssetsAccepted(Attempt),
     PackagesStaged(Attempt),
-    /// Fork transfer T's helper ends went to the journal helper for (attempt, generation,
-    /// Place); the launcher holds the worker's ends. The closure names the assembly's code
-    /// objects, empty for a found.
     ForkLinkOffered(u64, Attempt, u64, u64, Vec<String>),
 }
 
-/// A certificate row the ingress did not install: its name, the certificate Place snapshot
-/// version whose answer carried it, and the reason the host's status shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct EdgeRefused {
     pub name: String,
@@ -604,7 +518,6 @@ impl<'a> Reader<'a> {
         (0..self.count(4)?).map(|_| self.string()).collect()
     }
     pub fn count(&mut self, least: usize) -> io::Result<usize> {
-        // A count can claim no more elements than the bytes left can hold.
         let n = self.u32()? as usize;
         if n.saturating_mul(least) > self.bytes.len() - self.at {
             return Err(malformed("session count"));
@@ -709,7 +622,6 @@ pub use admission::{
 mod wanted;
 pub(crate) use wanted::*;
 
-// Each row supplies the tag to both directions of the codec.
 macro_rules! session_wire {
     ($ty:ty, $error:literal, $w:ident, $r:ident;
         $($tag:literal => $variant:ident $(($($field:ident),+))? $($put:block)? => $get:expr),+ $(,)?

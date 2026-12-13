@@ -1,4 +1,3 @@
-//! The operator socket's wire vectors, shared with operator_wire.hirsel.
 use super::*;
 use hirsel_core_driver::code_admission::ObjectKind;
 use hirsel_core_ids::ContentHash;
@@ -104,8 +103,6 @@ fn grants() -> Grants {
         removed: vec!["Dir=a".into()],
     }
 }
-// A Prepared-stage decision: tree aa, no H, the grant diff, a migration and one unmatched
-// held entry path.
 fn decision() -> Decision {
     Decision {
         gate_toolchain: None,
@@ -131,7 +128,6 @@ fn decision() -> Decision {
     }
 }
 
-// The two endpoints share the frame ceiling of the operator protocol.
 #[test]
 fn protocol_constants_agree_with_hirsel() {
     let source = include_str!("../../../../core/programs/platform/operator.hirsel");
@@ -171,9 +167,6 @@ fn protocol_constants_agree_with_hirsel() {
     assert!(read(512, &[first, Answer::Part(total, 8, bytes[7..].to_vec())]).is_err());
 }
 
-// The expected bytes are shared with core/programs/platform/operator_wire.hirsel. They were
-// derived from core/std/api/codec.md's format by an encoder written apart from both
-// implementations.
 #[test]
 fn class_wire_refuses_split_or_repeated_core_grants() {
     let mut line = registration().classes.remove(0);
@@ -184,7 +177,6 @@ fn class_wire_refuses_split_or_repeated_core_grants() {
         values: vec![n.to_string()],
     };
     for bindings in [vec![], vec![grant(1)], vec![grant(2), grant(2)]] {
-        // The old class carried the allowance after the network policy.
         let mut old = Writer(Vec::new());
         line.param.put(&mut old);
         line.code.put(&mut old);
@@ -503,7 +495,6 @@ fn operator_vectors() {
                     node: 0x0102030405060708,
                     incarnation: 2,
                     stream: ("s".into(), 7, 9),
-                    // HorizonClassScope("h", 3, "p", 1).
                     scope: hex("010000000100000068030000000000000001000000700100000000000000"),
                     room: crate::launcher::session::ResolvedRoom::Pool(
                         crate::launcher::session::PoolId::Static("p".into()),

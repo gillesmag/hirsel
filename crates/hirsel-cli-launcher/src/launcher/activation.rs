@@ -1,4 +1,3 @@
-//! Take the public listeners from systemd or bind them for a standalone host.
 use super::above_launch_slots;
 use super::ingress::Edge;
 use super::up::Ports;
@@ -123,8 +122,6 @@ fn take(expected_ports: Option<Ports>, require_edge: bool) -> io::Result<Activat
     let mut quic = None;
     let mut operator = None;
     for (raw, name) in (3..3 + count as i32).zip(fd_names) {
-        // CLI startup marked inherited descriptors close-on-exec. Borrow their
-        // numbers only to duplicate them above all child ABI slots.
         let fd = above_launch_slots(raw)?;
         if name == "operator" {
             if operator.is_some() {

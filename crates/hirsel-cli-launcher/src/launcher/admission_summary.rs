@@ -1,4 +1,3 @@
-//! The authority and resource limits a verified release presents for approval.
 use super::*;
 
 pub(super) fn old_recipe(ad: &Admission, old: &[u8]) -> Result<Recipe, Failure> {

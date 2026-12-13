@@ -164,7 +164,6 @@ async fn pairing_withholds_proofs_from_a_different_founder() {
 async fn pairing_refuses_a_workstation_proof_for_a_different_endpoint() {
     let mut endpoints = Endpoints::new().await;
     let invite = endpoints.invite();
-    // The secret proof is genuine. Only the signing identity differs from the advertised endpoint.
     endpoints.workstation.public = identity().public;
     let (client, host) = tokio::join!(endpoints.redeem(&invite), endpoints.accept());
     assert!(client.is_err() && host.is_err());

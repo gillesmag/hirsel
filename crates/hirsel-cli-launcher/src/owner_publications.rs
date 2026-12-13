@@ -1,5 +1,3 @@
-//! The local Store owner interface. The Store helper inherits the owner's
-//! pre-opened directory grant and uses the same Store engine as serving.
 use crate::operator_cli::store_process;
 use hirsel_core_driver::code_admission::{
     AdmissionError, AdmissionLimits, ObjectKind, send_candidate,
@@ -20,7 +18,6 @@ type Error = Box<dyn std::error::Error>;
 #[derive(Clone, Debug)]
 pub struct RetainedPublication {
     pub recipe: ContentHash,
-    /// The Store's opaque reference encoding. This is a name, not a grant.
     pub hold: Vec<u8>,
 }
 
@@ -33,7 +30,6 @@ pub struct OwnerPublications {
 }
 
 impl OwnerPublications {
-    /// The Store engine checks the writer lock and the owner's directory authority.
     pub fn open(
         compiler: hirsel_core_ids::CompilerIdentity,
         directory: &Path,
@@ -68,8 +64,6 @@ impl OwnerPublications {
         })
     }
 
-    /// Publish from the ordinary compiler's checked product. The owner authorizes the
-    /// exact recipe and its declared Publish rows before the Store receives anything.
     pub fn publish(
         &self,
         checked: &CheckProduct,
@@ -167,7 +161,6 @@ impl OwnerPublications {
         }
     }
 
-    /// Acquire the full CAC-1 bundle before releasing the Store writer lock.
     pub fn resolve(
         &self,
         held: &RetainedPublication,
@@ -201,8 +194,6 @@ impl OwnerPublications {
 
     fn lock_store(&self) -> io::Result<File> {
         use rustix::fs::{Mode, OFlags, openat};
-        // Each operation has its own open file description for the directory lock.
-        // The Store helper also takes the normal Store writer lock.
         let store = File::from(openat(
             &self.store,
             ".",

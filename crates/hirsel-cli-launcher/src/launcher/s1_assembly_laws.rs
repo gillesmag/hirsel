@@ -1,7 +1,3 @@
-//! S1 Runtime Slice laws:
-//! 1. `STATE/objects/assemblies` cache lookup before assembling (hit + miss/invalidation).
-//! 2. Single-executor compilation (`Packed` -> `hirsel_mod` ONLY, zero ELF; `Dedicated` ->
-//!    standalone ELF ONLY, zero `hirsel_mod`).
 use super::objects::{AssembledArtifact, Records};
 use super::session::{Approvals, Event, Input, MAX_FRAME, Request, Wire, write_frame};
 use hirsel_core_driver::AssemblyRecord;
@@ -21,11 +17,6 @@ fn count_entries(dir: &Path) -> usize {
         .count()
 }
 
-/// Cache key & artifact-separation law for `AssemblyRecord` + `Records::find_cached`:
-/// - Packed records store ONLY under `modules/<id>` + `assemblies/<id>` (zero `images/`).
-/// - Dedicated records store ONLY under `images/<digest>` + `assemblies/<id>` (zero `modules/`).
-/// - `find_cached` hits ONLY on exact `(recipe, toolchain, link_closure, recording, packed)`
-///   AND valid on-disk digest; changing any dimension or corrupting the artifact misses cleanly.
 #[test]
 fn s1_assembly_cache_key_and_artifact_separation_law() {
     let dir = tempfile::tempdir().unwrap();
@@ -43,7 +34,6 @@ fn s1_assembly_cache_key_and_artifact_separation_law() {
     let link_a = ContentHash([0x31; 32]);
     let link_b = ContentHash([0x32; 32]);
 
-    // 1. Packed record writes ONLY `modules/` + `assemblies/`, zero `images/`.
     let decoded_limit =
         hirsel_core_driver::code_admission::limits::control_limits().decoded_bytes as u64;
     let mod_bytes = b"fake-hirsel-mod-payload";
@@ -59,7 +49,6 @@ fn s1_assembly_cache_key_and_artifact_separation_law() {
     assert!(!decoded.recording);
     assert_eq!(decoded.decoded_bytes, decoded_limit);
     assert_eq!(decoded.digest, packed.digest);
-    // A zero decoded_bytes field is refused as invalid data.
     let mut zeroed = encoded;
     zeroed[136..144].fill(0);
     assert!(AssemblyRecord::decode(packed.identity, &zeroed).is_none());
@@ -71,7 +60,6 @@ fn s1_assembly_cache_key_and_artifact_separation_law() {
     assert_eq!(count_entries(&objects.join("modules")), 1);
     assert_eq!(count_entries(&objects.join("images")), 0);
 
-    // Exact cache hit.
     let hit = records
         .find_cached(
             recipe.hash,
@@ -84,7 +72,6 @@ fn s1_assembly_cache_key_and_artifact_separation_law() {
         .expect("packed cache must hit on exact key");
     assert_eq!(hit.identity, packed.identity);
 
-    // Every cache-key mismatch must miss cleanly.
     assert!(
         records
             .find_cached(
@@ -134,7 +121,6 @@ fn s1_assembly_cache_key_and_artifact_separation_law() {
             .is_none()
     );
 
-    // Corrupting the on-disk module must cause `find_cached` to miss cleanly.
     let mod_path = records.module_path(packed.identity);
     let mut perms = fs::metadata(&mod_path).unwrap().permissions();
     #[cfg(unix)]
@@ -162,7 +148,6 @@ fn s1_assembly_cache_key_and_artifact_separation_law() {
         .unwrap();
     assert_eq!(fs::read(mod_path).unwrap(), mod_bytes);
 
-    // 2. Dedicated plain vs recording records write ONLY `images/` + `assemblies/`.
     let exe_plain = b"fake-dedicated-elf-plain";
     let exe_rec = b"fake-dedicated-elf-recording";
     let ded_plain =
@@ -227,8 +212,6 @@ fn s1_assembly_cache_key_and_artifact_separation_law() {
         );
     }
 
-    // A record of any other length (short, the 129-byte v4 or 137-byte v5 layout,
-    // or one byte long) is refused by name by every named reader; the cache only misses.
     let mut record = ded_plain.encode().to_vec();
     for len in [
         0,
@@ -311,8 +294,8 @@ fn assemble_release(
         assert_eq!(slot.values, ["runs", "cancel"]);
         assert_eq!(slot.policy, None);
         let schemas = slot.hub.as_ref().unwrap();
-        assert_eq!(schemas.argument, [3, 0, 0, 0, 0, 4]); // value schema, u16
-        assert_eq!(schemas.result, [3, 0, 0, 0, 0, 5]); // value schema, u32
+        assert_eq!(schemas.argument, [3, 0, 0, 0, 0, 4]);
+        assert_eq!(schemas.result, [3, 0, 0, 0, 0, 5]);
         assert!(summary.bindings.iter().any(|b| b.slot == 5
             && b.param == "runs"
             && b.kind == GrantKind::Places
@@ -582,8 +565,6 @@ fn launcher_assembly(fault_runtime: Option<&Path>) {
         let app = dir.path().join(name);
         fs::create_dir(&app).unwrap();
         let state = super::private_dir(app.join("state")).unwrap();
-        // Give the serving Hub one typed outgoing slot. The exact same recipe is
-        // legal as a root and forbidden as *either* kind of class child below.
         let (manifest, main) = if packed {
             (manifest.replace("[Dir(\".\"), Clock, Random, Tasks]", r#"[Dir("."), Clock, Random, Tasks, ChildCall(parameter:"stop",class:"runs",entry:"cancel")]"#)
                 .replace("    program:", r#"    deploy: Some(Deploy(places:[Class(param:"runs",code:Pinned("worker"),children:2,retire:Delete)])),
@@ -615,8 +596,6 @@ fn launcher_assembly(fault_runtime: Option<&Path>) {
             .unwrap();
         assert!(locked.status.success(), "{locked:?}");
         if let Some(runtime) = fault_runtime {
-            // An explicit override remains an operator choice even at a path
-            // that looks like a registered runtime with a different digest.
             let override_path = app
                 .join("runtime")
                 .join(hirsel_core_driver::host::HOST_TARGET.triple())
@@ -624,9 +603,6 @@ fn launcher_assembly(fault_runtime: Option<&Path>) {
                 .join("libhirsel_core_rt.a");
             fs::create_dir_all(override_path.parent().unwrap()).unwrap();
             std::os::unix::fs::symlink(runtime, &override_path).unwrap();
-            // `build` with line tables links the explicit archive through the ordinary
-            // static-PIE recipe; `run` would start a development slab on the store's
-            // host, and a plain development build would load its code as atoms.
             let built = command()
                 .args(["build", ".", "--backend", "cranelift", "--runtime"])
                 .arg(override_path)
@@ -637,7 +613,6 @@ fn launcher_assembly(fault_runtime: Option<&Path>) {
             let local = Command::new(app.join("law-client")).output().unwrap();
             assert_eq!(local.status.code(), Some(42), "{local:?}");
         }
-        // Build only the recipe. The launcher owns native assembly on both attempts.
         let built = command()
             .args([
                 "build",
@@ -668,8 +643,6 @@ fn launcher_assembly(fault_runtime: Option<&Path>) {
             matches!(bound, Event::Bound(owner, address) if owner == group && address.is_empty())
         );
 
-        // The same recipe may assemble under its ordinary policy below, but a
-        // scoped class cannot silently move a recording or process-only release.
         let scoped_attempt = super::laws::attempt(3);
         let refused = exchange(
             &mut session,

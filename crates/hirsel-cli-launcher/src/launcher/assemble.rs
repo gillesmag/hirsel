@@ -1,9 +1,6 @@
-//! Single-executor launcher assembly with `STATE/objects/assemblies` cache lookup.
 use super::*;
 use hirsel_core_driver::native::recipe_build::ServingExecutor;
 
-/// A recording always runs in its own process, so a shared class Room refuses it
-/// before any verification.
 pub(super) fn recording_room(approvals: &Approvals) -> Result<(), Failure> {
     use crate::operator::ClassRoom;
     match (&approvals.room, approvals.recording) {
@@ -14,8 +11,6 @@ pub(super) fn recording_room(approvals: &Approvals) -> Result<(), Failure> {
     }
 }
 
-/// Intersect the verified launch plan with recording and the operator's class Room.
-/// Explicit shared rooms do not fall back to separate processes.
 pub(super) fn approved_executor(
     approvals: &Approvals,
     plan: ServingExecutor,
@@ -64,11 +59,6 @@ fn native_assembly_failure(error: NativeStop) -> Failure {
     }
 }
 
-/// Publish the verified objects and recipe, assemble the single executor artifact
-/// (packed `hirsel_mod` OR dedicated executable, hitting `STATE/objects/assemblies`
-/// when a valid matching record already exists), and write the assembly record
-/// ("Durable publication" steps 1-3). The publish lock protects the selected cache hit
-/// or the newly written record until the worker sends the loop its reservation note.
 #[expect(clippy::too_many_arguments, reason = "assembly authority and deadline")]
 pub(super) fn assemble<'a>(
     ad: &'a Admission,
@@ -141,8 +131,6 @@ pub(super) fn assemble<'a>(
     .map_err(Failure::Unassembled)?;
 
     let wants_packed = executor == ServingExecutor::Packed;
-    // The recipe is published only for an installation whose runtime is the
-    // registered one; the link holds the archive to the same digest again.
     installed
         .check_registered_runtime(&launch_target, flavour)
         .map_err(|e| unassembled(&e))?;
@@ -207,8 +195,6 @@ pub(super) fn assemble<'a>(
             let module_path = ad.records.module_path(record.identity);
             let hub_image = describe_hub(&module_path, true, record.digest, record.decoded_bytes)?;
             let (description, guard) = if describe.is_some() {
-                // The descriptor survives collection. Let the launcher's loop
-                // collect or cancel while the inspector owns this file.
                 let mut module = File::open(&module_path).map_err(|why| unassembled(&why))?;
                 drop(guard);
                 let description = describe_template(&module, &record)?;

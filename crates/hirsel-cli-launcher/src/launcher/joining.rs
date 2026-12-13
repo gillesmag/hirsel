@@ -1,7 +1,3 @@
-//! Join this host to a Fleet. Before the first dial, the host's link identity, sealed
-//! sealing root and listen address are durable under `KEY_CONFIG`, so every attempt with
-//! the same token presents one binding and the controller answers a retry with the same
-//! receipt.
 use super::session::Wire;
 use crate::operator::{self, Answer, Ask};
 use hirsel_durable_publish::{durable_publish_new, sync_dir};
@@ -16,14 +12,10 @@ use std::process::{Command, Stdio};
 
 type Error = Box<dyn std::error::Error>;
 
-// Below `KEY_CONFIG`: the pre-dial record, the host state the join fills in, and the
-// staged Catalog's scratch directory. Only `pending-host` becomes the host's state.
 const JOIN: &str = "join";
 const PENDING: &str = "pending-host";
 const SCRATCH: &str = "join-tmp";
 
-/// The controller's verdict did not arrive. The same command presents the same binding,
-/// which reads back whatever the controller committed.
 #[derive(Debug)]
 pub struct OutcomeUnknown;
 
@@ -35,7 +27,6 @@ impl std::fmt::Display for OutcomeUnknown {
 
 impl std::error::Error for OutcomeUnknown {}
 
-/// The controller refused this invitation (spent on another binding, expired or invalid).
 #[derive(Debug)]
 struct Denied;
 
@@ -84,10 +75,6 @@ impl Enrollment {
     }
 }
 
-/// Everything besides the token that a retry needs to present the first attempt's
-/// binding. It stays in the root-only `KEY_CONFIG` and is deleted before the host state
-/// is published. The sealing root is sealed to the host key there, like the sealed
-/// store's own copy, so it never reaches the disk in the clear.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Join {
@@ -102,9 +89,6 @@ impl Join {
     }
 }
 
-// The helper exits 1 only for a controller verdict that refuses the invitation, and 75
-// when no verdict arrived. Any other exit is a known failure that leaves the pending
-// state for the same command to retry.
 fn redeem(helper: &Path, state: &Path, arguments: &[&str], token: &str) -> Result<Vec<u8>, Error> {
     let mut command = crate::child_env::command(helper, crate::child_env::Kind::Helper);
     command
@@ -113,7 +97,6 @@ fn redeem(helper: &Path, state: &Path, arguments: &[&str], token: &str) -> Resul
         .stdin(Stdio::piped())
         .stdout(Stdio::piped());
     hirsel_launch::services(helper)?.designate(&mut command)?;
-    // A killed installer must not leave the helper holding the listen port.
     crate::host::kill_with_parent(&mut command);
     let mut child = command.spawn()?;
     let sent = child.stdin.take().unwrap().write_all(token.as_bytes());
@@ -128,8 +111,6 @@ fn redeem(helper: &Path, state: &Path, arguments: &[&str], token: &str) -> Resul
     Ok(reply.stdout)
 }
 
-// The controller binds the node to the public attestation key of this exact Catalog,
-// whose seed lives in the pending host's Store, so every attempt attests the same key.
 fn redeem_staged(
     helper: &Path,
     config: &Path,
@@ -140,7 +121,6 @@ fn redeem_staged(
     let scratch = config.join(SCRATCH);
     clear(&scratch)?;
     super::private_dir(scratch.clone())?;
-    // A socket left by an earlier attempt must not pass for this launcher's readiness.
     for socket in ["launcher.sock", "operator.sock"] {
         remove_file(&host.join(socket))?;
     }
@@ -188,8 +168,6 @@ pub(super) fn install(state: &Path, token: &str) -> Result<(), Error> {
         return Err("invalid Fleet join token".into());
     }
     let config = Path::new(super::up::KEY_CONFIG);
-    // `KEY_CONFIG` and its siblings have fixed names whatever `--units` names, so one
-    // fixed lock beside them serialises every join on this host.
     let lock = OpenOptions::new()
         .write(true)
         .create(true)
@@ -197,7 +175,6 @@ pub(super) fn install(state: &Path, token: &str) -> Result<(), Error> {
         .mode(0o600)
         .open(sibling(config, "lock")?)?;
     lock.lock()?;
-    // A refusal killed while it removed the pending state left only this name.
     retire(&sibling(config, "trash")?)?;
     let invitation: [u8; 32] = Sha256::digest(token.as_bytes()).into();
     if state.try_exists()? {
@@ -214,7 +191,6 @@ pub(super) fn install(state: &Path, token: &str) -> Result<(), Error> {
     resume(config, state, token, invitation)
 }
 
-// `.NAME.SUFFIX` beside `KEY_CONFIG`, on the same file system so a rename moves it whole.
 fn sibling(config: &Path, suffix: &str) -> Result<PathBuf, Error> {
     let name = config
         .file_name()
@@ -226,8 +202,6 @@ fn sibling(config: &Path, suffix: &str) -> Result<PathBuf, Error> {
     Ok(config.with_file_name(sibling))
 }
 
-// Step 0: make the binding durable before anything is presented to the controller.
-// A refusal here (an invalid token, or one without a Bucket) publishes nothing.
 fn prepare(config: &Path, token: &str, invitation: [u8; 32]) -> Result<(), Error> {
     let stage = sibling(config, "join")?;
     clear(&stage)?;
@@ -247,7 +221,6 @@ fn prepare(config: &Path, token: &str, invitation: [u8; 32]) -> Result<(), Error
         route.connect(SocketAddr::new(peer, 7443))?;
         let listen = SocketAddr::new(route.local_addr()?.ip(), 7443);
         drop(route);
-        // The host key is created in the stage and published with it.
         let join = Join {
             invitation,
             listen,
@@ -270,10 +243,7 @@ fn prepare(config: &Path, token: &str, invitation: [u8; 32]) -> Result<(), Error
     built
 }
 
-// Every attempt after step 0. Each step is either complete on disk or redone from the
-// durable record, so a kill or an error anywhere is repaired by the same command.
 fn resume(config: &Path, state: &Path, token: &str, invitation: [u8; 32]) -> Result<(), Error> {
-    // Only a directory published by this root installer can finish a join.
     let meta = fs::symlink_metadata(config)?;
     if !meta.is_dir() || meta.uid() != 0 || meta.mode() & 0o077 != 0 {
         return Err("a different host sealing directory already exists".into());
@@ -295,9 +265,6 @@ fn resume(config: &Path, state: &Path, token: &str, invitation: [u8; 32]) -> Res
     let listen = join.listen.to_string();
     let response = match redeem_staged(&helper, config, &pending, &[&listen, &recipient], token) {
         Err(error) if error.is::<Denied>() => {
-            // No binding of this host was admitted, so nothing here can ever finish. One
-            // rename retires all of it; a kill after that leaves only the trash, which the
-            // next attempt sweeps.
             let trash = sibling(config, "trash")?;
             #[expect(
                 clippy::disallowed_methods,
@@ -321,8 +288,6 @@ fn resume(config: &Path, state: &Path, token: &str, invitation: [u8; 32]) -> Res
     let (recovery, envelope) = delivery
         .split_at_checked(32)
         .ok_or("missing Fleet worker credential")?;
-    // The sealed store is a function of the root and the receipt, so a partial one from
-    // an earlier attempt is rebuilt rather than trusted.
     clear(&pending.join("sealed"))?;
     let vault = crate::sealed_store::Vault::staging(&pending, config);
     vault.init_root(recovery.try_into()?, &root)?;
@@ -341,12 +306,9 @@ fn resume(config: &Path, state: &Path, token: &str, invitation: [u8; 32]) -> Res
     finish(config, &pending, state)
 }
 
-// The receipt is durable, so the pending record is no longer needed, and it must not
-// follow the host state to the service user.
 fn finish(config: &Path, pending: &Path, state: &Path) -> Result<(), Error> {
     remove_file(&config.join(JOIN))?;
     sync_dir(config)?;
-    // Syncs both `parent` (the new name) and `config` (the old one).
     Ok(durable_publish_new(pending, state)?)
 }
 
@@ -355,8 +317,6 @@ fn parent(path: &Path) -> io::Result<&Path> {
         .ok_or_else(|| io::Error::other("host sealing directory needs a parent"))
 }
 
-// Delete a retired tree and sync its parent, so a power loss cannot bring back the host
-// key and sealed root it held.
 fn retire(trash: &Path) -> io::Result<()> {
     if trash.symlink_metadata().is_ok() {
         clear(trash)?;

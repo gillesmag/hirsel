@@ -1,10 +1,3 @@
-//! Group directories (launch.md "Group directories"). The launcher opens `STATE/groups`
-//! once and derives every group's directory beneath it from the group's name; no request
-//! carries a path the launcher opens, creates or deletes. The leaf is an injective encoding of
-//! the name over an alphabet that a case- or normalization-insensitive file system keeps
-//! distinct, so no two groups share a leaf and no leaf is `.`, `..` or holds a separator. A
-//! leaf is opened without following any symbolic link: a link planted at a leaf is refused, and
-//! deleting that leaf removes the link, never its target.
 use crate::host::spawn::open_beneath;
 use rustix::fs::{AtFlags, FileType, Mode, OFlags};
 use std::ffi::OsStr;
@@ -14,13 +7,8 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// The longest leaf a directory entry holds (`NAME_MAX`). A longer encoding is refused, never
-/// truncated.
 const NAME_MAX: usize = 255;
 
-/// Group `name`'s existing directory beneath `state/groups`, for an offline reader (a cold
-/// group's backup): the directory the launcher hands the group's children,
-/// opened the same way, never one a catalog string names. A link at the leaf is refused.
 pub fn open_existing(state: &Path, name: &str) -> io::Result<std::fs::File> {
     let leaf = leaf(name)?;
     let root = rustix::fs::open(
@@ -31,17 +19,12 @@ pub fn open_existing(state: &Path, name: &str) -> io::Result<std::fs::File> {
     Ok(open_beneath(root.as_fd(), &leaf)?.into())
 }
 
-/// The open `STATE/groups` directory.
 #[derive(Clone)]
 pub(crate) struct GroupDirs {
     root: Arc<OwnedFd>,
     path: PathBuf,
 }
 
-/// The leaf of group `name`: each of `a-z`, `0-9`, `-` and `_` stands for itself, and every
-/// other byte is `=` followed by its two lowercase hex digits. Since `=` always escapes, the
-/// encoding is injective; since `.` and `/` always escape, no leaf is `.` or `..` or names
-/// a deeper path. An empty name has no leaf.
 pub fn leaf(name: &str) -> io::Result<String> {
     if name.is_empty() {
         return Err(io::Error::new(
@@ -68,7 +51,6 @@ pub fn leaf(name: &str) -> io::Result<String> {
 }
 
 impl GroupDirs {
-    /// Create and open `state/groups`.
     pub fn open(state: &Path) -> io::Result<Self> {
         let path = state.join("groups");
         std::fs::create_dir_all(&path)?;
@@ -83,19 +65,14 @@ impl GroupDirs {
         })
     }
 
-    /// Where the group's directory is, for messages only: never opened.
     pub fn path(&self, name: &str) -> io::Result<PathBuf> {
         Ok(self.path.join(leaf(name)?))
     }
 
-    /// The group's existing directory; a link at the leaf is refused.
     pub fn existing(&self, name: &str) -> io::Result<OwnedFd> {
         open_beneath(self.root.as_fd(), leaf(name)?)
     }
 
-    /// The directory an admission reads the group's Exec policy files beneath, opened as a
-    /// start opens it but never made: `None` while the group has none, and its path for
-    /// refusals. A link at the leaf is refused.
     pub(crate) fn policy_dir(&self, name: &str) -> Result<(Option<OwnedFd>, PathBuf), String> {
         let path = self.path(name).map_err(|why| why.to_string())?;
         match self.existing(name) {
@@ -105,7 +82,6 @@ impl GroupDirs {
         }
     }
 
-    /// The group's directory, made if it is missing.
     pub fn create(&self, name: &str) -> io::Result<OwnedFd> {
         let leaf = leaf(name)?;
         match rustix::fs::mkdirat(self.root.as_fd(), leaf.as_str(), Mode::from_raw_mode(0o700)) {
@@ -115,8 +91,6 @@ impl GroupDirs {
         open_beneath(self.root.as_fd(), &leaf)
     }
 
-    /// The group's `recordings/` directory, made private beneath its leaf if missing. A recorded
-    /// serving start writes its tape there as `<recording ID hex>.tape`.
     pub fn recordings(&self, name: &str) -> io::Result<PathBuf> {
         let dir = self.create(name)?;
         match rustix::fs::mkdirat(&dir, "recordings", Mode::from_raw_mode(0o700)) {
@@ -126,7 +100,6 @@ impl GroupDirs {
         Ok(self.path(name)?.join("recordings"))
     }
 
-    /// The group's Store directory, made if missing, refused on a Windows-backed WSL mount.
     pub(crate) fn create_store(&self, name: &str) -> io::Result<OwnedFd> {
         let dir = self.create(name)?;
         let file = std::fs::File::from(dir);
@@ -138,17 +111,12 @@ impl GroupDirs {
         self.root.as_fd()
     }
 
-    /// Remove the group's directory and everything beneath it, relative to the open root.
-    /// A link at the leaf is removed itself; a leaf already gone is removed.
     pub fn remove(&self, name: &str) -> io::Result<()> {
         let leaf = leaf(name)?;
         remove_entry(self.root.as_fd(), OsStr::new(&leaf))
     }
 }
 
-/// Remove `name` beneath `dir` without following a link: a directory after its contents,
-/// anything else by unlinking it. Entry names are carried as raw bytes, so a name a child
-/// wrote that is not UTF-8 is removed like any other.
 pub(in crate::launcher) fn remove_entry(dir: BorrowedFd<'_>, name: &OsStr) -> io::Result<()> {
     let stat = match rustix::fs::statat(dir, name, AtFlags::SYMLINK_NOFOLLOW) {
         Ok(stat) => stat,
@@ -189,10 +157,6 @@ pub(in crate::launcher) fn remove_entry(dir: BorrowedFd<'_>, name: &OsStr) -> io
 mod tests {
     use super::leaf;
 
-    /// Distinct names never share a leaf, and no leaf is a dot name, holds a separator or
-    /// differs from another only in case (a case-insensitive file system would merge them).
-    /// The oracle is the hand-derived leaves below and a pairwise check over adversarial
-    /// names that collide under every plausible simpler encoding.
     #[test]
     fn leaves_are_injective_and_single_components() {
         assert_eq!(leaf("hub").unwrap(), "hub");

@@ -62,14 +62,9 @@ fn dev_pack_refuses_places_and_positive_core_grants() {
     }
 }
 
-/// Invariant C (VN-04): a launcher that stops reading notices does not freeze
-/// the host under `board`. Once more notices wait than the socket and the
-/// backlog hold, the host closes with `NoticesStalled` at its next order.
 #[test]
 fn unread_notices_close_the_host_instead_of_hanging() {
     let (notices, launcher) = UnixStream::pair().unwrap();
-    // Without the backlog an order parks in its notice write and never returns;
-    // shutting the reader down then lets that run fail instead of hanging.
     let reader = launcher.try_clone().unwrap();
     let (done, finished) = std::sync::mpsc::channel::<()>();
     std::thread::spawn(move || {
@@ -93,8 +88,6 @@ fn unread_notices_close_the_host_instead_of_hanging() {
             admitted: AdmittedCache::default(),
         };
         ContainedWorker::scope(|runtime| {
-            // Each Publish of a Place the host does not serve completes with
-            // one `Unstaged` notice that nobody reads.
             (0..1 << 16).find_map(|_| {
                 let (mut ours, theirs) = UnixStream::pair().unwrap();
                 write_message(&mut ours, &Order::Publish(child.clone()).encode(), &[]).unwrap();
@@ -285,7 +278,6 @@ fn packed_open_place_serves(backend: &str, optimize: bool) {
         )
         .unwrap()
         .expect("an admitted candidate can refuse its migration");
-        // Another valid module must not inherit the original recipe's grants.
         let original = DevModule::open(first.executable.clone()).unwrap();
         let admit = || DevAdmission::check(compiler, code.clone(), original.root(), None).unwrap();
         let other = DevModule::open(product.executable.clone()).unwrap();
@@ -525,7 +517,7 @@ fn packed_open_place_serves(backend: &str, optimize: bool) {
 pub(super) fn status_route(front: &mut UnixStream) -> u64 {
     let (routes, _) = read_message(front).unwrap();
     let mut routes = Reader::new(&routes);
-    assert_eq!(routes.u32().unwrap(), 23); // Routes.
+    assert_eq!(routes.u32().unwrap(), 23);
     let mut status_route = None;
     for key in 0..routes.u32().unwrap() {
         let (method, path) = (routes.string().unwrap(), routes.string().unwrap());
@@ -536,7 +528,6 @@ pub(super) fn status_route(front: &mut UnixStream) -> u64 {
     status_route.expect("published status route")
 }
 
-// Advanced(store.Position) wakes readers independently of status exchanges and session cuts.
 fn consume_advanced(frame: &mut Reader<'_>) {
     let _store_hi = frame.u64().unwrap();
     let _store_lo = frame.u64().unwrap();
@@ -545,17 +536,12 @@ fn consume_advanced(frame: &mut Reader<'_>) {
     assert!(frame.finished());
 }
 
-/// Answer the Place's `CutSessions` as a launcher Front does: `SessionsCut` for the same
-/// generation, behind every `Closed` sent before it. A resident switch renews its rows,
-/// and so lets the head answer `Published`, only after that answer (RUNNER-SPEC §6
-/// "Resident switch").
 pub(super) fn answer_cut(front: &mut UnixStream) {
     loop {
         let (payload, _) = read_message(front).unwrap();
         let mut frame = Reader::new(&payload);
         match frame.u32().unwrap() {
             11 => {
-                // A Watermark advances the release fence; it carries no cut.
                 let _generation = frame.u64().unwrap();
                 let _position = frame.u64().unwrap();
             }
@@ -563,7 +549,7 @@ pub(super) fn answer_cut(front: &mut UnixStream) {
             20 => {
                 let generation = frame.u64().unwrap();
                 let mut cut = Writer::default();
-                cut.u32(7); // SessionsCut.
+                cut.u32(7);
                 cut.u64(generation);
                 write_message(front, &cut.0, &[]).unwrap();
                 return;
@@ -573,21 +559,20 @@ pub(super) fn answer_cut(front: &mut UnixStream) {
     }
 }
 
-/// Send the exchange a launcher Front would send after parsing the HTTP head.
 pub(super) fn check_status(front: &mut UnixStream, route: u64, session: u64, release: &[u8]) {
     let mut open = Writer::default();
     open.u32(0);
     open.u64(session);
-    open.u32(0); // Peer4
+    open.u32(0);
     open.u32(0x7f000001);
     open.0.extend_from_slice(&12345u16.to_le_bytes());
     open.bytes(b"GET");
     open.bytes(b"/hirsel/status");
     open.option(&Some(route), |w, key| w.u64(*key));
     open.u64(hirsel_host_tools::monotonic_ns().unwrap());
-    open.u32(0); // No trace context.
-    open.u32(0); // No Caller.
-    open.bytes(b""); // No credential.
+    open.u32(0);
+    open.u32(0);
+    open.bytes(b"");
     write_message(front, &open.0, &[]).unwrap();
 
     let request = b"GET /hirsel/status HTTP/1.1\r\nHost: local\r\nConnection: close\r\n\r\n";
@@ -603,8 +588,8 @@ pub(super) fn check_status(front: &mut UnixStream, route: u64, session: u64, rel
                 let end = (sent + credit).min(request.len());
                 if end > sent {
                     let mut chunk = Writer::default();
-                    chunk.u32(1); // Chunk.
-                    chunk.u32(1); // One span.
+                    chunk.u32(1);
+                    chunk.u32(1);
                     chunk.u64(session);
                     chunk.u64((end - sent) as u64);
                     chunk.bytes(&request[sent..end]);
@@ -622,20 +607,19 @@ pub(super) fn check_status(front: &mut UnixStream, route: u64, session: u64, rel
                 assert_eq!(data.len(), bytes);
                 response.extend(data);
                 let mut written = Writer::default();
-                written.u32(5); // Written.
+                written.u32(5);
                 written.u64(session);
                 written.u64(bytes as u64);
                 write_message(front, &written.0, &[]).unwrap();
             }
             11 => {
-                // Watermarks advance the Front's release fence independently of this exchange.
                 let _generation = frame.u64().unwrap();
                 let _position = frame.u64().unwrap();
             }
             13 => consume_advanced(&mut frame),
             4 | 5 | 14 => {
                 assert_eq!(frame.u64().unwrap(), session);
-                break; // Close, Reusable, or ReleaseExchange.
+                break;
             }
             other => panic!("unexpected Front reply {other}"),
         }
@@ -649,7 +633,6 @@ pub(super) fn check_status(front: &mut UnixStream, route: u64, session: u64, rel
     assert_eq!(status["release"], hirsel_core_ids::hex::encode(release));
 }
 
-/// The stored recipe `root` with its listed length, as the launcher's record gives it.
 fn listed(code: &Path, root: ContentHash) -> hirsel_core_ir::release_recipe::ObjectRef {
     hirsel_core_ir::release_recipe::ObjectRef {
         hash: root,

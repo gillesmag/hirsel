@@ -1,4 +1,3 @@
-//! The private, ordered stdio channel to the installed Hirsel supervisor.
 use crate::launcher::cutovers::{Cut, Decision};
 use crate::launcher::ready::{Readiness, ReadyEvent, Watch};
 use crate::launcher::session::{
@@ -13,16 +12,12 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-/// How long an ordinary exchange, the greeting included, waits for the
-/// supervisor's answer. Stop and kill wait only until the drain deadline.
 const ANSWER_BUDGET: Duration = Duration::from_secs(10);
 
 pub(super) fn answer_deadline() -> Instant {
     Instant::now() + ANSWER_BUDGET
 }
 
-/// The supervisor did not answer an exchange by its deadline. It has been
-/// killed and reaped, and the launcher's next turn fails with this error.
 #[derive(Debug)]
 pub(in crate::launcher) struct Unanswered;
 
@@ -202,7 +197,6 @@ pub(super) enum Effect {
 }
 
 pub(super) struct Control {
-    /// Taken when the supervisor misses a deadline; its drop kills and reaps it.
     helper: Option<Helper>,
     sequence: u64,
     epoch: Instant,
@@ -347,8 +341,6 @@ impl Control {
         self.dispatch(0, Input::Open(action))
     }
 
-    /// The supervisor's answer to `input`. One that has not arrived by
-    /// `deadline` fails with [`Unanswered`] and ends the supervisor.
     pub(super) fn exchange(
         &mut self,
         op: u64,
@@ -501,7 +493,6 @@ impl Control {
         Ok(())
     }
 
-    /// The supervisor's process id.
     #[cfg(test)]
     pub(super) fn pid(&self) -> Option<libc::pid_t> {
         self.helper.as_ref().map(|helper| helper.process.pid())
@@ -575,7 +566,6 @@ impl Control {
     }
 }
 
-/// The time left before `deadline`, or [`Unanswered`] once it has passed.
 fn left(deadline: Instant) -> io::Result<Duration> {
     Some(deadline.saturating_duration_since(Instant::now()))
         .filter(|left| !left.is_zero())
@@ -589,7 +579,6 @@ fn timed_out(error: io::Error) -> io::Error {
     }
 }
 
-/// The running supervisor and its private channel.
 struct Helper {
     watch: Watch,
     process: spawn::Spawned,

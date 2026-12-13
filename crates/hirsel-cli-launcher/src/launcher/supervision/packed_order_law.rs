@@ -12,7 +12,6 @@ fn backpressured_pack_orders_deliver_rights_once_in_order() {
     let poll = Readiness::new().unwrap();
     let mut orders = super::Conn::new(&poll, sender).unwrap();
     let mut pending = std::collections::VecDeque::new();
-    // A frame larger than the socket send buffer must resume after a short write.
     let mut size = 0i32;
     let mut len = size_of_val(&size) as libc::socklen_t;
     // SAFETY: getsockopt writes SO_SNDBUF into one integer on this open socket.

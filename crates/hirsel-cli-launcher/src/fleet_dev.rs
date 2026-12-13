@@ -1,17 +1,3 @@
-//! Unprivileged multi-node local Fleet dev (`hirsel fleet dev`, 9426 / SPEC 9424 §5.2 & §11.8).
-//!
-//! Layout under `STATE` (project-relative `<project>/.hirsel/fleet-dev` by default, or
-//! `HIRSEL_STATE`, or `--state DIR` — never `$HOME`):
-//! - `STATE/runtime.json` — Rivet-style PID-reuse-safe ownership stamp (`pid`, `boot_id`,
-//!   `start_time_ticks`, `endpoint`, `canonical_root`).
-//! - `STATE/fleet-dev.sock` — local Unix control socket for `status`, `stop`, `reset`, and
-//!   A6 whole-Fleet `snapshot`/`fork`/`rewind` over the shared `local_bucket`.
-//! - `STATE/bucket/` — single shared persistent loopback `local_bucket` root (`index/`, `blobs/`, `tmp/`).
-//! - `STATE/control/` — control role coordinates (`control/` rw + whole-bucket read/inspect).
-//! - `STATE/restore/` — restore role coordinates (`place/` & `code/` read-only).
-//! - `STATE/nodes/<N>/` — per-node root with `places/<P>/<incarnation>/`, `node.json`
-//!   (worker role credentials, `objects_cache_bytes: 0`, short stop/lost thresholds), and
-//!   `runtime.json`.
 use crate::launcher::place_dir::PlaceDirs;
 use crate::launcher::runtime_stamp::{live_owner, wait_for_owner_exit};
 use hirsel_cli_args::{FleetOption, Request};
@@ -51,10 +37,6 @@ pub(crate) const DEFAULT_IDLE_MS: u64 = 5_000;
 
 pub type Error = Box<dyn std::error::Error>;
 
-/// Pure config-only local Fleet profile (VERIFIED-PROSPECT-SYNTHESIS §4 item 7):
-/// expresses local dev solely through production configuration overrides — `objects_cache_bytes`
-/// pinned to 0 on loopback, short stop/lost/idle thresholds, `fleet.place.host_max = 256`,
-/// `fleet.bucket.recover_days = 7` (no waiver), and zero `if dev` storage branches.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct LocalFleetProfile {
@@ -107,7 +89,6 @@ impl Default for LocalFleetProfile {
     }
 }
 
-/// One static two-table prefix grant matching `local_bucket.PrefixGrant` (`FLT-6` L1).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RoleGrant {
@@ -120,7 +101,6 @@ pub(crate) struct RoleGrant {
     pub inspect: bool,
 }
 
-/// One static local Fleet role principal (`control`, `worker`, `restore`).
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RoleCredential {
@@ -130,7 +110,6 @@ pub(crate) struct RoleCredential {
     pub grants: Vec<RoleGrant>,
 }
 
-/// Distinct two-table prefix credentials provisioned once per `STATE` root.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct FleetDevCredentials {
@@ -206,8 +185,6 @@ impl FleetDevCredentials {
                         delete_version: false,
                         inspect: false,
                     },
-                    // The custody's pack pool (G-124 v1.3 D-30): a Pool Place reads its
-                    // packs and creates new ones; no Store deletes a pooled pack.
                     RoleGrant {
                         bucket: bucket.to_owned(),
                         prefix: "packs/".to_owned(),
@@ -297,7 +274,6 @@ impl FleetDevCredentials {
     }
 }
 
-/// Per-node persisted config file (`STATE/nodes/<N>/node.json`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct NodeConfig {
@@ -317,7 +293,6 @@ pub(crate) struct NodeConfig {
     pub(crate) place_host_max: u64,
 }
 
-/// Status returned by `hirsel fleet dev status` and daemon RPCs.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ClusterStatus {
@@ -336,13 +311,6 @@ pub(crate) struct ClusterStatus {
     pub roles: Vec<String>,
 }
 
-/// Resolve the local Fleet dev state root:
-/// 1. Explicit `--state DIR`
-/// 2. `HIRSEL_STATE` environment variable (if non-empty)
-/// 3. Project-relative `<project_root>/.hirsel/fleet-dev` (walking up from `cwd` for
-///    `hirsel.hcfg` or `.git`, falling back to `<cwd>/.hirsel/fleet-dev`).
-///
-/// Never defaults to `$HOME`, `~/.hirsel`, or `$XDG_STATE_HOME`.
 pub(crate) fn resolve_state_root(
     explicit: Option<&str>,
     cwd: &Path,
@@ -368,7 +336,6 @@ pub(crate) fn resolve_state_root(
     Ok(project_root.join(PROJECT_STATE_REL))
 }
 
-/// Returns true if `endpoint` targets a loopback host (`127.0.0.0/8`, `::1`, `localhost`).
 pub(crate) fn is_loopback_endpoint(endpoint: &str) -> bool {
     let rest = endpoint
         .strip_prefix("http://")
@@ -387,13 +354,6 @@ pub(crate) fn is_loopback_endpoint(endpoint: &str) -> bool {
         .is_ok_and(|ip| ip.is_loopback())
 }
 
-/// Enforce the `objects-cache=0` invariant (VERIFIED-PROSPECT-SYNTHESIS §4 item 7):
-/// - Any loopback S3 endpoint (`local_bucket`) MUST have `objects_cache_bytes == 0` and
-///   `warmup_budget_bytes == 0`.
-/// - Even for non-loopback endpoints, enabling `objects_cache` on the same filesystem
-///   (`st_dev`) as `bucket_root` is forbidden.
-/// - `recover_days` must be `1..=3650` (G-84: no waiver).
-/// - `nodes` must be `>= 1`.
 pub(crate) fn validate_profile(
     profile: &LocalFleetProfile,
     endpoint: &str,
@@ -471,8 +431,6 @@ pub(crate) fn load_or_create_credentials(
     Ok(creds)
 }
 
-/// Prepare `STATE/nodes/<N>/` with `PlaceDirs` (`STATE/nodes/<N>/places/<P>/<incarnation>/`),
-/// `STATE/control/`, and `STATE/restore/` from the config-only `LocalFleetProfile`.
 pub(crate) fn prepare_node_layout(
     state: &Path,
     profile: &LocalFleetProfile,
@@ -595,7 +553,6 @@ fn print_status(status: &ClusterStatus) {
     }
 }
 
-/// CLI entrypoint for `hirsel fleet dev [start|status|stop|reset|snapshot|fork|rewind]`.
 pub fn run(invocation: Request<FleetOption>) -> Result<(), Error> {
     let mut explicit_state: Option<String> = None;
     let mut nodes: Option<u64> = None;

@@ -1,7 +1,3 @@
-//! The law gate (docs/spec/launch.md "The law gate"): a submitted tree's own
-//! tests, run by `hirsel test PACKAGE --frozen` on the same files and lock it publishes from,
-//! with the launcher's stores and its pass cache at `STATE/test-results`. The authority check
-//! refuses, before any test runs, a test granted anything beyond the gate's allow list.
 use super::super::session::{PublishChild, PublishLimit, PublishLimits};
 use super::{Compiler, Failure, Tree, bounded};
 use std::fs;
@@ -12,19 +8,13 @@ use std::process::Stdio;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
-/// A gate run's verdict ("The verdict").
 #[derive(Debug, PartialEq, Eq)]
 pub enum Verdict {
-    /// Every test passed, executed or reused; a package without tests is green.
     Green,
-    /// Each test that failed, stopped or did not start, with its outcome.
     Red(Vec<String>),
-    /// The resident compiler's session was lost: never green and never a durable red.
     Lost,
 }
 
-/// Write `tree.files` under a fresh scratch directory in `STATE/source`; its `tree`
-/// directory is where `publish` and the gate run.
 pub(super) fn scratch(state: &Path, tree: &Tree) -> io::Result<tempfile::TempDir> {
     let dir = tempfile::tempdir_in(state.join("source"))?;
     let source = dir.path().join("tree");
@@ -37,10 +27,6 @@ pub(super) fn scratch(state: &Path, tree: &Tree) -> io::Result<tempfile::TempDir
     Ok(dir)
 }
 
-/// The authority check ("before any test runs"): every test's run configuration in the
-/// package's `[tests]` grants only the allow list and relative `Dir`s without `..`, and
-/// names nothing else (no corpus, no recording). A violation is `Denied`, naming the test
-/// (`tests` for the package default, `tests.runs.NAME` for one test) and the grant.
 pub(super) fn authority(tree: &Tree) -> Result<(), Failure> {
     let package = Path::new(&tree.package);
     let manifest = package
@@ -143,12 +129,6 @@ pub(super) fn authority(tree: &Tree) -> Result<(), Failure> {
     Ok(())
 }
 
-/// The gate's steps 2 and 4 on `tree`, after its authority check: `hirsel check PACKAGE
-/// --frozen` over the tests' sources, then `hirsel test PACKAGE --frozen --json`, both in
-/// `source`, the publish scratch's tree, under the launcher's compiler store, the build's
-/// own `packages` view and the pass cache `STATE/test-results`, read as a verdict. The test run's report is
-/// spooled to `report.json` beside `source`, never cut. Both children are bounded by
-/// `limits` inside `deadline`. `None` is a cancelled run.
 #[expect(clippy::too_many_arguments, reason = "bounded law gate inputs")]
 pub fn gate(
     compiler: &Compiler,
@@ -246,11 +226,6 @@ pub fn gate(
     ))
 }
 
-/// Read a `hirsel test --json` report of `bytes` bytes, parsed. A test child stopped by
-/// `hirsel_guard` (`EXIT_STATUS`) or `RLIMIT_CPU` (`SIGXCPU`) is a typed `Failure::Limited`
-/// for `PublishChild::Gate`. An unparseable report is a lost session when the resident
-/// compiler ended without an answer; otherwise no report is a run that did not start, and a
-/// report that is not JSON is red, saying where.
 fn verdict(
     (bytes, report): (u64, serde_json::Result<serde_json::Value>),
     stderr: &str,

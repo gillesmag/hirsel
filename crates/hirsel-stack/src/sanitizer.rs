@@ -1,10 +1,3 @@
-//! AddressSanitizer and ThreadSanitizer annotations for stackful fiber switches.
-//!
-//! Normal builds compile every type here to a zero-sized value and every hook
-//! to an inline no-op. Sanitizer builds enable `sanitizer-asan` or
-//! `sanitizer-tsan` so ASan tracks active stack bounds/fake stacks and TSan
-//! tracks per-fiber happens-before clocks across worker migrations.
-
 use std::cell::Cell;
 #[cfg(any(feature = "sanitizer-asan", feature = "sanitizer-tsan"))]
 use std::ffi::c_void;
@@ -32,7 +25,6 @@ unsafe extern "C" {
     fn __tsan_switch_to_fiber(fiber: *mut c_void, flags: u32);
 }
 
-/// Stack `[bottom, bottom + size)` reported to ASan across a fiber switch.
 #[derive(Clone, Copy)]
 pub struct StackBounds {
     #[cfg(feature = "sanitizer-asan")]
@@ -82,7 +74,6 @@ impl StackBounds {
     }
 }
 
-/// Opaque ASan fake-stack token saved across a suspended fiber switch.
 #[derive(Clone, Copy)]
 pub struct AsanSave {
     #[cfg(feature = "sanitizer-asan")]
@@ -105,9 +96,6 @@ thread_local! {
     static ASAN_SWITCH_PENDING: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Begin switching from the current stack to `target`, saving the current
-/// stack's ASan fake-stack token for resumption.
-///
 /// # Safety
 /// Must be called immediately before [`crate::switch`] to `target`.
 #[inline(always)]
@@ -129,9 +117,6 @@ pub unsafe fn asan_start_switch(target: StackBounds) -> AsanSave {
     }
 }
 
-/// Begin a terminal switch away from a fiber that will not be resumed again,
-/// allowing ASan to release its fake stack immediately.
-///
 /// # Safety
 /// Must be called immediately before [`crate::switch`] out of a dying fiber.
 #[inline(always)]
@@ -152,10 +137,6 @@ pub unsafe fn asan_start_switch_exit(target: StackBounds) {
     }
 }
 
-/// Complete a fiber switch on the destination stack and return the previous
-/// stack's bounds (needed so the fiber can switch back to whichever OS worker
-/// resumed it).
-///
 /// # Safety
 /// Must be called immediately after [`crate::switch`] resumes or at fiber entry.
 #[inline(always)]
@@ -177,11 +158,6 @@ pub unsafe fn asan_finish_switch(save: AsanSave) -> StackBounds {
     }
 }
 
-/// Complete a return switch back to the caller/host stack. If the fiber jumped
-/// back asynchronously through the signal handler (`resume_saved`) without
-/// calling `asan_start_switch_exit`, performs the start+finish pair now on the
-/// host stack so ASan restores the host thread's stack bounds cleanly.
-///
 /// # Safety
 /// Must be called on the caller/host stack immediately after [`crate::switch`] returns.
 #[inline(always)]
@@ -219,9 +195,6 @@ pub unsafe fn asan_finish_switch_caller(save: AsanSave, caller_bounds: StackBoun
     }
 }
 
-/// Unpoison an idle/recycled stack region in ASan shadow memory so redzones
-/// left by an abandoned or terminal fiber frame do not cause false positives.
-///
 /// # Safety
 /// `[addr, addr + size)` must be an idle fiber stack region with no live frames.
 #[inline(always)]
@@ -239,8 +212,6 @@ pub unsafe fn asan_unpoison(addr: *const u8, size: usize) {
     }
 }
 
-/// Copyable handle to a TSan fiber (either an OS thread's implicit fiber or
-/// one created by [`TsanFiber::create`]).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct TsanFiber {
     #[cfg(feature = "sanitizer-tsan")]
@@ -312,8 +283,6 @@ impl TsanFiber {
         }
     }
 
-    /// Synchronize and switch TSan's active fiber to `self`.
-    ///
     /// # Safety
     /// `self` must be a live TSan fiber handle, called immediately before [`crate::switch`].
     #[inline(always)]
@@ -327,9 +296,6 @@ impl TsanFiber {
         }
     }
 
-    /// Ensure `self` is the active TSan fiber (restores host fiber after a
-    /// signal-handler `resume_saved` jump that bypassed the fiber-side switch).
-    ///
     /// # Safety
     /// `self` must be the live host TSan fiber for the current stack.
     #[inline(always)]
@@ -343,8 +309,6 @@ impl TsanFiber {
         }
     }
 
-    /// Destroy a TSan fiber created by [`Self::create`].
-    ///
     /// # Safety
     /// Must not be called while `self` is the currently active fiber.
     #[inline(always)]
@@ -359,7 +323,6 @@ impl TsanFiber {
     }
 }
 
-/// RAII owner of a TSan fiber created via [`TsanFiber::create`].
 pub struct OwnedTsanFiber(TsanFiber);
 
 impl OwnedTsanFiber {
@@ -375,8 +338,6 @@ impl OwnedTsanFiber {
         self.0
     }
 
-    /// Replace with a fresh TSan fiber, destroying any previous one.
-    ///
     /// # Safety
     /// Any previously held fiber must not be currently active.
     #[inline(always)]
@@ -386,8 +347,6 @@ impl OwnedTsanFiber {
         unsafe { old.destroy() };
     }
 
-    /// Destroy any held TSan fiber and reset to null.
-    ///
     /// # Safety
     /// Any held fiber must not be currently active.
     #[inline(always)]
@@ -411,7 +370,6 @@ impl Drop for OwnedTsanFiber {
     }
 }
 
-/// Per-fiber ASan + TSan annotation state (zero-sized in normal builds).
 pub struct FiberState {
     asan_caller: Cell<StackBounds>,
     tsan_fiber: Cell<TsanFiber>,
@@ -430,8 +388,6 @@ impl FiberState {
         }
     }
 
-    /// Create a fresh TSan fiber for a newly mounted/prepared stack.
-    ///
     /// # Safety
     /// Any previously held TSan fiber must not be active.
     #[inline(always)]
@@ -441,8 +397,6 @@ impl FiberState {
         unsafe { old.destroy() };
     }
 
-    /// Destroy any held TSan fiber after the fiber exited permanently or unmounted.
-    ///
     /// # Safety
     /// Must be called off-fiber (after returning to the caller/host stack).
     #[inline(always)]
@@ -452,9 +406,6 @@ impl FiberState {
         unsafe { old.destroy() };
     }
 
-    /// Switch from the caller/host stack into this fiber and wait until it
-    /// yields, exits, or aborts back.
-    ///
     /// # Safety
     /// Same preconditions as [`crate::switch`]; `target_bounds` must describe
     /// this fiber's usable stack range.
@@ -472,9 +423,6 @@ impl FiberState {
         }
     }
 
-    /// Complete the initial switch into a freshly started fiber entry function.
-    /// Returns the caller's `(asan_bounds, tsan_fiber)`.
-    ///
     /// # Safety
     /// Must be called at the start of a newly started fiber entered via [`Self::switch_in`].
     #[inline(always)]
@@ -485,10 +433,6 @@ impl FiberState {
         (caller_asan, self.tsan_caller.get())
     }
 
-    /// Suspend this fiber back to the caller/host stack and resume when a
-    /// worker (possibly a different OS thread) switches back in.
-    /// Returns the resuming caller's `(asan_bounds, tsan_fiber)`.
-    ///
     /// # Safety
     /// Same preconditions as [`crate::switch`].
     #[inline(always)]
@@ -504,9 +448,6 @@ impl FiberState {
         }
     }
 
-    /// Terminal switch from a fiber that will not be resumed again back to its
-    /// caller/host stack.
-    ///
     /// # Safety
     /// Same preconditions as [`crate::switch`]; the fiber must never be resumed.
     #[inline(always)]
@@ -522,8 +463,6 @@ impl FiberState {
         }
     }
 
-    /// Terminal switch abandoning the current fiber without saving its SP.
-    ///
     /// # Safety
     /// Same preconditions as [`crate::switch_abandon`].
     #[inline(always)]

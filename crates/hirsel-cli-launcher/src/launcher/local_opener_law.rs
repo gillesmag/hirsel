@@ -107,7 +107,6 @@ fn bucket_reader_charge_waits_for_the_worker_lease() {
     let response = Event::ForkReaped(Some(reader), target, nonce, 4);
     let state = rig.dir.path().join("state");
     let (_, lease) = super::fork_job::worker_lease(&state).unwrap();
-    // A previous launcher's helper retains the same open-file description.
     let survivor = lease.try_clone().unwrap();
     drop(lease);
     assert!(!rig.ask(drain.clone()).contains(&response));

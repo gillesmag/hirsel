@@ -216,7 +216,6 @@ impl Supervisor for Host {
     fn pair(&mut self, job: Assignment) -> io::Result<(UnixStream, Peer)> {
         self.contacts += 1;
         let (a, b) = UnixStream::pair()?;
-        // SAFETY: getter takes no pointer arguments.
         let peer = Peer {
             pid: std::process::id() as i32,
             uid: unsafe { libc::geteuid() },

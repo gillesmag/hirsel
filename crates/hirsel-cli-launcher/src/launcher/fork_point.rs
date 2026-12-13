@@ -16,7 +16,6 @@ use std::os::unix::net::UnixStream;
 pub(super) struct Reading {
     pub(super) delivery: Option<SecretDelivery>,
     pub(super) digest: [u8; 32],
-    // A founder answers for this Place: 0 for the plan on the parent.
     pub(super) founding: Option<u64>,
 }
 
@@ -36,7 +35,6 @@ pub(super) struct FounderTask {
     pool: String,
 }
 
-/// A scoped Bucket fork dispatch: a point read or a founder step.
 pub(super) enum Dispatch {
     Read(ForkPointRequest),
     Found(FounderTask),
@@ -57,7 +55,6 @@ impl Dispatch {
         }
     }
 
-    // The Place the offer names: the read source, 0 for a plan, the child for a found.
     fn place(&self) -> u64 {
         match self {
             Self::Read(job) => job.place,
@@ -72,7 +69,6 @@ impl Dispatch {
         }
     }
 
-    // The bytes whose sha256 prefixes the worker's answer.
     fn job(&self) -> &[u8] {
         match self {
             Self::Read(job) => &job.selection,
@@ -80,8 +76,6 @@ impl Dispatch {
         }
     }
 
-    // A reader and a plan read the assembly closure from the code root; a found writes
-    // only its child.
     fn reads_code(&self) -> bool {
         matches!(self, Self::Read(_)) || matches!(self, Self::Found(job) if job.place == 0)
     }
@@ -96,8 +90,6 @@ impl Dispatch {
     }
 }
 
-/// A fork whose helper ends went out under `transfer`: it waits on the Catalog's
-/// `ForkLinkDecision` with the worker ends (`place`, then `code` for a reader or a plan).
 pub(super) struct Pending {
     transfer: u64,
     home: Seat,
@@ -105,8 +97,6 @@ pub(super) struct Pending {
     dispatch: Dispatch,
 }
 
-// A refused fork: the dispatch digest alone is a terminal Unsupported. An empty answer
-// (busy, not served here, a failed start) is retried.
 fn unsupported(dispatch: &[u8]) -> Vec<u8> {
     Sha256::digest(dispatch).to_vec()
 }
@@ -227,10 +217,6 @@ impl<I: super::super::Images> super::super::Launcher<I> {
         self.offer_fork(Dispatch::Read(job), scoped);
     }
 
-    // Offer a scoped dispatch's fork links to the journal helper (G-103 §3). A tape run
-    // (C7), a host with no Bucket or journal helper, and another tenant's custody (C8) can
-    // never serve the fork: each answers the bare digest before any offer. A refused
-    // offer is answered empty, so the Catalog redispatches.
     fn offer_fork(&mut self, dispatch: Dispatch, scoped: bool) {
         if !scoped {
             return self.emit(dispatch.answer(Vec::new()));
@@ -248,8 +234,6 @@ impl<I: super::super::Images> super::super::Launcher<I> {
         }
     }
 
-    /// The Catalog's verdict on fork `transfer`: `None` starts the worker on its links;
-    /// `Some` drops them, and the dispatch is retried.
     pub(in crate::launcher) fn fork_link_decision(
         &mut self,
         transfer: u64,
@@ -270,8 +254,6 @@ impl<I: super::super::Images> super::super::Launcher<I> {
         self.emit(pending.dispatch.answer(Vec::new()));
     }
 
-    /// A helper that ended or restarted takes no pending fork: its offer is answered
-    /// empty, and the Catalog redispatches.
     pub(in crate::launcher) fn end_fork_offer(&mut self) {
         if let Some(pending) = self.forks.pending.take() {
             self.emit(pending.dispatch.answer(Vec::new()));
@@ -279,7 +261,6 @@ impl<I: super::super::Images> super::super::Launcher<I> {
     }
 }
 
-// The founder's scratch is attempt-private and never names a Place prefix.
 fn remove_founder_scratch(forks: &File, attempt: &Attempt) -> io::Result<()> {
     use std::ffi::OsStr;
     let key = hex::encode(&attempt.bytes());
@@ -288,15 +269,11 @@ fn remove_founder_scratch(forks: &File, attempt: &Attempt) -> io::Result<()> {
 }
 
 impl DirectoryForks {
-    /// Whether this host's custody is another tenant's (G-103 C8): it can neither verify nor
-    /// sign for the job's tenant, so the fork is terminally Unsupported here. An unreadable
-    /// record is not an answer; the dispatch is retried.
     fn foreign_custody(&self, tenant: &str) -> bool {
         crate::operator_cli::store_custody::read_custody_record(&self.state)
             .is_ok_and(|custody| custody.tenant != tenant)
     }
 
-    // Transfer the dispatch's helper ends and hold it pending, or give it back.
     fn offer(&mut self, journal: &mut Journal, dispatch: Dispatch) -> Result<Event, Dispatch> {
         if self.busy() {
             return Err(dispatch);
@@ -333,9 +310,6 @@ impl DirectoryForks {
         Ok(offered)
     }
 
-    // Start the served fork's worker with its coordinates and its links only (G-103 C1).
-    // The launcher's copies of the worker ends close with `pending`, so the helper sees
-    // end of stream once the worker exits.
     fn start_linked(&mut self, poll: &Readiness, pending: &Pending) -> io::Result<()> {
         match &pending.dispatch {
             Dispatch::Read(job) => self.start_reader(poll, &pending.home, &pending.links, job),
@@ -366,7 +340,6 @@ impl DirectoryForks {
             FounderSource::Place(place) => format!("{}place/{place}/", home.prefix),
             FounderSource::Cut(root) => root.clone(),
         };
-        // The plan reads the parent; the found dispatch writes the reserved child.
         let seated = if job.place == 0 {
             parent.clone()
         } else {
@@ -519,8 +492,6 @@ impl DirectoryForks {
     }
 }
 
-// The worker ends at `targets`, in order (place, then code), each named by a set-3 fd
-// right. A dispatch whose link count differs from its slots is refused.
 fn push_links<D: Destination>(
     links: &[UnixStream],
     targets: &[D],

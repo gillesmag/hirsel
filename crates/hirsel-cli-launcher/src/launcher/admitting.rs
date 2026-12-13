@@ -1,6 +1,3 @@
-//! Admission orchestration: the workers that admit the control session's attempts, the
-//! input the session streams to them, and the notes they send back to the loop. Each
-//! method answers the events it raises; the launcher queues them in order.
 use super::admit::{self, Admission};
 use super::code_publication::Publish;
 use super::pipe;
@@ -14,17 +11,14 @@ use std::os::fd::AsRawFd;
 use std::sync::{Arc, mpsc};
 use std::time::Instant;
 
-/// Concurrent admissions; a further `Admit` fails until one ends.
 const ADMISSIONS: usize = hirsel_config_schema::host_v1::LAUNCHER_ADMISSION_SLOTS as usize;
 
-/// What the loop applies from the workers' notes.
 pub(super) struct Notes {
     pub(super) events: Vec<Event>,
     pub(super) reserved: Vec<(Attempt, [u8; 32])>,
     pub(super) held: Vec<(Attempt, Event, Publish)>,
 }
 
-/// Admission state: the stores, the running workers, and the notes they send.
 pub(super) struct Admissions {
     admission: Arc<Admission>,
     workers: BTreeMap<Attempt, admit::Worker>,
@@ -61,13 +55,10 @@ impl Admissions {
         self.admission.clone()
     }
 
-    /// Cancel `attempt`'s worker, if it runs.
     pub(super) fn cancel(&mut self, attempt: Attempt) {
         self.workers.remove(&attempt);
     }
 
-    /// Keep a verified publication until its original deadline. An active
-    /// admission may evict the held worker to take its slot.
     pub(super) fn hold(&mut self, attempt: Attempt) {
         if self
             .workers
@@ -78,7 +69,6 @@ impl Admissions {
         }
     }
 
-    /// Cancel every worker: a new session ends the old one's admissions (§14.5).
     pub(super) fn clear(&mut self) {
         self.workers.clear();
     }
@@ -88,7 +78,6 @@ impl Admissions {
         invalid(attempt, why)
     }
 
-    /// Begin admitting `attempt` of a group in `state`; the event is its failure.
     pub(super) fn admit(
         &mut self,
         poll: &Readiness,
@@ -236,7 +225,6 @@ impl Admissions {
         }
     }
 
-    /// Queue `bytes` of `attempt`'s attested input; the event is its failure.
     pub(super) fn data(&mut self, attempt: Attempt, bytes: &[u8]) -> Option<Event> {
         let bound = self.admission.input_bound();
         let why = match self.workers.get_mut(&attempt) {
@@ -282,10 +270,6 @@ impl Admissions {
         }
     }
 
-    /// Apply the workers' notes: their events, each assembled record's key that its attempt
-    /// now reserves, and each assembly answer held until its closure is at the code prefix.
-    /// A note of a cancelled worker is dropped: its assembly record is then no reservation's
-    /// and the next collection may remove it.
     pub(super) fn notes(&mut self) -> Notes {
         let mut drained = [0; 64];
         while matches!((&self.wake).read(&mut drained), Ok(n) if n > 0) {}
@@ -303,7 +287,6 @@ impl Admissions {
             } else if matches!(note, admit::Note::Failed(..))
                 && let Some((&current, _)) = self.workers.iter().find(|(_, w)| w.id == id)
             {
-                // Expiry can race the resume order while the worker is ending.
                 current
             } else {
                 continue;
@@ -384,7 +367,6 @@ impl Admissions {
         }
     }
 
-    /// Move each attested worker's input and Need.
     pub(super) fn pump(&mut self) -> Vec<Event> {
         let mut events = Vec::new();
         for (&attempt, worker) in &mut self.workers {
@@ -395,8 +377,6 @@ impl Admissions {
         events
     }
 
-    /// Whether some attested input waits on its worker past the window, so the session is
-    /// not read until the worker takes it.
     pub(super) fn backlogged(&self) -> bool {
         self.workers.values().any(|w| {
             w.conn
@@ -416,7 +396,6 @@ impl Admissions {
 }
 
 impl<I: super::Images> super::Launcher<I> {
-    /// Admit releases with `admission`'s stores; without it every `Admit` fails.
     pub(crate) fn admit_with(&mut self, mut admission: Admission) -> io::Result<()> {
         admission.protected = self.supervisor.protected.clone();
         self.admitting = Some(Admissions::new(&self.poll, admission)?);

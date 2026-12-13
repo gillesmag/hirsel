@@ -1,5 +1,3 @@
-//! The launcher's resolver. The child cannot select a different launch, invent a
-//! credential endpoint or extend its Net ceiling.
 use hirsel_resolver::{self as wire, Instance, ResolveRule, StsSource};
 use std::{
     collections::BTreeMap,
@@ -19,12 +17,10 @@ pub struct Ceiling {
 }
 
 impl Ceiling {
-    /// Admit lookups of names matching a `Resolve` rule's pattern text.
     pub fn resolve(&mut self, pattern: String) {
         self.patterns.push(pattern);
     }
 
-    /// Admit the STS endpoint of a credential source, bound to that source.
     pub fn credential(&mut self, source: &str) {
         if let Some(sts) = StsSource::parse(source)
             && sts.needs_resolver()
@@ -40,8 +36,6 @@ impl Ceiling {
         !self.patterns.is_empty() || !self.endpoints.is_empty()
     }
 
-    /// Put the lifecycle stream (when present) in the first control message.
-    /// The private channel then carries lookup messages for this child alone.
     pub fn start(
         &self,
         command: &mut Command,
@@ -52,7 +46,6 @@ impl Ceiling {
         Ok(child)
     }
 
-    /// The private lookup stream of a packed Execution, or a dedicated child's control slot.
     pub fn channel(&self, lifecycle: Option<&UnixStream>) -> io::Result<(UnixStream, Instance)> {
         let (host, child) = UnixStream::pair()?;
         let mut instance = Instance::default();

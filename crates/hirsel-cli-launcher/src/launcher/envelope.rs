@@ -1,4 +1,3 @@
-//! Effective admission and operator bounds published for local clients.
 use crate::launch_settings::{self as settings, Assignments, HostPolicy, Number};
 use hirsel_config_schema::host_v1::AdmissionSettings;
 use hirsel_core_driver::code_admission::{AdmissionLimits, limits::DECODER_NESTING};
@@ -42,8 +41,6 @@ pub(crate) fn launcher_envelope(
     })
 }
 
-// Publishers read precisely these effective settings from the launcher's atomic
-// publication. Missing or extra fields refuse a damaged or unsupported file.
 const FIELDS: [Number; 9] = [
     settings::ADMISSION_RECIPE,
     settings::ADMISSION_CLOSURE,

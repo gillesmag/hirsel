@@ -1,5 +1,3 @@
-//! A restore decision pins the reviewed source cut and destination. The helper
-//! receives directory handles for the same grant coordinates on plan and apply.
 use super::{
     finite::{Envelope, Failure},
     pitr_decision::StorePlan,
@@ -131,9 +129,6 @@ pub fn selector(text: &str) -> Result<Vec<String>, Failure> {
     Ok(vec![kind.into(), branch.to_string(), n.to_string()])
 }
 
-/// An RFC 3339 instant as milliseconds since the epoch, converted exactly:
-/// `YYYY-MM-DDTHH:MM:SS[.d{1,3}](Z|+HH:MM|-HH:MM)`. A fraction finer than a millisecond, a
-/// leap second and an instant before the epoch are not selectors.
 fn instant_ms(text: &str) -> Option<u64> {
     let b = text.as_bytes();
     let digits = |from: usize, to: usize| -> Option<i64> {
@@ -694,8 +689,6 @@ impl Point {
     }
 }
 
-/// Offline deploy plans apply the host's retention refusal (`registration_policy_refusal`
-/// in `core/programs/platform/platform-source.hirsel`).
 pub fn offline_retention_refusal(
     group: &str,
     registration: &crate::operator::Registration,

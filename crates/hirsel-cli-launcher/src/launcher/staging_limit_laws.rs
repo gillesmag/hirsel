@@ -104,8 +104,6 @@ fn staging_limit_defaults_to_2gib_and_honors_host_hcfg() {
     assert_eq!(ADMISSION_OBJECT.default, Some(TWO_GIB));
     assert_eq!(control_limits().object_bytes, TWO_GIB);
 
-    // Default host.hcfg: 2 GiB staging and object_bytes ceiling admits a >512 MiB closure
-    // (Cenote's 540,424,820-byte release) and refuses >2 GiB.
     {
         let (_dir, mut launcher, object_bytes) = open_launcher_from_hcfg(None);
         assert_eq!(object_bytes, TWO_GIB);
@@ -139,9 +137,6 @@ fn staging_limit_defaults_to_2gib_and_honors_host_hcfg() {
         );
     }
 
-    // Custom host.hcfg above the 2 GiB default: cli::open_admission passes admission.object_bytes
-    // to Admission::open so >2 GiB staging succeeds up to the configured 3 GiB bound and refuses
-    // concurrent staging that exceeds 3 GiB with StagingBytes.
     {
         const THREE_GIB: u64 = 3 << 30;
         let hcfg = format!(
@@ -179,7 +174,6 @@ fn staging_limit_defaults_to_2gib_and_honors_host_hcfg() {
         launcher.handle(Request::Release(attempt(1)));
     }
 
-    // Custom host.hcfg below the 2 GiB default: staging is also bounded down to admission.object_bytes.
     {
         const ONE_MIB: u64 = 1 << 20;
         let hcfg = format!(
@@ -218,10 +212,6 @@ fn staging_limit_defaults_to_2gib_and_honors_host_hcfg() {
     }
 }
 
-/// Bug: the launcher reported a publication root missing from its code store as a generic
-/// Invalid, so the host fetched the recipe on every non-busy refusal, a bad one included.
-/// Law: an absent root is MissingRecipe(R), the one failure the host fetches R on, and a
-/// held recipe that does not decode is refused as Invalid.
 #[test]
 fn absent_publication_root_is_missing_recipe() {
     use hirsel_core_driver::{code_admission::ObjectKind, code_store::CodeStore};

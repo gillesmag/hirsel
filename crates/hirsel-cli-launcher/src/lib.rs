@@ -1,4 +1,3 @@
-//! Local launcher, serving workers and the host/operator control contracts.
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 

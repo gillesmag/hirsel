@@ -118,8 +118,6 @@ impl Export {
     }
 }
 
-/// The helper has no output directory grant. It sends file names and chunks, and
-/// the CLI publishes the private staging directory after a successful exit.
 pub(super) struct Sink {
     export: Export,
     stage: tempfile::TempDir,
@@ -329,7 +327,6 @@ mod tests {
             ]
         );
 
-        // Explicit matching scope (any order / duplicate) succeeds; mismatched scope fails.
         assert!(
             Export::new(
                 ExportOptions {
@@ -385,7 +382,6 @@ mod tests {
         assert!(out.join("part-0000.jsonl").is_file());
         assert!(out.join("manifest.json").is_file());
 
-        // Existing --out is refused before staging.
         let again = Export::new(
             ExportOptions {
                 format: Some("jsonl".into()),
@@ -398,7 +394,6 @@ mod tests {
         .unwrap();
         assert!(Sink::new(again).is_err());
 
-        // Non-zero exit leaves --out absent and cleans up the staging directory.
         let failed_out = dir.path().join("failed");
         let failed = Export::new(
             ExportOptions {

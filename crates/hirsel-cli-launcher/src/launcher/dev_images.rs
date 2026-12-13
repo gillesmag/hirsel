@@ -28,8 +28,6 @@ impl Image {
     }
 }
 
-/// What dev's launcher serves: the packed images of the member's Place, by assembly. A
-/// dev image's assembly is its module digest.
 #[derive(Clone, Default)]
 pub(super) struct DevImages(std::rc::Rc<std::cell::RefCell<BTreeMap<[u8; 32], Image>>>);
 
@@ -42,7 +40,6 @@ impl DevImages {
         self.0.borrow_mut().remove(&digest);
     }
 
-    /// Keep only the image at `digest`.
     pub(super) fn retain(&self, digest: [u8; 32]) {
         self.0.borrow_mut().retain(|kept, _| *kept == digest);
     }

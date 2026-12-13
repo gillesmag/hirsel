@@ -1,4 +1,3 @@
-//! An installed helper's stdout is a private payload, not a second public reply.
 use hirsel_cli_output::{
     ContractMode, Effect, Envelope, ExitClass, Failure, RefusalCode, RetryPolicy,
 };
@@ -51,7 +50,6 @@ pub fn capture(
     } else {
         let detail = message(&mut err, &hirsel_launch::outcome_text(status))?;
         env.fail(refusal(exit, &detail));
-        // A helper may publish an accepted operation receipt before its wait fails.
         if out.metadata()?.len() != 0
             && let Ok(receipt) = document(&mut out)
         {

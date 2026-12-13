@@ -1,4 +1,3 @@
-//! Private invitation files and the founder's unclaimed slots.
 use super::{now_seconds, random, refused};
 use crate::operator_cli::context;
 use hirsel_core_net::mldsa65;
@@ -96,7 +95,6 @@ fn private_parent(path: &Path) -> io::Result<File> {
 }
 
 pub(crate) fn remove_consumed_file(path: &Path, original: File) -> io::Result<()> {
-    // Serialize with publication of a new invitation at the same name.
     let directory = private_parent(path)?;
     directory.lock()?;
     let entry = match fs::symlink_metadata(path) {

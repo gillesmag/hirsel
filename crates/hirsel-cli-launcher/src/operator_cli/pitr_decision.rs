@@ -1,5 +1,3 @@
-//! The caller keeps review coordinates outside either Store. One immutable vote
-//! survives process loss. Publication is idempotent at the exact Store boundary.
 use super::{
     context::Target,
     finite::{Envelope, Failure},
@@ -135,7 +133,6 @@ fn observe(path: &Path, plan: &StorePlan, env: &mut Envelope) -> Result<bool, Fa
     }
     Ok(false)
 }
-/// A local restore receipt and its exact destination, held for one operator request.
 pub struct LocalDecision {
     path: PathBuf,
     plan: StorePlan,

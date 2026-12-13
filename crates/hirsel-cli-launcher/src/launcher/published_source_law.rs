@@ -1,6 +1,3 @@
-//! Laws of a Hub admission's sealed package view (G-122 Cut 3): it holds only the pins the
-//! group may read, it refuses every other pin the same way whatever another group left in
-//! the shared store, and event 26 carries the receipt as the frozen publication record.
 use super::super::super::session::{Event, Grants, Summary, Wire};
 use super::*;
 use hirsel_pkg::package_content::{Content, Id, Source};
@@ -10,7 +7,6 @@ use hirsel_pkg::root_evidence::PinRow;
 
 const ID: &str = "fixture.test/json@1";
 
-/// An empty library `fixture.test/json@1` version 1.0.0, as its root and encoded bytes.
 fn library(source: &'static str) -> (Root, Vec<u8>) {
     let content = Content {
         assets: Default::default(),
@@ -40,7 +36,6 @@ fn library(source: &'static str) -> (Root, Vec<u8>) {
     content.inventory().unwrap().encode().unwrap()
 }
 
-/// A member package whose root lock pins `root` for `fixture.test/json@1`.
 fn tree(root: Root) -> Tree {
     let lock = format!(
         concat!(
@@ -85,10 +80,6 @@ fn holds(store: &Path, root: Root) -> bool {
     matches!(store.read(root).unwrap(), Entry::Present(_))
 }
 
-/// A pin the group neither approved nor submitted is refused by one text that names only
-/// its row, before and after another group's admission puts its root in the shared store,
-/// and the refused view holds nothing; an approved root is copied in, and submitted bytes
-/// are read without approval from an empty shared store.
 #[test]
 fn sealed_view_discloses_no_other_groups_roots() {
     let (root, bytes) = library("pub const one: u64 = 1u64\n");
@@ -321,8 +312,6 @@ fn publication_cli_names_the_refused_pin_and_boundary() {
     }
 }
 
-/// Event 26 is the attempt, recipe root and summary of the first `Admitted` session vector,
-/// then crates/hirsel-pkg/testdata/publication/root-evidence.hex verbatim.
 #[test]
 fn publish_admitted_carries_the_frozen_receipt() {
     let row = |id: &str, byte: u8, usage| PinRow {
@@ -395,9 +384,6 @@ fn publish_admitted_carries_the_frozen_receipt() {
     );
 }
 
-/// The receipt's `tree` hashes the public `places.publish` body the platform hashed
-/// (platform-places.hirsel `publish_tree`): package, grants and files, each count and length
-/// a u64le, in the order sent.
 #[test]
 fn receipt_body_is_the_public_publish_body() {
     let tree = Tree {
@@ -420,9 +406,6 @@ fn receipt_body_is_the_public_publish_body() {
     assert_eq!(body(&tree), wire);
 }
 
-/// An approved toolchain-vendored pin (`hirsel_bundled::PINNED`) is admitted even when
-/// absent from the launcher's shared package store, while an unapproved vendored pin is
-/// still refused without consulting the shared store.
 #[test]
 fn sealed_view_admits_approved_toolchain_vendored_pins_without_host_store() {
     let Some((raw_root, _)) = hirsel_bundled::PINNED.first() else {

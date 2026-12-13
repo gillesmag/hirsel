@@ -1,4 +1,3 @@
-//! Common durable storage for caller-owned operation receipts.
 use crate::launcher::session::Wire;
 use hirsel_cli_output::Failure;
 use hirsel_core_ids::hex;

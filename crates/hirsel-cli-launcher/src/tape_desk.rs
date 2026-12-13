@@ -1,5 +1,3 @@
-//! Desk replay uses the installed recording image or a checked candidate
-//! package. The operator tape supplies every guest input on either route.
 use super::{Pin, check_pin_digest, pinned_image, resolve_pin};
 use crate::launcher::objects::Records;
 use crate::tape_cli;
@@ -202,7 +200,6 @@ fn compare(
             }
         }
     }
-    // The compiler has no use for the transport key.
     let output = command
         .env_remove("HIRSEL_TAPE_KEY_FILE")
         .output()
@@ -269,9 +266,6 @@ fn compare(
     Ok(())
 }
 
-/// Replay the tape on a built candidate image. The image must be a recording
-/// build for the recorded target (PACK-10 `Mismatch(target)`); it replays with
-/// across-revision admission, as a candidate package does.
 fn image(
     candidate: &Path,
     tape: &Path,

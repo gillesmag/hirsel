@@ -1,4 +1,3 @@
-//! Native encoding of child-bound cutover observations for the Hirsel supervisor.
 use super::session::{
     Attempt, Child, CutoverAnswer, Event, HostCommand, Reader, Wire, Writer, malformed,
 };

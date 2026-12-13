@@ -1,8 +1,3 @@
-//! The Fleet host journal helper (`libexec/hirsel/fleet_janitor`): one helper per host
-//! incarnation, started on `Request::StartJournal`, given a private catalog stream over
-//! `STATE/fleet-journal.sock`, bucket seat rights with the host custody's checkpoint key,
-//! and an `IngressStart` channel over which the launcher transfers connected per-Place
-//! journal slot triples (data, control, object link).
 use super::ready::{NONE, READ, Readiness, ReadyEvent, WRITE, Watch};
 use super::seat::{Credentials, bucket_rights, checkpoint_rights};
 use super::secret_rights::SecretDelivery;
@@ -37,9 +32,6 @@ pub(super) struct Config {
 impl Config {
     pub(super) fn local(max_places: u64) -> io::Result<Self> {
         let root = crate::fleet_dev::JOURNAL_PREFIX.trim_end_matches('/');
-        // This is node 1's only stream in its private bucket. Identity and prefix do not
-        // change across host incarnations; the journal arbitrates their ownership.
-        // The Store stream register fits 10,698 slots, one of which is the janitor.
         let slots = max_places
             .checked_add(1)
             .filter(|slots| *slots <= 10_698)
@@ -172,7 +164,6 @@ fn parse_lanes(text: &str) -> Result<(u64, u64), Box<dyn std::error::Error>> {
 
 struct Running {
     incarnation: u64,
-    // The helper's enrolled coordinates: every fork link root is derived from them.
     home: Seat,
     process: spawn::Spawned,
     exit: Watch,
@@ -189,7 +180,6 @@ struct WaitingOffer {
     pending_signal: Option<i32>,
 }
 
-/// The Place ends of one journal slot right, in transfer order: data, control, object link.
 pub(super) struct SlotStreams {
     pub(super) data: UnixStream,
     pub(super) control: UnixStream,
@@ -228,8 +218,6 @@ pub(super) struct Journal {
     failures: super::seat::BucketLog,
 }
 
-/// The janitor `program`'s command: a helper's environment, its journal designation and
-/// its services.
 pub(super) fn command(program: &std::path::Path) -> io::Result<Command> {
     let mut command = crate::child_env::helper_command(program);
     // SAFETY: getpid has no failure.
@@ -278,9 +266,6 @@ impl Journal {
         false
     }
 
-    /// The asset generation each offer still waiting on its journal decision will start
-    /// with. No supervisor map holds such a start until its slot is granted, so a collection
-    /// keeps these too: a start whose generation went cannot open its tree.
     pub(super) fn offered_generations(&self) -> impl Iterator<Item = [u8; 32]> + '_ {
         let waiting = self.waiting.iter().map(|offer| &offer.launch);
         let in_flight = self.in_flight.values().map(|offer| &offer.launch);
@@ -290,8 +275,6 @@ impl Journal {
             .filter(|generation| *generation != [0; 32])
     }
 
-    /// Queue `launch` as an offer waiting on its journal decision, without a helper: a law
-    /// holds a start there to collect around it.
     #[cfg(test)]
     pub(super) fn queue_for_law(&mut self, launch: Launch, program: ChildProgram) {
         self.waiting.push_back(WaitingOffer {
@@ -302,7 +285,6 @@ impl Journal {
         });
     }
 
-    /// Clear pending offers and end any old helper when a new platform host session starts.
     pub(super) fn on_hello(&mut self) -> Vec<Child> {
         let mut released = Vec::new();
         for offer in self.waiting.drain(..) {
@@ -315,7 +297,6 @@ impl Journal {
         released
     }
 
-    /// Start the journal helper for `incarnation` if not already running for it.
     pub(super) fn start(
         &mut self,
         poll: &Readiness,
@@ -381,8 +362,6 @@ impl Journal {
         ]);
         let mut resolver = hirsel_launch::resolver::Ceiling::default();
         let mut seat_rights = bucket_rights(seat, bucket, &mut resolver, &self.cwd)?;
-        // The helper holds the custody key its streamed seats never see, and signs each
-        // seat's base MANIFESTs for that seat's own Store (STORE-SPEC §15.3).
         seat_rights.extend(checkpoint_rights(&self.cwd, None)?);
         let null = File::options().read(true).open("/dev/null")?;
         let mut slots = vec![
@@ -443,8 +422,6 @@ impl Journal {
         }
     }
 
-    /// Queue a seated serving launch for journal slot admission. Returns `Ok(events)` if queued
-    /// or offered, or `Err(reason)` if no journal helper is running.
     pub(super) fn offer(
         &mut self,
         launch: Launch,
@@ -507,7 +484,6 @@ impl Journal {
                     events.push(Event::JournalOffered(transfer, child));
                 }
                 Err(error) => {
-                    // Put it back if the socket temporarily blocked; otherwise fail on helper exit.
                     if error.kind() == io::ErrorKind::WouldBlock {
                         self.waiting.push_front(offer);
                     } else {
@@ -520,10 +496,8 @@ impl Journal {
         events
     }
 
-    /// Transfer the helper ends of one fork transfer's `links` socket pairs (G-103 §3):
-    /// the helper's home coordinates, the transfer number and the worker ends. A fork goes
-    /// out only behind every journal transfer: the helper takes transfers in order, and an
-    /// older datagram it was never asked to take is dropped on the way to a newer one.
+    /// Sends fork links behind every journal transfer because the helper takes
+    /// transfers in order and drops unread older datagrams.
     pub(super) fn offer_fork(&mut self, links: usize) -> io::Result<(Seat, u64, Vec<UnixStream>)> {
         let running = self
             .running
@@ -677,7 +651,6 @@ impl Drop for Journal {
 }
 
 impl<I: super::Images> super::Launcher<I> {
-    /// Run the Fleet host journal helper at `program` when the host asks for it.
     pub(super) fn supervise_journal(&mut self, program: PathBuf, config: Config, cwd: PathBuf) {
         self.journal = Journal::new(Some((program, config)), cwd);
     }
@@ -798,7 +771,6 @@ impl<I: super::Images> super::Launcher<I> {
         self.session.extend(events);
     }
 
-    // A helper that ended or restarted never takes the pending fork transfer.
     fn journal_changed(&mut self, events: &[Event]) {
         if events
             .iter()

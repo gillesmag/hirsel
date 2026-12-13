@@ -1,4 +1,3 @@
-//! Child lifecycle, listener arrivals, exec acknowledgment, and pidfd/cgroup exit watches.
 use super::control_session::ChildReport;
 use super::places::read_child_outputs;
 use super::ready::{CHANGE, NONE, READ, Readiness, ReadyEvent, Watch};
@@ -19,7 +18,6 @@ use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::Instant;
 
-/// Group admission availability for `Request::Admit`.
 pub(super) enum GroupAdmitState {
     Unknown,
     Retiring,
@@ -44,14 +42,11 @@ mod stderr;
 pub(super) use places::PlacesStream;
 pub(super) use start::StartCheck;
 
-/// Notices emitted by [`ChildSupervisor`] for request orchestration and object lifecycle.
 pub(super) enum ChildNotice {
     Event(Event),
     Reply(Child, HostReply),
     ClaimReleased(Child),
     Exited(Child),
-    /// Start this launch in place of its child, which has ended and been
-    /// reported: a cold replacement.
     Restart(Launch),
 }
 
@@ -72,19 +67,14 @@ struct Process {
     secret_delivery: Option<SecretDelivery>,
     watch: Option<Watch>,
     child: Option<RunningChild>,
-    /// A serving child's private endpoint (descriptor 4).
     endpoint: Option<Conn>,
     front: front::FrontEnd,
     reattach_front: bool,
     report: ChildReport,
-    /// Standard output of a child with a bounded answer.
     answer: Option<(File, u64)>,
     install_target: Option<u64>,
-    /// A prepare child's `TRIGGERS` file in its export directory, with its bound.
     triggers: Option<(PathBuf, u64)>,
-    /// A Hub's `places` stream (RUNNER-SPEC §14.5 "The places relay").
     places: Option<places::PlacesStream>,
-    /// A dedicated serving child's sink region, let go when the process is.
     telemetry: Option<spawn::ChildTelemetry>,
     stderr: Option<super::stderr_tail::StderrTail>,
 }
@@ -92,8 +82,6 @@ struct Process {
 struct Kept {
     process: Option<Process>,
     install_reply: Option<HostReply>,
-    /// The last `Owed` reply a serving child sent, replayed after each inventory while
-    /// the child runs (RUNNER-SPEC §14.5 "The control session").
     owed: Option<HostReply>,
     mailbox_depth: Option<(u64, u64)>,
 }
@@ -152,11 +140,8 @@ pub(super) struct ChildSupervisor {
     children: FxHashMap<Child, Kept>,
     pending: FxHashMap<Child, PendingChild>,
     start_queue: FxHashMap<Child, QueuedStart>,
-    /// Stop orders kept until the serving generation leaves custody.
     ordered_stops: BTreeSet<Child>,
-    /// Catalog attachments can change while the execution that owns this table survives.
     pub(super) hub_bindings: FxHashMap<Child, InstalledCalls>,
-    /// The asset generation whose tree each started child was handed ([`Self::linked_generations`]).
     linked: FxHashMap<Child, [u8; 32]>,
     group_live: FxHashMap<Group, usize>,
     group_serving: FxHashMap<Group, usize>,
@@ -167,7 +152,6 @@ pub(super) struct ChildSupervisor {
     pack_config: Option<std::sync::Arc<packed::PackConfig>>,
     pub(super) retired_code_bytes: u64,
     named_packs: std::collections::BTreeMap<crate::launcher::session::PoolId, packed::PackHost>,
-    /// `host.places.pack_processes`: the pack host processes held across every pool.
     pub(super) pack_slots: PackSlots,
     dev_workdir: Option<PathBuf>,
     dev_store: Option<PathBuf>,
@@ -176,7 +160,6 @@ pub(super) struct ChildSupervisor {
     pub(super) flight: Option<super::flight::Recorder>,
     #[cfg(test)]
     pub(super) store_control: Option<PathBuf>,
-    /// The host's sink regions, when it runs a Telemetry Unit.
     pub(super) sinks: Option<super::telemetry::Sinks>,
 }
 
@@ -296,13 +279,11 @@ impl ChildSupervisor {
                 return None;
             }
             let rss = Self::resident_memory(running);
-            // The unreaped leader pins the PID. Discard values for an ended Place.
             if running.process.exited() {
                 return None;
             }
             rss
         } else {
-            // Packed Places share an OS process and have no per-Place RSS.
             None
         };
         (rss.is_some() || kept.mailbox_depth.is_some()).then_some(WorkloadSample {
@@ -590,7 +571,6 @@ impl ChildSupervisor {
         }
     }
 
-    /// For a Hub call, false proves the frame was never offered to the endpoint.
     pub(super) fn send_command(&mut self, child: &Child, command: &HostCommand) -> bool {
         let Some(kept) = self.children.get_mut(child) else {
             return false;
@@ -641,7 +621,6 @@ impl ChildSupervisor {
         conn.flush();
         let _ = conn.watch();
         if conn.closed {
-            // A write failure after queueing cannot prove the Hub never saw the call.
             return matches!(command, HostCommand::HubCall(_));
         }
         let front_delivered = front_pending && !conn.offering_front();
@@ -703,8 +682,6 @@ impl ChildSupervisor {
         }
     }
 
-    /// Snapshot child inventory, cold readable listeners (marking them reported and
-    /// disarming their watches), and replayed `Placed` replies for `Request::Hello`.
     pub(super) fn inventory_for_hello(
         &mut self,
     ) -> Option<(Vec<ChildState>, Vec<Group>, Vec<(Child, HostReply)>)> {
@@ -759,11 +736,6 @@ impl ChildSupervisor {
         Some((children, cold, replayed))
     }
 
-    /// Process one readiness turn's events in O(fired_events) time:
-    /// 1. Exec pipe acknowledgements (publishing `Launched` before any exit or reply).
-    /// 2. Serving child endpoints (flush outbound, drain inbound replies).
-    /// 3. Child exits (final endpoint drain, answers/reports, listener sample, `Ended`, `Retired`).
-    /// 4. Cold listener arrivals (`Arrived`, disarming watch once reported).
     pub(super) fn step(
         &mut self,
         poll: &Readiness,

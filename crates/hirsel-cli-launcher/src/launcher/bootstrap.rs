@@ -1,9 +1,3 @@
-//! The platform host as the launcher's first child (docs/spec/launch.md "Starting the
-//! host"). The launcher binds the passive operator listener, starts
-//! `platform_main` with that listener as descriptor 3 and the operator UID beside it, and
-//! starts it again when it ends: at once the first time, then after 1, 2, 4 ... s up to
-//! 5 min, with the delay reset after 5 healthy minutes. A host that ends 64 (usage) or
-//! 74 (catalog) is never started again: the launcher ends with its status.
 use crate::launcher::spawn::layout::Catalog;
 use std::ffi::OsString;
 use std::fs::File;
@@ -20,20 +14,14 @@ use super::telemetry::{self, Kind, Lease, Sinks};
 use super::{above_launch_slots, spawn, wait_pid};
 use hirsel_rt_reactor::ready::Event;
 
-/// The descriptor the host receives the operator listener on.
 pub(super) const OPERATOR_FD: i32 = 3;
 
-/// The environment that names the operator listener to the host's runtime: the launcher's
-/// PID (the runtime checks it is the parent), the descriptor and the operator UID.
 pub(crate) const OPERATOR_ENV: &str = "HIRSEL_OPERATOR_LISTEN";
 
-/// The host's Fleet link listener in the state directory (launch.md "The Fleet link
-/// listener"). The host binds it; the launcher clears the last host's node.
 const LINK_SOCKET: &str = "fleet-link.sock";
 
 use crate::launch_settings::HostPolicy;
 
-/// Append the platform host's policy and deployment coordinates, in its entry's argument order.
 pub(super) fn configure_host(
     args: &mut Vec<OsString>,
     policy: HostPolicy,
@@ -80,7 +68,6 @@ pub(super) fn configure_host(
 #[derive(Clone, Copy)]
 pub(super) enum CatalogMode {
     Service,
-    /// Full host catalog with loopback origins enabled for `dev launcher`.
     Development,
     PackageDev,
 }
@@ -140,7 +127,6 @@ impl<I: super::Images> super::Launcher<I> {
             CatalogMode::Development => args.push(OsString::from("development")),
             CatalogMode::PackageDev => args.push(OsString::from("package-dev")),
         }
-        // Use the reactor's validated, process-wide policy, including its defaults.
         args.extend([
             OsString::from(policy.dedicated_total.to_string()),
             OsString::from(hirsel_rt_reactor::tcp_settings()?.kernel_bytes.to_string()),
@@ -168,23 +154,18 @@ impl<I: super::Images> super::Launcher<I> {
     }
 }
 
-/// What the launcher does once the host has ended.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Next {
-    /// Start it again after this delay.
     After(Duration),
-    /// End the launcher with this status.
     Stop(i32),
 }
 
-/// The host's restart schedule.
 pub(super) struct Schedule {
     policy: HostPolicy,
     next_delay: Duration,
 }
 
 impl Schedule {
-    /// The host ended with `code` (None: by a signal) after running for `ran`.
     pub(super) fn ended(&mut self, code: Option<i32>, ran: Duration) -> Next {
         if let Some(code @ (64 | 74)) = code {
             return Next::Stop(code);
@@ -211,7 +192,6 @@ struct Running {
     _telemetry: Option<Lease>,
 }
 
-/// The bootstrap child and its operator listener.
 pub(super) struct Bootstrap {
     program: PathBuf,
     args: Vec<OsString>,
@@ -226,7 +206,6 @@ pub(super) struct Bootstrap {
     stopped: Option<i32>,
 }
 
-/// The catalog's environment and, when inherited, the operator listener's designation.
 pub(super) fn command(program: &std::path::Path, uid: Option<u32>, mode: CatalogMode) -> Command {
     let mut command =
         crate::child_env::platform_command(program, matches!(mode, CatalogMode::PackageDev));
@@ -239,8 +218,6 @@ pub(super) fn command(program: &std::path::Path, uid: Option<u32>, mode: Catalog
 }
 
 impl Bootstrap {
-    /// The host `program` run with `args` in `cwd` (the state directory), receiving
-    /// `operator`, to be started on the launcher's first turn.
     pub(super) fn new(
         program: PathBuf,
         args: Vec<OsString>,
@@ -270,17 +247,14 @@ impl Bootstrap {
         }
     }
 
-    /// The live host's PID: the one peer the control socket admits.
     pub(super) fn pid(&self) -> Option<libc::pid_t> {
         self.running.as_ref().map(|r| r.process.pid())
     }
 
-    /// The status the launcher ends with, once the host may not be started again.
     pub(super) fn stopped(&self) -> Option<i32> {
         self.stopped
     }
 
-    /// How long the launcher may wait before the next start is due.
     pub(super) fn timeout(&self) -> Option<Duration> {
         self.due
             .map(|at| at.saturating_duration_since(Instant::now()))
@@ -288,8 +262,6 @@ impl Bootstrap {
 
     fn start(&mut self, poll: &Readiness) -> io::Result<()> {
         use std::os::unix::fs::FileTypeExt;
-        // These listeners belong to the Catalog. A dead Catalog leaves their
-        // socket nodes behind, even when this launcher is itself a replacement.
         let own_operator = self
             .operator
             .is_none()
@@ -348,7 +320,6 @@ impl Bootstrap {
         Ok(())
     }
 
-    /// One launcher turn: reap an ended host and schedule it, and start one that is due.
     pub(super) fn turn(&mut self, poll: &Readiness, events: &[Event]) -> io::Result<()> {
         if let Some(running) = &self.running
             && running.watch.fired(events)
@@ -400,9 +371,6 @@ mod tests {
 
     const MIN: Duration = Duration::from_secs(60);
 
-    /// The restart schedule (launch.md "Starting the host"): immediately, then 1, 2, 4 ... s
-    /// capped at 300 s, back to immediately after a run of 5 healthy minutes, and never
-    /// again after 64 or 74.
     #[test]
     fn host_restart_backoff() {
         use crate::launch_settings::{self as settings, Assignments};

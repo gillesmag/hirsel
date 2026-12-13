@@ -1,4 +1,3 @@
-//! OS-specific process launch, filesystem notifications and test fixtures.
 #[cfg(target_os = "linux")]
 #[path = "linux/spawn.rs"]
 pub mod spawn;
@@ -57,7 +56,6 @@ pub(crate) fn connect_socket(
     })
 }
 
-/// The installed system service separates its launcher from the workload subtree.
 #[cfg(target_os = "linux")]
 pub(crate) fn workload_delegation(member: &std::path::Path) -> Option<&std::path::Path> {
     use std::os::fd::AsRawFd;
@@ -90,8 +88,6 @@ pub(crate) fn workload_delegation(_: &std::path::Path) -> Option<&std::path::Pat
 pub(crate) mod fleet_clock;
 pub(crate) mod secret_prompt;
 
-/// The current kernel boot id (`Some` on Linux, `None` on hosts whose runtime stamp is not
-/// built yet; 9424 §11.8).
 #[cfg(target_os = "linux")]
 pub(crate) fn current_boot_id() -> std::io::Result<Option<String>> {
     let id = std::fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
@@ -110,9 +106,6 @@ pub(crate) fn current_boot_id() -> std::io::Result<Option<String>> {
     Ok(None)
 }
 
-/// The host's memory budget in bytes for Fleet move scoring (SPEC 9424 §11.7):
-/// the smaller of cgroup v2 `memory.max` (when numeric) and `/proc/meminfo` `MemTotal`, or 0
-/// when neither can be read.
 #[cfg(target_os = "linux")]
 pub(crate) fn host_memory_capacity_bytes() -> u64 {
     let meminfo = std::fs::read_to_string("/proc/meminfo")
@@ -141,7 +134,6 @@ pub(crate) fn host_memory_capacity_bytes() -> u64 {
     0
 }
 
-/// Start ticks of a live non-zombie process `pid` (field 22 of `/proc/<pid>/stat` on Linux).
 pub(crate) fn process_start_ticks(pid: u32) -> std::io::Result<Option<u64>> {
     match inspect_process(pid as libc::pid_t)? {
         ProcessLiveness::Alive { starttime } => Ok(starttime),
@@ -172,8 +164,6 @@ pub(crate) fn process_command_line(_: std::num::NonZeroU32) -> std::io::Result<V
     Err(std::io::ErrorKind::Unsupported.into())
 }
 
-/// Make `command`'s child die with this process, so an installer killed mid-join leaves
-/// no staged Catalog holding the pending host's Store against the next attempt.
 #[cfg(target_os = "linux")]
 pub(crate) fn kill_with_parent(command: &mut std::process::Command) {
     use std::os::unix::process::CommandExt;
@@ -189,20 +179,15 @@ pub(crate) fn kill_with_parent(command: &mut std::process::Command) {
     }
 }
 
-/// Bare-Box joins run only under a Linux system manager.
 #[cfg(not(target_os = "linux"))]
 pub(crate) fn kill_with_parent(_: &mut std::process::Command) {}
 
-/// Liveness snapshot of another process on the local host.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ProcessLiveness {
-    /// Process is still running; `starttime` detects PID reuse when available.
     Alive { starttime: Option<u64> },
-    /// Process exited (optionally carrying a single-char state such as `'Z'`/`'X'`).
     Exited(Option<char>),
 }
 
-/// Parse `(state, starttime)` from a Linux `stat` record (`<pid> (<comm>) <state> ...`).
 pub(crate) fn parse_proc_stat(stat: &str) -> Option<(char, u64)> {
     let after_comm = stat.rsplit_once(')')?.1;
     let mut fields = after_comm.split_ascii_whitespace();

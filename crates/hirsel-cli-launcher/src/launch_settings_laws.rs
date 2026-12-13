@@ -137,7 +137,6 @@ fn edge_start_refuses_missing_unreadable_or_malformed_dns_credentials() {
             let (vault, recipient) = test_edge_vault(work);
             let edge = Edge { kek: vec![1] };
 
-            // 1. Missing file credential for Cloudflare refuses with typed diagnostic.
             let missing_file = work.join("missing-cf-token");
             let certs = certs_with_dns(vec![DnsEntry {
                 name: "cloudflare".into(),
@@ -159,7 +158,6 @@ fn edge_start_refuses_missing_unreadable_or_malformed_dns_credentials() {
                 DnsCredentialFailure::UnreadableFile { .. }
             ));
 
-            // 2. Unreadable file path (directory) for Route 53 refuses with typed diagnostic.
             let dir_path = work.join("not-a-file");
             std::fs::create_dir(&dir_path).unwrap();
             let certs = certs_with_dns(vec![DnsEntry {
@@ -181,7 +179,6 @@ fn edge_start_refuses_missing_unreadable_or_malformed_dns_credentials() {
                 DnsCredentialFailure::UnreadableFile { .. }
             ));
 
-            // 3. Missing environment variable refuses with MissingEnv.
             let env_name = "HIRSEL_TEST_MISSING_DNS01_CREDENTIAL_9225";
             assert!(std::env::var_os(env_name).is_none());
             let certs = certs_with_dns(vec![DnsEntry {
@@ -202,7 +199,6 @@ fn edge_start_refuses_missing_unreadable_or_malformed_dns_credentials() {
                 DnsCredentialFailure::MissingEnv(env_name.into())
             );
 
-            // 4. Missing sealed secret and invalid sealed secret name both refuse.
             let certs = certs_with_dns(vec![DnsEntry {
                 name: "cf-sealed-missing".into(),
                 provider: DnsProviderSpec::Cloudflare {
@@ -237,7 +233,6 @@ fn edge_start_refuses_missing_unreadable_or_malformed_dns_credentials() {
                 DnsCredentialFailure::InvalidSealedName("../escape".into())
             );
 
-            // 5. Empty and malformed credentials refuse with InvalidData and never leak bytes.
             let cases: &[(&str, &[u8], &str, bool)] = &[
                 ("empty", b"", "empty", true),
                 ("newlines-only", b"\r\n\n", "newlines-only", true),
@@ -274,7 +269,6 @@ fn edge_start_refuses_missing_unreadable_or_malformed_dns_credentials() {
                 }
             }
 
-            // 6. One valid entry + one missing entry must refuse the whole start.
             let good_cf = work.join("good-cf");
             std::fs::write(&good_cf, b"valid-cf-token-123\r\n").unwrap();
             let mixed = certs_with_dns(vec![
@@ -298,7 +292,6 @@ fn edge_start_refuses_missing_unreadable_or_malformed_dns_credentials() {
                 .expect("mixed valid+missing DNS entries must refuse edge_start");
             assert_eq!(dns_error(&err).entry, "broken");
 
-            // 7. Valid file + valid sealed credentials succeed with stripped bytes & policies.
             let sealed_r53 =
                 crate::sealed_store::encrypt("r53_key", 1, &recipient, b"valid-r53-secret\n")
                     .unwrap();
@@ -324,7 +317,6 @@ fn edge_start_refuses_missing_unreadable_or_malformed_dns_credentials() {
             assert_eq!(rights.len(), 3, "expected 1 KEK + 2 DNS rights");
             assert_eq!(rights[1].policy, "tls_send(api.cloudflare.com)");
             assert_eq!(rights[1].material.as_slice(), b"valid-cf-token-123");
-            // The Route 53 key pair is one credential right; no word names the key id.
             assert_eq!(
                 rights[2].label,
                 hirsel_core_net::secret_rights::label(
@@ -355,8 +347,6 @@ fn edge_start_refuses_missing_unreadable_or_malformed_dns_credentials() {
                 "an argument names the Route 53 key id: {words:?}"
             );
 
-            // 8. A quote or backslash in either Route 53 half refuses: the document holds
-            // no escape.
             for (label, key_id, secret) in [
                 ("secret-quote", "AKIAGOOD", &b"bad\"secret"[..]),
                 ("secret-backslash", "AKIAGOOD", b"bad\\secret"),

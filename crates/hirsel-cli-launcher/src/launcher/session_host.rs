@@ -60,7 +60,6 @@ fn get_registry_counts(r: &mut Reader<'_>) -> io::Result<Vec<RegistryCount>> {
 
 pub(in crate::launcher) use hirsel_core_ids::launch::exchange::valid_reply as valid_hub_reply;
 
-/// `store.DeskBoundary`: one boundary of a two-boundary dev diff target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DeskBoundary {
     Latest,
@@ -95,7 +94,6 @@ impl DeskBoundary {
     }
 }
 
-/// `store.DeskTarget`: snapshot target when taking a new served desk pin.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DeskTarget {
     Latest,
@@ -106,15 +104,12 @@ pub enum DeskTarget {
     DiffBase,
 }
 
-/// `runner.DeskAsker`: the host's operator, or a Caller by issuer and subject.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DeskAsker {
     Operator,
     Caller(u8, Vec<u8>),
 }
 
-/// `runner.DeskNote`: what the host logs of one desk frame. `plan` is the codec tag of
-/// `runner.DeskPlan`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeskNote {
     pub collection: String,
@@ -124,7 +119,6 @@ pub struct DeskNote {
     pub refused: bool,
 }
 
-/// `store.format.HorizonTime` (STORE-SPEC §12.6).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HorizonTime {
     pub fleet: Vec<u8>,
@@ -154,7 +148,6 @@ impl Wire for HorizonTime {
     }
 }
 
-/// `store.format.SignedHorizonTime` (STORE-SPEC §12.6).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SignedHorizonTime {
     pub time: HorizonTime,
@@ -175,7 +168,6 @@ impl Wire for SignedHorizonTime {
     }
 }
 
-/// `runner.HorizonTimeAnswer` (9431 §4.2).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HorizonTimeAnswer {
     Proof(SignedHorizonTime),

@@ -1,5 +1,3 @@
-//! Deliver the startup record without waiting on the child or retaining a writer
-//! after it exits. EOF is part of the descriptor protocol.
 use super::above_launch_slots;
 use super::ready::{Readiness, Watch};
 use hirsel_core_net::secret_rights::{self, SecretRight};
@@ -43,7 +41,6 @@ impl SecretDelivery {
         Ok((read, delivery))
     }
 
-    /// False leaves the remaining bytes for the next writable event.
     pub(super) fn send(&mut self) -> io::Result<bool> {
         loop {
             let bytes = &self.bytes[self.sent..];

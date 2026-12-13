@@ -1,4 +1,3 @@
-//! The operator codec runs over a credential-checked Unix socket or an authenticated QUIC stream.
 use crate::operator;
 use std::io;
 use std::net::{SocketAddr, ToSocketAddrs};

@@ -1,16 +1,8 @@
-/// G-103 C7, C8 and L9 (fleet.md "Fork links"): a scoped Bucket fork dispatch (both
-/// `ReadForkPoint` and `FoundBucketFork`) that this host can never serve is answered with
-/// its digest alone (terminal Unsupported) before any offer: under tape, and when the host's
-/// custody is another tenant's. A dispatch the host can serve but whose helper is not yet
-/// connected is answered empty (retried), not the digest. No case offers a fork link or
-/// opens a transfer.
 #[test]
 fn fork_dispatch_unsupported_before_any_offer() {
     const LAW: &str = "launcher::laws::fork_dispatch_unsupported_before_any_offer";
     const CASE: &str = "HIRSEL_LAW_FORK_DISPATCH_CASE";
     let Some(case) = std::env::var_os(CASE) else {
-        // Each case runs isolated: tape is the driver's environment, and the sealed vault
-        // must never touch the user's host key.
         for (case, recorded) in [("recorded", true), ("foreign", false), ("served", false)] {
             let dir = tempfile::tempdir_in("/tmp").unwrap();
             let xdg = dir.path().join("xdg");
@@ -44,7 +36,6 @@ fn fork_dispatch_unsupported_before_any_offer() {
         .unwrap();
     let mut launcher = Launcher::new(&state, Leader, || Ok(images(&root, &[SLEEP]))).unwrap();
     launcher.supervisor.bucket = Some(super::seat::Credentials::Sealed("fleet_bucket".into()));
-    // A configured helper that never started, so no transfer can go out.
     launcher.supervise_journal(
         root.join("no-helper"),
         super::journal::Config::fixture(),
@@ -59,7 +50,6 @@ fn fork_dispatch_unsupported_before_any_offer() {
         group: source.clone(),
         role: Role::Serving(1),
     };
-    // Seat a live serving child on Place 17 so `ReadForkPoint` satisfies `serves_fork_source`.
     let bound = launcher.ask_request(Request::Bind(source.clone(), "127.0.0.1:0".into()));
     assert!(
         matches!(bound.as_slice(), [Event::Bound(g, _)] if g == &source),
@@ -108,7 +98,6 @@ fn fork_dispatch_unsupported_before_any_offer() {
     selection.extend(b"select");
     let tenant = if case == "foreign" { "other" } else { "acme" };
 
-    // 1. ReadForkPoint dispatch (source Place 17).
     let read_events = launcher.ask_request(Request::ReadForkPoint(ForkPointRequest {
         source: source_child.clone(),
         target: target.clone(),
@@ -148,7 +137,6 @@ fn fork_dispatch_unsupported_before_any_offer() {
         "{case} (read): {read_events:?}"
     );
 
-    // 2. FoundBucketFork dispatch (reserved child Place 18).
     let events = launcher.ask_request(Request::FoundBucketFork(BucketFounderRequest {
         source: source_child.clone(),
         target,

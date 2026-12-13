@@ -1,11 +1,9 @@
 use super::*;
 
-/// Send `request` on the host's end and run the launcher until the next event arrives.
 fn exchange(launcher: &mut Launcher<Scripts>, host: &mut UnixStream, request: Request) -> Event {
     exchanges(launcher, host, request, 1).remove(0)
 }
 
-/// The first `count` events the launcher sends after `request`.
 fn exchanges(
     launcher: &mut Launcher<Scripts>,
     host: &mut UnixStream,
@@ -42,15 +40,8 @@ fn exchanges(
     }
 }
 
-/// `launcher_restart_stateless`, launcher half (RUNNER-SPEC §14.5): a host restart is a new
-/// session whose `Hello` inventory names the launcher's children, live or ended and not yet
-/// acknowledged; a lost launcher is fenced by the launcher lock, and its successor answers
-/// `Hello` with no child and binds the address again. After the inventory the launcher
-/// replays the last `Owed` reply of each serving child it still runs (§12.5 "Owed work to
-/// the host"), and none for a child that ended.
 #[test]
 fn launcher_restart_stateless() {
-    // `SINGLE`, after a length-prefixed `Owed([1, 2])` on its private control stream.
     let owing = r#"printf "\012\000\000\000\030\000\000\000\002\000\000\000\001\002" >&4
 exec sleep 30"#;
     let owed = || Event::Placed(serving(1), HostReply::Owed(vec![1, 2]));
@@ -84,7 +75,6 @@ exec sleep 30"#;
         [Event::Launched(serving(1), Phase::Started), owed()]
     );
 
-    // The host dies: the child keeps running and the next host adopts it.
     drop(host);
     for _ in 0..5 {
         launcher.turn(Duration::from_millis(20)).unwrap();
@@ -104,7 +94,6 @@ exec sleep 30"#;
     );
     assert_ne!(launcher.session.inventoried().unwrap(), first_session);
 
-    // An end no host saw stays in the inventory until a host acknowledges it.
     write_frame(&mut host, &Request::Kill(serving(1))).unwrap();
     drop(host);
     let end = Instant::now() + Duration::from_secs(10);
@@ -131,7 +120,6 @@ exec sleep 30"#;
         Event::Inventory(vec![], vec![], vec![])
     );
 
-    // A second launcher on the same state is fenced by the lock while the first lives.
     assert!(Launcher::new(&state, Leader, || Ok(images(&work, &[SINGLE]))).is_err());
     drop(host);
     drop(launcher);

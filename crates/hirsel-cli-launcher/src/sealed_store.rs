@@ -1,5 +1,3 @@
-//! Sealed state contains only public keys and ciphertext. Recovery replaces the
-//! system credential around the same root, preserving every live generation.
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use hirsel_core_ids::hex;
 use hirsel_core_net::host_envelope::{self as envelope, Key, PrivateBytes};
@@ -130,8 +128,6 @@ impl Host {
     }
 }
 
-/// A sealing root kept on disk only under this host's key (and its TPM2 when present),
-/// for a record that must outlive the process that drew the root.
 #[derive(Serialize, Deserialize)]
 #[serde(transparent)]
 pub(crate) struct SealedRoot(Credential);
@@ -236,7 +232,6 @@ impl Vault {
         ))
     }
 
-    /// List installed application sealed secret metadata without decrypting or exposing values.
     pub fn inventory(&self) -> io::Result<(HostStatus, BTreeMap<String, SecretMeta>)> {
         let status = self.host_status()?;
         let mut secrets = BTreeMap::new();
@@ -355,9 +350,6 @@ impl Vault {
         Ok(value.generation)
     }
 
-    /// Generate and seal the 48-byte Ed25519 PKCS#8 v1 Store backup checkpoint key
-    /// under `X/sealed/values/store_backup_checkpoint`. Returns only the 32-byte
-    /// Ed25519 public key; private bytes are wiped before returning.
     pub(crate) fn make_store_backup_checkpoint(&self) -> io::Result<[u8; 32]> {
         let generation = self.next(STORE_BACKUP_CHECKPOINT, false)?;
         let generated =
@@ -381,9 +373,6 @@ impl Vault {
         Ok(public)
     }
 
-    /// Generate and seal a 64-byte ML-KEM-1024 opener seed for `epoch` under
-    /// `X/sealed/values/store_backup_opener_<epoch>`. Returns only the 1,568-byte
-    /// ML-KEM-1024 encapsulation key; private bytes are wiped before returning.
     pub(crate) fn make_store_backup_opener(
         &self,
         epoch: u64,

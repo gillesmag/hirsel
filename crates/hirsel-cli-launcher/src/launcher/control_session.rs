@@ -1,7 +1,3 @@
-//! Operator/control session framing, peer admission, request decoding, and event flush.
-//!
-//! All control-socket framing and wire decoding live here so the launcher's session
-//! boundary stays in one place.
 use super::bootstrap;
 use super::ready::{NONE, READ, Readiness, ReadyEvent, WRITE, Watch};
 #[cfg(test)]
@@ -15,25 +11,19 @@ use std::os::fd::RawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 
 struct FrontOffer {
-    /// Bytes still to write before the descriptor's service byte.
     before: usize,
     stream: UnixStream,
 }
 
-/// A nonblocking framed stream: the control session, or a serving child's endpoint.
 pub(super) struct Conn {
     pub(super) watch: Watch,
     pub(super) stream: UnixStream,
     pub(super) input: Vec<u8>,
     pub(super) output: Vec<u8>,
     front_offer: Option<FrontOffer>,
-    /// Bytes through the end of one frame whose delivery the sender must observe.
     through_frame: Option<usize>,
-    /// Descriptors that ride on the first byte of a queued frame, by that byte's offset
-    /// in `output`, in order.
     rights: std::collections::VecDeque<(usize, std::os::fd::OwnedFd)>,
     pub(super) closed: bool,
-    /// Reading is held back while an admission's input waits for its worker.
     pub(super) paused: bool,
 }
 
@@ -53,8 +43,6 @@ impl Conn {
         })
     }
 
-    /// Queue `frame` with `right` on its first byte, which a `sendmsg` carries as
-    /// `SCM_RIGHTS`. Bytes queued before it are written first.
     pub(super) fn queue_with_right(&mut self, frame: &[u8], right: std::os::fd::OwnedFd) {
         if frame.is_empty() || self.closed {
             return;
@@ -75,7 +63,6 @@ impl Conn {
         self.watch.set(interest)
     }
 
-    /// Read what is ready. A peer that closed or failed ends the stream.
     pub(super) fn fill(&mut self) {
         let mut buffer = [0; 1 << 16];
         loop {
@@ -123,7 +110,6 @@ impl Conn {
         self.front_offer.is_some()
     }
 
-    /// The empty frame reserves one ancillary byte before the next ordinary frame.
     pub(super) fn offer_front(&mut self, stream: UnixStream) -> io::Result<()> {
         if self.closed || self.offering_front() {
             return Err(io::ErrorKind::NotConnected.into());
@@ -141,7 +127,6 @@ impl Conn {
         Ok(())
     }
 
-    /// Write what the peer takes now; a stalled peer never blocks the loop.
     pub(super) fn flush(&mut self) {
         while !self.closed {
             let count = self
@@ -159,7 +144,6 @@ impl Conn {
                 }
                 continue;
             }
-            // A descriptor rides on its frame's first byte; bytes before it go plain.
             let (count, right) = match self.rights.front() {
                 Some(&(0, ref fd)) => {
                     let end = self.rights.get(1).map_or(count, |(at, _)| (*at).min(count));
@@ -197,7 +181,6 @@ impl Conn {
     }
 }
 
-/// One `sendmsg` of `bytes` with `fd` as `SCM_RIGHTS` on the first byte.
 fn send_with_right(stream: &UnixStream, bytes: &[u8], fd: std::os::fd::RawFd) -> io::Result<usize> {
     let mut control = [0u64; 4];
     let mut data = libc::iovec {
@@ -228,7 +211,6 @@ fn send_with_right(stream: &UnixStream, bytes: &[u8], fd: std::os::fd::RawFd) ->
     }
 }
 
-/// The wake vote belongs to this child and is terminal on its control stream.
 #[derive(Default)]
 pub(super) enum ChildReport {
     #[default]
@@ -279,16 +261,12 @@ impl ChildReport {
     }
 }
 
-/// Which local process may hold the control session.
 #[derive(Clone, Copy)]
 pub(super) enum PeerPolicy {
-    /// Any local peer able to connect to the control socket.
     Any,
-    /// Only the bootstrap host process with this PID (or none while no host is live).
     Only(Option<libc::pid_t>),
 }
 
-/// The launcher's single active operator/host control session and outbound event queue.
 #[derive(Default)]
 pub(super) struct ControlSession {
     control_watch: Option<Watch>,
@@ -300,7 +278,6 @@ pub(super) struct ControlSession {
 }
 
 impl ControlSession {
-    /// Serve the control session on `listener`; the socket's permission is the host's.
     pub(super) fn listen(&mut self, poll: &Readiness, listener: UnixListener) -> io::Result<()> {
         listener.set_nonblocking(true)?;
         let watch = poll.watch(listener.as_raw_fd(), READ)?;
@@ -309,7 +286,6 @@ impl ControlSession {
         Ok(())
     }
 
-    /// Update the active session socket's readiness interest for the upcoming poll wait.
     pub(super) fn prepare_watch(&mut self, paused: bool) -> io::Result<()> {
         if let Some(conn) = &mut self.session {
             conn.paused = paused;
@@ -318,8 +294,6 @@ impl ControlSession {
         Ok(())
     }
 
-    /// Accept any ready control connections under `policy`. Returns `true` when a new
-    /// connection replaced the session (clearing unsent outbound events).
     pub(super) fn accept_if_ready(
         &mut self,
         poll: &Readiness,
@@ -336,8 +310,6 @@ impl ControlSession {
         let mut accepted = None;
         if let Some(control) = &self.control {
             while let Ok((stream, _)) = control.accept() {
-                // With a bootstrap host, a connection from any other process is closed
-                // before it can replace the session (launch.md "The operator socket").
                 let allowed = match policy {
                     PeerPolicy::Any => true,
                     PeerPolicy::Only(expected) => {
@@ -367,7 +339,6 @@ impl ControlSession {
             .is_some_and(|conn| conn.watch.fired(events))
     }
 
-    /// Read available bytes from the control session unless admission backpressure pauses it.
     pub(super) fn fill(&mut self, paused: bool) {
         if let Some(conn) = &mut self.session
             && !paused
@@ -376,9 +347,6 @@ impl ControlSession {
         }
     }
 
-    /// Decode the next complete request frame from the control session. Frames that
-    /// arrived before the peer closed are still served; a malformed frame marks the
-    /// session closed and `flush` drops it.
     pub(super) fn next_request(&mut self) -> Option<Request> {
         if let Some(request) = self.ordered.take() {
             return Some(request);
@@ -393,8 +361,6 @@ impl ControlSession {
         }
     }
 
-    /// The one request directly after a running Collect may use its listener
-    /// path before the sweep ends. The first other request stays at the head.
     pub(super) fn collection_bind(
         &mut self,
         next: &mut bool,
@@ -416,8 +382,6 @@ impl ControlSession {
             Some(Request::Bind(group, address)) => {
                 *next = false;
                 self.emit(supervisor.bind(poll, group, &address));
-                // The caller must be able to read Bound before any more deletions.
-                // The outer session turn owns close and collection teardown.
                 self.flush_output();
             }
             Some(request) => {
@@ -453,8 +417,6 @@ impl ControlSession {
         self.inventoried
     }
 
-    /// Queue and flush outbound events to the active session. Returns `true` if the
-    /// session closed and was dropped.
     pub(super) fn flush(&mut self) -> bool {
         self.flush_output();
         if self.peer_closed() {
@@ -504,7 +466,6 @@ impl<I: super::Images> super::Launcher<I> {
     pub(super) fn read_requests(&mut self) {
         let backlogged = self.backlogged();
         self.session.fill(backlogged);
-        // One request at a time: admission input past the window holds the rest back.
         while !self.backlogged() {
             let Some(request) = self.session.next_request() else {
                 break;
@@ -521,8 +482,6 @@ impl<I: super::Images> super::Launcher<I> {
             if let Some(remote) = &mut self.remote_operator {
                 remote.session(None);
             }
-            // A sweep already entered on this turn has finished. The children
-            // keep running and the successor learns their state from Hello.
             self.collection(super::supervision::Collection::End);
         }
     }

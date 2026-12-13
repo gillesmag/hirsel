@@ -1,5 +1,3 @@
-//! The dev supervisor owns the consuming reader. A bounded private snapshot lets other
-//! invocations read the same records without competing with it for ring space.
 use crate::dev_client::{self, CONTROL_POLL};
 use crate::operator_cli::wait::Wait;
 use hirsel_cli_output::Failure;
@@ -345,7 +343,6 @@ fn loss_row(source: u64, stamp_ns: u64, fields: Value) -> Row {
     }
 }
 
-/// Decode a raw slice of little-endian telemetry ring records into timestamp-ordered [`Row`]s.
 pub fn decode_records(source: u64, mut raw: &[u8]) -> Result<Vec<Row>, &'static str> {
     let mut rows = Vec::new();
     while let Some((record, size)) = telemetry::decode(raw) {
@@ -359,7 +356,6 @@ pub fn decode_records(source: u64, mut raw: &[u8]) -> Result<Vec<Row>, &'static 
     Ok(rows)
 }
 
-/// Correlate closing spans with prior mark records using a bounded rolling history.
 pub fn correlate_rows(recent: &mut VecDeque<Row>, rows: &mut [Row]) {
     for row in rows {
         if row.kind == "span" {

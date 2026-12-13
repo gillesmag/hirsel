@@ -1,4 +1,3 @@
-//! Dev desk calls over a dedicated child socket or the packed launcher's control stream.
 use super::*;
 use session::{DeskAsker, DeskTarget};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TrySendError};
@@ -153,8 +152,6 @@ impl DevEndpoint {
     }
 }
 
-/// Sends one `HostCommand::DeskAt` frame over the live dev child's HostControl socketpair
-/// and waits for its matching `HostReply::Desk`.
 fn exchange_child(
     endpoint: &Arc<Mutex<Option<DevEndpoint>>>,
     ask: u64,

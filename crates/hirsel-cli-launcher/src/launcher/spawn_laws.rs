@@ -39,7 +39,6 @@ fn launch_slots_refuse_duplicate_targets() {
 
 #[test]
 fn edge_http_ingress_inherits_listener_and_telemetry() {
-    // The launcher control socket needs a short absolute name on the executor.
     let dir = tempfile::tempdir_in("/tmp").unwrap();
     let state = dir.path().join("state");
     let program = dir.path().join("platform-host");
@@ -155,8 +154,6 @@ with socket.socket(socket.AF_UNIX) as ctl:
     .unwrap();
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
 
-    // 1. Edge socket activation (quic:http:https) without --operator-listen binds STATE/operator.sock
-    // and permits --platform-host and host.operator_listen.
     let edge_state = dir.path().join("edge-state");
     let edge_out = Command::new("python3")
         .arg(manifest.join("src/launcher/fixtures/socket_activation.py"))
@@ -186,8 +183,6 @@ with socket.socket(socket.AF_UNIX) as ctl:
         String::from_utf8_lossy(&edge_out.stderr)
     );
 
-    // 2. Operator Unix socket activation (LISTEN_FDNAMES=operator) passes the inherited FD without
-    // --operator-listen.
     let op_state = dir.path().join("op-state");
     std::fs::create_dir_all(&op_state).unwrap();
     std::fs::set_permissions(&op_state, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -253,8 +248,6 @@ os.execv(cmd[0], cmd)
         String::from_utf8_lossy(&op_out.stderr)
     );
 
-    // 3. Without --operator-listen and without LISTEN_FDS, platform/fleet/bucket/remote-operator
-    // flags remain refused.
     let plain_state = dir.path().join("plain-state");
     for (extra, needle) in [
         (
@@ -291,7 +284,6 @@ os.execv(cmd[0], cmd)
         assert!(stderr.contains(needle), "{extra:?}: {stderr}");
     }
 
-    // 4. Non-listening operator socket under LISTEN_FDS is refused.
     let bad_out = Command::new("python3")
         .args([
             "-c",

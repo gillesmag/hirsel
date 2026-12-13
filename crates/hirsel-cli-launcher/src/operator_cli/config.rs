@@ -1,4 +1,3 @@
-//! Host configuration projected from the toolchain-owned data schemas.
 use super::{Error, finite::Failure};
 use crate::operator::{
     CeilingBinding, ClassCeiling, ClassLine, ClassRoom, Code, Disposal, Forward, Front,
@@ -120,7 +119,6 @@ fn grant(g: G) -> String {
     }
 }
 
-/// A document's grant bindings as grant-diff lines, with every `Net` rule on one line.
 fn lines(grants: Vec<G>) -> Vec<String> {
     let (network, mut lines): (Vec<_>, Vec<_>) = grants
         .into_iter()
@@ -758,7 +756,6 @@ impl Declaration {
             )
             .into());
         }
-        // Every root, with or without `pitr_days`: the host seats a Place on its one host.
         if let Some(regions) = spread.as_ref().filter(|r| r.len() > 1) {
             return Err(format!(
                 "root `{name}`: declares spread over {} regions; the host cannot apply multi-region spread; declare one region or deploy through a multi-region Fleet",

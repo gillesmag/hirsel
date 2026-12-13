@@ -1,16 +1,3 @@
-//! The `places` relay (RUNNER-SPEC §14.5 "The places relay"): a serving child's own
-//! `places` stream, whose requests go to the host as `PlacesAsked` and whose replies come
-//! back as `PlacesAnswered`. Management requests go one at a time. Numbered calls go up to
-//! the installed window at once, each answered by its id; a cancel goes to the host as
-//! `PlacesCancelled`. A Hub's requests name its `Places` parameters; a class child's one
-//! management request is for its own seed.
-//!
-//! A `0c` asks the host for a same-host link to a Place in two steps (G-131 §4.1). The
-//! host's Hub admits it with a bare `00`, or refuses with one status byte. The ingress's
-//! Front directory then answers from its key, the target's birth. On a local holder the
-//! relay mints the carrier: a Tier 0 token when the holder shares the caller's process,
-//! else a Tier 1 socket pair. It offers the holder its end (`81`) before it answers the
-//! caller.
 use super::super::Conn;
 use super::super::session::{Child, Event};
 use super::{ChildNotice, ChildSupervisor, WatchTarget};
@@ -20,8 +7,6 @@ use std::{collections::BTreeMap, io, num::NonZeroU64, os::unix::net::UnixStream}
 #[path = "places_input.rs"]
 mod input;
 
-/// The longest request frame relayed: a `PlacesAsked` carrying it still fits one control
-/// frame.
 const REQUEST_BYTES: usize = super::super::session::MAX_FRAME - (1 << 20);
 
 const SEED: u8 = 4;
@@ -38,8 +23,6 @@ const MALFORMED: u8 = 22;
 
 const IN_DOUBT: u8 = 24;
 
-/// One numbered call not yet answered: its id, its cutoff, and for a `0c` its step. An
-/// open's answers never say `InDoubt` because an open has no effect.
 struct Flight {
     id: NonZeroU64,
     end: u64,
@@ -48,30 +31,22 @@ struct Flight {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum LinkStep {
-    /// The host's Hub decides scope; the target's birth keys the directory step.
     Scope([u8; 41], exchange::LinkPolicy),
-    /// The ingress's directory answers under this Link ticket.
     Directory(u64, exchange::LinkPolicy),
 }
 
-/// A `0c` the Hub admitted: the ingress's directory answers request `n` for `birth`
-/// until `end`.
 pub(super) struct Scoped {
     n: u64,
     end: u64,
     birth: [u8; 41],
 }
 
-/// The directory's answer to a `0c` on a local holder: mint a carrier for this
-/// registration.
 pub(super) struct LocalLink {
     policy: exchange::LinkPolicy,
     id: NonZeroU64,
     registration: u64,
 }
 
-/// The directory's answer to a `0c`: `00 00` Public, `00 01 ‖ registration` local, or one
-/// status byte.
 fn directory_reply(reply: &[u8]) -> Option<Result<u64, &[u8]>> {
     match reply {
         [0, 0] | [3 | 5 | 10 | 20] => Some(Err(reply)),
@@ -83,17 +58,11 @@ fn directory_reply(reply: &[u8]) -> Option<Result<u64, &[u8]>> {
 pub(in crate::launcher) struct PlacesStream {
     conn: Conn,
     input: input::Input,
-    /// Each `Places` parameter's position and name, from the image's launch plan.
     grants: hirsel_launch::PlacesService,
-    /// The number of the stream's next request.
     next: u64,
-    /// The management request the host has not answered yet.
     asked: Option<u64>,
-    /// Numbered calls the host has not answered, by request number.
     flights: BTreeMap<u64, Flight>,
-    /// The last call id the child issued; each issue must name a larger one.
     last_id: u64,
-    /// The id of the last `81` offered to this stream's child.
     last_offer: u64,
 }
 
@@ -119,9 +88,6 @@ impl PlacesStream {
         self.conn.watch.token()
     }
 
-    /// Read the child's requests while no reply waits to be written. A request that names
-    /// no parameter of the image, or names none and is not a seed request, is answered
-    /// here.
     fn read(&mut self, child: &Child, notices: &mut Vec<ChildNotice>) {
         self.conn.flush();
         while self.conn.output.is_empty() && !self.conn.closed {
@@ -155,7 +121,6 @@ impl PlacesStream {
             return self.input.close(&mut self.conn);
         };
         self.next = next;
-        // A child sends no answers here, so its 0x80 is the management fork grant check.
         match body.first() {
             Some(&(exchange::HUB | exchange::CHILD | exchange::LINK | exchange::CANCEL)) => {
                 self.call(child, n, &body, cutoff, notices)
@@ -164,8 +129,6 @@ impl PlacesStream {
         }
     }
 
-    /// One numbered frame. A frame whose id is missing, zero or out of order, or a cancel
-    /// of an id never issued, closes the stream.
     fn call(
         &mut self,
         child: &Child,
@@ -184,8 +147,6 @@ impl PlacesStream {
                 return self.input.close(&mut self.conn);
             }
             if let Some((&asked, flight)) = self.flights.iter().find(|(_, f)| f.id == id) {
-                // A cancelled open mints nothing: it hears `Deadline` now, and the host's
-                // late answer is stale.
                 if flight.link.is_some() {
                     self.flights.remove(&asked);
                     self.answer(id, &[DEADLINE]);
@@ -220,8 +181,6 @@ impl PlacesStream {
         if self.flights.len() >= SourceWindow::DEFAULT.get() as usize {
             return self.answer(id, &[BUSY]);
         }
-        // An owning Hub's call names a child birth on a FromHub slot; a class child's names
-        // its Hub on a ToHub slot. Either direction on the other's slot is denied.
         let want = match target {
             exchange::Target::Hub => HostDirection::ToHub,
             exchange::Target::Child { .. } => HostDirection::FromHub,
@@ -271,9 +230,6 @@ impl PlacesStream {
         )));
     }
 
-    /// One `0c`: admitted iff its designation's parameter is a manager `Places` of the
-    /// image or a delegated `ToHub` slot, and relayed as `0c ‖ end ‖ birth ‖ field(base) ‖
-    /// tail` under that parameter's name.
     fn link(
         &mut self,
         child: &Child,
@@ -347,8 +303,6 @@ impl PlacesStream {
         )));
     }
 
-    /// Where an inbound link from this stream's child comes from, as the launcher knows
-    /// it: a class child names its birth (its group), a Hub with manager roots is the Hub.
     fn source(&self, child: &Child) -> Option<[u8; 41]> {
         let class_child = self
             .grants
@@ -379,10 +333,6 @@ impl PlacesStream {
         .encode()
     }
 
-    /// Offer this stream's child the holder end of a new link to `registration`: a Tier 0
-    /// token when it shares the caller's process, else one end of a socket pair. The `81`
-    /// is queued and flushed before the caller hears anything, so the holder's offer is
-    /// never behind the opener's first frame.
     pub(super) fn offer_link(
         &mut self,
         registration: u64,
@@ -428,8 +378,6 @@ impl PlacesStream {
         minted
     }
 
-    /// The caller's `80` for a minted link: `00 01 ‖ registration ‖ token`, or
-    /// `00 02 ‖ registration` with its socket on the frame's first byte.
     pub(super) fn answer_link(&mut self, local: &LocalLink, minted: Minted) {
         let mut reply = vec![0];
         let right = match minted {
@@ -459,7 +407,6 @@ impl PlacesStream {
         }
     }
 
-    /// One management request; a second before the first is answered closes the stream.
     fn ask(&mut self, child: &Child, n: u64, body: Vec<u8>, notices: &mut Vec<ChildNotice>) {
         if self.asked.is_some() {
             return self.input.close(&mut self.conn);
@@ -483,9 +430,6 @@ impl PlacesStream {
         )));
     }
 
-    /// The host's reply to request `n`. A reply to any other request is stale and dropped.
-    /// A `0c` the Hub admitted (`00`) is returned for the supervisor to order the
-    /// directory step; any other answer outside the Hub's statuses is `Unavailable`.
     fn answered(
         &mut self,
         child: &Child,
@@ -499,7 +443,6 @@ impl PlacesStream {
         } else if let Some(Flight { id, end, link }) = self.flights.remove(&n) {
             if let Some(step) = link {
                 let LinkStep::Scope(birth, policy) = step else {
-                    // The directory step holds the open: a second host answer is stale.
                     self.flights.insert(n, Flight { id, end, link });
                     return None;
                 };
@@ -525,8 +468,6 @@ impl PlacesStream {
         None
     }
 
-    /// The directory step of the admitted `0c` request `n` runs under the ingress's
-    /// `ticket`; without one (no ready ingress) it is `Unavailable`.
     fn direct(
         &mut self,
         child: &Child,
@@ -551,9 +492,6 @@ impl PlacesStream {
         }
     }
 
-    /// The directory's answer under `ticket` to `0c` request `n`. One for an open that
-    /// was cancelled, expired or replaced is stale. A local holder is returned for the
-    /// supervisor to mint; an answer outside the directory's is `Unavailable`.
     fn linked(
         &mut self,
         child: &Child,
@@ -585,8 +523,6 @@ impl PlacesStream {
         None
     }
 
-    /// Answer every call whose cutoff passed `InDoubt`, and close a partial frame whose
-    /// cutoff passed.
     fn expire(&mut self, now: u64) {
         let late: Vec<u64> = self
             .flights
@@ -611,10 +547,6 @@ impl PlacesStream {
         self.conn.paused = !self.conn.output.is_empty();
     }
 
-    /// A new session: the host will not answer what it had. The management request hears
-    /// `Unavailable` and may be asked again; each call hears `InDoubt`, and an open the
-    /// Hub has not admitted `Unavailable`. An open in its directory step keeps waiting on
-    /// the ingress. A frame still arriving is relayed to the new host.
     fn abandon(&mut self) {
         if self.asked.take().is_some() {
             self.reply(&[UNAVAILABLE]);
@@ -654,8 +586,6 @@ fn late(end: u64) -> bool {
     hirsel_rt_kernel::tasks::clock::monotonic_ns() >= end
 }
 
-/// The carrier minted for a caller's `0c`, its holder already offered the other end; or
-/// the status the caller hears instead.
 pub(super) enum Minted {
     Public,
     Tier0([u8; 16]),
@@ -663,9 +593,6 @@ pub(super) enum Minted {
     Refused(u8),
 }
 
-/// The position of the `Places` parameter a request names: `Some(None)` for a request that
-/// names none (a seed request, or a kind this launcher does not know), and None for a frame
-/// that is not a request.
 fn request_param(body: &[u8]) -> Option<Option<u64>> {
     let mut at = 1;
     let word = |at: &mut usize| -> Option<u64> {
@@ -685,19 +612,14 @@ fn request_param(body: &[u8]) -> Option<Option<u64>> {
             field(&mut at)?;
         }
         2 | 5 | 14 => field(&mut at)?,
-        // A private BeginFork carries the Hub handoff and the withdrawal serial
-        // sampled before the Hub read its pending birth.
         129 => {
             field(&mut at)?;
             word(&mut at)?;
         }
-        // Upgrade carries a key and fates. The Hub's private fork grant check carries
-        // its class tag and drop fence. Application fork frames (8) end at the Hub.
         6 | 128 => {
             field(&mut at)?;
             field(&mut at)?;
         }
-        // The Hub's private ResolveCut names its class tag, drop fence and encoded ask.
         130 => {
             field(&mut at)?;
             field(&mut at)?;
@@ -788,7 +710,6 @@ impl ChildSupervisor {
         Ok(())
     }
 
-    /// The host's `PlacesAnswered` for a live child's request `n`.
     pub(in super::super) fn places_answered(
         &mut self,
         child: &Child,
@@ -813,7 +734,6 @@ impl ChildSupervisor {
         }
     }
 
-    /// The ingress's Linked answer under `ticket`. One whose caller is gone is dropped.
     pub(super) fn place_linked(
         &mut self,
         ticket: u64,
@@ -841,10 +761,6 @@ impl ChildSupervisor {
         }
     }
 
-    /// The carrier for a `0c` on a local holder. The holder is the child whose Front the
-    /// ingress accepts under `registration`; only a single live PackHost holding
-    /// both children can supply a SamePack link. A holder that is gone, withdrawing
-    /// or without an open `places` stream mints nothing (`5`).
     fn mint_link(&mut self, caller: &Child, local: &LocalLink) -> Minted {
         let registration = local.registration;
         let Some(holder) = self.fronts.holder(registration).cloned() else {
@@ -870,8 +786,6 @@ impl ChildSupervisor {
             None if !same && local.policy == exchange::LinkPolicy::SamePack => Minted::Public,
             None => Minted::Refused(UNAVAILABLE),
         };
-        // The operator's record of which carrier each link got; the cross-Place bench
-        // checks it against the tier it reports.
         match &minted {
             Minted::Tier0(_) => {
                 eprintln!("hirsel host: link to registration {registration}: Tier 0")
@@ -884,8 +798,6 @@ impl ChildSupervisor {
         minted
     }
 
-    /// Hello: every request a host had is answered. A frame still arriving keeps its
-    /// own cutoff.
     pub(in crate::launcher) fn abandon_places(&mut self) {
         self.places_deadlines.clear();
         let mut kept = Vec::new();

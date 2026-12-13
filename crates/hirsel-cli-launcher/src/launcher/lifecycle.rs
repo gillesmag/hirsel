@@ -1,4 +1,3 @@
-//! Native objects kept by admission reservations (RUNNER-SPEC §14.3-§14.5).
 use super::Images;
 use super::admit::Admission;
 use super::session::{Attempt, Event};
@@ -7,7 +6,6 @@ use super::{Admissions, Launcher};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
-/// The objects the launcher keeps and what holds them.
 pub(super) struct ObjectLifecycle<I> {
     pub(super) images: I,
     reservations: BTreeMap<Attempt, BTreeSet<[u8; 32]>>,
@@ -21,7 +19,6 @@ impl<I: Images> ObjectLifecycle<I> {
         }
     }
 
-    /// Keep `objects` until the host releases `attempt`.
     pub(super) fn reserve(&mut self, attempt: Attempt, objects: BTreeSet<[u8; 32]>) {
         self.reservations
             .entry(attempt)
@@ -29,8 +26,6 @@ impl<I: Images> ObjectLifecycle<I> {
             .extend(objects);
     }
 
-    /// Remove every object neither `roots` nor a reservation keeps.
-    /// The caller holds `admission`'s publish lock and has applied every written note.
     pub(super) fn collect(
         &mut self,
         roots: &[Vec<u8>],
@@ -48,9 +43,6 @@ impl<I: Images> ObjectLifecycle<I> {
         for objects in self.reservations.values() {
             keep.extend(objects);
         }
-        // A launcher without a whole root set removes nothing.
-        // Code objects an admission has reserved but not yet published stay, under the
-        // admission store's collection lock.
         match (admission, whole) {
             (_, false) => Ok(0),
             (Some(a), true) => {
@@ -69,9 +61,6 @@ impl<I: Images> Launcher<I> {
         let mut next = true;
         self.session
             .collection_bind(&mut next, &mut self.supervisor, &self.poll);
-        // Both locks span the sweep, including control checkpoints. Every record
-        // already written has its note applied before the first deletion. No worker
-        // can publish another record or change the code holds between deletions.
         let admission = self.admitting.as_ref().map(Admissions::admission);
         let _publishing = admission
             .as_ref()
@@ -108,10 +97,6 @@ impl<I: Images> Launcher<I> {
         }
     }
 
-    /// The asset generations a collection keeps: those `roots` name, those a child this
-    /// launcher holds serves, and those a start waiting on its journal decision names. A
-    /// root set that is not whole keeps everything (`None`). A generation digest names no
-    /// assembly record, so the record sweep keeps nothing more for it.
     fn asset_keep(&mut self, roots: &[Vec<u8>]) -> Option<BTreeSet<[u8; 32]>> {
         let mut keep = BTreeSet::new();
         for root in roots {
@@ -122,7 +107,6 @@ impl<I: Images> Launcher<I> {
         Some(keep)
     }
 
-    /// Apply the supervisor's decision to the native object handles it names.
     pub(super) fn collection(&mut self, mut action: Collection) -> bool {
         loop {
             match self.supervisor.collection(action) {

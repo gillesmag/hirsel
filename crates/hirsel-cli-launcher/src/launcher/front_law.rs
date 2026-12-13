@@ -1,15 +1,8 @@
-/// A stand-in ingress Execution (launch.md "Ingress rights"): it answers the challenge,
-/// takes one transfer, serves one client of the listener it was given through the Place
-/// stream it was given, and exits when that client leaves.
 pub(super) const INGRESS: &str = include_str!("../testdata/launcher_ingress.py");
 
-/// The serving child holds no listener. Its Front end and a duplicate of the group's
-/// listener reach the ingress only after the child is selected with an accepted Store,
-/// under the child's generation, and the child is stopped when that ingress is lost.
 #[test]
 fn selected_accepted_child_is_served_through_the_ingress() {
     use std::io::Write as _;
-    // The child outlives its Front stream, so only the launcher's signal ends it.
     let mut rig = rig(&[r#"cat opened >&4
 while [ ! -f read-commands ]; do sleep 0.01; done
 python3 -c '
@@ -69,8 +62,6 @@ exec sleep 60"#]);
         served(&mut rig).is_empty(),
         "served before its Store was accepted"
     );
-    // The child holds its control stream unread. A frame ahead of StoreAccepted
-    // fills the socket, so queuing the acknowledgement cannot complete delivery.
     rig.ask(Request::Command(
         child.clone(),
         HostCommand::Rows(vec![0; 4 << 20]),
@@ -98,8 +89,6 @@ exec sleep 60"#]);
     assert_eq!(status, Some(Status::Signal(libc::SIGTERM)));
 }
 
-/// A real ingress enforces the declared socket count and answers excess requests with
-/// a funded refusal. The fixture answers each Open with its session number.
 #[test]
 fn declared_front_admission() {
     use super::dev::{self, Open};
@@ -194,16 +183,13 @@ fn declared_front_admission() {
         "HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
     );
 
-    // Let the Front observe the disconnect and close its side before retrying.
     let mut released = held.pop().unwrap();
     released.shutdown(Shutdown::Write).unwrap();
     assert_eq!(released.read(&mut [0]).unwrap(), 0);
 
-    // The retry opens the first Place exchange after the original 260.
     expect_session(&mut request("/overflow"), SOCKETS + 1);
     drop((held, active));
 
-    // The distributed host's root fits this declaration with compact idle seats.
     declare(10_000);
     let Open::Ready(_large, _) = open() else {
         panic!("the 10,000-seat Front did not fit the host root")
@@ -211,8 +197,6 @@ fn declared_front_admission() {
     expect_session(&mut request("/large"), 1);
 }
 
-/// Stock ingress admits independent class fronts under one Hub. Keep every Place
-/// stream open until the last attachment so all the grants coexist.
 #[test]
 fn stock_ingress_funds_a_thousand_class_fronts() {
     use super::ingress::{Ingress, Notice, Route, WAKE_WAITERS};
@@ -270,14 +254,8 @@ fn stock_ingress_funds_a_thousand_class_fronts() {
     }
 }
 
-/// A stand-in ingress that takes one transfer of a group with no listener: the datagram
-/// carries the Place stream alone, and the Attach names the group's key.
 include!("front_route_law.rs");
 
-/// A stand-in Telemetry Unit (launch.md "The Telemetry Unit"): it answers the ingress
-/// challenge under `HIRSEL_TELEMETRY`, and for each transfer checks that the region's
-/// header is the `Attach` geometry, writes a word after the header, records the
-/// process kind and name, and answers `Attached`.
 const UNIT: &str = r#"#!/usr/bin/env python3
 import mmap, os, socket, struct
 _, rights, control = os.environ["HIRSEL_TELEMETRY"].split(":")
@@ -304,8 +282,6 @@ while True:
     control.sendall(struct.pack("<IB", 9, 1) + order[1:9])
 "#;
 
-/// A serving child that reports whether it inherited a sink region from the launcher
-/// and, when it did, waits to read the Unit's word through it.
 const SINK_CHILD: &str = r#"import mmap, os, time
 sink = os.environ.get("HIRSEL_TELEMETRY_SINK")
 if sink is None:
@@ -321,10 +297,6 @@ with open("sink.part", "w") as f:
 os.rename("sink.part", "sink")
 "#;
 
-/// The launcher derives the Unit's grants from `host.telemetry` as the spec's table
-/// states them, builds the toolchain package's keyed entry with exactly those, starts the
-/// Unit, and hands it the region of a serving child started afterwards: the same memory
-/// the child reads. Without an endpoint no Unit is built and no child gets a region.
 #[test]
 fn telemetry_unit_gets_derived_grants_and_each_serving_childs_region() {
     for endpoint in [Some("https://otel.example:4318"), None] {
@@ -411,12 +383,10 @@ fn telemetry_unit_gets_derived_grants_and_each_serving_childs_region() {
         for _ in 0..10 {
             rig.launcher.turn(Duration::from_millis(20)).unwrap();
         }
-        // One Attach, for a dedicated child (the second process kind) of group `g`.
         assert_eq!(fs::read_to_string(work.join("attached")).unwrap(), "2 g");
     }
 }
 
-// Provision ciphertext fixtures for the host that runs the child launcher.
 fn test_edge_store(work: &Path) -> (crate::sealed_store::Vault, [u8; 32]) {
     let store = crate::sealed_store::Vault::at(work);
     store
@@ -437,9 +407,6 @@ fn install_test_generation(
     store.install(&name, &ciphertext, false).unwrap();
 }
 
-/// A stand-in ingress that records every control order (kind, word, body) it receives to
-/// `orders.log`, answers Attach with Attached, and exits after seeing `exit_after` orders
-/// on its first run (writing its PID to `pids.log`).
 const ROUTES_INGRESS: &str = r#"#!/usr/bin/env python3
 import os, socket, struct
 parent, descriptor = map(int, os.environ["HIRSEL_SECRET_RIGHTS"].split(":"))
@@ -484,11 +451,6 @@ while True:
         break
 "#;
 
-/// The launcher keeps the latest edge routes table under a raised serial, sends
-/// `Routes(4, serial, table)` to a running ingress at each update, and on an ingress
-/// restart sends its kept table after the challenge and before any `Attach` with no
-/// request from the catalog host. Each start reads the current KEK from its source
-/// (docs/spec/launch.md "The edge feed").
 #[test]
 fn edge_routes_reach_ingress_before_attach_and_across_restart() {
     const LAW: &str = "launcher::laws::edge_routes_reach_ingress_before_attach_and_across_restart";
@@ -540,7 +502,6 @@ fn edge_routes_reach_ingress_before_attach_and_across_restart() {
             .collect::<Vec<_>>()
     };
 
-    // Wait for run 1 to confirm, then send two EdgeRoutes tables.
     let end = Instant::now() + Duration::from_secs(10);
     while fs::read_to_string(work.join("pids.log"))
         .unwrap_or_default()
@@ -551,8 +512,6 @@ fn edge_routes_reach_ingress_before_attach_and_across_restart() {
         assert!(Instant::now() < end, "run 1 ingress did not start");
         rig.launcher.turn(Duration::from_millis(20)).unwrap();
     }
-    // A replacement provisioned store has a different group key for the same
-    // configured generation. The next ingress start must reopen the store.
     fs::rename(work.join("sealed"), work.join("original-sealed")).unwrap();
     let (replacement, recipient) = test_edge_store(&work);
     install_test_generation(&replacement, &recipient, 42, 2);
@@ -574,8 +533,6 @@ fn edge_routes_reach_ingress_before_attach_and_across_restart() {
         ]
     );
 
-    // Run 1 exits after its 2nd order. Start a selected+accepted serving child BEFORE run 2
-    // confirms so run 2 has both a kept routes table and a pending Attach.
     let child = serving(1);
     rig.ask(launch(0, Mode::Serving(1, serve(0, None))));
     rig.until(|events| {
@@ -586,8 +543,6 @@ fn edge_routes_reach_ingress_before_attach_and_across_restart() {
     rig.ask(Request::SelectServing(child.clone(), 1));
     rig.ask(Request::Command(child, HostCommand::StoreAccepted));
 
-    // With NO new EdgeRoutes request from the catalog host, run 2 must receive
-    // Routes(4, 2, ccddee) BEFORE Attach(1, ...).
     while read_orders(&work).len() < 4 {
         assert!(
             Instant::now() < end,
@@ -637,9 +592,6 @@ fn supervise_ingress_rejects_missing_edge_kek_failfast() {
     );
 }
 
-/// A stand-in edge ingress that receives the shared TCP 443, TCP 80 and UDP 443
-/// descriptors in one `HIRSEL_INGRESS` list (`PPID:3:4:5:6:7`), answers the rights
-/// challenge, and echoes one TCP request and one UDP datagram through the Place.
 const EDGE_INGRESS: &str = r#"#!/usr/bin/env python3
 import os, socket, struct
 parent, rights, control, https_fd, http_fd, quic_fd = map(int, os.environ["HIRSEL_INGRESS"].split(":"))
@@ -670,8 +622,6 @@ client.sendall(b"tcp:" + tcp_data)
 place.sendall(b"udp=" + data + b",tcp=" + tcp_data)
 "#;
 
-/// The edge UDP :443 socket travels in the same `HIRSEL_INGRESS` descriptor list beside
-/// the TCP listeners and reaches the Place under the same rights challenge.
 #[test]
 fn edge_udp_reaches_ingress_under_same_rights_rule_as_tcp() {
     use std::io::{self, Read as _, Write as _};
@@ -729,8 +679,6 @@ fn edge_udp_reaches_ingress_under_same_rights_rule_as_tcp() {
     rig.ask(Request::Command(child.clone(), HostCommand::StoreAccepted));
 
     let end = Instant::now() + Duration::from_secs(10);
-    // Queue one datagram on the shared socket. It must survive until the child proves
-    // its challenge and receives the Place attachment; resending could mask a lost queue.
     let client_udp = std::net::UdpSocket::bind(("127.0.0.1", 0)).unwrap();
     client_udp
         .set_read_timeout(Some(Duration::from_millis(20)))
@@ -773,8 +721,6 @@ fn edge_udp_reaches_ingress_under_same_rights_rule_as_tcp() {
     }
 }
 
-/// CERT-9 grants the entire descriptor at startup, even when it needs multiple
-/// pipe writes. The watchdog bounds a launcher blocked before spawning its reader.
 #[test]
 fn launcher_delivers_secret_rights_larger_than_one_pipe_buffer() {
     use hirsel_config_schema::Config;
@@ -919,8 +865,6 @@ open("rights_received", "x").close()
     assert!(work.path().join("rights_received").is_file());
 }
 
-/// CERT-9: starting `certs@1` with a missing or malformed DNS-01 credential refuses the
-/// launch with `Refusal::Spawn` naming the entry rather than starting ungranted.
 #[test]
 fn launcher_refuses_certs_start_on_missing_dns_credential() {
     use hirsel_config_schema::Config;

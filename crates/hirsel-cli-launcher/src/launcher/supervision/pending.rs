@@ -86,8 +86,6 @@ impl ChildSupervisor {
         mut cleanup: Cleanup,
         notices: &mut Vec<ChildNotice>,
     ) {
-        // Keep the Store claim and the live-child count until cleanup proves the
-        // group is gone. The host still gets the original start refusal now.
         if let Err(error) = cleanup.finish(Instant::now()) {
             eprintln!("hirsel launcher: failed start cleanup for {child:?}: {error}");
             self.failed_cleanup.insert(child.clone(), cleanup);

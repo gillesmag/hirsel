@@ -1,5 +1,3 @@
-//! Private entry points for an operator-supervised transition. Never infer
-//! this schedule from a cold start or an ordinary across-reap claim.
 #![cfg(target_os = "linux")]
 use super::*;
 use crate::launcher::handover::cross_kernel::{Recovery, Supervisor};
@@ -27,7 +25,6 @@ impl ChildSupervisor {
         });
     }
 
-    /// The caller supplies the launch selected under the Store recovery lock.
     pub(in crate::launcher) fn claim_tcp(
         &mut self,
         launch: &Launch,

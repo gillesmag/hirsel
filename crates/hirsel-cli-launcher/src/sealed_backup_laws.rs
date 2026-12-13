@@ -41,7 +41,6 @@ fn spawn_delivery_child(
         cmd.env(k, v);
     }
     if recorded_or_replayed {
-        // Prove attach_backup_right strips any stale designation rather than leaking it.
         cmd.env(SECRET_RIGHTS_ENV, "999999:10");
     }
     let pipe =
@@ -208,10 +207,8 @@ fn store_backup_right_delivery_pipe_and_recording_refusal() {
     let op2_pub = vault.make_store_backup_opener(2).unwrap();
     assert_ne!(op1_pub, op2_pub);
 
-    // 1. `store_seal` receives one right (set 4 number 0, `sign(ed25519)`), never in env/argv.
     spawn_delivery_child(&vault, BackupRight::Seal, false, None, "seal", &cp_pub);
 
-    // 2. `store_open` resolves the requested epoch and receives one right (set 4 number 0, `store_restore`).
     spawn_delivery_child(
         &vault,
         BackupRight::Open { epoch: 1 },
@@ -229,7 +226,6 @@ fn store_backup_right_delivery_pipe_and_recording_refusal() {
         &op2_pub,
     );
 
-    // 3. A recorded or replayed run receives NO right (neither pipe nor env) and fails to start.
     spawn_delivery_child(
         &vault,
         BackupRight::Seal,
@@ -252,7 +248,6 @@ const BUCKET_MODE_ENV: &str = "HIRSEL_TEST_BUCKET_RIGHTS_CHILD";
 
 const BUCKET_TEST: &str = "sealed_laws::backup_delivery::bucket_helper_key_pairs_ride_the_rights_pipe_never_the_environment";
 
-/// Exercise the ordinary Place reader and Bucket writer as the operator starts them.
 #[test]
 fn bucket_helper_key_pairs_ride_the_rights_pipe_never_the_environment() {
     use crate::operator_cli::bucket::laws::{Canary, launch_bucket_probe};

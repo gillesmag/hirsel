@@ -1,5 +1,3 @@
-//! Ticketed Hub and ChildCall frames in `runner-host-wire.hirsel` field order: the
-//! G-117 `HubCall`, and G-122's `CallScope`, `CallExecution`, `OwnerStamp` and `PinResult`.
 use super::{Reader, Wire, Writer, malformed};
 use hirsel_core_ids::launch::exchange::MAX_ARGUMENT;
 use std::io;
@@ -25,7 +23,6 @@ pub struct HubCall {
     pub arg: Vec<u8>,
 }
 
-/// The delegated caller stamp. A manager link uses the destination Hub's own slot.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LinkSource {
     pub caller: String,
@@ -133,7 +130,6 @@ impl Wire for HubCall {
     }
 }
 
-/// `runner.CallScope`: one class authority (G-122 §1).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CallScope {
     pub class_name: String,
@@ -142,7 +138,6 @@ pub struct CallScope {
     pub incarnation: u64,
 }
 
-/// `runner.CallExecution`: one callable execution after its Store was accepted.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CallExecution {
     pub group: (String, u64),
@@ -152,7 +147,6 @@ pub struct CallExecution {
     pub assembly: [u8; 32],
 }
 
-/// `runner.OwnerStamp`: the owning Hub's approved slot for one class birth.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OwnerStamp {
     pub source: CallExecution,
@@ -162,7 +156,6 @@ pub struct OwnerStamp {
     pub catalog: [u8; 16],
 }
 
-/// `HostChildCall`: one pinned call into a FromHub row of the target execution.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChildCall {
     pub ticket: HubTicket,
@@ -174,7 +167,6 @@ pub struct ChildCall {
     pub arg: Vec<u8>,
 }
 
-/// `runner.PinResult`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PinResult {
     No(u8),

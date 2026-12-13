@@ -1,5 +1,3 @@
-//! Controller custody in the dev supervisor.
-
 use hirsel_test_platform::fault::{self, Armed, InstallScope, Point, Role};
 use std::fs::File;
 use std::io;

@@ -1,5 +1,3 @@
-//! The bucket and role rights of a locally founded Fleet. Only the launcher and
-//! infrastructure helpers get credentials; the Places get journal slot descriptors.
 use std::{io, path::Path};
 
 use hirsel_core_net::host_envelope::PrivateBytes;

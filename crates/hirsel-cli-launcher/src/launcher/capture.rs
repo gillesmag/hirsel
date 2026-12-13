@@ -1,4 +1,3 @@
-//! A targeted start owns its raw tape until exit. Only its sealed file crosses the session.
 use super::ready::{READ, Readiness, ReadyEvent, Watch};
 use super::session::{Attempt, Event, Launch, Mode, Recording, Refusal};
 use super::{Images, Launcher, admit, pipe};

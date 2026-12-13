@@ -1,4 +1,3 @@
-//! Signal ownership while this process runs one entry on its terminal.
 use std::io;
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixDatagram;

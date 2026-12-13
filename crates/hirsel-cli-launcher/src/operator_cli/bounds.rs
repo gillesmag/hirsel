@@ -1,4 +1,3 @@
-//! The host's admission envelope, advertised after operator and catalog authentication.
 use crate::launch_settings::{self as settings, HostPolicy};
 use crate::operator::Bounds;
 use hirsel_core_driver::code_admission::{AdmissionLimits, limits::DECODER_NESTING};

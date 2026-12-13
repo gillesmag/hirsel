@@ -1,6 +1,3 @@
-//! Runner's `ResolvedRoom` and `PoolId` (G-122 §2): a Place's placement Room with its pool
-//! fully named. A launcher locks each pack host to one `PoolId` and passes it to the host
-//! as the lower-case hex of its canonical codec bytes, never as a joined label.
 use super::{CallScope, Reader, Wire, Writer, malformed};
 use std::io;
 
@@ -35,12 +32,10 @@ pub enum Partition {
 }
 
 impl PoolId {
-    /// The pack host argument: the lower-case hex of the canonical codec bytes.
     pub fn argument(&self) -> String {
         hirsel_core_ids::hex::encode(&self.encode())
     }
 
-    /// Strictly decodes [`Self::argument`]: no other spelling names the same pool.
     pub fn from_argument(text: &str) -> Option<Self> {
         if text.bytes().any(|b| b.is_ascii_uppercase()) {
             return None;

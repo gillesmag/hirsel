@@ -1,6 +1,3 @@
-//! The launcher's content-addressed objects on disk: the code store's recipes and the
-//! assembly records with their images. Each is named by the hash of its own content, so
-//! keeping them is caching, not state (launch.md "The launcher").
 use super::objects::Records;
 use super::{Artifact, Image, ImageFile, Images};
 use hirsel_core_driver::code_admission::ObjectKey;
@@ -27,8 +24,6 @@ pub(crate) struct Stores {
 }
 
 impl Stores {
-    /// The objects under `state`: assembly records and images in `objects`, recipes in the
-    /// code store `code`.
     pub fn open(
         compiler: hirsel_core_ids::CompilerIdentity,
         state: &Path,
@@ -50,13 +45,10 @@ impl Stores {
         })
     }
 
-    /// Serve `certs@1` from this installation's helper.
     pub(crate) fn host_edge(&mut self, edge: super::EdgeHost) {
         self.edge = Some(Arc::new(edge));
     }
 
-    /// The `certs_host` helper as an image. Its digest is of the file as it is now, so a
-    /// reinstalled toolchain is run as what it is.
     fn certs_host(&self, edge: &Arc<super::EdgeHost>) -> Result<Image, String> {
         let failed = |e: io::Error| format!("certs_host {}: {e}", edge.program.display());
         let mut file = std::fs::File::open(&edge.program).map_err(failed)?;
@@ -85,7 +77,6 @@ impl Stores {
 }
 
 impl Stores {
-    /// The assembly records, which admission writes and launches read.
     pub fn records(&self) -> Arc<Records> {
         self.records.clone()
     }
@@ -134,7 +125,6 @@ impl Stores {
                 assembly: record.identity.0,
                 recipe: (record.recipe.0 != [0; 32]).then_some(record.recipe.0),
                 n_place: recipe.launch.n_place,
-                // A packed release is always a Place, as dev treats one.
                 place: true,
                 recording: false,
                 prefix: Vec::new(),
@@ -262,7 +252,6 @@ impl Images for Stores {
         let mut code = BTreeSet::new();
         for &root in keep {
             checkpoint();
-            // A root that names no record keeps nothing more.
             let record = match self.records.assembly(ContentHash(root)) {
                 Ok(record) => record,
                 Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
@@ -307,7 +296,6 @@ fn key_of(kind: ObjectKind, hash: ContentHash) -> ObjectKey {
     ObjectKey { kind, hash }
 }
 
-/// The patterns of `recipe`'s `Env` grant, as the image's entry binds them.
 fn env_grant(
     recipe: &hirsel_core_ir::release_recipe::Recipe,
 ) -> Option<hirsel_core_net::EnvPatterns> {
@@ -415,7 +403,6 @@ mod tests {
         assert_eq!(img1.assembly, first.identity.0);
         assert_eq!(stores.resolve_loads.load(Ordering::Relaxed), 1);
 
-        // Subsequent resolves for the same assembly must hit the in-memory cache (zero disk/decode).
         let img2 = stores.resolve(first.identity.0).unwrap();
         let img3 = stores.resolve(first.identity.0).unwrap();
         assert_eq!(img2.digest, first.digest.0);
@@ -426,14 +413,12 @@ mod tests {
             "second and third Stores::resolve for same assembly must hit cache"
         );
 
-        // Distinct assembly loads once and caches independently.
         let other = stores.resolve(second.identity.0).unwrap();
         assert_eq!(other.digest, second.digest.0);
         assert_eq!(stores.resolve_loads.load(Ordering::Relaxed), 2);
         let _ = stores.resolve(second.identity.0).unwrap();
         assert_eq!(stores.resolve_loads.load(Ordering::Relaxed), 2);
 
-        // Collect keeping only `second` must evict `first` from disk AND cache, while keeping `second` cached.
         let keep = BTreeSet::from([second.identity.0]);
         stores.collect(&keep, &|_| false, &mut || {}).unwrap();
 
@@ -473,7 +458,6 @@ mod tests {
             "memoized remember_description must not sync_dir"
         );
 
-        // A tampered Describe with a mismatched digest must still be refused.
         let mut bad_digest = record.digest.0;
         bad_digest[0] ^= 0xff;
         let tampered = place_ready(encode_test_describe(bad_digest, 1 << 16));
@@ -482,7 +466,6 @@ mod tests {
             .unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
 
-        // Collecting the assembly evicts its memoized description too.
         stores
             .collect(&BTreeSet::new(), &|_| false, &mut || {})
             .unwrap();

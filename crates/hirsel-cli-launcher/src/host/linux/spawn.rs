@@ -1,7 +1,3 @@
-//! Starting a launcher child on Linux: `clone3` with `CLONE_PIDFD` (and
-//! `CLONE_INTO_CGROUP` under a delegated subtree), then in the child the
-//! parent-death signal, a new session, the working directory, the descriptor
-//! slots and `execveat` of the verified image (launch.md, "Children").
 use std::ffi::CString;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read};
@@ -15,7 +11,6 @@ use crate::launcher::{duplicate_from, wait_pid};
 #[cfg(test)]
 pub(crate) const PENDING_EXEC: bool = true;
 
-/// A started child, pinned by its pidfd until it is reaped.
 pub struct Spawned {
     pid: libc::pid_t,
     pidfd: OwnedFd,
@@ -26,12 +21,10 @@ impl Spawned {
         self.pid
     }
 
-    /// Send `signal` to the child. A child that has exited is not an error.
     pub fn signal(&self, signal: i32) -> io::Result<()> {
         send(&self.pidfd, signal)
     }
 
-    /// Whether the child has exited, without waiting or reaping it.
     pub fn exited(&self) -> bool {
         let mut record = libc::pollfd {
             fd: self.pidfd.as_raw_fd(),
@@ -42,7 +35,6 @@ impl Spawned {
         unsafe { libc::poll(&raw mut record, 1, 0) > 0 && record.revents & libc::POLLIN != 0 }
     }
 
-    /// The child's exit source for a readiness set: its pidfd, removed from the set when its watch ends.
     pub(crate) fn exit_source(&self) -> (hirsel_rt_reactor::ready::Child<'_>, Option<RawFd>) {
         let fd = self.pidfd.as_raw_fd();
         (self.pidfd.as_fd(), Some(fd))
@@ -79,21 +71,18 @@ fn pidfd(pid: u32) -> io::Result<OwnedFd> {
     Ok(unsafe { OwnedFd::from_raw_fd(raw) })
 }
 
-/// Result of polling a pending child's close-on-exec error pipe.
 pub(crate) enum ExecPoll {
     Pending,
     Ready(Spawned),
     Failed(io::Error),
 }
 
-/// Outcome of beginning a child spawn.
 pub(crate) enum StartOutcome {
     #[allow(dead_code)]
     Started(Spawned),
     Pending(PendingSpawn),
 }
 
-/// A cloned child whose exec acknowledgement has not yet arrived.
 pub(crate) struct PendingSpawn {
     pid: libc::pid_t,
     pidfd: Option<OwnedFd>,
@@ -120,8 +109,6 @@ impl PendingSpawn {
         }
     }
 
-    /// EOF with no error bytes transfers the child to `Spawned`. On failure the
-    /// caller still owns this pending child and must finish reaping it.
     pub(crate) fn poll_exec(&mut self) -> ExecPoll {
         loop {
             match self.errors.read(&mut self.buf[self.len..]) {
@@ -155,7 +142,6 @@ impl PendingSpawn {
         }
     }
 
-    /// Kill and reap an unfinished pending child (e.g. on launcher teardown).
     pub(crate) fn kill_and_reap(mut self) {
         if let Some(pidfd) = self.pidfd.take() {
             let _ = send(&pidfd, libc::SIGKILL);
@@ -163,20 +149,17 @@ impl PendingSpawn {
         }
     }
 
-    /// Reap after the cgroup has drained, within the same cleanup budget.
     pub(crate) fn reap_until(&mut self, deadline: std::time::Instant) -> io::Result<()> {
         crate::launcher::wait_pid_until(self.pid, deadline)?;
         self.pidfd.take();
         Ok(())
     }
 
-    /// The launcher is shutting down and recovery still owns this cgroup name.
     pub(crate) fn leave_for_recovery(mut self) {
         let _ = self.signal(libc::SIGKILL);
         self.pidfd.take();
     }
 
-    /// Block until the exec pipe completes (used by synchronous `start`).
     pub fn wait(mut self) -> io::Result<Spawned> {
         loop {
             match self.poll_exec() {
@@ -227,7 +210,6 @@ fn test_exec_delay_ms(program: &CString) -> u64 {
         .unwrap_or(0)
 }
 
-/// Open `path` as a working directory for [`begin`].
 pub(crate) fn open_cwd(path: &Path) -> io::Result<OwnedFd> {
     Ok(OpenOptions::new()
         .read(true)
@@ -260,7 +242,6 @@ pub fn begin(
     let arguments = pointers(&prepared.argv);
     let mut envp = pointers(&prepared.env);
     let data_limit = data_limit(&prepared.env)?;
-    // Two slots: LISTEN_PID, written in the child once it has its PID, and the end.
     if serving {
         envp.pop();
         envp.extend([std::ptr::null(), std::ptr::null()]);
@@ -408,11 +389,9 @@ unsafe fn exec(
                 failed(report, *libc::__errno_location());
             }
         }
-        // Keep the exec-error pipe above all inherited targets.
         if report != report_slot && libc::dup3(report, report_slot, libc::O_CLOEXEC) < 0 {
             failed(report, *libc::__errno_location());
         }
-        // No undesignated descriptor below the report pipe survives exec.
         for fd in 3..report_slot {
             if !fds.iter().any(|&(_, target)| target == fd) {
                 libc::close(fd);
@@ -427,7 +406,6 @@ unsafe fn exec(
         {
             failed(report_slot, *libc::__errno_location());
         }
-        // `data_limit`, never above the hard limit.
         if let Some(limit) = data_limit {
             let mut data = libc::rlimit {
                 rlim_cur: 0,
@@ -504,9 +482,6 @@ fn lower_rlimit(resource: libc::__rlimit_resource_t, soft: u64, hard: u64) -> io
     Ok(())
 }
 
-/// Apply kernel bounds to a Source publish child between `fork` and `exec`:
-/// `RLIMIT_CPU` (soft = `cpu_seconds`, hard = `cpu_seconds + 1`), zero core dumps,
-/// and parent-death `SIGKILL`.
 pub(crate) fn confine_publish_child(cpu_seconds: u64) -> io::Result<()> {
     lower_rlimit(libc::RLIMIT_CPU, cpu_seconds, cpu_seconds.saturating_add(1))?;
     lower_rlimit(libc::RLIMIT_CORE, 0, 0)?;
@@ -517,7 +492,6 @@ pub(crate) fn confine_publish_child(cpu_seconds: u64) -> io::Result<()> {
     Ok(())
 }
 
-/// Whether child `pid` has exited, without reaping it.
 pub(crate) fn child_exited(pid: libc::pid_t) -> io::Result<bool> {
     // SAFETY: an all-zero siginfo is valid output storage for waitid.
     let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
@@ -537,7 +511,6 @@ pub(crate) fn child_exited(pid: libc::pid_t) -> io::Result<bool> {
     }
 }
 
-/// Open the directory `leaf` beneath `dir`, refusing any link on the way.
 pub(crate) fn open_beneath(
     dir: BorrowedFd<'_>,
     leaf: impl AsRef<std::ffi::OsStr>,
@@ -561,8 +534,6 @@ mod tests {
     use std::os::fd::{OwnedFd, RawFd};
     use std::path::Path;
 
-    /// A child started with `HIRSEL_MEMORY_LIMIT` runs under that data limit even above
-    /// the launcher's own, which its guard alone could never raise (G-33's pack host).
     #[test]
     fn a_childs_memory_limit_is_its_data_limit() {
         let mut data = libc::rlimit {

@@ -17,9 +17,6 @@ control.sendall(struct.pack("<IB", 9, 1) + order[1:9])
 place.sendall(b"generation %d, rights %d, key %s" % (generation, len(fds), order[33:]))
 "#;
 
-/// A group bound with no listener (a class child, launch.md "Front route") is still
-/// started, and its selected child's Front reaches the ingress with no listener right,
-/// under the key that routes `/place/<key>/` to it.
 #[test]
 fn a_group_with_no_listener_is_attached_by_its_key_alone() {
     check_front_binding(false, None, "generation 5, rights 1, key g");
@@ -178,7 +175,7 @@ control.recv(1)
     read.extend([3; 32]);
     read.extend(1u32.to_le_bytes());
     read.extend(65536u64.to_le_bytes());
-    read.extend([0; 9]); // empty prepared, no witness, no claim
+    read.extend([0; 9]);
     let mut opened = Vec::new();
     write_frame(
         &mut opened,
@@ -219,7 +216,6 @@ control.recv(1)
         rig.ask(Request::Start(start.clone())),
         [Event::Refused(reader.clone(), Refusal::Mismatch)]
     );
-    // The credentials for Place 4 cannot be used to launch a reader of 3.
     let mut other = start.clone();
     other.seat.as_mut().unwrap().0.prefix = "fleet/place/3/".into();
     assert!(matches!(rig.ask(Request::Start(other)).as_slice(),

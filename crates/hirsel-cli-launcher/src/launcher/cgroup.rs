@@ -10,24 +10,17 @@ use super::session::{Child, Role};
 use super::{wait_pid, wait_pid_until};
 use hirsel_core_ids::{cgroup::resolve, hex};
 
-/// Process `pid`'s cgroup v2 directory; this process's when `pid` is `None`.
 fn membership(pid: Option<libc::pid_t>) -> io::Result<PathBuf> {
     let cgroup = hirsel_host_tools::cgroup_membership(pid)?;
     resolve(&hirsel_host_tools::mountinfo()?, &cgroup)
 }
 
-/// How the launcher tracks and reaps child process trees (launch.md "Child lifecycle").
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Lifecycle {
-    /// Require a delegated cgroup v2 subtree; fail startup if one cannot be opened.
     Managed,
-    /// Track and reap only the direct child leader (pidfd on Linux, kqueue on macOS).
     Leader,
 }
 
-/// Open or create the launcher-owned directory in the current delegated cgroup v2.
-/// It has a stable name so a restart in the same delegation can recover it.
-/// Fails when the host has no delegatable cgroup v2 subtree (never falls back silently).
 pub(super) fn delegated(state: &Path) -> io::Result<PathBuf> {
     let cgroup = hirsel_host_tools::cgroup_membership(None).map_err(|error| {
         io::Error::new(
@@ -71,12 +64,10 @@ fn delegated_from(mountinfo: &str, cgroup: &str, state: &Path) -> io::Result<Pat
             ),
         )),
     }?;
-    // A managed host can still track children when the memory controller is unavailable.
     enable_workload_memory(&root);
     Ok(root)
 }
 
-// One deadline covers the population waits in a synchronous cleanup pass.
 const DRAIN_BUDGET: Duration = Duration::from_secs(1);
 
 pub(super) fn drain_deadline() -> Instant {
@@ -155,7 +146,6 @@ fn is_child_name(name: &str) -> bool {
 fn oom_kill_count(file: &File) -> Option<u64> {
     let mut bytes = [0; 1024];
     let count = file.read_at(&mut bytes, 0).ok()?;
-    // Only complete kernel counter lines count, including with a longer future format.
     bytes[..count]
         .split_inclusive(|&byte| byte == b'\n')
         .find_map(|line| {
@@ -271,9 +261,6 @@ impl Group {
         Ok(())
     }
 
-    /// cgroup.events counts live tasks. Once it is empty, every remaining
-    /// descendant is exiting or a zombie. Wait only for our adopted children
-    /// of this cgroup, including children reparented by each exit.
     fn reap_orphans(&self, deadline: Option<Instant>) -> io::Result<()> {
         let launcher = std::process::id() as libc::pid_t;
         loop {
@@ -321,7 +308,6 @@ impl Group {
     fn remove(&self) -> io::Result<()> {
         #[cfg(test)]
         if self.fixture {
-            // Kernfs supplies these files implicitly and removes them with the group.
             fs::remove_file(self.path.join("cgroup.events"))?;
             fs::remove_file(self.path.join("cgroup.kill"))?;
         }
@@ -345,12 +331,6 @@ mod laws {
     use std::io;
     use std::path::Path;
 
-    /// The launcher's cgroup is found through the mount table (`/proc/self/mountinfo`),
-    /// not at a fixed `/sys/fs/cgroup`: a cgroup2 hierarchy mounted at `/run/cg` with mount
-    /// root `/sub` holds cgroup `/sub/a/b` at `/run/cg/a/b`. The longest root holding the
-    /// membership wins, a root matches whole components only, an escaped space in a mount
-    /// point is a space, a cgroup1 mount is not a candidate, and a membership outside every
-    /// cgroup2 root is `NotFound` while no cgroup2 mount at all is `Unsupported`.
     #[test]
     fn law_cgroup_resolves_through_mountinfo() {
         let cgroup1 = "30 25 0:26 / /sys/fs/cgroup/cpu rw,nosuid shared:9 - cgroup cgroup rw,cpu";
@@ -417,10 +397,6 @@ mod laws {
         );
     }
 
-    /// `managed launcher` fails startup with the stated error when a delegatable
-    /// cgroup v2 subtree cannot be opened (no cgroup2 mount, missing or read-only
-    /// directory), instead of falling back silently to leader-only tracking.
-    /// `development launcher` succeeds without probing cgroups.
     #[test]
     fn law_managed_lifecycle_fails_without_delegation() {
         use super::super::{Image, Images, Launcher, Lifecycle};
@@ -477,16 +453,13 @@ mod laws {
             );
         };
 
-        // 1. No cgroup2 mount (Unsupported): parent commit fell back silently to Ok(None).
         let cgroup1 = "30 25 0:26 / /sys/fs/cgroup/cpu rw,nosuid shared:9 - cgroup cgroup rw,cpu";
         assert_managed_fails(cgroup1, "0::/a");
 
-        // 2. Nonexistent cgroup directory (ENOENT): parent commit fell back silently to Ok(None).
         let missing = dir.path().join("absent-cgroup");
         let missing_mount = format!("41 25 0:30 / {} rw - cgroup2 cgroup2 rw", missing.display());
         assert_managed_fails(&missing_mount, "0::/sub");
 
-        // 3. Unwritable cgroup directory (EACCES for non-root): parent commit fell back silently.
         // SAFETY: geteuid has no failure.
         if unsafe { libc::geteuid() } != 0 {
             let readonly = dir.path().join("readonly-cgroup");
@@ -500,7 +473,6 @@ mod laws {
             std::fs::set_permissions(&readonly, std::fs::Permissions::from_mode(0o700)).unwrap();
         }
 
-        // 4. Explicit leader mode succeeds without probing cgroups.
         let leader = Launcher::new_with(
             &state,
             None,

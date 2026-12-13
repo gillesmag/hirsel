@@ -1,9 +1,6 @@
-//! Launcher-control session framing.
 use super::Wire;
 use std::io::{self, Write};
 
-/// The largest session frame either side accepts, derived beside the launcher's other
-/// protocol limits.
 pub use crate::launcher::admit::protocol::MAX_FRAME;
 
 pub fn write_frame(out: &mut impl Write, value: &impl Wire) -> io::Result<()> {

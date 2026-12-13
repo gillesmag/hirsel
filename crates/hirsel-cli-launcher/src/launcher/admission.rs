@@ -1,16 +1,9 @@
-//! The admission types of the session wire (docs/spec/launch.md "The launcher", "Publish
-//! and assemble"): what an `Admit` verifies, the host's approvals, the `Admitted` summary
-//! with the law gate's green verdict, and why an admission failed.
 use super::{Attempt, Grants, Reader, Wire, Writer, malformed};
 use hirsel_core_driver::native::recipe_grants::EntryBinding;
 use hirsel_core_ids::ContentHash;
 use hirsel_core_ids::launch::GrantKind;
 use std::io;
 
-/// What an admission verifies: a root R with its encoded recipe and objects requested via Need; a
-/// publication R already in the launcher's code store; or source, a `launcher.Tree`'s
-/// codec bytes, which the launcher publishes and admits as a publication, running the law
-/// gate first when its flag is set.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Input {
     Attested(Vec<u8>, Vec<u8>),
@@ -19,12 +12,9 @@ pub enum Input {
     Recovered(Vec<u8>),
     HubSource(Vec<u8>, u64, Vec<[u8; 32]>),
     RecordingOf(Vec<u8>),
-    /// Retry this publication after the operator approved the earlier attempt's summary.
     ApprovedPublication(Vec<u8>, Attempt),
 }
 
-/// Resource bounds for one Source admission's build and law-gate children
-/// (launch.md "Open classes", "Bounds").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PublishLimits {
     pub cpu_seconds: u64,
@@ -32,7 +22,6 @@ pub struct PublishLimits {
     pub wall_ms: u64,
 }
 
-/// Which child process of a Source publish reached a resource limit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PublishChild {
     Build,
@@ -50,21 +39,13 @@ impl PublishChild {
     }
 }
 
-/// Which resource limit stopped a publish child, with its configured bound.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PublishLimit {
-    /// Processor time limit (`RLIMIT_CPU`), in seconds.
     Cpu(u64),
-    /// Memory guard limit (`HIRSEL_MEMORY_LIMIT`), in bytes.
     Memory(u64),
-    /// Wall-clock limit (process-group kill), in milliseconds.
     Wall(u64),
 }
 
-/// The host's policy for one admission: whether the image records, the Foreign and Exec
-/// approvals, the assembly the deploy would replace, the
-/// package roots the group's source may link (launch.md "Package roots per group"), and
-/// optional Source publish child bounds overriding the host policy.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Approvals {
     pub recording: bool,
@@ -76,9 +57,6 @@ pub struct Approvals {
     pub room: Option<crate::operator::ClassRoom>,
 }
 
-/// What the host compares before `Assemble`: the new and old root limits, the grant diff
-/// against the old recipe, and the new recipe's target and place allowance, which the host
-/// checks NEW's preview against.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Summary {
     pub root_limit: u64,
@@ -88,13 +66,10 @@ pub struct Summary {
     pub dedicated: Option<String>,
     pub target: String,
     pub n_place: u64,
-    /// The law gate's green verdict when the admission ran it.
     pub gate: Option<Green>,
     pub sizing: Option<Vec<u8>>,
 }
 
-/// A green law gate ("The verdict"): the submitted tree's digest, the root R it publishes,
-/// and the compiler identity that ran its tests.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Green {
     pub tree: Vec<u8>,
@@ -102,23 +77,15 @@ pub struct Green {
     pub toolchain: Vec<u8>,
 }
 
-/// Why an admission ended: a policy refusal printed as is, an invalid input or release,
-/// or a failed assembly.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Failure {
     Denied(String),
     Invalid(String),
     Unassembled(String),
-    /// The checker refused submitted source; its diagnostics.
     Uncompiled(String),
-    /// A Source publish child reached its CPU, memory or wall-clock limit.
     Limited(PublishChild, PublishLimit, String),
-    /// The law gate's red verdict: each test that failed, stopped or did not start.
     Red(Vec<String>),
-    /// The resident compiler's session was lost while the gate ran: never green and never
-    /// a durable red.
     GateLost(String),
-    /// Assembly refused a packed Place whose import table violates PACK-7.
     Pack7 {
         row: u32,
         symbol: String,
@@ -126,11 +93,7 @@ pub enum Failure {
     },
     ImageFull(u64),
     AdmissionBusy,
-    /// The launcher's code store lacks the publication root R: the only failure for which
-    /// the host asks the operator for R's recipe.
     MissingRecipe(Vec<u8>),
-    /// The host could not put recipe R's closure at the Fleet's code prefix: the publish
-    /// helper's reason, or the attempt's deadline.
     CodeMissing(Vec<u8>, String),
 }
 

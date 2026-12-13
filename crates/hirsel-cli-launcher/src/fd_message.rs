@@ -1,5 +1,3 @@
-//! The resident compiler's messages: a little-endian length, then the bytes,
-//! with the descriptors a request lends on its first bytes.
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::net::UnixStream;
@@ -16,7 +14,6 @@ pub fn write_message(stream: &mut UnixStream, bytes: &[u8], fds: &[RawFd]) -> io
     stream.write_all(&framed[sent..])
 }
 
-/// Send a prefix, attaching rights to its first byte. On WouldBlock nothing was transferred.
 pub(crate) fn write_part(
     stream: &mut UnixStream,
     framed: &[u8],
@@ -52,7 +49,6 @@ pub(crate) fn write_part(
     Ok(sent as usize)
 }
 
-/// One message, with the descriptors that came with its first bytes.
 pub fn read_message(stream: &mut UnixStream) -> io::Result<(Vec<u8>, Vec<OwnedFd>)> {
     let mut length = [0u8; 4];
     let mut control = vec![0u8; unsafe { libc::CMSG_SPACE(4 * 16) } as usize];

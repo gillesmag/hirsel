@@ -1,12 +1,9 @@
-//! The launcher session's `List[Wanted]` and package-root codecs, shared with the operator
-//! socket.
 use super::{Reader, Writer, malformed};
 use hirsel_core_driver::code_admission::ObjectKey;
 use hirsel_core_driver::code_admission::ObjectKind;
 use hirsel_core_ids::ContentHash;
 use std::io;
 
-/// A `List[Wanted]`: each key's kind as a tag, then its 32-byte hash as Bytes.
 pub(crate) fn put_wanted(w: &mut Writer, keys: &[ObjectKey]) {
     w.len(keys.len());
     for key in keys {
@@ -14,7 +11,6 @@ pub(crate) fn put_wanted(w: &mut Writer, keys: &[ObjectKey]) {
     }
 }
 
-/// One object `Wanted`: its kind's tag, then its hash.
 pub(crate) fn put_object_key(w: &mut Writer, key: &ObjectKey) {
     w.u32(match key.kind {
         ObjectKind::Group => 0,
@@ -37,7 +33,6 @@ pub(crate) fn get_wanted(r: &mut Reader<'_>) -> io::Result<Vec<ObjectKey>> {
         .collect()
 }
 
-/// The rest of an object `Wanted` whose tag is read: its hash.
 pub(crate) fn get_object_key(tag: u32, r: &mut Reader<'_>) -> io::Result<ObjectKey> {
     let kind = match tag {
         0 => ObjectKind::Group,
@@ -54,7 +49,6 @@ pub(crate) fn get_object_key(tag: u32, r: &mut Reader<'_>) -> io::Result<ObjectK
     })
 }
 
-/// A `List[Bytes]` of 32-byte package roots (`Approvals.packages`, `Registration.packages`).
 pub(crate) fn put_roots(w: &mut Writer, roots: &[[u8; 32]]) {
     w.len(roots.len());
     for root in roots {

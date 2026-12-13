@@ -1,4 +1,3 @@
-//! The public operator listeners and the private Catalog stream handoff.
 use super::ready::{READ, Readiness, ReadyEvent, Watch};
 use super::session::{Event, Wire};
 use crate::operator::{Answer, Ask};

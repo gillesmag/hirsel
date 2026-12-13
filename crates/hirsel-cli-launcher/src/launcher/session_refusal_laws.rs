@@ -13,27 +13,11 @@ use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
-// 9432b + 9431 W: boundaries that refuse pre-A1 and pre-W frames before any shifted or
-// added tag can be misinterpreted:
-// 1. Admission resolves `recipe.prepared` against the host installation before `Need`
-//    (docs/spec/launch.md:436), so a release packed under another toolchain is refused
-//    before any object is requested or any child starts.
-// 2. Even if an already-assembled pre-A1 executable runs, its opening `PlaceOpened`
-//    carries the deleted trailing managed-archive receipt option (at least
-//    four trailing bytes for `None`, or `Some(...)`), so `HostReply::decode` refuses it
-//    with trailing bytes and `ChildReport::read` closes the lifecycle stream with
-//    `ProtocolError` without relaying `PlaceOpened`.
-// 3. Pre-W `Serve`, `ClassInstall`, and `StoreControl` frames (missing `horizon` and
-//    `recipe`) are refused by `Request::decode`, and each new host-wire tag (HostCommand
-//    tag 17 `HorizonTime`, HostReply tag 27 `HorizonTimeAsk`) refuses malformed/pre-W
-//    frames and rejects out-of-range tags.
 #[test]
 fn pre_a1_runner_child_is_refused_before_serving() {
     use super::super::super::control_session::{ChildReport, Conn};
     use super::super::super::ready::Readiness;
 
-    // 1. Admission refuses a recipe naming another toolchain's prepared library digest
-    //    before sending any `Need` frame or starting a child.
     let dir = tempfile::tempdir().unwrap();
     let store = AdmissionStore::open(&dir.path().join("code"), 1 << 20).unwrap();
     let recipe = Recipe {
@@ -101,9 +85,6 @@ fn pre_a1_runner_child_is_refused_before_serving() {
         "admission must refuse before requesting objects"
     );
 
-    // 2. On the launcher–child lifecycle stream, a pre-A1 Runner's opening `PlaceOpened`
-    //    carries a `None` (4 trailing zero bytes) or `Some` managed-archive receipt;
-    //    `HostReply::decode` refuses both and `ChildReport::read` shuts down the stream.
     let post_a1_opened = HostReply::Opened(PlaceReady {
         version: 4,
         store_hi: 1,
@@ -155,18 +136,10 @@ fn pre_a1_runner_child_is_refused_before_serving() {
         );
     }
 
-    // 3. 9431 W: pre-W `Serve`, `ClassInstall`, and `StoreControl` frames (missing
-    //    `horizon` and `recipe`) are refused by `Request::decode`, never decoded into later
-    //    fields, and each new host-wire tag (HostCommand tag 17 `HorizonTime`, HostReply
-    //    tag 27 `HorizonTimeAsk`) refuses malformed/pre-W frames and rejects out-of-range tags.
     let pre_w_requests = [
-        // Pre-W seated Serve (no `horizon` or `recipe` after `packed_only`).
         "030000000100000067030000000000000020000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f0100000001000000610100000007000000000000000500000000000000fa0000000000000001000000060000000000000001000000010000000000000002000000000000000000000003000000ff008000010000000200000005000000010203040564000000000000000000000001000000ad0000000000000002000000000000000100000013000000687474703a2f2f3132372e302e302e313a34320900000075732d656173742d31050000006472696c6c10000000666c6565742f706c6163652f3137332f010000000000001000000000",
-        // Pre-W Serve with recording (no `horizon` or `recipe`).
         "030000000100000067030000000000000020000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f0100000001000000610100000007000000000000000500000000000000fa0000000000000000000000000000000000000000000000000000000001000000100000002121212121212121212121212121212101000000200000005a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a000000000000000000000000",
-        // Pre-W ClassInstall (no `horizon` or `recipe`).
         "030000000100000067030000000000000020000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f0100000001000000610000000001000000000000000200000003000000000000000b000000000000000c00000000000000200000000707070707070707070707070707070707070707070707070707070707070707200000000808080808080808080808080808080808080808080808080808080808080808000000000000000000000000000000000000000000000000",
-        // Pre-W StoreControl (no `horizon` or `recipe`).
         "030000000100000067030000000000000020000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f0100000001000000610500000007000000000000000500000000000000010000000000000002000000000000002000000004040404040404040404040404040404040404040404040404040404040404040000000200000000000010000000000001000000060000000000000002000000c1c20000000000000000000000000000000000000000",
     ];
     for old_frame in pre_w_requests {
@@ -175,13 +148,9 @@ fn pre_a1_runner_child_is_refused_before_serving() {
             "pre-W Start frame must be refused: {old_frame}"
         );
     }
-    // HostCommand tag 17 (`HorizonTime`): truncated body, unknown answer tag, and tag 18.
     assert!(HostCommand::decode(&hex("110000000900000000000000")).is_err());
     assert!(HostCommand::decode(&hex("11000000090000000000000003000000")).is_err());
     assert!(HostCommand::decode(&hex("12000000")).is_err());
-    // HostReply tag 27 (`HorizonTimeAsk`): pre-A1 `PlaceAwake` (tag 27 + 4-byte `AwakeWhy`)
-    // is refused as truncated by post-W's 8-byte request ID, tag 27 with trailing bytes is
-    // refused, and tag 28 is outside 0..=27.
     let pre_a1_awake = hex("1b00000000000000");
     assert!(HostReply::decode(&pre_a1_awake).is_err());
     {
@@ -204,8 +173,6 @@ fn pre_a1_runner_child_is_refused_before_serving() {
 fn current_store_refusal_vector() {
     use super::super::super::store_open::CurrentStore;
 
-    // PlaceCurrent(7, PlaceRead): Store (11, 12), a 32-byte binding, no
-    // described allowance, no prepared witness, and a claim at epoch 4.
     let bytes = hex(concat!(
         "01000000",
         "0700000000000000",

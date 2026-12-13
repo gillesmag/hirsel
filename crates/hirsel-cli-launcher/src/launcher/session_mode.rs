@@ -1,19 +1,13 @@
-//! The child mode and its launcher-session encoding.
 use super::{Attempt, Reader, Role, Wire, Writer, malformed};
 use hirsel_core_ids::launch::MAX_MOVE_ENVELOPE;
 use std::io;
 
-/// A recorded serving launch: the 16-byte recording ID whose catalog pin the host made
-/// durable before this start. Only the ID crosses the session.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Recording {
     pub id: Vec<u8>,
-    /// A targeted capture's tape in the launcher's private scratch. A recorded group's start
-    /// has none: its tape is `recordings/<ID hex>.tape` in its group's directory.
     pub capture: Option<std::path::PathBuf>,
 }
 
-/// `store.format.HorizonPolicy` (STORE-SPEC §12.6).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HorizonPolicy {
     pub request: u64,
@@ -46,7 +40,6 @@ impl Wire for HorizonPolicy {
     }
 }
 
-/// `store.format.SignedHorizonPolicy` (STORE-SPEC §12.6).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SignedHorizonPolicy {
     pub policy: HorizonPolicy,
@@ -75,7 +68,6 @@ pub(super) fn put_horizon(w: &mut Writer, policies: &[SignedHorizonPolicy]) {
 }
 
 pub(super) fn get_horizon(r: &mut Reader<'_>) -> io::Result<Vec<SignedHorizonPolicy>> {
-    // Each SignedHorizonPolicy carries at least 40 bytes of fixed fields and lengths.
     let n = r.count(40)?;
     (0..n).map(|_| SignedHorizonPolicy::get(r)).collect()
 }
@@ -138,7 +130,6 @@ pub struct ClassBound {
 }
 
 impl crate::operator::ClassRoom {
-    /// The Runner launch form of a class line's Room policy.
     pub(crate) fn launch_room(&self) -> hirsel_core_ids::launch::LaunchRoom {
         use hirsel_core_ids::launch::LaunchRoom;
         match self {
@@ -191,7 +182,6 @@ pub enum ServingRoom {
 }
 
 impl ServingRoom {
-    /// The pool whose pack host serves these Places; an owner pool is its static name.
     pub(in crate::launcher) fn pool(&self) -> Option<super::PoolId> {
         match self {
             Self::OwnerPool(name) => Some(super::PoolId::Static(name.clone())),
@@ -264,7 +254,6 @@ impl Wire for Seat {
     }
 }
 
-/// Where an assembly's code closure goes before the launcher answers it (fleet.md FLT-6).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CodePrefix {
     pub seat: Seat,
@@ -296,8 +285,6 @@ pub struct StoreControl {
     pub allowance: u64,
     pub n_place: u64,
     pub witness: Option<u64>,
-    /// The group's start claim: the pending `Permit` or the same-host `Continue`; empty on a
-    /// Directory Store.
     pub(crate) claim: Vec<u8>,
     pub horizon: Vec<SignedHorizonPolicy>,
     pub recipe: Option<[u8; 32]>,
@@ -347,7 +334,6 @@ pub enum Mode {
     Serving(u64, Serve),
     Describe(Attempt),
     Preview(Attempt, Vec<u8>),
-    /// The export directory's name and the deploy's value-codec `Fates`.
     Prepare(Attempt, String, Vec<u8>),
     StoreControl(u64, StoreControl),
     Reader(u64, u64),
@@ -577,11 +563,7 @@ pub enum Refusal {
     Image(String),
     Spawn(String),
     Unbuilt(String),
-    FrontCapacity {
-        requested: u64,
-        available: u64,
-    },
-    /// Every one of `host.places.pack_processes` pack host processes is held.
+    FrontCapacity { requested: u64, available: u64 },
     PackCapacity(u64),
 }
 

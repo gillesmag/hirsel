@@ -81,9 +81,6 @@ while True:
     assert_eq!(pid(101), pid(103), "one room did not reuse its process");
 }
 
-/// `host.places.pack_processes` counts pack host processes across every pool, a pool's
-/// next start reuses its host's slot, and a lost host's slot comes back once it is reaped.
-/// Oracle: the setting's definition, with a limit of one.
 #[test]
 fn pack_processes_bound_hosts_across_pools_until_reaped() {
     let dir = tempfile::tempdir().unwrap();
@@ -95,7 +92,6 @@ fn pack_processes_bound_hosts_across_pools_until_reaped() {
     let mut rig = Rig { dir, launcher };
     let work = rig.work();
     let host = work.join("slot-pack-host");
-    // The `first` host exits once it has started two Places.
     fs::write(
         &host,
         r#"#!/usr/bin/env python3
@@ -151,17 +147,14 @@ while True:
     };
     let (reply, child) = start(&mut rig, 101, "first");
     assert_eq!(reply, Event::Launched(child, Phase::Started));
-    // A second pool needs a second process; the one slot is held.
     let (reply, child) = start(&mut rig, 102, "second");
     assert_eq!(reply, Event::Refused(child, Refusal::PackCapacity(1)));
     assert!(
         !work.join("room-102").exists(),
         "a refused start reached a pack host"
     );
-    // The held pool's host serves another Place without another slot.
     let (reply, first) = start(&mut rig, 103, "first");
     assert_eq!(reply, Event::Launched(first.clone(), Phase::Started));
-    // The `first` host now exits; once it is reaped its slot serves the other pool.
     rig.until(|seen| {
         seen.iter()
             .any(|e| matches!(e, Event::Ended(c, _) if c == &first))
@@ -171,8 +164,6 @@ while True:
     assert_eq!(fs::read_to_string(work.join("room-104")).unwrap(), "second");
 }
 
-/// Replace Catalog with one lifecycle worker in each of two Pools and a process.
-/// A reply carrying the other Room's ticket cannot release that Room's credit.
 #[test]
 fn hello_waits_for_every_hub_worker_across_rooms() {
     use crate::launcher::session::{PoolId, ResolvedRoom as Room};

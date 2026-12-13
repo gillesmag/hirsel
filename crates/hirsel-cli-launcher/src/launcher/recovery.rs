@@ -1,5 +1,3 @@
-//! Recover the recipe and image from launcher-owned records. The caller supplies
-//! a restore receipt, which the Store helper checks against the stopped child.
 use super::{
     objects::Records,
     session::{Wire, Writer},
@@ -109,9 +107,6 @@ fn image(bytes: &[u8]) -> io::Result<ContentHash> {
         .map_err(|_| invalid("Describe executable digest must be 32 bytes"))
 }
 
-/// Check the restored child against `plan`: a Bucket child at its location through the host
-/// profile the plan names, a Directory child in `group`, the group's directory as admission
-/// opened it (launch.md "Group directories").
 pub(super) fn inspect(
     plan: &Recovery,
     records: &Records,
@@ -265,8 +260,6 @@ pub(super) fn confirm(
         )
         .map_err(|e| io::Error::other(e.to_string()))?
     };
-    // Genesis omits diagnostic tables from its saved Describe. The platform checks
-    // the returned Describe against the Runner binding recorded at the proven cut.
     if image(&actual)? != record.digest {
         return Err(invalid(
             "retained assembly Describe differs from the restored release",

@@ -110,7 +110,6 @@ fn hex(text: &str) -> Vec<u8> {
         .collect()
 }
 
-/// The shared wire fixture's frame of this kind.
 fn fixture(kind: &str) -> Vec<u8> {
     let table = include_str!("../../../../hirsel-core-ids/testdata/places-exchanges.tsv");
     table
@@ -120,9 +119,6 @@ fn fixture(kind: &str) -> Vec<u8> {
         .unwrap()
 }
 
-/// Numbered calls: only a serving child's call on a to-Hub slot reaches the host, with
-/// the cutoff its timeout set; at most the window is in flight, a cancelled call keeps
-/// its place until the host answers, and each answer reaches the child under its own id.
 #[test]
 fn numbered_calls_reach_the_host_within_the_window_and_answer_by_id() {
     use super::{ChildNotice, Conn, Event, PlacesStream};
@@ -233,8 +229,6 @@ fn numbered_calls_reach_the_host_within_the_window_and_answer_by_id() {
         );
         assert!(notices.is_empty());
     }
-    // An owning Hub's call on its FromHub slot reaches the host with its start mode and
-    // birth after the cutoff, and is answered under its own id.
     let start = hirsel_rt_kernel::tasks::clock::monotonic_ns();
     client
         .write_all(&issue(
@@ -273,7 +267,6 @@ fn numbered_calls_reach_the_host_within_the_window_and_answer_by_id() {
     notices.clear();
     relay.answered(&child, n, &[5], &mut notices);
     assert_eq!(heard(&mut client), answer(6, &[5]));
-    // The fixture's call: id 0x0102030405060708 on slot 3 with a 2500 ms timeout.
     let first = 0x0102_0304_0506_0708;
     let start = hirsel_rt_kernel::tasks::clock::monotonic_ns();
     client.write_all(&fixture("Hub")).unwrap();
@@ -309,7 +302,6 @@ fn numbered_calls_reach_the_host_within_the_window_and_answer_by_id() {
     );
     assert_eq!(heard(&mut client), answer(first + window, &[10]));
     notices.clear();
-    // Cancelling the fixture's call reaches the host; the call still holds its place.
     client.write_all(&fixture("Cancel")).unwrap();
     client
         .write_all(&issue(first + window + 1, 3, Target::Hub, b""))
@@ -321,14 +313,12 @@ fn numbered_calls_reach_the_host_within_the_window_and_answer_by_id() {
     );
     assert_eq!(heard(&mut client), answer(first + window + 1, &[10]));
     notices.clear();
-    // Answers arrive in the host's order, each under the call's own id.
     relay.answered(&child, asked[0], b"\x00\x34\x12", &mut notices);
     assert_eq!(heard(&mut client), fixture("Answer"));
     relay.answered(&child, asked[3], &[0, 3], &mut notices);
     relay.answered(&child, asked[2], &[0, 2], &mut notices);
     assert_eq!(heard(&mut client), answer(first + 3, &[0, 3]));
     assert_eq!(heard(&mut client), answer(first + 2, &[0, 2]));
-    // A new host session answers what the old one had in doubt; its late answers drop.
     relay.abandon();
     for k in [1, 4, 5, 6, 7] {
         assert_eq!(heard(&mut client), answer(first + k, &[24]));
@@ -345,7 +335,6 @@ fn numbered_calls_reach_the_host_within_the_window_and_answer_by_id() {
     relay.answered(&child, asked[1], &[0, 1], &mut Vec::new());
     relay.answered(&child, again, &[0, 9], &mut Vec::new());
     assert_eq!(heard(&mut client), answer(fresh, &[0, 9]));
-    // An id issued before closes the stream.
     notices.clear();
     client
         .write_all(&issue(fresh, 3, Target::Hub, b""))
@@ -355,8 +344,6 @@ fn numbered_calls_reach_the_host_within_the_window_and_answer_by_id() {
     assert_eq!(client.read(&mut [0]).unwrap(), 0);
 }
 
-/// The launcher finds the position where the client's encoder put it, after a request
-/// of each kind, and refuses a frame cut inside a field.
 #[test]
 fn request_param_follows_each_request_kind() {
     let one = 1u64.to_le_bytes();
@@ -374,7 +361,6 @@ fn request_param_follows_each_request_kind() {
     assert_eq!(request_param(&ensure[..10]), None);
 }
 
-/// One frame from `socket` and the descriptors that rode on it.
 fn heard_with_rights(
     socket: &std::os::unix::net::UnixStream,
 ) -> (Vec<u8>, Vec<std::os::fd::OwnedFd>) {
@@ -421,12 +407,6 @@ fn heard_with_rights(
     (bytes, fds)
 }
 
-/// A `0c` reaches the host only on a parameter the child holds toward the Hub, as the
-/// `0c` packet under its cutoff. The Hub admits it with `00`, and the ingress's directory
-/// answers for the open's birth under its Link ticket (G-131 §4.1). An open has no effect,
-/// so its refusals are `Deadline` and `Unavailable`, never `InDoubt`, and a cancelled or
-/// late open mints nothing. A local holder hears its `81` before the caller its `80`: a
-/// Tier 1 pair puts one socket on each, and a Tier 0 token is the same on both.
 #[test]
 fn link_opens_relay_by_parameter_and_offer_the_holder_first() {
     use super::{ChildNotice, Conn, Event, Minted, PlacesStream};
@@ -509,7 +489,6 @@ fn link_opens_relay_by_parameter_and_offer_the_holder_first() {
             _ => panic!("one open asks the host once"),
         }
     };
-    // The fixture's open: relayed as `0c ‖ end ‖ birth ‖ base_len ‖ base ‖ tail`.
     let start = hirsel_rt_kernel::tasks::clock::monotonic_ns();
     let open = fixture("Link");
     let (n, packet) = ask(&mut relay, &mut client, &open).unwrap();
@@ -526,7 +505,6 @@ fn link_opens_relay_by_parameter_and_offer_the_holder_first() {
         ]
         .concat()
     );
-    // The Hub admits it, and the directory step is keyed by the relayed birth.
     let admit = |relay: &mut PlacesStream, n: u64, ticket: Option<u64>| {
         let scoped = relay.answered(&child, n, &[0], &mut Vec::new()).unwrap();
         assert_eq!(scoped.n, n);
@@ -535,7 +513,6 @@ fn link_opens_relay_by_parameter_and_offer_the_holder_first() {
     };
     let scoped = admit(&mut relay, n, Some(1));
     assert_eq!((&scoped.birth[..], scoped.end), (&packet[9..50], end));
-    // A stale ticket is dropped; the directory's own ticket answers.
     assert!(
         relay
             .linked(&child, n, 2, &[0, 0], &mut Vec::new())
@@ -547,11 +524,8 @@ fn link_opens_relay_by_parameter_and_offer_the_holder_first() {
             .is_none()
     );
     assert_eq!(heard(&mut client), fixture("LinkPublic"));
-    // A parameter the child holds no grant on never reaches the host.
     assert!(ask(&mut relay, &mut client, &link(fixture_id + 1, 9)).is_none());
     assert_eq!(heard(&mut client), answer(fixture_id + 1, &[4]));
-    // A host answer outside the Hub's scope table, a call's `InDoubt`, or a holder only
-    // the directory can name, is `Unavailable`.
     let hub_answers: [(u64, &[u8], u8); 5] = [
         (2, &[0, 1], 5),
         (3, &[24], 5),
@@ -564,8 +538,6 @@ fn link_opens_relay_by_parameter_and_offer_the_holder_first() {
         assert!(relay.answered(&child, n, reply, &mut Vec::new()).is_none());
         assert_eq!(heard(&mut client), answer(fixture_id + k, &[status]));
     }
-    // No ready ingress takes the directory step: `Unavailable`. The directory's Gone is
-    // the caller's, and an answer outside its table is `Unavailable`.
     let (n, _) = ask(&mut relay, &mut client, &link(fixture_id + 7, 3)).unwrap();
     admit(&mut relay, n, None);
     assert_eq!(heard(&mut client), answer(fixture_id + 7, &[5]));
@@ -575,7 +547,6 @@ fn link_opens_relay_by_parameter_and_offer_the_holder_first() {
         assert!(relay.linked(&child, n, k, reply, &mut Vec::new()).is_none());
         assert_eq!(heard(&mut client), answer(fixture_id + k, &[status]));
     }
-    // A cancelled open hears `Deadline` at once; the host's later local answer mints nothing.
     let (cancelled, _) = ask(&mut relay, &mut client, &link(fixture_id + 11, 3)).unwrap();
     let cancel = Exchange {
         id: NonZeroU64::new(fixture_id + 11).unwrap(),
@@ -590,8 +561,6 @@ fn link_opens_relay_by_parameter_and_offer_the_holder_first() {
             .answered(&child, cancelled, &[0], &mut Vec::new())
             .is_none()
     );
-    // One cancelled in its directory step hears `Deadline` too, and its late Linked
-    // mints nothing.
     let (cancelled, _) = ask(&mut relay, &mut client, &link(fixture_id + 12, 3)).unwrap();
     admit(&mut relay, cancelled, Some(12));
     let cancel = Exchange {
@@ -606,8 +575,6 @@ fn link_opens_relay_by_parameter_and_offer_the_holder_first() {
             .linked(&child, cancelled, 12, &local, &mut Vec::new())
             .is_none()
     );
-    // A late open hears `Deadline`. A new host session leaves the Hub's undecided open
-    // `Unavailable`, while an admitted one still hears the directory.
     let (_, _) = ask(&mut relay, &mut client, &link(fixture_id + 13, 3)).unwrap();
     relay.expire(u64::MAX);
     assert_eq!(heard(&mut client), answer(fixture_id + 13, &[20]));
@@ -622,8 +589,6 @@ fn link_opens_relay_by_parameter_and_offer_the_holder_first() {
             .is_none()
     );
     assert_eq!(heard(&mut client), answer(fixture_id + 14, &[3]));
-    // A local holder in another process: its `81` carries one socket and is written before
-    // the caller's `80`, which carries the other end.
     let (holder_client, mut holder) = stream(hirsel_launch::PlacesService {
         params: Vec::new(),
         called: Vec::new(),
@@ -669,7 +634,6 @@ fn link_opens_relay_by_parameter_and_offer_the_holder_first() {
     let mut got = [0; 2];
     theirs.read_exact(&mut got).unwrap();
     assert_eq!(&got, b"hi", "the two ends are one pair");
-    // The same process: one token on both, and no socket.
     let mut narrow = link(fixture_id + 17, 3);
     *narrow.last_mut().unwrap() = 1;
     let (n, _) = ask(&mut relay, &mut client, &narrow).unwrap();
@@ -712,7 +676,6 @@ fn link_opens_relay_by_parameter_and_offer_the_holder_first() {
         )
     );
 
-    // A fresh resolution of the same request after a move must not offer a socket.
     let mut moved = link(fixture_id + 18, 3);
     *moved.last_mut().unwrap() = 1;
     let (n, _) = ask(&mut relay, &mut client, &moved).unwrap();
@@ -737,7 +700,6 @@ fn link_opens_relay_by_parameter_and_offer_the_holder_first() {
         std::io::ErrorKind::WouldBlock
     );
 
-    // Public-only requests still go through the scope check, including its denials.
     for (offset, status, expected) in [(19, 4, &[4][..]), (20, 0, &[0, 0][..])] {
         let mut public = link(fixture_id + offset, 3);
         *public.last_mut().unwrap() = 0;
@@ -747,9 +709,6 @@ fn link_opens_relay_by_parameter_and_offer_the_holder_first() {
     }
 }
 
-/// G-131 Amendment v1.3 §3.2 (registration fence): a `0c` whose holder is withdrawing
-/// answers `5` (`Unavailable`) and writes no `81` to the withdrawing holder, and a cutover
-/// between two `0c`s hands the second the new registration on the new holder.
 #[test]
 fn withdrawing_holder_refuses_link_and_cutover_hands_new_registration() {
     use super::super::front::Fronts;
@@ -862,8 +821,6 @@ fn withdrawing_holder_refuses_link_and_cutover_hands_new_registration() {
         }
     };
 
-    // 1. Holder under registration 7 is withdrawing: `0c` answers `5` (`Unavailable`)
-    //    and writes no `81` to the withdrawing holder.
     fronts.set_accepting(target_group.clone(), 7, holder_old.clone(), true);
 
     caller_client.write_all(&link_frame(1)).unwrap();
@@ -909,8 +866,6 @@ fn withdrawing_holder_refuses_link_and_cutover_hands_new_registration() {
         "withdrawing holder must receive no 81 offer"
     );
 
-    // 2. Cutover attaches the new generation under registration 8: a stale `7` is still
-    //    refused, and a second `0c` resolving to `8` delivers `81` to the new holder.
     fronts.set_accepting(target_group, 8, holder_new.clone(), false);
     assert!(fronts.holder(7).is_none());
     assert_eq!(fronts.holder(8), Some(&holder_new));

@@ -92,12 +92,9 @@ fn hub_lifecycle_literal_frames() {
     }
 }
 
-/// G-122 owner pin and ChildCall frames, field by field from `runner-host-wire.hirsel`.
 #[test]
 fn child_call_lifecycle_literal_frames() {
     const TICKET: &str = "000102030405060708090a0b0c0d0e0f1100000000000000";
-    // source ("h",2) (3,4) gen 5 activation 6 assembly 07*32; class "c" 0102030405 "f" 8;
-    // birth "b"; slot 9; catalog aa*16.
     let stamp_hex = concat!(
         "0100000068020000000000000003000000000000000400000000000000",
         "05000000000000000600000000000000",

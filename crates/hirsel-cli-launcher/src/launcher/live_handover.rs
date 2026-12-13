@@ -1,5 +1,3 @@
-//! NET-21 L2. A Platform catalog drives a real supervisor, FD 18 broker,
-//! Directory Store owners and Front. Rust owns the only client socket.
 use super::*;
 use std::collections::VecDeque;
 use std::io::{Read, Write};
@@ -14,7 +12,6 @@ fn build_fixture(dir: &Path) -> PathBuf {
     let runtime = root.join(std::env::var_os("HIRSEL_CORE_RT_ARCHIVE").unwrap());
     let inputs = dir.join("inputs.json");
     let binary = dir.join("live");
-    // Build the test entry with the very same source set as the Platform laws.
     let libraries = root.join("core");
     let workspace =
         hirsel_pkg::package_workspace::Workspace::discover(&libraries.join("programs/platform"))
@@ -36,7 +33,6 @@ fn build_fixture(dir: &Path) -> PathBuf {
     let mut corpus = hirsel_core_driver::CheckRequest::from_app(app, Some(&libraries), dir)
         .unwrap()
         .inputs;
-    // Vendored packages have in-memory sources. The driver reads a disk manifest.
     for (index, source) in corpus
         .packages
         .iter_mut()
@@ -120,8 +116,6 @@ fn reply(client: &mut TcpStream, version: u8, counter: u8) {
 
 fn cutover(binary: &Path, rollback: bool) {
     let mode = if rollback { "rollback" } else { "install" };
-    // Each image has its own entry. Redirect the lifecycle reply stream to
-    // stdout. OLD reads control, a claimant reads the attached Front on fd 7.
     let entry = |role: &str| {
         format!(
             r#"set -eu
@@ -268,8 +262,6 @@ exit 64"#
                     })
                 );
                 held = true;
-                // No serving process exists. The peer bytes must survive both
-                // the new launch and, on refusal, its exit and OLD's reopen.
                 client.as_mut().unwrap().write_all(&[23]).unwrap();
                 let ingress = work.join("ingress");
                 fs::write(&ingress, format!("{ROUTED_INGRESS}\ncontrol.recv(1)\n")).unwrap();
@@ -310,8 +302,6 @@ exit 64"#
     assert!(host.wait().unwrap().success());
     let mut socket = client.unwrap();
     let version = if rollback { 1 } else { 2 };
-    // The serving child waits for the ingress generation on fd 7 before
-    // processing even the request buffered while the socket was in escrow.
     socket.set_nonblocking(true).unwrap();
     let events = rig.until(|events| !events.is_empty() || socket.peek(&mut [0]).is_ok());
     assert!(events.is_empty(), "{events:?}");
@@ -334,7 +324,6 @@ fn store_tcp_across_reap_and_failed_candidate() {
     crate::openat2_required::require();
     let work = tempfile::tempdir().unwrap();
     let binary = build_fixture(work.path());
-    // Repeat in fresh groups, including the transition back to a clean deploy.
     for rollback in [false, true, false, true] {
         cutover(&binary, rollback);
     }

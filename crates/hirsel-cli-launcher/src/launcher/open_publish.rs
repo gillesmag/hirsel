@@ -1,4 +1,3 @@
-//! Additional admission checks for a Hub's source, after the common verifier.
 use super::{
     Failure, PublishChild, PublishLimits, RuntimeRelease, Source, Tree, TreeLimits, bounded,
     submitted,
@@ -128,8 +127,6 @@ impl Hub<'_> {
     }
 }
 
-/// The source a submitted tree's codec `bytes` admit; a gated one carries the SHA-256 of
-/// the tree's manifest, the bytes the operator's Begin named it by, which a green gate names.
 pub(in crate::launcher) fn source(
     bytes: &[u8],
     gated: bool,

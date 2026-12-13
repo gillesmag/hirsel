@@ -1,6 +1,3 @@
-/// `collect_reservation_handoff` (launch.md "Collect"): a reservation released between
-/// `CollectBegin` and the root read keeps its objects through that collection and ends
-/// after it; a new session drops a fence without removing anything.
 #[test]
 fn collect_reservation_handoff() {
     let mut rig = rig(&[]);
@@ -10,7 +7,6 @@ fn collect_reservation_handoff() {
     for n in [1, 2, 3] {
         fs::write(objects.join(hex::encode(&name(n))), b"object").unwrap();
     }
-    // 1 is a root, 2 is reserved by the deploy attempt, 3 is garbage.
     rig.launcher.reserve(attempt(5), BTreeSet::from([name(2)]));
     let roots = Request::Collect(vec![name(1).to_vec()]);
     let mut settings = crate::launch_settings::Assignments::default();
@@ -18,7 +14,6 @@ fn collect_reservation_handoff() {
     let faster = crate::launch_settings::HostPolicy::resolve(&mut settings, None).unwrap();
     assert_eq!(faster.interval, 1);
     assert!(faster.interval < crate::launch_settings::HostPolicy::default().interval);
-    // Each tick at the shorter interval takes a fresh fence. Only garbage is collected.
     for seconds in [faster.interval, 2 * faster.interval] {
         assert_eq!(rig.ask(Request::CollectBegin), [Event::Fenced]);
         let removed = u64::from(seconds == faster.interval);
@@ -30,12 +25,10 @@ fn collect_reservation_handoff() {
     assert_eq!(rig.ask(roots.clone()), [Event::Collected(0)]);
     assert!(exists(1) && exists(2) && !exists(3));
 
-    // The release took effect when the fence ended: the next collection removes 2.
     rig.ask(Request::CollectBegin);
     assert_eq!(rig.ask(roots), [Event::Collected(1)]);
     assert!(exists(1) && !exists(2));
 
-    // Hello drops a fence; a Collect outside a fence removes nothing.
     rig.ask(Request::CollectBegin);
     assert!(matches!(
         &rig.ask(Request::Hello)[..],
@@ -44,8 +37,6 @@ fn collect_reservation_handoff() {
     assert_eq!(rig.ask(Request::Collect(vec![])), [Event::Collected(0)]);
     assert!(exists(1));
 
-    // A host that cannot read its roots aborts: nothing is removed, the fence ends at
-    // once, and the release it deferred applies, so the next collection removes 4.
     fs::write(objects.join(hex::encode(&name(4))), b"object").unwrap();
     rig.launcher.reserve(attempt(6), BTreeSet::from([name(4)]));
     rig.ask(Request::CollectBegin);
@@ -60,8 +51,6 @@ fn collect_reservation_handoff() {
     assert!(exists(1) && !exists(4));
 }
 
-/// A sweep that fails on I/O answers `CollectFailed`, never a clean `Collected(0)`, and
-/// still ends its fence: the next collection runs.
 #[test]
 fn a_failed_sweep_is_reported_and_ends_its_fence() {
     let mut rig = rig(&[]);
@@ -80,9 +69,6 @@ fn a_failed_sweep_is_reported_and_ends_its_fence() {
     assert!(!garbage.exists());
 }
 
-/// `launcher_code_collection` (launch.md "The launcher"): a collection keeps each code
-/// object a kept assembly's recipe lists and each object an admission in flight reserved,
-/// and removes old, unrooted objects. A fresh publication still admits after collection.
 #[test]
 fn code_collection_keeps_reached_reserved_and_freshly_published_objects() {
     use super::stores::Stores;
@@ -163,7 +149,6 @@ fn code_collection_keeps_reached_reserved_and_freshly_published_objects() {
     };
     let live = assemble(kept, b"kept image");
     let old = assemble(dropped, b"dropped image");
-    // Everything so far was published two days ago.
     let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(48 * 3600);
     for kind in std::fs::read_dir(state.join("code")).unwrap() {
         for object in std::fs::read_dir(kind.unwrap().path()).unwrap() {
@@ -171,8 +156,6 @@ fn code_collection_keeps_reached_reserved_and_freshly_published_objects() {
             file.set_modified(long_ago).unwrap();
         }
     }
-    // An operator publishes a recipe now and admits it after the collection below: no
-    // root names it yet, and it shares a body an old publication already stored.
     fixture.publish_object(&code, ObjectKind::Group, fresh_group);
     fixture.publish_object(&code, ObjectKind::Body, fresh_body);
     fixture.publish_object(&code, ObjectKind::Annex, fresh_annex);
@@ -323,7 +306,6 @@ fn collection_allows_only_the_adjacent_bind_and_joins_before_session_replacement
     assert_eq!(read_event(&mut peer), bound);
     assert_eq!(read_event(&mut peer), Event::Fenced);
 
-    // Start can only perform its image lookup once the requested sweep removes it.
     let start = Request::Start(Launch {
         group: group(),
         assembly: old.identity.0.to_vec(),
@@ -385,7 +367,6 @@ fn collection_allows_only_the_adjacent_bind_and_joins_before_session_replacement
     assert_eq!(read_event(&mut successor), bound);
 }
 
-/// Write `requests` to the control socket in one write.
 fn write_requests(peer: &mut UnixStream, requests: &[Request]) {
     use std::io::Write as _;
     let mut bytes = Vec::new();
@@ -395,7 +376,6 @@ fn write_requests(peer: &mut UnixStream, requests: &[Request]) {
     peer.write_all(&bytes).unwrap();
 }
 
-/// The next event the launcher wrote to the control socket.
 fn read_event(peer: &mut UnixStream) -> Event {
     use std::io::Read as _;
     let mut length = [0; 4];
@@ -405,16 +385,11 @@ fn read_event(peer: &mut UnixStream) -> Event {
     Event::decode(&body).unwrap()
 }
 
-/// A Bind that arrives once the sweep has begun is answered between the asset sweep's
-/// deletions, before the collection ends, though the record sweep never checkpoints
-/// (launch.md "Collect").
 #[test]
 fn a_bind_during_the_sweep_is_answered_before_the_asset_sweep_ends() {
     use hirsel_core_driver::code_admission::ObjectKey;
     use std::{cell::RefCell, sync::mpsc};
 
-    /// The default images, whose record sweep never checkpoints, held at its start until
-    /// the peer has written its Bind.
     struct Gated {
         scripts: Scripts,
         gate: RefCell<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>>,
@@ -495,8 +470,6 @@ fn a_bind_during_the_sweep_is_answered_before_the_asset_sweep_ends() {
     assert!(!staged.exists(), "the asset sweep removed nothing");
 }
 
-/// Stage `files` as attempt `n`, sending each blob the launcher asks for, and answer the
-/// generation's digest.
 fn stage_assets<I: Images>(rig: &mut Rig<I>, n: u64, files: &[(&str, &[u8])]) -> Vec<u8> {
     use sha2::Digest as _;
     let digest = |body: &[u8]| sha2::Sha256::digest(body).to_vec();
@@ -596,7 +569,6 @@ fn class_staging_discloses_only_retained_bytes_and_charges_every_path() {
         [Event::AssetsFailed(a, why)] if *a == attempt(5) && why == "class asset staging is disabled"));
 }
 
-/// Every entry beneath `dir`, relative to it.
 fn entries_under(dir: &Path) -> BTreeSet<String> {
     fn walk(dir: &Path, rel: &str, out: &mut BTreeSet<String>) {
         for entry in fs::read_dir(dir).unwrap() {
@@ -613,10 +585,6 @@ fn entries_under(dir: &Path) -> BTreeSet<String> {
     out
 }
 
-/// An asset collection keeps the generations the root set names and those staged since the
-/// fence, with every blob a kept generation was copied from, and removes every other
-/// generation, blob, stage and blob temporary, whatever kind of entry holds the name. Once
-/// nothing is kept, nothing but the two asset directories is left (launch.md "Collect").
 #[test]
 fn asset_collection_keeps_what_the_roots_and_fence_name_and_removes_the_rest() {
     let mut rig = rig(&[]);
@@ -638,12 +606,10 @@ fn asset_collection_keeps_what_the_roots_and_fence_name_and_removes_the_rest() {
         2,
         &[("web/shared.txt", b"shared"), ("web/two.txt", b"two")],
     );
-    // What a launcher that stopped mid-staging leaves.
     let stage = assets.join("generations/.stage-00000000000000090000000000000009");
     fs::create_dir_all(stage.join("tree/web")).unwrap();
     let part = assets.join("blobs/.part-00000000000000090000000000000009-0");
     fs::write(&part, b"half").unwrap();
-    // Entries under a digest's name that are no generation and no blob.
     let stray = assets.join("generations").join("ab".repeat(32));
     fs::write(&stray, b"not a generation").unwrap();
     let stray_blob = assets.join("blobs").join("cd".repeat(32));
@@ -675,7 +641,6 @@ fn asset_collection_keeps_what_the_roots_and_fence_name_and_removes_the_rest() {
     let kept = generation(&rooted).join("tree/web/one.txt");
     assert_eq!(fs::read(kept).unwrap(), b"one");
 
-    // The fresh generation is not fresh past the next fence.
     assert_eq!(rig.ask(Request::CollectBegin), [Event::Fenced]);
     assert!(matches!(
         &rig.ask(Request::Collect(vec![]))[..],
@@ -688,8 +653,6 @@ fn asset_collection_keeps_what_the_roots_and_fence_name_and_removes_the_rest() {
     );
 }
 
-/// A dedicated child reads its generation through the tree it was handed, and a
-/// collection keeps that generation while the child runs and removes it once it ends.
 #[test]
 fn a_dedicated_child_reads_its_tree_and_keeps_its_generation_while_held() {
     let mut rig = rig(&["cat /dev/fd/$HIRSEL_ASSETS/web/page.txt > asset-read\nexec sleep 30"]);
@@ -746,8 +709,6 @@ fn a_dedicated_child_reads_its_tree_and_keeps_its_generation_while_held() {
     rig.until(|events| ended(events, &serving(4)));
 }
 
-/// A preparing child binds the program's grants but serves nothing: a Prepare naming a staged
-/// generation is handed no tree (launch.md "Child modes", the services table).
 #[test]
 fn a_preparing_child_takes_no_tree() {
     let mut rig = rig(&["echo \"${HIRSEL_ASSETS-none}\" > asset-slot"]);
@@ -765,8 +726,6 @@ fn a_preparing_child_takes_no_tree() {
     assert_eq!(fs::read(work.join("asset-slot")).unwrap(), b"none\n");
 }
 
-/// A seated serving start waiting on its journal decision keeps the generation it will start
-/// with: no supervisor map holds it until its slot is granted (launch.md "Collect").
 #[test]
 fn a_start_waiting_on_its_journal_decision_keeps_its_generation() {
     let mut rig = rig(&[]);

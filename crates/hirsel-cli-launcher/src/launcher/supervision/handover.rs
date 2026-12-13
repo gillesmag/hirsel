@@ -1,5 +1,3 @@
-//! Run each cut under the supervisor's exclusive process custody. In particular,
-//! the ordinary exit watch cannot report OLD between OfferEnd and the decision.
 use super::*;
 use crate::launcher::handover::{Activation, Claim, Cleanup, Endpoint, Outcome};
 use crate::launcher::session::{CleanupFailure, HandoverRefusal as Refused};
@@ -94,7 +92,6 @@ impl ChildSupervisor {
         if cleanup == Cleanup::Pending {
             let start = notices.len();
             let collected = collect(&old, notices);
-            // Only consume the exit produced by this collection, in place.
             let combined = notices[start..].iter_mut().any(|notice| {
                 if let ChildNotice::Event(Event::Ended(child, end)) = notice
                     && child == &old

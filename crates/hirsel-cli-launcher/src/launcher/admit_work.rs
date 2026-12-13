@@ -1,11 +1,9 @@
-// The admitting worker owns the verified closure until assembly, expiry or cancellation.
 use super::*;
 
 fn nanos(since: Instant) -> u64 {
     u64::try_from(since.elapsed().as_nanos()).unwrap_or(u64::MAX)
 }
 
-/// One attempt, from its recipe to its assembly record. A `None` answer is a cancel.
 #[expect(clippy::too_many_arguments, reason = "one worker's whole input")]
 pub(super) fn work(
     ad: &Admission,
@@ -86,7 +84,6 @@ pub(super) fn work(
                 let why = format!("Corrupt: {error}");
                 Err(Failure::CodeMissing(recipe.0.to_vec(), why))
             }
-            // The sender found no recipe for R; the receiver only saw the exchange end.
             (_, Some(Ok(Err(AdmissionError::Missing(hash))))) if Some(hash) == published => {
                 Err(Failure::MissingRecipe(hash.0.to_vec()))
             }
@@ -138,7 +135,6 @@ pub(super) fn work(
             },
             Err(why) => return fail(why),
         };
-        // Both pinned and open child admissions carry the class's executor approval.
         if (hub.is_some() || approvals.room.is_some())
             && summary
                 .bindings

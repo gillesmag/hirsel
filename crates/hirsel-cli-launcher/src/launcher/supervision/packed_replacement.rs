@@ -2,9 +2,6 @@ use super::{Child, ChildSupervisor, HostCommand, Image, Launch, Mode, Order, Rel
 use crate::launcher::pack_host::Stage;
 
 impl ChildSupervisor {
-    /// Order the step `command` names from the pack host: for Stage, the
-    /// registration of `image` on the child's Execution; for Published, its
-    /// publication. The command reaches the child when the host reports the step.
     pub(in crate::launcher) fn relay_packed(
         &mut self,
         child: &Child,
@@ -69,9 +66,6 @@ impl ChildSupervisor {
     }
 }
 
-/// The launch that replaces the Place `head` launched cold with the release of
-/// `image`, which the host session's Stage `command` named: the same child,
-/// Store and serving record, under the Stage's activation.
 fn cold_launch(head: &Launch, activation: u64, generation: [u8; 32], image: &Image) -> Launch {
     let mut launch = head.clone();
     launch.generation = generation;

@@ -1,6 +1,3 @@
-//! The `places` harness provider of `hirsel dev` and `hirsel test` (launch.md "Launcher
-//! services"): the installed `places_harness` helper, which keeps one session's classes
-//! and children in the platform host's own catalog code, and one connection to it per run.
 use std::{
     io::{self, BufRead as _, BufReader, Write as _},
     os::{
@@ -18,7 +15,6 @@ pub struct Harness {
 }
 
 impl Harness {
-    /// Start `helper` in a fresh directory and wait until it listens.
     pub fn start(helper: &Path, key: &[u8], body: &[u8], open_params: &[u64]) -> io::Result<Self> {
         let seed_grant = nonce()?;
         let dir = std::env::temp_dir().join(format!(
@@ -89,10 +85,8 @@ impl Harness {
         Ok(harness)
     }
 
-    /// A new `places` stream, one run's connection to the harness.
     pub fn stream(&self, seed: bool) -> io::Result<UnixStream> {
         let mut stream = UnixStream::connect(self.dir.join("places.sock"))?;
-        // The host writes the image's grant before handing the stream to its execution.
         stream.write_all(&[u8::from(seed)])?;
         if seed {
             stream.write_all(&self.seed_grant)?;
@@ -100,8 +94,6 @@ impl Harness {
         Ok(stream)
     }
 
-    /// Give `command`'s run its own `places` stream at the lowest free descriptor not
-    /// below `floor`, which the caller keeps above every descriptor it moves into place.
     pub fn connect(&self, command: &mut Command, floor: RawFd, seed: bool) -> io::Result<()> {
         let stream = self.stream(seed)?;
         // SAFETY: fcntl duplicates an open descriptor this function owns.

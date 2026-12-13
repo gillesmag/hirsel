@@ -1,4 +1,3 @@
-//! The client owns output publication, including when the compiler is resident.
 use hirsel_cli_args::ReplayExport;
 use hirsel_core_ids::replay_output::CAPTURE_ENV;
 use rustix::fs::{self, AtFlags, Dir, Mode as Permissions, OFlags, RenameFlags};
@@ -29,8 +28,6 @@ fn open_dir(parent: &File, name: &str) -> io::Result<File> {
     .into())
 }
 
-/// Keep the rename source inside a private directory. All operations after
-/// opening the parent use descriptors, even if an ancestor is renamed.
 struct Stage {
     parent: File,
     name: String,
@@ -62,8 +59,6 @@ impl Stage {
 
 impl Drop for Stage {
     fn drop(&mut self) {
-        // Only remove the empty staging shell. Captured files are cleaned up
-        // relative to their own descriptor before reaching this point.
         let named = fs::statat(&self.parent, self.name.as_str(), AtFlags::SYMLINK_NOFOLLOW);
         if let (Ok(actual), Ok(named)) = (self.private.metadata(), named)
             && actual.dev() == named.st_dev as u64
@@ -113,7 +108,6 @@ pub(crate) fn execute_with(
     fs::mkdirat(&stage.private, FILES, Permissions::RWXU)?;
     let files = open_dir(&stage.private, FILES)?;
     let result = (|| -> io::Result<_> {
-        // The tape supplies replayed stdin deliveries. Only the exporter uses fd 0.
         command
             .env(CAPTURE_ENV, export.limits.request())
             .stdin(Stdio::from(files.try_clone()?));
@@ -121,8 +115,6 @@ pub(crate) fn execute_with(
         if status.success() {
             fs::unlinkat(&files, "complete-v1", AtFlags::empty()).map_err(|error|
                 io::Error::other(format!("replay sealed but output export is incomplete or unsupported by this image: {error}")))?;
-            // Invariant D across descriptors: sync each output and the
-            // directory, rename without replacing, then sync the parent.
             for entry in Dir::read_from(&files)? {
                 let entry = entry?;
                 // A filesystem that leaves `d_type` unknown answers through `fstatat`.
@@ -159,8 +151,6 @@ pub(crate) fn execute_with(
         }
         Ok(status)
     })();
-    // A successful rename transferred ownership to the caller. Otherwise clean
-    // precisely the flat directory created for this replay.
     if !result.as_ref().is_ok_and(ExitStatus::success) {
         for entry in Dir::read_from(&files)? {
             let entry = entry?;

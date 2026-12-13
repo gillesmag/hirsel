@@ -1,4 +1,3 @@
-//! Offline telemetry capture over the same sink the launcher gives a Place.
 use hirsel_cli_args::ReplayExport;
 use hirsel_core_ids::{
     hex,
@@ -33,8 +32,6 @@ fn invalid(detail: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, format!("telemetry: {detail}"))
 }
 
-/// The same inherited descriptor and startup check as a serving process.
-/// The parent keeps `source` open across `spawn` and its slot is distinct.
 fn inherit(command: &mut Command, source: Arc<AtomicI32>) {
     command.env(
         TELEMETRY_SINK_ENV,
@@ -62,7 +59,6 @@ pub fn attach(command: &mut Command, fd: BorrowedFd<'_>) -> io::Result<OwnedFd> 
     Ok(fd)
 }
 
-/// Timing from the original run. Reused ids are ambiguous after ring loss.
 type Times = HashMap<u64, Option<(Option<u64>, u64)>>;
 
 fn original(tape: &Path) -> io::Result<Times> {
@@ -231,9 +227,6 @@ fn collect(mapping: &Mapping, times: &Times) -> io::Result<Result<Vec<Value>, Sh
     Ok(Ok(captured.into_iter().map(|(_, record)| record).collect()))
 }
 
-/// Start with a small ring. Re-execute with more space only when a sink or
-/// span table ran out of room. A failed trial publishes neither telemetry nor
-/// recorded outputs.
 pub fn execute(
     command: &mut Command,
     tape: &Path,

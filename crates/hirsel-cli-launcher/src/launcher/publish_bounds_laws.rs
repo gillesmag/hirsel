@@ -1,7 +1,3 @@
-//! Bounded Source publish and PACK-7 assembly laws (docs/spec/launch.md "Open classes",
-//! "Bounds", PACK-7): CPU (`RLIMIT_CPU`), memory (`hirsel_guard` / `HIRSEL_MEMORY_LIMIT`),
-//! wall-clock process-group kill (no surviving grandchild), and typed PACK-7 refusal naming
-//! the offending import row.
 use super::super::Launcher;
 use super::super::admit::Tree;
 use super::super::laws::{Rig, attempt, group};
@@ -79,9 +75,6 @@ fn run_source_admit(
     seen
 }
 
-/// Bug law (O3, launch.md "Open classes", "Bounds"): a Source build child or law-gate child
-/// that spins is stopped by `RLIMIT_CPU` and answers with the typed CPU limit naming the
-/// child, never a bare signal or untyped failure.
 #[test]
 fn open_publish_cpu_limit_stops_spinning_child() {
     let limits = PublishLimits {
@@ -146,9 +139,6 @@ fn open_publish_cpu_limit_stops_spinning_child() {
     );
 }
 
-/// Bug law (O3, launch.md "Open classes", "Bounds"): a Source build child or law-gate child
-/// that allocates past `PublishLimits.memory_bytes` is stopped by `hirsel_guard`
-/// (`HIRSEL_MEMORY_LIMIT`) and answers with the typed memory limit naming the child and bound.
 #[test]
 fn open_publish_memory_guard_stops_unbounded_allocation() {
     let dir = tempfile::tempdir().unwrap();
@@ -254,9 +244,6 @@ fn open_publish_memory_guard_stops_unbounded_allocation() {
     );
 }
 
-/// Bug law (O3, launch.md "Open classes", "Bounds"): a Source build child or law-gate child
-/// that sleeps past `PublishLimits.wall_ms` has its entire process group killed (no grandchild
-/// survives, checked by PID) and answers with the typed wall-clock limit naming the child.
 #[test]
 fn open_publish_wall_limit_kills_whole_process_group() {
     let dir = tempfile::tempdir().unwrap();
@@ -356,10 +343,6 @@ fn open_publish_wall_limit_kills_whole_process_group() {
     check_killed(&gate_marker);
 }
 
-/// Bug law (O3, launch.md "Open classes", "Bounds"): when `hirsel test --json` catches a
-/// `@test` child stopped by `hirsel_guard` (`EXIT_STATUS`) or `RLIMIT_CPU` (`SIGXCPU`),
-/// `gate::gate` surfaces typed `Failure::Limited(PublishChild::Gate, ...)` instead of
-/// `Verdict::Red`.
 #[test]
 fn open_publish_gate_reports_test_child_limits_as_typed() {
     use super::super::admit::gate::gate;
@@ -499,9 +482,6 @@ fn bound_launcher(
     (launcher, session)
 }
 
-/// Bug law (O3, launch.md "Open classes", PACK-7): assembling a packed Place whose import
-/// table reaches a runtime row outside the serving pool's PACK-7 mask is refused with a
-/// typed `Failure::Pack7` naming that import row, and persists no assembly record.
 #[test]
 fn open_publish_assembly_refuses_pack7_violation() {
     use hirsel_pkg::package_content::{Id, toolchain_supply};
@@ -586,8 +566,6 @@ fn open_publish_assembly_refuses_pack7_violation() {
     )
     .unwrap();
     let state = super::super::private_dir(root.join("state")).unwrap();
-    // The operator approves the fixture's toolchain closure before the tree is submitted.
-    // Resolve the lock offline against the same package store the launcher will use.
     let (_, supplied) = toolchain_supply(
         ["runner", "store"]
             .into_iter()
@@ -662,10 +640,6 @@ fn open_publish_assembly_refuses_pack7_violation() {
     }
 }
 
-/// Bug law (PACK-7, launch.md "Fixed classes"): the deploy CLI audits a `Pinned` class
-/// template with the host's own PACK-7 rule before anything is submitted. A template whose
-/// packed import table reaches a runtime row outside the serving pool's mask is refused
-/// with the host's diagnostic naming the row; the same template without that reach plans.
 #[test]
 fn offline_plan_refuses_pinned_template_violating_pack7() {
     let dir = tempfile::tempdir().unwrap();
@@ -782,8 +756,6 @@ fn offline_plan_refuses_pinned_template_violating_pack7() {
     assert!(planned.status.success(), "{planned:?}");
 }
 
-/// A packed fleet-journal Place builds ONLY its packed module (zero standalone ELF).
-/// Cold assembly starts from the published recipe, with the production 2 GiB guard.
 #[test]
 fn cold_fleet_place_assembles_under_two_gib() {
     use hirsel_core_driver::native::recipe_build::parse_root;
@@ -861,8 +833,6 @@ fn cold_fleet_place_assembles_under_two_gib() {
     );
     let root = parse_root(std::str::from_utf8(&built.stdout).unwrap().trim()).unwrap();
     let (_launcher, mut session) = bound_launcher(command(), &state);
-    // Cold single-threaded (`HIRSEL_JOBS=1`) assembly builds both the packed module and standalone
-    // image under the 2 GiB guard; give checked-profile RE runs headroom above the 240s default.
     session
         .set_read_timeout(Some(Duration::from_secs(480)))
         .unwrap();

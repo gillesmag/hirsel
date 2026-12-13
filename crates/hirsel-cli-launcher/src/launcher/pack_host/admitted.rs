@@ -17,8 +17,6 @@ struct AdmittedKey {
     decoded_bytes: u64,
 }
 
-/// Keep checked launch and descriptor facts per admitted release without retaining the
-/// verified Core closure or pinning native code while the Place is idle.
 pub(super) struct AdmittedPacked {
     pub(super) plan: LaunchPlan,
     pub(super) recipe: hirsel_mod::ServingRecipe,
@@ -68,9 +66,6 @@ impl AdmittedCache {
     }
 }
 
-/// Whether two launch plans give an Execution the same grant table and `places`
-/// stream. The root limit, Place allowance and target are not grants: a
-/// replacement registers under its own.
 pub(super) fn same_grants(head: &LaunchPlan, next: &LaunchPlan) -> bool {
     let LaunchPlan {
         parameters,
@@ -152,19 +147,16 @@ mod tests {
                     .root
             };
 
-        // First loads for A and B populate the cache.
         assert_eq!(fetch(&mut cache, &mut loads, root_a, 1024), root_a.hash);
         assert_eq!(fetch(&mut cache, &mut loads, root_b, 1024), root_b.hash);
         assert_eq!(loads, 2);
 
-        // Alternating between A and B must hit the cache with zero thrashing.
         for _ in 0..5 {
             assert_eq!(fetch(&mut cache, &mut loads, root_a, 1024), root_a.hash);
             assert_eq!(fetch(&mut cache, &mut loads, root_b, 1024), root_b.hash);
         }
         assert_eq!(loads, 2);
 
-        // Distinct decoded_bytes or root.len must NOT falsely hit a cached entry.
         assert_eq!(fetch(&mut cache, &mut loads, root_a, 512), root_a.hash);
         assert_eq!(loads, 3);
         let root_a_other_len = ObjectRef {
@@ -177,7 +169,6 @@ mod tests {
         );
         assert_eq!(loads, 4);
 
-        // Failed loads must not evict or poison existing entries.
         let err = cache.get_or_load_with(code, root_a, 1, || Err("over decode bound".into()));
         assert!(err.is_err());
         assert_eq!(fetch(&mut cache, &mut loads, root_a, 1024), root_a.hash);

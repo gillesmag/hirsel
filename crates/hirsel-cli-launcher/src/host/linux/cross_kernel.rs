@@ -1,6 +1,3 @@
-//! Private host entry points. No launch setting enables these operations.
-//! The caller owns exclusive group custody, traffic isolation, a protected
-//! transfer directory and Store selection under its recovery lock.
 #![cfg(target_os = "linux")]
 use super::*;
 use hirsel_core_net::external_wire::{
@@ -27,7 +24,6 @@ pub(in crate::launcher) struct Policy {
 struct Row {
     kernel: Facts,
     state_digest: Digest,
-    // Use the canonical V1 representation, including origin and abandoned.
     item: Vec<u8>,
 }
 
@@ -224,8 +220,6 @@ impl Record {
     }
 }
 
-/// A dedicated supervisor pairs both endpoints and pins the same assignment
-/// for the helper. Pairing never exposes the control channel to a child.
 pub(in crate::launcher) trait Supervisor {
     fn available(&mut self, policy: &Policy) -> io::Result<()>;
     fn pair(&mut self, job: Assignment) -> io::Result<(UnixStream, Peer)>;
@@ -414,7 +408,6 @@ impl<'a> Recovery<'a> {
             require(record.manifest.id == id)?;
             let end = record.validate(self, launch, broker.limits)?;
             supervisor.available(self.policy)?;
-            // Admission errors above leave the single-use manifest untouched.
             durable_publish_new(&self.root.join("held"), &self.root.join("spent"))?;
             Ok((lock, record, end))
         })();

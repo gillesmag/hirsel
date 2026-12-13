@@ -1,5 +1,3 @@
-//! Authenticated transport of the complete operator tape. The final short
-//! chunk (possibly empty) authenticates EOF, including at a chunk boundary.
 use hirsel_core_ids::ContentHash;
 use ring::{aead, hkdf, rand};
 use std::fs::File;

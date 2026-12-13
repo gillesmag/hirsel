@@ -1,5 +1,3 @@
-//! NET-21. Only this broker can release an escrow. Reading EOF on a child
-//! channel is never evidence that its process or descendants have exited.
 use super::session::{
     CleanupFailure, Group, HandoverDecision, HandoverRefusal as Refused, Launch, Mode,
 };
@@ -20,7 +18,6 @@ pub(super) enum Outcome {
     Decided(HandoverDecision, Cleanup),
 }
 
-/// A successful reap still needs the supervisor's combined exit report.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Cleanup {
     Pending,
@@ -49,7 +46,6 @@ impl From<io::Error> for Refused {
 type Result<T> = std::result::Result<T, Refused>;
 
 pub(super) trait Custody {
-    /// Return only after reap and, for cgroup custody, populated 0.
     fn reap(&mut self, grace: Duration, terminate: bool) -> io::Result<()>;
 }
 

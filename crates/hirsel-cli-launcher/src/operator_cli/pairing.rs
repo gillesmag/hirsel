@@ -1,4 +1,3 @@
-//! Single-use invitations authorize an ML-DSA-65 authenticated operator pairing.
 mod invitation;
 #[cfg(test)]
 mod laws;
@@ -187,7 +186,6 @@ async fn confirm(
     })
 }
 
-// A cancellation can occur after the catalog has begun committing the key.
 struct ClaimReport<'a> {
     slot: &'a [u8; 16],
     peer: std::net::SocketAddr,

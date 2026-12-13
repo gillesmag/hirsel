@@ -1,6 +1,3 @@
-//! Wall-clock phase timestamps for a resident request. Set
-//! `HIRSEL_TRACE_REQUEST_PHASES=1` in the server and client environment to
-//! receive one `hirsel-request-phases` JSON line on the client's stderr.
 use serde::Serialize;
 use std::cell::RefCell;
 use std::io::{self, Write};
@@ -67,7 +64,6 @@ impl Drop for CodeReads {
     }
 }
 
-/// Flush before a one-shot compiler exits or a resident compiler answers.
 pub fn finish_code_reads() {
     if let Some(reads) = CODE_READS.with_borrow_mut(Option::take) {
         let reads = reads
@@ -85,10 +81,8 @@ pub fn finish_code_reads() {
 struct Trace {
     pid: u32,
     request: u64,
-    /// Add this to an event's offset to compare timestamps across processes.
     start_ns: u64,
     events: Vec<Event>,
-    /// Work counts the request recorded, such as objects reused or encoded.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     work: std::collections::BTreeMap<&'static str, u64>,
 }
@@ -153,7 +147,6 @@ fn record(phase: &'static str, boundary: Boundary) -> bool {
     })
 }
 
-/// Add `n` to the active request's `work` count `name`.
 pub fn count(name: &'static str, n: u64) {
     ACTIVE.with_borrow_mut(|active| {
         if let Some(trace) = active {
@@ -162,7 +155,6 @@ pub fn count(name: &'static str, n: u64) {
     });
 }
 
-/// The active request's `work` count `name`.
 pub fn work(name: &str) -> u64 {
     ACTIVE
         .with_borrow(|active| {

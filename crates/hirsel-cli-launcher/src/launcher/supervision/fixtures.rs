@@ -1,4 +1,3 @@
-//! Test views of the child supervisor's state.
 use super::{Child, ChildSupervisor, cgroup};
 
 impl ChildSupervisor {
@@ -10,7 +9,6 @@ impl ChildSupervisor {
         self.pending.get_mut(child).unwrap().prepared.cgroup = Some(group);
     }
 
-    /// The supervisor's process id, while it runs.
     pub(in crate::launcher) fn control_pid(&self) -> Option<libc::pid_t> {
         self.control.pid()
     }

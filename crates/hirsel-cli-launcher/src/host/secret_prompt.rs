@@ -4,7 +4,6 @@ use std::io;
 #[cfg(target_os = "linux")]
 pub fn read(_: usize) -> io::Result<PrivateBytes> {
     use std::process::{Command, Stdio};
-    // The caller selected terminal input. No cache key is supplied.
     #[expect(
         clippy::disallowed_methods,
         reason = "a fixed system tool, run in the operator's own session"

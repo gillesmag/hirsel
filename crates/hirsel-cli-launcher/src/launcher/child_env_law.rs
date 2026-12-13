@@ -1,12 +1,9 @@
-//! VS-03: a child's environment is built from its kind's allowlist, so a name the
-//! launcher's environment holds and no list names (a secret added tomorrow) never reaches it.
 use super::*;
 use std::collections::BTreeSet;
 
 const LAW: &str = "launcher::laws::child_env_law::children_inherit_only_their_allowlist";
 const ROLE: &str = "HIRSEL_LAW_CHILD_ENV_ROLE";
 
-/// Secret-bearing names no denylist ever named (deep audit VS-03).
 const SECRETS: [&str; 7] = [
     "HIRSEL_SIGNING_KEY",
     "HIRSEL_OWNER_KEY",
@@ -16,8 +13,6 @@ const SECRETS: [&str; 7] = [
     "HIRSEL_ARCHIVE_SECRET",
     "HIRSEL_DEPOT_TOKEN",
 ];
-/// The names each kind may inherit (launch.md "Child environments"). An application that
-/// binds its grants also gets its own XDG bases.
 const XDG: [&str; 4] = [
     "XDG_CONFIG_HOME",
     "XDG_CACHE_HOME",
@@ -25,9 +20,7 @@ const XDG: [&str; 4] = [
     "XDG_STATE_HOME",
 ];
 const HELPER: [&str; 3] = ["HIRSEL_NETWORK_SETTINGS", "HIRSEL_UNTIED", "TMPDIR"];
-/// The memory limit the law starts its pack host under.
 const PACK_HOST_LIMIT: u64 = 6 << 30;
-/// Describe and preview, which bind no live grant, run nothing on the host.
 const INSPECTION: [&str; 2] = ["HIRSEL_NETWORK_SETTINGS", "HIRSEL_UNTIED"];
 const COMPILER: [&str; 11] = [
     "HOME",
@@ -43,11 +36,8 @@ const COMPILER: [&str; 11] = [
     "TMPDIR",
 ];
 
-/// Prefixes no `Env` grant reads, even `*` (launch.md "Child environments").
 const RESERVED: [&str; 4] = ["HIRSEL_", "LISTEN_", "LD_", "DYLD_"];
 
-/// Writes the names of the shell's environment, one per line, sorted, less the `PWD` the
-/// shell sets itself.
 const NAMES: &str = "env -0 | sed -z 's/=.*//' | tr '\\0' '\\n' | grep -vx PWD | sort";
 
 fn names(bytes: &[u8]) -> BTreeSet<String> {
@@ -58,7 +48,6 @@ fn names(bytes: &[u8]) -> BTreeSet<String> {
         .collect()
 }
 
-/// Removes the `names` and `bases` an earlier child wrote in `dir`.
 fn fresh_reports(dir: &Path) {
     for report in ["names", "bases"] {
         match fs::remove_file(dir.join(report)) {
@@ -75,7 +64,6 @@ fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
     path
 }
 
-/// What `kind`'s list leaves of this process's environment.
 fn inherited(list: &[&str]) -> BTreeSet<String> {
     std::env::vars_os()
         .filter_map(|(name, _)| name.into_string().ok())
@@ -83,8 +71,6 @@ fn inherited(list: &[&str]) -> BTreeSet<String> {
         .collect()
 }
 
-/// The names of `seen` this process's environment holds: what a child's start sets for
-/// it is its own, not inherited.
 fn launchers(mut seen: BTreeSet<String>) -> BTreeSet<String> {
     let ours: BTreeSet<String> = std::env::vars_os()
         .filter_map(|(name, _)| name.into_string().ok())
@@ -93,7 +79,6 @@ fn launchers(mut seen: BTreeSet<String>) -> BTreeSet<String> {
     seen
 }
 
-/// Fails naming only the unexpected and missing names, never a value.
 fn check(kind: &str, seen: BTreeSet<String>, wanted: BTreeSet<String>) {
     let extra: Vec<_> = seen.difference(&wanted).collect();
     let missing: Vec<_> = wanted.difference(&seen).collect();
@@ -103,8 +88,6 @@ fn check(kind: &str, seen: BTreeSet<String>, wanted: BTreeSet<String>) {
     );
 }
 
-/// Script images, of which image 1's recipe grants `Env=GRANTED_*,HIRSEL_*` and image 2's
-/// grants `Env=*`.
 struct Granted(Scripts);
 
 impl Images for Granted {
@@ -132,8 +115,6 @@ impl Images for Granted {
     }
 }
 
-/// An application's `.xdg`, or a base under it, that is a link refuses the start and makes
-/// nothing where it points: an `xdg-*` grant never resolves outside the working directory.
 #[test]
 fn a_linked_xdg_base_refuses() {
     for linked in [".xdg", ".xdg/state"] {
@@ -185,9 +166,6 @@ fn ingress_worker_cap_is_a_dev_default() {
 #[test]
 fn children_inherit_only_their_allowlist() {
     if std::env::var_os(ROLE).is_none() {
-        // The launcher is a fresh process whose environment holds the secrets, a random
-        // unlisted name, a random name under each reserved prefix, a name its `Env` grant
-        // covers, and its own XDG bases (the credentials directory of an installed host).
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -209,7 +187,6 @@ fn children_inherit_only_their_allowlist() {
         for prefix in RESERVED {
             law.env(format!("{prefix}{tag}"), "secret");
         }
-        // The activation names a socket-activated launcher holds.
         law.env("LISTEN_FDS", "1")
             .env("LISTEN_PID", "1")
             .env("LISTEN_FDNAMES", "operator");
@@ -227,10 +204,6 @@ fn children_inherit_only_their_allowlist() {
     let dir = tempfile::tempdir().unwrap();
     let work = dir.path();
 
-    // An application image without an `Env` grant, one granting `GRANTED_*` and `HIRSEL_*`,
-    // and one granting `*`. Install binds the grants; Describe binds none. Each image that
-    // binds its grants reports its XDG bases too, which are its own and never the
-    // launcher's.
     let report = format!(
         "{NAMES} > \"$PWD/names\"; \
          printf '%s\\n' \"$XDG_CONFIG_HOME\" \"$XDG_CACHE_HOME\" \"$XDG_DATA_HOME\" \
@@ -248,7 +221,6 @@ fn children_inherit_only_their_allowlist() {
     install.extend(XDG.map(str::to_owned));
     let mut granted_install = install.clone();
     granted_install.insert(granted);
-    // `*` covers every name of the launcher's but the reserved ones.
     let mut everything = install.clone();
     everything.extend(
         std::env::vars_os()
@@ -296,15 +268,11 @@ fn children_inherit_only_their_allowlist() {
             Mode::Preview(a, _) => (role(Role::Preview(a)), false),
             _ => (role(Role::Describe(attempt(4))), false),
         };
-        // Every child of group `g` that binds its grants runs in its group directory; a
-        // describe or preview of a group with no Place runs in the launch's scratch.
         let workdir = if binds {
             state.join("groups/g")
         } else {
             rig.launcher.scratch_of(&group())
         };
-        // The binding children share one group directory, so a case reads only what its own
-        // child wrote there.
         fresh_reports(&workdir);
         rig.ask(launch(image, mode));
         rig.until(|e| ended(e, &child));
@@ -312,7 +280,6 @@ fn children_inherit_only_their_allowlist() {
         check(&format!("application {n}"), seen, wanted);
         if binds {
             let bases = String::from_utf8(fs::read(workdir.join("bases")).unwrap()).unwrap();
-            // A Place backed by a local Store keeps its XDG bases outside the Store.
             let scratch = rig.launcher.scratch_of(&group());
             let own = ["config", "cache", "data", "state"]
                 .map(|dir| format!("{}/.xdg/{dir}", scratch.display()));
@@ -324,7 +291,6 @@ fn children_inherit_only_their_allowlist() {
         }
     }
 
-    // The Store control helper.
     let control_dir = state.join("groups/g");
     fs::create_dir_all(&control_dir).unwrap();
     fresh_reports(&control_dir);
@@ -370,7 +336,6 @@ fn children_inherit_only_their_allowlist() {
     );
     check("store control", store_control_seen, inherited(&HELPER));
 
-    // The CLI's describe child of an application image.
     let described = crate::describe::preview_child(
         &script(work, "described", NAMES),
         1 << 16,
@@ -380,7 +345,6 @@ fn children_inherit_only_their_allowlist() {
     .unwrap();
     check("describe", names(&described), inherited(&INSPECTION));
 
-    // A Store helper.
     let directory = fs::File::open(work).unwrap();
     let helper = crate::operator_cli::store_process::command_for(
         &script(work, "helper", NAMES),
@@ -393,7 +357,6 @@ fn children_inherit_only_their_allowlist() {
     assert!(helper.status.success());
     check("store helper", names(&helper.stdout), inherited(&HELPER));
 
-    // Every helper the launcher starts, each through its own start's command.
     let helpers: [(&str, fn(&Path) -> std::process::Command); 7] = [
         ("pack host", |p| {
             super::super::supervision::packed::command(
@@ -423,8 +386,6 @@ fn children_inherit_only_their_allowlist() {
     ];
     for (n, (kind, command)) in helpers.into_iter().enumerate() {
         let mut started = command(&script(work, &format!("helper-{n}"), NAMES));
-        // Only the pack host starts under a memory limit of its own (launch.md "Serving
-        // executor"); every other helper keeps the default its guard sets.
         let limit = started
             .get_envs()
             .find(|(name, _)| *name == "HIRSEL_MEMORY_LIMIT")
@@ -449,17 +410,12 @@ fn children_inherit_only_their_allowlist() {
         let ran = started.output().unwrap();
         assert!(ran.status.success(), "{kind}: {}", ran.status);
         let mut seen = launchers(names(&ran.stdout));
-        // The pack host's start sets its limit itself (checked above), never the launcher's.
         if limit.is_some() {
             seen.remove("HIRSEL_MEMORY_LIMIT");
         }
         check(kind, seen, inherited(&HELPER));
     }
 
-    // The Fleet controller of a launcher whose `fleet.bucket.*` settings name a bucket: a
-    // helper's names, so no `HIRSEL_*` name but the runtime's `HIRSEL_NETWORK_SETTINGS`.
-    // Its bucket and credential are bucket rights, and its Route 53 steering key pair is a
-    // credential right beside them; no argument holds an access key or a secret key.
     const STEER_KEY_ID: &str = "AKIASTEERTEST";
     const STEER_SECRET: &str = "steering-route53-secret";
     let state = work.join("controller-state");
@@ -562,7 +518,6 @@ fn children_inherit_only_their_allowlist() {
         )
     );
 
-    // The compiler building submitted source.
     let built = (crate::launcher::admit::compiler_at(script(work, "compiler", NAMES)))(&[])
         .unwrap()
         .output()
@@ -574,9 +529,6 @@ fn children_inherit_only_their_allowlist() {
 const RESERVED_LAW: &str =
     "launcher::laws::child_env_law::reserved_env_overrides_or_clears_the_invokers_value";
 
-/// APP-4: an absent optional link clears its reserved name even when the invoker's shell
-/// holds one, a supplied link replaces the shell's value, the arguments are untouched, and
-/// a name outside the `Env` grant or one the launcher owns refuses before any start.
 #[test]
 fn reserved_env_overrides_or_clears_the_invokers_value() {
     use hirsel_core_net::{EnvPatterns, ReservedEnv, ReservedEnvRefusal};

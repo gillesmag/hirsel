@@ -1,5 +1,3 @@
-//! OLD and NEW have independent descriptor tables, socket registries and grants.
-//! Only the launcher has the peer ends of both private broker streams.
 use super::*;
 use hirsel_core_ids::launch::HANDOVER_FD;
 use hirsel_core_net::{GrantRule, tcp_options::*};
@@ -239,7 +237,6 @@ fn successor(role: &str, mut control: UnixStream, wire: UnixStream) {
     assert_eq!(id, ID);
     assert_eq!(entries.len(), 2);
     if let Some(stream) = lose_activation {
-        // The prepared frame can leave, but activation cannot be delivered.
         stream.shutdown(Shutdown::Read).unwrap();
         assert!(c.prepared(id, limit()).is_err());
         return;

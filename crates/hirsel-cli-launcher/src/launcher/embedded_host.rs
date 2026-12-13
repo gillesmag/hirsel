@@ -1,4 +1,3 @@
-//! The native platform host packed into the release compiler's executable.
 use object::{Object as _, ObjectSection as _, read::ReadCache};
 use std::io;
 use std::path::PathBuf;

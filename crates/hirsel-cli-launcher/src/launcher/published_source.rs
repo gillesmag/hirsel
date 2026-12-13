@@ -1,6 +1,3 @@
-//! A Hub's Published source (launch.md "Published source"): the sealed package view its
-//! build and law gate read, and the compiler's receipt for every lock pin. A pin is read
-//! from the launcher's package store when held by the class or approved by its registration.
 use super::super::session::{Approvals, Failure};
 use super::{Admission, HubSource, Tree, open_publish::Hub};
 use hirsel_core_driver::code_store::{
@@ -20,16 +17,12 @@ use std::process::Command;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
-/// The package store a publish's build and law gate read: an operator group's tree reads
-/// the launcher's shared store `STATE/packages`, a Hub's only its sealed view.
 pub(super) enum View {
     Shared(PathBuf),
-    /// A Hub's image limit and its sealed view.
     Sealed(u64, Sealed),
 }
 
 impl View {
-    /// A Hub (`image_bytes`) seals its view in `scratch` before anything compiles.
     pub(super) fn open(
         hub: Option<&HubSource>,
         tree: &Tree,
@@ -54,14 +47,12 @@ impl View {
         }
     }
 
-    /// Ask the compiler for its receipt, beside the public body it checks it against.
     pub(super) fn receipt(&self, command: &mut Command) {
         if let Self::Sealed(_, sealed) = self {
             command.env(PUBLISH_EVIDENCE, &sealed.receipt);
         }
     }
 
-    /// A Hub's admission, holding the checked receipt of the build that printed `recipe`.
     pub(super) fn hub<'a>(
         &self,
         recipe: ContentHash,
@@ -83,7 +74,6 @@ impl View {
     }
 }
 
-/// The admission's own package store and receipt directory, inside its publish scratch.
 pub(super) struct Sealed {
     packages: PathBuf,
     receipt: PathBuf,
@@ -92,8 +82,6 @@ pub(super) struct Sealed {
     supplied: BTreeSet<(String, Root)>,
 }
 
-/// The public `places.publish` body `tree` was decoded from: package, grants, then each
-/// path and its content, every count and length a u64le.
 fn body(tree: &Tree) -> Vec<u8> {
     fn field(out: &mut Vec<u8>, data: &[u8]) {
         out.extend((data.len() as u64).to_le_bytes());
@@ -113,9 +101,6 @@ fn body(tree: &Tree) -> Vec<u8> {
     out
 }
 
-/// Fill `scratch/packages` with exactly the pins of `tree`'s root lock that this admission
-/// may read. For each external pin the class must hold a staged library root or approve
-/// the pin. Toolchain rows come from the compiler's installation and members from the tree.
 fn seal(
     tree: &Tree,
     approved: &[[u8; 32]],
@@ -226,9 +211,6 @@ fn reject_child_call(tree: &Tree) -> Result<(), Failure> {
 }
 
 impl Sealed {
-    /// The compiler's receipt for this build, bound to the body and lock the launcher staged,
-    /// the recipe it printed and the toolchain that built it. A `SuppliedPure` row must be a
-    /// pin this view took from the workspace or class-held roots, and every other row an approved root.
     fn evidence(&self, recipe: ContentHash, toolchain: &[u8]) -> Result<RootEvidence, Failure> {
         let invalid = |e: &dyn std::fmt::Display| {
             Failure::Invalid(format!("publish source: the compiler's receipt: {e}"))
@@ -245,8 +227,6 @@ impl Sealed {
         let expected = Inputs {
             tree: Sha256::digest(&self.body).into(),
             lock: Sha256::digest(submission.lock()).into(),
-            // Only the compiler holds the build graphs; the recipe and lock it binds are
-            // checked here.
             graph: evidence.inputs.graph,
             recipe: recipe.0,
             toolchain: Sha256::digest(toolchain).into(),

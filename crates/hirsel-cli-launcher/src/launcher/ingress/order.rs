@@ -1,4 +1,3 @@
-//! Attach records on the launcher's ordered ingress stream.
 pub(in crate::launcher) enum Route<'a> {
     Holder(Option<&'a str>),
     Reader(&'a str),

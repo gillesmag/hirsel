@@ -1,9 +1,3 @@
-//! The group and Place directories a retirement or tenancy drop owes (RUNNER-SPEC §14.5
-//! "Removing a group", step 4; launch.md "Group directories"). The host asks for each by
-//! its group name or `(place, incarnation)`, from which the launcher derives the directory
-//! beneath `STATE/groups` or `STATE/places`, and asks again at every start until
-//! `StoreDeleted` or `PlaceDropped` answers it, so the launcher keeps no record of its own:
-//! a deletion that fails, or one a lost launcher left half done, is answered with nothing.
 use super::admit;
 use super::group_dir::GroupDirs;
 use super::pipe;
@@ -24,7 +18,6 @@ enum Target {
     Fork(Child, Group, Attempt, u64),
 }
 
-/// The deletions that run, each on its own thread so a large store does not hold the loop.
 pub(super) struct Deletions {
     running: BTreeSet<Target>,
     ended: mpsc::Receiver<(Target, bool)>,
@@ -53,8 +46,6 @@ impl Deletions {
         })
     }
 
-    /// Delete the directory of the retired group `name`. A second ask for a name whose
-    /// deletion runs adds nothing.
     pub(super) fn delete(&mut self, name: String) {
         let target = Target::Group(name.clone());
         if !self.running.insert(target.clone()) {
@@ -66,7 +57,6 @@ impl Deletions {
         let spawned = std::thread::Builder::new()
             .name("store-delete".into())
             .spawn(move || {
-                // A directory already gone is deleted.
                 let gone = groups.remove(&name).is_ok();
                 let _ = sender.send((target, gone));
                 admit::wake(&waker);
@@ -114,8 +104,6 @@ impl Deletions {
         }
     }
 
-    /// Remove the Place tenancy leaf `STATE/places/<place>/<incarnation>` and its parent
-    /// `STATE/places/<place>` when empty. A failed removal is answered with nothing.
     pub(super) fn drop_place(&mut self, place: u64, incarnation: u64) {
         if place == 0 || incarnation == 0 {
             return;
@@ -138,7 +126,6 @@ impl Deletions {
         }
     }
 
-    /// `StoreDeleted` or `PlaceDropped` for each deletion that left nothing at its leaf.
     pub(super) fn ended(&mut self) -> Vec<Event> {
         let mut drained = [0; 64];
         while matches!((&self.wake).read(&mut drained), Ok(n) if n > 0) {}

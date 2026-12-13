@@ -1,9 +1,3 @@
-//! Starting a launcher child on Darwin: `posix_spawn`, never `fork`
-//! (launch.md, "macOS"). The spawn closes every descriptor that no slot names,
-//! starts a new session, defaults every signal and clears the mask; the
-//! working directory is an `fchdir` action. Darwin executes by path only, so
-//! a verified image is executed from a private clone of exactly that file,
-//! which the child also receives as its image slot.
 use std::ffi::{CString, OsString};
 use std::fs::File;
 use std::io;
@@ -17,12 +11,8 @@ use hirsel_core_net::darwin_spawn::{self, Actions, Attributes};
 #[cfg(test)]
 pub(crate) const PENDING_EXEC: bool = false;
 
-/// A started child, pinned by its PID until it is reaped: the launcher is its
-/// parent and reaps it only through `wait_pid`.
 pub struct Spawned {
     pid: libc::pid_t,
-    /// The private directory holding the clone the child executes. It lives
-    /// as long as the child, whose image check reads the running image's path.
     _image: Option<PrivateImage>,
 }
 
@@ -31,8 +21,6 @@ impl Spawned {
         self.pid
     }
 
-    /// Send `signal` to the child; a kill reaches its whole process group,
-    /// which its new session made. A child that has exited is not an error.
     pub fn signal(&self, signal: i32) -> io::Result<()> {
         let target = if signal == libc::SIGKILL {
             -self.pid
@@ -49,7 +37,6 @@ impl Spawned {
         Ok(())
     }
 
-    /// Whether the child has exited, without waiting or reaping it.
     pub fn exited(&self) -> bool {
         // SAFETY: an all-zero siginfo is a valid output record.
         let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
@@ -65,22 +52,17 @@ impl Spawned {
         rc == 0 && info.si_pid == self.pid
     }
 
-    /// The child's exit source for a readiness set: `EVFILT_PROC` on its PID,
-    /// a one-shot registration nothing removes.
     pub(crate) fn exit_source(&self) -> (hirsel_rt_reactor::ready::Child<'_>, Option<RawFd>) {
         (hirsel_rt_reactor::ready::Child::new(self.pid), None)
     }
 }
 
-/// A 0700 directory holding one executable clone, removed with it.
 struct PrivateImage {
     directory: PathBuf,
     path: PathBuf,
 }
 
 impl PrivateImage {
-    /// Clone `image` (an APFS clone where the volume allows, else a copy) into a new
-    /// private directory, and open the clone for the child's image slot.
     fn of(image: RawFd) -> io::Result<(Self, File)> {
         let mut template = std::env::temp_dir()
             .join("hirsel-image-XXXXXX")
@@ -129,22 +111,18 @@ impl Drop for PrivateImage {
     }
 }
 
-/// Result of polling a pending child's exec acknowledgement (Linux only; Darwin
-/// completes synchronously inside `posix_spawn`).
 pub(crate) enum ExecPoll {
     Pending,
     Ready(Spawned),
     Failed(io::Error),
 }
 
-/// Outcome of beginning a child spawn.
 pub(crate) enum StartOutcome {
     Started(Spawned),
     #[allow(dead_code)]
     Pending(PendingSpawn),
 }
 
-/// Uninhabited on Darwin because `posix_spawn` reports exec errors synchronously.
 pub(crate) struct PendingSpawn(std::convert::Infallible);
 
 impl PendingSpawn {
@@ -177,7 +155,6 @@ impl PendingSpawn {
     }
 }
 
-/// Open `path` as a working directory for [`begin`].
 pub(crate) fn open_cwd(path: &Path) -> io::Result<OwnedFd> {
     Ok(hirsel_pkg::package_files::open_directory(path)?.into())
 }
@@ -206,8 +183,6 @@ pub fn start(
         None => prepared.program.clone(),
     };
     let argv = pointers(&prepared.argv);
-    // The child's PID does not exist until the spawn returns, so a serving
-    // child's activation names its parent, the launcher (net.md, "Inherited listener").
     let activation = serving
         .then(|| CString::new(format!("LISTEN_PID={}", std::process::id())))
         .transpose()?;
@@ -257,14 +232,11 @@ fn lower_rlimit(resource: libc::c_int, soft: u64, hard: u64) -> io::Result<()> {
     Ok(())
 }
 
-/// Apply kernel bounds to a Source publish child between `fork` and `exec`:
-/// `RLIMIT_CPU` (soft = `cpu_seconds`, hard = `cpu_seconds + 1`) and zero core dumps.
 pub(crate) fn confine_publish_child(cpu_seconds: u64) -> io::Result<()> {
     lower_rlimit(libc::RLIMIT_CPU, cpu_seconds, cpu_seconds.saturating_add(1))?;
     lower_rlimit(libc::RLIMIT_CORE, 0, 0)
 }
 
-/// Whether child `pid` has exited, without reaping it.
 pub(crate) fn child_exited(pid: libc::pid_t) -> io::Result<bool> {
     // SAFETY: an all-zero siginfo is valid output storage for waitid.
     let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
@@ -284,7 +256,6 @@ pub(crate) fn child_exited(pid: libc::pid_t) -> io::Result<bool> {
     }
 }
 
-/// Open the directory `leaf` beneath `dir`, refusing any link on the way.
 pub(crate) fn open_beneath(
     dir: BorrowedFd<'_>,
     leaf: impl AsRef<std::ffi::OsStr>,

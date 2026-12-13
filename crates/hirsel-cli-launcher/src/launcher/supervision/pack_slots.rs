@@ -1,7 +1,3 @@
-/// `host.places.pack_processes`: one launcher's ledger of pack host processes across every
-/// pool. A pool takes a slot before its map entry and first spawn, keeps it while its host
-/// starts, serves or drains, and gives it back only after the operating system has reaped the
-/// process. A host that cannot be reaped keeps its slot for the launcher's life.
 pub(in crate::launcher) struct PackSlots {
     pub(super) limit: u64,
     held: u64,

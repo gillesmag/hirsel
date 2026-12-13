@@ -1,7 +1,3 @@
-//! The operator's commands (launch.md "Starting the host" and "The operator socket").
-//! Deploy and decisions use the selected login context over Unix or QUIC.
-//! `hirsel tape replay --state` resolves a recording's pin on the host or from its
-//! retained local records.
 use crate::launcher::session::Wire;
 use crate::operator::{self, Answer, Ask, Class};
 use hirsel_cli_args::{CompilerOption, HostOption, LauncherOption, ReplayExport, Request};
@@ -46,7 +42,6 @@ pub(crate) use wait::Observer;
 
 type Error = Box<dyn std::error::Error>;
 
-/// How long replay waits for a running host's pin answer.
 const PIN_WAIT: Duration = Duration::from_secs(5);
 
 pub fn installed(name: &str) -> Result<PathBuf, Error> {
@@ -56,8 +51,6 @@ pub fn installed(name: &str) -> Result<PathBuf, Error> {
     Ok(installation.libexec(name))
 }
 
-/// Run the launcher in the foreground with this installation's platform host
-/// (launch.md "Starting the host").
 pub fn host(
     compiler: hirsel_core_ids::CompilerIdentity,
     invocation: Request<HostOption>,
@@ -135,15 +128,12 @@ fn class_name(class: Class) -> &'static str {
     hirsel_envelope::RefusalCode::from(class).as_str()
 }
 
-/// Where a recording's pin stands.
 enum Pin {
     Found(ContentHash),
     Gone,
-    /// The host holds its state but did not answer; the same replay may succeed later.
     Unavailable(String),
 }
 
-/// Ask the running host, or with none, read the catalog offline under both locks.
 pub(crate) fn recording_assembly(state: &Path, id: [u8; 16]) -> Result<ContentHash, Error> {
     match resolve_pin(state, id)? {
         Pin::Found(assembly) => Ok(assembly),
@@ -193,8 +183,6 @@ fn resolve_pin(state: &Path, id: [u8; 16]) -> Result<Pin, Error> {
             ) => {}
         Err(error) => return Err(error.into()),
     }
-    // No host listens. Hold the launcher lock, so none starts, and the catalog's LOCK, so no
-    // writer runs, while the reader replays the journal (STORE-SPEC §11.19).
     let held = |path: PathBuf| -> Result<Option<std::fs::File>, Error> {
         let file = std::fs::File::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         match file.try_lock() {
@@ -273,7 +261,6 @@ impl Replay {
     }
 }
 
-/// Run a recording's retained image, or replay one unit's stream alone.
 pub fn replay(invocation: Request<CompilerOption>) -> Result<i32, Error> {
     use hirsel_cli_output::{Envelope, Failure};
     use serde_json::json;

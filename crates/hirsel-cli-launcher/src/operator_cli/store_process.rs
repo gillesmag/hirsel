@@ -1,6 +1,3 @@
-//! Starting an installed Store helper: its pre-opened directories in the
-//! inherited slots, and the launcher services its launch section declares,
-//! as `hirsel run` gives them (launch.md "Launcher services").
 use crate::sealed_store::{
     STORE_BACKUP_CHECKPOINT, STORE_BACKUP_CHECKPOINT_LEN, STORE_BACKUP_OPENER_LEN, Vault,
     refused_detail, store_backup_opener_name,
@@ -31,46 +28,34 @@ pub fn command(
     )?)
 }
 
-/// `source` and `destination` in the first two inherited slots.
 pub(crate) fn command_for(helper: &Path, source: &File, destination: &File) -> io::Result<Command> {
     with_descriptors(helper, [source, destination])
 }
 
-/// The Store desk's Directory source: `source`, opened read-only, in the first inherited slot,
-/// which the helper's grant names ReadOnlyDir.
 pub(crate) fn desk_command(source: &File) -> Result<Command, Box<dyn std::error::Error>> {
     Ok(desk_command_for(&super::installed("store_desk")?, source)?)
 }
 
-/// Run the named helper with `source` in its first inherited directory slot.
-/// The helper's launch section declares that slot read-only.
 pub fn desk_command_for(helper: &Path, source: &File) -> io::Result<Command> {
     with_descriptors(helper, [source])
 }
 
-/// `store` in the first inherited slot.
 pub(crate) fn retain_command(helper: &Path, store: &File) -> io::Result<Command> {
     with_descriptors(helper, [store])
 }
 
-/// Which host-reserved backup custody key a Store backup helper receives on
-/// the secret-rights pipe (set 4 number 0, launch.md "Backup custody keys").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum BackupRight {
-    /// `store_backup_checkpoint` (48-byte Ed25519 PKCS#8 v1) under `sign(ed25519)`.
     Seal,
-    /// `store_backup_opener_<epoch>` (64-byte ML-KEM-1024 seed) under `store_restore`.
     Open { epoch: u64 },
 }
 
-/// Write end and zeroizing rights for one Store helper's secret-rights pipe.
 pub(crate) struct SecretPipe {
     write: io::PipeWriter,
     rights: Vec<SecretRight>,
 }
 
 impl SecretPipe {
-    /// Adds `right` to the record the helper receives.
     pub(crate) fn add(&mut self, right: SecretRight) {
         self.rights.push(right);
     }
@@ -80,7 +65,6 @@ impl SecretPipe {
     }
 }
 
-/// Spawn before writing the record so it can exceed the kernel pipe buffer.
 pub(crate) fn spawn_with_rights(
     mut command: Command,
     pipe: Option<SecretPipe>,
@@ -92,7 +76,6 @@ pub(crate) fn spawn_with_rights(
     if let Some((mut writer, bytes)) = delivery {
         match writer.write_all(&bytes) {
             Ok(()) => {}
-            // Return the child's own startup refusal.
             Err(error) if error.kind() == io::ErrorKind::BrokenPipe => {}
             Err(error) => {
                 drop(writer);
@@ -105,11 +88,8 @@ pub(crate) fn spawn_with_rights(
     Ok(child)
 }
 
-/// `bucket_tool`'s secret-rights slot, after its two directories.
 pub(crate) const BUCKET_TOOL_RIGHTS: i32 = FIRST_INHERITED_FD + 2;
 
-/// The object store key pair `number` of a bucket helper (`BUCKET_READER` or
-/// `BUCKET_WRITER`) as a credential right; `document` is a credential document.
 pub(crate) fn bucket_right(number: u32, document: Zeroizing<Vec<u8>>) -> SecretRight {
     SecretRight {
         label: secret_rights::label(BUCKET_TOOL_CRED, number),
@@ -118,7 +98,6 @@ pub(crate) fn bucket_right(number: u32, document: Zeroizing<Vec<u8>>) -> SecretR
     }
 }
 
-/// Prepare the child descriptor for the record that `spawn_with_rights` writes.
 pub(crate) fn attach_rights(
     command: &mut Command,
     slot: i32,
@@ -157,15 +136,12 @@ pub(crate) fn attach_rights(
     })
 }
 
-/// True when the current driver process is running under a recording or replay.
 pub(crate) fn is_recording_or_replaying() -> bool {
     std::env::var_os("HIRSEL_RECORD").is_some()
         || std::env::var_os("HIRSEL_RECORD_ID").is_some()
         || std::env::var_os("HIRSEL_REPLAY").is_some()
 }
 
-/// Resolves the single backup custody right from `vault` into set 4 number 0
-/// with its fixed policy (`sign(ed25519)` for Seal, `store_restore` for Open).
 pub(crate) fn resolve_backup_right(vault: &Vault, right: BackupRight) -> io::Result<SecretRight> {
     let (name, policy, expected_len) = match right {
         BackupRight::Seal => (
@@ -193,9 +169,6 @@ pub(crate) fn resolve_backup_right(vault: &Vault, right: BackupRight) -> io::Res
     })
 }
 
-/// Attaches the single backup custody secret-rights pipe at `slot` to `command`.
-/// Under a recorded or replayed run, strips `HIRSEL_SECRET_RIGHTS` and returns `Ok(None)`
-/// without opening the vault, so the helper receives no right and refuses to start.
 pub(crate) fn attach_backup_right(
     command: &mut Command,
     slot: i32,
@@ -211,8 +184,6 @@ pub(crate) fn attach_backup_right(
     attach_rights(command, slot, vec![resolved]).map(Some)
 }
 
-/// Helper at `helper` with `directories` in `FIRST_INHERITED_FD..` and one backup
-/// custody right on the next slot (`FIRST_INHERITED_FD + N`).
 pub(crate) fn keyed_command_for<const N: usize>(
     helper: &Path,
     directories: [&File; N],
@@ -226,8 +197,6 @@ pub(crate) fn keyed_command_for<const N: usize>(
     Ok((command, pipe))
 }
 
-/// Installed `store_seal` helper with `source` (fd 8), `destination` (fd 9), and
-/// `store_backup_checkpoint` (`sign(ed25519)`) on the secret-rights pipe (fd 10).
 pub(crate) fn store_seal_command(
     source: &File,
     destination: &File,
@@ -243,9 +212,6 @@ pub(crate) fn store_seal_command(
     )?)
 }
 
-/// Installed `store_open` helper with `source` (fd 8, ReadOnlyDir), `destination` (fd 9),
-/// `ledger` (fd 10), `staging` (fd 11), and `store_backup_opener_<epoch>` (`store_restore`)
-/// on the secret-rights pipe (fd 12).
 pub(crate) fn store_open_command(
     source: &File,
     destination: &File,
@@ -264,9 +230,6 @@ pub(crate) fn store_open_command(
     )?)
 }
 
-/// Installed `bucket_open` helper with `source` (fd 8, ReadOnlyDir), `work` (fd 9),
-/// `ledger` (fd 10), `staging` (fd 11), and `store_backup_opener_<epoch>` (`store_restore`)
-/// on the secret-rights pipe (fd 12).
 pub(crate) fn bucket_open_command(
     source: &File,
     work: &File,
@@ -302,7 +265,6 @@ fn with_descriptors<const N: usize>(helper: &Path, directories: [&File; N]) -> i
             Ok(unsafe { OwnedFd::from_raw_fd(fd) })
         })
         .collect::<io::Result<Vec<_>>>()?;
-    // The launcher's services first: they take descriptors below the slots.
     hirsel_launch::services(helper)?.direct(&mut command)?;
     // SAFETY: Only async-signal-safe descriptor operations run between fork and
     // exec. The closure owns the sources until Command has spawned its child.

@@ -47,13 +47,9 @@ fn serving_end_keeps_ordered_stop_in_inventory() {
     }
 }
 
-/// Three distinct ingress processes exchange data with one selected child, through
-/// slot 7 and then two live rights. Only that child holds the unlinked Store file.
 #[test]
 fn certs_child_keeps_its_store_across_ingress_restarts() {
     let mut rig = rig(&["exec python3 child.py"]);
-    // Group `certs@1`'s directory, spelled out from launch.md's leaf encoding: its child
-    // runs there.
     let work = rig.dir.path().join("state/groups/certs=401");
     fs::create_dir_all(&work).unwrap();
     let group = Group {

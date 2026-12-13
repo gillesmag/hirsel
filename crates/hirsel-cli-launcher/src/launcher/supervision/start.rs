@@ -21,8 +21,6 @@ pub(in crate::launcher) enum StartCheck {
 }
 
 impl ChildSupervisor {
-    /// Reserve and launch (or enqueue when at the concurrent-start bound) a validated start
-    /// whose store-holder claim has already been acquired.
     pub(in crate::launcher) fn start_reserved(
         &mut self,
         poll: &Readiness,
@@ -104,13 +102,8 @@ impl ChildSupervisor {
         }
     }
 
-    /// The generations a child this supervisor still holds, dedicated or packed, was
-    /// started with, forgetting the children it no longer holds. A child opens its read-only
-    /// grants in its tree for as long as it runs, and an old child drains on its generation
-    /// after a rollout, so a collection keeps each of these.
     pub(in crate::launcher) fn linked_generations(&mut self) -> Vec<[u8; 32]> {
         let held = |child: &Child| {
-            // A child's entry outlives its process; only a live one holds its tree.
             self.children
                 .get(child)
                 .is_some_and(|kept| kept.process.is_some())
@@ -216,8 +209,6 @@ impl ChildSupervisor {
             {
                 return StartCheck::Refused(Refusal::Mismatch);
             }
-            // No Claim operation, even transiently. A reader uses a dedicated
-            // executable and has no writer's descriptor or handover channel.
             return match images.resolve(launch.assembly.as_slice().try_into().unwrap()) {
                 Ok(image)
                     if image.place
@@ -267,8 +258,6 @@ impl ChildSupervisor {
                 StartCheck::Refused(Refusal::Image(format!("assembly {assembly}: {why}")))
             }
             Ok(image) => {
-                // Package dev Images are admitted by the local build. They have
-                // no Fleet assembly record or retention recipe.
                 if self.dev_workdir.is_none()
                     && let Err(why) = Self::check_launched_recipe(launch, assembly_bytes, &image)
                 {
@@ -369,9 +358,6 @@ impl ChildSupervisor {
         Some(match program {
             ChildProgram::Application(image, claimant) => {
                 Self::apply_launched_recipe(&mut launch, &image);
-                // The child is handed its own generation's tree, which its read-only Dir
-                // grants open in first. A describing or previewing child binds no grant, and
-                // a preparing child serves nothing, so none of them takes a tree.
                 let assets = match &launch.mode {
                     Mode::Describe(_) | Mode::Preview(..) | Mode::Prepare(..) => None,
                     _ if launch.generation == [0; 32] => None,
@@ -379,7 +365,6 @@ impl ChildSupervisor {
                         let state = self.scratch.parent().expect("host state contains scratch");
                         match crate::launcher::assets::open_tree(state, &launch.generation) {
                             Ok(tree) => {
-                                // A collection keeps the generation while this child is held.
                                 self.linked.insert(launch.child(), launch.generation);
                                 Some(tree)
                             }
@@ -488,7 +473,6 @@ impl ChildSupervisor {
         self.child_place.insert(child, place);
     }
 
-    /// A started child becomes a kept one. A packed child has no process of its own.
     #[expect(clippy::too_many_arguments, reason = "child promotion state transfer")]
     pub(super) fn promote_started(
         &mut self,
@@ -678,8 +662,6 @@ impl ChildSupervisor {
     }
 
     pub(in crate::launcher) fn drain(&mut self, child: &Child) {
-        // A child without an endpoint cannot flush a report. Its forced end still follows
-        // the drain order, as does a kill after a delivered drain or TERM.
         if self.send_command(child, &HostCommand::Drain)
             || self.deliver_signal(child, libc::SIGKILL)
         {
@@ -729,8 +711,6 @@ impl ChildSupervisor {
         false
     }
 
-    /// A child has exited: relay its endpoint's last frames, read its report and answer,
-    /// sample its listener, emit its end, and only then re-arm the listener watch.
     pub(super) fn ended(
         &mut self,
         child: &Child,

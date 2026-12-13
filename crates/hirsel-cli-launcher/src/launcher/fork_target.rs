@@ -1,5 +1,3 @@
-//! A founder writes a job-private Store. Only its verified plan may publish the
-//! directory. The private anchor remains linked through retries of the rename.
 use super::group_dir::{GroupDirs, leaf};
 use super::session::malformed;
 use rustix::fs::{AtFlags, Mode, OFlags, RenameFlags};
@@ -114,9 +112,6 @@ fn owns(job: &File, dir: &File) -> io::Result<bool> {
     Ok(identity(job)? == identity(dir)?)
 }
 
-// The founder and reaper share the worker lease. Only the original job holds
-// the anchor of the directory it published. Move that birth back under the job
-// before erasing any of its contents, so an interrupted sweep is replayable.
 pub(super) fn retire_unpublished(groups: &GroupDirs, job: &File, name: &str) -> io::Result<()> {
     let dir = match groups.existing(name) {
         Ok(dir) => File::from(dir),

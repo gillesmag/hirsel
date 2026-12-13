@@ -1,4 +1,3 @@
-//! Immutable asset generations and the tree a start is handed (see [`super`]).
 use super::{copy_hashed, generations_dir, make_tree_readonly};
 use crate::host::spawn::open_beneath;
 use crate::launcher::group_dir::remove_entry;
@@ -14,14 +13,11 @@ use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::Path;
 
-/// A well-formed generation manifest: its target directories and its files.
 struct GenerationManifest {
     roots: Vec<String>,
     files: Vec<(String, [u8; 32], u64)>,
 }
 
-/// Build the generation `files` describes and publish it, answering its digest. A
-/// generation already published under that digest is the same bytes, so it stands.
 pub(super) fn materialize(
     blobs_dir: &Path,
     generations_dir: &Path,
@@ -41,8 +37,6 @@ pub(super) fn materialize(
         if open_whole(generations.as_fd(), &digest).is_ok() {
             return Ok(digest.to_vec());
         }
-        // Something left under this name is not the whole generation: never serve it, build
-        // it again.
         remove_generation(generations_dir, generations.as_fd(), &name)
             .map_err(|e| format!("remove partial asset generation {name}: {e}"))?;
     }
@@ -58,7 +52,6 @@ pub(super) fn materialize(
             _ => Ok(()),
         }
     });
-    // Published, the stage name is gone; otherwise this drops the partial tree.
     let _ = remove_entry(generations.as_fd(), OsStr::new(&stage_name));
     built.map(|()| digest.to_vec())
 }
@@ -103,8 +96,6 @@ fn build_generation(
         let copied = copy_hashed(&mut reader, &mut writer)
             .map_err(|e| format!("copy asset `{path}`: {e}"))?;
         if copied != (*len, *digest) {
-            // A corrupt blob is never served: removing it makes the next staging attempt
-            // fetch it again.
             let _ = fs::remove_file(&src);
             return Err(format!(
                 "cached blob for `{path}` does not match its SHA-256 digest"
@@ -118,11 +109,6 @@ fn build_generation(
     make_tree_readonly(stage).map_err(|e| format!("make asset generation read-only: {e}"))
 }
 
-/// Remove the generation `name` from `generations/`, open as `generations` at
-/// `generations_dir`. It is first renamed to a stage name, so a removal cut short leaves a
-/// `.stage-` entry the next collection removes, never a partial tree under a generation's
-/// name. Each delete is relative to the open directory and follows no link, and an entry of
-/// any kind under the name goes.
 pub(super) fn remove_generation(
     generations_dir: &Path,
     generations: BorrowedFd<'_>,
@@ -130,7 +116,6 @@ pub(super) fn remove_generation(
 ) -> io::Result<()> {
     let doomed = format!(".stage-gone-{name}");
     remove_entry(generations, OsStr::new(&doomed))?;
-    // Published under the stage name, with `generations/` synced, before any of it goes.
     match durable_publish_new(&generations_dir.join(name), &generations_dir.join(&doomed)) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
         moved => moved?,
@@ -138,10 +123,6 @@ pub(super) fn remove_generation(
     remove_entry(generations, OsStr::new(&doomed))
 }
 
-/// Open the read-only `tree` of the generation `assets` names, once [`open_whole`] finds it
-/// whole. The launcher hands this descriptor to each start of the release it was staged
-/// for; a read-only Dir grant opens in it first, so every child reads its own generation
-/// and nothing in the group's directory changes per start.
 pub fn open_tree(state: &Path, assets: &[u8]) -> Result<OwnedFd, String> {
     let name = hex::encode(assets);
     let digest: [u8; 32] = assets
@@ -152,11 +133,6 @@ pub fn open_tree(state: &Path, assets: &[u8]) -> Result<OwnedFd, String> {
     open_whole(dir.as_fd(), &digest)
 }
 
-/// Open the generation `digest` names beneath `generations`, reaching its manifest and tree
-/// from that one descriptor and following no link, and answer its tree once it is whole: the
-/// manifest hashes to `digest`, each target directory is a directory and each file a regular
-/// file of the manifest's length. Contents are not hashed; they were when the generation
-/// was built, and the tree is read-only since.
 fn open_whole(generations: BorrowedFd<'_>, digest: &[u8; 32]) -> Result<OwnedFd, String> {
     let name = hex::encode(digest);
     let generation = open_beneath(generations, &name)
@@ -181,7 +157,6 @@ fn open_whole(generations: BorrowedFd<'_>, digest: &[u8; 32]) -> Result<OwnedFd,
     for root in &parsed.roots {
         drop(open_beneath(tree.as_fd(), root).map_err(|e| partial(root, e.to_string()))?);
     }
-    // Files are sorted by path, so siblings share one open of their directory.
     let mut parent: Option<(&str, OwnedFd)> = None;
     for (path, _, len) in &parsed.files {
         let (dir, leaf) = path.rsplit_once('/').unwrap_or(("", path));
@@ -211,7 +186,6 @@ fn open_whole(generations: BorrowedFd<'_>, digest: &[u8; 32]) -> Result<OwnedFd,
     Ok(tree)
 }
 
-/// The directory at `path`, opened to reach what is beneath it.
 pub(super) fn open_dir(path: &Path) -> io::Result<OwnedFd> {
     Ok(rustix::fs::open(
         path,
@@ -220,8 +194,6 @@ pub(super) fn open_dir(path: &Path) -> io::Result<OwnedFd> {
     )?)
 }
 
-/// The blobs the generation at `generation` was copied from, or `None` when its manifest
-/// is not one [`materialize`] wrote under that generation's digest.
 pub(super) fn blobs_of(generation: &Path, digest: &[u8; 32]) -> Option<Vec<[u8; 32]>> {
     let manifest = fs::read(generation.join("manifest")).ok()?;
     let parsed = (Sha256::digest(&manifest).as_slice() == digest)
@@ -237,8 +209,6 @@ pub(super) fn blobs_of(generation: &Path, digest: &[u8; 32]) -> Option<Vec<[u8; 
     )
 }
 
-/// Count down to an injected failure: generation building calls this before every
-/// mutation, so the failpoint law can stop it at each step in turn.
 fn step(what: &str) -> Result<(), String> {
     #[cfg(test)]
     {
@@ -266,10 +236,8 @@ thread_local! {
     pub(super) static FAIL_AT: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
 }
 
-/// Domain tag that opens every generation manifest.
 const MANIFEST_TAG: &[u8] = b"hirsel.assets.generation\0";
 
-/// The canonical bytes a generation's digest is the SHA-256 of.
 fn encode_manifest(roots: &[String], files: &[(String, [u8; 32], u64)]) -> Vec<u8> {
     fn put(out: &mut Vec<u8>, bytes: &[u8]) {
         out.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
@@ -289,7 +257,6 @@ fn encode_manifest(roots: &[String], files: &[(String, [u8; 32], u64)]) -> Vec<u
     out
 }
 
-/// Whether `bytes` is a manifest [`encode_manifest`] wrote.
 fn decode_manifest(bytes: &[u8]) -> Option<GenerationManifest> {
     struct Bytes<'a>(&'a [u8]);
     impl<'a> Bytes<'a> {

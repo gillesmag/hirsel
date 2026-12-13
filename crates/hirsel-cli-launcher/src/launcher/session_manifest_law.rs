@@ -1,8 +1,5 @@
 use super::hex;
 
-// A source's manifest (launch.md "Source by content"): the CLI derives it from the tree
-// it sends, and the platform decodes the same bytes (launcher_wire.hirsel's manifest
-// vector), so a digest or a field order that differs between the two fails here.
 #[test]
 fn manifest_vector() {
     let tree = super::super::super::admit::Tree {

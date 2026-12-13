@@ -2,7 +2,6 @@ use super::*;
 
 #[test]
 fn fleet_journal_start_wire() {
-    // platform.launcher.Request case 24, incarnation 17, then the enrolled coordinates.
     let bytes = hex(concat!(
         "180000001100000000000000",
         "0900000068747470733a2f2f62",

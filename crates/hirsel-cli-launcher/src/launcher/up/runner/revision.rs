@@ -77,7 +77,6 @@ fn active() -> Result<bool, Error> {
 
 fn running_with_profile() -> Result<bool, Error> {
     let pid: std::num::NonZeroU32 = property(SUPERVISOR, "MainPID")?.trim().parse()?;
-    // A daemon-reload can change ExecStart without changing the running process.
     let command = crate::host::process_command_line(pid)?;
     let mut args = command.split(|&byte| byte == 0).skip(1);
     Ok(args.next() == Some(b"host")
@@ -234,7 +233,6 @@ pub(super) fn install(units: &Path, desired: [String; 5]) -> Result<(), Error> {
     if !meta.is_file() || meta.uid() != 0 || meta.mode() & 0o777 != 0o644 || meta.nlink() != 1 {
         return Err("invalid installation-owned Runner admission lock".into());
     }
-    // A repeat of the same installation can succeed alongside a live slot.
     let recovery = config.join(RECOVERY);
     match lock.try_lock_shared() {
         Ok(()) => {}
@@ -253,8 +251,6 @@ pub(super) fn install(units: &Path, desired: [String; 5]) -> Result<(), Error> {
         Err(TryLockError::WouldBlock) => return Err(BUSY.into()),
         Err(TryLockError::Error(e)) => return Err(e.into()),
     }
-    // Also cover custody left behind after supervisor death. The legacy
-    // supervisor never took the lock and must already be stopped.
     let mut was_active = replaceable()?;
     if let Some(bytes) = present(&recovery)? {
         let old: Revision = serde_json::from_slice(&bytes)?;

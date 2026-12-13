@@ -1,7 +1,3 @@
-/// Law 8b (9431 CP): the job `code_publish` runs names each code object its release was
-/// emitted with, once, at its length, and a member names a prior assembly only when that
-/// assembly's release was emitted with it. The oracle is the code stores' own directories
-/// read with `read_dir`; nothing here decodes a recipe.
 #[test]
 fn code_job_names_every_object_the_release_was_emitted_with() {
     use hirsel_core_driver::code_store::{CodeStore, ObjectKind};
@@ -12,7 +8,6 @@ fn code_job_names_every_object_the_release_was_emitted_with() {
     use std::collections::BTreeSet;
     use std::path::Path;
 
-    // The `Wanted` tag of each code store directory (launcher.hirsel `Wanted`).
     const KINDS: [(&str, u32); 5] = [
         ("groups", 0),
         ("bodies", 1),
@@ -61,7 +56,6 @@ fn code_job_names_every_object_the_release_was_emitted_with() {
             .len();
         ObjectRef { hash, len }
     };
-    // Both share the recursive group `even`/`odd`; only `current` has a computed constant.
     let group = "fn even(n: u64) -> bool { if n == 0u64 { true } else { odd(n - 1u64) } }\n\
                  fn odd(n: u64) -> bool { if n == 0u64 { false } else { even(n - 1u64) } }\n";
     let prior_source = format!(
@@ -74,17 +68,14 @@ fn code_job_names_every_object_the_release_was_emitted_with() {
 
     let dir = tempfile::tempdir().unwrap();
     let work = dir.path();
-    // The current release alone, for its own objects.
     let alone = CodeStore::new(work.join("alone"));
     release(&current_source, &work.join("a"), &alone);
     let own = emitted(&work.join("alone"));
-    // The prior release, then the current one, in the store the job reads.
     let shared = CodeStore::new(work.join("code"));
     let prior_recipe = release(&prior_source, &work.join("p"), &shared);
     let prior_own = emitted(&work.join("code"));
     let recipe = release(&current_source, &work.join("c"), &shared);
     let tags: BTreeSet<u32> = own.iter().map(|(tag, _, _)| *tag).collect();
-    // No fixture source reaches a foreign archive; a loose body comes with its annex.
     assert!(
         tags.contains(&0) && tags.contains(&1),
         "the fixture release lacks a kind: {tags:?}"
@@ -110,7 +101,6 @@ fn code_job_names_every_object_the_release_was_emitted_with() {
     )
     .unwrap();
 
-    // CodeJob, as `platform-fetch.hirsel` decodes it.
     let mut at = 0usize;
     let mut take = |n: usize| {
         let bytes = &job[at..at + n];

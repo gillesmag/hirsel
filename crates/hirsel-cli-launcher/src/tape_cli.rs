@@ -1,5 +1,3 @@
-//! Standalone tape inspection uses the same format decoder as replay. Sites
-//! are diagnostic source bindings, not stored fields, so show has no site column.
 use hirsel_tape_format::{self as format, Blocks, Frame, Header, Index, ReadError, Stop};
 use std::os::unix::fs::FileExt;
 use std::{
@@ -62,8 +60,6 @@ pub(crate) fn run_route(
     format::run_route(|buf| read(&mut file, buf)).map_err(replay_header_error)
 }
 
-/// Sorted unit paths for `Opaque` and `Pruned` streams recorded in `path`
-/// (supporting both raw `.tape` files and sealed `.htseal` tapes).
 pub fn skipped_units(path: &Path) -> io::Result<(Vec<String>, Vec<String>)> {
     let mut magic = [0u8; 8];
     let is_sealed = {
@@ -190,7 +186,6 @@ fn inspect(path: &Path, mut emit: impl FnMut(Record<'_>) -> io::Result<()>) -> i
             emit(Record::Entry(entry))?;
         }
         decoder.physical = true;
-        // Count REPEAT positions as replay does, so the line starts at its first CHOOSE.
         let mut at = 0u64;
         loop {
             let (flags, payload) = match blocks.next(read_at) {
@@ -551,7 +546,6 @@ mod tests {
                 &payload,
             ));
         }
-        // Opaque stream 1 (parent 0, spawn 0, descriptor "\x03app@1/main/native").
         let mut opaque_payload = Vec::new();
         opaque_payload.extend_from_slice(&0u32.to_le_bytes());
         opaque_payload.extend_from_slice(&0u64.to_le_bytes());
@@ -566,7 +560,6 @@ mod tests {
             0,
             &opaque_payload,
         ));
-        // Pruned stream 2 (parent 0, spawn 1).
         let mut pruned_payload = Vec::new();
         pruned_payload.extend_from_slice(&0u32.to_le_bytes());
         pruned_payload.extend_from_slice(&1u64.to_le_bytes());
@@ -692,7 +685,6 @@ mod tests {
             [format::verify::Violation::DamagedBlock { block: 1 }]
         ));
 
-        // Sealed `.htseal` tape verifies cleanly without `--include-credentials`.
         let _lock = TAPE_KEY_ENV.lock().unwrap();
         let key_path = root.path().join("tape.key");
         std::fs::write(&key_path, [0x6bu8; 32]).unwrap();
@@ -708,9 +700,7 @@ mod tests {
         );
         assert_eq!(sealed_report.sealed, 1);
 
-        // Unsupported format returns VerifyCliError::UnsupportedFormat.
         let mut old_fmt = minimal_tape_bytes();
-        // Overwrite format u16 (bytes 20..22 inside block 0 payload) and re-seal block 0 xxh3.
         let old_ver = format::FORMAT - 1;
         old_fmt[format::BLOCK_HEAD..format::BLOCK_HEAD + 2].copy_from_slice(&old_ver.to_le_bytes());
         let len0 = u32::from_le_bytes(old_fmt[16..20].try_into().unwrap()) as usize;

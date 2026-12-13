@@ -1,6 +1,3 @@
-//! The session codec of the identities every frame names: attempts, groups, roles,
-//! children and launches.
-
 use super::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

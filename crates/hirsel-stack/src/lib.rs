@@ -1,6 +1,3 @@
-//! Shared x86-64/AArch64 stack-switch mechanics, moved from hirsel-rt.
-//! References: corosensei src/arch/{x86_64,aarch64}.rs and Boost.Context
-//! jump_{x86_64_sysv,arm64_aapcs}_elf_gas.S. Scheduling is caller-owned.
 #[cfg(test)]
 hirsel_guard::install!();
 pub mod sanitizer;
@@ -62,10 +59,6 @@ macro_rules! x86_switch {
 }
 #[cfg(target_arch = "x86_64")]
 x86_switch!(switch, "");
-/// Switch to a suspended frame saved by [`switch`], abandoning the current
-/// stack without writing a save slot (safe after ASan destroys a dying fiber's
-/// fake stack).
-///
 /// # Safety
 /// `to` must point directly at a live frame saved by [`switch`].
 #[cfg(target_arch = "x86_64")]
@@ -89,10 +82,6 @@ pub unsafe extern "C" fn switch_abandon(_to: *mut u8) -> ! {
         ".cfi_endproc",
     )
 }
-/// Resume a suspended host stack saved by [`switch`], abandoning the current
-/// stack. Used by the signal handler's `ucontext` rewrite (EMB-3) to jump back
-/// to the worker's host stack at the saved `switch` frame.
-///
 /// # Safety
 /// `rsp` must point directly at a live frame saved by [`switch`].
 #[cfg(target_arch = "x86_64")]
@@ -188,9 +177,6 @@ pub unsafe extern "C" fn switch(_save: *mut *mut u8, _to: *mut u8) {
     )
 }
 
-/// Switch to a suspended frame saved by [`switch`], abandoning the current
-/// stack without writing a save slot.
-///
 /// # Safety
 /// `to` must point directly at a live frame saved by [`switch`].
 #[cfg(target_arch = "aarch64")]
@@ -220,10 +206,6 @@ pub unsafe extern "C" fn switch_abandon(_to: *mut u8) -> ! {
     )
 }
 
-/// Resume a suspended host stack saved by [`switch`], abandoning the current
-/// stack. Used by the signal handler's `ucontext` rewrite (EMB-3) to jump back
-/// to the worker's host stack at the saved `switch` frame.
-///
 /// # Safety
 /// `sp` must point directly at a live frame saved by [`switch`].
 #[cfg(target_arch = "aarch64")]
@@ -267,7 +249,6 @@ unsafe extern "C" fn fiber_start() {
     )
 }
 
-/// One client request: `VALGRIND_DO_CLIENT_REQUEST_EXPR(default, code, a1, a2, a3, a4, 0)`.
 #[inline(always)]
 pub fn valgrind_request(default: u64, code: u64, [a1, a2, a3, a4]: [usize; 4]) -> u64 {
     #[cfg(target_arch = "x86_64")]
@@ -298,11 +279,9 @@ pub fn valgrind_request(default: u64, code: u64, [a1, a2, a3, a4]: [usize; 4]) -
     }
 }
 
-/// Describe a live fiber stack to Valgrind. Native execution returns zero.
 pub fn stack_register(start: *const u8, end: *const u8) -> u64 {
     valgrind_request(0, 0x1501, [start.addr(), end.addr(), 0, 0])
 }
-/// Forget the stack after its final suspension.
 pub fn stack_deregister(id: u64) {
     valgrind_request(0, 0x1502, [id as usize, 0, 0, 0]);
 }

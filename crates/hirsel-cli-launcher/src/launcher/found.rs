@@ -1,4 +1,3 @@
-//! First start publishes a complete identity before opening the controller Store.
 use crate::launcher::spawn::layout::Controller as ControllerSlot;
 use crate::operator_cli::{control_bucket::Bootstrap, installed};
 use hirsel_core_net::p256_key::{self, HostSigner};
@@ -133,16 +132,6 @@ pub(super) struct Controller {
     clock: crate::host::fleet_clock::ClockBound,
     bucket: Option<Bootstrap>,
 }
-/// The controller `helper`'s command and the secret rights it carries (docs/spec/fleet.md
-/// "Controller settings"): a helper's environment, which holds no setting. The arguments,
-/// each in its place and empty when unset, are LISTEN, the DNS steering, the Fleet worker
-/// recovery recipient, `fleet.place.host_max`, `fleet.place.batch`,
-/// `fleet.control.head_clients`, `fleet.control.background`,
-/// `fleet.control.cold_heads_per_s`, `fleet.horizon.time_reserve_ms`,
-/// `fleet.place.host_retained_max`, for the restricted controller (`shared`) whether it
-/// serves the founder and its control Store bootstrap, `fleet.bucket.recover_days`,
-/// the score thresholds and the two `place.move` limits.
-/// The Fleet bucket and every credential are rights.
 pub(super) fn command(
     helper: &Path,
     state: &Path,
@@ -236,7 +225,6 @@ impl Controller {
         )?;
         let vault = crate::sealed_store::Vault::at(state);
         services.designate(&mut cmd)?;
-        // Only this controller inherits the worker sealer and clock observation channel.
         let (ours, theirs) = UnixStream::pair()?;
         let mut seal = super::control_session::Conn::new(poll, ours)?;
         seal.watch()?;
@@ -308,7 +296,6 @@ impl Controller {
         if self.seal.watch.fired(events) {
             self.seal.fill();
             if let Some(frame) = self.seal.frame() {
-                // A synchronized UTC lower bound (9431 SPEC §4.2); empty when unsynchronized.
                 let envelope = if frame == b"clock lower bound" {
                     self.clock
                         .read()
@@ -375,7 +362,6 @@ fn serve_with(state: &Path, listen: &str, serves_founder: bool) -> Result<i32, E
         let count = poll.wait(None, &mut events)?;
         let events = &events[..count];
         if controller.watch.fired(events) {
-            // Keep the worker's exit code so systemd can distinguish refusal from retry.
             let status = wait_pid(controller.process.as_ref().unwrap().pid())?;
             let process = controller.process.take();
             drop(controller);

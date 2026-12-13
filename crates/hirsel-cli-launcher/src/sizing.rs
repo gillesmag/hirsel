@@ -1,4 +1,3 @@
-//! Read the proof emitted by Runner's sizing planner for check and deploy.
 use hirsel_core_driver::CheckProduct;
 use hirsel_core_ids::{DefPath, hex};
 use hirsel_sdk::Reader;
@@ -106,7 +105,6 @@ fn fit(r: &mut Reader<'_>) -> Result<Evidence, Error> {
             "source": source,
             "lifetime": "concurrent",
         }));
-        // Bound indentation independently of the nesting of the reported owners.
         let indent = "  ".repeat(level.min(16));
         lines.push(format!(
             "{indent}{}: {grant} B grant, {parent_charge} B charged to {parent} ({} ×, {source})",
