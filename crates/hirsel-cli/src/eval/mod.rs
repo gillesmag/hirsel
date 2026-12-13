@@ -307,6 +307,32 @@ pub(crate) fn execute_with_driver(
     transport: Option<&mut dyn DeskTransport>,
     store_dir: Option<&Path>,
 ) -> EvalWireReply {
+    let mut desk_head = None;
+    let mut reply = execute_at_head(
+        driver,
+        std_image,
+        warm,
+        req,
+        overlays,
+        transport,
+        store_dir,
+        &mut desk_head,
+    );
+    reply.desk_head = desk_head;
+    reply
+}
+
+#[allow(clippy::too_many_arguments)]
+fn execute_at_head(
+    driver: &mut Driver,
+    std_image: Option<Arc<CoreImage>>,
+    warm: bool,
+    req: &EvalWireRequest,
+    overlays: &BTreeMap<PathBuf, Vec<u8>>,
+    transport: Option<&mut dyn DeskTransport>,
+    store_dir: Option<&Path>,
+    desk_head: &mut Option<u64>,
+) -> EvalWireReply {
     let check_started = Instant::now();
     let target_boundary = match parse_dev_target(req.at_selector.as_deref()) {
         Ok(t) => t,
@@ -324,7 +350,10 @@ pub(crate) fn execute_with_driver(
     });
     let catalog_collections = if let Some(desk) = desk_state.as_mut() {
         match desk.fetch_catalog() {
-            Ok(cols) => Some(cols),
+            Ok((head, cols)) => {
+                *desk_head = Some(head);
+                Some(cols)
+            }
             Err(err) => return EvalWireReply::error_reply(1, err, "DESK"),
         }
     } else {
@@ -447,6 +476,7 @@ pub(crate) fn execute_with_driver(
                     warm,
                     notes,
                 },
+                desk_head: None,
             }
         }
         EvalStatus::OutOfTime
@@ -481,6 +511,7 @@ pub(crate) fn execute_with_driver(
                     warm,
                     notes,
                 },
+                desk_head: None,
             }
         }
         EvalStatus::Failed(causes) => EvalWireReply {
@@ -504,6 +535,7 @@ pub(crate) fn execute_with_driver(
                 warm,
                 notes,
             },
+            desk_head: None,
         },
         EvalStatus::Stopped(stop) => EvalWireReply {
             exit_code: 2,
@@ -526,6 +558,7 @@ pub(crate) fn execute_with_driver(
                 warm,
                 notes,
             },
+            desk_head: None,
         },
     }
 }
@@ -591,6 +624,7 @@ fn diagnostics_reply(product: &CheckProduct, started: Instant, warm: bool) -> Ev
             warm,
             notes: Vec::new(),
         },
+        desk_head: None,
     }
 }
 

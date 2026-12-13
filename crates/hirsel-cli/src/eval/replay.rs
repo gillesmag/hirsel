@@ -306,6 +306,7 @@ pub fn dev_replay_transact[H, A: codec, R, E](
         retain_old: false,
         journaled: false,
         limits: types.default_limits(),
+        overlay: false,
     )
     let issued: core.Cell[u64] = cell.new(0u64)
     let attempt: Option[core.Cell[pager.TieredTouchSet]] = None
@@ -396,6 +397,7 @@ pub fn dev_replay_query[H, A: codec, R](
     let scope = txn.TxViews(
         bank: None,
         base: view roots,
+        shared: None,
         reads: reads,
         issued: view issued,
         observed_info: view observed_info,
@@ -409,6 +411,7 @@ pub fn dev_replay_query[H, A: codec, R](
         retain_old: false,
         journaled: false,
         limits: types.default_limits(),
+        overlay: false,
     )
     let tx = Tx(
         inner: txn.begin_tx(scope, pages.no_tail_bases(), start),
@@ -425,6 +428,7 @@ pub fn dev_replay_query[H, A: codec, R](
         sink: None,
         faults: Some(0u64),
         app: false,
+        overlay: false,
     )
     Ok(entry(tx, handles, take arg) ?=> |_| "replay query hit capacity")
 }
@@ -446,6 +450,7 @@ pub fn dev_replay_query_as[H, A: codec, R](
     let scope = txn.TxViews(
         bank: None,
         base: view roots,
+        shared: None,
         reads: reads,
         issued: view issued,
         observed_info: view observed_info,
@@ -459,6 +464,7 @@ pub fn dev_replay_query_as[H, A: codec, R](
         retain_old: false,
         journaled: false,
         limits: types.default_limits(),
+        overlay: false,
     )
     let tx = Tx(
         inner: txn.begin_tx(scope, pages.no_tail_bases(), start),
@@ -475,6 +481,7 @@ pub fn dev_replay_query_as[H, A: codec, R](
         sink: None,
         faults: Some(0u64),
         app: false,
+        overlay: false,
     )
     Ok(entry(tx, handles, caller, take arg) ?=> |_| "replay query hit capacity")
 }

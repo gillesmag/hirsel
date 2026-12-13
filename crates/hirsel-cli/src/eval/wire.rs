@@ -99,6 +99,8 @@ pub(crate) struct EvalWireReply {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) diff: Vec<OverlayDiffEntry>,
     pub(crate) receipt: EvalReceipt,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) desk_head: Option<u64>,
 }
 
 impl EvalWireReply {
@@ -130,6 +132,7 @@ impl EvalWireReply {
                 warm: false,
                 notes: Vec::new(),
             },
+            desk_head: None,
         }
     }
 }

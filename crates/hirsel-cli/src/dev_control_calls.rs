@@ -1,5 +1,5 @@
 use super::super::{fallback_sources, sources};
-use super::{IO_WAIT, State, at_socket, edit, eval_control, socket_path};
+use super::{DeskPhase, IO_WAIT, State, at_socket, edit, eval_control, socket_path};
 use crate::eval::{EvalDiagnostic, EvalReceipt, EvalReplaySpec, EvalWireRequest, OverlayDiffEntry};
 use crate::request::launch::dev::calls::{CallRecord, format_call_line, read_persisted_calls};
 use hirsel_cli_launcher::operator_cli::wait::Wait;
@@ -13,13 +13,15 @@ use std::{
     path::Path,
     sync::atomic::{AtomicUsize, Ordering},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 pub(super) const CALLS_CMD: &[u8] = b"calls";
 pub(super) const REPLAY_PREFIX: &[u8] = b"replay ";
 const MAX_CONCURRENT_REPLAY: usize = 8;
 const REPLAY_IO_WAIT: Duration = Duration::from_secs(90);
+// A source edit restarts the dev Place; its desk answers busy or absent until it serves again.
+const DESK_SETTLE: Duration = Duration::from_secs(60);
 
 static ACTIVE_REPLAYS: AtomicUsize = AtomicUsize::new(0);
 
@@ -34,6 +36,14 @@ impl Drop for ActiveGuard {
 struct ReplayWireRequest {
     selector: String,
     project: String,
+    latest: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum ReplayMode {
+    Exact,
+    Latest,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -42,8 +52,9 @@ pub(crate) struct ReplayWireReply {
     pub(crate) seq: u64,
     pub(crate) entry_path: String,
     pub(crate) entry_kind: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) pre_call_version: Option<u64>,
+    pub(crate) mode: ReplayMode,
+    pub(crate) requested_head: Option<u64>,
+    pub(crate) effective_head: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) old_outcome: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -78,19 +89,19 @@ fn empty_receipt(status: &str) -> EvalReceipt {
 }
 
 fn refused_reply(
-    seq: u64,
-    entry_path: String,
-    entry_kind: String,
-    pre_call_version: Option<u64>,
+    mode: ReplayMode,
+    record: Option<&CallRecord>,
     old_outcome: Option<Value>,
     reason: String,
 ) -> ReplayWireReply {
     ReplayWireReply {
         exit_code: 1,
-        seq,
-        entry_path,
-        entry_kind,
-        pre_call_version,
+        seq: record.map_or(0, |r| r.seq),
+        entry_path: record.map(|r| r.entry_path.clone()).unwrap_or_default(),
+        entry_kind: record.map(|r| r.entry_kind.clone()).unwrap_or_default(),
+        mode,
+        requested_head: record.and_then(|r| r.pre_call_version),
+        effective_head: None,
         old_outcome,
         new_value: None,
         new_json: None,
@@ -122,9 +133,7 @@ pub(super) fn spawn_serve_replay(
     if prev >= MAX_CONCURRENT_REPLAY {
         ACTIVE_REPLAYS.fetch_sub(1, Ordering::Relaxed);
         let reply = refused_reply(
-            0,
-            String::new(),
-            String::new(),
+            ReplayMode::Exact,
             None,
             None,
             "too many concurrent dev replay requests".into(),
@@ -145,9 +154,7 @@ fn serve_replay(mut peer: UnixStream, state: &State, body: &[u8]) -> io::Result<
         Ok(req) => req,
         Err(error) => {
             let reply = refused_reply(
-                0,
-                String::new(),
-                String::new(),
+                ReplayMode::Exact,
                 None,
                 None,
                 format!("malformed dev replay request: {error}"),
@@ -162,11 +169,14 @@ fn serve_replay(mut peer: UnixStream, state: &State, body: &[u8]) -> io::Result<
 }
 
 fn execute_replay(state: &State, req: &ReplayWireRequest) -> ReplayWireReply {
+    let mode = if req.latest {
+        ReplayMode::Latest
+    } else {
+        ReplayMode::Exact
+    };
     let Some(ring) = &state.calls else {
         return refused_reply(
-            0,
-            String::new(),
-            String::new(),
+            mode,
             None,
             None,
             "call ring is not enabled on this dev session".into(),
@@ -174,27 +184,31 @@ fn execute_replay(state: &State, req: &ReplayWireRequest) -> ReplayWireReply {
     };
     let record = match ring.lock().unwrap().get(&req.selector) {
         Ok(rec) => rec,
-        Err(why) => {
-            return refused_reply(0, String::new(), String::new(), None, None, why);
-        }
+        Err(why) => return refused_reply(mode, None, None, why),
     };
     let old_outcome = record
         .outcome_json
         .clone()
         .or_else(|| Some(Value::String(record.outcome_tag.clone())));
     if !matches!(record.entry_kind.as_str(), "Query" | "Transact" | "Compute") {
-        return refused_reply(
-            record.seq,
-            record.entry_path.clone(),
-            record.entry_kind.clone(),
-            record.pre_call_version,
-            old_outcome,
-            format!(
-                "{} entries require a recorded run and hirsel tape replay",
-                record.entry_kind
-            ),
+        let why = format!(
+            "{} entries require a recorded run and hirsel tape replay",
+            record.entry_kind
         );
+        return refused_reply(mode, Some(&record), old_outcome, why);
     }
+    let reads_store = record.entry_kind != "Compute";
+    let at_selector = match (mode, record.pre_call_version) {
+        (ReplayMode::Latest, _) => None,
+        (ReplayMode::Exact, _) if !reads_store => None,
+        (ReplayMode::Exact, Some(head)) => Some(format!("version:0,{head}")),
+        (ReplayMode::Exact, None) => {
+            let why = "exact replay unavailable: the call has no recorded pre-call head; \
+                       rerun with --latest to replay against the latest head"
+                .to_owned();
+            return refused_reply(mode, Some(&record), old_outcome, why);
+        }
+    };
 
     let spec = EvalReplaySpec {
         entry_path: record.entry_path.clone(),
@@ -203,36 +217,35 @@ fn execute_replay(state: &State, req: &ReplayWireRequest) -> ReplayWireReply {
         caller_issuer: record.caller_issuer,
         caller_subject_hex: record.caller_subject_hex.clone(),
     };
-    let mut eval_req = EvalWireRequest {
+    let eval_req = EvalWireRequest {
         source: String::new(),
         is_module: false,
         in_package: Some(req.project.clone()),
-        dev_dir: (record.entry_kind != "Compute").then(|| req.project.clone()),
-        at_selector: record
-            .pre_call_version
-            .filter(|&v| v > 0)
-            .map(|v| format!("version:0,{v}")),
+        dev_dir: reads_store.then(|| req.project.clone()),
+        at_selector,
         what_if: record.entry_kind == "Transact",
         replay: Some(spec),
         ..EvalWireRequest::default()
     };
 
-    let mut eval_reply = eval_control::eval_on_worker(state, eval_req.clone());
-    let mut expired_note = None;
-    if eval_reply.exit_code != 0
-        && eval_req.at_selector.is_some()
-        && eval_reply.diagnostics.iter().any(|d| {
-            d.rule == "DESK"
-                && (d.message.contains("BelowFloor") || d.message.contains("SnapshotExpired"))
-        })
+    let settle = Instant::now() + DESK_SETTLE;
+    let eval_reply = loop {
+        let generation = state.desk_generation();
+        let reply = eval_control::eval_on_worker(state, eval_req.clone());
+        let Some(miss) = reply.diagnostics.iter().find_map(desk_transient) else {
+            break reply;
+        };
+        if !await_desk(state, generation, miss, settle) {
+            break reply;
+        }
+    };
+    if mode == ReplayMode::Exact
+        && let Some(why) = eval_reply
+            .diagnostics
+            .iter()
+            .find_map(|d| exact_head_gone(d, record.pre_call_version))
     {
-        eval_req.at_selector = None;
-        eval_reply = eval_control::eval_on_worker(state, eval_req);
-        expired_note =
-            Some("pre-call snapshot expired from dev timeline; replayed against latest".to_owned());
-    }
-    if let Some(note) = expired_note {
-        eval_reply.receipt.notes.push(note);
+        return refused_reply(mode, Some(&record), old_outcome, why);
     }
 
     ReplayWireReply {
@@ -240,7 +253,9 @@ fn execute_replay(state: &State, req: &ReplayWireRequest) -> ReplayWireReply {
         seq: record.seq,
         entry_path: record.entry_path,
         entry_kind: record.entry_kind,
-        pre_call_version: record.pre_call_version,
+        mode,
+        requested_head: record.pre_call_version,
+        effective_head: eval_reply.desk_head,
         old_outcome,
         new_value: eval_reply.value,
         new_json: eval_reply.json,
@@ -250,6 +265,56 @@ fn execute_replay(state: &State, req: &ReplayWireRequest) -> ReplayWireReply {
         causes: eval_reply.causes,
         receipt: eval_reply.receipt,
     }
+}
+
+#[derive(Clone, Copy)]
+enum DeskMiss {
+    Slow,
+    Absent,
+}
+
+fn desk_transient(d: &EvalDiagnostic) -> Option<DeskMiss> {
+    if d.rule != "DESK" {
+        return None;
+    }
+    if d.message.starts_with("temporarily unavailable") || d.message.starts_with("refused: Busy:") {
+        Some(DeskMiss::Slow)
+    } else if d.message == "refused: Conflict: no serving Place in dev session"
+        || d.message == "refused: Conflict: dev Place stopped"
+    {
+        Some(DeskMiss::Absent)
+    } else {
+        None
+    }
+}
+
+fn await_desk(state: &State, failed_on: u64, miss: DeskMiss, settle: Instant) -> bool {
+    loop {
+        if Instant::now() >= settle {
+            return false;
+        }
+        match state.desk_phase(failed_on) {
+            DeskPhase::Replaced => return true,
+            DeskPhase::Unchanged => return matches!(miss, DeskMiss::Slow),
+            DeskPhase::Stopped => return false,
+            DeskPhase::Restarting => thread::sleep(Duration::from_millis(50)),
+        }
+    }
+}
+
+fn exact_head_gone(d: &EvalDiagnostic, requested: Option<u64>) -> Option<String> {
+    let gone = d.rule == "DESK"
+        && ["BelowFloor", "VersionAbsent", "SnapshotExpired"]
+            .iter()
+            .any(|reason| d.message.contains(reason));
+    let head = requested.map_or_else(|| "?".to_owned(), |v| v.to_string());
+    gone.then(|| {
+        format!(
+            "exact replay unavailable: pre-call head v{head} is no longer in the dev timeline ({}); \
+             rerun with --latest to replay against the latest head",
+            d.message
+        )
+    })
 }
 
 fn exchange_socket(
@@ -344,10 +409,11 @@ pub(super) fn run_calls(directory: Option<&str>, machine: bool) -> i32 {
     0
 }
 
-fn send_replay(project: &Path, selector: &str) -> Result<ReplayWireReply, String> {
+fn send_replay(project: &Path, selector: &str, latest: bool) -> Result<ReplayWireReply, String> {
     let req = ReplayWireRequest {
         selector: selector.to_owned(),
         project: project.to_string_lossy().into_owned(),
+        latest,
     };
     let mut payload = Vec::from(REPLAY_PREFIX);
     serde_json::to_writer(&mut payload, &req).map_err(|e| e.to_string())?;
@@ -374,16 +440,23 @@ fn render_replay(reply: &ReplayWireReply, machine: bool) -> io::Result<()> {
         writeln!(out, "refused: {reason}")?;
         return out.flush();
     }
+    let head = |v: Option<u64>| v.map_or_else(|| "-".to_owned(), |v| format!("v{v}"));
+    let mode = match reply.mode {
+        ReplayMode::Exact => "exact",
+        ReplayMode::Latest => "latest",
+    };
+    let heads = format!(
+        "requested {} effective {} ({mode})",
+        head(reply.requested_head),
+        head(reply.effective_head)
+    );
     if !reply.diagnostics.is_empty() {
+        writeln!(out, "replay #{} {} {heads}", reply.seq, reply.entry_path)?;
         for d in &reply.diagnostics {
             writeln!(out, "error[{}]: {}", d.rule, d.message)?;
         }
         return out.flush();
     }
-    let ver = reply
-        .pre_call_version
-        .map(|v| format!("@v{v}"))
-        .unwrap_or_else(|| "@latest".into());
     let old = reply
         .old_outcome
         .as_ref()
@@ -392,8 +465,8 @@ fn render_replay(reply: &ReplayWireReply, machine: bool) -> io::Result<()> {
     let new = reply.new_value.as_deref().unwrap_or("<none>");
     writeln!(
         out,
-        "replay #{} {} {} : {} -> {}",
-        reply.seq, reply.entry_path, ver, old, new
+        "replay #{} {} {heads} : {} -> {}",
+        reply.seq, reply.entry_path, old, new
     )?;
     for entry in &reply.diff {
         match entry.kind.as_str() {
@@ -428,6 +501,7 @@ fn render_replay(reply: &ReplayWireReply, machine: bool) -> io::Result<()> {
 pub(super) fn run_replay(
     selector: Option<&str>,
     directory: Option<&str>,
+    latest: bool,
     watch: bool,
     machine: bool,
 ) -> i32 {
@@ -471,7 +545,7 @@ pub(super) fn run_replay(
         None
     };
 
-    let first = match send_replay(&project, selector) {
+    let first = match send_replay(&project, selector, latest) {
         Ok(reply) => reply,
         Err(why) => {
             if machine {
@@ -516,10 +590,13 @@ pub(super) fn run_replay(
             continue;
         }
         last_edit = current_edit;
-        match send_replay(&project, &pinned_selector) {
+        match send_replay(&project, &pinned_selector, latest) {
             Ok(reply) => {
                 if render_replay(&reply, machine).is_err() {
                     break;
+                }
+                if reply.refused.is_some() {
+                    return reply.exit_code;
                 }
             }
             Err(_) => break,

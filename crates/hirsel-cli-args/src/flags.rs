@@ -384,4 +384,5 @@ flags! {
     EvalWhatIf ["--what-if"] => "Enable an in-memory copy-on-write write overlay on db: desk.Db; never mutates the live Store and prints the resulting row diff.";
     Watch ["--watch"] => "Re-run when a compiler input changes. Stop with Ctrl-C.";
     DevWatch ["--watch"] => "Re-run the pinned replay automatically on every source file edit.";
+    ReplayLatest ["--latest"] => "Replay against the latest Store head instead of the call's pre-call head.";
 }

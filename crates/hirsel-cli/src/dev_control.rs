@@ -57,12 +57,21 @@ pub(super) fn edit_state(paths: &[PathBuf], state: &[super::directory::SourceSta
     hirsel_core_ids::hex::encode(&hash.finalize())
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum DeskPhase {
+    Replaced,
+    Restarting,
+    Unchanged,
+    Stopped,
+}
+
 #[derive(Clone)]
 pub(super) struct State {
     session: Arc<Mutex<Session>>,
     link: Option<link::Control>,
     addresses: Arc<Value>,
     desk: Arc<Mutex<Option<DeskEndpoint>>>,
+    desk_generation: Arc<AtomicU64>,
     desk_ask: Arc<AtomicU64>,
     served: Arc<Mutex<Option<served::Served>>>,
     jobs: checkpoint::Jobs,
@@ -189,6 +198,7 @@ impl State {
             link,
             addresses: Arc::new(addresses),
             desk: Arc::new(Mutex::new(None)),
+            desk_generation: Arc::new(AtomicU64::new(0)),
             desk_ask: Arc::new(AtomicU64::new(0)),
             served: Arc::new(Mutex::new(None)),
             jobs: checkpoint::Jobs::default(),
@@ -220,7 +230,36 @@ impl State {
     }
 
     pub(super) fn set_desk(&self, endpoint: Option<DeskEndpoint>) {
-        *self.desk.lock().unwrap() = endpoint;
+        let mut desk = self.desk.lock().unwrap();
+        if endpoint.is_some() {
+            self.desk_generation.fetch_add(1, Ordering::AcqRel);
+        }
+        *desk = endpoint;
+    }
+
+    pub(super) fn desk_generation(&self) -> u64 {
+        self.desk_generation.load(Ordering::Acquire)
+    }
+
+    pub(super) fn desk_phase(&self, failed_on: u64) -> DeskPhase {
+        let building = {
+            let session = self.session.lock().unwrap();
+            if session.stopping || stopped() {
+                return DeskPhase::Stopped;
+            }
+            session
+                .receipts
+                .back()
+                .is_some_and(|receipt| receipt.state == Outcome::Building)
+        };
+        let desk = self.desk.lock().unwrap();
+        let generation = self.desk_generation.load(Ordering::Acquire);
+        match (desk.is_some(), building) {
+            (true, _) if generation != failed_on => DeskPhase::Replaced,
+            (_, true) => DeskPhase::Restarting,
+            (true, false) => DeskPhase::Unchanged,
+            (false, false) => DeskPhase::Stopped,
+        }
     }
 
     pub(super) fn session(&self) -> String {
@@ -468,9 +507,13 @@ pub(crate) fn run(req: hirsel_cli_args::Request<hirsel_cli_args::DevControlOptio
         let watch = req
             .options
             .contains(&hirsel_cli_args::DevControlOption::DevWatch);
+        let latest = req
+            .options
+            .contains(&hirsel_cli_args::DevControlOption::ReplayLatest);
         return calls_control::run_replay(
             req.positional.as_deref(),
             req.arguments.first().map(String::as_str),
+            latest,
             watch,
             machine,
         );

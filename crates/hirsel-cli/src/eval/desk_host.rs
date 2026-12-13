@@ -108,14 +108,14 @@ impl<'a> DeskState<'a> {
         }
     }
 
-    pub(crate) fn fetch_catalog(&mut self) -> Result<Vec<Collection>, String> {
+    pub(crate) fn fetch_catalog(&mut self) -> Result<(u64, Vec<Collection>), String> {
         let req = encode(&DeskRequest::Catalog).map_err(|e| e.to_string())?;
         let (answered, reply_bytes) = self.transport.exchange(self.pin, self.target, &req)?;
         if answered != 0 {
             self.pin = answered;
         }
         match decode::<DeskReply>(&reply_bytes).map_err(|e| e.to_string())? {
-            DeskReply::Cataloged(_, collections) => Ok(collections),
+            DeskReply::Cataloged(identity, collections) => Ok((identity.head, collections)),
             DeskReply::Refused(refusal) => Err(format!("desk refused catalog: {refusal:?}")),
             _ => Err("malformed desk catalog reply".into()),
         }

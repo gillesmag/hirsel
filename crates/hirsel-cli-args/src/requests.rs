@@ -503,6 +503,7 @@ pub enum DevOption {
 pub enum DevControlOption {
     Follow,
     DevWatch,
+    ReplayLatest,
     Json,
 }
 

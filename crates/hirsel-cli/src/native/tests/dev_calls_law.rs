@@ -2,12 +2,13 @@ use super::{
     Fixture, PUBLIC,
     diff_law::{dev_call_entry, dev_public_address, write_dev_diff_fixture},
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
     fs,
     io::{BufRead, BufReader},
     os::unix::fs::PermissionsExt,
-    process::{Command, Stdio},
+    path::Path,
+    process::{Child, ChildStdout, Command, Stdio},
 };
 
 fn run_json(fixture: &Fixture, args: &[&str]) -> (i32, Value) {
@@ -90,6 +91,9 @@ fn package_dev_calls_ring_and_replay_watch() {
     let (rep_code, rep_doc) = run_json(&fixture, &["dev", "replay", &seq_arg, "runner", "--json"]);
     assert_eq!(rep_code, 0, "{rep_doc}");
     assert_eq!(rep_doc["seq"], transact_seq);
+    assert_eq!(rep_doc["mode"], "exact");
+    assert_eq!(rep_doc["requested_head"], transact_rec["pre_call_version"]);
+    assert_eq!(rep_doc["effective_head"], transact_rec["pre_call_version"]);
     assert_eq!(rep_doc["entry_kind"], "Transact");
     assert!(
         rep_doc["new_value"]
@@ -180,15 +184,31 @@ fn package_dev_calls_ring_and_replay_watch() {
     let second_json: Value = serde_json::from_str(second_line.trim())
         .unwrap_or_else(|e| panic!("invalid watch line 2 `{second_line}`: {e}"));
     assert_eq!(second_json["seq"], transact_seq);
+    assert_eq!(second_json["mode"], "exact");
+    assert_eq!(
+        second_json["requested_head"],
+        transact_rec["pre_call_version"]
+    );
+    assert_eq!(second_json["effective_head"], Value::Null);
     assert!(
-        second_json["new_value"]
+        second_json["refused"]
+            .as_str()
+            .is_some_and(|r| r.contains("BelowFloor") && r.contains("--latest")),
+        "a restarted Place no longer holds the pre-call head: {second_json}"
+    );
+    assert_eq!(watch_child.wait().unwrap().code(), Some(1));
+    let (code, edited) = run_json(
+        &fixture,
+        &["dev", "replay", &seq_arg, "runner", "--latest", "--json"],
+    );
+    assert_eq!(code, 0, "{edited}");
+    assert_eq!(edited["mode"], "latest");
+    assert!(
+        edited["new_value"]
             .as_str()
             .is_some_and(|v| v.contains("71")),
-        "expected updated watch value 71 after source edit: {second_json}"
+        "{edited}"
     );
-
-    let _ = watch_child.kill();
-    let _ = watch_child.wait();
 
     let wait_out = Command::new(&fixture.compiler)
         .args(["dev", "wait", "runner"])
@@ -216,5 +236,181 @@ fn package_dev_calls_ring_and_replay_watch() {
     assert_eq!(count_code, 0, "{count_doc}");
     assert_eq!(count_doc["value"], "Ok(2)");
 
+    dev.stop();
+}
+
+fn line_json(reader: &mut BufReader<ChildStdout>) -> Value {
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    serde_json::from_str(line.trim())
+        .unwrap_or_else(|e| panic!("invalid replay line `{line}`: {e}"))
+}
+
+fn line_text(reader: &mut BufReader<ChildStdout>) -> String {
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    line
+}
+
+fn replay_child(
+    cwd: &Path,
+    compiler: &Path,
+    run: &Path,
+    args: &[&str],
+) -> (Child, BufReader<ChildStdout>) {
+    let mut child = Command::new(compiler)
+        .args(["dev", "replay"])
+        .args(args)
+        .current_dir(cwd)
+        .env("XDG_RUNTIME_DIR", run)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let reader = BufReader::new(child.stdout.take().unwrap());
+    (child, reader)
+}
+
+fn edit_source(path: &Path, from: &str, to: &str) {
+    let before = fs::read_to_string(path).unwrap();
+    let after = before.replacen(from, to, 1);
+    assert_ne!(before, after, "`{from}` moved in {}", path.display());
+    fs::write(path, after).unwrap();
+}
+
+#[test]
+fn dev_replay_refuses_an_evicted_head_unless_latest_is_requested() {
+    let fixture = Fixture::dedicated();
+    write_dev_diff_fixture(&fixture);
+    let mut dev = fixture.dev(
+        "replay-floor",
+        &["--fresh", "--set", "host.dev.desk.timeline_bytes=2048"],
+    );
+    dev.wait_for(PUBLIC);
+    let address = dev_public_address(&dev);
+    for k in 1u64..=12u64 {
+        let (ks, vs) = (k.to_string(), (k * 10).to_string());
+        dev_call_entry(
+            &fixture,
+            &address,
+            "runner/dev_fixture_put_row",
+            &["--k", &ks, "--v", &vs],
+        );
+    }
+    let (_, calls_doc) = run_json(&fixture, &["dev", "calls", "runner", "--json"]);
+    let calls = calls_doc["calls"].as_array().unwrap();
+    let first = calls
+        .iter()
+        .find(|c| c["args_json"]["k"] == 1)
+        .unwrap_or_else(|| panic!("missing the k=1 call: {calls_doc}"));
+    let seq = first["seq"].as_u64().unwrap().to_string();
+    let requested = first["pre_call_version"].as_u64().unwrap();
+    // The session's own commit replies name the latest head, independent of the desk.
+    let latest = calls
+        .iter()
+        .filter_map(|c| c["post_call_version"].as_u64())
+        .max()
+        .unwrap();
+    assert!(latest > requested, "{calls_doc}");
+
+    let (code, refused) = run_json(&fixture, &["dev", "replay", &seq, "runner", "--json"]);
+    assert_eq!(code, 1, "{refused}");
+    assert_eq!(refused["mode"], "exact");
+    assert_eq!(refused["requested_head"], requested);
+    assert_eq!(refused["effective_head"], Value::Null);
+    assert!(refused.get("new_value").is_none(), "{refused}");
+    let reason = refused["refused"].as_str().unwrap();
+    assert!(
+        reason.starts_with("exact replay unavailable: ")
+            && reason.contains("BelowFloor")
+            && reason.contains("--latest"),
+        "{refused}"
+    );
+    let human = Command::new(&fixture.compiler)
+        .args(["dev", "replay", &seq, "runner"])
+        .current_dir(fixture.law.dir.path())
+        .env("XDG_RUNTIME_DIR", fixture.law.path("run"))
+        .output()
+        .unwrap();
+    assert_eq!(human.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&human.stdout).starts_with("refused: exact replay unavailable: "),
+        "{}",
+        String::from_utf8_lossy(&human.stdout)
+    );
+
+    let (code, doc) = run_json(
+        &fixture,
+        &["dev", "replay", &seq, "runner", "--latest", "--json"],
+    );
+    assert_eq!(code, 0, "{doc}");
+    assert_eq!(doc["mode"], "latest");
+    assert_eq!(doc["requested_head"], requested);
+    assert_eq!(doc["effective_head"], latest);
+    assert!(
+        doc["new_value"].as_str().is_some_and(|v| v.contains("10")),
+        "{doc}"
+    );
+
+    let cwd = fixture.law.dir.path();
+    let run = fixture.law.path("run");
+    let source = fixture.law.path("runner/dev_place.hirsel");
+    let watch = [seq.as_str(), "runner", "--latest", "--watch"];
+    let (mut machine, mut lines) = replay_child(
+        cwd,
+        &fixture.compiler,
+        &run,
+        &[&watch[..], &["--json"]].concat(),
+    );
+    let (mut human, mut text) = replay_child(cwd, &fixture.compiler, &run, &watch);
+    let heads = format!("requested v{requested} effective v{latest} (latest)");
+    let one = line_json(&mut lines);
+    assert_eq!(
+        (&one["requested_head"], &one["effective_head"]),
+        (&json!(requested), &json!(latest))
+    );
+    assert!(
+        one["new_value"].as_str().is_some_and(|v| v.contains("10")),
+        "{one}"
+    );
+    let one = line_text(&mut text);
+    assert!(one.contains(&heads) && one.contains("10"), "{one}");
+
+    edit_source(&source, "    Ok(input.v)\n", "    Ok(input.v + 1u64)\n");
+    let two = line_json(&mut lines);
+    assert_eq!(two["requested_head"], requested);
+    assert_eq!(two["mode"], "latest");
+    assert!(
+        two["new_value"].as_str().is_some_and(|v| v.contains("11")),
+        "{two}"
+    );
+    let two_text = line_text(&mut text);
+    // A live call after the replays observes the head the restarted Place serves; replays
+    // left it unmoved, and activating the edit committed past the pre-edit latest.
+    dev_call_entry(
+        &fixture,
+        &address,
+        "runner/dev_fixture_put_row",
+        &["--k", "13", "--v", "130"],
+    );
+    let (_, calls_doc) = run_json(&fixture, &["dev", "calls", "runner", "--json"]);
+    let probe = calls_doc["calls"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["args_json"]["k"] == 13)
+        .unwrap();
+    let after = probe["pre_call_version"].as_u64().unwrap();
+    assert!(after > latest, "{probe}");
+    assert_eq!(two["effective_head"], after);
+    let heads = format!("requested v{requested} effective v{after} (latest)");
+    assert!(
+        two_text.contains(&heads) && two_text.contains("11"),
+        "{two_text}"
+    );
+    for child in [&mut machine, &mut human] {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
     dev.stop();
 }
