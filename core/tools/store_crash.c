@@ -107,6 +107,17 @@ static void task_point(uint8_t point,HirselCoreContext *ctx,HirselCoreTask *task
     case FAULT_BEFORE_HOST_STAT:
         cancel_wait(ctx);
         break;
+    /* Observed by other laws; not cancellation events here, so the cut
+     * numbering stays the wait set above. */
+    case FAULT_AFTER_CHANNEL_SEND:
+    case FAULT_AFTER_CHANNEL_RECEIVE:
+    case FAULT_TASK_CANCEL:
+    case FAULT_BEFORE_CONN_SEND:
+    case FAULT_BEFORE_CONN_RECEIVE:
+    case FAULT_AFTER_CONN_RECEIVE:
+    case FAULT_BEFORE_CHECK_CANCEL:
+    case FAULT_AFTER_CHECK_CANCEL:
+        break;
     default:
         abort();
     }
