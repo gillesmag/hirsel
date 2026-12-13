@@ -262,7 +262,8 @@ export function corpusLaws({tap,setup,ready,settle,streamKey,codec,corpus,caller
     if(frame.tag==='Batch') {
       const [version,by,age,groups,outcomes,local,ordered,credit]=frame.values;
       assert.equal(ordered.length,0);
-      return {tag:'Batch',values:[version,by,age,groups.map(g=>({tag:g.tag,values:[p.handles.get(g.values[0]).id,...g.values.slice(1)]})),[],local,replies(outcomes),credit]};
+      const grant=credit.tag==='Some' ? {tag:'Some',value:p.socket().credit} : credit;
+      return {tag:'Batch',values:[version,by,age,groups.map(g=>({tag:g.tag,values:[p.handles.get(g.values[0]).id,...g.values.slice(1)]})),[],local,replies(outcomes),grant]};
     }
     if(frame.tag==='Reset')return {tag:'Reset',values:[...frame.values.slice(0,3),[],frame.values[4],replies(frame.values[3])]};
     return {tag:'Ended',values:[p.handles.get(frame.values[0]).id,frame.values[1]]};

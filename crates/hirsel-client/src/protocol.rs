@@ -1,7 +1,7 @@
 //! The client contract's types. `hirsel sdk rust-protocol` writes this file.
 
 pub const CLIENT_CONTRACT_DIGEST: Option<&str> =
-    Some("d47449ac8fdf91ddc13d3b1185d29947175f525b367d0d03b543a2b6711438cd");
+    Some("f1e3190648175f7b1ac58180c7cbaaaea61497d7f5192a9459d5279da12fa8f2");
 pub const SUBPROTOCOL: &str = "hirsel.15";
 
 crate::wire! {
