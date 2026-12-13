@@ -710,6 +710,7 @@ struct Prepared<'u> {
     analyses: &'u Analyses,
     roles: &'u hirsel_core_ir::roles::Facts,
     plan: Option<&'u [Vec<FuncId>]>,
+    oversized: Option<usize>,
     bodies: &'u bodies::Bodies,
     scratch: &'u (dyn Fn() -> std::io::Result<std::fs::File> + Sync),
     debug_items: Option<&'u std::sync::Arc<[hirsel_core_ids::DefPath]>>,
@@ -907,7 +908,7 @@ impl<E> From<std::io::Error> for Stop<E> {
 const WORKER_STACK: usize = 16 << 20;
 
 /// Prepare a release unit of package `own`, then hand each partition
-/// ([`partitions`]) to `each` on up to `workers` threads
+/// ([`partitions`]) to `each` on the scheduled threads
 /// ([`hirsel_guard::in_order_on`]) and return what `each` made of them in
 /// link order. A partition's key is available before its LLVM context or
 /// module exists, and each partition lowers from its projection alone, so the
@@ -924,9 +925,9 @@ pub(crate) fn emit_release_unit<R: Send, E: Send>(
     number_sites: bool,
     neutral: &BTreeSet<hirsel_core_ids::ContentHash>,
     bound: usize,
-    workers: usize,
+    schedule: impl FnOnce(Option<usize>) -> (usize, usize),
     scratch: impl Fn() -> std::io::Result<std::fs::File> + Sync,
-    each: &(dyn Fn(Visit<'_>) -> std::result::Result<R, E> + Sync),
+    each: &(dyn Fn(Visit<'_>, usize) -> std::result::Result<R, E> + Sync),
 ) -> std::result::Result<Vec<R>, Stop<E>> {
     use hirsel_core_ids::ice::{self, Phase};
     let _ice = ice::enter(Phase::Llvm, None);
@@ -940,6 +941,8 @@ pub(crate) fn emit_release_unit<R: Send, E: Send>(
         neutral,
         scratch,
         |prepared, count| {
+            let (workers, jobs) = schedule(prepared.oversized);
+            let each = &|visit: Visit<'_>| each(visit, jobs);
             let workers = if prepared.printed.is_some() {
                 1
             } else {

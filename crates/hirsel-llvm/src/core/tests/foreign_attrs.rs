@@ -67,7 +67,7 @@ b0(v0: ptr(place t0)):
         false,
         true,
         1,
-        1,
+        |_| (1, 1),
         tempfile::tempfile,
         &|partition: hirsel_llvm_lazy::ReleasePartition<'_>| partition.print(),
     ) else {
@@ -146,7 +146,7 @@ b0(v0: u64):
         false,
         true,
         1,
-        1,
+        |_| (1, 1),
         tempfile::tempfile,
         &|partition: hirsel_llvm_lazy::ReleasePartition<'_>| partition.print(),
     ) else {

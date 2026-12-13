@@ -104,6 +104,15 @@ fn with_prepared_bounded<R, E>(
     if plan.is_some() || bound_inlining {
         analyses.bound_partition_inlining(&module);
     }
+    // Exposure can grow a body past the bound. Count it after preparation
+    // and before sealing replaces the bodies with empty rows.
+    let oversized = partition.and_then(|(_, bound)| {
+        (plan.is_some() && module.pack_module && module.coverage.is_none()).then(|| {
+            bodies(&module, None)
+                .filter(|(_, body)| body.insts.len() > bound)
+                .count()
+        })
+    });
     let bodies = bodies::Bodies::seal(module.to_mut(), scratch()?)?;
     let printed = hirsel_core_ids::dev_diag::DevDiag::LlvmPrintedOracle.get();
     let count = plan.as_ref().map_or(1, Vec::len);
@@ -113,6 +122,7 @@ fn with_prepared_bounded<R, E>(
         analyses: &analyses,
         roles,
         plan: plan.as_deref(),
+        oversized,
         bodies: &bodies,
         scratch: &scratch,
         debug_items: debug_items.as_ref(),

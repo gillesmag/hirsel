@@ -362,7 +362,7 @@ fn emit_release_image(
             };
             crate::working_sets::release_unused_pages();
             let hirsel_jobs = hirsel_guard::jobs();
-            let (workers, codegen_jobs) = program_workers();
+            let schedule = program_workers(bound);
             // The partitions lowering now, which share the jobs.
             let running = std::sync::atomic::AtomicUsize::new(0);
             let peak = std::sync::atomic::AtomicUsize::new(0);
@@ -415,7 +415,7 @@ fn emit_release_image(
                 // hit never takes a share, even when the plan is wide.
                 let jobs = (hirsel_jobs / beside).max(1);
                 let jobs = if projected || options.coverage.is_some() {
-                    jobs.min(codegen_jobs)
+                    jobs.min(partition.codegen_jobs)
                 } else {
                     jobs
                 } as u32;
@@ -459,7 +459,7 @@ fn emit_release_image(
                 options.logical_charge_report.is_some(),
                 closed_executable,
                 bound,
-                workers,
+                schedule,
                 || tempfile::tempfile_in(store.root()),
                 &partition,
             );

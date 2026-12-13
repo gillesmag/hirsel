@@ -251,11 +251,13 @@ pub struct ReleaseSites {
 }
 
 /// Prepare the joined release `module` of package `own`, then hand each
-/// partition to `each` on up to `workers` threads and return what `each` made
+/// partition to `each` on the scheduled threads and return what `each` made
 /// of them in link order. A unit over `bound` Core instructions has
 /// independently cached partitions. Calling `ReleasePartition::lower` on a
 /// miss is the only LLVM lowering; a partition lowered on any thread is the
-/// same, and `index` is its place in link order.
+/// same, and `index` is its place in link order. For packed projections
+/// `schedule` receives the number of indivisible bodies over the bound,
+/// otherwise None. It returns partition workers and codegen jobs per worker.
 #[allow(clippy::too_many_arguments)]
 pub fn lower_release<R: Send, E: Send>(
     module: hirsel_core_ir::Module,
@@ -265,7 +267,7 @@ pub fn lower_release<R: Send, E: Send>(
     observe_charge: bool,
     closed_executable: bool,
     bound: usize,
-    workers: usize,
+    schedule: impl FnOnce(Option<usize>) -> (usize, usize),
     scratch: impl Fn() -> std::io::Result<std::fs::File> + Sync,
     each: &(dyn Fn(ReleasePartition<'_>) -> Result<R, E> + Sync),
 ) -> Result<Vec<R>, ReleaseStop<E>> {
@@ -283,11 +285,12 @@ pub fn lower_release<R: Send, E: Send>(
         number_sites,
         &neutral,
         bound,
-        workers,
+        schedule,
         scratch,
-        &|visit| {
+        &|visit, codegen_jobs| {
             each(ReleasePartition {
                 index: visit.index,
+                codegen_jobs,
                 key: visit.key,
                 symbols: visit.symbols,
                 lower: visit.lower,
@@ -375,6 +378,8 @@ pub enum ReleaseStop<E> {
 
 /// A release partition prepared in CoreIR.
 pub struct ReleasePartition<'a> {
+    /// Maximum nested parallelism from the unit schedule.
+    pub codegen_jobs: usize,
     /// Its place in the unit's link order.
     pub index: usize,
     /// The lowering input's key, present when this unit was partitioned and

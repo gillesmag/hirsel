@@ -24,6 +24,13 @@ std::thread_local! {
 /// own workers hold far less (64 MiB each in `parts.cpp`).
 pub const PARTITION_PEAK: u64 = 450 << 20;
 
+const PACKED_BOUND: usize = 16_000;
+/// A regular packed chunk has at most 16k member instructions
+/// (the normal release bound is 250k). Allow a fixed working set for the
+/// projection, imported helpers, LLVM passes and one code generator even
+/// for the smallest chunks. Indivisible large bodies keep the full share.
+const PACKED_PEAK: u64 = 256 << 20;
+
 /// The memory one compute partition takes at its peak, from construction
 /// through `default<O2>` and object emission, at the bound
 /// ([`hirsel_llvm_lazy::core::compute::COMPUTE_PARTITION_INSTRUCTIONS`]) (V2 P3).
@@ -36,9 +43,41 @@ const EXTRA_CODEGEN_PEAK: u64 = 80 << 20;
 /// The partition count and maximum nested codegen width. Under a tight
 /// data limit, LLVM's per-pool VmData check can't see the memory that the
 /// other pipelines will need when they reach codegen.
-pub(super) fn program_workers() -> (usize, usize) {
+pub(super) fn program_workers(bound: usize) -> impl FnOnce(Option<usize>) -> (usize, usize) {
     let (jobs, left) = budget();
-    program_width(jobs, hirsel_guard::limit(), left)
+    let limit = hirsel_guard::limit();
+    move |oversized| {
+        if bound == PACKED_BOUND
+            && let (Some(large), Some(left)) = (oversized, left)
+        {
+            let (workers, codegen) = packed_width(jobs, left, large);
+            crate::meter::trace::count("LLVM partition workers", workers as u64);
+            crate::meter::trace::count("LLVM codegen jobs per partition", codegen as u64);
+            return (workers, codegen);
+        }
+        program_width(jobs, limit, left)
+    }
+}
+
+/// The largest partitions start together. Reserve for all the oversized
+/// bodies that could run at once before filling the remaining slots with
+/// small projections. Give parallelism to independent optimizers first,
+/// then split any unused memory equally across their codegen pools.
+fn packed_width(jobs: usize, left: u64, large: usize) -> (usize, usize) {
+    let full = large.min(width(jobs, Some(left), PARTITION_PEAK));
+    let spare = left.saturating_sub(full as u64 * PARTITION_PEAK);
+    let small = if full == large {
+        (jobs - full).min((spare / PACKED_PEAK) as usize)
+    } else {
+        0
+    };
+    let workers = full + small;
+    if workers == 0 {
+        return (1, 1);
+    }
+    let spare = spare - small as u64 * PACKED_PEAK;
+    let extra = spare / EXTRA_CODEGEN_PEAK / workers as u64;
+    (workers, (jobs / workers).min(1 + extra as usize))
 }
 
 fn program_width(jobs: usize, limit: Option<u64>, left: Option<u64>) -> (usize, usize) {
@@ -120,7 +159,7 @@ pub(super) fn partition_bound(packed: bool) -> usize {
     if packed && !hirsel_core_ids::dev_diag::DevDiag::LlvmPartitionInstructions.is_set() {
         // Keep changes in the set of residual library specializations local
         // to small chunks when compiling consecutive members of a stack.
-        bound.min(16_000)
+        bound.min(PACKED_BOUND)
     } else {
         bound
     }
@@ -129,6 +168,19 @@ pub(super) fn partition_bound(packed: bool) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn packed_workers_fund_large_bodies_before_small_projections_and_codegen() {
+        let left = PARTITION_PEAK + 3 * PACKED_PEAK;
+        assert_eq!(packed_width(32, left, 1), (4, 1));
+        assert_eq!(packed_width(32, left - 1, 1), (3, 2));
+        assert_eq!(packed_width(32, left, 0), (4, 1));
+        assert_eq!(packed_width(32, left, 3), (2, 2));
+        assert_eq!(packed_width(2, left, 1), (2, 1));
+        assert_eq!(packed_width(32, PACKED_PEAK - 1, 0), (1, 1));
+        assert_eq!(packed_width(32, 0, 0), (1, 1));
+        assert_eq!(packed_width(32, 0, 1), (1, 1));
+    }
 
     #[test]
     fn program_workers_reserve_memory_for_sibling_llvm_pipelines() {
