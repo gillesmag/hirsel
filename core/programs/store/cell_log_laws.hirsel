@@ -246,9 +246,9 @@ fn cell_log_frame_case() -> bool {
     }
     list.put_word_be(mut payload, 1u64)
     list.put_word_be(mut payload, 2u64)
-    // AH3: position, digest, one byte of reply allowance, and an empty entry key.
-    list.put_word_le(mut payload, 53u32)
-    list.fill(mut payload, 40, 0u8)
+    // Reply kind, position, digest, one byte of reply allowance, an empty entry key.
+    list.put_word_le(mut payload, 54u32)
+    list.fill(mut payload, 41, 0u8)
     list.put_word_le(mut payload, 1u64)
     list.put_word_le(mut payload, 0u32)
     list.push(mut payload, 2u8)
