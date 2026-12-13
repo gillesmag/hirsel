@@ -102,7 +102,7 @@ fn gate_crash_reopen(
             return Ok(take carried)
         },
     }
-    close(take db)?
+    close_without_cut(take db)?
     if relabelled {
         failure_result_from_rep(manifest.write_manifest_slots_synced(d, sealed))?
     } else {

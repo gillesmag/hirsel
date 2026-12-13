@@ -1,5 +1,5 @@
 // The first pack written by this fixture's checkpoint.
-const FSYNCGATE_PACK_TMP: String = "p-3.tmp"
+const FSYNCGATE_PACK_TMP: String = "p-4.tmp"
 
 fn fsyncgate_rows(mut db: Db) -> Result[Table[u64, u64], Error] waits {
     table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())
@@ -54,7 +54,7 @@ fn fsyncgate_checkpoint(
     ) = take fault else {
         fail("L8: the checkpoint sync did not consume the scripted writeback error")
     }
-    if path != "/p-3.tmp" || op != "sync" {
+    if path != "/p-4.tmp" || op != "sync" {
         fail("L8: expected checkpoint pack sync, saw \(op) of \(path) at site \(site)")
     }
 
@@ -81,8 +81,8 @@ fn fsyncgate_cut(
     take image: std.sim.fs.Fs,
 ) -> Result[(std.sim.fs.Fs, u64, u64), Error] waits {
     let mut plan = std.sim.world.plan(0)
-    // The first checkpoint pack's buffered write follows its open at site 85.
-    std.sim.world.script(mut plan, 86, WritebackError)
+    // The first checkpoint pack is synced at site 80.
+    std.sim.world.script(mut plan, 80, WritebackError)
     let (
         tap,
         receipts,
