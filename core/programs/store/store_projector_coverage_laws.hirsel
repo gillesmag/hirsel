@@ -93,9 +93,6 @@ fn projector_published_coverage_is_chain_end(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    // 1. Checked admission at both Store read paths (projection_row & read_projection),
-    //    read_tail, and fail-closed public live(row, b) on incoherent rows vs legal 6/6
-    //    with a zero-length interval.
     let quick = Cadence(tail: 1, ratio: 1, generations: 16)
     {
         let mut db = test_db(c, 1073741824)
@@ -174,7 +171,6 @@ fn projector_published_coverage_is_chain_end(
             ),
         ]
         for (label, bad_row) in bad_rows {
-            // Public live(row, b) fails closed without advertising false coverage.
             if let Some(_) = live(bad_row, source_binding) {
                 return Error(Missing(clone(label)))
             }
@@ -186,7 +182,6 @@ fn projector_published_coverage_is_chain_end(
                 label,
             )?
         }
-        // Legal 6/6 chain including a zero-length interval [6, 6] must pass everywhere.
         let valid_zero_interval = Projection(
             binding: Some(source_binding),
             image: Some(Image(position: 6, slot: 1)),
@@ -210,7 +205,6 @@ fn projector_published_coverage_is_chain_end(
         assert(got_upkeep == valid_zero_interval && got_tx == valid_zero_interval)
     }
 
-    // 2. Directory whole publish -> delta publish -> merge -> reopen -> live+tail vs direct read.
     let directory = disk_test_directory(d)
     let options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     let wide = Limits(rows: 64, byte_limit: 65536, postings: 65536)
@@ -220,11 +214,9 @@ fn projector_published_coverage_is_chain_end(
         let mut db = open_funded(tasks, directory, c, r, clone(options))?
         let fixture = projector_fixture(mut db, Migrate, Own, quick)?
         let source_binding = binding(fixture.source_table, main_branch(db))
-        // Before first publish: unpublished, live == None.
         assert(option.is_none(live(read_projection(db, fixture.decl)?, source_binding)))
         assert(option.is_none(live(read_projection_via_tx(db, fixture.decl)?, source_binding)))
 
-        // Whole publish at v1 (rebind advances the shared store head before the whole pass targets it).
         bounded_put(mut db, fixture.source_table, 0u64, 100u64)?
         bounded_put(mut db, fixture.source_table, 1u64, 200u64)?
         let seeded_v1 = version(snapshot(db))
@@ -257,7 +249,6 @@ fn projector_published_coverage_is_chain_end(
         assert(whole_live.generations[0].from == 0 && whole_live.generations[0].to == v1)
         assert(projector_pin_version(db, string.from("fixture"), whole_img.slot) == Some(v1))
 
-        // Delta publish at v2, then merge down to idle.
         bounded_put(mut db, fixture.source_table, 1u64, 201u64)?
         bounded_put(mut db, fixture.source_table, 2u64, 300u64)?
         v2 = version(snapshot(db))
@@ -293,7 +284,6 @@ fn projector_published_coverage_is_chain_end(
         let _ = close(take db)?
     }
 
-    // Reopen Directory store cleanly without schema/byte migration.
     let mut reopened = open_funded(tasks, directory, c, r, options)?
     let loaded = projector_fixture(mut reopened, Open, Own, quick)?
     let reopened_binding = binding(loaded.source_table, main_branch(reopened))
@@ -310,8 +300,6 @@ fn projector_published_coverage_is_chain_end(
     assert(reopened_live.generations[list.len(reopened_live.generations) - 1].to == v2)
     assert(projector_pin_version(reopened, string.from("fixture"), reopened_img.slot) == Some(v2))
 
-    // One further source edit without folding: tail returns exact changed keys,
-    // and live generations + tail match direct source reads across 0..4.
     bounded_put(mut reopened, loaded.source_table, 2u64, 301u64)?
     bounded_put(mut reopened, loaded.source_table, 3u64, 400u64)?
     let Some(tail) = read_tail_via_tx(reopened, loaded.decl, loaded.source_table)? else {

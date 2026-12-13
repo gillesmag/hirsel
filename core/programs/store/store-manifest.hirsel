@@ -515,7 +515,6 @@ pub fn disk_read_file(d: Dir, path: String, limit: u64) -> Result[Bytes, types.F
         return Error(format.disk_fault(path, limit, Malformed))
     }
     let mut out = disk_read_buffer(stat_size)?
-    // Unbounded: reads a file to its end with host.read_at.
     loop forever {
         let size = list.len(out)
         if size > limit {
@@ -1606,13 +1605,11 @@ pub fn cleanup_directory_files_with_extras(
     let mut scanned = 0u64
     let mut mutated = false
     let mut saw_manifest_tmp = false
-    // Unbounded: batched directory rescans until a pass fits.
     loop forever {
         list.clear(mut batch)
         saw_manifest_tmp = false
         let mut listing = disk_io(host.entries(d, None))?
         let mut full = false
-        // Unbounded: directory entry batches until the host reports none.
         loop forever {
             list.clear(mut buf)
             let read_entries = disk_io(host.next_entries(mut listing, mut buf))?

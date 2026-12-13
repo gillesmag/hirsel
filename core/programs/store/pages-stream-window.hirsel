@@ -78,7 +78,6 @@ pub fn check_window_inventory(tree: PageTree) -> Result[(), types.Failure] {
     let mut owed = 0u64
     let mut declared = 0u64
     let mut prefix: Bytes = list.new()
-    // Unbounded: consumes the checkpoint's stream rows once.
     while let Some(row) = page_layout.cursor_next(mut cursor) forever {
         let key = view row.key
         let value = view row.value

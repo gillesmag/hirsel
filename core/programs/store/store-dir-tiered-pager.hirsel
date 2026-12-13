@@ -182,7 +182,6 @@ fn run_directory_tiered_pager(take launch: DirectoryTieredPagerStart) waits {
         shared_bytes: shared,
     ) = take launch
     let mut private_cache = new_tiered_cache(shared)
-    // Unbounded: serves until the last port closes and accepted reads finish.
     loop forever {
         if let Ok((take command, _)) = channel.try_receive(writer) {
             dir_tiered_pager_handle(dir, mut private_cache, owner, opened, take command)
@@ -256,7 +255,6 @@ pub fn dir_tiered_pager_point(
 ) -> Result[TieredPointDelivery, types.Failure] waits {
     let loaded = private_cache.loads
     let mut walk = point_walk(demand)?
-    // Unbounded: every path advances one level per round.
     while list.len(walk.walking) != 0 forever {
         let edges = point_path_edges(mut walk)?
         let read = dir_tiered_pager_read_edges(dir, mut private_cache, owner, demand, edges)?

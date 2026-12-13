@@ -390,7 +390,6 @@ fn match_cold_pack_index(
                 let mut cur_data = start_data
                 let mut cur_rows = start_rows
                 let mut cur_matched = start_matched
-                // Unbounded: walks a cursor until its rows run out.
                 while let Some(
                     take row,
                 ) = manifest.next_pack_index(path, at, payload, mut cursor)? forever {
@@ -608,7 +607,6 @@ pub fn check_index_membership(
                 let mut cursor = take initial
                 let mut cur_data = start_data
                 let mut hit = false
-                // Unbounded: walks a cursor until its rows run out.
                 while let Some(
                     take row,
                 ) = manifest.next_pack_index(path, at, payload, mut cursor)? forever {

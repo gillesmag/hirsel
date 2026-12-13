@@ -407,7 +407,6 @@ fn history_open_existing[T](
             Ok(clone(options))
         },
     )?
-    // Unbounded: retries the open until it succeeds or the deadline passes.
     loop forever {
         if s3.deadline_after_ms(read_source.client, 0) >= read_source.deadline {
             return Error(Lost)

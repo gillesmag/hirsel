@@ -241,7 +241,6 @@ fn missing_pack(
     at: u64,
 ) -> Result[Option[types.Failure], types.Failure] waits {
     let mut listed = std.omap.range(packs, Unbounded, Unbounded)
-    // Unbounded: walks a cursor until its rows run out.
     while let Some((seq, _)) = std.omap.next(mut listed) forever {
         let path = manifest.paged_pack_path(seq)?
         if path == file {

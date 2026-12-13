@@ -185,7 +185,6 @@ pub fn capture_walk(
     let mut seen: List[CaptureSegment] = list.new()
     let mut terminal_image: Option[Bytes] = None
     let mut seq = first
-    // Unbounded: walks segment files until the first missing one.
     loop forever {
         let path = manifest.journal_path(seq, "")?
         let mut file = match host.open(d, path, Read) {
@@ -256,7 +255,6 @@ pub fn capture_fence(
     if segment_count == 0 {
         return Ok(())
     }
-    // Unbounded: polls the tail lock until it frees or the deadline passes.
     loop forever {
         if manifest.disk_io(host.try_lock_shared(mut walk.segments[segment_count - 1].file))? {
             return Ok(())

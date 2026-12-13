@@ -120,7 +120,6 @@ fn csim_drain(mut st: CsimState) {
     let Some(take rx) = replace(mut st.tap, None) else {
         return
     }
-    // Unbounded: drains the messages already queued, which senders may still add to.
     while let Ok(take r) = channel.try_receive(rx) forever {
         csim_note(mut st.ev, take r, list.len(st.history))
     }
@@ -708,7 +707,6 @@ fn csim_step(
 fn csim_tour(mut db: Db) -> Result[Map[String, ()], Error] waits {
     let mut tour = begin_scrub(mut db)?
     let mut found: Map[String, ()] = map.new()
-    // Unbounded: runs until an exit inside the body.
     loop forever {
         let report = scrub_step(mut tour, 1048576)?
         for f in report.faults {
@@ -989,7 +987,6 @@ fn csim_run_outcomes(
     // Whether the Db before the next open was closed with Ok. Any other end
     // is a crash for D6.
     let mut tidy = true
-    // Unbounded: runs the crash-sim plan until it is done or loses power.
     while !done forever {
         epoch += 1
         if epoch > CSIM_STEPS + 16 {
@@ -1047,7 +1044,6 @@ fn csim_run_outcomes(
         }
         let mut power = false
         let mut killed_mid_step = false
-        // Unbounded: runs the crash-sim plan until it is done or loses power.
         while !power && !done forever {
             if !tidy {
                 st.ev.crashes += 1
@@ -1100,7 +1096,6 @@ fn csim_run_outcomes(
                 },
             }
             let mut after = Go
-            // Unbounded: runs the crash-sim plan until it is done or loses power.
             while st.at < list.len(plan.steps) forever {
                 csim_drain(mut st)
                 let step = plan.steps[st.at]
@@ -1876,7 +1871,6 @@ fn twin_run(tasks: Tasks, seed: u64, beside: bool) -> Result[TwinTrace, String] 
         let mut power = false
         let mut tidy = false
         let mut up = true
-        // Unbounded: runs the crash-sim plan until it is done or loses power.
         while up && at < TWIN_STEPS forever {
             at += 1
             if let Some(mut n) = nemesis {
@@ -2090,10 +2084,7 @@ fn twin_scenario(tasks: Tasks, extra: Option[u64]) -> Result[(), String] waits {
     Ok(())
 }
 
-// The quick tier: every corpus seed (store_crash_sim_corpus.hirsel), then
-// seeds 0..CSIM_QUICK_SEEDS with the per-seed swarm draw. Every one of them
-// passed on main at 55f88a6f. With --seed (nightly-vopr.sh, the soak tier)
-// the test runs that one seed with profile draws and mid-step KillAtCall(k).
+// Quick tier runs corpus seeds then 0..CSIM_QUICK_SEEDS; `--seed` runs one soak seed.
 const CSIM_QUICK_SEEDS: u64 = 200
 
 @test

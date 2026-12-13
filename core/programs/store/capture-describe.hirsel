@@ -153,7 +153,6 @@ pub fn describe_commit(
         return Error(format.disk_fault(path, at, Gap(head)))
     }
     let mut ops = format.capture_data_ops(path, raw)?
-    // Unbounded: walks a cursor until its rows run out.
     while let Some(op) = format.capture_next_op(path, raw, folded.value_limit, mut ops)? forever {
         describe_delta(mut folded, path, at + 16 + ops.at, raw, op)?
     }

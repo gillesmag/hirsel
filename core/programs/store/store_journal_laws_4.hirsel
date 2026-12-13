@@ -441,7 +441,6 @@ pub fn law_step_bounds(c: Clock) -> bool waits {
         t,
         fn(mut tx, call_env) -> Result[(), Error] {
             put(mut tx, call_env, 1u64, 91u64)?
-            // Unbounded: runs until the step bound stops it.
             loop forever {}
         },
     ))
@@ -463,7 +462,6 @@ pub fn law_step_bounds(c: Clock) -> bool waits {
         t,
         fn(tx, handle) -> u64 {
             let _ = fetch(tx, handle, 7u64)
-            // Unbounded: runs until the step bound stops it.
             loop forever {}
         },
     ))

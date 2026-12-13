@@ -67,7 +67,6 @@ fn hash_page_tree(
     mut total_rows: u64,
 ) -> Result[(), Error] {
     let mut records = failure_result_from_rep(pages.open_page_range(tree, None, true, false, None))?
-    // Unbounded: walks a cursor until its rows run out.
     while let Some(
         (take key, raw),
     ) = failure_result_from_rep(catalog.next_bytes(mut records))? forever {
@@ -111,14 +110,11 @@ pub fn logical_waist_state(mut db: Db) -> Result[LogicalWaistDigest, Error] wait
         sha_put_u64(mut hasher, br_forked_at)
         sha_put_u64(mut hasher, br_head)
         sha_put_u64(mut hasher, br_at)
-        // 1. Catalog rows (tables, indexes, aggregates, cells, logs, blobs, reserved hirsel.*).
         sha_put_u32(mut hasher, 1u32)
         hash_page_tree(mut hasher, snap.roots.catalog, mut total_rows)?
-        // 2. Collection rows through the logical change-waist (`changes_page` on internal Reader).
         sha_put_u32(mut hasher, 2u32)
         let mut cursor: Bytes = list.new()
         let page_limits = Limits(rows: 1024, byte_limit: 4194304, postings: 1024)
-        // Unbounded: pages forward until `next` is None.
         loop forever {
             let page = changes_page(r, None, snap, cursor, hi, page_limits)?
             let ChangePage(changes: take page_rows, next: take next_key_opt, ..) = take page
@@ -140,10 +136,8 @@ pub fn logical_waist_state(mut db: Db) -> Result[LogicalWaistDigest, Error] wait
                 None => break,
             }
         }
-        // 3. Stream rows.
         sha_put_u32(mut hasher, 3u32)
         hash_page_tree(mut hasher, snap.roots.streams, mut total_rows)?
-        // 4. Keyed claim trees.
         sha_put_u32(mut hasher, 4u32)
         sha_put_u32(mut hasher, int.truncate(list.len(snap.roots.keyed)))
         for k in 0 .. list.len(snap.roots.keyed) {
@@ -173,7 +167,6 @@ fn rebuild_clear_staging_dir(d: Dir) -> Result[(), Error] waits {
     let mut names: List[String] = list.new()
     let mut buf: Bytes = list.with_capacity(host.ENTRY_RECORD_BYTES)
     let mut listing = failure_result_from_rep(manifest.disk_io(host.entries(d, None)))?
-    // Unbounded: directory entry batches until the host reports none.
     loop forever {
         list.clear(mut buf)
         let read_entries = failure_result_from_rep(manifest

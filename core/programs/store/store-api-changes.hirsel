@@ -308,7 +308,6 @@ type TableIdentity {
 fn table_identities(s: Snapshot) -> Result[Map[u32, TableIdentity], Error] {
     let mut found: Map[u32, TableIdentity] = map.new()
     let mut rows = failure_result_from_rep(catalog.named_catalog(s.roots.catalog, NamedPrefix))?
-    // Unbounded: the cursor advances to the end of the catalog.
     while let Some(
         (key, raw),
     ) = failure_result_from_rep(catalog.next_page_range(mut rows))? forever {

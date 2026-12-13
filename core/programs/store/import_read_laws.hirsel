@@ -143,10 +143,8 @@ fn prepared_imports_match(a: ValidatedImport, b: ValidatedImport) -> bool {
         && list.len(b.ranges) == 0
 }
 
-// R1: a refused admission in shared read code raises Capacity; Store disk reads
-// return theirs as values (d6b92dd2). The reads wait, so a child
-// task (FAIL-14), not isolate, is the boundary that observes the refusal; the
-// bound inside the child keeps each read's limit exact.
+// Refused admission in shared read code raises Capacity, while Store disk reads
+// return it as a value; waiting reads use a child task boundary to observe it.
 type LawRead[R] = ReadReturned(R) | ReadRaised(Capacity) | ReadLost
 
 fn joined_read[X: send, R: send](

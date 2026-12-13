@@ -270,7 +270,6 @@ fn serve_disk_read_counts(take input: DiskReadCountServer) -> DiskReadCounts wai
     let mut server = take server_port
     let mut counts = DiskReadCounts(reads: 0, read_ats: 0)
     let mut cursor = 0u64
-    // Unbounded: serves requests until the client closes the directory.
     while let Some(take submitted) = provide.next(mut server) forever {
         let mut call = take submitted
         let reply: DirReply = match provide.dir_op(call) {

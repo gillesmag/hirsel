@@ -74,7 +74,6 @@ fn promote_cut_holder(
         true,
         false,
     )
-    // Unbounded: walks a cursor until its rows run out.
     while let Some(queue_row) = page_layout.cursor_next(mut rows) forever {
         failure_result_from_rep(pager.promotion_queue_root(
             source,

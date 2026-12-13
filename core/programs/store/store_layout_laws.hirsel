@@ -51,7 +51,6 @@ fn overrun_probe(
                         inner,
                         scoped fn(mut i: Tx) -> Result[(), Error] {
                             log.append(entered, 1)
-                            // Unbounded: runs until the step bound stops it.
                             loop forever {}
                         },
                     )
@@ -77,7 +76,6 @@ fn overrun_probe(
 fn overrun_threshold(mut db: Db, t: Table[u64, u64], rows: u64, inner: u64) -> u64 waits {
     let mut low = inner
     let mut high = inner * 2
-    // Unbounded: ends at a break inside the body.
     while true forever {
         let (entered, _) = overrun_probe(mut db, t, rows, high, inner)
         if entered {
@@ -150,7 +148,6 @@ pub fn law_rollback_on_overrun(c: Clock) -> bool waits {
                         put(mut w, t, 1, 11)?
                         put(mut w, t, 2, 20)?
                         log.append(wrote, 1)
-                        // Unbounded: runs until the step bound stops it.
                         loop forever {}
                     },
                 )
@@ -203,7 +200,6 @@ type LayoutAnswers {
 fn collect_layout_rows[K, V](take source: Rows[K, V]) -> List[(K, V)] waits {
     let mut rows = take source
     let mut all: List[(K, V)] = list.new()
-    // Unbounded: walks a cursor until its rows run out.
     while let Some(take row) = result.unwrap(next(law_reader(rows.capture), mut rows)) forever {
         list.push(mut all, take row)
     }
@@ -540,7 +536,6 @@ fn seq_rollback_cases(mut db: Db, fixture: SeqFixture) -> Result[(), Error] wait
                         fail("overrun setup lost the rolled-back candidate")
                     }
                     log.append(reached, 1)
-                    // Unbounded: runs until the step bound stops it.
                     loop forever {}
                 },
             )

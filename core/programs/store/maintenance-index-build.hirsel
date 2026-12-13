@@ -194,7 +194,6 @@ pub fn build_declared_index(
             Included(catalog.prefix(record.owner)?),
             catalog.prefix(record.owner + 1)?,
         )?
-        // Unbounded: walks a cursor until its rows run out.
         while let Some((take logical, raw)) = catalog.next_bytes(mut rows)? forever {
             read_count += 1
             extract_entries(mut extracted, mut workspace, plan.ceiling, extractor, logical, raw)?
@@ -331,7 +330,6 @@ fn chunked_declared_index(
     let mut read = 0u64
     let mut duplicate: Option[(Bytes, Bytes)] = None
     let mut no_steps: List[transfer.StepOp] = list.new()
-    // Unbounded: reads a collection in INDEX_CHUNK rows until done.
     loop forever {
         let cursor = match indexes.catalog_index(current)?.state {
             Backfilling(Some(final_key)) => Some(types.copied(final_key)?),
@@ -393,7 +391,6 @@ pub fn building_index(
             continue
         }
         let mut records = rows
-        // Unbounded: walks a cursor until its rows run out.
         while let Some((take key, raw)) = catalog.next_bytes(mut records)? forever {
             if catalog.record_public(raw) {
                 continue
@@ -417,7 +414,6 @@ pub fn building_index(
 // The name of the first index in `catalog` whose record is not Public.
 pub fn unready_index(catalog_tree: pages.PageTree) -> Result[Option[String], types.Failure] {
     let mut records = catalog.named_catalog(catalog_tree, IndexPrefix)?
-    // Unbounded: walks a cursor until its rows run out.
     while let Some((key, raw)) = catalog.next_bytes(mut records)? forever {
         if !catalog.record_public(raw) {
             return Ok(Some(catalog.declaration_index_name(key)?))
@@ -489,7 +485,6 @@ pub fn sort_bulk_rows(mut rows: List[page_layout.Row]) -> Result[(), types.Failu
     for first in 0 .. n {
         let mut at = first
         let mut source = positions[at]
-        // Unbounded: follows a permutation cycle back to its start.
         while source != first forever {
             list.swap(mut rows, at, source)
             positions[at] = at

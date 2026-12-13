@@ -422,7 +422,6 @@ pub fn directory_writer_need(o: Settings) -> u64 {
         return unbounded
     }
     let mut share = 0u64
-    // Unbounded: raises the share to a fixed point; each round strictly raises it.
     loop forever {
         match directory_disk_reservation(share, o) {
             Ok(_) => return share,
@@ -452,7 +451,6 @@ pub fn place_need(kind: Kind, o: Settings) -> Result[u64, Shortage] {
         }
     }
     let mut share = 0u64
-    // Unbounded: raises the share to a fixed point; each round strictly raises it.
     loop forever {
         match planned(kind, share, o) {
             Ok(_) => return Ok(share),

@@ -231,7 +231,6 @@ fn tiered_scan_overlay(
     } else {
         std.omap.range(edits.entries, Included(clone(low)), Excluded(clone(high)))
     }
-    // Unbounded: walks a cursor until its rows run out.
     while let Some((key, row)) = std.omap.next(mut cursor) forever {
         if let ReplayAbsent = view row.now {
             continue
@@ -286,7 +285,6 @@ pub fn tiered_scan_row_at(
     }
     let mut start = take capped_low
     let mut stop = take capped_high
-    // Unbounded: narrows a key range until it is empty.
     while start < stop forever {
         let found = {
             let cold_low = list.slice(start, 4, list.len(start))

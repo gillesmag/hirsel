@@ -170,7 +170,6 @@ pub fn direct_page_retry_base(
         types.capacity(disk_index_put(mut known.packs, seq, pack, pack_edge_charge))?
     }
     let mut rows = std.omap.range(state.direct.rows.values, Unbounded, Unbounded)
-    // Unbounded: walks a cursor until its rows run out.
     while let Some((seq, proposed)) = std.omap.next(mut rows) forever {
         let mut pack = proposed.pack.inventory
         pack.live = 0
@@ -186,7 +185,6 @@ pub fn adopt_direct_packs(
 ) -> Result[(), types.Failure] {
     let journal = direct_packs(installed)
     let mut stamps = std.omap.range(journal.stamps.values, Unbounded, Unbounded)
-    // Unbounded: walks a cursor until its rows run out.
     while let Some((stamp, chunk)) = std.omap.next(mut stamps) forever {
         if map_has_location(known, stamp) || map.contains(cold, stamp) {
             let _ = types
@@ -201,7 +199,6 @@ pub fn adopt_direct_packs(
         }
     }
     let mut rows = std.omap.range(journal.rows.values, Unbounded, Unbounded)
-    // Unbounded: walks a cursor until its rows run out.
     while let Some((seq, _)) = std.omap.next(mut rows) forever {
         let live_bytes = option.unwrap(disk_index_get(known.packs, seq)).live
         if live_bytes == 0 {
@@ -302,7 +299,6 @@ pub fn resident_direct_kills[in installed, in proposed](
     }
     for (stamp, held_on) in journal_holders {
         let mut birth: u32 = held_on
-        // Unbounded: follows fork parents to the root lineage.
         while let Some(fork_row) = map.get(lineage.forks, birth) forever {
             if stamp >= fork_row.watermark {
                 break

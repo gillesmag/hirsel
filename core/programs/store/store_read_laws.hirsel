@@ -616,14 +616,12 @@ fn cover_observe(
         _ => Excluded(6)
     }
     let mut left = range(tx, a, lo, hi)?
-    // Unbounded: walks a cursor until its rows run out.
     while let Some((k, v)) = next_in(tx, mut left)? forever {
         cover_push(mut out, k)?;
         cover_push(mut out, v)?
     }
     cover_push(mut out, 65535)?
     let mut right = range(tx, b, lo, hi)?
-    // Unbounded: walks a cursor until its rows run out.
     while let Some((k, v)) = next_in(tx, mut right)? forever {
         cover_push(mut out, k)?;
         cover_push(mut out, v)?

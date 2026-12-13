@@ -261,7 +261,6 @@ fn retry_fold_edit[R](
     ) -> Result[R, types.Failure],
 ) -> Result[R, types.Failure] waits {
     let mut pins: Map[TieredCacheKey, Arc[format.TieredFrame]] = map.new()
-    // Unbounded: reruns the edit after pinning each missed page.
     loop forever {
         let attempt = tiered_attempt(CUT_PIN_BYTES, 0)
         let isolated = manifest.disk_allocation(

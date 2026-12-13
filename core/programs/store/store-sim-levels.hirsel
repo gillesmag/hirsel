@@ -166,7 +166,6 @@ fn level_sample(
     }
     // A barrier may release a held level on an earlier open in this pass.
     let mut changed = true
-    // Unbounded: repeats until a pass changes nothing.
     while changed forever {
         changed = false
         let n = list.len(opens)
@@ -236,7 +235,6 @@ fn level_world_loop(take input: LevelStart) -> List[LevelEvent] waits {
     let _ = channel.try_send(input.ready, ())
     let mut opens: List[object_writer.LevelOpen] = list.new()
     let mut events: List[LevelEvent] = list.new()
-    // Unbounded: serves until its channel closes.
     while let Ok(take command) = channel.receive(input.commands) forever {
         level_sample(mut opens, input.holds, mut events, input.clock)
         match take command {

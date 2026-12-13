@@ -46,7 +46,6 @@ fn serve_fd_proxy(take proxy: FdCountProxy, tear_genesis: bool) waits {
     map.insert(mut dirs, 0u64, backing)
     let mut next_id = 1u64
     let mut child_dirs = 0u64
-    // Unbounded: serves until all Dir capabilities on the proxy port are dropped.
     while let Some(take call) = provide.next(mut s) forever {
         let op = provide.dir_op(call)
         match op {
@@ -625,7 +624,6 @@ fn directory_idle_fd_count_drops_to_zero(
     }
     durable(mut seed_db, done.ticket)?
     close(take seed_db)?
-    // 1. Cold dormant session via Subdir: 0 open files AND 0 open child dirs (0 FDs total).
     let cold_idle = idle_from_opening(Subdir(proxy_root, string.from("sess")), store_id, opening)?
     let mut session = directory_session_idle(take cold_idle)
     host.sync_dir(proxy_root) ?=> Io
@@ -635,7 +633,6 @@ fn directory_idle_fd_count_drops_to_zero(
             "expected 0 files and 0 child dirs while cold dormant, got \(cold_snap.0) files and \(cold_snap.1) dirs",
         )
     }
-    // 2. First on-demand activation: acquires 3 Store files (LOCK, j-<seq>, j-<seq>.end) + 1 child Dir = 4 FDs.
     activate_directory_session(mut session, tasks, c, r)?
     host.sync_dir(proxy_root) ?=> Io
     let active_snap = latest.read(counts)
@@ -646,7 +643,6 @@ fn directory_idle_fd_count_drops_to_zero(
             "expected 3 open files and 1 open child dir while active, got \(active_files) files and \(active_dirs) dirs",
         )
     }
-    // 3. Deactivation releases all 3 Store files (3 -> 0) and caches the already-opened child Dir.
     deactivate_directory_session(mut session)?
     host.sync_dir(proxy_root) ?=> Io
     let idle_snap = latest.read(counts)
@@ -657,7 +653,6 @@ fn directory_idle_fd_count_drops_to_zero(
             "expected 0 open files and 1 cached child dir after deactivation, got \(idle_files) files and \(idle_dirs) dirs",
         )
     }
-    // 4. Re-activate on demand via foreground write: 3 Store files re-acquired, child Dir stays 1 (no Dir FD leak!).
     with_directory_session(
         mut session,
         tasks,
@@ -1007,7 +1002,6 @@ fn directory_cold_open_checkpoint_reader_cache_and_fd_bounds(
     if !has_lazy_checkpoint(reopened) {
         fail("S1/S2 law: clean reopen did not stay lazy")
     }
-    // Phase 0 -> 1 boundary: end of store.open.
     host.sync_dir(fresh) ?=> Io
 
     // Scan #1: read all 128 rows (~15 cold pages) and all 64 external BLOBs (~64 cold BLOB frames).
@@ -1032,7 +1026,6 @@ fn directory_cold_open_checkpoint_reader_cache_and_fd_bounds(
     if row_seen1 != 128u64 || blob_seen1 != 64u64 {
         fail("S1/S2 law: scan 1 saw \(row_seen1) rows and \(blob_seen1) blobs")
     }
-    // Phase 1 -> 2 boundary: end of cold scan #1.
     host.sync_dir(fresh) ?=> Io
 
     // Scan #2 + point gets on a fresh Reader: must hit promoted read cache with 0 FileRead events.
@@ -1063,7 +1056,6 @@ fn directory_cold_open_checkpoint_reader_cache_and_fd_bounds(
     if row_seen2 != 128u64 || blob_seen2 != 64u64 {
         fail("S1/S2 law: scan 2 saw \(row_seen2) rows and \(blob_seen2) blobs")
     }
-    // Phase 2 -> 3 boundary: end of cached scan #2 + point gets.
     host.sync_dir(fresh) ?=> Io
 
     close(take reopened)?

@@ -452,7 +452,6 @@ fn load_place_mount_replay(
     }
     let domain: core.Cell[u64] = cell.new(0u64)
     let mut floor = 0u64
-    // Unbounded: restarts only when `capture_object_event` discovers a higher direct stamp.
     loop forever {
         let (
             take initial,

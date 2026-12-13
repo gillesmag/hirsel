@@ -360,7 +360,6 @@ fn window_insertions(
     }
     let ready_tree = hydrate_reader_tree(r, after)?
     let mut rows = byte_cursor(ready_tree, Included(take low), high)?
-    // Unbounded: walks a cursor until its rows run out.
     while let Some(
         (take key, take value),
     ) = failure_result_from_rep(catalog.next_bytes(mut rows))? forever {

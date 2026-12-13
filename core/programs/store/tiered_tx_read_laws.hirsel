@@ -147,7 +147,6 @@ fn tx_read_check(tx: Tx, env: TxReadHandles, edited: bool) -> Result[u64, Error]
     let mut forward: List[(u64, u64)] = list.new()
     {
         let mut rows = range(tx, env.rows, Included(5u64), Excluded(12u64))?
-        // Unbounded: walks a cursor until its rows run out.
         while let Some(row) = next_in(tx, mut rows)? forever {
             list.push(mut forward, row)
         }
@@ -164,7 +163,6 @@ fn tx_read_check(tx: Tx, env: TxReadHandles, edited: bool) -> Result[u64, Error]
     let mut backward: List[(u64, u64)] = list.new()
     {
         let mut rows = range_reverse(tx, env.rows, Included(5u64), Excluded(12u64))?
-        // Unbounded: walks a cursor until its rows run out.
         while let Some(row) = next_in(tx, mut rows)? forever {
             list.push(mut backward, row)
         }
@@ -178,7 +176,6 @@ fn tx_read_check(tx: Tx, env: TxReadHandles, edited: bool) -> Result[u64, Error]
     let mut newest: Option[u64] = None
     {
         let mut rows = range(tx, env.rows, Unbounded, Unbounded)?
-        // Unbounded: walks a cursor until its rows run out.
         while let Some((key, value)) = next_in(tx, mut rows)? forever {
             if tx_read_value(key, edited) != Some(value) {
                 return Ok(3)
@@ -211,7 +208,6 @@ fn tx_read_check(tx: Tx, env: TxReadHandles, edited: bool) -> Result[u64, Error]
     let mut in_bucket: List[(u64, u64)] = list.new()
     {
         let mut rows = lookup(tx, env.ix, Included(3u64), Included(3u64))?
-        // Unbounded: walks a cursor until its rows run out.
         while let Some(row) = next_indexed(mut rows)? forever {
             list.push(mut in_bucket, row)
         }
@@ -229,7 +225,6 @@ fn tx_read_check(tx: Tx, env: TxReadHandles, edited: bool) -> Result[u64, Error]
     let mut plain: List[(u64, u64)] = list.new()
     {
         let mut rows = range(tx, env.plain, Unbounded, Unbounded)?
-        // Unbounded: walks a cursor until its rows run out.
         while let Some(row) = next_in(tx, mut rows)? forever {
             list.push(mut plain, row)
         }
@@ -580,7 +575,6 @@ fn l98_refusal(
         fn(mut tx: Tx, env: TxReadHandles) -> Result[u64, Error] {
             let mut seen = 0u64
             let mut rows = lookup(tx, env.ix, Included(3u64), Included(3u64))?
-            // Unbounded: walks a cursor until its rows run out.
             while let Some(_) = next_indexed(mut rows)? forever {
                 seen += 1
             }
@@ -730,7 +724,6 @@ fn tiered_posting_batch_progress(
         fn(mut tx, index_handle) -> Result[u64, Error] {
             let mut term_entries = entries(tx, index_handle, Unbounded, Unbounded)?
             let mut seen = 0u64
-            // Unbounded: walks a cursor until its rows run out.
             while let Some((term, k, _)) = next_entry(mut term_entries)? forever {
                 let expected = if seen < 9 * 512 {
                     (seen / 512, seen % 512)

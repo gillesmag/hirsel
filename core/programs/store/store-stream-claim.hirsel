@@ -266,7 +266,6 @@ fn stream_tail_scan(
     mut replay: pager.JournalReplay,
     deadline: u64,
 ) -> Result[host_stream.TailStop, Error] waits {
-    // Unbounded: scans stream batches until the tail stops.
     loop forever {
         let skip: u64 = if cursor.next == tail.from_seq {
             int.widen(tail.from_frame)
@@ -414,7 +413,6 @@ fn stream_no_hold_scan(
     mut replay: pager.JournalReplay,
     deadline: u64,
 ) -> Result[bool, Error] waits {
-    // Unbounded: scans and terms a tail until it stops.
     loop forever {
         match stream_tail_scan(
             domain,
@@ -538,7 +536,6 @@ fn stream_open_attached[T](
         Ok(take copied) => take copied,
         Error(take problem) => return (take read_source, Error(take problem)),
     }
-    // Unbounded: retries the claim until it succeeds or the deadline passes.
     loop forever {
         let deadline = read_source.deadline
         if s3.deadline_after_ms(read_source.client, 0) >= deadline {

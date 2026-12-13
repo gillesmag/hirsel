@@ -383,7 +383,6 @@ fn object_follow_capture(
         None => 0u64
     }
     let mut floor = 0u64
-    // Unbounded: restarts capture while the direct floor rises.
     loop forever {
         let selected = if floor == 0 {
             object_follow_capture_attempt(mut source, previous, expected, ceiling, require_fresh)

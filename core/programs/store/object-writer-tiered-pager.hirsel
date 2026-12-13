@@ -141,7 +141,6 @@ fn run_tiered_pager(take launch: pager.TieredPagerStart) waits {
         )),
         None => None,
     }
-    // Unbounded: serves until the last port closes and accepted reads finish.
     loop forever {
         let writer_busy = match view engine {
             Some(active) => pager_writer_busy(active),
@@ -368,7 +367,6 @@ pub fn tiered_pager_point(
 ) -> Result[pager.TieredPointDelivery, types.Failure] waits {
     let loaded = private_cache.loads
     let mut walk = pager.point_walk(demand)?
-    // Unbounded: every path advances one level per round.
     while list.len(walk.walking) != 0 forever {
         let edges = pager.point_path_edges(mut walk)?
         let read = tiered_pager_read_edges(mut input, mut private_cache, owner, demand, edges)?

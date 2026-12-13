@@ -130,7 +130,6 @@ fn check_journal_commit(
             0 => {
                 let op_count = failure_result_from_rep(format.disk_count(path, raw, mut at, 9))?
                 let mut ops = format.CaptureOps(at: at, left: op_count, identities: None)
-                // Unbounded: walks a cursor until its rows run out.
                 while let Some(
                     op,
                 ) = failure_result_from_rep(format.capture_next_op(

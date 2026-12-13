@@ -74,14 +74,12 @@ fn format_freeze_reserved_discriminant_bands_refused() -> Result[(), Error] {
     let empty: Bytes = list.new()
     let mut pad: Bytes = list.with_capacity(72)
     list.fill(mut pad, 72, 0u8)
-    // 1. Frame kind 0x0000 -> Corrupt(Kind(0)).
     let mut zero_frame = clone(pad)
     list.append(mut zero_frame, result.unwrap(format.disk_seal(j_ctx, 72, 0x0000, 1, empty)))
     match manifest.disk_read_frame("j-1", j_ctx, zero_frame, 72, 0) {
         Error(Corrupt(types.FaultRep(why: Kind(0), ..))) => (),
         _ => return Error(ValidationFailed("kind 0x0000 was not refused as Corrupt(Kind(0))")),
     }
-    // 2. Retired kinds with MUST=1 -> Unsupported(kind).
     let retired_kinds: Inline[u16, 6] = [0x0020, 0x0030, 0x0050, 0x0060, 0x0110, 0x0111]
     for k in retired_kinds {
         if !format.kind_is_retired(k) {
@@ -94,7 +92,6 @@ fn format_freeze_reserved_discriminant_bands_refused() -> Result[(), Error] {
             _ => return Error(ValidationFailed("retired kind MUST=1 was not Unsupported")),
         }
     }
-    // 3. Reserved future protocol band (0x0200..=0x7FFF): MUST=1 -> Unsupported, MUST=0 -> skippable.
     let future_kinds: Inline[u16, 2] = [0x0200, 0x7FFF]
     for k in future_kinds {
         if !format.kind_in_reserved_future_band(k) {
@@ -113,7 +110,6 @@ fn format_freeze_reserved_discriminant_bands_refused() -> Result[(), Error] {
             _ => return Error(ValidationFailed("future band MUST=0 failed to skip")),
         }
     }
-    // 4. Reserved incompatible-epoch band (0x8000..=0xFEFF): MUST=1 -> Unsupported, MUST=0 -> Corrupt(Kind).
     let epoch_kinds: Inline[u16, 2] = [0x8000, 0xFEFF]
     for k in epoch_kinds {
         if !format.kind_in_reserved_epoch_band(k) {
@@ -132,7 +128,6 @@ fn format_freeze_reserved_discriminant_bands_refused() -> Result[(), Error] {
             _ => return Error(ValidationFailed("epoch band MUST=0 was not Corrupt(Kind)")),
         }
     }
-    // 5. Reserved sentinel/private band (0xFF00..=0xFFFF): always Corrupt(Kind) regardless of MUST.
     let sentinel_kinds: Inline[u16, 2] = [0xFF00, 0xFFFF]
     for k in sentinel_kinds {
         if !format.kind_in_reserved_sentinel_band(k) {
@@ -147,7 +142,6 @@ fn format_freeze_reserved_discriminant_bands_refused() -> Result[(), Error] {
             }
         }
     }
-    // 6. Reserved frame flags bits 2..=15 -> Corrupt(Flags).
     let bad_flags: Inline[u16, 3] = [0x0004, 0x0008, 0x8000]
     for fl in bad_flags {
         let mut raw = clone(pad)
@@ -157,7 +151,6 @@ fn format_freeze_reserved_discriminant_bands_refused() -> Result[(), Error] {
             _ => return Error(ValidationFailed("reserved flags bit was not Corrupt(Flags)")),
         }
     }
-    // 7. Reserved HEADER format words -> NewStore(FormatWord).
     let bad_formats: Inline[u32, 5] = [0, 24, 26, 0x80000000, 0xFFFFFFFF]
     for fw in bad_formats {
         let hdr = freeze_make_header_bytes(store, fw, 1, 0, 0, 1)
@@ -166,7 +159,6 @@ fn format_freeze_reserved_discriminant_bands_refused() -> Result[(), Error] {
             _ => return Error(ValidationFailed("non-25 format word was not refused as FormatWord")),
         }
     }
-    // 8. Reserved HEADER roles (0, 16, 17, 128, 255) -> Corrupt(Header).
     let bad_roles: Inline[u8, 5] = [0, 16, 17, 128, 255]
     for rl in bad_roles {
         if !format.header_role_reserved(rl) {
@@ -178,7 +170,6 @@ fn format_freeze_reserved_discriminant_bands_refused() -> Result[(), Error] {
             _ => return Error(ValidationFailed("reserved header role was not Corrupt(Header)")),
         }
     }
-    // 9. Reserved HEADER authority (3, 128, 255) -> Unsupported(authority).
     let bad_auth: Inline[u8, 3] = [3, 128, 255]
     for auth in bad_auth {
         let hdr = freeze_make_header_bytes(store, 25, 1, auth, 0, 1)
@@ -187,7 +178,6 @@ fn format_freeze_reserved_discriminant_bands_refused() -> Result[(), Error] {
             _ => return Error(ValidationFailed("reserved authority was not Unsupported")),
         }
     }
-    // 10. Reserved HEADER class (5, 128, 255 on pack; 1 on non-pack) -> Corrupt(Header).
     let bad_classes: Inline[u8, 3] = [5, 128, 255]
     for cls in bad_classes {
         let hdr = freeze_make_header_bytes(store, 25, 3, 0, cls, 1)
@@ -201,7 +191,6 @@ fn format_freeze_reserved_discriminant_bands_refused() -> Result[(), Error] {
         Error(Corrupt(types.FaultRep(why: Header, ..))) => (),
         _ => return Error(ValidationFailed("non-zero class on role 1 was not Corrupt(Header)")),
     }
-    // 11. Role-restricted new kinds (`0x0076` only role 20, `0x0077` only role 1).
     let mut gh_in_manifest = clone(pad)
     list.append(
         mut gh_in_manifest,
@@ -220,7 +209,6 @@ fn format_freeze_reserved_discriminant_bands_refused() -> Result[(), Error] {
         Error(Corrupt(types.FaultRep(why: Malformed, ..))) => (),
         _ => return Error(ValidationFailed("0x0077 in role 20 was not refused")),
     }
-    // 12. Closed catalog & descriptor sets (zero custom collations / zero extension types).
     let mut desc: Bytes = list.with_capacity(56)
     list.fill(mut desc, 56, 0u8)
     desc[52] = 1u8
@@ -265,7 +253,6 @@ fn format_freeze_reserved_discriminant_bands_refused() -> Result[(), Error] {
             Ok(_) => return Error(ValidationFailed("extension catalog prefix was not refused")),
         }
     }
-    // 13. Keys order strictly by raw unsigned byte order (no custom collation).
     let k_codec = std.codec.key_u64()
     let mut k1: Bytes = list.new()
     let mut k2: Bytes = list.new()
@@ -498,7 +485,6 @@ fn format_freeze_fenced_generation_swap_rebuild_proof(
         server,
     ) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(4401), CSIM_ROOM)
     let opening = freeze_open_options()
-    // 1. Initialize generation-managed root (`gen-1/` + `GEN-1`, fence_epoch = 1).
     let (gen1_head, take db0) = init_generation_root(tasks, root, c, r, opening)?
     let mut db = take db0
     if gen1_head.generation != 1
@@ -508,7 +494,6 @@ fn format_freeze_fenced_generation_swap_rebuild_proof(
         || gen1_head.fence_epoch != 1 {
         return Error(ValidationFailed("GEN-1 genesis head mismatch"))
     }
-    // 2. Declare table, secondary index, cell, log, AND reserved `hirsel.meta` table.
     let mut decl = declare(db, Migrate)?
     let mut t_items = declare_table_with(
         mut decl,
@@ -538,7 +523,6 @@ fn format_freeze_fenced_generation_swap_rebuild_proof(
     )?
     let _ = publish_schema_plan(mut db, take sys_plan)?
     let reserved_tbl = system_table(db, "hirsel.meta", std.codec.key_u64(), std.codec.of_bytes())?
-    // 3. Commit initial rows (including large >1 KiB blob value + reserved table + cell + log).
     let big_val = freeze_blob_bytes(1600, 31)
     let small_val = freeze_blob_bytes(32, 7)
     let res_val = freeze_blob_bytes(48, 99)
@@ -567,7 +551,6 @@ fn format_freeze_fenced_generation_swap_rebuild_proof(
     let Committed(_) = w1 else {
         return Error(ValidationFailed("initial fixture commit refused"))
     }
-    // 4. Pin historical snapshot (`v_early`), fork branch `alt`, commit on both `alt` and `main`.
     let early_snap = snapshot(db)
     let _ = pin(mut db, "v_early", early_snap)?
     let (alt, _) = fork(mut db, "alt", early_snap)?
@@ -606,7 +589,6 @@ fn format_freeze_fenced_generation_swap_rebuild_proof(
         return Error(ValidationFailed("fixture missing branch or reserved collection"))
     }
     close(take db)?
-    // 5. Stale fence and stale generation rebuilds MUST refuse with Fenced(1) without mutating disk.
     match rebuild_directory_generation(tasks, root, c, r, opening, 1, 99) {
         Error(Fenced(1)) => (),
         _ => return Error(ValidationFailed("stale fence rebuild was not refused as Fenced(1)")),
@@ -621,7 +603,6 @@ fn format_freeze_fenced_generation_swap_rebuild_proof(
     if still_gen1.generation != 1 || still_gen1.fence_epoch != 1 {
         return Error(ValidationFailed("refused stale rebuild mutated GEN head"))
     }
-    // 6. Valid fenced rebuild (`gen-1` -> `gen-2`): crosses main + alt + reserved, retires `v_early`.
     let report = rebuild_directory_generation(tasks, root, c, r, opening, 1, 1)?
     if report.head.generation != 2
         || report.head.prior_generation != 1
@@ -639,7 +620,6 @@ fn format_freeze_fenced_generation_swap_rebuild_proof(
         || report.receipt.reserved_collections_crossed != old_waist.reserved_collections {
         return Error(ValidationFailed("SWAP_RECEIPT retired pin or logical counts mismatch"))
     }
-    // 7. Reopen via `open_generation_root`: verify every collection, branch, index, reserved table, receipt.
     let (opened_head, take db20) = open_generation_root(tasks, root, c, r, opening)?
     let mut db2 = take db20
     if opened_head.generation != 2 || opened_head.fence_epoch != 2 {
@@ -677,7 +657,6 @@ fn format_freeze_fenced_generation_swap_rebuild_proof(
     // Verify secondary index survived rebuild intact.
     let mut ix_cur = find(rd, main_snap, ix_tag, Unbounded, Unbounded)?
     let mut ix_count = 0u64
-    // Unbounded: walks a cursor until its rows run out.
     while let Some(_) = next(rd, mut ix_cur)? forever {
         ix_count += 1
     }
@@ -720,7 +699,6 @@ fn format_freeze_fenced_generation_swap_rebuild_proof(
     let _ = checkpoint(mut db2)?
     let post_waist = logical_waist_state(mut db2)?
     close(take db2)?
-    // 8. Crash-reopen boundary A: simulate crash mid-staging (`GEN-3.tmp` + partial `gen-3/`).
     let mut junk: Bytes = list.with_capacity(17)
     list.fill(mut junk, 17, 0xCCu8)
     failure_result_from_rep(manifest.disk_write_synced(root, "GEN-3.tmp", junk))?
@@ -747,7 +725,6 @@ fn format_freeze_fenced_generation_swap_rebuild_proof(
         return Error(ValidationFailed("post-swap write was lost across crash reopen"))
     }
     close(take db3)?
-    // 9. Crash-reopen boundary B: stale fence 1 refused as Fenced(2); valid rebuild to GEN-3 survives crash reopen.
     match rebuild_directory_generation(tasks, root2, c, r, opening, 2, 1) {
         Error(Fenced(2)) => (),
         _ => return Error(ValidationFailed(

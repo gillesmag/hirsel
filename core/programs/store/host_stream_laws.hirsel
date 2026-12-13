@@ -176,7 +176,7 @@ pub fn stream_reap_pending_settle(
         ActiveSettle(id: 1, slot: 0, store, epoch: 1, tokens: list.new()),
     )
     let _ = (take data_client, take step_client, take head_client)
-    // A slot is closed only once its report lanes are read empty (ac6d8d4d).
+    // A slot closes only once its report lanes are read empty.
     stream_service_reports(mut service)?
     stream_reap_closed_slots(mut service)
     if option.is_some(service.slots[0u64].inbox)

@@ -209,7 +209,6 @@ fn write_page_cut_to(
         emit,
     )?
     let mut cursor = std.omap.range(known.packs.values, Unbounded, Unbounded)
-    // Unbounded: walks a cursor until its rows run out.
     while let Some((seq, record)) = std.omap.next(mut cursor) forever {
         // For Cold packs the probe decides retirement. A zero live estimate
         // can still be listed, and a retired pack can still have a positive estimate.

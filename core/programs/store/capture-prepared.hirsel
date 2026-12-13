@@ -221,7 +221,6 @@ fn capture_segment_walk(
     mut segments: List[PreparedSegment],
 ) -> Result[bool, types.Failure] waits {
     let mut seq = first
-    // Unbounded: walks segment files until the first missing one.
     loop forever {
         let path = manifest.journal_path(seq, "")?
         let mut file = match host.open(d, path, Read) {
@@ -307,7 +306,6 @@ fn capture_segment_bounds(
         None => 72u64,
     }
     let mut free = false
-    // Unbounded: polls the tail lock until it frees or capture ends.
     loop forever {
         if manifest.disk_io(host.try_lock_shared(mut segments[tail].file))? {
             free = true
@@ -384,7 +382,6 @@ fn prepare_capture(
     } else {
         Some((c, poll_ns))
     }
-    // Unbounded: remeasures while the MANIFEST changes under capture.
     loop forever {
         let selection = types.capacity(
             bound bytes BOOTSTRAP {

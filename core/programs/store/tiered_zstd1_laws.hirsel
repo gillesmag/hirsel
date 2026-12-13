@@ -487,7 +487,6 @@ fn test_al6_compression_is_invisible(
     // Compaction moves the rest out of the half-dead pack, Raw. Each round
     // rewrites row 0 so a cut runs and selects it.
     let mut cuts = 0u64
-    // Unbounded: cuts until compaction has moved every old frame.
     while al6_zstd1_left(on_home, on, rows.id)? forever {
         if cuts == 32 {
             fail("A-L6: compaction re-encodes an opted-out table Raw")

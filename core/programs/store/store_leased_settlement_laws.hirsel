@@ -462,10 +462,8 @@ fn prepared_range_phases_preserve_settlement_and_graft(
         }
         let mut source = open_export_funded(scratch, c, attempt, options)?
         let mut dec = deploy_result(declare_export(source))?
-        // 1) Drop populated `dropped_tbl` and old `leased`.
         deploy_result(former(mut dec, "dropped_tbl"))?
         deploy_result(former(mut dec, "leased"))?
-        // 2) Keep `untouched` and `cold_rw` unchanged in schema.
         let d_keep_u = deploy_result(declare_table_with(
             mut dec,
             "untouched",
@@ -480,7 +478,6 @@ fn prepared_range_phases_preserve_settlement_and_graft(
             std.codec.of_u64(),
         ))?
         let _ = deploy_result(finish(mut dec, take d_keep_c))?
-        // 3) Empty replacement `empty_rep`.
         let d_empty = deploy_result(declare_table_with(
             mut dec,
             "empty_rep",
@@ -488,7 +485,6 @@ fn prepared_range_phases_preserve_settlement_and_graft(
             std.codec.of_u64(),
         ))?
         let empty_rep = deploy_result(finish(mut dec, take d_empty))?
-        // 4) Populated Memory replacement `mem_rep`.
         let d_mem = deploy_result(declare_table_with(
             mut dec,
             "mem_rep",
@@ -496,7 +492,6 @@ fn prepared_range_phases_preserve_settlement_and_graft(
             std.codec.of_u64(),
         ))?
         let mem_rep = deploy_result(finish(mut dec, take d_mem))?
-        // 5) Populated Tiered replacement `leased_v2` (migrated from Tiered `leased`).
         let d_new = deploy_result(declare_table_with(
             mut dec,
             "leased_v2",
@@ -545,7 +540,6 @@ fn prepared_range_phases_preserve_settlement_and_graft(
                 fail("S4.1: import_settlement lost literal shipped Tiered rows before reserve")
             }
         }
-        // 6) Separate unshipped Cold table existing-key rewrite on `cold_rw`.
         let cold_handle = deploy_result(catalog_handle(
             source.db.store,
             staged.plan.schema.roots.catalog,

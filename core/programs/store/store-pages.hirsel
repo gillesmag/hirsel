@@ -681,7 +681,6 @@ pub fn one_page_account(roots: PageRoots) -> u64 {
     let mut listed = page_layout.cursor_open(roots.collections.root, None, true, false)
     let leading: Bytes = list.new()
     let mut key: Bytes = list.new()
-    // Unbounded: walks a cursor until its rows run out.
     while let Some(slot) = page_layout.cursor_next_key(mut listed, mut key, leading) forever {
         list.clear(mut key)
         let descriptor = unwrap_collection_descriptor(page_layout.cursor_value(listed, slot))
@@ -803,7 +802,6 @@ pub fn row_version_union(roots: List[Arc[page_layout.Page]], prefix_width: u64) 
     }
     let mut group: List[u64] = list.new()
     let mut charge = 0u64
-    // Unbounded: works a queue that each pass may refill.
     while let Some((take key, first)) = heap.pop(mut ready) forever {
         list.clear(mut group)
         list.push(mut group, first)
@@ -877,7 +875,6 @@ pub fn row_version_union(roots: List[Arc[page_layout.Page]], prefix_width: u64) 
 
 // The collection descriptors live in Memory even when their data is Tiered.
 fn account_collection_key(mut listed: page_walk.Walk) -> Option[Bytes] {
-    // Unbounded: walks a cursor until its rows run out.
     while let Some(_) = page_walk.subtree(listed) forever {
         page_walk.expand(mut listed)
     }
@@ -901,7 +898,6 @@ pub fn page_row_account(roots: List[PageRoots]) -> u64 {
         list.push(mut streams, arc.share(participating.streams.root))
         list.push(mut catalog, arc.share(participating.catalog.root))
         let mut listed = page_walk.begin(participating.collections.root)
-        // Unbounded: walks a cursor until its rows run out.
         while let Some(take key) = account_collection_key(mut listed) forever {
             let id: u32 = list.word_be(key, 0)
             map.insert(mut descriptors, id, ())

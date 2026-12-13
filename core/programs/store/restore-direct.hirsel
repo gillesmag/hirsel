@@ -115,7 +115,6 @@ fn restore_direct_prefix_from(
                 }
                 let mut ops = failure_result_from_rep(format.capture_data_ops(path, body))?
                 let mut changed = false
-                // Unbounded: walks a cursor until its rows run out.
                 while let Some(
                     op,
                 ) = failure_result_from_rep(format.capture_next_op(

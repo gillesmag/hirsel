@@ -1,10 +1,5 @@
-// §13.6 crash table, the arms 172c0d2e left uncrashed. Each arm reruns that
-// harness: a cut whose MANIFEST seal is refused after its packs are written
-// (`compact_refused_retiring_cut`), then the sealed bytes land as
-// MANIFEST.tmp (the process died before the rename) or as MANIFEST (it died
-// after the rename, before RAM install and Remove). The oracle is the frame
-// walker of 5860634f over every branch's published root, plus reopen
-// read-back of every row on every branch.
+// §13.6 crash-arm tests: sealed cut bytes land as MANIFEST.tmp (pre-rename) or
+// MANIFEST (post-rename, pre-RAM-install/Remove), verified by frame walk and reopen.
 //
 // - Class 4: the retiring pack is a BLOB pack.
 // - Second branch: a live-head fork shares the probed tree, so the cut
@@ -93,7 +88,6 @@ fn crash_arm_check(
         Unbounded,
         Unbounded,
     )
-    // Unbounded: walks a cursor until its rows run out.
     while let Some((seq, listed)) = std.omap.next(mut inventory) forever {
         if listed.class >= 3 && listed.live < map.get_or(walk.live, seq, 0) {
             fail("§13.6 crash: a Tiered pack's live bytes cover its reachable frames")

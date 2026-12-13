@@ -1072,7 +1072,6 @@ pub fn replay_overlay_trim(
                     Excluded(pager.log_key(collection, end)?),
                 )
                 let mut n = 0u64
-                // Unbounded: walks a cursor until its rows run out.
                 while let Some((key, row)) = std.omap.next(mut cursor) forever {
                     let ReplayPut(value) = view row.now else {
                         return Error(format.disk_fault(path, at, Malformed))

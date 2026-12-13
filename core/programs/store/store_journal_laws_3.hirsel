@@ -526,7 +526,6 @@ pub fn journal_law_step_stop(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool 
         t,
         fn(mut tx, call_env) -> Result[(), Error] {
             put(mut tx, call_env, 7u64, 70u64)?
-            // Unbounded: runs until the step bound stops it.
             loop forever {}
         },
     ))

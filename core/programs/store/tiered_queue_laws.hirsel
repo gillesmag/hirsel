@@ -145,7 +145,6 @@ fn l87_queue(db: Db) -> Result[List[(u64, manifest.DeferredFree)], Error] {
     let lists = manifest.pack_lists(disk_state(db).packs)
     let mut rows: List[(u64, manifest.DeferredFree)] = list.new()
     let mut cursor = page_layout.cursor_open(arc.share(lists.deferred), None, true, false)
-    // Unbounded: walks a cursor until its rows run out.
     while let Some(row) = page_layout.cursor_next(mut cursor) forever {
         let seq: u64 = list.word_be(row.key, 0)
         let owner: u32 = list.word_le(row.value, 1)
@@ -742,7 +741,6 @@ fn test_l87_cuts_drain_queued_pages(
     let mut blobs: List[(page_layout.PagePtr, page_layout.BlobRef)] = list.new()
     list.push(mut page_ptrs, root)
     let mut walk = 0u64
-    // Unbounded: works a queue that each pass may refill.
     while walk < list.len(page_ptrs) forever {
         let ptr = page_ptrs[walk]
         walk += 1
@@ -810,7 +808,6 @@ fn test_l87_cuts_drain_queued_pages(
     }
     let mut cuts = 0u64
     let mut allowed = 0u64
-    // Unbounded: ends at a break when the law has walked every row or step.
     loop forever {
         let _ = checkpoint(mut db)?
         cuts += 1

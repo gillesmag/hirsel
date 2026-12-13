@@ -421,7 +421,6 @@ fn horizon_reclaim_listing(mut observer: s3.Client, lead: String) -> List[(Strin
     let deadline = s3.deadline_after_ms(observer, BUCKET_LAW_OP_MS)
     let mut out: List[(String, u64)] = list.new()
     let mut after = string.new()
-    // Unbounded: listing pages until the bucket reports no more.
     loop forever {
         let mut members: List[s3.Entry] = list.new()
         let listed = s3.list(mut observer, mut members, lead, after, s3.LIST_PAGE_MAX, deadline)

@@ -6,7 +6,6 @@ pub fn commit_direct_blobs(
     mut refs: List[Arc[format.DirectBlob]],
 ) -> Result[(), types.Failure] {
     let mut cursor = format.capture_data_ops(path, raw)?
-    // Unbounded: walks a cursor until its rows run out.
     while let Some(
         op,
     ) = format.capture_next_op(path, raw, types.FORMAT_VALUE_MAX, mut cursor)? forever {
@@ -50,7 +49,6 @@ pub fn direct_pack_frame(
             }
             prev = pos
             let mut cursor = take first
-            // Unbounded: walks a cursor until its rows run out.
             while let Some(row) = next_pack_index(path, pos, body, mut cursor)? forever {
                 last = row.offset
                 let width: u64 = int.widen(row.len)
@@ -212,7 +210,6 @@ pub fn read_directory_direct(
     )?
     let mut at = 72u64
     let mut spent = 0u64
-    // Unbounded: scrubs a pack frame by frame to its end.
     loop forever {
         if at < reading.checked_pack.index {
             let head = journal_prefix(mut reading.input, path, at, 16)?

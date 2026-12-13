@@ -288,7 +288,6 @@ fn test_tiered_hot_inplace_crash_reopen_rollback_and_cancel(
     durable(mut db, ticket_30)?
     let tiered_at_30 = db.accounting.tiered
 
-    // 1. Aborted transaction rolls back cleanly.
     let abort_tbl = clone(rows)
     let Aborted(
         _,
@@ -308,7 +307,6 @@ fn test_tiered_hot_inplace_crash_reopen_rollback_and_cancel(
         fail("lane-h: aborted Tiered write leaked into head")
     }
 
-    // 2. Step-stopped transaction leaves head untouched.
     let stop_tbl = clone(rows)
     let Stopped(
         _,
@@ -326,7 +324,6 @@ fn test_tiered_hot_inplace_crash_reopen_rollback_and_cancel(
         fail("lane-h: step-stopped Tiered write leaked into head")
     }
 
-    // 3. Staged + prepared inline draft that is cancelled/dropped before commit leaves head untouched.
     {
         let (take cancelled, _) = tiered_stage_put(mut db, rows, 1u64, 777u64)?
         let Ready(take ready, _) = prepare_run_commit(mut db, 0, take cancelled)? else {
@@ -338,7 +335,6 @@ fn test_tiered_hot_inplace_crash_reopen_rollback_and_cancel(
         fail("lane-h: cancelled inline draft mutated head")
     }
 
-    // 4. Commit durable in-place overwrite + insert, close WITHOUT cut, and reopen (journal replay).
     let _ = tiered_commit_inline_put(mut db, rows, 1u64, 40u64, 0u64)?
     let (ticket_99, _) = tiered_commit_inline_put(mut db, rows, 99u64, 990u64, 0u64)?
     durable(mut db, ticket_99)?

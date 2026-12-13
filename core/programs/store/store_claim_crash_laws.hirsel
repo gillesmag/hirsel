@@ -179,7 +179,6 @@ fn claim_fill_reopen_room(
     room: u64,
 ) -> Result[(), Error] waits {
     let mut key = 0u64
-    // Unbounded: fills the fixture until the room runs out.
     while accounts(db).logical + 8 * history.MIB + manifest.PAGE_LIMIT < room forever {
         claim_fill_tiered_fixture(mut db, rows, key, 8 * history.MIB)?
         key += 1
@@ -1143,7 +1142,6 @@ fn claim_reserve_fill(
     for band in 0 .. 4u64 {
         let width = widths[band]
         let mut room = true
-        // Unbounded: fills the fixture until the room runs out.
         while room forever {
             let prepared = append_transaction_at(
                 mut db,

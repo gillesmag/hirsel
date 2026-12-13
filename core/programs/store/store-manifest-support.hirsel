@@ -1309,7 +1309,6 @@ pub fn prune_pack_scrubs(mut state: PackDiskState) {
     let mut slot = 0u64
     while slot < list.len(state.feeds) limit list.len(state.feeds) {
         let mut closed = false
-        // Unbounded: drains a feed until it is empty or closed.
         loop forever {
             if let Error(_) = map.try_reserve(mut state.damaged, 1) {
                 break
@@ -1657,7 +1656,6 @@ pub fn journal_wait_shared(
     c: Clock,
     poll_ns: u64,
 ) -> Result[(), types.Failure] waits {
-    // Unbounded: waits until the lock is free.
     while !disk_io(host.try_lock_shared(mut file))? forever {
         std.clock.sleep_ns(c, poll_ns)
     }

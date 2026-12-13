@@ -499,13 +499,11 @@ fn bucket_se_r5b_steps_and_refusals_law(
         install_fixture_bytes(32, 4),
     ))?
     let digest = bucket_catchup_ship(mut writer, mut source, staged, exported.dir)?
-    // 1. Mismatched attempt refuses ExportMismatch.
     let wrong_attempt = install_fixture_bytes(16, 99)
     match advance_export(mut writer, scratch, wrong_attempt) {
         Error(ExportMismatch) => (),
         _ => fail("SE-R5b refusals: wrong attempt must refuse ExportMismatch"),
     }
-    // 2. Unique lookup index demotion travels via Bucket STEPS and refuses Drift.
     deploy_result(rebuild_index(mut writer, base.by_tier))?
     let Tail(take demote_tail) = advance_export(mut writer, scratch, attempt)? else {
         fail("SE-R5b refusals: unique lookup demotion should transport via STEPS")
@@ -515,7 +513,6 @@ fn bucket_se_r5b_steps_and_refusals_law(
         Error(Drift) => (),
         _ => fail("SE-R5b refusals: Bucket unique lookup demotion must refuse Drift"),
     }
-    // 3. Uncaught-up live write refuses Drift on cutover.
     deploy_result(ev_put(mut writer, base.orgs, 1, 101))?
     let stale_req = Cutover(attempt: clone(attempt), digest, deadline: 0xffffffffffffffffu64)
     match perform_bound_cutover(
@@ -533,7 +530,6 @@ fn bucket_se_r5b_steps_and_refusals_law(
         Error(Drift) => (),
         _ => fail("SE-R5b refusals: uncaught-up cutover must refuse Drift"),
     }
-    // 4. Schema drift (adding a table) refuses Drift on advance_export.
     let drift_attempt = install_fixture_bytes(16, 44)
     let drift_job = begin_export_copy(mut writer, scratch, clone(drift_attempt), 1)?
     let drift_img = export_copy(take drift_job)?
@@ -552,7 +548,6 @@ fn bucket_se_r5b_steps_and_refusals_law(
         _ => fail("SE-R5b refusals: schema change on Bucket must refuse Drift"),
     }
     release_export(mut writer, drift_attempt)
-    // 5. Truncated scratch segment refuses Scratch(Corrupt(Truncated)) without rewriting EXPORT.
     let trunc_attempt = install_fixture_bytes(16, 45)
     let trunc_job = begin_export_copy(mut writer, scratch, clone(trunc_attempt), 1)?
     let trunc_img = export_copy(take trunc_job)?
@@ -577,7 +572,6 @@ fn bucket_se_r5b_steps_and_refusals_law(
         fail("SE-R5b refusals: failed copy_export_tail must not advance EXPORT")
     }
     release_export(mut writer, trunc_attempt)
-    // 6. Corrupted S3 e- tail entry refuses Store(Corrupt(Checksum)) without rewriting EXPORT.
     let corrupt_attempt = install_fixture_bytes(16, 46)
     let corrupt_job = begin_export_copy(mut writer, scratch, clone(corrupt_attempt), 1)?
     let corrupt_img = export_copy(take corrupt_job)?

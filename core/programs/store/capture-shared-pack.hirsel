@@ -95,7 +95,6 @@ fn build_slab_tree(
         list.push(mut level_nodes, take leaf)
     }
     let mut shift = 0u8
-    // Unbounded: collapses fanout-16 levels until 1 root remains.
     while list.len(level_nodes) > 1 forever {
         let count = list.len(level_nodes)
         let groups = (count + 15) / 16
@@ -605,7 +604,6 @@ fn pack_tiered_paging(
     }
     let mut out: List[SharedTieredPack] = list.new()
     let mut rows = std.omap.range(inv.packs, Unbounded, Unbounded)
-    // Unbounded: walks OMap of Tiered packs.
     while let Some((seq, tp)) = std.omap.next(mut rows) forever {
         types.capacity(list.try_reserve(mut out, 1))?
         list.push(
@@ -638,11 +636,9 @@ fn pack_tiered_replay(
     let mut entries: List[SharedTieredEntry] = list.new()
     let mut trims: List[SharedTieredTrim] = list.new()
     let mut cols = std.omap.range(rb.collections, Unbounded, Unbounded)
-    // Unbounded: walks Tiered replay overlays.
     while let Some((col_id, ov)) = std.omap.next(mut cols) forever {
         let entries_start = shared_u32(list.len(entries))?
         let mut e_rows = std.omap.range(ov.entries, Unbounded, Unbounded)
-        // Unbounded: walks entries in one overlay.
         while let Some((k, r)) = std.omap.next(mut e_rows) forever {
             let kspan = plan_span(mut plan, list.len(k))?
             types.capacity(list.try_reserve(mut extra_bytes, 1))?
@@ -703,7 +699,6 @@ fn pack_tiered_replay(
         let entries_len = shared_u32(list.len(entries) - int.widen(entries_start))?
         let trims_start = shared_u32(list.len(trims))?
         let mut t_rows = std.omap.range(ov.trims, Unbounded, Unbounded)
-        // Unbounded: walks trim records in one overlay.
         while let Some((tk, tv)) = std.omap.next(mut t_rows) forever {
             types.capacity(list.try_reserve(mut trims, 1))?
             list.push(

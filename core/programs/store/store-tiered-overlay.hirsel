@@ -101,7 +101,6 @@ pub fn replay_overlay_count(
             )
             let mut added = 0u64
             let mut removed = 0u64
-            // Unbounded: walks a cursor until its rows run out.
             while let Some((_, row)) = std.omap.next(mut walked) forever {
                 if replay_value_prior(row.now) != 0 {
                     added += 1

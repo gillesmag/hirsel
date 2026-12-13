@@ -364,7 +364,6 @@ fn object_journal_loop(
             seq,
         )
     }
-    // Unbounded: the object journal worker's service loop.
     loop forever {
         if let Some(terminal) = history.register_terminal(lane.register) {
             return match terminal {
@@ -925,7 +924,6 @@ type SlotRelayInput: send {
 
 fn slot_relay(take input: SlotRelayInput) waits {
     let SlotRelayInput(answers: take answers, journal: take journal) = take input
-    // Unbounded: relays slot answers until either side closes.
     loop forever {
         match conn.receive(answers) {
             Ok(take ack) => {

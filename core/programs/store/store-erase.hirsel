@@ -404,7 +404,6 @@ fn terminal_install(
         Error(NotFound) => false,
         Error(take why) => return Error(Remote(take why)),
     }
-    // Unbounded: every request and retry uses the same operation deadline.
     loop forever {
         if s3.deadline_after_ms(source.client, 0) >= deadline {
             return Error(Undecided)

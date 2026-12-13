@@ -253,7 +253,6 @@ fn lock_file(
         return Error(Held)
     }
     let deadline = std.clock.deadline_after_ms(host.mono_ns(c), wait_ms)
-    // Unbounded: polls a lock until it frees or the deadline passes.
     loop forever {
         let now = host.mono_ns(c)
         if now >= deadline {

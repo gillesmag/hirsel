@@ -17,7 +17,6 @@ fn scrub_fill(mut db: Db, t: Table[u64, u64], rows: u64, add: u64) -> Result[(),
 }
 
 fn scrub_to_end(mut tour: Scrub, budget: u64, mut faults: List[Fault]) -> Result[u64, Error] waits {
-    // Unbounded: ends at a break when the law has walked every row or step.
     loop forever {
         let report = scrub_step(mut tour, budget)?
         for found in report.faults {
@@ -70,7 +69,6 @@ fn disk_test_scrub_misdirected(
         Unbounded,
         Unbounded,
     )
-    // Unbounded: walks a cursor until its rows run out.
     while let Some((seq, pack)) = std.omap.next(mut cursor) forever {
         list.push(mut listed, seq)
         if pack.class == 0 {
@@ -241,7 +239,6 @@ fn disk_test_scrub_pack_index_names_its_frames(
         Unbounded,
         Unbounded,
     )
-    // Unbounded: walks a cursor until its rows run out.
     while let Some((seq, pack)) = std.omap.next(mut listed) forever {
         if pack.class >= 3 {
             list.push(mut damaged, scrub_restamp_index_row(path, db.store, seq, pack.index)?)
@@ -458,7 +455,6 @@ fn disk_test_scrub_interleaved(
     let _ = checkpoint(mut db)?
     let mut tour = begin_scrub(mut db)?
     let mut steps = 0u64
-    // Unbounded: ends at a break when the law has walked every row or step.
     loop forever {
         let report = scrub_step(mut tour, 256)?
         if list.len(report.faults) != 0 {
@@ -597,7 +593,6 @@ fn disk_test_scrub_paced_and_history(d: Dir, r: Random, tasks: Tasks) -> Result[
         Unbounded,
         Unbounded,
     )
-    // Unbounded: walks a cursor until its rows run out.
     while let Some((seq, pack)) = std.omap.next(mut cursor) forever {
         total_bytes += list.len(
             failure_result_from_rep(manifest.disk_read_paged_file(
@@ -648,7 +643,6 @@ fn disk_test_scrub_paced_and_history(d: Dir, r: Random, tasks: Tasks) -> Result[
         Unbounded,
         Unbounded,
     )
-    // Unbounded: walks a cursor until its rows run out.
     while let Some((seq, pack)) = std.omap.next(mut c2) forever {
         if pack.class == 0 {
             list.push(mut leased_packs, seq)
@@ -697,7 +691,6 @@ fn disk_test_scrub_paced_and_history(d: Dir, r: Random, tasks: Tasks) -> Result[
         Unbounded,
         Unbounded,
     )
-    // Unbounded: walks a cursor until its rows run out.
     while let Some((seq, pack)) = std.omap.next(mut c3) forever {
         live_total += list.len(
             failure_result_from_rep(manifest.disk_read_paged_file(
@@ -726,7 +719,6 @@ fn disk_test_scrub_paced_and_history(d: Dir, r: Random, tasks: Tasks) -> Result[
     let mut pacer = begin_scrub_pacer(reopened, now)?
     let mut done_round: Option[ScrubRound] = None
     let mut guard = 0u64
-    // Unbounded: runs scrub rounds until the round it waits for.
     while let None = done_round forever {
         guard += 1
         if guard > 10000u64 {
@@ -797,7 +789,6 @@ fn disk_test_scrub_paced_and_history(d: Dir, r: Random, tasks: Tasks) -> Result[
     let mut bad_done: Option[ScrubRound] = None
     let mut saw_damage = false
     guard = 0u64
-    // Unbounded: runs scrub rounds until the round it waits for.
     while let None = bad_done forever {
         guard += 1
         if guard > 10000u64 {
@@ -863,7 +854,6 @@ fn repair_listing(db: Db, path: Dir) -> Result[(u64, u64), Error] waits {
         Unbounded,
         Unbounded,
     )
-    // Unbounded: walks a cursor until its rows run out.
     while let Some((seq, pack)) = std.omap.next(mut cursor) forever {
         list.push(mut listed, seq)
         if pack.class == 0 && first == None {
@@ -1017,7 +1007,6 @@ fn repair_after_supersede(
             Unbounded,
             Unbounded,
         )
-        // Unbounded: walks a cursor until its rows run out.
         while let Some((seq, pack)) = std.omap.next(mut cursor) forever {
             if pack.class == 0 {
                 list.push(mut data, seq)
@@ -1093,7 +1082,6 @@ fn repair_after_supersede(
             Unbounded,
             Unbounded,
         )
-        // Unbounded: walks a cursor until its rows run out.
         while let Some((stamp, _)) = std.omap.next(mut frames) forever {
             list.push(mut listed, stamp)
         }
@@ -1141,7 +1129,6 @@ fn disk_test_scrub_repair_budget(
             Unbounded,
             Unbounded,
         )
-        // Unbounded: walks a cursor until its rows run out.
         while let Some((seq, pack)) = std.omap.next(mut cursor) forever {
             if pack.class == 0 && list.len(data) < 2 {
                 list.push(mut data, seq)
@@ -1298,7 +1285,6 @@ fn bucket_scrub_first_pack(db: Db) -> Result[(u64, String), Error] {
         Unbounded,
         Unbounded,
     )
-    // Unbounded: walks a cursor until its rows run out.
     while let Some((seq, pack)) = std.omap.next(mut cursor) forever {
         if pack.class == 0 {
             found = Some(seq)
@@ -1386,7 +1372,6 @@ fn tiered_repair_case(
         Unbounded,
         Unbounded,
     )
-    // Unbounded: walks a cursor until its rows run out.
     while let Some((seq, pack)) = std.omap.next(mut listed) forever {
         if pack.class == 4 {
             target = Some((seq, pack.index))

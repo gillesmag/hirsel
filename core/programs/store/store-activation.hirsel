@@ -532,7 +532,6 @@ fn leased_table_rows(
             pages.share_page_tree(tree)
         }
         let mut rows = deploy_result(byte_cursor(resident, Included(low), high))?
-        // Unbounded: walks a cursor until its rows run out.
         while let Some(
             (take logical, raw),
         ) = deploy_result(failure_result_from_rep(catalog.next_bytes(mut rows)))? forever {
@@ -561,7 +560,6 @@ fn leased_table_rows(
     ))?
     let root = txn.tiered_pin_root(open_number(db), 0u32, tree)
     let mut from = low
-    // Unbounded: reads a span row by row until it is exhausted.
     loop forever {
         let backend: pager.TieredPageBackend = match pager.pager_requests(db.pager) {
             Some(sender) => PagerTask(pager.share_port(sender)),

@@ -54,7 +54,6 @@ fn drive_inline_in_session[R, A](
     let mut call = take carry
     let mut remaining = remaining_steps
     let mut revoked = false
-    // Unbounded: reruns the attempt after pinning each missed page or fold.
     loop forever {
         let head_at = pages.holder_heads(db.holders)[i].at
         let call_at = if at < head_at {
@@ -337,7 +336,6 @@ fn staged_until_decided[R, A](
         take first,
         body,
     )?
-    // Unbounded: settles each parked round through `Db.parked` until decided.
     loop forever {
         match take step {
             InlineDecided(take decided) => return Ok(take decided),
@@ -1048,7 +1046,6 @@ fn look_with_session[R](
     let mut pins = pager.empty_tiered_pins(root, partition)
     let mut pending: Option[(format.TieredTarget, types.Failure)] = None
     let witness = look_witness(r, snap)
-    // Unbounded: reruns the attempt after pinning each missed page.
     loop forever {
         let tiered = captured_tiered(snap.roots.collections, snap.bases, snap.branch)
         let attempt = if tiered {

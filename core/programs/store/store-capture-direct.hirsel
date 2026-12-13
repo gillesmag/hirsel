@@ -259,7 +259,6 @@ fn capture_read_only_replay(
     fund: scoped fn(StoreId, types.LimitsRep, u64) -> Result[(u64, u64), Error],
 ) -> Result[(types.StoreKey, pager.JournalReplay), Error] waits {
     let mut restarted = false
-    // Unbounded: restarts while the MANIFEST changes under capture.
     loop forever {
         let (
             take raw,
@@ -358,7 +357,6 @@ fn direct_segment_frontier(
         ) -> Result[(), types.Failure] {
             format.check_journal_deadline(deadline)?
             let mut ops = format.capture_data_ops(path, raw)?
-            // Unbounded: walks a cursor until its rows run out.
             while let Some(op) = format.capture_next_op(path, raw, limits.value, mut ops)? forever {
                 if let CaptureDirect(_, _, _, place) = op {
                     water = (order.max(water.0, place.stamp), order.max(water.1, place.pack))
@@ -447,7 +445,6 @@ fn seed_direct_snapshots(
     }
     let mut ids = 0u64
     let mut rows = std.omap.range(direct.rows.values, Unbounded, Unbounded)
-    // Unbounded: walks a cursor until its rows run out.
     while let Some((seq, row)) = std.omap.next(mut rows) forever {
         let (take revised, _) = std.omap.insert_owned(mut ids, take packs, seq, clone(row.pack))
         packs = take revised

@@ -249,7 +249,6 @@ fn bucket_law_rows(mut db: Db) -> Result[u64, Error] waits {
     }
     let s = snapshot(db)
     let mut got = 0u64
-    // Unbounded: ends at a break when the law has walked every row or step.
     loop forever {
         match get(result.unwrap(reader(db)), s, rows, got + 1)? {
             Some(value) => {

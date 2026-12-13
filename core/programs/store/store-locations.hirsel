@@ -93,7 +93,6 @@ fn member_charge(_member: ()) -> u64 {
 pub fn live_pack_sequences(known: PageLocations) -> List[u64] {
     let mut result: List[u64] = list.new()
     let mut cursor = std.omap.range(known.packs.values, Unbounded, Unbounded)
-    // Unbounded: walks a cursor until its rows run out.
     while let Some((seq, pack)) = std.omap.next(mut cursor) forever {
         if pack.live != 0 {
             list.push(mut result, seq)
@@ -336,7 +335,6 @@ pub fn remove_page_source(
 pub fn relocation_ancestors(known: PageLocations, bodies: List[u64]) -> Map[u64, ()] {
     let mut marked: Map[u64, ()] = map.new()
     let mut pending: List[u64] = clone(bodies)
-    // Unbounded: works a queue that each pass may refill.
     while let Some(stamp) = list.pop(mut pending) forever {
         if map.contains(marked, stamp) {
             continue

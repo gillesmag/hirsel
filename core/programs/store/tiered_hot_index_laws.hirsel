@@ -320,7 +320,6 @@ fn l102_packs(d: Dir, db: Db) -> Result[(), Error] waits {
         Unbounded,
         Unbounded,
     )
-    // Unbounded: walks a cursor until its rows run out.
     while let Some((seq, _)) = std.omap.next(mut inventory) forever {
         list.push(mut names, failure_result_from_rep(manifest.paged_pack_path(seq))?)
     }

@@ -409,7 +409,6 @@ fn fold_rows(
     let (read, _) = page_layout.totals(source_root)
     let mut rows = page_layout.cursor_open(source_root, None, true, false)
     loop forever {
-        // Unbounded: folds each source row until rows run out.
         let step = page_layout.cursor_read(
             mut rows,
             scoped fn(key: Bytes, raw: Bytes) -> Result[(Bytes, Bytes), types.Failure] {

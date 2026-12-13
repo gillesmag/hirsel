@@ -76,7 +76,6 @@ fn push_frame(mut stack: List[WalkFrame], take page: Arc[page_layout.Page]) {
 }
 
 fn next_leaf(mut stack: List[WalkFrame], depth: u64) -> Option[Arc[page_layout.Page]] {
-    // Unbounded: descends one page level per pass.
     while list.len(stack) > depth forever {
         let top = list.len(stack) - 1
         if page_layout.level(page_layout.image_of(stack[top].page)) == 0 {
@@ -114,7 +113,6 @@ fn walk_leaves(
     visit: scoped fn(Arc[page_layout.Page], u32) -> Option[()],
 ) -> Option[()] {
     push_frame(mut stack, arc.share(root))
-    // Unbounded: walks a cursor until its rows run out.
     while let Some(take map_leaf) = next_leaf(mut stack, 0) forever {
         let image = page_layout.image_of(map_leaf)
         let mut slot = page_layout.count(image)
@@ -127,7 +125,6 @@ fn walk_leaves(
                 let id = collection_id(image, slot)
                 let depth = list.len(stack)
                 push_frame(mut stack, take collection)
-                // Unbounded: walks a cursor until its rows run out.
                 while let Some(take leaf) = next_leaf(mut stack, depth) forever {
                     visit(leaf, id)?
                 }
@@ -165,7 +162,6 @@ pub fn measure(root: Arc[page_layout.Page]) -> Option[Shape] {
     let mut stack: List[WalkFrame] = list.with_capacity(WALK_FRAMES)
     push_frame(mut stack, arc.share(root))
     let mut rows = 0u64
-    // Unbounded: consumes each leaf of the collection map once.
     while let Some(take leaf) = next_leaf(mut stack, 0) forever {
         let image = page_layout.image_of(leaf)
         for slot in 0 .. page_layout.count(image) {

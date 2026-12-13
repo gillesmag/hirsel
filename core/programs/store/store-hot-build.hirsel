@@ -470,7 +470,6 @@ fn hot_merge(
         hot_advance(db, map, mut sources[i])?
     }
     let mut held: Option[(Bytes, Bytes)] = None
-    // Unbounded: merges sources row by row until all end.
     loop forever {
         let mut least: Option[u64] = None
         for i in 0 .. list.len(sources) {
@@ -647,7 +646,6 @@ fn hot_build_index(
     let mut previous: Option[Bytes] = None
     let mut kept: List[page_layout.Row] = list.new()
     let mut charge = 0u64
-    // Unbounded: reads a collection in INDEX_CHUNK rows until done.
     loop forever {
         let cursor: Option[Bytes] = match previous {
             Some(
@@ -756,7 +754,6 @@ fn hot_memory_index(
     let form = catalog_index(record)?.form
     let mut cursor: Option[Bytes] = None
     if let Grouped(_) = form {
-        // Unbounded: reads a collection in INDEX_CHUNK rows until the index is public.
         loop forever {
             let current = catalog_entry_in(plan.schema.roots.catalog, job.catalog_key)?
             if let Public = catalog_index(current)?.state {
@@ -798,7 +795,6 @@ fn hot_memory_index(
     let mut extracted: List[page_layout.Row] = list.new()
     let mut workspace = plan.schema.live
     let mut read = 0u64
-    // Unbounded: reads a collection in INDEX_CHUNK rows until done.
     loop forever {
         let (
             take rows,
@@ -932,7 +928,6 @@ fn hot_graft(mut db: Db, mut plan: SchemaPlan, work: HotBuild) -> Result[(), Err
     let staged = arc.share(plan.staged_map.root)
     let mut changed = page_layout.cursor_open(arc.share(plan_root), None, true, false)
     let mut key: Bytes = list.new()
-    // Unbounded: runs until an exit inside the body.
     loop forever {
         list.clear(mut key)
         let Some(_) = page_layout.cursor_next_key(mut changed, mut key, no_prefix) else {
@@ -945,7 +940,6 @@ fn hot_graft(mut db: Db, mut plan: SchemaPlan, work: HotBuild) -> Result[(), Err
         graft_collection(mut h, plan_root, key, private_from, mut draw)?
     }
     let mut before = page_layout.cursor_open(arc.share(staged), None, true, false)
-    // Unbounded: runs until an exit inside the body.
     loop forever {
         list.clear(mut key)
         let Some(_) = page_layout.cursor_next_key(mut before, mut key, no_prefix) else {

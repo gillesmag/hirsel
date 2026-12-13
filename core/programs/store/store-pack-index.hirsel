@@ -223,7 +223,6 @@ pub fn decode_pack_index(
     let mut cursor = take initial
     let mut rows: List[PackIndexRow] = list.new()
     types.capacity(list.try_reserve(mut rows, cursor.remaining))?
-    // Unbounded: walks a cursor until its rows run out.
     while let Some(take row) = next_pack_index(file, offset, raw, mut cursor)? forever {
         final_item = row.offset
         list.push(mut rows, take row)

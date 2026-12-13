@@ -1046,7 +1046,6 @@ fn open_started(
 fn restore_pending_origin(d: Dir) -> Result[Option[manifest.RestoreOrigin], Error] waits {
     let mut listing = failure_result_from_rep(manifest.disk_io(host.entries(d, None)))?
     let mut raw: Bytes = list.with_capacity(4096)
-    // Unbounded: directory entry batches until the host reports none.
     loop forever {
         list.clear(mut raw)
         if failure_result_from_rep(manifest.disk_io(host.next_entries(mut listing, mut raw)))?

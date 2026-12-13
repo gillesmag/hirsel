@@ -1423,7 +1423,6 @@ fn rewrite_build(
     let mut stamps = first
     let mut written = 0u64
     loop forever {
-        // Unbounded: converts each source row in place until rows run out.
         if pass.record {
             break
         }
@@ -1526,7 +1525,6 @@ fn drop_source_catalog(
     while let Some(
         (k, v),
     ) = failure_result_from_rep(catalog.next_bytes(mut catalog_rows))? forever {
-        // Unbounded: walks a cursor until its rows run out.
         if !retained {
             live_bytes = int.saturating_sub(live_bytes, txn.entry(k, v))
         }

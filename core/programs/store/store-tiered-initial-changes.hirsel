@@ -16,7 +16,6 @@ fn tiered_initial_changes(
     )
     let no_prefix: Bytes = list.new()
     let mut id: Bytes = list.new()
-    // Unbounded: runs until an exit inside the body.
     loop forever {
         list.clear(mut id)
         let Some(_) = page_layout.cursor_next_key(mut collections, mut id, no_prefix) else {
@@ -45,7 +44,6 @@ fn tiered_initial_changes(
             view collection_end
         }
         let mut start = failure_result_from_rep(types.copied(from))?
-        // Unbounded: walks a cursor until its rows run out.
         while let Some(
             (take key, take value),
         ) = failure_result_from_rep(pager.tiered_span_collection(

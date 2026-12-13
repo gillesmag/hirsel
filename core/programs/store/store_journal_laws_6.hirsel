@@ -427,7 +427,6 @@ fn anonymous_startup_scan_keeps_current_open_caller(
         return Error(4u64)
     }
     let _ = law_settle_reply(mut reopened, take current_held, b"")
-    // Unbounded: walks a cursor until its rows run out.
     while let Some(take at) = replace(mut cursor, None) forever {
         cursor = result.unwrap(reclaim_startup_streams(
             mut reopened,
@@ -1678,7 +1677,6 @@ fn ordered_cached_header_invalidation(
     let d1 = request_digest(key, b"req1")
     let d2 = request_digest(key, b"req2")
     let wrong = request_digest(key, b"wrong")
-    // 1. Owner change with settled trim: cached header must update and fence old owner.
     let QueueReady(
         a_ep1,
         None,
@@ -1704,7 +1702,6 @@ fn ordered_cached_header_invalidation(
         .unwrap(resume_queue(mut db, a_name, bind_a, 2, 2, Some(0u64), Some(1u64), false)) else {
         return Error(4)
     }
-    // Old owner must never get a stale duplicate or issue.
     if let QueueLost = result.unwrap(admit_queue(mut db, a_ep1, 0, d0, key, 8)) {} else {
         return Error(5)
     }
@@ -1714,7 +1711,6 @@ fn ordered_cached_header_invalidation(
     if let Error(Foreign) = queue_issue(db, a_ep1, 1) {} else {
         return Error(7)
     }
-    // New owner must see trimmed cursor=Some(0): p=0 is QueueSettled, NOT stale QueueDuplicate!
     if let QueueSettled(0u64) = result.unwrap(admit_queue(mut db, a_ep2, 0, d0, key, 8)) {} else {
         return Error(8)
     }
@@ -1725,7 +1721,6 @@ fn ordered_cached_header_invalidation(
     if let QueueMismatch = result.unwrap(admit_queue(mut db, a_ep2, 1, wrong, key, 8)) {} else {
         return Error(10)
     }
-    // 2. Donor reclaim: B trims A's p=1, so A's cached header MUST advance to cursor=Some(1).
     let QueueReady(
         b_ep1,
         None,
@@ -1749,7 +1744,6 @@ fn ordered_cached_header_invalidation(
     if let QueueSettled(1u64) = result.unwrap(admit_queue(mut db, a_ep2, 1, d1, key, 8)) {} else {
         return Error(14)
     }
-    // 3. Departure / Retirement: cached header is dropped immediately.
     depart_queue(mut db, a_ep2)
     if map.contains(db.call_streams.queues, a_ep2.stream) {
         return Error(15)
@@ -1760,7 +1754,6 @@ fn ordered_cached_header_invalidation(
     if let Error(Foreign) = queue_issue(db, a_ep2, 1) {} else {
         return Error(17)
     }
-    // 4. Reopen: previous open's owner and cached header never survive reopen.
     result.unwrap(close(take db))
     let mut reopened = result.unwrap(open_funded(tasks, dir, c, r, opts))
     if map.len(reopened.call_streams.queues) != 0u64 {
@@ -1794,7 +1787,6 @@ fn ordered_cached_header_invalidation(
     ) = result.unwrap(admit_queue(mut reopened, b_ep2, 0, d0, key, 8)) {} else {
         return Error(22)
     }
-    // 5. Retention retirement via expiry in admit_queue drops cached header.
     reopened.call_streams.stream_retention_ms = 0u64
     if let QueueLost = result.unwrap(admit_queue(mut reopened, b_ep2, 1, d1, key, 8)) {} else {
         return Error(23)

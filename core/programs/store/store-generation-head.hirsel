@@ -435,7 +435,6 @@ pub fn select_generation_head(
         },
     )?
     let mut listing = disk_io(host.entries(root, None))?
-    // Unbounded: directory entry batches until the host reports none.
     loop forever {
         list.clear(mut buf)
         let read_entries = disk_io(host.next_entries(mut listing, mut buf))?

@@ -558,7 +558,6 @@ fn compact_row_reads(
     row: manifest.PackIndexRow,
 ) -> Result[bool, types.Failure] waits {
     let mut rows = page_layout.cursor_open(arc.share(installed_queue), None, true, false)
-    // Unbounded: walks a cursor until its rows run out.
     while let Some(queue_row) = page_layout.cursor_next(mut rows) forever {
         compact_queue_row(
             mut work,
@@ -866,7 +865,6 @@ pub fn select_compaction(
     }
     let mut probes: Map[u64, TieredProbeCursor] = map.new()
     let mut inventory = std.omap.range(installed.packs.values, Unbounded, Unbounded)
-    // Unbounded: walks a cursor until its rows run out.
     while let Some((seq, pack)) = std.omap.next(mut inventory) forever {
         if !map.contains(admitted, seq) && !pack_selected_for_compaction(pack, permille) {
             continue

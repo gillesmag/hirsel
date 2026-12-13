@@ -203,7 +203,6 @@ fn st_trial(
     if let Ok(()) = committed {
         return Late
     }
-    // Unbounded: drains the messages already queued, which senders may still add to.
     while let Ok(take receipt) = channel.try_receive(rx) forever {
         if let Refused = receipt.outcome {
             if csim_journal_segment(receipt.path) && receipt.len != 0 {
@@ -634,7 +633,6 @@ fn nc_trial(
     }
     let after = sim_disk_unmount(take d, take server)
     let mut faulted = false
-    // Unbounded: drains the messages already queued, which senders may still add to.
     while let Ok(take receipt) = channel.try_receive(rx) forever {
         faulted = true
         if let Barrier(_) = receipt.outcome {

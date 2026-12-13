@@ -7,7 +7,6 @@ fn directory_admission_serve(take fixture: AdmissionPort) -> u64 waits {
     let AdmissionPort(port: take port, error) = take fixture
     let mut served = take port
     let mut probes = 0u64
-    // Unbounded: serves requests until the tested grant closes.
     while let Some(take call) = provide.next(mut served) forever {
         let reply: DirReply = match provide.dir_op(call) {
             OpenDir(dir: 0, path: 5) => Dir(17),

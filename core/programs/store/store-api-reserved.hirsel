@@ -82,7 +82,6 @@ fn tx_shared_reserved_tables(shared: capture.SharedState) -> Result[List[u32], E
             false,
             Some(take until),
         ))?
-        // Unbounded: walks a cursor until its rows run out.
         while let Some(
             (take key, raw),
         ) = failure_result_from_rep(capture.shared_next_range(shared, mut records))? forever {
@@ -128,7 +127,6 @@ fn shared_reserved_tables(shared: capture.SharedReadHandle) -> Result[List[u32],
             false,
             Some(take until),
         ))?
-        // Unbounded: walks a cursor until its rows run out.
         while let Some(
             (take key, raw),
         ) = failure_result_from_rep(capture.handle_next_range(shared, mut records))? forever {
@@ -160,7 +158,6 @@ fn shared_reserved_collections(shared: capture.SharedReadHandle) -> Result[List[
             false,
             Some(take until),
         ))?
-        // Unbounded: walks a cursor until its rows run out.
         while let Some(
             (take key, raw),
         ) = failure_result_from_rep(capture.handle_next_range(shared, mut records))? forever {
@@ -213,7 +210,6 @@ fn reserved_tables(catalog_tree: pages.PageTree) -> Result[List[u32], Error] {
             false,
             Some(take until),
         ))?
-        // Unbounded: walks a cursor until its rows run out.
         while let Some(
             (take key, raw),
         ) = failure_result_from_rep(catalog.next_bytes(mut records))? forever {
@@ -248,7 +244,6 @@ fn reserved_collections(s: Snapshot) -> Result[List[u32], Error] {
             false,
             Some(take until),
         ))?
-        // Unbounded: walks a cursor until its rows run out.
         while let Some(
             (take key, raw),
         ) = failure_result_from_rep(catalog.next_bytes(mut records))? forever {

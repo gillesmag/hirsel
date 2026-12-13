@@ -356,7 +356,6 @@ fn cell_law_nested(
                                 == Some(failure_result_from_rep(types.copied(a))?),
                             "reverted middle value",
                         )?
-                        // Unbounded: runs until the step bound stops it.
                         loop forever {}
                     },
                 )
@@ -587,7 +586,6 @@ fn log_rollback_law(mut db: Db, target: Log[Bytes]) -> Result[(), Error] waits {
                 8192,
                 scoped fn(mut child: Tx) -> Result[(), Error] {
                     cell_law_require(append(mut child, l, value)? == 0, "overrun append sequence")?
-                    // Unbounded: runs until the step bound stops it.
                     loop forever {}
                 },
             )

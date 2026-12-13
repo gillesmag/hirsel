@@ -538,7 +538,6 @@ fn stream_fence_incarnation(
     let old_inc = probe.old_inc
     let mut name = string.with_capacity(48)
     let mut term = 0u64
-    // Unbounded: each GET halves the bracket or doubles the gallop step.
     loop forever {
         let at = match probe.absent {
             Some(gone) if gone == probe.present + 1 => {
@@ -570,7 +569,6 @@ fn stream_fence_incarnation(
             },
         }
     }
-    // Unbounded: conditional-write retry until the term lands.
     loop forever {
         format.stream_batch_key(mut name, old_inc, term)
         let key = stream_key(dir, name)
@@ -844,7 +842,6 @@ pub fn stream_start_elect(
     mut client: s3.Client,
     op_ms: u64,
 ) -> Result[Option[u64], types.Failure] waits {
-    // Unbounded: every retry resolves at least one more probe seq.
     loop forever {
         let before = stream_fence_bracket(lane)
         let outcome = stream_elect(mut lane, mut client, false, s3.deadline_after_ms(client, op_ms))

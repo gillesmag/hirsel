@@ -607,7 +607,6 @@ fn load_entry_charges(
     let mut current_charge = 0u64
     let mut current_parts = 0u64
     let mut have_row = false
-    // Unbounded: walks retained stream chunks up to `stop`.
     while let Some(row) = page_layout.cursor_next(mut rows) forever {
         if order.compare(row.key, stop) != Less {
             break
@@ -657,7 +656,6 @@ fn rebuild_stream_totals(mut db: Db) -> Result[(), Error] {
     }
     db.call_streams.place_bytes = total
     let mut rows = page_layout.cursor_open(root, None, true, false)
-    // Unbounded: walks every row in the streams tree once at open or root replacement.
     while let Some(row) = page_layout.cursor_next(mut rows) forever {
         if list.len(row.key) == 0u64 {
             match txn.decode_stream_control(row.value) {

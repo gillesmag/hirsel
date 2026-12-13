@@ -230,7 +230,6 @@ fn test_tiered_plan_steps_grow_with_rows(
     }
     set_residency(mut db, rows.id, Tiered(compress: true))?
     let mut small = 16384u64
-    // Unbounded: runs until its data-dependent condition fails.
     while !plan_steps_commit(mut db, rows, 800, 25, small)? forever {
         small = 2 * small
         if small > 1u64 << 40 {

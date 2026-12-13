@@ -649,7 +649,6 @@ fn batch_law_compare(candidate: pages.PageTree, oracle: pages.PageTree) -> Resul
         batch_law_bounds(got, None, None)?
         let mut a = page_layout.cursor_open(want, None, true, false)
         let mut b = page_layout.cursor_open(got, None, true, false)
-        // Unbounded: walks a cursor until its rows run out.
         while let Some(
             row,
         ) = page_layout.cursor_read(
@@ -1599,7 +1598,6 @@ fn read_only_replay_step_budget(
     replay_prior_grants()?
     let (directory, take writer, version_wanted) = replay_budget_write(d, c, r, tasks)?
     let options = journal_crash_options()
-    // One fifth of the 12,130,750 steps on 11bafba2 with this journal.
     let tested = bound steps 2426150 {
         open_read_only_funded(directory, c, journal_crash_options())
     }

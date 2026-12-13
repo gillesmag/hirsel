@@ -49,7 +49,6 @@ fn step_collections_covered(
     let mut left = read.start_diff(Some(view before.root), None)
     let mut right = read.start_diff(Some(view after.root), None)
     let mut key: Bytes = list.new()
-    // Unbounded: runs until an exit inside the body.
     loop forever {
         list.clear(mut key)
         let Some(comparison) = page_walk.diff_position(mut left, mut right, mut key, None) else {

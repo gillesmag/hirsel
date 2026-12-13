@@ -275,7 +275,6 @@ fn capture_shared_scan(
 /// the replay state. Releases `flock` and closes every `HostFile` before returning.
 pub fn open_shared(d: Dir, c: Clock, opening: Opening) -> Result[SharedCapture, Error] waits {
     let mut restarted = false
-    // Unbounded: restarts while the MANIFEST changes under capture (§3.3b).
     loop forever {
         let (
             take raw,

@@ -863,7 +863,6 @@ fn check_restore_fork_side(child: Db, rows: Table[u64, Bytes]) -> Result[(), Dep
 
 fn erase_law_bucket_prefix(mut objects: s3.Client) -> Result[(), DeployError] waits {
     let mut objects_page: List[s3.Entry] = list.with_capacity(16)
-    // Unbounded: list the next batch from the fixture prefix until empty.
     loop forever {
         list.clear(mut objects_page)
         let list_due = s3.deadline_after_ms(objects, DF_OP_MS)

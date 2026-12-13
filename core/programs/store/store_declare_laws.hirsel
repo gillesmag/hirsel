@@ -953,7 +953,6 @@ fn test_index_drift_counted(c: Clock) -> Result[(), Error] waits {
                     Included(failure_result_from_rep(catalog.prefix(index_id))?),
                     failure_result_from_rep(catalog.prefix(index_id + 1))?,
                 )?
-                // Unbounded: walks a cursor until its rows run out.
                 while let Some(
                     (row_key, _),
                 ) = failure_result_from_rep(catalog.next_bytes(mut cursor))? forever {
@@ -1012,7 +1011,6 @@ fn test_index_drift_counted(c: Clock) -> Result[(), Error] waits {
         Error(NotReady(name)) if name == "bucket" => (),
         _ => return Error(Foreign),
     }
-    // Unbounded: steps the index build until it finishes.
     while let Some(_) = index_build_step(mut db, 16)? forever {}
     let rebuilt_seen = attention(db)?.drift
     if bucket_reported(db)? != 0
@@ -2145,7 +2143,6 @@ fn test_declaration_rebinds_index_ranges(c: Clock) -> Result[(), Error] waits {
     expire_rows(mut second, mut expiring, expire_ones)?
     let items = finish(mut second, take expiring)?
     let _ = seal(mut db, take second)?
-    // Unbounded: steps the index build until it finishes.
     while let Some(_) = index_build_step(mut db, 16)? forever {}
     let swept = sweep_expired(mut db, Limits(rows: 16, byte_limit: 4096, postings: 4096))?
     if swept.rows != 1

@@ -310,7 +310,6 @@ fn stream_service_task(take input: StreamServiceInput) -> StreamServiceEnd waits
 }
 
 fn stream_service_loop(mut s: StreamService) -> Result[(), types.Failure] waits {
-    // Unbounded: the stream service task's service loop.
     loop forever {
         match conn.receive(s.rings) {
             Ok(_) => (),
@@ -334,7 +333,6 @@ fn stream_service_wake(mut s: StreamService) -> Result[bool, types.Failure] wait
     }
     stream_service_reports(mut s)?
     stream_service_poll(mut s)?
-    // Unbounded: gathers and sends batches until none are pending.
     loop forever {
         let mut batch: List[BatchEntry] = list.new()
         stream_gather(mut s, mut batch)?
@@ -359,12 +357,10 @@ fn stream_service_wake(mut s: StreamService) -> Result[bool, types.Failure] wait
 }
 
 fn stream_drain_rings(s: StreamService) {
-    // Unbounded: drains the messages already queued, which senders may still add to.
     while let Ok(_) = conn.try_receive(s.rings) forever {}
 }
 
 fn stream_service_control(mut s: StreamService) -> Result[bool, types.Failure] waits {
-    // Unbounded: drains control messages until the channel is empty.
     loop forever {
         match channel.try_receive(s.control) {
             Ok(NewSlot(take place, take pool, take object, take answers)) => {
@@ -779,7 +775,6 @@ fn stream_gather(
                 continue
             }
         }
-        // Unbounded: drains one slot's inbox until it is empty.
         loop forever {
             let message = match replace(mut s.slots[i].held, None) {
                 Some(take kept) => take kept,
@@ -1025,7 +1020,6 @@ fn stream_take_frame(
     let at = list.len(filling.slice.octets)
     types.capacity(list.try_reserve(mut filling.slice.octets, width + format.BINDING_BYTES))?
     list.append(mut filling.slice.octets, first)
-    // Unbounded: refills a slot buffer until it holds the width.
     while list.len(filling.slice.octets) - at < width forever {
         let received = match s.slots[i].inbox {
             Some(inbox) => conn.receive(inbox),
@@ -1080,7 +1074,6 @@ fn stream_service_batch(
     let batch_seq = s.lane.seq
     let deadline = s3.deadline_after_ms(s.client, s.op_ms)
     let mut outcome = stream_cycle(mut s.lane, mut s.client, slices, deadline)
-    // Unbounded: retries a stream cycle until it is decided.
     loop forever {
         match take outcome {
             Ok(take decided) => {

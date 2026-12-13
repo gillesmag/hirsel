@@ -30,7 +30,6 @@ fn expiry_pager_clock(
     let (take incoming, take forward, take clock_hand) = take input
     let mut hand = take clock_hand
     let mut demands = 0u64
-    // Unbounded: the fixture closes its pager port after the sweep.
     while let Ok((take msg, _)) = channel.receive(incoming) forever {
         if let PagerPoint(_, _) = view msg {
             demands += 1

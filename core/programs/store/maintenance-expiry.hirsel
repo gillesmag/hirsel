@@ -51,7 +51,6 @@ pub fn due_rows[Event: inert + shareable + send](
         let (take resident, _, take paged) = txn.open_range_bounds(tx, record.id, low, high, false)?
         let mut cursor = take resident
         let mut tiered = take paged
-        // Unbounded: advances the transaction cursor until its range ends or the limits are met.
         loop forever {
             let entry_key = if let Some(mut cold) = tiered {
                 let Some(

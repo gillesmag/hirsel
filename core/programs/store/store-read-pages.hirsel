@@ -333,7 +333,6 @@ fn read_snapshot_page[K, V, W](
     let mut page: List[(K, V)] = list.new()
     let mut byte_count = 0u64
     let mut final_item: Option[Bytes] = None
-    // Unbounded: ends at a break inside the body.
     while true forever {
         let full = list.len(page) == row_limit
         let remaining: Option[u64] = if list.len(page) == 0 {

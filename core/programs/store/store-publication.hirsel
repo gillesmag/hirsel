@@ -301,7 +301,6 @@ fn append_publication_key(mut out: Bytes, key: PublicationKey) {
 
 fn append_publication_length(mut out: Bytes, length: u64) {
     let mut amount = length
-    // Unbounded: ends when the value runs out of digits.
     while amount >= 128 forever {
         let low: u8 = int.truncate(amount & 127)
         list.push(mut out, low | 128u8)

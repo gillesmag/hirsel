@@ -119,7 +119,6 @@ fn projector_apply_law(
     mut page: FoldPage[u64, u64],
 ) -> Result[(), Error] {
     let mut written = 0u64
-    // Unbounded: takes the page's changes until next_change ends it.
     while let Some(delta) = next_change(mut page, written)? forever {
         let slot = match delta.value {
             Some(value) => Present(value),
@@ -390,7 +389,6 @@ fn projection_matches_rebuild(
         list.push(mut known, pass.generation)
     }
     let mut rows = scan(r, here, fixture.image_table, Unbounded, Unbounded)?
-    // Unbounded: ends at a break when the law has walked every row or step.
     loop forever {
         let Some(((generation, _), _)) = next(r, mut rows)? else {
             break
@@ -1650,7 +1648,6 @@ fn bytes_projector_apply_law(
     mut page: FoldPage[u64, Bytes],
 ) -> Result[(), Error] {
     let mut written = 0u64
-    // Unbounded: takes the page's changes until next_change ends it.
     while let Some(delta) = next_change(mut page, written)? forever {
         let slot = match delta.value {
             Some(raw) => Present(list.len(raw)),
@@ -1864,7 +1861,6 @@ fn test_projector_pin_wait_takes_no_quanta(
     for round in 0u64 .. 12 {
         churn(mut db, fixture.source_table, round)?
         let mut quanta = 0u64
-        // Unbounded: ends when the debt is idle; the bound fails a spin.
         loop forever {
             if quanta == 4096 {
                 fail("TEND-9 law: tend never went idle")

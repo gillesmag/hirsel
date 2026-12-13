@@ -745,7 +745,6 @@ fn journal_count_appends(take port: core.Served[DirOp]) -> (u64, u64, bool) wait
     let mut writes = 0u64
     let mut bytes_out = 0u64
     let mut exact = true
-    // Unbounded: the worker owns these handles until close.
     while let Some(take call) = provide.next(mut served) forever {
         let reply: DirReply = match provide.dir_op(call) {
             Open(path: 3, mode: Durable | Direct, ..) => File(1),
@@ -1221,7 +1220,6 @@ fn terminal_smallest_grant(tasks: Tasks, c: Clock) -> Result[(u64, TerminalProbe
     let mut low = 0u64
     let mut high = journal.log_unit_grant(65536)
     let mut found = Rotated
-    // Unbounded: halves [low, high] until the two meet.
     while high - low > 1 forever {
         let middle = low + (high - low) / 2
         let outcome = terminal_rotation_probe(
@@ -1288,7 +1286,6 @@ fn genesis_file_count(dir: Dir) -> Result[u64, Error] waits {
     let mut listing = failure_result_from_rep(manifest.disk_io(host.entries(dir, None)))?
     let mut buf: Bytes = list.with_capacity(host.ENTRY_RECORD_BYTES)
     let mut total_files = 0u64
-    // Unbounded: ends at a break when the law has walked every row or step.
     loop forever {
         list.clear(mut buf)
         let n = failure_result_from_rep(manifest.disk_io(host.next_entries(mut listing, mut buf)))?

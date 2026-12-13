@@ -354,7 +354,6 @@ fn o5_packs_listed(db: Db, dir: Dir) -> Result[bool, Error] waits {
     let mut listed: Map[String, ()] = map.new()
     let known = manifest.pack_locations(disk_state(db).packs)
     let mut packs = std.omap.range(known.packs.values, Unbounded, Unbounded)
-    // Unbounded: walks the listing once.
     while let Some((seq, _)) = std.omap.next(mut packs) forever {
         map.insert(mut listed, failure_result_from_rep(manifest.paged_pack_path(seq))?, ())
     }
@@ -392,7 +391,6 @@ fn o5_read(db: Db, rows: Table[u64, Bytes], s: Snapshot) -> Result[Map[u64, u8],
     let rd = reader(db)?
     let mut found: Map[u64, u8] = map.new()
     let mut scanned = scan(rd, s, rows, Unbounded, Unbounded)?
-    // Unbounded: ends when the scan has walked every row.
     loop forever {
         match next(rd, mut scanned)? {
             Some((k, v)) => {

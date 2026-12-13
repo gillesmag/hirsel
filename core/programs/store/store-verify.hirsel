@@ -59,7 +59,6 @@ pub fn walk_coverage(db: Db) -> Result[List[IndexCoverage], Error] {
         pages.holder_heads(db.holders)[0].roots.catalog,
         IndexPrefix,
     ))?
-    // Unbounded: walks a cursor until its rows run out.
     while let Some(
         (take key, raw),
     ) = failure_result_from_rep(catalog.next_bytes(mut records))? forever {
@@ -688,7 +687,6 @@ fn verify_teardown(db: Db) waits {
         None
     }
     let mut walk = begin_verify(Report)
-    // Unbounded: verifies in 128-row steps until the walk ends.
     loop forever {
         match verify_step_read(db, mut walk, 128u64, true, hydrated) {
             Ok((report, _)) => {

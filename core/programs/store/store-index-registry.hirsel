@@ -135,7 +135,6 @@ pub fn find_index_name(
         false,
         Some(types.copied(catalog.index_prefix(table_id + 1)?)?),
     )?
-    // Unbounded: walks a cursor until its rows run out.
     while let Some((key, raw)) = catalog.next_bytes(mut cursor)? forever {
         if format.read_le(raw, 1, 4) == int.widen(index_id) {
             return catalog.declaration_index_name(key)
@@ -610,7 +609,6 @@ pub fn index_catalog_in(
         return Ok(take out)
     }
     let mut cursor = rows
-    // Unbounded: walks a cursor until its rows run out.
     while let Some((key, raw)) = catalog.next_bytes(mut cursor)? forever {
         list.push(mut out, decode_catalog_row(key, raw)?)
     }

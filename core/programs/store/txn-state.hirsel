@@ -635,7 +635,6 @@ pub fn current_tx_view[Event: inert + shareable + send](
     }
     let memory_only = option.is_some(tx.attempt)
     let layers = list.len(tx.below)
-    // Unbounded: advances the view one layer per pass through a helper.
     while v.layer < layers forever {
         let layer = view tx.below[v.layer]
         advance_tx_view(mut v, layer.ops.rows, memory_only)?
@@ -789,7 +788,6 @@ pub fn restore_frozen[Event: inert + shareable + send](mut tx: TxState[Event]) {
 // first-write order, so every slot, and the frame-tail slot, stays put.
 fn fold_own[Event: inert + shareable + send](mut tx: TxState[Event]) {
     let mut frozen: List[pages.Staged] = list.new()
-    // Unbounded: pops owned layers until none remain.
     while tx.own != 0 forever {
         let Some(top) = list.pop(mut tx.below) else {
             break

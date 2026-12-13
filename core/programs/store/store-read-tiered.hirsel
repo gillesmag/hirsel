@@ -369,7 +369,6 @@ fn retry_tiered_staged[R](
     ) -> Result[R, types.Failure],
 ) -> (Result[R, types.Failure], ReadDependence) waits {
     let mut pending: Option[(format.TieredTarget, types.Failure)] = None
-    // Unbounded: reruns the read after pinning each missed page.
     loop forever {
         // The attempt lives outside the body's isolation, so a stop that
         // escapes the body still leaves its touches and latch readable.
@@ -549,7 +548,6 @@ pub fn gather_index_leaves(
     }
     let window = pager.tiered_sibling_window(attempt)
     let mut leaves = 0u64
-    // Unbounded: walks the leaf and its window until the batch ends.
     while !pager.tiered_blocked(attempt) forever {
         if page_layout.cursor_leaf_spent(walk) {
             if leaves == window {
@@ -636,7 +634,6 @@ pub fn gather_snapshot_index(
     if !index_gather_open(attempt) {
         return Ok(())
     }
-    // Unbounded: walks the held index rows until the batch ends.
     while !pager.tiered_blocked(attempt) forever {
         let (
             take found,

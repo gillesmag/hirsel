@@ -264,7 +264,6 @@ pub fn stream_settle_sealed_core(
     group_commits: u64,
 ) -> Result[SettleOutcome, types.Failure] waits {
     let mut tail_bufs = stream_tail_buffers()?
-    // Unbounded: settles sealed tails until none remain.
     loop forever {
         let first_opt: Option[format.SealedTail] = match history.register_attach(register) {
             Some(a) if list.len(a.sealed) != 0 => Some(a.sealed[0u64]),

@@ -83,7 +83,6 @@ fn restore_check_keys(
     let mut after = string.with_capacity(1024)
     let mut next_key = string.with_capacity(1024)
     let mut name = string.with_capacity(1024)
-    // Unbounded: object listing pages until the bucket reports no more.
     loop forever {
         list.clear(mut batch)
         let due = s3.deadline_after_ms(dst, op_ms)

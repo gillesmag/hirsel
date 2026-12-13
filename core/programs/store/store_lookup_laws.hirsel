@@ -133,7 +133,6 @@ fn collect_u64_index_rows(
 ) -> Result[List[(u64, u64)], Error] {
     let mut rows = lookup(tx, ix, Included(at), Included(at))?
     let mut out: List[(u64, u64)] = list.new()
-    // Unbounded: walks the index cursor until exhausted.
     while let Some(row) = next_indexed(mut rows)? forever {
         list.push(mut out, row)
     }
@@ -147,7 +146,6 @@ fn collect_raw_collection(s: Snapshot, id: u32) -> Result[List[(Bytes, Bytes)], 
         failure_result_from_rep(catalog.prefix(id + 1))?,
     )?
     let mut out: List[(Bytes, Bytes)] = list.new()
-    // Unbounded: collects every raw entry in collection `id`.
     while let Some(
         (take k, take v),
     ) = failure_result_from_rep(catalog.next_bytes(mut cursor))? forever {
@@ -205,7 +203,6 @@ fn probe_scalar_vs_list_bytes(c: Clock, scalar: bool, n: u64, budget: u64) -> bo
 fn min_scalar_vs_list_bytes(c: Clock, scalar: bool, n: u64) -> u64 waits {
     let mut lo = 0u64
     let mut hi = 4096u64
-    // Unbounded: doubles until the batch fits in budget.
     while !probe_scalar_vs_list_bytes(c, scalar, n, hi) forever {
         hi *= 2
     }

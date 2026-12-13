@@ -512,7 +512,6 @@ fn shared_cursor_path(
     inclusive: bool,
 ) {
     let mut walking = root
-    // Unbounded: descends B-tree height to leaf.
     while walking != SHARED_NONE forever {
         let entry = view backing.pages[int.widen(walking)]
         let raw = span_bytes(
@@ -637,7 +636,6 @@ pub fn shared_collection_cursor(
 }
 
 fn shared_cursor_step(backing: SharedBacking, mut cursor: SharedCursor) -> Option[u64] {
-    // Unbounded: unwinds cursor stack across leaves.
     while list.len(cursor.path) != 0 forever {
         let top = list.len(cursor.path) - 1
         let stop = cursor.path[top].stop_slot
@@ -743,7 +741,6 @@ pub fn shared_visit_rows[E](
     }
     let backing = view state.backing
     let mut cursor = take opened
-    // Unbounded: each iteration consumes one leaf.
     while let Some(first) = shared_cursor_step(backing, mut cursor) forever {
         let depth = list.len(cursor.path) - 1
         let stop = cursor.path[depth].stop_slot
@@ -890,7 +887,6 @@ pub fn shared_next_range(
             None => Ok(None),
         }
     }
-    // Unbounded: walks collection map and inner collection cursors.
     loop forever {
         if list.len(rows.active) != 0 {
             let col = rows.collection

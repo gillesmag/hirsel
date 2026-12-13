@@ -149,7 +149,6 @@ pub fn recovered_pack_inventory(
     let mut packs: std.omap.OMap[u64, pages.TieredPagerPack] = std.omap.new()
     let mut ids = 0u64
     let mut rows = std.omap.range(locations.packs.values, Unbounded, Unbounded)
-    // Unbounded: walks a cursor until its rows run out.
     while let Some((seq, inventory)) = std.omap.next(mut rows) forever {
         if inventory.class < 3 {
             continue

@@ -103,7 +103,6 @@ fn log_follow_capture(
     previous: Option[Arc[object_writer.FollowCapture]],
 ) -> Result[Option[Arc[object_writer.FollowCapture]], Error] waits {
     let mut restarted = false
-    // Unbounded: restarts capture until the deadline passes.
     loop forever {
         if host.mono_ns(c) >= deadline {
             return Error(Remote(Retriable(Deadline)))
@@ -470,7 +469,6 @@ fn follower_apply(
     )
     let _ = take reply_to
     if admitted {
-        // Unbounded: serves until its channel closes.
         while let Ok(take next_command) = channel.receive(commands) forever {
             let FollowerCommand(request: take requested, reply: take outlet) = take next_command
             let candidate = follower_step(
@@ -847,7 +845,6 @@ fn follower_deadline(wanted: Position, published: Option[Position]) -> Error {
 }
 
 pub fn at_least(mut f: Follower, p: Position, deadline_ns: u64) -> Result[Snapshot, Error] waits {
-    // Unbounded: waits for a position until it is reached or the deadline passes.
     loop forever {
         let now = host.mono_ns(f.clock)
         let stopped = if let Some(_) = f.stopped {

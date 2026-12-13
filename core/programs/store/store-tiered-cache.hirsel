@@ -451,7 +451,6 @@ fn tiered_cache_room(
 ) -> Result[u64, types.Failure] waits {
     tiered_cache_refresh_grants(mut pager_cache)
     tiered_cache_refresh_overlap(mut pager_cache)
-    // Unbounded: evicts or demotes one cache entry per round until room or empty.
     loop forever {
         let available = pager_cache.shared_bytes -
             pager_cache.reader_reserved -

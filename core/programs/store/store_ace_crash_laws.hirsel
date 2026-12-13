@@ -434,7 +434,6 @@ fn ace_observe(mut db: Db) -> Result[AceState, Error] waits {
     }
     let mut ix_rows = find(rd, main_snap, schema.by_len, Unbounded, Unbounded)?
     let mut ix_count = 0u64
-    // Unbounded: walks a cursor until its rows run out.
     while let Some((k, v)) = next(law_reader(ix_rows.capture), mut ix_rows)? forever {
         if k == 0u64 {
             if Some(v) != row_a {
@@ -485,7 +484,6 @@ fn ace_observe(mut db: Db) -> Result[AceState, Error] waits {
     let lb = log_bounds(rd, main_snap, schema.events)?
     let mut log_vals: List[u64] = list.new()
     let mut log_cur = log_scan(rd, main_snap, schema.events, Unbounded, Unbounded)?
-    // Unbounded: walks a cursor until its rows run out.
     while let Some((_, v)) = next(rd, mut log_cur)? forever {
         list.push(mut log_vals, v)
     }

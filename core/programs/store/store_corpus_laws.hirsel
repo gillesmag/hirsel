@@ -261,7 +261,6 @@ fn corpus_canonical_dump(mut db: Db, schema: CorpusSchema) -> Result[String, Err
     }
     string.push(mut out, "table items\n")
     let mut rows = scan(rd, main_snap, schema.items, Unbounded, Unbounded)?
-    // Unbounded: walks a cursor until its rows run out.
     while let Some((k, v)) = next(rd, mut rows)? forever {
         string.push(mut out, "  ")
         string.push(mut out, "\(k)")
@@ -271,7 +270,6 @@ fn corpus_canonical_dump(mut db: Db, schema: CorpusSchema) -> Result[String, Err
     }
     string.push(mut out, "index by_tag\n")
     let mut tag_rows = find(rd, main_snap, schema.by_tag, Unbounded, Unbounded)?
-    // Unbounded: walks a cursor until its rows run out.
     while let Some((k, v)) = next(rd, mut tag_rows)? forever {
         string.push(mut out, "  ")
         string.push(mut out, "\(k)")
@@ -281,7 +279,6 @@ fn corpus_canonical_dump(mut db: Db, schema: CorpusSchema) -> Result[String, Err
     }
     string.push(mut out, "index by_code\n")
     let mut code_rows = find(rd, main_snap, schema.by_code, Unbounded, Unbounded)?
-    // Unbounded: walks a cursor until its rows run out.
     while let Some((k, v)) = next(law_reader(code_rows.capture), mut code_rows)? forever {
         string.push(mut out, "  ")
         string.push(mut out, "\(k)")
@@ -327,7 +324,6 @@ fn corpus_canonical_dump(mut db: Db, schema: CorpusSchema) -> Result[String, Err
     string.push(mut out, "\(b.next)")
     string.push(mut out, "\n")
     let mut log_rows = log_scan(rd, main_snap, schema.events, Unbounded, Unbounded)?
-    // Unbounded: walks a cursor until its rows run out.
     while let Some((seq, v)) = next(rd, mut log_rows)? forever {
         string.push(mut out, "  ")
         string.push(mut out, "\(seq)")

@@ -559,7 +559,6 @@ fn seal_commit_prefix(mut db: Db, frame: Option[format.DraftFrame]) -> Result[()
 fn wait_for_frame_room(mut db: Db, frame: Option[format.DraftFrame]) -> Result[(), Error] waits {
     if let Some(raw) = frame {
         let size = format.frame_length(raw)
-        // Unbounded: polls the journal until the mark it waits on is acknowledged.
         while queue_accounting(disk_state(db)).inflight > db.limits.frame - size forever {
             let keep = match raw {
                 InGroup(n) => n,
@@ -609,7 +608,6 @@ fn durable_groups(mut db: Db, t: Ticket) -> Result[u64, Error] waits {
 
 fn wait_ticket_groups(mut db: Db, mark: Mark, prior: u64) -> Result[u64, Error] waits {
     let mut groups = prior
-    // Unbounded: polls the journal until the mark it waits on is acknowledged.
     while !covered(db, mark) forever {
         let _ = submit_journal_group(mut db, true)?
         let ack = journal_receive(db)
@@ -680,7 +678,6 @@ fn journal_poll(mut db: Db) -> Result[(), Error] {
 
 fn journal_poll_groups(mut db: Db) -> Result[u64, Error] {
     let mut groups = 0u64
-    // Unbounded: polls the journal until the mark it waits on is acknowledged.
     while let Some(take ack) = close_ack(db) forever {
         journal_ack(mut db, take ack)?
         groups += 1
@@ -959,7 +956,6 @@ pub fn acknowledge(mut db: Db) -> Result[(), Error] {
         return Error(Poisoned(e))
     }
     let mut ended = false
-    // Unbounded: takes the acknowledgements already queued; the writer sends finitely many.
     loop forever {
         let pending = match db.disk {
             Some(state) => try_journal_receive(state),

@@ -69,7 +69,6 @@ fn l96_listed_tiered_packs(db: Db) -> List[(u64, u8)] {
         Unbounded,
         Unbounded,
     )
-    // Unbounded: walks a cursor until its rows run out.
     while let Some((seq, pack)) = std.omap.next(mut cursor) forever {
         if pack.class >= 3 {
             list.push(mut found, (seq, pack.class))
@@ -91,7 +90,6 @@ fn l96_same_bytes_table(
     let mut expected = scan(left_reader, at_left, t, Unbounded, Unbounded)?
     let mut actual = scan(right_reader, at_right, child_rows, Unbounded, Unbounded)?
     let mut matched = 0u64
-    // Unbounded: ends at a break when the law has walked every row or step.
     loop forever {
         let want = next(left_reader, mut expected)?
         let got = next(right_reader, mut actual)?
@@ -125,7 +123,6 @@ fn l96_same_index(
     let mut expected = find(left_reader, at_left, ix, Unbounded, Unbounded)?
     let mut actual = find(right_reader, at_right, child_idx, Unbounded, Unbounded)?
     let mut matched = 0u64
-    // Unbounded: ends at a break when the law has walked every row or step.
     loop forever {
         let want = next(left_reader, mut expected)?
         let got = next(right_reader, mut actual)?
@@ -141,7 +138,6 @@ fn l96_same_index(
 
 fn l96_full_scrub_clean(mut db: Db) -> Result[(), Error] waits {
     let mut tour = begin_scrub(mut db)?
-    // Unbounded: ends at a break when the law has walked every row or step.
     loop forever {
         let report = scrub_step(mut tour, 1048576)?
         if list.len(report.faults) != 0 {

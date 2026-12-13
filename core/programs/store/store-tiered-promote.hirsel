@@ -58,7 +58,6 @@ fn promotion_find_path(
     key: Bytes,
 ) -> Result[Option[TieredPromotionHit], types.Failure] waits {
     let mut edge: page_layout.Slot = clone(root)
-    // Unbounded: runs until an exit inside the body.
     loop forever {
         if need == PromotionPageStamp(promotion_page_stamp(edge)) {
             return Ok(Some(PromotedPage(take edge)))

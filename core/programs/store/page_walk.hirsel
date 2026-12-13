@@ -35,7 +35,6 @@ pub fn seek(root: Arc[page_layout.Page], low: Bytes) -> Walk {
     }
     let mut current = arc.share(root)
     let mut whole = 0u64
-    // Unbounded: follows a linked chain until its zero end.
     while page_layout.level(page_layout.image_of(current)) != 0 forever {
         let slot = option.unwrap(page_layout.descend(page_layout.image_of(current), low))
         let child = option.unwrap(page_layout.child(current, slot))
@@ -99,7 +98,6 @@ fn diff_key(walk: Walk) -> Option[Bytes] {
         return Some(take found)
     }
     let mut at = n - 1
-    // Unbounded: follows a linked chain until its zero end.
     while at != 0 forever {
         at -= 1
         let parent = view walk.path[at]
@@ -157,7 +155,6 @@ pub fn diff_position(
     high: Option[Bytes],
 ) -> Option[Order] {
     let entry_len = list.len(out)
-    // Unbounded: runs until an exit inside the body.
     loop forever {
         let old_span = subtree(left)
         let new_span = subtree(right)
@@ -336,7 +333,6 @@ pub fn next(mut walk: Walk) {
         }
     }
     let _ = list.pop(mut walk.path)
-    // Unbounded: follows a linked chain until its zero end.
     while list.len(walk.path) != 0 forever {
         let parent = list.len(walk.path) - 1
         let slot = walk.path[parent].slot

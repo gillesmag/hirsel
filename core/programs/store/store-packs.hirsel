@@ -643,7 +643,6 @@ pub fn repair_selection(
 pub fn moved_frames(known: PageLocations, lists: bool, damaged: Map[u64, ()]) -> List[u64] {
     let mut moved: List[u64] = list.new()
     let mut inventory = std.omap.range(known.packs.values, Unbounded, Unbounded)
-    // Unbounded: walks a cursor until its rows run out.
     while let Some((seq, pack)) = std.omap.next(mut inventory) forever {
         if pack.class < 3
             && (pack.class == 2) == lists
@@ -653,7 +652,6 @@ pub fn moved_frames(known: PageLocations, lists: bool, damaged: Map[u64, ()]) ->
                 Included((seq, 0u64)),
                 Included((seq, 18446744073709551615u64)),
             )
-            // Unbounded: walks a cursor until its rows run out.
             while let Some(((_, stamp), _)) = std.omap.next(mut members) forever {
                 list.push(mut moved, stamp)
             }
@@ -764,7 +762,6 @@ pub fn edit_pack_list(
     let mut old = next_installed_pack(mut cursor)
     let mut retire = 0u64
     let mut inventory = std.omap.range(known.packs.values, Unbounded, Unbounded)
-    // Unbounded: walks a cursor until its rows run out.
     while let Some((seq, pack)) = std.omap.next(mut inventory) forever {
         if pack.class == 2 {
             continue
@@ -772,7 +769,6 @@ pub fn edit_pack_list(
         while retire < list.len(retiring) && retiring[retire] < seq limit list.len(retiring) {
             retire += 1
         }
-        // Unbounded: walks a cursor until its rows run out.
         while let Some((old_seq, _)) = old forever {
             if old_seq >= seq {
                 break
@@ -876,7 +872,6 @@ pub fn retiring_list_packs(known: PageLocations, emission: CutFrames, mut retiri
         }
     }
     let mut inventory = std.omap.range(known.packs.values, Unbounded, Unbounded)
-    // Unbounded: walks a cursor until its rows run out.
     while let Some((seq, pack)) = std.omap.next(mut inventory) forever {
         if pack.class == 2 && pack.live == map.get_or(moving, seq, 0) {
             map.insert(mut retiring, seq, ())

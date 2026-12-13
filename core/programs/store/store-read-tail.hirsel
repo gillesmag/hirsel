@@ -17,7 +17,6 @@ pub fn tiered_diff_overlay_spans(
         Included(types.copied(low)?),
         Excluded(types.copied(high)?),
     )
-    // Unbounded: walks a cursor until its rows run out.
     while let Some((take key, _)) = std.omap.next(mut cursor) forever {
         let mut after = types.copied(key)?
         list.push(mut after, 0u8)
@@ -136,7 +135,6 @@ pub fn next_tiered_in(
         Some(replay) => std.omap.get(replay.collections, collection),
         None => None,
     }
-    // Unbounded: narrows a key range until it is empty.
     while from < to forever {
         let nearest = {
             let mut cursor = if reverse {
@@ -309,7 +307,6 @@ pub fn read_tiered_tail[C, T](
             next_tail_row(input, base, base_source, id, old_paged, empty, mut from, span.1)?
         }
         let mut new_row = next_tail_row(input, head, 0, id, new_paged, staged, mut to, span.1)?
-        // Unbounded: merges two row streams until both end.
         loop forever {
             let comparison = match view old_row {
                 Some((key, _)) => match view new_row {
@@ -449,7 +446,6 @@ fn tail_spans(
     tiered_diff_overlay_spans(mut spans, base, id, low, high)?
     tiered_diff_overlay_spans(mut spans, head, id, low, high)?
     let mut cursor = std.omap.range(staged, Included(clone(low)), Excluded(clone(high)))
-    // Unbounded: walks a cursor until its rows run out.
     while let Some((take key, _)) = std.omap.next(mut cursor) forever {
         let after = pager.scan_page_after(key)?
         pager.tiered_diff_push(mut spans, take key, take after, low, high)?

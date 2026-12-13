@@ -143,7 +143,6 @@ fn preview_reclaim_prefix(
 ) -> Result[(), Error] waits {
     let mut after = take start
     let kind = reclaim_kind_for_prefix(lead)
-    // Unbounded: object listing pages until the bucket reports no more.
     loop forever {
         list.clear(mut members)
         let page = failure_result_from_rep(object_writer.list_reclaim_objects(
@@ -191,7 +190,6 @@ fn preview_reclaim_uploads(
     deadline: u64,
 ) -> Result[(), Error] waits {
     let mut after: Option[s3.UploadCursor] = None
-    // Unbounded: pending-upload pages until the bucket reports no more.
     loop forever {
         let mut uploads: List[s3.PendingUpload] = list.new()
         let page = match object_writer.list_reclaim_uploads(
@@ -452,7 +450,6 @@ fn purge_on_lane(
     }
     if uploads_wanted > 0u64 {
         let mut after: Option[s3.UploadCursor] = None
-        // Unbounded: pending-upload pages until the bucket reports no more.
         loop forever {
             let mut uploads: List[s3.PendingUpload] = list.new()
             let page = match object_writer.list_reclaim_uploads(

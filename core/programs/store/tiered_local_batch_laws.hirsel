@@ -17,7 +17,6 @@ fn local_batch_serve(take fixture: LocalBatchFixture) -> LocalBatchCounts waits 
     let missing_second = option.is_none(second)
     let mut file_serial = 0u64
     let mut open_files: Map[u64, bool] = map.new()
-    // Unbounded: walks a cursor until its rows run out.
     while let Some(take submitted) = provide.next(mut server) forever {
         let mut call = take submitted
         let reply: DirReply = match provide.dir_op(call) {

@@ -139,7 +139,6 @@ pub fn visit_range_rows[Event: inert + shareable + send, E](
     } else if let Some(take tiered_cursor) = tx_tiered_rows(tx, id, start, end, true)? {
         let mut cursor = take tiered_cursor
         let mut outcome: Result[bool, E] = Ok(true)
-        // Unbounded: walks a cursor until its rows run out.
         while let Some(
             (take key, raw),
         ) = read.next_tiered_in(

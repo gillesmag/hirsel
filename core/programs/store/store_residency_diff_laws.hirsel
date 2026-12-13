@@ -106,7 +106,6 @@ fn residency_pages(
     let mut low = failure_result_from_rep(catalog.prefix(t.id))?
     let hi = failure_result_from_rep(catalog.prefix(t.id + 1u32))?
     let mut all: List[Change] = list.new()
-    // Unbounded: ends at a break when the law has walked every row or step.
     loop forever {
         let ChangePage(
             changes: take rows,

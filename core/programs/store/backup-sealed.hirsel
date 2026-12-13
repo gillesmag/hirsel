@@ -1098,12 +1098,8 @@ fn stage_writer_write(
     stage_writer_flush_empty(staging, mut w)
 }
 
-// Full restore staging (§15.3 "Staging"):
-// 1. Delete whatever `staging` holds.
-// 2. V1-V5 for EVERY object before opening one (using no key during V1-V4, and
-//    no ledger charge before V5 succeeds on every object).
-// 3. Open object 0 (table) then objects 1..objects in order, writing files to
-//    `staging` and syncing each file and `staging`.
+// V1-V5 run on every object before opening one, using no key during V1-V4 and
+// taking no ledger charge until V5 succeeds on all objects (§15.3).
 pub fn backup_stage_capture(
     source: Dir,
     grant: BackupOpen,

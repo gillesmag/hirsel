@@ -108,7 +108,6 @@ pub fn catch_up_indexes(
         false,
         None,
     ))?
-    // Unbounded: walks a cursor until its rows run out.
     while let Some((take key, raw)) = deploy_result(catalog.next_page_range(mut records))? forever {
         let record = deploy_result(indexes.decode_catalog(raw))?
         if !ships(ranges, record.id) {

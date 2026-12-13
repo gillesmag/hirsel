@@ -5,7 +5,6 @@ fn page_row_count(tree: pages.PageTree) -> u64 {
     }
     let mut rows = 0u64
     let mut cursor = page_layout.cursor_open(tree.root, None, true, false)
-    // Unbounded: walks a cursor until its rows run out.
     while let Some(item) = page_layout.cursor_next(mut cursor) forever {
         let count_in_collection: u64 = list.word_le(item.value, 36)
         rows = int.saturating_add(rows, count_in_collection)

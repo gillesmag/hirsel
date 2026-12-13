@@ -1150,7 +1150,6 @@ fn undeclared_collections(d: Declare) -> Result[List[(String, u32)], Error] {
             d.plan.schema.roots.catalog,
             tag,
         ))?
-        // Unbounded: walks a cursor until its rows run out.
         while let Some(
             (take key, take raw),
         ) = failure_result_from_rep(catalog.next_bytes(mut cursor))? forever {

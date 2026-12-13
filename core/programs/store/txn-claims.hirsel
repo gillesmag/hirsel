@@ -246,7 +246,6 @@ fn reclaim_claim_scope(
     let width = list.len(prefix_bytes)
     let leading: Bytes = list.new()
     let mut indexed: Bytes = list.new()
-    // Unbounded: retries a reclaim that a lost race does not count.
     while reclaimed < 2 forever {
         list.clear(mut indexed)
         let Some(_) = page_layout.cursor_next_key(mut cursor, mut indexed, leading) else {

@@ -178,7 +178,6 @@ fn scrub_index_frame(
         return Error(format.disk_fault(reading.path, at, Order))
     }
     let mut cursor = take initial
-    // Unbounded: walks a cursor until its rows run out.
     while let Some(take row) = next_pack_index(reading.path, at, payload, mut cursor)? forever {
         if row.kind != row_kind {
             return Error(format.disk_fault(reading.path, at, Malformed))
@@ -209,7 +208,6 @@ pub fn scrub_pack_pointers(
         Included((seq, 0u64)),
         Included((seq, 18446744073709551615u64)),
     )
-    // Unbounded: walks a cursor until its rows run out.
     while let Some(((_, stamp), _)) = std.omap.next(mut members) forever {
         let location = option.unwrap(disk_index_get(known.frames, stamp))
         types.capacity(list.try_reserve(mut expected, 1))?

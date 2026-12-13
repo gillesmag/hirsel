@@ -432,7 +432,6 @@ pub fn handle_visit_rows[E](
     let backing = view handle.state.backing
     let mut cursor = take opened
     let step_leaf = handle.ops.cursor_step_leaf
-    // Unbounded: each iteration consumes one leaf.
     while let Some((page_idx, first, stop)) = step_leaf(handle.state, mut cursor) forever {
         let rev = cursor.reverse
         let entry = view backing.pages[int.widen(page_idx)]

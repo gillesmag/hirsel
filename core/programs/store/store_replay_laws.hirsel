@@ -13,7 +13,6 @@ fn replay_law_same_rows(
     } else {
         0u64
     }
-    // Unbounded: walks a cursor until its rows run out.
     while let Some(row) = page_layout.cursor_next(mut source) forever {
         let Some(other) = page_layout.cursor_next(mut replayed) else {
             return false

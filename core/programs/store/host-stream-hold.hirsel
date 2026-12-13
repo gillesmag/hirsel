@@ -534,7 +534,6 @@ fn hold_resolve(mut guard: HoldGuard, take attempted: HoldIssue, deadline: u64) 
         Unknown(take problem) => take problem,
         other => return take other,
     }
-    // Unbounded: retries until its deadline passes.
     while s3.deadline_after_ms(guard.client, 0) < deadline forever {
         let observed = hold_reconcile(mut guard, deadline)
         if let Unknown(_) = observed {

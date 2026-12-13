@@ -48,7 +48,6 @@ fn snapshot_catalog(
         false,
         None,
     ))?
-    // Unbounded: walks a cursor until its rows run out.
     while let Some(
         (take key, raw),
     ) = failure_result_from_rep(catalog.next_page_range(mut rows))? forever {

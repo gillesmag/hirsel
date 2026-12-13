@@ -113,7 +113,6 @@ fn resolved_changes(
 ) -> Result[ChangeOutput, Error] waits {
     let mut out = change_output(limits)
     let mut low = take lo
-    // Unbounded: reads changes part by part until the span is done.
     loop forever {
         let part = disk_allocation(
             scoped fn() -> Result[ChangeOutput, Error] {
@@ -234,7 +233,6 @@ fn tiered_span_changes(
         done: !diff.after,
         visited: 0,
     )
-    // Unbounded: runs until an exit inside the body.
     loop forever {
         tiered_diff_fill(ReaderPages(view r), a, diff.id, mut left, high)?
         tiered_diff_fill(ReaderPages(view r), b, diff.id, mut right, high)?
@@ -489,7 +487,6 @@ fn tiered_diff_batch(
     high: Bytes,
     mut limit: u64,
 ) -> Result[List[(Bytes, Arc[Bytes])], Error] waits {
-    // Unbounded: runs until an exit inside the body.
     loop forever {
         let read = snapshot_collection_rows(via, s, id, low, high, limit)
         match take read {
@@ -603,7 +600,6 @@ fn snapshot_collection_rows(
                     ) = option.unwrap(page_layout.collection_slot(tree.root, key))
                     let mut rows: List[(Bytes, Arc[Bytes])] = list.new()
                     let mut start = failure_result_from_rep(types.copied(low))?
-                    // Unbounded: runs until its data-dependent condition fails.
                     while list.len(rows) < limit forever {
                         let Some(
                             (take row_key, take value),
@@ -635,7 +631,6 @@ fn snapshot_collection_rows(
                 Included(failure_result_from_rep(types.copied(low))?),
                 high,
             )?
-            // Unbounded: runs until its data-dependent condition fails.
             while list.len(rows) < limit forever {
                 let Some(
                     (take row_key, take value),

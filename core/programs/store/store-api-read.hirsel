@@ -369,7 +369,6 @@ pub fn next_span_change(r: Reader, mut rows: SpanRows) -> Result[Option[Change],
     if r.app && !rows.app {
         return Error(Foreign)
     }
-    // Unbounded: each pass reads one part of the span until a row or the last part's end.
     loop forever {
         if rows.done {
             return Ok(None)
@@ -449,7 +448,6 @@ fn span_part(r: Reader, s: Snapshot, lo: Bytes, hi: Bytes) -> Result[List[Change
             false,
             Some(failure_result_from_rep(types.copied(hi))?),
         ))?
-        // Unbounded: walks a cursor until its rows run out.
         while let Some(
             (take key, take value),
         ) = failure_result_from_rep(capture.handle_next_range(shared, mut cursor))? forever {
@@ -463,7 +461,6 @@ fn span_part(r: Reader, s: Snapshot, lo: Bytes, hi: Bytes) -> Result[List[Change
         Included(failure_result_from_rep(types.copied(lo))?),
         hi,
     )?
-    // Unbounded: walks a cursor until its rows run out.
     while let Some(
         (take key, take value),
     ) = failure_result_from_rep(catalog.next_bytes(mut cursor))? forever {

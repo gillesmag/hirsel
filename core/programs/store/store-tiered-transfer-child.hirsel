@@ -22,7 +22,6 @@ fn tiered_range_inventory_direct(
     let mut row_total = 0u64
     let mut checksum = std.check.start()
     let mut limit = SPAN_BATCH
-    // Unbounded: runs until an exit inside the body.
     loop forever {
         let rows = snapshot_tiered_span_batch_direct(
             d,
@@ -63,7 +62,6 @@ fn write_tiered_prepared_rows_direct(
     let high = deploy_result(failure_result_from_rep(catalog.prefix(collection_id + 1u32)))?
     let mut previous: Option[Bytes] = None
     let mut limit = SPAN_BATCH
-    // Unbounded: runs until an exit inside the body.
     loop forever {
         let rows = deploy_result(snapshot_tiered_span_batch_direct(
             d,
@@ -184,7 +182,6 @@ fn catch_up_span_changes(
         done: !diff.after,
         visited: 0,
     )
-    // Unbounded: runs until an exit inside the body.
     loop forever {
         tiered_diff_fill(DirectPages(d, id, writer_pin_bytes), before, diff.id, mut left, high)?
         tiered_diff_fill(DirectPages(d, id, writer_pin_bytes), after, diff.id, mut right, high)?
@@ -272,7 +269,6 @@ fn apply_one_tiered_round_op(
         Some(take raw) => ReplayPut(arc.new(take raw)),
         None => ReplayAbsent,
     }
-    // Unbounded: reruns the apply after pinning each missed page.
     loop forever {
         let attempt = pager.tiered_attempt(pager.pin_partition(db.pager), 0)
         let apply_res = disk_allocation(
@@ -836,7 +832,6 @@ fn run_deferred_index_builds_roots(
         let low = failure_result_from_rep(catalog.prefix(record.owner))?
         let high = failure_result_from_rep(catalog.prefix(record.owner + 1u32))?
         let mut previous: Option[Bytes] = None
-        // Unbounded: reads a collection in INDEX_CHUNK rows until done.
         loop forever {
             let mut batch: List[(Bytes, Bytes)] = list.new()
             if source_tiered {

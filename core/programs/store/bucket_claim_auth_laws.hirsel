@@ -280,7 +280,6 @@ fn race_b_local_restart_run(
     let pair_b = claim_of(b)?
     bucket_law_commit(mut b, 2)?
     claim_law_marker(s, tasks, 91, string.from("race-b-before-retries"))?
-    // 1. Deposed A's §14.5 local restart retry carries Continue(pair_a) -> Superseded(pair_b).
     let mut opts_retry = bucket_order_options(false)
     opts_retry
         .claim_auth = Some(ClaimAuth(
@@ -310,7 +309,6 @@ fn race_b_local_restart_run(
         },
         Error(Refusal(error: take other, ..)) => return Error(take other),
     }
-    // 2. Non-genesis open with claim_auth: None -> Missing("claim_auth").
     let mut opts_none = bucket_order_options(false)
     opts_none.claim_auth = None
     match open_authority_funded(
@@ -325,7 +323,6 @@ fn race_b_local_restart_run(
             "race (b): non-genesis open without ClaimAuth was not refused Missing(claim_auth)",
         ),
     }
-    // 3. Permit or Continue with expect: None -> Missing("claim_auth").
     let mut opts_bad_permit = bucket_order_options(false)
     opts_bad_permit
         .claim_auth = Some(ClaimAuth(
@@ -586,7 +583,6 @@ fn bucket_claim_auth_attempt_as_holder_negative(
 ) -> Result[(), Error] waits {
     let att = claim_law_attempt(0x60)
     let att_as_holder = StoreId(hi: format.read_le(att, 0, 8), lo: format.read_le(att, 8, 8))
-    // 1. Negative case: both physical opens reuse `attempt` as `holder` -> TWO winners (red!).
     let bad_winners = two_claimants_same_attempt(
         c,
         r,
@@ -599,7 +595,6 @@ fn bucket_claim_auth_attempt_as_holder_negative(
     if bad_winners != 2 {
         fail("negative test: reusing attempt as holder did not trigger two writers")
     }
-    // 2. Positive case: each physical open draws a fresh random holder -> AT MOST ONE winner (green!).
     let h1 = failure_result_from_rep(types.capacity(types.disk_identity(r)))?
     let h2 = failure_result_from_rep(types.capacity(types.disk_identity(r)))?
     let good_winners = two_claimants_same_attempt(
@@ -861,7 +856,6 @@ fn origin_and_head_view_run(
     let pair_a = claim_of(a)?
     // A crashes, so no idle poll shares the settlement windows below.
     let _ = take a
-    // 1. Before B writes H -> 1-GET HeadView settles as HeadOpen.
     let att_b = claim_law_attempt(0x70)
     claim_law_marker(s, tasks, 50, string.from("hv-open-start"))?
     let mut hv_client1 = bucket_law_client_with(s, tasks, "s3.test", 51, true)?
@@ -975,7 +969,6 @@ fn origin_and_head_view_run(
     if v_loser != HeadDead(clone(pair_b3)) {
         fail("settle_permit did not classify unrelated attempt as HeadDead(pair_b3)")
     }
-    // 4. C wins a new Permit(pair_b3, att_c) at epoch 5 -> B's old Permit settles HeadDead(pair_c)!
     let att_c = claim_law_attempt(0x72)
     let mut opts_c = bucket_order_options(false)
     opts_c
@@ -1105,7 +1098,6 @@ fn origin_o4_malformed_checks() -> Result[(), Error] {
     let mut raw: Bytes = list.with_capacity(history.HISTORY_HEAD_ROOM)
     let att: Inline[u8, 16] = [1; 16]
     let store_key = store_key_to_rep(id)
-    // 1. Epoch 2 missing ORIGIN -> Malformed.
     let e2_no_orig = history.HistoryHead(
         authority_kind: 1,
         store: store_key,
@@ -1122,7 +1114,6 @@ fn origin_o4_malformed_checks() -> Result[(), Error] {
         Error(Corrupt(Fault(why: Malformed, ..))) => (),
         _ => fail("O4: epoch 2 head without ORIGIN was accepted"),
     }
-    // 2. Epoch 1 with ORIGIN -> Malformed.
     let e1_with_orig = history.HistoryHead(
         authority_kind: 1,
         store: store_key,
@@ -1139,7 +1130,6 @@ fn origin_o4_malformed_checks() -> Result[(), Error] {
         Error(Corrupt(Fault(why: Malformed, ..))) => (),
         _ => fail("O4: epoch 1 head with ORIGIN was accepted"),
     }
-    // 3. ORIGIN.epoch != HEAD.epoch -> Malformed.
     let bad_epoch = history.HistoryHead(
         authority_kind: 1,
         store: store_key,
@@ -1156,7 +1146,6 @@ fn origin_o4_malformed_checks() -> Result[(), Error] {
         Error(Corrupt(Fault(why: Malformed, ..))) => (),
         _ => fail("O4: mismatched ORIGIN.epoch was accepted"),
     }
-    // 4. Permit with permit_epoch != epoch -> Malformed (resealed raw ORIGIN frame).
     let good_e3 = history.HistoryHead(
         authority_kind: 1,
         store: store_key,
@@ -1177,7 +1166,6 @@ fn origin_o4_malformed_checks() -> Result[(), Error] {
         Error(Corrupt(Fault(why: Malformed, ..))) => (),
         _ => fail("O4: Permit with mismatched permit_epoch was accepted"),
     }
-    // 5. Continue with permit_epoch == 0 and non-zero permit_attempt -> Malformed.
     let good_cont = history.HistoryHead(
         authority_kind: 1,
         store: store_key,
@@ -1198,7 +1186,6 @@ fn origin_o4_malformed_checks() -> Result[(), Error] {
         Error(Corrupt(Fault(why: Malformed, ..))) => (),
         _ => fail("O4: Continue with zero permit_epoch and non-zero permit_attempt was accepted"),
     }
-    // 6. Valid Continue from genesis (permit_epoch=0, permit_attempt=zeros) -> accepted!
     let _ = failure_result_from_rep(history.history_decode_head(raw))?
     // 7. The same head under the pre-ORIGIN format word 10 and under the
     // last format 23, its HEADER resealed so only the format differs,

@@ -41,14 +41,12 @@ fn stream_workspace_empty_pool_head(take job: EmptyPoolHead) -> Result[(), Error
     attach_workspace(mut db, take asks)?
     let epoch = claim_of(db)?.epoch
     let _ = channel.send(ready, (db.store, epoch))
-    // Step 1: commit on the attached Place while the workspace pool is empty.
     let _ = channel.receive(go)
     let commit_outcome = match stream_unhold_commit_ticket(mut db, 1) {
         Ok(ticket) => durable(mut db, ticket),
         Error(take problem) => Error(take problem),
     }
     let _ = channel.send(done, take commit_outcome)
-    // Step 2: stay attached while the service requests a settle, then close.
     let _ = channel.receive(go)
     let _ = close(take db)
     Ok(())
@@ -156,13 +154,11 @@ fn stream_workspace_empty_pool_run(
             fail("S6 DST: empty workspace pool refusal reported wrong capacity")
         }
         stream_service_marker(s, tasks, string.from("empty-claim-end"))?
-        // 2. While the workspace pool is empty, a commit on the attached Place is acked.
         let _ = channel.send(go_to, true)
         let Ok(take commit_result) = channel.receive(done_from) else {
             fail("S6 DST: attached head did not report commit outcome")
         }
         commit_result?
-        // 3. While the workspace pool is empty, a service-requested settle completes.
         stream_unhold_raw_hold(s, tasks, 290, store_id, epoch_a, StoreId(hi: 92, lo: 1))?
         result.unwrap(s3.sim.requested(s.endpoint, "PUT", reg, 4))
         std.clock.sleep_ns(s.time, (UNHOLD_IDLE_MS + UNHOLD_OP_MS) * 1000000)

@@ -27,7 +27,6 @@ pub fn history_witness(
     mut observed: Bytes,
     deadline: u64,
 ) -> Result[HistoryWitness, types.Failure] waits {
-    // Unbounded: retries until its deadline passes.
     while s3.deadline_after_ms(client, 0) < deadline forever {
         let _ = history_fetch_serving_head(mut client, mut observed, deadline)?
         if let Some((pair, _)) = claim {
@@ -214,7 +213,6 @@ pub fn read_retained_checkpoints(
     observed: pages.BucketObservations,
     due: u64,
 ) -> Result[Arc[pages.RetainedCheckpoints], types.Failure] waits {
-    // Unbounded: retries until its deadline passes.
     while s3.opener_deadline_ms(opener, 0) < due forever {
         let bytes_in = witness_bytes(opener, "head", HISTORY_HEAD_ROOM, due)?
         let head = retained_head(owner, observed, bytes_in)?
@@ -240,7 +238,6 @@ pub fn place_mount_base_retained(
     base: pages.HistoryRef,
 ) -> Result[bool, types.Failure] waits {
     let due = s3.opener_deadline_ms(opener, op_ms)
-    // Unbounded: retries until its deadline passes while head moves.
     while s3.opener_deadline_ms(opener, 0) < due forever {
         let bytes_in = witness_bytes(opener, "head", HISTORY_HEAD_ROOM, due)?
         if list.len(bytes_in) >= 74

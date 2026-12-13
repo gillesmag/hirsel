@@ -90,7 +90,6 @@ fn snapshot_tiered_span_batch_direct(
         },
     )?
     let empty_hint: Bytes = list.new()
-    // Unbounded: runs until an exit inside the body.
     loop forever {
         let grant = disk_allocation(
             scoped fn() -> Result[Arc[pager.TieredReaderGrant], Error] {
@@ -127,7 +126,6 @@ fn snapshot_tiered_span_batch_direct(
             ) -> Result[List[(Bytes, Arc[Bytes])], Error] {
                 let mut out: List[(Bytes, Arc[Bytes])] = list.new()
                 let mut start = failure_result_from_rep(types.copied(beginning))?
-                // Unbounded: runs until its data-dependent condition fails.
                 while list.len(out) < wanted forever {
                     let Some(
                         (take key, take value),
@@ -232,7 +230,6 @@ fn snapshot_tiered_span(
         ) -> Result[List[Change], Error] {
             let mut out: List[Change] = list.new()
             let mut start = failure_result_from_rep(types.copied(low))?
-            // Unbounded: walks a cursor until its rows run out.
             while let Some(
                 (take key, take value),
             ) = failure_result_from_rep(pager.tiered_span_row(

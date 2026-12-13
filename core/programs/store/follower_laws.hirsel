@@ -847,7 +847,6 @@ fn follower_check_room(take job: FollowerRetainedBytesJob) waits {
     let first: Bytes = list.with_capacity(288)
     let second: Bytes = list.with_capacity(160)
     result.unwrap(channel.send(job.keep, (arc.new(take first), arc.new(take second))))
-    // Unbounded: serves until its channel closes.
     while let Ok(expected) = channel.receive(job.check_room) forever {
         let Error(refused) = (bound bytes 8193 {}) else {
             fail("L85: the worker exceeded its limit")

@@ -633,7 +633,6 @@ pub fn slot_end_lease(mut link: SlotLink, admit: bool) -> Result[bool, types.Fai
     }
     link.answer_client = Some(take back)
     if let Some(answers) = view link.answers {
-        // Unbounded: drops the answers the service queued for the lease.
         loop forever {
             match conn.try_receive(answers) {
                 Ok(_) => (),
@@ -666,7 +665,6 @@ fn slot_sender(link: SlotLink) -> SlotSender {
 fn slot_sender_write(s: SlotSender, raw: Bytes, sequence: u64) -> Result[(), types.Failure] waits {
     let total = list.len(raw)
     let mut at = 0u64
-    // Unbounded: sends one frame in slot-sized chunks.
     loop forever {
         let end = order.min(at + s.chunk, total)
         let mut piece = manifest.disk_allocation(
@@ -737,7 +735,6 @@ fn slot_pump_groups(
     sender: SlotSender,
     groups: Receiver[List[(Bytes, u64)]],
 ) -> Result[(), types.Failure] waits {
-    // Unbounded: writes groups until the worker drops its end.
     loop forever {
         let group = match channel.receive(groups) {
             Ok(take taken) => take taken,
@@ -820,7 +817,6 @@ pub fn slot_wait(mut link: SlotLink, sequence: u64) -> Result[(), types.Failure]
     let Some(answers) = view link.answers else {
         return Error(format.disk_fault("slot", 0, Malformed))
     }
-    // Unbounded: waits for the slot's acknowledgement.
     loop forever {
         match conn.receive(answers) {
             Ok(SlotAcked(through, batch_seq)) => {

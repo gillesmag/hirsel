@@ -58,7 +58,6 @@ fn stream_slot_poll_head(mut s: StreamService, slot: u64) -> Result[bool, types.
 // Adopts any newly registered `Reader[Option[SlotReport]]` for `slot` and reads
 // its latest published head if newer. False once the service latched.
 fn stream_slot_heads(mut s: StreamService, slot: u64) -> Result[bool, types.Failure] waits {
-    // Unbounded: drains any pending reader registration from the Place.
     loop forever {
         let received = match s.slots[slot].head_readers {
             Some(readers) => conn.try_receive(readers),
@@ -86,7 +85,6 @@ fn stream_slot_heads(mut s: StreamService, slot: u64) -> Result[bool, types.Fail
 // Place published before a step is handled before it. Lanes its Place has let
 // go are dropped once empty and closed. False once the service latched.
 fn stream_slot_reports(mut s: StreamService, slot: u64) -> Result[bool, types.Failure] waits {
-    // Unbounded: drains the slot's lanes, which its Place may still add to.
     loop forever {
         if !stream_slot_heads(mut s, slot)? {
             return Ok(false)

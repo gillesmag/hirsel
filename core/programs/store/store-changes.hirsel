@@ -73,7 +73,6 @@ pub fn page_change_rows[C, T](
     high: Option[Bytes],
 ) -> Result[bool, types.Failure] {
     let mut key: Bytes = list.new()
-    // Unbounded: runs until an exit inside the body.
     loop forever {
         list.clear(mut key)
         let Some(comparison) = page_walk.diff_position(mut left, mut right, mut key, high) else {
@@ -312,7 +311,6 @@ pub fn walk_page_changes[C, T](
     }
     let mut right = start_diff(Some(view after.root), low_id)
     let mut key: Bytes = list.new()
-    // Unbounded: runs until an exit inside the body.
     loop forever {
         list.clear(mut key)
         let Some(comparison) = page_walk.diff_position(mut left, mut right, mut key, high) else {
@@ -457,7 +455,6 @@ pub fn catch_up_compare_collections[C, T](
     let mut left = start_diff(Some(view before.root), None)
     let mut right = start_diff(Some(view after.root), None)
     let mut key: Bytes = list.new()
-    // Unbounded: runs until an exit inside the body.
     loop forever {
         list.clear(mut key)
         let Some(comparison) = page_walk.diff_position(mut left, mut right, mut key, None) else {
@@ -508,7 +505,6 @@ fn defer_replay_overlays(
         return Ok(())
     }
     let mut cursor = std.omap.range(overlays.collections, Unbounded, Unbounded)
-    // Unbounded: walks a cursor until its rows run out.
     while let Some((id, _)) = std.omap.next(mut cursor) forever {
         if list_contains_u32(skip_ids, id) {
             continue

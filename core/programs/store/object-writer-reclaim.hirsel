@@ -322,7 +322,6 @@ fn history_abort_reclaimed_uploads(
     deadline: u64,
 ) -> Result[(), types.Failure] waits {
     let mut after: Option[s3.UploadCursor] = None
-    // Unbounded: pending-upload pages until the bucket reports no more.
     loop forever {
         let mut uploads: List[s3.PendingUpload] = list.new()
         let page = match list_reclaim_uploads(mut lane, after, mut uploads, deadline) {
@@ -409,7 +408,6 @@ fn history_reclaim_prefix(
     deadline: u64,
 ) -> Result[(), types.Failure] waits {
     let mut after = take start
-    // Unbounded: object listing pages until the bucket reports no more.
     loop forever {
         list.clear(mut members)
         let page = s3.list(mut lane.client, mut members, lead, after, s3.LIST_PAGE_MAX, deadline)
@@ -457,7 +455,6 @@ fn add_lease_names(
         match item {
             ReadPacks(packs) => {
                 let mut cursor = std.omap.range(packs, Unbounded, Unbounded)
-                // Unbounded: walks a cursor until its rows run out.
                 while let Some((_, pack)) = std.omap.next(mut cursor) forever {
                     if let Some(ref) = pack.object {
                         live_reclaim_name(mut names, "p-", pages.pack_history_ref(ref))?

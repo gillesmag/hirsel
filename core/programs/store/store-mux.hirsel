@@ -114,7 +114,6 @@ pub fn poll_parked(mut db: Db) -> Result[List[u64], Error] {
 // `park_notices`, so synchronous `run` / `run_on` / `run_with_reply` settle
 // through the same queue even after a caller has taken `park_notices`.
 fn wait_for_parked_id(mut db: Db, id: u64) -> Result[(), Error] waits {
-    // Unbounded: waits until this queued call's demand completes or fails.
     loop forever {
         let ready = poll_parked(mut db)?
         if list.contains(ready, id) {
@@ -638,7 +637,6 @@ fn drive_served(
     let mut call = take carry
     let mut available = grant
     let mut revoked = false
-    // Unbounded: reruns the call after pinning each missed page.
     loop forever {
         let mut ci = call_info(
             db.store,

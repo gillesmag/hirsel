@@ -125,7 +125,6 @@ pub fn validate_lineage_forks(
             return Error(format.disk_fault(file, manifest.lineage.offset, Malformed))
         }
         let mut current: u32 = child
-        // Unbounded: follows fork parents to the root lineage.
         while let Some(fork_row) = map.get(forks, current) forever {
             match map.get(seen, current) {
                 Some(true) => break,
@@ -185,7 +184,6 @@ pub fn prune_lineage_forks(
             list.push(mut pending, child)
         }
     }
-    // Unbounded: works a queue that each pass may refill.
     while let Some(child) = list.pop(mut pending) forever {
         let row = option.unwrap(map.remove(mut forks, child))
         let left = map.update(

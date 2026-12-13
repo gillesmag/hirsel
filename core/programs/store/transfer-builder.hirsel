@@ -235,7 +235,6 @@ pub fn stream_push_node(
     lvl_idx: u64,
     take node: StreamNode,
 ) -> Result[(), types.Failure] {
-    // Unbounded: adds levels until the tree reaches the level.
     while list.len(builder.levels) <= lvl_idx forever {
         list.push(mut builder.levels, list.new())
     }

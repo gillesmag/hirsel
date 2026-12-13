@@ -90,7 +90,6 @@ fn residency_check_published(
         Unbounded,
         Unbounded,
     )
-    // Unbounded: walks a cursor until its rows run out.
     while let Some((seq, listed)) = std.omap.next(mut inventory) forever {
         if let Some(_) = map.get(walk.live, seq) {
             if listed.class < 3 {
@@ -494,7 +493,6 @@ fn log_range_matches(
     }
     let mut rows = log_range(tx, events, lo, hi)?
     let mut seq = low
-    // Unbounded: walks a cursor until its rows run out.
     while let Some((observed, value)) = next_in(tx, mut rows)? forever {
         if seq >= high || observed != seq || value != log_entry(seq) {
             return Ok(1)

@@ -470,7 +470,6 @@ type SplitProxyArg: send {
 
 fn split_deadline_proxy(take arg: SplitProxyArg) waits {
     let SplitProxyArg(inbox: take inbox, store, opened, grant_bytes) = take arg
-    // Unbounded: serves until inbox closes.
     loop forever {
         let Ok((take message, _)) = channel.receive(inbox) else {
             return ()

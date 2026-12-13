@@ -106,7 +106,6 @@ pub fn write_prepared(
             )))?
             let mut row_total = 0u64
             let mut checksum = std.check.start()
-            // Unbounded: walks a cursor until its rows run out.
             while let Some(
                 (key, value),
             ) = deploy_result(failure_result_from_rep(catalog.next_bytes(mut cursor)))? forever {
@@ -219,7 +218,6 @@ pub fn write_prepared(
                 built_roots.collections,
                 desc.id,
             )))?
-            // Unbounded: walks a cursor until its rows run out.
             while let Some(
                 (take key, value),
             ) = deploy_result(failure_result_from_rep(catalog.next_bytes(mut rows)))? forever {

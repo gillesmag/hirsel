@@ -298,7 +298,6 @@ fn test_h1_inline_park_zero_hol_and_cumulative_steps(
     let worker = attach_tiered_pager(mut db, take link)
     let handles = (copy_env(rows), copy_env(marks))
 
-    // 1. Start a Cold inline write while S3 GET is HELD: it must park immediately.
     let total_steps = 1048576u64
     let discarded_before = accounts(db).rerun_steps
     let RunParked(
@@ -323,7 +322,6 @@ fn test_h1_inline_park_zero_hol_and_cumulative_steps(
     ) = resume_run(mut db, take parked_cold, copy_env(handles), h1_inline_cold_write_body)? else {
         fail("H1 HOL: unready parked inline run must stay parked")
     }
-    // 2. While the Cold S3 GET is STILL HELD, unrelated Hot writes commit with zero HOL!
     let Committed(
         _,
     ) = run(
@@ -351,7 +349,6 @@ fn test_h1_inline_park_zero_hol_and_cumulative_steps(
         fail("H1 HOL: Hot run_with_reply must commit while Cold inline write is parked")
     }
     let moved = version(snapshot(db))
-    // 3. Release the S3 Hold so the parked inline write can finish at the moved head.
     let (
         take released,
         _,
@@ -374,7 +371,6 @@ fn test_h1_inline_park_zero_hol_and_cumulative_steps(
         fail("H1 HOL: both Hot writes and resumed Cold write must be visible")
     }
 
-    // 4. Cumulative step grant across parking and a concurrent writer (matches e649f880).
     let tight = 55000u64
     let RunParked(
         take tight_parked,
@@ -422,7 +418,6 @@ fn h1_variants_parity(
 ) -> Result[(), Error] waits {
     let rows = copy_env(handles.0)
     let marks = copy_env(handles.1)
-    // 1. `run_on_parkable` on a forked branch `b` stays insulated from Hot commits on main.
     let base_snap = snapshot(db)
     let (branch_b, _) = fork(mut db, "feature", base_snap)?
     let RunParked(
@@ -493,7 +488,6 @@ fn h1_variants_parity(
     }
     drop(take branch_reader)
 
-    // 2. Deleting a branch while a `run_on` is parked on it fails cleanly with Missing("branch").
     let gone_snap = snapshot(db)
     let (branch_gone, _) = fork(mut db, "ephemeral", gone_snap)?
     let RunParked(
@@ -526,7 +520,6 @@ fn h1_variants_parity(
         _ => fail("H1 deleted branch: resume must report Missing(branch)"),
     }
 
-    // 3. `run_with_reply_parkable` + `resume_run_with_reply` (keep_reply = true & false).
     let keep_true = fn(code: u32) -> bool {
         code == 77u32
     }
@@ -581,7 +574,6 @@ fn h1_variants_parity(
         fail("H1 reply: aborted run_with_reply must roll back its staged write")
     }
 
-    // 4. `run_draft_parkable` / `run_draft_scoped_parkable` / `cancel_parked_run`.
     let RunParked(
         take parked_draft,
     ) = run_draft_scoped_parkable(

@@ -25,7 +25,6 @@ fn select_directory_prefix(
         uncovered: 0,
         frames: 0,
     )
-    // Unbounded: walks segment files until the last.
     loop forever {
         let path = failure_result_from_rep(manifest.journal_path(seq, ""))?
         let mut file = match host.open(d, path, Read) {

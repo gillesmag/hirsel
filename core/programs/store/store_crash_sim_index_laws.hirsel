@@ -442,7 +442,6 @@ fn csim_posting_model(model: Map[u64, Bytes]) -> List[(u64, u64)] {
 fn csim_posting_pairs(tx: Tx, p: Postings[u64, u64]) -> Result[List[(u64, u64)], Error] {
     let mut walk = posting_entries(tx, p, Unbounded, Unbounded)?
     let mut pairs: List[(u64, u64)] = list.new()
-    // Unbounded: walks the posting cursor until it ends.
     while let Some(pair) = next_posting(mut walk)? forever {
         list.push(mut pairs, pair)
     }
@@ -632,7 +631,6 @@ fn csim_posting_scenario(tasks: Tasks) -> Result[(), String] waits {
         }
         let _ = sim_disk_unmount(take rot_root, take rot_server)
         let mut ev = csim_evidence(1)
-        // Unbounded: drains the receipts the stopped server queued.
         while let Ok(take receipt) = channel.try_receive(rx) forever {
             if let Rotted = receipt.outcome {
                 rotted += 1

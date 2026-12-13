@@ -15,7 +15,6 @@ pub fn history_check_empty(
             Ok(list.with_capacity(int.widen(s3.LIST_PAGE_MAX)))
         },
     )?
-    // Unbounded: object listing pages until the bucket reports no more.
     loop forever {
         list.clear(mut listed_entries)
         let page = match s3.list(

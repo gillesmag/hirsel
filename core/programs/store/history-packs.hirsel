@@ -938,7 +938,6 @@ pub fn history_resolve_pack(
     mut graph: manifest.PageGraph,
     admit: scoped fn(u64) -> Result[(), types.Failure],
 ) -> Result[(), types.Failure] {
-    // Unbounded: works a queue that each pass may refill.
     while let Some(take needs) = map.remove(mut pending, seq) forever {
         for wanted in needs {
             match wanted {

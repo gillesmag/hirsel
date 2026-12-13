@@ -451,7 +451,6 @@ fn stream_gc_rebuild(
     op_ms: u64,
 ) -> Result[(), types.Failure] waits {
     let mut rebuild = stream_gc_rebuild_new(lane.reg, old_inc, term)
-    // Unbounded: every step that is followed by another resolved one more object or probe seq.
     loop forever {
         let resumable = stream_gc_rebuild_advance(
             mut gc,
@@ -579,7 +578,6 @@ fn stream_gc_rebuild_step(
     }
     let mut buffers = stream_tail_buffers()?
     let mut name = string.with_capacity(48)
-    // Unbounded: walks batch keys from the cursor up to the old term.
     while rebuild.scan_inc <= rebuild.old_inc forever {
         // A checkpoint covers frame locations, including those for released Places.
         // Skip their INDEX rows but still locate every retained incarnation's TERM.

@@ -381,7 +381,6 @@ fn capture_lookup(
 ) -> Result[Option[Bytes], types.Failure] waits {
     let mut ptr = root
     let mut expected: Option[u8] = None
-    // Unbounded: follows page pointers down to a leaf.
     while ptr.stamp != 0 forever {
         let path = manifest.paged_pack_path(ptr.pack)?
         let image = capture_page(mut packs, ptr, domain, 0, expected)?

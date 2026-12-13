@@ -1001,7 +1001,6 @@ fn stream_reissue_settle(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result
         object_sender(disk_state(place)),
     ))?
     let stalled = stream_unhold_commit_ticket(mut place, 2)?
-    // Unbounded: fills the journal channel until it is full.
     while let Ok(()) = channel.try_send(object_sender(disk_state(place)), Barrier) forever {}
     stream_unhold_raw_hold(s, tasks, 240, place.store, epoch, StoreId(hi: 3134, lo: 1))?
     // Keep the journal paused past both the first rule-(a) request and the

@@ -330,7 +330,6 @@ pub fn law_reads_ranges(c: Clock) -> bool waits {
             }
             let mut rows = range(tx, sh, Excluded(1), Included(3))?
             let mut sum: u64 = 0
-            // Unbounded: walks a cursor until its rows run out.
             while let Some((_, val)) = next_in(tx, mut rows)? forever {
                 sum += val
             }
@@ -1061,7 +1060,6 @@ fn typed_value(s: Snapshot, t: Table[u64, u64], k: u64) -> u64 waits {
 fn layered_reads(tx: Tx, sh: Table[u64, String], big: String) -> Result[bool, Error] {
     let mut rows = range(tx, sh, Included(1), Included(200))?
     let mut seen = 0u64
-    // Unbounded: walks a cursor until its rows run out.
     while let Some(_) = next_in(tx, mut rows)? forever {
         seen += 1
     }
@@ -1140,7 +1138,6 @@ pub fn law_callback_shares_staged(c: Clock) -> bool waits {
                 1000,
                 scoped fn(mut w: Tx) -> Result[(), Error] {
                     put(mut w, call_env.0, 4, "four")?
-                    // Unbounded: runs until the step bound stops it.
                     loop forever {}
                 },
             )
@@ -1265,7 +1262,6 @@ fn check_retention_boundary(c: Clock, retained: bool) -> bool waits {
     }
     let mut low = 0u64
     let mut high = 1u64
-    // Unbounded: checkpoints until the probe holds.
     while !retention_returned(mut db, t, high) forever {
         if high > 9223372036854775807 {
             fail("retention body never returned")
@@ -1320,7 +1316,6 @@ fn test_inline_value_max(c: Clock) -> Result[(), Error] waits {
     }
     // The raw width whose `Bytes` encoding is exactly INLINE_VALUE_MAX bytes.
     let mut inline_width = INLINE_VALUE_MAX
-    // Unbounded: the length prefix is a few bytes, so a few steps reach the width.
     while encoded_width(inline_width)? > INLINE_VALUE_MAX forever {
         inline_width -= 1
     }

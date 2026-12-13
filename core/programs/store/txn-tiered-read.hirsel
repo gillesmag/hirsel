@@ -421,7 +421,6 @@ pub fn tx_tiered_count[Event: inert + shareable + send](
         Included(types.copied(low)?),
         Excluded(types.copied(high)?),
     )
-    // Unbounded: walks a cursor until its rows run out.
     while let Some((key, value)) = std.omap.next(mut cursor) forever {
         let had = option.is_some(fetch_base(tx, key)?)
         let has = option.is_some(value)
@@ -655,7 +654,6 @@ pub fn gather_index_tiered(
     let tiered = index_tiered_view(context)
     let mut low = types.copied(key)?
     list.push(mut low, 0u8)
-    // Unbounded: walks the pinned index rows until the batch ends.
     while !pager.tiered_blocked(attempt) forever {
         let (take found, take raw) = match next_index_tiered_row(tree, context, id, low, high) {
             Ok(Some(take row)) => take row,

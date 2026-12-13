@@ -70,7 +70,6 @@ pub fn begin_scrub_with_mode(mut db: Db, mode: ScrubMode) -> Result[Scrub, Error
                 Unbounded,
                 Unbounded,
             )
-            // Unbounded: walks a cursor until its rows run out.
             while let Some((seq, pack)) = std.omap.next(mut cursor) forever {
                 let object: Option[pages.PackRef] = if object_writer_open(db) {
                     match locator_pack_for(db, seq) {
@@ -371,7 +370,6 @@ fn scrub_owed(tour: Scrub, wanted: Option[OwedCause]) {
 fn scrub_attempt(mut tour: Scrub, budget: u64) -> Result[ScrubReport, Error] waits {
     let mut faults: List[Fault] = list.new()
     let mut spent = 0u64
-    // Unbounded: steps the scrub tour until its budget, packs, and live segments run out.
     while (tour.remaining > 0 || tour.seg_position < list.len(tour.segments))
         && (spent == 0 || spent < budget) forever {
         if tour.remaining > 0 {

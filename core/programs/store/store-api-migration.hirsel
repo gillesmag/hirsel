@@ -868,7 +868,6 @@ fn rollback_verdict(before: pages.PageTree, after: pages.PageTree) -> Result[Rol
         false,
         None,
     ))?
-    // Unbounded: walks a cursor until its rows run out.
     while let Some(
         (key, raw),
     ) = failure_result_from_rep(catalog.next_page_range(mut old_rows))? forever {
@@ -893,7 +892,6 @@ fn rollback_verdict(before: pages.PageTree, after: pages.PageTree) -> Result[Rol
         false,
         None,
     ))?
-    // Unbounded: walks a cursor until its rows run out.
     while let Some(
         (key, raw),
     ) = failure_result_from_rep(catalog.next_page_range(mut new_rows))? forever {
@@ -967,7 +965,6 @@ fn catalog_descriptions(catalog_tree: pages.PageTree) -> Result[List[DeclaredCol
         None,
     ))?
     let mut descriptions: List[DeclaredCollection] = list.new()
-    // Unbounded: walks a cursor until its rows run out.
     while let Some(
         (key, raw),
     ) = failure_result_from_rep(catalog.next_page_range(mut rows))? forever {
@@ -1006,7 +1003,6 @@ fn catalog_numbers(catalog_tree: pages.PageTree) -> Result[Map[u32, u16], Error]
         None,
     ))?
     let mut numbers: Map[u32, u16] = map.new()
-    // Unbounded: walks a cursor until its rows run out.
     while let Some((_, raw)) = failure_result_from_rep(catalog.next_page_range(mut rows))? forever {
         let stored = decode_catalog(raw)?
         map.insert(mut numbers, stored.id, stored.next)

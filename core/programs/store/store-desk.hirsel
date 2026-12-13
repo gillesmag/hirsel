@@ -1096,7 +1096,6 @@ fn diff_fill_with(
     hi: desk_frame.KeyBound,
     mut side: DiffScan,
 ) -> Result[(), desk_frame.Refusal] waits {
-    // Unbounded: one pass per page of the side.
     while !side.done && side.at == list.len(side.rows) forever {
         let started = side.at != 0 || list.len(side.rows) != 0
         if started {
@@ -1144,7 +1143,6 @@ pub fn desk_diff_merge_with(
 ) -> Result[(), desk_frame.Refusal] waits {
     let mut a = diff_scan(in_from)
     let mut b = diff_scan(in_to)
-    // Unbounded: one pass per row of either scan.
     loop forever {
         diff_fill_with(from, source, lo, hi, mut a)?
         diff_fill_with(to, source, lo, hi, mut b)?
@@ -1214,7 +1212,6 @@ pub fn desk_diff_changes_with(
 ) -> Result[bool, desk_frame.Refusal] waits {
     let mut lo: desk_frame.KeyBound = Unbounded
     let mut first = true
-    // Unbounded: one pass per ChangesPage.
     loop forever {
         let reply = match diff_exchange_ask(
             to,

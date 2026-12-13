@@ -125,7 +125,6 @@ fn stream_follow_load_fresh(
     (history.HistoryHead, s3.ETag, Option[format.Attach], Bytes, pager.JournalReplay),
     Error,
 ] waits {
-    // Unbounded: refetches the head until a capture is consistent.
     loop forever {
         let (
             take capture,
@@ -451,7 +450,6 @@ fn stream_follow_capture(
             host_stream.stream_dir(host_stream_id_to_rep(host_stream_id_from_rep(tail.sid))),
         )
         let deadline = source.deadline
-        // Step 1: read X's slices from `scan_from` until first not-yet-created.
         let (
             take slices,
             stop_seq,
@@ -475,14 +473,13 @@ fn stream_follow_capture(
                 ))
             },
         )?
-        // Step 2: GET `S/reg`, issued AFTER the last batch read completed.
+        // Ordering: GET `S/reg` after the last batch read, then GET `head` after `S/reg`.
         host_stream.stream_at_root(
             mut source.client,
             scoped fn(mut c: s3.Client) -> Result[(), Error] waits {
                 failure_result_from_rep(host_stream.stream_reg_read(mut lane, mut c, deadline))
             },
         )?
-        // Step 3: GET X's `head`, issued AFTER step 2's response.
         let (
             take after_cap,
             take after_attach,
@@ -499,7 +496,6 @@ fn stream_follow_capture(
             after_cap.head.store,
         ))?
         failure_result_from_rep(history.observe_follow_head(mut source, after_cap.head))?
-        // Step 4: decide by the four cases of §12.11.9.
         if scratch == cur_bytes {
             let clean = lane.reg.inc == tail.inc
                 && !lane.reg.collecting

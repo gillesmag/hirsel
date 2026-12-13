@@ -338,7 +338,6 @@ fn ov_scenario(mut db: Db, t: Table[u64, u64]) -> Result[List[u64], Error] waits
 fn ov_lookup(tx: Tx, ix: Index[u64, u64, u64, ()], at: u64) -> Result[List[(u64, u64)], Error] {
     let mut rows = lookup(tx, ix, Included(at), Included(at))?
     let mut out: List[(u64, u64)] = list.new()
-    // Unbounded: walks the index cursor until exhausted.
     while let Some(row) = next_indexed(mut rows)? forever {
         list.push(mut out, row)
     }
@@ -414,12 +413,10 @@ fn ov_undeclared[T](got: Result[T, Error]) -> bool {
 fn ov_pages(tree: pages.PageTree, mut into: List[(u64, Bytes)]) {
     let mut stack: List[Arc[page_layout.Page]] = list.new()
     list.push(mut stack, clone(tree.root))
-    // Unbounded: walks a finite page tree.
     while let Some(page) = list.pop(mut stack) forever {
         let image = page_layout.image_of(page)
         list.push(mut into, (page_layout.stamp(image), clone(page_layout.payload(image))))
         let mut slot = 0u64
-        // Unbounded: walks the page's child slots until they run out.
         while let Some(kid) = page_layout.child_slot(page, slot) forever {
             if let HotPage(child) = kid {
                 list.push(mut stack, clone(child))

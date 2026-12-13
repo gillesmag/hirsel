@@ -413,7 +413,6 @@ fn streams_rows_equal(a: Arc[page_layout.Page], b: Arc[page_layout.Page]) -> boo
     let mut ca = page_layout.cursor_open(a, None, true, false)
     let mut cb = page_layout.cursor_open(b, None, true, false)
     while let Some(ra) = page_layout.cursor_next(mut ca) forever {
-        // Unbounded: walks every row in the finite test stream tree.
         let Some(rb) = page_layout.cursor_next(mut cb) else {
             return false
         }
