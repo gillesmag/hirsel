@@ -234,7 +234,7 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/h3",
                 major: 1,
-                root: "sha256:da179a62042a4014b591269a180201817e714c765534b4d1d643f380675cddef",
+                root: "sha256:c51f854e603b762252c7fd95592d8181977325fd5f77889f96c4d3e85cec66e1",
                 locator: Registry("https://pkg.hirsel.ai"),
                 authority: [Net, Clock, Random, Secret],
             ),
@@ -244,7 +244,7 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/quic",
                 major: 1,
-                root: "sha256:a3856d98a2bdb208bd0e9c4d872cbda7c5eba37a396c74eb2b4badc29433b54f",
+                root: "sha256:7d9e7e6275c248d6b992cebb97e9bc21a2e22a8bca4372604dc962454c5716a9",
                 locator: Store,
                 authority: [Net, Clock, Random, Secret],
             ),

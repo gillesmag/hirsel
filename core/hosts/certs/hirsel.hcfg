@@ -33,7 +33,7 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/certs",
                 major: 1,
-                root: "sha256:6918e4141e5f771f1a9cb0920f5dbdbbbdba0153280c39f331f8cb3a619c8150",
+                root: "sha256:23e3b64bcf696fcde623523bd678e67b145c88d7d84d623bdce9397f6bc16962",
                 locator: Store,
                 authority: [
                     Dir,

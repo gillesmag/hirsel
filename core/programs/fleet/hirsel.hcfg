@@ -68,7 +68,7 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/quic",
                 major: 1,
-                root: "sha256:a3856d98a2bdb208bd0e9c4d872cbda7c5eba37a396c74eb2b4badc29433b54f",
+                root: "sha256:7d9e7e6275c248d6b992cebb97e9bc21a2e22a8bca4372604dc962454c5716a9",
                 locator: Store,
                 authority: [Net, Clock, Random, Secret],
             ),
@@ -82,7 +82,7 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/certs",
                 major: 1,
-                root: "sha256:6918e4141e5f771f1a9cb0920f5dbdbbbdba0153280c39f331f8cb3a619c8150",
+                root: "sha256:23e3b64bcf696fcde623523bd678e67b145c88d7d84d623bdce9397f6bc16962",
                 locator: Store,
                 authority: [
                     Dir,

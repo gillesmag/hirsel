@@ -1,4 +1,4 @@
-// The realtime cohort pins the realtime workspace and the source commit of QUIC 1.3.2.
+// The realtime cohort pins the realtime workspace and the source commit of QUIC 1.3.3.
 // The toolchain vendors these pins (core/tools/toolchain_pins.py). Consumers that need test
 // sources, scripts, web assets or vectors, which the package format omits, stage the pinned commits
 // (core/tools/pinned_workspace.py).
@@ -44,7 +44,7 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/media_record",
                 major: 1,
-                root: "sha256:35e2295085041e407f4bd85b5d500aa1258a44e86a239b8e58a81d227f05e389",
+                root: "sha256:a01bb68bfcdacec506b4dec58254c59a19eea9c13c2a34bb91edc6941ac65e1e",
                 locator: Store,
                 authority: [Clock],
             ),
@@ -54,7 +54,7 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/moq",
                 major: 1,
-                root: "sha256:92df1775ab7a2e322837ee9a531529d9fa3726a1dcc09df272f2d3d241254765",
+                root: "sha256:e5db06265986f909a64f8bb9a4d28b4340c1ea0d4aa6db551e030f751785635a",
                 locator: Store,
                 authority: [],
             ),
@@ -64,7 +64,7 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/quic",
                 major: 1,
-                root: "sha256:a3856d98a2bdb208bd0e9c4d872cbda7c5eba37a396c74eb2b4badc29433b54f",
+                root: "sha256:7d9e7e6275c248d6b992cebb97e9bc21a2e22a8bca4372604dc962454c5716a9",
                 locator: Store,
                 authority: [Net, Clock, Random, Secret],
             ),
@@ -134,7 +134,7 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/webrtc_sfu",
                 major: 1,
-                root: "sha256:41963899a4b3362c41bc1cae16090d28b3e33dbf9a66e96b6d023781ed4fd008",
+                root: "sha256:9480c3cffa36de3ffe327f43164102dc6583b17dcfc1f7743ab89dd94bdc4dcf",
                 locator: Store,
                 authority: [Net, Clock, Random, Stdout, Tasks, Secret],
             ),
@@ -144,7 +144,7 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/webtransport",
                 major: 1,
-                root: "sha256:bbfb390cefec33d8ac87eaaa66139282b0b7b0b2b50ece0f08ef5fa90573ee04",
+                root: "sha256:f4e4d229fa56146e7835bb4a11ec75b1cef17b42ef5177b034798be7ca57cd13",
                 locator: Store,
                 authority: [Random, Secret],
             ),
