@@ -622,7 +622,6 @@ pub fn integer_bits(
     }
 }
 
-// The value of byte literal token `t`.
 pub fn byte_bits(m: source.syntax.Module, t: u32) -> Result[u64, Refusal] {
     let mut out: Bytes = list.new()
     if !source.lex.decode(m.source, source.syntax.token(m, t), mut out, 1) || list.len(out) != 1 {
@@ -1285,7 +1284,6 @@ pub fn plain_arg(
     Ok(got)
 }
 
-// A `mut` argument: a mutable local.
 fn mut_arg(
     m: source.syntax.Module,
     mut c: Ctx,

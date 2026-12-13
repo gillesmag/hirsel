@@ -367,7 +367,6 @@ fn local_value(
     out
 }
 
-// The address of word `j` of mutable local `local`.
 fn home(mut l: Lower, local: u64, j: u64) -> ir.AddressId {
     let p = l.ptr[local]
     if p != check.NONE {
@@ -398,7 +397,6 @@ fn settle(mut l: Lower, local: u64, x: List[ir.ValueId]) {
     }
 }
 
-// The value of tag `tag` of tagged type `t` with payload `values`.
 fn variant_value(
     m: source.syntax.Module,
     c: check.Checked,
@@ -878,7 +876,6 @@ fn direct_args(
     Ok(())
 }
 
-// A new list of `items`, each `size` bytes.
 fn new_list(mut l: Lower, el: u32, size: u64, items: List[List[ir.ValueId]]) -> List[ir.ValueId] {
     let ptr = one(runtime(mut l, "list_new", list.new(), 1, true))
     for i in 0u64 .. list.len(items) {

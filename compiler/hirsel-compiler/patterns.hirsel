@@ -557,7 +557,6 @@ fn payload_args(
     Ok(())
 }
 
-// The field name tokens of tag `tag`'s payload, NO_TOKEN where positional.
 fn payload_names(m: source.syntax.Module, c: check.Ctx, t: u32, tag: u32) -> List[u32] {
     let mut out: List[u32] = list.new()
     match c.tys[int.widen(t)] {
