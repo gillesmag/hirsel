@@ -253,8 +253,58 @@ impl NativeInput for SpanEngine<'_> {
     }
 }
 
+/// The native harness reads charge observation from the environment, so the
+/// opposite mode runs in a child of this test binary. Observation changes the
+/// emitted code and adds the peak reservation check, so both modes must pass
+/// the same evaluator comparisons on their own.
+const CHARGE_OBSERVATION: &str = "HIRSEL_TEST_CHARGE_OBSERVATION";
+const SPAN_CHILD: &str = "HIRSEL_TEST_SPAN_OBSERVATION_CHILD";
+
 #[test]
 fn span_residue_native_parity() {
+    if std::env::var_os(SPAN_CHILD).is_some() {
+        span_parity();
+        return;
+    }
+    let observing = std::env::var_os(CHARGE_OBSERVATION).is_some();
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+    child
+        .args([
+            "--exact",
+            "span_residue_native_parity",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(SPAN_CHILD, "1");
+    if observing {
+        child.env_remove(CHARGE_OBSERVATION);
+    } else {
+        child.env(CHARGE_OBSERVATION, "1");
+    }
+    let child = child
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    span_parity();
+    let output = child.wait_with_output().unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    print!("{stdout}");
+    assert!(
+        output.status.success(),
+        "observation={}: {:?}\n{stdout}{}",
+        !observing,
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    // An exact filter that matches nothing also exits successfully.
+    let cases = format!("native cases: {}", spans::CASES.len());
+    assert_eq!(stdout.matches(&cases).count(), 2, "{stdout}");
+    assert!(stdout.contains(" 1 passed;"), "{stdout}");
+}
+
+fn span_parity() {
+    let started = std::time::Instant::now();
     let (program, names) = SourceProgram::lower(spans::SOURCE, None);
     let probe = names["probe"];
     let roots = [probe, names["public_read"]];
@@ -341,4 +391,9 @@ fn span_residue_native_parity() {
             NativeCheck::Differential,
         );
     }
+    println!(
+        "span parity observation={}: {:?}",
+        std::env::var_os(CHARGE_OBSERVATION).is_some(),
+        started.elapsed()
+    );
 }
