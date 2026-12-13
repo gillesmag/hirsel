@@ -660,7 +660,7 @@ promotion while the connection still owns its slot.
 
 | Reservation | Contents and release |
 |---|---|
-| 1, 7, 7a · Fixed supervisor | Task, event inbox, router, config, `T(0) + 64` per acceptor and `refuse_max × R` at serve, refunded at stop. A refusal worker costs `R = T(0) + 64 + I`. Diagnostics require one worker with a 256-byte formatting allowance and a one-slot report channel. |
+| 1, 7, 7a · Fixed supervisor | Task, event inbox, router, config, `T(0) + 64` per acceptor and `refuse_max × R` at serve, refunded at stop. A refusal worker costs `R = T(0) + 64 + I`. Diagnostics require one worker with a 256-byte formatting allowance and a one-slot report channel. One 32-byte cause cell funds the isolation of each connection factory call (FAIL-16). The supervisor calls factories one at a time, so one cell suffices, and the cell is refunded or reused once the call ends. |
 | 2–6, 9a–9b · Connection C | `T(0) + B_r + round8(out_cap) + I + J + handler_bytes + max(X, P)` across exchanges. `B_r = round8(head_max + pipeline_max + body_inline)`. The head and decoder cursor are inline. Body, drain and finish share one scratch allowance. P is the promotion reply reservation. |
 | 8–9 · Handler | X funds the shared input carrier, a one-slot demand channel, a one-slot reply channel and a task with a result large enough for the state handle and handler outcome. The target and its normalized segments draw on `handler_bytes`; the child gets the balance. It returns state on success. The connection funds the failure write independently. Measured response callbacks remain in the child’s account through their last flush. |
 | 13c · Stream handover | The handler funds one block of `round8(out_cap + state_max)` for the head and encoded state. The charge survives until the writer copies the head and the source releases the block. |
@@ -681,6 +681,18 @@ when that factory is unused. Take the stream maximum over admitted route kinds. 
 surviving charge in row 13c, bounded by `handler_bytes`. The connection
 reservation covers those blocks while its slot is occupied. After exit the supervisor
 covers them even when a new connection uses the slot. `U_max` includes the largest protocol child allowance among upgrade routes.
+
+**Connection factory failure.** The supervisor calls each connection state factory, such as
+`serve_with_factory`'s `make_state` or a connection plan, inside
+[`isolate`](failure.md#fail-16-isolation) and funds the call itself. It reserves the
+cause cell first, then admits the factory's allowance F. Three outcomes refuse only that socket: a
+refused cell, a refused allowance, and a failure that `isolate` catches inside the factory, such as
+exhausting the allowance or calling `fail`. The socket takes a free refusal slot for the 503 or,
+with no free slot, is closed without a response. The listener, every other connection and later
+admissions continue. A refused reservation never enters the factory. A caught failure cleans and
+refunds the factory's allocations. Its other effects persist, including sends, cell and log
+writes and provider operations (FAIL-16). `isolate` does not catch a `Cancelled` failure or a run
+stop. Either one still ends the supervisor and cancels its connections.
 
 ### HTTP-16: Client response body storage
 

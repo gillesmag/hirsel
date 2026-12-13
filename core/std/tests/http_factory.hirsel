@@ -1,0 +1,296 @@
+// A failed connection factory refuses only the socket it was making state for.
+
+const STATE_BYTES: u64 = 65536
+
+/// Factory modes a test sends for the next connection; no queued mode builds state.
+const EXHAUST: u64 = 1
+
+const FAIL: u64 = 2
+
+type FactoryState: send {
+    pad: Bytes
+}
+
+type FactoryServer: send {
+    listener: Listener,
+    clock: Clock,
+    tasks: Tasks,
+    config: http.Config,
+    routes: router.Router[FactoryState],
+    hold: u64,
+    modes: Receiver[u64],
+    seen: Sender[u64],
+    stop: Receiver[u64]
+}
+
+fn reply(
+    _req: http.Request,
+    _region: Region,
+    mut _out: http.Responder,
+    _state: FactoryState,
+) -> Result[http.Outcome, http.ResponseError] {
+    Ok(Reply(http.response(204, list.new(), false)?))
+}
+
+fn run_factory_server(take job: FactoryServer) -> Result[(), http.ServeError] waits {
+    let FactoryServer(
+        listener: take listener,
+        clock,
+        tasks,
+        config: take config,
+        routes: take routes,
+        hold,
+        modes: take modes,
+        seen: take seen,
+        stop: take stop,
+    ) = take job
+    let mut listeners: List[Listener] = list.with_capacity(1)
+    list.push(mut listeners, take listener)
+    let make: scoped[view] fn() -> FactoryState = fn() -> FactoryState {
+        match channel.try_receive(modes) {
+            Ok(EXHAUST) => {
+                let _ = channel.try_send(seen, EXHAUST)
+                let kept: Bytes = list.with_capacity(STATE_BYTES - 512)
+                let pad: Bytes = list.with_capacity(STATE_BYTES)
+                drop(take kept)
+                FactoryState(pad: take pad)
+            },
+            Ok(FAIL) => {
+                let _ = channel.try_send(seen, FAIL)
+                let kept: Bytes = list.with_capacity(STATE_BYTES - 512)
+                drop(take kept)
+                fail("factory refused this connection")
+            },
+            _ => FactoryState(pad: list.with_capacity(hold)),
+        }
+    }
+    let (log, _) = provide.stderr(bytes 0, None)
+    http.serve_with_factory(
+        take listeners,
+        clock,
+        tasks,
+        log,
+        take config,
+        take routes,
+        STATE_BYTES,
+        make,
+        Some(take stop),
+    )
+}
+
+fn factory_config(refuse_max: u64) -> http.Config {
+    let mut config = http.defaults()
+    config.sockets_max = 4
+    config.http_max = 4
+    config.conns_max = 4
+    config.ip_sockets_max = 4
+    config.refuse_max = refuse_max
+    config
+}
+
+fn factory_budget(cfg: http.Config) -> u64 {
+    option
+        .unwrap(http.supervisor_bytes(
+        cfg,
+        bytes[router.Router[FactoryState]],
+        bytes[Option[()]],
+        1,
+        STATE_BYTES,
+        bytes[FactoryState],
+        0,
+        0,
+        None,
+        None,
+    ))
+}
+
+fn send_request(mut w: WriteHalf, until: Until) -> bool waits {
+    let data = b"GET / HTTP/1.1\r\nHost: a\r\n\r\n"
+    let end = list.len(data)
+    let mut at = 0u64
+    while at < end {
+        match host.send_pair(mut w, list.slice(data, at, end), b"", until) {
+            Ok(0) => return false,
+            Ok(n) => {
+                at += n
+            },
+            Error(_) => return false,
+        }
+    }
+    true
+}
+
+/// The response status, 0 when the peer closed before a complete head, 1 on a
+/// transport error or timeout.
+fn answer(mut input: ReadHalf, until: Until) -> u16 waits {
+    let mut received: Bytes = list.with_capacity(512)
+    let mut head = http1.head()
+    loop {
+        match http1.response(received, mut head) {
+            Complete => return head.status,
+            Partial => {},
+            _ => return 1u16,
+        }
+        match host.recv_bounded(mut input, mut received, 512, until) {
+            Ok(0) => return 0u16,
+            Ok(_) => {},
+            Error(_) => return 1u16,
+        }
+    }
+}
+
+/// Opens a connection and returns its first response's status, 1 when the
+/// connection cannot be opened.
+fn probe(n: Net, addr: Addr, until: Until) -> u16 waits {
+    let Ok(take socket) = host.connect(n, addr, until) else {
+        return 1u16
+    }
+    let (take from, take to) = net.split(take socket)
+    let mut input = take from
+    let mut output = take to
+    if send_request(mut output, until) {
+        answer(mut input, until)
+    } else {
+        1u16
+    }
+}
+
+/// Opens a connection that sends nothing and returns what the server answers,
+/// as `answer` reports it: a refusal is decided before any request is read.
+fn silent(n: Net, addr: Addr, until: Until) -> u16 waits {
+    let Ok(take socket) = host.connect(n, addr, until) else {
+        return 1u16
+    }
+    let (take from, take _to) = net.split(take socket)
+    let mut input = take from
+    answer(mut input, until)
+}
+
+/// Opens connections until one is answered 204, as the supervisor settles an exit.
+fn eventually_served(n: Net, c: Clock, addr: Addr, until: Until) -> bool waits {
+    for _ in 0u64 .. 50u64 {
+        if probe(n, addr, until) == 204 {
+            return true
+        }
+        host.sleep_until(c, clock.deadline_after_ms(host.mono_ns(c), 10))
+    }
+    false
+}
+
+/// Connection A stays open while B's factory is refused (mode 0, with a
+/// supervisor funded for one live slot whose state holds half the allowance),
+/// exhausts its allowance (EXHAUST) or calls `fail` (FAIL). Only B is refused:
+/// with a refusal slot it gets the 503, without one it is closed with no
+/// response. A answers again, C is served, and the server stops cleanly. A
+/// failing B allocates nearly its whole allowance first and fails more often
+/// than the supervisor's budget could hold those allocations, so it keeps
+/// entering the factory only if every failure refunds them.
+fn contained(n: Net, c: Clock, tasks: Tasks, mode: u64, refuse_max: u64) -> bool waits {
+    let config = factory_config(refuse_max)
+    let refused_entry = mode == 0
+    let (budget, hold) = if refused_entry {
+        let mut one = factory_config(refuse_max)
+        one.http_max = 1
+        (factory_budget(one), STATE_BYTES / 2)
+    } else {
+        let mut two = factory_config(refuse_max)
+        two.http_max = 2
+        (factory_budget(two), 64u64)
+    }
+    let (take listener, addr) = result.unwrap(host.listen(n, net.localhost(0), 8))
+    let (modes_tx, modes): (Sender[u64], Receiver[u64]) = channel.new(1)
+    let (seen, seen_rx): (Sender[u64], Receiver[u64]) = channel.new(1)
+    let (halt, stop): (Sender[u64], Receiver[u64]) = channel.new(1)
+    let server = task.spawn(
+        tasks,
+        bytes budget,
+        FactoryServer(
+            listener: take listener,
+            clock: c,
+            tasks,
+            config: take config,
+            routes: {
+                let mut builder: router.Builder[FactoryState] = router.builder()
+                result.unwrap(router.add(mut builder, "GET", "/", router.raw(reply)))
+                result.unwrap(router.build(take builder))
+            },
+            hold,
+            modes: take modes,
+            seen: take seen,
+            stop: take stop,
+        ),
+        run_factory_server,
+    )
+    let until = At(c, clock.deadline_after_ms(host.mono_ns(c), 2000))
+    let (take a_in, take a_out) = net.split(result.unwrap(host.connect(n, addr, until)))
+    let mut a_input = take a_in
+    let mut a_output = take a_out
+    let first = if send_request(mut a_output, until) {
+        answer(mut a_input, until)
+    } else {
+        1u16
+    }
+    // Unrefunded failures would together outgrow the supervisor's whole
+    // budget, so a later factory could not enter.
+    let attempts = if refused_entry {
+        1u64
+    } else {
+        budget / (STATE_BYTES - 512) + 2
+    }
+    let mut b_refused = true
+    let mut effects = true
+    for _ in 0u64 .. attempts {
+        if !refused_entry {
+            result.unwrap(channel.send(modes_tx, mode))
+        }
+        let b_code = silent(n, addr, until)
+        let expected: u16 = if refuse_max == 0 {
+            0
+        } else {
+            503
+        }
+        b_refused = b_refused && b_code == expected
+        // A refused reservation never enters the factory; an effect the
+        // factory performed before failing persists.
+        let entered = match channel.try_receive(seen_rx) {
+            Ok(m) => m == mode,
+            Error(_) => false,
+        }
+        effects = effects && entered != refused_entry
+    }
+    let a_again = if send_request(mut a_output, until) {
+        answer(mut a_input, until)
+    } else {
+        1u16
+    }
+    let c_served = if refused_entry {
+        // The reservation succeeds again once A's state and task are refunded.
+        drop(take a_output)
+        drop(take a_input)
+        eventually_served(n, c, addr, until)
+    } else {
+        let code = probe(n, addr, until)
+        drop(take a_output)
+        drop(take a_input)
+        code == 204
+    }
+    let _ = channel.send(halt, host.mono_ns(c))
+    let stopped = match task.join(take server) {
+        Ok(Ok(())) => true,
+        _ => false,
+    }
+    first == 204 && b_refused && effects && a_again == 204 && c_served && stopped
+}
+
+// expect: run factory_failure_refuses_only_its_socket(network) = true
+fn factory_failure_refuses_only_its_socket(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    let mut ok = true
+    for refuse_max in [1u64, 0u64] {
+        for mode in [0u64, EXHAUST, FAIL] {
+            if !contained(n, c, tasks, mode, refuse_max) {
+                ok = false
+            }
+        }
+    }
+    ok
+}

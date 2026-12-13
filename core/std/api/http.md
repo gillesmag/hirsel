@@ -70,6 +70,9 @@ any other ingress.
 `serve_with_factory` uses the same supervisor and creates a sendable state
 value for each admitted connection. The supervisor calls the factory within
 `state_bytes`. Live state allocations stay charged there until they drop.
+If the factory exhausts `state_bytes` or fails, only that socket is refused: it
+gets the 503 from a free refusal slot or is closed, and other connections keep
+being served. Effects the factory performed before failing are not undone.
 `serve` and `serve_with_stop` share one state allocation.
 
 Choosing handler state: every handler gets a read-only view of the state.

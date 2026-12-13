@@ -823,6 +823,8 @@ fn serving_bytes(
     for term in [
         charge.channel(bytes[http_diagnostics.Note], 1u64)?,
         charge.task(bytes[()], 256u64)?,
+        // The cause cell `isolate` reserves around each connection factory call (FAIL-16).
+        32u64,
         router_charge,
         charge.counted(bytes[Config])?,
         charge.channel(bytes[ConnectionSignal], cfg.inbox_cap)?,

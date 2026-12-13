@@ -1629,9 +1629,17 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send, P: shareable + se
                     || in_first_phase >= settings.conns_max {
                     refuse(mut group.refusals, take socket, at)
                 } else {
-                    let owned_state = match make_state() {
-                        Ok(take state) => take state,
-                        Error(_) => {
+                    // A refused reservation and a recoverable failure inside the
+                    // factory both refuse only this socket (HTTP-15). Effects the
+                    // factory performed before failing are not undone.
+                    let made = isolate(
+                        fn() -> Result[ConnectionPlan[E, R], Capacity] {
+                            make_state()
+                        },
+                    )
+                    let owned_state = match take made {
+                        Ok(Ok(Ok(take state))) => take state,
+                        _ => {
                             refuse(mut group.refusals, take socket, at)
                             continue
                         },
