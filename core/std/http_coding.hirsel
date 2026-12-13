@@ -1,4 +1,4 @@
-// Module `http_coding`: the content codings `std.http_client`'s fetch removes (HTTP-18).
+// The content codings `std.http_client`'s fetch removes (HTTP-18).
 // A `Body` decodes gzip, deflate or zstd from a connection's body under the fetch's bound
 // and deadline.
 pub type Decoder: send = Flate(flate.Decoder) | Zstd(zstd.Decoder)

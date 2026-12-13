@@ -1,4 +1,4 @@
-// Module edge_claim: the Front's claim rules for the public names and paths of
+// The Front's claim rules for the public names and paths of
 // routes (docs/spec/launch.md "The edge feed"). A plan, a catalog and the edge's
 // own routes table check their rows here, so each refuses the same rows.
 //

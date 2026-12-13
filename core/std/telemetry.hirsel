@@ -1,4 +1,4 @@
-// Module `telemetry`: the app surface over the telemetry sink (CAP-11). Contract:
+// The app surface over the telemetry sink (CAP-11). Contract:
 // api/telemetry.md. Core has the four sink operations; this module adds trace context,
 // registered names, counters keyed by a closed type and point events. Nothing here reads
 // the sink: every call returns `()` whatever the sink did with it.

@@ -1,4 +1,4 @@
-// Module `set`: Set[K: key], own, insertion-ordered: a Map[K, ()] in source. Outside
+// Set[K: key], own, insertion-ordered: a Map[K, ()] in source. Outside
 // this module the type is written `set.Set` (LANG-7). Charges are the map's with
 // size(V) = 0: capacity x (size(K) + 16). Iterate the map view from entries;
 // SEM-6 makes built-in sources iterable, so Set itself is not a loop source.

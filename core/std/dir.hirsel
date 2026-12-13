@@ -1,4 +1,4 @@
-// Module `dir`: directories below a Dir, the capability for one directory tree (CAP-1,
+// Directories below a Dir, the capability for one directory tree (CAP-1,
 // CAP-2, CAP-7). Dir is a core capability type, plain and `send`; copying it copies the
 // designation. A run's Dirs come from `main`'s granted parameters (CAP-4) and from
 // `create_temp` and `narrow`. Paths are Strings resolved relative to their Dir, which they may not

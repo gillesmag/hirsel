@@ -1,4 +1,4 @@
-// Module `host`: the provider operations (CAP-5), with `stdout.write`,
+// The provider operations (CAP-5), with `stdout.write`,
 // `stdout.write_bytes`, `stderr.write` and `stderr.write_bytes`, exactly these.
 // Other(DEVICE_READ_UNAVAILABLE) from ReadDevice means this file system
 // cannot supply an uncached read. Other failures retain their host error.

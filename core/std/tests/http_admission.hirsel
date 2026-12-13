@@ -1193,7 +1193,7 @@ fn request_progress_starts_with_pull_and_expires_at_total(
     true
 }
 
-// G-57 §4: one Front admission credit rides an ordinary response or a stream
+// One Front admission credit rides an ordinary response or a stream
 // spec until its last wire owner settles. The Front owns the bounded return
 // channel; its capacity covers every outstanding credit.
 

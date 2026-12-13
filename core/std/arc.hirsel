@@ -1,4 +1,4 @@
-// Module `arc`, extended (LANG-7): library members of the core module `arc`.
+// Spec: LANG-7. Library members of the core module `arc`.
 /// Runs f once on h's payload in place, first replacing a shared h with a new Arc
 /// holding its clone (MEM-15, MEM-17). A refused clone raises Capacity with h unchanged
 /// and f not run.

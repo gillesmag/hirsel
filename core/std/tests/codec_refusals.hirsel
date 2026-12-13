@@ -67,7 +67,7 @@ fn skip_with_schema(s: codec.Schema, b: Bytes) -> u64 {
     }
 }
 
-// S10-F2: zero-byte List elements are refused in encode, decode, transcode, and
+// Zero-byte List elements are refused in encode, decode, transcode, and
 // codec_walk with Invalid(start) / CountOverflow; zero-byte Map keys never pre-reserve
 // an unbounded count and refuse ff ff ff ff with Duplicate(4) within bounded memory and steps.
 // expect: run zero_width_list_and_map() = true

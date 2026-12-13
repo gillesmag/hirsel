@@ -1,4 +1,4 @@
-// Module rsa: RFC 8017 signature verification with SHA-256.
+// RFC 8017 signature verification with SHA-256.
 pub fn verify_pkcs1_sha256(n: Bytes, e: Bytes, msg: Bytes, sig: Bytes) -> bool noalloc {
     int.work_steps(14, list.len(msg))
     verify_rsa.verify(n, e, msg, sig, false)

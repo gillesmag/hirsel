@@ -1,4 +1,4 @@
-// Module `flow` (CONC-14).
+// Spec: CONC-14.
 pub fn new() -> Flow
 
 pub fn sink[T: plain + codec](mut f: Flow) -> Result[(Sink[T], Into[T]), Wire]

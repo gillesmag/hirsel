@@ -1,4 +1,4 @@
-// Module `map` (SEM-5).
+// Spec: SEM-5.
 pub fn new[K: key, V]() -> Map[K, V] noalloc
 
 pub fn len[K: key, V](m: Map[K, V]) -> u64 noalloc

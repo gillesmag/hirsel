@@ -67,7 +67,7 @@ fn sframe_rfc9605_c3() -> bool {
 // bug: a wrong ratchet label or length, a ratchet that skips the Extract, or an opener
 // ahead that moves the schedule (so the step-0 KID 4 frame no longer opens).
 // oracle: Python hmac and cryptography over RFC 9605 §§4.4.2 and 5.1
-// (oracle.py in the lane brief); base_key[1] of 00..0f is fb75d8d5...2af0f87.
+// base_key[1] of 00..0f is fb75d8d5...2af0f87.
 // expect: run sframe_ratchet_vectors() = true
 fn sframe_ratchet_vectors() -> bool {
     let step1 = "501779b9607a5841322c5952a56cb455d5803b545e1d1b"

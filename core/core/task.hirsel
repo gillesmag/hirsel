@@ -1,4 +1,4 @@
-// Module `task` (CONC-1 to CONC-8).
+// Spec: CONC-1 to CONC-8.
 // `bytes n` is both a reservation and a cap (CONC-3, MEM-19): spawn debits n, plus the
 // task record, cause cell and result, from the spawner's current limit at once, and the
 // child's own limit is n. The spawner cannot spend those bytes until the child ends and

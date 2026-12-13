@@ -240,7 +240,7 @@ fn go_split_tables() -> bool {
         && split_row("a/b/c.x", Some("a/b"), "c.x")
 }
 
-// P4 and P5. Retired SEM-3-path-go-run.hir:85-89, from Go src/path/path_test.go:152-158.
+// P4 and P5. Go src/path/path_test.go:152-158.
 // Kills searching the entire path for a dot instead of only its final name.
 // expect: run go_extension_rows() = true
 fn go_extension_rows() -> bool {

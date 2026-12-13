@@ -2109,7 +2109,7 @@ fn send_one_byte(take tx: WriteHalf) -> Option[u64] waits {
     sent(host.send_pair(mut w, b"a", b"", Never))
 }
 
-// S13-F1: a 1000 ns delayed send on connection A must not freeze connection B.
+// A 1000 ns delayed send on connection A must not freeze connection B.
 // A sends at t = 0 (arrives at 1000); B connects, accepts, and sends at t = 10
 // (connect finishes at 10 < 1000, B's byte arrives at 1010 < 2000).
 // expect: run delayed_send_does_not_block_other_connections(tasks) = true

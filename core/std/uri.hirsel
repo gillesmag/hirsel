@@ -1,5 +1,4 @@
-// Raw components, recomposition and resolution adapted from Zig lib/std/Uri.zig
-// (bff490a2, MIT). RFC 3986 supplies the component grammar and error locations.
+// RFC 3986 supplies the component grammar and error locations.
 pub type Host: key = Name(http1.Span) | Ip6(http1.Span)
 
 pub type Uri: key {

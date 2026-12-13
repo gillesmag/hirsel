@@ -1,7 +1,3 @@
-// -----------------------------------------------------------------------------
-// Group C: Iterative flat-arena RFC 6902 patch_with
-// -----------------------------------------------------------------------------
-
 const NONE_ID: u64 = 0xffffffffffffffffu64
 
 type ArenaNode: plain + send {

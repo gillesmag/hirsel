@@ -1,4 +1,4 @@
-// Module `result` (FAIL-2).
+// Spec: FAIL-2.
 pub fn unwrap[T, E](take x: Result[T, E]) -> T
 
 /// Tests for an `Ok` payload without taking it.

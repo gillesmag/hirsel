@@ -1,4 +1,4 @@
-// Module `bitset`: a resizable set of bit indices over u64 words. Bits past len are
+// A resizable set of bit indices over u64 words. Bits past len are
 // always zero, including the tail bits of the last word. Field legend: API.md;
 // design: api/bitset.md.
 //

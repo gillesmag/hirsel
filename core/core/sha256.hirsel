@@ -1,4 +1,4 @@
-// Module `sha256`: the FIPS 180-4 SHA-256 compression function. std.sha256
+// The FIPS 180-4 SHA-256 compression function. std.sha256
 // extends this module with the streaming hash.
 // Compress count 64-byte blocks of b, from at, into the state h, in order.
 // A range outside b, including an overflowing end, fails with Bounds before

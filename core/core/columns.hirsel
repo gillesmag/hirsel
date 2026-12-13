@@ -1,4 +1,4 @@
-// Module `columns` (SEM-4, MEM-24): a sequence of T rows stored by column. A
+// Spec: SEM-4, MEM-24. A sequence of T rows stored by column. A
 // record T has one column per top-level field, named c.f where the field is
 // visible (PROG-2); any other T is one column. Rows, their order, the charge and
 // cleanup are a List[T]'s; growth admits every column at once, so a refusal

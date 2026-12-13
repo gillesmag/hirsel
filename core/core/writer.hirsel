@@ -1,4 +1,4 @@
-// Module `writer` (MEM-4). These are built-in forms: S is the writer's type, Text for
+// Spec: MEM-4. These are built-in forms: S is the writer's type, Text for
 // `scalar` and `push`, Text, SeqSpan[T] or IndexedSpan[T] for `close`, and SeqSpan[T] or
 // IndexedSpan[T] for the others, where T is the element (docs/spec/core.md).
 pub fn append[S, T, in r](

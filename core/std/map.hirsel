@@ -1,4 +1,4 @@
-// Module `map`, extended (LANG-7): library members of the core module `map` (SEM-5). The
+// Spec: LANG-7. Library members of the core module `map` (SEM-5). The
 // core members (new, len, get, insert, update, remove, reserve) are declared in core/core/map.hirsel.
 // Field legend: API.md, "Reading a contract"; layout, tombstones and compaction: api/map.md and api/set.md.
 //

@@ -1,4 +1,4 @@
-// Module `result`, extended (LANG-7): library members of the core module `result`, over
+// Spec: LANG-7. Library members of the core module `result`, over
 // its core member unwrap (core/core/result.hirsel). Explicit error conversion for `?`
 // (LANG-18): `e?` propagates an error only when the function's error type is exactly e's;
 // anything else is converted first. These two cover the conversions the nine workloads

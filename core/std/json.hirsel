@@ -1,4 +1,4 @@
-// Module `json` (std only: other packages write `std.json.`): a JSON document as one
+// Std only (other packages write `std.json.`): a JSON document as one
 // compact blob, written once in a region and never moved (MEM-4, MEM-9, MEM-12). This is
 // the document library of the json workload's matched variant (NINE.md).
 //

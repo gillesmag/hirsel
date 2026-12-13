@@ -1,4 +1,4 @@
-// Module `posted` (CONC-15): a cross-unit published register over `Shared[T]`.
+// Spec: CONC-15. A cross-unit published register over `Shared[T]`.
 // One affine Publisher installs immutable snapshots; any number of Readers read
 // the latest version without waiting or locking.
 

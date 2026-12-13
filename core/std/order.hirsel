@@ -1,4 +1,4 @@
-// Module `order`: comparisons over the `ordered` bound (OWN-4, SEM-7). Order is the core
+// Comparisons over the `ordered` bound (OWN-4, SEM-7). Order is the core
 // type `Less | Equal | Greater`. These are generic over every ordered type (integers,
 // bool, char, (), String, Text, and tuples, Option, Result, List and FixedSpan of
 // ordered types), so integers and strings need no comparison of their own.

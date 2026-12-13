@@ -1,4 +1,4 @@
-// Lane 4407: an owned value built by a `match`, `if` or block straight into one part
+// An owned value built by a `match`, `if` or block straight into one part
 // of an element pushed onto a list, inside a loop and outside one. The element lies in
 // the list's spare slot or a fresh heap element (a join), and the `match` or `if` arm
 // result is a second join over its `host` part. Its `slot` part then fails on the last

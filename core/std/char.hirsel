@@ -1,4 +1,4 @@
-// Module `char`, extended (LANG-7): library members of the core module `char`, over its
+// Spec: LANG-7. Library members of the core module `char`, over its
 // core members from_u32 and to_u32 (core/core/char.hirsel). `char` is also the builtin type
 // name: a type position reads the type, so `fn f(c: char)` and `char.digit(c, 16)` do not
 // collide. A char is plain, 4 bytes, key + ordered.

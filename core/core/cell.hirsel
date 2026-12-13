@@ -1,4 +1,4 @@
-// Module `cell` (MEM-29): a task-local cell, one value written through a view.
+// Spec: MEM-29. A task-local cell, one value written through a view.
 pub fn new[T](take v: T) -> Cell[T]
 
 pub fn get[T: plain](c: Cell[T]) -> T noalloc

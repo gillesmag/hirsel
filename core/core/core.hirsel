@@ -1,4 +1,4 @@
-// Module `core`: the prelude. Every `pub` declaration here is named unqualified
+// The prelude. Every `pub` declaration here is named unqualified
 // (LANG-7). A type declared with no body is built in: its kind, bounds, size and layout are
 // the ones the specification gives it (docs/spec/core.md, "Built-in types").
 // Contracts: docs/spec/core.md.

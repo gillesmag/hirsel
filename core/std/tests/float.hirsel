@@ -551,7 +551,7 @@ fn exp_specials() -> bool {
         && !float.is_finite(float.exp(float.from_bits64(0x7ff8000000000000)))
 }
 
-// FORM #97: a NaN that a library body returns reaches to_bits64 as the canonical NaN.
+// A NaN that a library body returns reaches to_bits64 as the canonical NaN.
 // inf - inf from an argument cannot fold; it and its negation are the two NaNs either
 // target makes, and exp returns a NaN for each.
 // expect: run exp_nan(9218868437227405312) = true

@@ -1,4 +1,4 @@
-// Module `http_request`: the request-head encoder behind `std.http_client`'s connection
+// The request-head encoder behind `std.http_client`'s connection
 // operations (HTTP-17). It writes into caller-owned fixed storage and marks the place of
 // each secret for `tls.send_secret` (TLS-5).
 /// How the body after a head is framed.

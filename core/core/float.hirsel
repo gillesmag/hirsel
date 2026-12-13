@@ -1,4 +1,4 @@
-// Module `float` (SEM-2).
+// Spec: SEM-2.
 pub fn mul_add[F: float](a: F, b: F, c: F) -> F noalloc
 
 pub fn sqrt[F: float](x: F) -> F noalloc

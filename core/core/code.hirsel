@@ -1,4 +1,4 @@
-// Module `code` (PROG-9).
+// Spec: PROG-9.
 pub fn describe[F](f: F) -> StaticFn[F] noalloc
 
 pub fn identity[F](s: StaticFn[F]) -> View[Bytes] in s noalloc

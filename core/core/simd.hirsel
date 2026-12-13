@@ -1,4 +1,4 @@
-// Module `simd` (SEM-11). The checker types each operation at its call.
+// Spec: SEM-11. The checker types each operation at its call.
 // The signatures below name a representative shape.
 pub fn wrapping_add(a: Simd[u8, 16], b: Simd[u8, 16]) -> Simd[u8, 16] noalloc
 

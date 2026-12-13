@@ -1,4 +1,4 @@
-// Module `order` (SEM-7): the three-way order of `<`; std.order extends it.
+// Spec: SEM-7. The three-way order of `<`; std.order extends it.
 /// Three-way order, the order of `<`: Less when a < b, Greater when b < a, else Equal,
 /// from one ordering of a and b. Cost: O(1) for scalars; one pass over the common prefix
 /// for sequences. Use `list.sort_ordered(mut ids)` to sort in this order.

@@ -1,4 +1,4 @@
-// FORM #78: source callees are checked after their caller sealed their rows.
+// Source callees are checked after their caller sealed their rows.
 // Mirrored from core/front/cases/body/word-carriage.hirsel's early/later fence.
 type Direction: ordered = North | East | South | West
 

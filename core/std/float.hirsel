@@ -1,4 +1,4 @@
-// Module `float`, extended (LANG-7): library members of the core module `float` (SEM-2),
+// Spec: LANG-7. Library members of the core module `float` (SEM-2),
 // over its core conversions (from_int, to_int, widen, narrow, to_bits32/64,
 // from_bits32/64; core/core/float.hirsel).
 //

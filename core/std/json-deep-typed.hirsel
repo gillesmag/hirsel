@@ -1,7 +1,3 @@
-// -----------------------------------------------------------------------------
-// Group D: Deep typed wire measurement, streaming, reading, and budget quote
-// -----------------------------------------------------------------------------
-
 type DeepWriteCursor {
     depth: u64,
     pos: u64,
@@ -365,10 +361,6 @@ pub fn write_typed_with[T](
     }
     Ok(length)
 }
-
-// -----------------------------------------------------------------------------
-// Deep typed wire reader (wire_bytes_with)
-// -----------------------------------------------------------------------------
 
 const R_ARRAY: u8 = 0
 
@@ -1558,10 +1550,6 @@ fn deep_start_record_member[in a](
     d.records[rec_idx].current_field = NONE_ID
     Ok((MODE_SKIP, 0))
 }
-
-// -----------------------------------------------------------------------------
-// Deep canonical wire read budget quote (wire_bytes_budget_with)
-// -----------------------------------------------------------------------------
 
 fn quote_growth_seq(slot: u64, n: u64) -> Result[u64, DeepError] noalloc {
     match json.budget.growing_seq(slot, n) {

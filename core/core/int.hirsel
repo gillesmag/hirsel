@@ -1,4 +1,4 @@
-// Module `int` (SEM-1).
+// Spec: SEM-1.
 pub const I8_MIN: i8 = -128
 
 pub const I8_MAX: i8 = 127

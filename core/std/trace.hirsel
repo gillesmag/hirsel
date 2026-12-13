@@ -1,4 +1,4 @@
-// Module `trace`: leveled log lines to Stderr. Contract: api/trace.md.
+// Leveled log lines to Stderr. Contract: api/trace.md.
 /// The value of one log field.
 pub type Value = Str(String) | Bool(bool) | Int(i64) | Double(f64) | Blob(Bytes)
 

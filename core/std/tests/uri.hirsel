@@ -466,7 +466,7 @@ fn port_is(text: String, expected: u16) -> bool {
     uri.port_number(text, u) == Some(expected) && recomposes(text)
 }
 
-// U3. RFC 3986 §3.2.3, rfc3986.txt:1158-1182 and retired SEM-3-uri-strict-numeric.
+// U3. RFC 3986 §3.2.3, rfc3986.txt:1158-1182.
 // Mutants: reject a long string of leading zeros, or truncate at 16 bits.
 // expect: run numeric_ports() = true
 fn numeric_ports() -> bool {
@@ -709,7 +709,7 @@ fn go_query_pairs() -> bool {
         query_row("?a=1&b=2;", "a|1\nb|2;\n")
 }
 
-// U6. RFC 3986 §3.4, rfc3986.txt:1317-1352, and the retired SEM-3 query pairs.
+// U6. RFC 3986 §3.4, rfc3986.txt:1317-1352.
 // Mutants: split the value at the second '=' or return a field for '&&'.
 // expect: run raw_query_spans() = true
 fn raw_query_spans() -> bool {

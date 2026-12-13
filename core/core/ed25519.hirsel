@@ -1,4 +1,4 @@
-// Module `ed25519`: pure Ed25519 signature verification.
+// Pure Ed25519 signature verification.
 /// Verify sig over msg against a 32-byte Ed25519 public key. A key or R that `weak_point`
 /// names is refused.
 pub fn verify(key: Bytes, msg: Bytes, sig: Bytes) -> bool noalloc {

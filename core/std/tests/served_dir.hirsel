@@ -687,7 +687,7 @@ fn serve_rot(take mount: RotMount) -> sim.fs.Fs waits {
     take fs
 }
 
-// S13-F2: remove_tree("a") must leave a's subtree gone so an open handle to a
+// remove_tree("a") must leave a's subtree gone so an open handle to a
 // sees NotFound for a/f and rot() only ever targets reachable files (/live),
 // never orphaned files with bogus root paths like "/f".
 // expect: run sim_remove_tree_excludes_subtree_from_rot(tasks) = true

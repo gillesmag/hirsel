@@ -1,4 +1,3 @@
-// --- Huffman literal coding ---
 // Stable LSD radix sort of count-major keys (count << 8 | symbol) by count,
 // one 8-bit pass per count byte. Keys arrive in ascending symbol order, so the
 // result is ascending by the whole key.
@@ -523,7 +522,6 @@ fn encode_literals_section(lits: Bytes, mut t: EncTables, mut out: Bytes) -> (u6
     (0u64, false)
 }
 
-// --- Sequence code tables and fast match finders ---
 const LL_CODE_TBL: Inline[
     u8,
     64,

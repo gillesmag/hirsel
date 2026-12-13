@@ -701,7 +701,7 @@ fn served_multi_origin(take job: (Net, Clock)) -> u16 waits {
 
 // Multi-origin policy admits every explicitly configured origin (e.g. loopback dev +
 // remote HTTPS stage), rejects unlisted origins and mismatched ports, and rejects wildcard
-// host entries at construction to preserve G-138 isolated origin invariants.
+// host entries at construction to preserve isolated origin invariants.
 // expect: run socket_multi_origin_admission(tasks) = true
 fn socket_multi_origin_admission(tasks: Tasks) -> bool waits {
     let mut wildcard_origins: List[String] = list.new()

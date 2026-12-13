@@ -1,4 +1,4 @@
-// Module `p384`: ECDSA signature verification with SHA-384.
+// ECDSA signature verification with SHA-384.
 /// Verify a 96-byte IEEE P1363 signature against an uncompressed SEC 1 key.
 pub fn verify(key: Bytes, msg: Bytes, sig: Bytes) -> bool noalloc {
     int.work_steps(17, list.len(msg))

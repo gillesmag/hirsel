@@ -1,4 +1,4 @@
-// Module `channel` (CONC-4, CONC-5).
+// Spec: CONC-4, CONC-5.
 pub fn new[T: send](cap: u64) -> (Sender[T], Receiver[T])
 
 pub fn depth[T: send](rx: Receiver[T]) -> u64 noalloc

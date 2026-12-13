@@ -1,4 +1,4 @@
-// Module `log` (MEM-29): an append-only log, a library type over a task-local cell.
+// Spec: MEM-29. An append-only log, a library type over a task-local cell.
 // Outside this module a log can only be appended to through a view and finished by
 // whoever owns it, so no holder of a view can read, remove or replace an entry.
 pub opaque type Log[E: inert] {

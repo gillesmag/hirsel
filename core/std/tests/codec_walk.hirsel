@@ -81,7 +81,7 @@ fn check_walk_parity[T](c: codec.Codec[T], b: Bytes, expected: u64) -> bool {
         && walked_binary_code(s, b) == expected
 }
 
-// S10-F3: codec_walk enforces canonical SEM-2 NaNs (matching codec.decode), skips Strings
+// codec_walk enforces canonical SEM-2 NaNs (matching codec.decode), skips Strings
 // with in-place UTF-8 validation under bound bytes 0, and rejects duplicate Map keys across
 // walk, skip_value, and json.write_walked.
 // expect: run walk_atom_nan_string_and_map_keys() = true
@@ -252,7 +252,7 @@ fn build_map_step(layers: u64) -> MapStep {
     take cur
 }
 
-// S10-F3: json.write_walked counts JSON containers identically to json.write_typed at the
+// json.write_walked counts JSON containers identically to json.write_typed at the
 // TYPED_DEPTH = 64 boundary for Option (WalkWrap = +0), 0-arg Variant (WalkWrap = +0),
 // 2-arg Variant (WalkParts = +2), and Map (WalkMap = +1 outer, +1 per entry).
 // expect: run write_walked_depth_parity() = true

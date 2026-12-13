@@ -1,4 +1,4 @@
-// Module `string`, extended (LANG-7): library members of the core module `string` (SEM-3).
+// Spec: LANG-7. Library members of the core module `string` (SEM-3).
 // The core members (new, from, from_utf8, into_bytes, as_bytes, slice, next_scalar,
 // byte_len, push, push_char, make_ascii_upper, make_ascii_lower) are declared in core/core/string.hirsel. Field
 // legend, GROWTH and FREEZE: API.md, "Reading a contract".

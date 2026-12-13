@@ -2190,7 +2190,7 @@ fn idle_expiry_peer(take job: IdlePeerJob) -> (bool, u64) waits {
     (closed, host.mono_ns(clock) - parked_at)
 }
 
-// S12-F5: pooled idle connections must expire and close at `idle_ns` even when the pool
+// Pooled idle connections must expire and close at `idle_ns` even when the pool
 // receives zero subsequent traffic; `idle_ns = 0` closes immediately without spinning.
 // expect: run fetch_idle_expires_while_quiet(network) = true
 fn fetch_idle_expires_while_quiet(n: Net, c: Clock, tasks: Tasks) -> bool waits {

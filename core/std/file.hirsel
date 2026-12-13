@@ -1,4 +1,4 @@
-// Module `file`: files below a Dir, as library code over core's host primitives
+// Files below a Dir, as library code over core's host primitives
 // (core/core/host.hirsel; core.md, "Host"). Every operation passes the replay point
 // at issue and at delivery (CAP-8) and, when marked `waits`, is a cancellation point
 // (CONC-7). Field legend: API.md; "Prefix:" says what has happened on the host when the

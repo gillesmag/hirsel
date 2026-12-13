@@ -1,4 +1,4 @@
-// Module `cores` (CAP-4, CAP-7, CONC-15): exclusive dedicated-shard core budget.
+// Spec: CAP-4, CAP-7, CONC-15. Exclusive dedicated-shard core budget.
 
 // Currently unlent cores available in `c`. Pure single-Unit read.
 pub fn available(c: Cores) -> u32 noalloc

@@ -1,4 +1,4 @@
-// Module `seq` (MEM-12). An IndexedSpan[T] is read where a SeqSpan[T] is expected.
+// Spec: MEM-12. An IndexedSpan[T] is read where a SeqSpan[T] is expected.
 pub fn len[T: packed](s: SeqSpan[T]) -> u64 noalloc
 
 pub fn nth[T: packed](s: SeqSpan[T], i: u64) -> Option[View[T]] in s noalloc

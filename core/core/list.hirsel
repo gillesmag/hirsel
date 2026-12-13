@@ -1,4 +1,4 @@
-// Module `list` (SEM-4). Bytes is List[u8].
+// Spec: SEM-4. Bytes is List[u8].
 pub fn new[T]() -> List[T] noalloc
 
 pub fn with_capacity[T](n: u64) -> List[T]

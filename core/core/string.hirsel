@@ -1,4 +1,4 @@
-// Module `string` (SEM-3).
+// Spec: SEM-3.
 pub fn new() -> String noalloc
 
 pub fn from(s: String) -> String {

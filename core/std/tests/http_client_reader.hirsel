@@ -576,7 +576,7 @@ fn run_buffered_chunked_client(n: Net, c: Clock) -> bool waits {
     resp1_ok && resp2_ok && resp3_ok && first4 == 4 && out4 == b"abcd" && overflow_refused
 }
 
-// S12-F4: RFC 9112 §7.1 chunked framing and trailer reads must buffer instead of issuing
+// RFC 9112 §7.1 chunked framing and trailer reads must buffer instead of issuing
 // one 1-byte recv per framing/trailer byte, while preserving keep-alive boundaries, direct
 // payload reads for large chunks, and the 1-byte EOF overflow probe on close-delimited bodies.
 // expect: run http_client_chunked_buffered_framing_recvs(tasks) = true

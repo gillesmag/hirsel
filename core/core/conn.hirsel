@@ -1,4 +1,4 @@
-// Module `conn` (CONC-17): connections between units.
+// Spec: CONC-17. Connections between units.
 //
 // Cross-unit transfer rules (CONC-15, CONC-17, FAIL-15):
 // - `Bytes` / `String` / `List[T: cross]`: contents copied and charged to the receiving unit's limit.

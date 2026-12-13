@@ -1,4 +1,4 @@
-// Module `arena`: explicit region construction, with no ambient region or hidden sizing
+// Explicit region construction, with no ambient region or hidden sizing
 // pass. Goose's receiving destination and Rust's Vec::with_capacity supply the shape;
 // MEM-4 adds recoverable admission and preserves every admitted region prefix.
 /// Streams a batch whose element is streamable, using at most n bytes. Unlike a bare

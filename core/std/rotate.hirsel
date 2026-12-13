@@ -1,4 +1,4 @@
-// Module `rotate`: the admission step of the rotation lifecycle (TLS-10).
+// The admission step of the rotation lifecycle (TLS-10).
 /// Why a proof of use refused a replacement.
 pub type ProofError: send = Refused(String) | TimedOut
 

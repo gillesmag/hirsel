@@ -1,4 +1,4 @@
-// Module `int`, extended (LANG-7): library members of the core module `int` (SEM-1). The
+// Spec: LANG-7. Library members of the core module `int` (SEM-1). The
 // core members (wrapping_, checked_, saturating_, widen, narrow, try_narrow, truncate,
 // parse) are declared in core/core/int.hirsel, generic over the integer types.
 /// Parses the whole of s as an unsigned number in `base` (2 to 36), digits as char.digit

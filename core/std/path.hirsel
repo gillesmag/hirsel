@@ -1,4 +1,4 @@
-// Module `path`: text operations for names relative to a Dir (core.md, Host).
+// Text operations for names relative to a Dir (core.md, Host).
 /// A fault at a byte offset in the input, or a refused growth of the output string.
 pub type Error = Invalid(u64)
 

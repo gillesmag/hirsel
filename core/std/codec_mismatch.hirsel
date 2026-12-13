@@ -1,4 +1,4 @@
-// Module `codec_mismatch`: what `codec.resolve` reports for a writer's schema that does
+// What `codec.resolve` reports for a writer's schema that does
 // not resolve against a reader's (SEM-10), and the text of a schema's types and paths.
 // The functions read schema bytes `codec` has already checked.
 /// How one part of a writer's schema fails to resolve against a reader's (SEM-10).

@@ -1,6 +1,4 @@
-// DEFLATE block decoding follows Go compress/flate/inflate.go
-// (ebe2feefc400) and zlib contrib/puff/puff.c:235-255,340-379
-// (09155eaa2f92). The count/symbol walk reads only the bits it needs,
+// The count/symbol walk reads only the bits it needs,
 // so a push caller can discard all consumed bytes between calls.
 pub type Format: key = Raw | Zlib | Gzip
 

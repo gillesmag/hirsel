@@ -1,4 +1,4 @@
-// Module `rc` (MEM-14, MEM-16).
+// Spec: MEM-14, MEM-16.
 pub fn new[T: shareable](take x: T) -> Rc[T]
 
 pub fn share[T: shareable](h: Rc[T]) -> Rc[T] noalloc

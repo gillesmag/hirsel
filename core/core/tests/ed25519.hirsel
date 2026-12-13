@@ -181,7 +181,8 @@ fn sv18_scalar_boundary() -> bool {
 // Case 3 (mixed A, mixed R) satisfies the equation and verifies. Cases 4 (mixed A, mixed R),
 // 5 (mixed A, prime-order R) and ZIP-215 case 14 (order-8 A, identity R, S = 0) satisfy only
 // the cofactored equation 8[S]B = 8R + 8[k]A and are rejected. The last case is hand-built:
-// A = [a]B + T, with a the SHA-256 of "hirsel lane 4250 mixed-order key" read little-endian
+// A = [a]B + T, with a the bytes
+// 0e25ae83a04d1c67d06f5d3c3d41986c44e889633e8a560fb5b6ee52bee39b06 read little-endian
 // mod L and T the order-8 point c717..037a; R = 00..00 has order 4, S = k * a mod L, and the
 // message "order-4 R 0" makes R + [k]T the identity. Python integers checked
 // [S]B - [k]A = R, so only the small-order R refuses it.

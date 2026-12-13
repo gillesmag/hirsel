@@ -1,4 +1,4 @@
-// G-57 §4 credit coverage through the shipped entry points: a Front admission
+// Credit coverage through the shipped entry points: a Front admission
 // credit attached to a fixed stream (stream.spec_fixed) or a relayed reply
 // (http.response_relayed) stays held until the body has settled on the wire,
 // and returns exactly once. A planned owned-state server keeps a

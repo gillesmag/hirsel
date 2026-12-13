@@ -1,4 +1,4 @@
-// Module `span` (MEM-3, MEM-12).
+// Spec: MEM-3, MEM-12.
 pub fn builder[T: plain](r: Region) -> SpanBuilder[T, in r] noalloc
 
 pub fn with_capacity[T: plain](r: Region, n: u64) -> SpanBuilder[T, in r]

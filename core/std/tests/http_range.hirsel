@@ -534,7 +534,7 @@ fn repeat_range(spec: String, count: u64) -> String {
     take header
 }
 
-// S12-F1 law: 1,000 overlapping ranges `bytes=0-,0-,0-...` must cost at most
+// Law: 1,000 overlapping ranges `bytes=0-,0-,0-...` must cost at most
 // the object size in bytes (oracle: SIZE) and bounded stream.Read count,
 // ignoring the abusive Range set per RFC 9110 §14.2 (200 OK full object).
 // expect: run http_range_source_range_amplification(network) = true
@@ -723,7 +723,7 @@ fn next_rand(state: u64) -> u64 {
     s
 }
 
-// S12-F1 law: a random set of ranges is either served as their sorted, merged
+// Law: a random set of ranges is either served as their sorted, merged
 // union (206 single or multipart/byteranges with total body <= SIZE), 416 if
 // none are satisfiable, or falls back to 200 OK whole object when the range
 // count exceeds the cap or multipart overhead exceeds SIZE.

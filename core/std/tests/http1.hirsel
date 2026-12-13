@@ -1,4 +1,4 @@
-// httparse a0fa552e and Go ebe2feefc400, ported from 64d4d617.
+// httparse a0fa552e and Go ebe2feefc400.
 // These laws parse request heads only. Go's body, URL and transfer-framing
 // checks belonged to the deleted HTTP adapter, not httparse's head parser.
 // expect: run explicit_event_stream_acceptance() = true
@@ -801,7 +801,7 @@ fn go_head_10() -> bool {
     )
 }
 
-// Historical 64d4d617 target-boundary control 0; head only.
+// Target-boundary control 0; head only.
 // Mutant: drop_head_field.
 // expect: run go_head_11() = true
 fn go_head_11() -> bool {
@@ -817,7 +817,7 @@ fn go_head_11() -> bool {
     )
 }
 
-// Historical 64d4d617 target-boundary control 1; head only.
+// Target-boundary control 1; head only.
 // Mutant: drop_head_field.
 // expect: run go_head_12() = true
 fn go_head_12() -> bool {
@@ -833,7 +833,7 @@ fn go_head_12() -> bool {
     )
 }
 
-// Historical 64d4d617 target-boundary control 2; head only.
+// Target-boundary control 2; head only.
 // Mutant: drop_head_field.
 // expect: run go_head_13() = true
 fn go_head_13() -> bool {
@@ -932,7 +932,7 @@ fn uri_utf8() -> bool {
         )
 }
 
-// Go ebe2feefc400 readrequest_test.go:130; rejected by the old adapter, valid head.
+// Go ebe2feefc400 readrequest_test.go:130; valid head.
 // URI and body framing are outside httparse. Mutant: interpret_body_framing.
 // expect: run go_adapter_boundary_00() = true
 fn go_adapter_boundary_00() -> bool {
@@ -952,7 +952,7 @@ fn go_adapter_boundary_00() -> bool {
     )
 }
 
-// Go ebe2feefc400 readrequest_test.go:182; rejected by the old adapter, valid head.
+// Go ebe2feefc400 readrequest_test.go:182; valid head.
 // URI and body framing are outside httparse. Mutant: interpret_body_framing.
 // expect: run go_adapter_boundary_02() = true
 fn go_adapter_boundary_02() -> bool {
@@ -976,7 +976,7 @@ fn go_adapter_boundary_02() -> bool {
     )
 }
 
-// Go ebe2feefc400 readrequest_test.go:213; rejected by the old adapter, valid head.
+// Go ebe2feefc400 readrequest_test.go:213; valid head.
 // URI and body framing are outside httparse. Mutant: interpret_body_framing.
 // expect: run go_adapter_boundary_03() = true
 fn go_adapter_boundary_03() -> bool {
@@ -1000,7 +1000,7 @@ fn go_adapter_boundary_03() -> bool {
     )
 }
 
-// Go ebe2feefc400 readrequest_test.go:464; rejected by the old adapter, valid head.
+// Go ebe2feefc400 readrequest_test.go:464; valid head.
 // URI and body framing are outside httparse. Mutant: interpret_body_framing.
 // expect: run go_adapter_boundary_05() = true
 fn go_adapter_boundary_05() -> bool {
@@ -1018,7 +1018,7 @@ fn go_adapter_boundary_05() -> bool {
     )
 }
 
-// Go ebe2feefc400 readrequest_test.go:465; rejected by the old adapter, valid head.
+// Go ebe2feefc400 readrequest_test.go:465; valid head.
 // URI and body framing are outside httparse. Mutant: interpret_body_framing.
 // expect: run go_adapter_boundary_06() = true
 fn go_adapter_boundary_06() -> bool {
@@ -1040,7 +1040,7 @@ fn go_adapter_boundary_06() -> bool {
     )
 }
 
-// Go ebe2feefc400 readrequest_test.go:470; rejected by the old adapter, valid head.
+// Go ebe2feefc400 readrequest_test.go:470; valid head.
 // URI and body framing are outside httparse. Mutant: interpret_body_framing.
 // expect: run go_adapter_boundary_07() = true
 fn go_adapter_boundary_07() -> bool {

@@ -1,4 +1,4 @@
-// Module `clock`: monotonic deadlines and waits (core.md, "Host"). Clock is a core
+// Monotonic deadlines and waits (core.md, "Host"). Clock is a core
 // capability type; a run's Clock comes from `main`'s granted parameters (CAP-4). Core has
 // one waiting clock operation, `host.sleep_until`, on an absolute deadline in
 // `host.mono_ns` nanoseconds; a relative wait is library code over it, here. Field

@@ -1,5 +1,4 @@
-// XXH3-64, seed zero and the default secret. Recurrence adapted from
-// xxhash-rust 0.8.15 const_xxh3.rs and xxh3_common.rs; the streaming state keeps
+// XXH3-64, seed zero and the default secret. The streaming state keeps
 // the final stripe separately so add never needs to retain its input.
 const SECRET: Inline[
     u8,

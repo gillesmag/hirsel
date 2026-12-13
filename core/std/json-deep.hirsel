@@ -87,11 +87,8 @@ pub fn traversal(limits: DeepLimits) -> Result[Traversal, DeepError] {
     ))
 }
 
-// -----------------------------------------------------------------------------
-// WorkBudget: enforces `limits.work_bytes - fixed_bytes` on temporary scratch
+// WorkBudget enforces `limits.work_bytes - fixed_bytes` on temporary scratch
 // without charging separately-accounted document or output buffers.
-// -----------------------------------------------------------------------------
-
 type WorkBudget {
     limit: u64,
     used: u64
@@ -375,10 +372,6 @@ fn deep_key_map_release(mut w: WorkBudget, m: DeepKeyMap) noalloc {
     w.used = int.saturating_sub(w.used, m.key_bytes)
 }
 
-// -----------------------------------------------------------------------------
-// Group A: size_with and skip_with
-// -----------------------------------------------------------------------------
-
 /// Computes the same compact logical size as `size`, iteratively up to `t`'s depth.
 pub fn size_with(mut t: Traversal, s: String) -> Result[u64, DeepError] noalloc {
     list.clear(mut t.frames)
@@ -467,10 +460,6 @@ fn deep_sized_value(mut t: Traversal, s: String, mut i: u64) -> Result[u64, Deep
         }
     }
 }
-
-// -----------------------------------------------------------------------------
-// Group B: DeepDocument, parse_with, accessors, and parse_tree_with
-// -----------------------------------------------------------------------------
 
 /// Parses `s` iteratively into a flat-indexed `DeepDocument`, retaining `s` once.
 pub fn parse_with(mut t: Traversal, take s: String) -> Result[DeepDocument, DeepError] {

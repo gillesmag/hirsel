@@ -940,7 +940,6 @@ pub fn sign_jwt(s: Signer, mut out: String, claims: String) -> Result[(), Error]
     sign_jws(s, mut out, header, string.as_bytes(claims))
 }
 
-// ---- JWK (RFC 7517 section 4, RFC 7518 section 6, RFC 8037 section 2) ----
 type JwkSeen {
     kty: Option[String],
     crv: Option[String],

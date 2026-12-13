@@ -1,4 +1,4 @@
-// Module `list`, extended (LANG-7): library members of the core module `list` (SEM-4). The
+// Spec: LANG-7. Library members of the core module `list` (SEM-4). The
 // core members (new, with_capacity, len, capacity, reserve, get, slice, push, pop, set,
 // clear, fill, append, sum) are declared in core/core/list.hirsel; a call names both sets
 // the same way, `list.push` and `list.sort`. `Bytes` is `List[u8]` (SEM-3), so every
@@ -26,7 +26,6 @@ pub fn get_or[T: plain](xs: List[T], i: u64, x: T) -> T noalloc {
     }
 }
 
-// ADAPTED from memchr 2.8.3 src/arch/generic/memchr.rs:143-230.
 // Scan 128-byte groups and finish with in-range 32-byte loads.
 // Requires len(hay) - from >= 32.
 fn find_byte_lanes(

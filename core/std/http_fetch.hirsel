@@ -1,4 +1,4 @@
-// Module `http_fetch`: the connection pool and fetch behind `std.http_client`'s Fetch
+// The connection pool and fetch behind `std.http_client`'s Fetch
 // section (HTTP-18). A `Pool` owns one coordinator task, which keeps the idle connections
 // and the slot counts and nothing else. A `Client` is a send handle holding a sender to it.
 // A fetch asks for a lease, does its own socket I/O on the leased connection, and parks the

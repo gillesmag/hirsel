@@ -1,4 +1,4 @@
-// Module `codec` (SEM-10): Codec[T], the protocol a generated codec calls, the byte format,
+// Spec: SEM-10. Codec[T], the protocol a generated codec calls, the byte format,
 // the built-in codecs of core.md's codec rows, schemas, writer/reader resolution and the
 // fingerprint. Field legend: API.md.
 //

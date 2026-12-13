@@ -1,4 +1,4 @@
-// Module `telemetry`: the runtime's telemetry sink (TEL-1..9). Each operation
+// The runtime's telemetry sink (TEL-1..9). Each operation
 // writes to fixed host memory owned by the executing unit and outside every
 // program budget. It returns `()` whatever happened: a full ring, a full span
 // table and an absent sink all look the same to the program. It takes no step,

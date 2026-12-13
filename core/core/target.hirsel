@@ -1,4 +1,4 @@
-// Module `target` (PROG-6): the target a build is for, as constants the toolchain supplies.
+// Spec: PROG-6. The target a build is for, as constants the toolchain supplies.
 pub type Os: key = Linux | Macos | Ios | Freestanding
 
 pub type Arch: key = X86_64 | Aarch64 | Wasm32
