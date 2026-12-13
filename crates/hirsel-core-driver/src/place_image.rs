@@ -66,7 +66,12 @@ impl Publication {
     ) -> Result<BuildProduct, NativeStop> {
         let root = self.root();
         drop(self);
-        crate::working_sets::finish_materialisation();
+        crate::working_sets::release_materialisation();
+        place_members::collect_for_place(
+            retained
+                .as_deref()
+                .filter(|_| options.backend == Backend::Cranelift),
+        );
         let verified = match retained.as_deref_mut() {
             Some(link) => link.admission.admit(options.compiler, store, root)?,
             None => admit_local(

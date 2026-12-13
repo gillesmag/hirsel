@@ -142,6 +142,33 @@ pub struct PlaceLink {
     pub(super) roots: Option<Arc<Roots>>,
 }
 
+/// A warm worker can reuse free pages in the next phase instead of
+/// discarding and faulting them back in. DevRequest still purges on every
+/// exit. Keep the full purge for cold links, multi-batch emission and when
+/// less than a quarter of the data budget is known to be free.
+pub(super) fn collect_for_place(prior: Option<&PlaceLink>) {
+    if crate::working_sets::building_dev()
+        && prior.is_some_and(|link| link.layout.image().is_some())
+        && has_headroom(hirsel_guard::limit(), hirsel_guard::data_used())
+    {
+        return;
+    }
+    crate::working_sets::release_unused_pages();
+}
+
+fn has_headroom(limit: Option<u64>, used: Option<u64>) -> bool {
+    matches!((limit, used), (Some(cap), Some(bytes)) if bytes <= cap - cap.div_ceil(4))
+}
+
+#[test]
+fn warm_link_needs_measured_data_headroom_to_defer_collection() {
+    let cap = Some(2 << 30);
+    assert!(has_headroom(cap, Some(1536 << 20)));
+    assert!(!has_headroom(cap, Some((1536 << 20) + 1)));
+    assert!(!has_headroom(cap, None));
+    assert!(!has_headroom(None, Some(0)));
+}
+
 /// The entry ABIs, descriptors and activation registration a Place link's
 /// roots read from the factory, private Serves, server adapter and binder
 /// bodies: a function of those bodies, their identities, the entry
@@ -579,9 +606,10 @@ impl Members {
             placed[index] = Some((identity, key, optimized, product));
         }
         misses.sort_by_key(|(_, _, _, _, pending, _, _, _)| pending.pack());
+        let warm = fast_prior.filter(|_| misses.len() <= hirsel_guard::jobs());
         if let Some(source) = published {
             source.clear_pack_cache();
-            crate::working_sets::release_unused_pages();
+            collect_for_place(warm);
         }
         // Emit misses in pack order on one pool so small packs do not serialize
         // workers behind per-pack barriers; `BodySource` caches one active pack
@@ -663,7 +691,7 @@ impl Members {
             // ranges, not a second heap copy of the object bytes.
             store.commit()?;
         }
-        crate::working_sets::release_unused_pages();
+        collect_for_place(warm);
         self.emitted += emitted_count;
         let mut members = Vec::with_capacity(placed.len());
         for slot in placed {

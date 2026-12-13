@@ -452,12 +452,21 @@ impl CheckProduct {
             .into_iter()
             .map(|row| (row.hash, row))
             .collect();
-        let mut toolchain: BTreeSet<_> = addresses
-            .keys()
-            .map(|identity| &identity.definition.0.package)
-            .filter(|package| self.index.supplied_by_toolchain(package))
-            .cloned()
-            .collect();
+        // Identity order starts with the package name and version. Resolve
+        // provenance and clone the package once per run of instances.
+        let mut toolchain = BTreeSet::new();
+        let mut include_packages = |addresses: &BTreeMap<Identity, ContentHash>| {
+            let mut last = None;
+            for id in addresses.keys() {
+                let package = &id.definition.0.package;
+                if last.replace(package) != Some(package)
+                    && self.index.supplied_by_toolchain(package)
+                {
+                    toolchain.insert(package.clone());
+                }
+            }
+        };
+        include_packages(&addresses);
         let mut foreign_functions = reached.materialized.foreign.clone();
         let mut files: BTreeMap<_, _> = files
             .into_iter()
@@ -586,14 +595,7 @@ impl CheckProduct {
                     bodies.insert(adapter.code.body.hash, adapter.code);
                     raw_bodies.insert(adapter.code.body.hash, (adapter_body.into(), adapter_annex));
                 }
-                toolchain.extend(
-                    released
-                        .addresses
-                        .keys()
-                        .map(|id| &id.definition.0.package)
-                        .filter(|package| self.index.supplied_by_toolchain(package))
-                        .cloned(),
-                );
+                include_packages(&released.addresses);
                 for row in std::mem::take(&mut released.files) {
                     if *files.entry(row.path).or_insert(row.digest) != row.digest {
                         return Err(NativeStop::Entry(

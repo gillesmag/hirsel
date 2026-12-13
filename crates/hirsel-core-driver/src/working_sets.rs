@@ -131,11 +131,15 @@ pub fn settle_packs() {
 /// linking, or idle retention. Keep the check, recipe and link state that the
 /// next edit can reuse.
 pub fn finish_materialisation() {
+    release_materialisation();
+    release_unused_pages();
+}
+
+pub(crate) fn release_materialisation() {
     if retaining() || workspace() {
         let (id, _) = current();
         release_tier(ShedTier::Materialisation, &|owner, _| owner == id);
     }
-    release_unused_pages();
 }
 
 /// Release Cranelift compilation scratch, drop mapped pack resident pages and
