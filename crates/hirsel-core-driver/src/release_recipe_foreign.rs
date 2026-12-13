@@ -136,7 +136,7 @@ impl CheckProduct {
                 return Ok(None);
             }
             let row = match &capture.code {
-                ForeignCode::Wasm(module) => module,
+                ForeignCode::Wasm { module, .. } => module,
                 ForeignCode::Native { archives, .. } => select(&module, archives, target)?,
             };
             Ok(Some(archive_ref(row)))
@@ -230,7 +230,7 @@ impl CheckProduct {
         for leaf in modules.values() {
             let function = &leaf.functions[0].identity.definition;
             let row = match &self.foreign_capture(function)?.1.code {
-                ForeignCode::Wasm(module) => {
+                ForeignCode::Wasm { module, .. } => {
                     let artifact = contained::compile_module(leaf, module, target, cache)?;
                     sealed.contain(ContentHash(module.pin.0), artifact);
                     selected.insert(ContentHash(module.pin.0), module);
@@ -337,7 +337,7 @@ impl CheckProduct {
             let function = &leaf.functions[0].identity.definition;
             let (_, capture) = self.foreign_capture(function)?;
             match &capture.code {
-                ForeignCode::Wasm(module) => {
+                ForeignCode::Wasm { module, .. } => {
                     contained::validate_module(leaf, module, &options.target)?;
                     modules.push(ContentHash(module.pin.0));
                 }

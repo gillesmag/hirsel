@@ -158,7 +158,13 @@ pub enum ForeignCode {
         thread: hirsel_core_ids::ForeignThread,
         archives: std::collections::BTreeMap<String, ForeignArchiveCapture>,
     },
-    Wasm(ForeignArchiveCapture),
+    /// The pinned module and its static import bindings: each Wasm
+    /// namespace, in byte order, names an ordinary module of the same
+    /// package by its path components (FFI-11).
+    Wasm {
+        module: ForeignArchiveCapture,
+        imports: std::collections::BTreeMap<String, Vec<String>>,
+    },
 }
 
 /// How a foreign module's code runs: linked into the program with a thread
@@ -190,14 +196,14 @@ impl ForeignModuleCapture {
     pub fn containment(&self) -> Containment {
         match self.code {
             ForeignCode::Native { thread, .. } => Containment::Native(thread),
-            ForeignCode::Wasm(_) => Containment::Wasm,
+            ForeignCode::Wasm { .. } => Containment::Wasm,
         }
     }
 
     pub fn thread(&self) -> hirsel_core_ids::ForeignThread {
         match self.code {
             ForeignCode::Native { thread, .. } => thread,
-            ForeignCode::Wasm(_) => hirsel_core_ids::ForeignThread::Any,
+            ForeignCode::Wasm { .. } => hirsel_core_ids::ForeignThread::Any,
         }
     }
 
@@ -205,14 +211,22 @@ impl ForeignModuleCapture {
     pub fn archives(&self) -> Option<&std::collections::BTreeMap<String, ForeignArchiveCapture>> {
         match &self.code {
             ForeignCode::Native { archives, .. } => Some(archives),
-            ForeignCode::Wasm(_) => None,
+            ForeignCode::Wasm { .. } => None,
         }
     }
 
     pub fn wasm(&self) -> Option<&ForeignArchiveCapture> {
         match &self.code {
             ForeignCode::Native { .. } => None,
-            ForeignCode::Wasm(module) => Some(module),
+            ForeignCode::Wasm { module, .. } => Some(module),
+        }
+    }
+
+    /// The static import bindings of a contained module (FFI-11).
+    pub fn imports(&self) -> Option<&std::collections::BTreeMap<String, Vec<String>>> {
+        match &self.code {
+            ForeignCode::Native { .. } => None,
+            ForeignCode::Wasm { imports, .. } => Some(imports),
         }
     }
 }

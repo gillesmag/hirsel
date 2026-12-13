@@ -315,9 +315,10 @@ pub(super) fn capture_member(
                     archives: captured,
                 }
             }
-            crate::package_manifest::Code::Wasm(module) => {
-                ForeignCode::Wasm(row(module, "module", walk(dir, Path::new(&module.file)))?)
-            }
+            crate::package_manifest::Code::Wasm { module, imports } => ForeignCode::Wasm {
+                module: row(module, "module", walk(dir, Path::new(&module.file)))?,
+                imports: imports.clone(),
+            },
         };
         foreign.insert(
             module.clone(),

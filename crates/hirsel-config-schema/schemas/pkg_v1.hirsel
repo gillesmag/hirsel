@@ -310,7 +310,7 @@ pub type Thread: codec = Any | Own | Initial
 
 pub type ForeignModule: codec =
     Native(symbols: String, thread: Option[Thread], archives: List[ArchiveFile])
-    | Contained(symbols: String, file: String, sha256: String)
+    | Contained(symbols: String, file: String, sha256: String, imports: Option[Map[String, String]])
 
 pub type ArchiveFile: codec {
     target: String,

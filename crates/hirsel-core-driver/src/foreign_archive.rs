@@ -53,7 +53,7 @@ pub(crate) fn recipe_code(capture: &ForeignModuleCapture) -> ForeignCode {
                 })
                 .collect(),
         },
-        hirsel_core_resolve::ForeignCode::Wasm(row) => ForeignCode::Wasm(archive_ref(row)),
+        hirsel_core_resolve::ForeignCode::Wasm { module: row, .. } => ForeignCode::Wasm(archive_ref(row)),
     }
 }
 

@@ -647,7 +647,10 @@ defines the meaning and validity of each rule.
 
 The [`ForeignModule` and `ArchiveFile` schemas][pkg-schema] define
 `Native(symbols: String, thread: Option[Thread], archives: List[ArchiveFile])` and
-`Contained(symbols: String, file: String, sha256: String)`.
+`Contained(symbols: String, file: String, sha256: String, imports: Option[Map[String, String]])`.
+A contained row's `imports` maps each Wasm import namespace to an ordinary source module
+of the same package, empty when omitted
+([FFI-11](foreign.md#ffi-11-a-contained-module-is-admitted-by-its-pin-and-its-shape)).
 `Thread` is `Any`, `Own` or `Initial`, and an omitted `thread` is `Any`.
 Each `ArchiveFile` requires `target: String`, `file: String` and `sha256: String`,
 and takes `system: Option[List[String]]`, the row's system libraries, empty when omitted.

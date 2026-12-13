@@ -2,6 +2,7 @@ use crate::package_content::{Id, PathTree, Root, symbol_prefix, target_name};
 use crate::package_dir::{module_path, path_rule};
 use hirsel_config_schema::{Config, pkg_v1 as cfg};
 use hirsel_core_ids::Sha256Digest;
+mod foreign;
 mod git;
 pub mod name;
 use git::git_ref_rule;
@@ -61,7 +62,12 @@ pub enum Code {
         thread: hirsel_core_ids::ForeignThread,
         archives: BTreeMap<String, Archive>,
     },
-    Wasm(Archive),
+    /// The module and its static import bindings: each Wasm namespace maps
+    /// to an ordinary source module of this package (FFI-11).
+    Wasm {
+        module: Archive,
+        imports: BTreeMap<String, Vec<String>>,
+    },
 }
 
 #[derive(Clone)]
@@ -485,9 +491,6 @@ impl Manifest {
                 format!("tests.refusals: {path:?} breaks the path rules: {rule}")
             })?;
         }
-        let mut prefixes = BTreeSet::new();
-        let mut archive_paths = BTreeSet::new();
-        let mut foreign = BTreeMap::new();
         let mut listed = Vec::new();
         listed.extend(sources.keys().map(|p| (p.as_str(), "sources".to_owned())));
         listed.extend(
@@ -567,106 +570,13 @@ impl Manifest {
         );
         let foreign_modules: BTreeMap<_, _> =
             package.foreign.unwrap_or_default().into_iter().collect();
-        for (name, module) in &foreign_modules {
-            let field = format!("foreign.{name}");
-            let symbols = match module {
-                cfg::ForeignModule::Native { symbols, .. }
-                | cfg::ForeignModule::Contained { symbols, .. } => symbols,
-            };
-            let components = module_path(name)
-                .ok_or_else(|| format!("{field}: {name:?} is not a module path"))?;
-            let count = sources.values().filter(|path| **path == components).count();
-            if count != 1 {
-                return Err(format!("{field}: module {name} is formed by {count} files"));
-            }
-            if test_sources.values().any(|path| *path == components) {
-                return Err(format!("{field}: a test-only file joins module {name}"));
-            }
-            if !symbol_prefix(symbols) || !prefixes.insert(symbols) {
-                return Err(format!("{field}.symbols: bad symbol prefix {:?}", symbols));
-            }
-            let code = match module {
-                cfg::ForeignModule::Contained { file, sha256, .. } => {
-                    path_rule(file, ".wasm").map_err(|rule| {
-                        format!("{field}: {:?} breaks the path rules: {rule}", file)
-                    })?;
-                    if !archive_paths.insert(file) {
-                        return Err(format!("{field}: {:?} is named by two rows", file));
-                    }
-                    listed.push((file, field.clone()));
-                    let pin = Sha256Digest::parse(sha256).ok_or_else(|| {
-                        format!("{field}.module: sha256 must be 64 lower-case hex digits")
-                    })?;
-                    Code::Wasm(Archive {
-                        file: file.clone(),
-                        pin,
-                        system: Vec::new(),
-                    })
-                }
-                cfg::ForeignModule::Native {
-                    thread, archives, ..
-                } => {
-                    let thread = match thread {
-                        None | Some(cfg::Thread::Any) => hirsel_core_ids::ForeignThread::Any,
-                        Some(cfg::Thread::Own) => hirsel_core_ids::ForeignThread::Own,
-                        Some(cfg::Thread::Initial) => hirsel_core_ids::ForeignThread::Initial,
-                    };
-                    let mut rows = BTreeMap::new();
-                    for row in archives {
-                        if !target_name(&row.target) {
-                            return Err(format!("{field}.archives: bad target {:?}", row.target));
-                        }
-                        path_rule(&row.file, ".a").map_err(|rule| {
-                            format!("{field}: {:?} breaks the path rules: {rule}", row.file)
-                        })?;
-                        if !archive_paths.insert(&row.file) {
-                            return Err(format!(
-                                "{field}: {:?} is named by two archive rows",
-                                row.file
-                            ));
-                        }
-                        listed.push((&row.file, field.clone()));
-                        let pin = Sha256Digest::parse(&row.sha256).ok_or_else(|| {
-                            format!("{field}.archives: sha256 must be 64 lower-case hex digits")
-                        })?;
-                        let mut system = BTreeSet::new();
-                        for library in row.system.iter().flatten() {
-                            crate::system_libraries::admit(
-                                &row.target,
-                                library,
-                                min_hirsel,
-                                &field,
-                            )?;
-                            if !system.insert(library.clone()) {
-                                return Err(format!(
-                                    "{field}: system library {library:?} is declared twice for {}",
-                                    row.target
-                                ));
-                            }
-                        }
-                        let archive = Archive {
-                            file: row.file.clone(),
-                            pin,
-                            system: system.into_iter().collect(),
-                        };
-                        if rows.insert(row.target.clone(), archive).is_some() {
-                            return Err(format!("{field}.archives: two rows for {}", row.target));
-                        }
-                    }
-                    Code::Native {
-                        thread,
-                        archives: rows,
-                    }
-                }
-            };
-            foreign.insert(
-                components,
-                Foreign {
-                    symbols: symbols.clone(),
-                    code,
-                },
-            );
-        }
+        let foreign = foreign::modules(
+            &foreign_modules,
+            &sources,
+            &test_sources,
+            min_hirsel,
+            &mut listed,
+        )?;
         let assets = package.assets.unwrap_or_default();
         crate::package_content::asset_count(assets.len())?;
         for path in &assets {

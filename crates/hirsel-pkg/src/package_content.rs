@@ -18,6 +18,7 @@ mod assets;
 pub use assets::{ASSET_BYTES, ASSET_OVERFLOW};
 pub(crate) use assets::{asset_count, asset_path};
 mod path_tree;
+mod stamp;
 pub(crate) use archive::archive_file;
 pub use archive::{LockArchive, frame_encoder, frame_reader_bytes};
 pub use path_tree::PathTree;
@@ -311,45 +312,6 @@ impl Content {
         Ok(ContentInventory(self))
     }
 
-    pub fn foreign_stamp(&self) -> ContentHash {
-        ContentHash::of_parts_stream("hirsel.foreign-stamp.v1", |hash| {
-            let mut part =
-                |bytes: &[u8]| hash.part_with(bytes.len() as u64, |writer| writer.write_all(bytes));
-            part(&(self.foreign.len() as u64).to_le_bytes())?;
-            for (module, foreign) in &self.foreign {
-                part(&(module.len() as u64).to_le_bytes())?;
-                for component in module {
-                    part(component.as_bytes())?;
-                }
-                part(foreign.symbols.as_bytes())?;
-                match &foreign.code {
-                    ForeignCode::Native { thread, archives } => {
-                        part(&[0])?;
-                        part(&[*thread as u8])?;
-                        part(&(archives.len() as u64).to_le_bytes())?;
-                        for (target, row) in archives {
-                            part(target.as_bytes())?;
-                            part(&row.pin.0)?;
-                            part(&(row.system.len() as u64).to_le_bytes())?;
-                            for library in &row.system {
-                                part(library.as_bytes())?;
-                            }
-                            part(&(row.bytes.len() as u64).to_le_bytes())?;
-                            part(&archive_digest(&row.bytes))?;
-                        }
-                    }
-                    ForeignCode::Wasm(row) => {
-                        part(&[1])?;
-                        part(&row.pin.0)?;
-                        part(&(row.bytes.len() as u64).to_le_bytes())?;
-                        part(&archive_digest(&row.bytes))?;
-                    }
-                }
-            }
-            Ok(())
-        })
-        .unwrap()
-    }
 
     /// Decodes `C` as the running toolchain reads it, admitting a toolchain package's own
     /// bare name when `toolchain` is set: the toolchain's installed archives and
@@ -626,7 +588,22 @@ impl Content {
                             row.path
                         ));
                     }
-                    ForeignCode::Wasm(row)
+                    let mut imports = BTreeMap::new();
+                    for _ in 0..input.count()? {
+                        let namespace = input.text()?.to_owned();
+                        ordered(
+                            imports.last_key_value().map(|(key, _)| key),
+                            &namespace,
+                            "import namespaces",
+                            &namespace,
+                        )?;
+                        let target = input.module()?;
+                        imports.insert(namespace, target);
+                    }
+                    ForeignCode::Wasm {
+                        module: row,
+                        imports,
+                    }
                 }
             };
             foreign.insert(module, ForeignModule { symbols, code });
@@ -718,11 +695,16 @@ impl ContentInventory<'_> {
                         out.frame(&row.bytes);
                     }
                 }
-                ForeignCode::Wasm(row) => {
+                ForeignCode::Wasm { module: row, imports } => {
                     out.number(1);
                     out.text(&row.path);
                     out.raw(&row.pin.0);
                     out.frame(&row.bytes);
+                    out.number(imports.len());
+                    for (namespace, target) in imports {
+                        out.text(namespace);
+                        out.module(target);
+                    }
                 }
             }
         }

@@ -41,7 +41,7 @@ pub(super) fn sources(server: &Path) -> Result<Sources, Error> {
                         .values()
                         .map(|archive| directory.join(&archive.path)),
                 ),
-                hirsel_core_resolve::ForeignCode::Wasm(module) => {
+                hirsel_core_resolve::ForeignCode::Wasm { module, .. } => {
                     paths.push(directory.join(&module.path));
                 }
             }

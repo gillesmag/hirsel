@@ -927,7 +927,7 @@ impl Member {
                     .iter()
                     .map(|(target, row)| (format!("archive {:?} for {target}", row.path), row))
                     .collect(),
-                ForeignCode::Wasm(row) => vec![(format!("module {:?}", row.path), row)],
+                ForeignCode::Wasm { module: row, .. } => vec![(format!("module {:?}", row.path), row)],
             };
             for (what, row) in rows {
                 let digest = archive_digest(&row.bytes);

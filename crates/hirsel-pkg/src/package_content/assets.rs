@@ -47,7 +47,7 @@ impl Content {
                         paths.insert(&row.path)?;
                     }
                 }
-                super::ForeignCode::Wasm(row) => paths.insert(&row.path)?,
+                super::ForeignCode::Wasm { module: row, .. } => paths.insert(&row.path)?,
             }
         }
         let mut remaining = ASSET_BYTES;

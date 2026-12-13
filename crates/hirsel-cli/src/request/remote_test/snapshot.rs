@@ -284,7 +284,7 @@ impl Files {
                             add(&row.path, &row.bytes)?;
                         }
                     }
-                    ForeignCode::Wasm(row) => add(&row.path, &row.bytes)?,
+                    ForeignCode::Wasm { module: row, .. } => add(&row.path, &row.bytes)?,
                 }
             }
         }
