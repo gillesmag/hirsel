@@ -111,13 +111,17 @@ unsafe fn load(
         let text = std::str::from_utf8(request)
             .map_err(|_| StartupError::Exec("invalid linked Exec binding".into()))?;
         let request = Request::parse(text).map_err(|msg| StartupError::Exec(msg.into()))?;
-        if approvals.get(index).copied() != Some(text.as_bytes()) {
-            return Err(StartupError::Exec(format!(
-                "not granted: Exec[{}]: pass --grant 'Exec={text}'",
-                request.names.join(",")
-            )));
-        }
         let workdir = view(binding.workdir);
+        if approvals.get(index).copied() != Some(text.as_bytes()) {
+            let names = request.names.join(",");
+            return Err(StartupError::Exec(
+                if workdir == INSTALLED_DIR_MARKER.as_bytes() {
+                    format!("not granted: Exec[{names}]: pass --hirsel-exec='{text}'")
+                } else {
+                    format!("not granted: Exec[{names}]: pass --grant 'Exec={text}'")
+                },
+            ));
+        }
         let descriptor_path;
         let installation;
         let (base, policy) = if workdir == INSTALLED_DIR_MARKER.as_bytes() {

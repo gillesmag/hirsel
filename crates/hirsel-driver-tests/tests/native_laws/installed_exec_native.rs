@@ -148,3 +148,76 @@ fn installed_exec_moves_with_its_bundle() {
         );
     }
 }
+
+/// Missing launch approval for an `InstalledExec` bundle refuses and points at
+/// `--hirsel-exec=`, while an ordinary non-installed `Exec` grant still points at `--grant`.
+#[test]
+fn installed_exec_missing_approval_points_at_hirsel_exec() {
+    use hirsel_core_net::exec::{HOST_TARGET, Request};
+    use hirsel_pkg::exec_binding::{ExecBinding, PolicyBase};
+    use hirsel_pkg::package_content::archive_digest;
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let dir = tempfile::tempdir().unwrap();
+    let helper = std::fs::read("/bin/true").unwrap();
+    let pin = hirsel_core_ids::hex::encode(&archive_digest(&helper));
+    let policy = format!(
+        "exec_v1.Policy(install: Some(Install(target: {HOST_TARGET:?}, files: [(\"bin/helper\", \"{pin}\")])), profiles: [(\"helper\", Profile(image: \"bin/helper\", sha256: \"{pin}\", argv0: \"helper\", args: [[]], env: [], dirs: [(\"bin\", \"bin\")], installed: true))])"
+    );
+    let app = "pub fn main(tool: Exec) -> Result[(), Exit] waits {
+        let _ = tool
+        Ok(())
+    }";
+    let mut check = source_request(app, dir.path());
+    check.inputs.packages[1] =
+        PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
+        .check(check, &mut Meter::new(false))
+        .unwrap();
+    assert!(product.accepted(), "{:?}", product.diagnostics);
+    let entry = DefPath::from_full("app@1/main/main").unwrap();
+    let mut options = native_options(Backend::Cranelift, dir.path());
+
+    let mut build = |name: &str, base: PolicyBase| {
+        let staged = dir.path().join(format!("{name}.staged"));
+        std::fs::create_dir_all(staged.join("bin")).unwrap();
+        std::fs::write(staged.join("policy.hcfg"), &policy).unwrap();
+        std::fs::write(staged.join("bin/helper"), &helper).unwrap();
+        std::fs::set_permissions(
+            staged.join("bin/helper"),
+            std::fs::Permissions::from_mode(0o555),
+        )
+        .unwrap();
+        let request = Request::parse("policy.hcfg helper").unwrap();
+        let digest = request.load_from(&staged).unwrap().digest;
+        *exec_bindings(&mut options) = vec![ExecBinding {
+            request,
+            policy: Some(digest),
+            base,
+        }];
+        options.output = dir.path().join(format!("{name}.out"));
+        let built = product.build(&entry, &options).unwrap();
+        let exe = staged.join("app");
+        std::fs::copy(&built.executable, &exe).unwrap();
+        exe
+    };
+
+    let installed = build("installed", PolicyBase::Installed);
+    let output = Command::new(&installed).output().unwrap();
+    assert_eq!(output.status.code(), Some(103), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        "not started: not granted: Exec[helper]: pass --hirsel-exec='policy.hcfg helper'\n"
+    );
+
+    let cwd = build("cwd", PolicyBase::Cwd);
+    let output = Command::new(&cwd).output().unwrap();
+    assert_eq!(output.status.code(), Some(103), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        "not started: not granted: Exec[helper]: pass --grant 'Exec=policy.hcfg helper'\n"
+    );
+}
