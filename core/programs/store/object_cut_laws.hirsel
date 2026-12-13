@@ -979,6 +979,8 @@ fn object_export_law(
         std.codec.of_bytes(),
         description,
     ))?
+    let selected = ActivationSelection(activation: 1, generation: [0; 32], recipe: [0; 32])
+    deploy_result(stage_activation_selection(mut staged, selected))?
     deploy_result(install_bound_activation(mut writer, take staged, 1, description))?
     let attempt_one = install_fixture_bytes(16, 1)
     let empty = begin_export_copy(mut writer, d, clone(attempt_one), 1)?
