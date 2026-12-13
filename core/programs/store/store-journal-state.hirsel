@@ -55,7 +55,10 @@ pub opaque type DirJournalState {
     acks: Inbox[DirAck],
     accounting: QueueAccounting,
     written: Inbox[WriteNotice],
-    written_send: core.Client[WriteNotice],
+    // A notice the head took and put back. The Log Unit holds the only
+    // client of `written`, so a worker that ends without a notice (a
+    // cancelled task runs no terminal send) closes it for the head.
+    pending_written: core.Cell[Option[WriteNotice]],
     synced: Option[Inbox[()]],
     writer: Task[Result[(), types.Failure]],
     trace: Option[Box[HeadWaitWriter]],
@@ -158,6 +161,11 @@ pub fn start_directory(
         },
     )?
     let group = group_head_from_cells(group_bytes, take cells, take returned_receive)
+    let pending_written = manifest.disk_allocation(
+        scoped fn() -> Result[core.Cell[Option[WriteNotice]], types.Failure] {
+            Ok(cell.new(None))
+        },
+    )?
     let (take head_trace, take log_trace) = if let Some(take output) = take trace {
         let (take head, take log) = wait_writers(take output)
         (Some(box.new(take head)), Some(take log))
@@ -176,7 +184,7 @@ pub fn start_directory(
         zero_extension: zero_extension,
         acks: take journal_acks,
         ready: take ready,
-        written: conn.client(written_send),
+        written: take written_send,
         synced: take synced_send,
         returned: take returned_send,
         trace: take log_trace,
@@ -225,7 +233,7 @@ pub fn start_directory(
         acks: take journal_received,
         accounting: take accounting,
         written: take written_receive,
-        written_send: take written_send,
+        pending_written: take pending_written,
         synced: Some(take synced_receive),
         writer: take writer,
         trace: take head_trace,
@@ -350,12 +358,25 @@ pub fn dir_acks(state: DirJournalState) -> View[Inbox[DirAck]] in state {
     view state.acks
 }
 
-pub fn dir_written(state: DirJournalState) -> View[Inbox[WriteNotice]] in state {
-    view state.written
+/// Takes the next write notice, first any the head put back. Error once the
+/// Log Unit has ended with no notice left.
+pub fn receive_written(state: DirJournalState) -> Result[WriteNotice, InboxError] waits {
+    if let Some(notice) = cell.replace(state.pending_written, None) {
+        return Ok(notice)
+    }
+    conn.receive(state.written)
 }
 
-pub fn dir_written_send(state: DirJournalState) -> View[core.Client[WriteNotice]] in state {
-    view state.written_send
+pub fn try_receive_written(state: DirJournalState) -> Result[WriteNotice, InboxPoll] {
+    if let Some(notice) = cell.replace(state.pending_written, None) {
+        return Ok(notice)
+    }
+    conn.try_receive(state.written)
+}
+
+/// Puts back the notice just taken; the next receive returns it first.
+pub fn requeue_written(state: DirJournalState, notice: WriteNotice) {
+    cell.set(state.pending_written, Some(notice))
 }
 
 pub fn dir_sync_notices(mut state: DirJournalState) -> Option[Inbox[()]] {
@@ -371,13 +392,13 @@ pub fn rotate(
     if let Error(_) = conn.send(state.journal, Rotate(seq, previous)) {
         return Ok(true)
     }
-    match conn.receive(state.written) {
+    match receive_written(state) {
         Ok(Written) => Ok(false),
         Ok(WriteFailed(e)) => {
-            // try_send-drop-ok: puts back the terminal notice just taken; the worker sends no notice after it, so its slot is free
-            let _ = conn.try_send(state.written_send, WriteFailed(e))
+            requeue_written(state, WriteFailed(e))
             Ok(true)
         },
+        // The Log Unit ended without a notice, as on cancellation.
         Error(_) => Ok(true),
     }
 }
@@ -393,7 +414,6 @@ pub fn close_directory(
         accounting: take accounting,
         writer: take writer,
         written: take notices,
-        written_send: take notice_to,
         trace: take trace,
         ..,
     ) = take state
@@ -404,7 +424,6 @@ pub fn close_directory(
     // Nobody reads notices after close, so release them before draining and
     // joining: a terminal notice can then never wait on a full inbox.
     drop(take notices)
-    drop(take notice_to)
     let mut failure = take prior
     let mut poison = accounting.poison
     if let Some(_) = poison {

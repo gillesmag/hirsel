@@ -316,7 +316,7 @@ fn journal_send_barrier(state: DiskState) -> Result[(), ()] waits {
 
 fn journal_receive_written(state: DiskState) -> Result[journal.WriteNotice, ReceiveError] waits {
     if let Some(directory) = state.dir {
-        match conn.receive(journal.dir_written(directory)) {
+        match journal.receive_written(directory) {
             Ok(notice) => Ok(notice),
             Error(_) => Error(Closed),
         }
@@ -329,7 +329,7 @@ fn journal_receive_written(state: DiskState) -> Result[journal.WriteNotice, Rece
 
 fn journal_try_receive_written(state: DiskState) -> Result[journal.WriteNotice, ReceiveError] {
     if let Some(directory) = state.dir {
-        match conn.try_receive(journal.dir_written(directory)) {
+        match journal.try_receive_written(directory) {
             Ok(notice) => Ok(notice),
             Error(Empty) => Error(Empty),
             Error(_) => Error(Closed),
@@ -344,8 +344,7 @@ fn journal_try_receive_written(state: DiskState) -> Result[journal.WriteNotice, 
 // Puts back a notice the caller just took, into the slot that take freed.
 fn journal_requeue_written(state: DiskState, notice: journal.WriteNotice) {
     if let Some(directory) = state.dir {
-        // try_send-drop-ok: refills the slot the caller's take just freed
-        let _ = conn.try_send(journal.dir_written_send(directory), notice)
+        journal.requeue_written(directory, notice)
     } else if let Some(obj) = state.object {
         (obj.ops.requeue_written)(obj.state, notice)
     }
