@@ -204,8 +204,16 @@ fn export_split_lines(text: String) -> List[String] {
     take out
 }
 
-fn export_sum_u64_jsonl(text: String) -> u64 {
-    let mut total = 0u64
+fn export_parse_u64(text: String, what: String) -> u64 {
+    match std.int.parse_uint(text, 10) {
+        Ok(v) => v,
+        Error(_) => fail("non-u64 \(what): \(text)"),
+    }
+}
+
+// Decodes every row of a `Table[u64, u64]` JSONL export, in file order.
+fn export_account_rows_jsonl(text: String) -> List[(u64, u64)] {
+    let mut rows: List[(u64, u64)] = list.new()
     for line in export_split_lines(text) {
         if string.byte_len(line) == 0 {
             continue
@@ -214,40 +222,95 @@ fn export_sum_u64_jsonl(text: String) -> u64 {
             let Ok(doc) = std.json.parse(r, line) else {
                 fail("bad jsonl line: \(line)")
             }
-            let val_str = export_json_text(doc, "/value")
-            let Ok(v) = std.int.parse_uint(val_str, 10) else {
-                fail("non-u64 value in jsonl line: \(val_str)")
-            }
-            total += v
+            let k = export_parse_u64(export_json_text(doc, "/key"), "jsonl key")
+            let v = export_parse_u64(export_json_text(doc, "/value"), "jsonl value")
+            list.push(mut rows, (k, v))
         }
     }
-    total
+    take rows
 }
 
-fn export_sum_u64_csv(text: String) -> u64 {
+// Decodes every row of a `Table[u64, u64]` CSV export, in file order.
+fn export_account_rows_csv(text: String) -> List[(u64, u64)] {
     let lines = export_split_lines(text)
     if list.len(lines) == 0 || lines[0] != "key,value" {
         fail("unexpected csv header: \(text)")
     }
-    let mut total = 0u64
+    let mut rows: List[(u64, u64)] = list.new()
     for i in 1 .. list.len(lines) {
-        let line = lines[i]
-        let raw = string.as_bytes(line)
-        let mut comma = 0u64
-        for j in 0 .. list.len(raw) {
-            if raw[j] == b',' {
-                comma = j
-                break
-            }
+        let raw = string.as_bytes(lines[i])
+        let comma = export_csv_first_comma(raw, 0)
+        if comma >= list.len(raw) {
+            fail("csv row without a value: \(lines[i])")
         }
-        let val_str = result
+        let k_text = result.unwrap(string.from_utf8(clone(list.slice(raw, 0, comma))))
+        let v_text = result
             .unwrap(string.from_utf8(clone(list.slice(raw, comma + 1, list.len(raw)))))
-        let Ok(v) = std.int.parse_uint(val_str, 10) else {
-            fail("non-u64 value in csv line: \(line)")
-        }
-        total += v
+        list.push(
+            mut rows,
+            (export_parse_u64(k_text, "csv key"), export_parse_u64(v_text, "csv value")),
+        )
     }
-    total
+    take rows
+}
+
+// Balances indexed by key when `rows` holds keys 0..9 exactly once each.
+fn export_account_balances(rows: List[(u64, u64)], table: String) -> Result[List[u64], String] {
+    let mut seen = list.filled(10, false)
+    let mut balances = list.filled(10, 0u64)
+    for row in rows {
+        let (k, v) = row
+        if k >= 10 {
+            return Error("keys: \(table) holds stray key \(k)")
+        }
+        if seen[k] {
+            return Error("keys: \(table) holds key \(k) twice")
+        }
+        seen[k] = true
+        balances[k] = v
+    }
+    for k in 0u64 .. 10 {
+        if !seen[k] {
+            return Error("keys: \(table) is missing key \(k)")
+        }
+    }
+    Ok(take balances)
+}
+
+// The paired-account law: keys 0..9 exactly once per table, total 10000 and, for every key,
+// acct_a[k] + acct_b[k] == 1000. Checks run keys, total, pair, so an `Error("pair: …")` means the
+// key set and the aggregate both held.
+fn export_account_law(a: List[(u64, u64)], b: List[(u64, u64)]) -> Result[(), String] {
+    let av = export_account_balances(a, "acct_a")?
+    let bv = export_account_balances(b, "acct_b")?
+    let mut total = 0u64
+    for k in 0u64 .. 10 {
+        total += av[k] + bv[k]
+    }
+    if total != 10000u64 {
+        return Error("total: sum was \(total), expected 10000")
+    }
+    for k in 0u64 .. 10 {
+        if av[k] + bv[k] != 1000u64 {
+            return Error("pair: key \(k) sums to \(av[k] + bv[k]), expected 1000")
+        }
+    }
+    Ok(())
+}
+
+// The manifest's store id, resolved boundary and per-table row counts, which every format exported
+// at one boundary must share.
+fn export_manifest_boundary(manifest: String) -> String {
+    region r {
+        let Ok(doc) = std.json.parse(r, manifest) else {
+            fail("manifest.json did not parse: \(manifest)")
+        }
+        let store_id = export_json_text(doc, "/store_id")
+        let boundary = export_json_raw(doc, "/boundary")
+        let rows_a = export_json_raw(doc, "/collections/0/rows")
+        let rows_b = export_json_raw(doc, "/collections/1/rows")
+        "\(store_id) \(boundary) rows=\(rows_a),\(rows_b)"
+    }
 }
 
 type ExportReaderJob: send {
@@ -268,16 +331,16 @@ fn export_reader_worker(take job: ExportReaderJob) -> Result[(), String] waits {
         let files = export_run_dir(ro, clock, fmt, list.new())?
         let _ = export_verify_manifest(files, "full", export_format_name(fmt))
         if fmt == ExportJsonl {
-            let sum = export_sum_u64_jsonl(export_file_text(files, "part-0000.jsonl"))
-                + export_sum_u64_jsonl(export_file_text(files, "part-0001.jsonl"))
-            if sum != 10000u64 {
-                return Error("L-D10: cross-table JSONL sum drifted to \(sum)")
+            let a = export_account_rows_jsonl(export_file_text(files, "part-0000.jsonl"))
+            let b = export_account_rows_jsonl(export_file_text(files, "part-0001.jsonl"))
+            if let Error(why) = export_account_law(a, b) {
+                return Error("L-D10: JSONL snapshot broke the account law: \(why)")
             }
         } else if fmt == ExportCsv {
-            let sum = export_sum_u64_csv(export_file_text(files, "part-0000.csv"))
-                + export_sum_u64_csv(export_file_text(files, "part-0001.csv"))
-            if sum != 10000u64 {
-                return Error("L-D10: cross-table CSV sum drifted to \(sum)")
+            let a = export_account_rows_csv(export_file_text(files, "part-0000.csv"))
+            let b = export_account_rows_csv(export_file_text(files, "part-0001.csv"))
+            if let Error(why) = export_account_law(a, b) {
+                return Error("L-D10: CSV snapshot broke the account law: \(why)")
             }
         }
         std.clock.sleep_ns(clock, 1000000)
@@ -430,6 +493,51 @@ fn export_consistency_and_formats(
         Error(_) => fail("L-D10: concurrent reader task failed"),
     }
     store.close(take db)?
+    // Frozen boundary: with the writer closed, JSONL, CSV and Parquet export the same head. The
+    // manifests must agree on store id, boundary and row counts, JSONL and CSV must decode to the
+    // same rows, and those rows must satisfy the account law.
+    let Ok(fj) = export_run_dir(ro, c, ExportJsonl, list.new()) else {
+        fail("L-D10: frozen JSONL export failed")
+    }
+    let Ok(fc) = export_run_dir(ro, c, ExportCsv, list.new()) else {
+        fail("L-D10: frozen CSV export failed")
+    }
+    let Ok(fp) = export_run_dir(ro, c, ExportParquet, list.new()) else {
+        fail("L-D10: frozen Parquet export failed")
+    }
+    let bj = export_manifest_boundary(export_verify_manifest(fj, "full", "jsonl"))
+    let bc = export_manifest_boundary(export_verify_manifest(fc, "full", "csv"))
+    let bp = export_manifest_boundary(export_verify_manifest(fp, "full", "parquet"))
+    if bj != bc || bj != bp {
+        fail("L-D10: formats disagree on the frozen boundary: \(bj) | \(bc) | \(bp)")
+    }
+    let ja = export_account_rows_jsonl(export_file_text(fj, "part-0000.jsonl"))
+    let jb = export_account_rows_jsonl(export_file_text(fj, "part-0001.jsonl"))
+    if export_account_rows_csv(export_file_text(fc, "part-0000.csv")) != ja
+        || export_account_rows_csv(export_file_text(fc, "part-0001.csv")) != jb {
+        fail("L-D10: CSV rows differ from JSONL rows at the frozen boundary")
+    }
+    if let Error(why) = export_account_law(ja, jb) {
+        fail("L-D10: frozen export broke the account law: \(why)")
+    }
+    // Negative control: swap acct_a's balances at two keys. Keys and the total still hold, so the
+    // law must refuse on the per-key pair sum alone.
+    let mut swapped: List[(u64, u64)] = clone(ja)
+    let mut j = 1u64
+    while j < list.len(swapped) && swapped[j].1 == swapped[0].1 {
+        j += 1
+    }
+    if j == list.len(swapped) {
+        fail("L-D10: acct_a balances are all equal, so a swap cannot test the law")
+    }
+    let first = swapped[0].1
+    swapped[0] = (swapped[0].0, swapped[j].1)
+    swapped[j] = (swapped[j].0, first)
+    match export_account_law(swapped, jb) {
+        Error(why) if string.starts_with(why, "pair: ") => {},
+        Error(why) => fail("L-D10: swapped balances failed the wrong check: \(why)"),
+        Ok(()) => fail("L-D10: account law accepted balances swapped across keys"),
+    }
     // Part 2: rich types + schema evolution (schema 0 + schema 1) + scope filtering.
     let mut rname = string.with_capacity(64)
     string.push(mut rname, "export-rich-")
