@@ -599,6 +599,10 @@ impl Publication {
                 entered.push(verifier);
             }
         }
+        // FFI-16: a contained module's guest enters each import target
+        // through its table, which no body calls.
+        let targets = (self.recipe.foreign_modules.iter()).filter_map(|leaf| leaf.imports());
+        entered.extend(targets.flat_map(|table| &table.rows).map(|row| row.target.identity.clone()));
         let layered = match &options.platform {
             Some(pack) => pack.dev_store(store.clone()),
             None => library.map_or_else(|| store.clone(), |root| store.clone().over(root)),

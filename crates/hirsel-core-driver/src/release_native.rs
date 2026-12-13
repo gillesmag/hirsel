@@ -158,7 +158,8 @@ fn emit_release_image(
     // capabilities, and spawn, flow, cleanup and the task entry adapters
     // call back into the same image. Drop glue calls finalizers by type.
     // The std's step summaries stand for the bodies the program calls in it.
-    // A Place executable's launcher also enters its activation and factory.
+    // A Place executable's launcher also enters its activation and factory,
+    // and a contained module's guest its import targets.
     let mut roots = vec![entry_function];
     for identity in entered {
         let function = joined
@@ -167,7 +168,7 @@ fn emit_release_image(
             .position(|f| f.body.is_some() && &joined.identity(f.instance) == identity)
             .ok_or_else(|| NativeStop::Emit {
                 definition: identity.definition.clone(),
-                message: "a Place executable's image lacks this entry".into(),
+                message: "the image lacks a function its launcher or a guest enters".into(),
             })?;
         roots.push(FuncId(function as u32));
     }
