@@ -481,7 +481,7 @@ fn generation_law_switch(
         .unwrap(std.codec.encode(
         table_codec,
         mut declared,
-        result.unwrap(store.describe_declarations(c, trigger_law_schema)),
+        result.unwrap(store.describe_declarations(trigger_law_schema)),
     ))
     let mut reported: Bytes = list.new()
     result

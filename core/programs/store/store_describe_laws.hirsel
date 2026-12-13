@@ -1,0 +1,58 @@
+// G-161 (DRV-5): describe and preview run before any grant is opened. EV-2's
+// pairs (`ev_snapshot_same`, store_schema_laws.hirsel) carry each step and
+// refusal kind through `ev_described_same`.
+
+// The scratch store describe and preview opened before G-161: a Memory store
+// at their share, held with a Clock. The oracle for `ev_described`.
+fn ev_describe_scratch(c: Clock) -> Db {
+    memory_at(
+        c,
+        StoreId(hi: 0u64, lo: 0u64),
+        result.unwrap(bind_settings(Memory, 1074790400u64, default_settings())),
+    )
+}
+
+// What describe and preview compute, from a function that holds no grant
+// and does not wait: the snapshot's plan text and the declared collections'
+// encoding.
+fn ev_described(
+    taken: CatalogSnapshot,
+    schema: StaticFn[fn(mut Declare) -> Result[(), Error]],
+) -> Result[(String, Bytes), Error] {
+    let plan = ev_plan_text(describe_snapshot(taken, EV_DESCRIBE, schema)?)
+    let codec: std.codec.Codec[List[DeclaredCollection]] = std.codec.of()
+    let mut declared: Bytes = list.new()
+    std.codec.encode(codec, mut declared, describe_declarations(schema)?) ?=> |_| Limit(Value)
+    Ok((take plan, take declared))
+}
+
+// G-161 (DRV-5): describe and preview hold no grant. `describe_snapshot`
+// and `describe_declarations`, called from `ev_described`, which has no
+// Clock, Dir, Random or Tasks, equal what the Clock-holding scratch store
+// gives: `plan_snapshot` on it, and `schema` declared on it in Migrate. Red
+// with `scratch` seeded at next collection id 2 instead of 1.
+fn ev_described_same(
+    c: Clock,
+    taken: CatalogSnapshot,
+    schema: StaticFn[fn(mut Declare) -> Result[(), Error]],
+    what: String,
+) -> Result[(), Error] waits {
+    let (plan, declared) = ev_described(taken, schema)?
+    let mut scratch = ev_describe_scratch(c)
+    let held = ev_plan_text(plan_snapshot(mut scratch, taken, EV_DESCRIBE, schema)?)
+    if plan != held {
+        fail("G-161: the grant-free preview differs for \(what): \(plan) against \(held)")
+    }
+    let mut d = declare(ev_describe_scratch(c), Migrate)?
+    d.describing = true
+    (code.callable(schema))(mut d)?
+    complete_declaration(d)?
+    let codec: std.codec.Codec[List[DeclaredCollection]] = std.codec.of()
+    let mut expected: Bytes = list.new()
+    std.codec.encode(codec, mut expected, catalog_descriptions(d.plan.schema.roots.catalog)?)
+        ?=> |_| Limit(Value)
+    if declared != expected {
+        fail("G-161: the grant-free description differs for \(what)")
+    }
+    Ok(())
+}

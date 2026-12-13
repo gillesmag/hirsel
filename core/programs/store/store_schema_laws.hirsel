@@ -1909,7 +1909,7 @@ fn ev_snapshot_same(
             "EV-2: the snapshot's plan differs from the store's for \(what): \(full) against \(loaded)",
         )
     }
-    Ok(())
+    ev_described_same(c, taken, schema, what)
 }
 
 // EV-2: a snapshot is enough. For each EV-1 pair, and a drop by

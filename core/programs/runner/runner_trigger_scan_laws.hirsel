@@ -228,7 +228,7 @@ fn trigger_scan_last_entry(
     let shown: List[Exported] = clone(shown_reg.t.exported)
     let shown_bindings: List[HttpDescribe] = clone(shown_reg.t.bindings)
     let shown_release = result.unwrap(http_release_digest(shown, shown_bindings))
-    let shown_tables = result.unwrap(store.describe_declarations(c, trigger_law_schema))
+    let shown_tables = result.unwrap(store.describe_declarations(trigger_law_schema))
     if list.len(shown_tables) == 0u64 {
         fail("L40: the law schema declares no table")
     }

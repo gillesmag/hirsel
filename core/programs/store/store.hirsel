@@ -56,13 +56,7 @@ pub type Branch {
 // commits charge conservatively until the next cut settles the account.
 // An owner-3 pin's pages are its own (§3.5a, §13.10a), so it retains nothing.
 fn retaining(db: Db) -> bool {
-    list.len(pages.holder_heads(db.holders)) > 1
-        || std.list.any(
-            pages.holder_pins(db.holders),
-            fn(held: pages.Pin) -> bool {
-                held.owner != ImportPin
-            },
-        )
+    holders_retaining(db.holders)
 }
 
 // Project the proposed holders into the checkpoint's input. The live holder

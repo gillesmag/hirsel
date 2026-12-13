@@ -493,6 +493,7 @@ pkg_v1.Package(
             ("store_ordered_budget_law.hirsel", "store"),
             ("store_put_laws_2.hirsel", "store"),
             ("store_schema_laws.hirsel", "store"),
+            ("store_describe_laws.hirsel", "store"),
             ("store_changes_laws.hirsel", "store"),
             ("store_tail_tiered_laws.hirsel", "store"),
             ("store_mixed_tail_laws.hirsel", "store"),

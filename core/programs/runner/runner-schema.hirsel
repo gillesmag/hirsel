@@ -280,7 +280,7 @@ fn opened_description[G: send, H: shareable + inert + send](
     fields: ServingFields,
     hosted: bool,
 ) -> Result[(Bytes, String), OpenError] {
-    let tables = store.describe_declarations(clock, schema) ?=> Migrate
+    let tables = store.describe_declarations(schema) ?=> Migrate
     let description = describe_of(r, n_place, take tables, release_image(fields))
     let manifest = manifest_json(description) ?=> |_| Place(Bounds)
     let payload: Bytes = if hosted {
@@ -305,7 +305,7 @@ fn stage_resident[G: send, H: shareable + inert + send](
         return Error(IdentityUnknown)
     }
     let reg = placed(place, n_place) ?=> Place
-    let tables = store.describe_declarations(clock, schema) ?=> Migrate
+    let tables = store.describe_declarations(schema) ?=> Migrate
     let (
         take description,
         take record,

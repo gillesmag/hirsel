@@ -488,7 +488,7 @@ fn submit_candidate[G: send, H: shareable + inert + send](
         sessions: take serving,
         ..,
     ) = take registries
-    let Ok(take tables) = store.describe_declarations(clock, schema) else {
+    let Ok(take tables) = store.describe_declarations(schema) else {
         return Error(PlaceInstallRefused(InstallMigration))
     }
     let revision: Bytes = clone(image.revision)

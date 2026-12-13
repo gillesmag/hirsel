@@ -289,7 +289,7 @@ fn store_control_indexes_the_upgraded_recipe(
     result.unwrap(prepare_export(setup, mut source, None))
     let report = trigger_scan_report(export)
     let candidate = result.unwrap(placed(fate_law_r2, n_place))
-    let declared = result.unwrap(store.describe_declarations(c, trigger_law_schema))
+    let declared = result.unwrap(store.describe_declarations(trigger_law_schema))
     let (
         description,
         proposed,
@@ -809,7 +809,7 @@ fn serving_bucket_cutover_under_horizon(
     result.unwrap(prepare_export(setup, mut source, None))
     let report = trigger_scan_report(export)
     let candidate = result.unwrap(placed(fate_law_r2, n_place))
-    let declared = result.unwrap(store.describe_declarations(c, trigger_law_schema))
+    let declared = result.unwrap(store.describe_declarations(trigger_law_schema))
     let (
         description,
         proposed,

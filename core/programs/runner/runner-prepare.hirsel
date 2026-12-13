@@ -417,7 +417,7 @@ fn prepare_export_image[G: send, H: shareable + inert + send](
     ) = activation_of(
         registered,
         p.n_place,
-        prepare_open_result(store.describe_declarations(p.clock, p.schema))?,
+        prepare_open_result(store.describe_declarations(p.schema))?,
         take candidate,
     )
         ?=> |problem| Open(Place(problem))

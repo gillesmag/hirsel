@@ -95,21 +95,40 @@ type SchemaPlan: send {
 }
 
 fn schema_plan(db: Db) -> SchemaPlan {
+    plan_over(
+        db.store,
+        db.holders,
+        db.schema,
+        db.accounting,
+        db.call_streams.keyed_credit,
+        db.limits.value,
+    )
+}
+
+// A declaration's starting plan from the parts of a store it reads.
+fn plan_over(
+    store: StoreId,
+    holders: pages.HolderTable,
+    schema: catalog.SchemaState,
+    accounting: txn.AccountingState,
+    credit: format.KeyedCredit,
+    value_limit: u64,
+) -> SchemaPlan {
     SchemaPlan(
-        first_table: catalog.next_table_id(db.schema),
+        first_table: catalog.next_table_id(schema),
         row_builds: None,
         read_indexes: map.new(),
         minimum_at: 0,
         schema: catalog.schema_plan(
-            pages.share_roots(pages.holder_heads(db.holders)[0].roots),
-            pages.holder_next_node(db.holders),
-            catalog.next_table_id(db.schema),
-            db.accounting.resident,
-            txn.available_resident(db.accounting, db.call_streams.keyed_credit),
-            retaining(db),
-            db.limits.value,
+            pages.share_roots(pages.holder_heads(holders)[0].roots),
+            pages.holder_next_node(holders),
+            catalog.next_table_id(schema),
+            accounting.resident,
+            txn.available_resident(accounting, credit),
+            holders_retaining(holders),
+            value_limit,
         ),
-        store: db.store,
+        store: store,
         bindings: indexes.empty_bindings(),
         chunk_freed: None,
         step_rows: list.new(),
@@ -117,8 +136,56 @@ fn schema_plan(db: Db) -> SchemaPlan {
         migrate_sources: list.new(),
         pending_indexes: list.new(),
         evolution: no_evolution(),
-        staged_map: pages.share_page_tree(pages.holder_heads(db.holders)[0].roots.collections),
+        staged_map: pages.share_page_tree(pages.holder_heads(holders)[0].roots.collections),
     )
+}
+
+fn holders_retaining(holders: pages.HolderTable) -> bool {
+    list.len(pages.holder_heads(holders)) > 1
+        || std.list.any(
+            pages.holder_pins(holders),
+            fn(held: pages.Pin) -> bool {
+                held.owner != ImportPin
+            },
+        )
+}
+
+// What a fresh Memory store at the share `describe` declares on holds, built
+// without opening one: `describe_declarations` and `describe_snapshot`
+// declare on it holding no Clock, Dir, Random or Tasks. Its parts are made
+// by the helpers `memory_at` uses, so its plan and base equal that store's.
+type Scratch {
+    holders: pages.HolderTable,
+    schema: catalog.SchemaState,
+    accounting: txn.AccountingState,
+    value_limit: u64,
+}
+
+fn scratch() -> Scratch {
+    let o = result.unwrap(bind_settings(Memory, 1074790400u64, default_settings()))
+    let mut holders = pages.empty_holders()
+    pages.init_main(mut holders)
+    Scratch(
+        holders: take holders,
+        schema: catalog.schema_state(0, 1),
+        accounting: txn.new_accounting(o.resident_limit),
+        value_limit: limits_from_rep(types.named_limits(optional_limits_to_rep(o.limits))).value,
+    )
+}
+
+fn scratch_plan(s: Scratch) -> SchemaPlan {
+    plan_over(
+        StoreId(hi: 0u64, lo: 0u64),
+        s.holders,
+        s.schema,
+        s.accounting,
+        format.no_keyed_credit(),
+        s.value_limit,
+    )
+}
+
+fn scratch_base(s: Scratch) -> catalog.DeclarationBase {
+    base_over(StoreId(hi: 0u64, lo: 0u64), 0u64, s.holders, s.accounting)
 }
 
 pub fn stage_migration(db: Db) -> Result[StagedMigration, Error] {
@@ -621,11 +688,23 @@ fn planned_evolution[H](
     schema: StaticFn[fn(mut Declare) -> Result[H, Error]],
 ) -> Result[(EvolutionPlan, List[RowValidator]), Error] {
     healthy(db)?
+    planned_from(declaration_base(db), take prepared, counts, disk, schema)
+}
+
+// The planner over a declaration's base and starting plan alone: it reads no
+// store, so `describe_snapshot` runs it on a scratch catalog without opening one.
+fn planned_from[H](
+    base: catalog.DeclarationBase,
+    take prepared: SchemaPlan,
+    counts: Option[Map[u32, u64]],
+    disk: bool,
+    schema: StaticFn[fn(mut Declare) -> Result[H, Error]],
+) -> Result[(EvolutionPlan, List[RowValidator]), Error] {
     let mut plan = take prepared
     let before = pages.share_roots(plan.schema.roots)
     plan.evolution.planning = true
     plan.evolution.counts = clone(counts)
-    let mut declared = new_declaration(Migrate, declaration_base(db), take plan, disk)
+    let mut declared = new_declaration(Migrate, base, take plan, disk)
     let checked = match (code.callable(schema))(mut declared) {
         Ok(_) => refuse_undeclared(mut declared),
         Error(take problem) => Error(take problem),

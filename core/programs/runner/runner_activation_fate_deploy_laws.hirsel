@@ -468,7 +468,7 @@ fn cold_store_owner_fences_and_installs(
         result.unwrap(prepare_export(setup, mut source, None))
         let report = trigger_scan_report(scratch)
         let new_registry = result.unwrap(placed(fate_law_r2, n_place))
-        let declared = result.unwrap(store.describe_declarations(c, trigger_law_schema))
+        let declared = result.unwrap(store.describe_declarations(trigger_law_schema))
         let (
             description,
             new_record,
@@ -1077,7 +1077,7 @@ fn hosted_row_refusal_releases_pause(
         .unwrap(prepare_activation(
         registered,
         n_place,
-        result.unwrap(store.describe_declarations(c, deploy_law_seed)),
+        result.unwrap(store.describe_declarations(deploy_law_seed)),
     ))
     let mut approved: Bytes = list.new()
     let codec: std.codec.Codec[Settlement] = std.codec.of()

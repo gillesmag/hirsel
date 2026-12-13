@@ -61,13 +61,22 @@ pub fn declared_table[K, V](t: TableDecl[K, V]) -> Result[Table[K, V], Error] {
 }
 
 fn declaration_base(db: Db) -> catalog.DeclarationBase {
+    base_over(db.store, open_number(db), db.holders, db.accounting)
+}
+
+fn base_over(
+    store: StoreId,
+    opened: u64,
+    holders: pages.HolderTable,
+    accounting: txn.AccountingState,
+) -> catalog.DeclarationBase {
     catalog.DeclarationBase(
-        store: types.StoreKey(hi: db.store.hi, lo: db.store.lo),
-        opened: open_number(db),
-        version: pages.holder_heads(db.holders)[0].head,
-        stamp: pages.holder_next_node(db.holders),
-        changes: db.accounting.changes,
-        live: db.accounting.resident,
+        store: types.StoreKey(hi: store.hi, lo: store.lo),
+        opened: opened,
+        version: pages.holder_heads(holders)[0].head,
+        stamp: pages.holder_next_node(holders),
+        changes: accounting.changes,
+        live: accounting.resident,
     )
 }
 
@@ -417,16 +426,14 @@ pub type DeclaredCollection: codec + send {
     kind: u8
 }
 
+// Declares `schema` in Migrate on an empty scratch catalog (`scratch`) and
+// lists what it declared. It holds no grant: describe and preview run it
+// before any is opened.
 pub fn describe_declarations[H](
-    clock: Clock,
     schema: StaticFn[fn(mut Declare) -> Result[H, Error]],
 ) -> Result[List[DeclaredCollection], Error] {
-    let db = memory_at(
-        clock,
-        StoreId(hi: 0u64, lo: 0u64),
-        result.unwrap(bind_settings(Memory, 1074790400u64, default_settings())),
-    )
-    let mut declared = declare(db, Migrate)?
+    let empty = scratch()
+    let mut declared = new_declaration(Migrate, scratch_base(empty), scratch_plan(empty), false)
     declared.describing = true
     let _ = (code.callable(schema))(mut declared)?
     complete_declaration(declared)?

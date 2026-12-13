@@ -194,7 +194,8 @@ pub fn plan_snapshot[H](
     schema: StaticFn[fn(mut Declare) -> Result[H, Error]],
 ) -> Result[EvolutionPlan, Error] waits {
     snapshot_platform(taken, describe)?
-    let (take loaded, take counts) = load_snapshot(scratch, taken)?
+    healthy(scratch)?
+    let (take loaded, take counts) = load_snapshot(schema_plan(scratch), taken)?
     if loaded.schema.changed {
         let _ = publish_schema_plan(mut scratch, take loaded)?
     }
@@ -205,34 +206,30 @@ pub fn plan_snapshot[H](
     Ok(take plan)
 }
 
-// The hosted preview runs before application grants have been opened.
+// `plan_snapshot` on an empty scratch catalog (`scratch`) instead of a store:
+// the hosted preview runs it before any grant is opened, and it holds none.
 pub fn describe_snapshot[H](
-    clock: Clock,
     taken: CatalogSnapshot,
     describe: u32,
     schema: StaticFn[fn(mut Declare) -> Result[H, Error]],
 ) -> Result[EvolutionPlan, Error] {
     snapshot_platform(taken, describe)?
-    let scratch = memory_at(
-        clock,
-        StoreId(hi: 0u64, lo: 0u64),
-        result.unwrap(bind_settings(Memory, 1074790400u64, default_settings())),
-    )
-    let (take loaded, take counts) = load_snapshot(scratch, taken)?
+    let empty = scratch()
+    let (take loaded, take counts) = load_snapshot(scratch_plan(empty), taken)?
     let (
         take plan,
         _,
-    ) = planned_evolution(scratch, take loaded, Some(take counts), taken.disk, schema)?
+    ) = planned_from(scratch_base(empty), take loaded, Some(take counts), taken.disk, schema)?
     Ok(take plan)
 }
 
-// Builds a scratch catalog with an empty collection for each snapshot entry.
+// Adds to `start`, an empty catalog's plan, each snapshot entry and an empty
+// collection for it.
 fn load_snapshot(
-    scratch: Db,
+    take start: SchemaPlan,
     taken: CatalogSnapshot,
 ) -> Result[(SchemaPlan, Map[u32, u64]), Error] {
-    healthy(scratch)?
-    let mut plan = schema_plan(scratch)
+    let mut plan = take start
     let mut present = failure_result_from_rep(pages.open_page_range(
         plan.schema.roots.catalog,
         None,

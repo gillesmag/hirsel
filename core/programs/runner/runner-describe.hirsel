@@ -372,7 +372,7 @@ fn preview_schema[H](
         Error(NewStore(found)) => return Ok(Some(store.new_store_text(found))),
         Error(take problem) => return Error(take problem),
     }
-    let plan = store.describe_snapshot(clock, snapshot, describe_version(), schema)?
+    let plan = store.describe_snapshot(snapshot, describe_version(), schema)?
     let mut refusal = string.new()
     for item in plan.refusals {
         if list.len(string.as_bytes(refusal)) != 0u64 {
@@ -427,7 +427,7 @@ fn describe_response[G: send, H: shareable + inert + send](
                     None
                 }
                 match run(mut r) {
-                    Ok(()) => match store.describe_declarations(clock, schema) {
+                    Ok(()) => match store.describe_declarations(schema) {
                         Ok(take tables) => {
                             let answers = match preview {
                                 Some(entries) => match preview_answers(r, entries) {

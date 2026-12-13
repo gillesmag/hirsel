@@ -435,7 +435,7 @@ fn sse_law_serve(take job: SseLawServer) -> Result[(), HttpServeError] waits {
         operator.http_defaults(),
         0xffffffffffffffffu64,
     ))
-    let declarations = result.unwrap(store.describe_declarations(clock, sse_law_schema))
+    let declarations = result.unwrap(store.describe_declarations(sse_law_schema))
     let reads = http_read_access(
         pub_to,
         declarations,
