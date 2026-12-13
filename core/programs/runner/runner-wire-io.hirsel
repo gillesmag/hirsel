@@ -52,13 +52,14 @@ pub fn wire_defaults(n_service: u64, take origin: std.http_origin.OriginPolicy) 
 
 /// Exact minimum `WireConfig.n_pool` that funds the serving frame and `window` credit floors for
 /// `max_sessions` sessions under `c`, or an error when the settings or window cannot fit within
-/// `WIRE_POOL_BYTES`.
+/// `WIRE_POOL_BYTES`. It reads no launch word, so a serving factory can call it (PACK-7). The
+/// launch target does not move the floor; serve checks the Welcome that carries it.
 pub fn wire_pool_floor(
     c: WireConfig,
     max_sessions: u64,
     window: operator.Window,
 ) -> Result[u64, StartError] {
-    wire_pool_floor_for_target(c, max_sessions, window, launch_target_bytes().size)
+    wire_pool_floor_for_target(c, max_sessions, window, 0u64)
 }
 
 fn wire_pool_floor_for_target(
@@ -123,7 +124,8 @@ fn wire_settle_pool(
 /// sessions while leaving room for the Place head and Store. At `root_limit >= 4 * WIRE_POOL_BYTES`
 /// (1536 MiB) with sufficient spare headroom it preserves the full `WIRE_POOL_BYTES` pool; when
 /// `root_limit` cannot fund the wire base plus `wire_pool_floor`, it returns an `ExecutableRoot`
-/// shortage naming the exact minimum required bytes.
+/// shortage naming the exact minimum required bytes. Like `wire_pool_floor`, it reads no launch
+/// word (PACK-7).
 pub fn wire_for_root(
     root_limit: u64,
     max_sessions: u64,

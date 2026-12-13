@@ -148,8 +148,9 @@ fn public_place(
         .unwrap();
     assert!(
         build.status.success(),
-        "{backend}: {}",
-        String::from_utf8_lossy(&build.stderr)
+        "{backend}: {}{}",
+        String::from_utf8_lossy(&build.stderr),
+        String::from_utf8_lossy(&build.stdout)
     );
     let (bytes, recipe, _) = read_place(&output, &code, &build.stdout, &dir.join("toolchain"));
     (bytes, recipe)

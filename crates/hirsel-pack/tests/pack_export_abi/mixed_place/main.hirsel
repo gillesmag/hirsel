@@ -245,7 +245,14 @@ fn handoff_serve(
                 place: code.describe(dispatch_place),
                 n_place: 1048576u64,
                 schema: code.describe(schema),
-                session: runner.wire_defaults(65536u64, std.http_origin.native_origin()),
+                // A serving factory sizes its Wire without a launch word (PACK-7).
+                session: runner.wire_for_root(
+                    1610612736u64,
+                    8u64,
+                    65536u64,
+                    std.http_origin.native_origin(),
+                )
+                    ?=> Start,
                 max_sessions: 8u64,
                 proxies: list.new(),
                 publisher_bytes: Some(8388608u64),
