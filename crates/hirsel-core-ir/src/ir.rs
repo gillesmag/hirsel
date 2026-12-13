@@ -545,6 +545,11 @@ pub struct Identity {
 }
 impl Ord for Identity {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        // Clones of one identity share their definition: compare the rest.
+        if std::sync::Arc::ptr_eq(&self.definition.0, &other.definition.0) {
+            return (&self.dictionaries, &self.closures)
+                .cmp(&(&other.dictionaries, &other.closures));
+        }
         self.order_fields().cmp(&other.order_fields())
     }
 }

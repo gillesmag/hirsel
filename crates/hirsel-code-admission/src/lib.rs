@@ -4,6 +4,7 @@ mod constants;
 mod dev_frames;
 pub mod engine;
 pub mod entry_show;
+mod identity_ids;
 pub(crate) mod fast_map {
     use std::collections::HashMap;
     use std::hash::{BuildHasherDefault, Hasher};
@@ -239,6 +240,7 @@ pub fn verify_release<A>(
         &mut load,
     )?;
     drop(decode);
+    let identity_ids = frames.identity_ids(recipe, &bodies);
     let bindings = hirsel_meter::trace::span("admission check bindings");
     archives::check_foreign_archive_bindings(recipe, &budget.scratch(), &mut closure)
         .map_err(|e| e.with_limit_context(Some(root), Some(ObjectKind::ForeignArchive), None))?;
@@ -253,6 +255,7 @@ pub fn verify_release<A>(
         &group_is_loose,
         &group_addresses,
         &bodies,
+        &identity_ids,
         semantics,
         budget,
         &mut closure,
@@ -322,9 +325,18 @@ pub fn verify_release<A>(
     budget
         .check()
         .map_err(|e| AdmissionError::from(e).with_limit_context(Some(root), None, None))?;
+    let live = identity_ids
+        .iter()
+        .map(|ids| 1 + ids.slots.len())
+        .sum::<usize>();
+    drop(identity_ids);
     let next = frames.next.capped();
     if let VerifyCore::Dev { frames: prior, .. } = verify_core {
-        *prior = next;
+        *prior = if next.outgrown(live) {
+            dev_frames::DevFrames::default()
+        } else {
+            next
+        };
     }
     let (entry_idx, entry_decoded, entry_annex) =
         entry_candidate.expect("checked Serve entry carries startup parameters");

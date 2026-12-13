@@ -415,12 +415,14 @@ impl VerifiedRelease {
             let mut builtin_identities = Vec::new();
             for (slot, binding) in slots.iter().zip(&member.slots) {
                 if let Binding::Builtin(number) = binding {
-                    builtin_addresses
-                        .entry(slot.identity.clone())
-                        .or_insert_with(|| {
+                    // Many members bind the same builtins: clone the key once.
+                    if !builtin_addresses.contains_key(&slot.identity) {
+                        builtin_addresses.insert(
+                            slot.identity.clone(),
                             hirsel_core_ir::builtin_address(&slot.identity)
-                                .expect("admitted builtin")
-                        });
+                                .expect("admitted builtin"),
+                        );
+                    }
                     builtin_identities.push(slot.identity.clone());
                     builtins.push(*number);
                 }

@@ -547,6 +547,53 @@ fn resident_admission_replays_unchanged_packs_and_keeps_durable_refusals() {
     assert_eq!(resident(tampered).0, refusal);
     assert_eq!(resident(root), (Ok(40), [4, 0, 0, 1]));
 
+    // The entry's slot skips a hop to bind the next member's callee: resident
+    // admission, holding every body's identity ids, refuses it as cold does.
+    let mut misbound = recipe.clone();
+    let address_of = |group: &InlineGroup| Group::member_address(group.hash, 0);
+    let at = misbound
+        .inline_groups
+        .iter()
+        .position(|group| Some(group.body) == entry)
+        .unwrap();
+    let Binding::External(first) = misbound.inline_groups[at].slots[0] else {
+        unreachable!("the entry calls the first step")
+    };
+    let skipped = misbound
+        .inline_groups
+        .iter()
+        .position(|group| address_of(group) == first)
+        .unwrap();
+    let skipped = misbound.inline_groups.remove(skipped);
+    let at = misbound
+        .inline_groups
+        .iter()
+        .position(|group| Some(group.body) == entry)
+        .unwrap();
+    misbound.inline_groups[at].slots[0] = skipped.slots[0].clone();
+    misbound
+        .bodies
+        .retain(|pair| pair.body.hash != skipped.body);
+    let kept = items
+        .iter()
+        .filter(|item| item.0.hash != skipped.body)
+        .cloned()
+        .collect::<Vec<_>>();
+    publish_packs(&mut misbound, &kept);
+    misbound.inline_groups[at].hash = Group::hash(&misbound.inline_groups[at].to_group().encode());
+    misbound.exports[0].address = address_of(&misbound.inline_groups[at]);
+    misbound.inline_groups.sort_by_key(|group| group.hash);
+    let misbound = put(&misbound);
+    let refusal = cold(misbound);
+    assert!(
+        refusal
+            .as_ref()
+            .is_err_and(|e| e.contains("slot identity differs")),
+        "{refusal:?}"
+    );
+    assert_eq!(resident(misbound).0, refusal);
+    assert_eq!(resident(root), (Ok(40), [4, 0, 0, 1]));
+
     let entry_pack = recipe
         .bodies
         .iter()

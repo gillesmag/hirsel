@@ -1,10 +1,11 @@
 use super::*;
 use crate::fast_map::FxHashMap;
+use crate::identity_ids::{IdentityIds, SharedInterner};
 use hirsel_core_ir::release_recipe::BodyRef;
 use hirsel_core_ir::static_data::StaticValue;
 use std::borrow::Cow;
 use std::collections::BTreeSet;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 type Key = (ContentHash, u64);
 type PairKey = (Key, Key);
@@ -31,6 +32,7 @@ struct CachedBody {
     function_count: usize,
     engine_row: [u8; engine::ROW],
     wf_ok: bool,
+    ids: OnceLock<IdentityIds>,
 }
 
 struct CachedGroup {
@@ -51,6 +53,7 @@ struct CachedInstalledBody {
     members_debit: usize,
     slots_debit: usize,
     bytes_debit: usize,
+    ids: OnceLock<IdentityIds>,
 }
 
 #[derive(Default)]
@@ -66,6 +69,9 @@ pub struct DevFrames {
     entry: Option<RetainedEntry>,
     decoded: FxHashMap<Key, (Arc<DecodedBody>, usize)>,
     bound: BTreeSet<BoundFact>,
+    /// The ids every cached body's identities were given. It lives exactly
+    /// as long as the facts that hold its ids.
+    interner: SharedInterner,
 }
 
 pub(super) type BoundFact = (PairKey, Vec<(ContentHash, ContentHash)>);
@@ -95,7 +101,12 @@ impl<'a> Frames<'a> {
         Self {
             previous,
             reread,
-            next: DevFrames::default(),
+            next: DevFrames {
+                interner: previous
+                    .map(|prior| prior.interner.clone())
+                    .unwrap_or_default(),
+                ..DevFrames::default()
+            },
             replayed_packed_pairs: 0,
             deferred: None,
         }
@@ -139,6 +150,61 @@ impl<'a> Frames<'a> {
             self.next.decoded.insert(k, (Arc::clone(&body), bytes));
         }
         Ok(body)
+    }
+
+    /// Each body's and slot's exact identity id, in recipe body order. A
+    /// body whose facts this session cached keeps the ids it was given when
+    /// it was decoded; only the bodies decoded by this admission intern.
+    pub(super) fn identity_ids(
+        &mut self,
+        recipe: &Recipe,
+        bodies: &[BodySummary],
+    ) -> Vec<IdentityIds> {
+        let handle = self.next.interner.clone();
+        let mut interner = None;
+        let next = &self.next;
+        let cached = self.previous.is_some();
+        bodies
+            .iter()
+            .zip(&recipe.bodies)
+            .map(|(summary, pair)| {
+                // The row this admission recorded for the body, when it is
+                // the row the summary came from: same slot table and identity.
+                let row = cached
+                    .then(|| {
+                        let pair_key = (key(&pair.body), key(&pair.annex));
+                        let installed = next.installed_bodies.get(&pair_key).and_then(|row| {
+                            (Arc::ptr_eq(&row.slots, &summary.slots)
+                                && row.identity == summary.identity)
+                                .then_some(&row.ids)
+                        });
+                        installed.or_else(|| {
+                            next.bodies.get(&pair_key.0).and_then(|row| {
+                                (Arc::ptr_eq(&row.slots, &summary.slots)
+                                    && row.identity == summary.identity)
+                                    .then_some(&row.ids)
+                            })
+                        })
+                    })
+                    .flatten();
+                if let Some(ids) = row.and_then(OnceLock::get) {
+                    return ids.clone();
+                }
+                let interner = interner.get_or_insert_with(|| handle.lock());
+                let ids = IdentityIds {
+                    body: interner.intern(&summary.identity),
+                    slots: summary
+                        .slots
+                        .iter()
+                        .map(|slot| interner.intern(&slot.identity))
+                        .collect(),
+                };
+                if let Some(row) = row {
+                    let _ = row.set(ids.clone());
+                }
+                ids
+            })
+            .collect()
     }
 
     pub(super) fn bound_before(&mut self, fact: &BoundFact) -> bool {
@@ -518,6 +584,7 @@ impl<'a> Frames<'a> {
                     function_count,
                     engine_row,
                     wf_ok,
+                    ids: OnceLock::new(),
                 }),
             );
         }
@@ -823,6 +890,7 @@ impl<'a> Frames<'a> {
                     members_debit,
                     slots_debit,
                     bytes_debit,
+                    ids: OnceLock::new(),
                 }),
             );
         }
@@ -881,6 +949,12 @@ fn cap_fx_rows<K: Eq + std::hash::Hash, V>(rows: &mut FxHashMap<K, V>, cap: usiz
 }
 
 impl DevFrames {
+    /// Whether the session's identity ids have outgrown the `live` identities
+    /// the last admission used. The facts and their ids are then dropped together.
+    pub(super) fn outgrown(&self, live: usize) -> bool {
+        self.interner.outgrown(live)
+    }
+
     pub(super) fn capped(mut self) -> Self {
         cap_fx_rows(&mut self.groups, GENERATION_ROWS);
         cap_fx_rows(&mut self.bodies, GENERATION_ROWS);
