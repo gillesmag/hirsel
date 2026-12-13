@@ -30,22 +30,40 @@ pub type Op: send =
     | Alloc(u64)
     | Issue(u32)
     | Fail(u32)
+    | Div
+    | Unwrap
+    | Make(u32)
+    | Store(u32)
+    | Take(u32)
 
-/// A closed function: its operations, frame price and source site.
+/// What `Make` builds: a record of `parts` fields, or a list of `parts`
+/// elements, charged `size` bytes, with an optional finalizer.
+pub type Shape: send {
+    finalizer: Option[u32],
+    parts: u32,
+    list: bool,
+    size: u64,
+}
+
+/// A closed function: its operations, frame price, source site and owning
+/// slots, slot 0 holding its argument.
 pub type Function: send {
     ops: List[Op],
     frame: u64,
     site: u32,
+    slots: u32,
 }
 
 /// A closed program and the identity a cache keys it by.
 pub type Program: send {
     functions: List[Function],
+    shapes: List[Shape],
     revision: u64,
 }
 
 /// Guest code reads its input and returns a value. Hook code also files issues.
-pub type Mode: send + key = Guest | Hook
+/// Reference code owns values and runs finalizers (see `effects`).
+pub type Mode: send + key = Guest | Hook | Reference
 
 /// A program refused before it runs.
 pub type Malformed: send + key =
@@ -54,6 +72,10 @@ pub type Malformed: send + key =
     | Callee(function: u32, op: u32)
     | Open(u32)
     | IssueInGuest(function: u32, op: u32)
+    | Unsupported(function: u32, op: u32)
+    | Slot(function: u32, op: u32)
+    | NoShape(function: u32, op: u32)
+    | Finalizer(u32)
 
 /// How a run ended. `Failed` carries the failing site, `Fault` the function
 /// whose operand stack underflowed. `Cancelled` is not a canonical stop.
@@ -85,7 +107,8 @@ type Frame {
 }
 
 /// Refuse a program whose indices leave it, whose function can run off its
-/// end, or that files issues in guest mode.
+/// end, that files issues outside hook mode, or that uses an operation its
+/// mode's schedule does not define.
 pub fn verify(p: Program, entry: u32, mode: Mode) -> Result[(), Malformed] {
     let count = list.len(p.functions)
     if int.widen::[u32, u64](entry) >= count {
@@ -96,7 +119,7 @@ pub fn verify(p: Program, entry: u32, mode: Mode) -> Result[(), Malformed] {
         let function = view p.functions[f]
         let n = list.len(function.ops)
         let fi: u32 = int.narrow(f)
-        if n == 0 {
+        if n == 0 || mode == Reference && function.slots == 0 {
             return Error(Open(fi))
         }
         let mut i: u64 = 0
@@ -117,6 +140,27 @@ pub fn verify(p: Program, entry: u32, mode: Mode) -> Result[(), Malformed] {
                     if mode == Guest {
                         return Error(IssueInGuest(function: fi, op: at))
                     }
+                    if mode == Reference {
+                        return Error(Unsupported(function: fi, op: at))
+                    }
+                },
+                Div | Unwrap | Make(_) | Store(_) | Take(_) => {
+                    if mode != Reference {
+                        return Error(Unsupported(function: fi, op: at))
+                    }
+                    match function.ops[i] {
+                        Make(s) => {
+                            if int.widen::[u32, u64](s) >= list.len(p.shapes) {
+                                return Error(NoShape(function: fi, op: at))
+                            }
+                        },
+                        Store(k) | Take(k) => {
+                            if k >= function.slots {
+                                return Error(Slot(function: fi, op: at))
+                            }
+                        },
+                        _ => {},
+                    }
                 },
                 _ => {},
             }
@@ -129,6 +173,15 @@ pub fn verify(p: Program, entry: u32, mode: Mode) -> Result[(), Malformed] {
             },
         }
         f += 1
+    }
+    let mut k: u64 = 0
+    while k < list.len(p.shapes) {
+        if let Some(g) = p.shapes[k].finalizer {
+            if int.widen::[u32, u64](g) >= count {
+                return Error(Finalizer(int.narrow(k)))
+            }
+        }
+        k += 1
     }
     Ok(())
 }
@@ -380,6 +433,9 @@ fn execute(
             },
             Fail(site) => {
                 return Failed(site)
+            },
+            Div | Unwrap | Make(_) | Store(_) | Take(_) => {
+                return fault
             },
         }
         frames[top].pc = next

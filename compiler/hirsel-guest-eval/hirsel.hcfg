@@ -8,6 +8,7 @@ pkg_v1.Package(
         ("exec.hirsel", "exec"),
         ("guest.hirsel", "guest"),
         ("validate.hirsel", "validate"),
+        ("effects.hirsel", "effects"),
     ],
     dependencies: [
         ("std", Toolchain(package: "std", major: 1, authority: [])),
@@ -17,7 +18,11 @@ pkg_v1.Package(
         ),
     ],
     tests: Some(Tests(
-        sources: [("eval_laws.hirsel", "eval_laws"), ("validate_laws.hirsel", "validate_laws")],
+        sources: [
+            ("eval_laws.hirsel", "eval_laws"),
+            ("validate_laws.hirsel", "validate_laws"),
+            ("effects_laws.hirsel", "effects_laws"),
+        ],
         root_limit: Some(67108864),
         grants: [],
         runs: [],

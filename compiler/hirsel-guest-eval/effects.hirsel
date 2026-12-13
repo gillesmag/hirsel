@@ -1,0 +1,680 @@
+// The reference schedule over the shared operations: owning slots, finalizers,
+// ordered causes and an ordered trace of what the run actually did. Like
+// `exec`, it never debits a task; the caller settles `steps` once.
+//
+// A step is taken at the root's entry, at each call entry, at each jump back
+// to an earlier or the same operation, and at each finalizer entry, and
+// nowhere else. A call debits its step before custody of its argument passes,
+// then checks the activation allowance, then admits the callee's frame. Leaving
+// a loop by failure takes no step. Cleanup polls no cancellation.
+
+/// The operation that raised a cause or took a step.
+pub type Site: send + key {
+    function: u32,
+    op: u32,
+}
+
+/// `Capacity` carries the refused charge, `OutOfTime` the original budget.
+pub type Kind: send + key =
+    Overflow
+    | Bounds
+    | Division
+    | Unwrap
+    | Raise(u32)
+    | Capacity(u64)
+    | OutOfTime(u64)
+    | Stack
+    | Cancelled
+
+pub type Cause: send + key {
+    kind: Kind,
+    site: Site,
+}
+
+pub type Entry: send + key = Call | Loop | Finalizer
+
+/// `Commit` is custody of an owned argument passing to a callee, `Finalize` a
+/// cleanup reaching a finalizer (entered or not), `Release` the refund.
+pub type Event: send + key =
+    Step(entry: Entry, site: Site)
+    | Commit(id: i64)
+    | Made(id: i64, charge: u64)
+    | Finalize(id: i64)
+    | Release(id: i64, refund: u64)
+
+/// A failure keeps its primary cause; later cleanup failures follow in order.
+/// `Fault` is a malformed run, cleaned mechanically without finalizers.
+pub type Stop: send + key =
+    Returned(i64)
+    | Failed(primary: Cause, secondary: List[Cause])
+    | Fault(u32)
+
+pub type Effects: send {
+    stop: Stop,
+    steps: u64,
+    events: List[Event],
+    held: u64,
+    peak: u64,
+}
+
+/// Activations past the allowance that cleanup may use once a `Stack` refusal
+/// has released them.
+pub const MARGIN: u64 = 2
+
+type Value = Int(i64) | Own(Object)
+
+type Object {
+    id: i64,
+    shape: u32,
+    charge: u64,
+    parts: List[Value],
+}
+
+type Machine {
+    steps: meter.Steps,
+    budget: u64,
+    allowance: u64,
+    released: bool,
+    depth: u64,
+    events: List[Event],
+    broken: Option[u32],
+}
+
+type Exit = Done(Value) | Raised(List[Cause]) | Broken
+
+/// Run `entry` of a program `exec.verify` admitted in `Reference` mode, with
+/// root argument 0, `allowance` live activations and `byte_limit` bytes of
+/// workspace.
+pub fn run(
+    p: exec.Program,
+    entry: u32,
+    input: List[i64],
+    step_limit: u64,
+    byte_limit: u64,
+    allowance: u64,
+    cancel: scoped[view] fn(u64) -> bool,
+) -> Effects {
+    let mut m = Machine(
+        steps: meter.steps(step_limit),
+        budget: step_limit,
+        allowance: allowance,
+        released: false,
+        depth: 0,
+        events: list.new(),
+        broken: None,
+    )
+    let mut ws = meter.workspace(byte_limit)
+    let root = Site(function: entry, op: 0)
+    let exit = if meter.debit(mut m.steps, 1) {
+        list.push(mut m.events, Step(entry: Call, site: root))
+        activate(p, input, mut m, mut ws, entry, Int(0), false, cancel)
+    } else {
+        Raised(one(Cause(kind: OutOfTime(step_limit), site: root)))
+    }
+    let stop = match take exit {
+        Done(Int(v)) => Returned(v),
+        Done(v) => {
+            discard(mut ws, take v)
+            Fault(entry)
+        },
+        Raised(causes) => failed(causes),
+        Broken => Fault(option.unwrap(m.broken)),
+    }
+    let stop = match m.broken {
+        Some(f) => Fault(f),
+        None => stop,
+    }
+    Effects(
+        stop: stop,
+        steps: m.steps.spent,
+        events: replace(mut m.events, list.new()),
+        held: ws.used,
+        peak: ws.peak,
+    )
+}
+
+fn one(c: Cause) -> List[Cause] {
+    let mut out: List[Cause] = list.new()
+    list.push(mut out, c)
+    out
+}
+
+fn failed(causes: List[Cause]) -> Stop {
+    let mut secondary: List[Cause] = list.new()
+    let mut i: u64 = 1
+    while i < list.len(causes) {
+        list.push(mut secondary, causes[i])
+        i += 1
+    }
+    Failed(primary: causes[0], secondary: take secondary)
+}
+
+fn activate(
+    p: exec.Program,
+    input: List[i64],
+    mut m: Machine,
+    mut ws: meter.Workspace,
+    function: u32,
+    take arg: Value,
+    shield: bool,
+    cancel: scoped[view] fn(u64) -> bool,
+) -> Exit {
+    let at = Site(function: function, op: 0)
+    if let Some(id) = owned(arg) {
+        list.push(mut m.events, Commit(id: id))
+    }
+    let limit = if m.released {
+        m.allowance + MARGIN
+    } else {
+        m.allowance
+    }
+    let refused = if m.depth >= limit {
+        m.released = true
+        Some(Stack)
+    } else {
+        let price = p.functions[int.widen::[u32, u64](function)].frame
+        if meter.reserve(mut ws, price) {
+            None
+        } else {
+            Some(Capacity(price))
+        }
+    }
+    if let Some(kind) = refused {
+        let mut causes = one(Cause(kind: kind, site: at))
+        clean(p, input, mut m, mut ws, take arg, mut causes)
+        if option.is_some(m.broken) {
+            return Broken
+        }
+        return Raised(take causes)
+    }
+    let price = p.functions[int.widen::[u32, u64](function)].frame
+    m.depth += 1
+    let exit = body(p, input, mut m, mut ws, function, take arg, shield, cancel)
+    m.depth -= 1
+    meter.release(mut ws, price)
+    exit
+}
+
+fn owned(v: Value) -> Option[i64] {
+    match v {
+        Own(o) => Some(o.id),
+        Int(_) => None,
+    }
+}
+
+fn push(mut ws: meter.Workspace, mut stack: List[Value], take v: Value) -> Result[(), Value] {
+    if !meter.reserve(mut ws, 8) {
+        return Error(v)
+    }
+    list.push(mut stack, take v)
+    Ok(())
+}
+
+fn pop(mut ws: meter.Workspace, mut stack: List[Value]) -> Option[Value] {
+    let v = list.pop(mut stack)
+    if option.is_some(v) {
+        meter.release(mut ws, 8)
+    }
+    v
+}
+
+fn pop_int(mut ws: meter.Workspace, mut stack: List[Value]) -> Option[i64] {
+    match pop(mut ws, mut stack) {
+        Some(Int(v)) => Some(v),
+        Some(v) => {
+            discard(mut ws, take v)
+            None
+        },
+        None => None,
+    }
+}
+
+type Halt = Up(Cause) | Chain(List[Cause]) | Bad
+
+fn up(kind: Kind, here: Site) -> Halt {
+    Up(Cause(kind: kind, site: here))
+}
+
+fn body(
+    p: exec.Program,
+    input: List[i64],
+    mut m: Machine,
+    mut ws: meter.Workspace,
+    function: u32,
+    take arg: Value,
+    shield: bool,
+    cancel: scoped[view] fn(u64) -> bool,
+) -> Exit {
+    let code = view p.functions[int.widen::[u32, u64](function)]
+    let mut slots: List[Option[Value]] = list.new()
+    list.push(mut slots, Some(arg))
+    while list.len(slots) < int.widen::[u32, u64](code.slots) {
+        list.push(mut slots, None)
+    }
+    let mut stack: List[Value] = list.new()
+    let mut held: u64 = 0
+    let mut pc: u64 = 0
+    let halt = loop {
+        let here = Site(function: function, op: int.narrow(pc))
+        if !shield && cancel(m.steps.spent) {
+            break up(Cancelled, here)
+        }
+        let op = code.ops[pc]
+        let mut next = pc + 1
+        match op {
+            Const(v) => {
+                if !result.is_ok(push(mut ws, mut stack, Int(v))) {
+                    break up(Capacity(8), here)
+                }
+            },
+            Arg => {
+                let v = match slots[0] {
+                    Some(Int(v)) => v,
+                    _ => {
+                        break Bad
+                    },
+                }
+                if !result.is_ok(push(mut ws, mut stack, Int(v))) {
+                    break up(Capacity(8), here)
+                }
+            },
+            Input => {
+                let Some(k) = pop_int(mut ws, mut stack) else {
+                    break Bad
+                }
+                let Some(i) = int.try_narrow::[i64, u64](k) else {
+                    break up(Bounds, here)
+                }
+                if i >= list.len(input) {
+                    break up(Bounds, here)
+                }
+                if !result.is_ok(push(mut ws, mut stack, Int(input[i]))) {
+                    break up(Capacity(8), here)
+                }
+            },
+            InputLen => {
+                let n: i64 = int.narrow(list.len(input))
+                if !result.is_ok(push(mut ws, mut stack, Int(n))) {
+                    break up(Capacity(8), here)
+                }
+            },
+            Add | Sub | Mul | Div | Less | Equal => {
+                let Some(y) = pop_int(mut ws, mut stack) else {
+                    break Bad
+                }
+                let Some(x) = pop_int(mut ws, mut stack) else {
+                    break Bad
+                }
+                let r = match op {
+                    Add => int.checked_add(x, y),
+                    Sub => int.checked_sub(x, y),
+                    Mul => int.checked_mul(x, y),
+                    Div => {
+                        if y == 0 {
+                            break up(Division, here)
+                        }
+                        int.checked_div(x, y)
+                    },
+                    Less => Some(
+                        if x < y {
+                            1i64
+                        } else {
+                            0
+                        },
+                    ),
+                    _ => Some(
+                        if x == y {
+                            1i64
+                        } else {
+                            0
+                        },
+                    ),
+                }
+                let Some(v) = r else {
+                    break up(Overflow, here)
+                }
+                if !result.is_ok(push(mut ws, mut stack, Int(v))) {
+                    break up(Capacity(8), here)
+                }
+            },
+            Unwrap => {
+                let Some(v) = pop_int(mut ws, mut stack) else {
+                    break Bad
+                }
+                if v == 0 {
+                    break up(Unwrap, here)
+                }
+                if !result.is_ok(push(mut ws, mut stack, Int(v))) {
+                    break up(Capacity(8), here)
+                }
+            },
+            Dup => {
+                let Some(v) = pop_int(mut ws, mut stack) else {
+                    break Bad
+                }
+                if !result.is_ok(push(mut ws, mut stack, Int(v)))
+                    || !result.is_ok(push(mut ws, mut stack, Int(v))) {
+                    break up(Capacity(8), here)
+                }
+            },
+            Pop => {
+                let Some(v) = pop(mut ws, mut stack) else {
+                    break Bad
+                }
+                let mut causes: List[Cause] = list.new()
+                clean(p, input, mut m, mut ws, take v, mut causes)
+                if option.is_some(m.broken) {
+                    break Bad
+                }
+                if list.len(causes) != 0 {
+                    break Chain(take causes)
+                }
+            },
+            Jump(t) => {
+                next = int.widen(t)
+                if next <= pc {
+                    if !meter.debit(mut m.steps, 1) {
+                        break up(OutOfTime(m.budget), here)
+                    }
+                    list.push(mut m.events, Step(entry: Loop, site: here))
+                }
+            },
+            Branch(t) => {
+                let Some(v) = pop_int(mut ws, mut stack) else {
+                    break Bad
+                }
+                if v != 0 {
+                    next = int.widen(t)
+                    if next <= pc {
+                        if !meter.debit(mut m.steps, 1) {
+                            break up(OutOfTime(m.budget), here)
+                        }
+                        list.push(mut m.events, Step(entry: Loop, site: here))
+                    }
+                }
+            },
+            Call(g) => {
+                if list.len(stack) == 0 {
+                    break Bad
+                }
+                if !meter.debit(mut m.steps, 1) {
+                    break up(OutOfTime(m.budget), here)
+                }
+                list.push(mut m.events, Step(entry: Call, site: here))
+                let arg = option.unwrap(pop(mut ws, mut stack))
+                match activate(p, input, mut m, mut ws, g, take arg, shield, cancel) {
+                    Done(v) => {
+                        match push(mut ws, mut stack, take v) {
+                            Ok(()) => {},
+                            Error(v) => {
+                                let mut causes = one(Cause(kind: Capacity(8), site: here))
+                                clean(p, input, mut m, mut ws, take v, mut causes)
+                                break Chain(take causes)
+                            },
+                        }
+                    },
+                    Raised(causes) => {
+                        break Chain(take causes)
+                    },
+                    Broken => {
+                        break Bad
+                    },
+                }
+            },
+            Return => {
+                let Some(v) = pop(mut ws, mut stack) else {
+                    break Bad
+                }
+                let mut causes: List[Cause] = list.new()
+                let pending = settle(
+                    p,
+                    input,
+                    mut m,
+                    mut ws,
+                    mut stack,
+                    mut slots,
+                    mut causes,
+                    Some(v),
+                )
+                meter.release(mut ws, held)
+                if option.is_some(m.broken) {
+                    return Broken
+                }
+                if list.len(causes) != 0 {
+                    return Raised(take causes)
+                }
+                return Done(option.unwrap(take pending))
+            },
+            Alloc(n) => {
+                let Some(charge) = meter.round8(n) else {
+                    break up(Capacity(18446744073709551615), here)
+                }
+                if !meter.reserve(mut ws, charge) {
+                    break up(Capacity(charge), here)
+                }
+                held += charge
+            },
+            Issue(_) => {
+                break Bad
+            },
+            Fail(code) => {
+                break up(Raise(code), here)
+            },
+            Make(s) => {
+                let shape = view p.shapes[int.widen::[u32, u64](s)]
+                let parts = int.widen::[u32, u64](shape.parts)
+                if list.len(stack) <= parts {
+                    break Bad
+                }
+                if !meter.reserve(mut ws, shape.size) {
+                    break up(Capacity(shape.size), here)
+                }
+                let Some(id) = pop_int(mut ws, mut stack) else {
+                    meter.release(mut ws, shape.size)
+                    break Bad
+                }
+                let mut reversed: List[Value] = list.new()
+                let mut k: u64 = 0
+                while k < parts {
+                    list.push(mut reversed, option.unwrap(pop(mut ws, mut stack)))
+                    k += 1
+                }
+                let mut fields: List[Value] = list.new()
+                while let Some(v) = list.pop(mut reversed) {
+                    list.push(mut fields, take v)
+                }
+                list.push(mut m.events, Made(id: id, charge: shape.size))
+                let made = Own(Object(id: id, shape: s, charge: shape.size, parts: take fields))
+                match push(mut ws, mut stack, take made) {
+                    Ok(()) => {},
+                    Error(v) => {
+                        let mut causes = one(Cause(kind: Capacity(8), site: here))
+                        clean(p, input, mut m, mut ws, take v, mut causes)
+                        break Chain(take causes)
+                    },
+                }
+            },
+            Store(k) => {
+                let Some(v) = pop(mut ws, mut stack) else {
+                    break Bad
+                }
+                let i = int.widen::[u32, u64](k)
+                if option.is_some(slots[i]) {
+                    discard(mut ws, take v)
+                    break Bad
+                }
+                let _ = list.set(mut slots, i, Some(v))
+            },
+            Take(k) => {
+                let Some(v) = list.set(mut slots, int.widen::[u32, u64](k), None) else {
+                    break Bad
+                }
+                match push(mut ws, mut stack, take v) {
+                    Ok(()) => {},
+                    Error(v) => {
+                        let mut causes = one(Cause(kind: Capacity(8), site: here))
+                        clean(p, input, mut m, mut ws, take v, mut causes)
+                        break Chain(take causes)
+                    },
+                }
+            },
+        }
+        if option.is_some(m.broken) {
+            break Bad
+        }
+        pc = next
+    }
+    let mut causes = match take halt {
+        Up(cause) => one(cause),
+        Chain(causes) => take causes,
+        Bad => {
+            if option.is_none(m.broken) {
+                m.broken = Some(function)
+            }
+            list.new()
+        },
+    }
+    if option.is_some(m.broken) {
+        abandon(mut ws, mut stack, mut slots)
+        meter.release(mut ws, held)
+        return Broken
+    }
+    let _ = settle(p, input, mut m, mut ws, mut stack, mut slots, mut causes, None)
+    meter.release(mut ws, held)
+    if option.is_some(m.broken) {
+        return Broken
+    }
+    Raised(take causes)
+}
+
+/// Clean a frame's statement temporaries, newest first, then its slots in
+/// reverse declaration order. A pending result is dropped right after the
+/// first cleanup failure and otherwise returned.
+fn settle(
+    p: exec.Program,
+    input: List[i64],
+    mut m: Machine,
+    mut ws: meter.Workspace,
+    mut stack: List[Value],
+    mut slots: List[Option[Value]],
+    mut causes: List[Cause],
+    take pending: Option[Value],
+) -> Option[Value] {
+    let mut pending = pending
+    let mut k = list.len(slots)
+    loop {
+        let next = match pop(mut ws, mut stack) {
+            Some(v) => Some(v),
+            None => {
+                let mut found: Option[Value] = None
+                while option.is_none(found) && k > 0 {
+                    k -= 1
+                    found = list.set(mut slots, k, None)
+                }
+                found
+            },
+        }
+        let Some(v) = next else {
+            break
+        }
+        let before = list.len(causes)
+        clean(p, input, mut m, mut ws, take v, mut causes)
+        if option.is_some(m.broken) {
+            if let Some(r) = replace(mut pending, None) {
+                discard(mut ws, take r)
+            }
+            abandon(mut ws, mut stack, mut slots)
+            return None
+        }
+        if before == 0 && list.len(causes) != 0 {
+            if let Some(r) = replace(mut pending, None) {
+                clean(p, input, mut m, mut ws, take r, mut causes)
+            }
+        }
+    }
+    pending
+}
+
+/// Clean one value: its finalizer, then its fields in reverse declaration order
+/// or its elements from index 0 up, then its refund.
+fn clean(
+    p: exec.Program,
+    input: List[i64],
+    mut m: Machine,
+    mut ws: meter.Workspace,
+    take v: Value,
+    mut causes: List[Cause],
+) {
+    let Own(o) = v else {
+        return
+    }
+    let shape = view p.shapes[int.widen::[u32, u64](o.shape)]
+    if let Some(f) = shape.finalizer {
+        list.push(mut m.events, Finalize(id: o.id))
+        let site = Site(function: f, op: 0)
+        if !meter.debit(mut m.steps, 1) {
+            list.push(mut causes, Cause(kind: OutOfTime(m.budget), site: site))
+        } else {
+            list.push(mut m.events, Step(entry: Finalizer, site: site))
+            match activate(p, input, mut m, mut ws, f, Int(o.id), true, never) {
+                Done(r) => {
+                    if let Own(_) = r {
+                        m.broken = Some(f)
+                    }
+                    discard(mut ws, take r)
+                },
+                Raised(more) => {
+                    for c in more {
+                        list.push(mut causes, c)
+                    }
+                },
+                Broken => {},
+            }
+        }
+    }
+    let Object(id: id, shape: _, charge: charge, parts: parts) = take o
+    let mut parts = parts
+    if shape.list {
+        let mut reversed: List[Value] = list.new()
+        while let Some(x) = list.pop(mut parts) {
+            list.push(mut reversed, take x)
+        }
+        while let Some(x) = list.pop(mut reversed) {
+            clean(p, input, mut m, mut ws, take x, mut causes)
+        }
+    } else {
+        while let Some(x) = list.pop(mut parts) {
+            clean(p, input, mut m, mut ws, take x, mut causes)
+        }
+    }
+    meter.release(mut ws, charge)
+    list.push(mut m.events, Release(id: id, refund: charge))
+}
+
+fn never(_: u64) -> bool {
+    false
+}
+
+fn discard(mut ws: meter.Workspace, take v: Value) {
+    let Own(o) = v else {
+        return
+    }
+    let Object(id: _, shape: _, charge: charge, parts: parts) = take o
+    let mut parts = parts
+    while let Some(x) = list.pop(mut parts) {
+        discard(mut ws, take x)
+    }
+    meter.release(mut ws, charge)
+}
+
+fn abandon(mut ws: meter.Workspace, mut stack: List[Value], mut slots: List[Option[Value]]) {
+    while let Some(v) = pop(mut ws, mut stack) {
+        discard(mut ws, take v)
+    }
+    while let Some(slot) = list.pop(mut slots) {
+        match take slot {
+            Some(v) => discard(mut ws, take v),
+            None => {},
+        }
+    }
+}

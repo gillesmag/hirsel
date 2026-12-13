@@ -9,11 +9,11 @@ fn never(_: u64) -> bool {
 }
 
 fn program(take functions: List[exec.Function]) -> exec.Program {
-    exec.Program(functions: take functions, revision: 7)
+    exec.Program(functions: take functions, shapes: list.new(), revision: 7)
 }
 
 fn function(take ops: List[exec.Op]) -> exec.Function {
-    exec.Function(ops: take ops, frame: FRAME, site: 1)
+    exec.Function(ops: take ops, frame: FRAME, site: 1, slots: 0)
 }
 
 /// Counts `n` down to zero and returns it. Executes 1 + 5n + 3 = 5n + 4

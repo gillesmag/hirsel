@@ -93,7 +93,7 @@ fn server() -> validate.Witness {
                 ),
             ],
         ),
-        rules: exec.Program(functions: list.new(), revision: 1),
+        rules: exec.Program(functions: list.new(), shapes: list.new(), revision: 1),
         encoding: ENCODING,
     )
 }
@@ -308,7 +308,7 @@ fn cancellation_at_every_checkpoint() -> Result[(), ()] {
 }
 
 fn rule(take ops: List[exec.Op]) -> exec.Function {
-    exec.Function(ops: take ops, frame: 16, site: 4)
+    exec.Function(ops: take ops, frame: 16, site: 4, slots: 0)
 }
 
 /// `app.Pair(a: Inner, b: Inner)` with hook `hook` on Pair and hook 0 on Inner.
@@ -335,6 +335,7 @@ fn pair(hook: u32) -> validate.Witness {
                 rule([Fail(3)]),
                 rule([Issue(9), Const(0), Return]),
             ],
+            shapes: list.new(),
             revision: 2,
         ),
         encoding: ENCODING,

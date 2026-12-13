@@ -1,0 +1,640 @@
+// Laws of the reference schedule. Every expected cause, site, trace and step
+// count is derived by hand from the program text and the rules stated in
+// effects.hirsel, never from a run.
+
+const FRAME: u64 = 16
+
+const SIZE: u64 = 24
+
+const LOTS: u64 = 1048576
+
+const ALLOWANCE: u64 = 8
+
+const MAX: i64 = 9223372036854775807
+
+fn never(_: u64) -> bool {
+    false
+}
+
+fn function(slots: u32, take ops: List[exec.Op]) -> exec.Function {
+    exec.Function(ops: take ops, frame: FRAME, site: 0, slots: slots)
+}
+
+fn shape(finalizer: Option[u32], parts: u32, list: bool) -> exec.Shape {
+    exec.Shape(finalizer: finalizer, parts: parts, list: list, size: SIZE)
+}
+
+fn program(take functions: List[exec.Function], take shapes: List[exec.Shape]) -> exec.Program {
+    exec.Program(functions: take functions, shapes: take shapes, revision: 1)
+}
+
+fn run(p: exec.Program, input: List[i64], steps: u64, allowance: u64) -> effects.Effects {
+    assert(exec.verify(p, 0, Reference) == Ok(()))
+    effects.run(p, 0, input, steps, LOTS, allowance, never)
+}
+
+fn at(function: u32, op: u32) -> effects.Site {
+    effects.Site(function: function, op: op)
+}
+
+fn cause(kind: effects.Kind, function: u32, op: u32) -> effects.Cause {
+    effects.Cause(kind: kind, site: at(function, op))
+}
+
+fn call(function: u32, op: u32) -> effects.Event {
+    Step(entry: Call, site: at(function, op))
+}
+
+fn back(function: u32, op: u32) -> effects.Event {
+    Step(entry: Loop, site: at(function, op))
+}
+
+fn entered(function: u32) -> effects.Event {
+    Step(entry: Finalizer, site: at(function, 0))
+}
+
+fn returned(r: effects.Effects, v: i64, steps: u64, take events: List[effects.Event]) -> bool {
+    r.stop == Returned(v) && r.steps == steps && r.held == 0 && r.events == events
+}
+
+fn failed(
+    r: effects.Effects,
+    primary: effects.Cause,
+    take secondary: List[effects.Cause],
+    steps: u64,
+    take events: List[effects.Event],
+) -> bool {
+    r.stop == Failed(primary: primary, secondary: take secondary)
+        && r.steps == steps
+        && r.held == 0
+        && r.events == events
+}
+
+/// Function 1 finalizes by dividing one by the resource's identity.
+fn divider() -> exec.Function {
+    function(1, [Const(1), Arg, Div, Return])
+}
+
+/// bug: A resource is dropped twice or never, its finalizer step is missing,
+/// or the body's failure loses its exact cause and site.
+/// oracle: the root holds R(7) and returns d / d, so 1 for d != 0 and Division
+/// at op 7 for d == 0. Steps: the root's entry and R's finalizer entry.
+@test
+fn finalize_drops_once() -> Result[(), ()] {
+    let p = program(
+        [
+            function(
+                2,
+                [Const(7), Make(0), Store(1), Const(0), Input, Const(0), Input, Div, Return],
+            ),
+            function(1, [Const(0), Return]),
+        ],
+        [shape(Some(1), 0, false)],
+    )
+    let drop: List[
+        effects.Event,
+    ] = [
+        call(0, 0),
+        Made(id: 7, charge: SIZE),
+        Finalize(id: 7),
+        entered(1),
+        Release(id: 7, refund: SIZE),
+    ]
+    assert(returned(run(p, [3], LOTS, ALLOWANCE), 1, 2, clone(drop)))
+    assert(failed(run(p, [0], LOTS, ALLOWANCE), cause(Division, 0, 7), list.new(), 2, take drop))
+    Ok(())
+}
+
+/// bug: A cleanup failure replaces the primary cause, is dropped, or lands
+/// before it.
+/// oracle: the root holds R(d) and computes MAX + (d == 0) before returning
+/// d - 1. For d == 0 the addition at op 9 overflows first, then R's finalizer
+/// divides one by zero at op 2 of function 1. Otherwise it returns d - 1 and R
+/// is finalized once.
+@test
+fn both_causes_in_order() -> Result[(), ()] {
+    let p = program(
+        [
+            function(
+                2,
+                [
+                    Const(0),
+                    Input,
+                    Make(0),
+                    Store(1),
+                    Const(MAX),
+                    Const(0),
+                    Input,
+                    Const(0),
+                    Equal,
+                    Add,
+                    Pop,
+                    Const(0),
+                    Input,
+                    Const(1),
+                    Sub,
+                    Return,
+                ],
+            ),
+            divider(),
+        ],
+        [shape(Some(1), 0, false)],
+    )
+    let five = run(p, [5], LOTS, ALLOWANCE)
+    assert(returned(
+        five,
+        4,
+        2,
+        [
+            call(0, 0),
+            Made(id: 5, charge: SIZE),
+            Finalize(id: 5),
+            entered(1),
+            Release(id: 5, refund: SIZE),
+        ],
+    ))
+    let zero = run(p, [0], LOTS, ALLOWANCE)
+    assert(failed(
+        zero,
+        cause(Overflow, 0, 9),
+        [cause(Division, 1, 2)],
+        2,
+        [
+            call(0, 0),
+            Made(id: 0, charge: SIZE),
+            Finalize(id: 0),
+            entered(1),
+            Release(id: 0, refund: SIZE),
+        ],
+    ))
+    Ok(())
+}
+
+/// bug: Cleanup failures are reordered, or later ones overwrite earlier ones.
+/// oracle: the root holds A(0) in slot 1, finalized by a division by zero
+/// (function 1), and B(0) in slot 2, whose finalizer raises 5 (function 2),
+/// then fails Unwrap at op 7. Slots clean in reverse order: B, then A.
+@test
+fn secondary_causes_keep_cleanup_order() -> Result[(), ()] {
+    let p = program(
+        [
+            function(
+                3,
+                [
+                    Const(0),
+                    Make(0),
+                    Store(1),
+                    Const(0),
+                    Make(1),
+                    Store(2),
+                    Const(0),
+                    Unwrap,
+                    Return,
+                ],
+            ),
+            divider(),
+            function(1, [Fail(5)]),
+        ],
+        [shape(Some(1), 0, false), shape(Some(2), 0, false)],
+    )
+    assert(failed(
+        run(p, list.new(), LOTS, ALLOWANCE),
+        cause(Unwrap, 0, 7),
+        [cause(Raise(5), 2, 0), cause(Division, 1, 2)],
+        3,
+        [
+            call(0, 0),
+            Made(id: 0, charge: SIZE),
+            Made(id: 0, charge: SIZE),
+            Finalize(id: 0),
+            entered(2),
+            Release(id: 0, refund: SIZE),
+            Finalize(id: 0),
+            entered(1),
+            Release(id: 0, refund: SIZE),
+        ],
+    ))
+    Ok(())
+}
+
+/// bug: A finalizer failure on a normal return is lost, keeps the return
+/// value, or the pending result is cleaned at the wrong point.
+/// oracle: the root holds R(2) and calls g. g holds R(0), whose finalizer
+/// divides by zero, and returns a new R(9). On g's return R(0) fails, then
+/// the pending R(9) is dropped, then the root's R(2), all in that order, and
+/// the failure is primary.
+@test
+fn normal_exit_finalizer_failure_drops_the_pending_result() -> Result[(), ()] {
+    let p = program(
+        [
+            function(2, [Const(2), Make(0), Store(1), Const(0), Call(2), Return]),
+            divider(),
+            function(2, [Const(0), Make(0), Store(1), Const(9), Make(0), Return]),
+        ],
+        [shape(Some(1), 0, false)],
+    )
+    assert(failed(
+        run(p, list.new(), LOTS, ALLOWANCE),
+        cause(Division, 1, 2),
+        list.new(),
+        5,
+        [
+            call(0, 0),
+            Made(id: 2, charge: SIZE),
+            call(0, 4),
+            Made(id: 0, charge: SIZE),
+            Made(id: 9, charge: SIZE),
+            Finalize(id: 0),
+            entered(1),
+            Release(id: 0, refund: SIZE),
+            Finalize(id: 9),
+            entered(1),
+            Release(id: 9, refund: SIZE),
+            Finalize(id: 2),
+            entered(1),
+            Release(id: 2, refund: SIZE),
+        ],
+    ))
+    Ok(())
+}
+
+/// bug: Owners are cleaned outer before inner, slots in declaration order,
+/// record fields forward, list elements backward, or a refund precedes its
+/// finalizer.
+/// oracle: the root holds P(1) with fields X(10), Y(11) in slot 1 and a list
+/// L(2) of E(20), E(21), E(22) in slot 2, then calls g, which holds R(30) and
+/// R(31) and returns 5. g cleans R(31) then R(30). The root then cleans L's
+/// elements 0..2 and L's refund, then P's finalizer, Y, X and P's refund.
+@test
+fn drops_inner_to_outer_without_failure() -> Result[(), ()] {
+    let p = program(
+        [
+            function(
+                3,
+                [
+                    Const(10),
+                    Make(0),
+                    Const(11),
+                    Make(0),
+                    Const(1),
+                    Make(1),
+                    Store(1),
+                    Const(20),
+                    Make(0),
+                    Const(21),
+                    Make(0),
+                    Const(22),
+                    Make(0),
+                    Const(2),
+                    Make(2),
+                    Store(2),
+                    Const(0),
+                    Call(1),
+                    Return,
+                ],
+            ),
+            function(
+                3,
+                [Const(30), Make(0), Store(1), Const(31), Make(0), Store(2), Const(5), Return],
+            ),
+            function(1, [Const(0), Return]),
+        ],
+        [shape(Some(2), 0, false), shape(Some(2), 2, false), shape(None, 3, true)],
+    )
+    let made = fn(id: i64) -> effects.Event {
+        Made(id: id, charge: SIZE)
+    }
+    let gone = fn(id: i64) -> effects.Event {
+        Release(id: id, refund: SIZE)
+    }
+    assert(returned(
+        run(p, list.new(), LOTS, ALLOWANCE),
+        5,
+        10,
+        [
+            call(0, 0),
+            made(10),
+            made(11),
+            made(1),
+            made(20),
+            made(21),
+            made(22),
+            made(2),
+            call(0, 17),
+            made(30),
+            made(31),
+            Finalize(id: 31),
+            entered(2),
+            gone(31),
+            Finalize(id: 30),
+            entered(2),
+            gone(30),
+            Finalize(id: 20),
+            entered(2),
+            gone(20),
+            Finalize(id: 21),
+            entered(2),
+            gone(21),
+            Finalize(id: 22),
+            entered(2),
+            gone(22),
+            gone(2),
+            Finalize(id: 1),
+            entered(2),
+            Finalize(id: 11),
+            entered(2),
+            gone(11),
+            Finalize(id: 10),
+            entered(2),
+            gone(10),
+            gone(1),
+        ],
+    ))
+    Ok(())
+}
+
+/// bug: A failed construction finalizes an unconstructed field or the
+/// unfinished record, or cleans the completed field twice or never.
+/// oracle: the root builds P(3) from R(1) and R(2 / d). For d == 0 the
+/// division at op 5 fails after R(1) is complete, so only R(1) is cleaned.
+/// For d == 1 the record is built and popped: P's finalizer, then R(2), R(1).
+@test
+fn partial_construction_cleans_completed_fields_once() -> Result[(), ()] {
+    let p = program(
+        [
+            function(
+                1,
+                [
+                    Const(1),
+                    Make(0),
+                    Const(2),
+                    Const(0),
+                    Input,
+                    Div,
+                    Make(0),
+                    Const(3),
+                    Make(1),
+                    Pop,
+                    Const(0),
+                    Return,
+                ],
+            ),
+            function(1, [Const(0), Return]),
+        ],
+        [shape(Some(1), 0, false), shape(Some(1), 2, false)],
+    )
+    assert(failed(
+        run(p, [0], LOTS, ALLOWANCE),
+        cause(Division, 0, 5),
+        list.new(),
+        2,
+        [
+            call(0, 0),
+            Made(id: 1, charge: SIZE),
+            Finalize(id: 1),
+            entered(1),
+            Release(id: 1, refund: SIZE),
+        ],
+    ))
+    assert(returned(
+        run(p, [1], LOTS, ALLOWANCE),
+        0,
+        4,
+        [
+            call(0, 0),
+            Made(id: 1, charge: SIZE),
+            Made(id: 2, charge: SIZE),
+            Made(id: 3, charge: SIZE),
+            Finalize(id: 3),
+            entered(1),
+            Finalize(id: 2),
+            entered(1),
+            Release(id: 2, refund: SIZE),
+            Finalize(id: 1),
+            entered(1),
+            Release(id: 1, refund: SIZE),
+            Release(id: 3, refund: SIZE),
+        ],
+    ))
+    Ok(())
+}
+
+/// bug: An owned argument refused at the callee's entry is leaked, cleaned by
+/// nobody, cleaned before custody passes, or its finalizer's failure replaces
+/// the refusal.
+/// oracle: with an allowance of one activation, the root's call of g with R(0)
+/// is refused at g's entry with Stack. g owns R(0) and drops it, whose
+/// finalizer divides by zero. With room for g and the finalizer, the same
+/// drop happens on g's normal return and its failure is primary.
+@test
+fn entry_refusal_cleans_committed_arguments() -> Result[(), ()] {
+    let p = program(
+        [
+            function(1, [Const(0), Make(0), Call(2), Return]),
+            divider(),
+            function(1, [Const(0), Return]),
+        ],
+        [shape(Some(1), 0, false)],
+    )
+    assert(failed(
+        run(p, list.new(), LOTS, 1),
+        cause(Stack, 2, 0),
+        [cause(Division, 1, 2)],
+        3,
+        [
+            call(0, 0),
+            Made(id: 0, charge: SIZE),
+            call(0, 2),
+            Commit(id: 0),
+            Finalize(id: 0),
+            entered(1),
+            Release(id: 0, refund: SIZE),
+        ],
+    ))
+    let roomy = run(p, list.new(), LOTS, 3)
+    assert(failed(
+        roomy,
+        cause(Division, 1, 2),
+        list.new(),
+        3,
+        [
+            call(0, 0),
+            Made(id: 0, charge: SIZE),
+            call(0, 2),
+            Commit(id: 0),
+            Finalize(id: 0),
+            entered(1),
+            Release(id: 0, refund: SIZE),
+        ],
+    ))
+    Ok(())
+}
+
+/// The root calls f(n), which holds R(n) and returns 1 + f(n - 1), or 0 at 0.
+fn recursion(d: i64) -> exec.Program {
+    program(
+        [
+            function(1, [Const(d), Call(1), Return]),
+            function(
+                2,
+                [
+                    Arg,
+                    Make(0),
+                    Store(1),
+                    Arg,
+                    Branch(7),
+                    Const(0),
+                    Return,
+                    Arg,
+                    Const(1),
+                    Sub,
+                    Call(1),
+                    Const(1),
+                    Add,
+                    Return,
+                ],
+            ),
+            function(1, [Const(0), Return]),
+        ],
+        [shape(Some(2), 0, false)],
+    )
+}
+
+/// bug: Deep recursion is refused at the wrong depth, as OutOfTime, without
+/// cleaning the resources its callers hold, or cleanup under an exhausted step
+/// bound runs finalizers.
+/// oracle: f(d) is d + 2 live activations at its deepest, and a finalizer
+/// entered from f(0) one more. With an allowance of 8, d = 5 returns 5. For
+/// d = 6, f(0) fits but R(0)'s finalizer is refused at entry, and the margin
+/// it releases lets the callers' finalizers run. For d = 7, f(0) itself is
+/// refused. Each held R(n) is finalized from the innermost out. With 4 steps,
+/// d = 7 is refused at the fourth call's step (f(4)) and the three held
+/// finalizers fail on entry.
+@test
+fn recursion_depth_stack_and_steps() -> Result[(), ()] {
+    let safe = run(recursion(5), list.new(), LOTS, ALLOWANCE)
+    assert(safe.stop == Returned(5) && safe.steps == 1 + 6 + 6 && safe.held == 0)
+    let edge = run(recursion(6), list.new(), LOTS, ALLOWANCE)
+    let mut want: List[effects.Event] = [call(0, 0), call(0, 1)]
+    let mut n: i64 = 6
+    while n >= 0 {
+        list.push(mut want, Made(id: n, charge: SIZE))
+        if n > 0 {
+            list.push(mut want, call(1, 10))
+        }
+        n -= 1
+    }
+    n = 0
+    while n <= 6 {
+        list.push(mut want, Finalize(id: n))
+        list.push(mut want, entered(2))
+        list.push(mut want, Release(id: n, refund: SIZE))
+        n += 1
+    }
+    assert(failed(edge, cause(Stack, 2, 0), list.new(), 1 + 7 + 7, take want))
+    let deep = run(recursion(7), list.new(), LOTS, ALLOWANCE)
+    let mut want: List[effects.Event] = [call(0, 0), call(0, 1)]
+    n = 7
+    while n >= 1 {
+        list.push(mut want, Made(id: n, charge: SIZE))
+        list.push(mut want, call(1, 10))
+        n -= 1
+    }
+    n = 1
+    while n <= 7 {
+        list.push(mut want, Finalize(id: n))
+        list.push(mut want, entered(2))
+        list.push(mut want, Release(id: n, refund: SIZE))
+        n += 1
+    }
+    assert(failed(deep, cause(Stack, 1, 0), list.new(), 1 + 8 + 7, take want))
+    let starved = run(recursion(7), list.new(), 4, ALLOWANCE)
+    let late = cause(OutOfTime(4), 2, 0)
+    let mut want: List[effects.Event] = [call(0, 0), call(0, 1)]
+    n = 7
+    while n >= 5 {
+        list.push(mut want, Made(id: n, charge: SIZE))
+        if n > 5 {
+            list.push(mut want, call(1, 10))
+        }
+        n -= 1
+    }
+    n = 5
+    while n <= 7 {
+        list.push(mut want, Finalize(id: n))
+        list.push(mut want, Release(id: n, refund: SIZE))
+        n += 1
+    }
+    assert(failed(starved, cause(OutOfTime(4), 1, 10), [late, late, late], 4, take want))
+    Ok(())
+}
+
+/// bug: The step bound admits one step too many or too few, charges a
+/// forward jump, misses a call or back edge, or reports the wrong site or
+/// budget.
+/// oracle: countdown(3) with a call per trip takes the root step, then a call
+/// and a back edge per trip: 1 + 2 * 3 = 7. The sixth step is the third
+/// call (op 6), the seventh the third back edge (op 7).
+@test
+fn budget_one_less_exact_one_more() -> Result[(), ()] {
+    let p = program(
+        [
+            function(1, [Const(3), Dup, Branch(4), Return, Const(1), Sub, Call(1), Jump(1)]),
+            function(1, [Arg, Return]),
+        ],
+        list.new(),
+    )
+    let all: List[
+        effects.Event,
+    ] = [call(0, 0), call(0, 6), back(0, 7), call(0, 6), back(0, 7), call(0, 6), back(0, 7)]
+    assert(returned(run(p, list.new(), 7, ALLOWANCE), 0, 7, clone(all)))
+    assert(returned(run(p, list.new(), 8, ALLOWANCE), 0, 7, clone(all)))
+    let mut six = clone(all)
+    let _ = list.pop(mut six)
+    assert(failed(
+        run(p, list.new(), 6, ALLOWANCE),
+        cause(OutOfTime(6), 0, 7),
+        list.new(),
+        6,
+        clone(six),
+    ))
+    let _ = list.pop(mut six)
+    assert(failed(
+        run(p, list.new(), 5, ALLOWANCE),
+        cause(OutOfTime(5), 0, 6),
+        list.new(),
+        5,
+        take six,
+    ))
+    assert(failed(
+        run(p, list.new(), 0, ALLOWANCE),
+        cause(OutOfTime(0), 0, 0),
+        list.new(),
+        0,
+        list.new(),
+    ))
+    Ok(())
+}
+
+/// bug: The verifier admits owner operations under a per-operation schedule,
+/// an issue in reference code, or an index outside the program.
+/// oracle: hand-built programs with one defect each.
+@test
+fn verifier_scopes_owner_operations() -> Result[(), ()] {
+    let r = shape(None, 0, false)
+    let owns = program([function(2, [Const(0), Make(0), Store(1), Const(0), Return])], [r])
+    assert(exec.verify(owns, 0, Reference) == Ok(()))
+    assert(exec.verify(owns, 0, Guest) == Error(Unsupported(function: 0, op: 1)))
+    assert(exec.verify(owns, 0, Hook) == Error(Unsupported(function: 0, op: 1)))
+    let slot = program([function(1, [Const(0), Store(1), Const(0), Return])], list.new())
+    assert(exec.verify(slot, 0, Reference) == Error(Slot(function: 0, op: 1)))
+    let missing = program([function(1, [Const(0), Make(0), Return])], list.new())
+    assert(exec.verify(missing, 0, Reference) == Error(NoShape(function: 0, op: 1)))
+    let fin = program([function(1, [Const(0), Return])], [shape(Some(1), 0, false)])
+    assert(exec.verify(fin, 0, Reference) == Error(Finalizer(0)))
+    let issue = program([function(1, [Issue(1), Const(0), Return])], list.new())
+    assert(exec.verify(issue, 0, Reference) == Error(Unsupported(function: 0, op: 0)))
+    let slotless = program([function(0, [Const(0), Return])], list.new())
+    assert(exec.verify(slotless, 0, Reference) == Error(Open(0)))
+    Ok(())
+}
