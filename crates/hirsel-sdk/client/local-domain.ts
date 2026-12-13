@@ -25,7 +25,7 @@ export type CellSlot<Q extends QueryShape> = Where<Q, {kind: 'cell'; disclosed: 
 export type LogSlot<Q extends QueryShape> = Where<Q, {kind: 'log'; disclosed: true}>;
 export type KeyedSlot<Q extends QueryShape> = Where<Q, {kind: 'table' | 'seqtable' | 'log' | 'groups'}>;
 
-declare const inputBrand: unique symbol;
+const inputBrand: unique symbol = Symbol();
 export interface Input<T> {
   readonly [inputBrand]: T;
   map<U>(fn: (input: T) => U): Input<U>;

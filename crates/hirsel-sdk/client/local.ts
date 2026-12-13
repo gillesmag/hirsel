@@ -34,7 +34,7 @@ export type Pin =
   | {readonly tag: 'Capacity'; readonly required: bigint; readonly available: bigint}
   | {readonly tag: 'Unsupported' | 'Refused'};
 
-declare const argsBrand: unique symbol;
+const argsBrand: unique symbol = Symbol();
 export interface EntryDescriptor<A = unknown> {
   readonly key: string;
   readonly kind: EntryKind;
@@ -48,13 +48,13 @@ export type Edit<Q extends QueryShape> = {[S in KeyedSlot<Q>]:
   | {readonly tag: 'Put'; readonly slot: S; readonly key: KeyOf<Q, S>; readonly row: RowOf<Q, S>}
   | {readonly tag: 'Delete'; readonly slot: S; readonly key: KeyOf<Q, S>}}[KeyedSlot<Q>];
 
-declare const ruleBrand: unique symbol;
+const ruleBrand: unique symbol = Symbol();
 export interface Rule<A, N> { readonly [ruleBrand]?: {args: (args: A) => void; need: N} }
 type Fits<Q extends QueryShape> =
   | {[S in SlotName<Q>]: {readonly slot: S; readonly key: KeyOf<Q, S>; readonly row: (row: RowOf<Q, S>) => RowOf<Q, S>}}[SlotName<Q>]
   | {readonly query: (query: Q) => Q};
 
-declare const queryBrand: unique symbol;
+const queryBrand: unique symbol = Symbol();
 export interface Viewable<Q extends QueryShape> extends SubscriptionControl { readonly [queryBrand]?: Q }
 
 export type Standing = 'open' | 'decided' | 'withheld';

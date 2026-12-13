@@ -46,6 +46,10 @@ export { all, both } from './local-domain.js';
   | {readonly tag: 'Unsupported' | 'Refused'}} Pin
  */
 /**
+ * @type {unique symbol}
+ */
+const argsBrand = Symbol();
+/**
  * @template [A=unknown]
  * @typedef {{ readonly key: string; readonly kind: EntryKind; readonly want: Want; readonly [argsBrand]?: (args: A) => void }} EntryDescriptor
  */
@@ -67,6 +71,10 @@ export { all, both } from './local-domain.js';
   | {readonly tag: 'Delete'; readonly slot: S; readonly key: KeyOf<Q, S>}}[KeyedSlot<Q>]} Edit
  */
 /**
+ * @type {unique symbol}
+ */
+const ruleBrand = Symbol();
+/**
  * @template A
  * @template N
  * @typedef {{ readonly [ruleBrand]?: {args: (args: A) => void; need: N} }} Rule
@@ -76,6 +84,10 @@ export { all, both } from './local-domain.js';
  * @typedef {| {[S in SlotName<Q>]: {readonly slot: S; readonly key: KeyOf<Q, S>; readonly row: (row: RowOf<Q, S>) => RowOf<Q, S>}}[SlotName<Q>]
   | {readonly query: (query: Q) => Q}} Fits
  */
+/**
+ * @type {unique symbol}
+ */
+const queryBrand = Symbol();
 /**
  * @template {QueryShape} Q
  * @typedef {SubscriptionControl & { readonly [queryBrand]?: Q }} Viewable

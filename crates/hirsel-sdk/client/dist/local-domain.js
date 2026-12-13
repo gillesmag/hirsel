@@ -62,6 +62,10 @@ import { key as hex } from './image.js';
  * @typedef {Where<Q, {kind: 'table' | 'seqtable' | 'log' | 'groups'}>} KeyedSlot
  */
 /**
+ * @type {unique symbol}
+ */
+const inputBrand = Symbol();
+/**
  * @template T
  * @typedef {{ readonly [inputBrand]: T; map<U>(fn: (input: T) => U): Input<U> }} Input
  */
