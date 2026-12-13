@@ -1,5 +1,7 @@
 use super::*;
 
+mod replaced;
+
 #[derive(Clone, Copy)]
 pub(super) enum Owner {
     Slot(u32),
@@ -51,13 +53,6 @@ enum EdgeCleanup {
     Unwind,
     EndOwners { temps: bool },
     Temporaries,
-}
-
-#[derive(Clone, Copy)]
-pub(super) struct Saved {
-    address: AddressId,
-    id: TypeId,
-    flag: Option<ValueId>,
 }
 
 #[derive(Clone, Copy)]
@@ -245,81 +240,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     }
     pub(super) fn drop_old(&mut self, s: u32, n: NodeId) {
         self.clean(Owner::Slot(s), n);
-    }
-
-    pub(super) fn save_old(
-        &mut self,
-        q: u32,
-        whole: bool,
-        address: AddressId,
-        ty: TyId,
-        n: NodeId,
-    ) -> Option<Option<Saved>> {
-        let id = self.drop_id(ty)?;
-        if !self.live() || !self.e.runs_code(id) {
-            return None;
-        }
-        let v = self.var(q);
-        let flag = match (whole, v.own) {
-            (true, Some(own)) => match v.avail {
-                Avail::Live => None,
-                Avail::Maybe => {
-                    let on = self.value(Ty::Scalar(Scalar::Bool));
-                    self.inst(
-                        Inst::Read {
-                            result: on,
-                            address: own.flag,
-                            mode: ReadMode::Bits,
-                        },
-                        n,
-                    );
-                    Some(on)
-                }
-                _ => return Some(None),
-            },
-            _ if v.avail == Avail::Live => None,
-            _ => return Some(None),
-        };
-        let to = self.new_slot(PlaceTy::Declared(id), n);
-        self.inst(
-            Inst::Copy {
-                to,
-                from: address,
-                len: hirsel_core_ir::CopyLen::Whole,
-                transfer: Transfer::Move,
-            },
-            n,
-        );
-        Some(Some(Saved {
-            address: to,
-            id,
-            flag,
-        }))
-    }
-    pub(super) fn finalize_old(&mut self, saved: Saved, n: NodeId) {
-        if !self.live() {
-            return;
-        }
-        let base = AddressBase::Address(saved.address);
-        let Some(on) = saved.flag else {
-            self.emit_drop(base, saved.id, n);
-            return;
-        };
-        let yes = self.new_block(&[]);
-        let next = self.new_block(&[]);
-        let (ye, ne) = (self.edge(yes, &[]), self.edge(next, &[]));
-        self.end(
-            Terminator::Branch {
-                condition: on,
-                yes: ye,
-                no: ne,
-            },
-            Some(n),
-        );
-        self.start(yes);
-        self.emit_drop(base, saved.id, n);
-        self.jump(next, &[], n);
-        self.start(next);
     }
 
     fn new_flag(&mut self, on: bool, n: NodeId) -> Option<AddressId> {

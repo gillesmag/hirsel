@@ -1,0 +1,26 @@
+// A slot moved out on one path is reassigned: its old value is finalized only if still live.
+// expect: run reassigned(1) = 3 trace 1,2
+// expect: run reassigned(0) = 2 trace 1,2
+resource type Mark {
+    id: u64
+} drop(m) {
+    let _ = m.id
+}
+
+fn mk(i: u64) -> Mark {
+    result.unwrap(Mark(id: i))
+}
+
+fn consume(take m: Mark) -> u64 {
+    m.id
+}
+
+fn reassigned(c: u64) -> u64 {
+    let mut m = mk(1)
+    let mut moved = 0u64
+    if c == 1 {
+        moved = consume(take m)
+    }
+    m = mk(2)
+    m.id + moved
+}
