@@ -1,3 +1,4 @@
+use super::loops::relations::{Relations, Word};
 use super::{Interval, domain::invert};
 use crate::{decode::DecodeBudget, *};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -6,11 +7,13 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 enum Name {
     Value(ValueId),
     Local(SlotId),
+    Cursor(ValueId),
     Frozen(usize),
 }
 
 #[derive(Clone, Default)]
 pub(super) struct State {
+    relations: Relations,
     ranges: BTreeMap<Name, Interval>,
     reads: BTreeMap<ValueId, Name>,
     // Each relation is left <= right, or left < right when strict.
@@ -23,6 +26,9 @@ impl State {
     }
 
     fn forget(&mut self, n: Name) {
+        if let Name::Value(v) = n {
+            self.relations.forget(v);
+        }
         self.ranges.remove(&n);
         self.order.retain(|(a, b, _)| *a != n && *b != n);
         self.reads.retain(|v, k| *k != n && Name::Value(*v) != n);
@@ -43,6 +49,18 @@ impl State {
         }
     }
 
+    pub(super) fn fits(&self, f: &Facts, op: BinaryOp, x: ValueId, y: ValueId) -> bool {
+        if !f.word(x) {
+            return false;
+        }
+        let (a, b) = (f.term(x), f.term(y));
+        match op {
+            BinaryOp::Add => self.relations.add_fits(a, b),
+            BinaryOp::Mul => self.relations.mul_fits(a, b),
+            _ => false,
+        }
+    }
+
     pub fn same_value(&self, a: ValueId, b: ValueId) -> bool {
         self.name(a) == self.name(b)
     }
@@ -52,6 +70,9 @@ impl State {
             return false;
         };
         if ra.implies(op, rb) {
+            return true;
+        }
+        if f.word(a) && self.relations.implies(f.term(a), op, f.term(b)) {
             return true;
         }
         let (a, b) = (self.name(a), self.name(b));
@@ -83,6 +104,10 @@ impl State {
             CompareOp::Le | CompareOp::Lt => {
                 let strict = op == CompareOp::Lt;
                 self.order.insert((self.name(a), self.name(b), strict));
+                if f.word(a) {
+                    self.relations
+                        .edge(f.term(a), f.term(b), -i128::from(strict));
+                }
                 self.assign(
                     f,
                     a,
@@ -100,7 +125,18 @@ impl State {
                     }),
                 );
             }
-            CompareOp::Ne => {}
+            CompareOp::Ne => {
+                if rb.lo == rb.hi && ra.hi == rb.hi && ra.lo < ra.hi {
+                    self.assign(
+                        f,
+                        a,
+                        Some(Interval {
+                            lo: ra.lo,
+                            hi: ra.hi - 1,
+                        }),
+                    );
+                }
+            }
         }
     }
 
@@ -119,18 +155,28 @@ impl State {
     }
 
     fn join(&mut self, f: &Facts, other: &Self, widen: bool) -> bool {
+        let lost = self.relations.intersect(&other.relations);
         let reads = self.reads.len();
         let order = self.order.len();
         self.reads.retain(|v, n| other.reads.get(v) == Some(n));
         self.order.retain(|p| other.order.contains(p));
-        let mut changed = reads != self.reads.len() || order != self.order.len();
+        let mut changed = lost || reads != self.reads.len() || order != self.order.len();
         self.ranges.retain(|n, q| {
             let Some(&r) = other.ranges.get(n) else {
                 changed = true;
                 return false;
             };
             let limit = f.limit(*n);
-            let next = if widen { q.widen(r, limit) } else { q.join(r) };
+            let mut next = if widen { q.widen(r, limit) } else { q.join(r) };
+            // Widen a closed scalar to a comparison threshold first. A
+            // missed reset widens past it on the next incoming edge.
+            if widen
+                && matches!(n, Name::Local(_))
+                && r.hi > q.hi
+                && let Some(&bound) = f.thresholds.range(r.hi..).next()
+            {
+                next.hi = next.hi.min(bound);
+            }
             changed |= next != *q || next == limit;
             *q = next;
             next != limit
@@ -145,6 +191,7 @@ pub(super) struct Facts<'a> {
     pub defs: Vec<Option<usize>>,
     places: Vec<Option<Name>>,
     frozen_types: Vec<Ty>,
+    thresholds: BTreeSet<i128>,
     pub bounds: Vec<Vec<wf::places::ElementBound>>,
 }
 
@@ -239,6 +286,24 @@ impl<'a> Facts<'a> {
                 .then_some(v)
             })
             .collect();
+        let cursors: BTreeSet<_> = b.blocks[0]
+            .params
+            .get(&b.pools.values)
+            .unwrap()
+            .iter()
+            .skip(usize::from(sig.dest.is_some()))
+            .zip(&sig.params)
+            .filter_map(|(&v, p)| {
+                matches!(
+                    p,
+                    Param::Address {
+                        loan: Loan::Mut,
+                        place: PlaceTy::Value(Ty::Scalar(hirsel_core_layout::Scalar::U64))
+                    }
+                )
+                .then_some(v)
+            })
+            .collect();
         let entry_reentered = (0..b.blocks.len()).any(|i| successors(b, i).contains(&BlockId(0)));
         // Include each projection's type. Reinterpreting the same pointer as a
         // different row can give its field zero a different offset.
@@ -275,6 +340,14 @@ impl<'a> Facts<'a> {
                     let PlaceTy::Value(ty) = a.ty else {
                         return None;
                     };
+                    if !entry_reentered
+                        && steps.is_empty()
+                        && let AddressBase::Value(v) = a.base
+                        && cursors.contains(&v)
+                        && ty == Ty::Scalar(hirsel_core_layout::Scalar::U64)
+                    {
+                        return Some(Name::Cursor(v));
+                    }
                     let key = (path?, ty);
                     let id = *frozen.entry(key).or_insert_with(|| {
                         frozen_types.push(ty);
@@ -283,8 +356,26 @@ impl<'a> Facts<'a> {
                     Some(Name::Frozen(id))
                 })
                 .collect();
+        let thresholds = b
+            .insts
+            .iter()
+            .filter_map(|inst| {
+                let Inst::Compare {
+                    op: CompareOp::Eq,
+                    right,
+                    ..
+                } = *inst
+                else {
+                    return None;
+                };
+                let r = base[right.index()]?;
+                (r.lo == r.hi && r.hi > 0).then_some(r.hi - 1)
+            })
+            .take(8)
+            .collect();
         Self {
             b,
+            thresholds,
             base,
             defs,
             places,
@@ -306,9 +397,21 @@ impl<'a> Facts<'a> {
                 };
                 ty
             }
+            Name::Cursor(_) => Ty::Scalar(hirsel_core_layout::Scalar::U64),
             Name::Frozen(i) => self.frozen_types[i],
         };
         Interval::of(ty).unwrap()
+    }
+
+    fn word(&self, v: ValueId) -> bool {
+        self.b.values[v.index()] == Ty::Scalar(hirsel_core_layout::Scalar::U64)
+    }
+
+    fn term(&self, v: ValueId) -> Word {
+        match self.def(v) {
+            Some(Inst::Const { bits, .. }) => Word::Const(*bits),
+            _ => Word::Value(v),
+        }
     }
 
     pub fn def(&self, v: ValueId) -> Option<&Inst> {
@@ -363,6 +466,29 @@ impl<'a> Facts<'a> {
                 }
             },
         );
+        // Keep equalities between SSA snapshots. Any possible mutation or
+        // escape detaches the cursor from those snapshots before a new read.
+        if !matches!(
+            inst,
+            Inst::Read {
+                mode: ReadMode::Bits,
+                ..
+            } | Inst::Address { .. }
+                | Inst::Const { .. }
+                | Inst::Compare { .. }
+                | Inst::Binary { .. }
+                | Inst::IntArith { .. }
+                | Inst::Unary { .. }
+                | Inst::BuiltinUse { .. }
+                | Inst::ScalarUnary { .. }
+                | Inst::Convert { .. }
+                | Inst::Step { .. }
+        ) {
+            s.reads.retain(|_, p| !matches!(p, Name::Cursor(_)));
+            s.ranges.retain(|p, _| !matches!(p, Name::Cursor(_)));
+            s.order
+                .retain(|(x, y, _)| !matches!(x, Name::Cursor(_)) && !matches!(y, Name::Cursor(_)));
+        }
         match *inst {
             Inst::Read {
                 result,
@@ -370,6 +496,12 @@ impl<'a> Facts<'a> {
                 mode: ReadMode::Bits,
             } => {
                 if let Some(p) = self.places[address.index()] {
+                    if self.word(result)
+                        && let Some((&old, _)) = s.reads.iter().find(|&(_, n)| *n == p)
+                    {
+                        s.relations.edge(self.term(result), self.term(old), 0);
+                        s.relations.edge(self.term(old), self.term(result), 0);
+                    }
                     s.reads.insert(result, p);
                 }
             }
@@ -399,6 +531,7 @@ impl<'a> Facts<'a> {
                 right,
                 ..
             } => {
+                self.exact(s, op, left, right, result);
                 let q = s
                     .range(self, left)
                     .zip(s.range(self, right))
@@ -445,6 +578,9 @@ impl<'a> Facts<'a> {
                     ArithOp::Mul => BinaryOp::Mul,
                     ArithOp::Div => BinaryOp::Div,
                 };
+                if mode == ArithMode::Checked && s.fits(self, op, left, right) {
+                    self.exact(s, op, left, right, result);
+                }
                 if let Some(q) = s
                     .range(self, left)
                     .zip(s.range(self, right))
@@ -553,6 +689,61 @@ impl<'a> Facts<'a> {
         Ok(())
     }
 
+    fn exact(&self, s: &mut State, op: BinaryOp, left: ValueId, right: ValueId, result: ValueId) {
+        if self.word(result) {
+            let (x, y, z) = (self.term(left), self.term(right), self.term(result));
+            match op {
+                BinaryOp::Add => s.relations.sum(x, y, z),
+                BinaryOp::Sub => s.relations.subtract(x, y, z),
+                BinaryOp::Mul => s.relations.product(x, y, z),
+                _ => {}
+            }
+        }
+    }
+
+    fn refine(&self, s: &mut State, v: ValueId, truth: bool, depth: u8) {
+        if depth == 0 {
+            return;
+        }
+        match self.def(v) {
+            Some(&Inst::Compare {
+                op, left, right, ..
+            }) => s.assume(self, left, if truth { op } else { invert(op) }, right),
+            Some(&Inst::Unary {
+                op: UnaryOp::Not,
+                operand,
+                ..
+            }) => self.refine(s, operand, !truth, depth - 1),
+            Some(&Inst::Binary {
+                op, left, right, ..
+            }) if matches!(
+                (op, truth),
+                (BinaryOp::BitAnd, true) | (BinaryOp::BitOr, false)
+            ) =>
+            {
+                self.refine(s, left, truth, depth - 1);
+                self.refine(s, right, truth, depth - 1);
+            }
+            Some(&Inst::IntArith {
+                mode: ArithMode::Checked,
+                flag: Some(flag),
+                op,
+                left,
+                right,
+                result,
+            }) if !truth && flag == v => {
+                let op = match op {
+                    ArithOp::Add => BinaryOp::Add,
+                    ArithOp::Sub => BinaryOp::Sub,
+                    ArithOp::Mul => BinaryOp::Mul,
+                    ArithOp::Div => return,
+                };
+                self.exact(s, op, left, right, result);
+            }
+            _ => {}
+        }
+    }
+
     fn propagate(
         &self,
         i: usize,
@@ -592,13 +783,8 @@ impl<'a> Facts<'a> {
             Terminator::Jump(e) => edge(e, s),
             Terminator::Branch { condition, yes, no } => {
                 let mut t = s.clone();
-                if let Some(&Inst::Compare {
-                    op, left, right, ..
-                }) = self.def(condition)
-                {
-                    t.assume(self, left, op, right);
-                    s.assume(self, left, invert(op), right);
-                }
+                self.refine(&mut t, condition, true, 8);
+                self.refine(&mut s, condition, false, 8);
                 edge(yes, t);
                 edge(no, s);
             }

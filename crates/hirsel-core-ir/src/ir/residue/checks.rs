@@ -101,6 +101,44 @@ fn arithmetic(s: &State, f: &Facts, op: BinaryOp, left: ValueId, right: ValueId)
     (proven, condition)
 }
 
+// Word and slice guards require every conjunct, including the clear
+// carry flag. Leave disjunctions without a forced truth value open.
+fn predicate(f: &Facts, s: &State, v: ValueId, truth: bool, depth: u8) -> bool {
+    if depth == 0 {
+        return false;
+    }
+    match f.def(v) {
+        Some(&Inst::Compare {
+            op, left, right, ..
+        }) => s.implies(f, left, if truth { op } else { invert(op) }, right),
+        Some(&Inst::Unary {
+            op: UnaryOp::Not,
+            operand,
+            ..
+        }) => predicate(f, s, operand, !truth, depth - 1),
+        Some(&Inst::Binary {
+            op, left, right, ..
+        }) if matches!(
+            (op, truth),
+            (BinaryOp::BitAnd, true) | (BinaryOp::BitOr, false)
+        ) =>
+        {
+            predicate(f, s, left, truth, depth - 1) && predicate(f, s, right, truth, depth - 1)
+        }
+        Some(&Inst::IntArith {
+            op: ArithOp::Add,
+            mode: ArithMode::Checked,
+            flag: Some(flag),
+            left,
+            right,
+            ..
+        }) if !truth && flag == v => {
+            super::planner::proven_arithmetic(f, s, BinaryOp::Add, left, right)
+        }
+        _ => false,
+    }
+}
+
 pub(super) fn at<E>(
     f: &Facts,
     s: &State,
@@ -174,7 +212,7 @@ pub(super) fn at<E>(
                 } else {
                     row(
                         if guard { "guard" } else { "branch" },
-                        false,
+                        guard && predicate(f, s, condition, ok_yes, 8),
                         format!(
                             "{} takes {} edge",
                             value(f, condition),

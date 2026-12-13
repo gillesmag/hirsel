@@ -247,7 +247,7 @@ impl<'a> Analysis<'a> {
                 let t = self.term_of(*off);
                 let ok = self
                     .element_bounds(st, carrier, false)
-                    .any(|bound| st.val.proves_range_in(t, Term::Const(width), bound));
+                    .any(|bound| self.byte_within(&st.val, t, width, bound));
                 need(ok, || {
                     format!(
                         "b{bi}: a{}: byte step v{} (size {width}) not proven within carrier length or capacity",

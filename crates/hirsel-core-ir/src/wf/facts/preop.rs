@@ -1,6 +1,10 @@
 //! Optional proofs of the original instructions, including failures with no
 //! subsequent memory access. No intervals or call summaries from the planner.
 use super::*;
+#[path = "cell.rs"]
+mod cell;
+#[path = "relations.rs"]
+mod relations;
 use crate::decode::{DecodeBudget, DecodeLimits, NESTING};
 
 /// The only choice of replacement data is the truth value of a comparison.
@@ -75,6 +79,27 @@ fn verify(
     // a dominating clear flag can now supply a no-wrap fact.
     analysis.adds.clear();
     analysis.subs.clear();
+    analysis.preop = true;
+    for inst in &b.insts {
+        if let Inst::IntArith {
+            mode: ArithMode::Checked,
+            op: ArithOp::Mul,
+            left,
+            right,
+            result,
+            flag: Some(flag),
+        } = *inst
+            && b.values[result.index()] == Ty::Scalar(Scalar::U64)
+        {
+            analysis.bool_exprs[flag.index()] = Some(BoolExpr::CheckedOverflow {
+                op: ArithOp::Mul,
+                left,
+                right,
+                result,
+            });
+        }
+    }
+    let available = relations::Available::new(b, debit)?;
     let weight = |st: &State| {
         st.val.le.pairs.len()
             + st.val.lt.pairs.len()
@@ -112,7 +137,11 @@ fn verify(
                 if let Some(edit) = proposed.remove(&i) {
                     debit.charge_members(weight(&st))?;
                     close_lemmas(&mut st.val, &[], &[]);
-                    if !st.val.is_contradictory() && proves(b, &st.val, &elements, inst, edit) {
+                    if !st.val.is_contradictory()
+                        && (proves(b, &st.val, &elements, inst, edit)
+                            || available.proves(b, &st.val, (bi, i - start), edit, debit)?
+                            || (edit == Removal::Arithmetic && cell::proves(&analysis, i, debit)?))
+                    {
                         verified.insert(i, edit);
                     }
                 }
@@ -290,6 +319,195 @@ b0(v0: u64, v1: u64):
     }
 
     #[test]
+    fn preop_private_counter_checks_every_back_edge() {
+        for (reset, safe) in [("store a0, v1", true), ("store a0, v0", false), ("", false)] {
+            let mut m = crate::text::parse(&format!(
+                "core v1
+sig g0 = (u64) -> (u64)
+inst n0 = app@1/example/cycle [] []
+fn f0 = n0 g0 {{
+  slot s0 = u64
+  addr a0 = s0 : u64
+b0(v0: u64):
+  live s0
+  address a0
+  v1: u64 = const 0
+  v2: u64 = const 1
+  v3: u64 = const 8
+  store a0, v1
+  jump b1(v1)
+b1(v4: u64):
+  v5: bool = lt v4, v0
+  branch v5, b2, b5
+b2:
+  v6: u64 = read a0
+  v7: u64 = add v6, v2
+  store a0, v7
+  v8: u64 = read a0
+  v9: bool = eq v8, v3
+  branch v9, b3, b4
+b3:
+  {reset}
+  jump b4
+b4:
+  step
+  v10: u64 = add v4, v2
+  jump b1(v10)
+b5:
+  v11: u64 = read a0
+  dead s0
+  return v11
+}}
+"
+            ))
+            .unwrap();
+            wf::module(&m).unwrap();
+            assert_eq!(
+                check(&m, Edits::from([(8, Arithmetic)])).contains_key(&8),
+                safe
+            );
+            residue::specialize(&mut m, None);
+            let b = m.functions[0].body.as_ref().unwrap();
+            assert_eq!(
+                matches!(
+                    b.insts[8],
+                    Inst::IntArith {
+                        mode: ArithMode::Wrapping,
+                        ..
+                    }
+                ),
+                safe
+            );
+        }
+    }
+
+    #[test]
+    fn preop_product_needs_a_completed_bound_and_strict_index_for_the_stride() {
+        for (cmp, strict) in [("lt", true), ("le", false)] {
+            let code = format!(
+                "  v2: u64 = const 7
+  v3: u64, v4: bool = checked_mul v1, v2
+  v5: bool = {cmp} v0, v2
+  branch v5, b1, b3
+b1:
+  v6: u64, v7: bool = checked_mul v0, v1
+  branch v4, b3, b2
+b2:
+  v8: u64 = mul v0, v1
+  v9: bool = le v8, v3
+  v10: u64 = add v1, v8
+  v11: bool = le v10, v3
+  return v10
+b3:
+  return v0"
+            );
+            let mut m = fixture(&code);
+            let mut want = Edits::from([(4, Arithmetic), (5, Compare(true))]);
+            if strict {
+                want.extend([(6, Arithmetic), (7, Compare(true))]);
+            }
+            let proposed = Edits::from([
+                (1, Arithmetic),
+                (3, Arithmetic),
+                (4, Arithmetic),
+                (5, Compare(true)),
+                (6, Arithmetic),
+                (7, Compare(true)),
+            ]);
+            assert_eq!(check(&m, proposed), want);
+            residue::specialize(&mut m, None);
+            let b = m.functions[0].body.as_ref().unwrap();
+            assert!(matches!(
+                b.insts[4],
+                Inst::IntArith {
+                    mode: ArithMode::Wrapping,
+                    ..
+                }
+            ));
+            assert_eq!(
+                matches!(
+                    b.insts[6],
+                    Inst::IntArith {
+                        mode: ArithMode::Wrapping,
+                        ..
+                    }
+                ),
+                strict
+            );
+        }
+    }
+
+    #[test]
+    fn preop_counted_steps_require_room_on_the_taken_edge() {
+        for (stride, stop, safe) in [
+            (1, u64::MAX, true),
+            (32, u64::MAX - 31, true),
+            (32, u64::MAX - 30, false),
+        ] {
+            let mut m = fixture(&format!(
+                "  v2: u64 = const {stride}
+  v3: u64 = const {stop}
+  v4: bool = le v1, v3
+  branch v4, b1(v0), b3
+b1(v5: u64):
+  v6: bool = lt v5, v1
+  branch v6, b2, b3
+b2:
+  step
+  v7: u64 = add v5, v2
+  jump b1(v7)
+b3:
+  return v0"
+            ));
+            assert_eq!(
+                check(&m, Edits::from([(5, Arithmetic)])).contains_key(&5),
+                safe
+            );
+            residue::specialize(&mut m, None);
+            let b = m.functions[0].body.as_ref().unwrap();
+            assert!(matches!(b.insts[4], Inst::Step { .. }));
+            assert_eq!(
+                matches!(
+                    b.insts[5],
+                    Inst::IntArith {
+                        mode: ArithMode::Wrapping,
+                        ..
+                    }
+                ),
+                safe
+            );
+        }
+    }
+
+    #[test]
+    fn preop_dynamic_span_and_shifted_start_use_only_remaining_room() {
+        let m = fixture(
+            "  v2: u64 = const 4
+  v3: u64 = sub v1, v0
+  v4: bool = le v2, v3
+  branch v4, b1, b2
+b1:
+  v5: u64 = sub v3, v2
+  v6: u64 = add v0, v2
+  v7: u64 = add v6, v5
+  v8: bool = le v7, v1
+  v9: u64 = add v7, v2
+  return v9
+b2:
+  return v0",
+        );
+        let mut edits = Edits::from([
+            (3, Arithmetic),
+            (4, Arithmetic),
+            (5, Arithmetic),
+            (6, Compare(true)),
+        ]);
+        let want = edits.clone();
+        edits.insert(7, Arithmetic);
+        assert_eq!(check(&m, edits), want);
+    }
+
+    #[test]
     fn preop_does_not_assume_success_or_the_requested_truth() {
         let m = fixture(
             "  v2: u64 = const 32
@@ -440,6 +658,49 @@ b3:
   return v5",
         );
         assert!(check(&m, Edits::from([(2, Arithmetic)])).is_empty());
+    }
+
+    #[test]
+    fn preop_cursor_reloads_require_an_unchanged_exclusive_root() {
+        let m = crate::text::parse(
+            r#"core v1
+sig g0 = (&mut u64, u64) -> (u64)
+sig g1 = (&mut u64) -> ()
+inst n0 = app@1/example/advance [] []
+inst n1 = app@1/example/change [] []
+fn f0 = n0 g0 {
+  addr a0 = v0 : u64
+  addr a1 = v0 : u64
+b0(v0: ptr(place u64), v1: u64):
+  address a0
+  v2: u64 = read a0
+  v3: u64 = const 8
+  v4: u64 = add v2, v3
+  address a1
+  v5: u64 = read a1
+  v6: u64 = add v5, v3
+  store a0, v1
+  v7: u64 = read a1
+  v8: u64 = add v7, v3
+  call f1 g1 (&a0)
+  v9: u64 = read a1
+  v10: u64 = add v9, v3
+  return v10
+}
+fn f1 = n1 g1 {
+  addr a0 = v0 : u64
+b0(v0: ptr(place u64)):
+  address a0
+  v1: u64 = const 18446744073709551615
+  store a0, v1
+  return
+}
+"#,
+        )
+        .unwrap();
+        wf::module(&m).unwrap();
+        let proposals = [3, 6, 9, 12].into_iter().map(|i| (i, Arithmetic)).collect();
+        assert_eq!(check(&m, proposals), Edits::from([(6, Arithmetic)]));
     }
 
     #[test]

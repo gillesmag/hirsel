@@ -7,6 +7,7 @@ type Kept = (Option<BTreeSet<Term>>, Option<BTreeSet<Term>>);
 
 /// Precomputed body metadata for the facts pass.
 pub(super) struct Analysis<'a> {
+    pub(super) preop: bool,
     pub(super) m: &'a Module,
     pub(super) b: &'a Body,
     pub(super) ats: &'a [Walked],
@@ -345,6 +346,7 @@ impl<'a> Analysis<'a> {
             .collect();
 
         Ok(Self {
+            preop: false,
             m,
             b,
             ats,
@@ -384,6 +386,9 @@ impl<'a> Analysis<'a> {
         let Some(expr) = self.bool_exprs[cond.index()] else {
             return;
         };
+        if self.preop && matches!(expr, BoolExpr::CheckedOverflow { .. }) {
+            st.val.add_const(cond.0, u64::from(truth));
+        }
         match expr {
             BoolExpr::Not(inner) => self.apply_bool(st, inner, !truth, depth - 1),
             BoolExpr::And(a, b) => {
@@ -592,6 +597,7 @@ impl<'a> Analysis<'a> {
     }
 
     pub(super) fn step_inst(&self, st: &mut State, inst: &Inst) {
+        self.kill_cursors(st, inst);
         self.step_static(st, inst);
         match *inst {
             Inst::Const { result, bits } => {
@@ -690,14 +696,8 @@ impl<'a> Analysis<'a> {
                         }
                     }
                 } else if self.b.values[result.index()] == Ty::Scalar(Scalar::U64) {
-                    let pl = &self.exact_pl[address.index()];
-                    if !pl.cut
-                        && pl.root < self.b.slots.len()
-                        && self.slot_private[pl.root]
-                        && pl.steps.is_empty()
-                        && self.b.slots[pl.root] == PlaceTy::Value(Ty::Scalar(Scalar::U64))
-                    {
-                        let set = st.mem.slot_u64.entry(pl.root).or_default();
+                    if let Some(root) = self.scalar_root(address, inst) {
+                        let set = st.mem.slot_u64.entry(root).or_default();
                         for &existing in set.iter() {
                             st.val.add_eq(Term::Val(result.0), existing);
                         }

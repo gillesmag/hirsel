@@ -47,7 +47,10 @@ fn span_sites(m: &c::Module, roots: &[FuncId], sites: &mut SpanSites) {
     .unwrap();
 }
 
-fn prepare_spans(program: &SourceProgram, roots: &[FuncId]) -> (Vec<c::Module>, c::Module) {
+fn prepare_spans(
+    program: &SourceProgram,
+    roots: &[FuncId],
+) -> (Vec<c::Module>, c::Module, SpanSites, SpanSites) {
     use c::extent::{ViewContracts, share_slots, specialize_view_unit};
     let mut dev = program.modules.clone();
     let mut release = (**program).clone();
@@ -69,51 +72,139 @@ fn prepare_spans(program: &SourceProgram, roots: &[FuncId]) -> (Vec<c::Module>, 
     }
     let mut closed_sites = SpanSites::new();
     span_sites(&release, roots, &mut closed_sites);
+    residue::specialize(&mut release, Some(roots));
+    (dev, release, open_sites, closed_sites)
+}
+
+#[test]
+fn span_residue_baseline_and_replay() {
+    let (program, names) = SourceProgram::lower(spans::SOURCE, None);
+    let probe = names["probe"];
+    let roots = [probe, names["public_read"]];
+    let (dev, release, open_sites, closed_sites) = prepare_spans(&program, &roots);
+
     let bounds = ("bounds", false);
     let overflow = ("overflow", false);
-    let carry = ("carry", false);
+    let carry = ("carry", true);
+    let inside = ("bounds", true);
     let safe = ("overflow", true);
     let expected = SpanSites::from([
-        ("word".into(), vec![overflow, carry, bounds, overflow]),
+        ("word".into(), vec![overflow, carry, inside, safe]),
         (
             "header".into(),
             vec![
-                overflow,
-                overflow,
-                overflow,
-                ("bounds", true),
-                bounds,
-                overflow,
-                carry,
-                bounds,
-                overflow,
-                carry,
-                bounds,
-                bounds,
-                carry,
-                bounds,
-                overflow,
-                carry,
-                bounds,
+                overflow, overflow, overflow, inside, inside, safe, carry, inside, safe, carry,
+                inside, inside, carry, inside, safe, carry, inside,
             ],
         ),
-        ("guarded".into(), vec![overflow; 5]),
+        ("guarded".into(), vec![overflow, safe, safe, safe, safe]),
         (
             "four".into(),
             vec![
-                bounds, safe, bounds, overflow, bounds, overflow, bounds, safe, safe, safe,
+                bounds, safe, bounds, safe, bounds, safe, bounds, safe, safe, safe,
             ],
         ),
-        ("single".into(), vec![overflow, bounds, overflow]),
-        ("via_private".into(), vec![overflow, overflow]),
+        ("single".into(), vec![overflow, inside, safe]),
+        ("via_private".into(), vec![overflow, safe]),
         ("private_read".into(), vec![bounds]),
-        ("via_public".into(), vec![overflow, overflow]),
+        ("via_public".into(), vec![overflow, safe]),
         ("public_read".into(), vec![bounds]),
     ]);
     assert_eq!(open_sites, expected, "separate units");
     assert_eq!(closed_sites, expected, "closed executable");
-    residue::specialize(&mut release, Some(roots));
-    (dev, release)
+    for report in [&open_sites, &closed_sites] {
+        let mut totals = [0; 2];
+        for &(kind, proven) in report.values().flatten() {
+            if kind != "carry" {
+                totals[usize::from(proven)] += 1;
+            }
+        }
+        assert_eq!(totals, [14, 26]);
+    }
+    // Implication and committed rewrites are separate properties. Count
+    // residual overflow sites after the independent storage recheck.
+    for (name, checked) in [
+        ("word", 1),
+        ("header", 3),
+        ("guarded", 1),
+        ("single", 1),
+        ("products", 2),
+        ("cycle", 0),
+        ("count", 1),
+    ] {
+        let id = names[name].index();
+        let original = program.functions[id].body.as_ref().unwrap();
+        let unit_body = dev
+            .iter()
+            .find_map(|m| {
+                m.functions.iter().find_map(|f| {
+                    (m.instances[f.instance.index()].definition.0.name == name)
+                        .then_some(f.body.as_ref())
+                        .flatten()
+                })
+            })
+            .unwrap();
+        for b in [unit_body, release.functions[id].body.as_ref().unwrap()] {
+            let steps = |body: &c::Body| {
+                body.insts
+                    .iter()
+                    .filter(|i| matches!(i, Inst::Step { .. }))
+                    .count()
+            };
+            assert_eq!(steps(b), steps(original), "{name} steps");
+            if matches!(name, "word" | "header") {
+                assert!(
+                    !b.insts.iter().any(|i| matches!(
+                        i,
+                        Inst::Compare {
+                            op: CompareOp::Le,
+                            ..
+                        }
+                    )),
+                    "{name} word guard"
+                );
+            }
+            let remaining: Vec<_> = b
+                .insts
+                .iter()
+                .filter(|i| {
+                    matches!(
+                        i,
+                        Inst::Binary {
+                            op: BinaryOp::Add | BinaryOp::Mul | BinaryOp::Sub,
+                            ..
+                        } | Inst::IntArith {
+                            mode: ArithMode::Checked,
+                            ..
+                        }
+                    )
+                })
+                .collect();
+            assert_eq!(remaining.len(), checked, "{name} {remaining:?}");
+        }
+    }
+    let checked_adds = |m: &c::Module| {
+        m.functions[probe.index()]
+            .body
+            .as_ref()
+            .unwrap()
+            .insts
+            .iter()
+            .filter(|inst| {
+                matches!(
+                    inst,
+                    Inst::Binary {
+                        op: BinaryOp::Add,
+                        ..
+                    }
+                )
+            })
+            .count()
+    };
+    assert!(checked_adds(&release) < checked_adds(&program));
+    let mut replay = (*program).clone();
+    residue::specialize(&mut replay, Some(&roots));
+    assert_eq!(text::print(&release), text::print(&replay));
 }
 
 struct SpanEngine<'a> {
@@ -163,33 +254,11 @@ impl NativeInput for SpanEngine<'_> {
 }
 
 #[test]
-fn span_residue_baseline_and_native_parity() {
+fn span_residue_native_parity() {
     let (program, names) = SourceProgram::lower(spans::SOURCE, None);
     let probe = names["probe"];
     let roots = [probe, names["public_read"]];
-    let (dev, mut release) = prepare_spans(&program, &roots);
-    let checked_adds = |m: &c::Module| {
-        m.functions[probe.index()]
-            .body
-            .as_ref()
-            .unwrap()
-            .insts
-            .iter()
-            .filter(|inst| {
-                matches!(
-                    inst,
-                    Inst::Binary {
-                        op: BinaryOp::Add,
-                        ..
-                    }
-                )
-            })
-            .count()
-    };
-    assert!(checked_adds(&release) < checked_adds(&program));
-    let mut replay = (*program).clone();
-    residue::specialize(&mut replay, Some(&roots));
-    assert_eq!(text::print(&release), text::print(&replay));
+    let (dev, mut release, _, _) = prepare_spans(&program, &roots);
     let runs: Vec<_> = spans::CASES
         .iter()
         .map(|&(which, p, _)| (probe, vec![which, p]))
@@ -203,6 +272,18 @@ fn span_residue_baseline_and_native_parity() {
                     [3..=5, 0] => assert_eq!(values, &[32 ^ u64::from(b'0')]),
                     [14, 31] => assert_eq!(values, &[63]),
                     [15, 0] => assert_eq!(values, &[4]),
+                    [18, stride] => assert_eq!(values, &[2 * stride]),
+                    [19, stride] => assert_eq!(values, &[3 * stride]),
+                    [21, 7] => assert_eq!(values, &[7]),
+                    [21, _] | [22, u64::MAX] => assert_eq!(values, &[u64::MAX]),
+                    [22, _] => assert_eq!(values, &[1]),
+                    [23, n] => assert_eq!(values, &[n % 8]),
+                    [24, 0] => assert_eq!(values, &[1]),
+                    [24, 2] => assert_eq!(values, &[111203]),
+                    [24, 4] => assert_eq!(values, &[11121314]),
+                    [25, n @ 0..=3] => assert_eq!(values, &[1000 + n]),
+                    [25, _] => assert_eq!(values, &[128]),
+                    [26, 0] => assert_eq!(values, &[42]),
                     _ => {}
                 }
             }

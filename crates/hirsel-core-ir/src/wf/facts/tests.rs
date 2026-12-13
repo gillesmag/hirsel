@@ -49,6 +49,18 @@ fn lemma_oracle_all_u8_triples() {
                 assert!((a >> b) <= a);
             }
             for c in 0u8..=255 {
+                // Variable stride, including zero and both factor orders.
+                if a <= b
+                    && let Some(limit) = b.checked_mul(c)
+                {
+                    let start = a.checked_mul(c).unwrap();
+                    assert_eq!(c.checked_mul(a), Some(start));
+                    assert_eq!(c.checked_mul(b), Some(limit));
+                    assert!(start <= limit);
+                    if a < b {
+                        assert!(start.checked_add(c).unwrap() <= limit);
+                    }
+                }
                 // Lemma: transitivity
                 if a <= b && b <= c {
                     assert!(a <= c);

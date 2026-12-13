@@ -12,6 +12,7 @@ const BOOL: Ty = Ty::Scalar(Scalar::Bool);
 mod counted;
 mod plan;
 mod prefix;
+pub(crate) mod relations;
 mod triangle;
 mod verify;
 use counted::Counted;

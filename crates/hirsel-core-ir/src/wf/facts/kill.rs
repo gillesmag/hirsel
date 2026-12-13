@@ -3,6 +3,51 @@
 use super::*;
 
 impl Analysis<'_> {
+    pub(super) fn kill_cursors(&self, st: &mut State, inst: &Inst) {
+        // Slot numbers below slots.len() name private locals. The remaining
+        // roots are snapshots of direct exclusive scalar parameters. A write,
+        // possible alias or escape ends all such bindings, even on a call's
+        // failure path. Only SSA equalities between earlier reads survive.
+        if !st.mem.slot_u64.is_empty()
+            && !matches!(
+                inst,
+                Inst::Read {
+                    mode: ReadMode::Bits,
+                    ..
+                } | Inst::Address { .. }
+                    | Inst::Const { .. }
+                    | Inst::Compare { .. }
+                    | Inst::Binary { .. }
+                    | Inst::IntArith { .. }
+                    | Inst::Unary { .. }
+                    | Inst::BuiltinUse { .. }
+                    | Inst::ScalarUnary { .. }
+                    | Inst::Convert { .. }
+                    | Inst::Step { .. }
+            )
+        {
+            st.mem.slot_u64.retain(|&root, _| root < self.b.slots.len());
+        }
+    }
+    pub(super) fn scalar_root(&self, address: AddressId, inst: &Inst) -> Option<usize> {
+        let pl = &self.exact_pl[address.index()];
+        let info = &self.b.addresses[address.index()];
+        let private = pl.root < self.b.slots.len()
+            && self.slot_private[pl.root]
+            && self.b.slots[pl.root] == PlaceTy::Value(Ty::Scalar(Scalar::U64));
+        let cursor = self.is_exclusive_param(pl)
+            && matches!(info.base, AddressBase::Value(v) if pl.root == self.b.slots.len()+v.index())
+            && info.steps.len == 0
+            && matches!(
+                inst,
+                Inst::Read {
+                    mode: ReadMode::Bits,
+                    ..
+                }
+            );
+        (!pl.cut && pl.steps.is_empty() && (private || cursor)).then_some(pl.root)
+    }
+
     /// Kill memory facts per §4.2's three-clause rule for a write to `written`.
     pub(super) fn kill_write(&self, st: &mut State, written: AddressId, write_kind: WriteKind) {
         self.kill_write_from(st, written, write_kind, false);

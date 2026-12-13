@@ -84,6 +84,71 @@ fn cleanup(p: u64) -> u64 {
     }
 }
 
+fn set_cursor(mut at: u64, next: u64) { at = next }
+
+fn moved_word(b: Bytes, mut at: u64, next: u64, call: bool) -> u64 {
+    if at + 8 > list.len(b) { return 0 }
+    if call { set_cursor(mut at, next) } else { at = next }
+    let raw: u64 = list.word_be(b, at)
+    at += 8
+    raw ^ at
+}
+
+fn products(a: u64, b: u64, stride: u64) -> u64 {
+    let end = stride * b
+    if a < b {
+        let start = a * stride
+        if start + stride <= end { return start }
+    }
+    if a <= b { return stride * a }
+    a * stride
+}
+
+fn count(start: u64, stop: u64) -> u64 {
+    let mut i = start
+    while i < stop {
+        if i == 7 { return i }
+        i += 32
+    }
+    i
+}
+
+fn inclusive(start: u64) -> u64 {
+    let mut acc = 0u64
+    for i in start ..= 18446744073709551615u64 { acc ^= i }
+    acc
+}
+
+fn cycle(n: u64) -> u64 {
+    let mut pos = 0u64
+    for _ in 0u64 .. n {
+        pos += 1
+        if pos == 8 { pos = 0 }
+    }
+    pos
+}
+
+fn write_prefix(stop: u64) -> u64 {
+    let mut xs: List[u64] = list.with_capacity(4)
+    for i in 0u64 .. 4u64 {
+        list.push(mut xs, i + 1)
+        if i == stop { break }
+        xs[i] += 10
+    }
+    let mut acc = 0u64
+    for i in 0u64 .. list.len(xs) { acc = acc * 100 + xs[i] }
+    acc
+}
+
+fn charged(budget: u64) -> u64 {
+    let ran = bound steps budget {
+        let mut i = 0u64
+        while i < 128 { i += 32 }
+        i
+    }
+    match ran { Ok(n) => n, Error(e) => 1000u64 + e.steps }
+}
+
 fn probe(which: u64, p: u64) -> u64 {
     let b = b"0123456789abcdef0123456789abcdef"
     if which == 0 {
@@ -107,6 +172,24 @@ fn probe(which: u64, p: u64) -> u64 {
     if which == 12 { return guarded(b, p, 64) }
     if which == 13 { return public_read(b, p) }
     if which == 15 { return guarded(b"\0\0\0\0", p, 4) }
+    if which == 16 || which == 17 {
+        let mut at = 0u64
+        return moved_word(b, mut at, p, which == 16)
+    }
+    if which == 18 { return products(2, 3, p) }
+    if which == 19 { return products(3, 3, p) }
+    if which == 20 { return products(4, 3, p) }
+    if which == 21 { return count(p, 18446744073709551615u64) }
+    if which == 22 { return inclusive(p) }
+    if which == 23 { return cycle(p) }
+    if which == 24 { return write_prefix(p) }
+    if which == 25 { return charged(p) }
+    if which == 26 {
+        let mut xs: Bytes = list.new()
+        list.fill(mut xs, 8, 0)
+        list.set_word_be(mut xs, p, 42u64)
+        return list.word_be(xs, p)
+    }
     if p < 32 { return p + 32 }
     p * 2
 }
@@ -149,4 +232,34 @@ pub const CASES: &[(u64, u64, &str)] = &[
     (14, 31, ""),
     (14, u64::MAX, "Overflow"),
     (15, 0, ""),
+    (16, 24, ""),
+    (16, 25, "Bounds"),
+    (16, u64::MAX, "Bounds"),
+    (17, 24, ""),
+    (17, 25, "Bounds"),
+    (17, u64::MAX, "Bounds"),
+    (18, 0, ""),
+    (18, u64::MAX / 3, ""),
+    (18, u64::MAX / 3 + 1, "Overflow"),
+    (19, u64::MAX / 3, ""),
+    (20, u64::MAX / 3, "Overflow"),
+    (21, 7, ""),
+    (21, u64::MAX, ""),
+    (21, u64::MAX - 32, ""),
+    (21, u64::MAX - 31, "Overflow"),
+    (22, u64::MAX, ""),
+    (22, u64::MAX - 1, ""),
+    (23, 0, ""),
+    (23, 8, ""),
+    (23, 25, ""),
+    (24, 0, ""),
+    (24, 2, ""),
+    (24, 4, ""),
+    (25, 0, ""),
+    (25, 3, ""),
+    (25, 4, ""),
+    (25, 5, ""),
+    (26, 0, ""),
+    (26, 1, "Bounds"),
+    (26, u64::MAX, "Bounds"),
 ];

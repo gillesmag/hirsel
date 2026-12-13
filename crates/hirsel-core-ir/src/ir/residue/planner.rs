@@ -78,7 +78,7 @@ pub(super) fn proven_arithmetic(
         s.range(f, left),
         s.range(f, right),
         || s.implies(f, left, CompareOp::Ge, right),
-    )
+    ) || s.fits(f, op, left, right)
 }
 
 fn rewrite(b: &mut Body, mut edits: BTreeMap<usize, Rewrite>) {
