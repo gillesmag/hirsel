@@ -1,4 +1,4 @@
-// MEM-20, CONC-10 (event-hooks-review-1041 F1): a refund from another task reaches an
+// MEM-20, CONC-10: a refund from another task reaches an
 // admission only after the admitting task's next event. The child (limit 1024) sends its
 // 800-byte allocation to the root and counts refused 800-byte allocations. After 64
 // refusals its polls are used up and the root runs: it receives and frees the

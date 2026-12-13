@@ -151,8 +151,8 @@ fn a_withdrawn_port_settles_its_calls_and_answers_bounds_but_to_a_close() {
 /// A caller holding both halves of a split served socket when its port is
 /// withdrawn still holds one after dropping the other. Reporting the first
 /// half gone drops the socket's route, so the second half's drop reaches the
-/// reactor's socket table with a port key and panics there (lane 9124: the
-/// registry's server withdrew under a client's open connection).
+/// reactor's socket table with a port key and panics there (e.g. when a
+/// server withdraws under a client's open connection).
 #[test]
 fn a_withdrawn_ports_split_socket_is_gone_only_with_its_last_half() {
     let split = PORT_KEYS | (3 << 2);
@@ -231,9 +231,9 @@ mod task_test_layout;
 /// parked in an issued call that its server has taken. The call's request
 /// lives on that stack, so teardown settles the call first, and a server
 /// that reads the call's payload afterwards finds it settled (no bytes),
-/// never the released request. Lane 9376: `field_bytes` read an unmapped
-/// Dir Request after a run stop. The root is the caller, since teardown
-/// treats the root's stack apart from its children's.
+/// never the released request (preventing `field_bytes` from reading an
+/// unmapped Dir Request after a run stop). The root is the caller, since
+/// teardown treats the root's stack apart from its children's.
 #[test]
 fn a_run_stop_settles_the_served_calls_of_the_stacks_it_releases() {
     use hirsel_rt_kernel::run_stop::{EndReason, Execution, ExecutionScope, Stop};
