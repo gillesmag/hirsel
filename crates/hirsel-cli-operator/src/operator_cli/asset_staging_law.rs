@@ -245,7 +245,7 @@ fn deploy_assets_end_to_end_dotfiles_decoupled_from_source_bytes_and_symlink_ref
     let refuse = |bad: String, reason: &str| {
         fs::write(&manifest, bad).unwrap();
         let err = inputs
-            .open(hirsel_compiler_id::IDENTITY, &bounds, None)
+            .reopen(&bounds, None)
             .err()
             .expect("unsafe asset declaration accepted");
         assert!(
@@ -342,23 +342,16 @@ fn deploy_assets_end_to_end_dotfiles_decoupled_from_source_bytes_and_symlink_ref
         recipe: None,
         ..inputs.clone()
     };
-    let selected = child
-        .open(hirsel_compiler_id::IDENTITY, &bounds, None)
-        .unwrap();
+    let selected = child.reopen(&bounds, None).unwrap();
     assert_eq!(selected.registration.packages, vec![direct.0]);
     child.member = Some("job".into());
-    let err = child
-        .open(hirsel_compiler_id::IDENTITY, &bounds, None)
-        .err()
-        .unwrap();
+    let err = child.reopen(&bounds, None).err().unwrap();
     assert!(
         format!("{err:?}").contains("not a direct Published dependency"),
         "{err:?}"
     );
     fs::write(&manifest, stack.replace(r#"("other","#, r#"("gfx","#)).unwrap();
-    let job = child
-        .open(hirsel_compiler_id::IDENTITY, &bounds, None)
-        .unwrap();
+    let job = child.reopen(&bounds, None).unwrap();
     assert_eq!(job.registration.assets, selected.registration.assets);
 
     fs::write(&manifest, &doc).unwrap();
@@ -738,10 +731,7 @@ fn source_assets_bind_the_declaring_members_captured_lock_and_workspace() {
     fs::write(&inputs.manifest, &doc).unwrap();
     fs::write(dir.join("hirsel.hcfg"), &workspace).unwrap();
     let refuse = |reason: &str| {
-        let error = inputs
-            .open(hirsel_compiler_id::IDENTITY, &bounds, None)
-            .err()
-            .unwrap();
+        let error = inputs.reopen(&bounds, None).err().unwrap();
         assert!(
             format!("{error:?}").contains(reason),
             "{error:?} expected {reason}"
@@ -777,9 +767,7 @@ fn source_assets_bind_the_declaring_members_captured_lock_and_workspace() {
     .unwrap();
     refuse("not a direct Published dependency");
     fs::write(&inputs.manifest, &doc).unwrap();
-    let prepared = inputs
-        .open(hirsel_compiler_id::IDENTITY, &bounds, None)
-        .unwrap();
+    let prepared = inputs.reopen(&bounds, None).unwrap();
     let bundle = prepared.assets.unwrap();
     assert_eq!(
         bundle

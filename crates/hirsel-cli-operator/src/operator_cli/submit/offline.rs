@@ -63,7 +63,12 @@ fn offline_resolve_member(
     }
     match inputs.resolve_submission(&group, bounds, None) {
         Ok(submission) => {
-            let prepared = inputs.prepare_registration(compiler, bounds, group, submission)?;
+            let prepared = inputs.prepare_registration(
+                TemplateAudit::Deploy(compiler),
+                bounds,
+                group,
+                submission,
+            )?;
             plan["recipe_resolved"] = json!(prepared.upload.is_some());
             if let Some(raw) = prepared
                 .upload

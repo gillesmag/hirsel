@@ -8,6 +8,7 @@ use super::{
     receipt::{Inputs, Location, Receipt, digest},
     source::Submission,
     submission,
+    template_audit::TemplateAudit,
     wait::Wait,
 };
 use crate::{
@@ -31,14 +32,14 @@ pub(super) struct Prepared {
     pub approvals: Approvals,
 }
 impl Inputs {
-    pub fn open(
+    pub(super) fn reopen(
         &self,
-        compiler: hirsel_core_ids::CompilerIdentity,
         bounds: &crate::operator::Bounds,
         saved_digest: Option<&str>,
     ) -> Result<Prepared, Failure> {
         let declaration = config::group(&self.manifest, self.member.as_deref(), &self.settings)?;
-        self.prepare(compiler, bounds, saved_digest, declaration)
+        let submission = self.resolve_submission(&declaration, bounds, saved_digest)?;
+        self.prepare_registration(TemplateAudit::Decision, bounds, declaration, submission)
     }
 
     fn recipe_for<'a>(
@@ -140,12 +141,17 @@ impl Inputs {
         declaration: config::GroupPlan,
     ) -> Result<Prepared, Failure> {
         let submission = self.resolve_submission(&declaration, bounds, saved_digest)?;
-        self.prepare_registration(compiler, bounds, declaration, submission)
+        self.prepare_registration(
+            TemplateAudit::Deploy(compiler),
+            bounds,
+            declaration,
+            submission,
+        )
     }
 
     fn prepare_registration(
         &self,
-        compiler: hirsel_core_ids::CompilerIdentity,
+        audit: TemplateAudit,
         bounds: &crate::operator::Bounds,
         declaration: config::GroupPlan,
         (input, upload, source, approvals): Submission,
@@ -204,7 +210,7 @@ impl Inputs {
                 return Err(Failure::input("recording", why));
             }
         }
-        super::template_audit::audit(compiler, &registration, upload.as_ref())?;
+        audit.check(&registration, upload.as_ref())?;
         let assets = if declaration.assets.is_empty() || self.rollback.is_some() {
             None
         } else {

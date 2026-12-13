@@ -243,6 +243,56 @@ impl MockHost {
     }
 }
 
+#[test]
+fn held_decision_reopens_the_pinned_recipe_under_current_limits() {
+    use crate::operator_cli::{bounds, receipt::Inputs};
+    use hirsel_core_driver::{code_admission::ObjectKind, code_store::CodeStore};
+    use std::fs;
+
+    let host = MockHost::new();
+    let state = host.root.join("state");
+    let (limits, policy) = crate::launcher::admit::read_envelope(&state).unwrap();
+    let mut bounds = bounds::to_wire(&limits, policy, &state).unwrap();
+    let root = host.recipe("hub", 0);
+    let pin = host.recipe("child", 4);
+    let manifest = host.root.join("stack.hcfg");
+    fs::write(&manifest, format!(r#"pkg_v1.Stack(members: [
+    ("hub", StackMember(role: Root, recipe: Some("{root}"), package: Package(
+        name: "local/hub", version: "1.0.0", min_hirsel: "0.6.0", charge: ChargeV1,
+        sources: [], dependencies: [], program: Some(Program()),
+        deploy: Some(Deploy(places: [Class(param: "apps", code: Pinned("child"), children: 1, retire: Keep)])),
+    ))),
+    ("child", StackMember(role: Template, recipe: Some("{pin}"), package: Package(
+        name: "local/child", version: "1.0.0", min_hirsel: "0.6.0", charge: ChargeV1,
+        sources: [], dependencies: [], program: Some(Program()), deploy: Some(Deploy(places: [])),
+    ))),
+])"#)).unwrap();
+    let inputs = Inputs {
+        manifest,
+        member: Some("hub".into()),
+        code: Some(host.code.clone()),
+        ..Default::default()
+    };
+    let store = CodeStore::new(&host.code);
+    let template = store.path(ObjectKind::Recipe, pin);
+    let size = fs::metadata(&template).unwrap().len();
+    bounds.recipe_bytes = size;
+    assert_eq!(
+        inputs.reopen(&bounds, None).unwrap().upload.unwrap().root,
+        root
+    );
+    bounds.recipe_bytes = size - 1;
+    let refused = inputs.reopen(&bounds, None).err().unwrap();
+    assert_eq!(refused.field(), Some("template"));
+    assert!(refused.to_string().contains("Places `apps`"));
+
+    bounds.recipe_bytes = size;
+    fs::remove_file(&template).unwrap();
+    fs::copy(store.path(ObjectKind::Recipe, root), &template).unwrap();
+    let refused = inputs.reopen(&bounds, None).err().unwrap();
+    assert_eq!(refused.field(), Some("template"));
+}
+
 /// Bug: a frame the client cannot send surfaced as `Unavailable`, exit 75, `retry: read`,
 /// with effect `possible`, and `--plan --offline` reported `Planned` for the same Stack. Law:
 /// a StackSave over `MAX_FRAME` is a permanent refusal that names the object and its size,
