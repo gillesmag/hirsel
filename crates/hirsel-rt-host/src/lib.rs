@@ -24,6 +24,7 @@ pub mod host_file;
 mod host_fixture;
 pub mod host_ops;
 pub mod media;
+pub mod native_kit;
 pub mod net;
 pub mod os;
 pub mod os_net;

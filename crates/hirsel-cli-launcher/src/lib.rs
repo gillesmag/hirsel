@@ -15,6 +15,7 @@ pub mod host;
 pub mod incident;
 pub mod launch_settings;
 pub mod launcher;
+pub mod native_kit;
 pub mod operator;
 pub mod operator_cli;
 pub mod owner_publications;
@@ -30,5 +31,7 @@ hirsel_guard::install!();
 use hirsel_test_platform::openat2_required;
 #[cfg(hirsel_fault_laws)]
 pub mod fault;
+#[cfg(test)]
+mod native_kit_laws;
 #[cfg(test)]
 mod sealed_laws;
