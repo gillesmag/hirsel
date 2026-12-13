@@ -766,7 +766,7 @@ fn serve_requests(
                 sets.forget();
             } else {
                 sets.settle();
-                memo::trim_links(budget.remembered_links);
+                hirsel_core_driver::resident_link::trim_links(budget.remembered_links);
             }
         }
         memo::settle_packs();

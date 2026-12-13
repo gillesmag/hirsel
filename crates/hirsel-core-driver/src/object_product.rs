@@ -171,13 +171,13 @@ impl ObjectProduct {
             return Ok(None);
         };
         let bare = self.bare();
-        if let Some(entry) = crate::working_sets::get_link_blob(bare) {
+        if let Some(entry) = crate::link_batch::get_blob(bare) {
             return Ok(Some(LinkBytes::Entry(entry)));
         }
         let Some(entry) = store.get_blob(bare)? else {
             return Ok(None);
         };
-        let entry = crate::working_sets::insert_link_blob(bare, entry);
+        let entry = crate::link_batch::insert_blob(bare, entry);
         Ok(Some(LinkBytes::Entry(entry)))
     }
 

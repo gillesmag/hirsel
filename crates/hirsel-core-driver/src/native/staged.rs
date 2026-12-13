@@ -313,7 +313,7 @@ impl StagedObjects {
             }
         }
         let _ = crate::store::commit_all();
-        crate::working_sets::link_batch::clear_instances();
+        crate::link_batch::clear_instances();
         {
             let mut pool = self.0.write().unwrap_or_else(|poison| poison.into_inner());
             pool.materialized = Default::default();
@@ -494,7 +494,7 @@ impl StagedObjectBuild {
         if compiled_any {
             let _ = crate::store::commit_all();
         }
-        crate::working_sets::settle_for_link();
+        crate::link_batch::settle_for_link();
 
         let launch = crate::native_entry::reached_launch_plan(
             &self.entry.to_string(),

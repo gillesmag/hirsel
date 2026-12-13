@@ -43,15 +43,8 @@ pub fn serve<T>(run: impl FnOnce() -> T) -> T {
     with_mode(Mode::Resident, run)
 }
 
-#[path = "working_sets/link_batch.rs"]
-pub(crate) mod link_batch;
 mod probe;
 pub(crate) use probe::{probe, probing};
-
-pub(crate) use link_batch::{
-    get_blob as get_link_blob, get_debug as get_link_debug, insert_blob as insert_link_blob,
-    insert_debug as insert_link_debug,
-};
 
 /// Run `run`, the requests of a workspace's members, sharing exact
 /// derivations between them: a [`Memo`] remembers each until `run` returns,
@@ -61,13 +54,10 @@ pub fn share_workspace<T>(run: impl FnOnce() -> T) -> T {
     with_mode(Mode::Workspace, run)
 }
 
-/// Share exact link derivations (`REFERENCED`, `OBJECT_RECORDS`, `PACKS`) and
-/// bounded checked object/debug blobs across a many-test `--link-only` batch,
-/// clearing them when the batch returns without retaining frontend or
-/// materialisation memos.
-pub fn share_batch_links<T>(run: impl FnOnce() -> T) -> T {
+/// Keep the memos tagged [`Shed::LINK_BATCH`] until `run` returns, then
+/// release them; frontend and materialisation memos stay one-shot.
+pub fn retain_for_link_batch<T>(run: impl FnOnce() -> T) -> T {
     let previous = MODE.load(Ordering::Relaxed);
-    let _blobs = link_batch::Guard::enter();
     if previous == Mode::OneShot as u8 {
         struct Clear;
         impl Drop for Clear {
@@ -88,10 +78,6 @@ fn workspace() -> bool {
 
 fn link_batch() -> bool {
     MODE.load(Ordering::Relaxed) == Mode::LinkBatch as u8
-}
-
-pub(crate) fn in_link_batch() -> bool {
-    link_batch::active()
 }
 
 /// A dev worker's request, whose derivations stay for the next one. Its
@@ -140,16 +126,6 @@ pub(crate) fn release_materialisation() {
     }
 }
 
-/// Release Cranelift compilation scratch, drop mapped pack resident pages and
-/// clean pack page cache (keeping unlinked packs mapped for in-flight links),
-/// and return free allocator pages before linking spawns the external link editor.
-pub fn settle_for_link() {
-    hirsel_cranelift::core::BatchEmitter::clear_thread_scratch();
-    crate::code_store::release_resident_packs();
-    crate::store::packs::settle::release_resident_packs();
-    release_unused_pages();
-}
-
 fn with_mode<T>(mode: Mode, run: impl FnOnce() -> T) -> T {
     struct Restore(u8);
     impl Drop for Restore {
@@ -165,7 +141,7 @@ use hirsel_core_resolve::{ModuleId, Resolution, SourceId};
 use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -238,37 +214,6 @@ pub struct Budget {
     pub pressure: u64,
 }
 
-/// Forget the least recently used links until the saved object and image bytes fit.
-pub fn trim_links(allowance: u64) {
-    let Some(entries) = LazyLock::get(&crate::resident_link::RESIDENT.0.entries) else {
-        return;
-    };
-    let mut entries = entries.lock().unwrap();
-    let mut total = 0u128;
-    let mut links = Vec::with_capacity(entries.len());
-    for (&key, entry) in entries.iter() {
-        let bytes = entry.value.lock().unwrap().retained_bytes();
-        total += bytes;
-        let last_use = entry
-            .owners
-            .iter()
-            .map(|(_, request)| *request)
-            .max()
-            .unwrap();
-        links.push((last_use, key, bytes));
-    }
-    if total > u128::from(allowance) {
-        links.sort_unstable_by_key(|&(last_use, _, _)| last_use);
-        for (_, key, bytes) in links {
-            entries.remove(&key);
-            total -= bytes;
-            if total <= u128::from(allowance) {
-                break;
-            }
-        }
-    }
-}
-
 static PRESSURE: AtomicU64 = AtomicU64::new(u64::MAX);
 
 /// Serve requests under `pressure` ([`Budget::pressure`]).
@@ -309,8 +254,11 @@ impl Shed {
 static JOINED: Mutex<Vec<(u8, &'static dyn Release)>> = Mutex::new(Vec::new());
 
 fn release_joined(tiers: Option<u8>, drop: &dyn Fn(SetId, u64) -> bool) {
-    let joined = JOINED.lock().unwrap_or_else(PoisonError::into_inner);
-    for &(shed, memo) in joined.iter() {
+    let joined = JOINED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    for (shed, memo) in joined {
         if tiers.is_none_or(|tiers| shed & tiers != 0) {
             memo.release(drop);
         }
@@ -490,7 +438,7 @@ pub(crate) struct Memo<K, V> {
     /// The tiers ([`Shed`]) that release it besides a whole-set release.
     shed: u8,
     /// Whether [`release`] reaches it: a memo joins at its first entry.
-    joined: AtomicBool,
+    joined: std::sync::Once,
     entries: LazyLock<Mutex<HashMap<K, Value<V>>>>,
     making: LazyLock<(Mutex<std::collections::HashSet<K>>, std::sync::Condvar)>,
 }
@@ -502,7 +450,7 @@ impl<K: std::hash::Hash + Eq + Clone + Send + 'static, V: Clone + Send + 'static
             keep_in_dev: false,
             keep_in_link_batch: false,
             shed: 0,
-            joined: AtomicBool::new(false),
+            joined: std::sync::Once::new(),
             entries: LazyLock::new(Default::default),
             making: LazyLock::new(Default::default),
         }
@@ -514,7 +462,7 @@ impl<K: std::hash::Hash + Eq + Clone + Send + 'static, V: Clone + Send + 'static
             keep_in_dev: true,
             keep_in_link_batch: false,
             shed: 0,
-            joined: AtomicBool::new(false),
+            joined: std::sync::Once::new(),
             entries: LazyLock::new(Default::default),
             making: LazyLock::new(Default::default),
         }
@@ -526,7 +474,7 @@ impl<K: std::hash::Hash + Eq + Clone + Send + 'static, V: Clone + Send + 'static
             keep_in_dev: false,
             keep_in_link_batch: true,
             shed: 0,
-            joined: AtomicBool::new(false),
+            joined: std::sync::Once::new(),
             entries: LazyLock::new(Default::default),
             making: LazyLock::new(Default::default),
         }
@@ -538,7 +486,7 @@ impl<K: std::hash::Hash + Eq + Clone + Send + 'static, V: Clone + Send + 'static
             keep_in_dev: true,
             keep_in_link_batch: true,
             shed: 0,
-            joined: AtomicBool::new(false),
+            joined: std::sync::Once::new(),
             entries: LazyLock::new(Default::default),
             making: LazyLock::new(Default::default),
         }
@@ -662,15 +610,14 @@ impl<K: std::hash::Hash + Eq + Clone + Send + 'static, V: Clone + Send + 'static
         }
     }
 
-    /// Join the memos [`release`] reaches. Never called holding its entries:
-    /// a release holds the list while it takes them.
+    /// Join the memos [`release`] reaches.
     fn join(&'static self) {
-        if !self.joined.swap(true, Ordering::AcqRel) {
+        self.joined.call_once(|| {
             JOINED
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .push((self.shed, self));
-        }
+        });
     }
 }
 
@@ -744,6 +691,37 @@ impl<K: std::hash::Hash + Eq + Clone + Send + 'static, V: Clone + Send + 'static
 }
 
 impl<T: Default + Send + 'static> WorkingMemo<(), Arc<Mutex<T>>> {
+    /// Forget the least recently used values until their `bytes` fit `allowance`.
+    pub(crate) fn trim(&self, allowance: u64, bytes: impl Fn(&T) -> u128) {
+        let Some(entries) = LazyLock::get(&self.0.entries) else {
+            return;
+        };
+        let mut entries = entries.lock().unwrap();
+        let mut total = 0u128;
+        let mut values = Vec::with_capacity(entries.len());
+        for (&key, entry) in entries.iter() {
+            let size = bytes(&entry.value.lock().unwrap());
+            total += size;
+            let last_use = entry
+                .owners
+                .iter()
+                .map(|(_, request)| *request)
+                .max()
+                .unwrap();
+            values.push((last_use, key, size));
+        }
+        if total > u128::from(allowance) {
+            values.sort_unstable_by_key(|&(last_use, _, _)| last_use);
+            for (_, key, size) in values {
+                entries.remove(&key);
+                total -= size;
+                if total <= u128::from(allowance) {
+                    break;
+                }
+            }
+        }
+    }
+
     pub(crate) fn previous(&self) -> Option<Arc<Mutex<T>>> {
         if workspace() {
             return None;

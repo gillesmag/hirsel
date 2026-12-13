@@ -273,7 +273,7 @@ fn keep_used_files(sources: &mut SourceMap) {
 
 fn named_items(sources: &SourceMap, names: &HashSet<&[u8]>) -> Vec<bool> {
     let items: Vec<&hirsel_core_ids::DefPath> = sources.items.keys().collect();
-    let threads = if crate::working_sets::in_link_batch() {
+    let threads = if crate::link_batch::active() {
         1
     } else {
         hirsel_guard::jobs()

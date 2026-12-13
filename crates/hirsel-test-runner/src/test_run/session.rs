@@ -665,10 +665,10 @@ impl TestSession {
             .map(|flags| (super::Session::new(&prepare.options, flags.runs), flags));
         let product = if handoff {
             drop(prepare.product);
-            hirsel_core_driver::working_sets::settle_for_link();
+            hirsel_core_driver::link_batch::settle_for_link();
             if let Some(shared) = staged_objects {
                 finish::pre_emit_staged_objects(&mut units, shared);
-                hirsel_core_driver::working_sets::settle_for_link();
+                hirsel_core_driver::link_batch::settle_for_link();
             }
             None
         } else {

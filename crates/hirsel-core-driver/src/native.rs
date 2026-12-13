@@ -641,7 +641,7 @@ impl CheckProduct {
         drop(draft);
         drop(table);
         drop(foreign);
-        crate::working_sets::settle_for_link();
+        crate::link_batch::settle_for_link();
         let inputs = reached
             .native
             .as_ref()

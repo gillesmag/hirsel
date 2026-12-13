@@ -56,7 +56,7 @@ pub(crate) fn prelink_members(
         Err(refused) => return Ok(Err(refused)),
     };
     let bundle = crate::native::link_input::Bundle::from_vec(held, format)?;
-    crate::working_sets::settle_for_link();
+    crate::link_batch::settle_for_link();
     let result = prelink(store, key, linker, &bundle)?;
     drop(bundle);
     Ok(Ok(result))

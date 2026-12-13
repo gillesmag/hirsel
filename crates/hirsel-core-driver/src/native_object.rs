@@ -359,8 +359,8 @@ pub(crate) fn publish_instance(
     record.object = bare;
     record.debug = debug;
     store.put_keyed(key, &encode(&record)?)?;
-    if crate::working_sets::in_link_batch() {
-        crate::working_sets::link_batch::insert_instance(key, std::sync::Arc::new(record));
+    if crate::link_batch::active() {
+        crate::link_batch::insert_instance(key, std::sync::Arc::new(record));
     }
     Ok((bare, debug))
 }
@@ -472,14 +472,14 @@ pub(crate) fn load_debug_shared(
     store: &Store,
     rows: Bare,
 ) -> io::Result<Option<std::sync::Arc<NativeDebug>>> {
-    if let Some(debug) = crate::working_sets::get_link_debug(rows) {
+    if let Some(debug) = crate::link_batch::get_debug(rows) {
         return Ok(Some(debug));
     }
     let Some(debug) = load_debug(store, rows)? else {
         return Ok(None);
     };
     let debug = std::sync::Arc::new(debug);
-    crate::working_sets::insert_link_debug(rows, std::sync::Arc::clone(&debug));
+    crate::link_batch::insert_debug(rows, std::sync::Arc::clone(&debug));
     Ok(Some(debug))
 }
 

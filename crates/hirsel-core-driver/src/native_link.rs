@@ -362,7 +362,7 @@ fn macho_link(
     if optimize {
         process.arg("-dead_strip");
     }
-    if crate::working_sets::in_link_batch() {
+    if crate::link_batch::active() {
         process.arg("--threads=1");
     }
     process.arg("-S");
@@ -432,7 +432,7 @@ pub(super) fn link_bundled_once(
     recapture: impl FnOnce() -> Result<crate::tool_inputs::LinkRecipe, NativeStop>,
 ) -> Result<Option<Arc<Vec<u8>>>, NativeStop> {
     if !linked_sites {
-        crate::working_sets::settle_for_link();
+        crate::link_batch::settle_for_link();
     }
     let bundle_path = bundle.path()?;
     inputs.insert(1, bundle_path.clone());

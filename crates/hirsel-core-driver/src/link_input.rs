@@ -277,10 +277,10 @@ pub(crate) fn refused_objects(objects: &[ObjectProduct]) -> io::Result<Vec<Ident
             let present = if let Some(&present) = checked_defs.get(&key) {
                 present
             } else {
-                let present = if crate::working_sets::get_link_blob(bare).is_some() {
+                let present = if crate::link_batch::get_blob(bare).is_some() {
                     true
                 } else if let Some(entry) = store.get_blob(bare)? {
-                    let _ = crate::working_sets::insert_link_blob(bare, entry);
+                    let _ = crate::link_batch::insert_blob(bare, entry);
                     true
                 } else {
                     false

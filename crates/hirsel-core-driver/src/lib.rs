@@ -33,7 +33,7 @@ pub mod installation;
 #[cfg(test)]
 use hirsel_test_platform::loopback;
 pub mod product;
-mod resident_link;
+pub mod resident_link;
 #[cfg(test)]
 mod secret_prompt_fixture;
 pub mod store_retain;
@@ -974,4 +974,5 @@ impl Driver {
 use hirsel_test_platform::openat2_required;
 pub mod dev_build;
 pub mod editor_cache;
+pub mod link_batch;
 pub mod working_sets;

@@ -90,7 +90,7 @@ pub fn link_all(
             let t_stage = t0.elapsed();
             let rss_stage = rss_mb();
             drop(product);
-            hirsel_core_driver::working_sets::settle_for_link();
+            hirsel_core_driver::link_batch::settle_for_link();
             let rss_handoff = rss_mb();
             let t1 = std::time::Instant::now();
             if batch {
@@ -110,7 +110,7 @@ pub fn link_all(
                         .collect();
                 }
             }
-            hirsel_core_driver::working_sets::settle_for_link();
+            hirsel_core_driver::link_batch::settle_for_link();
             let t_emit = t1.elapsed();
             let rss_emit = rss_mb();
             let t2 = std::time::Instant::now();
@@ -153,7 +153,7 @@ pub fn link_all(
             let t_stage = t0.elapsed();
             let rss_stage = rss_mb();
             drop(product);
-            hirsel_core_driver::working_sets::settle_for_link();
+            hirsel_core_driver::link_batch::settle_for_link();
             let rss_handoff = rss_mb();
             let object_builds: Vec<_> = staged
                 .iter()
@@ -170,7 +170,7 @@ pub fn link_all(
                     .map(|_| Err(NativeStop::Link(error.to_string())))
                     .collect();
             }
-            hirsel_core_driver::working_sets::settle_for_link();
+            hirsel_core_driver::link_batch::settle_for_link();
             let t1 = std::time::Instant::now();
             let results = hirsel_guard::in_order_on(link_pool(), staged, |item| {
                 let result = item.and_then(Staged::link);
@@ -210,7 +210,7 @@ pub fn link_all(
         results
     };
     if tests.len() > 1 {
-        hirsel_core_driver::working_sets::share_batch_links(run)
+        hirsel_core_driver::link_batch::share_batch_links(run)
     } else {
         run()
     }

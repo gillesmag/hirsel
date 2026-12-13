@@ -36,10 +36,10 @@ static BLOBS: LazyLock<Mutex<BlobCache>> = LazyLock::new(Default::default);
 static DEBUG: LazyLock<Mutex<DebugCache>> = LazyLock::new(Default::default);
 static INSTANCES: LazyLock<Mutex<InstanceCache>> = LazyLock::new(Default::default);
 
-pub(super) struct Guard;
+struct Guard;
 
 impl Guard {
-    pub(super) fn enter() -> Self {
+    fn enter() -> Self {
         DEPTH.fetch_add(1, Ordering::AcqRel);
         Self
     }
@@ -82,7 +82,7 @@ fn debug_bytes(debug: &NativeDebug) -> usize {
     128 + items + sections + sequences + scopes
 }
 
-pub(super) fn active() -> bool {
+pub(crate) fn active() -> bool {
     DEPTH.load(Ordering::Acquire) > 0
 }
 
@@ -192,4 +192,23 @@ pub(crate) fn clear_instances() {
         cache.entries.shrink_to_fit();
         cache.bytes = 0;
     }
+}
+
+/// Share exact link derivations (`REFERENCED`, `OBJECT_RECORDS`, `PACKS`) and
+/// bounded checked object/debug blobs across a many-test `--link-only` batch,
+/// clearing them when the batch returns without retaining frontend or
+/// materialisation memos.
+pub fn share_batch_links<T>(run: impl FnOnce() -> T) -> T {
+    let _blobs = Guard::enter();
+    crate::working_sets::retain_for_link_batch(run)
+}
+
+/// Release Cranelift compilation scratch, drop mapped pack resident pages and
+/// clean pack page cache (keeping unlinked packs mapped for in-flight links),
+/// and return free allocator pages before linking spawns the external link editor.
+pub fn settle_for_link() {
+    hirsel_cranelift::core::BatchEmitter::clear_thread_scratch();
+    crate::code_store::release_resident_packs();
+    crate::store::packs::settle::release_resident_packs();
+    crate::working_sets::release_unused_pages();
 }

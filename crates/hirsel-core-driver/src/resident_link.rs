@@ -76,6 +76,10 @@ fn visit_outside(
     Some(())
 }
 
+/// Forget the least recently used links until the saved object and image bytes fit.
+pub fn trim_links(allowance: u64) {
+    RESIDENT.trim(allowance, Incremental::retained_bytes);
+}
 pub(crate) static RESIDENT: crate::working_sets::WorkingMemo<(), Arc<Mutex<Incremental>>> =
     crate::working_sets::WorkingMemo::new();
 

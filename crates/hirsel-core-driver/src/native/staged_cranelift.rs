@@ -298,7 +298,7 @@ impl CheckProduct {
             .take()
             .expect("an object build's reachable set");
         drop(reached);
-        crate::working_sets::settle_for_link();
+        crate::link_batch::settle_for_link();
         let library_store = inputs.library.as_ref();
         let mut pool = shared
             .0

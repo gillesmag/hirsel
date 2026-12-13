@@ -315,7 +315,7 @@ fn run_manifest(
                     } else {
                         sets.settle();
                     }
-                    hirsel_core_driver::working_sets::trim_links(remembered_links);
+                    hirsel_core_driver::resident_link::trim_links(remembered_links);
                     sets.fit(retain);
                     drop(sets);
                     hirsel_core_driver::working_sets::settle_packs();
