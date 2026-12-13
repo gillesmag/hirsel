@@ -924,8 +924,8 @@ the module supplies in its `hirsel_abi` custom section (FFI-11).
 
 **What containment promises.** A contained module runs in the program's process, beside its
 secrets (`Secret`, TLS keys). Containment promises that the module reads and writes only its
-own linear memory, its loans and the null imports' fixed answers. It does not promise that
-the module cannot learn anything through timing: the guest has no clock, no threads and no
+own linear memory and its loans. Its only host operations are the checked imports of FFI-12.
+Containment does not promise that the module cannot learn anything through timing: the guest has no clock, no threads and no
 shared memory, so it has no timer of its own, and Cranelift's heap Spectre mitigations stay on
 (FFI-15). Timing channels are outside the containment guarantee. A module that must not run beside the
 program's secrets is not a case this section serves.
@@ -942,11 +942,30 @@ build. Sites and `P`, `F` and `S` are as in FFI-3.
 | it starts with `\0asm` and has version 1: a core module, not a component (layer 1) | `FFI-11: module F of P is not a core WebAssembly module` |
 | it validates under exactly the **admitted features** (below), with Wasmtime's `wasmparser` at the pinned version (FFI-15) | `FFI-11: module F of P is not valid with the admitted features: D`, `D` being the validator's first error |
 | it defines exactly one memory and imports none, and the memory is exported as `memory` (validation has already refused a second memory, a shared memory and a 64-bit memory) | `FFI-11: module F of P: X`, where `X` is `no memory`, `an imported memory` or `a memory not exported as memory` |
-| it imports no table, global or tag, and each function it imports is a **null import** (FFI-12) with the type that FFI-12 gives | `FFI-11: module F of P imports MOD.NAME, which is not a null import` |
+| every import is a distinct function with an exact static binding, signature and checked body (FFI-12) | `FFI-11: module F of P imports (MOD, NAME): D` |
 | it has no start function, exports no `_start`, and exports `_initialize` only as `[] -> []` | `FFI-11: module F of P has a start function` (or `exports _start`) |
 | every function it exports, other than `_initialize`, starts with `M`'s prefix | `FFI-11: module F of P exports NAME, which does not start with the prefix X` |
 | for each reached foreign function, `S` is exported as a function whose core type is the one FFI-12 derives from the header; when any reached function has a loan parameter, `<prefix>loan_area` is exported as `[i32] -> [i32]` | `FFI-11: module F of P does not export S, declared at SITE`, or `… exports S as T, but its header gives U` |
 | it has exactly one custom section `hirsel_abi`, and for each reached function its line equals the ABI text line, with `MODE` set to `contained` | `FFI-11: module F of P has no ABI text`, or `… the ABI of S is L, but its header declares A` |
+
+**Static binding.** In `hirsel.hcfg`, the `Contained` row's optional field
+`imports: Some([("env", "host")])` maps the Wasm namespace `env` to the ordinary
+Hirsel module `host` of the same package. Each pair binds the namespace's fields
+by name to public functions of that module. The mapping belongs to canonical
+package content. Omission gives the empty mapping. No namespace, including
+`wasi_snapshot_preview1`, has implicit answers. No Hirsel declaration or per-call function table supplies
+bindings. One interface has one mapping and one state
+type across the checked reach, including separately compiled callers.
+
+Refuse a repeated namespace at its second spelling. At the import check walk
+the binary in order, even for unused imports. Compare namespace and field as
+separate, exact UTF-8 byte strings without normalization. Refuse a non-function,
+a repeated pair, unsupported lanes, an unbound namespace, a missing or private
+function, a signature mismatch or a forbidden dependency. Give the pin, ordinal,
+escaped pair, reason, expected and actual types where applicable and the binding
+or declaration site. Refuse unused namespace mappings in byte order after this
+walk. Other helpers in a bound module need no guest declaration. The resulting
+table has one row per import in binary order.
 
 **Admitted features.** Hirsel accepts the
 [WebAssembly 2.0 core instruction set](https://www.w3.org/TR/wasm-core-2/),
@@ -963,7 +982,8 @@ FFI-3 says for archives, and passes only the sealed bytes to the compiler (FFI-1
 ### FFI-12: The contained ABI
 
 **Calls.** A contained foreign function is called with Wasmtime's typed call on the calling
-task's own instance (FFI-13). Parameters after `Foreign` and the result map as follows. A
+task's own instance (FFI-13). The export parameters after `Foreign` and any
+host state, and the result, map as follows. A
 pointer is a 32-bit address in the instance's linear memory.
 
 | Hirsel | Wasm core type | C in the generated header | rule |
@@ -997,10 +1017,10 @@ including an empty loan at the end of the area. Otherwise the call fails with
 `Fail("contained loan area out of bounds")` and the function is never entered. The loans are laid out in parameter order
 from `a`, each at an offset that is a multiple of 8. Each loan's bytes are copied in, and the
 function is called with each loan's address and its length in elements. An empty loan gets the address of its
-own place in the layout, which is nonzero, with length 0. When the function returns normally,
+own place in the layout, which is nonzero, with length 0. After successful settlement and the final cancellation check,
 each exclusive loan's bytes are copied back into its Hirsel list, each NaN of a float loan as
 SEM-2's one NaN. The list's length never
-changes. When the call traps or runs out of steps, nothing is copied back, so an exclusive loan
+changes. On any failure or cancellation, nothing is copied back, so an exclusive loan
 keeps its bytes from before the call. `loan_area` is the module's own code, and its fuel
 counts toward the call (FFI-13). Because a loan is a copy, a module that keeps a loan's address
 after the call reads only its own memory. The FFI-1 native contract on loans has nothing left
@@ -1019,23 +1039,67 @@ between tasks. Its instance belongs to the task, and a handle is an address in t
 memory. `Foreign[I]` itself stays plain, `shareable` and `send`, so every task can call `I`, on
 its own instance.
 
-**Null imports.** A `wasm32-wasip1` module may import functions only from
-`wasi_snapshot_preview1`, and only these, each with its preview-1 core type. Each one gives a
-fixed answer that reads nothing outside the instance:
+**Host state.** For a stateful interface each bodyless header takes
+`mut s: S` immediately after `Foreign[I]`. This extra mode in FFI-2 and FFI-5
+is an exclusive loan for the whole call. The caller supplies it afresh, disjoint
+from all other operands including list loans. Omit it from the C header, ABI
+text, Wasm type and copy list. The instance never retains it. Ordinary `mut`
+writes take effect directly. To install a change only on success, construct the
+working state inside `isolate` and return it for installation. A stateful
+interface declares no handle operations because a finalizer has no state to
+supply. For unit state omit the state parameter everywhere, including at the
+callback. Mechanical release uses the same static bindings. Import-free
+interfaces have no host state.
 
-| import | answer |
+`S` is closed owned data built from scalars, text, bytes, products, sums and
+owned collections including maps. Check through type arguments, opaque types
+and drops. Refuse borrowed storage, resources, user finalizers, shared mutable
+storage, capabilities, tasks, channels, regions, foreign pointers, code and
+callables at any depth.
+
+**Import signatures.** Each target is a named monomorphic capture-free
+`pub fn` with parameters `(mut s: S, mut m: foreign.GuestMemory, p0: T0, ...)`.
+Only the trailing by-value scalars and result cross into Wasm. Each parameter
+and the single result may be `i32` or `u32` (core `i32`), `i64` or `u64`
+(core `i64`), `f32` or `f64` (same core type). Result `()` means no result.
+Refuse every other shape, including multiple results. Bind signedness from
+the Hirsel declaration. Preserve integer bits, zero the upper half of 32-bit
+carriers and canonicalize NaNs both ways.
+
+**Checked bodies.** Follow all specialized edges to a fixed point, including
+recursion, implicit drops, closure targets, synthesized operations and dependency
+bodies. Allow deterministic value operations, owned allocation, control flow,
+checked arithmetic, the scoped intrinsics below and checked pure Hirsel helpers.
+Refuse unknown targets, waits, providers, clocks, randomness, I/O, process
+inspection, ambient cells, tasks, synchronization, user cancellation operations,
+foreign or guest calls, budget inspection or manipulation and local failure
+interception. Check admitted bodies and primitive identities. A package assertion
+cannot establish purity. Report the first forbidden edge with a deterministic path.
+
+**Guest memory.** `foreign.GuestMemory` is opaque with a fresh anchor valid only
+during that invocation of the callback (OWN-19, OWN-21). Only direct helper
+reborrows are allowed. It cannot be constructed, copied, taken, returned, stored
+even inside another value, captured, compared, serialized, sent or yielded.
+No operation exposes an address or view of guest storage or grows it.
+
+The following `foreign` intrinsics take the memory first, by exclusive reborrow
+for stores, writes and stops. Offsets and lengths are `u32`.
+
+| operation after the memory argument | result and action |
 |---|---|
-| `args_sizes_get`, `environ_sizes_get` | writes `0, 0`; returns 0 |
-| `args_get`, `environ_get` | writes nothing; returns 0 |
-| `fd_write`, `fd_read`, `fd_close`, `fd_seek`, `fd_fdstat_get`, `fd_prestat_get`, `fd_prestat_dir_name` | returns `EBADF` (8), writes nothing |
-| `clock_time_get`, `clock_res_get`, `random_get`, `poll_oneoff` | returns `ENOSYS` (52), writes nothing |
-| `sched_yield` | returns 0 |
-| `proc_exit(c)` | ends the call as the trap `exit c` (FFI-14) |
+| `guest_size()` | current byte length as `u64` |
+| `guest_read(at, n)` | owned `Bytes` copy of the range |
+| `guest_read_into(at, mut dst)`, `guest_write(at, src)` | copy the full length of the destination or source `Bytes`, return `()` |
+| `load_u32(at)`, `load_u64(at)` | unaligned little-endian word of the named type |
+| `store_u32(at, x)`, `store_u64(at, x)` | write that word, return `()` |
+| `guest_trap()`, `guest_exit(code)` | `Never`, stop with `unreachable` or `exit c` (FFI-14) |
 
-A pointer argument of a null import is never read, and the only writes are the two `0` words
-of the `*_sizes_get` calls. They are bounds-checked like any guest store, and an out-of-bounds
-address traps as `memory out of bounds`. Every other import is refused by FFI-11. So a
-contained module has no clock, no randomness, no file, no environment and no output.
+Check owner, invocation and generation on each access. Against the current logical
+size in `u64`, require `at ≤ size` and `n ≤ size − at` before address formation,
+allocation or transfer. Only an empty range fits at the end. A bad range stops
+with `memory out of bounds`. Validate and charge the entire transfer before any
+write. Only `guest_read` can allocate. Each intrinsic costs its normal call step
+and a transfer costs an additional ⌈`n` / 16,384⌉ work steps per direction.
 
 ### FFI-13: Instances, bounds and steps
 
@@ -1049,16 +1113,32 @@ fails that first call with FFI-14's text for it, and no instance is made: the ta
 instantiates again. A flow stage (CONC-14) never calls contained code, because a stage body
 holds no capability and so no `Foreign[I]`. Because the instance is
 task-private and its handles are not `send`, the order of calls into any instance is its task's
-program order. No event is added to CONC-10, and nothing here depends on the order between
-tasks. When the task ends, after its finalizers have run, the run drops the instance and
+program order. Shared spending and cancellation follow CONC-10. When the task ends,
+after its finalizers have run, the run drops the instance and
 refunds its memory charge. It runs no release for the handles still live: a release can only
 change the instance's own memory, which is dropped with it, so it would observe nothing.
 Those handles become consumed. FFI-6's run-end release therefore does not apply to contained
 kinds. A resource's mechanical release (FFI-6) still runs while the task lives.
 
-**Discarding.** An instance is **discarded** when a call into it traps (FFI-14) or stops with
-`OutOfTime`. Its state may then be partway through an update, so it is never entered again.
-Its memory charge is refunded. Its live and in-flight handles become **orphaned**, and no
+**Invocation.** Check cancellation before preflight. Refuse nested contained
+entry on the task before looking up an instance or changing operands. Bind the
+state and table before initialization and keep them through `loan_area` and the
+export. During an import park the guest with one exclusive borrow of its
+current memory. Run the callback on the calling task's stack. No scheduler
+switch runs on the host stack. While the guest is parked for a callback there
+is no second poll, memory growth or other store access. Revoke the borrow before
+resuming or aborting. Reacquire it at each import, including after growth.
+
+**Discarding.** A pre-issue stop leaves the instance untouched and restores
+unissued operands. After entry a trap, failure, cancellation or exhausted bound
+aborts the continuation and **discards** the instance. An invalid `loan_area`
+result preserves a stateless instance but discards a stateful one. Release
+borrows, drop the continuation before its store and clear the entry guard on
+every exit. Deliver results, handles and loan copies only after final settlement
+and the publication checkpoint.
+
+A discarded instance is never entered again. Its memory charge is refunded.
+Its live and in-flight handles become **orphaned**, and no
 release runs for them, since their memory is gone. Every call that passes an orphaned handle,
 an explicit release included, fails in FFI-6's preflight with `Fail("foreign instance
 discarded")` and enters nothing; a release passing it also consumes it, so a second release
@@ -1082,7 +1162,10 @@ refuses the pages a granted grow needs stops the run with `HostMemory` (FAIL-15)
 for any engine memory. The run reserves the address space before the call, so the guest
 never sees that refusal.
 
-Only linear memory and tables enter program byte limits. The fiber stack,
+Of engine storage only linear memory and tables enter program byte limits.
+Host allocations, including owned reads and input-sized scratch, use the
+calling task's current payer. Refund temporary storage on every exit. Count
+neither borrowed state nor space inside charged guest pages twice. The fiber stack,
 instance context and address reservation are host memory. Each memory32 instance
 reserves its WebAssembly address range plus `contained_memory_guard`. A host
 reservation or growth refusal stops the run with `HostMemory`.
@@ -1097,11 +1180,12 @@ by `contained_fiber_stack_bytes`.
 the call charges for copy-in and for any exclusive copy-back as
 [MEM-30](budgets.md#mem-30-step-bounds) charges byte loans. The call then charges
 the ceiling of each entry's fuel divided by `contained_fuel_per_step`.
-Entries include instantiation with `_initialize`, `loan_area` and the foreign
-function. The toolchain selects one operator cost table per build.
+Instantiation, `_initialize`, `loan_area` and the foreign function are
+separately metered entries. The toolchain selects one operator cost table per build.
 Structural control operators, `nop` and `drop` cost no fuel. Other operators
 cost one fuel unit plus one per byte of a bulk memory copy, fill or initialization,
 or one per element of a bulk table copy, fill, initialization or growth.
+A refused `table.grow` still costs fuel for the requested elements.
 `memory.grow` uses the byte admission rule above for its pages.
 
 **Fuel checks.** Fuel checks occur at function entry, loop headers and before
@@ -1110,48 +1194,63 @@ bulk operations whose cost is dynamic or exceeds 128 fuel, as specified by
 A checked bulk operation must have its full fuel before it executes. A straight-line return
 or trap settles the charge under Bounds and FFI-14.
 
-**Granules.** The fuel granule `G` is `contained_granule_steps` times
-`contained_fuel_per_step`. Each entry starts with a fresh granule. Its fuel
-allowance is `F + 1`, with `F` equal to the remaining bound steps times
-`contained_fuel_per_step`, capped at `u64::MAX - 2`. With no bound, its fuel is
-`u64::MAX`. A granule end counts at least one granule of executed fuel. A bulk
-operation can debit more than one granule at that point.
+**Granules.** The fuel interval `G` is 16,384 units
+(`contained_granule_steps` times `contained_fuel_per_step`). Reaching it
+yields a resumable fuel checkpoint even in an import-free loop with no step
+bound. A bulk debit can cross several intervals. The checkpoint reports the
+exact balance after the debit and before continuation. An import reports its
+own balance and costs no synthetic granule.
 
-**Bounds.** With a bound current, the store holds exactly one unit of fuel more than the bound
-pays for. A call **runs out** in three cases:
+**Bounds.** Each entry starts with cumulative guest fuel `U = 0` and guest
+steps charged `D = 0`. Let `A` be the last balance installed in the store,
+`R` the steps currently available and `C = 2^64 − 3`. With a bound, start
+with `A = 1 + min(16R, C)`. The extra unit is a sentinel. With no bound start
+with `A = u64::MAX`. Track boundedness separately. Compute products and sums
+in checked `u128` before applying caps.
 
-- an entry reaches a fuel check after consuming more than `F`. The reserve cannot refill it,
-  and Wasmtime raises `Trap::OutOfFuel` at that check;
-- an entry returns normally and `Store::get_fuel` reads 0. It then consumed at least `F + 1`,
-  because `get_fuel` saturates at 0 for any overdraw (store.rs:1501). When it reads more than
-  0, the entry consumed exactly `F + 1 − get_fuel`;
-- an entry traps and `Store::get_fuel` reads 0. The stored consumption has reached at least
-  `F + 1`, so the call runs out. A trap whose stored fuel is above 0 is reported as the trap
-  even when the entry had passed `F` in the straight-line run that led to it. The charge is
-  capped at the steps remaining in the bound (FFI-14 Fuel at a trap).
+- On a fuel yield, import, normal return or trap read the owning continuation's
+  balance `L`. With a bound, a zero reading (including straight-line overdraw)
+  or `OutOfFuel` wins even over a return or trap. Consume the live remainder,
+  redrawing after any switch, then refuse one step at the outer site. Stop at
+  the first refusal. This raises `OutOfTime` in the bound's scope, outside
+  `isolate`. Without a bound, `OutOfFuel` or zero at a handoff stops with
+  `Fail("contained trap: out of fuel")`.
+- Otherwise add `A − L` to `U` once. For an actual trap use FFI-14. For every
+  other boundary debit `⌈U / 16⌉ − D` ordinary steps and set `D = ⌈U / 16⌉`
+  on success. Settle the whole bulk cost. Carry the unused paid fuel
+  `P = 16D − U` (0 through 15) until the entry ends, then discard it.
+- After settlement and the cancellation check, an import pays one dispatch
+  step. Run its ordinary Hirsel steps, work and allocations once with their
+  own sites, including real nested calls. The wrapper adds no call step.
+  Host work never increments `U`. Flush step counters at both crossings.
+- Before any resumption reread `R` after host work, shared spending, residual
+  returns and switches. Install `A = 1 + min(16R + P, C − U)` through the
+  continuation. An unbounded entry resumes with `L`. Recheck a pending bulk
+  operation against this balance before it executes. A checked bulk operation
+  cannot use the sentinel. Straight-line work may run to the next check or
+  return, with no publication on exhaustion.
+- A failed debit, recorded cause or typed host stop ends the entry without a
+  guest trap surcharge, second debit, dummy result or further guest instruction.
+  Preserve the first cause and site.
 
-A call that runs out raises `OutOfTime` at its call site (MEM-30). Its result is dropped,
-nothing is copied back, the instance is discarded, and the call takes exactly the steps its
-bound had left. An `isolate` does not catch it there. The bound's scope does. A call that does
-not run out takes ⌈`u` / `contained_fuel_per_step`⌉ steps for its exact `u`, and the next entry's `F` is computed
-after them. So a contained call never takes more steps than its bound has left, and its work
-past the bound is at most one straight-line run: the operators after its last fuel check, up to
-the next check or the return. A bulk operation that would pass the bound is stopped before it
-runs. With no bound current, the store holds `u64::MAX` fuel. A refused `table.grow` is charged
-for the elements requested, so a call can spend that fuel. `Trap::OutOfFuel` with no bound current
-fails the call with `Fail("contained trap: out of fuel")` and discards the instance (FFI-14).
+For example, five steps arm 81 fuel. After seven fuel, `L = 74`, `D = 1` and
+`P = 9`. Dispatch and one body step leave two steps, so resume with 42 fuel.
+Nine further units cost nothing more and ten cost one step. If a sibling spends
+both steps before resumption, resume with 10 and the tenth unit stops the call.
 
-**Slice ends.** The entry's future holds the store, so the run cannot read the fuel at a
-granule end. It counts each granule end as exactly `contained_granule_steps` steps.
-While a bound is current, when that count crosses the next slice boundary
-defined by [MEM-30](budgets.md#mem-30-step-bounds), the task takes exactly one slice end there (MEM-30), and the scheduler
-may run another task before the entry resumes. There are no slice ends without a bound. When the entry ends, the run adds the steps that the granule ends did not count: at a
-return, the exact steps less those counted; at a trap, the trap's steps (FFI-14) less those
-counted. The task's next slice end then follows MEM-30 from the new count. So inside a
-contained call a slice end can fall late, by the fuel that bulk operations consumed past
-their granule's `G`, and there is at most one slice end per granule end. Where a slice end
-falls is a function of the code path alone, so it is the same on every run of one build. A
-bound's exhaustion is never late, because the store's fuel decides it.
+**Slice ends.** Use the task's current account and slice phase for all debits.
+Release unused step credit before suspension. Every 65,536 bounded steps end
+a slice (MEM-30), including inside a bulk settlement. A sibling may spend the
+remaining shared balance there. A refusal on redraw is an ordinary failure.
+Unbounded execution creates no slice. A fuel yield or import alone adds no
+wait, scheduler event or tape record.
+
+**Cancellation.** Apply [CONC-7](tasks.md#conc-7-cancellation-points) before
+preflight, after each fuel settlement, before and after each callback, at its
+work checkpoints and before publishing success. Settle executed work first.
+A checkpoint due at a slice end runs on resumption. A shield, finalizer or
+release defers observation. Observation aborts the entry without copy-back.
+Cleanup cannot observe another request recursively.
 
 **Stack.** The contained call runs on a fiber of `contained_fiber_stack_bytes`
 with the guest allowance [`host.foreign.wasm_stack`](../operator-settings.md#host-foreign-wasm-stack) from this run's launch metadata.
@@ -1165,8 +1264,9 @@ and its charged steps are deterministic for the same launch inputs within a buil
 ### FFI-14: Determinism, traps and replay
 
 **Determinism.** Every contained call is a function of these values: the module's bytes, the
-pinned Wasmtime and its configuration (FFI-15), the instance's state, and the call's arguments.
-Nothing else enters it. The engine is configured to make that true:
+pinned Wasmtime and its configuration (FFI-15), the checked import closure,
+the instance's state, the arguments including host state, the Unit's budgets
+and its event order. The following engine rules preserve that property.
 
 - `cranelift_nan_canonicalization` is on. Wasmtime then canonicalizes NaNs, its docs say, "into
   a particular, canonical NaN value", covering `f32`, `f64` and `v128`. In Wasmtime 48.0.10
@@ -1176,9 +1276,7 @@ Nothing else enters it. The engine is configured to make that true:
 - Relaxed SIMD and threads are refused by FFI-11, not made deterministic. Wasmtime's
   deterministic-execution guide offers `relaxed_simd_deterministic` "at the cost of
   performance" or turning the proposal off. Off is the smaller trusted surface.
-- Nothing is imported except the null imports, so there is no clock, randomness or host
-  input. That follows the guide's first rule: "Do not give Wasm programs access to
-  non-deterministic host functions."
+- Only the closed targets of FFI-12 execute. No callback has ambient inputs.
 - Fuel, not epochs, bounds and slices the work (FFI-13). `memory_init_cow` is off, because the
   guide warns that otherwise "instantiation can consume a different amount of fuel depending on
   the host".
@@ -1201,7 +1299,7 @@ Nothing else enters it. The engine is configured to make that true:
 | `IntegerDivisionByZero` | `integer division by zero` |
 | `BadConversionToInteger` | `bad conversion to integer` |
 | `StackOverflow` | `stack overflow` |
-| `proc_exit(c)` (FFI-12) | `exit c`, with `c` printed as an unsigned 32-bit number in decimal |
+| `guest_exit(c)` (FFI-12) | `exit c`, with `c` printed as an unsigned 32-bit number in decimal |
 | `OutOfFuel` | with a bound current, `OutOfTime` (FFI-13 Bounds); with none, `out of fuel` |
 
 Every other variant belongs to a feature that FFI-11 refuses, so a module that reaches one
@@ -1213,24 +1311,23 @@ lists these texts, and FFI-12's and FFI-13's. A trap is a failure, not environme
 termination. It runs every cleanup that FAIL-8 runs, and an `isolate` catches it. This is the
 difference from FFI-1, where a native crash takes the process.
 
-**Fuel at a trap.** Wasmtime's docs say "fuel accounting is not precise when WebAssembly
-traps." The store's value lags the code: it holds the counter as last written, at a call, a
-return, `unreachable` or a granule end (FFI-13 Fuel checks). So a loop with no call writes it
-only at its granule ends. Let `s` be the fuel the store reports consumed at the trap entry
-(`F + 1 − get_fuel`, or `2^64 − 1 − get_fuel` with no bound). The entry is charged `s + G`
-fuel, and with a bound current at most `F`: the trapping call takes ⌈(`s` + `G`) / `contained_fuel_per_step`⌉ steps
-for that entry, capped at the steps its bound has left, beside its other entries' exact steps
-and its copy steps. Since `s` is at least the fuel counted at the entry's granule ends, a
-trapping call gets less than one granule plus one straight-line run of work free. That run
-can span an entire function body. A caller that catches the trap
-and calls again under `bound steps n` does `O(n)` work.
-`s` is a function of the code path alone. It is the same on every run of one build (law FW8),
-and nothing compares it across builds (SEM-8).
+**Fuel at a trap.** The engine's stored balance can lag a straight-line run.
+After the exhaustion check and inclusion of the last stored consumption in
+`U`, add `G` once, saturating at `u64::MAX`. Debit
+`⌈min(U + G, u64::MAX) / 16⌉ − D` steps, capped at the available balance.
+Preserve the trap when the stored balance is positive, even if the surcharge
+uses the last step. The charge is deterministic for the same build and path
+(SEM-8). A typed boundary stop such as a guest-memory range failure
+or explicit exit uses the corresponding trap text without this surcharge.
+Propagate an existing Hirsel cause unchanged before classifying engine traps.
 
-**Replay.** A program reaching native code follows FFI-8. A contained-only call
-runs again during tape replay from the same program values without its own tape
-record. Its steps, slice ends, charges, refusals and failures follow SEM-8.
-[PROG-4](programs.md#prog-4-tests) governs reuse for contained-only tests.
+**Replay.** A program reaching native archives follows FFI-8. Include import
+targets in checked reach before simulation or recording. Simulation and tape
+replay reexecute the guest and its callbacks with the same program inputs,
+state, budgets and Unit event choices. Steps, slices, charges, refusals,
+cancellation observations and outcomes follow SEM-8. There is no import
+record, provider traffic or event for a successful cancellation probe.
+[PROG-4](programs.md#prog-4-tests) forbids reuse of a contained test pass.
 
 **Grants.** A contained interface's `Foreign[I]` gives no process authority. So FFI-1's and
 FFI-4's launch rules do not apply to it: no `--grant` is needed on the command line, no
@@ -1251,9 +1348,32 @@ signed Mach-O image's read-execute `__TEXT` segment. Loading it requires no JIT 
 Wasm trap stays within its instance and a fault outside Wasm follows the
 runtime's ordinary action.
 
+**Native execution.** Cranelift and LLVM use the same contained ABI on
+x86-64 Linux, AArch64 Linux and Apple Silicon macOS. iOS and constant
+evaluation refuse contained calls. The separate compute ABI refuses imports.
+
+**Image ABI.** `hirsel_core_contained_call_v3(ctx, call, state, args, out, site)`
+and each reverse wrapper `invoke(ctx, state, memory_token, words, out, site)`
+use the target C ABI, machine pointers and a `u64` site. Unit state is null.
+The wrapper calls its checked specialization directly with one `u64` carrier
+per lane and space for one result. Both return a byte, 0 for success, 1 for
+an existing cause, 2 for a typed stop in the frame. Read a result only on
+success and only for a non-unit result. No unwind crosses either boundary.
+
+The 64-byte call descriptor points to a 56-byte module descriptor. After
+artifact address and length, loan-area name address and length and operations
+address come the immutable import table address at byte 40 and count at 48.
+Each 64-byte row aligned to 8 bytes holds namespace address and length, field address
+and length, lane-byte address and parameter count, result tag at 48, seven
+zero bytes and relocated wrapper address at 56. Lengths and counts are `u64`.
+The slot is the import ordinal. Tags 1 through 6 denote `i32`, `u32`, `i64`,
+`u64`, `f32`, `f64` in order. Only a result may use 0 for unit.
+
 **Caching.** The part key is `H("hirsel.contained-object.v1", m ‖ t ‖ k ‖ i)`.
 `m` is the module's 32-byte pin, `t` the target triple text, `k` the compiler
-identity and `i` the toolchain image identity. A build uses its build user's
+identity and `i` the toolchain image identity. Together they commit the exact
+engine patch, features, guards and prices. This key covers only guest machine
+code. Even a cache hit requires validation of the linked table. A build uses its build user's
 part cache or compiles the verified module locally. Code stores and remote
 execution receive the pinned Wasm module bytes. A recipe build verifies those
 bytes before compiling them. The runtime loads compiled code from its image
@@ -1261,19 +1381,32 @@ and does not load code bytes supplied directly by a package, store or peer.
 
 ### FFI-16: Contained code in addresses and recipes
 
-A contained foreign function's code address is `H("hirsel.code-contained.v1", e ‖ s ‖ x ‖ m)`.
-`e`, `s` and `x` are as in FFI-9, and `m` is the module's 32-byte pin. So a caller's address
-and revision change when the module's bytes, its header or its prefix change. The address is
-the same on every target, because one module serves every target. The domain distinguishes these addresses from FFI-9 addresses.
+A contained foreign function's code address is
+`H("hirsel.code-contained.v2", e ‖ s ‖ x ‖ m ‖ b)`. The inputs `e`, `s` and
+`x` are as in FFI-9, `m` is the module's 32-byte pin, and `b` is the hash
+of the canonical table under `hirsel.contained-imports.v1`. The table binds
+its version, ABI and meter revisions, state type identity and row count.
+Each row in guest import order carries namespace and field as separate
+length-prefixed strings, ordered core lanes and result, exact Hirsel types
+and modes, target identity and transitive target code address. Use the
+recipe's canonical text and number encodings and bounded decode charges.
+No machine pointer enters a recipe. Compute callback addresses first.
+A cycle back to the guest is refused. Changing a helper changes the caller's
+revision even with identical guest bytes.
 
 The release recipe's foreign leaf ([FFI-3](#ffi-3-archives-are-admitted-by-their-pin-before-linking),
 [launch](launch.md#release-recipe-and-host-assembly)) carries a containment byte after its
 symbol prefix. The byte is 0 for native, followed by the thread byte and the archive table,
 and 1 for wasm, followed in place of the table by the module row: its 32-byte pin and its byte
-length as a number. The reached functions follow. The foreign archives part lists that
-pin as it lists an archive's. The bytes are an object of the code store, named by the pin, and
+length as a number, followed by the versioned table. The reached functions follow.
+The foreign archives part lists that pin as it lists an archive's. The bytes are an object of the code store, named by the pin, and
 are transferred and collected like the recipe's other objects. [Launch](launch.md#release-recipe-and-host-assembly) owns the recipe encoding
-and root. Host assembly compiles the pinned module for its target (FFI-15).
+and root. Root every target for checking, elimination of dead code, partitioning,
+linking, store traversal and recipe replay. Local, cached, remote and recipe
+admission recompute import shape, reach, effects, digest and code addresses.
+Refuse missing, extra, reordered or stale objects before loading. The launch
+grant stays bound to the original module object. Host assembly compiles the
+pinned module for its target (FFI-15).
 
 ### Contained laws
 

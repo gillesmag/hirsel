@@ -99,6 +99,132 @@ pub const CONTAINED_RESULT_I64: u8 = 2;
 pub const CONTAINED_RESULT_F32: u8 = 3;
 pub const CONTAINED_RESULT_F64: u8 = 4;
 pub const CONTAINED_RESULT_NEW: u8 = 5;
+/// Contained image ABI. Address slots hold relocated 64-bit target pointers.
+/// These records are never serialized in recipes.
+pub mod contained_v3 {
+    use std::mem::{align_of, offset_of};
+
+    #[repr(C, align(8))]
+    pub struct ContainedModuleV3 {
+        pub artifact: u64,
+        pub len: u64,
+        pub loan_area: u64,
+        pub loan_area_len: u64,
+        pub operations: u64,
+        pub imports: u64,
+        pub import_count: u64,
+    }
+
+    #[repr(C, align(8))]
+    pub struct ContainedCallV3 {
+        pub module: u64,
+        pub name: u64,
+        pub name_len: u64,
+        pub parameters: u64,
+        pub types: u64,
+        pub count: u64,
+        pub new_kind: u64,
+        pub result: u8,
+        pub release: u8,
+    }
+
+    #[repr(C, align(8))]
+    pub struct ContainedImportRowV3 {
+        pub mod_ptr: u64,
+        pub mod_len: u64,
+        pub field_ptr: u64,
+        pub field_len: u64,
+        pub lanes_ptr: u64,
+        pub param_count: u64,
+        pub result_tag: u8,
+        pub reserved: [u8; 7],
+        pub fn_ptr: u64,
+    }
+
+    pub const MODULE_BYTES: usize = 56;
+    pub const MODULE_ARTIFACT: u32 = 0;
+    pub const MODULE_LEN: usize = 8;
+    pub const MODULE_LOAN_AREA: u32 = 16;
+    pub const MODULE_LOAN_AREA_LEN: usize = 24;
+    pub const MODULE_OPERATIONS: u32 = 32;
+    pub const MODULE_IMPORTS: u32 = 40;
+    pub const MODULE_IMPORT_COUNT: usize = 48;
+
+    pub const CALL_BYTES: usize = 64;
+    pub const CALL_MODULE: u32 = 0;
+    pub const CALL_NAME: u32 = 8;
+    pub const CALL_NAME_LEN: usize = 16;
+    pub const CALL_PARAMETERS: u32 = 24;
+    pub const CALL_TYPES: u32 = 32;
+    pub const CALL_COUNT: usize = 40;
+    pub const CALL_NEW: u32 = 48;
+    pub const CALL_RESULT: usize = 56;
+    pub const CALL_RELEASE: usize = 57;
+
+    pub const IMPORT_ROW_BYTES: usize = 64;
+    pub const IMPORT_MOD_PTR: u32 = 0;
+    pub const IMPORT_MOD_LEN: usize = 8;
+    pub const IMPORT_FIELD_PTR: u32 = 16;
+    pub const IMPORT_FIELD_LEN: usize = 24;
+    pub const IMPORT_LANES_PTR: u32 = 32;
+    pub const IMPORT_PARAM_COUNT: usize = 40;
+    pub const IMPORT_RESULT_TAG: usize = 48;
+    pub const IMPORT_RESERVED: usize = 49;
+    pub const IMPORT_FN_PTR: u32 = 56;
+
+    pub const RESULT_UNIT: u8 = 0;
+    pub const LANE_I32: u8 = 1;
+    pub const LANE_U32: u8 = 2;
+    pub const LANE_I64: u8 = 3;
+    pub const LANE_U64: u8 = 4;
+    pub const LANE_F32: u8 = 5;
+    pub const LANE_F64: u8 = 6;
+
+    pub const OK: u8 = 0;
+    pub const RECORDED_CAUSE: u8 = 1;
+    pub const TYPED_BOUNDARY_STOP: u8 = 2;
+
+    const _: () = {
+        type Module = ContainedModuleV3;
+        type Call = ContainedCallV3;
+        type Row = ContainedImportRowV3;
+        assert!(size_of::<Module>() == MODULE_BYTES && align_of::<Module>() == 8);
+        assert!(offset_of!(Module, artifact) == MODULE_ARTIFACT as usize);
+        assert!(offset_of!(Module, len) == MODULE_LEN);
+        assert!(offset_of!(Module, loan_area) == MODULE_LOAN_AREA as usize);
+        assert!(offset_of!(Module, loan_area_len) == MODULE_LOAN_AREA_LEN);
+        assert!(offset_of!(Module, operations) == MODULE_OPERATIONS as usize);
+        assert!(offset_of!(Module, imports) == MODULE_IMPORTS as usize);
+        assert!(offset_of!(Module, import_count) == MODULE_IMPORT_COUNT);
+
+        assert!(size_of::<Call>() == CALL_BYTES && align_of::<Call>() == 8);
+        assert!(offset_of!(Call, module) == CALL_MODULE as usize);
+        assert!(offset_of!(Call, name) == CALL_NAME as usize);
+        assert!(offset_of!(Call, name_len) == CALL_NAME_LEN);
+        assert!(offset_of!(Call, parameters) == CALL_PARAMETERS as usize);
+        assert!(offset_of!(Call, types) == CALL_TYPES as usize);
+        assert!(offset_of!(Call, count) == CALL_COUNT);
+        assert!(offset_of!(Call, new_kind) == CALL_NEW as usize);
+        assert!(offset_of!(Call, result) == CALL_RESULT);
+        assert!(offset_of!(Call, release) == CALL_RELEASE);
+
+        assert!(size_of::<Row>() == IMPORT_ROW_BYTES && align_of::<Row>() == 8);
+        assert!(offset_of!(Row, mod_ptr) == IMPORT_MOD_PTR as usize);
+        assert!(offset_of!(Row, mod_len) == IMPORT_MOD_LEN);
+        assert!(offset_of!(Row, field_ptr) == IMPORT_FIELD_PTR as usize);
+        assert!(offset_of!(Row, field_len) == IMPORT_FIELD_LEN);
+        assert!(offset_of!(Row, lanes_ptr) == IMPORT_LANES_PTR as usize);
+        assert!(offset_of!(Row, param_count) == IMPORT_PARAM_COUNT);
+        assert!(offset_of!(Row, result_tag) == IMPORT_RESULT_TAG);
+        assert!(offset_of!(Row, reserved) == IMPORT_RESERVED);
+        assert!(offset_of!(Row, fn_ptr) == IMPORT_FN_PTR as usize);
+
+        assert!(RESULT_UNIT == 0 && LANE_I32 == 1 && LANE_U32 == 2);
+        assert!(LANE_I64 == 3 && LANE_U64 == 4 && LANE_F32 == 5 && LANE_F64 == 6);
+        assert!(OK == 0 && RECORDED_CAUSE == 1 && TYPED_BOUNDARY_STOP == 2);
+    };
+}
+
 pub const MAIN_RESULT_KIND: i32 = 0;
 pub const MAIN_RESULT_EXIT: i32 = 1;
 pub const CONTEXT_EVENTS: usize = 8;

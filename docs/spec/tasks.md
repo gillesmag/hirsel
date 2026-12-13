@@ -197,10 +197,11 @@ a pending request only at a **cancellation point**: the entry of every core `wai
 operation (`send`, `receive`, `join` and the waiting provider operations of
 [CAP-5](capabilities.md#cap-5-provider-operations)), the entry of every foreign `waits`
 call ([FFI-7](foreign.md#ffi-7-host-stack-and-waits)), each moment such an operation or call
-would wait before its issue, and `task.check_cancel()`. A foreign release
+would wait before its issue, the contained checkpoints below and `task.check_cancel()`.
+A foreign release
 ([FFI-6](foreign.md#ffi-6-handles)) is the exception: its entry and its waits are not
-cancellation points, so a reached release is always issued. An issued foreign call is not
-reached by cancellation at all. At an entry, a pending request is observed before anything
+cancellation points, so a reached release is always issued. An issued native archive call is beyond
+cancellation. At an entry, a pending request is observed before anything
 else is done. A provider operation that has been issued completes and delivers a result
 ([CAP-8](capabilities.md#cap-8-the-replay-point)). Cancellation reaches it at issue, and,
 while it waits in progress for readiness, through its provider's abort, whose result is the
@@ -221,14 +222,33 @@ returns `Error(Withdrawn)` with no effect on the caller, so a server commits its
 only after `reply` returns `Ok(())`.
 A user function declared `waits` is not itself a cancellation point. A flow operation ends at its closure within the stages' step bounds and observes no cancellation. A task looping over flow operations observes cancellation only where it reaches an explicit cancellation point. Observing a request normally raises the cause `Cancelled`
 ([FAIL-2](failure.md#fail-2-causes)), which runs the task's cleanup. `host.wait_until`,
-`exec.wait` and `exec.signal` observe the request by returning a typed `Aborted` error. Pure code is never
-cancelled. A step bound may stop it, and the scheduler may run another task at its slice
+`exec.wait` and `exec.signal` observe the request by returning a typed `Aborted` error.
+Pure code outside a contained callback never observes cancellation. A step bound may
+stop it, and the scheduler may run another task at its slice
 ends ([MEM-30](budgets.md#mem-30-step-bounds)); neither is a cancellation point. A **shield**, a finalizer
 ([FAIL-11](failure.md#fail-11-resources)) or the wait of CONC-8, holds a cancellation: inside
 it no cancellation point observes a request and no operation it waits in, issued or not, is
 ended by one; a request made before or during it stays pending and takes effect at the
-first cancellation point after it. A loop that
-should be cancellable calls `task.check_cancel()`. A task holds itself at a point that is
+first cancellation point after it.
+
+**Contained calls.** [FFI-13](foreign.md#ffi-13-instances-bounds-and-steps)
+checks before preflight, after each guest fuel yield, before and after each
+host callback, at most every 1,024 charged host steps within the callback
+and before publishing success. This includes import-free guest loops and
+unbounded execution. Settle executed work first. A checkpoint coinciding
+with a slice runs on resumption. A long straight-line guest segment may run
+to its next fuel check. No wall clock, epoch, wait or asynchronous unwind
+delivers cancellation.
+
+Only observation in the Unit's commit turn consumes the request and records
+`Cancelled` once. Shields, finalizers, releases and protected cleanup defer
+it. A prior refusal or trap keeps its cause. Before issue leave the instance
+untouched. After entry abort the continuation, revoke access and discard the
+instance without success or copy-back. Cleanup cannot recursively observe
+another cancellation.
+
+Outside contained execution a loop that should be cancellable calls
+`task.check_cancel()`. A task holds itself at a point that is
 not a cancellation point by polling a non-waiting operation such as `try_send`; under the
 fairness of CONC-10 the tasks it polls for still run.
 

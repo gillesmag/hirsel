@@ -19,6 +19,10 @@ pub mod abi_layout;
 mod apple_records;
 pub mod charge;
 pub mod compute_rt;
+#[cfg(test)]
+mod contained_ledger;
+#[doc(hidden)]
+pub mod contained_witness;
 mod continuation;
 pub mod cross;
 pub mod event;

@@ -432,8 +432,10 @@ is core's record `{ steps: u64, site: Site }`: the original budget and the site 
   foreign function's ([FFI-7](foreign.md#ffi-7-host-stack-and-waits)), is one
   step plus any steps taken by the user code it enters. A contained foreign call also takes
   one step for each 16 KiB, or part, of each byte loan it copies in and again of each it copies
-  back, at the call and before any copy, and one step for each 16 units of Wasm fuel it
-  consumes; its slice ends and exhaustion fall inside it
+  back, at the call and before any copy. Round cumulative Wasm fuel up once
+  per entry at 16 units per step. Debit only the increase at each settlement.
+  Each import adds one dispatch step and the actual callback steps. Slice
+  ends and exhaustion can fall inside either debit
   ([FFI-13](foreign.md#ffi-13-instances-bounds-and-steps)). `secret.scram_sha256` takes
   one further step for each PBKDF2 iteration it admits, at the call and before any
   derivation, because an untrusted server chooses the work ([TLS-6](tls.md#tls-6-scram-sha-256)).
@@ -627,7 +629,18 @@ is core's record `{ steps: u64, site: Site }`: the original budget and the site 
   `secret.scram_sha256`, `argon2.id`, `secret.derive_argon2id`, the work steps,
   `host.udp_recv` and `host.udp_send` as the reference count does, so code that computes without end exhausts every bound and work an untrusted input
   chooses is bounded by it. A step taken while no bound is current uses nothing and
-  ends no slice, so an engine need not count it, even in code that also runs under a bound.
+  ends no slice. An engine may omit that count outside contained execution.
+- **Contained checkpoints.** For [CONC-7](tasks.md#conc-7-cancellation-points),
+  retain guest fuel yields even in import-free loops and without a step bound.
+  During a callback keep a task-local countdown of at most 1,024 charged host
+  steps, including dispatch. Advance it at ordinary step and backedge sites
+  and inside work debits, splitting long transfers or computations as needed.
+  Keep every ordinary charge and failure site. Check on reaching zero and
+  restart the countdown. This also applies without a bound, with no debit
+  to a step account. A check adds no step, wait or slice. If a slice ends,
+  run a due check on resumption after settling the work. Return unused
+  shared credit before switching and reread the live bound before guest
+  resumption as FFI-13 requires.
 
 ```hirsel
 fn spin(n: u64) -> Result[u64, OutOfTime] {
