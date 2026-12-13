@@ -39,12 +39,10 @@ fn serves(execution: &Execution, id: u64, table: &Arc<dyn Installed>) -> bool {
     dispatch(execution, id).is_some_and(|found| std::ptr::addr_eq(found, Arc::as_ptr(table)))
 }
 
-/// The 10:00Z lease ruling: one current and one staged generation, no dispatch to
-/// the candidate before the cut, and an abandoned candidate leaves OLD serving.
-#[test]
-fn staged_generation_dispatches_only_after_publication() {
-    let (front, _front) = UnixStream::pair().unwrap();
-    let (control, _control) = UnixStream::pair().unwrap();
+/// A contained serving Execution and the peer ends of its front and control sockets.
+fn serving() -> (Arc<Execution>, [UnixStream; 2]) {
+    let (front, front_peer) = UnixStream::pair().unwrap();
+    let (control, control_peer) = UnixStream::pair().unwrap();
     let execution = Arc::new(Execution::contained());
     execution
         .install_serving_startup(Arc::new(
@@ -57,6 +55,14 @@ fn staged_generation_dispatches_only_after_publication() {
             .unwrap(),
         ))
         .unwrap();
+    (execution, [front_peer, control_peer])
+}
+
+/// The 10:00Z lease ruling: one current and one staged generation, no dispatch to
+/// the candidate before the cut, and an abandoned candidate leaves OLD serving.
+#[test]
+fn staged_generation_dispatches_only_after_publication() {
+    let (execution, _peers) = serving();
     let old: Arc<dyn Installed> = Arc::new(Table(1));
     let new: Arc<dyn Installed> = Arc::new(Table(1));
     let stage = |table: &Arc<dyn Installed>| unsafe {
@@ -108,6 +114,24 @@ fn staged_generation_dispatches_only_after_publication() {
         serves(&execution, 1, &old),
         "OLD's draining Units lost dispatch"
     );
+    // PACK-17 custody: a handle names its own Execution's generation. An
+    // unrelated Execution whose own first registration reuses id 1 neither
+    // dispatches these generations nor retires the draining one.
+    let (unrelated, _unrelated_peers) = serving();
+    let theirs: Arc<dyn Installed> = Arc::new(Table(1));
+    let their_cold = unsafe { RegistrationLease::install(&unrelated, theirs.clone()) }.unwrap();
+    assert_eq!(
+        unsafe { take(&unrelated, null_mut(), null_mut(), theirs.handoff()) },
+        0
+    );
+    assert!(
+        dispatch(&unrelated, id).is_none(),
+        "redeemed another generation"
+    );
+    assert!(serves(&unrelated, 1, &theirs) && !serves(&unrelated, 1, &old));
+    retire(&unrelated, 1);
+    assert!(!cold.retired() && serves(&execution, 1, &old));
+    drop(their_cold);
     assert_eq!(
         stage(&new).err(),
         Some(StageRefusal::Draining(1)),

@@ -462,4 +462,10 @@ pub(super) fn exercise(pool: &hirsel_rt_kernel::units::HostPool, starter: &Path)
         drop(current);
     })
     .unwrap();
+    // DRV-5 Ownership: the refused stages, the abandoned same-root candidate, the
+    // stale-predecessor handoffs and every retired predecessor left no orphan pin
+    // or owner. Once the releases give up their own images, the loader holds none.
+    drop((first, next));
+    loader.reclaim().unwrap();
+    assert_eq!((loader.installed(), loader.live_images()), (0, 0));
 }
