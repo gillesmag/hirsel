@@ -64,14 +64,15 @@ fn idle_store_reported(seen: store.Attention) -> bool {
     due == 1u64 && list.len(seen.drift) == 0u64 && list.len(seen.owed) == 0u64
 }
 
-// A listener with no clients keeps each accept pending until withdrawn.
+// A listener with no clients keeps each accept pending until withdrawn. The Front
+// listens with its TCP options (`host.listen_with`), so both listen forms answer.
 fn idle_net(take seed: (Sender[()], Served[NetOp])) waits {
     let (accepts, take port) = take seed
     let mut net_port = take port
     let mut pending: Option[Call[NetOp]] = None
     while let Some(take request) = provide.next(mut net_port) {
         match provide.net_op(request) {
-            Listen(addr: addr, ..) => {
+            Listen(addr: addr, ..) | ListenWith(addr: addr, ..) => {
                 let listening: NetReply = Listener(1u64, Addr(ip: addr.ip, port: 4000u16))
                 let _ = provide.reply(mut net_port, take request, provide.net_reply(listening))
             },

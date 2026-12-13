@@ -663,7 +663,10 @@ def runner_idle_stop(args, work, engines, row, base, native_run, dir_for, includ
         if include_core:
             for law in ('idle_keeps_runs', 'idle_keeps_held_deploy', 'stop_unstarted'):
                 definition = f'runner@1/runner_calls/test_{law}'
-                code, report = native_run(args, engine, base, store, definition)
+                # The held deploy hosts OLD with a 1 MiB n_place under a host control channel,
+                # whose generation control task (294005e7) funds two registrations: ~64.5 MiB.
+                limit = 128 * 1024 * 1024 if law == 'idle_keeps_held_deploy' else 64 * 1024 * 1024
+                code, report = native_run(args, engine, base, store, definition, root_limit=limit)
                 tests = report.get('tests', [])
                 row(engine=engine, law=law,
                     passed=code == 0 and [test['definition'] for test in tests] == [definition]
