@@ -90,7 +90,7 @@ def m1_programs(out):
         tag = f"{e['workload']}-{e['variant']}"
         file = out / f'{tag}.json'
         file.write_text(json.dumps(m1.inputs_for(manifest, e, ROOT)))
-        # Match the former 64 MiB default, now explicit in m1.py as well.
+        # The same 64 MiB root limit as m1.py.
         jobs.append((tag, ['--inputs', str(file), '--entry', f"{e['package']['name']}@1/{e['module']}/{e['function']}",
                            '--set', f'build.root_limit={64 << 20}', *m1.grant_args(e)]))
     return jobs
@@ -102,7 +102,7 @@ def layout(out, group):
     folder.mkdir()
     _, _, file, _, _, _ = service_build.source_sets(argparse.Namespace(out=folder), group)
     extra = ['--dir', str(ROOT / 'core/langarena/layout/inputs')] if group == 'json' else []
-    # Match service_build.py's former 64 MiB default.
+    # The same 64 MiB root limit as service_build.py.
     return (f'layout-{group}', ['--inputs', str(file), '--entry', f'layout@1/{group}/build_family',
                                '--set', f'build.root_limit={64 << 20}', '--grant', 'Stdout', *extra])
 
@@ -126,7 +126,7 @@ def held_out(out):
         file = folder / 'inputs.json'
         file.write_text(json.dumps(selected))
         grants = [x for g in entry.get('grants', []) for x in ('--grant', g)]
-        # Match the former 64 MiB default, now explicit in m2b.py as well.
+        # The same 64 MiB root limit as m2b.py.
         jobs.append((f'm2b-{workload}', ['--inputs', str(file), '--entry', f'{m2b.PROBE}@1/main/main',
                                         '--set', f'build.root_limit={64 << 20}', '--grant', 'Stdout', *grants]))
     return jobs

@@ -1,4 +1,4 @@
-"""Refusal cases of the nightly i9 pair path (SPEC 5360 section 6.2). Run with python3 tools/tests/perf_nightly.py.
+"""Refusal cases of the nightly i9 pair path. Run with python3 tools/tests/perf_nightly.py.
 
 Every receipt, plan, kit and ledger is built by hand here. Expected outcomes follow from the rules, never from
 a run of the code under test."""
@@ -665,7 +665,7 @@ class Executor:
 
 class ProbeJournalTest(unittest.TestCase):
     def test_r14_a_process_registration_is_scanned_from_its_start_once_and_follows_a_new_registration(self):
-        # Bug (night 2026-12-06): every probe scanned the executor's whole journal and timed out after 7 s on a
+        # Bug: every probe scanned the executor's whole journal and timed out after 7 s on a
         # 3.9 GB journal, 10 in a row, 0/41 measured. The fix must not pin the first ID either: the box's journal
         # shows one process registering again under a new ID after it lost the scheduler.
         first, second, third = (f"kiln-{HOST}-{uuid4()}" for _ in range(3))
@@ -687,7 +687,7 @@ class ProbeJournalTest(unittest.TestCase):
         self.assertEqual(whole, [(old, "@1796385388"), (new, "@1796400000")])
 
     def test_r15_a_days_old_executor_is_identified_on_a_loaded_box_and_later_probes_scan_only_new_entries(self):
-        # Bug (night 2026-12-06, PID 1926629 up since 12-04): its lifetime scan took 8.9 s at load1 17, over the
+        # Bug: a days-old executor's lifetime scan took 8.9 s at load1 17, over the
         # 7 s every call had, so no probe ever cached a cursor and ten in a row ended the night infrastructure.
         worker = f"kiln-{HOST}-{uuid4()}"
         box = Executor(pid=1_926_629, started=1_796_384_194)

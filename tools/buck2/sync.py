@@ -113,8 +113,6 @@ def metadata(manifest: pathlib.Path, env: dict, cargo_home: pathlib.Path, locked
     return relocate(json.loads(result.stdout), {}, env["CARGO_HOME"], str(cargo_home))
 
 
-# ---------------------------------------------------------------- third party
-
 THIRD_PARTY_OUTPUTS = ("BUCK", "Cargo.toml", "Cargo.lock", "lib.rs", "units.json")
 
 
@@ -201,8 +199,6 @@ def code_reads(reads: generated.Reads) -> None:
         if path and pathlib.Path(path).resolve().parent == pathlib.Path(__file__).resolve().parent:
             reads.bytes(path)
 
-
-# ---------------------------------------------------------------- first party
 
 def relative(path: pathlib.Path) -> str:
     return path.resolve().relative_to(ROOT).as_posix()
@@ -513,8 +509,6 @@ def first_party(meta: dict, resolution: Resolution) -> str:
     )
     return "".join(out)
 
-
-# ---------------------------------------------------------------- driver
 
 def execution_sizes() -> str:
     """Measured requests stay separate from crate BUCK files."""

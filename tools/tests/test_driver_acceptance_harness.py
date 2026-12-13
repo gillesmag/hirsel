@@ -1,12 +1,8 @@
 #!/usr/bin/env python3
-"""Synthetic harness self-tests for G-161 Hirsel Drivers acceptance scaffolding.
+"""Self-tests for the driver acceptance scaffolding.
 
-NOTE — Honest Accounting:
-  Every test in this file is a **synthetic harness self-test** validating the
-  Case 1 stripped-core input/read inventory helpers, Mandatory Removal Audit
-  scanner (17 rules), and DRV-7 alternating paired cost engine in isolation.
-  These tests are NEVER counted as product acceptance checks (`0/8` product
-  cases run until Compiler's integrated driver candidate exists).
+These test the stripped-core input and read inventory helpers, the removal audit
+scanner and the alternating paired cost engine in isolation, not the driver itself.
 """
 
 from __future__ import annotations
@@ -98,7 +94,6 @@ class StrippedCoreInventoryTests(unittest.TestCase):
             rules,
             {"runner_source_or_crate", "provider_archive", "installed_images"},
         )
-        # Specifically verify ENOENT failed lookups were flagged.
         enoent_paths = [v.path for v in report.violations if not v.succeeded and v.errno == "ENOENT"]
         self.assertEqual(len(enoent_paths), 2)
 
@@ -202,7 +197,6 @@ class MandatoryRemovalAuditScannerTests(unittest.TestCase):
     def test_scanner_fires_on_current_pre_switch_repository(self):
         report = harness.scan_driver_removals(ROOT)
         self.assertFalse(report["clean"])
-        # All baseline legacy files cited in HIRSEL-DRIVER-DELIVERY.md exist pre-switch.
         for expected_rule in (
             "factory_scrape",
             "registry_recognition",
@@ -216,7 +210,6 @@ class MandatoryRemovalAuditScannerTests(unittest.TestCase):
             "launch_constants_codecs",
         ):
             self.assertFalse(report["rules"][expected_rule]["clean"], expected_rule)
-        # Heuristic mismatch guessing (`fn written_mismatch`) is already removed on main.
         self.assertTrue(
             report["rules"]["heuristic_mismatch_guessing"]["clean"],
             "heuristic_mismatch_guessing",
@@ -266,7 +259,7 @@ class Drv7PairedCostHarnessTests(unittest.TestCase):
         self.assertEqual(pass_report.ba_pairs, 15)
         self.assertLessEqual(pass_report.metrics["elapsed_ns"].upper_confidence_bound_95, 0.02)
 
-        # 2. Tighter project budget overrides DRV-7 default (0.3% < +0.5% -> fails).
+        # 2. Tighter project budget overrides the default (0.3% < +0.5% -> fails).
         tight_report = harness.evaluate_paired_run(
             cold_pass_run, existing_budgets={"elapsed_ns": 0.003}, resamples=500
         )

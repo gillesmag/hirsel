@@ -17,7 +17,7 @@ print(realtime(Path(sys.argv[2]), Path(sys.argv[1]).resolve()))
 PY
 )
 
-# TOML, YAML, XML and tz moved to hirsel-lang/formats (c9b0e540); the corpus links what core pins.
+# TOML, YAML, XML and tz live in hirsel-lang/formats; the corpus links what core pins.
 for pkg in media_bits jwtbind; do
   package="core/programs/$pkg"
   if [ "$pkg" = media_bits ]; then

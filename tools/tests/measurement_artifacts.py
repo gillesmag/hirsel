@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Measurement pins survive a later build that replaces Buck's live outputs.
 
-Bug law: a lane recorded one compiler sha256 and measured with another, because
+Bug law: a run recorded one compiler sha256 and measured with another, because
 a later buck build in its checkout replaced the live path it executed. The
 pinned copy the tool reports must keep running (its $ORIGIN RPATH still finds
 the checkout's LLVM toolchain) and keep hashing as recorded, and the pre-batch

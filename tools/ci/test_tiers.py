@@ -143,8 +143,7 @@ class LawBoard(unittest.TestCase):
 
 class TestedBase(unittest.TestCase):
     def test_the_newest_ci_main_is_found_however_far_back_it_is(self):
-        # 130 untested landings after the last ci/main (main on 2026-12-05) once shrank tier M to
-        # the fixed set.
+        # Bug: 130 untested landings after the last ci/main shrank tier M to the fixed set.
         history = [f"{i:040x}" for i in range(400)]
         real_run, real_completed = tiers.run, tiers.completed
         tiers.run = lambda *command: "\n".join(history)

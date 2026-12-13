@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""QUIC/HTTP/3 Interop Runner (E-qns) gate wired against live runner.serve_edge_h3 (1189b64c).
+"""QUIC/HTTP/3 Interop Runner (E-qns) gate against runner.serve_edge_h3.
 
 Mirrors the recurring gate structure of tools/tests/h2spec_gate.py:
 - Compiles BOTH QNS server binaries:
     1. `endpoint-h3` (`core/programs/wire/qns_h3.hirsel`) running the live Edge Front
-       `runner.serve_edge_h3` (1189b64c) + `local_edge_front_routed` + `std.router` for `http3`.
+       `runner.serve_edge_h3` + `local_edge_front_routed` + `std.router` for `http3`.
     2. `endpoint-hq` (`tools/qns/endpoint.hirsel`) against pinned `hirsel.ai/h3@cfef5175` +
        `hirsel.ai/quic@39175b05` for HTTP/0.9 (`hq-interop`) cases and the loopback client.
 - Stages the unified QNS server Docker context (`Dockerfile`, `run_endpoint.sh`,
@@ -127,7 +127,7 @@ def _build_runner_h3_binary(
     grants: list[str],
     output_name: str,
 ) -> Path:
-    """Build core/programs/wire/qns_h3.hirsel against live runner.serve_edge_h3 (1189b64c)."""
+    """Build core/programs/wire/qns_h3.hirsel against runner.serve_edge_h3."""
     binary = out_dir / output_name
     cmd = [
         str(compiler), 'build', str(ROOT / 'core/programs/wire'),
@@ -308,7 +308,7 @@ def run_loopback_qualification(
         ('retry', ep_hq, ('server-local', 'retry', '1'), ['retry-10k.bin'], []),
         ('resumption', ep_hq, ('server-local', 'resumption', '1'), ['hs-1k.bin', 'resume-4k.bin'], []),
         ('zerortt', ep_hq, ('server-local', 'zerortt', '1'), ['hs-1k.bin', 'early-a.bin', 'early-b.bin'], []),
-        # Live 1189b64c runner.serve_edge_h3 Edge Front serving path (5 KB, 10 KB, 500 KB + 404).
+        # The runner.serve_edge_h3 Edge Front serving path (5 KB, 10 KB, 500 KB + 404).
         ('http3', ep_h3, ('server-local', '1'), ['h3-5k.bin', 'h3-10k.bin', 'h3-500k.bin'], ['missing-404.bin']),
     ]
 

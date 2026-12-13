@@ -56,15 +56,13 @@ HOST_SEAMS = (
 # it behind a seam; remove an entry when it no longer reads the host. A stale entry
 # fails the check.
 HOST_FILES = {
-    # macos-s6-host-seam-2498 / macos-s7-darwin-provider-2585: the runtime host
-    # seam and its Darwin provider.
+    # The runtime host seam and its Darwin provider.
     'crates/hirsel-core-rt/src/exec_provider_tests.rs': 'macos-s6-host-seam-2498',
     'crates/hirsel-core-rt/src/provider_tests.rs': 'macos-s6-host-seam-2498',
     'crates/hirsel-core-rt/src/task_heap.rs': 'macos-s6-host-seam-2498',
     'crates/hirsel-core-rt/src/tests.rs': 'macos-s6-host-seam-2498',
     'crates/hirsel-rt-kernel/src/task_heap/executing.rs': 'macos-s6-host-seam-2498',
-    # macos-s12-driver-2828: the driver on a Mac host (sealed files, launcher,
-    # compiler identity).
+    # The driver on a Mac host (sealed files, launcher, compiler identity).
     'crates/hirsel-core-ids/src/launch.rs': 'macos-s12-driver-2828',
     'crates/hirsel-intern/src/instructions.rs': 'macos-s12-driver-2828',
 }

@@ -77,7 +77,6 @@ class Suite:
 
 
 SUITES: tuple[Suite, ...] = (
-    # ---------------- ASan + LSan ----------------
     Suite(
         tool="asan",
         crate="hirsel-core-net",
@@ -280,7 +279,6 @@ SUITES: tuple[Suite, ...] = (
         tool="asan", crate="hirsel-cli-args", name="hirsel-cli-args::lib",
         package="hirsel-cli-args", target_args=("--lib",),
     ),
-    # ---------------- TSan ----------------
     Suite(
         tool="tsan",
         crate="hirsel-core-net",
@@ -421,7 +419,6 @@ SUITES: tuple[Suite, ...] = (
         needs_llvm_symlink=True,
         filters=("store::", "working_sets::", "code_store::"),
     ),
-    # ---------------- Miri (-Zmiri-strict-provenance) ----------------
     Suite(
         tool="miri",
         crate="hirsel-core-net",

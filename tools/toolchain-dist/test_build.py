@@ -31,7 +31,7 @@ def sha256(path):
 class BuildRecordTest(unittest.TestCase):
     def test_stamped_compiler_sees_release_version_before_each_command(self):
         # A cross bundle's commands run on the x86_64 builder: the AArch64
-        # compiler cannot execute on the build host (5471 Exec format error).
+        # compiler cannot execute on the build host (Exec format error).
         cases = [(signed_docs, cross) for signed_docs in (False, True) for cross in (False, True)]
         for signed_docs, cross in cases:
             with (self.subTest(signed_docs=signed_docs, cross=cross),

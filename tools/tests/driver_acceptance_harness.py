@@ -1,12 +1,8 @@
-"""G-161 Hirsel Drivers — Independent Verification acceptance harness helpers.
+"""Driver acceptance harness helpers.
 
-Honest Accounting:
-  This module provides reusable, deterministic verification scaffolding for
-  G-161 Executable Acceptance (Cases 1–8), Mandatory Removal Audits, and DRV-7
-  paired cost measurements. Synthetic unit tests in
-  `test_driver_acceptance_harness.py` validate this harness only and are NEVER
-  counted as product acceptance checks against Compiler's integrated driver
-  candidate (`0/8` product cases run until the candidate exists).
+Deterministic scaffolding for executable acceptance cases, removal audits and paired
+cost measurements. `test_driver_acceptance_harness.py` tests this harness only, not
+the driver itself.
 """
 
 from __future__ import annotations
@@ -23,10 +19,6 @@ import subprocess
 import tempfile
 from typing import Callable, Iterable, Mapping, Sequence
 
-
-# ---------------------------------------------------------------------------
-# Case 1: Stripped-core input tree, read-trace auditor, executable hasher
-# ---------------------------------------------------------------------------
 
 DEFAULT_CORE_ALLOWLIST: tuple[str, ...] = (
     "BUCK",
@@ -353,10 +345,6 @@ def compare_core_executable_hashes(
     )
 
 
-# ---------------------------------------------------------------------------
-# Mandatory Removal Audit Scanner (17 baseline special-case rules)
-# ---------------------------------------------------------------------------
-
 SCAN_SELF_SKIP: frozenset[str] = frozenset(
     {
         "tools/tests/driver_acceptance_harness.py",
@@ -577,10 +565,6 @@ def scan_driver_removals(
     }
 
 
-# ---------------------------------------------------------------------------
-# DRV-7: Paired Cost Harness (30 cold / 100 warm alternating pairs + 95% UCB)
-# ---------------------------------------------------------------------------
-
 COLD_MIN_PAIRS = 30
 WARM_MIN_PAIRS = 100
 DRV7_COLD_MEDIAN_CAP = 0.02
@@ -739,7 +723,7 @@ def evaluate_paired_run(
     resamples: int = 2000,
     seed: int = 0xD60007,
 ) -> PairedGateReport:
-    """Evaluate a paired run against DRV-7 budgets and structural completeness."""
+    """Evaluate a paired run against its cost budgets and structural completeness."""
     if run.mode not in ("cold", "warm"):
         raise ValueError(f"unsupported mode {run.mode!r}")
     min_pairs = COLD_MIN_PAIRS if run.mode == "cold" else WARM_MIN_PAIRS

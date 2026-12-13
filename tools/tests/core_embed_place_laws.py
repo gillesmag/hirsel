@@ -245,7 +245,6 @@ class EmbedRealPlaceLaws(unittest.TestCase):
         cls.secret_file = cls.dir / "api.secret"
         cls.secret_file.write_text("top-secret-token")
 
-        # 1. Build standalone executable of the real Hirsel place (with grants so Describe & WS can run).
         cls.standalone_store = cls.dir / "standalone_store"
         cls.standalone_data = cls.dir / "standalone_data"
         cls.standalone_cache = cls.dir / "standalone_cache"
@@ -299,7 +298,6 @@ class EmbedRealPlaceLaws(unittest.TestCase):
             check=True,
         )
 
-        # 2. Obtain REAL native-Describe manifest JSON via `hirsel sdk json`.
         manifest_run = subprocess.run(
             [str(cls.compiler), "sdk", "json", str(cls.standalone_exe)],
             capture_output=True,
@@ -314,7 +312,6 @@ class EmbedRealPlaceLaws(unittest.TestCase):
         cls.manifest = json.loads(manifest_run.stdout)["result"]
         cls.manifest_path.write_text(json.dumps(cls.manifest))
 
-        # 3. Compile `embed_place_host.c` and link real Hirsel place with embed-slot runtime!
         host_obj = cls.dir / "embed_place_host.o"
         subprocess.run(
             [
@@ -538,11 +535,9 @@ class EmbedRealPlaceLaws(unittest.TestCase):
         grants = self._default_grants("xdg-data:app", "xdg-cache:app")
         bases = f"data={data_b}\ncache={cache_b}\n"
 
-        # 1. Run sequence via Embed ABI
         out_embed = self._run_host("diff-embed", embed_store, grants, bases)
         kv_embed = parse_kv(out_embed)
 
-        # 2. Launch EXACT same compiled standalone place as WebSocket server
         port = alloc_free_port()
         proc = subprocess.Popen(
             [str(self.standalone_exe), str(port)],

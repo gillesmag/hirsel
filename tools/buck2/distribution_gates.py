@@ -79,7 +79,7 @@ def compute_kit_gate(out, call, Raw, host):
 
 
 # The wasm32 parity sweep's corpora: (target suffix, corpus, shards, data). std_laws and front_cases
-# shard per DECISIONS 2026-11-30 23:5xZ (16 and 8; 8 std shards ran 13-16 min on Kiln RE).
+# take 16 and 8 shards: 8 std shards ran 13-16 min on Kiln RE.
 WASM_PARITY_LIBRARIES = ["core/core/**", "core/std/**"]
 WASM_PARITY = (
     # data_decode's vector generator reads the config schemas and two program schemas.
@@ -446,7 +446,7 @@ def distribution_gates(out, call, Raw, reads, slots):
         out.append("\n" + call("hirsel_script_test", name="hirsel-prof-toolchain", script="tools/tests/prof_toolchain.py",
                                 host=True, needs_llvm=False, data=[],
                                 files_env={"HIRSEL_TOOLCHAIN_BUNDLE": "//:hirsel-toolchain"}))
-    # Plan Tier A: the shipped CLI publishes, adds, fetches and checks against the registry's
+    # The shipped CLI publishes, adds, fetches and checks against the registry's
     # local-boot release on loopback (tools/tests/pkg_e2e_local.py).
     out.append("\n" + call("hirsel_script_test", name="pkg-e2e-local", script="tools/tests/pkg_e2e_local.py", host=True,
                             data=[], needs_llvm=False,

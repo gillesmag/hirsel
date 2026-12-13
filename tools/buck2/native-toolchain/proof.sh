@@ -61,7 +61,7 @@ grep -Fq 'definitely lost: 32 bytes in 1 blocks' "$build/leak.err" || { cat "$bu
 grep -Eq 'ERROR SUMMARY: [1-9][0-9]* errors' "$build/leak.err" || fail "Valgrind did not count the planted leak as an error"
 cat "$build/leak.err"
 # Mach-O: link for aarch64-apple-darwin against every library stub the kit generates
-# with the same ld.lld (§4.2 of the macOS design; nothing runs, there is no Mac here).
+# with the same ld.lld (nothing runs, there is no Mac here).
 # A framework the program never reaches leaves no load command.
 cat > "$build/darwin.c" <<'C'
 void *malloc(unsigned long); void free(void *); long write(int, const void *, unsigned long); int fsync(int);

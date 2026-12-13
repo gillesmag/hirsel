@@ -1,12 +1,8 @@
 #!/usr/bin/env python3
-"""Isolated, deterministic, G-150-clean fixtures and harness helpers for G-160 App acceptance.
+"""Isolated, deterministic fixtures and harness helpers for App acceptance.
 
-IMPORTANT — Harness Self-Tests vs. Product Acceptance Checks:
-  This module provides reusable Verification building blocks and staged workspaces ready to
-  bind against Compiler's integrated `app.hirsel` candidate binary once available. Unit tests
-  in `test_app_acceptance_fixtures.py` are strictly **harness self-tests** validating these
-  helpers in isolation; they are NOT product acceptance checks and do NOT prove compiler,
-  runtime, deployment, or installation behavior on the `hirsel` binary.
+`test_app_acceptance_fixtures.py` tests these helpers in isolation; it does not check the
+compiler, runtime, deployment or installation behaviour of the `hirsel` binary.
 
 Provides:
   - Staged `app.hirsel` reference workspaces (`notes` mixed app with typed consumers, real
@@ -18,7 +14,7 @@ Provides:
     shared daemon that survives client attachment and exit).
   - Real CLI byte-piping, Linux PTY controlling-terminal ownership (`TIOCSCTTY`, foreground
     `tcgetpgrp`, and `CTRL-C`/`SIGINT` delivery), and movable installed-bundle helpers.
-  - Non-destructive legacy public author-input removal-sweep scanner for APP-9 cutover checks.
+  - Non-destructive scanner for removed public author inputs.
 """
 
 from __future__ import annotations
@@ -65,9 +61,6 @@ except ImportError:
         stage_notes_workspace,
         stage_render_workspace,
     )
-
-
-# ---- Isolated loopback frontend tool fixture (Case 6) ----
 
 
 @dataclass(frozen=True)
@@ -222,9 +215,6 @@ def ws_connect_and_read_text(host: str, port: int, path: str = "/ws") -> str:
         return rest[2 : 2 + length].decode("utf-8")
 
 
-# ---- Isolated loopback peer & independent daemon fixtures (Case 5) ----
-
-
 class IsolatedTcpPeer:
     """Private non-HTTP length-prefixed TCP peer with optional cyclic peer reference."""
 
@@ -289,9 +279,6 @@ def create_cyclic_peer_pair() -> tuple[IsolatedTcpPeer, IsolatedTcpPeer]:
     alpha.start()
     beta.start()
     return alpha, beta
-
-
-# ---- Real CLI byte-piping, PTY terminal, and movable bundle helpers (Cases 2 & 4) ----
 
 
 @dataclass(frozen=True)
@@ -510,8 +497,6 @@ def verify_movable_bundle(install_root: Path) -> tuple[bool, list[str]]:
 
     return not errors, errors
 
-
-# ---- APP-9 removal-sweep scanner (non-destructive inventory helper) ----
 
 LEGACY_AUTHOR_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("pkg_v1.Stack", re.compile(r"\bpkg_v1\.Stack\b")),

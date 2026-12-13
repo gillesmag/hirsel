@@ -74,7 +74,6 @@ class RecoveryFuzzTest(unittest.TestCase):
                 recovery_fuzz.expect_diagnostics(clean, maps, set(), "clean_control")
                 recovery_fuzz.check_export_rename_restore(args, work, maps)
 
-                # Now inject non-ASCII bytes and trigger a mismatch on warm epoch 0.
                 raw_probe = "pub fn main() -> Result[(), Exit] { Ok(()) } // café\n".encode("utf-8")
                 (work / "probe.hirsel").write_bytes(raw_probe)
                 (work / "force-mismatch").write_bytes(b"1")

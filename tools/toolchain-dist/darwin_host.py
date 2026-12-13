@@ -67,8 +67,6 @@ def require_host():
         raise SystemExit(f'--host {TARGET} runs on an Apple Silicon Mac')
 
 
-# --- Mach-O load commands -------------------------------------------------
-
 MH_MAGIC_64 = 0xfeedfacf
 MACHO_MAGICS = {b'\xcf\xfa\xed\xfe', b'\xce\xfa\xed\xfe', b'\xfe\xed\xfa\xcf', b'\xfe\xed\xfa\xce',
                 b'\xca\xfe\xba\xbe', b'\xbe\xba\xfe\xca'}
@@ -263,8 +261,6 @@ def shipped_machos(prefix):
     return [path.relative_to(prefix).as_posix() for path in sorted(prefix.rglob('*'))
             if path.is_file() and not path.is_symlink() and is_macho(path)]
 
-
-# --- Build ------------------------------------------------------------------
 
 def cargo_env(work, llvm):
     return {**os.environ, APPLE['deployment_env']: FLOOR,
@@ -556,8 +552,6 @@ def build(output, work, archives):
     shutil.rmtree(rustc_tmp, ignore_errors=True)
     return llvm
 
-
-# --- Check ------------------------------------------------------------------
 
 def check(prefix, sequence=None, accept=None, relocation=None):
     """Structure-check and signature-check every shipped Mach-O, then, given the

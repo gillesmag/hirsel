@@ -115,7 +115,7 @@ class BoatDispatchTest(unittest.TestCase):
         sys.path.insert(0, str(SCRIPT.resolve().parents[1] / "core/tools"))
         from perf_board_guest import cpu_identity
 
-        # Two Boat default-type guests from lane 5120 (2026-11-30): both say "AMD EPYC" 26/68.
+        # Two Boat default-type guests: both say "AMD EPYC" 26/68.
         # The 9700X has a 32 MiB L3 and a 3.8 GHz base clock; the other node has 96 MiB at 4.3 GHz.
         booked = {"model_name": "AMD EPYC", "vendor_id": "AuthenticAMD", "family": 26, "model": 68,
                   "l3": "32768K", "tsc_mhz": 3800}
@@ -262,8 +262,8 @@ class BoatDispatchTest(unittest.TestCase):
             (credentials / "id_ed25519").write_text("fake credential\n")
             with self.assertRaisesRegex(ValueError, "local-only input in bundle"):
                 stage(cache, dispatcher["Input"](credentials, False))
-            # Dispatch a3817d9a (#1621): the compile kit's pinned windows-sys
-            # archive has a Win32 `Credentials` module directory. Secret names
+            # The compile kit's pinned windows-sys archive has a Win32
+            # `Credentials` module directory. Secret names
             # are the exact Unix conventions; extensions match in any case.
             kit = root / "kit"
             module = kit / "vendor/windows-sys-0.61.2/src/Windows/Win32/Security/Credentials"

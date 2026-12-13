@@ -513,7 +513,6 @@ def run_golden_path(hirsel, work, hub_calls_only=False):
         'deploy.arguments.sidecar=["--tag","sidecar-stack"]',
     ]
 
-    # 2. Offline deploy lowering & plan check (zero host required).
     plan_out = work / "offline-plan.json"
     offline = run_json(
         hirsel,
@@ -549,7 +548,6 @@ def run_golden_path(hirsel, work, hub_calls_only=False):
     assert roots_by_name["hub"]["create"]["places"][0]["param"] == "items"
     assert roots_by_name["hub"]["create"]["places"][0]["code"]["pinned"] == item_v1
 
-    # 3. Initialize host seal, boot ephemeral launcher, and pair with `hirsel login STATE --local`.
     recovery_pub, _ = run_cli(hirsel, env, "secret", "recovery-public", binary_stdin=os.urandom(32))
     run_cli(hirsel, env, "secret", "init", "--state", state, "--recovery-recipient", recovery_pub.strip())
 
@@ -562,7 +560,6 @@ def run_golden_path(hirsel, work, hub_calls_only=False):
         contexts_file = config_home / "hirsel/contexts.json"
         assert contexts_file.is_file(), "hirsel login --local did not persist contexts.json"
 
-        # 4. Sealed secret lifecycle via real CLI using the logged-in context.
         missing = run_json(hirsel, env, "secret", "status", "--manifest", manifest_v1, "--json", expected_code=1)
         assert missing["exit"] == 1 and missing["result"]["summary"]["missing"] == 1, missing
 
@@ -646,7 +643,6 @@ def run_golden_path(hirsel, work, hub_calls_only=False):
         assert item["recipe"] == item_v1, item
         child_module = state / "objects/modules" / item["assembly"]
 
-        # 6. Live HTTP + WebSocket on Dedicated Hub, Packed Root (`sidecar`), and Packed Class Child.
         if not hub_calls_only:
             info_v1 = http_json(f"http://{hub_addr}/info")
             assert info_v1 == {
@@ -803,7 +799,6 @@ def run_golden_path(hirsel, work, hub_calls_only=False):
         mark(f"class child served Packed by pack host {sorted(holders)} at activation 1")
         mark("verified v1 live HTTP/WS on hub + sidecar + packed child")
 
-        # 7. Restart launcher on the same state dir and assert Store + Seed survival.
         launcher_stack.close()
         launcher_stack = stack.enter_context(ExitStack())
         launcher_stack.enter_context(running_launcher(hirsel, state, env, log_path))
@@ -832,7 +827,6 @@ def run_golden_path(hirsel, work, hub_calls_only=False):
         ) == {"tag": "Some", "value": "packed-v1-val"}
         mark("verified restart Store + Seed survival")
 
-        # 8. Deploy v2 update via real CLI (`--approve held --wait`) and verify v2 behavior + v1 Store survival.
         deployed_v2 = run_json(
             hirsel,
             env,
@@ -969,7 +963,6 @@ def run_golden_path(hirsel, work, hub_calls_only=False):
         assert ws_query(hirsel, env, sidecar_module, sidecar_url, "main/total") == 15
         mark("verified both rolled back releases and retained v1/v2 data")
 
-        # 9. Clean retirement via real CLI (`host retire` + `op decide --approve @PLAN`).
         retire_group(hirsel, env, work, "hub")
         retire_group(hirsel, env, work, "sidecar")
 

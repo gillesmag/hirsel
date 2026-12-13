@@ -159,8 +159,8 @@ class Capped(unittest.TestCase):
 
     def test_a_caller_pinned_outside_the_user_cpuset_keeps_its_cpus(self):
         # A measurement unit holds reserved CPUs the user manager's cpuset excludes; a
-        # user scope would reset the command's affinity to the user CPUs (5156: Store R1
-        # counted cpu_core events only while it happened to stay on a P-core).
+        # user scope would reset the command's affinity to the user CPUs, so counters
+        # would count cpu_core events only while it happened to stay on a P-core.
         cpu = min(os.sched_getaffinity(0))
         user = Path(self.directory.name) / 'cgroup/user.slice'
         user.mkdir(parents=True)
@@ -179,8 +179,8 @@ class Capped(unittest.TestCase):
         self.assertFalse(self.calls.exists())
 
     def test_a_pinned_caller_in_a_delegated_unit_gets_a_cgroup_cap_on_its_cpus(self):
-        # 5162: the perf guest's goose harness died under the fallback's RLIMIT_DATA,
-        # which counts the writable data-stack space Goose only reserves. A delegated
+        # The fallback's RLIMIT_DATA counts the writable data-stack space Goose only
+        # reserves, which kills the perf guest's goose harness. A delegated
         # unit lets capped cap the command in a child cgroup, which the kernel keeps on
         # the unit's cpuset.
         cpu = min(os.sched_getaffinity(0))
@@ -360,7 +360,7 @@ with slot(Path(sys.argv[2]), 1, ['crashed']):
 
     def test_a_nested_run_uses_its_holders_slot_and_width_instead_of_waiting(self):
         # A capped command that itself calls capped must not queue for the
-        # one slot its own ancestor holds (lanes 6006 and 6020 waited forever).
+        # one slot its own ancestor holds, or it waits forever.
         inner = f'HIRSEL_JOBS=8 {CAPPED} sh -c \'printf %s "$HIRSEL_JOBS"\''
         with subprocess.Popen([str(CAPPED), 'sh', '-c', inner], env=self.env | {'HIRSEL_CAPPED_SLOTS': '1'},
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,

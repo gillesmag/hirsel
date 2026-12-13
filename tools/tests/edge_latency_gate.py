@@ -22,7 +22,7 @@ Modes:
 Timed modes require the pinned `--nginx` peer and `--backend llvm`. Use `--nginx-help`
 for the source pins and build command. Use `--json-out` to retain samples and failures.
 
-The `--protocol h3` arm exercises live `runner.serve_edge_h3` (1189b64c) on the same
+The `--protocol h3` arm exercises live `runner.serve_edge_h3` on the same
 IP:port as `runner.serve_edge_https` over UDP with `Alt-Svc: h3=":<port>"`.
 """
 

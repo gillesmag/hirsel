@@ -1,4 +1,4 @@
-"""How a rebase merges the files many lanes edit at once instead of stopping:
+"""How a rebase merges the files many changes edit at once instead of stopping:
 two changes that each add to one of them conflict without disagreeing.
 
 Git runs this as the `hirsel` merge driver for the paths .gitattributes names

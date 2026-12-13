@@ -1,4 +1,4 @@
-"""Law 8c (9431 CP): release_is_recorded_only_over_a_complete_closure.
+"""Law release_is_recorded_only_over_a_complete_closure.
 
 On an enrolled Fleet bucket host, denying PUT under `fleet/code/` causes a packed deploy
 (both initial and upgrade), a source deploy (`--source`), and a stack with a pinned class to fail

@@ -84,7 +84,6 @@ class WorkflowPolicyTests(unittest.TestCase):
             self.assertTrue(any('canary:1' in i for i in issues), issues)
             self.assertTrue(any('canary:2' in i for i in issues), issues)
 
-            # Now pin all of them and verify clean pass.
             (root / 'tools/toolchain-dist/linux-release-setup.sh').write_text(
                 'curl --proto "=https" --tlsv1.2 -fsSL -o /tmp/rustup-init https://static.rust-lang.org/rustup/archive/1.29.3/x86_64-unknown-linux-gnu/rustup-init\n'
             )

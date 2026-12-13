@@ -1,4 +1,4 @@
-"""FLT-4 deploy delivery across processes, through the host's own link helper (FLT-10 slice 3).
+"""FLT-4 deploy delivery across processes, through the host's own link helper (FLT-10).
 
 bug: Fleet placement records a Place on the controller and no host ever starts it,
 because nothing carries the signed Assignment from the controller process to the host process;

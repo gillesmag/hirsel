@@ -11,8 +11,8 @@ SPLIT_REPORT = 'split-slow-local-targets-5242/REPORT.md'
 S1_REPORT = 'm1b2/30248/REPORT.md'
 
 # One current shard already exceeds the ceiling, so regenerating its full backend
-# as a single action would exceed it too. The full former Store S1 target reached
-# the 89-minute stop documented in 6276/REPORT.md.
+# as a single action would exceed it too. The unsplit Store S1 target reached
+# the 89-minute stop.
 STORE_SHARD_SECONDS = {
     ('llvm', '1/16'): 462.0,
     ('llvm', '2/16'): 564.7,
@@ -22,7 +22,7 @@ STORE_SHARD_SECONDS = {
 STORE_BACKEND_FLOOR = {'cranelift': (5400, 'm1b2/run-store-cranelift-compile-stall-30076.md'),
                        'llvm': (462.0, S1_REPORT), 'llvm-release': (1539.9, S1_REPORT)}
 
-# 5242 measured these host actions after splitting the old Runner aggregates.
+# Measured after splitting the Runner aggregates.
 # Each except persistent calls selects one named law on one backend. The
 # persistent-call partition keeps the evaluator and placement checks for two laws.
 RUNNER_SECONDS = {

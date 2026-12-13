@@ -56,8 +56,6 @@ FULL_TESTS = 'tools/toolchain-dist/full-tests'
 LABEL_FILTER = re.compile(r'attrfilter\(\s*labels\s*,\s*["\']([^"\']+)["\']')
 
 
-# ---- a YAML subset: block mappings and sequences, plain/quoted/block scalars, flow lists ----
-
 def _lines(text):
     out = []
     for raw in text.splitlines():
@@ -167,8 +165,6 @@ def parse_yaml(text):
     parser = _Yaml(text)
     return parser.node(0) or {}
 
-
-# ---- GitHub expression evaluation: True, False, a string, or None for unknown ----
 
 _TOKEN = re.compile(r"\s*(\$\{\{|\}\}|&&|\|\||==|!=|!|\(|\)|,|'(?:[^']|'')*'|[A-Za-z_][\w.\-*\[\]]*|-?\d+(?:\.\d+)?)")
 
@@ -291,8 +287,6 @@ def _context(event, inputs):
     return context
 
 
-# ---- workflow walking ----
-
 def triggers(workflow):
     on = workflow.get('on', workflow.get(True))
     if isinstance(on, str):
@@ -405,8 +399,6 @@ def invocations(run):
             else:
                 yield [], False, False
 
-
-# ---- the census ----
 
 def universe_query(root):
     text = (root / FULL_TESTS).read_text()

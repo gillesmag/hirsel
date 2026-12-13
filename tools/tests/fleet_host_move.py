@@ -1,4 +1,4 @@
-"""FLT-10 s5. A drain moves an acknowledged cell between two installed hosts."""
+"""FLT-10. A drain moves an acknowledged cell between two installed hosts."""
 import argparse
 from contextlib import ExitStack
 from dataclasses import dataclass

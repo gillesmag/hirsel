@@ -11,7 +11,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from deploy_e2e_golden_path import wait_dev_listening  # noqa: E402
 
-# The lines `hirsel dev` printed in the 5464 run whose first release failed (PACK-7).
+# The lines `hirsel dev` prints when its first release fails (PACK-7).
 FAILED_FIRST_BUILD = (
     "hirsel dev desired plan d5c45fd9\n"
     "hirsel dev: Building the first release...\n"

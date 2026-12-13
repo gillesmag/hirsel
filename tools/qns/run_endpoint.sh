@@ -1,6 +1,6 @@
 #!/bin/bash
-# QUIC Interop Runner (qns) server entrypoint for Hirsel Edge Front HTTP/3 (runner.serve_edge_h3,
-# 1189b64c) and QUIC HTTP/0.9 (`hq-interop`).
+# QUIC Interop Runner (qns) server entrypoint for Hirsel Edge Front HTTP/3 (runner.serve_edge_h3)
+# and QUIC HTTP/0.9 (`hq-interop`).
 # Per the qns specification, unsupported test cases MUST exit with status 127.
 set -e
 

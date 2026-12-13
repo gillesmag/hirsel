@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Staged G-150-clean reference workspaces and mutations for G-160 App acceptance.
+"""Staged reference workspaces and mutations for App acceptance.
 
 Provides typed consumer members, a real `Place` member (`services/sync`), real
 `Program.grants`, and `tools/indexer_v2` (for `private_tool_change`) aligned with
@@ -438,7 +438,7 @@ pub fn main(fonts: Dir, out: Stdout) -> Result[(), Exit] waits {
 
 
 def stage_notes_workspace(root: Path, *, variant: str = "baseline") -> Path:
-    """Create a G-150-clean `notes` workspace layout with typed consumers, Place, and grants.
+    """Create a `notes` workspace layout with typed consumers, Place, and grants.
 
     Stages `desktop` (Dir + Exec + Env + Stdout), `tools/importer` (Args + Env + Stdout),
     `tools/indexer` and `tools/indexer_v2` (helper CLIs for `private_tool_change`), and
@@ -483,7 +483,7 @@ def stage_notes_workspace(root: Path, *, variant: str = "baseline") -> Path:
 
 
 def stage_render_workspace(root: Path) -> Path:
-    """Create a G-150-clean local-only `render` workspace (ReadOnlyDir + Stdout, no Net)."""
+    """Create a local-only `render` workspace (ReadOnlyDir + Stdout, no Net)."""
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
     (root / "app.hirsel").write_text(RENDER_APP_HIRSEL, encoding="utf-8")

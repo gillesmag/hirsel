@@ -39,7 +39,7 @@ static uint8_t entry(HirselCoreContext *ctx, const HirselCoreProcessConfig *cfg,
 
 int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "probe") == 0) {
-        /* The same syscall/resolve flags as 907's host qualification probe. */
+        /* The same syscall/resolve flags as the host qualification probe. */
         struct probe_open_how how = {.flags = O_PATH | O_DIRECTORY | O_CLOEXEC,
                               .resolve = PROBE_BENEATH | PROBE_NO_MAGICLINKS};
         long fd = syscall(ARM_OPENAT2, AT_FDCWD, ".", &how, sizeof how);

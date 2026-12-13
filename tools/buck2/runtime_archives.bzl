@@ -208,7 +208,7 @@ _darwin_sync_ban = rule(
     },
 )
 
-# The Darwin import law (macOS S7): each Darwin runtime archive, linked from its
+# The Darwin import law: each Darwin runtime archive, linked from its
 # `_hirsel*` roots with -dead_strip against the link kit's stubs, imports only
 # names on Hirsel's Darwin allowlists. It runs on Linux with the kit's Mach-O
 # ld.lld, so a Darwin import is checked before any Mac links one.

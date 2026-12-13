@@ -184,7 +184,7 @@ class Notices(unittest.TestCase):
             self.generate()
 
     def test_declared_helper_without_exactly_one_class_refuses_before_any_build(self):
-        # Release run 46690824715 built for 98 minutes before an unclassified libexec file stopped it.
+        # Bug: a release built for 98 minutes before an unclassified libexec file stopped it.
         product = dict(helpers={'host': dict(embedded=True), 'tool': {}, 'store_retain': {}},
                        host_payload={'serving-pack': ['libexec/hirsel/pack_host']})
         files = {'libexec/hirsel/tool': {}, 'libexec/hirsel/store_retain': {},
@@ -478,11 +478,11 @@ class GlibcBaseline(unittest.TestCase):
                 self.build.check_glibc(prefix, target=target)
 
     def test_weak_reference_only_in_symtab_passes(self):
-        # Red before 2760: the gate read .symtab and refused the v0.2.0-pre BOLT binary.
+        # Bug: the gate read .symtab and refused the v0.2.0-pre BOLT binary.
         self.check('weak-symtab')
 
     def test_unversioned_weak_import_passes(self):
-        # Red before 5138: the aarch64 release compiler carries this import and was refused.
+        # Bug: the aarch64 release compiler carries this import and was refused.
         self.check('weak-dynsym')
 
     def test_glibc_compatible_x86_linker_is_refused_in_an_arm_bundle(self):

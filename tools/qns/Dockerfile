@@ -1,6 +1,6 @@
 # Hirsel QUIC + HTTP/3 server image for the QUIC Interop Runner (E-qns).
 # tools/tests/qns_gate.py stages this file with:
-#   - endpoint-h3: live runner.serve_edge_h3 (1189b64c) serving the `http3` case
+#   - endpoint-h3: live runner.serve_edge_h3 serving the `http3` case
 #   - endpoint-hq: QUIC HTTP/0.9 (`hq-interop`) server for handshake/transfer/multiplexing/retry
 #   - run_endpoint.sh: qns contract dispatcher
 FROM martenseemann/quic-network-simulator-endpoint@sha256:78d81987a522d543e0781f89c46954a6427588f891b52456f744391ac2b9909b AS http3

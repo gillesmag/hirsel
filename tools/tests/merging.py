@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The merge driver keeps both lanes' additions and either side's removals."""
+"""The merge driver keeps both sides' additions and either side's removals."""
 from pathlib import Path
 import sys
 import unittest

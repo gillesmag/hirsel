@@ -1,11 +1,8 @@
 #!/usr/bin/env python3
-"""Harness self-tests for G-160 Verification reference fixtures and helpers.
+"""Self-tests for the App acceptance fixtures and helpers.
 
-NOTE — Honest Accounting:
-  Every test in this file is a **synthetic harness self-test** verifying the Python
-  fixtures, PTY helper, loopback peers/frontend, movable-bundle helper, and APP-9
-  removal-sweep scanner in isolation. These tests are NEVER counted as product
-  acceptance checks against Compiler's `hirsel` candidate binary.
+These test the Python fixtures, PTY helper, loopback peers and frontend, movable-bundle
+helper and removal-sweep scanner in isolation, not the `hirsel` binary.
 """
 
 from __future__ import annotations
@@ -189,7 +186,6 @@ class AppAcceptanceFixturesTests(unittest.TestCase):
         self.assertIn(b"tty=True,True fg==pg:True", pty_res.output)
         self.assertEqual(pty_res.foreground_pgrp, pty_res.child_pgid)
 
-        # Verify real signal delivery through the PTY master (CTRL-C -> SIGINT caught).
         sigint_catch_probe = (
             "import os, signal, sys, time\n"
             "caught = []\n"
@@ -212,7 +208,6 @@ class AppAcceptanceFixturesTests(unittest.TestCase):
         self.assertEqual(caught_res.foreground_pgrp, caught_res.child_pgid)
         self.assertIn(f"CAUGHT:[{int(signal.SIGINT)}]".encode(), caught_res.output)
 
-        # Verify default SIGINT termination via PTY master CTRL-C.
         sigint_default_probe = (
             "import signal, time\n"
             "signal.signal(signal.SIGINT, signal.SIG_DFL)\n"
@@ -241,7 +236,6 @@ class AppAcceptanceFixturesTests(unittest.TestCase):
             ok, errors = fx.verify_movable_bundle(moved)
             self.assertTrue(ok, errors)
 
-            # Execute the relocated private helper from the new location.
             res = fx.run_cli_bytes([str(moved / "bin/indexer-helper"), "ok"])
             self.assertEqual(res.returncode, 0)
             self.assertEqual(res.stdout.strip(), b"helper-ok:ok")

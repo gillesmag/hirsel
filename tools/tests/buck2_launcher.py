@@ -222,9 +222,9 @@ class LauncherFixture(unittest.TestCase):
 class LeafBudget(LauncherFixture):
     def test_a_leaf_past_its_budget_exits_124_with_its_descendants_killed(self):
         # The rule declares HIRSEL_TEST_TIMEOUT_S; without the launcher hook a hung leaf holds its
-        # Buck command until the daemon dies (5361, //:core-store-no-sync).
+        # Buck command until the daemon dies.
         # Each descendant publishes its pid from a parent that has already forked it, then leaves the
-        # capture pipe. The launcher's preamble can outlast the 1 s budget (cff94a61), so one
+        # capture pipe. The launcher's preamble can outlast the 1 s budget, so one
         # descendant is forked before the launcher starts: the supervisor inherits it with the pid.
         descendant = ('import os, signal\n'
                       'def descendant():\n'
@@ -709,8 +709,8 @@ class LauncherSelection(LauncherFixture):
 
     def test_scratch_lives_outside_the_project_and_survives_concurrent_links(self):
         # Buck2 stops at a non-UTF-8 name in the project tree; native tests make one. Under
-        # `prepare.py --local` pool-labelled launchers share the checkout too (run 47501757532:
-        # `ln` failed with "File exists" in //:core-observe-model-store-2).
+        # `prepare.py --local` pool-labelled launchers share the checkout too, so concurrent
+        # `ln` calls must tolerate "File exists".
         for pool, parent in ((False, self.root / 'host-tmp'), (True, Path('/dev/shm'))):
             with self.subTest(pool=pool):
                 env = self.env | ({'HIRSEL_TEST_POOL': '1', 'HIRSEL_TEST_CPUS': '1'} if pool

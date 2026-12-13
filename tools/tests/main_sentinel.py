@@ -526,7 +526,7 @@ class Cycle(unittest.TestCase):
         self.assertEqual((self.posted, self.alerts()), ([(sha, 'success')], []))
 
     def test_a_hung_leaf_is_a_timeout_red_and_its_run_still_decides(self):
-        # 5361: //:core-store-no-sync hung, so its chunk never ended and its known red never let
+        # Bug: a hung leaf's chunk never ended and its known red never let
         # ci/sentinel post. Past its budget it must be killed with its descendants and count as red.
         known = self.commit('a known red hangs', **{'test-outcomes.json': json.dumps({'root//:qual-test-03': 'hang'})})
         self.tick()
@@ -566,7 +566,7 @@ class Cycle(unittest.TestCase):
         self.assertFalse(entry.should_run_tests(state, red2))
 
     def test_a_remote_chunk_that_cannot_start_times_out_or_returns_no_receipt_is_never_green(self):
-        # 5378: the chunks run on a remote runner. A chunk lost there must name why and leave the
+        # The chunks run on a remote runner. A chunk lost there must name why and leave the
         # run incomplete, or red when another chunk holds a new red; it must never let it go green.
         self.tick()
         accepted = self.run_tests()['tests']['sha']

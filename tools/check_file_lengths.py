@@ -153,7 +153,7 @@ def check_transition(root, before, after, paths, moved=None):
         new_cap = new_entry.get('lines', baseline)
         limit = min(old_cap, new_cap, max(baseline, prior))
         # A file with no cap gains its first one in the same commit that takes
-        # it past the default limit, so a lane that crosses the limit states
+        # it past the default limit, so a change that crosses the limit states
         # why there. An existing cap is only raised from above the baseline.
         first_cap = path not in old
         explicit_raise = (new_cap > old_cap
@@ -272,7 +272,7 @@ def main(root):
             parser.error(f'LINES must exceed the length of {prior:,} in HEAD')
         # A raise can set a stale cap to the same or a lower number. Record a
         # fresh revision so an ordinary cap update cannot authorize growth.
-        # A file without a cap records its first cap here, so a lane that takes
+        # A file without a cap records its first cap here, so a change that takes
         # it past the default limit states why in the same commit.
         entries[path] = {'lines': lines, 'reason': args.reason.strip(),
                          'raise_revision': entries.get(path, {}).get('raise_revision', 0) + 1}
