@@ -250,6 +250,9 @@ pub struct InstanceSet {
     target_inputs: bool,
     pub(crate) foreign: BTreeSet<Identity>,
     pub(crate) foreign_addresses: BTreeMap<Identity, ContentHash>,
+    /// Each reached contained module's import table, by module identity (FFI-16).
+    pub(crate) contained_imports:
+        BTreeMap<String, hirsel_core_ir::release_recipe::ContainedImports>,
 }
 /// Which store an instance's object and record live in.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

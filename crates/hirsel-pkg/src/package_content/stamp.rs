@@ -33,7 +33,10 @@ impl Content {
                             part(&archive_digest(&row.bytes))?;
                         }
                     }
-                    ForeignCode::Wasm { module: row, imports } => {
+                    ForeignCode::Wasm {
+                        module: row,
+                        imports,
+                    } => {
                         part(&[1])?;
                         part(&row.pin.0)?;
                         part(&(row.bytes.len() as u64).to_le_bytes())?;

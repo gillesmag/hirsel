@@ -476,6 +476,12 @@ impl CheckProduct {
                     && damaged.is_empty()
                     && prior.constants() == constants
                     && !changed.contains(&true)
+                    // A contained module's import table needs its targets'
+                    // bodies, which a held record does not keep (FFI-16).
+                    && !prior.foreign().any(|function| {
+                        self.foreign_capture(function)
+                            .is_ok_and(|(_, capture)| capture.imports().is_some_and(|m| !m.is_empty()))
+                    })
             });
             if let (true, Some(held)) = (hit, &prior) {
                 let (bodies, declarations) = held.counts();
@@ -486,7 +492,7 @@ impl CheckProduct {
                 materialized
                     .foreign
                     .extend(held.foreign().cloned().map(Identity::plain));
-                self.bind_foreign_addresses(&mut materialized)?;
+                self.bind_foreign_addresses(&mut materialized, &[])?;
                 return Ok(Reachable {
                     bodies,
                     declarations,
@@ -896,12 +902,12 @@ impl CheckProduct {
             instance_path: materialized.keys.len() as u64,
             ..Default::default()
         };
-        if instances.is_ok()
+        if let Ok(reached) = &instances
             && diagnostics.is_empty()
             && incomplete.is_empty()
             && resources.is_empty()
         {
-            self.bind_foreign_addresses(&mut materialized)?;
+            self.bind_foreign_addresses(&mut materialized, reached)?;
         }
         let rank = |rule: &str| match rule {
             "instances" => 2,

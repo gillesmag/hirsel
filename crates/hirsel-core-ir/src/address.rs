@@ -6,7 +6,7 @@ use crate::normal::{
     uleb,
     wire::{Read, Wire, invalid},
 };
-use crate::release_recipe::{ForeignFunction, text};
+use crate::release_recipe::{ContainedImports, ForeignFunction, text};
 use hirsel_core_ids::ContentHash;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -183,16 +183,25 @@ pub fn foreign_address(
 }
 
 /// FFI-16: a contained function's address names the module's pin `m` where a
-/// native one names its archive-set digest, under its own domain.
-pub fn contained_address(function: &ForeignFunction, prefix: &str, pin: [u8; 32]) -> ContentHash {
-    foreign_code("hirsel.code-contained.v1", function, prefix, &pin)
+/// native one names its archive-set digest, then its import table's hash `b`,
+/// under its own domain.
+pub fn contained_address(
+    function: &ForeignFunction,
+    prefix: &str,
+    pin: [u8; 32],
+    imports: &ContainedImports,
+) -> ContentHash {
+    let mut code = [0; 64];
+    code[..32].copy_from_slice(&pin);
+    code[32..].copy_from_slice(&imports.digest().0);
+    foreign_code("hirsel.code-contained.v2", function, prefix, &code)
 }
 
 fn foreign_code(
     domain: &str,
     function: &ForeignFunction,
     prefix: &str,
-    code: &[u8; 32],
+    code: &[u8],
 ) -> ContentHash {
     let mut bytes = crate::normal::encode_identity(&function.identity);
     text(&mut bytes, &function.header);

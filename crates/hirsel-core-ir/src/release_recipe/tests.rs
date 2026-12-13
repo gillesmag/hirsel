@@ -1,6 +1,7 @@
 use super::*;
 use crate::decode::{DecodeBudget, DecodeLimit, DecodeLimits};
 use hirsel_core_ids::DefPath;
+use hirsel_core_layout::abi_layout::contained_v3;
 
 #[test]
 fn release_recipe_canonical_frame() {
@@ -232,12 +233,32 @@ fn release_recipe_canonical_frame() {
         Err(DecodeError::Unsupported("Serve variant"))
     );
 
-    // FFI-16: a contained leaf holds its module row in place of the thread byte and table.
+    // FFI-16: a contained leaf holds its module row and import table in place
+    // of the thread byte and archive table.
     let mut contained = recipe.clone();
-    contained.foreign_modules[0].code = ForeignCode::Wasm(ObjectRef {
-        hash: ContentHash([7; 32]),
-        len: 11,
-    });
+    let target = member("lib@1/host/tick", 9);
+    contained.foreign_modules[0].code = ForeignCode::Wasm {
+        module: ObjectRef {
+            hash: ContentHash([7; 32]),
+            len: 11,
+        },
+        imports: ContainedImports {
+            rows: vec![ContainedImport {
+                namespace: "host".into(),
+                field: "tick".into(),
+                params: vec![contained_v3::Lane::I32, contained_v3::Lane::F64],
+                result: Some(contained_v3::Lane::I64),
+                target: target.clone(),
+            }],
+        },
+    };
+    // Version 1, ABI 3, meter 1, unit state, one row: "host", "tick", lanes
+    // (i32, f64) -> i64, then the target's binding.
+    let mut rows = vec![
+        1, 3, 1, 0, 1, 4, b'h', b'o', b's', b't', 4, b't', b'i', b'c', b'k',
+    ];
+    rows.extend_from_slice(&[2, 1, 6, 3]);
+    target.encode(&mut rows);
     let table = b"hfl_\0\x01\x01\x06target";
     let at = bytes.windows(table.len()).position(|w| w == table).unwrap() + 4;
     let mut wasm = bytes.clone();
@@ -246,6 +267,8 @@ fn release_recipe_canonical_frame() {
     let system_at = at + 10 + 33;
     wasm.splice(system_at..system_at + 8, []);
     wasm.splice(at..at + 10, [1]);
+    let after = at + 1 + 33;
+    wasm.splice(after..after, rows);
     assert_eq!(contained.encode(), wasm);
     assert_eq!(decode(&wasm), Ok(contained));
     wasm[at] = 2;

@@ -180,6 +180,59 @@ pub mod contained_v3 {
     pub const LANE_F32: u8 = 5;
     pub const LANE_F64: u8 = 6;
 
+    /// A scalar lane of a contained import (FFI-12), by its row tag. The
+    /// Hirsel declaration fixes the signedness that Wasm's core type omits.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+    #[repr(u8)]
+    pub enum Lane {
+        I32 = LANE_I32,
+        U32 = LANE_U32,
+        I64 = LANE_I64,
+        U64 = LANE_U64,
+        F32 = LANE_F32,
+        F64 = LANE_F64,
+    }
+
+    impl Lane {
+        pub const fn from_tag(tag: u8) -> Option<Self> {
+            Some(match tag {
+                LANE_I32 => Self::I32,
+                LANE_U32 => Self::U32,
+                LANE_I64 => Self::I64,
+                LANE_U64 => Self::U64,
+                LANE_F32 => Self::F32,
+                LANE_F64 => Self::F64,
+                _ => return None,
+            })
+        }
+
+        pub const fn tag(self) -> u8 {
+            self as u8
+        }
+
+        /// The Hirsel scalar the lane carries.
+        pub const fn name(self) -> &'static str {
+            match self {
+                Self::I32 => "i32",
+                Self::U32 => "u32",
+                Self::I64 => "i64",
+                Self::U64 => "u64",
+                Self::F32 => "f32",
+                Self::F64 => "f64",
+            }
+        }
+
+        /// The Wasm core type that carries the lane.
+        pub const fn core(self) -> &'static str {
+            match self {
+                Self::I32 | Self::U32 => "i32",
+                Self::I64 | Self::U64 => "i64",
+                Self::F32 => "f32",
+                Self::F64 => "f64",
+            }
+        }
+    }
+
     pub const OK: u8 = 0;
     pub const RECORDED_CAUSE: u8 = 1;
     pub const TYPED_BOUNDARY_STOP: u8 = 2;

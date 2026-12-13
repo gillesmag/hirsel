@@ -1,4 +1,7 @@
 //! Foreign declarations (FFI-2, FFI-4 to FFI-7), before body checking or archive admission.
+mod callback;
+pub use callback::CallbackLanes;
+
 use crate::decls::is_core_prelude;
 use crate::{
     DeclBody, DeclId, Def, ERROR, FnDecl, H_RAW_HANDLE, Mode, ParamDecl, Program, Repr, Role, Rows,

@@ -312,7 +312,6 @@ impl Content {
         Ok(ContentInventory(self))
     }
 
-
     /// Decodes `C` as the running toolchain reads it, admitting a toolchain package's own
     /// bare name when `toolchain` is set: the toolchain's installed archives and
     /// `hirsel pack` of a toolchain package's manifest, which section 2 lets carry a
@@ -695,7 +694,10 @@ impl ContentInventory<'_> {
                         out.frame(&row.bytes);
                     }
                 }
-                ForeignCode::Wasm { module: row, imports } => {
+                ForeignCode::Wasm {
+                    module: row,
+                    imports,
+                } => {
                     out.number(1);
                     out.text(&row.path);
                     out.raw(&row.pin.0);

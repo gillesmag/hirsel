@@ -27,7 +27,7 @@ mod element;
 mod fn_flags;
 pub(crate) use fn_flags::*;
 mod foreign;
-pub use foreign::{AbiParameter, AbiResult, AbiSignature};
+pub use foreign::{AbiParameter, AbiResult, AbiSignature, CallbackLanes};
 mod identity;
 mod layer;
 pub use layer::Declared;

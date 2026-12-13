@@ -109,14 +109,18 @@ pub struct ForeignLeaf {
     pub functions: Vec<ForeignFunction>,
 }
 
-/// FFI-16: a native module's thread declaration and archive table, or a contained module's one row.
+/// FFI-16: a native module's thread declaration and archive table, or a
+/// contained module's pinned bytes and its import table in guest order.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ForeignCode {
     Native {
         thread: ForeignThread,
         targets: Vec<ForeignTarget>,
     },
-    Wasm(ObjectRef),
+    Wasm {
+        module: ObjectRef,
+        imports: ContainedImports,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -170,12 +174,12 @@ pub struct MemberBinding {
 }
 
 impl MemberBinding {
-    fn encode(&self, bytes: &mut Vec<u8>) {
+    pub(crate) fn encode(&self, bytes: &mut Vec<u8>) {
         bytes.extend_from_slice(&encode_identity(&self.identity));
         bytes.extend_from_slice(&self.address.0);
     }
 
-    fn decode(input: &mut Read<'_, '_>) -> DecodeResult<Self> {
+    pub(crate) fn decode(input: &mut Read<'_, '_>) -> DecodeResult<Self> {
         Ok(Self {
             identity: Wire::read(input)?,
             address: Wire::read(input)?,
@@ -397,7 +401,7 @@ impl ForeignLeaf {
     pub fn thread(&self) -> ForeignThread {
         match self.code {
             ForeignCode::Native { thread, .. } => thread,
-            ForeignCode::Wasm(_) => ForeignThread::Any,
+            ForeignCode::Wasm { .. } => ForeignThread::Any,
         }
     }
 
@@ -405,7 +409,7 @@ impl ForeignLeaf {
     pub fn targets(&self) -> &[ForeignTarget] {
         match &self.code {
             ForeignCode::Native { targets, .. } => targets,
-            ForeignCode::Wasm(_) => &[],
+            ForeignCode::Wasm { .. } => &[],
         }
     }
 
@@ -413,7 +417,15 @@ impl ForeignLeaf {
     pub fn wasm(&self) -> Option<ObjectRef> {
         match self.code {
             ForeignCode::Native { .. } => None,
-            ForeignCode::Wasm(module) => Some(module),
+            ForeignCode::Wasm { module, .. } => Some(module),
+        }
+    }
+
+    /// A contained module's import table.
+    pub fn imports(&self) -> Option<&ContainedImports> {
+        match &self.code {
+            ForeignCode::Native { .. } => None,
+            ForeignCode::Wasm { imports, .. } => Some(imports),
         }
     }
 
@@ -427,9 +439,10 @@ impl ForeignLeaf {
                 uleb(bytes, targets.len() as u64);
                 self.encode_archive_rows(bytes);
             }
-            ForeignCode::Wasm(module) => {
+            ForeignCode::Wasm { module, imports } => {
                 bytes.push(1);
                 module.encode(bytes);
+                imports.encode(bytes);
             }
         }
         uleb(bytes, self.functions.len() as u64);
@@ -463,7 +476,10 @@ impl ForeignLeaf {
                     targets: Self::decode_targets(input)?,
                 }
             }
-            1 => ForeignCode::Wasm(ObjectRef::decode(input)?),
+            1 => ForeignCode::Wasm {
+                module: ObjectRef::decode(input)?,
+                imports: ContainedImports::decode(input)?,
+            },
             _ => return Err(invalid("invalid foreign containment")),
         };
 
@@ -961,5 +977,10 @@ impl Recipe {
     }
 }
 
+mod contained;
 #[cfg(test)]
 mod tests;
+pub use contained::{
+    CONTAINED_IMPORTS_ABI, CONTAINED_IMPORTS_METER, CONTAINED_IMPORTS_VERSION, ContainedImport,
+    ContainedImports,
+};

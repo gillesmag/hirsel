@@ -32,5 +32,5 @@ pub fn compile_recipe_module(
     target: &str,
 ) -> Result<Vec<u8>, AdmissionError> {
     let checked = contained::admit_checked(leaf, pin.0, &pin.to_string(), bytes)?;
-    contained::precompile(contained::supported_target(target)?, checked)
+    contained::precompile(contained::supported_target(target)?, &checked)
 }

@@ -220,7 +220,7 @@ impl CheckProduct {
                 };
             }
         };
-        if !set.foreign.is_empty() && self.bind_foreign_addresses(&mut set).is_err() {
+        if !set.foreign.is_empty() && self.bind_foreign_addresses(&mut set, &reached).is_err() {
             set.foreign_addresses.clear();
         }
         let address = set

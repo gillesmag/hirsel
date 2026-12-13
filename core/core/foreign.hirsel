@@ -1,1 +1,5 @@
 pub opaque type Ptr[K]
+
+// The live linear memory of the contained instance that calls a host import
+// (FFI-12). It is valid only during that call.
+pub opaque type GuestMemory

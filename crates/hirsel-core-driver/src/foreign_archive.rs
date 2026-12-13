@@ -28,10 +28,8 @@ pub(crate) fn archive_ref(row: &ForeignArchiveCapture) -> ObjectRef {
 pub fn native_bindings(
     recipe: &hirsel_core_ir::release_recipe::Recipe,
 ) -> impl Iterator<Item = &hirsel_core_ir::release_recipe::GrantBinding> {
-    let contained = |pin: ObjectRef| {
-        let code = ForeignCode::Wasm(pin);
-        recipe.foreign_modules.iter().any(|leaf| leaf.code == code)
-    };
+    let contained =
+        |pin: ObjectRef| (recipe.foreign_modules.iter()).any(|leaf| leaf.wasm() == Some(pin));
     recipe.launch.grants.iter().filter(move |grant| {
         grant.kind == hirsel_core_ids::launch::GrantKind::Foreign
             && !grant.archive.is_some_and(contained)
@@ -39,8 +37,12 @@ pub fn native_bindings(
 }
 
 /// A module's code as the release recipe records it: its thread declaration and
-/// archives by target, or its one contained module (FFI-2, FFI-10).
-pub(crate) fn recipe_code(capture: &ForeignModuleCapture) -> ForeignCode {
+/// archives by target, or its one contained module and import table (FFI-2,
+/// FFI-10, FFI-16).
+pub(crate) fn recipe_code(
+    capture: &ForeignModuleCapture,
+    imports: impl FnOnce() -> hirsel_core_ir::release_recipe::ContainedImports,
+) -> ForeignCode {
     match &capture.code {
         hirsel_core_resolve::ForeignCode::Native { thread, archives } => ForeignCode::Native {
             thread: *thread,
@@ -53,7 +55,10 @@ pub(crate) fn recipe_code(capture: &ForeignModuleCapture) -> ForeignCode {
                 })
                 .collect(),
         },
-        hirsel_core_resolve::ForeignCode::Wasm { module: row, .. } => ForeignCode::Wasm(archive_ref(row)),
+        hirsel_core_resolve::ForeignCode::Wasm { module: row, .. } => ForeignCode::Wasm {
+            module: archive_ref(row),
+            imports: imports(),
+        },
     }
 }
 

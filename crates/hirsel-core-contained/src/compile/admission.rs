@@ -2,9 +2,13 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use wasmparser::{ExternalKind, FuncType, Parser, Payload, TypeRef, ValType, Validator};
 
-/// A module admitted against its content pin, shape and reached headers.
-pub struct CheckedModule<'a> {
+use super::imports::{Bindings, ImportRow, walk};
+
+/// A module admitted against its content pin, shape, import bindings and
+/// reached headers, with its import table in binary order.
+pub struct CheckedModule<'a, T> {
     pub(super) bytes: &'a [u8],
+    pub imports: Vec<ImportRow<T>>,
 }
 
 pub struct Export<'a> {
@@ -17,7 +21,8 @@ pub struct Export<'a> {
 
 /// FFI-11 admission in diagnostic order. The caller supplies the sealed bytes
 /// and their package identity for the refusal messages.
-pub fn admit<'a>(
+#[allow(clippy::too_many_arguments)]
+pub fn admit<'a, B: Bindings>(
     bytes: &'a [u8],
     pin: [u8; 32],
     file: &str,
@@ -25,7 +30,8 @@ pub fn admit<'a>(
     prefix: &str,
     reached: &[Export<'_>],
     needs_loan_area: bool,
-) -> Result<CheckedModule<'a>, String> {
+    bindings: &mut B,
+) -> Result<CheckedModule<'a, B::Target>, String> {
     let module = format!("FFI-11: module {file} of {package}");
     let observed: [u8; 32] = Sha256::digest(bytes).into();
     if observed != pin {
@@ -87,22 +93,17 @@ pub fn admit<'a>(
     {
         return Err(format!("{module}: a memory not exported as memory"));
     }
-    for import in imports {
-        let valid = match import.ty {
-            TypeRef::Func(index) if import.module == "wasi_snapshot_preview1" => {
-                let ty = types[types.core_type_at_in_module(index)].unwrap_func();
-                null_import(import.name)
-                    .is_some_and(|(params, results)| type_matches(ty, params, results))
-            }
-            _ => false,
-        };
-        if !valid {
-            return Err(format!(
-                "{module} imports {}.{}, which is not a null import",
-                import.module, import.name,
-            ));
-        }
-    }
+    let imports = walk(
+        &module,
+        &hex(pin),
+        &imports,
+        |index| {
+            types[types.core_type_at_in_module(index)]
+                .unwrap_func()
+                .clone()
+        },
+        bindings,
+    )?;
     if start {
         return Err(format!("{module} has a start function"));
     }
@@ -170,14 +171,14 @@ pub fn admit<'a>(
             ));
         }
     }
-    Ok(CheckedModule { bytes })
+    Ok(CheckedModule { bytes, imports })
 }
 
 fn type_matches(ty: &FuncType, params: &[ValType], results: &[ValType]) -> bool {
     ty.params() == params && ty.results() == results
 }
 
-fn signature(params: &[ValType], results: &[ValType]) -> String {
+pub(super) fn signature(params: &[ValType], results: &[ValType]) -> String {
     let types = |values: &[ValType]| {
         values
             .iter()
@@ -196,22 +197,4 @@ fn hex(bytes: [u8; 32]) -> String {
         write!(&mut hex, "{byte:02x}").unwrap();
     }
     hex
-}
-
-fn null_import(name: &str) -> Option<(&'static [ValType], &'static [ValType])> {
-    use ValType::{I32, I64};
-
-    let params: &[ValType] = match name {
-        "args_sizes_get" | "environ_sizes_get" | "args_get" | "environ_get" | "fd_fdstat_get"
-        | "fd_prestat_get" | "clock_res_get" | "random_get" => &[I32, I32],
-        "fd_read" | "fd_write" | "poll_oneoff" => &[I32, I32, I32, I32],
-        "fd_seek" => &[I32, I64, I32, I32],
-        "fd_prestat_dir_name" => &[I32, I32, I32],
-        "fd_close" => &[I32],
-        "clock_time_get" => &[I32, I64, I32],
-        "sched_yield" => &[],
-        "proc_exit" => return Some((&[I32], &[])),
-        _ => return None,
-    };
-    Some((params, &[I32]))
 }

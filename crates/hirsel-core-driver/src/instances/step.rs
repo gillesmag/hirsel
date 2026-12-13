@@ -13,8 +13,11 @@ pub(crate) struct Walk<'s> {
 }
 /// What one instance's walk found, merged into the set by [`InstanceSet::merge`].
 pub(crate) enum Stepped {
-    /// A foreign instance the set summarises.
-    Foreign,
+    /// A foreign instance the set summarises, and the functions its imports
+    /// may bind (FFI-11).
+    Foreign {
+        children: Vec<Identity>,
+    },
     /// An unchanged instance: its table entry, by M2 rule 1.
     Table {
         entry: u32,
@@ -57,9 +60,9 @@ impl InstanceSet {
         stepped: Stepped,
     ) -> Reads {
         Reads::Fresh(match stepped {
-            Stepped::Foreign => {
+            Stepped::Foreign { children } => {
                 self.foreign.insert(key.clone());
-                Vec::new()
+                children
             }
             Stepped::Table {
                 entry,
@@ -170,7 +173,9 @@ impl CheckProduct {
             self.check_columns_instance(&key.definition)?;
             if self.is_foreign(&key.definition) {
                 if instances.summarize_foreign {
-                    return Ok(Stepped::Foreign);
+                    return Ok(Stepped::Foreign {
+                        children: self.contained_targets(&key.definition),
+                    });
                 }
                 return Err(InstanceStop::Incomplete {
                     definition: key.definition.clone(),

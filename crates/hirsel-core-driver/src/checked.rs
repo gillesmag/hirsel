@@ -74,6 +74,7 @@ impl CheckProduct {
             environment: ContentHash::default(),
             foreign_inputs: BTreeMap::new(),
             foreign_headers: BTreeMap::new(),
+            contained_callbacks: BTreeMap::new(),
             image: None,
             prepared_image: None,
             library: None,
@@ -141,6 +142,21 @@ impl CheckProduct {
                         .foreign_function_header(function)
                         .map(|header| (function.path.clone(), header))
                 })
+                .collect();
+            let bound: std::collections::BTreeSet<_> = (self.foreign_inputs.iter())
+                .flat_map(|(package, modules)| {
+                    let imports = modules.values().filter_map(|capture| capture.imports());
+                    imports
+                        .flat_map(move |imports| imports.values().map(move |path| (package, path)))
+                })
+                .collect();
+            self.contained_callbacks = program
+                .fns
+                .iter()
+                .filter(|function| {
+                    bound.contains(&(&function.path.0.package, &function.path.0.modules))
+                })
+                .map(|function| (function.path.clone(), program.contained_callback(function)))
                 .collect();
         }
     }

@@ -468,6 +468,7 @@ impl CheckProduct {
         };
         include_packages(&addresses);
         let mut foreign_functions = reached.materialized.foreign.clone();
+        let mut contained_imports = reached.materialized.contained_imports.clone();
         let mut files: BTreeMap<_, _> = files
             .into_iter()
             .map(|row| (row.path, row.digest))
@@ -611,6 +612,10 @@ impl CheckProduct {
                         .map(|row| (row.hash, row)),
                 );
                 foreign_functions.extend(reached.materialized.foreign.iter().cloned());
+                contained_imports.extend(
+                    (reached.materialized.contained_imports.iter())
+                        .map(|(module, table)| (module.clone(), table.clone())),
+                );
                 store_values(
                     store,
                     &mut values,
@@ -642,8 +647,14 @@ impl CheckProduct {
         exports.sort_unstable_by(|a, b| a.name.cmp(&b.name));
         let mut values = values.into_values().collect::<Vec<_>>();
         values.sort_unstable_by_key(|value| value.hash);
-        let foreign =
-            self.release_foreign(&entry.definition, &foreign_functions, options, decl, store)?;
+        let foreign = self.release_foreign(
+            &entry.definition,
+            &foreign_functions,
+            &contained_imports,
+            options,
+            decl,
+            store,
+        )?;
         let launch = Launch {
             backend: match options.backend {
                 Backend::Cranelift => wire::Backend::Cranelift,

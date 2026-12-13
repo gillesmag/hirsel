@@ -2,27 +2,29 @@ use super::{
     AdmissionError, BackendSemantics, BodySummary, Limit, LimitContext, ObjectKey, ObjectKind,
     SlotContract, charge_map, charge_rows, require_object,
 };
+use crate::PreparedEvidence;
 use crate::fast_map::FxHashMap;
-use crate::{PreparedEvidence, foreign_header::Abi};
 use hirsel_core_ids::launch::GrantKind;
 use hirsel_core_ids::{ContentHash, DefPath};
-use hirsel_core_ir::address::{Binding, Group, contained_address, foreign_address};
+use hirsel_core_ir::address::{Binding, Group};
 use hirsel_core_ir::decode::Debit;
 use hirsel_core_ir::normal::{Annex, DecodedBody};
-use hirsel_core_ir::release_recipe::{Export, ForeignFunction, ObjectRef, Recipe, Role};
+use hirsel_core_ir::release_recipe::{Export, ObjectRef, Recipe, Role};
 use hirsel_core_ir::{Callee, Identity, Param, PlaceTy};
 use hirsel_core_layout::{Scalar, Ty};
 use hirsel_pkg::publication_closure::ExactClosure;
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+#[path = "closure_foreign.rs"]
+mod closure_foreign;
 #[path = "activation.rs"]
 mod placement;
 #[path = "projection.rs"]
 mod projection;
 #[path = "replay.rs"]
 mod replay;
+use closure_foreign::ForeignIndex;
 pub(super) use projection::CheckedGroups;
 use projection::{InternalEdges, acyclic, check_adapter, export_groups};
 
@@ -47,96 +49,6 @@ enum BoundIdentity {
     Member(ContentHash),
     Foreign(ContentHash),
     Builtin(u32),
-}
-
-struct ForeignIndex<'a> {
-    addresses: FxHashMap<ContentHash, usize>,
-    functions: Vec<ForeignSlot<'a>>,
-}
-
-struct ForeignSlot<'a> {
-    address: ContentHash,
-    function: &'a ForeignFunction,
-    abi: Abi<'a>,
-    archive: ObjectRef,
-    reached: bool,
-}
-
-impl<'a> ForeignIndex<'a> {
-    fn new(recipe: &'a Recipe, budget: &Debit<'_>) -> Result<Self, AdmissionError> {
-        let mut index = Self {
-            addresses: FxHashMap::default(),
-            functions: Vec::new(),
-        };
-        for leaf in &recipe.foreign_modules {
-            if leaf.functions.is_empty() {
-                return Err(AdmissionError::Refused(format!(
-                    "Extra(foreign module {})",
-                    leaf.module
-                )));
-            }
-            budget.check()?;
-            // FFI-16: a contained function is addressed by its module's pin,
-            // which is also what its grant binds; a linked one by its
-            // archive-set digest, with its target's archive.
-            let (code, archive) = match leaf.wasm() {
-                Some(module) => (Ok(module.hash.0), module),
-                None => {
-                    let encoded = budget.scratch();
-                    let len = leaf.archive_set_encoded_len();
-                    charge_rows::<u8>(&encoded, len)?;
-                    let mut rows = Vec::with_capacity(len);
-                    leaf.encode_archive_set(&mut rows);
-                    let archives = ContentHash(Sha256::digest(&rows).into());
-                    drop((rows, encoded));
-                    let selected = leaf
-                        .targets()
-                        .binary_search_by(|row| row.target.cmp(&recipe.launch.target))
-                        .expect("archive inventory selects a row for each reached module");
-                    (Err(archives), leaf.targets()[selected].archive)
-                }
-            };
-            for function in &leaf.functions {
-                budget.charge_slots(1)?;
-                let abi = Abi::parse(&function.header)
-                    .ok_or(AdmissionError::Binding("invalid foreign function header"))?;
-                let address = match code {
-                    Ok(pin) => contained_address(function, &leaf.symbols, pin),
-                    Err(archives) => foreign_address(function, &leaf.symbols, archives),
-                };
-                charge_map::<ContentHash, usize>(budget, 1)?;
-                if index
-                    .addresses
-                    .insert(address, index.functions.len())
-                    .is_some()
-                {
-                    return Err(AdmissionError::Binding("duplicate foreign address"));
-                }
-                budget.reserve(&mut index.functions, 1)?;
-                index.functions.push(ForeignSlot {
-                    address,
-                    function,
-                    abi,
-                    archive,
-                    reached: false,
-                });
-            }
-        }
-        Ok(index)
-    }
-
-    fn reach(&mut self, address: ContentHash) -> Option<&ForeignSlot<'a>> {
-        let &index = self.addresses.get(&address)?;
-        let row = &mut self.functions[index];
-        row.reached = true;
-        Some(row)
-    }
-
-    fn extra(&self) -> Option<ContentHash> {
-        self.functions
-            .iter()
-            .find_map(|row| (!row.reached).then_some(row.address))
-    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -362,6 +274,30 @@ pub(super) fn check_bindings(
                             let function = foreign
                                 .reach(address)
                                 .ok_or(AdmissionError::Missing(address))?;
+                            // FFI-16: a contained module reaches each import
+                            // target by its recorded address and identity.
+                            for row in function.imports {
+                                budget.check()?;
+                                let target = *addresses
+                                    .get(&row.target.address)
+                                    .ok_or(AdmissionError::Missing(row.target.address))?;
+                                let body = members[target.group][target.member].body;
+                                if body.is_some_and(|b| bodies[b].identity != row.target.identity) {
+                                    binding.get_or_insert(
+                                        "an import target's identity differs from its address",
+                                    );
+                                }
+                                if !std::mem::replace(&mut group_reached[target.group], true) {
+                                    if group_is_loose[target.group] {
+                                        require_object(
+                                            closure,
+                                            ObjectKind::Group,
+                                            group_hashes[target.group],
+                                        )?;
+                                    }
+                                    pending.push(target.group);
+                                }
+                            }
                             if let Some(slot) = slot {
                                 if slot.identity != function.function.identity
                                     || slot.signature.is_none()

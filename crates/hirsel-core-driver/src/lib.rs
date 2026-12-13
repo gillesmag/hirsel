@@ -158,6 +158,10 @@ pub struct CheckProduct {
     pub(crate) foreign_inputs:
         BTreeMap<PackageId, BTreeMap<Vec<String>, hirsel_core_resolve::ForeignModuleCapture>>,
     pub(crate) foreign_headers: BTreeMap<DefPath, (DefPath, String)>,
+    /// Each function of a module that a contained module's imports bind, with
+    /// its import lanes or why it cannot be bound (FFI-11, FFI-12).
+    pub(crate) contained_callbacks:
+        BTreeMap<DefPath, Result<hirsel_core_front::CallbackLanes, String>>,
     pub image: Option<Arc<CoreImage>>,
     prepared_image: Option<ContentHash>,
     pub(crate) library: Option<Arc<hirsel_core_front::Library>>,

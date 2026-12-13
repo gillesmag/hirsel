@@ -10,6 +10,8 @@ use hirsel_core_layout::Target;
 use hirsel_core_resolve::{ForeignArchiveCapture, ForeignModuleCapture};
 use std::io::{Read, Seek, SeekFrom};
 
+mod bindings;
+
 /// FFI-16: a contained function is addressed by its module's pin, a linked one
 /// by its archive-set digest.
 pub(crate) fn addresses<'a>(
@@ -21,8 +23,9 @@ pub(crate) fn addresses<'a>(
         leaf.encode_archive_set(&mut rows);
         ObjectKind::ForeignArchive.hash(&rows)
     });
+    let imports = leaf.imports().cloned().unwrap_or_default();
     move |function| match code {
-        Ok(pin) => contained_address(function, &leaf.symbols, pin.0),
+        Ok(pin) => contained_address(function, &leaf.symbols, pin.0, &imports),
         Err(archives) => foreign_address(function, &leaf.symbols, archives),
     }
 }
@@ -114,7 +117,7 @@ pub(crate) fn compile_bytes(
     {
         return Ok(artifact);
     }
-    let artifact = precompile(target, checked)?;
+    let artifact = precompile(target, &checked)?;
     if let Some((cache, key)) = key {
         cache.store.put_keyed(key, &artifact)?;
     }

@@ -1,6 +1,7 @@
 //! Foreign leaves and the recipe's ordered launch grants.
 use super::*;
 use hirsel_core_ids::ForeignThread;
+use hirsel_core_ir::release_recipe::ContainedImports;
 
 type Selected<'a> = BTreeMap<ContentHash, &'a ForeignArchiveCapture>;
 type ForeignModules = BTreeMap<String, ForeignLeaf>;
@@ -84,6 +85,7 @@ impl CheckProduct {
         &self,
         entry: &DefPath,
         functions: &BTreeSet<Identity>,
+        tables: &BTreeMap<String, ContainedImports>,
         options: &NativeOptions,
         decl: &EntryDecl,
         store: &CodeStore,
@@ -100,7 +102,7 @@ impl CheckProduct {
                 )));
             }
         }
-        let mut modules = self.foreign_modules(functions)?;
+        let mut modules = self.foreign_modules(functions, tables)?;
         check_initial_thread(entry, options.output_kind, modules.values())?;
         let native_link = if modules.is_empty() || options.runtime.as_os_str().is_empty() {
             None
@@ -172,6 +174,7 @@ impl CheckProduct {
     fn foreign_modules(
         &self,
         functions: &BTreeSet<Identity>,
+        tables: &BTreeMap<String, ContainedImports>,
     ) -> Result<ForeignModules, NativeStop> {
         let mut modules = BTreeMap::new();
         for identity in functions {
@@ -180,14 +183,13 @@ impl CheckProduct {
             let (_, header) = self.foreign_headers.get(function).ok_or_else(|| {
                 NativeStop::Entry(format!("no checked foreign header for {function}"))
             })?;
-            let leaf = modules
-                .entry(module.definition_identity())
-                .or_insert_with(|| ForeignLeaf {
-                    module,
-                    symbols: capture.symbols.clone(),
-                    code: recipe_code(capture),
-                    functions: Vec::new(),
-                });
+            let key = module.definition_identity();
+            let leaf = modules.entry(key.clone()).or_insert_with(|| ForeignLeaf {
+                module,
+                symbols: capture.symbols.clone(),
+                code: recipe_code(capture, || tables.get(&key).cloned().unwrap_or_default()),
+                functions: Vec::new(),
+            });
             leaf.functions.push(ForeignFunction {
                 identity: identity.clone(),
                 header: header.clone(),
@@ -196,13 +198,32 @@ impl CheckProduct {
         Ok(modules)
     }
 
+    /// FFI-16: each reached foreign function's address, after each contained
+    /// module's import table is made from its targets' addresses.
     pub(crate) fn bind_foreign_addresses(
         &self,
         instances: &mut crate::instances::InstanceSet,
+        reached: &[Identity],
     ) -> io::Result<()> {
-        let modules = self
-            .foreign_modules(&instances.foreign)
+        let mut modules = self
+            .foreign_modules(&instances.foreign, &BTreeMap::new())
             .map_err(io::Error::other)?;
+        for (identity, leaf) in &mut modules {
+            let (_, capture) = self
+                .foreign_capture(&leaf.functions[0].identity.definition)
+                .map_err(io::Error::other)?;
+            if capture.wasm().is_some() {
+                let table = self
+                    .contained_table(leaf, capture, instances, reached)
+                    .map_err(io::Error::other)?;
+                if let hirsel_core_ir::release_recipe::ForeignCode::Wasm { imports, .. } =
+                    &mut leaf.code
+                {
+                    *imports = table.clone();
+                }
+                instances.contained_imports.insert(identity.clone(), table);
+            }
+        }
         for leaf in modules.values() {
             let (_, capture) = self
                 .foreign_capture(&leaf.functions[0].identity.definition)
@@ -280,7 +301,9 @@ impl CheckProduct {
             return Ok((LinkArchives::default(), BTreeMap::new()));
         }
         let instances = reached.require()?;
-        let modules = self.foreign_modules(&reached.materialized.foreign)?;
+        let materialized = &reached.materialized;
+        let modules =
+            self.foreign_modules(&materialized.foreign, &materialized.contained_imports)?;
         check_initial_thread(entry, options.output_kind, modules.values())?;
         let cache = contained::PartCache::new(options, inputs.toolchain.image)?;
         let is_place = options.output_kind == hirsel_core_layout::OutputKind::Executable
@@ -331,7 +354,10 @@ impl CheckProduct {
         let mut modules = Vec::new();
         let mut sealed = LinkArchives::default();
         for leaf in self
-            .foreign_modules(&reached.materialized.foreign)?
+            .foreign_modules(
+                &reached.materialized.foreign,
+                &reached.materialized.contained_imports,
+            )?
             .values()
         {
             let function = &leaf.functions[0].identity.definition;
@@ -364,7 +390,7 @@ impl CheckProduct {
             .is_ok_and(|(_, capture)| capture.wasm().is_some())
     }
 
-    fn foreign_capture(
+    pub(crate) fn foreign_capture(
         &self,
         function: &DefPath,
     ) -> Result<(DefPath, &ForeignModuleCapture), NativeStop> {

@@ -5,8 +5,11 @@ pub use compute::{
     check_compute_packet_fixture_abi, compute_descriptor,
 };
 mod admission;
+mod imports;
 
 pub use admission::{CheckedModule, Export, admit};
+pub use hirsel_core_layout::abi_layout::contained_v3::Lane;
+pub use imports::{Bindings, ImportRow, Lanes};
 pub use wasmparser::{ExternalKind, ValType};
 
 use wasmtime::{Engine, Result};
@@ -29,6 +32,6 @@ pub unsafe fn engine(
     Engine::new(&config)
 }
 
-pub fn precompile(engine: &Engine, module: CheckedModule<'_>) -> Result<Vec<u8>> {
+pub fn precompile<T>(engine: &Engine, module: &CheckedModule<'_, T>) -> Result<Vec<u8>> {
     engine.precompile_module(module.bytes)
 }

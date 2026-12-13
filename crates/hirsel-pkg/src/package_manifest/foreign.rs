@@ -24,8 +24,8 @@ pub(super) fn modules<'a>(
             cfg::ForeignModule::Native { symbols, .. }
             | cfg::ForeignModule::Contained { symbols, .. } => symbols,
         };
-        let components = module_path(name)
-            .ok_or_else(|| format!("{field}: {name:?} is not a module path"))?;
+        let components =
+            module_path(name).ok_or_else(|| format!("{field}: {name:?} is not a module path"))?;
         let count = sources.values().filter(|path| **path == components).count();
         if count != 1 {
             return Err(format!("{field}: module {name} is formed by {count} files"));
@@ -43,9 +43,8 @@ pub(super) fn modules<'a>(
                 imports,
                 ..
             } => {
-                path_rule(file, ".wasm").map_err(|rule| {
-                    format!("{field}: {:?} breaks the path rules: {rule}", file)
-                })?;
+                path_rule(file, ".wasm")
+                    .map_err(|rule| format!("{field}: {:?} breaks the path rules: {rule}", file))?;
                 if !archive_paths.insert(file) {
                     return Err(format!("{field}: {:?} is named by two rows", file));
                 }
@@ -108,12 +107,7 @@ pub(super) fn modules<'a>(
                     })?;
                     let mut system = BTreeSet::new();
                     for library in row.system.iter().flatten() {
-                        crate::system_libraries::admit(
-                            &row.target,
-                            library,
-                            min_hirsel,
-                            &field,
-                        )?;
+                        crate::system_libraries::admit(&row.target, library, min_hirsel, &field)?;
                         if !system.insert(library.clone()) {
                             return Err(format!(
                                 "{field}: system library {library:?} is declared twice for {}",
