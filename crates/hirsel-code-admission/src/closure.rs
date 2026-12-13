@@ -315,6 +315,13 @@ pub(super) fn check_bindings(
                                         );
                                     }
                                 }
+                                // The caller's image keeps the target: the
+                                // guest calls it through the module's table.
+                                if target.group != group {
+                                    budget.reserve(&mut out[group], 1)?;
+                                    out[group].push(target.group);
+                                    indegree[target.group] += 1;
+                                }
                                 if !std::mem::replace(&mut group_reached[target.group], true) {
                                     if group_is_loose[target.group] {
                                         require_object(

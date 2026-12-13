@@ -20,6 +20,13 @@ impl CheckProduct {
         use rustc_hash::FxHashMap;
         let _phase = crate::meter::trace::span("release units");
         let entry = &roots[0];
+        // FFI-16: a reached contained module enters its import targets through
+        // its table, not a slot, so they root groups of their own.
+        let targets: BTreeSet<&Identity> = (materialized.contained_imports.values())
+            .flat_map(|table| table.rows.iter().map(|row| &row.target.identity))
+            .filter(|target| !roots.contains(target))
+            .collect();
+        let roots = &roots.iter().chain(targets).cloned().collect::<Vec<_>>()[..];
         let local = index.filter(|_| {
             crate::working_sets::retaining()
                 && (store.is_cache() || preparation == UnitPreparation::EntryOnly)
