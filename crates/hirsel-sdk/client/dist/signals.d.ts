@@ -1,6 +1,6 @@
 import { type Change, type Frozen, type Subscription } from './image.js';
 import type { PendingIntent } from './protocol/step.js';
-import type { Publications } from './publication.js';
+import { type Publications } from './publication.js';
 export interface Projection {
     get<V, Slots extends object, Keys extends Record<keyof Slots, unknown>, S extends keyof Slots>(sub: Subscription<V, Slots, Keys>, slot: S, key: NoInfer<Keys[S]>): Frozen<Slots[S]> | undefined;
     put<V, Slots extends object, Keys extends Record<keyof Slots, unknown>, S extends keyof Slots>(sub: Subscription<V, Slots, Keys>, slot: S, key: NoInfer<Keys[S]>, row: NoInfer<Slots[S]>): void;

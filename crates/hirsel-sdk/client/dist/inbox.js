@@ -16,10 +16,7 @@ import { empty } from './fifo.js';
  * @typedef {{tag: 'Returned'; value: Uint8Array}} ReturnedOutcome
  */
 /**
- * @typedef {'Decided' | 'OnceDecided'} DecidedTag
- */
-/**
- * @typedef {{send_id: bigint; handle: bigint; epoch: bigint; position: bigint; result: {tag: DecidedTag; value: ReturnedOutcome}}} PooledQueueReply
+ * @typedef {{send_id: bigint; handle: bigint; epoch: bigint; position: bigint; result: {tag: 'Decided'; value: ReturnedOutcome}}} PooledQueueReply
  */
 /**
  * @typedef {{stream: {t: bigint; n: bigint}; p: bigint; outcome: ReturnedOutcome}} PooledDone
@@ -70,7 +67,7 @@ class FramePool {
         /**
          * @type {Batch}
          */
-        const frame = { tag: 'Batch', values: [0n, holderServer, 0n, emptyList, [], emptyList, [], noCredit] };
+        const frame = { tag: 'Batch', values: [0n, holderServer, 0n, emptyList, [], emptyList, [], noCredit, noCredit] };
         /**
          * @type {BatchSlot}
          */
@@ -84,25 +81,23 @@ class FramePool {
      * @param {bigint} handle
      * @param {bigint} epoch
      * @param {bigint} position
-     * @param {DecidedTag} tag
      * @param {ReturnedOutcome} outcome
      * @returns {QueueReply}
      */
-    takeOrdered(sendId, handle, epoch, position, tag, outcome) {
+    takeOrdered(sendId, handle, epoch, position, outcome) {
         if (this.orderedUsed < this.ordered.length) {
             const row = this.ordered[this.orderedUsed++];
             row.send_id = sendId;
             row.handle = handle;
             row.epoch = epoch;
             row.position = position;
-            row.result.tag = tag;
             row.result.value = outcome;
             return row;
         }
         /**
          * @type {PooledQueueReply}
          */
-        const row = { send_id: sendId, handle, epoch, position, result: { tag, value: outcome } };
+        const row = { send_id: sendId, handle, epoch, position, result: { tag: 'Decided', value: outcome } };
         this.ordered.push(row);
         this.orderedUsed++;
         return row;
@@ -201,10 +196,6 @@ const emptyList = [];
  */
 const emptyOutcome = { tag: 'Returned', value: new Uint8Array(0) };
 /**
- * @type {readonly DecidedTag[]}
- */
-const decidedTags = ['Decided', 'OnceDecided'];
-/**
  * @param {Uint8Array} b
  * @param {number} at
  * @returns {number}
@@ -247,8 +238,8 @@ function copyPayload(bytes, start, length) {
  * @returns {Batch | undefined}
  */
 function decodeReplyBatch(bytes, pool) {
-    // Batch with only Returned replies, each Decided or OnceDecided.
-    if (bytes.byteLength < 44 || bytes[0] !== 6)
+    // Batch with only Returned replies from one kind of stored call.
+    if (bytes.byteLength < 48 || bytes[0] !== 6)
         return;
     const by = readU32(bytes, 12);
     if (readU32(bytes, 0) !== 6 || by > 1 || readU32(bytes, 24) !== 0)
@@ -256,7 +247,7 @@ function decodeReplyBatch(bytes, pool) {
     const legacy = readU32(bytes, 28);
     if (!legacy && readU32(bytes, 32) !== 0)
         return;
-    const limit = bytes.byteLength - (legacy ? 12 : 4);
+    const limit = bytes.byteLength - (legacy ? 16 : 8);
     const count = legacy || readU32(bytes, 36), header = legacy ? 32 : 44;
     let at = legacy ? 32 : 40;
     if (!count || count > (limit - at) / header)
@@ -266,22 +257,22 @@ function decodeReplyBatch(bytes, pool) {
      */
     let scan;
     if (count === 1 && !legacy) {
-        const result = readU32(bytes, 72);
-        if (result > 1 || readU32(bytes, 76) !== 0)
+        if (readU32(bytes, 72) !== 0 || readU32(bytes, 76) !== 0)
             return;
         const length = readU32(bytes, 80);
         scan = 84 + length;
         if (scan > limit)
             return;
         const creditTag = readU32(bytes, scan);
-        if (!((creditTag === 0 && scan + 4 === bytes.byteLength) || (creditTag === 1 && scan + 32 === bytes.byteLength)))
+        const roundAt = creditTag === 0 ? scan + 4 : scan + 32;
+        if (creditTag > 1 || roundAt + 4 !== bytes.byteLength || readU32(bytes, roundAt) !== 0)
             return;
         const slot = pool.takeBatch(), { values } = slot.frame;
         /**
          * @type {ReturnedOutcome}
          */
         const outcome = { tag: 'Returned', value: copyPayload(bytes, 84, length) };
-        values[6].push(pool.takeOrdered(readU64(bytes, 40), readU64(bytes, 48), readU64(bytes, 56), readU64(bytes, 64), decidedTags[result], outcome));
+        values[6].push(pool.takeOrdered(readU64(bytes, 40), readU64(bytes, 48), readU64(bytes, 56), readU64(bytes, 64), outcome));
         values[0] = readU64(bytes, 4);
         values[1] = by === 0 ? holderServer : readerServer;
         values[2] = readU64(bytes, 16);
@@ -302,7 +293,7 @@ function decodeReplyBatch(bytes, pool) {
     for (let i = 0; i < count; i++) {
         if (scan > limit - header || readU32(bytes, scan + header - 8) !== 0)
             return;
-        if (!legacy && readU32(bytes, scan + 32) > 1)
+        if (!legacy && readU32(bytes, scan + 32) !== 0)
             return;
         const length = readU32(bytes, scan + header - 4), next = scan + header + length;
         if (next > limit)
@@ -315,7 +306,8 @@ function decodeReplyBatch(bytes, pool) {
         scan += 8;
     }
     const creditTag = readU32(bytes, scan);
-    if (!((creditTag === 0 && scan + 4 === bytes.byteLength) || (creditTag === 1 && scan + 32 === bytes.byteLength)))
+    const roundAt = creditTag === 0 ? scan + 4 : scan + 32;
+    if (creditTag > 1 || roundAt + 4 !== bytes.byteLength || readU32(bytes, roundAt) !== 0)
         return;
     const slot = pool.takeBatch();
     const { values } = slot.frame;
@@ -331,7 +323,7 @@ function decodeReplyBatch(bytes, pool) {
         if (legacy)
             done.push(pool.takeDone(readU64(bytes, at), readU64(bytes, at + 8), readU64(bytes, at + 16), outcome));
         else
-            ordered.push(pool.takeOrdered(readU64(bytes, at), readU64(bytes, at + 8), readU64(bytes, at + 16), readU64(bytes, at + 24), decidedTags[readU32(bytes, at + 32)], outcome));
+            ordered.push(pool.takeOrdered(readU64(bytes, at), readU64(bytes, at + 8), readU64(bytes, at + 16), readU64(bytes, at + 24), outcome));
         at += header + length;
     }
     values[0] = readU64(bytes, 4);
@@ -367,7 +359,7 @@ function decodeCredit(bytes, pool) {
  */
 function isAdjacentBatch(frame) {
     const values = frame.values;
-    if (values[3].length !== 0 || values[5].length !== 0)
+    if (values[3].length !== 0 || values[5].length !== 0 || values[8].tag !== 'None')
         return false;
     const ordered = values[6];
     if (ordered.length > 0) {
@@ -375,7 +367,7 @@ function isAdjacentBatch(frame) {
             return false;
         for (let i = 0; i < ordered.length; i++) {
             const result = ordered[i].result;
-            if ((result.tag !== 'Decided' && result.tag !== 'OnceDecided') || (result.value.tag !== 'Returned' && result.value.tag !== 'Failed'))
+            if (result.tag !== 'Decided' || (result.value.tag !== 'Returned' && result.value.tag !== 'Failed'))
                 return false;
         }
         return true;

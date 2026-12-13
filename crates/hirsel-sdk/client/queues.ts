@@ -56,7 +56,7 @@ interface Host {
   noteSent?(intent: bigint, position: bigint, row?: PendingIntent): void;
   reduce(event: KernelEvent): Transition;
   record(delivery: {fate: Fate; call?: Waiter}): void;
-  recordOrdered(call: Waiter, intent: bigint, outcome: Outcome<Uint8Array>, deliveryVersion: bigint): void;
+  recordOrdered(call: Waiter, intent: bigint, outcome: Outcome<Uint8Array>, deliveryVersion: bigint, position?: bigint): void;
   // A waiting intent left the queue with no Fate.
   withdrawn(): void;
   enqueue(fn: () => void | Promise<void>): Promise<void>;
@@ -658,7 +658,7 @@ export class Queues {
     return call.failed ? call.failed(bytes) : this.host.returnedError?.(record.want, bytes) ?? false;
   }
   publish(item: Item, outcome: Outcome<Uint8Array>, deliveryVersion: bigint): void {
-    this.host.recordOrdered(item.call, item.record.intent, outcome, deliveryVersion);
+    this.host.recordOrdered(item.call, item.record.intent, outcome, deliveryVersion, item.record.position);
   }
   // Settles intents that hold no stream position, in one write, and publishes their Fates.
   async finish(ended: ReadonlyArray<readonly [Item, Outcome<Uint8Array> | RetainedOutcome, bigint?]>): Promise<void> {

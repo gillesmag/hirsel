@@ -9,6 +9,7 @@ export interface Fate {
     readonly deliveryVersion?: bigint;
     readonly localRefusal?: string;
 }
+export declare const fatePositions: WeakMap<Fate, bigint>;
 export interface Content {
     readonly handle: number;
     readonly change: ImageChange;

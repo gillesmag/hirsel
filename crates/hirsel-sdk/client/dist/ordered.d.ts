@@ -81,6 +81,7 @@ export declare class OrderedDispatch {
     private takeIssued;
     get inFlight(): number;
     get cursorBuffer(): readonly SettledCursor[];
+    queueOf(handle: bigint): bigint | undefined;
     open(history: StoreId, branch: number, limits: QueueLimits): void;
     close(): void;
     private claim;

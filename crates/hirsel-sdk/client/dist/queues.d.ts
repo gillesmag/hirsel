@@ -61,7 +61,7 @@ interface Host {
         fate: Fate;
         call?: Waiter;
     }): void;
-    recordOrdered(call: Waiter, intent: bigint, outcome: Outcome<Uint8Array>, deliveryVersion: bigint): void;
+    recordOrdered(call: Waiter, intent: bigint, outcome: Outcome<Uint8Array>, deliveryVersion: bigint, position?: bigint): void;
     withdrawn(): void;
     enqueue(fn: () => void | Promise<void>): Promise<void>;
     enqueueVoid(fn: () => void | Promise<void>): void;

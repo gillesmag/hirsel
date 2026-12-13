@@ -1686,7 +1686,7 @@ export class Client extends Session {
          * @type {Sub}
          */
         ((/**
-         * @type {{ state: import("./image.js").ImageState & { active: boolean; handle?: number; want?: Want; args?: Uint8Array; }; codec: Sub["codec"]; }}
+         * @type {{ state: import("./image.js").ImageState & { active: boolean; handle?: number; want?: Want; args?: Uint8Array; proof?: import("./image.js").Proof; due?: boolean; }; codec: Sub["codec"]; }}
          */
         (subscriptionReader(handle))).state)));
         return handle;

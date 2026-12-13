@@ -101,6 +101,10 @@ export class OrderedDispatch {
 
   get inFlight(): number { return this.hasSingleSend ? 1 : this.sends.size; }
   get cursorBuffer(): readonly SettledCursor[] { return this.frameScratch.cursors; }
+  // The token of the claimed queue the Runner named `handle` in this connection.
+  queueOf(handle: bigint): bigint | undefined {
+    for (const claim of this.claimList) if (claim.handle === handle) return claim.queue.token;
+  }
 
   open(history: StoreId, branch: number, limits: QueueLimits): void { this.history = history; this.branch = branch; this.limits = limits; }
   close(): void {

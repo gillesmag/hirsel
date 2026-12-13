@@ -70,7 +70,10 @@ export interface Sub extends ImageState {
     codec: SubscriptionCodec<unknown, ImageSlots, ImageSlots>;
     event?: EventFeed;
     restorable?: boolean;
+    proof?: Proof;
+    due?: boolean;
 }
+export type Proof = ReadonlyMap<bigint, bigint | null>;
 export declare const key: (b: Uint8Array) => string;
 export type ImageValue = {
     raw: Uint8Array;
@@ -133,6 +136,8 @@ type ReaderState = ImageState & {
     handle?: number;
     want?: Want;
     args?: Uint8Array;
+    proof?: Proof;
+    due?: boolean;
 };
 export declare function subscriptionReader(handle: object): {
     state: ReaderState;

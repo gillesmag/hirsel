@@ -231,7 +231,7 @@ function decodeCredit(bytes: Uint8Array, pool: FramePool): CreditFrame | undefin
 
 function isAdjacentBatch(frame: Batch): boolean {
   const values = frame.values;
-  if (values[3].length !== 0 || values[5].length !== 0) return false;
+  if (values[3].length !== 0 || values[5].length !== 0 || values[8].tag !== 'None') return false;
   const ordered = values[6];
   if (ordered.length > 0) {
     if (values[4].length !== 0) return false;

@@ -1,11 +1,11 @@
 import {ClientError} from './client-api.js';
 import type {DecodePayload, Occurrence} from './event.js';
 import {commitImage, foldGroups, rawSubscription, stageImageValue, subscriptionHandle,
-  type BatchFrame, type Sub, type Subscription, type SubscriptionCodec} from './image.js';
+  type BatchFrame, type Proof, type Sub, type Subscription, type SubscriptionCodec} from './image.js';
 import {copyWant, type FindWant} from './bindings.js';
 import type {Content} from './publication.js';
 import {RoomMember, SendCredit, type Messages, type LiveLink, type LiveRoom, type RoomCodec, type RoomHandlers} from './room.js';
-import type {Frame, Group, Part, Want} from './protocol/frame.js';
+import type {Frame, Group, Part, Round, Want} from './protocol/frame.js';
 import type {Snapshot} from './persistence.js';
 import type {StepEffect} from './protocol/step.js';
 
@@ -64,7 +64,7 @@ export class Subscriptions {
     const mapped = accepted.map((group): Group => group.tag === 'Complete'
       ? {tag: 'Complete', values: [this.instances.get(group.values[0])!.handle, group.values[1], group.values[2]]}
       : {tag: 'Delta', values: [this.instances.get(group.values[0])!.handle, group.values[1], group.values[2], group.values[3]]});
-    return {edits, groups: mapped, events: events.map(({handle, occurrence}) => ({handle, occurrence}))};
+    return {edits, groups: mapped, completes: initialized, events: events.map(({handle, occurrence}) => ({handle, occurrence}))};
   }
 
   commit(batch: NonNullable<ReturnType<Subscriptions['stage']>>) {
@@ -87,6 +87,24 @@ export class Subscriptions {
       }
     }
     return {content, seatLosses, subs};
+  }
+
+  // Gives each image the queue progress it includes once a Batch publishes. A Complete takes the
+  // session's progress at its Batch. A Round advances every other established image that it does
+  // not name due; a due image keeps its proof until its next Complete.
+  prove(completes: ReadonlySet<Sub>, round: Round | undefined, progress: Proof): void {
+    const due = new Set<Sub>();
+    for (const id of round?.due ?? []) { const sub = this.instances.get(id); if (sub) due.add(sub); }
+    for (const sub of this.entries) {
+      if (sub.wireId === undefined) continue;
+      if (due.has(sub)) {
+        sub.due = true;
+        if (completes.has(sub)) sub.proof = undefined;
+      } else if (completes.has(sub)) {
+        sub.due = false;
+        sub.proof = progress;
+      } else if (round && !sub.due && sub.proof) sub.proof = progress;
+    }
   }
 
   receiveLive(parts: readonly Part[]): {parts: Part[]} | {code: number} {
@@ -172,7 +190,8 @@ export class Subscriptions {
         // A Gap invalidates a restored image like any other, and none is restored in its place.
         sub.restored = sub.restorable = false;
       }
-      sub.image = undefined;
+      sub.image = sub.proof = undefined;
+      sub.due = false;
       sub.wireId = undefined;
     }
     for (const room of this.rooms.values()) room.end();
@@ -183,7 +202,7 @@ export class Subscriptions {
     if (sub.wireId !== undefined) this.instances.delete(sub.wireId);
     sub.active = false;
     sub.wireId = undefined;
-    sub.image = undefined;
+    sub.image = sub.proof = undefined;
     this.entries.delete(sub);
     this.rooms.get(sub)?.drop();
     this.rooms.delete(sub);

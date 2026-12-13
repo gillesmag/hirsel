@@ -16,6 +16,11 @@
 /**
  * @typedef {{ readonly intent: bigint; readonly outcome: Outcome<Uint8Array>; readonly deliveryVersion?: bigint; readonly localRefusal?: string }} Fate
  */
+// The position of an ordered intent on its queue's stream, keyed by the Fate the reply delivered.
+export const fatePositions = (/**
+ * @type {WeakMap<Fate, bigint>}
+ */
+(new WeakMap()));
 /**
  * @typedef {{ readonly handle: number; readonly change: ImageChange }} Content
  */
@@ -39,4 +44,3 @@
  * @typedef {Promise<T> & {readonly intent: bigint; readonly domainError?: () => boolean;
   readonly stored?: Promise<void>}} PendingCall
  */
-export {};

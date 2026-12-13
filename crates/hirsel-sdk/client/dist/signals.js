@@ -1,5 +1,5 @@
 /**
- * @import {Change, Frozen, ImageChange, ImageEdits, ImageSlots, ImageState, RowChange, Sub, Subscription} from './image.js'
+ * @import {Change, Frozen, ImageChange, ImageEdits, ImageSlots, ImageState, Proof, RowChange, Sub, Subscription} from './image.js'
  */
 import { applyImage, freezeDecoded, invalidation, key, sameImageValue, slotEdits, subscriptionHandle, subscriptionReader } from './image.js';
 import { equal } from './bindings.js';
@@ -12,6 +12,7 @@ import { equal } from './bindings.js';
 /**
  * @import {Publication, Publications} from './publication.js'
  */
+import { fatePositions } from './publication.js';
 /**
  * @typedef {{ get<V, Slots extends object, Keys extends Record<keyof Slots, unknown>, S extends keyof Slots>(
     sub: Subscription<V, Slots, Keys>, slot: S, key: NoInfer<Keys[S]>): Frozen<Slots[S]> | undefined; put<V, Slots extends object, Keys extends Record<keyof Slots, unknown>, S extends keyof Slots>(
@@ -23,14 +24,44 @@ import { equal } from './bindings.js';
  * @typedef {Map<View, ImageEdits>} Layer
  */
 /**
- * @typedef {{
-  // Absent once the intent succeeded: only its edits and touched handles wait for their repairs.
-  project?: (projection: Projection) => void;
-  readonly order: bigint;
-  touches: Set<View>;
-  last: Layer;
-}} Preview
+ * @typedef {Folded & {readonly project: (projection: Projection) => void}} Preview
  */
+/**
+ * @typedef {'open' | 'decided' | 'withheld'} Standing
+ */
+/**
+ * @typedef {{ readonly id: bigint; readonly order: bigint; readonly queue: bigint; position?: bigint; sent: boolean; decided: boolean }} Folded
+ */
+// An intent whose position the image's proof covers is in the image already. Without a proof for
+// its queue the image cannot say whether a sent intent is in it, so the intent and every later one
+// wait for a Complete. A success with no position is in every image that is current and not due
+// when its Fate publishes. Anything else applies over the image.
+/**
+ * @param {Folded} intent
+ * @param {Proof | undefined} proof
+ * @param {boolean} current
+ * @param {boolean} blocked
+ * @returns {Standing | undefined}
+ */
+function standing(intent, proof, current, blocked) {
+    if (intent.position !== undefined) {
+        const through = proof?.get(intent.queue);
+        if (through === undefined) {
+            if (intent.sent || intent.decided)
+                return 'withheld';
+        }
+        else if (through !== null && intent.position <= through)
+            return;
+    }
+    else if (intent.decided && current)
+        return;
+    return blocked ? 'withheld' : intent.decided ? 'decided' : 'open';
+}
+const byOrder = (/**
+ * @param {Folded} a
+ * @param {Folded} b
+ */
+(a, b) => a.order < b.order ? -1 : a.order > b.order ? 1 : 0);
 /**
  * @typedef {<V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(
   handle: Subscription<V, Slots, Keys>) => Subscription<V, Slots, Keys>} Live
@@ -72,13 +103,16 @@ function mergeLayer(layer, patch) {
         }
     }
 }
+// Runs one preview over `layer` and merges its edits into the views `admit` accepts. Returns the
+// views it touched.
 /**
  * @param {Preview} preview
  * @param {Layer} layer
  * @param {WeakMap<object, View>} handles
- * @returns {void}
+ * @param {(view: View) => boolean} admit
+ * @returns {View[]}
  */
-function applyProjection(preview, layer, handles) {
+function applyProjection(preview, layer, handles, admit) {
     const refuse = (/**
      * @param {string} message
      */
@@ -100,10 +134,7 @@ function applyProjection(preview, layer, handles) {
         return sub.committed.active ? sub : undefined;
     });
     try {
-        (/**
-         * @type {(projection: Projection) => void}
-         */
-        (preview.project))({
+        preview.project({
             get: (handle, slot, typedKey) => {
                 const sub = find(handle);
                 if (!sub)
@@ -153,11 +184,12 @@ function applyProjection(preview, layer, handles) {
     finally {
         open = false;
     }
-    preview.touches = new Set([...preview.touches].filter(sub => sub.committed.active && !sub.committed.image));
-    for (const sub of patch.keys())
-        preview.touches.add(sub);
-    preview.last = patch;
+    const touched = [...patch.keys()];
+    for (const view of touched)
+        if (!admit(view))
+            patch.delete(view);
     mergeLayer(layer, patch);
+    return touched;
 }
 /**
  * @typedef {ImageState & {
@@ -284,7 +316,14 @@ export function signals(session, { previews: registry = {}, onError } = {}) {
                 continue;
             const id = intentKey(intent.intent);
             unsettled.add(id);
-            if (previews.has(id) || dropped.has(id))
+            const known = previews.get(id), { phase } = intent;
+            if (known) {
+                if (phase.tag === 'Persisted' || phase.tag === 'Sent')
+                    known.position = phase.value;
+                known.sent ||= phase.tag === 'Sent';
+                continue;
+            }
+            if (dropped.has(id))
                 continue;
             let decoded;
             try {
@@ -304,10 +343,12 @@ export function signals(session, { previews: registry = {}, onError } = {}) {
              * @type {{ key: string; args: unknown; }}
              */
             (decoded));
-            previews.set(id, { project: projection => preview(args, projection, live), order: intent.order, touches: new Set(), last: new Map() });
+            previews.set(id, { id, project: projection => preview(args, projection, live), order: intent.order,
+                queue: intentKey(intent.queue), sent: phase.tag === 'Sent', decided: false,
+                ...((phase.tag === 'Persisted' || phase.tag === 'Sent') && { position: phase.value }) });
         }
         for (const [id, preview] of previews)
-            if (preview.project && !unsettled.has(id))
+            if (!preview.decided && !unsettled.has(id))
                 previews.delete(id);
         for (const id of dropped)
             if (!unsettled.has(id))
@@ -322,24 +363,40 @@ export function signals(session, { previews: registry = {}, onError } = {}) {
          * @type {Layer}
          */
         const next = new Map();
-        const inOrder = [...previews].sort(([, a], [, b]) => a.order < b.order ? -1 : a.order === b.order ? 0 : 1);
-        for (const [id, preview] of inOrder) {
-            if (!preview.project) {
-                if ([...preview.touches].every(view => !view.active || view.committed.image))
-                    previews.delete(id);
-                else
-                    mergeLayer(next, preview.last);
+        const blocked = (/**
+         * @type {Set<View>}
+         */
+        (new Set()));
+        for (const preview of [...previews.values()].sort(byOrder)) {
+            let owed = false;
+            const admit = (/**
+             * @param {View} view
+             */
+            (view) => {
+                const { image, restored, proof, due } = view.committed, current = !!image && !restored;
+                const s = standing(preview, current ? proof : undefined, current && !due, blocked.has(view));
+                if (s === 'withheld')
+                    blocked.add(view);
+                if (s !== undefined && view.committed.active)
+                    owed = true;
+                return s === 'open' || s === 'decided';
+            });
+            /**
+             * @type {View[]}
+             */
+            let touched;
+            try {
+                touched = applyProjection(preview, next, handles, admit);
             }
-            else {
-                try {
-                    applyProjection(preview, next, handles);
-                }
-                catch (error) {
-                    previews.delete(id);
-                    dropped.add(id);
-                    onError?.(error);
-                }
+            catch (error) {
+                previews.delete(preview.id);
+                dropped.add(preview.id);
+                onError?.(error);
+                continue;
             }
+            // A delivered success stays projected until every image it touches includes it.
+            if (preview.decided && (!owed || touched.length === 0))
+                previews.delete(preview.id);
         }
         /**
          * @type {{view: View; change: ImageChange}[]}
@@ -368,8 +425,10 @@ export function signals(session, { previews: registry = {}, onError } = {}) {
                 if (!preview)
                     continue;
                 if (fate.outcome.tag === 'Returned' && !retained.has(fate.intent)) {
-                    // The committed call is gone. Only the reconciliation edits and touched handles survive.
-                    previews.set(fate.intent, { order: preview.order, touches: preview.touches, last: preview.last });
+                    preview.decided = true;
+                    const at = fatePositions.get(fate);
+                    if (at !== undefined)
+                        preview.position = at;
                 }
                 else
                     previews.delete(fate.intent);

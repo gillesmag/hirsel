@@ -310,6 +310,16 @@ export class OrderedDispatch {
      * @returns {readonly SettledCursor[]}
      */
     get cursorBuffer() { return this.frameScratch.cursors; }
+    // The token of the claimed queue the Runner named `handle` in this connection.
+    /**
+     * @param {bigint} handle
+     * @returns {bigint | undefined}
+     */
+    queueOf(handle) {
+        for (const claim of this.claimList)
+            if (claim.handle === handle)
+                return claim.queue.token;
+    }
     /**
      * @param {StoreId} history
      * @param {number} branch

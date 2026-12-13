@@ -47,7 +47,13 @@ export interface Sub extends ImageState {
   event?: EventFeed;
   // No image has reached this handle in the session yet, so a snapshot may still be restored.
   restorable?: boolean;
+  // The queue progress the image includes, by queue token: through the position, or no decision
+  // when null. Absent for an image that proves none, like a restored one.
+  proof?: Proof;
+  // A Round named the instance due: its proof holds until its next Complete.
+  due?: boolean;
 }
+export type Proof = ReadonlyMap<bigint, bigint | null>;
 
 export const key = (b: Uint8Array) => Array.from(b, n => n.toString(16).padStart(2, '0')).join('');
 
@@ -190,7 +196,7 @@ const emptyRows: readonly never[] = Object.freeze([]);
 const emptyMap: ReadonlyMap<string, never> = new Map<string, never>();
 export const invalidation: ImageChange = Object.freeze({invalidated: true, replaced: false, rows: emptyRows});
 
-type ReaderState = ImageState & {active: boolean; handle?: number; want?: Want; args?: Uint8Array};
+type ReaderState = ImageState & {active: boolean; handle?: number; want?: Want; args?: Uint8Array; proof?: Proof; due?: boolean};
 const readers = new WeakMap<object, {state: ReaderState; codec: Sub['codec']}>();
 export function subscriptionReader(handle: object) { return readers.get(handle); }
 

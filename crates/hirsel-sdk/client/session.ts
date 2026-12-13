@@ -126,7 +126,7 @@ export abstract class Session {
       admitMemoryOneLocked: record => this.admitMemoryOneLocked(record),
       noteSent: this.plainReduce ? (intent, position, row) => setSentPhase(this.kernel, intent, position, row) : undefined,
       reduce: event => this.reduce(event), record: delivery => this.publications.record(delivery),
-      recordOrdered: (call, intent, outcome, version) => this.publications.recordOrdered(call, intent, outcome, version),
+      recordOrdered: (call, intent, outcome, version, position) => this.publications.recordOrdered(call, intent, outcome, version, position),
       withdrawn: () => this.intentsChanged(),
       enqueue: fn => this.enqueue(fn), enqueueVoid: fn => this.enqueueVoid(fn),
       pump: () => this.schedulePump(), expired: item => this.expire(item),
@@ -184,6 +184,7 @@ export abstract class Session {
       resubscribe: () => this.subscribeAll(),
       applyCredit: grant => { if (this.window?.apply(this.window.epoch, grant)) this.schedulePump(); },
       pump: () => this.schedulePump(),
+      queueOf: handle => this.ordered.queueOf(handle),
       published: subs => this.snapshots.published(subs),
       suspend: () => this.snapshots.kept.suspend(this.caller),
     });

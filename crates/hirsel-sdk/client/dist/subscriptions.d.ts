@@ -1,9 +1,9 @@
 import type { DecodePayload, Occurrence } from './event.js';
-import { stageImageValue, type BatchFrame, type Sub, type Subscription, type SubscriptionCodec } from './image.js';
+import { stageImageValue, type BatchFrame, type Proof, type Sub, type Subscription, type SubscriptionCodec } from './image.js';
 import { type FindWant } from './bindings.js';
 import type { Content } from './publication.js';
 import { RoomMember, SendCredit, type LiveLink, type LiveRoom, type RoomCodec, type RoomHandlers } from './room.js';
-import type { Frame, Group, Part, Want } from './protocol/frame.js';
+import type { Frame, Group, Part, Round, Want } from './protocol/frame.js';
 import type { Snapshot } from './persistence.js';
 import type { StepEffect } from './protocol/step.js';
 export declare class Subscriptions {
@@ -25,6 +25,7 @@ export declare class Subscriptions {
             edit: ReturnType<typeof stageImageValue>;
         }[];
         groups: Group[];
+        completes: Set<Sub>;
         events: {
             handle: number;
             occurrence: Occurrence<unknown>;
@@ -35,6 +36,7 @@ export declare class Subscriptions {
         seatLosses: (() => void)[];
         subs: Sub[];
     };
+    prove(completes: ReadonlySet<Sub>, round: Round | undefined, progress: Proof): void;
     receiveLive(parts: readonly Part[]): {
         parts: Part[];
     } | {

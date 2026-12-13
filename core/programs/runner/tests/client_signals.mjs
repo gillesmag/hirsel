@@ -1,9 +1,29 @@
 import assert from 'node:assert/strict';
 
-export function signalLaws({signals,setup,ready,want,bytes,row,complete,delta,batch,queueReply,settle,returned,entries}) {
+export function signalLaws({signals,setup,ready,want,bytes,row,complete,delta,batch,queueReply,settle,returned,entries,streamKey,Memory}) {
   const raw={decode:b=>b.slice()};
+  const none={tag:'None'}, some=value=>({tag:'Some',value});
+  const round=(advances,due=[])=>some({advances,due});
+  // The Runner's progress for the fake server: each owned claim is seeded with its settled prefix in
+  // a Round at the socket's last version, and each queue reply advances its queue in its Batch.
+  function seeded(h) {
+    const last=new Map(), emit=h.server.emit.bind(h.server);
+    h.server.emit=(socket,frame)=>{ if (frame.tag==='Batch') last.set(socket,frame.values[0]); return emit(socket,frame); };
+    const seed=(socket,handle,prefix)=>h.server.emit(socket,batch(last.get(socket)??0n,[],[],[],none,round([[handle,prefix]])));
+    h.server.onClaim=(socket,ready)=>{
+      emit(socket,ready);
+      const [handle,,prefix]=ready.values[2].values;
+      seed(socket,handle,prefix);
+    };
+    // A claim made while the client connected, before this hook, is seeded now.
+    for (const socket of h.server.sockets) for (const [handle,{stream}] of socket.claims ?? []) {
+      const q=h.server.prefixes.get(Buffer.from(socket.principal).toString('hex')+':'+streamKey(stream))??-1n;
+      seed(socket,handle,q<0n?none:some(q));
+    }
+    return h;
+  }
   async function board(second=false) {
-    const h=await setup(undefined,{stubs:[{key:'main/board',args:raw}]}); await ready(h);
+    const h=seeded(await setup(undefined,{stubs:[{key:'main/board',args:raw}]})); await ready(h);
     const scripts=[];
     const adapter=signals(h.client,{previews:{'main/board':(args,projection)=>scripts[args[0]]?.(projection)},
       onError:error=>h.diagnostics.push(String(error))});
@@ -17,8 +37,12 @@ export function signalLaws({signals,setup,ready,want,bytes,row,complete,delta,ba
     };
     const left=subscribe(), right=second ? subscribe() : undefined;
     await settle();
-    const emit=async(version,groups,outcomes=[])=>{
-      h.server.emit(h.server.sockets.at(-1),batch(BigInt(version),groups,[],outcomes));
+    // Runner's order at one version: the content Batch whose Round advances the replied queues, with
+    // `due` naming instances it leaves due, then the replies in a Batch that carries no Round.
+    const emit=async(version,groups,outcomes=[],{due=[],advances=outcomes.map(o=>[o.handle,some(o.position)])}={})=>{
+      const socket=h.server.sockets.at(-1), progress=advances.length||due.length;
+      if (groups.length||progress) h.server.emit(socket,batch(BigInt(version),groups,[],[],none,progress ? round(advances,due) : none));
+      if (outcomes.length) h.server.emit(socket,batch(BigInt(version),[],[],outcomes,none,none));
       await settle();
     };
     const done=(i,outcome=returned(8))=>queueReply(h.server.calls[i],outcome);
@@ -36,7 +60,123 @@ export function signalLaws({signals,setup,ready,want,bytes,row,complete,delta,ba
     try { await law(()=>release()); } finally { release(); }
   }
 
+  const bump=sub=>projection=>{
+    const previous=projection.get(sub,0,bytes(1));
+    if (previous) projection.put(sub,0,bytes(1),row(0,1,previous.value.value[0]+1));
+  };
+  const advanceOf=reply=>[[reply.handle,some(reply.position)]];
+
   return {
+    async 'L-4a_success_before_repair'() {
+      const {sub,call,emit,done}=await board();
+      const result=call(bump(sub));
+      await settle();
+      const trace=[at(sub)];
+      await emit(2,[],[done(0)],{due:[0]});
+      assert.equal((await result).tag,'Returned');
+      trace.push(at(sub));
+      await emit(3,[complete(0,[row(0,1,11)],bytes(4))]);
+      trace.push(at(sub));
+      await emit(4,[delta(0,[row(0,1,15)])]);
+      trace.push(at(sub));
+      assert.deepEqual(trace,[11,11,11,15],'a due image keeps the success projected until its Complete includes it');
+    },
+    async 'L-4b_own_image_before_success'() {
+      const {sub,call,emit,done}=await board();
+      const result=call(bump(sub));
+      await settle();
+      const trace=[at(sub)], reply=done(0);
+      await emit(2,[delta(0,[row(0,1,11)])],[],{advances:advanceOf(reply)});
+      trace.push(at(sub));
+      await emit(3,[],[reply],{advances:[]});
+      assert.equal((await result).tag,'Returned');
+      trace.push(at(sub));
+      assert.deepEqual(trace,[11,11,11],'an image whose proof covers the intent shows it once');
+    },
+    async 'L-4c_peer_then_own'() {
+      const {sub,call,emit,done}=await board();
+      const result=call(bump(sub));
+      await settle();
+      const trace=[at(sub)];
+      await emit(2,[delta(0,[row(0,1,20)])]);
+      trace.push(at(sub));
+      await emit(3,[delta(0,[row(0,1,21)])],[done(0)]);
+      assert.equal((await result).tag,'Returned');
+      trace.push(at(sub));
+      assert.deepEqual(trace,[11,21,21],'a peer change below the intent keeps it applied over the image');
+    },
+    async 'L-4d_reply_only_and_no_op'() {
+      const {sub,call,emit,done}=await board();
+      const first=call(bump(sub)), second=call(projection=>projection.put(sub,0,bytes(2),row(0,2,30)));
+      await settle();
+      const trace=[[at(sub),at(sub,2)]], replies=[done(0),done(1)];
+      await emit(2,[],replies.slice(0,1),{advances:[]});
+      trace.push([at(sub),at(sub,2)]);
+      await emit(3,[delta(0,[row(0,1,11)])],[],{advances:advanceOf(replies[0])});
+      trace.push([at(sub),at(sub,2)]);
+      await emit(4,[],replies.slice(1));
+      assert.deepEqual((await Promise.all([first,second])).map(x=>x.tag),['Returned','Returned']);
+      trace.push([at(sub),at(sub,2)]);
+      assert.deepEqual(trace,[[11,30],[11,30],[11,30],[11,undefined]],
+        'a reply proves nothing about the image; a success its Round covers with no change shows the image');
+    },
+    async 'L-4e_one_view_due'() {
+      const {sub,right,call,emit,done}=await board(true);
+      const result=call(projection=>{ bump(sub)(projection); bump(right.sub)(projection); });
+      await settle();
+      const trace=[[at(sub),at(right.sub)]];
+      await emit(2,[delta(0,[row(0,1,11)])],[done(0)],{due:[1]});
+      assert.equal((await result).tag,'Returned');
+      trace.push([at(sub),at(right.sub)]);
+      await emit(3,[complete(1,[row(0,1,21)])]);
+      trace.push([at(sub),at(right.sub)]);
+      await emit(4,[delta(0,[row(0,1,12)]),delta(1,[row(0,1,22)])]);
+      trace.push([at(sub),at(right.sub)]);
+      assert.deepEqual(trace,[[11,21],[11,21],[11,21],[12,22]],'the advance reaches only the delivered view');
+    },
+    async 'L-4f_positionless_success'() {
+      const once={identity:bytes(2),args_fp:3n,result_fp:4n,recovery:some({tag:'Unrecovered'})};
+      let local, view;
+      const h=seeded(await setup(undefined,{wants:[want,once],kinds:['transact','transact'],
+        stubs:[{key:'main/board',args:raw},{key:'main/once',args:raw}],prepare:server=>{server.onLocal=item=>{local=item;};}}));
+      await ready(h);
+      view=signals(h.client,{previews:{'main/once':(_,projection)=>bump(view)(projection)}})
+        .track(h.client.subscribe(want,bytes(1)),()=>{});
+      await settle();
+      const socket=h.server.sockets.at(-1);
+      h.server.emit(socket,batch(1n,[complete(0,[row(0,1,10)])]));await settle();
+      const result=h.client.call(once,bytes(0),x=>x);await settle();
+      assert.equal(at(view),11);
+      h.server.emit(socket,batch(2n,[complete(0,[row(0,1,11)])]));await settle();
+      h.server.emit(socket,batch(2n,[],[],[{send_id:local.id,handle:local.handle,epoch:local.epoch,position:local.id,
+        result:{tag:'OnceDecided',value:returned(8)}}]));
+      assert.equal((await result).tag,'Returned');await settle();
+      assert.equal(at(view),11,'a success with no position is in the current image its Fate publishes over');
+    },
+    async 'L-4g_restored_image_withholds'() {
+      const query={...want,identity:bytes(3),recovery:{tag:'None'}};
+      const options={wants:[want,query],kinds:['transact','query'],stubs:[{key:'main/board',args:raw},{key:'main/q',args:raw}]};
+      const decided=server=>{server.onCall=(item,socket)=>{
+        server.prefixes.set(Buffer.from(socket.principal).toString('hex')+':'+streamKey(item.stream),item.p);
+      };};
+      const first=seeded(await setup(new Memory(),{...options,prepare:decided}));await ready(first);
+      first.client.subscribe(query,bytes(1));await settle();
+      first.server.emit(first.server.sockets[0],batch(1n,[complete(0,[row(0,1,10)])]));await settle();
+      void first.client.call(want,bytes(0),x=>x).catch(()=>{});await settle();
+      const written=new Promise(resolve=>{first.storage.onImage=resolve;});
+      first.server.emit(first.server.sockets[0],batch(2n,[complete(0,[row(0,1,11)])]));
+      await written;await first.client.close();await settle();
+      const h=seeded(await setup(first.storage,options));await ready(h);
+      let view;
+      const committed=h.client.subscribe(query,bytes(1));
+      view=signals(h.client,{previews:{'main/board':(_,projection)=>bump(committed)(projection)},onError:error=>{throw error;}})
+        .track(committed,()=>{});
+      await settle();
+      assert.equal(view.current(),false);
+      assert.equal(at(view),11,'a sent intent is withheld over a restored image, which may hold it already');
+      h.server.emit(h.server.sockets.at(-1),batch(1n,[complete(0,[row(0,1,11)])]));await settle();
+      assert.equal(at(view),11,'a Complete whose proof covers the intent shows it committed');
+    },
     async 'L-D3a_queue_order'() {
       const {sub,call,server,emit,done}=await board();
       const first=call(projection=>projection.put(sub,0,bytes(1),row(0,1,11)));
@@ -59,7 +199,7 @@ export function signalLaws({signals,setup,ready,want,bytes,row,complete,delta,ba
       const options={wants:[want,note],kinds:['transact','transact'],
         stubs:[{key:'main/rename',args:keyed},{key:'main/note',args:keyed}]};
       async function open(storage,registered,bindings=options) {
-        const h=await setup(storage,bindings);await ready(h);
+        const h=seeded(await setup(storage,bindings));await ready(h);
         const previews={'main/rename':({key,n},projection,live)=>{
           const sub=live(h.client.subscribe(want,bytes(1))), previous=projection.get(sub,0,bytes(key));
           projection.put(sub,0,bytes(key),row(0,key,(previous ? previous.value.value[0] : 0)*2+n));
@@ -253,11 +393,11 @@ export function signalLaws({signals,setup,ready,want,bytes,row,complete,delta,ba
       await emit(2,[complete(2,[row(0,1,12)],bytes(4))]);
       assert.equal(sub.current(),true);
       assert.equal(right.sub.current(),false);
-      assert.equal(at(sub),11,'the recovered preview must survive until both subscriptions are current');
-      assert.deepEqual(changes[1].image.value.get('01'),row(0,1,11));
+      assert.equal(at(sub),12,'an image whose proof covers the recovered intent shows it committed');
+      assert.deepEqual(right.sub.get(0,bytes(1)),{tag:'Pending'});
       await emit(3,[complete(3,[row(0,1,21)])]);
       assert.deepEqual([at(sub),at(right.sub)],[12,21]);
-      assert.deepEqual(changes.slice(1).map(({image})=>image.value.get('01').value.value[0]),[11,12]);
+      assert.deepEqual(changes.slice(1).map(({image})=>image.value.get('01').value.value[0]),[12]);
     },
   };
 }

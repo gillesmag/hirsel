@@ -7,7 +7,7 @@
 import { eventCallback } from './event.js';
 import { empty } from './fifo.js';
 /**
- * @import {BatchFrame, Sub} from './image.js'
+ * @import {BatchFrame, Proof, Sub} from './image.js'
  */
 /**
  * @import {KernelEvent, KernelState, Transition} from './kernel.js'
@@ -23,7 +23,7 @@ import { frameFitCost, frameFits, publishBatchDirect, releaseBatchDirect } from 
  * @import {Option} from './protocol/codec.js'
  */
 /**
- * @import {CallCredit, Done, Frame, LocalDone} from './protocol/frame.js'
+ * @import {CallCredit, Done, Frame, LocalDone, Round} from './protocol/frame.js'
  */
 /**
  * @import {EndReason, Fate as CodecFate, Publication as CodecPublication, RecoveryIdentity} from './protocol/step.js'
@@ -31,6 +31,7 @@ import { frameFitCost, frameFits, publishBatchDirect, releaseBatchDirect } from 
 /**
  * @import {Fate, Publication} from './publication.js'
  */
+import { fatePositions } from './publication.js';
 /**
  * @import {Event, Phase} from './state.js'
  */
@@ -67,7 +68,7 @@ function codecFate({ intent, deliveryVersion, outcome, localRefusal }, state) {
  * @typedef {{ readonly fate: Fate; readonly call?: Waiter }} Delivery
  */
 /**
- * @typedef {{ readonly plainReduce: boolean; phase(): Phase; state(): KernelState; owed(): RecoveryIdentity[]; run(event: Event): Promise<void>; reduce(event: KernelEvent): Transition; publishVersion(epoch: number, version: bigint): void; inspectOutcomes(done: readonly Done[], local: readonly LocalDone[]): ReadonlyMap<bigint, number> | undefined; collectAnswers(rows: readonly Done[], version: bigint, seen: Set<Lane>, out: Completion[]): void; complete(done: readonly Completion[]): Promise<void>; outcomes(rows: readonly Done[], version: bigint): Promise<void>; adjacent(frames: readonly BatchFrame[], publish: (frame: BatchFrame) => boolean | Promise<boolean>): boolean | undefined | Promise<boolean | undefined>; handoff(publish: () => boolean): boolean | Promise<boolean>; ordered(rows: readonly QueueReply[], version: bigint): Promise<boolean>; finishLocal(id: bigint, outcome: Outcome<Uint8Array>, version?: bigint): Promise<void>; incompatible(code: number, epoch: number): Promise<void>; resubscribe(): Promise<void>; applyCredit(grant: CallCredit): void; pump(): void; published(subs: readonly Sub[]): void; suspend(): Promise<void> }} Session
+ * @typedef {{ readonly plainReduce: boolean; phase(): Phase; state(): KernelState; owed(): RecoveryIdentity[]; run(event: Event): Promise<void>; reduce(event: KernelEvent): Transition; publishVersion(epoch: number, version: bigint): void; inspectOutcomes(done: readonly Done[], local: readonly LocalDone[]): ReadonlyMap<bigint, number> | undefined; collectAnswers(rows: readonly Done[], version: bigint, seen: Set<Lane>, out: Completion[]): void; complete(done: readonly Completion[]): Promise<void>; outcomes(rows: readonly Done[], version: bigint): Promise<void>; adjacent(frames: readonly BatchFrame[], publish: (frame: BatchFrame) => boolean | Promise<boolean>): boolean | undefined | Promise<boolean | undefined>; handoff(publish: () => boolean): boolean | Promise<boolean>; ordered(rows: readonly QueueReply[], version: bigint): Promise<boolean>; finishLocal(id: bigint, outcome: Outcome<Uint8Array>, version?: bigint): Promise<void>; incompatible(code: number, epoch: number): Promise<void>; resubscribe(): Promise<void>; applyCredit(grant: CallCredit): void; pump(): void; queueOf(handle: bigint): bigint | undefined; published(subs: readonly Sub[]): void; suspend(): Promise<void> }} Session
  */
 export class PublicationDriver {
     subscriptions;
@@ -123,6 +124,11 @@ export class PublicationDriver {
      * @type {(bigint) | undefined}
      */
     version;
+    // The queue progress the Rounds have reported since the last Reset or transport loss, by queue token.
+    /**
+     * @type {Proof}
+     */
+    progress = new Map();
     terminal = false;
     // Counts invalidations, so a frame staged before one publishes none of its content after it.
     cleared = 0;
@@ -235,6 +241,7 @@ export class PublicationDriver {
         const { handles, events } = this.subscriptions.clear();
         this.subscriptions.credit.reset();
         this.version = undefined;
+        this.progress = new Map();
         if (handles.length)
             this.emit({ tag: 'Gap', after, handles, events, fates: [] });
     }
@@ -533,7 +540,7 @@ export class PublicationDriver {
             return;
         }
         if (frame.tag === 'Batch') {
-            const [version, , , , outcomes, local, ordered, credit] = frame.values;
+            const [version, , , , outcomes, local, ordered, credit, round] = frame.values;
             /**
              * @type {ReturnType<Subscriptions['stage']>}
              */
@@ -573,6 +580,9 @@ export class PublicationDriver {
             this.version = version;
             const publish = () => {
                 const { content, seatLosses, subs } = this.subscriptions.commit(staged);
+                if (round.tag === 'Some')
+                    this.advance(round.value);
+                this.subscriptions.prove(staged.completes, round.tag === 'Some' ? round.value : undefined, this.progress);
                 for (const notify of seatLosses)
                     eventCallback(notify);
                 const visible = this.publishBatch(version, content, staged.events, delivered, frame, staged.groups);
@@ -610,6 +620,7 @@ export class PublicationDriver {
             this.session.reduce({ tag: 'RetireInstances' });
             const { handles, events } = this.subscriptions.clear();
             this.version = undefined;
+            this.progress = new Map();
             if (current(this.session.phase(), { epoch })) {
                 await this.session.run({ tag: 'PublishedVersion', epoch, version });
             }
@@ -660,6 +671,25 @@ export class PublicationDriver {
             }
         }
     }
+    // Only a handle the client claimed in this connection names a queue; an advance of any other,
+    // retired or never assigned, proves nothing the client holds.
+    /**
+     * @param {Round} arg0
+     * @returns {void}
+     */
+    advance({ advances }) {
+        /**
+         * @type {Map<bigint, bigint | null> | undefined}
+         */
+        let next;
+        for (const [handle, terminal] of advances) {
+            const queue = this.session.queueOf(handle);
+            if (queue !== undefined)
+                (next ??= new Map(this.progress)).set(queue, terminal.tag === 'Some' ? terminal.value : null);
+        }
+        if (next)
+            this.progress = next;
+    }
     /**
      * @param {readonly Item[]} items
      * @returns {boolean}
@@ -696,9 +726,10 @@ export class PublicationDriver {
      * @param {bigint} intent
      * @param {Outcome<Uint8Array>} outcome
      * @param {bigint} deliveryVersion
+     * @param {bigint} [position]
      * @returns {void}
      */
-    recordOrdered(call, intent, outcome, deliveryVersion) {
+    recordOrdered(call, intent, outcome, deliveryVersion, position) {
         // Only pool Delivery/Fate wrappers when strictly inside the non-tapped, zero-observer adjacent turn.
         if (this.deliveries === this.scratchDeliveries && this.session.plainReduce && this.observers.size === 0) {
             /**
@@ -720,7 +751,10 @@ export class PublicationDriver {
             this.scratchDeliveries.push(slot);
             return;
         }
-        this.record({ call, fate: { intent, outcome, deliveryVersion } });
+        const fate = { intent, outcome, deliveryVersion };
+        if (position !== undefined)
+            fatePositions.set(fate, position);
+        this.record({ call, fate });
     }
     /**
      * @param {Waiter} call

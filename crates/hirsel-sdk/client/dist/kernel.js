@@ -473,9 +473,9 @@ function finish(state, operation, completed) {
  */
 function frameCostBytes(frame) {
     if (frame.tag === 'Batch') {
-        const [, , , groups, done, local, ordered, credit] = frame.values;
-        if (groups.length === 0 && local.length === 0) {
-            let bytes = credit.tag === 'Some' ? 72 : 44;
+        const [, , , groups, done, local, ordered, credit, round] = frame.values;
+        if (groups.length === 0 && local.length === 0 && round.tag === 'None') {
+            let bytes = credit.tag === 'Some' ? 76 : 48;
             for (let i = 0; i < done.length; i++) {
                 const outcome = done[i].outcome;
                 if (outcome.tag !== 'Returned') {

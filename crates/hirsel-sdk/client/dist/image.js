@@ -47,7 +47,10 @@ export { equal } from './bindings.js';
  * @typedef {{ deadlineMs?: number; signal?: AbortSignal; queue?: string }} CallOptions
  */
 /**
- * @typedef {ImageState & { want: Want; args: Uint8Array; wireId?: number; handle: number; active: boolean; codec: SubscriptionCodec<unknown, ImageSlots, ImageSlots>; event?: EventFeed; restorable?: boolean }} Sub
+ * @typedef {ImageState & { want: Want; args: Uint8Array; wireId?: number; handle: number; active: boolean; codec: SubscriptionCodec<unknown, ImageSlots, ImageSlots>; event?: EventFeed; restorable?: boolean; proof?: Proof; due?: boolean }} Sub
+ */
+/**
+ * @typedef {ReadonlyMap<bigint, bigint | null>} Proof
  */
 export const key = (/**
  * @param {Uint8Array} b
@@ -273,7 +276,7 @@ const emptyMap = (/**
  */
 export const invalidation = Object.freeze({ invalidated: true, replaced: false, rows: emptyRows });
 /**
- * @typedef {ImageState & {active: boolean; handle?: number; want?: Want; args?: Uint8Array}} ReaderState
+ * @typedef {ImageState & {active: boolean; handle?: number; want?: Want; args?: Uint8Array; proof?: Proof; due?: boolean}} ReaderState
  */
 const readers = (/**
  * @type {WeakMap<object, { state: ReaderState; codec: Sub["codec"]; }>}

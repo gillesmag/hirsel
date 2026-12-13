@@ -6,7 +6,7 @@ import type { Completion, Lane, Waiter } from './lanes.js';
 import type { Outcome } from './outcome.js';
 import type { CallCredit, Done, Frame, LocalDone } from './protocol/frame.js';
 import type { Publication as CodecPublication, RecoveryIdentity } from './protocol/step.js';
-import type { Fate, Publication } from './publication.js';
+import { type Fate, type Publication } from './publication.js';
 import { type Event, type Phase } from './state.js';
 import type { Subscriptions } from './subscriptions.js';
 type Update = Extract<Frame, {
@@ -37,6 +37,7 @@ interface Session {
     resubscribe(): Promise<void>;
     applyCredit(grant: CallCredit): void;
     pump(): void;
+    queueOf(handle: bigint): bigint | undefined;
     published(subs: readonly Sub[]): void;
     suspend(): Promise<void>;
 }
@@ -58,6 +59,7 @@ export declare class PublicationDriver {
     private pendingFrame?;
     private pendingBytes?;
     private version?;
+    private progress;
     private terminal;
     private cleared;
     constructor(subscriptions: Subscriptions, session: Session);
@@ -80,9 +82,10 @@ export declare class PublicationDriver {
     private receiveAdjacentLegacy;
     private publishAdjacent;
     receive(frame: Update, epoch: number): Promise<void>;
+    private advance;
     recovered(items: readonly Item[]): boolean;
     record(delivery: Delivery): void;
-    recordOrdered(call: Waiter, intent: bigint, outcome: Outcome<Uint8Array>, deliveryVersion: bigint): void;
+    recordOrdered(call: Waiter, intent: bigint, outcome: Outcome<Uint8Array>, deliveryVersion: bigint, position?: bigint): void;
     reject(call: Waiter, error: unknown): void;
     private localOutcomes;
     private takeDeliveries;

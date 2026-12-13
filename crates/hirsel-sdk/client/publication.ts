@@ -13,6 +13,9 @@ export interface Fate {
   readonly localRefusal?: string;
 }
 
+// The position of an ordered intent on its queue's stream, keyed by the Fate the reply delivered.
+export const fatePositions = new WeakMap<Fate, bigint>();
+
 export interface Content {
   readonly handle: number;
   readonly change: ImageChange;
