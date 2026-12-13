@@ -301,7 +301,7 @@ fn served_place_takes_exec_under_its_launch_grant() {
     exec_bindings(&mut options).push(hirsel_pkg::exec_binding::ExecBinding {
         request: request.clone(),
         policy: Some(digest),
-        workdir: None,
+        base: hirsel_pkg::exec_binding::PolicyBase::Cwd,
     });
     let built = product.build(&entry, &options).unwrap().executable;
     assert!(hirsel_launch::is_place(
@@ -588,7 +588,7 @@ fn exec_startup_binds_the_policy_and_pins_the_image() {
     exec_bindings(&mut options).push(hirsel_pkg::exec_binding::ExecBinding {
         request: request.clone(),
         policy: Some(expected),
-        workdir: None,
+        base: hirsel_pkg::exec_binding::PolicyBase::Cwd,
     });
     let main = DefPath::from_full("app@1/main/main").unwrap();
     let built = product.build(&main, &options).unwrap();

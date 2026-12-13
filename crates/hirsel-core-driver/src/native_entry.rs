@@ -471,11 +471,7 @@ impl<'a> Plan<'a> {
             .map(|grant| {
                 Ok((
                     grant.request.text(),
-                    grant
-                        .workdir
-                        .as_ref()
-                        .map(|path| path.as_os_str().as_bytes().to_vec())
-                        .unwrap_or_default(),
+                    grant.base.encode(),
                     grant.digest().map_err(NativeStop::Entry)?,
                 ))
             })

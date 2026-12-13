@@ -78,6 +78,24 @@ impl Request {
             .map_err(|reason| self.policy_refusal(workdir, reason))
     }
 
+    /// The policy in `source`, the text of this request's file read beneath the
+    /// installation root `root` (`InstalledExec`). The directory that holds the
+    /// file there is the installation root of its installed profiles.
+    pub fn read_installed(
+        &self,
+        root: &Path,
+        source: std::io::Result<String>,
+    ) -> Result<Policy, String> {
+        let source = source
+            .map_err(|error| self.policy_refusal(root, format_args!("could not read: {error}")))?;
+        let holder = match Path::new(&self.file).parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => root.join(parent),
+            _ => root.to_path_buf(),
+        };
+        Policy::parse(&source, &self.names, Some(&holder))
+            .map_err(|reason| self.policy_refusal(root, reason))
+    }
+
     pub fn check_digest(
         &self,
         workdir: &Path,

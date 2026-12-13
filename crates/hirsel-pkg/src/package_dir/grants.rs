@@ -134,10 +134,17 @@ impl Grants {
             self.exec.push(crate::exec_binding::ExecBinding {
                 request,
                 policy: None,
-                workdir: None,
+                base: crate::exec_binding::PolicyBase::Cwd,
             });
         } else if value == "Exec" {
             return Err(hirsel_core_net::exec::GRANT_SYNTAX.into());
+        } else if let Some(request) = value.strip_prefix("InstalledExec=") {
+            let request = hirsel_core_net::exec::Request::parse(request)
+                .map_err(|_| INSTALLED_EXEC_SYNTAX)?;
+            self.exec
+                .push(crate::exec_binding::ExecBinding::installed(request)?);
+        } else if value == "InstalledExec" {
+            return Err(INSTALLED_EXEC_SYNTAX.into());
         } else if let Some(interface) = value.strip_prefix("Foreign=") {
             DefPath::from_full(interface)
                 .ok_or("expected Foreign=package@major/module/interface")?;
@@ -366,8 +373,12 @@ pub fn non_dir(g: O) -> G {
             policy,
         },
         O::Exec { policy, profiles } => G::Exec { policy, profiles },
+        O::InstalledExec { policy, profiles } => G::InstalledExec { policy, profiles },
     }
 }
+
+const INSTALLED_EXEC_SYNTAX: &str =
+    "InstalledExec requires --grant 'InstalledExec=PATH NAME[,NAME]'";
 
 pub const LOOPBACK_RULES: [&str; 2] = ["Listen 127.0.0.0/8 0-65535", "Connect 127.0.0.0/8 0-65535"];
 
@@ -452,16 +463,9 @@ pub fn exec_arguments(program: Option<&cfg::Program>) -> Result<Vec<String>, Str
     };
     let mut out = Vec::new();
     for grant in grants {
-        if let G::Exec { policy, profiles } = grant {
+        if let G::Exec { policy, profiles } | G::InstalledExec { policy, profiles } = grant {
             let request = net::exec::Request::new(policy.clone(), profiles.clone())?;
-            out.push(
-                crate::exec_binding::ExecBinding {
-                    request,
-                    policy: None,
-                    workdir: None,
-                }
-                .argument(),
-            );
+            out.push(format!("--hirsel-exec={}", request.text()));
         }
     }
     Ok(out)
@@ -576,8 +580,13 @@ pub fn decode(values: impl IntoIterator<Item = G>) -> Result<Grants, String> {
             G::Exec { policy, profiles } => out.exec.push(crate::exec_binding::ExecBinding {
                 request: net::exec::Request::new(policy, profiles)?,
                 policy: None,
-                workdir: None,
+                base: crate::exec_binding::PolicyBase::Cwd,
             }),
+            G::InstalledExec { policy, profiles } => {
+                out.exec.push(crate::exec_binding::ExecBinding::installed(
+                    net::exec::Request::new(policy, profiles)?,
+                )?)
+            }
         }
     }
     net.check_roots()?;

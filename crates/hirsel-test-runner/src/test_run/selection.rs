@@ -168,7 +168,10 @@ pub(super) fn configure(
                 return Err(NativeStop::Entry(refusals.join("\n")));
             }
             for grant in test_options.exec_grants_mut().iter_mut().take(exec) {
-                grant.workdir = Some(std::env::current_dir()?);
+                if grant.base != hirsel_pkg::exec_binding::PolicyBase::Installed {
+                    grant.base =
+                        hirsel_pkg::exec_binding::PolicyBase::Workdir(std::env::current_dir()?);
+                }
                 grant.seal_policy().map_err(NativeStop::Entry)?;
             }
         }

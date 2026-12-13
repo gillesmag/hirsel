@@ -374,7 +374,20 @@ impl OsProcess {
                     .exec_ops
                     .as_ref()
                     .ok_or_else(|| StartupError::Exec("no Exec startup operations".into()))?;
-                Some((ops.load)(input, &exec_approvals, describe_mode, unix)?)
+                let managed = startup::launcher_managed([
+                    inherited_store.is_some(),
+                    isolated_store.is_some(),
+                    false,
+                    assets.is_some(),
+                    std::env::var_os(super::APPLICATION_XDG_HOME).is_some(),
+                ]);
+                Some((ops.load)(
+                    input,
+                    &exec_approvals,
+                    describe_mode,
+                    unix,
+                    managed,
+                )?)
             } else {
                 if unix {
                     let probe = net_ops.ok_or(StartupError::NetRules)?.unix_probe;

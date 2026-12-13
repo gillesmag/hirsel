@@ -620,6 +620,7 @@ define the two subsets used by test overrides.
 | `Foreign(String)` | Foreign interface approval. |
 | `Loader(String)` | Named pool for a [Loader binding](launch.md#release-recipe-and-host-assembly). |
 | `Exec` | `policy: String` and `profiles: List[String]` select [process execution policy](exec.md). |
+| `InstalledExec` | As `Exec`, with `policy` a path beneath the installation root, the directory that holds the running image. See [installed policies](exec.md#installed-policies). |
 
 Program grant paths that are relative resolve where the executable starts.
 Test directory grants are relative to the isolated test work directory when

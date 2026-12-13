@@ -238,7 +238,7 @@ pub(crate) fn refuse_unmatched_grants(
             options
                 .exec_grants
                 .get(counts[GrantKind::Exec as usize])
-                .map(|grant| format!("--grant Exec={}", grant.request.text()))
+                .map(|grant| format!("--grant {}", grant.grant()))
         })
         .or_else(|| {
             options

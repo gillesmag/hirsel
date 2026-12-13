@@ -340,6 +340,7 @@ pub type NonDirGrant: codec =
     | Cred(parameter: String, source: String, policy: String)
     | Foreign(String)
     | Exec(policy: String, profiles: List[String])
+    | InstalledExec(policy: String, profiles: List[String])
     | Loader(String)
     | Telemetry
     | Places(parameter: String, class: String)

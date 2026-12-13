@@ -420,7 +420,7 @@ fn rl9_narrowed_exec_crosses() {
         let binding = hirsel_pkg::exec_binding::ExecBinding {
             request: request.clone(),
             policy: Some(digest),
-            workdir: None,
+            base: hirsel_pkg::exec_binding::PolicyBase::Cwd,
         };
         let argument = binding.argument();
         exec_bindings(&mut options).push(binding);

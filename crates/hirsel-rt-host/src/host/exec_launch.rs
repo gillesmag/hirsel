@@ -7,7 +7,7 @@ use crate::host::exec::Supervisor;
 #[cfg(target_os = "linux")]
 use crate::host::exec_helper::Custody;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-use hirsel_core_ids::launch::{FIRST_INHERITED_FD, INHERITED_SLOT};
+use hirsel_core_ids::launch::{FIRST_INHERITED_FD, INHERITED_SLOT, INSTALLED_DIR_MARKER};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use hirsel_core_net::exec::Request;
 use hirsel_rt_kernel::{installed::Installed, process::View};
@@ -19,6 +19,8 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 #[cfg(target_os = "linux")]
 use std::sync::Arc;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use std::{io, os::fd::AsFd};
 
 #[repr(C)]
 pub struct Binding {
@@ -32,7 +34,8 @@ pub struct Operations {
     pub(crate) supervisor: fn() -> !,
     #[cfg(target_os = "macos")]
     pub(crate) terminal: fn() -> !,
-    pub(crate) load: unsafe fn(&OsConfig, &[&[u8]], bool, bool) -> Result<Launch, StartupError>,
+    pub(crate) load:
+        unsafe fn(&OsConfig, &[&[u8]], bool, bool, bool) -> Result<Launch, StartupError>,
 }
 
 impl Operations {
@@ -79,13 +82,16 @@ impl Launch {
 }
 
 /// The bindings `input` seals. A binding's inherited workdir is at its slot's
-/// descriptor, numbered after every directory slot.
+/// descriptor, numbered after every directory slot. An installed binding's policy lies
+/// beneath the installation root, which a `managed` start (one the launcher runs for a
+/// group) does not have.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 unsafe fn load(
     input: &OsConfig,
     approvals: &[&[u8]],
     preview: bool,
     unix: bool,
+    managed: bool,
 ) -> Result<Launch, StartupError> {
     // SAFETY: the launcher's table holds `exec_bindings_len` bindings.
     let bindings =
@@ -113,7 +119,45 @@ unsafe fn load(
         }
         let workdir = view(binding.workdir);
         let descriptor_path;
-        let (base, policy) = if workdir == INHERITED_SLOT.as_bytes() {
+        let installation;
+        let (base, policy) = if workdir == INSTALLED_DIR_MARKER.as_bytes() {
+            if managed {
+                return Err(StartupError::Exec(format!(
+                    "installed Exec[{}] policy `{}`: a start the launcher runs for a group has no installation",
+                    request.names.join(","),
+                    request.file
+                )));
+            }
+            let (root, fd) = crate::os::directory_grant::installation_root().map_err(|error| {
+                StartupError::Exec(format!(
+                    "installed Exec[{}] policy `{}`: the installation root is unavailable: {error}",
+                    request.names.join(","),
+                    request.file
+                ))
+            })?;
+            installation = root;
+            let source = crate::os::directory_grant::open_installed_file(fd.as_fd(), &request.file)
+                .map_err(|error| match error.raw_os_error() {
+                    Some(libc::ELOOP | libc::EXDEV) => io::Error::new(
+                        error.kind(),
+                        "leaves the installation through a symbolic link",
+                    ),
+                    Some(libc::EINVAL) => io::Error::new(
+                        error.kind(),
+                        "is not a file path beneath the installation root",
+                    ),
+                    _ => error,
+                })
+                .and_then(|file| {
+                    let mut source = String::new();
+                    std::io::Read::read_to_string(&mut std::fs::File::from(file), &mut source)?;
+                    Ok(source)
+                });
+            (
+                installation.as_path(),
+                request.read_installed(&installation, source),
+            )
+        } else if workdir == INHERITED_SLOT.as_bytes() {
             let fd = FIRST_INHERITED_FD + (input.directories_len + index) as i32;
             descriptor_path = format!("/dev/fd/{fd}");
             let base = Path::new(&descriptor_path);
@@ -195,6 +239,12 @@ fn probe_with_unix() -> std::io::Result<()> {
 }
 
 #[cfg(target_os = "ios")]
-unsafe fn load(_: &OsConfig, _: &[&[u8]], _: bool, _: bool) -> Result<Launch, StartupError> {
+unsafe fn load(
+    _: &OsConfig,
+    _: &[&[u8]],
+    _: bool,
+    _: bool,
+    _: bool,
+) -> Result<Launch, StartupError> {
     Err(std::io::Error::from_raw_os_error(libc::ENOTSUP).into())
 }

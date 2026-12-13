@@ -588,6 +588,14 @@ pub(crate) struct DirectorySlots {
     pub(super) finish: Option<Box<dyn FnOnce(&mut super::OsProcess) -> Result<(), StartupError>>>,
 }
 
+/// Whether the launcher runs this start for a group: it handed the start a Store, an
+/// isolated store, a work directory, a staged asset tree, the application's XDG home
+/// (`handed`) or a launch image. Such a start lies in its content store or work directory,
+/// which is no installation (launch.md "Installed directories").
+pub(crate) fn launcher_managed(handed: [bool; 5]) -> bool {
+    handed.contains(&true) || std::env::var_os(hirsel_core_ids::launch::LAUNCH_IMAGE_ENV).is_some()
+}
+
 /// Open the launcher's directory slots, preserving deferred creation until
 /// all grant requirements and the first open directory probe have succeeded.
 /// A relative designation resolves in `workdir`; without one it resolves in
@@ -606,14 +614,13 @@ pub(crate) unsafe fn open_slots(
     use crate::os::launcher_paths::GrantBoundary;
 
     let mut slots = DirectorySlots::default();
-    // A start the launcher runs for a group lies in its content store or work directory,
-    // which is no installation.
-    let managed = inherited_store.is_some()
-        || isolated.is_some()
-        || workdir.is_some()
-        || assets.is_some()
-        || xdg_home.is_some()
-        || std::env::var_os(hirsel_core_ids::launch::LAUNCH_IMAGE_ENV).is_some();
+    let managed = launcher_managed([
+        inherited_store.is_some(),
+        isolated.is_some(),
+        workdir.is_some(),
+        assets.is_some(),
+        xdg_home.is_some(),
+    ]);
     let boundary = if input.directories_len > 0 && isolated.is_none() {
         GrantBoundary::for_application(workdir, assets)?
     } else {

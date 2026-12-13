@@ -86,6 +86,8 @@ resolved against the launch's working directory, as a `Dir` path is
 ([launch](launch.md#release-recipe-and-host-assembly)), and is read on the host that starts
 the run. Every grant has a **policy digest** (EXEC-2), and the build that the run launches
 carries it in its `Exec` binding ([launch](launch.md#release-recipe-and-host-assembly)).
+`--grant 'InstalledExec=PATH NAME[,NAME]'` is the same grant with `PATH` read beneath the
+installation root at startup instead ([installed policies](#installed-policies)).
 
 **One rule for every launch.** A process that starts a run with an `Exec` grant loads the
 policy from `FILE` once, computes its digest, and compares it with the binding of the build
@@ -243,6 +245,27 @@ install record, the digest continues after the profiles with the target and the 
 files, then each destination with its 32-byte pin in bytewise order of destination, each
 variable field and the count with the same `u32` encoding. A policy without a record has
 the same digest as before. The approval line names the resolved image path.
+
+#### Installed policies
+
+A movable installation also finds its policy wherever it is moved and whatever directory it
+is started from. `InstalledExec("PATH", [NAME])` in a manifest, or
+`--grant 'InstalledExec=PATH NAME[,NAME]'`, names the policy by a path beneath the
+installation root: the directory that holds the running image, found as for
+[installed directories](launch.md#installed-directories) (the kernel's executable or a
+development slab's script, checked by device and inode, never argv, the environment or the
+working directory). `PATH` follows the recorded-path rule above and names a file, never `.`;
+the build and `--grant` refuse any other path, and startup refuses it again. The build reads
+`PATH` from the CLI working directory to seal the digest, which binds no root, so the
+staging directory is never baked in. At startup the launch opens `PATH` beneath the root
+without following any symbolic link, and the directory that holds it is the installation
+root of its installed profiles. The approval is unchanged: the launching command approves `PATH NAME[,NAME]` as
+for any `Exec` grant, and the digest must equal the binding's. A missing
+policy, a link on its path or an escaping path refuses the start before `main` with one
+line naming `Exec[NAME] policy` and the path. A plain `Exec=FILE` keeps its working-directory
+meaning. A start the launcher runs for a group and an in-process execution have no
+installation and refuse the grant, a release recipe refuses it, and the
+[law gate](launch.md#the-law-gate-and-the-settler) denies it.
 
 An install record grants nothing. Declaring a helper in the record, or as a profile that
 the grant does not name, neither starts it nor authorizes its execution. Only the explicit

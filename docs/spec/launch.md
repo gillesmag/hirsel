@@ -194,7 +194,9 @@ read-only, like `ReadOnlyDir`, and binds the next `Dir` parameter in slot order.
   `main`. The [law gate](#the-law-gate-and-the-settler) denies the grant.
   `hirsel run --rebind-dir` and `hirsel test --fixture` can stand in another directory for
   the parameter ([cli](cli.md#rebinding-a-local-directory)). An installed Exec helper's cwd
-  label uses the [same root rule](exec.md#installed-profiles) from its policy file.
+  label uses the [same root rule](exec.md#installed-profiles) from its policy file, and an
+  `InstalledExec` grant finds that policy file beneath this root
+  ([installed policies](exec.md#installed-policies)).
 
 ## Describe launch
 
@@ -2689,7 +2691,7 @@ nothing:
    working directory (PROG-4). The gate stops with `Denied`, naming the test and the grant,
    and runs no test, when any of these holds:
    - the tree grants any test anything else (`Net`, `Env`, `Exec`, `Process`, `Secret`,
-     `Cred`, `Foreign`, `InstalledDir`, an absolute `Dir`);
+     `Cred`, `Foreign`, `InstalledDir`, `InstalledExec`, an absolute `Dir`);
    - a test's reach holds a foreign function, as `hirsel test` reports it;
    - the configuration names a property corpus or a recording.
 

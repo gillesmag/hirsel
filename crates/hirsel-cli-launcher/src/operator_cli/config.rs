@@ -55,6 +55,9 @@ fn grant(g: G) -> String {
         G::Process => "Process".into(),
         G::Foreign(n) => format!("Foreign={n}"),
         G::Exec { policy, profiles } => format!("Exec={policy} {}", profiles.join(",")),
+        G::InstalledExec { policy, profiles } => {
+            format!("InstalledExec={policy} {}", profiles.join(","))
+        }
         G::Env(names) => format!("Env={}", names.join(",")),
         G::Secret {
             parameter,

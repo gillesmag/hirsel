@@ -93,6 +93,7 @@ pub(super) fn authority(tree: &Tree) -> Result<(), Failure> {
             Grant::Process => "Process".into(),
             Grant::Net(_) => "Net".into(),
             Grant::Exec { .. } => "Exec".into(),
+            Grant::InstalledExec { .. } => "InstalledExec".into(),
             Grant::Foreign(_) => "Foreign".into(),
             Grant::Env(_) => "Env".into(),
             Grant::Secret { .. } => "Secret".into(),

@@ -358,6 +358,7 @@ OPENAT2_TEST_CASES = {
         "native::tests::exec_child_records_its_own_replayable_output",
     ],
     "hirsel-driver-tests-test-native_laws": [
+        "native::tests::installed_exec_moves_with_its_bundle",
         "native::tests::profiler_replay_memory_peaks_match_the_runtime_metrics",
         "native::tests::profiler_replays_an_explicit_inputs_entry_and_checks_its_identity",
         "native::tests::exec_unix_recording_replays_without_host_resources",

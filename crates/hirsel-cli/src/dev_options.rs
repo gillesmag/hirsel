@@ -154,7 +154,10 @@ impl Options {
                 }
                 Opt::Grant(value) => {
                     options.net |= value.starts_with("Net");
-                    if let Some(request) = value.strip_prefix("Exec=") {
+                    if let Some(request) = value
+                        .strip_prefix("Exec=")
+                        .or_else(|| value.strip_prefix("InstalledExec="))
+                    {
                         let request = hirsel_core_net::exec::Request::parse(request)?;
                         options
                             .exec

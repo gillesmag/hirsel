@@ -3,6 +3,7 @@ use hirsel_core_driver::NativeOptions;
 use hirsel_core_ids::launch::{
     FIRST_INHERITED_FD, INHERITED_SLOT, READ_ONLY_DIR_PREFIX, read_only_dir_path,
 };
+use hirsel_pkg::exec_binding::PolicyBase;
 use serde::{Deserialize, Serialize};
 use std::io;
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
@@ -57,7 +58,7 @@ impl InheritedSlots {
         }
         let first = options.directories.len();
         for (slot, grant) in options.exec_grants_mut().iter_mut().enumerate() {
-            if let Some(workdir) = &mut grant.workdir
+            if let PolicyBase::Workdir(workdir) = &mut grant.base
                 && inherit(workdir, first + slot).is_some()
             {
                 *workdir = PathBuf::from(INHERITED_SLOT);

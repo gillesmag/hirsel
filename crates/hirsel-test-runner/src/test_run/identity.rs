@@ -517,7 +517,7 @@ mod tests {
                         names: vec!["git".into()],
                     },
                     policy: Some([1; 32]),
-                    workdir: None,
+                    base: hirsel_pkg::exec_binding::PolicyBase::Cwd,
                 }]
             }),
             ("env", |g| {

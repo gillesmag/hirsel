@@ -129,7 +129,7 @@ impl Package {
             && !self
                 .grants
                 .iter()
-                .any(|g| matches!(g,Grant::Exec{profiles,..} if profiles.contains(&r.slot)))
+                .any(|g| matches!(g,Grant::Exec{profiles,..}|Grant::InstalledExec{profiles,..} if profiles.contains(&r.slot)))
         {
             return Err("missing Exec profile".into());
         }

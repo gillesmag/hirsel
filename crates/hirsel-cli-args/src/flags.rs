@@ -221,6 +221,7 @@ flags! {
         Unix socket paths are relative to their UnixRoot.\n\
         Relative Secret file: and Cred STS file: or roots: paths use the program's working directory.\n\
         Exec=FILE NAME[,NAME] reads a relative FILE from the CLI working directory at build time and the launch working directory at startup.\n\
+        InstalledExec=PATH NAME[,NAME] reads PATH beneath the directory that holds the running executable at startup.\n\
         For hirsel test, Exec uses the CLI working directory at startup too.";
     Filter ["--filter"] "TEXT" => "Select test definition paths containing TEXT. Repeat to select the union; each TEXT must match a test.";
     RebindDir ["--rebind-dir"] "PARAM=ABS_PATH" => "Replace a physical manifest directory parameter for this local invocation, preserving its rights. Repeat for distinct parameters; test requires one --exact definition.";

@@ -99,6 +99,16 @@ pub(crate) fn open_installed(root: BorrowedFd<'_>, path: &str) -> io::Result<Own
     hirsel_core_net::unix::open_beneath(root, &path, libc::O_RDONLY | libc::O_DIRECTORY)
 }
 
+/// Open the regular file `path` beneath the installation root `root`, following no symbolic
+/// link and never leaving the root. `path` is a checked root-relative path.
+pub(crate) fn open_installed_file(root: BorrowedFd<'_>, path: &str) -> io::Result<OwnedFd> {
+    if path == "." || hirsel_core_ids::launch::installed_path_problem(path).is_some() {
+        return Err(io::Error::from_raw_os_error(libc::EINVAL));
+    }
+    let path = CString::new(path)?;
+    hirsel_core_net::unix::open_beneath(root, &path, libc::O_RDONLY)
+}
+
 /// Open the read-only grant `path`. A relative path whose first component the staged asset
 /// tree `assets` holds opens in that tree and only there, so a grant at, under or above a
 /// staged root reads the generation its start was given and never a workdir directory a

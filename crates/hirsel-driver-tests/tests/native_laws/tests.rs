@@ -25,6 +25,7 @@ mod fault_fixture;
 include!("provider_m3_native.rs");
 include!("instance_ir_native.rs");
 include!("startup_native.rs");
+include!("installed_exec_native.rs");
 include!("test_run_suite.rs");
 #[path = "store_recovery.rs"]
 mod store_recovery;

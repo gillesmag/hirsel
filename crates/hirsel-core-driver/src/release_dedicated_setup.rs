@@ -74,12 +74,7 @@ pub(super) fn dedicated_setup(
             options
                 .exec_grants
                 .iter()
-                .map(|grant| {
-                    grant
-                        .workdir
-                        .as_ref()
-                        .map(|path| path.as_os_str().as_bytes())
-                })
+                .map(|grant| grant.base.encode())
                 .collect::<Vec<_>>(),
             &options.replay,
             options

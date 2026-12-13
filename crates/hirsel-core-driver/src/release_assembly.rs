@@ -2,6 +2,7 @@
 use super::*;
 use crate::instances::view_results::{defines_view, recipe_contracts};
 use hirsel_core_ir::extent::{ViewImports, ViewUses};
+use hirsel_pkg::exec_binding::PolicyBase;
 
 pub(super) fn launch_options(
     recipe: &Recipe,
@@ -77,7 +78,7 @@ pub(super) fn launch_options(
                             ))
                             .map_err(|_| invalid())?,
                             policy: Some(binding.policy.ok_or_else(invalid)?.0),
-                            workdir: configured_exec
+                            base: configured_exec
                                 .get(index)
                                 .filter(|configured| {
                                     configured.request.file == *file
@@ -85,7 +86,7 @@ pub(super) fn launch_options(
                                         && configured.policy
                                             == binding.policy.map(|policy| policy.0)
                                 })
-                                .and_then(|configured| configured.workdir.clone()),
+                                .map_or(PolicyBase::Cwd, |configured| configured.base.clone()),
                         });
                 }
                 _ => return Err(invalid()),

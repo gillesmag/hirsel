@@ -157,7 +157,7 @@ fn exec_unix_recording_replays_without_host_resources() {
     exec_bindings(&mut options).push(hirsel_pkg::exec_binding::ExecBinding {
         request,
         policy: Some(digest),
-        workdir: None,
+        base: hirsel_pkg::exec_binding::PolicyBase::Cwd,
     });
     options
         .unix_roots
