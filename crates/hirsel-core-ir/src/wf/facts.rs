@@ -610,6 +610,7 @@ pub(super) fn check(
             .push(acc.row.clone().filter(|r| !r.cut && !pl.cut));
     }
 
+    let mut pending = Vec::new();
     let verify_block = |bi: usize, mut st: State| {
         let insts = b.blocks[bi].insts.get(&b.insts).unwrap_or_default();
         let first = b.blocks[bi].insts.start as usize;
@@ -643,7 +644,18 @@ pub(super) fn check(
                     // Ensure derived facts from recent instructions inside this block are closed.
                     close_lemmas(&mut st.val, &analysis.adds, &analysis.subs);
                     analysis.deduce_cases(&mut st);
-                    analysis.verify_inst(bi, &st, inst)?;
+                    if let Err(err) = analysis.verify_inst(bi, &st, inst) {
+                        if !matches!(
+                            inst,
+                            Inst::Read { .. } | Inst::Store { .. } | Inst::Call { .. }
+                        ) || b.insts.len() > 4096
+                            || b.blocks.len() > 4096
+                        {
+                            return Err(err);
+                        }
+                        scratch.reserve(&mut pending, 1)?;
+                        pending.push((bi, k));
+                    }
                 }
             }
             analysis.step_inst(&mut st, inst);
@@ -651,6 +663,9 @@ pub(super) fn check(
         Ok(())
     };
     visit_entry_states(&analysis, b, &scratch, |_, _| Ok(()), verify_block)?;
+    if !pending.is_empty() {
+        preop::verify_accesses(analysis, pending, &scratch)?;
+    }
     Ok(ledger)
 }
 

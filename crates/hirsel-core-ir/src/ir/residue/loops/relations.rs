@@ -19,8 +19,8 @@ type Triple = (Word, Word, Word);
 pub(crate) struct Relations {
     // (x, y, d) means x - y <= d, with constants relative to zero.
     edges: Vec<(Word, Word, i128)>,
-    // (p, width, end) means p + width <= end, without carry.
-    spans: Vec<Triple>,
+    // p + width <= end without carry, or p + width < end if strict.
+    spans: Vec<(Word, Word, Word, bool)>,
     differences: Vec<Triple>,
     // Only completed, exact products.
     products: Vec<Triple>,
@@ -37,7 +37,9 @@ impl Relations {
     pub(crate) fn forget(&mut self, v: ValueId) {
         let v = Value(v);
         self.edges.retain(|&(x, y, _)| x != v && y != v);
-        for rows in [&mut self.spans, &mut self.products, &mut self.differences] {
+        self.spans
+            .retain(|&(x, y, z, _)| x != v && y != v && z != v);
+        for rows in [&mut self.products, &mut self.differences] {
             rows.retain(|&(x, y, z)| x != v && y != v && z != v);
         }
     }
@@ -129,22 +131,31 @@ impl Relations {
     }
 
     pub(crate) fn span(&mut self, a: Word, b: Word, end: Word) {
-        if self.spans.len() < TERMS && !self.spans.contains(&(a, b, end)) {
-            self.spans.push((a, b, end));
+        self.record_span(a, b, end, false);
+    }
+
+    fn record_span(&mut self, a: Word, b: Word, end: Word, strict: bool) {
+        if let Some(old) = self
+            .spans
+            .iter_mut()
+            .find(|s| (s.0, s.1, s.2) == (a, b, end))
+        {
+            old.3 |= strict;
+        } else if self.spans.len() < TERMS {
+            self.spans.push((a, b, end, strict));
         }
         for (x, k) in [(a, b), (b, a)] {
             let width = if let Const(k) = k { i128::from(k) } else { 0 };
-            self.edge(x, end, -width);
+            self.edge(x, end, -width - i128::from(strict));
         }
     }
 
     // A shifted start can consume exactly the room freed by a shorter width.
-    fn covers(&self, a: Word, b: Word, p: Word, w: Word) -> bool {
-        [(a, b), (b, a)].into_iter().any(|(x, y)| {
-            self.difference(x, p)
-                .and_then(|dx| dx.checked_add(self.difference(y, w)?))
-                .is_some_and(|d| d <= 0)
-        })
+    fn sum_difference(&self, a: Word, b: Word, p: Word, w: Word) -> Option<i128> {
+        [(a, b), (b, a)]
+            .into_iter()
+            .filter_map(|(x, y)| self.difference(x, p)?.checked_add(self.difference(y, w)?))
+            .min()
     }
 
     pub(crate) fn add_fits(&self, a: Word, b: Word) -> bool {
@@ -156,7 +167,9 @@ impl Relations {
         {
             return true;
         }
-        self.spans.iter().any(|&(p, w, _)| self.covers(a, b, p, w))
+        self.spans
+            .iter()
+            .any(|&(p, w, _, _)| self.sum_difference(a, b, p, w).is_some_and(|d| d <= 0))
     }
 
     pub(crate) fn subtract(&mut self, hi: Word, lo: Word, diff: Word) {
@@ -180,11 +193,57 @@ impl Relations {
                 self.edge(end, x, i128::from(k));
             }
         }
-        if !matches!((a, b), (Const(_), _) | (_, Const(_))) {
-            for i in 0..self.spans.len() {
-                let (p, w, n) = self.spans[i];
-                if self.covers(a, b, p, w) {
-                    self.edge(end, n, 0);
+        // A constant offset in a fixed window already has an exact
+        // difference edge. Avoid redundant paths for such windows.
+        if matches!((a, b), (Const(_), _) | (_, Const(_)))
+            && self.products.is_empty()
+            && self
+                .spans
+                .iter()
+                .all(|&(x, y, ..)| matches!((x, y), (Const(_), _) | (_, Const(_))))
+        {
+            return self.span(a, b, end);
+        }
+        // Preserve the full slack: x+k < width must leave at least k+1
+        // units after row+x, even if the addition of k is a separate op.
+        let count = self.spans.len();
+        for i in 0..count {
+            let (p, width, limit, strict) = self.spans[i];
+            if limit != end
+                && let Some(d) = self.sum_difference(a, b, p, width)
+                && d <= 0
+            {
+                self.edge(end, limit, d.saturating_sub(i128::from(strict)));
+            }
+        }
+        // Translate an inner span through its enclosing base. From
+        // row + width <= total and base + total <= limit, derive
+        // (base + row) + width <= limit. Also handles scaled columns.
+        for (base, row) in [(a, b), (b, a)] {
+            for i in 0..count {
+                let (x, y, total, inner_strict) = self.spans[i];
+                let width = if x == row {
+                    y
+                } else if y == row {
+                    x
+                } else {
+                    continue;
+                };
+                for j in 0..count {
+                    let (p, w, limit, outer_strict) = self.spans[j];
+                    let capacity = if base == p {
+                        w
+                    } else if base == w {
+                        p
+                    } else {
+                        continue;
+                    };
+                    if limit != end
+                        && let Some(d) = self.difference(total, capacity)
+                        && d <= 0
+                    {
+                        self.record_span(end, width, limit, inner_strict || outer_strict || d < 0);
+                    }
                 }
             }
         }
@@ -227,4 +286,60 @@ fn factors(x: Word, y: Word, u: Word, v: Word) -> impl Iterator<Item = Triple> {
             .into_iter()
             .filter_map(move |(b, t)| (s == t).then_some((a, b, s)))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn translated_variable_offset_needs_strict_room() {
+        let [row, width, end, x, k, col, start, index] =
+            std::array::from_fn(|i| Value(ValueId(i as u32)));
+        for strict in [false, true] {
+            let mut r = Relations::default();
+            r.span(row, width, end);
+            r.sum(x, k, col);
+            r.edge(col, width, -i128::from(strict));
+            r.sum(row, x, start);
+            assert!(r.add_fits(start, k));
+            r.sum(start, k, index);
+            assert_eq!(r.within(index, 1, end), strict);
+        }
+    }
+
+    #[test]
+    fn translated_scaled_columns_keep_only_the_proven_slack() {
+        let [
+            base,
+            h,
+            stride,
+            y,
+            cols,
+            x,
+            total,
+            end,
+            row,
+            start,
+            width,
+            col,
+            cell,
+        ] = std::array::from_fn(|i| Value(ValueId(i as u32)));
+        let mut r = Relations::default();
+        r.edge(y, h, -1);
+        r.edge(x, cols, -1);
+        r.edge(width, stride, 0);
+        r.product(h, stride, total);
+        r.sum(total, base, end);
+        r.product(stride, y, row);
+        r.sum(base, row, start);
+        r.product(cols, Const(4), width);
+        r.product(Const(4), x, col);
+        assert!(r.add_fits(start, col));
+        r.sum(start, col, cell);
+        assert!(r.within(cell, 4, end));
+        assert!(!r.within(cell, 5, end));
+        assert!(r.add_fits(cell, Const(4)));
+        assert!(!r.add_fits(cell, Const(5)));
+    }
 }

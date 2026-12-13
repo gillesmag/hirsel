@@ -198,6 +198,82 @@ fn paid_read(b: Bytes, p: u64, budget: u64) -> u64 {
     match ran { Ok(n) => n, Error(e) => 1000u64 + e.steps }
 }
 
+fn grid(b: Bytes, base: u64, h: u64, w: u64, stride: u64) -> u64 {
+    if w > stride { return 0 }
+    if base + h * stride > list.len(b) { return 0 }
+    let mut acc = 0u64
+    for y in 0u64 .. h {
+        for x in 0u64 .. w {
+            acc ^= int.widen(b[base + y * stride + x])
+        }
+    }
+    acc
+}
+
+fn tile(mut b: Bytes, base: u64, h: u64, w: u64, stride: u64, y: u64, x: u64) -> u64 {
+    if w > stride { return 0 }
+    if base + h * stride > list.len(b) { return 0 }
+    if y >= h { return 0 }
+    if x + 1 >= w { return 0 }
+    let row = base + y * stride
+    b[row + x] = 9
+    b[row + x + 1] = 11
+    int.widen(b[row + (x + 1)])
+}
+
+fn section(b: Bytes, base: u64, y: u64, stride: u64, x: u64, w: u64, total: u64) -> u64 {
+    if base + total > list.len(b) { return 0 }
+    let row = y * stride
+    if row + w > total { return 0 }
+    if x >= w { return 0 }
+    int.widen(b[base + row + x])
+}
+
+fn outside(b: Bytes, y: u64, stride: u64, x: u64) -> u64 {
+    if 4 * stride > list.len(b) { return 0 }
+    if y >= 4 { return 0 }
+    int.widen(b[y * stride + x])
+}
+
+fn resize(mut b: Bytes, p: u64, kind: u64) -> u64 {
+    if p >= list.len(b) { return 0 }
+    b[p] = 17
+    if kind == 0 { list.truncate(mut b, p) }
+    if kind == 1 { reset(mut b) }
+    if kind == 2 { list.push(mut b, 5) }
+    int.widen(b[p])
+}
+
+fn cell_at(b: Bytes, base: u64, y: u64, stride: u64, x: u64) -> u64 {
+    int.widen(b[base + y * stride + x])
+}
+
+fn checked_cell(b: Bytes, base: u64, h: u64, y: u64, stride: u64, x: u64) -> u64 {
+    if base + h * stride > list.len(b) { return 0 }
+    if x >= stride { return 0 }
+    if y >= h { return 0 }
+    cell_at(b, base, y, stride, x)
+}
+
+fn scan_cells(b: Bytes, base: u64, h: u64, w: u64, stride: u64) -> u64 {
+    if w > stride { return 0 }
+    if base + h * stride > list.len(b) { return 0 }
+    let mut acc = 0u64
+    for y in 0u64 .. h {
+        for x in 0u64 .. w {
+            acc ^= cell_at(b, base, y, stride, x)
+        }
+    }
+    acc
+}
+
+fn other_grid(a: Bytes, b: Bytes, h: u64, y: u64, stride: u64, x: u64) -> u64 {
+    if h * stride > list.len(a) { return 0 }
+    if x >= stride { return 0 }
+    if y >= h { return 0 }
+    int.widen(b[y * stride + x])
+}
+
 fn probe(which: u64, p: u64) -> u64 {
     let b = b"0123456789abcdef0123456789abcdef"
     if which == 0 {
@@ -251,6 +327,22 @@ fn probe(which: u64, p: u64) -> u64 {
         let ran = bound steps p { mixed_direct(b, 1) }
         return match ran { Ok(n) => n, Error(e) => 1000u64 + e.steps }
     }
+    if which == 36 { return grid(b, 2, 3, 7, p) }
+    if which == 37 {
+        let mut data: Bytes = list.new()
+        list.fill(mut data, 32, 0)
+        return tile(mut data, 2, 3, 7, 10, 2, p)
+    }
+    if which == 38 { return section(b, 2, 2, 10, p, 10, 30) }
+    if which == 39 { return outside(b, 3, 8, p) }
+    if which == 40 {
+        let mut data: Bytes = list.new()
+        list.fill(mut data, 32, 0)
+        return resize(mut data, 31, p)
+    }
+    if which == 41 { return checked_cell(b, 2, 3, 2, 10, p) }
+    if which == 42 { return other_grid(b, b"ab", 4, 0, 8, p) }
+    if which == 43 { return scan_cells(b, 2, 3, 7, p) }
     if p < 32 { return p + 32 }
     p * 2
 }
@@ -350,4 +442,28 @@ pub const CASES: &[(u64, u64, &str)] = &[
     (35, 2, ""),
     (35, 3, ""),
     (35, 4, ""),
+    (36, 0, ""),
+    (36, 7, ""),
+    (36, 10, ""),
+    (36, 11, ""),
+    (36, u64::MAX / 3, "Overflow"),
+    (36, u64::MAX, "Overflow"),
+    (37, 5, ""),
+    (37, 6, ""),
+    (37, u64::MAX, "Overflow"),
+    (38, 9, ""),
+    (38, 10, ""),
+    (39, 7, ""),
+    (39, 8, "Bounds"),
+    (39, u64::MAX, "Overflow"),
+    (40, 0, "Bounds"),
+    (40, 1, "Bounds"),
+    (40, 2, ""),
+    (41, 9, ""),
+    (41, 10, ""),
+    (42, 1, ""),
+    (42, 2, "Bounds"),
+    (43, 7, ""),
+    (43, 10, ""),
+    (43, 11, ""),
 ];

@@ -70,7 +70,8 @@ const STORAGE: &str = "current carrier or projected storage not verified";
 // is the first guard, with exactly the same base and index as the projection.
 struct Demand {
     edits: Edits,
-    element: Option<(AddressId, usize, usize)>,
+    element: Option<(AddressId, usize, ValueId)>,
+    index_defs: Vec<usize>,
 }
 
 fn formal(b: &Body, mut v: ValueId) -> Option<usize> {
@@ -192,7 +193,7 @@ fn demand(b: &Body, sig: &Signature) -> Option<Demand> {
                 {
                     return None;
                 }
-                let index = formal(b, left)?;
+                let index = left;
                 for inst in b.blocks[good].insts.get(&b.insts)? {
                     if let Inst::Address { address, .. } = *inst {
                         let info = &b.addresses[address.index()];
@@ -224,7 +225,37 @@ fn demand(b: &Body, sig: &Signature) -> Option<Demand> {
     {
         return None;
     }
-    Some(Demand { edits, element })
+    // A computed subscript can be lent too. Only copy its pure scalar
+    // dependency slice. Loads (including the length) stay in the helper.
+    let mut index_defs = Vec::new();
+    if let Some((_, _, index)) = element {
+        let mut needed = BTreeSet::from([index]);
+        for (i, inst) in entry.insts.get(&b.insts)?.iter().enumerate().rev() {
+            match *inst {
+                Inst::Const { result, .. } if needed.remove(&result) => {}
+                Inst::Binary {
+                    result,
+                    left,
+                    right,
+                    ..
+                } if needed.remove(&result) => {
+                    needed.extend([left, right]);
+                }
+                _ => continue,
+            }
+            index_defs.push(entry.insts.start as usize + i);
+        }
+        let params = entry.params.get(&b.pools.values)?;
+        if !needed.iter().all(|v| params.contains(v)) {
+            return None;
+        }
+        index_defs.reverse();
+    }
+    Some(Demand {
+        edits,
+        element,
+        index_defs,
+    })
 }
 
 fn insert(b: &mut Body, at: usize, rows: Vec<Inst>, anchor: Option<Anchor>) {
@@ -377,10 +408,56 @@ fn redirect(caller: &mut Body, at: usize, target: FuncId, f: &Function, demand: 
             .get(&caller.pools.args)
             .unwrap()
             .to_vec();
-        let (Arg::Address(base), Arg::Value(index)) = (args[base], args[index]) else {
-            unreachable!("the verified length and index are view and value arguments")
+        let Arg::Address(base) = args[base] else {
+            unreachable!("the verified length is read from a view argument")
         };
-        let ty = f.body.as_ref().unwrap().addresses[a.index()].ty;
+        let b = f.body.as_ref().unwrap();
+        let mut rows = Vec::new();
+        let mut actuals: BTreeMap<_, _> = b.blocks[0]
+            .params
+            .get(&b.pools.values)
+            .unwrap()
+            .iter()
+            .zip(&args)
+            .filter_map(|(&v, arg)| match *arg {
+                Arg::Value(actual) => Some((v, actual)),
+                _ => None,
+            })
+            .collect();
+        // The entire demand was independently proved before the call.
+        // Its variant contains only non-trapping copies of these operations.
+        for &def in &demand.index_defs {
+            let result = ValueId(caller.values.len() as u32);
+            let (old, copy) = match b.insts[def] {
+                Inst::Const { result: old, bits } => (old, Inst::Const { result, bits }),
+                Inst::IntArith {
+                    result: old,
+                    op,
+                    left,
+                    right,
+                    mode: ArithMode::Wrapping,
+                    flag: None,
+                } => (
+                    old,
+                    Inst::IntArith {
+                        result,
+                        op,
+                        left: actuals[&left],
+                        right: actuals[&right],
+                        mode: ArithMode::Wrapping,
+                        flag: None,
+                    },
+                ),
+                _ => {
+                    unreachable!("only verified arithmetic and constants define a projected index")
+                }
+            };
+            actuals.insert(old, result);
+            caller.values.push(b.values[old.index()]);
+            rows.push(copy);
+        }
+        let index = actuals[&index];
+        let ty = b.addresses[a.index()].ty;
         // A u8 sequence has unit stride. Use the byte projection so storage
         // validation can discharge a wider non-wrapping caller span as well.
         let projection = if ty == PlaceTy::Value(Ty::Scalar(Scalar::U8)) {
@@ -391,15 +468,11 @@ fn redirect(caller: &mut Body, at: usize, target: FuncId, f: &Function, demand: 
         let element = address(caller, base, &[Step::Deref, projection], ty);
         args.push(Arg::Address(element));
         caller.calls[i].args = PoolRange::push(&mut caller.pools.args, args);
-        insert(
-            caller,
-            at,
-            vec![Inst::Address {
-                address: element,
-                fail: None,
-            }],
-            caller.inst_anchors[at],
-        );
+        rows.push(Inst::Address {
+            address: element,
+            fail: None,
+        });
+        insert(caller, at, rows, caller.inst_anchors[at]);
     }
     caller.calls[i].callee = Callee::Direct(target);
     caller.calls[i].signature = f.signature;
@@ -408,6 +481,12 @@ fn redirect(caller: &mut Body, at: usize, target: FuncId, f: &Function, demand: 
 const MAX_SITES: usize = 16;
 const MAX_ATTEMPTS: usize = 128;
 const MAX_VARIANT_ROWS: usize = 512;
+// One attempt clones the caller and projects at most the leaf's entry.
+// Keep the former worst-case instruction budget (eight 512+64 bodies),
+// but spend it on up to sixteen smaller projections in the same caller.
+const MAX_CALLER_ROWS: usize = 8 * (512 + 64);
+const MAX_CALLER_ATTEMPTS: usize = 16;
+const MAX_LEAF_ROWS: usize = 128;
 
 fn bounded(b: &Body, limit: usize) -> bool {
     b.insts.len() <= limit
@@ -457,14 +536,14 @@ pub(super) fn apply(
     }
     let mut attempts = MAX_ATTEMPTS;
     let mut growth = MAX_VARIANT_ROWS;
-    let mut per_caller = BTreeMap::<usize, usize>::new();
+    let mut per_caller = BTreeMap::<usize, (usize, usize)>::new();
     for (id, sites) in calls {
         let f = &m.functions[id.index()];
         let Some(b) = &f.body else { continue };
         if f.cold || f.versioned || !b.calls.is_empty() {
             continue;
         }
-        if !bounded(b, 64) || sites.len() > MAX_SITES || attempts < sites.len() {
+        if !bounded(b, MAX_LEAF_ROWS) || sites.len() > MAX_SITES || attempts < sites.len() {
             outcome.refused.insert(id, EXHAUSTED);
             continue;
         }
@@ -476,8 +555,11 @@ pub(super) fn apply(
         for &(i, call) in &sites {
             let caller = &m.functions[i];
             let body = caller.body.as_ref().unwrap();
-            let count = per_caller.entry(i).or_default();
-            if *count >= 8 || !bounded(body, 512) {
+            let (count, work) = per_caller.entry(i).or_default();
+            if *count >= MAX_CALLER_ATTEMPTS
+                || !bounded(body, 512)
+                || *work + body.insts.len() + b.insts.len() > MAX_CALLER_ROWS
+            {
                 reason = EXHAUSTED;
                 continue;
             }
@@ -494,6 +576,7 @@ pub(super) fn apply(
             }
             attempts -= 1;
             *count += 1;
+            *work += body.insts.len() + b.insts.len();
             let mut proof = body.clone();
             let Some(edits) = project(&mut proof, call, at, b, &d) else {
                 continue;
@@ -512,7 +595,7 @@ pub(super) fn apply(
             continue;
         }
         let all = n == sites.len();
-        let cost = n * usize::from(d.element.is_some())
+        let cost = n * (usize::from(d.element.is_some()) + d.index_defs.len())
             + if all {
                 0
             } else {

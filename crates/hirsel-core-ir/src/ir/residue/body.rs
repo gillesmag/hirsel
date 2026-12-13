@@ -8,6 +8,7 @@ enum Name {
     Value(ValueId),
     Local(SlotId),
     Cursor(ValueId),
+    Length(ValueId),
     Frozen(usize),
 }
 
@@ -286,6 +287,24 @@ impl<'a> Facts<'a> {
                 .then_some(v)
             })
             .collect();
+        let mutable: BTreeSet<_> = b.blocks[0]
+            .params
+            .get(&b.pools.values)
+            .unwrap()
+            .iter()
+            .skip(usize::from(sig.dest.is_some()))
+            .zip(&sig.params)
+            .filter_map(|(&v, p)| {
+                matches!(
+                    p,
+                    Param::Address {
+                        loan: Loan::Mut,
+                        ..
+                    }
+                )
+                .then_some(v)
+            })
+            .collect();
         let cursors: BTreeSet<_> = b.blocks[0]
             .params
             .get(&b.pools.values)
@@ -348,6 +367,31 @@ impl<'a> Facts<'a> {
                     {
                         return Some(Name::Cursor(v));
                     }
+                    // Only the header of a direct exclusive argument. Never
+                    // identify two embedded containers by their common root.
+                    if !entry_reentered && steps == [Step::Field(0), Step::Seq(SeqWord::Len)] {
+                        let base = match a.base {
+                            AddressBase::Address(parent)
+                                if b.addresses[parent.index()].steps.len == 0 =>
+                            {
+                                b.addresses[parent.index()].base
+                            }
+                            base => base,
+                        };
+                        if let AddressBase::Value(mut v) = base {
+                            if let Some(Inst::Pointer { address, .. }) =
+                                defs[v.index()].map(|i| &b.insts[i])
+                                && let source = &b.addresses[address.index()]
+                                && source.steps.len == 0
+                                && let AddressBase::Value(root) = source.base
+                            {
+                                v = root;
+                            }
+                            if mutable.contains(&v) {
+                                return Some(Name::Length(v));
+                            }
+                        }
+                    }
                     let key = (path?, ty);
                     let id = *frozen.entry(key).or_insert_with(|| {
                         frozen_types.push(ty);
@@ -397,7 +441,7 @@ impl<'a> Facts<'a> {
                 };
                 ty
             }
-            Name::Cursor(_) => Ty::Scalar(hirsel_core_layout::Scalar::U64),
+            Name::Cursor(_) | Name::Length(_) => Ty::Scalar(hirsel_core_layout::Scalar::U64),
             Name::Frozen(i) => self.frozen_types[i],
         };
         Interval::of(ty).unwrap()
@@ -484,10 +528,27 @@ impl<'a> Facts<'a> {
                 | Inst::Convert { .. }
                 | Inst::Step { .. }
         ) {
-            s.reads.retain(|_, p| !matches!(p, Name::Cursor(_)));
-            s.ranges.retain(|p, _| !matches!(p, Name::Cursor(_)));
-            s.order
-                .retain(|(x, y, _)| !matches!(x, Name::Cursor(_)) && !matches!(y, Name::Cursor(_)));
+            // A scalar element store writes through the data pointer.
+            // Header stores, resize operations and unknown calls end the
+            // length binding, including on a path that rejoins the loop.
+            let preserves_length = match *inst {
+                Inst::Pointer { .. } => true,
+                Inst::Store { address, .. } => {
+                    let a = &self.b.addresses[address.index()];
+                    matches!(a.ty, PlaceTy::Value(Ty::Scalar(_)))
+                        && matches!(
+                            a.steps.get(&self.b.pools.steps).unwrap(),
+                            [Step::Deref, Step::Index(_) | Step::Byte(_)]
+                        )
+                }
+                _ => false,
+            };
+            let keep = |p: &Name| {
+                !matches!(p, Name::Cursor(_)) && (preserves_length || !matches!(p, Name::Length(_)))
+            };
+            s.reads.retain(|_, p| keep(p));
+            s.ranges.retain(|p, _| keep(p));
+            s.order.retain(|(x, y, _)| keep(x) && keep(y));
         }
         match *inst {
             Inst::Read {

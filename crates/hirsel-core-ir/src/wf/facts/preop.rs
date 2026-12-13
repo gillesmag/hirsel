@@ -6,6 +6,7 @@ mod cell;
 #[path = "relations.rs"]
 mod relations;
 use crate::decode::{DecodeBudget, DecodeLimits, NESTING};
+pub(super) use relations::verify_accesses;
 
 /// The only choice of replacement data is the truth value of a comparison.
 /// All operands, result ids and operations come from the original instruction.
@@ -48,6 +49,36 @@ pub(crate) fn try_removals(
     verify(m, sig, b, recipes, proposed, &budget.debit())
 }
 
+fn prepare(analysis: &mut Analysis<'_>) {
+    let b = analysis.b;
+    // Storage closure may assume that a defined sum succeeded. Even a future
+    // AddDef can seed that closure. Remove the definitions *before solving*,
+    // including on failure edges. Only transfer of a completed instruction or
+    // a dominating clear flag can now supply a no-wrap fact.
+    analysis.adds.clear();
+    analysis.subs.clear();
+    analysis.preop = true;
+    for inst in &b.insts {
+        if let Inst::IntArith {
+            mode: ArithMode::Checked,
+            op: ArithOp::Mul,
+            left,
+            right,
+            result,
+            flag: Some(flag),
+        } = *inst
+            && b.values[result.index()] == Ty::Scalar(Scalar::U64)
+        {
+            analysis.bool_exprs[flag.index()] = Some(BoolExpr::CheckedOverflow {
+                op: ArithOp::Mul,
+                left,
+                right,
+                result,
+            });
+        }
+    }
+}
+
 fn verify(
     m: &Module,
     sig: &Signature,
@@ -83,32 +114,7 @@ fn verify(
     }
     let roots = Roots::new(b, &ats, debit)?;
     let mut analysis = Analysis::new(m, sig, b, &ats, &roots, recipes, debit)?;
-    // Storage closure may assume that a defined sum succeeded. Even a future
-    // AddDef can seed that closure. Remove the definitions *before solving*,
-    // including on failure edges. Only transfer of a completed instruction or
-    // a dominating clear flag can now supply a no-wrap fact.
-    analysis.adds.clear();
-    analysis.subs.clear();
-    analysis.preop = true;
-    for inst in &b.insts {
-        if let Inst::IntArith {
-            mode: ArithMode::Checked,
-            op: ArithOp::Mul,
-            left,
-            right,
-            result,
-            flag: Some(flag),
-        } = *inst
-            && b.values[result.index()] == Ty::Scalar(Scalar::U64)
-        {
-            analysis.bool_exprs[flag.index()] = Some(BoolExpr::CheckedOverflow {
-                op: ArithOp::Mul,
-                left,
-                right,
-                result,
-            });
-        }
-    }
+    prepare(&mut analysis);
     let available = relations::Available::new(b, debit)?;
     let weight = |st: &State| {
         st.val.le.pairs.len()
@@ -326,6 +332,101 @@ b0(v0: u64, v1: u64):
         let b = m.functions[0].body.as_ref().unwrap();
         let recipes = hirsel_core_layout::compute(&m.types).unwrap();
         verified_removals(m, &m.signatures[0], b, &recipes, edits)
+    }
+
+    #[test]
+    fn preop_rectangle_needs_strict_axes_and_a_completed_extent() {
+        for (vertical, horizontal, pitch, expected) in [
+            ("lt", "lt", "le", true),
+            ("le", "lt", "le", false),
+            ("lt", "le", "le", false),
+            ("lt", "lt", "ge", false),
+        ] {
+            let m = crate::text::parse(&format!(
+                "core v1
+sig g0 = (u64, u64, u64, u64, u64, u64, u64) -> (u64)
+inst n0 = app@1/example/offset [] []
+fn f0 = n0 g0 {{
+b0(v0: u64, v1: u64, v2: u64, v3: u64, v4: u64, v5: u64, v6: u64):
+  v7: u64 = mul v1, v2
+  v8: u64 = add v0, v7
+  v9: bool = le v8, v6
+  branch v9, b1, b5
+b1:
+  v10: bool = {vertical} v3, v1
+  branch v10, b2, b5
+b2:
+  v11: bool = {horizontal} v5, v4
+  branch v11, b3, b5
+b3:
+  v12: bool = {pitch} v4, v2
+  branch v12, b4, b5
+b4:
+  v13: u64 = mul v2, v3
+  v14: u64 = add v13, v0
+  v15: u64 = add v14, v5
+  v16: bool = lt v15, v6
+  return v15
+b5:
+  return v0
+}}
+"
+            ))
+            .unwrap();
+            wf::module(&m).unwrap();
+            let edits = check(
+                &m,
+                Edits::from([
+                    (0, Arithmetic),
+                    (1, Arithmetic),
+                    (6, Arithmetic),
+                    (7, Arithmetic),
+                    (8, Arithmetic),
+                    (9, Compare(true)),
+                ]),
+            );
+            assert!(!edits.contains_key(&0));
+            assert!(!edits.contains_key(&1));
+            assert!(edits.contains_key(&6));
+            assert!(edits.contains_key(&7));
+            assert_eq!(edits.contains_key(&8), vertical == "lt" && pitch == "le");
+            assert_eq!(edits.contains_key(&9), expected);
+        }
+    }
+
+    #[test]
+    fn preop_row_end_inside_a_larger_span() {
+        let m = crate::text::parse(
+            "core v1
+sig g0 = (u64, u64, u64, u64, u64, u64, u64) -> (u64)
+inst n0 = app@1/example/offset [] []
+fn f0 = n0 g0 {
+b0(v0: u64, v1: u64, v2: u64, v3: u64, v4: u64, v5: u64, v6: u64):
+  v7: u64 = add v1, v6
+  v8: bool = gt v7, v0
+  branch v8, b4, b1
+b1:
+  v9: u64 = mul v2, v3
+  v10: u64 = add v9, v5
+  v11: bool = gt v10, v6
+  branch v11, b4, b2
+b2:
+  v12: bool = ge v4, v5
+  branch v12, b4, b3
+b3:
+  v13: u64 = add v1, v9
+  v14: u64 = add v13, v4
+  v15: bool = lt v14, v0
+  return v14
+b4:
+  return v0
+}
+",
+        )
+        .unwrap();
+        wf::module(&m).unwrap();
+        let edits = Edits::from([(6, Arithmetic), (7, Arithmetic), (8, Compare(true))]);
+        assert_eq!(check(&m, edits.clone()), edits);
     }
 
     #[test]

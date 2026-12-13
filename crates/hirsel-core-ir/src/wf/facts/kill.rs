@@ -197,18 +197,75 @@ impl Analysis<'_> {
     /// Forget every memory fact a run of unknown code may falsify: all but a private
     /// slot's.
     pub(super) fn forget_shared(&self, st: &mut State) {
+        self.forget_shared_except_lengths(st, false);
+    }
+
+    fn forget_shared_except_lengths(&self, st: &mut State, keep_lengths: bool) {
         st.mem.cases.retain(|p, _| self.is_private(p));
         st.mem.case_vals.retain(|_, (p, _)| self.is_private(p));
-        st.mem
-            .carrier_words
-            .retain(|(c_pl, _), _| self.is_private(c_pl));
+        st.mem.carrier_words.retain(|(c_pl, word), _| {
+            self.is_private(c_pl)
+                || (keep_lengths && *word == CarrierWord::Len && self.is_direct_slot_or_param(c_pl))
+        });
         st.mem.live.retain(|p| self.is_private(p));
         st.mem.meta_vals.retain(|_, p| self.is_private(p));
     }
 
+    fn read_only_leaf(&self, call: &CallSite) -> bool {
+        let Callee::Direct(id) = call.callee else {
+            return false;
+        };
+        let Some(f) = self.m.functions.get(id.index()) else {
+            return false;
+        };
+        let Some(b) = &f.body else { return false };
+        let sig = &self.m.signatures[call.signature.index()];
+        f.signature == call.signature
+            && !f.pack_export
+            && !f.versioned
+            && !self.m.external_call_sites
+            && !self.m.pack_module
+            && sig.dest.is_none()
+            && sig.params.len() <= 32
+            && sig.params.iter().all(|p| {
+                matches!(
+                    p,
+                    Param::Value(Ty::Scalar(_))
+                        | Param::Address {
+                            loan: Loan::View,
+                            ..
+                        }
+                )
+            })
+            && b.insts.len() <= 128
+            && b.calls.is_empty()
+            && b.slots.is_empty()
+            && b.insts.iter().all(|i| {
+                matches!(
+                    i,
+                    Inst::StackCheck { .. }
+                        | Inst::Step { .. }
+                        | Inst::BuiltinUse { .. }
+                        | Inst::Const { .. }
+                        | Inst::Compare { .. }
+                        | Inst::Binary { .. }
+                        | Inst::IntArith { .. }
+                        | Inst::Convert { .. }
+                        | Inst::Pointer { .. }
+                        | Inst::Address { .. }
+                        | Inst::Read {
+                            mode: ReadMode::Bits,
+                            ..
+                        }
+                )
+            })
+    }
+
     pub(super) fn kill_call(&self, st: &mut State, call: &CallSite) {
-        // Clause 2: a call kills every non-private memory fact.
-        self.forget_shared(st);
+        // On a backedge a read-only leaf cannot change a direct header.
+        // Re-establish this from the actual body during pre-op replay.
+        // All other shared facts and all unknown calls keep clause 2.
+        self.forget_shared_except_lengths(st, self.preop && self.read_only_leaf(call));
         st.mem
             .pending_grow
             .retain(|_, (c_pl, _)| self.is_private(c_pl));

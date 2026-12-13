@@ -184,7 +184,13 @@ fn helper_proofs_failures_and_charges() {
             );
             if causes.starts_with("Bounds") {
                 let site = want.sites[0].unwrap();
-                assert_eq!(program.items[site.item.index()].0.name, "mixed_read");
+                let name = match case {
+                    39 => "outside",
+                    40 => "resize",
+                    42 => "other_grid",
+                    _ => "mixed_read",
+                };
+                assert_eq!(program.items[site.item.index()].0.name, name);
             }
         }
         if case == 30 {
@@ -218,7 +224,7 @@ fn helper_proofs_failures_and_charges() {
             "{case} {p}"
         );
     }
-    assert_eq!(failures, 9);
+    assert_eq!(failures, 17);
 }
 
 #[test]
@@ -295,5 +301,147 @@ fn helper_proofs_share_a_verified_entry_across_callers() {
                 assert_eq!(call.args.len, 3);
             }
         }
+    }
+}
+
+#[test]
+fn rectangular_proofs() {
+    let (program, names) = SourceProgram::lower(spans::SOURCE, None);
+    let roots = [
+        "grid",
+        "tile",
+        "section",
+        "outside",
+        "resize",
+        "other_grid",
+        "checked_cell",
+        "scan_cells",
+    ];
+    let mut totals = BTreeMap::<_, [usize; 4]>::new();
+    let planned = residue::specialize_with_report(&program, &roots.map(|n| names[n]), |row| {
+        if let Some(name) = roots
+            .into_iter()
+            .chain(["cell_at"])
+            .find(|&n| names[n] == row.function)
+            && matches!(row.kind, "guard" | "arithmetic")
+        {
+            let slot = 2 * usize::from(row.kind == "guard") + usize::from(row.proven);
+            totals.entry(name).or_default()[slot] += 1;
+        }
+        Ok::<_, ()>(())
+    })
+    .unwrap();
+    wf::specialized_module(&planned).unwrap();
+    // Open/proven arithmetic, then open/proven bounds. Entry products
+    // and sums (including the first x+1) must still be able to fail.
+    for (n, expected) in [
+        ("grid", [2, 3, 0, 1]),
+        ("tile", [3, 7, 0, 5]),
+        ("section", [3, 2, 0, 1]),
+        ("outside", [2, 1, 1, 0]),
+        ("other_grid", [1, 2, 1, 0]),
+        ("cell_at", [0, 3, 0, 1]),
+    ] {
+        let b = body(&planned, names[n]);
+        let checked = b
+            .insts
+            .iter()
+            .filter(|i| {
+                matches!(
+                    i,
+                    Inst::Binary {
+                        op: BinaryOp::Add | BinaryOp::Mul,
+                        ..
+                    }
+                )
+            })
+            .count();
+        let guards = b
+            .terminators
+            .iter()
+            .filter(|t| {
+                let Terminator::Branch { condition, no, .. } = **t else {
+                    return false;
+                };
+                matches!(
+                    b.terminators[b.edges[no.index()].target.index()],
+                    Terminator::Raise {
+                        cause: RaiseCause::Bounds,
+                        ..
+                    }
+                ) && b
+                    .insts
+                    .iter()
+                    .any(|i| matches!(i, Inst::Compare {result,..} if result == &condition))
+            })
+            .count();
+        assert_eq!(totals[n], expected, "{n}: {totals:?}");
+        assert_eq!(
+            (checked, guards),
+            (expected[0], expected[2]),
+            "{n}: {totals:?} {:?}",
+            b.insts
+        );
+    }
+    assert_eq!(totals["resize"][2..], [1, 2]);
+    for caller in ["checked_cell", "scan_cells"] {
+        assert_eq!(calls(&planned, names[caller]), [names["cell_at"]]);
+    }
+}
+
+#[test]
+fn helper_proofs_spend_the_caller_budget_on_small_loop_calls() {
+    let calls_in_loop = ["gap(i, n)"; 12].join(" ^ ");
+    let source = format!(
+        "fn gap(i: u64, n: u64) -> u64 {{ n - i }}
+         fn entry(n: u64) -> u64 {{
+             let mut acc = 0u64
+             for i in 0u64 .. n {{ acc ^= {calls_in_loop} }}
+             acc
+         }}"
+    );
+    let (program, names) = SourceProgram::lower(&source, None);
+    let mut planned = (*program).clone();
+    residue::specialize(&mut planned, Some(&[names["entry"]]));
+    wf::specialized_module(&planned).unwrap();
+    assert!(planned.code_variants.is_empty());
+    assert_eq!(calls(&planned, names["entry"]), [names["gap"]; 12]);
+    assert!(!body(&planned, names["gap"]).insts.iter().any(|i| matches!(
+        i,
+        Inst::Binary {
+            op: BinaryOp::Sub,
+            ..
+        }
+    )));
+}
+
+#[test]
+fn helper_proofs_bound_projected_leaf_size() {
+    for (count, fast) in [(36, true), (70, false)] {
+        let terms = " + 0u64".repeat(count);
+        let source = format!(
+            "fn offset(i: u64, n: u64) -> u64 {{ n - i{terms} }}
+             fn entry(i: u64, n: u64) -> u64 {{
+                 if i > n {{ return 0 }}
+                 offset(i, n)
+             }}"
+        );
+        let (program, names) = SourceProgram::lower(&source, None);
+        let leaf = names["offset"];
+        assert!(body(&program, leaf).insts.len() > 64);
+        let mut planned = (*program).clone();
+        residue::specialize(&mut planned, Some(&[names["entry"]]));
+        wf::specialized_module(&planned).unwrap();
+        assert_eq!(
+            body(&planned, leaf).insts.iter().any(|i| matches!(
+                i,
+                Inst::IntArith {
+                    op: ArithOp::Sub,
+                    mode: ArithMode::Wrapping,
+                    ..
+                }
+            )),
+            fast
+        );
     }
 }
