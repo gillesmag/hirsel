@@ -39,3 +39,8 @@ fn engine_config() -> Config {
         .memory_guard_size(32 << 20);
     config
 }
+
+#[cfg(feature = "load")]
+pub mod continuation;
+#[cfg(any(feature = "load", test))]
+mod ledger;

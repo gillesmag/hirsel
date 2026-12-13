@@ -19,6 +19,17 @@ def third_party_http_archive(name, sha256, size_bytes, **kwargs):
     if mirror:
         kwargs["urls"] = [mirror.rstrip("/") + "/" + name]
     native.http_archive(name = name, sha256 = sha256, size_bytes = size_bytes, **kwargs)
+    if name == "wasmtime-48.0.10.crate":
+        native.genrule(
+            name = "wasmtime-checkpoints",
+            srcs = {"checkpoints.py": "fixups/wasmtime/checkpoints.py"},
+            out = name,
+            cmd = " && ".join([
+                'mkdir -p "$OUT"',
+                'cp -R "$(location :wasmtime-48.0.10.crate)/." "$OUT"',
+                'python3 "$SRCDIR/checkpoints.py" "$OUT"',
+            ]),
+        )
     if name == "aws-lc-sys-0.47.0.crate":
         native.genrule(
             name = "aws-lc-sys-0.47.0-cleanse",
@@ -60,6 +71,10 @@ def _compile_constraints(name):
     })
 
 def third_party_rust_library(name, platform = {}, **kwargs):
+    if kwargs.get("crate") == "wasmtime":
+        if kwargs["srcs"] != [":wasmtime-48.0.10.crate"]:
+            fail("Review the Wasmtime continuation patch before upgrading")
+        kwargs["srcs"] = [":wasmtime-checkpoints"]
     compatible = _compatible(platform, kwargs)
     constraints = _compile_constraints(name)
     if kwargs.get("proc_macro", False):

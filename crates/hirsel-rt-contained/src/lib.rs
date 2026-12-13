@@ -5,13 +5,15 @@
 #![deny(clippy::disallowed_methods)]
 
 #[cfg(test)]
-hirsel_guard::install!();
+use measure::Counting;
+#[cfg(test)]
+hirsel_guard::install!(Counting);
 
 use hirsel_core_contained::{
     load::{ImageEngine, is_host_memory},
     wasmtime::{
-        Caller, Error, Extern, Instance, InstancePre, Linker, Memory, ResourceLimiter, Store, Trap,
-        Val,
+        Caller, Error, Extern, Instance, InstancePre, Linker, Memory, ResourceLimiterAsync, Store,
+        Trap, Val,
     },
 };
 use hirsel_core_layout::abi_layout as abi;
@@ -33,11 +35,15 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
     },
-    task::Poll,
 };
 
+mod driver;
 mod exit_text;
 mod loans;
+#[cfg(test)]
+mod measure;
+#[cfg(test)]
+mod proof;
 mod slots;
 
 use loans::{ArgumentType, LoanLayout, is_loan, loan_bytes, round8};
@@ -70,7 +76,7 @@ impl Instances {
 }
 
 pub(crate) struct Live {
-    store: Store<State>,
+    store: Option<Store<State>>,
     instance: Instance,
     memory: Memory,
     /// This instance's generation, unique in the process.
@@ -93,52 +99,31 @@ impl std::error::Error for Exit {}
 /// limits (FFI-13 Bytes). Dropping the store refunds them.
 #[derive(Default)]
 pub(crate) struct State {
-    /// The payer current at the running entry.
-    payer: Option<Payer>,
-    charges: Vec<(Payer, u64)>,
-    /// The last refused admission of the running entry.
+    exchange: hirsel_core_contained::continuation::Exchange,
+    charges: Charges,
+}
+
+#[derive(Default)]
+pub(crate) struct Charges {
+    held: Vec<(Payer, u64)>,
     refused: Option<Capacity>,
 }
 
-// SAFETY: a store moves only with its task, which owns every payer it names.
-unsafe impl Send for State {}
-
-impl State {
-    /// Admit `bytes`. A refusal answers the guest as WebAssembly's own
-    /// failure does: `memory.grow` and `table.grow` return −1.
-    #[expect(clippy::expect_used, reason = "an entry sets its payer")]
-    fn admit(&mut self, bytes: u64) -> bool {
-        if bytes == 0 {
-            return true;
-        }
-        let payer = self.payer.expect("an entry sets its payer");
-        match payer.admit(Some(bytes)) {
-            Ok(()) => {
-                match self.charges.last_mut() {
-                    Some((last, held)) if *last == payer => *held += bytes,
-                    _ => self.charges.push((payer, bytes)),
-                }
-                true
-            }
-            Err(capacity) => {
-                self.refused = Some(capacity);
-                false
-            }
-        }
-    }
-}
+// SAFETY: charges move only with the task that owns their payers.
+unsafe impl Send for Charges {}
 
 /// Growth past the declared maximum fails as WebAssembly says, before any
 /// admission, so it is no refusal of the limit.
-impl ResourceLimiter for State {
-    fn memory_growing(
+#[async_trait::async_trait]
+impl ResourceLimiterAsync for State {
+    async fn memory_growing(
         &mut self,
         current: usize,
         desired: usize,
         maximum: Option<usize>,
     ) -> Result<bool, Error> {
         Ok(maximum.is_none_or(|maximum| desired <= maximum)
-            && self.admit((desired - current) as u64))
+            && self.exchange.admit((desired - current) as u64).await?)
     }
 
     /// FFI-13 Bytes / FFI-14 Determinism: once `memory_growing` admitted the
@@ -147,25 +132,28 @@ impl ResourceLimiter for State {
     /// nondeterministic −1 to the guest.
     fn memory_grow_failed(&mut self, error: Error) -> Result<(), Error> {
         if is_host_memory(&error) {
-            hirsel_rt_kernel::run_stop::stop_static(b"HostMemory");
+            return Err(error);
         }
         Ok(())
     }
 
     /// Eight bytes per table element.
-    fn table_growing(
+    async fn table_growing(
         &mut self,
         current: usize,
         desired: usize,
         maximum: Option<usize>,
     ) -> Result<bool, Error> {
         Ok(maximum.is_none_or(|maximum| desired <= maximum)
-            && self.admit(((desired - current) as u64).saturating_mul(8)))
+            && self
+                .exchange
+                .admit(((desired - current) as u64).saturating_mul(8))
+                .await?)
     }
 
     fn table_grow_failed(&mut self, error: Error) -> Result<(), Error> {
         if is_host_memory(&error) {
-            hirsel_rt_kernel::run_stop::stop_static(b"HostMemory");
+            return Err(error);
         }
         Ok(())
     }
@@ -180,9 +168,9 @@ fn unwrap_host<T>(result: Result<T, Error>) -> T {
     })
 }
 
-impl Drop for State {
+impl Drop for Charges {
     fn drop(&mut self) {
-        for (payer, bytes) in self.charges.drain(..) {
+        for (payer, bytes) in self.held.drain(..) {
             payer.refund(bytes);
         }
     }
@@ -263,154 +251,60 @@ fn sizes(mut caller: Caller<'_, State>, count: i32, size: i32) -> Result<i32, Er
     Ok(0)
 }
 
-fn prepared(runtime: &RunEngine, module: &'static Module) -> InstancePre<State> {
+fn prepared(runtime: &RunEngine, module: &'static Module) -> Result<InstancePre<State>, Error> {
     let mut prepared = runtime
         .prepared
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    prepared
-        .entry(std::ptr::from_ref(module) as usize)
-        .or_insert_with(|| {
-            // SAFETY: the linker placed the unmodified artifact at a 64 KiB
-            // boundary of the image's read-execute segment (FFI-15).
-            let artifact = unsafe { std::slice::from_raw_parts(module.artifact, module.len) };
-            let loaded = unwrap_host(unsafe { runtime.engine.load(artifact) });
-            unwrap_host(runtime.linker.instantiate_pre(&loaded))
-        })
-        .clone()
+    let key = std::ptr::from_ref(module) as usize;
+    if let Some(pre) = prepared.get(&key) {
+        return Ok(pre.clone());
+    }
+    // SAFETY: the linker placed the unmodified artifact at a 64 KiB
+    // boundary of the image's read-execute segment (FFI-15).
+    let artifact = unsafe { std::slice::from_raw_parts(module.artifact, module.len) };
+    let loaded = unsafe { runtime.engine.load(artifact) }?;
+    let pre = runtime.linker.instantiate_pre(&loaded)?;
+    prepared.insert(key, pre.clone());
+    Ok(pre)
 }
 
-/// FFI-13's granule: 16,384 fuel, 1,024 steps.
-const GRANULE: u64 = 16_384;
-const FUEL_PER_STEP: u64 = 16;
+use hirsel_core_contained::continuation::{self, Stop as End};
 
-/// How an entry ended without a value.
 enum Stop {
-    /// A trap, charged its steps (FFI-14 Fuel at a trap).
     Trap(Error),
-    /// The bound ran out; its steps are not yet taken.
-    OutOfTime,
-    /// The initial memory or tables were refused (FFI-13 Bytes).
     Capacity(Capacity),
+    Recorded,
+    Boundary(&'static [u8]),
 }
 
-/// Start an entry with `F + 1` fuel, or `2^64 − 1` with no bound current.
-///
-/// # Safety
-/// The current task owns `context`.
-unsafe fn arm(context: *mut Context, store: &mut Store<State>) -> u64 {
-    // SAFETY: as above.
-    let (left, payer) = unsafe { (steps::remaining(&*context), (*context).current.payer()) };
-    let fuel = match left {
-        Some(left) => left.saturating_mul(FUEL_PER_STEP).min(u64::MAX - 2) + 1,
-        None => u64::MAX,
-    };
-    store
-        .set_fuel(fuel)
-        .unwrap_or_else(|_| std::process::abort());
-    let state = store.data_mut();
-    state.payer = Some(payer);
-    state.refused = None;
-    fuel
-}
-
-/// Poll an entry on the host stack. Each granule end counts as 1,024 steps
-/// and may end the task's slice (FFI-13 Slice ends).
-///
-/// # Safety
-/// As [`arm`]; the entry's store is pinned by the caller.
-unsafe fn drive<T>(
-    context: *mut Context,
-    site: u64,
-    entry: impl Future<Output = Result<T, Error>>,
-) -> (Result<T, Error>, u64) {
-    let mut entry = std::pin::pin!(entry);
-    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
-    let mut granules = 0;
-    loop {
-        // SAFETY: as above.
-        match unsafe { host(site, || entry.as_mut().poll(&mut cx)) } {
-            Poll::Ready(outcome) => return (outcome, granules),
-            Poll::Pending => {
-                granules += 1;
-                // Each granule consumed at least G of the fuel the bound pays
-                // for, so the steps counted never exhaust it.
-                if !unsafe { steps::take_many(context, GRANULE / FUEL_PER_STEP, site) } {
-                    std::process::abort();
+/// The caller pins the task, store, typed descriptor and all operands.
+macro_rules! metered {
+    ($context:expr, $store:expr, $site:expr, $initial:expr, $entry:expr) => {{
+        let store = &mut $store;
+        let mut task = driver::Task {
+            context: $context,
+            site: $site,
+            callback: None,
+        };
+        continuation::drive(store, &mut task, $entry).map_err(|end| match end {
+            End::Recorded => Stop::Recorded,
+            End::Boundary(text) => Stop::Boundary(text),
+            End::Engine(error) if is_host_memory(&error) => {
+                drop(store.take());
+                hirsel_rt_kernel::run_stop::stop_static(b"HostMemory")
+            }
+            End::Engine(error) if $initial && !error.is::<Trap>() => {
+                match store
+                    .as_mut()
+                    .and_then(|s| s.data_mut().charges.refused.take())
+                {
+                    Some(capacity) => Stop::Capacity(capacity),
+                    None => Stop::Trap(error),
                 }
             }
-        }
-    }
-}
-
-/// Charge an ended entry its steps less those its granule ends counted
-/// (FFI-13 Bounds, FFI-14 Fuel at a trap).
-///
-/// # Safety
-/// As [`arm`].
-unsafe fn settle<T>(
-    context: *mut Context,
-    store: &Store<State>,
-    fuel: u64,
-    granules: u64,
-    outcome: Result<T, Error>,
-    initial: bool,
-    site: u64,
-) -> Result<T, Stop> {
-    let bounded = fuel != u64::MAX;
-    let left = store.get_fuel().unwrap_or_else(|_| std::process::abort());
-    let used = fuel - left;
-    let charge = |fuel: u64| {
-        let steps = fuel.div_ceil(FUEL_PER_STEP) - granules * (GRANULE / FUEL_PER_STEP);
-        // SAFETY: as above; the charge stays within the bound's steps.
-        if !unsafe { steps::take_many(context, steps, site) } {
-            std::process::abort();
-        }
-    };
-    match outcome {
-        Ok(_) if bounded && left == 0 => Err(Stop::OutOfTime),
-        Ok(value) => {
-            charge(used);
-            Ok(value)
-        }
-        Err(error) => {
-            // FFI-13 Bytes / FAIL-15: host memory refusal (`mmap`/`mprotect`
-            // `ENOMEM` on linear memory or fiber stack, or `OutOfMemory` on
-            // table/instance allocation) is a `HostMemory` run stop, never a
-            // catchable trap or process abort.
-            if is_host_memory(&error) {
-                hirsel_rt_kernel::run_stop::stop_static(b"HostMemory");
-            }
-            let trap = error.downcast_ref::<Trap>();
-            if bounded && (left == 0 || trap == Some(&Trap::OutOfFuel)) {
-                return Err(Stop::OutOfTime);
-            }
-            if initial
-                && let Some(capacity) = store.data().refused
-                && trap.is_none()
-                && error.downcast_ref::<Exit>().is_none()
-            {
-                return Err(Stop::Capacity(capacity));
-            }
-            // The store's fuel lags a trap by up to one granule.
-            charge(
-                used.saturating_add(GRANULE)
-                    .min(if bounded { fuel - 1 } else { u64::MAX }),
-            );
-            Err(Stop::Trap(error))
-        }
-    }
-}
-
-/// One metered entry into a store.
-macro_rules! metered {
-    ($context:expr, $store:expr, $site:expr, $entry:expr) => {
-        metered!($context, $store, $site, false, $entry)
-    };
-    ($context:expr, $store:expr, $site:expr, $initial:expr, $entry:expr) => {{
-        let fuel = arm($context, &mut $store);
-        let (outcome, granules) = drive($context, $site, $entry);
-        settle($context, &$store, fuel, granules, outcome, $initial, $site)
+            End::Engine(error) => Stop::Trap(error),
+        })
     }};
 }
 
@@ -418,7 +312,7 @@ macro_rules! metered {
 /// or trap makes no instance, and the store's charges are refunded.
 ///
 /// # Safety
-/// As [`arm`].
+/// The current task pins its context and owns this store.
 #[expect(
     clippy::expect_used,
     clippy::unwrap_used,
@@ -448,34 +342,29 @@ unsafe fn instantiate(
         .downcast_ref::<RunEngine>()
         .unwrap();
     let mut store = Store::new(runtime.engine.engine(), State::default());
-    store.limiter(|state| state as &mut dyn ResourceLimiter);
-    store
-        .fuel_async_yield_interval(Some(GRANULE))
-        .unwrap_or_else(|_| std::process::abort());
+    store.limiter_async(|state| state);
+    unwrap_host(continuation::configure(&mut store));
+    let mut store = Some(store);
     // SAFETY: as above.
     let instance = unsafe {
-        metered!(
-            context,
-            store,
-            site,
-            true,
-            prepared(runtime, module).instantiate_async(&mut store)
+        metered!(context, store, site, true, async |s| prepared(
+            runtime, module
         )?
+        .instantiate_async(s)
+        .await)?
     };
-    if let Some(initialize) = instance.get_func(&mut store, "_initialize") {
+    let memory = instance
+        .get_memory(store.as_mut().unwrap(), "memory")
+        .expect("an admitted module exports its memory");
+    store.as_mut().unwrap().data_mut().exchange.bind(memory);
+    if let Some(initialize) = instance.get_func(store.as_mut().unwrap(), "_initialize") {
         // SAFETY: as above.
         unsafe {
-            metered!(
-                context,
-                store,
-                site,
-                initialize.call_async(&mut store, &[], &mut [])
-            )?
+            metered!(context, store, site, false, async |s| initialize
+                .call_async(s, &[], &mut [])
+                .await)?
         };
     }
-    let memory = instance
-        .get_memory(&mut store, "memory")
-        .expect("an admitted module exports its memory");
     Ok(Box::new(Live {
         store,
         instance,
@@ -577,24 +466,23 @@ unsafe fn lend(
     };
     let loan_area = live
         .instance
-        .get_func(&mut live.store, name)
+        .get_func(live.store.as_mut().expect("idle store"), name)
         .expect("an admitted module exports its loan area");
     let mut area = [Val::I32(0)];
     let total_word = [Val::I32(layout.total as i32)];
     // SAFETY: as above.
     unsafe {
-        metered!(
-            context,
-            live.store,
-            site,
-            loan_area.call_async(&mut live.store, &total_word, &mut area)
-        )?
+        metered!(context, live.store, site, false, async |s| loan_area
+            .call_async(s, &total_word, &mut area)
+            .await)?
     };
     let Val::I32(area) = area[0] else {
         unreachable!("loan_area is [i32] -> [i32]")
     };
     let area = area as u32;
-    let size = live.memory.data_size(&live.store) as u64;
+    let size = live
+        .memory
+        .data_size(live.store.as_ref().expect("idle store")) as u64;
     let base = u64::from(area);
     if area == 0
         || area % 8 != 0
@@ -603,7 +491,9 @@ unsafe fn lend(
     {
         return Ok(Err(b"contained loan area out of bounds"));
     }
-    let memory = live.memory.data_mut(&mut live.store);
+    let memory = live
+        .memory
+        .data_mut(live.store.as_mut().expect("idle store"));
     // SAFETY: the loan area has been checked and the Hirsel ranges are pinned.
     unsafe { loans::copy_in(memory, area, types, arguments) };
     Ok(Ok(area))
@@ -686,18 +576,15 @@ unsafe fn enter(
     };
     let function = live
         .instance
-        .get_func(&mut live.store, name)
+        .get_func(live.store.as_mut().expect("idle store"), name)
         .expect("an admitted module exports each reached function");
     let mut results = [Val::I32(0)];
     let results = &mut results[..usize::from(call.result != abi::CONTAINED_RESULT_UNIT)];
     // SAFETY: as above.
     unsafe {
-        metered!(
-            context,
-            live.store,
-            site,
-            function.call_async(&mut live.store, &params, results)
-        )?
+        metered!(context, live.store, site, false, async |s| function
+            .call_async(s, &params, results)
+            .await)?
     };
     let bits = match results.first() {
         None => 0,
@@ -707,7 +594,7 @@ unsafe fn enter(
         Some(Val::F64(bits)) => canonical_f64(*bits),
         Some(_) => unreachable!("an admitted export's result type"),
     };
-    let memory = live.memory.data(&live.store);
+    let memory = live.memory.data(live.store.as_ref().expect("idle store"));
     // SAFETY: the checked linear-memory ranges remain valid because Wasm cannot
     // shrink memory. The Hirsel destinations are still pinned and exclusive.
     unsafe { loans::copy_back(memory, area, types, arguments) };
@@ -745,12 +632,9 @@ unsafe fn stopped(
                     foreign::fail(context, site, text);
                 }
             }
-            // The call takes exactly the steps its bound had left, and one
-            // more raises `OutOfTime` at the call site (MEM-30).
-            Stop::OutOfTime => {
-                let left = steps::remaining(&*context).expect("a bound is current");
-                let _ = steps::take_many(context, left + 1, site);
-            }
+            Stop::Recorded => {}
+            Stop::Boundary(text) if !quiet => foreign::fail(context, site, text),
+            Stop::Boundary(_) => {}
             Stop::Capacity(capacity) if !quiet => {
                 causes::record_capacity(&mut *context, capacity, site)
             }
@@ -775,6 +659,14 @@ unsafe fn call(
 ) -> u8 {
     // SAFETY: the generated slot pins the run, descriptor and operands.
     unsafe {
+        let _guard = match driver::Guard::enter(context, call.release, site) {
+            Ok(guard) => guard,
+            Err(End::Boundary(text)) if !quiet => {
+                foreign::fail(context, site, text);
+                return 1;
+            }
+            Err(_) => return 1,
+        };
         let run = &*(*context).foreign.cast::<Run>();
         let module = &*call.module;
         let key = call.module as usize;
@@ -948,10 +840,28 @@ mod tests {
     }
 
     #[test]
+    fn crossing_allocations_are_constant() {
+        // The global allocator also sees other test threads in this process.
+        let output = child()
+            .args([
+                "--ignored",
+                "--exact",
+                "measure::import_floor",
+                "--test-threads=1",
+                "--nocapture",
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(stdout.contains("verified 900 entries"), "{stdout}");
+    }
+
+    #[test]
     #[ignore = "isolated host-memory grow refusal, invoked by the named parent"]
     fn memory_grow_host_oom_child() {
         let mut state = State::default();
-        let _ = state.memory_grow_failed(Error::from(OutOfMemory::new(64 << 10)));
+        unwrap_host(state.memory_grow_failed(Error::from(OutOfMemory::new(64 << 10))));
         panic!("memory_grow_failed returned on OutOfMemory");
     }
 

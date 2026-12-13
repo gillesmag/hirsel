@@ -235,7 +235,11 @@ impl Drop for Memory {
 /// `new_memory` can return only a message (FFI-13 Bytes, FAIL-15).
 fn refused(error: std::io::Error) -> String {
     if error.raw_os_error() == Some(libc::ENOMEM) {
-        hirsel_rt_kernel::run_stop::stop_static(b"HostMemory");
+        // MemoryCreator only returns a string. Publish without abandoning
+        // the native poll. on_host_stack leaves after the poll returns.
+        hirsel_rt_kernel::run_stop::record(hirsel_rt_kernel::run_stop::Stop::from_static(
+            b"HostMemory",
+        ));
     }
     error.to_string()
 }

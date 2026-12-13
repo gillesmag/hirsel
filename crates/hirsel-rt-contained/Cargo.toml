@@ -10,6 +10,7 @@ rust-version.workspace = true
 prof = ["hirsel-rt-kernel/prof"]
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+async-trait = "0.1"
 hirsel-rt-kernel = { path = "../hirsel-rt-kernel" }
 hirsel-core-contained = { path = "../hirsel-core-contained", features = ["load"] }
 hirsel-core-ids = { path = "../hirsel-core-ids" }
@@ -17,4 +18,5 @@ hirsel-core-layout = { path = "../hirsel-core-layout" }
 libc = { version = "0.2", default-features = false }
 
 [dev-dependencies]
+hirsel-core-contained = { path = "../hirsel-core-contained", features = ["compile"] }
 hirsel-guard = { path = "../hirsel-guard" }

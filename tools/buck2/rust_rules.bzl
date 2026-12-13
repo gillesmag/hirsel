@@ -410,6 +410,23 @@ def hirsel_test(name, crate, crate_root, srcs, features, deps, manifest_dir, pac
         exec_compatible_with = _compile_constraints(harness),
         visibility = ["PUBLIC"],
     )
+    if name == "hirsel-rt-contained-unittest":
+        # Explicit release measurements with the same fixtures as the laws.
+        native.rust_binary(
+            name = "wasm-import-floor",
+            incoming_transition = "root//tools/buck2:release_tool_transition",
+            crate = crate,
+            crate_root = crate_root,
+            srcs = srcs,
+            features = features,
+            deps = deps,
+            edition = edition,
+            env = _compile_env(package_name, crate, version, build_script),
+            rustc_flags = _flags(manifest_dir, ["--test"] + EXECUTABLE_LINK_FLAGS, target = harness),
+            exec_compatible_with = _compile_constraints(harness),
+            labels = ["gate"],
+            visibility = ["PUBLIC"],
+        )
     if name == "hirsel-core-rt-unittest":
         # Cross harness is opt-in, not a host test/tool or a shipping archive.
         # Same sources/deps as the ordinary harness, with real ARM cfg/std/link.

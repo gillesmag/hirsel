@@ -219,6 +219,10 @@ pub(super) unsafe fn teardown_ended(run: &mut Scheduler, root: *mut Task) -> End
         let mut calling = run.tasks.first_task();
         while !calling.is_null() {
             super::provider_op::settle_served_at_end(calling);
+            // No stack may go before every borrowed engine operation is disposed.
+            if (*calling).state != State::Ended {
+                crate::foreign::contained::abort((*calling).running.context);
+            }
             calling = Task::older_task(calling);
         }
         let mut waiting = run.tasks.first_task();

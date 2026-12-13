@@ -369,6 +369,9 @@ fn flush(context: &mut Context) {
         if let Some(current) = context.step_bounds.last_mut() {
             current.with_balance(|b| b.left += window);
             context.step_slice_tail += window;
+            if let Some(credit) = &mut context.import_credit {
+                *credit += window;
+            }
             context.steps -= window as i64;
         }
     });
@@ -379,13 +382,19 @@ fn draw(context: &mut Context) -> u64 {
     #[expect(clippy::expect_used, reason = "a funded fiber has an account")]
     let current = context.step_bounds.last_mut().expect("a step account");
     let window = current.with_balance(|b| {
-        let window = b.available().min(context.step_slice_tail);
+        let window = b
+            .available()
+            .min(context.step_slice_tail)
+            .min(context.import_credit.unwrap_or(SLICE));
         b.left -= window;
         window
     });
     if window != 0 {
         rewindow(context, |context| {
             context.step_slice_tail -= window;
+            if let Some(credit) = &mut context.import_credit {
+                *credit -= window;
+            }
             context.steps += window as i64;
         });
     }
@@ -499,6 +508,9 @@ pub fn leave(context: &mut Context) {
     let window = window_left(context);
     rewindow(context, |context| {
         context.step_slice_tail += window;
+        if let Some(credit) = &mut context.import_credit {
+            *credit += window;
+        }
         if matches!(context.step_bounds, Bounds::One(Bound::Inline { .. })) {
             // The unpublished root has neither a funder nor another participant.
             context.step_bounds = Bounds::Empty;
@@ -510,7 +522,12 @@ pub fn leave(context: &mut Context) {
         }
     });
     if context.step_bounds.is_empty() {
-        context.steps = initial_unbounded_steps();
+        context.steps = context
+            .import_credit
+            .as_mut()
+            .map_or_else(initial_unbounded_steps, |credit| {
+                std::mem::take(credit) as i64
+            });
     } else {
         draw(context);
     }
@@ -615,7 +632,15 @@ pub unsafe extern "C" fn hirsel_core_step_enter_clamped(
 /// Install the first window directly. Only a published account needs a lock.
 #[inline]
 fn open_inline(context: &mut Context, steps: u64) {
-    let window = steps.min(context.step_slice_tail);
+    if context.step_bounds.is_empty() && context.import_credit.is_some() {
+        context.import_credit = Some(window_left(context));
+    }
+    let window = steps
+        .min(context.step_slice_tail)
+        .min(context.import_credit.unwrap_or(SLICE));
+    if let Some(credit) = &mut context.import_credit {
+        *credit -= window;
+    }
     rewindow(context, |context| {
         context.step_bounds.push(Bound::Inline {
             id: context.step_ids.take(),
@@ -678,12 +703,50 @@ pub unsafe extern "C" fn hirsel_core_step_catch(context: *mut Context) -> StepCa
     StepCatch { caught, site }
 }
 
+const INTERVAL: u64 = 1024;
+
+/// Keep the native Step fast path. Cap each existing window by the unused
+/// callback credit, including when there is no step account.
+pub fn enter_import(ctx: &mut Context) {
+    flush(ctx);
+    if ctx.step_bounds.is_empty() {
+        ctx.import_credit = Some(0);
+        ctx.steps = INTERVAL as i64;
+    } else {
+        ctx.import_credit = Some(INTERVAL);
+        draw(ctx);
+    }
+}
+
+pub fn leave_import(ctx: &mut Context) {
+    flush(ctx);
+    ctx.import_credit = None;
+    if ctx.step_bounds.is_empty() {
+        ctx.steps = initial_unbounded_steps();
+    } else {
+        draw(ctx);
+    }
+}
+
+/// # Safety
+/// The current task owns its context and has settled prior work.
+pub unsafe fn contained_checkpoint(context: *mut Context, site: u64) -> bool {
+    // SAFETY: this task pins its cause chain and request flag.
+    unsafe {
+        if (*context).contained_release || !(*context).causes.is_empty() {
+            return true;
+        }
+        crate::tasks::before_commit();
+        crate::tasks::check_cancel(context, site) == 0
+    }
+}
+
 /// Charge work at its source call, including slice boundaries.
 /// An unbounded task pays no additional steps.
 /// # Safety
 /// `context` is the running task's.
 pub unsafe fn take_many(context: *mut Context, mut count: u64, site: u64) -> bool {
-    if unsafe { (*context).step_bounds.is_empty() } {
+    if unsafe { (*context).step_bounds.is_empty() && (*context).import_credit.is_none() } {
         return true;
     }
     // A charge inside the window leaves it positive, so it ends no slice.
@@ -709,7 +772,7 @@ pub unsafe fn take_many(context: *mut Context, mut count: u64, site: u64) -> boo
 /// `context` is the running task's.
 #[inline]
 pub unsafe fn take_work(context: *mut Context, work: Work, units: &[u64], site: u64) -> bool {
-    if unsafe { (*context).step_bounds.is_empty() } {
+    if unsafe { (*context).step_bounds.is_empty() && (*context).import_credit.is_none() } {
         return true;
     }
     let check = Work::check_ceiling();
@@ -751,6 +814,11 @@ pub unsafe extern "C" fn hirsel_core_step_out(context: *mut Context, site: u64) 
         if ctx.execution_ended() {
             crate::run_stop::leave_on_ended();
         }
+        if ctx.import_credit.is_some() {
+            ctx.steps = INTERVAL as i64;
+            // SAFETY: the unbounded callback just finished a window.
+            return u8::from(!unsafe { contained_checkpoint(context, site) });
+        }
         ctx.steps = initial_unbounded_steps();
         return 0;
     }
@@ -771,6 +839,13 @@ pub unsafe extern "C" fn hirsel_core_step_out(context: *mut Context, site: u64) 
             // SAFETY: the window is flushed at the switch; no borrow spans it.
             unsafe { crate::tasks::step_checkpoint() };
             continue;
+        }
+        if ctx.import_credit == Some(0) && ctx.steps == 0 {
+            ctx.import_credit = Some(INTERVAL);
+            // SAFETY: after any slice switch, before drawing more steps.
+            if !unsafe { contained_checkpoint(ctx, site) } {
+                return 1;
+            }
         }
         if draw(ctx) != 0 {
             continue;

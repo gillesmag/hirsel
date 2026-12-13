@@ -223,6 +223,7 @@ impl Context {
     ) -> Custody {
         debug_assert!(self.events == 0 && !self.owns_heap && self.heap.get().is_none());
         debug_assert!(self.heap_heads.is_null() && !self.executable_entry);
+        debug_assert!(self.activation.is_none() && !self.contained_active);
         let mut c = ManuallyDrop::new(self);
         let host_files = match c.host_files {
             crate::unit::files::HostFiles::Helper(slot) if ptr::eq(slot, files) => None,
@@ -363,6 +364,10 @@ impl Custody {
             #[cfg(feature = "testing")]
             step_observation: scopes.step_observation,
             step_slice_tail: scopes.step_slice_tail.unwrap_or(steps::SLICE),
+            import_credit: None,
+            contained_active: false,
+            activation: None,
+            contained_release: false,
             regions: scopes.regions,
             heap: OnceCell::new(),
             frame_lists: scopes.frame_lists,

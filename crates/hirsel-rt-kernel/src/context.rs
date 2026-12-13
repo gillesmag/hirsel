@@ -71,6 +71,10 @@ pub struct Context {
     #[cfg(feature = "testing")]
     pub step_observation: Option<crate::steps::Observation>,
     pub step_slice_tail: u64,
+    pub(crate) import_credit: Option<u64>,
+    pub contained_active: bool,
+    pub(crate) activation: Option<crate::foreign::contained::Activation>,
+    pub contained_release: bool,
     pub(crate) regions: region::RegionCache,
     pub(crate) heap: std::cell::OnceCell<std::sync::Arc<crate::task_heap::Heap>>,
     pub frame_lists: crate::frame_list::FrameLists,
@@ -283,6 +287,10 @@ impl Context {
             #[cfg(feature = "testing")]
             step_observation: None,
             step_slice_tail: crate::steps::SLICE,
+            import_credit: None,
+            contained_active: false,
+            activation: None,
+            contained_release: false,
             regions: region::RegionCache::default(),
             heap: std::cell::OnceCell::new(),
             run: std::ptr::null(),
