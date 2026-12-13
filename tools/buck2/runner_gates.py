@@ -92,8 +92,8 @@ RUNNER_R1_SPLITS = (
          ("--case", law))
         for slug, law in (("runs-once", "calls_runs_once"), ("deadline-hung", "calls_deadline_hung"))
     ),
-    ("core-runner-r1-calls-placement-cranelift", "r1-calls-placement", ("cranelift",), True, True, False,
-     {"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic"}, ()),
+    ("core-runner-r1-calls-placement-cranelift", "r1-calls-placement", ("cranelift",), True, False, False,
+     RUNNER_PLACES_ENV, ()),
     *(
         (f"core-runner-r1-calls-{slug}-llvm", "r1-calls-placement", ("llvm",), True, False, False,
          RUNNER_PLACES_ENV,
@@ -143,8 +143,11 @@ RUNNER_FRONT_DATA = (
     '"core/tools/store_tests.py", "core/tools/store_crash_tests.py", "core/tools/case_progress.py"]'
 )
 _FRONT_ENV = {"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic"}
+# Native route laws launch Places, so they run the installation that ships the places harness.
+_FRONT_PLACES = frozenset({("route", "cranelift")})
 RUNNER_FRONT_SPLITS = (
-    *((f"core-runner-front-{name}-{eng}", f"front-{name}", (eng,), True, True, False, _FRONT_ENV, ())
+    *((f"core-runner-front-{name}-{eng}", f"front-{name}", (eng,), True, (name, eng) not in _FRONT_PLACES, False,
+       RUNNER_PLACES_ENV if (name, eng) in _FRONT_PLACES else _FRONT_ENV, ())
       for name, eng in FRONT_FILE_LEAVES),
     *((f"core-runner-front-{name}-{group}-{eng}", f"front-{name}-{group}", (eng,), True, True, False, _FRONT_ENV, ())
       for name, group, eng in FRONT_GROUP_LEAVES),
