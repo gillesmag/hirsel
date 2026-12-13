@@ -1,7 +1,7 @@
 //! Zstd-framed pooled closure packing and bounded streaming unpacking.
 //! Packed chunks are stored under `ObjectKind::Body` in `CodeStore` and transferred
 //! over the existing control socket protocol with zero wire-tag changes.
-use super::{BodySource, ObjectKind};
+use super::{BodySource, ObjectKey, ObjectKind};
 use crate::code_store::CodeStore;
 use crate::instances::BodyCode;
 pub(crate) use hirsel_code_admission::packed::decode_pack;
@@ -11,7 +11,7 @@ use hirsel_core_ids::ContentHash;
 use hirsel_core_ir::normal::PackedClosureBuilder;
 use hirsel_core_ir::release_recipe::ObjectRef;
 use rustc_hash::FxHashMap;
-use std::{borrow::Cow, io, io::Read, sync::Arc};
+use std::{borrow::Cow, collections::BTreeMap, io, io::Read, sync::Arc};
 
 /// Zstd compression level for release closure pack chunks: fast to publish
 /// (~15-30x reduction on pooled HIR closures) and fast to decompress on admission.
@@ -87,11 +87,14 @@ pub(crate) fn pack_bodies(
 
 /// Chunks are contiguous in body-hash order. When one member changes,
 /// recover its unchanged neighbours from the old chunk instead of repeating
-/// specialization. Keep only the upper bound and object ref per chunk.
+/// specialization. Durable publications can reopen the old chunks. Cache
+/// publications keep up to one chunk's raw budget in compressed frames so a
+/// leaf edit needs no extra object reads. Missing frames fall back to the walk.
 #[derive(Default)]
 pub(crate) struct ChunkRanges {
     ends: Vec<ContentHash>,
     packs: Vec<ObjectRef>,
+    frames: BTreeMap<ObjectKey, Arc<[u8]>>,
 }
 
 impl ChunkRanges {
@@ -129,11 +132,16 @@ pub(crate) fn pack_bodies_with(
     if items.is_empty() {
         return Ok((Vec::new(), FxHashMap::default()));
     }
-    let ranges = (crate::working_sets::retaining() && !store.is_cache())
+    let ranges = crate::working_sets::retaining()
         .then(|| crate::working_sets::CHUNK_RANGES.previous_or_default());
+    let keep_frames = ranges.is_some() && store.is_cache();
     let previous = ranges.as_ref().map(|slot| {
         let prior = std::mem::take(&mut *slot.lock().unwrap());
-        let source = BodySource::store(store.clone(), None, &prior.packs);
+        let source = if keep_frames {
+            BodySource::bundle(prior.frames.clone(), &prior.packs)
+        } else {
+            BodySource::store(store.clone(), None, &prior.packs)
+        };
         (prior, source)
     });
     let mut load_missing = |body, annex| {
@@ -148,10 +156,25 @@ pub(crate) fn pack_bodies_with(
     // Members are contiguous in body order. Keep the range through the
     // canonical pack sort instead of copying member indices and hashes.
     let mut chunks = Vec::new();
+    let mut frames = BTreeMap::new();
+    let mut remaining = PACK_CHUNK_RAW_CAP;
     let mut start = 0;
     let mut chunk_raw = 0usize;
     let mut finish = |range: std::ops::Range<usize>| -> io::Result<()> {
-        let object = pack_chunk(store, &items[range.clone()], &mut load_missing)?;
+        let (object, encoded) = pack_chunk(store, &items[range.clone()], &mut load_missing)?;
+        if keep_frames && object.len <= remaining as u64 {
+            let key = ObjectKey {
+                kind: ObjectKind::Body,
+                hash: object.hash,
+            };
+            let frame = encoded
+                .map(Arc::<[u8]>::from)
+                .or_else(|| previous.as_ref()?.0.frames.get(&key).cloned());
+            if let Some(frame) = frame {
+                remaining -= frame.len();
+                frames.insert(key, frame);
+            }
+        }
         chunks.push((object, range));
         Ok(())
     };
@@ -178,7 +201,11 @@ pub(crate) fn pack_bodies_with(
             .iter()
             .map(|(pack, range)| (items[range.end - 1].0.hash, *pack))
             .unzip();
-        *slot.lock().unwrap() = ChunkRanges { ends, packs };
+        *slot.lock().unwrap() = ChunkRanges {
+            ends,
+            packs,
+            frames,
+        };
     }
     // Order pack chunks canonically by ascending ObjectRef hash.
     chunks.sort_unstable_by_key(|(object, _)| object.hash);
@@ -200,7 +227,7 @@ fn pack_chunk(
     store: &CodeStore,
     items: &[PackInput],
     load_missing: &mut impl FnMut(ObjectRef, ObjectRef) -> io::Result<Payload>,
-) -> io::Result<ObjectRef> {
+) -> io::Result<(ObjectRef, Option<Vec<u8>>)> {
     let mut refs = Vec::with_capacity(items.len() * 80);
     for (body, annex, ..) in items {
         for object in [body, annex] {
@@ -213,7 +240,7 @@ fn pack_chunk(
         && store.republish(ObjectKind::Body, object)?
     {
         crate::meter::trace::count("recipe packs republished", 1);
-        return Ok(object);
+        return Ok((object, None));
     }
     let mut builder = PackedClosureBuilder::default();
     let mut raw = 0u64;
@@ -231,9 +258,10 @@ fn pack_chunk(
             .map_err(|e| io::Error::other(format!("pack body {}: {e}", body.hash)))?;
         raw += body.len + annex.len;
     }
-    let object = store.put(ObjectKind::Body, &compress_pack(&builder.encode())?)?;
+    let encoded = compress_pack(&builder.encode())?;
+    let object = store.put(ObjectKind::Body, &encoded)?;
     crate::working_sets::PUBLISHED_PACKS.insert(key, object);
     crate::meter::trace::count("recipe packs encoded", 1);
     crate::meter::trace::count("recipe pack raw bytes encoded", raw);
-    Ok(object)
+    Ok((object, Some(encoded)))
 }

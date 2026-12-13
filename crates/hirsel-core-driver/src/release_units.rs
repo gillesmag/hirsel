@@ -102,7 +102,7 @@ impl CheckProduct {
                             if row.files.iter().all(|&file| valid_files[file as usize]) {
                                 return Some(row);
                             }
-                            if can_defer && !store.is_cache() {
+                            if can_defer {
                                 if row.made.as_ref().is_some_and(|made| made.rebind.is_some()) {
                                     rebind.insert(idx, row);
                                 } else {
@@ -301,9 +301,16 @@ impl CheckProduct {
                 let made = row.made.as_mut().unwrap();
                 let (body, sites) = made.rebind.as_ref().unwrap();
                 let bytes: Arc<[u8]> = sites.annex(&sources).encode().into();
-                made.code.annex = ObjectRef {
-                    hash: ObjectKind::Annex.hash(&bytes),
-                    len: bytes.len() as u64,
+                // Cache publications also provide the loose pair. A retained
+                // body may have fallen out of the store since the last edit.
+                made.code.annex = if write_loose {
+                    store.put_shared(ObjectKind::Body, made.code.body.hash, &body.shared())?;
+                    store.put(ObjectKind::Annex, &bytes)?
+                } else {
+                    ObjectRef {
+                        hash: ObjectKind::Annex.hash(&bytes),
+                        len: bytes.len() as u64,
+                    }
                 };
                 row.files = unit_files(anchored);
                 row.memo = memo_key(

@@ -340,30 +340,38 @@ fn an_edited_member_reencodes_only_its_pack_chunk() {
     let kept = after.iter().filter(|pack| before.contains(pack)).count();
     assert_eq!((after.len(), kept), (before.len(), before.len() - 1));
 
-    let resident_dir = tempfile::tempdir().unwrap();
-    let resident = CodeStore::new(resident_dir.path());
-    let request = crate::working_sets::DevRequest::begin();
-    pack_body_bytes(&resident, items(usize::MAX)).unwrap();
-    crate::meter::trace::begin();
-    let current = items(edited);
-    let deferred = current
-        .iter()
-        .map(|(body, annex, ..)| (*body, *annex, None))
-        .collect();
-    let mut rebuilt = Vec::new();
-    let (warm, warm_assignment) =
-        crate::code_admission::packed::pack_bodies_with(&resident, deferred, |body, annex| {
-            let (expected, sites, code, bytes) = &current[edited];
-            assert_eq!((body, annex), (*expected, *sites));
-            rebuilt.push(body);
-            Ok((code.clone().into(), bytes.clone()))
-        })
-        .unwrap();
-    assert_eq!(rebuilt, [current[edited].0]);
-    assert!(crate::meter::trace::work("recipe neighbours unpacked") > 0);
-    let encoded = crate::meter::trace::work("recipe packs encoded");
-    drop(request);
-    assert_eq!((warm, warm_assignment, encoded), (after, assignment, 1));
+    let durable = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    for resident in [
+        CodeStore::new(durable.path()),
+        CodeStore::cache(cache.path()).unwrap(),
+    ] {
+        let request = crate::working_sets::DevRequest::begin();
+        pack_body_bytes(&resident, items(usize::MAX)).unwrap();
+        resident.commit().unwrap();
+        drop(request);
+        let request = crate::working_sets::DevRequest::begin();
+        crate::meter::trace::begin();
+        let current = items(edited);
+        let deferred = current
+            .iter()
+            .map(|(body, annex, ..)| (*body, *annex, None))
+            .collect();
+        let mut rebuilt = Vec::new();
+        let (warm, warm_assignment) =
+            crate::code_admission::packed::pack_bodies_with(&resident, deferred, |body, annex| {
+                let (expected, sites, code, bytes) = &current[edited];
+                assert_eq!((body, annex), (*expected, *sites));
+                rebuilt.push(body);
+                Ok((code.clone().into(), bytes.clone()))
+            })
+            .unwrap();
+        assert_eq!(rebuilt, [current[edited].0]);
+        assert!(crate::meter::trace::work("recipe neighbours unpacked") > 0);
+        let encoded = crate::meter::trace::work("recipe packs encoded");
+        drop(request);
+        assert_eq!((&warm, &warm_assignment, encoded), (&after, &assignment, 1));
+    }
 }
 
 /// A resident verifier replays a pack whose exact object it verified before,
