@@ -55,7 +55,7 @@ fn plain_edge_key(raw: Bytes, head: std.http1.Head, routes: List[EdgeRoute]) -> 
     let named = edge_authority(raw, head)?
     let uri = list.slice(raw, head.target.start, head.target.end)
     let path = list.slice(uri, 0u64, uri_path_end(uri))
-    if !canonical_edge_path(path) {
+    if !std.edge_claim.canonical_path(path) {
         return Error(400u16)
     }
     let row = match edge_birth_host(routes, named, None) {
@@ -242,7 +242,8 @@ fn edge_request_policy(
     let uri = list.slice(raw, head.target.start, head.target.end)
     let end = uri_path_end(uri)
     let path = list.slice(uri, 0u64, end)
-    if !canonical_edge_path(path) || option.is_some(list.find_byte(uri, end, list.len(uri), b'#')) {
+    if !std.edge_claim.canonical_path(path)
+        || option.is_some(list.find_byte(uri, end, list.len(uri), b'#')) {
         return Error(400u16)
     }
     let (picked, row, policy_index, born) = match take birth {

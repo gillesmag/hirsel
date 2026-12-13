@@ -40,7 +40,7 @@
     "reason": "30384: VC-07 refused edge row is reported and keeps serving law"
   },
   "core/programs/runner/runner-front-edge.hirsel": {
-    "lines": 2517,
+    "lines": 2421,
     "raise_revision": 3,
     "reason": "30384: VC-07 per-row install outcome, refusal record and Unproven retry"
   },

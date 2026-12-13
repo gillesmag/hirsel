@@ -34,6 +34,7 @@ pkg_v1.Package(
         ("dir.hirsel", "dir"),
         ("dns.hirsel", "dns"),
         ("doh.hirsel", "doh"),
+        ("edge_claim.hirsel", "edge_claim"),
         ("exec.hirsel", "exec"),
         ("file.hirsel", "file"),
         ("flate-fast.hirsel", "flate"),

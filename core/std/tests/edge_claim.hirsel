@@ -1,0 +1,293 @@
+// Contract tests for `edge_claim` (core/std/edge_claim.hirsel). Every expected
+// verdict is derived by hand from the claim rules in the module header and
+// docs/spec/launch.md "The edge feed": equal prefixes on one name collide, a public
+// prefix may not sit at or beneath a private one, a name held whole admits no other
+// owner, and a partial selection of a site never lets a public route serve more.
+type Claim = std.edge_claim.EdgeClaimName
+
+type Path = std.edge_claim.EdgeClaimPath
+
+fn named(name: String) -> Claim {
+    std.edge_claim.EdgeClaimName(name: string.from(name), challenge: std.edge_claim.TlsAlpn01)
+}
+
+fn public(take prefix: Option[String]) -> Path {
+    std.edge_claim.EdgeClaimPath(prefix: take prefix, private: false)
+}
+
+fn private(take prefix: Option[String]) -> Path {
+    std.edge_claim.EdgeClaimPath(prefix: take prefix, private: true)
+}
+
+fn fresh() -> std.edge_claim.EdgeRouteClaims {
+    std.edge_claim.edge_route_claims()
+}
+
+fn http(mut claims: std.edge_claim.EdgeRouteClaims, name: String, paths: List[Path]) -> u64 {
+    verdict(std.edge_claim.claim_http(mut claims, [named(name)], paths))
+}
+
+fn http_once(name: String, paths: List[Path]) -> u64 {
+    let mut claims = fresh()
+    http(mut claims, name, paths)
+}
+
+fn whole_once(names: List[Claim]) -> u64 {
+    let mut claims = fresh()
+    verdict(std.edge_claim.claim_whole(mut claims, names))
+}
+
+fn letters(b: String, n: u64) -> String {
+    let mut out = string.new()
+    for _ in 0 .. n {
+        string.push(mut out, b)
+    }
+    take out
+}
+
+// 0 accepted; otherwise the refusal's variant: 1 no names, 2 invalid name, 3 name
+// taken, 4 invalid listener, 5 invalid policy, 6 DNS-01 for an IP literal.
+fn verdict(r: Result[(), std.edge_claim.EdgeRouteError]) -> u64 {
+    match r {
+        Ok(()) => 0,
+        Error(EdgeNoNames) => 1,
+        Error(EdgeInvalidName(_)) => 2,
+        Error(EdgeNameTaken(_)) => 3,
+        Error(EdgeInvalidListener(_)) => 4,
+        Error(EdgeInvalidPolicy) => 5,
+        Error(EdgeChallengeForIp(_)) => 6,
+    }
+}
+
+// Two routes on one name, in either order, end with the given verdict on the second.
+fn second_route(first: Path, second: Path) -> (u64, u64) {
+    let mut forward = fresh()
+    let a = http(mut forward, "web.example", [clone(first)])
+    let b = http(mut forward, "web.example", [clone(second)])
+    let mut backward = fresh()
+    let c = http(mut backward, "web.example", [clone(second)])
+    let d = http(mut backward, "web.example", [clone(first)])
+    assert(a == 0 && c == 0)
+    (b, d)
+}
+
+@test
+fn public_paths_never_sit_under_a_private_prefix() -> Result[(), ()] {
+    // A private prefix beneath a public fallback denies only its own subtree.
+    assert(second_route(public(None), private(Some("/ops"))) == (0, 0))
+    // A public prefix at or beneath a private one is refused in either order,
+    // across owners as EdgeNameTaken and within one route as EdgeInvalidPolicy.
+    assert(second_route(private(Some("/admin")), public(Some("/admin/tools"))) == (3, 3))
+    assert(second_route(private(None), public(Some("/docs"))) == (3, 3))
+    assert(second_route(public(Some("/admin")), public(Some("/admin"))) == (3, 3))
+    assert(second_route(private(Some("/admin")), public(Some("/admin"))) == (3, 3))
+    assert(http_once("web.example", [private(Some("/a")), public(Some("/a/b"))]) == 5)
+    assert(http_once("web.example", [public(Some("/a")), public(Some("/a"))]) == 5)
+    // Containment is by whole segments: /administrator is not beneath /admin.
+    assert(second_route(private(Some("/admin")), public(Some("/administrator"))) == (0, 0))
+    // Nested public prefixes route by longest match and share the name.
+    assert(second_route(public(None), public(Some("/api"))) == (0, 0))
+    assert(std.edge_claim.contains_path("/", "/x") && !std.edge_claim.contains_path("/a", "/ab"))
+    Ok(())
+}
+
+@test
+fn a_relay_holds_its_name_against_every_other_owner() -> Result[(), ()] {
+    let mut relay_first = fresh()
+    assert(verdict(std.edge_claim.claim_whole(mut relay_first, [named("rtc.example")])) == 0)
+    assert(http(mut relay_first, "rtc.example", [public(None)]) == 3)
+    let mut site_first = fresh()
+    assert(http(mut site_first, "rtc.example", [public(Some("/x"))]) == 0)
+    assert(verdict(std.edge_claim.claim_whole(mut site_first, [named("RTC.example")])) == 3)
+    // Distinct names: an HTTPS site and a TURN relay of one owner coexist.
+    let mut distinct = fresh()
+    assert(http(mut distinct, "web.example", [public(None)]) == 0)
+    assert(verdict(std.edge_claim.claim_whole(mut distinct, [named("rtc.example")])) == 0)
+    assert(verdict(std.edge_claim.claim_whole(mut distinct, [named("rtc.example")])) == 3)
+    // An origin routes every path itself: HTTP may share its name, a relay may not.
+    let mut origin = fresh()
+    assert(verdict(std.edge_claim.claim_origin(mut origin, [named("*.kids.example")])) == 0)
+    assert(http(mut origin, "*.kids.example", [public(Some("/x"))]) == 0)
+    assert(verdict(std.edge_claim.claim_whole(mut origin, [named("*.kids.example")])) == 3)
+    // One name proven two ways has two owners that cannot agree on a certificate.
+    let mut proofs = fresh()
+    assert(http(mut proofs, "web.example", [public(Some("/a"))]) == 0)
+    let dns = std.edge_claim.EdgeClaimName(name: "web.example", challenge: std.edge_claim.Dns01)
+    assert(verdict(std.edge_claim.claim_http(mut proofs, [dns], [public(Some("/b"))])) == 3)
+    Ok(())
+}
+
+@test
+fn names_and_prefixes_are_canonical() -> Result[(), ()] {
+    let label63 = letters("a", 63)
+    let label64 = letters("a", 64)
+    let long = "\(label63).\(label63).\(label63).\(letters("b", 61))"
+    assert(string.byte_len(long) == 253 && std.edge_claim.name_valid(long))
+    assert(!std.edge_claim.name_valid("\(long)c"))
+    for (
+        name,
+        ok,
+    ) in [
+        ("web.example", true),
+        ("*.web.example", true),
+        ("x-1.example", true),
+        ("\(label63).example", true),
+        ("\(label64).example", false),
+        ("a.*.example", false),
+        ("-a.example", false),
+        ("a-.example", false),
+        ("a..example", false),
+        ("a.example.", false),
+        ("a_b.example", false),
+        ("*.192.0.2.1", false),
+        ("192.0.2.1", false),
+        ("", false),
+    ] {
+        assert(std.edge_claim.name_valid(name) == ok)
+    }
+    // IP literals are names, but only an HTTP or TLS challenge can prove one.
+    let ip = std.edge_claim.EdgeClaimName(name: "192.0.2.1", challenge: std.edge_claim.Dns01)
+    assert(whole_once([ip]) == 6)
+    assert(whole_once([named("192.0.2.1")]) == 0)
+    assert(whole_once([named("a.*.example")]) == 2)
+    assert(whole_once(list.new()) == 1)
+    assert(http_once("web.example", list.new()) == 5)
+    // Names compare without case, also within one route.
+    let twice: List[Claim] = [named("Web.example"), named("web.EXAMPLE")]
+    assert(whole_once(twice) == 3)
+    for (
+        prefix,
+        ok,
+    ) in [
+        ("/", true),
+        ("/a", true),
+        ("/a/b", true),
+        ("/a%2A", true),
+        ("/caf%C3%A9", true),
+        ("/a/", false),
+        ("a", false),
+        ("/a//b", false),
+        ("/a/../b", false),
+        ("/a/%2E", false),
+        ("/a%2F", false),
+        ("/a%2a", false),
+        ("/a%41", false),
+        ("/a%7E", false),
+        ("/a%25", false),
+        ("/a%", false),
+        ("/a?b", false),
+        ("/a#b", false),
+        ("/a b", false),
+        ("/a\\b", false),
+        ("/café", false),
+    ] {
+        assert(std.edge_claim.prefix_valid(Some(string.from(prefix))) == ok)
+        let expected: u64 = if ok {
+            0
+        } else {
+            5
+        }
+        assert(http_once("web.example", [public(Some(string.from(prefix)))]) == expected)
+    }
+    assert(std.edge_claim.prefix_valid(None))
+    Ok(())
+}
+
+fn listener(r: Result[Option[Addr], std.edge_claim.EdgeRouteError]) -> Option[Option[u16]] {
+    match r {
+        Ok(Some(addr)) => Some(Some(addr.port)),
+        Ok(None) => Some(None),
+        Error(EdgeInvalidListener(_)) => None,
+        Error(_) => fail("a listener check refused with another reason"),
+    }
+}
+
+@test
+fn turn_lifetimes_are_positive_and_relays_bind_loopback() -> Result[(), ()] {
+    assert(listener(std.edge_claim.check_turn_listener("127.0.0.1:5349", 0u32)) == None)
+    assert(listener(std.edge_claim.check_turn_listener("127.0.0.1:5349", 1u32)) == Some(Some(5349)))
+    let longest = std.edge_claim.check_turn_listener("[::1]:5349", 4294967295u32)
+    assert(listener(longest) == Some(Some(5349)))
+    assert(listener(std.edge_claim.check_turn_listener("192.0.2.1:5349", 60u32)) == None)
+    assert(listener(std.edge_claim.check_turn_listener("127.0.0.1:0", 60u32)) == Some(None))
+    assert(listener(std.edge_claim.check_turn_listener("loopback:5349", 60u32)) == None)
+    assert(listener(std.edge_claim.check_stream_listener("192.0.2.1:8443")) == Some(Some(8443)))
+    assert(listener(std.edge_claim.check_stream_listener("0.0.0.0:8443")) == None)
+    assert(listener(std.edge_claim.check_stream_listener("[::]:8443")) == None)
+    Ok(())
+}
+
+fn route(destination: String, take path: Path) -> std.edge_claim.EdgeSiteRoute {
+    std.edge_claim.EdgeSiteRoute(destination: string.from(destination), path: take path)
+}
+
+fn site(take routes: List[std.edge_claim.EdgeSiteRoute]) -> std.edge_claim.EdgeSite {
+    std.edge_claim.EdgeSite(names: [named("web.example")], routes: take routes)
+}
+
+fn select(s: std.edge_claim.EdgeSite, selected: List[String]) -> Result[List[String], String] {
+    let mut claims = fresh()
+    let all = match std.edge_claim.claim_site(mut claims, s) {
+        Ok(take all) => take all,
+        Error(EdgeSiteEmpty) => return Error("empty"),
+        Error(EdgeSiteRefused(take d, EdgeNameTaken(_))) => return Error("taken \(d)"),
+        Error(_) => return Error("refused"),
+    }
+    assert(list.len(all) > 0)
+    match std.edge_claim.select_site(s, selected) {
+        Ok(take chosen) => Ok(take chosen),
+        Error(EdgeSiteWidens(take path, take server)) => Error("widens \(path) \(server)"),
+        Error(EdgeSiteUnknown(take key)) => Error("unknown \(key)"),
+        Error(_) => Error("refused"),
+    }
+}
+
+@test
+fn a_partial_selection_never_widens_a_fallback() -> Result[(), ()] {
+    let full = site([
+        route("web", public(None)),
+        route("api", public(Some("/api"))),
+        route("web", private(Some("/ops"))),
+        route("api", private(Some("/api/internal"))),
+    ])
+    assert(select(full, ["api", "web"]) == Ok(["web", "api"]))
+    // Dropping api hands /api, and its private denial, to web's public fallback.
+    assert(select(full, ["web"]) == Error("widens /api web"))
+    // Dropping web leaves / and /ops unmatched: nothing serves them.
+    assert(select(full, ["api"]) == Ok(["api"]))
+    // A dropped private route under a selected fallback would open its path.
+    let guarded = site([route("web", public(None)), route("ops", private(Some("/ops")))])
+    assert(select(guarded, ["web"]) == Error("widens /ops web"))
+    assert(select(guarded, ["ops"]) == Ok(["ops"]))
+    // A selected private winner keeps denying the omitted public path beneath it.
+    let locked = site([
+        route("web", public(None)),
+        route("lock", private(Some("/admin"))),
+        route("tools", private(Some("/admin/tools"))),
+    ])
+    assert(select(locked, ["web", "lock"]) == Ok(["web", "lock"]))
+    assert(select(locked, ["web"]) == Error("widens /admin web"))
+    // Equal paths, or a public path under a private one, are refused before selection.
+    let equal = site([
+        route("lock", private(Some("/admin"))),
+        route("admin", public(Some("/admin"))),
+    ])
+    assert(select(equal, ["lock"]) == Error("taken admin"))
+    let under = site([
+        route("lock", private(Some("/admin"))),
+        route("admin", public(Some("/admin/tools"))),
+    ])
+    assert(select(under, ["lock"]) == Error("taken admin"))
+    assert(select(full, ["web", "sync"]) == Error("unknown sync"))
+    assert(select(site(list.new()), list.new()) == Error("empty"))
+    // A site shares its owner's claims: a relay under its name refuses it.
+    let mut relayed = fresh()
+    assert(verdict(std.edge_claim.claim_whole(mut relayed, [named("web.example")])) == 0)
+    let Error(
+        EdgeSiteRefused(owner, EdgeNameTaken(_)),
+    ) = std.edge_claim.claim_site(mut relayed, guarded) else {
+        fail("a site claimed a relay's name")
+    }
+    assert(owner == "web")
+    Ok(())
+}

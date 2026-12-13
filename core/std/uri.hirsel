@@ -43,7 +43,7 @@ fn width(s: http1.Span) -> u64 noalloc {
     s.end - s.start
 }
 
-fn unreserved(b: u8) -> bool noalloc {
+pkg fn unreserved(b: u8) -> bool noalloc {
     int.is_ascii_alpha(b)
         || int.is_ascii_digit(b)
         || b == b'-'

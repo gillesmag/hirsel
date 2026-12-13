@@ -368,131 +368,52 @@ pub fn encode_edge_routes(table: EdgeRoutesTable) -> Option[Bytes] {
     Some(take out)
 }
 
-/// Refusal while checking one Front route.
-pub type EdgeRouteError: send =
-    EdgeNoNames
-    | EdgeInvalidName(String)
-    | EdgeNameTaken(String)
-    | EdgeInvalidListener(String)
-    | EdgeInvalidPolicy
-    | EdgeChallengeForIp(String)
-
-type EdgeHostClaim = HttpPaths(Map[String, bool]) | StreamName
-
-fn edge_claim_conflict(paths: Map[String, bool], path: String, private: bool) -> bool {
-    if map.contains(paths, path) {
-        return true
-    }
-    for (prior, hidden) in paths {
-        if edge_route_shadows(prior, hidden, path, private) {
-            return true
-        }
-    }
-    false
-}
-
-pub fn turn_bind_allowed(addr: Addr, lifetime: u32) -> bool {
-    if lifetime == 0u32 {
-        return false
-    }
-    match addr.ip {
-        V4(127u8, _, _, _) => true,
-        _ => addr.ip == std.net.LOCALHOST_V6,
-    }
-}
+/// Refusal while checking one Front route (std.edge_claim).
+pub type EdgeRouteError = std.edge_claim.EdgeRouteError
 
 /// Accumulates route identities for the catalog groups or feed rows a caller admits.
-pub opaque type EdgeRouteClaims {
-    names: Map[String, (EdgeChallenge, EdgeHostClaim)],
-}
+pub type EdgeRouteClaims = std.edge_claim.EdgeRouteClaims
 
 pub fn edge_route_claims() -> EdgeRouteClaims {
-    EdgeRouteClaims(names: map.new())
+    std.edge_claim.edge_route_claims()
 }
 
-/// Claim a row's canonical host and path keys. In a shared HTTP hostname, only equal
-/// prefixes collide; nested prefixes use longest-match routing. Stream and TURN are exclusive.
+fn edge_claim_names(names: List[EdgeFeedName]) -> List[std.edge_claim.EdgeClaimName] {
+    let mut out: List[std.edge_claim.EdgeClaimName] = list.with_capacity(list.len(names))
+    for named in names {
+        let challenge: std.edge_claim.EdgeChallenge = match named.challenge {
+            Http01 => std.edge_claim.Http01,
+            TlsAlpn01 => std.edge_claim.TlsAlpn01,
+            Dns01 => std.edge_claim.Dns01,
+        }
+        list.push(mut out, std.edge_claim.EdgeClaimName(name: clone(named.name), challenge))
+    }
+    take out
+}
+
+fn edge_claim_path(policy: EdgePolicy) -> std.edge_claim.EdgeClaimPath {
+    std.edge_claim.EdgeClaimPath(prefix: clone(policy.prefix), private: policy.exposure == Private)
+}
+
+/// Claim a row's names and paths with the Front's claim rules (std.edge_claim).
 pub fn claim_edge_route(
     mut claims: EdgeRouteClaims,
     row: EdgeFeedRow,
 ) -> Result[(), EdgeRouteError] {
-    if list.len(row.names) == 0u64 {
-        if let EdgeFeedBirths(births) = row.forward {
-            if births.loopback {
-                return Ok(())
-            }
-        }
-        return Error(EdgeNoNames)
-    }
-    let claim: EdgeHostClaim = match row.forward {
+    match row.forward {
         EdgeFeedHttp(_, policies) => {
-            if list.len(policies) == 0u64 {
-                return Error(EdgeInvalidPolicy)
-            }
-            let mut keys: Map[String, bool] = map.new()
+            let mut paths: List[
+                std.edge_claim.EdgeClaimPath,
+            ] = list.with_capacity(list.len(policies))
             for policy in policies {
-                if !edge_prefix_valid(policy.prefix) {
-                    return Error(EdgeInvalidPolicy)
-                }
-                let path = edge_claim_path(policy.prefix)
-                let private = policy.exposure == Private
-                if edge_claim_conflict(keys, path, private) {
-                    return Error(EdgeInvalidPolicy)
-                }
-                map.insert(mut keys, take path, private)
+                list.push(mut paths, edge_claim_path(policy))
             }
-            HttpPaths(take keys)
+            std.edge_claim.claim_http(mut claims, edge_claim_names(row.names), paths)
         },
-        EdgeFeedStream(..) => StreamName,
-        EdgeFeedTurn(..) => StreamName,
-        EdgeFeedBirths(births) => births_claim(row.names, births)?,
+        EdgeFeedStream(..) => std.edge_claim.claim_whole(mut claims, edge_claim_names(row.names)),
+        EdgeFeedTurn(..) => std.edge_claim.claim_whole(mut claims, edge_claim_names(row.names)),
+        EdgeFeedBirths(births) => births_claim(mut claims, row.names, births),
     }
-    let mut names: Map[String, EdgeChallenge] = map.new()
-    for named in row.names {
-        let name = named.name
-        if let Ok(_) = std.net.parse_ip(name) {
-            if named.challenge == Dns01 {
-                return Error(EdgeChallengeForIp(string.from(name)))
-            }
-        } else if !edge_name_valid(name) {
-            return Error(EdgeInvalidName(string.from(name)))
-        }
-        let mut lower = string.from(name)
-        string.make_ascii_lower(mut lower)
-        if map.contains(names, lower) {
-            return Error(EdgeNameTaken(take lower))
-        }
-        if let Some((challenge, previous)) = map.get(claims.names, lower) {
-            if challenge != named.challenge {
-                return Error(EdgeNameTaken(take lower))
-            }
-            let (HttpPaths(old), HttpPaths(new)) = (view previous, view claim) else {
-                return Error(EdgeNameTaken(take lower))
-            }
-            for (prefix, private) in new {
-                if edge_claim_conflict(old, prefix, private) {
-                    return Error(EdgeNameTaken(take lower))
-                }
-            }
-        }
-        map.insert(mut names, take lower, named.challenge)
-    }
-    for (name, challenge) in names {
-        let combined = match map.remove(mut claims.names, name) {
-            Some((_, HttpPaths(take earlier))) => {
-                let mut paths = take earlier
-                if let HttpPaths(new) = view claim {
-                    for (prefix, private) in new {
-                        map.insert(mut paths, clone(prefix), private)
-                    }
-                }
-                HttpPaths(take paths)
-            },
-            _ => clone(claim),
-        }
-        map.insert(mut claims.names, string.from(name), (challenge, take combined))
-    }
-    Ok(())
 }
 
 fn compile_edge_forward(forward: EdgeFeedForward) -> Result[Option[EdgeForward], EdgeRouteError] {
@@ -512,37 +433,20 @@ fn compile_edge_forward(forward: EdgeFeedForward) -> Result[Option[EdgeForward],
             Ok(Some(EdgeHttp(clone(key_bytes), take compiled)))
         },
         EdgeFeedStream(listen, idle_ns) => {
-            let Ok(addr) = std.net.parse_addr(listen) else {
-                return Error(EdgeInvalidListener(string.from(listen)))
+            let Some(addr) = std.edge_claim.check_stream_listener(listen)? else {
+                return Ok(None)
             }
-            edge_bound_stream(addr, listen, idle_ns)
+            Ok(Some(EdgeStream(addr, idle_ns)))
         },
         EdgeFeedTurn(listen, lifetime_s) => {
-            let Ok(addr) = std.net.parse_addr(listen) else {
-                return Error(EdgeInvalidListener(string.from(listen)))
-            }
-            if !turn_bind_allowed(addr, lifetime_s) {
-                return Error(EdgeInvalidListener(string.from(listen)))
+            let Some(addr) = std.edge_claim.check_turn_listener(listen, lifetime_s)? else {
+                return Ok(None)
             }
             let lifetime: u64 = int.widen(lifetime_s)
-            edge_bound_stream(addr, listen, lifetime * 1000000000u64)
+            Ok(Some(EdgeStream(addr, lifetime * 1000000000u64)))
         },
         EdgeFeedBirths(births) => births_forward(births),
     }
-}
-
-fn edge_bound_stream(
-    addr: Addr,
-    listen: String,
-    idle_ns: u64,
-) -> Result[Option[EdgeForward], EdgeRouteError] {
-    if !edge_bind_address(addr) {
-        return Error(EdgeInvalidListener(string.from(listen)))
-    }
-    if addr.port == 0u16 {
-        return Ok(None)
-    }
-    Ok(Some(EdgeStream(addr, idle_ns)))
 }
 
 /// Check the forwarding configuration of a row whose identity is checked by claim_edge_route.

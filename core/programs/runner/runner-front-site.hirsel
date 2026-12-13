@@ -11,24 +11,22 @@ pub type EdgeSite: codec + shareable + send {
     routes: List[EdgeSiteRoute],
 }
 
-/// Refusal while checking a site or lowering a selection of its destinations.
-pub type EdgeSiteError: send =
-    EdgeSiteEmpty
-    | EdgeSiteRefused(String, EdgeRouteError)
-    | EdgeSiteUnknown(String)
-    | EdgeSiteWidens(String, String)
+/// Refusal while checking a site or lowering a selection of its destinations
+/// (std.edge_claim).
+pub type EdgeSiteError = std.edge_claim.EdgeSiteError
 
-/// The site's destinations in order of first appearance.
-pub fn edge_site_destinations(site: EdgeSite) -> List[String] {
-    let mut seen: Map[String, ()] = map.new()
-    let mut out: List[String] = list.new()
+fn edge_site_claims(site: EdgeSite) -> std.edge_claim.EdgeSite {
+    let mut routes: List[std.edge_claim.EdgeSiteRoute] = list.with_capacity(list.len(site.routes))
     for route in site.routes {
-        if !map.contains(seen, route.destination) {
-            map.insert(mut seen, clone(route.destination), ())
-            list.push(mut out, clone(route.destination))
-        }
+        list.push(
+            mut routes,
+            std.edge_claim.EdgeSiteRoute(
+                destination: clone(route.destination),
+                path: edge_claim_path(route.policy),
+            ),
+        )
     }
-    take out
+    std.edge_claim.EdgeSite(names: edge_claim_names(site.names), routes: take routes)
 }
 
 fn edge_site_row(site: EdgeSite, destination: String) -> EdgeFeedRow {
@@ -46,78 +44,30 @@ fn edge_site_row(site: EdgeSite, destination: String) -> EdgeFeedRow {
     )
 }
 
-// The selected destination whose public route longest-match routing picks for `path`.
-// A private winner denies the path, so it cannot widen anything.
-fn edge_site_server(site: EdgeSite, chosen: Map[String, ()], path: String) -> Option[String] {
-    let mut width = 0u64
-    let mut found: Option[(String, bool)] = None
-    for route in site.routes {
-        if !map.contains(chosen, route.destination) {
-            continue
-        }
-        let prefix = edge_claim_path(route.policy.prefix)
-        if !edge_contains_path(prefix, path) {
-            continue
-        }
-        let score = match route.policy.prefix {
-            Some(p) => list.len(string.as_bytes(p)) + 1u64,
-            None => 1u64,
-        }
-        if score > width {
-            width = score
-            found = Some((clone(route.destination), route.policy.exposure == Public))
-        }
-    }
-    match take found {
-        Some((take destination, true)) => Some(take destination),
-        _ => None,
-    }
-}
-
-/// Check the whole site with the Front's claim and forwarding rules, then lower one row
-/// per selected destination in order of first appearance. Every destination claims its
-/// paths in `claims`, which the caller shares with the other sites and TURN rows of the
-/// same App, so a name claimed by both HTTP and TURN is refused. A selection that omits
-/// a route which a selected public route would then serve is refused, never widened.
+/// Check the whole site with the Front's claim rules (std.edge_claim.claim_site) and
+/// every destination's forwarding, then lower one row per selected destination in order
+/// of first appearance. `claims` is shared with the other sites and TURN rows of the
+/// same App, so a name claimed by both HTTP and TURN is refused. A selection that would
+/// widen a remaining public route is refused (std.edge_claim.select_site).
 pub fn edge_site_rows(
     mut claims: EdgeRouteClaims,
     site: EdgeSite,
     selected: List[String],
 ) -> Result[List[EdgeFeedRow], EdgeSiteError] {
-    let destinations = edge_site_destinations(site)
-    if list.len(destinations) == 0u64 {
-        return Error(EdgeSiteEmpty)
-    }
+    let checked = edge_site_claims(site)
+    let destinations = std.edge_claim.claim_site(mut claims, checked)?
     let mut rows: List[EdgeFeedRow] = list.with_capacity(list.len(destinations))
     for destination in destinations {
         let row = edge_site_row(site, destination)
-        if let Error(take e) = claim_edge_route(mut claims, row) {
-            return Error(EdgeSiteRefused(string.from(destination), take e))
-        }
         if let Error(take e) = check_edge_forward(row.forward) {
             return Error(EdgeSiteRefused(string.from(destination), take e))
         }
         list.push(mut rows, take row)
     }
-    let mut chosen: Map[String, ()] = map.new()
-    for key in selected {
-        if !list.contains(destinations, key) {
-            return Error(EdgeSiteUnknown(string.from(key)))
-        }
-        map.insert(mut chosen, string.from(key), ())
-    }
-    for route in site.routes {
-        if map.contains(chosen, route.destination) {
-            continue
-        }
-        let path = edge_claim_path(route.policy.prefix)
-        if let Some(take server) = edge_site_server(site, chosen, path) {
-            return Error(EdgeSiteWidens(take path, take server))
-        }
-    }
-    let mut out: List[EdgeFeedRow] = list.with_capacity(map.len(chosen))
+    let chosen = std.edge_claim.select_site(checked, selected)?
+    let mut out: List[EdgeFeedRow] = list.with_capacity(list.len(chosen))
     for take row in take rows {
-        if map.contains(chosen, row.group) {
+        if list.contains(chosen, row.group) {
             list.push(mut out, take row)
         }
     }

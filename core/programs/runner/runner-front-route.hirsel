@@ -1343,16 +1343,9 @@ fn edge_listener_addr(listen: String) -> Option[Addr] {
     let Ok(addr) = std.net.parse_addr(listen) else {
         return None
     }
-    if addr.port == 0u16 || !edge_bind_address(addr) {
+    if addr.port == 0u16 || !std.edge_claim.bind_address(addr) {
         None
     } else {
         Some(addr)
-    }
-}
-
-pub fn edge_bind_address(addr: Addr) -> bool {
-    match addr.ip {
-        V4(0u8, 0u8, 0u8, 0u8) => false,
-        _ => addr.ip != std.net.UNSPECIFIED_V6,
     }
 }

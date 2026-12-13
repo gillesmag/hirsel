@@ -133,17 +133,22 @@ pub type EdgeBirthClass: codec + shareable + send {
     local: Option[Addr],
 }
 
+// A class origin claims its one wildcard for every path; a loopback origin may have no name.
 fn births_claim(
+    mut claims: EdgeRouteClaims,
     names: List[EdgeFeedName],
     births: EdgeBirths,
-) -> Result[EdgeHostClaim, EdgeRouteError] {
-    if births.loopback {
-        return Ok(HttpPaths(map.new()))
+) -> Result[(), EdgeRouteError] {
+    if births.loopback && list.len(names) == 0u64 {
+        return Ok(())
     }
-    if list.len(names) != 1u64 || names[0u64].name != "*.\(births.suffix)" {
+    if list.len(names) == 0u64 {
+        return Error(EdgeNoNames)
+    }
+    if !births.loopback && (list.len(names) != 1u64 || names[0u64].name != "*.\(births.suffix)") {
         return Error(EdgeInvalidName("*.\(births.suffix)"))
     }
-    Ok(HttpPaths(map.new()))
+    std.edge_claim.claim_origin(mut claims, edge_claim_names(names))
 }
 
 fn births_forward(births: EdgeBirths) -> Result[Option[EdgeForward], EdgeRouteError] {
@@ -217,7 +222,9 @@ fn loopback_birth_target(
         BirthOrigin(
             _,
             key,
-        ) if canonical_edge_path(list.slice(
+        ) if std
+            .edge_claim
+            .canonical_path(list.slice(
             uri,
             0u64,
             uri_path_end(uri),

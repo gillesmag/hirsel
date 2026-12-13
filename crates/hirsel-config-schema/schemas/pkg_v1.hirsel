@@ -1002,7 +1002,7 @@ fn deploy_problem(d: Deploy, p: Package) -> Option[String] {
                 }
                 let mut lower = string.from(name)
                 string.make_ascii_lower(mut lower)
-                if !edge_name_valid(name) || name != lower || map.contains(names, name) {
+                if !std.edge_claim.name_valid(name) || name != lower || map.contains(names, name) {
                     return Some("duplicate or noncanonical serve hostname")
                 }
                 map.insert(mut names, string.from(name), http)
@@ -1058,7 +1058,7 @@ fn deploy_problem(d: Deploy, p: Package) -> Option[String] {
             if !http || !std.string.starts_with(path, "/") {
                 return Some("edge route must name a served hostname and absolute path")
             }
-            if !canonical_edge_path(string.as_bytes(path)) {
+            if !std.edge_claim.canonical_path(string.as_bytes(path)) {
                 return Some("invalid route path")
             }
             let key = (string.from(route.hostname), string.from(path))
@@ -1067,12 +1067,12 @@ fn deploy_problem(d: Deploy, p: Package) -> Option[String] {
             }
             for ((host, prior), private) in seen {
                 if host == route.hostname
-                    && edge_route_shadows(prior, private, path, route.policy.exposure == Private) {
+                    && std.edge_claim.route_shadows(prior, private, path, route.policy.exposure == Private) {
                     return Some("public route shadows a private prefix")
                 }
             }
             map.insert(mut seen, take key, route.policy.exposure == Private)
-            if !edge_prefix_valid(route.policy.prefix) || !is_compilable_policy(route.policy) {
+            if !std.edge_claim.prefix_valid(route.policy.prefix) || !is_compilable_policy(route.policy) {
                 return Some("invalid edge path, methods, peer, rate limits or headers")
             }
         }

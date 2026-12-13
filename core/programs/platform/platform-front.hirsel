@@ -62,7 +62,7 @@ fn check_front(
     let Ok(addr) = std.net.parse_addr(listen) else {
         return Error(InvalidListener(string.from(listen)))
     }
-    if !runner.edge_bind_address(addr) {
+    if !std.edge_claim.bind_address(addr) {
         return Error(InvalidListener(string.from(listen)))
     }
     runner.claim_edge_route(mut claims, row) ?=> |e| front_route_error(take e)
