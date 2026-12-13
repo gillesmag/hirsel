@@ -98,11 +98,13 @@ fn journal_cap_restart(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), 
         return Error(Foreign)
     }
     let terminal = untried(take reserved)
+    // At most the raw conclusion frame: 16 + 21 + 5 + (1 + 4 + 10 + 4 + 9)
+    // + (1 + 4 + 26 + 4 + 53) + 5 + (1 + 4 + 4 + 17) = 189.
     match conclude(mut db, take terminal, list.new(), Resident) {
         Error(
             Before(Full(Journal(problem)), Some(_)),
         ) if problem.requested > 16781392
-            && problem.requested <= 16781580
+            && problem.requested <= 16781581
             && problem.available == 16781392 => (),
         _ => return Error(Foreign),
     }
@@ -126,7 +128,7 @@ fn journal_cap_restart(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), 
         || version(snapshot(db)) != previous_head {
         return Error(Foreign)
     }
-    close(take db)?
+    close_without_cut(take db)?
     let mut recovered = open_funded(tasks, d, c, r, options)?
     if accounts(recovered).journal != 16781392
         || queue_accounting(disk_state(recovered)).since_cut != 16781392

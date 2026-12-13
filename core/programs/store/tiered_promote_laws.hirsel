@@ -404,7 +404,7 @@ fn test_l88_pin_overlaid_empty_tiered_base(
     )? else {
         fail("L88: initial puts into empty Tiered table must commit")
     }
-    close(take db)?
+    close_without_cut(take db)?
     let mut reopened = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     if let None = pages.holder_heads(reopened.holders)[0u64].roots.collections.replay {
         fail("L88: reopen must carry a replay overlay over the empty Tiered base")

@@ -163,7 +163,7 @@ fn capture_test_catalog(
     failure_result_from_rep(pages
         .page_result(page_layout.encode_blob(mut payload, 1, large_value)))?
     let mut blob_bytes = failure_result_from_rep(types
-        .capacity(format.disk_header_bytes(large, 0, 0, 0)))?
+        .capacity(format.disk_header_bytes(large, 0, 0, 1)))?
     list.append(
         mut blob_bytes,
         failure_result_from_rep(types.capacity(format.disk_seal(large, 72, 0x0022, 1, payload)))?,
@@ -236,7 +236,7 @@ fn capture_test_catalog(
     let listing = failure_result_from_rep(pages
         .page_result(page_layout.encode(pack_rows, 0, 67, Unprefixed)))?
     let mut list_bytes = failure_result_from_rep(types
-        .capacity(format.disk_header_bytes(inventory, 0, 0, 0)))?
+        .capacity(format.disk_header_bytes(inventory, 0, 0, 2)))?
     m.pack_root = capture_test_page(mut list_bytes, inventory, listing)?
     failure_result_from_rep(manifest.disk_write_synced(d, "p-3", list_bytes))?
     m.next_stamp = 68

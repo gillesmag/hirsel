@@ -497,7 +497,7 @@ fn test_f3_corrupt_fold_refuses_the_call(
     )? else {
         fail("F3: the journaled trim commits")
     }
-    close(take cold)?
+    close_without_cut(take cold)?
     let name = failure_result_from_rep(manifest.paged_pack_path(leaf.pack))?
     let mut raw = failure_result_from_rep(manifest.disk_read_file(d, name, 4194304))?
     let flipped = leaf.offset + 16 + int.widen(leaf.wire) - 1

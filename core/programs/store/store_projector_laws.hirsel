@@ -994,7 +994,7 @@ fn first_follower_versions(
         return Error(MigrationFault)
     }
     let image_version = version(snapshot(writer))
-    close(take writer)?
+    close_without_cut(take writer)?
     Ok((floor_version, image_version))
 }
 
@@ -1067,7 +1067,7 @@ fn test_follower_projector_floor(
         if !typed_put(mut writer, rows, 1, 10) {
             return Error(MigrationFault)
         }
-        close(take writer)?
+        close_without_cut(take writer)?
     }
     let mut reopened = follower(
         mut ids,

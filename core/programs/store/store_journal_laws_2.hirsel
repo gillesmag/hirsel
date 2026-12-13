@@ -376,7 +376,7 @@ fn journal_test_fork_threshold(
             || db.accounting.checkpointed != expected_generation {
             return Error(Foreign)
         }
-        close(take db)?
+        close_without_cut(take db)?
         let reopened = open_funded(tasks, child, c, r, options)?
         if option.unwrap(branch(reopened, "beta")).id != 1
             || queue_accounting(disk_state(reopened)).uncovered != expected_journal
@@ -448,7 +448,7 @@ fn journal_test_fork_pack_lists(
         return Error(Foreign)
     }
     let id = db.store
-    close(take db)?
+    close_without_cut(take db)?
     // A class-2 pack can be present before its MANIFEST replaces the old one.
     let orphan = failure_result_from_rep(manifest.paged_pack_path(after))?
     let ctx = format.DiskContext(store: store_key_to_rep(id), role: 3, seq: after)
