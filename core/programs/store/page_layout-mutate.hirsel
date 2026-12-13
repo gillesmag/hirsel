@@ -709,11 +709,9 @@ fn finish_insert_child(
         }
         if child_needs_rebalance(candidate) {
             let siblings = count(page.image)
-            sibling = Some(edit_page(
-                page.kids[sibling_index(slot, siblings)],
-                level(page.image) - 1,
-                load,
-            )?)
+            sibling = Some(
+                edit_page(page.kids[sibling_index(slot, siblings)], level(page.image) - 1, load)?,
+            )
         }
     }
     if let Some(take opened) = take loaded {
@@ -1404,11 +1402,13 @@ fn remove_checked_private(
         let mut sibling: Option[Arc[Page]] = None
         if let Some(check_child) = view candidate {
             if child_needs_rebalance(check_child) {
-                sibling = Some(edit_page(
-                    page.kids[sibling_index(slot, siblings)],
-                    level(page.image) - 1,
-                    load,
-                )?)
+                sibling = Some(
+                    edit_page(
+                        page.kids[sibling_index(slot, siblings)],
+                        level(page.image) - 1,
+                        load,
+                    )?,
+                )
             }
         }
         page.kids[slot] = HotPage(take child)
