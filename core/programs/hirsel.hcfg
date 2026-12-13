@@ -4,6 +4,7 @@ pkg_v1.Workspace(
         "checkbox_rules",
         "claim_rule",
         "compute",
+        "explore",
         "ffi_laws",
         "fleet",
         "fleet_kernel",

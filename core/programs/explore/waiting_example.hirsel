@@ -1,0 +1,310 @@
+pub type Request: plain + key = Wait | Confirm | Renew | Cancel
+
+pub type Reply: plain + key = Confirmed | Expired | Released
+
+pub type Server: plain + key + send = Sound | LateEdge
+
+pub type Finding: key = LateConfirm(at: u64)
+
+pub type Run {
+    attempted: List[Request],
+    latencies: List[u64],
+    finding: Option[Finding],
+    edge_replies: u64
+}
+
+const DEADLINE: u64 = 3
+
+fn menu(now: u64) -> List[Request] {
+    let mut out: List[Request] = list.new()
+    list.push(mut out, Wait)
+    list.push(mut out, Confirm)
+    if now < DEADLINE {
+        list.push(mut out, Renew)
+    }
+    list.push(mut out, Cancel)
+    take out
+}
+
+fn answer(time: Clock, server: Server, request: Request, latency: u64) -> Reply waits {
+    host.sleep_until(time, host.mono_ns(time) + latency)
+    let now = host.mono_ns(time)
+    let open = match server {
+        Sound => now < DEADLINE,
+        LateEdge => now <= DEADLINE,
+    }
+    match request {
+        Cancel => Released,
+        _ => if open {
+            Confirmed
+        } else {
+            Expired
+        },
+    }
+}
+
+fn drive_world(take input: std.sim.world.World) waits {
+    let mut world = take input
+    std.sim.world.run(mut world)
+}
+
+pub fn seeded(world_seed: u64) -> std.sim.world.Script {
+    std.sim.world.Script(tail: Some(world_seed), streams: list.new())
+}
+
+pub fn scripted(latencies: List[u64]) -> std.sim.world.Script {
+    let mut words: List[u64] = list.new()
+    for i in 0 .. list.len(latencies) {
+        list.push(mut words, latencies[i] * 0x8000000000000000u64)
+    }
+    let mut streams: List[List[u64]] = list.new()
+    list.push(mut streams, take words)
+    std.sim.world.Script(tail: None, streams: take streams)
+}
+
+pub fn drive(
+    tasks: Tasks,
+    schedule: std.sim.world.Script,
+    take input: plan.Plan[Request],
+    server: Server,
+) -> Result[Run, plan.Error] waits {
+    let mut steps = take input
+    let mut delays = std.sim.world.plan_from(schedule, 0)
+    let (world, time) = std.sim.world.new(0, 0, 0)
+    let driver = task.spawn(tasks, bytes 65536, take world, drive_world)
+    let mut run = Run(attempted: list.new(), latencies: list.new(), finding: None, edge_replies: 0)
+    let mut outcome: Result[(), plan.Error] = Ok(())
+    loop {
+        let now = host.mono_ns(time)
+        let request = match plan.next(mut steps, menu(now)) {
+            Ok(Some(r)) => r,
+            Ok(None) => break,
+            Error(e) => {
+                outcome = Error(e)
+                break
+            },
+        }
+        let latency = std.sim.world.pick(mut delays, 2)
+        list.push(mut run.attempted, request)
+        list.push(mut run.latencies, latency)
+        if request == Wait {
+            host.sleep_until(time, now + 1 + latency)
+            continue
+        }
+        let reply = answer(time, server, request, latency)
+        if request == Cancel {
+            assert(reply == Released)
+            break
+        }
+        let decided = host.mono_ns(time)
+        if decided + 1 == DEADLINE || decided == DEADLINE {
+            run.edge_replies += 1
+        }
+        let expected: Reply = if decided < DEADLINE {
+            Confirmed
+        } else {
+            Expired
+        }
+        if reply != expected {
+            run.finding = Some(LateConfirm(at: decided))
+            break
+        }
+    }
+    result.unwrap(task.join(take driver))
+    outcome?
+    plan.finish(steps)?
+    Ok(take run)
+}
+
+pub fn render(requests: List[Request]) -> String {
+    let mut out = string.from("[")
+    for i in 0 .. list.len(requests) {
+        if i > 0 {
+            string.push(mut out, ", ")
+        }
+        string.push(
+            mut out,
+            match requests[i] {
+                Wait => "Wait",
+                Confirm => "Confirm",
+                Renew => "Renew",
+                Cancel => "Cancel",
+            },
+        )
+    }
+    string.push(mut out, "]")
+    take out
+}
+
+pub const GENERATOR: u64 = 1
+
+pub fn words() -> std.prop.Gen[List[u64]] {
+    std.prop.list_of(std.prop.u64_in(0, 0xffffffffffffffffu64), 0, 8)
+}
+
+pub fn settings() -> std.prop.Config {
+    let mut cfg = std.prop.config()
+    cfg.cases = 64
+    cfg
+}
+
+pub fn classify(message: String) -> u64 {
+    if string.starts_with(message, "late:") {
+        1
+    } else {
+        99
+    }
+}
+
+pub fn law(take c: std.prop.Case[List[u64], Server]) -> Result[(), String] waits {
+    let std.prop.Case(value: take w, index: _, world_seed, tasks, context: server) = take c
+    match drive(tasks, seeded(world_seed), plan.generated(take w), server) {
+        Ok(run) => match run.finding {
+            None => Ok(()),
+            Some(LateConfirm(at)) => Error("late: confirmed at \(at) past deadline \(DEADLINE)"),
+        },
+        Error(_) => Error("harness: generated plan refused"),
+    }
+}
+
+@test
+fn confirmations_respect_the_virtual_deadline(e: Env, tasks: Tasks) -> Result[(), ()] waits {
+    std.prop.check_tasks_corpus(
+        e,
+        tasks,
+        Sound,
+        std.prop.Corpus(generator: GENERATOR, label: Some(classify)),
+        settings(),
+        words(),
+        law,
+    )
+}
+
+fn late_edge() -> List[Request] {
+    let mut requests: List[Request] = list.new()
+    list.push(mut requests, Wait)
+    list.push(mut requests, Wait)
+    list.push(mut requests, Wait)
+    list.push(mut requests, Confirm)
+    take requests
+}
+
+@test
+fn the_exact_example_fails_the_late_edge_and_passes_the_sound_server(
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let Ok(faulty) = drive(tasks, scripted(list.new()), plan.exact(late_edge()), LateEdge) else {
+        fail("the exact example diverged on the late edge server")
+    }
+    assert(faulty.finding == Some(LateConfirm(at: 3)))
+    assert(faulty.attempted == late_edge())
+    let Ok(fixed) = drive(tasks, scripted(list.new()), plan.exact(late_edge()), Sound) else {
+        fail("the exact example diverged on the sound server")
+    }
+    assert(fixed.finding == None)
+    assert(fixed.edge_replies == 1)
+    Ok(())
+}
+
+@test
+fn renew_leaves_the_menu_once_the_deadline_passes(tasks: Tasks) -> Result[(), ()] waits {
+    let mut early: List[Request] = list.new()
+    list.push(mut early, Wait)
+    list.push(mut early, Wait)
+    list.push(mut early, Renew)
+    let Ok(boundary) = drive(tasks, scripted(list.new()), plan.exact(take early), Sound) else {
+        fail("renew was refused before the deadline")
+    }
+    assert(boundary.finding == None)
+    assert(boundary.edge_replies == 1)
+    let mut late = late_edge()
+    late[3] = Renew
+    let Error(error) = drive(tasks, scripted(list.new()), plan.exact(take late), LateEdge) else {
+        fail("renew was offered after the deadline")
+    }
+    assert(error == plan.Diverged(index: 3))
+    Ok(())
+}
+
+const SAVED_CASE: String = "AQYJAQABAAGgk8/p0dGCrFUB4Oywlq6u/dNqAA=="
+
+fn saved() -> (u64, List[u64]) {
+    let cfg = settings()
+    let (index, values) = std.prop.replay_values(SAVED_CASE, cfg.max_choices)
+    let Some(
+        (generated, consumed),
+    ) = std.prop.draw_resumed(cfg, words(), clone(values), 0, 0) else {
+        fail("the saved case did not generate")
+    }
+    assert(consumed == values)
+    (index, take generated)
+}
+
+fn saved_example() -> (List[Request], List[u64]) {
+    let mut requests: List[Request] = list.new()
+    let mut latencies: List[u64] = list.new()
+    list.push(mut requests, Wait)
+    list.push(mut latencies, 0)
+    list.push(mut requests, Wait)
+    list.push(mut latencies, 1)
+    list.push(mut requests, Confirm)
+    list.push(mut latencies, 0)
+    (take requests, take latencies)
+}
+
+@test
+fn the_saved_corpus_case_replays_as_the_exact_example(tasks: Tasks) -> Result[(), ()] waits {
+    let (index, generated) = saved()
+    let schedule = seeded(std.prop.world_seed(0, index))
+    let Ok(replayed) = drive(tasks, schedule, plan.generated(take generated), LateEdge) else {
+        fail("the saved case was refused on the late edge server")
+    }
+    assert(replayed.finding == Some(LateConfirm(at: 3)))
+    let (requests, latencies) = saved_example()
+    assert(render(replayed.attempted) == "[Wait, Wait, Confirm]")
+    assert(replayed.attempted == requests)
+    assert(replayed.latencies == latencies)
+    let Ok(faulty) = drive(tasks, scripted(latencies), plan.exact(clone(requests)), LateEdge) else {
+        fail("the exact example diverged on the late edge server")
+    }
+    assert(faulty.finding == Some(LateConfirm(at: 3)))
+    let Ok(fixed) = drive(tasks, scripted(latencies), plan.exact(take requests), Sound) else {
+        fail("the exact example diverged on the sound server")
+    }
+    assert(fixed.finding == None)
+    Ok(())
+}
+
+fn reproduces(outcome: Result[Run, plan.Error]) -> bool {
+    match outcome {
+        Ok(run) => run.finding == Some(LateConfirm(at: 3)),
+        Error(_) => false,
+    }
+}
+
+@test
+fn a_wrong_seed_or_an_omitted_schedule_does_not_reproduce(tasks: Tasks) -> Result[(), ()] waits {
+    let (index, generated) = saved()
+    let wrong = seeded(std.prop.world_seed(0, index + 1))
+    assert(!reproduces(drive(tasks, wrong, plan.generated(clone(generated)), LateEdge)))
+    let other_sim = seeded(std.prop.world_seed(1, index))
+    assert(!reproduces(drive(tasks, other_sim, plan.generated(take generated), LateEdge)))
+    let (requests, _) = saved_example()
+    assert(!reproduces(drive(tasks, scripted(list.new()), plan.exact(take requests), LateEdge)))
+    Ok(())
+}
+
+@test
+fn a_changed_generator_does_not_replay_the_saved_case() -> Result[(), ()] {
+    let cfg = settings()
+    let (_, values) = std.prop.replay_values(SAVED_CASE, cfg.max_choices)
+    let shorter = std.prop.list_of(std.prop.u64_in(0, 0xffffffffffffffffu64), 0, 3)
+    if let Some((_, consumed)) = std.prop.draw_resumed(cfg, shorter, clone(values), 0, 0) {
+        assert(consumed != values)
+    }
+    let narrower = std.prop.list_of(std.prop.u64_in(0, 5), 0, 8)
+    if let Some((_, consumed)) = std.prop.draw_resumed(cfg, narrower, clone(values), 0, 0) {
+        assert(consumed != values)
+    }
+    Ok(())
+}

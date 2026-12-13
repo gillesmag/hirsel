@@ -1,0 +1,31 @@
+pkg_v1.Package(
+    name: "hirsel.ai/explore",
+    version: "1.0.0",
+    min_hirsel: "0.6.0",
+    charge: ChargeV1,
+    sources: [("plan.hirsel", "plan")],
+    dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],
+    tests: Some(Tests(
+        sources: [
+            ("selection_laws.hirsel", "selection"),
+            ("pool_example.hirsel", "pool"),
+            ("seat_example.hirsel", "seat"),
+            ("identity_example.hirsel", "identity"),
+            ("waiting_example.hirsel", "waiting"),
+        ],
+        root_limit: Some(134217728),
+        grants: [Tasks],
+        runs: [
+            (
+                "hirsel.ai/explore@1/waiting/confirmations_respect_the_virtual_deadline",
+                TestRun(
+                    grant_change: Some(ReplaceNonDir([
+                        Env(["HIRSEL_TEST_PROPERTY_CORPUS"]),
+                        Tasks,
+                    ])),
+                ),
+            ),
+        ],
+        refusals: Some(["refusals/opaque_plan.hirsel"]),
+    )),
+)

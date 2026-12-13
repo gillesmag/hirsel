@@ -1,0 +1,4 @@
+// expect: refuse PROG-2 at 3:5
+fn skip(mut p: explore.plan.Plan[u64]) {
+    p.cursor += 1
+}

@@ -1,0 +1,300 @@
+pub type Name: plain + key = First | Second
+
+pub type Action: plain + key = Open(Name) | Close(Name) | ReadLive(Name) | ReadClosed(Name)
+
+pub type Fixture: plain + key = Correct | Reuses
+
+pub type Finding: key = StaleRead(asked: u64, got: u64)
+
+pub type Run {
+    attempted: List[Action],
+    finding: Option[Finding],
+    stale_reads: u64
+}
+
+type Handle = Unopened | Live(std.pool.Id[u64], u64) | Closed(std.pool.Id[u64], u64)
+
+type Pool {
+    store: std.pool.Pool[u64],
+    first: Handle,
+    second: Handle,
+    fixture: Fixture
+}
+
+fn handle(p: Pool, name: Name) -> Handle {
+    match name {
+        First => p.first,
+        Second => p.second,
+    }
+}
+
+fn set(mut p: Pool, name: Name, h: Handle) {
+    match name {
+        First => {
+            p.first = h
+        },
+        Second => {
+            p.second = h
+        },
+    }
+}
+
+fn live_id(p: Pool) -> Option[std.pool.Id[u64]] {
+    if let Live(id, _) = p.first {
+        return Some(id)
+    }
+    if let Live(id, _) = p.second {
+        return Some(id)
+    }
+    None
+}
+
+fn offer(p: Pool, name: Name, mut menu: List[Action]) {
+    match handle(p, name) {
+        Unopened => list.push(mut menu, Open(name)),
+        Live(_, _) => {
+            list.push(mut menu, ReadLive(name))
+            list.push(mut menu, Close(name))
+        },
+        Closed(_, _) => (),
+    }
+}
+
+fn menu(p: Pool) -> List[Action] {
+    let mut out: List[Action] = list.new()
+    offer(p, First, mut out)
+    if let Unopened = p.first {} else {
+        offer(p, Second, mut out)
+    }
+    for name in [First, Second] {
+        if let Closed(_, _) = handle(p, name) {
+            list.push(mut out, ReadClosed(name))
+        }
+    }
+    take out
+}
+
+fn serial(name: Name) -> u64 {
+    match name {
+        First => 1,
+        Second => 2,
+    }
+}
+
+fn attempt(mut p: Pool, action: Action, mut run: Run) {
+    list.push(mut run.attempted, action)
+    match action {
+        Open(name) => {
+            let id = std.pool.insert(mut p.store, serial(name))
+            set(mut p, name, Live(id, serial(name)))
+        },
+        Close(name) => {
+            let Live(id, value) = handle(p, name) else {
+                fail("closed a handle that is not live")
+            }
+            assert(result.unwrap(std.pool.remove(mut p.store, id)) == value)
+            set(mut p, name, Closed(id, value))
+        },
+        ReadLive(name) => {
+            let Live(id, value) = handle(p, name) else {
+                fail("read a handle that is not live")
+            }
+            assert(std.pool.get_or(p.store, id, 0) == value)
+        },
+        ReadClosed(name) => {
+            let Closed(stale, value) = handle(p, name) else {
+                fail("read a handle that is not closed")
+            }
+            let target = match p.fixture {
+                Reuses => match live_id(p) {
+                    Some(id) => id,
+                    None => stale,
+                },
+                Correct => stale,
+            }
+            run.stale_reads += 1
+            let got = std.pool.get_or(p.store, target, 0)
+            if got != 0 && run.finding == None {
+                run.finding = Some(StaleRead(asked: value, got))
+            }
+        },
+    }
+}
+
+pub fn drive(take input: plan.Plan[Action], fixture: Fixture) -> Result[Run, plan.Error] {
+    let mut steps = take input
+    let mut p = Pool(store: std.pool.new(), first: Unopened, second: Unopened, fixture)
+    let mut run = Run(attempted: list.new(), finding: None, stale_reads: 0)
+    while let Some(action) = plan.next(mut steps, menu(p))? {
+        attempt(mut p, action, mut run)
+        if run.finding != None {
+            break
+        }
+    }
+    plan.finish(steps)?
+    Ok(take run)
+}
+
+fn name_source(name: Name) -> String {
+    match name {
+        First => string.from("First"),
+        Second => string.from("Second"),
+    }
+}
+
+pub fn render(actions: List[Action]) -> String {
+    let mut out = string.from("[")
+    for i in 0 .. list.len(actions) {
+        if i > 0 {
+            string.push(mut out, ", ")
+        }
+        let (verb, name) = match actions[i] {
+            Open(n) => ("Open", n),
+            Close(n) => ("Close", n),
+            ReadLive(n) => ("ReadLive", n),
+            ReadClosed(n) => ("ReadClosed", n),
+        }
+        string.push(mut out, verb)
+        string.push(mut out, "(")
+        string.push(mut out, name_source(name))
+        string.push(mut out, ")")
+    }
+    string.push(mut out, "]")
+    take out
+}
+
+const STEPS: u64 = 12
+
+fn words() -> std.prop.Gen[List[u64]] {
+    std.prop.list_of(std.prop.u64_in(0, 0xffffffffffffffffu64), 0, STEPS)
+}
+
+fn settings() -> std.prop.Config {
+    let mut cfg = std.prop.config()
+    cfg.cases = 256
+    cfg
+}
+
+fn law(words: List[u64], fixture: Fixture) -> Result[(), String] {
+    match drive(plan.generated(clone(words)), fixture) {
+        Ok(run) => match run.finding {
+            None => Ok(()),
+            Some(StaleRead(asked, got)) => Error("stale read of #\(asked) returned #\(got)"),
+        },
+        Error(_) => Error("harness: generated plan refused"),
+    }
+}
+
+fn search(fixture: Fixture) -> std.prop.Outcome {
+    std.prop.search(
+        settings(),
+        words(),
+        fn(w: List[u64]) -> Result[(), String] {
+            law(w, fixture)
+        },
+    )
+}
+
+pub fn exact_words(values: List[u64]) -> Option[List[u64]] {
+    let Some(
+        (generated, consumed),
+    ) = std.prop.draw_resumed(settings(), words(), clone(values), 0, 0) else {
+        return None
+    }
+    if consumed != values {
+        return None
+    }
+    Some(take generated)
+}
+
+fn regression() -> List[Action] {
+    let mut actions: List[Action] = list.new()
+    list.push(mut actions, Open(First))
+    list.push(mut actions, Close(First))
+    list.push(mut actions, Open(Second))
+    list.push(mut actions, ReadClosed(First))
+    take actions
+}
+
+@test
+fn reuse_after_close_is_found_and_kept_as_an_exact_example() -> Result[(), ()] {
+    let Passed(_) = search(Correct) else {
+        fail("the correct pool failed the search")
+    }
+    let Falsified(found) = search(Reuses) else {
+        fail("the search missed the planted reuse")
+    }
+    let mut token = string.new()
+    std.prop.token(found, mut token)
+    let (_, values) = std.prop.replay_values(token, settings().max_choices)
+    let Some(generated) = exact_words(values) else {
+        fail("the saved tape did not replay exactly")
+    }
+    let Ok(replayed) = drive(plan.generated(take generated), Reuses) else {
+        fail("the replayed plan was refused")
+    }
+    assert(replayed.finding == Some(StaleRead(asked: 1, got: 2)))
+    assert(
+        render(replayed.attempted)
+            == "[Open(First), Close(First), Open(Second), ReadClosed(First)]",
+    )
+    assert(replayed.attempted == regression())
+    Ok(())
+}
+
+@test
+fn the_exact_example_fails_the_reusing_pool_and_passes_the_correct_one() -> Result[(), ()] {
+    let Ok(faulty) = drive(plan.exact(regression()), Reuses) else {
+        fail("the exact example diverged on the reusing pool")
+    }
+    assert(faulty.finding == Some(StaleRead(asked: 1, got: 2)))
+    assert(list.len(faulty.attempted) == 4)
+    let Ok(fixed) = drive(plan.exact(regression()), Correct) else {
+        fail("the exact example diverged on the correct pool")
+    }
+    assert(fixed.finding == None)
+    assert(fixed.stale_reads == 1)
+    assert(fixed.attempted == regression())
+    Ok(())
+}
+
+@test
+fn a_perturbed_tape_is_not_replayed() -> Result[(), ()] {
+    let Falsified(found) = search(Reuses) else {
+        fail("the search missed the planted reuse")
+    }
+    let mut token = string.new()
+    std.prop.token(found, mut token)
+    let (_, values) = std.prop.replay_values(token, settings().max_choices)
+    assert(exact_words(values) != None)
+    let n = list.len(values)
+    let mut truncated: List[u64] = list.new()
+    for i in 0 .. n - 1 {
+        list.push(mut truncated, values[i])
+    }
+    assert(exact_words(take truncated) == None)
+    let mut extended = clone(values)
+    list.push(mut extended, 0)
+    assert(exact_words(take extended) == None)
+    let mut clamped = clone(values)
+    clamped[n - 1] = 5
+    assert(exact_words(take clamped) == None)
+    Ok(())
+}
+
+@test
+fn a_stale_name_is_never_rebound_to_a_live_object() -> Result[(), ()] {
+    let mut rebound = regression()
+    rebound[3] = ReadClosed(Second)
+    let Error(rebound_error) = drive(plan.exact(take rebound), Correct) else {
+        fail("a rebound stale name was accepted")
+    }
+    assert(rebound_error == plan.Diverged(index: 3))
+    let mut early = regression()
+    list.push(mut early, ReadLive(Second))
+    let Error(early_error) = drive(plan.exact(take early), Reuses) else {
+        fail("an unused exact suffix was accepted")
+    }
+    assert(early_error == plan.Unused(index: 4, remaining: 1))
+    Ok(())
+}

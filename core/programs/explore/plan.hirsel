@@ -1,0 +1,56 @@
+pub type Error: key = Empty(index: u64) | Diverged(index: u64) | Unused(index: u64, remaining: u64)
+
+type Choices[A: plain + key] = Words(List[u64]) | Actions(List[A])
+
+pub opaque type Plan[A: plain + key] {
+    choices: Choices[A],
+    cursor: u64
+}
+
+pub fn generated[A: plain + key](take words: List[u64]) -> Plan[A] {
+    Plan(choices: Words(take words), cursor: 0)
+}
+
+pub fn exact[A: plain + key](take actions: List[A]) -> Plan[A] {
+    Plan(choices: Actions(take actions), cursor: 0)
+}
+
+pub fn next[A: plain + key](mut plan: Plan[A], menu: List[A]) -> Result[Option[A], Error] {
+    let index = plan.cursor
+    let selected = match plan.choices {
+        Words(words) => {
+            if index >= list.len(words) {
+                return Ok(None)
+            }
+            let n = list.len(menu)
+            if n == 0 {
+                return Error(Empty(index))
+            }
+            let (high, _) = int.mul_wide(words[index], n)
+            menu[high]
+        },
+        Actions(actions) => {
+            if index >= list.len(actions) {
+                return Ok(None)
+            }
+            let required = actions[index]
+            if !list.contains(menu, required) {
+                return Error(Diverged(index))
+            }
+            required
+        },
+    }
+    plan.cursor = index + 1
+    Ok(Some(selected))
+}
+
+pub fn finish[A: plain + key](plan: Plan[A]) -> Result[(), Error] {
+    let Actions(actions) = plan.choices else {
+        return Ok(())
+    }
+    let total = list.len(actions)
+    if plan.cursor < total {
+        return Error(Unused(index: plan.cursor, remaining: total - plan.cursor))
+    }
+    Ok(())
+}

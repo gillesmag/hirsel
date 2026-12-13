@@ -1,0 +1,196 @@
+pub type Who: plain + key = Alice | Bob | Carol
+
+pub type Action: plain + key = Tick | Book(Who)
+
+pub type Reply: key = Confirmed | Refused
+
+pub type Service: plain + key = Sound | Reclaims
+
+type Event: plain + key = Booked(Who) | Expired(Who)
+
+type Hold: plain + key {
+    who: Who,
+    receipt: u64,
+    until: u64
+}
+
+type Desk {
+    now: u64,
+    owner: Option[Who],
+    hold: Option[Hold],
+    issued: List[Hold],
+    events: List[Event],
+    service: Service
+}
+
+type Ledger {
+    owner: Option[Who]
+}
+
+const TTL: u64 = 2
+
+fn hold(mut desk: Desk, who: Who) -> Result[u64, String] {
+    if desk.owner != None || desk.hold != None {
+        return Error("the seat is not free")
+    }
+    let h = Hold(who, receipt: list.len(desk.issued) + 1, until: desk.now + TTL)
+    desk.hold = Some(h)
+    list.push(mut desk.issued, h)
+    Ok(h.receipt)
+}
+
+fn menu(desk: Desk, _first: u64) -> List[Action] {
+    let mut out: List[Action] = list.new()
+    list.push(mut out, Tick)
+    if desk.owner == None {
+        list.push(mut out, Book(Bob))
+        list.push(mut out, Book(Carol))
+    }
+    take out
+}
+
+fn attempt(mut desk: Desk, action: Action) -> Result[(), String] {
+    match action {
+        Tick => {
+            desk.now += 1
+            if let Some(h) = desk.hold {
+                if desk.now >= h.until {
+                    desk.hold = None
+                    list.push(mut desk.events, Expired(h.who))
+                }
+            }
+        },
+        Book(who) => {
+            let open = match desk.hold {
+                None => true,
+                Some(h) => h.who == who,
+            }
+            if desk.owner == None && open {
+                desk.owner = Some(who)
+                desk.hold = None
+                list.push(mut desk.events, Booked(who))
+            }
+        },
+    }
+    Ok(())
+}
+
+fn confirm(mut desk: Desk, who: Who, receipt: u64) -> Result[Reply, String] {
+    let valid = match desk.service {
+        Sound => match desk.hold {
+            Some(h) => h.who == who && h.receipt == receipt && desk.owner == None,
+            None => false,
+        },
+        Reclaims => {
+            let mut known = false
+            for h in desk.issued {
+                if h.who == who && h.receipt == receipt {
+                    known = true
+                }
+            }
+            known
+        },
+    }
+    if !valid {
+        return Ok(Refused)
+    }
+    desk.owner = Some(who)
+    desk.hold = None
+    list.push(mut desk.events, Booked(who))
+    Ok(Confirmed)
+}
+
+fn drain(mut desk: Desk) -> List[Event] {
+    replace(mut desk.events, list.new())
+}
+
+fn check_events(mut ledger: Ledger, events: List[Event]) -> Result[(), String] {
+    for event in events {
+        if let Booked(who) = event {
+            if let Some(final) = ledger.owner {
+                if final != who {
+                    return Error("a final booking was taken over")
+                }
+            }
+            ledger.owner = Some(who)
+        }
+    }
+    Ok(())
+}
+
+pub fn owner_after(take input: plan.Plan[Action], service: Service) -> Result[Option[Who], String] {
+    let mut steps = take input
+    let mut desk = Desk(
+        now: 0,
+        owner: None,
+        hold: None,
+        issued: list.new(),
+        events: list.new(),
+        service,
+    )
+    let mut ledger = Ledger(owner: None)
+    let alice = Alice
+    let bob = Bob
+    let seat_first = hold(mut desk, alice)?
+    while let Some(
+        action,
+    ) = plan.next(mut steps, menu(desk, seat_first)) ?=> |_| "harness: plan refused" {
+        attempt(mut desk, action)?
+        check_events(mut ledger, drain(mut desk))?
+    }
+    plan.finish(steps) ?=> |_| "harness: plan unfinished"
+    let before = desk.owner
+    let reply = confirm(mut desk, alice, seat_first)?
+    check_events(mut ledger, drain(mut desk))?
+    if std.prop.sometimes("bob owned the seat before the late confirmation", before == Some(bob)) {
+        if reply != Refused || desk.owner != Some(bob) {
+            return Error("the old receipt took the seat back")
+        }
+    }
+    Ok(desk.owner)
+}
+
+fn bob_books_after_expiry() -> List[Action] {
+    let mut actions: List[Action] = list.new()
+    list.push(mut actions, Tick)
+    list.push(mut actions, Tick)
+    list.push(mut actions, Book(Bob))
+    take actions
+}
+
+fn search(service: Service) -> std.prop.Outcome {
+    let mut cfg = std.prop.config()
+    cfg.cases = 256
+    std.prop.search(
+        cfg,
+        std.prop.list_of(std.prop.u64_in(0, 0xffffffffffffffffu64), 0, 8),
+        fn(words: List[u64]) -> Result[(), String] {
+            owner_after(plan.generated(clone(words)), service)?
+            Ok(())
+        },
+    )
+}
+
+@test
+fn a_late_confirmation_never_takes_a_final_booking() -> Result[(), ()] {
+    let Passed(_) = search(Sound) else {
+        fail("the sound desk failed the search")
+    }
+    let Falsified(_) = search(Reclaims) else {
+        fail("the search missed the reclaiming desk")
+    }
+    Ok(())
+}
+
+@test
+fn bob_owns_the_seat_in_an_executed_example() -> Result[(), ()] {
+    let Ok(owner) = owner_after(plan.exact(bob_books_after_expiry()), Sound) else {
+        fail("the sound desk failed the executed example")
+    }
+    assert(owner == Some(Bob))
+    let Error(reason) = owner_after(plan.exact(bob_books_after_expiry()), Reclaims) else {
+        fail("the reclaiming desk passed the executed example")
+    }
+    assert(reason == "a final booking was taken over")
+    Ok(())
+}

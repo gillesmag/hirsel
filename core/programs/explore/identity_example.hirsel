@@ -1,0 +1,183 @@
+pub type Act: plain + key = Send | Ack | Retry | Peer
+
+pub type Counter: plain + key + send = Duplicates | Both
+
+type Replica {
+    shown: u64,
+    sent: bool,
+    acked: bool,
+    peers: u64,
+    counter: Counter
+}
+
+const START: u64 = 4
+
+fn menu() -> List[Act] {
+    let mut out: List[Act] = list.new()
+    list.push(mut out, Send)
+    list.push(mut out, Ack)
+    list.push(mut out, Peer)
+    list.push(mut out, Retry)
+    take out
+}
+
+fn attempt(mut r: Replica, act: Act) {
+    match act {
+        Send => {
+            if !r.sent {
+                r.sent = true
+                r.shown += 1
+            }
+        },
+        Ack => {
+            if r.sent {
+                r.acked = true
+            }
+        },
+        Peer => {
+            r.peers += 1
+            r.shown += 1
+        },
+        Retry => {
+            if r.acked {
+                r.shown += 1
+            } else if !r.sent && r.counter == Both {
+                r.shown -= 1
+            }
+        },
+    }
+}
+
+fn observe(r: Replica) -> Result[(), String] {
+    let own: u64 = if r.sent {
+        1
+    } else {
+        0
+    }
+    let justified = START + own + r.peers
+    if r.shown > justified {
+        return Error("dup: showed \(r.shown) with \(r.peers) peer increments")
+    }
+    if r.shown < justified {
+        return Error("lost: showed \(r.shown) after \(justified) was reached")
+    }
+    Ok(())
+}
+
+pub fn law(words: List[u64], counter: Counter) -> Result[(), String] {
+    let mut steps: plan.Plan[Act] = plan.generated(clone(words))
+    let mut r = Replica(shown: START, sent: false, acked: false, peers: 0, counter)
+    while let Some(act) = plan.next(mut steps, menu()) ?=> |_| "harness: plan refused" {
+        attempt(mut r, act)
+        observe(r)?
+    }
+    Ok(())
+}
+
+pub fn classify(message: String) -> u64 {
+    if string.starts_with(message, "dup:") {
+        1
+    } else if string.starts_with(message, "lost:") {
+        2
+    } else {
+        99
+    }
+}
+
+fn task_law(take c: std.prop.Case[List[u64], Counter]) -> Result[(), String] waits {
+    law(c.value, c.context)
+}
+
+fn words() -> std.prop.Gen[List[u64]] {
+    std.prop.list_of(std.prop.u64_in(0, 0xffffffffffffffffu64), 0, 10)
+}
+
+fn settings() -> std.prop.Config {
+    let mut cfg = std.prop.config()
+    cfg.cases = 256
+    cfg
+}
+
+fn reduced_label(found: std.prop.Found) -> u64 {
+    let mut text = string.new()
+    std.prop.report(found, mut text)
+    if string.contains(text, "law: dup:") {
+        1
+    } else if string.contains(text, "law: lost:") {
+        2
+    } else {
+        99
+    }
+}
+
+fn shrink(
+    tasks: Tasks,
+    index: u64,
+    values: List[u64],
+    label: Option[fn(String) -> u64],
+) -> u64 waits {
+    let mut analysis = std.prop.causality_config(7)
+    analysis.trials = 8
+    analysis.grid_points = 4
+    analysis.label = label
+    let summary = std.prop.causality_tasks(
+        tasks,
+        Both,
+        settings(),
+        words(),
+        task_law,
+        index,
+        clone(values),
+        analysis,
+    )
+    let reduced = std.prop.shrink_causal_tasks(
+        tasks,
+        Both,
+        settings(),
+        words(),
+        task_law,
+        index,
+        values,
+        analysis,
+        summary,
+    )
+    reduced_label(reduced.found)
+}
+
+@test
+fn the_returned_label_survives_shrinking_beside_a_shorter_defect(
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let Falsified(
+        found,
+    ) = std.prop.search(
+        settings(),
+        words(),
+        fn(w: List[u64]) -> Result[(), String] {
+            law(w, Duplicates)
+        },
+    ) else {
+        fail("the single-target search missed the duplicate")
+    }
+    assert(reduced_label(found) == 1)
+    let mut token = string.new()
+    std.prop.token(found, mut token)
+    let (index, values) = std.prop.replay_values(token, settings().max_choices)
+    let Error(original) = law(values_words(values), Both) else {
+        fail("the duplicate trigger passed the dual counter")
+    }
+    assert(classify(original) == 1)
+    assert(shrink(tasks, index, clone(values), Some(classify)) == 1)
+    assert(shrink(tasks, index, values, None) == 2)
+    Ok(())
+}
+
+fn values_words(values: List[u64]) -> List[u64] {
+    let Some(
+        (generated, consumed),
+    ) = std.prop.draw_resumed(settings(), words(), clone(values), 0, 0) else {
+        fail("the saved tape did not generate")
+    }
+    assert(consumed == values)
+    generated
+}

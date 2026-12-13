@@ -116,6 +116,13 @@ pkg_v1.Lock(
             ),
             edges: ["replay@1", "std@1"],
         )),
+        ("hirsel.ai/explore@1", LockRow(
+            kind: Member(
+                version: "1.0.0",
+                dir: "explore",
+            ),
+            edges: ["std@1"],
+        )),
         ("hirsel.ai/ffi_laws@1", LockRow(
             kind: Member(
                 version: "1.0.0",

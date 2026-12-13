@@ -1,0 +1,216 @@
+type Act: plain + key = Low | Mid | High | Bound(u64)
+
+fn plan_of(words: List[u64]) -> plan.Plan[u64] {
+    plan.generated(clone(words))
+}
+
+fn upto(n: u64) -> List[u64] {
+    let mut menu: List[u64] = list.with_capacity(n)
+    for i in 0 .. n {
+        list.push(mut menu, i)
+    }
+    take menu
+}
+
+fn acts(xs: Inline[Act, 3]) -> List[Act] {
+    let mut out: List[Act] = list.new()
+    for x in xs {
+        list.push(mut out, x)
+    }
+    take out
+}
+
+fn pick_one(word: u64, n: u64) -> u64 {
+    let mut words: List[u64] = list.new()
+    list.push(mut words, word)
+    let mut p = plan_of(words)
+    let Ok(Some(value)) = plan.next(mut p, upto(n)) else {
+        fail("a nonempty menu refused a generated word")
+    }
+    value
+}
+
+@test
+fn generated_picks_the_high_half_of_the_wide_product() -> Result[(), ()] {
+    assert(pick_one(0, 1) == 0)
+    assert(pick_one(0xffffffffffffffffu64, 1) == 0)
+    assert(pick_one(0, 7) == 0)
+    assert(pick_one(0xffffffffffffffffu64, 7) == 6)
+    assert(pick_one(0x7fffffffffffffffu64, 2) == 0)
+    assert(pick_one(0x8000000000000000u64, 2) == 1)
+    assert(pick_one(0x5555555555555555u64, 3) == 0)
+    assert(pick_one(0x5555555555555556u64, 3) == 1)
+    assert(pick_one(0xaaaaaaaaaaaaaaabu64, 3) == 2)
+    assert(pick_one(5, 3) == 0)
+    Ok(())
+}
+
+@test
+fn generated_matches_scripted_world_picks_across_changing_arity() -> Result[(), ()] {
+    let words = std.prop.list_of(std.prop.u64_in(0, 0xffffffffffffffffu64), 0, 12)
+    let arities = std.prop.list_of(std.prop.u64_in(1, 9), 12, 12)
+    std.prop.check(
+        std.prop.config(),
+        std.prop.pair(take words, take arities),
+        fn(input: (List[u64], List[u64])) -> Result[(), String] {
+            let (words, arities) = clone(input)
+            let mut streams: List[List[u64]] = list.new()
+            list.push(mut streams, clone(words))
+            let mut world = std.sim.world.plan_from(
+                std.sim.world.Script(tail: None, streams: take streams),
+                0,
+            )
+            let mut p = plan_of(words)
+            for step in 0 .. list.len(arities) {
+                let n = arities[step]
+                match plan.next(mut p, upto(n)) {
+                    Ok(Some(value)) => {
+                        if step >= list.len(words) {
+                            return Error("selected past the end of the words")
+                        }
+                        if value != std.sim.world.pick(mut world, n) {
+                            return Error("selection differs from the scripted world pick")
+                        }
+                    },
+                    Ok(None) => {
+                        if step != list.len(words) {
+                            return Error("ended before the words were consumed")
+                        }
+                        return match plan.finish(p) {
+                            Ok(()) => Ok(()),
+                            Error(_) => Error("generated exhaustion did not finish"),
+                        }
+                    },
+                    Error(_) => return Error("a nonempty menu refused a word"),
+                }
+            }
+            Ok(())
+        },
+    )
+}
+
+@test
+fn zero_words_end_before_the_menu_is_read() -> Result[(), ()] {
+    let mut p: plan.Plan[u64] = plan.generated(list.new())
+    assert(plan.next(mut p, list.new()) == Ok(None))
+    assert(plan.next(mut p, upto(3)) == Ok(None))
+    assert(plan.finish(p) == Ok(()))
+    let mut e: plan.Plan[Act] = plan.exact(list.new())
+    assert(plan.next(mut e, list.new()) == Ok(None))
+    assert(plan.finish(e) == Ok(()))
+    Ok(())
+}
+
+@test
+fn exhaustion_wins_over_an_empty_menu() -> Result[(), ()] {
+    let mut words: List[u64] = list.new()
+    list.push(mut words, 9)
+    let mut p = plan_of(words)
+    assert(plan.next(mut p, upto(1)) == Ok(Some(0)))
+    assert(plan.next(mut p, list.new()) == Ok(None))
+    let mut one: List[Act] = list.new()
+    list.push(mut one, Mid)
+    let mut e = plan.exact(take one)
+    assert(plan.next(mut e, acts([Low, Mid, High])) == Ok(Some(Mid)))
+    assert(plan.next(mut e, list.new()) == Ok(None))
+    Ok(())
+}
+
+@test
+fn an_empty_generated_menu_with_work_left_reports_without_advancing() -> Result[(), ()] {
+    let mut words: List[u64] = list.new()
+    list.push(mut words, 0xffffffffffffffffu64)
+    list.push(mut words, 0)
+    let mut p = plan_of(words)
+    assert(plan.next(mut p, list.new()) == Error(plan.Empty(index: 0)))
+    assert(plan.next(mut p, list.new()) == Error(plan.Empty(index: 0)))
+    assert(plan.next(mut p, upto(4)) == Ok(Some(3)))
+    assert(plan.next(mut p, list.new()) == Error(plan.Empty(index: 1)))
+    assert(plan.next(mut p, upto(4)) == Ok(Some(0)))
+    assert(plan.next(mut p, upto(4)) == Ok(None))
+    Ok(())
+}
+
+@test
+fn generated_work_may_end_at_a_declared_terminal_state() -> Result[(), ()] {
+    let mut words: List[u64] = list.new()
+    list.push(mut words, 1)
+    list.push(mut words, 2)
+    let mut p = plan_of(words)
+    assert(plan.next(mut p, upto(2)) == Ok(Some(0)))
+    assert(plan.finish(p) == Ok(()))
+    Ok(())
+}
+
+@test
+fn exact_actions_survive_reordered_menus() -> Result[(), ()] {
+    let mut required: List[Act] = list.new()
+    list.push(mut required, High)
+    list.push(mut required, Bound(2))
+    list.push(mut required, Low)
+    let mut e = plan.exact(take required)
+    assert(plan.next(mut e, acts([Low, Mid, High])) == Ok(Some(High)))
+    let mut bounds: List[Act] = list.new()
+    list.push(mut bounds, Bound(3))
+    list.push(mut bounds, Bound(2))
+    list.push(mut bounds, Bound(1))
+    assert(plan.next(mut e, take bounds) == Ok(Some(Bound(2))))
+    assert(plan.next(mut e, acts([High, Mid, Low])) == Ok(Some(Low)))
+    assert(plan.next(mut e, acts([High, Mid, Low])) == Ok(None))
+    assert(plan.finish(e) == Ok(()))
+    Ok(())
+}
+
+@test
+fn a_missing_exact_action_diverges_without_substitution() -> Result[(), ()] {
+    let mut required: List[Act] = list.new()
+    list.push(mut required, Low)
+    list.push(mut required, Bound(1))
+    list.push(mut required, High)
+    let mut e = plan.exact(take required)
+    assert(plan.next(mut e, acts([Low, Mid, High])) == Ok(Some(Low)))
+    let mut rebound: List[Act] = list.new()
+    list.push(mut rebound, Bound(2))
+    assert(plan.next(mut e, take rebound) == Error(plan.Diverged(index: 1)))
+    assert(plan.next(mut e, list.new()) == Error(plan.Diverged(index: 1)))
+    assert(plan.next(mut e, acts([Low, Mid, High])) == Error(plan.Diverged(index: 1)))
+    let mut bound: List[Act] = list.new()
+    list.push(mut bound, Bound(1))
+    assert(plan.next(mut e, take bound) == Ok(Some(Bound(1))))
+    assert(plan.finish(e) == Error(plan.Unused(index: 2, remaining: 1)))
+    Ok(())
+}
+
+@test
+fn an_unused_exact_suffix_is_refused_at_finish() -> Result[(), ()] {
+    let unopened = plan.exact(acts([Low, Mid, High]))
+    assert(plan.finish(unopened) == Error(plan.Unused(index: 0, remaining: 3)))
+    let mut e = plan.exact(acts([Low, Mid, High]))
+    assert(plan.next(mut e, acts([Low, Mid, High])) == Ok(Some(Low)))
+    assert(plan.next(mut e, acts([Low, Mid, High])) == Ok(Some(Mid)))
+    assert(plan.finish(e) == Error(plan.Unused(index: 2, remaining: 1)))
+    Ok(())
+}
+
+@test
+fn a_plan_of_k_words_drives_exactly_k_attempts() -> Result[(), ()] {
+    std.prop.check(
+        std.prop.config(),
+        std.prop.list_of(std.prop.u64_in(0, 0xffffffffffffffffu64), 0, 32),
+        fn(words: List[u64]) -> Result[(), String] {
+            let cap = list.len(words)
+            let mut p = plan_of(words)
+            let mut attempts: u64 = 0
+            while let Some(_) = plan.next(mut p, upto(1 + attempts % 5)) ?=> |_| "refused" {
+                attempts += 1
+                if attempts > cap {
+                    return Error("selected past the cap")
+                }
+            }
+            if attempts != cap {
+                return Error("stopped before the cap")
+            }
+            Ok(())
+        },
+    )
+}
