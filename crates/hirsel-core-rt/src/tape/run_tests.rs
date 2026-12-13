@@ -8,7 +8,32 @@ pub(in crate::tape) fn check_launch_replay() {
 
 #[test]
 fn describe_with_exec_replays_on_the_unit_pool() {
-    check_describe_replay(true);
+    // Launching the unit pool with `--hirsel-describe` caches `describe = true`
+    // in the process-wide `Memory::launch` `OnceLock`, which leaks into
+    // concurrent `OsProcess` tests via `entry::native_metadata` and triggers
+    // `run stop: DescribeCapability` (exit 102). Isolate the pool in a child.
+    const TEST: &str = "tape::run::tests::describe_with_exec_replays_on_the_unit_pool";
+    const CHILD: &str = "HIRSEL_TEST_CHILD_DESCRIBE_UNIT_POOL";
+    if std::env::var_os(CHILD).is_some() {
+        check_describe_replay(true);
+        return;
+    }
+    let output = hirsel_test_platform::process::command()
+        .args(["--exact", TEST])
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "status={:?}\nstdout={}\nstderr={}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+        "{output:?}"
+    );
 }
 
 fn check_describe_replay(units: bool) {
