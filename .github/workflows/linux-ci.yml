@@ -313,7 +313,7 @@ jobs:
         run: |
           if [[ -z "$BASE" ]] || git diff --name-only "$BASE" HEAD -- \
               'core/programs/runner/runner-front-*.hirsel' core/programs/runner/http_front.hirsel core/programs/runner/hirsel.hcfg \
-              core/programs/hirsel.lock core/vendor core/core/net.hirsel core/std/net.hirsel \
+              core/programs/hirsel.lock core/programs/hirsel.test.lock core/vendor core/core/net.hirsel core/std/net.hirsel \
               'core/std/http*.hirsel' 'core/std/stream*.hirsel' crates/hirsel-http crates/hirsel-tls \
               crates/hirsel-core-rt/src/host/tls crates/hirsel-core-rt/src/host/os_tls \
               crates/hirsel-core-rt/src/host/udp_net crates/hirsel-core-rt/src/host/runner_bindings \

@@ -5,10 +5,11 @@ from starlark_emit import Raw, call
 
 # A build of a core/programs member resolves the whole workspace: every member's
 # manifest and listed sources, and the lock.
-WORKSPACE = '"core/programs/hirsel.hcfg", "core/programs/hirsel.lock", "core/programs/**/hirsel.hcfg", "core/programs/**/*.hirsel"'
+WORKSPACE = '"core/programs/hirsel.hcfg", "core/programs/hirsel.lock", "core/programs/hirsel.test.lock", "core/programs/**/hirsel.hcfg", "core/programs/**/*.hirsel"'
 
 RUNNER_BASE_DATA = (
-    'glob(["core/core/**", "core/std/**", "core/programs/store/*.hirsel", "core/programs/claim_rule/*.hirsel", "core/programs/runner/*.hirsel", '
+    'glob(["core/core/**", "core/std/**", "core/programs/hirsel.lock", "core/programs/hirsel.test.lock", '
+    '"core/programs/explore/**", "core/programs/store/*.hirsel", "core/programs/claim_rule/*.hirsel", "core/programs/runner/*.hirsel", '
     '"core/programs/runner/fixtures/**", "core/programs/runner/observe/*.hirsel", "core/programs/runner/refusals/*.hirsel", '
     '"core/programs/runner/tests/*.hirsel", "core/programs/platform/*.hirsel", "core/programs/store-crash/*.hirsel", '
     '"core/programs/jwtbind/*.hirsel", "crates/hirsel-core-rt/include/**"]) + ["core/tools/runner_host_laws.py", "core/tools/store_r6.py", '

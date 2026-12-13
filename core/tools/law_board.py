@@ -147,7 +147,7 @@ def run_package(args, member, env, compiler_scratch):
     logs = args.logs / member
     logs.mkdir(parents=True, exist_ok=True)
     command = [str(args.compiler), "test", *inputs,
-               "--laws", "--json", "--test-timeout", "300",
+               "--locked", "--laws", "--json", "--test-timeout", "300",
                "--test-cache", str(args.test_cache), "--store", str(compiler_scratch / member)]
     manifest = hcfg.read(package / "hirsel.hcfg", "pkg_v1.Package", args.compiler)
     if hcfg.option(manifest["tests"]) is None:
@@ -260,7 +260,7 @@ def run_durable_counts(compiler, logs, compiler_scratch):
             with package_environment(package, compiler_scratch) as env, \
                     removed(compiler_scratch / package) as store:
                 command = [compiler, "test", WORKSPACE / package, "--libraries", ROOT / "core",
-                           "--backend", "cranelift", "--json", "--rerun", "--test-timeout", "300",
+                           "--locked", "--backend", "cranelift", "--json", "--rerun", "--test-timeout", "300",
                            "--store", store]
                 for case in expected:
                     command += ["--exact", case]

@@ -20,7 +20,7 @@ def main():
         "--runtime", os.environ["HIRSEL_CORE_RT_ARCHIVE"],
         "--cc", str(Path(os.environ["LLVM_SYS_231_PREFIX"]) / "bin/clang"),
         "--backend", "cranelift", "--exact", LAW, "--seed", str(SEED),
-        "--offline", "--rerun", "--test-timeout", "300", "--json",
+        "--locked", "--offline", "--rerun", "--test-timeout", "300", "--json",
     ]
     done = subprocess.run(command, stdout=subprocess.PIPE, text=True)
     if done.returncode == 0:
