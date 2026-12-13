@@ -391,7 +391,7 @@ fn tenant_assembly_memory_phases() {
     const MANIFEST: &str = r#"pkg_v1.Package(
     name: "local/hosted_open_place",
     version: "1.0.0",
-    min_hirsel: "0.5.0",
+    min_hirsel: "0.6.0",
     charge: ChargeV1,
     sources: [("main.hirsel", "main")],
     dependencies: [

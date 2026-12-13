@@ -544,7 +544,7 @@ fn open_publish_assembly_refuses_pack7_violation() {
             "pkg_v1.Package(\n",
             "    name: \"local/pack7_bad\",\n",
             "    version: \"1.0.0\",\n",
-            "    min_hirsel: \"0.5.0\",\n",
+            "    min_hirsel: \"0.6.0\",\n",
             "    charge: ChargeV1,\n",
             "    sources: [(\"main.hirsel\", \"main\")],\n",
             "    dependencies: [\n",
