@@ -9,19 +9,31 @@ type EmptyPoolHead: send {
     done: Sender[Result[(), Error]]
 }
 
-fn empty_workspace_pool_loop(take asks: Receiver[WorkspaceAsk]) -> u64 waits {
-    let mut refused = 0u64
+type EmptyPool: send {
+    asks: Receiver[WorkspaceAsk],
+    refusals: Sender[u64]
+}
+
+fn empty_workspace_pool_loop(take pool: EmptyPool) -> () waits {
+    let EmptyPool(asks: take asks, refusals: take refusals) = take pool
     while let Ok(take ask) = channel.receive(asks) forever {
         match take ask {
             Widen(n, take answer) => {
-                refused = refused + 1
+                let _ = channel.send(refusals, n)
                 // try_send-drop-ok: the asker's own reply slot; failure means it ended
                 let _ = channel.try_send(answer, Error(Capacity(requested: n, available: 0)))
             },
             Released(_) => (),
         }
     }
-    refused
+}
+
+fn drain_refusals(refusals: Receiver[u64]) -> u64 {
+    let mut count = 0u64
+    while let Ok(_) = channel.try_receive(refusals) forever {
+        count += 1
+    }
+    count
 }
 
 fn stream_workspace_empty_pool_head(take job: EmptyPoolHead) -> Result[(), Error] waits {
@@ -113,7 +125,13 @@ fn stream_workspace_empty_pool_run(
     stream_unhold_make_place(s, tasks, r)?
     let slot = journal_slot(mut service, "p1/")?
     let (ask_to, asks): (Sender[WorkspaceAsk], Receiver[WorkspaceAsk]) = channel.new(2)
-    let pool = task.spawn(tasks, bytes 65536, take asks, empty_workspace_pool_loop)
+    let (refused_to, refusals): (Sender[u64], Receiver[u64]) = channel.new(8)
+    let pool = task.spawn(
+        tasks,
+        bytes 65536,
+        EmptyPool(asks: take asks, refusals: take refused_to),
+        empty_workspace_pool_loop,
+    )
     {
         let sender = take ask_to
         let (
@@ -162,12 +180,12 @@ fn stream_workspace_empty_pool_run(
         stream_unhold_raw_hold(s, tasks, 290, store_id, epoch_a, StoreId(hi: 92, lo: 1))?
         result.unwrap(s3.sim.requested(s.endpoint, "PUT", reg, 4))
         std.clock.sleep_ns(s.time, (UNHOLD_IDLE_MS + UNHOLD_OP_MS) * 1000000)
+        if drain_refusals(refusals) != 1 {
+            fail("S6 DST: commit or service-requested settle asked the workspace pool for room")
+        }
         let _ = channel.send(go_to, true)
         let _ = task.join(take head)
     }
-    let refused = result.unwrap(task.join(take pool))
-    if refused != 1 {
-        fail("S6 DST: commit or service-requested settle asked the workspace pool for room")
-    }
+    result.unwrap(task.join(take pool))
     close_journal_service(take service)
 }
