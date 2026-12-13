@@ -70,7 +70,7 @@ def tape_capture(name, duration_ms, incarnation=None):
 
 def registration_for(name, listen=b"127.0.0.1:0"):
     return (field(name) + field(b"tenant") + b"\x01"
-            + field(listen) + u32(0) * 6 + field(b"") + u32(0) * 3)
+            + field(listen) + u32(0) * 6 + field(b"") + u32(0) * 5)
 
 
 def tape_refusals(state, offered, pin):
@@ -127,7 +127,7 @@ def bucket_adopt_handoff(state, offered, pin):
     # host's absolute Bucket profile.
     proof = (u64(1) + u64(2) + u64(3) + u64(4)
              + field(b"01") + b"".join(u64(n) for n in (0, 4, 10, 4, 10, 1))
-             + field(b"ab" * 32) + field(b"11" * 16)
+             + field(b"ab" * 32) + field(b"00" * 32) + field(b"11" * 16)
              + u32(1) + field(b"A" * 32) + u32(1) + location + field(b"/bucket.json")
              + u32(0))
     with local(state) as uid:
