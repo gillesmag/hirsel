@@ -1,16 +1,8 @@
-//! Speculative call replay helpers for `hirsel dev replay <SEQ|last> [--watch]`.
-//!
-//! Injects a synthetic pure helper into `store@1` (ONLY for replay requests,
-//! never touching production or serving builds) so `Query`, `Transact`, and
-//! `Compute` entries execute directly inside the warm `--dev-build-worker`
-//! against `DeskHost`'s pinned `@pre_call_version` snapshot + CoW overlay.
 use hirsel_core_ids::{PackageId, hex};
 use hirsel_core_resolve::{CapturedSource, ModuleSource, PackageManifest};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-/// Extra replay specification carried inside `EvalWireRequest` when invoked by
-/// `hirsel dev replay`.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct EvalReplaySpec {
     pub(crate) entry_path: String,
@@ -20,8 +12,6 @@ pub(crate) struct EvalReplaySpec {
     pub(crate) caller_subject_hex: String,
 }
 
-/// Discovered `(target_module, target_fn, schema_ref, query_takes_caller)` for
-/// synthesizing the replay entry point inside the target entry's own module.
 pub(crate) struct ReplayTarget {
     pub(crate) module: String,
     pub(crate) func: String,
@@ -29,7 +19,6 @@ pub(crate) struct ReplayTarget {
     pub(crate) query_takes_caller: bool,
 }
 
-/// Parse `<pkg>@<ver>/<mod>/<fn>` or `<mod>/<fn>` into `(module, fn_name)`.
 pub(crate) fn split_entry_path(entry_path: &str) -> Result<(String, String), String> {
     let parts: Vec<&str> = entry_path.split('/').collect();
     match parts.as_slice() {
@@ -40,8 +29,6 @@ pub(crate) fn split_entry_path(entry_path: &str) -> Result<(String, String), Str
     }
 }
 
-/// Locate the Place's `schema` function and check whether a `Query` entry takes
-/// a `Caller` parameter by inspecting the head package's captured sources.
 pub(crate) fn discover_replay_target(
     head: &PackageManifest,
     spec: &EvalReplaySpec,
@@ -83,7 +70,6 @@ pub(crate) fn discover_replay_target(
 }
 
 fn find_schema_fn(source: &str) -> Option<String> {
-    // Match `fn <name>(... store.Declare)` across single or multi-line signatures.
     let bytes = source.as_bytes();
     let mut i = 0;
     while let Some(pos) = source[i..].find("fn ") {
@@ -122,7 +108,6 @@ fn fn_signature_has_caller(source: &str, func: &str) -> bool {
     params.contains("Caller")
 }
 
-/// Format a byte slice as Hirsel `Bytes` list construction statements.
 fn bytes_literal(var: &str, raw: &[u8]) -> String {
     let mut out = format!(
         "    let mut {var}: Bytes = list.with_capacity({}u64)\n",
@@ -134,7 +119,6 @@ fn bytes_literal(var: &str, raw: &[u8]) -> String {
     out
 }
 
-/// Build the synthetic wrapper injected into the target entry's module.
 pub(crate) fn build_replay_wrapper(
     spec: &EvalReplaySpec,
     target: &ReplayTarget,
@@ -198,8 +182,6 @@ pub(crate) fn build_replay_wrapper(
     Ok(body)
 }
 
-/// Inject `dev_replay_store.hirsel` into `store@1` (and bind `desk@1` on `store@1`)
-/// inside a replay `CheckRequest`.
 pub(crate) fn inject_store_replay_helper(packages: &mut [PackageManifest], desk_id: &PackageId) {
     let store_id = PackageId::v1("store");
     let Some(store_pkg) = packages.iter_mut().find(|p| p.package == store_id) else {

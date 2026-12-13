@@ -1,4 +1,3 @@
-//! Specialize the checked instruction at the point its operands have been proved.
 use super::*;
 use wf::facts::Removal as Rewrite;
 
@@ -289,10 +288,6 @@ pub fn specialize_unit(m: &mut Module, imported: &crate::extent::ViewImports) {
     }
 }
 
-/// Producer law for the residue passes: a well-formed module stays well
-/// formed. The compiler built this IR itself, so only checked builds (debug
-/// assertions, which every compiler test run uses) re-verify it; a release
-/// build trusts its own output.
 pub(super) fn checked(pass: &str, verify: impl FnOnce() -> Result<(), String>) {
     if cfg!(debug_assertions)
         && let Err(e) = verify()

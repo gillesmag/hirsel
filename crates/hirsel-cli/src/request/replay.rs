@@ -1,4 +1,3 @@
-//! Select a stamped Timeline cut and run a single offline Replay export.
 use super::*;
 use hirsel_cli_launcher::operator_cli::store_process::desk_command_for;
 use hirsel_core_driver::{
