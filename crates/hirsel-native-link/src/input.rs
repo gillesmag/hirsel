@@ -27,7 +27,7 @@ pub fn input_definitions<E>(
         return tbd_definitions(std::str::from_utf8(bytes).ok()?, defined);
     }
     if bytes.starts_with(&object::macho::MH_MAGIC_64.to_le_bytes()) {
-        return crate::macho_input::definitions(bytes, defined);
+        return hirsel_macho_input::definitions(bytes, defined);
     }
     let file = ElfFile64::<LittleEndian>::parse(bytes).ok()?;
     let sections = file.elf_section_table();

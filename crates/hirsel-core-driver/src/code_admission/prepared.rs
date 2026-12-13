@@ -84,7 +84,7 @@ impl HostInstallation<'_> {
                     .iter()
                     .find(|(_, r)| *r == record)
                     .map(|(img, _)| *img);
-                let meta = std::fs::metadata(hirsel_code_admission_host::prepared::path(
+                let meta = std::fs::metadata(hirsel_code_admission::prepared::path(
                     &installed.root,
                     record,
                 ))

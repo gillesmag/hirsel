@@ -5,8 +5,6 @@ use hirsel_pkg::publication_closure::Key;
 use std::io::BufRead;
 
 pub mod contained;
-pub mod prepared;
-pub mod registration;
 
 pub fn admit_publication(
     compiler: CompilerIdentity,
@@ -18,7 +16,9 @@ pub fn admit_publication(
         input,
         root,
         limits,
-        |recipe, budget| prepared::resolve_publication(compiler, recipe, budget),
+        |recipe, budget| {
+            hirsel_code_admission::prepared::resolve_publication(compiler, recipe, budget)
+        },
         compile_recipe_module,
     )
 }

@@ -1,7 +1,7 @@
 use super::{Import, Member, Symbol, c_name};
 use hirsel_core_ir::decode::{Debit, DecodeResult};
 use hirsel_core_layout::AppleRecord;
-use hirsel_native_link::macho_input::{MachO, MachSection, u32_at};
+use hirsel_macho_input::{MachO, MachSection, u32_at};
 use object::macho::{LC_SEGMENT_64, LC_SYMTAB, N_EXT, N_SECT, N_TYPE};
 
 const MH_OBJECT: u32 = 0x1;

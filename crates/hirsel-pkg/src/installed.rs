@@ -11,6 +11,8 @@ use std::{
     sync::LazyLock,
 };
 
+pub mod registration;
+
 pub const REGISTRATION: &str = "hirsel-core-toolchain.json";
 
 pub const BUILD_RECORD: &str = "hirsel-build.json";

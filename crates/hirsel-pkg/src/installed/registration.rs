@@ -1,6 +1,6 @@
+use super::{REGISTRATION as FILE, registration_roots};
 use hirsel_core_ids::ContentHash;
 use hirsel_core_layout::{BuildTarget, Target};
-use hirsel_pkg::installed::{REGISTRATION as FILE, registration_roots};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,

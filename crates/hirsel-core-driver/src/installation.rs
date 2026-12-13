@@ -55,10 +55,10 @@ pub(crate) use prepared::{PreparedLibrary, PreparedObjects};
 
 const EXECUTABLE: &str = "hirsel";
 
-pub use hirsel_code_admission_host::registration::{Flavour, Observation, check_runtime_slot};
 pub use hirsel_pkg::installed::libexec_prefix;
+pub use hirsel_pkg::installed::registration::{Flavour, Observation, check_runtime_slot};
 
-use hirsel_code_admission_host::registration::{PreparedSelection, Registration};
+use hirsel_pkg::installed::registration::{PreparedSelection, Registration};
 
 /// The registration files searched relative to the physical compiler executable.
 pub fn registration_paths(executable: &Path) -> impl Iterator<Item = PathBuf> {

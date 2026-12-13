@@ -1351,8 +1351,8 @@ dependencies = [
  "hirsel-core-layout",
  "hirsel-guard",
  "hirsel-host-tools",
+ "hirsel-macho-input",
  "hirsel-meter",
- "hirsel-native-link",
  "hirsel-pkg",
  "hirsel-zstd",
  "object 0.40.0",
@@ -1369,12 +1369,7 @@ dependencies = [
  "hirsel-core-ids",
  "hirsel-core-ir",
  "hirsel-core-layout",
- "hirsel-durable-publish",
- "hirsel-host-tools",
  "hirsel-pkg",
- "serde",
- "serde_json",
- "tempfile",
 ]
 
 [[package]]
@@ -2002,6 +1997,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "hirsel-macho-input"
+version = "0.1.0"
+dependencies = [
+ "object 0.40.0",
+]
+
+[[package]]
 name = "hirsel-meter"
 version = "0.2.0-pre"
 dependencies = [
@@ -2055,6 +2057,7 @@ dependencies = [
  "hirsel-core-layout",
  "hirsel-cranelift",
  "hirsel-guard",
+ "hirsel-macho-input",
  "hirsel-mod",
  "hirsel-observation-format",
  "iced-x86",
@@ -2111,6 +2114,7 @@ dependencies = [
  "hirsel-core-syntax",
  "hirsel-data",
  "hirsel-dirs",
+ "hirsel-durable-publish",
  "hirsel-guard",
  "hirsel-host-tools",
  "hirsel-http",

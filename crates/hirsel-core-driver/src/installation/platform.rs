@@ -5,8 +5,8 @@
 use super::{Flavour, Installed, Meter};
 use crate::native::{Link, NativeOptions};
 use crate::{CheckProduct, CheckRequest, CorpusManifest, Driver, LibraryInput, Store};
-use hirsel_code_admission_host::registration::PlatformSelection;
 use hirsel_core_ids::{CompilerIdentity, ContentHash};
+use hirsel_pkg::installed::registration::PlatformSelection;
 use hirsel_store::{hpack, kind};
 use ring::signature::{Ed25519KeyPair, KeyPair};
 use std::cell::OnceCell;

@@ -24,6 +24,7 @@ hirsel-core-net = { path = "../hirsel-core-net" }
 hirsel-core-resolve = { path = "../hirsel-core-resolve" }
 hirsel-core-syntax = { path = "../hirsel-core-syntax" }
 hirsel-dirs = { path = "../hirsel-dirs" }
+hirsel-durable-publish = { path = "../hirsel-durable-publish" }
 hirsel-guard = { path = "../hirsel-guard" }
 hirsel-host-tools = { path = "../hirsel-host-tools" }
 hirsel-zstd = { path = "../hirsel-zstd" }

@@ -20,6 +20,7 @@ sha2 = "0.11"
 hirsel-core-ids = { path = "../hirsel-core-ids" }
 hirsel-core-ir = { path = "../hirsel-core-ir" }
 hirsel-core-layout = { path = "../hirsel-core-layout" }
+hirsel-macho-input = { path = "../hirsel-macho-input" }
 hirsel-mod = { path = "../hirsel-mod" }
 iced-x86 = { version = "=1.21.0", default-features = false, features = ["std", "decoder"] }
 object = { version = "=0.40.0", default-features = false, features = ["archive", "elf", "macho", "names", "read_core", "std", "write"] }

@@ -169,7 +169,7 @@ impl<'a> MachSection<'a> {
     }
 }
 
-pub(crate) fn definitions<E>(
+pub fn definitions<E>(
     bytes: &[u8],
     defined: &mut dyn FnMut(&[u8]) -> Result<(), E>,
 ) -> Option<Result<(), E>> {
