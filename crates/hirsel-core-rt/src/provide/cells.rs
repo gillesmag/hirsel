@@ -43,6 +43,14 @@ impl hirsel_rt_kernel::cell::CellState for Cells {
     }
 }
 
+/// A run whose last owner is not its closing `Files` never forgets its
+/// cells; its limits may still end after it is freed.
+impl Drop for Cells {
+    fn drop(&mut self) {
+        purge(self);
+    }
+}
+
 pub(super) unsafe fn cell<'a>(state: *mut u8) -> &'a Cell {
     // SAFETY: the run pins every slot until teardown.
     unsafe { &slot(state).cell }
@@ -613,7 +621,7 @@ pub(crate) fn withdraw_limit(payer_address: usize) -> bool {
         return false;
     };
     for (address, table) in cells {
-        // SAFETY: a run's table outlives its limits; teardown removes its entries.
+        // SAFETY: a table removes its entries before it is freed.
         unsafe { (*(table as *const Cells)).withdraw(address) };
     }
     true
@@ -631,9 +639,18 @@ fn rekey_limit(loser: usize, winner: usize) {
     }
 }
 
-/// Run teardown: forget the run's idle and server waits, refund every charge
-/// still held and drop its withdrawable entries.
+/// Run teardown: forget the run's waits, refund every charge still held and
+/// drop its withdrawable entries.
 fn forget_cells(cells: &mut Cells) {
+    purge(cells);
+    let table = cells.0.get_mut().unwrap_or_else(|e| e.into_inner());
+    for (_, (payer, charge)) in table.charged.drain() {
+        payer.refund(charge);
+    }
+}
+
+/// Drop every global entry that designates the table or one of its slots.
+fn purge(cells: &mut Cells) {
     let own = std::ptr::from_ref(&*cells) as usize;
     let table = cells.0.get_mut().unwrap_or_else(|e| e.into_inner());
     let states: Vec<usize> = table
@@ -663,9 +680,6 @@ fn forget_cells(cells: &mut Cells) {
         !entries.is_empty()
     });
     WITHDRAWABLE.fetch_sub(dropped, Ordering::Relaxed);
-    for (_, (payer, charge)) in table.charged.drain() {
-        payer.refund(charge);
-    }
 }
 
 #[cfg(test)]
