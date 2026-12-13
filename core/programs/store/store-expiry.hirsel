@@ -144,6 +144,9 @@ fn sweep_expired_attempt(mut db: Db, limits: Limits, steps: u64) -> Result[Swept
     if limits.rows == 0 {
         return Error(Limit(Transaction))
     }
+    if !expiry_declared(db)? {
+        return Ok(Swept(rows: 0, ticket: None))
+    }
     let now = keyed_time(db)
     let no_reply: Option[fn(Error) -> bool] = None
     let settled = store_body_at(
@@ -184,6 +187,24 @@ fn sweep_expired_attempt(mut db: Db, limits: Limits, steps: u64) -> Result[Swept
         Aborted(Undone(value: take e, ..)) => Error(take e),
         _ => Error(Missing("expiry sweep")),
     }
+}
+
+// Whether a bound table declares a Public expiry index. Without one no row can
+// be due, so a sweep opens no body and makes no skipped commit to fence.
+fn expiry_declared(db: Db) -> Result[bool, Error] {
+    let roots = pages.holder_heads(db.holders)[0u64].roots
+    for table_id in indexes.bound_tables(db.indexes) {
+        let key = failure_result_from_rep(catalog.catalog_index_key(
+            table_id,
+            maintenance.EXPIRY_INDEX,
+        ))?
+        if let Some(raw) = pages.get_page_row(roots.catalog, key) {
+            if catalog.record_public(raw) {
+                return Ok(true)
+            }
+        }
+    }
+    Ok(false)
 }
 
 // The expiry index of `owner` names a row it does not have.
