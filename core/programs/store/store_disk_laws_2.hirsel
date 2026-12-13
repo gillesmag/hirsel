@@ -329,8 +329,9 @@ fn disk_watermark_cut(
     // Drain the writer to materialize the frame, then construct the two
     // legal power-cut images before its sync: absent write or torn tail.
     // The retained Snapshot models a reader holding the old-open roots.
+    // No clean-close cut: the frame must stay only in the journal tail.
     let frame_end = file_end(db)
-    close(take db)?
+    close_without_cut(take db)?
     if torn {
         if frame_end <= list.len(durable_prefix) + 1 {
             fail("watermark: no frame to tear")
@@ -1299,7 +1300,7 @@ fn disk_crash_write(
         }
         let _ = checkpoint(mut db)?
     } else if scenario == "migrate" {
-        let mut decl = declare(db, Migrate)?
+        let mut decl = declare_migrate(mut db)?
         crash_rewrite(mut decl, "rows")?
         crash_schema(mut decl)?
         let _ = seal(mut db, take decl)?

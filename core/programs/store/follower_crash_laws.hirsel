@@ -313,7 +313,8 @@ fn disk_crash_follower_poison(
 // 64 pipelined commits between main and side, BL5's setup: 63 are acked past
 // that END before the 64th group fails and the writer exits. The tips of
 // both branches come from the acked tickets and go to a synced file for the
-// read phase.
+// read phase. The fork's END is a sparse publication, and its buffered group
+// counts toward end_groups (§3.3), so 65 keeps the 63 acks below the bound.
 fn disk_crash_restart_write(
     d: Dir,
     c: Clock,
@@ -329,7 +330,7 @@ fn disk_crash_restart_write(
         c,
         r,
         options,
-        journal.directory_cadence(DEFAULT_BULK_BYTES, DEFAULT_SMALL_GROUPS, 64),
+        journal.directory_cadence(DEFAULT_BULK_BYTES, DEFAULT_SMALL_GROUPS, 65),
     )?
     let rows = table(mut writer, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let base = version(snapshot(writer))

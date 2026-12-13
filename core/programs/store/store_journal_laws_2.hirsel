@@ -719,7 +719,8 @@ fn journal_sync_count(take db: Db, t: Table[u64, u64], out: Stdout) -> Result[()
     durable(mut owned, final_item)?
     journal_note(out, pages.holder_heads(owned.holders)[0].head)
     journal_frameless_wakes(owned, 8)?
-    close(take owned)
+    // §3.2 counts journal I/O; the clean-close cut would add its own.
+    close_without_cut(take owned)
 }
 
 fn journal_observe_end(take input: (Dir, types.StoreKey, u64)) -> Result[Option[u64], Error] waits {

@@ -370,8 +370,9 @@ fn journal_test_segment(d: Dir) -> Result[(), ()] waits {
 // 72 for each segment's first group, behind acked frames for the rest, and
 // one group crosses into the next block so the tail is copied before the
 // group after it. The cut after commit 1 makes j-(n + 1)'s first group wide.
-// Commit k is head k + 2 and puts key 1000k + i = 1000k + i + 10.
-const TAIL_PUTS: u64 = 48
+// Commit k is head k + 2 and puts key 1000k + i = splitmix64(1000k + i):
+// high-entropy values keep each group wide after COMMIT_ZSTD1 compression.
+const TAIL_PUTS: u64 = 144
 
 const TAIL_COMMITS: u64 = 7
 
@@ -384,7 +385,12 @@ fn journal_tail_write(take writer: Db, t: Table[u64, u64], out: Stdout) -> Resul
             (copy_env(t), copy_env(k)),
             fn(mut tx, call_env) -> Result[(), Error] {
                 for i in 0 .. TAIL_PUTS {
-                    put(mut tx, call_env.0, 1000 * call_env.1 + i, 1000 * call_env.1 + i + 10)?
+                    put(
+                        mut tx,
+                        call_env.0,
+                        1000 * call_env.1 + i,
+                        splitmix64(1000 * call_env.1 + i),
+                    )?
                 }
                 Ok(())
             },
@@ -416,7 +422,7 @@ fn journal_tail_read(db: Db, t: Table[u64, u64], minimum: u64) -> Result[bool, E
         for i in 0 .. TAIL_PUTS {
             let key = 1000 * k + i
             let expected = if k + 2 <= head {
-                Some(key + 10)
+                Some(splitmix64(key))
             } else {
                 None
             }
