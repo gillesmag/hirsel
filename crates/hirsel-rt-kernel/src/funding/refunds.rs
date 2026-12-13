@@ -881,20 +881,9 @@ impl Funding {
             // SAFETY: the dirty node retains a charge/zero pin until delivery;
             // pop cleared its intrusive link under the same domain mutex.
             let payer = Payer(slot);
-            let slot = payer.slot();
-            if let Some(handover) = slot.state().handover.take() {
-                (handover.settle)(f, remote, payer, handover.unused);
-            }
-            let bytes = slot.state().pending.replace(0);
-            let zeros = slot.state().pending_zeros.replace(0);
-            if bytes != 0 {
-                f.refund(payer, bytes);
-                if retired {
-                    f.retired_bytes -= bytes;
-                }
-            }
-            for _ in 0..zeros {
-                f.refund(payer, 0);
+            let bytes = deliver(f, remote, payer);
+            if retired {
+                f.retired_bytes -= bytes;
             }
             #[cfg(feature = "record")]
             if let Some(events) = remote.retirements.remove(&payer.0)
@@ -908,6 +897,26 @@ impl Funding {
             }
         }
     }
+}
+
+/// Deliver a popped slot: settle its hand-over, then apply its pending refunds
+/// and zero releases. Returns the pending bytes it refunded.
+#[inline(never)]
+#[cfg_attr(hirsel_runtime_size, optimize(size))]
+fn deliver(f: &mut Forest, remote: &mut Remote, payer: Payer) -> u64 {
+    let slot = payer.slot();
+    if let Some(handover) = slot.state().handover.take() {
+        (handover.settle)(f, remote, payer, handover.unused);
+    }
+    let bytes = slot.state().pending.replace(0);
+    let zeros = slot.state().pending_zeros.replace(0);
+    if bytes != 0 {
+        f.refund(payer, bytes);
+    }
+    for _ in 0..zeros {
+        f.refund(payer, 0);
+    }
+    bytes
 }
 
 impl Payer {
@@ -966,19 +975,7 @@ impl Funding {
             let f = payer.forest();
             remote.route_unassigned();
             while let Some(slot) = remote.pop(None) {
-                let target = Payer(slot);
-                let slot = target.slot();
-                if let Some(handover) = slot.state().handover.take() {
-                    (handover.settle)(f, remote, target, handover.unused);
-                }
-                let bytes = slot.state().pending.replace(0);
-                let zeros = slot.state().pending_zeros.replace(0);
-                if bytes != 0 {
-                    f.refund(target, bytes);
-                }
-                for _ in 0..zeros {
-                    f.refund(target, 0);
-                }
+                deliver(f, remote, Payer(slot));
             }
             d.mail.publish_pending(&d.pending, remote.pending());
             remote.reap(d);
