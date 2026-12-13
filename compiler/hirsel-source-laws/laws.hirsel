@@ -1032,3 +1032,141 @@ fn budget_reports_branch_and_refusal_offset() -> Result[(), String] {
     agrees(overflow, tagged(Failed([raised(Overflow, "leaf")]), Funded))?
     mismatch(overflow, tagged(Failed([raised(Overflow, "mid")]), Funded), SiteAt(0))
 }
+
+/// bug: An index equal to the length is accepted, or an in-range read
+/// returns another element.
+/// oracle: element i of the array is 3i + 1; Bounds for i >= len.
+@test
+fn bounds_refuse_the_length_itself() -> Result[(), String] {
+    let c: choices.Choice = Index(n: 1, len: 3)
+    returns(single(c, v(0)), v(1), none())?
+    returns(single(c, v(2)), v(7), none())?
+    fails(single(c, v(3)), [raised(Bounds, "at1")], Exactly(none()))?
+    fails(single(c, v(18446744073709551615)), [raised(Bounds, "at1")], Exactly(none()))?
+    let past = expect.of(single(c, v(3)))
+    mismatch(past, observed(ret(v(10)), none()), Kind)
+}
+
+/// bug: The generic body's overflow is reported at the other call, or its
+/// checked additions wrap.
+/// oracle: twice(x) = one() + (x + 1) with one() = 1 + 1: at u8, 254 + 1
+/// fits and 2 + 255 overflows in the outer call; 255 + 1 in the inner.
+@test
+fn generic_overflow_names_its_call() -> Result[(), String] {
+    let u8: choices.Choice = GenericOp(n: 1, t: U8)
+    returns(single(u8, v(252)), v(255), none())?
+    fails(single(u8, v(254)), [raised(Overflow, "outer")], Exactly(none()))?
+    fails(single(u8, v(255)), [raised(Overflow, "inner")], Exactly(none()))?
+    let i8: choices.Choice = GenericOp(n: 2, t: I8)
+    returns(single(i8, neg(128)), neg(125), none())?
+    let outer = expect.of(single(u8, v(254)))
+    mismatch(outer, observed(Failed([raised(Overflow, "inner")]), none()), SiteAt(0))?
+    mismatch(outer, observed(ret(v(1)), none()), Kind)
+}
+
+/// bug: The unwrap boundary is off by one, or the doubling after it wraps.
+/// oracle: first(x) unwraps None for x <= limit, then x + x checked.
+@test
+fn unwrap_fails_through_its_limit() -> Result[(), String] {
+    let c: choices.Choice = Unwrapping(n: 1, limit: 2)
+    fails(single(c, v(2)), [raised(Unwrap, "first1")], Exactly(none()))?
+    returns(single(c, v(3)), v(6), none())?
+    returns(single(c, v(9223372036854775807)), v(18446744073709551614), none())?
+    fails(single(c, v(9223372036854775808)), [raised(Overflow, "add")], Exactly(none()))?
+    let edge = expect.of(single(c, v(2)))
+    mismatch(edge, observed(ret(v(4)), none()), Kind)
+}
+
+/// bug: A finalizer that fails after a successful body is lost, or the
+/// resource is not dropped on either path.
+/// oracle: FAIL-9: the body returns 1, then the drop divides by d.
+@test
+fn finalize_fails_after_a_returning_body() -> Result[(), String] {
+    let c: choices.Choice = Finalizing(n: 1, id: 41)
+    fails(single(c, v(0)), [division()], Exactly([41]))?
+    returns(single(c, v(2)), v(1), [41])?
+    let zero = expect.of(single(c, v(0)))
+    mismatch(zero, observed(ret(v(1)), [41]), Kind)?
+    mismatch(zero, observed(Failed([division()]), none()), CleanupSet)?
+    let fine = expect.of(single(c, v(2)))
+    mismatch(fine, observed(ret(v(1)), none()), CleanupSet)
+}
+
+/// Enum entry arguments: the tag, u8 7, f64 1.0 and i16 -3.
+fn enum_args(tag: u64) -> List[choices.Datum] {
+    [num(tag), num(7), num(4607182418800017408), Num(neg(3))]
+}
+
+/// bug: An enum entry returns the payload from the wrong arm, or a float
+/// fallback literal is read as another value.
+/// oracle: tag % 3 picks arm A, B or C; A's entries return their payload in
+/// arm A, B's in arm B, and their two literals elsewhere in arm order.
+@test
+fn enum_entries_pick_their_arm() -> Result[(), String] {
+    let lits: List[
+        choices.Pair,
+    ] = [
+        choices.Pair(other: Small(1), third: Small(2)),
+        choices.Pair(other: Half(4), third: Half(0)),
+    ]
+    let c: choices.Choice = EnumOf(
+        n: 1,
+        a: [Whole(U8), Double],
+        b: Whole(I16),
+        a_lits: lits,
+        b_lits: choices.Pair(other: Small(5), third: Small(6)),
+    )
+    let one: u64 = 4607182418800017408
+    returns(entry(c, 0, enum_args(0)), v(7), none())?
+    returns(entry(c, 0, enum_args(1)), v(1), none())?
+    returns(entry(c, 0, enum_args(2)), v(2), none())?
+    returns(entry(c, 0, enum_args(3)), v(7), none())?
+    returns(entry(c, 1, enum_args(0)), v(one), none())?
+    // 4.5 and 0.5 as binary64.
+    returns(entry(c, 1, enum_args(1)), v(4616752568008179712), none())?
+    returns(entry(c, 1, enum_args(2)), v(4602678819172646912), none())?
+    returns(entry(c, 2, enum_args(0)), v(5), none())?
+    returns(entry(c, 2, enum_args(1)), neg(3), none())?
+    returns(entry(c, 2, enum_args(2)), v(6), none())?
+    let b = expect.of(entry(c, 2, enum_args(0)))
+    mismatch(b, observed(ret(neg(3)), none()), Value)
+}
+
+/// bug: Division rounds toward negative infinity, a remainder takes the
+/// divisor's sign, MIN / -1 wraps, MIN % -1 traps, or a failure is named by
+/// another operation than its pre-order position.
+/// oracle: SEM-1 truncating division and dividend-signed remainder; the
+/// site of an operation is op<i>, i its 0-based pre-order index.
+@test
+fn arithmetic_trees_truncate_and_name_their_operation() -> Result[(), String] {
+    let min: u64 = 9223372036854775808
+    let rem: choices.Choice = Expr(n: 1, t: I64, tree: [Bin(Rem), Var(0), Var(1)])
+    returns(run(rem, [Num(neg(min)), Num(neg(1)), num(0)], Ample), v(0), none())?
+    returns(run(rem, [Num(neg(7)), num(2), num(0)], Ample), neg(1), none())?
+    returns(run(rem, [num(7), Num(neg(2)), num(0)], Ample), v(1), none())?
+    let quot: choices.Choice = Expr(n: 2, t: I64, tree: [Bin(Quot), Var(0), Var(1)])
+    returns(run(quot, [Num(neg(7)), num(2), num(0)], Ample), neg(3), none())?
+    fails(
+        run(quot, [Num(neg(min)), Num(neg(1)), num(0)], Ample),
+        [raised(Overflow, "op0")],
+        Exactly(none()),
+    )?
+    // c + a / b: the division opens second.
+    let nested: choices.Choice = Expr(
+        n: 3,
+        t: I64,
+        tree: [Bin(Plus), Var(2), Bin(Quot), Var(0), Var(1)],
+    )
+    fails(run(nested, words([1, 0, 5]), Ample), [raised(Division, "op1")], Exactly(none()))?
+    fails(
+        run(nested, words([1, 1, 9223372036854775807]), Ample),
+        [raised(Overflow, "op0")],
+        Exactly(none()),
+    )?
+    let wrap: choices.Choice = Expr(n: 4, t: I8, tree: [Bin(WrapAdd), Var(0), Var(1)])
+    returns(run(wrap, words([127, 1, 0]), Ample), neg(128), none())?
+    let zero = expect.of(run(nested, words([1, 0, 5]), Ample))
+    mismatch(zero, observed(Failed([raised(Division, "op0")]), none()), SiteAt(0))?
+    let least = expect.of(run(rem, [Num(neg(min)), Num(neg(1)), num(0)], Ample))
+    mismatch(least, observed(Failed([raised(Overflow, "op0")]), none()), Kind)
+}
