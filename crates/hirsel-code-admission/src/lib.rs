@@ -194,11 +194,8 @@ pub fn verify_release<A>(
     ) -> Result<A, AdmissionError>,
 ) -> Result<(VerifiedCore, A), AdmissionError> {
     let inventory_memory = budget.scratch();
-    charge_rows::<(ObjectKey, bool)>(
-        &inventory_memory,
-        objects.len().saturating_add(1).saturating_mul(4),
-    )
-    .map_err(|e| e.with_limit_context(Some(root), Some(ObjectKind::Recipe), Some(root)))?;
+    charge_map::<ObjectKey, bool>(&inventory_memory, objects.len().saturating_add(1))
+        .map_err(|e| e.with_limit_context(Some(root), Some(ObjectKind::Recipe), Some(root)))?;
     let root_key = ObjectKey {
         kind: ObjectKind::Recipe,
         hash: root,

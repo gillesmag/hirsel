@@ -124,6 +124,18 @@ impl Group {
         ContentHash::of_parts(GROUP_HASH_DOMAIN, [bytes])
     }
 
+    /// An inline recipe member uses the same canonical slot count and
+    /// binding bytes as a loose group. Only the single-member header is absent.
+    pub(crate) fn inline_hash(member: &[u8]) -> ContentHash {
+        let length = GROUP_MAGIC.len() + 1 + member.len();
+        ContentHash::of_stream(GROUP_HASH_DOMAIN, length as u64, |out| {
+            out.write_all(GROUP_MAGIC)?;
+            out.write_all(&[1])?;
+            out.write_all(member)
+        })
+        .expect("single-member group length")
+    }
+
     pub fn member_address(hash: ContentHash, ordinal: u32) -> ContentHash {
         let mut bytes = [0; 36];
         bytes[..32].copy_from_slice(&hash.0);

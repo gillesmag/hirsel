@@ -729,13 +729,16 @@ impl Recipe {
         })?;
         let mut prev = None;
         let count = input.count()?;
+        let mut loose = groups.iter().peekable();
         let inline_groups = input.read_vec(count, |input| {
             let hash: ContentHash = Wire::read(input)?;
             ordered(&mut prev, hash, "unordered inline group references")?;
-            if groups.binary_search_by_key(&hash, |g| g.hash).is_ok() {
+            while loose.next_if(|g| g.hash < hash).is_some() {}
+            if loose.peek().is_some_and(|g| g.hash == hash) {
                 return Err(invalid("duplicate group hash across loose and inline"));
             }
             input.charge_members(1)?;
+            let start = input.remaining();
             let body: ContentHash = Wire::read(input)?;
             let slot_count = input.count()?;
             input.charge_slots(slot_count)?;
@@ -746,11 +749,11 @@ impl Recipe {
                 }
                 Ok(slot)
             })?;
-            let inline = InlineGroup { hash, body, slots };
-            if Group::hash(&inline.to_group().encode()) != hash {
+            let member = &start[..start.len() - input.remaining().len()];
+            if Group::inline_hash(member) != hash {
                 return Err(invalid("inline group hash mismatch"));
             }
-            Ok(inline)
+            Ok(InlineGroup { hash, body, slots })
         })?;
         let mut prev = None;
         let count = input.count()?;

@@ -277,6 +277,34 @@ fn release_recipe_canonical_frame() {
     inlined.bodies[0].pack = Some(0);
     assert_eq!(decode(&inlined.encode()), Ok(inlined.clone()));
 
+    let mut mixed = inlined.clone();
+    let mut wide = inline_group.clone();
+    wide.members[0].slots = vec![Binding::External(ContentHash([7; 32])); 127];
+    wide.members[0]
+        .slots
+        .push(Binding::Value(ContentHash([8; 32])));
+    let wide_hash = Group::hash(&wide.encode());
+    mixed
+        .inline_groups
+        .push(InlineGroup::from_group(wide_hash, &wide).unwrap());
+    mixed.inline_groups.sort_by_key(|g| g.hash);
+    mixed.groups.push(ObjectRef {
+        hash: ContentHash([255; 32]),
+        len: 32,
+    });
+    assert_eq!(decode(&mixed.encode()), Ok(mixed.clone()));
+    mixed.groups.insert(
+        1,
+        ObjectRef {
+            hash: mixed.inline_groups[1].hash,
+            len: 32,
+        },
+    );
+    assert_eq!(
+        decode(&mixed.encode()),
+        Err(invalid("duplicate group hash across loose and inline"))
+    );
+
     let mut bad_hash = inlined.clone();
     bad_hash.inline_groups[0].hash.0[0] ^= 1;
     assert_eq!(

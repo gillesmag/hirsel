@@ -157,26 +157,41 @@ impl<R: BufRead> BundleReader<R> {
     }
 }
 
-pub struct ExactClosure<K>(Vec<(K, bool)>);
+pub struct ExactClosure<K>(std::collections::HashMap<K, bool>);
 
-impl<K: Copy + Ord> ExactClosure<K> {
+impl<K: Copy + Ord + std::hash::Hash> ExactClosure<K> {
     pub fn new(keys: impl IntoIterator<Item = K>) -> Self {
-        let mut entries: Vec<(K, bool)> = keys.into_iter().map(|key| (key, false)).collect();
-        entries.sort_unstable_by_key(|&(key, _)| key);
-        entries.dedup_by_key(|&mut (key, _)| key);
-        Self(entries)
+        Self(keys.into_iter().map(|key| (key, false)).collect())
     }
 
     /// Records a required key. None means the input inventory omitted it.
     /// A repeated reference is satisfied by the same row.
     pub fn require(&mut self, key: K) -> Option<bool> {
-        let idx = self.0.binary_search_by_key(&key, |&(k, _)| k).ok()?;
-        Some(!std::mem::replace(&mut self.0[idx].1, true))
+        Some(!std::mem::replace(self.0.get_mut(&key)?, true))
     }
 
     pub fn extra(&self) -> Option<K> {
+        // Only a refusal needs key order. Report the same first extra
+        // regardless of traversal order or the table's hash seed.
         self.0
             .iter()
-            .find_map(|&(key, reached)| (!reached).then_some(key))
+            .filter_map(|(&key, &reached)| (!reached).then_some(key))
+            .min()
     }
+}
+
+#[test]
+fn exact_closure_keeps_typed_membership_and_first_extra() {
+    let body = (0, [3_u8; 32]);
+    let annex = (1, body.1);
+    let group = (2, [1; 32]);
+    let mut closure = ExactClosure::new([group, annex, body, annex]);
+    assert_eq!(closure.require((0, group.1)), None);
+    assert_eq!(closure.require(body), Some(true));
+    assert_eq!(closure.require(body), Some(false));
+    assert_eq!(closure.extra(), Some(annex));
+    assert_eq!(closure.require(annex), Some(true));
+    assert_eq!(closure.extra(), Some(group));
+    assert_eq!(closure.require(group), Some(true));
+    assert_eq!(closure.extra(), None);
 }

@@ -172,7 +172,7 @@ impl fmt::Display for Id {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize)]
 pub struct Root(pub [u8; 32]);
 
 impl From<[u8; 32]> for Root {
