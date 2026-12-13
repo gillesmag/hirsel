@@ -27,7 +27,7 @@ mod allocator;
 mod channel;
 pub mod contain;
 mod coverage;
-mod data_decode;
+pub mod data_decode;
 mod destination;
 #[cfg(not(feature = "standalone"))]
 pub mod embed;
