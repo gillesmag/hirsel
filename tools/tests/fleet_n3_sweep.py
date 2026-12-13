@@ -194,7 +194,6 @@ def main() -> int:
         if replay.returncode or not {"corpus-prefix p0 1,2:3", "replay-tail 42"} <= set(replay.stdout.splitlines()):
             raise SystemExit(f"fleet_n3_sweep: explicit prefix replay failed: {replay}")
 
-        # 1. Positive sweep: base seeds + witness-driven prefix replay + single-draw fault sweep.
         pos_results = work / "positive.jsonl"
         pos = run_corpus_sweep(
             binary,
@@ -223,8 +222,6 @@ def main() -> int:
         if pos_groups:
             raise SystemExit(f"fleet_n3_sweep: unexpected positive failure groups: {pos_groups}")
 
-        # 2. Negative controls: deliberate V1 state-loss bug (forgetting open permit on restart)
-        # detected both by durable-state restoration and by std.model.follow, grouped cleanly.
         negatives = (
             ("forget_open_permit_on_restart", "restart:forgotten-open-permit"),
             ("model_follow_second_primary", "model_follow:action_disabled"),

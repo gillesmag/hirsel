@@ -426,7 +426,6 @@ class EmbedRealPlaceLaws(unittest.TestCase):
         grants = self._default_grants("xdg-data:app", "xdg-cache:app")
         bases = f"data={data_b}\ncache={cache_b}\n"
 
-        # 1. Commit + immediate stop -> immediate start + Welcome.target (m2)
         out = self._run_host("m2-and-m2-target", store, grants, bases)
         kv = parse_kv(out)
         self.assertEqual(kv["welcome_target"], "x86_64-unknown-linux-gnu")
@@ -436,7 +435,6 @@ class EmbedRealPlaceLaws(unittest.TestCase):
         # get(999) returns Outcome::Returned(encode(Ok(None))) = tag 0 (4B) + len 8 (4B) + Ok 0 (4B) + None 0 (4B)
         self.assertEqual(kv["get999"], "00000000080000000000000000000000")
 
-        # 2. SIGKILL crash harness on real store
         crash_store = base / "crash_store"
         crash_store.mkdir()
         out_c = self._run_host("m2-crash-and-reopen", crash_store, grants, bases)
@@ -450,8 +448,6 @@ class EmbedRealPlaceLaws(unittest.TestCase):
             f"unexpected crash_get11: {kvc['crash_get11']}",
         )
 
-        # 3. Transient ENOSPC poison -> HIRSEL_END_PLACE_FAILED -> stop -> start succeeds with key 20 intact;
-        #    then corrupt the store on disk -> start returns HIRSEL_REFUSED.
         corrupt_store = base / "corrupt_store"
         corrupt_store.mkdir()
         out_p = self._run_host("m2-transient-poison", corrupt_store, grants, bases)
@@ -497,19 +493,16 @@ class EmbedRealPlaceLaws(unittest.TestCase):
         grants = self._default_grants("xdg-data:embedapp", "xdg-cache:embedapp")
         bases_a = f"data={data_a}\ncache={cache_a}\n"
 
-        # 1. Write via real place into data_a/embedapp/state.bin and cache_a/embedapp/tmp.bin
         self._run_host("m4-dirs-write", store, grants, bases_a, extra_env=bogus_env)
         self.assertEqual((data_a / "embedapp/state.bin").read_bytes(), b"persisted-v1")
         self.assertEqual((cache_a / "embedapp/tmp.bin").read_bytes(), b"persisted-v1")
 
-        # 2. Restart with same data_a, fresh cache_b -> finds state.bin, cache_b has no tmp.bin
         bases_b = f"data={data_a}\ncache={cache_b}\n"
         out = self._run_host("m4-dirs-read", store, grants, bases_b, extra_env=bogus_env)
         kv = parse_kv(out)
         self.assertIn("7065727369737465642d7631", kv["read_data"])  # "persisted-v1"
         self.assertFalse((cache_b / "embedapp/tmp.bin").exists())
 
-        # 3. Secret:api_key=env:TEST_ENV_SECRET refused (SecretSource), relative file: refused
         bad_env_grants = self._default_grants(
             "xdg-data:embedapp", "xdg-cache:embedapp", "Secret:api_key=env:TEST_ENV_SECRET verify"
         )
@@ -558,15 +551,12 @@ class EmbedRealPlaceLaws(unittest.TestCase):
                     placed = ws_recv_binary(sock)
                     self.assertEqual(struct.unpack_from("<I", placed, 0)[0], 5)  # Placed
 
-                # Call 0: put(100, b"diff-hello")
                 ws_send_binary(sock, enc_call(now_ms, 1, 0, 0, 5000, args_put))
                 ws_put = recv_batch_outcome(sock)
 
-                # Call 1: get(100)
                 ws_send_binary(sock, enc_call(now_ms, 1, 1, 1, 5000, args_get100))
                 ws_get100 = recv_batch_outcome(sock)
 
-                # Call 2: get(999)
                 ws_send_binary(sock, enc_call(now_ms, 1, 2, 1, 5000, args_get999))
                 ws_get999 = recv_batch_outcome(sock)
 

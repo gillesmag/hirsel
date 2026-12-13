@@ -52,7 +52,6 @@ class HistoryOracleTests(unittest.TestCase):
             self.assertEqual(res['acked_loss'], 0)
             self.assertEqual(res['digest'], digest({1: 1, 2: 2, 3: 3, 4: 2, 5: 3, 6: 4}))
 
-            # Also valid if uncertain op 3 did not commit.
             dump_without_3 = '\n'.join([
                 'TX 2 1 0 0',
                 'TX 3 2 0 0',
@@ -127,7 +126,6 @@ class LogWritesTests(unittest.TestCase):
             variants = [c['variant'] for c in found]
             self.assertEqual(variants, ['barrier', 'omit-sector', 'later-sector-first'])
 
-            # Replay barrier: blocks 0, 1, 2, 3 all written.
             img = root / 'img-barrier'
             img.write_bytes(base.read_bytes())
             replay(img, log_path, parsed_sz, parsed, found[0])
@@ -137,7 +135,6 @@ class LogWritesTests(unittest.TestCase):
             self.assertEqual(data[2 * sz:3 * sz], b'C' * sz)
             self.assertEqual(data[3 * sz:4 * sz], b'D' * sz)
 
-            # Replay later-sector-first: block 3 applied, blocks 1..2 still zeroed!
             img2 = root / 'img-later'
             img2.write_bytes(base.read_bytes())
             replay(img2, log_path, parsed_sz, parsed, found[2])
@@ -197,7 +194,6 @@ class RelayTests(unittest.TestCase):
             t.start()
             client_ctx = ssl.create_default_context(cafile=cert)
             try:
-                # HTTP oneshot slowdown: 1st PUT -> 503 SlowDown, 2nd PUT -> 200 OK.
                 with running(origin.server_address[1], str(cert), str(key), 'http', 'slowdown',
                              oneshot=True, match='put') as r:
                     c = http.client.HTTPSConnection('127.0.0.1', r.server_address[1], context=client_ctx)
@@ -217,7 +213,6 @@ class RelayTests(unittest.TestCase):
                     c2.close()
                     self.assertEqual(resp2.status, 200)
 
-                # TCP passthrough corrupt: ciphertext flip causes SSLError and records hit.
                 with running(origin.server_address[1], str(cert), str(key), 'tcp', 'corrupt', oneshot=True) as r:
                     c = http.client.HTTPSConnection('127.0.0.1', r.server_address[1], context=client_ctx, timeout=2)
                     with self.assertRaises((ssl.SSLError, OSError, http.client.HTTPException)):

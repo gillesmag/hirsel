@@ -599,31 +599,26 @@ class EvidenceTest(unittest.TestCase):
             docs.mkdir(parents=True)
             build = {"hirsel_sha256": "a" * 64}
 
-            # 1. Required signed docs fails when manifest.v1 is omitted.
             with self.assertRaisesRegex(ValueError, "missing signed docs manifest"):
                 verify(prefix, build, "v0.4.6-pre", require_signed=True)
 
-            # 2. Missing index.zst fails even when manifest.v1 exists.
             manifest = docs / "manifest.v1"
             manifest.write_bytes(b'{"signed":"manifest"}')
             build["docs_manifest_sha256"] = sha(manifest)
             with self.assertRaisesRegex(ValueError, "missing docs index"):
                 verify(prefix, build, "v0.4.6-pre", require_signed=True)
 
-            # 3. Digest mismatch between hirsel-build.json and manifest.v1 fails.
             (docs / "index.zst").write_bytes(b"zstd-index")
             build_bad = dict(build, docs_manifest_sha256="0" * 64)
             with self.assertRaisesRegex(ValueError, "docs_manifest_sha256"):
                 verify(prefix, build_bad, "v0.4.6-pre", require_signed=True)
 
-            # 4. Failing cryptographic verifier blocks packing.
             bad_verifier = root / "bad-verifier"
             bad_verifier.write_text("#!/bin/sh\nexit 6\n")
             bad_verifier.chmod(0o755)
             with self.assertRaises(subprocess.CalledProcessError):
                 verify(prefix, build, "v0.4.6-pre", require_signed=True, verifier=bad_verifier)
 
-            # 5. Passing verifier receives exact verify-docs arguments and succeeds.
             seen = root / "seen-args.txt"
             ok_verifier = root / "ok-verifier"
             ok_verifier.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$@\" > {seen}\n")

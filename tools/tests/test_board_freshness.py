@@ -730,20 +730,17 @@ class PerfBoardPageTest(unittest.TestCase):
             }
             wire = json.dumps(event).encode()
 
-            # 1. Dirty submit with lock free publishes immediately.
             subprocess.run(cli + ["submit"], input=wire, check=True, stdout=subprocess.DEVNULL, timeout=10)
             self.assertTrue(page.is_file())
             self.assertIn("Nightly · 0 rows admitted", page.read_text())
             self.assertFalse(store.publication_pending(page))
             first_mtime = page.stat().st_mtime_ns
 
-            # 2. Idempotent replay sees clean state and does not touch renderer.lock or rewrite page.
             with (state / "renderer.lock").open("a") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
                 subprocess.run(cli + ["submit"], input=wire, check=True, stdout=subprocess.DEVNULL, timeout=5)
             self.assertEqual(page.stat().st_mtime_ns, first_mtime)
 
-            # 3. Dirty submit while another renderer holds renderer.lock commits and exits 0 without blocking.
             finish = {
                 "schema": "hirsel.perf/1", "kind": "finish", "event_id": "00000000-0000-4000-8000-000000000002",
                 "attempt_id": third["attempt_id"], "catalog_revision": third["catalog_revision"],

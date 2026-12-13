@@ -245,7 +245,6 @@ class Drv7PairedCostHarnessTests(unittest.TestCase):
         self.assertEqual(events[:4], [(0, "A"), (0, "B"), (1, "B"), (1, "A")])
 
     def test_paired_upper_bound_math_pass_regression_noise_and_incomplete(self):
-        # 1. Passing cold run (+0.5% tight pairs -> 95% UCB well below 2%).
         cold_pass_run = harness.run_paired_scenario(
             "cli/cold",
             "cold",
@@ -259,14 +258,12 @@ class Drv7PairedCostHarnessTests(unittest.TestCase):
         self.assertEqual(pass_report.ba_pairs, 15)
         self.assertLessEqual(pass_report.metrics["elapsed_ns"].upper_confidence_bound_95, 0.02)
 
-        # 2. Tighter project budget overrides the default (0.3% < +0.5% -> fails).
         tight_report = harness.evaluate_paired_run(
             cold_pass_run, existing_budgets={"elapsed_ns": 0.003}, resamples=500
         )
         self.assertFalse(tight_report.passed)
         self.assertAlmostEqual(tight_report.metrics["elapsed_ns"].budget_cap, 0.003)
 
-        # 3. Cold regression (+3.5% -> fails 2% cold median UCB gate).
         cold_reg_run = harness.run_paired_scenario(
             "cli/cold-reg",
             "cold",
@@ -278,7 +275,6 @@ class Drv7PairedCostHarnessTests(unittest.TestCase):
         self.assertFalse(reg_report.metrics["elapsed_ns"].passed)
         self.assertGreater(reg_report.metrics["elapsed_ns"].upper_confidence_bound_95, 0.02)
 
-        # 4. Noisy run (0% point median but high variance pushing 95% UCB > 2% -> fails).
         noisy_run = harness.run_paired_scenario(
             "cli/cold-noisy",
             "cold",
@@ -289,7 +285,6 @@ class Drv7PairedCostHarnessTests(unittest.TestCase):
         self.assertFalse(noisy_report.passed)
         self.assertGreater(noisy_report.metrics["elapsed_ns"].upper_confidence_bound_95, 0.02)
 
-        # 5. Warm run passes 100 pairs (+2% < 5% warm p95 cap).
         warm_pass_run = harness.run_paired_scenario(
             "dev/warm",
             "warm",
@@ -300,7 +295,6 @@ class Drv7PairedCostHarnessTests(unittest.TestCase):
         self.assertTrue(warm_report.passed, warm_report.reasons)
         self.assertEqual(warm_report.pair_count, 100)
 
-        # 6. Incomplete runs (<30 cold or <100 warm) are rejected outright.
         short_cold = harness.run_paired_scenario(
             "cli/short",
             "cold",

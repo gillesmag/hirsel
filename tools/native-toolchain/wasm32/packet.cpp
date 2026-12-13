@@ -28,8 +28,6 @@ extern "C" void hirsel_core_sha256_blocks(uint32_t *state, const uint8_t *data, 
 
 namespace {
 
-// ---- Memory hygiene --------------------------------------------------------
-
 void wipe(void *p, size_t n) {
     volatile uint8_t *v = static_cast<volatile uint8_t *>(p);
     while (n--) *v++ = 0;
@@ -64,8 +62,6 @@ void store_be64(uint8_t *p, uint64_t v) {
     store_be32(p, (uint32_t)(v >> 32));
     store_be32(p + 4, (uint32_t)v);
 }
-
-// ---- SHA-256, HMAC-SHA256 and TLS 1.3 HKDF-Expand-Label --------------------
 
 struct Sha256 {
     uint32_t h[8];
@@ -150,8 +146,7 @@ void expand_label(const uint8_t secret[32], const char *label, uint8_t label_len
     wipe(block, sizeof(block));
 }
 
-// ---- AES-128 (ring aes_nohw.c, 32-bit words, batches of two blocks) --------
-
+// AES-128 from ring aes_nohw.c (32-bit words, batches of two blocks).
 typedef uint32_t aes_word_t;
 constexpr size_t BATCH_SIZE = 2;
 constexpr size_t BLOCK_WORDS = 4;
@@ -552,8 +547,7 @@ void keystream(const AesSchedule *key, const uint8_t nonce[12], uint32_t ctr, si
     from_batch(out, blocks, &batch);
 }
 
-// ---- GHASH (ring gcm/fallback.rs, 32-bit multiply) -------------------------
-
+// GHASH from ring gcm/fallback.rs (32-bit multiply).
 struct U128 {
     uint64_t hi, lo;
 };
@@ -680,8 +674,6 @@ struct Ghash {
     }
 };
 
-// ---- Packet key state ------------------------------------------------------
-
 constexpr size_t KEY_LEN = 16;
 constexpr size_t IV_LEN = 12;
 constexpr size_t TAG_LEN = 16;
@@ -749,8 +741,6 @@ struct PacketKey {
     }
 };
 
-// ---- Resource tables -------------------------------------------------------
-//
 // A handle is (issue << 32) | (slot + 1). Issue numbers come from one counter
 // shared by all three tables, so a handle names exactly one live resource.
 // Release and reset zero slots. The issue counter lasts for the instance.
@@ -813,8 +803,6 @@ size_t available_slot(Slot (&table)[N]) {
         if (table[i].issue == 0) return i;
     return N;
 }
-
-// ---- Outcomes --------------------------------------------------------------
 
 // Schedule refusals as hirsel-rt-host media::schedule::refusal, plus Denied.
 constexpr uint64_t DENIED = 1;

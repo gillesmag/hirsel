@@ -20,8 +20,8 @@ from receipt import build_record, fixture_identity, make_receipt, runtime_case
 
 class InstructionGuard(unittest.TestCase):
     def test_mandelbrot_injection_and_incomplete_pairs(self):
-        # profilesmash-1288 used a checked LangArena row with a 710,000-iteration
-        # loop before exec. The counter values below are the measured replay.
+        # Checked LangArena row with a 710,000-iteration loop before exec; the
+        # counter values below are the measured replay.
         baseline = make_receipt(["arena/CLBG::Mandelbrot"])
         stdout = "CLBG::Mandelbrot checksum=683987290 expected=683987290 status=OK\n"
         baseline["rows"] = [{

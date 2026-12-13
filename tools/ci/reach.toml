@@ -2,9 +2,8 @@
 #
 # Every target in the full-tests universe must be run whole by a hosted workflow step that fires on
 # landed code (schedule, or push to main). This file lists what does not, and why. Each entry names
-# its owner and the G-68 slice that removes it (VALIDATED-B-CI-PROOFS-ECOSYSTEM.md section 5); the
-# landing lane of that slice deletes the entry. An entry that no longer matches anything fails the
-# census, so this file only shrinks as lanes wire targets in.
+# its owner and why it is excluded; delete the entry once the target is wired in. An entry that no
+# longer matches anything fails the census, so this file only shrinks as targets are wired in.
 #
 # Tier N (linux-full.yml, nightly) runs every universe leaf in 16 `full-tests --shard` jobs at one SHA,
 # so a target escapes only when the universe query drops it or when that matrix stops running.

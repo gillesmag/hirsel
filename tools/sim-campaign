@@ -971,7 +971,6 @@ def corpus_sweep(args):
         print(json.dumps(row), file=results, flush=True)
 
     with args.results.open("x") as results, ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        # Phase 1: base seeds — retain every passing prefix that hits a new witness.
         base_seeds = list(range(args.first_seed, args.first_seed + args.base_seeds))
         base_rows = list(pool.map(
             lambda seed: run_one(seed, base_env, {"phase": "base"}),
@@ -999,7 +998,6 @@ def corpus_sweep(args):
                     "new_witnesses": new_labels,
                 })
 
-        # Phase 2: witness-driven prefix replay with varied tail seeds.
         prefix_jobs = []
         for entry in corpus:
             for tail_index in range(1, args.tail_seeds + 1):
@@ -1015,7 +1013,6 @@ def corpus_sweep(args):
         for row in prefix_rows:
             record_row(results, row)
 
-        # Phase 3: systematic single-draw fault-point sweep across corpus prefixes.
         points = args.fault_points if args.fault_points > 0 else discovered_points
         sweep_entries = []
         seen_proto = set()
@@ -1042,7 +1039,6 @@ def corpus_sweep(args):
         for row in sweep_rows:
             record_row(results, row)
 
-        # Phase 4: required-witness denominator gate.
         for label in args.required_witness or ():
             count = witness_totals.get(label)
             if not count:

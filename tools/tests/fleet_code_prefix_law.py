@@ -478,7 +478,6 @@ def law_8c_code_prefix_record(hirsel, work):
             assert outcome["result"]["class"] == "store", outcome
             assert "is not at the code prefix" in outcome["result"]["detail"], outcome
 
-        # 1. Packed deploy: v1 denied -> CodeMissing, no recipe, unrecorded; lifted -> recorded + walk.
         app_spec = work / "manifest-cp-app"
         app_binding = deploy_fixture(app_spec, "cp_app", app_addr)
         objects.deny_code_put = True
@@ -504,7 +503,6 @@ def law_8c_code_prefix_record(hirsel, work):
                            lambda: (s := status_group("cp_app"))["health"] == "Serving" and s)
         assert before_app["activation"] == "1" and before_app["store_id"] is not None, before_app
 
-        # Packed upgrade v2 over v1: denied -> CodeMissing, status unchanged, no v2 recipe; lifted -> walk.
         objects.deny_code_put = True
         denied_v2 = _submit_op(hirsel, pin, env, [str(hirsel), "deploy", "--recipe", recipe_v2,
                                "--code-store", str(code_v2), "--context", str(pin), *app_binding,
@@ -523,7 +521,6 @@ def law_8c_code_prefix_record(hirsel, work):
         verify_code_closure(objects.objects, code_v2, recipe_v2)
         assert not objects.denied, objects.denied
 
-        # 2. Source deploy (--source): denied -> CodeMissing, no recipe, unrecorded; lifted -> recorded + walk.
         src_cmd = [str(hirsel), "deploy", "--source", str(pkg_src),
                    "--context", str(pin), "--set", "deploy.trusted=true",
                    "--set", f"deploy.listen={src_addr}", "--wait", "--json"]
@@ -540,7 +537,6 @@ def law_8c_code_prefix_record(hirsel, work):
         verify_code_closure(objects.objects, code_src, recipe_src)
         assert not objects.denied, objects.denied
 
-        # 3. Hub and pinned class: denied -> CodeMissing, no recipes; lifted -> walk both.
         stack_manifest = work / "cp-stack.hcfg"
         stack_manifest.write_text(f"""pkg_v1.Stack(
     members: [

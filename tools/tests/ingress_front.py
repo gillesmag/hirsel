@@ -586,7 +586,7 @@ def platform_ingress_rows_ready_h3_reply_budget(front, h3_client, downloads, sta
 
     until('the registered web generation did not attach to ingress',
           lambda: front_attached(wake_log, 'web', generation))
-    # Hirsel gap: the composed TLS HTTP/1 Front returned 408 on the Ready request.
+    # The composed TLS HTTP/1 Front returned 408 on the Ready request.
     # Use the TLS HTTP/2 Front for the one measured TCP exchange.
     tls_reply, pin = tls_status(front, name)
 
@@ -778,13 +778,10 @@ def edge_feed_follows_catalog(hirsel, host_bin, work, h3_client, downloads, *, f
             time.sleep(0.05)
         assert new_ingress is not None, 'launcher did not restart the ingress'
 
-        # While the catalog host is STILL stopped:
-        # 1. Removed route web2.test is still declined.
         c = s_client(0, '-servername', 'web2.test', front=front)
         out, _ = c.communicate(b'ping\n', 10)
         assert b'unrecognized name' in out, out[-300:]
 
-        # 2. Kept stream.test completes TLS and connects in the kernel to stream_port!
         c_stream = s_client(0, '-servername', 'stream.test', front=front)
         try:
             deadline = time.monotonic() + 10
@@ -799,12 +796,10 @@ def edge_feed_follows_catalog(hirsel, host_bin, work, h3_client, downloads, *, f
             c_stream.stdin.close()
             c_stream.wait(5)
 
-        # 3. Kept web.test completes TLS (proving web.test is still in the restarted table).
         c_web = s_client(0, '-servername', 'web.test', front=front)
         out, _ = c_web.communicate(b'', 10)
         assert b'unrecognized name' not in out and b'Cipher is ' in out, out[-400:]
 
-        # Resume the catalog host -> web restarts/reattaches and serves HTTP 200 over web.test again.
         os.kill(catalog_pid, signal.SIGCONT)
         catalog_stopped = False
         def reattached():

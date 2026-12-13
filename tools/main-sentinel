@@ -74,8 +74,7 @@ TARGET = "//:hirsel-toolchain"
 CHECK_WORKERS = ("aggregate",)
 WORKERS = (*CHECK_WORKERS, "tests")
 # A chunk's wall is about its leaves' summed wall over TEST_JOBS (a cycle holds about 95k
-# leaf-seconds, SENTINEL-LEVERS-5372), and every chunk must stay far under the daemon's 3-hour
-# idle timeout. The runner (a 32-thread Kiln box whose executor slice is capped at 28 CPUs) gives
+# leaf-seconds), and every chunk must stay far under the daemon's 3-hour idle timeout. The runner
 # the leaves, about 0.55 CPU each, a 16-CPU quota at low weight, so its executor keeps priority.
 TEST_CHUNKS = 4
 # The full-tests universe a cycle runs, recorded in its state, and the full-tests flags that select it.

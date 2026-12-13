@@ -269,7 +269,7 @@ fn build_intakes(cfg: front_v1.Config, names: List[String]) -> List[Intake] {
     take intakes
 }
 
-// Hirsel gap: the checked native compiler reports a double-drop in a map loop
+// The checked native compiler reports a double-drop in a map loop
 // when this record's authority match is evaluated inside list.push.
 fn build_intake(names: List[String], id: String, intake: front_v1.Intake) -> Intake {
     let host: Option[String] = match intake.authority {

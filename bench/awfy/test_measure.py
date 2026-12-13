@@ -249,7 +249,7 @@ class FairReceipts(unittest.TestCase):
         with patch.object(sys, "path", [str(build.ROOT / "bench/units"), *sys.path]):
             from bench.units import fair
 
-        # The archived quiet-1720-checkbox export contains one measured row.
+        # The archived fixture export contains one measured row.
         # Replay it through the current writer at full coverage without running anything.
         archive = receipt.read(self.fixtures / "fair.json")
         commit = archive["commit"]

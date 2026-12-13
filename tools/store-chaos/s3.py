@@ -212,7 +212,6 @@ def bucket_minio(args, origin, bucket, prefix):
     with tempfile.TemporaryDirectory(prefix='bucket-chaos-') as td:
         tmp = Path(td)
 
-        # 1. Clean product Bucket Store round trip through HTTPS relay.
         sub = prefix + 'b-clean/'
         with running(args.port, args.cert, args.key, 'http', '', oneshot=False, ca=ca) as relay:
             ep = f'https://localhost:{relay.server_address[1]}'
@@ -229,7 +228,6 @@ def bucket_minio(args, origin, bucket, prefix):
             require(relay.observed.wait(2), 'zero native HTTP hits on bucket-clean')
             emit('bucket-clean', 'pass', scheduled='clean', native=relay.outcome, **oracle)
 
-        # 2. Pre-forward 503 SlowDown (one-shot on PUT): Store retries and completes cleanly.
         sub = prefix + 'b-slowdown/'
         h = bucket_init(fixture, clean_ep, 'us-east-1', bucket, sub, access_id, ca, tmp, 'slowdown')
         with running(args.port, args.cert, args.key, 'http', '', oneshot=True, match='put', ca=ca) as relay:
@@ -245,7 +243,6 @@ def bucket_minio(args, origin, bucket, prefix):
             oracle = h.verify(bucket_dump(fixture, clean_ep, 'us-east-1', bucket, sub, access_id, ca))
             emit('bucket-slowdown', 'pass', scheduled='slowdown', native=relay.outcome, **oracle)
 
-        # 3. Post-origin-CAS dropped reply (Q5): origin commits head CAS, relay drops 200 reply.
         sub = prefix + 'b-drop-cas/'
         h = bucket_init(fixture, clean_ep, 'us-east-1', bucket, sub, access_id, ca, tmp, 'drop-cas')
         with running(args.port, args.cert, args.key, 'http', '', oneshot=True, match='cas', ca=ca) as relay:
@@ -266,7 +263,6 @@ def bucket_minio(args, origin, bucket, prefix):
         require(oracle['recovered'] == 2, f'Q5 committed op missing after recovery: {oracle}')
         emit('bucket-drop-cas', 'pass', scheduled='drop-cas', native=relay.outcome, q5_recovered=True, **oracle)
 
-        # 4. Competing claim / real 412: Writer B adopts epoch, Writer A hits real 412 and is fenced.
         sub = prefix + 'b-claim-412/'
         h = bucket_init(fixture, clean_ep, 'us-east-1', bucket, sub, access_id, ca, tmp, 'claim')
         with running(args.port, args.cert, args.key, 'http', '', oneshot=True, match='cas', ca=ca) as relay:
@@ -290,7 +286,6 @@ def bucket_minio(args, origin, bucket, prefix):
         require(oracle['acked'] == 2 and oracle['recovered'] == 2, f'fenced op leaked: {oracle}')
         emit('bucket-claim-412', 'pass', scheduled='claim', native=relay.outcome, **oracle)
 
-        # 5. Truncated & slowloris GET on Bucket Store reopen/dump (with checkpointed pack + entry).
         sub = prefix + 'b-read/'
         h = bucket_init(fixture, clean_ep, 'us-east-1', bucket, sub, access_id, ca, tmp, 'read')
         w = open_bucket_writer(fixture, clean_ep, 'us-east-1', bucket, sub, access_id, ca)
@@ -317,7 +312,6 @@ def bucket_minio(args, origin, bucket, prefix):
                 emit('bucket-' + fault, 'pass', scheduled=fault, recovered_on=recovered_on,
                      native=relay.outcome, **oracle)
 
-        # 6. Product hirsel.ai/s3 multipart completion faults (HTTP-200 <Error>, 409, 404 NoSuchUpload).
         for fault, want_status, want_code in (
             ('multipart-error', 200, 'InternalError'),
             ('conflict', 409, 'ConditionalRequestConflict'),
@@ -334,7 +328,6 @@ def bucket_minio(args, origin, bucket, prefix):
                         f'missing native witness on bucket-{fault}: {relay.outcome}')
                 emit('bucket-' + fault, 'pass', scheduled=fault, native=relay.outcome, client='MP_COMPLETE_ERR')
 
-        # 7. Product Bucket Store over TCP-passthrough TLS relay (corrupt, handshake-stall, rst, fin, half-close).
         for fault in ('corrupt', 'handshake-stall', 'rst', 'fin', 'half-close'):
             with running(args.port, args.cert, args.key, 'tcp', fault, oneshot=True, ca=ca) as relay:
                 ep = f'https://localhost:{relay.server_address[1]}'

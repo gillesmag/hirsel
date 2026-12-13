@@ -150,7 +150,6 @@ def generate_mutants(source: str, *, functions: tuple[str, ...] = ()) -> list[Mu
         active = not wanted or (in_fn in wanted)
 
         if active and code.strip() and not _SKIP_LINE_RE.match(line):
-            # 3. State-reset deletion
             reset = _RESET_RE.match(line)
             if reset:
                 mutants.append(
@@ -165,7 +164,6 @@ def generate_mutants(source: str, *, functions: tuple[str, ...] = ()) -> list[Mu
                 )
 
             for s, e in spans:
-                # 1. Comparison boundaries
                 i = s
                 while i < e:
                     matched_op = None
@@ -188,7 +186,6 @@ def generate_mutants(source: str, *, functions: tuple[str, ...] = ()) -> list[Mu
                         )
                         i += len(op)
                         continue
-                    # 4. Boolean combinators
                     if line.startswith("&&", i) and i + 2 <= e:
                         mutants.append(
                             Mutant(
@@ -217,7 +214,6 @@ def generate_mutants(source: str, *, functions: tuple[str, ...] = ()) -> list[Mu
                         continue
                     i += 1
 
-                # 2. Threshold off-by-one literals
                 seg = line[s:e]
                 for pattern, repl, desc in _THRESHOLD_PATTERNS:
                     for m in pattern.finditer(seg):
