@@ -235,7 +235,9 @@ pub fn open_lookup[Event: inert + shareable + send](
             tiered: take tiered,
         ))
     }
-    if tx_tiered_descriptor(tx, id)? {
+    // Without a checkpoint, Memory writes are staged only in the draft view,
+    // so the walk resolves its primaries through that view.
+    if option.is_some(tx_roots(tx).collections.checkpoint) && tx_tiered_descriptor(tx, id)? {
         let tree = pages.share_page_tree(tx_roots(tx).collections)
         return Ok(IndexRange(
             tree: take tree,

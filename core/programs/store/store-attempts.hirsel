@@ -380,8 +380,15 @@ fn call_pin_root(db: Db, i: u64) -> pager.TieredPinRoot {
     )
 }
 
+// A call charges the writer partition; a plan without one leaves only a
+// checkpoint seek, which takes a reader's reservation.
 fn call_pin_partition(db: Db) -> u64 {
-    order.max(pager.pin_partition(db.pager), pager.reader_pins(db.pager))
+    let writer = pager.pin_partition(db.pager)
+    if writer > 0 {
+        writer
+    } else {
+        pager.reader_pins(db.pager)
+    }
 }
 
 fn call_captures_real_tiered(db: Db, i: u64) -> bool {
