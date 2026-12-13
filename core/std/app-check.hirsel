@@ -74,13 +74,8 @@ fn sdk_output(k: Kind) -> bool {
 }
 
 fn conflict(a: Fact, b: Fact) -> bool {
-    if a.kind == Publish && b.kind == Publish {
-        return a.slot == b.slot
-            && (
-                a.protocol != b.protocol
-                    || a.value == b.value
-                    || http.edge_route_shadows(a.value, a.required, b.value, b.required)
-            )
+    if a.kind == Publish || b.kind == Publish {
+        return false
     }
     if sdk_output(a.kind) && sdk_output(b.kind) {
         let mut left = string.from(a.value)
@@ -188,6 +183,174 @@ fn add(mut out: Projection, index: u64, decision: Decision) {
     list.push(mut out.choices, Choice(index, decision))
 }
 
+fn lower_host(host: String) -> String {
+    let mut out = string.from(host)
+    string.make_ascii_lower(mut out)
+    take out
+}
+
+fn claim_name(host: String) -> edge_claim.EdgeClaimName {
+    let challenge = if string.starts_with(host, "*.") {
+        edge_claim.Dns01
+    } else {
+        edge_claim.TlsAlpn01
+    }
+    edge_claim.EdgeClaimName(name: string.from(host), challenge)
+}
+
+fn claim_path_of(r: Fact) -> edge_claim.EdgeClaimPath {
+    let prefix = if r.value == "/" {
+        None
+    } else {
+        Some(string.from(r.value))
+    }
+    edge_claim.EdgeClaimPath(prefix: take prefix, private: r.required)
+}
+
+fn host_row(rows: List[Fact], host: String, owner: String, path: String, exclude: u64) -> u64 {
+    let n = list.len(rows)
+    for i in 0 .. n {
+        if i == exclude {
+            continue
+        }
+        let r = view rows[i]
+        if r.kind != Publish || lower_host(r.slot) != host {
+            continue
+        }
+        if !string.is_empty(owner) && r.key != owner {
+            continue
+        }
+        if !string.is_empty(path) && r.value != path {
+            continue
+        }
+        return i
+    }
+    n
+}
+
+fn check_edge_claims(rows: List[Fact], mut out: Projection) -> Option[List[edge_claim.EdgeSite]] {
+    let n = list.len(rows)
+    let mut claims = edge_claim.edge_route_claims()
+    let mut sites: List[edge_claim.EdgeSite] = list.new()
+    let mut site_index: Map[String, u64] = map.new()
+    for i in 0 .. n {
+        let r = view rows[i]
+        if r.kind != Publish {
+            continue
+        }
+        if r.protocol == Http {
+            let host = lower_host(r.slot)
+            let route = edge_claim.EdgeSiteRoute(
+                destination: string.from(r.key),
+                path: claim_path_of(r),
+            )
+            if let Some(idx) = map.get(site_index, host) {
+                list.push(mut sites[idx].routes, take route)
+            } else {
+                let idx = list.len(sites)
+                map.insert(mut site_index, take host, idx)
+                list.push(
+                    mut sites,
+                    edge_claim.EdgeSite(names: [claim_name(r.slot)], routes: [take route]),
+                )
+            }
+        } else if r.protocol != Turn {
+            refuse(mut out, "invalid route", i, n)
+            return None
+        }
+    }
+    for site in sites {
+        if let Error(take e) = edge_claim.claim_site(mut claims, site) {
+            let host = lower_host(site.names[0u64].name)
+            match take e {
+                edge_claim.EdgeSiteRefused(dest, take cause) => {
+                    let first = host_row(rows, host, dest, "", n)
+                    match take cause {
+                        edge_claim.EdgeNameTaken(_) => {
+                            let second = host_row(rows, host, "", "", first)
+                            refuse(mut out, "conflicting destination", first, second)
+                        },
+                        edge_claim.EdgeInvalidPolicy => {
+                            let mut invalid_prefix = false
+                            for route in site.routes {
+                                if route.destination == dest
+                                    && !edge_claim.prefix_valid(route.path.prefix) {
+                                    invalid_prefix = true
+                                }
+                            }
+                            if invalid_prefix {
+                                refuse(mut out, "invalid route", first, n)
+                            } else {
+                                let second = host_row(rows, host, dest, "", first)
+                                refuse(mut out, "conflicting destination", first, second)
+                            }
+                        },
+                        _ => refuse(mut out, "invalid route", first, n),
+                    }
+                },
+                _ => refuse(mut out, "invalid route", n, n),
+            }
+            return None
+        }
+    }
+    for i in 0 .. n {
+        let r = view rows[i]
+        if r.kind != Publish || r.protocol != Turn {
+            continue
+        }
+        let Some(lifetime): Option[u32] = int.try_narrow(r.amount) else {
+            refuse(mut out, "invalid route", i, n)
+            return None
+        }
+        if let Error(_) = edge_claim.check_turn_listener("127.0.0.1:0", lifetime) {
+            refuse(mut out, "invalid route", i, n)
+            return None
+        }
+        if let Error(take cause) = edge_claim.claim_whole(mut claims, [claim_name(r.slot)]) {
+            match take cause {
+                edge_claim.EdgeNameTaken(_) => {
+                    let second = host_row(rows, lower_host(r.slot), "", "", i)
+                    refuse(mut out, "conflicting destination", i, second)
+                },
+                _ => refuse(mut out, "invalid route", i, n),
+            }
+            return None
+        }
+    }
+    Some(take sites)
+}
+
+fn check_site_selections(
+    rows: List[Fact],
+    sites: List[edge_claim.EdgeSite],
+    selected: List[String],
+    mut out: Projection,
+) -> bool {
+    let n = list.len(rows)
+    for site in sites {
+        let destinations = edge_claim.site_destinations(site)
+        let mut site_selected: List[String] = list.new()
+        for destination in destinations {
+            if list.contains(selected, destination) {
+                list.push(mut site_selected, string.from(destination))
+            }
+        }
+        if let Error(take e) = edge_claim.select_site(site, site_selected) {
+            let host = lower_host(site.names[0u64].name)
+            match take e {
+                edge_claim.EdgeSiteWidens(path, server) => {
+                    let first = host_row(rows, host, server, "", n)
+                    let second = host_row(rows, host, "", path, first)
+                    refuse(mut out, "partial site selection widens fallback", first, second)
+                },
+                _ => refuse(mut out, "partial site selection", n, n),
+            }
+            return false
+        }
+    }
+    true
+}
+
 pub fn project(a: App, s: Selection) -> Projection {
     let rows = view a.rows
     let n = list.len(rows)
@@ -287,14 +450,6 @@ pub fn project(a: App, s: Selection) -> Projection {
             refuse(mut out, "host required", i, owner)
             return take out
         }
-        if r.kind == Publish
-            && (
-                r.protocol == Turn && (r.amount == 0 || r.amount > 4294967295)
-                    || !http.valid_claim(r.slot, r.value)
-            ) {
-            refuse(mut out, "invalid route", i, n)
-            return take out
-        }
         for j in 0 .. i {
             let prior = view rows[j]
             if conflict(r, prior) {
@@ -341,6 +496,9 @@ pub fn project(a: App, s: Selection) -> Projection {
                 return take out
             }
         }
+    }
+    let Some(sites) = check_edge_claims(rows, mut out) else {
+        return take out
     }
     let cycle = blocked(rows)
     if cycle != n {
@@ -452,6 +610,9 @@ pub fn project(a: App, s: Selection) -> Projection {
             }
         }
     }
+    if (cmd == Dev || cmd == Deploy) && !check_site_selections(rows, sites, selected, mut out) {
+        return take out
+    }
     for i in 0 .. n {
         let r = view rows[i]
         if r.kind == ProtocolSdk || r.kind == TemplateSdk {
@@ -462,17 +623,6 @@ pub fn project(a: App, s: Selection) -> Projection {
         }
         if !list.contains(selected, r.key) {
             continue
-        }
-        if r.kind == Publish && (cmd == Dev || cmd == Deploy) {
-            for j in 0 .. n {
-                let other = view rows[j]
-                if other.kind == Publish
-                    && other.slot == r.slot
-                    && !list.contains(selected, other.key) {
-                    refuse(mut out, "partial site selection", i, j)
-                    return take out
-                }
-            }
         }
         if member(r.kind) || file_slot(r.kind) {
             add(mut out, i, Ship)

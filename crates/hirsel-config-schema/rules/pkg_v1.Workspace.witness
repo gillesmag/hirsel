@@ -1,9 +1,9 @@
 hirsel.builtin.rules.v1
-source 64e6da406e695b2bd6136c46eb2c337a1debfc91307d72066ba722fe21a8048c
-witness 40835
-23352
-[1,"pkg_v1",[{"module":"pkg_v1","name":"Workspace","body":{"Record":[{"name":"toolchain","shape":{"Option":{"Named":1}},"default":null},{"name":"dev","shape":{"Option":{"Map":{"Named":2}}},"default":null},{"name":"dev_edges","shape":{"Option":{"Map":{"Map":{"Scalar":"String"}}}},"default":null},{"name":"members","shape":{"List":{"Scalar":"String"}},"default":null},{"name":"charge","shape":{"Option":{"Named":5}},"default":null},{"name":"dependencies","shape":{"Option":{"Map":{"Named":6}}},"default":null},{"name":"root_package","shape":{"Option":{"Named":9}},"default":null},{"name":"selections","shape":{"Option":{"Map":{"Named":47}}},"default":null}]}},{"module":"pkg_v1","name":"ToolchainPin","body":{"Record":[{"name":"request","shape":{"Scalar":"String"},"default":null},{"name":"release","shape":{"Scalar":"String"},"default":null},{"name":"record_sha256","shape":{"Scalar":"String"},"default":null}]}},{"module":"pkg_v1","name":"DevPlace","body":{"Record":[{"name":"workdir","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"sdk","shape":{"Option":{"List":{"Named":3}}},"default":null},{"name":"arguments","shape":{"Option":{"List":{"Named":4}}},"default":null}]}},{"module":"pkg_v1","name":"DevSdk","body":{"Sum":[{"name":"Ts","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Swift","fields":{"Positional":[{"Scalar":"String"}]}}]}},{"module":"pkg_v1","name":"DevArgument","body":{"Sum":[{"name":"Literal","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Peer","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Origin","fields":{"Positional":[{"Scalar":"String"}]}}]}},{"module":"pkg_v1","name":"Charge","body":{"Sum":[{"name":"ChargeV1","fields":{"Positional":[]}},{"name":"WorkspaceCharge","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"Dependency","body":{"Sum":[{"name":"Toolchain","fields":{"Labelled":[{"name":"package","shape":{"Scalar":"String"},"default":null},{"name":"major","shape":{"Scalar":"U32"},"default":null},{"name":"authority","shape":{"List":{"Named":7}},"default":null}]}},{"name":"Path","fields":{"Labelled":[{"name":"package","shape":{"Scalar":"String"},"default":null},{"name":"major","shape":{"Scalar":"U32"},"default":null},{"name":"path","shape":{"Scalar":"String"},"default":null},{"name":"authority","shape":{"List":{"Named":7}},"default":null}]}},{"name":"Published","fields":{"Labelled":[{"name":"package","shape":{"Scalar":"String"},"default":null},{"name":"major","shape":{"Scalar":"U32"},"default":null},{"name":"root","shape":{"Scalar":"String"},"default":null},{"name":"locator","shape":{"Named":8},"default":null},{"name":"authority","shape":{"List":{"Named":7}},"default":null}]}},{"name":"Inherit","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"Capability","body":{"Sum":[{"name":"Args","fields":{"Positional":[]}},{"name":"Compiler","fields":{"Positional":[]}},{"name":"Clock","fields":{"Positional":[]}},{"name":"Random","fields":{"Positional":[]}},{"name":"Tasks","fields":{"Positional":[]}},{"name":"Stdin","fields":{"Positional":[]}},{"name":"Stdout","fields":{"Positional":[]}},{"name":"Stderr","fields":{"Positional":[]}},{"name":"Dir","fields":{"Positional":[]}},{"name":"Net","fields":{"Positional":[]}},{"name":"Exec","fields":{"Positional":[]}},{"name":"Foreign","fields":{"Positional":[]}},{"name":"Secret","fields":{"Positional":[]}},{"name":"Cred","fields":{"Positional":[]}},{"name":"Env","fields":{"Positional":[]}},{"name":"Process","fields":{"Positional":[]}},{"name":"Loader","fields":{"Positional":[]}},{"name":"Places","fields":{"Positional":[]}},{"name":"Seed","fields":{"Positional":[]}},{"name":"Telemetry","fields":{"Positional":[]}},{"name":"Hub","fields":{"Positional":[]}},{"name":"ChildCall","fields":{"Positional":[]}},{"name":"Cores","fields":{"Positional":[]}},{"name":"Handover","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"Locator","body":{"Sum":[{"name":"Store","fields":{"Positional":[]}},{"name":"Archive","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Url","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Git","fields":{"Labelled":[{"name":"url","shape":{"Scalar":"String"},"default":null},{"name":"rev","shape":{"Scalar":"String"},"default":null},{"name":"reference","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"dir","shape":{"Option":{"Scalar":"String"}},"default":null}]}},{"name":"Registry","fields":{"Positional":[{"Scalar":"String"}]}}]}},{"module":"pkg_v1","name":"Package","body":{"Record":[{"name":"toolchain","shape":{"Option":{"Named":1}},"default":null},{"name":"name","shape":{"Scalar":"String"},"default":null},{"name":"version","shape":{"Scalar":"String"},"default":null},{"name":"min_hirsel","shape":{"Scalar":"String"},"default":""},{"name":"description","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"topics","shape":{"Option":{"List":{"Scalar":"String"}}},"default":null},{"name":"stated_loops","shape":{"Option":{"Scalar":"Bool"}},"default":null},{"name":"comptime","shape":{"Option":{"Named":10}},"default":null},{"name":"charge","shape":{"Named":5},"default":null},{"name":"sources","shape":{"Map":{"Scalar":"String"}},"default":null},{"name":"assets","shape":{"Option":{"List":{"Scalar":"String"}}},"default":null},{"name":"dependencies","shape":{"Map":{"Named":6}},"default":null},{"name":"program","shape":{"Option":{"Named":11}},"default":null},{"name":"deploy","shape":{"Option":{"Named":18}},"default":null},{"name":"compute_exports","shape":{"Option":{"List":{"Scalar":"String"}}},"default":null},{"name":"compute_state","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"compute","shape":{"Option":{"Named":35}},"default":null},{"name":"guest_archives","shape":{"Option":{"Map":{"Scalar":"String"}}},"default":null},{"name":"build","shape":{"Option":{"Named":36}},"default":null},{"name":"place","shape":{"Option":{"Named":37}},"default":null},{"name":"tests","shape":{"Option":{"Named":38}},"default":null},{"name":"foreign","shape":{"Option":{"Map":{"Named":44}}},"default":null},{"name":"selections","shape":{"Option":{"Map":{"Named":47}}},"default":null},{"name":"schemas","shape":{"Option":{"Map":{"Scalar":"String"}}},"default":null}]},"validate":"check_package"},{"module":"pkg_v1","name":"Comptime","body":{"Record":[{"name":"steps","shape":{"Scalar":"U64"},"default":"16777216"},{"name":"bytes","shape":{"Scalar":"U64"},"default":"67108864"},{"name":"activations","shape":{"Scalar":"U32"},"default":4096},{"name":"package_steps","shape":{"Scalar":"U64"},"default":"33554432"}]}},{"module":"pkg_v1","name":"Program","body":{"Record":[{"name":"sizing","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"module","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"function","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"grants","shape":{"Option":{"List":{"Named":12}}},"default":null},{"name":"exports","shape":{"Option":{"Map":{"Named":16}}},"default":null}]}},{"module":"pkg_v1","name":"Grant","body":{"Sum":[{"name":"Dir","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"ScopedDir","fields":{"Labelled":[{"name":"kind","shape":{"Named":13},"default":null},{"name":"app","shape":{"Scalar":"String"},"default":null}]}},{"name":"Compiler","fields":{"Positional":[]}},{"name":"Clock","fields":{"Positional":[]}},{"name":"Random","fields":{"Positional":[]}},{"name":"Tasks","fields":{"Positional":[]}},{"name":"Stdin","fields":{"Positional":[]}},{"name":"Stdout","fields":{"Positional":[]}},{"name":"Stderr","fields":{"Positional":[]}},{"name":"Process","fields":{"Positional":[]}},{"name":"Net","fields":{"Positional":[{"Named":14}]}},{"name":"Env","fields":{"Positional":[{"List":{"Scalar":"String"}}]}},{"name":"Secret","fields":{"Labelled":[{"name":"parameter","shape":{"Scalar":"String"},"default":null},{"name":"source","shape":{"Named":15},"default":null},{"name":"policy","shape":{"Scalar":"String"},"default":null}]}},{"name":"Cred","fields":{"Labelled":[{"name":"parameter","shape":{"Scalar":"String"},"default":null},{"name":"source","shape":{"Scalar":"String"},"default":null},{"name":"policy","shape":{"Scalar":"String"},"default":null}]}},{"name":"Foreign","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Exec","fields":{"Labelled":[{"name":"policy","shape":{"Scalar":"String"},"default":null},{"name":"profiles","shape":{"List":{"Scalar":"String"}},"default":null}]}},{"name":"Loader","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"ReadOnlyDir","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Telemetry","fields":{"Positional":[]}},{"name":"Places","fields":{"Labelled":[{"name":"parameter","shape":{"Scalar":"String"},"default":null},{"name":"class","shape":{"Scalar":"String"},"default":null}]}},{"name":"Hub","fields":{"Labelled":[{"name":"parameter","shape":{"Scalar":"String"},"default":null},{"name":"entry","shape":{"Scalar":"String"},"default":null}]}},{"name":"ChildCall","fields":{"Labelled":[{"name":"parameter","shape":{"Scalar":"String"},"default":null},{"name":"class","shape":{"Scalar":"String"},"default":null},{"name":"entry","shape":{"Scalar":"String"},"default":null}]}},{"name":"Cores","fields":{"Positional":[{"Scalar":"U32"}]}},{"name":"Handover","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"DirectoryKind","body":{"Sum":[{"name":"ConfigDir","fields":{"Positional":[]}},{"name":"CacheDir","fields":{"Positional":[]}},{"name":"DataDir","fields":{"Positional":[]}},{"name":"StateDir","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"NetRule","body":{"Sum":[{"name":"Listen","fields":{"Labelled":[{"name":"cidr","shape":{"Scalar":"String"},"default":null},{"name":"first_port","shape":{"Scalar":"U16"},"default":null},{"name":"last_port","shape":{"Scalar":"U16"},"default":null}]}},{"name":"Connect","fields":{"Labelled":[{"name":"cidr","shape":{"Scalar":"String"},"default":null},{"name":"first_port","shape":{"Scalar":"U16"},"default":null},{"name":"last_port","shape":{"Scalar":"U16"},"default":null},{"name":"public_only","shape":{"Option":{"Scalar":"Bool"}},"default":null}]}},{"name":"UdpBind","fields":{"Labelled":[{"name":"cidr","shape":{"Scalar":"String"},"default":null},{"name":"first_port","shape":{"Scalar":"U16"},"default":null},{"name":"last_port","shape":{"Scalar":"U16"},"default":null}]}},{"name":"UdpSend","fields":{"Labelled":[{"name":"cidr","shape":{"Scalar":"String"},"default":null},{"name":"first_port","shape":{"Scalar":"U16"},"default":null},{"name":"last_port","shape":{"Scalar":"U16"},"default":null}]}},{"name":"UnixRoot","fields":{"Labelled":[{"name":"label","shape":{"Scalar":"String"},"default":null},{"name":"path","shape":{"Scalar":"String"},"default":null}]}},{"name":"UnixListen","fields":{"Labelled":[{"name":"label","shape":{"Scalar":"String"},"default":null},{"name":"path","shape":{"Scalar":"String"},"default":null}]}},{"name":"UnixConnect","fields":{"Labelled":[{"name":"label","shape":{"Scalar":"String"},"default":null},{"name":"path","shape":{"Scalar":"String"},"default":null}]}},{"name":"UnixBind","fields":{"Labelled":[{"name":"label","shape":{"Scalar":"String"},"default":null},{"name":"path","shape":{"Scalar":"String"},"default":null}]}},{"name":"UnixSend","fields":{"Labelled":[{"name":"label","shape":{"Scalar":"String"},"default":null},{"name":"path","shape":{"Scalar":"String"},"default":null}]}},{"name":"Resolve","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Tls","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Loopback","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"Binding","body":{"Sum":[{"name":"Environment","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"File","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Sealed","fields":{"Positional":[{"Scalar":"String"}]}}]}},{"module":"pkg_v1","name":"Export","body":{"Record":[{"name":"role","shape":{"Named":17},"default":null},{"name":"module","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"function","shape":{"Scalar":"String"},"default":null}]}},{"module":"pkg_v1","name":"Role","body":{"Sum":[{"name":"Replay","fields":{"Positional":[]}},{"name":"Publish","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"Deploy","body":{"Record":[{"name":"serve","shape":{"Option":{"List":{"Named":19}}},"default":null},{"name":"memory_bytes","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"places","shape":{"List":{"Named":20}},"default":null},{"name":"keep","shape":{"Option":{"Named":25}},"default":null},{"name":"spread","shape":{"Option":{"Named":26}},"default":null},{"name":"readiness","shape":{"Option":{"List":{"Named":27}}},"default":null},{"name":"jobs","shape":{"Option":{"List":{"Scalar":"String"}}},"default":null},{"name":"edge_policy","shape":{"Option":{"List":{"Named":28}}},"default":null},{"name":"tenant","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"trusted","shape":{"Option":{"Scalar":"Bool"}},"default":null},{"name":"assets","shape":{"Option":{"List":{"Named":34}}},"default":null}]}},{"module":"pkg_v1","name":"Serve","body":{"Sum":[{"name":"Http","fields":{"Positional":[{"List":{"Scalar":"String"}}]}},{"name":"Stream","fields":{"Positional":[{"List":{"Scalar":"String"}}]}},{"name":"Turn","fields":{"Positional":[{"List":{"Scalar":"String"}},{"Scalar":"U32"}]}}]}},{"module":"pkg_v1","name":"DeployClass","body":{"Sum":[{"name":"Class","fields":{"Labelled":[{"name":"param","shape":{"Scalar":"String"},"default":null},{"name":"code","shape":{"Named":21},"default":null},{"name":"children","shape":{"Scalar":"U64"},"default":null},{"name":"memory_bytes","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"retire","shape":{"Named":22},"default":null},{"name":"room","shape":{"Option":{"Named":23}},"default":null},{"name":"fork","shape":{"Option":{"Scalar":"Bool"}},"default":null},{"name":"origin","shape":{"Option":{"Named":24}},"default":null},{"name":"asset_bytes","shape":{"Option":{"Scalar":"U64"}},"default":null}]}}]}},{"module":"pkg_v1","name":"Code","body":{"Sum":[{"name":"Pinned","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Published","fields":{"Positional":[{"Scalar":"String"},{"Scalar":"U32"}]}}]}},{"module":"pkg_v1","name":"Disposition","body":{"Sum":[{"name":"Keep","fields":{"Positional":[]}},{"name":"Delete","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"Room","body":{"Sum":[{"name":"Pool","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Process","fields":{"Positional":[]}},{"name":"ScopedPool","fields":{"Labelled":[{"name":"max_pools","shape":{"Scalar":"U32"},"default":null}]}}]}},{"module":"pkg_v1","name":"ClassOrigin","body":{"Sum":[{"name":"Suffix","fields":{"Positional":[{"Scalar":"String"}]}}]}},{"module":"pkg_v1","name":"Keep","body":{"Record":[{"name":"pitr_days","shape":{"Option":{"Scalar":"U32"}},"default":null},{"name":"recordings_days","shape":{"Option":{"Scalar":"U32"}},"default":null}]}},{"module":"pkg_v1","name":"Spread","body":{"Sum":[{"name":"Regions","fields":{"Positional":[{"List":{"Scalar":"String"}}]}}]}},{"module":"pkg_v1","name":"Readiness","body":{"Sum":[{"name":"Started","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Healthy","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"CompletedJob","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Optional","fields":{"Positional":[{"Scalar":"String"}]}}]}},{"module":"pkg_v1","name":"RoutePolicy","body":{"Record":[{"name":"hostname","shape":{"Scalar":"String"},"default":null},{"name":"policy","shape":{"Named":29},"default":null}]}},{"module":"pkg_v1","name":"EdgePolicy","body":{"Record":[{"name":"prefix","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"exposure","shape":{"Named":30},"default":null},{"name":"methods","shape":{"List":{"Scalar":"String"}},"default":null},{"name":"allow_query","shape":{"Scalar":"Bool"},"default":null},{"name":"trusted_peer","shape":{"Option":{"Named":31}},"default":null},{"name":"rate","shape":{"Option":{"Named":32}},"default":null},{"name":"concurrent_max","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"body_max","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"body_timeout_ms","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"headers","shape":{"List":{"Named":33}},"default":null},{"name":"strip_cookie","shape":{"Scalar":"Bool"},"default":null}]}},{"module":"pkg_v1","name":"Exposure","body":{"Sum":[{"name":"Public","fields":{"Positional":[]}},{"name":"Private","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"EdgePeer","body":{"Record":[{"name":"cidrs","shape":{"List":{"Scalar":"String"}},"default":null},{"name":"header","shape":{"Scalar":"String"},"default":null}]}},{"module":"pkg_v1","name":"EdgeRate","body":{"Record":[{"name":"requests","shape":{"Scalar":"U64"},"default":null},{"name":"window_ms","shape":{"Scalar":"U64"},"default":null},{"name":"burst","shape":{"Scalar":"U64"},"default":null},{"name":"clients_max","shape":{"Scalar":"U64"},"default":null}]}},{"module":"pkg_v1","name":"EdgeField","body":{"Record":[{"name":"name","shape":{"Scalar":"String"},"default":null},{"name":"value","shape":{"Scalar":"String"},"default":null}]}},{"module":"pkg_v1","name":"Asset","body":{"Sum":[{"name":"LocalAssets","fields":{"Labelled":[{"name":"from","shape":{"Scalar":"String"},"default":null},{"name":"to","shape":{"Scalar":"String"},"default":null}]}},{"name":"LibraryAssets","fields":{"Labelled":[{"name":"dependency","shape":{"Scalar":"String"},"default":null},{"name":"files","shape":{"List":{"Scalar":"String"}},"default":null},{"name":"to","shape":{"Scalar":"String"},"default":null}]}}]}},{"module":"pkg_v1","name":"Compute","body":{"Record":[{"name":"memory_pages","shape":{"Scalar":"U32"},"default":128},{"name":"stack_bytes","shape":{"Scalar":"U32"},"default":1048576},{"name":"cleanup_bytes","shape":{"Scalar":"U32"},"default":16384},{"name":"wire_bytes","shape":{"Scalar":"U32"},"default":1048576}]}},{"module":"pkg_v1","name":"Build","body":{"Record":[{"name":"root_limit","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"recording","shape":{"Option":{"Scalar":"Bool"}},"default":null},{"name":"workers","shape":{"Option":{"Scalar":"U32"}},"default":null}]}},{"module":"pkg_v1","name":"Place","body":{"Record":[{"name":"n_place","shape":{"Option":{"Scalar":"U64"}},"default":null}]}},{"module":"pkg_v1","name":"Tests","body":{"Record":[{"name":"sources","shape":{"Map":{"Scalar":"String"}},"default":null},{"name":"dependencies","shape":{"Option":{"Map":{"Named":6}}},"default":null},{"name":"root_limit","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"grants","shape":{"List":{"Named":12}},"default":null},{"name":"runs","shape":{"Map":{"Named":39}},"default":null},{"name":"refusals","shape":{"Option":{"List":{"Scalar":"String"}}},"default":null}]}},{"module":"pkg_v1","name":"TestRun","body":{"Record":[{"name":"root_limit","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"grant_change","shape":{"Option":{"Named":40}},"default":null},{"name":"place_seed","shape":{"Option":{"Named":43}},"default":null},{"name":"open_places","shape":{"Option":{"List":{"Scalar":"String"}}},"default":null},{"name":"sealed_creds","shape":{"Option":{"Map":{"Scalar":"String"}}},"default":null}]}},{"module":"pkg_v1","name":"GrantChange","body":{"Sum":[{"name":"ReplaceAll","fields":{"Positional":[{"List":{"Named":12}}]}},{"name":"ReplaceDirs","fields":{"Positional":[{"List":{"Named":41}}]}},{"name":"ReplaceNonDir","fields":{"Positional":[{"List":{"Named":42}}]}},{"name":"Add","fields":{"Positional":[{"List":{"Named":12}}]}},{"name":"Remove","fields":{"Positional":[{"List":{"Named":12}}]}}]}},{"module":"pkg_v1","name":"Directory","body":{"Sum":[{"name":"Dir","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"ScopedDir","fields":{"Labelled":[{"name":"kind","shape":{"Named":13},"default":null},{"name":"app","shape":{"Scalar":"String"},"default":null}]}},{"name":"ReadOnlyDir","fields":{"Positional":[{"Scalar":"String"}]}}]}},{"module":"pkg_v1","name":"NonDirGrant","body":{"Sum":[{"name":"Compiler","fields":{"Positional":[]}},{"name":"Clock","fields":{"Positional":[]}},{"name":"Random","fields":{"Positional":[]}},{"name":"Tasks","fields":{"Positional":[]}},{"name":"Stdin","fields":{"Positional":[]}},{"name":"Stdout","fields":{"Positional":[]}},{"name":"Stderr","fields":{"Positional":[]}},{"name":"Process","fields":{"Positional":[]}},{"name":"Net","fields":{"Positional":[{"Named":14}]}},{"name":"Env","fields":{"Positional":[{"List":{"Scalar":"String"}}]}},{"name":"Secret","fields":{"Labelled":[{"name":"parameter","shape":{"Scalar":"String"},"default":null},{"name":"source","shape":{"Named":15},"default":null},{"name":"policy","shape":{"Scalar":"String"},"default":null}]}},{"name":"Cred","fields":{"Labelled":[{"name":"parameter","shape":{"Scalar":"String"},"default":null},{"name":"source","shape":{"Scalar":"String"},"default":null},{"name":"policy","shape":{"Scalar":"String"},"default":null}]}},{"name":"Foreign","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Exec","fields":{"Labelled":[{"name":"policy","shape":{"Scalar":"String"},"default":null},{"name":"profiles","shape":{"List":{"Scalar":"String"}},"default":null}]}},{"name":"Loader","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Telemetry","fields":{"Positional":[]}},{"name":"Places","fields":{"Labelled":[{"name":"parameter","shape":{"Scalar":"String"},"default":null},{"name":"class","shape":{"Scalar":"String"},"default":null}]}},{"name":"Hub","fields":{"Labelled":[{"name":"parameter","shape":{"Scalar":"String"},"default":null},{"name":"entry","shape":{"Scalar":"String"},"default":null}]}},{"name":"ChildCall","fields":{"Labelled":[{"name":"parameter","shape":{"Scalar":"String"},"default":null},{"name":"class","shape":{"Scalar":"String"},"default":null},{"name":"entry","shape":{"Scalar":"String"},"default":null}]}},{"name":"Cores","fields":{"Positional":[{"Scalar":"U32"}]}},{"name":"Handover","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"PlaceSeed","body":{"Record":[{"name":"key","shape":{"Scalar":"Bytes"},"default":null},{"name":"body","shape":{"Scalar":"Bytes"},"default":null}]}},{"module":"pkg_v1","name":"ForeignModule","body":{"Sum":[{"name":"Native","fields":{"Labelled":[{"name":"symbols","shape":{"Scalar":"String"},"default":null},{"name":"thread","shape":{"Option":{"Named":45}},"default":null},{"name":"archives","shape":{"List":{"Named":46}},"default":null}]}},{"name":"Contained","fields":{"Labelled":[{"name":"symbols","shape":{"Scalar":"String"},"default":null},{"name":"file","shape":{"Scalar":"String"},"default":null},{"name":"sha256","shape":{"Scalar":"String"},"default":null}]}}]}},{"module":"pkg_v1","name":"Thread","body":{"Sum":[{"name":"Any","fields":{"Positional":[]}},{"name":"Own","fields":{"Positional":[]}},{"name":"Initial","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"ArchiveFile","body":{"Record":[{"name":"target","shape":{"Scalar":"String"},"default":null},{"name":"file","shape":{"Scalar":"String"},"default":null},{"name":"sha256","shape":{"Scalar":"String"},"default":null},{"name":"system","shape":{"Option":{"List":{"Scalar":"String"}}},"default":null}]}},{"module":"pkg_v1","name":"Selection","body":{"Record":[{"name":"root","shape":{"Scalar":"String"},"default":null},{"name":"locator","shape":{"Named":8},"default":null}]}}]]64
-a5ec3f76cacafedcff8f6b51d9baa58d1b6cb8d644743cd1c803d633458639ca6
+source fd0ad2a5168f6214b2cb81656b2ba225fb30bbc2c5e4c371e7a8bef27928b2b5
+witness 41081
+23492
+[1,"pkg_v1",[{"module":"pkg_v1","name":"Workspace","body":{"Record":[{"name":"toolchain","shape":{"Option":{"Named":1}},"default":null},{"name":"dev","shape":{"Option":{"Map":{"Named":2}}},"default":null},{"name":"dev_edges","shape":{"Option":{"Map":{"Map":{"Scalar":"String"}}}},"default":null},{"name":"members","shape":{"List":{"Scalar":"String"}},"default":null},{"name":"charge","shape":{"Option":{"Named":5}},"default":null},{"name":"dependencies","shape":{"Option":{"Map":{"Named":6}}},"default":null},{"name":"root_package","shape":{"Option":{"Named":9}},"default":null},{"name":"selections","shape":{"Option":{"Map":{"Named":47}}},"default":null}]}},{"module":"pkg_v1","name":"ToolchainPin","body":{"Record":[{"name":"request","shape":{"Scalar":"String"},"default":null},{"name":"release","shape":{"Scalar":"String"},"default":null},{"name":"record_sha256","shape":{"Scalar":"String"},"default":null}]}},{"module":"pkg_v1","name":"DevPlace","body":{"Record":[{"name":"workdir","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"sdk","shape":{"Option":{"List":{"Named":3}}},"default":null},{"name":"arguments","shape":{"Option":{"List":{"Named":4}}},"default":null}]}},{"module":"pkg_v1","name":"DevSdk","body":{"Sum":[{"name":"Ts","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Swift","fields":{"Positional":[{"Scalar":"String"}]}}]}},{"module":"pkg_v1","name":"DevArgument","body":{"Sum":[{"name":"Literal","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Peer","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Origin","fields":{"Positional":[{"Scalar":"String"}]}}]}},{"module":"pkg_v1","name":"Charge","body":{"Sum":[{"name":"ChargeV1","fields":{"Positional":[]}},{"name":"WorkspaceCharge","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"Dependency","body":{"Sum":[{"name":"Toolchain","fields":{"Labelled":[{"name":"package","shape":{"Scalar":"String"},"default":null},{"name":"major","shape":{"Scalar":"U32"},"default":null},{"name":"authority","shape":{"List":{"Named":7}},"default":null}]}},{"name":"Path","fields":{"Labelled":[{"name":"package","shape":{"Scalar":"String"},"default":null},{"name":"major","shape":{"Scalar":"U32"},"default":null},{"name":"path","shape":{"Scalar":"String"},"default":null},{"name":"authority","shape":{"List":{"Named":7}},"default":null}]}},{"name":"Published","fields":{"Labelled":[{"name":"package","shape":{"Scalar":"String"},"default":null},{"name":"major","shape":{"Scalar":"U32"},"default":null},{"name":"root","shape":{"Scalar":"String"},"default":null},{"name":"locator","shape":{"Named":8},"default":null},{"name":"authority","shape":{"List":{"Named":7}},"default":null}]}},{"name":"Inherit","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"Capability","body":{"Sum":[{"name":"Args","fields":{"Positional":[]}},{"name":"Compiler","fields":{"Positional":[]}},{"name":"Clock","fields":{"Positional":[]}},{"name":"Random","fields":{"Positional":[]}},{"name":"Tasks","fields":{"Positional":[]}},{"name":"Stdin","fields":{"Positional":[]}},{"name":"Stdout","fields":{"Positional":[]}},{"name":"Stderr","fields":{"Positional":[]}},{"name":"Dir","fields":{"Positional":[]}},{"name":"Net","fields":{"Positional":[]}},{"name":"Exec","fields":{"Positional":[]}},{"name":"Foreign","fields":{"Positional":[]}},{"name":"Secret","fields":{"Positional":[]}},{"name":"Cred","fields":{"Positional":[]}},{"name":"Env","fields":{"Positional":[]}},{"name":"Process","fields":{"Positional":[]}},{"name":"Loader","fields":{"Positional":[]}},{"name":"Places","fields":{"Positional":[]}},{"name":"Seed","fields":{"Positional":[]}},{"name":"Telemetry","fields":{"Positional":[]}},{"name":"Hub","fields":{"Positional":[]}},{"name":"ChildCall","fields":{"Positional":[]}},{"name":"Cores","fields":{"Positional":[]}},{"name":"Handover","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"Locator","body":{"Sum":[{"name":"Store","fields":{"Positional":[]}},{"name":"Archive","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Url","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Git","fields":{"Labelled":[{"name":"url","shape":{"Scalar":"String"},"default":null},{"name":"rev","shape":{"Scalar":"String"},"default":null},{"name":"reference","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"dir","shape":{"Option":{"Scalar":"String"}},"default":null}]}},{"name":"Registry","fields":{"Positional":[{"Scalar":"String"}]}}]}},{"module":"pkg_v1","name":"Package","body":{"Record":[{"name":"toolchain","shape":{"Option":{"Named":1}},"default":null},{"name":"name","shape":{"Scalar":"String"},"default":null},{"name":"version","shape":{"Scalar":"String"},"default":null},{"name":"min_hirsel","shape":{"Scalar":"String"},"default":""},{"name":"description","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"topics","shape":{"Option":{"List":{"Scalar":"String"}}},"default":null},{"name":"stated_loops","shape":{"Option":{"Scalar":"Bool"}},"default":null},{"name":"comptime","shape":{"Option":{"Named":10}},"default":null},{"name":"charge","shape":{"Named":5},"default":null},{"name":"sources","shape":{"Map":{"Scalar":"String"}},"default":null},{"name":"assets","shape":{"Option":{"List":{"Scalar":"String"}}},"default":null},{"name":"dependencies","shape":{"Map":{"Named":6}},"default":null},{"name":"program","shape":{"Option":{"Named":11}},"default":null},{"name":"deploy","shape":{"Option":{"Named":18}},"default":null},{"name":"compute_exports","shape":{"Option":{"List":{"Scalar":"String"}}},"default":null},{"name":"compute_state","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"compute","shape":{"Option":{"Named":35}},"default":null},{"name":"guest_archives","shape":{"Option":{"Map":{"Scalar":"String"}}},"default":null},{"name":"build","shape":{"Option":{"Named":36}},"default":null},{"name":"place","shape":{"Option":{"Named":37}},"default":null},{"name":"tests","shape":{"Option":{"Named":38}},"default":null},{"name":"foreign","shape":{"Option":{"Map":{"Named":44}}},"default":null},{"name":"selections","shape":{"Option":{"Map":{"Named":47}}},"default":null},{"name":"schemas","shape":{"Option":{"Map":{"Scalar":"String"}}},"default":null}]},"validate":"check_package"},{"module":"pkg_v1","name":"Comptime","body":{"Record":[{"name":"steps","shape":{"Scalar":"U64"},"default":"16777216"},{"name":"bytes","shape":{"Scalar":"U64"},"default":"67108864"},{"name":"activations","shape":{"Scalar":"U32"},"default":4096},{"name":"package_steps","shape":{"Scalar":"U64"},"default":"33554432"}]}},{"module":"pkg_v1","name":"Program","body":{"Record":[{"name":"sizing","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"module","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"function","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"grants","shape":{"Option":{"List":{"Named":12}}},"default":null},{"name":"exports","shape":{"Option":{"Map":{"Named":16}}},"default":null}]}},{"module":"pkg_v1","name":"Grant","body":{"Sum":[{"name":"Dir","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"ScopedDir","fields":{"Labelled":[{"name":"kind","shape":{"Named":13},"default":null},{"name":"app","shape":{"Scalar":"String"},"default":null}]}},{"name":"Compiler","fields":{"Positional":[]}},{"name":"Clock","fields":{"Positional":[]}},{"name":"Random","fields":{"Positional":[]}},{"name":"Tasks","fields":{"Positional":[]}},{"name":"Stdin","fields":{"Positional":[]}},{"name":"Stdout","fields":{"Positional":[]}},{"name":"Stderr","fields":{"Positional":[]}},{"name":"Process","fields":{"Positional":[]}},{"name":"Net","fields":{"Positional":[{"Named":14}]}},{"name":"Env","fields":{"Positional":[{"List":{"Scalar":"String"}}]}},{"name":"Secret","fields":{"Labelled":[{"name":"parameter","shape":{"Scalar":"String"},"default":null},{"name":"source","shape":{"Named":15},"default":null},{"name":"policy","shape":{"Scalar":"String"},"default":null}]}},{"name":"Cred","fields":{"Labelled":[{"name":"parameter","shape":{"Scalar":"String"},"default":null},{"name":"source","shape":{"Scalar":"String"},"default":null},{"name":"policy","shape":{"Scalar":"String"},"default":null}]}},{"name":"Foreign","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Exec","fields":{"Labelled":[{"name":"policy","shape":{"Scalar":"String"},"default":null},{"name":"profiles","shape":{"List":{"Scalar":"String"}},"default":null}]}},{"name":"Loader","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"ReadOnlyDir","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"InstalledDir","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Telemetry","fields":{"Positional":[]}},{"name":"Places","fields":{"Labelled":[{"name":"parameter","shape":{"Scalar":"String"},"default":null},{"name":"class","shape":{"Scalar":"String"},"default":null}]}},{"name":"Hub","fields":{"Labelled":[{"name":"parameter","shape":{"Scalar":"String"},"default":null},{"name":"entry","shape":{"Scalar":"String"},"default":null}]}},{"name":"ChildCall","fields":{"Labelled":[{"name":"parameter","shape":{"Scalar":"String"},"default":null},{"name":"class","shape":{"Scalar":"String"},"default":null},{"name":"entry","shape":{"Scalar":"String"},"default":null}]}},{"name":"Cores","fields":{"Positional":[{"Scalar":"U32"}]}},{"name":"Handover","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"DirectoryKind","body":{"Sum":[{"name":"ConfigDir","fields":{"Positional":[]}},{"name":"CacheDir","fields":{"Positional":[]}},{"name":"DataDir","fields":{"Positional":[]}},{"name":"StateDir","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"NetRule","body":{"Sum":[{"name":"Listen","fields":{"Labelled":[{"name":"cidr","shape":{"Scalar":"String"},"default":null},{"name":"first_port","shape":{"Scalar":"U16"},"default":null},{"name":"last_port","shape":{"Scalar":"U16"},"default":null}]}},{"name":"Connect","fields":{"Labelled":[{"name":"cidr","shape":{"Scalar":"String"},"default":null},{"name":"first_port","shape":{"Scalar":"U16"},"default":null},{"name":"last_port","shape":{"Scalar":"U16"},"default":null},{"name":"public_only","shape":{"Option":{"Scalar":"Bool"}},"default":null}]}},{"name":"UdpBind","fields":{"Labelled":[{"name":"cidr","shape":{"Scalar":"String"},"default":null},{"name":"first_port","shape":{"Scalar":"U16"},"default":null},{"name":"last_port","shape":{"Scalar":"U16"},"default":null}]}},{"name":"UdpSend","fields":{"Labelled":[{"name":"cidr","shape":{"Scalar":"String"},"default":null},{"name":"first_port","shape":{"Scalar":"U16"},"default":null},{"name":"last_port","shape":{"Scalar":"U16"},"default":null}]}},{"name":"UnixRoot","fields":{"Labelled":[{"name":"label","shape":{"Scalar":"String"},"default":null},{"name":"path","shape":{"Scalar":"String"},"default":null}]}},{"name":"UnixListen","fields":{"Labelled":[{"name":"label","shape":{"Scalar":"String"},"default":null},{"name":"path","shape":{"Scalar":"String"},"default":null}]}},{"name":"UnixConnect","fields":{"Labelled":[{"name":"label","shape":{"Scalar":"String"},"default":null},{"name":"path","shape":{"Scalar":"String"},"default":null}]}},{"name":"UnixBind","fields":{"Labelled":[{"name":"label","shape":{"Scalar":"String"},"default":null},{"name":"path","shape":{"Scalar":"String"},"default":null}]}},{"name":"UnixSend","fields":{"Labelled":[{"name":"label","shape":{"Scalar":"String"},"default":null},{"name":"path","shape":{"Scalar":"String"},"default":null}]}},{"name":"Resolve","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Tls","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Loopback","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"Binding","body":{"Sum":[{"name":"Environment","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"File","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Sealed","fields":{"Positional":[{"Scalar":"String"}]}}]}},{"module":"pkg_v1","name":"Export","body":{"Record":[{"name":"role","shape":{"Named":17},"default":null},{"name":"module","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"function","shape":{"Scalar":"String"},"default":null}]}},{"module":"pkg_v1","name":"Role","body":{"Sum":[{"name":"Replay","fields":{"Positional":[]}},{"name":"Publish","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"Deploy","body":{"Record":[{"name":"serve","shape":{"Option":{"List":{"Named":19}}},"default":null},{"name":"memory_bytes","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"places","shape":{"List":{"Named":20}},"default":null},{"name":"keep","shape":{"Option":{"Named":25}},"default":null},{"name":"spread","shape":{"Option":{"Named":26}},"default":null},{"name":"readiness","shape":{"Option":{"List":{"Named":27}}},"default":null},{"name":"jobs","shape":{"Option":{"List":{"Scalar":"String"}}},"default":null},{"name":"edge_policy","shape":{"Option":{"List":{"Named":28}}},"default":null},{"name":"tenant","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"trusted","shape":{"Option":{"Scalar":"Bool"}},"default":null},{"name":"assets","shape":{"Option":{"List":{"Named":34}}},"default":null}]}},{"module":"pkg_v1","name":"Serve","body":{"Sum":[{"name":"Http","fields":{"Positional":[{"List":{"Scalar":"String"}}]}},{"name":"Stream","fields":{"Positional":[{"List":{"Scalar":"String"}}]}},{"name":"Turn","fields":{"Positional":[{"List":{"Scalar":"String"}},{"Scalar":"U32"}]}}]}},{"module":"pkg_v1","name":"DeployClass","body":{"Sum":[{"name":"Class","fields":{"Labelled":[{"name":"param","shape":{"Scalar":"String"},"default":null},{"name":"code","shape":{"Named":21},"default":null},{"name":"children","shape":{"Scalar":"U64"},"default":null},{"name":"memory_bytes","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"retire","shape":{"Named":22},"default":null},{"name":"room","shape":{"Option":{"Named":23}},"default":null},{"name":"fork","shape":{"Option":{"Scalar":"Bool"}},"default":null},{"name":"origin","shape":{"Option":{"Named":24}},"default":null},{"name":"asset_bytes","shape":{"Option":{"Scalar":"U64"}},"default":null}]}}]}},{"module":"pkg_v1","name":"Code","body":{"Sum":[{"name":"Pinned","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Published","fields":{"Positional":[{"Scalar":"String"},{"Scalar":"U32"}]}}]}},{"module":"pkg_v1","name":"Disposition","body":{"Sum":[{"name":"Keep","fields":{"Positional":[]}},{"name":"Delete","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"Room","body":{"Sum":[{"name":"Pool","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Process","fields":{"Positional":[]}},{"name":"ScopedPool","fields":{"Labelled":[{"name":"max_pools","shape":{"Scalar":"U32"},"default":null}]}}]}},{"module":"pkg_v1","name":"ClassOrigin","body":{"Sum":[{"name":"Suffix","fields":{"Positional":[{"Scalar":"String"}]}}]}},{"module":"pkg_v1","name":"Keep","body":{"Record":[{"name":"pitr_days","shape":{"Option":{"Scalar":"U32"}},"default":null},{"name":"recordings_days","shape":{"Option":{"Scalar":"U32"}},"default":null}]}},{"module":"pkg_v1","name":"Spread","body":{"Sum":[{"name":"Regions","fields":{"Positional":[{"List":{"Scalar":"String"}}]}}]}},{"module":"pkg_v1","name":"Readiness","body":{"Sum":[{"name":"Started","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Healthy","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"CompletedJob","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Optional","fields":{"Positional":[{"Scalar":"String"}]}}]}},{"module":"pkg_v1","name":"RoutePolicy","body":{"Record":[{"name":"hostname","shape":{"Scalar":"String"},"default":null},{"name":"policy","shape":{"Named":29},"default":null}]}},{"module":"pkg_v1","name":"EdgePolicy","body":{"Record":[{"name":"prefix","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"exposure","shape":{"Named":30},"default":null},{"name":"methods","shape":{"List":{"Scalar":"String"}},"default":null},{"name":"allow_query","shape":{"Scalar":"Bool"},"default":null},{"name":"trusted_peer","shape":{"Option":{"Named":31}},"default":null},{"name":"rate","shape":{"Option":{"Named":32}},"default":null},{"name":"concurrent_max","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"body_max","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"body_timeout_ms","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"headers","shape":{"List":{"Named":33}},"default":null},{"name":"strip_cookie","shape":{"Scalar":"Bool"},"default":null}]}},{"module":"pkg_v1","name":"Exposure","body":{"Sum":[{"name":"Public","fields":{"Positional":[]}},{"name":"Private","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"EdgePeer","body":{"Record":[{"name":"cidrs","shape":{"List":{"Scalar":"String"}},"default":null},{"name":"header","shape":{"Scalar":"String"},"default":null}]}},{"module":"pkg_v1","name":"EdgeRate","body":{"Record":[{"name":"requests","shape":{"Scalar":"U64"},"default":null},{"name":"window_ms","shape":{"Scalar":"U64"},"default":null},{"name":"burst","shape":{"Scalar":"U64"},"default":null},{"name":"clients_max","shape":{"Scalar":"U64"},"default":null}]}},{"module":"pkg_v1","name":"EdgeField","body":{"Record":[{"name":"name","shape":{"Scalar":"String"},"default":null},{"name":"value","shape":{"Scalar":"String"},"default":null}]}},{"module":"pkg_v1","name":"Asset","body":{"Sum":[{"name":"LocalAssets","fields":{"Labelled":[{"name":"from","shape":{"Scalar":"String"},"default":null},{"name":"to","shape":{"Scalar":"String"},"default":null}]}},{"name":"LibraryAssets","fields":{"Labelled":[{"name":"dependency","shape":{"Scalar":"String"},"default":null},{"name":"files","shape":{"List":{"Scalar":"String"}},"default":null},{"name":"to","shape":{"Scalar":"String"},"default":null}]}}]}},{"module":"pkg_v1","name":"Compute","body":{"Record":[{"name":"memory_pages","shape":{"Scalar":"U32"},"default":128},{"name":"stack_bytes","shape":{"Scalar":"U32"},"default":1048576},{"name":"cleanup_bytes","shape":{"Scalar":"U32"},"default":16384},{"name":"wire_bytes","shape":{"Scalar":"U32"},"default":1048576}]}},{"module":"pkg_v1","name":"Build","body":{"Record":[{"name":"root_limit","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"recording","shape":{"Option":{"Scalar":"Bool"}},"default":null},{"name":"workers","shape":{"Option":{"Scalar":"U32"}},"default":null}]}},{"module":"pkg_v1","name":"Place","body":{"Record":[{"name":"n_place","shape":{"Option":{"Scalar":"U64"}},"default":null}]}},{"module":"pkg_v1","name":"Tests","body":{"Record":[{"name":"sources","shape":{"Map":{"Scalar":"String"}},"default":null},{"name":"dependencies","shape":{"Option":{"Map":{"Named":6}}},"default":null},{"name":"root_limit","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"grants","shape":{"List":{"Named":12}},"default":null},{"name":"runs","shape":{"Map":{"Named":39}},"default":null},{"name":"refusals","shape":{"Option":{"List":{"Scalar":"String"}}},"default":null}]}},{"module":"pkg_v1","name":"TestRun","body":{"Record":[{"name":"root_limit","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"grant_change","shape":{"Option":{"Named":40}},"default":null},{"name":"place_seed","shape":{"Option":{"Named":43}},"default":null},{"name":"open_places","shape":{"Option":{"List":{"Scalar":"String"}}},"default":null},{"name":"sealed_creds","shape":{"Option":{"Map":{"Scalar":"String"}}},"default":null}]}},{"module":"pkg_v1","name":"GrantChange","body":{"Sum":[{"name":"ReplaceAll","fields":{"Positional":[{"List":{"Named":12}}]}},{"name":"ReplaceDirs","fields":{"Positional":[{"List":{"Named":41}}]}},{"name":"ReplaceNonDir","fields":{"Positional":[{"List":{"Named":42}}]}},{"name":"Add","fields":{"Positional":[{"List":{"Named":12}}]}},{"name":"Remove","fields":{"Positional":[{"List":{"Named":12}}]}}]}},{"module":"pkg_v1","name":"Directory","body":{"Sum":[{"name":"Dir","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"ScopedDir","fields":{"Labelled":[{"name":"kind","shape":{"Named":13},"default":null},{"name":"app","shape":{"Scalar":"String"},"default":null}]}},{"name":"ReadOnlyDir","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"InstalledDir","fields":{"Positional":[{"Scalar":"String"}]}}]}},{"module":"pkg_v1","name":"NonDirGrant","body":{"Sum":[{"name":"Compiler","fields":{"Positional":[]}},{"name":"Clock","fields":{"Positional":[]}},{"name":"Random","fields":{"Positional":[]}},{"name":"Tasks","fields":{"Positional":[]}},{"name":"Stdin","fields":{"Positional":[]}},{"name":"Stdout","fields":{"Positional":[]}},{"name":"Stderr","fields":{"Positional":[]}},{"name":"Process","fields":{"Positional":[]}},{"name":"Net","fields":{"Positional":[{"Named":14}]}},{"name":"Env","fields":{"Positional":[{"List":{"Scalar":"String"}}]}},{"name":"Secret","fields":{"Labelled":[{"name":"parameter","shape":{"Scalar":"String"},"default":null},{"name":"source","shape":{"Named":15},"default":null},{"name":"policy","shape":{"Scalar":"String"},"default":null}]}},{"name":"Cred","fields":{"Labelled":[{"name":"parameter","shape":{"Scalar":"String"},"default":null},{"name":"source","shape":{"Scalar":"String"},"default":null},{"name":"policy","shape":{"Scalar":"String"},"default":null}]}},{"name":"Foreign","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Exec","fields":{"Labelled":[{"name":"policy","shape":{"Scalar":"String"},"default":null},{"name":"profiles","shape":{"List":{"Scalar":"String"}},"default":null}]}},{"name":"Loader","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Telemetry","fields":{"Positional":[]}},{"name":"Places","fields":{"Labelled":[{"name":"parameter","shape":{"Scalar":"String"},"default":null},{"name":"class","shape":{"Scalar":"String"},"default":null}]}},{"name":"Hub","fields":{"Labelled":[{"name":"parameter","shape":{"Scalar":"String"},"default":null},{"name":"entry","shape":{"Scalar":"String"},"default":null}]}},{"name":"ChildCall","fields":{"Labelled":[{"name":"parameter","shape":{"Scalar":"String"},"default":null},{"name":"class","shape":{"Scalar":"String"},"default":null},{"name":"entry","shape":{"Scalar":"String"},"default":null}]}},{"name":"Cores","fields":{"Positional":[{"Scalar":"U32"}]}},{"name":"Handover","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"PlaceSeed","body":{"Record":[{"name":"key","shape":{"Scalar":"Bytes"},"default":null},{"name":"body","shape":{"Scalar":"Bytes"},"default":null}]}},{"module":"pkg_v1","name":"ForeignModule","body":{"Sum":[{"name":"Native","fields":{"Labelled":[{"name":"symbols","shape":{"Scalar":"String"},"default":null},{"name":"thread","shape":{"Option":{"Named":45}},"default":null},{"name":"archives","shape":{"List":{"Named":46}},"default":null}]}},{"name":"Contained","fields":{"Labelled":[{"name":"symbols","shape":{"Scalar":"String"},"default":null},{"name":"file","shape":{"Scalar":"String"},"default":null},{"name":"sha256","shape":{"Scalar":"String"},"default":null}]}}]}},{"module":"pkg_v1","name":"Thread","body":{"Sum":[{"name":"Any","fields":{"Positional":[]}},{"name":"Own","fields":{"Positional":[]}},{"name":"Initial","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"ArchiveFile","body":{"Record":[{"name":"target","shape":{"Scalar":"String"},"default":null},{"name":"file","shape":{"Scalar":"String"},"default":null},{"name":"sha256","shape":{"Scalar":"String"},"default":null},{"name":"system","shape":{"Option":{"List":{"Scalar":"String"}}},"default":null}]}},{"module":"pkg_v1","name":"Selection","body":{"Record":[{"name":"root","shape":{"Scalar":"String"},"default":null},{"name":"locator","shape":{"Named":8},"default":null}]}}]]64
+31c7658399d68927de9e60394e5c841d1823fef9f8659b9ba87e3355f16555e46
 pkg_v148
 6
 pkg_v19
@@ -524,7 +524,7 @@ exports4
 6
 pkg_v15
 Grant1
-24
+25
 3
 Dir1
 1
@@ -630,6 +630,11 @@ Loader1
 6
 String11
 ReadOnlyDir1
+1
+0
+6
+String12
+InstalledDir1
 1
 0
 6
@@ -1461,7 +1466,7 @@ Remove1
 6
 pkg_v19
 Directory1
-3
+4
 3
 Dir1
 1
@@ -1480,6 +1485,11 @@ app0
 String0
 11
 ReadOnlyDir1
+1
+0
+6
+String12
+InstalledDir1
 1
 0
 6
@@ -2508,9 +2518,9 @@ Some1
 1
 12
 0
-23
-9223372036854775808
 24
+9223372036854775808
+25
 3
 Dir1
 0
@@ -2592,6 +2602,11 @@ Loader1
 04
 11
 ReadOnlyDir1
+0
+1
+04
+12
+InstalledDir1
 0
 1
 04
@@ -3756,9 +3771,9 @@ Remove1
 1
 1
 0
-2
-9223372036854775808
 3
+9223372036854775808
+4
 3
 Dir1
 0
@@ -3774,6 +3789,11 @@ kind41
 app4
 11
 ReadOnlyDir1
+0
+1
+04
+12
+InstalledDir1
 0
 1
 04
@@ -4312,7 +4332,7 @@ Some1
 125
 hirsel.rules.v1
 1
-20 1168682
+20 1168754
 core v1
 item i0 = builtin@1/schema/asset_granted
 item i1 = builtin@1/schema/asset_overlaps
@@ -4455,7 +4475,7 @@ type t14 = own "builtin@1/schema/Locator" show layout [string, string, string, s
 type t15 = own "core@1/core/Option[builtin@1/schema/Program]" send | None { } | Some { 0: t16 }
 type t16 = own "builtin@1/schema/Program" { sizing: t3, module: t3, function: t3, grants: t17, exports: t22 }
 type t17 = own "core@1/core/Option[core@1/core/List[builtin@1/schema/Grant]]" send | None { } | Some { 0: seq t18 }
-type t18 = own "builtin@1/schema/Grant" show layout [string, layout, string, layout, element string, string, layout, string, string, string, string, string, string, element string, string, string, string, string, string, string, string, string, string, layout] | Dir { 0: seq u8 } | ScopedDir { kind: t19, app: seq u8 } | Compiler { } | Clock { } | Random { } | Tasks { } | Stdin { } | Stdout { } | Stderr { } | Process { } | Net { 0: t20 } | Env { 0: seq seq u8 } | Secret { parameter: seq u8, source: t21, policy: seq u8 } | Cred { parameter: seq u8, source: seq u8, policy: seq u8 } | Foreign { 0: seq u8 } | Exec { policy: seq u8, profiles: seq seq u8 } | Loader { 0: seq u8 } | ReadOnlyDir { 0: seq u8 } | Telemetry { } | Places { parameter: seq u8, class: seq u8 } | Hub { parameter: seq u8, entry: seq u8 } | ChildCall { parameter: seq u8, class: seq u8, entry: seq u8 } | Cores { 0: u32 } | Handover { }
+type t18 = own "builtin@1/schema/Grant" show layout [string, layout, string, layout, element string, string, layout, string, string, string, string, string, string, element string, string, string, string, string, string, string, string, string, string, string, layout] | Dir { 0: seq u8 } | ScopedDir { kind: t19, app: seq u8 } | Compiler { } | Clock { } | Random { } | Tasks { } | Stdin { } | Stdout { } | Stderr { } | Process { } | Net { 0: t20 } | Env { 0: seq seq u8 } | Secret { parameter: seq u8, source: t21, policy: seq u8 } | Cred { parameter: seq u8, source: seq u8, policy: seq u8 } | Foreign { 0: seq u8 } | Exec { policy: seq u8, profiles: seq seq u8 } | Loader { 0: seq u8 } | ReadOnlyDir { 0: seq u8 } | InstalledDir { 0: seq u8 } | Telemetry { } | Places { parameter: seq u8, class: seq u8 } | Hub { parameter: seq u8, entry: seq u8 } | ChildCall { parameter: seq u8, class: seq u8, entry: seq u8 } | Cores { 0: u32 } | Handover { }
 type t19 = own "builtin@1/schema/DirectoryKind" value u8 send | ConfigDir { } | CacheDir { } | DataDir { } | StateDir { }
 type t20 = own "builtin@1/schema/NetRule" show layout [string, layout, layout, string, layout, layout, layout, string, layout, layout, string, layout, layout, string, string, string, string, string, string, string, string, string, string, string, string] | Listen { cidr: seq u8, first_port: u16, last_port: u16 } | Connect { cidr: seq u8, first_port: u16, last_port: u16, public_only: t5 } | UdpBind { cidr: seq u8, first_port: u16, last_port: u16 } | UdpSend { cidr: seq u8, first_port: u16, last_port: u16 } | UnixRoot { label: seq u8, path: seq u8 } | UnixListen { label: seq u8, path: seq u8 } | UnixConnect { label: seq u8, path: seq u8 } | UnixBind { label: seq u8, path: seq u8 } | UnixSend { label: seq u8, path: seq u8 } | Resolve { 0: seq u8 } | Tls { 0: seq u8 } | Loopback { }
 type t21 = own "builtin@1/schema/Binding" show layout [string, string, string] | Environment { 0: seq u8 } | File { 0: seq u8 } | Sealed { 0: seq u8 }
@@ -4507,7 +4527,7 @@ type t66 = own "core@1/core/Map[core@1/core/String, builtin@1/schema/TestRun]" c
 type t67 = own "builtin@1/schema/TestRun" { root_limit: t30, grant_change: t68, place_seed: t72, open_places: t4, sealed_creds: t58 }
 type t68 = own "core@1/core/Option[builtin@1/schema/GrantChange]" send | None { } | Some { 0: t69 }
 type t69 = own "builtin@1/schema/GrantChange" | ReplaceAll { 0: seq t18 } | ReplaceDirs { 0: seq t70 } | ReplaceNonDir { 0: seq t71 } | Add { 0: seq t18 } | Remove { 0: seq t18 }
-type t70 = own "builtin@1/schema/Directory" show layout [string, layout, string, string] | Dir { 0: seq u8 } | ScopedDir { kind: t19, app: seq u8 } | ReadOnlyDir { 0: seq u8 }
+type t70 = own "builtin@1/schema/Directory" show layout [string, layout, string, string, string] | Dir { 0: seq u8 } | ScopedDir { kind: t19, app: seq u8 } | ReadOnlyDir { 0: seq u8 } | InstalledDir { 0: seq u8 }
 type t71 = own "builtin@1/schema/NonDirGrant" show layout [layout, element string, string, layout, string, string, string, string, string, string, element string, string, string, string, string, string, string, string, string, layout] | Compiler { } | Clock { } | Random { } | Tasks { } | Stdin { } | Stdout { } | Stderr { } | Process { } | Net { 0: t20 } | Env { 0: seq seq u8 } | Secret { parameter: seq u8, source: t21, policy: seq u8 } | Cred { parameter: seq u8, source: seq u8, policy: seq u8 } | Foreign { 0: seq u8 } | Exec { policy: seq u8, profiles: seq seq u8 } | Loader { 0: seq u8 } | Telemetry { } | Places { parameter: seq u8, class: seq u8 } | Hub { parameter: seq u8, entry: seq u8 } | ChildCall { parameter: seq u8, class: seq u8, entry: seq u8 } | Cores { 0: u32 } | Handover { }
 type t72 = own "core@1/core/Option[builtin@1/schema/PlaceSeed]" send | None { } | Some { 0: t73 }
 type t73 = own "builtin@1/schema/PlaceSeed" { key: seq u8, body: seq u8 }
@@ -12167,7 +12187,7 @@ fn f24 = n24 g39 {
   addr a22 = v25 : t18
   addr a23 = v25 : t18
   addr a24 = v25 : t18
-  addr a25 = a24 case 21 1 : t10
+  addr a25 = a24 case 22 1 : t10
   addr a26 = v1 : t0
   addr a27 = a26 field 13 : t26
   addr a28 = v33 : t26
@@ -12273,13 +12293,13 @@ b8:
   v25: ptr p7 = pointer a21 at i5 196..745
   address a22 at i5 233..259
   v26: u32 = case a22 at i5 233..259
-  v27: u32 = const 21 at i5 233..259
+  v27: u32 = const 22 at i5 233..259
   v28: bool = eq v26, v27 at i5 233..259
   branch v28, b9, b33 at i5 233..259 decision
 b9:
   address a23 at i5 233..259
   v29: u32 = case a23 at i5 233..259
-  v30: u32 = const 21 at i5 233..259
+  v30: u32 = const 22 at i5 233..259
   v31: bool = eq v29, v30 at i5 233..259
   branch v31, b10, b32 at i5 233..259
 b10:
@@ -16436,7 +16456,7 @@ fn f42 = n43 g14 {
   addr a39 = v0 : t10
   addr a40 = v5 : t10
 b0(v0: ptr p2):
-  stack_check at i63 40..932
+  stack_check at i63 40..894
   live s0 at i63 90..94
   address a0 at i63 90..94
   v1: u64 = const 2 at i63 90..94
@@ -16565,25 +16585,25 @@ b16:
   live s9 at i63 400..411
   address a28 at i63 400..411
   store a28, v33 at i63 400..411
-  v34: u64 = const 0 at i63 424..900
-  address a29 at i63 424..900
-  address a30 at i63 424..900
-  v35: u64 = read a30 at i63 424..900
-  live s10 at i63 424..900
-  address a31 at i63 424..900
-  store a31, v34 at i63 424..900
-  jump b17 at i63 424..900
+  v34: u64 = const 0 at i63 424..862
+  address a29 at i63 424..862
+  address a30 at i63 424..862
+  v35: u64 = read a30 at i63 424..862
+  live s10 at i63 424..862
+  address a31 at i63 424..862
+  store a31, v34 at i63 424..862
+  jump b17 at i63 424..862
 b17:
-  v36: u64 = read a31 at i63 424..900
-  address a32 at i63 424..900
-  address a33 at i63 424..900
-  v37: u64 = read a33 at i63 424..900
-  v38: bool = lt v36, v37 at i63 424..900
-  branch v38, b18, b41 at i63 424..900 decision
+  v36: u64 = read a31 at i63 424..862
+  address a32 at i63 424..862
+  address a33 at i63 424..862
+  v37: u64 = read a33 at i63 424..862
+  v38: bool = lt v36, v37 at i63 424..862
+  branch v38, b18, b41 at i63 424..862 decision
 b18:
-  address a34 at i63 424..900
-  address a35 at i63 424..900
-  v39: u8 = read a35 at i63 424..900
+  address a34 at i63 424..862
+  address a35 at i63 424..862
+  v39: u8 = read a35 at i63 424..862
   v40: u8 = const 46 at i63 455..459
   v41: bool = eq v39, v40 at i63 450..459
   branch v41, b19, b28 at i63 450..459 decision
@@ -16605,17 +16625,17 @@ b23:
   store a27, v47 at i63 560..569
   jump b24 at i63 460..579
 b24:
-  step fail b25 at i63 424..900
-  loop_iteration at i63 424..900
-  jump b26 at i63 437..900
+  step fail b25 at i63 424..862
+  loop_iteration at i63 424..862
+  jump b26 at i63 437..862
 b25:
-  drop a14 t10 at i63 424..900
-  propagate at i63 424..900
+  drop a14 t10 at i63 424..862
+  propagate at i63 424..862
 b26:
-  v48: u64 = const 1 at i63 424..900
-  v49: u64 = wrapping_add v36, v48 at i63 424..900
-  store a31, v49 at i63 424..900
-  jump b17 at i63 424..900
+  v48: u64 = const 1 at i63 424..862
+  v49: u64 = wrapping_add v36, v48 at i63 424..862
+  store a31, v49 at i63 424..862
+  jump b17 at i63 424..862
 b27:
   v50: bool = read a28 at i63 491..502
   jump b20(v50) at i63 491..502
@@ -16627,58 +16647,58 @@ b28:
   v55: bool = eq v53, v54 at i63 637..648
   branch v55, b29(v55), b34 at i63 637..648 decision
 b29(v56: bool):
-  branch v56, b30, b31 at i63 637..783 decision
+  branch v56, b30, b31 at i63 637..745 decision
 b30:
-  v57: bool = const false at i63 809..814
-  drop a14 t10 at i63 802..814
-  return v57 at i63 802..814
+  v57: bool = const false at i63 771..776
+  drop a14 t10 at i63 764..776
+  return v57 at i63 764..776
 b31:
-  jump b32 at i63 634..828
+  jump b32 at i63 634..790
 b32:
-  v58: u64 = read a27 at i63 841..851
-  v59: u64 = const 1 at i63 850..851
-  v60: u64 = add v58, v59 fail b33 at i63 841..851
-  store a27, v60 at i63 841..851
-  store a28, v52 at i63 864..884
-  jump b24 at i63 585..894
+  v58: u64 = read a27 at i63 803..813
+  v59: u64 = const 1 at i63 812..813
+  v60: u64 = add v58, v59 fail b33 at i63 803..813
+  store a27, v60 at i63 803..813
+  store a28, v52 at i63 826..846
+  jump b24 at i63 585..856
 b33:
-  drop a14 t10 at i63 692..713
-  propagate at i63 692..713
+  drop a14 t10 at i63 671..692
+  propagate at i63 671..692
 b34:
-  step fail b33 at i63 692..713
-  v61: bool = call f54 g104 (v39) fail b33 at i63 692..713
-  branch v61, b35(v61), b40 at i63 692..713 decision
+  step fail b33 at i63 671..692
+  v61: bool = call f54 g104 (v39) fail b33 at i63 671..692
+  branch v61, b35(v61), b40 at i63 671..692 decision
 b35(v62: bool):
-  v63: bool = not v62 at i63 690..739
-  branch v63, b36, b39(v63) at i63 690..739 decision
+  v63: bool = not v62 at i63 669..718
+  branch v63, b36, b39(v63) at i63 669..718 decision
 b36:
-  branch v52, b37, b38(v52) at i63 745..751 decision
+  branch v52, b37, b38(v52) at i63 724..730 decision
 b37:
-  v64: u64 = read a27 at i63 755..760
-  v65: u64 = const 0 at i63 763..764
-  v66: bool = gt v64, v65 at i63 755..764
-  jump b38(v66) at i63 755..764
+  v64: u64 = read a27 at i63 734..739
+  v65: u64 = const 0 at i63 742..743
+  v66: bool = gt v64, v65 at i63 734..743
+  jump b38(v66) at i63 734..743
 b38(v67: bool):
-  v68: bool = not v67 at i63 743..765
-  jump b39(v68) at i63 743..765
+  v68: bool = not v67 at i63 722..744
+  jump b39(v68) at i63 722..744
 b39(v69: bool):
-  jump b29(v69) at i63 668..783
+  jump b29(v69) at i63 668..745
 b40:
-  step fail b33 at i63 717..738
-  v70: bool = call f55 g104 (v39) fail b33 at i63 717..738
-  jump b35(v70) at i63 717..738
+  step fail b33 at i63 696..717
+  v70: bool = call f55 g104 (v39) fail b33 at i63 696..717
+  jump b35(v70) at i63 696..717
 b41:
-  v71: u64 = read a27 at i63 905..910
-  v72: u64 = const 0 at i63 913..914
-  v73: bool = gt v71, v72 at i63 905..914
-  branch v73, b42, b43(v73) at i63 905..914 decision
+  v71: u64 = read a27 at i63 867..872
+  v72: u64 = const 0 at i63 875..876
+  v73: bool = gt v71, v72 at i63 867..876
+  branch v73, b42, b43(v73) at i63 867..876 decision
 b42:
-  v74: bool = read a28 at i63 919..930
-  v75: bool = not v74 at i63 918..930
-  jump b43(v75) at i63 918..930
+  v74: bool = read a28 at i63 881..892
+  v75: bool = not v74 at i63 880..892
+  jump b43(v75) at i63 880..892
 b43(v76: bool):
-  drop a14 t10 at i63 40..932
-  return v76 at i63 40..932
+  drop a14 t10 at i63 40..894
+  return v76 at i63 40..894
 b44:
   unreachable at i63 106..118
 b45:
@@ -17225,30 +17245,30 @@ fn f46 = n47 g92 {
   addr a2 = v2 : t10
   addr a3 = v0 : t10
 b0(v0: ptr p2, v1: bool, v2: ptr p2, v3: bool):
-  stack_check at i65 118..288
-  v4: bool = eq v1, v3 at i65 127..156
-  branch v4, b1, b2 at i65 127..156 decision
+  stack_check at i65 99..269
+  v4: bool = eq v1, v3 at i65 108..137
+  branch v4, b1, b2 at i65 108..137 decision
 b1:
-  v5: bool = const false at i65 174..179
-  return v5 at i65 167..179
+  v5: bool = const false at i65 155..160
+  return v5 at i65 148..160
 b2:
-  jump b3 at i65 124..185
+  jump b3 at i65 105..166
 b3:
-  branch v1, b4, b5 at i65 193..205 decision
+  branch v1, b4, b5 at i65 174..186 decision
 b4:
-  step at i65 223..249
-  address a0 at i65 223..249
-  address a1 at i65 223..249
-  v6: bool = call f139 g9 (&a0, &a1) at i65 223..249
-  return v6 at i65 216..249
+  step at i65 204..230
+  address a0 at i65 204..230
+  address a1 at i65 204..230
+  v6: bool = call f139 g9 (&a0, &a1) at i65 204..230
+  return v6 at i65 197..230
 b5:
-  jump b6 at i65 190..255
+  jump b6 at i65 171..236
 b6:
-  step at i65 260..286
-  address a2 at i65 260..286
-  address a3 at i65 260..286
-  v7: bool = call f139 g9 (&a2, &a3) at i65 260..286
-  return v7 at i65 118..288
+  step at i65 241..267
+  address a2 at i65 241..267
+  address a3 at i65 241..267
+  v7: bool = call f139 g9 (&a2, &a3) at i65 241..267
+  return v7 at i65 99..269
 }
 fn f47 = n48 g94 {
   slot s0 = t114

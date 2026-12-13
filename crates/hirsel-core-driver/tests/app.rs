@@ -991,3 +991,6 @@ fn app_class_ceiling_excludes_store_dir_and_effective_grants_bind_explicitly() {
     deploy.verify_recipes(&["sync".to_string()]).unwrap();
     assert!(deploy.unresolved.is_empty(), "{:?}", deploy.unresolved);
 }
+
+#[path = "app/edge_claim.rs"]
+mod edge_claim;
