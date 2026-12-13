@@ -1,4 +1,3 @@
-// W3-W5 on the WIRE v2 codec. Live wire drivers and W1-W2 wait for W3c/W3d.
 pub type State {
     versions: Map[u64, u64],
     live: Map[Bytes, bool],

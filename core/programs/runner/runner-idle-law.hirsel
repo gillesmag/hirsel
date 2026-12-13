@@ -48,9 +48,6 @@ fn idle_place(mut r: runner.Registry[IdleGrant, Hd]) -> Result[(), runner.Regist
     runner.granted(mut r, idle_body, 65536u64, runner.DEFAULT_STEPS)
 }
 
-// The store section the head reports to Status once it serves: the trigger
-// tables declare the index "due", every index of a fresh store is built at its
-// declaration, so all are Public, and nothing has drifted or failed.
 fn idle_store_reported(seen: store.Attention) -> bool {
     let mut due = 0u64
     for report in seen.indexes {
@@ -64,8 +61,6 @@ fn idle_store_reported(seen: store.Attention) -> bool {
     due == 1u64 && list.len(seen.drift) == 0u64 && list.len(seen.owed) == 0u64
 }
 
-// A listener with no clients keeps each accept pending until withdrawn. The Front
-// listens with its TCP options (`host.listen_with`), so both listen forms answer.
 fn idle_net(take seed: (Sender[()], Served[NetOp])) waits {
     let (accepts, take port) = take seed
     let mut net_port = take port
@@ -320,8 +315,6 @@ fn idle_trigger_case(
     result.unwrap(std.dir.remove_all(parent, name))
 }
 
-// L44. In the second case the trigger becomes due at the idle deadline,
-// so the head must participate in deciding whether to drain.
 @test
 fn test_idle_keeps_runs(
     parent: Dir,
@@ -335,7 +328,6 @@ fn test_idle_keeps_runs(
     Ok(())
 }
 
-// RUNNER-SPEC §14.4 "The deploy hold", beside L44: a hot deploy's hold keeps an idle place up.
 @test
 fn test_idle_keeps_held_deploy(
     parent: Dir,

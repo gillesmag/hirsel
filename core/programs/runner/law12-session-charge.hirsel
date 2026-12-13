@@ -1,6 +1,3 @@
-// Law 12 (RUNNER-SPEC §12.1 "Idle session charge"): after the opening window, each idle
-// session adds at most 4,096 logical bytes across Runner and Front, including after
-// earlier traffic has drained, across H1, local dial and H2 (single joined stream).
 @test
 fn warm_wire_place_seat_ceiling(
     tasks: Tasks,
@@ -162,8 +159,6 @@ fn law12_measure_wire_transport(
         before_front,
         out,
     )
-    // Drive maximal-size calls plus subscribe/unsubscribe across every session, then let all
-    // buffers drain back to idle.
     let mut active_peers: List[fixture.Client] = list.with_capacity(seats)
     let mut idx = 0u64
     while let Some(take p0) = list.pop(mut peers) {
@@ -385,7 +380,6 @@ fn law12_measure_h2_transport(
         probe,
         At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 5000u64)),
     ))
-    // Hand one live H2 connection to the FrontGroup.
     let cli = result.unwrap(host.connect(network, h2_addr, Never))
     let (take srv, peer) = result.unwrap(host.accept(mut h2_lis, Never))
     let (take srv_r, take srv_w) = net.split(take srv)
@@ -409,7 +403,6 @@ fn law12_measure_h2_transport(
     let empty_front = idle_front_sample(probe, clock, 0u64, 0u64, 0u64, 1u64, 0u64)
     let empty_h2_bytes = int.saturating_sub(vacant_front.free, empty_front.free)
     result.unwrap(stdout.write(out, "Law12 h2 empty_carrier: front=\(empty_h2_bytes) B\n"))
-    // Open stream 1 as a joined SSE subscription stream on /events.
     let mut open_sse: Bytes = list.new()
     h2_law_headers(
         mut open_sse,
@@ -435,7 +428,6 @@ fn law12_measure_h2_transport(
         .unwrap(stdout.write(
         out, "Law12 h2 single_joined_stream before_traffic: front=\(before_front_b) place_pub=\(before_pub_b) place_serve=\(before_serve_b) total=\(before_total) B (h2_conns=\(before_front.h2_conns) h2_streams=\(before_front.h2_streams) conns=\(before_front.connections))\n",
     ))
-    // Drive sibling H2 streams and a live mutation patch delivered over stream 1, then drain.
     for i in 0 .. 4u64 {
         let sid: u32 = int.narrow(i * 2u64 + 3u64)
         let mut req: Bytes = list.new()
@@ -490,11 +482,6 @@ fn law12_measure_h2_transport(
     Ok(())
 }
 
-/// bug: Runner + Front idle session state or retained post-traffic buffers exceed the
-/// Law 12 4,096 B/session ceiling across H1, local dial or H2 single joined stream.
-/// oracle: RUNNER-SPEC §12.1 "Idle session charge": after the opening window, each idle
-/// session adds at most 4,096 logical bytes across Runner and Front, including after
-/// earlier traffic has drained.
 @test
 fn joint_idle_session_charge_law_12(
     tasks: Tasks,

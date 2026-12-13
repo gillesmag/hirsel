@@ -512,7 +512,6 @@ fn receive_front(take job: FrontReceiver) waits {
                     break
                 }
             },
-            // Behind every Closed this reader passed on, on the same channel.
             SessionsCut(g) => {
                 if g != generation {
                     break
@@ -524,7 +523,6 @@ fn receive_front(take job: FrontReceiver) waits {
                     break
                 }
             },
-            // A framed session's messages and its one Closed go to the session task.
             Messages(take spans, take data) => {
                 queued_bytes += list.len(raw_frame)
                 let Some(to) = front_admissions(incoming) else {

@@ -1,6 +1,3 @@
-// Runner laws for P2 5516-S4b: on-demand idle Directory activation, shared
-// immutable schema/registry descriptions, and pending-deadline discovery.
-
 type IdleSessionTables: shareable + send {
     values: store.Table[u64, u64],
     triggers: triggers.Tables,
@@ -117,7 +114,6 @@ fn runner_directory_idle_preserves_pending_deadline_and_wakes_on_demand(
                 clk,
                 r,
             ))
-            // Schedule a chained trigger due at t1 -> schedules follow-up trigger at t2.
             result
                 .unwrap(directory_session_write(
                 mut session,
@@ -150,7 +146,6 @@ fn runner_directory_idle_preserves_pending_deadline_and_wakes_on_demand(
             let active_bytes = before - idle_session_room()
             assert(directory_session_active(session))
             assert(directory_session_next_due(session) == Some(t1))
-            // Deactivate: must discover and preserve t1 while releasing worker, FDs, and buffers.
             let reported_due = result.unwrap(deactivate_directory_session(mut session))
             assert(!directory_session_active(session))
             assert(reported_due == Some(t1))
@@ -164,25 +159,21 @@ fn runner_directory_idle_preserves_pending_deadline_and_wakes_on_demand(
             let probe = result.unwrap(host.open_dir(parent, "sess-trigger"))
             assert(idle_session_lock_free(probe, "LOCK"))
             drop(take probe)
-            // Before t1, wake_due_directory_session must NOT activate the session.
             clock.set_wall(mut ticks, t1 - 1000u64)
             let early = result
                 .unwrap(wake_due_directory_session(mut session, clk, tasks, r, None, tel))
             assert(early == 0u64)
             assert(!directory_session_active(session))
-            // At t1, wake_due_directory_session activates on demand, fires t1, and discovers t2.
             clock.set_wall(mut ticks, t1)
             let first_fired = result
                 .unwrap(wake_due_directory_session(mut session, clk, tasks, r, None, tel))
             assert(first_fired == 1u64)
             assert(directory_session_active(session))
             assert(directory_session_next_due(session) == Some(t2))
-            // Deactivate again; pending deadline t2 survives across the second idle window.
             let second_due = result.unwrap(deactivate_directory_session(mut session))
             assert(!directory_session_active(session))
             assert(second_due == Some(t2))
             assert(directory_session_next_due(session) == Some(t2))
-            // Foreground read while idle activates on demand and sees t1's durable effect.
             let seen_first = result
                 .unwrap(directory_session_read(
                 mut session,
@@ -198,7 +189,6 @@ fn runner_directory_idle_preserves_pending_deadline_and_wakes_on_demand(
                 },
             ))
             assert(seen_first == Some(42u64))
-            // Deactivate, advance to t2, wake on demand, and verify chained trigger settled.
             let _ = result.unwrap(deactivate_directory_session(mut session))
             clock.set_wall(mut ticks, t2)
             let second_fired = result
@@ -303,7 +293,6 @@ fn runner_directory_idle_shared_spec_and_foreground_rw_cycles(
             if total_idle >= 32768u64 {
                 fail("8 idle sessions sharing one spec retained \(total_idle) B (>= 32 KiB)")
             }
-            // Repeated foreground write -> deactivate -> read cycles across all 8 sessions.
             for idx in 0u64 .. 8u64 {
                 let mut s = option.unwrap(list.pop(mut sessions))
                 let i = 7u64 - idx

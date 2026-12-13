@@ -1,7 +1,3 @@
-// On-demand Directory sessions with shared immutable schema/registry
-// descriptions and pending-deadline discovery across idle <-> active
-// transitions (RUNNER-SPEC §14.4a).
-
 /// Shared, immutable schema and registry description for on-demand Directory
 /// sessions. One `Arc[DirectorySpec[G, H]]` can be shared across arbitrarily
 /// many idle sessions without retaining per-session registries, bound handles,
@@ -14,8 +10,6 @@ pub opaque type DirectorySpec[G: send, H: shareable + inert + send]: shareable +
     triggers: Option[TriggerConfig],
 }
 
-/// Validate and build a shared, immutable `DirectorySpec` once for reuse across
-/// idle and active Directory sessions.
 pub fn directory_spec[G: send, H: shareable + inert + send](
     place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
     schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
@@ -23,7 +17,6 @@ pub fn directory_spec[G: send, H: shareable + inert + send](
     take revision: Bytes,
     take trigger_config: Option[TriggerConfig],
 ) -> Result[Arc[DirectorySpec[G, H]], RegisterError] {
-    // Validate the place registration once upfront, then drop the temporary Registry.
     let _ = placed(place, n_place)?
     Ok(arc
         .new(DirectorySpec(
@@ -74,8 +67,6 @@ fn discover_session_due[G: send, H: shareable + inert + send](
     }
 }
 
-/// Open a new or existing Directory session in the active state, binding its
-/// shared schema and place registration and discovering its initial `next_due`.
 pub fn open_directory_session[G: send, H: shareable + inert + send](
     spec: Arc[DirectorySpec[G, H]],
     take locator: store.DirectoryLocator,
@@ -147,14 +138,12 @@ pub fn dormant_directory_session[G: send, H: shareable + inert + send](
     DirectorySession(spec: arc.share(spec), idle: take idle, next_due, active: None)
 }
 
-/// True when the session currently holds an active Directory writer.
 pub fn directory_session_active[G: send, H: shareable + inert + send](
     session: DirectorySession[G, H],
 ) -> bool {
     option.is_some(session.active)
 }
 
-/// The `StoreId` pinned by this session.
 pub fn directory_session_store_id[G: send, H: shareable + inert + send](
     session: DirectorySession[G, H],
 ) -> store.StoreId {
@@ -193,8 +182,6 @@ pub fn deactivate_directory_session[G: send, H: shareable + inert + send](
     Ok(due)
 }
 
-/// Ensure the session is active, activating its Directory writer and re-binding
-/// its shared schema and registry on demand if currently dormant.
 pub fn activate_directory_session[G: send, H: shareable + inert + send](
     mut session: DirectorySession[G, H],
     tasks: Tasks,
@@ -345,8 +332,6 @@ pub fn wake_due_directory_session[G: send, H: shareable + inert + send](
     Ok(count)
 }
 
-/// Close the session cleanly, draining and closing its Store if active or
-/// dropping its locator if dormant.
 pub fn close_directory_session[G: send, H: shareable + inert + send](
     take session: DirectorySession[G, H],
 ) -> Result[(), OpenError] waits {

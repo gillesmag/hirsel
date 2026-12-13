@@ -16,12 +16,9 @@ fn pool_durable_add(
     Ok(total)
 }
 
-/// bug: a per-session floor sized for a task that rows replaced survived as a constant,
-/// so every idle session still reserved a whole session task's working set.
-/// oracle: Metal TPS Phase 2 law 12 (research-1129 p3-metal-preflight REPORT §3.2): a
-/// session row costs at most 4 KiB of logical bytes while idle; its declared credit
-/// (n_granted, 0 here) is the client's own allowance and is outside that bound. Sessions
-/// still upgrading hold at most `pending_max` tokens, so the cost is measured past them.
+// Each idle session row adds at most 4 KiB of logical bytes; its declared credit
+// (`n_granted`, 0 here) is the client's own allowance and is outside that bound.
+// Sessions still upgrading hold at most `pending_max` tokens, so cost is measured past them.
 pub fn law_serving_budget() -> bool {
     let config = wire_defaults(65536u64, std.http_origin.native_origin())
     let opening = order.max(config.socket.pending_max, FRONT_OPENING_WINDOW_MAX)
@@ -105,7 +102,6 @@ fn window_settings(input: Bytes, now_ns: u64) -> Result[operator.BoundPlace, ope
     operator.read(input, recovery_settings_limits(), "wire.hcfg", "wire", declared, now_ns)
 }
 
-// The one setting a range refusal names; None for any other outcome or for several settings.
 fn sole_range(take ranges: List[operator.OutOfRange]) -> Option[operator.OutOfRange] {
     let mut owned = take ranges
     if list.len(owned) != 1u64 {
@@ -131,7 +127,6 @@ fn call_window_call_range() -> Result[(), String] {
         ) if key == "place.call_window.calls" => (),
         _ => return Error("a window without any call credit must refuse"),
     }
-    // An omitted count binds the default, unlike the explicit zero above.
     let omitted =
         b"operator.Settings(place_template: Some(Place(call_window: Some(CallWindow(item_bytes: Some(44))))))"
     match window_settings(omitted, 0u64) {
@@ -214,9 +209,6 @@ fn call_window_reclaim_deadline() -> Result[(), String] {
     }
 }
 
-// Bug: a first-error check that returns on the call count and never reports the
-// byte share or the delay, or names the template where the instance chose the value.
-// Oracle: the declared ranges, in setting order, each with its selecting assignment.
 @test
 fn call_window_names_every_invalid_sibling() -> Result[(), String] {
     let input =
@@ -248,9 +240,6 @@ fn call_window_names_every_invalid_sibling() -> Result[(), String] {
     }
 }
 
-// Bug: checking the document's template or another Place's values instead of the
-// active Place's effective ones (SET-3), so an overridden template value or a bad
-// value in a declared inactive Place refuses activation.
 @test
 fn call_window_checks_only_the_active_effective_values() -> Result[(), String] {
     let mut declared: List[String] = list.new()
@@ -306,7 +295,6 @@ fn call_window_funding_floor() -> Result[(), String] {
     let window = operator.call_window(settings)
     let sessions = 1u64
     match wire_credit_budget(config, 100000u64, sessions, window) {
-        // One call's record is its fixed credit item and the largest reply it may hold.
         Some(
             shortage,
         ) if shortage.call_record == CREDIT_ITEM_FIXED + REPLY_CEILING
@@ -366,8 +354,6 @@ fn credit_law_caller(i: u64) -> Bytes {
     key
 }
 
-// Raising credit for W waiting peers, and those peers leaving, walk each wait entry and order
-// a bounded number of times, not once per other peer.
 @test
 fn credit_queue_work_grows_linearly() -> Result[(), String] {
     let peers = 1000u64
@@ -415,8 +401,7 @@ fn credit_queue_work_grows_linearly() -> Result[(), String] {
     if list.len(credit_raises(mut book)) != 0u64 || book.held != NO_CREDIT {
         return Error("a departed peer was raised")
     }
-    // 2,000 joins and 2,000 leaves: four walked entries each is linear; main walked about
-    // two million.
+    // 2,000 joins and 2,000 leaves: at most four walked entries per operation.
     if book.scanned > 16u64 * peers {
         return Error("credit queue work grew with the number of waiting peers")
     }
@@ -1230,8 +1215,6 @@ type ReclaimLawServe: send {
     config: WireConfig,
 }
 
-// Both callers are sessions of one Front, served by the place's one session task
-// under a one-call window whose reclaim delay is the law's.
 fn reclaim_law_serve(take job: ReclaimLawServe) -> () waits {
     let ReclaimLawServe(
         intake: take intake,
@@ -1457,14 +1440,8 @@ fn reclaim_law_calls(mut b: ReclaimLawPeer, clock: Clock, initial: CallCredit) -
     }
 }
 
-// How A gives the window up: it returns it, it lets the reclaim deadline pass, or it
-// closes and its transport breaks with the reclaim Credit still unwritten.
 type ReclaimLawEnd: key + send = Forfeits | Expires | Leaves
 
-// A sends its Close while its session's one unit, the reclaim Credit, is stuck in the
-// Front's writer, and then the writer's direction breaks. A peer that closed and is gone
-// holds nothing (RUNNER-SPEC §3): B's grant follows with no deadline run, so the clock
-// that never advanced still reads zero.
 fn reclaim_law_leave(
     mut a: ReclaimLawPeer,
     mut b: ReclaimLawPeer,
@@ -1560,7 +1537,6 @@ fn reclaim_law_drive(take job: ReclaimLawDrive) -> () waits {
     if b.epoch != 2u64 || b.caller == a.caller || !reclaim_law_grant(b.grant, 0u64) {
         fail("B's oldest legal head must start with no room")
     }
-    // With the reclaim write blocked, its timer must not have started.
     if clock.idle(mut timer) != Some(30000000000u64) {
         fail("a staged reclaim armed an alarm before the writer completed")
     }
@@ -1693,9 +1669,6 @@ fn test_credit_recovery_two_caller(
     Ok(())
 }
 
-// RUNNER-SPEC §16.7 B-L1 and B-L3: a reader over the simulated Bucket beside its holder. The
-// holder is a plain `Db` with its own publisher, and every row a session of the reader
-// receives is compared with what a session of the holder received at the same version.
 fn reader_law_range(tx: store.Tx, h: Qh, take _arg: u32) -> Result[Answer[()], Capacity] {
     table_answer("data", h.t, Included(1u64), Included(16u64))
 }
@@ -1736,7 +1709,6 @@ type ReaderLawJob: send {
     config: ReaderConfig
 }
 
-// The reader's task: it builds the `Follower` it owns and runs `run_reader` until it ends.
 fn reader_law_follow(take job: ReaderLawJob) -> bool waits {
     let ReaderLawJob(
         endpoint: endpoint,
@@ -1815,8 +1787,6 @@ fn reader_law_stop(take rd: ReaderLawReader) waits {
     }
 }
 
-// A checkpoint can replace the publisher's capture without changing the branch version.
-// Observe two such cuts and keep each published round alive through reader shutdown.
 @test
 fn test_reader_rebases_idle_cuts(real: Clock, rnd: Random, tasks: Tasks) -> Result[(), ()] waits {
     let mut spec = s3.bucket.spec(30158u64)
@@ -1963,7 +1933,6 @@ type ReaderLawHolder {
     image: Map[Bytes, Bytes]
 }
 
-// The oracle: the query's value at each holder version, as a session of the holder saw it.
 type ReaderLawModel {
     values: List[(u64, Map[Bytes, Bytes])],
     head: u64
@@ -2055,8 +2024,6 @@ fn reader_law_retire(take hd: ReaderLawHolder) waits {
     result.unwrap(store.close(take db))
 }
 
-// One durable holder commit that changes the query's value, released to the holder's
-// publisher. `value` None deletes `key`.
 fn reader_law_commit(mut hd: ReaderLawHolder, key: u64, value: Option[u64]) -> u64 waits {
     let done = match value {
         Some(
@@ -2087,7 +2054,6 @@ fn reader_law_commit(mut hd: ReaderLawHolder, key: u64, value: Option[u64]) -> u
     store.version(store.snapshot(hd.db))
 }
 
-// The session under test. `seen` is its bookmark: the highest version it has received.
 type ReaderLawSession {
     owner: Option[FixtureOwner],
     on_reader: bool,
@@ -2105,7 +2071,6 @@ fn reader_law_at(c: ReaderLawSession, version: u64) -> Option[store.Position] {
     }
 }
 
-// B-L1's three clauses, on one content unit.
 fn reader_law_unit(mut c: ReaderLawSession, batch: KeyedBatch, model: ReaderLawModel) {
     if batch.version < c.seen {
         fail("B-L1: a session's version decreased")
@@ -2148,8 +2113,6 @@ fn reader_law_join(
     reader_law_unit(mut c, first, model)
 }
 
-// A read arriving at the reader: served there, or forwarded to the holder when the reader
-// answers that it is behind.
 fn reader_law_read(
     mut c: ReaderLawSession,
     rd: ReaderLawReader,
@@ -2180,8 +2143,6 @@ fn reader_law_read(
     }
 }
 
-// Every unit owed to a connected session up to the holder's last change is received and
-// checked. A session of the reader first waits for the reader with `AtLeast`.
 fn reader_law_drain(
     mut c: ReaderLawSession,
     rd: ReaderLawReader,
@@ -2272,7 +2233,6 @@ fn test_reader_prefix(real: Clock, rnd: Random, tasks: Tasks) -> Result[(), ()] 
             result.unwrap(store.durable(mut hd.db, ticket))
             model.head = store.version(store.snapshot(hd.db))
         } else if op == 6u64 {
-            // Holder takeover: the next holder opens the Place the last one closed.
             if !c.on_reader {
                 reader_law_leave(mut c)
             }
@@ -2306,9 +2266,6 @@ fn test_reader_prefix(real: Clock, rnd: Random, tasks: Tasks) -> Result[(), ()] 
     Ok(())
 }
 
-// B-L3's oracle: a `Serve` to a read taken at `asked_ns` with bound `ms` holds every commit
-// that was durable before `asked_ns - ms`. `commits` pairs each holder version with the
-// virtual time its commit returned durable.
 fn reader_law_bounded(
     answer: ReadAnswer,
     asked_ns: u64,
@@ -2355,8 +2312,6 @@ fn test_bounded_stale_holds(real: Clock, rnd: Random, tasks: Tasks) -> Result[()
         let version = reader_law_commit(mut hd, k, Some(k))
         list.push(mut commits, (version, host.mono_ns(s.time)))
     }
-    // A read past its bound makes the reader observe the head. While that catch-up is in
-    // flight, behind the reader's head request, the holder commits once more.
     let (to, from): (Sender[ReadAnswer], Receiver[ReadAnswer]) = channel.new(1u64)
     let began = host.mono_ns(s.time)
     result
@@ -2385,8 +2340,6 @@ fn test_bounded_stale_holds(real: Clock, rnd: Random, tasks: Tasks) -> Result[()
     let within_ms = (taken - late_ns) / 2000000u64
     let answer = reader_law_ask(rd, s.time, Some(BoundedStale(within_ms)), None, 120000u64)
     let _ = reader_law_bounded(answer, taken, within_ms, commits)
-    // A reader that cannot finish an observation by the read's deadline: one more commit ages
-    // past the bound, and the read allows less time than one request takes.
     let last = reader_law_commit(mut hd, 2u64, Some(98u64))
     list.push(mut commits, (last, host.mono_ns(s.time)))
     host.sleep_until(s.time, host.mono_ns(s.time) + 40u64 * link_ns)
