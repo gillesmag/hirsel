@@ -67,8 +67,6 @@ export function highlightRanges(query: Query, tree: NonNullable<ReturnType<Parse
     };
   });
 
-  // The earliest range wins. For equal starts, favor the shorter range and
-  // then the more specific capture (e.g. a method call over a field).
   ranges.sort((a, b) => a.start - b.start || a.end - b.end ||
     b.priority - a.priority || a.type - b.type || b.modifiers - a.modifiers);
   const selected: Highlight[] = [];

@@ -37,7 +37,6 @@ def install_cli(cli):
 
 
 def parser_output():
-    """Name the compiled libraries by the C sources and Tree-sitter build configuration."""
     digest = hashlib.blake2b()
     for grammar in (GRAMMAR, GRAMMAR / "data"):
         files = [*grammar.glob("tree-sitter.json"), *grammar.glob("src/**/*.c"), *grammar.glob("src/**/*.h")]

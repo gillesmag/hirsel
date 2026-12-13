@@ -65,7 +65,6 @@ IDENTIFIER_POSITIONS = [
 
 
 def compiler_words():
-    """Read the compiler's reserved words and its other fixed identifier words."""
     source = SYMBOLS.read_text()
     fixed = {name: text for text, name in re.findall(r'"([^"]+)" => sym::(\w+),', source)}
     body = re.search(r"pub fn keyword_symbol\(.*?matches!\(\s*s,(.*?)\)", source, re.S)
@@ -103,7 +102,6 @@ def load_parser(library, language_name="hirsel"):
 
 
 def hirsel_fences(path):
-    """Read fenced blocks with all info strings beginning with the word hirsel."""
     opening = None
     fence_info = None
     for line_number, line in enumerate(path.read_bytes().splitlines(keepends=True), 1):
@@ -198,7 +196,6 @@ def check(parser, comments, path, source, start=None, line_offset=0):
 
 
 def check_doc_fences(parser, comments, path):
-    """Check one Markdown document, keeping live examples, signatures, and unbuilt samples distinct."""
     rel = path.relative_to(ROOT).as_posix()
     is_std_api = Path(rel).is_relative_to(corpus_manifest.STD_API_DIR)
     recipe_index = 0
@@ -238,7 +235,6 @@ def check_doc_fences(parser, comments, path):
 
 
 def run(library, paths=None):
-    """Check the whole corpus, or only `paths` when given."""
     # Keep the shared object loaded for the life of the parser and queries.
     _grammar, parser, comments = load_parser(library)
     source_count = source_negative = 0

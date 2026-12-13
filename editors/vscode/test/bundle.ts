@@ -24,7 +24,6 @@ export async function run() {
     "fn broken() -> u64 { true }\n")));
   const onBroken = () => vscode.languages.getDiagnostics(uri).filter(({ range }) => range.start.line === broken);
   await waitFor(() => onBroken().length > 0, "a compiler diagnostic for the unsaved detached buffer");
-  // `true` where `u64` is expected breaks docs/spec/language.md LANG-11 (typing is local).
   assert.deepEqual(onBroken().map(({ code }) => typeof code === "object" ? code.value : code), ["LANG-11"]);
   await waitFor(async () => {
     const hovers = await vscode.commands.executeCommand<vscode.Hover[]>(

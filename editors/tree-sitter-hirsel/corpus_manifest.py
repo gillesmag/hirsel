@@ -10,7 +10,6 @@ DOC_GATES = frozenset({"fences", "fences-std", "commands"})
 
 
 def registry_doc_paths(root: Path) -> set[str]:
-    """Return repo-relative Markdown paths gated for fences or commands in docs/gated-documents.txt."""
     manifest = root / REGISTRY
     if not manifest.is_file():
         return set()
@@ -28,7 +27,6 @@ def registry_doc_paths(root: Path) -> set[str]:
 
 
 def is_doc_path(root: Path, rel: str, gated: set[str] | None = None) -> bool:
-    """Whether repo-relative `rel` is a Markdown document covered by the editor corpus."""
     file = Path(rel)
     if file.suffix != ".md":
         return False
@@ -40,7 +38,6 @@ def is_doc_path(root: Path, rel: str, gated: set[str] | None = None) -> bool:
 
 
 def is_editor_input(root: Path, rel: str, gated: set[str] | None = None) -> bool:
-    """Whether repo-relative `rel` is checked by the editor grammar corpus."""
     file = Path(rel)
     if file.suffix == ".hcfg":
         return True
@@ -50,7 +47,6 @@ def is_editor_input(root: Path, rel: str, gated: set[str] | None = None) -> bool
 
 
 def corpus_doc_paths(root: Path) -> list[Path]:
-    """Return all Markdown documents in the full editor corpus in deterministic order."""
     docs: dict[str, Path] = {}
     spec = root / SPEC_DIR
     if spec.is_dir():
@@ -69,7 +65,6 @@ def corpus_doc_paths(root: Path) -> list[Path]:
 
 
 def select_corpus_docs(root: Path, paths: list[Path] | None) -> list[Path]:
-    """Return full corpus Markdown paths, or the subset of `paths` in the corpus."""
     if paths is None:
         return corpus_doc_paths(root)
     gated = registry_doc_paths(root)
