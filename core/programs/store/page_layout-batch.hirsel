@@ -1269,7 +1269,7 @@ fn remove_edge_private(
         ) => remove_edge_path(mut kid, reverse, private_from, mut next, mut popped_key, mut value)?,
         ColdPage(_) => fail("page: cold child requires a resolver"),
     }
-    finish_remove_child(mut page, slot, revised, mut next, resident_edit_frame)
+    finish_remove_child(mut page, slot, revised, None, mut next, resident_edit_frame)
 }
 
 fn remove_edge_path(

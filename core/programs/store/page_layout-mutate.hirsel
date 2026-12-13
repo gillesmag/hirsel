@@ -698,6 +698,7 @@ fn finish_insert_child(
     mut next: u64,
     load: scoped fn(PagePtr) -> Result[Arc[Page], Error],
 ) -> Result[(Option[List[PagePiece]], bool), Error] {
+    let mut sibling: Option[Arc[Page]] = None
     if shrank && sib_cold && check_sib {
         let candidate = match view revised {
             Some(parts) => arc.share(parts[0u64].root),
@@ -708,11 +709,11 @@ fn finish_insert_child(
         }
         if child_needs_rebalance(candidate) {
             let siblings = count(page.image)
-            let _ = edit_page(
+            sibling = Some(edit_page(
                 page.kids[sibling_index(slot, siblings)],
                 level(page.image) - 1,
                 load,
-            )?
+            )?)
         }
     }
     if let Some(take opened) = take loaded {
@@ -732,7 +733,7 @@ fn finish_insert_child(
         refresh_child(mut page, slot)
         return Ok((None, false))
     }
-    let rebuilt = rebalance_child(mut page, slot, mut next, load)?
+    let rebuilt = rebalance_child(mut page, slot, take sibling, mut next, load)?
     let smaller = if let Some(parts) = view rebuilt {
         list.len(parts) == 1 && sealed_size(parts[0].root.image) < sealed_size(page.image)
     } else {
@@ -1180,6 +1181,7 @@ fn insert_path_checked(
 fn rebalance_child(
     mut page: Page,
     slot: u64,
+    take sibling: Option[Arc[Page]],
     mut next: u64,
     load: scoped fn(PagePtr) -> Result[Arc[Page], Error],
 ) -> Result[Option[List[PagePiece]], Error] {
@@ -1202,8 +1204,11 @@ fn rebalance_child(
         slot
     }
     let right = left + 1
-    let left_page = edit_page(page.kids[left], lvl, load)?
-    let right_page = edit_page(page.kids[right], lvl, load)?
+    let (take left_page, take right_page) = match take sibling {
+        Some(take opened) if left == slot => (edit_page(page.kids[left], lvl, load)?, take opened),
+        Some(take opened) => (take opened, edit_page(page.kids[right], lvl, load)?),
+        None => (edit_page(page.kids[left], lvl, load)?, edit_page(page.kids[right], lvl, load)?),
+    }
     let divider = slot_key(page.image, right)
     let works = if unary {
         count(left_page.image) + count(right_page.image) <= 3
@@ -1272,6 +1277,7 @@ fn finish_remove_child(
     mut page: Page,
     slot: u64,
     parts: Option[List[PagePiece]],
+    take sibling: Option[Arc[Page]],
     mut next: u64,
     load: scoped fn(PagePtr) -> Result[Arc[Page], Error],
 ) -> Result[Option[List[PagePiece]], Error] {
@@ -1282,11 +1288,11 @@ fn finish_remove_child(
         page.loose_below = true
         if list.len(revised) == 1 {
             page.kids[slot] = HotPage(arc.share(revised[0].root))
-            return rebalance_child(mut page, slot, mut next, load)
+            return rebalance_child(mut page, slot, take sibling, mut next, load)
         }
         return adopt_children(mut page, slot, revised, false, mut next)
     }
-    rebalance_child(mut page, slot, mut next, load)
+    rebalance_child(mut page, slot, take sibling, mut next, load)
 }
 
 fn finish_split(mut root: Arc[Page], parts: List[PagePiece], mut next: u64) -> Result[(), Error] {
@@ -1395,17 +1401,18 @@ fn remove_checked_private(
             Some(_) => None,
             None => Some(arc.share(child)),
         }
+        let mut sibling: Option[Arc[Page]] = None
         if let Some(check_child) = view candidate {
             if child_needs_rebalance(check_child) {
-                let _ = edit_page(
+                sibling = Some(edit_page(
                     page.kids[sibling_index(slot, siblings)],
                     level(page.image) - 1,
                     load,
-                )?
+                )?)
             }
         }
         page.kids[slot] = HotPage(take child)
-        return finish_remove_child(mut page, slot, revised, mut next, load)
+        return finish_remove_child(mut page, slot, revised, take sibling, mut next, load)
     }
     let mut loaded: Option[Arc[Page]] = None
     let revised = match page.kids[slot] {
@@ -1441,7 +1448,7 @@ fn remove_checked_private(
     if !deleted {
         return Ok(None)
     }
-    finish_remove_child(mut page, slot, revised, mut next, load)
+    finish_remove_child(mut page, slot, revised, None, mut next, load)
 }
 
 fn remove_checked_path(
