@@ -1086,7 +1086,8 @@ pub fn journal_law_db(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
     if file_seq(db) != before {
         return false
     }
-    result.unwrap(close(take db))
+    // Close without the clean-close cut so reopen replays the live segment.
+    result.unwrap(close_without_cut(take db))
     let mut reopened = result.unwrap(open_funded(tasks, d, c, r, options))
     if pages.holder_heads(reopened.holders)[0].head != ci.id.version + 1
         || pages.holder_heads(reopened.holders)[0].at < ci.at {

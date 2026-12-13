@@ -187,9 +187,11 @@ pub fn disk_law_db(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
     }
     result.unwrap(durable(mut db, commit_ticket))
     result.unwrap(close(take db))
+    // The schema cut kept the creator's empty j-1, so cut 3 created j-2 and
+    // this open creates j-3 (STORE-SPEC §11.12 step 1).
     let mut reopened = result.unwrap(open_funded(tasks, d, c, r, options))
     if identity(reopened) != id
-        || open_number(reopened) != 4
+        || open_number(reopened) != 3
         || version(snapshot(reopened)) != 2
         || pages.holder_next_node(reopened.holders) < high {
         return false
