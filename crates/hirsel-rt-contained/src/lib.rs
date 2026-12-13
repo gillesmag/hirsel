@@ -821,7 +821,7 @@ mod tests {
         clippy::disallowed_methods,
         reason = "a test runs the program it built, under the selected ARM runner when there is one"
     )]
-    pub(crate) fn child() -> Command {
+    fn child() -> Command {
         let executable = std::env::current_exe().unwrap();
         #[cfg(target_arch = "aarch64")]
         {
@@ -853,6 +853,23 @@ mod tests {
         assert!(output.status.success(), "{output:?}");
         let stdout = String::from_utf8(output.stdout).unwrap();
         assert!(stdout.contains("verified 900 entries"), "{stdout}");
+    }
+
+    #[test]
+    fn import_crossing_allocations_are_constant() {
+        // The global allocator also sees other test threads in this process.
+        let output = child()
+            .args([
+                "--ignored",
+                "--exact",
+                "imports::tests::crossing_allocations_child",
+                "--test-threads=1",
+                "--nocapture",
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stdout).contains("crossings allocate nothing"));
     }
 
     #[test]

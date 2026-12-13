@@ -513,19 +513,3 @@ fn crossing_allocations_child() {
     });
     println!("crossings allocate nothing");
 }
-
-#[test]
-fn crossing_allocations_are_constant() {
-    let output = crate::tests::child()
-        .args([
-            "--ignored",
-            "--exact",
-            "imports::tests::crossing_allocations_child",
-            "--test-threads=1",
-            "--nocapture",
-        ])
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
-    assert!(String::from_utf8_lossy(&output.stdout).contains("crossings allocate nothing"));
-}
