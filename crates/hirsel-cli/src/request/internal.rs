@@ -3,6 +3,26 @@ use crate::request::launch::dev::compiler;
 use hirsel_pkg::read_source;
 use std::path::Path;
 
+/// Whether `args` invokes an internal `Compiler`-grant worker subprocess.
+///
+/// These workers are bounded children spawned by `hirsel-compiler` (including
+/// Landlock-confined workers that cannot open the toolchain manager home);
+/// the parent process holds the active generation lease for the worker's lifetime.
+pub fn is_compiler_worker(args: &[String]) -> bool {
+    match args {
+        [arg, ..] if arg == hirsel_core_ids::module_build::WORKER => true,
+        [arg] => matches!(
+            arg.as_str(),
+            hirsel_compiler::grant::module::WORKER
+                | hirsel_compiler::grant::module::EVALUATE_WORKER
+                | check_library::WORKER_ARG
+                | hirsel_compiler::read_source::WORKER_ARG
+                | hirsel_compiler::PUBLICATION_WORKER
+        ),
+        _ => false,
+    }
+}
+
 pub(super) fn compiler_worker(
     compiler: hirsel_core_ids::CompilerIdentity,
     args: &[String],

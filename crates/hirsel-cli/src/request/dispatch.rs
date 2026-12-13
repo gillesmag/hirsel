@@ -26,6 +26,7 @@ pub(crate) use watch::resident_scratch as watch_resident_scratch;
 mod workspace;
 use envelope::{error_to_envelope, structured_execution};
 use internal::compiler_worker;
+pub use internal::is_compiler_worker;
 use launch::dev::compiler;
 
 #[path = "../check_library.rs"]

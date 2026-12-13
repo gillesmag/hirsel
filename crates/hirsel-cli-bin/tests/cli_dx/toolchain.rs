@@ -362,3 +362,138 @@ fn workspace_test_skips_testless_members_and_accepts_attached_jobs() {
     assert!(!err.contains("root_limit"), "stderr: {err}");
     assert!(!err.contains("unknown option"), "stderr: {err}");
 }
+
+#[test]
+fn compiler_worker_skips_manager_home_lease_under_inaccessible_home() {
+    use serde_json::json;
+    use std::fs;
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+    use std::process::Stdio;
+
+    let dir = tempfile::tempdir().unwrap();
+    let prefix = dir.path().canonicalize().unwrap();
+    let version = hirsel_core_driver::installation::version().unwrap();
+    let tag = format!("v{version}");
+    let target = hirsel_core_driver::host::HOST_TARGET.triple();
+    let id = "12".repeat(16);
+    let digest = "ab".repeat(32);
+    let owned = prefix.join(".hirsel");
+    let state = owned.join(".install");
+    let generation = owned
+        .join("toolchains")
+        .join(&tag)
+        .join(target)
+        .join(&digest);
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .recursive(true)
+        .create(&generation)
+        .unwrap();
+    fs::DirBuilder::new().mode(0o700).create(&state).unwrap();
+    let installed = generation.join("hirsel");
+    let source = hirsel_bin();
+    fs::hard_link(&source, &installed)
+        .or_else(|_| fs::copy(&source, &installed).map(|_| ()))
+        .unwrap();
+    fs::set_permissions(&installed, fs::Permissions::from_mode(0o700)).unwrap();
+
+    let write = |path, value| {
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)
+            .unwrap();
+        serde_json::to_writer(file, &value).unwrap();
+    };
+    write(state.join("owner.json"), json!({"v": 2, "install_id": id}));
+    let key = hirsel_distribution::Digest::of(tag.as_bytes());
+    write(
+        state.join(format!("generation-{key}.json")),
+        json!({
+            "tag": tag, "archive": digest, "record": "32".repeat(32),
+            "inventory": "34".repeat(32), "compiler_leases": true,
+        }),
+    );
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o400)
+        .open(state.join(format!("lease-{digest}")))
+        .unwrap();
+    let compiler_hash = hirsel_distribution::Digest::of(&fs::read(&source).unwrap());
+    write(
+        generation.join("hirsel-build.json"),
+        json!({
+            "version": version,
+            "commit": "1".repeat(40),
+            "hirsel_sha256": compiler_hash,
+        }),
+    );
+    write(
+        generation.join("install-receipt.json"),
+        json!({
+            "v": 1, "product": "hirsel", "install_id": id, "method": "standalone",
+            "installed_by": "install.sh", "version": version, "target": target,
+            "archive_sha256": digest, "prefix": owned,
+            "path": {"policy": "no-modify", "status": "skipped"}
+        }),
+    );
+
+    // Search-only manager home: the binary under toolchains/.../hirsel can still
+    // be executed, while opening the manager home directory fails with EACCES
+    // (mirroring Landlock confinement of Compiler-grant workers).
+    struct RestoreMode(std::path::PathBuf);
+    impl Drop for RestoreMode {
+        fn drop(&mut self) {
+            let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o700));
+        }
+    }
+    fs::set_permissions(&owned, fs::Permissions::from_mode(0o100)).unwrap();
+    let _restore = RestoreMode(owned.clone());
+
+    // Normal top-level invocation must still enforce the generation lease.
+    let top = Command::new(&installed)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(
+        top.status.code(),
+        Some(75),
+        "top-level invocation must fail closed on inaccessible manager home: {}",
+        stderr(&top)
+    );
+    assert!(
+        stderr(&top).contains("open manager home"),
+        "expected manager home error, got: {}",
+        stderr(&top)
+    );
+
+    // Sandboxed Compiler-grant workers rely on the parent's active lease and
+    // must not fail with EACCES trying to open the manager home at startup.
+    for worker_arg in [
+        "__check-library",
+        "__read-source",
+        "__compile-source-module",
+        "__evaluate-guest",
+        "__restore-publication-module",
+        "__build-module",
+    ] {
+        let out = Command::new(&installed)
+            .arg(worker_arg)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let err = stderr(&out);
+        assert_ne!(
+            out.status.code(),
+            Some(75),
+            "{worker_arg} failed generation lease under inaccessible manager home: {err}"
+        );
+        assert!(
+            !err.contains("open manager home"),
+            "{worker_arg} attempted to open manager home: {err}"
+        );
+    }
+}

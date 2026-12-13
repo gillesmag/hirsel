@@ -44,22 +44,26 @@ fn main() {
             std::process::exit(2);
         }
     };
-    let _generation = match std::env::current_exe()
-        .map_err(|e| {
-            hirsel_distribution::Failure::new(
-                hirsel_distribution::Code::Filesystem,
-                format!("locate running compiler: {e}"),
-            )
-        })
-        .and_then(|path| hirsel_distribution::launcher::compiler_lease(&path))
-    {
-        Ok(lease) => lease,
-        Err(failure) => {
-            if let Some(code) = startup_json_failure(&raw_args, &failure) {
-                std::process::exit(code);
+    let _generation = if hirsel_cli::request::is_compiler_worker(&args) {
+        None
+    } else {
+        match std::env::current_exe()
+            .map_err(|e| {
+                hirsel_distribution::Failure::new(
+                    hirsel_distribution::Code::Filesystem,
+                    format!("locate running compiler: {e}"),
+                )
+            })
+            .and_then(|path| hirsel_distribution::launcher::compiler_lease(&path))
+        {
+            Ok(lease) => lease,
+            Err(failure) => {
+                if let Some(code) = startup_json_failure(&raw_args, &failure) {
+                    std::process::exit(code);
+                }
+                eprintln!("hirsel: {}: {}", failure.code.name(), failure.detail);
+                std::process::exit(failure.code.exit());
             }
-            eprintln!("hirsel: {}: {}", failure.code.name(), failure.detail);
-            std::process::exit(failure.code.exit());
         }
     };
     let compiler = hirsel_compiler_id::IDENTITY;
