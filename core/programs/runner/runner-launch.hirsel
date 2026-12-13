@@ -58,29 +58,13 @@ fn run_class_install[G: send, H: shareable + inert + send, A: send](
     take configured: PlaceRun[G, H, (), A],
 ) -> Result[Ended, MainError] waits {
     let fields = class_install_fields(configured.clock) ?=> Start
-    let n_place = fields.image.n_place
-    let access = store_access(take configured, n_place) ?=> Start
-    let mut made = activate_place(access.place, n_place)
-    let head = head_owner(activation_owners(mut made))
-    let reservation = reserve_offline_store(
-        access,
-        n_place,
+    let access = store_access(take configured, fields.image.n_place) ?=> Start
+    let installed = class_install_phase(
+        take access,
+        fields.activation,
         scoped fn(_short: store.Shortage, _cap: Capacity) -> () {},
     )
-    let installed = match take reservation {
-        Ok(
-            take options,
-        ) => operate_install(
-            take head,
-            take access,
-            take options,
-            ClassInstall(fields.activation),
-            n_place,
-        ),
-        Error(take problem) => Error(take problem),
-    }
-    release_activation(take made)
-    Ok(finish_install(take installed) ?=> Start)
+    Ok((take installed) ?=> Start)
 }
 
 fn run_store_place[G: send, H: shareable + inert + send, A: send](

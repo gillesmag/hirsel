@@ -10,55 +10,32 @@ pub fn prepare_place[G: send, H: shareable + inert + send, A: send](
     let p = store_run(take setup)
     let n_place = launch_n_place(p.n_place)
     let access = store_access(take p, n_place)?
-    let options = reserve_offline_store(
-        access,
+    prepare_phase(
+        take access,
         n_place,
+        take attempt,
+        take image,
+        take fates,
         scoped fn(short: store.Shortage, cap: Capacity) -> () waits {
             report_store_shortage(Some(errors), short, cap)
         },
-    )?
-    prepare_placed(take access, take options, n_place, take attempt, take image, take fates)
-}
-
-// The fates arrive as the launch's value-codec bytes; ones that do not decode,
-// or whose entries are unsorted or repeated, refuse the launch.
-fn operate_prepare[G: send, H: shareable + inert + send](
-    take p: StoreAccess[G, H],
-    take options: store.Opening,
-    n_place: u64,
-    attempt: LaunchBytes,
-    image: LaunchBytes,
-    held: LaunchBytes,
-) -> Result[Ended, StartError] waits {
-    let Some(take fates) = fate.decode(launch_bytes(held)) else {
-        return Error(Missing("prepare fates"))
-    }
-    prepare_placed(
-        take p,
-        take options,
-        n_place,
-        launch_bytes(attempt),
-        launch_bytes(image),
-        take fates,
     )
 }
 
 fn prepare_placed[G: send, H: shareable + inert + send](
     take p: StoreAccess[G, H],
     take options: store.Opening,
-    n_place: u64,
     take attempt: Bytes,
     take image: Bytes,
     take fates: places.Fates,
 ) -> Result[Ended, StartError] waits {
-    let setup = prepare_setup(take p, take options, n_place, take attempt, take image, take fates)?
+    let setup = prepare_setup(take p, take options, take attempt, take image, take fates)?
     prepare_ended(prepare_deploy(setup))
 }
 
 fn prepare_setup[G: send, H: shareable + inert + send](
     take p: StoreAccess[G, H],
     take options: store.Opening,
-    n_place: u64,
     take attempt: Bytes,
     take image: Bytes,
     take fates: places.Fates,
@@ -69,7 +46,7 @@ fn prepare_setup[G: send, H: shareable + inert + send](
         schema: schema,
         clock: clock,
         tasks: tasks,
-        policy: StorePolicy(triggers: take entries, ..),
+        policy: StorePolicy(triggers: take entries, allowance: n_place, ..),
         ..,
     ) = take p
     let Disk(scratch, ..) = view backing.source else {
@@ -164,14 +141,7 @@ fn run_packed_prepare[G: send, H: shareable + inert + send, A: send](
     )
         ?=> Start
     let image = ReleaseImage(revision: take revision, digest: clone(digest), target: take target)
-    let setup = prepare_setup(
-        take access,
-        take options,
-        n_place,
-        take attempt,
-        take digest,
-        take fates,
-    )
+    let setup = prepare_setup(take access, take options, take attempt, take digest, take fates)
         ?=> Start
     let source = prepare_result(store.open_export(
         setup.scratch,

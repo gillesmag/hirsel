@@ -1,0 +1,69 @@
+// The offline phase entries of DRV-5: prepare, install, class install and the Store
+// operations. Each takes a `StoreAccess` (backing, registration, schema, `StorePolicy`,
+// Clock, Random, Tasks) and nothing a serving start reads: no ServingConfig, listener,
+// Front, Wire, telemetry, mint, grant or member. Each sizes its own Store Opening from that
+// access with `reserve_offline_store` and works at the policy's admitted allowance, so no
+// phase takes a separate registration size. `held` is what the calling task already holds
+// of the Place's activation (the allowance when it registered). `report` receives a Store
+// shortage; the caller chooses where it goes, so a silent phase reaches no diagnostic stream.
+// Each phase is its own root, so one phase's reach never widens another's (PACK-7).
+
+// Prepare the pending deploy in the export scratch the access's disk backing names
+// (docs/spec/launch.md "Preparing the pending trigger report").
+fn prepare_phase[G: send, H: shareable + inert + send](
+    take access: StoreAccess[G, H],
+    held: u64,
+    take attempt: Bytes,
+    take image: Bytes,
+    take fates: places.Fates,
+    report: scoped fn(store.Shortage, Capacity) -> () waits,
+) -> Result[Ended, StartError] waits {
+    let options = reserve_offline_store(access, held, report)?
+    prepare_placed(take access, take options, take attempt, take image, take fates)
+}
+
+// Install `selection` on the access's persistent Store with the caller's registration head.
+// The installed activation version, or the refusal; the caller frames the host's reply.
+fn install_phase[G: send, H: shareable + inert + send](
+    take head: Result[Registry[G, H], RegisterError],
+    take access: StoreAccess[G, H],
+    held: u64,
+    selection: Selection,
+    report: scoped fn(store.Shortage, Capacity) -> () waits,
+) -> Result[u64, StartError] waits {
+    let options = reserve_offline_store(access, held, report)?
+    let allowance = access.policy.allowance
+    operate_install(take head, take access, take options, selection, allowance)
+}
+
+// Install class activation `activation`: register once at the allowance in this task, install,
+// release the registration whatever the install met, then send the host its reply.
+fn class_install_phase[G: send, H: shareable + inert + send](
+    take access: StoreAccess[G, H],
+    activation: u64,
+    report: scoped fn(store.Shortage, Capacity) -> () waits,
+) -> Result[Ended, StartError] waits {
+    let allowance = access.policy.allowance
+    let mut made = activate_place(access.place, allowance)
+    let head = head_owner(activation_owners(mut made))
+    let installed = install_phase(
+        take head,
+        take access,
+        allowance,
+        ClassInstall(activation),
+        report,
+    )
+    release_activation(take made)
+    finish_install(take installed)
+}
+
+// Run Store operation `op` (dry run, verify, repair or a snapshot).
+fn store_phase[G: send, H: shareable + inert + send](
+    access: StoreAccess[G, H],
+    held: u64,
+    op: StoreOp,
+    report: scoped fn(store.Shortage, Capacity) -> () waits,
+) -> Result[Ended, StartError] waits {
+    let options = reserve_offline_store(access, held, report)?
+    run_store_op(access, take options, access.policy.allowance, op)
+}

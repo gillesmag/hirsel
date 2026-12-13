@@ -1513,3 +1513,76 @@ fn store_policy_allowance_bounds() -> Result[(), String] {
         Error(_) => Error("the bounded check ran out of bytes"),
     }
 }
+
+// One offline phase entry on `access`, holding the allowance it registers at: 0 prepare,
+// 1 install, 2 dry run. No serving input reaches any of them.
+fn offline_phase(take job: (u8, StoreAccess[(), ()])) -> Result[Ended, StartError] waits {
+    let (phase, take access) = take job
+    let held = access.policy.allowance
+    let silent = scoped fn(_short: store.Shortage, _cap: Capacity) -> () {}
+    match phase {
+        0u8 => prepare_phase(take access, held, list.new(), list.new(), fate.none(), silent),
+        1u8 => {
+            let mut made = activate_place(access.place, held)
+            let head = head_owner(activation_owners(mut made))
+            let installed = install_phase(
+                take head,
+                take access,
+                held,
+                InstallAt(1u64, fate.none()),
+                silent,
+            )
+            release_activation(take made)
+            let _ = installed?
+            Ok(Unstarted)
+        },
+        _ => store_phase(access, held, DryRun, silent),
+    }
+}
+
+/// bug: an offline phase entry sized its Store from something other than its StoreAccess (a
+/// serving term, another allowance), or did its own work before sizing, so it needed a
+/// serving input or met its Store unfunded.
+/// oracle: DRV-5 "Prepare, install, class install, Store maintenance" and RUNNER-SPEC §12.1
+/// "Launch modes": each entry prices only operate's own 256 KiB, the 64 KiB keep, the 16 MiB
+/// allowance it holds and the Memory writer's 2 MiB + 12816 + 8192, the hand-derived minimum
+/// of `offline_store_policy`. One byte under, each is refused naming that minimum; granted it,
+/// each passes sizing and meets its own refusal of a Memory backing (prepare: no scratch;
+/// install: no disk store; dry run: no directory store). Class install is `install_phase` under
+/// its own registration and answers the host, which a law has no launch stream to read.
+@test
+fn offline_phase_entries(c: Clock, r: Random, tasks: Tasks) -> Result[(), String] waits {
+    let writer = 2 * 1048576u64 + 12816u64 + 8192u64
+    let need = 262144u64 + 65536u64 + 16777216u64 + writer
+    for phase in [0u8, 1u8, 2u8] {
+        let short = task.spawn(
+            tasks,
+            bytes need - 1u64,
+            (phase, policy_access(c, r, tasks)),
+            offline_phase,
+        )
+        match result.unwrap(task.join(take short)) {
+            Error(
+                Full(capacity),
+            ) if capacity.grant == HostingTask && capacity.minimum == need => {},
+            Error(
+                problem,
+            ) => return Error("phase \(phase) under its minimum: \(start_text(problem))"),
+            Ok(_) => return Error("phase \(phase) ran one byte under its minimum"),
+        }
+        let funded = task.spawn(
+            tasks,
+            bytes need,
+            (phase, policy_access(c, r, tasks)),
+            offline_phase,
+        )
+        match result.unwrap(task.join(take funded)) {
+            Error(Missing(field)) if phase == 0u8 && field == "scratch" => {},
+            Error(Missing(field)) if phase == 1u8 && field == "disk store" => {},
+            Error(Missing(field)) if phase == 2u8 && field == "directory store" => {},
+            Error(problem) => return Error("phase \(phase) funded: \(start_text(problem))"),
+            Ok(_) => return Error("phase \(phase) ran on a Memory backing"),
+        }
+    }
+    Ok(())
+}

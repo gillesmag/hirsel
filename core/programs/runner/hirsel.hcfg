@@ -28,6 +28,7 @@ pkg_v1.Package(
         ("runner-place-loop.hirsel", "runner"),
         ("runner-place-setup.hirsel", "runner"),
         ("runner-store-access.hirsel", "runner"),
+        ("runner-driver-phases.hirsel", "runner"),
         ("runner-launch.hirsel", "runner"),
         ("runner-startup.hirsel", "runner"),
         ("runner-place-room.hirsel", "runner"),

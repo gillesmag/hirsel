@@ -792,44 +792,35 @@ fn store_launch[G: send, H: shareable + inert + send, S: send, A: send](
             return Error(take e)
         },
     }
-    let sized_store = reserve_offline_store(
-        access,
-        kept,
-        scoped fn(short: store.Shortage, cap: Capacity) -> () waits {
-            if let DryRun = launch.store_op {
-                let _ = launch_emit(string.as_bytes(shortage_text(short, cap)))
-            } else {
-                report_store_shortage(report, short, cap)
-            }
-        },
-    )
-    let options = match take sized_store {
-        Ok(take opening) => take opening,
-        Error(take e) => {
-            if let Some(_) = install {
-                return finish_install(Error(take e))
-            }
-            return Error(take e)
-        },
+    let shortage = scoped fn(short: store.Shortage, cap: Capacity) -> () waits {
+        if let DryRun = launch.store_op {
+            let _ = launch_emit(string.as_bytes(shortage_text(short, cap)))
+        } else {
+            report_store_shortage(report, short, cap)
+        }
     }
     if operates(launch.store_op) {
-        return run_store_op(access, take options, n_place, launch.store_op)
+        return store_phase(access, kept, launch.store_op, shortage)
     }
     if let Some((attempt, image, held)) = launch.prepare {
-        return operate_prepare(take access, take options, n_place, attempt, image, held)
+        let Some(take fates) = fate.decode(launch_bytes(held)) else {
+            return Error(Missing("prepare fates"))
+        }
+        return prepare_phase(
+            take access,
+            kept,
+            launch_bytes(attempt),
+            launch_bytes(image),
+            take fates,
+            shortage,
+        )
     }
     if let Some(selection) = install {
         // A hosted `InstallAt` has no fates, so a held run refuses it `Unsettled`
         // (RUNNER-SPEC CHANGES-v2.72); dev's `InstallFrom` releases.
-        return finish_install(operate_install(
-            take head,
-            take access,
-            take options,
-            selection,
-            n_place,
-        ))
+        return finish_install(install_phase(take head, take access, kept, selection, shortage))
     }
-    let _ = operate_install(take head, take access, take options, selected, n_place)?
+    let _ = install_phase(take head, take access, kept, selected, shortage)?
     Ok(Unstarted)
 }
 
