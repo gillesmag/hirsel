@@ -31,6 +31,7 @@ docs/DEPLOY.md commands
 docs/FAQ.md commands
 docs/COOKBOOK.md fences-std
 docs/examples.md fences
+docs/recording.md fences
 docs/coverage.md fences
 docs/implementation/containment-generator.md fences
 core/std/API.md fences-std

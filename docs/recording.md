@@ -524,6 +524,73 @@ Zero allows none of that resource. Appending to an existing file uses bytes
 without using another file slot. A pinned image must support the requested
 limits before Hirsel can publish its output.
 
+### Example: replay keeps the recorded inputs
+
+This walk-through records a run, changes an input on disk, and replays the tape. The
+replay reproduces the recorded output byte for byte and leaves the edited file alone.
+
+`hirsel new lengths` creates the package. Replace its `main.hirsel` with a program that
+prints the sum of the lengths of the files in `inputs`:
+
+```hirsel
+// Prints the sum of the lengths of the files in `inputs`.
+const FAILED: Exit = Exit(status: 1u8)
+
+pub fn main(out: Stdout, inputs: Dir) -> Result[(), Exit] waits {
+    let mut walk = std.dir.walk(inputs, None)
+    let mut size = 0u64
+    while let Some(entry) = std.dir.next(mut walk) ?=> |_| FAILED {
+        if let File = entry.kind {
+            size += (host.stat(inputs, entry.name) ?=> |_| FAILED).size
+        }
+    }
+    Ok(stdout.write(out, "\(size)\n") ?=> |_| FAILED)
+}
+```
+
+Replace its `hirsel.hcfg` so the program gets standard output and `inputs` read-only,
+and drop `tests.hirsel`:
+
+```hcfg
+pkg_v1.Package(
+    name: "local/app", version: "1.0.0", min_hirsel: "0.6.0", charge: ChargeV1,
+    sources: [
+        ("main.hirsel", "main"),
+    ],
+    dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],
+    program: Some(Program(grants: Some([Stdout, ReadOnlyDir("inputs")]))),
+)
+```
+
+Create two input files of 1 and 2 bytes, then record a run. It prints `3` and a newline.
+
+```sh
+cd lengths && rm tests.hirsel
+mkdir inputs && printf a > inputs/one && printf bc > inputs/two
+hirsel run --record run.tape > live.out
+```
+
+Make the second file 3 bytes long. A live run now reads 1 + 3 bytes and prints `4`.
+
+```sh
+printf cde > inputs/two
+hirsel run
+```
+
+Replay the tape and export the output it recomputes. The replay opens no directory and
+reads no file: each `inputs` answer comes from the tape. It exits 0, and `replayed/stdout`
+holds the recorded 2 bytes, `3` and a newline.
+
+```sh
+hirsel tape replay . --tape run.tape --outputs replayed
+cmp live.out replayed/stdout
+wc -c inputs/one inputs/two
+```
+
+`cmp` prints nothing and exits 0. `wc` reports 1 and 3 bytes: the edited input is
+still on disk, unchanged by the replay. `run.tape` and `replayed` must not exist before
+their commands run.
+
 ## Credentials
 
 A recording holds what servers sent to the run, exactly as received, so a recording of a

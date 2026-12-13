@@ -43,6 +43,8 @@ pub fn main(out: Stdout, here: Dir) -> Result[(), Exit] waits {
 
 `hirsel build --release` makes this a 1.9 MB (1,897,488 byte) static-pie executable with no garbage collector. It can reach only what `hirsel.hcfg` grants: standard output and the current directory.
 
+Record a run of a program like this, edit one of its input files, and replay the tape offline: the replay reproduces the recorded standard output byte for byte and leaves the edited file as it is. [Record, edit, replay](docs/recording.md#example-replay-keeps-the-recorded-inputs)
+
 ### Durable Place
 
 A typed table, a transaction through `store.Tx`, and a live query.
