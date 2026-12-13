@@ -1,6 +1,6 @@
 //! Closed synthetic guests. No package admission or image ABI changes.
 use super::*;
-use hirsel_core_contained::wasmtime::{Config, Engine, Module as Guest, TypedFunc};
+use hirsel_core_contained::wasmtime::{Caller, Config, Engine, Module as Guest, TypedFunc};
 use hirsel_core_layout::contained_witness::{IMPORT_FREE, NUMERIC};
 use hirsel_rt_kernel::{
     cause, context,

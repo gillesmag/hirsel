@@ -1,7 +1,7 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicU64, Ordering};
 pub(super) struct Counting;
-static ALLOCS: AtomicU64 = AtomicU64::new(0);
+pub(crate) static ALLOCS: AtomicU64 = AtomicU64::new(0);
 // SAFETY: forwarding allocator. The counter never allocates.
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
@@ -15,7 +15,7 @@ unsafe impl GlobalAlloc for Counting {
 
 use super::proof::{Fixture, module, root};
 use super::*;
-use hirsel_core_contained::wasmtime::{Module as Guest, TypedFunc};
+use hirsel_core_contained::wasmtime::{Caller, Module as Guest, TypedFunc};
 use hirsel_core_layout::contained_witness::NUMERIC;
 use std::{
     hint::black_box,

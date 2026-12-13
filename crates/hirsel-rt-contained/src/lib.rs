@@ -1,6 +1,6 @@
-//! FFI-12 to FFI-14: the contained engine, its null imports and
-//! the calling task's instances. Generated code reaches it only through the
-//! three `hirsel_core_contained_*` symbols at the end of this file.
+//! FFI-12 to FFI-15: the contained engine, its bound imports and the calling
+//! task's instances. Generated code reaches it only through the
+//! `hirsel_core_contained_*` symbols here and in `imports`.
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 #![deny(clippy::disallowed_methods)]
 
@@ -12,8 +12,7 @@ hirsel_guard::install!(Counting);
 use hirsel_core_contained::{
     load::{ImageEngine, is_host_memory},
     wasmtime::{
-        Caller, Error, Extern, Instance, InstancePre, Linker, Memory, ResourceLimiterAsync, Store,
-        Trap, Val,
+        Error, Instance, InstancePre, Linker, Memory, ResourceLimiterAsync, Store, Trap, Val,
     },
 };
 use hirsel_core_layout::abi_layout as abi;
@@ -21,7 +20,7 @@ use hirsel_rt_kernel::{
     Context, causes,
     foreign::{
         self, Run,
-        contained::{Call, Module, Operations, TaskInstances},
+        contained::{Call, Operations, TaskInstances},
         handles::{Argument, Operands},
     },
     funding::Payer,
@@ -39,6 +38,7 @@ use std::{
 
 mod driver;
 mod exit_text;
+mod imports;
 mod loans;
 #[cfg(test)]
 mod measure;
@@ -46,23 +46,28 @@ mod measure;
 mod proof;
 mod slots;
 
+use imports::{Callback, Crossing, ModuleV3};
 use loans::{ArgumentType, LoanLayout, is_loan, loan_bytes, round8};
 
-/// The calling task's live instances, one per contained module.
+/// The calling task's live instances, one per contained module, and its
+/// import callback.
 #[derive(Default)]
-struct Instances(Vec<(usize, Box<Live>)>);
+struct Instances {
+    live: Vec<(usize, Box<Live>)>,
+    callback: Callback,
+}
 
 impl Instances {
     #[expect(
         clippy::unwrap_used,
         reason = "a task's contained instances are Instances"
     )]
-    fn of<'a>(context: &'a mut Context, module: &Module) -> &'a mut Self {
+    fn of<'a>(context: &'a mut Context, module: &ModuleV3) -> &'a mut Self {
         context
             .contained
             .get_or_insert_with(|| TaskInstances {
                 instances: Box::<Self>::default(),
-                operations: module.operations,
+                operations: module.base.operations,
             })
             .instances
             .downcast_mut::<Self>()
@@ -70,8 +75,8 @@ impl Instances {
     }
 
     fn take(&mut self, key: usize) -> Option<Box<Live>> {
-        let at = self.0.iter().position(|(k, _)| *k == key)?;
-        Some(self.0.swap_remove(at).1)
+        let at = self.live.iter().position(|(k, _)| *k == key)?;
+        Some(self.live.swap_remove(at).1)
     }
 }
 
@@ -79,11 +84,13 @@ pub(crate) struct Live {
     store: Option<Store<State>>,
     instance: Instance,
     memory: Memory,
+    /// Its store's crossing words.
+    words: imports::Words,
     /// This instance's generation, unique in the process.
     id: u64,
 }
 
-/// `proc_exit(c)` ends the call as the trap `exit c` (FFI-12).
+/// `foreign.guest_exit(m, c)` ends the call as the trap `exit c` (FFI-12).
 #[derive(Debug)]
 struct Exit(u32);
 
@@ -95,12 +102,29 @@ impl std::fmt::Display for Exit {
 
 impl std::error::Error for Exit {}
 
-/// A store's data: the bytes its instance holds against the program's
-/// limits (FFI-13 Bytes). Dropping the store refunds them.
-#[derive(Default)]
+/// A store's data: its crossing words and the bytes its instance holds
+/// against the program's limits (FFI-13 Bytes). Dropping the store refunds
+/// them.
 pub(crate) struct State {
     exchange: hirsel_core_contained::continuation::Exchange,
+    words: imports::Words,
     charges: Charges,
+}
+
+impl State {
+    fn new(words: imports::Words) -> Self {
+        Self {
+            exchange: Default::default(),
+            words,
+            charges: Charges::default(),
+        }
+    }
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self::new(imports::words(&[]))
+    }
 }
 
 #[derive(Default)]
@@ -178,12 +202,9 @@ impl Drop for Charges {
 
 static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
 
-const WASI: &str = "wasi_snapshot_preview1";
-
 /// The run owns its configured engine, slot caches and prepared modules together.
 struct RunEngine {
     engine: ImageEngine,
-    linker: Linker<State>,
     prepared: Mutex<HashMap<usize, InstancePre<State>>>,
 }
 
@@ -196,62 +217,15 @@ impl RunEngine {
             hirsel_core_ids::foreign_settings::FIBER_BYTES as usize,
             wasm_stack,
         ));
-        let mut linker = Linker::new(engine.engine());
-        unwrap_host(define(&mut linker));
         Self {
             engine,
-            linker,
             prepared: Mutex::default(),
         }
     }
 }
 
-fn define(linker: &mut Linker<State>) -> Result<(), Error> {
-    const EBADF: i32 = 8;
-    const ENOSYS: i32 = 52;
-    for name in ["args_sizes_get", "environ_sizes_get"] {
-        linker.func_wrap(WASI, name, sizes)?;
-    }
-    for name in ["args_get", "environ_get"] {
-        linker.func_wrap(WASI, name, |_: i32, _: i32| 0i32)?;
-    }
-    for name in ["fd_fdstat_get", "fd_prestat_get"] {
-        linker.func_wrap(WASI, name, |_: i32, _: i32| EBADF)?;
-    }
-    for name in ["fd_read", "fd_write"] {
-        linker.func_wrap(WASI, name, |_: i32, _: i32, _: i32, _: i32| EBADF)?;
-    }
-    linker.func_wrap(WASI, "fd_close", |_: i32| EBADF)?;
-    linker.func_wrap(WASI, "fd_seek", |_: i32, _: i64, _: i32, _: i32| EBADF)?;
-    linker.func_wrap(WASI, "fd_prestat_dir_name", |_: i32, _: i32, _: i32| EBADF)?;
-    for name in ["clock_res_get", "random_get"] {
-        linker.func_wrap(WASI, name, |_: i32, _: i32| ENOSYS)?;
-    }
-    linker.func_wrap(WASI, "clock_time_get", |_: i32, _: i64, _: i32| ENOSYS)?;
-    linker.func_wrap(WASI, "poll_oneoff", |_: i32, _: i32, _: i32, _: i32| ENOSYS)?;
-    linker.func_wrap(WASI, "sched_yield", || 0i32)?;
-    linker.func_wrap(WASI, "proc_exit", |code: i32| -> Result<(), Error> {
-        Err(Error::new(Exit(code as u32)))
-    })?;
-    Ok(())
-}
-
-/// `*_sizes_get` writes two zero words, each bounds-checked as a guest store.
-#[expect(clippy::expect_used, reason = "an admitted module exports its memory")]
-fn sizes(mut caller: Caller<'_, State>, count: i32, size: i32) -> Result<i32, Error> {
-    let memory = caller
-        .get_export("memory")
-        .and_then(Extern::into_memory)
-        .expect("an admitted module exports its memory");
-    for at in [count, size] {
-        memory
-            .write(&mut caller, at as u32 as usize, &[0; 4])
-            .map_err(|_| Error::from(Trap::MemoryOutOfBounds))?;
-    }
-    Ok(0)
-}
-
-fn prepared(runtime: &RunEngine, module: &'static Module) -> Result<InstancePre<State>, Error> {
+/// The module's instance template, linked against its own import rows.
+fn prepared(runtime: &RunEngine, module: &'static ModuleV3) -> Result<InstancePre<State>, Error> {
     let mut prepared = runtime
         .prepared
         .lock()
@@ -262,9 +236,11 @@ fn prepared(runtime: &RunEngine, module: &'static Module) -> Result<InstancePre<
     }
     // SAFETY: the linker placed the unmodified artifact at a 64 KiB
     // boundary of the image's read-execute segment (FFI-15).
-    let artifact = unsafe { std::slice::from_raw_parts(module.artifact, module.len) };
+    let artifact = unsafe { std::slice::from_raw_parts(module.base.artifact, module.base.len) };
     let loaded = unsafe { runtime.engine.load(artifact) }?;
-    let pre = runtime.linker.instantiate_pre(&loaded)?;
+    let mut linker = Linker::new(runtime.engine.engine());
+    imports::bind(&mut linker, module.rows())?;
+    let pre = linker.instantiate_pre(&loaded)?;
     prepared.insert(key, pre.clone());
     Ok(pre)
 }
@@ -278,14 +254,17 @@ enum Stop {
     Boundary(&'static [u8]),
 }
 
-/// The caller pins the task, store, typed descriptor and all operands.
+/// The caller pins the task, store, typed descriptor and all operands. The
+/// entry dispatches its imports through `crossing`.
 macro_rules! metered {
-    ($context:expr, $store:expr, $site:expr, $initial:expr, $entry:expr) => {{
+    ($context:expr, $store:expr, $crossing:expr, $initial:expr, $entry:expr) => {{
         let store = &mut $store;
+        let crossing: &Crossing = $crossing;
+        let mut invoke = imports::invoke(crossing);
         let mut task = driver::Task {
             context: $context,
-            site: $site,
-            callback: None,
+            site: crossing.site,
+            callback: Some(&mut invoke),
         };
         continuation::drive(store, &mut task, $entry).map_err(|end| match end {
             End::Recorded => Stop::Recorded,
@@ -320,7 +299,7 @@ macro_rules! metered {
 )]
 unsafe fn instantiate(
     context: *mut Context,
-    module: &'static Module,
+    module: &'static ModuleV3,
     site: u64,
 ) -> Result<Box<Live>, Stop> {
     // SAFETY: as above; a task's `run` is the process's configuration,
@@ -341,13 +320,20 @@ unsafe fn instantiate(
         })
         .downcast_ref::<RunEngine>()
         .unwrap();
-    let mut store = Store::new(runtime.engine.engine(), State::default());
+    let rows = module.rows();
+    let state = State::new(imports::words(rows));
+    let crossing = Crossing {
+        rows,
+        words: state.words.clone(),
+        site,
+    };
+    let mut store = Store::new(runtime.engine.engine(), state);
     store.limiter_async(|state| state);
     unwrap_host(continuation::configure(&mut store));
     let mut store = Some(store);
     // SAFETY: as above.
     let instance = unsafe {
-        metered!(context, store, site, true, async |s| prepared(
+        metered!(context, store, &crossing, true, async |s| prepared(
             runtime, module
         )?
         .instantiate_async(s)
@@ -360,7 +346,7 @@ unsafe fn instantiate(
     if let Some(initialize) = instance.get_func(store.as_mut().unwrap(), "_initialize") {
         // SAFETY: as above.
         unsafe {
-            metered!(context, store, site, false, async |s| initialize
+            metered!(context, store, &crossing, false, async |s| initialize
                 .call_async(s, &[], &mut [])
                 .await)?
         };
@@ -369,6 +355,7 @@ unsafe fn instantiate(
         store,
         instance,
         memory,
+        words: crossing.words,
         id: NEXT_GENERATION.fetch_add(1, Ordering::Relaxed),
     }))
 }
@@ -378,8 +365,9 @@ unsafe fn instantiate(
 /// `Trap` variants belong to threads, GC, function references, exceptions,
 /// stack switching, components or epochs, none admitted by `ADMITTED_FEATURES`
 /// or `epoch_interruption(false)`; `ResourceLimiter` refusals return
-/// `Ok(false)` (−1 or `Stop::Capacity`); host functions return only `Exit` or
-/// `Trap::MemoryOutOfBounds`; and host `OutOfMemory` / `ENOMEM` errors stop as
+/// `Ok(false)` (−1 or `Stop::Capacity`); an import's crossing ends the entry
+/// only with a recorded cause, a boundary, `Exit` or
+/// `Trap::UnreachableCodeReached`; and host `OutOfMemory` / `ENOMEM` errors stop as
 /// `HostMemory` in `settle`, `memory_grow_failed` and `unwrap_host` before
 /// reaching this map (contained-trap-lead-3092 REPORT.md).
 fn trap_text(error: &Error) -> &'static [u8] {
@@ -444,11 +432,11 @@ unsafe fn types(call: &Call) -> &[ArgumentType] {
 unsafe fn lend(
     context: *mut Context,
     live: &mut Live,
-    module: &Module,
+    module: &ModuleV3,
     types: &[ArgumentType],
     arguments: *const Argument,
     layout: LoanLayout,
-    site: u64,
+    crossing: &Crossing,
 ) -> Result<Result<u32, &'static [u8]>, Stop> {
     let Some(last_offset) = layout.last_offset else {
         return Ok(Ok(0));
@@ -460,8 +448,8 @@ unsafe fn lend(
     )]
     let name = unsafe {
         std::str::from_utf8_unchecked(std::slice::from_raw_parts(
-            module.loan_area,
-            module.loan_area_len,
+            module.base.loan_area,
+            module.base.loan_area_len,
         ))
     };
     let loan_area = live
@@ -472,7 +460,7 @@ unsafe fn lend(
     let total_word = [Val::I32(layout.total as i32)];
     // SAFETY: as above.
     unsafe {
-        metered!(context, live.store, site, false, async |s| loan_area
+        metered!(context, live.store, crossing, false, async |s| loan_area
             .call_async(s, &total_word, &mut area)
             .await)?
     };
@@ -515,8 +503,8 @@ fn canonical_f64(bits: u64) -> u64 {
     }
 }
 
-/// Enter the function and return its result bits. On a normal return,
-/// each exclusive loan is copied back.
+/// Enter the function and return its result bits. Only on a normal return
+/// is each exclusive loan copied back.
 ///
 /// # Safety
 /// As [`lend`]; handle words hold their resolved pointers.
@@ -532,7 +520,7 @@ unsafe fn enter(
     types: &[ArgumentType],
     arguments: *const Argument,
     area: u32,
-    site: u64,
+    crossing: &Crossing,
 ) -> Result<u64, Stop> {
     let mut params = Vec::with_capacity(types.len() + 2);
     let mut at = u64::from(area);
@@ -582,7 +570,7 @@ unsafe fn enter(
     let results = &mut results[..usize::from(call.result != abi::CONTAINED_RESULT_UNIT)];
     // SAFETY: as above.
     unsafe {
-        metered!(context, live.store, site, false, async |s| function
+        metered!(context, live.store, crossing, false, async |s| function
             .call_async(s, &params, results)
             .await)?
     };
@@ -648,7 +636,7 @@ unsafe fn stopped(
 /// failure, with the cause recorded unless `quiet`.
 ///
 /// # Safety
-/// As `hirsel_core_contained_call_v2`.
+/// As `hirsel_core_contained_call_v3`.
 unsafe fn call(
     context: *mut Context,
     call: &Call,
@@ -668,7 +656,8 @@ unsafe fn call(
             Err(_) => return 1,
         };
         let run = &*(*context).foreign.cast::<Run>();
-        let module = &*call.module;
+        // SAFETY: a v3 call descriptor names a v3 module (FFI-15).
+        let module = &*call.module.cast::<ModuleV3>();
         let key = call.module as usize;
         let types = types(call);
         let mut operands = Operands {
@@ -710,19 +699,26 @@ unsafe fn call(
             },
         };
         operands.instance = live.id;
-        let area = match lend(context, &mut live, module, types, arguments, layout, site) {
+        let crossing = Crossing {
+            rows: module.rows(),
+            words: live.words.clone(),
+            site,
+        };
+        let area = match lend(
+            context, &mut live, module, types, arguments, layout, &crossing,
+        ) {
             Ok(Ok(area)) => area,
             Ok(Err(text)) => {
                 operands.rollback();
-                Instances::of(&mut *context, module).0.push((key, live));
+                Instances::of(&mut *context, module).live.push((key, live));
                 return refuse(text);
             }
             Err(stop) => return stopped(context, operands, Some(live), stop, site, quiet),
         };
         operands.issue();
-        match enter(context, &mut live, call, types, arguments, area, site) {
+        match enter(context, &mut live, call, types, arguments, area, &crossing) {
             Ok(bits) => {
-                Instances::of(&mut *context, module).0.push((key, live));
+                Instances::of(&mut *context, module).live.push((key, live));
                 let outcome = operands.deliver(bits);
                 if outcome.status != 0 {
                     return if quiet {
@@ -770,7 +766,7 @@ unsafe fn release(context: *mut Context, release: &Call, ordinal: u64) {
 unsafe fn end_task(instances: Box<dyn Any>, run: *const std::ffi::c_void) {
     let run = unsafe { &*run.cast::<Run>() };
     let instances = instances.downcast::<Instances>().unwrap();
-    for (_, live) in instances.0 {
+    for (_, live) in instances.live {
         run.handles.consume(live.id);
     }
 }
@@ -779,17 +775,19 @@ unsafe fn end_task(instances: Box<dyn Any>, run: *const std::ffi::c_void) {
 pub static hirsel_core_contained_ops: Operations = Operations { release, end_task };
 
 /// The Hirsel-side entry to a contained call, FFI-12's protocol over
-/// FFI-6's handle table.
+/// FFI-6's handle table. A contained call's host state is unit: the image
+/// passes null for `_state` and every reverse wrapper receives null (FFI-15).
 ///
 /// # Safety
 /// Context belongs to the current foreign-enabled run. The checked
-/// descriptor and its rows are static. The argument words and loans
-/// remain live and pinned through the call. The result word is an
-/// exclusive destination, written only on success.
+/// descriptor, its v3 module and the module's rows are static. The argument
+/// words and loans remain live and pinned through the call. The result word
+/// is an exclusive destination, written only on success.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn hirsel_core_contained_call_v2(
+pub unsafe extern "C" fn hirsel_core_contained_call_v3(
     context: *mut Context,
     descriptor: *const Call,
+    _state: *mut std::ffi::c_void,
     arguments: *mut Argument,
     result: *mut u64,
     site: u64,
@@ -823,7 +821,7 @@ mod tests {
         clippy::disallowed_methods,
         reason = "a test runs the program it built, under the selected ARM runner when there is one"
     )]
-    fn child() -> Command {
+    pub(crate) fn child() -> Command {
         let executable = std::env::current_exe().unwrap();
         #[cfg(target_arch = "aarch64")]
         {
