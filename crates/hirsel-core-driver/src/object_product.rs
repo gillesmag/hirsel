@@ -36,7 +36,7 @@ impl LinkBytes {
 }
 
 pub struct ObjectProduct {
-    pub(crate) definitions: super::glue::Definitions,
+    pub(crate) definitions: crate::reach::Definitions,
     pub private_variants: usize,
     pub instance: Identity,
     pub(crate) key: ContentHash,
@@ -142,7 +142,7 @@ impl ObjectProduct {
             compiled,
         }
     }
-    pub(super) fn with_definitions(mut self, definitions: super::glue::Definitions) -> Self {
+    pub(super) fn with_definitions(mut self, definitions: crate::reach::Definitions) -> Self {
         self.definitions = definitions;
         self
     }

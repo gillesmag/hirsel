@@ -397,7 +397,7 @@ pub(crate) fn publish(
     options: &crate::native::NativeOptions,
     key: ContentHash,
     object: &NativeObject,
-    definitions: crate::native::glue::Definitions,
+    definitions: crate::reach::Definitions,
 ) -> io::Result<Bare> {
     let bare = native_object::publish_with(store, key, object, definitions)?;
     if let Some(remote) = for_build(options) {

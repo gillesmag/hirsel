@@ -17,7 +17,7 @@ pub(super) struct PreemittedRow {
     pub(super) library: bool,
     pub(super) bare: Bare,
     pub(super) debug: Option<Bare>,
-    pub(super) definitions: glue::Definitions,
+    pub(super) definitions: crate::reach::Definitions,
     pub(super) compiled: bool,
 }
 
@@ -26,7 +26,7 @@ struct EmittedRow {
     key: ContentHash,
     bare: Bare,
     debug: Option<Bare>,
-    definitions: glue::Definitions,
+    definitions: crate::reach::Definitions,
     compiled: bool,
 }
 

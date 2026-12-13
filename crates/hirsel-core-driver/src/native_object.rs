@@ -12,7 +12,7 @@ use hirsel_core_ir::source::{NativeDebug, NativeObject};
 use serde::{Deserialize, Serialize};
 use std::io;
 
-use crate::native::glue::Definitions;
+use crate::reach::Definitions;
 pub(crate) const SCHEMA: u32 = 6;
 #[derive(Serialize, Deserialize)]
 struct Root {
@@ -332,7 +332,7 @@ pub struct Instance {
     pub identity: hirsel_core_ir::Identity,
     pub own: Option<ContentHash>,
     pub body: ContentHash,
-    pub pass: std::sync::Arc<crate::test_inputs::PassFacts>,
+    pub pass: std::sync::Arc<crate::pass_facts::PassFacts>,
     pub env: ContentHash,
     pub object: Bare,
     pub debug: Option<Bare>,
@@ -522,7 +522,7 @@ mod tests {
             identity: hirsel_core_ir::Identity::plain(hirsel_core_ids::DefPath::core(name)),
             own: None,
             body: ContentHash::of_bytes(b"body"),
-            pass: std::sync::Arc::new(crate::test_inputs::PassFacts::of(
+            pass: std::sync::Arc::new(crate::pass_facts::PassFacts::of(
                 &hirsel_core_ir::Module::default(),
             )),
             env: ContentHash::of_bytes(b"env"),
@@ -674,7 +674,7 @@ mod tests {
                 identity: hirsel_core_ir::Identity::plain(hirsel_core_ids::DefPath::core(name)),
                 own: None,
                 body: ContentHash::of_bytes(name.as_bytes()),
-                pass: std::sync::Arc::new(crate::test_inputs::PassFacts::of(
+                pass: std::sync::Arc::new(crate::pass_facts::PassFacts::of(
                     &hirsel_core_ir::Module::default(),
                 )),
                 env: ContentHash::of_bytes(b"env"),

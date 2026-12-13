@@ -32,6 +32,7 @@ mod image_unit;
 pub mod installation;
 #[cfg(test)]
 use hirsel_test_platform::loopback;
+mod pass_facts;
 pub mod product;
 pub mod resident_link;
 #[cfg(test)]

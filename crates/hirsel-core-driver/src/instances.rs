@@ -340,7 +340,7 @@ impl Expand<'_> {
     }
 }
 pub struct InstanceBody {
-    pub(crate) pass: Arc<crate::test_inputs::PassFacts>,
+    pub(crate) pass: Arc<crate::pass_facts::PassFacts>,
     pub product: Option<Arc<DefinitionProduct>>,
     module: Option<Arc<MaterializedModule>>,
     pub function: hirsel_core_ir::FuncId,
@@ -583,7 +583,7 @@ impl InstanceSet {
             ContentHash,
             &'a [Identity],
             &'a [ContentHash],
-            Arc<crate::test_inputs::PassFacts>,
+            Arc<crate::pass_facts::PassFacts>,
         ),
         InstanceStop,
     > {

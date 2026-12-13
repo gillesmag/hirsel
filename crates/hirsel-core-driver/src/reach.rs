@@ -29,6 +29,8 @@
 use super::*;
 use crate::instances::{Adapter, CodeSignatures, Location};
 use crate::native::EntryAbi;
+
+pub(crate) type Definitions = Vec<(ContentHash, crate::store::Bare)>;
 pub(crate) use crate::native_sources::{files_digest, sources_digest};
 use crate::store::Bare;
 use hirsel_core_ir::{Closure, Identity};
@@ -65,11 +67,11 @@ pub struct Entry {
     pub identity: Identity,
     pub own: Option<ContentHash>,
     pub body: ContentHash,
-    pub pass: Arc<crate::test_inputs::PassFacts>,
+    pub pass: Arc<crate::pass_facts::PassFacts>,
     pub location: Location,
     pub object: Bare,
     pub debug: Option<Bare>,
-    pub definitions: crate::native::glue::Definitions,
+    pub definitions: Definitions,
     pub children: Vec<u32>,
     pub slots: Vec<Identity>,
     pub signatures: CodeSignatures,
@@ -84,11 +86,11 @@ pub(crate) struct Fresh {
     pub identity: Identity,
     pub own: Option<ContentHash>,
     pub body: ContentHash,
-    pub pass: Arc<crate::test_inputs::PassFacts>,
+    pub pass: Arc<crate::pass_facts::PassFacts>,
     pub location: Location,
     pub object: Bare,
     pub debug: Option<Bare>,
-    pub definitions: crate::native::glue::Definitions,
+    pub definitions: Definitions,
     pub children: Vec<u32>,
     pub slots: Vec<Identity>,
     pub signatures: CodeSignatures,
@@ -104,7 +106,7 @@ pub(crate) struct Cleanup {
     pub key: ContentHash,
     pub object: Bare,
     pub debug: Option<Bare>,
-    pub definitions: crate::native::glue::Definitions,
+    pub definitions: Definitions,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -120,11 +122,11 @@ struct StoredEntry<S, H, U, Slots, Signatures, Adapters> {
     closure_hashes: H,
     own: Option<ContentHash>,
     body: ContentHash,
-    pass: Arc<crate::test_inputs::PassFacts>,
+    pass: Arc<crate::pass_facts::PassFacts>,
     location: Location,
     object: Bare,
     debug: Option<Bare>,
-    definitions: crate::native::glue::Definitions,
+    definitions: Definitions,
     children: U,
     slots: Slots,
     signatures: Signatures,

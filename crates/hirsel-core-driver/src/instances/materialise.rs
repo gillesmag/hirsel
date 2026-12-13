@@ -74,7 +74,7 @@ pub(crate) struct Materialised {
     pub(super) signatures: Arc<CodeSignatures>,
     pub(super) adapters: Arc<[Adapter]>,
     pub(super) described: Arc<[Identity]>,
-    pub(super) pass: Arc<crate::test_inputs::PassFacts>,
+    pub(super) pass: Arc<crate::pass_facts::PassFacts>,
     pub(super) selected_target: bool,
     pub(super) unsupported: Option<String>,
     pub(super) values: Bindings,
@@ -238,7 +238,7 @@ pub(super) fn materialise(
     let mut module = built.module;
     let unsupported = hirsel_core_ir::unsupported_reason(&module, root);
     bind_values(&mut module, bindings.as_deref().unwrap_or_default());
-    let pass = Arc::new(crate::test_inputs::PassFacts::take(module));
+    let pass = Arc::new(crate::pass_facts::PassFacts::take(module));
     let mut seen_closures = rustc_hash::FxHashSet::default();
     let mut closures: Vec<Arc<hirsel_core_ir::Closure>> = Vec::new();
     let mut externals: Vec<_> = Vec::with_capacity(built.children.len());

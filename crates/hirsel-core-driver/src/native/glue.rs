@@ -4,8 +4,6 @@
 use super::*;
 use hirsel_core_ir::source::CleanupObjects;
 
-pub(crate) type Definitions = Vec<(ContentHash, Bare)>;
-
 /// Per-worker batch cache of cleanup object keys already ensured in the
 /// request or library store, avoiding repeated store lock/checksum lookups
 /// for common cleanup glues across instances in the same worker batch.
@@ -27,7 +25,7 @@ impl BatchCache {
 pub(super) struct Stored<'a> {
     pub store: &'a Store,
     pub environment: ContentHash,
-    pub definitions: Definitions,
+    pub definitions: crate::reach::Definitions,
     batch: Option<&'a mut rustc_hash::FxHashMap<ContentHash, Bare>>,
 }
 impl<'a> Stored<'a> {

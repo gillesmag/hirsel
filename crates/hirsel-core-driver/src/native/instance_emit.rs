@@ -3,7 +3,7 @@
 //! their materialized bodies and published as their per-instance records.
 use super::*;
 
-pub(super) type Emitted = (Bare, Option<Bare>, glue::Definitions, Vec<DefPath>);
+pub(super) type Emitted = (Bare, Option<Bare>, crate::reach::Definitions, Vec<DefPath>);
 
 /// Bound worker concurrency for per-instance codegen when a process memory
 /// limit is active so dozens of simultaneous emitters, decoded modules and

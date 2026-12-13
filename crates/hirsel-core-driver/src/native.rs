@@ -915,7 +915,7 @@ impl CheckProduct {
             identity: identity.clone(),
             own: Some(own),
             body: code.hash(),
-            pass: Arc::new(crate::test_inputs::PassFacts::of(&module)),
+            pass: Arc::new(crate::pass_facts::PassFacts::of(&module)),
             env: records.digest,
             object: Default::default(),
             debug: None,
