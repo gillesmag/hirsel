@@ -73,6 +73,9 @@ pub const NOT_BINDING: u8 = 12
 /// A binding's `major` is not a u32 integer literal.
 pub const BAD_MAJOR: u8 = 13
 
+/// A dependency alias is not `[a-z][a-z0-9_]*` of at most 64 bytes, or is `core`.
+pub const BAD_ALIAS: u8 = 14
+
 pub const NAME: u8 = 1
 
 pub const VERSION: u8 = 2
@@ -319,7 +322,13 @@ fn prerelease(text: Bytes, from: u64, to: u64) -> bool {
 }
 
 fn edge(doc: source.hcfg.Document, pair: source.hcfg.NodeId) -> Result[Edge, Refusal] {
-    let alias = string(doc, source.hcfg.child(doc, pair, 0), DEPENDENCIES, TEXT_LIMIT)?
+    let key = source.hcfg.child(doc, pair, 0)
+    let alias = string(doc, key, DEPENDENCIES, TEXT_LIMIT)?
+    let n = list.len(alias)
+    if !identifier(alias, 0, n)
+        || (n == 4 && source.lex.spelled(alias, source.lex.span(0, 4), "core")) {
+        return Error(refuse(BAD_ALIAS, DEPENDENCIES, source.hcfg.node(doc, key).span))
+    }
     let call = source.hcfg.child(doc, pair, 1)
     let binding = source.hcfg.node(doc, call)
     if binding.kind != source.hcfg.CALL {

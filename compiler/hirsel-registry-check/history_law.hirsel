@@ -1,0 +1,121 @@
+const ABSENT_A: String =
+    "pkg_v1.Package(name: \"fixture.test/a\", version: \"1.0.0\", min_hirsel: \"0.6.0\", dependencies: [])"
+
+const ABSENT_B: String =
+    "pkg_v1.Package(name: \"fixture.test/a\", version: \"1.0.0\", min_hirsel: \"0.6.0\", dependencies: [(\"util\", Path(package: \"fixture.test/util\", major: 3))])"
+
+const ABSENT_NO_MAJOR: String =
+    "pkg_v1.Package(name: \"fixture.test/a\", version: \"1.0.0\", min_hirsel: \"0.6.0\", dependencies: [(\"util\", Path(package: \"fixture.test/util\"))])"
+
+const SHADOW_TOOLCHAIN: String =
+    "pkg_v1.Package(name: \"fixture.test/a\", version: \"1.0.0\", min_hirsel: \"0.6.0\", dependencies: [(\"std\", Toolchain(package: \"std\", major: 1))])"
+
+const SHADOW_PATH: String =
+    "pkg_v1.Package(name: \"fixture.test/a\", version: \"1.0.0\", min_hirsel: \"0.6.0\", dependencies: [(\"std\", Path(package: \"fixture.test/std\", major: 2))])"
+
+const SHADOW_BOTH: String =
+    "pkg_v1.Package(name: \"fixture.test/a\", version: \"1.0.0\", min_hirsel: \"0.6.0\", dependencies: [(\"std\", Toolchain(package: \"std\", major: 1)), (\"std\", Path(package: \"fixture.test/std\", major: 2))])"
+
+const SHADOW_CORE: String =
+    "pkg_v1.Package(name: \"fixture.test/a\", version: \"1.0.0\", min_hirsel: \"0.6.0\", dependencies: [(\"core\", Path(package: \"fixture.test/core\", major: 1))])"
+
+const SHADOW_ESCAPED_CORE: String =
+    "pkg_v1.Package(name: \"fixture.test/a\", version: \"1.0.0\", min_hirsel: \"0.6.0\", dependencies: [(\"c\\u{6f}re\", Path(package: \"fixture.test/core\", major: 1))])"
+
+const SHADOW_UPPER: String =
+    "pkg_v1.Package(name: \"fixture.test/a\", version: \"1.0.0\", min_hirsel: \"0.6.0\", dependencies: [(\"Std\", Path(package: \"fixture.test/std\", major: 2))])"
+
+const TRIVIA_FAIL: String =
+    "pkg_v1.Package(name: \"fixture.test/a\", version: \"1.02.3\", min_hirsel: \"0.6.0\", dependencies: [])"
+
+const TRIVIA_FAIL_SPACED_AFTER: String =
+    "pkg_v1.Package(name: \"fixture.test/a\", version: \"1.02.3\",    min_hirsel: \"0.6.0\", dependencies: [])"
+
+const TRIVIA_FAIL_SPACED_BEFORE: String =
+    "pkg_v1.Package(name: \"fixture.test/a\",   version: \"1.02.3\", min_hirsel: \"0.6.0\", dependencies: [])"
+
+fn same_edge(a: Edge, b: Edge) -> bool {
+    a.alias == b.alias && a.package == b.package && a.major == b.major
+}
+
+fn same(a: Identity, b: Identity) -> bool {
+    if a.name != b.name
+        || a.version != b.version
+        || a.pre != b.pre
+        || a.min_hirsel != b.min_hirsel {
+        return false
+    }
+    if list.len(a.edges) != list.len(b.edges) {
+        return false
+    }
+    for i in 0u64 .. list.len(a.edges) {
+        if !same_edge(a.edges[i], b.edges[i]) {
+            return false
+        }
+    }
+    true
+}
+
+fn edges_are(id: Identity, want: u64) -> Result[(), String] {
+    if list.len(id.edges) != want {
+        return Error("\(list.len(id.edges)) edges, want \(want)")
+    }
+    Ok(())
+}
+
+/// bug: A dependency alias absent from one revision and added in the next is dropped or
+/// bound to the wrong package, or an added binding missing its `major` still yields an edge.
+/// oracle: pkg_v1 dependencies is a Map whose bindings require `package` and `major`; the
+/// list starts at byte 92 and `Path(package: "fixture.test/util")` spans bytes 102 to 136.
+@test
+fn an_absent_alias_added_binds_exactly() -> Result[(), String] {
+    let a = accept(ABSENT_A)?
+    edges_are(a, 0)?
+    let b = accept(ABSENT_B)?
+    edges_are(b, 1)?
+    edge_is(b.edges[0], "util", "fixture.test/util", 3)?
+    refuses(ABSENT_NO_MAJOR, MISSING_FIELD, MAJOR, 0, 102, 34)?
+    Ok(())
+}
+
+/// bug: An alias spelled like a toolchain package keeps its old binding after it is
+/// rebound to a path package, two bindings of one alias are both kept, or the prelude's
+/// alias `core` (written plainly or through an escape) or an alias outside the identifier
+/// language is accepted as a binding.
+/// oracle: packages.md section 1 Aliases: `[a-z][a-z0-9_]*`, at most 64 bytes, never
+/// `core`; dependencies is keyed by decoded text, so the later key of a repeated alias is
+/// refused; the key literal starts at byte 94, the repeated key at byte 140.
+@test
+fn a_shadowing_alias_changes_its_binding_or_is_refused() -> Result[(), String] {
+    let toolchain = accept(SHADOW_TOOLCHAIN)?
+    edges_are(toolchain, 1)?
+    edge_is(toolchain.edges[0], "std", "std", 1)?
+    let path = accept(SHADOW_PATH)?
+    edges_are(path, 1)?
+    edge_is(path.edges[0], "std", "fixture.test/std", 2)?
+    refuses(SHADOW_BOTH, DUPLICATE_DEPENDENCY, DEPENDENCIES, 0, 140, 5)?
+    refuses(SHADOW_CORE, BAD_ALIAS, DEPENDENCIES, 0, 94, 6)?
+    refuses(SHADOW_ESCAPED_CORE, BAD_ALIAS, DEPENDENCIES, 0, 94, 11)?
+    refuses(SHADOW_UPPER, BAD_ALIAS, DEPENDENCIES, 0, 94, 5)
+}
+
+/// bug: Trivia before a failing field leaves its refusal at the old offset, trivia after
+/// it moves the refusal, or leading trivia changes an accepted identity.
+/// oracle: `"1.02.3"` is bytes 48 to 56 of TRIVIA_FAIL; a 9-byte comment line, three
+/// line breaks or two spaces before it shift it by that many bytes, and spaces after it
+/// or a trailing comment do not.
+@test
+fn trivia_moves_a_refusal_by_its_length_and_keeps_the_answer() -> Result[(), String] {
+    refuses(TRIVIA_FAIL, BAD_VERSION, VERSION, 0, 48, 8)?
+    refuses("// moved\n\(TRIVIA_FAIL)", BAD_VERSION, VERSION, 0, 57, 8)?
+    refuses("\n\n\n\(TRIVIA_FAIL)", BAD_VERSION, VERSION, 0, 51, 8)?
+    refuses(TRIVIA_FAIL_SPACED_BEFORE, BAD_VERSION, VERSION, 0, 50, 8)?
+    refuses(TRIVIA_FAIL_SPACED_AFTER, BAD_VERSION, VERSION, 0, 48, 8)?
+    refuses("\(TRIVIA_FAIL)\n// after\n", BAD_VERSION, VERSION, 0, 48, 8)?
+    let plain = accept(ABSENT_B)?
+    let moved = accept("// moved\n\n\(ABSENT_B)")?
+    if !same(plain, moved) {
+        return Error("leading trivia changed the identity")
+    }
+    Ok(())
+}
