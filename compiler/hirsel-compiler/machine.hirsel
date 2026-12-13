@@ -38,10 +38,28 @@ pub const R15: u8 = 15
 // Registers 16 and frame slots: slot `off` is the word at `rbp - 8 - off`.
 pub type Loc: key = Reg(u8) | Slot(u64)
 
-// The signed conditions (`Less` .. `GreaterEq`) read the flags a `Cmp` leaves.
-pub type Cond: key = Overflow | Below | NonZero | Equal | Less | LessEq | Greater | GreaterEq
+// The signed conditions (`Less` .. `GreaterEq`) and the unsigned ones (`Below` ..
+// `AboveEq`) read the flags a `Cmp` leaves.
+pub type Cond: key =
+    Overflow
+    | Below
+    | NonZero
+    | Equal
+    | Less
+    | LessEq
+    | Greater
+    | GreaterEq
+    | BelowEq
+    | Above
+    | AboveEq
 
-pub type ArithOp: key = Add | Sub | Mul
+pub type ArithOp: key = Add | Sub | Mul | And | Or | Xor
+
+// `rdx:rax = rax * r10`, overflow set when rdx is not zero; `rax, rdx = rdx:rax / r10`
+// and its remainder.
+pub type WideOp: key = UMul | UDiv
+
+pub type ShiftOp: key = ShiftLeft | ShiftRight | ShiftArith
 
 pub type Op =
 // Save the frame pointer and open a frame of `bytes` below it.
@@ -56,6 +74,9 @@ pub type Op =
     | KeepStatus
     | Lea(dst: u8, slot: u64)
     | Arith(op: ArithOp, dst: u8, src: u8)
+    | Wide(op: WideOp)
+    // Shift `dst` by the count in cl.
+    | Shift(op: ShiftOp, dst: u8)
     // Set the flags from `left - right`, writing no register.
     | Cmp(left: u8, right: u8)
     // `dst = src` when `cond` holds, else `dst` keeps its value.
@@ -63,6 +84,9 @@ pub type Op =
     // `dst = [r10]` and `[r10] = src`.
     | Load(dst: u8)
     | Store(src: u8)
+    // `dst = zero-extended byte [r10]` and `byte [r10] = low byte of src`.
+    | LoadByte(dst: u8)
+    | StoreByte(src: u8)
     // Take one step from the budget register r14; a borrow means it ran out.
     | Charge
     | Call(member.Symbol)

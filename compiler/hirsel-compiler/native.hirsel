@@ -9,63 +9,78 @@ pub const HEADER: u64 = 128
 
 pub const START: u32 = 1
 
-// call f<entry>; test rdx, rdx; jne fail; mov rdi, rax; mov eax, 231; syscall;
-// fail: mov rdi, rdx; mov eax, 231; syscall.
-fn start(entry: u32) -> member.Member {
-    let code: List[
-        u8,
-    ] = [
-        0xE8u8,
-        0,
-        0,
-        0,
-        0,
-        0x48,
-        0x85,
-        0xD2,
-        0x0F,
-        0x85,
-        10,
-        0,
-        0,
-        0,
-        0x48,
-        0x89,
-        0xC7,
-        0xB8,
-        0xE7,
-        0,
-        0,
-        0,
-        0x0F,
-        0x05,
-        0x48,
-        0x89,
-        0xD7,
-        0xB8,
-        0xE7,
-        0,
-        0,
-        0,
-        0x0F,
-        0x05,
-    ]
+fn hex(parts: List[String]) -> List[u8] {
+    let mut out: List[u8] = list.new()
+    for i in 0u64 .. list.len(parts) {
+        let digits = string.as_bytes(parts[i])
+        let mut k = 0u64
+        while k + 1 < list.len(digits) {
+            list.push(mut out, nibble(digits[k]) * 16 + nibble(digits[k + 1]))
+            k += 2
+        }
+    }
+    out
+}
+
+fn nibble(d: u8) -> u8 {
+    if d >= 65 {
+        d - 55
+    } else {
+        d - 48
+    }
+}
+
+// A code member defining runtime symbol `origin`, its instructions starting at `insns`;
+// with `entry`, its first instruction calls that function.
+fn routine(
+    origin: u32,
+    take code: List[u8],
+    take insns: List[u64],
+    entry: Option[u32],
+) -> member.Member {
     let len = list.len(code)
+    let mut returns: List[u64] = list.new()
+    for i in 0u64 .. list.len(insns) {
+        if code[insns[i]] == 0xC3 {
+            list.push(mut returns, insns[i])
+        }
+    }
+    let mut refs: List[member.Reference] = list.new()
+    let mut calls: List[u64] = list.new()
+    match entry {
+        Some(f) => {
+            list.push(mut calls, 0)
+            list.push(
+                mut refs,
+                member.Reference(
+                    kind: member.CallRel32,
+                    section: 0,
+                    insn: 0,
+                    field: 1,
+                    width: 4,
+                    addend: -4,
+                    pc: member.FieldStart,
+                    target: member.Function(f),
+                ),
+            )
+        }
+        None => {}
+    }
     member.Member(
         header: member.Header(
             schema: member.SCHEMA,
             target: member.X86_64Linux,
             backend: member.DIRECT,
-            origin: member.Runtime(START),
+            origin: member.Runtime(origin),
             revision: 0,
             sections: 1,
-            limit: 64,
+            limit: 4096,
         ),
-        bytes: code,
+        bytes: take code,
         sections: [member.Section(role: member.Code, align: 16, start: 0, len: len, zero: 0)],
         defs: [
             member.Def(
-                symbol: member.Runtime(START),
+                symbol: member.Runtime(origin),
                 revision: 0,
                 visibility: member.Exported,
                 section: 0,
@@ -74,37 +89,192 @@ fn start(entry: u32) -> member.Member {
                 role: member.Code,
             ),
         ],
-        refs: [
-            member.Reference(
-                kind: member.CallRel32,
-                section: 0,
-                insn: 0,
-                field: 1,
-                width: 4,
-                addend: -4,
-                pc: member.FieldStart,
-                target: member.Function(entry),
-            ),
-        ],
+        refs: take refs,
         exec: member.Exec(
             entry: 0,
             frame: 0,
             status: 0,
-            insns: [0u64, 5, 8, 14, 17, 22, 24, 27, 32],
-            calls: [0u64],
-            returns: [],
+            insns: take insns,
+            calls: take calls,
+            returns: take returns,
             fails: [],
         ),
     )
 }
 
+// call f<entry>; test rdx, rdx; jne fail; mov rdi, rax; mov eax, 231; syscall;
+// fail: mov rdi, rdx; mov eax, 231; syscall.
+fn start(entry: u32) -> member.Member {
+    routine(
+        START,
+        hex(["E8000000004885D20F850A0000004889C7B8E70000000F054889D7B8E70000000F05"]),
+        [0u64, 5, 8, 14, 17, 22, 24, 27, 32],
+        Some(entry),
+    )
+}
+
+// For an entry returning `Result[(), Exit]` as its tag in rax and its status in r11:
+// call f<entry>; test rdx, rdx; jne fail; test rax, rax; jne error; xor edi, edi;
+// mov eax, 231; syscall; error: mov rdi, r11; mov eax, 231; syscall;
+// fail: mov rdi, rdx; mov eax, 231; syscall.
+fn start_result(entry: u32) -> member.Member {
+    routine(
+        START,
+        hex([
+            "E8000000004885D20F851C0000004885C00F850900000031FFB8E7000000",
+            "0F054C89DFB8E70000000F054889D7B8E70000000F05",
+        ]),
+        [0u64, 5, 8, 14, 17, 23, 25, 30, 32, 35, 40, 42, 45, 50],
+        Some(entry),
+    )
+}
+
+// The runtime operations of `direct.runtime_names`, in order. Each takes its arguments
+// in rdi, rsi and rdx and returns its value in rax and its status in rdx, and may change
+// every register but rbp, rsp and r14. A list is a pointer to its data pointer, length
+// and capacity words; memory comes from one anonymous mapping per allocation.
+fn routines(mut out: List[member.Member]) {
+    // list_new: mmap(0, 4096, 3, 0x22, -1, 0), zeroed; Capacity when refused.
+    list.push(
+        mut out,
+        routine(
+            direct.FIRST_RUNTIME,
+            hex([
+                "31FF48BE001000000000000048BA030000000000000049BA220000000000000049B8FFFFFFFFFFFF",
+                "FFFF4531C9B8090000000F0548B900F0FFFFFFFFFFFF4839C80F870300000031D2C348BA07000000",
+                "00000000C3",
+            ]),
+            [0u64, 2, 12, 22, 32, 42, 45, 50, 52, 62, 65, 71, 73, 74, 84],
+            None,
+        ),
+    )
+    // list_reserve(l, size): at full capacity map twice the capacity (8 at least) and
+    // copy the elements; then the address of element `len`, and `len + 1`.
+    list.push(
+        mut out,
+        routine(
+            direct.FIRST_RUNTIME + 1,
+            hex([
+                "4989FF4889F34D89F94983C108498B094D89FA4983C210498B124839D10F82A70000004989D54D01",
+                "ED4D85ED0F850A00000049BD08000000000000004989CC4C89E848F7E30F80A20000004889C631FF",
+                "48BA030000000000000049BA220000000000000049B8FFFFFFFFFFFFFFFF4531C9B8090000000F05",
+                "48B900F0FFFFFFFFFFFF4839C80F87620000004989C14889C7498B374C89E048F7E34889C14885C9",
+                "0F8417000000480FB61688174883C7014883C6014883E901E9E0FFFFFF4D890F4D89FA4983C2104D",
+                "892A498B074D89F94983C108498B094989C24889C848F7E34C01D04883C10149890931D2C348BA07",
+                "00000000000000C3",
+            ]),
+            [
+                0u64,
+                3,
+                6,
+                9,
+                13,
+                16,
+                19,
+                23,
+                26,
+                29,
+                35,
+                38,
+                41,
+                44,
+                50,
+                60,
+                63,
+                66,
+                69,
+                75,
+                78,
+                80,
+                90,
+                100,
+                110,
+                113,
+                118,
+                120,
+                130,
+                133,
+                139,
+                142,
+                145,
+                148,
+                151,
+                154,
+                157,
+                160,
+                166,
+                170,
+                172,
+                176,
+                180,
+                184,
+                189,
+                192,
+                195,
+                199,
+                202,
+                205,
+                208,
+                212,
+                215,
+                218,
+                221,
+                224,
+                227,
+                231,
+                234,
+                236,
+                237,
+                247,
+            ],
+            None,
+        ),
+    )
+    // list_at(l, i, size): the address of element `i`; Bounds unless `i < len`.
+    list.push(
+        mut out,
+        routine(
+            direct.FIRST_RUNTIME + 2,
+            hex([
+                "4989F84983C008498B084839CE0F830F0000004C8B0F4889F048F7E24C01C831D2C331C048BA0300",
+                "000000000000C3",
+            ]),
+            [0u64, 3, 7, 10, 13, 19, 22, 25, 28, 31, 33, 34, 36, 46],
+            None,
+        ),
+    )
+    // narrow(v, bound): `v`; Overflow when `v > bound`.
+    list.push(
+        mut out,
+        routine(
+            direct.FIRST_RUNTIME + 3,
+            hex(["4839F70F87060000004889F831D2C331C048BA0100000000000000C3"]),
+            [0u64, 3, 9, 12, 14, 15, 17, 27],
+            None,
+        ),
+    )
+    // write_bytes(l): write(1, data, len) until done; 0, or 1 on a refused write.
+    list.push(
+        mut out,
+        routine(
+            direct.FIRST_RUNTIME + 4,
+            hex([
+                "488B374989F84983C008498B104885D20F8420000000BF01000000B8010000000F054885C00F8E10",
+                "0000004801C64829C2E9D7FFFFFF31C031D2C3B80100000031D2C3",
+            ]),
+            [0u64, 3, 6, 10, 13, 16, 22, 27, 32, 34, 37, 43, 46, 49, 54, 56, 58, 59, 64, 66],
+            None,
+        ),
+    )
+}
+
 /// The raw graph body of every function, in source order.
-pub fn bodies(m: source.syntax.Module, c: check.Checked) -> List[ir.Body] {
+pub fn bodies(m: source.syntax.Module, c: check.Checked) -> Result[List[ir.Body], String] {
     let mut out: List[ir.Body] = list.new()
     for i in 0u64 .. list.len(m.functions) {
-        list.push(mut out, lower.function(m, c, i))
+        list.push(mut out, lower.function(m, c, i)?)
     }
-    out
+    Ok(out)
 }
 
 fn fault_text(f: direct_check.CheckFault) -> String {
@@ -126,8 +296,13 @@ fn fault_text(f: direct_check.CheckFault) -> String {
 }
 
 fn compile(b: ir.Body, id: u32) -> Result[member.Member, String] {
-    let Ok(take plan) = direct.select(b) else {
-        return Error("f\(id): selection refused")
+    let plan = match direct.select(b) {
+        Ok(p) => p,
+        Error(direct.Unsupported(inst: k)) => return Error("f\(id): selection refused at i\(k)"),
+        Error(direct.UnsupportedTerm(block: t)) => {
+            return Error("f\(id): selection refused at b\(t)")
+        }
+        Error(_) => return Error("f\(id): selection refused"),
     }
     match direct_check.plan(b, plan) {
         Ok(()) => {}
@@ -139,21 +314,63 @@ fn compile(b: ir.Body, id: u32) -> Result[member.Member, String] {
     Ok(m)
 }
 
-/// The linked code image: the start member, then each function's member.
+fn position_of(m: source.syntax.Module, f: u64) -> u64 {
+    int.widen(source.syntax.token(m, m.functions[f].name).span.start)
+}
+
+fn compile_all(
+    m: source.syntax.Module,
+    c: check.Checked,
+    mut members: List[member.Member],
+) -> Result[(), String] {
+    let bs = bodies(m, c)?
+    for i in 0u64 .. list.len(bs) {
+        match compile(bs[i], int.narrow(i)) {
+            Ok(take x) => list.push(mut members, take x),
+            Error(why) => return Error("@\(position_of(m, i)): \(why)"),
+        }
+    }
+    Ok(())
+}
+
+/// Compile every function to a member and check each against the others and the
+/// runtime operations; the number of functions.
+pub fn functions(m: source.syntax.Module, c: check.Checked) -> Result[u64, String] {
+    let mut members: List[member.Member] = list.new()
+    compile_all(m, c, mut members)?
+    let n = list.len(members)
+    routines(mut members)
+    for i in 0u64 .. n {
+        if direct_check.references(members[i], members) != Ok(()) {
+            return Error("@\(position_of(m, i)): f\(i): reference check refused")
+        }
+    }
+    Ok(n)
+}
+
+/// The linked code image: the start member, each function's member, then the runtime
+/// operations.
 pub fn image(m: source.syntax.Module, c: check.Checked) -> Result[List[u8], String] {
     let Some(entry) = c.entry else {
         return Error("no `main` function")
     }
     let sig = view c.signatures[int.widen(entry)]
-    if list.len(sig.params) != 0 || sig.result != check.I64 {
-        return Error("`main` must take no parameters and return i64")
-    }
+    let plain = list.len(sig.params) == 0 && sig.result == check.I64
+    let program = list.len(sig.params) == 1
+        && sig.params[0] == check.STDOUT
+        && c.tys[int.widen(sig.result)] == check.ResultOf(ok: check.UNIT, err: check.EXIT)
     let mut members: List[member.Member] = list.new()
-    list.push(mut members, start(entry))
-    let bs = bodies(m, c)
-    for i in 0u64 .. list.len(bs) {
-        list.push(mut members, compile(bs[i], int.narrow(i))?)
+    if plain {
+        list.push(mut members, start(entry))
+    } else if program {
+        list.push(mut members, start_result(entry))
+    } else {
+        return Error(
+            "`main` must be `fn main() -> i64` or `fn main(out: Stdout) -> Result[(), Exit]`",
+        )
     }
+    compile_all(m, c, mut members)?
+    routines(mut members)
     for i in 0u64 .. list.len(members) {
         if direct_check.references(members[i], members) != Ok(()) {
             return Error("member \(i): reference check refused")

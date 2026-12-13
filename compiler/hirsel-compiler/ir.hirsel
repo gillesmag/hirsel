@@ -49,6 +49,9 @@ pub type BinaryOp = Add | Sub | Mul | Div | Rem | Shl | Shr | BitAnd | BitOr | B
 
 pub type CompareOp = Eq | Ne | Lt | Le | Gt | Ge
 
+// The integer type an arithmetic or comparison operation works at.
+pub type Int: key = I64 | U64 | U32 | U16 | U8 | I32 | I16 | I8
+
 // A runtime operation is named by its spelling, a range of `Body.spelling`.
 pub type Callee = Direct(u32) | Indirect(ValueId) | Closure(AddressId) | Runtime(Range)
 
@@ -65,8 +68,15 @@ pub type CallRow {
 
 pub type Inst =
     Const(result: ValueId, bits: u64)
-    | Binary(op: BinaryOp, result: ValueId, left: ValueId, right: ValueId, fail: Option[BlockId])
-    | Compare(op: CompareOp, result: ValueId, left: ValueId, right: ValueId)
+    | Binary(
+        op: BinaryOp,
+        ty: Int,
+        result: ValueId,
+        left: ValueId,
+        right: ValueId,
+        fail: Option[BlockId],
+    )
+    | Compare(op: CompareOp, ty: Int, result: ValueId, left: ValueId, right: ValueId)
     | Place(address: AddressId, fail: Option[BlockId])
     | Read(result: ValueId, address: AddressId)
     | Store(address: AddressId, value: ValueId)

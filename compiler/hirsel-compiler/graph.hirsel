@@ -352,6 +352,30 @@ fn binary_op(src: String, c: Cursor) -> Option[ir.BinaryOp] {
     }
 }
 
+fn int_type(src: String, mut c: Cursor) -> ir.Int {
+    let names: List[String] = ["u64", "u32", "u16", "u8", "i32", "i16", "i8"]
+    let types: List[ir.Int] = [ir.U64, ir.U32, ir.U16, ir.U8, ir.I32, ir.I16, ir.I8]
+    for i in 0u64 .. list.len(names) {
+        if eat(src, mut c, names[i]) {
+            return types[i]
+        }
+    }
+    ir.I64
+}
+
+fn int_name(ty: ir.Int) -> String {
+    match ty {
+        ir.I64 => "",
+        ir.U64 => " u64",
+        ir.U32 => " u32",
+        ir.U16 => " u16",
+        ir.U8 => " u8",
+        ir.I32 => " i32",
+        ir.I16 => " i16",
+        ir.I8 => " i8",
+    }
+}
+
 fn compare_op(src: String, c: Cursor) -> Option[ir.CompareOp] {
     if is(src, c, "eq") {
         Some(ir.Eq)
@@ -480,19 +504,21 @@ fn inst(src: String, mut c: Cursor, mut b: ir.Body) -> Result[ir.Inst, GraphErro
     }
     if let Some(op) = compare_op(src, c) {
         c.at += 1
+        let ty = int_type(src, mut c)
         let left = value(src, mut c, b)?
         expect(src, mut c, ",")?
         let right = value(src, mut c, b)?
-        return Ok(ir.Compare(op: op, result: result, left: left, right: right))
+        return Ok(ir.Compare(op: op, ty: ty, result: result, left: left, right: right))
     }
     let Some(op) = binary_op(src, c) else {
         return Error(fault(c, UnknownOperation))
     }
     c.at += 1
+    let ty = int_type(src, mut c)
     let left = value(src, mut c, b)?
     expect(src, mut c, ",")?
     let right = value(src, mut c, b)?
-    Ok(ir.Binary(op: op, result: result, left: left, right: right, fail: fail(src, mut c)?))
+    Ok(ir.Binary(op: op, ty: ty, result: result, left: left, right: right, fail: fail(src, mut c)?))
 }
 
 fn cause(src: String, mut c: Cursor, b: ir.Body) -> Result[ir.Cause, GraphError] {
@@ -832,20 +858,22 @@ fn print_inst(mut out: String, b: ir.Body, inst: ir.Inst) {
             v(mut out, r)
             string.push(mut out, " = const \(bits)")
         }
-        ir.Binary(op: op, result: r, left: l, right: x, fail: f) => {
+        ir.Binary(op: op, ty: ty, result: r, left: l, right: x, fail: f) => {
             v(mut out, r)
             string.push(mut out, " = ")
             string.push(mut out, binary_name(op))
+            string.push(mut out, int_name(ty))
             string.push(mut out, " ")
             v(mut out, l)
             string.push(mut out, ", ")
             v(mut out, x)
             print_fail(mut out, f)
         }
-        ir.Compare(op: op, result: r, left: l, right: x) => {
+        ir.Compare(op: op, ty: ty, result: r, left: l, right: x) => {
             v(mut out, r)
             string.push(mut out, " = ")
             string.push(mut out, compare_name(op))
+            string.push(mut out, int_name(ty))
             string.push(mut out, " ")
             v(mut out, l)
             string.push(mut out, ", ")

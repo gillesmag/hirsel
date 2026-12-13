@@ -121,6 +121,9 @@ fn cond_code(c: machine.Cond) -> u8 {
         machine.GreaterEq => 13,
         machine.LessEq => 14,
         machine.Greater => 15,
+        machine.BelowEq => 6,
+        machine.Above => 7,
+        machine.AboveEq => 3,
     }
 }
 
@@ -189,6 +192,30 @@ fn op(mut a: Asm, p: machine.Plan, at: At, o: machine.Op) -> Result[(), EncodeFa
             byte(mut a, 0xAF)?
             byte(mut a, modrm(3, d, s))?
         }
+        machine.Arith(op: machine.And, dst: d, src: s) => reg_op(mut a, 0x21, s, d)?,
+        machine.Arith(op: machine.Or, dst: d, src: s) => reg_op(mut a, 0x09, s, d)?,
+        machine.Arith(op: machine.Xor, dst: d, src: s) => reg_op(mut a, 0x31, s, d)?,
+        machine.Wide(op: w) => {
+            start(mut a)
+            byte(mut a, rex(true, 0, machine.R10))?
+            byte(mut a, 0xF7)?
+            let ext: u8 = match w {
+                machine.UMul => 4,
+                machine.UDiv => 6,
+            }
+            byte(mut a, modrm(3, ext, machine.R10))?
+        }
+        machine.Shift(op: sh, dst: d) => {
+            start(mut a)
+            byte(mut a, rex(true, 0, d))?
+            byte(mut a, 0xD3)?
+            let ext: u8 = match sh {
+                machine.ShiftLeft => 4,
+                machine.ShiftRight => 5,
+                machine.ShiftArith => 7,
+            }
+            byte(mut a, modrm(3, ext, d))?
+        }
         machine.Cmp(left: l, right: r) => reg_op(mut a, 0x39, r, l)?,
         machine.Select(cond: c, dst: d, src: s) => {
             start(mut a)
@@ -207,6 +234,19 @@ fn op(mut a: Asm, p: machine.Plan, at: At, o: machine.Op) -> Result[(), EncodeFa
             start(mut a)
             byte(mut a, rex(true, s, machine.R10))?
             byte(mut a, 0x89)?
+            byte(mut a, modrm(0, s, machine.R10))?
+        }
+        machine.LoadByte(dst: d) => {
+            start(mut a)
+            byte(mut a, rex(true, d, machine.R10))?
+            byte(mut a, 0x0F)?
+            byte(mut a, 0xB6)?
+            byte(mut a, modrm(0, d, machine.R10))?
+        }
+        machine.StoreByte(src: s) => {
+            start(mut a)
+            byte(mut a, rex(false, s, machine.R10))?
+            byte(mut a, 0x88)?
             byte(mut a, modrm(0, s, machine.R10))?
         }
         machine.Charge => {

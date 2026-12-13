@@ -12,8 +12,62 @@ pub const OVERFLOW: u32 = 1
 
 pub const STEPS: u32 = 2
 
+pub const DIVISION: u32 = 8
+
 // The runtime operation that drops an owned value; its address arrives in rdi.
 pub const DROP: u32 = 0
+
+// The runtime operations a body may call by name, numbered from `FIRST_RUNTIME`.
+pub const FIRST_RUNTIME: u32 = 2
+
+pub fn runtime_names() -> List[String] {
+    ["list_new", "list_reserve", "list_at", "narrow", "write_bytes"]
+}
+
+fn runtime_id(b: ir.Body, r: ir.Range) -> Option[u32] {
+    let names = runtime_names()
+    for i in 0u64 .. list.len(names) {
+        if ir.spelled(b, r, names[i]) {
+            let n: u32 = int.narrow(i)
+            return Some(FIRST_RUNTIME + n)
+        }
+    }
+    None
+}
+
+fn signed(ty: ir.Int) -> bool {
+    match ty {
+        ir.I64 => true,
+        ir.I32 => true,
+        ir.I16 => true,
+        ir.I8 => true,
+        _ => false,
+    }
+}
+
+// The least and greatest value of a type narrower than a word, as word bits.
+fn range_of(ty: ir.Int) -> Option[(u64, u64)] {
+    match ty {
+        ir.U32 => Some((0, 4294967295)),
+        ir.U16 => Some((0, 65535)),
+        ir.U8 => Some((0, 255)),
+        ir.I32 => Some((18446744071562067968, 2147483647)),
+        ir.I16 => Some((18446744073709518848, 32767)),
+        ir.I8 => Some((18446744073709551488, 127)),
+        _ => None,
+    }
+}
+
+fn byte_address(b: ir.Body, a: ir.AddressId) -> bool {
+    let row = b.addresses[int.widen(a.id)]
+    if row.steps.len == 0 {
+        return false
+    }
+    match b.steps[ir.end(row.steps) - 1] {
+        ir.Byte(_) => true,
+        _ => false,
+    }
+}
 
 pub const MAX_NAMES: u64 = 4096
 
@@ -332,13 +386,7 @@ fn inst_ops(
             list.push(mut ops, machine.Imm(dst: machine.RAX, bits: bits))
             result_to(mut ops, h.locs[ir.value_name(r)], ir.value_name(r))
         }
-        ir.Binary(op: op, result: r, left: l, right: x, fail: f) => {
-            let arith = match op {
-                ir.Add => machine.Add,
-                ir.Sub => machine.Sub,
-                ir.Mul => machine.Mul,
-                _ => return Error(Unsupported(inst: k)),
-            }
+        ir.Binary(op: op, ty: ty, result: r, left: l, right: x, fail: f) => {
             transfer(mut ops, machine.Reg(machine.RAX), h.locs[ir.value_name(l)])
             transfer(mut ops, machine.Reg(machine.R10), h.locs[ir.value_name(x)])
             list.push(
@@ -349,20 +397,52 @@ fn inst_ops(
                 mut ops,
                 machine.Expect(loc: machine.Reg(machine.R10), name: ir.value_name(x)),
             )
-            list.push(mut ops, machine.Arith(op: arith, dst: machine.RAX, src: machine.R10))
-            if f != None {
-                list.push(mut ops, machine.Branch(cond: machine.Overflow, to: bl.fail_mb[k]))
+            let stub = bl.fail_mb[k]
+            match op {
+                ir.BitAnd => bitwise(mut ops, machine.And, f, k)?,
+                ir.BitOr => bitwise(mut ops, machine.Or, f, k)?,
+                ir.BitXor => bitwise(mut ops, machine.Xor, f, k)?,
+                ir.Div => divide(mut ops, ty, f, k, stub, false)?,
+                ir.Rem => divide(mut ops, ty, f, k, stub, true)?,
+                ir.Shl => shift(mut ops, ty, f, k, stub, machine.ShiftLeft)?,
+                ir.Shr => shift(
+                    mut ops,
+                    ty,
+                    f,
+                    k,
+                    stub,
+                    if signed(ty) {
+                        machine.ShiftArith
+                    } else {
+                        machine.ShiftRight
+                    },
+                )?,
+                ir.Add => checked(mut ops, machine.Add, ty, f, k, stub)?,
+                ir.Sub => checked(mut ops, machine.Sub, ty, f, k, stub)?,
+                ir.Mul => checked(mut ops, machine.Mul, ty, f, k, stub)?,
+                _ => return Error(Unsupported(inst: k)),
             }
             result_to(mut ops, h.locs[ir.value_name(r)], ir.value_name(r))
         }
-        ir.Compare(op: op, result: r, left: l, right: x) => {
-            let cond = match op {
-                ir.Eq => machine.Equal,
-                ir.Ne => machine.NonZero,
-                ir.Lt => machine.Less,
-                ir.Le => machine.LessEq,
-                ir.Gt => machine.Greater,
-                ir.Ge => machine.GreaterEq,
+        ir.Compare(op: op, ty: ty, result: r, left: l, right: x) => {
+            let cond = if signed(ty) {
+                match op {
+                    ir.Eq => machine.Equal,
+                    ir.Ne => machine.NonZero,
+                    ir.Lt => machine.Less,
+                    ir.Le => machine.LessEq,
+                    ir.Gt => machine.Greater,
+                    ir.Ge => machine.GreaterEq,
+                }
+            } else {
+                match op {
+                    ir.Eq => machine.Equal,
+                    ir.Ne => machine.NonZero,
+                    ir.Lt => machine.Below,
+                    ir.Le => machine.BelowEq,
+                    ir.Gt => machine.Above,
+                    ir.Ge => machine.AboveEq,
+                }
             }
             transfer(mut ops, machine.Reg(machine.RAX), h.locs[ir.value_name(l)])
             transfer(mut ops, machine.Reg(machine.R10), h.locs[ir.value_name(x)])
@@ -382,18 +462,52 @@ fn inst_ops(
         }
         ir.Place(address: a, ..) => {
             let row = b.addresses[int.widen(a.id)]
-            let ir.SlotBase(s) = row.base else {
-                return Error(Unsupported(inst: k))
+            match row.base {
+                ir.SlotBase(s) => {
+                    if row.steps.len != 0 {
+                        return Error(Unsupported(inst: k))
+                    }
+                    list.push(
+                        mut ops,
+                        machine.Lea(dst: machine.RAX, slot: h.slots[int.widen(s.id)]),
+                    )
+                }
+                ir.ValueBase(v) => {
+                    if row.steps.len != 1 {
+                        return Error(Unsupported(inst: k))
+                    }
+                    load_expect(mut ops, machine.RAX, h.locs[ir.value_name(v)], ir.value_name(v))
+                    match b.steps[int.widen(row.steps.start)] {
+                        ir.Field(n) => {
+                            let offset: u64 = int.widen(n)
+                            list.push(mut ops, machine.Imm(dst: machine.R10, bits: offset * 8))
+                        }
+                        ir.Byte(
+                            x,
+                        ) => load_expect(
+                            mut ops,
+                            machine.R10,
+                            h.locs[ir.value_name(x)],
+                            ir.value_name(x),
+                        ),
+                        _ => return Error(Unsupported(inst: k)),
+                    }
+                    list.push(
+                        mut ops,
+                        machine.Arith(op: machine.Add, dst: machine.RAX, src: machine.R10),
+                    )
+                }
+                _ => return Error(Unsupported(inst: k)),
             }
-            if row.steps.len != 0 {
-                return Error(Unsupported(inst: k))
-            }
-            list.push(mut ops, machine.Lea(dst: machine.RAX, slot: h.slots[int.widen(s.id)]))
             result_to(mut ops, h.locs[ir.address_name(b, a)], ir.address_name(b, a))
         }
         ir.Read(result: r, address: a) => {
             load_expect(mut ops, machine.R10, h.locs[ir.address_name(b, a)], ir.address_name(b, a))
-            list.push(mut ops, machine.Load(dst: machine.RAX))
+            if byte_address(b, a) {
+                list.push(mut ops, machine.LoadByte(dst: machine.RAX))
+            } else {
+                list.push(mut ops, machine.Load(dst: machine.RAX))
+            }
             result_to(mut ops, h.locs[ir.value_name(r)], ir.value_name(r))
         }
         ir.Store(address: a, value: v) => {
@@ -407,7 +521,11 @@ fn inst_ops(
                 mut ops,
                 machine.Expect(loc: machine.Reg(machine.RAX), name: ir.value_name(v)),
             )
-            list.push(mut ops, machine.Store(src: machine.RAX))
+            if byte_address(b, a) {
+                list.push(mut ops, machine.StoreByte(src: machine.RAX))
+            } else {
+                list.push(mut ops, machine.Store(src: machine.RAX))
+            }
         }
         ir.Drop(address: a, fail: f) => {
             load_expect(mut ops, machine.RDI, h.locs[ir.address_name(b, a)], ir.address_name(b, a))
@@ -423,10 +541,15 @@ fn inst_ops(
         }
         ir.Call(call: c) => {
             let row = b.calls[int.widen(c.id)]
-            let ir.Direct(target) = row.callee else {
-                return Error(Unsupported(inst: k))
+            let target = match row.callee {
+                ir.Direct(f) => member.Function(f),
+                ir.Runtime(name) => match runtime_id(b, name) {
+                    Some(id) => member.Runtime(id),
+                    None => return Error(Unsupported(inst: k)),
+                },
+                _ => return Error(Unsupported(inst: k)),
             }
-            if int.widen(row.args.len) > machine.ARGS || row.results.len > 1 {
+            if int.widen(row.args.len) > machine.ARGS || row.results.len > 2 {
                 return Error(Unsupported(inst: k))
             }
             let mut dst: List[machine.Loc] = list.new()
@@ -448,15 +571,122 @@ fn inst_ops(
                     machine.Expect(loc: machine.Reg(machine.arg_reg(i)), name: want[i]),
                 )
             }
-            list.push(mut ops, machine.Call(member.Function(target)))
+            list.push(mut ops, machine.Call(target))
             list.push(mut ops, machine.Test(machine.RDX))
             list.push(mut ops, machine.Branch(cond: machine.NonZero, to: bl.fail_mb[k]))
-            if row.results.len == 1 {
+            if row.results.len >= 1 {
                 let r = ir.value_name(b.pool[int.widen(row.results.start)])
                 result_to(mut ops, h.locs[r], r)
             }
+            if row.results.len == 2 {
+                let r = ir.value_name(b.pool[int.widen(row.results.start) + 1])
+                transfer(mut ops, h.locs[r], machine.Reg(machine.R11))
+                list.push(mut ops, machine.Define(loc: h.locs[r], name: r))
+            }
         }
     }
+    Ok(())
+}
+
+fn bitwise(
+    mut ops: List[machine.Op],
+    op: machine.ArithOp,
+    f: Option[ir.BlockId],
+    k: u64,
+) -> Result[(), SelectError] {
+    if f != None {
+        return Error(Unsupported(inst: k))
+    }
+    list.push(mut ops, machine.Arith(op: op, dst: machine.RAX, src: machine.R10))
+    Ok(())
+}
+
+// Unsigned division: a zero divisor fails with `Division`.
+fn divide(
+    mut ops: List[machine.Op],
+    ty: ir.Int,
+    f: Option[ir.BlockId],
+    k: u64,
+    stub: u64,
+    rem: bool,
+) -> Result[(), SelectError] {
+    if f == None || signed(ty) {
+        return Error(Unsupported(inst: k))
+    }
+    list.push(mut ops, machine.Test(machine.R10))
+    list.push(mut ops, machine.Branch(cond: machine.Equal, to: stub))
+    list.push(mut ops, machine.Imm(dst: machine.RDX, bits: 0))
+    list.push(mut ops, machine.Wide(op: machine.UDiv))
+    if rem {
+        list.push(
+            mut ops,
+            machine.Move(dst: machine.Reg(machine.RAX), src: machine.Reg(machine.RDX)),
+        )
+    }
+    Ok(())
+}
+
+// A word shift: a count that is negative or at least the width fails with `Overflow`.
+// The count passes through cl, whose register keeps its value.
+fn shift(
+    mut ops: List[machine.Op],
+    ty: ir.Int,
+    f: Option[ir.BlockId],
+    k: u64,
+    stub: u64,
+    op: machine.ShiftOp,
+) -> Result[(), SelectError] {
+    if f == None || ty != ir.I64 && ty != ir.U64 {
+        return Error(Unsupported(inst: k))
+    }
+    list.push(mut ops, machine.Imm(dst: machine.R11, bits: 64))
+    list.push(mut ops, machine.Cmp(left: machine.R10, right: machine.R11))
+    list.push(mut ops, machine.Branch(cond: machine.AboveEq, to: stub))
+    list.push(mut ops, machine.Move(dst: machine.Reg(machine.R11), src: machine.Reg(machine.RCX)))
+    list.push(mut ops, machine.Move(dst: machine.Reg(machine.RCX), src: machine.Reg(machine.R10)))
+    list.push(mut ops, machine.Shift(op: op, dst: machine.RAX))
+    list.push(mut ops, machine.Move(dst: machine.Reg(machine.RCX), src: machine.Reg(machine.R11)))
+    Ok(())
+}
+
+// Checked `+ - *`: a word result checks the processor's flags, a narrower one also its
+// range.
+fn checked(
+    mut ops: List[machine.Op],
+    op: machine.ArithOp,
+    ty: ir.Int,
+    f: Option[ir.BlockId],
+    k: u64,
+    stub: u64,
+) -> Result[(), SelectError] {
+    if f == None {
+        if ty != ir.I64 {
+            return Error(Unsupported(inst: k))
+        }
+        list.push(mut ops, machine.Arith(op: op, dst: machine.RAX, src: machine.R10))
+        return Ok(())
+    }
+    if ty == ir.U64 {
+        if op == machine.Mul {
+            list.push(mut ops, machine.Wide(op: machine.UMul))
+            list.push(mut ops, machine.Branch(cond: machine.Overflow, to: stub))
+        } else {
+            list.push(mut ops, machine.Arith(op: op, dst: machine.RAX, src: machine.R10))
+            list.push(mut ops, machine.Branch(cond: machine.Below, to: stub))
+        }
+        return Ok(())
+    }
+    list.push(mut ops, machine.Arith(op: op, dst: machine.RAX, src: machine.R10))
+    list.push(mut ops, machine.Branch(cond: machine.Overflow, to: stub))
+    let Some((low, high)) = range_of(ty) else {
+        return Ok(())
+    }
+    list.push(mut ops, machine.Imm(dst: machine.R10, bits: low))
+    list.push(mut ops, machine.Cmp(left: machine.RAX, right: machine.R10))
+    list.push(mut ops, machine.Branch(cond: machine.Less, to: stub))
+    list.push(mut ops, machine.Imm(dst: machine.R10, bits: high))
+    list.push(mut ops, machine.Cmp(left: machine.RAX, right: machine.R10))
+    list.push(mut ops, machine.Branch(cond: machine.Greater, to: stub))
     Ok(())
 }
 
@@ -487,10 +717,14 @@ fn term_ops(
             list.push(mut ops, machine.Jump(to: edge_target(b, bl, n)))
         }
         ir.Return(r) => {
-            if r.len > 1 {
+            if r.len > 2 {
                 return Error(UnsupportedTerm(block: t))
             }
-            if r.len == 1 {
+            if r.len == 2 {
+                let v = ir.value_name(b.pool[int.widen(r.start) + 1])
+                load_expect(mut ops, machine.R11, h.locs[v], v)
+            }
+            if r.len >= 1 {
                 let v = ir.value_name(b.pool[int.widen(r.start)])
                 load_expect(mut ops, machine.RAX, h.locs[v], v)
             } else {
@@ -601,6 +835,8 @@ pub fn select(b: ir.Body) -> Result[machine.Plan, SelectError] {
         }
         let mut ops: List[machine.Op] = list.new()
         match b.insts[k] {
+            ir.Binary(op: ir.Div, ..) => list.push(mut ops, machine.Status(code: DIVISION)),
+            ir.Binary(op: ir.Rem, ..) => list.push(mut ops, machine.Status(code: DIVISION)),
             ir.Binary(..) => list.push(mut ops, machine.Status(code: OVERFLOW)),
             ir.Tick(..) => list.push(mut ops, machine.Status(code: STEPS)),
             ir.Drop(..) => list.push(mut ops, machine.KeepStatus),

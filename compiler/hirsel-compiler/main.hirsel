@@ -2,7 +2,8 @@
 // live just after every instruction, the capture frame's homes and saved names by
 // site, and the resume plan or its refusal. GRAPH.md describes both formats. Input
 // that starts with `bundle v1` is a bundle request instead, answered as `bundle`
-// describes. Given a mode argument, the input is a Hirsel source module instead.
+// describes. Given a mode argument, the input is a Hirsel source module instead: one
+// unit, or the units named by the further `name:bytes` arguments, in order.
 
 fn name(mut out: String, values: u64, n: u64) {
     if n < values {
@@ -64,11 +65,20 @@ pub fn report(b: ir.Body) -> Result[String, liveness.LiveError] {
     Ok(take out)
 }
 
-// `line:column` of byte `at`, both from one.
-fn position(src: Bytes, at: u64) -> String {
+// `line:column` of byte `at`, both from one, within its unit, after the unit's name when
+// it has one.
+fn position(src: Bytes, units: List[source.syntax.Unit], at: u64) -> String {
+    let mut first = 0u64
+    let mut prefix = string.new()
+    for u in 0u64 .. list.len(units) {
+        if at >= units[u].start {
+            first = units[u].start
+            prefix = clone(units[u].name)
+        }
+    }
     let mut line = 1u64
     let mut col = 1u64
-    for i in 0u64 .. at {
+    for i in first .. at {
         if src[i] == 0x0A {
             line += 1
             col = 1
@@ -76,26 +86,109 @@ fn position(src: Bytes, at: u64) -> String {
             col += 1
         }
     }
-    "\(line):\(col)"
+    if string.byte_len(prefix) > 0 {
+        "\(prefix):\(line):\(col)"
+    } else {
+        "\(line):\(col)"
+    }
+}
+
+// A later stage's refusal, `@<byte>: <reason>`, with the byte as a position.
+fn placed(src: Bytes, units: List[source.syntax.Unit], why: String) -> String {
+    let text = string.as_bytes(why)
+    if list.len(text) == 0 || text[0] != 0x40 {
+        return clone(why)
+    }
+    let mut at = 0u64
+    let mut i = 1u64
+    while i < list.len(text) && text[i] >= 0x30 && text[i] <= 0x39 {
+        let d: u64 = int.widen(text[i] - 0x30)
+        at = at * 10 + d
+        i += 1
+    }
+    let Ok(rest) = string.from_utf8(clone(list.slice(text, i, list.len(text)))) else {
+        return clone(why)
+    }
+    "\(position(src, units, at))\(rest)"
+}
+
+// The unit names and cumulative ends of `name:bytes` arguments.
+fn split_units(argv: Args, total: u64) -> Option[(List[String], List[u64])] {
+    let mut names: List[String] = list.new()
+    let mut ends: List[u64] = list.new()
+    if args.len(argv) == 1 {
+        list.push(mut names, "")
+        list.push(mut ends, total)
+        return Some((names, ends))
+    }
+    let mut end = 0u64
+    for k in 1u64 .. args.len(argv) {
+        let given = clone(option.unwrap(args.get(argv, k)))
+        let arg = string.as_bytes(given)
+        let mut colon = list.len(arg)
+        for i in 0u64 .. list.len(arg) {
+            if arg[i] == 0x3A {
+                colon = i
+            }
+        }
+        if colon == 0 || colon + 1 >= list.len(arg) {
+            return None
+        }
+        let mut n = 0u64
+        for i in colon + 1 .. list.len(arg) {
+            if arg[i] < 0x30 || arg[i] > 0x39 {
+                return None
+            }
+            let d: u64 = int.widen(arg[i] - 0x30)
+            n = n * 10 + d
+        }
+        let Ok(name) = string.from_utf8(clone(list.slice(arg, 0, colon))) else {
+            return None
+        }
+        list.push(mut names, take name)
+        end += n
+        list.push(mut ends, end)
+    }
+    if end != total {
+        return None
+    }
+    Some((names, ends))
 }
 
 // Check the module on standard input and answer `mode`: `check` reports it accepted,
-// `lower` writes each function's raw graph, `native` writes the executable.
-fn source_mode(take raw: Bytes, mode: String, out: Stdout, err: Stderr) -> Result[(), Exit] waits {
-    if mode != "check" && mode != "lower" && mode != "native" {
-        let _ = stderr.write(err, "unknown mode `\(mode)`: expected check, lower or native\n")
+// `lower` writes each function's raw graph, `compile` compiles every function to a
+// checked member, `native` writes the executable.
+fn source_mode(take raw: Bytes, argv: Args, out: Stdout, err: Stderr) -> Result[(), Exit] waits {
+    let mode = clone(option.unwrap(args.get(argv, 0)))
+    if mode != "check" && mode != "lower" && mode != "compile" && mode != "native" {
+        let _ = stderr.write(
+            err, "unknown mode `\(mode)`: expected check, lower, compile or native\n",
+        )
         return Error(Exit(status: 64))
     }
+    let Some((names, ends)) = split_units(argv, list.len(raw)) else {
+        let _ = stderr.write(err, "units must be `name:bytes` covering the input\n")
+        return Error(Exit(status: 64))
+    }
+    let mut units: List[source.syntax.Unit] = list.new()
+    let mut start = 0u64
+    for u in 0u64 .. list.len(names) {
+        list.push(
+            mut units,
+            source.syntax.Unit(name: clone(names[u]), start: start, len: ends[u] - start),
+        )
+        start = ends[u]
+    }
     let text = clone(raw)
-    let m = match source.syntax.read(take raw, 16777216) {
+    let m = match source.syntax.read_units(take raw, names, ends, 16777216) {
         Ok(take m) => m,
         Error(source.syntax.Lexical(r)) => {
-            let at = position(text, int.widen(r.span.start))
+            let at = position(text, units, int.widen(r.span.start))
             let _ = stderr.write(err, "\(at): lexical refusal \(r.code)\n")
             return Error(Exit(status: 65))
         }
         Error(source.syntax.Syntax(code: code, span: span)) => {
-            let at = position(text, int.widen(span.start))
+            let at = position(text, units, int.widen(span.start))
             let _ = stderr.write(err, "\(at): \(source.syntax.fault_text(code))\n")
             return Error(Exit(status: 65))
         }
@@ -103,7 +196,7 @@ fn source_mode(take raw: Bytes, mode: String, out: Stdout, err: Stderr) -> Resul
     let c = match check.check(m) {
         Ok(take c) => c,
         Error(r) => {
-            let at = position(m.source, int.widen(r.span.start))
+            let at = position(text, units, int.widen(r.span.start))
             let _ = stderr.write(err, "\(at): \(r.message)\n")
             return Error(Exit(status: 65))
         }
@@ -113,19 +206,36 @@ fn source_mode(take raw: Bytes, mode: String, out: Stdout, err: Stderr) -> Resul
         return Ok(())
     }
     if mode == "lower" {
-        let bs = native.bodies(m, c)
-        let mut text = string.new()
-        for i in 0u64 .. list.len(bs) {
-            string.push(mut text, "f\(i)\n")
-            string.push(mut text, graph.print(bs[i]))
+        let bs = match native.bodies(m, c) {
+            Ok(take bs) => bs,
+            Error(why) => {
+                let _ = stderr.write(err, "\(placed(text, units, why))\n")
+                return Error(Exit(status: 70))
+            }
         }
-        stdout.write(out, text) ?=> |_| Exit(status: 74)
+        let mut graphs = string.new()
+        for i in 0u64 .. list.len(bs) {
+            string.push(mut graphs, "f\(i)\n")
+            string.push(mut graphs, graph.print(bs[i]))
+        }
+        stdout.write(out, graphs) ?=> |_| Exit(status: 74)
+        return Ok(())
+    }
+    if mode == "compile" {
+        let n = match native.functions(m, c) {
+            Ok(n) => n,
+            Error(why) => {
+                let _ = stderr.write(err, "\(placed(text, units, why))\n")
+                return Error(Exit(status: 70))
+            }
+        }
+        stdout.write(out, "compiled: \(n) functions\n") ?=> |_| Exit(status: 74)
         return Ok(())
     }
     let image = match native.image(m, c) {
         Ok(take i) => i,
         Error(why) => {
-            let _ = stderr.write(err, "\(why)\n")
+            let _ = stderr.write(err, "\(placed(text, units, why))\n")
             return Error(Exit(status: 70))
         }
     }
@@ -144,7 +254,7 @@ pub fn main(argv: Args, input: Stdin, out: Stdout, err: Stderr) -> Result[(), Ex
         list.append(mut raw, list.slice(chunk, 0, n))
     }
     if args.len(argv) > 0 {
-        return source_mode(take raw, clone(option.unwrap(args.get(argv, 0))), out, err)
+        return source_mode(take raw, argv, out, err)
     }
     let Ok(take text) = string.from_utf8(take raw) else {
         return Error(Exit(status: 65))
