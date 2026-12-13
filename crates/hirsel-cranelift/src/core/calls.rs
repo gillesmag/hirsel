@@ -111,13 +111,27 @@ impl<'a> Calls<'a> {
         results: &[Ty],
         args: &[Value],
     ) -> Result<NativeValues> {
-        let arm = abi::aapcs64(self.c_abi);
         let structure = match name {
             hirsel_core_spawn => Some((5, 64)),
             hirsel_core_channel_new => Some((2, 32)),
             _ => None,
         };
-        let name = name.name();
+        self.c_named(object, b, name.name(), structure, params, results, args)
+    }
+    /// A C call by symbol name, for engine entries outside the native import
+    /// table; `structure` is a by-value descriptor argument's index and size.
+    #[allow(clippy::too_many_arguments)]
+    pub fn c_named(
+        &mut self,
+        object: &mut ObjectModule,
+        b: &mut FunctionBuilder<'_>,
+        name: &'static str,
+        structure: Option<(usize, u32)>,
+        params: &[Ty],
+        results: &[Ty],
+        args: &[Value],
+    ) -> Result<NativeValues> {
+        let arm = abi::aapcs64(self.c_abi);
         let imports = self.imports;
         let mut imports = imports.borrow_mut();
         if !imports.functions.contains_key(name) {

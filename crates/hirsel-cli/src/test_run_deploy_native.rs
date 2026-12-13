@@ -381,11 +381,13 @@ fn workspace_test_grants_contained_foreign_and_explicit_exec() {
     law.write(
         "app/hirsel.hcfg",
         r#"pkg_v1.Package(name: "local/app", version: "1.0.0", min_hirsel: "0.4.4",
-           charge: ChargeV1, sources: [("laws.hirsel", "laws"), ("native.hirsel", "native")],
+           charge: ChargeV1, sources: [("laws.hirsel", "laws"), ("native.hirsel", "native"),
+               ("wasi.hirsel", "wasi")],
            dependencies: [],
            foreign: Some([("native", Contained(
                symbols: "hwl_", file: "box.wasm",
-               sha256: "3114870b9be53676e3e932272e06ba8205f1865da56902d6ff7a37c99b36afc7"
+               sha256: "3114870b9be53676e3e932272e06ba8205f1865da56902d6ff7a37c99b36afc7",
+               imports: Some([("wasi_snapshot_preview1", "wasi")])
            ))]),
            tests: Some(Tests(sources: [("tests.hirsel", "tests")], root_limit: Some(67108864),
                grants: [Foreign("local/app@1/laws/Box")], runs: [])))"#,
@@ -395,10 +397,12 @@ fn workspace_test_grants_contained_foreign_and_explicit_exec() {
         "app/native.hirsel",
         "pub fn straight(f: Foreign[laws.Box]) -> i32\n",
     );
-    law.write(
-        "app/box.wasm",
-        std::fs::read(law.libraries.join("programs/wasm_laws/box.wasm")).unwrap(),
-    );
+    for file in ["box.wasm", "wasi.hirsel"] {
+        law.write(
+            &format!("app/{file}"),
+            std::fs::read(law.libraries.join("programs/wasm_laws").join(file)).unwrap(),
+        );
+    }
     law.write(
         "app/tests.hirsel",
         r#"
@@ -509,10 +513,12 @@ int hgt_read(void) { return 73; }
         "app/native.hirsel",
         "pub fn straight(f: Foreign[laws.Box]) -> i32\n",
     );
-    law.write(
-        "app/box.wasm",
-        fs::read(law.libraries.join("programs/wasm_laws/box.wasm")).unwrap(),
-    );
+    for file in ["box.wasm", "wasi.hirsel"] {
+        law.write(
+            &format!("app/{file}"),
+            fs::read(law.libraries.join("programs/wasm_laws").join(file)).unwrap(),
+        );
+    }
     law.write(
         "app/tests.hirsel",
         r#"
@@ -539,10 +545,11 @@ fn external(f: Foreign[host.laws.Host]) -> Result[(), ()] {
                 String::new()
             };
             law.manifest("app", "local/app", "1.0.0", &format!(r#"
-                sources: [("laws.hirsel", "laws"), ("native.hirsel", "native")],
+                sources: [("laws.hirsel", "laws"), ("native.hirsel", "native"), ("wasi.hirsel", "wasi")],
                 dependencies: [("host", Path(package: "fixture.test/host", major: 1, path: "../host", authority: [Foreign]))],
                 foreign: Some([("native", Contained(symbols: "hwl_", file: "box.wasm",
-                    sha256: "3114870b9be53676e3e932272e06ba8205f1865da56902d6ff7a37c99b36afc7"))]),
+                    sha256: "3114870b9be53676e3e932272e06ba8205f1865da56902d6ff7a37c99b36afc7",
+                    imports: Some([("wasi_snapshot_preview1", "wasi")])))]),
                 tests: Some(Tests(sources: [("tests.hirsel", "tests")], root_limit: Some(67108864),
                     grants: [{grants}], runs: [])),
             "#));

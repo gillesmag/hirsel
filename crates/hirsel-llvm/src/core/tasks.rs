@@ -1,6 +1,7 @@
 //! Closed FORM runtime rows use their published C shapes. Layout descriptors
 //! carry producer-computed storage, charge and the value's drain recipe.
 use super::storage::zeroext;
+use hirsel_core_layout::abi_layout::contained_v3;
 mod cross;
 mod held;
 mod layout;
@@ -429,6 +430,12 @@ impl FunctionEmitter<'_> {
             RtOp::FailCauses => {
                 self.native_call(hirsel_core_fail_causes, &[K], &[ptr(CONTEXT), p(&args[0])])
             }
+            RtOp::GuestExit => self.call_c_symbol(
+                contained_v3::GUEST_EXIT_SYMBOL,
+                &[K],
+                &[ptr(CONTEXT), zeroext(Type::I32, args[0].clone())],
+            ),
+            RtOp::GuestTrap => self.call_c_symbol(contained_v3::GUEST_TRAP_SYMBOL, &[K], &[ptr(CONTEXT)]),
             RtOp::CauseNext => self.native_call(hirsel_core_cause_next, &[P], &[p(&args[0])]),
             RtOp::CauseValue => self.native_call(hirsel_core_cause_value, &[P], &[p(&args[0])]),
             RtOp::MapHashBytes => self.map_hash(

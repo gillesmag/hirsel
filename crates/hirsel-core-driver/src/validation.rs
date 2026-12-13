@@ -257,7 +257,7 @@ impl CheckProduct {
             .map_err(|stop| Refused::Elsewhere(format!("{stop:?}")))?;
         if !set.foreign.is_empty()
             && self
-                .bind_foreign_addresses(&mut set, &reached, None)
+                .bind_foreign_addresses(&mut set, None)
                 .is_err()
         {
             set.foreign_addresses.clear();

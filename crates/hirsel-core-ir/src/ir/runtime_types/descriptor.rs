@@ -572,6 +572,8 @@ impl RtOp {
                 vec![u64_, u64_, u8_],
             ),
             RtOp::FailCauses => (vec![RtParam::own(causes)], vec![]),
+            RtOp::GuestExit => (vec![w(u32_)], vec![]),
+            RtOp::GuestTrap => (vec![], vec![]),
             RtOp::CauseNext => (vec![w(causes)], vec![causes]),
             RtOp::CauseValue => (vec![w(causes)], vec![RtTy::Ptr(RtPtr::CauseRow)]),
             RtOp::ArgsLen => (vec![w(u64_)], vec![u64_]),

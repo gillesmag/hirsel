@@ -230,6 +230,8 @@ fn runtime(op: RtOp) -> Result<Runtime, String> {
         | RtOp::Crc32
         | RtOp::Crc32c
         | RtOp::Crc64Nvme
+        | RtOp::GuestExit
+        | RtOp::GuestTrap
         | RtOp::Mldsa65Verify => Err(format!("unavailable runtime operation {op:?}")),
     }
 }

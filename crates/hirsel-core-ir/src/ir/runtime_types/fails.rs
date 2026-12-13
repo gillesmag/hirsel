@@ -53,6 +53,8 @@ impl RtOp {
                     | RtOp::SpawnUnit { .. }
                     | RtOp::SpawnUnitOn { .. }
                     | RtOp::FailCauses
+                    | RtOp::GuestExit
+                    | RtOp::GuestTrap
                     | RtOp::IsolateCatch
                     | RtOp::Flow(_)
             )

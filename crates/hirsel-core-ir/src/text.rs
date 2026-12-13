@@ -1717,7 +1717,7 @@ impl BodyParser {
                     name if let Some(op) = runtime::telemetry(name) => op,
                     name if let Some(op) = runtime::verify(name) => op,
                     "argon2id" => RtOp::Argon2id,
-                    "fail_causes" => RtOp::FailCauses,
+                    name if let Some(op) = runtime::stop(name) => op,
                     "cause_next" => RtOp::CauseNext,
                     "cause_value" => RtOp::CauseValue,
                     "args_len" => RtOp::ArgsLen,

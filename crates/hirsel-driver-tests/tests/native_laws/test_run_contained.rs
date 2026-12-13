@@ -248,19 +248,42 @@ pub fn main(f: Foreign[laws.Box]) -> Result[(), Exit] {
 }
 "#,
     );
+    // Targets that FFI-12 refuses, beside the fixture's two WASI answers.
+    let wasi = fs::read_to_string(fixture.join("wasi.hirsel")).unwrap();
+    law.write(
+        "wasm_laws/wasi.hirsel",
+        format!(
+            "{wasi}
+pub fn stateful(s: u32, mut m: foreign.GuestMemory) -> () {{}}
+
+pub fn waiting(mut m: foreign.GuestMemory) -> () waits {{}}
+
+pub fn queued(mut m: foreign.GuestMemory) -> () {{
+    open()
+}}
+
+fn open() {{
+    let _pair: (Sender[u64], Receiver[u64]) = channel.new(1u64)
+}}
+"
+        ),
+    );
     let original = fs::read_to_string(fixture.join("hirsel.hcfg")).unwrap();
     let original_pin =
         hirsel_core_ids::hex::encode(&Sha256::digest(fs::read(fixture.join("box.wasm")).unwrap()));
     assert!(original.contains(&original_pin));
+    const BINDING: &str = "imports: Some([(\"wasi_snapshot_preview1\", \"wasi\")]),";
+    // The manifest without its one namespace mapping, for an import-free module.
+    let bare = original.replace(BINDING, "");
+    assert_ne!(bare, original);
     let manifest = |text| law.write("wasm_laws/hirsel.hcfg", text);
-    let repin = |bytes: &[u8], pin: Option<&str>| {
+    let pin_of = |bytes: &[u8]| hirsel_core_ids::hex::encode(&Sha256::digest(bytes));
+    let repin_with = |text: &str, bytes: &[u8], pin: Option<&str>| {
         law.write("wasm_laws/box.wasm", bytes);
-        let pin = pin.map_or_else(
-            || hirsel_core_ids::hex::encode(&Sha256::digest(bytes)),
-            str::to_owned,
-        );
-        manifest(original.replace(&original_pin, &pin));
+        let pin = pin.map_or_else(|| pin_of(bytes), str::to_owned);
+        manifest(text.replace(&original_pin, &pin));
     };
+    let repin = |bytes: &[u8], pin: Option<&str>| repin_with(&bare, bytes, pin);
     let execution = ContainedExecution::new(&law);
     let build = |engine: &str| {
         let request = [
@@ -290,7 +313,8 @@ pub fn main(f: Foreign[laws.Box]) -> Result[(), Exit] {
     let refused = |engine: &str, expected: &dyn Fn(&str) -> bool, what: &str| {
         let (status, output, error) = build(engine);
         assert_eq!(status, Some(2), "{what}\n{output}\n{error}");
-        assert!(error.lines().any(expected), "{what}: {error}");
+        let mut refusals = (error.lines()).map(|line| line.strip_prefix("hirsel: ").unwrap_or(line));
+        assert!(refusals.any(expected), "{what}: {error}");
         assert!(!law.path("image").exists(), "{what}: an image was written");
     };
     let line = |want: String| move |line: &str| line == want;
@@ -367,17 +391,53 @@ pub fn main(f: Foreign[laws.Box]) -> Result[(), Exit] {
             repin(module, None);
             refused(engine, &invalid, what);
         }
-        // FW3: an import that is not a null import.
-        for (module, name) in [("wasi_snapshot_preview1", "path_open"), ("env", "getenv")] {
-            repin(&wasm_import(module, name), None);
+        // FW3: each import is bound explicitly to a checked target, here as
+        // a `[] -> []` import of `wasi_snapshot_preview1` bound to `wasi`.
+        const WASI: &str = "wasi_snapshot_preview1";
+        const TARGET: &str = "hirsel.ai/wasm_laws@1/wasi";
+        for (module, name, reason) in [
+            ("env", "getenv", "the namespace is not bound".to_owned()),
+            (WASI, "path_open", "wasi has no function \"path_open\"".to_owned()),
+            (
+                WASI,
+                "proc_exit",
+                "the binding expects (u32) -> () as [i32] -> [], but the import has type [] -> []"
+                    .to_owned(),
+            ),
+            (
+                WASI,
+                "stateful",
+                format!("{TARGET}/stateful takes host state, which contained imports do not admit yet"),
+            ),
+            (WASI, "waiting", format!("{TARGET}/waiting is waits")),
+            (
+                WASI,
+                "queued",
+                format!(
+                    "the core function channel.new is forbidden: {TARGET}/queued -> {TARGET}/open"
+                ),
+            ),
+        ] {
+            let module_bytes = wasm_import(module, name);
+            repin_with(&original, &module_bytes, None);
+            let pin = pin_of(&module_bytes);
             refused(
                 engine,
                 &line(format!(
-                    "{MODULE} imports {module}.{name}, which is not a null import"
+                    "{MODULE} imports ({module:?}, {name:?}): {reason} (import 0 of sha256 {pin})"
                 )),
                 name,
             );
         }
+        // A mapping of a namespace the module never imports.
+        repin_with(&original, &no_abi, None);
+        refused(
+            engine,
+            &line(format!(
+                "{MODULE} binds the namespace {WASI:?}, which it does not import"
+            )),
+            "FW3 unused namespace",
+        );
         // FW4: an export of the wrong type, and a module with no ABI text.
         repin(&wrong_type, None);
         refused(

@@ -3,6 +3,7 @@ mod argon2;
 mod conn;
 mod entry_input;
 mod glue;
+mod guest;
 mod host;
 mod join;
 mod map_placement;
@@ -589,6 +590,7 @@ impl Function<'_, '_, '_> {
                 self.call_failure(status, call.fail)?;
                 0
             }
+            RtOp::GuestExit | RtOp::GuestTrap => self.guest_stop(op, args[0], call.fail)?,
             RtOp::CauseNext | RtOp::CauseValue => {
                 let name = if op == RtOp::CauseNext {
                     hirsel_core_cause_next

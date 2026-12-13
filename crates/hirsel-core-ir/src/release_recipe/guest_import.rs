@@ -22,11 +22,15 @@ pub fn forbidden_call(module: &Module) -> Option<String> {
                     return Some("a call through a code pointer".into());
                 }
                 Callee::Runtime(op) if admitted(op) => {}
+                Callee::Runtime(RtOp::Closed(index)) => {
+                    let name = crate::CLOSED.get(usize::from(index)).copied();
+                    return Some(format!("the core function {}", name.unwrap_or("?")));
+                }
                 Callee::Runtime(op) => {
-                    return Some(format!(
-                        "the engine operation {}",
-                        crate::text::rt(op)
-                    ));
+                    // The operation's name without its module-local type ids.
+                    let name = crate::text::rt(op);
+                    let name = name.split(['[', ' ', '(']).next().unwrap_or_default();
+                    return Some(format!("the engine operation {name}"));
                 }
             }
         }
@@ -40,7 +44,9 @@ pub fn admitted(op: RtOp) -> bool {
     use RtOp::*;
     matches!(
         op,
-        CompareBytes
+        GuestExit
+            | GuestTrap
+            | CompareBytes
             | MapHashBytes
             | MapHashWord
             | MapHashStart

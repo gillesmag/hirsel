@@ -594,6 +594,12 @@ pub enum RtOp {
     TryClmul,
     /// Transfer the owned chain to the current failure and enter cleanup.
     FailCauses,
+    /// `foreign.guest_exit(m, code)` (FFI-12): stop the contained invocation
+    /// whose import is running with `exit code`, and enter cleanup.
+    GuestExit,
+    /// `foreign.guest_trap(m)` (FFI-12): stop the contained invocation whose
+    /// import is running with `unreachable`, and enter cleanup.
+    GuestTrap,
     /// Publish the last receipted element of a sequence writer, if any.
     WriterLast {
         output: TypeId,

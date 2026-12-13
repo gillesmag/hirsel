@@ -122,7 +122,6 @@ impl CheckProduct {
         leaf: &ForeignLeaf,
         capture: &ForeignModuleCapture,
         instances: &InstanceSet,
-        reached: &[Identity],
         prior: Option<&crate::reach::Reach>,
     ) -> Result<ContainedImports, String> {
         let (Some(module), Some(namespaces)) = (capture.wasm(), capture.imports()) else {
@@ -139,11 +138,23 @@ impl CheckProduct {
         let targets = (checked.imports.iter())
             .map(|row| Identity::plain(row.target.clone()))
             .collect::<BTreeSet<_>>();
+        // The targets' closure, which `check` proved holds no foreign call, so
+        // its groups need no foreign address; callers of foreign code stay out.
+        let mut closure = BTreeSet::new();
+        let mut stack: Vec<Identity> = targets.iter().cloned().collect();
+        while let Some(node) = stack.pop() {
+            if let Some(body) = instances.get_opt(&node)
+                && closure.insert(node)
+            {
+                stack.extend(body.slots.iter().cloned());
+            }
+        }
+        let closure: Vec<Identity> = closure.into_iter().collect();
         let addresses = if targets.is_empty() {
             BTreeMap::new()
         } else {
             instances
-                .groups(reached, prior, targets, &BTreeMap::new(), |_, _| {})
+                .groups(&closure, prior, targets, &BTreeMap::new(), |_, _| {})
                 .ok_or_else(|| {
                     format!(
                         "FFI-16: the import targets of {} have no code address",

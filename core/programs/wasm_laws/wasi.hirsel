@@ -1,0 +1,10 @@
+// The answers `box.wasm` gets for its `wasi_snapshot_preview1` imports (FFI-11,
+// FFI-12): no clock (52 is ENOSYS), and an exit that stops the guest.
+
+pub fn clock_time_get(mut m: foreign.GuestMemory, id: i32, precision: u64, time: u32) -> i32 {
+    52i32
+}
+
+pub fn proc_exit(mut m: foreign.GuestMemory, code: u32) -> () {
+    foreign.guest_exit(mut m, code)
+}

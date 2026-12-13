@@ -485,6 +485,9 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 }
                 return Err(Stop::Chained);
             }
+            // Contained imports run only in native images; Eval never runs a
+            // contained module, so its import targets stop as foreign code.
+            RtOp::GuestExit | RtOp::GuestTrap => return Err(Stop::Run(PureStop::Foreign)),
             RtOp::CauseNext => vec![self.load(a[0] + CELL_NEXT, 8)],
             RtOp::CauseValue => vec![a[0]],
             // Isolation (crate docs): a reservation on entry, set aside with the

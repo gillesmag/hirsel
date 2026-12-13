@@ -41,6 +41,8 @@ fn runtime_probes() -> Module {
         RtOp::Sha256Blocks,
         RtOp::Sha512Blocks,
         RtOp::FailCauses,
+        RtOp::GuestExit,
+        RtOp::GuestTrap,
         RtOp::CauseNext,
         RtOp::CauseValue,
         RtOp::ArgsLen,

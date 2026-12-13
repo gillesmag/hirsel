@@ -3,3 +3,11 @@ pub opaque type Ptr[K]
 // The live linear memory of the contained instance that calls a host import
 // (FFI-12). It is valid only during that call.
 pub opaque type GuestMemory
+
+/// Stops the contained invocation whose import is running with `exit code`;
+/// the guest does not resume (FFI-12).
+pub fn guest_exit(mut m: GuestMemory, code: u32) -> Never noalloc
+
+/// Stops the contained invocation whose import is running with `unreachable`;
+/// the guest does not resume (FFI-12).
+pub fn guest_trap(mut m: GuestMemory) -> Never noalloc

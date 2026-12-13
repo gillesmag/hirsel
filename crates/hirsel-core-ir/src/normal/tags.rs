@@ -629,6 +629,8 @@ tags!(RtOp {
     186 => CoresAvailable,
     187 => CoresSplit,
     188 => SpawnUnitOn { x, r },
+    189 => GuestExit,
+    190 => GuestTrap,
 });
 
 tags!(Wait {

@@ -180,6 +180,20 @@ pub mod contained_v3 {
     pub const LANE_F32: u8 = 5;
     pub const LANE_F64: u8 = 6;
 
+    /// The engine entry that runs one contained export (FFI-15):
+    /// `(ctx, call, state, args, out, site) -> u8`.
+    pub const CALL_SYMBOL: &str = "hirsel_core_contained_call_v3";
+    /// `foreign.guest_exit`: `(ctx, code: u32) -> u8`. It records the stop in
+    /// the running invocation's frame and returns nonzero, so the import
+    /// unwinds through its cleanup and its wrapper returns 1.
+    pub const GUEST_EXIT_SYMBOL: &str = "hirsel_core_contained_guest_exit";
+    /// `foreign.guest_trap`: `(ctx) -> u8`, as `GUEST_EXIT_SYMBOL`.
+    pub const GUEST_TRAP_SYMBOL: &str = "hirsel_core_contained_guest_trap";
+    /// The wrapper status for a completed import call; any failure, including
+    /// a recorded guest stop, returns `INVOKE_FAILED`.
+    pub const INVOKE_OK: u8 = 0;
+    pub const INVOKE_FAILED: u8 = 1;
+
     /// A scalar lane of a contained import (FFI-12), by its row tag. The
     /// Hirsel declaration fixes the signedness that Wasm's core type omits.
     #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]

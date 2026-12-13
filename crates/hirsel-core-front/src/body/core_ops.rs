@@ -28,6 +28,7 @@ mod secret_kdf;
 mod secret_key;
 mod shared_runtime;
 mod startup;
+mod stop;
 mod stdin_secret;
 mod target_unsupported;
 mod task_control;
@@ -77,6 +78,8 @@ pub(crate) enum Kernel {
     Spawn,
     TrySpawn,
     FailCauses,
+    GuestExit,
+    GuestTrap,
     CheckCancel,
     Cancel,
     Widen,
@@ -206,15 +209,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             Kernel::Unique => self
                 .runtime_row(RtOp::DestId, &[], n)
                 .map(|values| values[0]),
-            Kernel::FailCauses => {
-                if self.live() {
-                    let head = self.runtime_take_handle(vals[0]?, n);
-                    self.consume(vals[0], n);
-                    self.runtime_row(RtOp::FailCauses, &[Arg::Value(head)], n)?;
-                    self.end(Terminator::Unreachable, Some(n));
-                }
-                None
-            }
+            Kernel::FailCauses | Kernel::GuestExit | Kernel::GuestTrap => self.stop(kernel, vals, n),
             Kernel::StringShorten => {
                 // A String's carrier is the List[u8] row's (stride 1, no bound).
                 let carrier = self.list_carrier(scalar(Scalar::U8), n)?;

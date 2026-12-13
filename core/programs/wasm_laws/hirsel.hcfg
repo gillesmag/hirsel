@@ -12,6 +12,7 @@ pkg_v1.Package(
         ("rules.hirsel", "rules"),
         ("numbers.hirsel", "numbers"),
         ("matrix_law.hirsel", "matrix_law"),
+        ("wasi.hirsel", "wasi"),
     ],
     dependencies: [
         ("std", Toolchain(package: "std", major: 1, authority: [])),
@@ -41,6 +42,7 @@ pkg_v1.Package(
                 symbols: "hwl_",
                 file: "box.wasm",
                 sha256: "3114870b9be53676e3e932272e06ba8205f1865da56902d6ff7a37c99b36afc7",
+                imports: Some([("wasi_snapshot_preview1", "wasi")]),
             ),
         ),
     ]),

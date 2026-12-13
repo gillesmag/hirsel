@@ -170,3 +170,25 @@ pub fn refusal_and_next_constant() {
         assert_eq!(run.outcome, want);
     }
 }
+
+/// Bug: Eval runs, or panics on, a contained import's guest stop. Contained
+/// imports run only in native images, so the stop ends the run as foreign code
+/// before any cleanup edge (FFI-15).
+#[test]
+fn guest_stop_is_foreign() {
+    let module = text::parse(
+        "core v1\nsig g0 = (u32) -> ()\nsig g1 = () -> ()\n\
+         inst n0 = test@0/eval/exit [] []\ninst n1 = test@0/eval/trap [] []\n\
+         fn f0 = n0 g0 {\nb0(v0: u32):\n  call rt.guest_exit g0 (v0) fail b1\n  unreachable\nb1:\n  return\n}\n\
+         fn f1 = n1 g1 {\nb0:\n  call rt.guest_trap g1 () fail b1\n  unreachable\nb1:\n  return\n}\n",
+    )
+    .unwrap();
+    let module = PureModule::new(&module);
+    let constant = PureInput::constant(Default::default());
+    for (f, args) in [(FuncId(0), &[7][..]), (FuncId(1), &[])] {
+        assert_eq!(
+            run_pure(&module, f, args, constant).outcome,
+            Outcome::Stopped(PureStop::Foreign)
+        );
+    }
+}

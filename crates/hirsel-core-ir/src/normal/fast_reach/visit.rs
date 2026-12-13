@@ -374,6 +374,8 @@ impl FastReachState<'_, '_> {
             | RtOp::Sha256Blocks
             | RtOp::Sha512Blocks
             | RtOp::FailCauses
+            | RtOp::GuestExit
+            | RtOp::GuestTrap
             | RtOp::CauseNext
             | RtOp::CauseValue
             | RtOp::ArgsLen
