@@ -81,7 +81,7 @@ pub(super) fn proven_arithmetic(
     ) || s.fits(f, op, left, right)
 }
 
-fn rewrite(b: &mut Body, mut edits: BTreeMap<usize, Rewrite>) {
+pub(super) fn rewrite(b: &mut Body, mut edits: BTreeMap<usize, Rewrite>) {
     // Descriptors are shared by all evaluations of an AddressId. Narrow one
     // only when the last projection is safe at every instruction that uses it.
     let mut candidates = BTreeSet::new();
@@ -247,10 +247,32 @@ fn rewrite(b: &mut Body, mut edits: BTreeMap<usize, Rewrite>) {
 /// `roots` names every external entry for a closed executable. Separately
 /// linkable units admit the full parameter ranges of every function.
 pub fn specialize(m: &mut Module, roots: Option<&[FuncId]>) {
+    specialize_program(m, roots);
+}
+
+/// Keep the original site numbering. A mixed entry stays open even when a
+/// private variant discharges its check for a subset of the calls.
+pub fn specialize_with_report<E>(
+    m: &Module,
+    roots: &[FuncId],
+    mut emit: impl FnMut(Check<'_>) -> Result<(), E>,
+) -> Result<Module, E> {
+    let mut planned = m.clone();
+    let outcome = specialize_program(&mut planned, Some(roots));
+    report(m, roots, |mut row| {
+        outcome.explain(&mut row);
+        emit(row)
+    })?;
+    Ok(planned)
+}
+
+fn specialize_program(m: &mut Module, roots: Option<&[FuncId]>) -> helpers::Outcome {
     checked("specialize input", || wf::module(m));
-    plan(m, roots);
+    let mut outcome = helpers::Outcome::default();
+    plan(m, roots, &mut outcome);
     m.intern();
     checked("specialize output", || wf::specialized_module(m));
+    outcome
 }
 
 /// Plan a separately emitted unit whose view results are already specialized.
@@ -258,7 +280,7 @@ pub fn specialize_unit(m: &mut Module, imported: &crate::extent::ViewImports) {
     checked("specialize_unit input", || {
         wf::specialized_unit(m, imported)
     });
-    let edited = plan(m, None);
+    let edited = plan(m, None, &mut helpers::Outcome::default());
     let interned = m.intern();
     if edited || interned {
         checked("specialize_unit output", || {
@@ -279,10 +301,13 @@ pub(super) fn checked(pass: &str, verify: impl FnOnce() -> Result<(), String>) {
     }
 }
 
-fn plan(m: &mut Module, roots: Option<&[FuncId]>) -> bool {
+fn plan(m: &mut Module, roots: Option<&[FuncId]>, outcome: &mut helpers::Outcome) -> bool {
     let Ok(recipes) = hirsel_core_layout::compute(&m.types) else {
         return false;
     };
+    if let Some(roots) = roots {
+        helpers::apply(m, roots, &recipes, outcome);
+    }
     let mut edits = BTreeMap::<FuncId, BTreeMap<usize, Rewrite>>::new();
     bodies(
         m,

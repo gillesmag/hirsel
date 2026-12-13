@@ -149,6 +149,55 @@ fn charged(budget: u64) -> u64 {
     match ran { Ok(n) => n, Error(e) => 1000u64 + e.steps }
 }
 
+fn mixed_read(b: Bytes, p: u64) -> u64 { int.widen(b[p]) }
+
+fn mixed(b: Bytes, p: u64, safe: bool) -> u64 {
+    if safe && p < list.len(b) { return mixed_read(b, p) }
+    mixed_read(b, p)
+}
+
+fn mixed_direct(b: Bytes, p: u64) -> u64 {
+    if p < list.len(b) { return mixed_read(b, p) }
+    mixed_read(b, p)
+}
+
+fn mixed_reset(p: u64) -> u64 {
+    let mut b: Bytes = list.with_capacity(8)
+    list.push(mut b, 7)
+    if p < list.len(b) {
+        reset(mut b)
+        return mixed_read(b, p)
+    }
+    0
+}
+
+fn mixed_cleanup(b: Bytes, p: u64) -> u64 {
+    match Marker(id: 7, d: 0) {
+        Ok(r) => mixed_read(b, p + r.id),
+        Error(_) => 0,
+    }
+}
+
+fn distance(lo: u64, hi: u64) -> u64 { hi - lo }
+
+fn ordered(lo: u64, hi: u64) -> u64 {
+    if lo > hi { return 0 }
+    distance(lo, hi)
+}
+
+fn next(p: u64) -> u64 { p + 1 }
+
+fn increment(p: u64, limit: u64) -> u64 {
+    if p < limit { return next(p) }
+    next(p)
+}
+
+fn paid_read(b: Bytes, p: u64, budget: u64) -> u64 {
+    if p >= list.len(b) { return 0 }
+    let ran = bound steps budget { mixed_read(b, p) }
+    match ran { Ok(n) => n, Error(e) => 1000u64 + e.steps }
+}
+
 fn probe(which: u64, p: u64) -> u64 {
     let b = b"0123456789abcdef0123456789abcdef"
     if which == 0 {
@@ -189,6 +238,18 @@ fn probe(which: u64, p: u64) -> u64 {
         list.fill(mut xs, 8, 0)
         list.set_word_be(mut xs, p, 42u64)
         return list.word_be(xs, p)
+    }
+    if which == 27 { return mixed(b, p, true) }
+    if which == 28 { return mixed(b, p, false) }
+    if which == 29 { return mixed_reset(p) }
+    if which == 30 { return mixed_cleanup(b, p) }
+    if which == 31 { return ordered(p, 32) }
+    if which == 32 { return increment(p, 32) }
+    if which == 33 { return paid_read(b, 1, p) }
+    if which == 34 { return mixed_direct(b, p) }
+    if which == 35 {
+        let ran = bound steps p { mixed_direct(b, 1) }
+        return match ran { Ok(n) => n, Error(e) => 1000u64 + e.steps }
     }
     if p < 32 { return p + 32 }
     p * 2
@@ -262,4 +323,31 @@ pub const CASES: &[(u64, u64, &str)] = &[
     (26, 0, ""),
     (26, 1, "Bounds"),
     (26, u64::MAX, "Bounds"),
+    (27, 31, ""),
+    (27, 32, "Bounds"),
+    (28, 31, ""),
+    (28, 32, "Bounds"),
+    (29, 0, "Bounds"),
+    (29, 1, ""),
+    (30, 0, "Division"),
+    (30, 25, "Bounds,Division"),
+    (30, u64::MAX, "Overflow,Division"),
+    (31, 0, ""),
+    (31, 32, ""),
+    (31, u64::MAX, ""),
+    (32, 31, ""),
+    (32, 32, ""),
+    (32, u64::MAX, "Overflow"),
+    (33, 0, ""),
+    (33, 1, ""),
+    (33, 2, ""),
+    (33, 3, ""),
+    (34, 31, ""),
+    (34, 32, "Bounds"),
+    (34, u64::MAX, "Bounds"),
+    (35, 0, ""),
+    (35, 1, ""),
+    (35, 2, ""),
+    (35, 3, ""),
+    (35, 4, ""),
 ];

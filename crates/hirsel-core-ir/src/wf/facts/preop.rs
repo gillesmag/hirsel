@@ -26,6 +26,16 @@ pub(crate) fn verified_removals(
     recipes: &[RecipeRow],
     proposed: Edits,
 ) -> Edits {
+    try_removals(m, sig, b, recipes, proposed).unwrap_or_default()
+}
+
+pub(crate) fn try_removals(
+    m: &Module,
+    sig: &Signature,
+    b: &Body,
+    recipes: &[RecipeRow],
+    proposed: Edits,
+) -> Result<Edits, Error> {
     // Separate from acceptance and deterministic across machines. Bound both
     // analysis storage and repeated visits to a component with many back edges.
     let budget = DecodeBudget::new(DecodeLimits {
@@ -35,7 +45,7 @@ pub(crate) fn verified_removals(
         depth: NESTING,
         deadline: None,
     });
-    verify(m, sig, b, recipes, proposed, &budget.debit()).unwrap_or_default()
+    verify(m, sig, b, recipes, proposed, &budget.debit())
 }
 
 fn verify(

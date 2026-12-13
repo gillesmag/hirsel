@@ -805,3 +805,130 @@ fn transitivity_work_scales_with_new_guards() {
         }
     }
 }
+
+#[test]
+fn preop_helper_entries_require_closed_direct_uses() {
+    for (extra, exported, open, proven) in [
+        ("", false, false, true),
+        ("  v4: ptr(fn g1) = fnref f1", false, false, false),
+        ("", true, false, false),
+        ("", false, true, false),
+    ] {
+        let mut m = crate::text::parse(&format!(
+            "core v1
+sig g0 = (u64, u64) -> (u64)
+sig g1 = (u64) -> (u64)
+inst n0 = app@1/example/entry [] []
+inst n1 = app@1/example/advance [] []
+fn f0 = n0 g0 {{
+b0(v0: u64, v1: u64):
+  v2: bool = lt v0, v1
+  branch v2, b1, b2
+b1:
+  v3: u64 = call f1 g1 (v0)
+{extra}
+  return v3
+b2:
+  return v0
+}}
+fn f1 = n1 g1 {{
+b0(v0: u64):
+  stack_check
+  v1: u64 = const 1
+  v2: u64 = add v0, v1
+  return v2
+}}
+"
+        ))
+        .unwrap();
+        let roots = [FuncId(0), FuncId(1)];
+        residue::specialize(
+            &mut m,
+            (!open).then_some(&roots[..1 + usize::from(exported)]),
+        );
+        assert_eq!(m.functions.len(), 2);
+        let b = m.functions[1].body.as_ref().unwrap();
+        assert_eq!(b.insts[0], Inst::StackCheck { fail: None });
+        assert_eq!(
+            matches!(
+                b.insts[2],
+                Inst::IntArith {
+                    mode: ArithMode::Wrapping,
+                    ..
+                }
+            ),
+            proven
+        );
+    }
+}
+
+#[test]
+fn preop_helper_needs_the_same_carrier_at_the_call() {
+    for (actual, proven) in [("v0", true), ("v1", false)] {
+        let m = crate::text::parse(&format!(
+            r#"core v1
+type t0 = own "Bytes" {{ items: seq u8 }}
+sig g0 = (&view t0, &view t0, u64) -> (u8)
+sig g1 = (&view t0, u64) -> (u8)
+inst n0 = app@1/example/entry [] []
+inst n1 = app@1/example/load [] []
+fn f0 = n0 g0 {{
+  addr a0 = v0 field 0 seq len : u64
+  addr a1 = {actual} : t0
+b0(v0: ptr(place t0), v1: ptr(place t0), v2: u64):
+  address a0
+  v3: u64 = read a0
+  v4: u64 = const 32
+  v5: u64 = add v2, v4
+  v6: bool = le v5, v3
+  branch v6, b1, b2
+b1:
+  address a1
+  v7: u8 = call f1 g1 (&a1, v2)
+  return v7
+b2:
+  v8: u8 = const 0
+  return v8
+}}
+fn f1 = n1 g1 {{
+  addr a0 = v0 : t0
+  addr a1 = a0 field 0 seq len : u64
+  addr a2 = v2 : t0
+  addr a3 = a2 deref index v1 : u8
+b0(v0: ptr(place t0), v1: u64):
+  stack_check
+  address a0
+  v2: ptr(place t0) = pointer a0
+  address a1
+  v3: u64 = read a1
+  v4: bool = lt v1, v3
+  branch v4, b1, b2
+b1:
+  address a2
+  address a3
+  v5: u8 = read a3
+  return v5
+b2:
+  raise bounds
+}}
+"#
+        ))
+        .unwrap();
+        let mut guards = Vec::new();
+        let planned = residue::specialize_with_report(&m, &[FuncId(0)], |row| {
+            if row.function == FuncId(1) && row.kind == "guard" {
+                guards.push((row.proven, row.reason));
+            }
+            Ok::<_, ()>(())
+        })
+        .unwrap();
+        assert_eq!(guards.len(), 1);
+        assert_eq!(guards[0].0, proven, "{actual}: {guards:?}");
+        assert_eq!(
+            planned.signatures[planned.functions[1].signature.index()]
+                .params
+                .len(),
+            if proven { 3 } else { 2 }
+        );
+    }
+}

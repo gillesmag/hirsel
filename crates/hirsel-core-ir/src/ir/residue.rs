@@ -6,12 +6,13 @@ use std::collections::{BTreeMap, BTreeSet};
 mod body;
 mod checks;
 mod domain;
+mod helpers;
 pub(crate) mod loops;
 mod planner;
 pub mod reservation;
 pub use domain::{Interval, unchecked};
 pub use loops::{guarded_loops, version, version_unit};
-pub use planner::{specialize, specialize_unit};
+pub use planner::{specialize, specialize_unit, specialize_with_report};
 
 /// Facts just before the reported instruction or terminator. Operands are
 /// relative to the reported function.
@@ -40,6 +41,8 @@ pub struct Check<'a> {
     pub kind: &'static str,
     pub fact: String,
     pub proven: bool,
+    /// Why the stated predicate is still required on this path.
+    pub reason: Option<&'static str>,
 }
 
 /// Natural loop membership by header. Multiple latches contribute to the same
@@ -164,6 +167,7 @@ pub fn report<E>(
     mut emit: impl FnMut(Check<'_>) -> Result<(), E>,
 ) -> Result<(), E> {
     let failures = failure::Failures::new(m);
+    let boundaries = helpers::boundaries(m, roots);
     bodies(
         m,
         Some(roots),
@@ -178,6 +182,7 @@ pub fn report<E>(
                     anchor,
                     instruction: at,
                     facts: SiteFacts { body: f, state: s },
+                    reason: (!proven).then(|| checks::reason(f, kind, at, boundaries[id.index()])),
                     kind,
                     fact,
                     proven,

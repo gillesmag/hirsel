@@ -384,3 +384,40 @@ pub(super) fn at<E>(
     }
     Ok(())
 }
+
+pub(super) fn reason(
+    f: &Facts,
+    kind: &str,
+    at: Option<usize>,
+    boundary: Option<&'static str>,
+) -> &'static str {
+    match kind {
+        "arithmetic" | "checked-arithmetic" => match at.map(|i| &f.b.insts[i]) {
+            Some(
+                Inst::Binary {
+                    op: BinaryOp::Div | BinaryOp::Rem,
+                    ..
+                }
+                | Inst::IntArith {
+                    op: ArithOp::Div, ..
+                },
+            ) => "division preconditions unproven",
+            Some(Inst::Binary {
+                op: BinaryOp::Shl | BinaryOp::Shr,
+                ..
+            }) => "shift count may exceed width",
+            _ => "non-wrap unproven before operation",
+        },
+        "guard" | "inline-bounds" | "capacity" => {
+            boundary.unwrap_or("missing bound for the current storage version")
+        }
+        "branch" | "switch" => "outcome depends on input",
+        "call-status" => "callee may propagate a failure",
+        "step" | "stack" | "admission" => "remaining runtime budget unknown",
+        "narrow" | "conversion" | "conversion-branch" => "source range may exceed destination",
+        "raise" => "failure path not excluded",
+        "negate" => "minimum signed value not excluded",
+        "drop" => "cleanup may fail",
+        _ => "precondition unproven",
+    }
+}

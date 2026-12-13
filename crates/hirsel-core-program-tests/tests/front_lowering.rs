@@ -905,3 +905,6 @@ fn check(hit: u64, nested: u64) -> u64 {
 
 #[path = "support/posted_register.rs"]
 mod posted_register;
+
+#[path = "support/helper_proofs.rs"]
+mod helper_proofs;

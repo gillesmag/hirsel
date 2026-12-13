@@ -18,7 +18,7 @@ pub(super) fn write(
             "function\tloop_headers\tblock\tinstruction\tsite\tkind\tstatus\tfact"
         )
         .map_err(|e| e.to_string())?;
-        hirsel_core_ir::residue::report(&linked, &roots, |row| {
+        let mut planned = hirsel_core_ir::residue::specialize_with_report(&linked, &roots, |row| {
             let site = row
                 .anchor
                 .and_then(|a| positions.position(&linked.items[a.item.index()], a.start))
@@ -38,12 +38,13 @@ pub(super) fn write(
                     .map_or_else(|| "term".to_string(), |i| i.to_string()),
                 row.kind,
                 if row.proven { "implied" } else { "open" },
-                row.fact
+                match row.reason {
+                    Some(why) => format!("{} ({why})", row.fact),
+                    None => row.fact,
+                }
             )
         })
         .map_err(|e| e.to_string())?;
-        let mut planned = linked.clone();
-        hirsel_core_ir::residue::specialize(&mut planned, Some(&roots));
         hirsel_core_ir::residue::version(&mut planned);
         for function in &planned.functions {
             let Some(body) = &function.body else { continue };
