@@ -45,15 +45,28 @@ impl Bindings for Live<'_> {
         }
     }
 
-    /// FFI-12 Checked bodies: a target reaches no foreign or guest call. The
-    /// first such edge is reported with its path, in slot order.
+    /// FFI-12 Checked bodies: a target's reach, every body of each reached
+    /// module included, runs only admitted operations and reaches no foreign
+    /// or guest call and no instance without a checked body. The first such
+    /// edge is reported with its path, in slot order.
     fn check(&mut self, target: &DefPath) -> Result<(), String> {
         let root = Identity::plain(target.clone());
         let mut parent: BTreeMap<Identity, Option<Identity>> =
             BTreeMap::from([(root.clone(), None)]);
         let mut stack = vec![root];
         while let Some(node) = stack.pop() {
-            if self.instances.foreign.contains(&node) {
+            let refusal = if self.instances.foreign.contains(&node) {
+                Some("a foreign call".to_owned())
+            } else {
+                match self.instances.get_opt(&node) {
+                    None => Some("a call without a checked body".to_owned()),
+                    Some(body) => match body.ir() {
+                        Err(error) => Some(format!("an undecodable body ({error})")),
+                        Ok(module) => hirsel_core_ir::release_recipe::guest_import::forbidden_call(module),
+                    },
+                }
+            };
+            if let Some(refusal) = refusal {
                 let mut path = vec![node.definition.to_string()];
                 let mut at = &node;
                 while let Some(Some(up)) = parent.get(at) {
@@ -61,11 +74,9 @@ impl Bindings for Live<'_> {
                     at = up;
                 }
                 path.reverse();
-                return Err(format!("a forbidden foreign call: {}", path.join(" -> ")));
+                return Err(format!("{refusal} is forbidden: {}", path.join(" -> ")));
             }
-            let Some(body) = self.instances.get_opt(&node) else {
-                continue;
-            };
+            let body = self.instances.get_opt(&node).expect("checked above");
             for slot in body.slots.iter().rev() {
                 if !parent.contains_key(slot) {
                     parent.insert(slot.clone(), Some(node.clone()));

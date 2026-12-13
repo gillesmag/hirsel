@@ -162,6 +162,7 @@ pub(super) fn check_bindings(
     let mut binding = None;
     let mut conflict = None;
     let mut unsupported = None;
+    let mut checked_targets = BTreeSet::new();
 
     // An installed group is closed over the same content-addressed groups on
     // every recipe. Its projection supplies their membership in one lookup.
@@ -281,11 +282,38 @@ pub(super) fn check_bindings(
                                 let target = *addresses
                                     .get(&row.target.address)
                                     .ok_or(AdmissionError::Missing(row.target.address))?;
-                                let body = members[target.group][target.member].body;
-                                if body.is_some_and(|b| bodies[b].identity != row.target.identity) {
+                                let body = members[target.group][target.member]
+                                    .body
+                                    .ok_or(AdmissionError::Missing(row.target.address))?;
+                                if bodies[body].identity != row.target.identity {
                                     binding.get_or_insert(
                                         "an import target's identity differs from its address",
                                     );
+                                } else {
+                                    // FFI-12: the target's own signature, not
+                                    // the recorded lanes alone, fixes what
+                                    // crosses into Wasm.
+                                    let scratch = budget.scratch();
+                                    let decoded = load_body(body, &scratch)?;
+                                    let module = &decoded.module;
+                                    let signature = &module.signatures
+                                        [module.functions[0].signature.index()];
+                                    if !closure_foreign::callback_matches(row, signature, module) {
+                                        binding.get_or_insert(
+                                            "an import target's signature differs from its lanes",
+                                        );
+                                    }
+                                    drop((decoded, scratch));
+                                    if checked_targets.insert(row.target.address)
+                                        && closure_foreign::checked_reach(
+                                            target, groups, &index, load_body, budget,
+                                        )?
+                                        .is_some()
+                                    {
+                                        binding.get_or_insert(
+                                            "an import target reaches a forbidden operation",
+                                        );
+                                    }
                                 }
                                 if !std::mem::replace(&mut group_reached[target.group], true) {
                                     if group_is_loose[target.group] {

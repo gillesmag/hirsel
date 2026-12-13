@@ -75,8 +75,11 @@ byte length as such a number followed by its UTF-8 bytes. `C` holds, in order:
    row, as the target (a text), the file's path (a text), the 32-byte pin, its system
    libraries (their count, then each name as a text, in strictly ascending order), and the
    archive's bytes (their length as a number, then the raw bytes). Tag `1` (contained) is followed by its
-   module row: the file's path (a text), the 32-byte pin, and the module's bytes (their length
-   as a number, then the raw bytes).
+   module row: the file's path (a text), the 32-byte pin, the module's bytes (their length
+   as a number, then the raw bytes), and its import bindings
+   ([FFI-11](foreign.md#ffi-11-a-contained-module-is-admitted-by-its-pin-and-its-shape)):
+   their count, then each as the namespace (a text) and the bound module path, encoded as in
+   item 6, in strictly ascending bytewise order of namespace.
 8. its **assets**, encoded as a count followed by rows in strictly increasing bytewise
    path order. Each row holds the path as text and the byte length as a number followed
    by the raw bytes. The count is mandatory, including zero. EOF follows this item.
@@ -173,7 +176,7 @@ store. It refuses, and its first failure is reported in these words:
 | an alias outside `[a-z][a-z0-9_]*`, over 64 bytes, or `core` | `bad alias "<alias>"` |
 | a binding of `core`; a tag above 2; a tag 0 on anything but a toolchain package at the major the toolchain supplies; a tag 1 or 2 on a bare name; a binding of the package's own identity | `bad binding <alias> = <name>@<major>` |
 | two bindings of one identity that differ in tag, root or bound version | `bindings of <name>@<major> differ` |
-| bindings, files, foreign modules or rows out of order or repeated | `<part> out of order at <the later item>`, with part `bindings`, `files`, `foreign modules` or `archive rows` |
+| bindings, files, foreign modules or rows out of order or repeated | `<part> out of order at <the later item>`, with part `bindings`, `files`, `foreign modules`, `archive rows` or `import namespaces` |
 | asset paths out of order | `assets out of order at <path>` |
 | unlisted asset suffix | `bad path "<path>": does not end in an admitted asset suffix` |
 | asset count or raw byte limit exceeded | `over the limit of 64 assets` or `over the limit of 1048576 asset bytes` |

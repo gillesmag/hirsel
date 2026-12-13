@@ -222,6 +222,18 @@ pub mod contained_v3 {
             }
         }
 
+        /// The Hirsel scalar of the lane.
+        pub const fn scalar(self) -> crate::Scalar {
+            match self {
+                Self::I32 => crate::Scalar::I32,
+                Self::U32 => crate::Scalar::U32,
+                Self::I64 => crate::Scalar::I64,
+                Self::U64 => crate::Scalar::U64,
+                Self::F32 => crate::Scalar::F32,
+                Self::F64 => crate::Scalar::F64,
+            }
+        }
+
         /// The Wasm core type that carries the lane.
         pub const fn core(self) -> &'static str {
             match self {

@@ -978,6 +978,7 @@ impl Recipe {
 }
 
 mod contained;
+pub mod guest_import;
 #[cfg(test)]
 mod tests;
 pub use contained::{

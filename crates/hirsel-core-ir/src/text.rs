@@ -29,7 +29,7 @@ mod runtime;
 mod simd_text;
 mod tokens;
 mod value_text;
-use runtime::rt;
+pub use runtime::rt;
 use tokens::{def_path, tokens};
 use value_text::{constant, static_value};
 

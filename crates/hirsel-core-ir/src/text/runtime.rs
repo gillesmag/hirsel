@@ -345,7 +345,8 @@ pub(super) fn verify(name: &str) -> Option<RtOp> {
     (name == "mldsa65_verify").then_some(RtOp::Mldsa65Verify)
 }
 
-pub(super) fn rt(op: RtOp) -> String {
+/// An engine operation's text name, as `print` writes it.
+pub fn rt(op: RtOp) -> String {
     match op {
         RtOp::Spawn { x, r } => format!("rt.spawn[t{}, t{}]", x.0, r.0),
         RtOp::Join { r } => format!("rt.join[t{}]", r.0),
