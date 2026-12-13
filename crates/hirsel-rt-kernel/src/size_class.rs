@@ -32,10 +32,8 @@ const fn size_bin(stride: usize) -> u8 {
     (8 + (group as usize - 6) * 4 + lane + (stride > KIB_PAYLOAD_SLOT) as usize) as u8
 }
 
-// Word-aligned blocks up to 1024 bytes map directly through a table;
-// up to DIRECT_WORDS words take their stride and bin from a compact table;
-// larger direct payloads up to DIRECT_MAX_BYTES compute the same four-lane
-// class directly in integer ALU instructions without growing `.rodata`.
+// Word-aligned totals through DIRECT_WORDS words take their stride and bin from
+// the generated table; larger direct payloads compute the same four-lane class.
 const DIRECT_WORDS: usize = KIB_PAYLOAD_SLOT / 8;
 
 const MAX_DIRECT_PREFIX: usize = {
@@ -73,28 +71,29 @@ const fn class_stride(bytes: usize, align: usize) -> Option<usize> {
     round_up(bytes, unit)
 }
 
-const DIRECT: [(u16, u8); DIRECT_WORDS + 1] = {
-    let mut table = [(0, 0); DIRECT_WORDS + 1];
-    let mut words = 1;
-    while words <= DIRECT_WORDS {
-        let stride = class_stride(words * 8, 8).unwrap();
-        table[words] = (stride as u16, size_bin(stride));
-        words += 1;
-    }
-    table
-};
+mod table;
 
-/// Compact 1-byte-per-word bin lookup for the release allocation fast path
-/// (137 B = 3 cache lines vs 548 B for `DIRECT`), where `stride` is unused.
-const DIRECT_BIN: [u8; DIRECT_WORDS + 1] = {
-    let mut table = [0u8; DIRECT_WORDS + 1];
-    let mut words = 1;
-    while words <= DIRECT_WORDS {
-        table[words] = DIRECT[words].1;
-        words += 1;
-    }
-    table
+const SMALL: table::Table = match table::validate(table::BYTES, &table::DIGEST) {
+    Ok(t) => t,
+    Err(fault) => panic!("{}", fault.name()),
 };
+const DIRECT: [(u16, u8); DIRECT_WORDS + 1] = SMALL.rows;
+/// Compact 1-byte-per-word bin view for the release allocation fast path.
+const DIRECT_BIN: [u8; DIRECT_WORDS + 1] = SMALL.bins;
+
+// Above `KIB_PAYLOAD_SLOT`, `class_stride` uses 4 equal lanes per doubling with
+// grain `2^(group - 2) >= 256 >= align (8)`.
+#[inline(always)]
+const fn computed(total: usize) -> (usize, u8) {
+    let n = total - 1;
+    let group = n.ilog2();
+    let shift = group - 2;
+    let q = n >> shift;
+    (
+        (q + 1) << shift,
+        (9 + (group as usize - 6) * 4 + (q & 3)) as u8,
+    )
+}
 
 // Direct classes fit a slab through DIRECT_MAX_BYTES plus the largest native prefix.
 const _: () = {
@@ -167,15 +166,7 @@ impl Class {
             let (stride, bin) = DIRECT[words];
             (usize::from(stride), bin)
         } else {
-            // Above `KIB_PAYLOAD_SLOT`, `class_stride` uses 4 equal lanes per
-            // doubling with grain `2^(group - 2) >= 256 >= align (8)`.
-            let n = total - 1;
-            let group = n.ilog2();
-            let shift = group - 2;
-            let q = n >> shift;
-            let stride = (q + 1) << shift;
-            let bin = (9 + (group as usize - 6) * 4 + (q & 3)) as u8;
-            (stride, bin)
+            computed(total)
         };
         Some(Self {
             stride,
@@ -200,10 +191,7 @@ impl Class {
         let bin = if total <= KIB_PAYLOAD_SLOT {
             DIRECT_BIN[(total + 7) >> 3]
         } else {
-            let n = total - 1;
-            let group = n.ilog2();
-            let q = n >> (group - 2);
-            (9 + (group as usize - 6) * 4 + (q & 3)) as u8
+            computed(total).1
         };
         Some((bin, -(prefix as i8)))
     }

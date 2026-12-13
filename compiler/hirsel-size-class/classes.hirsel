@@ -1,0 +1,103 @@
+// The small-allocation class table for word-aligned slab blocks. Each row maps a
+// total size in words (ownership prefix, payer word and payload) to its slot stride
+// and slab bin. FORMAT.md describes the encoding.
+
+pub const SCHEMA: u8 = 1
+
+pub const WORD_BYTES: u64 = 8
+
+pub const ALIGN: u64 = 8
+
+// A 1 KiB guest sequence and its ownership and payer prefix share one slot.
+pub const KIB_SLOT: u64 = 1088
+
+pub const WORDS: u64 = KIB_SLOT / WORD_BYTES
+
+pub const HEADER_BYTES: u64 = 11
+
+pub const ROW_BYTES: u64 = 3
+
+pub const TOTAL_BYTES: u64 = HEADER_BYTES + (WORDS + 1) * ROW_BYTES + WORDS + 1
+
+pub type Row {
+    stride: u64,
+    bin: u64
+}
+
+// Up to 64 bytes each word is its own class; above it four lanes per doubling, with
+// the power-of-two endpoint in the preceding group and the slot past 1 KiB one bin of
+// its own.
+pub fn bin(stride: u64) -> u64 {
+    if stride <= 64 {
+        return stride / 8 - 1
+    }
+    let mut group = 6u64
+    while (stride - 1) >> (group + 1) != 0 {
+        group = group + 1
+    }
+    let lane = ((stride - 1) >> (group - 2)) & 3
+    let past = if stride > KIB_SLOT {
+        1u64
+    } else {
+        0u64
+    }
+    8 + (group - 6) * 4 + lane + past
+}
+
+pub fn stride(total: u64) -> u64 {
+    if total > 1024 && total <= KIB_SLOT {
+        return KIB_SLOT
+    }
+    let mut rounded = 64u64
+    while rounded < total {
+        rounded = rounded * 2
+    }
+    let grain = rounded / 8
+    let unit = if grain > ALIGN {
+        grain
+    } else {
+        ALIGN
+    }
+    (total + unit - 1) / unit * unit
+}
+
+// Row 0 is the sentinel for a zero-word total, which no block has.
+pub fn rows() -> List[Row] {
+    let mut out: List[Row] = list.new()
+    list.push(mut out, Row(stride: 0, bin: 0))
+    for words in 1u64 .. WORDS + 1 {
+        let s = stride(words * WORD_BYTES)
+        list.push(mut out, Row(stride: s, bin: bin(s)))
+    }
+    out
+}
+
+fn le16(mut out: Bytes, x: u64) {
+    list.push(mut out, int.narrow(x & 255))
+    list.push(mut out, int.narrow(x >> 8))
+}
+
+pub fn encode(rows: List[Row]) -> Bytes {
+    let mut out: Bytes = list.new()
+    list.push(mut out, 72u8)
+    list.push(mut out, 83u8)
+    list.push(mut out, 90u8)
+    list.push(mut out, 67u8)
+    list.push(mut out, SCHEMA)
+    list.push(mut out, int.narrow(WORD_BYTES))
+    list.push(mut out, int.narrow(ALIGN))
+    le16(mut out, WORDS)
+    le16(mut out, KIB_SLOT)
+    for i in 0u64 .. list.len(rows) {
+        le16(mut out, rows[i].stride)
+        list.push(mut out, int.narrow(rows[i].bin))
+    }
+    for i in 0u64 .. list.len(rows) {
+        list.push(mut out, int.narrow(rows[i].bin))
+    }
+    out
+}
+
+pub fn generate() -> Bytes {
+    encode(rows())
+}

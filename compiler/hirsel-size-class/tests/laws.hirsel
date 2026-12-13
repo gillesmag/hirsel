@@ -1,0 +1,61 @@
+// The runtime embeds crates/hirsel-rt-kernel/src/size_class/small_classes.bin and pins
+// this same SHA-256, so a changed formula fails here before the stale data is used.
+const PINNED: String = "a5094e68d20dc0bda1a5bfae7e45fb6287b0dbfa5918da3b4b9559b0b5fd5a81"
+
+fn hex_of(d: Inline[u8, 32]) -> String {
+    let alphabet = string.as_bytes("0123456789abcdef")
+    let mut out: Bytes = list.new()
+    for i in 0 .. 32u64 {
+        list.push(mut out, alphabet[d[i] >> 4])
+        list.push(mut out, alphabet[d[i] & 15])
+    }
+    match string.from_utf8(take out) {
+        Ok(take s) => s,
+        Error(_) => fail("hex"),
+    }
+}
+
+fn row_is(rows: List[classes.Row], words: u64, stride: u64, bin: u64) -> bool {
+    rows[words].stride == stride && rows[words].bin == bin
+}
+
+// Worked by hand: one class per word through 64 bytes, then four lanes per doubling,
+// and every total past 1 KiB through 1,088 bytes in the exceptional slot.
+@test
+fn rows_at_class_boundaries() -> Result[(), ()] {
+    let rows = classes.rows()
+    assert(list.len(rows) == 137)
+    assert(row_is(rows, 0, 0, 0))
+    assert(row_is(rows, 1, 8, 0))
+    assert(row_is(rows, 7, 56, 6))
+    assert(row_is(rows, 8, 64, 7))
+    assert(row_is(rows, 9, 80, 8))
+    assert(row_is(rows, 10, 80, 8))
+    assert(row_is(rows, 11, 96, 9))
+    assert(row_is(rows, 16, 128, 11))
+    assert(row_is(rows, 17, 160, 12))
+    assert(row_is(rows, 33, 320, 16))
+    assert(row_is(rows, 127, 1024, 23))
+    assert(row_is(rows, 128, 1024, 23))
+    assert(row_is(rows, 129, 1088, 24))
+    assert(row_is(rows, 136, 1088, 24))
+    Ok(())
+}
+
+@test
+fn encoding_is_the_pinned_table() -> Result[(), ()] {
+    let rows = classes.rows()
+    let b = classes.generate()
+    assert(list.len(b) == 559 && list.len(b) == classes.TOTAL_BYTES)
+    assert(b[0] == 72 && b[1] == 83 && b[2] == 90 && b[3] == 67)
+    assert(b[4] == 1 && b[5] == 8 && b[6] == 8)
+    assert(b[7] == 136 && b[8] == 0 && b[9] == 64 && b[10] == 4)
+    for w in 0u64 .. 137 {
+        let at = 11 + 3 * w
+        let stride: u64 = int.widen(b[at]) + 256 * int.widen(b[at + 1])
+        assert(stride == rows[w].stride && int.widen(b[at + 2]) == rows[w].bin)
+        assert(b[11 + 3 * 137 + w] == b[at + 2])
+    }
+    assert(hex_of(sha256.hash(b)) == PINNED)
+    Ok(())
+}

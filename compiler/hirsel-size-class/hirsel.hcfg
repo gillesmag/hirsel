@@ -1,0 +1,15 @@
+pkg_v1.Package(
+    name: "local/hirsel_size_class",
+    version: "0.1.0",
+    min_hirsel: "0.6.0",
+    charge: ChargeV1,
+    sources: [("classes.hirsel", "classes"), ("main.hirsel", "main")],
+    dependencies: [],
+    tests: Some(Tests(
+        sources: [("tests/laws.hirsel", "laws")],
+        dependencies: Some([("std", Toolchain(package: "std", major: 1, authority: []))]),
+        grants: [],
+        runs: [],
+    )),
+    program: Some(Program(module: Some("main"), grants: Some([Stdout]))),
+)

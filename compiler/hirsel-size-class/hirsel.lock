@@ -1,0 +1,12 @@
+// hirsel.lock: written by hirsel; do not edit.
+pkg_v1.Lock(
+    packages: [
+        ("local/hirsel_size_class@0", LockRow(
+            kind: Member(
+                version: "0.1.0",
+                dir: ".",
+            ),
+            edges: [],
+        )),
+    ],
+)

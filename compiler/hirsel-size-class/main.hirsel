@@ -1,0 +1,4 @@
+pub fn main(out: Stdout) -> Result[(), Exit] waits {
+    stdout.write_bytes(out, classes.generate()) ?=> |_| Exit(status: 74)
+    Ok(())
+}
