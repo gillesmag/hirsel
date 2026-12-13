@@ -250,56 +250,11 @@ fn local_place_run[G: send, H: shareable + inert + send, S: send, A: send](
     )
 }
 
+// The run a legacy HostedConfig names, through the DRV-5 serving split. A HostedConfig's
+// trigger author always comes with its entries, so the split never refuses one.
 fn hosted_place_run[G: send, H: shareable + inert + send, S: send, A: send](
     take config: HostedConfig[G, H, S, A],
 ) -> PlaceRun[G, H, S, A] {
-    let HostedConfig(
-        directory: directory,
-        sizes: take sizes,
-        selection: take selection,
-        place,
-        n_place,
-        schema,
-        session: take session,
-        max_sessions,
-        proxies: take proxies,
-        publisher_bytes,
-        tasks,
-        clock,
-        random,
-        stop,
-        wire: take served_wire,
-        grants: take grants,
-        triggers: take triggers,
-        idle,
-        http: take http,
-        members: take members,
-    ) = take config
-    PlaceRun(
-        startup: LocalStartup(None),
-        front_sockets: HostSockets,
-        backing: group_store_target(directory),
-        sizes: take sizes,
-        selection: take selection,
-        place,
-        n_place,
-        schema,
-        session: take session,
-        max_sessions,
-        proxies: take proxies,
-        publisher_bytes,
-        listen: Attached,
-        net: None,
-        tasks,
-        clock,
-        random,
-        telemetry: None,
-        stop,
-        wire: take served_wire,
-        grants: take grants,
-        triggers: ServeTriggers(take triggers),
-        idle,
-        http: take http,
-        members: take members,
-    )
+    let (take side, take serving) = hosted_split(take config, None)
+    result.unwrap(serving_place_run(take side, take serving))
 }

@@ -569,24 +569,8 @@ fn hosted_run[G: send, H: shareable + inert + send, S: send, A: send](
     errors: Option[Stderr],
     telemetry: Option[Telemetry],
 ) -> Result[Ended, MainError] waits {
-    let startup = (serving_startup(a, read_control) ?=> Start)
-        ?=> |_| Start(Missing("serving startup"))
-    let activation: ServingActivation[G, H] = installed_activation()
-    let status = status_root() ?=> |cap| Start(hosting_shortage(cap))
-    let mut run = hosted_place_run(take cfg)
-    run.telemetry = telemetry
-    Ok(
-        serve_registration(
-            take activation,
-            take startup,
-            take run,
-            None,
-            status,
-            errors,
-            flight_config(a) ?=> Start,
-        )
-            ?=> Start,
-    )
+    let (take side, take serving) = hosted_split(take cfg, telemetry)
+    serve_store(a, take side, take serving, errors)
 }
 
 // A Place this Program starts itself (PACK-17 "adopted tables"): its one registration, made

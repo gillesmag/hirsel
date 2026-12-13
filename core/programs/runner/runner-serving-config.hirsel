@@ -1,0 +1,450 @@
+// DRV-5 serving inputs. A ServingConfig holds only what a serving execution needs beyond
+// the Store phases: the application network and telemetry, session policy, the Wire and
+// mints, the trigger author, app HTTP routes and assets, in-process members, and the
+// shutdown policy. It holds no directory, backing, Store settings, selection, registration,
+// schema, allowance, trigger declaration, Clock, Random or Tasks, so no serving value can
+// replace what the Store phases chose. Only `anonymous` and `authenticated` build one, and
+// each names its admission explicitly.
+
+/// The serving-only configuration of one Place. Grant, Tables, Seed and App are the
+/// application's bind/call grant, schema handles, mint seed and HTTP app state.
+pub opaque type ServingConfig[G: send, H: shareable + inert + send, S: send, A: send]: send {
+    /// The application network. Serving never listens on it: the host attaches the Front.
+    net: Option[Net],
+    telemetry: Option[Telemetry],
+    session: WireConfig,
+    max_sessions: u64,
+    proxies: List[std.net.Prefix],
+    publisher_bytes: Option[u64],
+    stop: Stop,
+    idle: Option[u64],
+    wire: Option[Wire[G]],
+    grants: Option[Grants[G, H, S]],
+    author: Option[Caller],
+    http: Option[PlaceHttp[G, H, A]],
+    members: Option[LocalMembers[G, H]],
+}
+
+/// A Place whose sessions are anonymous: no binding runs, and every session is a fresh
+/// issuer-1 Caller (RUNNER-SPEC §3 "Anonymous"). It has no mints and no trigger author,
+/// so a Store policy that declares triggers refuses to serve it.
+pub fn anonymous[G: send, H: shareable + inert + send, S: send, A: send](
+    net: Net,
+    trace: Telemetry,
+) -> Result[ServingConfig[G, H, S, A], Exit] {
+    Ok(serving_defaults(net, trace, None, None, None))
+}
+
+/// A Place whose sessions bind through `wire`, with `grants` as its mints and `author`
+/// as the Caller its triggers run as. A policy that declares triggers needs an author.
+pub fn authenticated[G: send, H: shareable + inert + send, S: send, A: send](
+    net: Net,
+    trace: Telemetry,
+    take wire: Wire[G],
+    take grants: Grants[G, H, S],
+    take author: Option[Caller],
+) -> Result[ServingConfig[G, H, S, A], Exit] {
+    Ok(serving_defaults(net, trace, Some(take wire), Some(take grants), take author))
+}
+
+// The starter's serving defaults (crates/hirsel-cli/src/place_starter): the native origin
+// with a 64 KiB service grant, eight sessions, an 8 MiB publisher and a one-second grace.
+fn serving_defaults[G: send, H: shareable + inert + send, S: send, A: send](
+    net: Net,
+    trace: Telemetry,
+    take wire: Option[Wire[G]],
+    take grants: Option[Grants[G, H, S]],
+    take author: Option[Caller],
+) -> ServingConfig[G, H, S, A] {
+    ServingConfig(
+        net: Some(net),
+        telemetry: Some(trace),
+        session: wire_defaults(65536u64, std.http_origin.native_origin()),
+        max_sessions: 8u64,
+        proxies: list.new(),
+        publisher_bytes: Some(8388608u64),
+        stop: Stop(lag_ms: 0u64, grace_ms: 1000u64),
+        idle: None,
+        wire: take wire,
+        grants: take grants,
+        author: take author,
+        http: None,
+        members: None,
+    )
+}
+
+/// Replace the session policy (pool, socket, origin, relay, rooms, sites).
+pub fn serve_session[G: send, H: shareable + inert + send, S: send, A: send](
+    mut config: ServingConfig[G, H, S, A],
+    take session: WireConfig,
+) {
+    config.session = take session
+}
+
+/// Size the session's room relay for `rooms` rooms of `peers` peers and `spokes` spokes
+/// with `args`-byte arguments, from the config's own sessions and local members (as
+/// `room_relay_bytes` does for a PlaceConfig). False, leaving the config unchanged, when
+/// the counts are past the Wire limits or the size overflows.
+pub fn serve_room_relay[G: send, H: shareable + inert + send, S: send, A: send](
+    mut config: ServingConfig[G, H, S, A],
+    rooms: u64,
+    peers: u32,
+    spokes: u32,
+    args: u64,
+) -> bool {
+    let Some(
+        relay,
+    ) = relay_bytes_for(config.session, config.max_sessions, rooms, peers, spokes, args) else {
+        return false
+    }
+    config.session.n_relay = relay
+    true
+}
+
+/// Maximum admitted session rows, including pending handshakes and disconnect cleanup.
+pub fn serve_max_sessions[G: send, H: shareable + inert + send, S: send, A: send](
+    mut config: ServingConfig[G, H, S, A],
+    max_sessions: u64,
+) {
+    config.max_sessions = max_sessions
+}
+
+/// Trusted proxy prefixes whose forwarded peer address the Front believes.
+pub fn serve_proxies[G: send, H: shareable + inert + send, S: send, A: send](
+    mut config: ServingConfig[G, H, S, A],
+    take proxies: List[std.net.Prefix],
+) {
+    config.proxies = take proxies
+}
+
+pub fn serve_publisher_bytes[G: send, H: shareable + inert + send, S: send, A: send](
+    mut config: ServingConfig[G, H, S, A],
+    publisher_bytes: Option[u64],
+) {
+    config.publisher_bytes = publisher_bytes
+}
+
+/// The shutdown policy: stop lag and drain grace.
+pub fn serve_stop[G: send, H: shareable + inert + send, S: send, A: send](
+    mut config: ServingConfig[G, H, S, A],
+    stop: Stop,
+) {
+    config.stop = stop
+}
+
+pub fn serve_idle[G: send, H: shareable + inert + send, S: send, A: send](
+    mut config: ServingConfig[G, H, S, A],
+    idle: Option[u64],
+) {
+    config.idle = idle
+}
+
+/// App HTTP routes and optional assets on the Place's Front, after the Wire routes.
+pub fn serve_http[G: send, H: shareable + inert + send, S: send, A: send](
+    mut config: ServingConfig[G, H, S, A],
+    take http: PlaceHttp[G, H, A],
+) {
+    config.http = Some(take http)
+}
+
+/// Room handles for the Place's own tasks (RUNNER-SPEC §4 "In-process members"): a
+/// sidecar such as a media loop receives them through `local_members`' Sender. Size
+/// them with `WireConfig.local_members` in `serve_session`.
+pub fn serve_members[G: send, H: shareable + inert + send, S: send, A: send](
+    mut config: ServingConfig[G, H, S, A],
+    take members: LocalMembers[G, H],
+) {
+    config.members = Some(take members)
+}
+
+// The trigger declaration a serving execution runs with: the policy's entries under the
+// config's author. Declared entries without an author are refused, never dropped.
+fn serving_triggers(
+    take entries: triggers.Entries,
+    take author: Option[Caller],
+) -> Result[Option[TriggerConfig], StartError] {
+    match take author {
+        Some(take author) => Ok(Some(TriggerConfig(entries: take entries, author: take author))),
+        None if triggers.is_empty(entries) => Ok(None),
+        None => Error(Missing("trigger author")),
+    }
+}
+
+// What the Store side of a serving execution chose: the backing, selection, registration,
+// schema and Store policy, and the Store-opening grants.
+type ServingStore[G: send, H: shareable + inert + send]: send {
+    backing: Backing,
+    selection: Selection,
+    place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
+    schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
+    policy: StorePolicy,
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+}
+
+// A hosted serving execution's run: the Store side and the serving config, over the
+// Front and lifecycle streams its host attaches. No listener and no network grant reach it.
+fn serving_place_run[G: send, H: shareable + inert + send, S: send, A: send](
+    take side: ServingStore[G, H],
+    take config: ServingConfig[G, H, S, A],
+) -> Result[PlaceRun[G, H, S, A], StartError] {
+    let ServingStore(
+        backing: take backing,
+        selection: take selection,
+        place,
+        schema,
+        policy: StorePolicy(settings: take sizes, triggers: take entries, allowance: n_place),
+        tasks,
+        clock,
+        random,
+    ) = take side
+    let ServingConfig(
+        telemetry,
+        session: take session,
+        max_sessions,
+        proxies: take proxies,
+        publisher_bytes,
+        stop,
+        idle,
+        wire: take served_wire,
+        grants: take grants,
+        author: take author,
+        http: take http,
+        members: take members,
+        ..,
+    ) = take config
+    Ok(PlaceRun(
+        startup: LocalStartup(None),
+        front_sockets: HostSockets,
+        backing: take backing,
+        sizes: take sizes,
+        selection: take selection,
+        place,
+        n_place,
+        schema,
+        session: take session,
+        max_sessions,
+        proxies: take proxies,
+        publisher_bytes,
+        listen: Attached,
+        net: None,
+        tasks,
+        clock,
+        random,
+        telemetry,
+        stop,
+        wire: take served_wire,
+        grants: take grants,
+        triggers: ServeTriggers(serving_triggers(take entries, take author)?),
+        idle,
+        http: take http,
+        members: take members,
+    ))
+}
+
+/// The local library form of a serving config: a PlaceConfig that `operate` runs on its
+/// own listener. The Store side is the caller's; the serving side is exactly `config`.
+pub fn serving_place_config[G: send, H: shareable + inert + send, S: send, A: send](
+    take backing: Backing,
+    take selection: Selection,
+    place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
+    schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
+    take policy: StorePolicy,
+    take listen: Listen,
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    take config: ServingConfig[G, H, S, A],
+) -> Result[PlaceConfig[G, H, S, A], StartError] {
+    let ServingConfig(
+        net,
+        telemetry,
+        session: take session,
+        max_sessions,
+        proxies: take proxies,
+        publisher_bytes,
+        stop,
+        idle,
+        wire: take served_wire,
+        grants: take grants,
+        author: take author,
+        http: take http,
+        members: take members,
+    ) = take config
+    let StorePolicy(settings: take sizes, triggers: take entries, allowance: n_place) = take policy
+    let n_place = admit_allowance(n_place)?
+    let Some(net) = net else {
+        return Error(Missing("network"))
+    }
+    let Some(telemetry) = telemetry else {
+        return Error(Missing("telemetry"))
+    }
+    Ok(PlaceConfig(
+        startup: None,
+        backing: take backing,
+        sizes: take sizes,
+        selection: take selection,
+        place,
+        n_place,
+        schema,
+        session: take session,
+        max_sessions,
+        proxies: take proxies,
+        publisher_bytes,
+        listen: take listen,
+        net,
+        tasks,
+        clock,
+        random,
+        telemetry,
+        stop,
+        wire: take served_wire,
+        grants: take grants,
+        triggers: serving_triggers(take entries, take author)?,
+        idle,
+        http: take http,
+        members: take members,
+    ))
+}
+
+/// DRV-5 primary serve: serve the installed Place in `directory` over the Front and
+/// lifecycle streams its host attaches, with the Store side from `place`, `schema` and the
+/// client's pure `policy` (its allowance admitted first) and the serving side from
+/// `config` alone. `launch` is the execution's
+/// launch transport, which carries the host's private serving fields.
+pub fn serve[G: send, H: shareable + inert + send, S: send, A: send](
+    launch: Args,
+    directory: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    errors: Stderr,
+    place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
+    schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
+    take policy: StorePolicy,
+    take config: ServingConfig[G, H, S, A],
+) -> Result[(), Exit] waits {
+    let reported = Some(errors)
+    if let Error(take problem) = admit_allowance(policy.allowance) {
+        return hosted_exit(Error(Start(take problem)), reported)
+    }
+    let selection = launch_selection(launch)?
+    let side = ServingStore(
+        backing: group_store_target(directory),
+        selection: take selection,
+        place,
+        schema,
+        policy: take policy,
+        tasks,
+        clock,
+        random,
+    )
+    hosted_exit(serve_store(launch, take side, take config, reported), reported)
+}
+
+/// DRV-5 producer pair: run `configure` (the client's `configure`) once and move its
+/// config into `serve`. A producer error is the outcome, and serving never starts.
+pub fn serve_configured[G: send, H: shareable + inert + send, S: send, A: send](
+    launch: Args,
+    directory: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    errors: Stderr,
+    place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
+    schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
+    take policy: StorePolicy,
+    configure: scoped fn() -> Result[ServingConfig[G, H, S, A], Exit] waits,
+) -> Result[(), Exit] waits {
+    let config = configure()?
+    serve(launch, directory, clock, random, tasks, errors, place, schema, take policy, take config)
+}
+
+// One hosted serving execution from its Store side and serving config.
+fn serve_store[G: send, H: shareable + inert + send, S: send, A: send](
+    launch: Args,
+    take side: ServingStore[G, H],
+    take config: ServingConfig[G, H, S, A],
+    errors: Option[Stderr],
+) -> Result[Ended, MainError] waits {
+    let startup = (serving_startup(launch, read_control) ?=> Start)
+        ?=> |_| Start(Missing("serving startup"))
+    let activation: ServingActivation[G, H] = installed_activation()
+    let status = status_root() ?=> |cap| Start(hosting_shortage(cap))
+    let run = serving_place_run(take side, take config) ?=> Start
+    Ok(
+        serve_registration(
+            take activation,
+            take startup,
+            take run,
+            None,
+            status,
+            errors,
+            flight_config(launch) ?=> Start,
+        )
+            ?=> Start,
+    )
+}
+
+// A HostedConfig split into the Store side and the serving config it names. The legacy
+// hosted entries run through this until the driver switch deletes HostedConfig.
+fn hosted_split[G: send, H: shareable + inert + send, S: send, A: send](
+    take config: HostedConfig[G, H, S, A],
+    telemetry: Option[Telemetry],
+) -> (ServingStore[G, H], ServingConfig[G, H, S, A]) {
+    let HostedConfig(
+        directory,
+        sizes: take sizes,
+        selection: take selection,
+        place,
+        n_place,
+        schema,
+        session: take session,
+        max_sessions,
+        proxies: take proxies,
+        publisher_bytes,
+        tasks,
+        clock,
+        random,
+        stop,
+        wire: take served_wire,
+        grants: take grants,
+        triggers: take declared,
+        idle,
+        http: take http,
+        members: take members,
+    ) = take config
+    let (take entries, take author) = match take declared {
+        Some(
+            TriggerConfig(entries: take entries, author: take author),
+        ) => (take entries, Some(take author)),
+        None => (triggers.empty_entries(), None),
+    }
+    let side = ServingStore(
+        backing: group_store_target(directory),
+        selection: take selection,
+        place,
+        schema,
+        policy: StorePolicy(settings: take sizes, triggers: take entries, allowance: n_place),
+        tasks,
+        clock,
+        random,
+    )
+    let serving = ServingConfig(
+        net: None,
+        telemetry,
+        session: take session,
+        max_sessions,
+        proxies: take proxies,
+        publisher_bytes,
+        stop,
+        idle,
+        wire: take served_wire,
+        grants: take grants,
+        author: take author,
+        http: take http,
+        members: take members,
+    )
+    (take side, take serving)
+}

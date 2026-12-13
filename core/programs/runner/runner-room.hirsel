@@ -686,8 +686,19 @@ pub fn room_relay_bytes[G: send, H: shareable + inert + send, S: send, A: send](
     spokes: u32,
     args: u64,
 ) -> Option[u64] {
-    let local = config.session.local_members
-    if config.max_sessions > WIRE_OWNER_LIMIT
+    relay_bytes_for(config.session, config.max_sessions, rooms, peers, spokes, args)
+}
+
+fn relay_bytes_for(
+    session: WireConfig,
+    max_sessions: u64,
+    rooms: u64,
+    peers: u32,
+    spokes: u32,
+    args: u64,
+) -> Option[u64] {
+    let local = session.local_members
+    if max_sessions > WIRE_OWNER_LIMIT
         || local > WIRE_OWNER_LIMIT
         || peers == 0u32
         || args > int.widen(int.U32_MAX) {
@@ -695,8 +706,5 @@ pub fn room_relay_bytes[G: send, H: shareable + inert + send, S: send, A: send](
     }
     let roster = room_roster_bytes(args, int.widen(peers), int.widen(spokes))?
     let rosters = int.checked_mul(rooms, roster)?
-    int.checked_add(
-        room_relay_fixed_bytes(config.max_sessions + local, config.session.room_policy),
-        rosters,
-    )
+    int.checked_add(room_relay_fixed_bytes(max_sessions + local, session.room_policy), rosters)
 }

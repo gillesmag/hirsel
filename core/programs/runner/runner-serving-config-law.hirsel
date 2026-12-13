@@ -1,0 +1,227 @@
+// DRV-5 ServingConfig: admission is what the constructor named. The same short
+// credential (the ingress binding rejects anything but 16 bytes) opens an anonymous
+// Place (RUNNER-SPEC §3 "Anonymous": no binding runs) and is refused by an authenticated
+// one (§3 "Binding", close 1008), whose 16-byte credential binds. A Store policy that
+// declares triggers refuses a config without a trigger author instead of dropping them.
+
+fn serving_place[S: send](
+    dir: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    take config: runner.ServingConfig[(), Hd, S, ()],
+) -> runner.PlaceConfig[(), Hd, S, ()] {
+    let mut sizes = store.default_settings()
+    sizes.resident_limit = Some(1048576u64)
+    sizes.checkpoint_bytes = Some(4194304u64)
+    sizes.pack_bytes = Some(512u64)
+    sizes.group_bytes = Some(1048576u64)
+    sizes.group_commits = Some(2u32)
+    result
+        .unwrap(runner.serving_place_config(
+        runner.disk_backing(dir),
+        Current(0u64),
+        code.describe(place),
+        code.describe(schema),
+        runner.StorePolicy(
+            settings: take sizes,
+            triggers: triggers.empty_entries(),
+            allowance: N_PLACE,
+        ),
+        Network(std.net.localhost(0u16)),
+        tasks,
+        clock,
+        random,
+        take config,
+    ))
+}
+
+fn serving_tuned[S: send](mut config: runner.ServingConfig[(), Hd, S, ()]) {
+    let mut session = runner.wire_defaults(65536u64, std.http_origin.native_origin())
+    session.n_pool = 4194304u64
+    runner.serve_session(mut config, take session)
+    runner.serve_max_sessions(mut config, 2u64)
+    runner.serve_publisher_bytes(mut config, Some(1048576u64))
+}
+
+// Serve `config` in a fresh directory and open one session presenting each credential in
+// `presented`, one at a time; true for each that opened.
+fn serving_opens[S: send](
+    parent: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    take config: runner.ServingConfig[(), Hd, S, ()],
+    presented: List[Bytes],
+) -> List[bool] waits {
+    let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
+    let dir = result.unwrap(host.mkdtemp(parent, mut name))
+    let settings = serving_place(dir, clock, random, tasks, take config)
+    let socket: std.wsock.Config = clone(settings.session.socket)
+    let (running, halt, phases, status) = start_managed(tasks, take settings, false)
+    loop {
+        match channel.receive(phases) {
+            Ok(Ready) => break,
+            Ok(Starting(_)) => (),
+            _ => fail("serving config: the Place failed to open"),
+        }
+    }
+    let keys = result.unwrap(fixture.entry_keys(place))
+    let address = managed_address(latest.read(status))
+    let mut opened: List[bool] = list.new()
+    for raw in presented {
+        let attempt = wire_client.open(
+            net,
+            address,
+            b"localhost",
+            clock,
+            random,
+            keys,
+            Some(fixture.token(raw)),
+            socket,
+            5000u64,
+        )
+        let ok = match take attempt {
+            Ok(_) => true,
+            Error(Transport(Protocol(1008u16))) => false,
+            Error(_) => fail("serving config: a session failed other than by its binding"),
+        }
+        list.push(mut opened, ok)
+    }
+    result.unwrap(channel.send(halt, ()))
+    if let Ok(Ok(Stopped(_))) = task.join(take running) {} else {
+        fail("serving config: the Place did not stop")
+    }
+    result.unwrap(std.dir.remove_all(parent, name))
+    take opened
+}
+
+@test
+fn test_serving_config_admission(
+    parent: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    trace_sink: Telemetry,
+) -> Result[(), String] waits {
+    let short: Bytes = clone(b"\x01\x02\x03")
+    let full: Bytes = clone(b"\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f")
+    let mut presented: List[Bytes] = list.new()
+    list.push(mut presented, clone(short))
+    let mut open: runner.ServingConfig[
+        (),
+        Hd,
+        (),
+        (),
+    ] = result.unwrap(runner.anonymous(net, trace_sink))
+    serving_tuned(mut open)
+    let anonymous = serving_opens(parent, clock, random, tasks, net, take open, presented)
+    if anonymous[0u64] != true {
+        return Error("an anonymous Place ran a binding on a session's credential")
+    }
+    list.push(mut presented, clone(full))
+    let mut bound: runner.ServingConfig[
+        (),
+        Hd,
+        (),
+        (),
+    ] = result
+        .unwrap(runner.authenticated(
+        net,
+        trace_sink,
+        ingress_fixture.binding(),
+        ingress_fixture.bind_grants(),
+        None,
+    ))
+    serving_tuned(mut bound)
+    let authenticated = serving_opens(parent, clock, random, tasks, net, take bound, presented)
+    if authenticated[0u64] != false {
+        return Error("an authenticated Place admitted a credential its binding rejects")
+    }
+    if authenticated[1u64] != true {
+        return Error("an authenticated Place refused a credential its binding accepts")
+    }
+    Ok(())
+}
+
+@test
+fn test_serving_config_trigger_author(
+    parent: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    trace_sink: Telemetry,
+) -> Result[(), String] waits {
+    let declared = granted_list(probed)
+    let anonymous: runner.ServingConfig[
+        (),
+        Hd,
+        (),
+        (),
+    ] = result.unwrap(runner.anonymous(net, trace_sink))
+    let refused = runner.serving_place_config(
+        runner.memory_backing(),
+        Current(0u64),
+        code.describe(place),
+        code.describe(schema),
+        runner.StorePolicy(
+            settings: store.default_settings(),
+            triggers: clone(declared),
+            allowance: N_PLACE,
+        ),
+        Network(std.net.localhost(0u16)),
+        tasks,
+        clock,
+        random,
+        take anonymous,
+    )
+    if let Error(Missing(what)) = take refused {
+        if what != "trigger author" {
+            return Error("a config without a trigger author was refused for \(what)")
+        }
+    } else {
+        return Error("declared triggers served without a trigger author")
+    }
+    let authored: runner.ServingConfig[
+        (),
+        Hd,
+        (),
+        (),
+    ] = result
+        .unwrap(runner.authenticated(
+        net,
+        trace_sink,
+        ingress_fixture.binding(),
+        ingress_fixture.bind_grants(),
+        Some(store.Caller(issuer: 2u8, subject: clone(b"author"))),
+    ))
+    let served = runner.serving_place_config(
+        runner.memory_backing(),
+        Current(0u64),
+        code.describe(place),
+        code.describe(schema),
+        runner.StorePolicy(
+            settings: store.default_settings(),
+            triggers: take declared,
+            allowance: N_PLACE,
+        ),
+        Network(std.net.localhost(0u16)),
+        tasks,
+        clock,
+        random,
+        take authored,
+    )
+    let Ok(config) = take served else {
+        return Error("an authored config refused its declared triggers")
+    }
+    let Some(running) = view config.triggers else {
+        return Error("an authored config dropped its declared triggers")
+    }
+    if triggers.is_empty(running.entries) || running.author.subject != b"author" {
+        return Error("an authored config lost its entries or author")
+    }
+    Ok(())
+}
