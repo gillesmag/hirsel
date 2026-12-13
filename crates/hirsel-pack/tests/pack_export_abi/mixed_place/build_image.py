@@ -37,6 +37,8 @@ def build(backend, kind, output, base, packages):
         prefix.mkdir()
         subprocess.run(["tar", "-m", "-C", prefix, "-xf", base], check=True)
         for archive in packages.glob("*.hpkg"):
+            if kind.startswith("serial") and archive.name not in ("claim_rule-1.hpkg", "store-1.hpkg", "runner-1.hpkg"):
+                continue
             shutil.copy(archive, prefix / "core-packages" / archive.name)
         driver = prefix / "hirsel"
         if kind == "starter":
@@ -65,6 +67,17 @@ def build(backend, kind, output, base, packages):
         for name in ("main.hirsel", "hirsel.hcfg"):
             shutil.copyfile(fixture / name, package / name)
         subprocess.run([driver, "lock", package], check=True, cwd=work, env=env)
+        if kind in ("serial0", "serial1"):
+            # Each serial reference starts with a fresh object store, even
+            # relative to the lock command. Only the module leaves this action.
+            if kind == "serial1":
+                source = package / "main.hirsel"
+                source.write_text(source.read_text().replace("Ok(x)", "Ok(x + 1u64)", 1))
+            subprocess.run([driver, "build", package, "--locked", "--backend", backend,
+                            "--emit", "module", "--entry", "local/mixed@1/main/main",
+                            "--code-store", work / "release", "-o", output / "place.mod"],
+                           check=True, cwd=work, env=dict(env, XDG_CACHE_HOME=str(work / "cold")))
+            return
         if kind == "exe":
             subprocess.run([driver, "build", package, "--backend", backend, "--locked", "--grant",
                             "Clock", "--grant", "Random", "--entry", "local/mixed@1/main/main",

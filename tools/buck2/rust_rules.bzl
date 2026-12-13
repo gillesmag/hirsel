@@ -14,7 +14,7 @@ CARGO_TARGET_TMPDIR and CARGO_BIN_EXE_<name>.
 
 load("@root//tools/toolchain-dist:product.bzl", "BUCK_HOST")
 load(":platforms.bzl", "CLIPPY_REQUEST", "PROBE_CPUS", "budget_constraint", "compile_request", "doctest_properties", "dist_compile_request", "floor_exec", "pool_budget_name", "test_budget_name", "test_executor", "test_request", "test_memory_limit")
-load(":test_requirements.bzl", "FILE_RING_TEST_CASES", "GATE_TEST_CASES", "HOST_TEST_BINARIES", "NAMESPACE_TEST_CASES", "NATIVE_EXEC_TEST_CASES", "OPENAT2_TEST_CASES", "OPERATOR_ROOT_TEST_CASES", "host_case_target", "PARALLEL_TEST_SHARDS", "PERF_TEST_CASES", "PLACE_INSTALL_CASES", "POOL_TEST_CASES", "USER_SCOPE_TEST_CASES")
+load(":test_requirements.bzl", "FILE_RING_TEST_CASES", "GATE_TEST_CASES", "HOST_TEST_BINARIES", "NAMESPACE_TEST_CASES", "NATIVE_EXEC_TEST_CASES", "OPENAT2_TEST_CASES", "OPERATOR_ROOT_TEST_CASES", "host_case_target", "PACK_CASE_FILES", "PACK_RECIPE_FILES", "PACK_SUITE", "PARALLEL_TEST_SHARDS", "PERF_TEST_CASES", "PLACE_INSTALL_CASES", "POOL_TEST_CASES", "USER_SCOPE_TEST_CASES")
 load(":exec_sizes.bzl", "COMPILE_CLASSES", "COMPILE_REQUESTS")
 load(":leaf_timeouts.bzl", "LEAF_TIMEOUTS_S", "LEAF_TIMEOUT_DEFAULT_S")
 load(":profile.bzl", "runtime_profile_flags", "workspace_profile_flags")
@@ -473,6 +473,8 @@ def hirsel_test(name, crate, crate_root, srcs, features, deps, manifest_dir, pac
     host_cases = OPENAT2_TEST_CASES.get(name, []) + perf_cases + namespace_cases + file_ring_cases + user_scope_cases
     pool_cases = POOL_TEST_CASES.get(name, [])
     install_cases = PLACE_INSTALL_CASES.get(name, {})
+    if name == PACK_SUITE:
+        common["files_env"] = {key: files_env[key] for key in PACK_RECIPE_FILES}
     if install_cases:
         common["files_env"] = {key: value for key, value in files_env.items() if key != "HIRSEL_PLACE_TEST_INSTALL"}
     selection_env = {"HIRSEL_TEST_HOST_CASES": " ".join(host_cases)} if host_cases else {}
@@ -500,6 +502,8 @@ def hirsel_test(name, crate, crate_root, srcs, features, deps, manifest_dir, pac
             **common
         )
     isolated_common = {key: value for key, value in common.items() if key != "args"}
+    if name == PACK_SUITE:
+        isolated_common["files_env"] = {}
     if sharded:
         _rust_test(
             name = name + "-inventory",
@@ -514,6 +518,8 @@ def hirsel_test(name, crate, crate_root, srcs, features, deps, manifest_dir, pac
         target = "{}-shard-{}".format(name, index + shard_count + 1)
         pool_targets.append(":" + target)
         case_files = common["files_env"]
+        if name == PACK_SUITE:
+            case_files = {key: files_env[key] for key in PACK_CASE_FILES[case]}
         if case in install_cases:
             case_files = dict(case_files, HIRSEL_PLACE_TEST_INSTALL = install_cases[case])
         _rust_test(

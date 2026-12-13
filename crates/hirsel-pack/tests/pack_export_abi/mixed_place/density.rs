@@ -90,8 +90,19 @@ fn cold_class_children_through_place_route() {
         .unwrap();
     let control = state.join("c.sock");
 
-    let launcher = LauncherGuard(
-        Command::new(input("HIRSEL_PLACE_TEST_INSTALL").join("hirsel"))
+    // A listener-less Bind needs the installed launcher and its supervisor.
+    // The test process below hosts the Place itself.
+    let install = tempfile::tempdir_in(std::env::var_os("XDG_CACHE_HOME").unwrap()).unwrap();
+    let prefix = install_toolchain(install.path());
+    let helpers = prefix.join("libexec/hirsel");
+    std::fs::create_dir_all(&helpers).unwrap();
+    std::fs::copy(
+        input("HIRSEL_TEST_SUPERVISOR").join("supervisor"),
+        helpers.join("supervisor"),
+    )
+    .unwrap();
+    let mut launcher = LauncherGuard(
+        Command::new(prefix.join("hirsel"))
             .args(["dev", "launcher", "--control"])
             .arg(&control)
             .arg("--state")
@@ -108,7 +119,20 @@ fn cold_class_children_through_place_route() {
     let mut stream = loop {
         match UnixStream::connect(&control) {
             Ok(stream) => break stream,
-            Err(_) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+            Err(_) if Instant::now() < deadline => {
+                if let Some(status) = launcher.0.try_wait().unwrap() {
+                    let mut diagnostic = String::new();
+                    launcher
+                        .0
+                        .stderr
+                        .take()
+                        .unwrap()
+                        .read_to_string(&mut diagnostic)
+                        .unwrap();
+                    panic!("launcher exited {status} before listening: {diagnostic}");
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
             Err(error) => panic!("launcher never opened control socket: {error}"),
         }
     };

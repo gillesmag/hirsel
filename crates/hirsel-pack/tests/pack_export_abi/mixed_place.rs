@@ -58,6 +58,10 @@ fn package_fixture(dir: &Path, prefix: &Path) -> PathBuf {
         .unwrap();
     }
 
+    lock_fixture(dir, prefix)
+}
+
+fn lock_fixture(dir: &Path, prefix: &Path) -> PathBuf {
     let fixture = dir.join("mixed");
     std::fs::create_dir(&fixture).unwrap();
     for (name, contents) in [
@@ -67,7 +71,7 @@ fn package_fixture(dir: &Path, prefix: &Path) -> PathBuf {
         std::fs::write(fixture.join(name), contents).unwrap();
     }
 
-    let driver = dir.join("toolchain/hirsel");
+    let driver = prefix.join("hirsel");
     let locked = Command::new(&driver)
         .arg("lock")
         .arg(&fixture)

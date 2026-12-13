@@ -124,20 +124,28 @@ impl Host {
         self.0.write_all(&frame).unwrap();
     }
 
-    /// The Place's next answer, past its write acknowledgements and wake reports.
+    /// The Place's next answer, past write, wake and mailbox reports.
     fn answer(&mut self) -> Reply {
         loop {
             let frame = self.frame();
             let mut r = Words(&frame);
             return match r.u32() {
                 9 | 14 => continue,
+                31 => {
+                    let (_wall_ms, _depth) = (r.u64(), r.u64());
+                    assert!(r.0.is_empty(), "trailing PlaceMailboxDepth bytes");
+                    continue;
+                }
                 17 => Reply::Staged(r.u64(), described(&r.bytes())),
                 11 => match r.u32() {
                     9 => Reply::InstallRefused(9, r.bytes()),
                     cause => Reply::InstallRefused(cause, Vec::new()),
                 },
                 2 => Reply::Refused(String::from_utf8(r.bytes()).unwrap()),
-                23 => Reply::Published,
+                22 => {
+                    assert!(r.0.is_empty(), "trailing PlacePublished bytes");
+                    Reply::Published
+                }
                 tag => Reply::Other(tag),
             };
         }

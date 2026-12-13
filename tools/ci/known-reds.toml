@@ -129,11 +129,11 @@
 "law:hirsel.ai/wasm_" = "Compiler"
 "shard:" = "Verification"
 
-[reds."//:hirsel-pack-test-pack_export_abi"]
-# mixed_place::recipe_edits::{installed,source}_recipe_leaf_edits: the edit-6 TextFixups
-# bound and Spans pow2 partition crossings (Item 2) are fixed; the label stays red on
-# the 50 ms p95 leaf-edit bound until block-digest Merkle and Pass-2 reuse land.
-ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
+[reds."//:hirsel-pack-test-pack_export_abi-shard-1"]
+# Only mixed_place::recipe_edits::{installed,source}_recipe_leaf_edits.
+# Both pass byte, block, object-read and emission checks, then exceed the
+# 50 ms checked-candidate-to-host-admission p95 on stable-shape edits.
+ticket = "designs-20261212/TESTSMASH-COVERAGE-KNOWN-REDS-20261212.md#selector-evidence-by-toml-line"
 owner = "Compiler"
 first_red = "f27d4d58"
 

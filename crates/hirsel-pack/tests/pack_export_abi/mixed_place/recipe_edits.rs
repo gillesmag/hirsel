@@ -1,4 +1,4 @@
-//! Compare eight public Serve builds with a dev compiler that retains its link.
+//! Compare nine public Serve builds with a dev compiler that retains its link.
 use super::*;
 use hirsel_core_driver::code_admission::{
     NativeSemantics, admit_local_installed, limits::local_admission_limits,
@@ -38,41 +38,21 @@ fn records(log: &str, tag: &str) -> Vec<Value> {
 
 fn run(sources: bool) {
     let _alone = alone();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir_in(std::env::var_os("XDG_CACHE_HOME").unwrap()).unwrap();
     let work = dir.path();
-    let prefix = install_toolchain(work);
-    let fixture = package_fixture(work, &prefix);
+    let arm = if sources { "SOURCE" } else { "INSTALLED" };
+    let install = input(&format!("HIRSEL_RECIPE_{arm}_PREPARE"));
+    let prefix = install.join("toolchain");
+    let fixture = lock_fixture(work, &prefix);
     let driver = prefix.join("hirsel");
-    let core = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../core")
-        .canonicalize()
-        .unwrap();
-    let prepare = Command::new(&driver)
-        .arg("prepare-libraries")
-        .arg(&prefix)
-        .arg("x86_64-unknown-linux-gnu")
-        .arg(if sources {
-            core.as_path()
-        } else {
-            Path::new("installed")
-        })
-        .args(["runner", "store"])
-        .env("XDG_CACHE_HOME", work.join("install-cache"))
-        .output()
-        .unwrap();
-    assert!(
-        prepare.status.success(),
-        "host library preparation {}: {}",
-        prepare.status,
-        String::from_utf8_lossy(&prepare.stderr)
-    );
     let prepared = hirsel_core_driver::native::recipe_build::parse_root(
-        std::str::from_utf8(&prepare.stdout).unwrap().trim(),
+        std::fs::read_to_string(install.join("prepared"))
+            .unwrap()
+            .trim(),
     )
     .unwrap();
     let installed = Installed::at(&prefix).unwrap().unwrap();
-    let original = std::fs::read_to_string(fixture.join("main.hirsel")).unwrap();
-    let args = |code: Option<&Path>, output: &Path| {
+    let args = |output: &Path| -> Vec<String> {
         let mut args = vec![
             "build".into(),
             fixture.to_str().unwrap().into(),
@@ -86,9 +66,6 @@ fn run(sources: bool) {
             "-o".into(),
             output.to_str().unwrap().into(),
         ];
-        if let Some(code) = code {
-            args.extend(["--code-store".into(), code.to_str().unwrap().into()]);
-        }
         if sources {
             let root = Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../core")
@@ -103,39 +80,15 @@ fn run(sources: bool) {
         }
         args
     };
-    // The programs: 0 is the fixture, 1 to 5 add their number to `compute`'s
-    // result, 6 routes it through a new generic function and 7 grows `compute` past
-    // its size class. Each has a clean build as its oracle.
+    // Each cold build runs against an empty cache. Buck groups three per
+    // action, independently of this process and its retained dev worker.
     let mut references = Vec::new();
     for edit in 0..PROGRAMS {
-        let text = match edit {
-            0 => original.clone(),
-            // The new function goes first, so every unchanged function after
-            // it moves: a retained unit must not keep its old sites.
-            6 => {
-                "fn specialize[T: send](take x: T) -> T { take x }\n\n".to_owned()
-                    + &original.replacen("Ok(x)", "Ok(specialize(x))", 1)
-            }
-            7 => original.replacen("Ok(x)", GROWN, 1),
-            n => original.replacen("Ok(x)", &format!("Ok(x + {n}u64)"), 1),
-        };
-        std::fs::write(fixture.join("main.hirsel"), &text).unwrap();
-        let oracle = tempfile::tempdir_in(work).unwrap();
-        let code = oracle.path().join("release");
-        let expected_path = work.join(format!("reference-{edit}.mod"));
-        let clean = Command::new(&driver)
-            .args(args(Some(&code), &expected_path))
-            .env("XDG_CACHE_HOME", oracle.path().join("cache"))
-            .env("HIRSEL_TRACE_REQUEST_PHASES", "1")
-            .output()
-            .unwrap();
-        let clean_log = String::from_utf8(clean.stderr).unwrap();
-        assert!(
-            clean.status.success(),
-            "clean build {}: {clean_log}",
-            clean.status
-        );
-        let clean_reads = reads(&clean_log);
+        let oracle = input(&format!("HIRSEL_RECIPE_{arm}_{}", edit / 3)).join(edit.to_string());
+        let text = std::fs::read_to_string(oracle.join("main.hirsel")).unwrap();
+        let code = oracle.join("release");
+        let expected_path = oracle.join("place.mod");
+        let clean_reads = reads(&std::fs::read_to_string(oracle.join("trace")).unwrap());
         // Read the independently published root from the oracle's code store.
         let roots: Vec<_> = std::fs::read_dir(code.join("recipes"))
             .unwrap()
@@ -159,26 +112,56 @@ fn run(sources: bool) {
         let recipe = release.serving_recipe().unwrap().unwrap();
         references.push((text, expected_path, clean_reads, recipe));
     }
-    let clean: Vec<Vec<u8>> = references
-        .iter()
-        .map(|(_, path, _, _)| std::fs::read(path).unwrap())
-        .collect();
     for at in 1..PATH.len() {
-        let (before, after) = (&clean[PATH[at - 1]], &clean[PATH[at]]);
-        let changed = changed_blocks(before, after);
+        let before = std::fs::read(&references[PATH[at - 1]].1).unwrap();
+        let after = std::fs::read(&references[PATH[at]].1).unwrap();
+        let changed = changed_blocks(&before, &after);
         eprintln!(
             "Place changed blocks sources={sources} edit={at} program {}->{} total={} {changed:?}",
             PATH[at - 1],
             PATH[at],
             changed.values().sum::<usize>(),
         );
-        // Every edit along `PATH` leaves every section's file offset and length in
-        // place (including edits 8 and 9, which cross a `Spans` partition capacity).
+        let before = Module::parse(&before).unwrap();
+        let after = Module::parse(&after).unwrap();
+        assert_eq!(before.header.text_align, after.header.text_align);
+        if !LEAF_EDITS.contains(&at) {
+            // Adding/removing overflow, specializing, and growing the body
+            // change the packed text cell set or class. Require evidence in
+            // the clean spans before comparing the full warm image below.
+            let sizes = |module: &Module<'_>| {
+                module
+                    .spans()
+                    .map(|(span, name)| (name.to_owned(), span.length))
+                    .collect::<BTreeMap<_, _>>()
+            };
+            assert!(
+                sizes(&before) != sizes(&after),
+                "edit {at} left every function unchanged"
+            );
+            if before.geometry().text != after.geometry().text {
+                eprintln!(
+                    "edit {at} packed text {} -> {}",
+                    before.geometry().text,
+                    after.geometry().text
+                );
+                continue;
+            }
+        }
         assert_eq!(
-            hirsel_mod::Module::parse(before).unwrap().geometry().file(),
-            hirsel_mod::Module::parse(after).unwrap().geometry().file(),
+            before.geometry().file(),
+            after.geometry().file(),
             "edit {at} moved a section"
         );
+        if LEAF_EDITS.contains(&at) {
+            assert!(
+                before
+                    .spans()
+                    .map(|(span, name)| (span.start, name))
+                    .eq(after.spans().map(|(span, name)| (span.start, name))),
+                "edit {at} moved a function"
+            );
+        }
         for (section, &count) in &changed {
             let bound = CHANGED_BOUND
                 .iter()
@@ -219,7 +202,7 @@ fn run(sources: bool) {
         std::fs::write(fixture.join("main.hirsel"), text).unwrap();
         let output = work.join("dev.mod");
         // The worker's `RequestKind::Build` with no resident image.
-        let request = (args(None, &output), serde_json::json!({ "Build": null }));
+        let request = (args(&output), serde_json::json!({ "Build": null }));
         let position = diagnostics.seek(SeekFrom::End(0)).unwrap();
         let start = hirsel_rt_kernel::tasks::clock::monotonic_ns();
         serde_json::to_writer(client.get_mut(), &request).unwrap();
@@ -304,7 +287,7 @@ fn run(sources: bool) {
             assert_eq!(
                 result,
                 Ok(match program {
-                    1..=5 => 7 + program as i64,
+                    1..=5 | 8 => 7 + program as i64,
                     // 7 * 3 + 7 / 7 + 7 % 5 + 7 * 7 + 7 / 3.
                     7 => 75,
                     _ => 7,
@@ -316,7 +299,7 @@ fn run(sources: bool) {
         // An edit pool retains one copy of each image it serves, so every later
         // open runs with the earlier images live.
         live.push(image);
-        if (1..=5).contains(&edit) {
+        if LEAF_EDITS.contains(&edit) {
             let phases = records(&trace, "hirsel-request-phases ").pop().unwrap();
             let accepted = phases["start_ns"].as_u64().unwrap();
             let mark = phases["events"]
@@ -376,10 +359,10 @@ fn run(sources: bool) {
     assert_eq!(
         hashes[..7]
             .iter()
-            .chain([&hashes[8]])
+            .chain([&hashes[8], &hashes[10]])
             .collect::<std::collections::BTreeSet<_>>()
             .len(),
-        8
+        PROGRAMS
     );
     // Program 1 reached from program 0 and from the grown program 7 is one image:
     // `compute`'s cell left its size class and came back to the slot it had.
@@ -418,32 +401,15 @@ fn run(sources: bool) {
 }
 
 /// The programs `run` builds clean, and the order its dev worker edits through them.
-const PROGRAMS: usize = 8;
-const PATH: [usize; 10] = [0, 1, 2, 3, 4, 5, 6, 0, 7, 1];
-/// `compute`'s body grown past the size class of every other program's.
-const GROWN: &str = "Ok(x * 3u64 + x / 7u64 + x % 5u64 + x * x + x / 3u64)";
-/// The most 64 KiB blocks of each section one of edits 1 to 9 of `PATH` changes
-/// between clean references (`changed_blocks`); a section not named changes none.
-/// Every one of these edits leaves the file layout as it was, so no block shifts
-/// and a block changes only where a record in it does. Derived from what each edit
-/// touches: `compute`'s member adds, drops or resizes at most three text cells (its
-/// body, its overflow path, edit 6's `specialize`), and none of these straddles a
-/// block. A cell that enters a class table shifts the rest of its run by one slot
-/// (short at load 1/2; here one cell), and a moved cell's direct rel32 callers are
-/// rewritten in place: this fixture's displaced cell has callers in five other
-/// blocks. That caller term belongs to the fixture, not to placement; a cell with
-/// callers in every block would change every block. So text: 3 + 5. Text fixups
-/// are partitioned by text block: moving `compute` across text size classes (edits
-/// 8 and 9) touches its old and new text blocks (2 partitions), and changing its
-/// site-word constant between 8 B and 16 B shifts a two-cell Robin Hood run in the
-/// 16-byte data class whose `Rel32Data` readers live in two other text blocks:
-/// 2 + 2 = 4. A span or name record changes for each cell that moved or resized, in
-/// its block's primary slot (even when crossing a power of two within primary cap),
-/// and a changed name length shifts the rest of that partition across at most one
-/// more file block: spans 3, names 3 + 1. Data: the edited member's literal and
-/// descriptor cells, the entry and binding words that name `compute`'s identity,
-/// and the revision words, in six blocks. Sites are one table in source order and
-/// the edited file's rows lie in one run: two blocks.
+const PROGRAMS: usize = 9;
+const PATH: [usize; 11] = [0, 1, 2, 3, 4, 5, 6, 0, 7, 1, 8];
+// Program 0 is the identity. Programs 1..=5 and 8 change the literal in
+// the same checked addition, 6 adds a generic function and 7 grows the body.
+// Keep five distinct leaf measurements, including a fresh edit after regrowth.
+const LEAF_EDITS: [usize; 5] = [2, 3, 4, 5, 10];
+
+/// Maximum changed 64 KiB blocks by section when the text shape is stable.
+/// Every unlisted section must be unchanged.
 const CHANGED_BOUND: [(&str, usize); 6] = [
     ("Text", 8),
     ("TextFixups", 4),
@@ -522,7 +488,7 @@ fn source_recipe_leaf_edits() {
 #[test]
 fn stored_place_objects_are_fresh_emissions() {
     let _alone = alone();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir_in(std::env::var_os("XDG_CACHE_HOME").unwrap()).unwrap();
     let work = dir.path();
     let fixture = fixture(work);
     let original = std::fs::read_to_string(fixture.join("main.hirsel")).unwrap();
@@ -534,9 +500,9 @@ fn stored_place_objects_are_fresh_emissions() {
         std::fs::write(fixture.join("main.hirsel"), text).unwrap();
     };
     let shared = work.join("shared");
-    // A build on `backend` into `cache` on `jobs` threads (every CPU for
-    // None): its image, and how many units it compiled.
-    let build = |cache: &Path, backend: &str, jobs: Option<&str>| {
+    // All parallel builds share one cache. The serial references are
+    // independent single-threaded builds, each with a fresh store.
+    let build = |backend: &str| {
         let output = work.join("place.mod");
         let mut command = Command::new(work.join("toolchain/hirsel"));
         command
@@ -544,15 +510,12 @@ fn stored_place_objects_are_fresh_emissions() {
             .arg(&fixture)
             .args(["--locked", "--backend", backend, "--emit", "module"])
             .args(["--entry", "local/mixed@1/main/main", "--code-store"])
-            .arg(cache.join("release"))
+            .arg(shared.join("release"))
             .arg("-o")
             .arg(&output)
-            .env("XDG_CACHE_HOME", cache.join("cache"))
+            .env("XDG_CACHE_HOME", shared.join("cache"))
             .env("HIRSEL_TRACE_REQUEST_PHASES", "1")
             .env_remove("HIRSEL_JOBS");
-        if let Some(jobs) = jobs {
-            command.env("HIRSEL_JOBS", jobs);
-        }
         let built = command.output().unwrap();
         let log = String::from_utf8(built.stderr).unwrap();
         assert!(built.status.success(), "{backend} build: {log}");
@@ -561,29 +524,17 @@ fn stored_place_objects_are_fresh_emissions() {
             .find_map(|r| r["native"]["objects_compiled"].as_u64());
         (std::fs::read(output).unwrap(), compiled)
     };
-    let serial = |backend: &str| {
-        let cache = tempfile::tempdir_in(work).unwrap();
-        build(cache.path(), backend, Some("1")).0
-    };
+    let serial = |name| std::fs::read(input(name).join("place.mod")).unwrap();
     edit(0);
-    let zero = serial("cranelift");
-    assert!(
-        build(&shared, "cranelift", None).0 == zero,
-        "parallel edit 0"
-    );
+    let zero = serial("HIRSEL_SERIAL_CRANELIFT_0");
+    assert!(build("cranelift").0 == zero, "parallel edit 0");
     edit(1);
-    let one = serial("cranelift");
-    assert!(
-        build(&shared, "cranelift", None).0 == one,
-        "edit 1 over edit 0's objects"
-    );
+    let one = serial("HIRSEL_SERIAL_CRANELIFT_1");
+    assert!(build("cranelift").0 == one, "edit 1 over edit 0's objects");
     edit(0);
-    let (again, compiled) = build(&shared, "cranelift", None);
+    let (again, compiled) = build("cranelift");
     assert!(again == zero, "edit 0 from the store");
     assert_eq!(compiled, Some(0), "edit 0 again compiled units");
-    let llvm = serial("llvm");
-    assert!(
-        build(&shared, "llvm", None).0 == llvm,
-        "llvm over the cranelift objects"
-    );
+    let llvm = serial("HIRSEL_SERIAL_LLVM_0");
+    assert!(build("llvm").0 == llvm, "llvm over the cranelift objects");
 }

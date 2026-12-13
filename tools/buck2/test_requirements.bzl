@@ -94,8 +94,50 @@ PLACE_INSTALL_CASES = {
     } | {case: "//:driver-image-install" for case in DRIVER_IMAGE_CASES},
 }
 
+# Both library selections exercise the same recipe-edit latency gate on
+# shard 1. Give the other cases exact owners without the cold Serve builds.
+PACK_SUITE = "hirsel-pack-test-pack_export_abi"
+PACK_RECIPE_FILES = ["HIRSEL_MIXED_CRANELIFT_CALLERS"] + [
+    "HIRSEL_RECIPE_{}_{}".format(arm, part)
+    for arm in ["INSTALLED", "SOURCE"]
+    for part in ["PREPARE", "0", "1", "2"]
+]
+_BUILD = ["HIRSEL_PACK_TEST_TOOLCHAIN", "HIRSEL_PLACE_TEST_PACKAGES"]
+_PLACE = ["HIRSEL_MIXED_CRANELIFT_PLACE", "HIRSEL_PREPARED_INSTALL"]
+PACK_CASE_FILES = {
+    "loader_client::bounded_call_faults_preserve_committed_memory": ["HIRSEL_COMPILER_WORKER"],
+    "loader_client::loader_resolution_requires_the_package_grant": ["HIRSEL_COMPILER_WORKER"],
+    "mixed_place::recipe_edits::stored_place_objects_are_fresh_emissions": _BUILD + [
+        "HIRSEL_SERIAL_CRANELIFT_0", "HIRSEL_SERIAL_CRANELIFT_1", "HIRSEL_SERIAL_LLVM_0",
+    ],
+    "mixed_place::density::cold_class_children_through_place_route": _PLACE + ["HIRSEL_PACK_TEST_TOOLCHAIN", "HIRSEL_TEST_SUPERVISOR"],
+    "mixed_place::density::dormant_dispatch_places": _BUILD,
+    "mixed_place::density::dormant_handoff_places": _BUILD,
+    "mixed_place::live_directory::prestage_reuses_only_live_routes_at_the_same_allowance": _PLACE,
+    "mixed_place::mixed_place_registration_uses_its_activation_budget": ["HIRSEL_PREPARED_INSTALL"] + [
+        "HIRSEL_MIXED_{}_{}".format(backend, kind)
+        for backend in ["CRANELIFT", "LLVM"]
+        for kind in ["PLACE", "CALLERS", "STARTER", "EXE"]
+    ],
+    "mixed_place::packed_starter_switches_its_resident_generation": ["HIRSEL_MIXED_CRANELIFT_STARTER", "HIRSEL_PREPARED_INSTALL"],
+    "mixed_place::own_process_place_refuses_a_factory_of_another_registration": _BUILD,
+    "mixed_place::closed_generic_registration_keys": _BUILD,
+    "loader_client::rejected_edit_keeps_the_live_generation": ["HIRSEL_PACK_TEST_TOOLCHAIN", "HIRSEL_COMPILER_WORKER"],
+    "evaluator_calls_a_bound_entry": [],
+    "law_1_overlapping_views_and_direct_result_place_on_both_backends": [],
+    "llvm_float_packets_return_scalar_words_from_packed_exports": [],
+    "mixed_place::sibling_liveness::a_computing_execution_leaves_its_pool_siblings_served": [],
+    "parity_law::law_2_by_value_mutation_partial_result_finalizer_and_bound_parity_on_both_backends": [],
+    "recursive_box_clone_and_drop_in_loaded_module": [],
+    "returned_code_owns_the_callback_after_factory_retirement": [],
+    "slot_laws::closed_numeric_adapter_checks_width_before_invocation": [],
+    "slot_laws::law_3_same_carrier_wrong_signature_and_waits_mismatch_leave_slab_unchanged_on_both_backends": [],
+    "slot_laws::law_4_slot_activate_dispatch_and_pinning_on_both_backends": [],
+}
+
 # Give these laws their own action on the pool.
 POOL_TEST_CASES = {
+    PACK_SUITE: list(PACK_CASE_FILES.keys()),
     "hirsel-cli-launcher-unittest": [
         "launcher::pack_host::open_place_law::packed_open_place_serves_with_llvm_partitioned_module",
         "launcher::pack_host::open_place_law::packed_open_place_serves_with_store_authority_only",
