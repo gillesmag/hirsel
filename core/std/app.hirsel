@@ -397,7 +397,7 @@ pub fn limits(p: PlaceRef, memory_bytes: u64) -> Decl {
     one(take row)
 }
 
-pub fn grants(p: PlaceRef, allow: List[String]) -> Decl {
+fn encode_grants(allow: List[String]) -> String {
     let mut encoded = ""
     let count = list.len(allow)
     for i in 0 .. count {
@@ -406,13 +406,37 @@ pub fn grants(p: PlaceRef, allow: List[String]) -> Decl {
         }
         string.push(mut encoded, allow[i])
     }
-    let mut row = fact(Grants, p.key, p.package, "", encoded)
-    row.amount = count
+    take encoded
+}
+
+pub fn grants(p: PlaceRef, allow: List[String]) -> Decl {
+    let mut row = fact(Grants, p.key, p.package, "", encode_grants(allow))
+    row.amount = list.len(allow)
+    one(take row)
+}
+
+pub fn program_grants(p: ProgramRef, allow: List[String]) -> Decl {
+    let mut row = fact(Grants, p.key, p.package, "", encode_grants(allow))
+    row.program = true
+    row.amount = list.len(allow)
     one(take row)
 }
 
 pub fn root_limit(p: PlaceRef, limit_bytes: u64) -> Decl {
     let mut row = fact(RootLimit, p.key, p.package, "", "")
+    row.amount = limit_bytes
+    one(take row)
+}
+
+pub fn program_root_limit(p: ProgramRef, limit_bytes: u64) -> Decl {
+    let mut row = fact(RootLimit, p.key, p.package, "", "")
+    row.program = true
+    row.amount = limit_bytes
+    one(take row)
+}
+
+pub fn template_root_limit(t: TemplateRef, limit_bytes: u64) -> Decl {
+    let mut row = fact(RootLimit, t.key, t.package, "", "template")
     row.amount = limit_bytes
     one(take row)
 }

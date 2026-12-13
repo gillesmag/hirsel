@@ -203,6 +203,13 @@ impl Evaluator {
                     continue;
                 }
             }
+            if r.kind == Kind::RootLimit && r.value == "template" {
+                hirsel_config_schema::launch::BUILD_ROOT
+                    .check(r.amount)
+                    .map_err(fail)?;
+                plan.root_limits.insert(r.key.clone(), r.amount);
+                continue;
+            }
             if !workspace_packages.contains(&r.package) {
                 return Err(fail("unknown member package".into()));
             }
