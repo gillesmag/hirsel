@@ -112,8 +112,10 @@ pub(super) fn obligations(
             if let Some(fail) = inst.fail(b) {
                 send(fail.index(), &now)?;
             } else if now.iter().any(|state| state & LIVE != 0) {
+                // A truncate cleans each cut element as a drop of `ty`, so the
+                // two fail exactly when that drop can.
                 let can_fail = match *inst {
-                    Inst::Drop { ty, .. } => {
+                    Inst::Drop { ty, .. } | Inst::SeqTruncate { ty, .. } => {
                         if let Some(&v) = fallible_drops.get(&ty) {
                             v
                         } else {

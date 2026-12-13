@@ -110,7 +110,9 @@ pub(super) fn returnable_calls_use_the_partition_type_numbers() {
 }
 
 /// A last-holder or erased-payload drop can unwind the activation. Its
-/// failure edge must refund bytes admitted for a live frame first.
+/// failure edge must refund bytes admitted for a live frame first. A truncate
+/// cleans each cut element as that drop, so it fails exactly when the drop can:
+/// a truncate of plain elements needs no failure edge.
 #[test]
 pub(super) fn frame_obligations_require_refund_edges_for_nested_drop_failures() {
     for (field, fallible) in [
@@ -124,36 +126,43 @@ pub(super) fn frame_obligations_require_refund_edges_for_nested_drop_failures() 
         ("shared t2", false),
         ("array 0 ownfn g2", false),
     ] {
-        let fixture = format!(
-            r#"core v1
+        // (parameter, its row, the cleanup of its place `a1`, and the release
+        // on the path that admits nothing)
+        for (mode, param, cleanup, release) in [
+            ("take", "t1", "drop a1 t1", "\n  drop a1 t1"),
+            ("mut", "t3", "seq_truncate a1, v4 t1", ""),
+        ] {
+            let fixture = format!(
+                r#"core v1
 type t0 = resource "Fallible" drop f1 {{ value: u64 }}
 type t1 = own "Holder" {{ inner: {field} }}
 type t2 = own "Plain" {{ value: u64 }}
-sig g0 = (&take t1) -> ()
+type t3 = own "Holders" {{ items: seq t1 }}
+sig g0 = (&{mode} {param}) -> ()
 sig g1 = (borrow mut(node t0)) -> ()
 sig g2 = (borrow view(token env)) -> ()
-inst n0 = p@0/m/drop_holder [] []
+inst n0 = p@0/m/clean_holder [] []
 inst n1 = core@1/frame_test/Fallible.drop [] []
 fn f0 = n0 g0 {{
   slot s0 = u64
   addr a0 = s0 : u64
-  addr a1 = v0 : t1
-b0(v0: ptr(place t1)):
+  addr a1 = v0 : {param}
+b0(v0: ptr(place {param})):
   live s0
   address a0
   address a1
   v1: u64 = const 8
+  v4: u64 = const 0
   v2: bool, v3: u64 = frame_admit a0 charge v1
   branch v2, b1, b3
 b1:
-  drop a1 t1 fail b2
+  {cleanup} fail b2
   frame_refund a0
   return
 b2:
   frame_refund a0
   propagate
-b3:
-  drop a1 t1
+b3:{release}
   return
 }}
 fn f1 = n1 g1 {{
@@ -161,23 +170,24 @@ b0(v0: ptr(node t0)):
   raise unwrap
 }}
 "#,
-        );
-        let explicit = parse(&fixture).unwrap();
-        wf::module(&explicit).unwrap_or_else(|error| panic!("{field}: {error}"));
-        let implicit = fixture
-            .replace("drop a1 t1 fail b2", "drop a1 t1")
-            .replace("b2:\n  frame_refund a0\n  propagate\n", "")
-            .replace("b3", "b2");
-        let implicit = parse(&implicit).unwrap();
-        let checked = wf::module(&implicit);
-        if fallible {
-            let error = checked.expect_err(field);
-            assert!(
-                error.contains("implicit failure loses a live frame obligation"),
-                "{field}: {error}"
             );
-        } else {
-            checked.unwrap_or_else(|error| panic!("{field}: {error}"));
+            let explicit = parse(&fixture).unwrap();
+            wf::module(&explicit).unwrap_or_else(|error| panic!("{cleanup} {field}: {error}"));
+            let implicit = fixture
+                .replace(" fail b2", "")
+                .replace("b2:\n  frame_refund a0\n  propagate\n", "")
+                .replace("b3", "b2");
+            let implicit = parse(&implicit).unwrap();
+            let checked = wf::module(&implicit);
+            if fallible {
+                let error = checked.expect_err(field);
+                assert!(
+                    error.contains("implicit failure loses a live frame obligation"),
+                    "{cleanup} {field}: {error}"
+                );
+            } else {
+                checked.unwrap_or_else(|error| panic!("{cleanup} {field}: {error}"));
+            }
         }
     }
 }
