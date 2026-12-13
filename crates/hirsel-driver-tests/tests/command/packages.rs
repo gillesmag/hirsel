@@ -91,7 +91,7 @@ fn package_known_roots() {
         let version = if dir == "jx" { "1.0.0" } else { "1.0.1" };
         assert_eq!(stdout, format!("fixture.test/json@1 {version} {root}\n"));
         let content = std::fs::read(law.path(&package_entry("packages", root))).unwrap();
-        assert_eq!(content.len(), 105);
+        assert_eq!(content.len(), 106);
     }
     law.library("lx", "local/json", "1.0.0", PACKAGE_X_SOURCE, "");
     PackageLaw::refuse(
@@ -124,7 +124,7 @@ fn package_l60_pack_refuses_a_minimum_below_its_closure() {
     let law = PackageLaw::new();
     law.write(
         "dep/hirsel.hcfg",
-        "pkg_v1.Package(name: \"fixture.test/dep\", version: \"1.0.0\", min_hirsel: \"0.5.0\", charge: ChargeV1, sources: [(\"dep.hirsel\", \"dep\")], dependencies: [])\n",
+        "pkg_v1.Package(name: \"fixture.test/dep\", version: \"1.0.0\", min_hirsel: \"0.6.0\", charge: ChargeV1, sources: [(\"dep.hirsel\", \"dep\")], dependencies: [])\n",
     );
     law.write("dep/dep.hirsel", "pub fn one() -> u64 { 1u64 }\n");
     law.write(
@@ -145,9 +145,9 @@ fn package_l60_pack_refuses_a_minimum_below_its_closure() {
     PackageLaw::refuse(
         law.run(&["pack", "lib", "-o", "lib.hpkg"]),
         concat!(
-            "lib/hirsel.hcfg: min_hirsel: fixture.test/lib@1 declares 0.4.4, but fixture.test/dep@1 1.0.0 requires Hirsel 0.5.0\n",
+            "lib/hirsel.hcfg: min_hirsel: fixture.test/lib@1 declares 0.4.4, but fixture.test/dep@1 1.0.0 requires Hirsel 0.6.0\n",
             "  fixture.test/lib@1 -> fixture.test/dep@1\n",
-            "  set min_hirsel: \"0.5.0\" in lib/hirsel.hcfg, or select a release of fixture.test/dep@1 that fits",
+            "  set min_hirsel: \"0.6.0\" in lib/hirsel.hcfg, or select a release of fixture.test/dep@1 that fits",
         ),
     );
     assert!(!law.path("lib.hpkg").exists());
@@ -450,8 +450,8 @@ fn package_bad_compressed_entry() {
         ),
         (dictionary, "needs a dictionary"),
         (bad_checksum, "checksum mismatch"),
-        (wrong_size, "inflates to 105 bytes, not 106"),
-        (too_much, "inflates to 105 bytes, not 104"),
+        (wrong_size, "inflates to 106 bytes, not 107"),
+        (too_much, "inflates to 106 bytes, not 105"),
     ] {
         law.write(
             "app/json.hpkg",

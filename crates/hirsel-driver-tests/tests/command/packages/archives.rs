@@ -35,7 +35,7 @@ fn package_l6_archive_closure_and_atomic_refusal() {
         format!("fixture.test/wrap@1 1.0.0 {PACKAGE_W}\nfixture.test/json@1 1.0.0 {PACKAGE_X}\n")
     );
     let w = law.encoded(PACKAGE_W);
-    assert_eq!(w.len(), 158);
+    assert_eq!(w.len(), 159);
     let x = law.encoded(PACKAGE_X);
     let y = law.encoded(PACKAGE_Y);
     let correct = std::fs::read(law.path("app/vendor/wrap.hpkg")).unwrap();
