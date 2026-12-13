@@ -67,7 +67,7 @@ pub(super) fn region_payload(
     let mut payload = None;
     for (case, row) in cases.iter().enumerate() {
         for (field, entry) in row.fields.iter().enumerate() {
-            if !scalar_storage(m, &entry.ty, 0, scratch)? {
+            if !region_free(m, &entry.ty, 0, scratch)? {
                 if payload.is_some() {
                     return Ok(None);
                 }
@@ -78,7 +78,10 @@ pub(super) fn region_payload(
     Ok(payload)
 }
 
-fn scalar_storage(
+/// Whether a field's storage can never reach region data. Region data is only
+/// region-kind values (MEM-2); an owned block (`Box`, `Seq`, `Columns`, `Map`)
+/// is never region storage, so it reaches a region only through its elements.
+fn region_free(
     m: &Module,
     field: &hirsel_core_layout::FieldTy,
     depth: usize,
@@ -89,34 +92,41 @@ fn scalar_storage(
     if depth > DEEP {
         return Ok(false);
     }
-    let fields_are_scalar = |fields: &[Field]| {
+    let fields_are_free = |fields: &[Field]| {
         for field in fields {
-            if !scalar_storage(m, &field.ty, depth + 1, scratch)? {
+            if !region_free(m, &field.ty, depth + 1, scratch)? {
                 return Ok(false);
             }
         }
         Ok(true)
     };
-    match field {
-        FieldTy::Scalar(_) | FieldTy::Vector(_) => Ok(true),
-        FieldTy::Array(elem, _) => scalar_storage(m, elem, depth + 1, scratch),
-        FieldTy::Inline(t) => {
-            let row = &m.types[t.index()];
-            if !matches!(row.repr, Repr::Own | Repr::Scoped) {
-                return Ok(false);
-            }
-            match &row.body {
-                RowBody::Record(fields) => fields_are_scalar(fields),
-                RowBody::Variant(cases) => {
-                    for case in cases {
-                        if !fields_are_scalar(&case.fields)? {
-                            return Ok(false);
-                        }
+    let row_is_free = |t: &hirsel_core_layout::TypeRef| {
+        let row = &m.types[t.index()];
+        if !matches!(row.repr, Repr::Own | Repr::Scoped) {
+            return Ok(false);
+        }
+        match &row.body {
+            RowBody::Record(fields) => fields_are_free(fields),
+            RowBody::Variant(cases) => {
+                for case in cases {
+                    if !fields_are_free(&case.fields)? {
+                        return Ok(false);
                     }
-                    Ok(true)
                 }
+                Ok(true)
             }
         }
+    };
+    match field {
+        FieldTy::Scalar(_) | FieldTy::Vector(_) => Ok(true),
+        FieldTy::Array(elem, _) | FieldTy::Seq(elem) | FieldTy::Columns(elem) => {
+            region_free(m, elem, depth + 1, scratch)
+        }
+        FieldTy::Map(key, value) => {
+            Ok(region_free(m, key, depth + 1, scratch)?
+                && region_free(m, value, depth + 1, scratch)?)
+        }
+        FieldTy::Inline(t) | FieldTy::Box(t) => row_is_free(t),
         _ => Ok(false),
     }
 }

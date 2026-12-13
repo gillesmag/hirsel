@@ -245,14 +245,22 @@ fn f1 = n1 g1 extern
     assert_eq!(refusal("cleared_case_region", &source(0)), Ok(()));
 }
 
+/// An error payload reaches the callee's region only through region data
+/// (MEM-2): scalars, and owned blocks of them such as a `String` label, never
+/// do, so propagating that error after the region closes is accepted. A
+/// payload whose owned block holds a region locator still keeps the region.
 #[test]
-pub(in crate::tests) fn copying_a_scalar_result_payload_does_not_keep_its_siblings_region() {
-    let source = |case, payload| {
+pub(in crate::tests) fn copying_a_region_free_result_payload_does_not_keep_its_siblings_region() {
+    const SCALAR: &str = r#"own "Error" | Overflow { } | Syntax { index: u64 }"#;
+    const LABEL: &str = r#"own "Error" { status: u8, label: seq u8 }"#;
+    const TOKENS: &str = r#"own "Error" { tokens: seq t3 }"#;
+    let source = |error: &str, case, payload| {
         format!(
             r#"core v1
 type t0 = scoped "View" {{ data: view seq u8 }}
-type t1 = own "Error" | Overflow {{ }} | Syntax {{ index: u64 }}
+type t1 = {error}
 type t2 = scoped "Result" | Ok {{ value: t0 }} | Error {{ error: t1 }}
+type t3 = own "Token" {{ text: locator text }}
 pointee p0 = token region
 sig g0 = () -> () dest {payload}
 sig g1 = (borrow view p0) -> () dest t2 keep (result from region 0)
@@ -275,7 +283,7 @@ b0(v0: ptr(place {payload})):
 b1:
   address a0
   address a2
-  copy a0, a2, whole
+  copy a0, a2, whole move
   region_close v1
   return
 b2:
@@ -286,9 +294,20 @@ fn f1 = n1 g1 extern
 "#
         )
     };
-    assert_eq!(refusal("return_scalar_error", &source(1, "t1")), Ok(()));
     assert_eq!(
-        refusal("return_closed_region", &source(0, "t0")),
+        refusal("return_scalar_error", &source(SCALAR, 1, "t1")),
+        Ok(())
+    );
+    assert_eq!(
+        refusal("return_labelled_error", &source(LABEL, 1, "t1")),
+        Ok(())
+    );
+    assert_eq!(
+        refusal("return_token_error", &source(TOKENS, 1, "t1")),
+        Err((RefusalKind::StaleBorrow, Some(1)))
+    );
+    assert_eq!(
+        refusal("return_closed_region", &source(SCALAR, 0, "t0")),
         Err((RefusalKind::StaleBorrow, Some(1)))
     );
 }

@@ -353,8 +353,8 @@ pub(super) const TESTS: &[(&str, &str, fn())] = &[
     ),
     (
         "own_stale/region",
-        "copying_a_scalar_result_payload_does_not_keep_its_siblings_region",
-        own_stale::region::copying_a_scalar_result_payload_does_not_keep_its_siblings_region,
+        "copying_a_region_free_result_payload_does_not_keep_its_siblings_region",
+        own_stale::region::copying_a_region_free_result_payload_does_not_keep_its_siblings_region,
     ),
     (
         "own_stale/region",
