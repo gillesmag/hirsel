@@ -29,6 +29,12 @@ pub(crate) fn without_new_privs(_command: &mut Command) -> bool {
     false
 }
 
+/// Darwin has no seccomp filters.
+#[cfg(test)]
+pub(crate) fn seccomp_filters(_pid: u32) -> Option<u32> {
+    None
+}
+
 fn limit(resource: libc::c_int, soft: u64, hard: u64) -> io::Result<()> {
     let limit = libc::rlimit {
         rlim_cur: soft,
@@ -76,6 +82,14 @@ impl Confinement {
     }
 }
 
+/// A guest evaluate worker keeps the PACK-3 rlimits, so evaluation stays
+/// available on a host without an OS aggregate memory cap.
+pub(crate) const CONFINES_GUEST: bool = false;
 pub(crate) fn seal_worker() -> std::io::Result<()> {
     Err(std::io::Error::other("compiler confinement unavailable"))
+}
+
+/// The guest evaluate worker has no confinement to seal.
+pub(crate) fn seal_guest() -> std::io::Result<()> {
+    Ok(())
 }

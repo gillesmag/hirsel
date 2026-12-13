@@ -1,5 +1,7 @@
 //! Bounded stdin, stdout and stderr for confined Compiler capability workers.
-use crate::grant::module::{EVALUATE_WORKER, GUEST_CACHE, GUEST_IMAGE_LIMIT, GUEST_STAGING};
+use crate::grant::module::{
+    EVALUATE_WORKER, GUEST_CACHE, GUEST_IMAGE_LIMIT, GUEST_STAGING, WORKER as MODULE_WORKER,
+};
 use crate::{Caps, Job, Limit, MEMORY_STATUS, Refusal, Service, host, supervise, unavailable};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
@@ -30,8 +32,8 @@ pub(crate) fn run(
     )
 }
 
-/// Use the existing PACK-3 module process caps. Registry admission has a
-/// distinct confinement contract for a shared registry service.
+/// Use the existing PACK-3 module process caps. Registry admission and, where
+/// the host can confine it, guest evaluation run under OS confinement.
 pub(crate) fn run_module(
     service: &Service,
     input_bytes: u64,
@@ -107,7 +109,7 @@ fn run_with(
         memory_bytes: caps.memory_bytes,
         file_bytes: caps.output_bytes.saturating_add(1),
     };
-    let confinement = confine_registry
+    let confinement = (confine_registry || guest && host::CONFINES_GUEST)
         .then(|| host::Confinement::prepare(&spec))
         .transpose()
         .map_err(unavailable)?;
@@ -144,14 +146,17 @@ fn run_with(
             );
     }
     if images {
-        use crate::check_library::wire::{IMAGES_ENV, STAGING_ENV, STORE_ENV, TOOLCHAIN_ENV};
-        command.env(STORE_ENV, job.0.join("store"));
+        use crate::check_library::wire::{IMAGES_ENV, STAGING_ENV};
         match &staging {
             Some(staging) => command
                 .env(IMAGES_ENV, &staging.accepted)
                 .env(STAGING_ENV, &staging.staged),
             None => command.env(STAGING_ENV, job.0.join("images")),
         };
+    }
+    if images || guest || arg == MODULE_WORKER {
+        use crate::check_library::wire::{STORE_ENV, TOOLCHAIN_ENV};
+        command.env(STORE_ENV, job.0.join("store"));
         let worker = std::fs::canonicalize(&service.worker).map_err(unavailable)?;
         if let Some(root) = host::installed_toolchain_root(&worker).map_err(unavailable)? {
             command.env(TOOLCHAIN_ENV, root);

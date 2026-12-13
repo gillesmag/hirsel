@@ -1,4 +1,5 @@
 use bytes::Bytes;
+use hirsel_compiler::check_library::wire::STORE_ENV;
 use hirsel_compiler::grant::module::{
     Diagnostic, Fix, GUEST_CACHE, GUEST_IMAGE_LIMIT, GUEST_STAGING, METRICS, OUTPUT_STATUS, Span,
     Submission,
@@ -22,6 +23,15 @@ enum Failure {
     Service(String),
     Input,
     Output,
+}
+
+/// A worker input the supervisor named and the worker cannot use.
+fn input_failure(error: io::Error) -> Failure {
+    if error.kind() == io::ErrorKind::Unsupported {
+        Failure::Unsupported(error.to_string())
+    } else {
+        Failure::Service(error.to_string())
+    }
 }
 
 impl From<io::Error> for Failure {
@@ -281,11 +291,14 @@ fn prepare(
         entries,
         docs: None,
     };
-    let app = hirsel_pkg::package_dir::PackageDir::from_archive(
-        &archive,
-        hirsel_core_driver::installation::installed_packages,
-    )?;
-    let mut request = CheckRequest::from_app(app, None, &std::env::current_dir()?.join("store"))?;
+    let store = super::check_library::worker_dir(STORE_ENV).map_err(input_failure)?;
+    let installed = super::check_library::installation().map_err(input_failure)?;
+    let app = hirsel_pkg::package_dir::PackageDir::from_archive(&archive, || {
+        Ok(installed
+            .as_ref()
+            .map(|installed| hirsel_pkg::installed::InstalledPackages(installed.cache())))
+    })?;
+    let mut request = CheckRequest::from_app(app, None, &store)?;
     request.entry = None;
     meter.finish("module/archive");
     let adapter = DefPath::from_full(&format!(
@@ -499,6 +512,10 @@ fn serve(compiler: hirsel_core_ids::CompilerIdentity, evaluating: bool) -> i32 {
     let mut diagnostic_limit = 0usize;
     let mut meter = Meter::new(false);
     let mut run = || -> Result<(), Failure> {
+        if evaluating {
+            hirsel_compiler::grant::module::seal_evaluate_worker()
+                .map_err(|error| Failure::Service(format!("seal evaluate worker: {error}")))?;
+        }
         let mut framed = io::stdin().lock();
         let mut length = [0; 8];
         framed.read_exact(&mut length)?;

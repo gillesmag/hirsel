@@ -23,19 +23,24 @@ pub(crate) struct ConfinementSpec<'a> {
     pub(crate) file_bytes: u64,
 }
 
-/// The installed toolchain prefix that holds `worker`, when it is one.
+/// The installed toolchain prefix that holds `worker`, when it is one: the
+/// worker's directory, the prefix of its `bin`, or the prefix of its
+/// `libexec/hirsel`, as an installed compiler finds its own registration.
 pub(crate) fn installed_toolchain_root(worker: &Path) -> std::io::Result<Option<PathBuf>> {
     let Some(parent) = worker.parent() else {
         return Ok(None);
     };
-    if registered(parent)? {
-        return Ok(Some(parent.to_path_buf()));
-    }
-    if parent.file_name().is_some_and(|n| n == "bin")
-        && let Some(prefix) = parent.parent()
-        && registered(prefix)?
-    {
-        return Ok(Some(prefix.to_path_buf()));
+    let bin = parent
+        .parent()
+        .filter(|_| parent.file_name().is_some_and(|n| n == "bin"));
+    let libexec = parent
+        .ancestors()
+        .nth(2)
+        .filter(|_| parent.ends_with(hirsel_config_schema::install_layout::LIBEXEC));
+    for root in std::iter::once(parent).chain(bin).chain(libexec) {
+        if registered(root)? {
+            return Ok(Some(root.to_path_buf()));
+        }
     }
     Ok(None)
 }

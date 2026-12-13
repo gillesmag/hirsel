@@ -222,6 +222,9 @@ fn guest_compiles_against_the_pinned_export() {
     use std::fmt::Write as _;
     use std::path::Path;
     use std::process::Command;
+    if guest_evaluation_unconfined() {
+        return;
+    }
     let scratch = tempfile::tempdir().unwrap();
     let input = |name| {
         Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -308,6 +311,9 @@ fn file_limit_guest_cache_preserves_worker_output_cap() {
     use std::io::Write as _;
     use std::process::Command;
     use std::sync::atomic::AtomicBool;
+    if guest_evaluation_unconfined() {
+        return;
+    }
 
     let dir = tempfile::tempdir().unwrap();
     let worker_path = real_worker_path();
@@ -358,7 +364,8 @@ fn file_limit_guest_cache_preserves_worker_output_cap() {
         ..caps()
     };
     let scratch = dir.path().join("scratch");
-    let compiler = Service::new(worker_path, scratch.clone(), bounds, 1, 0, u64::MAX);
+    let compiler = Service::new(worker_path, scratch.clone(), bounds, 1, 0, u64::MAX)
+        .with_images(dir.path().join("images"), u64::MAX);
     let reply = worker::run_module(
         &compiler,
         bounds.input_bytes,
@@ -405,11 +412,17 @@ fn file_limit_guest_cache_preserves_worker_output_cap() {
     let (tag, steps) = reply.bytes.split_first().unwrap();
     assert_eq!(*tag, 0);
     assert!(u64::from_le_bytes(steps.try_into().unwrap()) > 0);
+    // The confined worker staged the guest's checked image and the host kept it.
+    let kept = std::fs::read_dir(scratch.join("checked-guests/images"))
+        .unwrap()
+        .count();
+    assert_eq!(kept, 1);
+    std::fs::remove_dir_all(scratch.join("checked-guests")).unwrap();
     assert_scratch_empty(&scratch);
 
     let oversized = service(
         dir.path(),
-        "exec /usr/bin/head -c 1000000 /dev/zero > artifact",
+        "exec /usr/bin/printf '%1000000s' '' > artifact",
         bounds,
         1,
         0,
@@ -428,4 +441,159 @@ fn file_limit_guest_cache_preserves_worker_output_cap() {
         Some(Refusal::Limit(Limit::Output))
     );
     assert_scratch_empty(&scratch);
+}
+
+/// Whether this host runs guest evaluation without OS confinement, which only a
+/// host that cannot confine may do: a delegated-cgroup run must confine it.
+fn guest_evaluation_unconfined() -> bool {
+    if !super::host::CONFINES_GUEST {
+        return false;
+    }
+    let Some(reason) = super::host::missing_confinement() else {
+        return false;
+    };
+    assert!(
+        std::env::var_os("HIRSEL_TEST_DELEGATED_CGROUP").is_none(),
+        "{reason}"
+    );
+    true
+}
+
+/// A guest evaluate worker reads, writes and connects nothing outside the
+/// inputs its supervisor names, and refuses rather than run unconfined.
+#[test]
+fn guest_evaluate_worker_is_confined_to_its_inputs() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::atomic::AtomicBool;
+
+    if !super::host::CONFINES_GUEST {
+        return;
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let secret = dir.path().join("secret");
+    std::fs::write(&secret, b"host secret").unwrap();
+    let outside = [
+        dir.path().join("escaped"),
+        std::env::current_dir().unwrap().join("escaped-guest-write"),
+    ];
+    let bin = dir.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let worker = bin.join("worker");
+    let script = format!(
+        "#!/usr/bin/python3 -S
+import errno, os, socket, sys
+def denied(action, *codes):
+    try:
+        action()
+    except OSError as e:
+        return e.errno in codes
+    return False
+if not denied(lambda: open({secret:?}, 'rb').read(1), errno.EACCES):
+    sys.stderr.write('read outside its inputs\\n'); sys.exit(1)
+for path in {outside:?}:
+    if not denied(lambda: open(path, 'wb').write(b'x'), errno.EACCES):
+        sys.stderr.write(f'wrote {{path}}\\n'); sys.exit(1)
+for family in (socket.AF_INET, socket.AF_INET6, socket.AF_UNIX):
+    if not denied(lambda: socket.socket(family, socket.SOCK_STREAM).close(), errno.EPERM):
+        sys.stderr.write(f'opened socket {{family}}\\n'); sys.exit(1)
+open('own-scratch', 'wb').write(b'x')
+sys.stderr.write('confined\\n')",
+        secret = secret.display().to_string(),
+        outside = outside
+            .iter()
+            .map(|path| path.display().to_string())
+            .collect::<Vec<_>>(),
+    );
+    std::fs::write(&worker, script).unwrap();
+    std::fs::set_permissions(&worker, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let scratch = dir.path().join("scratch");
+    let bounds = Caps {
+        memory_bytes: 128 << 20,
+        ..caps()
+    };
+    let service = Service::new(worker, scratch.clone(), bounds, 1, 0, u64::MAX);
+    let evaluate = || {
+        worker::run_module(
+            &service,
+            0,
+            &AtomicBool::new(false),
+            grant::module::EVALUATE_WORKER,
+            bounds,
+            bounds.diagnostics_bytes,
+            |_| Ok(()),
+        )
+    };
+
+    if super::host::missing_confinement().is_some() {
+        assert!(std::env::var_os("HIRSEL_TEST_DELEGATED_CGROUP").is_none());
+        assert!(matches!(evaluate(), Err(Refusal::Unavailable(_))));
+    } else {
+        let reply = evaluate().unwrap();
+        assert!(
+            reply.status.success(),
+            "{:?}: {}",
+            reply.status,
+            String::from_utf8_lossy(&reply.diagnostics)
+        );
+        assert_eq!(reply.diagnostics, b"confined\n");
+        assert_scratch_empty(&scratch);
+        struct RestoreCgroup;
+        impl Drop for RestoreCgroup {
+            fn drop(&mut self) {
+                super::host::disable_cgroup_for_test(false);
+            }
+        }
+        super::host::disable_cgroup_for_test(true);
+        let _restore = RestoreCgroup;
+        // Without a delegated cgroup the worker never starts.
+        assert!(
+            matches!(evaluate(), Err(Refusal::Unavailable(ref why)) if why.contains("cgroup v2")),
+        );
+    }
+    assert_scratch_empty(&scratch);
+    for path in &outside {
+        assert!(!path.exists(), "{}", path.display());
+    }
+}
+
+/// The evaluate worker installs its own seccomp filter before it reads a
+/// request, so a confined worker drops the launch filter's exec and seccomp.
+#[test]
+fn guest_evaluate_worker_seals_before_reading_a_request() {
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    let Some(inherited) = super::host::seccomp_filters(std::process::id()) else {
+        return;
+    };
+    let cwd = tempfile::tempdir().unwrap();
+    let mut command = Command::new(real_worker_path());
+    assert!(super::host::without_new_privs(&mut command));
+    let mut worker = command
+        .arg(grant::module::EVALUATE_WORKER)
+        .env_clear()
+        .current_dir(cwd.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let started = Instant::now();
+    let sealed = loop {
+        assert!(
+            worker.try_wait().unwrap().is_none(),
+            "worker ended unsealed"
+        );
+        if super::host::seccomp_filters(worker.id()) == Some(inherited + 1) {
+            break true;
+        }
+        if started.elapsed() > Duration::from_secs(60) {
+            break false;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    drop(worker.stdin.take());
+    worker.wait().unwrap();
+    assert!(sealed, "worker blocked on its request without sealing");
 }

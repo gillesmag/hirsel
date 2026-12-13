@@ -151,9 +151,9 @@ fn check_library(
     let head_version = head_entry.version.clone();
     let head_min_hirsel = head_entry.min_hirsel;
     let head_bindings = head_entry.bindings.clone();
-    let store = worker_dir(STORE_ENV)?;
-    let produced = worker_dir(STAGING_ENV)?;
-    let installed = installation()?;
+    let store = worker_dir(STORE_ENV).map_err(input_failure)?;
+    let produced = worker_dir(STAGING_ENV).map_err(input_failure)?;
+    let installed = installation().map_err(input_failure)?;
     let app = PackageDir::from_archive(&archive, || {
         Ok(installed
             .as_ref()
@@ -391,33 +391,39 @@ fn valid_origin(origin: &str) -> bool {
 }
 
 /// A directory the supervisor named for this worker; never the current directory.
-fn worker_dir(name: &str) -> Result<PathBuf, Failure> {
+pub(super) fn worker_dir(name: &str) -> io::Result<PathBuf> {
     std::env::var_os(name)
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
-        .ok_or_else(|| Failure::Unavailable(format!("{name} must name an absolute directory")))
+        .ok_or_else(|| io::Error::other(format!("{name} must name an absolute directory")))
 }
 
 /// The installation the supervisor found this worker in. A worker outside an
 /// installation has none.
-fn installation() -> Result<Option<hirsel_core_driver::installation::Installed>, Failure> {
+pub(super) fn installation() -> io::Result<Option<hirsel_core_driver::installation::Installed>> {
     let Some(root) = std::env::var_os(TOOLCHAIN_ENV) else {
         return Ok(None);
     };
     let root = PathBuf::from(root);
     match hirsel_core_driver::installation::Installed::at(&root) {
         Ok(Some(installed)) => Ok(Some(installed)),
-        Ok(None) => Err(Failure::Unavailable(format!(
+        Ok(None) => Err(io::Error::other(format!(
             "no toolchain registration at {}",
             root.display()
         ))),
-        Err(error) if error.kind() == io::ErrorKind::Unsupported => {
-            Err(Failure::Unsupported(error.to_string()))
-        }
-        Err(error) => Err(Failure::Unavailable(format!(
+        Err(error) if error.kind() == io::ErrorKind::Unsupported => Err(error),
+        Err(error) => Err(io::Error::other(format!(
             "read installed toolchain {}: {error}",
             root.display()
         ))),
+    }
+}
+
+fn input_failure(error: io::Error) -> Failure {
+    if error.kind() == io::ErrorKind::Unsupported {
+        Failure::Unsupported(error.to_string())
+    } else {
+        Failure::Unavailable(error.to_string())
     }
 }
 

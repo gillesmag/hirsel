@@ -10,6 +10,11 @@ pub const WORKER: &str = "__compile-source-module";
 /// PACK-3 `evaluate`: the worker that builds a guest's export with its codec
 /// adapter and runs it on the hook executor.
 pub const EVALUATE_WORKER: &str = "__evaluate-guest";
+/// The evaluate worker drops its launch syscalls before reading a request;
+/// a worker that cannot is refused.
+pub fn seal_evaluate_worker() -> std::io::Result<()> {
+    crate::host::seal_guest()
+}
 /// A guest worker reads this designation's accepted checked images.
 pub const GUEST_CACHE: &str = "HIRSEL_GUEST_CHECKED";
 /// The private directory in which a guest worker stages a complete image.

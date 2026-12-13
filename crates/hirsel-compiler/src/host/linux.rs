@@ -70,6 +70,18 @@ pub(crate) fn without_new_privs(command: &mut Command) -> bool {
     true
 }
 
+/// How many seccomp filters process `pid` runs under.
+#[cfg(test)]
+pub(crate) fn seccomp_filters(pid: u32) -> Option<u32> {
+    std::fs::read_to_string(format!("/proc/{pid}/status"))
+        .ok()?
+        .lines()
+        .find_map(|line| line.strip_prefix("Seccomp_filters:"))?
+        .trim()
+        .parse()
+        .ok()
+}
+
 const LANDLOCK_CREATE_RULESET_VERSION: u32 = 1 << 0;
 const LANDLOCK_RULE_PATH_BENEATH: u32 = 1;
 
@@ -870,8 +882,15 @@ fn install_seccomp(filter: &[SockFilter]) -> io::Result<()> {
     Ok(())
 }
 
+/// A guest evaluate worker runs under the same confinement as `check_library`.
+pub(crate) const CONFINES_GUEST: bool = true;
+
 pub(crate) fn seal_worker() -> io::Result<()> {
     install_seccomp(&build_seccomp_filter(false))
+}
+
+pub(crate) fn seal_guest() -> io::Result<()> {
+    seal_worker()
 }
 
 #[cfg(test)]
