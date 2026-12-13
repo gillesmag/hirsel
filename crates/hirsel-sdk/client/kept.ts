@@ -116,10 +116,12 @@ const proofName = ({history, generation, token, stream}: QueueProof) =>
 
 // Kept images of one installation. Content is staged outside the
 // installation lease; ownership, scope and generation are rechecked under it before the strict
-// pointer swap. A revocation is counted before it awaits anything, so a commit staged before it
-// can never land after it.
+// pointer swap. A revocation or a suspension is counted before it awaits anything, so a commit
+// staged before it can never land after it, and an open waits for it to be durable.
 export class KeptImages {
   private revocations = 0;
+  private suspensions = 0;
+  private invalidating: Promise<void> = Promise.resolve();
   constructor(private readonly storage: Storage, private readonly bytesMax: number,
     private readonly authority: () => Authority | null) {}
 
@@ -140,7 +142,7 @@ export class KeptImages {
     if (request.release.length === 0 || driver.codeBytesMax <= 0) return {tag: 'Unsupported', capability: 'offline-release'};
     if (request.maxBytes === null) return {tag: 'Refused', reason: 'NotPinnable'};
     if (request.needs.length) return {tag: 'Incomplete', needs: request.needs};
-    const revocations = this.revocations, scope = this.authority();
+    const revocations = this.revocations, suspensions = this.suspensions, scope = this.authority();
     if (!scope?.caller || !sameCaller(scope.caller, request.caller)) return {tag: 'Refused', reason: 'Caller'};
     const blob = encodeSnapshot('', request.snapshot);
     if (blob.length > request.maxBytes) return {tag: 'Capacity', required: blob.length, available: request.maxBytes};
@@ -152,8 +154,9 @@ export class KeptImages {
     // A record this client cannot read is refused, never replaced: only an explicit removal or a
     // revocation deletes it.
     if (old === 'corrupt') return {tag: 'Refused', reason: 'Corrupt'};
-    if (refresh && (!old || old.pin !== refresh.pin || old.state === 'revoked'
-        || (old.state === 'suspended' && !refresh.complete))) return {tag: 'Refused', reason: 'Stale'};
+    if (refresh && (!old || old.pin !== refresh.pin || old.state === 'revoked')) return {tag: 'Refused', reason: 'Stale'};
+    // Only a refresh from a new authorized Complete makes a suspended record eligible again.
+    if (old?.state === 'suspended' && !refresh?.complete) return {tag: 'Refused', reason: 'Suspended'};
     const prior = old ?? undefined;
     const next: KeptHeader = {
       key: request.key, caller: request.caller, pin: refresh ? refresh.pin : randomGeneration(),
@@ -174,8 +177,13 @@ export class KeptImages {
           || !sameCaller(state.caller, request.caller) || !now?.caller || !sameCaller(now.caller, request.caller)) {
         return {tag: 'Refused', reason: 'Revoked'} as const;
       }
+      if (suspensions !== this.suspensions) return {tag: 'Refused', reason: 'Suspended'} as const;
       const room = await this.room(driver, digest, blob.length, header.length, request.release);
       if ('tag' in room) return room;
+      // A collection between staging and this lease may have deleted the staged bytes.
+      const codes = await driver.codes();
+      for (const {ref, bytes} of request.release) if (!codes.has(hex(ref.digest))) await driver.putCode(ref.digest, bytes);
+      if (!(await driver.contents()).has(hex(digest))) await driver.putContent(digest, blob);
       await driver.evictOrdinary(this.bytesMax - room.peak);
       swapped = await driver.swap(request.key, raw, header);
     }).finally(() => this.collect(driver));
@@ -237,7 +245,9 @@ export class KeptImages {
   // Deletes content and code no header names. It runs after every swap, so a crash between a
   // swap and its collection leaves only unreferenced bytes for the next one.
   async collect(driver = this.driver): Promise<void> {
-    if (!driver) return;
+    if (driver) await this.leased(false, () => this.sweep(driver));
+  }
+  private async sweep(driver: KeptDriver): Promise<void> {
     const content = new Set<string>(), code = new Set<string>();
     for (const [key, raw] of await driver.headers()) {
       const h = await decodeHeader(raw, key).catch(() => null);
@@ -264,23 +274,33 @@ export class KeptImages {
 
   // A server Reset, an ambiguous invalidation or lost history: every eligible pin of `caller` is
   // durably suspended before the invalidation is published, so no later transport loss reopens it.
-  async suspend(caller: Caller | null): Promise<void> {
+  suspend(caller: Caller | null): Promise<void> {
+    this.suspensions++;
     const driver = this.driver;
-    if (!driver || !caller) return;
-    await this.rewrite(driver, h => sameCaller(h.caller, caller) && h.state === 'eligible' ? {...h, state: 'suspended'} : undefined, 'keep');
+    if (!driver || !caller) return Promise.resolve();
+    return this.invalidate(() => this.rewrite(driver,
+      h => sameCaller(h.caller, caller) && h.state === 'eligible' ? {...h, state: 'suspended'} : undefined, 'keep'));
+  }
+
+  private invalidate(work: () => Promise<void>): Promise<void> {
+    const done = this.invalidating.then(work);
+    this.invalidating = done.catch(() => {});
+    return done;
   }
 
   // An account change, Unbound, BindingRevoked or a scope withdrawal: every kept record becomes a
   // tombstone before this resolves. The count moves first, so a staged commit cannot follow it.
-  async revoke(): Promise<void> {
+  revoke(): Promise<void> {
     this.revocations++;
     const driver = this.driver;
-    if (!driver) return;
-    await this.rewrite(driver, h => h.state === 'revoked' ? undefined : {
-      key: h.key, caller: h.caller, pin: h.pin, generation: h.generation + 1n, state: 'revoked', basis: null,
-      release: [], content: null, progress: [], maxBytes: h.maxBytes,
-    }, 'delete');
-    await this.collect(driver);
+    if (!driver) return Promise.resolve();
+    return this.invalidate(async () => {
+      await this.rewrite(driver, h => h.state === 'revoked' ? undefined : {
+        key: h.key, caller: h.caller, pin: h.pin, generation: h.generation + 1n, state: 'revoked', basis: null,
+        release: [], content: null, progress: [], maxBytes: h.maxBytes,
+      }, 'delete');
+      await this.collect(driver);
+    });
   }
 
   // A header this client cannot read is kept as it is, except by a revocation: no record of an
@@ -328,6 +348,8 @@ export class KeptImages {
     const driver = this.driver;
     if (!driver) return {tag: 'Unsupported', capability: 'durable-storage'};
     if (driver.codeBytesMax <= 0) return {tag: 'Unsupported', capability: 'offline-release'};
+    // A suspension or revocation already started is durable before anything is read.
+    await this.invalidating;
     if (await driver.policy(caller) !== 'allow') return {tag: 'Refused', reason: 'Policy'};
     const {header: h} = await this.read(driver, key);
     if (!h) return {tag: 'Refused', reason: 'NotKept'};

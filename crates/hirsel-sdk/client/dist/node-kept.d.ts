@@ -8,6 +8,7 @@ export declare class NodeKept implements KeptDriver {
     private readonly codePath;
     private readonly policyPath;
     constructor(directory: string, imagesPath: string, codeBytesMax: number);
+    private headerPath;
     header(key: string): Promise<Uint8Array | null>;
     headers(): Promise<Array<[string, Uint8Array]>>;
     swap(key: string, expect: Uint8Array | null, next: Uint8Array | null): Promise<boolean>;

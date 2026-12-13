@@ -7,6 +7,9 @@ import { digestHex } from './kept.js';
 const missing = (error) => { if (error.code === 'ENOENT')
     return null; throw error; };
 const named = (text) => hash('sha256', text, 'hex');
+// A header file that holds no key of its own is listed under its file name behind this mark, so a
+// revocation can still delete it.
+const unnamed = '\0';
 // Kept headers, content and code of one Node installation. Each file is written to a temporary
 // name, synced, renamed into place and its directory synced, so a crash leaves the old file or the
 // new one. A header file holds its key before the header bytes, since its name is a digest.
@@ -25,8 +28,11 @@ export class NodeKept {
         this.codePath = join(directory, 'kept-code');
         this.policyPath = join(directory, 'kept-policy');
     }
+    headerPath(key) {
+        return join(this.headersPath, key.startsWith(unnamed) ? key.slice(1) : named(key));
+    }
     async header(key) {
-        const file = await readFile(join(this.headersPath, named(key))).catch(missing);
+        const file = await readFile(this.headerPath(key)).catch(missing);
         if (!file)
             return null;
         const framed = unframe(file);
@@ -40,7 +46,7 @@ export class NodeKept {
             const framed = file && unframe(file);
             // An unframed file still counts, under its file name, so it is invalidated rather than skipped.
             if (file)
-                out.push(framed && named(framed[0]) === name ? framed : [name, new Uint8Array(0)]);
+                out.push(framed && named(framed[0]) === name ? framed : [unnamed + name, new Uint8Array(0)]);
         }
         return out;
     }
@@ -48,7 +54,7 @@ export class NodeKept {
         const current = await this.header(key);
         if (current === null ? expect !== null : expect === null || !equal(current, expect))
             return false;
-        const path = join(this.headersPath, named(key));
+        const path = this.headerPath(key);
         if (next)
             await durable(this.headersPath, path, frame(key, next));
         else

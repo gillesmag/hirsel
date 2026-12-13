@@ -122,6 +122,8 @@ export declare class KeptImages {
     private readonly bytesMax;
     private readonly authority;
     private revocations;
+    private suspensions;
+    private invalidating;
     constructor(storage: Storage, bytesMax: number, authority: () => Authority | null);
     private get driver();
     pin(request: PinRequest): Promise<PinResult>;
@@ -132,8 +134,10 @@ export declare class KeptImages {
     private usage;
     private room;
     collect(driver?: KeptDriver | undefined): Promise<void>;
+    private sweep;
     unpin(key: string, pin: bigint): Promise<boolean>;
     suspend(caller: Caller | null): Promise<void>;
+    private invalidate;
     revoke(): Promise<void>;
     private rewrite;
     setOffline(caller: Caller, policy: OfflinePolicy): Promise<void>;

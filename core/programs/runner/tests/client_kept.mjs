@@ -190,6 +190,7 @@ export function keptLaws({runtime, setup, ready, settle}) {
       const d = await device();
       await d.kept.pin(request(callerA, 1));
       await d.kept.setOffline(callerA, 'allow');
+      const [header] = await files(d.dir, 'kept');
       const staged = d.kept.pin({...request(callerA, 2), key: 'late'});
       await d.kept.revoke();
       assert.deepEqual(await staged, {tag: 'Refused', reason: 'Revoked'}, 'a pin staged before a revocation never lands');
@@ -197,6 +198,10 @@ export function keptLaws({runtime, setup, ready, settle}) {
       assert.deepEqual([(await files(d.dir, 'kept')).length, await files(d.dir, 'kept-content'), await files(d.dir, 'kept-code')],
         [1, [], []], 'the record is a tombstone holding no account data');
       assert.deepEqual(await reopen(d).kept.list(callerA), []);
+      const unframed = join(d.dir, 'kept', 'f'.repeat(64));
+      await writeFile(unframed, Uint8Array.of(1, 2));
+      await d.kept.revoke();
+      assert.deepEqual(await files(d.dir, 'kept'), [header], 'a revocation deletes a header it cannot read');
       assert.equal((await d.kept.pin(request(callerA, 3))).tag, 'Ready', 'a new Complete after the revocation may pin again');
       await d.kept.remove(callerA);
       assert.deepEqual([await files(d.dir, 'kept'), await files(d.dir, 'kept-content')], [[], []], 'removal deletes strictly');
@@ -234,6 +239,44 @@ export function keptLaws({runtime, setup, ready, settle}) {
           if (result !== 'crashed') { assert.equal(result.tag, 'Ready'); break; }
         }
       }
+    } finally { await cleanup(); }
+  };
+
+  tests.kept_suspension_epoch = async () => {
+    try {
+      const d = await device();
+      const first = await d.kept.pin(request(callerA, 1));
+      await d.kept.setOffline(callerA, 'allow');
+      const staged = d.kept.pin({...request(callerA, 2), key: 'late'});
+      await d.kept.suspend(callerA);
+      assert.deepEqual(await staged, {tag: 'Refused', reason: 'Suspended'}, 'a pin staged before a Reset never lands');
+      assert.deepEqual(await open(d), {tag: 'Refused', reason: 'Suspended'});
+      assert.deepEqual(await d.kept.pin(request(callerA, 2)), {tag: 'Refused', reason: 'Suspended'},
+        'a new explicit pin cannot re-arm a suspended record');
+      assert.deepEqual(await d.kept.refresh(request(callerA, 2), first.pin, false), {tag: 'Refused', reason: 'Suspended'});
+      assert.equal((await d.kept.refresh(request(callerA, 2), first.pin, true)).tag, 'Ready');
+      assert.deepEqual((await open(d)).snapshot, snapshot(2), 'a new Complete makes the record eligible again');
+    } finally { await cleanup(); }
+  };
+
+  // A collection that runs while a pin is staged must not leave the pin naming deleted bytes.
+  tests.kept_collect_during_staging = async () => {
+    try {
+      const d = await device();
+      await d.kept.setOffline(callerA, 'allow');
+      const driver = d.storage.kept;
+      // Each staged write is followed by a collection, as from another pin's cleanup; a re-put
+      // under the commit lease is not.
+      const collected = new Set();
+      for (const name of ['putContent', 'putCode']) {
+        const real = driver[name].bind(driver);
+        driver[name] = async (...args) => {
+          await real(...args);
+          if (!collected.has(name)) { collected.add(name); await d.kept.collect(); }
+        };
+      }
+      assert.equal((await d.kept.pin(request(callerA, 1))).tag, 'Ready');
+      assert.deepEqual((await open(d)).snapshot, snapshot(1));
     } finally { await cleanup(); }
   };
 
@@ -284,13 +327,12 @@ export function keptLaws({runtime, setup, ready, settle}) {
         assert.equal(pinned.tag, 'Ready');
         await h.client.kept.setOffline(caller, 'allow');
         const socket = h.server.sockets[0];
-        if (reset) {
-          // The Gap is published only after the suspension is durable.
-          const gap = new Promise(resolve => h.client.observe(unit => { if (unit.tag === 'Gap') resolve(); }));
-          h.server.emit(socket, {tag: 'Reset', values: [2n, {tag: 'Holder'}, 0n, [], [], []]});
-          await gap;
-        }
+        // A slow disk: each header swap after the pin takes real time.
+        const swap = h.storage.kept.swap.bind(h.storage.kept);
+        h.storage.kept.swap = async (...args) => { await new Promise(resolve => setTimeout(resolve, 30)); return swap(...args); };
+        if (reset) { h.server.emit(socket, {tag: 'Reset', values: [2n, {tag: 'Holder'}, 0n, [], [], []]}); await settle(); }
         h.server.close(socket, 1006, ''); await settle();
+        // The host opens at once, before the suspension's disk writes can have finished.
         const found = await h.client.kept.open('board', caller, releaseOne.map(a => a.ref), h.storage.raw);
         if (reset) assert.deepEqual(found, {tag: 'Refused', reason: 'Suspended'}, 'Reset before the loss suspends the pin');
         else assert.deepEqual([found.tag, found.snapshot], ['Saved', snapshot(1)], 'a clean loss reopens the saved image');
