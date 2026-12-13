@@ -6899,8 +6899,8 @@ set_option maxRecDepth 100000 in
 theorem «retagging_preserves_only_the_selected_payloads_region_hold».«cleared_case_region».accepted : Accepted «retagging_preserves_only_the_selected_payloads_region_hold».«cleared_case_region» :=
   ⟨«retagging_preserves_only_the_selected_payloads_region_hold».«cleared_case_region».start, by decide +kernel⟩
 
-/-- `copying_a_scalar_result_payload_does_not_keep_its_siblings_region/return_scalar_error`: accepted. -/
-def «copying_a_scalar_result_payload_does_not_keep_its_siblings_region».«return_scalar_error» : Prog where
+/-- `copying_a_region_free_result_payload_does_not_keep_its_siblings_region/return_scalar_error`: accepted. -/
+def «copying_a_region_free_result_payload_does_not_keep_its_siblings_region».«return_scalar_error» : Prog where
   slots := 1
   roots := 2
   views := [false]
@@ -6917,8 +6917,8 @@ def «copying_a_scalar_result_payload_does_not_keep_its_siblings_region».«retu
     | 0 => some (0, ⟨[], false⟩)
     | _ => none
   sole := fun _ => false
-  tracked := []
-  cells := []
+  tracked := [⟨0, [(1, 1, 0)], false⟩]
+  cells := [.pair ⟨0, [(1, 1, 0)], false⟩ none]
   borrows := []
   reads := []
   blocks := [
@@ -6940,15 +6940,66 @@ def «copying_a_scalar_result_payload_does_not_keep_its_siblings_region».«retu
   nulls := []
 
 /-- `solve`'s block start states. -/
-def «copying_a_scalar_result_payload_does_not_keep_its_siblings_region».«return_scalar_error».start : Nat → Option AState := table «copying_a_scalar_result_payload_does_not_keep_its_siblings_region».«return_scalar_error» [
-    some ⟨[], [], [], [], [], []⟩,
-    some ⟨[], [], [], [], [], []⟩,
-    some ⟨[], [], [], [], [], []⟩,
+def «copying_a_region_free_result_payload_does_not_keep_its_siblings_region».«return_scalar_error».start : Nat → Option AState := table «copying_a_region_free_result_payload_does_not_keep_its_siblings_region».«return_scalar_error» [
+    some ⟨[3], [], [], [false], [], []⟩,
+    some ⟨[3], [], [], [false], [], []⟩,
+    some ⟨[3], [], [], [false], [], []⟩,
   ]
 
 set_option maxRecDepth 100000 in
-theorem «copying_a_scalar_result_payload_does_not_keep_its_siblings_region».«return_scalar_error».accepted : Accepted «copying_a_scalar_result_payload_does_not_keep_its_siblings_region».«return_scalar_error» :=
-  ⟨«copying_a_scalar_result_payload_does_not_keep_its_siblings_region».«return_scalar_error».start, by decide +kernel⟩
+theorem «copying_a_region_free_result_payload_does_not_keep_its_siblings_region».«return_scalar_error».accepted : Accepted «copying_a_region_free_result_payload_does_not_keep_its_siblings_region».«return_scalar_error» :=
+  ⟨«copying_a_region_free_result_payload_does_not_keep_its_siblings_region».«return_scalar_error».start, by decide +kernel⟩
+
+/-- `copying_a_region_free_result_payload_does_not_keep_its_siblings_region/return_labelled_error`: accepted. -/
+def «copying_a_region_free_result_payload_does_not_keep_its_siblings_region».«return_labelled_error» : Prog where
+  slots := 1
+  roots := 2
+  views := [false]
+  joins := []
+  under := fun
+    | 0 => [⟨1, [], false⟩]
+    | _ => []
+  names := fun
+    | 0 => [⟨1, [], false⟩]
+    | 1 => [⟨0, [], false⟩]
+    | 2 => [⟨0, [(1, 1, 0)], false⟩]
+    | _ => []
+  base := fun
+    | 0 => some (0, ⟨[], false⟩)
+    | _ => none
+  sole := fun _ => false
+  tracked := [⟨0, [(1, 1, 0)], false⟩]
+  cells := [.pair ⟨0, [(1, 1, 0)], false⟩ none]
+  borrows := []
+  reads := []
+  blocks := [
+    ⟨[
+      ⟨[.begin 0], none, false⟩,
+      ⟨[.define 1], none, false⟩,
+      ⟨[.write 1], none, false⟩,
+      ⟨[.use 1], none, false⟩,
+    ], .other [] [⟨1, [], []⟩, ⟨2, [], []⟩]⟩,
+    ⟨[
+      ⟨[.use 2, .drop 2, .write 0], none, false⟩,
+      ⟨[.consume 1], none, false⟩,
+    ], .other [] []⟩,
+    ⟨[
+      ⟨[.consume 1], none, false⟩,
+    ], .other [] []⟩,
+  ]
+  owned := [1]
+  nulls := []
+
+/-- `solve`'s block start states. -/
+def «copying_a_region_free_result_payload_does_not_keep_its_siblings_region».«return_labelled_error».start : Nat → Option AState := table «copying_a_region_free_result_payload_does_not_keep_its_siblings_region».«return_labelled_error» [
+    some ⟨[3], [], [], [false], [], []⟩,
+    some ⟨[3], [], [], [false], [], []⟩,
+    some ⟨[3], [], [], [false], [], []⟩,
+  ]
+
+set_option maxRecDepth 100000 in
+theorem «copying_a_region_free_result_payload_does_not_keep_its_siblings_region».«return_labelled_error».accepted : Accepted «copying_a_region_free_result_payload_does_not_keep_its_siblings_region».«return_labelled_error» :=
+  ⟨«copying_a_region_free_result_payload_does_not_keep_its_siblings_region».«return_labelled_error».start, by decide +kernel⟩
 
 /-- `a_buffer_transfers_its_storage_and_keeps_its_region/second_install`: refused at `b1`, faulting [.doubleConsume]. -/
 def «a_buffer_transfers_its_storage_and_keeps_its_region».«second_install» : Prog where
@@ -8722,7 +8773,8 @@ theorem «a_mut_argument_cannot_overlap_a_view_in_another_arguments_row».«lend
 * `a_region_anchor_does_not_publish_a_whole_lend/whole_lend`: refused by a check the model does not have: b0: leaves a borrow in a caller's place without a permitted origin
 * `a_mut_call_may_preserve_the_callers_region_hold/mut_call`: refused by a check the model does not have: b0: leaves a borrow in a caller's place without a permitted origin
 * `retagging_preserves_only_the_selected_payloads_region_hold/same_case_region`: refused by a check the model does not have: b0: leaves a borrow in a caller's place without a permitted origin
-* `copying_a_scalar_result_payload_does_not_keep_its_siblings_region/return_closed_region`: refused by a check the model does not have: b1: leaves a view of a block given up in a place the caller keeps
+* `copying_a_region_free_result_payload_does_not_keep_its_siblings_region/return_token_error`: refused by a check the model does not have: b1: leaves a view of a block given up in a place the caller keeps
+* `copying_a_region_free_result_payload_does_not_keep_its_siblings_region/return_closed_region`: refused by a check the model does not have: b1: leaves a view of a block given up in a place the caller keeps
 * `a_buffer_transfers_its_storage_and_keeps_its_region/closed`: refused by a check the model does not have: b1: a3: reads a word that may hold a stale borrow
 * `a_buffer_transfers_its_storage_and_keeps_its_region/second_install_2`: refused by a check the model does not have: b1: v2: used where it may be consumed
 * `a_buffer_transfers_its_storage_and_keeps_its_region/closed_2`: refused by a check the model does not have: b1: a3: reads a word that may hold a stale borrow
@@ -9005,7 +9057,8 @@ theorem verdicts :
     Accepted «refilling_the_result_removes_its_holder_dependency».«replaced_lend» ∧
     Accepted «a_mut_call_may_preserve_the_callers_region_hold».«anchored_mut_call» ∧
     Accepted «retagging_preserves_only_the_selected_payloads_region_hold».«cleared_case_region» ∧
-    Accepted «copying_a_scalar_result_payload_does_not_keep_its_siblings_region».«return_scalar_error» ∧
+    Accepted «copying_a_region_free_result_payload_does_not_keep_its_siblings_region».«return_scalar_error» ∧
+    Accepted «copying_a_region_free_result_payload_does_not_keep_its_siblings_region».«return_labelled_error» ∧
     refuses «a_buffer_transfers_its_storage_and_keeps_its_region».«second_install» «a_buffer_transfers_its_storage_and_keeps_its_region».«second_install».start 1 = true ∧
     ¬ Accepted «a_buffer_transfers_its_storage_and_keeps_its_region».«second_install» ∧
     Accepted «a_buffer_transfers_its_storage_and_keeps_its_region».«new_holder» ∧
@@ -9218,7 +9271,8 @@ theorem verdicts :
     «refilling_the_result_removes_its_holder_dependency».«replaced_lend».accepted,
     «a_mut_call_may_preserve_the_callers_region_hold».«anchored_mut_call».accepted,
     «retagging_preserves_only_the_selected_payloads_region_hold».«cleared_case_region».accepted,
-    «copying_a_scalar_result_payload_does_not_keep_its_siblings_region».«return_scalar_error».accepted,
+    «copying_a_region_free_result_payload_does_not_keep_its_siblings_region».«return_scalar_error».accepted,
+    «copying_a_region_free_result_payload_does_not_keep_its_siblings_region».«return_labelled_error».accepted,
     «a_buffer_transfers_its_storage_and_keeps_its_region».«second_install».refused,
     «a_buffer_transfers_its_storage_and_keeps_its_region».«second_install».rejected,
     «a_buffer_transfers_its_storage_and_keeps_its_region».«new_holder».accepted,
