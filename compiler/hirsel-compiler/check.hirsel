@@ -404,6 +404,7 @@ pub fn token_of(m: source.syntax.Module, e: source.syntax.ExprId) -> u32 {
         TryMap(token: t, ..) => t,
         Match(token: t, ..) => t,
         Elements(token: t, ..) => t,
+        Format(token: t, ..) => t,
     }
 }
 
@@ -668,7 +669,7 @@ pub fn expr(
             } else if k.kind == source.lex.BYTES {
                 no_alloc(m, c, t)?
                 intern(mut c, types.ListOf(types.U8))
-            } else if k.kind == source.lex.STRING {
+            } else if k.kind == source.lex.STRING || k.kind == source.lex.RAW_LINE {
                 return Error(refuse(m, t, "a string literal is outside the subset"))
             } else if k.kind == source.lex.BOOL {
                 fold(
@@ -871,6 +872,9 @@ pub fn expr(
             ok
         }
         Match(subject: x, arms: arms, token: t) => patterns.match_expr(m, mut c, x, arms, t, want)?,
+        Format(token: t, ..) => {
+            return Error(refuse(m, t, "a string literal is outside the subset"))
+        }
         Elements(items: items, token: t) => {
             no_alloc(m, c, t)?
             let mut el = match types.element(c.tys, want) {

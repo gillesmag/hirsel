@@ -514,6 +514,7 @@ fn expr(
         Unit(..) => list.new(),
         Name(..) => local_value(m, c, mut l, int.widen(c.target[at])),
         Match(subject: x, arms: arms, ..) => return match_expr(m, c, mut l, x, arms, ty),
+        Format(..) => return refuse(m, e, "a string literal is outside the subset"),
         Elements(items: items, ..) => {
             let Some(el) = types.element(c.tys, ty) else {
                 return refuse(m, e, "a list literal of a non-list")

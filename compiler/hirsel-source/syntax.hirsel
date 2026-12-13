@@ -118,6 +118,9 @@ pub type Expr: key =
     | Match(subject: ExprId, arms: Range, token: u32)
     // A list literal; its items are a range of `Module.args`.
     | Elements(items: Range, token: u32)
+    // An interpolated string; its fields are a range of `Module.args`, each labelled with
+    // its FORMAT_SPEC token or NO_TOKEN.
+    | Format(fields: Range, token: u32)
 
 /// A pattern. A bare name is `Bind`; the checker reads it as a variant when the matched
 /// type has a payload-free variant of that name. A constructor's `module` is NO_TOKEN
@@ -701,6 +704,16 @@ fn primary(mut p: Parser) -> Result[ExprId, Fault] {
         p.at += 1
         return Ok(push(mut p, Literal(token: at)))
     }
+    if t.kind == lex.RAW_LINE {
+        p.at += 1
+        while kind_is(p, lex.RAW_LINE) {
+            p.at += 1
+        }
+        return Ok(push(mut p, Literal(token: at)))
+    }
+    if t.kind == lex.FORMAT_START {
+        return format(mut p)
+    }
     if t.kind == lex.LBRACKET {
         return elements(mut p)
     }
@@ -766,12 +779,7 @@ fn primary(mut p: Parser) -> Result[ExprId, Fault] {
         leave(mut p)
         return Ok(push(mut p, For(name: n, iter: iter, body: body, token: at)))
     }
-    if t.kind == lex.FLOAT
-        || t.kind == lex.FORMAT_START
-        || t.kind == lex.CHAR
-        || t.kind == lex.RAW_LINE
-        || t.kind == lex.KEYWORD
-        || t.kind == lex.LABEL {
+    if t.kind == lex.FLOAT || t.kind == lex.CHAR || t.kind == lex.KEYWORD || t.kind == lex.LABEL {
         return Error(refuse(p, UNSUPPORTED))
     }
     Error(refuse(p, EXPECTED_EXPRESSION))
@@ -886,6 +894,34 @@ fn push_pattern(mut p: Parser, take x: Pattern) -> PatId {
 }
 
 // `[items]`: a list literal.
+fn format(mut p: Parser) -> Result[ExprId, Fault] {
+    let at = here(p)
+    enter(mut p)?
+    let mut fields: List[Arg] = list.new()
+    loop {
+        p.at += 1
+        let value = expression(mut p)?
+        let mut spec = NO_TOKEN
+        if kind_is(p, lex.FORMAT_SPEC) {
+            spec = here(p)
+            p.at += 1
+        }
+        list.push(mut fields, Arg(label: spec, mode: PLAIN, value: value))
+        if kind_is(p, lex.FORMAT_END) {
+            break
+        }
+        if !kind_is(p, lex.FORMAT_MIDDLE) {
+            return Error(refuse(p, EXPECTED_TOKEN))
+        }
+    }
+    leave(mut p)
+    p.at += 1
+    let start: u32 = int.narrow(list.len(p.args))
+    let len: u32 = int.narrow(list.len(fields))
+    list.append(mut p.args, fields)
+    Ok(push(mut p, Format(fields: Range(start: start, len: len), token: at)))
+}
+
 fn elements(mut p: Parser) -> Result[ExprId, Fault] {
     let at = here(p)
     p.at += 1
@@ -1042,6 +1078,9 @@ fn pattern_atom(mut p: Parser) -> Result[PatId, Fault] {
         if operator_is(p, "..") {
             p.at += 1
             rest = true
+            if kind_is(p, lex.COMMA) {
+                p.at += 1
+            }
             if !kind_is(p, lex.RPAREN) {
                 return Error(refuse(p, EXPECTED_TOKEN))
             }
