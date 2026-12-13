@@ -306,7 +306,7 @@ Store binds this `u64` at open. Directory and Bucket. Defaults to checkpoint_byt
 
 ## `store.checkpoint_bytes`
 
-Store binds this `u64` at open. Directory and Bucket. The default checkpoint threshold is pack_bytes. The threshold plus the effective frame limit must fit journal_limit.
+Store binds this `u64` at open. Directory and Bucket. The default checkpoint threshold is the smallest of 2 MiB, pack_bytes and one sixteenth of the share. The threshold plus the effective frame limit must fit journal_limit.
 
 <a id="store-pack-bytes"></a>
 

@@ -53,7 +53,7 @@ fn derived_budgets() -> Result[(), String] {
     }
     let directory = maximal_plan(Directory, share, o)
     if directory.pack_bytes != share / 16
-        || directory.checkpoint_bytes != directory.pack_bytes
+        || directory.checkpoint_bytes != order.min(2 * mib, directory.pack_bytes)
         || directory.journal_limit != directory.checkpoint_bytes + store.FRAME_LIMIT
         || directory.group_bytes != 4194304u32 {
         fail("L60: Directory size formula")

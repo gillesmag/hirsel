@@ -8,7 +8,7 @@ pub type Settings: cross {
     resident_limit: Option[u64],
     /// Directory and Bucket. Defaults to checkpoint_bytes plus the effective frame limit. Both the sum and the uncovered bytes plus outstanding terminal frame credits must fit. Measured in bytes of accepted journal frames.
     journal_limit: Option[u64],
-    /// Directory and Bucket. The default checkpoint threshold is pack_bytes. The threshold plus the effective frame limit must fit journal_limit.
+    /// Directory and Bucket. The default checkpoint threshold is the smallest of 2 MiB, pack_bytes and one sixteenth of the share. The threshold plus the effective frame limit must fit journal_limit.
     checkpoint_bytes: Option[u64],
     /// Directory and Bucket. Defaults to the smaller of 64 MiB and one sixteenth of the share. A positive byte target is required. The cut also funds its largest indivisible output.
     pack_bytes: Option[u64],
