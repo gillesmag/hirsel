@@ -99,6 +99,8 @@ pub(super) struct Frames<'a> {
     reread: bool,
     pub(super) next: DevFrames,
     pub(super) replayed_packed_pairs: u64,
+    // Speculative workers must not prime the runtime cache for a serial fallback.
+    pub(super) deferred: Option<Vec<ContentHash>>,
 }
 
 impl<'a> Frames<'a> {
@@ -108,6 +110,7 @@ impl<'a> Frames<'a> {
             reread,
             next: DevFrames::default(),
             replayed_packed_pairs: 0,
+            deferred: None,
         }
     }
 
@@ -482,7 +485,7 @@ impl<'a> Frames<'a> {
         let mut wf_ok = true;
         if constant_slots.is_empty() && !self.verified_core(pair) {
             let wf_scratch = budget.scratch();
-            match verify_core.check(pair, &decoded, None, &wf_scratch) {
+            match verify_core.check(pair, &decoded, None, &wf_scratch, self.deferred.as_mut()) {
                 Ok(()) => {}
                 Err(err @ AdmissionError::Limit(..)) => {
                     return Err(err.with_limit_context(

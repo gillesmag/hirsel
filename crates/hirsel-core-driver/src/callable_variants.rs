@@ -27,7 +27,7 @@ mod ordered;
 mod ordered_laws;
 pub(crate) mod origins;
 mod recipes;
-pub(crate) use ordered::OrderedUnits;
+pub(crate) use ordered::{OrderedUnits, batch, preparation_width};
 mod targets;
 
 #[derive(Clone, Copy, Debug)]
@@ -94,12 +94,13 @@ pub(crate) fn prepare_inputs<'m>(
     limit: usize,
     input: impl FnMut(&Identity) -> Result<(FuncId, ContentHash, bool), NativeStop>,
 ) -> Result<Vec<ContentHash>, NativeStop> {
-    specialize(modules, None, reached, entry, limit, input)
+    specialize(modules, None, &[], reached, entry, limit, input)
 }
 
 fn specialize<'m>(
     modules: &mut Vec<Cow<'m, Module>>,
     frames: Option<&mut ordered::Frames>,
+    identities: &[Vec<Identity>],
     reached: &[Identity],
     entry: Roots<'_>,
     limit: usize,
@@ -121,11 +122,17 @@ fn specialize<'m>(
         // found by its private code identity.
         for (i, f) in m.functions.iter().enumerate() {
             let function = FuncId(i as u32);
+            let identity = || targets::original_identity(identities, m, unit, function);
             if function == root {
-                originals.insert(m.identity(f.instance), Target { unit, function });
+                originals.insert(identity(), Target { unit, function });
             }
             if f.body.is_some() {
-                bodies.insert(m.code_identity(function), Target { unit, function });
+                let code = m
+                    .code_variants
+                    .get(&function)
+                    .copied()
+                    .unwrap_or_else(|| identity().digest());
+                bodies.insert(code, Target { unit, function });
             }
         }
     }
@@ -148,6 +155,7 @@ fn specialize<'m>(
     collect(
         modules,
         frames,
+        identities,
         originals,
         bodies,
         owners,
@@ -171,6 +179,7 @@ pub enum Roots<'a> {
 fn collect<'m>(
     modules: &mut Vec<Cow<'m, Module>>,
     frames: Option<&mut ordered::Frames>,
+    identities: &[Vec<Identity>],
     originals: BTreeMap<Identity, Target>,
     bodies: BTreeMap<ContentHash, Target>,
     owners: Vec<ContentHash>,
@@ -184,6 +193,7 @@ fn collect<'m>(
     let mut c = Work {
         modules,
         frames,
+        identities,
         originals,
         bodies,
         owners,
@@ -241,6 +251,7 @@ fn collect<'m>(
 struct Work<'a, 'm> {
     modules: &'a mut Vec<Cow<'m, Module>>,
     frames: Option<&'a mut ordered::Frames>,
+    identities: &'a [Vec<Identity>],
     originals: BTreeMap<Identity, Target>,
     /// Every body of every unit, by code identity.
     bodies: BTreeMap<ContentHash, Target>,
@@ -278,37 +289,9 @@ impl Work<'_, '_> {
             .map(Cow::Borrowed))
     }
 
-    /// The semantic instance of `f` in `unit`.
-    fn identity(&self, unit: usize, f: FuncId) -> Identity {
-        let m = &self.modules[unit];
-        m.identity(m.functions[f.index()].instance)
-    }
-    fn instance(&self, t: Target) -> Identity {
-        self.identity(t.unit, t.function)
-    }
-    fn known(&self, unit: usize, f: FuncId) -> Option<Known> {
-        let callable = self.callable(unit, f);
-        let t = callable.body?;
-        Some(Known {
-            owner: self.owners[t.unit],
-            instance: self.identity(unit, f),
-            code: callable.code,
-        })
-    }
     fn recipes(&self, unit: usize) -> Rc<Vec<RecipeRow>> {
         let types = &self.modules[unit].types;
         self.recipes.borrow_mut().of(unit, types)
-    }
-    fn resolve(
-        &self,
-        unit: usize,
-        bindings: &Bindings,
-        origin: Option<origins::Origin>,
-    ) -> Option<Known> {
-        match origin? {
-            origins::Origin::Function(f) => self.known(unit, f),
-            origins::Origin::Parameter(p, k) => bindings.get(&(p, k)).cloned(),
-        }
     }
     /// A private body of `base` binding `bindings`. A generic callee's callable
     /// bindings spend the instance limit as its instances do (`strict`); any
@@ -391,7 +374,7 @@ impl Work<'_, '_> {
         // row of another unit is numbered otherwise. Imported signatures use the
         // call site's already-closed type table.
         let source = &self.modules[target.unit];
-        let instance = source.identity(source.functions[target.function.index()].instance);
+        let instance = self.instance(target);
         let key = &source.instances[source.functions[target.function.index()].instance.index()];
         let closures: Vec<_> = key
             .arguments
@@ -737,9 +720,15 @@ b0(v0: ptr(token env), v1: u64):
             .map(|i| m.identity(hirsel_core_ir::InstanceId(i)))
             .into_iter()
             .collect();
+        let identities = if sealed {
+            vec![m.functions.iter().map(|f| m.identity(f.instance)).collect()]
+        } else {
+            Vec::new()
+        };
         collect(
             &mut units,
             frames.as_mut(),
+            &identities,
             originals,
             bodies,
             vec![ContentHash::default()],

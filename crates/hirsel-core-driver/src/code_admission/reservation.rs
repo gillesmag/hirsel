@@ -251,20 +251,42 @@ impl Reservation<'_> {
     /// Make each imported object available to durable readers before exposing the root.
     /// The installation and the launcher's store can live on different filesystems.
     pub(super) fn publish_installed(&self, store: &CodeStore) -> io::Result<()> {
-        for (&key, row) in self.objects.iter().filter(|(_, row)| row.installed) {
-            let object = hirsel_core_ir::release_recipe::ObjectRef {
-                hash: key.hash,
-                len: row.len,
-            };
-            let bytes = self
-                .read(
-                    key.kind,
-                    &object,
-                    &crate::code_admission::limits::local_budget().debit(),
-                )
-                .map_err(io::Error::other)?;
-            store.put_addressed(key.kind, key.hash, &bytes)?;
-        }
+        let installed: Vec<_> = self
+            .objects
+            .iter()
+            .filter(|(_, row)| row.installed)
+            .map(|(&key, row)| (key, row.len))
+            .collect();
+        let Some(largest) = installed.iter().map(|(_, len)| *len).max() else {
+            return Ok(());
+        };
+        // Overlap independent file and directory syncs. Each worker holds at
+        // most one verified object. Keep half the remaining guard for the
+        // launcher and wait for every publication before exposing the recipe.
+        let stack = hirsel_guard::JOB_STACK;
+        let width = hirsel_guard::limit()
+            .zip(hirsel_guard::data_used())
+            .map_or(1, |(limit, used)| {
+                limit.saturating_sub(used) / 2 / largest.saturating_add(stack as u64)
+            }) as usize;
+        let threads = hirsel_guard::jobs().min(width.clamp(1, 16));
+        hirsel_guard::in_order_on(
+            hirsel_guard::Pool { threads, stack },
+            installed.chunks(32).collect(),
+            |chunk| -> io::Result<()> {
+                for &(key, len) in chunk {
+                    let object = hirsel_core_ir::release_recipe::ObjectRef {
+                        hash: key.hash,
+                        len,
+                    };
+                    let bytes = self
+                        .read(key.kind, &object, &super::limits::local_budget().debit())
+                        .map_err(io::Error::other)?;
+                    store.put_addressed(key.kind, key.hash, &bytes)?;
+                }
+                Ok(())
+            },
+        )?;
         Ok(())
     }
 

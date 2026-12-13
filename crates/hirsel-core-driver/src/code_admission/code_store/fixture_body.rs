@@ -505,10 +505,18 @@ fn registered_wf_checks(
     passes: &Verdicts,
     fixture: &Fixture,
 ) -> Result<u64, AdmissionError> {
+    registered_with_limits(harness, passes, fixture, limits())
+}
+
+fn registered_with_limits(
+    harness: &Harness,
+    passes: &Verdicts,
+    fixture: &Fixture,
+    limits: AdmissionLimits,
+) -> Result<u64, AdmissionError> {
     thread::scope(|scope| {
         let host = scope.spawn(|| {
             let mut connection = ControlConnection::accept(&harness.control).unwrap();
-            let limits = limits();
             crate::meter::trace::begin();
             let admitted = harness.store.admit_for_runtime(
                 &mut connection,
@@ -638,5 +646,77 @@ fn runtime_rechecks_wf_when_a_constant_binding_changes() {
     assert_eq!(
         registered_wf_checks(&harness, &restarted, &first).unwrap(),
         1
+    );
+}
+
+#[test]
+fn runtime_pack_workers_preserve_cumulative_edges_and_verdicts() {
+    let mut fixture = Fixture::new("entry");
+    let leaf = fixture.body("leaf", "()", "", "return");
+    let target = fixture.group(&[(leaf, vec![])], 0);
+    let entry = fixture.body("entry", "()", &uses("leaf"), "call f1 g0 ()\nreturn");
+    fixture.recipe.exports[0].address =
+        fixture.group(&[(entry, vec![Binding::External(target)])], 0);
+    let mut packs = Vec::new();
+    for pair in [entry, leaf] {
+        let mut builder = normal::PackedClosureBuilder::default();
+        builder
+            .add_body(
+                pair.body.hash,
+                &fixture.objects[&ObjectKey {
+                    kind: ObjectKind::Body,
+                    hash: pair.body.hash,
+                }],
+                &fixture.objects[&ObjectKey {
+                    kind: ObjectKind::Annex,
+                    hash: pair.annex.hash,
+                }],
+            )
+            .unwrap();
+        let pack = fixture.object(
+            ObjectKind::Body,
+            packed::compress_pack(&builder.encode()).unwrap(),
+        );
+        packs.push((pack, pair.body.hash));
+    }
+    packs.sort_by_key(|(pack, _)| pack.hash);
+    for (pack, body) in packs {
+        let row = fixture
+            .recipe
+            .bodies
+            .iter_mut()
+            .find(|r| r.body.hash == body)
+            .unwrap();
+        row.pack = Some(fixture.recipe.packs.len() as u32);
+        fixture.recipe.packs.push(pack);
+    }
+
+    let harness = Harness::new(LARGE);
+    let check = |passes, edges| {
+        registered_with_limits(
+            &harness,
+            passes,
+            &fixture,
+            AdmissionLimits {
+                decoded_bytes: 512 << 20,
+                edges,
+                ..limits()
+            },
+        )
+    };
+    // The group consumes one edge. The entry needs the other, even
+    // when an even division between the packs would give it zero.
+    let passes = Verdicts::new(COMPILER);
+    assert_eq!(check(&passes, 2).unwrap(), 2);
+    assert_eq!(check(&passes, 2).unwrap(), 0);
+    let passes = Verdicts::new(COMPILER);
+    assert_eq!(check(&passes, 64).unwrap(), 2);
+    assert_eq!(check(&passes, 64).unwrap(), 0);
+    let AdmissionError::Limit(Limit::Edges, ctx) = check(&passes, 1).unwrap_err() else {
+        panic!("cached WF cannot bypass the cumulative edge limit");
+    };
+    assert_eq!(
+        (ctx.used, ctx.limit, ctx.hash),
+        (Some(2), Some(1), Some(entry.body.hash))
     );
 }

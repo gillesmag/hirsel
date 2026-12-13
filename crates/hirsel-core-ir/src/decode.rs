@@ -222,9 +222,8 @@ impl<'b> Debit<'b> {
     /// Local admission can distribute body work when members, slots and deadline
     /// are unbounded (live bytes and nesting may still be bounded, with each
     /// worker's share reserved from the shared budget and serial fallback on
-    /// `DecodeLimit::Bytes`). A finite members/slots/deadline attempt shares its
-    /// original debit serially so the first refusal keeps its exact cumulative
-    /// usage and deadline.
+    /// `DecodeLimit::Bytes`). Finite admission grants require disjoint work shares
+    /// and serial fallback on the original debit for precise refusals.
     pub fn local_worker_limits(&self, bytes: usize) -> Option<DecodeLimits> {
         let b = self.budget;
         (b.limit_members == usize::MAX && b.limit_slots == usize::MAX && b.deadline.is_none())
@@ -237,7 +236,20 @@ impl<'b> Debit<'b> {
             })
     }
 
-    /// Remaining byte allowance on the shared budget.
+    /// Split the remaining work for a pack wave. The caller reserves the
+    /// live bytes and commits actual usage in order, or discards the wave
+    /// and runs serially if any share was too small.
+    pub fn pack_worker_limits(&self, bytes: usize, packs: usize) -> DecodeLimits {
+        let b = self.budget;
+        DecodeLimits {
+            bytes: bytes.min(b.bytes.get() / packs),
+            members: b.members.get() / packs,
+            slots: b.slots.get() / packs,
+            depth: b.depth,
+            deadline: b.deadline,
+        }
+    }
+
     pub fn limit_depth(&self) -> usize {
         self.budget.depth
     }

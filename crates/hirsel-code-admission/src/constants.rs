@@ -164,6 +164,7 @@ pub(super) fn bind_constant_slots(
             decoded,
             fact.as_ref().map(|f| f.1.as_slice()),
             &budget.scratch(),
+            None,
         ) {
             Ok(()) => {
                 if let Some(fact) = fact {

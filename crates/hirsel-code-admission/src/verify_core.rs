@@ -6,7 +6,7 @@ use super::*;
 pub struct BodyVerdicts(std::sync::Mutex<std::collections::HashSet<ContentHash>>);
 
 impl BodyVerdicts {
-    fn record(&self, key: ContentHash) {
+    pub(super) fn record(&self, key: ContentHash) {
         let mut rows = self.0.lock().unwrap();
         if rows.len() == GENERATION_ROWS {
             rows.clear();
@@ -34,6 +34,7 @@ impl VerifyCore<'_> {
         body: &DecodedBody,
         bound: Option<&[(ContentHash, ContentHash)]>,
         budget: &Debit<'_>,
+        deferred: Option<&mut Vec<ContentHash>>,
     ) -> Result<(), AdmissionError> {
         if matches!(self, Self::Strict) {
             return Ok(hirsel_core_ir::wf::metering_strict_with_budget(
@@ -63,7 +64,11 @@ impl VerifyCore<'_> {
         hirsel_meter::trace::count("admission body WF checks", 1);
         hirsel_core_ir::wf::metering_with_budget(&body.module, budget)?;
         if let Some((rows, key)) = verdict {
-            rows.record(key);
+            if let Some(pending) = deferred {
+                pending.push(key);
+            } else {
+                rows.record(key);
+            }
         }
         Ok(())
     }

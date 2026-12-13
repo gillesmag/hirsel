@@ -238,3 +238,37 @@ b0:
         },
     ));
 }
+
+#[test]
+fn packed_join_batches_preserve_ordinals_across_workers_and_frame_errors() {
+    use std::os::unix::fs::FileExt;
+    let modules: Vec<_> = (0..130).map(|i| text::parse(&format!(
+        "core v1\nsig g0 = () -> (u64)\ninst n0 = app@1/main/f{i} [] []\nfn f0 = n0 g0 {{\nb0:\n v0: u64 = const {i}\n return v0\n}}\n"
+    )).unwrap()).collect();
+    let reached: Vec<_> = modules
+        .iter()
+        .map(|m| m.identity(m.functions[0].instance))
+        .collect();
+    let join = |width, corrupt| {
+        let file = tempfile::tempfile().unwrap();
+        let mut units = OrderedUnits::new(file.try_clone().unwrap(), modules.len());
+        for (i, module) in modules.iter().enumerate().rev() {
+            units.insert(i, module.clone()).unwrap();
+        }
+        if corrupt {
+            let mut first = [0];
+            file.read_exact_at(&mut first, 0).unwrap();
+            first[0] ^= 1;
+            file.write_all_at(&first, 0).unwrap();
+        }
+        units.join_with_width(&reached[71], &reached, width)
+    };
+    let (serial, root) = join(1, false).unwrap();
+    let (parallel, other) = join(2, false).unwrap();
+    assert_eq!(root, other);
+    assert_eq!(serial.functions, parallel.functions);
+    assert_eq!(serial.instances, parallel.instances);
+    assert!(
+        matches!(join(2, true), Err(NativeStop::Input(e)) if e.kind() == std::io::ErrorKind::InvalidData)
+    );
+}

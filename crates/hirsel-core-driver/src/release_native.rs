@@ -640,12 +640,53 @@ fn prepare_release_unit(
         ordered.len(),
     );
     let mut owners = vec![None; ordered.len()];
-    let mut rows = std::collections::HashSet::new();
-    for (index, (identity, unit)) in ordered {
-        owners[index] = Some(unit.owner()?);
-        prepared.insert(index, unit.into_bound(&identity, &mut rows))?;
+    // Packed members arrive in pack order. Bound each worker's decoded
+    // batch and retain its shared type rows across batches. Only the caller
+    // writes the frame file, restoring the original encounter slots.
+    let width = if options.output_kind == OutputKind::Module {
+        crate::callable_variants::preparation_width()
+    } else {
+        1
+    };
+    if width == 1 {
+        let mut rows = std::collections::HashSet::new();
+        for (index, (identity, unit)) in ordered {
+            owners[index] = Some(unit.owner()?);
+            prepared.insert(index, unit.into_bound(&identity, &mut rows))?;
+        }
+    } else {
+        let mut rows: Vec<_> = (0..width)
+            .map(|_| std::collections::HashSet::new())
+            .collect();
+        let mut ordered = ordered.into_iter().peekable();
+        while ordered.peek().is_some() {
+            let groups = crate::callable_variants::batch(&mut ordered, width, |(_, (_, unit))| {
+                unit.code.body.len
+            });
+            let tasks = groups.into_iter().zip(&mut rows).collect();
+            let bound = hirsel_guard::in_order(tasks, |(group, rows)| {
+                group
+                    .into_iter()
+                    .map(|(index, (identity, unit))| {
+                        let owner = unit.owner()?;
+                        let module = unit.into_bound(&identity, rows);
+                        // Specialization visits the same generic instances at their
+                        // definitions and call sites. Hash their closures once.
+                        let identities = module
+                            .functions
+                            .iter()
+                            .map(|f| module.identity(f.instance))
+                            .collect();
+                        Ok((index, owner, module, identities))
+                    })
+                    .collect::<io::Result<Vec<_>>>()
+            })?;
+            for (index, owner, module, identities) in bound.into_iter().flatten() {
+                owners[index] = Some(owner);
+                prepared.insert_bound(index, module, identities)?;
+            }
+        }
     }
-    drop(rows);
     let mut owners = owners.into_iter();
     let variant_roots: Vec<Identity>;
     let roots = if entered.is_empty() {
@@ -671,7 +712,7 @@ fn prepare_release_unit(
     })?;
     drop(specialize);
     let join = crate::meter::trace::span("release join specialized bodies");
-    let mut joined = prepared.join(entry, &reached)?;
+    let mut joined = prepared.join_with_width(entry, &reached, width)?;
     drop(join);
     joined.0.coverage_rebound = options
         .coverage

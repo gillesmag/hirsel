@@ -35,7 +35,8 @@ pub(super) fn verify_packs<'a>(
         return Ok(pending);
     }
     let jobs = hirsel_guard::jobs();
-    if jobs == 1 || budget.local_worker_limits(1).is_none() {
+    let runtime = matches!(verifier, VerifyCore::Runtime(_));
+    if jobs == 1 || (!runtime && budget.local_worker_limits(1).is_none()) {
         return Ok(pending);
     }
     let mut pending = pending.into_iter().peekable();
@@ -49,12 +50,16 @@ pub(super) fn verify_packs<'a>(
             return Ok(fallback);
         };
         let available = (available / 2).min(budget.remaining_bytes());
-        let threads = jobs.min(available / (hirsel_guard::JOB_STACK + 2 * PACK_CHUNK_RAW_CAP));
+        // A runtime wave has one pack per share, including completed packs
+        // whose summaries are still live. Leave room for expanded IR and WF
+        // scratch alongside each decoded chunk.
+        let per_pack = if runtime { 8 } else { 2 } * PACK_CHUNK_RAW_CAP;
+        let threads = jobs.min(available / (hirsel_guard::JOB_STACK + per_pack));
         if threads < 2 {
             fallback.extend(pending);
             return Ok(fallback);
         }
-        let wave_cap = threads * 16;
+        let wave_cap = if runtime { threads } else { threads * 16 };
         let compressed_cap = (available / 4).max(PACK_CHUNK_RAW_CAP);
         let wave_scratch = budget.scratch();
         let mut wave: Vec<(PendingPack<'a>, Result<Vec<u8>, AdmissionError>)> = Vec::new();
@@ -88,9 +93,20 @@ pub(super) fn verify_packs<'a>(
         let threads = jobs
             .min(wave.len())
             .min(work_available / (hirsel_guard::JOB_STACK + 2 * PACK_CHUNK_RAW_CAP));
-        let limits = (threads >= 2)
-            .then(|| work_available / threads - hirsel_guard::JOB_STACK)
-            .and_then(|per_worker| budget.local_worker_limits(per_worker));
+        let limits = if runtime {
+            (threads >= 2 && threads == wave.len() && wave.iter().all(|(_, row)| row.is_ok())).then(
+                || {
+                    budget.pack_worker_limits(
+                        work_available / threads - hirsel_guard::JOB_STACK,
+                        threads,
+                    )
+                },
+            )
+        } else {
+            (threads >= 2)
+                .then(|| work_available / threads - hirsel_guard::JOB_STACK)
+                .and_then(|per_worker| budget.local_worker_limits(per_worker))
+        };
         let Some(limits) = limits else {
             drop(wave_scratch);
             for (item, _) in wave {
@@ -129,6 +145,9 @@ pub(super) fn verify_packs<'a>(
                 let mut frames = dev_frames::Frames::new(previous, false);
                 let mut tags = Vec::new();
                 let scratch = held.scratch();
+                if runtime {
+                    scratch.reserve(frames.deferred.insert(Vec::new()), members.len())?;
+                }
                 scratch.reserve(&mut tags, engine::ROW * 8)?;
                 let mut local_seen = [0; engine::ROW];
                 let mut engine_error = None;
@@ -175,6 +194,7 @@ pub(super) fn verify_packs<'a>(
                 }
                 drop((pack, chunk_scratch));
                 Ok(Some(VerifiedRange {
+                    verdicts: frames.deferred.unwrap_or_default(),
                     summaries,
                     tags,
                     engine_error,
@@ -189,6 +209,16 @@ pub(super) fn verify_packs<'a>(
             },
         );
         let results = match work {
+            // No speculative verdict or debit has escaped. Use the original
+            // budget for this wave and every following pack, so a scheduling
+            // limit never changes the first error or its cumulative usage.
+            Err(AdmissionError::Limit(Limit::DecodeBytes | Limit::Members | Limit::Edges, _))
+                if runtime =>
+            {
+                fallback.extend(wave.into_iter().map(|(item, _)| item));
+                fallback.extend(pending);
+                return Ok(fallback);
+            }
             Ok(results) => results,
             Err(AdmissionError::Limit(Limit::DecodeBytes, _)) => {
                 drop((reservation, wave_scratch));
@@ -222,6 +252,12 @@ pub(super) fn verify_packs<'a>(
             retained += range.bytes;
             budget.charge_members(range.members)?;
             budget.charge_slots(range.edges)?;
+            if let VerifyCore::Runtime(rows) = verifier {
+                hirsel_meter::trace::count("admission body WF checks", range.verdicts.len() as u64);
+                for key in range.verdicts {
+                    rows.record(key);
+                }
+            }
             for tag in range.tags {
                 if engine_error.is_none()
                     && engine::insert_tag(seen, engine::Requirement::Tag(tag))
@@ -256,6 +292,7 @@ pub(super) fn verify_packs<'a>(
 }
 
 struct VerifiedRange {
+    verdicts: Vec<ContentHash>,
     summaries: Vec<(usize, BodySummary)>,
     tags: Vec<EngineTag>,
     engine_error: Option<AdmissionError>,
@@ -364,6 +401,7 @@ pub(super) fn verify_chunk(
                 summaries.push((idx, summary));
             }
             Ok(VerifiedRange {
+                verdicts: Vec::new(),
                 summaries,
                 tags,
                 engine_error,
