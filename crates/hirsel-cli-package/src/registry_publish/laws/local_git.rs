@@ -56,8 +56,16 @@ fn git_snapshot(workspace: &Path, repository: &Path) -> String {
     commit
 }
 
+/// The receiving registry's check of a real packed frame, under the confined
+/// `check_library` worker (Landlock, sealed seccomp without exec, clone or
+/// socket, delegated cgroup). The worker is handed only the frames it decodes:
+/// no project directory, store, images or engine request. A malformed head under
+/// its own root is refused by the shared `C` decoder, the same verdict in- and
+/// out-of-process, deterministically, and leaves no job scratch behind.
 pub(super) fn check_on_receiving_worker(head: &Library, children: &[(Root, Library)]) {
+    use hirsel_compiler::Refusal;
     let scratch = tempfile::tempdir().unwrap();
+    let jobs = scratch.path().join("jobs");
     let closure: Vec<_> = children
         .iter()
         .map(|(root, library)| LibraryEntry {
@@ -67,17 +75,39 @@ pub(super) fn check_on_receiving_worker(head: &Library, children: &[(Root, Libra
         .collect();
     let worker = std::env::var_os("HIRSEL_DEV_TEST_DRIVER").expect("the registry compiler worker");
     let worker = hirsel_native_fixtures::workspace().join(worker);
-    let checked = ModulePolicy::resolve(None, &["host.compiler.workers=1"], 8 << 30)
+    let service = ModulePolicy::resolve(None, &["host.compiler.workers=1"], 8 << 30)
         .unwrap()
-        .service(worker.canonicalize().unwrap(), scratch.path().to_owned())
-        .check_library(&CheckLibraryRequest {
-            root: ContentHash(Root::of(&head.encoded).0),
-            content: &head.encoded,
+        .service(worker.canonicalize().unwrap(), jobs.clone());
+    let check = |content: &[u8]| {
+        let result = service.check_library(&CheckLibraryRequest {
+            root: ContentHash(Root::of(content).0),
+            content,
             closure: &closure,
             history: &[],
-        })
-        .unwrap();
+        });
+        let left: Vec<_> = fs::read_dir(&jobs)
+            .map(|dir| dir.map(|entry| entry.unwrap().file_name()).collect())
+            .unwrap_or_default();
+        assert!(left.is_empty(), "a check leaves job scratch {left:?}");
+        result
+    };
+    let checked = check(&head.encoded).unwrap();
     assert_eq!(checked.header.identity, head.content.id.to_string());
+    assert_eq!(checked.header.version, head.content.version.to_string());
+
+    // One byte short, under the root of the shortened bytes: the root check
+    // passes and the shared decoder refuses it.
+    let malformed = bytes::Bytes::copy_from_slice(&head.encoded[..head.encoded.len() - 1]);
+    let reason = hirsel_pkg::package_content::Content::decode_as(&malformed, false)
+        .err()
+        .expect("a truncated frame does not decode");
+    let expected = format!("content {}: {reason}", Root::of(&malformed));
+    for _ in 0..2 {
+        match check(&malformed) {
+            Err(Refusal::Rejected(said)) => assert_eq!(said.trim_end(), expected),
+            other => panic!("expected the decoder's refusal {expected:?}, got {other:?}"),
+        }
+    }
 }
 
 #[test]

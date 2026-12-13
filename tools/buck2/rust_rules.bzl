@@ -521,6 +521,9 @@ def hirsel_test(name, crate, crate_root, srcs, features, deps, manifest_dir, pac
     isolated_common = {key: value for key, value in common.items() if key != "args"}
     if name == PACK_SUITE:
         isolated_common["files_env"] = {}
+    # The Place install is read only by the bodies that install a Place; a
+    # listing runs no body and a delegated-cgroup case installs none.
+    without_place = dict(isolated_common, files_env = {key: value for key, value in isolated_common["files_env"].items() if key != "HIRSEL_PLACE_TEST_INSTALL"})
     if sharded:
         _rust_test(
             name = name + "-inventory",
@@ -528,7 +531,7 @@ def hirsel_test(name, crate, crate_root, srcs, features, deps, manifest_dir, pac
             labels = [],
             exec_compatible_with = test_platform(name),
             pool = not TESTS_ON_HOST,
-            **{key: value for key, value in isolated_common.items() if key != "test_binary"}
+            **{key: value for key, value in without_place.items() if key != "test_binary"}
         )
     pool_targets = []
     for index, case in enumerate(pool_cases):
@@ -582,7 +585,7 @@ def hirsel_test(name, crate, crate_root, srcs, features, deps, manifest_dir, pac
             exec_compatible_with = [budget_constraint("host")],
             pool = False,
             extra_env = environment,
-            **isolated_common
+            **(without_place if requirement == "user-scope" else isolated_common)
         )
     if openat2_targets:
         suite(name = name + "-openat2", tests = openat2_targets, labels = ["local-execution", "requires-openat2"])
