@@ -47,7 +47,7 @@ class AppAcceptanceFixturesTests(unittest.TestCase):
             self.assertIn('Exec(policy: "profiles.hcfg", profiles: ["index"])', editor_hcfg)
             self.assertIn('Env(["NOTES_SYNC"])', editor_hcfg)
             self.assertTrue((notes / "desktop/profiles.hcfg").is_file())
-            self.assertIn("_themes: Dir", editor_main)
+            self.assertIn("themes: Dir", editor_main)
             self.assertIn("_index: Exec", editor_main)
             self.assertIn('env.get(e, "NOTES_SYNC")', editor_main)
 
@@ -78,7 +78,7 @@ class AppAcceptanceFixturesTests(unittest.TestCase):
             render_hcfg = (render / "cli/hirsel.hcfg").read_text()
             self.assertIn('ReadOnlyDir("../assets/fonts")', render_hcfg)
             self.assertNotIn("Net(", render_hcfg)
-            self.assertIn("_fonts: Dir", (render / "cli/main.hirsel").read_text())
+            self.assertIn("fonts: Dir", (render / "cli/main.hirsel").read_text())
 
             for variant in fx.NOTES_MUTATIONS:
                 mutated = fx.render_notes_variant(variant)

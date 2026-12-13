@@ -144,11 +144,12 @@ pkg_v1.Package(
 
 _NOTES_EDITOR_MAIN = """\
 pub fn main(
-    _themes: Dir,
+    themes: Dir,
     _index: Exec,
     e: Env,
     out: Stdout,
 ) -> Result[(), Exit] waits {
+    let _ = themes
     match env.get(e, "NOTES_SYNC") {
         Ok(Some(url)) => {
             result.unwrap(stdout.write(out, "editor:online:"))
@@ -428,7 +429,8 @@ pkg_v1.Package(
 """
 
 _RENDER_CLI_MAIN = """\
-pub fn main(_fonts: Dir, out: Stdout) -> Result[(), Exit] waits {
+pub fn main(fonts: Dir, out: Stdout) -> Result[(), Exit] waits {
+    let _ = fonts
     result.unwrap(stdout.write(out, "render:ok\\n"))
     Ok(())
 }
