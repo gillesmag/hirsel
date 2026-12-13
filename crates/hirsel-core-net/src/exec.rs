@@ -5,7 +5,7 @@ use std::sync::Arc;
 mod policy;
 pub mod served;
 pub use crate::host::exec_api::*;
-pub use policy::{GRANT_SYNTAX, Policy, Profile, Request};
+pub use policy::{GRANT_SYNTAX, HOST_TARGET, Installation, Policy, Profile, Request, Written};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ArgToken {

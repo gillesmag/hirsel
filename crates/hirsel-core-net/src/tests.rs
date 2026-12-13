@@ -717,3 +717,91 @@ fn exec_terminal_narrowing_preserves_the_universal_remainder() {
     assert!(denied.permits("other", &[], &[], "work", true));
     assert_eq!(denied.charge(), Some(56));
 }
+
+/// EXEC-2: an installed profile names a recorded file by a path relative to the
+/// installation root and carries its recorded pin. Each way a record or profile
+/// can point outside the installation, or at bytes the record does not bind, is
+/// refused before any root is consulted, and a policy read with no host path
+/// has no root to resolve against.
+#[test]
+fn exec_installed_profiles_refuse_escapes_and_unbound_bytes() {
+    let request = crate::exec::Request::parse("policy helper").unwrap();
+    let pin = "11".repeat(32);
+    let parse = |files: &str, image: &str, sha: &str, dir: &str| {
+        let source = format!(
+            r#"exec_v1.Policy(install: Some(Install(target: "t", files: [{files}])), profiles: [("helper", Profile(image: "{image}", sha256: "{sha}", argv0: "h", args: [[]], env: [], dirs: [("work", "{dir}")], installed: true))])"#
+        );
+        match request.read_from(std::path::Path::new("."), Ok(source)) {
+            Ok(_) => panic!("{image} {dir}: a policy read without a host path has no root"),
+            Err(refusal) => refusal,
+        }
+    };
+    let listed = format!(r#"("bin/helper", "{pin}"), ("assets/a.txt", "{pin}")"#);
+    for (files, image, sha, dir, cause) in [
+        (
+            listed.as_str(),
+            "/bin/sh",
+            pin.as_str(),
+            "assets",
+            "install image `/bin/sh` is absolute",
+        ),
+        (&listed, "bin/../bin/helper", &pin, "assets", "`.` or `..`"),
+        (&listed, "bin/helper", &pin, "../outside", "`.` or `..`"),
+        (
+            &listed,
+            "bin/other",
+            &pin,
+            "assets",
+            "is not an installed file",
+        ),
+        (
+            &listed,
+            "bin/helper",
+            &"22".repeat(32),
+            "assets",
+            "pin differs from the install record",
+        ),
+        (
+            &listed,
+            "bin/helper",
+            &pin,
+            "missing",
+            "is not an installed directory",
+        ),
+        (
+            &format!(r#"("bin/helper", "{pin}"), ("BIN/helper", "{pin}")"#),
+            "bin/helper",
+            &pin,
+            "bin",
+            "duplicate destination",
+        ),
+        (
+            &format!(r#"("bin/helper", "{pin}"), ("bin", "{pin}")"#),
+            "bin/helper",
+            &pin,
+            "bin",
+            "duplicate destination as a file and a directory",
+        ),
+        (
+            &listed,
+            "bin/helper",
+            &pin,
+            "assets",
+            "needs a policy file the launch reads from a host path",
+        ),
+    ] {
+        let refusal = parse(files, image, sha, dir);
+        assert!(refusal.contains(cause), "{image} {dir}: {refusal}");
+    }
+    let unrecorded = format!(
+        r#"exec_v1.Policy(profiles: [("helper", Profile(image: "bin/helper", sha256: "{pin}", argv0: "h", args: [[]], env: [], dirs: [("work", ".")], installed: true))])"#
+    );
+    let refusal = request
+        .read_from(std::path::Path::new("."), Ok(unrecorded))
+        .err()
+        .unwrap();
+    assert!(
+        refusal.contains("needs the policy's install record"),
+        "{refusal}"
+    );
+}

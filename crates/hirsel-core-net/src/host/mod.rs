@@ -11,6 +11,8 @@ use darwin as provider;
 #[cfg(target_os = "linux")]
 use linux as provider;
 
+/// The target this runtime runs on (EXEC-2 install records).
+pub use provider::HOST_TARGET;
 pub(crate) use provider::RIGHTS_FLAGS;
 /// Suppress SIGPIPE on hosts that configure it per pipe descriptor.
 pub use provider::prepare_pipe_write;

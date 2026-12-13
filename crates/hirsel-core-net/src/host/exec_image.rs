@@ -1,6 +1,6 @@
 //! Native Exec admission. This module verifies the pinned executable images
 //! in place before main and re-checks them before each spawn (EXEC-4).
-use crate::exec::{Policy, Profile};
+use crate::exec::{Installation, Policy, Profile};
 use crate::host::image as host;
 use hirsel_core_ids::Sha256Digest;
 use ring::digest::{Context, SHA256};
@@ -208,8 +208,83 @@ impl PinnedImage {
     }
 }
 
+impl Installation {
+    /// Verify the installation before any profile is pinned (EXEC-2): it was
+    /// built for this host's target, and each installed file is a regular,
+    /// read-only file reached beneath the root without a symbolic link, with
+    /// the recorded SHA-256. Each `Install` profile's cwd label is a directory
+    /// reached the same way.
+    fn verify<'a>(&self, dirs: impl Iterator<Item = &'a str>) -> Result<(), String> {
+        if self.target != crate::exec::HOST_TARGET {
+            return Err(format!(
+                "Exec install: built for target {}, not this host's {}",
+                self.target.escape_default(),
+                crate::exec::HOST_TARGET
+            ));
+        }
+        let Some(root) = &self.root else {
+            return Err("Exec install: the launch read the policy from no host path".into());
+        };
+        let root = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY)
+            .open(root)
+            .map_err(|error| format!("Exec install root `{}`: {error}", root.display()))?;
+        let beneath = |path: &str, flags: i32| {
+            let name = std::ffi::CString::new(path).map_err(|_| "contains NUL".to_owned())?;
+            super::open_beneath(std::os::fd::AsFd::as_fd(&root), &name, flags).map_err(|error| {
+                match error.raw_os_error() {
+                    Some(libc::ENOENT) => "is missing".to_owned(),
+                    Some(libc::ELOOP | libc::EXDEV) => {
+                        "leaves the installation through a symbolic link".to_owned()
+                    }
+                    Some(libc::ENOTDIR) => {
+                        "is not beneath the installation as installed".to_owned()
+                    }
+                    _ => error.to_string(),
+                }
+            })
+        };
+        for (path, pin) in &self.files {
+            let refuse = |why: &str| format!("Exec install `{}`: {why}", path.escape_default());
+            let fd = beneath(path, libc::O_RDONLY | libc::O_NONBLOCK | libc::O_NOCTTY)
+                .map_err(|why| refuse(&why))?;
+            let mut file = File::from(fd);
+            let metadata = file
+                .metadata()
+                .map_err(|error| refuse(&error.to_string()))?;
+            if !metadata.is_file() {
+                return Err(refuse("is not a regular file"));
+            }
+            if std::os::unix::fs::PermissionsExt::mode(&metadata.permissions()) & 0o222 != 0 {
+                return Err(refuse("is writable; installed files are read-only"));
+            }
+            if sha256(&mut file).map_err(|error| refuse(&error.to_string()))? != *pin {
+                return Err(refuse("SHA-256 differs from the install record"));
+            }
+        }
+        for dir in dirs.filter(|dir| *dir != ".") {
+            beneath(dir, libc::O_RDONLY | libc::O_DIRECTORY)
+                .map_err(|why| format!("Exec install `{}`: {why}", dir.escape_default()))?;
+        }
+        Ok(())
+    }
+}
+
 impl Policy {
     pub fn pin_images(self) -> Result<(BTreeMap<String, PinnedProfile>, Vec<String>), String> {
+        if let Some(install) = self
+            .install
+            .as_ref()
+            .filter(|_| self.profiles.values().any(|profile| profile.install))
+        {
+            install.verify(
+                self.profiles
+                    .values()
+                    .filter(|profile| profile.install)
+                    .flat_map(|profile| profile.written.dirs.values().map(String::as_str)),
+            )?;
+        }
         let mut profiles = BTreeMap::new();
         let mut lines = Vec::new();
         for (name, spec) in self.profiles {

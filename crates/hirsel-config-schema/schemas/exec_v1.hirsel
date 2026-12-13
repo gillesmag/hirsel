@@ -1,6 +1,9 @@
 pub type Policy {
     /// Named execution profiles available to an Exec grant.
     profiles: Map[String, Profile],
+    /// The installed files that `installed` profiles name, for one target. The
+    /// root is the directory that holds this policy file.
+    install: Option[Install],
 }
 
 pub type Profile: codec {
@@ -12,6 +15,15 @@ pub type Profile: codec {
     env: Map[String, EnvValue],
     dirs: Map[String, String],
     terminal: bool = false,
+    /// Whether `image` and `dirs` are paths relative to the installation
+    /// root rather than absolute host paths.
+    installed: bool = false,
+}
+
+pub type Install: codec {
+    target: String,
+    /// Each installed file's root-relative destination and its SHA-256.
+    files: Map[String, String],
 }
 
 pub type Arg: codec = Lit(String) | Any | Rest

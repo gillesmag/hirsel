@@ -195,6 +195,7 @@ NATIVE_EXEC_TEST_CASES = [
     "provider_tests::exec_provider_tests::exec_provider_runs_in_place_and_uses_directional_pipes",
     "provider_tests::exec_provider_tests::exec_provider_refuses_post_launch_modification_replacement_and_symlink_swap",
     "provider_tests::exec_provider_tests::exec_provider_runs_system_shells_and_origin_tools",
+    "provider_tests::exec_provider_tests::exec_install_tests::exec_installed_helper_runs_after_the_installation_moves",
     "native::tests::exec_unix_recording_replays_without_host_resources",
     "native::tests::exec_child_records_its_own_replayable_output",
 ]

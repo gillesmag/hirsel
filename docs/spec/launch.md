@@ -492,7 +492,11 @@ names, and its binding then holds the grant's policy digest
 and every launch constraint, so replacing the profile file changes what the binding
 approves. Every launch with an `Exec` grant, `hirsel run` included, loads the policy once,
 compares its digest with this binding and builds the grant from that same loaded policy
-(EXEC-1).
+(EXEC-1). For an installed profile the digest binds the install record and the profile's
+root-relative paths but not the root, so a movable installation keeps its binding wherever
+it is moved. The root is the directory that holds the policy file at launch, and the launch
+verifies the installation before it pins any image
+([installed profiles](exec.md#installed-profiles)).
 A granted `Handover` parameter binds the single value `Handover` at its
 ordinal. The manifest uses the same spelling. The image's service declaration carries the
 handover protocol and TCP option layout versions and whether the entry holds
@@ -633,7 +637,8 @@ reach it there, never through a recipe path.
 A serving or other start makes a missing leaf; a Store-control start on a Directory Store does
 not, and is refused.
 An admission reads each Exec policy file beneath the opened leaf; a group with no leaf yet has
-no policy file. Entry names beneath a leaf are bytes, so a child's file whose name is not UTF-8
+no policy file. A policy read this way has no installation root, so it refuses an installed
+profile ([installed profiles](exec.md#installed-profiles)). Entry names beneath a leaf are bytes, so a child's file whose name is not UTF-8
 is deleted like any other.
 `DeleteStore(name)` removes the leaf and everything beneath it relative to the open
 descriptors, unlinking a link rather than following it. An offline reader of a group's local

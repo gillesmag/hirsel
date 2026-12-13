@@ -133,11 +133,13 @@ this emitted record. It cannot establish that anyone read the record.
 designates a set of launch profiles. A profile has these parts:
 
 - a **name**;
-- an absolute image path and its pinned SHA-256;
+- an image path and its pinned SHA-256. The path is absolute, or relative to an
+  installation root for an **installed profile** (below);
 - `argv0`;
 - a list of **argument forms**;
 - environment rules;
-- a set of **cwd labels**, each mapping to an absolute host directory;
+- a set of **cwd labels**, each mapping to a host directory, absolute or, for an installed
+  profile, relative to the installation root;
 - a `terminal` permission, which defaults to `false`. A `Terminal` launch requires this
   permission in the effective grant. A `Streams` launch works with either setting.
 
@@ -164,8 +166,9 @@ the caller's value and is absent when the caller gives none. Keys are non-empty
 and hold no `=` or NUL. `argv0`, literal arguments and fixed values hold no NUL.
 Every profile has at least one cwd label.
 
-The launcher reads the profile file before the run starts. A missing file, a malformed or
-non-absolute path, a value with a NUL, a malformed profile, an unknown name, or an image that
+The launcher reads the profile file before the run starts. A missing file, a malformed path,
+a non-absolute path in a profile that is not installed, a value with a NUL, a malformed
+profile, an unknown name, an installation that the checks below refuse, or an image that
 EXEC-4 refuses makes the run not start ([CAP-4](capabilities.md#cap-4-entry-grants)), and
 its one line names the profile and the cause. A script runs through its interpreter's
 profile, with the script path as a literal argument, and that path is outside the pin.
@@ -181,6 +184,71 @@ bytes. After the directories of each selected profile comes one byte for its ter
 permission, 0 for false or 1 for true. An enabled profile's approval line ends in
 `, terminal`. The digest covers everything a spawn can depend on. Printing it in place of the
 fixed values keeps those values off the approval line.
+
+#### Installed profiles
+
+A movable installation, such as a desktop bundle, carries its own helpers. Its policy file
+lies at the installation's root and holds an **install record**: the target the files were
+built for and each installed file's root-relative destination with the SHA-256 of its final
+bytes, after any step such as signing that changes them. A profile with `installed: true`
+names its image and cwd labels by root-relative paths. Its image must be a recorded file
+with the profile's pin, and each label is `.` (the root) or a directory that holds a
+recorded file.
+
+```hcfg
+exec_v1.Policy(
+    install: Some(Install(target: "aarch64-apple-darwin", files: [
+        ("bin/indexer", "<64 lowercase hex digits>"),
+        ("assets/themes/default.css", "<64 lowercase hex digits>"),
+    ])),
+    profiles: [
+        ("indexer", Profile(
+            image: "bin/indexer",
+            sha256: "<64 lowercase hex digits>",
+            argv0: "indexer",
+            args: [[Lit("--scan"), Any]],
+            env: [],
+            dirs: [("assets", "assets")],
+            installed: true,
+        )),
+    ],
+)
+```
+
+The installation root is the directory that holds the policy file, resolved once when the
+launch reads it. Nothing else supplies the root: not the program, a recipe, the environment
+or the build. A recorded path is `/`-separated, with no empty, `.` or `..` component, and is
+never absolute. Two destinations that differ only in ASCII case, or a destination that is
+also the directory of another, are duplicates. The policy refuses any of these, an installed
+image that is absolute or unrecorded, a pin that differs from the record, and an installed
+profile without a record. A policy that the launch reads beneath a directory descriptor
+rather than at a host path, such as a hosted group's, has no root and refuses an installed
+profile.
+
+Before it pins any image of a grant that names an installed profile, the launcher verifies
+the installation. The record's target must be the host's. Each recorded file must be reached
+beneath the root without following a symbolic link, must be a regular file that no one may
+write, and must have the recorded SHA-256. Each installed cwd label must be a directory
+reached the same way. A missing file, a link out of the installation, a writable file, a
+changed digest or a foreign target refuses the launch with one line naming the destination,
+and no process runs with the grant. EXEC-4 then pins and re-checks the image at each spawn as
+for any profile. The launch verifies the rest of the installation once. A cwd label is
+opened by its resolved path at each spawn, so a label directory replaced by a link after
+the launch is followed. Paths below it are still opened beneath it (EXEC-3).
+
+The digest binds an installed profile's written relative paths, never the root, so a moved
+installation keeps its digest and its approval. A host profile's paths are absolute and an
+installed one's relative, so the written paths tell the two apart. When the policy has an
+install record, the digest continues after the profiles with the target and the count of
+files, then each destination with its 32-byte pin in bytewise order of destination, each
+variable field and the count with the same `u32` encoding. A policy without a record has
+the same digest as before. The approval line names the resolved image path.
+
+An install record grants nothing. Declaring a helper in the record, or as a profile that
+the grant does not name, neither starts it nor authorizes its execution. Only the explicit
+`--grant` on the launching command names the profiles a run may use, and EXEC-1 still holds:
+an installed helper is not sandboxed, and the platform's own signing and execution policy
+still applies to it. On iOS no `Exec` provider exists, installed or not.
 
 ```hirsel core
 pub opaque type Exec
@@ -517,6 +585,12 @@ even for an observed leader, then reaps the direct child exactly once. If a grou
 fails while the leader is alive, it also attempts a direct kill. A refused group request
 against a zombie-only group leaves the observed status intact. An orderly end releases
 every registered launch and drains its direct reaps and adopted-child obligations.
+
+An installed profile (EXEC-2) changes none of this. Its helper leads its own group like any
+image, so releasing its `Proc` on an ordinary cancellation ends the helper and every
+descendant still in that group. The limits below hold for it unchanged: an abrupt death of
+the run, a descendant that leaves the group, and a process that an outside service starts
+for the helper are outside this cleanup.
 
 **Linux orphans.** The Linux supervisor is a child subreaper. Its scans exclude direct
 launches, pending launches and runtime helpers. It opens a candidate pidfd and verifies

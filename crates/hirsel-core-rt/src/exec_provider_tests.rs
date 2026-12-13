@@ -4,6 +4,9 @@ use hirsel_core_ids::launch::GrantKind;
 use hirsel_rt_host::host_file;
 use hirsel_rt_kernel::context;
 
+#[path = "exec_install_tests.rs"]
+mod exec_install_tests;
+
 fn exec_bytes(prefix: &[u8]) -> Buffer {
     Buffer {
         data: prefix.as_ptr().cast_mut(),

@@ -16,3 +16,9 @@ pub fn prepare_pipe_write(_: &impl std::os::fd::AsRawFd) -> std::io::Result<()> 
     // ignores the signal, and a program's runtime masks it around each write.
     Ok(())
 }
+
+/// The target this runtime runs on, as an Exec install record names it.
+#[cfg(target_arch = "x86_64")]
+pub const HOST_TARGET: &str = "x86_64-unknown-linux-gnu";
+#[cfg(target_arch = "aarch64")]
+pub const HOST_TARGET: &str = "aarch64-unknown-linux-gnu";

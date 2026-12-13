@@ -49,3 +49,11 @@ pub fn prepare_pipe_write(write: &impl std::os::fd::AsRawFd) -> std::io::Result<
     super::checked(unsafe { libc::fcntl(write.as_raw_fd(), F_SETNOSIGPIPE, 1) })?;
     Ok(())
 }
+
+/// The target this runtime runs on, as an Exec install record names it.
+#[cfg(target_os = "macos")]
+pub const HOST_TARGET: &str = "aarch64-apple-darwin";
+#[cfg(all(target_os = "ios", not(target_abi = "sim")))]
+pub const HOST_TARGET: &str = "aarch64-apple-ios";
+#[cfg(all(target_os = "ios", target_abi = "sim"))]
+pub const HOST_TARGET: &str = "aarch64-apple-ios-sim";
