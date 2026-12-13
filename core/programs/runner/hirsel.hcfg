@@ -27,6 +27,7 @@ pkg_v1.Package(
         ("runner-cutover.hirsel", "runner"),
         ("runner-place-loop.hirsel", "runner"),
         ("runner-place-setup.hirsel", "runner"),
+        ("runner-store-access.hirsel", "runner"),
         ("runner-launch.hirsel", "runner"),
         ("runner-startup.hirsel", "runner"),
         ("runner-place-room.hirsel", "runner"),

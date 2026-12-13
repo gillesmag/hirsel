@@ -1,0 +1,44 @@
+// What a Store-only phase reaches: install, class install, prepare and the Store operations.
+// The selected backing, the pure registration, schema and trigger declarations, and the
+// Store-opening grants Clock, Random and Tasks. No Net, listener, telemetry, Wire, mint,
+// grant or member: a Store-only phase cannot reach a serving input through this record.
+type StoreAccess[G: send, H: shareable + inert + send]: send {
+    backing: Backing,
+    place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
+    schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
+    triggers: triggers.Entries,
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+}
+
+// The Store-only projection of a launch's configuration. Every serving field drops here,
+// before the phase opens its Store.
+fn store_access[G: send, H: shareable + inert + send, S: send, A: send](
+    take p: PlaceRun[G, H, S, A],
+) -> StoreAccess[G, H] {
+    let PlaceRun(
+        backing: take backing,
+        place: place,
+        schema: schema,
+        triggers: take declared,
+        tasks: tasks,
+        clock: clock,
+        random: random,
+        ..,
+    ) = take p
+    let entries = match take declared {
+        PrepareTriggers(take listed) => take listed,
+        ServeTriggers(Some(TriggerConfig(entries: take listed, ..))) => take listed,
+        ServeTriggers(None) => triggers.empty_entries(),
+    }
+    StoreAccess(
+        backing: take backing,
+        place: place,
+        schema: schema,
+        triggers: take entries,
+        tasks: tasks,
+        clock: clock,
+        random: random,
+    )
+}

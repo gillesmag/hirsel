@@ -817,19 +817,26 @@ fn store_launch[G: send, H: shareable + inert + send, S: send, A: send](
             return Error(take e)
         },
     }
+    let selected: Selection = clone(p.selection)
+    let access = store_access(take p)
     if operates(launch.store_op) {
-        return run_store_op(p, take options, n_place, launch.store_op)
+        return run_store_op(access, take options, n_place, launch.store_op)
     }
     if let Some((attempt, image, held)) = launch.prepare {
-        return operate_prepare(take p, take options, n_place, attempt, image, held)
+        return operate_prepare(take access, take options, n_place, attempt, image, held)
     }
     if let Some(selection) = install {
         // A hosted `InstallAt` has no fates, so a held run refuses it `Unsettled`
         // (RUNNER-SPEC CHANGES-v2.72); dev's `InstallFrom` releases.
-        return finish_install(operate_install(take head, take p, take options, selection, n_place))
+        return finish_install(operate_install(
+            take head,
+            take access,
+            take options,
+            selection,
+            n_place,
+        ))
     }
-    let selection: Selection = clone(p.selection)
-    let _ = operate_install(take head, take p, take options, selection, n_place)?
+    let _ = operate_install(take head, take access, take options, selected, n_place)?
     Ok(Unstarted)
 }
 

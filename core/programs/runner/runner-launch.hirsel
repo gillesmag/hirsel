@@ -76,7 +76,7 @@ fn run_class_install[G: send, H: shareable + inert + send, A: send](
             (take options, _, _, _, _),
         ) => operate_install(
             take head,
-            take configured,
+            store_access(take configured),
             take options,
             ClassInstall(fields.activation),
             n_place,

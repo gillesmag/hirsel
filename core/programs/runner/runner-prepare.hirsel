@@ -27,13 +27,13 @@ pub fn prepare_place[G: send, H: shareable + inert + send, A: send](
         },
     )?
     let held = p.n_place
-    prepare_placed(take p, take options, held, take attempt, take image, take fates)
+    prepare_placed(store_access(take p), take options, held, take attempt, take image, take fates)
 }
 
 // The fates arrive as the launch's value-codec bytes; ones that do not decode,
 // or whose entries are unsorted or repeated, refuse the launch.
-fn operate_prepare[G: send, H: shareable + inert + send, S: send, A: send](
-    take p: PlaceRun[G, H, S, A],
+fn operate_prepare[G: send, H: shareable + inert + send](
+    take p: StoreAccess[G, H],
     take options: store.Opening,
     n_place: u64,
     attempt: LaunchBytes,
@@ -53,8 +53,8 @@ fn operate_prepare[G: send, H: shareable + inert + send, S: send, A: send](
     )
 }
 
-fn prepare_placed[G: send, H: shareable + inert + send, S: send, A: send](
-    take p: PlaceRun[G, H, S, A],
+fn prepare_placed[G: send, H: shareable + inert + send](
+    take p: StoreAccess[G, H],
     take options: store.Opening,
     n_place: u64,
     take attempt: Bytes,
@@ -65,30 +65,25 @@ fn prepare_placed[G: send, H: shareable + inert + send, S: send, A: send](
     prepare_ended(prepare_deploy(setup))
 }
 
-fn prepare_setup[G: send, H: shareable + inert + send, S: send, A: send](
-    take p: PlaceRun[G, H, S, A],
+fn prepare_setup[G: send, H: shareable + inert + send](
+    take p: StoreAccess[G, H],
     take options: store.Opening,
     n_place: u64,
     take attempt: Bytes,
     take image: Bytes,
     take fates: places.Fates,
 ) -> Result[PrepareConfig[G, H], StartError] {
-    let PlaceRun(
+    let StoreAccess(
         backing: take backing,
         place: place,
         schema: schema,
         clock: clock,
         tasks: tasks,
-        triggers: take config,
+        triggers: take entries,
         ..,
     ) = take p
     let Disk(scratch, ..) = view backing.source else {
         return Error(Missing("scratch"))
-    }
-    let entries = match take config {
-        PrepareTriggers(take listed) => take listed,
-        ServeTriggers(Some(TriggerConfig(entries: take listed, ..))) => take listed,
-        ServeTriggers(None) => triggers.empty_entries(),
     }
     Ok(PrepareConfig(
         scratch: scratch,
@@ -188,7 +183,14 @@ fn run_packed_prepare[G: send, H: shareable + inert + send, A: send](
     )
         ?=> Start
     let image = ReleaseImage(revision: take revision, digest: clone(digest), target: take target)
-    let setup = prepare_setup(take p, take options, n_place, take attempt, take digest, take fates)
+    let setup = prepare_setup(
+        store_access(take p),
+        take options,
+        n_place,
+        take attempt,
+        take digest,
+        take fates,
+    )
         ?=> Start
     let source = prepare_result(store.open_export(
         setup.scratch,
