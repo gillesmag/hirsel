@@ -694,7 +694,7 @@ pub fn project(a: App, s: Selection) -> Projection {
             if dev_tool(r.kind) && !s.disconnected && !connected(s, r) {
                 add(mut out, i, DeveloperTool)
             }
-            if r.kind == Sdk || r.kind == Workdir || r.kind == Class {
+            if r.kind == Sdk || r.kind == Workdir || r.kind == Class || r.kind == Limits {
                 add(mut out, i, Configuration)
             }
         }

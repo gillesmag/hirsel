@@ -383,7 +383,7 @@ impl Evaluator {
                             | Kind::TemplateSdk
                             | Kind::ProtocolSdk
                             | Kind::Class
-                    ) =>
+                    ) || r.kind == Kind::Limits && selection.command == super::Command::Dev =>
                 {
                     plan.own.configuration.push(r.clone())
                 }

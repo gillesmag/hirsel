@@ -162,9 +162,18 @@ fn app_per_key_root_limit_recorded_and_invalid_refused() {
         app.host(worker),
         app.root_limit(api, 67108864),
         app.root_limit(worker, 134217728),
+        app.limits(api, 3221225472u64),
     ])
 }"#;
     let deploy = p.plan(source, Command::Deploy).unwrap();
+    assert_eq!(deploy.own.memory_for("api"), None);
+    assert!(
+        deploy
+            .release
+            .configuration
+            .iter()
+            .any(|f| f.kind == Kind::Limits && f.key == "api" && f.amount == 3_221_225_472)
+    );
     assert_eq!(deploy.root_limits.get("api"), Some(&67_108_864));
     assert_eq!(deploy.root_limits.get("worker"), Some(&134_217_728));
     assert!(
@@ -179,6 +188,9 @@ fn app_per_key_root_limit_recorded_and_invalid_refused() {
     assert_eq!(dev.root_limits.get("api"), Some(&67_108_864));
     assert_eq!(dev.root_limits.get("worker"), Some(&134_217_728));
     assert!(dev.release.configuration.is_empty());
+    // Dev admits each member's release memory from its app.limits.
+    assert_eq!(dev.own.memory_for("api"), Some(3_221_225_472));
+    assert_eq!(dev.own.memory_for("worker"), None);
 
     let larger = p
         .plan(&source.replace("67108864", "268435456"), Command::Deploy)

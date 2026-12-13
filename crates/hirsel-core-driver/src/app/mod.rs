@@ -286,6 +286,14 @@ impl CheckedPlan {
     }
 }
 impl Own {
+    /// The release memory a dev session admits for `key` (`app.limits`): the old and new
+    /// generations' root limits together stay within it.
+    pub fn memory_for(&self, key: &str) -> Option<u64> {
+        self.configuration
+            .iter()
+            .find(|f| f.kind == Kind::Limits && f.key == key)
+            .map(|f| f.amount)
+    }
     pub fn classes_for<'a>(&'a self, manager: &'a str) -> impl Iterator<Item = &'a Fact> {
         self.configuration
             .iter()
