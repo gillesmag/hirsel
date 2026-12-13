@@ -98,12 +98,8 @@ pub(crate) fn class_rank(class: &str) -> u8 {
     }
 }
 
-/// A run's law rows. A run that asked for them and cannot show them is
-/// `Unobserved` with its cause, and does not pass; only FFI-8's `Foreign`
-/// excludes a run from observation.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub enum LawReport {
-    /// The run did not ask for law rows.
     #[default]
     Off,
     Unobserved(String),
@@ -111,9 +107,6 @@ pub enum LawReport {
     Observed(Observation),
 }
 
-/// What one observed run reported: its rows, and each tripwire site of the
-/// build by key with its `[hits, fails]`, a site the run never reached
-/// included (`docs/laws.md`, "Tripwire reach"). A reused pass keeps both.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Observation {
     pub rows: Vec<LawRow>,
@@ -253,7 +246,6 @@ fn parse_line(
 ) -> Option<()> {
     let mut fields = line.split('\t');
     let row = match fields.next()? {
-        // VOPR reads these counts separately from the law's verdict and strength.
         "case-coverage" => {
             let hits = fields.next()?.parse::<u64>().ok()?;
             let cases = fields.next()?.parse::<u64>().ok()?;

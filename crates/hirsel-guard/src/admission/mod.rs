@@ -1,4 +1,3 @@
-//! The host allowance is shared by request partitions and process-owned stores.
 mod budget;
 pub use budget::{BudgetReport, MemoryReservation, OwnerRefusal, ProcessBudget, sites};
 use std::sync::{Arc, OnceLock};

@@ -11,15 +11,11 @@ use std::process::Command;
 fn generic_runtime_operations(backend: Backend) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let make = "fn make[T:send](n:u64) -> (Sender[T],Receiver[T]) { channel.new(n) }";
-    // Each isolate first admits its 32-byte cause cell (MEM-24, FAIL-16), so a
-    // Capacity case's room is the refused admission's available bytes plus 32.
     let cap = "fn cap(take a: Result[Result[(), Causes], Capacity], requested:u64, available:u64) -> Result[(),Exit] { let Ok(Error(take causes)) = take a else { return Error(Exit(status:1)) }; for c in causes { return match c.kind { Capacity(k) => if k.requested==requested && k.available==available { Ok(()) } else { Error(Exit(status:2)) }, _ => Error(Exit(status:3)) } }; Error(Exit(status:4)) }";
     let launch = "fn launch[X:send,R:send](tasks:Tasks,bytes n:u64,take x:X,f:fn(take X)->R) -> Result[Task[R],(Capacity,X)] { task.try_spawn(tasks,bytes n,take x,f) }";
     let vectors = [
         (format!("{make}\npub fn main()->Result[(),Exit] {{ let (tx,rx):(Sender[()],Receiver[()])=make(1); let _=take tx; let _=take rx; Ok(()) }}"),64,0),
-        // P is logically 9 bytes and physically 16.
         (format!("{make}\n{cap}\ntype P:send {{a:u8,b:u64}}\npub fn main()->Result[(),Exit] {{ cap(isolate(fn() {{ let (tx,rx):(Sender[P],Receiver[P])=make(2); let _=take tx; let _=take rx; }}),82u64,81u64) }}"),81 + 32,0),
-        // A resource holder is 8, independent of its 16-byte resource block.
         (format!("{make}\n{cap}\nresource type R:send {{a:u64,b:u64}}\npub fn main()->Result[(),Exit] {{ cap(isolate(fn() {{ let (tx,rx):(Sender[R],Receiver[R])=make(1); let _=take tx; let _=take rx; }}),72u64,71u64) }}"),71 + 32,0),
         (format!("{make}\n{cap}\npub fn main()->Result[(),Exit] {{ cap(isolate(fn() {{ let (tx,rx):(Sender[u64],Receiver[u64])=make(18446744073709551615u64); let _=take tx; let _=take rx; }}),18446744073709551615u64,1000u64) }}"),1000 + 32,0),
         ("type P:send {a:u8,b:u64}\nfn transfer[T:send](take x:T)->T waits { let (tx,rx):(Sender[T],Receiver[T])=channel.new(1); result.unwrap(channel.send(tx,take x)); result.unwrap(channel.receive(rx)) }\npub fn main()->Result[(),Exit] { let p=transfer(P(a:7u8,b:11u64)); if p.a==7u8 && p.b==11u64 { Ok(()) } else { Error(Exit(status:1)) } }".to_owned(),1000,0),
@@ -73,8 +69,6 @@ fn generic_runtime_operations_llvm() {
 fn generic_counted_operations(backend: Backend) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let boxing = "fn boxed[T](take x:T)->Box[T] {box.new(take x)}\nfn unboxed[T](take x:Box[T])->T {box.unbox(take x)}";
-    // Each isolate first admits its 32-byte cause cell (MEM-24, FAIL-16), so a
-    // Capacity case's room is the refused admission's available bytes plus 32.
     let seen = "fn seen(take attempt: Result[Result[u64, Causes], Capacity]) -> u64 { let Ok(Error(take causes)) = take attempt else { return 0u64 }; for c in causes { return match c.kind { Capacity(k) => k.requested*10000u64+k.available*100u64, _ => 1u64 } }; 2u64 }";
     let mut vectors = vec![
         (
@@ -274,8 +268,6 @@ fn string_shorten_operations_llvm() {
     string_shorten_operations(Backend::Llvm);
 }
 
-// A declared finalizer grant reaches the native row: under a grant of 0 the finalizers'
-// allocations fail with Capacity and the program does not exit cleanly.
 fn resource_grant(backend: Backend) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let dir = tempfile::tempdir().unwrap();
@@ -329,9 +321,6 @@ fn ordered_generic_llvm() {
     ordered_generic(Backend::Llvm);
 }
 
-// map.get's Option[View[V]] row is made by substitution in the instance's own module.
-// With the rigid V placeholder left in its view field, the instance copied 24 bytes into
-// the caller's 8-byte slot: a segfault on Cranelift, a missed key under LLVM (M1 json).
 fn generic_view_payload(backend: Backend) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let dir = tempfile::tempdir().unwrap();
@@ -376,9 +365,6 @@ fn generic_view_payload_llvm() {
     generic_view_payload(Backend::Llvm);
 }
 
-// std.json.write_value[in r] reaches itself through a closure; erasing its region gives
-// that call row the instance's own key, and materialization added the body as a second
-// row of the key: two definitions of one link name, which LLVM rejects (M1 json matched).
 fn region_recursive_instance(backend: Backend) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let dir = tempfile::tempdir().unwrap();
@@ -471,7 +457,6 @@ fn ordered_stable(backend: Backend) {
         include_str!("../../../../core/front/cases/body/ordered-stable.hirsel"),
     );
 }
-/// FORM #65: compact values cross generic order and equality by their value row.
 fn ordered_compact(backend: Backend) {
     ordered_case(
         backend,
@@ -488,18 +473,6 @@ fn ordered_compact_cranelift() {
 fn ordered_compact_llvm() {
     ordered_compact(Backend::Llvm);
 }
-/// LANG-6 (native-model-fault-1023, N13): slots never needed at once share a home
-/// (hirsel_core_ir::extent::share_slots), so a straight-line body's frame is bounded
-/// by what is needed at once, not by its length. Each `?` call's result slot was a
-/// home of its own (108 KB at 3,000 calls on Cranelift, 192 KB on LLVM). The sum is
-/// n(n-1)/2 per level.
-///
-/// The bound is checked through the task stack: `place` recurses DEPTH levels
-/// before its straight-line body, so every level's frame is live at once. A task
-/// stack's allowance is 7.5 MiB (FAIL-17), which allows 7.5 KiB per level.
-/// A shared frame holds a few result slots and spills, well under that. Unshared,
-/// a level holds at least 36 B per call: 108 KB at 3,000 calls, so 1,024 levels
-/// need about 110 MB and fail with `Stack`.
 fn straight_line_calls(backend: Backend) {
     const DEPTH: u64 = 1024;
     for n in [3000u64, 10000] {
@@ -526,9 +499,6 @@ fn straight_line_calls_cranelift() {
 fn straight_line_calls_llvm() {
     straight_line_calls(Backend::Llvm);
 }
-/// A temporary a `let` view reaches keeps its storage while the view is read, and a
-/// closure environment whose address outlives its statement is never shared (the
-/// corpus case's values).
 fn statement_slot_extents(backend: Backend) {
     ordered_case(
         backend,

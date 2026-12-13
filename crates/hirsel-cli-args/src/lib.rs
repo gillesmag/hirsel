@@ -1,7 +1,4 @@
-//! Each command selects its argument schema and the request it constructs.
-// A request's prints go where `hirsel_guard::output` sends them: to the
-// process's streams, waiting while one is full, or into a workspace member's
-// capture. These shadow `std`'s macros in every module below.
+// Shadow std's print macros so request output routes through `hirsel_guard::output`.
 macro_rules! println {
     () => {
         ::hirsel_guard::output::write(false, format_args!("\n"))
@@ -711,11 +708,8 @@ commands! {
     "mcp", "mcp --url URL --credential-env VAR [--allow ENTRY...]", "Serve a Place's entries to an agent as MCP tools and resources on stdio.";
         Mcp(McpOption), None: DriveAllow as Repeatable, Url, CredentialEnv, HELP;
 }
-/// The spelling used by CLI selectors for fully qualified definitions.
 pub const DEFINITION_PATH_FORM: &str = "<package>@<major>/<module>/<definition>";
 
-/// Every `hirsel add` SOURCE form with one example (packages.md section 11, "Git forms"),
-/// printed by `hirsel add --help` and after each refused SOURCE.
 pub const ADD_SOURCES: &str = "\
 Sources:
   https://HOST/PATH                      https://example.com/json-1.0.0.hpkg

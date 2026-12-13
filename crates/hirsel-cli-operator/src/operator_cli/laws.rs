@@ -1,5 +1,3 @@
-// launch.md, "Source by content": --source sends a manifest of visible regular
-// files and streams only the digests named by Need, in the host's order.
 #[test]
 fn source_walk_manifest_approvals_and_refusals() {
     use crate::launcher::session::Writer;
@@ -63,8 +61,8 @@ fn source_walk_manifest_approvals_and_refusals() {
     let mut expected = Writer::default();
     expected.bytes(b".");
     expected.strings(&[]);
-    expected.len(0); // dirs
-    expected.len(0); // required entries
+    expected.len(0);
+    expected.len(0);
     expected.len(files.len());
     for ((path, content), digest) in files.into_iter().zip(digests) {
         expected.bytes(path.as_bytes());

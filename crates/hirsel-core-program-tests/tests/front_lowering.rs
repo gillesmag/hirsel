@@ -103,7 +103,6 @@ fn every_front_run_case_lowers_checked() {
     let next = AtomicUsize::new(0);
     let cases = AtomicUsize::new(0);
     let failures = Mutex::new(Vec::new());
-    // Each case re-checks the core packages, so the cases lower on parallel workers.
     let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
     std::thread::scope(|scope| {
         for _ in 0..workers {
@@ -266,8 +265,6 @@ fn {helper}{generics}({params}) -> Option[View[J]] in r {{ {expression} }}
             );
             for remove in keeps {
                 let mut unbound = (*program).clone();
-                // The read-loan helper and the lookup instruction can share one
-                // interned ABI. Change the helper and its callers as one declaration.
                 let mut changed = sig.clone();
                 changed.anchors.retain(|a| a.into != remove);
                 let signature = hirsel_core_ir::SigId(unbound.signatures.len() as u32);

@@ -1,5 +1,3 @@
-//! Forge repository identity and CI workflow installation.
-
 use super::super::contract::{self, Refusal, Result};
 use super::super::{
     signer::{self, Signers},
@@ -19,7 +17,6 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-// Network templates aligned with hirsel-lang/setup-hirsel 802b468f.
 const CHECKOUT_REV: &str = "de0fac2e4500dabe0009e67214ff5f5447ce83dd";
 const SETUP_HIRSEL_REV: &str = "802b468f8889bed97e8bfe5f6ef16ccf0145aa1c";
 const DEFAULT_HIRSEL_VERSION: &str = "v0.4.4-pre";

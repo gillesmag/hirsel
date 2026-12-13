@@ -19,7 +19,6 @@ fn tape_run_build(
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let fixture = include_str!("../../../../core/front/fixtures/recording/run.hirsel");
     let source = fixture.replace(edit.0, edit.1);
-    // An edit that no longer matches the fixture would rebuild the recorded program.
     assert!(
         edit.0.is_empty() || source != fixture,
         "edit {:?} missed the fixture",
@@ -56,10 +55,6 @@ fn tape_run_build(
     product.build(&entry, &options).unwrap().executable
 }
 
-/// External recording and replay end to end: recording runs with HIRSEL_RECORD
-/// set, replays with no grants on either engine, refuses a changed revision
-/// with exit 2 unless `--diagnose` is set, and checks both a changed write argument
-/// and a changed final outcome under diagnose.
 fn tape_run_replays(backend: Backend, other: Backend) {
     let dir = tempfile::tempdir().unwrap();
     let tape = dir.path().join("run.tape");
@@ -168,7 +163,6 @@ fn tape_run_replays_llvm() {
     tape_run_replays(Backend::Llvm, Backend::Cranelift);
 }
 
-/// CAP-8. Replay verifies the same stdout writes with no inherited input sources.
 #[test]
 fn run_tape_replays_stdin_and_env_without_host_sources() {
     use std::os::unix::process::CommandExt;
@@ -259,8 +253,6 @@ pub fn main(i: Stdin, e: Env, out: Stdout) -> Result[(), Exit] waits {
     );
 }
 
-/// A fixed clock and chooser drive two child waits. The engines must agree on
-/// task frames and channel results, and must replay each other's recording.
 #[test]
 #[ignore = "explicit native integration target"]
 fn recording_schedule_replays_across_engines() {
@@ -407,10 +399,6 @@ fn recording_schedule_replays_across_engines() {
     );
 }
 
-/// A slice end, a step-bound stop and a refused reservation replay on another
-/// build (docs/recording.md, "Another build"): each engine and optimisation
-/// level records the same frames for a run under step bounds, slice-end
-/// `TURN`s included, and each tape seals on the other engine.
 #[test]
 #[ignore = "explicit native integration target"]
 fn step_bounds_replay_across_engines() {
@@ -506,8 +494,6 @@ fn step_bounds_replay_across_engines() {
     assert!(slices >= 8, "the run must pass slice ends: {slices}");
 }
 
-/// Kills and reaps a spawned child process on drop so a panic in a test never
-/// leaks an orphaned process.
 struct ChildGuard(Option<std::process::Child>);
 
 impl ChildGuard {
@@ -706,8 +692,6 @@ pub fn main(p: Process, tasks: Tasks) -> Result[(), Exit] waits {
     assert_eq!(code, Some(0), "cancelled stop replay: {err}");
 }
 
-/// Step 8.2 (RL2): divergence ends the replay at its hand-counted frame
-/// position with exit status 1 and no further program output.
 #[test]
 #[ignore = "explicit native integration target"]
 fn rl2_divergence_ends_replay_at_position() {
@@ -721,7 +705,6 @@ pub fn main(out: Stdout) -> Result[(), Exit] {
     Ok(())
 }
 "#;
-    // Frame 1 = GRANT(Stdout), Frame 2 = STDOUT("alpha"), Frame 3 = STDOUT("beta"), Frame 4 = END.
     let build = |source: &str, tag: &str, replay: Option<ReplayPlan>| {
         let mut request = source_request(source, dir.path());
         request.inputs.packages[1] =
@@ -753,21 +736,18 @@ pub fn main(out: Stdout) -> Result[(), Exit] {
         diagnose: true,
     };
 
-    // (a) Send different bytes at frame 4 -> Diverged(Arg) at 4.
     let other_bytes = base.replace("\"beta\"", "\"gamma\"");
     let bin = build(&other_bytes, "arg", Some(diag.clone()));
     let (code, out, err) = tape_run(&bin, &[], None);
     assert_eq!((code, out), (Some(1), String::new()), "arg: {err}");
     assert!(err.contains("replay: Diverged(Arg) at 4"), "arg: {err}");
 
-    // (b) Omit the second send -> END reached at frame 4 -> Diverged(Extra) at 4.
     let omitted = base.replace("    result.unwrap(stdout.write(out, \"beta\"))\n", "");
     let bin = build(&omitted, "omit", Some(diag.clone()));
     let (code, out, err) = tape_run(&bin, &[], None);
     assert_eq!((code, out), (Some(1), String::new()), "omit: {err}");
     assert!(err.contains("replay: Diverged(Extra) at 4"), "omit: {err}");
 
-    // (c) Send an extra write after beta -> commit at frame 5 where tape has END -> Diverged(Schedule) at 5.
     let extra = base.replace(
         "    Ok(())",
         "    result.unwrap(stdout.write(out, \"gamma\"))\n    Ok(())",
@@ -819,7 +799,6 @@ fn run_tape_replays_fifo_after_eventless_receive() {
     assert_eq!(code, Some(0), "FIFO replay: {err}");
 }
 
-/// The recorded run sends two items to its own connection and receives both.
 const IDLE_RECORDED: &str = r#"
 pub fn main(out: Stdout) -> Result[(), Exit] waits {
     let (c, inbox): (Client[u64], Inbox[u64]) = result.unwrap(conn.new(2, bytes 0))
@@ -833,16 +812,6 @@ pub fn main(out: Stdout) -> Result[(), Exit] waits {
 }
 "#;
 
-/// A candidate that goes idle before the next recorded frame ends
-/// `Diverged(Idle)` there (recording.md, "Replay verdicts"). It waits for a
-/// third item where the recording wrote to Stdout: its only wait is on a
-/// connection, which replay feeds only from the stream's takes, so no
-/// later frame is reachable. The root stream's frames other than `TURN`s,
-/// by hand: `GRANT` of Stdout (1), the two `CONN_SEND`s (2, 3), the two item
-/// `TAKE`s (4, 5), then the Stdout write's `OP` (6), the frame the idle
-/// candidate cannot reach. Two
-/// replays of the same tape give the same line. A replay that parks on the
-/// wait never ends, and the harness timeout stops it.
 #[test]
 #[ignore = "explicit native integration target"]
 fn candidate_idle_before_the_next_frame_diverges() {
@@ -886,7 +855,6 @@ fn candidate_idle_before_the_next_frame_diverges() {
         ),
         "candidate",
     );
-    // `hirsel tape replay --candidate IMAGE` runs the image this way.
     let replay = || {
         let output = Command::new("timeout")
             .arg("60")

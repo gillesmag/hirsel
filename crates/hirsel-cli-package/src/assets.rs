@@ -1,4 +1,3 @@
-//! Explicit, offline export from the selected member's direct bindings.
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use hirsel_cli_args::{AssetsOption, Request};
 use hirsel_pkg::package_content::{Content, Id, Root, archive_digest};

@@ -1,10 +1,3 @@
-//! The flat engine against its oracle (COMPTIME-DIRECTION 3.2, E3): every run line
-//! also runs on the pure core twice, on the flat engine and on the tree walker. The
-//! two must end alike, with the same bytes charged, peak, steps, executed
-//! instructions, failure chain (kinds, messages and sites) and destination bytes,
-//! or stop with the same message. Both runs hash maps with one fixed key, since
-//! a fresh key moves probe lengths and so the instruction count. How deep the host stack goes differs between the
-//! engines, so a `Stack` failure (FAIL-17) or stop compares its outcome only.
 use hirsel_core_eval as eval;
 use hirsel_core_ir::{FuncId, Module};
 
@@ -200,8 +193,6 @@ pub(super) fn app_functions(
                 panic!("{name} copied a projected row: {body}");
             }
         }
-        // Reading one u64 through a field and an index of an unbound result moves
-        // eight bytes: a copy here is the whole array, taken before the index.
         for name in ["mounted_element", "grid_element"] {
             let body = test.functions[functions[name].index()]
                 .body

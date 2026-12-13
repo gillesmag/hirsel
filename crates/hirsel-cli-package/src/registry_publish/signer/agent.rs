@@ -1,6 +1,3 @@
-//! An ssh-agent client (draft-miller-ssh-agent): list the Ed25519-family keys and have one
-//! sign SSHSIG signed data.
-
 use super::super::Failure;
 use super::ssh::{self, Reader};
 use serde_json::Value;
@@ -14,7 +11,6 @@ const REQUEST_IDENTITIES: u8 = 11;
 const IDENTITIES_ANSWER: u8 = 12;
 const SIGN_REQUEST: u8 = 13;
 const SIGN_RESPONSE: u8 = 14;
-/// Longest agent reply read.
 const REPLY_LIMIT: usize = 256 * 1024;
 /// A security key may wait for a touch.
 const TIMEOUT: Duration = Duration::from_secs(60);
@@ -25,7 +21,6 @@ pub(crate) struct AgentKey {
     pub(crate) subject: Value,
 }
 
-/// Every Ed25519 and FIDO Ed25519 key the agent at `socket` holds, in its order.
 pub(crate) fn identities(socket: &Path) -> Result<Vec<AgentKey>, Failure> {
     let reply = exchange(socket, REQUEST_IDENTITIES, &[])?;
     let bad = || {
@@ -58,7 +53,6 @@ pub(crate) fn identities(socket: &Path) -> Result<Vec<AgentKey>, Failure> {
 }
 
 impl AgentKey {
-    /// The SSHSIG blob the agent's key makes over `msg` under `namespace`.
     pub(crate) fn sign(&self, namespace: &str, msg: &[u8]) -> Result<Vec<u8>, Failure> {
         let mut request = Vec::new();
         ssh::put_string(&mut request, &self.blob);
@@ -78,8 +72,6 @@ impl AgentKey {
         Ok(ssh::sshsig(&self.blob, namespace, signature))
     }
 
-    /// RFC 8709 §6 `string "ssh-ed25519", string sig`, or PROTOCOL.u2f's FIDO form, which
-    /// adds `byte flags, uint32 counter`.
     fn well_formed(&self, signature: &[u8]) -> bool {
         let mut r = Reader(signature);
         let sk = self.subject[0] == "sk-ed25519";

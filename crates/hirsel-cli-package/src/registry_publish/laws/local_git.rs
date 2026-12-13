@@ -74,7 +74,7 @@ pub(super) fn check_on_receiving_worker(head: &Library, children: &[(Root, Libra
             root: ContentHash(Root::of(&head.encoded).0),
             content: &head.encoded,
             closure: &closure,
-            history: &[], // Exact frames need no floor history rows.
+            history: &[],
         })
         .unwrap();
     assert_eq!(checked.header.identity, head.content.id.to_string());
@@ -160,8 +160,6 @@ pkg_v1.Package(name: "fixture.test/root", version: "1.2.3", min_hirsel: "0.6.0",
         (Some((2, "1.2.4")), "fixture.test/left@1 1.2.3"),
         (Some((4, wrong_root.as_str())), "fixture.test/left@1"),
     ] {
-        // Another signed log may omit the grandchild or claim the wrong package,
-        // version, or root for the child. A proof from the original log cannot help.
         let other = Peer::start();
         fixture.configure(&other);
         {
@@ -188,8 +186,6 @@ pkg_v1.Package(name: "fixture.test/root", version: "1.2.3", min_hirsel: "0.6.0",
     }
     fixture.route_to(&peer);
 
-    // A direct Git locator and a workspace selection both use the checked Git root;
-    // an unused local selection has no bearing on a publication.
     let unused = "sha256:".to_owned() + &"bb".repeat(32);
     let selected = format!(
         r#"selections: Some([("fixture.test/left@1", Selection(root: "{left}", locator: {locator})), ("fixture.test/unused@1", Selection(root: "{unused}", locator: {locator}))]),"#

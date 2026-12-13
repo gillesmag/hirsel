@@ -11,8 +11,6 @@ static TEST_FIXTURE: OnceLock<Mutex<Option<Fixture>>> = OnceLock::new();
 
 pub const FIXTURE_FLAG: &[u8] = b"--hirsel-fault-fixture=";
 
-/// One fixture invocation. The parent writes and closes the plan half of the
-/// channel before exec. The configured fixture validates its own operands.
 pub struct Fixture {
     socket: UnixStream,
     plan: Plan,
@@ -54,8 +52,6 @@ impl Fixture {
         })
     }
 
-    /// Acknowledge admission exactly once and retire the connected endpoint
-    /// before the fixture can start a guest or fork a worker.
     pub fn admit(mut self) -> io::Result<Vec<Vec<u8>>> {
         self.socket.write_all(&[0, 1, Role::Runtime as u8])?;
         self.plan.send(&self.socket)?;
@@ -63,7 +59,6 @@ impl Fixture {
     }
 }
 
-/// Admit a controller only for a local one-shot test process.
 pub fn arm_test_fixture(args: &mut Vec<String>) -> io::Result<()> {
     let Some(fd) = args
         .first()
@@ -89,8 +84,6 @@ pub fn test_fixture_armed() -> bool {
     TEST_FIXTURE.get().is_some()
 }
 
-/// Delegate the controller's single startup plan to the test process.
-/// `floor` is above the launcher's reserved descriptor slots.
 pub fn attach_test_fixture(command: &mut Command, floor: i32) -> io::Result<Option<TestReceipt>> {
     let Some(fixture) = TEST_FIXTURE.get() else {
         return Ok(None);
@@ -134,7 +127,6 @@ pub struct TestReceipt {
 }
 
 impl TestReceipt {
-    /// Relay the receipt only after the actual test executable admits the plan.
     pub fn verify(mut self) -> io::Result<()> {
         let mut receipt = [0; 3];
         self.socket.read_exact(&mut receipt)?;

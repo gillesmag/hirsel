@@ -8,7 +8,6 @@ pub struct ManifestLaunch {
     pub n_place: Option<u64>,
     pub recording: Option<bool>,
     pub workers: Option<u32>,
-    /// The declared Wasm32 compute profile. Compute admission checks its extents.
     pub compute: Option<cfg::Compute>,
 }
 

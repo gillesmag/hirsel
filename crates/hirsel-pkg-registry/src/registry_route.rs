@@ -1,5 +1,3 @@
-//! Local trust and longest-match routing for scoped packages.
-
 use crate::origin::Origin;
 use crate::package_manifest::name::{registry_scope, scoped};
 use crate::registry_verify::notes::{Log, Trust, Witnesses};
@@ -18,7 +16,6 @@ pub struct Route {
     status: Trust,
     legal: Hash,
     digest: Hash,
-    /// The pinned witness operators' names; none for a preview route (quorum 0).
     witnesses: Option<[String; 2]>,
 }
 
@@ -60,7 +57,6 @@ struct Pin {
     quorum: Quorum,
 }
 
-/// The built-in route's pins: a copy of `deploy/config/registry.json` in `hirsel-lang/registry`.
 const PUBLIC: &str = include_str!("public_registry.json");
 
 #[derive(Deserialize)]
@@ -276,7 +272,6 @@ impl Routes {
                 quorum: row.quorum,
             });
         }
-        // A user `Global` row replaces the built-in one; longer prefixes win either way.
         if !pins.iter().any(|pin| pin.prefix.is_empty()) {
             pins.push(Pin::public(PUBLIC)?);
         }
@@ -308,7 +303,6 @@ impl Routes {
         })
     }
 
-    /// Origins the user has pinned, including the built-in route when it applies.
     pub(crate) fn origins(&self) -> std::collections::BTreeSet<Origin> {
         self.entries
             .values()
@@ -331,7 +325,6 @@ impl Routes {
         Ok(self.match_scope(scope))
     }
 
-    /// The longest matching prefix; the `Global` row (user or built-in) always matches.
     fn match_scope(&self, scope: &str) -> &Route {
         let host = scope.split('/').next().unwrap();
         self.entries

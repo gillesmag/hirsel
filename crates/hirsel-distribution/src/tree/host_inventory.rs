@@ -1,5 +1,3 @@
-//! Version 1 of the inventory authenticated by the release archive digest.
-
 use super::{InventoryIndex, Registration};
 use crate::{Failure, MemberKind, Result};
 use hirsel_config_schema::install_layout;

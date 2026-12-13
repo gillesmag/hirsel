@@ -1,5 +1,3 @@
-//! Canonical v2 `Envelope<Value>` contract for `publish` and `registry *` commands (`D5 S2` / `G-99`).
-
 use hirsel_envelope::{
     ContractMode, Diagnostic, DiagnosticKind, DiagnosticSeverity, Effect, Envelope, ExitClass,
     Outcome as EnvelopeOutcome, Refusal as EnvelopeRefusal, RefusalCode, RetryPolicy,
@@ -7,10 +5,8 @@ use hirsel_envelope::{
 use serde_json::{Map, Value};
 use std::fmt;
 
-/// Result of a registry command before rendering as human lines or a v2 JSON envelope.
 pub type Result<T> = std::result::Result<T, Refusal>;
 
-/// Successful outcome of a registry command.
 pub struct Outcome {
     pub(crate) result: Value,
     pub(crate) warnings: Vec<Diagnostic>,
@@ -41,7 +37,6 @@ impl Outcome {
     }
 }
 
-/// Structured registry refusal mapped directly onto `Base::Registry` (`0..=7`) and `RefusalCode`.
 #[derive(Debug)]
 pub struct Refusal {
     exit: ExitClass,
@@ -163,7 +158,6 @@ pub(crate) fn dedup_warnings(warnings: Vec<Diagnostic>) -> Vec<Diagnostic> {
         .collect()
 }
 
-/// Refuse an operation that leaves one owner or revokes its own signer unless `--yes` was passed.
 pub(crate) fn confirm(yes: bool, owners: usize, revokes_self: bool) -> Result<()> {
     if !yes && (owners == 1 || revokes_self) {
         let message = if revokes_self {
@@ -180,7 +174,6 @@ pub(crate) fn confirm(yes: bool, owners: usize, revokes_self: bool) -> Result<()
     Ok(())
 }
 
-/// Seconds to wait from a `Retry-After` delta header, defaulting to 1s.
 pub(crate) fn retry_after(header: Option<&str>) -> u64 {
     header
         .and_then(|value| value.trim().parse::<u64>().ok())
@@ -188,7 +181,6 @@ pub(crate) fn retry_after(header: Option<&str>) -> u64 {
         .unwrap_or(1)
 }
 
-/// Emit one registry command's outcome either as a canonical v2 `Envelope<Value>` or human text.
 pub fn render(
     command: &str,
     base_contract: ContractMode,

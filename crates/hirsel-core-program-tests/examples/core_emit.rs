@@ -1,4 +1,3 @@
-//! Emit a CoreIR object for code-generation cost measurements and C ABI experiments.
 hirsel_guard::install!();
 
 use hirsel_cranelift::core::{Options, emit_object_with_layouts};

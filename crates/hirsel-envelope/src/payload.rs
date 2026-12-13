@@ -1,15 +1,7 @@
-//! Typed `result` payloads and the field tables `--help --json` publishes for them.
-//!
-//! [`payload!`](crate::payload) declares a result struct and its [`Payload::FIELDS`] table from the
-//! same field list, so the published contract cannot name a field the type lacks or miss one it
-//! has. A command writes its `result` by serializing the typed struct, never by indexing a `Value`.
-
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use std::path::PathBuf;
 
-/// One field of a published `result` payload: its wire name, JSON kind, and whether every payload
-/// of the type carries it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Field {
     pub name: &'static str,
@@ -17,12 +9,10 @@ pub struct Field {
     pub required: bool,
 }
 
-/// A `--json` `result` payload whose field table is generated with its declaration.
 pub trait Payload: Serialize {
     const FIELDS: &'static [Field];
 }
 
-/// The JSON kind a field's Rust type serializes to; `Option<T>` makes the field optional.
 pub trait Kind {
     const KIND: &'static str;
     const REQUIRED: bool = true;
@@ -50,9 +40,7 @@ impl<T: Kind> Kind for Option<T> {
     const REQUIRED: bool = false;
 }
 
-/// Declare a `result` payload struct and its [`Payload`] field table from one field list. Field
-/// names are the wire names: the struct must not rename fields. `Option` fields are optional and
-/// must skip serializing `None`.
+/// Field names are wire names (do not rename); `Option` fields must skip serializing `None`.
 #[macro_export]
 macro_rules! payload {
     (
@@ -76,8 +64,6 @@ macro_rules! payload {
     };
 }
 
-/// The published description of `T`: required `fields`, `optional_fields`, and each field's JSON
-/// kind under `types`.
 pub fn describe<T: Payload>() -> Value {
     let names = |required: bool| -> Vec<&str> {
         T::FIELDS
@@ -93,8 +79,6 @@ pub fn describe<T: Payload>() -> Value {
     json!({"fields": names(true), "optional_fields": names(false), "types": types})
 }
 
-/// Whether every field of `part` is a field of `whole` with the same kind: a partial payload (for
-/// example a refusal's evidence) stays inside the published contract. Usable in `const` asserts.
 pub const fn covers(whole: &[Field], part: &[Field]) -> bool {
     let mut i = 0;
     while i < part.len() {

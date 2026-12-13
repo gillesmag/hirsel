@@ -1,19 +1,13 @@
-//! The compiler's source: every file that decides what the compiler emits,
-//! hashed when the toolchain is built (docs/building.md, "Compiler identity").
 use sha2::{Digest, Sha256};
 use std::{
     fs, io,
     path::{Path, PathBuf},
 };
 
-/// What the digest covers beyond the crate closure, from compiler_source.toml,
-/// the one list the Buck generator (tools/buck2/compiler_source.py) also reads.
+/// Shared with `tools/buck2/compiler_source.py`; both read `compiler_source.toml`.
 pub struct Lists {
-    /// The pins the compiler is built with.
     pub pins: Vec<String>,
-    /// Directories outside the closure that a closure crate's build script compiles.
     pub extra: Vec<String>,
-    /// Crate subdirectories that build no part of the compiler.
     pub skipped: Vec<String>,
 }
 
@@ -28,8 +22,6 @@ pub fn lists() -> Lists {
     }
 }
 
-/// The strings of the top-level TOML array `key = ["...", ...]`, which may
-/// span lines.
 fn string_array(text: &str, key: &str) -> Result<Vec<String>, String> {
     let mut lines = text.lines().map(|line| strip_comment(line).trim());
     let mut value = loop {
@@ -60,9 +52,6 @@ fn string_array(text: &str, key: &str) -> Result<Vec<String>, String> {
     Ok(items)
 }
 
-/// The workspace crates `crate_dir` (repository-relative) compiles from:
-/// itself and its path dependencies, normal and build, on every target,
-/// transitively. Dev-dependencies build tests only.
 pub fn closure(root: &Path, crate_dir: &str) -> io::Result<Vec<String>> {
     let mut crates = Vec::new();
     let mut pending = vec![crate_dir.to_owned()];
@@ -86,16 +75,10 @@ pub fn closure(root: &Path, crate_dir: &str) -> io::Result<Vec<String>> {
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Section {
     Other,
-    /// `[dependencies]`, `[build-dependencies]`, `[target.<...>.dependencies]`,
-    /// or `[target.<...>.build-dependencies]`.
     Deps,
-    /// `[dependencies.<pkg>]`, `[build-dependencies.<pkg>]`,
-    /// `[target.<...>.dependencies.<pkg>]`, or `[target.<...>.build-dependencies.<pkg>]`.
     DepSubtable,
 }
 
-/// Extract `path` strings from Cargo normal and build dependency tables across
-/// all targets without pulling in a general TOML parser crate.
 fn manifest_path_deps(text: &str) -> Result<Vec<String>, String> {
     let mut paths = Vec::new();
     let mut section = Section::Other;
@@ -139,7 +122,6 @@ fn manifest_path_deps(text: &str) -> Result<Vec<String>, String> {
 
 fn parse_section_header(line: &str) -> Result<Section, String> {
     if line.starts_with("[[") {
-        // Array-of-tables headers (`[[bin]]`, `[[test]]`, `[[example]]`, ...) are never deps.
         return Ok(Section::Other);
     }
     let header = line
@@ -157,7 +139,6 @@ fn parse_section_header(line: &str) -> Result<Section, String> {
     })
 }
 
-/// Remove `# ...` comments outside quoted strings.
 fn strip_comment(line: &str) -> &str {
     let bytes = line.as_bytes();
     let mut i = 0;
@@ -178,7 +159,6 @@ fn strip_comment(line: &str) -> &str {
     line
 }
 
-/// Split `key = value` at the first `=` outside quotes.
 fn split_assignment(line: &str) -> Option<(&str, &str)> {
     let bytes = line.as_bytes();
     let mut i = 0;
@@ -201,7 +181,6 @@ fn split_assignment(line: &str) -> Option<(&str, &str)> {
     None
 }
 
-/// Parse a dotted TOML key path such as `target.'cfg(unix)'.build-dependencies`.
 fn parse_key_path(input: &str) -> Result<Vec<String>, String> {
     let mut keys = Vec::new();
     let mut rest = input.trim();
@@ -229,7 +208,6 @@ fn parse_key_path(input: &str) -> Result<Vec<String>, String> {
     Ok(keys)
 }
 
-/// Extract `path = "..."` from the interior of a TOML inline table `{ ... }`.
 fn inline_table_path(inner: &str) -> Result<Option<String>, String> {
     let mut start = 0;
     let bytes = inner.as_bytes();
@@ -316,7 +294,6 @@ fn parse_leading_string(input: &str) -> Result<(String, &str), String> {
     Err(format!("unterminated basic string: {input:?}"))
 }
 
-/// `a/b/../c` as `a/c`.
 fn normal(path: &str) -> String {
     let mut parts: Vec<&str> = Vec::new();
     for part in path.split('/') {
@@ -331,11 +308,7 @@ fn normal(path: &str) -> String {
     parts.join("/")
 }
 
-/// The repository-relative files the source digest covers: the [`Lists`]
-/// pins, and every file under its extra directories and each closure crate
-/// except its skipped directories. Names starting with `.` and Buck build files are skipped: a
-/// build recipe, like a profile, does not change what the compiler emits.
-/// Sorted.
+/// Excludes dot-entries and Buck build files because build recipes do not change compiler output.
 pub fn files(root: &Path, crate_dir: &str) -> io::Result<Vec<String>> {
     let lists = lists();
     let mut files = lists.pins.clone();
@@ -347,7 +320,6 @@ pub fn files(root: &Path, crate_dir: &str) -> io::Result<Vec<String>> {
     Ok(files)
 }
 
-/// The closure crates' directories and the extra directories.
 fn roots(root: &Path, crate_dir: &str, lists: &Lists) -> io::Result<Vec<String>> {
     let mut dirs = closure(root, crate_dir)?;
     dirs.extend(lists.extra.iter().cloned());
@@ -381,9 +353,6 @@ fn walk(
     Ok(())
 }
 
-/// SHA-256 over the domain and each file's name and bytes, each framed by its
-/// u64 LE length, in [`files`] order. Also the paths a change to any of them
-/// shows in: the pins and the directories walked.
 pub fn digest(root: &Path, crate_dir: &str) -> io::Result<([u8; 32], Vec<PathBuf>)> {
     let mut hash = Sha256::new();
     hash.update(b"hirsel.compiler-source.v1");
@@ -407,9 +376,6 @@ pub fn digest(root: &Path, crate_dir: &str) -> io::Result<([u8; 32], Vec<PathBuf
 
 #[cfg(test)]
 mod tests {
-    /// What decides the compiler's output is in its source digest: the LLVM
-    /// and kit pins, a dependency crate's sources, and the shared LLVM bridge
-    /// and lowering. A crate's tests and a Buck build file are not.
     #[test]
     fn the_source_digest_covers_the_pins_and_the_closure() {
         let dir = tempfile::tempdir().unwrap();

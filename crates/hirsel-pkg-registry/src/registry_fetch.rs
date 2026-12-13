@@ -1,5 +1,3 @@
-//! Pinned registry transport and verified local log state.
-
 use crate::package_content::{Id, Library, Root, check_identity};
 use crate::package_manifest::name::Version;
 use crate::package_sources::Transport;
@@ -22,15 +20,8 @@ pub type ReleaseHead<'a> = dyn Fn() -> Result<Checkpoint> + 'a;
 const NOTE_LIMIT: usize = 128 << 10;
 const BUNDLE_LIMIT: usize = (u16::MAX as usize + 2) * 256;
 const EVIDENCE_LIMIT: usize = 64 << 20;
-/// The largest status replay snapshot a log's `verified` state holds. `save`
-/// refuses a larger one, so `saved` refuses a larger file as not its own.
 const SNAPSHOT_LIMIT: usize = EVIDENCE_LIMIT;
-/// The largest `verified` payload: the note's length, the note and the
-/// snapshot.
 const VERIFIED_LIMIT: usize = 4 + NOTE_LIMIT + SNAPSHOT_LIMIT;
-/// The most pieces of conflict evidence a log's `conflicts/` keeps: the
-/// first ones found. A later conflict is still refused, but not recorded,
-/// so a log that equivocates without end cannot fill the disk.
 pub const CONFLICT_RECORDS: usize = 16;
 
 pub struct Client<'a> {
@@ -76,8 +67,6 @@ impl<'a> Client<'a> {
         self.route
     }
 
-    /// Fetch mutable checkpoints from the origin when verifying a submission.
-    /// Proof objects still use the ordinary cache path.
     pub fn after_submit(&self) -> Self {
         Self {
             revalidate_checkpoints: true,
@@ -186,7 +175,6 @@ impl<'a> Client<'a> {
                 covering_size,
             };
             match self.release_from_hint(head, name, &hint) {
-                // A hint whose minimum differs from its signed row locates nothing.
                 Ok(leaf) if leaf.min_hirsel() != hint.min_hirsel => {}
                 Ok(leaf) => {
                     if let Some((prior, _)) = verified.insert(hint.version.clone(), (hint, leaf))
@@ -206,8 +194,6 @@ impl<'a> Client<'a> {
         Ok(verified.into_values().collect())
     }
 
-    /// A graph edge pins a specific release. Cached locators suffice only if
-    /// their inclusion against this command's accepted head proves every pin.
     pub fn verify_pins(
         &self,
         head: &Checkpoint,
@@ -318,7 +304,6 @@ impl<'a> Client<'a> {
             .map_err(Into::into)
     }
 
-    /// Verify that a status leaf belongs to a status head accepted by this route.
     pub fn status_entry(&self, head: &Checkpoint, index: u64) -> Result<serde_json::Value> {
         let log = self.log(Log::Status);
         if !log.trust().owns(head) {
@@ -338,7 +323,6 @@ impl<'a> Client<'a> {
             .map_err(Into::into)
     }
 
-    /// Replay one scope's authority changes and releases from authenticated entry bundles.
     pub fn scope_history(
         &self,
         head: &Checkpoint,
@@ -360,7 +344,6 @@ impl<'a> Client<'a> {
         .map_err(Into::into)
     }
 
-    /// Verifies a covering historical head. A later usable head gives a conservative age.
     pub fn publication_time(
         &self,
         release: &Release,
@@ -512,8 +495,6 @@ impl<'a> Client<'a> {
         evidence: &[u8],
     ) -> Result<Release, Error> {
         let log = self.release_log(head).map_err(verification_error)?;
-        // OSV package names can accelerate lookup. A lagging, missing or foreign
-        // hint has no bearing on the authenticated release log.
         let doc: serde_json::Value = serde_json::from_slice(evidence).map_err(|_| Error::Entry)?;
         if let Some(items) = doc["affected"].as_array() {
             for item in items {
@@ -535,7 +516,6 @@ impl<'a> Client<'a> {
     pub fn evidence(&self, digest: Hash, limit: usize) -> Result<Vec<u8>> {
         let limit = limit.min(EVIDENCE_LIMIT);
         let path = format!("e/{}", hex(&digest));
-        // e/ objects are public and immutable. Their digest is their authentication.
         let cache = self.log(Log::Status).directory.join("objects").join(&path);
         if let Some(bytes) = read_checked(&cache, limit)?
             && Hash::from(Sha256::digest(&bytes)) == digest
@@ -732,8 +712,6 @@ impl LogCache<'_> {
         let checked = self.prove(|objects| {
             candidate.accept_after(previous, now, |path| {
                 if selecting && candidate.single_bundle() {
-                    // This same bundle is needed for selection. Its authenticated
-                    // leaves supply the level-zero hashes for the consistency proof.
                     if let Ok(tile) = candidate.release_tile(|path| objects.read(path)) {
                         return Ok(tile);
                     }

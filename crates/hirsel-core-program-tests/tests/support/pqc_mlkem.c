@@ -60,7 +60,6 @@ int main(int argc, char **argv) {
                 break;
             default: abort();
         }
-        // Only published oracle data and observable output live in the caller.
         uint8_t fixture[3648];
         assert(size <= sizeof fixture && fread(fixture, 1, size, f) == size);
         if (trace && !(kind == 'D' && (id == 86 || id == 87))) continue;

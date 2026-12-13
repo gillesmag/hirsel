@@ -10,7 +10,6 @@ use std::{
 static GATE: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
 static RAN_ON: Mutex<Vec<ThreadId>> = Mutex::new(Vec::new());
 
-/// A lookup that holds its thread until the gate opens.
 fn held(_: &CStr, _: usize) -> Answer {
     RAN_ON.lock().unwrap().push(thread::current().id());
     let mut open = GATE.0.lock().unwrap();
@@ -20,9 +19,6 @@ fn held(_: &CStr, _: usize) -> Answer {
     Ok(Vec::new())
 }
 
-/// A child that floods its channel with lookups costs the launcher at most the
-/// pool's threads: past the workers, lookups queue, and past the queue they are
-/// refused with `EAGAIN` at once instead of starting a thread each.
 #[test]
 fn child_lookups_past_the_host_pool_queue_or_refuse_without_threads() {
     let instance = [7; 16];
@@ -48,7 +44,6 @@ fn child_lookups_past_the_host_pool_queue_or_refuse_without_threads() {
         });
     }
     drop(sent);
-    // Only refusals can arrive while every admitted lookup is held.
     let mut refused = 0;
     while refused < over
         && let Ok(answer) = answers.recv_timeout(Duration::from_secs(5))

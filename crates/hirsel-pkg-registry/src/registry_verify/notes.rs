@@ -21,7 +21,6 @@ impl Log {
     }
 }
 
-/// Operator names come from the local trust configuration independently of note key names.
 pub enum Witnesses<'a> {
     Preview,
     Pinned([(&'a str, &'a str); 2]),
@@ -156,7 +155,6 @@ impl Trust {
         self.0 == checkpoint.policy
     }
 
-    /// Checks signatures without requiring a historical envelope to be fresh.
     pub fn authenticate(&self, note: &[u8]) -> Result<Checkpoint, Error> {
         if note.len() > NOTE_LIMIT || note.iter().any(|&byte| byte < b' ' && byte != b'\n') {
             return Err(Error::Note);

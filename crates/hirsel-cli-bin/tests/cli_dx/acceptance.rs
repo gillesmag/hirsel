@@ -120,8 +120,6 @@ fn native_instance_budget_applies_again_on_the_warm_store() {
             let message = diagnostic["message"].as_str().unwrap();
             assert!(message.contains("past the limit of 1"), "{message}");
             assert!(message.contains("build.native.instance_limit"), "{message}");
-            // `main` then `status`: the second instance passes the limit of 1,
-            // which the setting chose, on the cold and the warm store alike.
             assert_eq!(
                 diagnostic["repair"],
                 serde_json::json!({
@@ -189,10 +187,6 @@ fn forced_checker_panics_report_the_phase_and_request() {
 
 #[test]
 fn build_refuses_an_unreached_ill_typed_definition_as_check_does() {
-    // Bug: `main` never reaches `f`, so the build walked past its LANG-11 refusal,
-    // reported `accepted: true` and delivered an executable that `check` refuses.
-    // docs/spec/cli.md: build exits as check does, and `accepted` covers every
-    // checked definition. `true` is at line 2, column 21.
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
     std::fs::write(
@@ -247,7 +241,6 @@ fn build_refuses_an_unreached_ill_typed_definition_as_check_does() {
         assert_eq!((&site["line"], &site["column"]), (&2.into(), &21.into()));
     }
 
-    // A clean check leaves `next` empty.
     let clean_dir = root.join("clean");
     std::fs::create_dir(&clean_dir).unwrap();
     std::fs::write(
@@ -275,8 +268,6 @@ fn build_refuses_an_unreached_ill_typed_definition_as_check_does() {
 
 #[test]
 fn first_day_errors_name_the_correction() {
-    // Missing deployment input was masked by a failed context lookup. Misspelled
-    // commands sent users to generic help and appended a machine outcome.
     let dir = tempfile::tempdir().unwrap();
     let cases: &[(&[&str], &str, &str)] = &[
         (
@@ -677,8 +668,6 @@ fn test_watch_runs_the_saved_revision_through_the_resident_compiler() {
             .contains("--watch")
     );
 
-    // The directory convention also discovers modules that did not exist at
-    // startup, and deleting one removes its tests from the next run.
     let extra = app.join("extra.hirsel");
     save(&extra, "@test fn added() -> Result[(), ()] { Ok(()) }\n");
     let added = outcome();

@@ -1,10 +1,6 @@
 use super::request;
 use hirsel_core_driver::{Driver, Meter};
 
-/// A callee whose header is refused has an Error result (PROG-8 poison), which
-/// can supply neither a pattern payload nor a value, so a caller matching on it
-/// is not emitted. A callee refused only in its body keeps its declared result
-/// (69ec0b5f) and does not stop its callers.
 #[test]
 fn refused_callee_results_stop_emission_on_cold_cached_and_edited_requests() {
     for body in [
@@ -63,9 +59,6 @@ fn unresolved_closure_patterns_do_not_emit_or_use_undeclared_binders() {
 #[test]
 fn unresolved_bodies_suppress_cascades_without_hiding_independent_errors() {
     let dir = tempfile::tempdir().unwrap();
-    // The refused body's own independent error (`let k`) is reported cold, from
-    // its record when warm, and follows a change to the signature it reads (PROG-8
-    // poison).
     let source = |other: &str| {
         format!(
             "type Choice = Yes | No(u64)\nfn other() -> {other} {{ {other}_value() }}\nfn pattern(x: Choice) -> u64 {{ let k: u64 = other(); match x {{ Yes => 1u64, Missing(_) => 0u64 }} }}\nfn bool_value() -> bool {{ true }}\nfn u64_value() -> u64 {{ 0u64 }}\n"

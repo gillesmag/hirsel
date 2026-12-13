@@ -1,5 +1,3 @@
-//! Each public link names one immutable launcher image in private state. The
-//! digest in the link is the install receipt and changes in the same rename.
 use crate::{Code, Digest, Failure, Locked, Result, fsx, install::STATE, selection::Release, tree};
 use rustix::{
     fd::OwnedFd,

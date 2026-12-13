@@ -1,6 +1,3 @@
-/* Engine-agreement oracle: scripted clock, deterministic ready notifications,
-   and an adversarial chooser. Only the recording run links this provider; it
-   registers itself as the test runtime's launch before main. */
 #include "hirsel_core_rt_sites.h"
 #include <stdbool.h>
 #include <stdlib.h>

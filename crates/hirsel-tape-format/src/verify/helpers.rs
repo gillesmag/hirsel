@@ -1,4 +1,3 @@
-//! Helper routines for C2 blob reads/cycles, C3/C5 checks, and C6 cycle extraction.
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use super::{CausalEdge, FramePos, Violation};

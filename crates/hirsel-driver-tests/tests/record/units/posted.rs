@@ -1,15 +1,3 @@
-//! Law 5 Stage-2 (`FORMAT = 36`, P2 Slice S4):
-//! - Record 1 writer (`v1..v100`) + 4 readers polling `posted.read`/`posted.read_if_newer`
-//!   at `build.workers = 4`; replay at `build.workers = 1` and `build.workers = 8` -> all 5
-//!   streams `Sealed`.
-//! - Single-Unit independent replay (`--unit root.1`) -> `Sealed` using only `root.1` +
-//!   P6 `BLOB_STREAM`.
-//! - Inline `repeat_count` coalescing on `Arrival::PostedRead` and deduplicated `BLOB_STREAM`.
-//! - `hirsel_tape_format::verify` (C1–C7 `RegisterVerifier`) passes on valid tapes and
-//!   catches blob corruption (`BlobDigestMismatch`); corrupting 1 byte of a referenced blob
-//!   fails replay with `Corrupt`.
-//! - Helper-created `Posted[T]` survivor (`SurvivorKind::Posted = 8`) + `Publisher[T]`
-//!   crossing (snapshot tag `16`) + `Reader[T]` crossing (snapshot tag `17`) + `PostedRelease`.
 use crate::runtime::env_record_runtime;
 use crate::support::{native_options, source_request};
 use hirsel_core_driver::{Backend, Driver, Meter, package};
@@ -21,9 +9,6 @@ use std::os::unix::fs::FileExt;
 use std::path::Path;
 use std::process::Command;
 
-/// 1 writer (root, publishing v1..v100 with distinct Bytes payloads) + 4 reader
-/// helper units polling `posted.read` and `posted.read_if_newer` (including
-/// repeated same-version polls to exercise inline `repeat_count` coalescing).
 const P2_S4_FANOUT_1W_4R: &str = r#"
 fn make_payload(v: u64) -> Bytes {
     let mut b: Bytes = list.with_capacity(64)
@@ -149,10 +134,6 @@ pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
 }
 "#;
 
-/// Helper creates a `Posted[u64]`, publishes v2, returns `(Publisher[u64], Reader[u64])`
-/// and ends — exercising `POSTED_PUBLISHER` (16), `POSTED_READER` (17),
-/// `SurvivorKind::Posted` (8), subsequent publish at `current_version + 1 == 3`,
-/// and owner `PostedRelease` refund.
 const P2_S4_CROSSING_AND_SURVIVOR: &str = r#"
 fn read_u64(x: u64) -> u64 noalloc {
     x
@@ -231,7 +212,6 @@ fn p2_s4_posted_law5_fanout_workers_single_unit_coalesce_verify_and_tamper() {
     let dir = tempfile::tempdir().unwrap();
     let product = check_source(P2_S4_FANOUT_1W_4R, dir.path(), "p2s4");
     for backend in [Backend::Cranelift, Backend::Llvm] {
-        // Build with workers=4 (record), workers=1 (replay), workers=8 (replay).
         let prog_w4 = build_checked(&product, dir.path(), "p2s4", backend, 4);
         let prog_w1 = build_checked(&product, dir.path(), "p2s4", backend, 1);
         let prog_w8 = build_checked(&product, dir.path(), "p2s4", backend, 8);
@@ -252,7 +232,6 @@ fn p2_s4_posted_law5_fanout_workers_single_unit_coalesce_verify_and_tamper() {
         );
         assert!(!err.contains("truncated"), "{backend:?} truncated: {err}");
 
-        // 1. Offline verifier C1-C7 passes on the multi-worker tape.
         let file = std::fs::File::open(&tape_path).unwrap();
         let read_at = |at: u64, buf: &mut [u8]| file.read_at(buf, at);
         let report = verify::verify(read_at).unwrap();
@@ -268,7 +247,6 @@ fn p2_s4_posted_law5_fanout_workers_single_unit_coalesce_verify_and_tamper() {
             report.blobs, 100,
             "{backend:?}: BLOB_STREAM stores each of v1..v100 once"
         );
-        // 1b. CLI `hirsel tape verify` (human + `--json`) agrees on the real recorded Posted tape.
         let (vc, vo, ve) = crate::command::request(
             &[
                 "tape".into(),
@@ -297,7 +275,6 @@ fn p2_s4_posted_law5_fanout_workers_single_unit_coalesce_verify_and_tamper() {
         assert_eq!(vj["result"]["sealed"], 5, "{vj}");
         assert_eq!(vj["result"]["blobs"], 100, "{vj}");
 
-        // 2. Verify inline `repeat_count` coalescing on `Arrival::PostedRead`.
         let (mut index, hdr) = Index::open(read_at).unwrap();
         let mut max_repeat = 0u64;
         for stream_id in 1u32..=4 {
@@ -319,7 +296,6 @@ fn p2_s4_posted_law5_fanout_workers_single_unit_coalesce_verify_and_tamper() {
             "{backend:?}: expected coalesced repeat_count >= 8, got {max_repeat}"
         );
 
-        // 3. Replay whole run at workers=1 and workers=8 -> all 5 streams Sealed.
         for (label, prog) in [("w1", &prog_w1), ("w8", &prog_w8)] {
             let (code, out, err) = u4_replay(prog, &tape_path, None);
             assert_eq!(
@@ -329,7 +305,6 @@ fn p2_s4_posted_law5_fanout_workers_single_unit_coalesce_verify_and_tamper() {
             );
         }
 
-        // 4. Single-Unit independent replay (`--unit root.1`, plus root and root.0) -> Sealed!
         for unit in ["root", "root.0", "root.1", "root.3"] {
             let (code, out, err) = u4_replay(&prog_w1, &tape_path, Some(unit));
             assert_eq!(
@@ -339,11 +314,7 @@ fn p2_s4_posted_law5_fanout_workers_single_unit_coalesce_verify_and_tamper() {
             );
         }
 
-        // 5. Corrupt 1 byte of a referenced blob (re-sealing block xxh3):
-        //    - `verify` catches `BlobDigestMismatch`
-        //    - standalone replay of `root.1` fails on read with `Corrupt`!
         let (tamper_index, _) = Index::open(read_at).unwrap();
-        // Pick the blob referenced by the first PostedRead in root.1.
         let mut t_index = Index::open(read_at).unwrap().0;
         let mut r1_blocks = t_index.take(2).unwrap();
         let mut r1_dec = r1_blocks.decoder(read_at).unwrap();

@@ -1,4 +1,3 @@
-//! Shared manifest-edge discovery, with an explicit test resolution overlay.
 use super::*;
 
 #[derive(Default)]
@@ -8,7 +7,6 @@ pub(crate) struct TestBindings {
 }
 
 impl Workspace {
-    /// The aliases linked when a member is built. Only the selected member links its test aliases.
     pub fn linked_aliases<'a>(
         &'a self,
         member: &'a Member,
@@ -24,7 +22,6 @@ impl Workspace {
             .chain(tests.into_iter().flat_map(|bindings| &bindings.aliases))
     }
 
-    /// The allowance declared for this alias, including test-only bindings in a gate build.
     pub fn alias_allowance(&self, member: &Member, alias: &str, tests: bool) -> u32 {
         if let Some(mask) = member.ceilings.get(alias) {
             return *mask;
@@ -159,8 +156,6 @@ impl EdgeInputs<'_> {
 }
 
 impl Workspace {
-    /// Extend the resolution graph for a test operation only. Never merge
-    /// these aliases into canonical publication bindings.
     pub fn include_test_dependencies(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         if !self.test_bindings.is_empty() || !self.declares_test_dependencies() {
             return Ok(());

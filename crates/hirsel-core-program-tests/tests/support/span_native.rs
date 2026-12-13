@@ -1,5 +1,3 @@
-// The report describes implication before native specialization. Count each
-// guard once. Carry predicates are components of the word bounds checks.
 type SpanSites = std::collections::BTreeMap<String, Vec<(&'static str, bool)>>;
 
 fn span_sites(m: &c::Module, roots: &[FuncId], sites: &mut SpanSites) {
@@ -63,7 +61,6 @@ fn prepare_spans(
         for body in unit.functions.iter_mut().filter_map(|f| f.body.as_mut()) {
             share_slots(body, &unit.signatures);
         }
-        // report takes a root set. Every separately linkable function is open.
         let all: Vec<_> = (0..unit.functions.len())
             .map(|i| FuncId(i as u32))
             .collect();
@@ -121,8 +118,6 @@ fn span_residue_baseline_and_replay() {
         }
         assert_eq!(totals, [14, 26]);
     }
-    // Implication and committed rewrites are separate properties. Count
-    // residual overflow sites after the independent storage recheck.
     for (name, checked) in [
         ("word", 1),
         ("header", 3),
@@ -253,10 +248,6 @@ impl NativeInput for SpanEngine<'_> {
     }
 }
 
-/// The native harness reads charge observation from the environment, so the
-/// opposite mode runs in a child of this test binary. Observation changes the
-/// emitted code and adds the peak reservation check, so both modes must pass
-/// the same evaluator comparisons on their own.
 const CHARGE_OBSERVATION: &str = "HIRSEL_TEST_CHARGE_OBSERVATION";
 const SPAN_CHILD: &str = "HIRSEL_TEST_SPAN_OBSERVATION_CHILD";
 
@@ -297,7 +288,6 @@ fn span_residue_native_parity() {
         output.status,
         String::from_utf8_lossy(&output.stderr)
     );
-    // An exact filter that matches nothing also exits successfully.
     let cases = format!("native cases: {}", spans::CASES.len());
     assert_eq!(stdout.matches(&cases).count(), 2, "{stdout}");
     assert!(stdout.contains(" 1 passed;"), "{stdout}");

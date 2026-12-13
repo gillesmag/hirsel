@@ -1,4 +1,3 @@
-//! Debug tapes are owned by an invocation, not by a test or its result cache.
 use super::failure::{Repro, quote};
 use super::identity::InstancePlan;
 use super::launch::LaunchSpec;
@@ -14,8 +13,6 @@ use std::sync::{Arc, Mutex, OnceLock};
 pub const DEFAULT_DEBUG_REPORT_BYTES: u64 = 128 << 20;
 pub const REPORT_FULL: &str = "the debug report byte limit is exhausted";
 
-/// The report lock stays with this owner through output handback. Workspace
-/// members share it, its byte budget and its row ordinals.
 #[derive(Clone)]
 pub struct DebugReport(Arc<Report>);
 
@@ -85,8 +82,6 @@ impl DebugReport {
         })
     }
 
-    /// The caller has checked the transport length and digest. Both local and
-    /// imported files go through the same complete-tape and retention checks.
     pub fn import(&self, ordinal: usize, bytes: &[u8]) -> Result<PathBuf, String> {
         if bytes.len() as u64 > self.remaining() {
             return Err(REPORT_FULL.into());
@@ -158,7 +153,6 @@ impl DebugReport {
     }
 }
 
-/// Validate every stream and frame, not just the presence of an END block.
 fn validate_tape(read: impl Fn(u64, &mut [u8]) -> io::Result<usize>) -> Result<(), String> {
     use hirsel_tape_format::{END, Index};
     let (mut index, _) = Index::open(&read).map_err(|e| format!("invalid tape: {e:?}"))?;
@@ -224,8 +218,6 @@ impl Tape {
     }
 }
 
-/// Only the report fold can publish a finished recording. Dropping a stage
-/// deletes only that recording, including on client disconnect.
 #[derive(Debug)]
 pub(super) struct Pending {
     partial: PathBuf,

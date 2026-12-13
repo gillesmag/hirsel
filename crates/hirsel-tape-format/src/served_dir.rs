@@ -1,4 +1,3 @@
-//! The identity and rights of a crossed served Dir grant.
 use crate::{Corrupt, Cursor, put_varint};
 use std::num::NonZeroU64;
 
@@ -10,10 +9,6 @@ pub struct DirMount {
     pub ordinal: NonZeroU64,
 }
 
-/// Which Dir of a mount a handle designates. Every name is fixed in both
-/// recording and replay: the root; a Dir its home derived through the port
-/// before the mount crossed, by the server's handle id; or a Dir derived
-/// through a crossed handle, by the stream and object ordinal that made it.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum DirName {
     Root,
@@ -21,7 +16,6 @@ pub enum DirName {
     Tape { stream: u32, ordinal: NonZeroU64 },
 }
 
-/// A served Dir's identity: its mount and its name there.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct ServedDir {
     pub mount: DirMount,
@@ -36,7 +30,6 @@ impl ServedDir {
         }
     }
 
-    /// The stream that first holds this Dir as a tape object.
     pub fn home(self) -> u32 {
         match self.name {
             DirName::Root | DirName::Port(_) => self.mount.stream,

@@ -1,56 +1,21 @@
-//! A3 native differential generator (Cranelift `cranelift-fuzzgen` pattern).
-//!
-//! Bug class: a native backend disagrees with the in-process evaluator on a
-//! program no fixture author wrote: checked integer arithmetic and its
-//! overflow and division edges, float words, record, tuple and enum values
-//! packed across calls, resource drop order with failing finalizers, and the
-//! failure edges of `core/front/cases/body/failure-sites.hirsel` (a checked op,
-//! bounds, `fail` raised directly and through a call, a generic instance,
-//! `option.unwrap`, a finalizer, and a body failure plus a finalizer failure),
-//! a `bound steps` account that runs out between step-free calls and the
-//! checked operations among them, and recursion that ends in `Stack`.
-//!
-//! A seed names one source program. Every program the generator writes must
-//! check without refusal and lower to a module that passes `wf::module`; one
-//! that does not is a generator bug. Entries take and return scalars only, so
-//! aggregates cross calls between generated functions, never the C boundary.
-//! The oracle is the evaluator on the same module, never a stored expectation.
-//! Shapes whose answer follows from their own parameters also carry an
-//! [`Expected`] outcome derived before lowering, so a translation error every
-//! engine shares still disagrees with the generator.
-
 use hirsel_core_eval::Outcome;
 
-/// The seeds every PR smoke run executes. Seed `k` below
-/// [`Shape::ALL`]`.len()` leads with shape `k`, so this set reproduces every
-/// failure-sites shape before random shapes follow.
 pub const SMOKE_SEEDS: std::ops::Range<u64> = 0..24;
 
-/// One generated program and the runs that exercise it.
 pub struct Program {
     pub seed: u64,
     pub source: String,
-    /// Each run's entry and its arguments as `eval::scalar` text at the
-    /// entry's parameter types.
     pub runs: Vec<(String, Vec<String>)>,
-    /// Runs that need a task stack: recursion that ends in `Stack` and its
-    /// shallow calls. A runner without a task stack skips them.
     pub stack_runs: Vec<(String, Vec<String>)>,
-    /// Outcomes known from the generator's parameters alone, by index into
-    /// `runs`, which every engine must report.
     pub expected: Vec<(usize, Expected)>,
 }
 
-/// A run's outcome as the source program defines it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Expected {
-    /// The entry returns this one word.
     Returns(u64),
-    /// The run fails with this primary cause.
     Fails(&'static str),
 }
 
-/// splitmix64, shared with the A4 ownership shape generator.
 pub(crate) struct Rng(pub(crate) u64);
 impl Rng {
     pub(crate) fn next(&mut self) -> u64 {
@@ -124,7 +89,6 @@ impl Int {
             (0, (1i128 << bits) - 1)
         }
     }
-    /// A run argument biased to the edges checked arithmetic fails on.
     fn argument(self, rng: &mut Rng) -> String {
         let (lo, hi) = self.range();
         let value = match rng.below(9) {
@@ -140,8 +104,6 @@ impl Int {
         };
         value.to_string()
     }
-    /// A small nonzero literal of this type. A zero divisor or an
-    /// all-literal operation would be the checker's to refuse, not a run's.
     fn literal(self, rng: &mut Rng) -> String {
         format!("{}{}", 1 + rng.below(9), self.name())
     }
@@ -186,7 +148,6 @@ impl Field {
             Self::Bool => "true".into(),
         }
     }
-    /// `x` changed in a way that can fail: checked addition for an integer.
     fn bump(self, x: &str, rng: &mut Rng) -> String {
         match self {
             Self::Int(t) => format!("{x} + {}", t.literal(rng)),
@@ -196,8 +157,6 @@ impl Field {
     }
 }
 
-/// Float words that reach NaN payloads, signed zeros, infinities, subnormals
-/// and ordinary values.
 fn float_word(rng: &mut Rng, wide: bool) -> u64 {
     let special: [u64; 8] = if wide {
         [
@@ -225,52 +184,30 @@ fn float_word(rng: &mut Rng, wide: bool) -> u64 {
     if rng.chance(50) {
         *rng.pick(&special)
     } else if wide {
-        // An exponent near 1.0 keeps most arithmetic finite.
         (0x3f8u64 + rng.below(0x10)) << 52 | rng.next() >> 12
     } else {
         (0x78u64 + rng.below(0x10)) << 23 | (rng.next() >> 41)
     }
 }
 
-/// The shapes a program is made of.
 #[derive(Clone, Copy, Debug)]
 pub enum Shape {
-    /// `add`: a checked op at the edge of its type.
     Checked,
-    /// `at`: an index past an array's end.
     Bounds,
-    /// `raise`: `fail` with a String message.
     Raise,
-    /// `relay`: the same failure through a call.
     Relay,
-    /// `twice`: a checked op inside generic instances.
     Generic,
-    /// `first`: `option.unwrap` of `None`.
     Unwrap,
-    /// `finalize`: a finalizer that fails on the drop edge.
     Finalize,
-    /// `both`: a body failure, then a finalizer failure during cleanup.
     Both,
-    /// An expression tree of mixed checked and wrapping integer operations.
     Arithmetic,
-    /// Checked narrowing and wrapping truncation between widths.
     Widths,
-    /// Float arithmetic observed as words, and checked float-to-int.
     Float,
-    /// A record built in one call, changed in another and read in a third.
     Record,
-    /// A tuple returned and destructured across calls.
     Tuple,
-    /// An enum chosen in one call and matched in another.
     Enum,
-    /// Nested resources dropped in reverse order, some finalizers failing.
     Drops,
-    /// Step-free calls and checked operations inside `bound steps k`, with
-    /// `k` swept across the body's charges: every charge where the account
-    /// can run out, before and after a failure.
     Budget,
-    /// Self, mutual, bounded and resource-holding recursion with 4 KiB
-    /// frames: shallow calls return, a deep one fails with `Stack`.
     Recursion,
 }
 impl Shape {
@@ -295,9 +232,7 @@ impl Shape {
     ];
 }
 
-/// Shapes per program. Several shapes share one lowering and one link.
 const SHAPES: usize = 6;
-/// Runs per entry.
 const RUNS: usize = 3;
 
 struct Writer {
@@ -314,7 +249,6 @@ impl Writer {
         self.next += 1;
         self.next
     }
-    /// An entry with `params`, each run drawing fresh arguments.
     fn entry(&mut self, name: &str, params: &[Field]) {
         for _ in 0..RUNS {
             let args = params.iter().map(|p| p.argument(&mut self.rng)).collect();
@@ -385,8 +319,6 @@ impl Writer {
                     "fn first{n}(n: u64) -> u64 {{\n    let o: Option[u64] = if n > {limit} {{ Some(n) }} else {{ None }}\n    option.unwrap(take o) + n\n}}"
                 ));
                 let name = format!("first{n}");
-                // `None` at the limit; above it, `x + x`, which overflows at
-                // the top of `u64`.
                 for x in [limit, limit + 1, u64::MAX] {
                     let expected = if x <= limit {
                         Expected::Fails("Unwrap")
@@ -434,7 +366,6 @@ impl Writer {
                 while to == from {
                     to = *self.rng.pick(&Int::ALL);
                 }
-                // `widen` is exact; `narrow` checks; `truncate` drops high bits.
                 let op = if from.signed() == to.signed() && from.bits() < to.bits() {
                     "widen"
                 } else if from.bits() >= to.bits() && self.rng.chance(50) {
@@ -522,7 +453,6 @@ impl Writer {
                 let fields: Vec<Field> = (0..2 + self.rng.below(3))
                     .map(|_| Field::any(&mut self.rng))
                     .collect();
-                // The callee returns its parameters rotated by one.
                 let k = fields.len();
                 let params = fields
                     .iter()
@@ -590,7 +520,6 @@ impl Writer {
                     list(&a),
                     b.name(),
                 ));
-                // One entry per payload field, each reading it in the arm that carries it.
                 let binders = |skip: usize| {
                     (0..a.len())
                         .map(|i| {
@@ -629,7 +558,6 @@ impl Writer {
                     .map(|i| format!("d{i}: u64"))
                     .collect::<Vec<_>>()
                     .join(", ");
-                // The innermost value fails when its `d` is 0, like `both`.
                 let mut body = if self.rng.chance(50) {
                     format!("r{}.d - 1", depth - 1)
                 } else {
@@ -659,8 +587,6 @@ impl Writer {
                 self.line(format!(
                     "fn leaf{n}(x: u64) -> u64 {{\n    x {op} {lit}u64\n}}\n\nfn budget{n}(x: u64, k: u64) -> u64 {{\n    match (\n        bound steps k {{\n            let a = leaf{n}(x)\n            let b = a + {mid}u64\n            let mut acc = leaf{n}(b)\n            let mut i = 0u64\n            while i < {trips}u64 {{\n                acc = leaf{n}(acc)\n                i += 1u64\n            }}\n            acc\n        }}\n    ) {{\n        Ok(v) => v,\n        Error(e) => e.steps + 1000000007u64,\n    }}\n}}"
                 ));
-                // Each call and each trip charges at least one step, so the
-                // sweep's top runs the whole body and its bottom refuses it.
                 let charges = 2 + 2 * trips + 2;
                 let name = format!("budget{n}");
                 for x in [
@@ -690,14 +616,12 @@ impl Writer {
                         format!("even{n}")
                     }
                     2 => {
-                        // `bound steps` does not catch `Stack`: its arms never run.
                         self.line(format!(
                             "fn sunk{n}(d: u64) -> u64 {{\n    {PAD}\n    if d == 0u64 {{ pad[0u64] }} else {{ sunk{n}(d - 1u64) + pad[d % 512u64] - d + 2u64 }}\n}}\n\nfn bounded{n}(d: u64) -> u64 {{\n    match (bound steps 1000000000 {{ sunk{n}(d) }}) {{\n        Ok(v) => v,\n        Error(e) => e.steps,\n    }}\n}}"
                         ));
                         format!("bounded{n}")
                     }
                     _ => {
-                        // Every level holds a resource its unwinding drops.
                         let id = self.fresh();
                         self.line(format!(
                             "fn held{n}(d: u64) -> u64 {{\n    match R(id: {id}, d: 1) {{\n        Ok(r) => {{\n            {PAD}\n            if d == 0u64 {{ r.id + pad[0u64] }} else {{ held{n}(d - 1u64) + pad[d % 512u64] - d + r.d }}\n        }},\n        Error(_) => 0,\n    }}\n}}"
@@ -705,8 +629,6 @@ impl Writer {
                         format!("held{n}")
                     }
                 };
-                // Shallow depths stay far inside every build's stack; a
-                // million levels of 4 KiB frames exceed every build's.
                 for d in [0, 1 + self.rng.below(8), 1_000_000] {
                     self.stack_runs.push((name.clone(), vec![d.to_string()]));
                 }
@@ -715,12 +637,9 @@ impl Writer {
         self.line("");
     }
 
-    /// An integer expression over `a`, `b` and `c` at `t`. Every operation
-    /// reads a parameter, so none folds at check time.
     fn expression(&mut self, t: Int, depth: u32) -> String {
         self.term(t, depth).0
     }
-    /// An expression and whether it reads a parameter.
     fn term(&mut self, t: Int, depth: u32) -> (String, bool) {
         if depth == 0 || self.rng.chance(25) {
             return match self.rng.below(4) {
@@ -748,8 +667,6 @@ impl Writer {
         (term, true)
     }
 
-    /// A float expression over `a` and `b`. Literals only scale a parameter's
-    /// value, so every generic operation infers its type from a parameter.
     fn float_expression(&mut self, depth: u32) -> String {
         if depth == 0 || self.rng.chance(20) {
             return self.rng.pick(&["a", "b", "(a * 1.5)"]).to_string();
@@ -776,7 +693,6 @@ const PRELUDE: &str = "resource type R {
 }
 ";
 
-/// The program seed `seed` names.
 pub fn generate(seed: u64) -> Program {
     let mut writer = Writer {
         rng: Rng(seed ^ 0xa3a3_a3a3_0068_0068),
@@ -802,8 +718,6 @@ pub fn generate(seed: u64) -> Program {
 }
 
 impl Program {
-    /// Each run whose [`Expected`] outcome `outcome` (by run index)
-    /// contradicts, naming the seed, run and both outcomes.
     pub fn unmet<'a>(&self, outcome: impl Fn(usize) -> &'a Outcome) -> Vec<String> {
         self.expected
             .iter()
@@ -828,9 +742,6 @@ impl Program {
             .collect()
     }
 
-    /// The source with one parameterless entry `closedK` per run `K`, which
-    /// calls the run's entry with its arguments as typed literals: the shape a
-    /// driver that supplies no arguments can run.
     pub fn closed(&self) -> String {
         let mut source = self.source.clone();
         for (k, (name, args)) in self.runs.iter().enumerate() {
@@ -857,7 +768,6 @@ struct Signature {
     result: String,
 }
 
-/// The parameter and result types of generated function `name`.
 fn signature(source: &str, name: &str) -> Option<Signature> {
     let line = source
         .lines()
@@ -889,9 +799,6 @@ fn typed_literal(ty: &str, arg: &str) -> String {
     }
 }
 
-/// The `Shape::Unwrap` expectation catches a comparison every engine shares:
-/// with the emitted `>` turned into `>=`, the evaluator returns at the limit
-/// where the source fails with `Unwrap`.
 #[test]
 fn unwrap_expectation_catches_a_shared_comparison_flip() {
     let seed = 5;

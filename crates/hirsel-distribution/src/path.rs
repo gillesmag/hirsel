@@ -1,5 +1,3 @@
-//! Shell integration: the prefix `env` scripts and the journaled startup-file
-//! edits a fresh managed install makes. Upgrades never edit startup files.
 use crate::{
     Digest, Failure, Result,
     fsx::{self, fs},
@@ -65,8 +63,6 @@ fn fish_env(bin: &str) -> String {
     )
 }
 
-/// Write the stable env scripts and, for a fresh managed install, attach
-/// startup edits recorded in the PATH ledger. Returns notes for the user.
 pub(crate) fn reconcile(
     dir: &OwnedFd,
     state: &OwnedFd,
@@ -203,7 +199,6 @@ fn plan_edits(ledger: &mut Ledger, prefix: &Path, bin: &str) -> Result<()> {
     Ok(())
 }
 
-/// A user-owned rc symlink is edited through its resolved regular file.
 fn resolve_rc(file: &Path) -> PathBuf {
     match std::fs::symlink_metadata(file) {
         Ok(meta) if meta.file_type().is_symlink() => {
@@ -228,7 +223,6 @@ fn read_rc(file: &Path) -> Result<Option<Vec<u8>>> {
     }
 }
 
-/// Apply one pending edit if the file still has the exact planned content.
 fn apply(edit: &Edit) -> State {
     let Ok(current) = read_rc(&edit.file) else {
         return State::Abandoned;
@@ -273,7 +267,6 @@ fn replace(file: &Path, bytes: &[u8], mode: u32) -> std::io::Result<()> {
     File::open(parent)?.sync_all()
 }
 
-/// One advisory lock for startup files shared by every prefix of this user.
 fn rc_lock() -> Result<OwnedFd> {
     let base = hirsel_dirs::state_home()
         .ok_or_else(|| Failure::input("HOME", "HOME is not an absolute path"))?
@@ -289,8 +282,6 @@ fn rc_lock() -> Result<OwnedFd> {
     Ok(lock)
 }
 
-/// Remove verified installer-owned startup edits and the env scripts.
-/// `keep_startup` leaves the startup files as they are.
 pub(crate) fn remove(dir: &OwnedFd, state: &OwnedFd, keep_startup: bool) -> Result<Vec<String>> {
     let ledger = fsx::read_record::<Ledger>(state, LEDGER)?;
     let mut notes = Vec::new();

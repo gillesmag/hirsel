@@ -1,5 +1,3 @@
-//! One sequential discovery pass, followed by positioned reads of each stream
-//! and content-addressed reads of `BLOB_STREAM`.
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::blobs::{BLOB_CHUNK, BLOB_START, BlobEntry, BlobIndex, BlobKind, BlobSlice};
@@ -17,7 +15,6 @@ struct Location {
     offset: u64,
 }
 
-/// Summary state of one indexed stream (recorded, opaque native helper, or pruned epoch).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum StreamState {
     Recorded {
@@ -110,7 +107,6 @@ pub struct Index {
 }
 
 impl Index {
-    /// Check every block in file order before exposing any stream or blob.
     pub fn open<E>(
         mut read: impl FnMut(u64, &mut [u8]) -> Result<usize, E>,
     ) -> Result<(Self, Header), ReadError<E>> {
@@ -380,7 +376,6 @@ impl Index {
         damaged.map_or(Ok(()), |block| Err(Stop::Damaged(block)))
     }
 
-    /// All streams ended (or are complete opaque/pruned tombstones) and their parents are present.
     pub fn is_complete(&self) -> bool {
         !self.partial
             && self.streams.values().all(|stream| {
@@ -391,32 +386,26 @@ impl Index {
             })
     }
 
-    /// The state of an indexed stream (`Recorded`, `Opaque`, or `Pruned`).
     pub fn stream_state(&self, id: u32) -> Option<StreamState> {
         self.streams.get(&id).map(Stream::state)
     }
 
-    /// The `(parent_stream, spawn_index)` of a helper stream (None for root).
     pub fn stream_parent(&self, id: u32) -> Option<(u32, u64)> {
         self.streams.get(&id).and_then(Stream::parent)
     }
 
-    /// The tape's 16-byte identifier from block 0.
     pub fn tape_id(&self) -> [u8; 16] {
         self.tape_id
     }
 
-    /// Whether `BLOB_STREAM` ended with an explicit `TRUNCATED` block.
     pub fn is_blob_truncated(&self) -> bool {
         self.blob_truncated
     }
 
-    /// Indexed blobs in `BLOB_STREAM`, keyed by SHA-256 digest.
     pub fn blobs(&self) -> &BTreeMap<[u8; 32], BlobEntry> {
         &self.blobs
     }
 
-    /// Snapshot the blob index metadata for shared read access during replay.
     pub fn blob_index(&self) -> BlobIndex {
         BlobIndex {
             tape_id: self.tape_id,
@@ -425,8 +414,6 @@ impl Index {
         }
     }
 
-    /// Raw `(block_number, byte_offset)` locations of every block belonging to
-    /// stream `id`, starting with its header block (`seq == 0`).
     pub(crate) fn stream_locations(&self, id: u32) -> Option<Vec<(u64, u64)>> {
         let stream = self.streams.get(&id)?;
         let mut out = Vec::new();
@@ -441,7 +428,6 @@ impl Index {
         Some(out)
     }
 
-    /// Read and validate one raw wire block at `(number, offset)` without altering it.
     pub(crate) fn read_raw_block<E>(
         tape_id: &[u8; 16],
         number: u64,
@@ -459,8 +445,6 @@ impl Index {
         Ok(bytes)
     }
 
-    /// Scan a standalone sequence of `BLOB_STREAM` blocks (`seq = 0, 1, ...`)
-    /// into a [`BlobIndex`], used by the bounded epoch flight recorder.
     pub(crate) fn index_blob_stream<E>(
         tape_id: [u8; 16],
         mut read: impl FnMut(u64, &mut [u8]) -> Result<usize, E>,
@@ -521,7 +505,6 @@ impl Index {
         Ok(index.blob_index())
     }
 
-    /// Read and verify one blob from `BLOB_STREAM` by SHA-256 digest.
     pub fn read_blob<E>(
         &self,
         digest: &[u8; 32],
@@ -530,7 +513,6 @@ impl Index {
         self.blob_index().read_blob(digest, read)
     }
 
-    /// Walk the parent's children by numeric spawn index, visiting each parent first.
     pub fn paths(&self) -> impl Iterator<Item = (u32, String)> + '_ {
         let mut stack: Vec<_> = self
             .streams
@@ -592,7 +574,6 @@ pub struct StreamBlocks {
 }
 
 impl StreamBlocks {
-    /// Exchange idle read storage without changing the stream position.
     pub fn swap_buffer(&mut self, bytes: &mut Vec<u8>) {
         std::mem::swap(&mut self.bytes, bytes);
     }

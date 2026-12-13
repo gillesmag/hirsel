@@ -1,4 +1,3 @@
-//! The upload of an attested recipe's objects to the host, relayed through `Data` frames.
 use super::{CHUNK, Upload};
 use crate::launcher::session::Attempt;
 use crate::operator::{self, Ask};
@@ -12,9 +11,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-/// The local end of an upload: `send_release` writes the admission bytes into one end of a
-/// socket pair, a pump relays them to the host as `Data`, and the host's `Need` parts are
-/// written back into the pair once the last one arrives.
 pub(super) struct Pump {
     peer: UnixStream,
     stopped: Arc<AtomicBool>,
@@ -69,7 +65,6 @@ impl Pump {
         })
     }
 
-    /// One `Need` part; after the last, the whole set goes to the sender as its Need.
     pub(super) fn need(&mut self, keys: Vec<ObjectKey>, last: bool) -> io::Result<()> {
         self.needed.extend(keys);
         if !last {

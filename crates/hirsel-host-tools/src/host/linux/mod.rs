@@ -1,4 +1,3 @@
-//! The driver's Linux host mechanisms.
 use std::{
     ffi::{CStr, OsString},
     fs::File,
@@ -20,25 +19,20 @@ pub(super) fn runtime_root(uid: libc::uid_t) -> Option<PathBuf> {
     Some(Path::new("/run/user").join(uid.to_string()))
 }
 
-/// The kit's Linux linker has both the ELF and Mach-O ports.
 pub fn installation_linker(kit: &Path, _library: &Path) -> io::Result<PathBuf> {
     Ok(kit.join("ld.lld"))
 }
 
 pub const INSTALLED_LINKER_LIBRARY: Option<&str> = None;
 
-/// A delegated cgroup v2 subtree can hold the launcher's children (launch.md).
 pub const CGROUPS: bool = true;
 
-/// Keep the checked image across an atomic replacement of its path.
 pub fn release_command(file: &File, executable: &Path) -> Command {
     let mut command = Command::new(format!("/proc/self/fd/{}", file.as_raw_fd()));
     command.arg0(executable);
     command
 }
 
-/// Create `to` as a copy of `from`: a reflink (`FICLONE`) where the file
-/// system shares extents, else a byte copy into the same new inode.
 pub fn clone_file(from: &mut File, to: &Path) -> io::Result<()> {
     let mut to = File::create_new(to)?;
     // SAFETY: FICLONE borrows both descriptors for the call.
@@ -48,16 +42,12 @@ pub fn clone_file(from: &mut File, to: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Reflink `from` into the empty `to` (`FICLONE`). False where the file system
-/// shares no extents between them; `to` is then unchanged.
 pub fn reflink(to: &File, from: &File) -> bool {
     // SAFETY: FICLONE reads two descriptors, both open for the call. A failed
     // clone leaves the destination unchanged.
     unsafe { libc::ioctl(to.as_raw_fd(), libc::FICLONE, from.as_raw_fd()) == 0 }
 }
 
-/// Give the calling thread a descriptor table of its own, released at thread
-/// exit, so no other thread's fork copies a descriptor it opens.
 pub fn private_descriptors() -> io::Result<()> {
     // Docker's default seccomp profile blocks unshare. Use the close_range
     // syscall directly for the glibc 2.28 ABI floor.
@@ -86,8 +76,6 @@ pub fn private_descriptors() -> io::Result<()> {
     Ok(())
 }
 
-/// Have `command`'s child receive `signal` when this process dies, and refuse
-/// to start it if this process is already gone.
 pub fn die_with_parent(command: &mut Command, signal: i32) {
     let parent = std::process::id();
     // SAFETY: these syscalls only set this child's parent-death signal and
@@ -105,13 +93,11 @@ pub fn die_with_parent(command: &mut Command, signal: i32) {
     }
 }
 
-/// Tie a `run` entry to this process: it is killed when this process dies.
 pub fn guard_run_entry(command: &mut Command) {
     command.env_remove("HIRSEL_HOST_PID");
     die_with_parent(command, libc::SIGKILL);
 }
 
-/// This thread's errno cell.
 pub fn errno_ptr() -> *mut libc::c_int {
     // SAFETY: libc returns this thread's errno cell.
     unsafe { libc::__errno_location() }
@@ -141,23 +127,18 @@ fn peer_credentials(stream: &UnixStream) -> io::Result<libc::ucred> {
     }
 }
 
-/// The result of setting a socket option. Linux sets one on a socket whose peer has
-/// closed.
 pub fn socket_option(set: io::Result<()>) -> io::Result<()> {
     set
 }
 
-/// The PID of the process at the other end of `stream`.
 pub fn peer_pid(stream: &UnixStream) -> Option<libc::pid_t> {
     peer_credentials(stream).ok().map(|cred| cred.pid)
 }
 
-/// The effective UID of the process at the other end of `stream`.
 pub fn peer_uid(stream: &UnixStream) -> io::Result<u32> {
     peer_credentials(stream).map(|cred| cred.uid)
 }
 
-/// A pipe whose ends are both close-on-exec from creation.
 pub fn pipe() -> io::Result<(OwnedFd, OwnedFd)> {
     let mut fds = [0; 2];
     // SAFETY: pipe2 fills two fresh descriptors.
@@ -176,7 +157,6 @@ pub unsafe fn receive(fd: RawFd, header: &mut libc::msghdr) -> isize {
     unsafe { libc::recvmsg(fd, header, libc::MSG_CMSG_CLOEXEC) }
 }
 
-/// The CPUs this process may run on.
 pub fn available_cpus() -> io::Result<NonZeroUsize> {
     let mut mask = vec![0usize; 16];
     loop {
@@ -202,8 +182,6 @@ pub fn available_cpus() -> io::Result<NonZeroUsize> {
     }
 }
 
-/// Make this process adopt its orphaned descendants, so the launcher can reap
-/// what a cgroup kill leaves.
 pub fn own_orphans() -> io::Result<()> {
     // SAFETY: this prctl only changes who adopts this process's descendants.
     if unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) } != 0 {
@@ -212,13 +190,10 @@ pub fn own_orphans() -> io::Result<()> {
     Ok(())
 }
 
-/// The path through which this process reaches the open file `fd`.
 pub fn fd_path(fd: &impl AsRawFd) -> io::Result<PathBuf> {
     Ok(PathBuf::from(format!("/proc/self/fd/{}", fd.as_raw_fd())))
 }
 
-/// Mark every descriptor above stderr close-on-exec. A kernel without
-/// close_range (before 5.11) leaves them as they are.
 pub fn close_inherited_descriptors() {
     // SAFETY: close_range only changes descriptor flags; it touches no memory.
     unsafe {
@@ -231,8 +206,6 @@ pub fn close_inherited_descriptors() {
     };
 }
 
-/// The path through which another process (a linker this process runs) reads
-/// the open file `fd`.
 fn shared_path(fd: &impl AsRawFd) -> io::Result<PathBuf> {
     Ok(PathBuf::from(format!(
         "/proc/{}/fd/{}",
@@ -241,14 +214,10 @@ fn shared_path(fd: &impl AsRawFd) -> io::Result<PathBuf> {
     )))
 }
 
-/// The running executable. /proc/self/exe stays bound to the loaded inode
-/// across replacement of its path.
 pub fn current_image() -> io::Result<PathBuf> {
     Ok(PathBuf::from("/proc/self/exe"))
 }
 
-/// An anonymous file that, once sealed, no one can change: a sealed memfd,
-/// read by other processes through `shared_path`.
 pub struct SealedFile(File);
 
 impl SealedFile {
@@ -272,7 +241,6 @@ impl SealedFile {
         &mut self.0
     }
 
-    /// Forbid every further write, resize and seal.
     pub fn seal(&mut self) -> io::Result<()> {
         let seals =
             libc::F_SEAL_WRITE | libc::F_SEAL_SHRINK | libc::F_SEAL_GROW | libc::F_SEAL_SEAL;
@@ -283,7 +251,6 @@ impl SealedFile {
         Ok(())
     }
 
-    /// The path through which another process reads the file.
     pub fn path(&self) -> io::Result<PathBuf> {
         shared_path(&self.0)
     }
@@ -297,8 +264,6 @@ fn owned(fd: RawFd) -> io::Result<File> {
     Ok(unsafe { File::from_raw_fd(fd) })
 }
 
-/// Open `name` in `parent` without following it: a directory, a file or the
-/// link itself, as a path-only descriptor.
 pub fn open_child(parent: &File, name: &CStr) -> io::Result<File> {
     // SAFETY: the descriptor and the NUL-terminated component live through openat.
     owned(unsafe {
@@ -310,7 +275,6 @@ pub fn open_child(parent: &File, name: &CStr) -> io::Result<File> {
     })
 }
 
-/// The parent of the open directory `directory`.
 pub fn open_parent(directory: &File) -> io::Result<File> {
     // SAFETY: directory is live and ".." is a static C string.
     owned(unsafe {
@@ -322,7 +286,6 @@ pub fn open_parent(directory: &File) -> io::Result<File> {
     })
 }
 
-/// The target of the link `link`, opened as `name` in `parent`.
 pub fn link_target(_parent: &File, _name: &CStr, link: &File) -> io::Result<PathBuf> {
     let mut bytes = vec![0u8; 256];
     loop {
@@ -348,8 +311,6 @@ pub fn link_target(_parent: &File, _name: &CStr, link: &File) -> io::Result<Path
     }
 }
 
-/// Open the regular file `opened` (`name` in `parent`) for reading. The caller
-/// checks that the result is the same file.
 pub fn reopen(_parent: &File, _name: &CStr, opened: &File) -> io::Result<File> {
     File::open(format!("/proc/self/fd/{}", opened.as_raw_fd())).map_err(|error| {
         match error.kind() {
@@ -360,7 +321,6 @@ pub fn reopen(_parent: &File, _name: &CStr, opened: &File) -> io::Result<File> {
     })
 }
 
-/// This process's resident set in bytes (`/proc/self/statm`), 0 when it cannot be read.
 pub fn resident_bytes() -> u64 {
     std::fs::read_to_string("/proc/self/statm")
         .ok()
@@ -371,9 +331,6 @@ pub fn resident_bytes() -> u64 {
         })
 }
 
-/// This process's resident bytes split into anonymous and file-backed pages
-/// (`RssAnon`, `RssFile` in `/proc/self/status`): a mapped file's pages can
-/// be dropped and read again, anonymous pages cannot.
 pub fn resident_split() -> Option<(u64, u64)> {
     let status = std::fs::read_to_string("/proc/self/status").ok()?;
     let field = |name: &str| {
@@ -390,8 +347,6 @@ pub fn resident_split() -> Option<(u64, u64)> {
     Some((field("RssAnon:")?, field("RssFile:")?))
 }
 
-/// This process's peak resident set in bytes since it started (`ru_maxrss`,
-/// KiB on Linux), 0 when it cannot be read.
 pub fn peak_resident_bytes() -> u64 {
     let mut usage = std::mem::MaybeUninit::<libc::rusage>::uninit();
     // SAFETY: getrusage writes one rusage into the buffer.
@@ -403,8 +358,6 @@ pub fn peak_resident_bytes() -> u64 {
     (usage.ru_maxrss as u64) << 10
 }
 
-/// This process's umask, as the kernel reports it in `/proc/self/status`; reading
-/// it changes nothing, so no other thread ever creates a file under another mask.
 pub fn umask() -> io::Result<u32> {
     let status = std::fs::read_to_string("/proc/self/status")?;
     status
@@ -414,9 +367,6 @@ pub fn umask() -> io::Result<u32> {
         .ok_or_else(|| io::Error::other("/proc/self/status names no umask"))
 }
 
-/// Which count [`boot_clock`] reads: this boot (`/proc/sys/kernel/random/boot_id`)
-/// and this time namespace (`/proc/self/ns/time`), whose offsets move
-/// CLOCK_BOOTTIME. `None` without a well-formed pair.
 pub fn boot_clock_identity() -> Option<String> {
     let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").ok();
     let namespace = std::fs::read_link("/proc/self/ns/time")
@@ -425,8 +375,6 @@ pub fn boot_clock_identity() -> Option<String> {
     super::clock_identity(boot.as_deref(), namespace.as_deref())
 }
 
-/// CLOCK_BOOTTIME in nanoseconds through `/proc/uptime` (10 ms resolution), as
-/// the interval the true time lies in: never stepped, counts suspend.
 pub fn boot_clock() -> Option<(u64, u64)> {
     let uptime = std::fs::read_to_string("/proc/uptime").ok()?;
     let (seconds, hundredths) = uptime.split_whitespace().next()?.split_once('.')?;
@@ -435,8 +383,6 @@ pub fn boot_clock() -> Option<(u64, u64)> {
     Some((at, at + 10_000_000))
 }
 
-/// The text of process `pid`'s cgroup membership (`/proc/<pid>/cgroup`); this
-/// process's own when `pid` is `None`.
 pub fn cgroup_membership(pid: Option<libc::pid_t>) -> io::Result<String> {
     match pid {
         Some(pid) => std::fs::read_to_string(format!("/proc/{pid}/cgroup")),
@@ -444,14 +390,10 @@ pub fn cgroup_membership(pid: Option<libc::pid_t>) -> io::Result<String> {
     }
 }
 
-/// The text of this process's mount table (`/proc/self/mountinfo`), where the cgroup v2
-/// hierarchy is found.
 pub fn mountinfo() -> io::Result<String> {
     std::fs::read_to_string("/proc/self/mountinfo")
 }
 
-/// The live children of process `pid` (its main thread's, which is every child
-/// a single-threaded launcher or a test's child has).
 pub fn child_pids(pid: libc::pid_t) -> io::Result<Vec<libc::pid_t>> {
     let text = std::fs::read_to_string(format!("/proc/{pid}/task/{pid}/children"))?;
     text.split_whitespace()
@@ -463,7 +405,6 @@ pub fn child_pids(pid: libc::pid_t) -> io::Result<Vec<libc::pid_t>> {
         .collect()
 }
 
-/// Populate private capture pages in one kernel walk before reading files into them.
 pub fn prefault_capture(bytes: &mut [std::mem::MaybeUninit<u8>]) {
     if bytes.len() < 64 << 10 {
         return;
@@ -520,7 +461,6 @@ pub(super) fn compiler_path_is_named(executable: &Path) -> io::Result<bool> {
     Ok((named.dev(), named.ino()) == (running.dev(), running.ino()))
 }
 
-/// Metadata for the executable identified by the host's running image lookup.
 pub fn compiler_executable_metadata(_executable: &Path) -> io::Result<std::fs::Metadata> {
     std::fs::metadata("/proc/self/exe")
 }

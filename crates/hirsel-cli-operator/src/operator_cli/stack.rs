@@ -1,4 +1,3 @@
-//! Save the complete revision before sending a child intent to the host.
 use super::{
     Approvals, Upload,
     config::Declaration,
@@ -20,9 +19,6 @@ use hirsel_core_ids::hex;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
-/// Refuse a stack revision whose StackSave frame exceeds the operator frame. A live
-/// deploy runs it before it sends anything, and `--plan --offline` runs it on the same
-/// revision, so the plan reports the refusal the deploy would meet.
 pub(super) fn fits_frame(revision: &StackPlan) -> Result<(), Failure> {
     let ask = Ask::Pinned(0, 0, Ask::StackSave(revision.clone()).encode());
     let object = format!(
@@ -33,7 +29,6 @@ pub(super) fn fits_frame(revision: &StackPlan) -> Result<(), Failure> {
     crate::operator::fits_frame(&object, ask.encode().len()).map_err(Failure::io)
 }
 
-/// The StackRoot that carries `begin`.
 pub(super) fn stack_root(begin: &Ask, dependencies: Vec<StackDependency>, job: bool) -> StackRoot {
     let begin = begin.encode();
     StackRoot {
@@ -181,7 +176,6 @@ pub(super) fn submit(
         }
         Answer::StackSaved(hash) if hash.len() == 32 => hash,
         Answer::Error(c, v) => {
-            // The host refused the revision before saving or starting any root.
             env.outcome.effect = super::finite::Effect::None;
             return Err(Failure::authority(c, v));
         }
@@ -457,7 +451,6 @@ pub(super) fn rollback(
             }
             Answer::StackSaved(hash) if hash.len() == 32 => Some(hash),
             Answer::Error(c, v) => {
-                // The rollback's children are only queued; a refused StackSave started none.
                 env.outcome.effect = super::finite::Effect::None;
                 return Err(Failure::authority(c, v));
             }

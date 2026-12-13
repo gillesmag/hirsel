@@ -1,4 +1,3 @@
-//! Build the selected test executables without launching them.
 use super::StagedBatch;
 use super::{Runner, StagedBuild, TestLaunch, TestProduct, selection::configure};
 use hirsel_core_driver::{Backend, CheckProduct, NativeOptions, NativeStop};
@@ -8,8 +7,6 @@ use hirsel_pkg::package_dir::TestRuns;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// A test linked while the product was held, or its staged LLVM build still to
-/// assemble after the checked product is dropped.
 pub struct Staged(Artifact);
 
 enum Artifact {
@@ -17,10 +14,6 @@ enum Artifact {
     Llvm(Box<StagedBuild>),
 }
 
-/// Stage each of `tests` while `product` is held, in order. Several LLVM tests
-/// share one batch: development builds share the bodies they reach and each
-/// release recipe waits by its stored root, so the staged set grows with the
-/// reached code, not the test count (release-memory.md, "Many-test requests").
 pub fn stage(
     product: &CheckProduct,
     options: &NativeOptions,
@@ -42,10 +35,9 @@ pub fn stage(
     staged
 }
 
-/// Bound parallel link workers against the active memory limit so many
-/// simultaneous linker runs do not stack bundle/debug buffers past `RLIMIT_DATA`.
 fn link_pool() -> hirsel_guard::Pool {
     let jobs = hirsel_guard::jobs().max(1);
+    // Cap concurrent linkers to 1..=4 per GiB so bundle/debug buffers do not exceed `RLIMIT_DATA`.
     let threads = match hirsel_guard::limit() {
         Some(limit) => jobs.min(((limit / (1 << 30)) as usize).clamp(1, 4)),
         None => jobs,
@@ -56,8 +48,6 @@ fn link_pool() -> hirsel_guard::Pool {
     }
 }
 
-/// Stage and link all selected tests, sharing object emission and link caches
-/// across the batch and linking in parallel within the process memory budget.
 pub fn link_all(
     product: Arc<CheckProduct>,
     options: &NativeOptions,
@@ -145,10 +135,6 @@ pub fn link_all(
             }
             return results;
         }
-        // Cranelift development batches: stage one test at a time (each walk
-        // and miss-emission batch already uses the worker pool) so peak memory
-        // stays bounded to one live walk, drop `CheckProduct`, then link in
-        // parallel within the process memory budget.
         let t0 = std::time::Instant::now();
         let batch = tests.len() > 1;
         if batch && !options.codegen.optimized() {

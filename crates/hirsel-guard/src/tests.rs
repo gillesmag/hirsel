@@ -1,7 +1,6 @@
 use super::*;
 use std::process::{Command, Output};
 
-/// The child half of the exhaustion tests: allocates past its limit.
 const CHILD: &str = "HIRSEL_GUARD_TEST_CHILD";
 
 fn child(test: &str, env: &[(&str, &str)]) -> Output {
@@ -195,7 +194,6 @@ fn an_eight_mib_limit_cannot_allow_a_nine_mib_allocation() {
 fn a_thread_stack_past_the_limit_ends_the_process_with_the_message() {
     let output = child("tests::stack_child", &[("HIRSEL_MEMORY_LIMIT", "64M")]);
     if !host::KERNEL_LIMIT {
-        // Darwin's limit is an allocator arena, which thread stacks bypass.
         assert!(String::from_utf8_lossy(&output.stdout).contains("stack accepted"));
         return;
     }
@@ -291,7 +289,6 @@ fn os_enomem_child() {
     if std::env::var_os(CHILD).is_none() {
         return;
     }
-    // Synthetic OutOfMemory has no raw OS error and must not trigger the guard.
     exit_on_os_exhausted(&std::io::Error::new(
         std::io::ErrorKind::OutOfMemory,
         "synthetic limit",
@@ -318,14 +315,11 @@ fn child_processes_inherit_the_limit_and_cannot_raise_it() {
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
     if !host::KERNEL_LIMIT {
-        // Darwin: a guarded child reads the limit it inherits in the variable.
         assert!(stdout.contains("guarded soft 100663296\n"), "{stdout}");
         return;
     }
-    // A shell inherits the soft limit; a guarded child asking for 8G keeps it.
     assert!(stdout.contains("shell soft 98304\n"), "{stdout}");
     assert!(stdout.contains("guarded soft 100663296\n"), "{stdout}");
-    // Only a sanitizer's child gets the hard limit back.
     assert!(stdout.contains("sanitized soft equals hard\n"), "{stdout}");
 }
 

@@ -1,7 +1,3 @@
-//! What a commit yields (GIT-2): the package at `dir`, its workspace found inside the commit,
-//! the members it reaches read from the snapshot, and the bundle `hirsel pack` writes for
-//! it, packed by the resolver's own encoding and closure and verified before anything is kept.
-
 use crate::package_content::{
     ARCHIVE_LIMIT_MIB, ArchiveRow, Content, ForeignCode, ForeignModule, Id, PackageArchive, Root,
     Source,
@@ -21,14 +17,11 @@ use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// A verified bundle that nothing has kept yet, and every source contacted for it.
 pub struct Acquired {
     pub archive: PackageArchive,
     pub fetched: Vec<String>,
 }
 
-/// Packs `git` for the binding `id` pinned to `pin` and verifies the bundle (GIT-2 to GIT-6).
-/// Nothing is kept: the caller admits the bundle once the outermost source has passed.
 pub(crate) fn pack_commit(
     store: &PackageSources,
     workspace: &Workspace,
@@ -40,7 +33,6 @@ pub(crate) fn pack_commit(
     pack(store, workspace, budget, Some(binding), git, None, origin)
 }
 
-/// Pack the source selected by `hirsel add` or `hirsel update`, reusing its reference listing.
 pub fn pack_listed(
     store: &PackageSources,
     workspace: &Workspace,
@@ -249,14 +241,11 @@ fn graph_missed(
 struct Graph<'s> {
     snapshot: &'s Snapshot,
     commit: String,
-    /// The id the binding declares, `None` for `hirsel add`, which takes the package's own.
     expected: Option<&'s Id>,
-    /// `<id>: ` in front of a refusal, or nothing for `hirsel add`.
     who: &'s str,
     spelling: &'s str,
 }
 
-/// One reached member before its files are read.
 struct Draft {
     dir: Dir,
     relative: String,
@@ -277,7 +266,6 @@ impl Graph<'_> {
         graph_missed(missed, prefix, boundary, object, self.who, self.spelling)
     }
 
-    /// The manifest bytes in `dir`, read within `dir` as section 3 reads one.
     fn manifest_bytes(&self, dir: &Dir) -> Result<Option<Arc<Vec<u8>>>, String> {
         let path = self.manifest_path(dir);
         self.snapshot.manifest(dir).map_err(|missed| {
@@ -290,8 +278,6 @@ impl Graph<'_> {
         })
     }
 
-    /// GIT-2 steps 3 and 4: the package, its workspace root and the members it reaches.
-    /// Returns the workspace root and the reached members, each read as section 4 reads one.
     fn read(&self, dir: Option<&str>) -> Result<(Dir, Members, Selections, Id), String> {
         let (who, spelling) = (self.who, self.spelling);
         let top = self.snapshot.top();
@@ -327,7 +313,6 @@ impl Graph<'_> {
         }
         let id = package.id.clone();
 
-        // Section 3 with the top of the tree as the highest directory searched.
         let mut found = workspace.then(|| package_dir.clone());
         if found.is_none() {
             for depth in (0..package_dir.names.len()).rev() {
@@ -357,7 +342,6 @@ impl Graph<'_> {
         let root_id = root_package.as_ref().map(|package| package.id.clone());
         let relative = |dir: &Dir| dir.names[root.names.len()..].join("/");
 
-        // The listed members, walked but not read.
         let config = root_manifest.workspace.as_ref();
         let mut listed: Vec<(String, Result<Dir, String>)> = Vec::new();
         for entry in config.map(|config| &config.members[..]).unwrap_or(&[]) {
@@ -385,7 +369,6 @@ impl Graph<'_> {
             };
             listed.push((entry.clone(), walked));
         }
-        // The member a directory is, by identity, or the refusal of a listed spelling.
         let member_at =
             |target: Option<&Dir>, lexical: Option<String>| -> Result<Option<String>, String> {
                 if let Some(target) = target {
@@ -419,7 +402,6 @@ impl Graph<'_> {
             }
         }
 
-        // The reached set, from the package along `path` bindings.
         let mut drafts: BTreeMap<Id, Draft> = BTreeMap::new();
         let mut edges_by_member = BTreeMap::new();
         let mut aliases_by_member = BTreeMap::new();
@@ -584,7 +566,6 @@ impl Graph<'_> {
         }
         cycles(&edges_by_member)?;
 
-        // GIT-2 step 5's inputs: each reached member's listed files, read from the snapshot.
         let mut members = BTreeMap::new();
         for (member_id, draft) in drafts {
             let read = |file: &str, field: &str| -> Result<Arc<[u8]>, String> {
@@ -700,7 +681,6 @@ impl Graph<'_> {
         Ok((root, members, selections, id))
     }
 
-    /// The package id the manifest in member directory `dir` declares.
     fn member_id(&self, dir: &Dir) -> Result<Id, String> {
         let path = self.manifest_path(dir);
         let bytes = self

@@ -1,4 +1,3 @@
-//! Stateful frame encoding and decoding, including DATA continuations.
 use super::units::{carrier, put_carrier};
 use super::*;
 use std::collections::BTreeMap;
@@ -20,12 +19,9 @@ impl Frame {
     }
 }
 
-/// Encodes frames with the T bit's previous-task compression. DATA
-/// continuations are produced here and never handed in by a caller.
 #[derive(Default)]
 pub struct Encoder {
     task: Option<u64>,
-    /// The op outstanding per task, for a DONE's outcome shape.
     issued: BTreeMap<u64, u8>,
     positions: BTreeMap<u64, u64>,
     position: u64,
@@ -36,12 +32,9 @@ impl Encoder {
     pub fn new_block(&mut self) {
         self.task = None;
     }
-    /// The position of the last frame encoded or counted, from 1.
     pub fn position(&self) -> u64 {
         self.position
     }
-    /// Count a frame its writer puts down itself (a CHOOSE, or one a REPEAT
-    /// folds), so later positions match the reader's.
     pub fn count(&mut self) {
         self.position += 1;
     }
@@ -68,13 +61,6 @@ impl Encoder {
             .collect();
         Ok((out, data))
     }
-    /// `frame`, appending the frame's bytes to `out` (a block being filled)
-    /// and pushing the payload chunks of its DATA frames to `rest`, borrowed
-    /// from the frame; `put_data` writes each where it falls. Refuses, writing
-    /// and counting nothing, a frame whose bytes would not read back as it: a
-    /// DONE without its task's ISSUE, a settling TAKE without its CONN_SEND
-    /// ISSUE, or an outcome with a payload its op does not record or a
-    /// written count its op and status do not match (`has_written`).
     pub fn frame_into<'f>(
         &mut self,
         f: &'f Frame,
@@ -248,8 +234,6 @@ impl Encoder {
     }
 }
 
-/// Decodes the frames of successive validated payloads. State crosses blocks:
-/// the previous task, each task's outstanding op, an unfinished payload.
 #[derive(Default)]
 pub struct Decoder {
     task: Option<u64>,
@@ -259,10 +243,7 @@ pub struct Decoder {
     helper: bool,
     entry: Option<Entry>,
     carrier: Option<OpenCarrier>,
-    /// A frame whose payload still waits for DATA frames: (frame, bytes needed).
-    /// A frame waiting for DATA, its payload's total, and a DONE's op.
     open: Option<(Frame, usize, u8)>,
-    /// Return REPEAT frames as stored. By default they expand to CHOOSE.
     pub physical: bool,
 }
 
@@ -370,15 +351,11 @@ impl Decoder {
             self.task.ok_or(Corrupt)
         }
     }
-    /// Every complete frame of `payload`, in order. `end` says the block is
-    /// the END block, whose last frame must be END and whose only END it is.
     pub fn block(&mut self, payload: &[u8], end: bool) -> Result<Vec<Frame>, Corrupt> {
         let (frames, status) = self.block_prefix(payload, end);
         status.map(|()| frames)
     }
 
-    /// The complete frames preceding a syntax error in a checked block.
-    /// A replay reaches the error only after using those frames.
     pub fn block_prefix(&mut self, payload: &[u8], end: bool) -> (Vec<Frame>, Result<(), Corrupt>) {
         let mut frames = Vec::new();
         let status = self.decode_block(payload, end, &mut frames);
@@ -392,7 +369,6 @@ impl Decoder {
         frames: &mut Vec<Frame>,
     ) -> Result<(), Corrupt> {
         let mut c = Cursor::new(payload);
-        // A block's first task-carrying frame names its task (Encoder::new_block).
         self.task = None;
         let mut chooses = [None, None];
         let mut count = 0;
@@ -710,8 +686,6 @@ impl Decoder {
         }
         Ok(())
     }
-    /// Keep a frame whose payload is short of `needs` until its DATA frames arrive.
-    /// `op` is a DONE's or OP's op, whose whole payload is checked here.
     fn complete(&mut self, mut f: Frame, needs: usize, op: u8) -> Result<Option<Frame>, Corrupt> {
         match f.continued_payload().len().cmp(&needs) {
             std::cmp::Ordering::Less => {
@@ -736,7 +710,6 @@ impl Decoder {
             std::cmp::Ordering::Greater => Err(Corrupt),
         }
     }
-    /// A frame left waiting for its payload when the blocks stop.
     pub fn unfinished(&self) -> bool {
         self.open.is_some() || self.carrier.is_some()
     }

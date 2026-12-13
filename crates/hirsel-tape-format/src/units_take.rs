@@ -1,4 +1,3 @@
-//! `TakeBody` encoding and decoding for unit `TAKE` frames.
 use super::{
     Arrival, Corrupt, Cursor, EndKind, PostedRead, PostedReadKind, Sent, Settlement, Survivor,
     Taken, credit, outcome, put_varint, read_value,
@@ -124,8 +123,6 @@ pub(super) fn decode<'a, T>(
 pub struct TakeBody(Vec<u8>);
 
 impl TakeBody {
-    /// The body of a `TAKE` of `arrival`. A helper end's survivors are
-    /// written in their wire order, whatever order they come in.
     pub fn encode(arrival: &Arrival<'_>) -> Self {
         let mut out = Vec::new();
         match arrival {

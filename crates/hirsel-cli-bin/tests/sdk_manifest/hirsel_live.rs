@@ -201,7 +201,6 @@ pub fn main(args: Args, clock: Clock, random: Random, tasks: Tasks, net: Net, ou
     std::fs::write(place_dir.join("hirsel.hcfg"), place_manifest).unwrap();
     run(Command::new(&hirsel).arg("lock").arg(&place_dir));
 
-    // Build the real server Place executable once; use it for both `hirsel sdk hirsel` and live round-trip!
     let server_exe = work.path().join("server_place_exe");
     run(Command::new(&hirsel)
         .current_dir(&root)
@@ -225,7 +224,6 @@ pub fn main(args: Args, clock: Clock, random: Random, tasks: Tasks, net: Net, ou
         .arg("-o")
         .arg(&server_exe));
 
-    // Generate native Hirsel bindings into an isolated remote workspace (no server_place, no store!).
     let remote_ws = work.path().join("remote_ws");
     let place_sdk = remote_ws.join("place_sdk");
     run(Command::new(&hirsel)
@@ -238,8 +236,6 @@ pub fn main(args: Args, clock: Clock, random: Random, tasks: Tasks, net: Net, ou
     let gen_manifest = std::fs::read_to_string(place_sdk.join("hirsel.hcfg")).unwrap();
     let gen_place = std::fs::read_to_string(place_sdk.join("place.hirsel")).unwrap();
     let gen_live = std::fs::read_to_string(place_sdk.join("live.hirsel")).unwrap();
-    // The published package is the printer's fixed point: a check pass with the
-    // same CLI lists nothing.
     run(Command::new(&hirsel).current_dir(&place_sdk).args([
         "fmt",
         "--check",
@@ -269,8 +265,6 @@ pub fn main(args: Args, clock: Clock, random: Random, tasks: Tasks, net: Net, ou
         }
     }
 
-    // Separate remote UI consumer workspace compiled against the installed toolchain:
-    // ONLY std, runner, and generated place_sdk (no server_place, no store, no Dir/Process).
     let install_seed = root
         .join(std::env::var_os("HIRSEL_PLACE_TEST_INSTALL").unwrap())
         .canonicalize()
@@ -568,7 +562,6 @@ pub fn main(a: Args, clock: Clock, random: Random, tasks: Tasks, net: Net) -> Re
         .arg("lock")
         .arg(&remote_ws));
 
-    // Verify `hirsel check` passes cleanly on the generated binding package and consumer.
     run(Command::new(&installed_hirsel)
         .env("XDG_CACHE_HOME", &xdg_cache)
         .args(["check", "--locked"])
@@ -589,7 +582,6 @@ pub fn main(a: Args, clock: Clock, random: Random, tasks: Tasks, net: Net) -> Re
         .arg("-o")
         .arg(&consumer_exe));
 
-    // Spawn the real Place server, read its bound TCP port, run the isolated live client, then stop cleanly.
     let mut server = Command::new(&server_exe)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

@@ -1,9 +1,5 @@
-//! Linux: the limit is the soft `RLIMIT_DATA`. The kernel refuses the
-//! allocation that crosses it, counts heap, anonymous `mmap` and thread stacks
-//! against it, and every child inherits it.
 use std::process::Command;
 
-/// The kernel holds the limit: children inherit it and thread stacks count.
 #[cfg(test)]
 pub(crate) const KERNEL_LIMIT: bool = true;
 
@@ -26,8 +22,6 @@ fn data_limit() -> libc::rlimit {
     }
 }
 
-/// Limit the process to `requested` bytes, never above a limit it inherited.
-/// The hard limit stays, so [`lift_for_sanitizer`] can restore it in a child.
 pub(crate) fn set_limit(requested: u64) {
     #[cfg(miri)]
     {
@@ -45,13 +39,11 @@ pub(crate) fn set_limit(requested: u64) {
     }
 }
 
-/// The limit in force, or `None` when there is none.
 pub(crate) fn limit() -> Option<u64> {
     let soft = data_limit().rlim_cur;
     (soft != libc::RLIM_INFINITY).then_some(soft)
 }
 
-/// Lift the soft limit to the hard one in `command`'s child alone.
 pub(crate) fn lift_for_sanitizer(command: &mut Command) {
     use std::os::unix::process::CommandExt;
     // SAFETY: getrlimit and setrlimit are async-signal-safe system calls.
@@ -67,11 +59,8 @@ pub(crate) fn lift_for_sanitizer(command: &mut Command) {
     }
 }
 
-/// A child's data limit is its own `RLIMIT_DATA`, which [`limit_toolchain`] sets.
 pub(crate) const CHILD_LIMIT: bool = true;
 
-/// Set `limit` as the soft data limit in `command`'s child, never above the
-/// hard one; with no limit, the hard one.
 pub(crate) fn limit_toolchain(command: &mut Command, limit: Option<u64>) {
     use std::os::unix::process::CommandExt;
     let mut data = data_limit();
@@ -87,9 +76,6 @@ pub(crate) fn limit_toolchain(command: &mut Command, limit: Option<u64>) {
     }
 }
 
-/// The private writable memory the limit counts (`VmData`), for a thread
-/// creation the limit may have refused. It allocates: the caller is not the
-/// allocator.
 pub(crate) fn data_used() -> Option<u64> {
     let status = std::fs::read_to_string("/proc/self/status").ok()?;
     let line = status.lines().find(|l| l.starts_with("VmData:"))?;

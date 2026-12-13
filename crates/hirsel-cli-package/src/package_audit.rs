@@ -24,7 +24,6 @@ pub(crate) struct Checked {
         Vec<hirsel_core_driver::reachability::authority::AuthorityViolation>,
 }
 
-/// Typed dependency-check error carrying structured compiler `Diagnostic`s for `Envelope.diagnostics`.
 #[derive(Debug)]
 pub struct PackageCheckError {
     pub id: Id,
@@ -39,8 +38,6 @@ impl std::fmt::Display for PackageCheckError {
 
 impl std::error::Error for PackageCheckError {}
 
-/// A surface with no envelope to carry a failed check's diagnostics writes their human renderings
-/// to `out` before its one-line refusal, so the reason reaches the caller.
 pub(crate) fn surface(error: Failure, out: &mut dyn std::io::Write) -> Failure {
     if let Some(failure) = error.downcast_ref::<PackageCheckError>() {
         for rendered in failure
@@ -48,15 +45,12 @@ pub(crate) fn surface(error: Failure, out: &mut dyn std::io::Write) -> Failure {
             .iter()
             .filter_map(|d| d.rendered.as_ref())
         {
-            // The refusal itself still names the package if the stream is gone.
             let _ = out.write_all(rendered.as_bytes());
         }
     }
     error
 }
 
-/// Published libraries have already been hashed and verified in this resolution.
-/// Workspace and toolchain sources, including tests, are hashed from their capture.
 fn check_key(
     compiler: hirsel_core_ids::CompilerIdentity,
     request: &CheckRequest,
@@ -317,8 +311,6 @@ pub struct CardProjection<'a> {
     pub verdict: hirsel_core_driver::reachability::authority::card::Verdict,
 }
 
-/// Reusable §11 CoreIR authority card projection shared by `hirsel audit`,
-/// registry `check_library`, and Slice I's audit output.
 pub fn project_card(card: &Card) -> CardProjection<'_> {
     let carried = card
         .exports
@@ -367,9 +359,6 @@ fn witness_json(reached: &Reached) -> serde_json::Value {
         .into()
 }
 
-/// The card as `audit --json` prints it: the shared projection, and for the package and
-/// each export the witness path of every reached kind. The package's paths are the ones
-/// the `authority exceeded` refusal prints.
 fn card_json(card: &Card) -> serde_json::Value {
     let mut json =
         serde_json::to_value(project_card(card)).expect("authority card projection serializes");
@@ -422,7 +411,6 @@ impl AuditMode {
     }
 }
 
-/// The cards of the workspace's own packages at `directory`, and the rows they exceed.
 fn member_cards(
     compiler: hirsel_core_ids::CompilerIdentity,
     directory: &Path,
@@ -441,8 +429,6 @@ fn member_cards(
     Ok((cards, checked.authority))
 }
 
-/// `audit --since REV`: the per-export diff of each of the workspace's own packages
-/// between a Git revision and the working tree (packages.md section 12).
 fn since(
     compiler: hirsel_core_ids::CompilerIdentity,
     directory: &Path,
@@ -469,7 +455,6 @@ fn since(
     let (base, _) = member_cards(
         compiler,
         &captured.place(&package)?,
-        // The revision's own lock is history: it is never refused as stale.
         AuditMode {
             lock: Mode {
                 locked: false,
@@ -599,7 +584,6 @@ fn print_card(card: &Card) {
     println!("  verdict: {verdict}");
 }
 
-/// The package mode `audit`'s `--locked`, `--offline` and `--frozen` give.
 pub fn mode(options: &[AuditOption]) -> Mode {
     let flag = |flag| options.contains(&flag);
     Mode::of_flags(
@@ -871,7 +855,6 @@ fn a_surfaced_check_failure_writes_each_rendered_diagnostic_before_its_refusal()
         "error[OWN-14]: a.hirsel:3:5\nerror[CAP-4]: b.hirsel:9:1\n"
     );
     assert_eq!(error.to_string(), "store@1 does not check");
-    // Any other failure passes through unwritten.
     let mut stderr = Vec::new();
     let error = surface("missing staged manifest".into(), &mut stderr);
     assert!(stderr.is_empty());

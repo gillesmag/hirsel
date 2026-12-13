@@ -111,8 +111,6 @@ __attribute__((constructor)) static void simd_test_level(void) {{
                 Some(release.clone()),
                 target,
             );
-            // The production builder has no allocation-injection test hooks.
-            // Compare its byte balance and observable bounds/capacity results.
             for (case, report) in cases.iter().zip(&reports) {
                 let expected = eval::run(&module, case.function, &case.args, case.limit);
                 assert_eq!(
@@ -185,7 +183,6 @@ fn run_float_simd(
     let binary = scratch.path().join("float-simd");
     std::fs::write(&native, object).unwrap();
     if dispatch {
-        // The release writer may rename the private level bodies after lowering.
         let objdump =
             PathBuf::from(std::env::var_os("LLVM_SYS_231_PREFIX").expect("pinned LLVM prefix"))
                 .join("bin/llvm-objdump");

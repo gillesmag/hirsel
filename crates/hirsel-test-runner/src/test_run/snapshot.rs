@@ -1,4 +1,3 @@
-//! Immutable inputs for test explanation. A pass can outlive the snapshot that names it.
 use super::{CheckProduct, NativeOptions, TestCache, identity::InstancePlan, session::Prepare};
 use hirsel_core_driver::NativeStop;
 use hirsel_core_driver::remote::verdict::Domain;
@@ -65,8 +64,6 @@ impl TestPlan {
     }
 }
 
-/// Every distinct leaf of a snapshot's closures, once. Overlapping closures
-/// name a shared leaf (with its source annex and bindings) by its index.
 #[derive(Default, Deserialize, Serialize)]
 pub(super) struct Leaves {
     table: Vec<Arc<TestLeaf>>,
@@ -88,7 +85,6 @@ impl Leaves {
         Ok(at)
     }
 
-    /// The leaves `plan` names, by identity.
     fn of<'a>(&'a self, plan: &InstancePlan) -> BTreeMap<&'a Identity, &'a TestLeaf> {
         plan.leaves
             .iter()
@@ -156,7 +152,6 @@ impl Snapshot {
             .collect()
     }
 
-    /// The digest a snapshot's canonical bytes are printed and stored under.
     fn digest(bytes: &[u8]) -> ContentHash {
         ContentHash::of_stream(Self::DOMAIN, bytes.len() as u64, |digest| {
             digest.write_all(bytes)
@@ -164,7 +159,6 @@ impl Snapshot {
         .expect("a snapshot's bytes hash")
     }
 
-    /// A stored snapshot of this format. Another format's is refused.
     pub fn load(cache: &TestCache, digest: ContentHash) -> io::Result<Option<Self>> {
         let Some(bytes) = cache.snapshot(digest) else {
             return Ok(None);
@@ -202,8 +196,6 @@ impl Snapshot {
         }
     }
 
-    /// Print the plan and store it in `cache` under the printed digest, so a
-    /// later `--since DIGEST` compares against it.
     pub(super) fn write(
         &self,
         cache: Option<&TestCache>,

@@ -103,7 +103,6 @@ fn installed_fleet_sim_matches_source() {
         assert_eq!(report["places"], 12);
         assert_eq!(report["partitions"], 3);
         assert!(report["sm1_rows"].as_u64().unwrap() > 0);
-        // Wall time measures the real clock and is outside the scripted result.
         assert!(report.as_object_mut().unwrap().remove("wall_ms").is_some());
         hirsel_core_ids::ContentHash(Sha256::digest(serde_json::to_vec(&report).unwrap()).into())
     };
@@ -197,8 +196,6 @@ impl Fixture {
         )
     }
 
-    /// The testdata program `name` beside store and runner, built with a
-    /// store directory, the directories `dirs` and the grants `grants`.
     fn stage(work: &Path, name: &str, dirs: &[PathBuf], grants: &[String]) -> Self {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../..")
@@ -315,10 +312,7 @@ impl Fixture {
         cc
     }
 
-    /// The archive host links against the glibc floor sysroot (PROG-6), so its
-    /// x86-64 CPU refusal runs on that sysroot's loader, not the test machine's.
     fn link_host(&self, archive: &Path, adjacent: &Path) -> PathBuf {
-        // The host's argv must not be captured by Rust std before main.
         let bytes = fs::read(archive).unwrap();
         for member in ArchiveFile::parse(bytes.as_slice()).unwrap().members() {
             let member = member.unwrap();
@@ -425,7 +419,7 @@ fn write_peer_input(path: &Path, bytes: &[u8]) {
     let manifest: serde_json::Value = serde_json::from_slice(bytes).unwrap();
     let entries = manifest["entries"].as_array().unwrap();
     let mut data = manifest_fingerprint(bytes).unwrap().to_vec();
-    data.extend(0u32.to_le_bytes()); // Hello tag. The dial supplies the credential.
+    data.extend(0u32.to_le_bytes());
     data.extend((entries.len() as u32).to_le_bytes());
     for entry in entries {
         let identity = entry["identity"].as_array().unwrap();
@@ -456,12 +450,11 @@ fn write_peer_input(path: &Path, bytes: &[u8]) {
             data.extend(0u32.to_le_bytes());
         }
     }
-    data.extend([0u8; 16]); // Empty initial window.
-    data.extend(0u32.to_le_bytes()); // No previously observed store position.
+    data.extend([0u8; 16]);
+    data.extend(0u32.to_le_bytes());
     fs::write(path, data).unwrap();
 }
 
-/// Outcome::Returned, 12 payload bytes, Result::Ok, and the U64 value.
 fn returned(value: u64) -> Vec<u8> {
     [
         0u32.to_le_bytes().as_slice(),
@@ -472,8 +465,6 @@ fn returned(value: u64) -> Vec<u8> {
     .concat()
 }
 
-/// Outcome::Returned of a granted entry: 8 payload bytes, the U64 value
-/// itself: a granted entry's Returned bytes carry R, not Result (RUNNER-SPEC).
 fn granted_returned(value: u64) -> Vec<u8> {
     [
         0u32.to_le_bytes().as_slice(),
@@ -633,7 +624,6 @@ fn embedded_linux_runtime_lifecycle() {
 #[test]
 #[ignore = "uses pinned native tools and QEMU"]
 fn embedded_archive_laws() {
-    // This fixture links a GNU ELF host and runs its x86-64 CPU refusal under QEMU.
     match super::host_target() {
         hirsel_core_layout::Target::X86_64Linux => (),
         hirsel_core_layout::Target::Aarch64Linux
@@ -641,7 +631,6 @@ fn embedded_archive_laws() {
         | hirsel_core_layout::Target::Aarch64Ios
         | hirsel_core_layout::Target::Aarch64IosSim => return,
     }
-    // Keep the four independent compiler stores on the test executor's disk cache.
     let cache = std::env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
@@ -653,7 +642,6 @@ fn embedded_archive_laws() {
     let a = work.path().join("a/libplace.a");
     let b = work.path().join("b/libplace.a");
 
-    // A cold process in each direction, over the same store for each pair.
     for (resident, reverse, index) in [
         (false, false, 0),
         (false, true, 1),
@@ -747,16 +735,9 @@ fn embedded_archive_laws() {
     passed(fixture.hirsel().args(["serve", "--stop"]));
 }
 
-/// The embedded Exec laws (EMB-3 "Exec in an embedded launch"), each in a C
-/// host linked with `--wrap=exit,--wrap=_exit`: a send to an exited child's
-/// stdin under `SIGPIPE=SIG_DFL` returns an error and the host goes on; the
-/// host's subreaper flag, dumpable flag, `SIGCHLD` action and its own child
-/// survive a launch that spawns and releases children; and `SIGKILL` of the
-/// helper kills its child and ends the launch with `ExecSupervisor`.
 #[test]
 #[ignore = "uses pinned native tools"]
 fn embedded_exec_laws() {
-    // The fixture asserts Linux subreaper and dumpable process properties.
     match super::host_target().os() {
         hirsel_core_layout::Os::Linux => (),
         hirsel_core_layout::Os::Macos | hirsel_core_layout::Os::Ios => return,
@@ -841,8 +822,6 @@ fn embedded_exec_laws() {
             .arg(&fake),
     );
     let missing = work.join("no-such-helper");
-    // The host holds a constructor's lock throughout (exec_host.c), so a
-    // helper that ran the host's initializers would never answer.
     for (case, (image, mode, expected)) in [
         (&helper, "pipe", granted_returned(1)),
         (&helper, "state", granted_returned(2)),

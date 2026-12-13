@@ -1,4 +1,3 @@
-//! Read a pinned catalog without requesting a start or making a store observation.
 use super::{
     context::Target,
     finite::{Envelope, Failure},
@@ -72,7 +71,6 @@ fn phase_name(phase: OperationPhase) -> &'static str {
 
 const FRESHNESS_MS: u64 = 5_000;
 
-/// One owed duty (STORE-SPEC §1.16) as `ps`, `status` and `host show` print it.
 fn owing_json(owing: &Owing) -> Value {
     let (duty, projector, store_id) = match &owing.duty {
         Duty::Reclaim => ("reclaim", None, None),
@@ -307,7 +305,6 @@ fn observe(
     Ok(())
 }
 
-/// Read the host's node identity and place-slot ledger from the catalog.
 fn node(context: Option<&str>, env: &mut Envelope) -> Result<(), Failure> {
     let target = Target::resolve(context)?;
     let authority = target.authority()?;
@@ -481,8 +478,6 @@ fn logs(
             }
             stream.cursor = Some(at(event.sequence));
             stream.observed_at = Some(event.observed_at);
-            // A desk read is the operator's: the record holds its collection, plan and
-            // counts, and never a key, value or bound.
             let mut desk = Value::Null;
             let kind = match event.kind {
                 Lifecycle::Ready => "Ready",
@@ -529,11 +524,6 @@ fn logs(
     }
 }
 
-/// The catalog snapshot of a served group's store, taken by its serving place at its
-/// Store's head (operator Ask 22), from the workstation's default host context, as
-/// `hirsel check --against live[:GROUP]` plans against it. `written` names the group,
-/// or the context's pinned group when absent. Returns the group the host answered for
-/// and the snapshot's codec bytes.
 pub fn live_snapshot(written: Option<&str>) -> Result<(Group, Vec<u8>), Failure> {
     let target = Target::resolve(None)?;
     let authority = target.authority()?;

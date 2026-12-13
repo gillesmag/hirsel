@@ -12,8 +12,6 @@ pub(super) mod proof;
 
 pub(super) use keys::{NewKeys, Paths, recovery_key};
 
-/// The private, no-replace resume record. It contains public subjects only and
-/// is installed after the generated keys, before any submission of the intent.
 #[derive(Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Prepared {

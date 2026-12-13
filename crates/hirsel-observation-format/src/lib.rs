@@ -1,13 +1,9 @@
-//! Formats shared by Hirsel's observation and profiling producers and readers.
-
 #[cfg(test)]
 hirsel_guard::install!();
 
 pub mod outcome;
 
-/// Build-ID-bound source remarks in Hirsel's ELF debug product.
 pub const CODEGEN_REMARK_SECTION: &str = ".debug_hirsel_remarks";
-/// Build-ID-bound `logical path -> content digest` map in Hirsel's debug product.
 pub const SOURCE_DIGEST_SECTION: &str = ".debug_hirsel_source_digests";
 
 pub const MAGIC: [u8; 8] = *b"HIRSOBS3";
@@ -19,8 +15,6 @@ pub const PAYLOAD_BYTES: usize = RECORD_BYTES - HEADER_BYTES;
 
 macro_rules! kinds {
     ($($(#[$doc:meta])* $name:ident = $value:expr,)*) => {
-        /// Every assigned `HIRSOBS3` record kind. The runtime writes these and
-        /// `hirsel prof` reads them; import refuses any other value.
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         #[repr(u16)]
         pub enum Kind {
@@ -28,7 +22,6 @@ macro_rules! kinds {
         }
 
         impl Kind {
-            /// The kind a record header names, or None for an unassigned value.
             pub const fn from_wire(kind: u16) -> Option<Self> {
                 $(if kind == Self::$name as u16 {
                     return Some(Self::$name);
@@ -55,9 +48,8 @@ kinds! {
     /// A sampled thread's stack: its thread id, the period in nanoseconds,
     /// flags (bit 0: truncated), the interrupted PC and each return address.
     CpuSample = 13,
-    /// The loaded-code frames of the sample before it (PACK-9): its thread id, then
-    /// for each frame an image owns, its index in the sample's addresses, its offset
-    /// in the image's text and the two words of the image's digest prefix.
+    /// Loaded-code frames for the preceding sample: thread id, then per owned frame
+    /// its sample address index, text offset, and two digest-prefix words.
     CodeFrames = 14,
     Alloc = 16,
     Peak = 17,
@@ -67,14 +59,10 @@ kinds! {
     SlackMember = 21,
     ResidentSnapshot = 22,
     ResidentMember = 23,
-    /// The stream's last record.
     End = u16::MAX - 1,
-    /// A retired worker's dropped-record and memory-attempt counts.
     Loss = u16::MAX,
 }
 
-/// Bytes after the header for a record with `words` u64s and `bytes` bytes,
-/// when the record fits the stream format.
 pub fn payload_bytes(words: usize, bytes: usize) -> Option<usize> {
     words
         .checked_mul(8)?

@@ -1,4 +1,3 @@
-// CAP-4/PROG-3: setup refusals are process outcomes, before any program effect.
 #[test]
 fn entry_parameter_names_survive_disk_reuse() {
     let dir = tempfile::tempdir().unwrap();
@@ -25,10 +24,6 @@ fn entry_parameter_names_survive_disk_reuse() {
     }
 }
 
-/// Bug: `hirsel build` assembles from the release recipe, whose entry never
-/// carried `E`'s description, so `main`'s `Error(e)` exited 1 with no line.
-/// PROG-3 (`docs/spec/programs.md`): `error: ` and `e` as source, status 1; an
-/// `Exit` error writes nothing and exits with its status.
 #[test]
 #[ignore = "explicit native integration target"]
 fn prog3_recipe_build_writes_the_error_line() {
@@ -67,12 +62,6 @@ fn prog3_recipe_build_writes_the_error_line() {
     }
 }
 
-/// Bug: the store and prepare words were read from any executable's first
-/// program arguments, so `./tool --hirsel-dry-run /abs/B x.txt` rebound every
-/// `Dir` to B, dropped two arguments and sent stdout to stderr, and a program
-/// with no `Dir` refused to start. `docs/spec/launch.md`: the first argument
-/// that is not a private option ends the prefix and everything after it is
-/// `Args`; the store and prepare words are a place's (Laws A, B, C of 1.2).
 #[test]
 #[ignore = "explicit native integration target"]
 fn place_words_are_plain_arguments_to_a_program() {
@@ -250,12 +239,6 @@ fn runner_request(
     request
 }
 
-/// Bug: the driver refused every served Place with an `Exec` parameter, so a
-/// Place could not hold the `--grant 'Exec=FILE NAME'` that `hirsel deploy`
-/// approves. EXEC-2's one launch rule (`docs/spec/exec.md`) applies to a Place
-/// as to a CLI entry: no approval, or a policy whose digest differs from the
-/// build binding, stops startup with a `not started:` line before main; the
-/// approved policy starts the Place in its own process.
 #[test]
 fn served_place_takes_exec_under_its_launch_grant() {
     use hirsel_core_net::exec::Request;
@@ -308,14 +291,12 @@ fn served_place_takes_exec_under_its_launch_grant() {
         &std::fs::File::open(&built).unwrap()
     ));
 
-    // Approved: the Place enters main, alone in the process the test started.
     let mut approved = Command::new(&built);
     options.exec_grants_mut()[0].approve(&mut approved);
     let output = approved.output().unwrap();
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert_eq!(output.stdout, b"entered\n");
 
-    // No approval: the FFI-4-style refusal, before main.
     assert_not_started(
         &Command::new(&built).output().unwrap(),
         &format!(
@@ -324,7 +305,6 @@ fn served_place_takes_exec_under_its_launch_grant() {
         ),
     );
 
-    // A policy edited after the build: refused before main, so no child runs.
     std::fs::write(&profile, policy.replace("\"status\"", "\"diff\"")).unwrap();
     let mut edited = Command::new(&built);
     options.exec_grants_mut()[0].approve(&mut edited);
@@ -337,7 +317,6 @@ fn served_place_takes_exec_under_its_launch_grant() {
     );
 }
 
-/// Both link paths require toolchain provenance even when the host path matches.
 #[test]
 #[ignore = "explicit native integration target"]
 fn a_user_package_named_runner_is_not_a_place() {
@@ -364,7 +343,6 @@ fn a_user_package_named_runner_is_not_a_place() {
     }"#;
     let entry = DefPath::from_full("app@1/main/main").unwrap();
     let code = crate::code_store::CodeStore::new(dir.path().join("recipe-code"));
-    // The package from a user and, as the control, from the toolchain.
     for toolchain in [false, true] {
         let request = runner_request(source, dir.path(), &root, &runner, toolchain);
         let product = Driver::new(hirsel_compiler_id::IDENTITY)
@@ -375,10 +353,8 @@ fn a_user_package_named_runner_is_not_a_place() {
         options.root_limit = hirsel_config_schema::launch::DEVELOPMENT_ROOT;
         options.default_place_root = Some(hirsel_config_schema::launch::DEV_PLACE_ROOT);
         options.grant_mask = 1 << grant_kind("Stderr").unwrap();
-        // The native link, from the check.
         options.output = dir.path().join(format!("native-{toolchain}"));
         let native = product.build(&entry, &options).unwrap().executable;
-        // The recipe link, from the recipe read back from the code store.
         options.output = dir.path().join(format!("recipe-{toolchain}"));
         let reached = product.reachable(&entry, options.instances()).unwrap();
         let published = product
@@ -434,8 +410,6 @@ fn a_user_package_named_runner_is_not_a_place() {
             );
         }
     }
-    // A workspace member named `runner@1` outside the invoker's library root
-    // is a plain package, however the workspace binds it.
     let workspace = dir.path().join("workspace");
     for (member, manifest, file, text) in [
         (
@@ -511,24 +485,24 @@ fn exec_startup_binds_the_policy_and_pins_the_image() {
             let interpreter = c"/oracle/loader";
             let mut executable = [0u8; 192];
             executable[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
-            executable[16..18].copy_from_slice(&2u16.to_le_bytes()); // ET_EXEC
+            executable[16..18].copy_from_slice(&2u16.to_le_bytes());
             let machine = match crate::host::HOST_TARGET.arch() {
                 hirsel_core_layout::Arch::X86_64 => 62u16,
                 hirsel_core_layout::Arch::Aarch64 => 183,
             };
             executable[18..20].copy_from_slice(&machine.to_le_bytes());
             executable[20..24].copy_from_slice(&1u32.to_le_bytes());
-            executable[24..32].copy_from_slice(&0x1000u64.to_le_bytes()); // entry
-            executable[32..40].copy_from_slice(&64u64.to_le_bytes()); // phoff
-            executable[52..54].copy_from_slice(&64u16.to_le_bytes()); // ehsize
-            executable[54..56].copy_from_slice(&56u16.to_le_bytes()); // phentsize
-            executable[56..58].copy_from_slice(&2u16.to_le_bytes()); // phnum
-            executable[64..68].copy_from_slice(&1u32.to_le_bytes()); // PT_LOAD
-            executable[68..72].copy_from_slice(&5u32.to_le_bytes()); // PF_R | PF_X
+            executable[24..32].copy_from_slice(&0x1000u64.to_le_bytes());
+            executable[32..40].copy_from_slice(&64u64.to_le_bytes());
+            executable[52..54].copy_from_slice(&64u16.to_le_bytes());
+            executable[54..56].copy_from_slice(&56u16.to_le_bytes());
+            executable[56..58].copy_from_slice(&2u16.to_le_bytes());
+            executable[64..68].copy_from_slice(&1u32.to_le_bytes());
+            executable[68..72].copy_from_slice(&5u32.to_le_bytes());
             executable[80..88].copy_from_slice(&0x1000u64.to_le_bytes());
             executable[96..104].copy_from_slice(&192u64.to_le_bytes());
             executable[104..112].copy_from_slice(&192u64.to_le_bytes());
-            executable[120..124].copy_from_slice(&3u32.to_le_bytes()); // PT_INTERP
+            executable[120..124].copy_from_slice(&3u32.to_le_bytes());
             executable[128..136].copy_from_slice(&176u64.to_le_bytes());
             let loader = interpreter.to_bytes_with_nul();
             executable[152..160].copy_from_slice(&(loader.len() as u64).to_le_bytes());
@@ -619,7 +593,6 @@ fn exec_startup_binds_the_policy_and_pins_the_image() {
         )]
     );
 
-    // The v1 build binding for this fixed profile must fail before even opening /bin/t.
     let old_policy = format!(
         r#"exec_v1.Policy(profiles: [("git", Profile(image: "/bin/t", sha256: "{}", argv0: "t", args: [[]], env: [], dirs: [("work", "/tmp")]))])"#,
         "00".repeat(32)

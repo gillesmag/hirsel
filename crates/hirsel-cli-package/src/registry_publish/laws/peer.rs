@@ -15,9 +15,7 @@ struct State {
     forge_signing_key: Option<String>,
     discovery_subject: Option<Value>,
     posts: Vec<String>,
-    /// Each authorized submission's subject, intent bytes and proof.
     signed: Vec<(Value, Vec<u8>, String)>,
-    /// Each GitHub token request's audience and authorization, and the token minted.
     tokens: Vec<(String, String, String)>,
     committed: Committed,
     intent: BTreeMap<String, Vec<u8>>,
@@ -35,10 +33,8 @@ struct State {
     tamper: Option<Tamper>,
     refusal: Option<(u16, Vec<u8>)>,
     enroll_document: String,
-    /// The `_hirsel` TXT line each resolver sees: Cloudflare, then Google.
     dns_line: [String; 2],
     evidence: BTreeMap<String, Vec<u8>>,
-    /// Each member's verified G-51 docs payload, from the submission trailer.
     docs: BTreeMap<String, Vec<u8>>,
 }
 
@@ -47,7 +43,6 @@ impl State {
         (self.posts.clone(), self.committed.clone())
     }
 
-    /// The scope's generation and grants.
     fn scope(&self) -> Option<(u64, Vec<Value>)> {
         let mut state = None;
         for row in &self.rows {
@@ -65,7 +60,6 @@ impl State {
         state
     }
 
-    /// A GitHub Actions token for the requested audience, claiming registry.md's example job.
     fn token(&mut self, query: &str, authorization: String) -> (u16, Vec<u8>) {
         let audience = query
             .strip_prefix("api-version=2.0&audience=")
@@ -160,7 +154,6 @@ impl State {
             .to_owned();
         let (generation, grants) = self.scope().expect("publish requires enrollment");
         assert!(intent[6][6].is_null());
-        // registry.md §1's publish row: an owner, or a publisher for every package or this one.
         let permitted = grants.iter().any(|grant| {
             grant[1] == subject
                 && (grant[0] == "owner"
@@ -220,7 +213,6 @@ impl State {
                 (root, library)
             })
             .collect::<Vec<_>>();
-        // registry.md §3: a signed docs digest is followed by exactly its payload.
         let docs = intent[6][8].as_str().map(|_| item(&mut body).to_vec());
         assert!(
             body.is_empty(),
@@ -431,8 +423,6 @@ impl State {
                 (200, self.enroll_document.as_bytes().to_vec())
             };
         }
-        // Each resolver's live answer shape: Cloudflare quotes the
-        // character-strings and drops the root dot; Google keeps it bare.
         let resolver = if path.starts_with("/dns-query?") {
             Some((&self.dns_line[0], "_hirsel.fixture.test", true))
         } else if path.starts_with("/resolve?") {
@@ -744,8 +734,6 @@ fn serve(
     stream.flush()
 }
 
-// RFC 4648, MSB first. Lay out individual bits independently of the client's
-// streaming encoder before mapping each five-bit group to its alphabet.
 fn fixture_base32(bytes: &[u8]) -> String {
     (0..(bytes.len() * 8).div_ceil(5))
         .map(|group| {

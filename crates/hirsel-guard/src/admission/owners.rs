@@ -1,6 +1,3 @@
-//! Live-block ownership follows dhat-rs/src/lib.rs:1228-1318 (nnethercote/dhat-rs).
-//! Differences: no backtraces/time; reserve before allocation; keep each owner
-//! until its last allocation frees; charge the tracking table's own backing.
 use super::{OwnerKind, host_budget};
 use std::{
     alloc::Layout,
@@ -13,13 +10,9 @@ use std::{
 };
 
 static INSTALLED: AtomicBool = AtomicBool::new(false);
-/// Called by the allocator's one-time setup, which every first allocation reaches.
 pub(crate) fn allocator_installed() {
     INSTALLED.store(true, Ordering::Relaxed);
 }
-/// `HIRSEL_GUARD_ORACLE=1`: every free the presence buckets answer alone also
-/// asks the table, as the guard did before the buckets, and a different
-/// answer ends the process.
 static ORACLE: AtomicBool = AtomicBool::new(false);
 pub(crate) fn oracle(on: bool) {
     ORACLE.store(on, Ordering::Relaxed);
@@ -68,8 +61,6 @@ impl Owner {
                     && matches!(&record.owner, Tag::Owner(owner) if Arc::ptr_eq(owner, &self.0))
             })
     }
-    /// Adopt an existing allocation once, before a canonical row retains it.
-    /// Existing canonical owners keep the charge through shared aliases.
     pub fn adopt(&self, address: usize, bytes: usize) {
         if bytes == 0 {
             return;
@@ -244,13 +235,10 @@ fn lower(address: usize) {
         (n < u8::MAX).then(|| n - 1)
     });
 }
-/// Whether the block at `address` may hold a record, by its bucket alone:
-/// the allocator's fast path, on a thread without the oracle.
 #[inline(always)]
 pub(crate) fn listed(address: usize) -> bool {
     bucket(address).load(Ordering::Relaxed) != 0
 }
-/// [`listed`], and under the oracle a zero bucket's answer checked against the table.
 fn may_hold(address: usize) -> bool {
     if listed(address) {
         return true;
@@ -260,7 +248,6 @@ fn may_hold(address: usize) -> bool {
     }
     false
 }
-/// The table's own answer, asked where this thread holds no table lock.
 #[cold]
 #[inline(never)]
 fn oracle_holds(address: usize) -> bool {

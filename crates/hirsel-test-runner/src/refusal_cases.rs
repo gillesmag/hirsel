@@ -1,5 +1,3 @@
-//! PROG-4 refusal cases. A case is the one module of a dependent of the package under
-//! test, checked as that dependent; its refusals are decided by the corpus's matcher.
 use hirsel_core_driver::checked::Checked;
 use hirsel_core_driver::diagnostics::Diagnostic;
 use hirsel_core_driver::request_record::RefusalCaseRecord;
@@ -19,8 +17,6 @@ mod refusal_match;
 /// a manifest declares can take its name.
 pub const CASE_PACKAGE: &str = "app";
 
-/// Remove the owner's test-only sources and return the dependencies visible to
-/// each refusal case. All cases share this input to library preparation.
 pub fn dependencies(request: &mut CheckRequest, owner: &PackageId) -> Vec<PackageId> {
     request.entry = None;
     let mut dependencies = vec![package("core")];
@@ -37,7 +33,6 @@ pub fn dependencies(request: &mut CheckRequest, owner: &PackageId) -> Vec<Packag
     dependencies
 }
 
-/// Check just this case as the dependent's main module.
 pub fn request(
     base: &CheckRequest,
     dependencies: &[PackageId],
@@ -71,7 +66,6 @@ pub fn request(
     request
 }
 
-/// Check the dependent and compare its diagnostics with this case's expectations.
 pub fn check(
     driver: &mut Driver,
     request: CheckRequest,

@@ -1,7 +1,3 @@
-/// Regression (lane 6493): `TestSession::prepare` stages LLVM development units
-/// and drops `Arc<CheckProduct>` before LLVM lowering/assembly begins, just as
-/// it does for LLVM `--release`, while preserving warm pass-cache hits,
-/// Cranelift-only sessions, mixed-backend sessions, and `--link-only`.
 #[test]
 fn llvm_dev_test_session_drops_check_product_before_assembly() {
     use crate::test_run::{
@@ -110,7 +106,6 @@ fn adds() -> Result[(), ()] {
         output: None,
     };
 
-    // 1. Cold LLVM dev session must stage and drop CheckProduct before assembly.
     let product = check();
     let weak = Arc::downgrade(&product);
     let mut llvm_opts = native_options(Backend::Llvm, dir.path());
@@ -141,8 +136,6 @@ fn adds() -> Result[(), ()] {
         "{rows:?}"
     );
 
-    // A queued release still assembles its original closure after the ordinary
-    // cache loses every published recipe and body. Both cache and scratch are private to this test.
     let mut release = llvm_opts.clone();
     release.codegen = hirsel_core_ids::CodegenProfile::Speed;
     release.cas = dir.path().join("release-cas");
@@ -162,7 +155,6 @@ fn adds() -> Result[(), ()] {
         "{rows:?}"
     );
 
-    // 2. Warm LLVM dev session via the CLI (clean env) hits the pass cache.
     let law = PackageLaw::new();
     let driver = hirsel_native_fixtures::ClosedTestDriver::install(&law);
     law.manifest(
@@ -194,8 +186,6 @@ tests: Some(Tests(sources: [], root_limit: Some(1048576), grants: [], runs: []))
         assert_eq!(row["source"], expected_source, "{report}");
     }
 
-    // 3. Cranelift-only and mixed cranelift,llvm sessions also stage and drop
-    // CheckProduct before linking, while eval sessions retain CheckProduct.
     let product = check();
     let weak = Arc::downgrade(&product);
     let cranelift_session = TestSession::prepare(make_prepare(
@@ -255,7 +245,6 @@ tests: Some(Tests(sources: [], root_limit: Some(1048576), grants: [], runs: []))
     );
     assert_eq!(eval_session.conclude().unwrap(), 0);
 
-    // 4. `--link-only` for LLVM dev stages and drops CheckProduct before linking.
     let product = check();
     let weak = Arc::downgrade(&product);
     let staged = crate::test_run::link_only::stage(
@@ -275,10 +264,6 @@ tests: Some(Tests(sources: [], root_limit: Some(1048576), grants: [], runs: []))
     staged.link().unwrap();
 }
 
-/// Regression (`030de357`): concurrent `-j2` Cranelift staged links must keep
-/// reading previously mapped object and debug blobs after a cache generation
-/// flip unlinks `g0` mid-session, without hitting `development object cache
-/// changed during link` while still dropping `Arc<CheckProduct>` before link.
 #[test]
 fn cranelift_j2_staged_links_survive_cache_generation_flip() {
     use crate::test_run::{
@@ -336,8 +321,6 @@ fn t5() -> Result[(), ()] { if id(5u64) + id(5u64) == 10u64 { Ok(()) } else { Er
 @test
 fn t6() -> Result[(), ()] { if id(6u64) + id(6u64) == 12u64 { Ok(()) } else { Error(()) } }
 "#;
-    // Edit `t1` so its reach record publishes during `-j2` linking while `t2..t6`
-    // reuse their warm objects from `g0`.
     const SOURCE_EDITED: &str = r#"
 fn id[T](take x: T) -> T { x }
 @test
@@ -411,9 +394,6 @@ fn t6() -> Result[(), ()] { if id(6u64) + id(6u64) == 12u64 { Ok(()) } else { Er
         output: None,
     };
 
-    // 1. Prime `g0` across two packs: `t1..t3` in the first pack and `t4..t6`
-    // in a second pack (as real caches spread objects across multiple packs in
-    // a generation).
     let mut warm_first = make_prepare(check(SOURCE), 2);
     warm_first.instances.truncate(3);
     assert_eq!(TestSession::prepare(warm_first).conclude().unwrap(), 0);
@@ -424,7 +404,6 @@ fn t6() -> Result[(), ()] { if id(6u64) + id(6u64) == 12u64 { Ok(()) } else { Er
     let packs_root = opts.cas.join("packs");
     assert!(packs_root.join("g0").is_dir(), "warm run populates g0");
 
-    // 2. Stage a second `-j2` session while `g0` is visible, dropping CheckProduct.
     let product = check(SOURCE_EDITED);
     let weak = Arc::downgrade(&product);
     let session = TestSession::prepare(make_prepare(product, 2));
@@ -437,9 +416,6 @@ fn t6() -> Result[(), ()] { if id(6u64) + id(6u64) == 12u64 { Ok(()) } else { Er
         "Cranelift -j2 session must release the last Arc<CheckProduct> before linking"
     );
 
-    // 3. Simulate a concurrent generation flip retiring `g0` (`g1` + `g2` live)
-    // and the shared store observing the new generation inventory on a miss
-    // before the staged `-j2` links run `settle_for_link`.
     std::fs::create_dir_all(packs_root.join("g1")).unwrap();
     std::fs::create_dir_all(packs_root.join("g2")).unwrap();
     std::fs::remove_dir_all(packs_root.join("g0")).unwrap();
@@ -450,7 +426,6 @@ fn t6() -> Result[(), ()] { if id(6u64) + id(6u64) == 12u64 { Ok(()) } else { Er
         ))
         .unwrap();
 
-    // 4. All 6 staged `-j2` links must still read their mapped `g0` objects and pass.
     let code = session.conclude().unwrap();
     let rows = REPORTER.0.lock().unwrap().clone();
     assert_eq!(

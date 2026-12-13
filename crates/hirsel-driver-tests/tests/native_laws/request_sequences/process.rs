@@ -1,31 +1,18 @@
 use super::*;
 
-/// What a step's request is: its command, its app sources, the checkout it
-/// runs in, and the request's own arguments and environment.
 #[derive(Clone)]
 struct Step {
     command: &'static str,
-    /// (file, module, text) of the one app package over core.
     files: Vec<(&'static str, &'static str, String)>,
-    /// The checkout directory under the case's root.
     dir: &'static str,
     args: Vec<String>,
     env: Vec<(&'static str, Option<&'static str>)>,
-    /// Must the request record answer this step from the primed store?
     hit: bool,
-    /// Done to the case's root before the primed request.
     before: Option<fn(&Path)>,
-    /// Run the primed request through a copy of the driver.
     copied: bool,
-    /// The output path under the run directory.
     output: &'static str,
-    /// The exit status the empty store's request must have: 0 unless the
-    /// case is about a failure, so no step passes by failing for an
-    /// unrelated cause in both stores.
     exit: i32,
     missing_grant: Option<&'static str>,
-    /// App files the manifest names by a path relative to the request's
-    /// working directory; the rest it names absolutely.
     relative: &'static [&'static str],
 }
 struct Case {
@@ -37,7 +24,6 @@ struct Ran {
     exit: Option<i32>,
     stdout: String,
     stderr: String,
-    /// The output file's bytes' hash, when the request names one and it exists.
     output: Option<ContentHash>,
 }
 fn step(command: &'static str, files: &[(&'static str, &'static str, &str)]) -> Step {
@@ -62,9 +48,6 @@ fn step(command: &'static str, files: &[(&'static str, &'static str, &str)]) -> 
 fn hit(step: Step) -> Step {
     Step { hit: true, ..step }
 }
-/// Write `step`'s checkout: core's sources copied in, the app's files, and
-/// the manifest `inputs.json` beside them, so every file name the request
-/// prints is inside the checkout.
 fn checkout_for(root: &Path, step: &Step) -> PathBuf {
     let dir = root.join(step.dir);
     let core = dir.join("core");
@@ -135,12 +118,9 @@ fn native_args(root: &Path, output: &str) -> Vec<String> {
         root.join(output).display().to_string(),
     ]
 }
-/// The content store (executables, request records) of requests on `store`.
 fn cache_for(store: &Path) -> PathBuf {
     store.with_extension("cache")
 }
-/// Run `step` against the store `store`, from a run directory `run` that
-/// holds its output file and metrics; return the answer and its reuse stages.
 fn run_step(root: &Path, step: &Step, store: &Path, run: &Path, exe: &Path) -> (Ran, String) {
     let inputs = checkout_for(root, step);
     std::fs::create_dir_all(run.join("out")).unwrap();
@@ -181,8 +161,6 @@ fn run_step(root: &Path, step: &Step, store: &Path, run: &Path, exe: &Path) -> (
             .replace(&cache_for(store).display().to_string(), "<cache>")
             .replace(&store.display().to_string(), "<store>")
             .replace(&run.display().to_string(), "<run>");
-        // A memory refusal's allocation size and resident peak are this
-        // process's measurements, not the request's answer.
         text.lines()
             .map(
                 |line| match line.split_once(" reached (HIRSEL_MEMORY_LIMIT)") {
@@ -197,7 +175,6 @@ fn run_step(root: &Path, step: &Step, store: &Path, run: &Path, exe: &Path) -> (
     let output = std::fs::read(run.join(step.output))
         .ok()
         .map(|bytes| ContentHash::of_bytes(&bytes));
-    // Store stages, in the order the request ran them.
     let metrics = std::fs::read_to_string(&metrics).unwrap_or_default();
     let record = metrics
         .split('"')
@@ -214,8 +191,6 @@ fn run_step(root: &Path, step: &Step, store: &Path, run: &Path, exe: &Path) -> (
         record,
     )
 }
-/// Each case's steps against one primed store, each compared with the same
-/// step against an empty store; returns the failures.
 fn run_case(case: &Case) -> Vec<String> {
     let dir = tempfile::tempdir().unwrap();
     let canonical = dir.path().canonicalize().unwrap();
@@ -299,7 +274,6 @@ fn with(mut step: Step, change: impl FnOnce(&mut Step)) -> Step {
     change(&mut step);
     step
 }
-/// Remove the image in the link slot the last primed step used.
 fn delete_stored_executable(root: &Path) {
     for path in stored_executable(root) {
         std::fs::remove_file(path).unwrap();
@@ -314,8 +288,6 @@ fn damage_stored_executable(root: &Path) {
     }
 }
 fn stored_executable(root: &Path) -> Vec<PathBuf> {
-    // A build that wrote nothing leaves nothing to find; the case's
-    // comparison reports that build.
     let Ok(program) = std::fs::read(root.join("primed-run/out/program")) else {
         return vec![];
     };
@@ -336,7 +308,6 @@ fn opt(step: Step, args: &[&str]) -> Step {
         s.args.extend(args.iter().map(|a| (*a).to_owned()))
     })
 }
-/// A C driver that runs the pinned clang with a different runtime search path.
 fn other_cc(root: &Path) {
     let clang = PathBuf::from(std::env::var_os("LLVM_SYS_231_PREFIX").unwrap()).join("bin/clang");
     let cc = root.join("other-cc");
@@ -369,17 +340,12 @@ fn cases() -> Vec<Case> {
         })
     };
     let refused = |step: Step| with(low(step), |s| s.exit = hirsel_guard::EXIT_STATUS);
-    // A check that reports a diagnostic exits 1.
     let diagnosed = |step: Step| Step { exit: 1, ..step };
-    // An output path that is a directory: the build exits 2 writing it.
     let unwritable = |step: Step| Step {
         output: "out",
         exit: 2,
         ..step
     };
-    // Two files of one module, the second with a diagnostic; `relative`
-    // names a1 by a working-directory path, which sorts after a2's absolute
-    // one, though the manifest-relative names sort a1 first.
     let two = |relative: &'static [&'static str]| {
         with(
             step(
@@ -438,7 +404,6 @@ fn cases() -> Vec<Case> {
                 hit(build(MAIN)),
             ],
         },
-        // A record made under a higher memory limit must not answer a lower one.
         Case {
             name: "memory limit, success then refusal",
             steps: vec![memory_check(), refused(memory_check()), hit(memory_check())],
@@ -447,8 +412,6 @@ fn cases() -> Vec<Case> {
             name: "memory limit, refusal then success",
             steps: vec![refused(memory_check()), memory_check(), hit(memory_check())],
         },
-        // D3: the output is a directory, so writing the executable fails after
-        // the build stored it.
         Case {
             name: "output failure, then retry",
             steps: vec![
@@ -483,7 +446,6 @@ fn cases() -> Vec<Case> {
                 hit(llvm(build(MAIN))),
             ],
         },
-        // Each native option that changes the executable, after the last.
         Case {
             name: "native options answer apart",
             steps: vec![
@@ -501,7 +463,6 @@ fn cases() -> Vec<Case> {
                 hit(granted(".")),
             ],
         },
-        // A C driver that links differently: another toolchain.
         Case {
             name: "toolchain answers apart",
             steps: vec![
@@ -517,7 +478,6 @@ fn cases() -> Vec<Case> {
             name: "copied driver",
             steps: vec![build(MAIN), hit(with(build(MAIN), |s| s.copied = true))],
         },
-        // R1: two files of one module, their paths spelled two ways.
         Case {
             name: "two-file module respelled",
             steps: vec![
@@ -528,7 +488,6 @@ fn cases() -> Vec<Case> {
         },
     ]
 }
-/// The process leg: every case, each step against its empty store.
 #[test]
 #[ignore = "explicit native integration target"]
 fn request_records_answer_as_an_empty_store() {

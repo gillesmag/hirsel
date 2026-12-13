@@ -1,4 +1,3 @@
-//! Plan, execute and record checked Hirsel tests.
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 

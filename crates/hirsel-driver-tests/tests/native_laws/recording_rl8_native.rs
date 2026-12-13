@@ -1,27 +1,3 @@
-// RL8, take positions (docs/recording.md, "Laws" under "Unit recordings"),
-// recording half, as native programs on both backends. The in-crate cases
-// (hirsel-core-rt tape/rl8.rs) drive the ledger's hold hook from Rust; here a
-// private startup provider drives it through the scripted runtime's
-// `hirsel_core_test_hold` (feature `testing`, absent from production
-// archives), between the program's own runtime calls, so the hook adds no
-// frame, event or take-point position.
-//
-// The hand counts are those of tape/rl8.rs, from recording.md: a `TAKE`'s gap
-// is the events since the previous frame; its count the in-operation
-// take-point positions since the last event or frame (each `try_receive`
-// pump, the event commit's drain, a release that takes); a `CONN_TRY_SEND`
-// is an `OP` of two events (its commit and its delivery); `try_receive` is no
-// frame and no event; `task.check_cancel()` is one event; a `CLOSE` is a
-// frame and no event. `conn.new` makes no frame and numbers the connection,
-// then its client, after the stream's grants.
-
-/// One hold step of the C driver: before (`after` false) or after the
-/// program's `call`th counted runtime call (`conn.try_send`,
-/// `conn.try_receive`, `conn.send`, `conn.receive` and `task.check_cancel`,
-/// counted together from 0). Steps: 0 hook, 1 unhook, 2 reach the oldest.
-/// A script that hooks unhooks before the program's cleanup, as tape/rl8.rs
-/// does: an inbox's cleaning waits for its own seal answer, which a hooked
-/// unit holds, so a run left hooked never ends.
 #[derive(Clone, Copy)]
 struct HoldStep {
     call: u32,
@@ -32,7 +8,6 @@ struct HoldStep {
 const HOLD_HOOK: u8 = 0;
 const HOLD_UNHOOK: u8 = 1;
 const HOLD_REACH: u8 = 2;
-/// Arrival tags of a `TAKE` body (recording.md, "TAKE").
 const RL8_ITEM: u8 = 0;
 const RL8_SEAL_ANSWER: u8 = 2;
 const RL8_LAST_RELEASE: u8 = 6;
@@ -67,8 +42,6 @@ fn rl8_script(script: &[HoldStep]) -> String {
     encoded
 }
 
-/// A `try_receive`'s result as a number: the item, 0 for `Empty`; the tasks
-/// of the parked-receiver case.
 const RL8_GOT: &str = r#"
 fn wait_one(take i: Inbox[u64]) -> u64 waits {
     result.unwrap(conn.receive(i))
@@ -90,26 +63,15 @@ fn got(r: Result[u64, InboxPoll]) -> u64 {
 }
 "#;
 
-/// One RL8 case: its program's `main` body (each `try_receive` result is
-/// checked in the program against the hand table), its hold script and the
-/// hand-counted takes before the program's `stdout.write`: (gap, point,
-/// count, arrival tag, the object's ordinal after the grants: an item's
-/// inbox, a last release's connection, a shared release's node).
 struct Rl8Case {
     name: &'static str,
     body: &'static str,
     script: Vec<HoldStep>,
     takes: Vec<(u64, hirsel_tape_format::TakePoint, u64, u8, u64)>,
-    /// RL9 over the recording: the items sent in canonical form, given the
-    /// grant count, and the connection they were taken from (ordinal after
-    /// the grants).
     sent: (fn(u64) -> Vec<Vec<u8>>, u64),
-    /// The first item take's whole body, receiver ordinals included, given
-    /// the grant count.
     item: Option<fn(u64) -> Vec<u8>>,
 }
 
-/// A u64 item as a value: 8 plain bytes, no parts.
 fn rl8_word(v: u8) -> Vec<u8> {
     [vec![8, v], vec![0; 7], vec![0]].concat()
 }
@@ -118,11 +80,6 @@ fn rl8_words(vs: &[u8]) -> Vec<Vec<u8>> {
     vs.iter().map(|&v| rl8_word(v)).collect()
 }
 
-/// The `Shared[u64]` item holding 42, as a format 35 value: 8 plain bytes (the
-/// holder word zeroed), one part: a handle (1), a `Shared` snapshot (1), the
-/// receiver's ordinal when `ordinal` is given, home stream 0 and the node's
-/// ordinal there, the 32-byte `BLOB_STREAM` SHA-256 digest of its payload, and
-/// `nested_count = 0` when `ordinal` is given.
 fn rl8_shared_item(ordinal: Option<u8>, node: u8) -> Vec<u8> {
     let payload = hirsel_tape_format::encode_shared_payload(8, &[], &rl8_word(42));
     let digest =
@@ -137,10 +94,6 @@ fn rl8_shared_item(ordinal: Option<u8>, node: u8) -> Vec<u8> {
     v
 }
 
-/// A `Held` item (`n` 7, `s` the node holding 42), as a value: 16 plain
-/// bytes, `n` at offset 0 and the holder word at 8 zeroed (two 8-byte fields
-/// of one alignment keep their declared order), then one part: the holder's
-/// `Shared` snapshot as in `rl8_shared_item`.
 fn rl8_held_item(ordinal: Option<u8>, node: u8) -> Vec<u8> {
     let mut v = vec![16, 7];
     v.extend([0; 15]);
@@ -151,11 +104,6 @@ fn rl8_held_item(ordinal: Option<u8>, node: u8) -> Vec<u8> {
 fn rl8_cases() -> Vec<Rl8Case> {
     use hirsel_tape_format::TakePoint::{Operation, Pump};
     vec![
-        // tape/rl8.rs `rl8_two_receives_and_no_event_between`: calls 0 and
-        // 1 send 10 and 11; call 2 finds `Empty`; 10 reaches the unit and
-        // call 3 takes it (gap 2: the second send; count 2: both
-        // `try_receive`s); calls 4 and 5 are events, 11 reaching the unit
-        // between them; call 6 takes it (gap 2: the two events; count 1).
         Rl8Case {
             name: "two_receives",
             body: r#"
@@ -182,14 +130,6 @@ fn rl8_cases() -> Vec<Rl8Case> {
             sent: (|_| rl8_words(&[10, 11]), 1),
             item: None,
         },
-        // `rl8_release_takes_an_older_item_before_its_notice`: connection 1's
-        // inbox is dropped (a `CLOSE`, no event), and its cleaning reaches
-        // its first position and takes its own seal answer there (gap 0,
-        // count 1); 20 is sent on connection 2 (call 0)
-        // and reaches the unit; dropping connection 1's client is the last
-        // release (its `CLOSE`, then one position), which takes the older
-        // item, then the notice. Ordinals: connection 1 is 1, its client 2,
-        // connection 2 is 3.
         Rl8Case {
             name: "release",
             body: r#"
@@ -218,8 +158,6 @@ fn rl8_cases() -> Vec<Rl8Case> {
             sent: (|_| rl8_words(&[20]), 3),
             item: None,
         },
-        // `rl8_take_single_item`, hook off: the item is all the port holds
-        // while its receiver runs; gap 2 (the send), count 1.
         Rl8Case {
             name: "single_item",
             body: r#"
@@ -233,8 +171,6 @@ fn rl8_cases() -> Vec<Rl8Case> {
             sent: (|_| rl8_words(&[5]), 1),
             item: None,
         },
-        // `rl8_one_receiver_at_kinds_0_and_1`, kind 0: the item reaches the
-        // unit before its `try_receive`, which takes it.
         Rl8Case {
             name: "reached_before_receive",
             body: r#"
@@ -252,19 +188,6 @@ fn rl8_cases() -> Vec<Rl8Case> {
             sent: (|_| rl8_words(&[9]), 1),
             item: None,
         },
-        // Item 1, a kind-1 take with a real parked task: the root spawns a
-        // waiter, whose `conn.receive` (call 0) parks with nothing to take,
-        // and a task that ends at once, and joins that one so the waiter
-        // runs first. The root's `try_send` of 7 (also call 0, since the
-        // receive has not returned) runs hooked, so its own pump holds the
-        // item; after it the unit unhooks and the item has reached the unit
-        // untaken. The root's `join` of the waiter is no take point, so every
-        // task waits and the scheduler's idle pump (`pump_ready`) takes it and
-        // wakes the waiter: gap 2 (the send's two events, the last before the
-        // take), kind 1, count 0 (no in-operation position after the send).
-        // The waiter then drops its inbox: a `CLOSE` (no event), and the
-        // cleaning takes its own seal answer at its first position (gap 0,
-        // count 1).
         Rl8Case {
             name: "parked_receiver_at_pump",
             body: r#"
@@ -284,15 +207,6 @@ fn rl8_cases() -> Vec<Rl8Case> {
             sent: (|_| rl8_words(&[7]), 1),
             item: None,
         },
-        // A `Shared` node crossing its own unit's connection and released at
-        // home. `shared.new` numbers the node 1; `conn.new` the connection 2
-        // and its client 3. The send (two events) carries the node's
-        // snapshot; `try_receive`'s pump is position 1 after the send and
-        // takes it (gap 2, count 1), the arriving handle numbered 4. With no
-        // event since, each drop of a holder is the next position: `t`'s is
-        // 2, and `s`'s is 3, the last holder, dropped at home, so its shared
-        // release is taken there (gap 0, kind 0, count 3), naming home stream
-        // 0 and node 1.
         Rl8Case {
             name: "shared_at_home",
             body: r#"
@@ -320,13 +234,6 @@ fn rl8_cases() -> Vec<Rl8Case> {
                 body
             }),
         },
-        // A `Shared` node held in a struct field (`Held.s`, at offset 8),
-        // crossing its own unit's connection: the counts and ordinals are
-        // `shared_at_home`'s. `t`'s drop drops its field's holder (position
-        // 2), and `s`'s is the last (position 3), so the shared release is
-        // (gap 0, kind 0, count 3) naming node 1. The item is the struct's
-        // 16 bytes with only the holder word zeroed, then the node's
-        // snapshot with its payload.
         Rl8Case {
             name: "shared_in_a_field",
             body: r#"
@@ -357,14 +264,9 @@ fn rl8_cases() -> Vec<Rl8Case> {
     ]
 }
 
-/// RL8, recording half, natively: each case's `TAKE`s before its
-/// `stdout.write` hold the hand-counted gap, point kind, count, arrival and
-/// ordinal on Cranelift and LLVM; RL9 over each recording pairs the accepted
-/// `CONN_TRY_SEND` items with the item takes.
 #[test]
 #[ignore = "explicit native integration target"]
 fn rl8_take_positions_natively() {
-    // The recorder opens its tape beneath the tape directory (openat2).
     crate::openat2_required::require();
     use hirsel_tape_format::{Args, Arrival, Frame, op};
 
@@ -407,7 +309,6 @@ fn rl8_take_positions_natively() {
             let program = product.build(&entry, &options).unwrap().executable;
             fault_fixture::qualify_link(&program);
             let path = dir.path().join(format!("rl8-{backend:?}.tape"));
-            // A run that waits on a held arrival never ends: bound it.
             let (run, expired) = fault_fixture::run(
                 Command::new(&program).env("HIRSEL_RECORD", &path),
                 &[&script],
@@ -432,8 +333,6 @@ fn rl8_take_positions_natively() {
                 .iter()
                 .filter(|f| matches!(f, Frame::Grant { .. }))
                 .count() as u64;
-            // The program's `stdout.write`: its first operation that is no
-            // unit operation.
             let write = frames
                 .iter()
                 .position(|f| match f {
@@ -452,9 +351,6 @@ fn rl8_take_positions_natively() {
                         count,
                         body,
                     } => {
-                        // The connection's ordinal: an item's inbox, a seal
-                        // answer's, or a last release's connection in its
-                        // making stream (0).
                         let conn = match body.arrival() {
                             Arrival::Item(inbox, ..) | Arrival::SealAnswer(inbox) => inbox,
                             Arrival::LastRelease(0, conn, ..) => conn,
@@ -473,7 +369,6 @@ fn rl8_take_positions_natively() {
                 .collect();
             assert_eq!(takes, want, "{at}: takes");
 
-            // RL9 over the recording.
             let want = (case.sent.0)(grants);
             let sends: Vec<_> = frames
                 .iter()

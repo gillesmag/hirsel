@@ -4,7 +4,6 @@ use hirsel_core_program_tests::SourceProgram;
 const SOURCE: &str =
     include_str!("../../../../core/front/cases/rules/MEM-28-borrowed-byte-arguments.hirsel");
 
-// The entity pair sums to 736: '&amp;' is 415 and '&lt;' is 321.
 pub(super) const CASES: [(&str, &[u64], u64, usize); 7] = [
     ("read_literal", &[], 3424, 0),
     ("read_anchored", &[], 122, 1),

@@ -1,5 +1,3 @@
-//! Explicit, quiesced removal. Hold the generation locks while withdrawing
-//! the public name and deleting inventoried members. Leave unknown files.
 use super::{generations, ownership};
 use crate::{
     Code, Failure, Locked, Owner, Result, fsx,
@@ -10,12 +8,10 @@ use rustix::fs::Mode;
 use std::path::{Path, PathBuf};
 
 pub(crate) struct Removed {
-    /// Entries left in place because the installer did not put them there.
     pub kept: Vec<PathBuf>,
     pub notes: Vec<String>,
 }
 
-/// `keep_startup` leaves the shell startup files as they are.
 pub(crate) fn remove_managed(locked: &Locked, keep_startup: bool) -> Result<Option<Removed>> {
     let state = locked.state();
     if fsx::read_record::<Owner>(state, "owner.json")?.is_none_or(|o| o.v != 2) {

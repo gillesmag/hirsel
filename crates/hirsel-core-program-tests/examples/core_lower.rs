@@ -1,4 +1,3 @@
-//! Lower authored source outside the native-emission measurement window.
 hirsel_guard::install!();
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();

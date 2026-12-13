@@ -39,8 +39,6 @@ impl Name {
         Some(Self::Dns(name.into_boxed_str()))
     }
 
-    /// The name as TLS-3 prints it: a DNS name as normalised, an address in
-    /// its canonical text form.
     pub fn text(&self) -> String {
         match self {
             Self::Dns(name) => name.to_string(),
@@ -53,7 +51,7 @@ impl Name {
 pub enum Pattern {
     Exact(Name),
     Wildcard(Box<str>),
-    /// Every name (`*`, NET-18). Never a `tls_send` pattern (TLS-5).
+    /// Every name (`*`); never accepted as a `tls_send` pattern.
     Any,
 }
 
@@ -155,7 +153,6 @@ impl ResolveRule {
         Some(Self(Pattern::parse_list(patterns)?))
     }
 
-    /// A served Net's root rule: every name.
     pub fn served() -> Self {
         Self(Box::new([Pattern::Any]))
     }

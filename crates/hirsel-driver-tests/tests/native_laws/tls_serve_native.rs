@@ -1,9 +1,4 @@
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
-/// TLS-9's server laws TL18 to TL23 against the OS provider. One build of
-/// core/front/fixtures/recording/tls-serve.hirsel serves each case;
-/// `openssl s_client` is the independent client, so the two ends are not
-/// both rustls. Every expected value comes from the openssl-made fixtures in
-/// crates/hirsel-core-rt/testdata/tls/server/ or from the RFCs cited.
 mod tls_serve_laws {
     use super::*;
     use hirsel_core_net::{GrantRule, SecretGrant};
@@ -87,15 +82,12 @@ mod tls_serve_laws {
         include_str!("../../../hirsel-core-rt/testdata/tls/server/alpha-rsa2048.sha256");
     const LIMIT: Duration = Duration::from_secs(60);
 
-    /// Both native engines: every law runs on each.
     const BACKENDS: [Backend; 2] = [Backend::Cranelift, Backend::Llvm];
 
     fn file(name: &str) -> &'static [u8] {
         FILES.iter().find(|(n, _)| *n == name).unwrap().1
     }
 
-    /// The fixtures, TL19's malformed chain entry and the `send` secret,
-    /// written to `files`.
     fn write_files(files: &Path) {
         std::fs::create_dir(files).unwrap();
         for (name, bytes) in FILES {
@@ -106,7 +98,6 @@ mod tls_serve_laws {
             [file("alpha.der"), b"\0"].concat(),
         )
         .unwrap();
-        // s_server's -cert_chain reads PEM only.
         let base64 = BASE64.encode(file("pad-over.der"));
         let mut pem = String::from("-----BEGIN CERTIFICATE-----\n");
         for line in base64.as_bytes().chunks(64) {
@@ -117,7 +108,6 @@ mod tls_serve_laws {
         std::fs::write(files.join("pad-over.pem"), pem).unwrap();
         std::fs::write(files.join("send"), "pencil").unwrap();
         std::fs::create_dir(files.join("sock")).unwrap();
-        // Secret sources sit outside the program's Dir grant.
         let secrets = files.with_file_name("secrets");
         std::fs::create_dir(&secrets).unwrap();
         for (name, _) in FILES {
@@ -126,8 +116,6 @@ mod tls_serve_laws {
         std::fs::copy(files.join("send"), secrets.join("send")).unwrap();
     }
 
-    /// The server program for `files`, with each key granted from a `file:`
-    /// source; `tweak` adjusts the options (TL24's recording and replay).
     fn program(
         dir: &Path,
         files: &Path,
@@ -182,9 +170,7 @@ mod tls_serve_laws {
             grant("rsa", "alpha-rsa2048.p8", "tls_serve"),
             grant("p384", "alpha-p384.p8", "tls_serve"),
             grant("rsa1024", "alpha-rsa1024.p8", "tls_serve"),
-            // Not PKCS#8 (TL19).
             grant("raw", "alpha.der", "tls_serve"),
-            // sign(p256) without tls_serve (TL3, TL19).
             grant("signer", "alpha.p8", "sign(p256)"),
             grant("send", "send", "tls_send(alpha.test)"),
         ];
@@ -193,7 +179,6 @@ mod tls_serve_laws {
         product.build(&entry, &options).unwrap().executable
     }
 
-    /// The fixtures, written once per test process.
     fn files() -> &'static Path {
         static FILES: OnceLock<(tempfile::TempDir, PathBuf)> = OnceLock::new();
         &FILES
@@ -206,7 +191,6 @@ mod tls_serve_laws {
             .1
     }
 
-    /// The server built by `backend`, once per test process.
     fn built(backend: Backend) -> &'static Path {
         static BUILT: [OnceLock<(tempfile::TempDir, PathBuf)>; 2] =
             [OnceLock::new(), OnceLock::new()];
@@ -220,7 +204,6 @@ mod tls_serve_laws {
             .1
     }
 
-    /// A running server: its port, its stdout lines and its stdin.
     struct Server {
         child: Child,
         stdin: Option<ChildStdin>,
@@ -281,7 +264,6 @@ mod tls_serve_laws {
             }
         }
 
-        /// The server's lines up to and including one that starts with `prefix`.
         fn until(&mut self, prefix: &str) -> String {
             loop {
                 let line = self.line();
@@ -291,13 +273,10 @@ mod tls_serve_laws {
             }
         }
 
-        /// The run's open descriptors, each with what it names.
         fn descriptors(&self) -> Vec<String> {
             crate::testing::host_probes::child_descriptors(self.child.id())
         }
 
-        /// Releases the parked run and checks it ends with status 0. The
-        /// result is its remaining stdout lines, then its stderr.
         fn finish(mut self) -> Vec<String> {
             let _ = self.stdin.take().unwrap().write_all(b"g");
             let deadline = Instant::now() + LIMIT;
@@ -334,9 +313,6 @@ mod tls_serve_laws {
         }
     }
 
-    /// Runs `openssl s_client` against the server. With `send`, it writes the
-    /// line and waits for the server's echo before it closes its input, so a
-    /// NewSessionTicket the server sent after its Finished has arrived.
     fn client(port: u16, args: &[&str], send: Option<&str>) -> String {
         let files = files();
         let out = tempfile::NamedTempFile::new().unwrap();
@@ -393,7 +369,6 @@ mod tls_serve_laws {
         std::fs::read_to_string(out.path()).unwrap()
     }
 
-    /// The DER of the first certificate `s_client` printed.
     fn leaf(output: &str) -> Vec<u8> {
         use rustls::pki_types::{CertificateDer, pem::PemObject};
         let start = output
@@ -421,7 +396,6 @@ mod tls_serve_laws {
         );
     }
 
-    /// `tls.connect` from a second run of the program, with the test CA.
     fn connect(backend: Backend, port: u16, name: &str) -> String {
         let output = Command::new(built(backend))
             .args(["client", &port.to_string(), name])
@@ -433,9 +407,6 @@ mod tls_serve_laws {
         String::from_utf8(output.stdout).unwrap().trim().to_owned()
     }
 
-    /// An `openssl s_server` that serves one connection with alpha's key and
-    /// the chain [alpha, pad-over], a Certificate body of 65,536 bytes: the
-    /// child, which is killed on drop, and its port.
     struct OverCap(Child, u16);
 
     impl Drop for OverCap {
@@ -479,7 +450,6 @@ mod tls_serve_laws {
         OverCap(child, port)
     }
 
-    /// TLS-9's `peer`: the leaf's SHA-256 as four big-endian words (TL1).
     fn peer(sha256: &str) -> String {
         let hex = sha256.trim();
         let words = (0..4).map(|i| u64::from_str_radix(&hex[i * 16..i * 16 + 16], 16).unwrap());
@@ -489,7 +459,6 @@ mod tls_serve_laws {
         )
     }
 
-    /// One `sni` connection: the name the server read, the client's output.
     fn sni(backend: Backend, args: &[&str]) -> (String, String) {
         let mut server = Server::start(backend, &["sni", "alpha", "--"]);
         let output = client(server.port, args, Some("tls-echo-18"));
@@ -519,18 +488,13 @@ mod tls_serve_laws {
                 "name alpha.test",
                 ALPHA_SHA256,
             ),
-            // RFC 6066 §3: the name is case-insensitive and has no trailing dot.
             (
                 &["-servername", "ALPHA.test."],
                 "name alpha.test",
                 ALPHA_SHA256,
             ),
             (&["-noservername"], "name ", ALPHA_SHA256),
-            // RFC 6066 §3: a literal IP address is not a HostName.
             (&["-servername", "10.0.0.1"], "name ", ALPHA_SHA256),
-            // RFC 8446 §4.1.4: a key share for P-521, which ring has no
-            // exchange for, is answered with a HelloRetryRequest for X25519,
-            // and the second ClientHello resolves the same key.
             (
                 &["-servername", "alpha.test", "-groups", "P-521:X25519"],
                 "name alpha.test",
@@ -543,7 +507,6 @@ mod tls_serve_laws {
             verified(&output);
         }
 
-        // The Certificate message of [alpha, pad] is exactly 65,535 bytes.
         let mut server = Server::start(backend, &["fixed", "alpha", "--", "alpha.der", "pad.der"]);
         let output = client(
             server.port,
@@ -554,18 +517,12 @@ mod tls_serve_laws {
         verified(&output);
         server.finish();
 
-        // F4: tls.connect reads the same 65,535-byte Certificate body. rustls
-        // joins a handshake message body of at most 0xffff bytes
-        // (msgs/deframer/handshake.rs MAX_HANDSHAKE_SIZE), which is RFC 8446's
-        // 4 + sum(DER + 5) for [alpha, pad].
         let server = Server::start(backend, &["fixed", "alpha", "--", "alpha.der", "pad.der"]);
         assert_eq!(
             connect(backend, server.port, "alpha.test"),
             peer(ALPHA_SHA256)
         );
         server.finish();
-        // One byte more, sent by openssl since this server refuses it before
-        // issue: the client refuses the message.
         let over = over_cap_server();
         let refused = connect(backend, over.1, "alpha.test");
         assert!(refused.starts_with("connect protocol "), "{refused}");
@@ -621,18 +578,14 @@ mod tls_serve_laws {
 
     fn tl19_wrong_key_or_chain_refused_on(backend: Backend) {
         for (key, chain, verdict) in [
-            // Beta's public key is not alpha's SPKI.
             ("beta", &["alpha.der"][..], "accept key"),
             ("raw", &["alpha.der"], "accept key"),
-            // P-384 is not one of sign's kinds; any_supported_type would load it.
             ("p384", &["alpha-p384.der"], "accept key"),
-            // RSA-1024 is below sign's 2048 to 4096.
             ("rsa1024", &["alpha-rsa1024.der"], "accept key"),
             ("alpha", &[], "accept chain"),
             ("alpha", &["alpha.der"; 9], "accept chain"),
             ("alpha", &["alpha-trail.der"], "accept chain"),
             ("alpha", &["alpha.der", "pad-over.der"], "accept chain"),
-            // sign(p256) without tls_serve (TL3).
             ("signer", &["alpha.der"], "accept denied"),
         ] {
             let mut args = vec!["fixed", key, "--"];
@@ -642,7 +595,6 @@ mod tls_serve_laws {
             assert_eq!(server.until("accept "), verdict, "{key} {chain:?}");
             assert!(!output.contains("ServerHello"), "{key} {chain:?}: {output}");
             if verdict == "accept key" {
-                // internal_error, sent in place of a ServerHello.
                 alert(&output, 80);
             }
             server.finish();
@@ -681,7 +633,6 @@ mod tls_serve_laws {
     }
 
     fn tl22_server_alpn_on(backend: Backend) {
-        // RFC 7301 §3.2: the server's preference decides.
         for (alpn, args, verdict, seen) in [
             (
                 &["http/1.1", "h2"][..],
@@ -725,8 +676,6 @@ mod tls_serve_laws {
     }
 
     fn tl23_decline_and_version_on(backend: Backend) {
-        // RFC 6066 §3: an unknown name gets unrecognized_name, and the
-        // declined socket is released.
         let mut server = Server::start(backend, &["sni", "alpha", "--"]);
         let before = server.descriptors();
         let output = client(server.port, &["-servername", "gamma.test"], None);
@@ -751,7 +700,6 @@ mod tls_serve_laws {
         );
         server.finish();
 
-        // RFC 8446 §6: TLS 1.2 gets protocol_version.
         let mut server = Server::start(backend, &["sni", "alpha", "--"]);
         let output = client(server.port, &["-tls1_2", "-servername", "alpha.test"], None);
         assert_eq!(server.until("name "), "name alpha.test");
@@ -759,7 +707,6 @@ mod tls_serve_laws {
         alert(&output, 70);
         server.finish();
 
-        // RFC 6066 §3: a HostName of letters, digits and hyphens only.
         let mut server = Server::start(backend, &["sni", "alpha", "--"]);
         let output = client(server.port, &["-servername", "bad_name!.test"], None);
         assert_eq!(server.line(), "hello protocol 0");
@@ -774,8 +721,6 @@ mod tls_serve_laws {
         assert_eq!(server.line(), "hello protocol 0");
         server.finish();
 
-        // The server side of TL15: SSLRequest and a plaintext query in one
-        // segment; the query is not a ClientHello.
         let mut server = Server::start(backend, &["join", "alpha", "--"]);
         let mut plain = TcpStream::connect(("127.0.0.1", server.port)).unwrap();
         let query = b"Q\x00\x00\x00\x0dSELECT 1\x00";
@@ -785,7 +730,6 @@ mod tls_serve_laws {
         assert_eq!(server.line(), "hello protocol 0");
         server.finish();
 
-        // TLS-9: no tickets, so nothing to resume from.
         let session = tempfile::tempdir().unwrap();
         let f = session.path().join("f");
         let mut server = Server::start(backend, &["sni", "alpha", "--"]);
@@ -807,7 +751,6 @@ mod tls_serve_laws {
         assert!(!f.exists());
     }
 
-    /// The key's scalar as `openssl pkey -text` prints it.
     fn scalar(p8: &str) -> Vec<u8> {
         let text = Command::new("openssl")
             .args(["pkey", "-inform", "DER", "-noout", "-text", "-in"])
@@ -839,8 +782,6 @@ mod tls_serve_laws {
     }
 
     fn tl20_the_key_never_leaves_the_provider_on(backend: Backend) {
-        // beta.p8 has one grant; alpha.p8 has two (alpha and signer), so
-        // two sealed stores.
         let document = file("beta.p8");
         let scalar = scalar("beta.p8");
         for (mode, expected) in [("sni", Some(1)), ("control", None)] {
@@ -850,13 +791,11 @@ mod tls_serve_laws {
                 client(port, &["-servername", "beta.test"], Some("tls-echo-20"))
             });
             assert_eq!(server.until("accept "), "accept none");
-            // Echoed and parked on stdin, still holding both halves.
             assert_eq!(server.until("echo "), "echo tls-echo-20");
             if let Some(found) =
                 crate::testing::host_probes::child_memory_hits(server.child.id(), document)
             {
                 match expected {
-                    // The sealed store only: TLS-9 parses in place.
                     Some(n) => assert_eq!(found, n, "the PKCS#8 document outside its sealed store"),
                     None => assert!(found >= 2, "the scan missed the Dir copy: {found}"),
                 }
@@ -900,7 +839,6 @@ mod tls_serve_laws {
             Some("tls-echo-24"),
         );
         verified(&output);
-        // The offers are the client's -alpn list; replay must print them again.
         let offers = format!(
             "offers {},{}",
             BASE64.encode("h2"),
@@ -931,8 +869,6 @@ mod tls_serve_laws {
             }
         }
 
-        // The key files are gone and no client connects: a replay that read
-        // a key or the network would fail.
         for p8 in ["alpha.p8", "beta.p8"] {
             std::fs::remove_file(files.join(p8)).unwrap();
         }
@@ -950,8 +886,6 @@ mod tls_serve_laws {
             .stdin(Stdio::null())
             .output()
             .unwrap();
-        // Replay checks every write, the offers, name, ALPN index and echo
-        // among them, against the recorded one, and emits nothing.
         assert!(
             output.status.success(),
             "{} {}",
@@ -961,8 +895,6 @@ mod tls_serve_laws {
         assert!(output.stdout.is_empty());
     }
 
-    /// TL3: `hello` denies connected and Unix-listener sockets; `accept`
-    /// denies a sign-only key before sending a ServerHello.
     #[test]
     fn tl3_server_authority_before_effect() {
         for backend in BACKENDS {
@@ -977,7 +909,7 @@ mod tls_serve_laws {
         server.finish();
 
         let sockets = files().join("sock");
-        let _ = std::fs::remove_file(sockets.join("s.sock")); // Shared across backends.
+        let _ = std::fs::remove_file(sockets.join("s.sock"));
         // Keep the client address short even under a long TMPDIR.
         let alias = tempfile::tempdir_in("/tmp").unwrap();
         let socket_root = alias.path().join("sock");

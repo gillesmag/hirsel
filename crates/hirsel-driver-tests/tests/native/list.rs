@@ -7,7 +7,6 @@ use hirsel_pkg::grant::kind as grant_kind;
 use std::path::Path;
 use std::process::Command;
 
-// A source-level List allocation regression through each native engine and runtime.
 fn list_allocation(backend: Backend) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let dir = tempfile::tempdir().unwrap();
@@ -71,7 +70,6 @@ fn list_lookup_llvm() {
     list_lookup(Backend::Llvm);
 }
 
-// Exercise growth through checked generic bodies and real admission/refund paths.
 fn list_growth(backend: Backend) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     for (cases, check, exit, limit) in [
@@ -218,9 +216,6 @@ fn list_slicing(backend: Backend) {
             assert!(output.stderr.is_empty(), "{check}: {output:?}");
         }
     }
-    // A body-only edit switches `part` between a synthesized header and the
-    // address of the field. The unchanged caller's cached object must follow
-    // it in both directions: a stale one reads the result by the old ABI.
     let dir = tempfile::tempdir().unwrap();
     let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);
     let options = native_options(backend, dir.path());

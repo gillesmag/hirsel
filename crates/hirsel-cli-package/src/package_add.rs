@@ -36,8 +36,6 @@ use report::ClosureRow;
 
 type Failure = Box<dyn std::error::Error>;
 
-/// A captured bundle: the archive, its source, its size, the sources a git commit's snapshot
-/// made the tool contact, and the branch taken for a git source with no reference.
 struct Capture {
     archive: PackageArchive,
     locator: Option<SourceLocation>,
@@ -145,8 +143,6 @@ pub(crate) fn acquire_any(
             ));
         }
         Source::Archive(path) => {
-            // An archive in the workspace is bound by its path from the manifest; one outside
-            // it is imported into the store and bound to the store.
             let absolute = cwd.join(path);
             let inside = absolute
                 .strip_prefix(&workspace.directory)
@@ -182,7 +178,6 @@ pub(crate) fn acquire_any(
     Ok((archive, Some(locator), len, Vec::new(), None))
 }
 
-/// The bytes of an archive outside the workspace: a regular file of at most the archive limit.
 fn read_outside(absolute: &Path, path: &str) -> Result<Vec<u8>, Failure> {
     let file = File::open(absolute).map_err(|error| format!("archive {path:?}: {error}"))?;
     if !file.metadata()?.is_file() {
@@ -241,8 +236,6 @@ pub(crate) fn current_scope_for(
     Ok(workspace)
 }
 
-/// One manifest operation: the bytes captured before the edit and the bytes
-/// to publish with the rest of the workspace edit.
 struct ManifestWrite {
     directory: File,
     relative: PathBuf,
@@ -334,7 +327,6 @@ pub(crate) fn execute(
         ) {
             Ok(Attempt::Complete) => return Ok(()),
             Ok(Attempt::Denied(root, error)) if registry.deny(root) => {
-                // The newest denied release names the refusal and keeps its card.
                 if authority_refusal.is_none() {
                     authority_refusal = Some((error, receipt.take_consent()));
                 }
@@ -475,7 +467,6 @@ fn add(
         &lock,
         baseline.as_ref(),
     )?;
-    // A changed non-toolchain binding changes its ceiling, so the check always runs.
     if !trial.workspace.incomplete
         && checked.is_none()
         && (plan.checks_authority || (!unchanged && ceiling.is_some()))
@@ -527,7 +518,6 @@ fn add(
     if let Some(denial) = denial {
         return Err(denial);
     }
-    // `--allow` is the consent: the written ceiling covers the reach, so nothing is held.
     if options.plan {
         return Ok(Attempt::Complete);
     }

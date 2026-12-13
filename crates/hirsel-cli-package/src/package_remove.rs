@@ -1,5 +1,3 @@
-//! `hirsel remove ALIAS`: drop one dependency row of the current package, the selections no
-//! remaining edge reaches, and the lock rows only it reached, in one workspace transaction.
 use super::transaction::{self, Edit};
 use super::{directory, overlay, plan::Plan};
 use crate::package_add::{current_scope, edit, paths::lock_scope};
@@ -79,9 +77,6 @@ pub fn run(compiler: CompilerIdentity, request: Request<RemoveOption>) -> Result
     Ok(receipt.finish(outcome))
 }
 
-/// The selections some edge of `workspace` still reaches. Unreached selections never decide a
-/// root, so dropping them leaves the resolution as it was. A library the store cannot read keeps
-/// every selection: the walk cannot prove a row unused.
 fn reached(workspace: &Workspace, store: &PackageSources) -> Selections {
     let mut kept = Selections::new();
     let mut seen = BTreeSet::new();

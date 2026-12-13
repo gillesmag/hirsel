@@ -3,8 +3,6 @@ use std::process::Command;
 
 hirsel_guard::install!();
 
-/// An uncaught injected Capacity and a handled refusal both pass. A refusal
-/// that the test turns into a different failure stops at that admission.
 #[test]
 fn test_cli_fail_each_admission_reproduces_mishandled_refusal() {
     let law = PackageLaw::new();
@@ -141,9 +139,6 @@ fn bad() -> Result[(), ()] {
     }
 }
 
-/// Under `-j 2`, laws whose combined `hirsel.hcfg` `root_limit` budgets exceed
-/// the process memory cap (`HIRSEL_MEMORY_LIMIT`) must not run concurrently,
-/// while a law whose own budget meets or exceeds the cap still runs once alone.
 #[test]
 fn test_cli_j2_admits_laws_within_process_memory_cap() {
     let law = PackageLaw::new();

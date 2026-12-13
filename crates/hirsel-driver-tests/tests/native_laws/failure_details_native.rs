@@ -1,6 +1,3 @@
-/// PROG-3 detail, identical from the evaluator and both native backends: an
-/// unwrap's error value, and the operands of a failed `assert(l OP r)`
-/// (TESTING-2). Every expected detail is read off its source by hand.
 fn failure_details() {
     use hirsel_core_eval::{self as eval, Outcome};
     const FIXTURE: &str = include_str!("../../../../core/front/fixtures/unwrap-abort.hirsel");
@@ -55,9 +52,6 @@ pub fn main() -> Result[(), Exit] {
         "Key([secret])",
         false,
     ));
-    // FAIL-2 for core `assert`: the true assertion in `main` runs first and passes, so
-    // a dropped check succeeds, an inverted one fails at `main`'s line, and a site
-    // inside core names no line of this file. `n % 2` is 1 where 0 was asserted.
     programs.push((
         r#"fn half(n: u64) -> u64 {
     assert(n % 2 == 0)
@@ -95,7 +89,6 @@ pub fn main() -> Result[(), Exit] {
         "left = -3, right = 0",
         false,
     ));
-    // The first difference inside a record names its path: field `items`, element 1.
     const ITEMS: &str = r#"fn items(first: u64, last: u64, more: bool) -> List[u64] {
     let mut xs: List[u64] = list.new()
     list.push(mut xs, first)
@@ -125,8 +118,6 @@ pub fn main() -> Result[(), Exit] {{
         "differ at .items[1]: 2 vs 5",
         false,
     ));
-    // Equal prefixes of unequal lengths: the element only the left has, then the
-    // lengths. Both operands are temporaries, still live on the failure edge.
     programs.push((
         format!(
             r#"{ITEMS}pub fn main() -> Result[(), Exit] {{
@@ -140,8 +131,6 @@ pub fn main() -> Result[(), Exit] {{
         "differ at [2]: 3 vs (missing); lengths: 3 vs 2",
         false,
     ));
-    // Two 100-byte strings that differ at byte 60 show bytes 28..92 of each, the
-    // 32 before the difference and the 32 from it, `...` marking both cut ends.
     let [left, right] = ['X', 'Y'].map(|c| format!("{}{c}{}", "a".repeat(60), "a".repeat(39)));
     let window = |c: char| format!("...\"{}{c}{}\"...", "a".repeat(32), "a".repeat(31));
     let strings = format!("differ at byte 60: {} vs {}", window('X'), window('Y'));
@@ -160,7 +149,6 @@ pub fn main() -> Result[(), Exit] {{
         strings.as_str(),
         false,
     ));
-    // An ordering operator shows both operands, a signed one with its sign.
     programs.push((
         r#"pub fn main() -> Result[(), Exit] {
     let x: i64 = 0i64 - 3i64
@@ -174,8 +162,6 @@ pub fn main() -> Result[(), Exit] {{
         "left = -3, right = 0",
         false,
     ));
-    // An opaque operand shows its name only: nothing in it can be shown to differ,
-    // so both values print.
     programs.push((
         r#"pub opaque type Token: key { value: String }
 pub fn main() -> Result[(), Exit] {
@@ -191,7 +177,6 @@ pub fn main() -> Result[(), Exit] {
         "left = <Token>, right = <Token>",
         false,
     ));
-    // A comparison that is not the whole argument reports the site only.
     programs.push((
         r#"pub fn main() -> Result[(), Exit] {
     let x: u64 = 1u64
@@ -205,8 +190,6 @@ pub fn main() -> Result[(), Exit] {
         "",
         false,
     ));
-    // No leak: the detail stays out of band. An `isolate`d assertion's message is
-    // `"assert"` alone, and failing again with a copy of it shows no detail.
     programs.push((
         r#"fn mismatch(n: u64) -> u64 {
     assert(n == 2u64)
@@ -281,7 +264,6 @@ pub fn main() -> Result[(), Exit] {
             .position(|line| line.trim() == raising)
             .unwrap()
             + 1;
-        // `let _ = ` precedes the failure in the directory probe.
         let column = if directory { 13 } else { 5 };
         for backend in [Backend::Cranelift, Backend::Llvm] {
             let mut options = native_options(backend, dir.path());

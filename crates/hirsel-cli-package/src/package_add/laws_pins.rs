@@ -1,13 +1,3 @@
-// Toolchain pin laws L57-L62 and L66 (packages.md section 5): a vendored copy is checked
-// against its root, std binds no published package, a pinned package resolves offline, and the
-// toolchain workspace's bare-named members stand in for the toolchain packages. Included in
-// `package_add_laws` beside laws.rs.
-
-/// L57: the toolchain build reads a pin's content only from core/vendor, so a copy that does
-/// not hash to the root it is filed under never enters a toolchain.
-/// bug: a corrupted or hand-edited vendored copy is trusted by its file name and built into
-/// the toolchain under the pinned root.
-/// oracle: L1b's hand-encoded floor head and its root from VERIFICATION.md.
 #[test]
 fn package_l57_vendored_copy_hashes_to_its_pin() {
     let hex = WFLOOR_ROOT.strip_prefix("sha256:").unwrap();
@@ -31,11 +21,6 @@ fn package_l57_vendored_copy_hashes_to_its_pin() {
     );
 }
 
-/// L58: an ordinary package cannot claim toolchain std@1 or give it a
-/// published package.
-/// bug: a std manifest binding a published package resolves, and std's closure stops being
-/// the toolchain's alone.
-/// oracle: packages.md section 5, "std@1 binds nothing but core@1".
 #[test]
 fn package_l58_std_binds_no_published_package() {
     let law = PackageLaw::new();
@@ -60,12 +45,6 @@ fn package_l58_std_binds_no_published_package() {
     law.empty_store();
 }
 
-/// L59: a toolchain package binding a pinned `hirsel.ai/*` package builds from the vendored
-/// copy the compiler carries, with a current lock, no network and an empty package store.
-/// bug: the pinned package is fetched, or `--frozen` refuses it as missing from the store, so
-/// an offline toolchain build fails the moment a toolchain package binds a published one.
-/// oracle: packages.md section 5, toolchain pins: vendored roots are read from the
-/// toolchain's vendored copy first, whatever source declares them.
 #[test]
 fn package_l59_toolchain_pin_builds_offline() {
     let law = PackageLaw::new();
@@ -108,13 +87,8 @@ fn source_libraries(law: &PackageLaw, dir: &str) {
     }
 }
 
-/// The toolchain workspace of L60-L61: a stand-in `replay` member shaped like the toolchain's,
-/// a published `fixture.test/user` packed with a toolchain edge to `replay`, and `local/app`
-/// binding both. `app` hands `user`'s `replay.Window` back as its own, which checks only
-/// when both name one `replay`.
 fn toolchain_workspace(law: &PackageLaw) {
     const STD: &str = r#"("std", Toolchain(package: "std", major: 1, authority: []))"#;
-    // Packing against the source library root writes the replay edge as a toolchain binding.
     source_libraries(law, "src");
     source_libraries(law, "tw");
     let replay = |dir: &str| {
@@ -174,18 +148,12 @@ fn toolchain_workspace(law: &PackageLaw) {
     );
 }
 
-/// L60: in the toolchain workspace a bare-named member is the toolchain package of its id, so
-/// a published library's toolchain edge to that id resolves to the member.
-/// bug: the edge loads the installed copy beside the member, two replays in one closure, or
-/// resolution refuses the id as bound both to the toolchain and to a member.
-/// oracle: packages.md section 5, the toolchain workspace: one package per id, the member.
 #[test]
 fn package_l60_toolchain_edge_resolves_to_the_member() {
     let law = PackageLaw::new();
     toolchain_workspace(&law);
     PackageLaw::pass(law.run(&["lock", "tw/programs", "--libraries", "tw"]));
     let lock = fs::read_to_string(law.path("tw/programs/hirsel.lock")).unwrap();
-    // One replay row, the member's; std@1 alone stays a toolchain row.
     assert_eq!(lock.matches("(\"replay@1\", LockRow(").count(), 1, "{lock}");
     assert!(
         lock.contains(
@@ -196,11 +164,6 @@ fn package_l60_toolchain_edge_resolves_to_the_member() {
     PackageLaw::pass(law.run(&["check", "tw/programs/app", "--libraries", "tw", "--frozen"]));
 }
 
-/// L61: a library bound to the member is checked against the member's current source.
-/// bug: the library's image, keyed without the member, is reused after the member changed,
-/// so an edit that breaks the library still checks.
-/// oracle: packages.md section 5, a package bound to a member has no package image; the
-/// edited `window` no longer returns the `Result` `user.made` declares.
 #[test]
 fn package_l61_edited_member_rechecks_its_library() {
     let law = PackageLaw::new();
@@ -217,14 +180,6 @@ fn package_l61_edited_member_rechecks_its_library() {
     assert!(stderr.contains("user.hirsel"), "{stderr}");
 }
 
-/// L66: `hirsel update` resolves by the same toolchain rule as `lock`: under the library root
-/// an update of another package rebinds only that package and keeps the toolchain identity
-/// bound to its member; without the root the same update refuses the clash, naming both.
-/// bug: update takes no library root, so it refuses every update in a workspace whose member
-/// is a toolchain package that a published library binds (S&R 30360, `hirsel update s3` in
-/// core/programs), or it rebinds the toolchain identity to the installed copy.
-/// oracle: packages.md section 5 and cli.md library sources, one rule for every resolving
-/// command; `app` checks only when `user` 1.0.1 and `app` name one `replay`.
 #[test]
 fn package_l66_update_keeps_the_toolchain_member_binding() {
     let law = PackageLaw::new();
@@ -250,7 +205,6 @@ fn package_l66_update_keeps_the_toolchain_member_binding() {
         .unwrap()
         .to_owned();
 
-    // Republish user as 1.0.1 into the archive app's row reads.
     law.library(
         "src/programs/user",
         "fixture.test/user",
@@ -377,12 +331,6 @@ fn package_add_and_audit_use_the_library_root() {
     );
 }
 
-/// L62: outside the toolchain workspace an id bound both to the toolchain and to a member is
-/// refused by name.
-/// bug: a user workspace's `replay` member shadows the toolchain's `replay` for a published
-/// library that binds the toolchain package.
-/// oracle: packages.md section 5, only a member supplied by the library root can
-/// satisfy a toolchain edge.
 #[test]
 fn package_l62_toolchain_and_member_outside_the_toolchain_workspace() {
     let law = PackageLaw::new();

@@ -1,4 +1,3 @@
-/* Private RL8 provider. The controller supplies the counted hold steps. */
 #include "fault_fixture.h"
 #include <stdlib.h>
 

@@ -1,6 +1,3 @@
-/* A helper of another build: it answers READY with an identity no Hirsel
- * build has, then waits for the embedder to close its socket (EMB-3). The
- * frame is little-endian u32 length, tag 0x81, then a u32-length string. */
 #include <stdint.h>
 #include <string.h>
 #include <unistd.h>

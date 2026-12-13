@@ -1,4 +1,3 @@
-//! The shared admission entry point is exercised without an install writer.
 use flate2::{Compression, write::GzEncoder};
 use hirsel_distribution::{ArchiveLimits, Code, Digest, MemberKind, extract};
 use std::{
@@ -281,8 +280,6 @@ fn archive_admission() {
     );
 }
 
-/// Directory selection used to switch a single public symlink. The second
-/// project could redirect the first project's compiler or a late child.
 #[test]
 fn concurrent_project_launches() {
     use std::{

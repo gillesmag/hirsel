@@ -33,7 +33,6 @@ pub type Fetch<'a> = dyn FnMut(FetchRequest<'_>) -> Result<Libraries, Failure> +
 pub struct Resolution {
     pub workspace: Workspace,
     pub libraries: Libraries,
-    /// The installed toolchain packages other than std that the workspace's closure binds.
     pub toolchain: BTreeSet<Id>,
     pub published: BTreeMap<Id, Root>,
     pub store: PackageSources,
@@ -45,8 +44,6 @@ pub struct Resolution {
 enum Node {
     Member(Id),
     Published(Id, Root),
-    /// An installed toolchain package: its bindings are the toolchain's, and a published one among them
-    /// is pinned (section 5).
     Toolchain(Id),
 }
 
@@ -118,8 +115,6 @@ impl Graph<'_> {
             .is_some_and(|member| member.is_toolchain())
     }
 
-    /// A binding without a root uses the workspace source when the invoker's
-    /// library root supplies that identity.
     fn bound(&self, id: Id, root: Option<Root>) -> Node {
         match root {
             Some(root) => self.destination(&id, root),
@@ -269,8 +264,6 @@ fn fill_sources<'a>(
     Ok(())
 }
 
-/// Resolution step 3 over a member graph: every published root the members reach, from
-/// `cached`, then the store, then its declared source, then its nearest carrier's.
 fn acquire(
     graph: &Graph,
     store: &PackageSources,
@@ -342,10 +335,6 @@ fn acquire(
                     check_identity(&id, root, &library.content.id)?;
                     continue;
                 }
-                // The toolchain's vendored copy answers a root before the store: the toolchain
-                // build checked it against its name. A fetched bundle also carries the packages
-                // its head binds by path. Each answers a declared git source only with that
-                // source's commit record (GIT-12), so an edited rev or another dir is fetched.
                 let source = declared
                     .get(&root)
                     .or_else(|| carried.get(&root))
@@ -449,8 +438,6 @@ fn acquire(
     Ok((libraries, declared))
 }
 
-/// What a resolved member graph binds: the toolchain closure and one root per published id,
-/// refusing a toolchain clash, a diamond and a member bound to a root that is not its own.
 fn settle(
     graph: &Graph,
     libraries: &Libraries,
@@ -650,7 +637,6 @@ fn check_versions(
     Ok(())
 }
 
-/// Requirements arrive in refusal path order. A displaced exact pin has no known version.
 fn bind(
     id: &Id,
     edges: &[Requirement],
@@ -739,9 +725,6 @@ fn pack_displaced(binder: &Id, id: &Id, recorded: Root, effective: Root) -> Stri
     )
 }
 
-/// Packs member `id` of a member graph read from a commit (GIT-2 steps 5 and 6): acquires
-/// what it reaches through `fetch`, checks the graph as resolution does, and returns the
-/// archive bytes and the decoded bundle, verified by the caller.
 pub fn pack_members(
     mut members: Members,
     store: &PackageSources,
@@ -789,7 +772,6 @@ impl Resolution {
         )
     }
 
-    /// Resolve one canonical workspace test graph, including normal edges.
     pub fn resolve_tests(
         mut workspace: Workspace,
         store: PackageSources,
@@ -893,10 +875,6 @@ impl Resolution {
         })
     }
 
-    /// Refresh the files for an editor check after the caller has compared the
-    /// effective manifests and lock. Published libraries have already passed
-    /// their pin checks. Local packed roots still depend on the files captured
-    /// from disk and must be checked again against the resolved libraries.
     pub fn refresh_editor_sources(&mut self, mut workspace: Workspace) -> Result<(), Failure> {
         if self.workspace.includes_test_dependencies() {
             workspace.include_test_dependencies()?;
@@ -911,7 +889,6 @@ impl Resolution {
         }
         workspace = workspace.with_library_root(self.workspace.library_root());
         if self.encoded.is_empty() {
-            // A carried supplied member already holds its generated sources.
             for (id, member) in workspace.members.iter_mut().filter(|(_, m)| !m.supplied()) {
                 for module in member.package.guest_archives.keys() {
                     let path = format!("{module}.hirsel");
@@ -951,7 +928,6 @@ impl Resolution {
         pins::fetch_workspace_dependencies(self, offline)
     }
 
-    /// The selected member first, then each workspace member that reaches it.
     pub fn pack_checks<'a>(&'a self, selected: &'a Id) -> Vec<&'a Id> {
         let members = &self.workspace.members;
         let mut dependents: BTreeMap<&Id, Vec<&Id>> = BTreeMap::new();
@@ -983,13 +959,10 @@ impl Resolution {
             .collect()
     }
 
-    /// The root actually recomputed from a coalesced member during frozen selection.
-    /// A locator or a cache hit for published C cannot supply this witness.
     pub fn checked_member_root(&self, id: &Id) -> Option<Root> {
         self.encoded.get(id).map(|(root, _)| *root)
     }
 
-    /// Compute the selected member's canonical root over this same captured graph.
     pub fn member_root(&mut self, id: &Id) -> Result<Root, String> {
         member_root(&self.workspace.members, &mut self.encoded, id)
     }

@@ -6,8 +6,6 @@ use hirsel_core_resolve::PackageManifest;
 use std::path::Path;
 use std::process::Command;
 
-// The scalar rows belong to core's ordinary generic bodies; no body is rechecked
-// when the native collector materializes u8/i8/u64/i64 instances.
 fn generic_numeric(backend: Backend) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let source = r#"

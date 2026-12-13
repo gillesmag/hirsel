@@ -1,5 +1,3 @@
-//! Unsigned evidence written by the approved compiler to the supervisor-owned descriptor.
-//! Only the supervisor can offer a record to the tester's Depot catalog.
 use super::{LawReport, RunCoverage};
 use hirsel_core_driver::remote::verdict::{Blob, Domain, Outcome, Record, Tier};
 use hirsel_core_ids::{CompilerIdentity, ContentHash};
@@ -17,7 +15,6 @@ pub fn name(definition: &str, seed: Option<u64>) -> ContentHash {
     )
 }
 
-/// The manager opens this private supervisor file before applying the worker mount namespace.
 #[derive(Debug, Clone)]
 pub struct Collection(std::sync::Arc<std::sync::Mutex<std::fs::File>>);
 
@@ -79,7 +76,6 @@ impl Collection {
     }
 }
 
-/// Verify and stage one executed row. No bytes reach a signer through this call.
 pub fn stage(
     mut source: &[u8],
     stdout: &str,
@@ -217,7 +213,6 @@ mod tests {
             key_laws
         );
 
-        // Mismatched stdout, wrong laws flag, unobserved/foreign laws, trailing bytes, non-empty basis.
         assert!(stage(&valid, "other\n", false, compiler, &store).is_err());
         assert!(stage(&valid, "ok\n", true, compiler, &store).is_err());
         assert!(stage(&valid_laws, "ok\n", false, compiler, &store).is_err());
@@ -246,7 +241,6 @@ mod tests {
         let (_, third_party) = make(non_empty_basis, b"", LawReport::Off, RunCoverage::Off);
         assert!(stage(&third_party, "", false, compiler, &store).is_err());
 
-        // B1: non-Passed outcomes, foreign domains, wrong compilers, and pre-elevated tiers are refused.
         let laws_bytes = hirsel_core_driver::encode(&LawReport::Off).unwrap();
         let cov_bytes = hirsel_core_driver::encode(&RunCoverage::Off).unwrap();
         let evidence = Evidence {

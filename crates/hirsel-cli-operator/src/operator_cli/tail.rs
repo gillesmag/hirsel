@@ -1,4 +1,3 @@
-//! Bounded, non-consuming live telemetry tail over the pinned operator socket.
 use super::{
     context::Target,
     finite::{ContractMode, Envelope, Failure},
@@ -436,7 +435,7 @@ mod tests {
         http[15] = 9;
         http[40..48].copy_from_slice(&2u64.to_le_bytes());
         http[64..66].copy_from_slice(&201u16.to_le_bytes());
-        http[66] = 2; // POST
+        http[66] = 2;
         head.open(22, 200);
         head.close(22, 10, &http, 250);
         region.peek_all(1, &[], MAX_TAIL_BYTES).records
@@ -514,7 +513,6 @@ mod tests {
                 let (mut socket, _) = listener.accept().unwrap();
                 assert_eq!(frame(&mut socket), Some(Ask::Identify));
                 if step == 7 {
-                    // Wrong catalog identity pin check: must stop before sending PinnedAsk.
                     let (other_hi, other_lo) =
                         ((OTHER_AUTHORITY >> 64) as u64, OTHER_AUTHORITY as u64);
                     send(&mut socket, Answer::Catalog(other_hi, other_lo));
@@ -534,7 +532,6 @@ mod tests {
                 };
                 assert_eq!(max_bytes, MAX_TAIL_BYTES as u64);
                 match step {
-                    // 0: text one-shot
                     0 => {
                         assert_eq!(
                             (group.as_str(), inc, cursor.as_slice()),
@@ -554,7 +551,6 @@ mod tests {
                             }),
                         );
                     }
-                    // 1: json one-shot with --after cursor and gap
                     1 => {
                         assert_eq!(
                             (group.as_str(), inc, cursor.as_slice()),
@@ -574,7 +570,6 @@ mod tests {
                             }),
                         );
                     }
-                    // 2: parked group one-shot (generation = None)
                     2 => {
                         assert_eq!(group, "parked");
                         send(
@@ -591,7 +586,6 @@ mod tests {
                             }),
                         );
                     }
-                    // 3: telemetry disabled refusal (InvalidClass)
                     3 => {
                         assert_eq!(group, "disabled");
                         send(
@@ -602,7 +596,6 @@ mod tests {
                             ),
                         );
                     }
-                    // 4: unknown group refusal (UnknownGroupClass)
                     4 => {
                         assert_eq!((group.as_str(), inc), ("orders", Some(99)));
                         send(
@@ -613,7 +606,6 @@ mod tests {
                             ),
                         );
                     }
-                    // 5 & 6: --follow --json polls page 1, pins incarnation & forwards cursor on poll 2, then stops on refusal
                     5 => {
                         assert_eq!(
                             (group.as_str(), inc, cursor.as_slice()),
@@ -671,7 +663,6 @@ mod tests {
             stdout
         };
 
-        // Invalid local arguments refuse without touching the host socket.
         let bad_cursor = invoke(
             &["--group", "orders", "--after", "not-hex", "--json"],
             true,
@@ -704,14 +695,12 @@ mod tests {
             "context"
         );
 
-        // Step 0: human text mode renders span tree, wake phases, failed wire.call, indented store.txn, http.request.
         let text = invoke(&["--group", "orders"], true, 0);
         assert!(text.contains("place.wake Serving"), "{text}");
         assert!(text.contains("wire.call Raised entry=#4"), "{text}");
         assert!(text.contains("\n  store.txn Committed"), "{text}");
         assert!(text.contains("http.request POST 201 route=#2"), "{text}");
 
-        // Step 1: JSON mode with --after cursor and gap emits gap, event, and end with updated cursor.
         let json_out = invoke(
             &["--group", "orders@7", "--after", "0102", "--json"],
             true,
@@ -741,7 +730,6 @@ mod tests {
         assert_eq!(lines[2]["payload"]["result"]["records"], "1");
         assert_eq!(lines[2]["payload"]["result"]["gaps"], "1");
 
-        // Step 2: parked group returns exit 0 with serving=false and zero records.
         let parked = invoke(&["--group", "parked", "--json"], true, 0);
         let parked_lines: Vec<Value> = parked
             .lines()
@@ -757,7 +745,6 @@ mod tests {
         );
         assert_eq!(parked_lines[0]["payload"]["result"]["records"], "0");
 
-        // Step 3: disabled telemetry refusal exits 2 with code=invalid_input.
         let disabled = invoke(&["--group", "disabled", "--json"], true, 2);
         let disabled_lines: Vec<Value> = disabled
             .lines()
@@ -771,7 +758,6 @@ mod tests {
             "invalid_input"
         );
 
-        // Step 4: unknown group / wrong incarnation exits 1 with code=unknown_group.
         let wrong = invoke(&["--group", "orders@99", "--json"], true, 1);
         let wrong_lines: Vec<Value> = wrong
             .lines()
@@ -782,8 +768,6 @@ mod tests {
             "unknown_group"
         );
 
-        // Steps 5 & 6: --follow streams event with cursor, forwards cursor + pinned incarnation on next poll,
-        // and cleanly emits refusal + end with contract=wait when incarnation disappears.
         let follow = invoke(&["--group", "orders", "--follow", "--json"], true, 1);
         let follow_lines: Vec<Value> = follow
             .lines()
@@ -798,7 +782,6 @@ mod tests {
         assert_eq!(follow_lines.last().unwrap()["payload"]["contract"], "wait");
         assert_eq!(follow_lines.last().unwrap()["cursor"], "aabb");
 
-        // Step 7: mismatched catalog pin refuses with field=context before sending TelemetryTail.
         let bad_pin = invoke(&["--group", "orders", "--json"], true, 2);
         let bad_pin_lines: Vec<Value> = bad_pin
             .lines()

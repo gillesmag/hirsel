@@ -1,4 +1,3 @@
-//! Shared discovery and bounded decoding of Hirsel's private configuration.
 use crate::{Config, Limits, user_v1};
 use hirsel_data::{Body, Fields, Nominal, Shape};
 use std::fs::File;
@@ -50,7 +49,6 @@ fn decode_with_path(
     Ok(config)
 }
 
-/// An exact HTTPS repository route, independent of the source spelling used in locks.
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 pub struct GitRepository {
     host: String,
@@ -233,9 +231,7 @@ pub fn load() -> Result<Option<user_v1::Config>, String> {
     }
 }
 
-/// Hirsel's user cache. It names no directory to write in: every writer's
-/// directory is a `CacheDir`, the one list `hirsel cache stats`, `gc` and
-/// `clean` cover, so nothing under the cache escapes collection.
+/// Keeps cache writes scoped to `CacheDir` variants so `hirsel cache` tracks every entry.
 pub struct CacheRoot(PathBuf);
 
 impl CacheRoot {
@@ -249,7 +245,6 @@ impl CacheRoot {
                 )
             })
     }
-    /// Whether `path` lies inside the cache, as named or as resolved.
     pub fn contains(&self, path: &Path) -> bool {
         path.starts_with(&self.0)
             || self
@@ -265,24 +260,16 @@ impl std::fmt::Display for CacheRoot {
     }
 }
 
-/// The directories Hirsel keeps in its user cache, each with its own
-/// lifecycle in `hirsel cache stats`, `gc` and `clean`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CacheDir {
-    /// The compiler's content store and its package images; `HIRSEL_CACHE_DIR`
-    /// moves it.
     Store,
-    /// Fetched package sources, which lockfiles pin, and each registry's
-    /// verified state.
     Packages,
-    /// Guest archives assembled from package sources, rebuilt on a miss.
     GuestArchives,
 }
 
 impl CacheDir {
     pub const ALL: [Self; 3] = [Self::Store, Self::Packages, Self::GuestArchives];
 
-    /// The name `hirsel cache stats` reports it under.
     pub fn name(self) -> &'static str {
         match self {
             Self::Store => "store",
@@ -304,7 +291,6 @@ impl CacheDir {
     }
 }
 
-/// The compiler's store. A package store has its own verification and lifecycle.
 pub fn compiler_store() -> io::Result<PathBuf> {
     CacheDir::Store.path()
 }

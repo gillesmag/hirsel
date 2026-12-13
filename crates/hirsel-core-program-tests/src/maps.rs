@@ -3,8 +3,6 @@ use crate::core_dir;
 use hirsel_core_eval as eval;
 use hirsel_core_front::Program;
 
-/// Capacity and charge stay bounded by peak live entries even after mass removal.
-/// This overlay only exposes the private capacity word to the law's source.
 #[test]
 fn churn_capacity_and_order() {
     let scratch = tempfile::tempdir().unwrap();
@@ -43,7 +41,6 @@ fn churn_capacity_and_order() {
             "peak{peak} live{live}"
         );
         assert_eq!(report.used, 0);
-        // At most the power-of-two growth sequence through max(4,4*peak).
         let max_admissions = 2 + (64 - (4 * peak).max(4).leading_zeros()) as usize;
         assert!(
             report.admissions <= max_admissions,
@@ -61,8 +58,6 @@ fn churn_capacity_and_order() {
     );
 }
 
-/// The independent fixture for docs/implementation/map-index.md exercises the cap, one promotion, and
-/// the strong-mode probe lengths on the actual emitted Map operations.
 #[test]
 fn grouped_map_probe_cap_and_promotion() {
     use std::fmt::Write as _;
@@ -150,8 +145,6 @@ fn tally(m: Map[u64, u64], encoded_keys: Bytes, n: u64) -> u64 {
     assert!(stats.strong_groups * 10 < stats.strong_searches * 11);
     println!("{stats:?}");
 
-    // The source has 2^17 groups and these keys use two disjoint windows
-    // there. The clone has just 32 groups, where all 129 share a home.
     let (cloned, checked) = run(129, true);
     assert_eq!(cloned.outcome, eval::Outcome::Returned(vec![8385]));
     let stats = checked.maps.unwrap();

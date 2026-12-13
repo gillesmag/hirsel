@@ -20,7 +20,6 @@ uint8_t __wrap_hirsel_core_os_replay(const HirselCoreOsConfig *config, const Hir
 extern HirselCoreHostOutcome __real_hirsel_core_host_io(HirselCoreContext *,
     uint8_t, uint64_t, HirselCoreBuffer *, uint8_t, uint64_t);
 
-/* Observe program output even when replay suppresses the live Stdout effect. */
 HirselCoreHostOutcome __wrap_hirsel_core_host_io(HirselCoreContext *ctx, uint8_t op,
     uint64_t handle, HirselCoreBuffer *buf, uint8_t mode, uint64_t site) {
     HirselCoreHostOutcome out = __real_hirsel_core_host_io(ctx, op, handle, buf, mode, site);

@@ -3,8 +3,6 @@ use hirsel_core_driver::Backend;
 use hirsel_driver_fixtures::recording::unit_streams;
 use hirsel_driver_fixtures::tape_run;
 
-/// Two helpers whose `X` and `R` both differ, one spawned through a function
-/// parameter, so its spawn site cannot know which function it starts.
 const SPAWN_ENTRIES: &str = r#"
 fn above(take n: u64) -> bool { n > 20 }
 
@@ -24,12 +22,6 @@ pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
 }
 "#;
 
-/// The link's spawn table starts each helper as its spawn does: a recorded
-/// spawn looks its function's identity up in the table and cuts its stream
-/// unless the row there has the bridge, layout and both crossing
-/// descriptors the spawn passed. So each helper's stream holds its entry,
-/// and no stream is cut. The values are hand-derived from docs/recording.md:
-/// a `u64` is 8 plain bytes and a `bool` one, each with no parts.
 #[test]
 #[ignore = "explicit native integration target"]
 fn spawn_entries_start_each_helper_as_its_spawn_does() {
@@ -58,8 +50,6 @@ fn spawn_entries_start_each_helper_as_its_spawn_does() {
             let Some(Frame::HelperEnd { ending, .. }) = frames.last() else {
                 panic!("{backend:?} root.{spawn}: {frames:?}");
             };
-            // The result, then the residual: 0, as the helper had no bound.
-            // The charge follows; replay checks it against the run.
             let r = [r.as_slice(), &[0]].concat();
             assert_eq!(
                 &ending.body()[..r.len()],
@@ -91,9 +81,6 @@ pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
 }
 "#;
 
-/// A replaying build without `old` cannot resolve the descriptor a value
-/// carries: the root's take of root.0's end is `Diverged(Take)` and
-/// root.1's entry `Diverged(Op)` at 0.
 #[test]
 #[ignore = "explicit native integration target"]
 fn missing_cross_function_diverges_at_take_and_entry() {

@@ -1,4 +1,3 @@
-//! Caller-owned recovery coordinates. Only immutable hashes and input locators are saved.
 use crate::launcher::session::Wire;
 use crate::operator::Precondition;
 pub(super) use hirsel_cli_launcher::operator_cli::receipt::digest;

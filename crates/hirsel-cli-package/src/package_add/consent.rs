@@ -1,10 +1,3 @@
-//! The consent card `hirsel add` shows for a registry release, and the `--allow` rule.
-//!
-//! The card joins three independently verified facts: who holds the scope and how it was
-//! proved, what the compiler says the package can reach (its authority card), and where the
-//! release sits in the log. A non-empty reach is written into a binding only when `--allow`
-//! covers it, whoever the caller is.
-
 use super::options::allow_text;
 use hirsel_cli_output::Failure as EditFailure;
 use hirsel_core_driver::reachability::authority::card::{Card, names};
@@ -14,18 +7,14 @@ use hirsel_pkg_registry::registry_verify::Role;
 use serde::Serialize;
 use std::collections::BTreeMap;
 
-/// Scopes Hirsel itself publishes under. A lookalike of one of these is always flagged.
 const WELL_KNOWN: [&str; 3] = ["hirsel.ai", "pkg.hirsel.ai", "github.com/hirsel-lang"];
 
-/// Field names follow the registry receipts (cli.md, agent contract): leaf indices and
-/// generations are decimal strings, as on the wire.
 #[derive(Serialize)]
 pub(crate) struct Consent {
     pub(crate) name: String,
     pub(crate) version: String,
     pub(crate) root: String,
     pub(crate) release: String,
-    /// `preview` (quorum 0, unwitnessed) or `witnessed`.
     pub(crate) mode: &'static str,
     pub(crate) witnesses: Vec<String>,
     pub(crate) scope: Scope,
@@ -38,7 +27,6 @@ pub(crate) struct Consent {
     pub(crate) confusable: Vec<String>,
 }
 
-/// The scope as the release log binds it today, its grants counted by role.
 #[derive(Serialize)]
 pub(crate) struct Scope {
     pub(crate) name: String,
@@ -70,9 +58,6 @@ impl Summary {
     }
 }
 
-/// How the scope was proved at genesis, named as registry.md's evidence `channel`. Today's
-/// admission has two: a forge scope `HOST/TENANT` by a line in that organization's
-/// description, a domain scope by its `.well-known` document over HTTPS.
 fn proof(scope: &str) -> Proof {
     Proof {
         channel: if scope.contains('/') {
@@ -126,7 +111,6 @@ impl Consent {
         }
     }
 
-    /// The card as `hirsel add` prints it before the outcome line.
     pub(crate) fn text(&self) -> String {
         use std::fmt::Write;
         let mut out = String::new();
@@ -196,8 +180,6 @@ impl Consent {
     }
 }
 
-/// The refusal for a package whose reach `--allow` does not cover. It names the exact
-/// `--allow` list that would bind it; nothing is written.
 pub(crate) fn needs_allow(id: &Id, reach: u32, allow: u32) -> Option<EditFailure> {
     (reach & !allow != 0).then(|| {
         let ceiling = names(reach)
@@ -228,9 +210,6 @@ pub(crate) fn needs_allow(id: &Id, reach: u32, allow: u32) -> Option<EditFailure
     })
 }
 
-/// The refusal for authority that bindings' ceilings do not grant, shared by `add`, `update`
-/// and `remove`: one CAP-10 diagnostic per violation and, for each ceiling written in a
-/// manifest, the edit that widens it to what the package reaches, then the rerun.
 pub(crate) fn authority_denied(
     detail: &str,
     violations: &[hirsel_core_driver::reachability::authority::AuthorityViolation],
@@ -264,9 +243,6 @@ pub(crate) fn authority_denied(
     EditFailure::with_diagnostics(refusal, diagnostics).with_edits(edits)
 }
 
-/// The TR39-style ASCII skeleton of a package name: lowercase, `-`/`_` dropped, and the
-/// confusable sequences of the Unicode confusables table that stay inside the name alphabet
-/// folded to one spelling (`0`→`o`, `1`→`l`, `rn`→`m`, `vv`→`w`, `cl`→`d`).
 pub(crate) fn skeleton(name: &str) -> String {
     let mut folded: String = name
         .chars()
@@ -283,8 +259,6 @@ pub(crate) fn skeleton(name: &str) -> String {
     folded
 }
 
-/// Names the added package is visually confusable with: an already-bound package name, or
-/// a well-known Hirsel scope its own scope imitates.
 fn confusable(name: &str, bound: &[&str]) -> Vec<String> {
     let mine = skeleton(name);
     let scope = name.rsplit_once('/').map_or(name, |(scope, _)| scope);
@@ -304,7 +278,6 @@ fn confusable(name: &str, bound: &[&str]) -> Vec<String> {
     found
 }
 
-/// Every package name the workspace binds before the add: the confusable comparison set.
 pub(crate) fn bound_names<'a>(
     workspace: &'a hirsel_pkg::package_workspace::Workspace,
     shared: Option<&'a hirsel_pkg::package_manifest::Workspace>,
@@ -329,9 +302,6 @@ pub(crate) fn bound_names<'a>(
         .collect()
 }
 
-/// The refusal for an authority check that failed. When the added package's resolved
-/// reach is outside `--allow`, it is `needs_allow` (exit 4) naming the exact list;
-/// otherwise the compiler's refusal stands with typed `CAP-10` diagnostics.
 pub(crate) fn refusal(
     id: &Id,
     card: Option<&Card>,

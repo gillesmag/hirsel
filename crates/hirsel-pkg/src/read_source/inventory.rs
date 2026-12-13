@@ -1,4 +1,3 @@
-//! Queries over the canonical library member map inside the confined compiler worker.
 use crate::package_content::{Content, Source};
 use crate::package_dir::path_rule;
 use hirsel_compiler::read_source::*;
@@ -97,7 +96,6 @@ fn index(archive: &Content, mut bounds: Budget, out: &mut Reply) -> Result<(), i
         metadata(out, ordinal, name, file)?;
         out.bytes(text.as_bytes())?;
         let mut symbols = Symbols::default();
-        // A foreign module's interface is bodiless signatures, as the compiler reads it.
         let mode = if archive.foreign.contains_key(&file.module) {
             ParseMode::Foreign
         } else {
@@ -264,8 +262,6 @@ mod tests {
         }
     }
 
-    /// A published native-codec library declares its foreign module with bodiless
-    /// signatures. Discovery must index it as the compiler reads it, not refuse the root.
     #[test]
     fn foreign_module_members_index_with_their_declarations() {
         let mut files = BTreeMap::new();

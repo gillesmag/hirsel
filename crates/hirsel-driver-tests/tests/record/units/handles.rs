@@ -3,14 +3,6 @@ use hirsel_core_driver::Backend;
 use hirsel_driver_fixtures::recording::{rl8_root_frames, u4_replay};
 use hirsel_test_platform::imds::fake_imds;
 
-// Handle snapshots that cross units in items, entries and results
-// (docs/recording.md, "Handle snapshots", unit tapes U3). Included from
-// recording_units_native.rs, whose helpers it uses.
-
-/// The root narrows its Net, sends the granted Net and the narrowing to
-/// itself, then a narrowing that keeps no rule, sends on the empty Net it
-/// took, listens through the narrowing it takes, and moves the narrowing
-/// into a helper's entry.
 const RL9_NET: &str = r#"
 fn holder(take n: Net) -> u64 {
     7
@@ -41,30 +33,6 @@ pub fn main(n: Net, tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
 }
 "#;
 
-/// A Net, granted or narrowed, crosses in an item and in an entry
-/// (recording.md, "Snapshots", tag 5), hand-derived before the first run.
-/// The run's Net is granted `Listen 127.0.0.0/8 0-65535`; the program
-/// narrows it to `Listen 127.0.0.1/32 0-65535`, whose intersection with the
-/// grant is that rule (NET-6).
-/// - A Net snapshot's stored bytes are the rule count and the rules as the
-///   header writes them after the Net kind byte. One address rule is 23
-///   bytes: direction (Listen 1), family (IPv4 0), `hi` 0 as a `u64`, `lo`
-///   the IPv4 address as a `u64`, the prefix bits, and the ports as two
-///   `u16`s. So the stored bytes are 24: count 1 and the rule.
-/// - Narrowing to `Listen 10.0.0.1/32` meets no granted rule, so that Net
-///   keeps none; its stored bytes are the count 0 alone (VA-01: unit
-///   validation once refused this legal snapshot as corrupt).
-/// - An item holding a Net is 8 plain bytes (the zeroed capability word), one
-///   part, a handle (1): tag 5, its ordinal, kind 1, then the stored bytes.
-/// - The root's grants are g GRANT frames; the narrowing takes ordinal g+1
-///   with no frame, the connection g+2 and its client g+3; the granted Net
-///   arrives as g+4 and the narrowing as g+5. The empty narrowing takes
-///   g+6 and arrives as g+7; sent on, that arrival arrives again as g+8.
-///   Every take names inbox g+2.
-/// - `host.listen` through the narrowing that arrived names g+5.
-/// - The helper's entry holds the narrowing as its ordinal 1.
-///
-/// RL9 pairs each sent item, canonical (no ordinal), with its take.
 #[test]
 #[ignore = "explicit native integration target"]
 fn rl9_net_crosses_in_an_item_and_an_entry() {
@@ -105,10 +73,6 @@ fn rl9_net_crosses_in_an_item_and_an_entry() {
             &["Listen 127.0.0.0/8 0-65535"],
         );
         let streams = rl9_streams(&path, &format!("{backend:?}"));
-        // Replay sends the root-granted Net and the narrowing again: their
-        // snapshots read the rules replay pins, as the live sources did. The
-        // fourth send's snapshot reads the rules the arrival at g+7 pinned,
-        // which must stay empty to match the tape.
         let (code, out, err) = u4_replay(&path.with_extension(""), &path, Some("root"));
         assert_eq!(
             (code, out.as_str(), err.as_str()),
@@ -177,10 +141,6 @@ fn rl9_net_crosses_in_an_item_and_an_entry() {
     }
 }
 
-/// The root narrows its Env and sends the narrowing to itself, reads a
-/// variable through the Env it took, sends its Cred to itself, and moves its
-/// granted Env with the Cred it took into a helper's entry, which fetches
-/// through the Cred and reads through the Env.
 const RL9_HOST: &str = r#"
 fn fetcher(take p: (Env, Cred)) -> u64 waits {
     let (e, c) = take p
@@ -212,28 +172,6 @@ pub fn main(e: Env, c: Cred, tasks: Tasks, out: Stdout) -> Result[(), Exit] wait
 }
 "#;
 
-/// An Env and a Cred cross in an item, a narrowed Env in the item, and an
-/// Env and a Cred in an entry (recording.md, "Snapshots", tag 5),
-/// hand-derived before the first run. The run's Env is granted the patterns
-/// `APPENV_U3F,APPENV_U3G`, with only `APPENV_U3F` set, to `env`; its Cred `c`
-/// is `imds:127.0.0.1:<port>` with policy `mac`.
-/// - Their stored bytes are what the header writes after the kind byte. An
-///   Env's: its patterns' text as bytes, the entry count 1, then the entry's
-///   name and value as bytes (10, `APPENV_U3F`; 3, `env`). The granted Env's
-///   patterns are 21 bytes, so it is 38 bytes; the narrowing keeps the one
-///   pattern both cover, `APPENV_U3F`, so it is 27. A Cred's: parameter,
-///   source and policy as bytes.
-/// - An item holding one is 8 plain bytes (the zeroed word), one part, a
-///   handle (1): tag 5, its ordinal, kind (Env 7, Cred 14), the stored
-///   bytes' length and the stored bytes.
-/// - An Env narrowing is no tape object. After g GRANT frames, the first
-///   connection takes g+1 (inbox) and g+2, the narrowed Env arrives as g+3;
-///   the second g+4 and g+5, the Cred g+6.
-/// - The helper's entry `(Env, Cred)` is 16 plain bytes and two parts: the
-///   granted Env as its ordinal 1 and the Cred as 2. Its fetch is a
-///   `CRED_FETCH` on 2 in the helper's stream, none in the root's.
-/// The narrowed Env and the entry's Env pass on main as well: their
-/// snapshot code is the granted Env's.
 #[test]
 #[ignore = "explicit native integration target"]
 fn rl9_env_and_cred_cross_in_an_item_and_an_entry() {
@@ -351,9 +289,6 @@ fn rl9_env_and_cred_cross_in_an_item_and_an_entry() {
     }
 }
 
-/// A helper takes a `Random` and a client in its entry and returns both;
-/// the root draws through the returned `Random` and sends through the
-/// returned client.
 pub(super) const RL9_RESULT: &str = r#"
 fn keeper(take p: (Random, Client[u64])) -> (Random, Client[u64]) {
     p
@@ -373,35 +308,12 @@ pub fn main(tasks: Tasks, r: Random, out: Stdout) -> Result[(), Exit] waits {
 }
 "#;
 
-/// A helper's result that holds a capability and a client (recording.md,
-/// "Snapshots"), hand-derived before the first run. The root numbers its
-/// connection g+1 and client g+2 at `conn.new` and the helper g+3 at the
-/// spawn. The result `(Random, Client[u64])` is 16 plain bytes, both words
-/// zeroed, then two parts in offset order: the `Random`'s tag 5 snapshot
-/// (kind 3, no stored bytes) and the client's tag 0 snapshot (stream 0,
-/// connection g+1, `cap` 2, room 0, a `u64` item: logical size 8, flat bytes
-/// 8, no owner rows).
-/// - The helper's `END` holds it in canonical form, no ordinals.
-/// - The root's end take: helper g+3, kind 0, the result with the `Random`
-///   numbered g+4 and the client g+5, no survivors.
-/// - The root's draw is a `RANDOM` on g+4, and its send through the returned
-///   client is a `CONN_TRY_SEND` on g+5 that reaches inbox g+1: the item take
-///   of 5.
-///
-/// The takes of the run's end, inbox g+1's close (tag 1), its seal answer
-/// (2) and the root's last release of connection g+1 (6), are not this
-/// law's.
 #[test]
 #[ignore = "explicit native integration target"]
 fn rl9_result_crosses_with_its_handles() {
     hirsel_test_platform::openat2_required::require();
     use hirsel_tape_format::{Arrival, Frame, op};
 
-    // The result: 16 zeroed plain bytes, two parts in offset order: the
-    // `Random` (handle 1, tag 5, its ordinal, kind 3, no stored bytes) and
-    // the client (handle 1, tag 0, its ordinal, home stream 0, connection
-    // `conn`, `cap` 2, room 0, logical size 8, flat bytes 8, no owner rows).
-    // `ordinals` is empty in canonical form.
     let result = |ordinals: &[u8], conn: u8| -> Vec<u8> {
         let at = |i: usize| ordinals.get(i).map(|o| vec![*o]).unwrap_or_default();
         [
@@ -451,7 +363,6 @@ fn rl9_result_crosses_with_its_handles() {
         let end = [
             vec![4, g + 3, 0],
             result(&[g + 4, g + 5], g + 1),
-            // Residual 0 (no step bound), no run grants, no survivors.
             vec![0, 0, 0],
         ]
         .concat();
@@ -465,8 +376,6 @@ fn rl9_result_crosses_with_its_handles() {
                 _ => None,
             })
             .expect("the helper's END");
-        // The result, then the residual: 0, as the helper had no bound.
-        // The charge follows; replay checks it against the run.
         let unbounded = [result(&[], g + 1), vec![0]].concat();
         assert_eq!(&ending[..unbounded.len()], unbounded, "{backend:?}: END");
         let draws: Vec<_> = root
@@ -492,8 +401,6 @@ fn rl9_result_crosses_with_its_handles() {
     }
 }
 
-/// A `Shared` node whose payload is a `Shared` node crosses: the root sends
-/// the outer node to itself.
 pub(super) const RL9_NESTED: &str = r#"
 pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
     let inner: Shared[u64] = shared.new(42)
@@ -506,14 +413,6 @@ pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
 }
 "#;
 
-/// A `Shared` node nested in a `Shared` payload crosses (recording.md,
-/// "Values" and "Snapshots"), hand-derived before the first run. A holder's
-/// inline layout is private (MEM-13), so the law reads the take's value after
-/// its plain bytes: its part count and parts. `shared.new` numbers the inner
-/// node g+1 and the outer g+2; the connection is g+3 and its client g+4. The
-/// outer node arrives first, as g+5 (home stream 0, node g+2), its payload
-/// the inner holder's word zeroed and one part, the inner node's own
-/// snapshot, as g+6 (node g+1), whose payload is 42 with no parts.
 #[test]
 #[ignore = "explicit native integration target"]
 fn rl9_nested_shared_crosses() {
@@ -552,11 +451,7 @@ fn rl9_nested_shared_crosses() {
             &[0, 0, 0, 0, 0],
             "{backend:?}: sender_stream=0, send_seq=0"
         );
-        // Past the plain bytes (each length and ordinal here is below 128,
-        // one varint byte).
         let parts = &body[8 + usize::from(body[7])..];
-        // Format 35: part_count=1, handle=1, Shared=1, outer_ord=g+5,
-        // home_stream=0, home_ord=g+2, outer_digest(32), nested_count=1, nested_ord=g+6.
         assert_eq!(parts.len(), 9 + 32 + 2, "{backend:?}: node parts len");
         assert_eq!(
             &parts[..9],
@@ -565,7 +460,6 @@ fn rl9_nested_shared_crosses() {
         );
         let outer_digest: [u8; 32] = parts[9..41].try_into().unwrap();
         assert_eq!(&parts[41..], &[1, g + 6], "{backend:?}: nested_ords");
-        // Both outer and inner SharedPayload blobs live in BLOB_STREAM.
         let file = std::fs::File::open(&path).unwrap();
         let read_at = |at: u64, buf: &mut [u8]| std::os::unix::fs::FileExt::read_at(&file, buf, at);
         let (index, _) = hirsel_tape_format::Index::open(read_at).unwrap();
@@ -586,8 +480,6 @@ fn rl9_nested_shared_crosses() {
     }
 }
 
-/// Capabilities as array elements cross: the root sends itself an inline
-/// array of two `Random`s and draws through the second.
 const RL9_ARRAY: &str = r#"
 pub fn main(tasks: Tasks, r: Random, out: Stdout) -> Result[(), Exit] waits {
     let (l, li): (Client[Inline[Random, 2]], Inbox[Inline[Random, 2]]) = result.unwrap(conn.new(1, bytes 0))
@@ -601,13 +493,6 @@ pub fn main(tasks: Tasks, r: Random, out: Stdout) -> Result[(), Exit] waits {
 }
 "#;
 
-/// Array elements that are capabilities cross as their own snapshots
-/// (recording.md, "Values" and "Snapshots"), hand-derived before the first
-/// run. The root numbers the connection g+1 and its client g+2. An
-/// `Inline[Random, 2]` is 16 plain bytes, both capability words zeroed, then
-/// a tag 5 snapshot per element in index order (kind 3, no stored bytes):
-/// the elements arrive as g+3 and g+4, so the take is `[0, g+1]` and that
-/// value, and the draw through element 1 is a `RANDOM` on g+4.
 #[test]
 #[ignore = "explicit native integration target"]
 fn rl9_array_elements_cross() {
@@ -656,8 +541,6 @@ fn rl9_array_elements_cross() {
     }
 }
 
-/// Capabilities as list elements cross: the root sends itself a
-/// `List[Random]` of two and draws through the second.
 pub(super) const RL9_LIST: &str = r#"
 pub fn main(tasks: Tasks, r: Random, out: Stdout) -> Result[(), Exit] waits {
     let (l, li): (Client[List[Random]], Inbox[List[Random]]) = result.unwrap(conn.new(1, bytes 64))
@@ -674,16 +557,6 @@ pub fn main(tasks: Tasks, r: Random, out: Stdout) -> Result[(), Exit] waits {
 }
 "#;
 
-/// List elements that are capabilities cross as their own snapshots
-/// (recording.md, "Values": a sequence's part is followed by the parts of
-/// its elements' owner words, element by element), hand-derived before the
-/// first run. The root numbers the connection g+1 and its client g+2. The
-/// list's carrier is 24 plain bytes, all zeroed; then three parts: the
-/// sequence (16 bytes, both capability words zeroed) and a tag 5 snapshot
-/// per element in index order (kind 3, no stored bytes), arriving as g+3 and
-/// g+4. So the take is `[0, g+1]` and that value, and the draw through
-/// element 1 is a `RANDOM` on g+4. On main the descriptor lists no element
-/// owners: the part count is 1 and the elements are raw host words.
 #[test]
 #[ignore = "explicit native integration target"]
 fn rl9_list_elements_cross() {
@@ -734,10 +607,6 @@ fn rl9_list_elements_cross() {
     }
 }
 
-/// A sealed `Secret` crosses in an item and in an entry, and a helper's own
-/// seal is numbered in the helper's order: the root seals, sends the secret
-/// to itself and moves it into a helper's entry; the helper seals its own,
-/// sends it to itself and drops both before its end.
 const RL9_SECRET: &str = r#"
 fn sealer(take k: Secret) -> u64 {
     let mut b: Bytes = list.with_capacity(1)
@@ -763,21 +632,6 @@ pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
 }
 "#;
 
-/// A `Secret` crosses as its tag 7 snapshot, numbered where it arrives, and
-/// its designation is its origin kind, the stream of the unit that made it
-/// and that unit's own count (recording.md, "Snapshots" and "Designations
-/// across units"), hand-derived before the first run.
-/// - A `Secret` value is 8 plain bytes, its word zeroed, and one part: a
-///   handle (1), tag 7, its ordinal, then the designation (origin kind
-///   `Sealed` 1, stream `u32`, ordinal) and the policy text "mac".
-/// - A seal takes no object ordinal. The root's connection is g+1 and its
-///   client g+2; its secret, the root's first seal, arrives as g+3 with
-///   designation (1, stream 0, 0).
-/// - The helper's entry holds it as the helper's ordinal 1, designation
-///   unchanged.
-/// - The helper is the run's first, stream 1. Its connection is 2 and its
-///   client 3; its own secret is its first seal, designation (1, stream 1,
-///   0), though it is the run's second, and arrives as 4.
 #[test]
 #[ignore = "explicit native integration target"]
 fn rl9_secret_crosses_with_its_designation() {
@@ -839,8 +693,6 @@ fn rl9_secret_crosses_with_its_designation() {
     }
 }
 
-/// A helper seals a `Secret`, narrows it and returns the narrowed one; the
-/// sealed designation is released before the helper ends.
 const RL9_SURVIVORS: &str = r#"
 fn sealer(take n: u64) -> Secret {
     let mut b: Bytes = list.with_capacity(1)
@@ -857,14 +709,6 @@ pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
 }
 "#;
 
-/// A helper's `Secret` charges that outlive it are survivors of its owner's
-/// end take, named by designation (recording.md, "Unit stream format":
-/// kinds 2 and 7), hand-derived before the first run. The helper, stream 1,
-/// makes its first seal, designation (1, stream 1, 0); a seal of one byte
-/// under "mac" (no `tls_send` patterns) charges (0 + 1 + 39) & !7 = 40 to
-/// the sealed bytes (kind 7), and the narrow charges (0 + 0 + 39) & !7 = 32
-/// to its own designation (kind 2), which keeps the sealed designation's
-/// origin. The returned secret holds both after the helper ends.
 #[test]
 #[ignore = "explicit native integration target"]
 fn rl9_helper_secret_charges_survive_by_designation() {

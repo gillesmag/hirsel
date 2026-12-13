@@ -7,7 +7,6 @@ const SWEEP: &str = "store@1/store/test_directory_recovery_allocation_sweep";
 fn store_overlay(law: &PackageLaw) -> std::path::PathBuf {
     let source = law.libraries.join("programs/store");
     let overlay = law.path("store");
-    // Include nested refusal fixtures and keep the overlay writable under RE.
     super::copy_tree(&source, &overlay);
     super::copy_tree(
         &law.libraries.join("programs/claim_rule"),
@@ -23,7 +22,6 @@ fn store_overlay(law: &PackageLaw) -> std::path::PathBuf {
 fn executed(stdout: &str, exact: &str) -> serde_json::Value {
     let report = serde_json::from_str::<serde_json::Value>(stdout).unwrap();
     let tests = report["result"]["tests"].as_array().unwrap();
-    // Package refusals run even with --exact. Check them separately from the native law.
     let mut executed = tests.iter().filter(|row| row["refusal"] != true);
     for row in tests.iter().filter(|row| row["refusal"] == true) {
         assert_eq!(row["passed"], true, "{row}");
@@ -41,8 +39,6 @@ fn allocation_sweep() {
     let law = PackageLaw::new();
     let overlay = store_overlay(&law);
     let source = law.libraries.join("programs/store");
-    // Refusal checks compile the foreign module without the test sources.
-    // Its opaque parameter must be visible in the ordinary overlay too.
     let sweep = overlay.join("store_recovery_alloc_sweep_laws.hirsel");
     let body = fs::read_to_string(&sweep).unwrap();
     let (declaration, laws) = body.split_once("type RecoveryAttempt: send").unwrap();
@@ -187,8 +183,6 @@ fn rotation_refusal() {
     let overlay = store_overlay(&law);
     let worker_path = overlay.join("store-dir-journal-worker.hirsel");
     let worker = fs::read_to_string(&worker_path).unwrap();
-    // Only the copied worker consumes the one-shot marker. Increase the real
-    // successor END payload reservation beyond its grant inside disk_allocation.
     let alloc_target = "    let (\n        take path,\n        take end_path,\n        take journal,\n        take end_bytes,\n    ) =";
     assert!(
         worker.contains(alloc_target),

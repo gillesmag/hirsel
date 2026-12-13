@@ -1,5 +1,3 @@
-//! Launch settings bind before building an artifact or starting a child.
-
 mod assignments;
 mod handover;
 pub use assignments::{Assignments, merge};
@@ -88,7 +86,6 @@ pub const BUILD_WORKERS: Number = Number {
     omitted: "Defaults to max(1, C - P), where C is the CPUs the process may run on when it starts and P is the pinned foreign interfaces in its reach.",
     effect: "Sets the worker count of a standalone executable's unit pool. Absent from the executable's identity, the recipe and every pass key. Recipes and embedded images ignore the manifest's worker count and refuse explicit assignments. Place launches use their host's worker settings.",
 };
-/// The task stack reserve a build of a target whose pages are `page` bytes maps.
 pub fn stack_reserve(value: Option<u64>, page: u64) -> Result<u64, String> {
     let bytes = STACK_RESERVE.check(value.or(STACK_RESERVE.default).unwrap())?;
     if !hirsel_core_layout::stack::admits_reservation(bytes, page) {
@@ -842,27 +839,19 @@ pub fn root_limit(value: Option<u64>, scope: RootLimit) -> Result<u64, String> {
     }
 }
 
-/// The bytes of one launcher frame: the operator source tree and its manifest share it.
 pub const LAUNCHER_FRAME: u64 = 16 << 20;
 
-/// What the sum of a bound's settings may not exceed.
 #[derive(Clone, Copy)]
 pub enum Limit {
-    /// Another setting's value.
     Key(Number),
-    /// A fixed byte count, by name.
     Fixed(&'static str, u64),
 }
 
-/// The sum of `parts` may not exceed `limit`.
 pub struct Bound {
     pub parts: &'static [Number],
     pub limit: Limit,
 }
 
-/// Every bound one setting places on another. A caller binding settings passes
-/// the values it resolved to `check_bounds`, which checks each bound whose keys
-/// it was given.
 pub const BOUNDS: &[Bound] = &[
     Bound {
         parts: &[PLACE_BYTES],
@@ -886,7 +875,6 @@ pub const BOUNDS: &[Bound] = &[
     },
 ];
 
-/// Checks every bound in `BOUNDS` whose settings all appear in `values`.
 pub fn check_bounds(values: &[(Number, u64)]) -> Result<(), String> {
     let value = |key: &str| values.iter().find(|(n, _)| n.key == key).map(|&(_, v)| v);
     for bound in BOUNDS {

@@ -1,10 +1,5 @@
-// Git source laws of `hirsel add`: L23, L24 and L35 (packages.md section 12) over the fixture
-// of laws_git.rs, included after it.
-
-/// The L23 binding, copied from the spec's text block: W (section 6) and C1 (Git 2.43.0).
 const L23_BINDING: &str = "(\"wrap\", Published(package: \"fixture.test/wrap\", major: 1, root: \"sha256:35f96cf9d1a2c255f014d268fe823e2df1f845362b459a46b7a6098e6e848fb3\", locator: Git(url: \"https://github.com/o/r\", rev: \"f66e1d462e989a62d14fb9683a52f923105d86a6\", reference: Some(\"refs/tags/v1\"), dir: Some(\"wrap\")), authority: []))";
 
-/// Moves `name` of the repository at `key` to `commit`.
 fn point(server: &GitServer, key: &str, name: &str, commit: &str) {
     server.with(|served| {
         served
@@ -16,11 +11,6 @@ fn point(server: &GitServer, key: &str, name: &str, commit: &str) {
     });
 }
 
-/// L23. bug: a `github:` shorthand that still names a release asset, a `/DIR` read as a package
-/// name, a reference matched by prefix (the decoy `v10` would give C2 and W2), and a written
-/// `ref` that is not the full name.
-/// oracle: the binding line written by hand from W (section 6) and C1 (Git 2.43.0); the
-/// request log from GIT-7 and GIT-10.
 #[test]
 fn l23_github_reference_is_a_commit() {
     let law = PackageLaw::new();
@@ -75,12 +65,6 @@ fn l23_github_reference_is_a_commit() {
     );
 }
 
-/// SOURCE forms. bug: a form the spec lists that `add` refuses, or reads as another form (the
-/// reported `git:` and `git+https://…#REV/DIR` attempts); a help or refusal table that drops a
-/// form or shows an example `add` would not take; a refusal that names no accepted form.
-/// oracle: the SOURCE grammar of packages.md section 11 ("Git forms") and cli.md "Adding a
-/// dependency", written by hand, and GIT-forms 3: `github:O/R/D@F` is exactly
-/// `git+https://github.com/O/R?dir=D#F`.
 #[test]
 fn every_source_form_parses_and_a_refusal_lists_them() {
     use crate::package_add::options::Source;
@@ -170,9 +154,6 @@ fn every_source_form_parses_and_a_refusal_lists_them() {
     assert_eq!(manifest_text(&law, "app"), before);
 }
 
-/// L24. bug: a source that is sniffed, and a short ref that picks one of two meanings.
-/// oracle: section 9's `add, bad git source` and `add, ambiguous ref` rows and the grammar of
-/// section 11, written by hand.
 #[test]
 fn l24_each_source_text_has_one_meaning() {
     let law = PackageLaw::new();
@@ -237,10 +218,6 @@ fn l24_each_source_text_has_one_meaning() {
     assert_eq!(server.log(), ["alpha.test GET /r1"]);
 }
 
-/// L35. bug: an add that follows a moved tag, one that cannot tell a moved tag from a new
-/// source, and one that calls a branch's change progress.
-/// oracle: the refusal and update lines written by hand from section 9 and GIT-11, with C1
-/// and C2 from Git 2.43.0 and W and W2 from section 6.
 #[test]
 fn l35_moved_tag_is_reported() {
     let law = PackageLaw::new();
@@ -282,7 +259,6 @@ to take it, run: hirsel update wrap",
     );
     point(&server, "alpha.test/r1", "refs/tags/v1", C1);
 
-    // A branch that names another commit.
     app_at(&law, "branch");
     let branch = "git+https://alpha.test/r1?dir=wrap#main";
     PackageLaw::pass(server.add(&law, "branch", &[branch]));
@@ -296,7 +272,6 @@ to take it, run: hirsel update wrap",
     );
     point(&server, "alpha.test/r1", "refs/heads/main", C1);
 
-    // Another tag is a named update.
     app_at(&law, "named");
     PackageLaw::pass(server.add(&law, "named", &[tagged]));
     point(&server, "alpha.test/r1", "refs/tags/v2", C2);
@@ -392,11 +367,6 @@ fn batch_add_resolves_linked_git_sources_before_publishing() {
     PackageLaw::pass(law.run(&["check", "app", "--frozen"]));
 }
 
-/// r1 at C1 as a repository on this machine that no server holds: the commit loose, its trees
-/// and blobs in a pack of whole, `OFS_DELTA` and `REF_DELTA` entries with a version 2 index,
-/// and a linked work tree `repos/co` whose `.git` file names its git directory. The work tree
-/// holds an uncommitted edit, so reading it in place of the commit changes the root. Returns
-/// the canonical paths of the main repository and the linked work tree.
 fn local_repository(law: &PackageLaw) -> (String, String) {
     let objects = r1_objects();
     let ids = objects.reachable(C1);
@@ -441,7 +411,6 @@ fn local_repository(law: &PackageLaw) -> (String, String) {
         .map(|(id, at)| (unhex(id), *at as u32))
         .collect();
     rows.sort();
-    // gitformat-pack: the version 2 index.
     let mut idx = b"\xfftOc\0\0\0\x02".to_vec();
     for byte in 0..256usize {
         let below = rows
@@ -480,10 +449,6 @@ fn local_repository(law: &PackageLaw) -> (String, String) {
     (canonical("repos/main"), canonical("repos/co"))
 }
 
-/// Local git sources. bug: a commit no server holds cannot be added or tested: `git+file://`
-/// and `PATH@COMMIT` refused, a linked work tree's `.git` file or a packed or delta object not
-/// read, the work tree read in place of the commit, or a cold store unable to refill from the
-/// repository. oracle: C1 and W, the ids Git 2.43.0 and section 6 give r1's wrap at C1.
 #[test]
 fn add_local_git_commit_and_test_it() {
     let law = PackageLaw::new();

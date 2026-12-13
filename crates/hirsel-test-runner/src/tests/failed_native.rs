@@ -1,4 +1,3 @@
-/// The same sparse history drives list, explain, revision comparison and execution.
 #[test]
 fn test_cli_failed_selects_ordered_instances() {
     use serde_json::{Value, json};

@@ -1,6 +1,4 @@
-//! Where the memory limit lives on each host, how a sanitizer's child is freed
-//! of it, and the figures the limit's message reports. Every function here is
-//! allocation-free: the allocator calls them.
+//! Platform memory limits; every function here is allocation-free (called from the allocator).
 #[cfg(target_os = "macos")]
 mod darwin;
 #[cfg(target_os = "linux")]

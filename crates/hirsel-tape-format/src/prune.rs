@@ -1,6 +1,3 @@
-//! Offline tape pruning with `PRUNED` tombstones and transitive `BLOB_STREAM`
-//! garbage collection (`hirsel tape prune`, P6d), plus shared stream-digest
-//! and blob-GC building blocks reused by the live epoch flight recorder.
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::blobs::{BlobIndex, BlobKind, SharedPayload, encode_blob_payloads};
@@ -10,39 +7,24 @@ use crate::{
     Stop, StreamState, TRUNCATED, op, stream_block,
 };
 
-/// Options controlling which finished child streams [`prune_tape`] replaces
-/// with 40-byte `PRUNED` tombstones.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct PruneOptions {
-    /// Explicit unit paths to prune (for example `"root.0"` or `"root.2.1"`).
     pub drop_units: Vec<String>,
-    /// Keep only the last `N` finished direct child epochs of `root` (by numeric
-    /// spawn index) and prune older finished direct children of `root`.
     pub keep_last_epochs: Option<usize>,
 }
 
-/// Summary of an offline pruning pass.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PruneReport {
-    /// Surviving `Recorded` streams (including `root`).
     pub kept_recorded: usize,
-    /// Surviving `Opaque` streams.
     pub opaque: usize,
-    /// Streams newly pruned by this invocation.
     pub pruned_now: usize,
-    /// Total `Pruned` tombstones in the output tape (newly pruned + previously pruned).
     pub pruned_total: usize,
-    /// Total blobs in the input `BLOB_STREAM`.
     pub blobs_before: usize,
-    /// Reachable blobs emitted in the output `BLOB_STREAM`.
     pub blobs_kept: usize,
-    /// Dead blobs dropped by transitive GC.
     pub blobs_dropped: usize,
-    /// Unit names newly pruned in this invocation, in `Index::paths()` order.
     pub dropped_units: Vec<String>,
 }
 
-/// Refusal or I/O error from [`prune_tape`].
 #[derive(Debug)]
 pub enum PruneError<E, W> {
     Read(ReadError<E>),
@@ -93,7 +75,6 @@ impl<E: std::fmt::Display, W: std::fmt::Display> std::fmt::Display for PruneErro
     }
 }
 
-/// Build the exact 40-byte `PRUNED` tombstone block for a dropped finished child stream.
 pub fn pruned_tombstone_block(
     tape_id: &[u8; 16],
     stream_id: u32,
@@ -106,7 +87,6 @@ pub fn pruned_tombstone_block(
     stream_block(tape_id, PRUNED, stream_id, 0, &payload)
 }
 
-/// Record every `BLOB_STREAM` SHA-256 digest directly referenced by one decoded frame.
 pub fn collect_frame_blob_digests(frame: &Frame, out: &mut BTreeSet<[u8; 32]>) {
     match frame {
         Frame::Op {
@@ -144,7 +124,6 @@ pub fn collect_frame_blob_digests(frame: &Frame, out: &mut BTreeSet<[u8; 32]>) {
     }
 }
 
-/// Scan a standalone sequence of `BLOB_STREAM` blocks (`seq = 0, 1, ...`) into a [`BlobIndex`].
 pub fn index_blob_blocks<E>(
     tape_id: [u8; 16],
     read: impl FnMut(u64, &mut [u8]) -> Result<usize, E>,
@@ -152,8 +131,6 @@ pub fn index_blob_blocks<E>(
     Index::index_blob_stream(tape_id, read)
 }
 
-/// Scan a standalone spool file containing the sequential blocks (`seq = 0, 1, ...`)
-/// of one recorded stream (`stream_id`) and return every `BLOB_STREAM` digest it references.
 pub fn collect_spool_blob_digests<E>(
     tape_id: &[u8; 16],
     stream_id: u32,
@@ -209,12 +186,6 @@ pub fn collect_spool_blob_digests<E>(
     Ok(digests)
 }
 
-/// Run transitive BFS over `blobs` starting from `roots`, decoding nested
-/// `SharedPayload` references and returning every reachable `(kind, body)`.
-///
-/// When `allow_missing` is `true` (used when `BLOB_STREAM` itself was truncated
-/// during a bounded live recording), missing digests are skipped rather than
-/// failing assembly.
 pub fn collect_reachable_blobs<E>(
     blobs: &BlobIndex,
     roots: &BTreeSet<[u8; 32]>,
@@ -251,8 +222,6 @@ pub fn collect_reachable_blobs<E>(
     Ok(reachable)
 }
 
-/// Encode and seal `reachable` blobs onto `BLOB_STREAM` with sequential block
-/// numbers `seq = 0, 1, ...`, writing each sealed block via `write`.
 pub fn write_reachable_blobs<W>(
     tape_id: &[u8; 16],
     reachable: &BTreeMap<[u8; 32], (BlobKind, Vec<u8>)>,
@@ -269,8 +238,6 @@ pub fn write_reachable_blobs<W>(
     Ok(seq)
 }
 
-/// Prune finished child streams from an input tape and write a compacted
-/// single-file tape with `PRUNED` tombstones and transitive `BLOB_STREAM` GC.
 pub fn prune_tape<E, W>(
     mut read: impl FnMut(u64, &mut [u8]) -> Result<usize, E>,
     mut write: impl FnMut(&[u8]) -> Result<(), W>,
@@ -299,7 +266,6 @@ pub fn prune_tape<E, W>(
         }
     }
 
-    // 1. Resolve drop set and enforce safety rules (refuse root, unknown, opaque, unfinished).
     let mut drop_set: BTreeSet<u32> = BTreeSet::new();
     for unit in &options.drop_units {
         if unit == "root" {
@@ -324,9 +290,7 @@ pub fn prune_tape<E, W>(
             Some(StreamState::Opaque { .. }) => {
                 return Err(PruneError::CannotDropOpaque { unit: unit.clone() });
             }
-            Some(StreamState::Pruned { .. }) => {
-                // Already pruned: idempotent.
-            }
+            Some(StreamState::Pruned { .. }) => {}
             None => return Err(PruneError::UnknownUnit(unit.clone())),
         }
     }
@@ -356,7 +320,6 @@ pub fn prune_tape<E, W>(
         }
     }
 
-    // 2. Walk every surviving recorded stream to collect root blob digests.
     let mut root_digests: BTreeSet<[u8; 32]> = BTreeSet::new();
     let blob_index = index.blob_index();
     let blobs_before = blob_index.len();
@@ -397,7 +360,6 @@ pub fn prune_tape<E, W>(
         }
     }
 
-    // 3. Transitive BFS over Index.blobs.
     let reachable_blobs = collect_reachable_blobs(&blob_index, &root_digests, false, &mut read)
         .map_err(|err| match err {
             PruneError::Read(e) => PruneError::Read(e),
@@ -414,7 +376,6 @@ pub fn prune_tape<E, W>(
             PruneError::Write(never) => match never {},
         })?;
 
-    // 4. Emit block 0 (Header).
     let root_locs = raw_locations
         .get(&0)
         .ok_or(PruneError::Read(Stop::Missing.into()))?;
@@ -423,10 +384,8 @@ pub fn prune_tape<E, W>(
         Index::read_raw_block(&tape_id, hdr_num, hdr_off, &mut read).map_err(PruneError::Read)?;
     write(&hdr_bytes).map_err(PruneError::Write)?;
 
-    // 5. Emit reachable BLOB_STREAM blocks re-numbered seq = 0, 1, ...
     write_reachable_blobs(&tape_id, &reachable_blobs, &mut write).map_err(PruneError::Write)?;
 
-    // 6. Emit PRUNED tombstones (newly dropped + previously pruned).
     let mut dropped_units = Vec::new();
     let mut pruned_total = 0usize;
     let mut opaque = 0usize;
@@ -450,7 +409,6 @@ pub fn prune_tape<E, W>(
         }
     }
 
-    // 7. Emit OPAQUE header blocks unchanged.
     for (id, _) in &paths {
         if matches!(stream_states.get(id), Some(StreamState::Opaque { .. })) {
             opaque += 1;
@@ -463,7 +421,6 @@ pub fn prune_tape<E, W>(
         }
     }
 
-    // 8. Emit surviving recorded helper streams unchanged.
     for (id, _) in &paths {
         if *id == 0 || drop_set.contains(id) {
             continue;
@@ -479,7 +436,6 @@ pub fn prune_tape<E, W>(
         }
     }
 
-    // 9. Emit stream 0 blocks (`seq = 1..`), keeping stream 0's `END` block very last.
     kept_recorded += 1;
     let mut root_end_block: Option<Vec<u8>> = None;
     for &(num, off) in &root_locs[1..] {

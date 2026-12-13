@@ -1,9 +1,3 @@
-//! Canonical CLI v2 envelope, structured diagnostics, refusal codes, and NDJSON stream records.
-//!
-//! `hirsel-envelope` is a `Class::Data` crate with only `serde` and `serde_json` dependencies,
-//! shared by `hirsel-cli-args`, `hirsel-distribution`, `hirsel-core-diag`, `hirsel-core-driver`,
-//! `hirsel-test-runner`, `hirsel-prof`, `hirsel-data`, `hirsel-cli`, and `hirsel-cli-bin`.
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::borrow::Cow;
@@ -21,47 +15,29 @@ pub use diagnostic::{
     SecondarySpan, SiteRef, SourceSite, Span, Verified,
 };
 
-/// Canonical JSON envelope schema version (`G-99`: `v: 2`, no v1 reader).
 pub const SCHEMA_VERSION: u8 = 2;
 
-/// Closed exit classification shared by every CLI command and `hirsel-cli-args::exits`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ExitClass {
-    /// 0: The request completed.
     Ok,
-    /// 1: A definitive negative result (check/test/build refusal, registry internal).
     Negative,
-    /// 2: Invalid or stale input, usage error, or audit failure.
     Invalid,
-    /// 3: Registry refusal, or `data check` incomplete.
     Refused,
-    /// 4: Explicit consent flag required (`--allow`, `--yes`, `deploy.trusted`), or `data check` unresolved root.
     NeedsFlag,
-    /// 5: Retryable registry/network error, or `data check` unavailable schema.
     Transient,
-    /// 6: Signature, checkpoint, or quorum verification failure.
     Trust,
-    /// 7: Registry request awaiting external proof.
     Pending,
-    /// 65: Archive verification failure (`vendor import`).
     Rejected,
-    /// 66: Named input file does not exist.
     Missing,
-    /// 74: Installation has no platform host for the launcher to start.
     NoPlatformHost,
-    /// 75: Busy/unreachable host, held store, cursor gap, decision required, or unavailable toolchain.
     Blocked,
-    /// 104: Package or executable is not a Place.
     NotAPlace,
-    /// 130: Caller interrupted the request.
     Interrupted,
-    /// Forwarded guest or helper non-zero exit code (`1..=255`).
     Forwarded,
 }
 
 impl ExitClass {
-    /// Canonical process exit status for this exit class (`Forwarded` defaults to `1`).
     pub const fn code(self) -> i32 {
         match self {
             Self::Ok => 0,
@@ -81,7 +57,6 @@ impl ExitClass {
         }
     }
 
-    /// Map a raw process exit status to its canonical [`ExitClass`].
     pub const fn from_exit(exit: i32) -> Self {
         match exit {
             0 => Self::Ok,
@@ -102,7 +77,6 @@ impl ExitClass {
         }
     }
 
-    /// Human-readable default outcome kind for a refusal in this exit class.
     pub const fn refusal_outcome_kind(self) -> &'static str {
         match self {
             Self::Ok => "Observed",
@@ -114,7 +88,6 @@ impl ExitClass {
     }
 }
 
-/// Command execution contract mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ContractMode {
@@ -148,7 +121,6 @@ impl ContractMode {
     }
 }
 
-/// Side-effect classification of an invocation's outcome.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Effect {
@@ -189,7 +161,6 @@ impl Effect {
     }
 }
 
-/// High-level outcome summary of a command invocation.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Outcome {
     pub kind: String,
@@ -217,7 +188,6 @@ impl Outcome {
     }
 }
 
-/// The single finite JSON envelope emitted by every `--json` command (`v: 2`, `G-99`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Envelope<R = Value> {
     pub v: u8,
@@ -230,21 +200,17 @@ pub struct Envelope<R = Value> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub operation: Option<Value>,
     pub outcome: Outcome,
-    /// Per-command typed success payload (or partial evidence on refusal). `None` when none produced.
     pub result: Option<R>,
-    /// Top-level diagnostics (`G-99`): `[]` on clean exit 0; may carry warnings/notes on exit 0;
-    /// holds `>= 1` `DiagnosticSeverity::Error` item on every non-zero exit.
+    /// Empty on clean exit 0; contains at least one `Error` diagnostic on every non-zero exit.
     #[serde(default)]
     pub diagnostics: Vec<Diagnostic>,
     /// `None` on exit 0; `Some(Refusal)` on every non-zero refusal. Never duplicates `diagnostics`.
     pub error: Option<Refusal>,
-    /// Deduplicated executable follow-up actions.
     #[serde(default)]
     pub next: Vec<NextAction>,
 }
 
 impl<R> Envelope<R> {
-    /// Create a clean exit-0 envelope with the given command and contract mode.
     pub fn ok(
         command: impl Into<Cow<'static, str>>,
         contract: ContractMode,
@@ -266,17 +232,14 @@ impl<R> Envelope<R> {
         }
     }
 
-    /// Create a clean `read` envelope with `result: None`.
     pub fn read(command: impl Into<Cow<'static, str>>) -> Self {
         Self::ok(command, ContractMode::Read, None)
     }
 
-    /// Record a refusal and its diagnostics on this envelope, preserving the existing `outcome.effect`.
     pub fn fail(&mut self, refusal: Refusal, diagnostics: Vec<Diagnostic>) {
         self.fail_with_exit(refusal.exit_class.code(), refusal, diagnostics);
     }
 
-    /// Record a refusal with an explicit exit status (e.g. forwarded guest exit codes).
     pub fn fail_with_exit(
         &mut self,
         exit: i32,
@@ -300,7 +263,6 @@ impl<R> Envelope<R> {
         self.error = Some(refusal);
     }
 
-    /// Record a simple single-diagnostic refusal.
     pub fn fail_simple(
         &mut self,
         code: RefusalCode,
@@ -323,8 +285,6 @@ impl<R> Envelope<R> {
         self.fail(refusal, vec![diag]);
     }
 
-    /// Ensure that if `self.exit != 0`, `self.error` and an error diagnostic are populated,
-    /// and if `self.exit == 0`, `self.exit_class == ExitClass::Ok` and `self.error.is_none()`.
     pub fn normalize(&mut self) {
         self.v = SCHEMA_VERSION;
         if self.exit == 0 {
@@ -377,7 +337,6 @@ impl<R> Envelope<R> {
     }
 }
 
-/// Command-level refusal summary inside `Envelope.error` (`G-99`: never duplicates `diagnostics`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Refusal {
     pub code: RefusalCode,
@@ -405,7 +364,6 @@ impl Refusal {
         }
     }
 
-    /// Build a redacted refusal (no private host detail), used by remote `logs --json`.
     pub fn redacted(
         code: RefusalCode,
         exit_class: ExitClass,
@@ -422,7 +380,6 @@ impl Refusal {
     }
 }
 
-/// Self-contained refusal payload for NDJSON `StreamRecord { kind: "refusal" }` (`G-99`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct StreamRefusal {
     pub code: RefusalCode,
@@ -462,7 +419,6 @@ pub enum RetryPolicy {
     After { after_seconds: u64 },
 }
 
-/// Executable follow-up action (`D6`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum NextAction {
@@ -481,8 +437,6 @@ pub enum NextAction {
         rule: String,
         argv: Vec<String>,
     },
-    /// A source edit that repairs the refusal: a manifest ceiling or grant list. Its
-    /// applicability says whether a tool may apply it unasked; a following `argv` reruns.
     Edit {
         fix: Fix,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -496,7 +450,6 @@ pub enum NextAction {
     },
 }
 
-/// NDJSON stream record kind (`dev --json`, `logs --json`, `dev trace --json`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StreamKind {
@@ -507,7 +460,6 @@ pub enum StreamKind {
     End,
 }
 
-/// One newline-delimited JSON record emitted by streaming commands (`v: 2`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct StreamRecord {
     pub v: u8,
@@ -543,7 +495,6 @@ impl StreamRecord {
         )
     }
 
-    /// Finish a stream, reporting a terminal refusal before its envelope when needed.
     pub fn terminal<R: Serialize>(
         subject: Value,
         envelope: &mut Envelope<R>,

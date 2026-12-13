@@ -1,7 +1,3 @@
-// Git source laws L33, L34, L54 and L67 (packages.md section 12) over the fixture of laws_git.rs,
-// included after it.
-
-/// Every hook name githooks(5) of Git 2.43.0 lists.
 const HOOKS: [&str; 28] = [
     "applypatch-msg",
     "pre-applypatch",
@@ -33,7 +29,6 @@ const HOOKS: [&str; 28] = [
     "post-index-change",
 ];
 
-/// Writes an executable script at `path` that creates `sentinel` and exits 1.
 fn trap(law: &PackageLaw, path: &str, sentinel: &Path) {
     use std::os::unix::fs::PermissionsExt;
     law.write(
@@ -43,10 +38,6 @@ fn trap(law: &PackageLaw, path: &str, sentinel: &Path) {
     fs::set_permissions(law.path(path), fs::Permissions::from_mode(0o755)).unwrap();
 }
 
-/// L33. bug: a fetch through the `git` program, a checkout that applies `eol=crlf` (30 bytes
-/// of `wrap.hirsel` and another root) or `export-ignore` (no `wrap.hirsel`), and one that
-/// follows `.gitmodules` to `/evil` or `.lfsconfig` to `/lfs`.
-/// oracle: R4 from Git 2.43.0 and W from section 6: the bytes the tree holds, unconverted.
 #[test]
 fn l33_nothing_in_the_repository_runs() {
     let law = PackageLaw::new();
@@ -92,17 +83,11 @@ fn l33_nothing_in_the_repository_runs() {
     );
 }
 
-/// A fresh, empty package store `name`.
 fn empty(law: &PackageLaw, name: &str) {
     let _ = fs::remove_dir_all(law.path(name));
     fs::create_dir(law.path(name)).unwrap();
 }
 
-/// L34. bug: a build that resolves a ref, a `--frozen` command that touches the network, a
-/// store miss that cannot be refilled from the pinned commit, and a POST that follows a
-/// redirect or a base taken from anywhere but the `info/refs` answer.
-/// oracle: the request logs written by hand from GIT-7 and GIT-12, X and W from section 6,
-/// and the refusal texts of section 9.
 #[test]
 fn l34_locked_builds_use_the_commit() {
     let law = PackageLaw::new();
@@ -113,7 +98,6 @@ fn l34_locked_builds_use_the_commit() {
         app_at(&law, "app");
         PackageLaw::pass(server.add(&law, "app", &["git+https://alpha.test/r1?dir=wrap#v1"]));
     }
-    // 1. The server is gone, and its address with it.
     let dead = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let mut command = law.command(&["build", "app", "--frozen"], "packages");
     command
@@ -133,17 +117,14 @@ fn l34_locked_builds_use_the_commit() {
         PackageLaw::pass(server.run(&law, &["check", "app", "--locked"], "s"));
         assert_eq!(stored(&law, "s"), roots(&[PACKAGE_X, PACKAGE_W]));
     };
-    // 2. One info/refs GET and one fetch of C1, nothing listed.
     locked(&server);
     let only_c1 = [info("alpha.test", "r1"), fetching("alpha.test", "r1", C1)];
     assert_eq!(server.log(), only_c1);
 
-    // 3. A moved tag changes nothing.
     point(&server, "alpha.test/r1", "refs/tags/v1", C2);
     locked(&server);
     assert_eq!(server.log(), only_c1);
 
-    // 4. W without X: X is refilled from the commit through fixture.test/wrap@1's source.
     let x = law.path(&package_entry("s", PACKAGE_X));
     if x.is_dir() {
         fs::remove_dir_all(&x).unwrap();
@@ -154,7 +135,6 @@ fn l34_locked_builds_use_the_commit() {
     assert_eq!(stored(&law, "s"), roots(&[PACKAGE_X, PACKAGE_W]));
     assert_eq!(server.log(), only_c1);
 
-    // 5. The server will not send C1.
     server.hook(|request| {
         (request.command.as_deref() == Some("fetch")).then(|| {
             let mut out = Vec::new();
@@ -173,7 +153,6 @@ fn l34_locked_builds_use_the_commit() {
     server.with(|served| served.hook = None);
     server.log();
 
-    // 6. --frozen over an empty store touches nothing.
     empty(&law, "s");
     PackageLaw::refuse(
         server.run(&law, &["check", "app", "--frozen"], "s"),
@@ -181,7 +160,6 @@ fn l34_locked_builds_use_the_commit() {
     );
     assert_eq!(server.log(), Vec::<String>::new());
 
-    // 7. info/refs redirects to beta.test: the POST goes to beta.test once.
     server.serve("beta.test/r1", Repo::r1());
     let redirect = |target: &'static str, post: bool| {
         move |request: &Request| {
@@ -235,11 +213,6 @@ fn l34_locked_builds_use_the_commit() {
     );
 }
 
-/// L54. bug: a binding whose `rev` was edited and whose `root` was not, answered from a store
-/// that holds the old root, so `lock`, `lock --locked` and `check` pass and build the old
-/// commit where an empty store refuses; and an update that cannot take the new commit's root.
-/// oracle: C1 and C2 from Git 2.43.0, W and W2 from section 6; the refusals are section 9's
-/// `fetch mismatch` and `offline, absent` rows written by hand.
 #[test]
 fn l54_warm_and_cold_stores_agree() {
     let law = PackageLaw::new();
@@ -258,7 +231,6 @@ fn l54_warm_and_cold_stores_agree() {
         manifest_text(&law, "app")
     );
 
-    // The rev is edited to C2 and the root is left at W. `packages` holds W, `cold` nothing.
     let edited = manifest_text(&law, "app").replace(C1, C2);
     law.write("app/hirsel.hcfg", &edited);
     let lock = fs::read(law.path("app/hirsel.lock")).unwrap();
@@ -289,7 +261,6 @@ fn l54_warm_and_cold_stores_agree() {
     assert_eq!(manifest_text(&law, "app"), edited);
     assert_eq!(fs::read(law.path("app/hirsel.lock")).unwrap(), lock);
 
-    // `hirsel update wrap` reads the commit-only row at its rev and takes that commit's root.
     let mut command = invocation_command(&law, "app", "update", &["wrap"]);
     server.route(&mut command);
     PackageLaw::pass(result(command.output().unwrap()));
@@ -303,14 +274,8 @@ fn l54_warm_and_cold_stores_agree() {
     PackageLaw::pass(server.run(&law, &["check", "app", "--locked"], "cold"));
 }
 
-/// L67. bug: a git binding whose root the toolchain vendors is answered by the vendored copy
-/// whatever its rev, so after an edit of `rev` alone `lock` writes the new commit beside the
-/// old root (the s3 1.0.9 repin, 77c8449e) where a toolchain without that copy refuses.
-/// oracle: section 5 step 3 and GIT-12; the `fetch mismatch` and `offline, absent` refusals of
-/// section 9 written by hand, and the commit's root as `hirsel add` bound it from the commit.
 #[test]
 fn l67_a_vendored_root_answers_only_its_recorded_commit() {
-    // L59's pin: a root the toolchain vendors with no commit record for alpha.test.
     const PINNED: &str = "sha256:80e490edef8c96916afe77b20073e8ab8834179a2c3bacecd9830d52ffd6b5a8";
     let law = PackageLaw::new();
     let server = GitServer::start(&law);
@@ -337,8 +302,6 @@ fn l67_a_vendored_root_answers_only_its_recorded_commit() {
     let fetched = manifest[at..at + 71].to_owned();
     assert_ne!(fetched, PINNED);
 
-    // The binding names the commit and is edited to the vendored root, as a repin that
-    // edits `rev` and leaves `root`. `packages` holds the commit's record, `cold` nothing.
     law.write("app/hirsel.hcfg", manifest.replace(&fetched, PINNED));
     let lock = fs::read(law.path("app/hirsel.lock")).unwrap();
     let source = format!("git:https://alpha.test/media_bits#{commit}/media_bits");
@@ -361,7 +324,6 @@ fn l67_a_vendored_root_answers_only_its_recorded_commit() {
     }
     assert_eq!(fs::read(law.path("app/hirsel.lock")).unwrap(), lock);
 
-    // `hirsel update media_bits` binds the commit's own root again.
     let mut command = invocation_command(&law, "app", "update", &["media_bits"]);
     server.route(&mut command);
     PackageLaw::pass(result(command.output().unwrap()));

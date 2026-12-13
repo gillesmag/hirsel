@@ -93,8 +93,6 @@ fn new_scoped_path_keeps_library_and_place_templates() {
             "web/dist/index.html",
         ),
     ] {
-        // A fresh install has an empty package store: the scaffold lock resolves offline, so
-        // every published root the Starter pins must be one the toolchain vendors.
         let cache = tempfile::tempdir().unwrap();
         let output = Command::new(hirsel_bin())
             .current_dir(work.path())

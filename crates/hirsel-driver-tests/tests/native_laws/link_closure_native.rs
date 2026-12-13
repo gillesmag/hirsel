@@ -1,5 +1,3 @@
-/// Add an observer to a test link. Mach-O has no GNU --wrap, so give the
-/// implementations in the private runtime archive the names its observer calls.
 fn with_link_wrappers(
     dir: &Path,
     name: &str,
@@ -36,7 +34,6 @@ fn with_link_wrappers(
     (runtime, appending_driver(dir, name, &args))
 }
 
-/// An object defining `symbol` as `value`.
 fn marker_object(dir: &Path, path: &Path, symbol: &str, value: u32) {
     let original = native_options(Backend::Cranelift, dir).link;
     let c = dir.join("marker.c");
@@ -51,9 +48,6 @@ fn marker_object(dir: &Path, path: &Path, symbol: &str, value: u32) {
     .unwrap();
 }
 
-/// After each change to a file the link reads, a build against the primed
-/// store links what a build against an empty store links (review 1043 F1).
-/// Each step names the route the changed bytes reach ld.lld by.
 #[test]
 #[ignore = "explicit native integration target"]
 fn a_file_the_link_reads_keys_the_executable() {
@@ -154,7 +148,6 @@ fn a_file_the_link_reads_keys_the_executable() {
     }
     same("file naming other link inputs");
 
-    // A response file's words are not argv the table can parse: refused.
     let words = dir.path().join("words.rsp");
     std::fs::write(&words, "--export-dynamic\n").unwrap();
     options.link = Link::Driver(appending_driver(
@@ -169,8 +162,6 @@ fn a_file_the_link_reads_keys_the_executable() {
     assert!(refused.contains("response file"), "{refused}");
 }
 
-/// Two byte-equal C drivers at two places are one toolchain: the second link
-/// is reused, and its executable is the first's (review 1043 F2).
 #[test]
 #[ignore = "explicit native integration target"]
 fn a_driver_copy_is_the_same_toolchain() {
@@ -203,12 +194,6 @@ fn a_driver_copy_is_the_same_toolchain() {
     assert!(first == second, "a driver copy linked other bytes");
 }
 
-/// Every host symbol a slab image imports is one its slab host defines. Bug
-/// (6395): the host tabled a hand list of libc names that lacked `round`, the C
-/// call the lowering makes for `float.round`, so a development program using it
-/// stopped at start with "the slab host defines no round". The program reaches
-/// every core float operation at f64 and f32, each libcall Cranelift may emit
-/// for them, and the entry object's own calls; the oracle is the host's table.
 #[test]
 #[ignore = "explicit native integration target"]
 fn a_slab_image_imports_only_what_its_host_defines() {

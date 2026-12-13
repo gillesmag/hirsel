@@ -3,8 +3,6 @@ use sha2::{Digest, Sha256};
 use std::fs;
 use std::os::unix::fs::symlink;
 
-/// Each path under `root`, sorted, with its kind and its link target or bytes,
-/// read with `std` alone so no Hirsel code judges the tree it guards.
 fn tree(root: &Path) -> String {
     fn walk(root: &Path, at: &Path, rows: &mut Vec<String>) {
         let meta = fs::symlink_metadata(at).unwrap();
@@ -38,9 +36,6 @@ fn tree(root: &Path) -> String {
     rows.join("\n")
 }
 
-/// Bytes allocated on disk to `path` and everything under it (`st_blocks * 512`,
-/// matching `du`), read with `std` alone so no Hirsel code judges the sizes it
-/// reports.
 fn allocated(path: &Path) -> u64 {
     use std::os::unix::fs::MetadataExt;
     let meta = fs::symlink_metadata(path).unwrap();
@@ -53,8 +48,6 @@ fn allocated(path: &Path) -> u64 {
     bytes
 }
 
-/// A scratch home: every directory Hirsel derives a cache, state or config
-/// path from points inside it, so no case can reach a real store.
 struct Home(tempfile::TempDir);
 
 impl Home {
@@ -102,7 +95,6 @@ fn opt_goal_cache_info_canonicalizes_the_wasm32_alias() {
     fs::create_dir(home.path("depot")).unwrap();
     fs::create_dir(home.path("config/hirsel")).unwrap();
     let depot = format!("file://{}", home.path("depot").display());
-    // RFC 8032 test vector public key. Cache info needs a trusted builder.
     let builder = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a";
     fs::write(
         home.path("config/hirsel/config.hcfg"),
@@ -168,7 +160,6 @@ fn opt_goal_cache_info_canonicalizes_the_wasm32_alias() {
 
 const FORMAT: &[u8] = b"hirsel store 2\ncapacity 21474836480\n";
 
-/// A store in the cache layout with one pack per generation.
 fn store(root: &Path, generations: &[u64]) {
     fs::create_dir_all(root.join("packs/tmp")).unwrap();
     fs::write(root.join("FORMAT"), FORMAT).unwrap();
@@ -183,11 +174,6 @@ fn store(root: &Path, generations: &[u64]) {
     }
 }
 
-/// `cache clean` on a directory that is not, in full, a compiler store
-/// exits nonzero and leaves every byte, name and link under it as it was.
-/// `cache gc` retires the older generation while a reader holding one of
-/// its packs keeps reading the same bytes. A relative `HIRSEL_CACHE_DIR` is
-/// refused by every cache command before any path is resolved.
 #[test]
 fn cache_commands_leave_a_hostile_store_directory_untouched() {
     let mut failures = Vec::new();
@@ -209,9 +195,6 @@ fn cache_commands_leave_a_hostile_store_directory_untouched() {
         }
     };
 
-    // 1. FORMAT without its trailing newline, another revision, or arbitrary
-    // non-empty bytes: both `clean` and `gc` must refuse and leave the tree
-    // untouched.
     for (label, bytes) in [
         ("format-no-newline", &FORMAT[..FORMAT.len() - 1]),
         (
@@ -236,7 +219,6 @@ fn cache_commands_leave_a_hostile_store_directory_untouched() {
         }
     }
 
-    // 2. The root is a symlink to a well-formed store.
     let home = Home::new();
     let target = home.path("cache/real");
     store(&target, &[0]);
@@ -244,7 +226,6 @@ fn cache_commands_leave_a_hostile_store_directory_untouched() {
     symlink(&target, &root).unwrap();
     refused("root-symlink", &home, &root, &["cache", "clean"], "format");
 
-    // 3. FORMAT is a symlink to a file with the right bytes.
     let home = Home::new();
     let root = home.path("cache/store");
     store(&root, &[0]);
@@ -259,8 +240,6 @@ fn cache_commands_leave_a_hostile_store_directory_untouched() {
         "FORMAT",
     );
 
-    // 4. An unclaimed directory (no FORMAT) holding the user's own files beside
-    // store entries (a mistyped `--store`).
     let home = Home::new();
     let root = home.path("cache/store");
     store(&root, &[0]);
@@ -271,8 +250,6 @@ fn cache_commands_leave_a_hostile_store_directory_untouched() {
     let first = root.join("notes.txt").display().to_string();
     refused("user-files", &home, &root, &["cache", "clean"], &first);
 
-    // 6. A relative HIRSEL_CACHE_DIR, with a store at both the path it would
-    // name from the working directory and the default the CLI would fall to.
     let home = Home::new();
     store(&home.path("work/store"), &[0]);
     store(&home.path("cache/hirsel/store"), &[0]);
@@ -286,7 +263,6 @@ fn cache_commands_leave_a_hostile_store_directory_untouched() {
         );
     }
 
-    // 5. Two generations; a reader holds the older one's pack through gc.
     let home = Home::new();
     let root = home.path("cache/store");
     store(&root, &[0, 1]);
@@ -313,7 +289,6 @@ fn cache_commands_leave_a_hostile_store_directory_untouched() {
         failures.push("gc: the newer generation changed".into());
     }
 
-    // The control: a store the CLI itself populated is cleaned.
     let home = Home::new();
     let root = home.path("cache/store");
     fs::write(
@@ -334,15 +309,6 @@ fn cache_commands_leave_a_hostile_store_directory_untouched() {
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
-/// Law (V-06): `cache stats`, `gc` and `clean` cover every directory of the
-/// user cache: the store with its package images, the package store and
-/// the guest archives. `stats` reports each one's files and bytes; `gc`
-/// evicts images and guest archives, least recently used first, and never
-/// a fetched package, which a lockfile may pin; `clean` checks every
-/// directory before it removes anything, refuses a directory holding a
-/// file Hirsel never writes there, and keeps each registry's verified
-/// state. Bug: all three saw only the store, while package images, guest
-/// archives and packages grew without bound beside it.
 #[test]
 fn cache_commands_cover_every_cache_directory() {
     let home = Home::new();
@@ -389,8 +355,6 @@ fn cache_commands_cover_every_cache_directory() {
     assert_eq!(usage(&stats["packages"]), (Some(3), Some(150)));
     assert_eq!(usage(&stats["guest-archives"]), (Some(2), Some(300)));
 
-    // `--capacity` records the store's capacity in its root, which every
-    // later opener and `stats` read back.
     let resize = run(&["cache", "gc", "--capacity", "1048576"]);
     assert!(resize.status.success(), "{}", stderr(&resize));
     assert_eq!(
@@ -404,8 +368,6 @@ fn cache_commands_cover_every_cache_directory() {
         Some(1048576)
     );
 
-    // A 200-byte budget: the image goes, the older archive goes and the
-    // newer one fits; packages stay whatever their size.
     let before = tree(&packages);
     let gc = run(&["cache", "gc", "--max-bytes", "200"]);
     assert!(gc.status.success(), "{}", stderr(&gc));
@@ -419,8 +381,6 @@ fn cache_commands_cover_every_cache_directory() {
     assert!(!older.exists() && newer.is_file());
     assert_eq!(tree(&packages), before);
 
-    // A stray file in the package store: `clean` names it and removes
-    // nothing anywhere, the store included.
     let stray = packages.join("notes.txt");
     write(&stray, 5, 1);
     let before = tree(home.0.path());

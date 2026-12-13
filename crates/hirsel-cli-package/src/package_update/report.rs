@@ -25,7 +25,6 @@ struct Change {
     diff: Diff,
 }
 
-/// The per-export diff of two authority cards (packages.md section 11).
 #[derive(Default, Serialize)]
 pub(crate) struct Diff {
     before: Option<Verdict>,
@@ -37,7 +36,6 @@ pub(crate) struct Diff {
 struct ExportDiff {
     change: Option<&'static str>,
     reached: Delta,
-    /// The witness path of each newly reached kind.
     witness: BTreeMap<&'static str, String>,
     takes: Delta,
     returns: Delta,
@@ -150,7 +148,6 @@ impl Diff {
         diff
     }
 
-    /// Whether some export reaches a kind it did not reach before.
     pub(crate) fn widens(&self) -> bool {
         self.exports
             .values()

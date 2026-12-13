@@ -1,5 +1,3 @@
-//! Select the request before opening a catalog, and bind the result to one
-//! host of one authenticated release before choosing an installation path.
 mod directory;
 mod local;
 pub use directory::{Invocation, Override, Source, Winner, discover, pinned_within};
@@ -21,7 +19,6 @@ pub enum Selector {
     Pre,
     Canary,
     Nightly,
-    /// The newest tagged release, stable or prerelease.
     Latest,
     Commit(String),
 }

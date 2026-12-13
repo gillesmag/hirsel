@@ -34,7 +34,6 @@ fn request_sequences_answer_as_an_empty_store_3() {
     run_part(3);
 }
 
-// The capped driver must start, then run out of memory checking a valid request.
 fn memory_limit_request(main: &str) -> (&'static str, String) {
     match crate::host::HOST_TARGET.os() {
         hirsel_core_layout::Os::Linux => ("8M", main.to_owned()),

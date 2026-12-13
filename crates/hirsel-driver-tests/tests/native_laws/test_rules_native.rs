@@ -44,7 +44,6 @@ fn prog4_source_rules(backend: Backend) {
         }
         let built = product.build(&entry, &options).unwrap();
         run_clean(&built.executable, 0);
-        // The accepted reference paths run too: direct call and function value.
         let mut request = source_request(source, dir.path());
         let entry = DefPath::from_full("app@1/main/accepted").unwrap();
         request.entry = Some(entry.clone());
@@ -228,9 +227,6 @@ fn pure() -> Result[(), ()] { Ok(()) }
 
 const PROGRAM_GRANTED: &str = "pub fn main(out: Stdout, clock: Clock) -> Result[(), Exit] waits {\n    let _ = host.mono_ns(clock)\n    result.unwrap(stdout.write(out, \"granted\\n\"))\n    Ok(())\n}\n";
 
-/// Law A (R3): `[program]` grants and limit reach the recipe, so the built
-/// executable starts with no flags of its own. Red when the keys are parsed
-/// but never applied (the launch refuses `out` and `clock`, status 103).
 #[test]
 fn program_manifest_grants_build_an_executable_that_starts() {
     let law = PackageLaw::new();
@@ -248,8 +244,6 @@ fn program_manifest_grants_build_an_executable_that_starts() {
     assert_eq!(run.stdout, b"granted\n");
 }
 
-/// Law B (R3): a package that declares `[program]` grants takes none from the
-/// command line, as `[tests]` does (PROG-4).
 #[test]
 fn program_manifest_grants_refuse_command_line_grants() {
     let law = PackageLaw::new();
@@ -270,8 +264,6 @@ fn program_manifest_grants_refuse_command_line_grants() {
     }
 }
 
-/// R3: an ungranted entry must fail before writing an executable, including
-/// when a dependency grants the missing kinds or a stored recipe omits them.
 #[test]
 fn program_build_refuses_each_ungranted_parameter_before_output() {
     let law = PackageLaw::new();
@@ -313,7 +305,6 @@ fn program_build_refuses_each_ungranted_parameter_before_output() {
         assert!(stderr.contains("hirsel.hcfg [program]"), "{stderr}");
         assert!(stderr.contains("--dir or --grant"), "{stderr}");
     };
-    // Explicit program grants are checked before either executable or recipe emission.
     for args in [
         ["build", "work/app", "-o", "program"],
         ["build", "work/app", "--emit", "recipe"],
@@ -341,8 +332,6 @@ fn program_build_refuses_each_ungranted_parameter_before_output() {
             "grant `{kind}` for parameter `{parameter}` is not in the run's configuration; add `{kind}` to `program.grants` in `hirsel.hcfg`"
         )), "{stderr}");
     }
-    // With no manifest grant policy, an unbound recipe can be published but
-    // must still refuse both missing parameters when assembled.
     law.manifest("work/app", "local/app", "1.0.0", fields);
 
     let recipe = PackageLaw::pass(law.run(&[
@@ -353,8 +342,6 @@ fn program_build_refuses_each_ungranted_parameter_before_output() {
         &["err", "out"],
     );
 
-    // Naming an entry without declaring program grants leaves the CLI in
-    // charge. An empty manifest grant list would reject the flags instead.
     law.manifest(
         "work/app",
         "local/app",

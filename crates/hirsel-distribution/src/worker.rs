@@ -1,7 +1,3 @@
-//! The private `hirsel-install-<target>` worker behind the bootstrap script.
-//!
-//! `install` puts the signed launcher at `bin/hirsel` and lets it select and
-//! activate the compiler. `prune` and `uninstall` are quiesced maintenance.
 use crate::{
     Channel, Failure, Locked, PathPolicy, ReleaseSource, Result, Status, display_path,
     install::shell_quote,
@@ -16,8 +12,6 @@ const USAGE: &str = "usage: hirsel-install install|prune|uninstall [options]
   uninstall --quiesced [--prefix PATH] [--no-modify-path]
 Stop running Hirsel processes before maintenance. The writer lock does not stop readers.";
 
-/// Run the production worker with `args` (without argv[0]) and return its
-/// exit status.
 pub fn main(args: Vec<OsString>) -> i32 {
     let published = ReleaseSource::published();
     let authority = Authority::production(&published);
@@ -42,8 +36,6 @@ pub fn main(args: Vec<OsString>) -> i32 {
     }
 }
 
-/// Run one worker verb under `authority`. The qualification executable
-/// enters here with its harness's release root.
 pub fn run(args: Vec<OsString>, authority: &Authority<'_>) -> Result<i32> {
     run_with_base(args, authority, None)
 }

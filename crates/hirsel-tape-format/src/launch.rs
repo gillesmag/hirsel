@@ -1,11 +1,3 @@
-//! Launch snapshot shared by the recording runtime and operator release binding.
-//!
-//! A flags byte leads: describe 1, managed 2, wake 4, explicit `n_place` 8,
-//! witness 16 (only with wake), caller birth 32 (only managed) and cores 64. A managed
-//! launch then keeps its `Metadata::serving_fields` value, which alone carries
-//! its digest, target, `n_place`, idle and witness; any other launch keeps those
-//! itself. A caller birth's 41 bytes, the Wasm stack, a nonzero core count
-//! (varint), and the build follow.
 use crate::{Corrupt, Cursor, put_bytes, put_varint};
 use hirsel_core_ids::launch::{Metadata, exchange::valid_birth};
 
@@ -17,8 +9,6 @@ const WITNESS: u8 = 16;
 const BIRTH: u8 = 32;
 const CORES: u8 = 64;
 
-/// Appends the launch snapshot. A caller birth outside a managed launch, or
-/// one that is not a PlaceKey, has no snapshot.
 pub fn write_launch(
     out: &mut Vec<u8>,
     launch: &Metadata,
@@ -70,8 +60,6 @@ pub fn write_launch(
     Ok(())
 }
 
-/// The recorded launch metadata, whether the run was managed, and the
-/// recording build's digest.
 pub fn read_launch(arg: &[u8], revision: [u8; 32]) -> Result<(Metadata, bool, [u8; 32]), Corrupt> {
     let mut c = Cursor::new(arg);
     for _ in 0..c.varint()? {

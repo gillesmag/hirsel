@@ -1,12 +1,3 @@
-// The image unit. Law: a link reads the image objects it reaches as one unit,
-// `ld -r` of them in link order, so a primed store and a fresh one link the
-// same executable through the same unit (the reach laws, whose cores are
-// images). The unit is not the separate objects' link: `ld -r` renumbers local
-// and section symbols. What a program does and reports is the same. Oracle:
-// the same build with the image objects linked one by one.
-
-/// Three programs over std, each failing in or through std code or printing
-/// through it: (exit, stdout, stderr).
 const UNIT_PROGRAMS: [(&str, &str); 3] = [
     (
         "bounds",
@@ -22,8 +13,6 @@ const UNIT_PROGRAMS: [(&str, &str); 3] = [
     ),
 ];
 
-/// Build `source` as project `project` over std imaged into `cache`, with
-/// debug lines; the executable, its run, and the unit the link read.
 fn unit_build(
     dir: &Path,
     backend: Backend,
@@ -67,8 +56,6 @@ fn unit_build(
     )
 }
 
-/// The defined functions of an executable, by name and size: the symbols a
-/// failure report or a debugger reads.
 fn unit_functions(bytes: &[u8]) -> BTreeSet<(String, u64)> {
     use object::{Object as _, ObjectSymbol as _};
     let file = object::File::parse(bytes).unwrap();
@@ -78,11 +65,6 @@ fn unit_functions(bytes: &[u8]) -> BTreeSet<(String, u64)> {
         .collect()
 }
 
-/// Each program linked through the unit runs, prints and reports as linked
-/// from its separate objects, with the same functions and debug line rows.
-/// Mutant: a unit missing one of its objects, red (the link refuses it). A
-/// unit prelinked with `--discard-locals` or `--strip-all` stays green: the
-/// functions are global symbols, which a relocatable output keeps.
 fn image_unit_links_what_its_objects_link(backend: Backend) {
     let dir = tempfile::tempdir().unwrap();
     for (name, source) in UNIT_PROGRAMS {
@@ -161,10 +143,6 @@ fn image_unit_links_what_its_objects_link_llvm() {
     image_unit_links_what_its_objects_link(Backend::Llvm);
 }
 
-/// A unit whose bytes fail their check, or a valid unit's frame under another
-/// unit's key, is a miss: the link prelinks the unit again and links the
-/// executable it linked first. Mutant: a unit read without its check, red on
-/// the damaged unit.
 #[test]
 #[ignore = "explicit native integration target"]
 fn a_damaged_or_misplaced_image_unit_is_prelinked_again() {
@@ -185,8 +163,6 @@ fn a_damaged_or_misplaced_image_unit_is_prelinked_again() {
         hirsel_core_layout::ObjectFormat::MachO => true,
     };
     if direct_link {
-        // ld64 force-loads the image members individually. Damage and misplace the
-        // actual cached link inputs and verify the rebuilt image in both cases.
         let members = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let seen = members.clone();
         AFTER_CHECK.with(|hook| {
@@ -240,7 +216,6 @@ fn a_damaged_or_misplaced_image_unit_is_prelinked_again() {
         "two image object sets, two units"
     );
 
-    // One flipped byte inside the unit's text.
     let mut bytes = first_unit
         .store
         .get_blob(first_unit.unit)
@@ -264,10 +239,6 @@ fn a_damaged_or_misplaced_image_unit_is_prelinked_again() {
     assert_eq!(ran.status.code(), Some(101), "{ran:?}");
 }
 
-/// One build of the strings program through the C driver `TOOL_ENV_DRIVER`,
-/// in `TOOL_ENV_DIR`, under this process's environment: its executable to
-/// `<step>.exe`, and the unit the link read with whether it prelinked it to
-/// `<step>.unit` (empty when the link was reused).
 #[test]
 #[ignore = "explicit native integration target"]
 fn tool_environment_child() {
@@ -296,7 +267,6 @@ fn tool_environment_child() {
         )
         .unwrap();
     std::fs::copy(&built.executable, dir.join(format!("{step}.exe"))).unwrap();
-    // A reused executable reads no unit: an empty file.
     let read = UNIT.take().map_or_else(Vec::new, |unit| {
         let mut read = unit.store.get_blob(unit.unit).unwrap().unwrap().to_vec();
         read.push(u8::from(unit.prelinked));
@@ -305,26 +275,6 @@ fn tool_environment_child() {
     std::fs::write(dir.join(format!("{step}.unit")), read).unwrap();
 }
 
-/// Law: a child tool observes only its argv, the files it reads and the
-/// environment the compiler gives it, and that environment is in the key
-/// of the capture it makes. Oracle: a fresh store, image cache and recipe
-/// directory under the second request's environment.
-///
-/// The C driver is the review's wrapper (step-c-review-1029 recipe_env.py):
-/// it passes `--defsym=review_marker=${REVIEW_MARK:-1}` to the link, and
-/// names a link editor that logs its environment, as the driver does.
-/// 1. Primed under REVIEW_MARK=1, rebuilt under REVIEW_MARK=2: the
-///    executable equals a fresh build's under REVIEW_MARK=2 (finding 1 of
-///    the review: reuse gave 1 and fresh 2).
-/// 2. REVIEW_MARK is on no list: the rebuild runs no driver, and no tool
-///    ever sees a variable off its list.
-/// 3. The image unit (`ld -r`) prelinked fresh under REVIEW_MARK=2 equals
-///    the one primed under REVIEW_MARK=1.
-/// 4. A request that differs only in `PATH`, a listed variable, captures
-///    again, its driver sees that PATH, and it links a fresh build's
-///    executable.
-///
-/// Mutant: a child that inherits this process's environment, red at 1.
 #[test]
 #[ignore = "explicit native integration target"]
 fn a_child_tool_sees_only_its_listed_environment() {
@@ -396,7 +346,6 @@ fn a_child_tool_sees_only_its_listed_environment() {
         let prelinked = unit.pop() == Some(1);
         (read("exe"), unit, prelinked)
     };
-    // Each environment block a tool logged, as its variable names.
     let blocks = |log: &Path| -> Vec<BTreeSet<String>> {
         std::fs::read_to_string(log)
             .unwrap_or_default()

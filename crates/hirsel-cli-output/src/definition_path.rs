@@ -1,4 +1,3 @@
-//! Standalone definition path spelling shared by compiler requests and tape inspection.
 use hirsel_core_driver::diagnostics::spelling_distance;
 use hirsel_core_ids::DefPath;
 use std::io;

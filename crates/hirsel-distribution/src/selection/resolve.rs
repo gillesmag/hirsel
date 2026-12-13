@@ -16,8 +16,6 @@ pub enum Lookup<'a> {
     Pointer(&'a str),
 }
 
-/// Storage and transport supply uninterpreted bytes. None denotes a missing
-/// object. The resolver bounds the stream and invokes the release verifier.
 pub trait Catalog {
     fn open(&self, key: Lookup<'_>) -> Result<Option<Box<dyn Read + '_>>>;
 }
@@ -37,8 +35,6 @@ pub(crate) fn read(catalog: &dyn Catalog, key: Lookup<'_>) -> Result<Option<Vec<
     Ok(Some(bytes))
 }
 
-/// The manager stores these values in its private state. A replacement compares
-/// the old checkpoint under the writer lock and commits only on equality.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Checkpoint {
     pub sequence: u64,
@@ -83,7 +79,6 @@ pub struct Resolver<'a> {
     pub home: &'a Path,
     pub host: &'a str,
     pub launcher: &'a Path,
-    /// Set by the release that first ships inline pin support.
     pub first_inline_release: &'a Tag,
     pub cached: &'a dyn Catalog,
     pub remote: &'a dyn Catalog,
@@ -120,8 +115,6 @@ impl Resolver<'_> {
             })
     }
 
-    /// First installation and standalone upgrade use the same exact and pointer
-    /// resolution as the launcher. A failed stable read cannot select latest.
     pub fn bootstrap(
         &self,
         channel: &Channel,

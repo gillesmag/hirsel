@@ -1,11 +1,3 @@
-// The reach record (hirsel.core-reach.v7). Law: a build in a primed store is
-// the build of the same sources and options into an empty store: the same
-// executable bytes and exit status. On a no-change request it walks nothing
-// (no instance on the M2 path, no object checked, no link); on a one-body edit
-// only the edited instance takes the M2 path. Oracle for every case: a fresh
-// store's build, and the hand-derived exit and compiled count of each step.
-
-/// One build of a step: the product, the executable's bytes and its status.
 fn reach_build(
     product: &CheckProduct,
     options: &NativeOptions,
@@ -16,16 +8,11 @@ fn reach_build(
     let bytes = std::fs::read(&built.executable).unwrap();
     (built, bytes, status)
 }
-/// A step: the app source, its exit, and its work in the primed store:
-/// instances compiled and instances on the M2 path (`None`: not asserted).
 struct Step<'a> {
     app: &'a str,
     exit: i32,
     work: Option<(usize, u64)>,
 }
-/// Build each step in one store against `core`, each against an empty
-/// store, and each step again; the work counters of each repeat are a
-/// no-change request's.
 fn reach_steps(name: &str, backend: Backend, core: &Path, steps: &[Step]) {
     let dir = tempfile::tempdir().unwrap();
     let options = standalone_options(backend, dir.path());
@@ -48,7 +35,6 @@ fn reach_steps(name: &str, backend: Backend, core: &Path, steps: &[Step]) {
             bytes == fresh.1,
             "{name} step {n}: the primed store's executable is a fresh store's"
         );
-        // A record written from a prior one (patched) is the fresh record.
         assert!(
             same_records(backend, &options.cas, &fresh_store.join("cas")),
             "{name} step {n}: the primed store's reach record is a fresh store's"
@@ -73,7 +59,6 @@ fn reach_steps(name: &str, backend: Backend, core: &Path, steps: &[Step]) {
                 "{name} step {n}: a no-change request walks and checks nothing"
             );
         }
-        // The first build without a record, over the stored objects.
         let store = Store::cas(&options.cas).unwrap();
         for (key, _) in reach_records(&options.cas) {
             store.forget(crate::store::kind::RECORD, key);
@@ -106,12 +91,9 @@ macro_rules! step {
         }
     };
 }
-/// The edit kinds, each a sequence over one store (cases R1-R3, R7, R10,
-/// R11, R13-R15 and the shadowing name).
 fn reach_edit_kinds(backend: Backend) {
     let core = core_sources();
     const DEEP: &str = "fn c() -> u8 { 7u8 }\nfn b() -> u8 { c() }\nfn a() -> u8 { b() }\npub fn main() -> Result[(), Exit] { Error(Exit(status: a())) }\n";
-    // R1: a deep leaf edit compiles the leaf alone.
     reach_steps(
         "R1 deep leaf",
         backend,
@@ -121,7 +103,6 @@ fn reach_edit_kinds(backend: Backend) {
             step!(&DEEP.replace("{ 7u8 }", "{ 9u8 }"), 9, 1, 1),
         ],
     );
-    // R2: a call added, then removed; the removed callee leaves the link.
     const ONE: &str = "fn f() -> u8 { 3u8 }\nfn g() -> u8 { 4u8 }\npub fn main() -> Result[(), Exit] { Error(Exit(status: f())) }\n";
     reach_steps(
         "R2 calls",
@@ -133,7 +114,6 @@ fn reach_edit_kinds(backend: Backend) {
             step!(ONE, 3, 0, 1),
         ],
     );
-    // R3: an unused constant is checked (LANG-20), so it enters the record.
     const CONSTANT: &str = "pub fn main() -> Result[(), Exit] { Error(Exit(status: 5u8)) }\n";
     reach_steps(
         "R3 constant",
@@ -145,7 +125,6 @@ fn reach_edit_kinds(backend: Backend) {
             step!(CONSTANT, 5),
         ],
     );
-    // R7: a header-only change: an unreached function's signature.
     const HEADER: &str = "fn spare(x: u8) -> u8 { x }\npub fn main() -> Result[(), Exit] { Error(Exit(status: 6u8)) }\n";
     reach_steps(
         "R7 header",
@@ -164,10 +143,6 @@ fn reach_edit_kinds(backend: Backend) {
             ),
         ],
     );
-    // R10: two programs alternate in one store under one entry path. The
-    // record is the entry's, so each takes the other's: every row differs,
-    // each instance walks its record (DEEP: main, a, b, c; OTHER: main, k),
-    // and none compiles again.
     const OTHER: &str =
         "fn k() -> u8 { 2u8 }\npub fn main() -> Result[(), Exit] { Error(Exit(status: k())) }\n";
     reach_steps(
@@ -181,7 +156,6 @@ fn reach_edit_kinds(backend: Backend) {
             step!(OTHER, 2, 0, 2),
         ],
     );
-    // R11: glue (a generic instance) reached through a changed parent.
     const GLUE: &str = "fn id[T](take x: T) -> T { x }\nfn p() -> u8 { id(4u8) }\npub fn main() -> Result[(), Exit] { Error(Exit(status: p())) }\n";
     reach_steps(
         "R11 glue",
@@ -193,14 +167,12 @@ fn reach_edit_kinds(backend: Backend) {
             step!(&GLUE.replace("id(4u8)", "id(id(5u8))"), 5, 1, 1),
         ],
     );
-    // R13: SourceMap-only movement: trailing lines move no row, one relink.
     reach_steps(
         "R13 trailing lines",
         backend,
         &core,
         &[step!(DEEP, 7), step!(&format!("{DEEP}\n\n\n"), 7, 0, 0)],
     );
-    // R14: two calls swapped in the entry's body: the link order is fresh's.
     const ORDER: &str = "fn x() -> u8 { 1u8 }\nfn y() -> u8 { 2u8 }\npub fn main() -> Result[(), Exit] { Error(Exit(status: x() + y())) }\n";
     reach_steps(
         "R14 order",
@@ -211,9 +183,6 @@ fn reach_edit_kinds(backend: Backend) {
             step!(&ORDER.replace("x() + y()", "y() + x()"), 3, 1, 1),
         ],
     );
-    // R15: a literal edit in a body only constant initialisers reach, by a
-    // direct call (DIRECT), a two-level chain (CHAIN) and a constant derived
-    // from both (DERIVED): every reader takes the new values, then the old.
     const VALUES: &str = "fn leaf() -> u8 { 7u8 }\nfn mid() -> u8 { leaf() }\nconst DIRECT: u8 = leaf()\nconst CHAIN: u8 = mid()\nfn derive(n: u8) -> u8 { DIRECT + 2u8 * n }\nconst DERIVED: u8 = derive(CHAIN)\npub fn main() -> Result[(), Exit] { Error(Exit(status: DERIVED + DIRECT + CHAIN)) }\n";
     reach_steps(
         "R15 constant callee",
@@ -237,7 +206,6 @@ fn reach_edit_kinds_llvm() {
     reach_edit_kinds(Backend::Llvm);
 }
 
-/// A core whose prelude adds `exit_with`, returning `status + bump`.
 fn reach_core(dir: &Path, name: &str, bump: u8) -> PathBuf {
     let core = dir.join(name);
     copy_tree(&core_sources(), &core);
@@ -249,8 +217,6 @@ fn reach_core(dir: &Path, name: &str, bump: u8) -> PathBuf {
     .unwrap();
     core
 }
-/// Two cores: one app built against two core sources in one store,
-/// alternately; and a name the app declares that shadows the core's.
 #[test]
 #[ignore = "explicit native integration target"]
 fn reach_two_images_and_a_shadowing_name() {
@@ -275,8 +241,6 @@ fn reach_two_images_and_a_shadowing_name() {
         assert_eq!(status, Some(exit), "core {n}");
         assert!(bytes == fresh.1, "core {n}: a fresh store's executable");
         if n >= 1 {
-            // The cores differ in one body: its instance alone walks, a hit
-            // after the first time each core is built.
             let compiled = usize::from(n == 1);
             assert_eq!(
                 (built.compiled, built.reach.instance_path),
@@ -295,11 +259,6 @@ fn reach_two_images_and_a_shadowing_name() {
     );
 }
 
-/// The two cores under the release build, where a part's object is keyed by
-/// its post-O3 bitcode and parts live in the content store: a core body
-/// edit with the same signature must reach the executable (the exits are
-/// hand-derived: 7 + bump), and an unchanged rebuild whose unit record is
-/// gone generates no part and links the same bytes.
 #[test]
 #[ignore = "explicit native integration target"]
 fn reach_two_cores_release() {
@@ -309,7 +268,6 @@ fn reach_two_cores_release() {
         [("core-a", 0), ("core-b", 1)].map(|(name, bump)| reach_core(dir.path(), name, bump));
     let mut options = native_options(Backend::Llvm, dir.path());
     options.codegen = hirsel_core_ids::CodegenProfile::Speed;
-    // A link-slot hit skips release parts entirely. Exercise the unit store.
     options.keep_image = false;
     let store = Store::cas(&options.cas).unwrap();
     for (n, (core, exit)) in [(&a, 7), (&b, 8), (&a, 7), (&b, 8)].into_iter().enumerate() {
@@ -337,10 +295,6 @@ fn reach_two_cores_release() {
     }
 }
 
-/// A recursive shared type under the release build: its release function's
-/// descriptor constant points back at the function, so the function's part
-/// holds a constant that names the part's own definition (922-graph crashed
-/// writing that part). Exit hand-derived: 1 + 2 + 3 + 4 = 10.
 #[test]
 #[ignore = "explicit native integration target"]
 fn release_part_constant_names_its_own_function() {
@@ -355,13 +309,6 @@ fn release_part_constant_names_its_own_function() {
     assert_eq!(status, Some(10));
 }
 
-/// A compact blob's `W` (MEM-9) in a release build is the one its blob
-/// records. `E` (u16) is streamed alone, a blob of `W` 2, and as the elements
-/// of a sequence root, a blob of `W` 8, so each read of `E`'s fields takes its
-/// own blob's header word: reading `id` skips the span's `W`-wide count. Bug
-/// caught: taking one root's `W` for every blob of `E` reads the other blob at
-/// the wrong width. Exit hand-derived: alone, id 7, 3 elements, the third 9:
-/// 7309 (1); the sequence's second element, id 8: 8309 (2); 1 + 2 = 3.
 #[test]
 #[ignore = "explicit native integration target"]
 fn release_compact_width_is_each_blobs_own() {
@@ -376,17 +323,6 @@ fn release_compact_width_is_each_blobs_own() {
     assert_eq!(status, Some(3));
 }
 
-/// A release part is a function of its own key: its object is the same
-/// bytes whether it was generated alone or beside the program's other
-/// misses. The second build of `P` (same parts, a different `main`) reuses
-/// every part but `main`'s and generates `main` alone; a build of the same
-/// source into empty parts and store generates `main` beside every other
-/// part. Each object both parts caches hold under one name is the same
-/// bytes, with and without debug lines. Bug caught: code generation that
-/// uses another definition in the same module (interprocedural register
-/// allocation) or numbers shared constants per module makes `main`'s object
-/// depend on what else missed; core's `int.parse` part makes no call, and
-/// `main` holds `acc` across it, so knowing its registers changes `main`'s.
 #[test]
 #[ignore = "explicit native integration target"]
 fn release_part_alone_is_the_part_beside_other_misses() {
@@ -397,9 +333,6 @@ fn release_part_alone_is_the_part_beside_other_misses() {
         let mut options = native_options(Backend::Llvm, dir.path());
         options.codegen = hirsel_core_ids::CodegenProfile::Speed;
         options.debug_lines = debug_lines;
-        // Exits: a = 1 + .. + (LAST - 1), b = 1 + 2, then the suffixes of "{a} {b}" parsed as i64:
-        // "15 3", "5 3" and " 3" do not parse (1 each), "3" is 3; so 15 + 3 + 6 = 24, and
-        // 21 + 3 + 6 = 30.
         let (cold, _, status) = reach_build(
             &record_check(&first, &core_sources(), dir.path(), "store"),
             &options,
@@ -459,8 +392,6 @@ fn release_part_alone_is_the_part_beside_other_misses() {
 
 include!("release_partition_native.rs");
 
-/// The reach records a native store holds: records whose checked payload
-/// reads as one, with their keys.
 fn reach_records(root: &Path) -> Vec<(ContentHash, Vec<u8>)> {
     let store = Store::cas(root).unwrap();
     let mut records: Vec<_> = store
@@ -475,8 +406,6 @@ fn reach_records(root: &Path) -> Vec<(ContentHash, Vec<u8>)> {
     records.sort();
     records
 }
-/// A fresh Cranelift build publishes one reach record. The primed store can
-/// also hold records from earlier builds. LLVM uses no reach records.
 fn same_records(backend: Backend, primed: &Path, fresh: &Path) -> bool {
     let records = reach_records(fresh);
     match (backend, records.as_slice()) {
@@ -487,8 +416,6 @@ fn same_records(backend: Backend, primed: &Path, fresh: &Path) -> bool {
 }
 const REACH_APP: &str = "fn get(x: u8) -> u8 { x + 1u8 }\nfn base() -> u8 { 5u8 }\npub fn main() -> Result[(), Exit] { Error(Exit(status: get(base()))) }\n";
 
-/// R8: a damaged reach record is a miss: the build walks again, equals a
-/// fresh store's, and writes a record the next request uses.
 #[test]
 #[ignore = "explicit native integration target"]
 fn reach_damaged_record_walks_again() {
@@ -528,15 +455,6 @@ fn reach_damaged_record_walks_again() {
     }
 }
 
-/// R12 (replace): every stored object is replaced by another valid object,
-/// then one body is edited: each replaced object fails its check, is
-/// rebuilt, and the executable is a fresh store's. Of the n stored objects
-/// the n - 1 not of `base` are linked: the first link checks and refuses
-/// each, and one retry rebuilds them all, so the request compiles n (the
-/// edited `base` and each refused object once) and checks n objects (the
-/// n - 1, and `base`'s, which the retry reuses from its record). Bug caught (red at d0d1ee55): the link stopped at the first
-/// refusal and each retry rebuilt every instance refused so far, compiling
-/// 1 + 2 + ... and dropping the earlier attempts' counts.
 #[test]
 #[ignore = "explicit native integration target"]
 fn reach_replaced_objects_build_a_fresh_stores_executable() {
@@ -556,8 +474,6 @@ fn reach_replaced_objects_build_a_fresh_stores_executable() {
         .map(|&o| store.get_entry(blob, o).unwrap())
         .collect();
     for (i, &object) in objects.iter().enumerate() {
-        // Another object's bytes under a valid row: only the record's check
-        // refuses them.
         assert!(store.forge(blob, object, |b| *b = bytes[(i + 1) % bytes.len()].clone()));
     }
     let edited = REACH_APP.replace("{ 5u8 }", "{ 6u8 }");
@@ -587,11 +503,6 @@ fn reach_replaced_objects_build_a_fresh_stores_executable() {
     );
 }
 
-/// Review 1012: builds on parallel threads of one process, each executed at
-/// once, are launched on every engine and mode. A writable descriptor of one
-/// thread's executable copied into another thread's fork made the launch fail
-/// with ETXTBSY (45 of 128 on Cranelift before the fix). Oracle: PROG-3, exit
-/// 19 for `Error(Exit(status: 19))`.
 #[test]
 #[ignore = "explicit native integration target"]
 fn parallel_builds_launch_at_once() {
@@ -643,9 +554,6 @@ fn parallel_builds_launch_at_once() {
     }
 }
 
-/// Build `files` (name, source) as project `project` over std imaged into
-/// `dir/cache`, with debug lines, into `store` on `backend`: the executable's
-/// bytes and its run's exit and stderr.
 fn reach_files_build(
     dir: &Path,
     project: &str,
@@ -691,16 +599,6 @@ fn reach_files_build(
     )
 }
 
-/// A link's source places (each reached item's file and offset) are the
-/// current sources', whichever the record that a primed store holds says:
-/// the record's place of an item in an image file is borrowed, the rest found
-/// again. Each step is built in one primed store and in an empty one, with
-/// debug lines, over a program in three files whose failure report names its
-/// line: blank lines above a reached item (its row holds, its place moves), an
-/// edit in a file the link reaches nothing in, a file added ahead of the
-/// others, an item added above a reached one, and an item moved between
-/// files. Oracle: the empty store's executable. Mutant: every recorded place
-/// borrowed, red (the blank lines move the reported line).
 #[test]
 #[ignore = "explicit native integration target"]
 fn reach_source_places_are_the_current_sources() {
@@ -846,8 +744,6 @@ fn probe() -> u64 {
     );
 }
 
-/// Each object record in the content store at `root`, by its key, with its
-/// object's bytes.
 #[cfg(test)]
 fn cached_objects(root: &Path) -> std::collections::BTreeMap<ContentHash, Vec<u8>> {
     let store = crate::store::Store::cas(root).unwrap();

@@ -1,5 +1,3 @@
-//! Spelling and locating the paths `hirsel add` writes.
-
 use super::Failure;
 use hirsel_host_tools::fd_path;
 use hirsel_pkg::package_content::Id;
@@ -9,7 +7,6 @@ use hirsel_pkg::package_workspace::{Member, Workspace, archive_path, identity};
 use std::path::{Path, PathBuf};
 use std::{fs::File, io, os::fd::AsRawFd};
 
-/// `to` spelled relative to `from`; both are workspace-relative directories.
 pub(crate) fn relative_to(from: &Path, to: &Path) -> String {
     let common = from
         .components()
@@ -30,7 +27,6 @@ pub(crate) fn relative_to(from: &Path, to: &Path) -> String {
     }
 }
 
-/// The member a directory argument names, matched by directory identity as discovery does.
 pub(super) fn find_member<'a>(
     workspace: &'a Workspace,
     cwd: &Path,
@@ -80,7 +76,6 @@ pub(super) fn find_member<'a>(
     Err(refuse())
 }
 
-/// The lock's spelling of a source declared in the root manifest.
 pub(super) fn root_relative(source: &SourceLocation) -> Option<SourceLocation> {
     match source {
         SourceLocation::Archive(path) => {

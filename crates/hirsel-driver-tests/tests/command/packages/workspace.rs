@@ -1,9 +1,5 @@
-//! `hirsel build --workspace` (cli.md, Building a workspace): every member in
-//! one compiler session, each built as it builds alone.
 use crate::PackageLaw;
 
-/// Members of the workspace `ws` that each encode a different row through
-/// std, the package they share, and `bad`, whose main does not check.
 fn workspace_members(law: &PackageLaw, members: &[&str]) {
     let listed: Vec<String> = members.iter().map(|member| format!("{member:?}")).collect();
     law.write(
@@ -35,8 +31,6 @@ fn workspace_members(law: &PackageLaw, members: &[&str]) {
     PackageLaw::pass(law.run(&["lock", "ws"]));
 }
 
-/// `law.run(args)` under HIRSEL_JOBS=`jobs`, from empty compiler, code and
-/// content stores.
 fn cold(law: &PackageLaw, args: &[&str], jobs: &str) -> (Option<i32>, String, String) {
     for store in ["code-store", "cache"] {
         let _ = std::fs::remove_dir_all(law.path(store));
@@ -46,12 +40,6 @@ fn cold(law: &PackageLaw, args: &[&str], jobs: &str) -> (Option<i32>, String, St
     PackageLaw::output(command)
 }
 
-/// The bug class: a shared session leaks state between members, so a member
-/// builds differently in the workspace than alone (a derivation one member
-/// made, keyed short of what it read, handed to another; a member's previous
-/// result taken as another's). Oracle: each member built alone, serially,
-/// into empty stores. `--workspace` at four jobs builds each member's
-/// executable to the same bytes.
 #[test]
 fn workspace_members_build_the_bytes_each_builds_alone() {
     let law = PackageLaw::new();
@@ -71,10 +59,6 @@ fn workspace_members_build_the_bytes_each_builds_alone() {
             std::fs::read(law.path(&program)).unwrap() == together,
             "{member}: the workspace's executable is not the one it builds alone"
         );
-        // A development `build -o` runs without the store that built it: an ELF
-        // image whose detached DWARF is `.hirsel-debug/DIGEST.debug` beside it
-        // (docs/spec/profiling.md). Bug: one delivered as a slab script that
-        // names the store's host, with no debug file.
         match hirsel_core_driver::host::HOST_TARGET.os() {
             hirsel_core_layout::Os::Linux => {}
             hirsel_core_layout::Os::Macos | hirsel_core_layout::Os::Ios => continue,
@@ -94,11 +78,6 @@ fn workspace_members_build_the_bytes_each_builds_alone() {
     }
 }
 
-/// A member that fails check fails as it does alone, and the members after
-/// it still build. Bug: the first failure ends the session (the jobs pool
-/// stops at a failed task), or a member's output or exit lands on another.
-/// Oracle: each member's request alone; the workspace prints each one's
-/// output after its name, in member order, and exits with the failure's code.
 #[test]
 fn a_workspace_member_that_fails_check_fails_alone_and_the_rest_build() {
     let law = PackageLaw::new();

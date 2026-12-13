@@ -18,7 +18,6 @@ use std::sync::{Arc, OnceLock};
 
 type GitAuth = BTreeMap<GitRepository, GitCredential>;
 
-/// The package cache and the source acquisition state shared by one command.
 #[derive(Clone)]
 pub struct PackageSources {
     pub cache: PackageStore,
@@ -97,13 +96,10 @@ pub struct Frame<'a> {
     pub root: Root,
     pub carrier: &'a Id,
     pub origin: &'a Origin,
-    /// The nearest logged floor on the path from the carrier, if any.
     pub floor: Option<&'a Id>,
 }
 
 impl PackageSources {
-    /// Fetches `source`'s bundle for `id` pinned to `pin`, verifies it and admits every entry.
-    /// Each source contacted, nested ones a git snapshot declares included, joins `fetched`.
     pub(crate) fn fetch(
         &self,
         workspace: &Workspace,

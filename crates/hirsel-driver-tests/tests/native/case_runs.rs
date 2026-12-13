@@ -7,12 +7,6 @@ use hirsel_driver_fixtures::run_clean;
 use std::path::Path;
 use std::process::Command;
 
-/// Run a front case natively: `main` checks each `// expect: run f(args) = v` line of the
-/// case, so both engines meet the case's own hand-derived values; exit status i + 1 names
-/// the first line that differs.
-/// The case's run lines (and `// native: run` lines, for what the evaluator does not
-/// run) on a native engine: the returning ones in one program, and each
-/// failure in its own. Failures must exit 101 and print the expected cause and any `@line:column` site.
 pub(super) fn run_lines_native(backend: Backend, case: &str) {
     let mut main = String::from("pub fn main() -> Result[(), Exit] {\n");
     let runs = case.lines().filter_map(|l| {
@@ -21,7 +15,6 @@ pub(super) fn run_lines_native(backend: Backend, case: &str) {
     });
     for (i, line) in runs.enumerate() {
         let (call, want) = line.split_once(" = ").expect("a run line");
-        // The evaluator checks the trace and held bytes. The native entry compares the value.
         let want = want.split_once(" trace ").map_or(want, |(v, _)| v);
         let want = want.split_once(" used ").map_or(want, |(v, _)| v);
         if let Some(cause) = want.strip_prefix("fail ") {

@@ -1,9 +1,7 @@
-//! Violation and witness types for offline tape consistency verification (C1–C7).
 use std::fmt;
 
 use super::CausalEdge;
 
-/// Redacted C7 witness for a `Posted[T]` register history violation.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RegisterWitness {
     UnmatchedRead {
@@ -117,7 +115,6 @@ impl fmt::Display for RegisterWitness {
     }
 }
 
-/// One redacted consistency violation found by [`verify`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Violation {
     DamagedBlock {

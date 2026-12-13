@@ -32,9 +32,6 @@ pub fn toolchain_major(name: &str) -> Option<u32> {
         .map(|((_, major), _)| *major)
 }
 
-/// The bindings of a toolchain package: to another toolchain package, with no root, or to a
-/// published package at the root the toolchain pins. None for an identity the toolchain does
-/// not supply.
 pub fn toolchain_bindings(id: &Id) -> Option<BTreeMap<Id, Option<Root>>> {
     let (_, bound) = TOOLCHAIN
         .iter()
@@ -55,8 +52,6 @@ pub fn toolchain_bindings(id: &Id) -> Option<BTreeMap<Id, Option<Root>>> {
     )
 }
 
-/// The toolchain packages, other than std, that `bound` reaches through toolchain bindings,
-/// `bound` included. Stop at identities the workspace supplies from source.
 pub fn toolchain_closure<'a>(
     bound: impl IntoIterator<Item = &'a Id>,
     source_member: impl Fn(&Id) -> bool,
@@ -78,7 +73,6 @@ pub fn toolchain_closure<'a>(
     closure
 }
 
-/// The published packages the toolchain packages of `closure` pin, each at its pinned root.
 pub fn toolchain_pins(closure: &BTreeSet<Id>) -> BTreeSet<(Id, Root)> {
     closure
         .iter()
@@ -93,8 +87,6 @@ pub fn is_vendored(root: Root) -> bool {
         .any(|(pinned, _)| *pinned == root.0)
 }
 
-/// The `C` of `root` from the toolchain's vendored store, which the toolchain build checked
-/// against its name: a pinned package and everything it binds.
 pub fn vendored(root: Root) -> Option<Result<Library, String>> {
     let (_, encoded) = hirsel_bundled::PINNED
         .iter()
@@ -107,8 +99,6 @@ pub fn vendored(root: Root) -> Option<Result<Library, String>> {
     )
 }
 
-/// The root the toolchain's vendored store records for the git source whose spelling has
-/// `digest`: the root its verified fetch packed to when the store was vendored.
 pub fn vendored_record(digest: [u8; 32]) -> Option<Root> {
     hirsel_bundled::PINNED_RECORDS
         .iter()
@@ -116,10 +106,6 @@ pub fn vendored_record(digest: [u8; 32]) -> Option<Root> {
         .map(|(_, root)| Root(*root))
 }
 
-/// What the toolchain supplies to packages binding `bound` through toolchain bindings: the
-/// toolchain packages they reach, and the published packages those pin with everything the
-/// pinned ones bind, from the vendored store. A toolchain binding of a pinned package reaches
-/// further toolchain packages.
 pub fn toolchain_supply(
     mut bound: Vec<Id>,
 ) -> Result<(BTreeSet<Id>, BTreeMap<Root, Library>), String> {
@@ -215,17 +201,12 @@ impl fmt::Display for Root {
     }
 }
 
-/// Canonical package content, including the defining package's MEM-34 policy.
 pub const CONTENT_VERSION: u64 = 7;
 
-/// The first Hirsel that reads [`CONTENT_VERSION`]: `pack` refuses a member whose
-/// minimum is below it (MIN-6), so an older Hirsel meeting this encoding always
-/// reports the unsatisfied minimum rather than an unknown version.
 pub const fn encoding_first_reader() -> Core {
     Core::new(0, 6, 0)
 }
 
-/// Refuse a package declaration that promises compatibility with an earlier reader.
 pub fn check_encoding_minimum(declared: Core, manifest: &std::path::Path) -> Result<(), String> {
     let first = encoding_first_reader();
     if declared != Core::LOCAL && declared < first {
@@ -237,14 +218,10 @@ pub fn check_encoding_minimum(declared: Core, manifest: &std::path::Path) -> Res
     Ok(())
 }
 
-/// How a binding of `C` binds its dependency (packages section 1, item 4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Binding {
-    /// Tag 0: the toolchain supplies the package.
     Toolchain,
-    /// Tag 1: exactly this root.
     Exact(Root),
-    /// Tag 2: this tested root, or a root of the identity at least `MAJOR.minor.patch`.
     Floor {
         tested: Root,
         minor: u32,
@@ -253,7 +230,6 @@ pub enum Binding {
 }
 
 impl Binding {
-    /// The root the binding was checked against; none for a toolchain package.
     pub fn root(&self) -> Option<Root> {
         match *self {
             Self::Toolchain => None,
@@ -281,10 +257,7 @@ pub struct Content {
     pub comptime: hirsel_core_ids::ComptimeEnvelope,
     pub id: Id,
     pub version: Version,
-    /// The package's minimum Hirsel (MIN-1); `0.0.0` for a toolchain package, which
-    /// declares none.
     pub min_hirsel: Core,
-    /// Each binding by its alias.
     pub bindings: BTreeMap<String, (Id, Binding)>,
     pub assets: BTreeMap<String, Bytes>,
     pub files: BTreeMap<String, Source>,
@@ -294,8 +267,6 @@ pub struct Content {
 pub struct ContentInventory<'a>(&'a Content);
 
 impl Content {
-    /// The identities the bindings bind, each with the root it was checked against. Two
-    /// aliases of one identity are one edge.
     pub fn edges(&self) -> BTreeMap<Id, Option<Root>> {
         self.bindings
             .values()
@@ -312,27 +283,17 @@ impl Content {
         Ok(ContentInventory(self))
     }
 
-    /// Decodes `C` as the running toolchain reads it, admitting a toolchain package's own
-    /// bare name when `toolchain` is set: the toolchain's installed archives and
-    /// `hirsel pack` of a toolchain package's manifest, which section 2 lets carry a
-    /// bare name.
     pub fn decode_as(bytes: &Bytes, toolchain: bool) -> Result<Self, String> {
         let running = crate::installed::running_version().map_err(|error| error.to_string())?;
         Self::decode_for(bytes, toolchain, running)
     }
 
-    /// The minimum `bytes` declares when `running` does not satisfy it: the refusal that
-    /// `decode_for` makes first (MIN-3), as a value for a caller that reports it apart.
     pub fn unsatisfied_minimum(bytes: &Bytes, running: &HirselVersion) -> Option<Core> {
         let mut input = Reader::new(bytes, CONTENT_LIMIT).ok()?;
         let (_, minimum) = leading_items(&mut input).ok()?;
         (!running.satisfies(minimum)).then_some(minimum)
     }
 
-    /// The encoding version `bytes` declares when `decode_for` refuses it as an unknown
-    /// encoding (below `CONTENT_VERSION`, or above `CONTENT_VERSION` with a satisfied
-    /// minimum per MIN-3), as a value for callers that distinguish an unsupported
-    /// encoding from generic store damage.
     pub fn unsupported_encoding(bytes: &Bytes, running: &HirselVersion) -> Option<u64> {
         let mut input = Reader::new(bytes, CONTENT_LIMIT).ok()?;
         let version = input.number(u64::MAX).ok()?;
@@ -352,8 +313,6 @@ impl Content {
         None
     }
 
-    /// The identity prefix of a known encoding, useful to name the subject of a
-    /// minimum refusal without interpreting any of its bindings or source bytes.
     pub fn minimum_subject(bytes: &Bytes) -> Option<(Id, Version)> {
         let mut input = Reader::new(bytes, CONTENT_LIMIT).ok()?;
         let (encoding, _) = leading_items(&mut input).ok()?;
@@ -384,10 +343,6 @@ impl Content {
         ))
     }
 
-    /// `decode_as` as the toolchain `running` reads it. Items 1 and 2 come first, and
-    /// decide in order (MIN-3): an encoding version below 7 is unknown; a minimum
-    /// `running` does not satisfy is refused whatever follows it; a later encoding
-    /// is unknown.
     pub fn decode_for(
         bytes: &Bytes,
         toolchain: bool,
@@ -408,8 +363,6 @@ impl Content {
         if bare && !(toolchain && toolchain_major(&name).is_some()) {
             return Err(format!("bad package name {name:?}"));
         }
-        // A toolchain package declares no minimum and carries 0.0.0; every other
-        // package's is at least the base (MIN-1).
         if bare != (min_hirsel == Core::LOCAL) || !bare && min_hirsel < Core::minimum_base() {
             return Err(format!("bad minimum {min_hirsel}"));
         }
@@ -813,7 +766,6 @@ impl Writer {
 
 use crate::publication_closure::read_number;
 
-/// Items 1 and 2 of `C`: an encoding version at least `CONTENT_VERSION` and the minimum Hirsel.
 fn leading_items(input: &mut Reader<'_>) -> Result<(u64, Core), String> {
     let version = input.number(u64::MAX)?;
     if version < CONTENT_VERSION {
@@ -902,11 +854,9 @@ pub struct Library {
 pub struct PackageArchive {
     pub head: Root,
     pub entries: BTreeMap<Root, Library>,
-    /// The head's authenticated publisher documents (G-51), outside every root.
     pub docs: Option<crate::package_docs::PackageDocs>,
 }
 
-/// Derive the exact closure from the tested bindings, with no cache lookup.
 pub fn check_library_closure(head: Root, entries: &BTreeMap<Root, Library>) -> Result<(), String> {
     use crate::publication_closure::ExactClosure;
 

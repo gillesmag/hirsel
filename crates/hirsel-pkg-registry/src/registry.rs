@@ -1,4 +1,3 @@
-//! Registry access sharing routes and accepted status heads for one command.
 use crate::origin::Origin;
 use crate::package_content::Library;
 use crate::package_sources::Frame;
@@ -86,8 +85,6 @@ impl<'a> Registry<'a> {
         )
     }
 
-    /// This store and its clones belong to one resolver request. Frame workers
-    /// share one accepted status head per serving route, including exact children.
     pub fn status_for(
         &self,
         client: &crate::registry_fetch::Client<'_>,

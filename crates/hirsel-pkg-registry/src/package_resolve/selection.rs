@@ -120,8 +120,6 @@ pub fn select(
                     continue;
                 }
             }
-            // An incoming edge of a newly selected release can name a tested
-            // root hidden by another selection. Fetch it before comparing candidates.
             for root in &roots {
                 if !libraries.contains_key(root) {
                     let mut tested = selections.clone();
@@ -363,7 +361,6 @@ fn search_step(
         versions_ok.insert(id.clone(), ok);
     }
 
-    // Adding selections can only shrink the reached graph and each identity's recorded roots.
     for (id, root) in chosen.iter() {
         let Some(roots) = roots_of.get(id) else {
             return None;
@@ -405,8 +402,6 @@ fn search_step(
         return Some(selections);
     }
 
-    // For each unsatisfied identity, collect the open diamonds that can change its state:
-    // itself (if it is an open diamond) plus any open diamond on a binder's path.
     let mut best_pivot: Option<Vec<(Id, Vec<Root>)>> = None;
     let mut best_cost = usize::MAX;
     for id in &unsatisfied {
@@ -498,8 +493,6 @@ fn search_step(
     None
 }
 
-/// Logged floor edges reachable from registry carriers. An exact child can
-/// carry further logged floors without itself having a release row.
 fn logged_floors(
     graph: &Graph<'_>,
     libs: &Libraries,

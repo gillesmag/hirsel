@@ -1,4 +1,3 @@
-//! Source runtime laws consume one sealed product per definition.
 use crate::cases::inputs_with_core;
 use hirsel_core_eval as eval;
 use hirsel_core_front::*;
@@ -8,8 +7,6 @@ fn canonical(source: &str) -> (NameIndex, Vec<ModuleInput>) {
     inputs_with_core(source, &crate::repo().join("core/core"))
 }
 
-// FAIL-16 reserves a cause cell before running the allocation. Add its MEM-24
-// charge to the test limit so the allocation itself still sees the stated room.
 const ISOLATE_CELL_BYTES: u64 = 32;
 
 fn capacity_refusal(body: &str, requested: u64, available: u64) -> String {
@@ -36,24 +33,18 @@ fn capacity_refusal(body: &str, requested: u64, available: u64) -> String {
 fn channel_rows_preserve_values_charges_and_closed_errors() {
     let prefix = "fn close(take rx: Receiver[u64]) {}\nfn close_tx(take tx: Sender[u64]) {}\n";
     let cases = [
-        // Two FIFO values, a cloned sender, then a closed/empty receiver.
         (
             "fn f() -> u64 waits { let (tx,rx): (Sender[u64], Receiver[u64]) = channel.new(2); let tx2 = channel.sender(tx); result.unwrap(channel.send(tx,7u64)); result.unwrap(channel.send(tx2,11u64)); let a = result.unwrap(channel.receive(rx)); let b = result.unwrap(channel.receive(rx)); close_tx(take tx); close_tx(take tx2); match channel.receive(rx) { Ok(_) => 0u64, Error(Closed(())) => a*100u64+b } }".to_owned(),
             1000,
             eval::Outcome::Returned(vec![711]),
             0,
         ),
-        // A full queue returns its value; a closed queue returns its value with
-        // the distinct Closed tag, and cleaning the queue drops the first item.
         (
             "fn f() -> u64 { let (tx,rx): (Sender[u64], Receiver[u64]) = channel.new(1); result.unwrap(channel.try_send(tx,7u64)); let a = match channel.try_send(tx,11u64) { Ok(()) => 0u64, Error(Full(x)) => x, Error(Closed(_)) => 1u64 }; close(take rx); let b = match channel.try_send(tx,13u64) { Ok(()) => 0u64, Error(Full(_)) => 1u64, Error(Closed(x)) => x }; a*100u64+b }".to_owned(),
             1000,
             eval::Outcome::Returned(vec![1113]),
             0,
         ),
-        // A queued item holds the channel's own last Sender. Cleaning it at the
-        // receiver's drop ends the channel exactly once, after the queue is
-        // clean (CONC-9): no reentrant second refund, nothing left held.
         (
             "type Note: send { back: Sender[Note] }\nfn close_note(take rx: Receiver[Note]) {}\nfn close_back(take tx: Sender[Note]) {}\nfn f() -> u64 { let (tx,rx): (Sender[Note], Receiver[Note]) = channel.new(1); let back = channel.sender(tx); result.unwrap(channel.try_send(tx, Note(back: take back))); close_back(take tx); close_note(take rx); 1u64 }".to_owned(),
             1000,
@@ -66,7 +57,6 @@ fn channel_rows_preserve_values_charges_and_closed_errors() {
             eval::Outcome::Returned(vec![17]),
             0,
         ),
-        // 64 + 2*8 = 80. Refusal admits nothing and reports the original room.
         (
             capacity_refusal("let _: (Sender[u64], Receiver[u64]) = channel.new(2)", 80, 79),
             79 + ISOLATE_CELL_BYTES,
@@ -95,7 +85,6 @@ fn channel_rows_preserve_values_charges_and_closed_errors() {
             eval::Outcome::Returned(vec![42]),
             0,
         ),
-        // After an earlier gap the runtime adapter must not emit or panic.
         (
             "fn f[T:send]() { let unsupported = int; let c: (Sender[T],Receiver[T]) = channel.new(1); let _ = take c; task.check_cancel() }".to_owned(),
             1000,
@@ -136,7 +125,6 @@ fn spawn_adapts_scalar_place_and_unit_results_and_returns_refused_input() {
             1000,
             eval::Outcome::Returned(vec![42]),
         ),
-        // 256 record + 32 primary cell + 8 result + 64 reservation = 360.
         (
             "fn child(take x: u64) -> u64 { x }\nfn f(tasks: Tasks) -> u64 { let c = task.try_spawn(tasks, bytes 64, 41u64, child); match take c { Ok(_) => 0u64, Error((e,x)) => e.requested+e.available+x } }",
             359,
@@ -170,11 +158,6 @@ fn spawn_adapts_scalar_place_and_unit_results_and_returns_refused_input() {
     }
 }
 
-/// MEM-20: the child's unused 64-byte reservation reaches the parent as a
-/// pending refund while the parent's 64th poll gives the child the turn. The
-/// parent's next own event folds it. An Arc share is that event, so both room
-/// reads after it agree; without it, the first refused admission is the folding
-/// event, so only the second read sees the 64 bytes.
 pub(crate) fn arc_share_refund_fold_source(share: bool) -> String {
     let polls = "task.check_cancel(); ".repeat(64);
     let share = if share {
@@ -231,7 +214,6 @@ fn counted_and_box_kernels_preserve_payloads_handback_and_exact_refunds() {
             eval::Outcome::Returned(vec![1]),
             ISOLATE_CELL_BYTES,
         ),
-        // Resource R has a 16-byte block, but its holder in a channel is 8.
         (
             format!(
                 "resource type R:send {{ a:u64,b:u64 }}\n{}",
@@ -241,8 +223,6 @@ fn counted_and_box_kernels_preserve_payloads_handback_and_exact_refunds() {
             eval::Outcome::Returned(vec![1]),
             ISOLATE_CELL_BYTES,
         ),
-        // R's own block + cell costs 48. Box[R] admits a further eight, so
-        // seven remaining bytes refuse, and failure cleanup drops the resource.
         (
             format!(
                 "resource type R:send {{ a:u64,b:u64 }}\n{}",
@@ -259,8 +239,6 @@ fn counted_and_box_kernels_preserve_payloads_handback_and_exact_refunds() {
     ];
     for (module, ty) in [("rc", "Rc"), ("arc", "Arc")] {
         cases.push((format!("fn end(take h:{ty}[u64]) {{}}\nfn f() -> u64 {{ let h = {module}.new(7u64); let other = {module}.share(h); let last = match {module}.try_unwrap(take h) {{ Ok(_) => return 0u64, Error(take back) => back }}; end(take other); result.unwrap({module}.try_unwrap(take last)) }}"),16,eval::Outcome::Returned(vec![7]), 0));
-        // The live eight-byte box leaves 23 bytes for a 24-byte counted node.
-        // Refusal must drop the boxed payload as part of the surrounding value.
         let refusal = capacity_refusal(
             &format!(
                 "let b = box.new(41u64); let data = Data(a:7u8,b:take b); let _ = {module}.new(take data)"
@@ -371,9 +349,6 @@ fn host_rows_preserve_handles_result_tags_and_mutated_carriers() {
     );
 }
 
-/// `host.udp_bind_group` fills a `List[UdpSocket]`, a carrier of socket handles, so its
-/// descriptor must admit one (it named a carrier of plain elements and refused every call).
-/// `UdpOptions` (now holding `Option[Stamps]`) lowers cleanly through the packed options ABI.
 #[test]
 fn udp_bind_group_lowers_its_socket_list_and_constant_options_well_formed() {
     let source = r#"fn opts() -> UdpOptions noalloc {
@@ -393,9 +368,6 @@ fn f(n: Net) -> u64 waits {
     hirsel_core_ir::wf::module(&module).unwrap();
 }
 
-/// `exec.narrow`'s rule argument is a byte carrier for every case but `Form`, whose
-/// argument is a `List[ArgToken]`; its descriptor named a byte carrier alone and
-/// refused every `Form` call as through another signature.
 #[test]
 fn exec_narrow_lowers_a_form_token_list_well_formed() {
     let source = r#"fn f(e: Exec) -> bool {
@@ -453,7 +425,6 @@ fn f()->u64 {
     let (module, functions) =
         crate::SourceProgram::from_inputs(&index, &modules, |d| d.package_is("app", "1"));
 
-    // Resource block: 32+16=48. Box owns only its eight-byte holder.
     let run = eval::run(&module, functions["f"], &[], 56);
     assert_eq!(run.outcome, eval::Outcome::Returned(vec![18]));
     assert_eq!(run.used, 0);
@@ -471,7 +442,6 @@ fn f() -> u64 {
 }"#;
     let (module, functions) = crate::SourceProgram::lower(source, None);
 
-    // Two u64 fields cost 16 bytes. The descriptor word is uncharged.
     let run = eval::run(&module, functions["f"], &[], 32);
     assert_eq!(run.outcome, eval::Outcome::Returned(vec![18]));
     assert_eq!(run.peak_reserved, 16);
@@ -561,9 +531,6 @@ fn host_rename_dir_invariants_in_evaluator() {
     assert_eq!(run.used, 0);
 }
 
-/// A child's effects before its first wait are visible to the parent after the
-/// parent's own wait (CONC-10, CONC-13; both native engines agree). The
-/// sleep-deferral device broke both: the first read 1, the second faulted.
 #[test]
 fn child_effects_before_its_sleep_reach_the_parent() {
     let cases = [
@@ -631,7 +598,6 @@ fn runtime_task_rows_run_on_the_evaluator() {
                 .join(format!("../../core/front/runtime/{name}.hirsel")),
         )
         .unwrap();
-        // `main` returns its Result through a place; the entry returns a word.
         let source = source
             + "\nfn ok(tasks: Tasks, clock: Clock, out: Stdout) -> u64 waits { match main(tasks, clock, out) { Ok(()) => 1u64, Error(_) => 0u64 } }\n";
         let run = run_tasks(&source, "ok");
@@ -640,8 +606,6 @@ fn runtime_task_rows_run_on_the_evaluator() {
     }
 }
 
-/// Check and lower an app source and run `entry(tasks, clock, out)` on the
-/// evaluator.
 fn run_tasks(source: &str, entry: &str) -> eval::Report {
     let (index, modules) = canonical(source);
     let _p = Program::declare(&index, &modules);

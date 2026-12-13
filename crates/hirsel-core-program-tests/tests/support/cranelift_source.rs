@@ -47,8 +47,6 @@ fn check_run_cases(paths: Vec<PathBuf>) {
             let (module, functions) =
                 hirsel_core_program_tests::SourceProgram::lower(&source, None);
             let mut runs = Vec::new();
-            // A run marked `evaluator-only:..cranelift..` (SITES.md, NOT-BUILT) must
-            // still disagree here, so the marker cannot outlive the missing emission.
             let mut pending = Vec::new();
             for line in source
                 .lines()
@@ -106,8 +104,6 @@ fn check_run_cases(paths: Vec<PathBuf>) {
                 .map(String::as_str)
                 .or_else(|| error.downcast_ref::<&str>().copied())
                 .unwrap_or("non-string panic");
-            // Assembly/link failures prevent every row of this fixture from
-            // running; name all of them instead of silently dropping the file.
             let rows = source
                 .lines()
                 .filter_map(|l| l.strip_prefix("// expect: run "))
@@ -357,7 +353,6 @@ fn run_float_simd(
     .unwrap();
     let mut command = match NATIVE.arch() {
         hirsel_core_layout::Arch::X86_64 => {
-            // The pinned clang and lld, linking against the floor sysroot.
             let llvm = input_path("LLVM_SYS_231_PREFIX");
             let mut compiler = Command::new(llvm.join("bin/clang"));
             compiler

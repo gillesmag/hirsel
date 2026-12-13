@@ -1,5 +1,3 @@
-//! G-51 laws for the authenticated docs entry, at the `pack` and archive-reader boundaries.
-
 use crate::package_content::PackageArchive;
 use crate::package_content::Root;
 use crate::package_resolve::Resolution;
@@ -12,7 +10,6 @@ use std::fs;
 
 const MANIFEST: &str = r#"pkg_v1.Package(name: "fixture.test/demo", version: "1.0.0", min_hirsel: "0.5.0", charge: ChargeV1, sources: [("demo.hirsel", "demo")], dependencies: [])"#;
 
-/// A one-package workspace with `docs` written beside it, packed by `make_archive`.
 fn pack(docs: &[(&str, &[u8])]) -> Result<(Bytes, PackageArchive), String> {
     let dir = tempfile::tempdir().unwrap();
     fs::write(
@@ -39,8 +36,6 @@ fn root(byte: u8) -> Root {
     Root([byte; 32])
 }
 
-/// (a) README.md and USAGE.md edits change only the docs entry: the code root, every
-/// canonical library byte and the embedded source identity stay fixed.
 #[test]
 fn g51_docs_edits_preserve_code_and_build_identity() {
     let (bare_bytes, bare) = pack(&[]).unwrap();
@@ -76,7 +71,6 @@ fn g51_docs_edits_preserve_code_and_build_identity() {
     assert_eq!(digests.len(), 4, "every edition has its own docs digest");
 }
 
-/// (b) The reader exposes documents only under the exact digest and the bound root.
 #[test]
 fn g51_docs_digest_must_match_exactly() {
     let docs = PackageDocs::new(root(7), Some(b"# R\n".to_vec()), Some(b"u\n".to_vec()))
@@ -94,7 +88,6 @@ fn g51_docs_digest_must_match_exactly() {
             found: root(7),
         })
     );
-    // Every single-bit flip of the payload, the bound root included, refuses on digest.
     for at in 0..docs.payload().len() {
         for bit in 0..8 {
             let mut tampered = docs.payload().to_vec();
@@ -109,7 +102,6 @@ fn g51_docs_digest_must_match_exactly() {
             );
         }
     }
-    // Truncation and extension refuse on digest too.
     let payload = docs.payload();
     for tampered in [
         &payload[..payload.len() - 1],
@@ -122,8 +114,6 @@ fn g51_docs_digest_must_match_exactly() {
     }
 }
 
-/// (b) In an archive the docs key is the digest: a tampered payload, a payload for another
-/// root re-keyed under its own digest, and a second docs entry all refuse the archive.
 #[test]
 fn g51_archive_refuses_tampered_docs_entries() {
     let (bytes, archive) = pack(&[("README.md", b"# Demo\n")]).unwrap();
@@ -173,7 +163,6 @@ fn g51_archive_refuses_tampered_docs_entries() {
         )
     );
 
-    // Two docs entries: the count grows by one and a second, higher-keyed entry follows.
     let other = PackageDocs::new(archive.head, None, Some(b"u\n".to_vec()))
         .unwrap()
         .unwrap();
@@ -196,11 +185,8 @@ fn g51_archive_refuses_tampered_docs_entries() {
     assert_eq!(read(&doubled).err().unwrap(), "more than one docs entry");
 }
 
-/// (c) The 64 KiB cap covers the whole payload: the largest README fits exactly, one more
-/// byte refuses at capture, construction, decoding, verification and in an archive.
 #[test]
 fn g51_docs_cap_and_utf8_refusals() {
-    // 32-byte root, two tags and a three-byte LEB128 length.
     let largest = DOCS_LIMIT - 32 - 2 - 3;
     let fits = PackageDocs::new(root(1), Some(vec![b'a'; largest]), None)
         .unwrap()
@@ -237,7 +223,6 @@ fn g51_docs_cap_and_utf8_refusals() {
         error.ends_with(": docs entry exceeds 65536 bytes (README.md and USAGE.md together)"),
         "{error}"
     );
-    // An archive's oversized docs entry refuses on its declared length, before allocation.
     let (bytes, archive) = pack(&[("README.md", b"# Demo\n")]).unwrap();
     let docs = archive.docs.unwrap();
     let payload_len = docs.payload().len();
@@ -258,8 +243,6 @@ fn g51_docs_cap_and_utf8_refusals() {
         "docs entry: docs entry exceeds 65536 bytes (README.md and USAGE.md together)"
     );
 
-    // Non-UTF-8 refuses with the document and the first invalid offset: a bare
-    // continuation byte, an overlong encoding, a surrogate, a truncated sequence.
     for (bytes, offset) in [
         (&b"\x80"[..], 0),
         (&b"ok\xc0\xaf"[..], 2),
@@ -276,7 +259,6 @@ fn g51_docs_cap_and_utf8_refusals() {
                 PackageDocs::new(root(1), readme.clone(), usage.clone()),
                 Err(refusal.clone())
             );
-            // A hand-built payload with the same bytes refuses on decode as well.
             let mut payload = root(1).0.to_vec();
             for text in [readme, usage] {
                 let text = text.unwrap();
@@ -301,8 +283,6 @@ fn g51_docs_cap_and_utf8_refusals() {
     }
 }
 
-/// Non-canonical payloads refuse: a padded length, an unknown tag, trailing bytes and a
-/// truncated document.
 #[test]
 fn g51_docs_payload_is_canonical() {
     let mut padded = root(1).0.to_vec();
@@ -332,8 +312,6 @@ fn g51_docs_payload_is_canonical() {
     }
 }
 
-/// (d) Absent documents: a package without either file packs no docs entry, an entry with
-/// one document answers the other as missing, and an entry with neither refuses.
 #[test]
 fn g51_missing_docs_are_an_explicit_answer() {
     let (bytes, archive) = pack(&[]).unwrap();
@@ -356,7 +334,6 @@ fn g51_missing_docs_are_an_explicit_answer() {
         Err(DocsRefusal::Empty)
     );
 
-    // Only the two named files enter; a directory named README.md is refused, not skipped.
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("AGENTS.md"), "ignore me").unwrap();
     assert_eq!(PackageDocs::capture(dir.path(), root(1)), Ok(None));

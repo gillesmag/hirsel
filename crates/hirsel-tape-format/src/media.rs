@@ -1,4 +1,3 @@
-//! Media capture operands in the canonical argument encoding.
 use crate::{Args, Corrupt};
 
 pub const KEY_UPDATE: u8 = 12;
@@ -51,8 +50,6 @@ pub(super) fn validate_args(args: &Args) -> Result<(), Corrupt> {
     let Args::Literal(bytes) = args.operands() else {
         return Ok(());
     };
-    // These operations have an origin operand and fit within ARGS_LITERAL.
-    // Spare is zero, and each field length precedes the concatenated operands.
     let (len, operands) = match bytes.as_slice() {
         [KEY_UPDATE, 0, len, 1, operands @ ..] => {
             let (_, origin) = operands.split_last().ok_or(Corrupt)?;

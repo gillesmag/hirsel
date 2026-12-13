@@ -13,9 +13,6 @@ use std::{
 const TARGET: &str = "x86_64-unknown-linux-gnu";
 const ARTIFACT: &[u8] = b"synthetic compressed bytes";
 
-// Throwaway PKI fixtures shared with `crates/hirsel-cli/tests/native_roots/` and
-// `crates/hirsel-http`: `ca.pem` signs `good.pem`, `expired.pem` and `wrong_name.pem`;
-// `untrusted.pem` is signed by a stranger CA for the same `DNS:localhost` name.
 const TRUSTED_CA: &[u8] = include_bytes!("../../hirsel-cli/tests/native_roots/ca.pem");
 const TRUSTED_CERT: &[u8] = include_bytes!("../../hirsel-cli/tests/native_roots/good.pem");
 const TRUSTED_KEY: &[u8] = include_bytes!("../../hirsel-cli/tests/native_roots/leaf.key");
@@ -179,8 +176,6 @@ fn handle_connection<S: Read + Write>(label: &'static str, stream: S, state: &Se
     };
     let mut stream = reader.into_inner();
 
-    // Any server that is supposed to be refused (stranger CA, expired, wrong name, plain HTTP)
-    // serves the exact valid artifact bytes, so only the transport policy can make the case fail.
     if label != "trusted" {
         send_bytes(&mut stream, "200 OK", "application/octet-stream", ARTIFACT);
         return;
@@ -304,8 +299,6 @@ fn send_bytes<S: Write>(stream: &mut S, status: &str, kind: &str, body: &[u8]) {
     let _ = stream.flush();
 }
 
-/// Mirror `launcher/generations.rs`: stream into an anonymous tempfile and only
-/// materialize `archive` in `dir` after `download_to` succeeds.
 fn download_staged(
     source: &ReleaseSource,
     plan: &Plan,
@@ -433,7 +426,6 @@ fn release_transport() {
             .new_agent(),
     );
 
-    // 1. Chunked transfer + compressed size limit over real loopback TLS.
     state.set_scenario(Scenario::Chunked);
     let out = tempfile::tempdir().unwrap();
     let bytes = download_staged(&trusted, &plan, ArchiveLimits::default(), out.path()).unwrap();
@@ -451,7 +443,6 @@ fn release_transport() {
     );
     assert!(fs::read_dir(out.path()).unwrap().next().is_none());
 
-    // 2. GitHub-shaped single 302 redirect (and bearer header stripped across redirect).
     state.set_scenario(Scenario::Ok);
     let out = tempfile::tempdir().unwrap();
     let bytes = download_staged(&trusted, &plan, ArchiveLimits::default(), out.path()).unwrap();
@@ -481,7 +472,6 @@ fn release_transport() {
     );
     assert_eq!(seen[1].authorization, None);
 
-    // 3. Five-hop redirect chain (max_redirects(5) exact boundary).
     state.set_scenario(Scenario::MaxRedirects);
     let out = tempfile::tempdir().unwrap();
     let bytes = download_staged(&trusted, &plan, ArchiveLimits::default(), out.path()).unwrap();
@@ -501,9 +491,6 @@ fn release_transport() {
         ]
     );
 
-    // 4. Untrusted CA, expired cert, and wrong-hostname cert: each serves valid bytes,
-    // so only certificate verification refuses them. Zero requests reach the server and
-    // zero bytes are written.
     for (label, port) in [
         ("stranger", stranger_port),
         ("expired", expired_port),
@@ -534,7 +521,6 @@ fn release_transport() {
         );
     }
 
-    // 5. Sixth redirect: refused after 6 requests, never reaches /hop/1, zero bytes written.
     state.set_scenario(Scenario::TooManyRedirects);
     let mut partial = Vec::new();
     let failure = trusted
@@ -562,8 +548,6 @@ fn release_transport() {
         ]
     );
 
-    // 6. http: downgrade redirect: plain listener serves valid bytes, so only https_only
-    // refuses it. Zero requests reach plain, zero bytes written.
     state.set_scenario(Scenario::Downgrade);
     let mut partial = Vec::new();
     let failure = trusted
@@ -584,8 +568,6 @@ fn release_transport() {
         vec![("trusted", asset_path.as_str())]
     );
 
-    // 7. 404 HTML page: typed ReleaseMissing (never IntegrityFailure / checksum mismatch),
-    // zero bytes written.
     state.set_scenario(Scenario::Http404);
     let mut partial = Vec::new();
     let failure = trusted
@@ -611,8 +593,6 @@ fn release_transport() {
         vec![("trusted", asset_path.as_str())]
     );
 
-    // 8. Truncated mid-download: server closes halfway through Content-Length; staged
-    // download fails with IntegrityFailure and writes no file to the destination dir.
     state.set_scenario(Scenario::Truncated);
     let out = tempfile::tempdir().unwrap();
     let failure =
@@ -625,8 +605,6 @@ fn release_transport() {
     );
     assert!(fs::read_dir(out.path()).unwrap().next().is_none());
 
-    // 9. Cancel mid-download while server stalls: first chunk arrives over TLS, then
-    // the transfer is interrupted; returns Code::Interrupted and leaves no partial file.
     state.set_scenario(Scenario::Stall);
     let out = tempfile::tempdir().unwrap();
     let (body, length) = trusted.asset(&plan.selected, &plan.asset).unwrap();

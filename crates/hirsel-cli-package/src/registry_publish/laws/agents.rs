@@ -87,7 +87,6 @@ fn workspace_checks_every_scope_before_discovering_signers_or_submitting() {
     assert_eq!(unavailable["error"]["code"], "registry_trust");
     assert!(unavailable["result"]["missing_scopes"].is_null());
     assert_eq!(bound.state.lock().unwrap().submissions, 0);
-    // Selecting only the bound member excludes the other scope and needs no signer for a preview.
     let plan = output(
         fixture.publish_as(
             "workspace/base",

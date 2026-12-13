@@ -1,4 +1,3 @@
-//! Emit Rust bindings for the operator types that Hirsel's value codec derives.
 use hirsel_core_syntax::{NodeId, NodeKind, ParseMode, Symbols, SyntaxFile, parse};
 use std::{fmt::Write, fs, path::Path};
 
@@ -230,7 +229,6 @@ impl<'a> Schema<'a> {
                 assert_eq!(self.kind(field), NodeKind::Field, "{name}");
                 let field = self.name(field);
                 let ty = self.ty(*ty);
-                // Each package root is exactly 32 bytes.
                 let ty = match (name, field, ty.as_str()) {
                     ("Registration", "packages", "Vec<Vec<u8>>") => "Vec<[u8; 32]>".into(),
                     _ => ty,

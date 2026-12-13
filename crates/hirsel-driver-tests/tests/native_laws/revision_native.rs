@@ -1,39 +1,3 @@
-// Code addresses and revisions (PROG-9, PROG-10),
-// on the code-revision-review-1040 corpus. Laws:
-// - L1 sensitivity: a pair whose exits differ has different revisions
-//   (s01, s03, s04, s51; d1 an edge out of an instance that carries a
-//   dictionary). Oracle: the executables' exits, run here.
-// - L2 invariance: an edit the language defines as non-semantic leaves the
-//   revision equal (c01-c06: local name, parameter name, unreached item,
-//   comment, item order, grouping; l1 lines above, l2 re-indent). Oracle: the language
-//   rules, and equal exits.
-// - L4 reach: an edit to an item main does not reach leaves it equal (c03,
-//   r1); an edit inside the reach changes it (s03, s04).
-// - L6 configuration: a root limit alone leaves it equal (s45), as does coverage on A.
-// - Engines: Cranelift, LLVM dev and LLVM release give one revision for every
-//   corpus program. Oracle: the definition has no engine input.
-// - Determinism: a primed store (the other side built first, then a repeat)
-//   gives a fresh store's revision, whatever was materialised or numbered.
-// - Debug map (docs/debug-bundle.md, "Nothing reaches serving"): two programs
-//   that differ in a local's name alone have different debug maps, one
-//   revision, one module assembled into the entry's object and one module
-//   hash in its object key. Bug: the debug map is folded into the code
-//   address, reaches an emitted object, or names an object's debug symbol
-//   through its key. Oracle: the language rule that a local's name is not
-//   code (c01), and the two names.
-// - Debug tables: a bundle read back from its bytes names each statement of
-//   a function by its source text, and each binding by its name, type, the
-//   value that holds it and the instructions it is bound at. Bug: a pass
-//   that renumbers values or joins units leaves a debug row behind. Oracle:
-//   the fixture's text, read by hand.
-// - Described (PROG-9 `code.revision`): a program prints the revisions of
-//   the functions it describes. An edit to f changes f's and leaves g's
-//   equal; a primed store prints a fresh store's bytes; Cranelift, LLVM dev
-//   and LLVM release print the same bytes (L3); a build over an imaged core
-//   prints a source core's (L5). Oracle: the definition (f's edit is inside
-//   f's reach and outside g's; no engine or image input).
-
-/// How a side's std is given: none, the tree's, or the tree's with one edit.
 #[derive(Clone, Copy)]
 enum Std {
     None,
@@ -134,8 +98,6 @@ fn generated_names_survive_lowering_again_and_specialization() {
         assert_eq!(closure_names(module), ["pass$closure0"]);
     }
 
-    // Lower the same definition twice into one emitter, as opposed to reusing
-    // its checked body from the driver's store.
     let request = crate::tests::request(APP, dir.path());
     let mut symbols = hirsel_core_syntax::Symbols::default();
     let parsed = request.inputs.packages[0]
@@ -328,9 +290,6 @@ fn revision_cases() -> Vec<RevisionCase> {
         ),
         s("l1 lines above", LINES, &format!("// a\n// b\n\n\n{LINES}"), WRAP_1002, Equal),
         s("l2 re-indent", LINES, &LINES.replace("    ", "        "), WRAP_1002, Equal),
-        // The callee is reached only through an instance that carries a
-        // dictionary (`via[u64]`, constraint `plain`), so the edge that
-        // carries the edit leaves that instance.
         s(
             "d1 call out of a constrained instance",
             "fn helper() -> u64 { 7 }\nfn via[T: plain](take x: T) -> u64 { helper() }\nfn entry() -> u64 { via(1u64) }\n",
@@ -348,7 +307,6 @@ fn revision_cases() -> Vec<RevisionCase> {
     ]
 }
 
-/// The check request of `app` in `dir`, with std from `std` when given.
 fn revision_request(app: &str, std: Option<&Path>, dir: &Path) -> CheckRequest {
     let mut request = record_request(app, &core_sources(), dir, "store");
     if let Some(std) = std {
@@ -364,21 +322,14 @@ fn revision_request(app: &str, std: Option<&Path>, dir: &Path) -> CheckRequest {
     }
     request
 }
-/// A build configuration: backend, optimisation, root limit.
 type Config = (Backend, bool, u64);
 const CRANELIFT: Config = (Backend::Cranelift, false, 1_048_576);
-/// An emission switch a build turns on (`docs/coverage.md`, "The switch").
 #[derive(Clone, Copy, PartialEq)]
 enum Switch {
     None,
-    /// Coverage of the app package.
     Coverage,
-    /// Law observation, with its witness and reach hooks.
     Observed,
 }
-/// Check and build `app` in `dir` (its stores primed by whatever was built
-/// there before) with `switch` on; the entry's revision and the executable's
-/// exit.
 fn revision_build(
     app: &str,
     std: Option<&Path>,
@@ -414,7 +365,6 @@ fn revision_build(
     assert_eq!(built.revision, hirsel_core_ir::code_revision(built.address));
     (built.address, exit)
 }
-/// The std directory of a side: the tree's, or a copy under `dir` with one edit.
 fn revision_std(std: Std, dir: &Path, side: &str) -> Option<PathBuf> {
     let tree = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core/std");
     match std {
@@ -440,8 +390,6 @@ fn revision_admits_same_basename_in_distinct_modules() {
         else { Error(Exit(status: 1)) }
     }";
     let mut request = source_request(app, dir.path());
-    // An explicit manifest can mount its generated adapter under a module
-    // whose name differs from the source basename. Both bodies must link.
     for (folder, module, body) in [
         ("adapter", "left", "pub fn value(n: u64) -> u64 { n + 5 }"),
         ("library", "shared", "pub fn value(n: u64) -> u64 { n * 4 }"),
@@ -506,7 +454,6 @@ fn revision_laws_and_reuse() {
                 assert_eq!(a.0, b.0, "{name}: L2/L4 the revisions are equal");
             }
         }
-        // B into A's store (partly reused), then A again (wholly reused).
         let primed_b = revision_build(case.b, b_std.as_deref(), &a_dir, CRANELIFT, Switch::None);
         let primed_a = revision_build(case.a, a_std.as_deref(), &a_dir, CRANELIFT, Switch::None);
         assert_eq!(primed_b.0, b.0, "{name}: B in a primed store");
@@ -522,7 +469,6 @@ fn revision_laws_and_reuse() {
             a,
             "{name}: coverage Identity"
         );
-        // A build with no tripwire calls no reach hook.
         if case.a.contains("assert(") || case.a.contains(" limit ") {
             assert_eq!(
                 revision_build(
@@ -537,7 +483,6 @@ fn revision_laws_and_reuse() {
             );
         }
     }
-    // L6: the root limit alone.
     let dir = tempfile::tempdir().unwrap();
     let app = format!("{S45}{WRAP_7}");
     let (a_dir, b_dir) = (dir.path().join("a"), dir.path().join("b"));
@@ -712,8 +657,6 @@ fn weak_adapter_link_orders() {
         "P1 the shared adapter has one normal body"
     );
     for order in [units, [units[1], units[0]]] {
-        // The IR linker remaps both copies into one set of tables and compares
-        // their bodies and signatures under the shared identity.
         join(&order, &left).expect("remapped copies of the shared adapter agree");
     }
 
@@ -725,8 +668,6 @@ fn weak_adapter_link_orders() {
         run_clean(&built.executable, 0);
         assert_eq!(built.revision, *expected.get_or_insert(built.revision));
     }
-    // A release build joins its recipe's units in identity order, whichever
-    // order they were reached in; its image has the development build's revision.
     let at = dir.path().join("Llvm-release");
     let options = configured(native_options(Backend::Llvm, &at), |configured_options| {
         configured_options.codegen = hirsel_core_ids::CodegenProfile::Speed;
@@ -749,7 +690,6 @@ fn link_weak_adapter_order(
     let inputs = reach_native(&reached).unwrap();
     let [a, b] = owners.map(|owner| instances.iter().position(|i| i == owner).unwrap());
     assert!(a < b);
-    // The reach walk keeps its sorted table; reverse just the link inputs.
     let mut objects = reached_objects(&product, entry, &reached, options).unwrap();
     assert_eq!(&objects[a].instance, owners[0]);
     assert_eq!(&objects[b].instance, owners[1]);
@@ -803,8 +743,6 @@ fn link_weak_adapter_order(
 
 include!("revision_native_descriptors.rs");
 include!("revision_native_debug.rs");
-// Hand-framed v1 singleton group. This oracle assembles the specified bytes
-// directly: one binding per builtin at its version, beside the local body hash.
 fn builtin_group(body: ContentHash, slots: usize) -> ContentHash {
     assert!(slots < 128);
     let mut group = b"HIRGROUP\0\x02\x00\x01".to_vec();
@@ -878,7 +816,6 @@ fn revision_builtin_dependencies_use_the_producer() {
     let (module, descriptor) = hirsel_core_materialize::join(&modules, &roots[2]).unwrap();
     let result = hirsel_core_eval::run(&module, descriptor, &[0], 4096);
     assert_eq!(result.outcome, hirsel_core_eval::Outcome::Returned(vec![1]));
-    // SHA-256 of the framed revision domain and the V0 float.widen address.
     let revision = [
         0xa6, 0x0a, 0x72, 0xe6, 0xe0, 0x12, 0x67, 0xbd, 0x93, 0xfe, 0x57, 0x58, 0xfe, 0x4c, 0xeb,
         0xd3, 0x06, 0xf3, 0x17, 0x59, 0x05, 0xa7, 0xeb, 0xe7, 0x83, 0x9b, 0x6d, 0x52, 0x59, 0x49,

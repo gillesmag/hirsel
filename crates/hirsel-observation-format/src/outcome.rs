@@ -1,7 +1,3 @@
-//! Binary typed outcome channel written by the runtime on `HIRSEL_OUTCOME_FD`
-//! and read by `hirsel-test-runner` (D5 S3). Eliminates stderr scraping for
-//! structured runtime failures, run stops, startup refusals, and main errors.
-
 pub const OUTCOME_FD_ENV: &str = "HIRSEL_OUTCOME_FD";
 pub const OUTCOME_MAGIC: [u8; 4] = *b"HOUT";
 pub const OUTCOME_VERSION: u8 = 1;
@@ -18,7 +14,7 @@ const FLAG_DETAIL: u8 = 1 << 2;
 const FLAG_CAPACITY: u8 = 1 << 3;
 const FLAG_ROOT_LIMIT: u8 = 1 << 4;
 
-/// Closed FAIL-2 cause names indexed by `hirsel_rt_kernel::cause::*` kind tag (`0..=8`).
+/// Indexed by `hirsel_rt_kernel::cause::*` kind tag (`0..=8`).
 pub const CAUSE_NAMES: [&str; 9] = [
     "Overflow",
     "Bounds",

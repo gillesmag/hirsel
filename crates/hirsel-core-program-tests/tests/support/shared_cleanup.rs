@@ -87,8 +87,6 @@ fn separately_emitted_maps_share_cleanup_by_nested_plan() {
     let named = original
         .replace("MapHolder", "RenamedMap")
         .replace("EntryPart", "RenamedEntry");
-    // Shift every type number and give the second caller its own symbols.
-    // Both callers still bind the same finalizer.
     let renamed = named
         .replace("t1", "t2")
         .replace("t0", "t1")
@@ -99,8 +97,6 @@ fn separately_emitted_maps_share_cleanup_by_nested_plan() {
         .replace("second/", "third/")
         .replace("map/finalize", "third/finalize")
         .replace("raise bounds", "raise unwrap");
-    // Wrap the original carrier in a row whose first word is plain. The
-    // caller still initializes the same carrier and now drops the outer row.
     let mut moved = renamed
         .replace("second/", "fourth/")
         .replace(
@@ -258,10 +254,6 @@ fn shared_cleanup_runs_the_native_memory_corpus() {
     }
 }
 
-// A caller renames its cleanup placeholders after emission. On Mach-O every
-// global carries the format's `_` prefix, so a rename that drops it leaves an
-// import no keyed cleanup object defines (the Apple static library refused
-// `hirsel.core.clean.*` as an unlisted import).
 #[test]
 fn cleanup_imports_name_their_keyed_definitions_on_mach_o() {
     let source = include_str!("../../../hirsel-core-ir/samples/cleanup.core");

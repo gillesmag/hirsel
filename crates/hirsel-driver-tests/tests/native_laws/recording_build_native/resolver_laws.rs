@@ -1,5 +1,3 @@
-/// NET-11: the host supplies a duplicate IPv6 result followed by IPv4.
-/// Replay must deliver the same list with the resolver disabled.
 #[cfg(hirsel_fault_laws)]
 #[test]
 fn cli_replays_resolution_without_resolver() {
@@ -160,12 +158,6 @@ fn brokered_command(image: &Path) -> Command {
     command
 }
 
-/// LAUNCH "launcher run": the signed launcher alone runs a built image with its
-/// host services. No toolchain is on `PATH`, no manager home exists, and the
-/// image still resolves a granted name and reads its Secret. A run path that
-/// reaches for a toolchain fails to start here, and one that does not wire the
-/// resolver is refused at startup with 103. The MAC is Python's
-/// `hmac.new(KEY, b"x", "sha256")`.
 #[test]
 fn launcher_runs_built_image_without_toolchain() {
     const KEY: &[u8] = b"wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY";

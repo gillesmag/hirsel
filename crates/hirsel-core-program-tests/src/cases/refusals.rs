@@ -7,8 +7,6 @@ pub(super) fn found(
     index: &NameIndex,
     main: ModuleId,
 ) -> Vec<refusal_match::Found> {
-    // A cause in the case's own file is its line:column; one in a library module
-    // is that module, whose lines the case does not own.
     refusals
         .iter()
         .map(|r| refusal_match::Found {

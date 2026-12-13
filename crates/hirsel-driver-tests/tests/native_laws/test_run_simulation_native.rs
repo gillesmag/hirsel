@@ -13,12 +13,6 @@ fn seeded(e: Env) -> Result[(), ()] {
 }
 "#;
 
-/// Coverage merges by test and seed, and `--coverage-out` writes the profile
-/// (`docs/coverage.md`, "The profile"). Seeds 0 to 2 run `classify`; by hand,
-/// only seed 1 takes its `if`'s `yes` arm, and that run fails. So the entry
-/// is reached by two passed runs and one failed, `yes` by the failed run
-/// alone and `no` by the two passed ones. Lines are SEEDED_COVERAGE's, the
-/// first being its leading break; `no` reaches the join and has no place.
 #[test]
 fn coverage_merges_seeds_and_writes_the_profile() {
     let law = PackageLaw::new();
@@ -99,7 +93,6 @@ fn coverage_merges_seeds_and_writes_the_profile() {
         );
         assert_eq!(row["arm_line"].as_u64(), arm_line, "{arm}");
     }
-    // `--seed-base 1 --seeds 2` runs seeds 1 and 2: by hand, 1 fails and 2 passes.
     let (status, stdout, stderr) = law.run(&[
         "test",
         "app",
@@ -150,8 +143,6 @@ fn prop_seeds(e: Env, tasks: Tasks) -> Result[(), ()] waits {
 "#,
     );
 
-    // With data seed 5, case 0 draws 4. The world seed is odd for sim
-    // seed 0 and even for sim seed 1. Only the former shrinks to 3.
     let (status, stdout, stderr) = law.run(&["test", "app", "--sim", "--seeds", "2"]);
     assert_eq!(status, Some(1), "{stdout}\n{stderr}");
     assert_eq!(stdout.lines().count(), 6, "{stdout}");
@@ -239,8 +230,6 @@ fn property(e: Env, tasks: Tasks) -> Result[(), ()] waits {
     assert_eq!(record["test"], "local/app@1/main/property");
     assert_eq!(record["launch_seed"], 0);
     let input = record["input"].as_str().unwrap();
-    // The data RNG first draws 4. The planted assertion first fails at 3.
-    // AQABAw== is version 1, case 0, one choice, value 3. CgA= is bound 10 and terminator.
     assert_eq!(
         input,
         "17 5 123 1 4096 1000 1000 1000000 10000000 262144 AQABAw== CgA= returned-31"
@@ -255,7 +244,6 @@ fn property(e: Env, tasks: Tasks) -> Result[(), ()] waits {
     );
     assert_eq!(std::fs::read(&entries[0]).unwrap(), bytes);
 
-    // Keep the generator and tape but return a second failure from the same law.
     law.write(
         "app/main.hirsel",
         source.replace(
@@ -272,8 +260,6 @@ fn property(e: Env, tasks: Tasks) -> Result[(), ()] waits {
             .contains("returned-82")
     );
 
-    // Same identity and a bound that would otherwise replace saved 3 by zero.
-    // The old world still fails if the law sees that coerced value.
     law.write(
         "app/main.hirsel",
         source

@@ -126,7 +126,6 @@ fn digest(prefix: u8, left: &[u8], right: &[u8]) -> Hash {
         .into()
 }
 
-// RFC 6962 section 2.1 defines MTH by splitting at the largest smaller power of two.
 fn reference_root(entries: &[Vec<u8>]) -> Hash {
     match entries {
         [] => Sha256::digest([]).into(),
@@ -394,7 +393,6 @@ fn release_hint_bundle_and_tile_membership() {
         head.release(0, claim, |path| {
             let mut bytes = objects.read(path)?;
             if path == "tile/entries/000" {
-                // Corrupt a different member of the fetched bundle.
                 *bytes.last_mut().unwrap() ^= 1;
             }
             Ok(bytes)
@@ -776,9 +774,6 @@ fn status_advisory_is_bound_to_release_and_withdrawal_keeps_other_advisories() {
     let first = br#"{"affected":[{"ranges":[{"events":[{"introduced":"0"}],"repo":"https://example.com/repo","type":"GIT"}]},{"package":{"ecosystem":"Hirsel","name":"packages.example/json"},"ranges":[{"events":[{"limit":"0.1.0"},{"fixed":"1.3.0+release"},{"introduced":"1.0.0"},{"limit":"*"}],"type":"SEMVER"}]}],"aliases":["CVE-1"],"id":"OSV-1","modified":"2026-01-01T00:00:00Z"}"#;
     let second = br#"{"affected":[{"package":{"ecosystem":"Hirsel","name":"packages.example/json"},"versions":["1.2.3"]}],"id":"OSV-2","modified":"2026-01-01T00:00:00Z"}"#;
     let withdrawn = br#"{"affected":[{"package":{"ecosystem":"Hirsel","name":"packages.example/json"},"versions":["1.2.3"]}],"id":"OSV-1","modified":"2026-01-02T00:00:00Z","withdrawn":"2026-01-02T00:00:00Z"}"#;
-    // A covering document spelled outside RFC 8785 is refused as such, not
-    // as one that misses the release: `1.0`, `1e21` and an integer above
-    // 2^53 that no double equals each have one ECMAScript spelling.
     for number in ["1.0", "1e21", "9007199254740993"] {
         let doc = format!(
             r#"{{"affected":[{{"package":{{"ecosystem":"Hirsel","name":"packages.example/json"}},"versions":["1.2.3"]}}],"id":"OSV-2","modified":"2026-01-01T00:00:00Z","n":{number}}}"#
@@ -848,5 +843,4 @@ fn status_advisory_is_bound_to_release_and_withdrawal_keeps_other_advisories() {
     assert_eq!(state.advisories.keys().collect::<Vec<_>>(), &["OSV-2"]);
 }
 
-// The reviewed decoder cohort `registry` over the fixtures above.
 mod reviewed;

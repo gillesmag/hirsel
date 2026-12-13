@@ -1,11 +1,3 @@
-/// Regression (Benchmarkus E2E P1/P2): staging checked a stored Cranelift
-/// object's bytes and debug rows, but not its imported cleanup definitions
-/// (`object.definitions`), which `ObjectProduct::link_inputs` appends before
-/// link. An instance whose cleanup-glue blob was retired by an earlier
-/// generation flip (or damaged on disk) passed staging and stopped every later
-/// `-j 1 --exact` link with `development object cache changed during link`.
-/// Oracle: two functions share a damaged cleanup definition, so staging refuses
-/// and rebuilds both before `CheckProduct` drops, and PROG-3 exits 7.
 #[test]
 fn staged_batch_rebuilds_an_object_whose_cleanup_definition_is_damaged() {
     const CLEANUP_SHAPE: &str = r#"
@@ -84,10 +76,6 @@ pub fn main() -> Result[(), Exit] {
     }
 }
 
-/// Regression: a staged Cranelift development build must hold its store handles
-/// in `StagedObjects` so packs published or verified during staging remain
-/// mapped even when another process's generation flips retire those generations
-/// before the link reads them.
 #[test]
 fn staged_cranelift_link_reads_objects_published_before_a_concurrent_flip() {
     let dir = tempfile::tempdir().unwrap();

@@ -1,4 +1,3 @@
-// S8 laws for `hirsel add --workspace`, included into `package_add_laws` after laws.rs.
 fn text(law: &PackageLaw, path: &str) -> String {
     fs::read_to_string(law.path(path)).unwrap()
 }
@@ -12,8 +11,6 @@ fn invocation(args: &[&str]) -> hirsel_cli_args::Request<hirsel_cli_args::AddOpt
     invocation
 }
 
-/// A workspace `work` with library members `apps/ui` and `apps/api`, each with
-/// an empty `[dependencies]`, and `jx`/`jy` archives under `work/vendor`.
 fn two_members(law: &PackageLaw) {
     law.fixture_json();
     law.write(
@@ -39,8 +36,6 @@ fn declared(root: &str, archive: &str) -> String {
     ))
 }
 
-/// L8.1, L8.2 and the shared-binding rules: two members end with one root
-/// declaration, each source spelled relative to the manifest declaring it.
 fn inherits(before: &str) -> String {
     fmt_data(&before.replace("dependencies: []", "dependencies: [(\"json\", Inherit)]"))
 }
@@ -92,8 +87,6 @@ fn members_share_one_binding() {
         law.encoded(PACKAGE_X)
     );
 
-    // A plain add of the inherited source leaves the inheritance in place; a
-    // plain add of other bytes would make the member drift, so it refuses.
     let json = PackageLaw::pass(invoke(
         &law,
         "work/apps/ui",
@@ -109,7 +102,6 @@ fn members_share_one_binding() {
     );
     assert_eq!(text(&law, "work/apps/ui/hirsel.hcfg"), inherits(&ui));
 
-    // Refresh an inherited archive in the workspace declaration.
     copy(&law, "vendor/jy.hpkg", "work/vendor/pkg.hpkg");
     PackageLaw::pass(result(
         invocation_command(&law, "work/apps/ui", "update", &["json"])
@@ -124,7 +116,6 @@ fn members_share_one_binding() {
     assert_eq!(text(&law, "work/apps/api/hirsel.hcfg"), inherits(&api));
     PackageLaw::pass(law.run(&["lock", "work/apps/api", "--locked"]));
 
-    // The same local binding can become a shared declaration.
     let law = PackageLaw::new();
     two_members(&law);
     PackageLaw::pass(invoke(&law, "work/apps/ui", &["../../vendor/pkg.hpkg"]));
@@ -137,7 +128,6 @@ fn members_share_one_binding() {
     PackageLaw::pass(law.run(&["lock", "work/apps/ui", "--locked"]));
 }
 
-/// L8.3: a virtual root only declares, and the placement refusals.
 fn virtual_root_declares_only() {
     let law = PackageLaw::new();
     law.fixture_json();
@@ -180,7 +170,6 @@ fn virtual_root_declares_only() {
     assert_eq!(fs::read(law.path("app/hirsel.hcfg")).unwrap(), manifest);
 }
 
-/// L8.4: a sibling's local pin of other bytes refuses through the resolver.
 fn conflicting_sibling() {
     let law = PackageLaw::new();
     two_members(&law);
@@ -215,9 +204,6 @@ fn s8_add_workspace() {
     conflicting_sibling();
 }
 
-/// Adding workspace pins one at a time succeeds on a half-migrated workspace
-/// whose members still inherit or reference other removed toolchain packages,
-/// and settles `hirsel.lock` once the final pin completes the workspace.
 #[test]
 fn half_migrated_workspace_adds_pins_one_by_one() {
     let law = PackageLaw::new();
@@ -250,21 +236,16 @@ fn half_migrated_workspace_adds_pins_one_by_one() {
         "dependencies: [(\"xml\", Inherit)],",
     );
 
-    // Pin the first migrated package while `xml` is still an unmigrated removed toolchain row.
     PackageLaw::pass(invoke(&law, "work", &["vendor/json.hpkg", "--workspace"]));
     assert!(text(&law, "work/hirsel.hcfg").contains("fixture.test/json"));
     assert!(!law.path("work/hirsel.lock").exists());
 
-    // Pin the second migrated package: the workspace is now complete and locks cleanly.
     PackageLaw::pass(invoke(&law, "work", &["vendor/xml.hpkg", "--workspace"]));
     assert!(text(&law, "work/hirsel.hcfg").contains("fixture.test/xml"));
     assert!(law.path("work/hirsel.lock").exists());
     PackageLaw::pass(law.run(&["lock", "work", "--locked"]));
 }
 
-/// `hirsel fetch . --locked` at a virtual workspace root populates a cold store
-/// for workspace-declared published bindings without mutating `hirsel.lock`,
-/// and refuses under `--frozen` when the store is cold.
 #[test]
 fn fetch_at_virtual_workspace_root_populates_cold_store() {
     let law = PackageLaw::new();
@@ -295,10 +276,6 @@ fn fetch_at_virtual_workspace_root_populates_cold_store() {
     PackageLaw::pass(law.with_store(&["fetch", "v", "--frozen"], "cold-locked"));
 }
 
-/// `hirsel add FILE.hpkg` outside the workspace (Runtime 9354). bug: a path outside the
-/// workspace root fails as "prefix not found", the archive is not imported into
-/// `--package-store`, or `--root` goes unchecked for a binding with no locator.
-/// oracle: X and Y, the roots section 6 gives jx and jy.
 #[test]
 fn add_archive_from_outside_the_workspace() {
     let law = PackageLaw::new();

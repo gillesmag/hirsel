@@ -82,8 +82,6 @@ fn seeded(e: Env) -> Result[(), ()] {
         ],
         0,
     );
-    // `test-fixed-inputs.v3` excludes `--test-timeout`: timed-out runs never
-    // cache and the guest cannot observe the runner's watchdog.
     let row = &deadline["tests"][0];
     assert_eq!(row["source"], "cached");
     assert_eq!(row["passed"], true);
@@ -108,7 +106,6 @@ fn seeded(e: Env) -> Result[(), ()] {
     );
 }
 
-/// What each printed repro line selects: its `--exact` test and `--seed`.
 fn repro_selections(lines: &str) -> Vec<(String, Option<u64>)> {
     lines
         .lines()
@@ -128,7 +125,6 @@ fn repro_selections(lines: &str) -> Vec<(String, Option<u64>)> {
         .collect()
 }
 
-/// A POSIX shell line's words: plain, single-quoted and backslash-escaped.
 fn shell_words(line: &str) -> Vec<String> {
     let mut words = Vec::new();
     let mut word: Option<String> = None;
@@ -224,8 +220,6 @@ fn prog4_independent_runs_limits_and_outcomes_llvm() {
     }
     prog4_runs(Backend::Llvm);
     prog4_pass_cache(Backend::Llvm);
-    // Engines agree: every site of the program, for one input, is reached or
-    // not alike under Cranelift and both LLVM builds.
     let cranelift = coverage_off_and_known_arms(Backend::Cranelift, false);
     assert_eq!(coverage_off_and_known_arms(Backend::Llvm, false), cranelift);
     assert_eq!(coverage_off_and_known_arms(Backend::Llvm, true), cranelift);
@@ -244,8 +238,6 @@ fn reexec_with_closed_loader(test: &str) -> bool {
     true
 }
 
-/// A child run that names no test of this binary runs nothing, and the
-/// parent must fail rather than read the empty run as a pass.
 #[test]
 #[should_panic]
 fn a_run_naming_a_nonexistent_test_fails() {
@@ -295,8 +287,6 @@ fn slow(c: Clock) -> Result[(), ()] waits {
         stdout
     };
 
-    // Only good at seed 8 is warm. The sweep executes good at seed 9,
-    // and both seeds reject and time out once each.
     let sweep = |cache, format: &[&str]| {
         run(
             cache,
@@ -349,10 +339,6 @@ fn slow(c: Clock) -> Result[(), ()] waits {
     );
 }
 
-/// Law (cli.md, "Test failures"): a failure's printed repro line, run as a
-/// command, selects that one test at its seed and fails the same way;
-/// `--failed` runs exactly the instances that failed last; `--fail-fast` starts
-/// nothing after the first failure; `--list` runs nothing.
 #[test]
 fn test_cli_repro_failed_fail_fast_and_list() {
     let law = PackageLaw::new();
@@ -393,7 +379,6 @@ fn z_slow(c: Clock) -> Result[(), ()] waits {
     };
     let seeded = "local/app@1/main/seeded";
 
-    // Bug: the repro line drops the seed or a setting, or selects more than one test.
     let sweep = run(
         &["test", "app", "--sim", "--seeds", "3", "--exact", seeded],
         1,
@@ -412,7 +397,6 @@ fn z_slow(c: Clock) -> Result[(), ()] waits {
     assert_eq!(again[0]["seed"], 1);
     assert_eq!(again[0]["failure"], failed["failure"]);
 
-    // Bug: --failed loses the failing seed or reruns passing instances.
     let instance = |row: &serde_json::Value| (row["definition"].clone(), row["seed"].clone());
     let rerun = run(&["test", "app", "--failed"], 1);
     assert_eq!(
@@ -421,7 +405,6 @@ fn z_slow(c: Clock) -> Result[(), ()] waits {
         "{rerun:?}"
     );
 
-    // Bug: --fail-fast still starts a test after a failure. z_slow would time out.
     let fast = run(&["test", "app", "--seed", "1", "-j", "1", "--fail-fast"], 1);
     assert_eq!(fast[0]["passed"], true, "{fast:?}");
     assert_eq!(fast[1]["failure"]["detail"], "seed one", "{fast:?}");
@@ -436,7 +419,6 @@ fn z_slow(c: Clock) -> Result[(), ()] waits {
         })
     );
 
-    // Bug: --list executes what it lists. A listed pass would be cached.
     let fresh = law.path("listed-passes");
     let fresh = fresh.to_str().unwrap();
     let list = |args: &[&str]| {
@@ -471,17 +453,12 @@ fn z_slow(c: Clock) -> Result[(), ()] waits {
         "0",
     ];
     assert_eq!(list(&good)["tests"][0]["source"], "executed");
-    // Bug (G-97 V2): a hit takes its key's lock, so it waits behind a run of
-    // the key and leaves a lock file for each pass it serves.
     let locks = std::path::Path::new(fresh).join("locks");
     std::fs::remove_dir_all(&locks).unwrap();
     assert_eq!(list(&good)["tests"][0]["source"], "cached");
     assert!(!locks.exists());
 }
 
-/// Law (cli.md, "Test failures"; PROG-4): a determined run whose result
-/// contradicts the recorded pass under its key is `nondeterministic`, carries
-/// both runs' outputs, and is reported once, not retried into a plain verdict.
 #[test]
 fn test_cli_reports_a_run_that_contradicts_its_recorded_pass_as_nondeterministic() {
     use std::os::unix::process::ExitStatusExt;
@@ -521,7 +498,6 @@ fn flips() -> Result[(), ()] { fail("this run") }
         .unwrap()
         .unwrap();
     let claim = snap.only_claim(hirsel_compiler_id::IDENTITY);
-    // An earlier run under the same key passed and printed `recorded`.
     let recorded = std::process::Output {
         status: std::process::ExitStatus::from_raw(0),
         stdout: b"recorded\n".to_vec(),
@@ -542,8 +518,6 @@ fn flips() -> Result[(), ()] { fail("this run") }
     let (prior, ..) = store.get(key, &claim, false, false).unwrap();
     assert_eq!(prior.stdout, b"recorded\n");
 
-    // Bug: a contradicted pass reads as a plain test failure, or loses the
-    // recorded output that shows the two runs differ.
     let report = run(&["--rerun"], 1);
     let row = &report["tests"][0];
     assert_eq!(row["passed"], false, "{row}");
@@ -567,19 +541,12 @@ fn flips() -> Result[(), ()] { fail("this run") }
     assert!(store.disputed(key));
     assert!(store.get(key, &claim, false, false).is_none());
 
-    // Bug: the verdict outlives the pass it contradicted. The key is now
-    // disputed, so the next run has no recorded pass and fails plainly.
     let report = run(&[], 1);
     let row = &report["tests"][0];
     assert_eq!(row["source"], "executed", "{row}");
     assert_eq!(row["failure"]["kind"], "Fail", "{row}");
 }
 
-/// Law (cli.md, "Test selection and scheduling"): `-j N` changes how many
-/// instances run at once, never a verdict, a failure or a repro line.
-/// Bug: the seeds of one test, built at once into its one output directory,
-/// run a half-written executable; or a unit's result is reported against
-/// another unit's row.
 #[test]
 fn test_cli_verdicts_and_repro_lines_are_the_same_at_any_jobs() {
     let law = PackageLaw::new();
@@ -639,7 +606,6 @@ fn two(e: Env) -> Result[(), ()] {
             .collect::<Vec<_>>()
     };
     let serial = run("1");
-    // The oracle: `one` fails at seed 1 alone, `two` at seed 2 alone.
     let failed = serial
         .iter()
         .filter(|(.., failure)| failure.is_some())
@@ -656,14 +622,6 @@ fn two(e: Env) -> Result[(), ()] {
     assert_eq!(run("4"), serial);
 }
 
-/// Law (cli.md, "Test selection and scheduling"): `-j N` runs up to N
-/// instances at once, counting each seed of one test as its own instance.
-/// The oracle: instances run one at a time take, together, no less wall time
-/// than the sum of their own runs, so a request that ends sooner than that sum
-/// ran its seeds at once. Each seed sleeps for most of its run, so even a slow
-/// build leaves the concurrent request well below the sum.
-/// Bug: a request selecting one test decided it ran alone and launched its
-/// seeds one at a time.
 #[test]
 fn test_cli_runs_the_seeds_of_one_test_at_once() {
     let law = PackageLaw::new();
@@ -716,13 +674,6 @@ fn sleeps(c: Clock) -> Result[(), ()] waits {
     );
 }
 
-/// Law (cli.md, "Test rounds and explanation"): `--explain` stores its snapshot under the
-/// digest it prints, and `--since DIGEST` reports the one leaf whose module
-/// changed, on the path from the test that reaches it, and no change for a
-/// test that does not. The edit keeps every position, so the leaf's body
-/// changes and its annex (each site's file, line and column) does not.
-/// Bug: a closure's leaves read from the other snapshot's leaf table, which
-/// reports leaves that did not change (or misses one that did).
 #[test]
 fn test_cli_explain_since_reports_the_changed_leaf() {
     let law = PackageLaw::new();
@@ -755,7 +706,6 @@ fn b_reaches() -> Result[(), ()] { if help.helper(1u64) == 1u64 { Ok(()) } else 
         serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["result"].take()
     };
     law.write("app/help.hirsel", &helper("*"));
-    // The pass store an explanation stores into exists once a run made it.
     let (status, stdout, stderr) = driver.run(&law, &["test", "app", "--test-cache", cache]);
     assert_eq!(status, Some(0), "{stdout}\n{stderr}");
     let base = explain(&[]);
@@ -887,8 +837,6 @@ fn control() -> Result[(), ()] { Ok(()) }
             .unwrap()
             .clone()
     };
-    // The v1 stream gives rank one for seed zero and rank zero for seed four.
-    // The guest checks both messages, including which sender wins the mailbox.
     for seed in [Some("0"), Some("4"), None] {
         let serial = run(seed, "1", false, false);
         assert_eq!(serial["source"], "executed", "{serial}");
@@ -905,10 +853,6 @@ fn control() -> Result[(), ()] { Ok(()) }
     }
 }
 
-/// Law (cli.md, "Test engines"): a test passes only when it passes on every
-/// named engine. `wall_clock_reads_the_host` depends on its engine by
-/// construction: the evaluator's model clock reads 1 first, a host clock reads
-/// the milliseconds since 1970, past 10^12 since 2001.
 #[test]
 fn test_cli_fails_a_test_that_fails_on_one_engine_and_names_it() {
     let law = PackageLaw::new();
@@ -962,8 +906,6 @@ fn adds() -> Result[(), ()] {
             .clone()
     };
 
-    // Bug: a failure on one engine is outvoted by a pass on another, or the
-    // row names an engine the test passed on.
     let report = run("both", &[], 1);
     let failed = row(&report, "wall_clock_reads_the_host", "eval");
     assert_eq!(failed["passed"], false, "{failed}");
@@ -984,7 +926,6 @@ fn adds() -> Result[(), ()] {
         assert_eq!(passed["passed"], true, "{passed}");
     }
 
-    // Bug: a test that passes on every engine fails the run.
     let report = run("adds", &["--exact", "local/app@1/main/adds"], 0);
     assert_eq!(row(&report, "adds", "eval")["passed"], true, "{report}");
     assert_eq!(

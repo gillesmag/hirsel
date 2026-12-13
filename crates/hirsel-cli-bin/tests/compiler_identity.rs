@@ -2,7 +2,6 @@ hirsel_guard::install!();
 
 use std::process::Command;
 
-/// The compiler identity `hirsel --version` prints for the executable at `path`.
 fn printed(path: &std::path::Path) -> String {
     let out = Command::new(path).arg("--version").output().unwrap();
     assert!(
@@ -17,9 +16,6 @@ fn printed(path: &std::path::Path) -> String {
         .to_owned()
 }
 
-/// Two builds of one source whose links differ, here only in their build
-/// ID or Mach-O UUID, are one compiler: products are keyed by what the compiler is, not
-/// by its link (docs/building.md, "Compiler identity").
 #[test]
 fn a_link_id_is_not_the_compiler() {
     let driver = std::env::var_os("HIRSEL_DEV_TEST_DRIVER")

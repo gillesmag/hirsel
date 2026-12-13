@@ -1,14 +1,3 @@
-/// Tripwire reach, the compiler half (`docs/laws.md`, "Tripwire reach"). The
-/// bugs: a hit credited to another assertion because the report and the hook
-/// number a definition's sites differently; the assertions of a function no
-/// test lowers missing from the denominator; and a limited loop whose hook
-/// misses an exit, so its high-water count leaves out the run that left by
-/// `break` or by the limit. `laps` leaves once by `break` (3 entries), once by
-/// its condition (1) and once by its limit under `isolate` (the 5th entry
-/// fails). Its one hook is the entry test every one of those runs passes
-/// through, which the hooks and linked indexes below pin; the counts it gives,
-/// 3 hits and high-water 5, are checked once the observation file carries
-/// reach rows. Every expected row below is read off `REACH_SOURCE` by hand.
 #[test]
 fn reach_hooks_name_the_sites_the_inventory_numbers() {
     use object::{Object, ObjectSection, ObjectSymbol};
@@ -88,10 +77,6 @@ pub fn main() -> Result[(), Exit] {
     if checked(3u64) == 3u64 && guarded(3u64) && ran == 3u64 && refused() && observed() { Ok(()) } else { Error(Exit(status: 1)) }
 }
 "#;
-    // The inventory in dense index order: definitions by path, each one's
-    // sites in source order; a loop site is its `limit`. `never` is not called and still has its row;
-    // `through` calls `assert` through a value, which is not a site. The last
-    // column says whether the program's code can evaluate the site.
     let rows = [
         (
             "check_fail",
@@ -190,7 +175,6 @@ pub fn main() -> Result[(), Exit] {
         });
         let entry = DefPath::from_full("app@1/main/main").unwrap();
         let built = product.build(&entry, &options).unwrap();
-        // The hooks the units call: the sites their objects leave to the link.
         let mut hooks = BTreeSet::new();
         let store = crate::store::Store::cas(&options.cas).unwrap();
         for name in stored_objects(&store) {
@@ -211,8 +195,6 @@ pub fn main() -> Result[(), Exit] {
                 .collect(),
             "{backend:?}: the hooks"
         );
-        // The index each called site's word links to is its row in the
-        // inventory. The link drops the word of a site no unit calls.
         let bytes = std::fs::read(&built.executable).unwrap();
         let file = object::File::parse(&*bytes).unwrap();
         let words: BTreeMap<String, u64> = file
@@ -242,14 +224,11 @@ pub fn main() -> Result[(), Exit] {
                 .collect(),
             "{backend:?}: the linked indexes"
         );
-        // Observed, the failing assert and the refused loop entry under
-        // `isolate` are counted and caught.
         let status = Command::new(&built.executable)
             .env("HIRSEL_LAWS", dir.path().join("laws"))
             .status()
             .unwrap();
         assert_eq!(status.code(), Some(0), "{backend:?}");
-        // Three runs entered `laps`; the refused fifth entry is its high-water.
         let observed = std::fs::read_to_string(dir.path().join("laws")).unwrap();
         for expected in [
             "reach\tapp@1/main/laps#loop1\t3\t5",
@@ -265,12 +244,6 @@ pub fn main() -> Result[(), Exit] {
     }
 }
 
-/// Tripwire reach, the runner half (`docs/laws.md`, "Suite reach" and
-/// "Output"). The bugs: a site no test reached dropped from the report and
-/// its total, an assert in test source counted as the package's, and a reused
-/// pass reporting different reach. Expected values are read off the sources
-/// below by hand: `reached` is called once, `unreached` never, and the test's
-/// own assert sits in test source.
 #[test]
 fn package_reach_lists_unreached_sites_and_skips_test_source() {
     let law = PackageLaw::new();
@@ -305,7 +278,6 @@ fn package_reach_lists_unreached_sites_and_skips_test_source() {
             "reached_outside": [],
         })
     );
-    // Reused, the pass reports the reach it was recorded with.
     let text = PackageLaw::pass(driver.run(&law, &["test", "app", "--laws"]));
     for line in [
         "pass cached local/app@1/laws/calls_reached none",
@@ -321,10 +293,6 @@ fn package_reach_lists_unreached_sites_and_skips_test_source() {
     }
 }
 
-/// A test request reads each reached body record at most once, however many
-/// tests reach it (6372: `hirsel test core/programs/store` read every reached
-/// record again for each of its 699 tests). Every test here reaches the whole
-/// chain, so the oracle is the package's own bodies: the chain and the tests.
 #[test]
 fn package_test_request_reads_each_reached_body_record_once() {
     const CHAIN: usize = 300;

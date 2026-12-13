@@ -121,7 +121,6 @@ pub(super) fn binding(
         edit::check_source(workspace, source, root, &id)?;
     }
 
-    // A head with a local name is refused: only a workspace member has one (packages.md section 7).
     if local.is_none() && hirsel_pkg::package_manifest::name::local(&id.name) {
         return Err(format!("{id} has a local name; only a workspace member can have one").into());
     }
@@ -160,8 +159,6 @@ pub(super) fn binding(
         (None, Some(root)) => Edge::Published(root, locator.clone()),
         (None, None) => Edge::Toolchain,
     };
-    // Every add writes the binding's ceiling as exactly the `--allow` set; a toolchain
-    // binding has none.
     let ceiling = (!matches!(edge, Edge::Toolchain)).then_some(options.allow);
     let edit_ceiling = |previous: Option<&Dependency>| {
         ceiling.filter(|mask| {
@@ -376,8 +373,6 @@ pub(super) fn binding(
     };
     let mut entries = BTreeMap::<Root, Library>::new();
     for (entry_root, library) in archive.into_iter().flat_map(|archive| archive.entries) {
-        // A root named from the store is there already; every other source puts its bundle
-        // in the store, an archive outside the workspace included.
         let new = if !matches!(source, Source::Store(_)) {
             options
                 .store

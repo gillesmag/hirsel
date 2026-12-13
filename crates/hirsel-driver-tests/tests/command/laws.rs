@@ -29,8 +29,6 @@ fn law_report_totals_each_phase_and_keeps_its_slowest_reads() {
     let store_root = fixture.path("timing-store");
     let store = Store::new(&store_root).unwrap();
     let slow = hirsel_core_ids::ContentHash([0; 32]);
-    // Prime the listing before adding any FIFO. Each later miss discovers one
-    // fresh product stamp, since the store remembers packs it already refused.
     assert_eq!(store.get(slow).unwrap(), None);
     let generation = store_root.join("packs/g0");
     std::fs::create_dir_all(&generation).unwrap();
@@ -68,7 +66,6 @@ fn law_report_totals_each_phase_and_keeps_its_slowest_reads() {
                 let writer = scope.spawn(move || {
                     started.recv().unwrap();
                     std::thread::sleep(delay);
-                    // A miss that skipped this FIFO must not strand a blocking writer.
                     let mut options = OpenOptions::new();
                     options.write(true).custom_flags(libc::O_NONBLOCK);
                     loop {
@@ -317,13 +314,6 @@ fn c3() -> Result[(), ()] {
 
 #[test]
 fn refusal_cases_keep_their_corpus_rules() {
-    // bug: a matcher that passes every case, or reads the wrong line, would let a
-    // package's refusal promise break unnoticed. The runner's cases moved from the
-    // compiler corpus, whose rules and sites (one line up, without the old header)
-    // are the oracle.
-    // The copies sit at `<library root>/programs/<name>`, so the toolchain supplies
-    // them and the runner binds its private PACK-17 operations; a `runner@1` anywhere
-    // else is a plain package (launch.md, "Private prefix").
     let law = PackageLaw::new();
     let libraries = library_tree(&law, &["claim_rule", "store", "runner"]);
     let cases = [
@@ -334,9 +324,6 @@ fn refusal_cases_keep_their_corpus_rules() {
         ("refusals/ctx-send.hirsel", "CONC-2", "6:46"),
         ("refusals/ctx-store.hirsel", "OWN-19", "4:13"),
     ];
-    // A filter that matches no test is refused with status 2 naming the filter (cli.md,
-    // `--filter`), so it cannot select no tests. An empty `--failed` record selects
-    // none, and the cases still run (cli.md, `--failed`).
     let filter = "no test has this name";
     let (status, _, stderr) = law.run(&[
         "test",
@@ -405,8 +392,6 @@ fn refusal_cases_keep_their_corpus_rules() {
     assert_eq!(rows(Some(1)), all(false));
 }
 
-/// A library root at `work`: the law's own libraries, with editable copies of `packages`
-/// as its `programs` workspace.
 fn library_tree(law: &PackageLaw, packages: &[&str]) -> std::path::PathBuf {
     let libraries = law.path("work");
     std::fs::create_dir(&libraries).unwrap();
@@ -432,9 +417,6 @@ fn library_tree(law: &PackageLaw, packages: &[&str]) -> std::path::PathBuf {
 
 #[test]
 fn libraries_supply_a_toolchain_dependency_from_source() {
-    // bug: `--libraries` lost to a `Toolchain` dependency, so a mutant in the supplied
-    // store passed against the installed copy (S&R 30325, 30326). The oracle is the
-    // mutant itself: only store's source in the library root calls `fail`.
     let law = PackageLaw::new();
     let libraries = library_tree(&law, &["claim_rule", "store"]);
     let layout = "work/programs/store/store-api-layout.hirsel";
@@ -461,7 +443,6 @@ fn libraries_supply_a_toolchain_dependency_from_source() {
         "{out}\n{err}"
     );
 
-    // A supplied package of another major cannot stand in for the binding.
     let manifest = "work/programs/store/hirsel.hcfg";
     let text = std::fs::read_to_string(law.path(manifest)).unwrap();
     law.write(
@@ -484,7 +465,6 @@ fn copy_tree(from: &std::path::Path, to: &std::path::Path) {
         if entry.file_type().unwrap().is_dir() {
             copy_tree(&entry.path(), &target);
         } else {
-            // A fresh file, not the read-only mode of a build input, so the law can edit it.
             std::fs::write(target, std::fs::read(entry.path()).unwrap()).unwrap();
         }
     }
@@ -522,8 +502,6 @@ fn http_stream_allowance_message() {
     );
 }
 
-// Bug: http_assets.py predicts a different alias than the assets package serves,
-// or writes alias-named copies that collide in from_dir, causing preloaded modules to 404.
 #[test]
 fn http_assets_module_graph_agrees_with_from_dir() {
     use std::collections::BTreeSet;
@@ -650,7 +628,6 @@ fn http_assets_module_graph_agrees_with_from_dir() {
         let html = std::fs::read_to_string(out.join("index.html")).unwrap();
         let mut emitted_urls = BTreeSet::new();
 
-        // Extract every <link rel="modulepreload" href="..."> URL.
         let mut cursor = html.as_str();
         while let Some(pos) = cursor.find("<link rel=\"modulepreload\" href=\"") {
             let rest = &cursor[pos + "<link rel=\"modulepreload\" href=\"".len()..];
@@ -664,7 +641,6 @@ fn http_assets_module_graph_agrees_with_from_dir() {
             "{case_name}: expected 8 modulepreload links"
         );
 
-        // Extract every import map target URL and verify agreement with preloads.
         let imap_start =
             html.find("<script type=\"importmap\">").unwrap() + "<script type=\"importmap\">".len();
         let imap_end = html[imap_start..].find("</script>").unwrap() + imap_start;
@@ -753,7 +729,6 @@ fn http_assets_module_graph_agrees_with_from_dir() {
             .unwrap();
         let port: u16 = line.trim().parse().expect("server port line");
 
-        // HTML keeps original name, served no-cache, with gzip sidecar available.
         let html_url = format!("{prefix}/index.html");
         let (st, hdrs, body) = http_get(port, &html_url, None);
         assert_eq!(st, 200, "{case_name}: {html_url}");
@@ -764,7 +739,6 @@ fn http_assets_module_graph_agrees_with_from_dir() {
         assert_eq!(header(&hdrs, "content-encoding").as_deref(), Some("gzip"));
         assert_eq!(gz_body, std::fs::read(out.join("index.html.gz")).unwrap());
 
-        // Every URL in the emitted import map and modulepreload links is served 200 immutable.
         for url in &emitted_urls {
             let (st, hdrs, body) = http_get(port, url, None);
             assert_eq!(st, 200, "{case_name}: alias {url} must not 404");
@@ -786,7 +760,6 @@ fn http_assets_module_graph_agrees_with_from_dir() {
             );
         }
 
-        // Non-compressible asset has no gzip sidecar; unknown alias gives 404.
         let (st, hdrs, _) = http_get(port, &format!("{prefix}/icon.png"), Some("gzip"));
         assert_eq!(st, 200);
         assert_eq!(header(&hdrs, "content-encoding"), None);

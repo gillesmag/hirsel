@@ -1,4 +1,3 @@
-//! Grant authority that would expose a Secret's source to the program.
 use crate::support::{native_options, source_request};
 use hirsel_core_driver::{Backend, Driver, Meter, package};
 use hirsel_core_ids::DefPath;
@@ -8,8 +7,6 @@ use hirsel_pkg::grant::kind as grant_kind;
 use std::path::Path;
 use std::process::Command;
 
-/// CAP-1 and CAP-7. A wildcard grants only its own names, narrowing preserves
-/// the intersection, and a Secret's source cannot also become public input.
 #[test]
 fn env_authority_bounds_the_snapshot_and_refuses_secret_overlap() {
     use hirsel_core_net::{EnvPatterns, EnvSnapshot, SecretGrant};
@@ -104,9 +101,6 @@ pub fn main(e: Env, secret: Secret) -> Result[(), Exit] {
     );
 }
 
-/// Launch "Child environments": no `Env` grant, not even `*`, reads a name under a
-/// reserved prefix (the toolchain's, the activation's and the dynamic loader's), in the
-/// evaluator and in a native build alike.
 #[test]
 fn env_authority_never_covers_reserved_names() {
     use hirsel_core_net::{EnvPatterns, EnvSnapshot};
@@ -199,7 +193,6 @@ pub fn main(e: Env, out: Stdout) -> Result[(), Exit] waits {
         .envs(names)
         .output()
         .unwrap();
-    // The run sets names of its own (`PWD`), so only the reserved ones are checked.
     let listed = String::from_utf8(output.stdout).unwrap();
     assert!(
         listed.lines().any(|name| name == "APP_A")
@@ -213,8 +206,6 @@ pub fn main(e: Env, out: Stdout) -> Result[(), Exit] waits {
     assert_eq!(output.status.code(), Some(0), "{WHY}: {:?}", output.stderr);
 }
 
-/// TLS-5. A Dir grant whose root holds a Secret's source file would hand the
-/// program the Secret's bytes through `file.read`, so startup refuses it.
 #[test]
 fn dir_authority_refuses_secret_source_overlap() {
     use hirsel_core_net::SecretGrant;

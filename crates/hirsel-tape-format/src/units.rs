@@ -1,4 +1,3 @@
-//! The format-14 bodies carried by helper headers, TAKE and helper END.
 use super::{Corrupt, Cursor, EndKind, put_varint};
 
 #[path = "units_entry.rs"]
@@ -10,17 +9,12 @@ pub(super) use entry::{carrier, put_carrier};
 pub use take::TakeBody;
 use take::decode;
 
-/// Capability snapshot carrying a home stream and object ordinal.
 pub const HOMED_CAPABILITY: u8 = 13;
-/// Capability snapshot carrying an entry marker (`Foreign` or `Telemetry`) and slot index.
 pub const MARKER_CAPABILITY: u8 = 15;
-/// Cross-unit published register `Publisher[T]` snapshot (format 36).
 pub const POSTED_PUBLISHER: u8 = 16;
-/// Cross-unit published register `Reader[T]` snapshot (format 36).
 pub const POSTED_READER: u8 = 17;
 const CLOCK_KIND: u8 = 2;
 
-/// The stream and ordinal assigned to a virtual Clock at construction.
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
 pub struct ClockHome {
     pub stream: u32,
@@ -28,7 +22,6 @@ pub struct ClockHome {
 }
 
 impl ClockHome {
-    /// Read the body after the receiver-assigned ordinal.
     pub fn read(c: &mut Cursor<'_>) -> Result<Self, Corrupt> {
         if c.u8()? != CLOCK_KIND {
             return Err(Corrupt);
@@ -73,39 +66,22 @@ impl TakePoint {
 
 #[derive(Debug, Eq, PartialEq)]
 pub enum Arrival<'a> {
-    /// Inbox ordinal, sender stream, per-(sender, inbox) FIFO send sequence, and value.
     Item(u64, u32, u64, Value<'a>),
     Close(u64),
     SealAnswer(u64),
     Settlement(u64, Settlement<'a>),
-    /// The helper's ordinal, its outcome, its unused step grant (MEM-30),
-    /// the run grants its owner keeps charged through its own end, and its
-    /// survivors.
     HelperEnd(u64, HelperOutcome<'a>, u64, u64, Vec<Survivor>),
-    /// Making stream, connection ordinal there, retained header, unused room.
     LastRelease(u32, u64, u64, u64),
-    /// Home stream and node ordinal there.
     SharedRelease(u32, u64),
     Cancel,
     Refund(Credit),
-    /// NET-20: the shared receive, by its ordinal among the unit's, has
-    /// something to take. Taken at a scheduler pump.
     SharedReady(u64),
-    /// NET-20: one take from the shared receive of that ordinal: the
-    /// socket's name there and what was taken. Taken in the operation.
     SharedTaken(u64, u64, Taken<'a>),
-    /// NET-20: one answer on a write half lent to the shared receive of that
-    /// ordinal: the half's name there and what it got. Taken in the operation.
     SharedSent(u64, u64, Sent),
-    /// P2 `posted.read` / `posted.read_if_newer`: observed version, optional
-    /// `BLOB_STREAM` digest, inline run-length `repeat_count >= 1`, and any
-    /// nested handle receiver ordinals. Taken at its own call site.
     PostedRead(PostedRead),
-    /// P2 `Posted` root's last-handle release at its home (or owner after home ended).
     PostedRelease(u32, u64),
 }
 
-/// Which `posted` read operation produced an [`Arrival::PostedRead`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u8)]
 pub enum PostedReadKind {
@@ -129,7 +105,6 @@ impl PostedReadKind {
     }
 }
 
-/// Wire body of [`Arrival::PostedRead`] (format 36).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PostedRead {
     pub reader_ordinal: u64,
@@ -143,8 +118,6 @@ pub struct PostedRead {
 }
 
 impl Arrival<'_> {
-    /// Whether a replay takes this arrival at the site that asks for it, not
-    /// at a unit's general take.
     pub fn own_site(&self) -> bool {
         matches!(
             self,
@@ -157,37 +130,27 @@ impl Arrival<'_> {
     }
 }
 
-/// What a lent write half answered. A send that would block is not written:
-/// it took nothing.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Sent {
-    /// A send or commit took this many of the offered bytes.
     Committed(u64),
-    /// A send or commit failed with this errno and took nothing.
     Failed(u32),
-    /// The half's wake was taken, with the bytes a pending send committed.
     Woke(u64),
 }
 
-/// What one take from a shared receive got.
 #[derive(Debug, Eq, PartialEq)]
 pub enum Taken<'a> {
     Bytes(&'a [u8]),
-    /// The peer ended the stream.
     Ended,
-    /// The socket failed with this errno.
     Failed(u32),
 }
 
 #[derive(Debug, Eq, PartialEq)]
 pub enum Settlement<'a> {
-    /// Accepted waiting send with its assigned per-(sender, inbox) FIFO sequence.
     Accepted(u64),
     Closed(Value<'a>),
     Withdrawn,
 }
 
-/// A `refund` take; `counted` marks the release of a counted charge.
 #[derive(Debug, Eq, PartialEq)]
 pub struct Credit {
     pub limit: u64,
@@ -195,9 +158,6 @@ pub struct Credit {
     pub counted: bool,
 }
 
-/// What a helper-end survivor is. A `Secret` designation and sealed bytes
-/// carry their designation's origin kind; no other kind has one. The order
-/// is the wire's: by kind tag, then origin kind.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum SurvivorKind {
     Connection,
@@ -249,8 +209,6 @@ impl SurvivorKind {
     }
 }
 
-/// A survivor's name: what it is, the stream that made it or is its home,
-/// and its ordinal in that stream.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct SurvivorName {
     pub kind: SurvivorKind,
@@ -319,16 +277,8 @@ impl Cause<'_> {
 #[derive(Debug, Eq, PartialEq)]
 pub enum CauseDetail<'a> {
     None,
-    /// The message's text and its `String` capacity: 0 for static text, which
-    /// no limit pays for. The capacity is what the join charges for the text.
-    Fail {
-        message: &'a [u8],
-        capacity: u64,
-    },
-    Capacity {
-        requested: u64,
-        available: u64,
-    },
+    Fail { message: &'a [u8], capacity: u64 },
+    Capacity { requested: u64, available: u64 },
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -349,7 +299,6 @@ impl<'a, V> HelperOutcome<'a, V> {
         }
     }
 
-    /// The same outcome with its result, if any, as `f` gives it.
     pub fn map<W>(self, f: impl FnOnce(V) -> W) -> HelperOutcome<'a, W> {
         match self {
             Self::Returned(v) => HelperOutcome::Returned(f(v)),
@@ -359,7 +308,6 @@ impl<'a, V> HelperOutcome<'a, V> {
         }
     }
 
-    /// The outcome's body after its kind; `value` writes a result.
     fn put(&self, out: &mut Vec<u8>, value: impl FnOnce(&V) -> &[u8]) {
         match self {
             Self::Returned(v) => out.extend_from_slice(value(v)),
@@ -374,8 +322,6 @@ impl<'a, V> HelperOutcome<'a, V> {
     }
 }
 
-/// A value's checked wire bytes. Part order and the layout of plain bytes
-/// are interpreted only once the receiver knows their type.
 #[derive(Debug, Eq, PartialEq)]
 pub struct Value<'a>(&'a [u8]);
 
@@ -388,12 +334,10 @@ impl<'a> Value<'a> {
         self.0
     }
 
-    /// The served Dir mounts held directly by this value, in part order.
     pub fn dir_mounts(&self) -> Vec<super::DirMount> {
         dir_mounts(self.0, true)
     }
 
-    /// The `BLOB_STREAM` SHA-256 digests referenced by `Shared` snapshots in this value.
     pub fn shared_digests(&self) -> Vec<[u8; 32]> {
         shared_digests(self.0, true)
     }
@@ -421,10 +365,6 @@ impl<'a> Value<'a> {
         canonical
     }
 
-    /// This value with its snapshot ordinals (including nested `Shared`
-    /// receiver ordinals), in the order they are written, replaced by
-    /// `ordinals`: the receiving unit's form of a value whose sender wrote
-    /// ordinal 0 in each.
     pub fn with_ordinals(&self, ordinals: &[u64]) -> Vec<u8> {
         let mut out = Vec::with_capacity(self.0.len());
         let mut start = 0;
@@ -449,7 +389,6 @@ impl<'a> Value<'a> {
     }
 }
 
-/// A crossed value without receiver-assigned snapshot ordinals.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CanonicalValue<'a>(&'a [u8]);
 
@@ -466,16 +405,13 @@ impl<'a> CanonicalValue<'a> {
         dir_mounts(self.0, false)
     }
 
-    /// The `BLOB_STREAM` SHA-256 digests referenced by `Shared` snapshots in this value.
     pub fn shared_digests(&self) -> Vec<[u8; 32]> {
         shared_digests(self.0, false)
     }
 }
 
 enum OrdinalSpan {
-    /// Stripped by `canonical()`, replaced by `with_ordinals()`.
     Replace(usize, usize),
-    /// Stripped by `canonical()`, preserved verbatim by `with_ordinals()`.
     Strip(usize, usize),
 }
 
@@ -609,7 +545,6 @@ fn snapshot(c: &mut Cursor<'_>, kind: u8) -> Result<(), Corrupt> {
     match kind {
         0 => {
             origin(c)?;
-            // `cap`, room `b`, the item's logical size and flat bytes.
             c.take(32)?;
             for _ in 0..c.varint()? {
                 for _ in 0..4 {

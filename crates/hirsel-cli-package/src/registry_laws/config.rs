@@ -30,10 +30,8 @@ pub(super) fn route_row(prefix: &str, authority: &str, preview: bool, legal: u8)
     )
 }
 
-/// The built-in route's trust pins (`deploy/config/registry.json` in `hirsel-lang/registry`).
 const DEPLOY: &str = include_str!("../../../hirsel-pkg-registry/src/public_registry.json");
 
-/// A user `Global` row carrying the deployed trust pins.
 fn deployed_row() -> String {
     let deploy: serde_json::Value = serde_json::from_str(DEPLOY).unwrap();
     let trust = &deploy["trust"];
@@ -48,8 +46,6 @@ fn deployed_row() -> String {
 }
 
 pub(super) fn route_checks() {
-    // Bug: a fresh install has no route to the public registry, or ships pins
-    // that differ from the deployment config.
     let builtin = parse_routes(&routes("")).unwrap();
     let builtin = builtin.for_name(TARGET).unwrap();
     let deployed = parse_routes(&routes(&deployed_row())).unwrap();
@@ -58,8 +54,6 @@ pub(super) fn route_checks() {
     assert!(builtin.preview());
     assert_eq!(builtin.trust_digest(), deployed.trust_digest());
     assert_eq!(builtin.legal_key(), deployed.legal_key());
-    // Bug: the built-in route shadows a longer user prefix, or a user prefix
-    // drops the built-in default for every other scope.
     let tenant = parse_routes(&routes(&route_row("fixture.test/*", BETA, true, 3))).unwrap();
     assert_eq!(
         tenant.for_name(TARGET).unwrap().origin().to_string(),
@@ -103,7 +97,6 @@ pub(super) fn route_checks() {
         (11, 12, 1, 13)
     );
     let routes = parse_routes(&text).unwrap();
-    // Bug: the built-in `Global` route survives beside a user `Global` row.
     assert_ne!(
         routes.for_name("another.test/wrap").unwrap().trust_digest(),
         builtin.trust_digest()
@@ -204,8 +197,6 @@ fn public_preview_requires_the_operator_signature_and_release_proof() {
         Error::MerkleRoot
     );
 
-    // Bug: the built-in route accepts a checkpoint for the public log that
-    // the pinned release key did not sign.
     let builtin = parse_routes(&routes("")).unwrap();
     assert_eq!(
         builtin

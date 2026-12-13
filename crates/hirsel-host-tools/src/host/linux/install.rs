@@ -1,12 +1,8 @@
-//! How an installation's compiler finds its shipped libraries on Linux: the ELF
-//! loader's RPATH, which the installed copy points at the prefix.
 use std::{
     io,
     path::{Path, PathBuf},
 };
 
-/// The installed compiler's bytes: `bytes` with its RPATH rewritten to the
-/// prefix's `lib/` beside it or above it.
 pub fn installed_executable(mut bytes: Vec<u8>, source: &Path) -> io::Result<Vec<u8>> {
     let rpath = dynamic_strings(&bytes)?
         .into_iter()
@@ -30,8 +26,6 @@ pub fn installed_executable(mut bytes: Vec<u8>, source: &Path) -> io::Result<Vec
     Ok(bytes)
 }
 
-/// The directories a shared object's RUNPATH or RPATH names, with `$ORIGIN`
-/// as `origin`, and the names of the libraries it needs.
 pub fn loaded_libraries(bytes: &[u8], origin: &Path) -> io::Result<(Vec<PathBuf>, Vec<String>)> {
     let entries = dynamic_strings(bytes)?;
     let search = entries
@@ -52,15 +46,12 @@ pub fn loaded_libraries(bytes: &[u8], origin: &Path) -> io::Result<(Vec<PathBuf>
     Ok((search, needed))
 }
 
-/// One string-valued entry of an ELF object's dynamic section.
 struct DynamicString {
     tag: object::elf::DynamicTag,
-    /// The string's file offset.
     offset: usize,
     value: Vec<u8>,
 }
 
-/// The NEEDED, RPATH and RUNPATH strings of a 64-bit little-endian ELF.
 fn dynamic_strings(bytes: &[u8]) -> io::Result<Vec<DynamicString>> {
     use object::read::elf::{Dyn as _, FileHeader as _, SectionHeader as _};
     let malformed = |error: object::Error| io::Error::other(format!("malformed ELF: {error}"));

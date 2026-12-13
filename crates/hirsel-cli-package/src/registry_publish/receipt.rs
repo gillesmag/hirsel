@@ -123,8 +123,7 @@ pub(super) fn confirm(
     )
 }
 
-/// A pre-cutover combined genesis signed its first release at generation zero.
-/// Confirm the exact historical intent when the immutable label rejects a retry.
+/// Confirm an older combined-genesis release signed at generation zero when a retry hits the immutable label.
 pub(super) fn resume_genesis(
     client: &Client<'_>,
     job: &Job,

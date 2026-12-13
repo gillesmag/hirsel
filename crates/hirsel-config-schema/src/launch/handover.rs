@@ -1,7 +1,6 @@
 use super::{Assignments, TIME_MS_MAX, merge};
 use crate::host_v1::HandoverSettings;
 
-/// Broker limits, checked before the launcher accepts a session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HandoverLimits {
     pub max_sockets: u32,

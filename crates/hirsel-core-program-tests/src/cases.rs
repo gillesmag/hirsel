@@ -1,4 +1,3 @@
-//! Source corpus assertions over per-definition products and reached units.
 mod budgets;
 mod callables;
 use crate::{Checked, LIMIT, core_dir, package, repo};
@@ -262,9 +261,6 @@ pub(crate) fn run_source_case(path: &Path, source: String) -> Vec<String> {
         assert!(steps > 0);
         assert_eq!(steps, separate_steps);
 
-        // The copied order has 128 entries. Its sum is 129*130/2 minus 1
-        // and 65 for the two removals, plus 10 for the update and 210 for
-        // the appended entry. The empty clone's first value is 42.
         let run =
             |key| eval::run_map_observed(module, functions["promotion_run"], &[], 1 << 20, key);
         let (promoted, strong) = run([0; 16]);
@@ -304,8 +300,6 @@ pub(crate) fn run_source_case(path: &Path, source: String) -> Vec<String> {
                 ("hold_only", [t]) if *t == "u32" => (36, 4, 4),
                 _ => continue,
             };
-            // A block's size is a layout query until the checked module's
-            // layouts resolve it, as each engine does before running it.
             let recipes = hirsel_core_layout::compute(&module.types).unwrap();
             let native = hirsel_core_ir::native_layout::resolve(Cow::Borrowed(module), &recipes);
             let Some(b) = &native.functions[unit.function.index()].body else {
@@ -348,8 +342,6 @@ pub(crate) fn run_source_case(path: &Path, source: String) -> Vec<String> {
     let mut want_gaps = vec![];
     let mut want_resources = vec![];
     let mut failures = vec![];
-    // Bug: a build from `main` accepted a program whose unreached definition `check`
-    // refuses. Law: the walk from the case's entry carries every refusal of the check.
     if let Some(entry) = &p.entry {
         let built = product.reachable(entry, LIMIT).unwrap().diagnostics;
         if let Some(r) = product.diagnostics.iter().find(|r| !built.contains(r)) {
@@ -368,10 +360,6 @@ pub(crate) fn run_source_case(path: &Path, source: String) -> Vec<String> {
                 true
             }
         };
-    // Bug: two slots share a home while one is still needed (an address taken and
-    // kept, a value read after another slot's write). Law: the module engines see,
-    // its slots shared (hirsel_core_ir::extent::share_slots), is well formed and
-    // gives every run below its expected value.
     let mut shared = module.clone();
     let Module {
         functions: bodies,
@@ -386,10 +374,6 @@ pub(crate) fn run_source_case(path: &Path, source: String) -> Vec<String> {
             "CoreIR with shared slots is not well formed: {e:?}"
         ));
     }
-    // Bug: residue drops a check that can still fire or rewrites a value (the
-    // release native pass, otherwise run only in sentinel `llvm_source`). Law: the
-    // module residue::specialize plans is well formed and every run below reports
-    // what the unspecialized module reports.
     let specialized = std::cell::OnceCell::new();
     let found = refusals::found(&refusals, &modules, &index, main);
     let compared = refusal_match::compare(&source, &found, true);
@@ -640,8 +624,6 @@ pub(crate) fn run_source_case(path: &Path, source: String) -> Vec<String> {
                 }
             }
             ["run", call, "=", want @ ..] | ["reference", "run", call, "=", want @ ..] => {
-                // `evaluator-only:cranelift,llvm` (last): the named native walkers do
-                // not hold this run yet and require it to disagree; the evaluator does.
                 let want = match want {
                     [w @ .., m] if m.starts_with("evaluator-only:") => {
                         let engines = &m["evaluator-only:".len()..];
@@ -655,8 +637,6 @@ pub(crate) fn run_source_case(path: &Path, source: String) -> Vec<String> {
                     }
                     w => w,
                 };
-                // SITES.md: a site resolves through its item's place in the source
-                // table, `line:column` (columns count scalars) in the case file.
                 let site = |a: hirsel_core_ir::Anchor| {
                     numeric_cost::source_site(
                         &p,
@@ -709,7 +689,6 @@ pub(crate) fn run_source_case(path: &Path, source: String) -> Vec<String> {
         ));
     }
     let mut got_gaps: Vec<String> = gaps.iter().map(|g| g.message.to_string()).collect();
-    // A gap is a kind of unbuilt construct: each kind is listed once per case.
     got_gaps.sort();
     got_gaps.dedup();
     want_gaps.sort();
@@ -743,8 +722,6 @@ fn split_facts(module: &Module) -> Option<String> {
         .pop()
         .unwrap();
     let linked = Facts::program(&[&library, &application], &[]);
-    // A kept module's facts come back whole from its consumed rows, and never
-    // from its bodies' rows alone, which leave out its declarations.
     if Facts::restore(module, &whole.consumed(module)).as_ref() != Some(&whole) {
         return Some("facts restored from consumed rows differ".into());
     }
@@ -819,10 +796,6 @@ pub(super) fn run_expect(
     if let Some(e) = engines::agree(module, f, &args, call) {
         return Some(e);
     }
-    // The evaluator stops (panics) on a malformed run; that is this run's failure, so
-    // the corpus names the case it stopped in and checks the rest. Every stored NaN is
-    // scrambled, so a reader of float bytes other than `reinterpret` misses its run
-    // line (FORM #97).
     let (report, work) = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let nans = eval::Nans::Scrambled;
         match copies {
@@ -856,7 +829,6 @@ pub(super) fn run_expect(
     if let ["fail", causes] = want
         && causes.contains('@')
     {
-        // `Kind@line:column` per cause: the site the evaluator reports (SITES.md).
         let eval::Outcome::Failed(kinds) = &report.outcome else {
             return Some(format!(
                 "run {call}: want fail {causes}, got {:?}",
@@ -871,7 +843,6 @@ pub(super) fn run_expect(
         let got = got.join(",");
         return (got != *causes).then(|| format!("run {call}: want fail {causes}, got fail {got}"));
     }
-    // Reading a float result observes it as `reinterpret` does.
     let got = match report.outcome {
         eval::Outcome::Returned(xs) => eval::Outcome::Returned(
             sig.results
@@ -1144,7 +1115,6 @@ fn recovered_header_cases() -> Vec<String> {
             std::fs::read_to_string(root().join(format!("fixtures/ice-places-358-{name}.hirsel")))
                 .unwrap();
         if repaired {
-            // The reserved local, wherever it sits in a call (`as_bytes` stays).
             source = source.replace(" bytes", " enc");
         }
         std::fs::write(&path, &source).unwrap();
@@ -1326,7 +1296,6 @@ pub fn worker() -> u64 { 0 }
         toolchain: false,
     });
 
-    // An image overlay can discover the sibling after the root member is indexed.
     let mut base = inputs.clone();
     base.packages.last_mut().unwrap().sources.truncate(1);
     let corpus = base.load().unwrap();
@@ -1350,7 +1319,6 @@ pub fn worker() -> u64 { 0 }
     let checked = Checked::check(inputs, files, None);
     let product = &checked.product;
 
-    // LANG-7 puts the collision at the declaration and the stutter at the second token.
     let diagnostics = product.machine_diagnostics().unwrap();
     assert_eq!(diagnostics.len(), 2, "{:?}", product.diagnostics);
     for (module, source, marker, token, cause) in [

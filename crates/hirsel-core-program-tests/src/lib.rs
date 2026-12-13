@@ -1,8 +1,6 @@
-//! Whole-program laws consume the driver's checked products and reached units.
 #[cfg(test)]
 hirsel_guard::install!();
 
-// These source-only laws use private stores and do not open shipped products.
 const FIXTURE_COMPILER: hirsel_core_ids::CompilerIdentity =
     hirsel_core_ids::CompilerIdentity::new(hirsel_core_ids::ContentHash([0; 32]));
 
@@ -17,7 +15,6 @@ mod libraries;
 use libraries::library_id;
 use libraries::load_libraries;
 
-/// The fixed instance limit the corpus cases walk with.
 pub(crate) const LIMIT: InstanceLimit = InstanceLimit::fixed(1 << 16);
 
 pub fn repo() -> PathBuf {
@@ -46,13 +43,11 @@ fn std_manifest() -> PackageManifest {
     manifest
 }
 
-/// Fixtures can opt in to checking against library sources.
 pub fn source_manifest(source: &str, path: PathBuf, core: &Path, module: &str) -> CorpusManifest {
     let mut dependencies = vec![package("core")];
     let mut packages = vec![PackageManifest::directory(core, package("core"), true).unwrap()];
     let uses_runner = source.lines().any(|line| line == "// library: runner");
     let uses_std = source.lines().any(|line| line == "// library: std");
-    // Runner signatures name Store types, so its cases can name them too.
     if uses_runner || source.lines().any(|line| line == "// library: store") {
         dependencies.push(package("store"));
     }
@@ -92,8 +87,6 @@ pub fn source_manifest(source: &str, path: PathBuf, core: &Path, module: &str) -
     inputs
 }
 
-/// Whether `name` is the case's own package: `app`, or one a `// fixture: source`
-/// section declares.
 #[cfg(test)]
 pub(crate) fn case_package(source: &str, name: &str) -> bool {
     name == "app"
@@ -103,12 +96,6 @@ pub(crate) fn case_package(source: &str, name: &str) -> bool {
             .any(|package| package == name)
 }
 
-/// A case may hold several packages' sources. `// fixture: source PACKAGE MODULE [test]`
-/// starts a section; the lines before the first are `app`'s `main`, and a section
-/// whose package is not `app` is a package `app` depends on. `test` marks a
-/// `tests.sources` file. `// fixture: stated_loops` sets that `hirsel.hcfg` key on `app`.
-/// Each section keeps its lines' numbers in the case file, so a site is the case's
-/// own `LINE:COL` whichever section holds it.
 fn fixture_packages(source: &str, inputs: &mut CorpusManifest) {
     let stated_loops = source.lines().any(|l| l == "// fixture: stated_loops");
     let lines: Vec<&str> = source.split_inclusive('\n').collect();
@@ -189,8 +176,6 @@ fn fixture_packages(source: &str, inputs: &mut CorpusManifest) {
     }
 }
 
-/// A source request and its immutable products, keeping their private store alive.
-/// Native and evaluator laws use the same request and instance collection.
 pub struct Checked {
     pub product: Arc<CheckProduct>,
     pub corpus: Corpus,
@@ -234,8 +219,6 @@ impl Checked {
         store: PathBuf,
     ) -> Self {
         let mut inputs = corpus.manifest.clone();
-        // A corpus control can replace bytes without changing its declaration's
-        // module. Preserve each inventory file when a module spans several files.
         for (i, source) in corpus.sources.iter().enumerate() {
             let path = files.path().join(format!("source-{i}.hirsel"));
             std::fs::write(&path, &source.text).unwrap();
@@ -379,17 +362,14 @@ mod slots;
 #[cfg(test)]
 mod tcp_options;
 
-/// The W3c socket law is shared by the evaluator and both native source suites.
 pub mod wire_socket {
     include!("../tests/support/wire_socket.rs");
 }
 
-/// P3 S2 portable `net.info` / `read_info` / `write_info` / `shared_info` loopback law.
 pub mod wire_net_info {
     include!("../tests/support/wire_net_info.rs");
 }
 
-/// P3 S5 UDP symmetry (`UdpOptions` + `UdpPacket.stamp`) native loopback law.
 pub mod p3_udp_stamps {
     include!("../tests/support/p3_udp_stamps.rs");
 }

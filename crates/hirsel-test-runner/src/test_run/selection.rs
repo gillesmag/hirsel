@@ -1,11 +1,8 @@
-//! Which tests a request selects, each run of them, and each test's own run
-//! configuration.
 use super::SEED_ENV;
 use crate::property_corpus;
 use hirsel_core_driver::{CheckProduct, NativeOptions, NativeStop};
 use hirsel_core_ids::{ContentHash, DefPath, PackageId};
 
-/// Each run of `tests`: one round per seed, each round every test in order.
 pub fn instances(
     tests: &[DefPath],
     sim: bool,
@@ -22,8 +19,6 @@ pub fn instances(
         .collect()
 }
 
-/// Intersect captured instances with the checked, name-selected inventory.
-/// Preserve the first occurrence of each pair, including unseeded runs.
 pub fn recorded_instances(
     tests: &[DefPath],
     rows: &[(String, Option<u64>)],
@@ -52,8 +47,6 @@ pub fn select_tests(
             .filter(|path| owner.is_none_or(|owner| &path.0.package == owner))
     };
     runs.check_names(&own_tests().collect())?;
-    // Each --exact path already resolved to a definition; one that is not
-    // this package's test selects nothing, which is a refusal, never a pass.
     if let Some(path) = exact
         .iter()
         .find(|path| !own_tests().any(|test| test == *path))
@@ -86,7 +79,6 @@ pub fn select_tests(
         .collect())
 }
 
-/// Each test's own run configuration; one test's never changes another's.
 pub(super) fn configure(
     product: &CheckProduct,
     runs: &hirsel_pkg::package_dir::TestRuns,
@@ -130,8 +122,6 @@ pub(super) fn configure(
             .filter(|p| p.ty == "core@1/core/Exec")
             .count();
         if !replay {
-            // Every grant this test's command line does not approve,
-            // Exec then Foreign, each in parameter order.
             let mut refusals = Vec::new();
             for grant in test_options.exec_grants().iter().take(exec) {
                 if !options
@@ -144,7 +134,6 @@ pub(super) fn configure(
             }
             for interface in decl.parameters.iter().filter_map(|p| p.foreign_interface()) {
                 let bound = test_options.foreign_grants.contains(interface);
-                // A contained interface needs no command-line approval (FFI-14).
                 let approved = options.foreign_grants.contains(interface)
                     || product.contains_foreign_module(interface);
                 let reason = match (bound, approved) {

@@ -97,14 +97,10 @@ pub struct Install {
     pub prefix: Option<PathBuf>,
     pub commit: Option<String>,
     pub receipt: Option<(PathBuf, Receipt)>,
-    /// Why the compiler itself does not upgrade this installation, and who does.
     pub refusal: Failure,
 }
 
 impl Install {
-    /// Classify the physical executable and its installation. Explicit
-    /// upgrade may query the package database. Local version inspection does not
-    /// start a package manager.
     pub fn observe(identity: &Identity<'_>, query_managers: bool) -> Self {
         let build = identity.registered_root.and_then(build_record);
         let commit = build.as_ref().map(|record| record.commit.clone());
@@ -147,8 +143,6 @@ impl Install {
     }
 }
 
-/// Whether `prefix` holds the `current`-link layout of the installers from
-/// before the launcher: `bin/hirsel -> ../current/hirsel` or a `current` link.
 pub(crate) fn has_pre_launcher_layout(prefix: &Path) -> Result<bool> {
     let dir = match rustix::fs::open(prefix, crate::fsx::DIR, Mode::empty()) {
         Ok(dir) => dir,
@@ -166,8 +160,6 @@ pub(crate) fn has_pre_launcher_layout(prefix: &Path) -> Result<bool> {
 
 const PRE_LAUNCHER_PUBLIC: &str = "../current/hirsel";
 
-/// Refuse a prefix written by an installer from before the launcher and name
-/// the command that installs a fresh launcher prefix beside it.
 pub(crate) fn pre_launcher(prefix: &Path) -> Failure {
     crate::transaction::unusable(
         prefix,
@@ -176,7 +168,6 @@ pub(crate) fn pre_launcher(prefix: &Path) -> Failure {
     )
 }
 
-/// Check the first executable Hirsel on the invoking PATH without running it.
 pub(crate) fn check_fresh_path(prefix: &Path, target: &str) -> Result<()> {
     let selected = env::var_os("PATH").and_then(|path| {
         env::split_paths(&path).find_map(|directory| {
@@ -259,8 +250,6 @@ fn standalone(
             },
         });
     }
-    // A compiler that the pre-launcher installer, or that layout's own
-    // `hirsel upgrade`, put at `<prefix>/versions/<version>/hirsel`.
     let prefix = directory
         .parent()
         .filter(|path| path.file_name() == Some(OsStr::new("versions")))

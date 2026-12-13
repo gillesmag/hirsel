@@ -1,9 +1,3 @@
-// Git source laws L23, L24 and L30 to L37 (packages.md section 12), included into
-// `package_add_laws` after laws.rs. The fixture is a smart-HTTP protocol version 2 server
-// behind the CONNECT proxy, routed by host (alpha.test, beta.test, github.com), holding
-// repositories as tables of objects and refs. Its objects are checked against the commit ids
-// Git 2.43.0 computed over the same bytes, so a writer bug fails the fixture, not the law.
-
 use super::PACKAGE_X_SOURCE;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Mutex;
@@ -34,8 +28,6 @@ const WRAP_MANIFEST: &str = r#"pkg_v1.Package(
 const WRAP_V1: &str = "pub fn one() -> u64 { 1u64 }\n";
 const WRAP_V2: &str = "pub fn one() -> u64 { 2u64 }\n";
 
-// ---- Git objects, written from gitformat-pack and Git's object format ----
-
 #[derive(Clone)]
 enum Node {
     File(Vec<u8>),
@@ -44,7 +36,6 @@ enum Node {
     Tree(Tree),
 }
 
-/// A tree as names to nodes; a name is written verbatim, so a test can hold a `/` in one.
 #[derive(Clone, Default)]
 struct Tree(BTreeMap<Vec<u8>, Node>);
 
@@ -97,7 +88,6 @@ impl Tree {
         self
     }
 
-    /// An entry of this tree named `name` exactly, `/` included.
     fn named(mut self, name: &str, node: Node) -> Self {
         self.0.insert(name.as_bytes().to_vec(), node);
         self
@@ -135,7 +125,6 @@ fn sha1(bytes: &[u8]) -> Vec<u8> {
     hasher.finalize().to_vec()
 }
 
-/// Objects by id, as a server holds them.
 #[derive(Clone, Default)]
 struct Objects(BTreeMap<String, (Kind, Vec<u8>)>);
 
@@ -196,8 +185,6 @@ impl Objects {
         )
     }
 
-    /// Every object a depth-1 fetch of `commit` sends: the commit, its trees and blobs, and no
-    /// submodule commit.
     fn reachable(&self, commit: &str) -> Vec<String> {
         let mut out = vec![commit.to_owned()];
         let (_, data) = &self.0[commit];
@@ -229,7 +216,6 @@ impl Objects {
     }
 }
 
-/// r1's tree at C1 (packages.md section 12, Git fixtures).
 fn r1_tree() -> Tree {
     Tree::default()
         .file(
@@ -242,7 +228,6 @@ fn r1_tree() -> Tree {
         .file("wrap/wrap.hirsel", WRAP_V1)
 }
 
-/// r1's objects, with C1 and C2 checked against Git 2.43.0's ids.
 fn r1_objects() -> Objects {
     let mut objects = Objects::default();
     let c1 = objects.commit(&r1_tree(), None, 1_700_000_000, "v1");
@@ -258,15 +243,10 @@ fn r1_objects() -> Objects {
     objects
 }
 
-// ---- Packs ----
-
 enum Entry {
     Whole(Kind, Vec<u8>),
-    /// A delta against the entry at this index of the pack.
     Offset(usize, Vec<u8>),
-    /// A delta against the object with this id.
     Reference(String, Vec<u8>),
-    /// Bytes written as they are, header and all.
     Raw(Vec<u8>),
 }
 
@@ -297,7 +277,6 @@ fn deflate(data: &[u8]) -> Vec<u8> {
     miniz_oxide::deflate::compress_to_vec_zlib(data, 6)
 }
 
-/// A copy instruction of `size` bytes from `offset` of the base.
 fn copy_op(out: &mut Vec<u8>, offset: u32, size: u32) {
     let mut op = 0x80u8;
     let mut args = Vec::new();
@@ -319,7 +298,6 @@ fn copy_op(out: &mut Vec<u8>, offset: u32, size: u32) {
     out.extend(args);
 }
 
-/// A delta that copies the common prefix of `base` and `target` and inserts the rest.
 fn delta(base: &[u8], target: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     varint(&mut out, base.len() as u64);
@@ -340,12 +318,10 @@ fn delta(base: &[u8], target: &[u8]) -> Vec<u8> {
     out
 }
 
-/// A version 2 pack of `entries`, with its trailing checksum.
 fn write_pack(entries: &[Entry]) -> Vec<u8> {
     write_pack_at(entries).0
 }
 
-/// `write_pack`, with the offset of each entry.
 fn write_pack_at(entries: &[Entry]) -> (Vec<u8>, Vec<usize>) {
     let mut out = b"PACK".to_vec();
     out.extend_from_slice(&2u32.to_be_bytes());
@@ -386,13 +362,10 @@ fn write_pack_at(entries: &[Entry]) -> (Vec<u8>, Vec<usize>) {
     (out, offsets)
 }
 
-/// How a repository answers a fetch.
 #[derive(Clone, Copy, Default, Eq, PartialEq)]
 enum Packing {
-    /// Every object whole.
     #[default]
     Whole,
-    /// Blobs and trees as `OFS_DELTA` and `REF_DELTA` entries, one `REF_DELTA` before its base.
     Deltas,
 }
 
@@ -409,7 +382,6 @@ fn pack_of(objects: &Objects, ids: &[String], packing: Packing) -> Vec<u8> {
         .partition(|id| objects.0[*id].0 == Kind::Tree);
     let data = |id: &String| objects.0[id].1.clone();
     let mut entries = Vec::new();
-    // The second tree as a delta named by id, before the first tree it is made from.
     if trees.len() > 1 {
         entries.push(Entry::Reference(
             trees[0].clone(),
@@ -440,8 +412,6 @@ fn pack_of(objects: &Objects, ids: &[String], packing: Packing) -> Vec<u8> {
     write_pack(&entries)
 }
 
-// ---- The server ----
-
 fn pkt(out: &mut Vec<u8>, data: &[u8]) {
     out.extend_from_slice(format!("{:04x}", data.len() + 4).as_bytes());
     out.extend_from_slice(data);
@@ -468,13 +438,11 @@ fn pkt_lines(body: &[u8]) -> Vec<Option<String>> {
 struct Repo {
     objects: Objects,
     refs: BTreeMap<String, String>,
-    /// The branch `HEAD` points at.
     head: Option<String>,
     packing: Packing,
 }
 
 impl Repo {
-    /// A repository whose `refs/tags/v1`, `refs/heads/main` and `HEAD` name `commit`.
     fn at(objects: Objects, commit: &str) -> Self {
         Self {
             objects,
@@ -504,7 +472,6 @@ struct Request {
 enum Reply {
     Ok(&'static str, Vec<u8>),
     Status(u16, Vec<(&'static str, String)>),
-    /// The whole response, written by the law.
     Raw(Box<dyn FnOnce(&mut dyn Write) + Send>),
 }
 
@@ -512,7 +479,6 @@ type Hook = Box<dyn FnMut(&Request) -> Option<Reply> + Send>;
 
 #[derive(Default)]
 struct Served {
-    /// Repositories by host and path, as `alpha.test/r1`.
     repos: BTreeMap<String, Repo>,
     log: Vec<String>,
     hook: Option<Hook>,
@@ -554,7 +520,6 @@ fn ls_refs(repo: &Repo, prefixes: &[&str]) -> Vec<u8> {
     out
 }
 
-/// A `fetch` response: shallow-info when deepened, then the pack on side band 1.
 fn fetch_reply(repo: &Repo, wants: &[&str], deepen: bool) -> Vec<u8> {
     let mut out = Vec::new();
     for want in wants {
@@ -759,7 +724,6 @@ fn tls_config(leaf: &[u8], key: &[u8]) -> Arc<rustls::ServerConfig> {
     )
 }
 
-/// The git fixture server: a CONNECT proxy in front of routed TLS hosts.
 struct GitServer {
     served: Arc<Mutex<Served>>,
     proxy: String,
@@ -906,7 +870,6 @@ impl GitServer {
         self.served.lock().unwrap().hook = Some(Box::new(hook));
     }
 
-    /// The requests since the last call.
     fn log(&self) -> Vec<String> {
         std::mem::take(&mut self.served.lock().unwrap().log)
     }
@@ -922,14 +885,12 @@ impl GitServer {
             .env_remove("SSL_CERT_DIR");
     }
 
-    /// `hirsel add ARGS` from `dir` over the law's store `packages`.
     fn add(&self, law: &PackageLaw, dir: &str, args: &[&str]) -> (Option<i32>, String, String) {
         let mut command = add(law, dir, args);
         self.route(&mut command);
         result(command.output().unwrap())
     }
 
-    /// Any other command over package store `store`.
     fn run(&self, law: &PackageLaw, args: &[&str], store: &str) -> (Option<i32>, String, String) {
         let mut command = law.command(args, store);
         self.route(&mut command);

@@ -1,7 +1,3 @@
-//! P6 S4 / Law P6-EPOCH: bounded epoch-unit recordings via both offline
-//! `hirsel tape prune --keep-last-epochs 2` (with transitive `BLOB_STREAM` GC)
-//! and live flight recording `HIRSEL_RECORD_KEEP_EPOCHS=2`, plus `CAP-9` env
-//! invisibility.
 use crate::command::request;
 use crate::runtime::env_record_runtime;
 use crate::support::{native_options, source_request};
@@ -15,16 +11,6 @@ use std::os::unix::fs::FileExt;
 use std::path::Path;
 use std::process::Command;
 
-/// Law P6-EPOCH program:
-/// - Spawns 16 sequential epoch child units `root.0` .. `root.15`.
-/// - `root.0` allocates a 256 KiB `Shared[Bytes]` sent to `root` -> `root.15`,
-///   a 32 KiB `Shared[Bytes]` returned to `root`, and a 4 KiB dead `Shared[Bytes]`
-///   exchanged only on a unit-local connection inside `root.0`.
-/// - `root.1` .. `root.14` each allocate a unique 4 KiB `Shared[Bytes]` exchanged
-///   only on a unit-local connection inside that epoch (so `root.1`..`root.13`'s
-///   blobs are dead after pruning, while `root.14`'s blob survives).
-/// - `root.15` receives `root.0`'s 256 KiB `Shared[Bytes]`, reads every byte, and
-///   allocates its own 2 KiB `Shared[Bytes]` on a unit-local connection.
 const LAW_P6_EPOCH_PROGRAM: &str = r#"
 fn make_bytes(seed: u64, n: u64) -> Bytes {
     let mut b: Bytes = list.with_capacity(n)
@@ -151,7 +137,6 @@ fn check_bounded_tape(
     dead_blobs: &BTreeSet<[u8; 32]>,
     work_dir: &Path,
 ) {
-    // 1. `hirsel tape verify` (human + JSON): Consistent, sealed: 3, opaque: 0, pruned: 14, blobs: 4.
     let (v_code, v_out, v_err) = request(
         &[
             "tape".into(),
@@ -194,7 +179,6 @@ fn check_bounded_tape(
     assert_eq!(vj_env["result"]["pruned"], 14, "{label}: {vj_env}");
     assert_eq!(vj_env["result"]["blobs"], 4, "{label}: {vj_env}");
 
-    // 2. Dead blobs from root.0..root.13 absent; live blobs (incl. 256 KiB & 32 KiB) retained.
     let f = std::fs::File::open(tape_path).unwrap();
     let read_at = |at: u64, buf: &mut [u8]| f.read_at(buf, at);
     let (index, _) = Index::open(read_at).unwrap();
@@ -223,7 +207,6 @@ fn check_bounded_tape(
         "{label}: 32 KiB Shared[Bytes] blob missing"
     );
 
-    // Verify exact stream states: root, root.14, root.15 Recorded; root.0..root.13 Pruned.
     let mut recorded = Vec::new();
     let mut pruned = Vec::new();
     for (id, path) in index.paths() {
@@ -237,7 +220,6 @@ fn check_bounded_tape(
     let expected_pruned: Vec<String> = (0..14).map(|i| format!("root.{i}")).collect();
     assert_eq!(pruned, expected_pruned, "{label}");
 
-    // 3. Full replay seals `root`, `root.14`, `root.15` with exit 0 and exact summary line.
     let (code, out, err) = u4_replay(program, tape_path, None);
     assert_eq!(code, Some(0), "{label}: full replay failed:\n{out}\n{err}");
     assert_eq!(out, "", "{label}: full replay stdout");
@@ -247,7 +229,6 @@ fn check_bounded_tape(
         "{label}: full replay stderr"
     );
 
-    // 4. Standalone `--unit root.15` and `--unit root` seal exit 0; `--unit root.0` refuses exit 2.
     for unit in ["root.15", "root.14", "root"] {
         let (code, out, err) = u4_replay(program, tape_path, Some(unit));
         assert_eq!(
@@ -280,7 +261,6 @@ fn p6_s4_law_p6_epoch_offline_prune_and_live_flight_recorder() {
             None,
         );
 
-        // A. Record the full 16-epoch run without HIRSEL_RECORD_KEEP_EPOCHS.
         let full_tape = dir.path().join(format!("full-{backend:?}.tape"));
         let full_out = Command::new(&exe)
             .env_remove("HIRSEL_RECORD_KEEP_EPOCHS")
@@ -309,7 +289,6 @@ fn p6_s4_law_p6_epoch_offline_prune_and_live_flight_recorder() {
         );
         let all_blobs: BTreeSet<[u8; 32]> = full_idx.blobs().keys().copied().collect();
 
-        // B. Offline prune via `hirsel tape prune --keep-last-epochs 2 --json`.
         let pruned_tape = dir.path().join(format!("pruned-{backend:?}.tape"));
         let (p_code, p_out, p_err) = request(
             &[
@@ -354,7 +333,6 @@ fn p6_s4_law_p6_epoch_offline_prune_and_live_flight_recorder() {
             dir.path(),
         );
 
-        // C. Live bounded flight recording via `HIRSEL_RECORD_KEEP_EPOCHS=2`.
         let live_dir = dir.path().join(format!("live-{backend:?}"));
         std::fs::create_dir(&live_dir).unwrap();
         let live_tape = live_dir.join("flight.tape");
@@ -375,7 +353,6 @@ fn p6_s4_law_p6_epoch_offline_prune_and_live_flight_recorder() {
             "{backend:?} live bounded stderr: {}",
             String::from_utf8_lossy(&live_out.stderr)
         );
-        // Staging directory beside `flight.tape` must be completely cleaned up.
         let remaining: Vec<_> = std::fs::read_dir(&live_dir)
             .unwrap()
             .map(|e| e.unwrap().file_name())
@@ -396,7 +373,6 @@ fn p6_s4_law_p6_epoch_offline_prune_and_live_flight_recorder() {
         );
     }
 
-    // D. `hirsel tape replay --json` via package CLI surfaces `pruned: 14` and `pruned_units`.
     let pkg = dir.path().join("pkg");
     let store = dir.path().join("cli-store");
     std::fs::create_dir_all(&pkg).unwrap();

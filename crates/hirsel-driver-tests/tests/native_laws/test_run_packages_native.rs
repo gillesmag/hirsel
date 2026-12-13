@@ -482,8 +482,6 @@ fn foreign_archive_refusals_precede_the_linker() {
     use hirsel_core_layout::Target;
     use std::{fs, os::unix::fs::PermissionsExt};
 
-    // This matrix checks ELF thin archives and SHT_INIT_ARRAY, then links
-    // the x86_64 native control and a second control with the Arm Linux sysroot.
     match crate::host::HOST_TARGET {
         Target::X86_64Linux => (),
         Target::Aarch64Linux
@@ -566,7 +564,6 @@ fn granted(f: Foreign[laws.Laws]) -> Result[(), ()] {
     let ld = cc.with_file_name("ld.lld");
     let ar = cc.with_file_name("llvm-ar");
     let called = law.path("linker-called");
-    // Only link execution leaves a marker; aarch64 takes startup files and libc from the pinned Arm toolchain, not the host.
     let arm = PathBuf::from(
         std::env::var_os("HIRSEL_AARCH64_SYSROOT").expect("the pinned AArch64 sysroot"),
     );
@@ -707,8 +704,6 @@ __attribute__((constructor)) static void init(void) { write(2, "ctor\n", 5); }
                 "{PREFIX} does not define hfl_make, declared at hirsel.ai/ffi_laws@1/native/make"
             ),
         );
-        // PROG-6: FFI-3 checks the reach of retained code, so x86_64 needs no hfl_made for the
-        // arm it rules out, and a scrutinee read through a local keeps both arms.
         let entry = |name| {
             invoke(
                 "build",
@@ -728,7 +723,6 @@ __attribute__((constructor)) static void init(void) { write(2, "ctor\n", 5); }
             kept.lines().any(|line| line == made) && !called.exists(),
             "{kept}"
         );
-        // PROG-6: reaching `target.unsupported` refuses the build, warm store or not.
         let unsupported = format!(
             "PROG-6: main.refused reaches target.unsupported(\"needs aarch64\") for target {TARGET}"
         );
@@ -754,9 +748,6 @@ __attribute__((constructor)) static void init(void) { write(2, "ctor\n", 5); }
         }));
         fs::remove_file(&called).unwrap();
     }
-    // FFI-3 Imports: an undefined symbol that no admitted input defines (the archives, the
-    // runtime, the link closure's libraries) is refused before the linker runs; zlib's
-    // deflate is in none of them.
     fs::write(
         dir.join("imports.c"),
         "extern int deflate(void *, int);\nint hfl_import(void) { return deflate(0, 0); }\n",
@@ -789,7 +780,6 @@ __attribute__((constructor)) static void init(void) { write(2, "ctor\n", 5); }
             &format!("{PREFIX}: member imports.o imports deflate, which no admitted input defines"),
         );
     }
-    // The non-foreign control runs last, so the refusal rows above run even when it fails.
     for engine in ["cranelift", "llvm"] {
         let _ = (
             fs::remove_file(law.path("image")),

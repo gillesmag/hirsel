@@ -1,4 +1,3 @@
-//! Durable file replacement.
 use std::{
     fs::{self, File},
     io::{self, Write},

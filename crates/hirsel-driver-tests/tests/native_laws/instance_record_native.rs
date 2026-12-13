@@ -1,6 +1,3 @@
-// Cranelift development instance and entry records (M2). Oracle for every
-// case: a build of the same sources into an empty store, from the same source
-// files (debug lines name them).
 fn record_request(app: &str, core: &Path, dir: &Path, store: &str) -> CheckRequest {
     let mut request = source_request(app, dir);
     request.inputs.packages[1] = PackageManifest::directory(core, package("core"), true).unwrap();
@@ -30,7 +27,6 @@ fn copy_tree(from: &Path, to: &Path) {
     for entry in std::fs::read_dir(from).unwrap() {
         let entry = entry.unwrap();
         let target = to.join(entry.file_name());
-        // Test sources may be read-only links; the copy is a plain, writable file.
         if entry.path().is_dir() {
             copy_tree(&entry.path(), &target);
         } else {
@@ -38,7 +34,6 @@ fn copy_tree(from: &Path, to: &Path) {
         }
     }
 }
-/// The entry records a native store holds.
 fn entry_records(root: &Path) -> usize {
     let store = Store::cas(root).unwrap();
     store
@@ -53,9 +48,6 @@ fn executable_bytes(product: &CheckProduct, options: &NativeOptions) -> (Vec<u8>
     let built = product.build(&entry, options).unwrap();
     let status = Command::new(&built.executable).status().unwrap().code();
     let bytes = std::fs::read(&built.executable).unwrap();
-    // A slab script (Gavel CS-3) launches its host by the host's path in the
-    // store that built it, so only the host's key and the image are the
-    // program's: two stores' scripts differ in that path by design (CS-1).
     let Some(start) = hirsel_mod::slab::image_start(&bytes) else {
         return (bytes, status);
     };
@@ -65,14 +57,6 @@ fn executable_bytes(product: &CheckProduct, options: &NativeOptions) -> (Vec<u8>
     ([host.as_bytes(), &bytes[start..]].concat(), status)
 }
 
-/// Law: the entry record is keyed by the entry body's record address, which
-/// commits to the entry module's `Result` and `Exit` rows the ABI is read
-/// from. A source-backed core widens `Exit`'s alignment with a new field, so
-/// `Result`'s error payload, and the status in it, moves; the program's text
-/// is unchanged. In a primed store the entry record misses, the status is
-/// read at its new offset, and the executable equals a fresh store's, on both
-/// engines. Mutant: the entry key without the address, a
-/// stale exit offset, red on the status and the bytes.
 fn exit_layout_misses_the_entry_record(backend: Backend) {
     const APP: &str = "pub fn main() -> Result[(), Exit] { Error(exit_with(7u8)) }\n";
     const HELPER: &str = "\npub fn exit_with(status: u8) -> Exit { Exit(status: status) }\n";
@@ -132,11 +116,6 @@ fn exit_layout_misses_the_entry_record_llvm() {
     exit_layout_misses_the_entry_record(Backend::Llvm);
 }
 
-/// Law: a body record whose IR is damaged at the same length keeps a valid
-/// head, so check reuses it; the first request that reads the IR refuses
-/// with an error naming the record, and removes it. The next request checks
-/// the body again and builds a fresh store's executable. Mutant: the error
-/// without the removal, red on the file and on request 2.
 #[test]
 #[ignore = "explicit native integration target"]
 fn same_length_ir_damage_refuses_once_then_builds_fresh() {
@@ -165,8 +144,6 @@ fn same_length_ir_damage_refuses_once_then_builds_fresh() {
         *b.last_mut().unwrap() ^= 1
     }));
     drop(store);
-    // Request 1: the head is intact, so check reuses `get`; an LLVM build
-    // has no object in this store, so it reads `get`'s IR.
     let first = record_check(APP, &core, dir.path(), "store");
     assert!(first.rechecked.is_empty(), "{:?}", first.rechecked);
     let error = first
@@ -210,9 +187,6 @@ fn same_length_ir_damage_refuses_once_then_builds_fresh() {
     );
 }
 
-/// End-to-end CLI self-heal: a damaged body IR in a local cache heals inline on
-/// both `hirsel build` and `hirsel test` without exiting 2, and a subsequent
-/// unchanged `hirsel test` reports the cached test hit.
 #[test]
 #[ignore = "explicit native integration target"]
 fn cli_build_and_test_self_heal_damaged_body_record() {
@@ -266,7 +240,6 @@ fn checks_helper() -> Result[(), ()] waits {
         (output.status.code(), stdout, stderr)
     };
 
-    // Populate the store via a Cranelift build, then damage `helper`'s IR.
     let bin = dir.path().join("out-bin");
     let (code, out, err) = common("build", &["--output", &bin.display().to_string()]);
     assert_eq!(code, Some(0), "initial build: {out}\n{err}");
@@ -282,8 +255,6 @@ fn checks_helper() -> Result[(), ()] waits {
     }));
     drop(store);
 
-    // An LLVM build has no object cached yet, so it reads `helper`'s damaged IR
-    // and must transparently self-heal inline and exit 0.
     let llvm_bin = dir.path().join("out-llvm");
     let (code, out, err) = common(
         "build",
@@ -296,8 +267,6 @@ fn checks_helper() -> Result[(), ()] waits {
     );
     assert_eq!(code, Some(0), "llvm build must self-heal: {out}\n{err}");
 
-    // Damage `helper`'s IR again and run `hirsel test` with LLVM; it must also
-    // self-heal inline, exit 0, and cache the passing test for the next run.
     let store = Store::cas(&store_path).unwrap();
     let (_, record2) = check_index::ProgramIndex::open(&store)
         .unwrap()
@@ -338,17 +307,6 @@ fn checks_helper() -> Result[(), ()] waits {
     );
 }
 
-/// Law (985 a): every link-plan input the environment does not cover is in
-/// the entry key's `policy` and in the plan the executable key takes: the
-/// root limit, the grant mask, the ordered directories and the charge-report
-/// path. One body, one store: each input changed in turn builds a fresh
-/// store's executable. The charge-report path needs the observed runtime, so
-/// its case is in //:core-memory-report. The reach record's selection and the
-/// executable key take the engine, optimisation and debug rows too (R5), and
-/// the instance limit: a record from a complete walk is not used under a
-/// limit that walk exceeds. Mutant: a plan input left out of the plan's
-/// encoding, a stale executable, red; the limit left out of the selection, a
-/// build where fresh stops, red.
 #[test]
 #[ignore = "explicit native integration target"]
 fn each_plan_input_builds_a_fresh_stores_executable() {
@@ -438,8 +396,6 @@ fn each_plan_input_builds_a_fresh_stores_executable() {
             "{name}: the shared store's executable is a fresh store's"
         );
     }
-    // A record from a complete walk is not used under a limit the walk
-    // exceeds: the build stops where a fresh store's stops.
     let entry = DefPath::from_full("app@1/main/main").unwrap();
     let limited = || {
         configured(base(), |configured_options| {
@@ -464,7 +420,6 @@ fn each_plan_input_builds_a_fresh_stores_executable() {
     );
 }
 
-/// The instance records a store holds, with their addresses.
 fn instance_records(store: &Store) -> Vec<(ContentHash, crate::native_object::Instance)> {
     store
         .record_keys()
@@ -479,13 +434,6 @@ fn instance_records(store: &Store) -> Vec<(ContentHash, crate::native_object::In
         .collect()
 }
 
-/// Law (§11.4, closure corruption): a hit's closures feed its children's
-/// arguments, so a record is a hit only while each closure's rows hash to the
-/// hash it is filed under. `get`'s record is forged to carry `Q`'s rows under
-/// `P`'s closure hash, stored again under its key, and `echo[P]`'s
-/// record is evicted: the forged parent misses, and the build equals a fresh
-/// store's. Mutant: no rehash on decode, so `echo[P]` is materialised on
-/// `Q`'s rows, red.
 #[test]
 #[ignore = "explicit native integration target"]
 fn a_forged_closure_misses_its_parent() {
@@ -520,7 +468,6 @@ fn a_forged_closure_misses_its_parent() {
             .find(|(_, r)| r.identity.definition == echo && r.identity.closures == [hash])
             .map(|(a, _)| *a)
     };
-    // The closure whose child is echo[P]: P's rows are the longer layout.
     let (p, q) = (parent.closures[0].clone(), parent.closures[1].clone());
     let (p, q) = if child(p.hash).is_some() {
         (p, q)
@@ -569,8 +516,6 @@ fn a_forged_closure_misses_its_parent() {
     );
 }
 
-/// A two-package request: `app` (main.hirsel) depends on `lib` (api.hirsel)
-/// and both on the source core.
 fn library_request(app: &str, lib: &str, core: &Path, dir: &Path, store: &str) -> CheckRequest {
     let mut request = record_request(app, core, dir, store);
     let file = dir.join("api.hirsel");
@@ -602,8 +547,6 @@ fn library_check(app: &str, lib: &str, core: &Path, dir: &Path, store: &str) -> 
         )
         .unwrap()
 }
-/// The diagnostics a build of `app@1/main/main` stops on: rule, module and
-/// file span, sorted.
 fn build_diagnostics(
     product: &CheckProduct,
     options: &NativeOptions,
@@ -628,13 +571,6 @@ fn wrong_types(start: u32) -> Vec<(String, String, u32, u32)> {
 }
 const PROBE_MAIN: &str = "pub fn main() -> Result[(), Exit] { if probe() == 7u64 { Ok(()) } else { Error(Exit(status: 91u8)) } }\n";
 
-/// Law: a build reports the diagnostics of every refused library body, also
-/// behind an instance walk that stopped, and rejects unreached source refusals
-/// in a primed store as in a fresh one. The store is primed by a valid build;
-/// an edit then breaks `lib.api.broken` and calls it through the app's `probe`
-/// so the walk stops at `probe`. Both the primed store and a fresh one report
-/// both type errors at their exact source spans, whether or not `probe` calls
-/// `broken`.
 fn new_reachable_diagnostic(backend: Backend) {
     const VALID_LIB: &str = "pub fn broken()->u64{7}\n";
     const BROKEN_LIB: &str = "pub fn broken()->u64{let flag: bool = 1u8; 2u8}\n";
@@ -679,9 +615,6 @@ fn new_reachable_diagnostic_llvm() {
     new_reachable_diagnostic(Backend::Llvm);
 }
 
-/// Law: a library body rejected in a store is rebuilt from its repaired
-/// source. The app's `probe` calls `lib.api.get`, whose body has two
-/// type errors. Repairing the body must produce the empty store's executable.
 fn rejected_repair(backend: Backend) {
     let app = format!("fn probe() -> u64 {{ lib.api.get() }}\n{PROBE_MAIN}");
     let dir = tempfile::tempdir().unwrap();
@@ -730,23 +663,15 @@ fn rejected_repair_llvm() {
     rejected_repair(Backend::Llvm);
 }
 
-/// How a stored file is damaged on disk.
 #[derive(Clone, Copy, Debug)]
 enum Damage {
-    /// One flipped bit inside the object's code: a different instruction.
     Text,
-    /// One flipped bit in the middle of the file.
     Middle,
-    /// The second half removed.
     Truncate,
 }
-/// Whether a section of a relocatable object holds code: ELF names it
-/// `.text` or `.text.<function>`, Mach-O `__text`.
 fn code_section(name: &str) -> bool {
     name.starts_with(".text") || name == "__text"
 }
-/// The objects a content store holds: its relocatable blobs with code, not
-/// the linked executables and detached debug files beside them.
 fn stored_objects(store: &Store) -> Vec<ContentHash> {
     use object::{Object, ObjectKind, ObjectSection};
     let code = |bytes: &[u8]| {
@@ -764,7 +689,6 @@ fn stored_objects(store: &Store) -> Vec<ContentHash> {
         .filter(|&name| store.get_entry(blob, name).is_some_and(|b| code(&b)))
         .collect()
 }
-/// Damage the blob `name` in its pack, under its old check.
 fn damage(store: &Store, name: ContentHash, how: Damage) {
     use object::{Object, ObjectSection};
     store.damage(crate::store::kind::BLOB, name, |bytes| match how {
@@ -790,14 +714,6 @@ fn damage(store: &Store, name: ContentHash, how: Damage) {
 const DAMAGE_APP: &str = "fn get(x: u8) -> u8 { x + 1u8 }\nfn base() -> u8 { 5u8 }\npub fn main() -> Result[(), Exit] { Error(Exit(status: get(base()))) }\n";
 const DAMAGE_EDIT: &str = "fn get(x: u8) -> u8 { x + 1u8 }\nfn base() -> u8 { 6u8 }\npub fn main() -> Result[(), Exit] { Error(Exit(status: get(base()))) }\n";
 
-/// Law: a stored object that fails its check is replaced by the bytes
-/// emitted again, so the link reads a fresh store's object. Every object of a
-/// primed store is damaged (a code bit, a middle bit, a truncation), then one
-/// body is edited: the executable is a fresh store's, byte for byte, and the
-/// next request is a plain hit. Bug caught (red at d9db58c8): `put_bare`
-/// kept the damaged file because its path existed, so the edit linked it,
-/// exited 0 with a wrong executable, and cached that executable; a damaged
-/// symbol table failed every later link.
 fn damaged_objects_build_a_fresh_stores_executable(backend: Backend) {
     let entry = DefPath::from_full("app@1/main/main").unwrap();
     for how in [Damage::Text, Damage::Middle, Damage::Truncate] {
@@ -853,8 +769,6 @@ fn damaged_objects_build_a_fresh_stores_executable_llvm() {
     damaged_objects_build_a_fresh_stores_executable(Backend::Llvm);
 }
 
-/// A damaged link slot is a miss. The relink restores its complete executable
-/// and detached debug file, and the next build reuses the repaired slot.
 fn damaged_executable_links_again(backend: Backend) {
     let dir = tempfile::tempdir().unwrap();
     let options = standalone_options(backend, dir.path());

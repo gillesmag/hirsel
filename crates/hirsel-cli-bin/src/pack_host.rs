@@ -49,7 +49,6 @@ fn main() {
             std::process::exit(status);
         }
     }
-    // `[WAKE_PHASES_FLAG] BYTES RESERVE HOLD_MS RETIRED_CODE_BYTES ROOM`.
     let settings = match args.split_first() {
         Some((first, rest)) if first == hirsel_cli::WAKE_PHASES_FLAG => {
             hirsel_cli::enable_wake_phases();

@@ -1,27 +1,19 @@
-//! Scheduler and process memory admission for `hirsel test -jN`.
 use super::{LaunchSpec, Ran};
 use serde::{Deserialize, Serialize};
 use std::io;
 
-/// How a test request's launches may overlap: at most `jobs` at once, an
-/// exclusive unit runs alone, and concurrent units' memory budgets stay within
-/// the process memory cap.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Plan {
     pub jobs: usize,
     pub exclusive: Vec<bool>,
     pub memory: Vec<u64>,
-    /// Hold recording slots until the corresponding rows have folded in order.
     pub ordered: bool,
 }
 
-/// The process memory cap governing this process and its test children
-/// (`HIRSEL_MEMORY_LIMIT` / `RLIMIT_DATA` via `hirsel_guard::limit`).
 pub(super) fn process_memory_cap() -> Option<u64> {
     hirsel_guard::limit()
 }
 
-/// Sweep worker count admitted under the process memory cap (at least 1).
 pub(super) fn admitted_sweep_jobs(jobs: usize, budget: u64) -> usize {
     admitted_sweep_jobs_for(jobs, budget, process_memory_cap())
 }
@@ -38,14 +30,8 @@ fn admitted_sweep_jobs_for(jobs: usize, budget: u64, cap: Option<u64>) -> usize 
     jobs.min(by_memory)
 }
 
-/// The stack of a thread that steps a unit: a unit builds its test there, as
-/// the main thread would.
 pub const UNIT_STACK: usize = 16 << 20;
 
-/// The driver side of a test session: the launch a unit needs next, given
-/// the run of its previous launch (None to start it); None once the unit is
-/// done. Units step from as many threads as run at once, each unit from one
-/// thread at a time.
 pub trait Steps: Sync {
     fn step(&self, unit: usize, ran: Option<Result<Ran, String>>)
     -> io::Result<Option<LaunchSpec>>;
@@ -61,13 +47,6 @@ impl Steps for crate::test_run::session::Units {
     }
 }
 
-/// Run every unit of `plan` to its end, handing each launch `steps` asks for
-/// to `execute` (here, [`LaunchSpec::run`]): each unit on a worker of its own,
-/// from its first step through its last launch, at most `jobs` at once, while
-/// the sum of running units' memory budgets fits the process cap (always
-/// admitting at least one when none are running), and an exclusive unit alone.
-/// The first error stops starting units; the running ones end first. One-shot
-/// and resident requests share this scheduler.
 pub fn drive(
     plan: &Plan,
     steps: &impl Steps,
@@ -241,8 +220,6 @@ mod tests {
         const MIB: u64 = 1 << 20;
         let cap = 512 * MIB;
 
-        // Two 320 MiB units plus an at-cap (512 MiB) and over-cap (768 MiB)
-        // unit under a 512 MiB cap must serialize without deadlocking.
         let active = AtomicUsize::new(0);
         let max_active = AtomicUsize::new(0);
         let ran = Mutex::new(Vec::new());
@@ -263,8 +240,6 @@ mod tests {
         assert_eq!(max_active.load(Ordering::SeqCst), 1);
         assert_eq!(ran.lock().unwrap().len(), 4);
 
-        // Two 256 MiB units fit the 512 MiB cap together and must overlap
-        // (proving -j2 is preserved when the sum fits).
         let both_entered = Barrier::new(2);
         let fit = Plan {
             jobs: 2,
@@ -277,9 +252,6 @@ mod tests {
         });
         drive_with_cap(&fit, Some(cap), &steps, |_| unreachable!()).unwrap();
 
-        // Mixed [200, 200, 400, 200] under 512 MiB at -j4: first two overlap
-        // (400 <= 512), third (400) waits until both finish, fourth waits until
-        // third finishes, and active memory never exceeds 512 MiB.
         let pair = Barrier::new(2);
         let mem_active = AtomicU64::new(0);
         let max_mem = AtomicU64::new(0);
@@ -303,7 +275,6 @@ mod tests {
         drive_with_cap(&mixed, Some(cap), &steps, |_| unreachable!()).unwrap();
         assert_eq!(max_mem.load(Ordering::SeqCst), 400 * MIB);
 
-        // Sweep worker admission follows the same rule.
         assert_eq!(admitted_sweep_jobs_for(4, 320 * MIB, Some(cap)), 1);
         assert_eq!(admitted_sweep_jobs_for(4, 512 * MIB, Some(cap)), 1);
         assert_eq!(admitted_sweep_jobs_for(4, 768 * MIB, Some(cap)), 1);

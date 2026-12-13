@@ -1,5 +1,3 @@
-//! The add report: the facts `hirsel add` records in its receipt and summary line.
-
 use super::Failure;
 use super::options::Options;
 use hirsel_pkg_registry::registry_select;
@@ -49,7 +47,6 @@ impl Report {
             self.id.clone()
         };
         let line = format!("hirsel: {verb} {id} {root} in {}", manifest.display());
-        // packages.md "Git sources": a source with no reference prints the branch HEAD chose.
         match &self.chose {
             Some(chose) => format!("{line}\n{chose}"),
             None => line,

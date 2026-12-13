@@ -58,9 +58,6 @@ fn startup_refusals(backend: Backend) {
         assert_eq!(std::fs::read_dir(&effects).unwrap().count(), 0);
     }
 
-    // Bug: the run stopped at the first missing grant, so each rebuild named one
-    // more. Three kinds, the Secret read before the others: every one is named,
-    // in parameter order.
     let three = r#"pub fn main(files: Dir, key: Secret, output: Stdout) -> Result[(), Exit] waits {
         result.unwrap(stdout.write(output, "entered\n"));
         Ok(())
@@ -83,10 +80,6 @@ fn startup_refusals(backend: Backend) {
          not started: grant `Stdout` for parameter `output` is not in the run's configuration; pass --grant Stdout\n",
     );
 
-    // Bug: run directly, a Compiler grant started and every compiler call then
-    // failed with "compiler worker was not designated". LAUNCH (launcher
-    // services): the run does not start, and names the grant; a designation
-    // that is present but malformed has its own line.
     let compiler = r#"pub fn main(c: Compiler, output: Stdout) -> Result[(), Exit] waits {
         result.unwrap(stdout.write(output, "entered\n"))
         Ok(())
@@ -122,9 +115,6 @@ fn startup_refusals(backend: Backend) {
         ),
     );
 
-    // LAUNCH (Place classes): run without the launcher's places service, a
-    // `Places` or `Seed` grant does not start, and each is named; a carrier that
-    // is present but malformed has its own line.
     let places = r#"pub fn main(hub: places.Places, seed: places.Seed, output: Stdout) -> Result[(), Exit] waits {
         result.unwrap(stdout.write(output, "entered\n"))
         Ok(())
@@ -162,10 +152,6 @@ fn startup_refusals(backend: Backend) {
         ),
     );
 
-    // CAP-11: a `Telemetry` grant is a configuration grant like `Clock`. Bug: a
-    // kind the launch loop does not hand to the entry, so a granted run does not
-    // start or enters with no capability. Granted, main runs and its sink calls
-    // return with no sink attached; not granted, it does not start.
     let telemetry = r#"pub fn main(t: Telemetry, output: Stdout) -> Result[(), Exit] waits {
         telemetry.emit(t, telemetry.Name(id: 1), 7u64)
         telemetry.add(t, telemetry.Cell(index: 0), 1)
@@ -193,9 +179,6 @@ fn startup_refusals(backend: Backend) {
         "not started: grant `Telemetry` for parameter `t` is not in the run's configuration; pass --grant Telemetry\n",
     );
 
-    // DRV-4 1: a declared Secret whose source is absent blocks a serving start
-    // with 103 before main, and the same image still enters main for Describe,
-    // which reads no serving credential and stops at its first host call.
     let serving = r#"pub fn main(key: Secret, output: Stdout) -> Result[(), Exit] waits {
         result.unwrap(stdout.write(output, "entered\n"))
         Ok(())
@@ -231,9 +214,6 @@ fn startup_refusals(backend: Backend) {
     assert_eq!(described.stderr, b"run stop: DescribeCapability\n");
     assert!(described.stdout.is_empty());
 
-    // DRV-4 1: one named binding never satisfies an input twice. A
-    // configuration that grants `key` twice (as a recorded recipe can) is
-    // refused before launch and writes no image; one grant for it builds.
     let source = |n| format!("env:HIRSEL_DUPLICATE_KEY_{n}");
     let grant = |n| hirsel_core_net::SecretGrant::new("key", &source(n), "verify").unwrap();
     options.secret_grants = vec![grant(1), grant(2)];
@@ -249,7 +229,6 @@ fn startup_refusals(backend: Backend) {
     serving.build(&entry, &options).unwrap();
     options.secret_grants.clear();
 
-    // Only Linux exposes openat2 and allows its denial via seccomp.
     let host_target = hirsel_core_layout::Target::from_triple(host_triple()).unwrap();
     let launcher = match host_target.os() {
         hirsel_core_layout::Os::Linux => {
@@ -298,8 +277,6 @@ fn startup_refusals(backend: Backend) {
     assert!(product.accepted());
     options.directories.clear();
     options.grant_mask = 1 << 4;
-    // MEM-19's logical task record and primary cause cell charge: 256 + 32.
-    // These hand-derived boundary cases also prove that refusal is before main.
     for limit in [0, 287] {
         options.root_limit = limit;
         options.output = dir.path().join(format!("limit-{limit}"));
@@ -321,9 +298,6 @@ fn startup_refusals(backend: Backend) {
     assert_eq!(output.stdout, b"entered\n");
     assert!(output.stderr.is_empty());
     assert_eq!(std::fs::read_dir(&effects).unwrap().count(), 0);
-    // Bug: an argument that is not UTF-8 was reported as "host grants could
-    // not be configured". PROG-3: its own line, numbered by its index in the
-    // process argv (the program name is 0).
     use std::os::unix::ffi::OsStrExt;
     assert_not_started(
         &Command::new(&built.executable)
@@ -336,8 +310,6 @@ fn startup_refusals(backend: Backend) {
         "not started: argument 2 is not valid UTF-8\n",
     );
 
-    // A recording opens its tape beneath the tape's directory, so the same
-    // host refuses it by name before main, and writes no tape.
     if let Some(launcher) = launcher {
         options.runtime = record_runtime(&root);
         options.recording = true;
@@ -355,10 +327,6 @@ fn startup_refusals(backend: Backend) {
         assert_eq!(std::fs::read_dir(effects).unwrap().count(), 0);
     }
 }
-/// A movable bundle's `InstalledDir` resolves beneath the directory that holds the running
-/// image, wherever the bundle now lies and whatever the working directory. Bug: a relative
-/// read-only grant resolved against the launch cwd, so a moved bundle run from `/` did not
-/// start. Each escape or missing directory refuses before main.
 fn installed_dir_moves_with_its_image(backend: Backend) {
     use hirsel_core_ids::launch::{INSTALLED_DIR_MARKER, READ_ONLY_DIR_PREFIX, installed_dir_slot};
     use std::os::unix::fs::symlink;
@@ -400,7 +368,6 @@ fn installed_dir_moves_with_its_image(backend: Backend) {
     let output = run(&moved.join("app"));
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert_eq!(output.stdout, b"installed asset\n");
-    // A link to the image from elsewhere still names the bundle it points into.
     let elsewhere = dir.path().join("bin");
     std::fs::create_dir(&elsewhere).unwrap();
     symlink(moved.join("app"), elsewhere.join("app")).unwrap();
@@ -416,7 +383,6 @@ fn installed_dir_moves_with_its_image(backend: Backend) {
             moved.join(path).display()
         )
     };
-    // The asset directory replaced by a link out of the installation.
     let outside = dir.path().join("outside");
     std::fs::create_dir(&outside).unwrap();
     std::fs::write(outside.join("a.txt"), "outside\n").unwrap();
@@ -434,7 +400,6 @@ fn installed_dir_moves_with_its_image(backend: Backend) {
             "directory does not exist beneath the installation root",
         ),
     );
-    // A cwd that holds `assets` never stands in for the installation's.
     let output = Command::new(moved.join("app"))
         .current_dir(&elsewhere)
         .output()
@@ -442,8 +407,6 @@ fn installed_dir_moves_with_its_image(backend: Backend) {
     assert_eq!(output.status.code(), Some(103), "{output:?}");
     assert!(output.stdout.is_empty(), "{output:?}");
 
-    // A slot naming `..` or an absolute path is refused before any open, even one the
-    // grant parser would never write.
     for (name, path, reason) in [
         (
             "parent",

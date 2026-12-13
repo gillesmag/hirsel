@@ -1,7 +1,3 @@
-/// Bug: `hirsel run` of a `main` that returns `Error(e)` exited 1 with no
-/// output, and then with only the driver's outcome line, so the value that
-/// said what went wrong was lost. PROG-3: the run writes `error: ` and `e` as
-/// Hirsel source, a `Secret` as `[secret]`, on both engines' entry glue.
 #[test]
 fn run_writes_main_error_value_then_names_the_outcome() {
     let law = PackageLaw::new();
@@ -122,7 +118,6 @@ fn rejected() -> Result[(), ()] { Error(()) }
             .collect::<String>()
     };
 
-    // The repro keeps every setting but selection, scheduling and report format.
     let repro = |extra: &str| {
         format!(
             "hirsel {} --exact local/app@1/main/rejected {}{extra}",
@@ -175,8 +170,6 @@ fn rejected() -> Result[(), ()] { Error(()) }
         .remove("wall_ms")
         .unwrap();
     assert!(executed_time.as_f64().unwrap() >= 0.0);
-    // The cached pass reports its recorded execution's time, apart from
-    // `wall_ms`, which it leaves empty.
     let recorded_time = rows["tests"][0]
         .as_object_mut()
         .unwrap()
@@ -202,7 +195,6 @@ fn rejected() -> Result[(), ()] { Error(()) }
         "test result: 0 passed, 0 failed, 0 timed out, 1 cached, 0 not run\n",
     );
     assert_eq!(run(&good, 0), cached_good);
-    // A filter that matches no test is refused (status 2) before any summary.
     assert_eq!(run(&["--filter", "/absent"], 2), "");
     let with_grant = ["--filter", "/good", "--grant", "Stdout"];
     assert_eq!(run(&with_grant, 0), cached_good);

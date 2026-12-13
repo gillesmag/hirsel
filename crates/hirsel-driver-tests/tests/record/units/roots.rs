@@ -9,14 +9,9 @@ use hirsel_pkg::grant::kind as grant_kind;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// RL7, recording half (U2): each helper writes its own stream of the one
-/// file, named by spawn index, with its entry, its own host operations and
-/// its `END`; the root's `END` is the file's last block. Every expected byte
-/// is derived from docs/recording.md and PROG-9 by hand.
 #[test]
 #[ignore = "explicit native integration target"]
 fn rl7_helpers_record_their_own_streams() {
-    // The recorder opens its tape beneath the tape directory (openat2).
     hirsel_test_platform::openat2_required::require();
     use hirsel_tape_format::{Frame, Index, op};
     use std::os::unix::fs::FileExt;
@@ -31,7 +26,6 @@ fn rl7_helpers_record_their_own_streams() {
         .unwrap();
     assert!(product.accepted(), "{:?}", product.diagnostics);
     let entry = DefPath::from_full("app@1/main/main").unwrap();
-    // A u64 value: 8 plain bytes, no parts.
     let word = |v: u8| [vec![8, v], vec![0; 7], vec![0]].concat();
     for backend in [Backend::Cranelift, Backend::Llvm] {
         let mut options = native_options(backend, dir.path());
@@ -52,8 +46,6 @@ fn rl7_helpers_record_their_own_streams() {
         );
         assert!(!err.contains("truncated"), "{backend:?}: {err}");
 
-        // The index refuses any block after the root's END, so a clean open
-        // also shows the root END is the last block.
         let file = std::fs::File::open(&path).unwrap();
         let read = |at: u64, b: &mut [u8]| file.read_at(b, at);
         let (mut index, _) = Index::open(read).unwrap();
@@ -94,8 +86,6 @@ fn rl7_helpers_record_their_own_streams() {
         );
         assert_eq!(randoms(&streams[1].1), 1, "{backend:?}: root.0 draws once");
         assert_eq!(randoms(&streams[2].1), 0, "{backend:?}");
-        // Plain bytes: `r`'s zeroed capability word, then `n`; one part, a
-        // tag 5 snapshot of `Random` (3) at the helper's ordinal 1, no rules.
         let draw_x = [
             vec![16],
             vec![0; 8],
@@ -131,8 +121,6 @@ fn rl7_helpers_record_their_own_streams() {
             let Some(Frame::HelperEnd { ending, .. }) = frames.last() else {
                 panic!("{backend:?} root.{spawn}: {frames:?}");
             };
-            // The result, then the residual: 0, as the helper had no bound.
-            // The charge follows; replay checks it against the run.
             let r = [r.as_slice(), &[0]].concat();
             assert_eq!(
                 (ending.kind(), &ending.body()[..r.len()]),
@@ -147,9 +135,6 @@ fn rl7_helpers_record_their_own_streams() {
     }
 }
 
-/// RL9's program at U3: the root hands the helper a client of its `hello`
-/// connection in the entry; the helper makes `back`, sends its client over
-/// `hello`, and receives two items the root sends over `back`.
 pub(super) const RL9_UNITS: &str = r#"
 fn produce(take hello: Client[Client[u64]]) -> u64 waits {
     let (back, back_in): (Client[u64], Inbox[u64]) = result.unwrap(conn.new(2, bytes 0))
@@ -171,18 +156,9 @@ pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
 }
 "#;
 
-/// RL9, streams of one recording agree (U3): a test-only reader pairs each
-/// `CONN_SEND` with the `TAKE` it reached and the `UNIT_SPAWN` with its
-/// child's entry. The oracle is the hand-written list of sends below, its
-/// snapshots and ordinals derived from docs/recording.md by hand: a stream's
-/// object ordinals follow its grants, `conn.new` numbers the connection and
-/// then its client, a spawn numbers the helper handle, and a handle that
-/// arrives is numbered at its take; a canonical value leaves out each
-/// snapshot's ordinal.
 #[test]
 #[ignore = "explicit native integration target"]
 fn rl9_sent_items_match_their_takes() {
-    // The recorder opens its tape beneath the tape directory (openat2).
     hirsel_test_platform::openat2_required::require();
     use hirsel_tape_format::{Args, Arrival, Frame, op};
 
@@ -196,14 +172,7 @@ fn rl9_sent_items_match_their_takes() {
         .unwrap();
     assert!(product.accepted(), "{:?}", product.diagnostics);
     let entry = DefPath::from_full("app@1/main/main").unwrap();
-    // A u64 item: 8 plain bytes, no parts.
     let word = |v: u8| [vec![8, v], vec![0; 7], vec![0]].concat();
-    // A client value: its zeroed handle word, one part, a tag 1 handle
-    // snapshot of kind 0 (its ordinal left out), the inbox stream, the
-    // connection ordinal there, `cap`, room `b`, then its item's logical
-    // size 8 and flat bytes 8 (a `u64` or a client word) and its owner rows
-    // (format 17): none for a `u64`, one `CLIENT` row `[0, 1, 0, 0]` for a
-    // client word (hirsel-core-layout cross.rs).
     let client = |stream: u32, conn: u8, cap: u8, owners: &[u8]| {
         [
             vec![8],
@@ -241,8 +210,6 @@ fn rl9_sent_items_match_their_takes() {
         assert!(!err.contains("truncated"), "{backend:?}: {err}");
 
         let streams = rl9_streams(&path, &format!("{backend:?}"));
-        // Per stream: each send's (client ordinal, arguments) and each
-        // item take's (inbox ordinal, canonical item).
         let sends = |frames: &[Frame]| -> Vec<(u64, Args)> {
             frames
                 .iter()
@@ -280,14 +247,9 @@ fn rl9_sent_items_match_their_takes() {
             .iter()
             .filter(|f| matches!(f, Frame::Grant { .. }))
             .count() as u64;
-        // The root: `hello` g+1 and its client g+2, the helper handle g+3,
-        // and `back`'s client g+4 at its take. The helper (stream 1): `hello`
-        // 1 from its entry, then `back` 2 and its client 3.
         let (hello, back_at_root) = (grants + 1, grants + 4);
         let hello_client = client(0, hello as u8, 1, &[1, 0, 1, 0, 0]);
         let back_client = client(1, 2, 2, &[0]);
-        // The hand-written sends: (sending stream, client ordinal there,
-        // item), then (receiving stream, inbox ordinal there).
         let expected: [((usize, u64, Vec<u8>), (usize, u64)); 3] = [
             ((1, 1, back_client.clone()), (0, hello)),
             ((0, back_at_root, word(5)), (1, 2)),
@@ -307,7 +269,6 @@ fn rl9_sent_items_match_their_takes() {
                 .collect();
             assert_eq!(items(&streams[s].1), taken, "{backend:?}: stream {s} takes");
         }
-        // The root numbers `back` at its take.
         let back_snapshot = streams[0].1.iter().find_map(|f| match f {
             Frame::Take { body, .. } => match body.arrival() {
                 Arrival::Item(_, _, _, value) => Some(value.bytes().to_vec()),
@@ -319,7 +280,6 @@ fn rl9_sent_items_match_their_takes() {
         numbered.insert(12, back_at_root as u8);
         assert_eq!(back_snapshot, Some(numbered), "{backend:?}");
 
-        // The spawn and its child's entry: `hello` numbered 1 in the helper.
         let (entry, _) = &streams[1];
         let entry = entry.as_ref().expect("a helper entry");
         let body = entry.body();
@@ -358,8 +318,6 @@ fn rl9_sent_items_match_their_takes() {
         );
     }
 }
-/// A `UNIT_SPAWN` argument's code descriptor: length-prefixed `bytes`, its
-/// length as a varint, then the descriptor (docs/recording.md, operation 164).
 fn spawn_descriptor(descriptor: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     hirsel_tape_format::put_varint(&mut out, descriptor.len() as u64);
@@ -367,8 +325,6 @@ fn spawn_descriptor(descriptor: &[u8]) -> Vec<u8> {
     out
 }
 
-/// The streams of a two-unit recording, root then `root.0`: each one's
-/// entry and frames.
 pub(super) fn rl9_streams(
     path: &Path,
     at: &str,
@@ -379,8 +335,6 @@ pub(super) fn rl9_streams(
     unit_streams(path, at, &["root", "root.0"])
 }
 
-/// RL9's `Shared` program: the root moves its only holder of a node into a
-/// helper's entry, and the helper drops it before it returns.
 pub(super) const RL9_SHARED: &str = r#"
 fn reader(take s: Shared[u64]) -> u64 {
     7
@@ -395,20 +349,6 @@ pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
 }
 "#;
 
-/// RL9 for a `Shared` node crossing into a helper (U3). Hand-derived from
-/// docs/recording.md: the root numbers the node g+1 at `shared.new` and the
-/// helper handle g+2 at the spawn. The helper's entry holds the node as a
-/// value: 8 plain bytes (the holder word zeroed), one part, a handle (1), a
-/// `Shared` snapshot (1), its ordinal 1 in the helper (which has no grants),
-/// home stream 0 and node g+1, then the payload, 8 plain bytes holding 42 and
-/// no parts. The spawn's arguments hold the same value in canonical form,
-/// the ordinal left out. The helper's drop of the only holder is a foreign
-/// last drop: it posts the shared release home, so the helper's stream takes
-/// nothing for it and the root takes `shared release` (7, stream 0, node
-/// g+1). The post precedes the helper's end in home's mailbox, so the root
-/// takes the release before the helper end, whose survivor list is empty.
-/// Both are taken in the root's `task.join`, parked or not as the helper's
-/// timing has it, so their gap and point kind are not this law's.
 #[test]
 #[ignore = "explicit native integration target"]
 fn rl9_shared_crosses_into_a_helper() {
@@ -460,7 +400,7 @@ fn rl9_shared_crosses_into_a_helper() {
             v.extend([0, 0, 0, 0, g + 1]);
             v.extend_from_slice(&digest_42);
             if ordinal.is_some() {
-                v.push(0); // nested_count = 0
+                v.push(0);
             }
             v
         };
@@ -520,8 +460,6 @@ fn rl9_shared_crosses_into_a_helper() {
     }
 }
 
-/// Build `source` with the recording runtime on `backend`, run it recorded,
-/// and check it printed `printed` with no stream truncated: the tape's path.
 pub(super) fn rl9_record(
     source: &str,
     dir: &Path,
@@ -532,7 +470,6 @@ pub(super) fn rl9_record(
     rl9_record_with(source, dir, name, backend, printed, &["Tasks", "Stdout"])
 }
 
-/// `rl9_record` with the run granted `grants`.
 pub(super) fn rl9_record_with(
     source: &str,
     dir: &Path,
@@ -544,7 +481,6 @@ pub(super) fn rl9_record_with(
     rl9_record_net(source, dir, name, backend, printed, grants, &[])
 }
 
-/// `rl9_record_with`, the run's Net granted `net_rules`.
 pub(super) fn rl9_record_net(
     source: &str,
     dir: &Path,
@@ -569,8 +505,6 @@ pub(super) fn rl9_record_net(
     )
 }
 
-/// Record `source` with `configure` applied to its build options and `envs`
-/// set for the run, which must print `printed` and exit 0 untruncated.
 pub(super) fn rl9_record_configured(
     source: &str,
     dir: &Path,
@@ -617,8 +551,6 @@ pub(super) fn rl9_record_configured(
     path
 }
 
-/// A helper makes a node and sends its only holder to the root, then ends
-/// while the root holds it.
 pub(super) const RL9_SURVIVOR: &str = r#"
 fn maker(take c: Client[Shared[u64]]) -> u64 {
     let s: Shared[u64] = shared.new(42)
@@ -639,28 +571,6 @@ pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
 }
 "#;
 
-/// A `Shared` node that survives its home helper (U3, CONC-15), hand-derived
-/// from docs/recording.md before its first run. The root numbers the
-/// connection g+1 and its client g+2 at `conn.new`, and the helper handle
-/// g+3 at the spawn. The helper (stream 1, no grants) numbers the arriving
-/// client 1 and its node 2 at `shared.new`. The root's takes before its
-/// write, in its port's order:
-/// - the item: inbox g+1; 8 plain bytes zeroed, one part, a handle (1), a
-///   `Shared` snapshot (1) whose arriving holder the root numbers g+4, home
-///   stream 1 and node 2, the payload 42 with no parts;
-/// - the close of inbox g+1: the helper cleaned the last client;
-/// - the helper end: ordinal g+3, the result 7 as 8 plain bytes and no
-///   parts, residual 0, no run grants, and one survivor: kind 1, stream 1,
-///   ordinal 2, amount 48, the node's charge round8(8 + 40) (budgets.md,
-///   `Shared` node);
-/// - the root's drop of `t`, the last holder: home has ended and forwards to
-///   the root, so the root takes `shared release` (7, stream 1, node 2), the
-///   survivor it kept, at that drop (kind 0).
-///
-/// The inbox's cleaning after the write is not this law's. The first three
-/// are taken in `conn.receive` and `task.join`, parked or
-/// not as the helper's timing has it, so their gaps and point kinds are not
-/// this law's. The helper's stream holds no take.
 #[test]
 #[ignore = "explicit native integration target"]
 fn rl9_shared_survives_its_helper() {
@@ -671,8 +581,6 @@ fn rl9_shared_survives_its_helper() {
     for backend in [Backend::Cranelift, Backend::Llvm] {
         let path = rl9_record(RL9_SURVIVOR, dir.path(), "survivor", backend, "survivor");
         let streams = rl9_streams(&path, &format!("{backend:?}"));
-        // The root's frames before its `stdout.write`, its first operation
-        // that is no unit operation.
         let unit_ops = [op::UNIT_SPAWN, op::CONN_TRY_SEND, op::CONN_SEND, op::CLOSE];
         let write = streams[0]
             .1
@@ -714,8 +622,6 @@ fn rl9_shared_survives_its_helper() {
         let end = [
             vec![4, g + 3, 0, 8, 7],
             vec![0; 7],
-            // No parts, residual 0 (no step bound), no run grants, then one
-            // survivor.
             vec![0, 0, 0, 1, 1, 1, 0, 0, 0, 2, 48],
             vec![0; 7],
         ]
@@ -734,8 +640,6 @@ fn rl9_shared_survives_its_helper() {
     }
 }
 
-/// One unit's send that waits: the root fills its one-slot connection, a task
-/// it spawns sends again and waits, and the root's receive frees the slot.
 pub(super) const RL9_ACCEPTED: &str = r#"
 fn sender(take c: Client[u64]) -> u64 waits {
     result.unwrap(conn.send(c, 7))
@@ -759,15 +663,6 @@ pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
 }
 "#;
 
-/// A waiting send's `Accepted` settlement (recording.md, "TAKE", amended by
-/// unit-tapes-u3e-2692), hand-derived before its first run. The root numbers
-/// the connection g+1 and its client g+2 at `conn.new`; `try_send` of 5
-/// fills the one slot, so the task's `conn.send` of 7 on client g+2 waits:
-/// an `ISSUE`, the stream's only `CONN_SEND`. The root's first receive takes
-/// 5 and frees the slot, the send is accepted, and the root takes its
-/// settlement: tag 3, the `ISSUE`'s position (its frame's place in the
-/// stream, counted from 1), outcome 0 and nothing after it. The items taken
-/// are 5 then 7, from inbox g+1.
 #[test]
 #[ignore = "explicit native integration target"]
 fn rl9_waiting_send_is_accepted() {
@@ -822,8 +717,6 @@ fn rl9_waiting_send_is_accepted() {
     }
 }
 
-/// The root sends its `Random` over its own connection and draws through
-/// what it takes.
 pub(super) const RL9_CAPABILITY_HOME: &str = r#"
 pub fn main(tasks: Tasks, r: Random, out: Stdout) -> Result[(), Exit] waits {
     let (c, i): (Client[Random], Inbox[Random]) = result.unwrap(conn.new(1, bytes 0))
@@ -837,8 +730,6 @@ pub fn main(tasks: Tasks, r: Random, out: Stdout) -> Result[(), Exit] waits {
 }
 "#;
 
-/// The root sends its `Random` to a helper over the helper's connection, and
-/// the helper draws through it.
 pub(super) const RL9_CAPABILITY_HELPER: &str = r#"
 fn drawer(take hello: Client[Client[Random]]) -> u64 waits {
     let (back, back_in): (Client[Random], Inbox[Random]) = result.unwrap(conn.new(1, bytes 0))
@@ -860,21 +751,6 @@ pub fn main(tasks: Tasks, r: Random, out: Stdout) -> Result[(), Exit] waits {
 }
 "#;
 
-/// A granted capability that crosses in an item (recording.md, "Handle
-/// snapshots"; U3), hand-derived before the first run. An item holding a
-/// `Random` is 8 plain bytes (the zeroed capability word), one part, a handle
-/// (1) whose tag 5 snapshot names its new ordinal where it arrives, kind 3
-/// and no stored bytes. Its draw is then an operation of the unit that took
-/// it, on that ordinal:
-/// - at home, the root numbers its connection g+1 and client g+2, and the
-///   `Random` that arrives g+3: the take is `[0, g+1]` and that value, and
-///   the root's `RANDOM` names g+3, not the grant's own ordinal;
-/// - in a helper (stream 1, no grants), `hello` is 1 from its entry, `back` 2
-///   and its client 3, and the arriving `Random` 4: the helper's take is
-///   `[0, 2]` and the value, its `RANDOM` names 4, and the root draws
-///   nothing.
-///
-/// RL9 pairs the sent item, canonical (no ordinal), with each take.
 #[test]
 #[ignore = "explicit native integration target"]
 fn rl9_capability_crosses_in_an_item() {
@@ -971,11 +847,3 @@ fn rl9_capability_crosses_in_an_item() {
         );
     }
 }
-
-// RL8 natively, the ordering seam (feature `testing`).
-// Handle snapshots that cross in items, entries and results.
-// Spawn entries: the link table that starts a helper from its identity.
-// Replay of a run with helpers.
-// Replay of clients that cross between units.
-// Replay of items whose content lies past their flat bytes.
-// MEM-30 step accounts: shared turns and helper residuals.

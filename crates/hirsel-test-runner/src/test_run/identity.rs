@@ -1,4 +1,3 @@
-//! What the retained native closure and its concrete launch can replay.
 use super::snapshot::Leaves;
 use super::{CheckedLaunch, Runner, SEED_ENV};
 use hirsel_core_driver::native::{EntryDecl, EntryProvider};
@@ -194,13 +193,9 @@ pub(super) fn test_key(
 pub(super) struct InstancePlan {
     pub inputs: Option<ContentHash>,
     pub live: Option<String>,
-    /// The closure's leaves in order, by index in their snapshot's
-    /// [`Leaves`]; empty outside a snapshot.
     pub leaves: Vec<u32>,
     pub bindings: ContentHash,
     pub launch: ContentHash,
-    /// The verdict epoch of the host domain, from the remote's
-    /// `verdict_epochs`; 0 without one.
     pub epoch: u64,
 }
 
@@ -214,9 +209,6 @@ pub(super) fn host_epoch(options: &NativeOptions) -> u64 {
         .max((options.remote.as_ref()).map_or(0, |remote| remote.epoch(&domain)))
 }
 
-/// Fast-path proxy key from the checked request snapshot and launch options,
-/// computed with zero reachability or store I/O so warm pass-cache hits skip
-/// `checked_test_launch` and `retained_test_closure`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn proxy_key(
     product: &CheckProduct,
@@ -261,9 +253,6 @@ pub(super) fn proxy_key(
     )?))
 }
 
-/// Try to serve a cached pass via the two-level proxy key before running
-/// `checked_test_launch`. Returns `(proxy_key, Some(pass))` on a hit so the
-/// caller skips reachability completely, or `(proxy_key, None)` on miss.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn proxy_lookup(
     product: &CheckProduct,
@@ -317,14 +306,10 @@ impl InstancePlan {
         )
     }
 
-    /// The pass key of the instance of `seed`: its inputs, the seed and the
-    /// verdict epoch, so a raised epoch misses every pass recorded before.
     pub(super) fn key(&self, seed: Option<u64>) -> Option<ContentHash> {
         Some(Self::key_for(self.inputs?, seed, self.epoch))
     }
 
-    /// What a pass of this plan records besides its key, unless the plan is
-    /// live.
     pub(super) fn claim(&self, options: &NativeOptions) -> Option<super::cache::Claim> {
         Some(super::cache::Claim {
             config: self.inputs?,
@@ -404,8 +389,6 @@ impl CheckedLaunch<'_> {
         } else {
             None
         };
-        // A snapshot needs each closure in order; overlapping closures share
-        // each leaf they both reach.
         let leaves = match shared {
             Some(shared) => leaves
                 .into_iter()
@@ -451,9 +434,6 @@ mod tests {
         product
     }
 
-    /// PROG-4: the pass key covers the effective grant bindings and limits.
-    /// Each grant family and limit moves the options both pass keys take, and
-    /// the limits move a cacheable test's planned inputs.
     #[test]
     fn every_grant_family_and_limit_moves_the_pass_key() {
         if std::env::var_os("LD_LIBRARY_PATH").is_some() {
@@ -632,7 +612,6 @@ fn uses_both(c: Clock, r: Random, _t: Tasks) -> Result[(), ()] {
             (plan, providers)
         };
 
-        // (a) Host Clock is live; SimClock fills v2's entry_providers slot and is cacheable.
         let mut host_clock = base.clone();
         host_clock.grant_mask = 1 << hirsel_pkg::grant::kind("Clock").unwrap();
         let (host_plan, host_providers) = plan_for("uses_clock", &host_clock);
@@ -671,7 +650,6 @@ fn uses_both(c: Clock, r: Random, _t: Tasks) -> Result[(), ()] {
             sim_plan.inputs
         );
 
-        // Host Random is live; SimRandom fills v2's slot and is cacheable; distinct seeds vary key.
         let mut host_random = base.clone();
         host_random.grant_mask = 1 << hirsel_pkg::grant::kind("Random").unwrap();
         let (host_rand_plan, host_rand_providers) = plan_for("uses_random", &host_random);
@@ -688,7 +666,6 @@ fn uses_both(c: Clock, r: Random, _t: Tasks) -> Result[(), ()] {
         assert_ne!(sim_rand_plan.key(Some(7)), sim_rand_plan.key(Some(8)));
         assert_ne!(sim_rand_plan.key(Some(0)), sim_rand_plan.key(None));
 
-        // Combined (Clock, Random, Tasks): cacheable iff both Clock and Random are Sim-bound.
         let mut both = base.clone();
         both.grant_mask = 1 << hirsel_pkg::grant::kind("Tasks").unwrap();
         both.sim_providers = SimProviders {
@@ -715,8 +692,6 @@ fn uses_both(c: Clock, r: Random, _t: Tasks) -> Result[(), ()] {
         assert_eq!(both_plan.live, None);
         assert!(both_plan.inputs.is_some());
 
-        // Tier 2 SimTelemetry: host Telemetry stays live; Sim-bound beside a SimClock
-        // fills its slot and is cacheable.
         let telemetry_clock = SimClock {
             start_mono_ns: 3,
             start_wall_ms: 4,
@@ -749,8 +724,6 @@ fn uses_both(c: Clock, r: Random, _t: Tasks) -> Result[(), ()] {
         assert_eq!(sim_tel_plan.live, None);
         assert!(sim_tel_plan.inputs.is_some());
 
-        // Tier 2 SimDir: a host directory grant stays live; a SimDir slot fills the
-        // parameter's binding slot and is cacheable.
         let mut host_dir = base.clone();
         host_dir.directories = vec!["work".into()];
         let (host_dir_plan, host_dir_providers) = plan_for("uses_dir", &host_dir);

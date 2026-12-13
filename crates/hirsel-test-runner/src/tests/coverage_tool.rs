@@ -1,15 +1,3 @@
-// The coverage tool laws (`docs/coverage.md`, "Laws": Round trip, Refusal,
-// Diff, Raw file offline, Reached by, Denominator, Others and Shapes).
-
-/// Coverage C4 "Merge" and "The profile" (`docs/coverage.md`), on two
-/// profiles worked by hand. One build runs `t1` at seed 0, which passes and
-/// reaches f's entry and `yes`, and `t2` unseeded, which fails and reaches
-/// f's entry and `no` and g's entry, a site t1's map does not hold. Sorted
-/// keys are f#e, f's `no`, f's `yes`, g#e (`#` sorts before `@`), so t1's
-/// reached set is bits 0 and 2, byte 5, "BQ==", and t2's is bits 0, 1 and 3,
-/// byte 11, "Cw==". The report reads back as the merged profile, and the
-/// conflicts a merge refuses are refused. Against every other test ("Others"),
-/// t1 alone reached f's `yes`, and only the others reached f's `no` and g#e.
 #[test]
 fn coverage_profiles_merge_read_back_and_refuse_conflicts() {
     use crate::coverage::{Build, Function, Place, Profile, Shape, SiteMap};
@@ -177,7 +165,6 @@ fn coverage_profiles_merge_read_back_and_refuse_conflicts() {
         "{stdout}\n{stderr}"
     );
 
-    // The same run on another engine is another run: C3's profiles merge.
     let llvm = Build {
         engine: "llvm".into(),
         ..build.clone()
@@ -228,9 +215,6 @@ fn coverage_profiles_merge_read_back_and_refuse_conflicts() {
         )),
         "site app@1/main/f@10-15.0:yes is placed differently in two inputs: they are builds of different sources"
     );
-    // One source whose arm target sits at different first positions in two
-    // links' instances merges, keeping the earliest and its shape in either
-    // order. On 2026-11-26 the later Store arm landed inside a fail call.
     let armed = |test: &str, line: u64, col: u64, shape: Option<Shape>| {
         let mut profile = run(
             &build,
@@ -292,23 +276,6 @@ fn shapes(s: u64) -> Result[u64, ()] { if small(s)? { Ok(s) } else { fail("big")
 fn shaped() -> Result[(), ()] { if shapes(1u64)? == 1u64 { Ok(()) } else { Error(()) } }
 "#;
 
-/// Coverage C4 "The coverage tool" (`docs/coverage.md`). Two sources differ
-/// only in `picks`'s input: by hand, input 0 takes `classify`'s `no` and
-/// input 1 its `yes`, so `new` gains `yes` and loses `no`, and `picks`, whose
-/// source differs, is changed and has its own arms left out. The two
-/// profiles are builds of different sources, so merging them is refused; one
-/// profile through `coverage merge` reads back as itself; a raw file made by
-/// hand, read against the `.covmap` the build wrote, gives the run it
-/// records. Lines are PICKS's, the first being its leading break.
-///
-/// C7, by hand. Denominator: PICKS has six functions, so every profile's
-/// function total is 6, whether one test ran (`picks` reaches two) or both.
-/// Shapes: small's `s > 5u64` `yes` returns an Error (fail); shapes's
-/// `small(s)?` is two decisions at one range, the `?` first (.0, whose `yes`
-/// is the error arm) and the `if` reading it (.1, whose `no` is `fail`);
-/// shaped's `?` is an error arm and its `==` has no shape. None of the four
-/// is taken. small's guard `n < 30u64` has two guard arms, and 1 takes `yes`.
-/// Reached by: of two raw runs, seed 7 flags `yes` and seed 8 `no`.
 #[test]
 fn coverage_tool_diffs_merges_and_reads_raw_files() {
     use crate::coverage::{Profile, SiteMap};
@@ -353,7 +320,6 @@ fn coverage_tool_diffs_merges_and_reads_raw_files() {
         full["totals"]["shapes"],
         serde_json::json!({"error": none, "fail": none, "guard": {"reached": 1, "total": 2}})
     );
-    // (function, range length, ordinal, arm, shape), by key.
     let mut shaped: Vec<(String, u64, u64, String, Option<String>)> = Vec::new();
     for row in full["sites"].as_array().unwrap() {
         let key = row["site"].as_str().unwrap();
@@ -470,7 +436,6 @@ fn coverage_tool_diffs_merges_and_reads_raw_files() {
     assert_eq!(Profile::from_json(&merged_env["result"]), Ok(read(a)));
     assert_eq!(read(merged.to_str().unwrap()), read(a));
 
-    // Input 1's build's `.covmap` for picks places classify's arms by hand.
     let mut maps = Vec::new();
     let mut dirs = vec![law.path("built")];
     while let Some(dir) = dirs.pop() {
@@ -524,9 +489,6 @@ fn coverage_tool_diffs_merges_and_reads_raw_files() {
         (None, Some(4))
     );
 
-    // A raw file ("The raw file") with classify's record flagged entry and
-    // `yes`, seed 7 and a pass; picks's record is absent, so none of its
-    // sites is reached.
     let header: [&[u8]; 10] = [
         b"HIRSELCV",
         &1u32.to_le_bytes(),
@@ -606,8 +568,6 @@ fn coverage_tool_diffs_merges_and_reads_raw_files() {
         "{stderr}"
     );
 
-    // As a directory or an `@LIST`: beside seed 7's pass, seed 8 killed before
-    // its outcome (0) reads as failed, and it flags entry and `no`.
     let (runs, list) = (law.path("runs"), law.path("runs.list"));
     std::fs::create_dir(&runs).unwrap();
     std::fs::write(runs.join("a.7.raw"), &raw).unwrap();

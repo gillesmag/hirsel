@@ -1,22 +1,3 @@
-//! G2: for each generated program (`hirsel_core_program_tests::differential`),
-//! the wasm32 compute module the pinned kit links agrees with the in-process
-//! evaluator on every run's outcome: returned words, or the failure's cause
-//! kinds in chain order. This covers the A3 shapes plus `bound steps`
-//! accounts that run out between step-free calls and checked operations, and
-//! recursion that ends in `Stack` (W7), which the native leg cannot run because
-//! it calls from a C thread with no task stack.
-//!
-//! The depth a build raises `Stack` at is its own (W7.5), so `Stack` runs
-//! compare by cause kind only, at depths far inside or far past every build's
-//! stack.
-//!
-//! Each million-level recursion also runs under a root step bound of
-//! [`STEPS`]. The evaluator has a constant's root bound (MEM-34), which stops
-//! the run, and a compute call's is a task's (MEM-30), so these runs state
-//! their outcome by hand from budgets.md: each level's call takes a step, so
-//! the run fails with primary cause `OutOfTime` long before any stack runs
-//! out, and `bounded`'s `bound steps 1000000000` reserves more than the root
-//! has left, so its body does not run and it returns `e.steps`.
 #![allow(dead_code)]
 #[path = "../../hirsel-core-driver/examples/wasm_parity/classify.rs"]
 mod classify;
@@ -33,45 +14,33 @@ use hirsel_core_ir::{Identity, Param};
 use hirsel_core_program_tests::{SourceProgram, differential};
 use std::collections::BTreeSet;
 
-/// The wasm_parity default: 64 MiB of memory, a 512 KiB stack.
 const PROFILE: ComputeProfile = ComputeProfile {
     memory_pages: 1024,
     stack_bytes: 512 * 1024,
     cleanup_bytes: 32 * 1024,
 };
-/// The native leg's root byte allowance.
 const LIMIT: u64 = 1_000_000;
-/// What a budget entry returns when its account runs out (`differential`).
 const REFUSED: u64 = 1_000_000_007;
-/// The root step bound of the step runs: far below a million levels' calls.
 const STEPS: u64 = 8;
-/// `bounded`'s reservation (`differential`), which it returns when refused.
 const RESERVED: u64 = 1_000_000_000;
 
-/// Which outcomes the oracle reached, so a generator or harness that stops
-/// reaching an edge fails instead of passing vacuously.
 #[derive(Default)]
 struct Reached {
     stack: usize,
     refused: usize,
-    /// Budget runs whose account covered the body: returned or failed.
     covered: usize,
     failed: usize,
     returned: usize,
-    /// Step runs that exhausted the root bound, and those refused a
-    /// reservation from it.
     out_of_time: usize,
     reserve_refused: usize,
 }
 
 fn kit() -> ComputeKit {
-    // Buck gives the installation relative to the workspace root.
     let install = hirsel_core_program_tests::repo()
         .join(std::env::var_os("HIRSEL_COMPUTE_INSTALL").expect("HIRSEL_COMPUTE_INSTALL"));
     ComputeKit::open(&install.join("compute")).expect("compute kit")
 }
 
-/// Every run of seed `seed` agrees; the error names each disagreement.
 fn agree(seed: u64, kit: &ComputeKit, reached: &mut Reached) -> Result<(), String> {
     let generated = differential::generate(seed);
     let (program, names) = SourceProgram::lower(&generated.source, None);
@@ -101,7 +70,6 @@ fn agree(seed: u64, kit: &ComputeKit, reached: &mut Reached) -> Result<(), Strin
             steps: u64::MAX,
         });
     }
-    // The step runs, after the evaluator's: their outcome is stated by hand.
     let plain = calls.len();
     let step_runs: Vec<CallSpec> = calls
         .iter()
@@ -200,9 +168,6 @@ fn panic_text(error: &Box<dyn std::any::Any + Send>) -> String {
         .unwrap_or_else(|| "non-string panic".into())
 }
 
-/// The PR smoke runs the fixed seeds, which lead with every shape; with
-/// `HIRSEL_DIFFERENTIAL_SEEDS` set it runs that many seeds from
-/// `HIRSEL_DIFFERENTIAL_FIRST` (default: just after the smoke set).
 #[test]
 fn wasm_differential_smoke() {
     let read = |name: &str| std::env::var(name).ok().map(|v| v.parse::<u64>().unwrap());

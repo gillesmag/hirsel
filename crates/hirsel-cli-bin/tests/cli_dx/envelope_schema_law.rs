@@ -1,9 +1,3 @@
-//! Canonical D5 / G-99 envelope schema law harness.
-//!
-//! Oracle: the Draft 2020-12 JSON Schema in `hirsel_envelope::schema::validate_envelope`
-//! and `hirsel_cli_args::exits::admit`, never the CLI printer itself.
-//! Created in Slice 1 and extended through Slice 6 to cover every JSON-capable command.
-
 use super::{hirsel_bin, stderr, stdout};
 use hirsel_envelope::{Envelope, SCHEMA_VERSION};
 use serde_json::Value;
@@ -29,7 +23,6 @@ fn run_isolated(dir: &Path, args: &[&str]) -> Output {
         .unwrap()
 }
 
-/// Assert every G-99 / D5 schema law against one finite `--json` CLI output.
 pub(super) fn assert_envelope_law(
     output: &Output,
     expected_exit: i32,
@@ -58,7 +51,6 @@ pub(super) fn assert_envelope_law(
 }
 
 fn assert_envelope_document(doc: &Value, expected_exit: i32, expected_command: &str) {
-    // 1. Draft 2020-12 schema oracle.
     hirsel_envelope::schema::validate_envelope(doc).unwrap_or_else(|e| {
         panic!(
             "command `{expected_command}` violated Draft 2020-12 envelope schema: {e:?}\ndoc:\n{}",
@@ -66,7 +58,6 @@ fn assert_envelope_document(doc: &Value, expected_exit: i32, expected_command: &
         )
     });
 
-    // 2. Typed Rust Envelope<Value> round-trip.
     let typed: Envelope<Value> = serde_json::from_value(doc.clone()).unwrap_or_else(|e| {
         panic!("command `{expected_command}` failed Envelope<Value> round-trip: {e}\ndoc:\n{doc}")
     });
@@ -81,10 +72,8 @@ fn assert_envelope_document(doc: &Value, expected_exit: i32, expected_command: &
     }
     assert_eq!(&serde_json::to_value(&typed).unwrap(), doc);
 
-    // 3. Declared exit admission.
     hirsel_cli_args::exits::admit(expected_command, expected_exit);
 
-    // 4. G-99 top-level diagnostics & non-duplication invariants.
     let diags = doc["diagnostics"]
         .as_array()
         .expect("top-level diagnostics must be an array");
@@ -150,7 +139,6 @@ fn s1_canonical_envelope_schema_law() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
 
-    // 1. Clean & refused `check`, `fix`, `build`, `run`.
     let clean_dir = root.join("clean");
     std::fs::create_dir(&clean_dir).unwrap();
     std::fs::write(
@@ -196,13 +184,10 @@ fn s1_canonical_envelope_schema_law() {
         assert!(diag["rendered"].as_str().is_some());
     }
 
-    // `run --json` requires redirected guest streams on fd 3/4 before execution; without them
-    // it refuses with exit 2 and a schema-valid v2 envelope.
     let run_no_fd = assert_envelope_law(&run_isolated(&bad_dir, &["run", ".", "--json"]), 2, "run");
     assert_eq!(run_no_fd["error"]["code"], "invalid_input");
     assert_eq!(run_no_fd["error"]["field"], "guest_streams");
 
-    // 2. Package edit refusals (`add`, `update`, `remove`) on missing manifest / bad args.
     let empty_dir = root.join("empty");
     std::fs::create_dir(&empty_dir).unwrap();
     for (cmd, args) in [
@@ -213,7 +198,6 @@ fn s1_canonical_envelope_schema_law() {
         assert_envelope_law(&run_isolated(&empty_dir, args), 2, cmd);
     }
 
-    // 3. Operator commands (`deploy` missing manifest, `op get` invalid id).
     let deploy_missing = assert_envelope_law(
         &run_isolated(&empty_dir, &["deploy", "--json"]),
         2,
@@ -228,7 +212,6 @@ fn s1_canonical_envelope_schema_law() {
     );
     assert_eq!(op_invalid["error"]["code"], "invalid_input");
 
-    // 4. Stale v1 saved plan MUST fail closed with `unsupported_envelope_version` (G-99).
     let v1_plan = root.join("v1-plan.json");
     std::fs::write(
         &v1_plan,
@@ -255,7 +238,6 @@ fn s1_canonical_envelope_schema_law() {
         "unsupported_envelope_version"
     );
 
-    // 5. `help --json`, `help check --json`, `version --json`, `toolchain show --json`.
     let help_all = assert_envelope_law(&run_isolated(&empty_dir, &["help", "--json"]), 0, "help");
     assert!(help_all["result"]["commands"].is_array());
     assert!(help_all["result"]["defs"].is_object());
@@ -282,7 +264,6 @@ fn s1_canonical_envelope_schema_law() {
     );
     assert_eq!(tc_show["error"]["code"], "invalid_input");
 
-    // 6. Unknown command emits `invalid_input` + `RepairFact::UnknownCommand`.
     let unknown = assert_envelope_law(
         &run_isolated(&empty_dir, &["publsh", "--json"]),
         2,
@@ -295,7 +276,6 @@ fn s1_canonical_envelope_schema_law() {
     );
     assert_eq!(unknown["diagnostics"][0]["repair"]["suggestion"], "publish");
 
-    // 7. Invalid UTF-8 argv with `--json` still emits a schema-valid v2 envelope.
     #[cfg(unix)]
     {
         use std::ffi::OsStr;
@@ -321,7 +301,6 @@ fn s2_registry_envelope_schema_law() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
 
-    // 1. `--help --json` for publish & registry commands emits canonical v2 `help` envelopes.
     for args in [
         &["publish", "--help", "--json"][..],
         &["registry", "keygen", "--help", "--json"],
@@ -335,7 +314,6 @@ fn s2_registry_envelope_schema_law() {
         );
     }
 
-    // 2. `registry keygen --json` success + refusal (already exists / missing operand).
     let key_path = root.join("owner.pem");
     let key_arg = key_path.to_str().unwrap();
     let created = assert_envelope_law(
@@ -356,7 +334,6 @@ fn s2_registry_envelope_schema_law() {
     assert_eq!(duplicate["error"]["code"], "invalid_input");
     assert_eq!(duplicate["contract"], "execute");
 
-    // 3. Usage / invalid / authority refusals across `publish` and every `registry *` command.
     let cases: &[(&str, &[&str], i32, &str, &str)] = &[
         (
             "publish",
@@ -490,7 +467,6 @@ fn s3_test_envelope_schema_law() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
 
-    // 1. `test --help --json` declares the execute contract and v2 schema.
     let help = assert_envelope_law(
         &run_isolated(&root, &["test", "--help", "--json"]),
         0,
@@ -500,7 +476,6 @@ fn s3_test_envelope_schema_law() {
     assert_eq!(help["result"]["result"]["contract"], "execute");
     assert_eq!(help["result"]["result"]["v"], SCHEMA_VERSION);
 
-    // 2. Single-package fixture: list, explain, eval pass, eval fail (structured diagnostics), no-tests.
     let pkg = root.join("pkg");
     std::fs::create_dir(&pkg).unwrap();
     std::fs::write(
@@ -612,7 +587,6 @@ fn s3_test_envelope_schema_law() {
     assert_eq!(diag["cause_chain"][0]["message"], "real_eval_boom");
     assert!(diag["primary"]["line"].as_u64().is_some());
 
-    // 3. No tests -> exit 2 with `no_tests`.
     let empty_pkg = root.join("empty_pkg");
     std::fs::create_dir(&empty_pkg).unwrap();
     std::fs::write(
@@ -637,7 +611,6 @@ fn s3_test_envelope_schema_law() {
     );
     assert_eq!(no_tests["error"]["code"], "no_tests");
 
-    // 4. Workspace `--list` and `--backend eval` run envelopes.
     let ws = root.join("ws");
     std::fs::create_dir(&ws).unwrap();
     std::fs::write(
@@ -748,7 +721,6 @@ fn s5_stream_and_helper_envelope_schema_law() {
         false
     );
 
-    // Exercise the real CLI/installation/helper boundary without a Fleet controller.
     use std::{fs, os::unix::fs::PermissionsExt};
     fs::set_permissions(root, fs::Permissions::from_mode(0o700)).unwrap();
     let compiler = root.join("hirsel");
@@ -827,7 +799,6 @@ fn s4_finite_commands_envelope_schema_law() {
     std::fs::write(pkg.join("hirsel.hcfg"), manifest).unwrap();
     std::fs::write(pkg.join("main.hirsel"), "pub fn one() -> u64 { 1u64 }\n").unwrap();
 
-    // env, cache info/stats, vendor info
     let env_doc = assert_envelope_law(&run_isolated(&pkg, &["env", "--json"]), 0, "env");
     assert_eq!(env_doc["contract"], "read");
     assert!(env_doc["result"]["version"].is_string());
@@ -857,7 +828,6 @@ fn s4_finite_commands_envelope_schema_law() {
     assert_eq!(vendor_info["result"]["schema"], 1);
     assert_eq!(vendor_info["result"]["skip"], "no-lock");
 
-    // explain variants + unknown rule refusal
     for args in [
         &["explain", "LANG-7", "--json"][..],
         &["explain", "--list", "--json"],
@@ -875,7 +845,6 @@ fn s4_finite_commands_envelope_schema_law() {
     );
     assert_eq!(explain_bad["error"]["code"], "invalid_input");
 
-    // inspect --interface + audit
     let inspect_doc = assert_envelope_law(
         &run_isolated(&pkg, &["inspect", ".", "--interface", "--json"]),
         0,
@@ -888,7 +857,6 @@ fn s4_finite_commands_envelope_schema_law() {
     assert_eq!(audit_doc["contract"], "read");
     assert_eq!(audit_doc["result"]["packages"], serde_json::json!([]));
 
-    // config export + data check (valid, invalid, unresolved)
     let exported = assert_envelope_law(
         &run_isolated(&pkg, &["config", "export", "hirsel.hcfg", "--json"]),
         0,
@@ -929,7 +897,6 @@ fn s4_finite_commands_envelope_schema_law() {
     );
     assert_eq!(unresolved["error"]["code"], "data_root_unresolved");
 
-    // Refusal envelopes on remaining R4 commands
     for (args, expected_exit, expected_cmd) in [
         (
             &["secret", "status", "--state", "missing", "--json"][..],

@@ -1,4 +1,3 @@
-//! Named commands share one accepted pair of checkpoints per trust domain.
 mod minimum_selection;
 use crate::origin::Origin;
 use crate::package_content::{Binding, Id, Library, Root};
@@ -32,7 +31,6 @@ pub struct RegistryCooldown {
     pub origin: Origin,
     pub package: String,
     pub wait_seconds: u64,
-    /// The newest release every other check accepts, and its verified age.
     pub youngest: (Version, u64),
 }
 impl std::fmt::Display for RegistryCooldown {
@@ -47,7 +45,6 @@ impl std::fmt::Display for RegistryCooldown {
 }
 impl std::error::Error for RegistryCooldown {}
 
-/// A verified publication age, in whole hours from one hour up.
 pub fn age_text(seconds: u64) -> String {
     if seconds >= 3600 {
         format!("{} h", seconds / 3600)
@@ -111,7 +108,6 @@ struct Candidate {
     covering: u64,
 }
 
-/// Incoming edges in the proposed graph, excluding manifest rows the command may rebind.
 #[derive(Default)]
 pub struct Constraints(BTreeMap<Id, Vec<(Id, Binding)>>);
 
@@ -155,7 +151,6 @@ impl Constraints {
         })
     }
 
-    /// The first exact pin that displaces the candidate, ordered by binder identity.
     pub fn blocking_exact(&self, id: &Id, root: Root) -> Option<String> {
         let (binder, pin) = self
             .0
@@ -234,7 +229,6 @@ pub struct Registry {
     proved: Pins,
 }
 
-/// Young replacements participate in graph and authority checks in memory.
 #[derive(Default, Clone)]
 pub struct YoungTrials(BTreeMap<Root, YoungRelease>);
 
@@ -359,8 +353,6 @@ impl Registry {
         let client = self.store.registry().package(name, pin)?;
         let origin = client.route().origin().clone();
         if !self.logs.contains_key(&origin) {
-            // Status replay needs this same release head only for advisory evidence.
-            // The two independent checkpoint requests can otherwise run together.
             let accepted = std::sync::OnceLock::new();
             let load = || accepted.get_or_init(|| client.release_head(self.now, selecting));
             let checkpoint = || {
@@ -472,8 +464,6 @@ impl Registry {
                         )))
         });
         let bounds = MinimumBounds::for_workspace(workspace, libs);
-        // The new edge is added to the selected member, and on --workspace to
-        // every member already inheriting this shared alias.
         let prospective = workspace
             .members
             .iter()
@@ -515,9 +505,6 @@ impl Registry {
         }
     }
 
-    /// The logged facts a consumer consents to before binding a release it selected:
-    /// its log index, verified age, the route's witness state, the scope's current
-    /// subject set and the release's status.
     pub fn release_facts(
         &self,
         name: &str,
@@ -608,9 +595,6 @@ impl Registry {
         overlay: Workspace,
         fetched: &mut BTreeSet<String>,
     ) -> Result<Resolution, Failure> {
-        // A named release must prove its direct floor bindings even when the
-        // consumer selects a different effective root. Those claims are known
-        // before resolving the rest of the graph.
         let mut pins = Pins::new();
         for lib in named_roots
             .into_iter()
@@ -675,7 +659,6 @@ impl Registry {
         Ok(trial)
     }
 
-    /// Follow the effective roots, retaining the carrier of an unlogged exact child.
     pub fn graph(
         &mut self,
         res: &Resolution,
@@ -692,7 +675,6 @@ impl Registry {
         self.walk(res, work, &roots)
     }
 
-    /// The closure of one logged registry row: rows outside it are not verified.
     pub fn graph_of(
         &mut self,
         res: &Resolution,
@@ -807,9 +789,7 @@ fn boxed(e: Box<dyn std::error::Error + Send + Sync>) -> Failure {
 pub struct ReleaseFacts {
     pub release: u64,
     pub age: u64,
-    /// The configured minimum age an inexact query waits for.
     pub wait: u64,
-    /// The pinned witness operators; none on a preview route.
     pub witnesses: Vec<String>,
     pub scope: String,
     pub binding: Option<crate::registry_verify::ScopeBinding>,

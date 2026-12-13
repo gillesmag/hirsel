@@ -1,5 +1,3 @@
-//! Package edits, audits, vendor operations, and registry publication for the Hirsel CLI.
-
 #[macro_use]
 extern crate hirsel_cli_output;
 

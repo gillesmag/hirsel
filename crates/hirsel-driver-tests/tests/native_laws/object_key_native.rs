@@ -1,7 +1,3 @@
-// A development object is keyed by its instance's identity and its module's
-// hash, `ir_hash`. Oracle for every case: a fresh
-// emission of the same request into empty stores, from the same source
-// files (debug lines name them). An object's bytes embed its key.
 fn object_request(source: &str, dir: &Path, store: &str) -> CheckRequest {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut request = source_request(source, dir);
@@ -10,9 +6,6 @@ fn object_request(source: &str, dir: &Path, store: &str) -> CheckRequest {
     request.store = dir.join(store);
     request
 }
-/// Each reached instance's object: whether it was compiled, and its bytes
-/// and debug rows: those in hand, or a stored object's from its record, as
-/// the link reads them.
 fn objects_of(
     product: &CheckProduct,
     options: &NativeOptions,
@@ -149,15 +142,6 @@ pub fn main(a: Args) -> Result[(), Exit] {
     }
 }
 
-/// A request served from the store builds exactly the fresh request's
-/// objects, a generic and a non-generic instance among them, on both
-/// development engines. One native store serves debug lines off, on and off
-/// again: every object carries its debug rows, since a native build writes
-/// detached DWARF and debug lines only embed it at the link (cli.md), so
-/// only the cold request misses and the setting changes no object.
-/// A last request changes a field of the shape `id[P]` is materialised with:
-/// the shape's closure, and so the instance's identity, changes with it, so
-/// the instance misses under a new identity.
 #[test]
 #[ignore = "explicit native integration target"]
 fn dev_objects_served_from_the_store_are_fresh_emissions() {
@@ -223,11 +207,6 @@ fn dev_objects_served_from_the_store_are_fresh_emissions() {
     }
 }
 
-/// Law: an LLVM object's key takes the content of the libLLVM the loader
-/// opens, not its name or version: another library misses every object, the
-/// same one hits. Two stand-ins one byte apart play the libraries whose
-/// content the key takes; the real one emits. Oracle: a fresh emission into
-/// empty stores under the same stand-in (an object's bytes embed its key).
 #[test]
 #[ignore = "explicit native integration target"]
 fn another_libllvm_misses_every_llvm_object() {
@@ -289,10 +268,6 @@ fn another_libllvm_misses_every_llvm_object() {
     );
 }
 
-/// The child half of `llvm_facts_setting_misses_and_hits_across_processes`:
-/// with `OBJECT_KEY_FACTS_CHILD` naming a directory, emit SHAPE on LLVM
-/// development through that directory's stores under this process's facts
-/// setting and write the objects to `objects-<n>`.
 #[test]
 #[ignore = "explicit native integration target"]
 fn llvm_facts_child() {
@@ -309,9 +284,6 @@ fn llvm_facts_child() {
     std::fs::write(dir.join(format!("objects-{n}")), encode(&objects).unwrap()).unwrap();
 }
 
-/// The LLVM facts setting is read once per process, so three child
-/// processes share one store with facts on, off and on: the changed setting
-/// misses every object, the same setting hits the first process's objects.
 #[test]
 #[ignore = "explicit native integration target"]
 fn llvm_facts_setting_misses_and_hits_across_processes() {
@@ -345,11 +317,6 @@ fn llvm_facts_setting_misses_and_hits_across_processes() {
     assert_eq!(without_compiled(&runs[2]), without_compiled(&runs[0]));
 }
 
-/// A valid body record whose module part is another module, behind the live
-/// row: the module `get` was checked to in a variant program, under `get`'s
-/// own head. The next request takes the record and misses exactly that
-/// body's object, on both development engines, and the objects it builds are
-/// the same product's emissions into an empty native store.
 #[test]
 #[ignore = "explicit native integration target"]
 fn a_body_record_with_another_module_part_misses_its_object() {
@@ -414,11 +381,6 @@ fn a_body_record_with_another_module_part_misses_its_object() {
     }
 }
 
-/// Key glue (`$key_place`, `$key_class`, `$candidate_equal`) is an instance of its own,
-/// so a newly reached instance that sorts first and calls the same glue
-/// (`map.get` beside `map.insert`) changes no existing object: every object
-/// the first build made, `map.insert`'s and the glue's among them, hits, on
-/// both development engines.
 #[test]
 #[ignore = "explicit native integration target"]
 fn a_new_caller_of_shared_glue_leaves_every_existing_object_a_hit() {
@@ -461,7 +423,6 @@ fn a_new_caller_of_shared_glue_leaves_every_existing_object_a_hit() {
         }
         let product = check(&both);
         let edited = objects_of(&product, &options);
-        // `b`'s source is unchanged, but `main`, which calls `a`, is edited.
         for (instance, (compiled, _, _)) in &edited {
             if first.contains_key(instance) && !instance.contains("name: \"main\"") {
                 assert!(!compiled, "{backend:?}: {instance} misses");
@@ -516,10 +477,6 @@ pub fn main() -> Result[(), Exit] {
     }
 }
 
-/// Regression (lane 6493): LLVM development builds must use compact reachability
-/// (retaining no eagerly-decoded `Module`s), stream emitted objects to the store
-/// without holding all ELF/debug buffers in RAM, and support staging + dropping
-/// `Arc<CheckProduct>` before LLVM lowering and linking.
 #[test]
 fn llvm_dev_uses_compact_reach_and_streams_staged_build() {
     let dir = tempfile::tempdir().unwrap();
@@ -532,7 +489,6 @@ fn llvm_dev_uses_compact_reach_and_streams_staged_build() {
         .unwrap();
     assert!(product.accepted(), "{:?}", product.diagnostics);
 
-    // Class-wide: both development backends produce compact reaches with zero decoded modules.
     for backend in [Backend::Cranelift, Backend::Llvm] {
         let options = native_options(backend, dir.path());
         let reached = product.reachable_objects(&entry, &options).unwrap();
@@ -543,7 +499,6 @@ fn llvm_dev_uses_compact_reach_and_streams_staged_build() {
         );
     }
 
-    // LLVM dev emission streams objects to store (`bytes`/`debug` released) and keeps reach compact.
     let llvm_dev = standalone_options(Backend::Llvm, dir.path());
     let reached = product.reachable_objects(&entry, &llvm_dev).unwrap();
     let objects = reached_objects(&product, &entry, &reached, &llvm_dev).unwrap();
@@ -565,7 +520,6 @@ fn llvm_dev_uses_compact_reach_and_streams_staged_build() {
         "LLVM dev emission must decode transiently without populating OnceLock"
     );
 
-    // Staged LLVM dev build must release CheckProduct completely before assembly/linking.
     let staged = product
         .stage_objects(&entry, reached, &llvm_dev, &Default::default())
         .unwrap();
@@ -581,7 +535,6 @@ fn llvm_dev_uses_compact_reach_and_streams_staged_build() {
         Some(7)
     );
 
-    // Warm staged build hits the stored objects without recompiling and produces the same result.
     let product2 = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(
             object_request(SHAPE, dir.path(), "store"),
@@ -606,11 +559,6 @@ fn llvm_dev_uses_compact_reach_and_streams_staged_build() {
     );
 }
 
-/// Regression (G-106 slice 0, Lash & Figments 13045): a staged LLVM
-/// development build links the objects its pre-emission published even when
-/// another process's generation flips retire that generation before the link
-/// first reads it. Before the fix the link stopped with `development object
-/// cache changed during link`.
 #[test]
 fn staged_link_reads_objects_published_before_a_concurrent_flip() {
     let dir = tempfile::tempdir().unwrap();
@@ -629,7 +577,6 @@ fn staged_link_reads_objects_published_before_a_concurrent_flip() {
         .stage_objects(&entry, reached, &options, &shared)
         .unwrap();
     drop(product);
-    // Pre-emission compiles every row and commits it to the active generation.
     shared.pre_emit_and_release(&[&staged]).unwrap();
     let packs = options.cas.join("packs");
     let generations: Vec<u64> = std::fs::read_dir(&packs)
@@ -647,7 +594,6 @@ fn staged_link_reads_objects_published_before_a_concurrent_flip() {
         .iter()
         .max()
         .expect("pre-emission published a pack");
-    // Another process flips twice: two newer generations, every older one removed.
     std::fs::create_dir_all(packs.join(format!("g{}", newest + 1))).unwrap();
     std::fs::create_dir_all(packs.join(format!("g{}", newest + 2))).unwrap();
     for generation in generations {
@@ -662,12 +608,6 @@ fn staged_link_reads_objects_published_before_a_concurrent_flip() {
     );
 }
 
-/// Regression (G-132): a staged Cranelift build takes a stored object without
-/// reading it, and its link runs after `CheckProduct` has dropped, so a stored
-/// object damaged on disk stopped the link with `development object cache
-/// changed during link`. Staging now checks each stored object it did not
-/// compile and rebuilds the damaged one while the product is held. Oracle:
-/// one object damaged, so one refused and rebuilt, and PROG-3 exit 7.
 #[test]
 fn staged_batch_rebuilds_an_object_damaged_in_the_store() {
     let dir = tempfile::tempdir().unwrap();
@@ -688,7 +628,6 @@ fn staged_batch_rebuilds_an_object_damaged_in_the_store() {
         .unwrap()
         .put_stored(b"bad object")
         .unwrap();
-    // Two sibling tests share the batch's rows, as `test --link-only` stages them.
     let shared = hirsel_core_driver::native::StagedObjects::default();
     let stage = || {
         let reached = product.reachable_objects(&entry, &options).unwrap();
@@ -711,12 +650,6 @@ fn staged_batch_rebuilds_an_object_damaged_in_the_store() {
     }
 }
 
-/// Regression (G-132, Runtime 9489): staging checked a stored object's bytes
-/// but not its debug rows, which every non-slab link reads, so an object whose
-/// debug blob a generation flip dropped (its bytes still read and kept) passed
-/// staging and stopped every later `-j 1 --exact` link with `development
-/// object cache changed during link`. Oracle: one object's debug rows
-/// damaged, so one refused and rebuilt, and PROG-3 exit 7.
 #[test]
 fn staged_batch_rebuilds_an_object_whose_debug_rows_are_damaged() {
     let dir = tempfile::tempdir().unwrap();
@@ -728,7 +661,6 @@ fn staged_batch_rebuilds_an_object_whose_debug_rows_are_damaged() {
         )
         .unwrap();
     assert!(product.accepted(), "{:?}", product.diagnostics);
-    // A test's image is never kept, so each link reads every object's rows.
     let mut options = standalone_options(Backend::Cranelift, dir.path());
     options.keep_image = false;
     product.build(&entry, &options).unwrap();
@@ -811,8 +743,6 @@ fn opt_goal_separates_std_and_preserves_step_limits_and_failures() {
     );
     assert!(rows[1].1 < rows[0].1);
 
-    // Prebuild one plain std entry that this program calls. Check the installed
-    // record itself so a warm locally lowered side cannot satisfy this witness.
     let image = product.image.as_deref().unwrap();
     let library = image.store_root();
     let shipped =

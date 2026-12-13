@@ -1,4 +1,3 @@
-//! Operator-side review and submission of Store restore decisions.
 use super::{
     decision::{self, DecisionSource},
     finite::{Envelope, Failure},

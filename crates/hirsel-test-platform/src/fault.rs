@@ -1,5 +1,3 @@
-//! Private messages shared by a fault controller and its started processes.
-
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, RawFd};
 use std::os::unix::net::UnixStream;
@@ -287,8 +285,6 @@ impl Controller {
         Ok((Self { socket, plan }, child))
     }
 
-    /// Send the same launch envelope a supervisor delegates to its installer.
-    /// A release subject must close the socket without acknowledging it.
     pub fn probe_release_installer(
         plan: Plan,
         scope: InstallScope,

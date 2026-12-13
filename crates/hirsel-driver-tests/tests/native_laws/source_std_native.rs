@@ -1,7 +1,3 @@
-/// A core product under std checked from source (`--source-std`): a std
-/// program's closed tuple row carries std's codec hook, so a core template
-/// (`core@1/map/put_absent`) instantiated at it must find the same row in
-/// core's unit. Oracle: the program reads back the 7 it stored and exits 7.
 #[test]
 #[ignore = "explicit native integration target"]
 fn core_product_under_source_std_builds_core_templates_at_std_rows() {

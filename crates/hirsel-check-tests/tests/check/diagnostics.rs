@@ -49,8 +49,6 @@ fn prog8_unrelated_parse_failure_does_not_suppress_other_results() {
 #[test]
 fn prog7_machine_refusal_spans_point_into_current_file_bytes() {
     let dir = tempfile::tempdir().unwrap();
-    // The refused `n` is the found `u16` where the result's `u64` is expected (LANG-11):
-    // the machine form carries both facts, found as declared and expected as required.
     let source =
         "// leading comment\nfn good() -> u64 { 42 }\nfn bad() -> u64 { let n: u16 = 7; n }\n";
     let result = Driver::new(hirsel_compiler_id::IDENTITY)
@@ -123,11 +121,6 @@ fn parser_nesting_exhaustion_keeps_its_file_site_and_limit() {
     );
 }
 
-/// LANG-12 at `std.codec.of()`: a closed type without `codec`, and a generic body's
-/// parameter that does not declare it, are refused at the call that fixes T, not
-/// resolved to a maker nor left as a gap; so is a List or Map whose element is not
-/// `codec`, which has a std maker (`of_list`, `of_map`) otherwise. The call is rewritten to T's codec, so a
-/// rewrite placed before the bound check would accept or gap instead.
 #[test]
 fn codec_of_without_the_bound_is_refused_at_the_call() {
     let dir = tempfile::tempdir().unwrap();
@@ -166,13 +159,6 @@ fn codec_of_without_the_bound_is_refused_at_the_call() {
     assert_eq!(sites, calls);
 }
 
-// A codec declaration's generated items repeat its refusals at text no one wrote, past the
-// end of the file. The declaration's own refusals stand (a field that is not codec, at the
-// field; a default of another type, at the default) and the generated ones are dropped; a
-// gap only the generated items meet (`of` at a recursive type the frame loop does not take,
-// a member on both sides of a Result) is reported once, at the
-// authored field, with the declaration and operation as causal sites.
-// Spans by hand from the source.
 #[test]
 fn derived_codec_refusals_point_at_the_declaration() {
     let dir = tempfile::tempdir().unwrap();
@@ -241,7 +227,6 @@ fn derived_codec_refusals_point_at_the_declaration() {
     );
 }
 
-// Bad static event budgets otherwise reach describe and report only Bounds.
 #[test]
 fn runner_event_limits_report_the_field_value_and_range() {
     use hirsel_core_ids::PackageId;

@@ -1,4 +1,3 @@
-//! Checked blocks and the tape header in block zero.
 use super::{
     BLOCK_CHECK, BLOCK_HEAD, Corrupt, Cursor, END, FORMAT, GrantKind, MAGIC, MAX_LEN, OPAQUE,
     PRUNED, TRUNCATED, put_bytes, put_varint, xxh3,
@@ -12,15 +11,11 @@ use hirsel_core_net::{
 #[cfg(test)]
 mod tests;
 
-/// Block 0's payload (section 5.3).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Header {
     pub kind: TapeKind,
     pub tape_id: [u8; 16],
     pub identity: Vec<u8>,
-    /// The code's revision: the entry's code revision for a Run tape, the
-    /// called function's for a Call tape. No compiler,
-    /// backend or runtime identity is in it.
     pub revision: [u8; 32],
     pub charge_policy: u32,
     pub limit: u64,
@@ -29,22 +24,18 @@ pub struct Header {
     pub arg: Vec<u8>,
 }
 
-/// What a tape records: a Run with its root grants, or a Call, which has
-/// none.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum TapeKind {
     Run(Grants),
     Call,
 }
 impl TapeKind {
-    /// The kind's wire byte.
     pub const fn tag(&self) -> u8 {
         match self {
             Self::Run(_) => RUN,
             Self::Call => CALL,
         }
     }
-    /// The Run's grants; a Call has none.
     pub fn grants(&self) -> Option<&Grants> {
         match self {
             Self::Run(grants) => Some(grants),
@@ -55,26 +46,20 @@ impl TapeKind {
 const RUN: u8 = 1;
 const CALL: u8 = 2;
 
-/// Inert snapshot of a Run's root grants.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Grants {
-    /// The Run's configured Net rules.
     pub net_rules: Vec<GrantRule>,
     pub secret_grants: Vec<hirsel_core_net::SecretGrant>,
-    /// TLS-7 `Cred` grants, after the Secret grants.
     pub cred_grants: Vec<hirsel_core_net::CredGrant>,
     pub env: Option<EnvSnapshot>,
 }
 
-/// The scheduler chooser a tape's dispatch order follows.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Chooser {
     Fifo,
-    /// Commit order, under an installed ScheduleScript.
     Commit,
 }
 impl Chooser {
-    /// The chooser's wire byte.
     pub const fn tag(self) -> u8 {
         match self {
             Self::Fifo => 0,
@@ -89,7 +74,6 @@ impl Chooser {
         }
     }
 }
-/// The complete encoded header does not fit in block zero.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HeaderTooLarge;
 
@@ -98,8 +82,6 @@ const ENV_KIND: u8 = GrantKind::Env as u8;
 const SECRET_KIND: u8 = GrantKind::Secret as u8;
 const CRED_KIND: u8 = GrantKind::Cred as u8;
 const NET_RULE_LEN: usize = 23;
-/// NET-18: an address rule with the `Public` reach is its 23-byte row after
-/// this tag. An untagged row is an `Any` rule.
 const PUBLIC_RULE: u8 = 9;
 
 fn read_net_rule(bytes: &[u8], public: bool) -> Result<Rule, Corrupt> {
@@ -202,7 +184,6 @@ fn write_net_rules(rules: &[GrantRule]) -> Result<Vec<u8>, HeaderTooLarge> {
     Ok(out)
 }
 
-/// The rules a [`net_snapshot`] holds, which a narrowing may leave empty.
 pub fn read_net_snapshot(bytes: &[u8]) -> Result<Vec<GrantRule>, Corrupt> {
     let mut c = Cursor::new(bytes);
     let rules = read_net_rules(&mut c)?;
@@ -212,10 +193,6 @@ pub fn read_net_snapshot(bytes: &[u8]) -> Result<Vec<GrantRule>, Corrupt> {
     Ok(rules)
 }
 
-/// A `Net` capability's rules as the header's grant snapshot writes them
-/// after the `Net` kind byte: the rule count, then each rule. A capability
-/// snapshot (docs/recording.md, "Snapshots", tag 5) holds these bytes, and
-/// there a narrowing may leave no rule.
 pub fn net_snapshot(rules: &[GrantRule]) -> Result<Vec<u8>, HeaderTooLarge> {
     let mut out = Vec::new();
     put_varint(&mut out, rules.len() as u64);
@@ -288,9 +265,6 @@ fn write_patterns(out: &mut Vec<u8>, text: &str) -> Result<(), HeaderTooLarge> {
     Ok(())
 }
 
-/// An `Env` capability as the header's grant snapshot writes it after the
-/// `Env` kind byte: its patterns' text, then each covered entry's name and
-/// value in name order.
 pub fn env_snapshot(env: &EnvSnapshot) -> Result<Vec<u8>, HeaderTooLarge> {
     let mut out = Vec::new();
     put_bytes(&mut out, env.patterns.text().as_bytes());
@@ -310,8 +284,6 @@ pub fn env_snapshot(env: &EnvSnapshot) -> Result<Vec<u8>, HeaderTooLarge> {
     Ok(out)
 }
 
-/// A `Cred` capability as the header's grant snapshot writes it after the
-/// `Cred` kind byte: its parameter, source and policy.
 pub fn cred_snapshot(grant: &hirsel_core_net::CredGrant) -> Result<Vec<u8>, HeaderTooLarge> {
     let source = grant.source().text();
     let policy = grant.policy().text();
@@ -532,11 +504,8 @@ impl Grants {
         })
     }
 }
-/// Where block 0's payload keeps the tape id: after format and kind.
 pub const TAPE_ID_AT: usize = 3;
 
-/// One block's bytes: head, payload, then the check over the tape id and
-/// everything before the check.
 pub fn block(tape_id: &[u8; 16], flags: u8, seq: u64, payload: &[u8]) -> Vec<u8> {
     stream_block(tape_id, flags, 0, seq, payload)
 }
@@ -561,9 +530,6 @@ pub fn stream_block(
     out
 }
 
-/// Seal a block filled in place: `bytes` holds `BLOCK_HEAD` reserved bytes
-/// and then the payload. Writes the head and appends the check, giving the
-/// same bytes as `stream_block`.
 pub fn seal(tape_id: &[u8; 16], flags: u8, stream: u32, seq: u64, bytes: &mut Vec<u8>) {
     let len = bytes.len() - BLOCK_HEAD;
     assert!(len <= MAX_LEN);
@@ -576,18 +542,12 @@ pub fn seal(tape_id: &[u8; 16], flags: u8, stream: u32, seq: u64, bytes: &mut Ve
     bytes.extend_from_slice(&check.to_le_bytes());
 }
 
-/// Why reading stopped before the tape's END block (section 5.2's table).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Stop {
-    /// End of file exactly at a block boundary, with no END block read.
     Missing,
-    /// A trailing partial block, or a TRUNCATED block.
     Truncated,
-    /// A complete block failing a check, or anything after an END block.
     Damaged(u64),
-    /// A validated block whose bytes break the grammar.
     Corrupt,
-    /// A checked header for a different tape format.
     UnsupportedFormat(u16),
 }
 impl From<Corrupt> for Stop {
@@ -609,8 +569,6 @@ impl<E> From<Stop> for ReadError<E> {
 
 type Block<'a> = (u8, &'a [u8]);
 
-/// Sequential block discovery. The reader reuses storage for one checked
-/// block and never reads beyond that block until the next call.
 pub struct Blocks {
     bytes: Vec<u8>,
     seq: u64,
@@ -618,7 +576,6 @@ pub struct Blocks {
     ended: bool,
 }
 impl Blocks {
-    /// Read and validate block zero before requesting any later bytes.
     pub fn open<E>(
         mut read: impl FnMut(&mut [u8]) -> Result<usize, E>,
     ) -> Result<(Self, Header), ReadError<E>> {
@@ -637,17 +594,14 @@ impl Blocks {
         ))
     }
 
-    /// Allocation that can be retained for the next block after its payload is consumed.
     pub fn buffer_capacity(&self) -> usize {
         self.bytes.capacity()
     }
 
-    /// Release storage between blocks without changing the read position.
     pub fn discard_buffer(&mut self) {
         self.bytes = Vec::new();
     }
 
-    /// Read the next checked block, or confirm EOF after END.
     pub fn next<E>(
         &mut self,
         mut read: impl FnMut(&mut [u8]) -> Result<usize, E>,
@@ -724,21 +678,19 @@ pub(super) fn header_block<E>(
     Ok(bytes)
 }
 
-/// Reads the tape ID and launch digest from block 0 to choose a pinned
-/// executable. The image validates the full header and frames before replay.
 pub fn run_route<E>(
     mut read: impl FnMut(&mut [u8]) -> Result<usize, E>,
 ) -> Result<([u8; 16], Option<ContentHash>), ReadError<E>> {
     fn route(payload: &[u8]) -> Result<([u8; 16], Option<ContentHash>), Corrupt> {
         let mut c = Cursor::new(payload);
-        c.take(2)?; // Runtime-owned format version.
+        c.take(2)?;
         if c.u8()? != RUN {
             return Err(Corrupt);
         }
         let tape_id = c.fixed()?;
-        c.bytes()?; // Identity.
+        c.bytes()?;
         let revision = c.fixed()?;
-        c.take(4 + 8 + 8 + 1)?; // Charge policy, limits, chooser.
+        c.take(4 + 8 + 8 + 1)?;
         let (launch, _, _) = crate::launch::read_launch(c.bytes()?, revision)?;
         Ok((tape_id, launch.digest().try_into().ok().map(ContentHash)))
     }
@@ -811,7 +763,6 @@ pub(super) fn capability_snapshot(kind: GrantKind, bytes: &[u8]) -> Result<(), C
             let mut field = || std::str::from_utf8(c.bytes()?).map_err(|_| Corrupt);
             hirsel_core_net::CredGrant::new(field()?, field()?, field()?).map_err(|_| Corrupt)?;
         }
-        // A Dir's read-only bit, a stream's terminal bit.
         GrantKind::Dir | GrantKind::Stdout | GrantKind::Stderr | GrantKind::Stdin => {
             if c.u8()? > 1 {
                 return Err(Corrupt);

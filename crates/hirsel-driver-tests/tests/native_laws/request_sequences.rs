@@ -1,18 +1,3 @@
-// Request sequences (L0). Law: a request served from a store that earlier requests
-// of the sequence primed answers as the same request against an empty store. It has
-// the same diagnostics, incomplete and resource rows, the same check root and, for a
-// build, the same executable bytes and exit. Both primed paths are held to it: one
-// driver across the sequence (memory and disk) and a new driver per request (disk
-// alone). Sources are edited in place, as an editor does. Oracle: the empty store,
-// which no earlier request can reach. Each sequence is primed as A, A', B...: A' is
-// A with a newline appended to every source outside core and std, the same shape in
-// other bytes, so a store that publishes on the second request with one shape holds
-// a generation before B. Cases: the programs of option-l-review-1034, the request
-// sequences of l-body-review-1036 and the shapes of l-body-review-1039 (fixtures
-// and RUN receipts in the corresponding review's evidence directory).
-
-/// A source's text: literal, or a file of this checkout with one replacement
-/// (`find` empty: `with` appended).
 enum Text {
     Lit(&'static str),
     Repo(&'static str, &'static str, &'static str),
@@ -23,9 +8,6 @@ struct Src {
     signatures: bool,
     text: Text,
 }
-/// A package: `core` and `std` are the bundled packages, `core` with its sources
-/// replacing bundled modules of the same name and the rest added. Two sources of
-/// one module are both kept.
 struct Pkg {
     name: &'static str,
     deps: &'static [&'static str],
@@ -35,36 +17,23 @@ struct Req {
     packages: Vec<Pkg>,
     entry: Option<&'static str>,
     build: bool,
-    /// The directory under the sequence's root that holds the sources.
     dir: &'static str,
-    /// This request's directory is a link to the named directory.
     link: Option<&'static str>,
-    /// A change to the native options of a build.
     native: Option<fn(&mut NativeOptions)>,
-    /// Where the libraries come from.
     product: Product,
 }
-/// The libraries of a request: checked from source, or installed from a
-/// package product cache kept beside the store.
 #[derive(Clone, Copy, PartialEq)]
 enum Product {
     Sources,
-    /// Core from its product, as `check --core-product` does.
     Core,
-    /// Core and std from the bundled libraries' image.
     Libraries,
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Fault {
     None,
-    /// The selected check root's record is removed before the first request after A'.
     MissingRoot,
-    /// An unpublished partial record sits in the store's temporary directory.
     TornTemp,
 }
-/// The gate decision OPTION-L v3.1 predicts for a sequence's last request after
-/// its priming: l-body-review-1039's settled column, falling back where a module of
-/// the generation before it is refused (v3.1 gate condition 4).
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Gate {
     Fast,
@@ -129,7 +98,6 @@ fn build(packages: Vec<Pkg>) -> Req {
         ..check(packages)
     }
 }
-/// An app over core and std, both installed from the libraries' image.
 fn libraries(files: &[(&'static str, &'static str, &'static str)]) -> Req {
     let mut packages = app(files);
     packages.insert(1, std_pkg());
@@ -163,7 +131,6 @@ fn debug_lines(options: &mut NativeOptions) {
 fn root_limit(options: &mut NativeOptions) {
     options.root_limit = 4 * 1_048_576;
 }
-/// `name` or `name@version`.
 fn package_id(spec: &str) -> PackageId {
     match spec.split_once('@') {
         Some((name, version)) => PackageId {
@@ -173,7 +140,6 @@ fn package_id(spec: &str) -> PackageId {
         None => package(spec),
     }
 }
-/// One app package over core.
 fn app(files: &[(&'static str, &'static str, &'static str)]) -> Vec<Pkg> {
     vec![
         core(vec![]),
@@ -196,8 +162,6 @@ fn checkout() -> PathBuf {
         .canonicalize()
         .unwrap()
 }
-/// Write `req`'s sources under `root`, removing the previous request's files it
-/// no longer has, and return its manifest.
 fn materialize(
     req: &Req,
     pad: bool,
@@ -271,19 +235,12 @@ fn materialize(
     }
 }
 
-/// What a request answers: its machine diagnostics, its check root and, for a
-/// build, the reach's diagnostics and the executable's bytes and exit, or the
-/// native stop.
 #[derive(Debug, PartialEq)]
 struct Answer {
     check: serde_json::Value,
-    /// None when the core package product refuses before the check.
     root: Option<ContentHash>,
     native: Option<serde_json::Value>,
-    /// The declared-state record's part (crate::layers::Probe).
     layer: crate::layers::Probe,
-    /// The gate's logged class (`Measurements::layer_class`); None when the
-    /// request reached no front.
     class: Option<crate::meter::LayerClass>,
 }
 fn answer(product: &CheckProduct, req: &Req, options: Option<&NativeOptions>) -> Answer {
@@ -323,8 +280,6 @@ fn answer(product: &CheckProduct, req: &Req, options: Option<&NativeOptions>) ->
         class: None,
     }
 }
-/// Answer one request from the store at `store`. A core package product that
-/// is incomplete refuses the request with an error, and that error is its answer.
 fn request(
     driver: &mut Driver,
     req: &Req,
@@ -388,32 +343,18 @@ fn fault(store: &Path, fault: Fault) {
         }
     }
 }
-/// The declared-state record's law (OPTION-L v3.2, fast path on). The gate
-/// logs its class before resolve (L2). A primed request the gate logs Fast
-/// installs the store's record in place of declaration. A request logged
-/// Fallback installs nothing. An installed program's tables
-/// equal an empty store's declared ones, table by table. A last request (the
-/// third request of A, A', B) logs its recorded gate class.
 #[derive(Default)]
 struct LayerLaw {
-    /// Per table: the installed requests compared, and those unequal.
     tables: std::collections::BTreeMap<&'static str, (usize, usize)>,
-    /// Last requests whose logged class disagrees with the recorded one.
     classes: Vec<String>,
-    /// Requests logged Fast that did not install, or logged Fallback that
-    /// installed: (sequence, step, store).
     refused: Vec<String>,
-    /// Declared-state records compared byte for byte across the two stores.
     records: usize,
 }
-/// The declared-state record a store selects: its key and its payload.
 fn layer_record(store: &Path) -> Option<(ContentHash, Vec<u8>)> {
     let store = crate::store::Store::cas(store).unwrap();
     let key = store.selection(crate::layers::SELECTION).unwrap()?;
     Some((key, store.get(key).unwrap()?))
 }
-/// Run one sequence; return each step's failures of the law and, separately, the
-/// steps whose roots differ while everything else agrees.
 fn run_sequence(
     seq: &Seq,
     backend: Option<Backend>,
@@ -440,7 +381,6 @@ fn run_sequence(
             options
         })
     };
-    // A, A', then the rest; the fault lands before the first request after A'.
     let steps = [(&seq.steps[0], false), (&seq.steps[0], true)]
         .into_iter()
         .chain(seq.steps[1..].iter().map(|req| (req, false)));
@@ -464,9 +404,6 @@ fn run_sequence(
             dir.path().join("disk"),
             options("disk", req),
         );
-        // The two stores saw the same requests, so a record one shape keys
-        // holds the same bytes in both: its name is not its content's hash,
-        // and nothing else would tell two writers' records apart.
         if let (Some(resident), Some(disk)) = (
             layer_record(&dir.path().join("resident")),
             layer_record(&dir.path().join("disk")),
@@ -506,9 +443,6 @@ fn run_sequence(
         }
         for (path, primed) in [("resident", &resident_answer), ("disk", &disk_answer)] {
             let installed = primed.layer.installed;
-            // A request given the image declares over the image's
-            // declarations whether its program reads them or not, so an
-            // installed record's rows sit above the library's.
             if installed && req.product == Product::Libraries {
                 let library = primed.layer.tables.iter().find(|(t, _)| *t == "library");
                 if !library.is_some_and(|(_, base)| base.iter().all(|b| b != "0")) {
@@ -550,7 +484,6 @@ fn run_sequence(
                     }
                 );
             }
-            // A request served whole from a record reaches no front.
             if let Some(class) = primed.class {
                 let fast = class == crate::meter::LayerClass::Fast;
                 if fast != installed {
@@ -582,9 +515,6 @@ fn run_sequence(
     }
     (failures, roots)
 }
-/// Every sequence of `seqs` keeps the law; the steps whose roots differ are
-/// exactly `unequal_roots` (name, step, store). Every request installs exactly
-/// when its gate logs Fast.
 fn run_sequences(seqs: Vec<Seq>, backend: Option<Backend>, unequal_roots: &[&str]) {
     let (mut failures, mut roots) = (vec![], vec![]);
     let mut law = LayerLaw::default();
@@ -626,9 +556,8 @@ fn run_sequences(seqs: Vec<Seq>, backend: Option<Backend>, unequal_roots: &[&str
     );
 }
 
-// The reviewed source-edit histories, in this same selector namespace.
 include!("request_sequences/review.rs");
-include!("request_sequences/review_1039.rs");
+include!("request_sequences/body_histories.rs");
 
 include!("request_sequence_gates.rs");
 include!("request_sequence_comptime.rs");
@@ -636,8 +565,6 @@ include!("request_sequence_comptime.rs");
 include!("request_sequence_laws.rs");
 
 enum Edit {
-    /// Whitespace inside an item rechecks it: its record's sites and its IR
-    /// instructions' anchors are byte offsets from the item's first token.
     Trivia(&'static str),
     Body(&'static str),
     HeaderSameType(&'static str),
@@ -730,9 +657,6 @@ fn request_sequences_recheck_edit_paths() {
         check(app(&files))
     };
     let req = |file, text| with(true, file, text);
-    // Before the body edit, a request without `spare` publishes into the same
-    // store, as `hirsel run` leaves the test sources out: the edit still
-    // rechecks only the edited body, not `spare` that request did not hold.
     let steps = edits.iter().flat_map(|(edit, file, text)| {
         let other =
             matches!(edit, Edit::Body(_)).then(|| (None, with(false, "api.hirsel", TRIVIA)));
@@ -790,13 +714,5 @@ fn request_sequences_build_as_an_empty_store() {
 }
 include!("source_std_native.rs");
 
-// The process leg (S3; STEP-C 2.1 replay law). A request is the `hirsel`
-// executable's: the sequence cases run the product driver binary, so the
-// memory-limit cases measure it rather than libtest startup. Its stdout,
-// stderr, exit status and output file are compared with the same request
-// against an empty store. Work counters are not answers and are left out
-// (REPORT D2): the text line's checked-definitions count. Each step also
-// says whether the request record must answer it, read from its `--metrics`
-// stages, so a case cannot pass by never hitting.
 #[path = "request_sequences/process.rs"]
 pub(crate) mod process;

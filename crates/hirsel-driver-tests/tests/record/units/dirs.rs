@@ -2,12 +2,6 @@ use super::roots::rl9_record_configured;
 use hirsel_core_driver::Backend;
 use hirsel_driver_fixtures::recording::{u4_replay, unit_streams};
 
-// A directory made during the recording that crosses units in a helper's
-// entry (docs/recording.md, "Directory authority", "Handle snapshots").
-
-/// The root makes a directory under its granted Dir, moves it into one
-/// helper that writes a file there, and moves its read-only narrowing into
-/// another that may only read that file.
 const DIR_ENTRIES: &str = r#"
 fn writer(take d: Dir) -> u64 waits {
     let mut f = result.unwrap(host.open(d, "w", CreateNew))
@@ -49,19 +43,6 @@ pub fn main(d: Dir, tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
 }
 "#;
 
-/// A Dir that `host.mkdtemp` made crosses with its granted directory's
-/// authority, writable and read-only (recording.md, "Snapshots", tag 5),
-/// hand-derived before the first run:
-/// - An entry holding a Dir is 8 plain bytes (the zeroed capability word),
-///   one part, a handle (1): tag 5, the helper's ordinal 1, the Dir kind 0
-///   and one stored byte, its read-only bit. The made directory keeps the
-///   root's writable grant, bit 0; its `host.read_only` narrowing is bit 1.
-/// - Each helper's operations name its arriving Dir, ordinal 1, and the file
-///   it opens, ordinal 2. A refused operation reaches no provider, so the
-///   reader's refused write open and `mkdtemp` write no frame: replaying
-///   with the restriction lost would issue them against the tape.
-/// - Replay opens no directory: every unit replays alone after the granted
-///   directory is gone.
 #[test]
 #[ignore = "explicit native integration target"]
 fn made_dir_crosses_with_its_authority() {

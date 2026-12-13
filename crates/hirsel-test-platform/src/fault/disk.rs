@@ -1,5 +1,3 @@
-//! The directly launched Directory Store writer's private fault channel.
-
 use super::{Identity, invalid, read_u64};
 use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;

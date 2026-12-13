@@ -1,7 +1,3 @@
-//! A package directory and the manifest beside its sources (PROG-3, PROG-4):
-//! the package, the entry that names `main`, and its tests' run
-//! configuration. A directory without a manifest is the directory
-//! convention: package `app`, one module per file, `main` in `main`.
 use hirsel_config_schema::pkg_v1 as cfg;
 pub mod grants;
 use crate::package_content::{Content, Id, PackageArchive, Root, Source};
@@ -14,7 +10,6 @@ use std::path::{Component, Path, PathBuf};
 
 pub const MANIFEST: &str = "hirsel.hcfg";
 
-/// A decoded `C`'s bindings by alias.
 fn content_bindings(content: &Content) -> Vec<(&str, &Id)> {
     content
         .bindings
@@ -23,8 +18,6 @@ fn content_bindings(content: &Content) -> Vec<(&str, &Id)> {
         .collect()
 }
 
-/// A directory grant that resolves inside the run's own working directory:
-/// relative, never climbing out of it.
 pub fn private_directory(path: &str) -> bool {
     let path = hirsel_core_ids::launch::read_only_dir_path(path).unwrap_or(path);
     Path::new(path)
@@ -32,7 +25,6 @@ pub fn private_directory(path: &str) -> bool {
         .all(|c| matches!(c, Component::CurDir | Component::Normal(_)))
 }
 
-/// The catalog inputs for a test run's class child.
 #[derive(Clone, Debug, Default, serde::Deserialize, serde::Serialize)]
 pub struct PlaceSeed {
     pub key: Vec<u8>,
@@ -48,9 +40,6 @@ struct Run {
     grants: Grants,
 }
 
-/// Each test's root limit and grants (PROG-4): one run for the package's
-/// tests, any part of which a named test's own run replaces. Of these a
-/// test is granted only what its parameters take; the launch masks the rest.
 #[derive(Clone, serde::Serialize)]
 pub struct TestRuns {
     #[serde(skip)]
@@ -62,7 +51,6 @@ pub struct TestRuns {
 }
 
 impl TestRuns {
-    /// The command line's configuration, for a package that declares none.
     pub fn given(limit: u64, grants: Grants) -> Self {
         Self {
             from_manifest: false,
@@ -91,7 +79,6 @@ impl TestRuns {
         self.named.contains_key(test)
     }
 
-    /// Apply a placement policy to the default and every named run.
     pub fn try_grants<E>(
         &mut self,
         mut bind: impl FnMut(&mut Grants) -> Result<(), E>,
@@ -119,7 +106,6 @@ impl TestRuns {
             .map(|run| &run.sealed_creds)
     }
 
-    /// A configuration naming a test the package does not have is refused.
     pub fn check_names(&self, tests: &std::collections::BTreeSet<&DefPath>) -> Result<(), String> {
         match self.named.keys().find(|name| !tests.contains(name)) {
             Some(name) => Err(format!(
@@ -167,8 +153,6 @@ pub fn path_rule(path: &str, suffix: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The selected package's `[program]` run configuration, read only for the
-/// package a command builds: never a dependency's.
 pub struct ProgramGrants {
     grants: Grants,
 }
@@ -357,7 +341,6 @@ pub struct PackageDir {
     pub entry: DefPath,
     pub manifest: Option<PathBuf>,
     pub tests: Option<TestRuns>,
-    /// The selected package's refusal cases, when its tests are requested.
     pub refusal_cases: Vec<crate::package_workspace::RefusalCase>,
     pub program: Option<ProgramGrants>,
     pub launch: crate::package_manifest::ManifestLaunch,
@@ -478,9 +461,6 @@ impl PackageDir {
         })
     }
 
-    /// The packages the toolchain supplies to a selection binding `bound`: each toolchain
-    /// package it reaches, and each published package those pin with everything that binds,
-    /// from the toolchain's vendored store.
     pub fn toolchain_dependencies<'a>(
         bound: impl IntoIterator<Item = &'a Id>,
         installed: impl Fn() -> io::Result<Option<crate::installed::InstalledPackages>>,
@@ -507,9 +487,6 @@ impl PackageDir {
         Ok(dependencies)
     }
 
-    /// A toolchain package built as a program by name (`hirsel build telemetry@1`): the
-    /// installation's own archive, never a copy of its files, so what the toolchain alone
-    /// is admitted to supply stays admitted. `--entry` selects the definition.
     pub fn toolchain_program(
         name: &str,
         installed: impl Fn() -> io::Result<Option<crate::installed::InstalledPackages>>,
@@ -551,7 +528,6 @@ impl PackageDir {
         }))
     }
 
-    /// Capture a host-supplied dependency with its package-relative source names.
     pub fn toolchain_dependency(
         id: &Id,
         installed: impl FnOnce() -> io::Result<Option<crate::installed::InstalledPackages>>,
@@ -563,8 +539,6 @@ impl PackageDir {
         Ok(package)
     }
 
-    /// Convert canonical package content to compiler inputs. `bindings` are
-    /// the effective aliases and identities. Each selected package supplies its own stamp.
     fn manifest_from_content<'a>(
         content: &Content,
         selected: Option<&Id>,
@@ -613,7 +587,6 @@ impl PackageDir {
         for (alias, id) in bindings {
             let id = id.compiler_id();
             aliases.insert(alias.to_owned(), id.clone());
-            // Two aliases of one identity name one package (section 1).
             if !dependencies.contains(&id) {
                 dependencies.push(id);
             }
@@ -649,9 +622,6 @@ impl PackageDir {
         }
     }
 
-    /// R3: the grants and root limit of a `build`, `publish` or `run`. A package
-    /// that declares `[program]` grants takes them from there alone, and the
-    /// command line may add only Foreign and Exec grants, as for `[tests]`.
     pub fn program_grants(&mut self, command: &str, grants: &mut Grants) -> Result<(), String> {
         if !matches!(command, "build" | "run") {
             return Ok(());
@@ -704,7 +674,6 @@ impl PackageDir {
     }
 }
 
-/// The resolved graph needed to open one package and its dependencies.
 pub struct ResolvedDirectory<'a> {
     pub workspace: &'a crate::package_workspace::Workspace,
     pub libraries: &'a crate::package_store::Libraries,
@@ -811,8 +780,6 @@ impl ResolvedDirectory<'_> {
                 package.namespace.as_mut().unwrap().authority = rows;
             }
             if let Some(member) = self.workspace.members.get(&id) {
-                // A member's own sources follow its own manifest; a published copy
-                // carries no `stated_loops` (LANG-16).
                 let namespace = package.namespace.as_mut().unwrap();
                 namespace.stated_loops = member.package.stated_loops;
                 namespace.test_aliases = member.package.test_dependencies.keys().cloned().collect();

@@ -1,5 +1,3 @@
-//! A pinned operator exchange owns uploads and exact display confirmation until the host
-//! can continue without its client. A deadline only detaches this observer.
 use super::{
     CHUNK, Pump, Source, Upload,
     context::Target,

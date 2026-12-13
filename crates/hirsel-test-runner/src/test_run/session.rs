@@ -1,18 +1,9 @@
-//! A `hirsel test` request as a session (`docs/spec/cli.md`, "The resident
-//! compiler"): the driver checks and builds, and hands each unit's launches
-//! to its caller, which runs them ([`super::launch::drive`]) and steps the unit
-//! with what ran. Each unit is stepped and run on one of the request's `-j`
-//! workers, from its reach through its build to its last launch. Its rows
-//! print in unit order as units end; coverage folds
-//! at [`TestSession::finish`]. A one-shot request drives its
-//! own session; a resident compiler's client drives the server's.
 use super::cache::Execution;
 pub use super::failure::Summary;
 mod finish;
 mod rows;
 pub use finish::{Reporter, json_report};
 
-/// Summarize the complete ordered results returned by a target session.
 pub fn summarize(rows: &[serde_json::Value]) -> Summary {
     Summary::from_rows(rows)
 }
@@ -36,7 +27,6 @@ use std::time::Duration;
 
 type TestResult = Result<(TestOutcome, Source), NativeStop>;
 
-/// What every unit of a request shares.
 pub(super) struct Context<'a> {
     pub runner: &'a Runner,
     pub timeout: Option<Duration>,
@@ -74,13 +64,11 @@ impl Default for Context<'_> {
 }
 
 impl Context<'_> {
-    /// A recording request's plain runtime, for foreign tests (FFI-8).
     fn recorded(&self) -> Option<Option<&Path>> {
         (self.laws || self.debug.is_some()).then_some(self.plain_runtime)
     }
 }
 
-/// One test of one round on one engine, from its configured options to its outcome.
 pub(super) struct Unit {
     place_seed: Option<hirsel_pkg::package_dir::PlaceSeed>,
     open_places: Vec<String>,
@@ -118,7 +106,6 @@ enum Phase {
     Done,
 }
 
-/// A unit's next launch, or its end.
 type Next = Result<LaunchSpec, (TestOutcome, Source)>;
 
 impl Unit {
@@ -146,7 +133,6 @@ impl Unit {
         }
     }
 
-    /// The launch this unit needs after `ran` (None to start it), or its result.
     fn step(
         &mut self,
         product: Option<&CheckProduct>,
@@ -170,7 +156,6 @@ impl Unit {
         }
     }
 
-    /// Run every launch of this unit here.
     #[cfg(test)]
     pub(super) fn run_here(mut self, product: &CheckProduct, cx: &Context<'_>) -> TestResult {
         let mut ran = None;
@@ -286,7 +271,6 @@ impl Unit {
                 if let Some(execution) = execution {
                     execution.publish(&mut outcome, cx.laws)?;
                 }
-                // A kept tape's replay writes no law rows.
                 if cx.laws && outcome.laws == super::LawReport::Off {
                     outcome.laws =
                         super::LawReport::Unobserved("the replay writes no law rows".into());
@@ -410,7 +394,6 @@ impl Unit {
     }
 }
 
-/// An evaluator run of `test`, here on the unit's worker: it has no launch.
 fn evaluate(
     product: &CheckProduct,
     test: &DefPath,
@@ -474,44 +457,29 @@ fn corpus_launch(
     Ok((spec, executable))
 }
 
-/// What `hirsel test` decided before its session starts.
 pub struct Prepare {
     pub reporter: &'static dyn Reporter,
     pub product: Arc<CheckProduct>,
     pub options: NativeOptions,
     pub runs: hirsel_pkg::package_dir::TestRuns,
     pub rebound: Option<super::ReboundTestDirs>,
-    /// Each run of a selected test and its seed, in report order.
     pub instances: Vec<(DefPath, Option<u64>)>,
-    /// The engines each instance runs on, in order; never empty. A test passes
-    /// only when it passes on every one.
     pub engines: Vec<Engine>,
-    /// What a failure's reproduction command keeps of this command.
     pub repro: Repro,
-    /// Start no unit after the first failure.
     pub fail_fast: bool,
-    /// `--test-outputs`: each reported run's stdout and stderr are written under it.
     pub outputs: Option<PathBuf>,
-    /// Where the runs that failed are recorded, and the package directory they
-    /// are recorded under.
     pub failures: Option<(TestCache, PathBuf)>,
-    /// The report rows of the package's refusal cases (PROG-4), decided before any test runs.
     pub refusals: Vec<serde_json::Value>,
-    /// Original locations for the generated module documentation tests.
     pub doc_locations: Option<BTreeMap<DefPath, String>>,
     pub owner: Option<PackageId>,
-    /// A filter or `--exact` chose the tests: the run cannot say what the
-    /// suite misses, so it has no package reach section.
     pub narrowed: bool,
     pub explain: bool,
     pub corpus: Option<Corpus>,
     pub corpus_requested: bool,
     pub cache: Option<TestCache>,
     pub replay: bool,
-    /// `--replay --tape TAPE`: the tape each selected run replays.
     pub replay_tape: Option<PathBuf>,
     pub laws: bool,
-    /// `--debug`: keep the tape of each failing determined run.
     pub debug: Option<DebugReport>,
     pub member: Option<String>,
     pub rerun: bool,
@@ -527,20 +495,15 @@ pub struct Prepare {
     pub output: Option<hirsel_store::Scratch>,
 }
 
-/// A `hirsel test` request between its check and its exit status.
 pub struct TestSession {
     units: Units,
     plan: Plan,
     snapshot: Option<Snapshot>,
     meter: Meter,
     metrics: Option<PathBuf>,
-    /// Where the request's tests are built; removed with the session.
     _output: Option<hirsel_store::Scratch>,
 }
 
-/// A session's units, which its scheduler steps from as many threads as it
-/// runs units at once ([`super::launch::drive`]). One thread steps a unit at
-/// a time; rows still report in unit order.
 pub struct Units {
     reporter: &'static dyn Reporter,
     doc_locations: Option<BTreeMap<DefPath, String>>,
@@ -561,9 +524,7 @@ pub struct Units {
     plain_runtime: Option<PathBuf>,
     corpus: Option<Corpus>,
     units: Vec<Mutex<Unit>>,
-    /// Each unit's test, seed and engine, in report order.
     instances: Vec<(DefPath, Option<u64>, Engine)>,
-    /// More than one engine was selected: each row names its engine.
     engines: bool,
     /// Held while a unit of the test steps: the rounds of one test build into
     /// one output directory, so they build one at a time.
@@ -571,10 +532,7 @@ pub struct Units {
     repro: Repro,
     fail_fast: bool,
     outputs: Option<PathBuf>,
-    /// A unit has ended without passing.
     failed: AtomicBool,
-    /// A unit hit a recoverable damaged local body record; abort the session so
-    /// the CLI can re-check and heal inline instead of exiting with failure.
     damaged_body: Mutex<Option<String>>,
     failures: Option<(TestCache, PathBuf)>,
     report: Mutex<Report>,
@@ -583,16 +541,12 @@ pub struct Units {
     json: bool,
 }
 
-/// What a session reports, in unit order.
 struct Report {
-    /// Ended units not yet reported, until every earlier one is. None is a
-    /// unit `--fail-fast` never started.
     ended: BTreeMap<usize, (Option<TestResult>, Option<Pending>)>,
     reported: usize,
     rows: Vec<serde_json::Value>,
     coverage: Option<(super::Session, super::Flags)>,
     reach: Option<super::tripwires::Suite>,
-    /// The first `--test-outputs` write that failed; it fails the request.
     outputs_error: Option<std::io::Error>,
 }
 
@@ -648,7 +602,6 @@ impl TestSession {
             };
             Ok::<_, NativeStop>((configured, sealed_creds))
         };
-        // Explanation checks plans without expanding execution units.
         let snapshot = prepare.explain.then(|| {
             Snapshot::new(&prepare, |test, seeded, leaves| {
                 match configure(test, seeded, engines[0]) {
@@ -666,7 +619,6 @@ impl TestSession {
                 let needs = configured.as_ref().is_ok_and(|test_options| {
                     super::TestProduct(product).test_needs_exclusive_run(test, test_options)
                 });
-                // An evaluated test runs on its worker, never in a launch.
                 exclusive.push(needs && engine != Engine::Eval);
                 memory.push(configured.as_ref().map_or(0, |options| options.root_limit));
                 runs_of.push((test.clone(), *seed, engine));
@@ -685,7 +637,6 @@ impl TestSession {
                 units.push(unit);
             }
         }
-        // A sweep owns the request's launch budget until all its ordinals retire.
         let serial = options.test_sweep.is_some()
             || units.len() <= 1
             || *replay
@@ -701,9 +652,6 @@ impl TestSession {
             .then(|| prepare.owner.clone())
             .and_then(|owner| owner.or_else(|| Some(instances.first()?.0.0.package.clone())))
             .map(|package| super::tripwires::Suite::new(&prepare.product, package));
-        // Native test sessions (Cranelift and LLVM, development and release)
-        // stage their builds before assembly so the checked product is dropped
-        // ahead of linking and execution (`release-memory.md`, slice 3).
         let (handoff, staged_objects) = finish::stage_native_handoff(&mut units, &prepare);
         for (unit, budget) in units.iter().zip(&mut memory) {
             if matches!(unit.phase, Phase::Cached(_)) {
@@ -722,7 +670,6 @@ impl TestSession {
             }
             None
         } else {
-            // An explanation needs only its snapshot when checking its comparison revision.
             (!prepare.explain).then_some(prepare.product)
         };
         prepare.meter.finish("test planning");
@@ -804,7 +751,6 @@ impl TestSession {
         self.units.product.is_some()
     }
 
-    /// What steps this session's units, from any number of threads.
     pub fn units(&self) -> &Units {
         &self.units
     }
@@ -844,8 +790,6 @@ impl Units {
             .map(|message| io::Error::other(hirsel_core_driver::DamagedBody::recoverable(message)))
     }
 
-    /// The launch `unit` needs after `ran` (None to start it); None once it
-    /// ended, its row reported as soon as every earlier unit's is.
     pub fn step(&self, unit: usize, ran: Option<Result<Ran, String>>) -> Option<LaunchSpec> {
         if lock(&self.damaged_body).is_some() {
             return None;

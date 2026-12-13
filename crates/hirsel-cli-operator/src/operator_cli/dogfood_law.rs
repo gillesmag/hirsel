@@ -1,5 +1,3 @@
-//! Deploy source, local plan, front and observer regressions.
-
 use crate::operator_cli::{
     finite::{Envelope, Failure},
     submit,
@@ -490,7 +488,6 @@ fn deploy_already_at_single_and_mixed_stack() {
     let stack_digest_server = stack_digest.clone();
 
     let server = thread::spawn(move || {
-        // --- Case 1: Single-group deploy --wait --approve all -> Answer::AlreadyAt ---
         let (mut s, req) = accept_pinned(&listener);
         assert_eq!(req, Ask::ObserveGroup("cenote-hub".into()));
         write_ans(
@@ -510,7 +507,6 @@ fn deploy_already_at_single_and_mixed_stack() {
         );
         drop(s);
 
-        // --- Case 2: Mixed multi-member stack (cenote-hub AlreadyAt, cenote-integrations Installed) ---
         let (mut s, req) = accept_pinned(&listener);
         assert_eq!(req, Ask::ObserveGroup("cenote-hub".into()));
         write_ans(
@@ -578,7 +574,6 @@ fn deploy_already_at_single_and_mixed_stack() {
         write_ans(&mut s, Answer::StackStatus(rev_hash, true, receipts));
         drop(s);
 
-        // Member 1: cenote-hub -> AlreadyAt
         let (mut s, req) = accept_pinned(&listener);
         assert!(matches!(req, Ask::Begin(..)));
         write_ans(
@@ -590,7 +585,6 @@ fn deploy_already_at_single_and_mixed_stack() {
         );
         drop(s);
 
-        // Member 2: cenote-integrations -> Installed
         let (mut s, req) = accept_pinned(&listener);
         let Ask::Begin(int_id, ..) = req else {
             panic!("expected Begin for cenote-integrations");
@@ -635,7 +629,6 @@ fn deploy_already_at_single_and_mixed_stack() {
         );
         drop(s);
 
-        // --- Case 3: Repeated identical stack -> StackSave answers AlreadyAt directly ---
         let (mut s, req) = accept_pinned(&listener);
         assert_eq!(req, Ask::ObserveGroup("cenote-hub".into()));
         write_ans(
@@ -673,7 +666,6 @@ fn deploy_already_at_single_and_mixed_stack() {
         );
         drop(s);
 
-        // Case 4: a host can leave its socket open while an assembly stalls.
         let (mut s, req) = accept_pinned(&listener);
         assert_eq!(req, Ask::ObserveGroup("cenote-hub".into()));
         write_ans(
@@ -707,7 +699,6 @@ fn deploy_already_at_single_and_mixed_stack() {
         drop(s);
     });
 
-    // Run Case 1: single-group deploy --wait --approve all --json
     let Action::Invoke(Invocation::Deploy(req)) = parse(
         [
             "deploy",
@@ -750,7 +741,6 @@ fn deploy_already_at_single_and_mixed_stack() {
         env.text
     );
 
-    // Each assembly attempt makes progress within 500 ms, but total assembly exceeds it.
     let Action::Invoke(Invocation::Deploy(req)) = parse(
         [
             "deploy",
@@ -787,7 +777,6 @@ fn deploy_already_at_single_and_mixed_stack() {
         env.text
     );
 
-    // Run Case 3: repeated identical stack deploy --wait --json -> StackSave returns AlreadyAt
     let Action::Invoke(Invocation::Deploy(req)) = parse(
         [
             "deploy",

@@ -1,4 +1,3 @@
-//! Source fixtures retain the same reached units for native composition and evaluation.
 use crate::{Checked, package};
 use hirsel_core_ids::DefPath;
 use hirsel_core_ir::{FuncId, Identity, Module};
@@ -8,9 +7,6 @@ use std::{collections::HashMap, fmt::Write as _, ops::Deref, process::Command};
 pub struct SourceProgram {
     pub modules: Vec<Module>,
     joined: Module,
-    /// By joined item, its first site word, bound to the checked sources as a
-    /// native link binds them (`SourceMap::item_sites`); 0 for an item no
-    /// failure anchor names (`source::anchored_items`).
     pub sites: Vec<u64>,
     _checked: Checked,
 }
@@ -95,8 +91,6 @@ impl SourceProgram {
             .collect::<Vec<_>>();
         Self::checked(checked, roots)
     }
-    /// Link a core definition as the entry to a native ABI law. Private kernels
-    /// take fixed borrowed storage directly from the trusted caller.
     pub fn core_entries(paths: &[&str]) -> (Self, HashMap<String, FuncId>) {
         Self::core_fixture_entries(paths, None)
     }

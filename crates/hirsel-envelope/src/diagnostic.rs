@@ -2,7 +2,6 @@ use crate::{Refusal, RefusalCode};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// Severity of one diagnostic item (`G-99`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DiagnosticSeverity {
@@ -24,7 +23,6 @@ pub enum DiagnosticKind {
     Internal,
 }
 
-/// D9 link from a rule ID to `hirsel explain` and the spec.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExplainRef {
     pub command: String,
@@ -48,7 +46,6 @@ impl Span {
     }
 }
 
-/// Primary or secondary source location (includes start & end line/column).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SourceSite {
     pub module: String,
@@ -74,7 +71,6 @@ impl SourceSite {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SecondaryRole {
-    // Compiler PROG-7 roles
     DeclaredHere,
     ConflictsHere,
     MovedHere,
@@ -83,11 +79,9 @@ pub enum SecondaryRole {
     ReservedHere,
     OpenedHere,
     DerivedHere,
-    // Authority / capability / manifest roles
     AuthorityHop,
     ManifestEntry,
     BudgetKnob,
-    // Data / hcfg roles
     RelatedValue,
     RelatedField,
     RelatedKey,
@@ -128,8 +122,6 @@ pub struct SecondarySpan {
     pub label: Option<String>,
 }
 
-/// Ordered causal chain link (runtime PROG-3/FAIL-2 causes, CAP-10 authority hops,
-/// nested dependency-check or host causes).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CauseLink {
     pub kind: CauseLinkKind,
@@ -147,7 +139,6 @@ pub struct CauseLink {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CauseLinkKind {
-    // Closed FAIL-2 runtime causes
     Overflow,
     Bounds,
     Division,
@@ -157,7 +148,6 @@ pub enum CauseLinkKind {
     Capacity,
     OutOfTime,
     Stack,
-    // Non-FAIL-2 structured chain links
     AuthorityHop,
     DependencyCheck,
     StartupGrant,
@@ -181,7 +171,6 @@ impl From<u128> for BudgetAmount {
     }
 }
 
-/// Structured repair facts attached directly by emitters.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum RepairFact {
@@ -344,7 +333,6 @@ pub struct AvailableMember {
     pub signature: String,
 }
 
-/// References are assigned after the final order of secondary sites is known.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SiteRef {
@@ -455,7 +443,6 @@ impl Comparison {
     }
 }
 
-/// One unified diagnostic item inside top-level `Envelope.diagnostics` (or `StreamRefusal.diagnostics`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Diagnostic {
     pub severity: DiagnosticSeverity,

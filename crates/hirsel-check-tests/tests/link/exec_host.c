@@ -1,15 +1,3 @@
-/* A C host for the embedded Exec laws (EMB-3 "Exec in an embedded launch").
- * With no arguments it prints the manifest. Otherwise argv is
- * fingerprint store grants helper mode, where mode is one of
- *   pipe:    a send to an exited child's stdin under SIGPIPE=SIG_DFL;
- *   state:   the host's subreaper flag, dumpable flag, SIGCHLD action and its
- *            own child survive a launch that spawns and releases children;
- *   death:   SIGKILL of the helper kills its child and ends the launch with
- *            the ExecSupervisor run stop;
- *   refused: start refuses; the reason is printed.
- * Every run holds an exclusive lock on ./exec_host.lock, taken by a
- * constructor before main, while start waits for the helper's READY: an
- * image that ran this host's initializers would block on it. */
 #define _GNU_SOURCE
 #include "hirsel_product.h"
 #include "pipe_peer.h"
@@ -44,8 +32,6 @@ _Noreturn void __wrap__exit(int status) {
     abort();
 }
 
-/* A single-instance lock of the kind host libraries take while they
- * initialize. It is held until the process ends. */
 __attribute__((constructor)) static void single_instance(void) {
     int fd = open("exec_host.lock", O_RDWR | O_CREAT | O_CLOEXEC, 0600);
     if (fd < 0 || flock(fd, LOCK_EX) != 0) abort();
@@ -56,7 +42,6 @@ static void on_chld(int sig) {
     chld_seen = 1;
 }
 
-/* The children of `pid`, from every thread's children list. */
 static int children_of(pid_t pid, pid_t *out, int max) {
     char path[64];
     snprintf(path, sizeof path, "/proc/%d/task", (int)pid);
@@ -83,7 +68,6 @@ static void pause_ms(long ms) {
     nanosleep(&t, NULL);
 }
 
-/* Gone, or a zombie no one will run again. */
 static int dead(pid_t pid) {
     char path[64], stat[256];
     snprintf(path, sizeof path, "/proc/%d/stat", (int)pid);

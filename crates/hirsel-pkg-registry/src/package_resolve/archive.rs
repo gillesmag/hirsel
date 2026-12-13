@@ -1,5 +1,4 @@
 use super::*;
-/// The exact archive built from a Git snapshot, decoded again to verify it.
 pub(super) fn git_archive(
     published: &BTreeMap<Id, Root>,
     members: &Members,
@@ -62,7 +61,6 @@ pub(super) fn archive_entries(
     Ok(reached)
 }
 
-/// A member's root by section 6: its member bindings encoded as their roots, after them.
 pub(super) fn member_root(
     members: &Members,
     encoded: &mut Encoded,
@@ -120,8 +118,6 @@ pub(super) fn member_root(
 }
 
 impl Resolution {
-    /// The archive `hirsel pack` writes for member `id`, with the head's publisher documents
-    /// captured from the member's directory (G-51).
     pub fn make_archive(&mut self, id: &Id) -> Result<(Bytes, PackageArchive), String> {
         let dir = (self.workspace.members[id].manifest_path.parent()).map(|dir| {
             if dir.as_os_str().is_empty() {

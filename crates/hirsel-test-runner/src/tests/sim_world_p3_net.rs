@@ -1,5 +1,3 @@
-// End-to-end Law 8 tests for P3 (`NET-1a`) under `hirsel test --sim` (`WorldSimNet`).
-
 #[test]
 fn sim_world_p3_net_allowances_darwin_stall_stamps_and_reproducibility() {
     let law = PackageLaw::new();
@@ -355,7 +353,6 @@ fn p3_world_sim_stamps_across_units_and_shared_receive(tasks: Tasks, c: Clock, n
 "#,
     );
 
-    // Run twice with the exact same seed and verify both pass with bit-for-bit identical trace digests!
     let mut digests = Vec::new();
     for _ in 0..2 {
         let (status, stdout, stderr) = driver.run_sim(

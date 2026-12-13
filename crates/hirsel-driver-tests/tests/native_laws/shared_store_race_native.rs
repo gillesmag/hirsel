@@ -1,11 +1,3 @@
-// D2-01: Shared compiler-store concurrent publication race across real CLI processes.
-
-/// Law (D2-01): Two real CLI processes compiling divergent worktrees with the
-/// same package and definition names (`17` vs `29`) against one shared store
-/// keep their own bodies, emitted executables, and test verdicts when pack
-/// publication overlaps in either release order, while an open reader holds
-/// the previous pack generation and fresh CLIs subsequently reopen the warm
-/// store.
 #[test]
 #[ignore = "explicit native integration target"]
 fn cli_shared_compiler_store_concurrent_publication_race() {
@@ -166,8 +158,6 @@ fn checks_value(out: Stdout) -> Result[(), ()] waits {{
         String::from_utf8(out.stdout).unwrap()
     };
 
-    // Independent cold controls establish A passes ("17") and B fails ("29"),
-    // with distinct built binaries.
     let cold_a = dir.path().join("cold-store-a");
     let cold_b = dir.path().join("cold-store-b");
     let cold_bin_a = dir.path().join("cold-a-bin");
@@ -251,13 +241,10 @@ fn checks_value(out: Stdout) -> Result[(), ()] waits {{
         );
     };
 
-    // Exercise both publication release orders against fresh shared stores.
     for (arm, a_first) in [("a-then-b", true), ("b-then-a", false)] {
         let shared = dir.path().join(format!("shared-{arm}"));
         let packs_dir = shared.join("packs");
 
-        // Seed g0 with a neutral third body so both A and B read an existing
-        // generation and still must publish their own divergent bodies.
         let (seed_code, seed_out, seed_err) =
             tape_request_output(cli_command("check", &app_seed, &shared, &["--json"]));
         assert_clean_stderr(&format!("{arm}-seed"), &seed_err);
@@ -267,7 +254,6 @@ fn checks_value(out: Stdout) -> Result[(), ()] waits {{
             "{arm}-seed failed:\n{seed_out}\n{seed_err}"
         );
 
-        // Hold an open reader on the seeded pack generation across both publications.
         let old_reader = Store::cas(&shared).unwrap();
         let seeded_records = old_reader.record_keys().unwrap();
         assert!(
@@ -299,7 +285,6 @@ fn checks_value(out: Stdout) -> Result[(), ()] waits {{
         let child_a = cmd_a.spawn().unwrap();
         let child_b = cmd_b.spawn().unwrap();
 
-        // Both real CLI processes must reach pack publication simultaneously.
         wait_for_file(&ready_a, &format!("{arm}:A"));
         wait_for_file(&ready_b, &format!("{arm}:B"));
 
@@ -340,7 +325,6 @@ fn checks_value(out: Stdout) -> Result[(), ()] waits {{
         );
         assert_packs_intact(&shared);
 
-        // Fresh third CLIs reopen the warm shared store for check, build, run, and test.
         for (name, app, expect_pass, expect_out, cold_bytes) in [
             ("a", &app_a, true, "17", &cold_bytes_a),
             ("b", &app_b, false, "29", &cold_bytes_b),

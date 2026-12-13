@@ -1,6 +1,3 @@
-//! Private keys the client holds itself: the Hirsel key store's PKCS#8 (RFC 8410 Ed25519,
-//! RFC 9881 seed-only ML-DSA-65) and OpenSSH `openssh-key-v1` files, both as PEM.
-
 use super::super::Failure;
 use super::ssh::{self, Reader};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
@@ -10,9 +7,7 @@ use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
 pub(crate) enum Key {
-    /// A key-store or environment Ed25519 key, which signs the intent bytes raw.
     Ed25519(Ed25519KeyPair),
-    /// An OpenSSH Ed25519 key file, which signs SSHSIG under the intent namespace.
     OpenSsh(Ed25519KeyPair),
     MlDsa65 {
         seed: Box<Zeroizing<[u8; 32]>>,
@@ -46,8 +41,6 @@ impl Key {
         }
     }
 
-    /// The key proof for `msg`: a raw Ed25519 or a hedged ML-DSA-65 signature, or for an
-    /// OpenSSH file the SSHSIG blob under `namespace`.
     pub(crate) fn sign(&self, namespace: &str, msg: &[u8]) -> Result<Vec<u8>, Failure> {
         match self {
             Self::Ed25519(pair) => Ok(pair.sign(msg).as_ref().to_vec()),
@@ -73,7 +66,6 @@ impl Key {
     }
 }
 
-/// A key file or PEM text: `PRIVATE KEY` (PKCS#8) or `OPENSSH PRIVATE KEY`.
 pub(crate) fn parse(text: &[u8], what: &str) -> Result<Key, Failure> {
     let text = std::str::from_utf8(text)
         .ok()
@@ -104,7 +96,6 @@ fn pem(text: &str, label: &str) -> Option<Zeroizing<Vec<u8>>> {
 }
 
 fn pkcs8(der: &[u8]) -> Option<Key> {
-    // RFC 9881's seed form exactly (tls.md's signing keys).
     if let Some(seed) = hirsel_core_net::mldsa65::seed(der) {
         return Some(Key::from_mldsa65_seed(seed));
     }
@@ -113,9 +104,6 @@ fn pkcs8(der: &[u8]) -> Option<Key> {
         .map(Key::Ed25519)
 }
 
-/// PROTOCOL.key: an unencrypted `openssh-key-v1` holding one Ed25519 key. A
-/// passphrase-protected or security-key file signs only through ssh-agent, since the
-/// client never prompts.
 fn openssh(blob: &[u8], what: &str) -> Result<Key, Failure> {
     let malformed = || format!("{what} is a malformed OpenSSH private key");
     let mut r = Reader(

@@ -1,33 +1,3 @@
-// The release std (std-reuse-1520 S1, S2; std-cutover-1569). Two laws over
-// the separately lowered std every optimised LLVM build takes:
-//
-// Independence: a std side is a function of its units' content, toolchain and
-// variant. Two builds of a program over separate images of the same std, the
-// second taking the side the first lowered into the shared parts store, hold
-// equal key, record, part and lent bytes. A recipe assembled after its source
-// and image are gone takes the side its build stored and links the same
-// executable. A program checked over library sources whose one std function it
-// reaches through other std roots was edited misses the side lowered before
-// the edit, and does what the edited std says. Mutant: the std's roots less
-// the definitions a program reaches, red on "the std's record".
-//
-// Semantic differential: a program assembled over the separately lowered std,
-// calling it out of line (Parts), importing and inlining its small bodies
-// (Imported), or over the whole std the std product prebuilt into its library
-// image with its objects (Prebuilt), does and reports what the same program's Cranelift development
-// build, which holds every std body it reaches as its own object, does: its
-// exit, output and failure report, its logical charge report, its failure
-// under a root step limit, and how its recorded tape replays. Mutants: the
-// std's site points left out of the program's source map, and imported bodies
-// whose site rows are rebased to the program, each red on "fails plain
-// Imported: what the program does and reports"; imported bodies that charge
-// one step more than their parts, red on the same assertion (the printed step
-// thresholds).
-
-/// A program over small plain std bodies the program imports and inlines (the
-/// std part holds each out of line): it prints the fewest steps under which three
-/// std calls finish, which the bodies' step charges fix, then fails inside a
-/// std function, whose site only the std's points place.
 const STD_FAILS: (&str, &str) = (
     "fails",
     r#"pub fn main(out: Stdout) -> Result[(), Exit] {
@@ -88,12 +58,6 @@ const STD_FAILS: (&str, &str) = (
 "#,
 );
 
-/// Two tasks that wait once at an owned network wait, then take 1000 loop
-/// steps: one spawned with no step bound current, one inside `bound steps
-/// 100`. A task keeps the step context it was spawned under for life
-/// (MEM-30), across a wait whose frames the release build represents, so the
-/// first counts to 1000 and the second stops with OutOfTime: the program
-/// prints "1000 OutOfTime".
 const STD_WAITS: (&str, &str) = (
     "waits",
     r#"type SpinJob: send {
@@ -169,10 +133,6 @@ pub fn main(n: Net, tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
 "#,
 );
 
-/// A function value chosen outside any step bound and called inside one: it
-/// prints the fewest steps under which the call finishes. A body entered only
-/// by pointer is still charged under a bound its caller runs in (MEM-30), so
-/// the release builds print what the development build does.
 const STD_CALLBACKS: (&str, &str) = (
     "callbacks",
     r#"fn heavy(x: u64) -> bool {
@@ -218,9 +178,6 @@ pub fn main(out: Stdout) -> Result[(), Exit] {
 "#,
 );
 
-/// Channel receives in a represented task, which park with the stack given
-/// back: an owned item kept through a match across later waits, owned items
-/// received in a helper, then the close; and a cancel while parked.
 const STD_RECEIVES: (&str, &str) = (
     "receives",
     r#"type Drain: send {
@@ -444,7 +401,6 @@ pub fn main(n: Net, tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
 "#,
 );
 
-/// One check of `source` as project `project` over std imaged into `cache`.
 fn std_checked(dir: &Path, project: &str, source: &str, cache: &str) -> Arc<CheckProduct> {
     let libraries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core");
     let project = dir.join(project);
@@ -564,7 +520,6 @@ fn std_of(
     std_side(publication, options, library).unwrap()
 }
 
-/// What a run of a program shows: exit, stdout, stderr, charge report, tape.
 type Shown = (
     Option<i32>,
     Vec<u8>,
@@ -573,21 +528,14 @@ type Shown = (
     Option<Vec<u8>>,
 );
 
-/// How a program's build takes the std.
 #[derive(Clone, Copy, Debug)]
 enum StdBuild {
-    /// The Cranelift development build: every std body it reaches is its own.
     Dev,
-    /// Over the std's parts alone: each call reaches the out-of-line part.
     Parts,
-    /// Over the std's parts, with its lent bodies imported for inlining.
     Imported,
-    /// Over the side the std product prebuilt into the library image, with
-    /// its lent bodies, when the build's generator is the one it prebuilt for.
     Prebuilt,
 }
 
-/// Assemble the entry with the selected std parts and imports.
 fn std_executable(
     product: &CheckProduct,
     options: &NativeOptions,
@@ -617,8 +565,6 @@ fn std_executable(
         StdBuild::Prebuilt => {
             let library = product.image.as_ref().map(|image| image.store_root());
             let std = std_of(options, &mut publication, library.as_deref());
-            // The prebuilt side holds every plain std root, not only those
-            // the program reaches.
             let unreached =
                 hirsel_core_ir::Identity::plain(DefPath::from_full("std@1/base64/encode").unwrap());
             assert_eq!(
@@ -657,7 +603,6 @@ fn std_run(product: &CheckProduct, options: &NativeOptions, build: StdBuild, dir
     let mut command = Command::new(executable);
     command.current_dir(dir).env_remove("HIRSEL_RECORD");
     if options.recording && options.replay.is_none() {
-        // A fixed tape id, so the two builds' tapes differ only by build.
         command
             .env("HIRSEL_RECORD", &tape)
             .env("HIRSEL_RECORD_ID", "00112233445566778899aabbccddeeff");
@@ -671,7 +616,6 @@ fn std_run(product: &CheckProduct, options: &NativeOptions, build: StdBuild, dir
             .logical_charge_report
             .as_ref()
             .map(|p| std::fs::read(p).expect("the run wrote its charge report")),
-        // Both builds must agree on whether a run leaves a tape.
         options
             .recording
             .then(|| std::fs::read(&tape).ok())
@@ -717,13 +661,6 @@ fn a_separate_std_is_lowered_once_for_the_roots_a_program_reaches() {
         0
     };
     let mut sides: Vec<(hirsel_core_ids::ContentHash, Vec<Vec<u8>>, Vec<u8>)> = Vec::new();
-    // Three checks over separate image caches reach the same std roots: the
-    // first build lowers their side into the shared parts cache, and the
-    // second takes it from there. Before the third, every blob of the side,
-    // each part's object and bitcode and its lent bodies, is deleted by hand:
-    // that is a miss, so the third lowers the side again and runs as the
-    // others do (2834: it stopped with "a release std part's bitcode is
-    // missing").
     for cache in ["cache", "cache-b", "cache-c"] {
         if cache == "cache-c" {
             let side = crate::store::Store::cas(&options.cas)
@@ -775,8 +712,6 @@ fn a_separate_std_is_lowered_once_for_the_roots_a_program_reaches() {
         );
         sides.push((std.key, std.codes(), lent));
         if cache == "cache-c" {
-            // The recipe outlives its inputs: with the program's source and
-            // image gone, it assembles over the side its build stored.
             let root = publication.root();
             let library = product.image.as_ref().map(|image| image.store_root());
             let built = publication
@@ -809,10 +744,6 @@ fn a_separate_std_is_lowered_once_for_the_roots_a_program_reaches() {
     }
     assert!(sides[0] == sides[1] && sides[1] == sides[2], "the std side");
 
-    // A std edit the program reaches only through other std roots misses:
-    // with `list.find_byte` finding nothing, `string.split_once` finds no
-    // separator and the program ends with its status 2 and writes nothing,
-    // where over the unedited std it writes "right" and ends 0.
     let libraries = dir.path().join("libraries");
     copy_tree(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core"),
@@ -868,11 +799,6 @@ fn a_separate_std_is_lowered_once_for_the_roots_a_program_reaches() {
     assert_eq!(run("after"), (Some(2), Vec::new()), "over the edited std");
 }
 
-/// Law: the libLLVM file a release std was lowered with keys the side, but no byte of the
-/// executable over it: Linux and macOS load different files of one pinned LLVM, and an ELF
-/// part's debug alias is named by the part's key with the engine file left out, so it is
-/// stable across them (a Mach-O's rows name the function). Two stand-ins one byte apart
-/// play the two files, each over fresh stores; the real library emits under both.
 #[test]
 #[ignore = "explicit native integration target"]
 fn the_engine_file_keys_the_std_side_but_not_elf_debug_aliases() {
@@ -951,7 +877,6 @@ fn failure_sites_release_reproduces_across_checkout_roots() {
             &root,
         );
         let source = &mut request.inputs.packages[0].sources[0];
-        // An explicit input manifest can live outside the checkout (as in AWFY).
         let file = root.join("program.hirsel");
         std::fs::rename(&source.file, &file).unwrap();
         source.file = file;

@@ -1,11 +1,8 @@
-//! The stamp of a package's foreign rows.
 use super::{Content, ForeignCode, archive_digest};
 use hirsel_core_ids::ContentHash;
 use std::io::Write;
 
 impl Content {
-    /// Hashes every foreign row: its module, symbols, pins, code digests and,
-    /// for a contained module, its import bindings (FFI-11).
     pub fn foreign_stamp(&self) -> ContentHash {
         ContentHash::of_parts_stream("hirsel.foreign-stamp.v1", |hash| {
             let mut part =

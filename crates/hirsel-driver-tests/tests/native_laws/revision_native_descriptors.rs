@@ -1,5 +1,3 @@
-/// A program printing the revisions of `f` (body `f`), `g`, `main` and the
-/// intrinsic `float.widen`, 32 bytes each.
 fn described(f: &str) -> String {
     format!(
         "fn f() -> u64 {{ {f} }}\nfn g() -> u64 {{ 9 }}\n\
@@ -12,10 +10,7 @@ fn described(f: &str) -> String {
          {{ Ok(()) }} else {{ Error(Exit(status: 2u8)) }}\n}}\n"
     )
 }
-/// The printed revisions of f, g, main and float.widen, and the build's
-/// entry revision.
 type Printed = ([Vec<u8>; 4], ContentHash);
-/// Build `app` over a source core (and std when given) in `dir` and run it.
 fn described_build(
     app: &str,
     std: Option<&Path>,
@@ -84,8 +79,6 @@ fn revision_described() {
     let expected =
         hirsel_core_ir::code_revision(hirsel_core_ir::builtin_address(&intrinsic).unwrap());
     assert_eq!(fresh_a.0[3], expected.0);
-    // B into A's store, then A again (a link hit), then A under another root
-    // limit (a reach hit and a link miss: the rows come from the record).
     assert_eq!(
         described_build(&b, None, &at("a"), CRANELIFT),
         fresh_b,
@@ -101,7 +94,6 @@ fn revision_described() {
         fresh_a.0,
         "A from its reach record"
     );
-    // L3: the engines.
     for (n, config) in [
         (Backend::Llvm, false, 1_048_576),
         (Backend::Llvm, true, 1_048_576),
@@ -115,8 +107,6 @@ fn revision_described() {
             "{config:?}: Cranelift's bytes"
         );
     }
-    // L5: an imaged core and std against their sources (the package set is
-    // the same: std's codec makers are selected from types).
     let std = revision_std(Std::Tree, dir.path(), "a");
     let source = described_build(&a, std.as_deref(), &at("source"), CRANELIFT);
     let libraries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core");
@@ -291,7 +281,6 @@ pub fn main(out: Stdout) -> Result[(), Exit] waits {
     Ok(())
 }
 "#;
-    // core/tools/codec_storage_reference.py: range_via_prefix("app@1/main/").
     const VIA_PREFIX: &[u8] = b"\x01\0\0\0\x03\0\0\0via\x01\0\0\0\x11\0\0\0app@1/main/DRange\0\
         \x8e\xd8\x6f\x47\xa0\x47\x7a\xbc\x03\xe4\x0f\x57\x5e\x54\xf8\xa7\
         \x6e\x04\x98\x46\x8c\x92\x71\xf8\x26\xd4\x84\x5d\xb7\x2f\xb6\xb3";

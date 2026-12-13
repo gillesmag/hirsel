@@ -1,4 +1,3 @@
-//! Checked server observations for a taken Dir call, in home stream order.
 use crate::{Args, Corrupt, Cursor, put_varint};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -10,8 +9,6 @@ pub enum CallAction {
     Drop = 3,
 }
 
-/// The observation identifies the mount and call and checks the server's
-/// inputs. The result carries payload validity, fill room, or reply status.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CallObservation {
     pub mount: u64,

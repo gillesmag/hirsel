@@ -2,17 +2,16 @@ use super::*;
 
 fn shared_value(ord: u64, home_stream: u32, home_ordinal: u64, digest: [u8; 32]) -> Vec<u8> {
     let mut out = Vec::new();
-    // 8 plain bytes (zeroed handle word), 1 part: handle tag 1 (Shared).
     put_varint(&mut out, 8);
     out.extend_from_slice(&[0u8; 8]);
     put_varint(&mut out, 1);
-    out.push(1); // part kind = handle
-    out.push(1); // snapshot tag = Shared
+    out.push(1);
+    out.push(1);
     put_varint(&mut out, ord);
     out.extend_from_slice(&home_stream.to_le_bytes());
     put_varint(&mut out, home_ordinal);
     out.extend_from_slice(&digest);
-    put_varint(&mut out, 0); // nested_count
+    put_varint(&mut out, 0);
     out
 }
 
@@ -62,7 +61,6 @@ fn verify_valid_multi_unit_with_opaque_and_pruned_peers() {
     let shared_from_opaque = shared_value(1, 2, 1, blob_d);
 
     let root_frames = vec![
-        // frame 1: spawn recorded child stream 1 (root.0)
         Frame::Op {
             task: 0,
             op: op::UNIT_SPAWN,
@@ -74,7 +72,6 @@ fn verify_valid_multi_unit_with_opaque_and_pruned_peers() {
                 ..Out::default()
             },
         },
-        // frame 2: spawn opaque child stream 2 (root.1)
         Frame::Op {
             task: 0,
             op: op::UNIT_SPAWN,
@@ -86,7 +83,6 @@ fn verify_valid_multi_unit_with_opaque_and_pruned_peers() {
                 ..Out::default()
             },
         },
-        // frame 3: spawn pruned child stream 3 (root.2)
         Frame::Op {
             task: 0,
             op: op::UNIT_SPAWN,
@@ -98,7 +94,6 @@ fn verify_valid_multi_unit_with_opaque_and_pruned_peers() {
                 ..Out::default()
             },
         },
-        // frame 4: immediate CONN_TRY_SEND seq 0 to root.0 conn 1
         Frame::Op {
             task: 0,
             op: op::CONN_TRY_SEND,
@@ -115,7 +110,6 @@ fn verify_valid_multi_unit_with_opaque_and_pruned_peers() {
                 ..Out::default()
             },
         },
-        // frame 5: waiting CONN_SEND Issue targeting root.0 conn 1
         Frame::Issue {
             task: 0,
             op: op::CONN_SEND,
@@ -126,14 +120,12 @@ fn verify_valid_multi_unit_with_opaque_and_pruned_peers() {
                 conn_ordinal: 1,
             }),
         },
-        // frame 6: Settlement::Accepted(1) for frame 5
         Frame::Take {
             gap: 0,
             point: TakePoint::Pump,
             count: 0,
             body: TakeBody::encode(&Arrival::Settlement(5, Settlement::Accepted(1))),
         },
-        // frame 7..9: HelperEnds (arriving out of spawn order, matched by helper_ord 1 < 2 < 3)
         Frame::Take {
             gap: 0,
             point: TakePoint::Operation,
@@ -177,7 +169,6 @@ fn verify_valid_multi_unit_with_opaque_and_pruned_peers() {
                 Vec::new(),
             )),
         },
-        // frame 10: release adopted Shared survivor from opaque child 2
         Frame::Take {
             gap: 0,
             point: TakePoint::Operation,
@@ -191,7 +182,6 @@ fn verify_valid_multi_unit_with_opaque_and_pruned_peers() {
     ];
 
     let child1_frames = vec![
-        // FIFO seq 0 then seq 1 from root (stream 0)
         Frame::Take {
             gap: 0,
             point: TakePoint::Operation,
@@ -204,7 +194,6 @@ fn verify_valid_multi_unit_with_opaque_and_pruned_peers() {
             count: 0,
             body: TakeBody::encode(&Arrival::Item(1, 0, 1, Value::decode(&val_b).unwrap())),
         },
-        // Unconstrained items from opaque stream 2 (with blob ref) and pruned stream 3
         Frame::Take {
             gap: 0,
             point: TakePoint::Operation,
@@ -258,7 +247,6 @@ fn verify_valid_multi_unit_with_opaque_and_pruned_peers() {
     ));
     tape.extend(opaque_header_block(tape_id, 2, 0, 1, &opaque_desc));
     tape.extend(pruned_header_block(tape_id, 3, 0, 2));
-    // Recorded grandchild spawned by opaque stream 2 (allowed without UNIT_SPAWN in stream 2).
     tape.extend(helper_entry_block(tape_id, 4, 2, 0));
     tape.extend(stream_block(
         &tape_id,
@@ -324,7 +312,6 @@ fn verify_catches_c1_through_c6_witnesses() {
         ending: Ending::returned(&0u32.to_le_bytes()),
     };
 
-    // C1: BLOB_STREAM truncated block fails verification even when stream 0 has END.
     {
         let mut tape = test_header(tape_id);
         tape.extend(stream_block(
@@ -349,7 +336,6 @@ fn verify_catches_c1_through_c6_witnesses() {
         );
     }
 
-    // C2: MissingBlob (referenced by Arrival::Item, absent from BLOB_STREAM) + BlobCycle helper.
     {
         let missing_val = shared_value(1, 0, 1, blob_d);
         let tape = build_two_stream_posted_tape(
@@ -388,7 +374,7 @@ fn verify_catches_c1_through_c6_witnesses() {
                 },
                 child_end.clone(),
             ],
-            &[], // blob_d intentionally omitted
+            &[],
         );
         let rep = verify(read_slice(&tape)).unwrap();
         assert!(
@@ -399,7 +385,6 @@ fn verify_catches_c1_through_c6_witnesses() {
             rep.violations
         );
 
-        // Direct BlobCycle check on cyclic digest dependency graph.
         let d_a = [0xAA; 32];
         let d_b = [0xBB; 32];
         let mut deps = BTreeMap::new();
@@ -410,9 +395,7 @@ fn verify_catches_c1_through_c6_witnesses() {
         assert_eq!(cycle.first(), cycle.last());
     }
 
-    // C3: MissingChildStream, SpawnEntryMismatch (mismatched args & unspawned child), HelperEndMismatch (residual + extra).
     {
-        // MissingChildStream: root spawns stream 9 which is absent.
         let mut tape = test_header(tape_id);
         let bad_spawn = Frame::Op {
             task: 0,
@@ -444,7 +427,6 @@ fn verify_catches_c1_through_c6_witnesses() {
             rep.violations
         );
 
-        // SpawnEntryMismatch: UNIT_SPAWN args do not match child Entry + HelperEnd residual mismatch.
         let wrong_args_spawn = Frame::Op {
             task: 0,
             op: op::UNIT_SPAWN,
@@ -497,7 +479,6 @@ fn verify_catches_c1_through_c6_witnesses() {
             rep.violations
         );
 
-        // Reverse C3: child stream 1 present under recorded root with NO UNIT_SPAWN in root.
         let tape = build_two_stream_posted_tape(&[root_end.clone()], &[child_end.clone()], &[]);
         let rep = verify(read_slice(&tape)).unwrap();
         assert!(
@@ -513,12 +494,10 @@ fn verify_catches_c1_through_c6_witnesses() {
         );
     }
 
-    // C4: FifoOrderViolation, UnmatchedTake (missing send & unknown sender_stream), SendTakePayloadMismatch.
     {
         let tape = build_two_stream_posted_tape(
             &[
                 root_spawn.clone(),
-                // Root sends seq 0 (val_a) and seq 1 (val_b)
                 Frame::Op {
                     task: 0,
                     op: op::CONN_SEND,
@@ -555,21 +534,18 @@ fn verify_catches_c1_through_c6_witnesses() {
                 root_end.clone(),
             ],
             &[
-                // Out-of-order: takes seq 1 before seq 0 (and with mismatched payload val_a instead of val_b!)
                 Frame::Take {
                     gap: 0,
                     point: TakePoint::Operation,
                     count: 0,
                     body: TakeBody::encode(&Arrival::Item(1, 0, 1, Value::decode(&val_a).unwrap())),
                 },
-                // Missing send: seq 2 never sent by root
                 Frame::Take {
                     gap: 0,
                     point: TakePoint::Operation,
                     count: 0,
                     body: TakeBody::encode(&Arrival::Item(1, 0, 2, Value::decode(&val_a).unwrap())),
                 },
-                // Unknown sender stream 99 (neither Recorded, Opaque, nor Pruned)
                 Frame::Take {
                     gap: 0,
                     point: TakePoint::Operation,
@@ -616,7 +592,6 @@ fn verify_catches_c1_through_c6_witnesses() {
         );
     }
 
-    // C5: DuplicateRelease and UnadoptedSurvivorRelease for Shared and Connection.
     {
         let tape = build_two_stream_posted_tape(
             &[
@@ -674,8 +649,6 @@ fn verify_catches_c1_through_c6_witnesses() {
         );
     }
 
-    // C6: Pure CONN_SEND <-> Arrival::Item causal cycle (root takes from child before sending to child,
-    //     child takes from root before sending to root).
     {
         let _ = blob_body;
         let tape = build_two_stream_posted_tape(

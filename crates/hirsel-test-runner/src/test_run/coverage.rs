@@ -1,8 +1,3 @@
-//! Coverage under `hirsel test --coverage` (`docs/coverage.md`): the raw file
-//! a run writes, read against the site map of the executable that wrote it,
-//! folded by test and seed into a [`Profile`] and placed in the request's
-//! source once, when the request reports; and the `.covmap` a coverage build
-//! writes beside each test executable.
 use crate::coverage::{
     Build, Function, Place, Profile, Report, RunCounts, Shape, Site, SiteMap, Targets,
 };
@@ -19,9 +14,6 @@ use std::{io, process::Command};
 pub(super) const ENV: &str = "HIRSEL_COVERAGE";
 const END_MARK: u32 = 0x4544_4F4E;
 
-/// One run's coverage: each record of its executable's map, with the flags the
-/// run set. Positions stay item-relative, so a cached pass is placed against
-/// the request's current sources.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub enum RunCoverage {
     #[default]
@@ -30,7 +22,6 @@ pub enum RunCoverage {
     Observed(Vec<(Record, Vec<u8>)>),
 }
 
-/// The raw file of one run, read when the run is collected.
 pub(super) struct CoverageCapture<'a>(Result<(tempfile::TempDir, PathBuf, &'a Fragment), String>);
 
 impl<'a> CoverageCapture<'a> {
@@ -67,8 +58,6 @@ fn long(bytes: &[u8], at: usize) -> Option<u64> {
     Some(u64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?))
 }
 
-/// A raw file ("The raw file") read against `map`. Flags of one id are OR-ed;
-/// an id the map does not hold makes the run unobserved, naming it.
 pub(crate) fn read(bytes: &[u8], map: &Fragment) -> RunCoverage {
     let mut raw = match records(bytes) {
         Ok(raw) => raw,
@@ -95,15 +84,12 @@ pub(crate) fn read(bytes: &[u8], map: &Fragment) -> RunCoverage {
     }
 }
 
-/// A finished raw file's seed (none when the run had no `--sim` seed) and
-/// whether it recorded a pass; outcome 0, not recorded, reads as failed.
 pub fn header(bytes: &[u8]) -> Result<(Option<u64>, bool), String> {
     records(bytes)?;
     let seed = (word(bytes, 32) == Some(1)).then(|| long(bytes, 40).unwrap());
     Ok((seed, word(bytes, 36) == Some(1)))
 }
 
-/// The OR-ed flags of each id a raw file holds.
 pub fn records(bytes: &[u8]) -> Result<BTreeMap<ContentHash, Vec<u8>>, String> {
     if bytes.get(..8) != Some(b"HIRSELCV") || word(bytes, 8) != Some(1) {
         return Err("not a version 1 raw file".into());
@@ -146,7 +132,6 @@ pub fn records(bytes: &[u8]) -> Result<BTreeMap<ContentHash, Vec<u8>>, String> {
     Ok(raw)
 }
 
-/// The packages of a scope, as the documents name them.
 fn scope_names(scope: &Scope) -> BTreeSet<String> {
     scope
         .iter()
@@ -154,7 +139,6 @@ fn scope_names(scope: &Scope) -> BTreeSet<String> {
         .collect()
 }
 
-/// A site as a run sees it before it is placed.
 fn bare(row: &SiteRow, function: &DefPath) -> Site {
     Site {
         arm: row.arm.clone(),
@@ -171,8 +155,6 @@ fn bare(row: &SiteRow, function: &DefPath) -> Site {
     }
 }
 
-/// Records placed in the request's source: each record's sites, the
-/// functions that hold them, and the in-scope functions none holds.
 struct Placed {
     records: Vec<(String, Vec<(String, Site)>)>,
     functions: BTreeMap<String, Function>,
@@ -227,9 +209,6 @@ fn place(product: &CheckProduct, scope: &Scope, records: &[&Record]) -> io::Resu
     })
 }
 
-/// Write `map`, the site map of the coverage executable at `output`, to
-/// `output.covmap` ("The site map"). Coverage is never a verdict, so a map
-/// that cannot be placed or written is reported and the test goes on.
 pub(super) fn write_map(
     product: &CheckProduct,
     test: &DefPath,
@@ -259,7 +238,6 @@ pub(super) fn write_map(
     }
 }
 
-/// What `hirsel test` was asked to do with coverage.
 #[derive(Clone, Debug, Default)]
 pub struct Flags {
     pub on: bool,
@@ -270,15 +248,11 @@ pub struct Flags {
 }
 
 impl Flags {
-    /// Coverage is on: asked for, or implied by another coverage option.
     pub fn on(&self) -> bool {
         self.on || self.out.is_some() || self.base.is_some() || self.targets.is_some() || self.runs
     }
 }
 
-/// The coverage of one `hirsel test --coverage`: its runs folded as each
-/// reports, the map record of each id they hold, and the counts of each
-/// JSON row's run.
 pub struct Session {
     build: Build,
     keep_runs: bool,
@@ -288,7 +262,6 @@ pub struct Session {
 }
 
 impl Session {
-    /// The packages given as source in the request ("Scope").
     pub fn scope(product: &CheckProduct) -> Scope {
         product
             .files
@@ -307,7 +280,6 @@ impl Session {
         }
     }
 
-    /// Fold the run of JSON row `row`; what its text line gains.
     pub(crate) fn run(
         &mut self,
         row: usize,
@@ -349,7 +321,6 @@ impl Session {
         }
     }
 
-    /// The profile, placed in the request's source.
     pub(crate) fn placed(
         self,
         product: &CheckProduct,
@@ -374,11 +345,6 @@ impl Session {
         Ok((profile, rows))
     }
 
-    /// The report, with each JSON row's `coverage` set: the functions and
-    /// arms its run reached, and the sites its test alone reached. Coverage
-    /// is never a verdict, so a profile that cannot be placed or written, or
-    /// a base or targets file that cannot be read, is reported and changes
-    /// no status.
     pub(crate) fn finish(
         self,
         product: &CheckProduct,
@@ -420,27 +386,21 @@ impl Session {
     }
 }
 
-/// The profile a file holds.
 fn read_profile(path: &Path) -> Result<Profile, String> {
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
     let document: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
     Profile::from_json(&document).map_err(|e| e.to_string())
 }
 
-/// A source file's path relative to its package's root. A file no manifest
-/// named is called by its module path (`app@1/main.hirsel`), and loses the
-/// package part.
 fn relative(path: &str, item: &DefPath) -> String {
     let package = &item.0.package;
     let prefix = format!("{}@{}/", package.name, package.version);
     path.strip_prefix(&prefix).unwrap_or(path).to_owned()
 }
 
-/// Sites placed in the request's source, and shaped from its syntax.
 struct Places<'a>(SourcePositions<'a>, &'a CheckProduct);
 
 impl<'a> Places<'a> {
-    /// The line and column of `offset` in `item`, with its file when `file`.
     fn point(&self, item: &DefPath, offset: u32, file: bool) -> Place {
         let mut place = Place::default();
         if let Some((source, line, col)) = self.0.position(item, offset) {
@@ -451,7 +411,6 @@ impl<'a> Places<'a> {
         place
     }
 
-    /// A map row placed ("The site map").
     fn site(&self, row: &SiteRow, function: &DefPath) -> Site {
         let mut site = bare(row, function);
         site.place = match &row.decision {
@@ -471,8 +430,6 @@ impl<'a> Places<'a> {
         site
     }
 
-    /// An arm's shape ("Shapes"), read from the syntax of the items that
-    /// hold its decision and its target.
     fn shape(&self, row: &SiteRow) -> Option<Shape> {
         use hirsel_core_syntax::{Item, NodeId, NodeKind};
         let nodes = |item: Item<'a>| item.range.nodes.clone().map(NodeId);
@@ -493,7 +450,6 @@ impl<'a> Places<'a> {
         if tried && ordinal == Some(0) && row.arm.as_deref() == Some("yes") {
             return Some(Shape::Error);
         }
-        // A guard is the middle child of a `pattern if guard => value` arm.
         let guard = nodes(item).any(|n| {
             let kids = item.tree.children(n);
             item.tree.node(n).kind == NodeKind::Arm && kids.len() == 3 && {
@@ -504,9 +460,6 @@ impl<'a> Places<'a> {
         if guard {
             return Some(Shape::Guard);
         }
-        // The arm runs straight into a failure: its first source code is
-        // inside a `fail(...)` or a `return Error(...)` that does not also
-        // hold the decision.
         let target = row.target.as_ref()?;
         let item = self.item(&target.definition)?;
         let same = target.definition == decision.definition;
@@ -534,7 +487,6 @@ impl<'a> Places<'a> {
             .then_some(Shape::Fail)
     }
 
-    /// The syntax of a source item of the request.
     fn item(&self, path: &DefPath) -> Option<hirsel_core_syntax::Item<'a>> {
         let (_, source, item) = self.1.source_header(path)?.anchor;
         let file = self.1.files.iter().find(|file| file.file == source)?;
@@ -542,7 +494,6 @@ impl<'a> Places<'a> {
     }
 }
 
-/// The in-scope source functions in no reached body.
 fn unreferenced(
     product: &CheckProduct,
     scope: &Scope,

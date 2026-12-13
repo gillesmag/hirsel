@@ -1,5 +1,4 @@
 #define _POSIX_C_SOURCE 200809L
-/* Native test provider. No product code or old fault-schema reader is linked. */
 #include "fault_fixture.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -167,8 +166,6 @@ static HirselCoreHostOutcome deliver(void *state,HirselCoreHostRequest *r,Hirsel
     }
     return out;
 }
-/* REPLAY-SPEC section 3 standing cases, run as "s0-*" modes. A wrapper forwards
-   all five callbacks to an inner provider and counts each call per operation. */
 static HirselCoreProvider s0_inner, s0_outer;
 static unsigned s0_calls[5][19];
 static char s0_order[4]; static int s0_at;
@@ -182,8 +179,6 @@ static void s0_wrap(void) {
     s0_outer.abort=s0_abort; s0_outer.deliver=s0_deliver;
 }
 static const HirselCoreProvider *s0_selected;
-/* (a): the sleeper's 20 ms sleep must not block the scheduler, so the peer
-   finishes first: PS, with or without the wrapper. */
 static uint8_t s0_sleeper(HirselCoreContext *c,void *out,void *in) {
     (void)out;(void)in;
     HirselCoreHostRequest now={0}; now.operation=11;
@@ -212,8 +207,6 @@ static uint8_t s0_sleep(int wrapped) {
     hirsel_core_os_process_free(p.process);
     return 0;
 }
-/* (d): every tag is issued and delivered once through the wrapper. SLEEP_UNTIL
-   first waits Until a passed deadline, so its wait runs twice. */
 static HirselCoreWait s0_test_wait(void *st,HirselCoreHostRequest *r,uint64_t t) {
     (void)st;(void)t; HirselCoreWait w={0};
     if(r->operation==15 && s0_calls[0][15]==1) {w.kind=1;w.deadline_ns=1;}
@@ -242,8 +235,6 @@ static uint8_t s0_case(void) {
     if(is("s0-sleep-direct")) return s0_sleep(0);
     if(is("s0-sleep-wrapper")) return s0_sleep(1);
     if(is("s0-deliver")) {CHECK(s0_run(s0_deliver_entry)==0);return 0;}
-    /* A NULL callback is refused at install: "run stop: Provider", status 102,
-       before main runs. s0-null-N clears callback N (wait..deliver). */
     if(!strncmp(s.mode,"s0-null-",8)) {
         CHECK(strlen(s.mode) == 9);
         switch (s.mode[8]) {

@@ -261,8 +261,6 @@ fn pack_and_publish_ignore_test_only_dependencies() {
     let bare = run(&["pack", "--offline", "-o", "bare.hpkg"]);
     let production_lock = root.join("hirsel.lock");
     let lock_bytes = fs::read(&production_lock).unwrap();
-    // The proof runs on an archive outside the publisher's workspace. This
-    // checks that the compiler can consume those bytes without a manifest or lock.
     let proof = fixture.dir.path().join("proof");
     fs::create_dir(&proof).unwrap();
     fs::copy(root.join("base/bare.hpkg"), proof.join("proof.hpkg")).unwrap();
@@ -319,9 +317,6 @@ fn pack_and_publish_ignore_test_only_dependencies() {
     assert!(!test_lock.exists());
 }
 
-/// G-51 at the submit boundary: each member's README.md and USAGE.md travel as the payload
-/// whose digest the publisher signs in the intent, and editing them leaves every code root
-/// unchanged. Oversized or non-UTF-8 documents refuse before any submission.
 #[test]
 fn publish_signs_docs_digests_without_moving_code_roots() {
     let published = |docs: &[(&str, &str, &[u8])]| {
@@ -570,7 +565,6 @@ fn put(out: &mut Vec<u8>, bytes: &[u8]) {
     out.extend(bytes);
 }
 
-/// A compact JWS carrying `claims`, as a CI job's token reads to its holder.
 fn jws(claims: &Value) -> String {
     use base64::engine::general_purpose::URL_SAFE_NO_PAD;
     [
@@ -584,7 +578,6 @@ fn jws(claims: &Value) -> String {
 struct Fixture {
     dir: tempfile::TempDir,
     libraries: std::path::PathBuf,
-    /// The subject of `signing.pem`, the scope's owner.
     owner: Value,
 }
 
@@ -657,8 +650,6 @@ impl Fixture {
         self.configure_grants(peer, Vec::new());
     }
 
-    /// Routes the scope to `peer` and binds it to `signing.pem` as owner and `grants`, in
-    /// registry.md's grant-set order.
     fn configure_grants(&self, peer: &Peer, mut grants: Vec<Value>) {
         self.route_to(peer);
         grants.push(json!(["owner", self.owner]));
@@ -683,7 +674,6 @@ impl Fixture {
         self.publish_as(dir, &args, &[])
     }
 
-    /// `publish` with `extra` and only the signer sources `env` adds.
     fn publish_as(
         &self,
         dir: &str,
@@ -708,7 +698,6 @@ impl Fixture {
         self.run_env(dir, args, &[])
     }
 
-    /// Runs the CLI with no signer source but those in `env`.
     fn run_env(
         &self,
         dir: &str,

@@ -232,7 +232,6 @@ fn launch_settings_law() {
         );
         assert_eq!(setting.check(0).is_ok(), allows_zero, "{}", setting.key);
     }
-    // INVENTORY build.stack.reserve_bytes: the floor is 15.75 MiB at a 7.5 MiB allowance.
     const FLOOR: u64 = 16_515_072;
     assert_eq!(hirsel_core_layout::stack::RESERVATION_FLOOR, FLOOR);
     for page in [4096, 16384] {
@@ -257,8 +256,6 @@ fn launch_settings_law() {
     );
 }
 
-/// Every default is in its own range and every bound over defaulted settings
-/// holds, so binding nothing never refuses; every bound names listed settings.
 #[test]
 fn launch_defaults_satisfy_their_bounds() {
     let listed = |key: &str| launch::NUMERIC.iter().any(|n| n.key == key);
@@ -667,7 +664,6 @@ fn deploy_assets_schema_and_lowering() {
         }
     }
 
-    // Invalid `from` / `to` cases refused by built-in validator.
     for bad in [
         r#"Some([LocalAssets(from: "", to: "web")])"#,
         r#"Some([LocalAssets(from: "web", to: "")])"#,
@@ -688,7 +684,6 @@ fn deploy_assets_schema_and_lowering() {
         );
     }
 
-    // StackMember.assets propagates to package.deploy.assets during lowering; conflicts are refused.
     let recipe = "1".repeat(64);
     let stack = format!(
         r#"pkg_v1.Stack(

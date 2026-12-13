@@ -219,7 +219,6 @@ fn tape_verify_cli_emits_human_and_validated_json_envelopes() {
         )
     };
 
-    // 1. Consistent tape: human + JSON.
     let (code, out, err) = run(&["tape", "verify", ok_path.to_str().unwrap()]);
     assert_eq!(code, 0, "{out}\n{err}");
     assert_eq!(
@@ -238,7 +237,6 @@ fn tape_verify_cli_emits_human_and_validated_json_envelopes() {
     assert_eq!(env["result"]["sealed"], 1);
     assert_eq!(env["result"]["violations"], json!([]));
 
-    // 2. Damaged tape: exit 1 + minimal witness in human & structured JSON.
     let (code, out, err) = run(&["tape", "verify", bad_path.to_str().unwrap()]);
     assert_eq!(code, 1, "{out}\n{err}");
     assert!(out.is_empty(), "{out}");
@@ -253,7 +251,6 @@ fn tape_verify_cli_emits_human_and_validated_json_envelopes() {
     assert_eq!(env["result"]["violations"][0]["kind"], "DamagedBlock");
     assert_eq!(env["result"]["violations"][0]["block"], 1);
 
-    // 3. Missing tape: exit 2 refusal in human & JSON.
     let (code, out, err) = run(&["tape", "verify", missing_path.to_str().unwrap()]);
     assert_eq!(code, 2, "{out}\n{err}");
     assert!(err.starts_with("verify: refused: "), "{err}");
@@ -286,7 +283,6 @@ fn tape_prune_cli_emits_human_and_validated_json_envelopes() {
         )
     };
 
-    // 1. Human output with --keep-last-epochs 2.
     let out1 = dir.path().join("p1.tape");
     let (code, out, err) = run(&[
         "tape",
@@ -305,7 +301,6 @@ fn tape_prune_cli_emits_human_and_validated_json_envelopes() {
     );
     assert!(err.is_empty(), "{err}");
 
-    // 2. JSON output validates against envelope schema.
     let out2 = dir.path().join("p2.tape");
     let (code, out, err) = run(&[
         "tape",
@@ -325,7 +320,6 @@ fn tape_prune_cli_emits_human_and_validated_json_envelopes() {
     assert_eq!(env["result"]["kept_recorded"], 1);
     assert_eq!(env["result"]["pruned_total"], 0);
 
-    // 3. Refusal on --drop-unit root: exit 2 in human & JSON.
     let out3 = dir.path().join("p3.tape");
     let (code, _, err) = run(&[
         "tape",

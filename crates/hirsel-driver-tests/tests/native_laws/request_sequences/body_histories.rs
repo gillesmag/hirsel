@@ -1,7 +1,5 @@
-/// The shapes of l-body-review-1039 that a driver request expresses, as two- and
-/// three-request histories.
 #[rustfmt::skip]
-fn review_1039_sequences() -> Vec<Seq> {
+fn body_history_sequences() -> Vec<Seq> {
     vec![
         seq("dependency_version", vec![
         check(vec![
@@ -259,8 +257,6 @@ pub fn f()->u8{7u8}"###))])])]),
     ]
 }
 
-/// Sequences over the request tuple, faults, entry policy and a module ring
-/// (l-body-review-1036 tuple_state.py and entry_policy.py).
 fn tuple_sequences() -> Vec<Seq> {
     const MAIN0: &str = "pub fn main()->Result[(),Exit]{Ok(())}";
     const MAIN1: &str = "pub fn main()->Result[(),Exit]{Error(Exit(status:other.V))}";
@@ -300,7 +296,6 @@ fn tuple_sequences() -> Vec<Seq> {
             .collect();
         check(vec![core(vec![]), pkg("app", &["core"], sources)])
     };
-    // Reversing two files changes the order of declaration rows in the image.
     let ordering = |label: &str, names: [usize; 2]| {
         let texts = ["pub type A{n:u64}", "pub type B{m:u32}"];
         let sources = texts
@@ -328,7 +323,6 @@ fn tuple_sequences() -> Vec<Seq> {
         }
     };
     vec![
-        // Package reuse must publish the same root as a fresh check in either order.
         seq(
             "product_order",
             vec![ordering("a", [1, 0]), ordering("b", [0, 1])],
@@ -430,7 +424,6 @@ fn tuple_sequences() -> Vec<Seq> {
             ],
         ),
         seq("ring", vec![ring(false), ring(true)]),
-        // The copies of a duplicate definition share one name and one key.
         seq(
             "duplicate_copy_body",
             vec![
@@ -452,12 +445,10 @@ fn tuple_sequences() -> Vec<Seq> {
 }
 fn sequences() -> Vec<Seq> {
     let mut seqs = review_sequences();
-    seqs.extend(review_1039_sequences());
+    seqs.extend(body_history_sequences());
     seqs.extend(tuple_sequences());
     seqs.extend(layer_sequences());
     seqs
 }
 
-/// Steps whose check root differs from an empty store's while their answers
-/// agree, with the cause.
 const UNEQUAL_ROOTS: &[&str] = &[];

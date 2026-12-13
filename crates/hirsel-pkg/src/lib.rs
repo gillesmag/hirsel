@@ -1,4 +1,3 @@
-//! Package capture, canonical archives, and the package cache.
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 

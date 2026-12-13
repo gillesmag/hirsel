@@ -1,6 +1,3 @@
-//! The signer laws: each signer source's proof checked by Hirsel's own verifier, and the
-//! least-privileged choice among discovered signers.
-
 use super::{Fixture, Peer, item, jws, key_subject, pem, put};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use ring::signature::{Ed25519KeyPair, KeyPair};
@@ -15,15 +12,11 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-// The OpenSSH 9.6p1 `ed` key of hirsel-lang/ssh laws.hirsel: its private seed, its public key,
-// `ssh-keygen -l -E sha256`'s fingerprint, and the binary SSHSIG that
-// `ssh-keygen -Y sign -f ed -n file -O hashalg=sha512` made over MSG.
 const ED_SEED: &str = "182e1f66579280b89da5ee31e24365921f882cade437fcca3151f4c002364b91";
 const ED_PUBLIC: &str = "ae6842f8287a96eb0ab0710b38f7dd3e3c96c36b7571bc2b59055dd965153c6f";
 const ED_FINGERPRINT: &str = "SHA256:HamYg5jM4Ua+P3UdIu2xF2k0VXEFrKvWBkW9oM+KlDU";
 const ED_MSG_SIG: &str = "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgrmhC+Ch6lusKsHELOPfdPjyWw2t1cbwrWQVd2WUVPG8AAAAEZmlsZQAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEA1pgdpxzzPArojbCMEKxtd7AcMyzBQR+JaeJmFyJkJs7zc5R1zN2q0CdCbGYIOndjYDZthTyl+rWfJdiiG024P";
 const MSG: &[u8] = b"hello hirsel\n";
-// NIST ACVP ML-DSA-65 keyGen; tgId 2 tcId 26 gives the key-store key its seed and public key.
 const ACVP_KEY_GEN: (&str, &str) = (
     include_str!(
         "../../../../../core/core/tests/vectors/mldsa65/acvp/ML-DSA-keyGen-FIPS204/prompt.json"
@@ -32,7 +25,6 @@ const ACVP_KEY_GEN: (&str, &str) = (
         "../../../../../core/core/tests/vectors/mldsa65/acvp/ML-DSA-keyGen-FIPS204/expectedResults.json"
     ),
 );
-// RFC 9881's seed-only ML-DSA-65 PKCS#8 header (tls.md's signing keys): the seed follows.
 const MLDSA65_SEED_PKCS8: [u8; 22] = [
     0x30, 0x34, 0x02, 0x01, 0x00, 0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04,
     0x03, 0x12, 0x04, 0x22, 0x80, 0x20,
@@ -114,7 +106,6 @@ fn keygen_creates_a_private_seed_file_and_reports_its_public_identity() {
         assert!(!compact.contains(&BASE64.encode(seed)));
         assert!(!compact.contains(&body));
     }
-    // Exercise the human form under a umask that removes the owner's write permission.
     let other_path = "keys/second.pem";
     let human = std::process::Command::new("sh")
         .current_dir(dir.path())
@@ -142,13 +133,6 @@ fn keygen_creates_a_private_seed_file_and_reports_its_public_identity() {
     assert!(human.stdout == expected.as_bytes());
 }
 
-// Catches a signer source whose proof the registry's verifier refuses: an ML-DSA-65 key derived
-// from the seed other than FIPS 204 does (its grant names ACVP's public key), a signature over
-// other bytes than the intent, SSHSIG framed, hashed or namespaced other than PROTOCOL.sshsig
-// (the OpenSSH key and the agent must reproduce ssh-keygen's signature byte for byte), an sk
-// signature without its flags and counter, a fingerprint other than ssh-keygen's, and a source
-// read from the wrong place. Each proof is then checked by Hirsel's own verifiers
-// (`mldsa65.verify`, `ed25519.verify`, `ssh.sig`) in a compile-time assertion.
 #[test]
 fn every_signer_source_signs_an_intent_its_verifier_accepts() {
     let fixture = Fixture::new();
@@ -285,8 +269,6 @@ fn every_signer_source_signs_an_intent_its_verifier_accepts() {
         assert_eq!(&state.signed[before].0, subject, "{source}: {result:?}");
     }
     let signed = peer.state.lock().unwrap().signed.clone();
-    // An Ed25519 signature is deterministic, so every SSH-held source of the one key made the
-    // same SSHSIG.
     assert_eq!(signed[3].2, signed[4].2);
     assert_eq!(signed[3].2, signed[6].2);
     let verify = fixture.verify_package(&signed);
@@ -294,18 +276,12 @@ fn every_signer_source_signs_an_intent_its_verifier_accepts() {
     let mut tampered = signed.clone();
     tampered[5].1.push(b' ');
     let refused = fixture.verify_package(&tampered);
-    // A constant whose initialiser fails is refused (LANG-20): the package is no vacuous pass.
     assert!(
         refused.0 != Some(0) && refused.2.contains("LANG-20"),
         "{refused:?}"
     );
 }
 
-// Catches a client that signs with the first signer it finds instead of the least-privileged
-// one whose grant permits the action, ranks the roles in another order, breaks a tie other
-// than by discovery order, or lets a grant sign outside its packages or actions. The order is
-// cli.md's: a publisher listing packages, then a publisher for every package, then a publisher
-// with `advise`, then an owner.
 #[test]
 fn least_privileged_grant_follows_the_cli_order() {
     use super::super::signer::least_privileged;
@@ -376,9 +352,6 @@ fn least_privileged_grant_follows_the_cli_order() {
     }
 }
 
-// Catches the CLI signing a publish with an owner key found first while a publisher key holds
-// a grant, an explicit `--key` that falls back to the discovered signers when its own key holds
-// no grant, and a key-store file other users can read accepted as a signer.
 #[test]
 fn a_publish_signs_with_the_least_privileged_discovered_key() {
     let fixture = Fixture::new();
@@ -469,10 +442,6 @@ fn a_publish_signs_with_the_least_privileged_discovered_key() {
     assert_eq!(state.signed[0].0, publisher_subject);
 }
 
-// Catches a GitHub token requested with another audience than registry.md's PerIntent one
-// (origin, action, root and the SHA-256 of the exact intent bytes the client submits), a
-// request without the job's bearer token, and a workflow subject derived other than the
-// spec's example: `workflow_ref` less its repository prefix and ref suffix.
 #[test]
 fn a_github_job_signs_with_a_per_intent_token() {
     let fixture = Fixture::new();
@@ -513,10 +482,6 @@ fn a_github_job_signs_with_a_per_intent_token() {
     );
 }
 
-// Catches a GitLab fixed-audience token offered for a second intent (registry.md §1: it
-// authorizes at most one), a subject derived other than by the gitlab profile, an
-// environment-free grant that fails to match a job in an environment, and a merge-request
-// pipeline's token, whose project_id names the source project, accepted as a signer.
 #[test]
 fn a_gitlab_token_signs_one_intent() {
     let fixture = Fixture::new();
@@ -574,9 +539,6 @@ fn a_gitlab_token_signs_one_intent() {
     assert_eq!(peer.state.lock().unwrap().submissions, submissions);
 }
 
-/// Hirsel's verifiers for each key proof kind, each failing a compile-time assertion with
-/// "proof does not verify": raw Ed25519 and ML-DSA-65 over the intent bytes, and SSHSIG under
-/// `hirsel-intent` by exactly the subject's SSH public key blob.
 const VERIFIERS: &str = r#"fn bytes_of(text: String) -> Bytes {
     let mut out: Bytes = list.new()
     if !std.hex.decode(mut out, string.as_bytes(text)) {
@@ -638,7 +600,6 @@ fn unhex(text: &str) -> Vec<u8> {
         .collect()
 }
 
-/// ACVP keyGen tgId 2 tcId 26: the seed and the public key FIPS 204 derives from it.
 fn acvp_key() -> ([u8; 32], Vec<u8>) {
     let case = |text: &str, field: &str| {
         let doc: Value = serde_json::from_str(text).unwrap();
@@ -664,7 +625,6 @@ fn acvp_key() -> ([u8; 32], Vec<u8>) {
     )
 }
 
-/// PROTOCOL.key: an unencrypted `openssh-key-v1` file holding one Ed25519 key.
 fn openssh_file(seed: &[u8], public: &[u8]) -> String {
     let mut blob = Vec::new();
     put(&mut blob, b"ssh-ed25519");
@@ -689,14 +649,12 @@ fn openssh_file(seed: &[u8], public: &[u8]) -> String {
     pem("OPENSSH PRIVATE KEY", &file)
 }
 
-/// One key an ssh-agent law holds: an Ed25519 or FIDO Ed25519 key, or a key of another type.
 struct Held {
     blob: Vec<u8>,
     pair: Option<Ed25519KeyPair>,
     application: Option<&'static str>,
 }
 
-/// The sk-dummy provider's counter (hirsel-lang/ssh laws.hirsel).
 const SK_COUNTER: u32 = 0x1234_5678;
 
 impl Held {
@@ -720,7 +678,6 @@ impl Held {
         }
     }
 
-    /// An ECDSA key blob, which no intent signer uses.
     fn other() -> Self {
         let mut blob = Vec::new();
         put(&mut blob, b"ecdsa-sha2-nistp256");
@@ -733,8 +690,6 @@ impl Held {
         }
     }
 
-    /// draft-miller-ssh-agent's signature blob over `data`: RFC 8709's, or for a security key
-    /// PROTOCOL.u2f's over SHA-256(application), flags, counter and SHA-256(data).
     fn sign(&self, data: &[u8]) -> Vec<u8> {
         let pair = self.pair.as_ref().expect("an Ed25519-family key");
         let mut blob = Vec::new();
@@ -758,8 +713,6 @@ impl Held {
     }
 }
 
-/// An ssh-agent on a Unix socket that answers REQUEST_IDENTITIES and SIGN_REQUEST, one
-/// message per connection, as the client sends them.
 struct Agent {
     socket: std::path::PathBuf,
     stop: Option<mpsc::Sender<()>>,
@@ -841,8 +794,6 @@ impl Drop for Agent {
 }
 
 impl Fixture {
-    /// Checks a package whose compile-time assertions verify each `(subject, intent, proof)`
-    /// with Hirsel's verifier for its kind.
     fn verify_package(&self, signed: &[(Value, Vec<u8>, String)]) -> (Option<i32>, String, String) {
         let dir = self.dir.path().join("verify");
         fs::create_dir_all(&dir).unwrap();

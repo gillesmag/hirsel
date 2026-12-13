@@ -1,4 +1,3 @@
-//! The operator grammar used by automation and by the generated command inventory.
 #[test]
 fn submit_and_decide_commands() {
     let operation = format!("host/{:032x}/{:032x}", 1, 2);
@@ -186,7 +185,6 @@ fn pitr_single_region_direct_hcfg_and_offline_plan_agree() {
     fs::write(&dir_manifest, &manifest).unwrap();
     fs::write(&direct_manifest, &manifest).unwrap();
 
-    // 1. Both hirsel_config_schema (data check) and Declaration::read + group accept pitr_days + single-region spread.
     let decl = config::Declaration::read(&direct_manifest, &[]).unwrap();
     assert!(decl.is_stack());
     let plan = decl.group("web").unwrap();
@@ -210,7 +208,6 @@ fn pitr_single_region_direct_hcfg_and_offline_plan_agree() {
         assert!(error.to_string().contains("spread region"), "{error}");
     }
 
-    // 2. Multi-region spread on a single host is still explicitly refused.
     let multi_manifest = root.join("multi.hcfg");
     fs::write(
         &multi_manifest,
@@ -224,7 +221,6 @@ fn pitr_single_region_direct_hcfg_and_offline_plan_agree() {
         .expect("multi-region spread must be refused on single host");
     assert!(err.to_string().contains("multi-region"), "{err}");
 
-    // 3. Offline --plan works with ZERO contexts for both directory and direct *.hcfg file.
     let run_submit = |args: &[&str]| -> (Result<(), super::finite::Failure>, Envelope) {
         let Action::Invoke(Invocation::Deploy(req)) =
             parse(args.iter().map(|s| (*s).to_owned())).unwrap()
@@ -265,8 +261,6 @@ fn pitr_single_region_direct_hcfg_and_offline_plan_agree() {
         assert_eq!(roots[0]["create"]["spread"], serde_json::json!(["fr-par"]));
     }
 
-    // Bug (Figments 13043): offline --plan still reported a pitr_days root as `Planned` with
-    // `[FleetArchiveLifecycle]`, whereas the host refuses every pitr_days root `InvalidRetention`.
     let single_pitr = root.join("single-pitr.hcfg");
     fs::write(
         &single_pitr,
@@ -313,8 +307,6 @@ fn pitr_single_region_direct_hcfg_and_offline_plan_agree() {
         );
     }
 
-    // 9431-HP: a root with `pitr_days` may declare Place classes (each class has its own
-    // horizon scope), while recordings and multi-region spread remain refused in the manifest.
     let child = r#"("child", StackMember(role: Template, package: Package(
             name: "local/child", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1,
             sources: [("main.hirsel", "main")], dependencies: [],
@@ -360,7 +352,6 @@ fn pitr_single_region_direct_hcfg_and_offline_plan_agree() {
         assert!(detail.starts_with("root `web`: "), "{label}: {detail}");
     }
 
-    // 4. --offline refuses invalid flag combinations and missing recipes in --code-store.
     let (res, _) = run_submit(&["deploy", direct_manifest.to_str().unwrap(), "--offline"]);
     assert_eq!(res.unwrap_err().field(), Some("offline"));
     let (res, _) = run_submit(&[
@@ -505,7 +496,6 @@ fn op_get_await_decision_flattens_plan_drops_uncomputed_and_keeps_u32_numeric() 
     };
     let uncomputed_hash = Sha256::digest(uncomputed_plan.encode()).to_vec();
 
-    // Check computed triggers keep u64 counters as decimal strings and u32 classes numeric.
     let mut computed_plan = uncomputed_plan.clone();
     computed_plan.entries = Some(vec![]);
     computed_plan.facts.triggers.rows.push(TriggerLine {
@@ -692,7 +682,6 @@ fn op_get_await_decision_flattens_plan_drops_uncomputed_and_keeps_u32_numeric() 
     assert_eq!(result["create"]["places"][0]["children"], 16);
     assert!(!result.to_string().contains("\"uncomputed\""), "{result}");
 
-    // Verify op get result matches the exact shape SavedPlan checks for op decide @PLAN.json.
     let mut saved_reply = serde_json::json!({
         "v": 2,
         "command": "deploy",
@@ -780,7 +769,6 @@ fn attested_submission_filters_grants_and_new_group_requires_trusted_flag() {
     let recipe_hash = store.put(ObjectKind::Recipe, &recipe_bytes).unwrap();
     let recipe_hex = recipe_hash.hash.to_string();
 
-    // 1. submission() for an attested recipe filters full package grants to Foreign/Exec approvals.
     let lines = [
         "Clock",
         "Tasks",
@@ -804,8 +792,6 @@ fn attested_submission_filters_grants_and_new_group_requires_trusted_flag() {
     assert_eq!(approvals.foreign, ["app@1/main/I"]);
     assert_eq!(approvals.exec, ["tools.hcfg build"]);
 
-    // 2. deploy --recipe creating a fresh group without --set deploy.trusted=true fails with
-    // exit 4 (NeedsFlag) before sending Ask::Register.
     let pkg = root.join("pkg");
     fs::create_dir_all(&pkg).unwrap();
     fs::write(

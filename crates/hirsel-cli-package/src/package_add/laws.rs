@@ -11,9 +11,6 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-/// `text` with every whitespace run and every trailing comma before a closing bracket removed:
-/// equal for two layouts of one data value, since the formatter adds that comma only when it
-/// breaks the group over lines.
 fn compact(text: &str) -> String {
     let joined: String = text.split_whitespace().collect();
     let mut out = String::with_capacity(joined.len());
@@ -27,7 +24,6 @@ fn compact(text: &str) -> String {
     out
 }
 
-/// What `hirsel fmt --data` writes for `text`, the oracle for new dependency rows.
 fn fmt_data(text: &str) -> String {
     use hirsel_core_syntax::{ParseMode, Symbols, format_verified, parse_bytes};
     let mut symbols = Symbols::default();
@@ -169,8 +165,6 @@ fn refusal_keeps_workspace_and_checks_full_closure() {
     law.fixture_json();
     wrap(&law, "app/wrap.hpkg");
     law.app("app", "");
-    // Entries are admitted in root order. Blocking the later one leaves the earlier one
-    // admitted, and section 7 requires it whole.
     let (whole, blocked) = if PACKAGE_W < PACKAGE_X {
         (PACKAGE_W, PACKAGE_X)
     } else {
@@ -250,8 +244,6 @@ fn archive_capture_and_offline_build() {
         law.encoded(PACKAGE_X)
     );
     assert!(!law.path(&package_entry("packages", PACKAGE_Y)).exists());
-    // FORMAT: the edit, hand-placed by the editing rule, in `hirsel fmt --data`'s layout with
-    // every comment kept. bug: `add` writes its row on one line or drops a comment.
     let expected = fmt_data(&before.replace("// Standard library", &format!(
         "(\"json\", Published(package: \"fixture.test/json\", major: 1, root: \"{PACKAGE_X}\", locator: Archive(\"../../vendor/pkg.hpkg\"), authority: [])),\n    // Standard library"
     )));
@@ -386,7 +378,6 @@ fn https(
                     let mut bytes = [0; 65536];
                     bytes[..10].copy_from_slice(b"HIRSCLOS\x01\x06");
                     bytes[42..44].copy_from_slice(&[1, 6]);
-                    // One frame of 512 MiB plus its bundle framing exceeds the body cap.
                     bytes[76..81].copy_from_slice(&[0x80, 0x80, 0x80, 0x80, 2]);
                     for _ in 0..chunks {
                         if tls
@@ -528,8 +519,6 @@ fn wire_text(field: &str, output: &mut Vec<u8>) {
 fn archive_memory_limits() {
     use sha2::{Digest, Sha256};
 
-    /// `C` v7 (packages.md section 1) up to the one file's bytes: minimum 0.6.0, version 1.0.0, each child
-    /// bound exactly (tag 1) under its short name, one file `source.hirsel` of module `source`.
     fn prefix(name: &str, bindings: &[(String, [u8; 32], Vec<u8>)], len: usize) -> Vec<u8> {
         let mut bytes = vec![7, 0, 6, 0];
         wire_text(&format!("fixture.test/{name}"), &mut bytes);
@@ -713,9 +702,6 @@ fn store_source_and_post_commit_failure() {
     PackageLaw::pass(law.run(&["lock", "app", "--locked"]));
 }
 
-/// L29 (S9): a toolchain name and a member directory, fetched from nowhere, each write the
-/// binding the next `--frozen` build accepts. The app uses both, so the build cannot pass on
-/// a missing or wrong binding; the path is spelled from the declaring manifest, not the cwd.
 fn forms_that_fetch_nothing() {
     let law = PackageLaw::new();
     law.write(
@@ -787,7 +773,6 @@ fn forms_that_fetch_nothing() {
     PackageLaw::pass(law.run(&["build", "work/apps/ui", "--frozen"]));
 }
 
-/// Model the bytes and directory entry that survive a cut after `lock` returns.
 #[cfg(hirsel_fault_laws)]
 #[test]
 fn s6_lock_survives_a_power_cut_after_it_returns() {
@@ -893,7 +878,6 @@ fn s6_add_protocol() {
 
 const WFLOOR_ROOT: &str = "sha256:18a9044f857595126449eaf8fe17030c8dd09dbc3200a26e2f072bba0cbbdd04";
 
-/// The hand-encoded floor head from L1b in VERIFICATION.md.
 fn wfloor() -> Vec<u8> {
     "07 00 06 00 11 666978747572652e746573742f77726170 01 00 00 00 09 6368617267652d7631
     80808008 80808020 8020 80808010
@@ -910,8 +894,6 @@ fn wfloor() -> Vec<u8> {
         .collect()
 }
 
-/// L1b's roots. The reference head binds `wrap` to `jx` by a floor at 1.0.0.
-/// `jz` puts `jy`'s files under version 1.0.0 to give one version two roots.
 #[test]
 fn package_l1b_floor_roots() {
     use hirsel_pkg::package_content::{Binding, Content, Root};

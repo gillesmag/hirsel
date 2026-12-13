@@ -196,8 +196,6 @@ fn public_children(item: Item<'_>) -> Vec<NodeId> {
         .collect()
 }
 
-// Compare syntax roles so field separators and layout are immaterial. Leaf
-// tokens retain the full spelling of qualified paths and attribute arguments.
 fn same_node(left: Item<'_>, a: NodeId, right: Item<'_>, b: NodeId) -> bool {
     let (x, y) = (left.tree.node(a), right.tree.node(b));
     let (xs, ys) = (left.tree.children(a), right.tree.children(b));

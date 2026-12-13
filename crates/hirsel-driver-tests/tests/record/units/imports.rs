@@ -46,11 +46,6 @@ pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
 }
 "#;
 
-/// TLS-8: join fixes the order in both live runs. The helper consumes the
-/// shared bytes, and the root retains its holder on Spent even in root-only
-/// replay. The helper's registry refusal consumes its distinct holder and
-/// refunds admission. The next schedule is virtual, so its snapshot at the
-/// helper's end identifies it by its charge ordinal.
 #[test]
 #[ignore = "explicit native integration target"]
 fn tls8_import_verdict_and_custody_replay() {

@@ -1,7 +1,3 @@
-/// NET-18: a `public` grant row survives record and replay. The recorded
-/// run's private connect is refused by the preflight with no issue, so a
-/// replay that read the row back as `Any` would issue a connect the tape
-/// does not hold and diverge.
 #[test]
 fn cli_replays_public_reach() {
     const PROGRAM: &str = r#"pub fn main(n: Net) -> Result[(), Exit] waits {

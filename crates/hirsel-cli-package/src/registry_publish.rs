@@ -1,5 +1,3 @@
-//! Submit releases to the registry's authenticated release log.
-
 use contract::{Outcome, Refusal, Result};
 use hirsel_cli_args::{PublishOption, Request};
 use hirsel_envelope::RefusalCode;

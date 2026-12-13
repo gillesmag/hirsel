@@ -93,9 +93,6 @@ fn indirect_instances_follow_the_values_function_references() {
     );
 }
 
-/// Separate definition units must preserve generic calls and function values.
-/// The oracle is 20 + 21 + 1. Two definitions claiming the same code variant
-/// while returning different values are a link conflict.
 #[test]
 fn joined_units_preserve_calls_and_refuse_conflicting_variants() {
     use hirsel_core_ir::{Identity, Inst};

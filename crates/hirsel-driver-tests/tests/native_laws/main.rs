@@ -1,5 +1,3 @@
-//! End-to-end native compiler laws. Preserve the `native::tests` selectors
-//! used by the native execution lanes when moving them off the driver unit harness.
 hirsel_guard::install!();
 
 use hirsel_core_driver::testing::*;

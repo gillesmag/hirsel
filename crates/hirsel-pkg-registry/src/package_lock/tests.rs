@@ -207,55 +207,41 @@ fn legacy_toml_lockfiles_are_detected_and_refused_with_guidance() {
 fn invalid_lock_invariants_are_refused() {
     let valid_root = root(0xaa).to_string();
     let bad_cases = [
-        // Toolchain with scoped name
         r#"pkg_v1.Lock(packages: [("fixture.test/std@1", LockRow(kind: Toolchain, edges: []))])"#
             .to_owned(),
-        // Published with local name
         format!(
             r#"pkg_v1.Lock(packages: [("local/app@1", LockRow(kind: Published(version: "1.0.0", root: "{valid_root}", source: Store), edges: []))])"#
         ),
-        // Published with empty tested: Some([])
         format!(
             r#"pkg_v1.Lock(packages: [("fixture.test/a@1", LockRow(kind: Published(version: "1.0.0", root: "{valid_root}", source: Store, tested: Some([])), edges: []))])"#
         ),
-        // Major version mismatch
         format!(
             r#"pkg_v1.Lock(packages: [("fixture.test/a@1", LockRow(kind: Published(version: "2.0.0", root: "{valid_root}", source: Store), edges: []))])"#
         ),
-        // Duplicate edges
         r#"pkg_v1.Lock(packages: [("std@1", LockRow(kind: Toolchain, edges: ["store@1", "store@1"]))])"#
             .to_owned(),
-        // Distinct spellings that normalize to the same identity
         r#"pkg_v1.Lock(packages: [("std@1", LockRow(kind: Toolchain, edges: [])), ("std@01", LockRow(kind: Toolchain, edges: []))])"#
             .to_owned(),
-        // Duplicate tested override edge
         format!(
             r#"pkg_v1.Lock(packages: [("fixture.test/a@1", LockRow(kind: Published(version: "1.0.0", root: "{valid_root}", source: Store, tested: Some([TestedOverride(edge: "fixture.test/b@1", root: "{valid_root}"), TestedOverride(edge: "fixture.test/b@1", root: "{valid_root}")])), edges: []))])"#
         ),
-        // Invalid Via id
         format!(
             r#"pkg_v1.Lock(packages: [("fixture.test/a@1", LockRow(kind: Published(version: "1.0.0", root: "{valid_root}", source: Via("not-an-id")), edges: []))])"#
         ),
-        // Non-https URL
         format!(
             r#"pkg_v1.Lock(packages: [("fixture.test/a@1", LockRow(kind: Published(version: "1.0.0", root: "{valid_root}", source: Url("http://example.test/a.hpkg")), edges: []))])"#
         ),
-        // Unnormalized Archive path
         format!(
             r#"pkg_v1.Lock(packages: [("fixture.test/a@1", LockRow(kind: Published(version: "1.0.0", root: "{valid_root}", source: Archive("../escape.hpkg")), edges: []))])"#
         ),
-        // Unnormalized Member dir
         r#"pkg_v1.Lock(packages: [("local/app@1", LockRow(kind: Member(version: "1.0.0", dir: "./app"), edges: []))])"#
             .to_owned(),
-        // Invalid Git rev
         format!(
             r#"pkg_v1.Lock(packages: [("fixture.test/a@1", LockRow(kind: Published(version: "1.0.0", root: "{valid_root}", source: Git(url: "https://github.com/hirsel-lang/a", rev: "short")), edges: []))])"#
         ),
-        // Invalid Registry origin
         format!(
             r#"pkg_v1.Lock(packages: [("fixture.test/a@1", LockRow(kind: Published(version: "1.0.0", root: "{valid_root}", source: Registry("not-an-origin")), edges: []))])"#
         ),
-        // Unknown field in .hcfg
         r#"pkg_v1.Lock(packages: [], extra: 1)"#.to_owned(),
     ];
     for doc in bad_cases {

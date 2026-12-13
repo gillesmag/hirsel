@@ -1,5 +1,3 @@
-//! Host checks and loopback peers used by the native fixture tests.
-
 #[cfg(test)]
 hirsel_guard::install!();
 

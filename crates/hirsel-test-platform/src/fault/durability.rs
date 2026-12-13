@@ -48,8 +48,6 @@ impl Armed {
 }
 
 impl Controller {
-    /// Read the handshake and barrier receipts for this one lock publication.
-    /// The caller checks the exact sequence against the completed workload.
     pub fn package_barriers(&self) -> io::Result<Vec<Barrier>> {
         if self.plan.point != Point::PackageLock {
             return Err(invalid());

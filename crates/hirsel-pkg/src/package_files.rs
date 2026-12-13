@@ -68,8 +68,6 @@ pub struct Captured {
 pub struct Walked {
     file: File,
     metadata: Metadata,
-    /// The directory the walk opened the file in, and its name there; none for
-    /// the walk's root.
     parent: Option<(File, CString)>,
     pub path: PathBuf,
 }
@@ -136,7 +134,6 @@ pub fn walk(root: &File, path: &Path) -> Result<Walked, WalkError> {
 }
 
 pub(crate) fn walk_with_links(root: &File, path: &Path, follow: bool) -> Result<Walked, WalkError> {
-    /// Section 1's bound: at most 40 links are followed on one path.
     const LINKS: usize = 40;
 
     enum Step {

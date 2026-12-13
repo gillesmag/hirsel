@@ -1,4 +1,3 @@
-//! Offline deploy plans: resolve each member locally and render the plan without a host.
 use super::*;
 
 fn registration_json(g: &Registration, spread: Option<&[String]>) -> Value {
@@ -213,7 +212,6 @@ pub(super) fn offline_plan(
             .stack_name
             .or(first_root)
             .ok_or_else(|| Failure::input("manifest", "missing stack root"))?;
-        // Every root resolved: the StackSave a live deploy sends must fit one frame.
         if let Some(stack_roots) = stack_roots {
             super::super::stack::fits_frame(&crate::operator::StackPlan {
                 name: stack_name.clone(),

@@ -1,8 +1,3 @@
-//! The process's one pool for blocking host calls: libc's resolver, credential
-//! fetches and Apple trust evaluation. It starts at most `WORKERS` threads, on
-//! demand, and holds at most `QUEUE` waiting jobs. Work past both is refused
-//! with `EAGAIN` and never starts a thread, so a flood of requests costs the
-//! host a fixed number of threads.
 use std::{
     collections::VecDeque,
     io,
@@ -21,7 +16,6 @@ pub struct Pool {
 
 struct State {
     jobs: VecDeque<Job>,
-    /// Workers waiting for a job.
     idle: usize,
     started: usize,
 }
@@ -35,8 +29,6 @@ static HOST: Pool = Pool {
     ready: Condvar::new(),
 };
 
-/// Run `job` on the host pool, or refuse it with `EAGAIN` when every worker is
-/// busy and the queue is full.
 pub fn submit(job: impl FnOnce() + Send + 'static) -> io::Result<()> {
     HOST.submit(Box::new(job))
 }

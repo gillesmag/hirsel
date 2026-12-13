@@ -41,7 +41,6 @@ fn capability_entry(backend: Backend, kind: &str, expected_kind: u8) {
             ),
         );
     }
-    // Numbers come from hirsel_core_rt_host.h, independently of grant_kind.
     match expected_kind {
         10 => {}
         0 => options.directories.push(dir.path().display().to_string()),
@@ -100,7 +99,7 @@ fn product_entry(backend: Backend, optimize: bool) {
         .check(request.clone(), &mut Meter::new(false))
         .unwrap();
     let mut first = options.clone();
-    first.cas = dir.path().join("first-cas"); // so the image build below lowers its std
+    first.cas = dir.path().join("first-cas");
     let native = checked.build(&entry, &first).unwrap();
     run_clean(&native.executable, 7);
     request.store = dir.path().join("image-request");
@@ -134,12 +133,7 @@ fn product_entry(backend: Backend, optimize: bool) {
     let native = installed.build(&entry, &options).unwrap();
     run_clean(&native.executable, 7);
     assert_eq!(installed.rechecked.len(), 1);
-    // Development and release both demand only `answer` and `identity`.
-    // Without a prebuilt side, release selects std roots from reached units.
     assert_eq!(installed.image.as_ref().unwrap().decoded_bodies(), 2);
-    // A second application's build: every object and part of
-    // the same program is already in the user's content store, so it
-    // compiles and generates none and links no library object.
     let mut other_options = native_options(backend, dir.path());
     other_options.codegen = hirsel_core_ids::CodegenProfile::native_default(optimize);
     if optimize {
@@ -156,10 +150,7 @@ fn product_entry(backend: Backend, optimize: bool) {
         assert_eq!(core.len(), 2);
         assert!(objects.iter().all(|o| !o.compiled));
     }
-    // Bug: a library product published with a refused body built every program that
-    // did not reach it. `main` never calls `unused_bad`, and the build is refused.
     let mut request = source_request("pub fn main()->Result[(),Exit] { Ok(()) }", dir.path());
-    // source_request refreshes its small core fixture; restore the same package.
     std::fs::OpenOptions::new().append(true).open(dir.path().join("core.hirsel")).unwrap().write_all(b"pub fn answer() -> u8 { 7u8 }\npub fn identity[T](take x: T) -> T { x }\npub fn unused_bad() -> u64 { true }\n").unwrap();
     request.store = dir.path().join("reached-negative");
     let refused = Driver::new(hirsel_compiler_id::IDENTITY)
@@ -249,13 +240,6 @@ fn exercise(backend: Backend) {
         .find(|o| o.instance.definition.0.name == "add")
         .unwrap();
     callee.put_stored(b"bad object").unwrap();
-    // The executable's key names the object by identity. A Cranelift
-    // build reads a stored object only to link it, so the executable's
-    // hit reads none and the next link checks each stored object it did
-    // not write: the damaged one is rebuilt, beside the edited caller. An
-    // LLVM development build reads every object it emits, so the damaged
-    // one is rebuilt at once, under the same identity, and the executable
-    // still hits.
     let (rebuilt, repaired_work) = match backend {
         Backend::Cranelift => (0, (2, 1)),
         Backend::Llvm => (1, (1, 0)),
@@ -329,21 +313,16 @@ fn exercise(backend: Backend) {
     );
     run_clean(&changed_grants.executable, 7);
     options.directories.swap(0, 1);
-    // Two Dir parameters require two explicit directories, in ordinal order.
     options.directories.pop();
     let refused = product.build(&entry, &options).unwrap();
     assert_not_started(
         &Command::new(refused.executable).output().unwrap(),
         "not started: grant `Dir` for parameter `other` is not in the run's configuration; pass --dir PATH\n",
     );
-    // The entries below take no parameters, and a grant without a
-    // matching parameter is refused, so they run with no grants.
     options.grant_mask = 0;
     options.env_patterns = None;
     options.net_rules.clear();
     options.directories.clear();
-    // A declared record crosses result and view-argument ABIs between units.
-    // Its u64 field has padding before it, so reading it at byte 1 is wrong.
     options.codegen =
         hirsel_core_ids::CodegenProfile::native_default(matches!(backend, Backend::Llvm));
     let record = "type Pair { a: u8, b: u64 }\nfn make() -> Pair { Pair(a: 7u8, b: 300u64) }\nfn read(p: Pair) -> u8 { if p.b == 300u64 { p.a } else { 1u8 } }\npub fn main() -> Result[(), Exit] { let p = make(); Error(Exit(status: read(p))) }\n";
@@ -360,7 +339,6 @@ fn exercise(backend: Backend) {
         .unwrap()
     );
     let built = product.build(&entry, &options).unwrap();
-    // A development build compiles one unit per reached instance.
     if !options.codegen.optimized() {
         assert_eq!(built.compiled, 3);
     }
@@ -372,14 +350,11 @@ fn exercise(backend: Backend) {
     let built = product.build(&entry, &options).unwrap();
     run_clean(&built.executable, 1);
     if options.codegen.optimized() {
-        // Release counts the definitions left out of line after optimization.
         assert!(
             built.compiled > 0,
             "the edited record needs new release code"
         );
 
-        // Another output takes the stored executable: where it is written
-        // is not in the link key.
         let output = std::mem::replace(
             &mut options.output,
             dir.path().join("another-record-program"),

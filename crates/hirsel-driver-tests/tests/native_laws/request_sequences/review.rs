@@ -1,4 +1,3 @@
-/// The programs of option-l-review-1034 and l-body-review-1036, two or more requests each.
 #[rustfmt::skip]
 fn review_sequences() -> Vec<Seq> {
     vec![
@@ -124,8 +123,6 @@ pub fn value(p:P)->u64{p.value}"###)), src("hook_a", "core_hook_a.hirsel", false
             core(vec![]),
             std_pkg(),
             pkg("app", &["core", "std"], vec![src("a", "a.hirsel", false, lit(r###"pub type A:codec {x:b.B}"###)), src("b", "b.hirsel", false, lit(r###"pub type B {x:u8}"###))])])]),
-        // A syntax refusal elsewhere in a's file skips its codec derive, so P has no
-        // maker; the fix restores it, and b's reader must see it (stale-codec-1910).
         seq("codec_maker_parse_refusal", vec![
         check(vec![
             core(vec![]),
@@ -137,9 +134,6 @@ fn broken(){let =}"###)), src("b", "b.hirsel", false, lit(r###"fn use(){let _c:s
             std_pkg(),
             pkg("app", &["core", "std"], vec![src("a", "a.hirsel", false, lit(r###"pub type P:codec{x:u64}
 fn broken(){}"###)), src("b", "b.hirsel", false, lit(r###"fn use(){let _c:std.codec.Codec[a.P]=std.codec.of()}"###))])])]),
-        // a.hirsel declares T at item 1, past the one item of a#2.hirsel, a's first file
-        // in source order: the declared record binds each site in its own file
-        // (stale-codec-1910).
         seq("declared_second_file", vec![
         check(vec![
             core(vec![]),
@@ -272,9 +266,6 @@ const K:R=R(x:1u64)"###)), src("b", "b.hirsel", false, lit(r###"pub type V = R(u
         check(vec![
             core(vec![]),
             pkg("app", &["core"], vec![src("a", "a.hirsel", false, lit(r###"pub fn f(x:u8=2u8)->u8{x}"###)), src("b", "b.hirsel", false, lit(r###"fn use()->u8{a.f()}"###))])])]),
-        // The anchor names a parameter, so swapping the bindings' names moves
-        // the result's anchor from the first argument to the second: the reader
-        // that writes its first argument under the view is refused, then not.
         seq("parameter_anchor_swapped", vec![
         check(vec![
             core(vec![]),
@@ -286,9 +277,6 @@ pub fn pick(x:P, y:P)->View[P] in x {view x}"###)), src("b", "b.hirsel", false, 
             pkg("app", &["core"], vec![src("a", "a.hirsel", false, lit(r###"pub type P{a:u64}
 pub fn touch(mut p:P){}
 pub fn pick(y:P, x:P)->View[P] in x {view x}"###)), src("b", "b.hirsel", false, lit(r###"fn use(mut q:a.P, r:a.P){let v=a.pick(q, r); a.touch(mut q); let _=v}"###))])])]),
-        // `bad` is the last item and gains the line break that ends it when an
-        // item follows: its record is reused and its refusal still renders at
-        // `false`, byte 23 of the file (line 2, column 14).
         seq("trailing_line_added", vec![
         check(vec![
             core(vec![]),

@@ -57,8 +57,6 @@ fn manifest<T: hirsel_config_schema::Config>(path: &Path) -> T {
         .unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 }
 
-/// A toolchain package's binding as the generated table spells it: the bound package's name
-/// and major, and the root of a pinned published package.
 type Binding = (String, u32, Option<[u8; 32]>);
 
 fn pin(path: &Path, alias: &str, root: &str) -> [u8; 32] {
@@ -80,8 +78,6 @@ fn pin(path: &Path, alias: &str, root: &str) -> [u8; 32] {
     pinned
 }
 
-/// A toolchain or helper package binds std, a sibling toolchain package by its own name, or
-/// a published package at a pinned root that `core/vendor` holds.
 fn installed_row(path: &Path, installed: &[String]) -> (String, u32, Vec<Binding>) {
     let package: pkg_v1::Package = manifest(path);
     let major: u32 = package
@@ -126,9 +122,6 @@ fn installed_row(path: &Path, installed: &[String]) -> (String, u32, Vec<Binding
     (package.name, major, bindings)
 }
 
-/// Every root the toolchain's packages pin, one per published identity, each held in
-/// `core/vendor`; the vendored store's entries are embedded as `PINNED` and its commit records,
-/// by the digest of their git source's spelling, as `PINNED_RECORDS`.
 fn pinned(core: &Path, rows: &[(String, Vec<Binding>)], out: &Path, generated: &mut String) {
     let mut roots = std::collections::BTreeMap::new();
     for (package, bindings) in rows {

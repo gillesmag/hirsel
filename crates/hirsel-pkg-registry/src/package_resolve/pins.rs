@@ -1,6 +1,3 @@
-//! The published edges toolchain pins add to a closure, and the source a lock row names for
-//! a root (packages sections 5 and 8).
-
 use super::{Declarations, Graph, Members, path_text};
 use crate::package_content::{Id, Root};
 use crate::package_sources::Libraries;
@@ -11,7 +8,6 @@ pub(crate) fn exact_pin(path: &[Id], root: Root) -> String {
     format!("{} pins {root} exactly", path_text(path))
 }
 
-/// The installed toolchain packages other than std that the members and published libraries bind.
 pub(super) fn toolchain_bound(graph: &Graph<'_>, libraries: &Libraries) -> BTreeSet<Id> {
     let bound = graph
         .members
@@ -32,8 +28,6 @@ pub(super) fn toolchain_bound(graph: &Graph<'_>, libraries: &Libraries) -> BTree
     crate::package_content::toolchain_closure(bound, |id| graph.toolchain_member(id))
 }
 
-/// Every published edge of the closure: the members', the published libraries' and the
-/// pins of the toolchain packages they bind.
 pub(super) fn incoming(
     members: &Members,
     libraries: &Libraries,
@@ -59,9 +53,6 @@ pub(super) fn incoming(
     direct.chain(transitive).chain(pinned).collect()
 }
 
-/// The refusal for an identity bound both to the toolchain and to a member or published
-/// root, naming each binding: what binds it to the toolchain and the member or root it is
-/// otherwise bound to, with its version.
 pub(super) fn toolchain_clash(
     graph: &Graph<'_>,
     libraries: &Libraries,
@@ -123,8 +114,6 @@ pub(super) fn toolchain_clash(
     )
 }
 
-/// The least package that binds `root`: a published library, or a toolchain package of
-/// `toolchain` that pins it.
 pub(crate) fn via<'a>(
     libraries: &'a Libraries,
     toolchain: &'a BTreeSet<Id>,
@@ -162,9 +151,6 @@ pub(super) fn source(
     }
 }
 
-/// Populate the package store for published dependencies declared on the
-/// workspace root even when no member currently inherits them (e.g. `hirsel
-/// fetch . --locked` at a virtual workspace root). Does not touch `hirsel.lock`.
 pub(super) fn fetch_workspace_dependencies(
     resolution: &super::Resolution,
     offline: bool,
@@ -184,7 +170,6 @@ pub(super) fn fetch_workspace_dependencies(
         {
             continue;
         }
-        // A git source is held only with its commit record (GIT-12).
         let supplied = resolution.store.cache.supplies(source.as_ref(), *root)?;
         if crate::package_content::is_vendored(*root) && supplied {
             continue;

@@ -1,5 +1,3 @@
-/// Checked mode sweeps the ownership and body fixtures. The ordinary walkers
-/// cover the full front-end corpus.
 fn front_run_paths() -> Vec<std::path::PathBuf> {
     fn files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
         for entry in std::fs::read_dir(dir).unwrap() {

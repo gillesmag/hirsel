@@ -1,16 +1,9 @@
-//! Fail-closed `--sim` boundaries (`SimForeign`, `SimHostGrant`) and automatic
-//! `WorldSim*` provider binding (P1 §4.3).
 use super::SEED_ENV;
 use hirsel_core_driver::native::{EntryDecl, EntryProvider};
 use hirsel_core_driver::{CheckProduct, NativeOptions, NativeStop, Reachable};
 use hirsel_core_ids::launch::{GrantKind, SIM_DIR_SLOT, SIM_FS_SLOT};
 use hirsel_pkg::grant::{SimClock, SimFs, SimNet, SimRandom, SimTelemetry};
 
-/// PROG-4: of its run's grants a test is granted only those its parameters
-/// take, so a test without parameters is granted nothing and a grant one
-/// test needs never reaches another test's launch. A `Places` parameter is
-/// granted a class of the run's own `places` harness (launch.md "Launcher
-/// services"); no configuration grants one.
 pub(crate) fn grant_parameters(decl: &EntryDecl, options: &mut NativeOptions) {
     let kind = hirsel_pkg::grant::kind_of_type;
     let named = |name: &str| hirsel_pkg::grant::kind(name).unwrap();
@@ -40,7 +33,7 @@ pub(crate) fn grant_parameters(decl: &EntryDecl, options: &mut NativeOptions) {
     if taken & (1 << named("Env")) == 0 {
         options.env_patterns = None;
     }
-    let mut bound = 0; // a Sim provider binds, and is granted, only for a kind the test takes
+    let mut bound = 0;
     let mut bind = |kind: &str| {
         let bit = taken & (1 << named(kind));
         bound |= bit;
@@ -72,15 +65,11 @@ pub(crate) fn grant_parameters(decl: &EntryDecl, options: &mut NativeOptions) {
     rebind_entry_providers(decl, options);
 }
 
-/// Outcome of checking `SimHostGrant` boundaries on a `--sim` test entry.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) struct SimBoundaryCheck {
-    /// True when `--allow-host-grants` admitted raw host grants on this test.
     pub host_nondeterministic: bool,
 }
 
-/// Bind `WorldSim*` defaults and enforce fail-closed `SimHostGrant` boundaries
-/// for a test under `--sim` world mode (`options.sim_providers.sim_world`).
 pub(super) fn apply_sim_world_grants(
     decl: &EntryDecl,
     options: &mut NativeOptions,
@@ -96,8 +85,6 @@ pub(super) fn apply_sim_world_grants(
     let kind_of = hirsel_pkg::grant::kind_of_type;
     let mut host_grants: Vec<String> = Vec::new();
 
-    // Auto-bind deterministic WorldSim* providers for parameters that have no
-    // conflicting raw host grant; flag any explicit raw host grant.
     let mut dir_index = 0usize;
     let mut promote_sim_fs = false;
     let mut bind_sim_net = false;
@@ -210,8 +197,6 @@ pub(super) fn apply_sim_world_grants(
             .retain(|slot| slot != SIM_DIR_SLOT && slot != SIM_FS_SLOT);
     }
 
-    // Recompute per-slot EntryProvider bindings so SimNet / SimFs / auto-bound
-    // SimClock / SimRandom / SimTelemetry fill their slots cleanly.
     rebind_entry_providers(decl, options);
 
     Ok(SimBoundaryCheck {
@@ -219,7 +204,6 @@ pub(super) fn apply_sim_world_grants(
     })
 }
 
-/// Refresh `options.entry_providers` from `options.sim_providers` and `options.directories`.
 pub(super) fn rebind_entry_providers(decl: &EntryDecl, options: &mut NativeOptions) {
     let kind_of = hirsel_pkg::grant::kind_of_type;
     let sim = options.sim_providers;
@@ -265,9 +249,6 @@ pub(super) fn rebind_entry_providers(decl: &EntryDecl, options: &mut NativeOptio
         .collect();
 }
 
-/// Fail-closed PROG-10 native foreign boundary check (`SimForeign`, P1 §4.3).
-/// Contained Wasm foreign modules are deterministic and admitted; any reachable
-/// native foreign function or non-contained `Foreign[I]` parameter is refused.
 pub(super) fn check_sim_foreign(
     product: &CheckProduct,
     decl: &EntryDecl,

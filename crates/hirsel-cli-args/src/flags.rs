@@ -1,4 +1,3 @@
-//! Flag spelling and help shared by the schemas that accept each flag.
 use super::{Flag, Switch, Value};
 
 flags! {

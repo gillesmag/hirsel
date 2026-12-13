@@ -83,9 +83,6 @@ struct Case {
 
 pub(super) use fp_controls::verify as verify_fp_controls;
 
-/// The x86-64 baseline (PROG-6 targets): an image links against the glibc floor
-/// sysroot and runs as a v2 CPU on that sysroot's loader and libraries, so the
-/// test machine's C runtime never decides which instructions run at startup.
 pub(super) mod x86_64_floor {
     use std::path::{Path, PathBuf};
     use std::process::Command;

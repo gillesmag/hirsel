@@ -82,7 +82,6 @@ fn composite_map_hash(seed: u64) -> u64 {
     let (module, names) =
         hirsel_core_program_tests::SourceProgram::lower_with_core(source, None, &root);
 
-    // Verify LLVM IR uses inline WorkSteps fast path and inline MapHash Start/AddWord/Finish.
     let ir_facts =
         emit_ir_for_test_with_facts(&module, Target::X86_64Linux, false, false, true).unwrap();
     verify_ir(&ir_facts);
@@ -106,8 +105,6 @@ fn composite_map_hash(seed: u64) -> u64 {
         );
     }
 
-    // Discover exact step thresholds from the reference evaluator, then test every
-    // boundary (0, 1, total - 1, total, total + 1) across every engine and opt level.
     let find_threshold = |function: FuncId, extra: &[u64], ceiling: u64, ok_floor: u64| -> u64 {
         let mut lo = 0u64;
         let mut hi = ceiling;
@@ -194,14 +191,11 @@ fn composite_map_hash(seed: u64) -> u64 {
     .map(|name| names[name])
     .collect();
 
-    // 1. Cranelift reference native build.
     let cranelift = module.cranelift_object("x86_64-unknown-linux-gnu", false, false, false);
-    // 2. LLVM O0, O3, and full release.
     let llvm_o0 = hirsel_llvm_lazy::compile_ir(&ir_facts, false).unwrap();
     let llvm_o3 = hirsel_llvm_lazy::compile_ir(&ir_facts, true).unwrap();
     let llvm_release = module.llvm_program(Target::X86_64Linux, false, false, &exports);
 
-    // 3. LLVM partitioned release (bound = 1 forces cross-partition cuts and imports).
     let target = Target::X86_64Linux;
     let facts = hirsel_core_ir::roles::Facts::new(&module);
     let export_names: Vec<String> = exports.iter().map(|&f| symbol(&module, f)).collect();

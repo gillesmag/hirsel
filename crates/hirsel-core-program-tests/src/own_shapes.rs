@@ -1,39 +1,8 @@
-//! A4 ownership shape generator (Csmith + Miri pattern).
-//!
-//! Bug class: lane 4407. An owned value built by a `match`, `if` or block
-//! straight into one part of a value (a record field, a tuple component, a
-//! call argument or a bare `list.push` element) inside a loop or straight-line
-//! code, with a failure edge on some round. The verifier and the evaluators ran
-//! on every PR, but no case had that shape, so `wf::own` refusing it (and native
-//! residue planning panicking) escaped.
-//!
-//! A seed names one source program of [`CASES`] generated functions over a
-//! logging `resource type Mark` whose `id` the evaluator's drop trace records.
-//! Every program goes through `run_source_case`, the front corpus runner: the
-//! front end must accept it, the emitted module must pass `wf::module` (a
-//! refusal of a front-accepted body is a failure), and every run must agree
-//! between the tree walker and the flat engine, with shared slots and after
-//! residue specialisation.
-//!
-//! The oracle is hand-derived from FAIL-4, FAIL-8 and LANG-6 in
-//! [`Case::expect`], never from a stored run: parts are evaluated in written
-//! order; a construction that fails drops its completed temporaries in reverse
-//! evaluation order; a cleaned value drops its parts in reverse declaration
-//! order; a `List` drops its elements from index 0 up; scopes are cleaned
-//! innermost first, each in reverse declaration order; a failure inside an
-//! initializer's arm drops the arm's own locals first. So each Mark is logged
-//! exactly once.
-//!
-//! Seeds below 18 are the 18 hand laws of `core/core/tests/own_initializer_join.hirsel`
-//! (which stay as they are), led in that file's order; random shapes follow.
-
 use crate::cases::run_source_case;
 use crate::differential::Rng;
 use std::{fmt::Write, path::PathBuf};
 
-/// The seeds every PR smoke run executes.
 pub(crate) const SMOKE_SEEDS: std::ops::Range<u64> = 0..24;
-/// Generated functions per program; they share one check and lowering.
 const CASES: usize = 4;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord)]
@@ -45,13 +14,9 @@ enum Init {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord)]
 enum Place {
-    /// A named field of a record literal.
     Field,
-    /// A tuple component.
     Tuple,
-    /// A positional argument of a call that builds the record.
     Argument,
-    /// The bare element `list.push` takes.
     Element,
 }
 
@@ -63,31 +28,20 @@ enum Control {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord)]
 enum Sink {
-    /// `list.push(mut rows, value)`.
     Push,
-    /// `let v = value`.
     Let,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord)]
 enum Site {
-    /// A `settle` part of the value, after or between the owned parts.
     Part,
-    /// `let s = settle(r, last)` after the statement.
     After,
-    /// `let s = settle(r, last)` inside an initializer's arm, after the arm's
-    /// Mark is made.
     Arm,
 }
 
 #[derive(Clone, Copy, Debug)]
 enum Part {
-    /// `mark(r, k)`: a Mark.
     Mark,
-    /// An `Option[Mark]`, or a `Mark` when `bare`, from an initializer. A
-    /// `match` or `if` takes arm 0 on rounds where `r % m == p`, and `some[a]`
-    /// says arm `a` makes a Mark (both do when `bare`); a block always makes
-    /// one. When `fails`, each arm holds the [`Site::Arm`] failure edge.
     Init {
         kind: Init,
         m: u64,
@@ -96,24 +50,18 @@ enum Part {
         bare: bool,
         fails: bool,
     },
-    /// `settle(r, last)`: a u64 that fails `Unwrap` on round `last`.
     Settle,
 }
 
 struct Case {
-    /// Parts in declaration order, which is also their written and so
-    /// evaluation order: a record literal names its fields in declaration
-    /// order (LANG-9).
     parts: Vec<Part>,
     into: Place,
     sink: Sink,
     control: Control,
     rounds: u64,
-    /// Where the failure edge is and the round it fires on.
     fail: Option<(Site, u64)>,
 }
 
-/// The coverage key the smoke report counts.
 type Key = (Init, bool, Place, Control, Sink, Option<Site>);
 
 impl Case {
@@ -132,8 +80,6 @@ impl Case {
             })
             .collect()
     }
-    /// The 4407 shape: an inline `match` or `if` record field initializer
-    /// inside `list.push`, in a loop, with a failure edge.
     fn is_4407(&self) -> bool {
         self.into == Place::Field
             && self.sink == Sink::Push
@@ -150,22 +96,16 @@ impl Case {
             })
     }
 
-    /// The Mark id part `j` arm `a` makes on round `r`.
     fn id(r: u64, j: usize, a: usize) -> u64 {
         (r + 1) * 100 + j as u64 * 10 + a as u64
     }
 
-    /// The run's result (None: it fails `Unwrap`) and drop trace, from
-    /// FAIL-4, FAIL-8 and LANG-6.
     fn expect(&self) -> (Option<u64>, Vec<u64>) {
         type Value = Vec<Option<u64>>;
         let mut trace = vec![];
-        // A value drops its parts in reverse declaration order.
         let clean = |v: &Value, trace: &mut Vec<u64>| {
             trace.extend(v.iter().rev().flatten());
         };
-        // Function exit: straight-line `let`s (declared after `rows`) in reverse
-        // declaration order, then `rows`, its elements from index 0 up.
         let exit = |rows: &[Value], lets: &[Value], trace: &mut Vec<u64>| {
             for v in lets.iter().rev() {
                 clean(v, trace);
@@ -182,8 +122,6 @@ impl Case {
             for j in 0..self.parts.len() {
                 let made = match self.parts[j] {
                     Part::Settle if failing(Site::Part) => {
-                        // A failed construction drops its completed temporaries
-                        // in reverse evaluation order.
                         trace.extend(temps.iter().rev().flatten());
                         exit(&rows, &lets, &mut trace);
                         return (None, trace);
@@ -201,8 +139,6 @@ impl Case {
                         let a = usize::from(kind != Init::Block && r % m != p);
                         let made = (kind == Init::Block || some[a]).then(|| Self::id(r, j, a));
                         if fails && failing(Site::Arm) {
-                            // The arm's own `h` first (innermost scope), then the
-                            // construction's completed temporaries.
                             trace.extend(made);
                             trace.extend(temps.iter().rev().flatten());
                             exit(&rows, &lets, &mut trace);
@@ -227,7 +163,6 @@ impl Case {
                 exit(&rows, &lets, &mut trace);
                 return (None, trace);
             }
-            // The loop body's scope ends each round.
             if let Some(v) = &scoped {
                 clean(v, &mut trace);
             }
@@ -261,8 +196,6 @@ impl Case {
         };
         let wrap = |x: String| if bare { x } else { format!("Some({x})") };
         let settle = format!("\n            let s = settle({r}, last)");
-        // Arm `a`'s value: a Mark made straight into it, or through `h` and
-        // past the failure edge.
         let arm = |a: usize| match (bare || some[a] || kind == Init::Block, fails) {
             (true, false) if kind != Init::Block => wrap(format!("mark({r}, {}u64)", j * 10 + a)),
             (true, _) => format!(
@@ -322,7 +255,6 @@ impl Case {
         }
     }
 
-    /// The declarations and function `case{n}`, with its expectation.
     fn write(&self, n: usize, out: &mut String) {
         if matches!(self.into, Place::Field | Place::Argument) {
             let fields = self
@@ -404,8 +336,6 @@ impl Case {
         }
     }
 
-    /// Hand law `k` of `own_initializer_join.hirsel`, in its file order:
-    /// `{match,if,block}_{field,tuple,argument}_{in_loop,once}`.
     fn hand_law(k: u64) -> Self {
         let kind = [Init::Match, Init::If, Init::Block][(k / 6) as usize];
         let into = [Place::Field, Place::Tuple, Place::Argument][(k / 2 % 3) as usize];
@@ -555,7 +485,6 @@ fn generate(seed: u64) -> Program {
         } else {
             Case::random(&mut rng)
         };
-        // A run that drops no Mark checks no order.
         if !case.expect().1.is_empty() {
             cases.push(case);
         }
@@ -608,10 +537,6 @@ fn check(seeds: std::ops::Range<u64>) {
     assert!(report.is_empty(), "\n{}", report.join("\n"));
 }
 
-/// The PR smoke runs the fixed seeds, led by the 18 hand laws. The sentinel
-/// campaign is this same test with `HIRSEL_OWN_SHAPE_SEEDS` set: that many
-/// seeds, starting at `HIRSEL_OWN_SHAPE_FIRST` (default: just after the smoke
-/// set).
 #[test]
 fn own_shapes_smoke() {
     let read = |name: &str| std::env::var(name).ok().map(|v| v.parse::<u64>().unwrap());

@@ -1,4 +1,3 @@
-//! Installation evidence included in package supplier refusals.
 use hirsel_core_driver::installation::{self, Installed};
 use hirsel_distribution::{Identity, Install, STANDALONE_INSTALLER};
 use std::{io, path::Path};

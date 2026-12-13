@@ -334,8 +334,6 @@ fn g6_cli_named_add_update_audit() {
     fs::rename(dir.join("verified"), cache).unwrap();
 
     let fix = catalog.publish(NAME, "0.3.1", LIB, NOW - 7200, BTreeMap::new());
-    // A valid locator and a matching bundle cannot authorize a frame under a
-    // signed fork or an expired head, even when their HTTP reads race.
     server.take();
     server.serve(
         HOST,
@@ -406,7 +404,6 @@ fn g6_cli_named_add_update_audit() {
     run(&["update", "j@0.4.0"], 2);
     assert_eq!(snapshot(dir), pinned);
 
-    // The second member binding constrains json to the exact old root.
     let edges = [(
         "json".into(),
         (
@@ -479,7 +476,6 @@ fn g6_cli_named_add_update_audit() {
         }
     }
 
-    // A valid replacement removes an export called by the consumer.
     catalog.publish(
         NAME,
         "0.3.3",
@@ -534,8 +530,6 @@ fn g6_cli_named_add_update_audit() {
 
     run(&["update", "next"], 0);
 
-    // Only a transitive floor names this identity. The requested release has
-    // never been a manifest row or the tested root of an edge.
     let child_name = "fixture.test/child";
     let tested = catalog.publish(child_name, "0.3.1", LIB, NOW - WAIT, BTreeMap::new());
     let selected = catalog.publish(child_name, "0.3.2", LIB, NOW - 3600, BTreeMap::new());
@@ -769,9 +763,6 @@ fn decimal_hints_skip_skew_and_unrelated_advisory_lag() {
     assert!(audit.contains("OSV-LAG"), "{audit}");
 }
 
-/// Bug: a young-only refusal named no way forward, though an exact version bypasses the age wait
-/// (registry.md section 5). The refusal must name the newest eligible release, and that command
-/// must succeed.
 #[test]
 fn young_only_add_names_the_exact_add_that_works() {
     let server = Server::start();
@@ -800,9 +791,6 @@ fn young_only_add_names_the_exact_add_that_works() {
     assert!(manifest.contains(&newest.to_string()), "{manifest}");
 }
 
-/// Bug: `add` verified every registry row of the workspace, so a row in an unrelated member
-/// whose root is local and absent from the registry failed the add with "no version hints".
-/// Rows the add does not change must not touch the registry.
 #[test]
 fn add_leaves_unrelated_member_rows_unverified() {
     let server = Server::start();
@@ -851,13 +839,6 @@ fn add_leaves_unrelated_member_rows_unverified() {
     assert!(manifest.contains(&added.to_string()), "{manifest}");
 }
 
-/// The `--allow` law: a non-empty reach is never written without `--allow` covering it,
-/// whoever the caller is. Bug caught: `add` binding a package that reaches Net and Env
-/// with a ceiling the caller never named (the old carry-over or a silent `[]` that a
-/// later edit widens), or prompting/holding instead of refusing with the exact list.
-/// Oracle: the fixture's reach is hand-derived from its source, where `ping` spends
-/// its `Net` through `host.connect` and its `Env` through `env.len`, so the card's reach
-/// is exactly {Net, Env} (GRANT_NAMES order) and the pure package's is empty.
 #[test]
 fn add_writes_a_reach_only_under_a_covering_allow() {
     use hirsel_pkg::package_manifest::{Dependency, Manifest};
@@ -895,7 +876,6 @@ fn add_writes_a_reach_only_under_a_covering_allow() {
             .map(|kind| 1u32 << hirsel_pkg::grant::kind(kind).unwrap())
             .fold(0, |all, bit| all | bit)
     };
-    // The agent contract: stdin closed, no terminal prompt, one JSON object on stdout.
     let add = |args: &[&str], expected: i32| -> Value {
         let mut command: Vec<String> = args.iter().map(ToString::to_string).collect();
         command.extend([
@@ -939,7 +919,6 @@ fn add_writes_a_reach_only_under_a_covering_allow() {
             detail.ends_with(&format!("--allow {}", reach.join(","))),
             "{detail}"
         );
-        // D6: the rerun is the same command line with the named list in place of `--allow`.
         let store = dir.join("packages").display().to_string();
         assert_eq!(
             refused["next"],
@@ -961,15 +940,12 @@ fn add_writes_a_reach_only_under_a_covering_allow() {
     }
     add(&["add", "fixture.test/net@1.0.0", "--allow", "Env,Net"], 0);
     assert_eq!(ceiling("net"), Some(mask(&reach)));
-    // Re-adding the bound row names no list, so it may not keep the ceiling it has.
     let bound = snapshot(dir);
     add(&["add", "fixture.test/net@1.0.0"], 4);
     assert_eq!(snapshot(dir), bound);
-    // An empty reach binds with an empty ceiling and needs no flag.
     let pure = add(&["add", "fixture.test/pure@1.0.0"], 0);
     assert_eq!(pure["result"]["consent"]["card"]["reach"], json!([]));
     assert_eq!(ceiling("pure"), Some(0));
-    // 5399: the applied registry add's result is exactly the published payload, consent included.
     let described = hirsel_cli_args::describe(hirsel_cli_args::named("add").unwrap());
     let payload = &described["result"]["payload"];
     let mut published: Vec<&str> = ["fields", "optional_fields"]

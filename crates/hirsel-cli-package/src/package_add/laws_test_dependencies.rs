@@ -1,5 +1,3 @@
-/// A test file and production file share `main`, but only the test can name
-/// `probe`. The test lock must neither satisfy nor change the production lock.
 #[test]
 fn test_dependencies_are_scoped_to_test_files_and_the_test_lock() {
     let law = PackageLaw::new();

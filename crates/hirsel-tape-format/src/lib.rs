@@ -1,11 +1,3 @@
-//! The tape format, byte by byte (REPLAY-SPEC section 5): little-endian
-//! fixed-width integers, canonical LEB128 varints, checked blocks, the header
-//! (block 0's payload) and the frames of every later block.
-//!
-//! A tape file is outside input: every byte the reader hands on has passed its
-//! block's xxh3-64 check, which covers the tape id, the block's flags, magic,
-//! sequence number and length, so a block from another tape or another place
-//! fails. Discovery is sequential from offset 0 and never resynchronises.
 #[cfg(test)]
 hirsel_guard::install!();
 
@@ -63,32 +55,19 @@ use twox_hash::XxHash3_64;
 
 pub const FORMAT: u16 = 36;
 pub const MAGIC: [u8; 3] = *b"HTB";
-/// Reserved stream ID for the single-file content-addressed blob table.
 pub const BLOB_STREAM: u32 = u32::MAX;
-/// The tape's last block.
 pub const END: u8 = 2;
-/// Block flag: the recording was cut here (its writer could not keep up).
-/// The block has an empty payload and ends the recording; a reader stops
-/// with `Stop::Truncated`.
 pub const TRUNCATED: u8 = 4;
-/// Block flag: single-block header for a native-reaching opaque helper unit.
 pub const OPAQUE: u8 = 8;
-/// Block flag: single-block 40-byte tombstone for a pruned finished child unit.
 pub const PRUNED: u8 = 16;
-/// The most payload a reader buffers before delivering (section 5.2).
 pub const MAX_LEN: usize = 1 << 20;
-/// A writer closes its block once this much payload is buffered.
 pub const CLOSE_AT: usize = 64 * 1024;
 /// A REPEAT cannot make a writer keep more frames than 64 KiB of CHOOSE.
 pub const CLOSE_FRAMES: usize = CLOSE_AT / 3;
-/// The most frames a reader accepts in one block, after expanding REPEAT.
 pub const MAX_FRAMES: usize = MAX_LEN;
-/// flags, magic, stream, seq, len.
 pub const BLOCK_HEAD: usize = 1 + 3 + 4 + 8 + 4;
 pub const BLOCK_CHECK: usize = 8;
-/// The most payload one frame carries; the rest continues in DATA frames.
 pub const PAYLOAD_CHUNK: usize = 64 * 1024;
-/// Arguments longer than this are stored as their xxh3-64 digest.
 pub const ARGS_LITERAL: usize = 16;
 
 pub const F_ISSUE: u8 = 1;
@@ -102,23 +81,16 @@ pub const F_OBSERVE: u8 = 8;
 pub const F_DATA: u8 = 9;
 pub const F_END: u8 = 10;
 pub const F_WAIT: u8 = 11;
-/// A positive count of CHOOSE frames, each equal to the one two frames back.
 pub const F_REPEAT: u8 = 12;
 pub const F_RETIRED: u8 = 13;
 pub const F_TAKE: u8 = 14;
-/// The scheduler dispatched a task.
 pub const F_TURN: u8 = 15;
-/// The head bit saying a task varint follows.
 pub const T: u8 = 0x10;
-/// The TURN head bit saying the task that ran before this dispatch gave up
-/// its turn at a slice end (MEM-30).
 pub const SLICE: u8 = 0x20;
 const PUMP: u8 = 0x40;
 
-/// END's status: the recording reached the end of the run.
 pub const END_COMPLETE: u8 = 0;
 
-/// END's outcome kind (v2.3 R9), shared by root and helper streams.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EndKind {
     Returned,
@@ -127,7 +99,6 @@ pub enum EndKind {
     Deadlock,
 }
 impl EndKind {
-    /// The kind's wire byte.
     pub const fn tag(self) -> u8 {
         match self {
             Self::Returned => 0,
@@ -147,7 +118,6 @@ impl EndKind {
     }
 }
 
-/// How a domain that ran to its end finished.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Finish {
     Returned,
@@ -164,22 +134,18 @@ impl From<Finish> for EndKind {
     }
 }
 
-/// What a complete root END frame records (v2.3 R9). Replay compares it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Ending {
-    /// The domain ran to its end: how, its outcome bytes in the argument
-    /// encoding, and the bytes its limit holds when it ends.
     Finished {
         how: Finish,
         outcome: Args,
         charge: u64,
     },
-    /// A deadlocked domain records its total number of committed events.
-    /// Its limit charge is 0 on the wire.
-    Deadlock { events: u64 },
+    Deadlock {
+        events: u64,
+    },
 }
 impl Ending {
-    /// `Returned`: a Call's returned bytes, or a Run's exit status as u32 LE.
     pub fn returned(bytes: &[u8]) -> Self {
         Self::Finished {
             how: Finish::Returned,
@@ -187,11 +153,9 @@ impl Ending {
             charge: 0,
         }
     }
-    /// A deadlocked domain records its total number of committed events.
     pub fn deadlock(events: u64) -> Self {
         Self::Deadlock { events }
     }
-    /// `Failed` with its causes (see [`Ending::causes`]).
     pub fn failed<'a>(causes: impl IntoIterator<Item = (u8, Option<&'a [u8]>)>) -> Self {
         Self::Finished {
             how: Finish::Failed,
@@ -199,7 +163,6 @@ impl Ending {
             charge: 0,
         }
     }
-    /// `Cancelled` with its causes (see [`Ending::causes`]).
     pub fn cancelled<'a>(causes: impl IntoIterator<Item = (u8, Option<&'a [u8]>)>) -> Self {
         Self::Finished {
             how: Finish::Cancelled,
@@ -208,9 +171,6 @@ impl Ending {
         }
     }
 
-    /// A `Failed` or `Cancelled` outcome: `varint count`, then per cause,
-    /// primary first, its kind (core.hirsel order) and, for `Fail`, its
-    /// text. Sites are not included.
     pub fn causes<'a>(causes: impl IntoIterator<Item = (u8, Option<&'a [u8]>)>) -> Args {
         let causes: Vec<_> = causes.into_iter().collect();
         let mut out = Vec::new();
@@ -231,7 +191,6 @@ impl Ending {
         }
     }
 
-    /// The bytes the domain's limit holds when it ends (0 for `Deadlock`).
     pub fn charge(&self) -> u64 {
         match self {
             Self::Finished { charge, .. } => *charge,
@@ -239,8 +198,6 @@ impl Ending {
         }
     }
 
-    /// The outcome in the argument encoding; a Deadlock's is its event
-    /// count as one varint.
     pub fn outcome(&self) -> Args {
         match self {
             Self::Finished { outcome, .. } => outcome.clone(),
@@ -252,15 +209,12 @@ impl Ending {
         }
     }
 
-    /// Kind, outcome and charge, as the END frame carries them.
     pub(crate) fn put(&self, out: &mut Vec<u8>) {
         out.push(self.kind().tag());
         self.outcome().encode(out);
         put_varint(out, self.charge());
     }
 
-    /// The root END's outcome and charge after its `kind`. A Deadlock's
-    /// outcome is one canonical varint and its charge is 0.
     pub(crate) fn read(kind: EndKind, c: &mut Cursor<'_>) -> Result<Self, Corrupt> {
         let outcome = Args::decode(c)?;
         let charge = c.varint()?;
@@ -296,7 +250,6 @@ pub fn xxh3(parts: &[&[u8]]) -> u64 {
     h.finish()
 }
 
-/// A CHOOSE carries no task, so it needs no encoder state.
 pub fn put_choose(out: &mut Vec<u8>, gap: u64, index: u64) {
     out.push(F_CHOOSE);
     put_varint(out, gap);
@@ -330,12 +283,9 @@ fn put_bytes(out: &mut Vec<u8>, b: &[u8]) {
     out.extend_from_slice(b);
 }
 
-/// Bytes inside a validated block that break the grammar: `Corrupt`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Corrupt;
 
-/// A cursor over one validated payload. Running out of bytes is `Corrupt`:
-/// the block's length already said where the payload ends.
 pub struct Cursor<'a> {
     pub bytes: &'a [u8],
     pub at: usize,
@@ -367,7 +317,6 @@ impl<'a> Cursor<'a> {
     pub fn u64(&mut self) -> Result<u64, Corrupt> {
         Ok(u64::from_le_bytes(self.fixed()?))
     }
-    /// Canonical unsigned LEB128 with at most 10 bytes.
     pub fn varint(&mut self) -> Result<u64, Corrupt> {
         let mut v = 0u64;
         for i in 0..10 {
@@ -391,18 +340,13 @@ impl<'a> Cursor<'a> {
     }
 }
 
-/// The nine call words that lead a delivered call's `PORT_NEXT` payload.
 const PORT_CALL_WORDS: usize = 9 * 8;
 
-/// Append the DATA frame continuing a payload with `chunk`.
 pub fn put_data(out: &mut Vec<u8>, chunk: &[u8]) {
     out.push(F_DATA);
     put_bytes(out, chunk);
 }
 
-/// Whether an outcome of `op` with `status` stores its written count: an
-/// extra count or presence bit, or a secret exchange's progress on failure.
-/// Encode and decode both lay the field out by this table.
 pub fn has_written(op: u8, status: Status) -> bool {
     use crate::op::*;
     matches!(
@@ -421,7 +365,6 @@ pub fn has_written(op: u8, status: Status) -> bool {
     ) || (matches!(op, SEND_SECRET | SCRAM) && status != Status::Ok)
 }
 
-/// An outcome's status. Only an error carries a tag and code.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Status {
     #[default]
@@ -434,7 +377,6 @@ pub enum Status {
     TimedOut,
 }
 impl Status {
-    /// The status's wire byte.
     pub const fn tag(self) -> u8 {
         match self {
             Self::Ok => 0,
@@ -443,7 +385,6 @@ impl Status {
             Self::TimedOut => 3,
         }
     }
-    /// The error's tag and code, or (0, 0) for any other status.
     pub const fn error(self) -> (u8, u64) {
         match self {
             Self::Error { tag, code } => (tag, code),
@@ -452,15 +393,12 @@ impl Status {
     }
 }
 
-/// Destination inbox of a `CONN_SEND` `ISSUE` (format 35 provenance).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct SendTarget {
     pub inbox_stream: u32,
     pub conn_ordinal: u64,
 }
 
-/// Destination inbox and per-sender FIFO sequence of an immediate `CONN_SEND`
-/// or `CONN_TRY_SEND` `OP` (format 35 provenance).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct SendMeta {
     pub inbox_stream: u32,
@@ -468,8 +406,6 @@ pub struct SendMeta {
     pub send_seq: u64,
 }
 
-/// Register identity and content-addressed `SharedPayload` digest of a
-/// `POST_PUBLISH` `OP` (format 36).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct PostPublishMeta {
     pub home_stream: u32,
@@ -477,23 +413,16 @@ pub struct PostPublishMeta {
     pub blob_digest: [u8; 32],
 }
 
-/// An outcome as the tape stores it. `value` is stored as given: the recorder
-/// passes a clock reading as its zig-zag delta and a new handle as its ordinal.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Out {
     pub status: Status,
     pub value: u64,
-    /// Present exactly when `has_written` says the op's outcome stores it.
     pub written: Option<u64>,
-    /// Delivered bytes, directory records, metadata, socket or TLS data.
     pub payload: Vec<u8>,
-    /// Present exactly on immediate `CONN_SEND` and `CONN_TRY_SEND` outcomes.
     pub send: Option<SendMeta>,
-    /// Present exactly on `POST_PUBLISH` outcomes.
     pub post_publish: Option<PostPublishMeta>,
 }
 impl Out {
-    /// The frame bytes, then the payload chunks its DATA frames continue with.
     fn encode<'a>(&'a self, op: u8, out: &mut Vec<u8>, rest: &mut Vec<&'a [u8]>) {
         out.push(self.status.tag());
         put_varint(out, self.value);
@@ -520,10 +449,6 @@ impl Out {
             put_payload(out, &self.payload, rest);
         }
     }
-    /// Refuses an outcome whose encoding would not read back as it: a
-    /// payload `op` does not record, or a written count present where
-    /// `has_written` says its status does not store one (it would be
-    /// dropped) or missing where it does (it would be invented).
     fn encodable(&self, op: u8) -> Result<(), Corrupt> {
         let keeps_payload = self.payload.is_empty() || op == op::PORT_NEXT || carries_payload(op);
         let is_send = matches!(op, op::CONN_SEND | op::CONN_TRY_SEND);
@@ -538,8 +463,6 @@ impl Out {
             Err(Corrupt)
         }
     }
-    /// The per-op rules for an outcome's status, value and written count,
-    /// which decode applies to every stored outcome.
     pub fn check(&self, op: u8) -> Result<(), Corrupt> {
         use Status::{Error, Ok as Done};
         let (status, value) = (self.status, self.value);
@@ -574,7 +497,6 @@ impl Out {
         let refused = (lit_max != u64::MAX && (status != Done || value > lit_max))
             || match op {
                 op::MEDIA_SIGN_KEY | op::MEDIA_KEY_SHARE => status != Done || value == 0,
-                // A call-slot op's answer is all in its payload.
                 _ if payload::slot_op(op) => value != 0,
                 op::MEDIA_CAPTURE => !matches!(status, Done | Error { .. }),
                 op::MEDIA_AGREEMENT => status != Done || value > 2,
@@ -590,9 +512,6 @@ impl Out {
                             || matches!(status, Error { tag, code }
                                 if tag != 8 || u32::try_from(code).is_err()))
                 }
-                // A prompted secret is designated by its delivery position; a
-                // failure is one of the read's own cases or Other(errno), never
-                // a length.
                 op::STDIN_SECRET => {
                     (status == Done) != (value != 0)
                         || matches!(status, Error { tag, code }
@@ -736,7 +655,6 @@ impl Out {
         };
         Ok((out, total))
     }
-    /// Total payload length determines whether DATA frames follow.
     fn needs(&self, op: u8) -> Result<usize, Corrupt> {
         let ok = self.status == Status::Ok;
         let written = || {
@@ -778,7 +696,6 @@ pub enum Frame {
         op: u8,
         object: u64,
         args: Args,
-        /// Present iff `op == op::CONN_SEND`.
         send_target: Option<SendTarget>,
     },
     Done {
@@ -798,8 +715,6 @@ pub enum Frame {
         task: u64,
         reason: WakeReason,
     },
-    /// A task dispatched by the unit scheduler. `slice` says the task that
-    /// ran before this dispatch gave up its turn at a slice end.
     Turn {
         gap: u64,
         task: u64,
@@ -809,8 +724,6 @@ pub enum Frame {
         gap: u64,
         task: u64,
     },
-    /// A UDP pool's retirement folded here, naming the pool by its home
-    /// stream and the pool id there.
     Retired {
         gap: u64,
         task: u64,
@@ -834,7 +747,6 @@ pub enum Frame {
         gap: u64,
         body: GrantBody,
     },
-    /// Physical output only. Replay sees the CHOOSE frames it represents.
     Repeat {
         count: u64,
     },

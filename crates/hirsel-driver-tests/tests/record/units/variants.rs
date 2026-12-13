@@ -2,14 +2,6 @@ use super::roots::{rl9_record, rl9_record_with, rl9_streams};
 use hirsel_core_driver::Backend;
 use hirsel_driver_fixtures::recording::{rl8_root_frames, u4_patched, u4_replay};
 
-// Capabilities inside plain variants that cross units (docs/recording.md,
-// "Values"), the survivors a helper's key objects leave (unit tapes U3), and
-// `cross` variants that move by case (CONC-2, CONC-15).
-// Included from recording_handles_native.rs, whose helpers it uses.
-
-/// Capabilities inside plain variants cross: the root sends itself an
-/// `Option[Random]` (`Some`, then `None`), a `List[Option[Random]]` of one,
-/// and a niche-laid `Pick`, and draws through the first two.
 pub(super) const RL9_VARIANT: &str = r#"
 type Pick = Off | On(Random, u32, char)
 
@@ -39,25 +31,6 @@ pub fn main(r: Random, out: Stdout) -> Result[(), Exit] waits {
 }
 "#;
 
-/// A capability in a plain variant's active case crosses as its snapshot,
-/// and padding crosses as zero (recording.md, "Values"),
-/// hand-derived before the first run.
-/// - `Option[Random]` has a direct 1-byte tag at 0 (`Some` is case 1) and the
-///   word at 8: 16 bytes. Connection g+1 (client g+2) takes `Some` as 16
-///   bytes with the word zeroed and one part, the tag 5 snapshot (kind 3, no
-///   stored bytes) arriving as g+3; then `None`, tag 0 and no parts.
-/// - Connection g+4 (client g+5) takes the list: a 24-byte carrier, all
-///   zeroed, then the sequence part (one 16-byte element, `Some` with its
-///   word zeroed) and the element's snapshot, g+6.
-/// - `Pick` is laid out as `On`'s payload, `Random` at 0, `u32` at 8 and
-///   `char` at 12, `Off` in the char's niche: 16 bytes with no padding.
-///   Connection g+7 (client g+8) takes `On(r, 7, 'a')` as the zeroed word,
-///   7 and 0x61, then one part, the snapshot g+9 (the `OTHER` guard: the tag
-///   word is outside the niche).
-/// - The draws are `RANDOM`s on g+3 and g+6.
-///
-/// Bytes 1..8 after each `Option`'s tag and the unused payload of `None`
-/// must be zero. The list element's padding previously carried stack bytes.
 #[test]
 #[ignore = "explicit native integration target"]
 fn rl9_variant_capabilities_cross() {
@@ -129,7 +102,6 @@ fn rl9_variant_capabilities_cross() {
     }
 }
 
-/// A helper draws a key share from the run's host `Random` and returns it.
 pub(super) const RL9_KEY_SURVIVOR: &str = r#"
 fn sharer(take r: Random) -> secret.KeyShare {
     let mut point: Bytes = list.with_capacity(32)
@@ -145,15 +117,6 @@ pub fn main(tasks: Tasks, r: Random, out: Stdout) -> Result[(), Exit] waits {
 }
 "#;
 
-/// A key object a helper paid for and its owner keeps is a survivor of the
-/// owner's end take, named by the stream that made it and its number among
-/// that unit's tracked key object and registry entry charges (recording.md,
-/// "Unit stream format": kind 3), hand-derived before the first run. The
-/// helper, stream 1, tracks one charge, the key share's 64 bytes (TLS-8:
-/// `KeyShare` 64), so the root's end take lists kind 3, stream 1, ordinal
-/// 0, amount 64, with no origin kind. On main a kept key object cuts the
-/// root's end take ("a helper end keeps a key object ..."), so there is no
-/// `HelperEnd` take.
 #[test]
 #[ignore = "explicit native integration target"]
 fn rl9_helper_key_object_survives_by_name() {
@@ -248,11 +211,6 @@ pub fn main(tasks: Tasks, random: Random, out: Stdout) -> Result[(), Exit] waits
 }
 "#;
 
-/// Host KeyShare entry, Schedule and packet objects in a sent item, and a
-/// virtual KeyShare result. The older root share keeps the helper's agreement
-/// entry live through its end. TLS-8 charges the helper in this order: share
-/// 64, registry entry 48, schedule 512, domain 16, sealer 1024, opener 1024,
-/// mask 512. All seven survive and keep their own kind and name.
 #[test]
 #[ignore = "explicit native integration target"]
 fn rl9_key_objects_cross_as_snapshots() {
@@ -319,7 +277,7 @@ fn rl9_key_objects_cross_as_snapshots() {
         assert_eq!(input.take(3).unwrap(), [1, 8, 1]);
         assert_eq!(input.u32().unwrap(), 0);
         assert_eq!(input.varint().unwrap(), key_origin);
-        assert_eq!(input.u8().unwrap(), 0); // X25519
+        assert_eq!(input.u8().unwrap(), 0);
 
         let [sealer_at, opener_at, mask_at] = helper
             .iter()
@@ -369,12 +327,12 @@ fn rl9_key_objects_cross_as_snapshots() {
                 Some(at) => assert_eq!(position, at),
                 None => assert!((1..sealer_at).contains(&position)),
             }
-            assert_eq!(bytes.take(2).unwrap(), [0, 0]); // QUIC, AES-128-GCM
+            assert_eq!(bytes.take(2).unwrap(), [0, 0]);
             match tag {
                 9 => {
-                    assert_eq!(bytes.take(20).unwrap(), [0; 20]); // Client, handshake, no updates/retire/export
-                    assert_eq!(bytes.varint().unwrap(), 1); // the sealer's domain
-                    assert_eq!(bytes.u8().unwrap(), 1); // Handshake
+                    assert_eq!(bytes.take(20).unwrap(), [0; 20]);
+                    assert_eq!(bytes.varint().unwrap(), 1);
+                    assert_eq!(bytes.u8().unwrap(), 1);
                     assert_eq!(bytes.u64().unwrap(), 0);
                 }
                 10 => {
@@ -385,10 +343,9 @@ fn rl9_key_objects_cross_as_snapshots() {
                     assert_eq!(bytes.u64().unwrap(), 7);
                 }
                 11 => assert_eq!(bytes.u8().unwrap(), 1),
-                12 => assert_eq!(bytes.take(2).unwrap(), [1, 1]), // Handshake, local
+                12 => assert_eq!(bytes.take(2).unwrap(), [1, 1]),
                 _ => unreachable!(),
             }
-            // Keep the block valid and corrupt this snapshot's receiving ordinal.
             let wrong = u4_patched(&tape, &tape_id, 0, |payload| {
                 let value = item.bytes();
                 let Some(at) = payload.windows(value.len()).position(|w| w == value) else {
@@ -419,8 +376,6 @@ fn rl9_key_objects_cross_as_snapshots() {
             )),
             "{backend:?}: sender and receiver agree"
         );
-        // MASK: opcode, zero requested spare, and lengths of the reference,
-        // offset and sample. The reference is the mask's root ordinal and 3.
         let mask_operand = [(grant_count + 7).to_le_bytes().as_slice(), &[3]].concat();
         let mask_args = Args::of_parts(&[
             &[10, 0, 9, 8, 16],
@@ -452,7 +407,7 @@ fn rl9_key_objects_cross_as_snapshots() {
         let mut expected = [vec![8], vec![0; 8], vec![1, 1, 8]].concat();
         hirsel_tape_format::put_varint(&mut expected, grant_count + 8);
         expected.extend_from_slice(&stream.to_le_bytes());
-        expected.extend([0, 0, 0]); // no delivery, kind 3 charge ordinal 0, X25519
+        expected.extend([0, 0, 0]);
         assert_eq!(value.bytes(), expected, "{backend:?}: virtual key");
         let survivor = |kind, ordinal, amount| Survivor {
             name: hirsel_tape_format::SurvivorName {
@@ -479,9 +434,6 @@ fn rl9_key_objects_cross_as_snapshots() {
     }
 }
 
-/// A `cross` variant whose cases carry a `String` and `Client` reply arms
-/// (CONC-2, CONC-15): it crosses as a spawn seed, as a helper's result and as
-/// a connection item, each case moving only its own fields.
 pub(super) const RL9_VARIANTS: &str = r#"
 type Req: cross = Read(u64, String, Client[String]) | Stats(Client[u64])
 type Reply: cross = Text(u64, String) | Count(u64)
@@ -542,11 +494,6 @@ pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
 }
 "#;
 
-/// The oracle is the program's own literals: each reply and each joined
-/// result names the `String` the parent sent in that case, so a crossing
-/// that moved another case's words, or none of the active case's, prints
-/// nothing or exits with the status of the check it broke. (A units
-/// recording does not replay yet: unit operations are not replayed, units.rs.)
 #[test]
 #[ignore = "explicit native integration target"]
 fn rl9_variants_cross_by_case() {

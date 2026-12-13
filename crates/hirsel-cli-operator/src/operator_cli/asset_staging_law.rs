@@ -1,4 +1,3 @@
-//! Production deploy capture and staging with a private operator package store.
 use hirsel_pkg::package_content::{Binding, Content, Id, Root, Source};
 use hirsel_pkg::package_store::PackageStore;
 use sha2::{Digest, Sha256};
@@ -141,8 +140,6 @@ fn deploy_assets_end_to_end_dotfiles_decoupled_from_source_bytes_and_symlink_ref
     fs::create_dir_all(&state).unwrap();
     fs::set_permissions(&state, fs::Permissions::from_mode(0o700)).unwrap();
 
-    // Intentionally set a tiny `source_bytes` (256 B) while staging an 8 KiB asset bundle
-    // to prove static assets are decoupled from `host.operator.source_bytes`.
     let limits = hirsel_core_driver::code_admission::limits::control_limits();
     let policy = crate::launch_settings::HostPolicy {
         source_bytes: 256,
@@ -196,7 +193,6 @@ fn deploy_assets_end_to_end_dotfiles_decoupled_from_source_bytes_and_symlink_ref
         .hash;
     let recipe_hex = recipe_hash.to_string();
 
-    // Build an asset tree containing dot-prefixed dirs/files AND a payload > source_bytes.
     let app_dir = root.join("app");
     let build_dir = app_dir.join("web/build");
     fs::create_dir_all(build_dir.join(".svelte-kit/immutable")).unwrap();
@@ -204,7 +200,7 @@ fn deploy_assets_end_to_end_dotfiles_decoupled_from_source_bytes_and_symlink_ref
 
     let svelte_entry = b"export const entry = 'svelte-kit-dotdir';\n".to_vec();
     let security_txt = b"Contact: mailto:security@example.test\n".to_vec();
-    let big_bundle = vec![0x42u8; 8192]; // 32x larger than `limits.source_bytes` (256 B)
+    let big_bundle = vec![0x42u8; 8192];
 
     fs::write(
         build_dir.join(".svelte-kit/immutable/entry.js"),
@@ -213,7 +209,6 @@ fn deploy_assets_end_to_end_dotfiles_decoupled_from_source_bytes_and_symlink_ref
     .unwrap();
     fs::write(build_dir.join(".well-known/security.txt"), &security_txt).unwrap();
     fs::write(build_dir.join("app.bundle.js"), &big_bundle).unwrap();
-    // A second root nested under the directory a program grants: `pub/dist` under `pub`.
     let nested_page = b"<p>nested</p>\n".to_vec();
     fs::create_dir_all(app_dir.join("pub/build")).unwrap();
     fs::write(app_dir.join("pub/build/index.html"), &nested_page).unwrap();
@@ -321,7 +316,6 @@ fn deploy_assets_end_to_end_dotfiles_decoupled_from_source_bytes_and_symlink_ref
         "conflicting bindings",
     );
 
-    // A sibling's valid direct binding confers no authority on the job.
     let package = |alias: &str| {
         format!(
             r#"Package(name: "local/{alias}", version: "1.0.0", min_hirsel: "0.6.0",
@@ -378,7 +372,6 @@ fn deploy_assets_end_to_end_dotfiles_decoupled_from_source_bytes_and_symlink_ref
     .unwrap();
     fs::set_permissions(&pin, fs::Permissions::from_mode(0o600)).unwrap();
 
-    // 1. Negative control: symlink inside asset source dir is refused before talking to host.
     let evil_link = build_dir.join("escape.link");
     symlink("/etc/hosts", &evil_link).unwrap();
     {
@@ -405,7 +398,6 @@ fn deploy_assets_end_to_end_dotfiles_decoupled_from_source_bytes_and_symlink_ref
     }
     fs::remove_file(&evil_link).unwrap();
 
-    // 2. Positive E2E: deploy streams missing asset blobs and launcher stages read-only tree.
     fn read_ask(socket: &mut UnixStream) -> Ask {
         let mut size = [0u8; 4];
         socket.read_exact(&mut size).unwrap();
@@ -434,7 +426,6 @@ fn deploy_assets_end_to_end_dotfiles_decoupled_from_source_bytes_and_symlink_ref
     let state_server = state.clone();
     let recipe_hash_bytes = recipe_hash.0.to_vec();
     let server = thread::spawn(move || {
-        // ObserveGroup -> Absent (fresh deploy)
         let (mut s, req) = accept_pinned(&listener);
         assert_eq!(req, Ask::ObserveGroup("cenote-hub".into()));
         write_ans(
@@ -450,7 +441,6 @@ fn deploy_assets_end_to_end_dotfiles_decoupled_from_source_bytes_and_symlink_ref
         );
         drop(s);
 
-        // Register (fresh deploy) carries `registration.assets = Some(AssetManifest)`
         let (mut s, req) = accept_pinned(&listener);
         let (op_id, registration) = match req {
             Ask::Register(id, reg, ..) => (id, *reg),
@@ -509,7 +499,6 @@ fn deploy_assets_end_to_end_dotfiles_decoupled_from_source_bytes_and_symlink_ref
             .collect();
         write_ans(&mut s, Answer::Need(op_id.clone(), attempt, needed, true));
 
-        // Receive streamed `Ask::Data` frames on the same socket until `Ask::End`.
         let staged = loop {
             match read_ask(&mut s) {
                 Ask::Data(id, a, chunk) => {
@@ -582,8 +571,6 @@ fn deploy_assets_end_to_end_dotfiles_decoupled_from_source_bytes_and_symlink_ref
     let generation = server.join().unwrap();
     let workdir = root.join("work");
     fs::create_dir_all(&workdir).unwrap();
-    // A start is handed its generation's tree, and each read-only Dir grant opens there
-    // first: `ReadOnlyDir("web")` at a root, `ReadOnlyDir("pub")` above the nested root.
     let tree = crate::launcher::assets::open_tree(&state, &generation).unwrap();
     let work = fs::File::open(&workdir).unwrap();
     let grant = |path: &str| {
@@ -594,8 +581,6 @@ fn deploy_assets_end_to_end_dotfiles_decoupled_from_source_bytes_and_symlink_ref
         )
         .unwrap()
     };
-    // What a program reads beneath its grant, one component at a time and following no
-    // link, so no component may leave the grant.
     fn beneath(dir: &OwnedFd, rel: &str) -> OwnedFd {
         use rustix::fs::{Mode, OFlags};
         let mut at = dir.try_clone().unwrap();
@@ -626,7 +611,6 @@ fn deploy_assets_end_to_end_dotfiles_decoupled_from_source_bytes_and_symlink_ref
             & 0o777
     };
 
-    // Dotfiles preserved, large payload intact, read-only modes.
     let library = grant("static");
     assert_eq!(read(&library, "web/loader.js"), JS);
     assert_eq!(read(&library, "web/cmd.wasm"), WASM);
@@ -639,11 +623,8 @@ fn deploy_assets_end_to_end_dotfiles_decoupled_from_source_bytes_and_symlink_ref
     assert_eq!(mode(&web, ".svelte-kit"), 0o555);
     assert_eq!(mode(&web, "."), 0o555);
 
-    // A root nested under the grant reads beneath it.
     assert_eq!(read(&grant("pub"), "dist/index.html"), nested_page);
 
-    // A directory the staged root no longer holds is not served from the workdir, where
-    // an earlier release (or the program itself) left a writable `web/img`.
     fs::create_dir_all(workdir.join("web/img")).unwrap();
     fs::write(workdir.join("web/img/stale.png"), b"stale").unwrap();
     let dropped = hirsel_rt_host::os::directory_grant::open_read_only(
@@ -656,7 +637,6 @@ fn deploy_assets_end_to_end_dotfiles_decoupled_from_source_bytes_and_symlink_ref
         Some(std::io::ErrorKind::NotFound),
         "a grant under a staged root fell back to the workdir"
     );
-    // A `..` cannot step out of the staged root into the workdir's copy of it.
     let parent = hirsel_rt_host::os::directory_grant::open_read_only(
         Some(work.as_fd()),
         Some(tree.as_fd()),
@@ -667,7 +647,6 @@ fn deploy_assets_end_to_end_dotfiles_decoupled_from_source_bytes_and_symlink_ref
         Some(std::io::ErrorKind::InvalidInput),
         "a `..` grant skipped the staged tree"
     );
-    // A sibling of a nested staged root shares its first component, which the tree holds.
     fs::create_dir_all(workdir.join("pub/uploads")).unwrap();
     let sibling = hirsel_rt_host::os::directory_grant::open_read_only(
         Some(work.as_fd()),
@@ -679,7 +658,6 @@ fn deploy_assets_end_to_end_dotfiles_decoupled_from_source_bytes_and_symlink_ref
         Some(std::io::ErrorKind::NotFound),
         "a sibling of a staged root opened in the workdir"
     );
-    // A grant no staged root covers still opens in the workdir.
     fs::create_dir(workdir.join("data")).unwrap();
     grant("data");
 
@@ -778,7 +756,6 @@ fn source_assets_bind_the_declaring_members_captured_lock_and_workspace() {
             .collect::<Vec<_>>(),
         ["static/web/cmd.wasm", "static/web/loader.js"]
     );
-    // A changed package store cannot change the bytes behind an already captured digest.
     PackageStore::new(None)
         .unwrap()
         .install_entry(direct, b"damaged")

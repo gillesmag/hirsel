@@ -1,4 +1,3 @@
-//! Host filesystem, process and descriptor operations.
 mod host;
 pub use host::*;
 

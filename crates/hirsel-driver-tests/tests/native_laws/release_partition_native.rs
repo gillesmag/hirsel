@@ -1,10 +1,5 @@
-/// The program of [`release_edit_is_the_cold_build`]: its exit is 24, and 30
-/// once `build(6u64)` is `build(7u64)`.
 const RELEASE_SUM: &str = "type N: shareable + send {\n    value: u64,\n    tail: Option[Arc[N]]\n}\nfn scale(x: u64) -> u64 { x }\nfn sum(node: Arc[N]) -> u64 {\n    scale(node.value) + match node.tail {\n        Some(t) => sum(t),\n        None => 0u64\n    }\n}\nfn build(last: u64) -> Option[Arc[N]] {\n    let mut root: Option[Arc[N]] = None\n    for i in 1u64 .. last {\n        let old = replace(mut root, None)\n        root = Some(arc.new(N(value: i, tail: take old)))\n    }\n    root\n}\npub fn main() -> Result[(), Exit] {\n    let a = match build(6u64) {\n        Some(r) => sum(r),\n        None => 0u64\n    }\n    let b = match build(3u64) {\n        Some(r) => sum(r),\n        None => 0u64\n    }\n    let mut s = string.new()\n    let _ = string.push(mut s, \"\\(a)\")\n    let _ = string.push_char(mut s, ' ')\n    let _ = string.push(mut s, \"\\(b)\")\n    let n = string.byte_len(s)\n    let mut acc = a + b\n    for i in 0u64 .. n {\n        let parsed: Result[i64, ParseError] = int.parse(string.slice(s, i, n))\n        acc = acc + match parsed {\n            Ok(v) => int.truncate(v),\n            Error(_) => 1u64\n        }\n    }\n    Error(exit_with(int.truncate(acc)))\n}\n";
 
-/// [`RELEASE_SUM`] with two bodies, in partitions of their own, that call
-/// each other and read the same constant: `ping(3)` is `pong(2) + 1` =
-/// `ping(1) + 3` = `pong(0) + 4` = `2 * width("ab") + 4` = 8.
 fn release_parts() -> String {
     RELEASE_SUM
         .replace("fn scale(", "cold fn scale(")
@@ -15,34 +10,6 @@ fn release_parts() -> String {
         .replace("let mut acc = a + b\n", "let mut acc = a + b + ping(3u64)\n")
 }
 
-/// A release unit lowered in partitions, each body nearly alone in its own
-/// (a bound of one Core instruction), exits as the unit does whole, and an
-/// edit's build, which reuses the partitions the edit leaves unchanged, is a
-/// cold build of the edited source into an empty store: the same executable
-/// bytes. The second edit makes `scale` fallible. The caller's unchanged Core
-/// body must now call its status-returning symbol. A key of member bodies
-/// alone reuses a call to the removed infallible symbol and fails to link.
-/// The constant both partitions read is a content-named part of
-/// each, which the link takes once, so its linkage does not reach the
-/// executable. Exits hand-derived as in [`release_edit_is_the_cold_build`],
-/// plus `ping(3)` ([`release_parts`]): 24 + 8 = 32, then 30 + 8 = 38.
-/// With `scale(x) = x / x`, the sums are 6 and 2. Parsing the suffixes of
-/// "6 2" adds 1 + 1 + 2, so the last exit is 6 + 2 + 4 + 8 = 20.
-/// The partitioned builds lower on four workers; one worker, which lowers
-/// the partitions in link order and frees each one's bodies as it goes, links
-/// the same executable bytes. Catches a partition whose output depends on the
-/// thread or order it is lowered in, or a join out of link order. Eight jobs
-/// with memory left for two partitions at their peak (`2 * PARTITION_PEAK`
-/// and a little over) never optimise three at once, and link the same bytes:
-/// catches parallel O3 sized by jobs alone, which a wide machine takes past
-/// the memory limit. A body added beside an edit to its one caller (`ping`
-/// calls the new `cold fn one` for its `1`, exit still 32) lowers those two
-/// partitions alone, and links as the cold build does: catches a key of the
-/// whole unit's tables or numbering, under which any body added anywhere,
-/// or a second Place's bodies beside the same library's, re-lowers every
-/// partition. An edit to a call-free helper (`twice`) that `pong`'s partition
-/// imports from its own (exit 34) links as the cold build does: catches a
-/// key without the imported bodies, which reuses `pong` with the old helper.
 #[test]
 #[ignore = "explicit native integration target"]
 fn release_partitions_edit_is_the_cold_build() {
@@ -104,8 +71,6 @@ fn release_partitions_edit_is_the_cold_build() {
         &record_check(&added, &core, dir.path(), "added-fresh"),
         &apart("added-fresh"),
     );
-    // `pong` calls a call-free helper another partition defines and imports
-    // its body for the inliner: 2 * 2 + 4 = 8 as before, then 2 * 3 + 4 = 10.
     let helper = program
         .replace("width(\"ab\") * 2u64", "twice(width(\"ab\"))")
         .replace("fn ping(", "fn twice(x: u64) -> u64 { x * 2u64 }\nfn ping(");
@@ -196,21 +161,6 @@ fn release_partitions_edit_is_the_cold_build() {
     );
 }
 
-/// The release build's edits in one store and parts cache are a cold
-/// build of the same source: the same executable bytes. Each kind reuses
-/// unchanged functions' cached post-O3 tails beside the edited ones: a body
-/// edit, an edit to a helper its caller inlines, a signature change, and a
-/// core (std-visible) body edit. With line tables on, the body edit also
-/// shifts the unchanged recursive function and its callers down two lines.
-/// Mutants caught: dropping the key's bitcode reuses a stale tail, and
-/// skipping scope rebasing on restore loses debug rows. Rebuilding each
-/// debug tail in a fresh context from its key also checks that the tail can
-/// run without the rest of the module. Exits hand-derived
-/// as in `release_part_alone_is_the_part_beside_other_misses`, with each
-/// value scaled: a = scale(1 + .. + (LAST - 1)), b = scale(1 + 2), plus
-/// the parsed suffixes of "{a} {b}" (1 each that does not parse), plus the
-/// core's bump: 15 + 3 + 6 = 24; 21 + 3 + 6 = 30; x2: 42 + 6 + 9 = 57;
-/// x3: 63 + 9 + 12 = 84; bump 1: 85.
 #[test]
 #[ignore = "explicit native integration target"]
 fn release_edit_is_the_cold_build() {
@@ -329,14 +279,6 @@ fn release_edit_is_the_cold_build() {
     }
 }
 
-/// Two generic describers of one generic function: each instance's
-/// `code.describe(same)` has its own callable adapter (`$callable[instance:
-/// <describer>]`), and both describe `same[u64]` under one descriptor symbol
-/// (`Module::descriptor_symbol`). Lowered one body per partition, the
-/// adapters sit in different partitions; each defined the shared descriptor
-/// as its own and the link stopped on a duplicate `$static`. Exit 24 when
-/// both values are the one described function and call it: hand-derived
-/// from `same`, 3 == 3 and 3 != 4.
 #[test]
 #[ignore = "explicit native integration target"]
 fn release_partitions_define_a_shared_descriptor_once() {
@@ -380,11 +322,6 @@ fn release_partitions_define_a_shared_descriptor_once() {
     }
 }
 
-/// Packed Place LLVM emission routes through partitioned release LLVM + prebuilt
-/// `std_side` reuse: respects `PARTITION_PEAK` worker bounds, lowers multiple
-/// partitions, reuses a prebuilt packed-module `std_side` (`std_lowered == 0`),
-/// produces a valid PACK-7 `hirsel_mod::Module`, and hits the release-unit cache
-/// on repeat assembly (`compiled == 0`, identical bytes).
 #[test]
 fn tenant_assembly_memory_phases() {
     use super::std_release::capture;
@@ -436,8 +373,6 @@ fn serve(dir: Dir, clock: Clock, random: Random, tasks: Tasks, args: Args) -> Re
     runner.serve_hosted(args, place_setup(dir, clock, random, tasks, args)?)
 }
 "#;
-    // Keep the installed toolchain and the two assemblies on the test
-    // action's disk scratch. The installation alone occupies over 2 GiB.
     let cache = std::env::var_os("XDG_CACHE_HOME").expect("test cache");
     std::fs::create_dir_all(&cache).unwrap();
     let dir = tempfile::tempdir_in(cache).unwrap();
@@ -457,7 +392,6 @@ fn serve(dir: Dir, clock: Clock, random: Random, tasks: Tasks, args: Args) -> Re
     std::fs::write(sources.join("hirsel.hcfg"), MANIFEST).unwrap();
     std::fs::write(sources.join("main.hirsel"), SOURCE).unwrap();
 
-    // Emit the LLVM Place recipe using the installed std/store/runner images.
     let code_dir = dir.path().join("code");
     let metrics = dir.path().join("recipe-metrics.json");
     let build = Command::new(&compiler_bin)
@@ -533,7 +467,6 @@ fn serve(dir: Dir, clock: Clock, random: Random, tasks: Tasks, args: Args) -> Re
     let cold_lowered = super::release::RELEASE_LOWERED.get();
     let cold_peak = super::release::RELEASE_PEAK.get();
 
-    // Warm repeat against the same CAS must hit release-unit selection cache.
     let warm_options = configured(options.clone(), |configured_options| {
         configured_options.output = dir.path().join("place-warm.mod");
     });

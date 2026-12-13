@@ -1,5 +1,3 @@
-//! Frozen publication evidence (launch.md). These are checked-build receipts, not grants:
-//! decoding an application's bytes does not establish either provenance or purity.
 use crate::{package_content::Root, package_lock};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -41,8 +39,6 @@ pub struct RootEvidence {
     pub rows: Vec<PinRow>,
 }
 
-/// One effective graph, keyed by canonical identity text (not numeric-major order).
-/// An alias binds an effective identity, not its displaced tested root or locator.
 #[derive(Default)]
 pub struct Graph(BTreeMap<String, (Hash, BTreeMap<String, (String, u32)>)>);
 
@@ -183,7 +179,6 @@ impl RootEvidence {
         Ok(bytes)
     }
 
-    /// Decode only the canonical v1 value; no prior-format or partial record is a receipt.
     pub fn decode(mut bytes: &[u8]) -> Result<Self, &'static str> {
         fn take<'a>(b: &mut &'a [u8], n: usize) -> Result<&'a [u8], &'static str> {
             b.split_off(..n).ok_or("truncated publication evidence")

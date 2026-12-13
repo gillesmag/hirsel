@@ -17,17 +17,13 @@ pub(super) struct Job {
     pub(super) min_hirsel: Core,
     pub(super) root: Root,
     pub(super) ceilings: Vec<(String, Vec<&'static str>)>,
-    /// The head followed by the supplied exact-pin frames in digest order.
     pub(super) frames: Vec<Root>,
-    /// Children delivered by locator rather than frame, in root order.
     pub(super) logged: BTreeMap<Root, ChildRelease>,
-    /// The head's publisher documents (G-51); the intent signs their digest.
     pub(super) docs: Option<PackageDocs>,
 }
 
 pub(super) enum ChildRelease {
     Verified(Arc<Release>),
-    /// A prior job on this receiving log. No locator until verified readback.
     Planned,
 }
 
@@ -195,7 +191,6 @@ pub(super) fn prepare(
             earlier_jobs.insert((preflight::ReceivingLog::of(&target), root));
         }
     }
-    // Drop the preflight compression buffer before sending any request.
     frames.finish_staging();
     Ok((jobs, frames))
 }

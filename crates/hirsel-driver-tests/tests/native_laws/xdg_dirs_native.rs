@@ -1,11 +1,5 @@
-// Laws of launcher-resolved directories (FABLE-RULING R5; launch.md,
-// Launcher-resolved directories). Each builds one program whose `Dir` writes
-// `note`, then runs the executable with a cleared environment, so the base is
-// only what the law sets.
-
 const XDG_NOTE: &str = "pub fn main(dir: Dir, out: Stdout) -> Result[(), Exit] waits {\n    let mut f = result.unwrap(host.open(dir, \"note\", CreateNew))\n    result.unwrap(host.write(mut f, string.into_bytes(string.from(\"noted\"))))\n    result.unwrap(stdout.write(out, \"ok\"))\n    Ok(())\n}\n";
 
-/// The law's program built with `dir` as its one directory and Stdout.
 fn xdg_program(law: &PackageLaw, dir: &str, source: &str) -> PathBuf {
     law.manifest(
         "app",
@@ -53,10 +47,6 @@ fn mode(path: &Path) -> u32 {
     std::fs::metadata(path).unwrap().permissions().mode() & 0o7777
 }
 
-/// Law A (R5): `xdg-config:app` is `$XDG_CONFIG_HOME/app` when that is
-/// absolute, else `$HOME/.config/app`; the missing directory is created with
-/// mode 0700 and the program writes inside it. Red on main, where the form is
-/// a relative path that does not exist (not started, 103).
 #[test]
 #[ignore = "explicit native integration target"]
 fn xdg_directory_is_resolved_created_and_granted() {
@@ -68,7 +58,6 @@ fn xdg_directory_is_resolved_created_and_granted() {
     assert_eq!(std::fs::read(config.join("app/note")).unwrap(), b"noted");
     assert_eq!(mode(&config.join("app")), 0o700);
 
-    // A relative XDG_CONFIG_HOME is ignored, as the XDG specification says.
     let home = law.path("t/h");
     std::fs::create_dir_all(&home).unwrap();
     let env = [
@@ -84,7 +73,6 @@ fn xdg_directory_is_resolved_created_and_granted() {
     assert_eq!(mode(&home.join(".config/app")), 0o700);
     assert!(!law.path("relative").exists());
 
-    // Neither base: not started, with its own line.
     let (status, stderr) = xdg_run(&law, &program, &[], &[]);
     assert_eq!(status, Some(103), "{stderr}");
     assert!(
@@ -93,9 +81,6 @@ fn xdg_directory_is_resolved_created_and_granted() {
     );
 }
 
-/// Law B (R5; CAP-4: a run that does not start has no host effect): a run
-/// refused for another missing grant creates nothing. Red when the directory
-/// is created as it is resolved, before the refusal.
 #[test]
 fn xdg_directory_is_not_created_for_a_run_that_does_not_start() {
     let law = PackageLaw::new();
@@ -119,8 +104,6 @@ fn xdg_directory_is_not_created_for_a_run_that_does_not_start() {
     assert!(!config.exists(), "{stderr}");
 }
 
-/// Law C (R5): an application name outside `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`
-/// is refused at build. Red on main, where each is built as a relative path.
 #[test]
 fn xdg_directory_name_is_refused_at_build() {
     let law = PackageLaw::new();
@@ -161,8 +144,6 @@ fn xdg_directory_name_is_refused_at_build() {
     }
 }
 
-/// Law D (R5, guard): a relative directory literally named `xdg-config:x` is
-/// written `./xdg-config:x` and opened as that path.
 #[test]
 #[ignore = "explicit native integration target"]
 fn xdg_shaped_relative_path_is_a_path() {
@@ -179,10 +160,6 @@ fn xdg_shaped_relative_path_is_a_path() {
     assert!(!config.exists());
 }
 
-/// Law E (R5): the resolved directory follows symlinks, so a link to a
-/// directory is that directory; a dangling link is not started (103) and
-/// nothing is created through it. Red on main (a relative path), and the
-/// dangling half is red when creation follows the link (mkdir of its target).
 #[test]
 #[ignore = "explicit native integration target"]
 fn xdg_directory_follows_symlinks_and_refuses_a_dangling_one() {
@@ -210,8 +187,6 @@ fn xdg_directory_follows_symlinks_and_refuses_a_dangling_one() {
     assert!(!law.path("missing").exists(), "{stderr}");
 }
 
-/// Law F (R5): a describe launch creates nothing. Red when the directory is
-/// created whatever the launch mode.
 #[test]
 fn xdg_directory_is_not_created_by_a_describe_launch() {
     let law = PackageLaw::new();

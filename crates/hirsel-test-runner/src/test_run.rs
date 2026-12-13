@@ -1,5 +1,3 @@
-//! PROG-4: a checked test uses the ordinary entry ABI, in a fresh process. A run
-//! stop can end that process without ending another test's run.
 use crate::property_corpus;
 use hirsel_core_driver::code_store::CodeStore;
 use hirsel_core_driver::native::EntryDecl;
@@ -50,8 +48,6 @@ use std::process::{Command, Output};
 use std::time::Duration;
 pub use tapes::{DEFAULT_DEBUG_REPORT_BYTES, DebugReport, REPORT_FULL, Tape};
 
-/// Execution inputs are separate from the target-independent checking products
-/// and target-specific object/link products. Cross execution is always explicit.
 #[derive(Clone, Debug, Default)]
 pub enum Runner {
     #[default]
@@ -62,8 +58,6 @@ pub enum Runner {
     },
 }
 
-/// An engine `hirsel test --backend` runs a test on (`docs/spec/cli.md`, "Test
-/// engines"): the evaluator in the compiler's own process, or a native build.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Engine {
     Eval,
@@ -79,7 +73,6 @@ impl Engine {
         }
     }
 
-    /// `ENGINE[,ENGINE...]`: each engine once, in the order given.
     pub fn list(text: &str) -> Result<Vec<Self>, String> {
         let mut engines = Vec::new();
         for word in text.split(',') {
@@ -103,7 +96,6 @@ impl Engine {
 }
 
 impl Runner {
-    /// Validate the externally selected execution tools before compiling a run.
     pub fn qemu(
         emulator: &std::path::Path,
         sysroot: &std::path::Path,
@@ -211,16 +203,11 @@ pub struct TestOutcome {
     pub definition: DefPath,
     pub output: Output,
     pub timed_out: bool,
-    /// Time spent launching, running and collecting the child or replay pair.
-    /// A cached result has no child time.
     pub wall_time: Duration,
     pub(crate) corpus: Option<&'static str>,
     pub(crate) laws: LawReport,
     pub(crate) coverage: RunCoverage,
-    /// The recorded pass under this run's key that the run contradicted: the
-    /// run is `nondeterministic` (cli.md, "Test failures").
     pub recorded: Option<Recorded>,
-    /// With `--debug`, what this run kept of its tape.
     pub(crate) tape: Option<Tape>,
     pub(crate) sweep_failure: Option<launch::sweep::Failure>,
     pub(crate) outcome_record: Option<Vec<u8>>,
@@ -229,9 +216,6 @@ pub struct TestOutcome {
 }
 
 impl TestOutcome {
-    /// PROG-3 maps every Error, failure, stop and not-started outcome to
-    /// nonzero. A run that contradicts its recorded pass does not pass, nor
-    /// does one whose requested law rows could not be observed.
     pub fn passed(&self) -> bool {
         !self.timed_out
             && self.output.status.success()
@@ -240,7 +224,6 @@ impl TestOutcome {
             && self.unobserved_laws().is_none()
     }
 
-    /// Why the law rows this run asked for could not be observed.
     pub fn unobserved_laws(&self) -> Option<&str> {
         match &self.laws {
             LawReport::Unobserved(cause) => Some(cause),
@@ -248,7 +231,6 @@ impl TestOutcome {
         }
     }
 
-    /// How a `nondeterministic` run differs from its recorded pass.
     pub fn nondeterminism(&self) -> Option<String> {
         failure::contradiction(self)
     }
@@ -281,16 +263,11 @@ pub fn affinity_jobs() -> io::Result<NonZeroUsize> {
     hirsel_host_tools::available_cpus()
 }
 
-/// A published release recipe and what its assembly takes, apart from the
-/// checked product.
 enum Published {
     Ready(hirsel_core_driver::native::recipe_build::Publication),
     Stored(hirsel_core_ids::ContentHash, CodeStore),
 }
 
-/// What the launches one request stages share: its release recipes publish
-/// to one test batch store, and its development object builds share one set
-/// of bodies.
 #[derive(Default)]
 pub(crate) struct StagedBatch {
     recipes: Option<CodeStore>,
@@ -306,10 +283,8 @@ struct ReleaseLaunch {
 }
 
 impl ReleaseLaunch {
-    /// A test recipe is published at the default allowance because a recipe
-    /// always names one. The test image links the run's own allowance, like
-    /// the test's other engines, so an omitted one stays omitted and the
-    /// program's `PlaceConfig.n_place` serves (launch.md "linked allowance").
+    /// A test recipe is published at the default allowance because a recipe always
+    /// names one; the test image links the run's own allowance so an omitted one stays omitted.
     fn assemble(self) -> Result<hirsel_core_driver::BuildProduct, NativeStop> {
         self.assemble_with_options().map(|(built, _)| built)
     }
@@ -338,8 +313,6 @@ impl ReleaseLaunch {
     }
 }
 
-/// Either a published release recipe or a staged LLVM development object build
-/// ready to assemble after the checked product has been dropped.
 enum StagedBuild {
     Release(ReleaseLaunch),
     Objects(hirsel_core_driver::native::StagedObjectBuild),
@@ -356,8 +329,6 @@ impl StagedBuild {
     }
 }
 
-/// An LLVM test launch (development or release) staged before the checked
-/// product is dropped (`docs/implementation/release-memory.md`, slice 3).
 struct StagedLaunch {
     test: DefPath,
     build: StagedBuild,
@@ -496,8 +467,6 @@ fn finish_test_launch(
 
 enum TestLaunch {
     Cached(TestOutcome),
-    /// The launch, the executable it runs, and the plan its pass key came
-    /// from when it has one.
     Run(
         LaunchSpec,
         PathBuf,
@@ -526,15 +495,11 @@ impl CheckedLaunch<'_> {
 struct TestProduct<'a>(&'a CheckProduct);
 
 impl<'product> TestProduct<'product> {
-    /// The caller supplies this test's root limit and grants explicitly. Nothing
-    /// here chooses a default, shares a run, or stops the caller's remaining tests.
     #[cfg(test)]
     fn run_test(&self, test: &DefPath, options: &NativeOptions) -> Result<TestOutcome, NativeStop> {
         self.run_test_with_timeout(test, options, None)
     }
 
-    /// An optional execution-only deadline. Checking, compiling and linking are
-    /// outside this bound; a timed-out test fails without ending later runs.
     #[cfg(test)]
     fn run_test_with_timeout(
         &self,
@@ -545,7 +510,6 @@ impl<'product> TestProduct<'product> {
         self.run_test_with_runner(test, options, timeout, &Runner::Native)
     }
 
-    /// Run a checked test with explicit native or emulator execution inputs.
     #[cfg(test)]
     fn run_test_with_runner(
         &self,
@@ -558,7 +522,6 @@ impl<'product> TestProduct<'product> {
             .map(|(outcome, _)| outcome)
     }
 
-    /// Reuse a passing native test when its checked code and launch inputs match.
     #[cfg(test)]
     fn run_test_reusing(
         &self,
@@ -588,11 +551,6 @@ impl<'product> TestProduct<'product> {
         .run_here(self.0, &context)
     }
 
-    /// A test's launch, or its stored pass. `recorded` holds the plain
-    /// runtime a foreign test of a recording request builds with (FFI-8);
-    /// `laws` asks for law rows. One reach serves the test's plan, its pass
-    /// key and its build. A seeded determined launch takes the closed
-    /// schedule of its seed when `schedule` allows it.
     #[allow(clippy::too_many_arguments)]
     fn test_launch(
         &self,
@@ -618,8 +576,6 @@ impl<'product> TestProduct<'product> {
         }
     }
 
-    /// Prepare a test launch up to recipe publication or object staging so
-    /// native sessions can drop the checked product before linking and running.
     #[allow(clippy::too_many_arguments)]
     fn prepare_test_launch(
         &self,
@@ -655,8 +611,6 @@ impl<'product> TestProduct<'product> {
             return Ok(PreparedTestLaunch::Cached(cached_outcome(test, pass)));
         }
         let mut checked = self.checked_test_launch(test, options, recorded, false)?;
-        // An attempt reserves its entire executable volume before the compiler
-        // starts. Seeds share its bounded native link slots until retirement.
         checked.options.keep_image = cache.is_some_and(|cache| cache.attempt);
         let plan = if cache.is_some() || schedule && seed.is_some() {
             Some(checked.plan(self.0, test, runner, laws, recorded.is_some(), None)?)
@@ -749,8 +703,6 @@ impl<'product> TestProduct<'product> {
         .map(PreparedTestLaunch::Ready)
     }
 
-    /// `recorded` holds the plain runtime a foreign test of a recording
-    /// request builds with instead (FFI-8).
     fn checked_test_launch(
         &self,
         test: &DefPath,
@@ -811,9 +763,6 @@ impl<'product> TestProduct<'product> {
         })
     }
 
-    /// Publish `test`'s release recipe from its compact reach, which this
-    /// consumes. The result assembles without the checked product, so a
-    /// caller that holds no other use for the product drops it first.
     fn publish_reached(
         &self,
         test: &DefPath,
@@ -867,8 +816,6 @@ impl<'product> TestProduct<'product> {
         })
     }
 
-    /// The release recipe or staged LLVM development object build `--link-only`
-    /// assembles for `test` under its configured `options`.
     fn stage_link_only_llvm(
         &self,
         test: &DefPath,
@@ -881,8 +828,6 @@ impl<'product> TestProduct<'product> {
         self.stage_native(test, checked.reached, &checked.options, recipe, batch)
     }
 
-    /// Parallel-safe staging of one development object build (or a per-test
-    /// recipe override) into `objects`.
     fn stage_link_only_objects(
         &self,
         test: &DefPath,
@@ -906,7 +851,6 @@ impl<'product> TestProduct<'product> {
         }
     }
 
-    /// Stage `reached` for assembly after `CheckProduct` drops (`release-memory.md`).
     fn stage_native(
         &self,
         test: &DefPath,
@@ -937,8 +881,6 @@ impl<'product> TestProduct<'product> {
         }
     }
 
-    /// `options` reduced to what `test`'s parameters take. A test's image is
-    /// linked into its session's scratch directory and never kept.
     fn granted(&self, test: &DefPath, options: &NativeOptions) -> NativeOptions {
         let mut options = options.clone();
         options.law_timing = true;

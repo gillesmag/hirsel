@@ -1,11 +1,3 @@
-//! Signer discovery and least-privileged choice (cli.md, Signers).
-//!
-//! Candidates come in discovery order: an explicit `--key` or `--agent-key` alone; otherwise
-//! `HIRSEL_OWNER_KEY`, `HIRSEL_SIGNING_KEY`, a GitHub Actions job and a GitLab token, then the
-//! key store's file for the intent's scope, the ssh-agent's Ed25519-family keys and
-//! `~/.ssh/id_ed25519`. Each intent is signed by the candidate whose grant permits its action
-//! with the least privilege, ties going to discovery order.
-
 pub(super) mod agent;
 pub(super) mod ci;
 pub(super) mod keys;
@@ -51,7 +43,6 @@ impl Intent<'_> {
         ])
     }
 
-    /// The PerIntent audience (registry.md §1).
     pub(super) fn audience(&self, bytes: &[u8]) -> String {
         format!(
             "{}/intent/{}/{}/{}",
@@ -66,12 +57,10 @@ impl Intent<'_> {
 enum Signer {
     Key(keys::Key),
     Agent(agent::AgentKey),
-    /// The job's identity is learned from its first token.
     GitHub {
         endpoint: ci::GitHub,
         workload: Option<ci::Workload>,
     },
-    /// A fixed-audience token, spent on the first intent it signs.
     GitLab {
         token: String,
         workload: ci::Workload,
@@ -92,9 +81,6 @@ impl Candidate {
         }
     }
 
-    /// The grants this candidate can sign as for `intent`, whose SHA-256 is `digest`: its
-    /// key's own, or each grant naming its job. A fixed-audience token signs only a publish,
-    /// and only the one intent it first signed.
     fn grants<'g>(&self, grants: &'g [Grant], action: Action<'_>, digest: &[u8]) -> Vec<&'g Grant> {
         let subject = match &self.signer {
             Signer::Key(key) => key.subject(),
@@ -140,8 +126,6 @@ impl Candidate {
     }
 }
 
-/// How much a grant lets its holder do, least first: a publisher listing packages, then a
-/// publisher for every package, then a publisher with `advise`, then an owner.
 pub(super) fn rank(grant: &Grant) -> u8 {
     match &grant.role {
         Role::Publisher { advise: true, .. } => 2,
@@ -153,8 +137,6 @@ pub(super) fn rank(grant: &Grant) -> u8 {
     }
 }
 
-/// Of the candidates' grants, in discovery order, the least-privileged one permitting
-/// `action`, with its candidate's index; ties go to the earlier candidate.
 pub(super) fn least_privileged<'g>(
     candidates: &[Vec<&'g Grant>],
     action: Action<'_>,
@@ -170,7 +152,6 @@ pub(super) fn least_privileged<'g>(
 pub(super) struct Signed {
     pub(super) subject: Value,
     pub(super) proof: String,
-    /// `KIND SHA256:… (source), role of scope`.
     pub(super) report: String,
 }
 
@@ -265,7 +246,6 @@ impl Signers {
             });
         }
         signers.store = data_home().map(|data| data.join("hirsel/keys"));
-        // An absent or unreachable agent only means it offers no candidate.
         if let Some(socket) = agent_socket()
             && let Ok(keys) = agent::identities(&socket)
         {
@@ -274,7 +254,6 @@ impl Signers {
                 signer: Signer::Agent(key),
             }));
         }
-        // A missing, encrypted or security-key default file signs through the agent, if at all.
         if let Some(home) = absolute("HOME") {
             let path = home.join(".ssh/id_ed25519");
             if let Ok(text) = read_file(&path)
@@ -288,8 +267,6 @@ impl Signers {
         Ok(signers)
     }
 
-    /// Validate local signer availability without signing an intent or sending its
-    /// digest to a token endpoint. Staged keys only count without an explicit signer.
     pub(super) fn enrollment_candidates<'a>(
         &mut self,
         intent: &Intent<'_>,
@@ -432,7 +409,6 @@ impl Signers {
         Ok(found)
     }
 
-    /// The key-store file for `scope`, read once: mode 0600 and a PEM key.
     fn load_scoped(&mut self, scope: &str) -> Result<(), Failure> {
         if self.explicit || self.scoped.contains_key(scope) {
             return Ok(());
@@ -475,8 +451,6 @@ impl Signers {
             .collect()
     }
 
-    /// Sign `intent` with the least-privileged candidate whose grant in `grants` permits
-    /// `action`, or with the explicit signer when its grant permits it.
     pub(super) fn authorize(
         &mut self,
         intent: &Intent<'_>,
@@ -555,7 +529,6 @@ impl Signers {
     }
 }
 
-/// A non-key-list genesis is signed by the newly created owner.
 pub(super) fn sign_genesis_owner(
     key: &keys::Key,
     intent: &Intent<'_>,

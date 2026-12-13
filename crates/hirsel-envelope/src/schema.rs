@@ -1,10 +1,6 @@
-//! Canonical Draft 2020-12 JSON Schema for the Hirsel CLI v2 envelope and NDJSON stream records,
-//! plus a schema-driven Draft 2020-12 validator used as the test oracle.
-
 use crate::{RefusalCode, SCHEMA_VERSION};
 use serde_json::{Value, json};
 
-/// Shared `$defs` referenced by both `Envelope` and `StreamRecord` schemas and `--help --json`.
 pub fn shared_defs() -> Value {
     let refusal_codes: Vec<&'static str> = RefusalCode::ALL.iter().map(|c| c.as_str()).collect();
     json!({
@@ -374,7 +370,6 @@ pub fn shared_defs() -> Value {
     })
 }
 
-/// Canonical Draft 2020-12 JSON Schema for `Envelope<R>` (`G-99`: `v: 2`, top-level `diagnostics`).
 pub fn envelope_schema() -> Value {
     json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -439,13 +434,11 @@ pub fn envelope_schema() -> Value {
     })
 }
 
-/// Validate a JSON document against the canonical `cli-envelope.v2.json` Draft 2020-12 schema.
 pub fn validate_envelope(instance: &Value) -> Result<(), Vec<String>> {
     let root = envelope_schema();
     validate(&root, &root, instance)
 }
 
-/// Validate a JSON document against `#/$defs/StreamRecord` in `cli-envelope.v2.json`.
 pub fn validate_stream_record(instance: &Value) -> Result<(), Vec<String>> {
     let root = envelope_schema();
     let stream_schema =
@@ -453,7 +446,6 @@ pub fn validate_stream_record(instance: &Value) -> Result<(), Vec<String>> {
     validate(&root, stream_schema, instance)
 }
 
-/// Validate `instance` against Draft 2020-12 `schema` (resolving `$ref` against `root`).
 pub fn validate(root: &Value, schema: &Value, instance: &Value) -> Result<(), Vec<String>> {
     let mut errors = Vec::new();
     validate_node(root, schema, instance, "$", &mut errors);
@@ -686,8 +678,6 @@ fn matches_type(kind: &str, value: &Value) -> bool {
     }
 }
 
-/// Evaluate the small regex subset used in Draft 2020-12 `pattern` constraints:
-/// anchors (`^`, `$`), literals, `.`, character classes (`[a-z0-9_]`), and `*`, `+`, `?`.
 fn matches_pattern(pattern: &str, text: &str) -> bool {
     let anchored_start = pattern.starts_with('^');
     let anchored_end = pattern.ends_with('$');

@@ -1,11 +1,3 @@
-//! The standard library seed, `core/std`: its library files and its contract tests
-//! (`core/std/tests`), checked against the canonical core library `core/core`.
-//!
-//! `std_seed_parses_and_resolves` is the acceptance gate: any parse or name-resolution
-//! refusal in a std or contract-test file fails it. `std_bodies_never_halt_silently` runs
-//! the front-end slices over every library body and contract test and fails on a body
-//! whose emission stopped without a refusal or a gap.
-
 use crate::cases::{line_col, run_expect};
 use crate::{Checked, package};
 use hirsel_core_front::*;
@@ -21,7 +13,6 @@ fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// The `.hirsel` files directly in `dir`, each one module named `prefix` then its stem.
 fn sources(dir: &Path, prefix: &[&str], signatures: bool) -> Vec<ModuleSource> {
     let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
         .expect("source directory reads")
@@ -77,7 +68,6 @@ fn marked_contracts_run_only_in_the_native_walker() {
         selected.iter().map(|s| &s.file).collect::<Vec<_>>(),
         [&later, &public]
     );
-    // The marker is a tests-loader convention, never a library-source exclusion.
     assert_eq!(sources(dir, &[], false).len(), 3);
 }
 
@@ -96,7 +86,6 @@ fn core_contract_directory_is_not_part_of_the_std_seed() {
             .iter()
             .all(|s| s.file.parent() == Some(repo().join("core/core").as_path()))
     );
-    // Root-only discovery does not hide invalid real source files.
     let scratch = tempfile::tempdir().unwrap();
     let dir = scratch.path();
     std::fs::create_dir(dir.join("tests")).unwrap();
@@ -121,8 +110,6 @@ fn core_contract_directory_is_not_part_of_the_std_seed() {
     );
 }
 
-/// The std sources and their contract tests. The native contract walker adds
-/// its cases to std, while the @test runner checks consumers in stdtests.
 fn manifest() -> CorpusManifest {
     let root = repo();
     let core = package("core");
@@ -172,12 +159,10 @@ fn is_seed(p: &PackageId) -> bool {
     matches!(p.name.as_str(), "std" | "stdtests")
 }
 
-/// The report covers std's bodies and core's (core-form-883: class C operations).
 fn is_reported(p: &PackageId) -> bool {
     is_seed(p) || p.name == "core"
 }
 
-/// A row's module: std's as written, core's prefixed, since std extends core's modules.
 fn label(p: &PackageId, modules: &[String]) -> String {
     let m = modules.join(".");
     if is_seed(p) { m } else { format!("core.{m}") }
@@ -196,7 +181,6 @@ fn seed_corpus() -> Corpus {
         {
             continue;
         }
-        // The native walker appends the same generator's definitions to this module.
         let generator = source
             .file
             .parent()
@@ -255,8 +239,6 @@ fn std_seed_parses_and_resolves() {
     assert!(refusals.is_empty(), "{}", refusals.join("\n"));
 }
 
-/// A std or core body whose emission stopped without a refusal or a gap would be counted
-/// accepted while its program silently computes something else (`list.sum` returned 0).
 #[test]
 fn std_bodies_never_halt_silently() {
     let halted: Vec<String> = std_seed_check()
@@ -267,7 +249,6 @@ fn std_bodies_never_halt_silently() {
     assert!(halted.is_empty(), "{}", halted.join("\n"));
 }
 
-/// The checker's outcome per std body and per contract test, as a markdown report.
 fn std_seed_check() -> String {
     check_corpus(seed_corpus())
 }
@@ -340,7 +321,6 @@ fn check_corpus(corpus: hirsel_core_resolve::Corpus) -> String {
             r.message.replace('|', "\\|")
         )
     };
-    // Declaration and signature refusals, by the item they are in.
     let mut by_item: BTreeMap<(String, u32), Vec<String>> = BTreeMap::new();
     for r in p
         .refusals
@@ -436,7 +416,6 @@ fn float_constant_tables_are_read_only_data() {
         .collect();
     let p = Program::declare(&index, &modules);
     let checked = Checked::corpus(&corpus);
-    // The powers of five serve Ryū in core, which std's float printing calls.
     for (module, name) in [
         ("float", "SHIFTS"),
         ("float", "POW10_64"),
@@ -512,8 +491,6 @@ fn float_constant_tables_are_read_only_data() {
     println!("{}", hirsel_core_ir::text::print(&module));
 }
 
-/// Rigid numeric operands used to disappear, making every nonempty sum return zero.
-/// These existing core contracts exercise closed helpers with u8/i8/u64/i64 rows.
 #[test]
 fn generic_numeric_core_contracts() {
     let corpus = seed_corpus();
@@ -585,7 +562,6 @@ fn generic_numeric_core_contracts() {
 #[test]
 fn seed_report_keeps_refusals_on_constant_items() {
     let mut corpus = manifest().load().unwrap();
-    // Keep the real core package but replace std bodies with a constant-only module.
     corpus.sources.retain(|s| s.module.package.name == "core");
     let std = corpus
         .manifest

@@ -2,8 +2,6 @@ use serde::{Deserialize, Serialize};
 
 macro_rules! refusal_codes {
     ($( $(#[$meta:meta])* $variant:ident => $wire:literal, )*) => {
-        /// Closed `snake_case` machine refusal code across compiler, runtime, package,
-        /// registry, data, and operator surfaces (`G-99`).
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
         #[serde(rename_all = "snake_case")]
         pub enum RefusalCode {
@@ -11,19 +9,16 @@ macro_rules! refusal_codes {
         }
 
         impl RefusalCode {
-            /// All declared refusal codes in declaration order.
             pub const ALL: &'static [Self] = &[
                 $( Self::$variant, )*
             ];
 
-            /// Canonical `snake_case` wire spelling.
             pub const fn as_str(self) -> &'static str {
                 match self {
                     $( Self::$variant => $wire, )*
                 }
             }
 
-            /// Parse a canonical `snake_case` wire spelling.
             pub fn from_wire(value: &str) -> Option<Self> {
                 match value {
                     $( $wire => Some(Self::$variant), )*
@@ -35,7 +30,6 @@ macro_rules! refusal_codes {
 }
 
 refusal_codes! {
-    // Compiler / check / build / fix
     CheckRefused => "check_refused",
     BuildRefused => "build_refused",
     CompilerGap => "compiler_gap",
@@ -45,7 +39,6 @@ refusal_codes! {
     NewStore => "new_store",
     NotAPlace => "not_a_place",
     PackageCheckFailed => "package_check_failed",
-    // Tests / runtime execution / replay / tape
     TestFailed => "test_failed",
     NoTests => "no_tests",
     GuestFailed => "guest_failed",
@@ -65,7 +58,6 @@ refusal_codes! {
     ReleaseMismatch => "release_mismatch",
     RevisionUnknown => "revision_unknown",
     CredentialsRequired => "credentials_required",
-    // Capabilities / authority / consent / policy / packages
     GrantMissing => "grant_missing",
     AuthorityDenied => "authority_denied",
     AuditFindings => "audit_findings",
@@ -77,12 +69,10 @@ refusal_codes! {
     InputRequired => "input_required",
     RegistryCooldown => "registry_cooldown",
     PartialPublication => "partial_publication",
-    // Data / config (.hcfg)
     DataInvalid => "data_invalid",
     DataIncomplete => "data_incomplete",
     DataRootUnresolved => "data_root_unresolved",
     DataSchemaUnavailable => "data_schema_unavailable",
-    // Registry
     RegistryAuthority => "registry_authority",
     RegistryRole => "registry_role",
     RegistryNoOwner => "registry_no_owner",
@@ -106,7 +96,6 @@ refusal_codes! {
     RegistryRecoveryOnDisk => "registry_recovery_on_disk",
     RegistryLoginKeyProof => "registry_login_key_proof",
     RegistryClassicalOwner => "registry_classical_owner",
-    // Operator / host / store / dev / toolchain / CLI
     InvalidInput => "invalid_input",
     InvalidName => "invalid_name",
     UnsupportedEnvelopeVersion => "unsupported_envelope_version",

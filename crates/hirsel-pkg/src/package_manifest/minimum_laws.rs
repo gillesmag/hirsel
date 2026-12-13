@@ -61,10 +61,8 @@ fn minimum_hirsel_is_read_before_the_schema() {
     (package("pkg_v1.", " min_hirsel: \"9.0.0\",", future), &released, unsatisfied),
     (package("pkg_v2.", " min_hirsel: \"9.0.0\",", future), &released, unsatisfied),
     (nested, &released, unsatisfied),
-    // Satisfied, by the core or by a local build: the schema decides.
     (package("pkg_v1.", " min_hirsel: \"0.5.0\",", future), &released, "unknown field"),
     (package("pkg_v1.", " min_hirsel: \"9.0.0\",", future), &local, "unknown field"),
-    // MIN-1 on a manifest this schema reads.
     (
         package("pkg_v1.", "", ""),
         &released,

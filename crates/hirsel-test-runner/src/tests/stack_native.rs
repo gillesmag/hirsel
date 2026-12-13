@@ -1,10 +1,3 @@
-// FAIL-17 on the native engines, over the laws of the case corpus
-// (core/front/cases/rules/FAIL-17-stack.hirsel, reference runs on the evaluator): every
-// law holds in main on a task stack, and a 10 MiB
-// chain of non-recursive frames fails a spawned task with `Stack` (its join is an
-// error) or is caught by an isolate inside it, and an uncaught `Stack` in main ends
-// the run with status 101 and a `Stack at` cause line (PROG-3). The walk laws compare,
-// hash and clone values a million levels deep. Oracle: FAIL-17.
 const FAIL17_TESTS: &str = r#"
 resource type OnRefusal { depth: u64 } drop(r) { let _ = deep(r.depth); }
 
@@ -100,11 +93,6 @@ fn main_laws() -> Result[(), Exit] {
 }
 "#;
 
-// FAIL-17's frame ceiling is half the 7.5 MiB allowance, 3,932,160 bytes, and
-// covers the machine frame. The front counts the spawn argument's 2,304 KiB slot,
-// which is under the ceiling. The engine adds the task's entry buffer of the same
-// size plus its code word, which no body slot counts: a frame that keeps both is
-// refused. An optimiser may drop the argument copy; that frame fits, and it runs.
 fn task_input_frame_ceiling(backend: Backend) {
     let dir = tempfile::tempdir().unwrap();
     let source = r#"
@@ -145,7 +133,6 @@ fn sends(tasks: Tasks) -> Result[(), Exit] waits {
                     "{error}"
                 );
             }
-            // Unoptimised code keeps the argument slot and the entry buffer.
             Ok(outcome) => {
                 assert!(optimize, "an unoptimised frame holds both copies");
                 assert_eq!(
@@ -160,8 +147,6 @@ fn sends(tasks: Tasks) -> Result[(), Exit] waits {
 }
 
 fn fail17_stack_laws(backend: Backend) {
-    // FAIL-17's native layout: the allowance, the cleanup margin, two frames at the
-    // ceiling and 512 KiB of engine calls. One page less is not a task stack.
     const FLOOR: u64 = (7680 + 256 + 2 * 3840 + 512) * 1024;
     for page in [4096, 16384] {
         assert!(hirsel_core_layout::stack::admits_reservation(FLOOR, page));
@@ -173,7 +158,6 @@ fn fail17_stack_laws(backend: Backend) {
     task_input_frame_ceiling(backend);
     let dir = tempfile::tempdir().unwrap();
     let laws = include_str!("../../../../core/front/cases/rules/FAIL-17-stack.hirsel");
-    // The corpus's refused frame is the build-time law; these runs exclude it.
     let laws = &laws[..laws.find("// A frame of two 2 MiB locals").unwrap()];
     let source = format!("{laws}{FAIL17_TESTS}");
     let product = Driver::new(hirsel_compiler_id::IDENTITY)
@@ -194,7 +178,6 @@ fn fail17_stack_laws(backend: Backend) {
     options.grant_mask = 1 << grant_kind("Tasks").unwrap();
     for optimize in [false, true] {
         options.codegen = hirsel_core_ids::CodegenProfile::native_default(optimize);
-        // The walk laws hold two values a million levels deep at once.
         for (name, code, limit) in [
             ("main_laws", 0, 1 << 20),
             ("walk_laws", 0, 1 << 28),
@@ -221,8 +204,6 @@ fn fail17_stack_laws(backend: Backend) {
                 "{name} optimize {optimize}: {stderr}"
             );
             if matches!(name, "owned_uncaught" | "task_input_owned") {
-                // The primary refusal belongs to the callee holding the only
-                // resource. Its drop recurses past the released cleanup margin.
                 let mut sites = stderr.lines();
                 let refused = if name == "task_input_owned" {
                     "fn task_input_carry("

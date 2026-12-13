@@ -1,9 +1,3 @@
-/// `hirsel prof` and `hirsel prof attach` on a slab-delivered program (Gavel
-/// CS-3) name the definition that burns its CPU. Bug: the slab host installs the
-/// image's text in anonymous memory, which no file symbol table covers, so attach
-/// left every sample of a development `hirsel test` child unresolved, and a launch
-/// refused the script as no compiled image. The oracle is the source: `hot` is the
-/// only definition that loops.
 #[test]
 fn profiler_resolves_a_slab_programs_hot_definition_launched_and_attached() {
     use std::time::{Duration, Instant};
@@ -49,7 +43,6 @@ pub fn main() -> Result[(), Exit] {
             .unwrap()
         };
         let (total, unresolved) = (meta("samples_total"), meta("unresolved_samples"));
-        // Self samples by leaf function, most first.
         let leaves: Vec<(Option<String>, Option<String>, i64)> = db
             .prepare(
                 "SELECT f.name, f.def_path, count(*) AS n FROM cpu_sample s
@@ -84,8 +77,6 @@ pub fn main() -> Result[(), Exit] {
         .unwrap()
         .spawn()
         .unwrap();
-    // Attach once the host has made its text executable, as a user attaches to a
-    // running `hirsel test` child: an anonymous executable mapping, named or not.
     let installed = || {
         crate::testing::host_probes::child_maps(child.id())
             .lines()

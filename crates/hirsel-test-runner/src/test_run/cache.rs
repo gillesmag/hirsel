@@ -23,11 +23,9 @@ use std::{
 const FAILURE_SCHEMA: u32 = 6;
 const PROXY_SCHEMA: u32 = 1;
 const EVIDENCE_LIMIT: u64 = 256 * 1024 * 1024;
-/// The Zstandard level a test snapshot is stored at.
 const SNAPSHOT_LEVEL: i32 = 3;
 
 type Observed = (Output, LawReport, RunCoverage);
-/// A recorded pass and the wall time its execution took.
 pub(super) type Pass = (Output, LawReport, RunCoverage, Duration);
 
 #[derive(Debug)]
@@ -49,7 +47,6 @@ impl Miss {
     }
 }
 
-/// The outputs of the recorded pass a run contradicted (cli.md, "Test failures").
 #[derive(Debug, Deserialize, Serialize)]
 pub struct Recorded {
     pub tester: Option<ContentHash>,
@@ -57,9 +54,6 @@ pub struct Recorded {
     pub stderr: Vec<u8>,
 }
 
-/// What a pass's record names besides its key: the digest of the
-/// comparable inputs the key was derived from, the verify domain and the
-/// verdict epoch.
 #[derive(Clone, Debug)]
 pub(super) struct Claim {
     pub config: ContentHash,
@@ -69,8 +63,6 @@ pub(super) struct Claim {
 
 #[cfg(test)]
 impl Claim {
-    /// What a law's hand-written pass claims: a test tool's domain at
-    /// epoch 0.
     pub(super) fn of_law() -> Self {
         Self {
             config: ContentHash::of_bytes(b"a law's comparable inputs"),
@@ -83,7 +75,6 @@ impl Claim {
     }
 }
 
-/// The test instances whose last run in one package directory failed.
 #[derive(Deserialize, Serialize)]
 struct Failures {
     schema: u32,
@@ -91,8 +82,6 @@ struct Failures {
     failed: Vec<(String, Option<u64>)>,
 }
 
-/// Fast-path mapping from a checked snapshot + launch options proxy key to
-/// its content-addressed `test-fixed-inputs.v3` digest and portability flag.
 #[derive(Deserialize, Serialize)]
 struct Proxy {
     schema: u32,
@@ -109,16 +98,11 @@ pub struct TestCache {
     remote: Option<Arc<Remote>>,
     portable: bool,
     read_only: bool,
-    /// Whether a run records its pass or dispute here and offers it to the
-    /// remote: off under `--no-cache-write`.
     write: bool,
-    /// Whether `root` exists as a private pass-store directory on disk; false
-    /// under `--no-cache-write` when `--test-cache` has not been created.
     local_store: bool,
 }
 
 impl TestCache {
-    /// A cache that cannot be opened leaves every test to execute.
     pub fn open(root: &Path) -> Option<Self> {
         let cache = Self::at(root)?;
         if !private_directory(&cache.root) {
@@ -133,14 +117,12 @@ impl TestCache {
         private_directory(&cache.root).then_some(cache)
     }
 
-    /// Keep all tapes until the owner of the private cache transfers them.
     pub fn for_attempt(mut self, collection: Option<super::candidate::Collection>) -> Self {
         self.collection = collection;
         self.attempt = true;
         self
     }
 
-    /// Explanation may consult an existing store without creating one.
     pub fn read_only(root: &Path) -> Option<Self> {
         let cache = Self::at(root)?;
         private_directory(&cache.root).then_some(Self {
@@ -149,9 +131,6 @@ impl TestCache {
         })
     }
 
-    /// Open for `--no-cache-write` without creating `root`: consults `root` if
-    /// it already exists as a private directory, and still serves remote
-    /// verdicts in memory when `root` does not exist yet.
     pub fn open_without_writes(root: &Path) -> Option<Self> {
         let mut cache = Self::at(root)?;
         cache.write = false;
@@ -174,8 +153,6 @@ impl TestCache {
         })
     }
 
-    /// The cache read as before, but recording no pass or dispute and
-    /// offering nothing (`--no-cache-write`).
     pub fn without_writes(self) -> Self {
         Self {
             write: false,
@@ -204,10 +181,6 @@ impl TestCache {
         &self.root
     }
 
-    /// Store a snapshot's canonical `bytes` under `digest`, as one
-    /// Zstandard frame that records its content size. A snapshot over the
-    /// evidence limit, raw or framed, is not kept: [`Self::snapshot`] would
-    /// refuse it.
     pub(super) fn save_snapshot(&self, digest: ContentHash, bytes: &[u8]) -> io::Result<()> {
         if !self.write || !self.local_store || bytes.len() as u64 > EVIDENCE_LIMIT {
             return Ok(());
@@ -222,7 +195,6 @@ impl TestCache {
         Ok(())
     }
 
-    /// The canonical bytes of the snapshot stored under `digest`.
     pub(super) fn snapshot(&self, digest: ContentHash) -> Option<Vec<u8>> {
         if !self.local_store {
             return None;
@@ -236,8 +208,6 @@ impl TestCache {
         ContentHash::of_parts("hirsel.test-failures.v1", [scope.as_os_str().as_bytes()])
     }
 
-    /// The test instances (definition and seed) whose last run under the
-    /// package directory `scope` failed, in the order they were reported.
     pub fn failures(&self, scope: &Path) -> Vec<(String, Option<u64>)> {
         if !self.local_store {
             return Vec::new();
@@ -252,7 +222,6 @@ impl TestCache {
             .map_or_else(Vec::new, |record| record.failed)
     }
 
-    /// Update a package's failed selection from a complete test report.
     pub fn record_result_rows(&self, scope: &Path, rows: &[serde_json::Value]) -> io::Result<()> {
         let ran = rows
             .iter()
@@ -277,8 +246,6 @@ impl TestCache {
         self.record_failures(scope, &names, failed)
     }
 
-    /// Replace the record of every test that `ran` under `scope` with the
-    /// instances of them that `failed`; other tests keep their record.
     pub(super) fn record_failures(
         &self,
         scope: &Path,
@@ -449,15 +416,10 @@ impl TestCache {
         ))
     }
 
-    /// A local contradiction: this host's own runs of `key` disagreed, so
-    /// no record of `key` is served or written again.
     fn dispute_path(&self, key: ContentHash) -> PathBuf {
         self.root.join("disputes").join(key.to_string())
     }
 
-    /// A remote contradiction: a run here disagreed with `tester`'s record
-    /// of `key`, so that tester's record of `key` is no longer served, and
-    /// every other tester's and this host's still are.
     fn remote_dispute(&self, tester: ContentHash, key: ContentHash) -> PathBuf {
         let remote = self.root.join("disputes").join("remote");
         remote.join(tester.to_string()).join(key.to_string())
@@ -516,10 +478,6 @@ impl TestCache {
         found.map(|(_, _, pass)| pass).ok_or(miss)
     }
 
-    /// The pass recorded for `key`, else the execution that holds `key` to
-    /// record one (`begin`), if it could be held. A hit takes no lock. A miss
-    /// takes the key and looks again under it, so of two runs that both
-    /// missed, the later serves the earlier's pass. `rerun` serves none.
     pub(super) fn serve(
         &self,
         key: ContentHash,
@@ -540,12 +498,6 @@ impl TestCache {
         execution.is_some().then(lookup).flatten().ok_or(execution)
     }
 
-    /// Hold the same key from before child startup through the verdict. Even
-    /// two callers that both planned a miss cannot execute the key concurrently.
-    /// A cache that writes nothing takes no lock: it records nothing to race.
-    /// Taking it marks it used. `gc` unlinks a lock no run holds that none
-    /// took for 90 minutes (`collect`), so one taken on a name it swept is
-    /// taken again on the name.
     pub(super) fn begin(&self, key: ContentHash, claim: Claim) -> io::Result<Execution> {
         let lock = match self.write {
             true => {
@@ -761,8 +713,6 @@ impl Execution {
 mod snapshot_laws {
     use super::*;
 
-    /// A stored snapshot whose frame header records more than the evidence
-    /// limit is a miss, with nothing reserved for the size it records.
     #[test]
     fn a_snapshot_frame_recording_past_the_evidence_limit_is_a_miss() {
         let dir = tempfile::tempdir().unwrap();
@@ -777,9 +727,6 @@ mod snapshot_laws {
         assert_eq!(cache.snapshot(digest).as_deref(), Some(&b"snapshot"[..]));
     }
 
-    /// B1: a native test pass lookup accepts only `Outcome::Passed` matching
-    /// the expected claim (`domain`, `epoch`, `config`), never another outcome
-    /// variant or another claim's record stored under the same key.
     #[test]
     fn lookup_rejects_non_passed_and_mismatched_claim_verdicts() {
         let dir = tempfile::tempdir().unwrap();

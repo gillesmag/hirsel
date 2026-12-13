@@ -13,7 +13,6 @@ use std::io;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
-/// Refuse a running image that cannot locate an installation on disk.
 pub fn require_named_compiler(executable: &Path) -> io::Result<()> {
     if !compiler_path_is_named(executable)? {
         return Err(anonymous_compiler());
@@ -28,7 +27,6 @@ fn anonymous_compiler() -> io::Error {
     )
 }
 
-/// A timestamp on the host monotonic clock, shared by local processes.
 pub fn monotonic_ns() -> io::Result<u64> {
     let mut now = libc::timespec {
         tv_sec: 0,
@@ -41,12 +39,10 @@ pub fn monotonic_ns() -> io::Result<u64> {
     Ok(now.tv_sec as u64 * 1_000_000_000 + now.tv_nsec as u64)
 }
 
-/// Resolve a program path, searching the given PATH for a bare name.
 pub fn find_program(program: &Path, search: &OsStr) -> io::Result<PathBuf> {
     find_program_path(program, search)?.canonicalize()
 }
 
-/// Select the path a program is invoked through, retaining its final symlink.
 pub fn find_program_path(program: &Path, search: &OsStr) -> io::Result<PathBuf> {
     if program.components().count() > 1 || program.is_absolute() {
         return std::path::absolute(program);
@@ -80,9 +76,6 @@ fn check_runtime_directory(path: &Path, uid: libc::uid_t) -> io::Result<()> {
     ))
 }
 
-/// True when a private per-user runtime root is available (`XDG_RUNTIME_DIR`
-/// or the host OS's private per-user runtime directory), without falling back
-/// to `/tmp`.
 pub fn has_private_runtime_directory() -> bool {
     // SAFETY: geteuid does not borrow any memory and cannot fail.
     let uid = unsafe { libc::geteuid() };
@@ -93,8 +86,6 @@ pub fn has_private_runtime_directory() -> bool {
         || runtime_root(uid).is_some_and(|path| check_runtime_directory(&path, uid).is_ok())
 }
 
-/// Resolve and create a private runtime directory for a Hirsel service.
-/// A relative override is ignored so the result never depends on the cwd.
 pub fn runtime_directory(name: &str) -> io::Result<PathBuf> {
     // SAFETY: geteuid does not borrow any memory and cannot fail.
     let uid = unsafe { libc::geteuid() };
@@ -114,9 +105,6 @@ pub fn runtime_directory(name: &str) -> io::Result<PathBuf> {
     Ok(path)
 }
 
-/// Which count a Linux clock reading belongs to: a boot id (a UUID) and a
-/// time namespace (`time:[inode]`). Anything else is no clock. Darwin names
-/// its count without a namespace (`boot_clock_identity`).
 pub fn clock_identity(boot: Option<&str>, namespace: Option<&str>) -> Option<String> {
     let boot = boot?.trim();
     let uuid = boot.len() == 36

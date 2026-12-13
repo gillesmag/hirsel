@@ -129,8 +129,6 @@ fn warm_oracle(
 ) -> (usize, usize) {
     let mut driver = Driver::new(crate::FIXTURE_COMPILER);
     let request = captured_request(checked, entry.clone(), store);
-    // Keep only this case's resident derivations. The oracle builds each
-    // edited case cold and uses no resident ownership.
     struct ResidentCase;
     impl Drop for ResidentCase {
         fn drop(&mut self) {

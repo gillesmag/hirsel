@@ -1,17 +1,9 @@
-//! The invoker's library root supplies toolchain packages from source (`--libraries`).
-//!
-//! A toolchain package the closure binds resolves to `<root>/programs/<name>` when the root
-//! holds that directory, and to the installed copy only when it does not. A held package that
-//! cannot stand in for the binding is refused, never passed over for the installed copy.
-
 type Failure = Box<dyn std::error::Error>;
 use crate::package_content::Id;
 use crate::package_files::open_directory;
 use crate::package_workspace::{Edge, Workspace, identity};
 use std::collections::BTreeSet;
 
-/// Add to `workspace` each package of `bound` the library root holds, with the toolchain
-/// packages its path dependencies name. Returns whether it added any.
 pub fn supply<'a>(
     workspace: &mut Workspace,
     bound: impl IntoIterator<Item = &'a Id>,
@@ -57,7 +49,6 @@ pub fn supply<'a>(
                 id.major
             )));
         }
-        // The package and its path dependencies, which share its source workspace.
         let mut reach = vec![found];
         let mut seen = BTreeSet::new();
         while let Some(next) = reach.pop() {
@@ -87,8 +78,6 @@ pub fn supply<'a>(
     Ok(added)
 }
 
-/// The toolchain packages a resolution binds: the installed ones `settle` found and those the
-/// library root supplies from source, which a lock records alike.
 pub fn with_supplied(workspace: &Workspace, installed: BTreeSet<Id>) -> BTreeSet<Id> {
     let supplied = workspace
         .members

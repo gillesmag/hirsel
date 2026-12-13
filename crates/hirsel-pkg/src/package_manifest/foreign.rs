@@ -1,4 +1,3 @@
-//! FFI-2 and FFI-10 foreign module rows of a package manifest.
 use super::{Archive, Code, Foreign};
 use crate::package_content::{symbol_prefix, target_name};
 use crate::package_dir::{module_path, path_rule};
@@ -7,7 +6,6 @@ use hirsel_core_ids::Sha256Digest;
 use hirsel_core_ids::hirsel_version::Core;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Checks each foreign row and lists its files beside the package's other paths.
 pub(super) fn modules<'a>(
     modules: &'a BTreeMap<String, cfg::ForeignModule>,
     sources: &BTreeMap<String, Vec<String>>,
@@ -67,7 +65,6 @@ pub(super) fn modules<'a>(
                                 "{field}.imports: {namespace:?} must name an ordinary source module of this package, found {target:?}"
                             )
                         })?;
-                    // The reader refuses a duplicate map key, so each namespace is new.
                     bound.insert(namespace.clone(), path);
                 }
                 Code::Wasm {

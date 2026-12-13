@@ -1,6 +1,5 @@
-//! Private launcher channel. A one-byte service selector travels atomically with
-//! its connected stream. Runner owns the lifecycle stream. Each lookup has a
-//! fresh reply stream, so overlapping and abandoned calls cannot exchange answers.
+//! Private launcher channel: each lookup uses a fresh reply stream so overlapping
+//! and abandoned calls cannot exchange answers.
 use crate::{Answer, Binding, Failure};
 use std::{
     ffi::{CStr, CString},
@@ -259,7 +258,6 @@ pub fn write_answer(out: &mut UnixStream, answer: Answer) -> io::Result<()> {
 #[cfg(hirsel_fault_laws)]
 pub type LawLookup = Arc<dyn Fn(&CStr, usize) -> Answer + Send + Sync>;
 
-/// The launcher's side of one child's channel: what that child may look up.
 pub struct Broker {
     instance: Instance,
     rules: Vec<crate::ResolveRule>,
@@ -338,8 +336,6 @@ impl Broker {
     }
 }
 
-/// Answer `host`'s lookups until the child closes it. Each admitted lookup
-/// runs on the host pool; one the pool refuses is answered `EAGAIN` at once.
 pub fn serve(mut host: UnixStream, broker: Broker) {
     while let Ok((service, mut reply)) = receive_stream(&host) {
         let Ok(length) = read(&mut host).map(u16::from_le_bytes) else {

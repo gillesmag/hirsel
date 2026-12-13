@@ -1,4 +1,3 @@
-//! Select the libc sorting oracle only in its isolated test process.
 pub const fn has_nss_oracle() -> bool {
     cfg!(all(target_os = "linux", target_env = "gnu"))
 }
@@ -35,8 +34,6 @@ impl ResolverLaw {
         Ok(Self(std::sync::Mutex::new(armed)))
     }
 
-    /// The launcher's selected provider reports every invocation, including
-    /// any unexpected invocation during replay.
     pub fn lookup(&self, name: &std::ffi::CStr) -> Result<[std::net::IpAddr; 3], i32> {
         use crate::fault::Action;
         let armed = self.0.lock().unwrap();

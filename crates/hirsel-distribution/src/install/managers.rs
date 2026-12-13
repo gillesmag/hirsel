@@ -368,7 +368,6 @@ mod tests {
         fs::write(repo.join(".git/refs/heads/main"), format!("{sha_main}\n")).unwrap();
         assert_eq!(git_head_commit(&repo).as_deref(), Some(sha_main.as_str()));
 
-        // Packed ref fallback.
         fs::write(repo.join(".git/HEAD"), "ref: refs/heads/release\n").unwrap();
         fs::write(
             repo.join(".git/packed-refs"),
@@ -377,14 +376,12 @@ mod tests {
         .unwrap();
         assert_eq!(git_head_commit(&repo).as_deref(), Some(sha_packed.as_str()));
 
-        // Detached HEAD.
         fs::write(repo.join(".git/HEAD"), format!("{sha_detached}\n")).unwrap();
         assert_eq!(
             git_head_commit(&repo).as_deref(),
             Some(sha_detached.as_str())
         );
 
-        // Linked git worktree (`gitdir:` file + `commondir`).
         let wt_git = repo.join(".git/worktrees/wt1");
         fs::create_dir_all(&wt_git).unwrap();
         fs::write(wt_git.join("commondir"), "../..\n").unwrap();

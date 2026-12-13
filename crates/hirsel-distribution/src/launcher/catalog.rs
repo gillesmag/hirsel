@@ -18,8 +18,6 @@ pub(super) const ROOT: &[u8; 32] =
 pub(super) const KEYS: &[u8] =
     include_bytes!("../../../../tools/toolchain-dist/release-trust/keys.json");
 
-/// Load the compiled-in release trust anchor (`root.pub` + `keys.json`), upgrading read-only
-/// to any root-verified higher-sequence `release-keys.json` cached in `$HIRSEL_HOME/.install`.
 pub fn embedded_release_trust() -> Result<Trust> {
     let embedded = Trust::update(ROOT, KEYS, 0)?;
     let Some(home) = std::env::var_os("HIRSEL_HOME")
@@ -147,8 +145,6 @@ impl Decisions for Store<'_> {
     }
 }
 
-/// Where the site publishes one statement below `/releases/v2/`. The three
-/// channel pointers share one object and are named by slot.
 fn published<'a>(key: &Lookup<'a>) -> (String, Option<&'a str>) {
     match key {
         Lookup::Pointer(name @ ("pre" | "stable" | "latest")) => ("channels".into(), Some(name)),
@@ -196,9 +192,6 @@ impl Catalog for ReleaseSource {
     }
 }
 
-/// Signed statements laid out in a directory as the site publishes them.
-/// The bytes are untrusted. The resolver verifies each one as it would a
-/// fetched statement.
 pub struct Mirror(PathBuf);
 
 impl Mirror {

@@ -282,9 +282,6 @@ int main(void) {{
 
 #[test]
 fn pqc_private_kernel_kpke_decryption() {
-    // ACVP-Server c719d09ba78c58c8a2083f0967c23fafb2e088bc,
-    // ML-KEM-encapDecap-FIPS203/internalProjection.json, tgId 2, tcId 26.
-    // The first 1152 dk bytes are dkPKE. The remaining fields are c and m.
     let input =
         hirsel_core_program_tests::repo().join("core/core/tests/vectors/mlkem/acvp-pke-26.bin");
     assert_eq!(fs::metadata(&input).unwrap().len(), 1152 + 1088 + 32);

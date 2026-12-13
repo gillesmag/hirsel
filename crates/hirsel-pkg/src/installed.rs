@@ -11,15 +11,10 @@ use std::{
     sync::LazyLock,
 };
 
-/// An installation's registration file, at its root.
 pub const REGISTRATION: &str = "hirsel-core-toolchain.json";
 
-/// The bundle's build record, `ROOT/hirsel-build.json`, beside the
-/// registration. `tools/toolchain-dist/build` writes it after the bundle is
-/// built; its `version` is the release version.
 pub const BUILD_RECORD: &str = "hirsel-build.json";
 
-/// The prefix of a compiler or helper in its installed helper directory.
 pub fn libexec_prefix(directory: &Path) -> Option<&Path> {
     directory
         .ancestors()
@@ -27,14 +22,10 @@ pub fn libexec_prefix(directory: &Path) -> Option<&Path> {
         .filter(|_| directory.ends_with(install_layout::LIBEXEC))
 }
 
-/// Where the prefix holds its authenticated prepared indexes and their objects.
 pub fn prepared_directory(root: &Path) -> PathBuf {
     root.join(install_layout::PACKAGES).join("prepared")
 }
 
-/// The directories that may be the installation root of a compiler in
-/// `directory`: the directory itself, the prefix of a `bin`, and the prefix of
-/// a helper in `libexec/hirsel`.
 pub fn registration_roots(directory: &Path) -> impl Iterator<Item = &Path> {
     let prefix = directory
         .parent()
@@ -44,8 +35,6 @@ pub fn registration_roots(directory: &Path) -> impl Iterator<Item = &Path> {
         .chain(libexec_prefix(directory))
 }
 
-/// The executing compiler's embedded version. Unstamped builds use their
-/// registered build record when present, or `0.0.0-dev` otherwise.
 pub fn running_version() -> io::Result<&'static HirselVersion> {
     static RUNNING: LazyLock<Result<HirselVersion, String>> =
         LazyLock::new(|| stamped_version().map_err(|error| error.to_string()));
@@ -131,7 +120,6 @@ fn compiler_version_at(
         .unwrap_or_else(|| HirselVersion::from_release(None).expect("0.0.0-dev is a version")))
 }
 
-/// The version `root`'s build record stamps; `0.0.0-dev` when it has none.
 pub fn version_at(root: &Path) -> io::Result<HirselVersion> {
     match read_build_version(root) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -222,7 +210,6 @@ fn registered_dev_stamp_requires_a_build_record() {
 pub struct PackageCache(BTreeMap<Id, ([u8; 32], Content)>);
 
 impl PackageCache {
-    /// Exact installed archive whose verified content supplied this build.
     pub fn stamp(&self, id: &Id) -> Option<[u8; 32]> {
         self.0.get(id).map(|(digest, _)| *digest)
     }
@@ -241,7 +228,6 @@ impl Read for HashReader<'_> {
     }
 }
 
-/// Package lookup failures that the CLI can render with installation context.
 #[derive(Debug)]
 pub enum PackageRefusal {
     NoSupplier(Id),
@@ -272,8 +258,6 @@ impl std::error::Error for PackageRefusal {}
 pub struct InstalledPackages(pub PathBuf);
 
 impl InstalledPackages {
-    /// A toolchain package other than std, from `core-packages/<name>-<major>.hpkg`. Its
-    /// bindings must be exactly the toolchain bindings the toolchain names for it.
     pub fn read(
         id: &crate::package_content::Id,
         locate: impl FnOnce() -> io::Result<Option<Self>>,

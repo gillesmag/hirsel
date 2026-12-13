@@ -1,4 +1,3 @@
-//! Recorded inputs consumed by a recomputed operation.
 use super::{CallObservation, Corrupt, Cursor, put_bytes, put_varint};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

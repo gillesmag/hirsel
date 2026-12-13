@@ -1,11 +1,3 @@
-//! A3: for each generated program (`hirsel_core_program_tests::differential`),
-//! the in-process evaluator's report equals Cranelift's and LLVM's, in dev and
-//! release, on outcome, failure causes and sites, `used`, the drop trace,
-//! admissions and stderr bytes. Both backends run through the same separately
-//! compiled C caller, so a same-backend caller cannot mask a register-packing
-//! disagreement. The LLVM verifier checks every module LLVM compiles here.
-//! The contract evaluator binary must report what the in-process evaluator
-//! reports on the same programs (`contract_agrees`).
 #![allow(dead_code)]
 const NATIVE: hirsel_core_layout::Target = hirsel_core_layout::Target::X86_64Linux;
 hirsel_guard::install!();
@@ -55,7 +47,6 @@ impl NativeInput for Engine<'_> {
 
 include!("support/cores.rs");
 
-/// The LLVM verifier (`LLVMVerifyModule`) on emitted IR text.
 fn verify_ir(ir: &str) {
     use llvm_sys::{
         analysis::{LLVMVerifierFailureAction, LLVMVerifyModule},
@@ -95,7 +86,6 @@ fn verify_ir(ir: &str) {
     }
 }
 
-/// A generated program, lowered, and its runs as entry and argument words.
 fn lower(
     generated: differential::Program,
 ) -> (
@@ -136,8 +126,6 @@ fn lower(
     (generated, program, runs)
 }
 
-/// The resident `hirsel-core-contract-eval` (`HIRSEL_CONTRACT_EVAL`): one
-/// JSON request per line on stdin, one report per line on stdout.
 struct ContractEval {
     _child: std::process::Child,
     stdin: std::process::ChildStdin,
@@ -147,7 +135,6 @@ struct ContractEval {
 impl ContractEval {
     fn start() -> Self {
         use std::process::Stdio;
-        // Buck gives the binary relative to the workspace root.
         let binary = hirsel_core_program_tests::repo()
             .join(std::env::var_os("HIRSEL_CONTRACT_EVAL").expect("HIRSEL_CONTRACT_EVAL"));
         let mut child = Command::new(binary)
@@ -172,11 +159,6 @@ impl ContractEval {
     }
 }
 
-/// 04 #10: the contract evaluator, which checks and joins from a manifest
-/// itself, reports what the in-process evaluator reports on the same closed
-/// entries and settings (scrambled NaNs, its instruction budget, no root
-/// limit, no cleanup trace): outcome, `used`, stdout and stderr bytes, and
-/// which failure causes carry a site.
 fn contract_agrees(contract: &mut ContractEval, generated: &differential::Program) {
     let closed = generated.closed();
     let (program, names) = SourceProgram::lower(&closed, None);
@@ -230,14 +212,10 @@ fn contract_agrees(contract: &mut ContractEval, generated: &differential::Progra
     }
 }
 
-/// Every engine and build agrees with the evaluator on every seed, and the
-/// evaluator meets every outcome the generator fixed; the failures name each
-/// disagreeing seed, engine and build.
 fn agree(seeds: impl IntoIterator<Item = u64>) {
     let mut failures = Vec::new();
     let mut count = 0;
     let mut contract = ContractEval::start();
-    // Which edges the oracle reached, so a generator that stops failing shows.
     let mut tally = std::collections::BTreeMap::<String, usize>::new();
     for seed in seeds {
         let attempt = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -316,10 +294,6 @@ fn panic_text(error: &Box<dyn std::any::Any + Send>) -> String {
         .unwrap_or_else(|| "non-string panic".into())
 }
 
-/// The PR smoke runs the fixed seeds, which lead with every failure-sites
-/// shape. The sentinel campaign is this same test with
-/// `HIRSEL_DIFFERENTIAL_SEEDS` set: that many seeds, starting at
-/// `HIRSEL_DIFFERENTIAL_FIRST` (default: just after the smoke set).
 #[test]
 fn native_differential_smoke() {
     let read = |name: &str| std::env::var(name).ok().map(|v| v.parse::<u64>().unwrap());

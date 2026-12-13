@@ -1,6 +1,5 @@
 use super::{ARGS_LITERAL, Corrupt, Cursor, put_bytes, put_varint, xxh3};
 
-/// `args` of an ISSUE or OP frame: up to 16 literal bytes, else a digest.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Args {
     Literal(Vec<u8>),

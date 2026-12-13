@@ -1,4 +1,3 @@
-//! Privileged slot and clone laws run through checked definition products.
 use hirsel_core_front::{ModuleInput, Program};
 use hirsel_core_resolve::{CorpusManifest, PackageManifest};
 use std::path::Path;

@@ -1,7 +1,3 @@
-//! Git's smart HTTP protocol, version 2 (GIT-7, GIT-8, GIT-10): one `info/refs` GET to learn
-//! the base and capabilities, then `ls-refs` (only for `hirsel add`) and one `fetch` POST that
-//! never follows a redirect. Operator credentials do not follow even discovery redirects.
-
 use super::auth::Authorization;
 use super::hash::{Format, Oid};
 use super::pack::{self, Incoming, Pack};
@@ -44,7 +40,6 @@ fn timed_out(error: &io::Error) -> bool {
             .is_some_and(|inner| matches!(inner, ureq::Error::Timeout(_)))
 }
 
-/// A read failure of a response body, a stopped limit passed through unchanged.
 pub fn io_failure(error: io::Error) -> Failure {
     if timed_out(&error) {
         return cause("the server sent nothing for 60 s");
@@ -76,7 +71,6 @@ fn request<B>(
     }
 }
 
-/// A response body counted as received against the source's budget and its own limit.
 struct Body<'a> {
     inner: ureq::BodyReader<'static>,
     authenticated: bool,
@@ -107,7 +101,6 @@ impl Read for Body<'_> {
     }
 }
 
-/// Checks a response's status and coding and opens its body.
 fn open<'a>(
     response: ureq::http::Response<ureq::Body>,
     budget: &'a mut Budget,
@@ -147,7 +140,6 @@ fn open<'a>(
     })
 }
 
-/// Resolves a `Location` against the URL that answered with it.
 fn resolve(base: &str, location: &str) -> String {
     if location.contains("://") {
         return location.to_string();
@@ -167,7 +159,6 @@ fn resolve(base: &str, location: &str) -> String {
     format!("{}{directory}{location}", &base[..authority_end])
 }
 
-/// The base of a redirect target, when it is an info/refs request of the exact form.
 fn endpoint(url: &str) -> Option<&str> {
     let rest = url.strip_prefix("https://")?;
     let (path, query) = rest.split_once('?')?;
@@ -188,7 +179,6 @@ pub struct Remote {
     base: String,
     auth: Option<std::sync::Arc<Authorization>>,
     format: Format,
-    /// Whether the advertisement named an `object-format`, which only then is sent back.
     announced: bool,
     shallow: bool,
 }
@@ -203,7 +193,6 @@ impl Remote {
     }
 }
 
-/// Opens a Git source, looking up authorization only for the original workspace locator.
 pub(super) fn connect(
     store: &PackageSources,
     git: &str,
@@ -367,16 +356,13 @@ fn packet_request(remote: &Remote, command: &str) -> Vec<u8> {
     out
 }
 
-/// One reference as `ls-refs` lists it.
 pub struct Listed {
     pub name: String,
     pub id: Oid,
-    /// The object an annotated tag peels to.
     pub peeled: Option<Oid>,
     pub symref: Option<String>,
 }
 
-/// One `ls-refs` request with `symrefs`, `peel` and a `ref-prefix` per candidate (GIT-10).
 pub fn list_refs(
     store: &PackageSources,
     git: &str,
@@ -434,7 +420,6 @@ pub fn list_refs(
     Ok((remote, listed))
 }
 
-/// The side band of the `packfile` section, as the pack parser asks for it.
 struct Band<'r, R> {
     reader: &'r mut Reader<R>,
     authenticated: bool,
@@ -459,7 +444,6 @@ impl<R: Read> Incoming for Band<'_, R> {
     }
 }
 
-/// Fetches commit `rev` alone (GIT-7 step 2, GIT-8) and checks its pack (GIT-9).
 pub fn fetch(remote: &Remote, rev: &str, budget: &mut Budget) -> Result<Pack, Failure> {
     let wanted = Format::of_rev(rev).expect("a binding's rev is a full commit id");
     if wanted != remote.format {
@@ -530,8 +514,6 @@ pub fn fetch(remote: &Remote, rev: &str, budget: &mut Budget) -> Result<Pack, Fa
 mod tests {
     use super::{endpoint, resolve};
 
-    // bug: a redirect target that is not an info/refs request becomes the POST base.
-    // oracle: GIT-7 step 1's endpoint rule, worked by hand.
     #[test]
     fn package_git_redirect_endpoint() {
         let next = resolve(

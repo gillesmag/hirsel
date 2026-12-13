@@ -1,6 +1,3 @@
-/// Law (cli.md, "Test engines"): `--test-timeout` bounds `eval` execution
-/// wall-clock time (excluding check and lowering) and produces the same timeout
-/// verdict and failure fields as native engines.
 #[test]
 fn test_cli_eval_test_timeout_matches_native_verdict() {
     let law = PackageLaw::new();
@@ -94,8 +91,6 @@ fn fast() -> Result[(), ()] {
         assert_eq!(fast["timed_out"], false, "{engine}: {fast}");
     }
 
-    // Terminal output on `eval` alone reports `execution timed out` and counts
-    // the timed-out run identically to native while still running later tests.
     let (status, stdout, stderr) = driver.run(
         &law,
         &[

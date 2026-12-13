@@ -186,9 +186,6 @@ fn dev_cranelift_uses_single_pass_for_core_and_batched_matches_serial() {
     assert!(options::optimized(&opt, &core_fn));
     assert!(options::optimized(&opt, &std_fn));
 
-    // Build a multi-function program reaching core bodies and shared cleanup
-    // glues under both pooled worker batching and single-job serial batching:
-    // dev Cranelift must use single-pass and produce identical executable bytes.
     let mut source = String::new();
     for i in 0..16u8 {
         source.push_str(&format!(

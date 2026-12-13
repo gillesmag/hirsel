@@ -1,4 +1,3 @@
-/* A child-only scripted Linux host: deny openat2, allow every other syscall. */
 #include <errno.h>
 #include <linux/filter.h>
 #include <linux/seccomp.h>

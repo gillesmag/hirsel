@@ -1,34 +1,5 @@
-//! The startup guard every hirsel binary and test harness installs.
-//!
-//! `install!()` makes [`Guarded`] the binary's global allocator. Its first
-//! allocation, before `main` and before any work, sets the soft `RLIMIT_DATA`
-//! to `HIRSEL_MEMORY_LIMIT` (bytes, or a count of binary `K`, `M`, `G` or `T`;
-//! default 4 GiB), never above a limit the process inherited. An allocation the
-//! limit refuses ends the process at once with exit status [`EXIT_STATUS`] and
-//! `hirsel: memory limit 4G reached (HIRSEL_MEMORY_LIMIT); ...` on stderr,
-//! instead of growing until the host thrashes. Child processes, native
-//! executables included, inherit the limit; a compiler or linker Hirsel starts
-//! for the user has it set again in the child ([`toolchain`]). The hard limit
-//! stays as inherited so that [`sanitized`] can lift the soft one for a
-//! sanitizer's child alone:
-//! AddressSanitizer reserves terabytes of shadow address space that the data
-//! limit counts, and the run's cgroup or pool reservation still bounds it.
-//!
-//! The data limit counts private writable mappings: heap, anonymous `mmap`
-//! and thread stacks, but not file mappings or reserved `PROT_NONE` ranges, so
-//! a compiler that reserves address space it never touches stays inside it,
-//! where an address-space limit would not.
-//!
-//! That is Linux. Darwin ignores the data limit, so there the limit is one
-//! `mimalloc` arena that every `malloc` in the process draws from. The guard
-//! refuses limits that cannot be represented in whole arena blocks. Children
-//! read `HIRSEL_MEMORY_LIMIT` themselves (`host/darwin.rs` states what the
-//! arena does not hold).
-//!
-//! In debug builds it also traps every allocation and free made while a Free
-//! recorder section is open on the calling thread ([`section`]): such a call
-//! ends the process with exit status [`SECTION_STATUS`]. Sections write only
-//! room reserved before them and run no destructor (design §5 Op sections).
+//! Global allocator guard enforcing `HIRSEL_MEMORY_LIMIT` (Linux `RLIMIT_DATA`,
+//! Darwin `mimalloc` arena) and debug-build allocation traps inside recorder sections.
 
 // This crate's prints wait out a full standard stream (`output`).
 macro_rules! eprintln {
@@ -55,16 +26,12 @@ thread_local! {
     /// (dyld's addTermFunc) and faults on a failed allocation. This flag has no destructor.
     static MEMORY_CONTEXT_USED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
-/// The work a thread without its own context does for the process.
 static PROCESS_CONTEXT: std::sync::Mutex<Line> = std::sync::Mutex::new(Line::new());
 /// Whether PROCESS_CONTEXT has been locked. Its first lock allocates on Darwin (std boxes the
 /// pthread mutex), so the refusal path locks it only once this is set, as MEMORY_CONTEXT_USED.
 static PROCESS_CONTEXT_USED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-/// Name the work under way on this thread, as `doing` ("instantiating
-/// function f"), if it reaches the memory limit. The label is diagnostic
-/// context only; no budget or outcome is changed.
 pub fn with_memory_context<R>(doing: String, work: impl FnOnce() -> R) -> R {
     struct Restore(String);
     impl Drop for Restore {
@@ -79,16 +46,12 @@ pub fn with_memory_context<R>(doing: String, work: impl FnOnce() -> R) -> R {
     work()
 }
 
-/// Name the work the process does, as `doing`, for every thread that has no
-/// context of its own (such as the workers a foreign library like LLVM
-/// starts), until the returned value is dropped.
 pub fn process_memory_context(doing: std::fmt::Arguments<'_>) -> ProcessMemoryContext {
     use std::fmt::Write;
     let mut label = Line::new();
     let _ = label.write_fmt(doing);
     ProcessMemoryContext(swap_process_context(label))
 }
-/// Restores the previous process context when dropped.
 pub struct ProcessMemoryContext(Line);
 impl Drop for ProcessMemoryContext {
     fn drop(&mut self) {
@@ -103,21 +66,12 @@ fn swap_process_context(doing: Line) -> Line {
     std::mem::replace(&mut context, doing)
 }
 
-/// The limit without `HIRSEL_MEMORY_LIMIT`: 4 GiB.
 pub const DEFAULT_LIMIT: u64 = 4 << 30;
-/// Exit status of a process that reached its limit (sysexits' `EX_OSERR`).
 pub const EXIT_STATUS: i32 = 71;
-/// Exit status of a malformed resource limit.
 const USAGE_STATUS: i32 = 2;
-/// Exit status of a debug build that allocated or freed inside a section (sysexits'
-/// `EX_SOFTWARE`).
 pub const SECTION_STATUS: i32 = 70;
-/// Exit status of a process whose `HIRSEL_GUARD_ORACLE=1` check found the
-/// owner table's fast answer different from its full one (sysexits' `EX_SOFTWARE`).
 pub const ORACLE_STATUS: i32 = 70;
 
-/// A Free recorder section opens (`true`) or closes on the calling thread. In debug builds an
-/// allocation or free while one is open ends the process; release builds do nothing.
 #[inline]
 pub fn section(open: bool) {
     #[cfg(debug_assertions)]
@@ -128,14 +82,9 @@ pub fn section(open: bool) {
 
 #[cfg(debug_assertions)]
 thread_local! {
-    /// Whether this thread's sections trap: false only inside [`simulated_sections`].
     static ARMED: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
 }
 
-/// Test support only: run `f` on this thread with the section trap disarmed, and re-arm it on
-/// every exit, unwinding included. For a protocol simulation that drives real sections from
-/// one thread and keeps its own allocating bookkeeping beside them. Production code never
-/// calls it, so every production section entry still traps; other threads are unaffected.
 #[doc(hidden)]
 pub fn simulated_sections<T>(f: impl FnOnce() -> T) -> T {
     #[cfg(debug_assertions)]
@@ -151,7 +100,6 @@ pub fn simulated_sections<T>(f: impl FnOnce() -> T) -> T {
     f()
 }
 
-/// End a debug build that allocates or frees with a section open on this thread.
 #[inline]
 fn trap_section(word: u32, size: usize) {
     // A recorder fault panics inside its section; the panic's own allocations are its report.
@@ -178,9 +126,6 @@ fn trapped(size: usize) -> ! {
         .exit(SECTION_STATUS)
 }
 
-/// Make [`Guarded`] the global allocator: `install!()` over the system
-/// allocator, or `install!(Counting)` over a unit-struct allocator a test
-/// harness defines.
 #[macro_export]
 macro_rules! install {
     () => {
@@ -195,8 +140,6 @@ macro_rules! install {
     };
 }
 
-/// An allocator that sets the limit before its first allocation and ends the
-/// process when the limit refuses one.
 pub struct Guarded<A = System>(pub A);
 
 const UNSET: u8 = 0;
@@ -323,16 +266,11 @@ fn set_limit() {
     STATE.store(SET, Ordering::Release);
 }
 
-/// The memory limit in force: `HIRSEL_MEMORY_LIMIT` (else [`DEFAULT_LIMIT`]),
-/// or the lower limit the process inherited. None where the host holds none.
 pub fn limit() -> Option<u64> {
     limit_once();
     host::limit()
 }
 
-/// `HIRSEL_MEMORY_LIMIT`'s bytes: positive decimal digits with an optional
-/// binary `K`, `M`, `G` or `T`, the syntax systemd's `MemoryMax` and
-/// `tools/capped` read too.
 pub fn parse_limit(text: &[u8]) -> Option<u64> {
     let (digits, unit) = match text.split_last()? {
         (b'K', digits) => (digits, 1u64 << 10),
@@ -356,18 +294,12 @@ pub fn parse_limit(text: &[u8]) -> Option<u64> {
     count.checked_mul(unit)
 }
 
-/// `command` with the data limit lifted to its hard limit in the child alone,
-/// for an executable built with a sanitizer: AddressSanitizer maps terabytes of
-/// shadow address space at startup, which any data limit refuses. Every other
-/// child inherits the limit.
+/// Lifts the soft data limit to hard in the child because ASan maps terabytes of shadow space.
 pub fn sanitized(command: &mut std::process::Command) -> &mut std::process::Command {
     host::lift_for_sanitizer(command);
     command
 }
 
-/// `command` as a toolchain child: a compiler, linker or archiver Hirsel starts
-/// on the user's behalf. It runs under [`toolchain_limit`], set in the child
-/// itself rather than left to inheritance, and writes no core file.
 pub fn toolchain(command: &mut std::process::Command) -> &mut std::process::Command {
     use std::os::unix::process::CommandExt;
     host::limit_toolchain(command, toolchain_limit());
@@ -390,18 +322,10 @@ pub fn toolchain(command: &mut std::process::Command) -> &mut std::process::Comm
     command
 }
 
-/// The memory limit a [`toolchain`] child runs under: this process's own
-/// [`limit`] on Linux. Darwin's limit is this process's allocator arena, which
-/// a child does not share, so there a toolchain child has none.
 pub fn toolchain_limit() -> Option<u64> {
     if host::CHILD_LIMIT { limit() } else { None }
 }
 
-/// The memory-limit refusal for `tool`, a [`toolchain`] child that failed with
-/// `stderr`, when that shows the limit stopped it: LLVM's `out of memory` or
-/// `std::bad_alloc`, or a thread the limit refused (`std::system_error`,
-/// `Resource temporarily unavailable`). `None` when it failed some other way
-/// or ran with no limit.
 pub fn toolchain_exhausted(tool: &str, stderr: &[u8]) -> Option<String> {
     let limit = toolchain_limit()?;
     let stderr = String::from_utf8_lossy(stderr);
@@ -423,9 +347,6 @@ pub fn toolchain_exhausted(tool: &str, stderr: &[u8]) -> Option<String> {
     Some(String::from_utf8_lossy(&line.bytes[..line.len]).into_owned())
 }
 
-/// The worker count allowed by the process's available CPUs and `HIRSEL_JOBS`,
-/// independent of any thread-local worker share. An unset variable leaves the
-/// CPU count as the limit. A malformed or zero value exits with status 2.
 pub fn process_jobs() -> usize {
     let available = std::thread::available_parallelism().map_or(1, |n| n.get());
     match std::env::var("HIRSEL_JOBS") {
@@ -444,18 +365,11 @@ pub fn process_jobs() -> usize {
     }
 }
 
-/// The worker count allowed by the process's available CPUs and `HIRSEL_JOBS`,
-/// or on an [`in_order_on`] worker its share of them. An unset variable leaves
-/// the CPU count as the limit. A malformed or zero value exits with status 2.
 pub fn jobs() -> usize {
     let process = process_jobs();
     worker::share().map_or(process, |share| share.min(process))
 }
 
-/// `run` over `tasks` on up to [`jobs`] threads, its results in task order.
-/// After a failure only earlier tasks still run, so the error returned is the
-/// first in task order, as one thread running them in order would find it. A
-/// panic in `run` resumes on the caller.
 pub fn in_order<T: Send, R: Send, E: Send + From<std::io::Error>>(
     tasks: Vec<T>,
     run: impl Fn(T) -> Result<R, E> + Sync,
@@ -470,22 +384,14 @@ pub fn in_order<T: Send, R: Send, E: Send + From<std::io::Error>>(
     )
 }
 
-/// The stack of each [`in_order`] thread: the main thread's, so a task that
-/// runs on the caller at one worker runs on any worker.
 pub const JOB_STACK: usize = 8 << 20;
 
-/// The threads an [`in_order_on`] pool may use: at most `threads`, each with
-/// a `stack` of that many bytes.
 #[derive(Clone, Copy, Debug)]
 pub struct Pool {
     pub threads: usize,
     pub stack: usize,
 }
 
-/// [`in_order`] on `pool`'s threads, for a caller that sets its own width
-/// (one while a profile counts the calling thread alone, or a memory bound)
-/// or recurses deeper than [`JOB_STACK`]. Each thread inherits an equal part
-/// of the caller's [`jobs`] and its [`output`] sink.
 pub fn in_order_on<T: Send, R: Send, E: Send + From<std::io::Error>>(
     pool: Pool,
     tasks: Vec<T>,
@@ -593,7 +499,6 @@ impl Line {
         }
         self.text(&digits[at..])
     }
-    /// A size in the limit's own syntax: its largest exact binary unit.
     fn size(&mut self, bytes: u64) -> &mut Self {
         for (unit, suffix) in [
             (1u64 << 40, b"T"),
@@ -629,9 +534,6 @@ impl Line {
     }
 }
 
-/// The private writable memory the data limit counts, in bytes; `None` where
-/// the host counts none (Darwin keeps thread stacks outside the arena) or it
-/// cannot be read.
 pub fn data_used() -> Option<u64> {
     host::data_used()
 }
@@ -645,10 +547,6 @@ fn spawn_hit_limit(stack: usize, error: &std::io::Error) -> bool {
     })
 }
 
-/// A thread that could not start: when its `stack` would not fit under the
-/// data limit beside what the process already holds (pthread reports that as
-/// `EAGAIN`, like a process-count limit), the process ends as the allocator
-/// ends it, naming the limit; any other failure panics with its error.
 #[cold]
 pub fn spawn_failed(stack: usize, error: std::io::Error) -> ! {
     if spawn_hit_limit(stack, &error) {
@@ -676,7 +574,6 @@ fn owner_exhausted(owner: admission::OwnerKind, bytes: usize) -> ! {
     Line::new().exit(EXIT_STATUS)
 }
 
-/// The budget's peak by owner and by code site, written without allocating.
 #[cold]
 fn budget_table(budget: &admission::ProcessBudget) {
     let report = budget.report();
@@ -733,8 +630,6 @@ fn exhausted(size: usize) -> ! {
     })
 }
 
-/// An allocation a foreign library (`library`, such as LLVM) made failed:
-/// the process ends as it ends when the limit refuses a Rust allocation.
 #[cold]
 pub fn foreign_exhausted(library: &[u8], reason: &[u8]) -> ! {
     limit_reached(|line| {
@@ -745,9 +640,6 @@ pub fn foreign_exhausted(library: &[u8], reason: &[u8]) -> ! {
     })
 }
 
-/// A raw OS `ENOMEM` returned by libc or a system call (such as `opendir`'s
-/// internal `malloc` or `mmap`, which bypass Rust's global allocator) while a
-/// memory limit is active ends the process as an allocator refusal does.
 pub fn exit_on_os_exhausted(error: &std::io::Error) {
     if error.raw_os_error() == Some(libc::ENOMEM) && limit().is_some() {
         foreign_exhausted(b"host", b"ENOMEM");

@@ -1,4 +1,3 @@
-//! Semantic facts projected from the operator protocol.
 use crate::launcher::session::Grants;
 use crate::operator::{
     ClassLine, ClassOrigin, ClassRoom, Code, Decision, DecisionStage, Disposal, EntryChange,
@@ -138,7 +137,6 @@ pub(super) fn class_json(
     shown
 }
 
-/// The decision a held request awaits, as `hirsel op decide` and State print it.
 pub(super) fn decision_json(decision: &Decision) -> serde_json::Value {
     let stage = match decision.stage {
         DecisionStage::Retirement(_) => "retirement",
@@ -147,7 +145,6 @@ pub(super) fn decision_json(decision: &Decision) -> serde_json::Value {
         DecisionStage::Admission => "admission",
         DecisionStage::Prepared => "prepared",
     };
-    // What an approved retirement does with the group's store.
     let store = match decision.stage {
         DecisionStage::Retirement(disposal) => Some(disposal_name(disposal)),
         _ => None,
@@ -175,8 +172,6 @@ pub(super) fn decision_json(decision: &Decision) -> serde_json::Value {
     })
 }
 
-/// A grant diff in the decision's text form (launch.md "Deploy preview"): each line as the
-/// host wrote it, a class line with its whole preview beneath it.
 pub(super) fn grants_text(grants: &Grants) -> Vec<String> {
     let added = grants.added.iter().map(|l| format!("+ {l}"));
     added
@@ -243,7 +238,6 @@ fn migration_json(m: &Migration) -> serde_json::Value {
     })
 }
 
-/// An entry path as `--held-entry` takes it: its text, or hex when it is not UTF-8.
 fn entry_path(path: &[u8]) -> String {
     std::str::from_utf8(path).map_or_else(|_| hex::encode(path), str::to_owned)
 }

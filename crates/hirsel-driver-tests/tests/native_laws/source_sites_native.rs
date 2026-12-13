@@ -5,8 +5,6 @@ fn site_fixture_is_macho() -> bool {
     }
 }
 
-// FAIL-2 / PROG-3: output precedes a failure at the actual callee expression.
-// Both positions are hand-counted below; no evaluator-derived expected value.
 fn failure_sites_rebind(backend: Backend, optimize: bool, debug_lines: bool) {
     let dir = tempfile::tempdir().unwrap();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -99,8 +97,6 @@ fn failure_sites_rebind(backend: Backend, optimize: bool, debug_lines: bool) {
     assert!(cold.compiled > 0 && cold.linked);
     run(&cold, 2);
 
-    // A metadata-only change (chmod to the same mode moves ctime) keeps
-    // the runtime bytes, so every object stays.
     let runtime = &options.runtime;
     std::fs::set_permissions(runtime, std::fs::metadata(runtime).unwrap().permissions()).unwrap();
     let warm = check(source);
@@ -110,8 +106,6 @@ fn failure_sites_rebind(backend: Backend, optimize: bool, debug_lines: bool) {
     assert!(!built.linked);
     run(&built, 2);
 
-    // A rebuilt Hirsel compiler (DESIGN v4.1 3a's cross-toolchain case) owns no
-    // object or executable an earlier build published.
     let rebuilt = warm
         .build(
             &entry,
@@ -129,7 +123,6 @@ fn failure_sites_rebind(backend: Backend, optimize: bool, debug_lines: bool) {
     assert!(rebuilt.linked, "another compiler must relink");
     run(&rebuilt, 2);
 
-    // Three lines owned by a new definition, with existing item text unchanged.
     let moved = format!("fn added() -> u64 {{\n    0\n}}\n{source}");
     let product = check(&moved);
     assert!(!product.rechecked.contains(&entry));
@@ -353,8 +346,6 @@ fn failure_sites_chained_rebase() {
         ("clean", "_hirsel_core_site_probe - _site_zero + 5"),
         ("below-base", "_hirsel_core_site_probe + 5"),
     ] {
-        // The pointer to site_word needs a rebase in both links. Only the
-        // single-symbol site word gets a rebase of its own.
         let use_site = assemble(
             &format!("{name}.s"),
             &format!(
@@ -390,10 +381,6 @@ fn failure_sites_chained_rebase() {
     }
 }
 
-// An executable names its sources by package (FAIL-2's report reads
-// `@toolchain/std@1/list.hirsel`), never by where the core product is installed or where
-// the project lives: the same program built under two cache roots and two
-// project directories, of different lengths, is the same executable.
 fn failure_sites_relocated(backend: Backend) {
     let dir = tempfile::tempdir().unwrap();
     let libraries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core");
@@ -511,8 +498,6 @@ fn failure_sites_discarded_by_linker() {
         },
     );
 
-    // The only reference to line 1, column 2 (the n of fn) is in a separate
-    // allocated section. LLD can discard it, even though it shares the live file.
     let macho = site_fixture_is_macho();
     let (format, arch, segment, section_name) = if macho {
         (
@@ -666,30 +651,21 @@ fn failure_sites_discarded_by_linker() {
     );
 }
 
-// A function value's adapter is generated code, so a core callee that fails through
-// it reports the nearest non-core caller's site (driver README): the call through the
-// value, not the place the value was named. Every unit that carries one adapter
-// defines it weak, so a site read from the adapter's own text would be whichever
-// maker's copy the linker kept: with two makers, one of them never run. Positions
-// are hand-counted in each source.
 fn failure_sites_adapter(backend: Backend, optimize: bool, debug_lines: bool) {
     let macho = site_fixture_is_macho();
     const APPLY: &str =
         "fn apply(f: fn(take Option[u64]) -> u64, x: Option[u64]) -> u64 {\n    f(x)\n}\n";
     let cases = [
-        // One maker, a core callee: the call `f(x)`, 2:5.
         (
             "pub fn main() -> Result[(), Exit] {\n    let none: Option[u64] = None\n    if apply(option.unwrap, none) == 0u64 { Ok(()) } else { Error(Exit(status: 7)) }\n}\n",
             2,
             5,
         ),
-        // A user callee fails in its own item, 5:5.
         (
             "fn mine(take x: Option[u64]) -> u64 {\n    option.unwrap(x)\n}\npub fn main() -> Result[(), Exit] {\n    let none: Option[u64] = None\n    if apply(mine, none) == 0u64 { Ok(()) } else { Error(Exit(status: 7)) }\n}\n",
             5,
             5,
         ),
-        // Two units make one adapter and only `second` runs: still `f(x)`, 2:5.
         (
             "fn first() -> u64 {\n    let none: Option[u64] = None\n    apply(option.unwrap, none)\n}\nfn second() -> u64 {\n    let none: Option[u64] = None\n    apply(option.unwrap, none)\n}\npub fn main(argv: Args) -> Result[(), Exit] {\n    let v = if args.len(argv) > 5u64 { first() } else { second() }\n    if v == 0u64 { Ok(()) } else { Error(Exit(status: 7)) }\n}\n",
             2,
@@ -698,8 +674,6 @@ fn failure_sites_adapter(backend: Backend, optimize: bool, debug_lines: bool) {
     ];
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let entry = DefPath::from_full("app@1/main/main").unwrap();
-    // A second request in the same store compiles no body: the adapter its
-    // failure runs through is carried by a hit object, and reports the same site.
     for (i, (main, line, column)) in cases.into_iter().enumerate() {
         let dir = tempfile::tempdir().unwrap();
         for request_number in 0..2 {
@@ -762,11 +736,6 @@ fn failure_sites_adapter_llvm_release_lines() {
     failure_sites_adapter(Backend::Llvm, true, true);
 }
 
-/// One module in two files (review 1043 F3). A native site and a diagnostic
-/// name the file their item is in: a failure in the second file reports that
-/// file's line under its logical package name. An item moved across the
-/// files is found in its new file, and a
-/// build against the primed store links what an empty store links.
 fn failure_sites_two_files(backend: Backend) {
     let dir = tempfile::tempdir().unwrap();
     let entry = DefPath::from_full("app@1/main/main").unwrap();
@@ -815,9 +784,6 @@ fn failure_sites_two_files(backend: Backend) {
         Command::new(&primed.executable).output().unwrap()
     };
 
-    // The failing item is item 0 of the second file; the first file's item 0
-    // starts two lines lower than it, so the wrong file gives line 4; the
-    // first file has as many items, so the wrong one is found, not refused.
     const OVERFLOW: &str = "fn overflow(x: u64) -> u64 {\n    x + 1\n}\npub fn main() -> Result[(), Exit] {\n    if overflow(18446744073709551615u64) == 0 { Ok(()) } else { Error(Exit(status: 7)) }\n}\n";
     let output = built(&check(
         "\n\nfn g() -> u64 {\n    0\n}\nfn h() -> u64 {\n    1\n}\n",
@@ -838,7 +804,6 @@ fn failure_sites_two_files(backend: Backend) {
         "Overflow at app@1/b.hirsel:2:5\n"
     );
 
-    // A refusal in item 0 of the second file: its file's name and offset.
     let refused = named("\n\nfn g() -> u64 {\n    0\n}\n", "fn y() -> u64\n", true);
     let diagnostics = refused.machine_diagnostics().unwrap();
     let sites: Vec<_> = diagnostics
@@ -850,7 +815,6 @@ fn failure_sites_two_files(backend: Backend) {
         .collect();
     assert_eq!(sites, [(Some("LANG-5"), "b.hirsel", 13)]);
 
-    // The reviewer's move: f leaves the first file for the second, before main.
     const MAIN: &str = "pub fn main() -> Result[(), Exit] { Error(Exit(status: f())) }\n";
     let output = built(&check("fn f() -> u8 { 7u8 }\nfn g() -> u8 { 8u8 }\n", MAIN));
     assert_eq!(output.status.code(), Some(7), "{output:?}");

@@ -1,5 +1,3 @@
-//! Shared inputs and command setup for driver laws.
-
 use hirsel_core_ids::PackageId;
 use hirsel_core_resolve::{CorpusManifest, ModuleSource, PackageManifest};
 use std::process::Command;
@@ -154,7 +152,6 @@ impl<C: PackageCommand> PackageLaw<C> {
         Self::output(self.command(arguments, store))
     }
 
-    /// The request child for `arguments` over package store `store`, not yet run.
     pub fn command(&self, arguments: &[&str], store: &str) -> Command {
         let args = self.request_args(arguments, store);
         let mut command = C::command(&args, self.dir.path());
@@ -206,7 +203,6 @@ impl<C: PackageCommand> PackageLaw<C> {
         self.with_store(args, "packages")
     }
 
-    /// A request with no package or build options, such as `hirsel coverage`.
     pub fn tool(&self, args: &[&str]) -> Reply {
         let args: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
         Self::output(C::command(&args, self.dir.path()))
@@ -439,7 +435,6 @@ pub fn test_cc() -> PathBuf {
     PathBuf::from(std::env::var_os("LLVM_SYS_231_PREFIX").unwrap()).join("bin/clang")
 }
 
-/// A C driver that appends `extra` to every command, as a wrapper does.
 pub fn appending_driver(dir: &Path, name: &str, extra: &str) -> PathBuf {
     let quote = |path: &Path| format!("'{}'", path.display().to_string().replace('\'', "'\\''"));
     let cc = dir.join(name);
@@ -499,10 +494,6 @@ pub fn corpus_files(dir: &Path, tests: bool) -> Vec<hirsel_core_resolve::ModuleS
         .collect()
 }
 
-/// The suite program: core from `core`, std from `root`, langarena from
-/// `langarena`, tests included.
-/// `std@1` as the toolchain loads it: its modules come from the source inventory in
-/// `core/std/hirsel.hcfg`, where several files can make up one module.
 pub fn std_manifest(root: &Path) -> PackageManifest {
     let dir = root.join("core/std");
     let mapping = hirsel_config_schema::std_sources(&dir)

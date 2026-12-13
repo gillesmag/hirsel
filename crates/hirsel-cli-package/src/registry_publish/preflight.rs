@@ -23,8 +23,6 @@ impl ReceivingLog {
     }
 }
 
-/// Each receiving log is pinned to one accepted checkpoint during planning. Releases in
-/// this cache are valid only at that checkpoint, never under another route or trust policy.
 #[derive(Default)]
 pub(super) struct History(BTreeMap<ReceivingLog, CheckpointHistory>);
 
@@ -67,7 +65,6 @@ impl History {
     }
 }
 
-/// Check declared release pins before the resolver tries to acquire their frames.
 pub(super) fn declared(
     workspace: &Workspace,
     order: &[Id],
@@ -121,7 +118,6 @@ fn known_version(
     row.version().cloned()
 }
 
-/// A locator from another log cannot be used at the receiving registry.
 pub(super) fn require_route(
     store: &PackageSources,
     target: &Client<'_>,

@@ -1,4 +1,3 @@
-//! Create a registry owner key in the operator's key file.
 use super::contract::{self, Outcome, Refusal};
 use super::signer::{keys::mldsa65_subject, ssh::fingerprint};
 use hirsel_cli_args::{RegistryKeygenOption, Request};

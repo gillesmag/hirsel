@@ -1,5 +1,3 @@
-/// Shared end-to-end Hirsel source testing `Posted[T]` Runtime Laws 2 and 3
-/// across Evaluator, Cranelift, and LLVM native execution.
 const POSTED_REGISTER_LAWS_SOURCE: &str = r#"
 // expect: run posted_law2_causal_monotonicity(1) = 210
 // expect: run posted_law3_stalled_reader_and_survivors(1) = 1046

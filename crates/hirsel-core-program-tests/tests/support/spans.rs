@@ -1,4 +1,3 @@
-//! Shared source for failure-site counts and native/compute execution.
 pub const SOURCE: &str = r#"
 fn word(b: Bytes, mut at: u64) -> u64 {
     if list.len(b) < at + 8u64 { return 0 }
@@ -348,8 +347,6 @@ fn probe(which: u64, p: u64) -> u64 {
 }
 "#;
 
-// Empty cause chains are successful returns. The same offset can
-// overflow a source addition, fail a word's Bounds guard, or end a slice.
 pub const CASES: &[(u64, u64, &str)] = &[
     (0, 0, ""),
     (0, 24, ""),

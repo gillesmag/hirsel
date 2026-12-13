@@ -1,11 +1,6 @@
 use crate::tape_run;
 use std::{collections::BTreeMap, path::Path};
 
-// RL7's recording half (docs/recording.md, slice U2): each helper of a
-// recorded run writes its own stream.
-/// RL7's program at U2: the root hands its `Random` to one helper and spawns a
-/// second through a function parameter. Connections between helpers cross as
-/// handle snapshots, which U3 writes.
 pub const RL7_UNITS: &str = r#"
 type Draw: cross {
     r: Random,
@@ -69,9 +64,6 @@ pub fn unit_streams(
     streams
 }
 
-/// The streams of a recording whose units are `names`, in index order: each
-/// one's entry and frames.
-/// Convert a position among a fixture's operations to its position in the tape.
 pub fn frame_position(frames: &[hirsel_tape_format::Frame], ordinal: usize) -> usize {
     frames
         .iter()
@@ -83,7 +75,6 @@ pub fn frame_position(frames: &[hirsel_tape_format::Frame], ordinal: usize) -> u
         + 1
 }
 
-/// The root stream's frames of a recording with no helpers.
 pub fn rl8_root_frames(path: &Path) -> Vec<hirsel_tape_format::Frame> {
     use hirsel_tape_format::Index;
     use std::os::unix::fs::FileExt;
@@ -105,7 +96,6 @@ pub fn rl8_root_frames(path: &Path) -> Vec<hirsel_tape_format::Frame> {
     frames
 }
 
-/// A tape file's blocks in file order: each block's bytes, whole.
 pub fn u4_blocks(tape: &[u8]) -> Vec<&[u8]> {
     use hirsel_tape_format::{BLOCK_CHECK, BLOCK_HEAD};
     let mut blocks = Vec::new();
@@ -119,13 +109,10 @@ pub fn u4_blocks(tape: &[u8]) -> Vec<&[u8]> {
     blocks
 }
 
-/// The block's stream number (its head's bytes 4..8).
 pub fn u4_stream(block: &[u8]) -> u32 {
     u32::from_le_bytes(block[4..8].try_into().unwrap())
 }
 
-/// The tape with the first block of `stream` whose payload `patch` changes
-/// (it returns true) resealed, every other block as it was.
 pub fn u4_patched(
     tape: &[u8],
     tape_id: &[u8; 16],
@@ -150,10 +137,7 @@ pub fn u4_patched(
     out
 }
 
-/// Patch the first helper-end `TAKE` delivering a u64 in `values` to name
-/// ordinal 99:
-/// arrival tag 4, the ordinal, Returned (0), then the value's 8 plain bytes
-/// and no parts or survivors.
+/// Wire pattern: arrival tag 4, ordinal, Returned (0), 8-byte u64, no parts/survivors.
 pub fn u4_take_to_99(values: &[u8]) -> impl FnMut(&mut [u8]) -> bool + '_ {
     move |payload| {
         let Some(at) = payload.windows(14).position(|w| {
@@ -170,8 +154,6 @@ pub fn u4_take_to_99(values: &[u8]) -> impl FnMut(&mut [u8]) -> bool + '_ {
     }
 }
 
-/// Replay the recorded image itself as `hirsel replay` does, with the unit
-/// `unit` alone when given: exit code, stdout, stderr.
 pub fn u4_replay(program: &Path, tape: &Path, unit: Option<&str>) -> (Option<i32>, String, String) {
     let tape = tape.to_str().unwrap();
     let mut argv = vec!["--hirsel-replay-recording", "same", tape];

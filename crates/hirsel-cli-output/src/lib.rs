@@ -1,7 +1,4 @@
-//! Shared presentation for finite Hirsel CLI commands.
-// A request's prints go where `hirsel_guard::output` sends them: to the
-// process's streams, or into a workspace member's capture. These shadow
-// `std`'s macros in every module below.
+// Shadow std's print macros so request output routes through `hirsel_guard::output`.
 #[macro_export]
 macro_rules! print {
     ($($arg:tt)*) => {

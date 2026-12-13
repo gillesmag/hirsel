@@ -94,7 +94,6 @@ fn wait_model(text: &str) -> Option<u64> {
     decimal(digits)?.checked_mul(ms)?.try_into().ok()
 }
 
-// RFC 3339 by counting: each whole year and month before the instant adds its days.
 fn instant_model(text: &str) -> Option<u64> {
     let (date, clock) = text.split_once('T')?;
     let (clock, offset) = if let Some(clock) = clock.strip_suffix('Z') {

@@ -1,5 +1,3 @@
-//! A declared guest package becomes an ordinary module of the enclosing package.
-//! Its byte literal follows the same content, recipe and install paths as written source.
 use super::*;
 use crate::package_content::{CONTENT_LIMIT, Source};
 use crate::package_manifest::name;

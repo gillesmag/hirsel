@@ -50,20 +50,15 @@ pub enum Dependency {
 pub struct Archive {
     pub file: String,
     pub pin: Sha256Digest,
-    /// Declared system libraries in ascending order bytewise (FFI-2).
     pub system: Vec<String>,
 }
 
-/// A foreign module's pinned code: archives per target, or one contained
-/// WebAssembly module for every target (FFI-10).
 #[derive(Clone)]
 pub enum Code {
     Native {
         thread: hirsel_core_ids::ForeignThread,
         archives: BTreeMap<String, Archive>,
     },
-    /// The module and its static import bindings: each Wasm namespace maps
-    /// to an ordinary source module of this package (FFI-11).
     Wasm {
         module: Archive,
         imports: BTreeMap<String, Vec<String>>,
@@ -80,44 +75,31 @@ pub struct Foreign {
 pub struct Package {
     pub id: Id,
     pub version: Version,
-    /// The minimum Hirsel (MIN-1); `None` only for a toolchain package.
     pub min_hirsel: Option<Core>,
-    /// The one-line summary a registry release of this package carries.
     pub description: Option<String>,
-    /// Registry discovery slugs, outside canonical library content.
     pub topics: Option<Vec<String>>,
-    /// LANG-16: every `loop` and `while` in this package's own sources states
-    /// `limit` or `forever`. Outside canonical library content.
     pub stated_loops: bool,
     pub comptime: hirsel_core_ids::ComptimeEnvelope,
     pub inherit_charge: bool,
     pub assets: Vec<String>,
     pub sources: BTreeMap<String, Vec<String>>,
     pub test_sources: BTreeMap<String, Vec<String>>,
-    /// PROG-4: the package's refusal case files, each outside its modules.
     pub refusal_cases: Vec<String>,
     pub dependencies: BTreeMap<String, Dependency>,
     pub test_dependencies: BTreeMap<String, Dependency>,
     pub entry: DefPath,
     pub compute_exports: Vec<DefPath>,
-    /// The type whose value a compute artifact keeps between calls.
     pub compute_state: Option<DefPath>,
     pub guest_archives: BTreeMap<String, String>,
     pub exports: BTreeMap<String, hirsel_core_resolve::ProgramExport>,
     pub tests: Option<cfg::Tests>,
-    /// `[program]`'s run configuration, when it declares any of its keys.
     pub program: Option<cfg::Program>,
     pub launch: ManifestLaunch,
     pub foreign: BTreeMap<Vec<String>, Foreign>,
-    /// Registered document roots (`alias.Type`) and the public witness
-    /// function of this package each one names (HCFG-VALIDATE-1 tooling).
     pub schemas: BTreeMap<String, DefPath>,
 }
 
 impl Package {
-    /// How the package source `file` (relative to the manifest, `/`-separated)
-    /// parses: a foreign module's file holds bodiless `pub fn` headers (FFI-2),
-    /// every other file is ordinary source.
     pub fn source_mode(&self, file: &str) -> hirsel_core_syntax::ParseMode {
         match self.sources.get(file) {
             Some(module) if self.foreign.contains_key(module) => {
@@ -130,7 +112,6 @@ impl Package {
 
 pub struct Workspace {
     pub dev: Option<Vec<(String, cfg::DevPlace)>>,
-    /// Dev edge name to its routes, each a path prefix and the dev member it reaches.
     pub dev_edges: Vec<(String, Vec<(String, String)>)>,
     pub members: Vec<String>,
     pub charge: Option<String>,
@@ -146,13 +127,9 @@ pub struct Manifest {
     pub workspace: Option<Workspace>,
 }
 
-/// Settings declared by the selected package, outside its content identity.
 mod launch;
 pub use launch::ManifestLaunch;
 
-/// Decode a package manifest, a `pkg_v1.Package` or `pkg_v1.Workspace` root,
-/// with its validation rules; `is_workspace` reports which root it is. Every
-/// manifest read goes through here, so this installs the rules' engine.
 pub fn package_document(
     bytes: &[u8],
     is_workspace: &mut bool,
@@ -192,9 +169,6 @@ impl Manifest {
         }
     }
 
-    /// `classify` as the toolchain `running` reads it. MIN-3: a well-formed
-    /// minimum that `running` does not satisfy refuses before the schema applies,
-    /// whatever else the manifest holds.
     pub(crate) fn classify_as(
         bytes: &[u8],
         path: &Path,
@@ -276,7 +250,6 @@ impl Manifest {
                     return Err("workspace.dev_edges: requires workspace.dev".into());
                 }
                 for (edge, routes) in &dev_edges {
-                    // Edges share the Peer and Origin namespace with dev members.
                     if edge.is_empty() || edge == "." || dirs.contains(edge) {
                         return Err(format!(
                             "workspace.dev_edges: {edge:?} is a member name or empty"
@@ -336,14 +309,12 @@ impl Manifest {
 
     fn package(mut package: cfg::Package, tolerant: bool) -> Result<Package, String> {
         let comptime = package.comptime_envelope();
-        // The toolchain owns std@1's source inventory and binds it only to core@1.
         if package.name == "std" {
             return Err(
                 "package.name: std@1 is reserved for the toolchain and binds no published package"
                     .into(),
             );
         }
-        // A bare name is a toolchain package's, in the toolchain's own manifests (section 2).
         let toolchain = crate::package_content::toolchain_major(&package.name).is_some();
         if !(names::scoped(&package.name) || names::local(&package.name) || toolchain) {
             return Err(package_name_refusal(
@@ -465,7 +436,6 @@ impl Manifest {
                 .unwrap_or_default(),
             "tests.dependencies",
             true,
-            // Only test resolution requires an installed toolchain dependency.
             true,
         )?;
         if let Some(alias) = test_dependencies
@@ -481,7 +451,6 @@ impl Manifest {
             .map(|t| source_paths(std::mem::take(&mut t.sources), "tests.sources"))
             .transpose()?
             .unwrap_or_default();
-        // PROG-4: each refusal case is one file, outside the package's modules.
         let refusal_cases = tests
             .as_mut()
             .and_then(|t| t.refusals.take())
@@ -511,7 +480,6 @@ impl Manifest {
                     "schemas: {root:?} is not a qualified document root `alias.Type`"
                 ));
             };
-            // A document header never shadows a built-in schema.
             if hirsel_config_schema::catalog()
                 .iter()
                 .any(|schema| schema.module() == alias.as_str())
@@ -532,7 +500,6 @@ impl Manifest {
                     module.join(".")
                 ));
             }
-            // The reader refuses a duplicate map key, so each root is new.
             schemas.insert(
                 root,
                 DefPath::from_full(&format!("{id}/{}", parts.join("/"))).unwrap(),
@@ -620,8 +587,6 @@ impl Manifest {
     }
 }
 
-/// MIN-1: a scoped or local package declares a minimum at or above the base; a
-/// toolchain package declares none.
 fn min_hirsel(declared: Option<&str>, toolchain: bool) -> Result<Option<Core>, String> {
     let base = Core::minimum_base();
     match (declared, toolchain) {
@@ -752,9 +717,6 @@ fn published(
     Ok((root, source))
 }
 
-/// The ceiling mask of comma-separated kind names (`--allow K1,K2`). A name must be a
-/// case of `pkg_v1.Capability`, the enum a manifest's `authority` list takes, so the two
-/// spellings accept the same kinds.
 pub fn capability_mask(names: &str) -> Result<u32, String> {
     let types = <cfg::Package as Config>::schema().types();
     let Some(hirsel_data::Body::Sum(cases)) = types
@@ -821,8 +783,6 @@ fn ceiling(kinds: &[cfg::Capability], field: &str) -> Result<u32, String> {
     Ok(mask)
 }
 
-/// A dev edge route prefix: an absolute request path of nonempty segments,
-/// compared byte for byte with the request's undecoded path.
 fn edge_prefix(prefix: &str) -> Result<(), &'static str> {
     if !prefix.starts_with('/') {
         return Err("must start with /");
@@ -839,7 +799,6 @@ fn edge_prefix(prefix: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// Direct package aliases before workspace inheritance.
 pub fn direct_dependencies(
     rows: Vec<(String, cfg::Dependency)>,
 ) -> Result<BTreeMap<String, Dependency>, String> {

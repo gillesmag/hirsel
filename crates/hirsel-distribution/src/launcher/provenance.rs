@@ -1,4 +1,3 @@
-//! Build provenance for one host archive, checked before extraction.
 use crate::{Code, Failure, ReleaseSource, Result, host::tagged_provenance, selection::Release};
 use serde::Deserialize;
 use std::{
@@ -11,8 +10,6 @@ const REPOSITORY: &str = "hirsel-lang/hirsel";
 const LIMIT: u64 = 8 * 1024 * 1024;
 
 pub trait Provenance {
-    /// `archive` is the manager's private copy and has the signed digest.
-    /// A refusal leaves nothing extracted.
     fn verify(&self, archive: &Path, release: &Release, token: Option<&str>) -> Result<()>;
 }
 
@@ -26,9 +23,6 @@ fn refused(release: &Release, reason: impl std::fmt::Display) -> Failure {
     }
 }
 
-/// GitHub serves the Sigstore bundles for a subject digest. The GitHub CLI
-/// verifies them against the workflow, ref and commit this release names,
-/// with the same policy the release signer applied before it signed.
 impl Provenance for ReleaseSource {
     fn verify(&self, archive: &Path, release: &Release, token: Option<&str>) -> Result<()> {
         let tag = release.tag.canonical();
@@ -136,7 +130,6 @@ impl Provenance for ReleaseSource {
     }
 }
 
-/// One Snappy block: a varint length, then literal and copy elements.
 fn unsnap(input: &[u8], limit: usize) -> Option<Vec<u8>> {
     let (mut at, mut length, mut shift) = (0, 0usize, 0);
     loop {
@@ -201,10 +194,6 @@ fn unsnap(input: &[u8], limit: usize) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    /// A wrong copy offset or length rule refuses every attested release,
-    /// and no fixture reaches this decoder. The block is encoded by hand from
-    /// the format description: literal "abc", a one-byte-offset copy of 4 at
-    /// offset 3, a two-byte-offset copy of 4 at offset 7.
     #[test]
     fn snappy_block_elements() {
         let block = [11, 0x08, b'a', b'b', b'c', 0x01, 3, 0x0e, 7, 0];

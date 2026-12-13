@@ -1,6 +1,3 @@
-// Installation prebuild (prebuild.rs). Oracle for every case: the same
-// program built over a std image nothing was prebuilt into, and the objects a
-// build reports compiling.
 fn prebuild_std(dir: &Path) -> Arc<CoreImage> {
     PackageProduct::bundled_std(hirsel_compiler_id::IDENTITY, dir, &mut Meter::new(false))
         .unwrap()
@@ -14,7 +11,6 @@ fn prebuild_libraries(image: &CoreImage) -> Vec<PackageId> {
         .map(|p| p.package.clone())
         .collect()
 }
-/// The corpus's bfs-matched, as the M1 harness lists it.
 fn prebuild_corpus(image: &Arc<CoreImage>, store: &Path) -> (Arc<CheckProduct>, Option<DefPath>) {
     let m1 = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core/programs/m1");
     let source = |file: PathBuf, module: &str| hirsel_core_resolve::ModuleSource {
@@ -49,7 +45,6 @@ fn prebuild_corpus(image: &Arc<CoreImage>, store: &Path) -> (Arc<CheckProduct>, 
     ];
     prebuild_check(image, store, packages, Some("bfs@1/main/main"))
 }
-/// A program no corpus holds.
 fn prebuild_outside(image: &Arc<CoreImage>, store: &Path) -> (Arc<CheckProduct>, Option<DefPath>) {
     let dir = store;
     let app = dir.join("source");
@@ -91,7 +86,6 @@ fn prebuild_check(
     );
     (product, entry)
 }
-/// The plain library instances a build reaches, and how many it compiled.
 fn plain_library_objects(
     product: &CheckProduct,
     entry: &Option<DefPath>,
@@ -112,8 +106,6 @@ fn plain_library_objects(
     (plain.len(), plain.iter().filter(|o| o.compiled).count())
 }
 
-/// Law: reinstalling the image's unchanged prebuild is a no-op: every
-/// development and recipe object is already stored, so nothing compiles.
 #[test]
 #[ignore = "explicit native integration target"]
 fn a_prebuilt_image_prebuilds_again_without_compiling() {
@@ -144,15 +136,6 @@ fn a_prebuilt_image_prebuilds_again_without_compiling() {
     assert_eq!(second.recipe_compiled, 0, "{second:?}");
 }
 
-/// Law: after a prebuild, the first development build of any program over
-/// that image compiles no plain library object, and links the
-/// executable a build over an image nothing was prebuilt into links; a build
-/// with other options keys its own objects and compiles them. Mutants: no
-/// prebuild, or one emitting only what a corpus reaches, red on the first
-/// count for the program outside it; objects keyed apart from a program's
-/// options, red on the first count; prebuilt bytes a program would not
-/// emit, red on the executable; one prebuilt set for every option set, red
-/// on the last count.
 #[test]
 #[ignore = "explicit native integration target"]
 fn a_prebuilt_image_compiles_no_plain_library_object() {
@@ -209,8 +192,6 @@ fn a_prebuilt_image_compiles_no_plain_library_object() {
             "{name}: the executable a build without the prebuild links"
         );
     }
-    // The charge report's observation mode is in every object's key; debug
-    // lines are a link option only (ddf2a345).
     let mut other = options("other");
     other.logical_charge_report = Some(dir.path().join("other-charges"));
     let (product, entry) = prebuild_corpus(&prebuilt, &dir.path().join("other"));
@@ -218,9 +199,6 @@ fn a_prebuilt_image_compiles_no_plain_library_object() {
     assert_eq!(compiled, reached, "other options compile their own objects");
 }
 
-/// Law: a development build over a registered platform pack compiles none of
-/// the library objects the pack holds and links the executable a build without
-/// it links; a pack whose payloads were damaged is refused.
 #[test]
 #[ignore = "explicit native integration target"]
 fn a_platform_pack_supplies_dev_objects_and_refuses_a_damaged_pack() {
@@ -314,7 +292,6 @@ fn a_platform_pack_supplies_dev_objects_and_refuses_a_damaged_pack() {
     assert!(open(&substitute).is_err());
     let mut bytes = std::fs::read(&path).unwrap();
     let index = hirsel_store::hpack::index_start(&bytes).unwrap() as usize;
-    // Damage every payload while preserving the authenticated index.
     for byte in &mut bytes[24..index] {
         *byte ^= 1;
     }

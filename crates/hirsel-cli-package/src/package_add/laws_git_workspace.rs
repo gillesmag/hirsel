@@ -1,6 +1,3 @@
-// ---- Helpers ----
-
-/// The roots a package store holds.
 fn stored(law: &PackageLaw, store: &str) -> BTreeSet<String> {
     let Ok(shards) = fs::read_dir(law.path(store)) else {
         return BTreeSet::new();
@@ -10,7 +7,6 @@ fn stored(law: &PackageLaw, store: &str) -> BTreeSet<String> {
         let shard = shard.unwrap();
         let prefix = shard.file_name();
         let prefix = prefix.to_str().unwrap();
-        // The commit records of git sources (packages.md section 7).
         if prefix == "git" {
             continue;
         }
@@ -34,7 +30,6 @@ fn roots(list: &[&str]) -> BTreeSet<String> {
     list.iter().map(|root| (*root).to_owned()).collect()
 }
 
-/// The binding L23 writes, for `git` at `rev`, with `reference` when one was resolved.
 fn wrap_binding(git: &str, rev: &str, root: &str, reference: Option<&str>) -> String {
     let reference = reference.map_or_else(|| "None".into(), |r| format!("Some({r:?})"));
     format!(
@@ -46,12 +41,10 @@ fn manifest_text(law: &PackageLaw, dir: &str) -> String {
     fs::read_to_string(law.path(&format!("{dir}/hirsel.hcfg"))).unwrap()
 }
 
-/// Whether `manifest` holds `binding`, ignoring layout between tokens.
 fn holds(manifest: &str, binding: &str) -> bool {
     compact(manifest).contains(&compact(binding))
 }
 
-/// A fresh single-package workspace `dir` binding nothing.
 fn app_at(law: &PackageLaw, dir: &str) {
     law.app(dir, "");
 }

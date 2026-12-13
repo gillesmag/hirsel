@@ -198,7 +198,6 @@ fn exchange_streams_fixed_class_template_and_reports_missing_template() {
                         panic!("expected Decide");
                     };
                     if req_id == REQ_OK {
-                        // 1. Host requests the missing fixed-class template recipe.
                         send_answer(
                             &mut socket,
                             Answer::Need(
@@ -211,7 +210,6 @@ fn exchange_streams_fixed_class_template_and_reports_missing_template() {
                         let got_recipe = read_stream(&mut socket, &req_id, a1);
                         assert_eq!(got_recipe, tmpl_recipe_bytes_host);
 
-                        // 2. Host requests the template's value object on attempt a1.
                         send_answer(
                             &mut socket,
                             Answer::Need(
@@ -232,7 +230,6 @@ fn exchange_streams_fixed_class_template_and_reports_missing_template() {
                             "template body payload missing from streamed object frames"
                         );
 
-                        // 3. Host requests the Hub's value object on fresh attempt a2.
                         send_answer(
                             &mut socket,
                             Answer::Need(

@@ -1,5 +1,3 @@
-//! Reexecute native libtest children: directly on the host's own architecture,
-//! and through the explicitly selected ARM runner for aarch64 Linux under QEMU.
 use std::{
     ffi::OsStr,
     process::{Command, Output},
@@ -24,8 +22,7 @@ pub fn command_for(executable: &OsStr) -> Command {
     Command::new(executable)
 }
 
-/// Run one test in its own process. The parent returns true after the
-/// child's test passes. The child returns false and runs the test body.
+/// Returns `true` in the parent after the isolated child passes, `false` in the child.
 pub fn run_isolated(test: &str) -> bool {
     const CASE: &str = "HIRSEL_TEST_ISOLATED_CASE";
     if std::env::var_os(CASE).as_deref() == Some(OsStr::new(test)) {
@@ -37,9 +34,6 @@ pub fn run_isolated(test: &str) -> bool {
     true
 }
 
-/// Run `child`, a libtest binary, on `test` alone, and require that it ran
-/// exactly that one test and it passed: a name that matches no test runs
-/// nothing, and that is no pass.
 pub fn run_exactly(mut child: Command, test: &str) {
     let output = child
         .args(["--exact", test, "--format=terse"])
@@ -48,7 +42,6 @@ pub fn run_exactly(mut child: Command, test: &str) {
     assert_exact_pass(test, &output);
 }
 
-/// Require the exact-test verdict after a parent has finished driving a child.
 pub fn assert_exact_pass(test: &str, output: &Output) {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(

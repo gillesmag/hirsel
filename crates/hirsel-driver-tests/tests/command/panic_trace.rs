@@ -40,11 +40,8 @@ fn panic_return_pc_resolves_the_inlined_call_site() {
                 .then(|| (name, line.parse::<u32>().unwrap()))
         })
         .collect();
-    // The return PC itself can point past the call's DWARF range. Line 4 is
-    // the panic inside the inline, and line 9 is where main calls it.
     assert_eq!(sites, [("panic_inline", 4), ("main", 9)], "{stdout}");
 
-    // A different executable has unrelated source locations for those PCs.
     let cli = hirsel(&[], dir.path());
     let (code, _, stderr) = symbolize(Path::new(cli.get_program()));
     assert_eq!(code, Some(2), "{stderr}");

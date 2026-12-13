@@ -2,7 +2,6 @@
 // file; the library exports it for the generator (`hirsel builtin-rules`),
 // so the build and the generator join every schema source the same way.
 
-/// Each built-in module, its roots and whether it joins `grants.hirsel`.
 pub const MODULES: &[(&str, &[&str], bool)] = &[
     (
         "pkg_v1",
@@ -31,13 +30,8 @@ pub const MODULES: &[(&str, &[&str], bool)] = &[
     ("workloads_v1", &["Config"], true),
 ];
 
-/// A hooked built-in root ships `rules/<module>.<Root>.witness`: this header
-/// line, `source <SHA-256 of the joined schema source>`, `witness <length>`,
-/// then the compiler witness of the root and its rule image.
 pub const ARTIFACT: &str = "hirsel.builtin.rules.v1";
 
-/// The schema files `module` joins, relative to the crate's `schemas`
-/// directory, in join order.
 pub fn parts(module: &str, with_grants: bool) -> Vec<String> {
     let mut parts = vec![if module == "registry" {
         "../../../core/programs/registry_policy/policy-schema.hirsel".to_owned()
@@ -56,7 +50,6 @@ pub fn parts(module: &str, with_grants: bool) -> Vec<String> {
     parts
 }
 
-/// The hex SHA-256 an artifact's `source` line records.
 pub fn source_digest(source: &str) -> String {
     use sha2::Digest;
     sha2::Sha256::digest(source.as_bytes())
@@ -65,7 +58,6 @@ pub fn source_digest(source: &str) -> String {
         .collect()
 }
 
-/// A rule artifact: the header, then the witness and the rule image.
 pub fn artifact(source_digest: &str, witness: &[u8], image: &[u8]) -> Vec<u8> {
     let mut out = format!(
         "{ARTIFACT}\nsource {source_digest}\nwitness {}\n",
@@ -77,7 +69,6 @@ pub fn artifact(source_digest: &str, witness: &[u8], image: &[u8]) -> Vec<u8> {
     out
 }
 
-/// The witness and rule image of an artifact built from `source_digest`.
 pub fn open_artifact<'a>(
     bytes: &'a [u8],
     source_digest: &str,

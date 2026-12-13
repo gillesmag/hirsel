@@ -1,5 +1,3 @@
-//! Verify both log heads before reporting events or advancing the watch cursor.
-
 use super::super::contract::{self, Outcome, Refusal, Result};
 use super::super::{signer::Signers, signer_refusal};
 use super::{AdminOptions, Receipt, rebind, scope_operand, status};

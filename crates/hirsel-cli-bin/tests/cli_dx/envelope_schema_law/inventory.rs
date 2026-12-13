@@ -59,7 +59,6 @@ fn s6_live_inventory_envelope_schema_law() {
         );
         assert_eq!(contract["envelope_ref"], "#/$defs/Envelope", "{name}");
 
-        // Exercise the actual parser gate without starting a host or changing state.
         args.truncate(args.len() - 2);
         args.push("--not-an-option");
         if entry["options"].as_array().unwrap().iter().any(|option| {

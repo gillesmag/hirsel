@@ -1,4 +1,3 @@
-//! Finite operator and tape commands over the shared CLI presentation.
 use super::{context::Target, state_json};
 use crate::operator::{Answer, Ask, Class, Phase};
 use hirsel_cli_args::{self as cli, OpGetOption, Request};

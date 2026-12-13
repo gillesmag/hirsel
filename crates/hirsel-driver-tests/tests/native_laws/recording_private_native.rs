@@ -1,6 +1,3 @@
-/// Nested helpers exchange a `Secret` and a `KeyShare` as items on their own
-/// connections and in their entries and results; both come back to the root
-/// that paid for them, which agrees with the share.
 const U5_WORKERS: &str = r#"
 fn inner(take k: (Secret, secret.KeyShare)) -> (Secret, secret.KeyShare) waits {
     let (c, i): (Client[(Secret, secret.KeyShare)], Inbox[(Secret, secret.KeyShare)]) = result.unwrap(conn.new(1, bytes 0))
@@ -38,7 +35,6 @@ pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
 }
 "#;
 
-/// A helper that spawns and joins a helper of its own, beside a plain one.
 const U4D_UNITS: &str = r#"
 type Job { tasks: Tasks, n: u64 }
 
@@ -62,18 +58,6 @@ pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
 }
 "#;
 
-/// U4d's gate laws: each helper stream replays as its own unit from its
-/// entry, and one unit's divergence ends only that unit.
-/// - The intact tape (streams root, root.0, root.0.0, root.1) replays
-///   `Sealed` in full and with each `--unit` alone. root.0's entry crosses a
-///   `Tasks` capability, which its own spawn of root.0.0 uses.
-/// - (c) root.0's `TAKE` of root.0.0's end names ordinal 99. root.0's
-///   stream starts with `TURN`, followed by `UNIT_SPAWN` of `inner` and
-///   the edited `TAKE`. root.0 reports `Diverged(Take)` there. The root, which
-///   takes root.0's end from its own stream, and root.0.0 and root.1 are
-///   `Sealed`: the replay writes that one line and exits 1.
-/// - (d) root.1's entry names a code descriptor this build has no spawn
-///   table row for: root.1 ends `Diverged(Op) at 0`, alone.
 #[test]
 #[ignore = "explicit native integration target"]
 fn u4d_helper_streams_replay_as_units() {
@@ -91,10 +75,6 @@ fn u4d_helper_streams_replay_as_units() {
         .unwrap();
     assert!(product.accepted(), "{:?}", product.diagnostics);
     let entry = DefPath::from_full("app@1/main/main").unwrap();
-    // The release LLVM build cuts its program into per-definition parts:
-    // each helper's code descriptor and spawnable marker must survive the cut.
-    // Lowered one body per partition, a helper's descriptor is also referenced
-    // only from its spawner's partition.
     let builds = [
         (Backend::Cranelift, "dev"),
         (Backend::Llvm, "dev"),
@@ -118,8 +98,6 @@ fn u4d_helper_streams_replay_as_units() {
         let path = dir.path().join(format!("u4d-{backend}.tape"));
         let (code, out, err) = tape_run(&program, &[], Some(&path));
         assert_eq!((code, out.as_str()), (Some(0), "units"), "{backend}: {err}");
-        // Check for a lost helper entry through replay before reading the index.
-        // Replaying the helper alone also requires the link's spawn-table row.
         for unit in [
             None,
             Some("root.1"),
@@ -143,7 +121,6 @@ fn u4d_helper_streams_replay_as_units() {
         let names: Vec<_> = paths.keys().map(String::as_str).collect();
         assert_eq!(names, ["root", "root.0", "root.0.0", "root.1"], "{backend}");
 
-        // (c) inner's result, 21, taken by root.0 under ordinal 99.
         let streams = unit_streams(&path, &backend, &names);
         let take = streams[1]
             .1
@@ -174,7 +151,6 @@ fn u4d_helper_streams_replay_as_units() {
             );
         }
 
-        // (d) root.1's descriptor with its last byte changed.
         let stream = paths["root.1"];
         let descriptor = streams[3].0.as_ref().unwrap().body().descriptor;
         assert_eq!(
@@ -203,13 +179,6 @@ fn u4d_helper_streams_replay_as_units() {
     }
 }
 
-/// Recording and replay run on `build.workers` workers as an ordinary run
-/// does (CONC-15: worker-count independence, docs/recording.md). Two builds,
-/// `build.workers=1` and `build.workers=8`, have one identity and share their
-/// compiled objects; recording with each build and replaying each tape with
-/// both builds yields `Sealed` with identical outputs and the same three
-/// streams (`root`, `root.0`, `root.0.0`): which worker runs a unit is not a
-/// recorded observation.
 #[test]
 #[ignore = "explicit native integration target"]
 fn u5_replays_at_another_worker_count() {
@@ -316,9 +285,6 @@ fn u5_replays_at_another_worker_count() {
                 }
             }
         }
-        // A helper whose replay diverges ends there while the others run to
-        // their verdicts on the one worker: its entry's `Secret` designation
-        // moves to stream 99, so its send after the root TURN is the one line.
         let path = dir.path().join(format!("u5w-{backend:?}-1.tape"));
         let tape = std::fs::read(&path).unwrap();
         let tape_id = hirsel_tape_format::Index::open(|at: u64, b: &mut [u8]| {
@@ -358,8 +324,6 @@ fn u5_replays_at_another_worker_count() {
     }
 }
 
-/// A narrowed `Exec` crosses: the root narrows its granted `Exec` to its one
-/// program and sends the narrowing to itself.
 const RL9_EXEC: &str = r#"
 pub fn main(e: Exec, out: Stdout) -> Result[(), Exit] waits {
     let n = result.unwrap(exec.narrow(e, Programs(names: "cat")))
@@ -371,13 +335,6 @@ pub fn main(e: Exec, out: Stdout) -> Result[(), Exit] waits {
 }
 "#;
 
-/// A narrowed `Exec`, whose profile no snapshot holds, crosses as a
-/// capability of virtual construction (recording.md, "Snapshots", tag 6),
-/// hand-derived before the first run. After g GRANT frames the narrowing is
-/// object g+1, the connection takes g+2 (inbox) and g+3, and the arrival
-/// g+4. The item is 8 plain bytes (the zeroed word), one part, a handle (1):
-/// tag 6, ordinal g+4, kind `Exec` 13 and home stream 0 as a `u32`. On main
-/// the narrowing has no grant snapshot and the item ends the stream.
 #[test]
 #[ignore = "explicit native integration target"]
 fn rl9_narrowed_exec_crosses() {

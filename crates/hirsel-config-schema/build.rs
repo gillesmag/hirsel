@@ -36,8 +36,6 @@ fn main() {
             .iter()
             .map(|file| fs::read_to_string(file).unwrap())
             .collect();
-        // The original files the joined source is made of, so tools show
-        // and locate each declaration where it is written.
         let rows: Vec<_> = files
             .iter()
             .enumerate()

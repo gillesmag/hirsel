@@ -47,9 +47,6 @@ pub fn carries_payload(op: u8) -> bool {
     )
 }
 
-/// The call-slot ops (G-131 §1.2, §1.4, §1.5), whose DONE keeps its payload as
-/// a carrier: its total, then chunks, since an answer or a link frame can pass
-/// one chunk.
 pub(super) fn slot_op(op: u8) -> bool {
     use crate::op::*;
     matches!(
@@ -64,11 +61,6 @@ pub(super) fn slot_op(op: u8) -> bool {
     )
 }
 
-/// A call-slot op's whole payload. A delivered `SEED_READ` keeps its part's
-/// bytes. Every other op keeps its answer: `00` and the answer's bytes, or one
-/// nonzero status byte. A Hub or ChildCall answer is exactly what
-/// `exchange::valid_reply` admits, a link opens with its ordinal and peer, and
-/// a send answers with its status alone. A failed delivery keeps nothing.
 pub(super) fn slot_payload(op: u8, ok: bool, payload: &[u8]) -> Result<(), Corrupt> {
     use crate::op::*;
     use hirsel_core_ids::launch::exchange::valid_reply;
@@ -89,8 +81,6 @@ pub(super) fn slot_payload(op: u8, ok: bool, payload: &[u8]) -> Result<(), Corru
     valid.then_some(()).ok_or(Corrupt)
 }
 
-/// A successful TLS_CONNECT carries a length-prefixed ALPN, the fixed peer
-/// digest and a length-prefixed channel binding (zero length when absent).
 pub fn tls_connect_payload(bytes: &[u8]) -> Result<(&[u8], &[u8; 32], &[u8]), Corrupt> {
     let (&alpn_len, rest) = bytes.split_first().ok_or(Corrupt)?;
     let (alpn, rest) = rest
@@ -104,10 +94,6 @@ pub fn tls_connect_payload(bytes: &[u8]) -> Result<(&[u8], &[u8; 32], &[u8]), Co
     Ok((alpn, peer, binding))
 }
 
-/// A successful TLS_HELLO carries the normalised server name (TLS-9), its
-/// one-byte length first: 0 to 253 bytes of `a`-`z`, `0`-`9`, `-`, `_` and
-/// `.`, empty for no name. The ALPN offers follow in wire form, each a
-/// one-byte length and that many bytes, nonempty; none without the extension.
 pub fn tls_hello_payload(bytes: &[u8]) -> Result<(&[u8], &[u8]), Corrupt> {
     let valid = |&b: &u8| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.');
     let (&len, rest) = bytes.split_first().ok_or(Corrupt)?;
@@ -125,13 +111,8 @@ pub fn tls_hello_payload(bytes: &[u8]) -> Result<(&[u8], &[u8]), Corrupt> {
     Ok((name, offers))
 }
 
-/// A verified client's printed name and the SHA-256 of its leaf.
 pub type VerifiedClient<'a> = (&'a [u8], &'a [u8; 32]);
 
-/// A successful TLS_ACCEPT carries one byte: 0 for no protocol, or the
-/// chosen entry's index in the server's list plus one (at most 16 entries).
-/// An `accept_verified` then carries its client's name as a length byte and
-/// 1 to 253 bytes, and the client leaf's digest.
 pub fn tls_accept_payload(
     bytes: &[u8],
 ) -> Result<(Option<u8>, Option<VerifiedClient<'_>>), Corrupt> {

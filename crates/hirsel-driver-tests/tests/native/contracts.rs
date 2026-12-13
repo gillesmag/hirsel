@@ -63,7 +63,6 @@ fn websocket_world_reply() {
     run_clean(&built.executable, 0);
 }
 
-/// core.md "Floats": the unary float operations and IEEE comparison predicates.
 fn float_contract(backend: Backend) {
     run_lines_native(
         backend,
@@ -80,10 +79,6 @@ fn float_unary_cranelift() {
 fn float_unary_llvm() {
     float_contract(Backend::Llvm);
 }
-/// FORM #97: a NaN reaches `to_bits` and `total_order` as the canonical NaN after each
-/// path that only moves bits (memory, growth, parameters, results, indirect calls,
-/// tasks, channels, clone_in, compact fields). The case's `main` checks every run
-/// line; its exit status names the first path that differs.
 fn float_nan_paths(backend: Backend) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let dir = tempfile::tempdir().unwrap();
@@ -111,7 +106,6 @@ fn float_nan_paths_cranelift() {
 fn float_nan_paths_llvm() {
     float_nan_paths(Backend::Llvm);
 }
-/// MEM-4: build_in and dest.put, a put that overflows and a foreign child, on each engine.
 fn dest_put(backend: Backend) {
     run_lines_native(
         backend,
@@ -128,8 +122,6 @@ fn dest_put_cranelift() {
 fn dest_put_llvm() {
     dest_put(Backend::Llvm);
 }
-/// PACK-12: every way out of a byte bound, a step bound and an isolate around one
-/// call leaves each entered scope once, with the rows fused, on each engine.
 fn contained_call(backend: Backend) {
     run_lines_native(
         backend,
@@ -146,7 +138,6 @@ fn contained_call_cranelift() {
 fn contained_call_llvm() {
     contained_call(Backend::Llvm);
 }
-/// MEM-17, T1.5: own clone and its refusal's drop and refund, on each engine.
 fn clone_own(backend: Backend) {
     run_lines_native(
         backend,
@@ -163,7 +154,6 @@ fn clone_own_cranelift() {
 fn clone_own_llvm() {
     clone_own(Backend::Llvm);
 }
-/// MEM-17: clone lowers scalar results inside inline-array literals.
 fn clone_scalar(backend: Backend) {
     run_lines_native(
         backend,
@@ -180,7 +170,6 @@ fn clone_scalar_cranelift() {
 fn clone_scalar_llvm() {
     clone_scalar(Backend::Llvm);
 }
-/// MEM-17: clone shares counted edges, on each engine.
 fn clone_counted(backend: Backend) {
     run_lines_native(
         backend,
@@ -197,7 +186,6 @@ fn clone_counted_cranelift() {
 fn clone_counted_llvm() {
     clone_counted(Backend::Llvm);
 }
-/// MEM-17: clone_in copies region values into another region, on each engine.
 fn clone_in(backend: Backend) {
     run_lines_native(
         backend,
@@ -214,7 +202,6 @@ fn clone_in_cranelift() {
 fn clone_in_llvm() {
     clone_in(Backend::Llvm);
 }
-/// MEM-10: an optional link field is put and read, on each engine.
 fn compact_option_link(backend: Backend) {
     run_lines_native(
         backend,
@@ -231,7 +218,6 @@ fn compact_option_link_cranelift() {
 fn compact_option_link_llvm() {
     compact_option_link(Backend::Llvm);
 }
-/// MEM-4, MEM-12: a FixedSpan field is emitted from a List view, packed, on each engine.
 fn stream_fixed_span(backend: Backend) {
     run_lines_native(
         backend,
@@ -248,7 +234,6 @@ fn stream_fixed_span_cranelift() {
 fn stream_fixed_span_llvm() {
     stream_fixed_span(Backend::Llvm);
 }
-/// MEM-4: views of completed elements of an open writer, on each engine.
 fn stream_completed(backend: Backend) {
     run_lines_native(
         backend,
@@ -265,7 +250,6 @@ fn stream_completed_cranelift() {
 fn stream_completed_llvm() {
     stream_completed(Backend::Llvm);
 }
-/// LANG-6, MEM-4: an emitted Text operand's temporary is dropped only where it was made.
 fn stream_text_temp(backend: Backend) {
     run_lines_native(
         backend,
@@ -282,7 +266,6 @@ fn stream_text_temp_cranelift() {
 fn stream_text_temp_llvm() {
     stream_text_temp(Backend::Llvm);
 }
-/// MEM-24: finish_trim refunds round8(n) - round8(used) to the limit, on each engine.
 fn stream_finish_trim(backend: Backend) {
     run_lines_native(
         backend,
@@ -360,8 +343,6 @@ fn uninitialized_take_names_cranelift() {
 fn uninitialized_take_names_llvm() {
     uninitialized_take_names(Backend::Llvm);
 }
-// SEM-5 / FORM #65: insertion and lookup derive compact key helpers from its
-// value row's typed locator. Equal values in separate blobs hit; prefixes miss.
 fn stable_key_map(backend: Backend) {
     ordered_case(
         backend,
@@ -599,8 +580,6 @@ fn temporary_owner_views_cranelift() {
 fn temporary_owner_views_llvm() {
     temporary_owner_views(Backend::Llvm);
 }
-/// MEM-12: seq.index_in's region block and seq.get's checked offset load, and the
-/// refusal that charges nothing, on each engine.
 fn seq_index(backend: Backend) {
     run_lines_native(
         backend,
@@ -617,8 +596,6 @@ fn seq_index_cranelift() {
 fn seq_index_llvm() {
     seq_index(Backend::Llvm);
 }
-/// FAIL-4: construction temporaries on a failing field and on a refused admission, on
-/// each engine (values here; the drop order is the evaluator's trace).
 fn constructor_temporaries(backend: Backend) {
     run_lines_native(
         backend,
@@ -636,8 +613,6 @@ fn constructor_temporaries_llvm() {
     constructor_temporaries(Backend::Llvm);
 }
 
-/// LANG-10: a read of a `Never` binder ends its block with `unreachable` (FORM #31a) and
-/// a Never field takes no bytes, on each engine.
 fn never_values(backend: Backend) {
     run_lines_native(
         backend,
@@ -856,7 +831,6 @@ fn wire_net_source_llvm() {
     wire_net_source(Backend::Llvm);
 }
 
-/// LANG-20: a computed String or FrozenBytes reads as its literal on both native engines.
 #[test]
 #[ignore = "explicit native integration target"]
 fn computed_static_bytes_on_both_native_engines() {
@@ -866,8 +840,6 @@ fn computed_static_bytes_on_both_native_engines() {
     }
 }
 
-/// Remade join pointers across a shared local slot pass `wf::specialized_unit`
-/// after `share_slots` and execute cleanly through the native driver pipeline.
 #[test]
 #[ignore = "explicit native integration target"]
 fn remade_join_pointer_shared_slot_cranelift() {

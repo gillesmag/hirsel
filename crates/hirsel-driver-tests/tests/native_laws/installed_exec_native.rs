@@ -1,8 +1,3 @@
-/// A movable bundle's `InstalledExec` policy resolves beneath the directory that holds the
-/// running image, wherever the bundle now lies and whatever the working directory, and the
-/// owner spawns the bundled helper it names. Bug: a relative `Exec=FILE` resolved against
-/// the launch cwd, so a moved bundle run from `/` did not start. Each escape, decoy and
-/// changed helper refuses before main.
 #[test]
 fn installed_exec_moves_with_its_bundle() {
     use hirsel_core_net::exec::{HOST_TARGET, Request};
@@ -46,8 +41,6 @@ fn installed_exec_moves_with_its_bundle() {
     let mut options = native_options(Backend::Cranelift, dir.path());
     options.grant_mask = 1 << grant_kind("Stdout").unwrap();
 
-    // Stage owner, policy and helper together, seal the policy digest there, then move the
-    // bundle so the staging directory no longer exists.
     let mut bundle = |name: &str, file: &str, base: PolicyBase| {
         let staged = dir.path().join(format!("{name}.staged"));
         std::fs::create_dir_all(staged.join("bin")).unwrap();
@@ -91,7 +84,6 @@ fn installed_exec_moves_with_its_bundle() {
         );
     };
 
-    // The working-directory grant cannot find a moved bundle's policy from `/`.
     let cwd = bundle("cwd", "policy.hcfg", PolicyBase::Cwd);
     refused(&run(&cwd, Path::new("/")), "(/policy.hcfg): could not read");
 
@@ -108,14 +100,12 @@ fn installed_exec_moves_with_its_bundle() {
         )),
         "{approval}"
     );
-    // A cwd that holds a policy of the same name never stands in for the installation's.
     let decoy = dir.path().join("decoy");
     std::fs::create_dir(&decoy).unwrap();
     std::fs::write(decoy.join("policy.hcfg"), "not a policy").unwrap();
     let output = run(&installed, &decoy);
     assert_eq!(output.stdout, b"helper exited 0\n", "{output:?}");
 
-    // A changed helper refuses: the installation is verified before any image is pinned.
     let moved_helper = installed.0.join("bin/helper");
     std::fs::set_permissions(&moved_helper, std::fs::Permissions::from_mode(0o755)).unwrap();
     std::fs::write(&moved_helper, b"#!/bin/sh\nexit 0\n").unwrap();
@@ -125,7 +115,6 @@ fn installed_exec_moves_with_its_bundle() {
         "Exec install `bin/helper`: SHA-256 differs from the install record",
     );
 
-    // The policy replaced by a link out of the installation.
     let linked = bundle("linked", "policy.hcfg", PolicyBase::Installed);
     let outside = dir.path().join("outside.hcfg");
     std::fs::rename(linked.0.join("policy.hcfg"), &outside).unwrap();
@@ -135,8 +124,6 @@ fn installed_exec_moves_with_its_bundle() {
         "could not read: leaves the installation through a symbolic link",
     );
 
-    // A policy path naming `..` or an absolute path is refused before any open, even one
-    // the grant parser would never write.
     for path in ["../outside.hcfg", "/tmp/policy.hcfg"] {
         assert!(
             ExecBinding::installed(Request::parse(&format!("{path} helper")).unwrap()).is_err()
@@ -149,8 +136,6 @@ fn installed_exec_moves_with_its_bundle() {
     }
 }
 
-/// Missing launch approval for an `InstalledExec` bundle refuses and points at
-/// `--hirsel-exec=`, while an ordinary non-installed `Exec` grant still points at `--grant`.
 #[test]
 fn installed_exec_missing_approval_points_at_hirsel_exec() {
     use hirsel_core_net::exec::{HOST_TARGET, Request};

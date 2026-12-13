@@ -1,5 +1,3 @@
-/// A dependency row of an app for the published package `name`, whose
-/// archive sits beside the app.
 fn package_image_row(name: &str, root: &str, ceiling: &str) -> (String, String) {
     let row = format!(
         r#"("{name}", Published(package: "fixture.test/{name}", major: 1, root: "{root}", locator: Archive("{name}.hpkg"), authority: [{ceiling}]))"#
@@ -7,8 +5,6 @@ fn package_image_row(name: &str, root: &str, ceiling: &str) -> (String, String) 
     (name.to_owned(), row)
 }
 
-/// Two published packages, `upper` over `lower`, packed, and an app's rows
-/// for both, with `ceiling` as its authority row for `upper`.
 fn package_image_rows(law: &PackageLaw, ceiling: &str) -> Vec<(String, String)> {
     law.library(
         "lower",
@@ -52,7 +48,6 @@ pub fn stamp(c: Clock) -> u64 { lower.now(c) }
     vec![lower, upper]
 }
 
-/// An app in `dir` with `main` as its source over `rows`.
 fn package_image_app(law: &PackageLaw, dir: &str, main: &str, rows: &[(String, String)]) {
     let rows: Vec<_> = rows.iter().map(|(_, row)| row.as_str()).collect();
     law.app(dir, &format!("dependencies: [{}],", rows.join(", ")));
@@ -71,11 +66,9 @@ fn package_image_chain(law: &PackageLaw, main: &str, ceiling: &str) {
 type ImageFiles = std::collections::BTreeMap<std::path::PathBuf, Vec<u8>>;
 type Images = std::collections::BTreeMap<String, ImageFiles>;
 
-/// Every package image in `law`'s user cache: its key and its files' bytes.
 fn package_images(law: &PackageLaw) -> Images {
     package_images_in(&law.path("cache/hirsel/store/images"))
 }
-/// Every package image in the images directory `images`, by key.
 fn package_images_in(images: &std::path::Path) -> Images {
     fn files(root: &std::path::Path, dir: &std::path::Path, out: &mut ImageFiles) {
         for entry in std::fs::read_dir(dir).unwrap() {
@@ -102,8 +95,6 @@ fn package_images_in(images: &std::path::Path) -> Images {
         .collect()
 }
 
-/// L45. A second workspace that selects the same published roots opens their
-/// images from the user's store and checks none of their bodies.
 #[test]
 fn package_l45_a_second_workspace_checks_no_dependency_body() {
     let law = PackageLaw::new();
@@ -123,14 +114,10 @@ fn package_l45_a_second_workspace_checks_no_dependency_body() {
         metrics["counters"]["body_keys"].as_u64().unwrap()
     };
     body_keys("first");
-    // Discard ordinary check records. Only the package images stay warm.
     std::fs::remove_dir_all(law.path("cache/hirsel/store/packs")).unwrap();
-    // `main` is the one body the second workspace checks.
     assert_eq!(body_keys("second"), 1);
 }
 
-/// L48. A published package outside a package's bindings changes neither
-/// that package's image key nor its image's bytes.
 #[test]
 fn package_l48_a_name_outside_the_bindings_never_changes_an_image() {
     let main = "pub fn main() -> Result[(), Exit] { if upper.answer() == 42u64 { Ok(()) } else { Error(Exit(status: 3u8)) } }\n";
@@ -138,7 +125,6 @@ fn package_l48_a_name_outside_the_bindings_never_changes_an_image() {
         let law = PackageLaw::new();
         let mut rows = package_image_rows(&law, "Clock");
         if extra {
-            // `base` and `sum` are also names of `lower`.
             law.library(
                 "extra",
                 "fixture.test/extra",
@@ -167,9 +153,6 @@ fn package_l48_a_name_outside_the_bindings_never_changes_an_image() {
 
 include!("package_image_parallel_native.rs");
 
-/// L47. A request over package images and the same request checked entirely
-/// from source report the same diagnostics, sites and authority verdict, and
-/// build the same R.
 #[test]
 fn package_l47_composed_and_source_checks_agree() {
     let accepted = r#"
@@ -199,7 +182,6 @@ pub fn main() -> Result[(), Exit] {
             arguments.extend(["--metrics", "metrics.json"]);
         }
         let reply = law.run(&arguments);
-        // A refused check writes no metrics.
         if !source && arguments[0] == "check" && reply.0 == Some(0) {
             let metrics: serde_json::Value =
                 serde_json::from_slice(&std::fs::read(law.path("metrics.json")).unwrap()).unwrap();
@@ -213,7 +195,6 @@ pub fn main() -> Result[(), Exit] {
     let agree = |main: &str, ceiling: &str, arguments: &[&str]| {
         let composed = run(main, ceiling, arguments, false);
         let source = run(main, ceiling, arguments, true);
-        // A check's standard output counts the files and bodies it checked.
         if arguments[0] != "check" {
             assert_eq!(composed.1, source.1);
         }
@@ -237,15 +218,6 @@ pub fn main() -> Result[(), Exit] {
     );
 }
 
-/// L50. A remote package image is used only when its signer and every
-/// contributor are in `trusted_checkers`, and only after every page checks;
-/// removing a checker withdraws its images and every image derived from one,
-/// and a request that is no build or test reads no received image.
-///
-/// `p1` publishes `lower`'s image. `p2`, trusting `p1` for checking,
-/// receives it and publishes `upper`'s image checked over it, naming `p1`
-/// as a contributor. Each case then builds the app over both from a fresh
-/// cache and lists the images it received; it checked the rest itself.
 #[test]
 fn package_l50_only_trusted_checkers_supply_package_images() {
     use hirsel_core_net::key_wrap;
@@ -309,8 +281,6 @@ fn package_l50_only_trusted_checkers_supply_package_images() {
         let program = law.path(&format!("{name}/program"));
         request(name, &["build", app, "-o", program.to_str().unwrap()]);
     };
-    // The keys of the images `name`'s cache holds: those it checked itself,
-    // and those it received or checked over a received one.
     let images = |name: &str| {
         let (mut own, mut received) = (BTreeSet::new(), BTreeSet::new());
         let images = law.path(&format!("{name}/cache/hirsel/store/images"));
@@ -347,7 +317,6 @@ fn package_l50_only_trusted_checkers_supply_package_images() {
     );
     let upper = received.iter().find(|key| **key != lower).unwrap().clone();
     let both: BTreeSet<String> = [lower.clone(), upper.clone()].into();
-    // An endpoint whose largest page of `p1`'s image no longer has its digest.
     let page = package_images_in(&law.path("p1/cache/hirsel/store/images"))[&lower]
         .values()
         .max_by_key(|bytes| bytes.len())
@@ -429,8 +398,6 @@ fn package_l50_only_trusted_checkers_supply_package_images() {
         build(&name, "app");
         expect(case, &name, received);
     }
-    // `upper`, checked here over `p1`'s `lower`, is derived from it: moving
-    // `p1` from `trusted_checkers` to `trusted` withdraws both.
     configure("withdrawn", "endpoint", &[], &[p1], false);
     build("withdrawn", "app");
     expect("received from a checker", "withdrawn", &both);
@@ -442,8 +409,6 @@ fn package_l50_only_trusted_checkers_supply_package_images() {
             "removing a checker withdraws its image and one derived from it: checked {own:?}"
         ));
     }
-    // A request that is no build or test, given the same remote, as a
-    // platform host is, reads no received image: it checks both itself.
     let platform = "case-every-builder-a-trusted-checker";
     let reader =
         crate::store::Store::cas(&law.path(&format!("{platform}/cache/hirsel/store"))).unwrap();
@@ -473,9 +438,6 @@ fn package_l50_only_trusted_checkers_supply_package_images() {
     }
     assert!(failures.is_empty(), "{failures:#?}");
 
-    // A single checker signs both packages. The received upper and an
-    // upper checked here over the received lower have the same builder set
-    // and therefore the same image directory. Tear its root-bearing pack.
     build("p1", "app");
     configure("repair", "endpoint", &[], &[p1], false);
     build("repair", "app");
@@ -483,7 +445,6 @@ fn package_l50_only_trusted_checkers_supply_package_images() {
     assert_package_image_repair(&law, &upper, || build("repair", "app"));
 }
 
-/// A writable copy of the compiler with its std product, archives and package images.
 fn installed_compiler(law: &PackageLaw) -> std::path::PathBuf {
     copy_installed_compiler(law.path("install"))
 }
@@ -494,7 +455,6 @@ fn copy_installed_compiler(install: std::path::PathBuf) -> std::path::PathBuf {
         .join(std::env::var_os("HIRSEL_PLACE_TEST_INSTALL").expect("test installation"))
         .canonicalize()
         .unwrap();
-    // The installation is relocatable and its requests may write it.
     let copied = std::process::Command::new("/bin/sh")
         .args([
             "-c",
@@ -508,11 +468,6 @@ fn copy_installed_compiler(install: std::path::PathBuf) -> std::path::PathBuf {
     install.join("hirsel")
 }
 
-/// L57. On an installed toolchain, a program over store@1 reads store@1
-/// from the image the toolchain shipped, composed over the installed std
-/// product: the check keys the program's own two bodies and none of
-/// store@1's. (An installed std product once took the place of the package
-/// images, and every check re-checked all of store@1 from source.)
 #[test]
 fn package_l57_an_installed_toolchain_reads_its_shipped_images() {
     let law = PackageLaw::new();
@@ -547,10 +502,6 @@ fn package_l57_an_installed_toolchain_reads_its_shipped_images() {
     assert_eq!(metrics["counters"]["body_keys"], 2);
 }
 
-/// L58. Non-test requests (`build --emit recipe`, `check`) compose shipped
-/// package images over the installed std product without re-lowering `store@1`,
-/// and produced core/std images hold only their own reachable records (no
-/// `program-index-v2` check byproducts).
 #[test]
 fn package_l58_non_test_requests_compose_shipped_package_images() {
     let law = PackageLaw::new();
@@ -594,7 +545,6 @@ fn package_l58_non_test_requests_compose_shipped_package_images() {
     assert_eq!(metrics["image_selection"], "image used: package images");
     assert_eq!(metrics["counters"]["body_keys"], 2);
 
-    // Produced package images trim check byproducts: no program-index selection.
     let lib = law.path("trimmed-core");
     let (_, image) = crate::Driver::new(hirsel_compiler_id::IDENTITY)
         .produce_image(
@@ -613,9 +563,6 @@ fn package_l58_non_test_requests_compose_shipped_package_images() {
     );
 }
 
-/// One `CheckLibrary` worker over a host's package image cache, as a
-/// platform host runs it: the installed compiler, its request on standard
-/// input, and the cache directory its images are opened from and written to.
 struct CheckLibraryHost {
     law: PackageLaw,
     compiler: std::path::PathBuf,
@@ -628,7 +575,6 @@ impl CheckLibraryHost {
         Self { law, compiler }
     }
 
-    /// Pack library `name` over `rows` and reply with its root.
     fn pack(&self, name: &str, source: &str, rows: &[&(String, String)]) -> String {
         let law = &self.law;
         let mut dependencies: Vec<&str> = rows.iter().map(|(_, row)| row.as_str()).collect();
@@ -653,7 +599,6 @@ impl CheckLibraryHost {
         head.split_whitespace().last().unwrap().to_owned()
     }
 
-    /// `upper` over `lower`, packed from `lower`'s source: their rows and roots.
     fn chain(&self, lower: &str) -> [((String, String), String); 2] {
         let root = self.pack("lower", lower, &[]);
         let lower = (package_image_row("lower", &root, ""), root);
@@ -666,8 +611,6 @@ impl CheckLibraryHost {
         [lower, upper]
     }
 
-    /// Check a head with source `head` over `chain`: whether the worker
-    /// accepted it and the source files it checked.
     fn check(&self, head: &str, chain: &[((String, String), String); 2]) -> Option<usize> {
         use hirsel_compiler::check_library::{
             CheckLibraryCaps, CheckLibraryRequest, LibraryEntry, WORKER_ARG, wire,
@@ -704,7 +647,6 @@ impl CheckLibraryHost {
             CheckLibraryCaps::REGISTRY,
         )
         .unwrap();
-        // Each worker has a scratch directory of its own; the cache outlives it.
         let scratch = tempfile::tempdir_in(law.dir.path()).unwrap();
         let mut worker = std::process::Command::new(&self.compiler)
             .arg(WORKER_ARG)
@@ -733,21 +675,15 @@ impl CheckLibraryHost {
     }
 }
 
-/// L55. A `CheckLibrary` whose dependencies all have a valid image on the
-/// host checks the head's source files alone, and an edited dependency is
-/// checked again from source with everything above it: its old image is
-/// never the one the head is checked over.
 #[test]
 fn package_l55_check_library_checks_the_head_over_its_dependencies_images() {
     let host = CheckLibraryHost::new();
     let base = "pub fn base() -> u64 { 40u64 }\n";
     let chain = host.chain(base);
-    // No image yet: lower.hirsel, upper.hirsel and head.hirsel.
     assert_eq!(
         host.check("pub fn total() -> u64 { upper.answer() }\n", &chain),
         Some(3)
     );
-    // Another head over the same roots: head.hirsel alone.
     assert_eq!(
         host.check(
             "pub fn total() -> u64 { upper.answer() + lower.base() }\n",
@@ -755,8 +691,6 @@ fn package_l55_check_library_checks_the_head_over_its_dependencies_images() {
         ),
         Some(1)
     );
-    // `extra` exists only in the edited `lower`. A head checked over the
-    // image of the first `lower` would be refused.
     let edited = host.chain(&format!("{base}pub fn extra() -> u64 {{ 2u64 }}\n"));
     assert_ne!(chain[0].1, edited[0].1);
     assert_eq!(
@@ -766,16 +700,12 @@ fn package_l55_check_library_checks_the_head_over_its_dependencies_images() {
         ),
         Some(3)
     );
-    // The first roots still have their images.
     assert_eq!(
         host.check("pub fn total() -> u64 { lower.base() }\n", &chain),
         Some(1)
     );
 }
 
-/// L56. A changed toolchain opens no package image an earlier toolchain
-/// wrote: each published package gets a new image under a new key, and the
-/// earlier images stay as they were.
 #[test]
 fn package_l56_a_changed_toolchain_never_opens_an_earlier_image() {
     let law = PackageLaw::new();
@@ -783,9 +713,6 @@ fn package_l56_a_changed_toolchain_never_opens_an_earlier_image() {
     package_image_chain(&law, main, "Clock");
     PackageLaw::pass(law.run(&["check", "app"]));
     let first = package_images(&law);
-    // The same libraries with one more core function: a toolchain change
-    // the images are checked over. A copy alone, at another path, changes
-    // nothing (L49).
     let libraries = law.path("libraries");
     for library in ["core", "std"] {
         std::fs::create_dir_all(&libraries).unwrap();
@@ -803,16 +730,12 @@ fn package_l56_a_changed_toolchain_never_opens_an_earlier_image() {
     std::fs::write(&edited, source).unwrap();
     PackageLaw::pass(law.run(&["check", "app", "--libraries", libraries.to_str().unwrap()]));
     let both = package_images(&law);
-    // `lower` and `upper` are checked again: two images under new keys.
     assert_eq!(both.len(), first.len() + 2);
     for (key, files) in &first {
         assert_eq!(both.get(key), Some(files), "image {key}");
     }
 }
 
-/// Each package image in the user cache `cache` under `law`: its image
-/// digest (the root selected in it) and the SHA-256 of every page it holds,
-/// by key.
 fn package_image_digests(law: &PackageLaw, cache: &str) -> serde_json::Value {
     use sha2::{Digest, Sha256};
     let hex = |bytes: &[u8]| {
@@ -837,13 +760,6 @@ fn package_image_digests(law: &PackageLaw, cache: &str) -> serde_json::Value {
     serde_json::Value::Object(out)
 }
 
-/// L49. One image key gives equal image bytes on every supported host. Each
-/// host runs this case over one closure, `upper` over `lower` over a foreign
-/// `native` package with an archive for every target, and writes each key's
-/// image digest and page digests to `HIRSEL_L49_DIGESTS`;
-/// `tools/ci/package_image_hosts.py` compares the hosts' files. On one host,
-/// a second checkout of the libraries at another path gives the same keys
-/// and bytes.
 #[test]
 fn package_l49_one_key_gives_equal_bytes_on_every_host() {
     use crate::code_store::ObjectKind;
@@ -948,8 +864,6 @@ fn package_l49_one_key_gives_equal_bytes_on_every_host() {
     if let Some(path) = std::env::var_os("HIRSEL_L49_DIGESTS") {
         std::fs::write(path, serde_json::to_vec_pretty(&digests).unwrap()).unwrap();
     }
-    // The same libraries checked out at another path, at another depth from
-    // the workspace, as on a host with another home directory.
     let checkout = law.path("elsewhere/deeper/checkout");
     for package in ["core", "std"] {
         copy_tree(&law.libraries.join(package), &checkout.join(package));

@@ -1,4 +1,3 @@
-//! Descriptor-relative, no-follow filesystem steps used by the prefix writer.
 use crate::{Failure, Result};
 use rustix::{
     fd::{AsFd, OwnedFd},
@@ -50,8 +49,6 @@ pub(crate) fn open_dir(
     openat(parent, name.as_ref(), DIR, Mode::empty())
 }
 
-/// Open or create a directory that must belong to this user and be closed to
-/// group and world writes.
 pub(crate) fn owned_dir(
     parent: &impl AsFd,
     name: &str,
@@ -171,7 +168,6 @@ pub(crate) fn open_owned_file(dir: &impl AsFd, name: &str) -> Result<Option<File
     Ok(Some(File::from(fd)))
 }
 
-/// The bytes of an owned regular file, or `None` when absent.
 pub(crate) fn read_bytes(dir: &impl AsFd, name: &str) -> Result<Option<Vec<u8>>> {
     let fd = match openat(
         dir,
@@ -191,7 +187,6 @@ pub(crate) fn read_bytes(dir: &impl AsFd, name: &str) -> Result<Option<Vec<u8>>>
     Ok(Some(bytes))
 }
 
-/// Replace `name` by a synced temporary sibling, then sync the directory.
 pub(crate) fn write_record(dir: &impl AsFd, name: &str, value: &impl Serialize) -> Result<()> {
     let mut bytes = serde_json::to_vec(value).expect("install records serialize");
     bytes.push(b'\n');
@@ -255,7 +250,6 @@ pub(crate) fn remove_dir(
     }
 }
 
-/// Entries of an open directory, without `.` and `..`.
 pub(crate) fn entries(dir: &impl AsFd) -> Result<Vec<(OsString, FileType)>> {
     let fd = openat(dir, ".", DIR, Mode::empty()).map_err(fs("open install directory"))?;
     let mut reader = rustix::fs::Dir::read_from(&fd).map_err(fs("list install directory"))?;
@@ -274,7 +268,6 @@ pub(crate) fn entries(dir: &impl AsFd) -> Result<Vec<(OsString, FileType)>> {
     Ok(names)
 }
 
-/// Remove a tree this writer created. Never follows links.
 pub(crate) fn remove_tree(parent: &impl AsFd, name: &OsStr) -> Result<()> {
     let dir = match open_dir(parent, name) {
         Ok(dir) => dir,
@@ -293,7 +286,6 @@ pub(crate) fn remove_tree(parent: &impl AsFd, name: &OsStr) -> Result<()> {
     Ok(())
 }
 
-/// Flush every file and directory of a staged tree, children first.
 pub(crate) fn sync_tree(dir: &OwnedFd) -> Result<()> {
     for (entry, kind) in entries(dir)? {
         match kind {

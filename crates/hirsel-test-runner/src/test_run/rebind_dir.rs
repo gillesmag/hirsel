@@ -1,5 +1,3 @@
-//! Local directory overrides. The resolved paths stay with the caller; only
-//! rights-tagged descriptor slots reach the linker or a release recipe.
 use super::slots::InheritedSlots;
 use hirsel_core_driver::{CheckProduct, native::EntryDecl};
 use hirsel_core_ids::{
@@ -10,7 +8,6 @@ use hirsel_pkg::package_dir::TestRuns;
 use serde::Serialize;
 use std::{collections::BTreeMap, io, path::Path, process::Command};
 
-/// Caller-supplied parameter names and roots, before binding to a checked entry.
 #[derive(Default)]
 pub struct DirRequests(BTreeMap<String, String>);
 
@@ -162,7 +159,6 @@ struct Rebinding {
     slot: usize,
 }
 
-/// The local receipt and the directory descriptors needed to deliver it.
 #[derive(Serialize)]
 #[serde(transparent)]
 pub struct DirRebindings(Vec<Rebinding>);
@@ -194,7 +190,6 @@ impl DirRebindings {
     }
 }
 
-/// The whole selected test's effective directory list, including other fixtures.
 pub struct ReboundTestDirs {
     pub(super) directories: Vec<String>,
     pub rebindings: DirRebindings,

@@ -1,6 +1,3 @@
-//! `hirsel vendor`: the locked package closure as a repository-local store or as one
-//! archive a job saves, restores into a new store and rechecks against the lock.
-
 use hirsel_cli_args::{Exit, Request, VendorOption};
 use hirsel_cli_output::{ContractMode, Effect, Envelope};
 use hirsel_pkg::package_content::{LockArchive, Root, archive_digest};
@@ -15,7 +12,6 @@ use std::path::Path;
 
 type Failure = Box<dyn std::error::Error>;
 
-/// The cache schema: the archive layout and the key preimage below.
 const SCHEMA: u32 = 1;
 
 /// The key's preimage is this object's JSON, in this field order, without whitespace.
@@ -41,8 +37,6 @@ fn hex(bytes: [u8; 32]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// The launcher names the release record that selected this compiler. A compiler run
-/// from a path has none.
 fn release_record() -> Option<String> {
     let value = std::env::var("HIRSEL_TOOLCHAIN").ok()?;
     let digest = value.strip_prefix("record:")?;
@@ -165,8 +159,6 @@ pub fn run(request: Request<VendorOption>) -> Result<i32, Failure> {
     }
 }
 
-/// Frozen resolution captured exactly the published content reached after selections
-/// and member coalescing. The publisher's tested edges stay in those original bytes.
 fn directory_store(resolution: &Resolution, out: &Path) -> Result<(), Failure> {
     let name = out
         .file_name()
@@ -192,9 +184,6 @@ fn directory_store(resolution: &Resolution, out: &Path) -> Result<(), Failure> {
     )
 }
 
-/// Builds the store beside its final name and renames it into place, so the target is
-/// either absent or empty before and whole after. `records` are the (source, root) pairs of
-/// the lock; each git source among them gets its commit record (packages.md section 7).
 fn materialize(
     libraries: &Libraries,
     records: &[(String, Root)],

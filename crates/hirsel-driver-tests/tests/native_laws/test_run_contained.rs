@@ -1,7 +1,3 @@
-// Contained foreign laws (docs/spec/foreign.md, "Contained laws"). The refusal
-// modules are written here byte by byte from the WebAssembly binary format, so
-// each one holds exactly the construct its law names.
-
 struct ContainedExecution {
     target: &'static str,
     runtime: PathBuf,
@@ -59,7 +55,6 @@ impl ContainedExecution {
     }
 }
 
-/// A core module: the preamble, then each section as its id and framed body.
 fn wasm_module(sections: &[(u8, Vec<u8>)]) -> Vec<u8> {
     let mut module = b"\0asm\x01\0\0\0".to_vec();
     for (id, body) in sections {
@@ -88,7 +83,6 @@ fn wasm_name(text: &str) -> Vec<u8> {
     out
 }
 
-/// One function type per entry, each `(params, results)` as value type bytes.
 fn wasm_types(types: &[(&[u8], &[u8])]) -> (u8, Vec<u8>) {
     let mut body = vec![types.len() as u8];
     for (params, results) in types {
@@ -99,7 +93,6 @@ fn wasm_types(types: &[(&[u8], &[u8])]) -> (u8, Vec<u8>) {
     (1, body)
 }
 
-/// One memory of one page, exported as `memory`, then function exports.
 fn wasm_memory() -> (u8, Vec<u8>) {
     (5, vec![1, 0, 1])
 }
@@ -115,7 +108,6 @@ fn wasm_exports(functions: &[&str]) -> (u8, Vec<u8>) {
     (7, body)
 }
 
-/// A code section of bodies with no locals.
 fn wasm_code(bodies: &[&[u8]]) -> (u8, Vec<u8>) {
     let mut body = vec![bodies.len() as u8];
     for code in bodies {
@@ -124,7 +116,6 @@ fn wasm_code(bodies: &[&[u8]]) -> (u8, Vec<u8>) {
     (10, body)
 }
 
-/// One `[] -> []` function whose body is `code`, beside `extra` sections.
 fn wasm_function(extra: &[(u8, Vec<u8>)], code: &[u8]) -> Vec<u8> {
     let mut sections = vec![wasm_types(&[(&[], &[])]), (3, vec![1, 0])];
     sections.extend_from_slice(extra);
@@ -145,8 +136,6 @@ fn wasm_import(module: &str, name: &str) -> Vec<u8> {
     ])
 }
 
-/// The `wasm_laws` package as the repository holds it, in the workspace its
-/// manifest's member dependencies need.
 fn stage_wasm_laws(law: &PackageLaw) {
     const PACKAGES: [&str; 3] = ["wasm_laws", "checkbox_rules", "wasm_numbers"];
     law.write(
@@ -178,9 +167,6 @@ fn contained_apple_recipe_admits_macos_and_refuses_ios() {
     let law = PackageLaw::new();
     stage_wasm_laws(&law);
     let mac = Target::Aarch64Darwin.triple();
-    // Both requests go to one resident server, so the second is served from
-    // the first's working sets; it must still check and bind the import
-    // targets' bodies (FFI-12, FFI-16), and name the same closure.
     let runtime = law.path("runtime");
     let shared = |cmd: &mut std::process::Command| {
         cmd.env("XDG_RUNTIME_DIR", &runtime)
@@ -271,7 +257,6 @@ pub fn main(f: Foreign[laws.Box]) -> Result[(), Exit] {
 }
 "#,
     );
-    // Targets that FFI-12 refuses, beside the fixture's two WASI answers.
     let wasi = fs::read_to_string(fixture.join("wasi.hirsel")).unwrap();
     law.write(
         "wasm_laws/wasi.hirsel",
@@ -296,7 +281,6 @@ fn open() {{
         hirsel_core_ids::hex::encode(&Sha256::digest(fs::read(fixture.join("box.wasm")).unwrap()));
     assert!(original.contains(&original_pin));
     const BINDING: &str = "imports: Some([(\"wasi_snapshot_preview1\", \"wasi\")]),";
-    // The manifest without its one namespace mapping, for an import-free module.
     let bare = original.replace(BINDING, "");
     assert_ne!(bare, original);
     let manifest = |text| law.write("wasm_laws/hirsel.hcfg", text);
@@ -348,10 +332,9 @@ fn open() {{
         ))
     };
 
-    // A one-page memory exported as `memory`, `hwl_fill` and `hwl_loan_area`.
     let fill_types = wasm_types(&[(&[I32, I32], &[I64]), (&[I32], &[I32])]);
-    let fill = [0x42, 0x00, 0x0b]; // i64.const 0
-    let area = [0x41, 0x08, 0x0b]; // i32.const 8
+    let fill = [0x42, 0x00, 0x0b];
+    let area = [0x41, 0x08, 0x0b];
     let no_abi = wasm_module(&[
         fill_types,
         (3, vec![2, 0, 1]),
@@ -366,12 +349,10 @@ fn open() {{
         wasm_exports(&["hwl_fill"]),
         wasm_code(&[&fill]),
     ]);
-    // i32.const 0; i32.const 1; i32.atomic.rmw.add; drop, on a shared memory.
     let atomic = wasm_function(
         &[(5, vec![1, 3, 1, 1])],
         &[0x41, 0, 0x41, 1, 0xfe, 0x1e, 2, 0, 0x1a, 0x0b],
     );
-    // Three v128.const zeros, f32x4.relaxed_madd and drop.
     let mut relaxed = Vec::new();
     for _ in 0..3 {
         relaxed.extend([0xfd, 0x0c]);
@@ -384,7 +365,6 @@ fn open() {{
     let component = b"\0asm\x0d\0\x01\0".to_vec();
 
     for &engine in ContainedExecution::engines() {
-        // FW1: the pin is checked before a byte is parsed.
         repin(b"abc", Some(EMPTY));
         refused(
             engine,
@@ -399,7 +379,6 @@ fn open() {{
             &line(format!("{MODULE} is not a core WebAssembly module")),
             "FW1 bytes",
         );
-        // FW2: a component, and each disabled proposal.
         repin(&component, None);
         refused(
             engine,
@@ -415,8 +394,6 @@ fn open() {{
             repin(module, None);
             refused(engine, &invalid, what);
         }
-        // FW3: each import is bound explicitly to a checked target, here as
-        // a `[] -> []` import of `wasi_snapshot_preview1` bound to `wasi`.
         const WASI: &str = "wasi_snapshot_preview1";
         const TARGET: &str = "hirsel.ai/wasm_laws@1/wasi";
         for (module, name, reason) in [
@@ -459,7 +436,6 @@ fn open() {{
                 name,
             );
         }
-        // A mapping of a namespace the module never imports.
         repin_with(&original, &no_abi, None);
         refused(
             engine,
@@ -468,7 +444,6 @@ fn open() {{
             )),
             "FW3 unused namespace",
         );
-        // FW4: an export of the wrong type, and a module with no ABI text.
         repin(&wrong_type, None);
         refused(
             engine,
@@ -485,7 +460,6 @@ fn open() {{
         );
     }
 
-    // FW20 checks the typed foreign case and its case-specific fields.
     law.write(
         "wasm_laws/box.wasm",
         fs::read(fixture.join("box.wasm")).unwrap(),

@@ -1,4 +1,3 @@
-//! Check/lower a program request through the native path, without native emission.
 use hirsel_core_driver::{CheckRequest, Driver, LibraryInput, Meter, PackageProduct};
 use hirsel_core_ids::{CompilerIdentity, DefPath};
 use std::path::{Path, PathBuf};
@@ -61,7 +60,6 @@ pub(super) fn run(
         use hirsel_core_ir::Identity;
         use hirsel_intern::instructions::InstructionCounter;
         let counter = InstructionCounter::open()?;
-        // The observed walk runs on this thread, so its phases come in order.
         let observed = std::sync::Mutex::new((counter.read()?, serde_json::Map::new(), Vec::new()));
         meter.finish("instance/setup");
         checked
@@ -86,9 +84,7 @@ pub(super) fn run(
         instance_details = observed.into_inner().unwrap().2;
         meter.finish("instance/collection");
         for row in &mut instance_details {
-            // Observation order is collection order, which need not be sorted.
             let observed: Identity = serde_json::from_value(row["key"].clone())?;
-            // A glue instance has no published body.
             row["glue"] = hirsel_core_front::is_glue(&observed.definition).into();
             if hirsel_core_front::is_glue(&observed.definition) {
                 continue;

@@ -101,7 +101,6 @@ fn lifecycle_and_charge() -> bool {
     hirsel_core_ir::wf::module(&program).expect("posted program must pass CoreIR wf");
     let report = hirsel_core_eval::run(&program, names["lifecycle_and_charge"], &[], 1_000_000);
     assert_eq!(report.outcome, hirsel_core_eval::Outcome::Returned(vec![1]));
-    // FAIL-16 charges one 32-byte cause cell for the caught isolate failure.
     assert_eq!(report.used, 32);
 }
 

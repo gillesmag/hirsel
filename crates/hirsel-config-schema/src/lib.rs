@@ -1,4 +1,3 @@
-//! Versioned toolchain-owned data schemas and their generated Rust projections.
 pub use hirsel_data::Report;
 pub mod deployment;
 pub mod install_layout;
@@ -14,7 +13,6 @@ use serde_json::Value;
 #[cfg(test)]
 hirsel_guard::install!();
 
-/// The typed Rust projection of a root. Each implementation pins one descriptor.
 pub trait Config: Sized {
     fn schema() -> &'static Descriptor;
     fn from_value(value: &Value) -> Option<Self>;
@@ -22,8 +20,7 @@ pub trait Config: Sized {
         let document = hirsel_data::decode(bytes, &[Self::schema()], limits)?;
         Ok(Self::from_value(&document.value).expect("schema-generated projection"))
     }
-    /// [`hirsel_data::structure`]: build tooling's discovery read, which runs
-    /// no validation rule.
+    /// Structural discovery read for build tooling; runs no validation rules.
     fn structure(bytes: &[u8]) -> Result<Self, Report> {
         let document = hirsel_data::structure(bytes, &[Self::schema()], Limits::default())?;
         Ok(Self::from_value(&document.value).expect("schema-generated projection"))
@@ -50,7 +47,6 @@ include!(concat!(env!("OUT_DIR"), "/schemas.rs"));
 impl Eq for pkg_v1::EdgePolicy {}
 
 impl pkg_v1::Compute {
-    /// The profile of a package that declares none: each field's schema default.
     pub fn omitted() -> Self {
         let types = <pkg_v1::Package as Config>::schema().types();
         let hirsel_data::Body::Record(fields) =
@@ -69,17 +65,12 @@ impl pkg_v1::Compute {
 #[cfg(test)]
 mod tests;
 
-/// A built-in root that declares a validation hook, with its module's joined
-/// schema source: what `hirsel builtin-rules` compiles into
-/// `rules/<module>.<root>.witness`.
 pub struct HookedRoot {
     pub module: &'static str,
     pub root: &'static str,
     pub source: String,
 }
 
-/// Every hooked built-in root, reading the schema sources under `schemas`
-/// (this crate's `schemas` directory in a checkout).
 pub fn hooked_roots(schemas: &std::path::Path) -> std::io::Result<Vec<HookedRoot>> {
     let mut hooked = Vec::new();
     for &(module, roots, with_grants) in rules::MODULES {
@@ -129,7 +120,6 @@ impl pkg_v1::Package {
     }
 }
 
-/// The source inventory of the toolchain's std@1 package, in physical path order.
 pub fn std_sources(root: &std::path::Path) -> std::io::Result<Vec<(String, String)>> {
     Ok(std_package(root)?.sources)
 }
@@ -179,14 +169,12 @@ pub fn std_package(root: &std::path::Path) -> std::io::Result<pkg_v1::Package> {
     Ok(manifest)
 }
 
-/// Read a file against one pinned, built-in descriptor.
 pub fn read_file<T: Config>(path: &std::path::Path) -> Result<T, Box<dyn std::error::Error>> {
     let bytes = read_bounded(std::fs::File::open(path)?)?;
     T::read(&bytes, Limits::default())
         .map_err(|report| std::io::Error::other(report.render(Some(path), &bytes)).into())
 }
 
-/// Export a checked document using only the descriptors chosen by the caller.
 pub fn export(
     path: &std::path::Path,
     roots: &[&Descriptor],
@@ -198,9 +186,6 @@ pub fn export(
     write_projection(document, out)
 }
 
-/// [`export`] for the host bootstrap exporter, which discovers the build
-/// graph before any toolchain exists: the structural read, no rules
-/// ([`hirsel_data::structure`]).
 pub fn export_structure(
     path: &std::path::Path,
     roots: &[&Descriptor],
@@ -221,10 +206,6 @@ fn write_projection(
     Ok(())
 }
 
-/// The package record's `min_hirsel`, `name` and `version`, read before schema
-/// decoding from a `Package` or `Workspace` root (its `root_package`) of any
-/// `pkg_v<n>` generation (packages.md MIN-3). Each is `None` unless it is a string
-/// literal; the whole is `None` for a document that does not parse or another root.
 pub fn pre_read_min_hirsel(bytes: &[u8]) -> Option<(bool, [Option<String>; 3])> {
     let (root, fields) = hirsel_data::pre_read_strings(
         bytes,
@@ -235,7 +216,6 @@ pub fn pre_read_min_hirsel(bytes: &[u8]) -> Option<(bool, [Option<String>; 3])> 
     Some((root == "Workspace", fields.try_into().ok()?))
 }
 
-/// Read only the member list, without decoding an incompatible root package.
 pub fn project_workspace_members(bytes: &[u8]) -> Option<Vec<String>> {
     let (_, value, _) = hirsel_data::project_field(
         bytes,
@@ -247,7 +227,6 @@ pub fn project_workspace_members(bytes: &[u8]) -> Option<Vec<String>> {
     sequence(&value?, |row| Some(row.as_str()?.to_owned()))
 }
 
-/// Bootstrap projection, independent of package dependency and member decoding.
 pub fn project_toolchain(
     bytes: &[u8],
     root_only: bool,

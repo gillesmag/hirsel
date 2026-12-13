@@ -1,5 +1,3 @@
-//! Typed arguments shared by commands with the same interpreter.
-
 use hirsel_core_ids::replay_output::Limits;
 use std::path::PathBuf;
 
@@ -312,7 +310,6 @@ pub enum FleetOption {
     FleetPort(String),
     FleetNoFsync,
     Wait(Option<std::time::Duration>),
-    /// `--wait=erased`: wait for `Removed` past a retention window.
     WaitErased,
     Json,
 }

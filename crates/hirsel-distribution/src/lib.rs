@@ -1,10 +1,6 @@
-//! Signed release selection, admission of verified toolchain archives and
-//! the launcher-owned prefix shared by `hirsel upgrade` and the install worker.
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
-// A request's prints go where `hirsel_guard::output` sends them: to the
-// process's streams, waiting while one is full, or into a workspace member's
-// capture. These shadow `std`'s macros in every module below.
+// Shadow std's print macros so request output routes through `hirsel_guard::output`.
 macro_rules! print {
     ($($arg:tt)*) => {
         ::hirsel_guard::output::write(false, format_args!($($arg)*))
@@ -50,7 +46,6 @@ pub use release::{Channel, Digest, Plan, Status, Tag, UpgradeFacts, VersionFacts
 pub use transaction::{Barrier, Hooks, Locked};
 pub use transport::ReleaseSource;
 
-/// Standalone command documented in docs/building.md under "The installation".
 pub const STANDALONE_INSTALLER: &str = "curl -fsSL https://hirsel.ai/install.sh | sh";
 
 use serde::Serialize;
@@ -121,8 +116,6 @@ impl Code {
     }
 }
 
-/// What a failed mutation left published. `Committed` means the new tree is
-/// active; `Unknown` means the commit point could not be read back.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Effect {
     #[default]
@@ -189,8 +182,6 @@ impl Failure {
         Self { effect, ..self }
     }
 
-    /// Convert this distribution failure into canonical `hirsel-envelope` refusal, diagnostics,
-    /// and typed follow-up actions.
     pub fn to_envelope_parts(
         &self,
     ) -> (

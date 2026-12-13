@@ -1,5 +1,3 @@
-//! Explicit genesis: validate and preview an exact grant set before making it durable.
-
 use super::super::contract::{self, Outcome, Refusal, Result};
 use super::super::{
     enrollment::{self, NewKeys, Paths, Prepared, proof::Channel},

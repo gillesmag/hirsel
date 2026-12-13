@@ -135,8 +135,6 @@ impl Refresh<'_> {
             SourceLocation::Url(url) => Source::Url(url.clone()),
             SourceLocation::Registry(_) => unreachable!(),
             SourceLocation::Git(git) => {
-                // A commit-only row follows nothing: it is read again at its `rev` unless the
-                // store holds that commit's record for the bound root.
                 if git.reference.is_none() && self.store.cache.supplies(Some(source), before)? {
                     return Ok(None);
                 }

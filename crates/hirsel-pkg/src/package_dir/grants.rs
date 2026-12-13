@@ -8,8 +8,6 @@ use hirsel_core_net::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 
-/// One run's grants, as `--dir` and `--grant` give them or a package's
-/// manifest declares them, in the same syntax.
 #[derive(Clone, Default)]
 pub struct Grants {
     pub directories: Vec<String>,
@@ -30,7 +28,6 @@ pub struct Grants {
 }
 
 impl Grants {
-    /// The clock grant for the SDK's generated Describe entry.
     pub fn clock_only() -> Self {
         Self {
             plain: [Kind::Clock].into(),
@@ -97,7 +94,6 @@ impl Grants {
         Ok(())
     }
 
-    /// Add one `--grant` value.
     pub fn grant(&mut self, value: &str) -> Result<(), Box<dyn Error>> {
         if let Some(binding) = value.strip_prefix("Hub:") {
             let (parameter, entry) = binding.split_once('=').ok_or("expected Hub:PARAM=ENTRY")?;
@@ -240,7 +236,6 @@ impl Grants {
         Ok(())
     }
 
-    /// The provider bits for launch, derived from the grants and their payloads.
     pub fn mask(&self) -> u64 {
         let mut mask = self.plain.iter().fold(0, |mask, kind| mask | kind.bit());
         for (kind, present) in [
@@ -456,7 +451,6 @@ fn network(net: &mut net::NetGrant, rule: N) -> Result<(), String> {
     Ok(())
 }
 
-/// Launch prefix words (`--hirsel-exec=...`) for the `Exec` grants declared in `program`.
 pub fn exec_arguments(program: Option<&cfg::Program>) -> Result<Vec<String>, String> {
     let Some(grants) = program.and_then(|program| program.grants.as_ref()) else {
         return Ok(Vec::new());
@@ -471,7 +465,6 @@ pub fn exec_arguments(program: Option<&cfg::Program>) -> Result<Vec<String>, Str
     Ok(out)
 }
 
-/// Resolve the Program's typed grants using the package loader's binding rules.
 pub fn decode(values: impl IntoIterator<Item = G>) -> Result<Grants, String> {
     let mut out = Grants::default();
     let mut net = net::NetGrant::default();

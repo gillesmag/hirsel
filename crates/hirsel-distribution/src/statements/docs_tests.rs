@@ -67,20 +67,17 @@ fn signed_docs_manifest_verifies_and_distinguishes_mismatch_from_tamper() {
     assert_eq!(verified, manifest);
     assert_eq!(digest, Digest::of(&payload));
 
-    // Swapped release tag -> ReleaseMismatch (not IntegrityFailure).
     let other_tag = Tag::try_from("v0.4.7-pre".to_owned()).unwrap();
     let err = trust
         .verify_docs_manifest(&signed, &other_tag, manifest.compiler_sha256)
         .unwrap_err();
     assert_eq!(err.code, Code::ReleaseMismatch);
 
-    // Swapped compiler binary digest -> ReleaseMismatch.
     let err = trust
         .verify_docs_manifest(&signed, &manifest.tag, Digest::of(b"other-compiler"))
         .unwrap_err();
     assert_eq!(err.code, Code::ReleaseMismatch);
 
-    // Tampered envelope byte -> IntegrityFailure.
     let mut tampered = signed.clone();
     let last = tampered.len() - 4;
     tampered[last] = if tampered[last] == b'A' { b'B' } else { b'A' };
@@ -89,7 +86,6 @@ fn signed_docs_manifest_verifies_and_distinguishes_mismatch_from_tamper() {
         .unwrap_err();
     assert_eq!(err.code, Code::IntegrityFailure);
 
-    // Untrusted signer -> IntegrityFailure.
     let rogue_signed = seal(DOCS_MANIFEST_DOMAIN, &rogue, &payload).unwrap();
     let err = trust
         .verify_docs_manifest(&rogue_signed, &manifest.tag, manifest.compiler_sha256)
@@ -103,13 +99,11 @@ fn docs_manifest_enforces_scope_domain_and_path_bounds() {
     let canary_signer = key(11);
     let trust = make_trust(&root, &canary_signer, "canary");
 
-    // A canary-scoped key cannot sign a pre-release docs manifest.
     let pre = sample_manifest("v0.4.6-pre", b"compiler");
     let payload = serde_json::to_vec(&pre).unwrap();
     let err = sign_docs_manifest(&trust, &canary_signer, &payload).unwrap_err();
     assert_eq!(err.code, Code::IntegrityFailure);
 
-    // Domain separation: an envelope signed with RECORD domain fails docs verification.
     let wildcard_trust = make_trust(&root, &canary_signer, "*");
     let wrong_domain = seal(super::super::RECORD, &canary_signer, &payload).unwrap();
     let err = wildcard_trust
@@ -117,7 +111,6 @@ fn docs_manifest_enforces_scope_domain_and_path_bounds() {
         .unwrap_err();
     assert_eq!(err.code, Code::IntegrityFailure);
 
-    // Path traversal and oversized bounds are rejected before reading any blob.
     let mut bad_path = pre.clone();
     bad_path.sections[0].blob.path = "../escape.zst".into();
     assert_eq!(

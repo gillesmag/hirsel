@@ -1,4 +1,3 @@
-//! A saved reply names an operation and the exact plan its operator reviewed.
 use super::finite::{Envelope, Failure};
 use hirsel_cli_args::{InspectOption, Request};
 use hirsel_core_ids::hex;

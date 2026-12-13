@@ -14,7 +14,6 @@ fn cache_verdict_cli_roundtrips_tool_domains_and_enforces_s3_s4() {
         out
     }
 
-    // --- S3: Record::parse semantic & canonicality checks ---
     let empty_blob = Blob::of(b"");
     let ev = Evidence {
         stdout: empty_blob,
@@ -89,7 +88,6 @@ fn cache_verdict_cli_roundtrips_tool_domains_and_enforces_s3_s4() {
         "S3: non-canonical unsorted BTreeSet wire bytes must be rejected"
     );
 
-    // --- S4: Ephemeral signer refused on m/ (namespace: None) ---
     let law = PackageLaw::new();
     let driver = hirsel_native_fixtures::ClosedTestDriver::install(&law);
     let depot = law.path("depot");
@@ -133,8 +131,6 @@ fn cache_verdict_cli_roundtrips_tool_domains_and_enforces_s3_s4() {
         String::from_utf8_lossy(&bad_s4_out.stderr)
     );
 
-    // --- Item 7: `hirsel cache verdict put/get` CLI contract + S4 e/ export boundary ---
-
     let empty_cfg = law.path("empty-cfg");
     let local_cache = law.path("local-cache");
     let local_passes = law.path("local-passes");
@@ -149,7 +145,6 @@ fn cache_verdict_cli_roundtrips_tool_domains_and_enforces_s3_s4() {
     .unwrap();
     std::fs::write(&stderr_in, b"").unwrap();
 
-    // 1. Local put + get for tool:tlc-v1 (Exhaustive)
     let mut witnesses = BTreeMap::new();
     witnesses.insert("quorum_reached".to_owned(), 12u64);
     let exhaustive_json = serde_json::to_string(&Outcome::Exhaustive {
@@ -235,7 +230,6 @@ fn cache_verdict_cli_roundtrips_tool_domains_and_enforces_s3_s4() {
         b"Model checking completed. No error has been found.\n"
     );
 
-    // 2. Local get with --tier sentinel must miss a local-only verdict (exit 1).
     let out = run_cli(
         &[
             "cache",
@@ -260,7 +254,6 @@ fn cache_verdict_cli_roundtrips_tool_domains_and_enforces_s3_s4() {
         "local record must not satisfy --tier sentinel"
     );
 
-    // 3. Positive-only refusal & tier refusal without remote signer.
     for bad_outcome in [
         r#"{"Failed":"boom"}"#,
         r#"{"ToDepth":12}"#,
@@ -312,7 +305,6 @@ fn cache_verdict_cli_roundtrips_tool_domains_and_enforces_s3_s4() {
         "put --tier sentinel must fail without a configured signing tester remote"
     );
 
-    // 4. Signed remote depot round-trip for tool:lean-v1 + epoch bump + demotion + --no-cache-write.
     let write_cfg = |dir: &Path, ns: Option<&str>, sign: bool, tier: &str, epoch: u64| {
         let cfg = dir.join("hirsel");
         std::fs::create_dir_all(&cfg).unwrap();
@@ -452,7 +444,6 @@ fn cache_verdict_cli_roundtrips_tool_domains_and_enforces_s3_s4() {
     );
     assert_eq!(out.status.code(), Some(1), "bumped verdict_epoch must miss");
 
-    // --- S4 part 2: e/<ns>/ upload must not omit blobs that already exist only in m/ ---
     let eph_key = ContentHash::of_bytes(b"lean-theorem-eph").to_string();
     let eph_w_cfg = law.path("lean-eph-w-cfg");
     write_cfg(&eph_w_cfg, Some("pr-s4"), true, "Sentinel", 0);

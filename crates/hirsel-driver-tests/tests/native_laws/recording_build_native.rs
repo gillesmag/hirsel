@@ -24,8 +24,6 @@ fn profile_fixture_replay(common: &[String], cwd: &Path, tape: &Path) {
         .into_os_string()
         .into_string()
         .unwrap();
-    // The original replay checks the C fixture's independent callback
-    // witnesses. This replay uses the standalone shipping runtime.
     build[argument("--cc")] = PathBuf::from(std::env::var_os("LLVM_SYS_231_PREFIX").unwrap())
         .join("bin/clang")
         .into_os_string()
@@ -58,7 +56,6 @@ fn profile_fixture_replay(common: &[String], cwd: &Path, tape: &Path) {
     assert!(closed > 0, "{tape:?}: runtime observations");
 }
 
-/// The executable's 32-byte code revision (ELF revision note or symbol table).
 fn code_revision_of(executable: &Path) -> [u8; 32] {
     use object::{Object, ObjectSection, ObjectSymbol};
     let bytes = std::fs::read(executable).unwrap();
@@ -81,7 +78,6 @@ fn code_revision_of(executable: &Path) -> [u8; 32] {
     section.data().unwrap()[at..at + 32].try_into().unwrap()
 }
 
-/// RL1 exercises the CLI and the resulting ELF on both engines and profiles.
 #[test]
 fn recording_switch_preserves_native_observations() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -274,7 +270,6 @@ pub fn main(a: Args, out: Stdout) -> Result[(), Exit] waits {
                             };
                             replay.extend(inputs);
                             replay.extend(link);
-                            // The revision oracle reads a symbol from the replay image.
                             replay.extend(["--debug-lines", "on"]);
                             let other = if engine == "llvm" {
                                 "cranelift"
@@ -330,12 +325,6 @@ pub fn main(a: Args, out: Stdout) -> Result[(), Exit] waits {
     }
 }
 
-/// The oracle is the revision the build reports (revision.rs, from the checked
-/// IR, not from the link), which the program's Run header holds: a Cranelift
-/// development build is a slab script (Gavel CS-3) and names no symbols.
-/// Wrong implementations caught: a symbol that is the executable's key, the
-/// sources digest (a comment edit would refuse) or any other hash than the
-/// revision.
 #[test]
 #[ignore = "explicit native integration target"]
 fn tape_code_revision_is_the_entry_revision() {
@@ -368,14 +357,10 @@ fn tape_code_revision_is_the_entry_revision() {
     }
 }
 
-// Applies a source edit and builds the recording or replay fixture.
 include!("recording_cli_native.rs");
 
 include!("recording_http_native.rs");
 
-/// Record a real loopback server, including a head timeout, then replay with
-/// no grants at one worker. The client checks the HTTP responses independently.
-/// The linker observer compares bytes after each successful send on both runs.
 #[test]
 #[ignore = "explicit native integration target"]
 fn tape_http_replays_both_native_engines() {
@@ -414,7 +399,6 @@ fn tape_http_replays_both_native_engines() {
         &["hirsel_core_host_send_pair"],
     );
 
-    // Each engine records under one Net reactor and replays under the other.
     let reactor = replay_network_settings::READINESS;
     let settings = |backend| replay_network_settings::write(dir.path(), backend);
     for (engine, recorded_on, replayed_on) in
@@ -578,9 +562,6 @@ fn tape_http_replays_both_native_engines() {
 
 include!("recording_tls_native.rs");
 
-/// An ISA cap changes the machine body called by the entry, and has no tape
-/// or descriptor identity. The independent integer and float words agree at
-/// both caps. The low-cap replay consumes the high-cap record.
 #[cfg(target_arch = "x86_64")]
 #[test]
 fn simd_versions_preserve_run_tape_and_revision() {
@@ -637,12 +618,6 @@ fn simd_versions_preserve_run_tape_and_revision() {
 
 include!("recording_build_native/resolver_laws.rs");
 
-/// Step 8.1 (RL1): recording changes nothing. Across release, recording-off,
-/// and recording-on builds on both engines, stdout, exit status, cause sites,
-/// Capacity refusals, and Env visibility match. The release executable defines
-/// no record-only runtime symbol and ignores `HIRSEL_RECORD`, the recording executable
-/// does not embed any recording path, and `build --set build.recording=true` with a release
-/// runtime archive is refused before native emission.
 #[test]
 #[ignore = "explicit native integration target"]
 fn rl1_recording_changes_nothing() {
@@ -739,14 +714,12 @@ pub fn main(out: Stdout) -> Result[(), Exit] {
             rel_opts.output = dir.path().join(format!("rl1-{name}-{backend:?}-rel"));
             let rel = product.build(&entry, &rel_opts).unwrap();
 
-            // Release executable must contain zero record-only runtime symbols.
             let record_syms = delivered_record_only_symbols(&rel.executable);
             assert!(
                 record_syms.is_empty(),
                 "release binary has record-only symbols: {record_syms:?}"
             );
 
-            // Release executable must ignore HIRSEL_RECORD.
             let unused_tape = dir
                 .path()
                 .join(format!("rl1-{name}-{backend:?}-unused.tape"));
@@ -807,7 +780,6 @@ pub fn main(out: Stdout) -> Result[(), Exit] {
 
     coverage_changes_nothing(dir.path(), &root, &release_rt, &record_rt);
 
-    // `hirsel build --set build.recording=true` with a release runtime archive is refused before native emission.
     let app = dir.path().join("rl1-refuse-app");
     std::fs::create_dir(&app).unwrap();
     std::fs::write(
@@ -844,10 +816,6 @@ pub fn main(out: Stdout) -> Result[(), Exit] {
         "refused build emitted an executable"
     );
 }
-/// A body whose output depends on where a stop falls: the trips a loop with a
-/// call and a decision in it completes before `bound steps` stops it, the
-/// `Capacity.available` of a refusal after two admissions, and the order in
-/// which two tasks that each cross slice ends report their progress.
 const STOP_POINTS: &str = r#"
 fn note(tx: Sender[u64], i: u64) { let _ = channel.try_send(tx, i) }
 fn drain(rx: Receiver[u64]) -> u64 {
@@ -912,12 +880,6 @@ pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
 }
 "#;
 
-/// Coverage "Same observations" and "Tape crosses" (`docs/coverage.md`,
-/// "Laws") on Cranelift and on LLVM's dev and release builds: [`STOP_POINTS`]
-/// prints the same bytes and exits the same way with and without coverage of
-/// its package (oracle: the build without coverage), and its tape, recorded on
-/// the plain recording build, replays to its end on the coverage recording
-/// build.
 fn coverage_changes_nothing(dir: &Path, root: &Path, release_rt: &Path, record_rt: &Path) {
     let mut request = source_request(STOP_POINTS, dir);
     request.inputs.packages[1] =
@@ -947,7 +909,6 @@ fn coverage_changes_nothing(dir: &Path, root: &Path, release_rt: &Path, record_r
         };
         let plain = tape_run(&build(false, false).0, &[], None);
         assert_eq!(plain.0, Some(0), "{backend:?} {optimize}: {}", plain.2);
-        // The tasks' outputs interleave only when their slices end.
         assert!(
             plain.1.contains("tt") && plain.1.contains("ab") && plain.1.contains("ba"),
             "{}",
@@ -977,9 +938,6 @@ fn coverage_changes_nothing(dir: &Path, root: &Path, release_rt: &Path, record_r
 }
 include!("recording_rl8_native.rs");
 include!("recording_private_native.rs");
-/// Step 7.1: `hirsel test --replay` records each test into a temporary
-/// owner-only directory, requires its assertions to pass, and replays to
-/// Sealed; `--expect-verdict` checks the replay verdict.
 #[test]
 #[ignore = "explicit native integration target"]
 fn test_replay_flag_records_and_replays() {
@@ -1033,8 +991,6 @@ fn writes_and_replays(out: Stdout) -> Result[(), ()] {
         "test --replay --expect-verdict Sealed --rerun: {out}\n{err}"
     );
 
-    // `--replay --coverage`: the profile is the recorded run's, one observed
-    // run that entered the test; the sealed replay adds none.
     let mut covered = base.clone();
     covered.extend(["--coverage".into(), "--json".into()]);
     let (code, out, err) = hirsel_native_fixtures::process::tape_request(&covered, dir.path());
@@ -1122,9 +1078,6 @@ fn scram_partial_send(tasks: Tasks) -> Result[(), ()] waits {
     assert_eq!(tests[0]["passed"], true);
 }
 
-/// NET-1/CAP-8: a host recv_ready records one RECV_READY issue and an OK delivery
-/// with no value, bytes or payload; the bytes arrive only with the following
-/// RECV_BOUNDED, and the tape replays on the other engine with no Net grant.
 #[test]
 fn host_ready_wait_replays_exactly() {
     use hirsel_core_net::GrantRule;
@@ -1249,19 +1202,12 @@ fn host_ready_wait_replays_exactly() {
 
 include!("credential_settings_native.rs");
 
-/// TLS-7 CR1: a fetched secret access key is never in program memory. A fake
-/// IMDSv2 server on loopback, then a fake STS over TLS, serves a known key;
-/// while the program is parked
-/// after the fetch, the whole readable address space holds exactly one copy
-/// of it, the sealed store. The control serves the key as the session token
-/// too, which the program receives as a String, and the scan must see it.
 #[test]
 fn cr1_fetched_secret_key_is_only_in_the_sealed_store() {
     use std::io::{BufRead, BufReader, Read, Write};
     use std::process::Stdio;
 
     const KEY: &[u8] = b"wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY";
-    // Python: hmac.new(KEY, b"x", hashlib.sha256).hexdigest()
     const MAC_OF_X: &str = "6601539f5439dea50305982bb16cb241bfde747c9db741797a9b913aa4c318d8";
     let source = r#"
 pub fn main(c: Cred, i: Stdin, out: Stdout) -> Result[(), Exit] waits {
@@ -1344,7 +1290,6 @@ pub fn main(c: Cred, i: Stdin, out: Stdout) -> Result[(), Exit] waits {
         };
         assert_eq!(line, [key_id, token, b"\n"].concat());
 
-        // The program is parked on stdin: scan its readable mappings.
         let hits = crate::testing::host_probes::child_memory_hits(child.id(), KEY);
         child.stdin.take().unwrap().write_all(b"g").unwrap();
         let mut mac = Vec::new();
@@ -1380,10 +1325,6 @@ pub fn main(c: Cred, i: Stdin, out: Stdout) -> Result[(), Exit] waits {
     }
 }
 
-/// TLS-7 CR2: a recorded fetch keeps the key id and session token, never
-/// the key, and its replay contacts no source. The recorded run prints the
-/// key's MAC of "x"; replayed with the server gone, it prints the same tag.
-/// Oracles: Python's `hmac.new(KEY, b"x", "sha256")` and the served fields.
 #[test]
 fn cr2_replay_without_the_endpoint() {
     const KEY: &[u8] = b"wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY";
@@ -1470,7 +1411,6 @@ pub fn main(c: Cred, out: Stdout) -> Result[(), Exit] waits {
         );
     }
 
-    // The server is gone: a fetch that reached the source would be refused.
     options.cred_grants.clear();
     options.replay = Some(crate::ReplayPlan {
         path: tape.to_str().unwrap().into(),
@@ -1484,18 +1424,12 @@ pub fn main(c: Cred, out: Stdout) -> Result[(), Exit] waits {
         output.status,
         String::from_utf8_lossy(&output.stderr)
     );
-    // Replay emits nothing; it checked every write against the recorded one.
     assert!(output.stdout.is_empty());
 }
 
 const STS_ROLE: &str = "arn:aws:iam::123456789012:role/app";
 const STS_CA: &[u8] = include_bytes!("../../../hirsel-core-rt/testdata/tls/sts-ca.pem");
 
-/// A loopback STS (TLS-7) serving TLS as `localhost` under the STS test CA.
-/// It answers one `AssumeRoleWithWebIdentity` per entry of `versions`,
-/// checking the form body; the first `ok` replies give `key` and `token` and
-/// the rest are 403 `AccessDenied`. Before each reply it writes the next
-/// version to `token_file`. It returns the web identity tokens it received.
 fn fake_sts(
     key: &'static [u8],
     token: &'static [u8],
@@ -1621,20 +1555,11 @@ fn fake_sts(
     (port, server)
 }
 
-/// TLS-7 CR4: STS `AssumeRoleWithWebIdentity` over TLS. A fake STS on
-/// loopback, trusted through a `roots:` file, receives `WebIdentityToken`
-/// equal to the token file's bytes, which it rewrites before each reply, so
-/// a stale read shows as a repeated version. The reply's `Credentials` give
-/// the key id, expiry and key (its MAC matches Python's
-/// `hmac.new(KEY, b"x", "sha256")`); the session token precedes the key, so
-/// a reply element taken as the key changes the MAC. A 403 `AccessDenied`
-/// gives `Status(403)`.
 #[test]
 fn cr4_sts_web_identity() {
     const KEY: &[u8] = b"wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY";
     const TOKEN: &[u8] = b"IQoJb3JpZ2luX2VjEXAMPLETOKEN";
     const MAC_OF_X: &str = "6601539f5439dea50305982bb16cb241bfde747c9db741797a9b913aa4c318d8";
-    // Each holds bytes that form encoding must escape.
     const VERSIONS: [&[u8]; 3] = [
         b"eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ2MSJ9.c2ln+/=",
         b"eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ2MiJ9.c2ln&x=y",
@@ -1725,7 +1650,6 @@ pub fn main(c: Cred, out: Stdout, n: Net) -> Result[(), Exit] waits {
     ];
     let build = product.build(&entry, &options).unwrap();
     crate::test_fixtures::assert_no_place_resolver(&build.executable);
-    // Bug: run directly, it started, then failed each lookup and STS fetch (LAUNCH).
     let start = "; start it with `hirsel launcher run IMAGE`\n";
     let env = hirsel_core_net::resolver::INSTANCE_ENV;
     let needs = format!("needs the launcher's resolver{start}");
@@ -1752,8 +1676,6 @@ pub fn main(c: Cred, out: Stdout, n: Net) -> Result[(), Exit] waits {
     assert_eq!(output.stdout, [&round[..], &round, b"denied"].concat());
 }
 
-/// TLS-7 CR5: invalid STS input files refuse without contacting STS or
-/// exposing file contents. Only the final, valid fetch reaches the server.
 #[test]
 fn cr5_sts_file_refusals() {
     use std::{
@@ -1894,9 +1816,6 @@ pub fn main(
     assert_eq!(server.join().unwrap(), [IDENTITY]);
 }
 
-/// TLS-7 std credentials: a session token longer than the 4096 bytes
-/// `credentials` reserves arrives whole after exactly one more fetch, with
-/// the lengths `Room` reported. The oracle is the server's own token.
 #[test]
 fn std_credentials_refetch_a_token_longer_than_the_reservation() {
     let token: Vec<u8> = (0..5000u32).map(|i| b'A' + (i % 26) as u8).collect();
@@ -1931,8 +1850,6 @@ pub fn main(c: Cred, out: Stdout) -> Result[(), Exit] waits {
         product.diagnostics,
         product.incomplete
     );
-    // Two rounds: the Room answer and the refetch. A third fetch finds no
-    // server and fails the run.
     let (port, server) = fake_imds(
         b"wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
         token.clone(),

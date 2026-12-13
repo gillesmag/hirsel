@@ -1,6 +1,3 @@
-/// A loopback IMDSv2 server (TLS-7) that answers `rounds` credential
-/// fetches with `key` as the secret access key and `token` as the session
-/// token.
 pub fn fake_imds(
     key: &'static [u8],
     token: Vec<u8>,
@@ -18,19 +15,13 @@ pub fn fake_imds(
     imds_script(vec![ImdsRound::Credentials(json); rounds], 21600)
 }
 
-/// One credential fetch as a scripted IMDSv2 server answers it.
 #[derive(Clone)]
 pub enum ImdsRound {
-    /// The role's credentials document.
     Credentials(Vec<u8>),
-    /// This status in place of the role's credentials.
     Status(u16),
-    /// The session token request is read and never answered.
     Silent,
 }
 
-/// A loopback IMDSv2 server (TLS-7) that answers one fetch per round. It
-/// asserts the TTL header on each `PUT` and its session token on each `GET`.
 pub fn imds_script(
     rounds: Vec<ImdsRound>,
     expected_ttl: u32,

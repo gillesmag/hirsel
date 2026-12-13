@@ -196,8 +196,6 @@ impl EditReceipt {
         )
     }
 
-    /// The consent card of the release being added. It rides in `result.consent` on every
-    /// exit, so a refused `--json` add still carries what it refused in its one object.
     pub(crate) fn consent(&mut self, consent: Value, text: String) {
         self.consent = Some((consent, text));
     }

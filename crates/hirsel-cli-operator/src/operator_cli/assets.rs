@@ -1,5 +1,3 @@
-//! Offline capture for deploy assets. Local files stay on disk until upload.
-//! Library files retain only the selected bytes from verified package content.
 use super::finite::Failure;
 use super::{CHUNK, Source};
 use crate::launcher::assets::{MAX_ASSET_BYTES, MAX_ASSET_FILES};
@@ -256,7 +254,6 @@ impl AssetBundle {
         })
     }
 
-    /// Stream the requested asset blobs in `wanted` order using bounded `CHUNK`-sized frames.
     pub(crate) fn stream_to(
         &self,
         wanted: &[[u8; 32]],

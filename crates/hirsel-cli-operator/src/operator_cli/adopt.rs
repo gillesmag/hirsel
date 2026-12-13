@@ -1,5 +1,3 @@
-//! Submit the external restore receipt as a fresh host registration. The
-//! launcher verifies the claimed cut and retained image before exercising it.
 use super::{
     config,
     context::Target,
@@ -29,9 +27,6 @@ fn id(raw: &str) -> Result<CatalogStore, Failure> {
         lo: n as u64,
     })
 }
-// A Directory child's destination is its group's directory, which the plan's group names.
-/// A recovery's review facts. A Directory recovery restored into the adopted group's own
-/// directory, which the evidence names relative to the host's state.
 pub(super) fn evidence(p: &Recovery, group: &str) -> Value {
     let destination = match &p.bucket {
         Some(restored) => {
@@ -47,8 +42,6 @@ pub(super) fn evidence(p: &Recovery, group: &str) -> Value {
         "release_binding":p.release_binding,"generation":p.generation,"attempt":p.attempt,"assembly":p.assembly.as_ref().map(|a|hex::encode(a)),
         "code":p.code.as_ref().map(|c|json!({"recipe":hex::encode(&c.recipe),"profile":c.profile}))})
 }
-// The receipt's recovery facts, and the Directory it restored into when it names one; a Bucket
-// receipt's location waits for the profile `deploy.store` names.
 fn read(
     path: &Path,
     assembly: Option<Vec<u8>>,
@@ -248,8 +241,7 @@ fn propose(req: Request<O>, env: &mut Envelope) -> Result<(), Failure> {
             proof.bucket = Some(bucket);
         }
         Ok(directory) => {
-            // The launcher serves a group from its group directory (launch.md "Group
-            // directories"), so a Directory restored anywhere else would never be served.
+            // The launcher serves a group from its group directory, so a Directory restored elsewhere would never be served.
             let group = Path::new(&bounds.state).join("groups").join(
                 crate::launcher::group_dir::leaf(&reg.name).map_err(|e| Failure::input("as", e))?,
             );

@@ -1,4 +1,3 @@
-//! Reviewed decoder inputs. These have no mutable state or property search tape.
 use hirsel_core_ids::hex;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -41,8 +40,6 @@ struct Oracle {
     version: u32,
 }
 
-/// Load the exact cohort declared by the owner. The type arguments specify its
-/// limits, setup, expected observations and schedules.
 pub fn read<L: DeserializeOwned, S: DeserializeOwned, E: DeserializeOwned, P: DeserializeOwned>(
     json: &[u8],
     target: &str,

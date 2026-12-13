@@ -2,8 +2,6 @@
 fn installed_packed_std_owners_match_recipe() {
     use std::fs;
 
-    // Runtime admission and assembly discover the installation beside their
-    // executable, as they do for a launcher worker.
     const WORK: &str = "HIRSEL_TEST_INSTALLED_STD_WORK";
     if let Some(work) = std::env::var_os(WORK) {
         installed_packed_std_members(Path::new(&work));
@@ -237,9 +235,6 @@ fn installed_packed_std_members(work: &Path) {
                 "prebuilt packed partitions dropped reference imports: {:?}",
                 ref_imports.difference(&built_imports).collect::<Vec<_>>(),
             );
-            // Out-of-line prebuilt partitions can retain Pure/Metered helpers
-            // that whole-program IPO folds for a minimal caller, but must not
-            // introduce any authority-bearing or private runner imports.
             for &extra in built_imports.difference(&ref_imports) {
                 assert!(
                     !is_authority_row(extra),

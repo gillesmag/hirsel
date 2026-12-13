@@ -1,8 +1,3 @@
-//! Git sources (packages.md section 7, GIT-1 to GIT-12): a commit fetched over Git's smart
-//! HTTP protocol version 2, checked object by object, read as trees in memory and packed into
-//! the bundle `hirsel pack` writes for the package at that commit. No program runs and no
-//! file of the commit is written.
-
 mod auth;
 mod hash;
 pub mod local;
@@ -21,14 +16,10 @@ use crate::package_sources::PackageSources;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-/// How a git fetch fails, before the binding's id and source are put in front.
 #[derive(Debug)]
 pub enum Failure {
-    /// `fetching <source> failed: <cause>`.
     Fetch(String),
-    /// `<source> sent a bad pack: <failure>`.
     Pack(String),
-    /// A whole refusal, already worded.
     Refusal(String),
 }
 
@@ -37,8 +28,6 @@ impl Failure {
         self.explain_after(&format!("{id}: "), source)
     }
 
-    /// `explain` after `who`, the binding's `<id>: ` or nothing when `hirsel add` has yet to
-    /// read the id.
     pub fn explain_after(self, who: &str, source: &str) -> String {
         match self {
             Self::Fetch(cause) => format!("{who}fetching {source} failed: {cause}"),
@@ -51,10 +40,7 @@ impl Failure {
 pub const FETCH_LIMIT: u32 = 256;
 pub const RECEIVED_LIMIT: u64 = 1 << 30;
 
-/// What one outermost git source has spent, its nested fetches included (GIT-6).
 pub struct Budget {
-    /// The outermost binding's id and source spelling, which the fetch count refusal names;
-    /// empty until `hirsel add` has read the id.
     pub outer: String,
     fetches: u32,
     received: u64,
@@ -69,7 +55,6 @@ impl Budget {
         }
     }
 
-    /// Counts one more fetch, refused past the 256th.
     pub fn fetch(&mut self) -> Result<(), Failure> {
         self.fetches += 1;
         if self.fetches > FETCH_LIMIT {
@@ -81,7 +66,6 @@ impl Budget {
         Ok(())
     }
 
-    /// Counts bytes as received, refused past 1 GiB.
     pub fn receive(&mut self, bytes: usize) -> Result<(), Failure> {
         self.received += bytes as u64;
         if self.received > RECEIVED_LIMIT {
@@ -98,8 +82,6 @@ struct CommitObjects {
     auth: Option<Arc<auth::Authorization>>,
 }
 
-/// The commits one command has fetched: one (`git`, `rev`) is fetched once, whatever the
-/// `dir`, and every later use reads the pack already held.
 #[derive(Clone, Default)]
 pub struct Session {
     packs: Arc<Mutex<HashMap<(String, String), CommitObjects>>>,
@@ -119,8 +101,6 @@ impl Session {
     }
 }
 
-/// Server or tree text as section 9 writes it: the lock's string escapes without the quotes,
-/// cut at 256 bytes.
 pub fn quote_text(text: &[u8]) -> String {
     let text = String::from_utf8_lossy(&text[..text.len().min(256)]);
     let mut out = String::with_capacity(text.len());
@@ -137,7 +117,6 @@ pub fn quote_text(text: &[u8]) -> String {
     out
 }
 
-/// Where the locator was authorized, not where the objects happen to be cached.
 #[derive(Clone, Copy)]
 pub(crate) enum AcquisitionOrigin {
     Workspace,
@@ -155,8 +134,6 @@ impl AcquisitionOrigin {
     }
 }
 
-/// The objects of commit `git.rev`, from this command's session, read from a repository on
-/// this machine (`file://`), or fetched once.
 fn commit_pack(
     store: &PackageSources,
     budget: &mut Budget,

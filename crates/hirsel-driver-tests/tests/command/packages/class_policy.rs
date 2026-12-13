@@ -4,8 +4,6 @@ use std::collections::BTreeMap;
 
 const POLICY: &str = include_str!("../../../../hirsel-config-schema/fixtures/class-policy.tsv");
 
-/// Compile the shipping schema declarations and use the ordinary value codec.
-/// The expected bytes come from the shared fixture, not from a second encoder.
 #[test]
 fn class_policy_literals_match_the_compiled_value_codec() {
     let rows: BTreeMap<_, _> = POLICY

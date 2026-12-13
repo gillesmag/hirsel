@@ -6,8 +6,6 @@ extern HirselCoreHostOutcome __real_hirsel_core_host_send_pair(HirselCoreContext
     uint64_t, const HirselCoreBuffer *, const HirselCoreBuffer *, uint8_t,
     uint64_t, uint64_t, uint64_t);
 
-/* Capture the bytes the caller presents, limited to the delivered length.
- * Replay supplies the outcome without sending anything to the socket. */
 HirselCoreHostOutcome __wrap_hirsel_core_host_send_pair(HirselCoreContext *ctx,
     uint64_t key, const HirselCoreBuffer *head, const HirselCoreBuffer *body,
     uint8_t until, uint64_t clock, uint64_t deadline, uint64_t site) {

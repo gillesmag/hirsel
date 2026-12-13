@@ -244,9 +244,6 @@ fn published_toolchain_edge_reaches_the_source_workspace_member() {
         .unwrap();
     assert!(supplied.toolchain);
 
-    // bug: the library root lost to the installed copy for a toolchain package only a
-    // published library binds. An app outside the root binds mcp alone; the root's
-    // jwtbind source, not the installed archive, answers mcp's toolchain binding.
     let outside = dir.path().join("outside");
     fs::create_dir_all(&outside).unwrap();
     fs::write(
@@ -380,7 +377,6 @@ fn package_member_root_enforces_content_file_limit() {
         module: vec!["m".into()],
         bytes: bytes::Bytes::new(),
     };
-    // C v7, minimum 0.6.0, fixture.test/demo 1.0.0, charge-v1, no bindings, and a 65,537-file count.
     let mut wire =
         b"\x07\x00\x06\x00\x11fixture.test/demo\x01\x00\x00\x00\x09charge-v1\x80\x80\x80\x08\x80\x80\x80 \x80 \x80\x80\x80\x10\x00\x81\x80\x04"
             .to_vec();
@@ -391,7 +387,7 @@ fn package_member_root_enforces_content_file_limit() {
         wire.extend_from_slice(b"\x01\x01m\x00");
         content.files.insert(path, source.clone());
     }
-    wire.extend([0, 0]); // No foreign modules or assets.
+    wire.extend([0, 0]);
     assert_eq!(wire.len(), 1_114_185);
     let store = PackageSources::new(Some(dir.path().join("packages"))).unwrap();
     let mut resolution = Resolution::resolve(workspace, store, false).unwrap();
@@ -402,7 +398,7 @@ fn package_member_root_enforces_content_file_limit() {
 
     let content = &mut resolution.workspace.members.get_mut(&id).unwrap().content;
     content.files.pop_last().unwrap();
-    wire[51] = 0x80; // First byte of the canonical 65,536 count.
+    wire[51] = 0x80;
     wire.truncate(wire.len() - 19);
     wire.extend([0, 0]);
     assert_eq!(resolution.member_root(&id).unwrap(), Root::of(&wire));
@@ -524,17 +520,6 @@ fn compiler_pin_preserves_package_content_and_lock() {
     }
 }
 
-/// L56 (packages.md MIN-1, MIN-3, MIN-4; diagnostics from packages.md section 9).
-/// Catches a loader that applies the schema before the minimum, so a package
-/// written for a later Hirsel reports `unknown field` instead of naming the
-/// upgrade, and one that refuses a minimum a local build or a later core meets.
-/// The package description rule (`pkg_v1.check_package`), read through the
-/// manifest reader. Oracle: packages.md's "a nonempty single line" with
-/// Unicode's tables: White_Space alone is blank, and a Cc character (U+0000 to
-/// U+001F, U+007F to U+009F) breaks the line. Bugs: a trim that knows only
-/// ASCII spaces, a control check that stops at C0 or misses DEL, a rule that
-/// refuses interior spacing or non-ASCII text, or a reader that skips the
-/// rule on a workspace's root package.
 #[test]
 fn package_description_is_a_nonempty_single_line() {
     use crate::package_manifest::Manifest;
@@ -585,9 +570,6 @@ fn package_description_is_a_nonempty_single_line() {
     }
 }
 
-/// L57 (MIN-3): items 1 and 2 decide before anything else is read. Hand-built `C` with
-/// encoding version 8 and bytes after the minimum that no version reads; old version 6 is
-/// refused as `unknown version 6`.
 #[test]
 fn package_l57_minimum_decides_before_the_encoding_version() {
     use crate::package_content::Content;
@@ -596,7 +578,6 @@ fn package_l57_minimum_decides_before_the_encoding_version() {
     let release = HirselVersion::from_release(Some("0.4.4")).unwrap();
     let future =
         |minimum: &[u8]| bytes::Bytes::from([&[8][..], minimum, b"\xff\xff\xff garbage"].concat());
-    // 999.0.0 is unsatisfied by 0.4.4: the minimum refusal, not the unknown version.
     assert_eq!(
         Content::decode_for(&future(b"\xe7\x07\x00\x00"), false, &release)
             .err()
@@ -609,7 +590,6 @@ fn package_l57_minimum_decides_before_the_encoding_version() {
             .unwrap(),
         "unknown version 8"
     );
-    // Version 6 is retired (/wholehog): refused as unknown version 6.
     let version_6 = bytes::Bytes::from_static(
         b"\x06\x00\x05\x00\x11fixture.test/demo\x01\x00\x00\x00\x09charge-v1\x80\x80\x80\x08\x80\x80\x80 \x80 \x80\x80\x80\x10\x00\x01\x0bdemo.hirsel\x01\x04demo\x00\x00",
     );
@@ -619,7 +599,6 @@ fn package_l57_minimum_decides_before_the_encoding_version() {
             .unwrap(),
         "unknown version 6"
     );
-    // A version below 7 is refused before reading its second byte as a minimum.
     let version_3 = bytes::Bytes::from_static(b"\x03\xe7\x07\x00\x00");
     assert_eq!(
         Content::decode_for(&version_3, false, &release)
@@ -646,7 +625,6 @@ fn package_store_v6_entry_reports_unknown_encoding_not_damaged() {
     )
     .unwrap();
 
-    // Intact v6 content bytes whose SHA-256 matches its store root.
     let version_6 = b"\x06\x00\x05\x00\x11fixture.test/demo\x01\x00\x00\x00\x09charge-v1\x80\x80\x80\x08\x80\x80\x80 \x80 \x80\x80\x80\x10\x00\x01\x0bdemo.hirsel\x01\x04demo\x00\x00";
     let v6_root = Root::of(version_6);
     let store = PackageSources::new(Some(store_dir.clone())).unwrap();
@@ -692,7 +670,6 @@ fn package_store_v6_entry_reports_unknown_encoding_not_damaged() {
         "must not misreport v6 entry as store damage: {error}"
     );
 
-    // A genuinely corrupted store entry (hash mismatch) still reports store damage.
     let mut flipped = version_6.to_vec();
     flipped[0] ^= 0xff;
     store.cache.install_entry(v6_root, &flipped).unwrap();
@@ -707,8 +684,6 @@ fn package_store_v6_entry_reports_unknown_encoding_not_damaged() {
     );
 }
 
-/// FFI-2 / packages §1: two packages that differ only in an archive row's `system` list
-/// have distinct canonical `C` roots, matching hand-encoded C v7 bytes.
 #[test]
 fn system_library_list_enters_the_package_root() {
     use crate::package_content::{Content, Root};
@@ -759,7 +734,6 @@ fn system_library_list_enters_the_package_root() {
     };
     let hand_c = |system: &[&str]| {
         let mut out = b"\x07\x00\x06\x00\x11fixture.test/demo\x01\x00\x00\x00\x09charge-v1\x80\x80\x80\x08\x80\x80\x80 \x80 \x80\x80\x80\x10\x00\x01\x0dnative.hirsel\x01\x06native\x00".to_vec();
-        // 1 foreign module `native`, prefix `hd_`, containment 0 (native), thread 1 (Own), 1 row.
         out.extend_from_slice(b"\x01\x01\x06native\x03hd_\x00\x01\x01");
         out.extend_from_slice(b"\x18x86_64-unknown-linux-gnu\x09libdemo.a");
         out.extend_from_slice(&pin);
@@ -785,7 +759,6 @@ fn system_library_list_enters_the_package_root() {
         module.archives().unwrap()["x86_64-unknown-linux-gnu"].system,
         ["vulkan", "xkbcommon"]
     );
-    // Out-of-order system libraries are refused by the decoder.
     let unordered = hand_c(&["xkbcommon", "vulkan"]);
     assert_eq!(
         Content::decode_for(&bytes::Bytes::from(unordered), false, &release)
@@ -803,8 +776,6 @@ fn system_library_list_enters_the_package_root() {
     );
 }
 
-/// L60 (MIN-6), the encoding half: a member whose minimum is below the first Hirsel that
-/// reads the encoding is refused by `make_archive` before giving the caller archive bytes.
 #[test]
 fn package_l60_pack_refuses_a_minimum_below_the_encodings_first_reader() {
     use crate::package_resolve::Resolution;

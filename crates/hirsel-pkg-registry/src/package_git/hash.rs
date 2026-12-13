@@ -1,6 +1,3 @@
-//! Object ids (GIT-9 step 2). Every id the tool computes goes through [`Hasher`], so the
-//! SHA-1 collision detection of Git's own `sha1dc` applies to every object.
-
 use std::fmt;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -10,7 +7,6 @@ pub enum Format {
 }
 
 impl Format {
-    /// The format a full commit id names: 40 hex digits for SHA-1, 64 for SHA-256.
     pub fn of_rev(rev: &str) -> Option<Self> {
         match rev.len() {
             40 => Some(Self::Sha1),
@@ -50,7 +46,6 @@ impl Oid {
         id
     }
 
-    /// A full lower-case hex id of either format.
     pub fn parse(text: &str) -> Option<Self> {
         if Format::of_rev(text).is_none()
             || !text
@@ -85,13 +80,11 @@ impl fmt::Debug for Oid {
     }
 }
 
-/// The one hash function every object id and pack checksum goes through.
 pub enum Hasher {
     Sha1(Box<sha1_checked::Sha1>),
     Sha256(sha2::Sha256),
 }
 
-/// A digest whose input the SHA-1 collision detector flagged as an attack.
 pub struct Collision(pub Oid);
 
 impl Hasher {
@@ -132,7 +125,6 @@ impl Hasher {
     }
 }
 
-/// A Git object's id: the hash of `<kind> <size>\0` and its bytes.
 pub fn object_id(format: Format, kind: &str, bytes: &[u8]) -> Result<Oid, Collision> {
     let mut hasher = Hasher::object(format, kind, bytes.len() as u64);
     hasher.update(bytes);
@@ -143,8 +135,6 @@ pub fn object_id(format: Format, kind: &str, bytes: &[u8]) -> Result<Oid, Collis
 mod tests {
     use super::{Format, Hasher};
 
-    /// The first 320 bytes of the published `shattered-1.pdf` (whole file SHA-1
-    /// 38762cf7f55934b34d179ae6a4c80cadccbb7f0a), which hold its two collision blocks.
     const SHATTERED_PREFIX: &str = concat!(
         "255044462d312e330a25e2e3cfd30a0a0a312030206f626a0a3c3c2f5769",
         "6474682032203020522f4865696768742033203020522f54797065203420",
@@ -159,8 +149,6 @@ mod tests {
         "76215660dd309791d06bd0af3f98cda4bc4629b1",
     );
 
-    // bug: an id computed without collision detection, so a SHAttered pair is two objects
-    // under one id. oracle: the published SHAttered attack (Stevens et al. 2017).
     #[test]
     fn package_git_hash_flags_shattered() {
         let bytes: Vec<u8> = (0..SHATTERED_PREFIX.len() / 2)

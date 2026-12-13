@@ -1,5 +1,3 @@
-// Operator Git authorization over the same verified TLS fixture as the anonymous Git laws.
-
 const GIT_TOKEN: &str = "fixture-sentinel-git-token";
 
 fn git_auth_config(law: &PackageLaw, repo: &str, basic: bool) -> String {

@@ -60,9 +60,6 @@ pub(super) fn check(unit_modules: &[hirsel_core_materialize::Unit<'_>]) {
     }
 }
 
-// The generic comparison pays the MEM-30 fixed part before both paths
-// perform the same scalar comparison. Only its charge operands and call
-// are excluded from the scalar-kernel comparison.
 fn without_work_charge(body: &Body) -> Vec<std::mem::Discriminant<Inst>> {
     let mut instructions = body.insts.iter().map(discriminant).collect::<Vec<_>>();
     let metering = body.insts.iter().enumerate().filter_map(|(at, inst)| {

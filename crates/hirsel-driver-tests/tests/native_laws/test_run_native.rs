@@ -53,7 +53,6 @@ fn g_second_writer(dir: Dir, clock: Clock) -> Result[(), ()] waits { write_share
     let cc = cc.canonicalize().expect("test link driver");
     let grant = dir.path().join("invoker/grant");
     std::fs::create_dir_all(&grant).unwrap();
-    // Refuse publication of one executable after its source passes checking.
     let output = dir.path().join("executables");
     let blocked = output.join(ContentHash::of_bytes(b"app@1/main/e_build_refused").to_string());
     std::fs::create_dir_all(&blocked).unwrap();
@@ -127,10 +126,6 @@ fn g_second_writer(dir: Dir, clock: Clock) -> Result[(), ()] waits { write_share
     assert_eq!(run("1"), run("4"));
 }
 
-/// PROG-4: a package's manifest declares each test's run, and a test's run is
-/// its own. From prog4_runs, `allocation` needs a 296-byte root limit and
-/// `good` 288. A configuration change re-executes only the tests whose run it
-/// changes; a name that is not one of the package's tests is refused.
 #[test]
 fn manifest_test_runs_key_each_test_alone() {
     let dir = tempfile::tempdir().unwrap();
@@ -198,8 +193,6 @@ fn allocation() -> Result[(), Capacity] {
         .map(str::to_owned)
         .collect::<Vec<_>>()
     };
-    // The pass cache lives under the cache home; a private one keeps the
-    // first run's `executed` independent of earlier runs on this host.
     let cache_home = dir.path().join("cache");
     let request = |args: &[String]| {
         let output = std::process::Command::new(&driver)

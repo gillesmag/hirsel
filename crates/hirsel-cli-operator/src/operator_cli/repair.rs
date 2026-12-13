@@ -1,5 +1,3 @@
-//! The repairs a refusal names in `next`: the manifest edit a missing grant needs and the
-//! consent flag a new group from an attested recipe needs (`D6`).
 use super::finite::{
     Diagnostic, DiagnosticKind, ExitClass, Failure, NextAction, Refusal, RefusalCode, RepairFact,
     RetryPolicy,
@@ -8,7 +6,6 @@ use std::path::Path;
 
 use hirsel_cli_output::located_edit;
 
-/// A new group from an attested recipe whose author the operator has not trusted.
 pub(super) fn untrusted_author() -> Failure {
     const TRUSTED: &str = "deploy.trusted=true";
     let mut failure = Failure::needs_flag(
@@ -27,8 +24,6 @@ pub(super) fn untrusted_author() -> Failure {
     )
 }
 
-/// A recipe grant its declaration does not approve. The repair is the manifest's
-/// `program.grants` entry for `grant`, never a flag `deploy` does not take.
 pub(super) fn missing_grant(why: String, grant: &str, edit: Option<NextAction>) -> Failure {
     let mut diag = Diagnostic::error(
         DiagnosticKind::Authority,
@@ -56,8 +51,6 @@ pub(super) fn missing_grant(why: String, grant: &str, edit: Option<NextAction>) 
     Failure::with_diagnostics(refusal, vec![diag]).with_edits(edit.into_iter().collect())
 }
 
-/// The refusal for a recipe grant the manifest's `program.grants` does not approve, with
-/// the edit that adds it when that list is written in the manifest.
 pub(super) fn unapproved(manifest: &Path, missing: super::Unapproved) -> Failure {
     let path = manifest.display().to_string();
     let edit = std::fs::read(manifest).ok().and_then(|bytes| {

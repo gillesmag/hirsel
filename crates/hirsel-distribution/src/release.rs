@@ -21,7 +21,6 @@ impl Tag {
         self.0.cmp_precedence(&other.0)
     }
 
-    /// Publication order, with a bytewise canonical tag tie-break.
     pub fn cmp_catalog(&self, other: &Self) -> Ordering {
         self.cmp_precedence(other)
             .then_with(|| self.canonical().cmp(&other.canonical()))
@@ -118,7 +117,6 @@ impl From<Digest> for String {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Channel {
-    /// Stable, or latest while no stable release exists.
     Default,
     Latest,
     Canary,
@@ -127,9 +125,6 @@ pub enum Channel {
 }
 
 impl Channel {
-    /// Resolve the bootstrap policy once for either catalog transport. Exact
-    /// requests bypass pointers. A missing stable may use latest, whereas a
-    /// failed stable lookup propagates its failure.
     pub(crate) fn resolve<T>(
         &self,
         exact: impl FnOnce(&Tag) -> Result<T>,
@@ -148,8 +143,6 @@ impl Channel {
         pointer("latest")
     }
 
-    /// The release options of `upgrade` and the installer. A channel takes
-    /// the selector name of the pointer it follows.
     pub fn select(version: Option<&str>, channel: Option<&str>) -> Result<Self> {
         match (version, channel) {
             (Some(_), Some(_)) => Err(Failure::input(

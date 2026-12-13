@@ -36,23 +36,19 @@ pub struct Status {
     last: Option<Hash>,
     last_index: u64,
     pub disposition: Disposition,
-    /// Current canonical OSV documents, preserving all advisory fields.
     pub advisories: BTreeMap<String, Arc<[u8]>>,
 }
 
 impl Status {
-    /// Leaf hash of the current status event. New intents name it as their predecessor.
     pub fn last_event(&self) -> Option<Hash> {
         self.last
     }
 
-    /// Index of the last event for this release in the replayed status log.
     pub fn last_index(&self) -> u64 {
         self.last_index
     }
 }
 
-/// Check the exact canonical OSV bytes and that they cover the target release.
 pub fn check_advisory(bytes: &[u8], id: &str, release: &Release) -> Result<(), Error> {
     verify_osv(bytes, id, release).map(|_| ())
 }
@@ -100,9 +96,6 @@ impl StatusReplay {
         })
     }
 
-    /// Replays every entry through the accepted status checkpoint. The evidence
-    /// callback supplies the release and the cited OSV document or takedown intent.
-    /// Retains the prior frontier, statuses and note on every refusal.
     pub fn advance<R: Borrow<Release>>(
         &mut self,
         head: &Checkpoint,
@@ -325,7 +318,6 @@ fn verify_osv(bytes: &[u8], id: &str, release: &Release) -> Result<bool, Error> 
     osv_covers(&doc, id, release).ok_or(Error::Advisory)
 }
 
-/// Whether a canonical OSV document `id` names `release` and is withdrawn.
 fn osv_covers(doc: &Value, id: &str, release: &Release) -> Option<bool> {
     if doc.get("id")?.as_str()? != id || doc.get("modified")?.as_str()?.is_empty() {
         return None;

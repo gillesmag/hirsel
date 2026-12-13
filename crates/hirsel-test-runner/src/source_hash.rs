@@ -1,6 +1,3 @@
-//! The short source hashes coverage records (docs/coverage.md, "The site
-//! map").
-
 use hirsel_core_driver::CheckProduct;
 use hirsel_core_ids::DefPath;
 use hirsel_core_syntax::Item;
@@ -16,8 +13,6 @@ fn source_item<'a>(
     Some(file.syntax.item(item as usize))
 }
 
-/// An item's source text with its `///` doc comments removed, so a doc edit
-/// changes no `src`.
 fn without_docs(item: &Item<'_>) -> String {
     let text = item.source_text();
     let mut from = 0;
@@ -41,8 +36,6 @@ fn without_docs(item: &Item<'_>) -> String {
     content
 }
 
-/// A source function's `src` (docs/coverage.md, "The site map"): the short
-/// hash of its source without doc comments, framed by its length.
 pub(crate) fn function_src(product: &CheckProduct, path: &DefPath) -> Option<String> {
     let header = product.source_header_row(product.source_header_id(path)?)?;
     let mut src = Sha256::new();

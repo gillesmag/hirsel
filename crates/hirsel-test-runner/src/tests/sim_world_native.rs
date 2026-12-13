@@ -1,5 +1,3 @@
-// End-to-end Cross-Unit DST integration tests (P1 Slice S4: Laws 1, 6, 7).
-
 #[test]
 fn sim_world_law1_race_minimizes_and_replays() {
     let law = PackageLaw::new();
@@ -80,7 +78,6 @@ fn cross_unit_race(tasks: Tasks) -> Result[(), ()] waits {
         "repro should contain replay token: {repro}"
     );
 
-    // Compact §1.6 plain-text failure line check.
     let seed_arg = failing_seed.to_string();
     let (text_status, text_stdout, text_stderr) = driver.run_sim(
         &law,
@@ -108,7 +105,6 @@ fn cross_unit_race(tasks: Tasks) -> Result[(), ()] waits {
         "missing --sim-replay repro line in:\n{text_stdout}"
     );
 
-    // Replaying the minimized token twice reproduces the exact failure & trace digest.
     let mut replay_digests = Vec::new();
     for _ in 0..2 {
         let (r_status, r_stdout, r_stderr) =
@@ -130,7 +126,6 @@ fn cross_unit_race(tasks: Tasks) -> Result[(), ()] waits {
         "identical --sim-replay token must reproduce identical trace digest"
     );
 
-    // Mutated build digest is refused without --allow-build-drift and admitted with it.
     let parts: Vec<&str> = token.split(':').collect();
     assert_eq!(parts.len(), 5, "unexpected token format: {token}");
     let drifted = format!(
@@ -171,7 +166,6 @@ fn cross_unit_race(tasks: Tasks) -> Result[(), ()] waits {
         "replay with --allow-build-drift should reproduce the same trace"
     );
 
-    // Law 7: `-j 4` vs `-j 1` produces identical per-seed outcomes and trace digests.
     let sweep_digests = |jobs: &str| {
         let (st, out, err) = driver.run_sim(
             &law,
@@ -291,7 +285,6 @@ fn sim_world_law7_boundaries_providers_parallel_and_cache() {
     let driver = hirsel_native_fixtures::ClosedTestDriver::install(&law);
     let cache_dir = law.path("sim-cache");
 
-    // 1. Auto-bound WorldSimFs + WorldSimNet + SimClock + SimRandom, plus explicit HostClock refusal.
     law.manifest(
         "app",
         "local/app",
@@ -345,7 +338,6 @@ fn auto_world_providers(tasks: Tasks, c: Clock, d: Dir, _n: Net) -> Result[(), (
     assert_eq!(env_off["result"]["tests"][0]["source"], "executed");
     assert_eq!(env_off["result"]["tests"][0]["passed"], true);
 
-    // Different skew mode must NOT alias cache key.
     let (status_b, stdout_b, stderr_b) = driver.run_sim(
         &law,
         &[
@@ -372,7 +364,6 @@ fn auto_world_providers(tasks: Tasks, c: Clock, d: Dir, _n: Net) -> Result[(), (
         "different --sim-skew must miss cache"
     );
 
-    // Repeating same skew mode hits cache.
     let (status_w, stdout_w, stderr_w) = driver.run_sim(
         &law,
         &[
@@ -396,7 +387,6 @@ fn auto_world_providers(tasks: Tasks, c: Clock, d: Dir, _n: Net) -> Result[(), (
     let env_warm: serde_json::Value = serde_json::from_str(&stdout_w).unwrap();
     assert_eq!(env_warm["result"]["tests"][0]["source"], "cached");
 
-    // Parallel runner (-j 4 vs -j 1) determinism over multiple seeds.
     let run_seeds = |jobs: &str| {
         let (st, out, err) = driver.run_sim(
             &law,
@@ -433,7 +423,6 @@ fn auto_world_providers(tasks: Tasks, c: Clock, d: Dir, _n: Net) -> Result[(), (
     };
     assert_eq!(run_seeds("1"), run_seeds("4"));
 
-    // 2. SimHostGrant: explicit host Clock grant refused fail-closed, admitted uncached with --allow-host-grants.
     law.manifest(
         "host_grant_app",
         "local/host_grant_app",
@@ -491,7 +480,6 @@ fn uses_host_clock(c: Clock) -> Result[(), ()] {
         );
     }
 
-    // 3. SimForeign: contained Wasm admitted under --sim; native foreign refused fail-closed.
     let wasm_bytes = std::fs::read(law.libraries.join("programs/wasm_laws/box.wasm")).unwrap();
     law.write("foreign_app/box.wasm", wasm_bytes);
     law.write("foreign_app/laws.hirsel", "pub opaque type Box {}\n");

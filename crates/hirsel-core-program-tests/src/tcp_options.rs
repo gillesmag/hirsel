@@ -1,4 +1,3 @@
-//! P3 (NET-1) TCP options, timestamps, SocketCeiling, and provide.net_op S0 laws.
 use crate::cases::inputs_with_core;
 use hirsel_core_eval as eval;
 use hirsel_core_front::*;

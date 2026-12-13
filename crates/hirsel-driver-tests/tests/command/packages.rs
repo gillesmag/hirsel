@@ -68,8 +68,6 @@ fn package_store_requires_persistent_cache_root() {
     )));
 }
 
-// Package walk laws L4, L5 and L12 (packages.md section 13), split from test_run_native.rs.
-
 #[test]
 fn package_known_roots() {
     let law = PackageLaw::new();
@@ -95,14 +93,12 @@ fn package_known_roots() {
         let content = std::fs::read(law.path(&package_entry("packages", root))).unwrap();
         assert_eq!(content.len(), 105);
     }
-    // A local name is never published (packages.md section 1): pack writes no archive.
     law.library("lx", "local/json", "1.0.0", PACKAGE_X_SOURCE, "");
     PackageLaw::refuse(
         law.run(&["pack", "lx", "-o", "lx.hpkg"]),
         "lx/hirsel.hcfg: local/json is a local name. Offline packing requires a scoped name such as example.com/pkg. Registry enrollment is only required to publish.",
     );
     assert!(!law.path("lx.hpkg").exists());
-    // Nor is one that a packed member reaches through a path binding.
     law.write(
         "ws/hirsel.hcfg",
         "pkg_v1.Workspace(members: [\"api\", \"util\"])\n",
@@ -123,8 +119,6 @@ fn package_known_roots() {
     assert!(!law.path("api.hpkg").exists());
 }
 
-/// L60 (MIN-6), the closure half: `pack` of a member whose minimum is below that of a
-/// package it binds refuses, and writes no archive and no store entry for the member.
 #[test]
 fn package_l60_pack_refuses_a_minimum_below_its_closure() {
     let law = PackageLaw::new();
@@ -482,7 +476,6 @@ fn package_bad_compressed_entry() {
     );
     law.empty_store();
 
-    // The identical bytes in an unsharded path cannot satisfy the pin.
     law.write(&format!("packages/{}", &PACKAGE_X[7..]), &content);
     law.write("app/json.hpkg", package_frames(root, &[(root, &frame)]));
     PackageLaw::pass(law.run(&["fetch", "app"]));
@@ -526,7 +519,6 @@ pub fn main() -> Result[(), Exit] {
     PackageLaw::pass(law.run(&["check", "app"]));
     PackageLaw::pass(law.run(&["run", "app", "--backend", "cranelift"]));
 
-    // The derive can use std, while an authored reference still needs a binding.
     law.write(
         "app/main.hirsel",
         format!("{source}\nfn unbound() -> std.codec.Codec[Row] {{ std.codec.of() }}"),
@@ -539,8 +531,6 @@ pub fn main() -> Result[(), Exit] {
     );
 }
 
-/// L41. Make a published package, use it with sufficient ceilings, then narrow
-/// the row while keeping its archive, package image, and request records.
 #[test]
 fn package_l41_authority_ceiling() {
     let law = PackageLaw::new();
@@ -615,8 +605,6 @@ dependencies: [("gen", Published(package: "fixture.test/gen", major: 1, root: "{
     app(wide);
     PackageLaw::pass(law.run(&["check", "w/app"]));
     PackageLaw::pass(law.run(&["build", "w/app", "--output", "wide"]));
-    // A release build makes a missing output directory, as cargo and go do; a
-    // directory it cannot make is the one the refusal names.
     PackageLaw::pass(law.run(&[
         "build",
         "w/app",
@@ -632,8 +620,6 @@ dependencies: [("gen", Published(package: "fixture.test/gen", major: 1, root: "{
         stderr.contains("cannot create the output directory blocked: "),
         "{stderr}"
     );
-    // The caller supplies both a closure and the type's drop implementation.
-    // Its own ceiling accounts for Stdout even though both dependency ceilings pass.
     consumer(kinds);
     let (status, _, error) = law.run(&["check", "w/consumer"]);
     assert_eq!(status, Some(2), "{error}");
@@ -665,8 +651,6 @@ dependencies: [("gen", Published(package: "fixture.test/gen", major: 1, root: "{
     assert!(!law.path("forbidden.hpkg").exists());
     assert!(!law.path("narrow").exists());
 
-    // An export the program never reaches names a type its dependency lacks.
-    // The build reports that name, not only a row that could not walk the body.
     law.write(
         "m/hirsel.hcfg",
         "pkg_v1.Workspace(members: [\"app\", \"dep\"])\n",
@@ -722,9 +706,6 @@ dependencies: [("gen", Published(package: "fixture.test/gen", major: 1, root: "{
     }
 }
 
-/// L41 over one package image (PKG §10): two workspaces whose rows give one
-/// published package different ceilings share its image, and each gets its
-/// own verdict.
 #[test]
 fn package_l41_ceilings_share_one_image() {
     let law = PackageLaw::new();
@@ -781,11 +762,6 @@ fn package_l41_ceilings_share_one_image() {
     PackageLaw::pass(check("wide"));
 }
 
-/// L41 over std.jwt's key families. Bug (lane 6313): verify_jws took one key
-/// enum whose HMAC arm called secret.jws_hmac_verify, so a package that only
-/// checks Ed25519 tokens statically reached Secret and its row had to grant it.
-/// Oracle: verify_jws_public's body has no Secret operation, and the HMAC
-/// verifier's does, so only the second row is refused, naming Secret.
 #[test]
 fn package_l41_public_jws_verify_reaches_no_secret() {
     let law = PackageLaw::new();
@@ -818,14 +794,6 @@ fn package_l41_public_jws_verify_reaches_no_secret() {
     }
 }
 
-/// L41 over jwtbind@1's key families. Bug (lane 6348): jwtbind had one
-/// `verifier` and one `bind` that matched a Static, Remote and Mac source, so a
-/// place that only verifies Ed25519 tokens against a static key set reached Net
-/// (the remote refresher's std.http_client) and Secret (the Mac keys' share),
-/// and a row over it had to grant both. Oracle: the bodies of static_verifier,
-/// public_grant, share_public and bind_public hold no Net or Secret operation;
-/// remote_verifier's refresher connects, and mac_grant shares a Secret. Each
-/// row grants Clock, Random and Tasks, so only Net and Secret decide.
 #[test]
 fn package_l41_static_jwt_place_reaches_no_net_or_secret() {
     use std::process::Command;
@@ -910,11 +878,6 @@ fn package_l41_static_jwt_place_reaches_no_net_or_secret() {
     }
 }
 
-/// LANG-7 across the files of one module and across a dependency's modules.
-/// Bugs (Fleet 8035 item 5, 8042 items 6 and 8, 8043 item 4): a duplicate in
-/// another file, a test source included, read as a collision with nothing;
-/// and `x11.Rect` for a type in the dependency's module `wire` named no
-/// `alias.module` spelling. Oracle: the sites and texts written out below.
 #[test]
 fn lang_7_names_the_other_file_and_the_dependency_module() {
     let law = PackageLaw::new();
@@ -968,8 +931,6 @@ fn lang_7_names_the_other_file_and_the_dependency_module() {
             "    |    ^~~~~~\n",
             "  declared here: w/app/extra.hirsel:1:4-10\n",
         ),
-        // The test source is one more file of the module: its private function
-        // meets the module's, and both files are named.
         concat!(
             "w/app/main_law.hirsel:1:4-9: LANG-7 duplicate definition of `probe`: ",
             "every file of a module shares one namespace\n",

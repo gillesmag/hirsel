@@ -1,6 +1,3 @@
-//! Measurement-only emitter. Cranelift's own profiler supplies nested pass
-//! boundaries; hardware counters and resettable RSS high-water marks are sampled
-//! at every boundary. Observer bookkeeping is outside the instruction intervals.
 hirsel_guard::install!();
 
 use cranelift_codegen::timing::{self, Pass, Profiler};
@@ -103,8 +100,6 @@ impl Measure {
 }
 impl Profiler for Measure {
     fn start_pass(&self, pass: Pass) -> Box<dyn Any> {
-        // Cranelift's pass token is boxed by its profiling API in both the
-        // default and this profiler. No lowering instruction allocates a token.
         Box::new(self.scope(pass.description()))
     }
 }

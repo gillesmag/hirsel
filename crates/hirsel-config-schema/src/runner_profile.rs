@@ -1,4 +1,3 @@
-//! The finite envelope shared by the Runner installer and supervisor.
 use crate::{Config, Limits, PathPart, read_bounded};
 use std::io;
 use std::path::Path;

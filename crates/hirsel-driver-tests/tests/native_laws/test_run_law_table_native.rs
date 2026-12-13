@@ -79,7 +79,6 @@ fn per_case() -> Result[(), ()] {
             .iter()
             .map(|row| (row[0], row[1], row[3]))
             .collect::<Vec<_>>();
-        // The linked sites are in call order within per_case.
         assert_eq!(
             counts,
             [

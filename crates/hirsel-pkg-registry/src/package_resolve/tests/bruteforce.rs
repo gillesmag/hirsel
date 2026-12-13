@@ -1,26 +1,3 @@
-//! G-68 A7: check seeded workspaces by brute force, following Cargo’s `resolver-tests`.
-//!
-//! Each seed builds a workspace of at most six identities. An identity may be a member, may
-//! have up to three published roots in the store, and may be a toolchain package (`reservation@1`
-//! or `telemetry@1`, which bind only std). Members bind each other by path, published roots
-//! exactly, and toolchain packages by toolchain edge. Published roots bind earlier roots
-//! exactly or by floor, and the workspace may select a root. The oracle is packages.md section 5
-//! step 4, written here from the spec rather than from the resolver. The brute-force enumerator
-//! tries every assignment of at most one root per identity (a published root, the member, or
-//! none) and keeps those that the section's binding rules accept.
-//!
-//! Bug law: `Resolution::resolve` accepts exactly when the enumerator finds an assignment. There
-//! is never more than one, because builds never solve. An accepted resolution binds every
-//! identity the closure reaches to that assignment's root and binds nothing else. A refusal is
-//! of a class that the oracle finds violated. A diamond prints `hirsel update` exactly when some
-//! recorded root satisfies every edge. The lock an accepted resolution writes passes
-//! `--frozen` after the workspace is read again from disk.
-//!
-//! `HIRSEL_RESOLVER_SEEDS=N` runs N seeds starting at `HIRSEL_RESOLVER_FIRST` (default: just
-//! after the PR set) as a campaign. A failure prints its seed and model, the run checks every
-//! seed and then lists the failing ones; replay a seed with
-//! `HIRSEL_RESOLVER_SEEDS=1 HIRSEL_RESOLVER_FIRST=<seed>`.
-
 use crate::package_content::{Binding, Content, Id, Root, Source};
 use crate::package_lock::Lock;
 use crate::package_manifest::name::Version;
@@ -33,7 +10,6 @@ use std::path::{Path, PathBuf};
 const SMOKE: std::ops::Range<u64> = 0..500;
 const TOOLCHAIN: [&str; 2] = ["reservation", "telemetry"];
 
-/// SplitMix64: small, seeded and stable across platforms.
 struct Rng(u64);
 
 impl Rng {
@@ -54,7 +30,6 @@ impl Rng {
     }
 }
 
-/// A version of the identity's major: `MAJOR.minor.patch`, with `-rc.1` when `pre`.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 struct Ver {
     minor: u32,
@@ -78,7 +53,6 @@ impl Ver {
     }
 }
 
-/// Where an edge to an identity lands.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 enum Target {
     Member,
@@ -88,11 +62,8 @@ enum Target {
 #[derive(Clone, Copy, Debug)]
 enum Edge {
     Toolchain(usize),
-    /// A member's path binding to another member.
     Path(usize),
-    /// Exactly this release: a member's `Published` binding or a release's exact binding.
     Exact(usize),
-    /// A release's floor binding, tested against this release and bound at its version.
     Floor(usize),
 }
 
@@ -238,7 +209,6 @@ impl Model {
         }
     }
 
-    /// A toolchain package is bound only under its own name.
     fn alias(&self, k: usize) -> String {
         if self.packages[k].toolchain {
             self.packages[k].name.clone()
@@ -261,8 +231,6 @@ impl Model {
         }
     }
 
-    /// Section 5's accept rule, for an edge to identity `k` and the root `target`. A member's
-    /// root is never a release's: its source bytes differ.
     fn accepts(&self, k: usize, edge: Edge, target: Target) -> bool {
         match edge {
             Edge::Exact(r) => target == Target::Release(r),
@@ -278,8 +246,6 @@ impl Model {
         }
     }
 
-    /// Every node reached from the members when an edge to identity `k` recording release `r`
-    /// lands on `land(k, r)`. None when an edge lands nowhere.
     fn walk(&self, land: impl Fn(usize, usize) -> Option<Target>) -> Option<Closure> {
         let mut closure = Closure::default();
         let mut pending: Vec<&[Edge]> = self
@@ -309,7 +275,6 @@ impl Model {
         Some(closure)
     }
 
-    /// The root that section 5 fixes for identity `k`, if a member or selection fixes one.
     fn fixed(&self, k: usize) -> Option<Target> {
         if self.packages[k].member.is_some() {
             Some(Target::Member)
@@ -318,7 +283,6 @@ impl Model {
         }
     }
 
-    /// One root per version: distinct roots claiming identity `k` at one version.
     fn two_roots(&self, k: usize, edges: &[Edge], closure: &Closure) -> bool {
         let mut claims = Vec::new();
         if let Some(target) = self.fixed(k) {
@@ -362,8 +326,6 @@ impl Model {
             .any(|k| self.packages[*k].member.is_some())
     }
 
-    /// The brute-force enumerator: every assignment of at most one root per identity that
-    /// section 5 step 4 accepts.
     fn enumerate(&self) -> Vec<Vec<Option<Target>>> {
         let candidates: Vec<Vec<Option<Target>>> = (0..self.packages.len())
             .map(|k| {
@@ -426,10 +388,6 @@ impl Model {
         })
     }
 
-    /// Every selection map that `hirsel update` could leave: under its selected graph, each
-    /// identity whose edges record more than one root selects the candidate of highest version
-    /// that every edge accepts, no other identity is selected, and no two recorded roots of an
-    /// identity claim one version. Members are never selected.
     fn fixed_points(&self) -> Vec<BTreeMap<usize, usize>> {
         let choices: Vec<(usize, Vec<Option<usize>>)> = (0..self.packages.len())
             .filter(|k| self.packages[*k].member.is_none())
@@ -472,7 +430,6 @@ impl Model {
                 })
             })
             .unwrap();
-        // SemVer precedence within one major: a prerelease sorts below its release.
         let precedence = |r: usize| {
             let v = self.releases[r].version;
             (v.minor, v.patch, !v.pre)
@@ -517,8 +474,6 @@ impl Model {
         })
     }
 
-    /// The selected graph's rule violations, each identity's bound root when it has one, and
-    /// for a diamond whether some recorded root satisfies every edge.
     fn judge(&self) -> Judgement {
         let closure = self
             .walk(|k, r| Some(self.fixed(k).unwrap_or(Target::Release(r))))
@@ -573,7 +528,6 @@ struct Judgement {
     toolchain: BTreeSet<usize>,
 }
 
-/// The workspace on disk, with every release installed in the store.
 struct Built {
     roots: Vec<Root>,
     store: PathBuf,
@@ -687,7 +641,6 @@ fn build(model: &Model, dir: &Path) -> Built {
     built
 }
 
-/// The workspace manifest: its members and `model`'s selections.
 fn write_workspace(model: &Model, built: &Built) {
     let selections: Vec<String> = model
         .selections
@@ -733,7 +686,6 @@ fn resolve(built: &Built) -> Result<Resolution, String> {
     Resolution::resolve(workspace, store, true).map_err(|error| error.to_string())
 }
 
-/// One seed: the settle law on the generated workspace, then the select law.
 fn check(seed: u64) -> (Result<(), Class>, Option<Result<(), Class>>) {
     let model = generate(seed);
     let context = format!("seed {seed}: {model:#?}");
@@ -747,9 +699,6 @@ fn check_model(model: &Model, context: &str) -> (Result<(), Class>, Option<Resul
     (settled, select(model, &built, context))
 }
 
-/// `hirsel update`'s choice (packages.md section 12, update step 2) against every fixed point:
-/// `select` accepts exactly when one exists, an accepted selection is one, and resolving with it
-/// again agrees with the oracle. None when `select` refuses.
 fn select(model: &Model, built: &Built, context: &str) -> Option<Result<(), Class>> {
     let workspace = Workspace::discover(&built.member).unwrap().unwrap();
     let store = PackageSources::new(Some(built.store.clone())).unwrap();
@@ -807,7 +756,6 @@ with the selections {:?}",
     ))
 }
 
-/// The settle law: the outcome of resolving, accepted or refused with the resolver's class.
 fn settle(model: &Model, built: &Built, context: &str) -> Result<(), Class> {
     let valid = model.enumerate();
     assert!(valid.len() <= 1, "{context}\nbuilds never solve: {valid:?}");
@@ -896,8 +844,6 @@ fn resolution_agrees_with_the_brute_force_oracle() {
     let mut selected = BTreeMap::<Option<Option<Class>>, usize>::new();
     let mut failed = Vec::new();
     for seed in seeds {
-        // A failing seed has already printed its seed and model; the campaign goes on so the
-        // final report names every failing seed in the window.
         match std::panic::catch_unwind(|| check(seed)) {
             Ok((settled, chosen)) => {
                 *seen.entry(settled.err()).or_default() += 1;
@@ -987,8 +933,6 @@ fn select_settles_displaced_diamonds_and_conflicts() {
         ],
         selections: BTreeMap::new(),
     };
-    // Minimized seed 127015 (r0 and r2 collide at 0.1.0), non-collision oscillation (0.1.2 > 0.1.0),
-    // and an exact conflict hidden behind a displaced candidate.
     for (name, model) in [
         ("seed 127015 minimized", chain(0)),
         ("oscillating displacement", chain(2)),

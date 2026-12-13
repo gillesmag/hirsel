@@ -1,4 +1,3 @@
-//! Bind deploy input to an observed incarnation or absence before saving and submitting it.
 use super::{
     Approvals, CodeStore, Source, Upload, config,
     context::Target,
@@ -729,7 +728,6 @@ pub(super) fn save_intent(
     Ok(ask)
 }
 
-/// The Register, for an absent group, or Begin that request `d` sends.
 pub(super) fn intent(
     d: &[u8],
     subject: crate::operator::Precondition,

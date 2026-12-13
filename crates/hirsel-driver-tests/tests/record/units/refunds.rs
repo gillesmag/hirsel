@@ -6,15 +6,6 @@ use hirsel_driver_fixtures::recording::{
 };
 use std::path::Path;
 
-// Helper-end survivors and the counted releases whose `refund` takes replay
-// derives each refund from (docs/recording.md, "Charges released by a
-// run-wide count"). Included from recording_units_native.rs.
-
-/// A sealed `Secret` and a `share` of it: the root keeps one holder and hands
-/// the other to a helper in its entry. In `RL9_SECRET_HELPER_LAST` the root
-/// drops its holder before it lets the helper drop the last, so the helper's
-/// drop posts both refunds to the root; in `RL9_SECRET_ROOT_LAST` the helper
-/// drops first and the root's own drop is the last.
 const RL9_SECRET_HELPER_LAST: &str = r#"
 fn keeper(take input: (Secret, Client[Client[u64]])) -> u64 waits {
     let (take k, take hello) = take input
@@ -66,11 +57,6 @@ pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
 }
 "#;
 
-/// A helper seals a `Secret` and returns it: the middle unit keeps the seal's
-/// charge as the helper's survivor (kind 7), so it pays it from then on, and
-/// its own drop of the last holder is where its stream refunds it. A replay
-/// of the middle unit alone must release the survivor at that `refund` take,
-/// or the middle unit's limit still holds it at its `END`.
 const RL9_SECRET_RETURNED: &str = r#"
 fn maker(take n: u64) -> Secret {
     let mut b: Bytes = list.with_capacity(1)
@@ -93,14 +79,6 @@ pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
 }
 "#;
 
-/// A helper agrees with a fresh share while the middle unit holds an older
-/// one, so the helper's registry entry (48 bytes, TLS-8) outlives its `END`
-/// as a survivor (kind 4) the middle unit pays. The middle unit's drop of
-/// the older share retires the entry: its stream refunds it at that drop.
-/// A replay of the middle unit alone must release the survivor at that
-/// `refund` take, or the middle unit's limit still holds it at its `END`.
-/// The helper's share is a host one, whose agreement names it by its own
-/// unit's ordinal.
 const RL9_REGISTRY_RETIRED: &str = r#"
 fn agreer(take r: Random) -> u64 {
     let mut point: Bytes = list.with_capacity(32)
@@ -130,10 +108,6 @@ pub fn main(tasks: Tasks, r: Random, out: Stdout) -> Result[(), Exit] waits {
 }
 "#;
 
-/// A helper's `KeyShare` its middle owner keeps and drops before its own end:
-/// the key object's 64 bytes are a survivor the owner refunds locally at its
-/// drop, so a replay of the owner alone releases them there too, or the
-/// owner's `END` charge differs.
 const RL9_KEY_KEPT_MID: &str = r#"
 fn sharer(take r: Random) -> secret.KeyShare {
     let mut point: Bytes = list.with_capacity(32)
@@ -156,13 +130,6 @@ pub fn main(tasks: Tasks, r: Random, out: Stdout) -> Result[(), Exit] waits {
 }
 "#;
 
-/// The root's shares come back to it twice and it releases them, so their 64
-/// bytes return to its limit with no take: a host share crosses out in a
-/// helper's entry and back in its result twice, then is dropped, and a
-/// virtual share crosses through the root's own connection twice, then
-/// agrees. A replay of the root holds each arriving share's charge again, the
-/// second arrival taking it from the first, or its `END` charge is 128 bytes
-/// over.
 const RL9_KEY_HOME: &str = r#"
 fn bounce(take k: secret.KeyShare) -> secret.KeyShare waits {
     let (c, i): (Client[secret.KeyShare], Inbox[secret.KeyShare]) = result.unwrap(conn.new(1, bytes 0))
@@ -192,10 +159,6 @@ pub fn main(tasks: Tasks, r: Random, out: Stdout) -> Result[(), Exit] waits {
 }
 "#;
 
-/// The root makes a virtual share before its helper makes one and agrees
-/// with it: the helper's `MEDIA_AGREEMENT` arguments name its share within
-/// its own unit (no count is run-wide), so the helper replays alone and in
-/// the whole run with the same arguments it recorded.
 const RL9_VIRTUAL_AGREE: &str = r#"
 fn agreer(take n: u64) -> u64 {
     let r = provide.random(7)
@@ -220,10 +183,6 @@ pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
 }
 "#;
 
-/// A helper draws from a `provide.random`: its run grant stays charged on
-/// its owner through the owner's own end. The owner's end take carries the
-/// amount, so a replay of the owner alone holds it there too, or the
-/// owner's `END` charge differs.
 const RL9_RUN_GRANT: &str = r#"
 fn drawer(take n: u64) -> u64 {
     let r = provide.random(7)
@@ -245,11 +204,6 @@ pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
 }
 "#;
 
-/// `RL9_SECRET_ROOT_LAST`'s middle unit pays for the seal and drops its last
-/// holder itself: its stream holds the seal's `refund` take at that drop. A
-/// replay of that unit alone releases the seal there and nowhere else; the
-/// take with another amount names no charge the holder holds and ends the
-/// replay `Diverged(Take)` at that frame.
 fn secret_refund_tamper(path: &Path, program: &Path, at: &str, dir: &Path) {
     use hirsel_tape_format::{Arrival, Credit, Frame};
     let streams = unit_streams(path, at, &["root", "root.0", "root.0.0"]);
@@ -276,8 +230,6 @@ fn secret_refund_tamper(path: &Path, program: &Path, at: &str, dir: &Path) {
     .unwrap()
     .1
     .tape_id;
-    // Arrival tag 9, counted, the limit ordinal (one varint byte), then 40
-    // as u64 LE.
     let pattern = [9u8, 1, limit as u8, 40, 0, 0, 0, 0, 0, 0, 0];
     let wrong = u4_patched(&tape, &tape_id, 1, |payload| {
         let Some(i) = payload.windows(11).position(|w| w == pattern) else {
@@ -297,10 +249,6 @@ fn secret_refund_tamper(path: &Path, program: &Path, at: &str, dir: &Path) {
     );
 }
 
-/// Remove the root stream's counted 64-byte `refund` take for an adopted
-/// `KeyShare` (`RL9_KEY_SURVIVOR`), folding its event gap into the next
-/// gap-bearing frame: replay of `root` alone misses that refund, keeps the 64
-/// bytes charged through its end, and diverges `Diverged(Outcome)` at `END`.
 fn root_missing_refund_tamper(path: &Path, program: &Path, at: &str, dir: &Path) {
     use hirsel_tape_format::{Arrival, Credit, Encoder, Ending, Frame};
     let streams = unit_streams(path, at, &["root", "root.0"]);
@@ -379,8 +327,6 @@ fn root_missing_refund_tamper(path: &Path, program: &Path, at: &str, dir: &Path)
     std::fs::write(&corrupt, rebuilt).unwrap();
     let (code, out, err) = u4_replay(program, &corrupt, Some("root"));
     assert_eq!((code, out.as_str()), (Some(1), ""), "{at}: {err}");
-    // The recorded `END` holds the charge with the refund released; replay
-    // without it still holds the 64 bytes at its end.
     let Some(Frame::End {
         gap,
         ending: Ending::Finished { charge, .. },
@@ -399,23 +345,6 @@ fn root_missing_refund_tamper(path: &Path, program: &Path, at: &str, dir: &Path)
     );
 }
 
-/// Helper-end survivors and their release takes replay: at the owner's end
-/// take, each survivor's amount stays charged under its `SurvivorName` until
-/// the `LastRelease` / `SharedRelease` / `RETIRED` or tag-9 `Refund` take
-/// releases it. Before, every helper end with survivors was refused. The
-/// RL9 programs record and replay `Sealed`, whole, `--unit root` and
-/// `--unit root.0`, on Cranelift and LLVM: `RL9_UNITS` and `RL9_VARIANTS`
-/// (surviving connections released at the root's drop of their client),
-/// `RL9_KEY_SURVIVOR` (surviving `KeyShare`), the three `Secret` programs,
-/// whose seal the paying unit refunds at its own last drop or at the drain
-/// after a helper's, and `RL9_REGISTRY_RETIRED`, whose registry entry the
-/// paying unit refunds at the share drop that retires it, and
-/// `RL9_RUN_GRANT`, whose helper's run grant the owner's end take carries,
-/// and `RL9_KEY_HOME`, whose shares come back to the root that releases them.
-/// A helper's `END` carries its charge, so a unit replay
-/// that misses a refund ends `Diverged(Outcome)`. Corrupting the surviving connection's ordinal in
-/// `RL9_UNITS`'s `LastRelease` take ends replay `Diverged(Take)` at that
-/// frame in `root` with one line.
 #[test]
 #[ignore = "explicit native integration target"]
 fn u5_survivors_and_refunds_replay() {
@@ -518,8 +447,6 @@ fn u5_survivors_and_refunds_replay() {
                 .unwrap()
                 .1
                 .tape_id;
-                // LastRelease(stream=1, ordinal=2): body length 22, tag 6,
-                // stream 1 (4 bytes LE), ordinal 2.
                 let pattern = [22u8, 6, 1, 0, 0, 0, 2];
                 let wrong = u4_patched(&tape, &tape_id, 0, |payload| {
                     let Some(i) = payload.windows(7).position(|w| w == pattern) else {
@@ -543,9 +470,6 @@ fn u5_survivors_and_refunds_replay() {
     }
 }
 
-/// `RL9_KEY_KEPT_MID` replays, whole and as each unit alone: the middle
-/// unit's replay keeps the adopted key object's charge counted and releases
-/// it at the counted `refund` take of its drop.
 #[test]
 #[ignore = "explicit native integration target"]
 fn u5_kept_key_object_mid_replay() {
@@ -574,12 +498,6 @@ fn u5_kept_key_object_mid_replay() {
     }
 }
 
-/// A helper issues ledger entries on a TLS 1.3 schedule (Handshake and
-/// Application) and two SFrame sending schedules, then hands all three
-/// schedules to its middle owner. The owner releases each adopted ledger
-/// charge through `key_update`, `retire`, `sframe_sealer` (advancing a step)
-/// and `sframe_ratchet`: each site is a take point whose counted `refund`
-/// takes replay consumes there, or the owner's `END` charge diverges.
 const RL9_SCHEDULE_ADOPTED_TRANSITIONS: &str = r#"
 fn bytes16(seed: u8) -> Bytes {
     let mut out: Bytes = list.with_capacity(16)
@@ -664,12 +582,6 @@ fn u5_adopted_schedule_transitions_replay() {
             grants,
         );
         let program = dir.path().join(format!("{name}-{backend:?}"));
-        // The middle unit's own stream, in the order `mid` issues it: each
-        // transition is one `MEDIA_CAPTURE` whose site consumes the counted
-        // `refund` of the adopted 16-byte ledger entry it retires
-        // (DOMAIN_CHARGE), and each adopted schedule's drop after it consumes
-        // that schedule's 512-byte charge. `drop(next)` releases a sealer made
-        // here, so it takes no refund.
         let at = format!("{backend:?} {name}");
         let streams = unit_streams(&path, &at, &["root", "root.0", "root.0.0"]);
         let mid = &streams[1].1;
@@ -700,21 +612,20 @@ fn u5_adopted_schedule_transitions_replay() {
         assert_eq!(
             seen,
             [
-                "capture",    // key_update
-                "refund 16",  //
-                "capture",    // retire(Handshake)
-                "refund 16",  //
-                "refund 512", // drop(tls)
-                "capture",    // sframe_sealer(sf1, 1, ..)
-                "refund 16",  //
-                "refund 512", // drop(sf1)
-                "capture",    // sframe_ratchet(sf2, 1)
-                "refund 16",  //
-                "refund 512", // drop(sf2)
+                "capture",
+                "refund 16",
+                "capture",
+                "refund 16",
+                "refund 512",
+                "capture",
+                "refund 16",
+                "refund 512",
+                "capture",
+                "refund 16",
+                "refund 512",
             ],
             "{at}: {mid:#?}"
         );
-        // The first transition is `key_update`, whose arguments are literal.
         assert!(
             mid.iter().any(|f| matches!(
                 f,
@@ -734,10 +645,6 @@ fn u5_adopted_schedule_transitions_replay() {
     }
 }
 
-/// Each sender helper creates `KeyShare`s, sends them to a sibling unit, and
-/// ends immediately so the sibling's drops race against the owner's `take_over`
-/// during `end_take`. Every counted `refund` take must follow the helper-end
-/// take in the owner's stream so replay always finds the adopted charge.
 const RL9_TAKE_OVER_RACE: &str = r#"
 fn dropper(take hello: Client[Client[secret.KeyShare]]) -> u64 waits {
     let (c, inbox): (Client[secret.KeyShare], Inbox[secret.KeyShare]) =
@@ -809,11 +716,6 @@ fn u5_take_over_ordering_replay() {
             grants,
         );
         let program = dir.path().join(format!("{name}-{backend:?}"));
-        // The middle unit's stream: a counted 64-byte `refund` is the release
-        // of a `KeyShare` the dropper drops after its sender's end, so the
-        // middle unit takes each one only after a sender's helper-end take
-        // adopted that share. Every adopted share is dropped by the end, so
-        // the two counts meet there.
         let at = format!("{backend:?} {name}");
         let names: Vec<String> = ["root", "root.0"]
             .into_iter()

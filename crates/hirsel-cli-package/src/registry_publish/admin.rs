@@ -1,5 +1,3 @@
-//! Administration of a registry through its authenticated logs.
-
 use super::contract::{self, Outcome, Refusal, Result};
 use super::signer::ssh::fingerprint;
 use hirsel_cli_args::{RegistryAdminOption, Request};

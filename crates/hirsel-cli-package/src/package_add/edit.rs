@@ -144,8 +144,6 @@ impl Editor {
         }
         Ok(())
     }
-    /// Write the row, preserving its existing authority spelling when the ceiling is unchanged.
-    /// Return whether the edit replaced an existing row.
     fn binding(
         &mut self,
         shared: bool,
@@ -251,7 +249,6 @@ pub fn stage(
             })
         })
         .ok_or("expected a standalone installed package in its named directory")?;
-    // Each binding: to a sibling toolchain package (no pin) or to a pinned published one.
     let expected: std::collections::BTreeMap<_, _> = bindings
         .iter()
         .map(|&(name, major, pin)| {
@@ -276,7 +273,6 @@ pub fn stage(
                     return Err(format!("unexpected installed binding {alias} -> {bound}").into());
                 }
             }
-            // A pin's alias is the package's own choice, as in any manifest.
             Dependency::Published(bound, root, _, _)
                 if expected.get(&bound) == Some(&Some(root)) => {}
             Dependency::Member(bound, relative, mask) if relative == format!("../{alias}") => {
@@ -369,10 +365,6 @@ pub(crate) fn shared(
     }
     editor.finish(replaced)
 }
-/// Drop the current package's dependency row `alias`, keeping every other span.
-/// The edit that sets the ceiling of the binding a CAP-10 violation's row names
-/// (`PATH: dependencies.ALIAS`) to what the package reaches, or `None` when the row is not a
-/// written binding of a manifest at `PATH` under `cwd`.
 pub(crate) fn ceiling(
     cwd: &std::path::Path,
     violation: &hirsel_core_driver::reachability::authority::AuthorityViolation,
@@ -519,7 +511,6 @@ pub(super) fn check_source(
     Ok(())
 }
 
-/// The binding a manifest writes: a member path, a published root, or a toolchain name.
 pub(super) fn form<'a>(
     path: Option<&'a str>,
     root: Option<Root>,

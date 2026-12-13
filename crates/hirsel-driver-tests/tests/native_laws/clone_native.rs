@@ -5,7 +5,6 @@ fn clone_request(source: &str, dir: &Path) -> CheckRequest {
         dir,
     )
 }
-/// An app over the real core with `probes` added to it as core modules.
 fn core_request(main: &str, probes: &[(&str, &str)], dir: &Path) -> CheckRequest {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut request = source_request(main, dir);
@@ -144,9 +143,6 @@ fn clone_product_body_is_reached_llvm() {
     clone_product(Backend::Llvm);
 }
 
-/// Core module `held` declares `P`; `hook_a` and `hook_b` each hold an unrelated
-/// function, and `P`'s clone hook, which adds one to the copy, is appended to
-/// the module `hook` names. The app's `copies` clones a `P` holding 7.
 fn hook_request(hook: Option<&str>, dir: &Path) -> CheckRequest {
     let held = "pub type P { value: u64 }\npub fn make(v: u64) -> P { P(value: v) }\npub fn value(p: P) -> u64 { p.value }\n";
     let with = |name: &str, other: &str| {
@@ -163,13 +159,6 @@ fn hook_request(hook: Option<&str>, dir: &Path) -> CheckRequest {
         dir,
     )
 }
-/// A type's clone hook selection, absence included, keys every body that
-/// clones the type. Law: after the hook moves to another module, appears or
-/// goes, an incremental build rechecks the reader and its program runs like a
-/// fresh build's. Oracle: the source, exit 8 with the hook (the copy holds 8)
-/// and 7 without (a structural copy). Red before a type's header row read its
-/// hook: a moved or removed hook kept the reader's old call to the old hook
-/// path, which stopped the build, and an added one kept the structural copy.
 fn hook_selection(backend: Backend) {
     let entry = DefPath::from_full("app@1/main/main").unwrap();
     let reader = DefPath::from_full("app@1/main/copies").unwrap();

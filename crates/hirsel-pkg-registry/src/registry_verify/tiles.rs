@@ -95,7 +95,6 @@ struct Tiles<'a, F> {
 }
 
 impl<F: FnMut(&str) -> Result<Vec<u8>, Error>> Tiles<'_, F> {
-    /// Get an RFC 6962 subtree from the highest tile level within it.
     fn subtree(&mut self, start: u64, size: u64) -> Result<Hash, Error> {
         if !size.is_power_of_two() {
             let k = split(size);
@@ -126,7 +125,6 @@ impl<F: FnMut(&str) -> Result<Vec<u8>, Error>> Tiles<'_, F> {
         Ok(hash_root(hashes))
     }
 
-    /// Fold the inclusion path for the whole bundle, treating its root as a subtree.
     fn include(
         &mut self,
         start: u64,
@@ -149,8 +147,6 @@ impl<F: FnMut(&str) -> Result<Vec<u8>, Error>> Tiles<'_, F> {
         }
     }
 
-    /// Reconstruct both roots in RFC 6962 SUBPROOF order. Until the first right
-    /// descent, the old root itself supplies the common subtree.
     fn consistency(
         &mut self,
         start: u64,
@@ -237,7 +233,6 @@ pub(super) fn included_bundle(
     Ok(bytes)
 }
 
-/// One complete subtree for each set bit of the prefix size.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Frontier {
     size: u64,

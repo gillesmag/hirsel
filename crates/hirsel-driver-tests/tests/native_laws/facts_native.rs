@@ -1,5 +1,3 @@
-// FORM #98/#100: a callee body changes the caller's facts across a lend; the
-// caller's checked record is reused and the program facts are rederived.
 fn program_facts_source_changes(backend: Backend) {
     let dir = tempfile::tempdir().unwrap();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -32,8 +30,6 @@ fn program_facts_source_changes(backend: Backend) {
         );
         let key = checked.demand(&caller).unwrap().key.clone();
         if let Some(previous) = &caller_key {
-            // Program facts are derived at the native stage from the reached
-            // bodies' identities; the caller's check reads only signatures.
             assert_eq!(
                 &key, previous,
                 "a callee body edit must keep the caller's check key"
@@ -44,13 +40,9 @@ fn program_facts_source_changes(backend: Backend) {
         let built = checked.build(&entry, &options).unwrap();
         run_clean(&built.executable, status);
         if matches!(backend, Backend::Llvm) {
-            // The caller's rows (its body's and its declarations') in what the
-            // release emitter consumed for this program.
             let ir = checked.demand(&caller).unwrap().ir().unwrap();
             let f = ir.functions.iter().position(|f| f.body.is_some()).unwrap();
             let code = ir.code_identity(hirsel_core_ir::FuncId(f as u32));
-            // The fresh selection whose record decodes as the facts record:
-            // its key, then the consumed rows.
             let store = Store::cas(&options.cas).unwrap();
             let fresh: Vec<_> = facts_selections(&options.cas)
                 .difference(&before)
@@ -89,8 +81,6 @@ fn program_facts_source_changes(backend: Backend) {
         run_clean(&built.executable, status);
     }
     if let [read, push] = consumed.as_slice() {
-        // The two lend bodies give s different facts; the caller's body is
-        // unchanged, and its consumed rows must take the callee's change.
         assert_ne!(
             read, push,
             "a callee's fact change must reach its unchanged caller's consumed rows"

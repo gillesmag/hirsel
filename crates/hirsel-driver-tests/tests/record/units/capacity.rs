@@ -7,9 +7,6 @@ use hirsel_driver_fixtures::recording::{u4_patched, u4_take_to_99};
 use hirsel_pkg::grant::kind as grant_kind;
 use std::path::Path;
 
-/// Each outer helper joins its child before the next outer helper starts.
-/// During replay the edited TAKE ends each outer helper at a divergence,
-/// so it stays parked and still holds its unit directory slot.
 #[test]
 #[ignore = "explicit native integration target"]
 fn replay_admits_history_beyond_the_unit_sizing_hint() {
@@ -113,15 +110,6 @@ pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
     }
 }
 
-/// A full writer queue truncates the stream at its next block
-/// (docs/recording.md, Truncation). `HIRSEL_TAPE_QUEUE_MB=0` bounds the
-/// queue at 0 bytes, so by `writer::push` only the header block (seq 0,
-/// always queued, 0 frames) goes in: the root's next block, closed mid-run
-/// at `CLOSE_FRAMES` well before the program's last write, does not fit,
-/// so the stream is cut at 0 frames. The recorder queues one TRUNCATED
-/// marker at seq 1 (an empty payload: `BLOCK_HEAD + BLOCK_CHECK` bytes) and
-/// writes nothing more, not even END. The run is unchanged; the launcher
-/// says `truncated at 0`, and replay stops at the first missing frame, 1.
 #[test]
 #[ignore = "explicit native integration target"]
 fn full_queue_truncates_the_stream_at_its_next_block() {

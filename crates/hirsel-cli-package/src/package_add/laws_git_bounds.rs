@@ -1,14 +1,9 @@
-// Git source law L37 (packages.md section 12): the bounds of GIT-6 and GIT-9 against hostile
-// servers of the laws_git.rs fixture, included after it. Packs too large to hold are streamed.
-
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 const MIB: u64 = 1 << 20;
-/// The largest size one copy instruction names (three size bytes).
 const COPY_MAX: u32 = 0x00ff_ffff;
 
-/// A pack written as it is sent: every byte goes to the side band and into the checksum.
 struct PackStream<'a> {
     send: &'a mut dyn FnMut(&[u8]) -> bool,
     sum: sha1_checked::Sha1,
@@ -30,8 +25,6 @@ impl PackStream<'_> {
         self.put(&out)
     }
 
-    /// A blob of `size` zero bytes, its zlib stream written as stored blocks by hand (RFC 1950
-    /// and 1951): the Adler-32 of `n` zeros is `(n mod 65521) << 16 | 1`.
     fn zero_blob(&mut self, size: u64) -> bool {
         let mut head = Vec::new();
         entry_header(&mut head, Kind::Blob as u8, size);
@@ -66,7 +59,6 @@ impl PackStream<'_> {
         self.put(&out)
     }
 
-    /// An `OFS_DELTA` entry against the entry written at `base`.
     fn offset_delta(&mut self, base: u64, data: &[u8]) -> bool {
         let mut out = Vec::new();
         entry_header(&mut out, 6, data.len() as u64);
@@ -84,7 +76,6 @@ impl PackStream<'_> {
         self.put(&out)
     }
 
-    /// Sends what has been written so far.
     fn flush(&mut self) -> bool {
         (self.send)(&[])
     }
@@ -96,8 +87,6 @@ impl PackStream<'_> {
     }
 }
 
-/// A `fetch` answer streamed in HTTP chunks: shallow-info for C1, then whatever `body`
-/// writes on side band 1. `body` returns whether the response is to be ended.
 fn streamed(
     body: impl FnOnce(&mut PackStream) -> bool + Send + 'static,
 ) -> impl FnMut(&Request) -> Option<Reply> + Send + 'static {
@@ -127,8 +116,6 @@ fn streamed(
             if !chunk(&first) {
                 return;
             }
-            // Side-band packets gathered into HTTP chunks of about 1 MiB; an empty `data`
-            // sends what is gathered.
             let mut pending = Vec::new();
             let mut send = |data: &[u8]| {
                 for piece in data.chunks(65515) {
@@ -156,8 +143,6 @@ fn streamed(
     }
 }
 
-/// A delta of `copies` copy instructions of `COPY_MAX` bytes from offset 0 of a base of
-/// `base` bytes, declaring a result of `result` bytes.
 fn copies(base: u64, result: u64, copies: usize) -> Vec<u8> {
     let mut out = Vec::new();
     varint(&mut out, base);
@@ -168,16 +153,10 @@ fn copies(base: u64, result: u64, copies: usize) -> Vec<u8> {
     out
 }
 
-/// L37's binding: L31's, pinned to W.
 fn bounds_app(law: &PackageLaw) {
     law.app("app", &hand_binding(PACKAGE_W));
 }
 
-/// L37. bug: a client that reads a hostile pack to its end before applying a bound, a delta
-/// whose result is built before its size is checked, and nesting with no bound.
-/// oracle: the limits of GIT-6 and GIT-9 and the sizes of each hostile pack, derived by hand
-/// from gitformat-pack (16 MiB is 16777216 bytes; a copy names at most 16777215); the refusal
-/// texts are section 9's rows written by hand.
 #[test]
 fn l37_bounds_hold_before_memory() {
     let law = PackageLaw::new();
@@ -193,7 +172,6 @@ fn l37_bounds_hold_before_memory() {
         law.empty_store();
     };
 
-    // 4194305 objects declared, and the response held open: the refusal comes from the header.
     let release = Arc::new(AtomicBool::new(false));
     let held = release.clone();
     server.hook(streamed(move |pack| {
@@ -210,7 +188,6 @@ fn l37_bounds_hold_before_memory() {
     bad("over the limit of 4194304 objects");
     release.store(true, Ordering::SeqCst);
 
-    // A response past 512 MiB: 1024 blobs of 1 MiB, cut off by the client.
     server.hook(streamed(|pack| {
         pack.header(1024) && (0..1024).all(|_| pack.zero_blob(MIB))
     }));
@@ -222,8 +199,6 @@ fn l37_bounds_hold_before_memory() {
     );
     law.empty_store();
 
-    // A 16 MiB blob and nine deltas of 30 copies each, 503316450 bytes: 16777216 plus eight
-    // results is 4043308816, the ninth passes 4 GiB (4294967296).
     let base = vec![0u8; (16 * MIB) as usize];
     let mut entries = vec![Entry::Whole(Kind::Blob, base.clone())];
     for _ in 0..9 {
@@ -235,7 +210,6 @@ fn l37_bounds_hold_before_memory() {
     server.hook(fetch_answers(write_pack(&entries)));
     bad("over the limit of 4 GiB inflated");
 
-    // A chain of 4096 deltas over a one-byte blob: the last is the 4096th link.
     let mut entries = vec![Entry::Whole(Kind::Blob, b"x".to_vec())];
     for n in 0..4096 {
         let mut one = Vec::new();
@@ -247,8 +221,6 @@ fn l37_bounds_hold_before_memory() {
     server.hook(fetch_answers(write_pack(&entries)));
     bad("over the limit of 4095 delta links");
 
-    // A delta bomb: 4096 copies of 16777215 bytes from a 16 MiB blob, 16 KiB of instructions
-    // for a result of 68719472640 bytes.
     let bomb = copies(16 * MIB, 4096 * u64::from(COPY_MAX), 4096);
     assert_eq!(
         bomb.len(),
@@ -261,7 +233,6 @@ fn l37_bounds_hold_before_memory() {
     ])));
     bad("over the limit of 512 MiB object");
 
-    // A blob whose header says 5 bytes and whose data inflates to 6, at offset 12.
     let mut raw = Vec::new();
     entry_header(&mut raw, Kind::Blob as u8, 5);
     raw.extend(deflate(b"hello!"));
@@ -273,9 +244,6 @@ fn l37_bounds_hold_before_memory() {
     fetch_chain(&law, &server);
 }
 
-/// C1's objects, a blob of 500 MiB of zeros and seven deltas that copy it and insert one byte:
-/// 524288000 bytes on the wire and 4194304007 inflated, under 512 MiB and 4 GiB. The check
-/// passes in a child whose peak RSS stays under L21's 2 GiB.
 fn near_the_bounds(law: &PackageLaw, server: &GitServer) {
     let objects = r1_objects();
     let ids = objects.reachable(C1);
@@ -323,8 +291,6 @@ fn near_the_bounds(law: &PackageLaw, server: &GitServer) {
     fs::create_dir(law.path("packages")).unwrap();
 }
 
-/// 257 repositories, each commit's package binding the next by `git` and `rev`: the 257th
-/// fetch refuses before it is made.
 fn fetch_chain(law: &PackageLaw, server: &GitServer) {
     let mut next: Option<String> = None;
     for n in (0..257).rev() {

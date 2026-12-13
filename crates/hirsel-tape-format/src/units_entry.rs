@@ -1,4 +1,3 @@
-//! Helper stream `END`, `ENTRY`, and carrier codecs.
 use super::super::{Corrupt, Cursor, EndKind, PAYLOAD_CHUNK, put_payload, put_varint};
 use super::{
     CanonicalValue, HelperOutcome, Value, decode, outcome, read_canonical_value, read_value, tag,
@@ -7,15 +6,10 @@ use super::{
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HelperEnding {
     kind: EndKind,
-    /// The outcome, then the unused step grant and the unit's charge, each
-    /// as a varint.
     body: Vec<u8>,
 }
 
 impl HelperEnding {
-    /// The `END` of a helper whose outcome is `outcome`, whose step grant
-    /// has `residual` unused (MEM-30; 0 for an unbounded helper) and whose
-    /// limit holds `charge` bytes before its owner takes its survivors over.
     pub fn encode(
         outcome: &HelperOutcome<'_, CanonicalValue<'_>>,
         residual: u64,
@@ -41,13 +35,10 @@ impl HelperEnding {
         Ok(Self { kind, body })
     }
 
-    /// The helper's unused step grant.
     pub fn residual(&self) -> u64 {
         self.accounts().0
     }
 
-    /// The bytes the helper's limit held at its end, before its owner took
-    /// its survivors over.
     pub fn charge(&self) -> u64 {
         self.accounts().1
     }

@@ -40,8 +40,6 @@ fn warm_and_body_edits_reuse_signature_readers_on_disk() {
         .check(request(&b, dir.path()), &mut Meter::new(false))
         .unwrap();
     assert!(disk_warm.rechecked.is_empty());
-    // Back to `a`: its `callee` was checked under this key, so the store
-    // answers by key though the index holds `b`'s row, and the record is `a`'s.
     let disk_edit = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request(a, dir.path()), &mut Meter::new(false))
         .unwrap();

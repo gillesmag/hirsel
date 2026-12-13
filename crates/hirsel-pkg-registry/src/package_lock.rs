@@ -119,7 +119,6 @@ pub fn make_rows(resolution: &Resolution) -> Rows {
     rows
 }
 
-/// Lock the exact manifest written by `hirsel new`, without fetching dependencies.
 pub fn scaffold(directory: &Path) -> std::io::Result<()> {
     let workspace = Workspace::discover_standalone(directory)
         .map_err(|error| std::io::Error::other(error.to_string()))?;

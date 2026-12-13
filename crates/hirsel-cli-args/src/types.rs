@@ -87,14 +87,10 @@ pub struct Request<T> {
     pub options: Vec<T>,
     pub positional: Option<String>,
     pub arguments: Vec<String>,
-    /// Each option as the caller typed it, in order: its canonical spelling and
-    /// value. A request built in code has none.
     pub typed: Vec<(T, Vec<String>)>,
 }
 
 impl<T> Request<T> {
-    /// This request as a command line to run again: the refusal that a flag or an edit
-    /// repairs names its rerun from it instead of from prose.
     pub fn rerun(&self) -> CommandLine {
         let mut head = vec!["hirsel".to_owned()];
         head.extend(self.command.name.split(' ').map(str::to_owned));
@@ -106,8 +102,6 @@ impl<T> Request<T> {
     }
 }
 
-/// A parsed command line: `hirsel`, the command and its positionals, then each typed option's
-/// words (canonical spelling first). A request built in code has no typed options.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommandLine {
     head: Vec<String>,
@@ -115,8 +109,7 @@ pub struct CommandLine {
 }
 
 impl CommandLine {
-    /// The command line without the options `drop` names, then `add`. `--flag` names each
-    /// `--flag`; `--flag=PREFIX` names each whose value starts with `PREFIX`.
+    /// `--flag` drops every `--flag`; `--flag=PREFIX` drops values starting with `PREFIX`.
     pub fn argv(&self, drop: &[&str], add: &[String]) -> Vec<String> {
         let dropped = |words: &[String]| {
             drop.iter().any(|name| match name.split_once('=') {
@@ -288,13 +281,11 @@ pub(super) enum Kind<T> {
     Switch(T),
     Value(&'static str, fn(String) -> T),
     Help,
-    /// `--wait[=DURATION]`, and with a second constructor also `--wait=erased`.
     OptionalWait(fn(Option<std::time::Duration>) -> T, Option<fn() -> T>),
     OptionalMem(
         &'static str,
         fn(hirsel_core_ids::prof_settings::MemMode) -> T,
     ),
-    /// A flag the command refuses, with the refusal that names what replaces it.
     Refuse(&'static str),
 }
 

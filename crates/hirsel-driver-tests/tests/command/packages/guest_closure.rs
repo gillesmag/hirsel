@@ -387,9 +387,6 @@ pub fn main(c: Compiler) -> Result[(), Exit] waits {
         fs::read(law.path("chain.hpkg")).unwrap()
     );
     let source = "x".repeat(6500);
-    // The request frame (compiler.hirsel `guest_request`): the 32-byte signature,
-    // then the spelling, module and export, a source count, and one source's path
-    // and text, each text after an eight-byte length. The archive gets the rest.
     let limit = 8192
         - 32
         - (8 + "fn()->u64".len())

@@ -120,7 +120,6 @@ fn llvm_split_parts_share_one_weak_placeholder() {
     use std::path::PathBuf;
     use std::process::Command;
 
-    // The fixture starts with the x86_64 Linux exit syscall in a bare ELF image.
     match super::host_target() {
         Target::X86_64Linux => (),
         Target::Aarch64Linux
@@ -128,9 +127,6 @@ fn llvm_split_parts_share_one_weak_placeholder() {
         | Target::Aarch64Ios
         | Target::Aarch64IosSim => return,
     }
-    // A placeholder another object may define over (as a `$revision`
-    // carrier is), read by one part and addressed by two others. Exit code:
-    // the value read, plus 10 when both addresses are one address.
     let ir = r#"
         @hirsel_slot = weak constant i64 0, align 8
         define i64 @hirsel_read() noinline nounwind {
@@ -256,7 +252,6 @@ fn native_fiber_boundary_has_no_caller() {
     use object::{Object as _, ObjectSection as _, ObjectSymbol as _};
     use std::path::Path;
 
-    // This law reads ELF FDE extents and the fiber boundary's DWARF rules.
     match super::host_target().object_format() {
         hirsel_core_layout::ObjectFormat::Elf => (),
         hirsel_core_layout::ObjectFormat::MachO => return,

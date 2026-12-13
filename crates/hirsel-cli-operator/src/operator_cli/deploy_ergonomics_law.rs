@@ -1,7 +1,3 @@
-//! Regression laws for Slice 2 deploy ergonomics: per-member tenant/trusted,
-//! member-scoped `--set deploy.<field>.<member>`, `--plan-out`, `op decide --approve`,
-//! and `deploy --approve held|all|@FILE`.
-
 #[test]
 fn deploy_ergonomics_cli_grammar() {
     let accepts =
@@ -113,7 +109,6 @@ fn multi_root_stack_supports_member_tenant_trusted_and_scoped_settings() {
     let integrations = decl.group("cenote-integrations").unwrap();
     assert_eq!(integrations.registration.name, "cenote-integrations");
     assert_eq!(integrations.registration.tenant, "cenote");
-    // Explicit manifest `trusted: Some(false)` is preserved despite global `--set deploy.trusted=true`.
     assert!(!integrations.registration.trusted);
     assert_eq!(integrations.registration.listen, "127.0.0.1:8401");
     assert!(
@@ -123,7 +118,6 @@ fn multi_root_stack_supports_member_tenant_trusted_and_scoped_settings() {
             .ends_with(&["--worker".into()])
     );
 
-    // Member-scoped `deploy.trusted.<member>` overrides manifest `trusted`.
     let override_settings = vec!["deploy.trusted.cenote-integrations=true".into()];
     let decl_override = config::Declaration::read(&manifest_path, &override_settings).unwrap();
     assert!(
@@ -134,7 +128,6 @@ fn multi_root_stack_supports_member_tenant_trusted_and_scoped_settings() {
             .trusted
     );
 
-    // Unknown member in member-scoped setting and unknown global setting are both refused.
     assert!(
         config::Declaration::read(
             &manifest_path,
@@ -144,8 +137,6 @@ fn multi_root_stack_supports_member_tenant_trusted_and_scoped_settings() {
     );
     let bad = config::Declaration::read(&manifest_path, &["deploy.bogus=1".into()]).unwrap();
     assert!(bad.group("cenote-hub").is_err());
-    // A group's local Store is its group directory, where the launcher serves it from: no
-    // setting moves it, globally or per member (launch.md "Group directories").
     for moved in [
         "deploy.store=/srv/cenote/store",
         "deploy.store.cenote-hub=/srv/cenote/hub-store",
@@ -160,7 +151,6 @@ fn multi_root_stack_supports_member_tenant_trusted_and_scoped_settings() {
         );
     }
 
-    // Offline --plan --plan-out writes the lowered plan JSON file cleanly.
     let plan_out = root.join("out/plan.json");
     let Action::Invoke(Invocation::Deploy(req)) = parse(
         [
@@ -276,7 +266,6 @@ fn saved_plan_approve_and_auto_approve_populate_held_paths() {
         (plan, hash)
     };
 
-    // 1. SavedPlan + DecisionSource::Approve populates held entries instead of empty `entries: []`.
     let (prepared_plan, prepared_hash) =
         make_plan(DecisionStage::Prepared, &[b"orders/sync", b"orders/send"]);
     let op_id = format!(
@@ -327,7 +316,6 @@ fn saved_plan_approve_and_auto_approve_populate_held_paths() {
     assert!(written_hcfg.contains(r#"("orders/send", Release)"#));
     assert!(written_hcfg.contains(r#"("orders/sync", Release)"#));
 
-    // 2. load_approval_file accepts both saved @PLAN.json and host_v1.Decision files.
     let saved_plan_file = temp.path().join("plan.json");
     fs::write(&saved_plan_file, serde_json::to_vec_pretty(&reply).unwrap()).unwrap();
     for path in [&saved_plan_file, &approval_file] {
@@ -337,7 +325,6 @@ fn saved_plan_approve_and_auto_approve_populate_held_paths() {
         assert_eq!(loaded_ask, ask);
     }
 
-    // 3. auto_approve: --approve held releases Prepared holds, stops on Creation; --approve all approves Creation -> Prepared.
     let root = temp.path().canonicalize().unwrap();
     fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
     let state = root.join("state");
@@ -403,7 +390,6 @@ fn saved_plan_approve_and_auto_approve_populate_held_paths() {
     let prepared_hash_server = prepared_hash.clone();
     let op_server = operation.clone();
     let server = thread::spawn(move || {
-        // Case A: --approve held on Creation -> fetches Plan, stops without sending Decide.
         let (mut s, req) = accept_pinned(&listener);
         assert_eq!(req, Ask::Plan(op_server.clone()));
         write_ans(
@@ -417,7 +403,6 @@ fn saved_plan_approve_and_auto_approve_populate_held_paths() {
         write_ans(&mut client, Answer::Plan(class_plan, class_hash));
         drop(client);
 
-        // Case B: --approve all across Creation -> Prepared -> Installed.
         let (mut s, req) = accept_pinned(&listener);
         assert_eq!(req, Ask::Plan(op_server.clone()));
         write_ans(
@@ -449,7 +434,6 @@ fn saved_plan_approve_and_auto_approve_populate_held_paths() {
                 Phase::AwaitDecision(Box::new(prepared_plan_server.facts.clone())),
             ),
         );
-        // Exchange::run queries Ask::Plan after receiving Phase::AwaitDecision.
         let (mut s2, req2) = accept_pinned(&listener);
         assert_eq!(req2, Ask::Plan(op_server.clone()));
         write_ans(
@@ -459,7 +443,6 @@ fn saved_plan_approve_and_auto_approve_populate_held_paths() {
         drop(s2);
         drop(s);
 
-        // Next loop iteration fetches Plan for Prepared, then sends Decide with both held paths released.
         let (mut s, req) = accept_pinned(&listener);
         assert_eq!(req, Ask::Plan(op_server.clone()));
         write_ans(
@@ -513,7 +496,6 @@ fn saved_plan_approve_and_auto_approve_populate_held_paths() {
         path: ops_root.join("host-test.json"),
     };
 
-    // Case A: --approve held does NOT approve Creation stage.
     let mut env = Envelope::read("deploy");
     env.exit = 75;
     env.set_outcome("AwaitDecision", super::finite::Effect::None);
@@ -549,7 +531,6 @@ fn saved_plan_approve_and_auto_approve_populate_held_paths() {
     assert_eq!(env.exit, 75);
     assert_eq!(env.outcome.kind, "AwaitDecision");
 
-    // Case B: --approve all approves Creation then Prepared (with held paths) and finishes Installed.
     decision::auto_approve(
         &target,
         authority,

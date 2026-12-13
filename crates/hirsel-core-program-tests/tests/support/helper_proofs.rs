@@ -64,7 +64,6 @@ fn helper_proofs_matched() {
             share_slots(b, &unit.signatures);
         }
         let all: Vec<_> = (0..unit.functions.len() as u32).map(FuncId).collect();
-        // Separate units are open even if the fixture happens to be self contained.
         residue::report(&unit, &all, |row| count(&unit, row, &mut dev)).unwrap();
         let size = unit.functions.len();
         residue::specialize_unit(&mut unit, &imports);
@@ -147,7 +146,6 @@ fn helper_proofs_variants_and_replay() {
             }
         }
     }
-    // A boolean join and a runtime call both lose the carrier proof.
     assert_eq!(calls(&planned, names["mixed"]), [names["mixed_read"]; 2]);
     assert!(calls(&planned, names["paid_read"]).contains(&names["mixed_read"]));
     assert!(calls(&planned, names["mixed_reset"]).contains(&names["mixed_read"]));
@@ -229,8 +227,6 @@ fn helper_proofs_failures_and_charges() {
 
 #[test]
 fn helper_proofs_keep_checked_entry_on_exhaustion_and_recursion() {
-    // All seventeen calls have the same relational proof. Crossing the site
-    // limit must leave even the first sixteen alone.
     let values = ["distance(p, limit)"; 17].join(" ^ ");
     let source = format!(
         "fn distance(p: u64, limit: u64) -> u64 {{ limit - p }}
@@ -332,8 +328,6 @@ fn rectangular_proofs() {
     })
     .unwrap();
     wf::specialized_module(&planned).unwrap();
-    // Open/proven arithmetic, then open/proven bounds. Entry products
-    // and sums (including the first x+1) must still be able to fail.
     for (n, expected) in [
         ("grid", [2, 3, 0, 1]),
         ("tile", [3, 7, 0, 5]),

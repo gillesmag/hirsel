@@ -4,7 +4,6 @@ pub(crate) fn native_options(backend: Backend, dir: &Path) -> NativeOptions {
     crate::test_fixtures::native_options(hirsel_compiler_id::IDENTITY, backend, dir)
 }
 
-/// A delivered binary can be compared byte for byte across independent stores.
 pub(super) fn standalone_options(backend: Backend, dir: &Path) -> NativeOptions {
     crate::configured(native_options(backend, dir), |configured_options| {
         configured_options.standalone = true;

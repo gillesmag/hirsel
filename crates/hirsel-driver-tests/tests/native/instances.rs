@@ -5,7 +5,6 @@ use hirsel_core_resolve::PackageManifest;
 use hirsel_driver_fixtures::run_clean;
 use std::path::Path;
 
-// Stored generic instances use the same layout identities and ABI in both engines.
 fn anchored_instance_key(backend: Backend) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let dir = tempfile::tempdir().unwrap();
@@ -35,7 +34,6 @@ fn anchored_instance_key_llvm() {
     anchored_instance_key(Backend::Llvm);
 }
 
-// Stored generic instances use the same layout identities and ABI in both engines.
 fn grouped_region_calls(backend: Backend) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let dir = tempfile::tempdir().unwrap();
@@ -69,8 +67,6 @@ fn grouped_region_calls_llvm() {
     grouped_region_calls(Backend::Llvm);
 }
 
-// OWN-20 / OWN-11 (ruling 7): results anchored to a `mut` parameter, read beside
-// their frozen place and lent again by each `while let` iteration, in both engines.
 fn mut_anchored_results(backend: Backend) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let dir = tempfile::tempdir().unwrap();
@@ -100,7 +96,6 @@ fn mut_anchored_results_llvm() {
     mut_anchored_results(Backend::Llvm);
 }
 
-// Stored generic instances use the same layout identities and ABI in both engines.
 fn anchored_map_rows(backend: Backend) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let dir = tempfile::tempdir().unwrap();

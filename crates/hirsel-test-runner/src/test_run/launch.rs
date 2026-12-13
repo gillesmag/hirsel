@@ -1,8 +1,3 @@
-//! A test launch as data: what the driver that built a test hands the
-//! process that runs it (`docs/spec/cli.md`, "The resident compiler"). The
-//! runner starts the executable in a private working directory under its own
-//! environment, captures and limits it, reads its law and coverage files and
-//! returns the observations to the driver, which holds the execution lock.
 use super::laws::{LawCapture, Sites};
 use super::{CoverageCapture, InheritedSlots, LawReport, RunCoverage, TestOutcome};
 use hirsel_core_ids::{DefPath, launch::TestSweep};
@@ -88,23 +83,17 @@ pub struct LaunchSpec {
     pub(super) memory_budget: u64,
     pub(super) program: OsString,
     pub(super) args: Vec<OsString>,
-    /// Set (Some) or removed (None) over the runner's own environment.
     pub(super) env: Vec<(OsString, Option<OsString>)>,
     pub(super) slots: InheritedSlots,
     pub(super) image: Option<PathBuf>,
-    /// The law sites the run's summary is read against, when it is observed.
     pub(super) laws: Option<Sites>,
-    /// The site map of a coverage build (the inner None: the build has none).
     pub(super) coverage: Option<Option<Fragment>>,
-    /// A run reaching foreign code reports no law rows (FFI-8).
     pub(super) foreign: bool,
     pub(super) timeout: Option<Duration>,
 }
 
-/// A test run as its runner collected it.
 #[derive(Debug, Deserialize, Serialize)]
 pub struct Ran {
-    /// The raw wait status.
     status: i32,
     stdout: Vec<u8>,
     stderr: Vec<u8>,
@@ -149,8 +138,6 @@ pub(super) struct Observe {
 }
 
 impl LaunchSpec {
-    /// `command` as data: its program, arguments and environment changes. A
-    /// working directory or descriptor setup of its own is not carried.
     pub(super) fn new(
         command: &Command,
         slots: InheritedSlots,
@@ -193,8 +180,6 @@ impl LaunchSpec {
         self.env.push((name.into(), None));
     }
 
-    /// Run the launch here: in a fresh private working directory, under this
-    /// process's environment with the launch's changes, within its deadline.
     pub fn run(self) -> io::Result<Ran> {
         if let Some(mode) = self.test_sweep {
             sweep::run(&self, mode)
@@ -239,7 +224,6 @@ impl LaunchSpec {
         if let Some(collection) = &self.collection {
             collection.omit_from_guest(&mut command);
         }
-        // The run's own `places` harness, which ends with the run.
         let mut places = None;
         if let Some(path) = &self.image {
             let services = hirsel_launch::services(path)?;
@@ -468,7 +452,6 @@ fn attach_sealed_creds(
     }
 }
 
-/// The installation's `places` harness helper (launch.md "Launcher services").
 fn places_harness() -> io::Result<PathBuf> {
     let executable = hirsel_host_tools::compiler_executable()?;
     hirsel_core_driver::installation::Installed::discover(&executable)?
@@ -482,8 +465,6 @@ fn places_harness() -> io::Result<PathBuf> {
         })
 }
 
-/// PROG-4: each test run starts in a working directory of its own, empty
-/// when it starts; a relative directory grant resolves against it.
 fn private_directory(command: &mut Command) -> io::Result<tempfile::TempDir> {
     let directory = tempfile::Builder::new().prefix("hirsel-test-").tempdir()?;
     command.current_dir(directory.path());
@@ -578,7 +559,6 @@ fn capture_with(
             }
             let expired = timeout.is_some_and(|timeout| started.elapsed() >= timeout);
             if expired || output_error.load(Ordering::Relaxed) {
-                // Only the process this test runner spawned is terminated.
                 child.kill()?;
                 break (child.wait()?, expired);
             }
@@ -795,8 +775,6 @@ exit 101
         );
     }
 
-    /// `--no-cache-write` (cli.md): a run records no pass, takes no lock and
-    /// leaves no dispute, yet still reports what it contradicted.
     #[test]
     fn a_run_without_cache_writes_records_no_pass_and_no_dispute() {
         use super::super::TestCache;
@@ -830,8 +808,6 @@ exit 101
         );
     }
 
-    /// A run that asked for law rows and wrote an observation the runner
-    /// cannot read does not pass.
     #[test]
     fn a_laws_run_whose_observation_cannot_be_parsed_fails() {
         let mut command = Command::new("sh");
@@ -855,10 +831,6 @@ exit 101
         assert!(cause.contains("hirsel-laws-observation 99"), "{cause}");
     }
 
-    /// The `places` stream uses `F_DUPFD_CLOEXEC` with a floor above every `dup2`
-    /// target slot (inherited dirs, sealed credentials, and `HIRSEL_OUTCOME_FD`).
-    /// When the parent already holds low descriptors open, attaching `outcome_fd`
-    /// or `sealed_creds` after `harness.connect` would clobber `HIRSEL_PLACES`.
     #[test]
     fn places_harness_and_outcome_fd_do_not_collide() {
         use std::os::unix::fs::PermissionsExt as _;
@@ -953,9 +925,6 @@ exit 101
             path: cred_path,
         }];
 
-        // Occupy `slots.above()` (and low descriptors up to it) so `F_DUPFD_CLOEXEC`
-        // at `slots.above()` lands on `slots.above() + 1` or `+ 2`, where `sealed_creds`
-        // or `outcome_fd` would clobber it if attached afterwards.
         let mut guards = Vec::new();
         let floor = slots.above();
         loop {
@@ -966,7 +935,6 @@ exit 101
                 break;
             }
         }
-        // Keep `floor` occupied while ensuring `floor + 1` and `floor + 2` are free.
         guards.retain(|f| std::os::fd::AsRawFd::as_raw_fd(f) <= floor);
 
         let mut command = Command::new(&exe);

@@ -1,8 +1,3 @@
-//! `git+https://HOST/PATH[?dir=DIR][#REF]` and `github:OWNER/REPO[/DIR][@REF]`: a commit of a
-//! repository, its reference resolved by one listing (GIT-10) and checked against the binding
-//! it would replace (GIT-11). `git+file:///PATH[?dir=DIR]#COMMIT` and `PATH@COMMIT` name a
-//! commit of a repository on this machine by its full id.
-
 use super::Failure;
 use hirsel_pkg::package_content::Root;
 use hirsel_pkg::package_manifest::{GitSource, git_dir_rule, git_rev_rule, git_url_rule};
@@ -10,11 +5,9 @@ use hirsel_pkg_registry::package_git::{Budget, Listed, Remote, list_refs};
 
 const FORMS: &str = "git+https://HOST/PATH[?dir=DIR][#REF], git+file:///PATH[?dir=DIR]#COMMIT, PATH@COMMIT or github:OWNER/REPO[/DIR][@REF]";
 
-/// A git source as typed: the repository, the package's directory and the reference.
 pub(crate) struct Request {
     pub(crate) url: String,
     pub(crate) dir: Option<String>,
-    /// `REF` as typed, `None` for the default branch.
     pub(crate) reference: Option<String>,
 }
 
@@ -35,7 +28,6 @@ fn reference_part(text: &str, reference: Option<&str>) -> Result<Option<String>,
 }
 
 impl Request {
-    /// `git+https://HOST/PATH[?dir=DIR][#REF]` or `git+file:///PATH[?dir=DIR]#COMMIT`.
     pub(super) fn parse_git(text: &str) -> Result<Self, Failure> {
         let rest = text.strip_prefix("git+").expect("the caller matched git+");
         let local = rest.starts_with("file://");
@@ -61,7 +53,6 @@ impl Request {
             if !url["file://".len()..].starts_with('/') {
                 return Err(refuse(text, "the PATH is not absolute"));
             }
-            // The commit may follow the path as `@COMMIT`, as in the plain `PATH@COMMIT` form.
             let (url, reference) = match (reference, url.rsplit_once('@')) {
                 (None, Some((url, commit))) => (url, Some(commit)),
                 (reference, _) => (url, reference),
@@ -76,8 +67,6 @@ impl Request {
         })
     }
 
-    /// `PATH@COMMIT`, PATH starting `/`, `./` or `../`: the commit of the repository PATH is in,
-    /// the package at PATH.
     pub(super) fn parse_path(text: &str) -> Result<Self, Failure> {
         let (path, commit) = text
             .rsplit_once('@')
@@ -111,8 +100,6 @@ impl Request {
         }
     }
 
-    /// The source with a local PATH resolved from `cwd` to the top of its repository, the
-    /// path below that top joined before any `dir=`. A remote source is returned unchanged.
     pub(super) fn located(&self, cwd: &std::path::Path) -> Result<Self, Failure> {
         let Some(path) = self.url.strip_prefix("file://") else {
             return Ok(Self {
@@ -141,7 +128,6 @@ impl Request {
         })
     }
 
-    /// `github:OWNER/REPO[/DIR][@REF]`, exactly `git+https://github.com/OWNER/REPO?dir=DIR#REF`.
     pub(super) fn parse_github(text: &str) -> Result<Self, Failure> {
         let rest = text
             .strip_prefix("github:")
@@ -188,8 +174,6 @@ impl Request {
         })
     }
 
-    /// The commit the reference names now, with the full ref name and the remote the listing
-    /// opened (GIT-10). A commit id is taken as written and nothing is listed.
     pub(super) fn resolve(
         &self,
         store: &hirsel_pkg_registry::package_sources::PackageSources,
@@ -259,9 +243,6 @@ impl Request {
     }
 }
 
-/// GIT-11: `fetched` against a binding of the same source, the pair (`git`, `dir`). A bound
-/// reference that now names another commit refuses in `add`; another reference or a
-/// commit id is a named update.
 pub(super) fn check_moved(
     alias: &str,
     bound: &GitSource,

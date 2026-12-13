@@ -1,7 +1,3 @@
-//! P6 S2 laws: per-unit `FFI-8` static opacity cut at `task.spawn_unit`,
-//! runtime `Side::Opaque` with crossing metadata and `OPAQUE` header blocks,
-//! partial run verdicts (`replay: sealed: n of m units; opaque: k` + JSON),
-//! conservative dynamic-callable opacity, and preserved `hirsel test` pass-reuse refusal.
 use crate::command::request;
 use crate::runtime::env_record_runtime;
 use hirsel_core_ids::ContentHash;
@@ -29,8 +25,6 @@ fn repo_root() -> PathBuf {
         .unwrap()
 }
 
-/// Compile a tiny pinned C archive exporting `hfl_touch(const uint8_t *path, uint64_t len) -> u64`
-/// that appends `'X'` to the NUL-terminated file path and returns `42 + len`.
 fn build_touch_archive(dir: &Path) -> String {
     let cc = llvm_prefix().join("bin/clang");
     let ar = llvm_prefix().join("bin/llvm-ar");
@@ -218,7 +212,6 @@ pub fn main(tasks: Tasks, f: Foreign[NativeI], out: Stdout) -> Result[(), Exit] 
     let tape = dir.path().join("run.tape");
     let exe = dir.path().join("app-rec");
 
-    // 1. Live recording build + run via `hirsel build --set build.recording=true` and `hirsel run --record`.
     let (code, stdout, stderr) = cli_run(
         &pkg,
         &store,
@@ -263,7 +256,6 @@ pub fn main(tasks: Tasks, f: Foreign[NativeI], out: Stdout) -> Result[(), Exit] 
         "native C helper must run exactly once during live recording"
     );
 
-    // 2. Inspect tape structure directly via Index::open + `hirsel tape inspect`.
     let file = std::fs::File::open(&tape).unwrap();
     let read_at = |at: u64, buf: &mut [u8]| file.read_at(buf, at);
     let (index, _) = Index::open(read_at).unwrap();
@@ -334,8 +326,6 @@ pub fn main(tasks: Tasks, f: Foreign[NativeI], out: Stdout) -> Result[(), Exit] 
         "inspect output missing OPAQUE line:\n{inspect_text}"
     );
 
-    // 2b. `hirsel tape verify` (human + `--json`) passes on real recorded multi-unit + opaque tape,
-    //     and fails with exact `BlobDigestMismatch` witness on a blob-tampered copy.
     let (v_code, v_out, v_err) = request(
         &["tape".into(), "verify".into(), tape.display().to_string()],
         &pkg,
@@ -373,7 +363,6 @@ pub fn main(tasks: Tasks, f: Foreign[NativeI], out: Stdout) -> Result[(), Exit] 
     assert_eq!(vj_env["result"]["pruned"], 0, "{vj_env}");
     assert_eq!(vj_env["result"]["blobs"], 1, "{vj_env}");
 
-    // Tamper 1 byte inside the opaque worker's blob body (re-sealing block xxh3).
     let (&blob_digest, blob_meta) = index.blobs().iter().next().unwrap();
     let (_, hdr) = Index::open(read_at).unwrap();
     let slice = blob_meta.chunks[0];
@@ -437,7 +426,6 @@ pub fn main(tasks: Tasks, f: Foreign[NativeI], out: Stdout) -> Result[(), Exit] 
         "{tvj_env}"
     );
 
-    // 3. Full replay via `hirsel tape replay --json`: partial verdict, zero native calls!
     let (code, stdout, stderr) = cli_run(
         &pkg,
         &store,
@@ -476,7 +464,6 @@ pub fn main(tasks: Tasks, f: Foreign[NativeI], out: Stdout) -> Result[(), Exit] 
         "replay must execute ZERO native C calls"
     );
 
-    // 4. Standalone `--unit` on opaque stream refuses; recorded units seal with exit 0.
     let opaque_unit = Command::new(&exe)
         .args([
             "--hirsel-replay-recording",
@@ -531,7 +518,6 @@ fn p6_s2_conservative_dynamic_callable_opacity() {
     let runtime = env_record_runtime();
     let store = dir.path().join("store");
 
-    // Case A: unrelated closure in root stays recordable; helper invoking escaping native fn is OPAQUE.
     let pkg_a = dir.path().join("app_a");
     std::fs::create_dir(&pkg_a).unwrap();
     let pin_a = build_touch_archive(&pkg_a);
@@ -629,7 +615,6 @@ pub fn main(tasks: Tasks, f: Foreign[NativeI], out: Stdout) -> Result[(), Exit] 
     );
     assert_eq!(std::fs::read(&marker_a).unwrap(), b"X");
 
-    // Case B: root invokes indirect callable whose signature matches escaping native wrapper -> FFI-8 refusal.
     let pkg_b = dir.path().join("app_b");
     std::fs::create_dir(&pkg_b).unwrap();
     let pin_b = build_touch_archive(&pkg_b);
@@ -757,7 +742,6 @@ fn opaque_helper_test(tasks: Tasks, f: Foreign[NativeI]) -> Result[(), ()] waits
         .canonicalize()
         .unwrap();
 
-    // Two consecutive `hirsel test` runs WITHOUT `--rerun` must BOTH execute live (zero reuse!).
     for expected_len in [1usize, 2usize] {
         let (code, stdout, stderr) = cli_run(
             &pkg,
@@ -786,7 +770,6 @@ fn opaque_helper_test(tasks: Tasks, f: Foreign[NativeI]) -> Result[(), ()] waits
         );
     }
 
-    // `hirsel test --replay` records live (length -> 3) and replays with zero native calls (still 3).
     let record_rt = env_record_runtime();
     let (code, stdout, stderr) = cli_run(
         &pkg,

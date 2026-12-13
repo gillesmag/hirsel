@@ -1,5 +1,3 @@
-//! The deploy CLI's audit of each `Pinned` class template against the attested code store,
-//! before anything reaches a host.
 use super::Upload;
 use crate::operator::{ClassRoom, Code, Registration};
 use hirsel_cli_output::Failure;
@@ -11,10 +9,6 @@ pub(super) enum TemplateAudit {
 }
 
 impl TemplateAudit {
-    /// Reopen every pinned recipe under the current host limits. Only deploy
-    /// proposes a registration, so it also preflights the pooled imports.
-    /// A decision sends the held plan digest and verdict. The host checks
-    /// PACK-7 on the actual module it assembles in either case.
     pub(super) fn check(
         self,
         registration: &Registration,

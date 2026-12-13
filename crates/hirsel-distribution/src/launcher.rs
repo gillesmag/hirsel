@@ -1,4 +1,3 @@
-//! Process entry point for the standalone toolchain manager.
 mod bindings;
 mod catalog;
 pub use catalog::{Mirror, embedded_release_trust};
@@ -115,9 +114,6 @@ fn lock(home: &Path, create: bool) -> Result<Option<crate::Locked>> {
     Ok(Some(locked))
 }
 
-/// Explicit release authority for an invocation. Only the qualification
-/// executable takes this from its harness. The production binary binds its
-/// root, initial grants and origin below.
 pub struct Authority<'a> {
     pub root: &'a [u8; 32],
     pub grants: &'a [u8],
@@ -155,7 +151,6 @@ pub(crate) fn prune_managed(locked: &crate::Locked) -> Result<bool> {
     Ok(false)
 }
 
-/// How far a bootstrap may go.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Extent {
     Check,
@@ -166,10 +161,8 @@ pub enum Extent {
 pub struct Bootstrap<'a> {
     pub prefix: &'a Path,
     pub channel: &'a crate::Channel,
-    /// PATH policy of a fresh prefix. An existing prefix keeps its ledger.
     pub path: crate::PathPolicy,
     pub mode: Extent,
-    /// Refuse a fresh prefix that another Hirsel on PATH would shadow.
     pub check_path: bool,
 }
 
@@ -182,9 +175,6 @@ pub struct Bootstrapped {
     pub notes: Vec<String>,
 }
 
-/// Put the signed launcher at `bin/hirsel` and make the selected release its
-/// default. A prefix of the `current`-link layout is refused unchanged.
-/// `Status::Available` after `Extent::Apply` means the prefix changed.
 pub fn bootstrap(request: &Bootstrap<'_>, authority: &Authority<'_>) -> Result<Bootstrapped> {
     let (prefix, _) = crate::transaction::physical(request.prefix)?;
     let home = prefix.as_path();
@@ -253,11 +243,6 @@ pub fn bootstrap(request: &Bootstrap<'_>, authority: &Authority<'_>) -> Result<B
     })
 }
 
-/// Use the managed compiler for the one tagged release with this numeric core,
-/// located in the signed release catalog alone: the stable tag, the `-pre`
-/// tag, or the release `latest` names. Signing refuses a second tagged release
-/// with one core, so the first found is the only one. Keep the generation
-/// leased until the caller has finished using it.
 pub fn with_tagged_compiler<T>(
     core: (u32, u32, u32),
     use_compiler: impl FnOnce(&Tag, &Path, Digest) -> Result<T>,
@@ -275,7 +260,6 @@ pub fn with_tagged_compiler<T>(
     with_tagged_compiler_at(&authority, &executable, core, use_compiler)
 }
 
-/// Explicit release authority for the qualification harness.
 pub fn with_tagged_compiler_at<T>(
     authority: &Authority<'_>,
     executable: &Path,
@@ -354,8 +338,6 @@ fn download_mirror() -> Result<Option<ReleaseSource>> {
         .transpose()
 }
 
-/// Emit a structured v2 `Envelope` (or `StreamRecord::end` for streaming commands) on startup
-/// failure when the invocation requests `--json`. Returns `Some(exit)` if emitted.
 pub fn startup_json_failure<T: AsRef<std::ffi::OsStr>>(
     args: &[T],
     failure: &Failure,
@@ -486,9 +468,6 @@ pub fn run_at(
     }
 }
 
-/// `launcher run IMAGE [-- arguments...]` needs no toolchain and no manager
-/// home: the launcher supplies the image's host services itself. `None` when
-/// the image designates a compiler worker, which only a selected toolchain is.
 fn run_image(invocation: &Invocation) -> Result<Option<i32>> {
     let request = match parse(&invocation.arguments)? {
         hirsel_cli_args::Action::Help(command) => {
@@ -545,7 +524,6 @@ fn dispatch(
     } else {
         None
     };
-    // Preserve physical override paths as OS strings.
     if sub == Some("override")
         && matches!(args.get(2).and_then(|w| w.to_str()), Some("set" | "unset"))
         && !args.iter().any(|arg| *arg == "--help" || *arg == "-h")

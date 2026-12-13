@@ -1,26 +1,15 @@
-//! The report of a profile (`docs/coverage.md`, "Report"): the fields it
-//! derives from the profile, the text, the diff against a base and the
-//! targets that narrow the uncovered list.
 use super::{Profile, Shape, Site};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-/// Rows each section of the text report lists.
 const TEXT_ROWS: usize = 20;
 
-/// The report of a profile.
 pub struct Report {
-    /// The profile document with the fields derived from it: what
-    /// `--coverage-out` and `hirsel coverage -o` write, the `--json`
-    /// document's top-level `coverage`, and what `hirsel coverage --json`
-    /// prints.
     pub document: Value,
     pub text: String,
 }
 
-/// `--coverage-targets` ranges: one `{"file", "begin_line", "end_line"}`
-/// object on each line, inclusive and 1-based; other fields are ignored.
 #[derive(Clone, Debug, Default)]
 pub struct Targets(Vec<(String, u64, u64)>);
 
@@ -44,8 +33,6 @@ impl Targets {
         Ok(Self(targets))
     }
 
-    /// Whether `file`'s lines `first..=last` overlap a target. A target that
-    /// names no directory matches by the file's final path component.
     fn hits(&self, file: &str, first: u64, last: u64) -> bool {
         self.0.iter().any(|(target, begin, end)| {
             let name = if target.contains('/') {
@@ -66,7 +53,6 @@ impl Targets {
     }
 }
 
-/// The diff of two profiles by site key ("Diff").
 pub struct Diff {
     pub base: String,
     pub selection_changed: bool,
@@ -78,8 +64,6 @@ pub struct Diff {
 }
 
 impl Diff {
-    /// `new` against `base`. A function whose `src` differs between them is
-    /// changed, and its sites are left out of every other field.
     pub fn of(base: &Profile, new: &Profile) -> Self {
         let changed_functions: Vec<String> = new
             .functions
@@ -119,8 +103,6 @@ impl Diff {
         })
     }
 
-    /// `since base  +G sites, -L   N functions changed`, and `selection
-    /// differs` when the selections differ.
     pub fn line(&self) -> String {
         let mut line = format!(
             "since base  +{} sites, -{}   {} functions changed",
@@ -135,9 +117,6 @@ impl Diff {
     }
 }
 
-/// One test against the rest of its profile ("Reached only by other
-/// tests"): the sites every other test together reached and it did not, and
-/// those it alone reached.
 pub struct Others {
     pub test: String,
     pub others_only: Vec<String>,
@@ -145,8 +124,6 @@ pub struct Others {
 }
 
 impl Others {
-    /// `test` against every other test of `profile`, over every build; none
-    /// when the profile holds no run of `test`.
     pub fn of(profile: &Profile, test: &str) -> Option<Self> {
         let tests = profile.reached_by_test();
         let own = tests.get(test)?;
@@ -169,7 +146,6 @@ impl Others {
         json!({"test": self.test, "others_only": self.others_only, "test_only": self.test_only})
     }
 
-    /// `others against TEST  +O sites, -T`.
     pub fn line(&self) -> String {
         format!(
             "others against {}  +{} sites, -{}",
@@ -181,17 +157,12 @@ impl Others {
 }
 
 impl Profile {
-    /// The report: the document with its derived fields, and its text.
-    /// `targets` narrows and marks the uncovered list; `base` adds a diff.
     pub fn report(&self, targets: Option<&Targets>, base: Option<&Profile>) -> Report {
         let entered = |function: &str| {
             self.sites
                 .get(&format!("{function}#e"))
                 .map_or(0, Site::reached)
         };
-        // Functions count whether or not a selected test referenced them
-        // ("The denominator"): an unreferenced function is a function total
-        // and not reached.
         let count = |entry: bool, file: Option<&str>, filter: &dyn Fn(&Site) -> bool| {
             let (mut reached, mut total) = (0u64, 0u64);
             for site in self.sites.values().filter(|s| {
@@ -211,8 +182,6 @@ impl Profile {
             }
             json!({"reached": reached, "total": total})
         };
-        // By function: its arms reached and in all, and whether a target
-        // covers one of its sites.
         let mut arms = BTreeMap::<&str, (u64, u64)>::new();
         let mut targeted = BTreeSet::<&str>::new();
         for site in self.sites.values() {
@@ -242,7 +211,6 @@ impl Profile {
             .collect();
         let mut document = self.json();
         if let Some(runs) = &self.run_rows {
-            // Reached by: each site's runs, by test and build, as seeds.
             let builds: Vec<&super::Build> = self.builds().into_iter().collect();
             let mut by = BTreeMap::<&str, BTreeMap<(&str, usize), BTreeSet<Option<u64>>>>::new();
             for ((test, seed, build), row) in runs {
@@ -279,7 +247,6 @@ impl Profile {
             } else if entered_runs == 0 {
                 continue;
             } else {
-                // The arms of one decision are the keys up to their last `:`.
                 let decision = &key[..=key.rfind(':').unwrap()];
                 let taken = self
                     .sites

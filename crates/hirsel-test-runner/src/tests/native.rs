@@ -66,8 +66,6 @@ fn prog4_request(source: &str, dir: &Path) -> CheckRequest {
 fn prog4_runs(backend: Backend) {
     let dir = tempfile::tempdir().unwrap();
     let request = prog4_request(PROG4_SOURCE, dir.path());
-    // Fresh and disk-reused products must discover the same tests, without
-    // retaining a live Program or checking their source a second time.
     Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request.clone(), &mut Meter::new(false))
         .unwrap();
@@ -102,12 +100,8 @@ fn prog4_runs(backend: Backend) {
     );
     let mut options = native_options(backend, dir.path());
     let test = |name: &str| DefPath::from_full(&format!("app@1/main/{name}")).unwrap();
-    // Gavel CS-3: once the first run has linked the store's slab host, a pure
-    // Cranelift test links no executable, so no later run starts a link editor.
     let mut linking = None;
     for (name, limit, grants, code, stdout, stderr) in [
-        // PROG-3: a test run is a run, so `Error(e)`, `E` not `Exit`, writes
-        // `error: ` and `e` as Hirsel source.
         ("error", 4096, 0, 1, "", "error: ()\n"),
         ("exit_zero", 4096, 0, 1, "", ""),
         ("exit_seven", 4096, 0, 7, "", ""),
@@ -115,7 +109,6 @@ fn prog4_runs(backend: Backend) {
         ("stopped", 4096, 0, 101, "", "Stack at app@1/main.hirsel:"),
         ("own_error", 4096, 0, 101, "", "Division"),
         ("own_success", 288, 0, 0, "", ""),
-        // No room beyond main's 288: reserving 8 one-byte elements asks for 8.
         (
             "allocation",
             288,
@@ -132,7 +125,7 @@ fn prog4_runs(backend: Backend) {
             101,
             "",
             "Capacity(requested: 8, available: 0) at app@1/main.hirsel:",
-        ), // and the root limit's hint
+        ),
         (
             "good",
             287,
@@ -150,7 +143,6 @@ fn prog4_runs(backend: Backend) {
             "not started: grant `Stdout` for parameter `out` is not in the run's configuration; pass --grant Stdout\n",
         ),
         ("granted", 4096, 1 << 4, 0, "test ran\n", ""),
-        // A stop and every other failed outcome leave this last run unaffected.
         ("good", 288, 0, 0, "", ""),
     ] {
         options.output = dir.path().join(format!("{name}-{limit}-{grants}"));
@@ -265,11 +257,6 @@ fn prog4_pass_cache(backend: Backend) {
         }
     }
 
-    // G4: a test's linked image is a derived product with one consumer, so no
-    // run above kept one. By the ELF header (e_type 2 EXEC, 3 DYN; objects
-    // and prelinked units are 1 REL): no file under the content store is a
-    // linked test executable, and no link slot exists. The only linked ELF
-    // allowed here is the shared slab host, which has no test code.
     let mut pending = vec![base.cas.clone()];
     while let Some(directory) = pending.pop() {
         assert_ne!(directory.file_name().unwrap(), "links", "{directory:?}");
@@ -317,7 +304,6 @@ fn prog4_pass_cache(backend: Backend) {
     let (_, source) = run(&product, "good", &undelivered, false);
     assert_eq!(source, Source::Cached);
     assert!(!undelivered.output.exists());
-    // Coverage "Off is off": a plain pass is not served as a coverage pass.
     let covered = {
         let mut configured = limited.clone();
         configured.coverage = Some([package("app")].into());
@@ -327,14 +313,9 @@ fn prog4_pass_cache(backend: Backend) {
     assert_eq!(source, Source::Executed, "{outcome:?}");
     assert!(outcome.passed(), "{outcome:?}");
     if backend == Backend::Cranelift {
-        // A pass carries its profile: the cached pass reports the
-        // sites the executed one reached. By hand, from `good`'s source: both
-        // entries, and the `if`'s `yes` arm only (`private_answer()` is 7).
         let (cached, source) = run(&product, "good", &covered, false);
         assert_eq!(source, Source::Cached, "{cached:?}");
         assert_eq!(cached.coverage, outcome.coverage);
-        // A hit reports the time the recorded execution took, to the
-        // millisecond the record keeps, never its own lookup's.
         assert_eq!(
             cached.wall_time,
             Duration::from_millis(u64::try_from(outcome.wall_time.as_millis()).unwrap())
@@ -375,7 +356,6 @@ fn prog4_pass_cache(backend: Backend) {
         Backend::Cranelift => Backend::Llvm,
         Backend::Llvm => Backend::Cranelift,
     };
-    // Debug lines change the linked image and have their own pass key.
     let mut with_debug_lines = limited.clone();
     with_debug_lines.debug_lines = true;
     for (label, options, identity, expected) in [
@@ -421,10 +401,6 @@ fn prog4_pass_cache(backend: Backend) {
         assert_eq!(source, expected, "{label}");
         assert!(outcome.passed(), "{label}: {outcome:?}");
     }
-    // test-fixed-inputs.v3: the guest observes the stack each task maps, so a
-    // pass under one reservation is no pass under another. It cannot observe
-    // the runner's watchdog, so a pass recorded without a timeout serves a run
-    // under one.
     let reserved = {
         let mut configured = limited.clone();
         configured.stack_reserve += 1 << 20;
@@ -446,8 +422,6 @@ fn prog4_pass_cache(backend: Backend) {
     assert_eq!(source, Source::Cached, "timeout");
     assert!(outcome.passed(), "timeout: {outcome:?}");
 
-    // Hold the host recipe and inputs fixed to isolate the target. The native
-    // recipe cannot link an AArch64 object, so a pass would have come from reuse.
     let mut foreign = limited.clone();
     hirsel_core_driver::test_fixtures::select_mismatched_target(
         &mut foreign,
@@ -484,9 +458,6 @@ fn prog4_pass_cache(backend: Backend) {
         assert!(!outcome.passed());
     }
     if backend == Backend::Cranelift {
-        // Coverage "Killed run": the runner kills the spinner at its timeout,
-        // and the mapped file still holds the entry flag set before the hang;
-        // the run counts as failed.
         let covered = {
             let mut configured = base.clone();
             configured.coverage = Some([package("app")].into());
@@ -651,15 +622,6 @@ fn generated(n: u64) -> u64 {
 fn arms() -> Result[(), ()] { if known(0u64, PickA) + known(2u64, PickB) + generated(2u64) == 33u64 { Ok(()) } else { Error(()) } }
 "#;
 
-/// Coverage "Off is off" and "Known arms" (`docs/coverage.md`, "Laws"), on
-/// `backend` (an optimised build when `optimize`). A plain build after a coverage build in one store has no
-/// `hirsel_cov` section (oracle: the section's absence), and the coverage
-/// build's raw file reports `known`'s arms as derived by hand from its
-/// source: an `if` without `else` taken only `no`, a `match` whose third arm
-/// no input reaches, and `&&` whose right side always runs. `generated`'s only
-/// decision is its `if`: the branches the front makes for `list.push`, the
-/// index read, `int.checked_add` and record `==` are not sites. Returns each
-/// site key with whether the run reached it, which "Engines agree" compares.
 fn coverage_off_and_known_arms(backend: Backend, optimize: bool) -> BTreeMap<String, bool> {
     use object::{Object, ObjectSection};
     let dir = tempfile::tempdir().unwrap();
@@ -691,8 +653,6 @@ fn coverage_off_and_known_arms(backend: Backend, optimize: bool) -> BTreeMap<Str
     let section = |options: &NativeOptions| {
         let built = product.build(&test, options).unwrap();
         let bytes = std::fs::read(&built.executable).unwrap();
-        // A slab image (Gavel CS-3) names no sections: a record's magic word at
-        // a record's alignment in its data band stands for the section.
         let found = match hirsel_mod::slab::image_start(&bytes) {
             Some(start) => hirsel_mod::slab::Image::parse(&bytes[start..])
                 .unwrap()
@@ -713,7 +673,6 @@ fn coverage_off_and_known_arms(backend: Backend, optimize: bool) -> BTreeMap<Str
         "a plain build after a coverage build has no flag section"
     );
 
-    // Through the runner: the raw file read against the link's joined fragments.
     let outcome = TestProduct(&product).run_test(&test, &covered).unwrap();
     assert!(outcome.passed(), "{outcome:?}");
     let all = coverage_reached(&outcome.coverage);
@@ -727,7 +686,6 @@ fn coverage_off_and_known_arms(backend: Backend, optimize: bool) -> BTreeMap<Str
             .map(|(key, flag)| (key.clone(), *flag))
             .collect::<BTreeMap<_, _>>()
     };
-    // Keys by hand: offsets within the item of each decision's source text.
     let expected = |name: &str, arms: &[(&str, bool, bool)]| {
         let item = &KNOWN_ARMS[KNOWN_ARMS.find(&format!("fn {name}(")).unwrap()..];
         let mut expected = BTreeMap::from([(format!("app@1/main/{name}#e"), true)]);
@@ -752,10 +710,6 @@ fn coverage_off_and_known_arms(backend: Backend, optimize: bool) -> BTreeMap<Str
         expected("generated", &[("n > 1u64", true, false)])
     );
 
-    // Places by hand from KNOWN_ARMS's lines (line 1 is its leading break):
-    // each decision's line, column and end column, and each arm's target
-    // line, absent for an empty arm: the `no` of the `if` without `else`. The
-    // short-circuit `no` of `n < 5u64` lands on the decision of the whole `&&`.
     let mut session = Session::new(&covered, false);
     session.run(0, &test, None, true, &outcome.coverage);
     let profile = session.placed(&product, &scope).unwrap().0.json();
@@ -801,7 +755,6 @@ fn coverage_off_and_known_arms(backend: Backend, optimize: bool) -> BTreeMap<Str
     all
 }
 
-/// Each site key of a run's coverage, with whether the run reached it.
 fn coverage_reached(coverage: &RunCoverage) -> BTreeMap<String, bool> {
     let RunCoverage::Observed(records) = coverage else {
         panic!("coverage unobserved: {coverage:?}");

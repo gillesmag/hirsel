@@ -16,10 +16,7 @@ const FRAME_HEADER_MAX: usize = 18;
 const NOT_ONE_FRAME: &str = "not one Zstandard frame";
 const FRAME_LIMIT: usize = 65 << 20;
 
-/// Maximum simultaneous frame payload, Zstd streaming workspace and I/O scratch.
 pub fn frame_reader_bytes() -> u64 {
-    // This query is provided by the statically linked libzstd. Its window is
-    // exactly the decoder's WindowLogMax. No dictionary is installed.
     unsafe extern "C" {
         fn ZSTD_estimateDStreamSize(window_size: usize) -> usize;
     }
@@ -45,8 +42,6 @@ impl PackageArchive {
         check_identity(expected, pin, &self.entries[&self.head].content.id)
     }
 
-    /// Opens the package archive at `path`; `toolchain` admits a toolchain package's own
-    /// bare name, as [`Content::decode_as`] does.
     pub fn open(path: &Path, toolchain: bool) -> Result<Self, Box<dyn std::error::Error>> {
         let read = || -> Result<Self, Box<dyn std::error::Error>> {
             let file = archive_file(path, ARCHIVE_LIMIT)?;
@@ -56,7 +51,6 @@ impl PackageArchive {
         read().map_err(|error| format!("{}: {error}", path.display()).into())
     }
 
-    /// Verify an archive and atomically publish that exact byte image.
     pub fn prepare_closure(
         path: &Path,
         output: &Path,
@@ -86,7 +80,6 @@ impl PackageArchive {
         )
     }
 
-    /// The archive `pack` writes: the closure, then the head's docs entry when it has one.
     pub fn encode(
         head: Root,
         entries: &BTreeMap<Root, Library>,
@@ -104,7 +97,6 @@ impl PackageArchive {
     pub fn embedded_bytes(&self) -> Result<Vec<u8>, String> {
         Self::encode_frames(self.head, &self.entries, None, |bytes, frame| {
             const BLOCK: usize = 128 << 10;
-            // Four-byte content size and a 128 KiB window, no checksum or dictionary.
             frame.extend_from_slice(&[0x28, 0xb5, 0x2f, 0xfd, 0x80, 0x38]);
             frame.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
             let mut blocks = bytes.chunks(BLOCK).peekable();
@@ -152,7 +144,6 @@ impl PackageArchive {
                 break;
             }
         }
-        // Kind 12 sorts after every library key, so the docs entry is last.
         if let Some(docs) = docs {
             docs_key(docs.digest()).write(|bytes| out.raw(bytes));
             out.frame(docs.payload());
@@ -167,8 +158,6 @@ impl PackageArchive {
         Self::read(io::Cursor::new(bytes), toolchain).map(|(archive, _)| archive)
     }
 
-    /// Decodes a bounded archive from a file or an HTTP response. Each entry's root is
-    /// hashed as bytes come out of its decompressor.
     pub fn read(reader: impl Read, toolchain: bool) -> Result<(Self, usize), String> {
         Self::read_bounded(
             BufReader::new(reader),
@@ -191,7 +180,6 @@ impl PackageArchive {
             return Err("no packages".into());
         }
         let package_limit = package_limit.min(PACKAGE_LIMIT);
-        // One more entry than the package limit may be the head's docs entry.
         if count > package_limit + 1 {
             return Err(format!("over the limit of {package_limit} packages"));
         }
@@ -205,7 +193,6 @@ impl PackageArchive {
         for index in 0..count {
             let (claimed, len, payload) = input.entry(|kind| kind == LIBRARY || kind == DOCS)?;
             if claimed.kind == DOCS {
-                // Keys are strictly increasing, so a second docs entry follows this one.
                 if docs.is_some() {
                     return Err("more than one docs entry".into());
                 }
@@ -241,8 +228,6 @@ impl PackageArchive {
     }
 }
 
-/// The docs entry of a closure bundle: bounded before allocation, then the authenticated
-/// reader checks the key's digest and the head root.
 fn docs_entry(
     digest: DocsDigest,
     head: Root,
@@ -267,8 +252,6 @@ fn docs_entry(
     PackageDocs::verify(digest, head, &bytes).map_err(refused)
 }
 
-/// One library entry of a closure bundle: inflate within the limits, hash against its
-/// key and decode under section 1.
 #[allow(clippy::too_many_arguments)]
 fn library_entry(
     claimed: Root,
@@ -313,8 +296,6 @@ fn decode_verified(root: Root, encoded: Bytes, toolchain: bool) -> Result<Librar
     Ok(Library { content, encoded })
 }
 
-/// A workspace lock with the content of every published root it pins, as one closure
-/// bundle rooted at the lock (CAC-1 kind 11). Reading verifies the whole inventory.
 pub struct LockArchive {
     pub lock: Vec<u8>,
     pub entries: BTreeMap<Root, Library>,
@@ -628,8 +609,6 @@ fn reviewed_short_reads() {
     }
 }
 
-// tools/decoder-fuzz/BUCK builds this crate's test configuration with the
-// libFuzzer callback for nightly discovery. No other build compiles it.
 #[cfg(all(test, fuzzing))]
 #[path = "../../../../tools/decoder-fuzz/host_target.rs"]
 mod host_target;
@@ -700,17 +679,12 @@ mod short_reads {
         }
     }
 
-    /// What one read exercised, beyond the answer the predicate checked.
     struct Exercised {
         calls: usize,
         forced_short: bool,
-        /// The output buffer's capacity before the first output and after the last.
         buffer: Option<(usize, usize)>,
     }
 
-    /// The owner predicate for one frame read: the output buffer's bounds at
-    /// every step and the stated answer. A refusal's `output` of "any" leaves
-    /// open whether output preceded it, which depends on the read schedule.
     fn check_frame(
         id: &str,
         limits: &Limits,
@@ -787,8 +761,6 @@ mod short_reads {
         }
     }
 
-    /// The owner predicate for the archive reader over the same frame. It
-    /// returns the archive's refusal for the caller's stated reason.
     fn check_archive(
         id: &str,
         expected: &Expected,
@@ -853,11 +825,6 @@ mod short_reads {
         max_output_bytes: CONTENT_LIMIT,
     };
 
-    /// Discovery's entry to the owner predicates. An arbitrary input has no
-    /// reviewed answer, so the contiguous read of the declared length gives
-    /// it and every other cell of the reviewed matrix must agree: a short
-    /// read, an undeclared length and the archive reader. `expect` is a
-    /// declared status that the answer must also meet. Returns the answer.
     pub(super) fn discovered(frame: &[u8], max_read: usize, expect: Option<&str>) -> String {
         let id = "discovered";
         let mut inflated = 0;
@@ -898,8 +865,6 @@ mod short_reads {
             }
             let (_, refusal) = check_archive(id, &expected, frame, schedule);
             if let (Expected::Refused { reason, .. }, Some(refusal)) = (&expected, refusal) {
-                // A frame that inflates and holds no package content is refused
-                // by the content decoder, whose reason the archive does not prefix.
                 assert!(
                     refusal == format!("bad compressed entry 0: {reason}") || &refusal == reason,
                     "{id}: archive refused with {refusal:?}, the frame with {reason:?}"

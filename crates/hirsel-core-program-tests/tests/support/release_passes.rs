@@ -1,4 +1,3 @@
-/// The case a front `// expect: run` line names, unbounded.
 fn front_case(module: &Module, names: &HashMap<String, FuncId>, run: &str) -> Case {
     let (call, _) = run.split_once(" = ").unwrap();
     let (name, args) = call.strip_suffix(')').unwrap().split_once('(').unwrap();
@@ -23,7 +22,6 @@ fn front_case(module: &Module, names: &HashMap<String, FuncId>, run: &str) -> Ca
     }
 }
 
-/// Every observable field of an evaluator report agrees with the oracle's.
 fn same_report(what: &str, got: &eval::Report, want: &eval::Report) {
     assert_eq!(got.outcome, want.outcome, "{what}: outcome");
     assert_eq!(got.sites, want.sites, "{what}: failure sites");
@@ -126,14 +124,6 @@ fn inline_list() {
     agree_cases(&program, &cases, false);
 }
 
-/// The release passes (MEM-30 step contexts, then returnable waits, in the
-/// order `release_native.rs` and `std_release.rs` run them) preserve every
-/// front run case. The oracle is the evaluator on the untransformed module.
-/// The evaluator runs each transformed module it can: the library split's
-/// checked and step-free bodies, and the executable split of each entry. It
-/// cannot run returnable waits, so where `returnable::apply` rewrote the
-/// executable the whole module goes through LLVM instead, and its outcome,
-/// failure sites and cleanup trace must still be the oracle's.
 #[test]
 fn every_front_run_case_survives_the_release_passes() {
     use hirsel_core_ir::{returnable, step_contexts};
@@ -152,7 +142,6 @@ fn every_front_run_case_survives_the_release_passes() {
             let (program, names) =
                 hirsel_core_program_tests::SourceProgram::lower(&source, Some("main"));
             let module: &Module = &program;
-            // `evaluator-only:..llvm..` (SITES.md, NOT-BUILT) holds only natively.
             let held = |run: &str| {
                 run.split_whitespace().last().is_some_and(|m| {
                     m.strip_prefix("evaluator-only:")
@@ -174,8 +163,6 @@ fn every_front_run_case_survives_the_release_passes() {
             let mut entries: Vec<FuncId> = cases.iter().map(|(_, c)| c.function).collect();
             entries.sort();
             entries.dedup();
-            // The release std's split: every root keeps its checked body and,
-            // where the free one differs, gains a step-free variant.
             let mut library = module.clone();
             step_contexts::specialize_library(&mut library, &entries);
             for ((run, case), want) in cases.iter().zip(&wanted) {
@@ -188,8 +175,6 @@ fn every_front_run_case_survives_the_release_passes() {
                 }
             }
             count += cases.len();
-            // A launched executable's split, one entry at a time, then its
-            // returnable waits.
             if !step_contexts::self_contained(module) {
                 open += cases.len();
                 return;
@@ -207,8 +192,6 @@ fn every_front_run_case_survives_the_release_passes() {
                     );
                 }
                 let rewrote = rewritten != split;
-                // The loop versioning after these passes is the next well-formedness
-                // check: a rewrite it rejects stops the release build.
                 if rewrote {
                     hirsel_core_ir::wf::specialized_module(&rewritten)
                         .unwrap_or_else(|e| panic!("returnable rewrite is ill-formed: {e}"));
@@ -238,7 +221,6 @@ fn every_front_run_case_survives_the_release_passes() {
                 if natively.is_empty() {
                     continue;
                 }
-                // The rewritten module lowers whole, as the release image does.
                 let sites = hirsel_core_ir::source::module_sites(&rewritten);
                 let (runs, (lowered, wants)): (Vec<&str>, (Vec<Case>, Vec<&eval::Report>)) =
                     natively.into_iter().map(|(r, c, w)| (r, (c, w))).unzip();
@@ -274,14 +256,6 @@ fn every_front_run_case_survives_the_release_passes() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// A repeat of an aggregate is a counted loop of element copies, and nested
-/// repeats nest those loops. Release LLVM fully unrolled them, and SROA then
-/// split each element copy into one store per word. The resulting instruction
-/// count made release builds of nested repeats take minutes (3202 H3b,
-/// suite_stack). The 2 MiB repeat below stays within the FAIL-17 frame
-/// ceiling. `BulkCopyUnrollLimitPass` keeps the copies in loops. The test
-/// caps compilation at 10 s and the object at 1 MiB. Every word of
-/// `mk256k(v)` is `v`, so `corner` reads back `v` and `sum` adds four of them.
 #[test]
 fn nested_aggregate_repeats_build_fast_on_release() {
     let source = r#"
@@ -382,8 +356,6 @@ fn paid_loops_preserve_the_written_prefix_and_failure_site() {
         (11, 19, 4),
         (11, 20, 9),
         (11, 0, 9),
-        // Room for the whole nest, so the paid copy runs to a full run, a
-        // break and an overflow.
         (11, 2, 7),
         (11, 19, 13),
         (11, 11, 13),

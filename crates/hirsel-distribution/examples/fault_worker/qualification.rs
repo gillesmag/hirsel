@@ -1,4 +1,3 @@
-// Test-only entry to the same launcher using the harness's release authority.
 use super::{Hooks, io};
 use hirsel_distribution::{
     Code, Failure, ReleaseSource, Result,
@@ -12,8 +11,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// A harness statement beside the archive stands in for the public
-/// attestation service: `ASSETS/<archive name>.attestation.json`.
 struct Attestations(PathBuf);
 
 impl Provenance for Attestations {
@@ -41,7 +38,6 @@ impl Provenance for Attestations {
     }
 }
 
-/// Where one qualification run reads its release authority.
 pub(super) struct Fixture {
     root: PathBuf,
     grants: PathBuf,
@@ -51,7 +47,6 @@ pub(super) struct Fixture {
 }
 
 impl Fixture {
-    /// `qualify ROOT GRANTS CATALOG ASSETS -- ARGV`
     pub(super) fn explicit(args: &[OsString]) -> Result<Self> {
         let [root, grants, catalog, assets, separator, argv @ ..] = args else {
             return Err(Failure::input(
@@ -71,8 +66,6 @@ impl Fixture {
         })
     }
 
-    /// `HIRSEL_QUALIFICATION_DIR` holds `root.pub`, `catalog/` and `assets/`.
-    /// The arguments are then exactly the launcher's.
     pub(super) fn directory(directory: &Path, argv: Vec<OsString>) -> Self {
         Self {
             root: directory.join("root.pub"),
@@ -117,8 +110,6 @@ impl Fixture {
         {
             return hirsel_distribution::worker::run(argv.to_vec(), &authority);
         }
-        // Exercise an installed image's ownership checks while keeping the
-        // candidate root and this harness outside its installation.
         if let [flag, launcher, argv @ ..] = self.argv.as_slice()
             && flag == "--as-launcher"
         {
@@ -158,9 +149,6 @@ impl Fixture {
     }
 }
 
-/// `candidate DIR TAG PAYLOAD` signs `PAYLOAD` as the record for `TAG` under
-/// a root generated here and never written, and lays out the catalog a
-/// `qualify` run reads. It prints the payload digest.
 pub(super) fn candidate(args: &[std::ffi::OsString]) -> hirsel_distribution::Result<i32> {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     use hirsel_distribution::{

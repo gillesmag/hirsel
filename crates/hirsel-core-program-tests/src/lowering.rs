@@ -1,4 +1,3 @@
-//! Whole-program laws retain their independent oracles on product units.
 use crate::cases::{inputs_with_core, program_inputs};
 use hirsel_core_eval as eval;
 use hirsel_core_front::*;
@@ -68,8 +67,6 @@ fn scalar_instances_use_closed_signatures() {
     }
 }
 
-/// Every source type carried as a provider/identity word has the same payload
-/// width as its direct scalar ABI, including arguments and returned values.
 #[test]
 fn callable_provider_and_identity_words() {
     let names = [
@@ -173,13 +170,6 @@ fn sibling_main_wrapper_executes_the_sibling_body() {
     );
 }
 
-/// FORM #64: a published row says how every signature carries its values, so a generic
-/// instance's signature can read it instead of the row's fields. The bug it catches:
-/// `u64`, a one-field record and a one-element tuple all publish `{0: u64}`-like
-/// bodies, and a classifier reading the body passes the record or tuple by value.
-/// Expected: the closed rule as core.md states it (scalars, plain `fn`, capability and
-/// identity words by value; unit nothing; declared and structural types by address),
-/// and each row agrees with the closed signature `s` takes the same type with.
 #[test]
 fn rows_publish_the_closed_signature_carriage() {
     use hirsel_core_ir::{Carried, Scalar};
@@ -243,8 +233,6 @@ fn rows_publish_the_closed_signature_carriage() {
     assert_eq!(sig.params, from_rows);
 }
 
-/// Fieldless word enums need no carrier slot when an indirect generic comparator
-/// returns one. The three ordinals are checked independently of its storage.
 #[test]
 fn generic_comparator_keeps_fieldless_order_in_values() {
     use hirsel_core_ir::PlaceTy;
@@ -331,7 +319,6 @@ fn terminal_prefix_is_derived_after_generic_substitution() {
         let body = function.body.as_ref().unwrap();
         for inst in &body.insts {
             if let Inst::Alloc { kind, overflow, .. } = inst {
-                // A synthetic count-overflow admission cannot return storage.
                 if overflow.is_some_and(|v| {
                     body.insts
                         .iter()
@@ -355,8 +342,6 @@ fn terminal_prefix_is_derived_after_generic_substitution() {
     );
 }
 
-/// Exercise collection reads and mutation, and check that success and failure
-/// release all of the fixture's storage. Packed spans use independently written bytes.
 #[test]
 fn list_index_iteration_and_failure_cleanup() {
     let vectors = [

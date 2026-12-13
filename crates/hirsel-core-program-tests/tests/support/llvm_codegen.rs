@@ -1,4 +1,3 @@
-//! Release code generation can regress while returning the same values.
 use super::{Case, Optimization, execute_object, output, symbol};
 use hirsel_core_eval as eval;
 use hirsel_core_ir::FuncId;
@@ -7,8 +6,6 @@ use hirsel_llvm_lazy::Unit;
 use object::{Object as _, ObjectSection as _, ObjectSymbol as _};
 use std::{ops::Range, process::Command};
 
-// Isolate the machine-code kernels from source-level Step accounting. The
-// simd source agreement test in llvm_source.rs covers the metered forms.
 const KERNELS: &str = r#"
 core v1
 static d0 = align 1 hex 1334557697b8d9fa0c2d4e6f90b1d2f3
@@ -43,8 +40,6 @@ b0(v0: i64):
 
 #[test]
 fn masked_cell_loops_match_the_evaluator_in_release() {
-    // CoreIR isolates the release loop from source-level step charging. The trip
-    // count stays a parameter so the unroller needs a runtime remainder.
     let shapes: [(&str, u64, u64, &str, &[u64]); 6] = [
         ("eight", 8, 0, "const 0", &[0, 1, 7, 8, 9, 19]),
         ("four", 4, 0, "const 0", &[5, 11]),
@@ -300,13 +295,10 @@ fn release_machine_code_pins() {
             hirsel_core_layout::Arch::Aarch64 => false,
         };
         if x86 {
-            // The native semantic check calls through the public dispatcher.
             exports.push(symbol(&program, Kernel::Lookup.function()));
         }
         let bytes = hirsel_llvm_lazy::emit_program_for_target(&units, &exports, target).unwrap();
         if x86 {
-            // At key 248 the additions wrap at lane 8. Table indices 0 and 15
-            // then land at lanes 8 and 23, and lanes 0..8 and 24..32 yield zero.
             let cases = [
                 (Kernel::Lookup, vec![248, 19], 1 << 8),
                 (Kernel::Lookup, vec![248, 243], 1 << 23),
@@ -543,7 +535,6 @@ impl<'a> Instruction<'a> {
     fn has_width(&self, width: Width) -> bool {
         let lane_register = match width {
             Xmm | Ymm => {
-                // AT&T syntax puts the vector destination last.
                 let operands = self.operands.split('#').next().unwrap();
                 let destination = operands.rsplit(',').next().unwrap().trim();
                 destination.strip_prefix(match width {
@@ -616,8 +607,6 @@ impl<'a> Instruction<'a> {
 }
 
 fn divide_or_remainder(callee: &str) -> bool {
-    // compiler-rt/libgcc integer helpers and the C library quotient/remainder
-    // functions. Relocation decorations have already been removed.
     let name = callee.trim_start_matches('_');
     [
         "div",
@@ -636,12 +625,6 @@ fn divide_or_remainder(callee: &str) -> bool {
         || matches!(name, "ldiv" | "lldiv" | "imaxdiv")
 }
 
-/// OWN-9 overlap law: the loan facts (`noalias`, `nofree`, one scope per role
-/// and one shared scope for view buffers) never change a result. A view callee
-/// runs between writes to the list it views, one list is viewed twice beside a
-/// `mut` list, and a `mut` field is filled from a `view` of its sibling. The
-/// evaluator, which checks every role on every access, Cranelift and optimised
-/// LLVM agree with sums derived by hand.
 #[test]
 fn disjoint_loans_keep_overlapping_programs_agreeing() {
     let source = r#"
@@ -683,8 +666,6 @@ fn overlap(n: u64, pick: u64) -> u64 {
 }
 "#;
     let (program, names) = hirsel_core_program_tests::SourceProgram::lower(source, None);
-    // xs holds 1..=n with its first element replaced: by 5, then by 9. out holds
-    // 11 * xs, and p.left holds (100 + i) + (1 + i).
     let expected = |n: u64, pick: u64| {
         let ones = n * (n + 1) / 2;
         [ones + 4, ones + 8, 11 * (ones + 8), 101 * n + n * (n - 1)][pick as usize]
@@ -717,9 +698,6 @@ fn overlap(n: u64, pick: u64) -> u64 {
     }
 }
 
-/// A partition keeps the mutating call out of line. Its input needs a private
-/// snapshot, and forwarding that snapshot through a move needs no second one.
-/// One buffer fits FAIL-17's single-frame ceiling. Two do not.
 #[test]
 fn partitioned_aggregate_handoff_preserves_the_callers_bytes() {
     let ir = r#"
@@ -796,8 +774,6 @@ void *memmove(void *out, const void *in, __SIZE_TYPE__ n) {
 }
 "#;
 
-/// A checked source record with an unknown payload crosses three take/return calls.
-/// Count real 232-byte copies even when the call lives in another object or symbol.
 #[test]
 fn large_record_step_chain_reuses_storage() {
     let source = r#"
@@ -855,8 +831,6 @@ static {result_ty} measured(void *ctx, uint64_t seed, uint64_t site) {{
     }
 }
 
-/// A private take-return entry may delay publication only if every normal
-/// return selects the same input. A failing callee still owns its failure site.
 #[test]
 fn conditional_record_returns_preserve_the_selected_owner() {
     let source = r#"

@@ -22,8 +22,6 @@ const DIR_FLAGS: OFlags = OFlags::RDONLY
     .union(OFlags::DIRECTORY)
     .union(OFlags::NOFOLLOW)
     .union(OFlags::CLOEXEC);
-// At most one MiB of extended headers can describe one member. This also
-// bounds the audited reader's allocation for GNU/PAX extension buffers.
 const HEADERS_LIMIT: u64 = 1024 * 1024;
 const BLOCK: u64 = 512;
 

@@ -47,10 +47,6 @@ fn recipe(grants: &[(GrantKind, &[&str])]) -> Recipe {
     }
 }
 
-// The deploy gate's diff (launch.md "Deploy preview") names every authority gained and
-// every one lost, value by value. Hand-derived: NEW adds one Net rule beside OLD's,
-// narrows a Secret's patterns, drops Clock and keeps Dir and Args; so the diff is the
-// new rule and the new Secret binding gained, the old Secret binding and Clock lost.
 #[test]
 fn grant_diff_names_each_authority() {
     let old = recipe(&[

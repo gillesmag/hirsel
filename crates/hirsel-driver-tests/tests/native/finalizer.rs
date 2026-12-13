@@ -5,7 +5,6 @@ use hirsel_core_resolve::PackageManifest;
 use std::path::Path;
 use std::process::Command;
 
-// A finalizer is reached through a type recipe, without a source call to it.
 fn finalizer_entry(backend: Backend, carrier: &str) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     for divisor in [0, 2] {
@@ -148,7 +147,6 @@ finalizer_entries!(
 
 #[test]
 fn finalizers_rc_resource_refuses_spec_rule_and_site() {
-    // LANG-12: a written `Rc[R]` whose argument lacks `shareable` is refused at it.
     let source = "resource type R { d: u64 }\ntype Holder { r: Rc[R] }\n";
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let dir = tempfile::tempdir().unwrap();

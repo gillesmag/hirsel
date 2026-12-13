@@ -48,8 +48,7 @@ fn helper_entry_block(tape_id: [u8; 16], stream_id: u32, parent: u32, spawn: u64
     put_varint(&mut entry_body, desc.len() as u64);
     entry_body.extend_from_slice(&desc);
     entry_body.extend_from_slice(&4096u64.to_le_bytes());
-    entry_body.push(0); // unbounded
-    // Empty value: 0 plain bytes, 0 parts.
+    entry_body.push(0);
     entry_body.push(0);
     entry_body.push(0);
     let entry = Entry::decode(parent, spawn, entry_body).unwrap();
@@ -272,7 +271,6 @@ fn verify_catches_non_monotonic_unmatched_stale_hb_causal_cycle_and_blob_tamper(
         ending: Ending::returned(&0u32.to_le_bytes()),
     };
 
-    // 1. Non-monotonic read (v2 -> v1 on same reader & register).
     let tape_mono = build_two_stream_posted_tape(
         &[
             root_spawn.clone(),
@@ -301,7 +299,6 @@ fn verify_catches_non_monotonic_unmatched_stale_hb_causal_cycle_and_blob_tamper(
         rep.violations
     );
 
-    // 2. Unmatched read (v3 never published).
     let tape_unmatched = build_two_stream_posted_tape(
         &[
             root_spawn.clone(),
@@ -325,7 +322,6 @@ fn verify_catches_non_monotonic_unmatched_stale_hb_causal_cycle_and_blob_tamper(
         rep.violations
     );
 
-    // 3. Stale read after happens-before publish (publish v2 -> conn_send -> item take -> read v1).
     let tape_stale = build_two_stream_posted_tape(
         &[
             root_spawn.clone(),
@@ -375,7 +371,6 @@ fn verify_catches_non_monotonic_unmatched_stale_hb_causal_cycle_and_blob_tamper(
         rep.violations
     );
 
-    // 4. Causal cycle: child reads v2 BEFORE sending conn item to root; root receives conn item BEFORE publishing v2!
     let tape_cycle = build_two_stream_posted_tape(
         &[
             root_spawn.clone(),
@@ -420,7 +415,6 @@ fn verify_catches_non_monotonic_unmatched_stale_hb_causal_cycle_and_blob_tamper(
         rep.violations
     );
 
-    // 5. BlobDigestMismatch: tamper 1 byte inside a blob body (keeping block xxh3 valid).
     let mut tampered_body = b2.clone();
     *tampered_body.last_mut().unwrap() ^= 0xff;
     let tape_tampered = build_two_stream_posted_tape(
@@ -445,7 +439,6 @@ fn verify_catches_non_monotonic_unmatched_stale_hb_causal_cycle_and_blob_tamper(
         rep.violations
     );
 
-    // 6. C5 duplicate PostedRelease & unadopted Posted survivor release.
     let tape_c5 = build_two_stream_posted_tape(
         &[
             root_spawn,

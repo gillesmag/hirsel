@@ -1,5 +1,3 @@
-//! The applier laws behind the `// expect: fix` and `// expect: fixed`
-//! directives (docs/spec/diagnostics.md, "Applying fixes").
 use crate::Checked;
 use hirsel_core_driver::diagnostics::apply::{self, Admit, Located, Reason, Report};
 use hirsel_core_driver::diagnostics::{Applicability, Diagnostic, Edit, Fix};
@@ -18,7 +16,6 @@ pub(super) fn matches_site(site: Option<&hirsel_core_driver::SourceSite>, at: &s
     s.module == "app@1/main" && format!("{l}:{c}") == at
 }
 
-/// The case's one source file, as the applier locates it.
 fn case_text<'t>(text: &'t [u8]) -> impl Fn(&str) -> Located<'t, ()> {
     move |module| {
         if module == "app@1/main" {
@@ -29,8 +26,6 @@ fn case_text<'t>(text: &'t [u8]) -> impl Fn(&str) -> Located<'t, ()> {
     }
 }
 
-/// The laws of `row`'s single-edit `fix`, which the case expects to be `safe`
-/// or not. `site` names the directive in a failure.
 pub(super) fn single(
     source: &str,
     entry: &Option<DefPath>,
@@ -39,8 +34,6 @@ pub(super) fn single(
     failures: &mut Vec<String>,
 ) {
     let edit = &fix.edits[0];
-    // Bug: an applied fix leaves a program that is still refused. Law: the
-    // fix, through the applier, rechecks accepted.
     let fixed = match apply::resolve(fix, case_text(source.as_bytes())) {
         Ok(files) => apply::splice(source.as_bytes(), &files[&()]),
         Err(reason) => return failures.push(format!("fix for {site} refused: {reason:?}")),
@@ -52,10 +45,6 @@ pub(super) fn single(
             fixed.product.diagnostics, fixed.product.incomplete
         ));
     }
-    // Bug: a fix computed against one version of a file lands in an edited
-    // file and corrupts it. Law: the applier refuses an edit whose expected
-    // old text differs from the file (an insertion expects none). Oracle: the
-    // edit's own `old`.
     if !edit.old.is_empty() {
         let mut edited = source.as_bytes().to_vec();
         edited[edit.span.start as usize] ^= 1;
@@ -63,9 +52,6 @@ pub(super) fn single(
             failures.push(format!("stale fix for {site} was not refused"));
         }
     }
-    // Bug: a fix that needs review, or one of several candidates, is written
-    // without a person. Law: a run admitting only `safe` changes the source
-    // exactly when the diagnostic's single fix is safe.
     let unattended = Report::default().round(
         std::slice::from_ref(row),
         Admit::default(),
@@ -79,10 +65,6 @@ pub(super) fn single(
     }
 }
 
-/// Bug: fixes whose spans interact (one shifts another's offsets, or two
-/// diagnostics offer the same edit) are spliced into corrupt source. Law: the
-/// applier's run reaches a fixed point whose program rechecks accepted.
-/// Oracle: the recheck.
 pub(super) fn run(
     source: &str,
     entry: &Option<DefPath>,
@@ -189,13 +171,6 @@ pub(super) struct ClosureStats {
     pub placeholder: usize,
 }
 
-/// Bug: a fix offered by the checker violates its applicability contract:
-/// - a `safe` fix appears alongside another candidate, is refused by the
-///   applier, leaves its diagnostic, or introduces a new diagnostic;
-/// - a `maybe` or `placeholder` fix is refused by the applier (`Stale`,
-///   `Overlap`, `Unavailable`) or introduces a syntax refusal.
-/// Law: every fix offered for any `// expect: refuse` case resolves through
-/// `apply::resolve` and obeys its applicability on recheck. Oracle: the recheck.
 pub(super) fn closure(
     checked: &Checked,
     source: &str,
@@ -330,7 +305,6 @@ pub(super) fn closure(
                     src_mod.package.version,
                     src_mod.modules.join("/")
                 );
-                // Store by edit.module slice from first edit (all edits in file_edits share module).
                 if let Some(first) = file_edits.first() {
                     edits_by_module.insert(first.module.as_str(), file_edits.clone());
                 } else {
@@ -407,10 +381,6 @@ pub(super) fn closure(
 
 #[test]
 fn fixes_are_independent_of_english_message_text() {
-    // Bug: fix generators dispatch by parsing English prose in `Refusal.message`,
-    // so rewording a message silently drops its fixes.
-    // Law: overwriting `Refusal.message` with unrelated prose produces the exact
-    // same `Fix` list for every refusal across all 6 structured-repair classes.
     let cases = [
         (
             "LANG-5-unparenthesized-subject",
@@ -496,11 +466,6 @@ fn fixes_are_independent_of_english_message_text() {
 
 #[test]
 fn callee_declaration_spans_on_call_site_diagnostics() {
-    // Bug: call-site diagnostics (CAP-1, LANG-11, LANG-12, LANG-13, CONC-2) omit
-    // a `declared_here` secondary span + signature pointing to the callee.
-    // Law: each call-site refusal carries a `declared_here` secondary span at the
-    // callee's declaration line with its signature label, renders `declared here: ...`
-    // with the signature, and tracks callee line shifts across warm-cache reuse.
     let cases = [
         (
             "CAP-1-user-callee",
@@ -590,7 +555,6 @@ fn callee_declaration_spans_on_call_site_diagnostics() {
         );
     }
 
-    // Warm-cache survival: shift callee down by 3 lines while keeping caller unchanged.
     let warm_store = tempfile::tempdir().unwrap();
     let v1 = "fn helper(c: Clock) -> u64 { host.mono_ns(c) }\nfn f() -> u64 { helper() }\n";
     let v2 = "\n\n\nfn helper(c: Clock) -> u64 { host.mono_ns(c) }\nfn f() -> u64 { helper() }\n";
@@ -624,13 +588,6 @@ fn callee_declaration_spans_on_call_site_diagnostics() {
 
 #[test]
 fn manifest_missing_grants_diagnosed_in_check() {
-    // Bug: manifest packages only discovered missing `@test` or explicit `program.grants`
-    // capabilities at runtime startup instead of during `hirsel check`.
-    // Law: `hirsel check` emits `CAP-4` with primary parameter span, `hirsel.hcfg`
-    // secondary span, `RepairFact::MissingGrant`, and a safe fix for `@test` entries
-    // under `tests:` (honoring `tests.runs` overrides) and `main` under explicit
-    // `program.grants: Some(...)`, while NEVER refusing unsealed CLI `main`
-    // (`program.grants: None`), directory-convention packages, `Args`, or `Exec`.
     use hirsel_core_driver::{CheckRequest, Driver, Meter, RepairFact, SecondaryRole, SourceFiles};
     use hirsel_pkg::package_dir::PackageDir;
     use hirsel_pkg::package_store::Transport;
@@ -675,7 +632,6 @@ fn manifest_missing_grants_diagnosed_in_check() {
         (product, sources)
     };
 
-    // 1. Included: `@test` missing `Stdout` in `tests.grants` -> CAP-4 + safe fix + recheck passes.
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("hirsel.hcfg"),
@@ -763,7 +719,6 @@ fn exec_only(e: Exec) -> Result[(), ()] {
         after.diagnostics
     );
 
-    // 2. Per-test `tests.runs` override: removing `Stdout` refuses only the overridden test.
     std::fs::write(
         dir.path().join("hirsel.hcfg"),
         r#"pkg_v1.Package(
@@ -799,7 +754,6 @@ fn exec_only(e: Exec) -> Result[(), ()] {
         "expected per-test CAP-4 from ReplaceAll([]): {override_diags:?}"
     );
 
-    // 3. Explicit `program.grants: Some([])` refuses missing `Clock` on `main` and fixes cleanly.
     std::fs::write(
         dir.path().join("hirsel.hcfg"),
         r#"pkg_v1.Package(
@@ -848,7 +802,6 @@ fn exec_only(e: Exec) -> Result[(), ()] {
         prog_after.diagnostics
     );
 
-    // 4. Excluded: `program.grants: None` (unsealed CLI main) MUST NOT emit CAP-4.
     std::fs::write(
         dir.path().join("hirsel.hcfg"),
         r#"pkg_v1.Package(
@@ -870,7 +823,6 @@ fn exec_only(e: Exec) -> Result[(), ()] {
         unsealed.diagnostics
     );
 
-    // 5. Excluded: directory-convention package (no hirsel.hcfg) MUST NOT emit CAP-4.
     let conv_dir = tempfile::tempdir().unwrap();
     std::fs::write(
         conv_dir.path().join("main.hirsel"),
@@ -891,7 +843,6 @@ fn exec_only(e: Exec) -> Result[(), ()] {
         conv_prod.diagnostics
     );
 
-    // 6. Runtime `--fixture` satisfies `@test` `Dir` parameter without manifest `Dir` grant.
     std::fs::write(
         dir.path().join("hirsel.hcfg"),
         r#"pkg_v1.Package(

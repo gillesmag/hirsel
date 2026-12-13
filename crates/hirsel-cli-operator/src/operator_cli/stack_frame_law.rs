@@ -1,10 +1,6 @@
-//! StackSave frame laws: an over-frame Stack is refused permanently, live and in the plan.
-
 use super::offline_deploy;
 use crate::operator_cli::finite::{Envelope, Failure};
 
-/// A local host state with a pinned context and a listening operator socket, for laws that
-/// play the host's side of the operator wire.
 struct MockHost {
     _temp: tempfile::TempDir,
     root: std::path::PathBuf,
@@ -67,8 +63,6 @@ impl MockHost {
         }
     }
 
-    /// Store a recipe for the host's target that lists `inputs` prepared library digests,
-    /// 32 bytes each, and return its digest.
     fn recipe(&self, name: &str, inputs: u64) -> hirsel_core_ids::ContentHash {
         use hirsel_core_driver::{code_admission::ObjectKind, code_store::CodeStore};
         use hirsel_core_ids::{ContentHash, DefPath};
@@ -119,7 +113,6 @@ impl MockHost {
             .hash
     }
 
-    /// Write a Stack whose roots `(name, recipe)` each deploy an attested recipe.
     fn stack(&self, roots: &[(String, String)]) -> std::path::PathBuf {
         let members = roots
             .iter()
@@ -158,14 +151,11 @@ impl MockHost {
         socket.write_all(&bytes).unwrap();
     }
 
-    /// The next connection's pinned ask, with the size of its pinned frame.
     fn accept(&self) -> (std::os::unix::net::UnixStream, crate::operator::Ask, usize) {
         self.try_accept()
             .expect("the client ended before its next operator request")
     }
 
-    /// Accept the client's next request, or None when the connection is the client's
-    /// [`MockHost::wake`] after it returned.
     fn try_accept(&self) -> Option<(std::os::unix::net::UnixStream, crate::operator::Ask, usize)> {
         use crate::launcher::session::Wire;
         use crate::operator::{Answer, Ask};
@@ -186,8 +176,6 @@ impl MockHost {
         Some((socket, Ask::decode(&inner).unwrap(), size))
     }
 
-    /// Run `deploy` and then open and drop one connection, so a server blocked in
-    /// [`MockHost::try_accept`] sees the client end instead of hanging.
     fn deploy_and_wake(
         &self,
         manifest: &std::path::Path,
@@ -198,7 +186,6 @@ impl MockHost {
         result
     }
 
-    /// Answer the precondition read of a group at incarnation 5 with a predecessor.
     fn existing(&self, name: &str) {
         use crate::operator::{Answer, Ask, Precondition};
         let (mut socket, ask, _) = self.accept();
@@ -293,17 +280,10 @@ fn held_decision_reopens_the_pinned_recipe_under_current_limits() {
     assert_eq!(refused.field(), Some("template"));
 }
 
-/// Bug: a frame the client cannot send surfaced as `Unavailable`, exit 75, `retry: read`,
-/// with effect `possible`, and `--plan --offline` reported `Planned` for the same Stack. Law:
-/// a StackSave over `MAX_FRAME` is a permanent refusal that names the object and its size,
-/// sends nothing, and the offline plan refuses it the same way. Every root's Begin carries
-/// the whole Stack's desired plan, so a Stack of many roots crosses the cap with digests only.
 #[test]
 fn dogfood_stack_save_over_frame_is_a_permanent_refusal() {
     let host = MockHost::new();
     let recipe = host.recipe("app", 0).to_string();
-    // 48 roots stay within the Stack's operation limit; each Registration carries 400 KB of
-    // program arguments, so the StackSave crosses MAX_FRAME though every recipe is tiny.
     let names = (0..48).map(|i| format!("root{i:02}")).collect::<Vec<_>>();
     let arguments = format!(r#"deploy.arguments=["{}"]"#, "a".repeat(400_000));
     let manifest = host.stack(
@@ -375,7 +355,6 @@ fn dogfood_stack_save_over_frame_is_a_permanent_refusal() {
                 }),
             );
         }
-        // After its last precondition the refusing client only wakes the host.
         let sent = if ended {
             None
         } else {
@@ -398,10 +377,6 @@ fn dogfood_stack_save_over_frame_is_a_permanent_refusal() {
     });
 }
 
-/// Bug: StackSave inlined every root's whole recipe in one operator frame, so a Stack whose
-/// recipes together pass `MAX_FRAME` could never deploy. Law: the Stack deploys, each recipe
-/// is streamed only when the host asks for it and arrives byte-identical to the code store,
-/// and a redeploy whose recipes the host already holds sends fewer bytes than one recipe.
 #[test]
 fn dogfood_stack_over_frame_uploads_recipes_on_demand() {
     use crate::{
@@ -412,7 +387,6 @@ fn dogfood_stack_over_frame_uploads_recipes_on_demand() {
     use std::io::Read;
 
     let host = MockHost::new();
-    // Two 9 MiB recipes: either fits the frame, together they do not.
     let roots = ["alpha", "beta"].map(|name| (name.to_owned(), host.recipe(name, 9 << 15)));
     let stored = roots.each_ref().map(|(_, root)| {
         let mut bytes = Vec::new();
@@ -430,8 +404,6 @@ fn dogfood_stack_over_frame_uploads_recipes_on_demand() {
             .map(|(name, root)| (name.clone(), root.to_string())),
     );
 
-    // Serves one deploy and returns the recipe bytes the host received and every byte the
-    // client sent. A host holding the recipes asks for none.
     let serve = |holds: bool| -> (usize, usize) {
         let (mut received, mut sent) = (0, 0);
         for (name, _) in &roots {
@@ -541,7 +513,6 @@ fn dogfood_stack_over_frame_uploads_recipes_on_demand() {
             let (received, sent) = match served {
                 Ok(counts) => counts,
                 Err(panic) => {
-                    // Refuse the client's remaining connections until it wakes the host.
                     while host.try_accept().is_some() {}
                     eprintln!("client: {:?}", client.join().unwrap().1);
                     std::panic::resume_unwind(panic);
@@ -568,10 +539,6 @@ fn dogfood_stack_over_frame_uploads_recipes_on_demand() {
     });
 }
 
-/// Bug: a StackSave the host refused before saving or starting any root (a `pitr_days` root
-/// with no Fleet bucket, or with an unverified archive lifecycle) reported effect `possible`.
-/// Law: the client sends the StackSave, reports the host's class as a refusal with effect
-/// `none`, and sends nothing after it.
 #[test]
 fn stack_save_refusal_reports_no_effect() {
     use crate::operator::{Answer, Ask, Class};

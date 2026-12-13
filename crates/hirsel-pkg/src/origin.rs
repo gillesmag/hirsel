@@ -1,7 +1,6 @@
 use std::fmt;
 use ureq::http::Uri;
 
-/// An HTTPS origin, with the same authority spelling used in checkpoint origins.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct Origin(String);
 

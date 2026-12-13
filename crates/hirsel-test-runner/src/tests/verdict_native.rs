@@ -56,8 +56,6 @@ fn offline_http_remote_still_honors_verdict_epochs() {
     assert_eq!(run_test(&["--offline"]), "executed");
     assert_eq!(run_test(&["--offline"]), "cached");
 
-    // Bumping `host` epoch must invalidate the local pass cache even under
-    // `--offline` / `--frozen` where the HTTP remote session is skipped.
     write_cfg(1);
     assert_eq!(run_test(&["--offline"]), "executed");
     assert_eq!(run_test(&["--frozen"]), "cached");
@@ -93,7 +91,6 @@ fn no_cache_write_never_mutates_stores_or_loads_write_auth() {
     std::fs::write(&key_path, &key_bytes).unwrap();
     let pub_hex = hirsel_core_ids::hex::encode(&key_wrap::ed25519_public(&key_bytes).unwrap());
 
-    // Writer publishes a signed Sentinel verdict to the file:// depot.
     let writer_cfg = law.path("writer-config/hirsel");
     std::fs::create_dir_all(&writer_cfg).unwrap();
     std::fs::write(
@@ -129,10 +126,6 @@ fn no_cache_write_never_mutates_stores_or_loads_write_auth() {
         String::from_utf8_lossy(&out.stderr)
     );
 
-    // Reader has an unset write_auth env var and a non-existent pass cache dir.
-    // `--no-cache-write` must not abort on missing write_auth, must still hit
-    // the remote verdict in memory, and must write zero files into `--test-cache`
-    // or the depot metadata cache in `XDG_CACHE_HOME`.
     let reader_cfg = law.path("reader-config/hirsel");
     std::fs::create_dir_all(&reader_cfg).unwrap();
     std::fs::write(
@@ -195,8 +188,6 @@ fn no_cache_write_never_mutates_stores_or_loads_write_auth() {
         "--no-cache-write persisted depot metadata into store: {stats_json}"
     );
 
-    // An existing pass store with `--no-cache-write --rerun` must not write any
-    // Failures packs, locks, or new pass records.
     let existing = law.path("existing-passes");
     let _ = super::TestCache::open(&existing).unwrap();
     let before: Vec<_> = std::fs::read_dir(&existing)
@@ -239,8 +230,6 @@ fn no_cache_write_never_mutates_stores_or_loads_write_auth() {
         "--no-cache-write mutated existing --test-cache"
     );
 
-    // An HTTP remote with an unset `write_auth` env var must not abort under
-    // `--no-cache-write` (even when online so `Endpoint::new` actually runs).
     let https_cfg = law.path("https-config/hirsel");
     std::fs::create_dir_all(&https_cfg).unwrap();
     std::fs::write(
@@ -353,7 +342,6 @@ fn ephemeral_cached_verdict_does_not_shadow_sentinel_verdict() {
             .to_owned()
     };
 
-    // Publish an Ephemeral verdict to e/pr-1/ and a Sentinel verdict to m/.
     let w_eph = law.path("w-eph-cfg");
     write_cfg(&w_eph, Some("pr-1"), true);
     assert_eq!(
@@ -371,9 +359,6 @@ fn ephemeral_cached_verdict_does_not_shadow_sentinel_verdict() {
         "executed"
     );
 
-    // Reader first hits the Ephemeral verdict under pr-1 (caching it locally
-    // under origin(T)), then switches to Sentinel (namespace: None) sharing the
-    // same local passes dir: it must re-fetch and hit the Sentinel verdict in m/.
     let r_passes = law.path("r-passes");
     let r_cache = law.path("r-cache");
     let r_cfg = law.path("r-cfg");
@@ -433,20 +418,15 @@ fn two_level_proxy_skips_reach_on_warm_hit_and_stays_prog4_stable() {
         (source, reaches)
     };
 
-    // 1. Cold run compiles, executes, and records both the pass and its proxy.
     let p1 = check("@test fn proxy_law() -> Result[(), ()] { Ok(()) }\n");
     let (s1, r1) = run_measured(&p1, &base, &cache, "cold");
     assert_eq!(s1, Source::Executed);
     assert!(r1 > 0, "cold run should perform reach");
 
-    // 2. Warm hit with unchanged snapshot must serve via proxy with zero reach.
     let (s2, r2) = run_measured(&p1, &base, &cache, "warm");
     assert_eq!(s2, Source::Cached);
     assert_eq!(r2, 0, "warm proxy hit must bypass checked_test_launch");
 
-    // 3. PROG-4 edit to an unrelated function below `proxy_law` changes
-    // snapshot without shifting `proxy_law`'s source positions -> proxy miss,
-    // falls back to reach, STILL hits the pass cache, and refreshes the proxy.
     let p2 =
         check("@test fn proxy_law() -> Result[(), ()] { Ok(()) }\nfn unrelated() -> i64 { 42 }\n");
     assert_ne!(p1.snapshot, p2.snapshot);
@@ -457,13 +437,11 @@ fn two_level_proxy_skips_reach_on_warm_hit_and_stays_prog4_stable() {
     assert_eq!(s4, Source::Cached);
     assert_eq!(r4, 0, "refreshed proxy must bypass reach on second hit");
 
-    // 4. Epoch bump invalidates the pass even when the proxy matches.
     let mut bumped = base.clone();
     bumped.verdict_epochs.insert("host".into(), 1);
     let (s5, _) = run_measured(&p2, &bumped, &cache, "epoch-bump");
     assert_eq!(s5, Source::Executed);
 
-    // 5. --no-cache-write reads through fallback without persisting a proxy.
     let p3 = check(
         "@test fn proxy_law() -> Result[(), ()] { Ok(()) }\nfn another_unrelated() -> i64 { 7 }\n",
     );
@@ -475,7 +453,6 @@ fn two_level_proxy_skips_reach_on_warm_hit_and_stays_prog4_stable() {
     assert_eq!(s7, Source::Cached);
     assert!(r7 > 0, "--no-cache-write must not write a proxy entry");
 
-    // 6. Changing the test body invalidates both proxy and pass.
     let p4 = check("@test fn proxy_law() -> Result[(), ()] {\n    assert(true)\n    Ok(())\n}\n");
     let (s8, _) = run_measured(&p4, &base, &cache, "body-edit");
     assert_eq!(s8, Source::Executed);

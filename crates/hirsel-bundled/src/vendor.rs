@@ -1,16 +1,8 @@
-//! The toolchain's vendored store, `core/vendor`: the canonical content `C` of each
-//! published package a toolchain or helper package pins, and of everything those bind,
-//! each in `<2 hex>/<62 hex>` named by its library root (packages section 1), with the
-//! commit record `git/<64 hex>` of each git source an in-tree binding declares (packages
-//! section 7). The build script reads it through [`read`], so a copy that fails its name
-//! never enters a toolchain.
-
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-/// The library root of canonical content `C`: `H("hirsel.library-root.v1", C)`.
 pub fn root(content: &[u8]) -> [u8; 32] {
     const DOMAIN: &[u8] = b"hirsel.library-root.v1";
     let mut hash = Sha256::new();
@@ -41,17 +33,12 @@ fn unhex(text: &str) -> [u8; 32] {
     bytes
 }
 
-/// A vendored store: library entries by root, and commit records, each the root a git
-/// source's verified fetch packed to, by the digest of the source's spelling.
 #[derive(Debug, Default)]
 pub struct Vendored {
     pub entries: BTreeMap<[u8; 32], Vec<u8>>,
     pub records: BTreeMap<[u8; 32], [u8; 32]>,
 }
 
-/// Every entry and commit record of the store at `directory`, each entry checked against its
-/// name. Anything else in it is refused, and so are an entry whose content does not hash to
-/// its name and a record naming a root the store does not hold.
 pub fn read(directory: &Path) -> Result<Vendored, String> {
     let mut vendored = Vendored::default();
     let listing = match fs::read_dir(directory) {

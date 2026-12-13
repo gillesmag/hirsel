@@ -1,5 +1,3 @@
-//! Signed release statements. Verification takes bytes, caller-owned trust state
-//! and lookup identity. It never opens a file, reads a clock or contacts a server.
 use crate::{Digest, Failure, Result, Tag, install::valid_hex};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use ring::signature::{ED25519, Ed25519KeyPair, KeyPair as _, UnparsedPublicKey};
@@ -71,8 +69,6 @@ struct Envelope {
     signature: String,
 }
 
-/// The site serves all three channel slots in one bounded object. Each
-/// populated slot carries a separately signed pointer.
 pub(crate) fn channel_envelope(bytes: &[u8], name: &str) -> Result<Option<Vec<u8>>> {
     fn slot<'de, D: serde::Deserializer<'de>>(
         d: D,
@@ -189,7 +185,6 @@ pub struct Trust {
 }
 
 impl Trust {
-    /// Import a new root-signed version. Persist its bytes and high-water mark atomically.
     pub fn update(root: &[u8; 32], bytes: &[u8], previous_sequence: u64) -> Result<Self> {
         let raw = Envelope::read(bytes)?.open(KEYS, root)?;
         Self::from_payload(root, &raw, previous_sequence, false)
@@ -233,7 +228,6 @@ impl Trust {
         })
     }
 
-    /// Reopen the exact version already committed with the local trust checkpoint.
     pub fn cached(root: &[u8; 32], bytes: &[u8], sequence: u64, digest: Digest) -> Result<Self> {
         let trust = Self::update(root, bytes, 0)?;
         require(
@@ -324,7 +318,6 @@ pub struct Record {
 }
 
 impl Record {
-    /// A tagged revision may add hosts to the same qualified release.
     pub fn appends(&self, before: &Self) -> bool {
         !self.class.is_rolling()
             && self.schema == 3
@@ -336,7 +329,6 @@ impl Record {
             && before.hosts.iter().all(|host| self.hosts.contains(host))
     }
 
-    /// Reopen an envelope whose payload digest was already authenticated.
     pub(crate) fn cached(bytes: &[u8], tag: &Tag, digest: Digest) -> Result<Self> {
         let envelope = Envelope::read(bytes)?;
         let raw = b64(&envelope.payload)?;
@@ -381,9 +373,7 @@ impl Class {
     }
 }
 
-/// No two tagged records have the same `MAJOR.MINOR.PATCH`: a package's minimum
-/// Hirsel compares cores, so a core must name one tagged release. `tagged` is the
-/// trusted tag history; rolling tags in it, and `tag` itself, are not rivals.
+/// No two tagged records may share a MAJOR.MINOR.PATCH core because `min_hirsel` compares cores.
 pub fn distinct_core<'a>(tag: &Tag, tagged: impl IntoIterator<Item = &'a Tag>) -> Result<()> {
     if Class::of_tag(tag).is_rolling() {
         return Ok(());
@@ -411,7 +401,6 @@ fn rolling_identity(tag: &Tag) -> Option<(u64, &str)> {
         .then_some((instant, prefix))
 }
 
-// Convert the four-digit Gregorian UTC date in a rolling tag to Unix seconds.
 fn utc_instant(text: &str) -> Option<u64> {
     if text.len() != 14 || !text.bytes().all(|b| b.is_ascii_digit()) {
         return None;
@@ -619,7 +608,6 @@ impl Pointer {
         }
     }
 
-    /// Check all signed pointer bindings, including a commit selector, against the record.
     pub fn record(&self, trust: &Trust, bytes: &[u8]) -> Result<Record> {
         let (record, _) = trust.record(bytes, &self.tag, Some(self.record_sha256))?;
         require(
@@ -632,7 +620,6 @@ impl Pointer {
     }
 }
 
-/// Sign root metadata only if every grant is valid and its scope is known.
 pub fn authorize(key: &Ed25519KeyPair, bytes: &[u8]) -> Result<Vec<u8>> {
     require(bytes.len() <= ENVELOPE_LIMIT, "oversize release payload")?;
     let root = key

@@ -1,6 +1,3 @@
-//! Resolve and install one exact release for an automation job. Selection
-//! reads the argument and the checkout's own pin. Bindings, the environment
-//! and the user default do not apply.
 use super::{Authority, catalog, generations, lock, output, state};
 use crate::{
     Code, Digest, Failure, Result,
@@ -16,7 +13,6 @@ use std::{ffi::OsString, io::Read, path::Path};
 const RESOLVE: &str = "toolchain setup resolve";
 const INSTALL: &str = "toolchain setup install";
 
-/// The finite command name and contract of a setup invocation.
 pub(super) fn command(args: &[OsString]) -> Option<(&'static str, ContractMode)> {
     let [toolchain, setup, verb, ..] = args else {
         return None;
@@ -119,7 +115,6 @@ fn resolve(
             ));
         }
     };
-    // A catalog directory replaces the network catalog for this resolution.
     let mirror = value!(options, SetupCatalog)
         .map(|directory| catalog::Mirror::new(Path::new(directory)))
         .transpose()?;
@@ -153,7 +148,6 @@ fn resolve(
     report(home, &winner, pin.as_ref(), &release, None, options)
 }
 
-/// Standard input to EOF: empty for an anonymous lookup, or one credential.
 fn credential() -> Result<Option<String>> {
     let invalid = || Failure::input("verify", "expected one credential on standard input");
     let mut text = String::new();

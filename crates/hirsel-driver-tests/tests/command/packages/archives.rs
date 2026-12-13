@@ -80,13 +80,11 @@ fn package_l6_archive_closure_and_atomic_refusal() {
         assert!(!law.path("app/hirsel.lock").exists());
     }
 
-    // Encode the same C bytes with raw Zstandard blocks and resolve the same P.
     let raw = package_bundle(&[&w, &x]);
     assert_ne!(raw, correct);
     law.write("app/vendor/wrap.hpkg", raw);
     PackageLaw::pass(law.run(&["check", "app"]));
     assert_eq!(std::fs::read_dir(law.path("packages")).unwrap().count(), 2);
-    // Removing a transitive entry must reopen the carrier even when W is warm.
     std::fs::remove_file(law.path(&package_entry("packages", PACKAGE_X))).unwrap();
     PackageLaw::pass(law.run(&["check", "app"]));
     assert_eq!(

@@ -1,5 +1,3 @@
-//! Plan, submit, and verify status operations against the release and status logs.
-
 use super::super::contract::{self, Outcome, Refusal, Result};
 use super::super::{signer, wire};
 use super::{AdminOptions, Receipt, recovery_file};

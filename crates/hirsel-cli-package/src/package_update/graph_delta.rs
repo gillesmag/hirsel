@@ -40,8 +40,6 @@ fn prior_published_edges(
         check_identity(id, root, &library.content.id)?;
         return Ok(library.content.edges());
     }
-    // A root's edges are its content's, whichever source declared it: the store's or the
-    // toolchain's vendored copy answers them without a commit record.
     let stored = trial.store.cache.read(root);
     if let Ok(Entry::Present(library)) = &stored {
         check_identity(id, root, &library.content.id)?;
@@ -74,8 +72,6 @@ fn locked_edges(id: &Id, root: Root, locked: &Rows) -> Option<BTreeMap<Id, Optio
     if *pinned != root {
         return None;
     }
-    // The row names this exact carrier. Tested overrides give the roots the
-    // carrier recorded before the lock's selections displaced them.
     row.edges
         .iter()
         .map(|child| {
@@ -89,8 +85,6 @@ fn locked_edges(id: &Id, root: Root, locked: &Rows) -> Option<BTreeMap<Id, Optio
         .collect()
 }
 
-// A repair can start with two recorded roots of one identity. Visit both
-// contents, but count the identity only once. A prior selection displaces both.
 fn prior_dependencies(
     member: &Id,
     before: &Workspace,
@@ -140,7 +134,6 @@ impl GraphDelta {
         rows: &BTreeMap<Id, Row>,
     ) -> Result<Self, String> {
         let old = prior_dependencies(member, before, baseline, trial, locked)?;
-        // Sorted edges and a FIFO visit shortest paths in identity-chain order.
         let mut predecessor = BTreeMap::from([(member, None)]);
         let mut binders = BTreeMap::<&Id, BTreeSet<&Id>>::new();
         let mut queue = VecDeque::from([member]);

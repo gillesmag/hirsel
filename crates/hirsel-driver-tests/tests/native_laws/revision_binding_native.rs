@@ -304,7 +304,6 @@ fn revision_warm_slot_order_is_current() {
         let bound = materialized(&reached)
             .addresses(reached.require().unwrap(), prior)
             .unwrap();
-        // Hand framing for a singleton with External(z) then External(a).
         let mut bytes = b"HIRGROUP\0\x02\x00\x01".to_vec();
         bytes.extend_from_slice(&body.0);
         bytes.push(2);

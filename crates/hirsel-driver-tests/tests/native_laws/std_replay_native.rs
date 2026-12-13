@@ -1,5 +1,3 @@
-/// Run each recording on every backend and std composition. A replay's path is
-/// fixed at link time, so replace the tape there between runs of the same image.
 fn std_replay_matrix(
     product: &CheckProduct,
     options: &NativeOptions,
@@ -14,7 +12,6 @@ fn std_replay_matrix(
                 std::io::Read::read(&mut &bytes[offset as usize..], buffer)
             };
             let (_, header) = hirsel_tape_format::Index::open(read).unwrap();
-            // A Run header ends its launch arguments with the recording build digest.
             let digest = *header.arg.last_chunk::<32>().unwrap();
             Some((label, bytes, digest))
         })

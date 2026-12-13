@@ -1,4 +1,3 @@
-//! The controlling terminal and data file both produce a host_v1.Decision.
 use super::{
     Source, Upload,
     context::Target,
@@ -227,8 +226,6 @@ pub(super) fn auto_approve(
             DeployApprove::All => approve_plan_decision(&plan, &hash)?,
             DeployApprove::Held => {
                 let facts = &plan.facts;
-                // The platform requires an explicit decision unless the import
-                // attests an empty migration (platform-preview.migration_needs_decision).
                 let no_migration = facts.migration.as_ref().is_some_and(|migration| {
                     migration.changes.is_empty()
                         && migration.digest == Sha256::digest([]).as_slice()

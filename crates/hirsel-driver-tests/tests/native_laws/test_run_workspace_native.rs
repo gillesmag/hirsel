@@ -358,7 +358,6 @@ fn package_foreign_roots_and_decoder_domain() {
     );
     let content = law.encoded(PACKAGE_D);
     assert_eq!(content.len(), 463);
-    // Section 12's item 7 frames, located by their literal wire bytes.
     let position = |pattern: &[u8]| {
         content
             .windows(pattern.len())
@@ -537,9 +536,6 @@ fn check_reports_definition_count_on_a_request_hit() {
     }
 }
 
-/// Bug: `hirsel fix` reports a fix it did not write, or its last check
-/// describes the files from before the write. Oracle: the hand-written fixed
-/// source, and the exit of the command's own last check.
 #[test]
 fn fix_writes_safe_fixes_and_ends_on_a_check_of_the_written_files() {
     let law = PackageLaw::new();
@@ -549,13 +545,10 @@ fn fix_writes_safe_fixes_and_ends_on_a_check_of_the_written_files() {
     let file = law.path("app/main.hirsel");
     let text = || std::fs::read_to_string(&file).unwrap();
 
-    // Two insertions on one line: the second is computed against bytes the
-    // first one moves.
     law.write("app/main.hirsel", source("fn hold() { reserve(64, 32) }"));
     PackageLaw::pass(law.run(&["fix", "app", "--json"]));
     assert_eq!(text(), source("fn hold() { reserve(bytes 64, bytes 32) }"));
 
-    // A fix the author needs to review stays unwritten without its flag.
     let method = source("fn length(xs: List[u64]) -> u64 { xs.len() }");
     law.write("app/main.hirsel", &method);
     let (status, stdout, stderr) = law.run(&["fix", "app"]);
@@ -602,8 +595,6 @@ fn package_l13_explicit_image_uses_only_the_closure() {
                     .is_some_and(|text| text.contains("std"))
             })
     );
-    // `build --json` emits the same top-level v2 diagnostics as `check --json`
-    // (tagged `build_refused`), plus any entry-instantiation refusal.
     let (status, stdout, stderr) = law.run(&["build", "core_only", "--json"]);
     assert_eq!(status, Some(1), "{stdout}\n{stderr}");
     let built = serde_json::from_str::<serde_json::Value>(&stdout).unwrap();

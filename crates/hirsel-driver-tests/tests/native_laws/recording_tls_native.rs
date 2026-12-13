@@ -1,13 +1,8 @@
-/// RL3 checks the server's HTTP bytes, RFC 7301's selected index and the
-/// OpenSSL digest of the fixture leaf. Replay runs after removing both live
-/// inputs, with a counting provider in place of the CLI's refuse-all provider.
 #[test]
 fn rl3_replays_tls_offline() {
     cli_tls_replay(false);
 }
 
-/// RL4 and RL5. The permitted peer receives the exact
-/// synthetic grant bytes. Plain TCP and the wrong verified name receive zero.
 #[test]
 fn rl4_rl5_replays_tls_without_secret_sources() {
     cli_tls_replay(true);
@@ -120,7 +115,6 @@ fn cli_tls_replay(with_secret: bool) {
         let mut request = vec![0; expected_request.len()];
         stream.read_exact(&mut request).unwrap();
         assert!(request == expected_request, "unexpected TLS plaintext");
-        // Echo the public RFC 4648 "foobar" vector as the acknowledgement.
         let reply = if with_secret {
             request.rsplit(|&b| b == b'|').nth(1).unwrap()
         } else {
@@ -285,7 +279,6 @@ fn cli_tls_replay(with_secret: bool) {
 
     let assert_secrets_absent = |outputs: &[&[u8]]| {
         let kdf_root = "0123456789".repeat(8);
-        // Python hmac.digest, independently of the runtime implementation.
         let kdf_first = [
             68, 139, 36, 231, 245, 6, 65, 79, 136, 52, 109, 246, 128, 87, 34, 195, 187, 76, 231,
             43, 96, 22, 84, 42, 147, 175, 43, 184, 167, 226, 63, 185,
@@ -332,8 +325,6 @@ fn cli_tls_replay(with_secret: bool) {
     };
     if with_secret {
         assert_secrets_absent(&[sealed.as_slice(), &record.stdout, &record.stderr]);
-        // Reuse the linked entry. Any failure to stop before main is observable
-        // in the exit status even after the test peer has closed its listener.
         for invalid in [
             format!("OTHER={OTHER}"),
             format!("OTHER={OTHER}\nTOKEN=\"\""),
@@ -432,8 +423,6 @@ fn cli_tls_replay(with_secret: bool) {
             .lines()
             .filter(|line| line.contains(&mac_op))
             .collect();
-        // Seven permitted MACs, then wrap, unwrap and the unwrapped MAC. A Denied
-        // use and a sealed key's Ed25519 sign (recomputed on replay) issue no frame.
         assert_eq!(
             mac.len(),
             10,

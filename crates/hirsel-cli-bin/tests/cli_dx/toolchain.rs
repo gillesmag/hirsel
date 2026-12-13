@@ -299,7 +299,6 @@ fn workspace_test_skips_testless_members_and_accepts_attached_jobs() {
     )
     .unwrap();
 
-    // A workspace with only test-less members exits 0 cleanly and accepts `-j2`.
     let testless = Command::new(hirsel_bin())
         .current_dir(&root)
         .args(["test", ".", "--workspace", "-j2"])
@@ -317,7 +316,6 @@ fn workspace_test_skips_testless_members_and_accepts_attached_jobs() {
         String::from_utf8_lossy(&testless.stdout)
     );
 
-    // With a tested member alongside `iface`, only `app` is dispatched (never `iface`).
     fs::write(
         root.join("hirsel.hcfg"),
         "pkg_v1.Workspace(members: [\"iface\", \"app\"])\n",
@@ -440,9 +438,6 @@ fn compiler_worker_skips_manager_home_lease_under_inaccessible_home() {
         }),
     );
 
-    // Search-only manager home: the binary under toolchains/.../hirsel can still
-    // be executed, while opening the manager home directory fails with EACCES
-    // (mirroring Landlock confinement of Compiler-grant workers).
     struct RestoreMode(std::path::PathBuf);
     impl Drop for RestoreMode {
         fn drop(&mut self) {
@@ -452,7 +447,6 @@ fn compiler_worker_skips_manager_home_lease_under_inaccessible_home() {
     fs::set_permissions(&owned, fs::Permissions::from_mode(0o100)).unwrap();
     let _restore = RestoreMode(owned.clone());
 
-    // Normal top-level invocation must still enforce the generation lease.
     let top = Command::new(&installed)
         .arg("--version")
         .stdin(Stdio::null())
@@ -470,8 +464,6 @@ fn compiler_worker_skips_manager_home_lease_under_inaccessible_home() {
         stderr(&top)
     );
 
-    // Sandboxed Compiler-grant workers rely on the parent's active lease and
-    // must not fail with EACCES trying to open the manager home at startup.
     for worker_arg in [
         "__check-library",
         "__read-source",

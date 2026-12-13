@@ -1,5 +1,3 @@
-//! The Directory suggests scopes. Only included release-log grants authorize a role.
-
 use super::super::contract::{self, Outcome, Refusal, Result};
 use super::super::{receipt, signer::Signers, signer_refusal};
 use super::{AdminOptions, Receipt, rebind};
@@ -167,7 +165,6 @@ fn hints(
     Ok(result.scopes)
 }
 
-// A workflow token also satisfies a grant whose environment is null.
 pub(super) fn lookup_subjects(subject: &Value) -> impl Iterator<Item = Value> {
     let unrestricted = (subject[0] == "oidc" && !subject[4].is_null()).then(|| {
         let mut unrestricted = subject.clone();

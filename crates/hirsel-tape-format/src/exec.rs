@@ -1,4 +1,3 @@
-//! The logical Exec profile snapshot used by GRANT and capability snapshots.
 use super::{Corrupt, Cursor};
 use hirsel_core_net::exec::{ArgToken, ExecRules, Form, ProfileRules};
 use std::collections::{BTreeMap, BTreeSet};

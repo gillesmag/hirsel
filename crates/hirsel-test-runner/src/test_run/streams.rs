@@ -1,7 +1,5 @@
 use std::path::{Path, PathBuf};
 
-/// `--test-outputs` (docs/spec/cli.md, "Test outputs"): write a run's streams at
-/// `DIR/DEFINITION[.SEED].stdout` and `.stderr`, returning the stderr path.
 pub(super) fn write(
     dir: &Path,
     test: &hirsel_core_ids::DefPath,

@@ -1,4 +1,3 @@
-//! Local operator key inventory and revocation.
 use super::{
     context::Target,
     finite::{ContractMode, Effect, Envelope, Failure},

@@ -1,5 +1,3 @@
-/// Ship just the executable and its bundle, away from the linker's DWARF
-/// directory. Attach must name the definition and line without a nearby sidecar.
 #[test]
 fn profiler_attaches_to_release_with_only_its_debug_bundle() {
     use hirsel_native_link::native_debug::{SymbolSource, resolve_symbols};
@@ -46,7 +44,6 @@ pub fn main() -> Result[(), Exit] {
         resolve_symbols(&exe, &bytes, None).unwrap(),
         SymbolSource::EmbeddedDwarf | SymbolSource::DetachedDwarf(_)
     ));
-    // The same machine code with a different image identity cannot use our bundle.
     let mut wrong = bytes.clone();
     let image = object::File::parse(bytes.as_slice()).unwrap();
     if let Some(note) = image.section_by_name(".note.gnu.build-id") {

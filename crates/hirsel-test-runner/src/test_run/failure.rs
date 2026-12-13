@@ -1,7 +1,3 @@
-//! A failed test's `failure {kind, site, detail}`, top-level envelope
-//! diagnostics, and reproduction command (`docs/spec/cli.md`, "Test failures").
-//! Runtime outcomes arrive on the typed `HIRSEL_OUTCOME_FD` channel (D5 S3);
-//! guest stderr is never scraped for structured failure fields.
 use super::{Engine, Source, TestOutcome};
 use hirsel_core_driver::NativeStop;
 use hirsel_core_ids::DefPath;
@@ -19,7 +15,6 @@ fn failure(kind: &str, site: Option<&str>, detail: Option<String>) -> Value {
     json!({"kind": kind, "site": site, "detail": detail})
 }
 
-/// The failure of a run that ended without passing.
 pub(super) fn of_outcome(outcome: &TestOutcome) -> Value {
     if let Some((sweep, ordinal, problem)) = outcome.sweep_failure() {
         let mut row = problem.map_or_else(
@@ -59,8 +54,6 @@ pub(super) fn of_outcome(outcome: &TestOutcome) -> Value {
     failure
 }
 
-/// What of a run differs from the recorded pass it contradicts: its status,
-/// stdout and stderr, or else its requested observations.
 pub(super) fn contradiction(outcome: &TestOutcome) -> Option<String> {
     let recorded = outcome.recorded.as_ref()?;
     let output = &outcome.output;
@@ -82,8 +75,6 @@ pub(super) fn contradiction(outcome: &TestOutcome) -> Option<String> {
     })
 }
 
-/// The failure of a run's own outcome, decoded from its typed outcome record
-/// (`HIRSEL_OUTCOME_FD` or evaluator outcome) without scraping stderr.
 fn of_run(outcome: &TestOutcome) -> Value {
     if outcome.timed_out {
         return failure("timed_out", None, None);
@@ -135,7 +126,6 @@ fn of_run(outcome: &TestOutcome) -> Value {
     }
 }
 
-/// The stream is reported only after the requested output write succeeded.
 pub(super) fn attach_stderr_path(row: &mut Value, path: Option<PathBuf>, json: bool) {
     let Some(path) = path else { return };
     let failure = &row["failure"];
@@ -173,7 +163,6 @@ fn cause_record_value(record: &CauseRecord) -> Value {
     failure(kind, record.site.as_deref(), detail)
 }
 
-/// Write the terminal summary's failed groups and one repro per group.
 pub fn write_failure_groups(out: &mut impl Write, rows: &[Value]) -> io::Result<()> {
     struct Group<'a> {
         first: usize,
@@ -238,7 +227,6 @@ pub fn write_failure_groups(out: &mut impl Write, rows: &[Value]) -> io::Result<
     Ok(())
 }
 
-/// The failure of a run the runner stopped before it ended on its own.
 pub(super) fn of_stop(stop: &NativeStop) -> Value {
     let site = match stop {
         NativeStop::ForeignRecording { site, .. } => Some(site.as_str()),
@@ -247,7 +235,6 @@ pub(super) fn of_stop(stop: &NativeStop) -> Value {
     failure("stopped", site, Some(stop.to_string()))
 }
 
-/// Convert failed test report rows into canonical top-level envelope diagnostics.
 pub fn diagnostics_from_rows(rows: &[Value]) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     for row in rows {
@@ -363,9 +350,6 @@ fn cause_link_from_value(val: &Value) -> Option<CauseLink> {
     })
 }
 
-/// What reproduces one failed run alone: the package directory and every
-/// setting of the original command but its selection, rounds, scheduling,
-/// several engines and report format.
 #[derive(Clone, Debug, Default)]
 pub struct Repro {
     pub dir: String,
@@ -373,7 +357,6 @@ pub struct Repro {
 }
 
 impl Repro {
-    /// `engine` is the failed run's, when the command named several.
     pub fn line(&self, test: &DefPath, seed: Option<u64>, engine: Option<Engine>) -> String {
         let mut words = vec![
             "hirsel".to_owned(),
@@ -398,8 +381,6 @@ impl Repro {
 }
 
 impl Repro {
-    /// `--debug`: the repro line that replays the run's kept tape instead of
-    /// recording a new one.
     pub fn replay(
         &self,
         test: &DefPath,
@@ -425,13 +406,11 @@ impl Repro {
         .line(test, seed, engine)
     }
 
-    /// `--debug`: the command that opens a kept tape in the debugger.
     pub fn debug(tape: &Path) -> String {
         format!("hirsel debug {}", quote(&tape.to_string_lossy()))
     }
 }
 
-/// A POSIX shell word that reads back as `word`.
 pub(super) fn quote(word: &str) -> String {
     let plain = !word.is_empty()
         && word
@@ -444,7 +423,6 @@ pub(super) fn quote(word: &str) -> String {
     }
 }
 
-/// A run's counts by row result.
 #[derive(Default, serde::Serialize)]
 pub struct Summary {
     pub passed: usize,

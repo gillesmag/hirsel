@@ -6,9 +6,6 @@ use hirsel_driver_fixtures::run_clean;
 use std::path::Path;
 use std::process::Command;
 
-// Source-level regressions for the missing core-operation bodies. Each source
-// must traverse checking, instance collection, native emission, linking and the
-// actual process runtime. Result values are hand-derived in the source tests.
 pub(super) fn core_ops_options(backend: Backend, dir: &Path) -> NativeOptions {
     let mut options = native_options(backend, dir);
     options.instance_limit = 64;
@@ -30,8 +27,6 @@ fn core_operations(backend: Backend) {
             (1_048_576, 0),
             0,
         ),
-        // Main's 288 startup bytes and isolate's 32-byte cause cell (MEM-24) leave 60.
-        // A two-u64 channel needs 80.
         (
             "channel Capacity",
             "pub fn main() -> Result[(), Exit] { let attempt = isolate(fn() { let (tx,rx): (Sender[u64], Receiver[u64]) = channel.new(2); let _ = take tx; let _ = take rx; }); let Ok(Error(take causes)) = take attempt else { return Error(Exit(status:1)) }; for c in causes { return match c.kind { Capacity(k) => if k.requested==80u64 && k.available==60u64 { Ok(()) } else { Error(Exit(status:2)) }, _ => Error(Exit(status:3)) } }; Error(Exit(status:4)) }",
@@ -62,7 +57,6 @@ fn core_operations(backend: Backend) {
             (1_048_576, 1 << 9),
             0,
         ),
-        // Main's 288 leaves 359. 256+32+8+64 = 360, input 41 comes back.
         (
             "spawn Capacity returns X",
             "fn child(take x:u64) -> u64 { x }\npub fn main(tasks:Tasks) -> Result[(), Exit] { let c = task.try_spawn(tasks,bytes 64,41u64,child); match take c { Ok(_) => Error(Exit(status:1)), Error((e,x)) => if e.requested==360u64 && e.available==359u64 && x==41u64 { Ok(()) } else { Error(Exit(status:2)) } } }",
@@ -81,9 +75,6 @@ fn core_operations(backend: Backend) {
             (1_048_576, 1 << 9),
             0,
         ),
-        // MEM-24: provide cells charged to a helper Unit's root limit must be
-        // withdrawn and refunded when that Unit ends, not pinned into its owner's
-        // run_grants across repeated stopped lives.
         (
             "helper unit root provide cells refund on exit",
             "fn inner(take n:u64) -> u64 { let (_c, take hand) = provide.clock(0u64, 0u64); drop(take hand); n + 1u64 }\nfn outer(take tasks:Tasks) -> u64 waits { let (_net, take served) = provide.net(bytes 65536); let h = result.unwrap(task.spawn_unit(tasks, bytes 65536, 7u64, inner)); let got = result.unwrap(task.join(take h)); drop(take served); got }\nfn room() -> u64 { let attempt = isolate(fn() { let (tx,rx): (Sender[u64], Receiver[u64]) = channel.new(18446744073709551615u64); let _ = take tx; let _ = take rx; }); let Ok(Error(take causes)) = take attempt else { return 0u64 }; for c in causes { return match c.kind { Capacity(k) => k.available, _ => 0u64 } }; 0u64 }\npub fn main(tasks:Tasks) -> Result[(), Exit] waits { let h0 = result.unwrap(task.spawn_unit(tasks, bytes 262144, tasks, outer)); if result.unwrap(task.join(take h0)) != 8u64 { return Error(Exit(status:1)) }; let before = room(); let mut i: u64 = 0u64; while i < 4u64 { let h = result.unwrap(task.spawn_unit(tasks, bytes 262144, tasks, outer)); if result.unwrap(task.join(take h)) != 8u64 { return Error(Exit(status:2)) }; i = i + 1u64 }; if room() == before { Ok(()) } else { Error(Exit(status:3)) } }",
@@ -95,10 +86,6 @@ fn core_operations(backend: Backend) {
         .into_iter()
         .map(|(name, source, limit, exit)| (name, source.to_owned(), limit, exit))
         .collect();
-    // MEM-20, as in the evaluator's arc_share_folds_a_pending_refund law: the
-    // child's unused 64-byte reservation is pending when the parent's 64th poll
-    // returns. An Arc share folds it, so both later room reads agree (0);
-    // without the share the first refused admission folds it (64).
     for (name, share, expected) in [
         (
             "Arc share folds a pending refund",
@@ -166,8 +153,6 @@ fn core_operations_llvm() {
 
 fn counted_operations(backend: Backend) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    // Each isolate first admits its 32-byte cause cell (MEM-24, FAIL-16), so a
-    // Capacity case's room is the refused admission's available bytes plus 32.
     const SEEN: &str = "fn seen(take attempt: Result[Result[u64, Causes], Capacity]) -> u64 { let Ok(Error(take causes)) = take attempt else { return 0u64 }; for c in causes { return match c.kind { Capacity(k) => k.requested*10000u64+k.available*100u64, _ => 1u64 } }; 2u64 }\n";
     let mut vectors = vec![
         (
@@ -355,7 +340,6 @@ fn stream_operations(backend: Backend) {
         let mut command = Command::new(built.executable);
         command.args(argv);
         if closed != 0 {
-            // Close before exec, so EPIPE does not depend on process scheduling.
             let (writer, reader) = UnixStream::pair().unwrap();
             drop(reader);
             let fd: OwnedFd = writer.into();
@@ -387,9 +371,6 @@ fn stream_operations_llvm() {
     stream_operations(Backend::Llvm);
 }
 
-/// `write_line`'s composed buffer admits `byte_len(s) + 1`: eight bytes of text ask for
-/// `round8(9) = 16`, not 8. A child with no storage grant is refused before stdout sees
-/// a byte, and the same line then lands whole.
 fn stdout_line_alloc(backend: Backend) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let dir = tempfile::tempdir().unwrap();
@@ -403,8 +384,6 @@ fn stdout_line_alloc(backend: Backend) {
         .unwrap();
     let entry = DefPath::from_full("app@1/main/main").unwrap();
     let mut options = core_ops_options(backend, dir.path());
-    // 288 bytes of main startup, the spawned task's 296-byte frame, the joined 32-byte
-    // cause cell, and the line's 16.
     options.root_limit = 288 + 296 + 32 + 16;
     options.grant_mask = (1 << 4) | (1 << 9);
     let built = product.build(&entry, &options).unwrap();
@@ -429,8 +408,6 @@ fn stdout_line_alloc_llvm() {
     stdout_line_alloc(Backend::Llvm);
 }
 
-/// Two tasks write 1000 lines each through one `Stdout`. Every line stays whole: the
-/// output is 2000 four-byte lines, 1000 from each task, in either order.
 fn stdout_line_tasks(backend: Backend) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let dir = tempfile::tempdir().unwrap();
@@ -478,10 +455,6 @@ fn stdout_line_tasks_llvm() {
     stdout_line_tasks(Backend::Llvm);
 }
 
-/// A cancellation made while a child's finalizer is parked in a provider
-/// operation interrupts nothing (FAIL-11, failure.md:173; CONC-7,
-/// tasks.md:129): the finalizer finishes, the join succeeds. Every native
-/// engine, LLVM optimized too.
 fn finalizer_cancel(backend: Backend, optimize: bool) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let dir = tempfile::tempdir().unwrap();
@@ -524,11 +497,6 @@ fn finalizer_cancel_llvm_release() {
     finalizer_cancel(Backend::Llvm, true);
 }
 
-// MEM-17 through the package product: a core type's clone body is an item with its
-// own definition (`<module>/<Type>.$clone`), so reuse keys, scheduling and native
-// emission reach it. The body bumps `n`, so 522 (n 4 -> 5, both lists length 2) holds
-// only if the declared body ran rather than a structural copy, and the driver panicked
-// on the item before it had an identity.
 fn clone_body_operations(backend: Backend) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let dir = tempfile::tempdir().unwrap();
@@ -615,7 +583,6 @@ pub fn main() -> Result[(),Exit] {
         .find(|s| s.modules == ["string"])
         .unwrap();
     let mut text = std::fs::read_to_string(&module.file).unwrap();
-    // Test-package bodies call all three private kernels with valid empty/ASCII bytes.
     text.push_str(
         r#"
 pub fn proof_view(b:Bytes) -> View[String] in b { view_string(b) }
@@ -635,7 +602,7 @@ pub fn proof_moves() -> u64 {
         .unwrap();
     let entry = DefPath::from_full("app@1/main/main").unwrap();
     let mut options = native_options(backend, dir.path());
-    options.root_limit = 296; // 288 main + round8(4); the carrier moves admit nothing.
+    options.root_limit = 296;
     let built = product.build(&entry, &options).unwrap_or_else(|error| {
         panic!(
             "{error:?}\n{}",
@@ -726,8 +693,6 @@ fn stream_partial_progress(backend: Backend) {
     use std::process::Stdio;
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let dir = tempfile::tempdir().unwrap();
-    // Larger than a Unix stream's send buffer. The reader observes a byte and
-    // closes, so the writer must report both positive progress and EPIPE.
     let payload = "x".repeat(1_048_576);
     let source = format!(
         "pub fn main(out:Stdout) -> Result[(),Exit] {{ match stdout.write(out,\"{payload}\") {{ Ok(()) => Error(Exit(status:1)), Error(e) => if e.written==0u64 || e.written>=1048576u64 {{ Error(Exit(status:2)) }} else {{ match e.error {{ Closed => Ok(()), _ => Error(Exit(status:3)) }} }} }} }}"

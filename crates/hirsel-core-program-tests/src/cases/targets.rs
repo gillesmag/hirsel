@@ -1,8 +1,3 @@
-//! Runs on each build target's retained code (PROG-6, PROG-10): every `run` line also runs
-//! on the targets other than the default one, and `// expect: on <triple> run f(args) = R` states
-//! what one target computes. `// expect: on <triple> refuses <line>` states that the build
-//! for that target is refused with exactly that line (PROG-6 `target.unsupported`); its runs
-//! are not made there.
 use hirsel_core_driver::CheckProduct;
 use hirsel_core_ir::{Anchor, FuncId, Identity, ItemId, Module};
 use hirsel_core_layout::Target;
@@ -46,12 +41,10 @@ impl<'a> OnTargets<'a> {
         }
     }
 
-    /// Whether the build for `target` is expected to be refused.
     pub(super) fn refuses(&self, target: Target) -> bool {
         self.refused.iter().any(|(t, _)| *t == target)
     }
 
-    /// Each expected refusal that its target's build does not make, exactly.
     pub(super) fn refusals(&self) -> Vec<String> {
         self.refused
             .iter()
@@ -74,8 +67,6 @@ impl<'a> OnTargets<'a> {
             .clone()
     }
 
-    /// `call` on every target but the default one, whose run the caller makes; a site is
-    /// rendered by that run's `site`, through the item's path in its `host` module.
     pub(super) fn others(
         &self,
         call: &str,

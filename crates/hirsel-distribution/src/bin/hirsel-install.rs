@@ -1,4 +1,3 @@
-//! Private installer worker. The bootstrap script verifies and runs it.
 hirsel_guard::install!();
 
 fn main() {

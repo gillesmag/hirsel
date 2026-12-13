@@ -2,7 +2,6 @@ use std::ffi::{CStr, CString};
 use std::io;
 use std::path::Path;
 
-/// Rename `from` to `to` unless `to` exists, answering `AlreadyExists` then.
 pub(super) fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
     let nul = |path: &Path| {
         CString::new(path.as_os_str().as_encoded_bytes())

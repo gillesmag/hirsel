@@ -35,7 +35,6 @@ _Noreturn void __wrap__exit(int status) {
     abort();
 }
 
-/* Refuse the slot worker after the coordinator and memory thread have started. */
 static _Atomic unsigned creations;
 static _Atomic unsigned refuse_creation;
 int __real_pthread_create(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *);
@@ -104,7 +103,6 @@ extern const uint32_t CPU_CAPS[4];
 int main(int argc, char **argv) {
     host_pid = getpid();
     REQUIRE_ANCHOR();
-    /* The loader ran the runtime's CPU probe before main, without getenv. */
     assert(CPU_CAPS[0] != 0);
     assert(adjacent_value() == 71);
     if (argc == 1) {

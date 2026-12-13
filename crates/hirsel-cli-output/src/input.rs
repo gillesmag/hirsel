@@ -1,4 +1,3 @@
-//! Bounded CLI document and terminal input.
 use crate::Failure;
 use hirsel_config_schema::{Config, host_v1 as h};
 use std::io::{BufRead, Read, Write};
@@ -6,7 +5,6 @@ use std::io::{BufRead, Read, Write};
 pub fn decode<T: Config>(reader: impl Read) -> Result<T, Failure> {
     let limits = hirsel_config_schema::Limits::default();
     let mut bytes = Vec::new();
-    // The schema reader enforces its input limit before lexing. Bound the read too.
     let max = limits.input_bytes;
     reader
         .take(max as u64 + 1)

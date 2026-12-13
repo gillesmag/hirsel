@@ -16,9 +16,7 @@ fn foreign_thread_pin_refusals() {
         }
     }
 
-    // FFI-7: a stack call in an Own interface would run on its caller's thread.
     let (header_status, header_out, header_err) = law.run(&["check", "pins/bad"]);
-    // FFI-7: checking each package alone loses a second Initial claim.
     let (both_status, both_out, both_err) = law.run(&[
         "build",
         "pins/both",
@@ -27,7 +25,6 @@ fn foreign_thread_pin_refusals() {
         "--grant",
         "Foreign=local/both@1/main/Left",
     ]);
-    // FFI-7: an embedded build cannot take the host's initial thread.
     let (embed_status, embed_out, embed_err) =
         law.run(&["build", "pins/embed", "--emit", "staticlib"]);
     let mut failures = Vec::new();

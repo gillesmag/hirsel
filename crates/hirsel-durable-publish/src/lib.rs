@@ -1,10 +1,6 @@
-//! Durable publication of a staged file or directory tree (invariant D).
-//!
-//! A name becomes visible only through [`durable_publish`] or [`durable_publish_new`]:
-//! every staged file is `sync_all`ed, every staged directory is fsynced, the rename
-//! happens, and the parent directory is fsynced. Whatever acknowledges the publication
-//! (a Store flag, an event, a receipt, a printed path, an exit code) comes after the call
-//! returns, so a reader may treat existence at `target` as validity.
+//! Durable publication of a staged file or directory tree: every staged file and
+//! directory is synced before the rename, then the parent directory is synced so
+//! readers may treat existence at `target` as validity.
 use std::fs::{self, File};
 use std::io;
 use std::path::Path;
@@ -49,13 +45,10 @@ pub fn durable_publish_new(staged: &Path, target: &Path) -> io::Result<()> {
     }
 }
 
-/// Fsync a directory, making the names in it durable.
 pub fn sync_dir(path: &Path) -> io::Result<()> {
     File::open(path)?.sync_all()
 }
 
-/// `sync_all` every regular file and fsync every directory under `path`, without
-/// following symbolic links.
 fn sync_tree(path: &Path) -> io::Result<()> {
     let meta = fs::symlink_metadata(path)?;
     if meta.is_dir() {

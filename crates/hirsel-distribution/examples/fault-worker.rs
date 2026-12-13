@@ -1,9 +1,3 @@
-//! TEST ONLY. `fault-worker candidate DIR TAG PAYLOAD` signs a candidate
-//! record under a throwaway root. `fault-worker qualify ROOT GRANTS CATALOG
-//! ASSETS -- ARGV`, or `HIRSEL_QUALIFICATION_DIR` with the launcher's own
-//! arguments, runs the launcher, or the installer worker after `--as-worker`,
-//! under the harness's release authority. Fault plans arrive on the private
-//! controller socket, when the harness starts the worker with that descriptor.
 #[cfg(hirsel_fault_laws)]
 use hirsel_distribution::{Barrier, Hooks};
 #[cfg(hirsel_fault_laws)]

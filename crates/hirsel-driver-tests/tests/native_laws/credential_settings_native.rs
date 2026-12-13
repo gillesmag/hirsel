@@ -1,14 +1,5 @@
 use hirsel_test_platform::imds::{ImdsRound, fake_imds, imds_script};
 
-/// TLS-7 CR3: the IMDS exchange. Each line the program prints is the outcome
-/// of one fetch against a scripted IMDSv2 server, in order: an expiry of
-/// `2026-11-23T12:00:00Z` read as 1795435200000000000 (`date -ud`), a 404 on
-/// the role's credentials, three malformed documents (no `SecretAccessKey`,
-/// an escaped value, `Code` `Expired`), `Room(20, 7)` for a 7-byte token
-/// with 3 bytes of room, both strings left empty, and `Net(TimedOut)` from a
-/// server that never answers under a 50 ms deadline. The grant holds
-/// `redact(64)`: the 40-byte key redacts to `***`, and a 65-byte key is
-/// `Invalid` at fetch. A `static` source is refused at its spelling.
 #[test]
 fn cr3_imds_exchange() {
     let source = r#"

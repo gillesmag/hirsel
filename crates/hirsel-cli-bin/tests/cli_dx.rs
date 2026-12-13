@@ -89,8 +89,6 @@ fn definition_path_diagnostics_corpus() {
         profile.report(None, None).document.to_string(),
     )
     .unwrap();
-    // A selector without the full form is invalid. A well-formed one that
-    // names no definition is not found. Both suggest the nearest definition.
     let app_paths = [
         ("main/loopback", false),
         ("local/appp@1/main/loopback", true),
@@ -155,7 +153,6 @@ fn definition_path_diagnostics_corpus() {
     };
     for &(command, flag) in commands {
         for (case, (input, well_formed)) in app_paths.into_iter().enumerate() {
-            // Inspect also accepts package-relative paths. Use a dotted typo there.
             let input = if flag == "--dependents" && case == 0 {
                 "main.loopbac"
             } else {
@@ -189,8 +186,6 @@ fn terminal_diagnostics_resolve_the_served_request_file() {
     use std::io::{BufRead, BufReader};
     use std::process::Stdio;
 
-    // Bug: an annotation consumer outside the invocation directory opens the
-    // wrong file; a resident could also resolve it against its startup directory.
     const VARIABLE: &str = "HIRSEL_DIAGNOSTIC_PATHS";
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
@@ -218,7 +213,6 @@ fn terminal_diagnostics_resolve_the_served_request_file() {
         command
     };
     let assert_site = |route: &str, text: &str, expected: &Path| {
-        // The unresolved name begins after four spaces on the second line.
         let (path, _) = text
             .lines()
             .find_map(|line| line.split_once(":2:5-12: LANG-7 "))
@@ -302,8 +296,6 @@ fn terminal_diagnostics_resolve_the_served_request_file() {
         "hirsel: HIRSEL_DIAGNOSTIC_PATHS must be unset or `absolute`\n"
     );
 
-    // Dev sends a package request to its own long-lived compiler, unlike the
-    // ordinary resident route. Its manifest is outside the compiler's cwd.
     std::fs::write(
         app.join("hirsel.hcfg"),
         r#"pkg_v1.Package(name: "local/app", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1,
@@ -321,7 +313,6 @@ fn terminal_diagnostics_resolve_the_served_request_file() {
         let mut line = String::new();
         while stderr_pipe.read_line(&mut line).unwrap() != 0 {
             text.push_str(&line);
-            // Progress precedes the build's result (docs/spec/launch.md, Output).
             if line.starts_with("hirsel dev:")
                 && line != "hirsel dev: Building the first release...\n"
             {
@@ -578,9 +569,6 @@ fn hirsel_inspect_std_module_json_and_filter_return_docs_and_examples() {
         stderr(&missing)
     );
 
-    // A checkout of another revision under the working directory must not
-    // replace the compiler's own libraries: run inside one, an older compiler
-    // lowered newer core declarations and panicked (core_ops.rs:1923).
     let checkout = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(checkout.path().join("core/core")).unwrap();
     std::fs::create_dir_all(checkout.path().join("core/std")).unwrap();
@@ -861,9 +849,6 @@ fn write_registration(path: &Path, runtimes: Value, links: Value) {
     .unwrap();
 }
 
-/// A standard output shared with a parent that set `O_NONBLOCK` on it (an ssh
-/// channel) refuses writes with `EAGAIN` while it is full. A report larger
-/// than the pipe, drained by a slow reader, must still arrive whole.
 #[test]
 fn a_full_nonblocking_stdout_waits_for_its_reader() {
     use std::io::Read;
@@ -899,7 +884,6 @@ fn a_full_nonblocking_stdout_waits_for_its_reader() {
     let status = child.wait().unwrap();
     let errors = errors.join().unwrap();
     assert!(status.success(), "{status}: {errors}");
-    // Larger than even a default 64 KiB pipe.
     assert!(report.len() > 65_536, "{}", report.len());
     let envelope: Value = serde_json::from_slice(&report).unwrap();
     let rules = &envelope["result"];

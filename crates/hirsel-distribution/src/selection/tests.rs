@@ -1,4 +1,3 @@
-//! Row-one selection contract. No test starts a compiler or needs a public release.
 use super::*;
 use crate::Code;
 use std::{
@@ -11,8 +10,6 @@ use std::{
 
 const HOST: &str = "x86_64-unknown-linux-gnu";
 const COMMIT: &str = "5460775a01234567890123456789012345678901";
-/// Each read must address the expected object. An unconfigured source panics
-/// if a frozen run or an exact pin tries to contact it.
 struct Fixture<'a> {
     expected: Option<Lookup<'a>>,
     result: Option<Vec<u8>>,
@@ -113,7 +110,7 @@ fn toolchain_selection_contract() {
         Ed25519KeyPair::from_seed_unchecked(&Sha256::digest(b"Hirsel v2 public fixture record"))
             .unwrap();
     let signed_old = sign_record(&trust, &signer, &payload, &old_tag).unwrap();
-    let default = corpus["digest"].as_str().unwrap().parse().unwrap(); // v2.3.4
+    let default = corpus["digest"].as_str().unwrap().parse().unwrap();
     let private = Request::Published("stable".parse().unwrap());
     fs::write(&project, manifest(&pin(old, old, digest))).unwrap();
     let older = Request::Pinned(Pin {
@@ -293,9 +290,6 @@ fn toolchain_selection_contract() {
         (tag.canonical(), record, selected_archive),
         ("v2.3.4".into(), stable_digest, archive)
     );
-    // Reopen the actual release through the effective project pin. The
-    // verification lane's oracle defines the authorization and outcome of
-    // each lookup, including rotation and revocation while offline.
     let oracle: Vec<serde_json::Value> =
         serde_json::from_str(include_str!("../statements/fixtures/oracle.json")).unwrap();
     for name in [
@@ -351,7 +345,6 @@ fn toolchain_selection_contract() {
             assert!(failure.detail.contains(expected), "{name}: {failure}");
         }
     }
-    // Equal precedence never permits an exact pin to execute a different build.
     for (spec, returned, accepted) in [
         ("v1.0.0+2", "1.0.0+10", false),
         ("v1.0.0+2", "1.0.0+2", true),

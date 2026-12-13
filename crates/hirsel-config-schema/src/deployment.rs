@@ -1,4 +1,3 @@
-//! Desired catalog rows hashed before a host allocates listeners or directories.
 use crate::{Config, Limits, pkg_v1};
 use hirsel_core_layout::{OutputKind, Target};
 use serde_json::{Value, json};
@@ -8,7 +7,6 @@ use std::collections::BTreeMap;
 #[derive(Default)]
 pub struct Settings {
     pub target: Option<String>,
-    /// Group release allowance keyed by stack member or standalone package name.
     pub memory_bytes: BTreeMap<String, u64>,
 }
 
@@ -19,8 +17,6 @@ pub struct DesiredPlan {
     pub canonical: Vec<u8>,
 }
 
-/// Recover the declaring package from the checked desired rows retained by a registration.
-/// A standalone row is keyed by package name, a stack row by its exact member name.
 pub fn member_package(canonical: &[u8], group: &str) -> Result<pkg_v1::Package, String> {
     let (_, rows): (String, BTreeMap<String, Value>) =
         serde_json::from_slice(canonical).map_err(|e| e.to_string())?;
@@ -34,7 +30,6 @@ fn some(value: &Value) -> Option<&Value> {
     (value["case"] == "Some").then(|| &value["fields"][0])
 }
 
-/// Lower a checked declaration using only its bytes and explicit settings.
 pub fn lower(bytes: &[u8], settings: &Settings) -> Result<DesiredPlan, String> {
     let checked = hirsel_data::decode(
         bytes,

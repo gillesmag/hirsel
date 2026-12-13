@@ -5,8 +5,6 @@ use hirsel_core_ids::hirsel_version::Core;
 use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 
-/// The least author-declared minimum of all members that can reach a binding.
-/// A declaration at a virtual root with no consumer uses the running release.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct MinimumBound {
     pub minimum: Core,
@@ -74,8 +72,6 @@ impl MinimumBounds {
     }
 }
 
-/// MIN-5 uses effective bindings (including selected floors), not the tested
-/// roots carried by the packages. Only scoped and local members make a claim.
 pub(super) fn check(graph: &Graph<'_>, libraries: &Libraries) -> Result<(), String> {
     let highest = graph
         .members
@@ -136,11 +132,9 @@ impl Resolution {
     }
 }
 
-/// MIN-6 applies equally to packing a checkout and packing the same Git snapshot.
 pub(super) fn pack_minimums(members: &super::Members, entries: &Libraries) -> Result<(), String> {
     for (root, library) in entries {
         let content = &library.content;
-        // A toolchain package ships with its toolchain and declares no minimum.
         let Some(member) = members
             .get(&content.id)
             .filter(|_| content.min_hirsel != Core::LOCAL)
@@ -149,7 +143,6 @@ pub(super) fn pack_minimums(members: &super::Members, entries: &Libraries) -> Re
         };
         let manifest = member.manifest_path.display();
         let declared = content.min_hirsel;
-        // Breadth first, so the first path to each root is a least one.
         let mut paths: BTreeMap<Root, Vec<&Id>> = BTreeMap::from([(*root, vec![&content.id])]);
         let mut queue = VecDeque::from([*root]);
         let mut worst: Option<(&Library, Root)> = None;

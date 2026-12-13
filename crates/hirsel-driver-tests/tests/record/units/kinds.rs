@@ -18,11 +18,6 @@ use hirsel_pkg::grant::kind as grant_kind;
 use std::path::Path;
 use std::process::Command;
 
-// Replay of items whose content lies past their flat bytes (docs/recording.md,
-// "Replay of a run with helpers"). Included from recording_units_native.rs.
-
-/// The root sends variant items whose cases hold a `String`, a `List[u64]`
-/// or nothing to its own connection, and receives them in order.
 const U5_SEQ_ITEMS: &str = r#"
 type Msg: cross = Text(u64, String) | Nums(List[u64]) | Count(u64)
 
@@ -59,14 +54,6 @@ pub fn main(out: Stdout) -> Result[(), Exit] waits {
 }
 "#;
 
-/// An item's `String` and list replay from its `TAKE`, whichever case holds
-/// them: the replayed item's sequence words point at the elements the take
-/// carries, and only the active case's sequences are copied and charged, as
-/// a send's are. Before, each sequence word of a replayed item was null and
-/// every case's rows were copied, so the replay aborted on its first item.
-/// The oracle is the program's literals: the `Count` and list cases' scores
-/// must sum to 200007, and the `String` the root writes is the one it sent,
-/// so a take whose text changes ends the replay at that write's `OP`.
 #[test]
 #[ignore = "explicit native integration target"]
 fn u5_items_with_sequences_replay_by_case() {
@@ -105,11 +92,6 @@ fn u5_items_with_sequences_replay_by_case() {
             "{backend:?}: {:#?}",
             frames[0].1
         );
-        // The second item's take, by hand from recording.md: tag 0, the
-        // connection's ordinal 2 (the grant of `Stdout` is 1), 32 plain bytes
-        // with 5 first, then one part, the `String`'s list (0) of 4 bytes,
-        // "text", which becomes "tcxt". The root's frames: its `GRANT` (1),
-        // the three sends (2-4), the item takes (5-7) and the write (8).
         let tape = std::fs::read(&path).unwrap();
         let tape_id = hirsel_tape_format::Index::open(|at: u64, b: &mut [u8]| {
             std::os::unix::fs::FileExt::read_at(&std::fs::File::open(&path).unwrap(), b, at)
@@ -140,18 +122,6 @@ fn u5_items_with_sequences_replay_by_case() {
     }
 }
 
-/// A granted capability replays where it arrives, in an item or a helper's
-/// result: its tag 5 snapshot takes the receiving unit's next ordinal, as
-/// the recorder numbered it, and a grant on that unit's own cell, so its
-/// draw is checked against that unit's stream. Before, any item or result
-/// holding a capability was refused. Three programs record and replay
-/// `Sealed`: a `Random` the root sends itself (RL9_CAPABILITY_HOME), one the
-/// root sends a helper (RL9_CAPABILITY_HELPER), replayed as that helper's
-/// unit alone, since its end hands the root a survivor, and one a helper's
-/// result returns (RL9_RESULT). The oracle is the snapshot's layout in
-/// recording.md: handle part (1), tag 5, the ordinal, kind 3 (`Random`), no
-/// stored bytes. Renaming the ordinal to one the unit never numbers ends
-/// the replay at that `TAKE`, in the unit that took it, with one line.
 #[test]
 #[ignore = "explicit native integration target"]
 fn u5_capabilities_replay_where_they_arrive() {
@@ -179,8 +149,6 @@ fn u5_capabilities_replay_where_they_arrive() {
         ),
         (RL9_RESULT, "u5c-result", "result", 0, "root", None),
     ];
-    // A capability's part where it arrives: handle (1), tag 5, its ordinal
-    // there (a send's canonical form has 0), `Random`, no stored bytes.
     let part = |w: &[u8]| matches!(w, [1, 5, o, 3, 0] if *o != 0);
     for backend in [Backend::Cranelift, Backend::Llvm] {
         for (source, name, printed, stream, unit, only) in cases {
@@ -358,7 +326,6 @@ fn standalone_helper_replays_served_udp_admission() {
     }
 }
 
-/// Waiting sends settled `Closed` (returning the item) and `Withdrawn` (on cancel).
 const U5_WAITING_REFUSALS: &str = r#"
 fn wait_close(take c: Client[u64]) -> u64 waits {
     match conn.send(c, 99) {
@@ -401,13 +368,6 @@ pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
 }
 "#;
 
-/// Waiting sends (`CONN_SEND` `ISSUE`) and their settlement `TAKE`s (tag 3:
-/// `Accepted`, `Closed`, `Withdrawn`) replay through the pending-send ledger.
-/// Before, any waiting send was refused at `ISSUE` (`a send that waits`).
-/// `RL9_ACCEPTED` (Accepted) and `U5_WAITING_REFUSALS` (Closed and Withdrawn)
-/// record and replay `Sealed` whole and `--unit root` on Cranelift and LLVM.
-/// Corrupting the settlement's `ISSUE` position in `RL9_ACCEPTED` ends replay
-/// `Diverged(Take)` at that settlement frame in `root` with one line.
 #[test]
 #[ignore = "explicit native integration target"]
 fn u5_waiting_sends_and_settlements_replay() {
@@ -456,7 +416,6 @@ fn u5_waiting_sends_and_settlements_replay() {
                 .unwrap()
                 .1
                 .tape_id;
-                // Settlement body: len 4, tag 3, issue position, outcome 0, send_seq.
                 let pattern = [4u8, 3, issue, 0];
                 let wrong = u4_patched(&tape, &tape_id, 0, |payload| {
                     let Some(i) = payload.windows(4).position(|w| w == pattern) else {
@@ -500,7 +459,6 @@ fn u5_waiting_sends_and_settlements_replay() {
                 .unwrap()
                 .1
                 .tape_id;
-                // Closed settlement body: tag 3, issue, outcome 1, Value(len 8, 99u64, 0 parts).
                 let pattern = [3u8, issue, 1, 8, 99, 0, 0, 0, 0, 0, 0, 0, 0];
                 let wrong = u4_patched(&tape, &tape_id, 0, |payload| {
                     let Some(i) = payload.windows(pattern.len()).position(|w| w == pattern) else {
@@ -524,12 +482,6 @@ fn u5_waiting_sends_and_settlements_replay() {
     }
 }
 
-/// `Shared` holders (including nested `Shared[Shared[u64]]` and a survivor
-/// `Shared` node) and TCP sockets replay where they arrive in entries and
-/// items (`RL9_SHARED`, `RL9_SURVIVOR`, `RL9_NESTED`, `RL9_SOCKET`), both
-/// whole and `--unit root` (and `--unit root.0` for helper streams), on
-/// Cranelift and LLVM. Corrupting an arriving `Shared` or `Socket` ordinal
-/// ends replay `Diverged(Take)` at that take frame in `root` with one line.
 #[test]
 #[ignore = "explicit native integration target"]
 fn u5_shared_and_socket_arrivals_replay() {
@@ -585,7 +537,6 @@ fn u5_shared_and_socket_arrivals_replay() {
                 .unwrap()
                 .1
                 .tape_id;
-                // Shared snapshot part: part_count 1, part tag 1, kind 1, ordinal g+4, home stream 1, node 2.
                 let pattern = [1u8, 1, 1, g + 4, 1, 0, 0, 0, 2];
                 let wrong = u4_patched(&tape, &tape_id, 0, |payload| {
                     let Some(i) = payload.windows(pattern.len()).position(|w| w == pattern) else {
@@ -644,7 +595,6 @@ fn u5_shared_and_socket_arrivals_replay() {
         .unwrap()
         .1
         .tape_id;
-        // Socket snapshot part: part_count 1, part tag 1, kind 2 (Stream), ordinal g+8, accepted 1.
         let pattern = [1u8, 1, 2, g + 8, 1];
         let wrong = u4_patched(&tape, &tape_id, 0, |payload| {
             let Some(i) = payload.windows(pattern.len()).position(|w| w == pattern) else {
@@ -666,7 +616,6 @@ fn u5_shared_and_socket_arrivals_replay() {
     }
 }
 
-/// A list of capabilities crosses into a helper entry and back in its result.
 const U5_HELPER_LIST: &str = r#"
 fn draw_and_return(take rs: List[Random]) -> List[Random] {
     let mut xs = take rs
@@ -690,12 +639,6 @@ pub fn main(tasks: Tasks, r: Random, out: Stdout) -> Result[(), Exit] waits {
 }
 "#;
 
-/// Lists whose elements hold handles (`RL9_LIST`, `RL9_VARIANT`'s
-/// `List[Option[Random]]`, and `U5_HELPER_LIST` across helper entry and
-/// result) replay per-element parts in items, entries and results, both whole
-/// and `--unit root` (and `--unit root.0` for `U5_HELPER_LIST`), on Cranelift
-/// and LLVM. Corrupting an arriving element's capability ordinal in `RL9_LIST`
-/// ends replay `Diverged(Take)` at that take frame in `root` with one line.
 #[test]
 #[ignore = "explicit native integration target"]
 fn u5_held_lists_replay() {
@@ -758,7 +701,6 @@ fn u5_held_lists_replay() {
                 .unwrap()
                 .1
                 .tape_id;
-                // Second element capability snapshot: part tag 1, kind 5, ordinal g+4, grant kind 3 (Random), 0 stored.
                 let pattern = [1u8, 5, g + 3, 3, 0, 1, 5, g + 4, 3, 0];
                 let wrong = u4_patched(&tape, &tape_id, 0, |payload| {
                     let Some(i) = payload.windows(pattern.len()).position(|w| w == pattern) else {

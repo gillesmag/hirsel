@@ -28,7 +28,6 @@ fn fmt_files_match_check_sites_and_prepare_the_whole_directory_before_writing() 
     assert_eq!(status, Some(1), "{check_stderr}");
     let (status, stdout, fmt_stderr) = run(&["fmt", dir.path().to_str().unwrap()]);
     assert_eq!(status, Some(1), "{fmt_stderr}");
-    // There are 21 scalars before `#` on line 2, including three multibyte scalars.
     let site = format!("{}:2:22-23", bad.display());
     assert!(
         check_stderr.contains(&format!("{site}: LANG-1 ")),
@@ -50,7 +49,6 @@ fn fmt_files_match_check_sites_and_prepare_the_whole_directory_before_writing() 
     assert_eq!(status, Some(0), "{stderr}");
     assert_eq!(std::fs::read(&good).unwrap(), b"fn a() {\n    1\n}\n");
 
-    // Write mode takes several paths and walks a directory as --check does.
     let tree = dir.path().join("tree");
     std::fs::create_dir_all(tree.join("nested")).unwrap();
     let file = dir.path().join("b.hirsel");
@@ -153,11 +151,6 @@ fn fmt_stdin_checks_exact_bytes_and_renders_refusals() {
     assert!(stderr.contains("<stdin>:2:22-23: LANG-1: "), "{stderr}");
 }
 
-/// Bug: `hirsel fmt DIR` parsed a package's foreign module as ordinary source and
-/// refused each bodiless `pub fn` with LANG-5 while `hirsel check` accepted the
-/// package (hirsel-lang/opus and hirsel-lang/miniaudio `native.hirsel`). Fmt reads
-/// every source in the mode its package manifest gives it, and its output for the
-/// foreign module is the hand-written canonical text: no body added or dropped.
 #[test]
 fn fmt_reads_a_foreign_module_as_check_does() {
     let law = PackageLaw::new();

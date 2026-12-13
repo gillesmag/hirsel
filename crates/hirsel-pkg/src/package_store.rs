@@ -24,7 +24,6 @@ pub enum Entry {
     Damaged,
 }
 
-/// Emit physical package work for an opted-in diagnostic run.
 pub fn trace_work(work: impl FnOnce() -> serde_json::Value) {
     if std::env::var_os("HIRSEL_TRACE_PACKAGE_WORK").is_some_and(|value| value == "1") {
         eprintln!("hirsel-package-work {}", work());
@@ -53,8 +52,6 @@ impl PackageStore {
         self.read_only_cache.as_deref()
     }
 
-    /// Keep a command's writes in a scratch store while retaining its normal
-    /// package cache and prior authenticated registry checkpoints for reads.
     pub fn with_temporary_cache(mut self, scratch: PathBuf) -> Self {
         self.read_only_cache = Some(std::mem::replace(&mut self.path, scratch));
         self
@@ -66,8 +63,6 @@ impl PackageStore {
             .expect("requested entry")
     }
 
-    /// Independent captures may finish out of order. The resolver consumes their results
-    /// in graph order, including I/O and validation errors.
     pub fn read_batch(&self, roots: &[Root]) -> BTreeMap<Root, io::Result<Entry>> {
         let mut entries = self.read_batch_at(&self.path, roots);
         if let Some(cache) = &self.read_only_cache {
@@ -139,10 +134,6 @@ impl PackageStore {
         Ok(true)
     }
 
-    /// Whether a store or vendored entry answers a binding of `root` that declares `source`.
-    /// A git source is answered only by the commit record its verified fetch wrote, in this
-    /// store or the toolchain's vendored store (GIT-12): an entry some other locator supplied
-    /// is not a hit for it.
     pub fn supplies(&self, source: Option<&SourceLocation>, root: Root) -> io::Result<bool> {
         let Some(source @ SourceLocation::Git(_)) = source else {
             return Ok(true);
@@ -168,8 +159,6 @@ impl PackageStore {
         }
     }
 
-    /// Records that the git source spelled `spelling` packs to `root`, once that root's
-    /// verified bundle is admitted. Other sources keep no record.
     pub fn record(&self, spelling: &str, root: Root) -> io::Result<()> {
         if !spelling.starts_with("git:") {
             return Ok(());
@@ -179,9 +168,6 @@ impl PackageStore {
         crate::fs::atomic_write(&path, &root.0)
     }
 
-    /// Copy one authorized pin from `host` into this sealed store: its entry and, for a git
-    /// source, the commit record that answers it there. `false` when `host` has no intact
-    /// entry for `root`; a missing or different commit record is left for resolution to refuse.
     pub fn admit_pin(&self, host: &PackageStore, root: Root, source: &str) -> io::Result<bool> {
         let Entry::Present(library) = host.read(root)? else {
             return Ok(false);
@@ -403,7 +389,6 @@ fn capture(file: File, length: usize, root: Root, mut buffer: BytesMut) -> io::R
     }
 }
 
-/// Decodes and verifies a fetched archive's bytes (section 7 steps 1 to 3).
 pub fn decode(id: &Id, pin: Root, source: &str, bytes: Vec<u8>) -> Result<PackageArchive, String> {
     let archive = PackageArchive::decode_as(bytes.into(), false)
         .map_err(|error| format!("{id}: {source} is not a package archive: {error}"))?;
@@ -436,7 +421,6 @@ fn entry_path(root: Root) -> PathBuf {
     Path::new(&hex[..2]).join(&hex[2..])
 }
 
-/// The commit record of a git source: `git/<64 hex>`, the SHA-256 of its source spelling.
 fn commit_path(spelling: &str) -> PathBuf {
     let digest = crate::package_content::archive_digest(spelling.as_bytes());
     Path::new("git").join(hirsel_core_ids::hex::encode(&digest))
@@ -450,7 +434,6 @@ fn hex_name(name: &std::ffi::OsStr, len: usize) -> bool {
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
 
-/// A request's authority to use HTTP and its lazy connection pool.
 #[derive(Clone)]
 pub struct Transport(Option<Arc<HttpPools>>);
 
@@ -485,7 +468,6 @@ impl Transport {
         Self(Some(Arc::default()))
     }
 
-    /// Run `start` before the first network request, shared by all clones and both HTTP pools.
     pub fn online_with_notice(start: impl Fn() + Send + Sync + 'static) -> Self {
         Self(Some(Arc::new(HttpPools {
             notice: Some(NetworkNotice {
@@ -508,7 +490,6 @@ impl Transport {
         self.0.is_none()
     }
 
-    /// `Ok(None)` offline; an error when the host has no usable TLS trust roots.
     pub fn agent(&self) -> Result<Option<&ureq::Agent>, hirsel_http::NoTrustRoots> {
         let Some(pools) = &self.0 else {
             return Ok(None);
@@ -539,15 +520,12 @@ impl Transport {
     }
 }
 
-/// The host's roots, the proxy from the environment, and the package source stall bound.
 fn http_agent(workers: Option<usize>) -> Pool {
     let per_host =
         workers.unwrap_or(hirsel_config_schema::launch::FETCH_WORKERS.default.unwrap() as usize);
     hirsel_http::package_agent(per_host, workers)
 }
 
-/// One GET of a URL source, following only HTTPS redirects. The archive reader
-/// inflates and hashes each entry directly from the bounded response body.
 pub fn fetch_https(
     transport: &Transport,
     url: &str,

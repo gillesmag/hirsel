@@ -53,7 +53,6 @@ impl Invocation {
     }
 }
 
-/// Private bindings name a physical directory and its identity at registration.
 #[derive(Clone, Debug)]
 pub struct Override {
     pub directory: PathBuf,
@@ -145,8 +144,6 @@ pub fn discover(
     })
 }
 
-/// The project pin for an automation job that names the checkout it trusts.
-/// No manifest above `root` is opened, and bindings and defaults do not apply.
 pub fn pinned_within(directory: &Path, root: &Path) -> Result<Option<Winner>> {
     let root = root
         .canonicalize()

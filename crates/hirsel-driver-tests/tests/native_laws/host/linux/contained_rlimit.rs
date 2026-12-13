@@ -1,9 +1,3 @@
-/// FW30: a host memory refusal in contained code stops the run with
-/// `HostMemory` (status 102, FFI-13 Bytes / FAIL-15) instead of falling into
-/// `trap_text`'s abort arm: the reservation of a fresh slot under `RLIMIT_AS`
-/// = 2 GiB (below the 4 GiB + 64 MiB reservation), and a granted grow on a
-/// reused slot under `RLIMIT_DATA` = 96 MiB, whose 128 MiB `mprotect` the host
-/// refuses.
 #[cfg(target_os = "linux")]
 #[test]
 fn contained_host_memory_refusal_stops_with_host_memory() {

@@ -1,14 +1,9 @@
-//! The source workspace a library root (`--libraries`) holds a package in.
-
 use super::{CaptureBudget, Manifests, Workspace, identity, read_manifest};
 use crate::package_dir::MANIFEST;
 use crate::package_files::{Captured, open_directory};
 use std::path::Path;
 
 impl Workspace {
-    /// The source workspace of a package a library root holds at `<programs>/<name>`. It
-    /// stops at `programs`; when `programs` has no manifest, the packages it holds form the
-    /// workspace, as in a partial tree the toolchain packer builds.
     pub(crate) fn discover_library(
         dir: &Path,
         programs: &Path,

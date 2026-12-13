@@ -1,4 +1,3 @@
-//! Host bootstrap exporter. The caller pins the accepted root before opening the document.
 hirsel_guard::install!();
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);

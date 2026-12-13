@@ -303,7 +303,7 @@
     "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
   },
   "crates/hirsel-core-program-tests/tests/llvm_source.rs": {
-    "lines": 4531,
+    "lines": 4368,
     "raise_revision": 2,
     "reason": "coverage-c3-2578"
   },
@@ -379,7 +379,7 @@
     "reason": "CoreIR v11 ownership slice 2: pointer modes, copy transfers, closed sequence instructions"
   },
   "crates/hirsel-driver-tests/tests/native_laws/recording_build_native.rs": {
-    "lines": 2171,
+    "lines": 2088,
     "raise_revision": 5,
     "reason": "coverage-c3-2578"
   },

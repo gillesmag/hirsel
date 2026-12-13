@@ -1,11 +1,8 @@
-//! The public `places.publish` request body (not launcher.Tree / its manifest).
 use super::Hash;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::{Component, Path};
 
-/// Borrows the staged bytes, including the lock; no path here is opened.
-/// The admission owner applies its request/expanded-byte limits before parsing.
 pub struct Submission<'a> {
     pub(super) tree: Hash,
     pub package: &'a str,
@@ -75,7 +72,6 @@ impl<'a> Submission<'a> {
         self.files["hirsel.lock"]
     }
 
-    /// The launcher records exactly the staged roots it admitted to the sealed view.
     pub fn with_supplied(mut self, supplied: &'a [[u8; 32]]) -> Self {
         self.supplied = supplied;
         self

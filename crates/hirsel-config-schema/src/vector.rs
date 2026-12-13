@@ -1,4 +1,3 @@
-//! Prepare a generated vector package using only checked source intervals.
 use crate::{Config, Edit, Limits, PathPart, pkg_v1, quote, read_bounded};
 use PathPart::{Field, Index, Key};
 use hirsel_data::decode;
@@ -15,7 +14,6 @@ fn apply(source: &mut String, edit: Option<Edit>) {
     }
 }
 
-/// Compose a checked test manifest for a generated fixture directory.
 pub fn compose(package: &Path, vector: &Path, directory: &Path) -> Result<String, Failure> {
     let directory = directory
         .to_str()
@@ -26,7 +24,6 @@ pub fn compose(package: &Path, vector: &Path, directory: &Path) -> Result<String
     compose_fragment(base, spec, Some(directory), None)
 }
 
-/// Compose a projection in the source workspace, keeping its logical grants.
 pub fn compose_static(
     package: &[u8],
     vector: &[u8],
@@ -85,8 +82,6 @@ fn compose_fragment(
     let tests = doc
         .literal(&[Field("tests".into())])
         .ok_or("missing vector tests")?;
-    // The generated package substitutes its vector suite for the original
-    // suite, including any comments belonging to the old suite.
     let original = decode(base.as_bytes(), &base_schema, limits)?;
     let field = Field("tests".into());
     if let Some(span) = original.literal_span(std::slice::from_ref(&field)) {

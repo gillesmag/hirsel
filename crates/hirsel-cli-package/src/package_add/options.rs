@@ -1,12 +1,9 @@
-// `hirsel add`'s command line: the SOURCE forms and the options (packages.md section 11).
-
 use super::{Failure, git};
 use hirsel_cli_args::{AddOption as Opt, Request};
 use hirsel_pkg::package_content::{Id, Root};
 use hirsel_pkg_registry::package_sources::PackageSources;
 use std::path::PathBuf;
 
-/// A refused SOURCE: `first`, then every accepted form with one example.
 pub(super) fn refused(first: &str) -> Failure {
     format!("{first}\n{}", hirsel_cli_args::ADD_SOURCES.trim_end()).into()
 }
@@ -76,17 +73,14 @@ pub(super) struct Options {
     pub(super) alias: Option<String>,
     pub(super) workspace: bool,
     pub(super) plan: bool,
-    /// The ceiling `--allow` names: the only authority `add` ever writes into a binding.
     pub(super) allow: u32,
 }
 
-/// `--allow Net,Clock` as a grant mask. Each name is a launch grant kind, named once.
 fn allow_mask(value: &str) -> Result<u32, Failure> {
     hirsel_pkg::package_manifest::capability_mask(value)
         .map_err(|error| format!("--allow: {error}").into())
 }
 
-/// The `--allow` spelling of a ceiling, in grant order.
 pub(crate) fn allow_text(mask: u32) -> String {
     hirsel_core_driver::reachability::authority::card::names(mask).join(",")
 }
@@ -188,7 +182,6 @@ impl Options {
         })
     }
 
-    /// A cooldown refusal names the exact add that takes its youngest eligible release now.
     pub(super) fn cooldown(&self, error: Failure) -> Failure {
         use hirsel_pkg_registry::registry_select::{RegistryCooldown, age_text};
         let Some(young) = error.downcast_ref::<RegistryCooldown>() else {

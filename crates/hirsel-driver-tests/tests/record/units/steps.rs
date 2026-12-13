@@ -8,15 +8,6 @@ use hirsel_driver_fixtures::tape_run;
 use hirsel_pkg::grant::kind as grant_kind;
 use std::path::Path;
 
-// MEM-30 step accounts under recording (docs/recording.md, "Step accounts"):
-// a same-unit spawn shares its spawner's account, so the order of the
-// participants' turns decides who spends its last steps, and a helper's
-// unused grant goes back to its donor at the join. Included from
-// recording_units_native.rs.
-
-/// Two children and their parent share one account and each spins across
-/// slices, so their turns interleave. `BUDGET` either fits all 340,000
-/// iterations or runs out in whichever participant the turn order reaches.
 const STEPS_RACE: &str = r#"
 fn spin_to(n: u64) -> u64 {
     let mut i = 0u64
@@ -45,11 +36,6 @@ pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
 }
 "#;
 
-/// Two children share the parent's account and each first writes to a served
-/// `Stdout`, so each parks on the port with no event of its own: the recorded
-/// `TURN` of the second child falls where the first parked, at the first
-/// child's provider entry. The parent answers the oldest call first, so a
-/// replay that parked the children in the other order wakes the wrong one.
 const STEPS_PARK: &str = r#"
 fn say(take o: Stdout) -> u64 waits {
     result.unwrap(stdout.write(o, "w"))
@@ -83,9 +69,6 @@ pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
 }
 "#;
 
-/// A helper takes half of its donor's 400,000 and spends about 1,000; the
-/// owner's continuation of 300,000 iterations fits only with the helper's
-/// residual back.
 const STEPS_REFUND: &str = r#"
 fn spin_to(n: u64) -> u64 {
     let mut i = 0u64
@@ -130,12 +113,6 @@ fn steps_build(dir: &Path, source: &str, name: &str, backend: Backend) -> std::p
     product.build(&entry, &options).unwrap().executable
 }
 
-/// A spawn-then-continue run whose aggregate work fits completes; one whose
-/// budget runs short fails in the participant the turn order reaches. With
-/// recording off and on the outcome is the same, and the recording replays
-/// `Sealed`: the replay starts each participant's turn at its recorded
-/// `TURN`, so the same participant spends the last step and is refused at
-/// the same step. A `TURN` naming a task the unit does not have diverges.
 #[test]
 #[ignore = "explicit native integration target"]
 fn steps_shared_turns_replay() {
@@ -191,8 +168,6 @@ fn steps_shared_turns_replay() {
             .unwrap()
             .1
             .tape_id;
-            // A TURN with its task bit (0x10 | kind 15), its gap and task as
-            // one-byte varints, renamed to task 99.
             let wrong = u4_patched(&tape, &tape_id, 0, |payload| {
                 turns.iter().any(|&(gap, task)| {
                     if gap >= 128 || task >= 128 {
@@ -219,9 +194,6 @@ fn steps_shared_turns_replay() {
                 "{backend:?} {budget}: {err}"
             );
 
-            // A slice end moved off its recorded place: the same TURN, its
-            // slice bit (0x20) cleared, says its task was dispatched after a
-            // park where the run ended a slice.
             assert!(!sliced.is_empty(), "{backend:?} {budget}");
             let moved = u4_patched(&tape, &tape_id, 0, |payload| {
                 sliced.iter().any(|&(gap, task)| {
@@ -249,8 +221,6 @@ fn steps_shared_turns_replay() {
                 "{backend:?} {budget}: {err}"
             );
         }
-        // The second child's TURN falls at the first child's provider entry,
-        // where the recording dispatched it only after the first child parked.
         let program = steps_build(dir.path(), STEPS_PARK, "park", backend);
         let path = dir.path().join(format!("park-{backend:?}.tape"));
         let (code, out, err) = tape_run(&program, &[], Some(&path));
@@ -269,10 +239,6 @@ fn steps_shared_turns_replay() {
     }
 }
 
-/// The owner's continuation needs the helper's unused grant: the run says
-/// "refunded" with recording off and on, and replays `Sealed` whole and per
-/// unit, the owner taking the residual from its own `TAKE`. A `TAKE` whose
-/// residual exceeds the grant the owner debited diverges.
 #[test]
 #[ignore = "explicit native integration target"]
 fn steps_helper_residual_replays() {
@@ -297,8 +263,6 @@ fn steps_helper_residual_replays() {
             "{backend:?}: {err}"
         );
         let streams = unit_streams(&path, &format!("{backend:?}"), &["root", "root.0"]);
-        // The helper's entry bound is its grant; its END and the owner's
-        // TAKE carry the same residual, below the grant.
         let grant = streams[1].0.as_ref().unwrap().body().bound.unwrap();
         let ended = streams[1].1.iter().find_map(|f| match f {
             Frame::HelperEnd { ending, .. } => Some(ending.residual()),
@@ -327,10 +291,6 @@ fn steps_helper_residual_replays() {
             );
         }
 
-        // The owner's TAKE: tag 4, ordinal, Returned (0), the value's 8
-        // plain bytes of 1000 and no parts, then the residual varint; it
-        // becomes one more than the grant, as long a varint as the residual
-        // when both take three bytes.
         let tape = std::fs::read(&path).unwrap();
         let tape_id = hirsel_tape_format::Index::open(|at: u64, b: &mut [u8]| {
             std::os::unix::fs::FileExt::read_at(&std::fs::File::open(&path).unwrap(), b, at)
@@ -370,6 +330,5 @@ fn steps_helper_residual_replays() {
             "{backend:?}: {err}"
         );
     }
-    // Another build grants and leaves the same steps.
     assert_eq!(builds[0], builds[1]);
 }

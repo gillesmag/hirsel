@@ -1,18 +1,11 @@
-//! The reviewed decoder cohort `registry`: a checkpoint note, a status entry
-//! bundle and a release entry bundle, each under the laws' fixed trust and time.
-
 use super::*;
 
-// tools/decoder-fuzz builds the driver's test configuration with the libFuzzer
-// callback for nightly discovery. No other build compiles it.
 #[cfg(fuzzing)]
 #[path = "../../../../../tools/decoder-fuzz/host_target.rs"]
 mod host_target;
 
 const SURFACES: [&str; 3] = ["note", "status", "inclusion"];
 
-/// The reference reading of an entry bundle: each row is a big-endian u16
-/// length and that many bytes.
 fn framed(mut bytes: &[u8]) -> Option<Vec<Vec<u8>>> {
     let mut rows = Vec::new();
     while let [high, low, rest @ ..] = bytes {
@@ -28,8 +21,6 @@ fn refusal(error: Error) -> String {
     text.split([' ', '{', '(']).next().unwrap().to_owned()
 }
 
-/// A checkpoint note against the release log's pinned trust. An accepted
-/// note is retained as given and is its own successor.
 fn observe_note(bytes: &[u8]) -> Result<String, String> {
     let trust = policy(Log::Release);
     let head = trust
@@ -50,9 +41,6 @@ fn observe_note(bytes: &[u8]) -> Result<String, String> {
     ))
 }
 
-/// A log whose one entry bundle is `bytes`, under a head the fixed log key
-/// signs over the reference reading of its rows. Bytes with no such reading
-/// stand as one row, which no reader may accept as a bundle.
 struct Served<'a> {
     bytes: &'a [u8],
     rows: Option<Vec<Vec<u8>>>,
@@ -83,8 +71,6 @@ impl<'a> Served<'a> {
     }
 }
 
-/// A status entry bundle replayed from an empty state. A refusal leaves the
-/// state empty. An accepted replay projects each release's disposition.
 fn observe_status(bytes: &[u8]) -> Result<String, String> {
     let served = Served::new(Log::Status, STATUS, bytes);
     let legal_key = ed25519_public(&FIRST.private()).unwrap();
@@ -124,8 +110,6 @@ fn observe_status(bytes: &[u8]) -> Result<String, String> {
     Ok(text)
 }
 
-/// A release entry bundle listed under its head. Each listed release is
-/// then included at its own index under the same head.
 fn observe_inclusion(bytes: &[u8]) -> Result<String, String> {
     let served = Served::new(Log::Release, RELEASE, bytes);
     let releases = served
@@ -165,9 +149,6 @@ fn observe(surface: &str, bytes: &[u8]) -> Result<String, String> {
     }
 }
 
-/// Discovery's entry to the owner predicates. The first byte selects the
-/// surface, so an edited input keeps its parent's. `expect` is a declared
-/// status that the observation must also meet. Returns the observation.
 #[cfg(fuzzing)]
 fn discovered(input: &[u8], _schedule: usize, expect: Option<&str>) -> String {
     let surface = input
@@ -221,7 +202,6 @@ fn reviewed_registry() {
         "c2sp-signed-note",
     )
     .unwrap();
-    // Accepted and refused cases of each surface.
     let mut seen = [[0; 2]; SURFACES.len()];
     for (case, bytes) in cases {
         let id = &case.id;
@@ -237,7 +217,6 @@ fn reviewed_registry() {
             matches!(case.schedules.as_slice(), [one] if one.kind == "contiguous"),
             "{id}"
         );
-        // Two replays, each from a new trust policy and an empty state.
         let first = observe(surface, &bytes);
         assert_eq!(observe(surface, &bytes), first, "{id}: replay");
         let observed = match first {

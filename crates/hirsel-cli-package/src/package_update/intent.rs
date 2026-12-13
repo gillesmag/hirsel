@@ -1,6 +1,3 @@
-//! One durable redo record per workspace. The scope lock covers both applying
-//! a new edit and replaying one, and the record owns every byte until the last
-//! target is durable. A single reusable stage stays beside the record.
 use super::Failure;
 use hirsel_durable_publish::durable_publish;
 use hirsel_host_tools::fd_path;
@@ -158,8 +155,6 @@ pub(super) fn apply(
     let stage_path = root.join(STAGE);
     for target in targets {
         let file = target.edit;
-        // Recheck the final entry before replacing it, without following links.
-        // Its parent is the open directory validated before recording the edit.
         file_mode(&target.path)?;
         stage(&stage_path, file.mode, |stage| {
             stage.write_all(file.contents.as_bytes())
@@ -182,8 +177,6 @@ pub(super) fn apply(
 
 pub(crate) fn recover(scope: &File) -> Result<(), Failure> {
     let root = fd_path(scope)?;
-    // An unrenamed stage, whether from preparing the intent or one target,
-    // is never needed. The durable intent holds the complete replacement set.
     match fs::remove_file(root.join(STAGE)) {
         Ok(()) => scope.sync_all()?,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}

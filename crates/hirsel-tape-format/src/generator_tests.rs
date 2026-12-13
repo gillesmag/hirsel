@@ -58,8 +58,6 @@ fn call_part(opcode: u8) -> bool {
     )
 }
 
-/// docs/recording.md, "Unit operations" and the served-port paragraph: these
-/// operations are only ever an `OP`.
 fn op_only(opcode: u8) -> bool {
     matches!(
         opcode,
@@ -73,8 +71,6 @@ fn op_only(opcode: u8) -> bool {
     )
 }
 
-/// The same paragraph: a served port's `PORT_NEXT` is always an `ISSUE` and a
-/// `DONE`, and the call parts are no frames at all.
 fn shape_allowed(opcode: u8, issue: bool) -> bool {
     !call_part(opcode)
         && if issue {
@@ -109,7 +105,6 @@ fn port_next_out(size: usize, entropy: &[u8]) -> Out {
         };
     }
     let mut payload = Vec::with_capacity(size);
-    // Stat on the root, followed by its one input field.
     for word in [3u64, 0, (size - PORT_CALL_WORDS) as u64, 0, 0, 0, 0, 0, 0] {
         payload.extend_from_slice(&word.to_le_bytes());
     }
@@ -129,7 +124,6 @@ fn udp_receive_out(opcode: u8, size: usize, entropy: &[u8]) -> Out {
             ..Out::default()
         };
     }
-    // Two packet records of 36 bytes each precede the received bytes.
     let data = &entropy[..size.saturating_sub(72)];
     let (first, second) = data.split_at(data.len() / 2);
     let mut payload = Vec::with_capacity(72 + data.len());
@@ -201,8 +195,6 @@ fn out_for(opcode: u8, size: usize, entropy: &[u8]) -> Out {
                 payload.extend([8].iter().chain(b"a.test.x").chain(&[7; 32]));
             }
         } else if crate::payload::slot_op(opcode) {
-            // An answer is `00` and its bytes or one status byte; a seed part
-            // is its bytes. Both may pass one chunk.
             payload = match opcode {
                 op::SEED_READ => entropy[..size].to_vec(),
                 op::PLACE_LINK_SEND => vec![if size % 2 == 0 { 0 } else { 5 }],
@@ -344,14 +336,8 @@ fn op_case(opcode: u8, size: usize, entropy: &[u8]) -> Vec<Vec<Frame>> {
     cases
 }
 
-/// Boundary values for one survivor field: the varint length steps and the
-/// type's extremes.
 const EDGES: [u64; 7] = [0, 1, 127, 128, 16_383, 16_384, u64::MAX];
 
-/// A helper-end TAKE body written from docs/recording.md alone: arrival kind 4,
-/// the helper ordinal, outcome `Returned` with the unit value, then each
-/// survivor as kind `u8`, origin kind `u8` for kinds 2 and 7, stream `u32`,
-/// ordinal `varint` and amount `u64`.
 fn helper_end_body(survivors: &[(u8, Option<u8>, u32, u64, u64)]) -> Vec<u8> {
     let mut body = vec![4, 3, 0, 0, 0, 0, 0];
     put_varint(&mut body, survivors.len() as u64);
@@ -365,7 +351,6 @@ fn helper_end_body(survivors: &[(u8, Option<u8>, u32, u64, u64)]) -> Vec<u8> {
     body
 }
 
-/// The survivor kinds recording.md names: connection 0 to sealed bytes 7.
 const SURVIVOR_KINDS: [u8; 8] = [0, 1, 2, 3, 4, 5, 6, 7];
 
 fn generated_survivors(random: &mut SplitMix64) -> Vec<(u8, Option<u8>, u32, u64, u64)> {
@@ -386,7 +371,6 @@ fn generated_survivors_name_their_spec_fields() {
     for seed in 0..32u64 {
         let mut random = SplitMix64::new(0x1414_2222_0000_0000 + seed);
         let mut expected = generated_survivors(&mut random);
-        // Shuffle so every kind sits beside every other at some seed.
         for i in (1..expected.len()).rev() {
             expected.swap(i, random.next() as usize % (i + 1));
         }
@@ -414,7 +398,6 @@ fn generated_survivors_name_their_spec_fields() {
         let streams = survivors.iter().map(|s| s.name.stream).collect::<Vec<_>>();
         let want = expected.iter().map(|s| s.2).collect::<Vec<_>>();
         assert_eq!(streams, want, "seed {seed}");
-        // The encoder writes them in the wire's ascending order.
         let mut sorted = expected.clone();
         sorted.sort_unstable();
         assert_eq!(
@@ -422,7 +405,6 @@ fn generated_survivors_name_their_spec_fields() {
             helper_end_body(&sorted),
             "seed {seed}"
         );
-        // The kind after the last one the format names is Corrupt.
         let past = SURVIVOR_KINDS[7] + 1;
         let mut bad = helper_end_body(&expected[..1]);
         bad[7] = past;
@@ -465,7 +447,6 @@ fn generated_opcodes_and_payload_boundaries_round_trip() {
                     assert_eq!(decoded, case, "seed {seed} opcode {opcode} size {size}");
                 }
             }
-            // A shape the spec forbids never decodes as some other frame.
             let args = args_for(opcode, 17, &entropy);
             let (task, object) = (1 + seed, 3);
             if !shape_allowed(opcode, true) {
@@ -503,8 +484,6 @@ fn generated_opcodes_and_payload_boundaries_round_trip() {
     }
 }
 
-/// Every taped grant body: each kind, a Dir and a stream both ways, and
-/// Args and Exec at `size`. An Exec snapshot is never empty.
 fn grant_bodies(size: usize, entropy: &[u8]) -> Vec<GrantBody> {
     let mut bodies = vec![
         GrantBody::Args(entropy[..size.min(entropy.len())].to_vec()),
@@ -536,10 +515,6 @@ fn grant_bodies(size: usize, entropy: &[u8]) -> Vec<GrantBody> {
     bodies
 }
 
-/// A read-only Dir is Dir's kind byte and a read-only bit; kind byte 17 is
-/// Places, a call slot whose GRANT is a carrier (slot_tests.rs). An Exec
-/// snapshot is a carrier: total T, then a first chunk of 1 to min(T, 64 KiB)
-/// bytes that DATA frames continue.
 #[test]
 fn read_only_dir_grant_keeps_its_kind_and_a_bare_places_is_refused() {
     let dir = |read_only| Frame::Grant {
@@ -562,7 +537,6 @@ fn read_only_dir_grant_keeps_its_kind_and_a_bare_places_is_refused() {
             "{refused:?}"
         );
     }
-    // T = 2 as a 1-byte first chunk, then one DATA frame of 1 byte.
     let exec = [F_GRANT, 0, GrantKind::Exec as u8, 2, 1, b'a'];
     let exec = [&exec[..], &[F_DATA, 1, b'b']].concat();
     assert_eq!(
@@ -572,7 +546,6 @@ fn read_only_dir_grant_keeps_its_kind_and_a_bare_places_is_refused() {
             body: GrantBody::Exec(b"ab".to_vec()),
         }])
     );
-    // Every kind the runtime ABI names but no tape grants is refused.
     for kind in [
         GrantKind::Foreign,
         GrantKind::Compiler,
@@ -841,8 +814,6 @@ fn every_byte_flip_is_damage_corruption_or_the_same_sealed_tape() {
 
 #[test]
 fn homed_clock_snapshots_keep_identity_and_reject_other_kinds() {
-    // Two snapshots share home (stream 7, object 300). Receiving ordinals
-    // are 2 and 2, and the canonical sender's form drops only those two bytes.
     let arrived = [
         0, 2, 1, 13, 2, 2, 7, 0, 0, 0, 0xac, 2, 1, 13, 2, 2, 7, 0, 0, 0, 0xac, 2,
     ];
@@ -896,8 +867,6 @@ fn clock_idle_distinguishes_none_from_deadline_zero() {
 
 #[test]
 fn out_fields_follow_the_status_and_written_table() {
-    // docs/recording.md `Out`: status u8, value varint, an ERROR's tag u8 and
-    // code varint, then written varint when the op's row records it.
     let frame_of = |opcode: u8, out: Out| Frame::Op {
         task: 0,
         op: opcode,
@@ -905,7 +874,6 @@ fn out_fields_follow_the_status_and_written_table() {
         args: Args::of(&[]),
         out,
     };
-    // The frame bytes before `Out`: a success Out is [0, 0], plus written 0 on WRITE.
     let head = |opcode: u8| {
         let out = Out {
             written: (opcode == op::WRITE).then_some(0),
@@ -924,10 +892,8 @@ fn out_fields_follow_the_status_and_written_table() {
         ..Out::default()
     };
     for (opcode, out, tail) in [
-        // A writing op records written after the error, whatever the status.
         (op::WRITE, failed(Some(2)), vec![1, 0, 5, 3, 2]),
         (op::WRITE, written(2), vec![0, 0, 2]),
-        // SEND_SECRET records written only when it failed.
         (op::SEND_SECRET, failed(Some(2)), vec![1, 0, 5, 3, 2]),
         (op::SEND_SECRET, Out::default(), vec![0, 0]),
     ] {
@@ -936,9 +902,6 @@ fn out_fields_follow_the_status_and_written_table() {
         assert_eq!(wire, [head(opcode), tail].concat(), "{frame:?}");
         assert_eq!(Decoder::default().block(&wire, false), Ok(vec![frame]));
     }
-    // Encode refuses, writing nothing, a written its row does not record (it
-    // would be dropped) or a missing written its row records (it would be
-    // invented), under each status.
     let with = |status, written| Out {
         status,
         written,
@@ -965,7 +928,6 @@ fn out_fields_follow_the_status_and_written_table() {
         );
         assert!(bytes.is_empty(), "{frame:?}");
     }
-    // A status past TIMED_OUT, and rows missing the written they must carry.
     for (opcode, tail) in [
         (op::WRITE, vec![4, 0, 0]),
         (op::WRITE, vec![1, 0, 5, 3]),

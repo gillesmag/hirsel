@@ -22,8 +22,6 @@ enum Assets {
     },
 }
 
-/// Where release assets are downloaded from. Signed records always come from
-/// the published catalog, whichever asset source is in use.
 pub struct ReleaseSource {
     assets: Assets,
     agent: OnceLock<std::result::Result<Agent, hirsel_http::NoTrustRoots>>,
@@ -109,8 +107,6 @@ impl ReleaseSource {
         assert!(self.agent.set(Ok(agent)).is_ok());
     }
 
-    /// Stream the release archive into `file` and check its compressed
-    /// digest. Admission rechecks the descriptor before parsing.
     pub(crate) fn download_to(
         &self,
         plan: &Plan,

@@ -125,8 +125,6 @@ pub fn read_tick[T: codec](b: Bytes) -> Result[Tick[T], std.codec.DecodeError] {
     );
 }
 
-/// `exec.spawn` is a `core` function over the bodiless `ExecSpawn` operation; `host.connect`
-/// is the bodiless `Connect` operation itself.
 const REACH_EXEC: &str =
     "local/lib@1/lib/ping -> local/lib@1/lib/dial -> core@1/exec/spawn -> ExecSpawn";
 const REACH_BASE: &str = r#"
@@ -154,7 +152,6 @@ fn dial(n: Net, addr: Addr, e: Exec, l: Launch) -> Result[Socket, NetError] wait
 }
 "#;
 
-/// Members `app` and `lib`, with `app` binding `lib` under `authority`.
 fn reach_workspace(law: &PackageLaw, source: &str, authority: &str) {
     law.write(
         "hirsel.hcfg",
@@ -175,9 +172,6 @@ fn reach_workspace(law: &PackageLaw, source: &str, authority: &str) {
     );
 }
 
-/// The bug: `audit --json` names a different call path than the refusal, or none, for a
-/// kind an export reaches through a private callee. The oracle is the path read off
-/// `REACH_HEAD`.
 fn audit_json_witnesses_the_refusal_path() {
     let law = PackageLaw::new();
     reach_workspace(&law, REACH_HEAD, "[Net]");
@@ -215,9 +209,6 @@ fn audit_json_witnesses_the_refusal_path() {
     );
 }
 
-/// The bug: a callee's body changes and an export with an unchanged signature starts to
-/// reach `Exec`, while another stops reaching it, and the audit does not show it. The
-/// oracle is the kind set of each revision and the call path, read off the two sources.
 #[test]
 fn audit_since_diffs_own_packages_against_a_revision() {
     let law = PackageLaw::new();
@@ -651,7 +642,6 @@ pub fn ping(n: Net, e: Env, addr: Addr) -> Result[Socket, NetError] waits {
     );
     assert_eq!(snapshot(), before);
 
-    // D6: the refusal's `next` is the edit that widens the ceiling, then the same update.
     let (status, refused, stderr) = result(
         invocation_command(&law, "app", "update", &["effects", "--json"])
             .output()
@@ -685,8 +675,6 @@ pub fn ping(n: Net, e: Env, addr: Addr) -> Result[Socket, NetError] waits {
     let span = |key: &str| edit["span"][key].as_u64().unwrap() as usize;
     widened.replace_range(span("start")..span("end"), edit["text"].as_str().unwrap());
 
-    // The widened ceiling permits the upgrade, but does not by itself approve
-    // newly reachable Env. Both renderings must leave the input files alone.
     law.app("app", &tail(&root, "authority: [Net, Env]"));
     assert_eq!(
         fs::read_to_string(law.path("app/hirsel.hcfg")).unwrap(),
@@ -814,7 +802,6 @@ fn library_assets_export_direct_verified_and_reviewed() {
         ])
     };
     let changed = write("1.0.1", b"\0asm!");
-    // A changed locator must not replace the frozen bytes.
     PackageLaw::pass(export("gfx", "out"));
     let rows: Vec<serde_json::Value> =
         serde_json::from_slice(&fs::read(law.path("out/assets.json")).unwrap()).unwrap();

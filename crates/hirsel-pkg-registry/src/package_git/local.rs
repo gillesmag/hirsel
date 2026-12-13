@@ -1,8 +1,3 @@
-//! A repository on this machine as a git source (GIT-1 `file://`): objects are read from its
-//! object database, loose or packed, as the snapshot asks for them. Every object is hashed and
-//! must have the id it was read by, as GIT-9 checks a fetched pack. No program runs and nothing
-//! in the repository is written (GIT-4).
-
 use super::Failure;
 use super::hash::{Format, Oid, object_id};
 use super::pack::{DEPTH_LIMIT, Kind, OBJECT_LIMIT, Objects, apply};
@@ -22,8 +17,6 @@ fn read_failed(path: &Path, error: std::io::Error) -> Failure {
     cause(format!("cannot read {}: {error}", path.display()))
 }
 
-/// The repository a path is in: the top of its work tree (or the bare repository itself) and
-/// the path below that top, `None` at the top.
 pub fn locate(path: &Path) -> Result<(PathBuf, Option<String>), String> {
     let path = fs::canonicalize(path).map_err(|error| format!("{}: {error}", path.display()))?;
     if !path.is_dir() {
@@ -50,8 +43,6 @@ pub fn locate(path: &Path) -> Result<(PathBuf, Option<String>), String> {
     Ok((top.to_owned(), dir))
 }
 
-/// The git directory of the repository at `top`: `top/.git`, the directory a `.git` file names,
-/// or `top` itself when it is a bare repository.
 fn git_dir(top: &Path) -> Option<PathBuf> {
     let dot = top.join(".git");
     let metadata = fs::symlink_metadata(&dot).ok();
@@ -66,7 +57,6 @@ fn git_dir(top: &Path) -> Option<PathBuf> {
     }
 }
 
-/// The object directories of the repository at `top`: its own, then each alternate.
 fn object_dirs(top: &Path) -> Result<Vec<PathBuf>, Failure> {
     let git =
         git_dir(top).ok_or_else(|| cause(format!("{} is not a git repository", top.display())))?;
@@ -86,15 +76,12 @@ fn object_dirs(top: &Path) -> Result<Vec<PathBuf>, Failure> {
     Ok(dirs)
 }
 
-/// One pack of the repository: its file, and its index's sorted ids and entry offsets.
 struct LocalPack {
     path: PathBuf,
     file: File,
-    /// The end of the last entry: the file's length less its trailing checksum.
     end: u64,
     ids: Vec<u8>,
     offsets: Vec<u64>,
-    /// Every entry offset, ascending, to bound an entry's compressed bytes.
     sorted: Vec<u64>,
 }
 
@@ -103,7 +90,6 @@ fn be32(bytes: &[u8], at: usize) -> Option<u32> {
 }
 
 impl LocalPack {
-    /// Reads index version 2 at `idx` for the pack beside it.
     fn open(idx: &Path, format: Format) -> Result<Self, Failure> {
         let bad = || {
             cause(format!(
@@ -165,7 +151,6 @@ impl LocalPack {
         None
     }
 
-    /// The bytes of the entry at `offset`, up to the next entry.
     fn entry(&self, offset: u64) -> Result<Vec<u8>, Failure> {
         let bad = || cause(format!("{} has no entry at {offset}", self.path.display()));
         let next = match self.sorted.binary_search(&offset) {
@@ -187,7 +172,6 @@ impl LocalPack {
     }
 }
 
-/// A repository on this machine, read object by object.
 pub struct Local {
     top: PathBuf,
     format: Format,
@@ -223,7 +207,6 @@ fn inflate(data: &[u8], size: u64, what: &dyn Fn() -> String) -> Result<Vec<u8>,
 }
 
 impl Local {
-    /// Opens the repository whose work tree (or bare directory) is `top`, for ids of `format`.
     pub fn open(top: &Path, format: Format) -> Result<Self, Failure> {
         let dirs = object_dirs(top)?;
         let mut packs = Vec::new();
@@ -251,7 +234,6 @@ impl Local {
         })
     }
 
-    /// Object `id` and its kind, hashed against `id`; `None` when the repository lacks it.
     fn object(&self, id: &Oid, depth: u32) -> Result<Option<(Kind, Arc<Vec<u8>>)>, Failure> {
         if let Some(found) = self.cache.lock().unwrap().0.get(id) {
             return Ok(Some(found.clone()));
@@ -401,7 +383,6 @@ impl Local {
         Ok((kind, out))
     }
 
-    /// Refuses a repository without commit `id`, before the snapshot reads it.
     pub fn require(&self, id: &Oid) -> Result<(), Failure> {
         match self.object(id, 0)? {
             Some((Kind::Commit, _)) => Ok(()),

@@ -1,12 +1,9 @@
-//! A recorded test run and its replay (PROG-4, `--replay`): the recording
-//! build's launch, then, once it passed untruncated, the replay build's.
 use super::launch::{LaunchSpec, Observe};
 use super::{Runner, TestOutcome, TestProduct, laws::Sites};
 use hirsel_core_driver::{NativeOptions, NativeStop};
 use hirsel_core_ids::DefPath;
 use std::time::Duration;
 
-/// A recording launch's tape and the options its replay builds from.
 pub(super) struct Recording {
     _directory: tempfile::TempDir,
     tape: std::path::PathBuf,
@@ -14,7 +11,6 @@ pub(super) struct Recording {
 }
 
 impl TestProduct<'_> {
-    /// The recording build's launch, with `HIRSEL_RECORD` naming its tape.
     pub(super) fn replay_record(
         &self,
         test: &DefPath,
@@ -63,7 +59,6 @@ impl TestProduct<'_> {
         cmd.env("HIRSEL_RECORD", &tape);
         let observe = Observe {
             laws: law_sites,
-            // The profile is the recorded run's; the replay writes none.
             coverage: record_options
                 .coverage
                 .is_some()
@@ -82,8 +77,6 @@ impl TestProduct<'_> {
         ))
     }
 
-    /// After the recording run `record`: its own outcome when it did not
-    /// pass, else the replay build's launch, which reads `recording`'s tape.
     pub(super) fn replay_after_record(
         &self,
         test: &DefPath,
@@ -104,8 +97,6 @@ impl TestProduct<'_> {
         Ok(Err((spec, record)))
     }
 
-    /// `--replay --tape TAPE`: the replay build's launch, reading a tape an
-    /// earlier recording run of `test` wrote (`--debug` keeps them).
     pub(super) fn replay_kept(
         &self,
         test: &DefPath,
@@ -120,7 +111,6 @@ impl TestProduct<'_> {
         self.replay_launch(test, &record_options, tape, runner, timeout)
     }
 
-    /// The replay build of the recording build `record_options`, reading `tape`.
     fn replay_launch(
         &self,
         test: &DefPath,
@@ -131,8 +121,7 @@ impl TestProduct<'_> {
     ) -> Result<LaunchSpec, NativeStop> {
         let mut replay_options = record_options.clone();
         replay_options.apply_grants(&hirsel_pkg::package_dir::Grants::default());
-        // A recorded test reaches only contained code (FFI-8), whose
-        // Foreign[I] grant is a marker the tape does not carry (FFI-14).
+        // Contained foreign code uses a marker grant that the tape does not carry.
         replay_options
             .foreign_grants
             .clone_from(&record_options.foreign_grants);
@@ -160,8 +149,6 @@ impl TestProduct<'_> {
     }
 }
 
-/// The replay's verdict: `Sealed` is the replay's own outcome; any other
-/// expected verdict is the recording's outcome when the replay reported it.
 pub(super) fn verdict(
     record: TestOutcome,
     replay: TestOutcome,

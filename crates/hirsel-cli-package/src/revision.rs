@@ -1,9 +1,7 @@
-//! Capture a Git revision's sources beside the caller's checkout, without editing it.
 use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// The tree of one revision, extracted into a directory that is removed on drop.
 pub struct Captured {
     directory: tempfile::TempDir,
     root: PathBuf,
@@ -11,7 +9,6 @@ pub struct Captured {
 }
 
 impl Captured {
-    /// Extract `revision` of the repository that holds `package`, a canonical path.
     pub fn of(package: &Path, revision: &str) -> Result<Self, Box<dyn Error>> {
         let root = PathBuf::from(text(git(package).args(["rev-parse", "--show-toplevel"]))?);
         let tree = text(git(&root).args([
@@ -48,7 +45,6 @@ impl Captured {
         })
     }
 
-    /// The name of the object the revision resolved to.
     pub fn object(&self) -> &str {
         &self.object
     }
@@ -57,12 +53,10 @@ impl Captured {
         self.directory.path()
     }
 
-    /// Whether `path`, a canonical path, is inside the captured repository.
     pub fn holds(&self, path: &Path) -> bool {
         path.starts_with(&self.root)
     }
 
-    /// Where the revision's copy of `path`, a canonical path in the repository, is.
     pub fn place(&self, path: &Path) -> Result<PathBuf, Box<dyn Error>> {
         Ok(self.directory.path().join(path.strip_prefix(&self.root)?))
     }

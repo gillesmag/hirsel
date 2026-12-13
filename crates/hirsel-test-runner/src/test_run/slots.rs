@@ -1,4 +1,3 @@
-//! Directory and Exec-workdir grants passed to a test as inherited descriptors.
 use hirsel_core_driver::NativeOptions;
 use hirsel_core_ids::launch::{
     FIRST_INHERITED_FD, INHERITED_SLOT, READ_ONLY_DIR_PREFIX, read_only_dir_path,
@@ -10,13 +9,6 @@ use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// The absolute directories and Exec workdirs a test launch grants, each at
-/// its descriptor. Each is sealed into the test executable as
-/// [`INHERITED_SLOT`] and passed at its slot's descriptor, so the executable
-/// names no place and the same sources build the same test wherever they are.
-/// A relative directory stays a path: it names the run's private directory.
-/// The driver that builds the test chooses the slots; the process that runs
-/// it opens them ([`InheritedSlots::open`]).
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub(crate) struct InheritedSlots(Vec<(PathBuf, i32)>);
 
@@ -37,8 +29,6 @@ impl InheritedSlots {
             .push((path.to_owned(), FIRST_INHERITED_FD + slot as i32));
     }
 
-    /// A directory that cannot be opened here stays a path, so the test's own
-    /// startup applies the path grant's creation or refusal rule.
     pub(crate) fn take(options: &mut NativeOptions) -> Self {
         let mut slots = Vec::new();
         let mut inherit = |path: &Path, slot: usize| {
@@ -67,8 +57,6 @@ impl InheritedSlots {
         Self(slots)
     }
 
-    /// The lowest descriptor above every slot's target. Slots sealed as paths still
-    /// take their numbers, so the targets can be sparse.
     pub(crate) fn above(&self) -> i32 {
         self.0
             .iter()
@@ -77,8 +65,6 @@ impl InheritedSlots {
             .unwrap_or(FIRST_INHERITED_FD)
     }
 
-    /// Open each slot's directory and give `command`'s child each at its
-    /// descriptor.
     pub(crate) fn pass(&self, command: &mut Command) -> io::Result<()> {
         use std::os::unix::process::CommandExt;
         if self.0.is_empty() {
@@ -123,7 +109,6 @@ fn open_directory(path: &Path) -> io::Result<std::fs::File> {
         .open(path)
 }
 
-/// `fd` duplicated at the lowest free descriptor not below `floor`.
 fn duplicate_above(fd: BorrowedFd<'_>, floor: i32) -> io::Result<OwnedFd> {
     // SAFETY: fcntl duplicates a borrowed open descriptor into a fresh one.
     let raw = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_DUPFD_CLOEXEC, floor) };

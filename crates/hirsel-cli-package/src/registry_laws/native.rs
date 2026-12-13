@@ -1,4 +1,3 @@
-//! Installed-package and resident request laws against the registry fixture.
 use super::*;
 use hirsel_core_driver::test_fixtures::native_options;
 use hirsel_native_fixtures::process::{self, start_resident, stop_resident};

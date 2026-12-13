@@ -1,5 +1,3 @@
-//! Publish a complete generation before making it selectable. A directory
-//! descriptor identifies the generation for both admission and collection.
 use super::catalog;
 use crate::{
     ArchiveLimits, Code, Digest, Failure, Locked, Owner, PathPolicy, PathStatus, Plan, Receipt,
@@ -213,8 +211,6 @@ pub(crate) fn observed(executable: &Path, version: &str, target: &str) -> Result
     Ok(Some(r))
 }
 
-/// A managed compiler that starts through a physical path takes its own
-/// lease. The public launcher covers the interval between selection and main.
 pub fn compiler_lease(executable: &Path) -> Result<Option<OwnedFd>> {
     let Some((home, root, generation, state)) = managed(executable)? else {
         return Ok(None);
@@ -255,15 +251,11 @@ pub(super) fn plan(release: &Release) -> Plan {
     }
 }
 
-/// Extra constraints and byte sources for one admission. Every source ends
-/// in the same digest check, extraction and publication.
 #[derive(Default)]
 pub(super) struct Admission<'a> {
     pub offline: bool,
-    /// An untrusted compressed archive supplied by the caller.
     pub archive: Option<&'a Path>,
     pub checksum: Option<Digest>,
-    /// Require build provenance, with an optional credential for its lookup.
     pub provenance: Option<Option<&'a str>>,
     pub export: Option<&'a Path>,
 }
@@ -300,7 +292,6 @@ pub(super) fn ensure(
     admit(home, release, &admission, authority).map(|(lease, _)| lease)
 }
 
-/// The caller's file is copied while it is hashed. Later steps read the copy.
 fn supplied(path: &Path, release: &Release) -> Result<File> {
     let refused = |mut failure: Failure| {
         if failure.code == Code::IntegrityFailure {
@@ -627,8 +618,6 @@ pub(super) fn list(state: &OwnedFd) -> Result<Vec<Generation>> {
     Ok(generations)
 }
 
-// Compressed archives can be downloaded again by their signed identity.
-// Keep the most recent seven days within one maximum-size archive budget.
 fn collect_archives(dir: &OwnedFd) -> Result<()> {
     let mut files = Vec::new();
     for (name, _) in fsx::entries(dir)? {

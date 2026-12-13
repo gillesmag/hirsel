@@ -1,4 +1,3 @@
-//! Drive a session and fold its ordered outcomes for the caller.
 use super::*;
 use crate::test_run::{
     launch::{self, OutputBudget},
@@ -14,10 +13,6 @@ struct Finished {
     rebindings: Option<crate::test_run::DirRebindings>,
 }
 
-/// Stage every selected native unit (Cranelift or LLVM, development or release)
-/// up front so `TestSession` can drop `CheckProduct` before linking and running
-/// (`release-memory.md`, slice 3). Returns true when every unit was staged or
-/// cached.
 pub(super) fn stage_native_handoff(
     units: &mut [Unit],
     prepare: &Prepare,
@@ -83,8 +78,6 @@ pub(super) fn stage_native_handoff(
     (all_staged, batch.then_some(staged.objects))
 }
 
-/// Emit every unique staged object row once in parallel after `CheckProduct`
-/// has dropped, then release the shared compact IR bodies before linking.
 pub(super) fn pre_emit_staged_objects(
     units: &mut [Unit],
     shared: hirsel_core_driver::native::StagedObjects,
@@ -109,13 +102,11 @@ pub(super) fn pre_emit_staged_objects(
 }
 
 impl TestSession {
-    /// Drive every unit here, then finish.
     pub fn conclude(self) -> Result<i32, Box<dyn std::error::Error>> {
         self.drive_local()?;
         self.finish()
     }
 
-    /// Run locally and return the normal JSON verdict for a caller to collect.
     pub fn conclude_json(self) -> Result<(i32, serde_json::Value), Box<dyn std::error::Error>> {
         self.drive_local()?;
         self.finish_with(|_, _, finished| {
@@ -143,7 +134,6 @@ impl TestSession {
         launch::drive(&self.plan, &self.units, execute)
     }
 
-    /// The target runner uses the same scheduler and report fold as a local request.
     pub fn conclude_report(
         self,
         per_stream: usize,
@@ -162,7 +152,6 @@ impl TestSession {
         .map(|(code, ())| code)
     }
 
-    /// Fold coverage, print the report, and give the request's exit status.
     pub fn finish(self) -> Result<i32, Box<dyn std::error::Error>> {
         self.finish_with(|reporter, json, finished| {
             reporter.finish(
@@ -258,7 +247,6 @@ impl Units {
         if report.outputs_error.is_some() {
             return None;
         }
-        // Each engine's runs write under DIR/ENGINE when more than one is selected.
         let engine_dir = self.engines.then(|| dir.join(engine.name()));
         match crate::test_run::streams::write(
             engine_dir.as_deref().unwrap_or(dir),
@@ -275,7 +263,6 @@ impl Units {
     }
 }
 
-/// The JSON verdict shared by direct package runs and workspace member runs.
 pub fn json_report(
     passed: bool,
     summary: &Summary,
@@ -297,7 +284,6 @@ pub fn json_report(
     report
 }
 
-/// Receives test results in their original selection order.
 pub trait Reporter: Sync {
     fn outcome(
         &self,
@@ -311,7 +297,7 @@ pub trait Reporter: Sync {
         repro: &str,
     );
     fn stopped(&self, label: &str, error: &NativeStop, repro: &str);
-    fn not_run(&self, label: &str); // A unit `--fail-fast` never started.
+    fn not_run(&self, label: &str);
     fn finish(
         &self,
         json: bool,

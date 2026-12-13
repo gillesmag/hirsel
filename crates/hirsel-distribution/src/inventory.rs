@@ -1,4 +1,3 @@
-//! The authenticated member list for one verified release archive.
 use crate::{ArchiveLimits, Digest, Failure, Member, Result, fsx, tree::HashWriter};
 use rustix::fd::OwnedFd;
 use sha2::{Digest as _, Sha256};

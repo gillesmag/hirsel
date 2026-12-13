@@ -1,5 +1,3 @@
-//! CAP-7 for `places`: the narrowing of a `Places` grant, with the test as the
-//! launcher's `places` service.
 use crate::support::{native_options, source_request};
 use hirsel_core_driver::{Backend, Driver, Meter, package};
 use hirsel_core_ids::DefPath;
@@ -8,13 +6,6 @@ use hirsel_pkg::grant::kind as grant_kind;
 use std::path::Path;
 use std::process::Command;
 
-/// CAP-7 (Places). `ensure_only`, `within` and `on` refuse an excluded call with
-/// `Denied` before any frame reaches the places service, narrowing twice keeps
-/// both limits, and every admitted call carries the narrowed scope and template.
-/// bug: an `upgrade` with no template, or a grant narrowed to two templates, reaches
-/// the host as a wide call; a `remove` through `on` loses its template and a fixed
-/// class's host removes; a typed refusal decodes as another.
-/// oracle: CAP-7 and launch.md "Open classes", by hand.
 #[test]
 fn narrowing_denies_before_the_service() {
     check_narrowing(Backend::Cranelift);
@@ -232,12 +223,10 @@ pub fn main(hub: places.Places) -> Result[(), Exit] waits {
     };
     let mut sample_cut = vec![0u8; 101];
     sample_cut[0..8].copy_from_slice(&0x1122_3344_5566_7788u64.to_le_bytes());
-    sample_cut[20] = 2; // PLACE
+    sample_cut[20] = 2;
     sample_cut[69..101].fill(0x5c);
     let sample_cut_for_service = sample_cut.clone();
     let service = std::thread::spawn(move || {
-        // The places service as the platform host runs it: every frame it
-        // receives, answered `Ok` so that a leaked call is visible to main.
         let mut frames = Vec::new();
         let mut publishes = 0u8;
         let mut fork_replies = [
@@ -296,7 +285,6 @@ pub fn main(hub: places.Places) -> Result[(), Exit] waits {
                     2 => {}
                     subtag => panic!("unexpected staging subtag {subtag}"),
                 },
-                // Two templates, then a red gate.
                 5 => {
                     publishes += 1;
                     if publishes < 3 {
@@ -320,8 +308,6 @@ pub fn main(hub: places.Places) -> Result[(), Exit] waits {
                         fork_ok_count += 1;
                         field(&mut reply, b"fork");
                         field(&mut reply, b"/place/fork/hirsel");
-                        // The first three OK replies append the 101 B CutId; the fourth omits it
-                        // to confirm `valid_fork_reply` rejects the old shape and breaks the stream.
                         if fork_ok_count <= 3 {
                             reply.extend_from_slice(&sample_cut_for_service);
                         }
@@ -349,8 +335,6 @@ pub fn main(hub: places.Places) -> Result[(), Exit] waits {
         "11 means an ensure-only grant removed, 12 means `within` admitted another key, 13 means a second narrowing dropped the first prefix, 14 and 15 mean an admitted call failed, 16 a publish answer was misread, 17 an upgrade with no template was not Denied, 18 `upgrade` escaped `within`, 19 two templates admitted a call, 20 a typed upgrade refusal was misread, 21 an admitted remove failed, 32 a partitioned ensure failed, 33 a contradicted or invalid partition was admitted, 34 a publish through a partition was admitted, 35 an equal or 64-byte partition was refused: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    // Only the admitted calls reached the service, each naming parameter 0 with its
-    // grant's scope and template.
     let partitioned = |prefix: Option<&[u8]>, template: Option<&[u8]>, label: Option<&[u8]>| {
         let mut out = 0u64.to_le_bytes().to_vec();
         out.extend_from_slice(&u64::from(prefix.is_some()).to_le_bytes());
@@ -522,7 +506,6 @@ pub fn main(sessions: places.Places) -> Result[(), Exit] waits {
     let built = product
         .build(&DefPath::from_full("app@1/main/main").unwrap(), &options)
         .unwrap();
-    // A helper gets its compiled delegated position but no calling birth.
     let (mut helper_host, helper) = UnixStream::pair().unwrap();
     let helper_child = Command::new(&built.executable)
         .env_clear()
@@ -547,11 +530,10 @@ pub fn main(sessions: places.Places) -> Result[(), Exit] waits {
         };
         let mut arg = Vec::new();
         field(&mut arg, &key);
-        arg.extend_from_slice(&[0; 8]); // no template, Ensure
+        arg.extend_from_slice(&[0; 8]);
         field(&mut arg, &key);
         field(&mut arg, b"seed");
         for attempt in 0..2u64 {
-            // A numbered issue: id, slot 0, the 10 s timeout, the argument.
             let mut expected = vec![9];
             expected.extend_from_slice(&(attempt + 1).to_le_bytes());
             expected.extend_from_slice(&0u64.to_le_bytes());
@@ -567,14 +549,13 @@ pub fn main(sessions: places.Places) -> Result[(), Exit] waits {
             if attempt == 0 {
                 let mut reply = vec![0x80];
                 reply.extend_from_slice(&1u64.to_le_bytes());
-                reply.extend_from_slice(&[0; 13]); // success, EnsuredResult, Ok, Created
+                reply.extend_from_slice(&[0; 13]);
                 field(&mut reply, b"cbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
                 field(&mut reply, b"/place/session/hirsel");
                 host.write_all(&(reply.len() as u64).to_le_bytes()).unwrap();
                 host.write_all(&reply).unwrap();
             }
         }
-        // Lose the answer after consuming the second request.
     });
     let output = Command::new(&built.executable)
         .env_clear()
@@ -587,8 +568,6 @@ pub fn main(sessions: places.Places) -> Result[(), Exit] waits {
     assert!(output.status.success(), "{output:?}");
 }
 
-/// A compiled caller names a Hub slot. Observe its serialized requests at the
-/// executor endpoint and inject a malformed success and loss after dispatch.
 #[test]
 fn typed_hub_calls_use_only_the_bound_slot_and_canonical_payload() {
     use std::io::{Read, Write};
@@ -655,7 +634,6 @@ pub fn main(args: Args, vendor: places.Hub[u16, u32], mirror: places.Hub[u16, u3
     let built = product.build(&entry, &options).unwrap();
     let (mut host, child) = UnixStream::pair().unwrap();
     let observer = std::thread::spawn(move || {
-        // The Deadline call never reaches the wire, so ids start at 1 with the next.
         for (id, (arg, timeout, answer)) in (1u64..).zip([
             (123u16, 10000u32, &[0, 4, 3, 2, 1][..]),
             (124, 3000, &[0, 4, 3, 2, 1, 0][..]),
@@ -691,8 +669,6 @@ pub fn main(args: Args, vendor: places.Hub[u16, u32], mirror: places.Hub[u16, u3
     assert!(output.status.success(), "{output:?}");
 }
 
-/// G-124 §1.1 & §1.4: 101-byte CutId codec round-trip, Rust/Hirsel cross-check on one
-/// hand-built §1.1 vector, and `places.resolve_cut` (tag 7) narrowing, framing and reply checks.
 #[test]
 fn cut_id_codec_and_resolve_cut_wire() {
     use std::io::{Read, Write};
@@ -828,7 +804,6 @@ pub fn main(hub: places.Places) -> Result[(), Exit] waits {
     options.grant_mask = 1 << grant_kind("Places").unwrap();
     let built = product.build(&entry, &options).unwrap();
 
-    // Hand-built §1.1 101-byte LE vector (oracle: contract §1.1 table).
     let mut vector = Vec::with_capacity(101);
     vector.extend_from_slice(&0x0102_0304_0506_0708u64.to_le_bytes());
     vector.extend_from_slice(&0x1112_1314_1516_1718u64.to_le_bytes());

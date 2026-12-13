@@ -1,7 +1,6 @@
 use crate::{Corrupt, PORT_CALL_WORDS};
 use hirsel_core_ids::dir_port::DirOp;
 
-/// A provision delivery's immutable words and two owned input fields.
 pub struct PortCall {
     words: [u64; 9],
     boundary: usize,
@@ -39,7 +38,6 @@ impl PortCall {
     }
 }
 
-/// The typed words and field boundary of a served Dir call.
 pub(super) fn call_header(first: &[u8], total: usize) -> Result<([u64; 9], usize), Corrupt> {
     let (header, _) = first.split_at_checked(PORT_CALL_WORDS).ok_or(Corrupt)?;
     let mut words = [0; 9];

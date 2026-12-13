@@ -1,11 +1,8 @@
-/// Law (cli.md, "Test failures"): the reported wait status distinguishes a
-/// signal from a numeric exit, and stderr survives on the named test's output path.
 #[test]
 fn test_cli_reports_abnormal_child_exits_and_preserves_stderr() {
     use hirsel_core_layout::Target;
     use std::os::unix::fs::PermissionsExt;
 
-    // `--emulator` accepts only Linux targets. This fixture uses the host runtime.
     let loader = match hirsel_core_driver::host::HOST_TARGET {
         Target::X86_64Linux => "sysroot/lib64/ld-linux-x86-64.so.2",
         Target::Aarch64Linux => "sysroot/lib/ld-linux-aarch64.so.1",
@@ -32,8 +29,6 @@ fn test_cli_reports_abnormal_child_exits_and_preserves_stderr() {
         ("signal", format!("kill -{signal} $$"), None),
         ("exit", format!("exit {}", 128 + signal), Some(128 + signal)),
     ] {
-        // The emulator override is an actual child at the CLI's wait boundary.
-        // It emits stderr before ending, without relying on a runtime fault hook.
         let emulator = law.path("emulator");
         law.write(
             "emulator",

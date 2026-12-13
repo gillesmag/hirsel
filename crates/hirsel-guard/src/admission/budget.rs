@@ -1,5 +1,3 @@
-//! A process allowance shared by all simultaneously live immutable snapshots.
-//! Every charge, the allocator's named owners included, may use the whole limit.
 use std::panic::Location;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -10,45 +8,36 @@ pub struct ProcessBudget {
     limit: u64,
     ledger: Mutex<Ledger>,
     owners: [AtomicU64; OWNERS],
-    /// The host budget also records which code sites hold its peak.
     sites: bool,
 }
 
 #[derive(Default)]
 struct Ledger {
     reserved: u64,
-    /// The largest single charge admitted, and the largest a named owner made.
     largest: u64,
     owner_largest: u64,
     peak: u64,
     peak_owners: [u64; OWNERS],
-    /// The reserved total at the last site snapshot.
     snapped: u64,
 }
 
-/// What the budget reached, for `--timings`.
 pub struct BudgetReport {
     pub limit: u64,
     pub peak: u64,
     pub peak_owners: [u64; OWNERS],
-    /// The largest single charge admitted.
     pub largest: u64,
-    /// The largest single allocation a named owner made.
     pub owner_largest: u64,
 }
 
-/// A named owner's refusal, read by the allocator without allocating.
 pub struct OwnerRefusal {
     pub reserved: u64,
     pub limit: u64,
 }
 
 impl ProcessBudget {
-    /// A budget whose reservations do not report their code sites.
     pub fn new(limit: u64) -> Arc<Self> {
         Self::build(limit, false)
     }
-    /// The host budget, recording its peak by code site.
     pub(crate) fn host(limit: u64) -> Arc<Self> {
         Self::build(limit, true)
     }
@@ -84,7 +73,6 @@ impl ProcessBudget {
         let previous = self.owners[owner as usize].fetch_sub(bytes, Ordering::Relaxed);
         assert!(previous >= bytes, "named owner charge underflow");
     }
-    /// What a named owner's refusal reports.
     pub(crate) fn owner_refusal(&self) -> OwnerRefusal {
         let ledger = self.ledger();
         OwnerRefusal {
@@ -92,7 +80,6 @@ impl ProcessBudget {
             limit: self.limit,
         }
     }
-    /// Record a growth of the reserved total, under the ledger lock.
     fn grew(&self, ledger: &mut Ledger) {
         if ledger.reserved <= ledger.peak {
             return;
@@ -135,7 +122,6 @@ impl ProcessBudget {
             site,
         })
     }
-    /// A charge of no bytes, grown later or held only for its budget.
     #[track_caller]
     pub fn empty(self: &Arc<Self>) -> MemoryReservation {
         MemoryReservation {
@@ -150,7 +136,6 @@ impl ProcessBudget {
     pub fn limit(&self) -> u64 {
         self.limit
     }
-    /// Bytes not yet reserved by any owner.
     pub fn free(&self) -> u64 {
         self.limit.saturating_sub(self.reserved())
     }
@@ -176,9 +161,6 @@ pub struct MemoryReservation {
 }
 
 impl MemoryReservation {
-    /// Transfer part of this already charged allowance to a distinct owner of
-    /// the same class. The process total never changes, including on failure;
-    /// each resulting owner releases exactly its part on Drop.
     #[track_caller]
     pub fn split(&mut self, bytes: u64) -> Option<Self> {
         self.bytes = self.bytes.checked_sub(bytes)?;
@@ -192,8 +174,6 @@ impl MemoryReservation {
             site,
         })
     }
-    /// Take over a charge on the same process budget. A charge from another
-    /// budget is handed back unchanged.
     pub fn join(&mut self, mut other: Self) -> Result<(), Self> {
         if !Arc::ptr_eq(&self.budget, &other.budget) {
             return Err(other);
@@ -208,14 +188,12 @@ impl MemoryReservation {
     pub fn bytes(&self) -> u64 {
         self.bytes
     }
-    /// Extend this charge by `bytes` more of its own budget.
     #[track_caller]
     pub fn grow(&mut self, bytes: u64) -> std::io::Result<()> {
         let extra = self.budget.reserve(bytes)?;
         self.join(extra).ok().expect("grown from its own budget");
         Ok(())
     }
-    /// The request footprint this charge was reserved from.
     pub fn budget(&self) -> &Arc<ProcessBudget> {
         &self.budget
     }
@@ -234,9 +212,6 @@ impl Drop for MemoryReservation {
     }
 }
 
-/// The host budget's live bytes by reserving code site, its own peak per
-/// site, and every site's bytes when the total last rose by `STEP` toward its
-/// peak. Updated under the budget's ledger lock.
 pub mod sites {
     use std::panic::Location;
     use std::sync::atomic::{AtomicPtr, AtomicU64, Ordering::Relaxed};
@@ -247,7 +222,6 @@ pub mod sites {
     static LIVE: [AtomicU64; SLOTS] = [const { AtomicU64::new(0) }; SLOTS];
     static OWN_PEAK: [AtomicU64; SLOTS] = [const { AtomicU64::new(0) }; SLOTS];
     static AT_PEAK: [AtomicU64; SLOTS] = [const { AtomicU64::new(0) }; SLOTS];
-    /// The slot of `site`; `None` once every slot holds another site.
     fn slot(site: &'static Location<'static>) -> Option<usize> {
         let key = site as *const Location<'static> as *mut Location<'static>;
         let start = (key as usize >> 3) % SLOTS;
@@ -284,8 +258,6 @@ pub mod sites {
             AT_PEAK[at].store(LIVE[at].load(Relaxed), Relaxed);
         }
     }
-    /// Each site that held at least `floor` bytes: its bytes at the budget's
-    /// peak and its own peak. Allocates nothing.
     pub fn each(floor: u64, mut visit: impl FnMut(&'static Location<'static>, u64, u64)) {
         for at in 0..SLOTS {
             let key = KEYS[at].load(Relaxed);

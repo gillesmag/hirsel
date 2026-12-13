@@ -1,4 +1,3 @@
-//! Operator commands compose the launcher's wire client and host operations.
 use crate::launcher::session::{Attempt, Group};
 use crate::operator::{self, Class, Pause, Phase, Report};
 use hirsel_core_driver::code_store::CodeStore;
@@ -72,14 +71,11 @@ fn class_name(class: Class) -> &'static str {
     hirsel_envelope::RefusalCode::from(class).as_str()
 }
 
-/// The Foreign and Exec approvals requested by the submitted source or recipe, sorted and unique.
 struct Approvals {
     foreign: Vec<String>,
     exec: Vec<String>,
 }
 
-/// A grant the recipe binds that its declaration does not approve: the grant line and the
-/// `program.grants` entry that approves it.
 pub(super) struct Unapproved {
     grant: String,
     entry: String,
@@ -125,7 +121,6 @@ fn approvals(grants: hirsel_pkg::package_dir::Grants) -> Approvals {
     }
 }
 
-/// The recipe a deploy or registration uploads from the operator's code store.
 struct Upload {
     store: CodeStore,
     root: ContentHash,

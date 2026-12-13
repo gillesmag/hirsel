@@ -301,8 +301,6 @@ fn member_dependency_delta() {
         delta["added"]["direct"],
         json!([entry(hub, &[app, hub], &[app])])
     );
-    // Both arms introduce wrap. Numeric major 2 wins the tie even though 10 sorts
-    // first as text. The direct hop from hub to arm@10 beats the route through arm@2.
     assert_eq!(
         delta["added"]["transitive"],
         json!([
@@ -315,8 +313,6 @@ fn member_dependency_delta() {
     assert_eq!(delta["outside"], json!([leaf, wrap]));
     assert_eq!(plan("add", &["../hub", "--json"])["graph_delta"], *delta);
 
-    // Refresh both archives. The sibling alone gains std and retains json,
-    // while the selected member loses json through both arms.
     law.library("wrap", "fixture.test/wrap", "1.0.1", "", "");
     law.fixture("wrap", "work/two/wrap.hpkg");
     copy(&law, "work/two/wrap.hpkg", "work/ten/wrap.hpkg");
@@ -328,7 +324,6 @@ fn member_dependency_delta() {
         r#"dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],"#,
     );
     law.fixture("jx", "work/sibling/json.hpkg");
-    // Leave the pre-add lock in place: it has no app -> hub edge.
     law.write("work/hirsel.lock", prior_lock);
     let update = plan("update", &["--plan", "--json"]);
     let delta = &update["graph_delta"];
@@ -358,7 +353,6 @@ fn update_plan_lists_all_refusals() {
             exact_row("beta", 1, PACKAGE_Y),
         ),
     );
-    // alpha.hpkg is missing; beta.hpkg is invalid archive bytes.
     law.write("app/beta.hpkg", b"not a valid package archive");
     let before = fs::read(law.path("app/hirsel.hcfg")).unwrap();
     let (status, out, error) = result(

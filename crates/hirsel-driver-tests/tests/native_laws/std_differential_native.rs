@@ -1,12 +1,3 @@
-/// LANG-16 loop limits on every engine and build: `limit` counts body entries,
-/// is evaluated once, and the entry after the last allowed fails with
-/// `Fail("loop limit")` before the body runs. Each caught case prints its
-/// iteration count, or 999 when it failed; the last loop fails the run. Counts
-/// by hand: `while i < laps limit cap` runs `laps` iterations when `laps <= cap`
-/// and fails otherwise, so (cap, laps) = (0, 0) 0, (0, 1) fails, (3, 3) 3,
-/// (3, 4) fails; a limit variable raised in the body still fails the fourth
-/// entry (10 if re-evaluated); `break 30` on the third of five keeps its value;
-/// `while let` over 5 items runs 5 under limit 5 and fails under 4.
 const STD_LIMITS: (&str, &str) = (
     "limits",
     r#"fn spin(cap: u64, laps: u64) -> u64 {
@@ -72,9 +63,6 @@ pub fn main(out: Stdout) -> Result[(), Exit] {
 "#,
 );
 
-/// Each corpus program, built for development and over the separate std, under each
-/// of `modes` (the options a mode changes from the base); the number of runs
-/// whose tape both builds replayed.
 fn std_differential(modes: &[&str]) -> usize {
     let dir = tempfile::tempdir().unwrap();
     let runtime = |name: &str| {
@@ -93,8 +81,6 @@ fn std_differential(modes: &[&str]) -> usize {
     ]) {
         let product = std_checked(dir.path(), name, source, "cache");
         if !std::mem::replace(&mut prebuilt, true) {
-            // The std product's prebuild into the library image every
-            // program here is checked over.
             let target = native_options(Backend::Llvm, dir.path()).target;
             prebuilt_std(&product, &target)
                 .unwrap()
@@ -106,7 +92,6 @@ fn std_differential(modes: &[&str]) -> usize {
         base.codegen = hirsel_core_ids::CodegenProfile::Speed;
         base.instance_limit = crate::native::DEFAULT_INSTANCE_LIMIT;
         base.debug_lines = true;
-        // The grants the program's main takes.
         base.grant_mask = [
             ("out: Stdout", "Stdout"),
             ("n: Net", "Net"),
@@ -132,7 +117,6 @@ fn std_differential(modes: &[&str]) -> usize {
                 "limited" => configured(base.clone(), |configured_options| {
                     configured_options.root_limit = 40;
                 }),
-                // The release unit, whose failures name their site rows.
                 "release" => configured(base.clone(), |configured_options| {
                     configured_options.debug_lines = false;
                 }),
@@ -142,9 +126,6 @@ fn std_differential(modes: &[&str]) -> usize {
                 }),
                 _ => unreachable!("{mode}"),
             };
-            // The development build is the oracle: a call to the std's part,
-            // and an inlined copy of a std body, does and reports what the
-            // program's own copy of the std body does.
             let parts = std_run(&product, &options, StdBuild::Dev, &project);
             if (name, mode) == ("receives", "plain") {
                 assert_eq!(
@@ -205,8 +186,6 @@ fn a_program_over_a_separate_std_does_what_it_does_whole() {
 
 include!("std_replay_native.rs");
 
-/// Recording opens the tape's directory through the OS Dir provider (openat2),
-/// so this body runs on the host.
 #[test]
 #[ignore = "explicit native integration target"]
 fn a_program_over_a_separate_std_records_what_it_records_whole() {
@@ -216,12 +195,6 @@ fn a_program_over_a_separate_std_records_what_it_records_whole() {
     );
 }
 
-/// A published release carries the values of its computed constants (PROG-10),
-/// and admission binds them before the bodies lower: a program whose std reach
-/// holds base64's alphabet table and the float printer's power tables, opened
-/// from its recipe alone, decodes and prints what RFC 4648 and the shortest
-/// round-trip spelling say. Red before 2845, where `Publication::open` stopped
-/// on "computed constant std@1/base64/VALUES reached emission unbound".
 #[test]
 #[ignore = "explicit native integration target"]
 fn a_published_release_binds_its_computed_constants() {

@@ -1,24 +1,14 @@
-//! Signed offline documentation sidecar manifest (`G-50`, `share/hirsel/docs/manifest.v1`).
-//!
-//! Uses the same Ed25519 release-trust anchor (`root.pub` + `keys.json` `Role::Record`)
-//! with a dedicated ASCII signing domain (`hirsel.docs.manifest.v1\0`) so docs manifests
-//! can never collide with release records or pointers.
 use super::{Class, Envelope, Role, Trust, commit, objects, parse, require, seal, valid_tag};
 use crate::{Code, Digest, Failure, Result, Tag};
 use ring::signature::Ed25519KeyPair;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-/// Domain prefix prepended before the decoded JSON payload bytes when signing `manifest.v1`.
 pub const DOCS_MANIFEST_DOMAIN: &[u8] = b"hirsel.docs.manifest.v1\0";
-/// Maximum number of sections admitted in one docs manifest.
 pub const DOCS_MAX_SECTIONS: usize = 32;
-/// Hard upper bound on any single compressed or uncompressed docs blob (16 MiB).
 pub const DOCS_MAX_ENTRY_BYTES: u64 = 16 * 1024 * 1024;
-/// Hard upper bound on total decompressed docs payload across index + all sections (64 MiB).
 pub const DOCS_MAX_TOTAL_BYTES: u64 = 64 * 1024 * 1024;
 
-/// Content-addressed zstd blob referenced by `DocsManifest`.
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct DocsBlob {
@@ -28,7 +18,6 @@ pub struct DocsBlob {
     pub uncompressed_bytes: u64,
 }
 
-/// One named documentation section inside the sidecar.
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct DocsSection {
@@ -37,7 +26,6 @@ pub struct DocsSection {
     pub blob: DocsBlob,
 }
 
-/// Authenticated manifest for the offline documentation sidecar (`share/hirsel/docs/manifest.v1`).
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct DocsManifest {
@@ -91,7 +79,6 @@ impl DocsBlob {
 }
 
 impl DocsManifest {
-    /// Validate schema version, tag/commit syntax, size caps, and safe relative blob paths.
     pub fn validate(&self) -> Result<()> {
         require(self.schema == 1, "unsupported docs manifest schema")?;
         require(valid_tag(&self.tag), "invalid docs manifest tag")?;
@@ -145,8 +132,6 @@ impl DocsManifest {
 }
 
 impl Trust {
-    /// Verify a signed `manifest.v1` envelope against the release trust anchor without
-    /// yet comparing it against a specific running compiler version or binary digest.
     pub fn docs_manifest(&self, bytes: &[u8]) -> Result<(DocsManifest, Digest)> {
         let envelope = Envelope::read(bytes)?;
         let signer = self
@@ -172,12 +157,6 @@ impl Trust {
         Ok((manifest, digest))
     }
 
-    /// Verify `manifest.v1` signature and structure, then require exact agreement with the
-    /// selected compiler's tag and physical binary SHA-256.
-    ///
-    /// Integrity failures (bad signature, untrusted key, corrupt JSON, invalid bounds) return
-    /// [`Code::IntegrityFailure`]; a validly signed sidecar for a different release or binary
-    /// returns [`Code::ReleaseMismatch`].
     pub fn verify_docs_manifest(
         &self,
         bytes: &[u8],
@@ -208,8 +187,6 @@ impl Trust {
     }
 }
 
-/// Validate a raw `DocsManifest` JSON payload, sign it with `DOCS_MANIFEST_DOMAIN`, and
-/// self-verify the resulting `manifest.v1` envelope against `trust`.
 pub fn sign_docs_manifest(trust: &Trust, key: &Ed25519KeyPair, bytes: &[u8]) -> Result<Vec<u8>> {
     let manifest: DocsManifest = parse(bytes)?;
     manifest.validate()?;

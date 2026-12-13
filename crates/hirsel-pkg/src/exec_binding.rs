@@ -1,20 +1,14 @@
 use hirsel_core_net::exec::Request;
 use std::{path::PathBuf, process::Command};
 
-/// Where a launch resolves a binding's policy file.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum PolicyBase {
-    /// The launch's working directory (`Exec=FILE NAME`).
     Cwd,
-    /// A directory the build names, or the inherited-slot marker.
     Workdir(PathBuf),
-    /// The installation root of the running image (`InstalledExec=PATH NAME`).
     Installed,
 }
 
 impl PolicyBase {
-    /// The base as the linked binding carries it: empty for the working directory,
-    /// the directory's bytes, or the installed marker.
     pub fn encode(&self) -> Vec<u8> {
         use std::os::unix::ffi::OsStrExt;
         match self {
@@ -33,7 +27,6 @@ pub struct ExecBinding {
 }
 
 impl ExecBinding {
-    /// An `InstalledExec=PATH NAME` binding: `PATH` is a root-relative file.
     pub fn installed(request: Request) -> Result<Self, String> {
         if request.file == "." {
             return Err("InstalledExec `.` names the installation root, not a policy file".into());
@@ -69,7 +62,6 @@ impl ExecBinding {
         command.arg(self.argument());
     }
 
-    /// The grant as `--grant` takes it.
     pub fn grant(&self) -> String {
         let kind = match self.base {
             PolicyBase::Installed => "InstalledExec",

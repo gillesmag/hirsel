@@ -39,7 +39,6 @@ fn profiler_attach_uses_snapshot_before_sampling_existing_mappings() {
     use std::process::Stdio;
     use std::time::Duration;
 
-    // The live attach sampler and the child's /proc maps are Linux-only.
     if !crate::testing::host_probes::LINUX_LIVE_PROFILING {
         return;
     }
@@ -100,7 +99,6 @@ int main(void) {
         },
         hirsel_prof::SourceRoots::default(),
         |path, bytes| {
-            // Keep the target executing while attach resolves the image.
             std::thread::sleep(Duration::from_millis(75));
             hirsel_native_link::native_debug::resolve_symbols(path, bytes, None)
         },
@@ -178,8 +176,6 @@ pub fn main(tasks: Tasks) -> Result[(), Exit] waits {
             serde_json::to_string(&product.machine_diagnostics().unwrap()).unwrap()
         );
         let entry = DefPath::from_full("app@1/main/main").unwrap();
-        // `hirsel prof` builds the executable it samples standalone: a
-        // development build is a slab script (Gavel CS-3), not an ELF image.
         let mut options = native_options(backend, dir.path());
         options.standalone = true;
         options.instance_limit = 512;
@@ -239,8 +235,6 @@ pub fn main(tasks: Tasks) -> Result[(), Exit] waits {
             .unwrap()
             .collect::<Result<Vec<_>, _>>()
             .unwrap();
-        // The two channels force consecutive CPU bursts to switch between
-        // alpha and beta. Inspect the order without predicting sample counts.
         let transitions = ordered
             .windows(2)
             .filter(|rows| rows[0].0 != rows[1].0)
@@ -251,7 +245,6 @@ pub fn main(tasks: Tasks) -> Result[(), Exit] waits {
         );
         let mut functions_with_source = BTreeSet::new();
         for (function, file, line, col) in ordered {
-            // Compiler-generated instructions can lack a source location.
             let Some(line) = line else {
                 continue;
             };
@@ -280,9 +273,6 @@ pub fn main(tasks: Tasks) -> Result[(), Exit] waits {
 
 #[test]
 fn profiler_attributes_a_hot_and_a_cold_definition_on_both_backends() {
-    // hot runs nine times cold's iterations of the same loop shape, so about
-    // nine samples in ten land in hot. Each host samples its own way (perf on
-    // Linux, the runtime's own sampler on macOS) into the shared profile.
     const SOURCE: &str = r#"fn hot(seed: u64) -> u64 {
     let mut n = seed
     for i in 0u64 .. 45000000u64 {
@@ -315,7 +305,6 @@ pub fn main() -> Result[(), Exit] {
             .check(request, &mut Meter::new(false))
             .unwrap();
         assert!(product.accepted(), "{backend:?}");
-        // As `hirsel prof` builds it: standalone, so an ELF image, not a slab script.
         let mut options = native_options(backend, dir.path());
         options.standalone = true;
         options.runtime = root.join(std::env::var_os("HIRSEL_CORE_RT_PROF_ARCHIVE").unwrap());
@@ -327,7 +316,6 @@ pub fn main() -> Result[(), Exit] {
         let total: i64 = db
             .query_row("SELECT count(*) FROM cpu_sample", [], |row| row.get(0))
             .unwrap();
-        // Self samples: the leaf frame's definition.
         let own = |definition: &str| -> i64 {
             db.query_row(
                 "SELECT count(*) FROM cpu_sample s JOIN callsite c ON c.id=s.callsite_id
@@ -417,7 +405,6 @@ fn profiler_times_provider_callbacks_separately_from_pending() {
         )
         .unwrap();
     assert_eq!((status, error), (0, 0));
-    // A callback can start and finish within one monotonic clock tick.
     assert!(wait >= 0 && issue >= 0 && deliver >= 0);
     assert!(callbacks > 0);
     assert_eq!(callbacks, wait + issue + deliver);
@@ -579,7 +566,6 @@ fn run_logical_charge_report_selects_the_installed_observer() {
         serde_json::from_slice(&std::fs::read(report).unwrap()).unwrap();
     assert_eq!(report["observation_mode"], true);
     assert_eq!(report["metric_version"], 2);
-    // MEM-19 charges 256 bytes for the root task and 32 for its cause cell.
     assert_eq!(report["peak_root_reserved_bytes"], 288);
 
     std::fs::write(
@@ -610,9 +596,6 @@ fn run_logical_charge_report_selects_the_installed_observer() {
 
 #[test]
 fn every_run_entry_binds_the_resolver_its_grants_need() {
-    // Bug: `hirsel prof run` handed the profiler only the compiler worker, so a
-    // program with a Resolve rule refused at startup (status 103) while
-    // `hirsel run` of the same package resolved.
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .canonicalize()
@@ -635,7 +618,6 @@ fn every_run_entry_binds_the_resolver_its_grants_need() {
     let llvm = PathBuf::from(std::env::var_os("LLVM_SYS_231_PREFIX").unwrap());
     let profiling = root.join(std::env::var_os("HIRSEL_CORE_RT_PROF_ARCHIVE").unwrap());
     let profile = dir.path().join("resolve.hprof");
-    // `--tasks` lets the capture fall back to the runtime sampler on a host without perf.
     let out = ["--tasks", "--out", profile.to_str().unwrap()];
     for (entry, tail) in [(&["run"][..], &[][..]), (&["prof", "run"], &out)] {
         let args = entry
@@ -671,7 +653,6 @@ include!("prof_native_replay_memory.rs");
 
 #[test]
 fn live_memory_profile_weights_held_bytes_and_closes_churn_across_workers() {
-    // Live allocation sampling uses Linux perf; exact tape replay is portable.
     if !crate::testing::host_probes::LINUX_LIVE_PROFILING {
         return;
     }
@@ -815,7 +796,6 @@ pub fn main(tasks: Tasks, c: Clock) -> Result[(), Exit] waits {
     assert!(report.result["budgets"].is_null());
     let profile = hirsel_prof::Profile::open(&profile).unwrap();
     let db = profile.connection();
-    // Bytes attributed to callsites whose chain passes through `function`.
     let through = |table: &str, column: &str, function: &str| -> f64 {
         let snapshot = if table == "peak_callsite" {
             "AND m.snapshot_id = (SELECT r.id FROM peak_snapshot r WHERE r.metric='retained_bytes'
@@ -889,7 +869,6 @@ pub fn main(tasks: Tasks, c: Clock) -> Result[(), Exit] waits {
         (churned - churn_total).abs() <= bound(2048.0, 131072.0),
         "churned {churned} of {churn_total}"
     );
-    // At most one churn buffer is live at any instant, and its weight is s/p.
     let p = 1.0 - (1.0 - 1.0 / 524288.0f64).powf(131072.0);
     let churn_live = through("peak_callsite", "live_bytes", "churn");
     assert!(

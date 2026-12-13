@@ -1,4 +1,3 @@
-//! Fold an ended unit into its ordered report row.
 use super::*;
 use crate::test_run::LawReport;
 

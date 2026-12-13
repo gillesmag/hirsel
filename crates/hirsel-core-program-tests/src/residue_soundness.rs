@@ -1,17 +1,3 @@
-//! Bug: residue drops an overflow check that can still fire, because of a wrong
-//! `Interval::binary` arm, the wrong width, or an `implies` escape on a signed
-//! type. Law: when `residue::unchecked` lets a checked `op` on `ty` run
-//! wrapping, every `x ∈ a`, `y ∈ b` (with `x >= y` when the order fact is used)
-//! succeeds under the evaluator's checked semantics (`int_binary`) and equals
-//! the wrapping result. The oracle is the evaluator, never the planner.
-//!
-//! The planner rewrites only `Add`, `Sub` and `Mul` (`Inst::Binary` and checked
-//! `Inst::IntArith`). Soundness only: a missed rewrite is not checked.
-//!
-//! At 8 bits (LLVM `ConstantRangeTest` pattern) every interval pairs with every
-//! interval whose ends are near a boundary, and every member is checked by a
-//! prefix-sum count of failing members. Wider types use a seeded sweep of
-//! boundary intervals, checked at the corners and at seeded interior members.
 use hirsel_core_eval::int_binary;
 use hirsel_core_ir::residue::{Interval, unchecked};
 use hirsel_core_ir::{BinaryOp, Scalar, Ty};
@@ -28,7 +14,6 @@ fn bits(t: Ty, x: i128) -> u64 {
     if w == 64 { x } else { x & ((1 << w) - 1) }
 }
 
-/// Two's-complement wrapping at `t`, computed independently of the evaluator.
 fn wrapping(t: Ty, op: BinaryOp, x: i128, y: i128) -> u64 {
     let exact = match op {
         BinaryOp::Add => x.wrapping_add(y),
@@ -56,15 +41,12 @@ impl Rng {
         z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
         z ^ (z >> 31)
     }
-    /// Uniform in `lo..=hi`.
     fn within(&mut self, lo: i128, hi: i128) -> i128 {
         let span = (hi - lo) as u128 + 1;
         lo + (u128::from(self.next()) % span) as i128
     }
 }
 
-/// Values a boundary bug turns on: the type's ends, zero, and the square root
-/// of the range, where products start to overflow.
 fn edges(range: Interval, t: Ty) -> Vec<i128> {
     let root = 1i128 << (width(t) / 2);
     let mut v: Vec<i128> = [0, 1, -1, root, -root, root - 1, 1 - root]
@@ -98,7 +80,6 @@ fn residue_rewrites_are_sound_at_8_bits() {
         let near = spans(&edges(range, t));
         for op in OPS {
             for ordered in [false, true] {
-                // count[i][j]: failing members x < lo + i, y < lo + j.
                 let mut count = vec![vec![0u32; n + 1]; n + 1];
                 for i in 0..n {
                     for j in 0..n {
@@ -147,7 +128,6 @@ fn residue_rewrites_are_sound_at_wide_boundaries() {
         let t = Ty::Scalar(s);
         let range = Interval::of(t).unwrap();
         let edges = edges(range, t);
-        // An end is a boundary value, nudged by a small offset half the time.
         let end = |rng: &mut Rng| {
             let e = edges[rng.next() as usize % edges.len()];
             let nudged = if rng.next() % 2 == 0 {
@@ -169,7 +149,6 @@ fn residue_rewrites_are_sound_at_wide_boundaries() {
                         continue;
                     }
                     let corners = [(a.lo, b.lo), (a.lo, b.hi), (a.hi, b.lo), (a.hi, b.hi)];
-                    // With the order fact only members with x >= y occur.
                     let inside: Vec<_> = (0..16)
                         .filter_map(|_| {
                             let x = rng.within(a.lo, a.hi);

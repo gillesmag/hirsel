@@ -90,7 +90,6 @@ fn telemetry_emits(t: Telemetry, c: Clock) -> Result[(), ()] {
     let test = |name: &str| DefPath::from_full(&format!("app@1/main/{name}")).unwrap();
     let base = native_options(Backend::Cranelift, dir.path());
 
-    // SimClock is cacheable and auto-advances across virtual sleeps instantaneously.
     let mut sim = base.clone();
     sim.root_limit = 4 * 1024 * 1024;
     sim.grant_mask = 1 << grant_kind("Tasks").unwrap();
@@ -124,7 +123,6 @@ fn telemetry_emits(t: Telemetry, c: Clock) -> Result[(), ()] {
     assert_eq!(source, Source::Cached);
     assert!(warm.passed(), "{warm:?}");
 
-    // Same test bound to SimClock is cacheable; bound to host Clock stays live.
     let mut sim_simple = base.clone();
     sim_simple.sim_providers.clock = Some(SimClock {
         start_mono_ns: 42,
@@ -155,7 +153,6 @@ fn telemetry_emits(t: Telemetry, c: Clock) -> Result[(), ()] {
     assert_eq!(s2, Source::Cached);
     assert!(r2.passed(), "{r2:?}");
 
-    // Tier 2: a SimTelemetry entry links its trampoline binding, runs, and caches.
     let mut sim_telemetry = sim_simple.clone();
     sim_telemetry.sim_providers.telemetry = Some(hirsel_pkg::grant::SimTelemetry);
     for expected in [Source::Executed, Source::Cached] {
@@ -173,8 +170,6 @@ fn telemetry_emits(t: Telemetry, c: Clock) -> Result[(), ()] {
         assert!(outcome.passed(), "{outcome:?}");
     }
 
-    // Tier 2 SimDir: two executions see the same name order and fixed metadata
-    // (asserted inside the test), and the binding caches.
     let mut sim_dir = base.clone();
     sim_dir.directories = vec![hirsel_core_ids::launch::SIM_DIR_SLOT.into()];
     for (cache, expected) in [
@@ -224,8 +219,6 @@ fn telemetry_emits(t: Telemetry, c: Clock) -> Result[(), ()] {
     assert!(h2.passed(), "{h2:?}");
 }
 
-/// Hand-computed oracle for `SimRandom` from the plan's seed formula:
-/// `H("hirsel.test-sim-rand.v1", [seed_le, param_ordinal_le])` -> LE u64 -> SplitMix64.
 fn hand_sim_random_bytes(seed: u64, param_ordinal: u64, len: usize) -> Vec<u8> {
     let digest = ContentHash::of_parts(
         "hirsel.test-sim-rand.v1",
@@ -265,7 +258,6 @@ fn hirsel_byte_checks(var: &str, expected: &[u8]) -> String {
 fn sim_random_and_clock_match_seed_oracle_and_vary_cache_key_by_seed() {
     let law = PackageLaw::new();
     let driver = hirsel_native_fixtures::ClosedTestDriver::install(&law);
-    // Parameter ordinals: e=0, c=1, r0=2, r1=3.
     let s7_r0 = hand_sim_random_bytes(7, 2, 16);
     let s7_r1 = hand_sim_random_bytes(7, 3, 16);
     let s8_r0 = hand_sim_random_bytes(8, 2, 16);
@@ -334,7 +326,6 @@ fn sim_entry(e: Env, c: Clock, r0: Random, r1: Random) -> Result[(), ()] waits {
         serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["result"].take()
     };
 
-    // Explain confirms eligibility and distinct cache keys for seeds 7 vs 8.
     let plan7 = run(&["--seed", "7", "--explain"]);
     let plan8 = run(&["--seed", "8", "--explain"]);
     assert_eq!(plan7["tests"][0]["eligible"], true, "{plan7}");
@@ -344,7 +335,6 @@ fn sim_entry(e: Env, c: Clock, r0: Random, r1: Random) -> Result[(), ()] waits {
         "different seeds must produce distinct cache keys"
     );
 
-    // Seed 7: cold execute -> warm hit -> forced fresh rerun matches recorded pass.
     let cold7 = run(&["--seed", "7"]);
     assert_eq!(cold7["tests"][0]["source"], "executed", "{cold7}");
     assert_eq!(cold7["tests"][0]["passed"], true, "{cold7}");
@@ -357,7 +347,6 @@ fn sim_entry(e: Env, c: Clock, r0: Random, r1: Random) -> Result[(), ()] waits {
     assert_eq!(rerun7["tests"][0]["source"], "executed", "{rerun7}");
     assert_eq!(rerun7["tests"][0]["passed"], true, "{rerun7}");
 
-    // Seed 8: cache miss (distinct key) -> executes and matches seed-8 oracle -> warm hit.
     let cold8 = run(&["--seed", "8"]);
     assert_eq!(cold8["tests"][0]["source"], "executed", "{cold8}");
     assert_eq!(cold8["tests"][0]["passed"], true, "{cold8}");

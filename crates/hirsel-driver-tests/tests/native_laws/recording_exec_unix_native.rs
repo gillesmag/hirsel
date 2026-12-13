@@ -95,8 +95,6 @@ int main(int argc, char **argv) {
     .unwrap();
 }
 
-/// The replay has neither the copied executable nor the Unix root used by the
-/// recorded run. It must recover the child, pipes and packet only from tape.
 #[test]
 fn exec_unix_recording_replays_without_host_resources() {
     use hirsel_core_net::{GrantRule, UnixDirection, UnixRule};
@@ -110,8 +108,6 @@ fn exec_unix_recording_replays_without_host_resources() {
     build_copy_filter(&image);
     let pin = hirsel_core_ids::hex::encode(&archive_digest(&std::fs::read(&image).unwrap()));
     let policy = work.join("policy.hcfg");
-    // Empty forms use three input bytes each and four snapshot bytes each.
-    // Keep the policy under the config limit and the snapshot over a tape block.
     let empty_forms = "[],".repeat(16 * 1024);
     let unused_arg = "x".repeat(hirsel_tape_format::MAX_LEN - 56 * 1024);
     std::fs::write(

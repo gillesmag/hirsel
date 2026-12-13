@@ -1,14 +1,10 @@
-//! Executed precondition for the exact tests that require the OS Dir provider's
-//! confined opens: openat2 with RESOLVE_BENEATH on Linux, openat with
-//! O_RESOLVE_BENEATH on Darwin. Linux answers `ENOSYS` without openat2; XNU may
-//! ignore an unknown open flag, so on Darwin the probe also requires two
-//! escapes to be refused.
+//! Precondition probe for confined opens (`openat2` on Linux, `O_RESOLVE_BENEATH`
+//! on Darwin). XNU may ignore unknown open flags, so Darwin also verifies escapes fail.
 use std::{
     ffi::{CStr, c_int},
     os::fd::{AsRawFd, FromRawFd},
 };
 
-/// A confined read-only open of `path` beneath `directory`, or -1 with errno.
 #[cfg(target_os = "linux")]
 fn open_beneath(directory: c_int, path: &CStr) -> c_int {
     use std::ffi::{c_char, c_long, c_void};
@@ -40,7 +36,6 @@ fn open_beneath(directory: c_int, path: &CStr) -> c_int {
     }
 }
 
-/// A confined read-only open of `path` beneath `directory`, or -1 with errno.
 #[cfg(target_vendor = "apple")]
 fn open_beneath(directory: c_int, path: &CStr) -> c_int {
     // macOS 26.4 SDK `sys/fcntl.h:128`; libc does not export it. This crate
@@ -50,9 +45,6 @@ fn open_beneath(directory: c_int, path: &CStr) -> c_int {
     unsafe { libc::openat(directory, path.as_ptr(), O_RESOLVE_BENEATH) }
 }
 
-/// Darwin: a `..` path and a symlink that leave a directory must both be
-/// refused, so a host that ignores `O_RESOLVE_BENEATH` fails here, not in an
-/// escape law.
 #[cfg(target_vendor = "apple")]
 fn require_escapes_refused() {
     use std::sync::atomic::{AtomicUsize, Ordering};

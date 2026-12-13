@@ -1,9 +1,3 @@
-//! Content-addressed single-file blob table (`BLOB_STREAM = u32::MAX`, tape format 35).
-//!
-//! Blobs live inside the single tape file on stream `BLOB_STREAM`, chunked with
-//! `PAYLOAD_CHUNK` (64 KiB) so arbitrarily large payloads (such as multi-MiB
-//! `Shared[Bytes]`) fit inside `MAX_LEN` (1 MiB) blocks. Each blob is identified
-//! by `SHA-256(kind_byte || body_bytes)` and written at most once per tape.
 use std::collections::BTreeMap;
 use std::io::Write;
 
@@ -13,12 +7,9 @@ use super::{
     Stop, put_bytes, put_varint,
 };
 
-/// Record tag starting a new blob in `BLOB_STREAM`.
 pub const BLOB_START: u8 = 0x01;
-/// Record tag continuing the currently open blob in `BLOB_STREAM`.
 pub const BLOB_CHUNK: u8 = 0x02;
 
-/// Self-describing blob payload kind. Tags `2..=255` are reserved (`Corrupt`).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u8)]
 pub enum BlobKind {
@@ -40,7 +31,6 @@ impl BlobKind {
     }
 }
 
-/// SHA-256 over `kind_byte || body_bytes`.
 pub fn blob_digest(kind: BlobKind, body: &[u8]) -> [u8; 32] {
     let mut h = hirsel_core_ids::sha256::Sha256Writer::default();
     let _ = h.write_all(&[kind.tag()]);
@@ -48,18 +38,15 @@ pub fn blob_digest(kind: BlobKind, body: &[u8]) -> [u8; 32] {
     h.finish()
 }
 
-/// One chunk slice of a blob inside a validated `BLOB_STREAM` block.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct BlobSlice {
     pub block_number: u64,
     pub block_offset: u64,
     pub block_seq: u64,
-    /// Offset of the chunk bytes inside the block's payload.
     pub payload_offset: u32,
     pub len: u32,
 }
 
-/// Index metadata for one content-addressed blob in `BLOB_STREAM`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BlobEntry {
     pub kind: BlobKind,
@@ -67,7 +54,6 @@ pub struct BlobEntry {
     pub chunks: Vec<BlobSlice>,
 }
 
-/// Indexed blob table extracted from [`super::Index`] for shared read access.
 #[derive(Clone, Debug)]
 pub struct BlobIndex {
     pub(crate) tape_id: [u8; 16],
@@ -154,7 +140,6 @@ impl BlobIndex {
     }
 }
 
-/// Decoded body of a `BlobKind::SharedPayload` blob.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SharedPayload<'a> {
     pub flat_bytes: u64,
@@ -180,7 +165,6 @@ impl<'a> SharedPayload<'a> {
     }
 }
 
-/// Encode a `BlobKind::SharedPayload` body from its layout and canonical value.
 pub fn encode_shared_payload(
     flat_bytes: u64,
     owners: &[[u64; 4]],
@@ -198,11 +182,6 @@ pub fn encode_shared_payload(
     out
 }
 
-/// Encode one blob as one or more `BLOB_STREAM` block payloads (each `<= MAX_LEN`).
-///
-/// The first record is `BlobStart` (up to `PAYLOAD_CHUNK` bytes); any remaining
-/// bytes continue in `BlobChunk` records. Payloads flush once they reach
-/// `CLOSE_AT` so block buffers stay within the writer's spare-buffer size.
 pub fn encode_blob_payloads(digest: [u8; 32], kind: BlobKind, body: &[u8]) -> Vec<Vec<u8>> {
     let mut payloads = Vec::new();
     let first = body.len().min(PAYLOAD_CHUNK);
@@ -276,12 +255,11 @@ mod tests {
     #[test]
     fn blob_roundtrip_multi_chunk_and_tamper_detection() {
         let tape_id = [0x42u8; 16];
-        // 160 KiB SharedPayload spanning 3 chunks (> 2 * PAYLOAD_CHUNK).
         let raw_bytes: Vec<u8> = (0..(160 * 1024)).map(|i| (i * 31 + 7) as u8).collect();
         let mut canon = Vec::new();
-        put_bytes(&mut canon, &vec![0u8; 24]); // plain bytes (SEQ header zeroed)
-        put_varint(&mut canon, 1); // 1 part
-        canon.push(0); // SEQ part
+        put_bytes(&mut canon, &vec![0u8; 24]);
+        put_varint(&mut canon, 1);
+        canon.push(0);
         put_bytes(&mut canon, &raw_bytes);
         let body = encode_shared_payload(24, &[[0, 0, 1, 1]], &canon);
         let digest = blob_digest(BlobKind::SharedPayload, &body);
@@ -311,14 +289,12 @@ mod tests {
         assert_eq!(decoded.owners, vec![[0, 0, 1, 1]]);
         assert_eq!(decoded.value.bytes(), canon);
 
-        // Missing digest on a complete tape is Corrupt.
         let missing = [0x99u8; 32];
         assert!(matches!(
             index.read_blob(&missing, read(&tape)),
             Err(ReadError::Format(Stop::Corrupt))
         ));
 
-        // Corrupt digest stored in header -> SHA-256 mismatch on read_blob -> Corrupt.
         let bad_digest = [0x11u8; 32];
         let mut bad_tape = header(tape_id);
         for (seq, payload) in encode_blob_payloads(bad_digest, BlobKind::SharedPayload, &body)
@@ -340,7 +316,6 @@ mod tests {
             Err(ReadError::Format(Stop::Corrupt))
         ));
 
-        // Duplicate digest in BLOB_STREAM -> Damaged.
         let mut dup_tape = header(tape_id);
         let small = encode_blob_payloads(
             blob_digest(BlobKind::RawBytes, b"abc"),
@@ -355,7 +330,6 @@ mod tests {
             Err(ReadError::Format(Stop::Damaged(2)))
         ));
 
-        // Unfinished blob at EOF when root ended -> Damaged(last_blob_block).
         let mut unfinished = header(tape_id);
         unfinished.extend(crate::stream_block(
             &tape_id,
@@ -370,7 +344,6 @@ mod tests {
             Err(ReadError::Format(Stop::Damaged(1)))
         ));
 
-        // Unfinished blob when root did NOT end -> partial = true, missing blob -> Truncated.
         let mut partial = header(tape_id);
         partial.extend(crate::stream_block(
             &tape_id,
@@ -403,7 +376,6 @@ mod tests {
         pruned_payload.extend_from_slice(&1u64.to_le_bytes());
         assert_eq!(pruned_payload.len(), 12);
 
-        // Grandchild recorded under pruned stream 2.
         let mut grandchild_payload = Vec::new();
         grandchild_payload.extend_from_slice(&2u32.to_le_bytes());
         grandchild_payload.extend_from_slice(&0u64.to_le_bytes());
@@ -461,7 +433,6 @@ mod tests {
         assert!(index.take(2).is_none());
         assert!(index.take(3).is_some());
 
-        // Subsequent block for an OPAQUE or PRUNED stream -> Damaged.
         let mut bad = header(tape_id);
         bad.extend(crate::stream_block(
             &tape_id,

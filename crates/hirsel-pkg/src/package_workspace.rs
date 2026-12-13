@@ -29,17 +29,12 @@ pub use capture::{WorkspaceRootRefusal, archive_path, cycles, read_manifest};
 pub struct Member {
     pub directory: PathBuf,
     pub(crate) directory_id: Option<FileId>,
-    /// Bound where the toolchain would be: the library root supplies this package's source.
     pub(crate) toolchain: bool,
-    /// Brought in from the invoker's library root for a toolchain binding; not a workspace
-    /// member. Its `directory` is absolute.
     pub(crate) supplied: bool,
     pub manifest_path: PathBuf,
     pub package: Package,
     pub edges: BTreeMap<Id, Edge>,
-    /// Per-consumer policy, outside the content graph and its keys.
     pub ceilings: BTreeMap<String, u32>,
-    /// Each dependency's alias, after inherited declarations are expanded.
     pub aliases: BTreeMap<String, Id>,
     pub content: Content,
     pub tests: BTreeMap<String, Source>,
@@ -52,7 +47,6 @@ impl Member {
     }
 }
 
-/// A refusal case file (PROG-4) and its bytes.
 #[derive(Clone)]
 pub struct RefusalCase {
     pub path: String,
@@ -68,8 +62,6 @@ pub struct Workspace {
     pub workspace_dependencies: BTreeMap<String, Dependency>,
     pub incomplete: bool,
     root_refusal: Option<WorkspaceRootRefusal>,
-    /// The invoker's library root (`--libraries`): every toolchain package it holds is built
-    /// from its source there, never from the installed copy.
     pub(crate) library_root: Option<PathBuf>,
     inputs: BTreeSet<FileId>,
     manifests: Manifests,
@@ -147,7 +139,6 @@ fn discover(
     budget: &mut CaptureBudget,
     tolerant: bool,
 ) -> Result<Option<(Discovered, Discovered)>, Box<dyn std::error::Error>> {
-    // The directory a request named: its failure names it.
     let mut directory = open_directory(dir).map_err(hirsel_core_ids::path_error::at(dir))?;
     trace.start(&directory)?;
     let mut path = dir.to_path_buf();
@@ -214,10 +205,6 @@ fn discover(
 }
 
 impl Workspace {
-    /// Use the invoker's library root to identify source members supplied by the
-    /// toolchain. Match the directory captured during discovery, including when
-    /// the selected library root supplies a member through a symlink. Resolution
-    /// supplies every other toolchain package the root holds from its source.
     pub fn with_library_root(mut self, root: Option<&Path>) -> Self {
         let held: BTreeSet<_> = root
             .and_then(|root| std::fs::read_dir(root.join("programs")).ok())
@@ -236,7 +223,6 @@ impl Workspace {
         self
     }
 
-    /// The invoker's library root, when the request named one.
     pub fn library_root(&self) -> Option<&Path> {
         self.library_root.as_deref()
     }
@@ -245,8 +231,6 @@ impl Workspace {
         Self::discover_for(dir, true)
     }
 
-    /// Header generation precedes compilation of native archives. Keep the declarations
-    /// and capture existing files normally, but do not require unbuilt archives.
     pub fn discover_foreign_header(dir: &Path) -> Result<Option<Self>, Box<dyn std::error::Error>> {
         Self::discover_with_budget(
             dir,
@@ -337,7 +321,6 @@ impl Workspace {
         Self::discover_with(dir, false, false, manifests, None)
     }
 
-    /// The isolated distribution staging directory with its proposed manifest.
     pub fn staged(
         dir: &Path,
         original: &Captured,
@@ -402,8 +385,6 @@ impl Workspace {
         for (target, manifest) in edits {
             manifests.insert(identity(target)?, Some((*manifest).clone()));
         }
-        // The edited workspace keeps the invoker's library root, so a member it supplies still
-        // stands in for its toolchain package.
         Ok(Self::discover_with_budget(
             dir,
             needs_package,
@@ -436,8 +417,6 @@ impl Workspace {
         )
     }
 
-    /// Capture test inputs under a total budget, optionally stopping ancestor discovery
-    /// at the private directory that holds a remote workspace.
     pub fn discover_remote_test(
         dir: &Path,
         boundary: Option<&File>,
@@ -899,15 +878,12 @@ impl Workspace {
 }
 
 impl Member {
-    /// Whether the library root supplied this toolchain package to resolution; it is not a
-    /// member of the workspace.
     pub fn supplied(&self) -> bool {
         self.supplied
     }
 
     pub fn check_pins(&self) -> Result<(), String> {
         for (module, foreign) in &self.content.foreign {
-            // An exact member binding still needs its real root, even during inspection.
             if let crate::package_manifest::Code::Native { archives, .. } =
                 &self.package.foreign[module].code
                 && let Some(captured) = foreign.archives()
@@ -934,7 +910,6 @@ impl Member {
             for (what, row) in rows {
                 let digest = archive_digest(&row.bytes);
                 if digest != row.pin.0 {
-                    // GIT-5: the cause is plain when the bytes are a Git LFS pointer.
                     let pointer = row
                         .bytes
                         .starts_with(b"version https://git-lfs.github.com/spec/v1\n");
@@ -957,15 +932,12 @@ impl Member {
     }
 }
 
-/// Read the launch choices of the selected package without building it.
 pub fn launch_settings(
     directory: &Path,
 ) -> Result<crate::package_manifest::ManifestLaunch, Box<dyn std::error::Error>> {
     launch_settings_and_exec(directory).map(|(launch, _)| launch)
 }
 
-/// Read the launch choices and declared `[program]` Exec launch prefix words
-/// (`--hirsel-exec=...`) of the selected package without building it.
 pub fn launch_settings_and_exec(
     directory: &Path,
 ) -> Result<(crate::package_manifest::ManifestLaunch, Vec<String>), Box<dyn std::error::Error>> {

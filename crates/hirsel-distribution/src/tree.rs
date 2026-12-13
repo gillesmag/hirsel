@@ -1,5 +1,3 @@
-//! Checks of a candidate tree: required members, registration containment,
-//! inventory walks and removal, and the clean-environment smoke run.
 use crate::{
     Code, Digest, Failure, Member, MemberKind, Result,
     fsx::{self, fs},
@@ -46,8 +44,6 @@ struct RuntimeRow {
     target: String,
 }
 
-/// The selected compiler interprets its own registration version. A directory
-/// must actually contain registered products to serve as a local product root.
 pub(crate) fn local_product(root: &Path) -> Result<()> {
     let registration: Registration =
         crate::install::read_record(&root.join("hirsel-core-toolchain.json"), false)
@@ -78,8 +74,6 @@ pub(crate) fn local_product(root: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Check the release format's required members, registration containment and
-/// the executable digest recorded by the release build.
 pub(crate) fn check_contents(tree: &OwnedFd, members: &[Member]) -> Result<()> {
     let index: BTreeMap<&Path, &MemberKind> = members
         .iter()
@@ -163,8 +157,6 @@ pub(crate) fn check_contents(tree: &OwnedFd, members: &[Member]) -> Result<()> {
     host.check(&index, &registration)
 }
 
-/// Whether a walked member is the inventoried one. Directories match by
-/// kind, files by content and executable bits.
 fn matches(found: &MemberKind, expected: &MemberKind) -> bool {
     match (found, expected) {
         (MemberKind::Directory { .. }, MemberKind::Directory { .. }) => true,
@@ -186,7 +178,6 @@ fn matches(found: &MemberKind, expected: &MemberKind) -> bool {
 
 type InventoryIndex<'a> = BTreeMap<&'a Path, &'a MemberKind>;
 
-/// Walk the tree without following links or crossing filesystems.
 fn walk(dir: &OwnedFd, base: &Path, out: &mut Vec<(PathBuf, Option<MemberKind>)>) -> Result<()> {
     let device = fstat(dir)
         .map_err(fs("inspect generation directory"))?
@@ -260,7 +251,6 @@ fn walk(dir: &OwnedFd, base: &Path, out: &mut Vec<(PathBuf, Option<MemberKind>)>
     Ok(())
 }
 
-/// Report each missing, changed or unexpected inventory path.
 pub(crate) fn inventory_differences(
     tree: &OwnedFd,
     inventory: &[Member],
@@ -312,7 +302,6 @@ impl io::Write for HashWriter<'_> {
     }
 }
 
-/// Remove members that still match their verified inventory; record the rest.
 pub(crate) fn remove_inventory(
     tree: &OwnedFd,
     base: &Path,
@@ -325,7 +314,6 @@ pub(crate) fn remove_inventory(
         .collect();
     let mut seen = Vec::new();
     walk(tree, Path::new(""), &mut seen)?;
-    // Children before parents.
     for (path, kind) in seen.iter().rev() {
         if path == Path::new(RECEIPT) {
             continue;
@@ -359,7 +347,6 @@ pub(crate) fn open_relative(tree: &OwnedFd, path: &Path) -> Result<OwnedFd> {
     Ok(dir)
 }
 
-/// Run the candidate by absolute path in a clean scratch environment.
 pub(crate) fn smoke(root: &Path, version: &str, target: &str) -> Result<()> {
     let scratch = tempfile::Builder::new()
         .prefix("hirsel-smoke-")

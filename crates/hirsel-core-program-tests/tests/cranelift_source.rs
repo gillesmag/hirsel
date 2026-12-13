@@ -1,4 +1,3 @@
-//! Source agreement through reached definition units and a C caller.
 #![allow(dead_code)]
 const NATIVE: hirsel_core_layout::Target = hirsel_core_layout::Target::X86_64Linux;
 hirsel_guard::install!();
@@ -248,7 +247,6 @@ fn static_bytes_preserve_budget_law() {
     let f = names["static_and_clone"];
     let expected = eval::run(&program, f, &[32], 4096);
     assert_eq!(expected.outcome, eval::Outcome::Returned(vec![1]));
-    // The reference copies the clone; this backend shares the static carrier.
     for optimize in [false, true] {
         execute_reports_checked(
             &program,
@@ -317,9 +315,6 @@ fn check_constant_budget(program: &c::Module, render: FuncId) {
             },
         )
     };
-    // Four entity pairs preallocate 36 bytes, rounded to 40. An argument
-    // charges 8 while borrowed and pays that back before the next statement.
-    // A terminal refusal stops before cleanup, with only the output admitted.
     for (limit, expected, used) in [
         (47, eval::Outcome::Stopped(eval::PureStop::Capacity), 40),
         (48, eval::Outcome::Returned(vec![2944]), 0),

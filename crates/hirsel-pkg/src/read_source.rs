@@ -1,4 +1,3 @@
-//! Confined Compiler capability entry for one canonical C source member.
 use crate::package_content::Content;
 mod inventory;
 use bytes::Bytes;

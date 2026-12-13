@@ -1,5 +1,3 @@
-/// Only hirsel.hcfg changes. Compare both directions with an empty-cache process;
-/// in particular a resident refusal is not evidence against a larger envelope.
 #[test]
 fn resident_hcfg_comptime_policy_matches_fresh_checks() {
     let law = PackageLaw::new();
@@ -57,7 +55,6 @@ fn resident_hcfg_comptime_policy_matches_fresh_checks() {
         let semantic = |s: &str| {
             let mut v: serde_json::Value = serde_json::from_str(s).unwrap();
             for row in v["diagnostics"].as_array_mut().unwrap() {
-                // A recorded reply need not repeat the optional human rendering.
                 row.as_object_mut().unwrap().remove("rendered");
             }
             (
@@ -74,9 +71,6 @@ fn resident_hcfg_comptime_policy_matches_fresh_checks() {
     }
 }
 
-/// Changing only a published producer's aggregate invalidates the whole image,
-/// even when every individual initializer returned. Make the archive directly:
-/// `pack` itself rightly refuses to publish the below-budget fixture.
 #[test]
 fn published_comptime_policy_matches_source_and_composed_images() {
     use hirsel_pkg::package_content::{Content, Id, Library, PackageArchive, Source};
@@ -108,7 +102,6 @@ fn published_comptime_policy_matches_source_and_composed_images() {
         .unwrap();
         law.write("app/dep.hpkg", archive);
         law.app("app", &format!("dependencies: [(\"dep\", Published(package: \"fixture.test/dep\", major: 1, root: \"{root}\", locator: Archive(\"dep.hpkg\"), authority: []))],"));
-        // Fresh consumer body so neither recorded replies nor a resident can mask an image miss.
         law.write(
             "app/main.hirsel",
             format!("pub fn read() -> u64 {{ dep.Z + dep.A + {i}u64 }}\n"),
@@ -222,7 +215,6 @@ fn constant_call_unrelated_body_is_fast_without_evaluations() {
         assert!(stderr.contains("hirsel-request-phases"), "{stderr}");
         serde_json::from_slice::<serde_json::Value>(&metrics.unwrap()).unwrap()
     });
-    // Initializers that call a function run in the evaluator. Literal tables do not.
     let initializers = [
         "a.X",
         "int.DECIMAL_PAIRS",

@@ -1,4 +1,3 @@
-// B2. An importer binds source names once. New closed widths come from the checked template.
 #[test]
 fn bounded_numeric_package_artifacts() {
     use hirsel_pkg::package_workspace::Workspace;
@@ -129,7 +128,6 @@ fn bounded_numeric_package_artifacts() {
     law.write("hirsel.hcfg", r#"pkg_v1.Workspace(members:["consumer"])"#);
     std::fs::rename(law.path("producer"), law.path("saved")).unwrap();
     assert_eq!(observe(&check(request("consumer", "archive"))), source);
-    // The consumer over the producer's package image (PKG §10).
     let composed = |store: &str| {
         let meter = &mut Meter::new(false);
         let mut r = Driver::prepare_package_product(

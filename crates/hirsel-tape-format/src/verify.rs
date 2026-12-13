@@ -1,20 +1,3 @@
-//! Offline cross-unit history consistency checker (`hirsel tape verify`, C1–C7).
-//!
-//! Operates purely on tape bytes via [`Index`], [`Decoder`], and [`BlobEntry`]
-//! with zero runtime or compiler dependencies. Checks:
-//! - **C1**: Block & index integrity (no damaged/corrupt/truncated streams).
-//! - **C2**: `BLOB_STREAM` SHA-256 integrity, `SharedPayload` decoding, digest
-//!   presence for every reference, and blob DAG acyclicity.
-//! - **C3**: `UNIT_SPAWN` ↔ child `Entry` ↔ `HelperEnd` agreement.
-//! - **C4**: Per-sender FIFO `CONN_SEND`/`CONN_TRY_SEND` ↔ `Arrival::Item`
-//!   matching (modulo `Opaque` and `Pruned` peers).
-//! - **C5**: Release uniqueness & survivor adoption for `LastRelease`,
-//!   `SharedRelease`, and `PostedRelease`.
-//! - **C6**: Cross-unit causal DAG acyclicity (Kahn's topological sort with
-//!   shortest-cycle witness).
-//! - **C7**: Modular [`RegisterVerifier`] (`PostedRegisterVerifier`) verifying
-//!   `POST_PUBLISH` ↔ `Arrival::PostedRead` matching, per-`(reader, reg)`
-//!   monotonicity (`repeat_count >= 1`), and happens-before linearizability.
 mod helpers;
 mod register;
 #[cfg(test)]
@@ -37,14 +20,12 @@ use crate::{
     Settlement, Stop, StreamState, SurvivorKind, SurvivorName, op,
 };
 
-/// One frame position in a recorded unit stream (`frame == 0` is stream entry).
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct FramePos {
     pub stream: u32,
     pub frame: u64,
 }
 
-/// One directed happens-before edge in the cross-unit causal graph.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CausalEdge {
     pub from: FramePos,
@@ -52,7 +33,6 @@ pub struct CausalEdge {
     pub kind: &'static str,
 }
 
-/// Summary of an offline consistency verification run.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VerifyReport {
     pub sealed: usize,
@@ -68,14 +48,12 @@ impl VerifyReport {
     }
 }
 
-/// Refusal error before consistency verification can run (I/O or unsupported format).
 #[derive(Debug)]
 pub enum VerifyError<E> {
     Source(E),
     UnsupportedFormat(u16),
 }
 
-/// Verify a tape using the default [`PostedRegisterVerifier`] (C1–C7).
 pub fn verify<E>(
     read: impl FnMut(u64, &mut [u8]) -> Result<usize, E>,
 ) -> Result<VerifyReport, VerifyError<E>> {
@@ -83,7 +61,6 @@ pub fn verify<E>(
     verify_with(read, &mut reg)
 }
 
-/// Verify a tape with a custom [`RegisterVerifier`] (C1–C7).
 pub fn verify_with<E>(
     mut read: impl FnMut(u64, &mut [u8]) -> Result<usize, E>,
     register_verifier: &mut dyn RegisterVerifier,
@@ -166,7 +143,6 @@ pub fn verify_with<E>(
     let blob_entries: BTreeMap<[u8; 32], BlobEntry> = index.blobs().clone();
     let blobs_count = blob_entries.len();
 
-    // C2: Verify every blob's SHA-256 digest and build nested digest DAG.
     let mut blob_deps: BTreeMap<[u8; 32], Vec<[u8; 32]>> = BTreeMap::new();
     let mut referenced_blobs: Vec<(String, u32, u64, [u8; 32])> = Vec::new();
 
@@ -224,7 +200,6 @@ pub fn verify_with<E>(
         violations.push(Violation::BlobCycle { cycle });
     }
 
-    // Per-stream collected records for C3, C4, C5, C6.
     struct SpawnRec {
         spawn_index: u64,
         child_stream: u32,
@@ -251,13 +226,10 @@ pub fn verify_with<E>(
     let mut entries_by_stream: BTreeMap<u32, Entry> = BTreeMap::new();
     let mut child_ends: BTreeMap<u32, (u64, HelperEnding)> = BTreeMap::new();
     let mut helper_end_takes: BTreeMap<u32, Vec<HelperEndTakeRec>> = BTreeMap::new();
-    // Accepted sends: `(sender, inbox_stream, conn_ord, send_seq) -> (send_frame, args)`
     let mut accepted_sends: BTreeMap<(u32, u32, u64, u64), (u64, Args)> = BTreeMap::new();
     let mut item_takes: Vec<ItemTakeRec> = Vec::new();
-    // C5: adopted survivors per unit, and seen releases across the whole tape.
     let mut adopted_survivors: BTreeMap<u32, BTreeSet<SurvivorName>> = BTreeMap::new();
     let mut seen_releases: BTreeMap<(&'static str, u32, u64), (String, u64)> = BTreeMap::new();
-    // Track decoded frame count per recorded stream for C6 intra-stream order.
     let mut stream_max_frame: BTreeMap<u32, u64> = BTreeMap::new();
 
     for (id, unit_name) in &paths {
@@ -290,7 +262,6 @@ pub fn verify_with<E>(
         let mut at = 0u64;
         let mut saw_end = false;
         let mut spawn_counter = 0u64;
-        // Waiting CONN_SEND issues in this stream: `issue_pos -> (inbox_stream, conn_ord, args)`
         let mut waiting_sends: BTreeMap<u64, (u32, u64, Args)> = BTreeMap::new();
 
         loop {
@@ -300,7 +271,7 @@ pub fn verify_with<E>(
                 Err(ReadError::Source(e)) => return Err(VerifyError::Source(e)),
                 Err(ReadError::Format(Stop::Damaged(block))) => {
                     violations.push(Violation::DamagedBlock { block });
-                    saw_end = true; // already reported
+                    saw_end = true;
                     break;
                 }
                 Err(ReadError::Format(Stop::Truncated | Stop::Missing)) => {
@@ -309,7 +280,7 @@ pub fn verify_with<E>(
                         stream: *id,
                         frame: at,
                     });
-                    saw_end = true; // already reported
+                    saw_end = true;
                     break;
                 }
                 Err(ReadError::Format(_)) => {
@@ -533,7 +504,6 @@ pub fn verify_with<E>(
         stream_max_frame.insert(*id, at);
     }
 
-    // C2: Verify all referenced digests exist in BLOB_STREAM.
     for (unit, stream_id, frame, digest) in referenced_blobs {
         if !blob_entries.contains_key(&digest) {
             violations.push(Violation::MissingBlob {
@@ -552,7 +522,6 @@ pub fn verify_with<E>(
             .unwrap_or_else(|| format!("stream.{s}"))
     };
 
-    // C1: Reject orphan helper streams whose parent stream is missing from the index.
     for (&child_id, &(parent_id, _)) in &stream_parents {
         if !stream_states.contains_key(&parent_id) {
             violations.push(Violation::CorruptStream {
@@ -563,10 +532,8 @@ pub fn verify_with<E>(
         }
     }
 
-    // C6 causal edges collected across C3, C4, C7.
     let mut causal_edges: Vec<CausalEdge> = Vec::new();
 
-    // C3: Spawn <-> Entry <-> HelperEnd parity.
     for (&parent_id, spawns) in &spawns_by_parent {
         let parent_name = name_of(parent_id);
         for sp in spawns {
@@ -630,7 +597,6 @@ pub fn verify_with<E>(
         }
     }
 
-    // C3 (reverse): Every child of a Recorded parent must correspond to a recorded UNIT_SPAWN.
     for (&child_id, &(parent_id, spawn_idx)) in &stream_parents {
         if !matches!(
             stream_states.get(&parent_id),
@@ -653,7 +619,6 @@ pub fn verify_with<E>(
         }
     }
 
-    // C3 (HelperEnd): Match HelperEnd takes to spawned children by strictly increasing helper_ord.
     let helper_end_parents: BTreeSet<u32> = spawns_by_parent
         .keys()
         .chain(helper_end_takes.keys())
@@ -753,7 +718,6 @@ pub fn verify_with<E>(
         }
     }
 
-    // C4: Send-Matches-Take & Per-Sender FIFO.
     let mut next_expected_seq: BTreeMap<(u32, u32, u64), u64> = BTreeMap::new();
     for item in &item_takes {
         match stream_states.get(&item.sender_stream) {
@@ -824,16 +788,12 @@ pub fn verify_with<E>(
         }
     }
 
-    // C7 (a) & (b): Collect register violations and POST_PUBLISH -> PostedRead causal edges.
     let (reg_edges, reg_witnesses) = register_verifier.collect_edges(&stream_names, &stream_states);
     causal_edges.extend(reg_edges);
     for w in reg_witnesses {
         violations.push(Violation::RegisterViolation(w));
     }
 
-    // C6 + C7(c): Build compressed causal graph over interesting stream checkpoints,
-    // verify acyclicity via Kahn's topological sort, and compute exact per-stream
-    // vector clocks to check happens-before linearizability.
     let mut stream_points: BTreeMap<u32, BTreeSet<u64>> = BTreeMap::new();
     for &stream_id in stream_max_frame.keys() {
         stream_points.entry(stream_id).or_default().insert(0);
@@ -869,7 +829,6 @@ pub fn verify_with<E>(
     let mut adj: Vec<Vec<(usize, &'static str)>> = vec![Vec::new(); num_nodes];
     let mut indegree: Vec<usize> = vec![0; num_nodes];
 
-    // Intra-stream program order edges.
     for (&s, frames) in &stream_points {
         let mut prev: Option<usize> = None;
         for &f in frames {
@@ -884,7 +843,6 @@ pub fn verify_with<E>(
             prev = Some(cur);
         }
     }
-    // Cross-stream causal edges.
     for edge in &causal_edges {
         let u = node_idx[&edge.from];
         let v = node_idx[&edge.to];
@@ -892,7 +850,6 @@ pub fn verify_with<E>(
         indegree[v] += 1;
     }
 
-    // Kahn's topological sort.
     let mut queue: VecDeque<usize> = VecDeque::new();
     for (i, &deg) in indegree.iter().enumerate() {
         if deg == 0 {
@@ -914,8 +871,7 @@ pub fn verify_with<E>(
         let cycle_edges = extract_shortest_cycle(&nodes, &adj, &indegree);
         violations.push(Violation::CausalCycle { edges: cycle_edges });
     } else if num_streams > 0 {
-        // Compute exact vector clocks: `vc[u][slot(s)] = max frame in stream s that happens-before u`.
-        // Store frame + 1 so 0 means "no frame in stream s happens-before u".
+        // Store frame + 1 so 0 means no frame in that stream happens-before u.
         let mut vc: Vec<Vec<u64>> = vec![vec![0u64; num_streams]; num_nodes];
         for &u in &topo {
             let pos = nodes[u];
@@ -934,8 +890,6 @@ pub fn verify_with<E>(
                 }
             }
         }
-        // Lookup helper: `a` happens-before `b` iff the greatest checkpoint <= b in b.stream
-        // has `vc[slot(a.stream)] >= a.frame + 1` (using strict intra-stream order too).
         let happens_before = |a: FramePos, b: FramePos| -> bool {
             if a == b {
                 return false;
@@ -949,7 +903,6 @@ pub fn verify_with<E>(
             let Some(b_frames) = stream_points.get(&b.stream) else {
                 return false;
             };
-            // Find greatest checkpoint <= b.frame in b.stream.
             let Some(&chk) = b_frames.range(..=b.frame).next_back() else {
                 return false;
             };

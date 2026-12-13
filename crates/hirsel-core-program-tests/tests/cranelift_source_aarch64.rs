@@ -1,4 +1,3 @@
-//! AArch64 source agreement through production definition units.
 #![allow(dead_code)]
 const NATIVE: hirsel_core_layout::Target = hirsel_core_layout::Target::Aarch64Linux;
 hirsel_guard::install!();

@@ -1,10 +1,3 @@
-//! Capture pass and 2-phase schedule minimizer for `--sim` failures (P1 §5.2–5.3).
-//!
-//! - Phase 1 (preemption reduction): delta-debugging / binary-chunk removal over
-//!   sparse non-greedy overrides relative to the greedy baseline.
-//! - Phase 2 (skew zeroing & truncation): delta-debugging over crossing-point
-//!   `Δt` skew deltas (setting unneeded deltas to `0ns`) and truncating past the
-//!   failing step, emitting a compact `hsim1:...` [`SimScheduleToken`].
 use super::TestOutcome;
 use super::launch::LaunchSpec;
 use hirsel_core_ids::{
@@ -19,10 +12,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Default wall-clock cap for 2-phase schedule minimization per failing test.
 pub const DEFAULT_MINIMIZE_BUDGET: Duration = Duration::from_secs(5);
 
-/// Per-launch `--sim` context retained across `Phase::Run` for failure capture & minimization.
 pub(super) struct SimLaunchContext {
     pub spec: LaunchSpec,
     pub build_digest_short: String,
@@ -33,7 +24,6 @@ pub(super) struct SimLaunchContext {
 }
 
 impl LaunchSpec {
-    /// Clone this launch spec for repeated `--sim` capture/minimization probes.
     pub(super) fn clone_for_sim(&self) -> Self {
         Self {
             collection: None,
@@ -56,7 +46,6 @@ impl LaunchSpec {
     }
 }
 
-/// Apply `--sim` environment variables and verify `--sim-replay` build digest.
 pub(super) fn configure_sim_command(
     command: &mut std::process::Command,
     options: &hirsel_core_driver::NativeOptions,
@@ -92,8 +81,6 @@ pub(super) fn configure_sim_command(
     )))
 }
 
-/// Structured trace capture emitted by `hirsel_core_os_run_sim_world` when
-/// `HIRSEL_TEST_SIM_CAPTURE` is set.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct SimCapture {
     pub root_seed: u64,
@@ -110,7 +97,6 @@ pub struct SimCapture {
     pub interleaving: Vec<String>,
 }
 
-/// Structured `--sim` failure metadata attached to a failing `TestOutcome`.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct SimFailureInfo {
     pub root_seed: u64,
@@ -127,7 +113,6 @@ pub struct SimFailureInfo {
     pub interleaving: Vec<String>,
 }
 
-/// Canonical failure signature ensuring minimized replays hit the same failure.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct FailureSignature {
     exit_code: Option<i32>,
@@ -177,8 +162,6 @@ impl FailureSignature {
     }
 }
 
-/// Run the capture pass and (when `enable_minimize` is true) the 2-phase schedule
-/// minimizer for a failing `--sim` test run.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn capture_and_minimize(
     test: &DefPath,
@@ -247,7 +230,6 @@ pub(super) fn capture_and_minimize(
     let deadline = Instant::now() + budget;
     let initial_skews: BTreeMap<u64, u64> = initial_capture.skew_events.iter().copied().collect();
 
-    // Phase 1: ddmin over sparse non-greedy overrides relative to greedy baseline.
     let mut best_overrides = initial_capture.sparse_overrides.clone();
     let mut best_capture = initial_capture;
     let probe_overrides = |candidate: &[(u64, u16)]| -> Option<SimCapture> {
@@ -272,7 +254,6 @@ pub(super) fn capture_and_minimize(
         |(step, _), limit| *step < limit,
     );
 
-    // Phase 2: zero crossing-point `Δt` skew deltas & truncate past failing step.
     let mut best_skews: Vec<(u64, u64)> = best_capture
         .skew_events
         .iter()
@@ -303,7 +284,6 @@ pub(super) fn capture_and_minimize(
         );
     }
 
-    // Truncate trailing overrides past the minimized trace's decision horizon.
     let decision_horizon = best_capture.decisions_len as u64;
     best_overrides.retain(|(step, _)| *step < decision_horizon);
     best_skews.retain(|(step, _)| *step <= best_capture.step_count);
@@ -364,9 +344,6 @@ pub(super) fn capture_and_minimize(
     })
 }
 
-/// Generic delta-debugging minimizer with empty fast-path, chunk removal, and
-/// time budget cap. `test_fn` returns `Some(horizon)` when the candidate still
-/// reproduces the failure, allowing immediate trailing truncation via `keep_within`.
 pub(crate) fn ddmin_reduce<T: Clone>(
     mut items: Vec<T>,
     deadline: Instant,
@@ -376,7 +353,6 @@ pub(crate) fn ddmin_reduce<T: Clone>(
     if items.is_empty() || Instant::now() >= deadline {
         return items;
     }
-    // Fast-path: check if zero overrides already reproduces the failure.
     if test_fn(&[]).is_some() {
         return Vec::new();
     }
@@ -407,7 +383,6 @@ pub(crate) fn ddmin_reduce<T: Clone>(
             n = (n * 2).min(len);
         }
     }
-    // Single-element check when down to 1 item (empty already tested above).
     items
 }
 
@@ -440,7 +415,6 @@ mod tests {
 
     #[test]
     fn ddmin_reduces_synthetic_schedule_to_minimal_critical_overrides() {
-        // Synthetic failure requires override steps 7 and 23 out of 40 overrides.
         let initial: Vec<(u64, u16)> = (0..40).map(|i| (i as u64, 1)).collect();
         let deadline = Instant::now() + Duration::from_secs(5);
         let minimized = ddmin_reduce(

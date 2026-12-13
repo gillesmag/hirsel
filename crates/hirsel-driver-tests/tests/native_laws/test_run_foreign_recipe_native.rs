@@ -168,7 +168,6 @@ fn warm_standalone_links_match_the_link_editor_without_launching_it() {
         };
         law.write(&source, &main);
         build("cranelift", "warmup");
-        // Reach a new native symbol, then edit the code using that host.
         let action = if foreign {
             "let _ = native.touch(f)"
         } else {
@@ -240,8 +239,6 @@ fn warm_standalone_links_match_the_link_editor_without_launching_it() {
     assert_eq!(launches, [("app", 0), ("ffi_laws", 0)]);
 }
 
-// These PIEs resolve the init and fini arrays through RELATIVE relocations.
-// Compare the ordered functions by name, independently of their link addresses.
 fn startup_callbacks(bytes: &[u8]) -> [Vec<String>; 2] {
     use object::{Object as _, ObjectSection as _, ObjectSymbol as _};
     use std::collections::HashMap;
@@ -408,7 +405,6 @@ pub fn main() -> Result[(), Exit] {
             launch_lines(&recipe, root),
             [format!("{prefix}, thread any, system none, recipe {root}")]
         );
-        // A grant for an unreached interface needs no archive row, even on the build target.
         let grant_only = crate::native::recipe_build::parse_root(&grant_only).unwrap();
         let bytes = std::fs::read(store.path(ObjectKind::Recipe, grant_only)).unwrap();
         let grant_only_recipe = Recipe::decode(&bytes, &DecodeBudget::fixture().debit()).unwrap();
@@ -445,8 +441,6 @@ pub fn main() -> Result[(), Exit] {
         assert_eq!(status, Some(2), "{error}");
         assert!(error.contains("Extra"), "{error}");
 
-        // Both objects are now referenced, so the inventory permits the recipe.
-        // Admission must refuse the mismatch between the grant and the function.
         let [grant] = recipe.launch.grants.as_mut_slice() else {
             panic!("{engine}: expected one Foreign grant");
         };

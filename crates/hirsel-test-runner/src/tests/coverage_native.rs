@@ -1,5 +1,3 @@
-// Coverage laws across returnable waits, run from the prog4 LLVM harness
-// (`test_run_native.rs`).
 const KNOWN_WAITS: &str = r#"
 type Job { tasks: Tasks, n: u64 }
 fn leaf(take n: u64) -> u64 { n + 10u64 }
@@ -17,11 +15,6 @@ fn waits(tasks: Tasks) -> Result[(), ()] waits {
 }
 "#;
 
-/// Known arms across an owned wait: `worker` is a spawned task's callee that
-/// joins a child, so a release build gives it a returnable variant whose
-/// blocks are not its source's (a new block 0, the entry moved, the block
-/// with the join split). Its arms by hand: `n == 9` only `no` (n is 2),
-/// `got > 5` only `yes` (got is 12), and `waits`'s `== 12u64` only `yes`.
 fn coverage_across_waits(backend: Backend, optimize: bool) -> BTreeMap<String, bool> {
     let dir = tempfile::tempdir().unwrap();
     let product = Driver::new(hirsel_compiler_id::IDENTITY)
@@ -54,8 +47,6 @@ fn coverage_across_waits(backend: Backend, optimize: bool) -> BTreeMap<String, b
         .filter(|(key, _)| key.starts_with("app@1/"))
         .collect();
     let mut expected = BTreeMap::new();
-    // An item starts at its attribute; the task entry adapter of each
-    // function that spawns has an entry site.
     let arms = [
         ("leaf", "fn leaf(", &[][..]),
         (
@@ -85,8 +76,6 @@ fn coverage_across_waits(backend: Backend, optimize: bool) -> BTreeMap<String, b
     reached
 }
 
-/// Engines agree across a returnable wait: Cranelift's reached sites are the
-/// oracle for LLVM dev and release.
 fn engines_agree_across_waits() {
     let cranelift = coverage_across_waits(Backend::Cranelift, false);
     assert_eq!(coverage_across_waits(Backend::Llvm, false), cranelift);
@@ -107,9 +96,6 @@ fn leaves() -> Result[(), ()] {
 }
 "#;
 
-/// The reached sites of `app` and `core` for CORE_LEAVES, which calls two
-/// small plain core bodies, `int.ascii_digit` and `string.slice`, and the
-/// generic `map.insert` and `map.get` of one key.
 fn core_leaves_coverage(backend: Backend, optimize: bool) -> BTreeMap<String, bool> {
     let dir = tempfile::tempdir().unwrap();
     let product = Driver::new(hirsel_compiler_id::IDENTITY)
@@ -138,9 +124,6 @@ fn core_leaves_coverage(backend: Backend, optimize: bool) -> BTreeMap<String, bo
     coverage_reached(&outcome.coverage)
 }
 
-/// Engines agree on plain core bodies: LLVM release keeps every site of
-/// `core@1/int/ascii_digit` and `core@1/string/slice`, and reaches the
-/// sites Cranelift reaches.
 fn engines_agree_on_core_leaves() {
     let cranelift = core_leaves_coverage(Backend::Cranelift, false);
     for key in [
@@ -185,11 +168,6 @@ fn law(e: Env) -> Result[(), Exit] {
 }
 "#;
 
-/// Warm feedback (the runtime's `coverage::warm`): one worker serves
-/// every case, A/B/A then B/A/B, and each case's status and flags equal a
-/// fresh child's for the same input, record by record. The worker's raw file
-/// then holds the OR of every case's flags and a failed outcome, as one
-/// ordinary run over those cases would.
 fn warm_matches_fresh(backend: Backend, optimize: bool) {
     use std::io::{Read as _, Write as _};
     use std::process::{Command, Stdio};
@@ -319,8 +297,6 @@ fn warm_matches_fresh(backend: Backend, optimize: bool) {
                 .for_each(|(held, flag)| *held |= flag);
         }
     }
-    // Distinct inputs hold no memory past their case: a sample answers six
-    // counters and one thread, and the held heap stays put.
     let distinct = |n: usize| format!("WARM_INPUT=Bq{n:062}\0");
     (0..200).for_each(|n| assert_eq!(case(&mut exchange, &distinct(n)).0, 2));
     let before = heap_held(&mut exchange);
@@ -356,20 +332,14 @@ fn warm_feedback_matches_fresh_children() {
     }
 }
 
-/// The Engines agree laws of release units: across returnable waits and on
-/// plain and generic core bodies.
 fn release_engines_agree() {
     engines_agree_across_waits();
     engines_agree_on_core_leaves();
 }
 
-/// A pass after binding that moves a coverage unit's source decision to
-/// another block stops the release build with a coverage error naming the
-/// unit and the definition; it does not panic, and no flag is misattributed.
 fn reordered_blocks_refused() {
     use hirsel_core_ir::{BlockId, PoolRange, Terminator};
 
-    // Keep the CFG valid while leaving the source binding at its old indices.
     fn reorder(module: &mut hirsel_core_ir::Module) {
         for body in module.functions.iter_mut().filter_map(|f| f.body.as_mut()) {
             let available = |block: usize| {

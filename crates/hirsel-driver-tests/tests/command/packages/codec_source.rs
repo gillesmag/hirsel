@@ -1,17 +1,8 @@
-//! L-D2 (store desk S1): `std.codec_source.source` prints declarations whose codecs have the
-//! fingerprints of the schemas it read, and `std.codec_source.tokens` prints `schema` token functions
-//! that compile, named by the identifier rule. The real bug: a printer that drops a tombstone,
-//! reorders an entry, mis-spells a type expression or a cross-module reference, or prints a
-//! `via` as its written type, generates a declaration that compiles but whose fingerprint
-//! differs, so `codec.resolve` refuses every stored row. The oracle is the compiler's own
-//! derivation of the random declarations; the printed text is compiled again at the same
-//! package and module path and only fingerprints are compared.
 use crate::PackageLaw;
 use std::fmt::Write as _;
 
 const STD: &str = r#"dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],"#;
 
-// A stand-in for desk@1's two token types, which S4b provides.
 const DESK: &str = "pub type Table[K, V] { name: String, key: Option[K], value: Option[V] }
 pub type Index[J, K, V] { name: String, join: Option[J], key: Option[K], value: Option[V] }
 pub fn table[K, V](take name: String) -> Table[K, V] { Table(name: take name, key: None, value: None) }
@@ -20,8 +11,6 @@ pub fn index[J, K, V](take name: String) -> Index[J, K, V] {
 }
 ";
 
-// Catalog names and the functions the identifier rule names them, derived by hand: kept
-// names first, then lowering, `n_` before a digit, `_` after a keyword, `_2` on a clash.
 const TOKENS: [(&str, &str, bool); 6] = [
     ("orders", "orders", false),
     ("Orders", "orders_2", false),
@@ -45,7 +34,6 @@ impl Gen {
         xs[self.below(xs.len() as u64) as usize]
     }
 
-    // A codec type expression over the atoms, Bytes, the std containers and the earlier types.
     fn ty(&mut self, depth: u32, earlier: usize) -> String {
         const ATOMS: [&str; 14] = [
             "bool", "char", "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "f32", "f64",
@@ -102,7 +90,6 @@ impl Gen {
                         let removed = v != live && self.below(4) == 0;
                         let width = self.below(3);
                         let payload: Vec<String> = (0..width).map(|_| self.ty(0, i)).collect();
-                        // A lone unit variant keeps `()`, or the type is an alias (LANG-9).
                         let payload = if payload.is_empty() && n > 1 {
                             String::new()
                         } else {
@@ -130,7 +117,6 @@ fn codec_of(i: usize) -> String {
     format!("result.unwrap(std.codec.describe(of_{i}()))")
 }
 
-// Each root's fingerprint as `fp <i> <decimal>` lines.
 fn fingerprints(count: usize) -> String {
     let mut body = String::new();
     for i in 0..count {

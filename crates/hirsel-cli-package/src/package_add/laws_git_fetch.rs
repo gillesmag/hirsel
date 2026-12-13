@@ -1,12 +1,3 @@
-// Git source laws L30, L31, L32, L36 and L37 (packages.md section 12) over the fixture of
-// laws_git.rs, included after it.
-
-/// L30. bug: a sibling `path` dependency not packed to its own root, a member binding encoded
-/// by its path, a `dir` that selects the wrong package, a root over Git object ids instead of
-/// over `C`, a resolver that reads members the package never reaches, and a nested source
-/// read from the network when the snapshot holds it.
-/// oracle: W and X (section 6, reproduced by the spec's reference encoder) and C1 from Git
-/// 2.43.0; the lock and request log are written by hand from section 8 and GIT-7/GIT-10.
 #[test]
 fn l30_git_package_with_sibling_path() {
     let law = PackageLaw::new();
@@ -36,7 +27,6 @@ fn l30_git_package_with_sibling_path() {
         ]
     );
 
-    // `hirsel pack` in a checkout of r1 at C1 gives the same roots.
     for (path, bytes) in [
         (
             "checkout/hirsel.hcfg",
@@ -70,7 +60,6 @@ fn l30_git_package_with_sibling_path() {
         );
     };
 
-    // The same objects as OFS_DELTA and REF_DELTA entries.
     fresh("deltas");
     server.serve(
         "alpha.test/rd",
@@ -81,7 +70,6 @@ fn l30_git_package_with_sibling_path() {
     );
     added("deltas", "https://alpha.test/rd", C1);
 
-    // A third member `broken` that is listed but never reached is never read.
     fresh("broken");
     let mut objects = r1_objects();
     let tree = r1_tree()
@@ -94,7 +82,6 @@ fn l30_git_package_with_sibling_path() {
     server.serve("alpha.test/rb", Repo::at(objects, &commit));
     added("broken", "https://alpha.test/rb", &commit);
 
-    // `json` bound by an archive the commit holds: read from the snapshot, nothing fetched.
     fresh("archived");
     law.fixture_json();
     let mut objects = r1_objects();
@@ -119,7 +106,6 @@ fn l30_git_package_with_sibling_path() {
         ]
     );
 
-    // `json` bound by `git` and `rev` from another repository: one more fetch, no listing.
     fresh("nested");
     let (rj, j) = rj_repo();
     server.serve("alpha.test/rj", rj);
@@ -149,7 +135,6 @@ fn l30_git_package_with_sibling_path() {
     assert_eq!(stored(&law, "packages"), roots(&[PACKAGE_X, PACKAGE_W]));
 }
 
-/// A commit with otherwise valid sources cannot publish C v7 under an older minimum.
 #[test]
 fn git_snapshot_checks_the_first_reader_before_writing() {
     let law = PackageLaw::new();
@@ -172,7 +157,6 @@ fn git_snapshot_checks_the_first_reader_before_writing() {
     law.empty_store();
 }
 
-/// `rj`: a server-built commit J holding `jx` at the top of its tree.
 fn rj_repo() -> (Repo, String) {
     let mut objects = Objects::default();
     let tree = Tree::default()
@@ -182,7 +166,6 @@ fn rj_repo() -> (Repo, String) {
     (Repo::at(objects, &j), j)
 }
 
-/// Serves r1 with `wrap` binding `json` by `git` at `rj`'s J pinned to `pin`, at `key`.
 fn nested_wrap(server: &GitServer, key: &str, j: &str, pin: &str) -> String {
     let mut objects = r1_objects();
     let tree = r1_tree().without("json").file(
@@ -200,8 +183,6 @@ fn nested_wrap(server: &GitServer, key: &str, j: &str, pin: &str) -> String {
     commit
 }
 
-/// A variant of r1 committed at time 1700000000 with message `v1` and no parent, its commit
-/// checked against Git 2.43.0's id.
 fn variant(tree: Tree, expected: &str) -> Repo {
     let mut objects = Objects::default();
     let commit = objects.commit(&tree, None, 1_700_000_000, "v1");
@@ -209,7 +190,6 @@ fn variant(tree: Tree, expected: &str) -> Repo {
     Repo::at(objects, &commit)
 }
 
-/// A server-built variant: no Git id to check against, the law's own fixture.
 fn built(tree: Tree) -> (Repo, String) {
     let mut objects = Objects::default();
     let commit = objects.commit(&tree, None, 1_700_000_000, "v1");
@@ -309,7 +289,6 @@ fn r6() -> Repo {
     )
 }
 
-/// A whole pack of `ids` from `objects`, with the entry for `replace` swapped for `entry`.
 fn pack_with(objects: &Objects, ids: &[String], replace: &[(&str, Entry)]) -> Vec<u8> {
     let mut entries = Vec::new();
     for id in ids {
@@ -329,7 +308,6 @@ fn pack_with(objects: &Objects, ids: &[String], replace: &[(&str, Entry)]) -> Ve
     write_pack(&entries)
 }
 
-/// A hook answering every `fetch` with `pack` framed as protocol version 2 does.
 fn fetch_answers(pack: Vec<u8>) -> impl FnMut(&Request) -> Option<Reply> + Send + 'static {
     move |request| {
         (request.command.as_deref() == Some("fetch")).then(|| {
@@ -346,11 +324,6 @@ fn hand_binding(root: &str) -> String {
     )
 }
 
-/// L31. bug: a fetch that trusts the server's object ids or the ref, a missing delta base
-/// treated as empty or followed for ever, and an admission, nested or outer, before the root
-/// check.
-/// oracle: C1, its tree and blob ids from Git 2.43.0; X and W from section 6; the refusal
-/// texts are section 9's rows written by hand.
 #[test]
 fn l31_tampered_commit_keeps_nothing() {
     let law = PackageLaw::new();
@@ -377,7 +350,6 @@ fn l31_tampered_commit_keeps_nothing() {
         );
         law.empty_store();
     };
-    // C2's bytes in place of C1's blob: they hash to C2's blob, which nothing names.
     bad(
         pack_with(
             &objects,
@@ -386,12 +358,10 @@ fn l31_tampered_commit_keeps_nothing() {
         ),
         &format!("object {C1_WRAP_BLOB} is not in the pack"),
     );
-    // C2's objects for `want C1`.
     bad(
         pack_with(&objects, &objects.reachable(C2), &[]),
         &format!("commit {C1} is not in the pack"),
     );
-    // A REF_DELTA whose base is absent.
     let absent = "1111111111111111111111111111111111111111";
     bad(
         pack_with(
@@ -404,7 +374,6 @@ fn l31_tampered_commit_keeps_nothing() {
         ),
         &format!("delta base {absent} is not in the pack"),
     );
-    // Two REF_DELTA entries that name each other.
     let json_blob = ids
         .iter()
         .find(|id| objects.0[*id].1 == PACKAGE_X_SOURCE.as_bytes())
@@ -438,7 +407,6 @@ fn l31_tampered_commit_keeps_nothing() {
     );
     server.with(|served| served.hook = None);
 
-    // The nested source fetched and verified X; the outer root then differs: nothing is kept.
     let (rj, j) = rj_repo();
     server.serve("alpha.test/rj", rj);
     let commit = nested_wrap(&server, "alpha.test/rn", &j, PACKAGE_X);
@@ -457,8 +425,6 @@ fn l31_tampered_commit_keeps_nothing() {
     law.empty_store();
 }
 
-/// The base the first `REF_DELTA` of a pack written in `ids` order names, of the two that name
-/// each other (`json_blob` names the wrap blob, and the wrap blob names `json_blob`).
 fn first_reference(ids: &[String], json_blob: &str) -> String {
     let json_first =
         ids.iter().position(|id| id == json_blob) < ids.iter().position(|id| id == C1_WRAP_BLOB);
@@ -469,11 +435,6 @@ fn first_reference(ids: &[String], json_blob: &str) -> String {
     }
 }
 
-/// L32. bug: a walk that contains links only to the commit instead of the package or the
-/// workspace, containment decided on a normalised path, a tree flattened into a map of paths,
-/// a link loop decided by the host, and an encoder that hashes link text.
-/// oracle: r2 and r3 from Git 2.43.0, W and X from section 6, the 40-link bound of section 1;
-/// refusal texts written by hand from section 9.
 #[test]
 fn l32_link_that_leaves_the_package() {
     let law = PackageLaw::new();
@@ -523,7 +484,6 @@ fn l32_link_that_leaves_the_package() {
     };
     writes_w("control", "r3", R3);
 
-    // A chain of 40 links inside `wrap` reaches the file; 41 do not.
     let chain = |links: usize| {
         let mut tree = r1_tree().file("wrap/real.hirsel", WRAP_V1);
         for n in 1..=links {
@@ -558,7 +518,6 @@ fn l32_link_that_leaves_the_package() {
         ),
     );
 
-    // GIT-9 refuses a tree entry whose name holds `/`, even when the package never walks it.
     let (repo, rev) =
         built(r1_tree().named("json/json.hirsel", Node::File(PACKAGE_Y_SOURCE.into())));
     let tree = {
@@ -577,7 +536,6 @@ fn l32_link_that_leaves_the_package() {
     assert_eq!(manifest_text(&law, "slash"), manifest);
     assert!(!law.path("slash/hirsel.lock").exists());
 
-    // `up` leads out of `wrap` although the final file is inside.
     let (repo, rev) = built(
         r1_tree()
             .link("wrap/up", "..")
@@ -591,7 +549,6 @@ fn l32_link_that_leaves_the_package() {
         &outside("up", &rev),
     );
 
-    // A listed member whose directory is a link out of the workspace.
     let (repo, rev) = built(
         Tree::default()
             .file("ws/hirsel.hcfg", "pkg_v1.Workspace(members: [\"client\", \"lib\"])\n")
@@ -627,9 +584,6 @@ fn l32_link_that_leaves_the_package() {
     );
 }
 
-/// L36. bug: submodule recursion, and an LFS pointer packed as if it were the archive.
-/// oracle: r5 and r6 from Git 2.43.0; the pointer's SHA-256 computed by hand over the 126
-/// bytes of section 12; refusal texts written by hand from section 9.
 #[test]
 fn l36_submodules_and_lfs_pointers() {
     let law = PackageLaw::new();

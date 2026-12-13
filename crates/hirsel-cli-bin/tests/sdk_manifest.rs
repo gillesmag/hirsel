@@ -310,9 +310,6 @@ fn sdk_manifest_round_trips_the_packed_consumer() {
             }
         }])
     );
-    // docs/spec/sdk.md: a room's slots are its declared slots, as for a
-    // query, and only a room has `room` with its state and message value
-    // codecs and the bounds packed_consumer.hirsel passes to runner.room.
     assert_eq!(room["name"], "packed_room");
     assert_eq!(room["kind"], "room");
     assert_eq!(room["args"], unit);

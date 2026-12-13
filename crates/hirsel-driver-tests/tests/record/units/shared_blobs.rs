@@ -1,13 +1,8 @@
-//! P6 S1 laws: `FORMAT = 35` `BLOB_STREAM` deduplication, `Shared[Bytes]`
-//! and nested-owner `Shared[T]` replay parity, non-power-of-two element
-//! strides, parallel multi-unit replay, and across-revision refusal.
 use super::roots::rl9_record;
 use hirsel_core_driver::Backend;
 use hirsel_driver_fixtures::recording::u4_replay;
 use hirsel_driver_fixtures::tape_run;
 
-/// P6 S1: 8-way fan-out of `Shared[Bytes]` writes exactly 1 blob into
-/// `BLOB_STREAM` and replays cleanly both whole-run and per-unit (`--unit`).
 const P6_S1_FANOUT_BYTES: &str = r#"
 fn worker(take s: Shared[Bytes]) -> u64 {
     let n = list.len(s)
@@ -48,9 +43,6 @@ pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
 }
 "#;
 
-/// P6 S1: foreign `Shared[Bytes]`, nested-owner `Shared[Bundle]`, survivor
-/// home-refund parity, non-power-of-two element strides (`Pack3` = 3 bytes,
-/// `Pack6` = 6 bytes), and parallel multi-unit replay without `NODES` races.
 const P6_S1_FOREIGN_SHARED_AND_STRIDE: &str = r#"
 type Bundle: shareable + cross { tag: Bytes, inner: Shared[Bytes] }
 type Pack3: shareable + cross { a: u8, b: u8, c: u8 }
@@ -176,7 +168,6 @@ fn p6_s1_shared_bytes_fanout_dedup_and_replay_parity() {
         );
         let program = dir.path().join(format!("p6s1-fanout-{backend:?}"));
 
-        // 8-way fan-out must deduplicate to exactly 1 blob in BLOB_STREAM.
         let file = std::fs::File::open(&path).unwrap();
         let read_at = |at: u64, buf: &mut [u8]| std::os::unix::fs::FileExt::read_at(&file, buf, at);
         let (index, _) = Index::open(read_at).unwrap();
@@ -192,7 +183,6 @@ fn p6_s1_shared_bytes_fanout_dedup_and_replay_parity() {
         let payload = SharedPayload::decode(&body).unwrap();
         assert!(!payload.owners.is_empty());
 
-        // Whole-run replay + standalone per-unit replay all seal cleanly.
         for only in [None, Some("root"), Some("root.0"), Some("root.7")] {
             let (code, out, err) = u4_replay(&program, &path, only);
             assert_eq!(
@@ -218,8 +208,6 @@ fn p6_s1_foreign_shared_nested_stride_parallel_and_across() {
             backend,
             "p6s1-ok",
         );
-        // Offline `hirsel tape verify` (human + `--json`) passes on real multi-unit
-        // `Shared[Bytes]` + nested-owner + `CONN_SEND` + survivor tape.
         let (v_code, v_out, v_err) = crate::command::request(
             &["tape".into(), "verify".into(), path.display().to_string()],
             dir.path(),
@@ -268,8 +256,6 @@ fn p6_s1_foreign_shared_nested_stride_parallel_and_across() {
             );
         }
 
-        // Across-revision `--diagnose` replay must refuse Shared with owners
-        // (ACROSS_SHARED), while plain Shared[u64] (zero owners) still replays.
         let other_src = P6_S1_FANOUT_BYTES.replace("status: 3", "status: 4");
         let fanout_path = rl9_record(
             P6_S1_FANOUT_BYTES,

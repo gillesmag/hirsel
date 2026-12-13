@@ -136,9 +136,6 @@ fn mode<'a>(flags: impl Iterator<Item = &'a str>) -> Mode {
     selected
 }
 
-/// `hirsel upgrade` in the compiler itself. The public launcher upgrades a
-/// launcher prefix and a package manager its own install, so the compiler
-/// only says which of them owns this installation. It never touches a prefix.
 pub fn upgrade(request: Request<UpgradeOption>) -> i32 {
     let options = &request.options;
     let machine = options.contains(&UpgradeOption::Json);

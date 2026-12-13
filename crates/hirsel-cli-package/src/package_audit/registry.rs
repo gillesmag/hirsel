@@ -48,8 +48,6 @@ pub(crate) fn check_add(
     alias: &str,
 ) -> Result<(BTreeMap<String, Finding>, crate::package_audit::Checked), Failure> {
     use hirsel_pkg::package_manifest::Dependency;
-    // Rows the add does not change keep the evidence they were bound with. `shared` is
-    // the ceiling the add writes on a workspace row.
     if trial.workspace.incomplete {
         let (findings, checked) = unbound(
             compiler,
@@ -77,8 +75,6 @@ pub(crate) fn check_add(
             )
         })
     {
-        // No member inherits the row, so the lock omits it; its card comes from the
-        // declaration check.
         let (unused, unbound) = unbound(
             compiler,
             registry,
@@ -114,8 +110,6 @@ pub(crate) fn unbound(
     ceiling: u32,
     libraries: Option<&std::path::Path>,
 ) -> Result<(BTreeMap<Id, Finding>, crate::package_audit::Checked), Failure> {
-    // The workspace lock omits unused shared rows. Resolve this declaration with
-    // the same carrier walk and compiler checks as a member inheriting the row.
     let dir = tempfile::tempdir()?;
     let kinds = hirsel_core_driver::reachability::authority::card::names(ceiling);
     let manifest = format!(

@@ -1,4 +1,3 @@
-// The section 13 reference encoding for one file and, optionally, one floor.
 fn floor_fixture(
     name: &str,
     version: [u8; 3],
@@ -104,7 +103,6 @@ fn l1b_selected_floor_and_version_collision() {
     law.write("app/selected.hpkg", package_bundle(&[&z]));
     law.app("app", &(tail(&pin) + &select_row("json", 1, &pin)));
     PackageLaw::refuse(law.run(&["check", "app"]), &reason);
-    // An exact edge's archive can be absent: only the selected graph is acquired.
     fs::remove_file(law.path("app/json.hpkg")).unwrap();
     law.app(
         "app",
@@ -124,7 +122,6 @@ fn l1b_selected_floor_and_version_collision() {
              For a local override, put local/app@1 in the workspace and bind fixture.test/json@1 with `Path`."
         ),
     );
-    // The stale row cannot supply its locator to an unrelated identity at the same root.
     law.app(
         "app",
         &format!(
@@ -275,9 +272,6 @@ fn l39_selection_rechecks_the_reader() {
     assert_eq!(fs::read(law.path("app/hirsel.hcfg")).unwrap(), manifest);
 }
 
-/// L46. Displacing `num`'s root rechecks `reader`, which binds it, and `top`
-/// above `reader`, by the checker's own meter; `side`, beside them, keeps its
-/// image.
 #[test]
 fn l46_a_displaced_child_rechecks_its_consumers_and_nothing_else() {
     let law = PackageLaw::new();
@@ -327,8 +321,6 @@ fn l46_a_displaced_child_rechecks_its_consumers_and_nothing_else() {
     body_keys();
     law.write("app/selected.hpkg", package_bundle(&[&new]));
     configure(&select_row("num", 0, &fixture_root(&new)));
-    // One body each in num's new root, reader, top and the app's `main`;
-    // none in side.
     assert_eq!(body_keys(), 4);
 }
 
@@ -389,7 +381,6 @@ fn cookbook_workspace_member_replaces_a_published_floor() {
     );
     assert_eq!(report["tests"][0]["passed"], true);
 
-    // The same local checkout cannot displace an exact pin from a published binder.
     copy(&law, "app/exact.hpkg", "app/wrap.hpkg");
     let app = fs::read_to_string(law.path("app/hirsel.hcfg")).unwrap();
     law.write(
@@ -514,7 +505,6 @@ fn l43_vendor_frozen_clone_and_exact_inventory() {
     PackageLaw::pass(vendor());
     assert_eq!(inputs.map(|path| fs::read(path).unwrap()), before);
 
-    // L44. Compare the entire exported store to the independent fixture bytes.
     let expected = [
         (&wrap_root[..], &wrap),
         (PACKAGE_Y, &selected),
@@ -539,14 +529,11 @@ fn l43_vendor_frozen_clone_and_exact_inventory() {
         }
     }
     assert_eq!(actual, expected);
-    // A dirty destination refuses without merging stores or deleting user files.
     law.write("repo/vendor/keep", b"keep");
     assert_eq!(law.run(&["vendor", "repo", "-o", "vendor"]).0, Some(2));
     assert_eq!(fs::read(law.path("repo/vendor/keep")).unwrap(), b"keep");
     fs::remove_file(law.path("repo/vendor/keep")).unwrap();
 
-    // Transfer the checkout as a fresh clone sees it: the same regular files at
-    // new paths with new mtimes, and no directory that holds no file.
     fn transfer(from: &std::path::Path, to: &std::path::Path) {
         for entry in fs::read_dir(from).unwrap() {
             let entry = entry.unwrap();
@@ -581,7 +568,6 @@ fn sha256_hex(bytes: &[u8]) -> String {
     hirsel_core_ids::hex::encode(&Sha256::digest(bytes))
 }
 
-/// One member, `fixture.test/app@1`, locked on the published library `side`.
 fn closure_workspace(law: &PackageLaw) -> (Vec<u8>, String) {
     let side = floor_fixture(
         "side",
@@ -603,8 +589,6 @@ fn closure_workspace(law: &PackageLaw) -> (Vec<u8>, String) {
     (side, side_root)
 }
 
-/// The CAC-1 bundle of launch.md rooted at a lock (kind 11), written from the spec:
-/// library entries (kind 6) in root order, then the lock. `count` overrides the header.
 fn lock_closure(lock: &[u8], libraries: &[(&str, &[u8])], count: Option<usize>) -> Vec<u8> {
     use sha2::{Digest, Sha256};
     fn varint(mut number: usize, output: &mut Vec<u8>) {
@@ -649,9 +633,6 @@ fn closure_import(law: &PackageLaw, archive: &str, store: &str) -> Option<i32> {
     .0
 }
 
-// L51. Bug: a restored job store that lacks or misfiles a locked root, so the first
-// frozen command of the job reaches for the network; or a key that omits one of its
-// four inputs, so two different closures share a cache entry.
 #[test]
 fn l51_closure_archive_restores_an_offline_frozen_store() {
     let law = PackageLaw::new();
@@ -685,7 +666,6 @@ fn l51_closure_archive_restores_an_offline_frozen_store() {
             "lock_sha256": lock_sha256,
         })
     );
-    // Only the archive, the lock and the manifests reach the restoring job.
     fs::remove_file(law.path("repo/app/side.hpkg")).unwrap();
     fs::remove_dir_all(law.path("packages")).unwrap();
     assert_eq!(closure_import(&law, "closure", "job/packages"), Some(0));
@@ -697,7 +677,6 @@ fn l51_closure_archive_restores_an_offline_frozen_store() {
         .current_dir(law.dir.path())
         .envs(request.get_envs().map(|(key, value)| (key, value.unwrap())));
     PackageLaw::pass(PackageLaw::output(offline));
-    // A store that already holds something is never merged into or replaced.
     law.write("live/keep", b"keep");
     assert_eq!(closure_import(&law, "closure", "live"), Some(2));
     assert_eq!(
@@ -709,15 +688,12 @@ fn l51_closure_archive_restores_an_offline_frozen_store() {
     );
 }
 
-// L52. Bug: import admits entries as it reads them, or trusts the archive's own lock,
-// so a damaged or foreign cache entry leaves content in the job store.
 #[test]
 fn l52_closure_archive_refusals_leave_no_store() {
     let law = PackageLaw::new();
     let (side, side_root) = closure_workspace(&law);
     PackageLaw::pass(law.run(&["lock", "repo"]));
     let lock = fs::read(law.path("repo/hirsel.lock")).unwrap();
-    // The control: the spec's bytes for this closure are admitted.
     let good = lock_closure(&lock, &[(&side_root, &side)], None);
     law.write("good", &good);
     assert_eq!(closure_import(&law, "good", "control/packages"), Some(0));
@@ -755,7 +731,6 @@ fn l52_closure_archive_refusals_leave_no_store() {
     }
     assert_eq!(closure_import(&law, "absent", "job/packages"), Some(66));
     assert!(!law.path("job").exists());
-    // The workspace relocks onto a second library: the saved archive names the old lock.
     law.library(
         "repo/app",
         "fixture.test/app",
@@ -773,8 +748,6 @@ fn l52_closure_archive_refusals_leave_no_store() {
     assert!(!law.path("job").exists());
 }
 
-// L53. Bug: a workspace with no lock gets a key, so every unlocked job shares one
-// cache entry (or the Action fails instead of skipping).
 #[test]
 fn l53_closure_archive_key_skips_without_a_lock() {
     let law = PackageLaw::new();

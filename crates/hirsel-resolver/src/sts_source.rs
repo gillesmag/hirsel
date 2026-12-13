@@ -2,12 +2,9 @@
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct StsSource {
     pub role_arn: String,
-    /// The endpoint's DNS name, which the TLS certificate must match.
     pub host: String,
     pub port: u16,
-    /// A PEM file of trusted roots; `None` trusts the host's roots.
     pub roots: Option<String>,
-    /// The web identity token file, read at each fetch.
     pub token_path: String,
 }
 
@@ -15,12 +12,10 @@ impl StsSource {
     pub const HOST: &str = "sts.amazonaws.com";
     pub const PORT: u16 = 443;
 
-    /// Whether this endpoint needs the launcher's DNS resolver.
     pub fn needs_resolver(&self) -> bool {
         self.host.parse::<std::net::IpAddr>().is_err()
     }
 
-    /// The one spelling of this source, so a grant record is canonical.
     pub fn text(&self) -> String {
         let mut text = format!("sts:{}", self.role_arn);
         if (self.host.as_str(), self.port) != (Self::HOST, Self::PORT) {

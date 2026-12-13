@@ -103,8 +103,6 @@ impl Read for Body<'_> {
     }
 }
 
-/// Live workspace jobs can supply a locator only after their signed release is read back
-/// under the receiving log's trust. Dry runs never populate this table.
 #[derive(Default)]
 pub(super) struct ConfirmedChildren(BTreeMap<(ReceivingLog, Root), Release>);
 
@@ -158,8 +156,6 @@ pub(super) fn submit(
     proof: &str,
 ) -> AgentResult<Receipt> {
     let bytes = metadata_frame(metadata)?;
-    // G-51: the docs payload whose digest the intent signs follows the frames as one
-    // four-byte big-endian length and the payload, at most 64 KiB.
     let trailer = docs.map_or_else(Vec::new, |docs| {
         let payload = docs.payload();
         let mut trailer = Vec::with_capacity(4 + payload.len());
@@ -183,7 +179,6 @@ pub(super) fn submit(
     send(store, client, Some(root), body, size, proof)
 }
 
-/// Registry administration has no package frames. Only advise carries a second frame.
 pub(super) fn submit_operation(
     store: &PackageSources,
     client: &Client<'_>,
@@ -307,9 +302,6 @@ fn send(
     })
 }
 
-/// Registry §3: a 403, 409 or 422 body is `[code,message]` with one of the codes listed for its
-/// status, a 422 may instead be `["min-hirsel",required,registry_version]`, and 500 and 503 are
-/// `["internal"]` and one of `["unavailable"]`, `["busy"]`, or `["rate-limited"]`.
 fn submit_refusal(
     origin: &dyn std::fmt::Display,
     status: u16,
@@ -492,8 +484,6 @@ fn redact(text: &str, proof: &str) -> String {
     }
 }
 
-/// A writer refusal names its limit as `["too-large",key,decimal]`. A 413 from a layer in front
-/// of the writer (edge, proxy or HTTP server) carries its own body, which is quoted.
 fn size_refusal(origin: &dyn std::fmt::Display, size: u64, reply: &[u8], proof: &str) -> String {
     if let Ok((tag, key, limit)) = serde_json::from_slice::<(String, String, String)>(reply)
         && tag == "too-large"

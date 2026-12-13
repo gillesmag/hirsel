@@ -1,14 +1,3 @@
-/// A generic body that reads `code.identity` reads it from the StaticFn's
-/// descriptor, so its record holds no program's function list and a store
-/// serves it to any program: a build in the primed store is the build of the
-/// same files into an empty one. Steps over one store: a program with a spare
-/// module; the spare module dropped; a new module whose function the entry
-/// describes, so its descriptor is reached only through the entry's
-/// `describe`. Oracle: the empty store's executable, and exit 0 (the identity
-/// matches). This is the case of the fault where a store served a body that
-/// dispatched over another program's function table (reuse-history-fault-1031);
-/// its mutant, the table left out of the key, went with the table. The
-/// descriptor's own mutant is `reach_code_descriptor_is_one_per_function`'s.
 #[test]
 #[ignore = "explicit native integration target"]
 fn reach_code_identity_follows_the_program() {
@@ -52,9 +41,6 @@ fn reach_code_identity_follows_the_program() {
     }
 }
 
-/// A flipped byte in any section of the reach record is a miss: the build
-/// walks again, equals the first, and writes the record afresh. A section
-/// with no bytes has its head length flipped. Buck target: core-driver-native.
 #[test]
 #[ignore = "explicit native integration target"]
 fn reach_flipped_section_byte_is_a_miss() {
@@ -89,11 +75,6 @@ fn reach_flipped_section_byte_is_a_miss() {
     }
 }
 
-/// A record exists only for an accepted, complete walk whose executable is
-/// stored: a walk refused at its instance limit publishes none, and an
-/// output that cannot be written after the link leaves the record, which the
-/// next build then uses as a hit. Oracle: a fresh store's record bytes.
-/// Buck target: core-driver-native.
 #[test]
 #[ignore = "explicit native integration target"]
 fn reach_record_only_for_a_complete_walk_and_kept_past_an_output_failure() {
@@ -153,7 +134,6 @@ fn reach_record_only_for_a_complete_walk_and_kept_past_an_output_failure() {
     );
 }
 
-/// Copy a content store's files, its temporaries excluded.
 fn copy_store(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
     for entry in std::fs::read_dir(from).unwrap() {
@@ -166,10 +146,6 @@ fn copy_store(from: &Path, to: &Path) {
     }
 }
 
-/// An edit's writer dies after each of its renames in turn: whatever it left
-/// (objects, debug rows, instance records, the reach record), the next build
-/// is a fresh store's and writes the fresh record. Buck target:
-/// core-driver-native.
 #[test]
 #[ignore = "explicit native integration target"]
 fn reach_writer_crash_after_each_rename_then_builds_fresh() {
@@ -231,9 +207,6 @@ fn reach_writer_crash_after_each_rename_then_builds_fresh() {
     }
 }
 
-/// Build `files` as project `app` into `store`, like [`reach_files_build`],
-/// with the app's sources listed in reverse when `reversed`: the executable's
-/// bytes and its run's exit and stderr.
 fn descriptor_build(
     dir: &Path,
     files: &[(&str, &str)],
@@ -289,19 +262,6 @@ fn descriptor_build(
     )
 }
 
-/// One descriptor per function per program, and nothing observable depends
-/// on where it lies or in which order it was emitted. One function is
-/// described in two modules, in two instances of a generic body and through a
-/// record, each its own unit; the entry checks that every such StaticFn is one
-/// word, names one identity and calls one function, and that another
-/// function's StaticFn differs (exit 0 when all hold, else the number of the
-/// first that fails). Shapes: Cranelift dev, LLVM dev and LLVM release. Steps
-/// over one primed store: the program, then one module edited (mixed: its
-/// records rebuilt, the others served). Each step is built again in an empty
-/// store, and once more with the app's sources listed in reverse. Oracle: the
-/// empty store's executable and exit 0; the reversed build's executable is
-/// byte for byte the same. Mutant: the descriptor defined local to each unit
-/// (Cranelift `Linkage::Local`), red (exit 1: two words for one function).
 #[test]
 #[ignore = "explicit native integration target"]
 fn reach_code_descriptor_is_one_per_function() {
@@ -366,8 +326,6 @@ fn reach_code_descriptor_is_one_per_function() {
     }
 }
 
-/// L41: a missing runtime row propagates through an ordinary direct call,
-/// even when the consumer lists every grant.
 #[test]
 fn package_authority_unresolved() {
     use crate::reachability::authority::{Graph, Node};

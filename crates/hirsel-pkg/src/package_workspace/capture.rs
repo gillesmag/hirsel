@@ -1,4 +1,3 @@
-//! Capture the files named by a member manifest under the workspace's budget.
 use super::{
     ARCHIVE_LIMIT, BTreeMap, BTreeSet, Captured, Content, Edge, File, FileId, ForeignCode, Id,
     MANIFEST, Member, Package, Path, PathBuf, RefusalCase, Serialize, Source, WalkError, Workspace,
@@ -7,7 +6,6 @@ use super::{
 use crate::package_content::{ArchiveRow, ForeignModule};
 
 impl Workspace {
-    /// The member manifest used in resolution, without a second filesystem read.
     pub fn member_manifest(&self, member: &Member) -> Option<&[u8]> {
         Some(&self.manifests.get(&member.directory_id?)?.as_ref()?.bytes)
     }
@@ -18,7 +16,6 @@ impl Workspace {
             .ok_or_else(|| std::io::Error::other("frozen workspace has no captured root manifest"))
     }
 
-    /// Resolve a new package without enrolling it in an ancestor workspace.
     pub fn discover_standalone(dir: &Path) -> Result<Self, Box<dyn std::error::Error>> {
         let boundary = identity(&open_directory(dir)?)?;
         Self::discover_with_budget(
@@ -362,7 +359,6 @@ pub(super) fn capture_member(
 }
 
 impl Member {
-    /// A member captured from a Git tree without a host directory identity.
     pub fn from_git_snapshot(
         directory: PathBuf,
         manifest_path: PathBuf,

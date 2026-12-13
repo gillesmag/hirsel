@@ -1,5 +1,3 @@
-//! Finite operator reads and commands share one canonical `hirsel_envelope::Envelope<Value>`
-//! and one exit fold in both renderers (`G-99`: `v: 2`, top-level `diagnostics`).
 use hirsel_cli_args::{self as cli, HelpOption, ParseError, Request};
 pub use hirsel_envelope::{
     ContractMode, Diagnostic, DiagnosticKind, DiagnosticSeverity, Effect, ExitClass, NextAction,
@@ -11,18 +9,14 @@ use std::borrow::Cow;
 use std::fmt::{Display, Write};
 use std::ops::{Deref, DerefMut};
 
-/// Structured CLI refusal carrying a `Refusal` summary, >= 1 `Diagnostic`, and optional follow-up actions.
 pub struct Failure {
     pub refusal: Refusal,
     pub diagnostics: Vec<Diagnostic>,
     pub next: Vec<NextAction>,
     pub exit_override: Option<i32>,
-    /// The rerun that repairs this refusal, once the envelope knows its own command line.
     pub rerun: Option<Rerun>,
 }
 
-/// The same command line again, without the options spelled in `drop` and with `add`: a
-/// consent flag's rerun, or the bare rerun after a `next` edit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rerun {
     pub drop: Vec<&'static str>,
@@ -108,7 +102,6 @@ impl Failure {
         self
     }
 
-    /// Repaired by the same command line with `add` in place of each `drop` option.
     pub fn with_rerun(mut self, drop: &[&'static str], add: Vec<String>) -> Self {
         self.rerun = Some(Rerun {
             drop: drop.to_vec(),
@@ -118,7 +111,6 @@ impl Failure {
         self
     }
 
-    /// Repaired by its `next` edits, then the same command line again.
     pub fn with_edits(mut self, edits: Vec<NextAction>) -> Self {
         if !edits.is_empty() {
             self.next.extend(edits);
@@ -216,8 +208,6 @@ impl Failure {
         Self::new(code, ExitClass::Negative, detail, RetryPolicy::None, None)
     }
 
-    /// A refusal that the same request with an explicit consent flag would pass; the
-    /// detail names the flag and its exact value.
     pub fn needs_flag(code: RefusalCode, detail: &str) -> Self {
         Self::new(code, ExitClass::NeedsFlag, detail, RetryPolicy::None, None)
     }
@@ -319,13 +309,10 @@ pub fn next_command(command: &str) -> NextAction {
     }
 }
 
-/// Thin human-presentation wrapper over the single canonical `hirsel_envelope::Envelope<Value>`.
 #[derive(Clone, Debug)]
 pub struct Envelope {
     pub inner: hirsel_envelope::Envelope<Value>,
-    /// Text the human form prints after the result as is, such as a decision's grant diff.
     pub text: Vec<String>,
-    /// The command line this envelope answers, from which a refusal's rerun is named.
     pub rerun: Option<cli::CommandLine>,
 }
 
@@ -526,7 +513,6 @@ impl Envelope {
     }
 }
 
-/// `argv` as one line a POSIX shell reads back as the same words.
 fn shell_words(argv: &[String]) -> String {
     let words: Vec<String> = argv
         .iter()
@@ -759,7 +745,6 @@ pub fn schema_help(target: Option<&cli::CommandSpec>, machine: bool) -> i32 {
     envelope.render(true)
 }
 
-/// `edit` with the 1-based line and column of each end in `source`, and the text it replaces.
 pub fn located_edit(source: &[u8], edit: hirsel_envelope::Edit) -> hirsel_envelope::Edit {
     let at = |offset: u32| {
         let before = &source[..(offset as usize).min(source.len())];

@@ -1,14 +1,6 @@
 use super::roots::{rl9_record_net, rl9_streams};
 use hirsel_core_driver::Backend;
 
-// TCP sockets that cross units (docs/recording.md, "Sockets that cross",
-// unit tapes U3). Included from recording_handles_native.rs, whose helpers
-// it uses.
-
-/// The root accepts a TCP socket, sends it into a connection whose inbox it
-/// has dropped, which gives it back, sends it to itself, and moves the
-/// socket it takes into a helper's entry; the helper reads what the root's
-/// connected socket wrote.
 pub(super) const RL9_SOCKET: &str = r#"
 fn reader(take s: Socket) -> u64 waits {
     let (read, write) = net.split(take s)
@@ -44,33 +36,12 @@ pub fn main(n: Net, tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
 }
 "#;
 
-/// An accepted TCP socket crosses units (recording.md, "Sockets that
-/// cross"), hand-derived before the first run. The run's Net is granted
-/// `Listen 127.0.0.0/8 0-65535` and `Connect 127.0.0.0/8 1-65535`.
-/// - A socket's snapshot is tag 2: direction (ACCEPT 1), the peer as the
-///   ACCEPT delivered it (19 bytes: family 0 for IPv4, `hi` 0 and `lo`
-///   127.0.0.1 as `u64`s, the port), the bound local port from LISTEN,
-///   TLS 0 and state 0 (no receive on it yet). An item or entry holding one
-///   is 8 plain bytes (the zeroed word) and one handle part.
-/// - After g GRANT frames the root's LISTEN makes g+1, its CONNECT g+2 and
-///   its ACCEPT g+3. The first connection takes g+4 and g+5; the socket it
-///   refuses comes back as g+3, so the root's stream names it without a
-///   cut. The second connection takes g+6 and g+7, and the socket arrives in
-///   the take as g+8. The helper handle is g+9.
-/// - The helper's entry holds the socket as its ordinal 1, and its receive
-///   on 1 delivers "hi" from the peer the snapshot names: the reads a replay
-///   of the helper's stream gives. Its result is 2 and its end take keeps no
-///   survivor: a TCP socket holds no charge.
-///
-/// Red on main: a recording unit's socket stopped the run (`UnitRecording`).
 #[test]
 #[ignore = "explicit native integration target"]
 fn rl9_accepted_socket_crosses() {
     hirsel_test_platform::openat2_required::require();
     use hirsel_tape_format::{Args, Arrival, Frame, Out, Value, op};
 
-    // Each op's delivered outcome in a stream, in order: an OP's, or the
-    // DONE of the ISSUE on its task.
     let outs = |frames: &[Frame], want: u8| -> Vec<(u64, Out)> {
         let mut issued = std::collections::HashMap::new();
         let mut found = Vec::new();
@@ -181,7 +152,6 @@ fn rl9_accepted_socket_crosses() {
             takes,
             [
                 [vec![0, g + 6, 0, 0, 0, 0, 0], socket(g + 8)].concat(),
-                // No parts, residual 0, no run grants, no survivors.
                 [vec![4, g + 9, 0, 8, 2], vec![0; 7], vec![0; 4]].concat(),
             ],
             "{backend:?}: the item take names g+8; the end take keeps no survivor"

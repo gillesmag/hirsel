@@ -1,5 +1,3 @@
-//! An owner can replace one grant without taking the next generation from input.
-
 use super::super::contract::{self, Outcome, Refusal, Result};
 use super::super::{enrollment::grant_wire, hex, receipt, signer, signer_refusal, wire};
 use super::{AdminOptions, Receipt, recovery_file};

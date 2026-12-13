@@ -1,7 +1,3 @@
-//! A `hirsel test --laws` run's tripwire reach (`docs/laws.md`, "Tripwire
-//! reach" and "Output"). Each observed test reports every site of its build
-//! with `hits` and `fails`; the suite folds them by key. Reach is reported
-//! only: it never changes a test's verdict or the run's exit status.
 use super::LawReport;
 use hirsel_core_driver::CheckProduct;
 use hirsel_core_driver::native_sources::TripwireRow;
@@ -9,15 +5,11 @@ use hirsel_core_ids::PackageId;
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
-/// The text lists this many definitions with unreached sites, then a count.
 const SHOWN_DEFINITIONS: usize = 20;
 
-/// The suite's reach of one package, folded test by test.
 pub(super) struct Suite {
     package: PackageId,
-    /// Every site of the request in dense order, or why it could not be read.
     inventory: Result<Vec<TripwireRow>, String>,
-    /// By key: the tests that reached the site, and its summed hits and fails.
     reached: BTreeMap<String, [u64; 3]>,
     unobserved: Option<String>,
 }
@@ -32,16 +24,10 @@ impl Suite {
         }
     }
 
-    /// The package's own production sites. A site in test source is the
-    /// law's own check, and a site of another package is that package's.
     fn own(&self, row: &TripwireRow) -> bool {
         !row.test_source && row.definition.0.package == self.package
     }
 
-    /// Fold one test's report and give the number of the package's own sites
-    /// it reached, when it was observed. A failed test counts for what it
-    /// evaluated; an FFI-8 test contributes nothing; any other unobserved test
-    /// leaves the package's reach unobserved.
     pub(super) fn test(&mut self, test: &str, laws: Option<&LawReport>) -> Option<usize> {
         let observation = match laws {
             Some(LawReport::Observed(observation)) => observation,
@@ -61,7 +47,6 @@ impl Suite {
             let total = self.reached.entry(key.clone()).or_default();
             total[0] += 1;
             total[1] = total[1].saturating_add(hits);
-            // A loop keeps its high-water entry count, an assert its fails.
             total[2] = if is_loop(key) {
                 total[2].max(second)
             } else {
@@ -77,7 +62,6 @@ impl Suite {
         )
     }
 
-    /// The package section of a full run: its text and its JSON `reach` object.
     pub(super) fn finish(self) -> (String, serde_json::Value) {
         let empty = Vec::new();
         let (rows, unobserved) = match &self.inventory {
@@ -168,7 +152,6 @@ impl Suite {
     }
 }
 
-/// A `loop` site's key, `PATH#loop<N>`.
 fn is_loop(key: &str) -> bool {
     key.rsplit_once('#')
         .is_some_and(|(_, site)| site.starts_with("loop"))

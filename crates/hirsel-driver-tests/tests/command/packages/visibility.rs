@@ -1,5 +1,3 @@
-//! PROG-2 across mapped files, workspace edges, published content and checked images.
-//! What a dependent may not name is the provider's own refusal cases (PROG-4).
 use crate::PackageLaw;
 
 const TYPES: &str = "type Cellar { n: u64 }
@@ -24,7 +22,6 @@ pub fn sample_count() -> u64 { nest.pkg.sample().n }
 pub fn observe(d: Dir, rx: Receiver[u64]) -> Result[(), IoError] waits { nest.pkg.observe(d, rx) }
 ";
 const PROBE: &str = "pkg fn observe(d: Dir, rx: Receiver[u64]) -> Result[(), IoError] waits { let _ = channel.receive(rx); Ok(()) }\n";
-/// Items only the provider's own modules may name; its refusal cases name them from outside.
 const HIDDEN: &str = "pkg fn probe_pkg() -> u64 { 3 }\nfn probe_private() -> u64 { 3 }\n";
 const PROVIDER: &str = "fixture.test/scope";
 const ALIAS: &str =
@@ -32,8 +29,6 @@ const ALIAS: &str =
 const HELPERS_FILE: &str = "workspace/provider/helpers.hirsel";
 const READER: &str = "workspace/consumer/reader.hirsel";
 
-/// The column of `needle` in `line`, counted from 1, so the cases' sites are derived
-/// from their own text rather than from a check's output.
 fn refusal_case(rule: &str, why: &str, line: &str, needle: &str) -> String {
     let column = line.find(needle).unwrap() + 1;
     format!("// expect: refuse {rule} at 3:{column}\n// {why}\n{line}\n")
@@ -127,7 +122,6 @@ impl Visibility {
         );
     }
 
-    /// A request from `cwd` with this fixture's package store, libraries and compiler store.
     fn invoke(&self, cwd: &str, args: &[&str]) -> (Option<i32>, String, String) {
         let law = &self.law;
         let mut argv: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
@@ -157,7 +151,6 @@ impl Visibility {
         PackageLaw::pass(self.invoke(cwd, args))
     }
 
-    /// The request fails and its output names `error`; the JSON report when one was asked for.
     fn fail(&self, cwd: &str, args: &[&str], error: &str) -> String {
         let (status, stdout, stderr) = self.invoke(cwd, args);
         assert_ne!(status, Some(0), "{args:?}\n{stdout}\n{stderr}");
@@ -244,8 +237,6 @@ fn package_visibility_across_workspace_edges() {
     let v = Visibility::new();
     v.pass(&["check", "workspace/consumer", "--source-core"]);
     v.pass(&["check", "workspace/consumer"]);
-    // The owner's and sibling's tests pass, and so do the refusal cases that name
-    // the provider's pkg, private and test-only items from outside.
     let (status, text, stderr) = v.law.run(&[
         "test",
         "workspace/provider",
@@ -280,8 +271,6 @@ fn package_visibility_across_workspace_edges() {
         ]
     );
 
-    // The case and its expectations stay byte-identical while a provider edit
-    // makes just one formerly forbidden name public.
     let original = v.read(HELPERS_FILE);
     v.law.write(
         HELPERS_FILE,
@@ -302,7 +291,6 @@ fn package_visibility_across_workspace_edges() {
     assert_eq!(failures, ["refusals/pkg-item.hirsel"]);
     v.law.write(HELPERS_FILE, original);
 
-    // Exercise the same caller and store as the owner narrows and widens its declaration.
     v.law.write(
         READER,
         "pub fn read() -> u64 { first.nest.pkg.probe() + second.nest.pkg.probe() }\n",
@@ -333,7 +321,6 @@ fn package_visibility_across_workspace_edges() {
 
 #[test]
 fn package_visibility_keeps_owner_only_representation() {
-    // Owner-only operations remain refused even with a package-visible name and a known type.
     let v = Visibility::new();
     for (source, rule) in [
         ("fn bad() -> u64 { nest.pkg.secret().n }", "PROG-2"),

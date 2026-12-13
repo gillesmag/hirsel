@@ -18,7 +18,6 @@ fn float_simd_frontend() {
     let parsed = hirsel_core_ir::text::parse(&printed).unwrap();
     hirsel_core_ir::wf::module(&parsed).unwrap();
     assert_eq!(hirsel_core_ir::text::print(&parsed), printed);
-    // transport's runs hold the hand-derived rotation words.
     for name in ["refusals", "transport"] {
         let failures = crate::cases::run_case(
             &crate::repo()

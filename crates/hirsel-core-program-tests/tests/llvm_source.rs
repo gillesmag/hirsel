@@ -1,4 +1,3 @@
-//! Source LLVM agreement uses independently checked definition units.
 #![allow(dead_code)]
 use hirsel_core_eval as eval;
 use hirsel_core_ir::*;
@@ -115,8 +114,6 @@ fn append_prefix(mut dst: Bytes, byte: u8, count: u64) {
     let lane_loads = overwrite
         .lines()
         .filter(|line| line.contains("load <16 x i8>,") && line.contains("align 1,"));
-    // Step batching may clone these reads. Check their tags in every copy,
-    // including scoped Bytes loads and unscoped Inline loads.
     assert!(lane_loads.clone().any(scoped), "{overwrite}");
     assert!(lane_loads.clone().any(|line| !scoped(line)), "{overwrite}");
     assert!(
@@ -195,8 +192,6 @@ fn unaligned_word(b: Bytes, at: u64) -> u64 { list.word_le(b, at) }
     );
 }
 
-// The small budgets in these fixtures trace the reference count. Give the
-// native builds room to exercise the payload, failure and cleanup paths.
 const AMPLE_STEPS: u64 = 1_000_000;
 
 fn native_cases_with_ample_steps(cases: &mut Vec<Case>, is_metered: impl Fn(FuncId) -> bool) {
@@ -252,8 +247,6 @@ fn exercise(budget: u64, count: u64) -> u64 {
     assert!(bulk_fills(body("other")).is_empty(), "{}", body("other"));
 
     let function = names["exercise"];
-    // Capacity, push and fill take three call steps. A nonempty fill also pays
-    // one COPY step for 24 bytes, before appending zeros after the 65 prefix.
     let inputs = [(2, 0, 9002), (3, 0, 6501), (3, 3, 9003), (4, 3, 6504)];
     let cases = inputs.map(|(steps, count, _)| Case {
         function,
@@ -285,13 +278,6 @@ fn exercise(budget: u64, count: u64) -> u64 {
     }
 }
 
-// A zero fill of at least ZERO_FILL_MIN bytes goes to rt.zero_bytes, which may
-// leave never-backed pages alone. Storage that held other values must still
-// read back as zeros, and the bytes before `at` and past the fill are kept:
-// a skipped written page, a span measured from the block instead of `at`, or a
-// count taken as bytes leaves 0xAB words or a lost prefix here. The expected
-// value is the spec's: fill appends n copies after the existing elements, so
-// every element matches and the length is prefix + count.
 #[test]
 fn large_zero_fills_overwrite_written_storage() {
     let source = r#"
@@ -332,8 +318,6 @@ fn fresh(n: u64) -> u64 {
 }
 "#;
     let (program, names) = hirsel_core_program_tests::SourceProgram::lower(source, None);
-    // 32768 words are 256 KiB, 200003 bytes end inside a page, and each
-    // prefix starts the fill inside the first page.
     let inputs = [
         ("words", vec![32768, 3], 32767),
         ("octets", vec![200003, 5], 200001),
@@ -394,7 +378,6 @@ fn exercise_slice(at: u64, count: u64) -> u32 {
         limit: 4096,
         injection: None,
     });
-    // [9, 0, 0, 9], the unchanged [9, 9, 9, 9], and a wrapping end.
     let expected = [
         eval::Outcome::Returned(vec![9009]),
         eval::Outcome::Returned(vec![9999]),
@@ -485,8 +468,6 @@ fn probe(s: u64, divisor: u64) -> u64 {
         .collect();
     for case in &cases {
         let (steps, divisor) = (case.args[0], case.args[1]);
-        // single, recurse (entry and four self-calls), revise, apply, and
-        // the indirect call to wide cost nine Steps. Only success calls to_bits64.
         let outcome = if steps < if divisor == 0 { 9 } else { 10 } {
             eval::Outcome::Returned(vec![1000 + steps])
         } else if divisor == 0 {
@@ -518,10 +499,6 @@ fn probe(s: u64, divisor: u64) -> u64 {
     }
 }
 
-/// A constant divisor drops a division's checks only where the division cannot
-/// fail (`failure::constant_safe`): a signed quotient by -1 still raises
-/// Overflow at its type's minimum, also at a narrow width, and a zero divisor
-/// still raises Division. Both native engines agree with the evaluator.
 #[test]
 fn constant_divisors_keep_reachable_failures() {
     let source = r#"
@@ -559,8 +536,6 @@ fn by_seven(x: i64) -> i64 { x / 7i64 + x % 7i64 }
             injection: None,
         })
         .collect();
-    // Hand-derived: MIN / -1 and -128i8 / -1 overflow, x / 0 is a Division,
-    // and x / 7 + x % 7 truncates toward zero (-15 gives -2 + -1).
     let overflow = || eval::Outcome::Failed(vec!["Overflow".into()]);
     let expected = [
         overflow(),
@@ -598,11 +573,6 @@ fn by_seven(x: i64) -> i64 { x / 7i64 + x % 7i64 }
     }
 }
 
-/// Release LLVM drops a loop's failure check only when ScalarEvolution proves it
-/// never fires. The Fannkuch flip (`j - i` for `i < (k + 1) >> 1`) agrees with
-/// the evaluator; variants that reach the boundary (an extra trip, a trip count
-/// only data decides, an overflow at the type's top bit) still fail with the
-/// evaluator's text and site.
 #[test]
 fn proven_loop_checks_keep_reachable_failures() {
     let source = r#"
@@ -720,7 +690,6 @@ fn unknown(j: u64, n: u64) -> u64 {
     let mut failed = 0;
     for (case, native) in cases.iter().zip(reports) {
         let evaluated = eval::run(&program, case.function, &case.args, case.limit);
-        // The flip never underflows: i < (k + 1) >> 1 <= k for every k >= 1.
         if case.function == names["flip"] && case.args[0] < 32 {
             assert!(
                 matches!(evaluated.outcome, eval::Outcome::Returned(_)),
@@ -744,18 +713,6 @@ fn unknown(j: u64, n: u64) -> u64 {
     assert!(failed > 0, "no case reaches a boundary");
 }
 
-/// Release LLVM drops a counter's shift and increment checks only when a
-/// reset keeps it in range on every path (`counter_range.h`). The packer
-/// resets `pos` at 8, so `7u8 - pos` and `pos += 1` never fail; a reset at 9,
-/// a reset on only one path, and a second write to `pos` each let `pos` reach
-/// 8 at the shift, which still fails with the evaluator's text and site on
-/// both native engines. `guarded` counts under a data-dependent guard, which
-/// release LLVM if-converts (`guarded_check.h`): the count fails only when the
-/// guard holds at 255, never when it is skipped there. A count that grows at
-/// most once per trip is bounded by its start plus the trip count, so
-/// `guarded` and `from_zero` run their loop without the check when the trips
-/// fit and keep it, failing at the same trip, when they do not; `twice` grows
-/// faster than its trips and keeps its checks.
 #[test]
 fn counter_resets_keep_reachable_failures() {
     let source = r#"
@@ -868,21 +825,6 @@ fn twice(n: u64, start: u64) -> u64 {
 }
 "#;
     let (program, names) = hirsel_core_program_tests::SourceProgram::lower(source, None);
-    // Hand-derived. Bit i is set when i % 3 != 0, at bit 7 - pos. With a reset
-    // at 8 the bytes repeat 109 (0b01101101), 182 (0b10110110), 219
-    // (0b11011011); the result is the sum of completed bytes * 16 + pos.
-    // Without a reset at 8, i = 8 sets bit 7 - 8 and fails. In `bumped`, the
-    // extra step at i = 3 or 6 shifts the bytes to 102 (i 0..6) or 108
-    // (i 0..5), then 219 (i 7..14); at i = 7 it moves pos to 8 before a set
-    // bit, and at i = 15 (pos 7, no bit) it carries pos past 8 to 9, so the
-    // set bit at i = 16 fails. `guarded` adds one per i in 0..n divisible by
-    // `every`: from 254 every 5th of 4 reaches 255 at i = 0 and skips at 255
-    // for i = 1..3; every 4th of 6 reaches 256 at i = 4. Every 1st adds one
-    // per i, so 5 from 250 ends at 255 and 6 reaches 256 at i = 5; the count
-    // is at most start + i below n, so n + start <= 255 runs unchecked.
-    // `twice` adds two at even i and one at odd i: 3 from 250 ends at 255, 4
-    // reaches 256 at i = 3 though n + start is 254. `from_zero` every 1st
-    // ends 255 trips at 255 and reaches 256 at i = 255 of 256.
     let overflow = || eval::Outcome::Failed(vec!["Overflow".into()]);
     let returned = |x: u64| eval::Outcome::Returned(vec![x]);
     let laws = [
@@ -1018,9 +960,6 @@ fn {name}(budget: u64, trips: u64) -> u64 {{
 
 #[test]
 fn seeded_scalar_counted_loops_agree_across_engines() {
-    // SEM-1 and MEM-30: the shift by 7 succeeds, a shift by 8 or -1 fails,
-    // and a checked u8 increment past 255 fails. Only completed back edges
-    // and calls spend steps, so a failure can occur with zero steps left.
     let mut source = String::from(
         r#"
 fn last_bit(budget: u64, end: u8) -> u64 {
@@ -1072,10 +1011,6 @@ fn stride_overflow(budget: u64, end: u8) -> u64 {
         ("stride_overflow", [2, 254], returned(255)),
         ("stride_overflow", [1, 255], overflow()),
     ];
-    // At reset 8, pos is 0..7 at the shift and 1..8 after incrementing.
-    // Nine trips XOR all eight bits then the high bit again, yielding 127.
-    // Each trip charges the wrapping call and the back edge, and widening
-    // charges one more. Resetting at 9 instead reaches 7 - 8 on trip nine.
     let must_fold = [
         "must_fold_lt",
         "must_fold_le",
@@ -1102,8 +1037,6 @@ fn stride_overflow(budget: u64, end: u8) -> u64 {
         .map(|(name, args, outcome)| (name.to_string(), args.to_vec(), Some(outcome)))
         .collect();
 
-    // SplitMix64, with a fixed corpus size and a function name that identifies
-    // its seed, width and body. Bounds are literal so release can prove ranges.
     for (ty, width) in [("u8", 8i64), ("i8", 8), ("u16", 16)] {
         writeln!(source, "fn keep_{ty}(mut i: {ty}, value: {ty}) {{}}").unwrap();
         writeln!(
@@ -1168,9 +1101,6 @@ fn {name}(budget: u64, trigger: {ty}, value: {ty}, write_now: bool) -> u64 {{
 "#,
                 )
                 .unwrap();
-                // The one-shot mutation keeps the trip count bounded even if it
-                // moves the counter against the stride. Adjacent budgets expose
-                // both the successful and failing path's exact charged prefix.
                 let inputs: &[(i64, u64)] = match shape {
                     "plain" => &[(100, 0)],
                     "alias" => &[(100, 0), (start, 0), (start, 1)],
@@ -1178,7 +1108,7 @@ fn {name}(budget: u64, trigger: {ty}, value: {ty}, write_now: bool) -> u64 {{
                 };
                 let replacement = match (direction, ty) {
                     (1, _) => width as u64,
-                    (_, "i8") => u64::from(u8::MAX), // -1i8
+                    (_, "i8") => u64::from(u8::MAX),
                     _ => 0,
                 };
                 for &(trigger, replace) in inputs {
@@ -1191,8 +1121,6 @@ fn {name}(budget: u64, trigger: {ty}, value: {ty}, write_now: bool) -> u64 {{
                     }
                 }
             }
-            // The trip bound stays dynamic so an earlier unroller cannot
-            // resolve the recurring reset before CounterRangePass sees it.
             for (comparison, start, condition, direction) in RESET_COMPARISONS {
                 let name = format!("range_{seed:x}_{ty}_cycle_{comparison}");
                 let reset = width - choose(2) as i64;
@@ -1213,8 +1141,6 @@ fn {name}(budget: u64, trigger: {ty}, value: {ty}, write_now: bool) -> u64 {{
     }
 
     let folds = check_counted_loop_agreement(&source, &calls, None, true);
-    // Count both compiled functions and their invocations. Budget sweeps
-    // must not let one function supply an entire seed's fold coverage.
     for seed in SEEDS {
         let prefix = format!("range_{seed:x}_");
         let tally = |names: &mut dyn Iterator<Item = &str>| {
@@ -1367,8 +1293,6 @@ fn check_collection_counted_loops() {
             count > 0
         };
 
-    // Each shape is a separate source program so the repeated fill can become
-    // the initializing memset before counter-range (see the closed-cell law).
     for seed in SEEDS {
         let mut choose = choices(seed);
         let mut shapes_with_folds = 0;
@@ -1381,9 +1305,6 @@ fn check_collection_counted_loops() {
             let at = 2 + choose(62);
             let trips = 3 + choose(5);
             let name = format!("collection_{seed:x}_{}", shape.label());
-            // table[good] is 1 and table[0] is 0. Copy reads the saved row,
-            // the mut call and latch change the next loaded cell, and only
-            // the admitted push reaches the corrective store.
             let inputs: &[_] = match shape {
                 Store | WholeCopy => &[
                     ([1, 0, far, 0], Some(1)),
@@ -1426,8 +1347,6 @@ fn check_collection_counted_loops() {
         );
     }
 
-    // These counters wrap, and the compiler can bound all indices except
-    // the key read from the cells without any memory facts.
     for shape in [Store, WholeCopy] {
         let name = format!("must_fold_{}", shape.label());
         assert!(
@@ -1446,12 +1365,6 @@ fn check_collection_counted_loops() {
     }
 }
 
-// Closed stack memory (counter_range.h): each case is a way a cell summary
-// could miss a value a field really holds, so a check it guards must still
-// fire, at the evaluator's site. Each case is its own program: the release
-// pipeline turns an element-repeat fill into the memset that gives a closed
-// object `init` only in the first looped function it meets, so a case that
-// shares a program with another may never reach the cell rule it pins.
 #[test]
 fn closed_cells_keep_reachable_failures() {
     const TYPES: &str = r#"
@@ -1505,19 +1418,8 @@ fn edit(mut p: Edit, i: u64, skip: u64) -> u32 {
     p.z - 1u32
 }
 "#;
-    // Hand-derived. `half_clamped` has no lower clamp: x starts at 250 and
-    // falls by 10^9 per step, so after 2 steps it is -1999999750 and the third
-    // add passes i32::MIN. `two_bases` writes 5 through a[i], then i32::MAX
-    // through a[k]; when i == k the reload through a[i] is i32::MAX and the
-    // add overflows. `poison` writes i32::MAX to a[0].z from a recursive,
-    // non-inlined callee; `escaped` reads it from j = 1, and the copies in
-    // `copied_open` and `copied_chain` carry it from the start. `probe` skips
-    // the write of z = 1 at j = skip, so z stays at its fill 0 and 0 - 1
-    // underflows. `copy_unflushed` copies s with s[k].z = i32::MAX; o[0].z is
-    // i32::MAX when k == 0.
     let overflow = || Some(eval::Outcome::Failed(vec!["Overflow".into()]));
     let returned = |x: u64| Some(eval::Outcome::Returned(vec![x]));
-    // Arguments, and the evaluator's outcome (None: must return).
     type Laws = Vec<(Vec<u64>, Option<eval::Outcome>)>;
     let programs: [(&str, Vec<&str>, &str, Laws); 8] = [
         (
@@ -1874,13 +1776,6 @@ fn plain_list_drop_returns_the_charge_at_both_lengths() {
     }
 }
 
-/// Dead chains of up to a million boxes, released from a local and from a
-/// list's elements, are cleaned in place near their roots and each handed to
-/// the drain once below (LANG-19: constant stack), and every block is refunded.
-/// Hand-derived: `Link` is 8 + 8 (`Option[Box]`) plus 8, so each box charges 24
-/// (MEM-24); four roots in a list of capacity 4 add 4 × 16. Nothing is retained;
-/// each chain deeper than a few boxes traces one hand-over, a single box none.
-/// A million deep chain overflows any native recursion over its boxes.
 #[test]
 fn deep_box_chains_drop_with_one_drain_hand_over_each() {
     let source = r#"
@@ -1916,7 +1811,6 @@ fn forest(n: u64) -> u64 {
 }
 "#;
     let (module, names) = hirsel_core_program_tests::SourceProgram::lower(source, None);
-    // (function, length, roots, list bytes)
     let shapes: Vec<(&str, u64, u64, u64)> = [1, 1_000, 1_000_000]
         .into_iter()
         .flat_map(|n| [("chain", n, 1, 0), ("forest", n, 4, 4 * 16)])
@@ -1941,7 +1835,6 @@ bool __wrap_hirsel_core_release(HirselCoreContext *ctx, void *node, const Hirsel
     let reports = execute_optimized(&module, &cases, bindings, "", Optimization::Speed);
     for ((shape, case), report) in shapes.iter().zip(&cases).zip(reports) {
         let &(_, n, roots, _) = shape;
-        // The evaluator's cleanup recurses natively, so it checks the shallow chains.
         if n <= 1_000 {
             let expected = eval::run(&module, case.function, &case.args, case.limit);
             assert_eq!(expected.outcome, report.outcome, "{shape:?}");
@@ -2044,8 +1937,6 @@ fn every_front_run_case_matches_the_evaluator() {
                 Some("main"),
             ))
             .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-            // A run marked `evaluator-only:..llvm..` (SITES.md, NOT-BUILT) must still
-            // disagree here, so the marker cannot outlive the missing emission.
             let pending = |run: &str| {
                 run.split_whitespace().last().is_some_and(|m| {
                     m.strip_prefix("evaluator-only:")
@@ -2340,11 +2231,7 @@ fn site_fixture(target: Target) {
                         "{target:?} {} {relocation:?}",
                         section.name().unwrap()
                     );
-                    // x86-64 code takes a site as a 32-bit immediate (SITE_END);
-                    // data words and AArch64's pool keep 8 bytes.
                     let code = section.kind() == object::SectionKind::Text;
-                    // x86-64 code takes a 32-bit PC-relative site; AArch64
-                    // code and every data word take a 64-bit absolute one.
                     let width = match (code, target.arch()) {
                         (true, hirsel_core_layout::Arch::X86_64) => 32,
                         (false, _) | (true, hirsel_core_layout::Arch::Aarch64) => 64,
@@ -2464,8 +2351,6 @@ fn site_fixture(target: Target) {
                 );
             }
             if !composed {
-                // The eager unit harness includes drop-trace hooks. Compile exactly its
-                // IR on the lazy bridge so the parity check has identical producer inputs.
                 let lazy = module.llvm_object(
                     target,
                     matches!(opt, Optimization::Speed),
@@ -2740,9 +2625,6 @@ fn strided(s: u64, stride: u64) -> u64 {
     let (module, names) =
         hirsel_core_program_tests::SourceProgram::lower_with_core(source, None, &root);
     let mut cases = Vec::new();
-    // One batch call, then callback/latch plus the first callback's wrapping
-    // call: 1+3n for nextword, 1+2n for halfword. Both code pointers flow
-    // through a record into the same loop, including a slice boundary.
     for n in [0u64, 4, 21846] {
         for choice in [0, 1] {
             let total = 1 + (if choice == 0 { 3 } else { 2 }) * n;
@@ -2765,8 +2647,6 @@ fn strided(s: u64, stride: u64) -> u64 {
             }
         }
     }
-    // One scalar conversion, eight inner latches and one outer latch per
-    // trip. Exercise exact bounds and both sides of the 65536-Step slice.
     for n in [0u64, 1, 8, 6554] {
         let mut crc = u32::MAX;
         for i in 0..n {
@@ -2814,8 +2694,6 @@ fn strided(s: u64, stride: u64) -> u64 {
             limit: 1_000_000,
             injection: None,
         });
-        // A parent reserves a child's most trips from any start; z = 0
-        // runs every child at that bound, so an undercharge shows at s.
         for z in [0, 1] {
             cases.push(Case {
                 function: names["triangle"],
@@ -2859,24 +2737,18 @@ fn strided(s: u64, stride: u64) -> u64 {
         eval::run(&module, names["probe"], &[64], 1_000_000).outcome,
         eval::Outcome::Returned(vec![1019])
     );
-    // isolate call + user entry + list.with_capacity, five full trips
-    // at two Steps (push and latch), one push before division fails, outer
-    // unwrap and seven latches. 1 + 1 + 1 + 5*2 + 1 + 1 + 7 = 22.
     for (s, want) in [(21, 21), (22, 1019)] {
         assert_eq!(
             eval::run(&module, names["probe"], &[s], 1_000_000).outcome,
             eval::Outcome::Returned(vec![want])
         );
     }
-    // One setup call, two Steps per trip (push and latch), then list.len.
     for (s, stride, want) in [(22, 1, 1010), (12, 2, 1005), (10, 3, 1004)] {
         assert_eq!(
             eval::run(&module, names["strided"], &[s, stride], 1_000_000).outcome,
             eval::Outcome::Returned(vec![want])
         );
     }
-    // Two isolate entries, one widening before Bounds, outer unwrap, three
-    // latches = seven. The successful second widening makes eight.
     for (s, at, want) in [(6, 2, 6), (7, 2, 1077), (8, 0, 1007)] {
         assert_eq!(
             eval::run(&module, names["straight"], &[s, at], 1_000_000).outcome,
@@ -2990,8 +2862,6 @@ fn probe(s: u64, n: u64, at: u64) -> u64 {
     }
 }
 "#;
-    // Arc event recording holds 4096 entries. Rc covers the slice boundary;
-    // Arc exercises the same classification with its full event trace retained.
     for atomic in [false, true] {
         let source = if atomic {
             source.to_owned()
@@ -3036,9 +2906,6 @@ fn probe(s: u64, n: u64, at: u64) -> u64 {
                 .collect::<std::collections::BTreeSet<_>>();
             for at in positions {
                 for &s in &bounds {
-                    // list.new, arc.new and share_loop cost three. Each trip
-                    // shares, reserves, pushes and latches. An early error
-                    // skips its latch. The tail is three latches and list.len.
                     let need = if at < n { 10 + 4 * at } else { total };
                     let want = if s < need {
                         2000000000u64 + s * 100000
@@ -3061,7 +2928,6 @@ fn probe(s: u64, n: u64, at: u64) -> u64 {
                 }
             }
         }
-        // A failed growth must retain exactly its already-pushed prefix too.
         for s in [0, 5, 64, 1024] {
             cases.push(Case {
                 function: names["probe"],
@@ -3149,8 +3015,6 @@ fn probe(s: u64, n: u64, at: u64) -> u64 {
                 .enumerate()
                 .map(|(i, v)| v * 10u64.pow(i as u32))
                 .sum::<u64>();
-            // Call + three widen calls + latch = five per complete trip.
-            // The early trip has its call and two widens, then three tail latches.
             let need = 1 + if early { 5 * at + 6 } else { 5 * n + 3 };
             for s in (0..=48).chain([157, 158, 159, 160, 161, 162, 163, 164]) {
                 let want = if s < need {
@@ -3206,10 +3070,6 @@ fn probe(s: u64, n: u64, at: u64) -> u64 {
 
 #[test]
 fn element_stores_keep_a_shrinking_sibling_bound_and_failure_site() {
-    // `pop` through `xs[j]` shrinks the same carrier that `xs[k]` reads when
-    // `j == k`. The element store into `xs[1 - k]` leaves every carrier alone.
-    // Reading `xs[k][i]` must fail Bounds at its own site once `i` reaches the
-    // shrunk length, never pass a length loaded before the pop.
     let source = r#"
 fn walk(mut xs: List[List[u64]], j: u64, k: u64, n: u64) -> u64 {
     let mut total = 0u64
@@ -3238,7 +3098,6 @@ fn probe(n: u64, extra: u64, k: u64) -> u64 {
             limit: 1_000_000,
             injection: None,
         });
-    // Four reads of 3 and five elements left; the pop before i = 2 leaves two.
     assert_eq!(
         eval::run(&module, names["probe"], &[4, 5, 0], 1_000_000).outcome,
         eval::Outcome::Returned(vec![512])
@@ -3391,10 +3250,6 @@ fn probe(s: u64, n: u64, at: u64) -> u64 {
     for n in [1u64, 8, 16384] {
         for at in [0, n - 1, n] {
             let early = at < n;
-            // Each complete scan trip has one conversion call and one latch.
-            // Two full scans each add their call and the outer latch; tail=3.
-            // An early scan has its call, at full trips, its final conversion,
-            // no outer latch, then the three tail latches.
             let need = 1 + if early { 2 * at + 5 } else { 4 * n + 7 };
             let mut words = [0u64; 8];
             for _ in 0..if early { 1 } else { 2 } {
@@ -3491,8 +3346,6 @@ fn probe(s: u64, mode: u64, repeats: u64) -> u64 {
     let mut cases = Vec::new();
     for (mode, calls, checksum) in [(0, 3, 50021), (1, 2, 301), (2, 4, 54301)] {
         for repeats in [0, 1, 7, 16384] {
-            // One fork call, its branch's calls, then the outer latch.
-            // Three empty tail latches finish the bound.
             let need = 1 + repeats * (calls + 2) + 3;
             for s in [0, 1, 2, 3, need - 1, need, need + 1, 65535, 65536, 65537] {
                 let want = if s < need {
@@ -3596,8 +3449,6 @@ fn failing(s: u64, n: u64) -> u64 {
     for n in [0u64, 1, 8, 32768] {
         for at in [0, n.saturating_sub(1), n] {
             let early = at < n;
-            // One source call, two Steps per completed trip, one final
-            // conversion before exit, then three tail latches.
             let need = 1 + 2 * if early { at } else { n } + 5;
             let mut words = [0u64; 8];
             for i in 0..if early { at + 1 } else { n } {
@@ -3710,8 +3561,6 @@ fn probe(s: u64, n: u64, at: u64) -> u64 {
         };
         for at in exits {
             let trips = n.min(at);
-            // One widening and latch per completed trip; an early break
-            // pays its widening but no latch, then three tail latches.
             let need = 1 + 2 * trips + u64::from(at < n) + 3;
             let checksum = (0..8u32)
                 .map(|i| (trips / 8 + u64::from(u64::from(i) < trips % 8)) * 10u64.pow(i))
@@ -3820,9 +3669,6 @@ fn probe(s: u64, n: u64, at: u64, mode: u64) -> u64 {
             for mode in [0, 1] {
                 let extra = at < n;
                 let early = extra && mode == 1;
-                // One scan call; a normal trip widens once and latches once.
-                // The expensive trip widens two more times. An early trip
-                // widens twice and returns before its latch. Tail = three.
                 let need = 1 + if early {
                     2 * at + 6
                 } else {
@@ -3947,8 +3793,6 @@ fn probe(s: u64, n: u64, at: u64, base: u64) -> u64 {
             for at in positions {
                 let early = at / 8 < trips;
                 let completed = if early { at / 8 } else { trips };
-                // A full trip widens once and latches once. A break widens
-                // once, skips its latch, then pays the three tail latches.
                 let need = 1 + 2 * completed + u64::from(early) + 3;
                 let mut words = [0u64; 8];
                 for i in 0..completed + u64::from(early) {
@@ -3980,8 +3824,6 @@ fn probe(s: u64, n: u64, at: u64, base: u64) -> u64 {
                 }
             }
         }
-        // Two full trips end at MAX. The addition header then overflows
-        // before another Step; the distance header exits and pays its tail.
         for s in 0..=9 {
             let args = vec![s, u64::MAX, u64::MAX, u64::MAX - 16];
             let want = if name == "probe" && s >= 5 {
@@ -4100,9 +3942,6 @@ fn probe(s: u64, n: u64, d: u64, mode: u64) -> u64 {
     let mut cases = Vec::new();
     for n in [0u64, 1, 4, 8] {
         for mode in [0, 1] {
-            // recur widens at every level and calls recursively at each nonleaf.
-            // invoke and its callback cost two. alt calls recur and widens once.
-            // A second recur call and three latches finish the scope.
             let need = 8 + 4 * n + 2 * mode;
             for d in [0, 1] {
                 for s in 0..=need + 1 {
@@ -4253,7 +4092,7 @@ fn scan_prefixed(s: u64, n: u64, stop: u64) -> u64 {
         });
     }
     for n in [0u64, 1, 7, 32768] {
-        let need = 1 + 6 + 2 * n; // Repeat, twice, two callbacks, widenings/latches, three tail latches.
+        let need = 1 + 6 + 2 * n;
         for d in [0, 1] {
             for s in [0, 1, 2, need - 1, need, need + 1, 65535, 65536, 65537] {
                 if d != 0 || n == 0 {
@@ -4279,7 +4118,7 @@ fn scan_prefixed(s: u64, n: u64, stop: u64) -> u64 {
     }
     for (n, stop) in [(0, 0), (1, 0), (8, 3), (8, 20), (65540, 65538)] {
         let cursor = n.min(stop);
-        let need = 3 + cursor; // twice, two callback calls and one latch per increment.
+        let need = 3 + cursor;
         for s in [0, 1, 2, need - 1, need, need + 1, 65535, 65536, 65537] {
             let want = if s < need {
                 2000000000 + s
@@ -4308,8 +4147,6 @@ fn scan_prefixed(s: u64, n: u64, stop: u64) -> u64 {
         (65540, 100000),
     ] {
         let cursor = n.min(stop);
-        // Three calls, a widening and latch per increment, plus a widening
-        // on each callback's break test when the byte stops the scan.
         let need = 1 + 3 + 2 * cursor + if cursor < n { 2 } else { 0 };
         for s in [
             0,

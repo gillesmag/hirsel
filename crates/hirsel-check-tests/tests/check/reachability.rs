@@ -2,10 +2,6 @@ use super::request;
 use hirsel_core_driver::{Driver, Meter};
 use hirsel_core_ids::DefPath;
 
-/// Bug: a build from `answer` accepted a package whose unreached `Broken` is refused, so an
-/// ill-typed definition shipped and only `check` saw it. A build is refused by every
-/// diagnostic of its sources (docs/spec/cli.md, Building packages), from a fresh check and
-/// from the stored one alike; the walk itself still reaches only `answer` and `helper`.
 #[test]
 fn build_refuses_unreached_declarations_after_disk_reuse() {
     let dir = tempfile::tempdir().unwrap();
@@ -31,11 +27,6 @@ fn build_refuses_unreached_declarations_after_disk_reuse() {
     }
 }
 
-/// Bug: a resource refusal stored with the product, so a build under a larger instance limit
-/// is still refused from the store (or a smaller limit is served an earlier acceptance).
-/// The instance limit belongs to the build, not to the stored product: the same stored
-/// product is refused at limit 1 (at the second instance's definition, with the amount
-/// and the limit) and accepted at 64.
 #[test]
 fn instance_limit_refusal_is_per_build_and_never_served_from_the_store() {
     let dir = tempfile::tempdir().unwrap();

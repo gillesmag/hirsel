@@ -1,5 +1,3 @@
-//! `--source DIR`: a deploy or registration that sends a source tree by content (launch.md
-//! "Source by content").
 use super::{Approvals, Error, Upload, approvals, parse_root};
 use crate::operator::Input;
 use hirsel_core_driver::code_admission::read_stored_recipe;
@@ -7,9 +5,6 @@ use hirsel_core_driver::code_store::CodeStore;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
-/// A source tree a deploy or registration sends by content (launch.md "Source by
-/// content"): the manifest goes in the Begin or Register, and each blob the host asks for
-/// by its SHA-256 follows as Data.
 pub(super) struct Source {
     pub(super) lock: hirsel_pkg::package_lock::Rows,
     pub(super) package: String,
@@ -19,8 +14,6 @@ pub(super) struct Source {
 }
 
 impl Source {
-    /// The tree under `dir`: every regular file, by its `/`-joined path, except those under
-    /// a component that starts with `.`; a symbolic link or any other kind of file refuses.
     fn read(
         dir: &Path,
         package: &str,
@@ -78,7 +71,6 @@ impl Source {
         ))
     }
 
-    /// Only the root manifest in this exact upload can supply inherited bindings.
     pub(super) fn workspace(
         &self,
     ) -> Result<Option<hirsel_pkg::package_manifest::Manifest>, String> {
@@ -105,7 +97,6 @@ impl Source {
         Ok(Some(root))
     }
 
-    /// The blobs a `Need` named, in its order, as one byte stream.
     pub(super) fn stream(&self, wanted: &[[u8; 32]]) -> Result<Vec<u8>, Error> {
         let mut out = Vec::new();
         for digest in wanted {
@@ -173,9 +164,6 @@ fn walk(
 
 pub(super) type Submission = (Input, Option<Upload>, Option<Source>, Approvals);
 
-/// What a deploy or registration submits: with `--source DIR`, the tree's manifest, every
-/// `--grant` as the tree's grant and its Foreign and Exec ones also as approvals; otherwise
-/// the attested recipe R from `--code-store`, whose `--grant`s are approvals only.
 pub(super) fn submission(
     source: Option<PathBuf>,
     positional: Option<&str>,

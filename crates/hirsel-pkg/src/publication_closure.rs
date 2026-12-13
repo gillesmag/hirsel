@@ -1,6 +1,3 @@
-//! Exact membership for publication inventories. Each root kind derives its edges
-//! using its own canonical decoder and binding rules.
-
 use std::io::{self, Write};
 use std::io::{BufRead, Read};
 
@@ -164,8 +161,6 @@ impl<K: Copy + Ord + std::hash::Hash> ExactClosure<K> {
         Self(keys.into_iter().map(|key| (key, false)).collect())
     }
 
-    /// Records a required key. None means the input inventory omitted it.
-    /// A repeated reference is satisfied by the same row.
     pub fn require(&mut self, key: K) -> Option<bool> {
         Some(!std::mem::replace(self.0.get_mut(&key)?, true))
     }

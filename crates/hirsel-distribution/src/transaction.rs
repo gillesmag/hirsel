@@ -1,4 +1,3 @@
-//! The prefix writer lock and the named points where tests stop a writer.
 use crate::{
     Code, Failure, Result,
     fsx::{self, fs},
@@ -15,7 +14,6 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-/// A named point in generation publication. Tests stop or fail the writer here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Barrier {
     Extract,
@@ -23,8 +21,6 @@ pub enum Barrier {
     Commit,
 }
 
-/// Observation points of one writer. `before` failing stands for the
-/// step's own operation failing with that error.
 pub trait Hooks {
     fn before(&self, _barrier: Barrier) -> io::Result<()> {
         Ok(())
@@ -34,7 +30,6 @@ pub trait Hooks {
 
 impl Hooks for () {}
 
-/// An exclusively locked installation prefix.
 pub struct Locked {
     prefix: PathBuf,
     dir: OwnedFd,
@@ -43,8 +38,6 @@ pub struct Locked {
 }
 
 impl Locked {
-    /// Open and lock `prefix`. `create` admits an absent or empty prefix for
-    /// a fresh install; otherwise an absent prefix returns `None`.
     pub fn open(prefix: &Path, create: bool) -> Result<Option<Self>> {
         let (prefix, parent) = physical(prefix)?;
         let name = prefix
@@ -113,8 +106,6 @@ impl Locked {
     }
 }
 
-/// Refuse a prefix the installer cannot use and name the command that
-/// installs beside it instead.
 pub(crate) fn unusable(prefix: &Path, detail: &str) -> Failure {
     let beside = prefix.with_file_name(format!(
         "{}-hirsel",
@@ -129,7 +120,6 @@ pub(crate) fn unusable(prefix: &Path, detail: &str) -> Failure {
     }
 }
 
-/// Resolve the trusted parent once and bind the physical prefix below it.
 pub(crate) fn physical(prefix: &Path) -> Result<(PathBuf, OwnedFd)> {
     let invalid = |detail: &str| Failure::input("prefix", detail.to_owned());
     if !prefix.is_absolute()

@@ -1,6 +1,3 @@
-//! Git's pkt-line framing (gitprotocol-common): four hex digits of length, then the payload;
-//! `0000` is a flush, `0001` a delimiter and `0002` a response end.
-
 use super::{Failure, quote_text};
 use std::io::Read;
 
@@ -25,7 +22,6 @@ pub fn delim(out: &mut Vec<u8>) {
     out.extend_from_slice(b"0001");
 }
 
-/// Reads packets from a response body. `bad` words a framing failure.
 pub struct Reader<R> {
     inner: R,
     bad: fn() -> Failure,
@@ -55,7 +51,6 @@ impl<R: Read> Reader<R> {
         Ok(true)
     }
 
-    /// The next packet, or `None` at a clean end of the body.
     pub fn next(&mut self) -> Result<Option<Packet>, Failure> {
         let mut head = [0u8; 4];
         if !self.exact(&mut head)? {
@@ -83,7 +78,6 @@ impl<R: Read> Reader<R> {
     }
 }
 
-/// A refusal carrying a server's text, `not our ref` mapped to its own cause by the caller.
 pub fn server_said(text: &[u8], authenticated: bool) -> Failure {
     if authenticated {
         return Failure::Fetch("the server refused the authenticated Git request".into());
@@ -92,7 +86,6 @@ pub fn server_said(text: &[u8], authenticated: bool) -> Failure {
     Failure::Fetch(format!("the server said: {}", quote_text(text)))
 }
 
-/// A data line without its trailing line feed.
 pub fn text(data: &[u8]) -> &[u8] {
     data.strip_suffix(b"\n").unwrap_or(data)
 }

@@ -1,11 +1,7 @@
-//! The residue arm of the case walker: every `run` line of the residue-specialized
-//! module reports what the unspecialized module reports.
 use hirsel_core_eval as eval;
 use hirsel_core_ir::{FuncId, Module, Param, Ty, wf};
 use std::collections::HashMap;
 
-/// The release native plan (`residue::specialize` over the closed module) and its
-/// specialized well-formedness, or why either stopped.
 pub(super) fn plan(module: &Module) -> Result<Module, String> {
     std::panic::catch_unwind(|| {
         let mut planned = module.clone();
@@ -20,7 +16,6 @@ pub(super) fn plan(module: &Module) -> Result<Module, String> {
     })
 }
 
-/// The function and arguments a `run` line's call names.
 pub(super) fn call_args(
     module: &Module,
     functions: &HashMap<String, FuncId>,
@@ -62,9 +57,6 @@ pub(super) fn panic_text(stop: &(dyn std::any::Any + Send)) -> &str {
         .unwrap_or("no message")
 }
 
-/// A run of the residue-specialized module reports the unspecialized run's
-/// outcome, failure sites, cleanup trace and stdout (`release_passes.rs`
-/// `same_report`, less the budget fields the plan may change).
 pub(super) fn same_run(
     module: &Module,
     planned: &Module,

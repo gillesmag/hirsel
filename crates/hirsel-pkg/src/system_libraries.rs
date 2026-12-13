@@ -1,4 +1,3 @@
-//! FFI-3 names and MIN-6's first admitting release, shared by both package readers.
 use hirsel_core_ids::hirsel_version::Core;
 use std::{collections::BTreeMap, sync::LazyLock};
 

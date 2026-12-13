@@ -1,4 +1,3 @@
-//! Independent operator peers with the same UID, group and request ID.
 use super::super::context::Target;
 use crate::launcher::session::{Group, Wire};
 use crate::operator::{self, Answer, Ask, Input, Pause, Phase, Preview, Report};
@@ -283,7 +282,6 @@ pub(super) fn ready_age_survives_backward_wall_step() {
     let second = run(75);
     assert_eq!(first["result"]["age_ms"], "1000");
     assert_eq!(first["result"]["stale"], false);
-    // cli.md `status`: owed work is listed and leaves `--ready` to freshness alone.
     assert_eq!(
         first["result"]["owed"],
         serde_json::json!([
@@ -526,9 +524,6 @@ pub(super) fn builtin_certs_group_parity_across_ps_status_and_logs() {
 
     let peer = std::thread::spawn(move || {
         let (hi, lo) = ((A >> 64) as u64, A as u64);
-        // 7 CLI invocations -> 8 requests total (ps, ps --group, status --group,
-        // status --group@2, status --group@99, logs --group [Workload + Events],
-        // tail --group).
         for _ in 0..8 {
             let (mut socket, _) = listener.accept().unwrap();
             assert_eq!(frame(&mut socket), Some(Ask::Identify));

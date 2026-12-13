@@ -428,8 +428,6 @@ fn proofs(server: &Server, cache: &Path, target: Root) {
             .is_err()
     );
 
-    // V-24: a log that equivocates without end fills `conflicts/` only to
-    // its cap, keeping the first evidence; each conflict is still refused.
     for fork in 1..=CONFLICT_RECORDS as u8 + 4 {
         server.serve(
             ALPHA,
@@ -445,10 +443,6 @@ fn proofs(server: &Server, cache: &Path, target: Root) {
     assert_eq!(kept.len(), CONFLICT_RECORDS);
     assert!(kept.contains(&evidence));
 
-    // V-23: a `verified` state one byte past the largest `save` writes (the
-    // note's length, a 128 KiB note and a 64 MiB snapshot) is refused, not
-    // read whole, even when it is otherwise a valid state: here the saved
-    // one with its JSON snapshot padded by whitespace.
     let verified = state.join("verified");
     let mut payload = fs::read(&verified).unwrap().split_off(32);
     payload.resize(4 + (128 << 10) + (64 << 20) + 1, b' ');

@@ -1,9 +1,3 @@
-/// FW3, FW5 to FW16, FW21 to FW26, FW28 and FW31 on `box.wasm`, each observation
-/// printed by `run.hirsel` and compared with the spec's value. The step
-/// counts are hand-derived from `box.wasm`'s operators and the pinned cost
-/// table: `spin(f, 10⁴)` is 7 + 9 × 10⁴ + 5 = 90,012 fuel, 5,626 steps, plus
-/// the call's; `trap(f, 7)` stores 7 fuel at its trap, so 1 step pays it; and
-/// `loop_div(f, 10⁵)` is `L` = 7 + 8 × 10⁵ + 6 = 800,013 fuel.
 #[test]
 fn contained_calls_run_in_the_tasks_own_instance() {
     use std::process::Command;
@@ -24,7 +18,6 @@ fn contained_calls_run_in_the_tasks_own_instance() {
                 "FW5 empty 0",
                 &trap("unreachable"),
                 "FW5 kept",
-                // SEM-2's NaN, and f64.div's canonical NaN 0x7ff8000000000000.
                 "FW11 nan32 2143289344",
                 "FW11 div 9221120237041090560",
             ]
@@ -70,7 +63,6 @@ fn contained_calls_run_in_the_tasks_own_instance() {
                 "FW26 live 1".into(),
             ],
         ),
-        // FW31: dirty reads back 0xAB; clean sees count 1, byte 0, 2 pages, one page at 2, then −1.
         (
             "tasks",
             [
@@ -113,13 +105,10 @@ fn contained_calls_run_in_the_tasks_own_instance() {
             .map(str::to_owned)
             .to_vec(),
         ),
-        // B's line first: A's call ends its slices under its bound.
         (
             "slices",
             ["FW9 B", "FW9 A 100000000"].map(str::to_owned).to_vec(),
         ),
-        // memory.grow's −1, plus one; the old size; the initial 2 pages refused;
-        // a fresh instance; and the child's grow, whose old size was 2 pages.
         (
             "bytes",
             [
@@ -132,7 +121,6 @@ fn contained_calls_run_in_the_tasks_own_instance() {
             .map(str::to_owned)
             .to_vec(),
         ),
-        // FW7, FW8 and FW22's bisections; the same on 3 runs below.
         (
             "bisect",
             ["FW7 least 5627", "FW8 least 2"]
@@ -236,7 +224,6 @@ fn contained_calls_run_in_the_tasks_own_instance() {
                 assert_eq!(seen, *lines, "{engine} {mode}");
             }
         }
-        // FW28: a guest fault on one thread beside a Hirsel overflow on another.
         let out = run("signals", &image_two);
         let stdout = String::from_utf8_lossy(&out.stdout);
         let stderr = String::from_utf8_lossy(&out.stderr);
@@ -262,16 +249,6 @@ fn contained_calls_run_in_the_tasks_own_instance() {
 
 include!("host/linux/contained_rlimit.rs");
 
-/// FW17 and FW27: a test that reaches only contained code is recorded and
-/// replays `Sealed` (FFI-14). FW17's test calls `spin`, `fill`, `grow` under
-/// `bound bytes` and `trap` inside `isolate`; FW27's overflows the guest
-/// stack inside `isolate` under `bound steps 10⁹` beside a task that prints, on
-/// 2 workers, so its slice ends must be the recording's. A contained test
-/// takes `Foreign[Box]`, so a second run with the same cache runs it again
-/// (PROG-4). A test that also reaches a native module is refused as FL7 is.
-/// The package's test configuration grants `Foreign=…Box` and the command
-/// line does not: a contained interface needs no `--grant` and writes no
-/// `foreign:` line (FFI-14 Grants).
 #[test]
 #[ignore = "explicit native integration target"]
 fn contained_tests_record_and_replay() {
@@ -473,12 +450,6 @@ fn fl7_both(f: Foreign[laws.Box], g: Foreign[laws.Other]) -> Result[(), ()] {
 }
 "#;
 
-/// FW18: a contained function's address holds its module's pin (FFI-16), so
-/// one changed byte of `box.wasm` (a letter of its `name` section, which no
-/// export reads) and its pin change `caller`'s revision and leave `plain`'s,
-/// which reaches no foreign code. Each recipe builds and runs from the code
-/// store with the package deleted; `count` returns 1, the first entry of
-/// `box.c`'s counter. A recipe whose module object is gone is `Missing`.
 #[test]
 fn contained_recipes_pin_their_module() {
     use crate::code_store::{CodeStore, ObjectKind};

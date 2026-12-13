@@ -1,4 +1,3 @@
-/// A printed tape is a report artifact, not the last result for a test and seed.
 #[test]
 fn debug_keeps_failing_tapes_that_replay_the_failure() {
     use std::fs;
@@ -87,7 +86,7 @@ fn debug_keeps_failing_tapes_that_replay_the_failure() {
     };
     for row in [&rows[0], &rows[9]] {
         let (status, out, err) = driver.run_exact(&law, &replay(row));
-        assert_eq!(status, Some(0), "{out}\n{err}"); // Sealed at the recorded failure.
+        assert_eq!(status, Some(0), "{out}\n{err}");
     }
 
     let single = [
@@ -132,8 +131,6 @@ fn debug_keeps_failing_tapes_that_replay_the_failure() {
         (0, "debug report byte limit is exhausted"),
     ] {
         let row = one(cap);
-        // A recording build may report a numeric site; the failure itself
-        // must survive even when no recorder starts.
         for field in [
             "definition",
             "seed",
@@ -190,7 +187,6 @@ fn debug_keeps_failing_tapes_that_replay_the_failure() {
     assert!(paths.iter().all(|path| !path.exists()));
 }
 
-/// Refusing a recording is not a refusal to execute the test.
 #[test]
 fn debug_unwritable_report_and_timeout_preserve_the_row() {
     let law = PackageLaw::new();
@@ -200,7 +196,6 @@ fn debug_unwritable_report_and_timeout_preserve_the_row() {
     std::fs::create_dir(&cache).unwrap();
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(&cache, std::fs::Permissions::from_mode(0o700)).unwrap();
-    // The report directory cannot be opened or replaced as a directory.
     std::fs::write(cache.join("test-reports"), b"occupied").unwrap();
     let args = [
         "test",
@@ -319,10 +314,6 @@ fn debug_workspace_shares_report_and_budget_in_member_order() {
     );
 }
 
-/// D5 S3 law: a guest that prints misleading PROG-3 lines (`Fail(...) at ...`,
-/// `run stop: ...`, `error: ...`) to stderr cannot spoof `test --json` failure
-/// records or top-level envelope diagnostics because outcomes flow exclusively
-/// through the typed `HIRSEL_OUTCOME_FD` channel.
 #[test]
 fn misleading_stderr_never_spoofs_typed_outcome_record() {
     let law = PackageLaw::new();

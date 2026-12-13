@@ -1,9 +1,3 @@
-//! Git pack files (GIT-9, the limits of GIT-7). A pack is read as it arrives: the header's
-//! count, each object's size, a delta's result size and the delta depth are checked before
-//! the next byte is asked for, so a hostile response is refused at the bound it passes and
-//! never read to its end. Every object is then hashed, deltas base first, and its id is the
-//! hash, never a name the server gave.
-
 use super::Failure;
 use super::hash::{Format, Hasher, Oid, object_id};
 use crate::package_content::{ARCHIVE_LIMIT, ARCHIVE_LIMIT_MIB};
@@ -17,7 +11,6 @@ pub const OBJECT_LIMIT: u64 = ARCHIVE_LIMIT as u64;
 pub const TOTAL_LIMIT: u64 = 4 << 30;
 pub const DEPTH_LIMIT: u32 = 4095;
 
-/// The bytes of a pack as a response delivers them.
 pub trait Incoming {
     fn next(&mut self) -> Result<Option<Vec<u8>>, Failure>;
 }
@@ -50,9 +43,7 @@ enum Base {
 struct Entry {
     offset: usize,
     data: usize,
-    /// The inflated length of the entry's own data.
     size: u64,
-    /// The object's size: `size`, or a delta's result size.
     result: u64,
     base: Base,
     depth: u32,
@@ -62,7 +53,6 @@ pub struct Pack {
     format: Format,
     bytes: Vec<u8>,
     entries: Vec<Entry>,
-    /// Each entry's object type, known once its base is.
     kinds: Vec<Kind>,
     ids: HashMap<Oid, usize>,
     cache: Mutex<Cache>,
@@ -134,7 +124,6 @@ struct Input<'a> {
 }
 
 impl Input<'_> {
-    /// Pulls chunks until `upto` bytes are held; false when the response ended first.
     fn fill(&mut self, upto: usize) -> Result<bool, Failure> {
         while self.bytes.len() < upto {
             if self.ended {
@@ -157,7 +146,6 @@ impl Input<'_> {
     }
 }
 
-/// Reads a delta's two leading sizes, if `head` holds them both.
 fn delta_sizes(head: &[u8]) -> Option<(u64, u64, usize)> {
     let mut pos = 0;
     let mut varint = || {
@@ -420,12 +408,9 @@ pub(super) fn apply(
     Ok(())
 }
 
-/// Objects by id: a fetched pack, or a repository on this machine (GIT-1 local sources).
 pub trait Objects: Send + Sync {
     fn format(&self) -> Format;
-    /// The kind and size of object `id`, or `None` when it is absent.
     fn header(&self, id: &Oid) -> Option<(Kind, u64)>;
-    /// Object `id` of kind `kind`, refused as a bad pack when it is absent or another kind.
     fn read(&self, id: &Oid, kind: Kind) -> Result<Arc<Vec<u8>>, Failure>;
 }
 
@@ -471,7 +456,6 @@ impl Pack {
         out
     }
 
-    /// The bytes of entry `index`, base first through its delta chain.
     fn materialize(&self, index: usize) -> Result<Arc<Vec<u8>>, Failure> {
         let mut chain = Vec::new();
         let mut at = index;
@@ -504,8 +488,6 @@ impl Pack {
         Ok(object)
     }
 
-    /// Hashes every object, each delta after its base, and refuses a missing base, a chain
-    /// over the depth limit and a SHA-1 collision.
     fn identify(&mut self) -> Result<(), Failure> {
         let count = self.entries.len();
         self.kinds = vec![Kind::Blob; count];

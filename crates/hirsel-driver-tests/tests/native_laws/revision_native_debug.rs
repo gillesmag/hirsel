@@ -1,8 +1,3 @@
-// The debug map laws of revision_native.rs.
-
-/// Check `app` in `dir`, build it and make its debug bundle: the built
-/// revision, the module of `entry` that is assembled into its object with
-/// the module hash its object key takes, and the bundle.
 fn debug_side(
     app: &str,
     dir: &Path,
@@ -29,8 +24,6 @@ fn debug_side(
         .native_sources(&instance.anchored_items().unwrap())
         .unwrap();
     let (_, assembled) = instance.prepare_assembly(&sources.positions()).unwrap();
-    // What a development object key hashes of the module, and so what names
-    // the object's `__hirsel_debug_` symbol in the executable.
     let keyed = instance.hashed_ir(&mut Vec::new()).unwrap().1;
     let bundle = product
         .debug_bundle(&entry, options.instance_limit, &options.target)
@@ -124,7 +117,6 @@ fn debug_bundle_names_statements_and_bindings() {
         .unwrap();
     let body = bundle.module.functions[function].body.as_ref().unwrap();
     let map = bundle.map.functions[function].as_ref().unwrap();
-    // Every statement of `entry`, and none of `pad` or `main`.
     let statements: BTreeSet<String> = map
         .statements
         .iter()
@@ -158,8 +150,6 @@ fn debug_bundle_names_statements_and_bindings() {
             .enumerate()
             .filter_map(move |(i, inst)| operands(inst).filter(|o| o.1 == left).map(|o| (i, o)))
     };
-    // `a` is the one result computed from `x`; `b` is the result computed
-    // from `a` that the other use of `a` reads on its right.
     let (a_at, (a, ..)) = defines(x).next().unwrap();
     let (sum_at, (_, _, b)) = defines(a)
         .find(|&(_, (.., right))| defines(a).any(|(_, (result, ..))| result == right))
@@ -192,7 +182,6 @@ fn debug_bundle_names_statements_and_bindings() {
             .iter()
             .any(|&(start, end)| (start as usize..end as usize).contains(&at))
     };
-    // A name is bound after its `let`, to the end of the block.
     assert_eq!(
         [a_at, b_at, sum_at].map(|at| ["x", "a", "b"].map(|name| bound(name, at))),
         [
@@ -201,7 +190,6 @@ fn debug_bundle_names_statements_and_bindings() {
             [true, true, true]
         ]
     );
-    // The statement that starts at each of those instructions' rows.
     let statement_at = |at: usize| {
         map.statements
             .iter()
@@ -268,12 +256,6 @@ fn lexical_shadow_bundle_selects_declarations_after_rebuild() {
     }
 }
 
-// A capture build (docs/capture-build.md) rewrites every body after the
-// revision is taken, and its switch appends one tag to an object key. The bug
-// this catches: the capture pass or its option reaching a revision, or the
-// option entering the key encoding of a build that does not set it, which
-// would change every ordinary object key. Oracles: the ordinary build's
-// revision, and the ordinary build's key encoding.
 #[test]
 #[ignore = "explicit native integration target"]
 fn capture_reaches_no_revision_or_ordinary_key() {
@@ -293,9 +275,6 @@ fn capture_reaches_no_revision_or_ordinary_key() {
     let ordinary = revision_build(app, None, &at("ordinary"), config, Switch::None);
     let recording = revision_build(app, None, &at("recording"), config, Switch::Observed);
     assert_eq!(recording, ordinary, "a recording build's revision");
-    // A capture image links only against the capture runtime, so its build is
-    // followed as far as its objects: the revision its link would carry is
-    // the address of the reach those objects were emitted from.
     let at = at("capture");
     let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(revision_request(app, None, &at), &mut Meter::new(false))
@@ -310,7 +289,6 @@ fn capture_reaches_no_revision_or_ordinary_key() {
         configured_options.capture = true;
     });
     let objects = product.emit_reachable(&entry, &capture).unwrap();
-    // The rewrite ran: an object calls the capture runtime, which none defines.
     let entered = objects.iter().any(|o| {
         let bytes = o.read();
         object::File::parse(&bytes[..])
@@ -325,7 +303,6 @@ fn capture_reaches_no_revision_or_ordinary_key() {
         .address(&entry)
         .unwrap();
     assert_eq!(address, ordinary.0, "a capture build's revision");
-    // The switch's whole contribution to a key is its appended tag.
     let runtime = ContentHash::of_bytes(b"runtime");
     let mut tagged = environment(&plain, runtime).unwrap();
     tagged.extend(encode(&hirsel_core_ir::capture::KEY_TAG).unwrap());

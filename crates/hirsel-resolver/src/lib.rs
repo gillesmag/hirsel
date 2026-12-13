@@ -1,6 +1,3 @@
-//! NET-11 answers and the host resolver that produces them. A Linux or macOS
-//! launcher calls it for its Place over the private launcher channel. An iOS
-//! app has no launcher, so its runtime calls it in-process.
 use std::{
     ffi::CStr,
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
@@ -31,7 +28,6 @@ pub fn cred_binding(source: &str) -> Binding {
     hirsel_core_ids::ContentHash::of_parts("hirsel.resolver.cred", [source.as_bytes()]).0
 }
 
-/// At most `capacity` distinct addresses of `name`, in the host's order.
 pub fn getaddrinfo(name: &CStr, capacity: usize) -> Answer {
     struct AddrInfo(*mut libc::addrinfo);
     impl Drop for AddrInfo {

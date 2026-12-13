@@ -6,8 +6,6 @@ use hirsel_core_resolve::PackageManifest;
 use hirsel_driver_fixtures::run_clean;
 use std::path::Path;
 
-// The shared core-source harness checks and runs the callable cases without a
-// second fixture core or a separate runtime convention.
 fn captured_formal_regions(backend: Backend) {
     ordered_case(
         backend,
@@ -25,8 +23,6 @@ fn captured_formal_regions_llvm() {
     captured_formal_regions(Backend::Llvm);
 }
 
-// One generic instance demanded from a generic relay and from a plain caller
-// (m2b-table-tx-951's generic_relay): both engines agree with the evaluator.
 fn generic_relay(backend: Backend) {
     ordered_case(
         backend,
@@ -141,8 +137,6 @@ fn callable_item_conversions_llvm() {
     callable_item_conversions(Backend::Llvm);
 }
 
-// A capture first used in an arm the first call skips is read on every other path
-// (native-model-fault-1023): both engines agree with the evaluator.
 fn capture_first_use_branch(backend: Backend) {
     ordered_case(
         backend,
@@ -160,8 +154,6 @@ fn capture_first_use_branch_llvm() {
     capture_first_use_branch(Backend::Llvm);
 }
 
-// Captures first used under a guard, pattern, `?`, isolate, finalized resource, `for`,
-// generic layout, stored, recursive, child-task, handle, String, Arc and region shape.
 fn capture_families(backend: Backend) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let dir = tempfile::tempdir().unwrap();

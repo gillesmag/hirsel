@@ -1,4 +1,3 @@
-//! The lock file's canonical rows and codec.
 use crate::origin::Origin;
 use crate::package_content::{Id, Root};
 use crate::package_manifest::{SourceLocation, name::Version};
@@ -14,9 +13,6 @@ pub const TEST_NAME: &str = "hirsel.test.lock";
 pub const LEGACY_TOML_REFUSAL: &str =
     "hirsel.lock uses the retired TOML format. Delete hirsel.lock and run `hirsel lock`.";
 
-/// A request's package mode, with Cargo's meaning: `--locked` refuses a missing or stale lock and
-/// writes none, `--offline` makes no network connection and fetches nothing into the package
-/// store, and `--frozen` is exactly `--locked --offline`.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Mode {
     pub locked: bool,
@@ -33,8 +29,6 @@ impl Mode {
         offline: true,
     };
 
-    /// The mode a request's `--locked`, `--offline` and `--frozen` flags give, in any order and
-    /// any number.
     pub fn of_flags(locked: bool, offline: bool, frozen: bool) -> Self {
         Self {
             locked: locked || frozen,
@@ -42,7 +36,6 @@ impl Mode {
         }
     }
 
-    /// The flag a lock refusal names: `--frozen` when the request is both locked and offline.
     pub fn flag(self) -> Option<&'static str> {
         match (self.locked, self.offline) {
             (true, true) => Some(FROZEN_FLAG),
@@ -67,7 +60,6 @@ impl Mode {
     }
 }
 
-/// Closed origin of a published row in `hirsel.lock`.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum LockSource {
     Via(Id),
@@ -113,7 +105,6 @@ impl fmt::Display for LockSource {
     }
 }
 
-/// A published library's edge whose recorded root differs from the resolved root.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct TestedOverride {
     pub edge: Id,
@@ -126,7 +117,6 @@ impl fmt::Display for TestedOverride {
     }
 }
 
-/// Exhaustive lock row kind eliminating cross-kind optional fields.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RowKind {
     Toolchain,
@@ -296,8 +286,6 @@ pub fn encode_named(rows: &Rows, name: &'static str) -> String {
     out
 }
 
-/// Detect retired TOML-formatted `hirsel.lock` content so callers can point the user directly
-/// to `hirsel lock` to regenerate it in `.hcfg` format.
 pub fn is_legacy_toml(bytes: &[u8]) -> bool {
     let Ok(text) = std::str::from_utf8(bytes) else {
         return false;
@@ -361,7 +349,6 @@ fn parse_source(id: &Id, source: cfg::LockSource) -> Result<LockSource, String> 
     }
 }
 
-/// Decode and validate a `.hcfg` `pkg_v1.Lock` document into typed rows.
 pub fn parse_rows(bytes: &[u8]) -> Result<Rows, String> {
     if is_legacy_toml(bytes) {
         return Err(LEGACY_TOML_REFUSAL.to_owned());
@@ -421,7 +408,6 @@ pub fn parse_rows(bytes: &[u8]) -> Result<Rows, String> {
     Ok(rows)
 }
 
-/// Each package a lock file pins to a content root, as `(id, root, source)`.
 pub fn pinned_roots(bytes: &[u8]) -> Result<Vec<(Id, Root, String)>, String> {
     Ok(parse_rows(bytes)?
         .into_iter()
@@ -432,7 +418,6 @@ pub fn pinned_roots(bytes: &[u8]) -> Result<Vec<(Id, Root, String)>, String> {
         .collect())
 }
 
-/// The published content a lock pins, by root: every `RowKind::Published` row.
 pub fn published_roots(bytes: &[u8]) -> Result<BTreeMap<Root, Id>, String> {
     Ok(parse_rows(bytes)?
         .into_iter()

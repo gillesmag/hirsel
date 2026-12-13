@@ -1,11 +1,7 @@
-//! The SSH wire pieces a signer needs: RFC 4251 strings, the Ed25519 and FIDO Ed25519
-//! public key blobs (RFC 8709 §4, PROTOCOL.u2f), and SSHSIG (PROTOCOL.sshsig).
-
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256, Sha512};
 
-/// The only namespace an intent signature is made under (registry.md §1).
 pub(crate) const NAMESPACE: &str = "hirsel-intent";
 pub(crate) const ED25519: &str = "ssh-ed25519";
 pub(crate) const SK_ED25519: &str = "sk-ssh-ed25519@openssh.com";
@@ -15,7 +11,6 @@ pub(crate) fn put_string(out: &mut Vec<u8>, bytes: &[u8]) {
     out.extend(bytes);
 }
 
-/// Reads RFC 4251 fields from a byte string, front to back.
 pub(crate) struct Reader<'a>(pub(crate) &'a [u8]);
 
 impl<'a> Reader<'a> {
@@ -46,7 +41,6 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// `string "ssh-ed25519", string key`.
 pub(crate) fn ed25519_blob(key: &[u8]) -> Vec<u8> {
     let mut blob = Vec::new();
     put_string(&mut blob, ED25519.as_bytes());
@@ -54,8 +48,6 @@ pub(crate) fn ed25519_blob(key: &[u8]) -> Vec<u8> {
     blob
 }
 
-/// The subject a public key blob names: an Ed25519 or FIDO Ed25519 key, or `None` for any
-/// other key type or a malformed blob.
 pub(crate) fn blob_subject(blob: &[u8]) -> Option<Value> {
     let mut r = Reader(blob);
     let kind = r.string()?;
@@ -74,8 +66,6 @@ pub(crate) fn blob_subject(blob: &[u8]) -> Option<Value> {
     r.done().then_some(subject)
 }
 
-/// The bytes an SSH signature signs: `SSHSIG`, the namespace, an empty reserved field, the
-/// hash name and SHA-512 of `msg`, which is what `ssh-keygen -Y sign` writes by default.
 pub(crate) fn signed_data(namespace: &str, msg: &[u8]) -> Vec<u8> {
     let mut data = b"SSHSIG".to_vec();
     put_string(&mut data, namespace.as_bytes());
@@ -85,8 +75,6 @@ pub(crate) fn signed_data(namespace: &str, msg: &[u8]) -> Vec<u8> {
     data
 }
 
-/// The binary SSHSIG blob over `signed_data(namespace, ..)` with `signature`, an SSH
-/// signature blob made by the key `public`.
 pub(crate) fn sshsig(public: &[u8], namespace: &str, signature: &[u8]) -> Vec<u8> {
     let mut blob = b"SSHSIG".to_vec();
     blob.extend(1u32.to_be_bytes());
@@ -98,7 +86,6 @@ pub(crate) fn sshsig(public: &[u8], namespace: &str, signature: &[u8]) -> Vec<u8
     blob
 }
 
-/// `string "ssh-ed25519", string signature`.
 pub(crate) fn ed25519_signature(sig: &[u8]) -> Vec<u8> {
     let mut blob = Vec::new();
     put_string(&mut blob, ED25519.as_bytes());
@@ -106,9 +93,6 @@ pub(crate) fn ed25519_signature(sig: &[u8]) -> Vec<u8> {
     blob
 }
 
-/// A subject's fingerprint with its kind (registry.md §1): `SHA256:` and the unpadded
-/// base64 SHA-256 of the OpenSSH public key blob, of the ML-DSA-65 key bytes, or of an
-/// `oidc` subject's canonical wire bytes.
 pub(crate) fn fingerprint(subject: &Value) -> String {
     let key = |at: usize| {
         subject[at]
@@ -131,7 +115,6 @@ pub(crate) fn fingerprint(subject: &Value) -> String {
     format!("{kind} {}", sha256_fingerprint(&bytes))
 }
 
-/// `SHA256:` and the unpadded base64 SHA-256 of `bytes`, as `ssh-keygen -l` prints it.
 pub(crate) fn sha256_fingerprint(bytes: &[u8]) -> String {
     let encoded = BASE64.encode(Sha256::digest(bytes));
     format!("SHA256:{}", encoded.trim_end_matches('='))

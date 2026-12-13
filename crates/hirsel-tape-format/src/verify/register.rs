@@ -1,27 +1,17 @@
-//! Modular C7 register consistency verifier (`RegisterVerifier` / `PostedRegisterVerifier`).
 use std::collections::BTreeMap;
 
 use super::{CausalEdge, FramePos, RegisterWitness};
 use crate::{Arrival, Frame, PostedRead, StreamState, op};
 
-/// Modular C7 hook receiving decoded frames during the single-pass scan and
-/// producing register causal edges and register history violations.
 pub trait RegisterVerifier {
-    /// Observe one decoded frame at 1-based position `frame_pos` in `stream`.
     fn observe_frame(&mut self, stream: u32, frame_pos: u64, frame: &Frame);
 
-    /// Validate read/publish matching and monotonicity, returning extra causal
-    /// edges to merge into C6 and any non-HB register violations.
     fn collect_edges(
         &mut self,
         stream_names: &BTreeMap<u32, String>,
         stream_states: &BTreeMap<u32, StreamState>,
     ) -> (Vec<CausalEdge>, Vec<RegisterWitness>);
 
-    /// After C6 proves the merged causal graph acyclic, check register
-    /// linearizability against exact happens-before reachability:
-    /// `happens_before(publish_pos, read_pos)` is `true` iff `publish_pos`
-    /// reaches `read_pos` in the merged happens-before DAG.
     fn check_linearizability(
         &self,
         stream_names: &BTreeMap<u32, String>,
@@ -29,16 +19,11 @@ pub trait RegisterVerifier {
     ) -> Vec<RegisterWitness>;
 }
 
-/// Default C7 verifier for P2 `Posted[T]` registers.
 #[derive(Default)]
 pub struct PostedRegisterVerifier {
-    /// `(home_stream, home_reg_ord, version) -> (pub_stream, pub_frame, blob_digest)`
     publishes: BTreeMap<(u32, u64, u64), (u32, u64, [u8; 32])>,
-    /// All recorded `POST_PUBLISH` events per register `(home_stream, home_reg_ord)`.
     publishes_by_reg: BTreeMap<(u32, u64), Vec<(u32, u64, u64)>>,
-    /// All recorded `Arrival::PostedRead` events: `(reader_stream, frame_pos, read)`.
     reads: Vec<(u32, u64, PostedRead)>,
-    /// Violations recorded directly during frame observation (duplicate publish versions).
     early_duplicates: Vec<(u32, u64, u64, u32, u64, u32, u64)>,
 }
 
@@ -110,9 +95,7 @@ impl RegisterVerifier for PostedRegisterVerifier {
             });
         }
 
-        // Per-(reader_stream, reader_ordinal, home_stream, home_reg_ord) last observed version.
         let mut last_ver: BTreeMap<(u32, u64, u32, u64), u64> = BTreeMap::new();
-        // Initial version 1 digest consistency per register.
         let mut v1_digests: BTreeMap<(u32, u64), [u8; 32]> = BTreeMap::new();
 
         for (reader_stream, frame_pos, pr) in &self.reads {
@@ -125,7 +108,6 @@ impl RegisterVerifier for PostedRegisterVerifier {
                     repeat_count: pr.repeat_count,
                 });
             }
-            // (b) Per-(reader, reg) monotonicity.
             let mono_key = (
                 *reader_stream,
                 pr.reader_ordinal,
@@ -148,7 +130,6 @@ impl RegisterVerifier for PostedRegisterVerifier {
             }
             last_ver.insert(mono_key, pr.version);
 
-            // (a) Match against recorded POST_PUBLISH (or initial v1, or Opaque/Pruned publisher).
             if pr.version == 1 {
                 if let Some(d) = pr.blob_digest {
                     let reg = (pr.home_stream, pr.home_reg_ord);

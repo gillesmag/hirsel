@@ -1,4 +1,3 @@
-//! Operator Git credentials are opened only at an authorized HTTPS acquisition.
 use hirsel_config_schema::user_v1::GitCredential;
 use ureq::http::HeaderValue;
 
@@ -33,8 +32,6 @@ impl Authorization {
         &self.header
     }
 
-    /// A reference is the one free-text protocol value that can reach a lock or receipt.
-    /// Check the raw token and, for Basic, the encoded username/password pair.
     pub(super) fn echoed_in(&self, text: &str) -> bool {
         text.contains(&self.token)
             || self

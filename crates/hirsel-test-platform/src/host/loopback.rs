@@ -1,4 +1,3 @@
-//! Loopback fixture peers. Keep connection identity independent of wire assertions.
 use std::{
     io,
     net::{IpAddr, SocketAddr, TcpListener, TcpStream},
@@ -34,7 +33,6 @@ pub fn accept_local(listener: &TcpListener) -> io::Result<TcpStream> {
     accept_from_process(listener, std::process::id())
 }
 
-/// Whether a process in `pid`'s tree holds the client end of the connection.
 #[cfg(target_os = "linux")]
 pub fn owns_client(pid: u32, client: SocketAddr, server: SocketAddr) -> io::Result<bool> {
     use std::fs;
@@ -93,7 +91,6 @@ pub fn owns_client(pid: u32, client: SocketAddr, server: SocketAddr) -> io::Resu
     Ok(false)
 }
 
-/// Whether a process in `pid`'s tree holds the client end of the connection.
 #[cfg(target_os = "macos")]
 pub fn owns_client(pid: u32, client: SocketAddr, server: SocketAddr) -> io::Result<bool> {
     // sys/proc_info.h of the macOS 26 SDK: socket_fdinfo is 792 bytes, soi_kind

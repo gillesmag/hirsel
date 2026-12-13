@@ -4,7 +4,6 @@ use std::process::Command;
 
 hirsel_guard::install!();
 
-/// A refused write returns EIO and leaves the newly opened file empty.
 #[test]
 fn test_cli_fail_each_io_reproduces_mishandled_refusal() {
     let law = PackageLaw::new();

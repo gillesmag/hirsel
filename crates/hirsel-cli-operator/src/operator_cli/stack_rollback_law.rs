@@ -1,5 +1,3 @@
-//! Regression laws for B14: whole-stack `hirsel rollback --revision REV`.
-
 #[test]
 fn stack_rollback_cli_grammar_and_validation() {
     use super::{finite::Envelope, submit};
@@ -25,13 +23,11 @@ fn stack_rollback_cli_grammar_and_validation() {
             "{args:?}"
         );
     }
-    // `--revision` is not accepted on `deploy`.
     assert!(
         parse(["deploy", "--revision", &rev].map(str::to_owned)).is_err(),
         "deploy must reject --revision"
     );
 
-    // Invalid combinations rejected by `submit`:
     for bad in [
         vec!["rollback", "2", "--revision", &rev],
         vec!["rollback", "--revision", &rev, "--group", "api"],
@@ -83,7 +79,6 @@ fn stack_rollback_revision_end_to_end_without_manifest() {
     let temp = crate::operator_cli::test_root::operator_test_root();
     let root = temp.path().to_owned();
 
-    // Intentionally NO hirsel.hcfg anywhere in `root`: rollback --revision works without a manifest.
     let state = root.join("state");
     fs::create_dir_all(&state).unwrap();
     fs::set_permissions(&state, fs::Permissions::from_mode(0o700)).unwrap();
@@ -180,7 +175,6 @@ fn stack_rollback_revision_end_to_end_without_manifest() {
     let hub_recipe_s = hub_recipe.clone();
 
     let server = thread::spawn(move || {
-        // --- Case 1: 2-root rollback + 1 genesis retire + 1 unchanged job ---
         let (mut s, req) = accept_pinned(&listener);
         assert_eq!(req, Ask::StackRollback(target_rev_s.clone()));
         write_ans(
@@ -228,7 +222,6 @@ fn stack_rollback_revision_end_to_end_without_manifest() {
         );
         drop(s);
 
-        // Expect StackSave with previous = current_head and 2 release roots in reverse order.
         let (mut s, req) = accept_pinned(&listener);
         let Ask::StackSave(plan) = req else {
             panic!("expected StackSave, got {req:?}");
@@ -269,7 +262,6 @@ fn stack_rollback_revision_end_to_end_without_manifest() {
         write_ans(&mut s, Answer::StackStatus(new_rev_s, true, receipts));
         drop(s);
 
-        // Release root 1: cenote-integrations -> Installed
         let (mut s, req) = accept_pinned(&listener);
         let Ask::Begin(id1, sub1, BeginInput::Publication(rec1), ..) = req else {
             panic!("expected Begin(Publication) for cenote-integrations, got {req:?}");
@@ -300,7 +292,6 @@ fn stack_rollback_revision_end_to_end_without_manifest() {
         );
         drop(s);
 
-        // Release root 2: cenote-hub -> Installed
         let (mut s, req) = accept_pinned(&listener);
         let Ask::Begin(id2, sub2, BeginInput::Publication(rec2), ..) = req else {
             panic!("expected Begin(Publication) for cenote-hub, got {req:?}");
@@ -331,7 +322,6 @@ fn stack_rollback_revision_end_to_end_without_manifest() {
         );
         drop(s);
 
-        // Retire root: cenote-extra -> Retired
         let (mut s, req) = accept_pinned(&listener);
         let Ask::Retire(id3, sub3, Disposal::Keep) = req else {
             panic!("expected Retire(Keep) for cenote-extra, got {req:?}");
@@ -352,7 +342,6 @@ fn stack_rollback_revision_end_to_end_without_manifest() {
         );
         drop(s);
 
-        // --- Case 2: All roots already at target -> AlreadyAt with 0 StackSave/Begin ---
         let (mut s, req) = accept_pinned(&listener);
         assert_eq!(req, Ask::StackRollback(target_rev_s.clone()));
         write_ans(
@@ -413,7 +402,6 @@ fn stack_rollback_revision_end_to_end_without_manifest() {
     assert_eq!(roots[3]["action"], "rollback");
     assert!(plan_out.is_file(), "--plan-out file was not written");
 
-    // Case 2: All unchanged -> AlreadyAt exit 0.
     let Action::Invoke(Invocation::Deploy(req2)) = parse(
         [
             "rollback",

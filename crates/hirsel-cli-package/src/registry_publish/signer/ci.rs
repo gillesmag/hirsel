@@ -1,12 +1,8 @@
-//! CI workload signers: a GitHub Actions job, which mints a token per intent, and a GitLab
-//! job's fixed-audience token (registry.md §1, Claim profiles).
-
 use super::super::{Failure, METADATA_LIMIT};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::{Value, json};
 use std::io::Read;
 
-/// What an ID token says about the job that holds it: the parts an `oidc` subject matches.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Workload {
     pub(crate) issuer: String,
@@ -16,8 +12,6 @@ pub(crate) struct Workload {
 }
 
 impl Workload {
-    /// Whether `subject` names this job: equal issuer, repository and workflow, and an
-    /// environment that is null or equal to the token's.
     pub(crate) fn matches(&self, subject: &Value) -> bool {
         subject[0] == "oidc"
             && subject[1] == self.issuer.as_str()
@@ -30,7 +24,6 @@ impl Workload {
                     .is_some_and(|env| subject[4] == env))
     }
 
-    /// The subject naming exactly this job and its environment.
     pub(crate) fn subject(&self) -> Value {
         json!([
             "oidc",
@@ -97,8 +90,6 @@ fn environment(claims: &serde_json::Map<String, Value>) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// The `github` profile: `repository_id`, and `workflow_ref` less `<repository>/` and its last
-/// `@` suffix.
 pub(crate) fn github(claims: &serde_json::Map<String, Value>) -> Result<Workload, Failure> {
     let repository = claim(claims, "repository")?;
     let workflow = claim(claims, "workflow_ref")?
@@ -115,9 +106,7 @@ pub(crate) fn github(claims: &serde_json::Map<String, Value>) -> Result<Workload
     })
 }
 
-/// The `gitlab` profile: `project_id`, and `ci_config_ref_uri` less
-/// `<issuer host>/<project_path>//` and its last `@` suffix. A merge-request pipeline's
-/// `project_id` names the source project, so its token signs nothing.
+/// A merge-request pipeline's `project_id` names the source project, so its token signs nothing.
 pub(crate) fn gitlab(claims: &serde_json::Map<String, Value>) -> Result<Workload, Failure> {
     if claims.get("pipeline_source").and_then(Value::as_str) == Some("merge_request_event") {
         return Err(
@@ -142,7 +131,6 @@ pub(crate) fn gitlab(claims: &serde_json::Map<String, Value>) -> Result<Workload
     })
 }
 
-/// A GitHub Actions job's token request endpoint.
 pub(crate) struct GitHub {
     url: String,
     bearer: String,
@@ -155,7 +143,6 @@ impl GitHub {
         Some(Self { url, bearer })
     }
 
-    /// A token whose single audience is `audience`.
     pub(crate) fn token(&self, agent: &ureq::Agent, audience: &str) -> Result<String, Failure> {
         let failed = || "the GitHub Actions token request failed";
         let separator = if self.url.contains('?') { '&' } else { '?' };
@@ -189,7 +176,6 @@ impl GitHub {
     }
 }
 
-/// RFC 3986 percent-encoding of everything but unreserved characters.
 fn percent(text: &str) -> String {
     text.bytes()
         .map(|b| match b {

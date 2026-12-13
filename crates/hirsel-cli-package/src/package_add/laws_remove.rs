@@ -1,8 +1,3 @@
-// A7 (`hirsel remove`): the manifest row and every lock row only it reached leave together;
-// a row another dependency still reaches stays; an unknown alias touches nothing. The fixture
-// graph is `wrap` -> `json` at PACKAGE_X (both archives), so each expected lock is written
-// from the lock format by hand.
-
 const A7_APP_ONLY: &str = "// hirsel.lock: written by hirsel; do not edit.
 pkg_v1.Lock(
     packages: [

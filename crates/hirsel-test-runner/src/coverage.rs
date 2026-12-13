@@ -1,8 +1,3 @@
-//! The published coverage formats (`docs/coverage.md`, "Files"): the profile
-//! document, which `--coverage-out`, `--json` and `hirsel coverage` share, and
-//! the site map (`.covmap`) a coverage test build writes beside each
-//! executable. Both hold placed rows, so nothing here reads source: the
-//! offline tool merges, reports and diffs with no compiler state.
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -11,13 +6,9 @@ pub mod report;
 
 pub use report::{Report, Targets};
 
-/// The profile format this hirsel writes and reads ("The profile").
 pub(crate) const PROFILE_VERSION: u64 = 3;
-/// The site map format this hirsel writes and reads ("The site map").
 pub(crate) const MAP_VERSION: u64 = 2;
 
-/// An input `hirsel coverage` or a merge refuses: unreadable, of another
-/// format version, or in conflict with another input. It names the conflict.
 #[derive(Debug, Eq, PartialEq)]
 pub struct Refusal(pub String);
 
@@ -35,7 +26,6 @@ fn refuse<T>(message: impl Into<String>) -> Result<T> {
     Err(Refusal(message.into()))
 }
 
-/// The build a run ran on.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct Build {
     pub engine: String,
@@ -71,8 +61,6 @@ impl Build {
     }
 }
 
-/// Where a row sits in source: `file` relative to its package root, 1-based
-/// lines and columns. Each part is absent when the row has none.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Place {
     pub file: Option<String>,
@@ -123,17 +111,10 @@ impl Place {
     }
 }
 
-/// The shape of an arm ("Shapes"): what its source does, so the report can
-/// tell fault paths from logic no input has driven yet. An ordinary arm has
-/// none.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Shape {
-    /// The error arm of a `?` or `?=>`.
     Error,
-    /// An arm whose first source code is inside a `fail(...)` call or a
-    /// `return Error(...)`: it leaves the function with a failure at once.
     Fail,
-    /// An arm of a `match` guard's test.
     Guard,
 }
 
@@ -153,9 +134,6 @@ impl Shape {
     }
 }
 
-/// One site ("Sites"): its arm (none for an entry), the definition that
-/// names it, the function whose body holds it, its place, its shape, and the
-/// observed runs that reached it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Site {
     pub arm: Option<String>,
@@ -176,7 +154,6 @@ impl Site {
         self.passed_runs + self.failed_runs
     }
 
-    /// The row without its counts: what a site map holds for it.
     fn row(&self, key: &str) -> Value {
         let mut row = json!({"site": key, "kind": if self.entry() { "entry" } else { "arm" }});
         if let Some(arm) = &self.arm {
@@ -219,10 +196,6 @@ impl Site {
         Ok((key, site))
     }
 
-    /// The same site at the same place, whatever its counts and whichever
-    /// body holds it: one decision inlined into two functions is one site.
-    /// Links of one source may keep different target blocks, so the arm
-    /// position and its derived Fail shape can vary ("Merge").
     fn same_place(&self, other: &Self) -> bool {
         let decision = |site: &Self| {
             let place = Place {
@@ -238,8 +211,6 @@ impl Site {
             && decision(self) == decision(other)
     }
 
-    /// Keep the earliest known arm position and its shape. At the same
-    /// position, keep a Fail classification if either input observed one.
     fn take_earlier_arm(&mut self, other: &Self) {
         let arm = |site: &Self| {
             site.place
@@ -255,8 +226,6 @@ impl Site {
     }
 }
 
-/// A function that holds sites: the short hash of its source without doc
-/// comments, and its place.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Function {
     pub src: Option<String>,
@@ -281,8 +250,6 @@ impl Function {
     }
 }
 
-/// One test on one build: the seeds of its runs, observed or not (`None`
-/// for a run without `--sim`), its observed runs, and the sites they reached.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct TestRow {
     pub seeds: BTreeSet<Option<u64>>,
@@ -291,27 +258,20 @@ pub(crate) struct TestRow {
     pub reached: BTreeSet<String>,
 }
 
-/// One observed run, kept under `--coverage-runs`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct RunRow {
     pub passed: bool,
     pub reached: BTreeSet<String>,
 }
 
-/// A run: its test, seed and build.
 pub(crate) type RunKey = (String, Option<u64>, Build);
 
-/// What one run reached, for its test row.
 #[derive(Clone, Copy, Debug)]
 pub struct RunCounts {
     pub functions: usize,
     pub arms: usize,
 }
 
-/// A profile ("The profile"): site counts over observed runs, each test's
-/// seeds and reached sites on each build, and, under `--coverage-runs`, each
-/// observed run. Every field is in the document, so [`Profile::from_json`]
-/// gives back the profile [`Profile::json`] wrote.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Profile {
     pub scope: BTreeSet<String>,
@@ -326,15 +286,10 @@ pub struct Profile {
 }
 
 impl Profile {
-    /// Test definitions with runs in this profile, one per observed build.
     pub fn test_definitions(&self) -> impl Iterator<Item = &str> {
         self.tests.keys().map(|(definition, _)| definition.as_str())
     }
 
-    /// The profile of one selected run. `observed` is each site the run's
-    /// map holds, with whether the run set its flag, or none for an
-    /// unobserved run. A key held twice (two ids that share a site) is
-    /// reached when either flag is set.
     pub fn of_run(
         build: &Build,
         test: &str,
@@ -391,17 +346,10 @@ impl Profile {
         (profile, Some(counts))
     }
 
-    /// The builds of the profile's runs, in order.
     pub fn builds(&self) -> BTreeSet<&Build> {
         self.tests.keys().map(|(_, build)| build).collect()
     }
 
-    /// Add `other` ("Merge"): sites match by key, counts add, reached sets
-    /// and seeds join. Refused, naming the conflict, when a run is in both
-    /// (a count cannot be taken back), when one function has two sources,
-    /// or when one site is placed differently: the inputs come from builds
-    /// of different sources. Of the arm positions for one source, keep the
-    /// earliest with its shape. Run rows are kept only when both sides kept them.
     pub fn merge(&mut self, other: Self) -> Result<()> {
         for (definition, function) in &other.functions {
             if let Some(held) = self.functions.get(definition)
@@ -477,7 +425,6 @@ impl Profile {
         Ok(())
     }
 
-    /// Each test's reached sites over every build.
     pub(crate) fn reached_by_test(&self) -> BTreeMap<&str, BTreeSet<&str>> {
         let mut tests = BTreeMap::<&str, BTreeSet<&str>>::new();
         for ((test, _), row) in &self.tests {
@@ -489,7 +436,6 @@ impl Profile {
         tests
     }
 
-    /// The number of sites each test reached and no other test did.
     pub(crate) fn only(&self) -> BTreeMap<&str, usize> {
         let tests = self.reached_by_test();
         let mut holders = BTreeMap::<&str, usize>::new();
@@ -502,7 +448,6 @@ impl Profile {
             .collect()
     }
 
-    /// Every selected run's (test, seed) pair.
     fn pairs(&self) -> BTreeSet<(&str, Option<u64>)> {
         self.tests
             .iter()
@@ -510,9 +455,6 @@ impl Profile {
             .collect()
     }
 
-    /// The first 8 bytes, in hex, of SHA-256 over the sorted (definition,
-    /// seed) pair of every selected run, each part framed by its length; a
-    /// seed is its eight little-endian bytes, and no seed is empty.
     pub(crate) fn digest(&self) -> String {
         use sha2::Digest as _;
         let mut hash = sha2::Sha256::new();
@@ -531,8 +473,6 @@ impl Profile {
         json!({"tests": tests.len(), "runs": self.pairs().len(), "digest": self.digest()})
     }
 
-    /// The profile's own fields of the document. A report adds the fields it
-    /// derives from them ([`report`]); [`Profile::from_json`] reads only these.
     pub fn json(&self) -> Value {
         let builds: Vec<&Build> = self.builds().into_iter().collect();
         let index = |build: &Build| builds.iter().position(|b| *b == build).unwrap();
@@ -578,10 +518,6 @@ impl Profile {
         document
     }
 
-    /// The profile a document holds: the inverse of [`Profile::json`], for
-    /// `--coverage-out` files, the `--json` report's `coverage` object and
-    /// `hirsel coverage` input alike. Fields a report derives are ignored.
-    /// A document of another format version is refused.
     pub fn from_json(document: &Value) -> Result<Self> {
         match document.get("hirsel_coverage").and_then(Value::as_u64) {
             Some(PROFILE_VERSION) => {}
@@ -666,8 +602,6 @@ impl Profile {
     }
 }
 
-/// A coverage executable's site map ("The site map"): each record id with
-/// its sites in `coverage::sites` order, placed.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SiteMap {
     pub test: String,
@@ -737,9 +671,6 @@ impl SiteMap {
         })
     }
 
-    /// A run of this map's executable: the profile its raw file gives, with
-    /// `flags` the OR-ed flags of each id the file holds. A raw id the map
-    /// does not hold, or one with another count of flags, is refused.
     pub fn run(
         &self,
         mut flags: BTreeMap<String, Vec<u8>>,
@@ -813,7 +744,6 @@ fn rows<'a>(row: &'a Value, name: &str) -> Result<&'a Vec<Value>> {
         .ok_or_else(|| Refusal(format!("`{name}` is not a list")))
 }
 
-/// An optional field: absent and null read as none.
 fn optional<T>(row: &Value, name: &str, read: impl Fn(&Value) -> Option<T>) -> Result<Option<T>> {
     match row.get(name) {
         None | Some(Value::Null) => Ok(None),
@@ -823,8 +753,6 @@ fn optional<T>(row: &Value, name: &str, read: impl Fn(&Value) -> Option<T>) -> R
     }
 }
 
-/// Seeds as sorted, merged, inclusive ranges, after `null` for a run
-/// without one.
 fn seeds(seeds: &BTreeSet<Option<u64>>) -> Value {
     let mut out: Vec<Value> = Vec::new();
     let mut range: Option<[u64; 2]> = None;
@@ -868,7 +796,6 @@ fn read_seeds(value: &Value) -> Result<BTreeSet<Option<u64>>> {
     Ok(seeds)
 }
 
-/// Bit `i` set when `keys[i]` is reached, least significant bit first.
 pub(crate) fn bitset(keys: &[&String], reached: &BTreeSet<String>) -> Vec<u8> {
     let mut bytes = vec![0u8; keys.len().div_ceil(8)];
     for (i, key) in keys.iter().enumerate() {
@@ -879,8 +806,6 @@ pub(crate) fn bitset(keys: &[&String], reached: &BTreeSet<String>) -> Vec<u8> {
     bytes
 }
 
-/// The keys a base64 bitset over `keys` reaches. Refused unless it has
-/// exactly `ceil(keys / 8)` bytes with unused high bits zero.
 fn unbitset(keys: &[&String], text: &str) -> Result<BTreeSet<String>> {
     let bytes = unbase64(text).ok_or_else(|| Refusal(format!("`{text}` is not base64")))?;
     let past = keys.len();
@@ -900,7 +825,6 @@ fn unbitset(keys: &[&String], text: &str) -> Result<BTreeSet<String>> {
         .collect())
 }
 
-/// Standard base64 with padding, using the standard alphabet.
 fn unbase64(text: &str) -> Option<Vec<u8>> {
     let digit = |c: u8| match c {
         b'A'..=b'Z' => Some(c - b'A'),

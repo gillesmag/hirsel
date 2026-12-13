@@ -1,4 +1,3 @@
-//! Check the source and output in the spec without maintaining a second fixture corpus.
 use crate::{Checked, library_id, load_libraries, package, repo};
 use hirsel_core_driver::diagnostics::{DiagnosticPaths, headline};
 use hirsel_core_driver::{SourceSite, line_column};
@@ -24,17 +23,11 @@ struct Fence {
     source: String,
     signatures: bool,
     signature_module: Option<String>,
-    /// A `hirsel unbuilt` fence claims what the built checker does not do yet.
     unbuilt: bool,
-    /// A `hirsel in PACKAGE/MODULE` fence is one more file of that library module.
     context: Option<(&'static str, ModuleSource)>,
-    /// The packages besides `core` the fence names, each loaded with its dependencies.
     libraries: BTreeSet<&'static str>,
     entry: bool,
-    /// The `// refused: RULE` markers: the fence must be refused with exactly these rules.
     rules: BTreeSet<String>,
-    /// A following `text check` fence: its Markdown line and the refusal headlines it
-    /// quotes, which must equal the live ones.
     quoted: Option<(usize, String)>,
     run: Option<Run>,
 }
@@ -46,14 +39,8 @@ struct Run {
 
 enum ExpectedOutcome {
     Success,
-    Failure {
-        cause: String,
-        site: (u32, u32),
-    },
-    /// PROG-3: `main` returned `Error(e)`; `stderr` is the run's line for `e`.
-    Error {
-        stderr: String,
-    },
+    Failure { cause: String, site: (u32, u32) },
+    Error { stderr: String },
 }
 
 impl Fence {
@@ -64,7 +51,6 @@ impl Fence {
 
 type Lines<'a> = std::iter::Enumerate<std::str::SplitInclusive<'a, char>>;
 
-/// A fence's body, less the opening fence's indentation (as in CommonMark).
 fn body(lines: &mut Lines<'_>, indent: &str, location: &str) -> String {
     let mut source = String::new();
     for (_, line) in lines {
@@ -123,8 +109,6 @@ fn expected_run(lines: &mut Lines<'_>, location: &str) -> Run {
     Run { stdout, outcome }
 }
 
-/// Whether `source` names a member of the library `name` (`name.` not preceded by a
-/// word character).
 fn names_library(source: &str, name: &str) -> bool {
     let needle = format!("{name}.");
     source.match_indices(&needle).any(|(at, _)| {
@@ -135,7 +119,6 @@ fn names_library(source: &str, name: &str) -> bool {
     })
 }
 
-/// Why an `hcfg` fence fails: its text is not HCFG, or its root's shipped schema refuses it.
 enum HcfgError {
     Syntax(String),
     Schema(String),
@@ -145,7 +128,6 @@ fn check_hcfg(source: &str) -> Result<(), HcfgError> {
     let parsed = match parse_data(source.as_bytes()) {
         Ok(parsed) => parsed,
         Err(error @ DataParseError::Syntax(_)) => {
-            // Some fences show only fields to insert into an enclosing record.
             let wrapped = format!("spec_fence.Fragment(\n{source}\n)");
             if let Ok(fragment) = parse_data(wrapped.as_bytes()) {
                 let item = fragment.item();
@@ -194,14 +176,10 @@ fn data_error(error: DataParseError) -> String {
     }
 }
 
-/// The libraries a fence may name; each brings its dependencies.
 const LIBRARIES: [&str; 4] = ["std", "store", "runner", "rtp_jitter"];
 
-/// The registry of gated documents; `tools/doc_gate.py` checks that it is complete.
 const REGISTRY: &str = "docs/gated-documents.txt";
 
-/// Registry entries that the harness checks. Exempt and size-only entries are
-/// handled by the checkout's doc gate.
 fn registry() -> Vec<(PathBuf, Vec<String>)> {
     let registry = fs::read_to_string(repo().join(REGISTRY)).unwrap();
     registry
@@ -230,9 +208,6 @@ fn registry() -> Vec<(PathBuf, Vec<String>)> {
         .collect()
 }
 
-/// The Markdown files besides `docs/spec/*.md` whose fences this harness checks: the
-/// registry's `fences` entries, and its `fences-std` ones, whose fences start from
-/// `hirsel new` (which declares std).
 fn documents() -> Vec<(bool, PathBuf)> {
     let mut documents = Vec::new();
     for (path, gates) in registry() {
@@ -245,14 +220,12 @@ fn documents() -> Vec<(bool, PathBuf)> {
     documents
 }
 
-/// The file a quoted refusal names: the `main.hirsel` that `hirsel new` writes.
 const QUOTED_FILE: &str = "./main.hirsel";
 
 fn read_fences(path: &Path, std_by_default: bool, failures: &mut Vec<String>) -> Vec<Fence> {
     let markdown = fs::read_to_string(path).unwrap();
     let mut lines = markdown.split_inclusive('\n').enumerate();
     let mut fences: Vec<Fence> = Vec::new();
-    // The last fence, while only blank lines follow it.
     let mut after_fence = None;
     while let Some((at, line)) = lines.next() {
         let Some(info) = line.trim().strip_prefix("```") else {
@@ -311,7 +284,6 @@ fn read_fences(path: &Path, std_by_default: bool, failures: &mut Vec<String>) ->
                     (Err(HcfgError::Schema(error)), false) => {
                         failures.push(format!("{location}: {error}"))
                     }
-                    // The shipped schema takes the document: the feature is built.
                     (Ok(()), true) => failures.push(format!(
                         "{location}: the `hcfg unbuilt` fence validates; remove the mark"
                     )),
@@ -331,7 +303,6 @@ fn read_fences(path: &Path, std_by_default: bool, failures: &mut Vec<String>) ->
         let run = (info == "hirsel run").then(|| expected_run(&mut lines, &location));
         let mut symbols = Symbols::default();
         let parsed = parse(&source, mode, &mut symbols);
-        // An unbuilt fence may use syntax the parser does not take yet.
         if !unbuilt {
             if parsed.syntax.text() != source {
                 failures.push(format!("{location}: parser lost source bytes"));
@@ -427,7 +398,6 @@ fn diagnostic_location(fence: Option<&Fence>, site: &SourceSite) -> String {
     }
 }
 
-/// Checks `fences` as one corpus. Each failure names the fence it belongs to, if any.
 fn check_fences<'a>(fences: &[&'a Fence]) -> Vec<(Option<&'a Fence>, String)> {
     let mut failures = Vec::new();
     let files = tempfile::tempdir().unwrap();
@@ -635,7 +605,6 @@ fn evaluate(
     };
     let tag = layout.tag.ok_or("main's Result has no variant tag")?;
     let mut destination = vec![0; layout.size as usize];
-    // Each declared capability receives its model provider's first handle.
     let grants = vec![0; signature.params.len()];
     let sources = product
         .native_sources(&hirsel_core_ir::source::anchored_items(&module))
@@ -718,7 +687,6 @@ fn evaluate(
     }
 }
 
-/// Checks fragments together and each entry alone, as one request selects one entry.
 fn check_all<'a>(fences: &[&'a Fence]) -> Vec<(Option<&'a Fence>, String)> {
     let (entries, fragments): (Vec<_>, Vec<_>) = fences
         .iter()
@@ -738,7 +706,6 @@ fn every_live_spec_fence_checks_its_claim() {
         .unwrap()
         .map(|entry| entry.unwrap().path())
         .filter(|path| path.extension().is_some_and(|e| e == "md"))
-        // Unicode documents std extensions under the core names `char` and `string`.
         .map(|path| {
             (
                 path.file_name().is_some_and(|name| name == "unicode.md"),
@@ -771,8 +738,6 @@ fn every_live_spec_fence_checks_its_claim() {
     );
     failures.extend(check_all(&live).into_iter().map(|(_, failure)| failure));
     failures.extend(signatures::check(&api));
-    // A `hirsel unbuilt` fence that already checks as its comments say (refused for
-    // each rule it cites, or accepted) shows a built feature: its mark is stale.
     let unbuilt_failures = check_all(&unbuilt);
     if unbuilt_failures.iter().all(|(fence, _)| fence.is_some()) {
         for fence in &unbuilt {
@@ -805,8 +770,6 @@ fn every_live_spec_fence_checks_its_claim() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// The `hirsel ...` commands a document teaches: inline code spans outside fences, and
-/// lines of shell or untagged fences, each cut at comments and shell separators.
 fn taught_commands(markdown: &str) -> Vec<(usize, String)> {
     let mut commands = Vec::new();
     let mut fence = None;
@@ -838,7 +801,6 @@ fn taught_commands(markdown: &str) -> Vec<(usize, String)> {
     commands
 }
 
-/// Shell-style words: whitespace splits them, and single or double quotes group them.
 fn shell_words(command: &str) -> Vec<String> {
     let mut words = Vec::new();
     let mut word = None::<String>;
@@ -859,9 +821,6 @@ fn shell_words(command: &str) -> Vec<String> {
     words
 }
 
-/// Why a taught `hirsel` command does not name a live command and its flags, if it does
-/// not. The command table and its flags come from `hirsel-cli-args`, which the CLI parses
-/// with; placeholders such as `DIR` or `<RULE>` stand where positionals go.
 fn command_error(command: &str) -> Option<String> {
     let words = shell_words(command);
     let mut args = &words[1..];
@@ -911,8 +870,6 @@ fn command_error(command: &str) -> Option<String> {
     None
 }
 
-/// The `commands` gate: a document that teaches a retired command or flag sends agents to
-/// a CLI that refuses it. (`docs/building.md` once taught `hirsel primer`.)
 #[test]
 fn every_taught_command_names_a_live_command() {
     let mut failures = Vec::new();

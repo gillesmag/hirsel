@@ -1,6 +1,3 @@
-//! Offline authentication of registry log objects. Transport and persistence live with the caller.
-
-// Slices H/I supply the production callers.
 #![allow(dead_code)]
 
 pub mod notes;
@@ -105,7 +102,6 @@ impl Release {
         &self.version
     }
 
-    /// The least Hirsel the release declares, as its signed row states it.
     pub fn min_hirsel(&self) -> Core {
         self.min_hirsel
     }
@@ -144,7 +140,6 @@ impl Release {
 }
 
 impl Checkpoint {
-    /// Reads a release bundle and its proof from paths relative to the trusted log.
     pub fn release(
         &self,
         index: u64,
@@ -201,8 +196,6 @@ impl Checkpoint {
         )?)
     }
 
-    /// Finds the current generation carried by the newest scope authority row.
-    /// The scope's current binding: the latest scope-bind or scope-rebind row in the log.
     pub(crate) fn scope_binding(
         &self,
         scope: &str,
@@ -349,7 +342,6 @@ impl Checkpoint {
                 let leaf = self.parse_release(index as u64, &row)?;
                 let label = (leaf.id().clone(), leaf.version().clone());
                 if labels.insert(label, leaf).is_some() {
-                    // Let targeted discovery diagnose conflicting release locators.
                     return Err(Error::ReleaseClaim);
                 }
             }
@@ -357,7 +349,6 @@ impl Checkpoint {
         Ok(labels.into_values().collect())
     }
 
-    /// Recover a locator from authenticated history when a derived hint is absent.
     pub fn release_by_root(
         &self,
         root: Root,
@@ -483,14 +474,12 @@ fn entry_json(bytes: &[u8]) -> Result<Value, Error> {
     Ok(entry)
 }
 
-/// A scope's committed generation and its grant set, as the log row states them.
 #[derive(Clone, Debug)]
 pub struct ScopeBinding {
     pub generation: u64,
     pub grants: Vec<Grant>,
 }
 
-/// The authority changes and releases included in one verified checkpoint for a scope.
 #[derive(Default)]
 pub struct ScopeHistory {
     pub changes: Vec<ScopeChange>,
@@ -512,7 +501,6 @@ struct DecodedBinding<'a> {
     grants_wire: &'a Value,
 }
 
-/// One grant of a committed grant set (registry.md §1): a subject and its role.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Grant {
     pub subject: Value,
@@ -522,15 +510,12 @@ pub struct Grant {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Role {
     Owner,
-    /// `packages` is `None` for every package of the scope; `advise` is whether `actions`
-    /// holds `advise` beside `publish`.
     Publisher {
         packages: Option<Vec<String>>,
         advise: bool,
     },
 }
 
-/// An intent action a grant may authorize, with the package `NAME` it touches.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action<'a> {
     Enroll,
@@ -542,9 +527,6 @@ pub enum Action<'a> {
 }
 
 impl Grant {
-    /// registry.md §1's role table: an owner may do every action but takedown; a publisher
-    /// publishes only inside its `packages`, advises only with `advise`, and never rebinds,
-    /// retires or reinstates.
     pub fn permits(&self, action: Action<'_>) -> bool {
         match (&self.role, action) {
             (Role::Owner, _) | (Role::Publisher { .. }, Action::Enroll) => true,
@@ -562,8 +544,6 @@ impl Grant {
     }
 }
 
-/// A grant set as registry.md §1 commits it: nonempty, sorted by each subject's canonical
-/// bytes with no subject twice, at least one owner, and no `oidc` owner.
 pub fn grant_set(value: &Value) -> Option<Vec<Grant>> {
     let grants = value
         .as_array()?
@@ -664,8 +644,6 @@ fn scope_binding_row<'a>(row: &'a Value, scope: &str) -> Result<Option<DecodedBi
     }))
 }
 
-/// A subject's wire value (registry.md §1): `["ml-dsa-65",key]`, `["ed25519",key]`,
-/// `["sk-ed25519",key,application]` or `["oidc",issuer,repo_id,workflow,environment]`.
 pub fn valid_subject(subject: &Value) -> bool {
     let Some(fields) = subject.as_array().map(Vec::as_slice) else {
         return false;
@@ -703,7 +681,6 @@ fn valid_auth(auth: &Value) -> bool {
     if !valid_subject(subject) || json_digest(intent).is_none() {
         return false;
     }
-    // A key proof of exactly 64 bytes is a raw Ed25519 signature; any other is an SSHSIG blob.
     let proof = || signature.as_str().and_then(decode_base64);
     let sshsig = |bytes: &[u8]| bytes.len() != 64 && bytes.starts_with(b"SSHSIG");
     match subject[0].as_str() {

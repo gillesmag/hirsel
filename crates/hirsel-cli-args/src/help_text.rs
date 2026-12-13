@@ -9,8 +9,6 @@ pub(super) fn find(name: &str) -> Option<&'static CommandSpec> {
     COMMANDS.iter().find(|command| command.name == name)
 }
 
-/// Default `ContractMode` declared for `command` (before mode-changing flags such as
-/// `--plan`, `--dry-run`, `--wait`, or `--check`).
 pub fn default_contract(command: &str) -> hirsel_envelope::ContractMode {
     use super::types::ReadContract;
     use hirsel_envelope::ContractMode;

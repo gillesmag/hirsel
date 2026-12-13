@@ -18,7 +18,6 @@ mod provider_m3 {
                 return child.wait_with_output().unwrap();
             }
             if Instant::now() >= deadline {
-                // Only the child started above is terminated, never a discovered PID.
                 child.kill().unwrap();
                 let output = child.wait_with_output().unwrap();
                 panic!("provider case exceeded test deadline: {output:?}");
@@ -71,9 +70,6 @@ mod provider_m3 {
             "delivery-write",
             "blocked-receive",
             "blocked-send",
-            // REPLAY-SPEC section 3 (a): a sleep does not block the scheduler,
-            // directly or through a five-callback wrapper; (d): every tag is
-            // delivered exactly once through the wrapper.
             "s0-sleep-direct",
             "s0-sleep-wrapper",
             "s0-deliver",
@@ -96,8 +92,6 @@ mod provider_m3 {
                 String::from_utf8_lossy(&output.stderr)
             );
         }
-        // F3: each of the five callbacks is required; a NULL one stops the run
-        // at install, before main, with the named FAIL-15 stop.
         for callback in 0..5 {
             let case = format!("s0-null-{callback}");
             let output = fault_fixture::run(

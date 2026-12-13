@@ -105,7 +105,6 @@ fn refusal_envelope_validates_and_catches_schema_violations() {
     let decoded: Envelope<Value> = serde_json::from_value(value.clone()).unwrap();
     assert_eq!(decoded, env);
 
-    // Negative oracle tests: schema validator MUST reject each mutation.
     let mut v1 = value.clone();
     v1["v"] = json!(1);
     assert!(schema::validate_envelope(&v1).is_err(), "v1 must fail");
@@ -213,7 +212,6 @@ fn payload_table_is_the_declared_fields_and_kinds() {
         json!({"fields":["name","paths","count","body"], "optional_fields":["note"],
             "types":{"name":"string","paths":"array","count":"integer","body":"any","note":"string"}})
     );
-    // The table names exactly the keys a fully populated payload serializes.
     let full = Probe {
         name: String::new(),
         paths: Vec::new(),
@@ -232,7 +230,6 @@ fn payload_table_is_the_declared_fields_and_kinds() {
     names.sort();
     keys.sort();
     assert_eq!(keys, names);
-    // Partial payloads stay inside the whole only with the same name and kind.
     assert!(payload::covers(Probe::FIELDS, NoteOnly::FIELDS));
     assert!(!payload::covers(NoteOnly::FIELDS, Probe::FIELDS));
     assert!(!payload::covers(Probe::FIELDS, WrongKind::FIELDS));

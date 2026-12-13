@@ -1,5 +1,3 @@
-/// End-to-end native Hirsel program law for P3 S2 (`net.info`, `net.read_info`,
-/// `net.write_info`, and `host.shared_info`), shared by Cranelift and LLVM suites.
 pub const SOURCE: &str = r#"
 fn is_established(s: TcpState) -> bool noalloc {
     match s {

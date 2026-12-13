@@ -1,5 +1,3 @@
-//! The driver's Darwin host mechanisms. Darwin has no memfd, no `/proc`, no
-//! cgroups and no parent-death signal; nothing here forks.
 use std::{
     ffi::{CStr, CString, OsStr, OsString},
     fs::File,
@@ -36,15 +34,12 @@ pub(super) fn runtime_root(_uid: libc::uid_t) -> Option<PathBuf> {
     Some(PathBuf::from(OsStr::from_bytes(path.to_bytes()))).filter(|path| path.is_absolute())
 }
 
-/// Darwin has no cgroups: the launcher runs without a delegated subtree.
 pub const CGROUPS: bool = false;
 
 pub fn release_command(_file: &File, executable: &Path) -> Command {
     Command::new(executable)
 }
 
-/// Create `to` as a copy of `from`: an APFS clone (`fclonefileat`), else a
-/// byte copy into a new file, as Linux does without reflinks.
 pub fn clone_file(from: &mut File, to: &Path) -> io::Result<()> {
     let (Some(parent), Some(name)) = (to.parent(), to.file_name()) else {
         return Err(io::Error::from_raw_os_error(libc::EINVAL));
@@ -67,8 +62,6 @@ pub fn clone_file(from: &mut File, to: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Darwin clones a file only into a new name (`clone_file`), never into an
-/// open one, so `fill` copies.
 pub fn reflink(_to: &File, _from: &File) -> bool {
     false
 }
@@ -84,12 +77,10 @@ pub fn private_descriptors() -> io::Result<()> {
 /// (`HIRSEL_HOST_PID`). Setting no pre-exec hook keeps `Command` on `posix_spawn`.
 pub fn die_with_parent(_command: &mut Command, _signal: i32) {}
 
-/// Tie a `run` entry to this process: the entry watches this process itself.
 pub fn guard_run_entry(command: &mut Command) {
     command.env("HIRSEL_HOST_PID", std::process::id().to_string());
 }
 
-/// This thread's errno cell.
 pub fn errno_ptr() -> *mut libc::c_int {
     // SAFETY: libc returns this thread's errno cell.
     unsafe { libc::__error() }
@@ -108,7 +99,6 @@ pub fn socket_option(set: io::Result<()>) -> io::Result<()> {
     }
 }
 
-/// The PID of the process at the other end of `stream`.
 pub fn peer_pid(stream: &UnixStream) -> Option<libc::pid_t> {
     let mut pid: libc::pid_t = 0;
     let mut len = std::mem::size_of::<libc::pid_t>() as libc::socklen_t;
@@ -125,7 +115,6 @@ pub fn peer_pid(stream: &UnixStream) -> Option<libc::pid_t> {
     (rc == 0).then_some(pid)
 }
 
-/// The effective UID of the process at the other end of `stream`.
 pub fn peer_uid(stream: &UnixStream) -> io::Result<u32> {
     let (mut uid, mut gid) = (0, 0);
     // SAFETY: getpeereid writes two IDs for a connected socket.
@@ -185,18 +174,14 @@ pub unsafe fn receive(fd: RawFd, header: &mut libc::msghdr) -> isize {
     }
 }
 
-/// The CPUs this process may run on. Darwin has no affinity mask.
 pub fn available_cpus() -> io::Result<NonZeroUsize> {
     std::thread::available_parallelism()
 }
 
-/// Never called: without cgroups the launcher adopts no orphans.
 pub fn own_orphans() -> io::Result<()> {
     Err(io::ErrorKind::Unsupported.into())
 }
 
-/// The path of the open file `fd` (`F_GETPATH`): where it is now, resolved
-/// again by whoever opens it.
 pub fn fd_path(fd: &impl AsRawFd) -> io::Result<PathBuf> {
     let mut buffer = [0u8; libc::MAXPATHLEN as usize];
     // SAFETY: F_GETPATH writes at most MAXPATHLEN bytes, NUL included.
@@ -207,8 +192,6 @@ pub fn fd_path(fd: &impl AsRawFd) -> io::Result<PathBuf> {
     Ok(PathBuf::from(OsString::from_vec(path.to_bytes().to_vec())))
 }
 
-/// Mark every descriptor above stderr close-on-exec. Darwin has no
-/// `close_range`; `/dev/fd` lists this process's open descriptors.
 pub fn close_inherited_descriptors() {
     let Ok(listing) = std::fs::read_dir("/dev/fd") else {
         return;
@@ -224,7 +207,6 @@ pub fn close_inherited_descriptors() {
     }
 }
 
-/// The running executable's path.
 pub fn current_image() -> io::Result<PathBuf> {
     compiler_executable()
 }
@@ -278,7 +260,6 @@ impl SealedFile {
         &mut self.file
     }
 
-    /// Make the file read-only and drop the only writable descriptor.
     pub fn seal(&mut self) -> io::Result<()> {
         use std::os::unix::fs::PermissionsExt;
         self.file
@@ -290,7 +271,6 @@ impl SealedFile {
         Ok(())
     }
 
-    /// The path through which another process reads the file.
     pub fn path(&self) -> io::Result<PathBuf> {
         Ok(self.path.clone())
     }
@@ -311,8 +291,6 @@ fn owned(fd: RawFd) -> io::Result<File> {
     Ok(unsafe { File::from_raw_fd(fd) })
 }
 
-/// Open `name` in `parent` without following it: a directory, a file or the
-/// link itself, for events only, so opening has no effect on a device or FIFO.
 pub fn open_child(parent: &File, name: &CStr) -> io::Result<File> {
     // SAFETY: the descriptor and the NUL-terminated component live through openat.
     owned(unsafe {
@@ -324,7 +302,6 @@ pub fn open_child(parent: &File, name: &CStr) -> io::Result<File> {
     })
 }
 
-/// The parent of the open directory `directory`.
 pub fn open_parent(directory: &File) -> io::Result<File> {
     // SAFETY: directory is live and ".." is a static C string.
     owned(unsafe {
@@ -336,7 +313,6 @@ pub fn open_parent(directory: &File) -> io::Result<File> {
     })
 }
 
-/// The target of the link `name` in `parent`. Darwin reads a link only by name.
 pub fn link_target(parent: &File, name: &CStr, _link: &File) -> io::Result<PathBuf> {
     let mut bytes = vec![0u8; 256];
     loop {
@@ -362,8 +338,6 @@ pub fn link_target(parent: &File, name: &CStr, _link: &File) -> io::Result<PathB
     }
 }
 
-/// Open the regular file `name` in `parent` for reading, without following a
-/// link. The caller checks that it is the file it walked to.
 pub fn reopen(parent: &File, name: &CStr, _opened: &File) -> io::Result<File> {
     // SAFETY: the descriptor and the NUL-terminated component live through openat.
     owned(unsafe {
@@ -397,13 +371,10 @@ pub fn resident_bytes() -> u64 {
     unsafe { usage.assume_init() }.ri_phys_footprint
 }
 
-/// Darwin reports no split of resident bytes into anonymous and file-backed.
 pub fn resident_split() -> Option<(u64, u64)> {
     None
 }
 
-/// This process's peak resident set in bytes since it started (`ru_maxrss`,
-/// bytes on Darwin), 0 when it cannot be read.
 pub fn peak_resident_bytes() -> u64 {
     let mut usage = std::mem::MaybeUninit::<libc::rusage>::uninit();
     // SAFETY: getrusage writes one rusage into the buffer.
@@ -415,7 +386,6 @@ pub fn peak_resident_bytes() -> u64 {
     usage.ru_maxrss as u64
 }
 
-/// Darwin does not use Linux cgroup page-cache accounting; advisory no-op.
 pub fn drop_page_cache(_file: &std::fs::File) {}
 
 /// This process's umask. Darwin has no call that only reads it, so this sets
@@ -431,9 +401,6 @@ pub fn umask() -> io::Result<u32> {
     Ok(u32::from(mask))
 }
 
-/// Which count [`boot_clock`] reads: this boot, named by
-/// `kern.bootsessionuuid`, a UUID the kernel draws at each boot. Darwin has no
-/// time namespace. `None` unless the kernel gives a 36-character UUID.
 pub fn boot_clock_identity() -> Option<String> {
     let mut uuid = [0u8; 64];
     let mut len = uuid.len();
@@ -465,15 +432,11 @@ pub fn boot_clock_identity() -> Option<String> {
     well_formed.then(|| format!("darwin-boot:{uuid}"))
 }
 
-/// Darwin's CLOCK_MONOTONIC in nanoseconds (microsecond resolution), as the
-/// interval the true time lies in: it counts from boot, keeps counting while
-/// the machine sleeps and is never stepped (`clock_gettime(3)`).
 pub fn boot_clock() -> Option<(u64, u64)> {
     let at = super::monotonic_ns().ok()?;
     Some((at, at + 1_000))
 }
 
-/// Darwin has no cgroups, so no process is a member of one.
 pub fn cgroup_membership(_pid: Option<libc::pid_t>) -> io::Result<String> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
@@ -481,7 +444,6 @@ pub fn cgroup_membership(_pid: Option<libc::pid_t>) -> io::Result<String> {
     ))
 }
 
-/// Darwin has no cgroup v2 hierarchy to find in a mount table.
 pub fn mountinfo() -> io::Result<String> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
@@ -489,7 +451,6 @@ pub fn mountinfo() -> io::Result<String> {
     ))
 }
 
-/// The live children of process `pid` (`proc_listchildpids`).
 pub fn child_pids(pid: libc::pid_t) -> io::Result<Vec<libc::pid_t>> {
     let mut children = vec![0 as libc::c_int; 4096];
     let bytes = (children.len() * size_of::<libc::c_int>()) as libc::c_int;
@@ -533,7 +494,6 @@ pub(super) fn compiler_path_is_named(executable: &Path) -> io::Result<bool> {
     executable.try_exists()
 }
 
-/// Metadata for the executable identified by the host's running image lookup.
 pub fn compiler_executable_metadata(executable: &Path) -> io::Result<std::fs::Metadata> {
     executable.metadata()
 }
