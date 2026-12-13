@@ -11,7 +11,7 @@ import tempfile
 
 from b1 import ALLOWED_CPUS
 from build import CAPPED, HERE, ROOT, build_b1, build_services
-from services import ROUTES, SERVERS
+from services import BULK_ROUTES, ROUTES, SERVERS
 
 sys.path.insert(0, str(ROOT / "core/tools"))
 from timing_shield import BOARD, REGIMES, hold, measurement_affinity
@@ -29,17 +29,21 @@ def main():
     parser.add_argument("--shared-timing-locks", action="store_true", help="shield the timed service sweep")
     parser.add_argument("--plan", action="store_true", help="list the service knees")
     parser.add_argument("--replay", type=Path, help="replay the offered tail rates from reference knees")
+    parser.add_argument("--bulk", action="store_true",
+                        help="probe or sweep only the opt-in 100,000-byte route, without soaks")
     args = parser.parse_args()
     if args.check and args.stage == "b1":
         parser.error("--check probes the service routes")
     if (args.knee_only or args.shared_timing_locks) and (args.stage != "services" or args.check):
         parser.error("service sweep options require --stage services")
+    if args.bulk and (args.stage != "services" or not (args.check or args.knee_only)):
+        parser.error("--bulk requires --stage services with --check or --knee-only")
     if args.replay and not args.knee_only:
         parser.error("--replay requires --knee-only")
     if args.plan:
         if not args.knee_only:
             parser.error("--plan requires --knee-only")
-        for route in ROUTES:
+        for route in BULK_ROUTES if args.bulk else ROUTES:
             for server in SERVERS:
                 print(f"{server} /{route}")
         return
@@ -70,10 +74,12 @@ def main():
             commands = [part for name, path in binaries.items() for part in (f"--{name}", path)]
             measure("compare_b1.py", "--source", source, *commands)
         if args.stage in ("all", "services"):
-            build_services(artifacts, with_allocations=not args.knee_only)
+            build_services(artifacts, with_allocations=not (args.knee_only or args.bulk))
             options = ["--check"] if args.check else ["--soak-seconds", "0"] if args.knee_only else []
             if args.replay:
                 options += ["--replay", args.replay.resolve()]
+            if args.bulk:
+                options.append("--bulk")
             with hold(*locks) if locks else nullcontext():
                 measure("services.py", "--artifacts", artifacts, *options)
 

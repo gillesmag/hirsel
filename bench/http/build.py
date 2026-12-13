@@ -87,7 +87,8 @@ def native(tools, paths, output, entry, document, service=False, cc=PINNED_CC):
                "--source-core", "--inputs", manifest, "--entry", entry,
                "--runtime", tools[RUNTIME], "--cc", cc,
                "--store", paths / "native-build", "-o", output, "--grant", "Clock", "--grant", "Stdout"]
-    private_homes = dict(XDG_DATA_HOME=str(paths / f"{output.name}-data"),
+    # Compile in this capped process, without a resident compiler outliving the scratch.
+    private_homes = dict(HIRSEL_NO_RESIDENT="1", XDG_DATA_HOME=str(paths / f"{output.name}-data"),
                          **scratch_xdg(paths / f"{output.name}-cache", paths / f"{output.name}-state"))
     if service:
         directory = paths / "hirsel-db"

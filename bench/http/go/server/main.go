@@ -15,6 +15,8 @@ import (
 	"time"
 
 	_ "github.com/mattn/go-sqlite3"
+
+	"hirsel-http-bench/payload"
 )
 
 type message struct {
@@ -139,8 +141,9 @@ func observeAllocations(file *os.File) {
 
 func main() {
 	runtime.GOMAXPROCS(1)
-	if len(os.Args) != 2 {
-		log.Fatal("expected a fresh SQLite path")
+	bulkMode := len(os.Args) == 3 && os.Args[2] == "--bulk"
+	if len(os.Args) != 2 && !bulkMode {
+		log.Fatal("expected a fresh SQLite path and an optional --bulk")
 	}
 	db := openStore(os.Args[1])
 	defer db.Close()
@@ -165,6 +168,16 @@ func main() {
 		w.Header().Set("Content-Type", "application/json")
 		w.Write(body)
 	})
+	if bulkMode {
+		bulk := payload.Bytes()
+		bulkLength := strconv.Itoa(len(bulk))
+		mux.HandleFunc("GET /bulk", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/octet-stream")
+			// Without a declared length, net/http would chunk a body this large.
+			w.Header().Set("Content-Length", bulkLength)
+			w.Write(bulk)
+		})
+	}
 	mux.HandleFunc("GET /store", func(w http.ResponseWriter, _ *http.Request) {
 		value, err := storeValue(placeAddress)
 		if err != nil {

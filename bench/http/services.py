@@ -24,10 +24,19 @@ TAIL_LEVELS = (50, 90)
 TAIL_SECONDS = 30
 MIN_TAIL_REQUESTS = 5000
 LATENCIES = (("p50", "P50NS"), ("p99", "P99NS"), ("p99.9", "P999NS"), ("max", "MaxNS"))
+# The opt-in route replies with BULK_SIZE precomputed bytes, more than any server's writer buffer.
+BULK_ROUTES = ("bulk",)
+BULK_SIZE = 100_000
+# A knee whose generator used more CPU than this may be the generator's ceiling.
+MAX_CLIENT_CPU = 0.8
+
+
+def bulk_body():
+    return bytes(33 + i * 2654435761 // 65536 % 94 for i in range(BULK_SIZE))
 
 
 class ServiceSet:
-    def __init__(self, artifacts, out, server_cpu, client_cpu, connections):
+    def __init__(self, artifacts, out, server_cpu, client_cpu, connections, bulk=False):
         self.artifacts = artifacts
         self.loader = artifacts / "load"
         self.hirsel_db = artifacts / "hirsel-db"
@@ -35,6 +44,7 @@ class ServiceSet:
         self.server_cpu = server_cpu
         self.client_cpu = client_cpu
         self.connections = connections
+        self.bulk = bulk
 
     @contextmanager
     def server(self, name, label, soak):
@@ -47,6 +57,8 @@ class ServiceSet:
                 self.hirsel_db.mkdir()
             else:
                 argv.append(str(scratch / "counter.sqlite"))
+            if self.bulk:
+                argv.append("--bulk")
             c_count = scratch / "c-count"
             go_count = scratch / "go-count" if name == "go" and soak else None
             if soak:
@@ -70,15 +82,20 @@ class ServiceSet:
             before = allocations(c_count, go_count) if soak else None
             client = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
             try:
-                expected = [("plaintext", "text/plain", b"Hello, world"),
-                            ("json", "application/json", b'{"message":"Hello, world"}'),
-                            ("store", "text/plain", b"1"), ("store", "text/plain", b"2")]
-                for route, content_type, body in expected:
+                expected = [("plaintext", 200, "text/plain", b"Hello, world"),
+                            ("json", 200, "application/json", b'{"message":"Hello, world"}'),
+                            ("store", 200, "text/plain", b"1"), ("store", 200, "text/plain", b"2"),
+                            # Default runs neither build nor serve the bulk body.
+                            ("bulk", 200, "application/octet-stream", bulk_body()) if self.bulk
+                            else ("bulk", 404, None, None)]
+                for route, *wanted in expected:
                     client.request("GET", f"/{route}")
                     reply = client.getresponse()
-                    observed = (reply.status, reply.getheader("Content-Type"), reply.read())
-                    if observed != (200, content_type, body):
-                        raise ValueError(f"{name} /{route} replied {observed!r}")
+                    body = reply.read()
+                    observed = [reply.status, reply.getheader("Content-Type"), body]
+                    if observed[0] != wanted[0] or (wanted[0] == 200 and observed != wanted):
+                        raise ValueError(f"{name} /{route} replied {reply.status} "
+                                         f"{observed[1]!r} with {len(body)} bytes")
             finally:
                 client.close()
             if soak and allocations(c_count, go_count) < before:
@@ -150,10 +167,10 @@ class ServiceSet:
         return {"knee": knee, "tails": tails}
 
 
-def replay_rates(knees):
-    expected = {f"{server}/{route}" for route in ROUTES for server in SERVERS}
+def replay_rates(knees, routes=ROUTES):
+    expected = {f"{server}/{route}" for route in routes for server in SERVERS}
     if set(knees) != expected:
-        raise ValueError("HTTP replay requires all nine server and route pairs")
+        raise ValueError(f"HTTP replay requires all {len(expected)} server and route pairs")
     plan = {}
     for pair, row in knees.items():
         tails = row["tails"]
@@ -214,15 +231,26 @@ def relative(left, right):
     return f"{left / right:.2f}×" if right else "—"
 
 
-def latency_table(rows):
+def generator_bound(knees):
+    return any(knee["ClientCPU"] > MAX_CLIENT_CPU for knee in knees)
+
+
+def latency_table(rows, routes=ROUTES, headroom=False):
     print("| Route | Offered load | Metric | Hirsel / Hyper+Axum | Hirsel / Go |")
     print("| --- | --- | --- | ---: | ---: |")
-    for route in ROUTES:
+    for route in routes:
         left, axum, go = (rows[name, route] for name in SERVERS)
-        ratios = [relative(left["knee"]["OnTime"] / left["knee"]["Seconds"],
-                           baseline["knee"]["OnTime"] / baseline["knee"]["Seconds"])
-                  for baseline in (axum, go)]
+        knees = [row["knee"] for row in (left, axum, go)]
+        spare = [1 - knee["ClientCPU"] for knee in knees]
+        if headroom and generator_bound(knees):
+            ratios = ["generator-bound"] * 2
+        else:
+            ratios = [relative(knees[0]["OnTime"] / knees[0]["Seconds"],
+                               baseline["OnTime"] / baseline["Seconds"]) for baseline in knees[1:]]
         print(f"| {route} | Knee | Throughput | {' | '.join(ratios)} |")
+        if headroom:
+            print(f"| {route} | Knee | Generator CPU headroom (Hirsel, Hyper+Axum, Go) | "
+                  f"{', '.join(f'{share:.0%}' for share in spare)} | |")
         for level in (50, 90):
             for label, key in LATENCIES:
                 data = [row["tails"][level] for row in (left, axum, go)]
@@ -273,6 +301,7 @@ def main():
     parser.add_argument("--maximum-rate", type=int, default=131072)
     parser.add_argument("--soak-seconds", type=int, default=7200)
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--bulk", action="store_true", help="sweep only the opt-in bulk route, without soaks")
     args = parser.parse_args()
     pair = {args.server_cpu, args.client_cpu}
     if len(pair) != 2 or not pair <= (ALLOWED_CPUS & os.sched_getaffinity(0)):
@@ -280,27 +309,29 @@ def main():
     if not 0 <= args.soak_seconds <= 7200 or args.soak_seconds % 60:
         parser.error("soak must be zero or a whole number of minutes up to two hours")
     try:
-        replay = replay_rates(json.loads(args.replay.read_text())) if args.replay else {}
+        routes = BULK_ROUTES if args.bulk else ROUTES
+        replay = replay_rates(json.loads(args.replay.read_text()), routes) if args.replay else {}
     except (OSError, KeyError, ValueError, TypeError) as error:
         parser.error(str(error))
     artifacts = args.artifacts.resolve()
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=True)
     service = ServiceSet(artifacts, out,
-                         args.server_cpu, args.client_cpu, args.connections)
+                         args.server_cpu, args.client_cpu, args.connections, args.bulk)
     for name in SERVERS:
         service.probe(name)
     if args.check:
-        for name in SERVERS:
-            service.probe(name, soak=True)
+        if not args.bulk:
+            for name in SERVERS:
+                service.probe(name, soak=True)
         return
     knees = {(name, route): service.sweep(name, route, args.minimum_rate, args.maximum_rate,
                                          args.dwell, args.tail_seconds, replay.get(f"{name}/{route}", {}).get("tails"))
-             for route in ROUTES for name in SERVERS}
-    (out / "knees.json").write_text(json.dumps({f"{name}/{route}": data
-                                              for (name, route), data in knees.items()}, indent=2) + "\n")
-    latency_table(knees)
-    if args.soak_seconds:
+             for route in routes for name in SERVERS}
+    (out / ("bulk-knees.json" if args.bulk else "knees.json")).write_text(
+        json.dumps({f"{name}/{route}": data for (name, route), data in knees.items()}, indent=2) + "\n")
+    latency_table(knees, routes, headroom=args.bulk)
+    if args.soak_seconds and not args.bulk:
         soaks = {}
         for route in SOAK_ROUTES:
             for name in SERVERS:

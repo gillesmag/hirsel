@@ -1,7 +1,12 @@
-type PlaceEndpoint: shareable + send {
+// Length of the opt-in /bulk body, larger than the writer's out_cap.
+const BULK_SIZE: u64 = 100000
+
+type Service: shareable + send {
     net: Net,
     clock: Clock,
-    address: Addr
+    address: Addr,
+    // Built only when the first entry argument is --bulk.
+    bulk: Option[Arc[Bytes]]
 }
 
 type PlaceJob: send {
@@ -204,7 +209,7 @@ fn place_writer(take job: PlaceJob) waits {
 }
 
 fn place_increment(
-    place: PlaceEndpoint,
+    place: Service,
     deadline: u64,
 ) -> Result[Option[Bytes], std.http.ResponseError] waits {
     let connected = host.connect(place.net, place.address, At(place.clock, deadline))
@@ -307,7 +312,7 @@ fn plaintext(
     request: std.http.Request,
     scratch: Region,
     mut out: std.http.Responder,
-    state: PlaceEndpoint,
+    state: Service,
 ) -> Result[std.http.Outcome, std.http.HandlerError] {
     reply(200, "text/plain", b"Hello, world")
 }
@@ -316,16 +321,40 @@ fn json(
     request: std.http.Request,
     scratch: Region,
     mut out: std.http.Responder,
-    state: PlaceEndpoint,
+    state: Service,
 ) -> Result[std.http.Outcome, std.http.HandlerError] {
     reply(200, "application/json", message_json(scratch)?)
+}
+
+// The deterministic printable bytes Axum, Go and the service probe also build.
+fn bulk_body() -> Bytes {
+    let mut body: Bytes = list.with_capacity(BULK_SIZE)
+    for i in 0u64 .. BULK_SIZE {
+        list.push(mut body, int.narrow(33u64 + i * 2654435761u64 / 65536u64 % 94u64))
+    }
+    take body
+}
+
+fn bulk_reply(
+    request: std.http.Request,
+    scratch: Region,
+    mut out: std.http.Responder,
+    state: Service,
+) -> Result[std.http.Outcome, std.http.HandlerError] {
+    let Some(body) = state.bulk else {
+        return reply(404, "text/plain", list.new())
+    }
+    let mut response = std.http.response_shared(200, arc.share(body), false)?
+    let field = std.http.copy_bytes(string.as_bytes("application/octet-stream"))
+    std.http.header(mut response, b"content-type", take field)?
+    Ok(Reply(take response))
 }
 
 fn stored_counter(
     request: std.http.Request,
     scratch: Region,
     mut out: std.http.Responder,
-    state: PlaceEndpoint,
+    state: Service,
 ) -> Result[std.http.Outcome, std.http.HandlerError] waits {
     let stored = place_increment(state, std.http.handler_deadline(request))?
     match take stored {
@@ -342,6 +371,7 @@ pub fn main(
     err: Stderr,
     dir: Dir,
     random: Random,
+    argv: Args,
 ) -> Result[(), Exit] waits {
     let (place_listener, place_address) = result.unwrap(host.listen(net, std.net.localhost(0), 128))
     let (ready, opened): (Sender[()], Receiver[()]) = channel.new(1)
@@ -356,7 +386,12 @@ pub fn main(
     )
     let mut place = task.spawn(tasks, bytes 805306368u64, take job, place_writer)
     result.unwrap(channel.receive(opened))
-    let state = PlaceEndpoint(net: net, clock: clock, address: place_address)
+    let bulk = match args.get(argv, 0) {
+        Some(flag) if flag == "--bulk" => Some(arc.new(bulk_body())),
+        _ => None,
+    }
+    let enabled = option.is_some(bulk)
+    let state = Service(net: net, clock: clock, address: place_address, bulk: take bulk)
     let cfg = std.http.Config(
         sockets_max: 128,
         http_max: 128,
@@ -395,10 +430,13 @@ pub fn main(
     result.unwrap(stdout.write(out, line))
     let mut listeners: List[Listener] = list.new()
     list.push(mut listeners, take listener)
-    let mut routes: std.router.Builder[PlaceEndpoint] = std.router.builder()
+    let mut routes: std.router.Builder[Service] = std.router.builder()
     result.unwrap(std.router.add(mut routes, "GET", "/plaintext", std.router.raw(plaintext)))
     result.unwrap(std.router.add(mut routes, "GET", "/json", std.router.raw(json)))
     result.unwrap(std.router.add(mut routes, "GET", "/store", std.router.raw(stored_counter)))
+    if enabled {
+        result.unwrap(std.router.add(mut routes, "GET", "/bulk", std.router.raw(bulk_reply)))
+    }
     let routing = result.unwrap(std.router.build(take routes))
     let served = std.http.serve(
         Listeners(take listeners, None),
@@ -407,7 +445,7 @@ pub fn main(
         err,
         take cfg,
         take routing,
-        state,
+        take state,
     )
     task.cancel(mut place)
     let _ = task.join(take place)

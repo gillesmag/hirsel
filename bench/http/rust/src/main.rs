@@ -6,6 +6,7 @@ use std::{
 
 use axum::{
     Json, Router,
+    body::Bytes,
     extract::State,
     http::{StatusCode, header},
     routing::get,
@@ -15,6 +16,17 @@ use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
 };
+
+/// Length of the opt-in `/bulk` body, larger than every server's writer buffer.
+const BULK_SIZE: u64 = 100_000;
+
+/// The deterministic printable bytes Hirsel, Go and the service probe also build.
+fn bulk_body() -> Bytes {
+    (0..BULK_SIZE)
+        .map(|i| (33 + i * 2_654_435_761 / 65_536 % 94) as u8)
+        .collect::<Vec<u8>>()
+        .into()
+}
 
 #[derive(serde::Serialize)]
 struct Message {
@@ -84,9 +96,13 @@ async fn store(
 }
 
 fn main() {
-    let path = std::env::args()
-        .nth(1)
-        .expect("expected a fresh SQLite path");
+    let mut args = std::env::args().skip(1);
+    let path = args.next().expect("expected a fresh SQLite path");
+    let bulk = match (args.next().as_deref(), args.next()) {
+        (None, None) => None,
+        (Some("--bulk"), None) => Some(bulk_body()),
+        _ => panic!("expected a fresh SQLite path and an optional --bulk"),
+    };
     let db = open_store(&path).unwrap();
     tokio::runtime::Builder::new_current_thread()
         .enable_io()
@@ -101,7 +117,7 @@ fn main() {
                     eprintln!("{error}");
                 }
             });
-            let app = Router::new()
+            let mut app = Router::new()
                 .route(
                     "/plaintext",
                     get(|| async { ([(header::CONTENT_TYPE, "text/plain")], "Hello, world") }),
@@ -114,8 +130,16 @@ fn main() {
                         })
                     }),
                 )
-                .route("/store", get(store))
-                .with_state(place_address);
+                .route("/store", get(store));
+            if let Some(bulk) = bulk {
+                app = app.route(
+                    "/bulk",
+                    get(move || async move {
+                        ([(header::CONTENT_TYPE, "application/octet-stream")], bulk)
+                    }),
+                );
+            }
+            let app = app.with_state(place_address);
             let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
                 .await
                 .unwrap();
