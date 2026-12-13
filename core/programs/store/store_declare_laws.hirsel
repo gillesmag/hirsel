@@ -1112,7 +1112,7 @@ fn ev4_refused[H](
     code_wanted: String,
     collection: String,
     rows: u64,
-) -> Result[bool, Error] {
+) -> Result[bool, Error] waits {
     let head = version(snapshot(db))
     let plan = plan_evolution(db, schema)?
     if list.len(plan.refusals) != 1
@@ -1954,7 +1954,7 @@ fn rd_refused[H](
     schema: StaticFn[fn(mut Declare) -> Result[H, Error]],
     wanted: String,
     detail: String,
-) -> Result[bool, Error] {
+) -> Result[bool, Error] waits {
     let head = version(snapshot(db))
     let plan = plan_evolution(db, schema)?
     if list.len(plan.refusals) != 1 || refusal_code(plan.refusals[0].reason) != wanted {

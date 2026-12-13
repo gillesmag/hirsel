@@ -164,10 +164,12 @@ fn scratch_foundation_dir(work: Dir) -> Result[Dir, DeployError] waits {
 }
 
 fn write_resealed_locator(d: Dir, child: StoreId) -> Result[(), DeployError] waits {
-    let (writer, take record) = deploy_result(read_page_manifest_file(d))?
+    let (writer, take found) = deploy_result(read_page_manifest_file(d))?
     if writer != child {
         return Error(Store(Foreign))
     }
+    let mut record = take found
+    record.checkpoint = None
     let id = store_key_to_rep(child)
     let packs = deploy_result(failure_result_from_rep(manifest.validate_manifest_packs(
         d,

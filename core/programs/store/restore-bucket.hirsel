@@ -492,7 +492,9 @@ fn admit_bucket_foundation(
 fn bucket_foundation_cost(take job: (Dir, u64, bool)) -> Result[u64, DeployError] waits {
     let (d, allowance, resuming) = job
     let room = Some(cell.new(allowance))
-    let (parent, take image) = deploy_result(read_page_manifest_file(d))?
+    let (parent, take found) = deploy_result(read_page_manifest_file(d))?
+    let mut image = take found
+    image.checkpoint = None
     let packs = deploy_result(failure_result_from_rep(manifest.validate_manifest_packs(
         d,
         store_key_to_rep(parent),
@@ -591,6 +593,8 @@ fn restore_emit_bucket(
     if owner != child || !restore_same_origin(m, origin) {
         return Error(Foreign)
     }
+    // The checkpoint index is Directory-only; its pack is not founded.
+    m.checkpoint = None
     let id = store_key_to_rep(child)
     let mut workspace = failure_result_from_rep(history.history_buffers(65536))?
     let mut refs: List[pages.PackRef] = list.new()
@@ -835,6 +839,7 @@ fn restore_genesis_manifest(mut m: manifest.PageManifest) {
     m.first_live = 1
     m.prev_first = 1
     m.main_transition = false
+    m.checkpoint = None
 }
 
 fn restore_genesis_mark(

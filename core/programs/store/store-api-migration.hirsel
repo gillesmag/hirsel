@@ -105,6 +105,21 @@ fn schema_plan(db: Db) -> SchemaPlan {
     )
 }
 
+// A lazily opened Directory checkpoint leaves the collection pages cold.
+fn resident_schema_plan(db: Db) -> Result[SchemaPlan, Error] waits {
+    let mut plan = schema_plan(db)
+    if option.is_some(plan.schema.roots.collections.checkpoint) {
+        let resident = failure_result_from_rep(manifest.hydrate_collections(
+            log_directory(db)?,
+            plan.schema.roots.collections,
+            None,
+        ))?
+        plan.staged_map = pages.share_page_tree(resident)
+        plan.schema.roots.collections = take resident
+    }
+    Ok(take plan)
+}
+
 // A declaration's starting plan from the parts of a store it reads.
 fn plan_over(
     store: StoreId,
@@ -653,8 +668,11 @@ fn refuse_collection(mut plan: SchemaPlan, take reason: RefusalReason, name: Str
 pub fn plan_evolution[H](
     db: Db,
     schema: StaticFn[fn(mut Declare) -> Result[H, Error]],
-) -> Result[EvolutionPlan, Error] {
-    let (take plan, _) = planned_evolution(db, schema_plan(db), None, is_disk(db), schema)?
+) -> Result[EvolutionPlan, Error] waits {
+    let (
+        take plan,
+        _,
+    ) = planned_evolution(db, resident_schema_plan(db)?, None, is_disk(db), schema)?
     Ok(take plan)
 }
 
@@ -662,7 +680,7 @@ pub fn rehearse_evolution[H](
     db: Db,
     schema: StaticFn[fn(mut Declare) -> Result[H, Error]],
 ) -> Result[EvolutionPlan, Error] waits {
-    let mut prepared = schema_plan(db)
+    let mut prepared = resident_schema_plan(db)?
     prepared.evolution.validate = true
     let (
         take plan,

@@ -951,7 +951,10 @@ fn writer_state_bytes() -> u64 {
     let page = option.unwrap(charge.counted(bytes[page_layout.Page]))
     // An empty format-3 image consists of its 24-byte header.
     let image = option.unwrap(charge.seq(bytes[u8], 24))
-    5 * (page + image) + option.unwrap(charge.seq(bytes[pages.Head], 4))
+    // The lazy checkpoint read cache and hydrated-holder map slots.
+    let caches = 2 * option.unwrap(charge.latest())
+        + option.unwrap(charge.shared(bytes[pages.CheckpointReadCache]))
+    5 * (page + image) + option.unwrap(charge.seq(bytes[pages.Head], 4)) + caches
 }
 
 // The largest pack or MANIFEST file a cut writes (§3.9).

@@ -35,6 +35,7 @@ pub fn group_head_storage(reserve: u64) -> u64 {
         + option.unwrap(charge.boxed(bytes[Bytes]))
         + option.unwrap(charge.boxed(bytes[bool]))
         + option.unwrap(charge.boxed(bytes[GroupMark]))
+        + option.unwrap(charge.boxed(bytes[Option[WriteNotice]]))
 }
 
 pub fn log_unit_grant(reserve: u64) -> u64 {
