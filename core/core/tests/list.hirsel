@@ -90,7 +90,7 @@ fn fill_generic_plain() -> bool {
 // may assume.
 // A product computed in wrapping u64 arithmetic would admit 2^61 u64s as 0 bytes here.
 // 2^61 − 1 u64s charge exactly 2^64 − 8, refused against the 64 bytes of the scope.
-// engine-fact: List len and capacity ranges (core-form-883 FORM #113, LLVM !range)
+// engine-fact: List len and capacity ranges (LLVM !range)
 // expect: run length_bound_refused() = true
 fn length_bound_refused() -> bool {
     let mut xs: List[u64] = list.new()

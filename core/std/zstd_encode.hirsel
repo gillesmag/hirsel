@@ -1091,7 +1091,7 @@ fn build_compressed_block_src(
     // Encode sequences bitstream in reverse order directly into chunk-sized block_tmp.
     let max_out_len = lit_start + max_comp
     let mut pos = list.len(block_tmp)
-    // Hirsel gap: growing block_tmp with a conditional list.fill_within inside the loop
+    // Growing block_tmp with a conditional list.fill_within inside the loop
     // below makes the evaluator's CoreIR facts check refuse this body ("storage index not
     // proven below carrier length or capacity"); Cranelift and LLVM accept it. Zero the
     // whole window once instead.

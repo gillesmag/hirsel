@@ -275,7 +275,7 @@ fn mont6(a: Num, b: Num, m: Num, inv: u64) -> Num noalloc {
 }
 
 // mont6 for 32-byte fields, a * b / 2^256 mod m.
-// Hirsel gap: no way to ask for one body specialized at constant limb counts, so the two
+// No way to ask for one body specialized at constant limb counts, so the two
 // widths are written out.
 fn mont4(a: Num, b: Num, m: Num, inv: u64) -> Num noalloc {
     let mut t: Inline[u64, 6] = ZERO_ROW

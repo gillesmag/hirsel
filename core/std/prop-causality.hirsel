@@ -1,4 +1,4 @@
-// Resampled causality analysis and prefix-frozen causal shrinking (M1).
+// Resampled causality analysis and prefix-frozen causal shrinking.
 // Replays a recorded choice-tape prefix `values[..cut]` and continues
 // generation from `cut` with a fresh deterministic PCG stream, bisecting the
 // impossible boundary (`last_zero`) and point of no return (`point_of_no_return`)
@@ -300,7 +300,7 @@ pub fn causality_tasks[T: send, C: send + plain](
         ),
     )
 
-    // 1. Coarse grid across [0, tape_len].
+    // Coarse grid across [0, tape_len].
     let _ = sample_cut_at(
         tasks,
         context,
@@ -334,7 +334,7 @@ pub fn causality_tasks[T: send, C: send + plain](
         }
     }
 
-    // 2. Bisect for the first complete sample with all hits.
+    // Bisect for the first complete sample with all hits.
     let start_baked = match map.get(cache, 0) {
         Some(v) => is_baked_in(v),
         None => false,
@@ -386,7 +386,7 @@ pub fn causality_tasks[T: send, C: send + plain](
         }
     }
 
-    // 3. Bisect for the last complete sample with zero hits at or before pon.
+    // Bisect for the last complete sample with zero hits at or before pon.
     let pon = match point_of_no_return {
         Some(k) => k,
         None => tape_len,
@@ -435,7 +435,7 @@ pub fn causality_tasks[T: send, C: send + plain](
         }
     }
 
-    // 4. Refine positive-jump intervals inside [window_lo, pon] down to single draws.
+    // Refine positive-jump intervals inside [window_lo, pon] down to single draws.
     let window_lo = match last_zero {
         Some(z) => z,
         None => 0,
@@ -609,7 +609,7 @@ pub fn shrink_causal_tasks[T: send, C: send + plain](
     }
     let frozen_prefix = slice_prefix(values, pon)
 
-    // 1. Counterfactual ablation across the causal window [window_lo, pon).
+    // Counterfactual ablation across the causal window [window_lo, pon).
     let window_lo = match summary.last_zero {
         Some(z) => order.min(z, pon),
         None => 0,
@@ -680,7 +680,7 @@ pub fn shrink_causal_tasks[T: send, C: send + plain](
         }
     }
 
-    // 2. Build a valid failing candidate frozen at `pon` (re-deriving the tail),
+    // Build a valid failing candidate frozen at `pon` (re-deriving the tail),
     // then run the draw-tree shrinker preserving `target_class`.
     let mut best_start = counterexample(take orig_s, take orig_info, analysis.label)
     if pon < tape_len {

@@ -429,7 +429,7 @@ pub fn find[in a](ms: IndexedSpan[Member] in a, k: String) -> Option[View[Json]]
 }
 
 /// An object's members ordered for lookup: a permutation of member ordinals, sorted by key
-/// bytes and then by ordinal (goose-attack-898 APPENDIX C7). The members themselves never
+/// bytes and then by ordinal. The members themselves never
 /// move. Opaque, so nothing outside this module replaces the members or adds ordinals that
 /// were never checked. Cleaned with its list; the document is untouched.
 pub opaque type ObjectIndex[in a] {

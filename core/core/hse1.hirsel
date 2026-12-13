@@ -133,10 +133,10 @@ fn put_vec(mut out: Bytes, b: Bytes) {
 }
 
 // The host operations behind `seal`, `seal_chunk`, `open` and `open_chunk`.
-// Hirsel gap: a host operation takes no record or list operand, so `seal` marshals the
+// A host operation takes no record or list operand, so `seal` marshals the
 // Object and the epoch into one Bytes and the recipients into another for `seal_object`, and
 // `open` marshals the Object, the epoch and the Commitment into one Bytes for `open_object`.
-// Hirsel gap: a KeyError-family host result lowers its Ok word into the case field, which a
+// A KeyError-family host result lowers its Ok word into the case field, which a
 // unit Ok may not hold, so `seal_chunk_into` answers the sealed length, `open_chunk_into` the
 // plaintext length, and `seal_chunk` and `open_chunk` drop it.
 fn seal_object(

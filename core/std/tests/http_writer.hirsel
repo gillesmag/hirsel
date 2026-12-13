@@ -142,7 +142,7 @@ fn http_segment_boundaries() -> bool {
         && bad_path("/%2")
 }
 
-// Bug (8048): a file that grew while its body was sent arrived cut at its old length
+// Bug: a file that grew while its body was sent arrived cut at its old length
 // as a whole response. The span names the 300 bytes of the first version, and the
 // file is replaced after the first block, so the pump must not report a whole body
 // and must have flushed fewer bytes than the head declared.

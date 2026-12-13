@@ -1808,7 +1808,7 @@ pkg fn put64(mut out: Bytes, x: u64) noalloc {
     list.set_word_le(mut out, at, x)
 }
 
-// Hirsel gap: core has no noalloc append within capacity, so put_all zero-fills
+// Core has no noalloc append within capacity, so put_all zero-fills
 // the tail before copying (about 4% of page decode).
 pkg fn put_all(mut out: Bytes, src: Bytes) noalloc {
     let at = list.len(out)

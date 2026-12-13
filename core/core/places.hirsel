@@ -15,7 +15,7 @@ pub type CallStart: codec + send = RunningOnly | Wake
 
 // HC-6: one link ordinal, the authority every link operation takes. Only this module makes
 // one, inside the wire or half that owns it.
-// Hirsel gap: a finalizer's resource cannot be lent whole (body/places.rs), so the wire's
+// A finalizer's resource cannot be lent whole (body/places.rs), so the wire's
 // finalizer lends this field instead.
 resource type LinkEnd: send {
     link: u64
