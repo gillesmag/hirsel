@@ -1,8 +1,10 @@
 // DRV-5 ServingConfig: admission is what the constructor named. The same short
 // credential (the ingress binding rejects anything but 16 bytes) opens an anonymous
 // Place (RUNNER-SPEC §3 "Anonymous": no binding runs) and is refused by an authenticated
-// one (§3 "Binding", close 1008), whose 16-byte credential binds. A Store policy that
-// declares triggers refuses a config without a trigger author instead of dropping them.
+// one (§3 "Binding", close 1008), whose 16-byte credential binds; mints added to an
+// anonymous Place leave it anonymous. A Store policy that declares triggers refuses a
+// config without a trigger author instead of dropping them, mints or not, and serves an
+// anonymous config whose mints name one with no Wire.
 
 fn serving_place[S: send](
     dir: Dir,
@@ -121,6 +123,22 @@ fn test_serving_config_admission(
     if anonymous[0u64] != true {
         return Error("an anonymous Place ran a binding on a session's credential")
     }
+    let mut granted: runner.ServingConfig[
+        (),
+        Hd,
+        (),
+        (),
+    ] = result.unwrap(runner.anonymous(net, trace_sink))
+    runner.serve_grants(
+        mut granted,
+        ingress_fixture.bind_grants(),
+        Some(store.Caller(issuer: 2u8, subject: clone(b"author"))),
+    )
+    serving_tuned(mut granted)
+    let minted = serving_opens(parent, clock, random, tasks, net, take granted, presented)
+    if minted[0u64] != true {
+        return Error("mints turned an anonymous Place into a binding one")
+    }
     list.push(mut presented, clone(full))
     let mut bound: runner.ServingConfig[
         (),
@@ -222,6 +240,78 @@ fn test_serving_config_trigger_author(
     }
     if triggers.is_empty(running.entries) || running.author.subject != b"author" {
         return Error("an authored config lost its entries or author")
+    }
+    let mut unauthored: runner.ServingConfig[
+        (),
+        Hd,
+        (),
+        (),
+    ] = result.unwrap(runner.anonymous(net, trace_sink))
+    runner.serve_grants(mut unauthored, ingress_fixture.bind_grants(), None)
+    let refused_minted = runner.serving_place_config(
+        runner.memory_backing(),
+        Current(0u64),
+        code.describe(place),
+        code.describe(schema),
+        runner.StorePolicy(
+            settings: store.default_settings(),
+            triggers: granted_list(probed),
+            allowance: N_PLACE,
+        ),
+        Network(std.net.localhost(0u16)),
+        tasks,
+        clock,
+        random,
+        take unauthored,
+    )
+    if let Error(Missing(what)) = take refused_minted {
+        if what != "trigger author" {
+            return Error("a minted config without a trigger author was refused for \(what)")
+        }
+    } else {
+        return Error("mints served declared triggers without a trigger author")
+    }
+    let mut minted: runner.ServingConfig[
+        (),
+        Hd,
+        (),
+        (),
+    ] = result.unwrap(runner.anonymous(net, trace_sink))
+    runner.serve_grants(
+        mut minted,
+        ingress_fixture.bind_grants(),
+        Some(store.Caller(issuer: 2u8, subject: clone(b"minter"))),
+    )
+    let served_minted = runner.serving_place_config(
+        runner.memory_backing(),
+        Current(0u64),
+        code.describe(place),
+        code.describe(schema),
+        runner.StorePolicy(
+            settings: store.default_settings(),
+            triggers: granted_list(probed),
+            allowance: N_PLACE,
+        ),
+        Network(std.net.localhost(0u16)),
+        tasks,
+        clock,
+        random,
+        take minted,
+    )
+    let Ok(minted_config) = take served_minted else {
+        return Error("an anonymous config with mints and an author refused its triggers")
+    }
+    if let Some(_) = view minted_config.wire {
+        return Error("mints gave an anonymous config a Wire")
+    }
+    if let None = view minted_config.grants {
+        return Error("an anonymous config dropped its mints")
+    }
+    let Some(minted_run) = view minted_config.triggers else {
+        return Error("an anonymous config with an author dropped its declared triggers")
+    }
+    if triggers.is_empty(minted_run.entries) || minted_run.author.subject != b"minter" {
+        return Error("an anonymous config with mints lost its entries or author")
     }
     Ok(())
 }

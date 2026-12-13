@@ -4,7 +4,8 @@
 // shutdown policy. It holds no directory, backing, Store settings, selection, registration,
 // schema, allowance, trigger declaration, Clock, Random or Tasks, so no serving value can
 // replace what the Store phases chose. Only `anonymous` and `authenticated` build one, and
-// each names its admission explicitly.
+// each names its admission explicitly; `serve_grants` adds mints and a trigger author
+// without touching it.
 
 /// The serving-only configuration of one Place. Grant, Tables, Seed and App are the
 /// application's bind/call grant, schema handles, mint seed and HTTP app state.
@@ -26,8 +27,9 @@ pub opaque type ServingConfig[G: send, H: shareable + inert + send, S: send, A: 
 }
 
 /// A Place whose sessions are anonymous: no binding runs, and every session is a fresh
-/// issuer-1 Caller (RUNNER-SPEC §3 "Anonymous"). It has no mints and no trigger author,
-/// so a Store policy that declares triggers refuses to serve it.
+/// issuer-1 Caller (RUNNER-SPEC §3 "Anonymous"). It starts with no mints and no trigger
+/// author, so a Store policy that declares triggers refuses to serve it until
+/// `serve_grants` names an author.
 pub fn anonymous[G: send, H: shareable + inert + send, S: send, A: send](
     net: Net,
     trace: Telemetry,
@@ -145,6 +147,18 @@ pub fn serve_http[G: send, H: shareable + inert + send, S: send, A: send](
     take http: PlaceHttp[G, H, A],
 ) {
     config.http = Some(take http)
+}
+
+/// Replace the mints and the trigger author, leaving the Wire, and so the admission
+/// the constructor named, unchanged: an `anonymous` Place with granted triggers needs no
+/// Wire. A policy that declares triggers still needs `author`.
+pub fn serve_grants[G: send, H: shareable + inert + send, S: send, A: send](
+    mut config: ServingConfig[G, H, S, A],
+    take grants: Grants[G, H, S],
+    take author: Option[Caller],
+) {
+    config.grants = Some(take grants)
+    config.author = take author
 }
 
 /// Room handles for the Place's own tasks (RUNNER-SPEC §4 "In-process members"): a
