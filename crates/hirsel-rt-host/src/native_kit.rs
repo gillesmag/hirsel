@@ -178,8 +178,28 @@ impl Role {
         })
     }
 
+    /// The explicit stable inventory tag; never reindexed or recycled.
     fn tag(self) -> u8 {
-        position(&Self::ALL, &self)
+        match self {
+            Role::Cli => 0,
+            Role::Check => 1,
+            Role::GuestEval => 2,
+            Role::RegistryCheck => 3,
+            Role::ModuleGen {
+                engine: Engine::Cranelift,
+            } => 4,
+            Role::ModuleGen {
+                engine: Engine::Llvm,
+            } => 5,
+            Role::ModuleGen {
+                engine: Engine::Wasm,
+            } => 6,
+            Role::Link => 7,
+            Role::Admission => 8,
+            Role::DirectEmit => 9,
+            Role::DirectLayout { standalone: false } => 10,
+            Role::DirectLayout { standalone: true } => 11,
+        }
     }
 
     /// The kit inputs this role consumes from the kit on `side`.
@@ -296,17 +316,22 @@ impl Grant {
 }
 
 impl Grant {
+    /// The explicit stable inventory tag; never reindexed or recycled.
     fn tag(self) -> u8 {
-        position(&Self::ALL, &self)
+        match self {
+            Grant::SourceRoots => 0,
+            Grant::ArtifactRead => 1,
+            Grant::ArtifactPublish => 2,
+            Grant::Exec => 3,
+            Grant::Observe => 4,
+            Grant::Engine(Engine::Cranelift) => 5,
+            Grant::Engine(Engine::Llvm) => 6,
+            Grant::Engine(Engine::Wasm) => 7,
+            Grant::Linker => 8,
+            Grant::ProviderBindings => 9,
+            Grant::ExecutableOutput => 10,
+        }
     }
-}
-
-fn position<T: PartialEq>(all: &[T], item: &T) -> u8 {
-    let at = all
-        .iter()
-        .position(|each| each == item)
-        .expect("a closed set lists every value");
-    u8::try_from(at).expect("a closed set has fewer than 256 values")
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -362,8 +387,21 @@ impl KitInput {
         KitInput::TargetShell,
     ];
 
+    /// The explicit stable inventory tag; never reindexed or recycled.
     fn tag(self) -> u8 {
-        position(&Self::ALL, &self)
+        match self {
+            KitInput::Kernel => 0,
+            KitInput::Provider => 1,
+            KitInput::Supervisor => 2,
+            KitInput::LauncherPlatform => 3,
+            KitInput::Loader => 4,
+            KitInput::Engine(Engine::Cranelift) => 5,
+            KitInput::Engine(Engine::Llvm) => 6,
+            KitInput::Engine(Engine::Wasm) => 7,
+            KitInput::Linker => 8,
+            KitInput::RuntimeObjects => 9,
+            KitInput::TargetShell => 10,
+        }
     }
 }
 

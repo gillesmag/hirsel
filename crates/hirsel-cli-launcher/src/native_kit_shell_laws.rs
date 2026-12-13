@@ -37,6 +37,7 @@ fn shell() -> TargetShellDescriptor {
             addresses: range(BASE, LIMIT - BASE),
             // The shell's own startup and runtime pages at the window base.
             occupied: vec![range(BASE, 4 * PAGE)],
+            file_extent: 4 * PAGE,
         },
         patchable: vec![range(0x100, 16), range(0x200, 8)],
         unwind_anchors: [0x200].into(),
@@ -191,7 +192,7 @@ fn native_kit_shell_segment_geometry_refusals() {
     let shell = shell();
     let kit = bound(&shell);
     type Case = (&'static str, fn(&mut LayoutGeometry), ShellRefusal);
-    let cases: [Case; 11] = [
+    let cases: [Case; 13] = [
         (
             "writable executable",
             |p| p.segments[1].protection.execute = true,
@@ -222,10 +223,7 @@ fn native_kit_shell_segment_geometry_refusals() {
         ),
         (
             "end overflows the address space",
-            |p| {
-                p.segments[0].address = u64::MAX - (PAGE - 1);
-                p.segments[0].file_offset = 0;
-            },
+            |p| p.segments[0].address = u64::MAX - (PAGE - 1),
             ShellRefusal::OutOfRange { segment: 0 },
         ),
         (
@@ -252,6 +250,16 @@ fn native_kit_shell_segment_geometry_refusals() {
             "loaded smaller than its file bytes",
             |p| p.segments[1].memory_size = 0x10,
             ShellRefusal::SegmentSize { segment: 1 },
+        ),
+        (
+            "file bytes over the shell image",
+            |p| p.segments[0].file_offset = 0,
+            ShellRefusal::FileRange { segment: 0 },
+        ),
+        (
+            "file bytes over an earlier segment's",
+            |p| p.segments[1].file_offset = 5 * PAGE,
+            ShellRefusal::FileRange { segment: 1 },
         ),
     ];
     for (name, mutate, expected) in cases {

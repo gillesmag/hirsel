@@ -57,6 +57,8 @@ pub struct ShellGeometry {
     pub addresses: ByteRange,
     /// The shell's own loaded ranges, which no appended segment may overlap.
     pub occupied: Vec<ByteRange>,
+    /// The shell image's file length; appended file bytes start at or after it.
+    pub file_extent: u64,
 }
 
 /// The verified native shell of a target kit.
@@ -119,6 +121,7 @@ impl TargetShellDescriptor {
         put_u64(&mut out, geometry.page_align);
         put_ranges(&mut out, &[geometry.addresses]);
         put_ranges(&mut out, &geometry.occupied);
+        put_u64(&mut out, geometry.file_extent);
         put_ranges(&mut out, &self.patchable);
         put_len(&mut out, self.unwind_anchors.len());
         for anchor in &self.unwind_anchors {
@@ -215,6 +218,11 @@ pub enum ShellRefusal {
         segment: usize,
     },
     Overlap {
+        segment: usize,
+    },
+    /// The segment's file bytes overlap the shell image or an earlier
+    /// appended segment's file bytes.
+    FileRange {
         segment: usize,
     },
     PatchOutsideField {
@@ -326,6 +334,7 @@ fn check_segments(shell: &ShellGeometry, geometry: &LayoutGeometry) -> Result<()
         });
     }
     let mut placed: Vec<ByteRange> = Vec::with_capacity(count);
+    let mut written: Vec<ByteRange> = Vec::with_capacity(count);
     for (index, segment) in geometry.segments.iter().enumerate() {
         let protection = segment.protection;
         if protection.write && protection.execute {
@@ -354,7 +363,19 @@ fn check_segments(shell: &ShellGeometry, geometry: &LayoutGeometry) -> Result<()
         {
             return Err(ShellRefusal::Overlap { segment: index });
         }
+        let file = ByteRange {
+            start: segment.file_offset,
+            len: segment.file_size,
+        };
+        if file.start < shell.file_extent
+            || (file.len != 0 && written.iter().any(|other| other.overlaps(file)))
+        {
+            return Err(ShellRefusal::FileRange { segment: index });
+        }
         placed.push(range);
+        if file.len != 0 {
+            written.push(file);
+        }
     }
     Ok(())
 }
