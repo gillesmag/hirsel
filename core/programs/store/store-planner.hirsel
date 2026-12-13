@@ -261,13 +261,7 @@ fn largest_resident(
         let phase = match cut {
             Some(
                 fixed,
-            ) => order.max(
-                fixed_phase,
-                int.saturating_add(
-                    fixed,
-                    cut_work(r) - CUT_FIXED_BYTES + cut_zstd_for(r, tiered_queue),
-                ),
-            ),
+            ) => order.max(fixed_phase, int.saturating_add(fixed, cut_work(r) - CUT_FIXED_BYTES)),
             None => fixed_phase,
         }
         let needed = match directory_envelope(r, bank) {
@@ -328,17 +322,6 @@ fn pager_queue_for(resident: u64, queue: Option[(u64, u64)]) -> u64 {
     if let Some((floor, amount)) = queue {
         if resident >= floor {
             return amount
-        }
-    }
-    0
-}
-
-// Only a cut of Tiered frames builds the Zstd1 encoder, and a resident below
-// the Tiered floor holds no Tiered collection (§13.1 "The cut's budget").
-fn cut_zstd_for(resident: u64, queue: Option[(u64, u64)]) -> u64 {
-    if let Some((floor, _)) = queue {
-        if resident >= floor {
-            return pager.zstd1_cut_bytes()
         }
     }
     0
@@ -1264,6 +1247,7 @@ fn finish_disk_reservation(
     let write = 2 * frame
     writer_add(mut cut_parts, "checkpoint_task_fixed", CUT_FIXED_BYTES)
     writer_add(mut cut_parts, "cut_step", cut_step_bytes(l))
+    writer_add(mut cut_parts, "cut_zstd", pager.zstd1_cut_bytes())
     let cut_fixed = history.size_or(writer_total(cut_parts), unbounded)
     let tiered_floor = tiered_minimum(o)
     let tiered_queue = match tiered_floor {
@@ -1304,17 +1288,10 @@ fn finish_disk_reservation(
     if queue != 0 {
         writer_add(mut parts, "store.tiered_pager_queue", queue)
     }
-    let cut_zstd = cut_zstd_for(minimum, tiered_queue)
-    if cut_zstd != 0 {
-        writer_add(mut cut_parts, "cut_zstd", cut_zstd)
-    }
     writer_add(mut parts, "resident_limit", minimum)
     add_directory_terms(mut parts, minimum, o.head_directory_bytes)
     let work = cut_work(minimum) - CUT_FIXED_BYTES
-    let cut = history.size_or(
-        int.checked_add(int.saturating_add(cut_fixed, cut_zstd), work),
-        unbounded,
-    )
+    let cut = history.size_or(int.checked_add(cut_fixed, work), unbounded)
     // §12.9: a streamed Place plans its idle need. It keeps its write room for
     // life and asks its host for the rest of its largest phase, with the
     // journal worker's reclaim page, when the phase starts.

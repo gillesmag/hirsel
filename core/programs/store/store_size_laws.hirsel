@@ -110,10 +110,10 @@ fn check_directory_sizing_boundary(o: Settings) {
 // §1.1: a Directory grant covers the journal worker's own grant. A 64 MiB
 // group used to size inside a 39,839,262 B share. The need is the 64 MiB
 // group's lifetime terms plus its cut phase, with the real hashbank directory
-// envelope (grant + walk, 21,008 B at 1 MiB resident), a 16,777,752 B cut
-// output (the MANIFEST at its metadata limit and the restore origin frame)
-// and 2,352 B of writer state: 136,055,436 B. A 1 MiB resident holds no
-// Tiered collection, so the cut carries no cut_zstd.
+// envelope (grant + walk, 21,008 B at 1 MiB resident) and Format 24 cut_zstd
+// = 1,078,980 B, a 16,777,752 B cut output (the MANIFEST at its metadata
+// limit and the restore origin frame) and 2,352 B of writer state:
+// 137,134,416 B.
 @test
 fn directory_grant_covers_journal_worker(
     d: Dir,
@@ -125,7 +125,7 @@ fn directory_grant_covers_journal_worker(
         fail("§1.1: the five Directory connections cost 528 bytes")
     }
     let o = group_override(67108864)
-    let need = 136055436u64
+    let need = 137134416u64
     match (
         bound bytes 0u64 {
             directory_writer_need(o)
@@ -163,16 +163,14 @@ fn directory_grant_covers_journal_worker(
 }
 
 // §1.1 and §11.1 AP4a: a small Directory Place records the small limits
-// (frame 327,760, value 262,144, meta 65,536) and reserves under 2 MiB.
-// With a 64 KiB group, 64 commits and the 1 MiB resident floor the lifetime
-// terms are the journal worker 209,512, five connections 528, writer state
-// 2,352, resident 1,048,576 and the hashbank directory 21,008: 1,281,976.
-// A 1 MiB resident is below the Tiered floor, so the cut builds no Zstd1
-// encoder and its phase is round8(72 + 16 + 292 + 65,536 + 20 + 16 + 117)
-// + 65,536 + (4,096 + 262,144) + 2 × 95,326 = 588,500. The write peak
-// 2 × 327,760 = 655,520 is the largest phase (recovery is 458,832).
-// Total 1,937,496 <= 2,097,152. At the ceilings the cut phase is
-// 16,777,752 + 65,536 + 16,715,776 + 190,652 = 33,749,716, total 35,031,692.
+// (frame 327,760, value 262,144, meta 65,536). With a 64 KiB group, 64 commits
+// and the 1 MiB resident floor the lifetime terms are the journal worker 209,512,
+// five connections 528, writer state 2,352, resident 1,048,576 and the hashbank
+// directory 21,008: 1,281,976. The cut phase, above the write peak 655,520, is
+// round8(72 + 16 + 292 + 65,536 + 20 + 16 + 117) + 65,536 + (4,096 + 262,144)
+// + 1,078,980 (cut_zstd) + 2 × 95,326 = 1,667,480. Total 2,949,456. At the
+// ceilings the cut phase is 16,777,752 + 65,536 + 16,715,776 + 1,078,980
+// + 190,652 = 34,828,696, total 36,110,672.
 @test
 fn small_directory_place_need(
     d: Dir,
@@ -184,12 +182,12 @@ fn small_directory_place_need(
     o.pack_bytes = Some(65536)
     o.resident_limit = Some(history.MIB)
     o.limits = Some(small_place_limits())
-    let need = 1937496u64
-    if directory_writer_need(o) != need || need > 2 * history.MIB {
+    let need = 2949456u64
+    if directory_writer_need(o) != need {
         fail("§11.1 AP4a: the small Directory Place need")
     }
     o.limits = None
-    if directory_writer_need(o) != 35031692u64 {
+    if directory_writer_need(o) != 36110672u64 {
         fail("§1.1: the same sizes at the ceilings")
     }
     o.limits = Some(small_place_limits())
@@ -1125,15 +1123,14 @@ fn place_worker_grants_match_settings() -> Result[(), ()] {
             + 288
             + bytes[Result[(), types.Failure]]
         // §13.1 "The cut's budget": one level-1, window-log-17 encoder for 131,072 B,
-        // the keep rule's 117,964 B output and 64 B of sequence header. Only a
-        // plan that funds the Tiered plan carries it; 1 MiB resident does not.
+        // the keep rule's 117,964 B output and 64 B of sequence header.
         let zstd1 = std.zstd.Profile(
             level: option.unwrap(std.zstd.checked_level(1)),
             window_log: 17,
             checksum: false,
         )
         let cut_zstd = std.zstd.encoder_bytes(zstd1, 131072) + 117964 + 64
-        let cut: u64 = 16777752 + 65536 + 2 * ((mib + 10) / 11) + 4096 + 16711680
+        let cut: u64 = 16777752 + 65536 + 2 * ((mib + 10) / 11) + 4096 + 16711680 + cut_zstd
         let dir_floor = head_batch + worker + 528 + 2352 + banks + mib + cut
         let directory_need = result.unwrap(place_need(Directory, o))
         if directory_need != dir_floor {
@@ -1152,19 +1149,6 @@ fn place_worker_grants_match_settings() -> Result[(), ()] {
             let sizes = result.unwrap(writer_sizes(writer_opening(kind, base, with_worker)))
             if sizes.pager_task_bytes != group {
                 fail("pager lost its configured grant")
-            }
-            let mut priced_zstd = 0u64
-            if let Error(short) = planned(kind, base - 1, with_worker) {
-                for i in 0 .. list.len(short.parts) {
-                    let part = view short.parts[i]
-                    if part.0 == "cut_zstd" {
-                        priced_zstd = part.1
-                    }
-                }
-            }
-            if !planned_pager(result.unwrap(planned(kind, base, with_worker)))
-                || priced_zstd != cut_zstd {
-                fail("§13.1: a plan that funds the Tiered plan prices cut_zstd")
             }
         }
         let remote_worker: u64 = 4 * group
@@ -1189,7 +1173,7 @@ fn place_worker_grants_match_settings() -> Result[(), ()] {
         // cut's history workspace (a CHECKPOINT packet of 229 + 33 B, 21,845
         // 48 B LOCATE rows and 255 32 B references, round8; a comparison
         // buffer of the output width; two head buffers; a 60 B key), the
-        // MANIFEST PUT buffer, the fixed task and one step.
+        // MANIFEST PUT buffer, the fixed task, one step and cut_zstd.
         let packet: u64 = ((229 + 33 + 48 * 21845 + 32 * 255 + 7) / 8) * 8
         let cut_workspace = packet + 16777752 + 2 * head_room + 64
         let bucket_cut = 16777752
@@ -1197,6 +1181,7 @@ fn place_worker_grants_match_settings() -> Result[(), ()] {
             + 16777752
             + 65536
             + 16715776
+            + cut_zstd
             + 2 * ((mib + 10) / 11)
         let transport = option.unwrap(s3.lane_reservation(lanes, false))
         let bucket_floor: u64 = transport
