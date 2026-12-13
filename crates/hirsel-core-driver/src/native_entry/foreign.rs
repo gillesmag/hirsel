@@ -6,10 +6,12 @@ use crate::foreign_header::{Abi, Argument, Return};
 use cranelift_codegen::ir::{AbiParam, InstBuilder, MemFlagsData, Value};
 use hirsel_core_ir::release_recipe::ForeignLeaf;
 use hirsel_core_ir::{Loan, Param, PlaceTy, Signature, TypeId};
-use hirsel_core_layout::abi_layout as abi;
+use hirsel_core_layout::abi_layout::{self as abi, contained_v3 as v3};
 use hirsel_core_layout::{Body, CAbi, Carried, Case, Field, FieldTy, Repr, Scalar, Shape, Ty};
 use hirsel_cranelift::core::{NativeSignature, c_param};
 use std::collections::BTreeMap;
+
+mod contained;
 
 #[derive(Serialize)]
 pub(super) struct Function<'a> {
@@ -24,12 +26,13 @@ pub(super) struct Function<'a> {
     contained: Option<usize>,
 }
 
-/// A contained module the entry object holds: its pin and loan-area export
-/// name enter the plan, its artifact (FFI-15) follows from the pin.
+/// A contained module the entry object holds: its pin, loan-area export name
+/// and import bindings enter the plan, its artifact (FFI-15) follows from the pin.
 #[derive(Serialize)]
 pub(super) struct Contained<'a> {
     pin: String,
     loan_area: String,
+    imports: Vec<contained::Import>,
     #[serde(skip)]
     artifact: Option<&'a [u8]>,
 }
@@ -47,6 +50,10 @@ impl<'a> Function<'a> {
                 modules.push(Contained {
                     pin: module.hash.to_string(),
                     loan_area: format!("{}loan_area", leaf.symbols),
+                    imports: (leaf.imports().into_iter())
+                        .flat_map(|table| &table.rows)
+                        .map(contained::Import::new)
+                        .collect(),
                     artifact: archives.and_then(|archives| archives.artifact(module.hash)),
                 });
                 modules.len() - 1
@@ -73,6 +80,13 @@ impl<'a> Function<'a> {
     }
 }
 
+/// The runtime entry a slot calls with its descriptor.
+#[derive(Clone, Copy)]
+enum Runtime {
+    Foreign,
+    Contained,
+}
+
 /// How a function is entered: through its native C thunk, or through the
 /// runtime's contained call into a module.
 #[derive(Clone, Copy)]
@@ -88,10 +102,13 @@ pub(super) fn emit(
     functions: &[Function<'_>],
     modules: &[Contained<'_>],
 ) -> Result<bool> {
+    let mut wrappers = BTreeMap::new();
     let modules = modules
         .iter()
         .enumerate()
-        .map(|(index, module)| module_data(object, index, module))
+        .map(|(index, module)| {
+            contained::module_data(object, unwind, c_abi, &mut wrappers, index, module)
+        })
         .collect::<Result<Vec<_>>>()?;
     let mut entries = Vec::with_capacity(functions.len());
     let mut kinds = BTreeMap::new();
@@ -156,11 +173,11 @@ pub(super) fn emit(
                     function.interface,
                     &kinds,
                 )?,
-                "hirsel_core_foreign_call",
+                Runtime::Foreign,
             ),
             Route::Contained(module) => (
                 contained_call(object, index, function, &parsed, module, release, &kinds)?,
-                "hirsel_core_contained_call_v2",
+                Runtime::Contained,
             ),
         };
         calls.push(descriptor);
@@ -178,44 +195,6 @@ pub(super) fn emit(
         contained_kind(object, id, calls[index])?;
     }
     Ok(waits)
-}
-
-/// FFI-15: the module's artifact, in the read-execute segment at 64 KiB,
-/// and its descriptor.
-fn module_data(object: &mut ObjectModule, index: usize, module: &Contained<'_>) -> Result<DataId> {
-    let artifact = module
-        .artifact
-        .ok_or_else(|| format!("contained module {} was not compiled", module.pin))?;
-    let signature = object.make_signature();
-    let code = object
-        .declare_function(
-            &format!("hirsel.contained.artifact.{index}"),
-            Linkage::Local,
-            &signature,
-        )
-        .map_err(error)?;
-    object
-        .define_function_bytes(code, 1 << 16, artifact, &[])
-        .map_err(error)?;
-    let name = data::bytes(object, None, module.loan_area.as_bytes().to_vec(), 1)?;
-    let mut bytes = vec![0; abi::CONTAINED_MODULE_BYTES];
-    bytes[abi::CONTAINED_MODULE_LEN..abi::CONTAINED_MODULE_LEN + 8]
-        .copy_from_slice(&(artifact.len() as u64).to_le_bytes());
-    bytes[abi::CONTAINED_MODULE_LOAN_AREA_LEN..abi::CONTAINED_MODULE_LOAN_AREA_LEN + 8]
-        .copy_from_slice(&(module.loan_area.len() as u64).to_le_bytes());
-    let mut data = DataDescription::new();
-    data.define(bytes.into_boxed_slice());
-    data.set_align(8);
-    let code = object.declare_func_in_data(code, &mut data);
-    data.write_function_addr(abi::CONTAINED_MODULE_ARTIFACT, code);
-    let name = object.declare_data_in_data(name, &mut data);
-    data.write_data_addr(abi::CONTAINED_MODULE_LOAN_AREA, name, 0);
-    let operations = object
-        .declare_data("hirsel_core_contained_ops", Linkage::Import, false, false)
-        .map_err(error)?;
-    let operations = object.declare_data_in_data(operations, &mut data);
-    data.write_data_addr(abi::CONTAINED_MODULE_OPERATIONS, operations, 0);
-    define(object, &format!("hirsel.contained.module.{index}"), &data)
 }
 
 /// A contained kind: never entered through its thunk, released by the
@@ -286,12 +265,11 @@ fn contained_call(
         1,
     )?;
     let name = data::bytes(object, None, function.c_symbol.as_bytes().to_vec(), 1)?;
-    let mut bytes = vec![0; abi::CONTAINED_CALL_BYTES];
-    bytes[abi::CONTAINED_CALL_NAME_LEN..abi::CONTAINED_CALL_NAME_LEN + 8]
+    let mut bytes = vec![0; v3::CALL_BYTES];
+    bytes[v3::CALL_NAME_LEN..v3::CALL_NAME_LEN + 8]
         .copy_from_slice(&(function.c_symbol.len() as u64).to_le_bytes());
-    bytes[abi::CONTAINED_CALL_COUNT..abi::CONTAINED_CALL_COUNT + 8]
-        .copy_from_slice(&(count as u64).to_le_bytes());
-    bytes[abi::CONTAINED_CALL_RESULT] = match parsed.result {
+    bytes[v3::CALL_COUNT..v3::CALL_COUNT + 8].copy_from_slice(&(count as u64).to_le_bytes());
+    bytes[v3::CALL_RESULT] = match parsed.result {
         Return::Unit => abi::CONTAINED_RESULT_UNIT,
         Return::Scalar(Scalar::I64 | Scalar::U64) => abi::CONTAINED_RESULT_I64,
         Return::Scalar(Scalar::F32) => abi::CONTAINED_RESULT_F32,
@@ -299,15 +277,15 @@ fn contained_call(
         Return::Scalar(_) => abi::CONTAINED_RESULT_I32,
         Return::New(_) => abi::CONTAINED_RESULT_NEW,
     };
-    bytes[abi::CONTAINED_CALL_RELEASE] = u8::from(release);
+    bytes[v3::CALL_RELEASE] = u8::from(release);
     let mut data = DataDescription::new();
     data.define(bytes.into_boxed_slice());
     data.set_align(8);
     for (offset, id) in [
-        (abi::CONTAINED_CALL_MODULE, module),
-        (abi::CONTAINED_CALL_NAME, name),
-        (abi::CONTAINED_CALL_PARAMETERS, params),
-        (abi::CONTAINED_CALL_TYPES, types),
+        (v3::CALL_MODULE, module),
+        (v3::CALL_NAME, name),
+        (v3::CALL_PARAMETERS, params),
+        (v3::CALL_TYPES, types),
     ] {
         let global = object.declare_data_in_data(id, &mut data);
         data.write_data_addr(offset, global, 0);
@@ -317,7 +295,7 @@ fn contained_call(
             .get(kind)
             .ok_or_else(|| format!("FFI-5: no reached release for {kind}"))?;
         let global = object.declare_data_in_data(id, &mut data);
-        data.write_data_addr(abi::CONTAINED_CALL_NEW, global, 0);
+        data.write_data_addr(v3::CALL_NEW, global, 0);
     }
     define(object, &format!("hirsel.contained.call.{index}"), &data)
 }
@@ -511,7 +489,7 @@ fn slot(
     name: &str,
     parsed: &Abi<'_>,
     descriptor: DataId,
-    runtime: &str,
+    runtime: Runtime,
 ) -> Result<()> {
     let params = std::iter::once(Param::Value(Ty::Scalar(Scalar::U64)))
         .chain(parsed.arguments().map(|arg| match arg {
@@ -579,7 +557,17 @@ fn slot(
     let zero = f.constant(0);
     f.store(zero, result, 0);
     let descriptor = f.address(descriptor);
-    let status = f.value_call(runtime, I8, &[ctx, descriptor, words, result, site])?;
+    let status = match runtime {
+        Runtime::Foreign => {
+            f.value_call("hirsel_core_foreign_call", I8, &[ctx, descriptor, words, result, site])?
+        }
+        // A contained call's host state is unit, so null (FFI-15).
+        Runtime::Contained => {
+            let state = f.constant(0);
+            let args = [ctx, descriptor, state, words, result, site];
+            f.value_call(v3::CALL_SYMBOL, I8, &args)?
+        }
+    };
     let bits = f.load(I64, result, 0);
     match parsed.result {
         Return::Unit => sig.return_(&mut f.b, &[status], None),
