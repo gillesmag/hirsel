@@ -33,6 +33,23 @@ pub(super) fn approved_executor(
     }
 }
 
+fn beside_publication<T: Send>(
+    publish: impl FnOnce() -> Result<(), Failure> + Send,
+    work: impl FnOnce() -> T,
+) -> Result<T, Failure> {
+    std::thread::scope(|scope| {
+        let publishing = std::thread::Builder::new()
+            .name("hirsel-publish".into())
+            .spawn_scoped(scope, publish)
+            .map_err(|e| Failure::Unassembled(format!("could not start publication: {e}")))?;
+        let done = work();
+        match publishing.join() {
+            Ok(published) => published.map(|()| done),
+            Err(panic) => std::panic::resume_unwind(panic),
+        }
+    })
+}
+
 fn cached_assembly(
     publish: &Mutex<()>,
     lookup: impl FnOnce() -> io::Result<Option<AssemblyRecord>>,
@@ -134,13 +151,16 @@ pub(super) fn assemble<'a>(
     installed
         .check_registered_runtime(&launch_target, flavour)
         .map_err(|e| unassembled(&e))?;
-    {
-        let _publishing = ad.publish.lock().unwrap_or_else(|e| e.into_inner());
+    let publish = || -> Result<(), Failure> {
         within_deadline()?;
         lease
             .publish(&ad.code, verified.recipe_bytes())
-            .map_err(|e| unassembled(&e))?;
-    }
+            .map_err(|e| unassembled(&e))
+    };
+    let publish_locked = || {
+        let _publishing = ad.publish.lock().unwrap_or_else(|e| e.into_inner());
+        publish()
+    };
     let describe_template = |image: &File, record: &AssemblyRecord| {
         describe
             .map(|cancel| {
@@ -191,6 +211,7 @@ pub(super) fn assemble<'a>(
         })
         .map_err(|e| unassembled(&e))?
         {
+            publish()?;
             check(&record)?;
             let module_path = ad.records.module_path(record.identity);
             let hub_image = describe_hub(&module_path, true, record.digest, record.decoded_bytes)?;
@@ -224,7 +245,9 @@ pub(super) fn assemble<'a>(
         let mut module_native = native.clone();
         module_native.output = staging.path().join("module");
         within_deadline()?;
-        let built = verified.assemble_place_module(&ad.code, &lease, &module_native);
+        let built = beside_publication(publish_locked, || {
+            verified.assemble_place_module(&ad.code, &lease, &module_native)
+        })?;
         within_deadline()?;
         match built {
             Ok(product) => {
@@ -267,6 +290,7 @@ pub(super) fn assemble<'a>(
         }
     }
 
+    publish_locked()?;
     within_deadline()?;
     let audit = hirsel_core_driver::foreign_archive::late_load::selected(verified.recipe())
         .map_err(|e| unassembled(&e))?;

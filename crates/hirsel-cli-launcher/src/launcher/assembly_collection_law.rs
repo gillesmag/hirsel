@@ -1,10 +1,10 @@
-use super::cached_assembly;
+use super::{beside_publication, cached_assembly};
 use crate::launcher::{
     Admission, Launcher,
     Lifecycle::Leader,
     laws::Rig,
     objects::AssembledArtifact,
-    session::{Event, Request},
+    session::{Event, Failure, Request},
     stores::Stores,
 };
 use hirsel_core_driver::{AssemblyRecord, test_fixtures::admission::limits};
@@ -78,4 +78,28 @@ fn cached_assembly_survives_collection_until_it_can_be_reserved() {
     }
     assert_eq!(rig.ask(Request::Collect(vec![])), [Event::Collected(2)]);
     assert!(!module.exists());
+}
+
+#[test]
+fn assembly_runs_while_the_admitted_objects_publish() {
+    let (built, publishing_waits) = std::sync::mpsc::channel();
+    let answer = beside_publication(
+        move || {
+            publishing_waits
+                .recv_timeout(Duration::from_secs(30))
+                .map_err(|_| Failure::Unassembled("publication waited alone".into()))
+        },
+        move || {
+            built.send(()).unwrap();
+            7
+        },
+    );
+    assert_eq!(answer, Ok(7));
+}
+
+#[test]
+fn a_failed_publication_refuses_a_finished_assembly() {
+    let refusal = Failure::Unassembled("store refused the recipe".into());
+    let failed = refusal.clone();
+    assert_eq!(beside_publication(move || Err(failed), || 7), Err(refusal));
 }
