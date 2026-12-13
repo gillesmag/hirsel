@@ -26,7 +26,6 @@ impl Lanes {
     }
 }
 
-/// One row of a module's import table, in binary order.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ImportRow<T> {
     pub namespace: String,
@@ -39,7 +38,6 @@ pub struct ImportRow<T> {
 /// program; recipe admission answers from the recorded table.
 pub trait Bindings {
     type Target;
-    /// Whether the package maps this namespace.
     fn bound(&self, namespace: &str) -> bool;
     /// The public function that `field` names in the namespace's module, or the
     /// reason there is none: missing, private or of an unsupported shape.

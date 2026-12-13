@@ -4,7 +4,6 @@
 const EXIT_PREFIX: &[u8] = b"contained trap: exit ";
 const EXIT_TEXT_MAX: usize = EXIT_PREFIX.len() + 3;
 
-/// "contained trap: exit N" for every N in 0..=255, built at compile time.
 static EXIT_TEXTS: [([u8; EXIT_TEXT_MAX], usize); 256] = {
     let mut texts = [([0u8; EXIT_TEXT_MAX], 0); 256];
     let mut code = 0;
@@ -29,8 +28,6 @@ static EXIT_TEXTS: [([u8; EXIT_TEXT_MAX], usize); 256] = {
     texts
 };
 
-/// A static text a cause can lend, so a guest's exit code costs no host memory.
-/// POSIX keeps eight bits of a status; a wider code names its range.
 pub(crate) fn exit_text(code: u32) -> &'static [u8] {
     match EXIT_TEXTS.get(code as usize) {
         Some((text, len)) => &text[..*len],
@@ -42,7 +39,6 @@ pub(crate) fn exit_text(code: u32) -> &'static [u8] {
 mod tests {
     use super::exit_text;
 
-    /// The compile-time table spells every eight-bit code as decimal text.
     #[test]
     fn exit_text_spells_each_status_and_shares_one_text_above() {
         for code in 0..=255u32 {

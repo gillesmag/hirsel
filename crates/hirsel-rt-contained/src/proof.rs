@@ -1,4 +1,3 @@
-//! Closed synthetic guests. No package admission or image ABI changes.
 use super::*;
 use hirsel_core_contained::wasmtime::{Caller, Config, Engine, Module as Guest, TypedFunc};
 use hirsel_core_layout::contained_witness::{IMPORT_FREE, NUMERIC};
@@ -505,14 +504,12 @@ fn unbounded_loop_observes_a_pending_request_at_the_first_fuel_yield() {
             site: 73,
             callback: None,
         };
-        // Inject after preflight. There is no import and no scheduler turn.
         (*ctx).cancel_requested.store(true, Ordering::Release);
         let result = continuation::drive(&mut fixture.store, &mut task, async |s| {
             fixture.function.call_async(s, 200_000).await
         });
         assert!(matches!(result, Err(End::Recorded)));
         let spent = u64::MAX - fixture.store.as_ref().unwrap().get_fuel().unwrap();
-        // One interval plus at most one straight-line loop body.
         assert!((16384..=16394).contains(&spent), "{spent}");
         assert!(!(*ctx).cancel_requested.load(Ordering::Acquire));
         assert_eq!(
@@ -539,7 +536,6 @@ fn unbounded_loop_observes_a_pending_request_at_the_first_fuel_yield() {
 
 #[test]
 fn growth_debits_and_refusals_return_to_the_task() {
-    // grow(n) returns the old size, or -1. Maximum 4096 pages.
     let guest = module(
         b"\x00asm\x01\x00\x00\x00\
         \x01\x06\x01\x60\x01\x7f\x01\x7f\
@@ -617,7 +613,6 @@ fn protection_and_prior_cause() {
     }
 }
 
-// Closed numeric tests have no provider grants or handle cleanup.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn hirsel_core_socket_drop(_: *mut Context, _: u64) {
     panic!("unexpected socket")
@@ -644,9 +639,6 @@ fn generation_end_published_in_poll_waits_for_the_fiber_to_park() {
 }
 
 fn generation_end(in_poll: bool) {
-    // Drop the linker and InstancePre before calling. Only the Store then
-    // retains the import closure. A second marker lives on the Wasmtime
-    // fiber itself, across the suspension inside import.
     type Trace = Arc<Mutex<Vec<&'static str>>>;
     struct Marker(Trace, &'static str);
     impl Drop for Marker {

@@ -2,7 +2,6 @@ use super::{Argument, canonical_f32, canonical_f64};
 use hirsel_core_layout::abi_layout as abi;
 use std::ops::Range;
 
-// The argument tag and, for a loan, the element's scalar tag.
 pub(super) type ArgumentType = [u8; 2];
 
 pub(super) fn is_loan(ty: u8) -> bool {

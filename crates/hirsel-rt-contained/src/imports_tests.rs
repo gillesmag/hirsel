@@ -1,5 +1,3 @@
-//! v3 import rows bound into a plain linker, crossed through the S0 driver,
-//! and stopped by the guest-stop entries. Guests are local byte modules.
 use super::*;
 use crate::{
     driver,
@@ -39,9 +37,6 @@ fn name(text: &str) -> Vec<u8> {
     out
 }
 
-/// Seven imports from `env`, one per signature row in `SIGNATURES`, each
-/// forwarded by an export of the same name, and `repeat(n)`, which calls
-/// `unit(n)` for n down to 1.
 const SIGNATURES: [(&str, &[u8], &[u8]); 7] = [
     ("all", &[I32, I32, I64, I64, F32, F64], &[I64]),
     ("unit", &[I32], &[]),
@@ -110,7 +105,6 @@ fn guest() -> Guest {
     module(&bytes)
 }
 
-/// What a wrapper does after it reads its words.
 #[derive(Clone, Copy)]
 enum Mode {
     Complete,
@@ -182,7 +176,6 @@ unsafe extern "C" fn unit(
     v3::INVOKE_FAILED
 }
 
-/// Each result wrapper writes a word whose upper half a narrow lane drops.
 macro_rules! result {
     ($name:ident, $word:expr) => {
         unsafe extern "C" fn $name(
@@ -248,8 +241,6 @@ fn rows() -> &'static [Row] {
     Box::leak(rows.into_boxed_slice())
 }
 
-/// Run one operation on `store` with `crossing` as its import dispatch.
-///
 /// # Safety
 /// This task owns its context, with contained instances installed.
 unsafe fn enter<R>(
@@ -271,7 +262,6 @@ unsafe fn enter<R>(
     }
 }
 
-/// These tests release no handles and end no task through the run.
 static OPERATIONS: Operations = Operations {
     release: no_release,
     end_task: no_end,
@@ -279,8 +269,6 @@ static OPERATIONS: Operations = Operations {
 unsafe fn no_release(_: *mut Context, _: &Call, _: u64) {}
 unsafe fn no_end(_: Box<dyn std::any::Any>, _: *const c_void) {}
 
-/// Install the task's contained instances, as a first contained call does.
-///
 /// # Safety
 /// The current task owns `ctx`.
 unsafe fn install(ctx: *mut Context) {
@@ -353,9 +341,6 @@ impl Bound {
     }
 }
 
-/// Run `body` on a root task with contained instances installed, and check
-/// that the crossing leaves the callback idle, the guard released and every
-/// byte refunded.
 fn with_instances(mut body: impl FnMut(*mut Context, &Guest)) {
     let guest = guest();
     root(|ctx| unsafe {
@@ -481,7 +466,6 @@ fn guest_stops_outside_an_import_fail_as_a_boundary() {
             }
             assert_eq!(hirsel_core_contained_guest_exit(ctx, 4), 1);
             assert_eq!((*ctx).causes.iter().count(), 1);
-            // The first cause stands; a later stop records nothing.
             assert_eq!(hirsel_core_contained_guest_trap(ctx), 1);
             assert_eq!((*ctx).causes.iter().count(), 1);
             assert_eq!(callback(ctx).copied(), installed.then_some(Callback::Idle));
@@ -505,7 +489,6 @@ fn crossing_allocations_child() {
             bound.call(ctx, "repeat", &params).unwrap();
             counts.push(crate::measure::ALLOCS.load(Ordering::Relaxed) - before);
         }
-        // Past warm-up, an entry allocates the same at zero and 1024 crossings.
         assert!(
             counts[1..].iter().all(|&count| count == counts[4]),
             "{counts:?}"

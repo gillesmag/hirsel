@@ -30,7 +30,6 @@ pub trait Host {
     fn remaining(&self) -> Option<u64>;
     fn debit(&mut self, n: u64) -> Result<(), Stop>;
     fn checkpoint(&mut self) -> Result<(), Stop>;
-    /// Pay the dispatch step and enter the checked callback.
     fn dispatch(&mut self, slot: usize, word: u32, bytes: GuestMemory<'_>) -> Result<u32, Stop>;
 }
 

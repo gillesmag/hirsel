@@ -18,7 +18,6 @@ use hirsel_core_contained::wasmtime::{
 use std::ops::Range;
 use std::sync::{Arc, Mutex};
 
-/// At most this many idle slots of each kind, 4 TiB of idle reservations.
 const MOST_IDLE: u64 = 1024;
 
 fn page() -> usize {
@@ -30,7 +29,6 @@ fn round_up(bytes: usize, page: usize) -> usize {
     bytes.div_ceil(page) * page
 }
 
-/// A mapping's start and length; idle while held by a cache.
 struct Mapping(*mut u8, usize);
 
 // SAFETY: a mapping is owned by exactly one holder at a time, and shared
@@ -39,8 +37,6 @@ unsafe impl Send for Mapping {}
 unsafe impl Sync for Mapping {}
 
 impl Mapping {
-    /// A fresh `PROT_NONE` private anonymous mapping, as Wasmtime's
-    /// `Mmap::reserve` makes.
     fn reserve(len: usize) -> std::io::Result<Self> {
         // SAFETY: a fresh anonymous mapping aliases nothing.
         let at = unsafe {
@@ -59,7 +55,6 @@ impl Mapping {
         Ok(Self(at.cast(), len))
     }
 
-    /// Make `[offset, offset + len)` readable and writable.
     fn open(&self, offset: usize, len: usize) -> std::io::Result<()> {
         if len == 0 {
             return Ok(());
@@ -78,8 +73,6 @@ impl Mapping {
         Ok(())
     }
 
-    /// Replace `[offset, offset + len)` with fresh zero pages under
-    /// `PROT_NONE`, in one call.
     fn reset(&self, offset: usize, len: usize) -> bool {
         if len == 0 {
             return true;
@@ -107,7 +100,6 @@ impl Drop for Mapping {
     }
 }
 
-/// One kind's idle slots, most recently ended last.
 struct Idle {
     most: usize,
     slots: Mutex<Vec<Mapping>>,
@@ -160,15 +152,12 @@ impl Slots {
     }
 }
 
-/// A linear memory in its slot.
 struct Memory {
     slots: Arc<Slots>,
     slot: Option<Mapping>,
-    /// The pre-guard's length: the base's offset in the slot.
     pre: usize,
     reserved: usize,
     len: usize,
-    /// Accessible bytes from the base, page-rounded.
     open: usize,
 }
 
@@ -244,7 +233,6 @@ fn refused(error: std::io::Error) -> String {
     error.to_string()
 }
 
-/// The engine's creators over the run's caches.
 #[derive(Clone)]
 pub(crate) struct Creator(pub(crate) Arc<Slots>);
 
@@ -290,7 +278,6 @@ unsafe impl MemoryCreator for Creator {
     }
 }
 
-/// A fiber stack in its slot: one guard page, then the stack.
 struct Stack {
     slots: Arc<Slots>,
     slot: Option<Mapping>,
@@ -384,7 +371,6 @@ unsafe impl StackCreator for Creator {
 mod tests {
     use super::*;
 
-    /// The permissions `/proc/self/maps` gives the page at `at`.
     fn protection(at: usize) -> String {
         let maps = std::fs::read_to_string("/proc/self/maps").unwrap();
         for line in maps.lines() {
@@ -399,10 +385,6 @@ mod tests {
         panic!("{at:#x} is not mapped");
     }
 
-    /// FW31 at the slot: a memory made in the slot of one that grew to 18
-    /// pages and wrote them sees zeros in its 2 pages, and the kernel holds
-    /// every page past them `PROT_NONE` again, so a guest access there traps
-    /// as it would in a fresh reservation.
     #[test]
     fn reused_slot_is_zeroed_and_closed_past_its_size() {
         const PAGE: usize = 65536;

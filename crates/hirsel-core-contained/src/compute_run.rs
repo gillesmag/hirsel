@@ -38,7 +38,6 @@ pub struct Guest {
     close: TypedFunc<(), u32>,
 }
 
-/// Phase codes of the control record.
 pub const IDLE: u32 = 0;
 pub const RETIRED: u32 = 4;
 pub const HELD: u32 = 5;
@@ -89,7 +88,6 @@ impl Guest {
         }))
     }
 
-    /// The phase the instance rests in and the bytes its state holds.
     pub fn rest(&self) -> Result<(u32, u64)> {
         if self.retired {
             return Ok((RETIRED, 0));
@@ -105,7 +103,6 @@ impl Guest {
         }
     }
 
-    /// Discard the state of a held machine.
     pub fn close(&mut self) -> Result<()> {
         if self.rest()?.0 != HELD {
             return Err("compute machine is not held".into());
@@ -232,7 +229,6 @@ impl Guest {
         Ok(outcome)
     }
 
-    /// A run stop retires the invocation and names itself in word 6.
     fn run_stop(&self) -> Result<Outcome> {
         match self.control()? {
             [2, 4, 0, 0, 0, 0, 32, 0, 0, 0] => Ok(Outcome::HostMemory),

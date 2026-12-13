@@ -15,21 +15,15 @@
 //! must fit [`ENGINE_STACK_BUDGET`].
 use wasmparser::Operator;
 
-/// The C stack every compute module links with.
 pub const C_STACK_BYTES: u32 = 65536;
 
-/// S2.1's base charge per activation: 42 slots of 16 bytes. Safari Worker depths
-/// in G0 fit `capacity / (42 + slots)` exactly (`wasm32-v2-g0-engine-probe.md`).
+/// S2.1 base charge per activation (42 slots of 16 bytes, matching Safari Worker frame sizing).
 pub const ENGINE_FRAME_BYTES: u64 = 672;
-/// S2.1's charge per parameter, local and operand slot; 16 bytes covers `v128`.
+/// S2.1 charge per parameter, local and operand slot; 16 bytes covers `v128`.
 pub const ENGINE_SLOT_BYTES: u64 = 16;
-/// S2.4: at most a quarter of the smallest Wasm chain G0 measured, in S2.1's
-/// units. The smallest is a Safari Worker under a 200-frame JS caller: 376 frames
-/// of 20 slots (Playwright WebKit 26.6, 372,992 bytes) and 508 frames of 4 slots
-/// (Safari 27.2, 373,888 bytes). A quarter is 93,248 and 93,472; 91 KiB is below both.
+/// S2.4 budget: below a quarter of Safari Worker Wasm stack capacity under a 200-frame JS caller.
 pub const ENGINE_STACK_BUDGET: u64 = 91 << 10;
 
-/// Frames and calls of each function, in function index order.
 pub struct CallGraph {
     frames: Vec<u64>,
     engine: Vec<u64>,
@@ -37,7 +31,6 @@ pub struct CallGraph {
     roots: Vec<u32>,
 }
 
-/// One function, or one bounded recursion, on the deepest path.
 #[derive(Debug)]
 pub struct StackStep {
     pub functions: Vec<u32>,
@@ -46,15 +39,11 @@ pub struct StackStep {
 
 #[derive(Debug)]
 pub enum StackRefusal {
-    /// The deepest path needs more than [`C_STACK_BYTES`].
     Deep { bytes: u64, path: Vec<StackStep> },
-    /// A recursion the caller did not declare bounded.
     Cycle(Vec<u32>),
-    /// The deepest path needs more engine stack than [`ENGINE_STACK_BUDGET`].
     Engine { bytes: u64, path: Vec<StackStep> },
 }
 
-/// S2 on a module: its deepest engine path and each function's own depth.
 pub struct EngineStack {
     pub bytes: u64,
     pub path: Vec<StackStep>,
@@ -62,12 +51,10 @@ pub struct EngineStack {
     pub depth: Vec<u64>,
 }
 
-/// One function's S2.1 charge: `locals` counts its parameters and declared locals.
 pub fn engine_weight(locals: u32, operand_height: u32) -> u64 {
     ENGINE_FRAME_BYTES + ENGINE_SLOT_BYTES * (u64::from(locals) + u64::from(operand_height))
 }
 
-/// A component walk: every component's cost, depth and deepest callee component.
 struct Walk {
     components: Vec<Vec<u32>>,
     component_of: Vec<usize>,
@@ -101,7 +88,6 @@ pub(super) fn function(
     let pointer = |index: &u32| Some(*index) == stack_pointer;
     let (mut frame, mut calls, mut types) = (0u64, Vec::new(), Vec::new());
     let mut kept: Option<u32> = None;
-    // The prologue's frame base local and frame size, once it has run.
     let mut base: Option<(u32, i32)> = None;
     let mut depth = 0usize;
     let sized = |rest: &[Operator]| match rest {
@@ -194,12 +180,10 @@ impl CallGraph {
         }
     }
 
-    /// Functions in the module's code section.
     pub fn functions(&self) -> usize {
         self.frames.len()
     }
 
-    /// Each component's cost under `weights` and its deepest path to a leaf.
     fn walk(
         &self,
         weights: &[u64],
@@ -248,7 +232,6 @@ impl CallGraph {
         })
     }
 
-    /// The deepest path from an export under `walk`.
     fn root_path(&self, walk: &Walk) -> (u64, Vec<StackStep>) {
         let start = self
             .roots

@@ -11,8 +11,6 @@ pub use stack::{
     EngineStack, StackRefusal, StackStep,
 };
 
-/// An export a compute module must hold: its name, kind, and for a function
-/// its parameters and results.
 pub type Export = (
     &'static str,
     ExternalKind,
@@ -34,13 +32,10 @@ const ABI: &[Export] = {
     ]
 };
 
-/// Check a linked compute module behind the compute ABI and read its call
-/// graph.
 pub fn check_compute_abi(bytes: &[u8], pages: u32) -> Result<CallGraph, String> {
     check(bytes, pages, ABI)
 }
 
-/// The installed compiler's synthetic packet law has one extra private staging entry.
 pub fn check_compute_packet_fixture_abi(bytes: &[u8], pages: u32) -> Result<CallGraph, String> {
     use ValType::I32;
     let mut exports = ABI.to_vec();
@@ -49,7 +44,6 @@ pub fn check_compute_packet_fixture_abi(bytes: &[u8], pages: u32) -> Result<Call
     check(bytes, pages, &exports)
 }
 
-/// The `i32.const` a constant expression holds, read as an address.
 fn address(expr: &ConstExpr) -> Result<Option<u32>, String> {
     let mut ops = expr.get_operators_reader();
     let first = ops.read().map_err(|e| e.to_string())?;
@@ -60,9 +54,7 @@ fn address(expr: &ConstExpr) -> Result<Option<u32>, String> {
     })
 }
 
-/// Check a linked module that exports exactly `signatures`, sorted by name, and
-/// read its call graph: the compute ABI's check for a module that holds some
-/// other export set.
+/// `signatures` must be sorted by name.
 pub fn check_compute_exports(
     bytes: &[u8],
     pages: u32,
@@ -71,7 +63,6 @@ pub fn check_compute_exports(
     check(bytes, pages, signatures)
 }
 
-/// `signatures` is sorted by name.
 fn check(bytes: &[u8], pages: u32, signatures: &[Export]) -> Result<CallGraph, String> {
     // The runtime archive's features (`compute-rt.json`). Tail calls stay out: F
     // transfers run on the loop (W12), so no call shrinks the engine stack (S2).
@@ -95,7 +86,6 @@ fn check(bytes: &[u8], pages: u32, signatures: &[Export]) -> Result<CallGraph, S
     let mut indirect = Vec::new();
     for item in Parser::new(0).parse_all(bytes) {
         let payload = item.map_err(|e| e.to_string())?;
-        // Each body is validated one operator at a time to read its S2.1 weight.
         if let ValidPayload::Func(func, body) =
             validator.payload(&payload).map_err(|e| e.to_string())?
         {
@@ -249,7 +239,6 @@ fn check(bytes: &[u8], pages: u32, signatures: &[Export]) -> Result<CallGraph, S
             }
         }
     }
-    // A call through the table may reach every entry whose signature matches.
     let mut reach: HashMap<u32, Vec<u32>> = HashMap::new();
     let mut calls = direct;
     for (callees, types_called) in calls.iter_mut().zip(indirect) {
@@ -271,7 +260,6 @@ fn check(bytes: &[u8], pages: u32, signatures: &[Export]) -> Result<CallGraph, S
     Ok(CallGraph::new(frames, engine, calls, roots))
 }
 
-/// Read the canonical compute descriptor for SDK generation.
 pub fn compute_descriptor(wasm: &[u8]) -> Result<&[u8], String> {
     let mut data = None;
     for item in Parser::new(0).parse_all(wasm) {

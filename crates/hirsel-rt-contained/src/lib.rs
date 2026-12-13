@@ -49,8 +49,6 @@ mod slots;
 use imports::{Callback, Crossing, ModuleV3};
 use loans::{ArgumentType, LoanLayout, is_loan, loan_bytes, round8};
 
-/// The calling task's live instances, one per contained module, and its
-/// import callback.
 #[derive(Default)]
 struct Instances {
     live: Vec<(usize, Box<Live>)>,
@@ -84,9 +82,7 @@ pub(crate) struct Live {
     store: Option<Store<State>>,
     instance: Instance,
     memory: Memory,
-    /// Its store's crossing words.
     words: imports::Words,
-    /// This instance's generation, unique in the process.
     id: u64,
 }
 
@@ -161,7 +157,6 @@ impl ResourceLimiterAsync for State {
         Ok(())
     }
 
-    /// Eight bytes per table element.
     async fn table_growing(
         &mut self,
         current: usize,
@@ -202,7 +197,6 @@ impl Drop for Charges {
 
 static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
 
-/// The run owns its configured engine, slot caches and prepared modules together.
 struct RunEngine {
     engine: ImageEngine,
     prepared: Mutex<HashMap<usize, InstancePre<State>>>,
@@ -224,7 +218,6 @@ impl RunEngine {
     }
 }
 
-/// The module's instance template, linked against its own import rows.
 fn prepared(runtime: &RunEngine, module: &'static ModuleV3) -> Result<InstancePre<State>, Error> {
     let mut prepared = runtime
         .prepared
@@ -360,16 +353,9 @@ unsafe fn instantiate(
     }))
 }
 
-/// FFI-14's closed trap map. Any other ending is a failed runtime invariant:
-/// under Wasmtime 48.0.10 (`wasmtime-environ` `trap_encoding.rs`), the other 28
-/// `Trap` variants belong to threads, GC, function references, exceptions,
-/// stack switching, components or epochs, none admitted by `ADMITTED_FEATURES`
-/// or `epoch_interruption(false)`; `ResourceLimiter` refusals return
-/// `Ok(false)` (−1 or `Stop::Capacity`); an import's crossing ends the entry
-/// only with a recorded cause, a boundary, `Exit` or
-/// `Trap::UnreachableCodeReached`; and host `OutOfMemory` / `ENOMEM` errors stop as
-/// `HostMemory` in `settle`, `memory_grow_failed` and `unwrap_host` before
-/// reaching this map (contained-trap-lead-3092 REPORT.md).
+/// FFI-14 closed trap map. Other Wasmtime `Trap` variants belong to unadmitted
+/// features or disabled epochs; limiter refusals and host memory stops end
+/// before reaching this map.
 fn trap_text(error: &Error) -> &'static [u8] {
     if let Some(Exit(code)) = error.downcast_ref::<Exit>() {
         return exit_text::exit_text(*code);
@@ -406,8 +392,6 @@ unsafe fn host<T>(site: u64, call: impl FnOnce() -> T) -> T {
     }
 }
 
-/// The packed argument types.
-///
 /// # Safety
 /// The descriptor's type row has `count` entries.
 unsafe fn types(call: &Call) -> &[ArgumentType] {
@@ -815,8 +799,6 @@ mod tests {
     use hirsel_core_contained::wasmtime::OutOfMemory;
     use std::process::Command;
 
-    /// This test binary again: directly on the host's own architecture, and
-    /// through the explicitly selected ARM runner under QEMU.
     #[expect(
         clippy::disallowed_methods,
         reason = "a test runs the program it built, under the selected ARM runner when there is one"

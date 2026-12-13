@@ -36,7 +36,6 @@ pub(crate) struct ModuleV3 {
 pub(crate) type Wrapper =
     unsafe extern "C" fn(*mut Context, *mut c_void, *mut c_void, *mut u64, *mut u64, u64) -> u8;
 
-/// One import row.
 #[repr(C)]
 pub(crate) struct Row {
     namespace: *const u8,
@@ -95,7 +94,6 @@ unsafe fn bytes(data: *const u8, len: usize) -> &'static [u8] {
 }
 
 impl ModuleV3 {
-    /// The module's import rows.
     pub fn rows(&self) -> &'static [Row] {
         if self.import_count == 0 {
             &[]
@@ -134,7 +132,6 @@ impl Row {
 /// engine rendezvous orders every access.
 pub(crate) type Words = Arc<[AtomicU64]>;
 
-/// Enough words for the widest row, allocated once per instance.
 pub(crate) fn words(rows: &[Row]) -> Words {
     let lanes = rows.iter().map(|row| row.param_count).max().unwrap_or(0);
     (0..=lanes).map(|_| AtomicU64::new(0)).collect()
@@ -149,7 +146,6 @@ fn core(lane: Lane) -> ValType {
     }
 }
 
-/// Define each row in the module's linker with its exact core signature.
 pub(crate) fn bind(linker: &mut Linker<State>, rows: &'static [Row]) -> Result<(), Error> {
     for (slot, row) in rows.iter().enumerate() {
         let (params, result) = row.lanes()?;
@@ -171,8 +167,6 @@ pub(crate) fn bind(linker: &mut Linker<State>, rows: &'static [Row]) -> Result<(
     Ok(())
 }
 
-/// The guest side of one crossing, on the engine fiber: put the lanes in the
-/// store's words, park until the task replies and return its result word.
 fn cross(
     caller: Caller<'_, State>,
     slot: usize,
@@ -221,15 +215,12 @@ fn cross(
     Ok(())
 }
 
-/// A guest stop that a running import's target recorded.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum GuestStop {
     Exit(u32),
     Trap,
 }
 
-/// The task's import callback: idle, running a reverse wrapper, or stopped by
-/// the target's first guest stop.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum Callback {
     #[default]
@@ -238,8 +229,6 @@ pub(crate) enum Callback {
     Stopped(GuestStop),
 }
 
-/// The task's callback state, once it has entered contained code.
-///
 /// # Safety
 /// The current task owns `context`; the borrow ends before any task operation.
 pub(crate) unsafe fn callback<'a>(context: *mut Context) -> Option<&'a mut Callback> {
@@ -254,8 +243,6 @@ pub(crate) unsafe fn callback<'a>(context: *mut Context) -> Option<&'a mut Callb
     }
 }
 
-/// The task side of one entry's crossings: the module's rows and the store's
-/// words, and the contained call's site.
 pub(crate) struct Crossing {
     pub rows: &'static [Row],
     pub words: Words,
@@ -309,7 +296,6 @@ impl Crossing {
     }
 }
 
-/// The entry's dispatch callback over `crossing`.
 pub(crate) fn invoke(
     crossing: &Crossing,
 ) -> impl FnMut(*mut Context, usize, u32, GuestMemory<'_>) -> Result<u32, End> + '_ {

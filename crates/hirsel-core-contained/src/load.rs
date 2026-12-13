@@ -26,7 +26,6 @@ pub fn is_host_memory(error: &Error) -> bool {
     })
 }
 
-/// An engine that loads precompiled code from the executable image.
 pub struct ImageEngine(Engine);
 
 impl ImageEngine {
@@ -50,7 +49,6 @@ impl ImageEngine {
         Engine::new(&config).map(Self)
     }
 
-    /// The engine that stores and linkers of loaded modules use.
     pub fn engine(&self) -> &Engine {
         &self.0
     }

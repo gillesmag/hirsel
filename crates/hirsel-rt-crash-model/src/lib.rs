@@ -65,7 +65,6 @@ pub mod crash {
     /// Seeds without it keep their patterns (none, all, first, last, alternate).
     pub const SECTOR_SUBSET: u64 = 1 << 62;
 
-    /// What a damaged restart kept of one file's pending bytes.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub enum Image {
         Old,
@@ -83,18 +82,12 @@ pub mod crash {
             z ^ (z >> 31)
         }
 
-        /// Returns the number of candidate sectors of a sector-written file.
         fn file(&mut self, durable: &mut Vec<u8>, live: &[u8], direct: Option<u64>) -> usize {
             const SECTOR: usize = 512;
             if durable == live {
                 return 0;
             }
             if let Some(mask) = direct {
-                // An interrupted durable write lands as any subset of its sectors, below
-                // or past durable EOF; a hole before a landed sector reads as
-                // zeros. Every sector that differs or lies past EOF is a
-                // candidate; the mask picks none, all, the first, the last or
-                // alternate candidates.
                 let old_len = durable.len();
                 let candidates: Vec<usize> = (0..live.len())
                     .step_by(SECTOR)
@@ -170,8 +163,6 @@ pub mod crash {
     }
 
     impl FileSystem {
-        /// Provider issue for a model operation. Delivery is immediate because
-        /// the model has no asynchronous host state.
         pub fn issue(&mut self, op: &Op<'_>) {
             self.apply(op);
         }
@@ -230,14 +221,11 @@ pub mod crash {
             }
         }
 
-        /// Persist one directory entry before a crash, leaving unrelated
-        /// directory operations volatile.
         pub fn persist_name(&mut self, name: &str) {
             self.durable_names
                 .insert(name.to_owned(), self.live_names[name]);
         }
 
-        /// Persist one removal before a crash, leaving other names untouched.
         pub fn persist_removal(&mut self, name: &str) {
             assert!(!self.live_names.contains_key(name));
             assert!(self.durable_names.remove(name).is_some());
@@ -331,7 +319,6 @@ pub mod crash {
             self.live_data.insert(inode, bytes);
         }
 
-        /// Persists a completed write and any size change needed to read it.
         pub fn persist_range(&mut self, inode: u64, at: usize, bytes: &[u8]) {
             if bytes.is_empty() {
                 return;
@@ -350,7 +337,6 @@ pub mod crash {
             self.persist_range(inode, range.start, &bytes);
         }
 
-        /// Persists every byte written before an explicit file barrier.
         pub fn sync_inode(&mut self, inode: u64) {
             self.sync_image(inode, self.live_data[&inode].clone());
         }
@@ -371,8 +357,6 @@ pub mod crash {
             }
         }
 
-        /// Every boundary, including before the first operation and after the
-        /// last, is a valid deterministic crash cut.
         pub fn cuts(operation_count: usize) -> std::ops::RangeInclusive<usize> {
             0..=operation_count
         }
