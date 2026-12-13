@@ -1168,7 +1168,10 @@ fn harness_open_class_publish_and_upgrade(
     let Error(Denied) = places.remove(on2, b"k1", fixed_reach.place) else {
         fail("remove accepted the valid PlaceKey of another class")
     }
-    let Ok(Exists(still_live)) = places.ensure(on1, b"k1", b"s1") else {
+    let Error(Denied) = places.ensure(on1, b"k1", b"s1") else {
+        fail("ensure through another template disclosed the upgraded child")
+    }
+    let Ok(Exists(still_live)) = places.ensure(on2, b"k1", b"s1") else {
         fail("wrong-class removal changed the authorized child")
     }
     assert(still_live.place == reach1.place)

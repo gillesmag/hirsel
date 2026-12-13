@@ -3683,8 +3683,9 @@ collection ("Collect") beside `groups`, `deploys` and `pins`.
 **`ensure`.** Through `on(p, template)`, `ensure` is the transaction of "`ensure`" with
 one more row: a template the class does not hold answers `Error(Unpublished)` and changes
 nothing. The child's group row names the template's assembly and file generation. An upgrade that changes the generation starts a replacement with its own directory descriptor, including in a pool. A template is no
-part of a child's identity: `ensure` of an existing key answers `Exists` whatever
-template the child runs, and never moves it.
+part of a child's identity, and `ensure` never moves a child: of an existing key it
+answers `Exists` only through the template the child runs and `Denied` through any other,
+as `list` names only that template's children.
 
 **`upgrade`.** `upgrade(on(p, template), key, expected, fates)` moves one child to `template`:
 
