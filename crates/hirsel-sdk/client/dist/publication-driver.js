@@ -5,6 +5,7 @@
  * @import {QueueReply} from './protocol/frame.js'
  */
 import { eventCallback } from './event.js';
+import { empty } from './fifo.js';
 /**
  * @import {BatchFrame, Sub} from './image.js'
  */
@@ -288,7 +289,7 @@ export class PublicationDriver {
             this.deliveryPoolUsed = 0;
         }
         if (this.scratchDeliveries.length !== 0)
-            this.scratchDeliveries.length = 0;
+            empty(this.scratchDeliveries);
     }
     commitAdjacentBatch = (/**
      * @returns {boolean}
@@ -487,7 +488,8 @@ export class PublicationDriver {
                 await this.session.incompatible(1008, epoch);
         }
         finally {
-            complete.length = ends.length = 0;
+            empty(complete);
+            empty(ends);
             seen.clear();
         }
     }

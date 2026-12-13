@@ -2,6 +2,7 @@
  * @import {BatchFrame} from './image.js'
  */
 import { WindowRefused } from './client-api.js';
+import { empty } from './fifo.js';
 /**
  * @import {SendWindow} from './credit.js'
  */
@@ -547,7 +548,7 @@ export class OrderedDispatch {
         const list = this.claimList;
         if (list.length !== 0 && calls < callsMax) {
             const candidates = this.scratchCandidates;
-            candidates.length = 0;
+            empty(candidates);
             for (let ci = 0; ci < list.length && calls < callsMax; ci++) {
                 const claim = list[ci];
                 if (claim.queue.items.first === undefined)
@@ -561,7 +562,7 @@ export class OrderedDispatch {
                     byte_count += BigInt(size);
                     head_bytes ||= size;
                 }
-                candidates.length = 0;
+                empty(candidates);
             }
         }
         want.calls = calls;
@@ -679,7 +680,7 @@ export class OrderedDispatch {
             }
         }
         const queues = this.scratchQueues;
-        queues.length = 0;
+        empty(queues);
         /**
          * @type {Item[] | undefined}
          */
@@ -698,7 +699,7 @@ export class OrderedDispatch {
             }
         }
         if (owed) {
-            queues.length = 0;
+            empty(queues);
             return this.pumpOwed(owed, window);
         }
         for (let i = 0; i < queues.length; i++) {
@@ -730,13 +731,13 @@ export class OrderedDispatch {
                 }
             if (next) {
                 const savedQueues = queues.slice();
-                queues.length = 0;
+                empty(queues);
                 return this.claim(next, window).then(() => this.pumpQueues(savedQueues, window, 0));
             }
             this.opening.clear();
         }
         const result = this.pumpQueues(queues, window, 0);
-        queues.length = 0;
+        empty(queues);
         return result;
     }
     /**
@@ -807,7 +808,7 @@ export class OrderedDispatch {
                 (queue.claim));
                 if (!claim || (hasOpening && this.opening.has(queue)))
                     continue;
-                candidates.length = 0;
+                empty(candidates);
                 this.eligible(claim, candidates, Math.min(callsMax + 1, availCalls + 1));
                 for (let ci = 0; ci < candidates.length; ci++) {
                     const item = candidates[ci], slot = item.call.binding?.slot;
@@ -845,7 +846,7 @@ export class OrderedDispatch {
                     count++;
                     size += price;
                 }
-                candidates.length = 0;
+                empty(candidates);
             }
             if (count) {
                 const issued = count === 1 ? this.issueSingle(claims[0], items[0], prices[0], window)
@@ -859,7 +860,10 @@ export class OrderedDispatch {
             this.finishPumpQueues(queues);
         }
         finally {
-            claims.length = items.length = prices.length = candidates.length = 0;
+            empty(claims);
+            empty(items);
+            empty(prices);
+            empty(candidates);
         }
     }
     /**
@@ -920,7 +924,10 @@ export class OrderedDispatch {
             if (items.length && (size + price + callHeader > window.frameMax || items.length === callsMax)) {
                 if (!await this.issueBatch(claims, items, prices, items.length, size, window))
                     return;
-                claims.length = items.length = prices.length = size = 0;
+                empty(claims);
+                empty(items);
+                empty(prices);
+                size = 0;
                 availCalls = window.availableCalls;
                 availBytes = window.availableBytes;
             }
@@ -1561,13 +1568,13 @@ export class OrderedDispatch {
         let singleThrough = -1n;
         let multiClaims = false;
         let rowCount = 0;
-        rows.length = 0;
+        empty(rows);
         try {
             for (let group = 0; group < unitCount; group++) {
                 const frame = frames[group], frameRows = frame.values[6];
                 let unit = units[group];
                 if (unit)
-                    unit.length = 0;
+                    empty(unit);
                 else
                     units[group] = unit = [];
                 for (let r = 0; r < frameRows.length; r++) {
@@ -1630,7 +1637,7 @@ export class OrderedDispatch {
         finally {
             if (multiClaims || singleClaim)
                 through.clear();
-            rows.length = 0;
+            empty(rows);
             for (let i = 0; i < rowCount; i++)
                 sends[i] = (/**
                  * @type {Issued}
@@ -1640,7 +1647,7 @@ export class OrderedDispatch {
                  */
                 (undefined))));
             for (let i = 0; i < unitCount && i < units.length; i++)
-                units[i].length = 0;
+                empty(units[i]);
         }
     }
     /**
@@ -1663,7 +1670,8 @@ export class OrderedDispatch {
          * @type {Array<{claim: Claim; item: Item; outcome: OwedDelivery['outcome']}>}
          */
         const terminal = [];
-        this.stagedItems.length = this.stagedCount = 0;
+        empty(this.stagedItems);
+        this.stagedCount = 0;
         this.stagedSingle = undefined;
         try {
             for (const row of rows) {
@@ -1892,7 +1900,8 @@ export class OrderedDispatch {
                     (undefined))));
                     entries[i].retained = undefined;
                 }
-                settledStreams.length = settledPositions.length = 0;
+                empty(settledStreams);
+                empty(settledPositions);
                 this.host.releaseLedger();
             }
             return ok;
@@ -2055,7 +2064,7 @@ export class OrderedDispatch {
         const acquired = this.host.acquireLedger();
         if (acquired !== undefined && acquired instanceof Promise) {
             if (items === this.stagedItems)
-                this.stagedItems.length = 0;
+                empty(this.stagedItems);
             return acquired.then(() => false);
         }
         if (acquired) {
@@ -2112,16 +2121,16 @@ export class OrderedDispatch {
                 return true;
             }
             finally {
-                slots.length = 0;
+                empty(slots);
                 if (items === this.stagedItems)
-                    this.stagedItems.length = 0;
+                    empty(this.stagedItems);
                 if (!unlocked)
                     this.host.releaseLedger();
             }
         }
         const savedItems = items.slice(0, count);
         if (items === this.stagedItems)
-            this.stagedItems.length = 0;
+            empty(this.stagedItems);
         const write = this.host.rows(state => {
             /**
              * @type {Record<string, Stored | null>}

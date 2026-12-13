@@ -1,6 +1,7 @@
 import type {Item} from './queues.js';
 import type {QueueReply} from './protocol/frame.js';
 import {eventCallback} from './event.js';
+import {empty} from './fifo.js';
 import type {BatchFrame, Sub} from './image.js';
 import {frameFitCost, frameFits, publishBatchDirect, releaseBatchDirect, type KernelEvent, type KernelState, type Transition} from './kernel.js';
 import type {Completion, Lane, Waiter} from './lanes.js';
@@ -166,7 +167,7 @@ export class PublicationDriver {
       }
       this.deliveryPoolUsed = 0;
     }
-    if (this.scratchDeliveries.length !== 0) this.scratchDeliveries.length = 0;
+    if (this.scratchDeliveries.length !== 0) empty(this.scratchDeliveries);
   }
 
   private readonly commitAdjacentBatch = (): boolean => {
@@ -307,7 +308,7 @@ export class PublicationDriver {
       if (overflow) await this.capacity(overflow, epoch);
       else if (ends.length < frames.length) await this.session.incompatible(1008, epoch);
     } finally {
-      complete.length = ends.length = 0;
+      empty(complete); empty(ends);
       seen.clear();
     }
   }

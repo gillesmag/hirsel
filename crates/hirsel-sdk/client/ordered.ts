@@ -1,5 +1,6 @@
 import type {BatchFrame} from './image.js';
 import {WindowRefused} from './client-api.js';
+import {empty} from './fifo.js';
 import {callHeader, callsMax, entryKey, OrderedFrameScratch, startCost, type SendWindow} from './credit.js';
 import {mintStream, unrecovered, type Binding} from './lanes.js';
 import {emptyStream, maxU64, sameCaller, streamHex, type Caller, type Installation, type InstallationRows, type MemoryIssueEntry,
@@ -206,7 +207,7 @@ export class OrderedDispatch {
     }
     const list = this.claimList;
     if (list.length !== 0 && calls < callsMax) {
-      const candidates = this.scratchCandidates; candidates.length = 0;
+      const candidates = this.scratchCandidates; empty(candidates);
       for (let ci = 0; ci < list.length && calls < callsMax; ci++) {
         const claim = list[ci];
         if (claim.queue.items.first === undefined) continue;
@@ -216,7 +217,7 @@ export class OrderedDispatch {
           if (item.record.args.length > window.argumentMax || size > window.itemMax) break;
           calls++; byte_count += BigInt(size); head_bytes ||= size;
         }
-        candidates.length = 0;
+        empty(candidates);
       }
     }
     want.calls = calls; want.byte_count = byte_count; want.head_bytes = head_bytes;
@@ -282,24 +283,24 @@ export class OrderedDispatch {
         }
       }
     }
-    const queues = this.scratchQueues; queues.length = 0;
+    const queues = this.scratchQueues; empty(queues);
     let owed: Item[] | undefined;
     for (let i = 0; i < owned.length; i++) {
       const queue = owned[i], first = queue.items.first;
       if (first?.durable) queues.push(queue);
       if (first?.record.delivery) { owed ??= []; for (const item of queue.items) { if (!item.record.delivery) break; owed.push(item); } }
     }
-    if (owed) { queues.length = 0; return this.pumpOwed(owed, window); }
+    if (owed) { empty(queues); return this.pumpOwed(owed, window); }
     for (let i = 0; i < queues.length; i++) { const queue = queues[i]; if ((queue.claim as Claim | undefined)?.retired) { this.deleteOwner(queue); queue.stream = undefined; } }
     if (!this.opening.size) for (let i = 0; i < queues.length; i++) { if (!queues[i].claim) this.opening.add(queues[i]); if (this.opening.size === 64) break; }
     if (!this.claiming && this.opening.size) {
       let next: Queue | undefined;
       for (const queue of this.opening) if (queues.includes(queue) && !queue.claim) { next = queue; break; }
-      if (next) { const savedQueues = queues.slice(); queues.length = 0; return this.claim(next, window).then(() => this.pumpQueues(savedQueues, window, 0)); }
+      if (next) { const savedQueues = queues.slice(); empty(queues); return this.claim(next, window).then(() => this.pumpQueues(savedQueues, window, 0)); }
       this.opening.clear();
     }
     const result = this.pumpQueues(queues, window, 0);
-    queues.length = 0; return result;
+    empty(queues); return result;
   }
   private async pumpOwed(owed: Item[], window: SendWindow): Promise<void> {
     for (const {queue} of owed) {
@@ -324,7 +325,7 @@ export class OrderedDispatch {
       for (let qi = startQueue; qi < queues.length; qi++) {
         const queue = queues[qi], claim = queue.claim as Claim | undefined;
         if (!claim || (hasOpening && this.opening.has(queue))) continue;
-        candidates.length = 0;
+        empty(candidates);
         this.eligible(claim, candidates, Math.min(callsMax + 1, availCalls + 1));
         for (let ci = 0; ci < candidates.length; ci++) {
           const item = candidates[ci], slot = item.call.binding?.slot;
@@ -356,7 +357,7 @@ export class OrderedDispatch {
           if (count + 1 > availCalls || size + price > availBytes) break;
           claims[count] = claim; items[count] = item; prices[count] = price; count++; size += price;
         }
-        candidates.length = 0;
+        empty(candidates);
       }
       if (count) {
         const issued = count === 1 ? this.issueSingle(claims[0], items[0], prices[0], window)
@@ -368,7 +369,7 @@ export class OrderedDispatch {
         }
       }
       this.finishPumpQueues(queues);
-    } finally { claims.length = items.length = prices.length = candidates.length = 0; }
+    } finally { empty(claims); empty(items); empty(prices); empty(candidates); }
   }
   private async pumpRefuse(queues: Queue[], window: SendWindow, qi: number, claims: Claim[], items: Item[],
     prices: number[], size: number, item: Item, why: string | {tag: 'Failed'; value: {tag: 'Gone'}}): Promise<void> {
@@ -395,7 +396,7 @@ export class OrderedDispatch {
       }
       if (items.length && (size + price + callHeader > window.frameMax || items.length === callsMax)) {
         if (!await this.issueBatch(claims, items, prices, items.length, size, window)) return;
-        claims.length = items.length = prices.length = size = 0; availCalls = window.availableCalls; availBytes = window.availableBytes;
+        empty(claims); empty(items); empty(prices); size = 0; availCalls = window.availableCalls; availBytes = window.availableBytes;
       }
       if (items.length + 1 > availCalls || size + price > availBytes) break;
       claims.push(claim); items.push(item); prices.push(price); size += price;
@@ -705,12 +706,12 @@ export class OrderedDispatch {
     const through = this.scratchThrough, rows = this.scratchRows, units = this.scratchUnits;
     const sendIds = this.scratchSendIds, sends = this.scratchSends, stamp = ++this.adjacentStamp;
     let singleClaim: Claim | undefined, singleThrough = -1n, multiClaims = false, rowCount = 0;
-    rows.length = 0;
+    empty(rows);
     try {
       for (let group = 0; group < unitCount; group++) {
         const frame = frames[group], frameRows = frame.values[6];
         let unit = units[group];
-        if (unit) unit.length = 0; else units[group] = unit = [];
+        if (unit) empty(unit); else units[group] = unit = [];
         for (let r = 0; r < frameRows.length; r++) {
           const row = frameRows[r], send = this.getSend(row.send_id);
           if (!send || send.seenStamp === stamp || row.result.tag !== 'Decided') return undefined;
@@ -740,15 +741,15 @@ export class OrderedDispatch {
       return settled.then(ok => ok ? this.deliverAdjacent(frames, publish, seenCopy, undefined, seenCopy.length, unitsCopy, unitCount, 0) : false);
     } finally {
       if (multiClaims || singleClaim) through.clear();
-      rows.length = 0;
+      empty(rows);
       for (let i = 0; i < rowCount; i++) sends[i] = undefined as unknown as Issued;
-      for (let i = 0; i < unitCount && i < units.length; i++) units[i].length = 0;
+      for (let i = 0; i < unitCount && i < units.length; i++) empty(units[i]);
     }
   }
   async answers(rows: readonly QueueReply[], version: bigint): Promise<boolean> {
     const through = new Map<Claim, bigint>(), retired = new Set<bigint>(), ambiguous = new Set<Claim>();
     const terminal: Array<{claim: Claim; item: Item; outcome: OwedDelivery['outcome']}> = [];
-    this.stagedItems.length = this.stagedCount = 0; this.stagedSingle = undefined;
+    empty(this.stagedItems); this.stagedCount = 0; this.stagedSingle = undefined;
     try {
       for (const row of rows) {
         const send = this.getSend(row.send_id);
@@ -838,7 +839,7 @@ export class OrderedDispatch {
         }
       } finally {
         for (let i = 0; i < entryCount; i++) { entries[i].slot = undefined as unknown as MemorySlot; entries[i].delivery = undefined as unknown as OwedDelivery; entries[i].retained = undefined; }
-        settledStreams.length = settledPositions.length = 0; this.host.releaseLedger();
+        empty(settledStreams); empty(settledPositions); this.host.releaseLedger();
       }
       return ok;
     }
@@ -904,7 +905,7 @@ export class OrderedDispatch {
   }
   private receipt(items: readonly Item[], count: number, publish: () => boolean): boolean | Promise<boolean> {
     const acquired = this.host.acquireLedger();
-    if (acquired !== undefined && acquired instanceof Promise) { if (items === this.stagedItems) this.stagedItems.length = 0; return acquired.then(() => false); }
+    if (acquired !== undefined && acquired instanceof Promise) { if (items === this.stagedItems) empty(this.stagedItems); return acquired.then(() => false); }
     if (acquired) {
       const ledger = acquired, slots = this.scratchReceiptSlots;
       let unlocked = false, checkedClaim: Claim | undefined;
@@ -933,10 +934,10 @@ export class OrderedDispatch {
           this.host.queues.applyMemorySettlement(item, item.record.retained);
         }
         this.host.pump(); return true;
-      } finally { slots.length = 0; if (items === this.stagedItems) this.stagedItems.length = 0; if (!unlocked) this.host.releaseLedger(); }
+      } finally { empty(slots); if (items === this.stagedItems) empty(this.stagedItems); if (!unlocked) this.host.releaseLedger(); }
     }
     const savedItems = items.slice(0, count);
-    if (items === this.stagedItems) this.stagedItems.length = 0;
+    if (items === this.stagedItems) empty(this.stagedItems);
     const write = this.host.rows(state => {
       const edits: Record<string, Stored | null> = {};
       for (const item of savedItems) {

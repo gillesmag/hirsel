@@ -1,3 +1,4 @@
+export declare function empty(list: unknown[]): void;
 export interface Slotted {
     slotIndex?: number;
 }

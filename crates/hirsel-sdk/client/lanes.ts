@@ -2,6 +2,7 @@ import type {HttpReply} from './delivery.js';
 import type {Clock} from './browser.js';
 import type {Deadlines} from './deadlines.js';
 import {ClientError, type EntryKind, type Options} from './client-api.js';
+import {empty} from './fifo.js';
 import type {FindWant} from './bindings.js';
 import {CorruptState, fresh, intact, leaseStreams, maxU64, recover, sameCaller, type Caller, type HttpRequest, type Installation, type Lease, type Pending, type Storage, type StreamId, type StreamRecord} from './persistence.js';
 import {defaultFrameMax, callHeader, callItemBytes, callsMax, localItemBytes, type SendWindow} from './credit.js';
@@ -229,7 +230,7 @@ export class CallSelection {
     return false;
   }
 
-  clear(): void { this.ready.length = this.stored.length = this.local.length = this.free.length = 0; }
+  clear(): void { empty(this.ready); empty(this.stored); empty(this.local); empty(this.free); }
 }
 
 export function needsRemint({id, sent, minter}: StreamRecord, installation: bigint, now: bigint, age: bigint): boolean {

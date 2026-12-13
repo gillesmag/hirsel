@@ -1,3 +1,11 @@
+// Empties a reused scratch array in place. Unlike `length = 0`, which drops the
+// backing store, popping keeps it, so refilling the array does not reallocate it.
+/**
+ * @param {unknown[]} list
+ * @returns {void}
+ */
+export function empty(list) { while (list.length !== 0)
+    list.pop(); }
 /**
  * @typedef {{ slotIndex?: number }} Slotted
  */

@@ -1,4 +1,4 @@
-import { Fifo } from './fifo.js';
+import { empty, Fifo } from './fifo.js';
 import { Deadlines } from './deadlines.js';
 /**
  * @import {Clock} from './browser.js'
@@ -503,7 +503,9 @@ export class Queues {
             return this.host.patch({}, writes);
         }
         finally {
-            active.length = records.length = slots.length = 0;
+            empty(active);
+            empty(records);
+            empty(slots);
         }
     }
     /**
@@ -517,7 +519,7 @@ export class Queues {
         if (items.length === 1) {
             const item = items[0];
             if (item.withdrawn) {
-                items.length = 0;
+                empty(items);
                 this.spareItems = items;
                 return;
             }
@@ -539,7 +541,7 @@ export class Queues {
                     const head = queue.items.first;
                     if (head && this.waiting(head))
                         this.host.pump();
-                    items.length = 0;
+                    empty(items);
                     this.spareItems = items;
                     return;
                 }
@@ -558,7 +560,7 @@ export class Queues {
                 }
             }
             if (count === 0) {
-                items.length = 0;
+                empty(items);
                 this.spareItems = items;
                 return;
             }
@@ -572,21 +574,27 @@ export class Queues {
                     }
                 }
                 catch (error) {
-                    active.length = records.length = slots.length = 0;
+                    empty(active);
+                    empty(records);
+                    empty(slots);
                     this.failStore(items, error);
                 }
                 finally {
-                    active.length = records.length = slots.length = 0;
+                    empty(active);
+                    empty(records);
+                    empty(slots);
                 }
                 if (admitted) {
                     this.finishStore(queue, items, true);
-                    items.length = 0;
+                    empty(items);
                     this.spareItems = items;
                     return;
                 }
             }
             else {
-                active.length = records.length = slots.length = 0;
+                empty(active);
+                empty(records);
+                empty(slots);
             }
         }
         try {

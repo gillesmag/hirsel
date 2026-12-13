@@ -1,4 +1,4 @@
-import {Fifo} from './fifo.js';
+import {empty, Fifo} from './fifo.js';
 import {Deadlines} from './deadlines.js';
 import {defaultClock, type Clock} from './browser.js';
 import {ClientError} from './client-api.js';
@@ -290,7 +290,7 @@ export class Queues {
       for (let i = 0; i < count; i++) writes[active[i].key] = records[i];
       return this.host.patch({}, writes);
     } finally {
-      active.length = records.length = slots.length = 0;
+      empty(active); empty(records); empty(slots);
     }
   }
 
@@ -299,7 +299,7 @@ export class Queues {
     if (items.length === 1) {
       const item = items[0];
       if (item.withdrawn) {
-        items.length = 0;
+        empty(items);
         this.spareItems = items;
         return;
       }
@@ -316,7 +316,7 @@ export class Queues {
           this.schedule(item);
           const head = queue.items.first;
           if (head && this.waiting(head)) this.host.pump();
-          items.length = 0;
+          empty(items);
           this.spareItems = items;
           return;
         }
@@ -334,7 +334,7 @@ export class Queues {
         }
       }
       if (count === 0) {
-        items.length = 0;
+        empty(items);
         this.spareItems = items;
         return;
       }
@@ -346,19 +346,19 @@ export class Queues {
             admitted = true;
           }
         } catch (error) {
-          active.length = records.length = slots.length = 0;
+          empty(active); empty(records); empty(slots);
           this.failStore(items, error);
         } finally {
-          active.length = records.length = slots.length = 0;
+          empty(active); empty(records); empty(slots);
         }
         if (admitted) {
           this.finishStore(queue, items, true);
-          items.length = 0;
+          empty(items);
           this.spareItems = items;
           return;
         }
       } else {
-        active.length = records.length = slots.length = 0;
+        empty(active); empty(records); empty(slots);
       }
     }
     try {

@@ -5,6 +5,7 @@
  * @import {CallCredit, Done, QueueReply} from './protocol/frame.js'
  */
 import { Frame } from './protocol/frame.js';
+import { empty } from './fifo.js';
 /**
  * @typedef {Extract<Frame, {tag: 'Batch'}>} Batch
  */
@@ -55,8 +56,8 @@ class FramePool {
     takeBatch() {
         if (this.batchUsed < this.batches.length) {
             const slot = this.batches[this.batchUsed++];
-            slot.frame.values[4].length = 0;
-            slot.frame.values[6].length = 0;
+            empty(slot.frame.values[4]);
+            empty(slot.frame.values[6]);
             return slot;
         }
         /**
@@ -158,8 +159,8 @@ class FramePool {
     release() {
         for (let i = 0; i < this.batchUsed; i++) {
             const { values } = this.batches[i].frame;
-            values[4].length = 0;
-            values[6].length = 0;
+            empty(values[4]);
+            empty(values[6]);
         }
         for (let i = 0; i < this.orderedUsed; i++)
             this.ordered[i].result.value = emptyOutcome;
@@ -430,7 +431,8 @@ export class Inbox {
                     this.bufferedNum -= batch.bytesNum;
                 else
                     this.buffered -= batch.bytes;
-                data.length = adjacent.length = 0;
+                empty(data);
+                empty(adjacent);
                 pool.release();
                 if (this.activePool === pool)
                     this.activePool = undefined;
@@ -547,12 +549,12 @@ export class Inbox {
                         const settled = receive.settle(adjacent);
                         if (settled !== undefined && settled instanceof Promise) {
                             return settled.then(() => {
-                                adjacent.length = 0;
+                                empty(adjacent);
                                 adjacent.push(reply);
                                 return this.drain(messages, adjacent, codec, receive, i + 1, pool);
                             });
                         }
-                        adjacent.length = 0;
+                        empty(adjacent);
                     }
                     adjacent.push(reply);
                     continue;
@@ -562,7 +564,7 @@ export class Inbox {
                         const settled = receive.settle(adjacent);
                         if (settled !== undefined && settled instanceof Promise) {
                             return settled.then(() => {
-                                adjacent.length = 0;
+                                empty(adjacent);
                                 if (!creditFast(readU64(bytes, 4), readU64(bytes, 12), readU64(bytes, 20), readU32(bytes, 28), readU64(bytes, 32))) {
                                     const handled = receive.frame((/**
                                      * @type {{ tag: "Credit"; values: [bigint, CallCredit]; }}
@@ -575,7 +577,7 @@ export class Inbox {
                                 return this.drain(messages, adjacent, codec, receive, i + 1, pool);
                             });
                         }
-                        adjacent.length = 0;
+                        empty(adjacent);
                     }
                     if (creditFast(readU64(bytes, 4), readU64(bytes, 12), readU64(bytes, 20), readU32(bytes, 28), readU64(bytes, 32)))
                         continue;
@@ -601,12 +603,12 @@ export class Inbox {
                     const settled = receive.settle(adjacent);
                     if (settled !== undefined && settled instanceof Promise) {
                         return settled.then(() => {
-                            adjacent.length = 0;
+                            empty(adjacent);
                             adjacent.push(frame);
                             return this.drain(messages, adjacent, codec, receive, i + 1, pool);
                         });
                     }
-                    adjacent.length = 0;
+                    empty(adjacent);
                 }
                 adjacent.push(frame);
             }
@@ -615,14 +617,14 @@ export class Inbox {
                     const settled = receive.settle(adjacent);
                     if (settled !== undefined && settled instanceof Promise) {
                         return settled.then(() => {
-                            adjacent.length = 0;
+                            empty(adjacent);
                             const handled = receive.frame(frame);
                             return handled !== undefined && handled instanceof Promise
                                 ? handled.then(() => this.drain(messages, adjacent, codec, receive, i + 1, pool))
                                 : this.drain(messages, adjacent, codec, receive, i + 1, pool);
                         });
                     }
-                    adjacent.length = 0;
+                    empty(adjacent);
                 }
                 const handled = receive.frame(frame);
                 if (handled !== undefined && handled instanceof Promise)

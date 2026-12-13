@@ -11,6 +11,7 @@
  * @import {EntryKind, Options} from './client-api.js'
  */
 import { ClientError } from './client-api.js';
+import { empty } from './fifo.js';
 /**
  * @import {FindWant} from './bindings.js'
  */
@@ -483,7 +484,7 @@ export class CallSelection {
     /**
      * @returns {void}
      */
-    clear() { this.ready.length = this.stored.length = this.local.length = this.free.length = 0; }
+    clear() { empty(this.ready); empty(this.stored); empty(this.local); empty(this.free); }
 }
 /**
  * @param {StreamRecord} arg0

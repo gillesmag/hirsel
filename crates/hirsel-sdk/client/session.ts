@@ -247,7 +247,7 @@ export abstract class Session {
   private scheduleWork(): void {
     if (!this.workRunning && !this.workScheduled) {
       this.workScheduled = true;
-      queueMicrotask(this.drainWork);
+      void completed.then(this.drainWork);
     }
   }
   private readonly resumeWork = (): void => {

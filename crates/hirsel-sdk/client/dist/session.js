@@ -495,7 +495,7 @@ export class Session {
     scheduleWork() {
         if (!this.workRunning && !this.workScheduled) {
             this.workScheduled = true;
-            queueMicrotask(this.drainWork);
+            void completed.then(this.drainWork);
         }
     }
     resumeWork = (/**

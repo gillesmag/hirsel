@@ -1,3 +1,7 @@
+// Empties a reused scratch array in place. Unlike `length = 0`, which drops the
+// backing store, popping keeps it, so refilling the array does not reallocate it.
+export function empty(list: unknown[]): void { while (list.length !== 0) list.pop(); }
+
 // Items carry their slot so abort and settlement can remove any item in O(1).
 export interface Slotted { slotIndex?: number }
 
