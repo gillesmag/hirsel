@@ -66,7 +66,7 @@ NOTES_MUTATIONS: dict[str, tuple[tuple[str, str], ...]] = {
     "helper_extraction": (
         (
             'pub fn compose() -> app.App {',
-            'fn sync_place() -> app.Place { app.place("sync", "services/sync") }\n'
+            'fn sync_place() -> app.PlaceRef { app.place("sync", "services/sync") }\n'
             'pub fn compose() -> app.App {',
         ),
         ('let sync = app.place("sync", "services/sync")', 'let sync = sync_place()'),

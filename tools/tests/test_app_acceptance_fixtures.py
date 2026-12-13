@@ -83,6 +83,7 @@ class AppAcceptanceFixturesTests(unittest.TestCase):
             for variant in fx.NOTES_MUTATIONS:
                 mutated = fx.render_notes_variant(variant)
                 self.assertNotEqual(mutated, fx.NOTES_APP_HIRSEL, variant)
+            self.assertIn("-> app.PlaceRef", fx.render_notes_variant("helper_extraction"))
 
     def test_isolated_frontend_tool_restart_websocket_and_stale_ready_rejection(self):
         tool = fx.IsolatedFrontendTool(session_id="sess-42", declared_input="frontend:/")
