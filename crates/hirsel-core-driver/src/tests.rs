@@ -160,7 +160,7 @@ fn refused_body_is_published_and_unreached_demand_is_explicit() {
             .contains("outside reached")
     );
 }
-fn published(store: &Path) -> ContentHash {
+pub(crate) fn published(store: &Path) -> ContentHash {
     Store::cas(store)
         .unwrap()
         .selection(check_index::SELECTION)
@@ -1526,7 +1526,7 @@ fn damaged_and_foreign_records_rebuild_the_fresh_publication() {
 
 include!("reached_closure_laws.rs");
 
-fn modules_request(files: &[(&str, &str)], dir: &Path, store: &Path) -> CheckRequest {
+pub(crate) fn modules_request(files: &[(&str, &str)], dir: &Path, store: &Path) -> CheckRequest {
     let mut req = request("", dir);
     req.store = store.to_owned();
     req.inputs.packages[0].sources.clear();
@@ -2218,7 +2218,7 @@ fn growth_calls_are_cold_and_len_reads_ranged_in_emitted_ir() {
     assert_eq!(ranges, ["!{i64 0, i64 2049638230412172401}"; 2], "{ir}");
 }
 
-fn names(product: &CheckProduct) -> Vec<&str> {
+pub(crate) fn names(product: &CheckProduct) -> Vec<&str> {
     let mut names: Vec<_> = product
         .rechecked
         .iter()

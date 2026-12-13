@@ -112,6 +112,8 @@ hirsel_guard::install!();
 #[cfg(test)]
 mod closure_laws;
 #[cfg(test)]
+mod edit_history_laws;
+#[cfg(test)]
 mod tests;
 pub fn package(name: &str) -> PackageId {
     PackageId::v1(name)
