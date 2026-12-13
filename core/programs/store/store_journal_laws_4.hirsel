@@ -1745,7 +1745,7 @@ fn journal_test_tended_cut_preserves_newer_commits(
     }
     let resident_live = db.accounting.resident
     let uncovered_live = queue_accounting(disk_state(db)).uncovered
-    close(take db)?
+    close_without_cut(take db)?
     options.create = false
     let mut reopened = open_funded(tasks, child, c, r, options)?
     let rows2 = table(mut reopened, "rows", std.codec.key_u64(), std.codec.of_u64())?
