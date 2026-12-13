@@ -23,6 +23,11 @@ pub const CHECKED_PREFIX: &str = "check_library: checked source files: ";
 pub const IMAGES_ENV: &str = "HIRSEL_CHECK_IMAGES";
 /// The directory this worker produces its missing package images in.
 pub const STAGING_ENV: &str = "HIRSEL_CHECK_STAGING";
+/// The worker's private store directory.
+pub const STORE_ENV: &str = "HIRSEL_CHECK_STORE";
+/// The installed toolchain prefix the worker runs from, set only for an
+/// installed worker.
+pub const TOOLCHAIN_ENV: &str = "HIRSEL_CHECK_TOOLCHAIN";
 
 pub enum Failure {
     Rejected(String),

@@ -151,30 +151,35 @@ fn check_library(
     let head_version = head_entry.version.clone();
     let head_min_hirsel = head_entry.min_hirsel;
     let head_bindings = head_entry.bindings.clone();
-    let app = PackageDir::from_archive(
-        &archive,
-        hirsel_core_driver::installation::installed_packages,
-    )
+    let store = worker_dir(STORE_ENV)?;
+    let produced = worker_dir(STAGING_ENV)?;
+    let installed = installation()?;
+    let app = PackageDir::from_archive(&archive, || {
+        Ok(installed
+            .as_ref()
+            .map(|installed| hirsel_pkg::installed::InstalledPackages(installed.cache())))
+    })
     .map_err(classify_archive_error)?;
     drop(archive);
     let needs_std = app
         .needs_std()
         .map_err(|error| Failure::Unavailable(format!("read sources: {error}")))?;
-    let store = worker_store_path()?;
     let mut check_request = CheckRequest::from_app(app, None, &store)
         .map_err(|error| Failure::Unavailable(format!("prepare check request: {error}")))?;
     check_request.entry = None;
     let mut files = 0;
-    if needs_std && let Some((installed, image)) = discover_installed_std(compiler)? {
+    if needs_std && let Some(installed) = &installed {
+        let image = installed
+            .product(compiler, "std")
+            .map_err(|error| Failure::Unavailable(format!("load installed std product: {error}")))?
+            .ok_or_else(|| {
+                Failure::Unavailable("the installed toolchain has no std image".into())
+            })?;
         check_request
             .use_image(image)
             .map_err(|error| Failure::Unavailable(format!("load installed std image: {error}")))?;
         let mut checked = vec![installed.images()];
         checked.extend(std::env::var_os(IMAGES_ENV).map(PathBuf::from));
-        let produced = match std::env::var_os(STAGING_ENV) {
-            Some(staging) => PathBuf::from(staging),
-            None => store.with_file_name("images"),
-        };
         files = hirsel_core_driver::image::use_package_images(
             compiler,
             &mut check_request,
@@ -385,42 +390,35 @@ fn valid_origin(origin: &str) -> bool {
     hirsel_pkg::origin::Origin::parse(origin).is_ok_and(|parsed| parsed.to_string() == origin)
 }
 
-fn worker_store_path() -> Result<PathBuf, Failure> {
-    let cwd = std::env::current_dir()
-        .map_err(|error| Failure::Unavailable(format!("read worker cwd: {error}")))?;
-    Ok(cwd.join("store"))
+/// A directory the supervisor named for this worker; never the current directory.
+fn worker_dir(name: &str) -> Result<PathBuf, Failure> {
+    std::env::var_os(name)
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .ok_or_else(|| Failure::Unavailable(format!("{name} must name an absolute directory")))
 }
 
-fn discover_installed_std(
-    compiler: hirsel_core_ids::CompilerIdentity,
-) -> Result<
-    Option<(
-        hirsel_core_driver::installation::Installed,
-        std::sync::Arc<hirsel_core_driver::CoreImage>,
-    )>,
-    Failure,
-> {
-    let installed = match hirsel_host_tools::compiler_executable()
-        .and_then(|executable| hirsel_core_driver::installation::Installed::discover(&executable))
-    {
-        Ok(Some(installed)) => installed,
-        Ok(None) => return Ok(None),
-        // A bare worker under confinement may not have read access to its parent
-        // directory when no toolchain prefix exists; fall back to bundled std.
-        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => return Ok(None),
-        Err(error) if error.kind() == io::ErrorKind::Unsupported => {
-            return Err(Failure::Unsupported(error.to_string()));
-        }
-        Err(error) => {
-            return Err(Failure::Unavailable(format!(
-                "discover installed toolchain: {error}"
-            )));
-        }
+/// The installation the supervisor found this worker in. A worker outside an
+/// installation has none.
+fn installation() -> Result<Option<hirsel_core_driver::installation::Installed>, Failure> {
+    let Some(root) = std::env::var_os(TOOLCHAIN_ENV) else {
+        return Ok(None);
     };
-    let image = installed
-        .product(compiler, "std")
-        .map_err(|error| Failure::Unavailable(format!("load installed std product: {error}")))?;
-    Ok(image.map(|image| (installed, image)))
+    let root = PathBuf::from(root);
+    match hirsel_core_driver::installation::Installed::at(&root) {
+        Ok(Some(installed)) => Ok(Some(installed)),
+        Ok(None) => Err(Failure::Unavailable(format!(
+            "no toolchain registration at {}",
+            root.display()
+        ))),
+        Err(error) if error.kind() == io::ErrorKind::Unsupported => {
+            Err(Failure::Unsupported(error.to_string()))
+        }
+        Err(error) => Err(Failure::Unavailable(format!(
+            "read installed toolchain {}: {error}",
+            root.display()
+        ))),
+    }
 }
 
 fn classify_archive_error(error: io::Error) -> Failure {

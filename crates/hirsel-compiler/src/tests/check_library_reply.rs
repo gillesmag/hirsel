@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 fn check_library_worker_reply_matches_strict_reader() {
     if let Some(reason) = host::missing_confinement() {
         assert!(
-            std::env::var_os("HIRSEL_TEST_REQUIRE_CGROUP").is_none(),
+            std::env::var_os("HIRSEL_TEST_DELEGATED_CGROUP").is_none(),
             "{reason}"
         );
         return;
@@ -193,4 +193,54 @@ impl<'de> Deserializer<'de> for ReaderFields<'_> {
         bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes byte_buf
         option unit unit_struct newtype_struct seq tuple tuple_struct map enum identifier ignored_any
     }
+}
+
+#[test]
+fn check_library_worker_without_a_named_store_refuses_before_writing() {
+    use std::io::Write as _;
+    use std::process::{Command, Stdio};
+
+    let mut command = Command::new(real_worker_path());
+    if !host::without_new_privs(&mut command) {
+        return;
+    }
+    let (root, content) = encode_c_v7(
+        "github.com/acme/no_store",
+        (1, 0, 0),
+        "",
+        &[],
+        &[("leaf.hirsel", &["leaf"], b"pub fn one() -> u64 { 1 }\n")],
+    );
+    let mut request = Vec::new();
+    check_library::wire::write_wire_request(
+        &mut request,
+        &CheckLibraryRequest {
+            root,
+            content: &content,
+            closure: &[],
+            history: &[],
+        },
+        CheckLibraryCaps::REGISTRY,
+    )
+    .unwrap();
+    let cwd = tempfile::tempdir().unwrap();
+    let mut worker = command
+        .arg(check_library::WORKER_ARG)
+        .env_clear()
+        .current_dir(cwd.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    worker.stdin.take().unwrap().write_all(&request).unwrap();
+    let reply = worker.wait_with_output().unwrap();
+    let stderr = String::from_utf8(reply.stderr).unwrap();
+    assert_eq!(reply.status.code(), Some(2), "{stderr}");
+    assert!(reply.stdout.is_empty());
+    assert_eq!(
+        stderr.lines().last(),
+        Some("check_library: unavailable: HIRSEL_CHECK_STORE must name an absolute directory")
+    );
+    assert_scratch_empty(cwd.path());
 }

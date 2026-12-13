@@ -114,7 +114,7 @@ fn early_refusal_and_abort_disconnect_an_idle_source() {
 #[test]
 fn staged_receiver_checks_real_worker_facts_and_terminal_framing() {
     if host::missing_confinement().is_some() {
-        assert!(std::env::var_os("HIRSEL_TEST_REQUIRE_CGROUP").is_none());
+        assert!(std::env::var_os("HIRSEL_TEST_DELEGATED_CGROUP").is_none());
         return;
     }
     let (root, content) = encode_c_v7(

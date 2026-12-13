@@ -23,6 +23,12 @@ pub(crate) fn on_one_cpu(_command: &mut Command) -> bool {
     false
 }
 
+/// Darwin cannot seal a worker, so it has no use for no_new_privs.
+#[cfg(test)]
+pub(crate) fn without_new_privs(_command: &mut Command) -> bool {
+    false
+}
+
 fn limit(resource: libc::c_int, soft: u64, hard: u64) -> io::Result<()> {
     let limit = libc::rlimit {
         rlim_cur: soft,

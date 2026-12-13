@@ -1,6 +1,6 @@
 //! Linux worker confinement uses a delegated cgroup v2, Landlock and a syscall allowlist.
 
-use super::ConfinementSpec;
+use super::{ConfinementSpec, installed_toolchain_root};
 use std::ffi::CString;
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
@@ -46,6 +46,22 @@ pub(crate) fn on_one_cpu(command: &mut Command) -> bool {
             libc::CPU_ZERO(&mut set);
             libc::CPU_SET(first, &mut set);
             if libc::sched_setaffinity(0, size, &set) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    true
+}
+
+/// Sets no_new_privs on `command`, as a confined spawn does before the worker
+/// seals itself. Returns whether it could.
+#[cfg(test)]
+pub(crate) fn without_new_privs(command: &mut Command) -> bool {
+    // SAFETY: the closure makes one async-signal-safe system call.
+    unsafe {
+        command.pre_exec(|| {
+            if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 {
                 return Err(io::Error::last_os_error());
             }
             Ok(())
@@ -671,20 +687,6 @@ fn build_landlock_ruleset(
         )?;
     }
     Ok(ruleset)
-}
-
-fn installed_toolchain_root(worker: &Path) -> Option<PathBuf> {
-    let parent = worker.parent()?;
-    if parent.join("hirsel-core-toolchain.json").is_file() {
-        return Some(parent.to_path_buf());
-    }
-    if parent.file_name().is_some_and(|n| n == "bin")
-        && let Some(prefix) = parent.parent()
-        && prefix.join("hirsel-core-toolchain.json").is_file()
-    {
-        return Some(prefix.to_path_buf());
-    }
-    None
 }
 
 fn add_path_rule(

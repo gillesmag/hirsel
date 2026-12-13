@@ -66,6 +66,11 @@ USER_SCOPE_TEST_CASES = {
     "hirsel-cli-package-unittest": [
         "registry_publish::laws::local_git::publish_local_git_proves_the_exact_closure_and_cold_install_needs_no_git",
     ],
+    "hirsel-compiler-unittest": [
+        "tests::check_library_reply::check_library_worker_reply_matches_strict_reader",
+        "tests::g22_check_library_boundary",
+        "tests::staged_input::staged_receiver_checks_real_worker_facts_and_terminal_framing",
+    ],
     "hirsel-core-rt-test-compiler_input": ["library_input_queue_custody_and_hcl2"],
     "hirsel-rt-reactor-unittest": ["reactor::tests::iowait_tests::an_idle_reactor_blocked_in_a_cq_wait_is_not_iowait"],
 }

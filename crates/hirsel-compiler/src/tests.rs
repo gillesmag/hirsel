@@ -335,7 +335,7 @@ fn g22_check_library_boundary() {
 
     if let Some(reason) = host::missing_confinement() {
         assert!(
-            std::env::var_os("HIRSEL_TEST_REQUIRE_CGROUP").is_none(),
+            std::env::var_os("HIRSEL_TEST_DELEGATED_CGROUP").is_none(),
             "{reason}"
         );
         assert_eq!(
@@ -717,7 +717,7 @@ sys.stderr.write('confinement-denied-secret\\n'); sys.exit(1)",
     let parent_home = std::env::var("HOME").unwrap_or_default();
     let env_py = "\
 import os, sys
-allowed = {'HIRSEL_MEMORY_LIMIT','HIRSEL_JOBS','HOME','TMPDIR','XDG_CACHE_HOME','XDG_DATA_HOME','XDG_RUNTIME_DIR'}
+allowed = {'HIRSEL_MEMORY_LIMIT','HIRSEL_JOBS','HOME','TMPDIR','XDG_CACHE_HOME','XDG_DATA_HOME','XDG_RUNTIME_DIR','HIRSEL_CHECK_STORE','HIRSEL_CHECK_STAGING'}
 extra = sorted(k for k in os.environ if k not in allowed and not (k == 'LC_CTYPE' and os.environ[k] == 'C.UTF-8'))
 if extra:
     sys.stderr.write(f'ENV_LEAK:{extra}\\n'); sys.exit(1)
@@ -732,7 +732,7 @@ def within(path, root):
         return False
 bad = []
 job_roots = []
-for name in ['HOME'] + sorted(k for k in os.environ if k.startswith('XDG_')):
+for name in ['HOME', 'HIRSEL_CHECK_STORE', 'HIRSEL_CHECK_STAGING'] + sorted(k for k in os.environ if k.startswith('XDG_')):
     value = os.environ.get(name, '')
     real = os.path.realpath(value)
     if not value or not os.path.isabs(value) or real == scratch or not within(real, scratch):

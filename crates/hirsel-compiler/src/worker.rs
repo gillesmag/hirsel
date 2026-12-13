@@ -134,19 +134,27 @@ fn run_with(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .process_group(0);
-    if let Some(staging) = &staging {
-        if guest {
-            command
-                .env(GUEST_CACHE, &staging.accepted)
-                .env(GUEST_STAGING, &staging.staged)
-                .env(
-                    GUEST_IMAGE_LIMIT,
-                    staging.file_limit(caps.output_bytes).to_string(),
-                );
-        } else {
-            command
-                .env(crate::check_library::wire::IMAGES_ENV, &staging.accepted)
-                .env(crate::check_library::wire::STAGING_ENV, &staging.staged);
+    if guest && let Some(staging) = &staging {
+        command
+            .env(GUEST_CACHE, &staging.accepted)
+            .env(GUEST_STAGING, &staging.staged)
+            .env(
+                GUEST_IMAGE_LIMIT,
+                staging.file_limit(caps.output_bytes).to_string(),
+            );
+    }
+    if images {
+        use crate::check_library::wire::{IMAGES_ENV, STAGING_ENV, STORE_ENV, TOOLCHAIN_ENV};
+        command.env(STORE_ENV, job.0.join("store"));
+        match &staging {
+            Some(staging) => command
+                .env(IMAGES_ENV, &staging.accepted)
+                .env(STAGING_ENV, &staging.staged),
+            None => command.env(STAGING_ENV, job.0.join("images")),
+        };
+        let worker = std::fs::canonicalize(&service.worker).map_err(unavailable)?;
+        if let Some(root) = host::installed_toolchain_root(&worker) {
+            command.env(TOOLCHAIN_ENV, root);
         }
     }
     if confinement.is_none()
