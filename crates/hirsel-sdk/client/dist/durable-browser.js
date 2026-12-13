@@ -60,17 +60,17 @@ function storedVersion(name) {
         request.onerror = () => reject(request.error);
     });
 }
+// Deletes the database of `name` with every pending intent, retained failure and image it holds,
+// whatever its version. Only the host calls this; opening never deletes a database.
 /**
- * @param {string} name
- * @param {number} found
  * @returns {Promise<void>}
  */
-function discard(name, found) {
+export function eraseBrowserStorage(name = 'hirsel') {
     const request = indexedDB.deleteDatabase(name);
     return new Promise((resolve, reject) => {
         request.onsuccess = () => resolve();
         request.onerror = () => reject(request.error);
-        request.onblocked = () => reject(new StorageVersion(found, BROWSER_STORAGE_VERSION));
+        request.onblocked = () => reject(new Error('another tab holds the client database open'));
     });
 }
 /**
@@ -83,10 +83,6 @@ export class BrowserStorage {
      * @type {const}
      */
     ('crash'));
-    /**
-     * @type {(number) | undefined}
-     */
-    discarded;
     /**
      * @type {(IDBDatabase) | undefined}
      */
@@ -170,20 +166,10 @@ export class BrowserStorage {
     async database() {
         if (this.db)
             return this.db;
-        let db = await open(this.name);
-        // An earlier client version's database is refused, not moved: it is deleted, its pending
-        // intents with it, and the client opens empty as on a first visit (sdk.md "Storage records").
-        if (typeof db === 'number') {
-            const found = db;
-            if (found > BROWSER_STORAGE_VERSION)
-                throw new StorageVersion(found, BROWSER_STORAGE_VERSION);
-            await discard(this.name, found);
-            db = await open(this.name);
-            if (typeof db === 'number')
-                throw new StorageVersion(db, BROWSER_STORAGE_VERSION);
-            this.discarded = found;
-        }
-        const opened = db;
+        // A database of another version is refused before any write and left as it is.
+        const opened = await open(this.name);
+        if (typeof opened === 'number')
+            throw new StorageVersion(opened, BROWSER_STORAGE_VERSION);
         opened.onversionchange = () => { opened.close(); this.db = undefined; };
         opened.onclose = () => { this.db = undefined; };
         this.db = opened;

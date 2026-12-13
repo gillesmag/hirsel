@@ -1081,15 +1081,12 @@ Browser storage is IndexedDB database `hirsel`, version 3
 installation, the directory and one record per stream. `queue` holds one
 record per stored intent, keyed by queue and order. `images` holds one record
 per stored image. `RECOVERY_VERSION` is 8. Opening a version 7 installation
-raises `StorageVersion(7, 8)` and preserves its intents, WAL and snapshots. The client moves no record from a
-database of another version. It deletes a database of an earlier version and
-opens empty, as on a first visit: the old database's pending intents are void,
-and `client.discardedStorage` (on `openPlace`'s result too) is the version it
-deleted, undefined when it deleted none. When another tab holds the earlier
-database open and the deletion cannot finish, or the database is of a later
-version, which belongs to a newer client and is kept, the open rejects with
+raises `StorageVersion(7, 8)` and preserves its intents, WAL and snapshots. The client moves, migrates and deletes no record of
+a database of another version, earlier or later: the open rejects with
 `StorageVersion`, a `ClientError` whose `found` and `current` are the stored
-and the client's version. Each queue has a generation-scoped Web Lock beside the stream locks.
+and the client's version, before any write. `eraseBrowserStorage(name)`
+deletes the database with its pending intents and images. Only the host calls
+it, as an explicit removal. Each queue has a generation-scoped Web Lock beside the stream locks.
 A write that dispatches or settles an intent covers its `queue` record and its
 stream's `state` record in one strict transaction. Image writes use relaxed
 durability and never share a transaction with an intent.

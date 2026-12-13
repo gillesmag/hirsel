@@ -46,9 +46,9 @@ Custom storage drivers hold the installation lock across directory changes and
 implement `patch(scope, streams)` as one atomic update of the supplied lease
 records. Return false if the installation generation or record ownership has
 changed. Commit the pending position before sending it and its successor before
-resolving the call. Browser storage uses IndexedDB version 3. It deletes the
-database of an earlier client version and opens empty, and
-`client.discardedStorage` names the version it deleted.
+resolving the call. Browser storage uses IndexedDB version 3. Opening a
+database of any other version rejects with `StorageVersion` and changes nothing.
+`eraseBrowserStorage()` deletes it, with its pending work, only when the host calls it.
 
 Use a stable credential to recover work after a disconnect. The driver
 supplies the credential for the WebSocket upgrade and refreshes it once after a credential

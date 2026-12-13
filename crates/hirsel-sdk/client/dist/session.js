@@ -83,11 +83,6 @@ export class Session {
      * @type {bigint}
      */
     generation;
-    // The version of an earlier client's stored state that this open deleted, or undefined.
-    /**
-     * @type {number | undefined}
-     */
-    discardedStorage;
     /**
      * @type {bigint}
      */
@@ -294,7 +289,6 @@ export class Session {
         this.settings = settings;
         this.generation = state.generation;
         this.installationId = state.installation;
-        this.discardedStorage = options.storage.discarded;
         this.frameCodec = options.frame ?? protocolFrame;
         const nativeCodec = this.frameCodec === protocolFrame;
         this.plainReduce = this.reduce === Session.prototype.reduce;

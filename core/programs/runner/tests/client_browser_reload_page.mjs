@@ -2,6 +2,7 @@ import {identity} from '/sdk/board/entries.js';
 import {openPlace} from '/sdk/board/place.js';
 import {StorageVersion} from '/sdk/client/live.js';
 import {MemoryStorage} from '/sdk/client/memory.js';
+import {eraseBrowserStorage} from '/sdk/client/durable-browser.js';
 import {Frame} from '/sdk/client/protocol/frame.js';
 
 export const digest = Uint8Array.from(identity.digest).toHex();
@@ -120,6 +121,8 @@ export async function blockedVersion() {
     return {typed: error instanceof StorageVersion, code: error.code, found: error.found, current: error.current};
   }
 }
+
+export const erase = () => eraseBrowserStorage(database);
 
 function result(request) {
   return new Promise((resolve, reject) => {

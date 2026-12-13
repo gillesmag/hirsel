@@ -35,8 +35,6 @@ export abstract class Session {
   protected closeCode?: number;
   get lastCloseCode(): number | undefined { return this.closeCode; }
   readonly generation: bigint;
-  // The version of an earlier client's stored state that this open deleted, or undefined.
-  readonly discardedStorage: number | undefined;
   protected readonly installationId: bigint;
   protected readonly recovery: RecoveryDriver;
   protected readonly httpAuthority: HttpAuthority;
@@ -106,7 +104,6 @@ export abstract class Session {
   protected constructor(protected readonly options: Options, state: Installation, protected readonly wants: Want[],
     protected readonly bindingFor: FindBinding, leased: readonly Leased[], protected readonly settings: BoundSettings, opened: KernelState) {
     this.generation = state.generation; this.installationId = state.installation;
-    this.discardedStorage = options.storage.discarded;
     this.frameCodec = options.frame ?? protocolFrame;
     const nativeCodec = this.frameCodec === protocolFrame;
     this.plainReduce = this.reduce === Session.prototype.reduce;

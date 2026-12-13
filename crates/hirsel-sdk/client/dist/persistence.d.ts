@@ -167,7 +167,6 @@ export interface Storage {
     [memoryLedger]?(scope: InstallationScope): MemoryLedger | undefined;
     readonly version: number;
     readonly durability?: 'crash';
-    readonly discarded?: number;
     lock(name: string, wait: boolean): Promise<Lease | null>;
     read(): Promise<Installation | null>;
     write(state: Installation): Promise<void>;

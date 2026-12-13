@@ -106,12 +106,11 @@ async function continuity() {
   const opened = await Promise.all(tabs.map(tab => run(tab, 'open successor tab before its first socket', async () => {
     globalThis.client = await law.connect({holdCredential: true});
     await client.place.whenOpen();
-    return {digest: law.digest, discarded: client.place.discardedStorage, pending: client.pending()};
+    return {digest: law.digest, pending: client.pending()};
   })));
   const owner = opened.findIndex(({pending}) => pending.length !== 0);
   assert(owner >= 0, "one tab must lease and adopt the departed tab's queue");
-  assert.deepEqual(opened.map(({digest, discarded}) => [digest, discarded]),
-    [[successor, undefined], [successor, undefined]]);
+  assert.deepEqual(opened.map(({digest}) => digest), [successor, successor]);
   assert.deepEqual(opened[owner].pending, [
     {intent: committed, args: [7, 0, 0, 0], phase: 'Persisted'},
     {intent: queued, args: [19, 0, 0, 0], phase: 'Queued'},
@@ -156,7 +155,7 @@ async function continuity() {
 
 async function incompatibleSchema(stores) {
   const held = await page();
-  stores['old-schema'] = [['sentinel', 'discard this store']];
+  stores['old-schema'] = [['sentinel', 'keep this store']];
   const before = await run(held, 'seed and hold version 2', async records => {
     globalThis.older = await law.seedOlder(records);
     return law.dump(older);
@@ -169,15 +168,19 @@ async function incompatibleSchema(stores) {
   assert.deepEqual(await run(held, 'blocked open preserved old records', () => law.dump(older)), before);
   await held.close();
   await returning.reload();
-  await run(returning, 'reload after release of v2 holder', async () => {
+  const released = await run(returning, 'reopen after release of v2 holder', async () => {
     globalThis.law = await import('/sdk-reload.mjs');
+    return {refusal: await law.blockedVersion(), disk: await law.dump()};
+  });
+  assert.deepEqual(released.refusal, {typed: true, code: 'StorageVersion', found: 2, current: 3});
+  assert.deepEqual(released.disk, before, 'an unheld older database is refused and kept whole');
+  await run(returning, 'erase explicitly, then open fresh', async () => {
+    await law.erase();
     globalThis.client = await law.connect({holdCredential: true});
   });
   const clean = await run(returning, 'read new installation before connecting', async () => ({
-    discarded: client.place.discardedStorage, pending: client.pending(),
-    image: client.image.value(), disk: await law.dump(),
+    pending: client.pending(), image: client.image.value(), disk: await law.dump(),
   }));
-  assert.equal(clean.discarded, 2);
   assert.deepEqual(clean.pending, []);
   assert.deepEqual(clean.image, {tag: 'Pending'});
   assert.equal(clean.disk.version, 3);
@@ -201,7 +204,7 @@ async function incompatibleSchema(stores) {
   await run(returning, 'close reset client', () => client.place.close());
   await returning.close();
   assert.deepEqual(await freshRows(2), ready([row(7), row(19), row(29)]));
-  console.log('chromium_reload incompatible schema: PASS (StorageVersion(2, 3), discardedStorage=2, fresh write and three live rows)');
+  console.log('chromium_reload incompatible schema: PASS (StorageVersion(2, 3) held and unheld with records kept, explicit erase, fresh write and three live rows)');
 }
 
 try {
