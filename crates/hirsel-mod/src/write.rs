@@ -385,6 +385,9 @@ fn dirty_block_mask(
 impl<Text: TextBand> Image<Text> {
     fn plan(&self, order: &mut order::FixupOrder) -> io::Result<Plan<'_>> {
         let invalid = |e: &str| io::Error::new(io::ErrorKind::InvalidInput, e.to_owned());
+        if !self.header.backend.admits_density(self.header.density) {
+            return Err(invalid("module backend and density do not match"));
+        }
         let text_fixups = order.text.sorted(&self.text_fixups);
         let data_fixups = order.data.sorted(&self.data_fixups);
         let entries = if self

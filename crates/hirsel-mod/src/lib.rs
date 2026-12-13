@@ -11,7 +11,7 @@ pub mod slab;
 mod write;
 pub use assemble::{
     Assembly, FileAssembly, Refused, Source, Verified, VerifiedDelta, VerifiedFile, assemble,
-    assemble_file, named,
+    assemble_file, assemble_with_mode, named, named_historical,
 };
 pub use geometry::{BLOCK, Block, Density, File, Geometry, Part, SectionId};
 pub use write::{Dirty, ModuleFile, TextBand, WriteState, Written};
@@ -120,7 +120,54 @@ pub fn abi() -> ContentHash {
 pub enum Backend {
     Cranelift = 0,
     Llvm = 1,
+    Direct = 2,
 }
+
+impl Backend {
+    pub const fn of(byte: u8) -> Option<Self> {
+        match byte {
+            0 => Some(Self::Cranelift),
+            1 => Some(Self::Llvm),
+            2 => Some(Self::Direct),
+            _ => None,
+        }
+    }
+
+    pub const fn is_retired(self) -> bool {
+        matches!(self, Self::Cranelift)
+    }
+
+    pub const fn required_density(self) -> Option<Density> {
+        match self {
+            Self::Direct => Some(Density::Edit),
+            Self::Llvm => Some(Density::Packed),
+            Self::Cranelift => None,
+        }
+    }
+
+    pub const fn admits_density(self, density: Density) -> bool {
+        match self {
+            Self::Direct => matches!(density, Density::Edit),
+            Self::Llvm => matches!(density, Density::Packed),
+            Self::Cranelift => true,
+        }
+    }
+}
+
+/// Whether a module decode targets historical receipts / recorded generations
+/// or a new native admission.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AdmissionMode {
+    Historical,
+    NewAdmission,
+}
+
+/// Single cutover switch for default module decoding (`Header::read`,
+/// `Module::parse`, `assemble`, `named`). Flip to `AdmissionMode::NewAdmission`
+/// at cutover to refuse retired byte 0 on new admissions while keeping
+/// `Header::read_historical` / `Module::parse_historical` / `named_historical`
+/// open for independent historical receipt decoding.
+pub const DEFAULT_ADMISSION_MODE: AdmissionMode = AdmissionMode::Historical;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Header {

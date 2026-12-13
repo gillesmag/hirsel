@@ -88,6 +88,10 @@ pub mod prepared;
 pub mod publication;
 mod types;
 mod verify_core;
+#[cfg(test)]
+hirsel_guard::install!();
+#[cfg(test)]
+mod tests;
 
 pub use closure::send_order;
 pub use dev_frames::{DevFrames, GENERATION_ROWS, cap_rows};
@@ -190,6 +194,14 @@ pub fn verify_release<A>(
         &mut dyn FnMut(ObjectKind, &ObjectRef, &Debit<'_>) -> Result<Vec<u8>, AdmissionError>,
     ) -> Result<A, AdmissionError>,
 ) -> Result<(VerifiedCore, A), AdmissionError> {
+    let mut load = |kind: ObjectKind, object: &ObjectRef, debit: &Debit<'_>| {
+        let bytes = load(kind, object, debit)?;
+        if bytes.len() as u64 != object.len {
+            return Err(AdmissionError::Hash(object.hash));
+        }
+        check_hash(kind.hash(&bytes), object.hash)?;
+        Ok(bytes)
+    };
     let inventory_memory = budget.scratch();
     charge_map::<ObjectKey, bool>(&inventory_memory, objects.len().saturating_add(1))
         .map_err(|e| e.with_limit_context(Some(root), Some(ObjectKind::Recipe), Some(root)))?;

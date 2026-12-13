@@ -1,5 +1,7 @@
-use crate::geometry::{DIGEST, File, SectionId, block_digest, composed, front_lengths, read_front};
-use crate::{HEADER, Header, Malformed};
+use crate::geometry::{
+    DIGEST, File, SectionId, block_digest, composed, front_lengths, read_front_with_mode,
+};
+use crate::{AdmissionMode, DEFAULT_ADMISSION_MODE, HEADER, Header, Malformed};
 use hirsel_core_ids::ContentHash;
 use std::collections::HashMap;
 use std::io;
@@ -65,17 +67,24 @@ struct Front {
 
 impl Front {
     fn read(source: &(impl Source + ?Sized)) -> Result<Self, Refused> {
+        Self::read_with_mode(source, DEFAULT_ADMISSION_MODE)
+    }
+
+    fn read_with_mode(
+        source: &(impl Source + ?Sized),
+        mode: AdmissionMode,
+    ) -> Result<Self, Refused> {
         let length = source.len()?;
         let mut bytes = vec![0; HEADER];
         source.read_at(&mut bytes, 0)?;
-        let header = Header::read(&bytes).map_err(Refused::Malformed)?;
+        let header = Header::read_with_mode(&bytes, mode).map_err(Refused::Malformed)?;
         let (geometry_len, _) = front_lengths(&bytes);
         if geometry_len as u64 > length {
             return Err(Refused::Malformed(Malformed::Geometry));
         }
         bytes.resize(HEADER + geometry_len, 0);
         source.read_at(&mut bytes[HEADER..], HEADER as u64)?;
-        let (_, file) = read_front(&bytes).map_err(Refused::Malformed)?;
+        let (_, file) = read_front_with_mode(&bytes, mode).map_err(Refused::Malformed)?;
         if length != file.len as u64 {
             return Err(Refused::Malformed(Malformed::Sections));
         }
@@ -95,6 +104,12 @@ impl Front {
 /// nothing about its bytes; [`assemble`] checks them against the name.
 pub fn named(source: &(impl Source + ?Sized)) -> Result<(Header, ContentHash), Refused> {
     let front = Front::read(source)?;
+    Ok((front.header, composed(&front.bytes, &front.table)))
+}
+
+/// Like [`named`], for independent historical receipt / recorded-generation decoding.
+pub fn named_historical(source: &(impl Source + ?Sized)) -> Result<(Header, ContentHash), Refused> {
+    let front = Front::read_with_mode(source, AdmissionMode::Historical)?;
     Ok((front.header, composed(&front.bytes, &front.table)))
 }
 
@@ -142,7 +157,16 @@ pub fn assemble(
     expected: ContentHash,
     base: Option<Verified>,
 ) -> Result<Assembly, Refused> {
-    let front = Front::read(source)?;
+    assemble_with_mode(source, expected, base, DEFAULT_ADMISSION_MODE)
+}
+
+pub fn assemble_with_mode(
+    source: &(impl Source + ?Sized),
+    expected: ContentHash,
+    base: Option<Verified>,
+    mode: AdmissionMode,
+) -> Result<Assembly, Refused> {
+    let front = Front::read_with_mode(source, mode)?;
     if composed(&front.bytes, &front.table) != expected {
         return Err(Refused::Digest);
     }
@@ -150,8 +174,11 @@ pub fn assemble(
     let held: HashMap<_, _> = match &base {
         Some(base) => {
             let bytes = &base.bytes;
-            let (_, held) = read_front(&bytes[..HEADER + front_lengths(bytes).0])
-                .expect("a verified module has a well-formed front");
+            let (_, held) = read_front_with_mode(
+                &bytes[..HEADER + front_lengths(bytes).0],
+                AdmissionMode::Historical,
+            )
+            .expect("a verified module has a well-formed front");
             let table = &bytes[held.front..held.front + DIGEST * held.blocks];
             held.blocks()
                 .zip(table.chunks_exact(DIGEST))
@@ -273,7 +300,8 @@ fn read_held_blocks(
     let (geometry_len, _) = front_lengths(&head);
     head.resize(HEADER + geometry_len, 0);
     file.read_exact_at(&mut head[HEADER..], HEADER as u64)?;
-    let (_, held) = read_front(&head).expect("a verified module has a well-formed front");
+    let (_, held) = read_front_with_mode(&head, AdmissionMode::Historical)
+        .expect("a verified module has a well-formed front");
     let mut table = vec![0u8; DIGEST * held.blocks];
     file.read_exact_at(&mut table, held.front as u64)?;
     Ok(held

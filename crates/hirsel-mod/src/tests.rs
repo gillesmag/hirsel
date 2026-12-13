@@ -7,6 +7,7 @@ use hirsel_core_layout::Target;
 use std::io::{self, Cursor, Read, Seek, SeekFrom, Write};
 
 mod assemble;
+mod direct;
 mod merkle;
 
 fn put(bytes: &mut [u8], at: usize, value: u32) {
@@ -438,7 +439,7 @@ fn a_module_that_breaks_one_rule_is_refused() {
     let cases: &[(&str, usize, u32, Malformed)] = &[
         ("version", 4, u32::from_le_bytes(*b"OD\0\x02"), Magic),
         ("target", 8, 5, Header),
-        ("backend", 12, 0x0102, Header),
+        ("backend", 12, 0x0103, Header),
         ("density", 12, 0x0200, Header),
         ("reserved header byte", 12, 0x1_0100, Header),
         ("undefined policy bit", 16, 2, Header),
@@ -762,6 +763,7 @@ fn observe(bytes: &[u8]) -> Observed {
         backend: match image.header.backend {
             Backend::Cranelift => "cranelift".into(),
             Backend::Llvm => "llvm".into(),
+            Backend::Direct => "direct".into(),
         },
         target: image.header.target.index() as u32,
         policy: image.header.policy,

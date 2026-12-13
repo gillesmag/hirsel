@@ -579,7 +579,14 @@ pub(crate) fn front_lengths(head: &[u8]) -> (usize, usize) {
 }
 
 pub(crate) fn read_front(front: &[u8]) -> Result<(Geometry, File), Malformed> {
-    let header = crate::Header::read(front)?;
+    read_front_with_mode(front, crate::DEFAULT_ADMISSION_MODE)
+}
+
+pub(crate) fn read_front_with_mode(
+    front: &[u8],
+    mode: crate::AdmissionMode,
+) -> Result<(Geometry, File), Malformed> {
+    let header = crate::Header::read_with_mode(front, mode)?;
     let (geometry_len, blocks) = front_lengths(front);
     let end = HEADER
         .checked_add(geometry_len)
@@ -606,7 +613,7 @@ pub fn digest(bytes: &[u8]) -> ContentHash {
         let front = bytes
             .get(..HEADER.saturating_add(geometry_len))
             .ok_or(Malformed::Geometry)?;
-        let (_, file) = read_front(front)?;
+        let (_, file) = read_front_with_mode(front, crate::AdmissionMode::Historical)?;
         if bytes.len() != file.len {
             return Err(Malformed::Sections);
         }

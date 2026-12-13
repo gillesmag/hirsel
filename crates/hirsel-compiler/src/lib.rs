@@ -350,6 +350,7 @@ impl Service {
             .arg(match request.backend {
                 Backend::Cranelift => "cranelift",
                 Backend::Llvm => "llvm",
+                Backend::Direct => "direct",
             })
             .args(["--emit", "module", "-o"])
             .arg(&output);
