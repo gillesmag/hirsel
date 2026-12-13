@@ -906,21 +906,21 @@ fn schema_steps_journal_replay_run(
     for change in steps {
         let declaring = match change {
             RenameRows => {
-                let mut stated = declare(db, Migrate)?
+                let mut stated = declare_migrate(mut db)?
                 renamed(mut stated, "rows", "renamed")?
                 take stated
             },
             ConvertRows => {
-                let mut stated = declare(db, Migrate)?
+                let mut stated = declare_migrate(mut db)?
                 replay_convert_rows(mut stated)?
                 take stated
             },
             DropRows => {
-                let mut stated = declare(db, Migrate)?
+                let mut stated = declare_migrate(mut db)?
                 former(mut stated, "renamed")?
                 take stated
             },
-            _ => declare(db, Migrate)?,
+            _ => declare_migrate(mut db)?,
         }
         let schema = replay_schema_declare(mut db, take declaring, step_number)?
         let (_, cut) = read_page_manifest_file(directory)?
