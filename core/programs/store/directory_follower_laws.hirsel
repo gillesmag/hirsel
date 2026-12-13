@@ -163,8 +163,9 @@ fn test_directory_follower_cold_grant(
 ) -> Result[(), Error] waits {
     let options = l70_open_options(200135528)?
     let _ = follower_cold_fixture(d, c, r, tasks, options, b"committed")?
-    // N = F - Q - 288 = 1 MiB. The child needs C + P + 288 =
-    // 69,992,448 + 8,617,984 + 288 = 78,610,720 before its first read.
+    // N = F - Q - 288 = 1 MiB. At r = 200,135,528 with S = 0 the plan solves
+    // q = 42,365,383, so the child needs C + P + 288 =
+    // 60,125,639 + 10,591,346 + 288 = 70,717,273 before its first read.
     let plan = result
         .unwrap(follower_from_options(
         Directory,
@@ -180,10 +181,9 @@ fn test_directory_follower_cold_grant(
         c,
         None,
     ) {
-        // 60,850,464 + S (V + 1 MiB = 17,760,256) = C + P + 288 = 78,610,720.
         Error(
             Full(Allocation(short)),
-        ) if short.requested == 78610720 && short.available <= 1048576 => (),
+        ) if short.requested == 70717273 && short.available <= 1048576 => (),
         _ => fail("the short worker grant must refuse the pager task reservation"),
     }
     close_follower_service(take service)
