@@ -1256,3 +1256,342 @@ fn stack_drift_retracts_discarded_candidate(c: Clock, rnd: Random) -> Result[(),
     unplug(mut r)
     Ok(())
 }
+
+fn stack_law_status(mut r: Rig, digest: Bytes) -> (bool, List[operator.StackReceipt]) waits {
+    r.conns += 1u64
+    let conn = r.conns
+    send(mut r, conn, StackStatusAsk(clone(digest)))
+    for reply in got_on(r, conn) {
+        if let StackStatusAnswer(reported, current, receipts) = reply {
+            expect(reported == digest, "status returned another revision")
+            return (current, clone(receipts))
+        }
+    }
+    fail("a stored stack revision was not inspectable")
+}
+
+// Ends the host process. The launcher keeps its children, so they stay the rig's launches.
+fn stack_law_restart(take r: Rig) -> Rig waits {
+    let mut starts = clone(r.starts)
+    let mut n = restart(take r, 8u64)
+    for s in n.starts {
+        list.push(mut starts, clone(s))
+    }
+    n.starts = take starts
+    n
+}
+
+fn stack_law_group(r: Rig, name: String) -> Bytes waits {
+    plan_bytes(must(group_row(r.h, name), "read live group"))
+}
+
+// Whether any Admit since the rig opened carried `recipe`.
+fn stack_law_admitted(r: Rig, recipe: Bytes) -> bool {
+    for q in r.asked {
+        if let Admit(_, _, input, _, _) = q {
+            match input {
+                Attested(hash, raw) => {
+                    if hash == recipe || raw == recipe {
+                        return true
+                    }
+                },
+                Publication(raw) => {
+                    if raw == recipe {
+                        return true
+                    }
+                },
+                _ => (),
+            }
+        }
+    }
+    false
+}
+
+fn stack_law_job_result(
+    mut r: Rig,
+    conn: u64,
+    digest: Bytes,
+    selection: operator.StackSelection,
+    receipt: Bytes,
+    succeeded: bool,
+) waits {
+    send(
+        mut r,
+        conn,
+        StackJobResultAsk(
+            clone(digest),
+            request_id(802u64),
+            clone(selection),
+            operator.StackJobResult(receipt: clone(receipt), succeeded: succeeded),
+        ),
+    )
+}
+
+// APP-8 and acceptance case 9: a multi-root release interrupted after its first install is
+// resumed by the saved revision's own frames. Edited source cannot reuse a saved request ID,
+// replace the saved revision or ride on an earlier approval; the installed child and the
+// installed job are never admitted again; a held decision survives restarts and a refused
+// batch; only an explicit StackJobResult completes a job; stale predecessors leave the live
+// groups and the head untouched; and the superseded revision stays inspectable and
+// recoverable after restart.
+@test
+fn stack_resume_uses_saved_revision(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 8u64)
+    for name in ["db", "job", "api"] {
+        add(mut r, name, "t")
+    }
+    let db = stack_law_root_with(r, "db", 801u64, image_two(), b"v1", list.new())
+    let mut job = stack_law_root_with(r, "job", 802u64, image_two(), b"v1", list.new())
+    job.job = true
+    let api = stack_law_root_with(
+        r,
+        "api",
+        803u64,
+        image_two(),
+        b"v1",
+        [stack_law_edge("job", StackCompletedJob)],
+    )
+    // Captured against api's first release; saving it later names a stale predecessor.
+    let stale_api = stack_law_root_with(r, "api", 820u64, image_three(), b"v3", list.new())
+    send(
+        mut r,
+        400u64,
+        StackSaveAsk(operator.StackPlan(
+            name: "release",
+            previous: None,
+            parallel: 2u64,
+            roots: [clone(db), clone(job), clone(api)],
+        )),
+    )
+    let saved = stack_law_saved(r, 400u64)
+    let _ = stack_law_send(mut r, db)
+    let first = r.a
+    stack_law_admit(mut r, first, "")
+    let old_db = stack_law_prepare(mut r, "db", first)
+    answer(mut r, old_db, CutInstalled(2u64, true))
+    answer_opened(mut r, "db", 2u64)
+    // The release is interrupted after its first install.
+    let mut r1 = stack_law_restart(take r)
+    let base = admits(r1)
+    let edited_db = stack_law_root_with(r1, "db", 801u64, image_three(), b"v2", list.new())
+    let edited_api = stack_law_root_with(
+        r1,
+        "api",
+        803u64,
+        image_three(),
+        b"v2",
+        [stack_law_edge("job", StackCompletedJob)],
+    )
+    let e_db = stack_law_send(mut r1, edited_db)
+    let e_api = stack_law_send(mut r1, edited_api)
+    expect(
+        errored(r1, e_db, ConflictClass) && errored(r1, e_api, ConflictClass) && admits(r1) == base,
+        "edited source ran under a saved request ID",
+    )
+    send(
+        mut r1,
+        401u64,
+        StackSaveAsk(operator.StackPlan(
+            name: "release",
+            previous: Some(clone(saved)),
+            parallel: 2u64,
+            roots: [take edited_db, clone(job), take edited_api],
+        )),
+    )
+    let (still_head, kept) = stack_law_status(mut r1, saved)
+    expect(
+        errored(r1, 401u64, ConflictClass)
+            && still_head
+            && kept[0u64].intent_digest == db.intent_digest
+            && kept[2u64].intent_digest == api.intent_digest,
+        "edited source replaced the saved revision's child intents",
+    )
+    let again = stack_law_send(mut r1, db)
+    expect(
+        is_installed(phase_on(r1, again)) && admits(r1) == base,
+        "resuming the saved revision installed its first child again",
+    )
+    let j = stack_law_send(mut r1, job)
+    let held_attempt = r1.a
+    stack_law_admit(mut r1, held_attempt, "Clock")
+    expect(
+        awaits(phase_on(r1, j), "Clock", "") && admits(r1) == base + 1u64,
+        "the saved job did not hold its widening grant",
+    )
+    let held_rows = stack_law_receipts(mut r1, saved)
+    let held = stack_law_approval(held_rows[1u64])
+    let mut stray: operator.StackApproval = clone(held)
+    stray.request = request_id(801u64)
+    send(mut r1, 402u64, StackDecideAsk(clone(saved), [clone(held), take stray]))
+    expect(errored(r1, 402u64, ConflictClass), "a batch with an unheld child was approved")
+    hang_up(mut r1, j)
+    let mut r2 = stack_law_restart(take r1)
+    let after_refusal = stack_law_receipts(mut r2, saved)
+    expect(
+        after_refusal[1u64].held_digest == Some(clone(held.digest))
+            && option.is_none(after_refusal[1u64].approved_digest),
+        "a refused batch or a restart changed the held decision",
+    )
+    let base2 = admits(r2)
+    let rehold = stack_law_send(mut r2, job)
+    expect(
+        awaits(phase_on(r2, rehold), "Clock", "") && admits(r2) == base2,
+        "an unapproved held job resumed past its decision",
+    )
+    hang_up(mut r2, rehold)
+    send(mut r2, 403u64, StackDecideAsk(clone(saved), [clone(held)]))
+    let mut r3 = stack_law_restart(take r2)
+    let approved_rows = stack_law_receipts(mut r3, saved)
+    expect(
+        approved_rows[1u64].approved_digest == Some(clone(held.digest)),
+        "a saved approval was lost on restart",
+    )
+    let mut edited_job = stack_law_root_with(r3, "job", 802u64, image_three(), b"v2", list.new())
+    edited_job.job = true
+    let base3 = admits(r3)
+    let e_job = stack_law_send(mut r3, edited_job)
+    expect(
+        errored(r3, e_job, ConflictClass) && admits(r3) == base3,
+        "an edited job ran under the saved approval",
+    )
+    let jc = stack_law_send(mut r3, job)
+    let approved = r3.a
+    expect(
+        option.is_some(phase_on(r3, jc))
+            && !awaits(phase_on(r3, jc), "Clock", "")
+            && admits(r3) == base3 + 1u64,
+        "the saved approval did not resume the job",
+    )
+    stack_law_admit(mut r3, approved, "Clock")
+    let old_job = stack_law_prepare(mut r3, "job", approved)
+    answer(mut r3, old_job, CutInstalled(2u64, true))
+    answer_opened(mut r3, "job", 2u64)
+    let ran = last(r3, "job")
+    finish(mut r3, ran, Code(0i32), None)
+    let exited = stack_law_receipts(mut r3, saved)
+    let early = stack_law_send(mut r3, api)
+    expect(
+        errored(r3, early, BusyClass) && option.is_none(exited[1u64].job),
+        "a plain job exit stood in for its StackJobResult",
+    )
+    // Interrupted before the job's result: the job's effect is never repeated.
+    let mut r4 = stack_law_restart(take r3)
+    let base4 = admits(r4)
+    let job_again = stack_law_send(mut r4, job)
+    let blocked = stack_law_send(mut r4, api)
+    expect(
+        is_installed(phase_on(r4, job_again))
+            && errored(r4, blocked, BusyClass)
+            && admits(r4) == base4,
+        "an installed job was admitted again or completed without a result",
+    )
+    let installed = stack_law_receipts(mut r4, saved)
+    let job_candidate = stack_law_selection(installed[1u64].candidate)
+    stack_law_job_result(mut r4, 404u64, saved, job_candidate, image(), true)
+    stack_law_job_result(mut r4, 405u64, saved, job_candidate, image(), true)
+    stack_law_job_result(mut r4, 406u64, saved, job_candidate, image_two(), true)
+    stack_law_job_result(mut r4, 407u64, saved, job_candidate, image(), false)
+    let recorded = stack_law_receipts(mut r4, saved)
+    let result = operator.StackJobResult(receipt: image(), succeeded: true)
+    let expected: Option[operator.StackJobResult] = Some(take result)
+    expect(
+        option.is_none(error_on(r4, 404u64))
+            && option.is_none(error_on(r4, 405u64))
+            && errored(r4, 406u64, ConflictClass)
+            && errored(r4, 407u64, ConflictClass)
+            && plan_bytes(recorded[1u64].job) == plan_bytes(expected),
+        "job receipts were not idempotent or a conflicting receipt replaced the result",
+    )
+    let api_conn = stack_law_send(mut r4, api)
+    let api_attempt = r4.a
+    expect(
+        option.is_some(phase_on(r4, api_conn)) && admits(r4) == base4 + 1u64,
+        "the completed job did not unblock its dependent",
+    )
+    stack_law_admit(mut r4, api_attempt, "")
+    let old_api = stack_law_prepare(mut r4, "api", api_attempt)
+    answer(mut r4, old_api, CutInstalled(2u64, true))
+    expect(
+        is_installed(phase_on(r4, api_conn))
+            && stack_law_admitted(r4, image_two())
+            && !stack_law_admitted(r4, image_three()),
+        "the dependent did not install its saved recipe",
+    )
+    let db_next = stack_law_root_with(r4, "db", 811u64, image_three(), b"v2", list.new())
+    send(
+        mut r4,
+        408u64,
+        StackSaveAsk(operator.StackPlan(
+            name: "release",
+            previous: Some(clone(saved)),
+            parallel: 1u64,
+            roots: [take db_next],
+        )),
+    )
+    let next = stack_law_saved(r4, 408u64)
+    let live: List[
+        Bytes,
+    ] = [stack_law_group(r4, "db"), stack_law_group(r4, "job"), stack_law_group(r4, "api")]
+    let before_stale = admits(r4)
+    let late = stack_law_root_with(r4, "api", 821u64, image_three(), b"v3", list.new())
+    send(
+        mut r4,
+        409u64,
+        StackSaveAsk(operator.StackPlan(
+            name: "release",
+            previous: Some(clone(saved)),
+            parallel: 1u64,
+            roots: [take late],
+        )),
+    )
+    send(
+        mut r4,
+        410u64,
+        StackSaveAsk(operator.StackPlan(
+            name: "release",
+            previous: Some(clone(next)),
+            parallel: 1u64,
+            roots: [take stale_api],
+        )),
+    )
+    send(mut r4, 411u64, StatusAsk(request_id(820u64)))
+    send(mut r4, 412u64, StatusAsk(request_id(821u64)))
+    let (next_current, _) = stack_law_status(mut r4, next)
+    expect(
+        errored(r4, 409u64, ConflictClass)
+            && errored(r4, 410u64, ConflictClass)
+            && errored(r4, 411u64, UnknownRequestClass)
+            && errored(r4, 412u64, UnknownRequestClass)
+            && next_current
+            && admits(r4) == before_stale
+            && stack_law_group(r4, "db") == live[0u64]
+            && stack_law_group(r4, "job") == live[1u64]
+            && stack_law_group(r4, "api") == live[2u64],
+        "a stale predecessor changed the head, a live group or admission",
+    )
+    // The superseded revision stays inspectable and recoverable after restart.
+    let mut r5 = stack_law_restart(take r4)
+    let (old_current, rows) = stack_law_status(mut r5, saved)
+    let db_selected = stack_law_selection(rows[0u64].candidate)
+    expect(
+        !old_current
+            && list.len(rows) == 3u64
+            && rows[0u64].request == request_id(801u64)
+            && db_selected.activation == 2u64
+            && db_selected.assembly == image_two()
+            && rows[1u64].approved_digest == Some(clone(held.digest))
+            && plan_bytes(rows[1u64].job) == plan_bytes(expected)
+            && is_installed(clone(rows[2u64].phase)),
+        "the superseded revision lost a child's request, release, approval or job result",
+    )
+    let recovery = stack_law_rollback_plan(mut r5, saved)
+    expect(
+        !recovery.is_current
+            && recovery.current_head == next
+            && recovery.stack == "release"
+            && list.len(recovery.roots) == 3u64,
+        "the superseded revision could not be recovered",
+    )
+    unplug(mut r5)
+    Ok(())
+}
