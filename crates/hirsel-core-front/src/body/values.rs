@@ -735,9 +735,15 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                         self.carry_open_result(n, lit.unwrap_or(own), &found, [(e, f.ty)]);
                         return (ERROR, None);
                     }
-                    if !self.unify(f.ty, at, &mut found) {
+                    if let Err(failure) = self.match_argument(f.ty, at, &mut found, &[]) {
                         let before = self.partial_rooted(f.ty, &found, &[]);
-                        self.refuse_argument(e, f.ty, at, before, sequence_forms::DETERMINED_TWICE);
+                        self.refuse_argument(
+                            e,
+                            failure,
+                            at,
+                            before,
+                            sequence_forms::DETERMINED_TWICE,
+                        );
                     } else if let Some(t) = self.known(f.ty, &found) {
                         self.coerce(at, Want::new(t), e);
                     }

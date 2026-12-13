@@ -40,6 +40,7 @@ impl Refusal {
             unresolved: None,
             detail: None,
             callee: None,
+            comparison: None,
         }
     }
     pub fn syntax(module: ModuleId, source: SourceId, diagnostic: &Diagnostic) -> Self {
@@ -76,6 +77,7 @@ impl Refusal {
                 })
             }),
             callee: None,
+            comparison: None,
         }
     }
 }

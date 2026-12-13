@@ -10,7 +10,7 @@ pub struct RefusalCaseRecord(Request);
 impl RefusalCaseRecord {
     pub fn new(cas: PathBuf, remote: Option<Arc<Remote>>) -> Self {
         Self(Request {
-            tuple: b"hirsel.refusal-case-check.v1".to_vec(),
+            tuple: b"hirsel.refusal-case-check.v2".to_vec(),
             cas,
             native: false,
             workers: None,

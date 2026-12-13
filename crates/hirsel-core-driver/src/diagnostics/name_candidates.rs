@@ -33,12 +33,12 @@ enum Rank {
     /// `len`. It ranks before a correction of the module head the user wrote.
     Qualified,
     ModuleHead(usize),
+    Spelling(usize),
     ExactMember {
         distance: usize,
         segments: usize,
         length_delta: usize,
     },
-    Spelling(usize),
 }
 
 struct Candidate {
@@ -53,6 +53,7 @@ impl CheckProduct {
         &self,
         refusal: &Refusal,
         lookup: &UnresolvedName,
+        related: &mut Vec<(super::Site, super::SecondaryRole, Option<String>)>,
     ) -> io::Result<(Vec<Fix>, Vec<AvailableMember>)> {
         let Some(file) = self
             .files
@@ -80,6 +81,22 @@ impl CheckProduct {
             candidates: Vec::new(),
             members: BTreeMap::new(),
         };
+        let cx = super::refusal_fixes::FixContext {
+            product: self,
+            file,
+            item: file.syntax.item(refusal.primary.item as usize),
+            base,
+            module: String::new(),
+            refusal,
+        };
+        let call = cx.enclosing_path(lookup.span).into_iter().rev().find(|&n| {
+            cx.node_kind(n) == NodeKind::Call
+                && cx.item.tree.children(n).first().is_some_and(|&head| {
+                    let span = cx.node_span(head);
+                    span.start <= lookup.span.start && lookup.span.end <= span.end
+                })
+        });
+        let mut reference_only = false;
         match &lookup.scope {
             NameScope::ModuleMember {
                 module,
@@ -90,13 +107,37 @@ impl CheckProduct {
                     search.module_members(module, *namespace, *constructor);
                     let qualifier =
                         path_segments(file, base, refusal.primary.span.start, lookup.span.start);
-                    search.exact_members(
-                        Some(module),
-                        &qualifier,
-                        &lookup.written,
-                        *namespace,
-                        *constructor,
-                    );
+                    // A resolved dependency qualifier fixes the package and
+                    // major. Never search the package graph for a replacement.
+                    let bound = qualifier.first().is_some_and(|head| {
+                        self.index
+                            .dependency_aliases(search.from, module)
+                            .any(|alias| alias == head.text)
+                            && self.index.symbols.find(head.text).is_some_and(|name| {
+                                self.index.is_dependency_alias(search.from, name)
+                            })
+                    });
+                    if bound && *namespace == Namespace::Value {
+                        search.candidates.retain(|c| {
+                            self.index.get(c.signature.definition).site.module == module
+                        });
+                        // Plain constant spellings still support ordinary versioned edits.
+                        // A possible callback is evidence only, never a rename.
+                        reference_only = call.is_none()
+                            && (search.candidates.is_empty()
+                                || search.candidates.iter().any(|c| {
+                                    self.index.get(c.signature.definition).kind
+                                        != DefinitionKind::Constant
+                                }));
+                    } else {
+                        search.exact_members(
+                            Some(module),
+                            &qualifier,
+                            &lookup.written,
+                            *namespace,
+                            *constructor,
+                        );
+                    }
                 }
             }
             NameScope::UnqualifiedPath {
@@ -115,6 +156,21 @@ impl CheckProduct {
                 namespace,
             } => {
                 let tail = path_segments(file, base, lookup.span.end, refusal.primary.span.end);
+                let head = path_segments(file, base, refusal.primary.span.start, lookup.span.start);
+                if *namespace == Namespace::Value
+                    && head.first().is_some_and(|head| {
+                        self.index.symbols.find(head.text).is_some_and(|symbol| {
+                            self.index.is_dependency_alias(search.from, symbol)
+                        }) && search.module_at(module).is_some_and(|m| {
+                            self.index
+                                .dependency_aliases(search.from, m)
+                                .any(|a| a == head.text)
+                        })
+                    })
+                {
+                    // There is no resolved member beneath a missing submodule.
+                    return Ok((vec![], vec![]));
+                }
                 search.module_prefix(module, children_of, *namespace, &tail);
                 // The member under its own name in another module: a module that
                 // moved or never held it (`std.net.parse_ip` for `std.ingress.parse_ip`).
@@ -148,6 +204,27 @@ impl CheckProduct {
         search
             .candidates
             .sort_unstable_by(|a, b| (a.rank, &a.text).cmp(&(b.rank, &b.text)));
+        if reference_only {
+            let members = search
+                .candidates
+                .iter()
+                .filter(|c| self.index.get(c.signature.definition).kind == DefinitionKind::Function)
+                .take(MAX_FIXES)
+                .map(|c| {
+                    let site = self.index.get(c.signature.definition).site;
+                    related.push((
+                        site,
+                        super::SecondaryRole::DeclaredHere,
+                        Some(format!("similar spelling: {}", c.text)),
+                    ));
+                    Ok(AvailableMember {
+                        name: c.text.clone(),
+                        signature: self.candidate_signature(c.signature)?,
+                    })
+                })
+                .collect::<io::Result<_>>()?;
+            return Ok((vec![], members));
+        }
         let mut seen = BTreeSet::new();
         let fixes = search
             .candidates
@@ -155,8 +232,19 @@ impl CheckProduct {
             .filter(|candidate| {
                 seen.insert((candidate.signature.definition, candidate.signature.part))
             })
+            .filter_map(|candidate| {
+                if let Some(n) = call {
+                    match self.candidate_call_possible(&cx, n, candidate.signature) {
+                        Ok(false) => return None,
+                        Err(error) => return Some(Err(error)),
+                        Ok(true) => {}
+                    }
+                }
+                Some(Ok(candidate))
+            })
             .take(MAX_FIXES)
-            .map(|candidate| {
+            .map(|candidate: io::Result<Candidate>| {
+                let candidate = candidate?;
                 Ok(Fix {
                     verified: None,
                     applicability: Applicability::Maybe,
@@ -192,6 +280,104 @@ impl CheckProduct {
             Vec::new()
         };
         Ok((fixes, members))
+    }
+
+    /// Exclude contradictions provable from the call and declaration alone.
+    /// No candidate body is opened and a spelling is never a fit assertion.
+    fn candidate_call_possible(
+        &self,
+        cx: &super::refusal_fixes::FixContext<'_>,
+        n: hirsel_core_syntax::NodeId,
+        signature: Signature,
+    ) -> io::Result<bool> {
+        let d = self.index.get(signature.definition);
+        if d.kind != DefinitionKind::Function || signature.part.is_some() {
+            return Ok(true);
+        }
+        let Some(source) = d.site.source else {
+            return Ok(false);
+        };
+        let file = if let Some(file) = self.files.iter().find(|f| f.file == source) {
+            file.clone()
+        } else if let Some(image) = &self.image {
+            image.declaration_file(source)?
+        } else {
+            return Ok(false);
+        };
+        let item = file.syntax.item(d.site.item as usize);
+        let tree = item.tree;
+        let header = tree.children(item.root);
+        let Some(&list) = header
+            .iter()
+            .find(|&&n| tree.node(n).kind == NodeKind::Parameters)
+        else {
+            return Ok(false);
+        };
+        let args = &cx.item.tree.children(n)[1..];
+        let params = tree.children(list);
+        if params.len() != args.len() {
+            return Ok(false);
+        }
+        let caller = |kind| {
+            cx.item
+                .tree
+                .children(cx.item.root)
+                .iter()
+                .any(|&n| cx.node_kind(n) == kind)
+        };
+        let marked = |kind| header.iter().any(|&n| tree.node(n).kind == kind);
+        if marked(NodeKind::Waits) && !caller(NodeKind::Waits)
+            || caller(NodeKind::Noalloc) && !marked(NodeKind::Noalloc)
+        {
+            return Ok(false);
+        }
+        for (&arg, &param) in args.iter().zip(params) {
+            let mode = tree.node(param).kind;
+            let unary = if cx.node_kind(arg) == NodeKind::Unary {
+                cx.node_token_text(arg)
+            } else {
+                None
+            };
+            if (mode == NodeKind::MutParameter) != (unary == Some("mut"))
+                || (mode == NodeKind::BytesParameter)
+                    != (cx.node_kind(arg) == NodeKind::BytesArgument)
+                || unary == Some("take") && mode != NodeKind::TakeParameter
+            {
+                return Ok(false);
+            }
+            let Some(&ty) = tree.children(param).first() else {
+                return Ok(false);
+            };
+            let span = tree.node(ty).origin.span;
+            let expected = item
+                .source_text()
+                .get(span.start as usize..span.end as usize);
+            let scalar = |s: &str| {
+                matches!(
+                    s,
+                    "bool"
+                        | "u8"
+                        | "u16"
+                        | "u32"
+                        | "u64"
+                        | "i8"
+                        | "i16"
+                        | "i32"
+                        | "i64"
+                        | "f32"
+                        | "f64"
+                )
+            };
+            if let Some(found) = cx.place_written_type(arg)
+                && let Some(expected) = expected
+                && scalar(found)
+                && scalar(expected)
+                && found != expected
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     fn candidate_signature(&self, signature: Signature) -> io::Result<String> {

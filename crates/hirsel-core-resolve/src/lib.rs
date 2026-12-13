@@ -1,6 +1,7 @@
 //! Header-only indexing and lexical resolution for core syntax (LANG-7, PROG-1/2).
 //! Lookup tables/scopes and negative reads adapt hirsel-resolve; inputs and identities
 //! belong exclusively to the new front end. No callee body is available to a resolver.
+pub mod comparison;
 mod corpus;
 mod discovery;
 mod index;

@@ -114,6 +114,7 @@ impl CheckProduct {
                     unresolved: None,
                     detail: None,
                     callee: None,
+                    comparison: None,
                 });
             }
         }

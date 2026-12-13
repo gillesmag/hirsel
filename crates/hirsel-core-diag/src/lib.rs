@@ -30,6 +30,14 @@ pub fn rule(id: &str) -> Option<&'static Rule> {
         .ok()
         .map(|i| &RULES[i])
 }
+/// Only passages selected from the specification and backed by a corpus law.
+pub fn rule_for(id: &str, shape: Option<&str>) -> Option<&'static Rule> {
+    CALL_RULES
+        .iter()
+        .find(|(s, r)| r.id == id && Some(*s) == shape)
+        .map(|(_, r)| r)
+        .or_else(|| rule(id))
+}
 /// The smallest case asserting a refusal for this rule, if one exists.
 pub fn example(id: &str) -> Option<&'static Example> {
     example_for(id, "")
@@ -66,7 +74,7 @@ pub fn enrich_shape(
     let Some(rule_id) = diag.rule.as_deref() else {
         return;
     };
-    let Some(entry) = rule(rule_id) else {
+    let Some(entry) = rule_for(rule_id, shape.as_deref()) else {
         return;
     };
     diag.explain = Some(hirsel_envelope::ExplainRef {

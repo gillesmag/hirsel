@@ -387,7 +387,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 return (ERROR, None);
             }
         };
-        self.diagnostic_callee = Some(calls::DiagnosticCallee::Value(ty));
+        self.diagnostic_callee = Some(calls::DiagnosticCallee::Value(ty, n));
         if args.len() < scratch.params.len() {
             let message = "a callable needs one argument per parameter".to_owned();
             self.refuse_arity_at(

@@ -108,9 +108,9 @@ impl Cx<'_, '_, '_> {
                 );
             }
             None => {
-                if !self.unify_rooted(pt, at, found, roots) {
+                if let Err(failure) = self.match_argument(pt, at, found, roots) {
                     let before = self.partial_rooted(pt, found, roots);
-                    self.refuse_argument(e, pt, at, before, sequence_forms::DETERMINED_TWICE);
+                    self.refuse_argument(e, failure, at, before, sequence_forms::DETERMINED_TWICE);
                 }
             }
         }

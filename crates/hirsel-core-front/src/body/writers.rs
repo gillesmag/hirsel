@@ -615,7 +615,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     let mut scratch = self.call_scratch.pop().unwrap_or_default();
                     let previous = self
                         .diagnostic_callee
-                        .replace(calls::DiagnosticCallee::Named(emit));
+                        .replace(calls::DiagnosticCallee::Named(emit, operand, None));
                     let seeded = self.seed_call(emit, head, types, &mut scratch);
                     if seeded {
                         self.coerce(fty, Want::new(scratch.found[0].unwrap()), operand);

@@ -1,6 +1,5 @@
 use super::diagnostics::{InputOrigins, uri};
 use super::documents::{Encoding, file_path};
-use super::navigation::range;
 use super::rename::{Edit, Edits};
 use super::snapshot::EditorSnapshot;
 use hirsel_core_driver::diagnostics::{Applicability, apply, source_name, verify};
@@ -403,18 +402,9 @@ impl EditorSnapshot {
         message: &str,
         encoding: Encoding,
     ) -> Option<Value> {
-        let primary = range(self.origins.get(path)?, primary, encoding)?;
-        let mut diagnostic = self
-            .diagnostics
+        self.diagnostics
             .iter()
-            .filter(|d| d.path() == path)
-            .filter_map(|d| {
-                d.lsp(&self.origins, encoding, |path| {
-                    uri(path, &self.inputs.overlay)
-                })
-            })
-            .find(|d| d["range"] == primary && d["code"] == code && d["message"] == message)?;
-        diagnostic["data"] = json!({"generation": self.inputs.generation});
-        Some(diagnostic)
+            .find(|d| d.matches_offer(path, primary, code, message))?
+            .lsp(self, encoding)
     }
 }

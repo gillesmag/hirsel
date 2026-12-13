@@ -167,3 +167,39 @@ mod published_body_record_test {
         assert_eq!(demanded.ir_hash(), full(demanded.ir().unwrap()), "image");
     }
 }
+
+#[test]
+fn refusal_version_rejects_old_rows_and_preserves_success_bytes() {
+    use hirsel_core_ids::encoding;
+    use hirsel_core_resolve::Refusal;
+    #[derive(serde::Serialize, serde::Deserialize)]
+    struct Rows(
+        #[serde(
+            serialize_with = "super::write_refusals",
+            deserialize_with = "super::read_refusals"
+        )]
+        Vec<Refusal>,
+    );
+    let encode = |rows: &Vec<Refusal>| {
+        let mut bytes = vec![];
+        encoding::write_compact_vec(&mut bytes, rows).unwrap();
+        bytes
+    };
+    let mut empty = vec![];
+    encoding::write_compact_vec(&mut empty, &Rows(vec![])).unwrap();
+    assert_eq!(empty, encode(&vec![]));
+    let dir = tempfile::tempdir().unwrap();
+    let p = Driver::new(hirsel_compiler_id::IDENTITY)
+        .check(
+            request("fn f(x: u32) {}\nfn entry() { f(true) }", dir.path()),
+            &mut Meter::new(false),
+        )
+        .unwrap();
+    assert_eq!(p.diagnostics.len(), 1);
+    let old = encode(&p.diagnostics);
+    assert!(encoding::read_compact::<Rows>(&old).is_err());
+    let mut bytes = vec![];
+    encoding::write_compact_vec(&mut bytes, &Rows(p.diagnostics.clone())).unwrap();
+    let roundtrip = encoding::read_compact::<Rows>(&bytes).unwrap();
+    assert_eq!(roundtrip.0[0].comparison, p.diagnostics[0].comparison);
+}

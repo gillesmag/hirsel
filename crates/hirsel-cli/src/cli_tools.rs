@@ -192,7 +192,7 @@ pub fn explain(
         }
     } else {
         let id = rule.ok_or("explain requires a rule or --list")?;
-        let Some(rule) = hirsel_core_diag::rule(id) else {
+        let Some(rule) = hirsel_core_diag::rule_for(id, shape) else {
             if !library_known(id)
                 && let Some(nearest) = nearest_rule(id)
             {

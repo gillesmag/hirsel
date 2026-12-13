@@ -495,3 +495,70 @@ fn stdio_watch_comments_render_inline_eval_hints_and_hirsel_eval_request() {
         assert_eq!(eval_reply["result"]["json"], json!(15), "{eval_reply}");
     });
 }
+
+#[test]
+fn projects_unrequested_call_to_the_requested_callback_once() {
+    use super::super::documents::{Document, Encoding};
+    use super::super::workspace::{EditorInputs, EditorSession};
+    use super::{cli, driver, file_uri, manifest, write};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let path = root.join("client.hirsel");
+    let caller = root.join("main.hirsel");
+    let source = "// 😀\r\npub fn consume(x: u32) {}\r\n";
+    write(
+        &root.join("hirsel.hcfg"),
+        &manifest("local/app", "main").replace(
+            r#"("main.hirsel", "main")"#,
+            r#"("main.hirsel", "main"), ("client.hirsel", "client")"#,
+        ),
+    );
+    write(
+        &caller,
+        "fn apply[T](work: fn(mut T) -> ()) {}\nfn entry() { apply(client.consume) }\n",
+    );
+    write(&path, source);
+    cli(&driver(), &root, &root, &["lock"], 0);
+    let mut session = EditorSession::new(hirsel_compiler_id::IDENTITY);
+    let mut check = |generation, text: &str| {
+        session.check(
+            EditorInputs {
+                generation,
+                folders: None,
+                overlay: std::collections::BTreeMap::from([(
+                    path.clone(),
+                    Document::open(file_uri(&path), generation as i64, text.to_owned()),
+                )]),
+                ..EditorInputs::default()
+            },
+            || false,
+        )
+    };
+    let first = check(1, source);
+    assert_eq!(first.diagnostics.len(), 1, "{:?}", first.diagnostic_status);
+    let d = &first.diagnostics[0];
+    assert_eq!(d.path(), path);
+    let row = d.lsp(&first, Encoding::Utf16).unwrap();
+    let comparison = &row["data"]["comparison"];
+    assert!(row["message"].as_str().unwrap().contains(&format!(
+        "(provided {}, expected {})",
+        comparison["provided"]["value"].as_str().unwrap(),
+        comparison["expected"]["value"].as_str().unwrap()
+    )));
+    assert_eq!(row["data"]["projected"], true, "{row}");
+    assert_eq!(row["data"]["comparison"]["kind"], "parameter_mode");
+    assert_eq!(row["data"]["primary"]["line"], 2);
+    assert_eq!(
+        row["range"]["start"],
+        serde_json::json!({"line":1, "character":18})
+    );
+    assert_eq!(
+        row["relatedInformation"][0]["location"]["uri"],
+        file_uri(&caller)
+    );
+    assert!(
+        check(2, &source.replace("(x:", "(mut x:"))
+            .diagnostics
+            .is_empty()
+    );
+}

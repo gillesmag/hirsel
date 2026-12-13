@@ -350,6 +350,10 @@ are in [OWN-3](ownership.md#own-3-kinds).
 
 ### LANG-11: Typing is local
 
+Each expression is checked in its own body against an expected type where one is
+available. A call must supply one argument for each parameter. All occurrences of a
+type parameter in that call must agree.
+
 A cooked string with fields synthesizes `String`. Each field expression synthesizes its
 own type. The specification, other fields and the expected type of the whole string
 supply no expected type to a field. Thus `"\(7)"` is refused at `7`, while `"\(7u8)"`
@@ -427,7 +431,7 @@ hole still open when the last branch or arm has been typed is refused by
 [LANG-12](#lang-12-generics), at the first value that left it open. The join ends with its
 `if` or `match`: no hole outlives it, and no later statement, use or exit fills one.
 
-A call has exactly one argument per parameter, in order; a missing argument is refused at
+A call has exactly one argument per parameter, in order. A missing argument is refused at
 the call's closing parenthesis, and an extra one at the first extra argument. A call
 finds its type parameters and regions from its signature, expected result and arguments:
 
@@ -456,7 +460,7 @@ differently is refused at the argument or result that determined it second. An a
 whose type differs from its parameter's written type at a part that is no type parameter
 determines nothing twice: it is refused as an argument of the wrong type, naming the
 expected and the found type, and the one variant of the expected type whose single payload
-has the found type's declaration is named as available to wrap it.
+accepts the found type, including known type arguments, is named as available to wrap it.
 [LANG-12](#lang-12-generics) names a type parameter that stays open after inference.
 When every argument needs more context and none can fix a parameter, the refusal
 names the open parameters of the enclosing call. Nothing is inferred across statements,

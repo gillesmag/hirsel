@@ -27,6 +27,7 @@ use std::sync::Arc;
 #[derive(Clone, Default)]
 pub(super) struct EditorInputs {
     pub(super) generation: u64,
+    pub(super) related_information: bool,
     pub(super) folders: Option<BTreeSet<PathBuf>>,
     pub(super) overlay: SourceOverlay,
     pub(super) detached: BTreeSet<PathBuf>,
@@ -797,12 +798,7 @@ impl EditorSession {
         snapshot.stats.body_hits += stats.body_hits;
         snapshot.stats.body_checks += stats.body_checks;
         snapshot.stats.retained_bytes = stats.retained_bytes;
-        snapshot.diagnostics.extend(diagnostics::checked(
-            &product,
-            &origins,
-            wanted,
-            &snapshot.immutable,
-        ));
+        snapshot.project_diagnostics(&product, &origins, wanted, sources)?;
         snapshot.origins.extend(
             origins
                 .values()

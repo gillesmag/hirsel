@@ -101,6 +101,7 @@ impl CheckProduct {
                     unresolved: None,
                     detail: None,
                     callee: None,
+                    comparison: None,
                 });
             }
             let ty = hook.ty.to_string();

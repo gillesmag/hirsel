@@ -11,8 +11,7 @@ use super::workspace::{EditorInputs, Project};
 use hirsel_core_driver::editor_cache::{Check, Stats};
 use hirsel_core_driver::reachability::authority::card::Cards;
 use hirsel_core_driver::{CheckProduct, FileProduct};
-use hirsel_core_ids::ContentHash;
-use hirsel_core_ids::{DefPath, PackageId};
+use hirsel_core_ids::{ContentHash, DefPath, PackageId};
 use hirsel_core_resolve::{
     Definition, DefinitionId, DefinitionKind, ResolvedUse, SourceId, Target,
 };
@@ -28,6 +27,7 @@ pub(super) struct EditorSnapshot {
     pub(super) manifest_overlays: BTreeMap<FileId, Captured>,
     pub(super) origins: BTreeMap<PathBuf, Text>,
     pub(super) diagnostics: Vec<Diagnostic>,
+    pub(super) diagnostic_status: BTreeSet<String>,
     pub(super) modes: BTreeMap<PathBuf, ParseMode>,
     pub(super) immutable: BTreeSet<PathBuf>,
     pub(super) stats: Stats,
@@ -93,12 +93,12 @@ impl EditorSnapshot {
             .filter(|(path, _)| inputs.owns(path))
             .map(|(path, document)| (path.clone(), document.text.clone()))
             .collect();
-        let manifest_overlays = inputs.manifest_overlays();
         Self {
+            manifest_overlays: inputs.manifest_overlays(),
             inputs,
-            manifest_overlays,
             origins,
             diagnostics: Vec::new(),
+            diagnostic_status: BTreeSet::new(),
             modes: BTreeMap::new(),
             immutable: BTreeSet::new(),
             stats: Stats::default(),

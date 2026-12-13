@@ -332,6 +332,8 @@ impl State {
                     .and_then(Value::as_bool)
                     .unwrap_or_default();
                 let text_document = &params["capabilities"]["textDocument"];
+                self.inputs.related_information =
+                    text_document["publishDiagnostics"]["relatedInformation"] == true;
                 self.signature_label_offsets = text_document
                     .pointer("/signatureHelp/signatureInformation/parameterInformation/labelOffsetSupport")
                     .and_then(Value::as_bool)
@@ -834,6 +836,18 @@ impl State {
 
     fn publish(&mut self, snapshot: EditorSnapshot) -> io::Result<()> {
         let inputs = &snapshot.inputs;
+        for message in &snapshot.diagnostic_status {
+            if !self
+                .snapshot
+                .as_ref()
+                .is_some_and(|s| s.diagnostic_status.contains(message))
+            {
+                self.send(&protocol::notify(
+                    "window/showMessage",
+                    json!({"type":1,"message":message}),
+                ))?;
+            }
+        }
         let mut by_path: BTreeMap<&Path, Vec<Value>> = inputs
             .overlay
             .keys()
@@ -847,12 +861,7 @@ impl State {
             {
                 continue;
             }
-            if let Some(mut value) = diagnostic.lsp(&snapshot.origins, self.encoding, |path| {
-                diagnostics::uri(path, &inputs.overlay)
-            }) {
-                if snapshot.fixes.contains_key(path) {
-                    value["data"] = json!({"generation": inputs.generation});
-                }
+            if let Some(value) = diagnostic.lsp(&snapshot, self.encoding) {
                 by_path.entry(path).or_default().push(value);
             }
         }

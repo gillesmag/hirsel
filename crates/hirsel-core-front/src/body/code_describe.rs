@@ -125,9 +125,16 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     return (ERROR, None);
                 }
             } else {
-                self.refuse("PROG-9", argument, format!(
+                let mut row = refusal("PROG-9", self.cause(argument), format!(
                     "code.describe leaves type parameter {name} of {function} open: the expected StaticFn type must fix it"
-                ));
+                )).with_comparison(self.shown_in(callable, fd), format!("a closed instance of {function}"));
+                use hirsel_core_resolve::comparison::{ComparisonSite, Constraint, Difference};
+                self.basic_evidence(&mut row, Difference::Unresolved, Some(0));
+                if let Some(c) = &mut row.comparison {
+                    c.provided.site = Some(ComparisonSite::Header(fd.path.clone(), vec![]));
+                    c.origin = Constraint::Unknown;
+                }
+                self.push_refusal(row);
                 return (ERROR, None);
             }
         }

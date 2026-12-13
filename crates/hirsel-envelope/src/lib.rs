@@ -15,9 +15,10 @@ pub mod schema;
 
 pub use code::RefusalCode;
 pub use diagnostic::{
-    Applicability, AvailableMember, BudgetAmount, CauseLink, CauseLinkKind, Diagnostic,
-    DiagnosticKind, DiagnosticSeverity, Edit, ExplainRef, Fix, Introduced, RepairFact,
-    SecondaryRole, SecondarySpan, SourceSite, Span, Verified,
+    Applicability, AvailableMember, BudgetAmount, Call, CauseLink, CauseLinkKind, Comparison,
+    ComparisonKind, ComparisonOrigin, ComparisonPath, ComparisonSide, Diagnostic, DiagnosticKind,
+    DiagnosticSeverity, Edit, ExplainRef, Fix, Introduced, OriginKind, RepairFact, SecondaryRole,
+    SecondarySpan, SiteRef, SourceSite, Span, Verified,
 };
 
 /// Canonical JSON envelope schema version (`G-99`: `v: 2`, no v1 reader).

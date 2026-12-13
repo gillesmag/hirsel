@@ -1333,16 +1333,6 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
         let site = self.p.site_span(self.at, span);
         self.push_refusal(refusal(rule, site, message).with_comparison(declared, required));
     }
-    /// LANG-11 for a call or construction with the wrong number of arguments.
-    fn refuse_arity_at(&mut self, span: Span, written: usize, want: usize, message: String) {
-        let count = |k| crate::decls::counted(k, "argument");
-        self.refuse_compared_at("LANG-11", span, count(written), count(want), message);
-    }
-    /// LANG-12 for a type written with the wrong number of type arguments.
-    fn refuse_type_arguments(&mut self, n: NodeId, written: usize, want: usize, message: &str) {
-        let count = |k| crate::decls::counted(k, "type argument");
-        self.refuse_compared("LANG-12", n, count(written), count(want), message);
-    }
     /// LANG-3 for a literal that its type does not take: the literal as written, with
     /// the `-` it is directly under, against the type.
     fn refuse_literal(&mut self, n: NodeId, negate: bool, ty: String, message: String) {
@@ -1515,14 +1505,19 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
             && !mentions_error(&self.t, w.ty)
         {
             let (a, b) = (self.shown(w.ty), self.shown(t));
-            let message = self.spelled(format!("expected `{a}`, found `{b}`"), t, w.ty);
+            let message = self.spelled(n, format!("expected `{a}`, found `{b}`"), t, w.ty);
             let previous = self.diagnostic_callee;
-            if self.kind(n) == NodeKind::Call
+            if previous.is_none()
+                && self.kind(n) == NodeKind::Call
                 && let Some(callee) = self.named_callee(self.kids(n)[0])
             {
-                self.diagnostic_callee = Some(calls::DiagnosticCallee::Named(callee));
+                self.diagnostic_callee = Some(calls::DiagnosticCallee::Named(callee, n, None));
             }
-            self.refuse_compared("LANG-11", n, b, a, message);
+            let mut row = refusal("LANG-11", self.cause(n), message).with_comparison(b, a);
+            if self.diagnostic_callee.is_some() {
+                self.explain_fit(&mut row, n, self.fixed_failure(t, w.ty));
+            }
+            self.push_refusal(row);
             self.diagnostic_callee = previous;
         }
     }

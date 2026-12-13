@@ -344,6 +344,117 @@ pub struct AvailableMember {
     pub signature: String,
 }
 
+/// References are assigned after the final order of secondary sites is known.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SiteRef {
+    Primary(bool),
+    Secondary(usize),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ComparisonKind {
+    Arity,
+    ParameterMode,
+    Effect,
+    CallableKind,
+    Type,
+    RepeatedParameter,
+    Bound,
+    Unresolved,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Call {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub definition: Option<String>,
+    pub site: SiteRef,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ordinal: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub formal: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub producer: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ComparisonPath {
+    Parameter { index: u32 },
+    Result,
+    Argument { name: String, index: u32 },
+    TupleField { index: u32 },
+    ArrayElement,
+    View,
+    Anchor,
+    Anchored,
+    Ownership,
+    Effect,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ComparisonSide {
+    pub value: String,
+    pub path: Vec<ComparisonPath>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub site: Option<SiteRef>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OriginKind {
+    ExplicitTypeArgument,
+    ExpectedResult,
+    DeclaredParameter,
+    Argument,
+    WithinArgument,
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ComparisonOrigin {
+    pub kind: OriginKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub definition: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call: Option<SiteRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub formal: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub site: Option<SiteRef>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Comparison {
+    pub kind: ComparisonKind,
+    pub call: Call,
+    pub provided: ComparisonSide,
+    pub expected: ComparisonSide,
+    pub origin: ComparisonOrigin,
+    pub partial: bool,
+}
+
+impl Comparison {
+    pub fn valid_sites(&self, primary: bool, secondary: usize) -> bool {
+        [
+            Some(self.call.site),
+            self.provided.site,
+            self.expected.site,
+            self.origin.call,
+            self.origin.site,
+        ]
+        .into_iter()
+        .flatten()
+        .all(|site| match site {
+            SiteRef::Primary(value) => value && primary,
+            SiteRef::Secondary(index) => index < secondary,
+        })
+    }
+}
+
 /// One unified diagnostic item inside top-level `Envelope.diagnostics` (or `StreamRefusal.diagnostics`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Diagnostic {
@@ -359,6 +470,8 @@ pub struct Diagnostic {
     pub primary: Option<SourceSite>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub secondary: Vec<SecondarySpan>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comparison: Option<Box<Comparison>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub declared: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -395,6 +508,7 @@ impl Diagnostic {
             message: message.into(),
             primary: None,
             secondary: Vec::new(),
+            comparison: None,
             declared: None,
             required: None,
             repair: None,

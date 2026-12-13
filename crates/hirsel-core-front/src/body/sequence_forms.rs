@@ -5,14 +5,49 @@ const INLINE_SPELLING: &str = "an `Inline` is written `[a, b]` or `[x; n]`";
 pub(super) const DETERMINED_TWICE: &str = "a type parameter is determined twice differently";
 
 impl<'c, 'a> Cx<'c, 'a, '_> {
+    /// LANG-11 for a call or construction with the wrong number of arguments.
+    pub(super) fn refuse_arity_at(
+        &mut self,
+        span: Span,
+        written: usize,
+        want: usize,
+        message: String,
+    ) {
+        let count = |k| crate::decls::counted(k, "argument");
+        let mut row = refusal("LANG-11", self.p.site_span(self.at, span), message)
+            .with_comparison(count(written), count(want));
+        self.basic_evidence(
+            &mut row,
+            hirsel_core_resolve::comparison::Difference::Arity,
+            Some(written.min(want) as u32),
+        );
+        self.push_refusal(row);
+    }
+    /// LANG-12 for a type written with the wrong number of type arguments.
+    pub(super) fn refuse_type_arguments(
+        &mut self,
+        n: NodeId,
+        written: usize,
+        want: usize,
+        message: &str,
+    ) {
+        let count = |k| crate::decls::counted(k, "type argument");
+        self.refuse_compared("LANG-12", n, count(written), count(want), message);
+    }
     /// `message`, followed by the expected form's spelling when `found` is one of
     /// the two forms and `expected` is the other.
-    pub(super) fn spelled(&self, message: String, found: TyId, expected: TyId) -> String {
+    pub(super) fn spelled(
+        &self,
+        e: NodeId,
+        message: String,
+        found: TyId,
+        expected: TyId,
+    ) -> String {
         if matches!(self.t.kind(self.bare(expected)), TyKind::Array(..))
             && self.list_literal_item(self.bare(found)).is_some()
         {
             format!("{message}: {INLINE_SPELLING}")
-        } else if let Some(sibling) = self.suffixed_sibling(found) {
+        } else if let Some(sibling) = self.suffixed_sibling(e, found) {
             format!(
                 "{message}; available: `{sibling}` takes `{}`",
                 self.shown(found)
@@ -25,8 +60,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     /// LANG-7's available note for a call into a type-suffixed family: the function
     /// beside the callee whose name is the callee's with `_` and the found scalar type
     /// (`float.min_f32` beside `float.min`), when it takes that type.
-    fn suffixed_sibling(&self, found: TyId) -> Option<String> {
-        let Some(calls::DiagnosticCallee::Named(f)) = self.diagnostic_callee else {
+    fn suffixed_sibling(&self, e: NodeId, found: TyId) -> Option<String> {
+        let Some(calls::DiagnosticCallee::Named(f, n, _)) = self.diagnostic_callee else {
             return None;
         };
         if !matches!(self.t.kind(found), TyKind::Scalar(_)) {
@@ -34,14 +69,50 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
         let path = &self.p.fns[f].path.0;
         let name = format!("{}_{}", path.name, self.shown(found));
-        let sibling = self.p.fns.iter().find(|g| {
-            let other = &g.path.0;
-            other.name == name
-                && (&other.package, &other.modules) == (&path.package, &path.modules)
-                && g.params.iter().any(|parameter| parameter.ty == found)
-        })?;
         let index = self.p.index;
         let from = self.p.modules[self.at.module as usize].id;
+        let original = &self.p.fns[f];
+        let args = self.kids(n).get(1..)?;
+        let position = args.iter().position(|&a| a == e)?;
+        let module = original.site.module;
+        let id = index.member(
+            module,
+            index.symbols.find(&name)?,
+            hirsel_core_resolve::Namespace::Value,
+            false,
+        )?;
+        if !index.visible_from(index.get(id), from) {
+            return None;
+        }
+        let Def::Fn(sibling) = self.p.by_definition[id.0 as usize].as_ref()? else {
+            return None;
+        };
+        let sibling = &self.p.fns[*sibling as usize];
+        if sibling.path.0.package != path.package
+            || sibling.path.0.modules != path.modules
+            || sibling.params.len() != args.len()
+            || sibling.params[position].ty != found
+            || sibling.waits && !self.fd.waits && !self.entry
+            || self.fd.noalloc && !sibling.noalloc
+        {
+            return None;
+        }
+        for ((p, original), &arg) in sibling.params.iter().zip(&original.params).zip(args) {
+            if p.mode != original.mode || p.bytes != original.bytes {
+                return None;
+            }
+            if self.kind(arg) == NodeKind::Path
+                && let Some(Target::Binder(slot)) = self.resolved(arg).map(|r| &r.target)
+                && self
+                    .vars
+                    .get(*slot as usize)
+                    .copied()
+                    .flatten()
+                    .is_some_and(|v| v.ty != p.ty)
+            {
+                return None;
+            }
+        }
         if sibling.site.module == from {
             return Some(name);
         }
@@ -62,76 +133,74 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             .chain(std::iter::once(name.as_str()))
             .collect::<Vec<_>>()
             .join(".");
-        Some(spelling)
+        let mut parts = spelling.split('.');
+        parts.next_back()?;
+        let visible = index.qualified_module(from, parts)?;
+        let mut matches = index.members_named(
+            from,
+            visible,
+            index.symbols.find(&name)?,
+            hirsel_core_resolve::Namespace::Value,
+            false,
+        );
+        (matches.next() == Some(id) && matches.next().is_none()).then_some(spelling)
     }
 
-    /// LANG-11 for an argument that determines a type parameter differently from an
-    /// earlier argument: the argument's type against the parameter type as the earlier
-    /// arguments determined it.
-    /// LANG-11 for an argument that does not unify with its parameter type `pt`. Where
-    /// the argument differs from what the parameter itself writes, apart from its type
-    /// parameters, no parameter was determined twice: the argument has the wrong type,
-    /// and the refusal names both types and a variant of the expected type that wraps
-    /// the found one.
+    #[cold]
     pub(super) fn refuse_argument(
         &mut self,
         e: NodeId,
-        pt: TyId,
+        failure: Box<calls::comparison::Failure>,
         found: TyId,
-        before: TyId,
+        expected: TyId,
         message: &str,
     ) {
-        if !self.written_mismatch(pt, found) {
-            return self.refuse_twice(e, found, before, message);
-        }
-        let (a, b) = (self.shown(before), self.shown(found));
-        let mut message = format!("expected `{a}`, found `{b}`");
-        if let Some(variant) = self.wrapping_variant(before, found) {
-            message.push_str(&format!("; available: `{variant}(..)` makes one from it"));
-        }
-        self.refuse_compared("LANG-11", e, b, a, message);
-    }
-
-    /// Whether `at` differs from parameter type `pt` at a part `pt` writes, rather than
-    /// at a type parameter.
-    fn written_mismatch(&self, pt: TyId, at: TyId) -> bool {
-        match (self.t.kind(pt), self.t.kind(at)) {
-            (TyKind::Param(_) | TyKind::Region(_) | TyKind::Hole | TyKind::Error, _)
-            | (_, TyKind::Error | TyKind::Hole | TyKind::Never) => false,
-            (TyKind::Adt(d, a), TyKind::Adt(e, b)) if d == e && a.len() == b.len() => {
-                a.iter().zip(b).any(|(&x, &y)| self.written_mismatch(x, y))
+        let (a, b) = (self.shown(expected), self.shown(found));
+        let message = if failure.repeated() {
+            let message = self.spelled(e, message.to_owned(), found, expected);
+            format!("{message}: this is `{b}`, determined before as `{a}`")
+        } else {
+            let mut message = format!("expected `{a}`, found `{b}`");
+            if let Some(variant) = self.wrapping_variant(expected, found) {
+                message.push_str(&format!("; available: `{variant}(..)` makes one from it"));
             }
-            (TyKind::Tuple(a), TyKind::Tuple(b)) if a.len() == b.len() => {
-                a.iter().zip(b).any(|(&x, &y)| self.written_mismatch(x, y))
-            }
-            (TyKind::View(a), TyKind::View(b)) => self.written_mismatch(*a, *b),
-            (TyKind::Array(a, n), TyKind::Array(b, m)) if n == m => self.written_mismatch(*a, *b),
-            (
-                TyKind::Adt(..) | TyKind::Tuple(_) | TyKind::Array(..) | TyKind::Scalar(_),
-                TyKind::Adt(..) | TyKind::Tuple(_) | TyKind::Array(..) | TyKind::Scalar(_),
-            ) => true,
-            _ => false,
-        }
+            message
+        };
+        let mut row = refusal("LANG-11", self.cause(e), message).with_comparison(b, a);
+        self.explain_fit(&mut row, e, failure);
+        self.push_refusal(row);
     }
 
     /// The one variant of `expected`'s type whose single payload has `found`'s type
     /// head, when the reader may construct it.
     fn wrapping_variant(&self, expected: TyId, found: TyId) -> Option<&str> {
-        let TyKind::Adt(d, _) = self.t.kind(self.bare(expected)) else {
+        let TyKind::Adt(d, args) = self.t.kind(self.bare(expected)) else {
             return None;
         };
-        let TyKind::Adt(f, _) = self.t.kind(self.bare(found)) else {
+        let TyKind::Adt(_, _) = self.t.kind(self.bare(found)) else {
             return None;
         };
         let decl = &self.p.decls[d.index()];
         let DeclBody::Variant(cases) = &decl.body else {
             return None;
         };
-        if decl.opaque {
+        if decl.opaque
+            || !decl.visibility.visible_from(
+                self.p.index,
+                decl.site.module,
+                self.p.modules[self.at.module as usize].id,
+            )
+        {
             return None;
         }
+        let pins = args
+            .iter()
+            .map(|&t| (t != HOLE).then_some(t))
+            .collect::<Vec<_>>();
         let mut fitting = cases.iter().filter(|case| match case.fields.as_slice() {
-            [field] => matches!(self.t.kind(self.bare(field.ty)), TyKind::Adt(g, _) if g == f),
+            [field] => self
+                .unify_part::<()>(field.ty, found, &mut pins.clone(), &[], &mut 0)
+                .is_ok(),
             _ => false,
         });
         match (fitting.next(), fitting.next()) {
@@ -149,6 +218,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             message.push_str(&format!("; {difference}"));
         }
         let mut row = refusal("LANG-13", self.cause(n), message).with_comparison(b, a);
+        self.explain_fit(&mut row, n, self.fixed_failure(found, expected));
         if let Some(annotations) = self.closure_parameter_repairs(n, found, expected) {
             row = row.with_detail(RefusalDetail::ClosureParameterTypes { annotations });
         }
@@ -220,15 +290,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         } else {
             "the kind differs".to_owned()
         })
-    }
-
-    pub(super) fn refuse_twice(&mut self, e: NodeId, found: TyId, before: TyId, message: &str) {
-        let message = self.spelled(message.to_owned(), found, before);
-        let (found, before) = (self.shown(found), self.shown(before));
-        // The two instantiations are the cause; without them the message names
-        // a parameter the reader never wrote.
-        let message = format!("{message}: this is `{found}`, determined before as `{before}`");
-        self.refuse_compared("LANG-11", e, found, before, message);
     }
 
     pub(super) fn list_literal_item(&self, ty: TyId) -> Option<TyId> {
@@ -442,16 +503,26 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 r.rule.as_str(),
                 "CAP-1" | "LANG-11" | "LANG-12" | "LANG-13" | "CONC-2" | "CONC-15"
             )
-            && matches!(callee, calls::DiagnosticCallee::Named(_));
+            && matches!(callee, calls::DiagnosticCallee::Named(..));
         if r.rule != "LANG-11" && !wants_callee {
             return;
         }
         let signature = self.shown_callee(callee);
-        if r.rule == "LANG-11" {
+        if r.rule == "LANG-11"
+            && r.comparison.as_ref().is_none_or(|c| {
+                c.ordinal.is_none()
+                    || c.provided.site.as_ref().is_none_or(|site| {
+                        !matches!(
+                            site,
+                            hirsel_core_resolve::comparison::ComparisonSite::Header(..)
+                        )
+                    })
+            })
+        {
             r.message.push_str(". Expected signature: ");
             r.message.push_str(&signature);
         }
-        if wants_callee && let calls::DiagnosticCallee::Named(index) = callee {
+        if wants_callee && let calls::DiagnosticCallee::Named(index, ..) = callee {
             r.callee = Some(Box::new(hirsel_core_resolve::CalleeRefusal {
                 path: self.p.fns[index].path.clone(),
                 formal: None,

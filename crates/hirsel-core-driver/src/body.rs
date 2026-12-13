@@ -134,6 +134,39 @@ pub(super) fn decode_ir(part: &[u8]) -> Option<Module> {
     Some(module)
 }
 
+// A marker on each refusal leaves the empty sequence byte-identical.
+// Old rows began with a short rule length, never this marker.
+const REFUSAL_VERSION: u32 = 0x5246_0002;
+
+fn write_refusals<S: serde::Serializer>(
+    rows: &[Refusal],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    use serde::ser::SerializeSeq;
+    let mut seq = serializer.serialize_seq(Some(rows.len()))?;
+    for row in rows {
+        seq.serialize_element(&(REFUSAL_VERSION, row))?;
+    }
+    seq.end()
+}
+
+fn read_refusals<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<Refusal>, D::Error> {
+    #[derive(Deserialize)]
+    struct Versioned(#[serde(deserialize_with = "version")] (), Refusal);
+    fn version<'de, D: serde::Deserializer<'de>>(d: D) -> Result<(), D::Error> {
+        if u32::deserialize(d)? != REFUSAL_VERSION {
+            return Err(serde::de::Error::custom("obsolete refused check"));
+        }
+        Ok(())
+    }
+    Ok(Vec::<Versioned>::deserialize(deserializer)?
+        .into_iter()
+        .map(|v| v.1)
+        .collect())
+}
+
 // Borrow the native result tables for output. No cloned IR, resolver scratch or text.
 // Sites are canonical: each site with an anchor names it by its position in `anchors`.
 #[derive(Serialize)]
@@ -141,6 +174,7 @@ struct DiskCheckRef<'a> {
     anchors: Vec<&'a DefPath>,
     key: &'a DefinitionKey,
     definition: &'a DefPath,
+    #[serde(serialize_with = "write_refusals")]
     refusals: std::borrow::Cow<'a, [Refusal]>,
     resource_refusal: Option<std::borrow::Cow<'a, hirsel_core_front::ResourceRefusal>>,
     incomplete: std::borrow::Cow<'a, [Incomplete]>,
@@ -250,6 +284,7 @@ pub(crate) struct DiskCheck {
     anchors: Vec<DefPath>,
     key: DefinitionKey,
     definition: DefPath,
+    #[serde(deserialize_with = "read_refusals")]
     refusals: Vec<Refusal>,
     resource_refusal: Option<hirsel_core_front::ResourceRefusal>,
     incomplete: Vec<Incomplete>,

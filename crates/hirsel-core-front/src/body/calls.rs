@@ -2,6 +2,7 @@ use super::{types::open_type_parameters, *};
 mod clone;
 mod codec;
 pub(super) use codec::is_codec_of;
+pub(super) mod comparison;
 mod data_decode;
 mod diagnostics;
 mod emit;
@@ -12,8 +13,8 @@ use substitution::contained;
 
 #[derive(Clone, Copy)]
 pub(super) enum DiagnosticCallee {
-    Named(usize),
-    Value(TyId),
+    Named(usize, NodeId, Option<Want>),
+    Value(TyId, NodeId),
 }
 
 #[derive(Default)]
@@ -143,7 +144,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         if self.refuse_private_call(&p.fns[f], n) {
             return (ERROR, None);
         }
-        self.diagnostic_callee = Some(DiagnosticCallee::Named(f));
+        self.diagnostic_callee = Some(DiagnosticCallee::Named(f, n, want));
         if !self.seed_call(f, head, types, scratch) {
             return (ERROR, None);
         }
@@ -176,7 +177,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             self.mark_assert(f, args);
         }
         let g = &p.fns[f];
-        self.diagnostic_callee = Some(DiagnosticCallee::Named(f));
+        self.diagnostic_callee = Some(DiagnosticCallee::Named(f, n, want));
         if !self.admit_type(g.callable, n) {
             return (ERROR, None);
         }
@@ -473,7 +474,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                         self.open_argument(e, g, i, want, contextual.unwrap_or(found), roots)
                     };
                     let inferred = self.inference_operand_type(g, i, at);
-                    if !self.unify_rooted(pt, inferred, found, roots) {
+                    if let Err(failure) = self.match_argument(pt, inferred, found, roots) {
                         let before = self.partial_rooted(pt, found, roots);
                         let message = if self.holder_payload(inferred).is_some()
                             || self
@@ -484,7 +485,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                         } else {
                             "a type parameter is determined twice differently"
                         };
-                        self.refuse_argument(e, pt, inferred, before, message);
+                        self.refuse_argument(e, failure, inferred, before, message);
                     } else if let Some(t) = self.known_rooted(pt, found, roots) {
                         let view = g.params[i].mode == Mode::View
                             && !matches!(self.t.kind(t), TyKind::View(_));
@@ -533,6 +534,9 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
         // A refused argument could have fixed the type of a deferred literal.
         let argument_refused = self.out.refusals.len() != prior_refusals;
+        if argument_refused {
+            self.explain_nested_results(prior_refusals, n, g, args, want, !types.is_empty());
+        }
         for &(i, e) in later.iter() {
             match self.known_rooted(g.params[i].ty, found, roots) {
                 Some(t) => vals[i] = self.expr(e, expect(t)).1,
@@ -1042,113 +1046,90 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 return;
             }
             if missing != 0 {
-                let (a, b) = (self.shown(t), crate::decls::bound_names(missing));
-                let path = &p.fns[f].path;
-                let module = match path.0.modules.as_slice() {
-                    [module] if path.package_is("core", "1") => module.as_str(),
-                    _ => "",
-                };
-                let transfer = crate::decls::SEND | crate::decls::CROSS;
-                let unit = path.0.name.starts_with("spawn_unit");
-                let rule = match module {
-                    "task" if unit && missing & transfer != 0 => "CONC-15",
-                    "task" | "channel" | "conn" if missing & transfer != 0 => "CONC-2",
-                    _ => "LANG-12",
-                };
-                let message = format!("`{a}` is not {b}");
-                self.refuse_compared(rule, n, a, b, message);
+                self.refuse_call_bound(f, i as u32, t, n, missing);
                 return;
             }
         }
     }
-    pub(super) fn unify(&mut self, pt: TyId, at: TyId, s: &mut [Option<TyId>]) -> bool {
-        self.unify_rooted(pt, at, s, &[])
-    }
-    fn unify_rooted(
-        &mut self,
-        pt: TyId,
-        at: TyId,
-        s: &mut [Option<TyId>],
-        roots: &[Option<TyId>],
-    ) -> bool {
-        // A diverging operand constrains nothing (LANG-11); a `Never` written inside a
-        // type, as in an expected `Option[Never]`, is a type like any other.
-        if at == NEVER {
-            return true;
-        }
-        // Equal closed types bind no generic or lexical root. A generic pattern
-        // still has to populate `s`, even when its numeric ID equals the operand.
-        if pt == at && roots.is_empty() && !has_param(&self.t, pt) {
-            return true;
-        }
-        let mut comparisons = 0;
-        let equal = self.unify_part(pt, at, s, roots, &mut comparisons);
-        self.out.counts.types += comparisons;
-        equal
-    }
-    fn unify_part(
+    pub(in crate::body) fn unify_part<E: comparison::Reject>(
         &self,
         pt: TyId,
         at: TyId,
         s: &mut [Option<TyId>],
         roots: &[Option<TyId>],
         comparisons: &mut u64,
-    ) -> bool {
+    ) -> Result<(), E> {
+        use comparison::Reason;
+        use hirsel_core_resolve::comparison::Component;
         *comparisons += 1;
         if at == ERROR || at == HOLE {
-            return true;
+            return Ok(());
         }
+        let reject = |reason| E::reject(at, pt, reason);
         match (self.t.kind(pt), self.t.kind(at)) {
             (TyKind::Region(Root::Parameter(i)), _)
                 if let Some(root) = roots.get(*i as usize).copied().flatten() =>
             {
-                root == at
-            }
-            // A partly known type fixes nothing whole (LANG-11).
-            (TyKind::Param(_) | TyKind::Region(Root::Generic(_)), _) if has_hole(&self.t, at) => {
-                true
-            }
-            (TyKind::Param(i), _) | (TyKind::Region(Root::Generic(i)), TyKind::Region(_)) => {
-                match s[*i as usize] {
-                    None => {
-                        s[*i as usize] = Some(at);
-                        true
-                    }
-                    Some(x) => x == at || x == ERROR,
+                if root != at {
+                    return Err(E::reject(at, root, Reason::Type));
                 }
             }
-            (TyKind::Tuple(a), TyKind::Tuple(b)) if a.len() == b.len() => a
-                .iter()
-                .zip(b)
-                .all(|(&x, &y)| self.unify_part(x, y, s, roots, comparisons)),
-            (TyKind::Adt(d, a), TyKind::Adt(e, b)) if d == e && a.len() == b.len() => a
-                .iter()
-                .zip(b)
-                .all(|(&x, &y)| self.unify_part(x, y, s, roots, comparisons)),
+            (TyKind::Param(_) | TyKind::Region(Root::Generic(_)), _) if has_hole(&self.t, at) => {}
+            (TyKind::Param(i), _) | (TyKind::Region(Root::Generic(i)), TyKind::Region(_)) => {
+                match s[*i as usize] {
+                    None => s[*i as usize] = Some(at),
+                    Some(x) if x != at && x != ERROR => {
+                        return Err(E::reject(at, x, Reason::Repeated(*i)));
+                    }
+                    Some(_) => {}
+                }
+            }
+            (TyKind::Tuple(a), TyKind::Tuple(b)) if a.len() == b.len() => {
+                for (i, (&x, &y)) in a.iter().zip(b).enumerate() {
+                    self.unify_part::<E>(x, y, s, roots, comparisons)
+                        .map_err(|e| e.under(|| Component::TupleField(i as u32)))?;
+                }
+            }
             (TyKind::Adt(d, a), TyKind::Adt(e, b))
-                if is_core_prelude(&self.p.decls[d.index()].path, &["SeqSpan"])
-                    && is_core_prelude(&self.p.decls[e.index()].path, &["IndexedSpan"])
+                if (d == e
+                    || is_core_prelude(&self.p.decls[d.index()].path, &["SeqSpan"])
+                        && is_core_prelude(&self.p.decls[e.index()].path, &["IndexedSpan"]))
                     && a.len() == b.len() =>
             {
-                a.iter()
-                    .zip(b)
-                    .all(|(&x, &y)| self.unify_part(x, y, s, roots, comparisons))
+                for (i, (&x, &y)) in a.iter().zip(b).enumerate() {
+                    self.unify_part::<E>(x, y, s, roots, comparisons)
+                        .map_err(|err| {
+                            err.under(|| {
+                                Component::Argument(
+                                    self.p.decls[d.index()].path.0.name.clone(),
+                                    i as u32,
+                                )
+                            })
+                        })?;
+                }
             }
             (TyKind::Array(a, n), TyKind::Array(b, m)) if n == m => {
-                self.unify_part(*a, *b, s, roots, comparisons)
+                self.unify_part::<E>(*a, *b, s, roots, comparisons)
+                    .map_err(|e| e.under(|| Component::ArrayElement))?;
             }
-            (TyKind::View(a), TyKind::View(b)) => self.unify_part(*a, *b, s, roots, comparisons),
+            (TyKind::View(a), TyKind::View(b)) => {
+                self.unify_part::<E>(*a, *b, s, roots, comparisons)
+                    .map_err(|e| e.under(|| Component::View))?;
+            }
             (TyKind::Anchored(a, ar), TyKind::Anchored(b, br)) => {
-                self.unify_part(*a, *b, s, roots, comparisons)
-                    && self.unify_part(*ar, *br, s, roots, comparisons)
+                self.unify_part::<E>(*a, *b, s, roots, comparisons)
+                    .map_err(|e| e.under(|| Component::Anchored))?;
+                self.unify_part::<E>(*ar, *br, s, roots, comparisons)
+                    .map_err(|e| e.under(|| Component::Anchor))?;
             }
             (_, TyKind::Anchored(b, _))
                 if crate::decls::kind(&self.p.decls, &self.t, *b, &self.params) == Kind::Region =>
             {
-                self.unify_part(pt, *b, s, roots, comparisons)
+                self.unify_part::<E>(pt, *b, s, roots, comparisons)
+                    .map_err(|e| e.under(|| Component::Anchored))?;
             }
-            (TyKind::Fn(a, ar, aw, ak), TyKind::Fn(b, br, bw, bk))
-                if (ak == bk
+            (TyKind::Fn(a, ar, aw, ak), TyKind::Fn(b, br, bw, bk)) => {
+                if !(ak == bk
                     || *ak == Callable::Scoped && *bk == Callable::ScopedView
                     || *bk == Callable::Plain
                         && matches!(
@@ -1158,15 +1139,30 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                                 | Callable::Scoped
                                 | Callable::ScopedView
                         ))
-                    && a.len() == b.len()
-                    && bw.fits(*aw) =>
-            {
-                a.iter().zip(b).all(|(&(am, at), &(bm, bt))| {
-                    am == bm && self.unify_part(at, bt, s, roots, comparisons)
-                }) && self.unify_part(*ar, *br, s, roots, comparisons)
+                {
+                    return Err(reject(Reason::Kind));
+                }
+                if a.len() != b.len() {
+                    return Err(reject(Reason::Arity));
+                }
+                if !bw.fits(*aw) {
+                    return Err(reject(Reason::Effect));
+                }
+                for (i, (&(am, x), &(bm, y))) in a.iter().zip(b).enumerate() {
+                    let parameter = || Component::Parameter(i as u32);
+                    if am != bm {
+                        return Err(reject(Reason::Mode(bm, am)).under(parameter));
+                    }
+                    self.unify_part::<E>(x, y, s, roots, comparisons)
+                        .map_err(|e| e.under(parameter))?;
+                }
+                self.unify_part::<E>(*ar, *br, s, roots, comparisons)
+                    .map_err(|e| e.under(|| Component::Result))?;
             }
-            _ => pt == at || pt == ERROR || pt == HOLE,
+            _ if pt == at || pt == ERROR || pt == HOLE => {}
+            _ => return Err(reject(Reason::Type)),
         }
+        Ok(())
     }
 
     /// SEM-1/2 numeric operations use the scalar FORM instructions. Wrapping and

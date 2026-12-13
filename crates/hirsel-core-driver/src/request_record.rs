@@ -291,11 +291,15 @@ struct StoredEdit {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 struct StoredFix {
+    signature: Option<String>,
     applicability: Applicability,
     edits: Vec<StoredEdit>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 struct Row {
+    // The envelope uses tagged JSON and optional keys. Store those fields
+    // together as bytes rather than applying a positional codec to them.
+    evidence_v2: Vec<u8>,
     rule: String,
     shape: Option<String>,
     primary: StoredSite,
@@ -401,6 +405,18 @@ pub(crate) fn lookup(
     let Some(value) = store.get(key)?.and_then(|bytes| decode::<Value>(&bytes)) else {
         return Ok(Err(Miss::Absent));
     };
+    for row in &value.diagnostics {
+        let Ok((comparison, _, _)) = serde_json::from_slice::<(
+            Option<hirsel_envelope::Comparison>,
+            Option<hirsel_envelope::RepairFact>,
+            Vec<hirsel_envelope::AvailableMember>,
+        )>(&row.evidence_v2) else {
+            return Ok(Err(Miss::Absent));
+        };
+        if comparison.is_some_and(|c| !c.valid_sites(true, row.causal.len())) {
+            return Ok(Err(Miss::Absent));
+        }
+    }
     if !Limits::current().cover(value.limits) {
         return Ok(Err(Miss::Limits));
     }
@@ -528,6 +544,12 @@ impl Value {
                 .diagnostics
                 .iter()
                 .map(|d| Row {
+                    evidence_v2: serde_json::to_vec(&(
+                        &d.comparison,
+                        &d.repair,
+                        &d.available_members,
+                    ))
+                    .expect("diagnostic evidence"),
                     rule: d.rule.clone().unwrap_or_default(),
                     shape: d.explain.as_ref().and_then(|explain| explain.shape.clone()),
                     primary: d.primary.as_ref().map(site).unwrap_or_else(fallback_site),
@@ -547,6 +569,7 @@ impl Value {
                         .fixes
                         .iter()
                         .map(|fix| StoredFix {
+                            signature: fix.signature.clone(),
                             applicability: fix.applicability,
                             edits: fix
                                 .edits
@@ -697,6 +720,9 @@ impl Hit {
                             label: c.label.clone(),
                         })
                         .collect();
+                    (diag.comparison, diag.repair, diag.available_members) =
+                        serde_json::from_slice(&r.evidence_v2)
+                            .expect("validated diagnostic evidence");
                     diag.declared = r.declared.clone();
                     diag.required = r.required.clone();
                     diag.fixes = r
@@ -705,7 +731,7 @@ impl Hit {
                         .map(|fix| Fix {
                             verified: None,
                             applicability: fix.applicability,
-                            signature: None,
+                            signature: fix.signature.clone(),
                             edits: fix
                                 .edits
                                 .iter()

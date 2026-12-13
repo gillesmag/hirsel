@@ -60,3 +60,17 @@ fn shaped_example_refuses_with_its_asserted_detail() {
     let failures = super::run_case(&super::root().join("cases/body/diag-missing-arm.hirsel"));
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn call_comparison_examples_assert_their_shapes() {
+    for case in [
+        "diag-call-comparison",
+        "diag-call-signature",
+        "diag-parameter-determined-twice",
+        "indirect-refused",
+        "arity",
+    ] {
+        let failures = super::run_case(&super::root().join(format!("cases/body/{case}.hirsel")));
+        assert!(failures.is_empty(), "{case}: {failures:?}");
+    }
+}

@@ -34,7 +34,7 @@ primary site marks the operation that conflicts with it. Ownership refusals name
 the full place, including its field or index path.
 
 **Machine format.** A compiler refusal is a diagnostic with `kind: "refusal"`,
-its `rule` and `primary` site, and `causal` sites, `declared` and `required`
+its `rule` and `primary` site, and `secondary` sites, `declared` and `required`
 facts, or `fixes` where applicable. A catalogued rule can include
 `explain.command`, `explain.spec_url` and the inline rule `explain.statement`.
 When the diagnostic has a structured shape, `explain.shape` records it and the
@@ -52,9 +52,17 @@ UTF-8 is reported at the span of its first invalid bytes. Lines and columns
 use the one-based terminal convention below. The line text excludes its
 line ending. Incomplete and resource diagnostics use these same sites.
 
-Each element of `causal` is `{ site, role }`. The role is one of
+Each element of `secondary` has a `site`, a `role` and an optional `label`. The role is one of
 `declared_here`, `conflicts_here`, `moved_here`, `viewed_here`,
 `lent_mut_here`, `reserved_here`, `opened_here` or `derived_here`.
+
+A failed call fit can include a `comparison` with its `kind`, the resolved `call`,
+`provided` and `expected` leaves and paths, and an `origin`. Indices in paths and
+ordinals are zero-based. Each reference is `{"primary":true}` or `{"secondary":i}`
+in this diagnostic. A shared formal is identified by its declaring definition,
+call site and formal index. A pair of occurrences records disagreement without
+assigning blame. When `partial` is true the explanation reached a limit. The
+full `declared` and `required` facts and the primary refusal still apply.
 
 Each element of `fixes` is `{ applicability, edits }`. Each edit has
 `module`, `span`, `old`, and `text` fields. Its `line`, `column`, `end_line`

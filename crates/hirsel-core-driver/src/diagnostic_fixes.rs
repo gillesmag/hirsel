@@ -844,3 +844,6 @@ fn literal() -> u64 { let n = 7; n }
         serde_json::to_value(disk.machine_diagnostics().unwrap()).unwrap()
     );
 }
+
+#[path = "diagnostics/comparison_tests.rs"]
+mod comparison_tests;

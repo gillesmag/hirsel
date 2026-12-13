@@ -85,6 +85,44 @@ pub fn shared_defs() -> Value {
             "pattern": "^[a-z][a-z0-9_]*$",
             "enum": refusal_codes
         },
+        "SiteRef": {
+            "oneOf": [
+                {"type":"object","additionalProperties":false,"required":["primary"],"properties":{"primary":{"const":true}}},
+                {"type":"object","additionalProperties":false,"required":["secondary"],"properties":{"secondary":{"type":"integer","minimum":0}}}
+            ]
+        },
+        "ComparisonSide": {
+            "type":"object","additionalProperties":false,"required":["value","path"],
+            "properties":{
+                "value":{"type":"string"},
+                "site":{"$ref":"#/$defs/SiteRef"},
+                "path":{"type":"array","maxItems":64,"items":{
+                    "type":"object","additionalProperties":false,"required":["kind"],
+                    "properties":{
+                        "kind":{"enum":["parameter","result","argument","tuple_field","array_element","view","anchor","anchored","ownership","effect"]},
+                        "index":{"type":"integer","minimum":0},"name":{"type":"string"}
+                    }
+                }}
+            }
+        },
+        "Comparison": {
+            "type":"object","additionalProperties":false,"required":["kind","call","provided","expected","origin","partial"],
+            "properties":{
+                "kind":{"enum":["arity","parameter_mode","effect","callable_kind","type","repeated_parameter","bound","unresolved"]},
+                "call":{"type":"object","additionalProperties":false,"required":["site"],"properties":{
+                    "definition":{"type":"string"},"site":{"$ref":"#/$defs/SiteRef"},
+                    "ordinal":{"type":"integer","minimum":0},"formal":{"type":"string"},"producer":{"type":"string"}
+                }},
+                "provided":{"$ref":"#/$defs/ComparisonSide"},
+                "expected":{"$ref":"#/$defs/ComparisonSide"},
+                "origin":{"type":"object","additionalProperties":false,"required":["kind"],"properties":{
+                    "kind":{"enum":["explicit_type_argument","expected_result","declared_parameter","argument","within_argument","unknown"]},
+                    "definition":{"type":"string"},"call":{"$ref":"#/$defs/SiteRef"},"formal":{"type":"integer","minimum":0},
+                    "other":{"type":"integer","minimum":0},"site":{"$ref":"#/$defs/SiteRef"}
+                }},
+                "partial":{"type":"boolean"}
+            }
+        },
         "Diagnostic": {
             "type": "object",
             "additionalProperties": false,
@@ -98,6 +136,7 @@ pub fn shared_defs() -> Value {
                 "message": { "type": "string", "minLength": 1 },
                 "primary": { "$ref": "#/$defs/SourceSite" },
                 "secondary": { "type": "array", "items": { "$ref": "#/$defs/SecondarySpan" } },
+                "comparison": {"$ref":"#/$defs/Comparison"},
                 "declared": { "type": "string" },
                 "required": { "type": "string" },
                 "repair": { "$ref": "#/$defs/RepairFact" },

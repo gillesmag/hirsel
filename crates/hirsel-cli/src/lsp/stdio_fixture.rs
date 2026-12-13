@@ -125,6 +125,9 @@ pub(super) fn compare_cli(
             live["range"],
             byte_range(APP, &diagnostic["primary"]["span"], encoding)
         );
+        for field in ["rule", "primary", "comparison"] {
+            assert_eq!(live["data"][field], diagnostic[field], "{field}");
+        }
         let roles: Vec<Value> = diagnostic["secondary"]
             .as_array()
             .map(Vec::as_slice)
@@ -141,7 +144,8 @@ pub(super) fn compare_cli(
                         "uri": file_uri(&workspace.join(file)),
                         "range": byte_range(text, &cause["site"]["span"], encoding)
                     },
-                    "message": cause["role"].as_str().unwrap().replace('_', " ")
+                    "message": cause["label"].as_str().map(str::to_owned)
+                        .unwrap_or_else(|| cause["role"].as_str().unwrap().replace('_', " "))
                 })
             })
             .collect();

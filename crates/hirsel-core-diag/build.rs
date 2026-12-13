@@ -135,6 +135,40 @@ fn main() {
         ));
     }
     generated.push_str("];\n");
+    let language = fs::read_to_string(spec.join("language.md")).expect("language spec");
+    generated.push_str("static CALL_RULES: &[(&str,Rule)] = &[\n");
+    for (shape, start, end) in [
+        (
+            "call.arity",
+            "A call has exactly one argument",
+            " A call\nfinds its type parameters",
+        ),
+        (
+            "call.shared_type",
+            "A parameter determined twice",
+            " An argument\nwhose type differs",
+        ),
+        (
+            "call.waits",
+            "A callable fits a callable type",
+            " A callable that does not fit",
+        ),
+        (
+            "call.parameter_mode",
+            "A callable fits a callable type",
+            " A callable that does not fit",
+        ),
+    ] {
+        let start = language.find(start).expect("call passage start");
+        let (passage, _) = language[start..].split_once(end).expect("call passage end");
+        let passage = passage.split_whitespace().collect::<Vec<_>>().join(" ");
+        for rule in &rules {
+            if examples.contains_key(&(rule.id.clone(), shape.to_owned())) {
+                writeln!(generated,"({shape:?}, Rule {{ id: {:?}, title: {:?}, spec_file: {:?}, anchor: {:?}, statement: {passage:?} }}),",rule.id,rule.title,rule.spec_file,rule.anchor).unwrap();
+            }
+        }
+    }
+    generated.push_str("];\n");
     generated.push_str("static EXAMPLES: &[((&str, &str), Example)] = &[\n");
     for ((id, shape), example) in examples {
         writeln!(

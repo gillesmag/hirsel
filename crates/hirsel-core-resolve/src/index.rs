@@ -241,6 +241,7 @@ pub struct Refusal {
     pub detail: Option<Box<RefusalDetail>>,
     #[serde(default)]
     pub callee: Option<Box<CalleeRefusal>>,
+    pub comparison: Option<Box<crate::comparison::CallEvidence>>,
 }
 
 /// A failed lookup, expressed in paths and text so it survives index renumbering.

@@ -1,0 +1,27 @@
+fn consume(mut x: u32) {}
+fn make() -> u64 { 1 }
+fn by_value(x: u32) {}
+fn blocking(mut x: u32) waits {}
+fn empty() {}
+fn apply[T](work: StaticFn[fn(mut T) -> ()]) {}
+fn pair[T](work: StaticFn[fn(mut T) -> ()], make: StaticFn[fn() -> T]) {}
+fn mode() { apply(code.describe(by_value)) }
+fn effect() { apply(code.describe(blocking)) }
+fn count() { apply(code.describe(empty)) }
+fn conflict() { pair(code.describe(consume), code.describe(make)) }
+// expect: refuse LANG-11 at 8:19
+// expect: shape LANG-11 at 8:19 | call.parameter_mode
+// expect: cause LANG-11 at 8:19 from 6:4
+// expect: refuse LANG-11 at 9:21
+// expect: shape LANG-11 at 9:21 | call.waits
+// expect: cause LANG-11 at 9:21 from 6:4
+// expect: refuse LANG-11 at 10:20
+// expect: shape LANG-11 at 10:20 | call.arity
+// expect: cause LANG-11 at 10:20 from 6:4
+// expect: refuse LANG-11 at 11:46
+// expect: shape LANG-11 at 11:46 | call.shared_type
+// expect: cause LANG-11 at 11:46 from 7:4
+// expect: compared LANG-11 at 8:19 | core@1/core/StaticFn[fn(u32) -> ()] | core@1/core/StaticFn[fn(mut _) -> ()]
+// expect: compared LANG-11 at 9:21 | core@1/core/StaticFn[fn(mut u32) -> () waits] | core@1/core/StaticFn[fn(mut _) -> ()]
+// expect: compared LANG-11 at 10:20 | core@1/core/StaticFn[fn() -> ()] | core@1/core/StaticFn[fn(mut _) -> ()]
+// expect: compared LANG-11 at 11:46 | core@1/core/StaticFn[fn() -> u64] | core@1/core/StaticFn[fn() -> u32]

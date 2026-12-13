@@ -59,8 +59,8 @@ impl Cx<'_, '_, '_> {
     pub(in crate::body) fn shown_callee(&self, callee: DiagnosticCallee) -> String {
         use std::fmt::Write;
         let index = match callee {
-            DiagnosticCallee::Named(index) => index,
-            DiagnosticCallee::Value(ty) => return self.shown(ty),
+            DiagnosticCallee::Named(index, ..) => index,
+            DiagnosticCallee::Value(ty, _) => return self.shown(ty),
         };
         let function = &self.p.fns[index];
         let symbols = &self.p.index.symbols;
@@ -200,11 +200,15 @@ impl Cx<'_, '_, '_> {
                 .map(|parameter| self.p.index.symbols.text(parameter.name).to_owned())
                 .collect();
             let count = |count| crate::decls::counted(count, "argument");
-            self.push_refusal(
-                refusal("LANG-11", self.p.site_span(self.at, at), message)
-                    .with_comparison(count(written), count(k))
-                    .with_detail(RefusalDetail::MissingArguments { parameters }),
+            let mut row = refusal("LANG-11", self.p.site_span(self.at, at), message)
+                .with_comparison(count(written), count(k))
+                .with_detail(RefusalDetail::MissingArguments { parameters });
+            self.basic_evidence(
+                &mut row,
+                hirsel_core_resolve::comparison::Difference::Arity,
+                Some(written as u32),
             );
+            self.push_refusal(row);
         } else {
             self.refuse_arity_at(at, written, k, message);
         }

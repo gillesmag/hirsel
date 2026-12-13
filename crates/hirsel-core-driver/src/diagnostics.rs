@@ -9,6 +9,7 @@ pub use hirsel_envelope::{
 
 pub mod apply;
 mod call_fixes;
+mod comparison;
 mod name_candidates;
 pub mod verify;
 pub use name_candidates::spelling_distance;
@@ -182,11 +183,15 @@ impl CheckProduct {
             .source
             .and_then(|source| self.files.iter().find(|f| f.file == source));
         let (base, name, image_source) = if let Some(file) = own {
-            let base = file
-                .syntax
-                .items
-                .get(site.item as usize)
-                .map_or(0, |i| i.file_offset);
+            let base = if site.item == u32::MAX {
+                0
+            } else {
+                file.syntax
+                    .items
+                    .get(site.item as usize)
+                    .ok_or_else(|| io::Error::other("missing diagnostic item"))?
+                    .file_offset
+            };
             (base, file.name.clone(), None)
         } else if let (Some(image), Some(at)) = (&self.image, item_at(site)) {
             let (name, source) = image.source_file(at.0)?;
@@ -197,6 +202,12 @@ impl CheckProduct {
         let bytes = own
             .map(|f| self.source_bytes(f))
             .or_else(|| image_source.as_deref().map(str::as_bytes));
+        let end = base
+            .checked_add(site.span.end)
+            .ok_or_else(|| io::Error::other("diagnostic offset overflow"))?;
+        if site.span.start > site.span.end || bytes.is_some_and(|b| end as usize > b.len()) {
+            return Err(io::Error::other("invalid diagnostic span"));
+        }
         let id = self.index.module_path(site.module);
         Ok(new_source_site(
             name.unwrap_or_else(|| {
@@ -209,7 +220,7 @@ impl CheckProduct {
             }),
             Span {
                 start: base + site.span.start,
-                end: base + site.span.end,
+                end,
             },
             bytes,
         ))
@@ -244,77 +255,6 @@ impl CheckProduct {
         out.extend(self.machine_resources()?);
         Ok(out)
     }
-    pub fn render_refusal(&self, refusal: &Refusal) -> io::Result<String> {
-        use std::fmt::Write;
-
-        let mut text = headline(
-            &self.render_site(&refusal.primary)?,
-            &refusal.rule,
-            &refusal.message,
-        );
-        if let Some(frame) = render_frame(&self.source_site(&refusal.primary)?) {
-            text.push_str(&frame);
-        }
-        let callee_site = refusal.callee.as_deref().and_then(|callee| {
-            self.headers
-                .get(&callee.path)
-                .map(|header| (header.callee_site(callee.formal), callee.signature.as_str()))
-        });
-        for cause in &refusal.causal {
-            let rendered_site = self.render_site(&cause.site)?;
-            if let Some((site, signature)) = callee_site
-                && cause.role == CausalRole::DeclaredHere
-                && cause.site == site
-            {
-                write!(
-                    text,
-                    "\n  {}: {rendered_site}  {signature}",
-                    cause.role.label()
-                )
-                .unwrap();
-            } else {
-                write!(text, "\n  {}: {rendered_site}", cause.role.label()).unwrap();
-            }
-        }
-        self.render_manifest_secondary(&mut text, refusal);
-        let (fixes, members) = self.suggestions(refusal)?;
-        for suggestion in render_suggestions(&fixes, &members, |edit| {
-            self.edit_file(edit).map_or_else(
-                || self.render_manifest_edit(edit),
-                |file| {
-                    self.diagnostic_paths.render_edit(
-                        Path::new(&edit.module),
-                        self.diagnostic_files.get(&file.file).map(PathBuf::as_path),
-                        self.source_bytes(file),
-                        syntax_span(edit.span),
-                    )
-                },
-            )
-        }) {
-            write!(text, "\n  {suggestion}").unwrap();
-        }
-        if hirsel_core_diag::rule(&refusal.rule).is_some() {
-            let shape = example_shape(refusal);
-            let command = hirsel_core_diag::explain_command(&refusal.rule, shape.as_deref());
-            write!(text, "\n  hint: {command}").unwrap();
-        }
-        Ok(text)
-    }
-    pub fn render_site(&self, site: &Site) -> io::Result<String> {
-        let location = self.source_site(site)?;
-        let file = site
-            .source
-            .and_then(|source| self.files.iter().find(|f| f.file == source));
-        Ok(match file {
-            Some(file) => self.diagnostic_paths.render_span(
-                Path::new(&location.module),
-                self.diagnostic_files.get(&file.file).map(PathBuf::as_path),
-                self.source_bytes(file),
-                syntax_span(location.span),
-            ),
-            None => location.render_named(),
-        })
-    }
     pub fn diagnostics_for<'a>(
         &self,
         rows: impl IntoIterator<Item = &'a Refusal>,
@@ -329,8 +269,9 @@ impl CheckProduct {
     ) -> io::Result<Vec<Diagnostic>> {
         rows.into_iter()
             .map(|r| {
+                let mut related = Vec::new();
                 let (fixes, available_members) = if suggest {
-                    self.suggestions(r)?
+                    self.suggestions(r, &mut related)?
                 } else {
                     (Vec::new(), Vec::new())
                 };
@@ -346,24 +287,15 @@ impl CheckProduct {
                     crate::installation::spec_url_or_main,
                 );
                 diag.primary = Some(self.source_site(&r.primary)?);
-                let callee_site = r.callee.as_deref().and_then(|callee| {
-                    self.headers.get(&callee.path).map(|header| {
-                        (header.callee_site(callee.formal), callee.signature.as_str())
-                    })
-                });
-                diag.secondary = r
-                    .causal
+                let (sites, comparison) = self.project_sites(r, related)?;
+                diag.comparison = comparison;
+                diag.secondary = sites
                     .iter()
-                    .map(|c| {
-                        let label = callee_site
-                            .filter(|(site, _)| {
-                                c.role == CausalRole::DeclaredHere && c.site == *site
-                            })
-                            .map(|(_, signature)| signature.to_owned());
+                    .map(|(site, role, label)| {
                         Ok(SecondarySpan {
-                            site: self.source_site(&c.site)?,
-                            role: causal_to_secondary(c.role),
-                            label,
+                            site: self.source_site(site)?,
+                            role: *role,
+                            label: label.clone(),
                         })
                     })
                     .collect::<io::Result<_>>()?;
@@ -380,7 +312,7 @@ impl CheckProduct {
                     _ => Vec::new(),
                 };
                 if suggest {
-                    diag.rendered = Some(self.render_refusal(r)?);
+                    diag.rendered = Some(self.render_row(r, &diag, &sites)?);
                 }
                 Ok(diag)
             })
@@ -502,9 +434,13 @@ impl crate::reuse::Keys {
 }
 
 impl CheckProduct {
-    fn suggestions(&self, refusal: &Refusal) -> io::Result<(Vec<Fix>, Vec<AvailableMember>)> {
+    fn suggestions(
+        &self,
+        refusal: &Refusal,
+        related: &mut Vec<(Site, SecondaryRole, Option<String>)>,
+    ) -> io::Result<(Vec<Fix>, Vec<AvailableMember>)> {
         let (mut fixes, members) = if let Some(lookup) = refusal.unresolved.as_deref() {
-            hirsel_core_ids::published::catch_io(|| self.name_candidates(refusal, lookup))?
+            hirsel_core_ids::published::catch_io(|| self.name_candidates(refusal, lookup, related))?
         } else {
             (self.fixes(refusal)?, Vec::new())
         };

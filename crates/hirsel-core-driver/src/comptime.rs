@@ -487,6 +487,7 @@ impl CheckProduct {
             unresolved: None,
             detail: None,
             callee: None,
+            comparison: None,
         };
         // By package and target, the steps its accepted constants took so far,
         // and the first constant past the package budget (MEM-34).

@@ -258,6 +258,7 @@ fn check_entry(
                 manifest_key: manifest_key.to_owned(),
             })),
             callee: None,
+            comparison: None,
         });
     }
 }

@@ -43,7 +43,7 @@ pub(super) fn definition(
     })
 }
 
-fn materialize(path: &Path, text: &Text) -> io::Result<()> {
+pub(super) fn materialize(path: &Path, text: &Text) -> io::Result<()> {
     std::fs::create_dir_all(path.parent().unwrap())?;
     match std::fs::OpenOptions::new()
         .write(true)

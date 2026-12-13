@@ -591,7 +591,7 @@ impl Cx<'_, '_, '_> {
     }
 
     pub(super) fn bound_adapter_context_hint(&self, want: Option<Want>) -> Option<&'static str> {
-        let calls::DiagnosticCallee::Named(f) = self.diagnostic_callee? else {
+        let calls::DiagnosticCallee::Named(f, ..) = self.diagnostic_callee? else {
             return None;
         };
         let package = &self.p.fns[f].path.0.package;
