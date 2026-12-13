@@ -1,0 +1,161 @@
+// A site is checked whole with the Front's claim rules, and a selection of its
+// destinations never lets a remaining public route serve a path it did not own.
+fn site_route(
+    destination: String,
+    take prefix: Option[String],
+    exposure: Exposure,
+) -> EdgeSiteRoute {
+    let mut policy = edge_default_policy()
+    policy.prefix = take prefix
+    policy.exposure = exposure
+    EdgeSiteRoute(destination: string.from(destination), policy: take policy)
+}
+
+fn site_of(take routes: List[EdgeSiteRoute]) -> EdgeSite {
+    EdgeSite(names: [EdgeFeedName(name: "web.example", challenge: TlsAlpn01)], routes: take routes)
+}
+
+// The Front's own router decides who serves a request path once the rows are installed.
+fn site_serves(rows: List[EdgeFeedRow], path: Bytes) -> Result[Bytes, u16] {
+    let Some(routes) = compile_edge_routes(rows) else {
+        return Error(0u16)
+    }
+    let (row, _) = edge_policy_route(routes, "web.example", path)?
+    let EdgeHttp(key, _) = routes[row].forward else {
+        return Error(0u16)
+    }
+    Ok(clone(key))
+}
+
+fn fresh_site_rows(
+    site: EdgeSite,
+    selected: List[String],
+) -> Result[List[EdgeFeedRow], EdgeSiteError] {
+    let mut claims = edge_route_claims()
+    edge_site_rows(mut claims, site, selected)
+}
+
+fn relay_row(name: String) -> EdgeFeedRow {
+    EdgeFeedRow(
+        group: "web",
+        incarnation: 0u64,
+        names: [EdgeFeedName(name: string.from(name), challenge: TlsAlpn01)],
+        forward: EdgeFeedTurn("127.0.0.1:5349", 3600u32),
+    )
+}
+
+fn site_widens(site: EdgeSite, selected: List[String], path: String, server: String) -> bool {
+    match fresh_site_rows(site, selected) {
+        Error(EdgeSiteWidens(p, s)) => p == path && s == server,
+        _ => false,
+    }
+}
+
+@test
+fn site_selection_never_widens_a_fallback() -> Result[(), u64] {
+    let site = site_of([
+        site_route("web", None, Public),
+        site_route("api", Some("/api"), Public),
+        site_route("web", Some("/ops"), Private),
+        site_route("api", Some("/api/internal"), Private),
+    ])
+    let Ok(all) = fresh_site_rows(site, ["web", "api"]) else {
+        return Error(1u64)
+    }
+    if list.len(all) != 2u64 || all[0u64].group != "web" || all[1u64].group != "api" {
+        return Error(2u64)
+    }
+    if site_serves(all, b"/api/v1") != Ok(clone(b"api"))
+        || site_serves(all, b"/apix") != Ok(clone(b"web"))
+        || site_serves(all, b"/ops/x") != Error(404u16)
+        || site_serves(all, b"/api/internal") != Error(404u16) {
+        return Error(3u64)
+    }
+    // Dropping api would hand /api, and its private denial, to web's public fallback.
+    if !site_widens(site, ["web"], "/api", "web") {
+        return Error(4u64)
+    }
+    // Dropping web leaves / and /ops unmatched on the host: the Front refuses them.
+    let Ok(api_only) = fresh_site_rows(site, ["api"]) else {
+        return Error(5u64)
+    }
+    if list.len(api_only) != 1u64
+        || site_serves(api_only, b"/") != Error(404u16)
+        || site_serves(api_only, b"/ops") != Error(404u16)
+        || site_serves(api_only, b"/api/v1") != Ok(clone(b"api")) {
+        return Error(6u64)
+    }
+    // A private route owned by another destination is lost under a selected fallback.
+    let guarded = site_of([
+        site_route("web", None, Public),
+        site_route("ops", Some("/ops"), Private),
+    ])
+    if !site_widens(guarded, ["web"], "/ops", "web") {
+        return Error(7u64)
+    }
+    // Equal paths across destinations are refused before any selection is lowered.
+    let denied = site_of([
+        site_route("web", None, Public),
+        site_route("lock", Some("/admin"), Private),
+        site_route("admin", Some("/admin"), Public),
+    ])
+    let Error(
+        EdgeSiteRefused(refused, EdgeNameTaken(name)),
+    ) = fresh_site_rows(denied, ["web"]) else {
+        return Error(8u64)
+    }
+    if refused != "admin" || name != "web.example" {
+        return Error(9u64)
+    }
+    // So is a public path beneath another destination's private prefix.
+    let shadow = site_of([
+        site_route("web", Some("/docs"), Public),
+        site_route("lock", Some("/admin"), Private),
+        site_route("admin", Some("/admin/tools"), Public),
+    ])
+    let Error(EdgeSiteRefused(under, EdgeNameTaken(_))) = fresh_site_rows(shadow, ["web"]) else {
+        return Error(10u64)
+    }
+    // A selected private winner keeps denying the omitted path beneath it.
+    let partial = site_of([
+        site_route("web", None, Public),
+        site_route("lock", Some("/admin"), Private),
+        site_route("tools", Some("/admin/tools"), Private),
+    ])
+    let Ok(locked) = fresh_site_rows(partial, ["web", "lock"]) else {
+        return Error(11u64)
+    }
+    if under != "admin" || site_serves(locked, b"/admin/tools/x") != Error(404u16) {
+        return Error(12u64)
+    }
+    let Error(EdgeSiteUnknown(unknown)) = fresh_site_rows(site, ["web", "sync"]) else {
+        return Error(13u64)
+    }
+    let Error(EdgeSiteEmpty) = fresh_site_rows(site_of(list.new()), list.new()) else {
+        return Error(14u64)
+    }
+    if unknown != "sync" {
+        return Error(15u64)
+    }
+    // TURN shares the claims: one owner may relay under a distinct name, never the site's.
+    let mut distinct = edge_route_claims()
+    if let Error(_) = claim_edge_route(mut distinct, relay_row("turn.example")) {
+        return Error(16u64)
+    }
+    let Ok(_) = edge_site_rows(mut distinct, site, ["web", "api"]) else {
+        return Error(17u64)
+    }
+    let mut same = edge_route_claims()
+    if let Error(_) = claim_edge_route(mut same, relay_row("web.example")) {
+        return Error(18u64)
+    }
+    let Error(
+        EdgeSiteRefused(owner, EdgeNameTaken(taken)),
+    ) = edge_site_rows(mut same, site, ["web"]) else {
+        return Error(19u64)
+    }
+    if owner != "web" || taken != "web.example" {
+        return Error(20u64)
+    }
+    Ok(())
+}
