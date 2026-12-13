@@ -257,7 +257,10 @@ impl CheckProduct {
             .map_err(|stop| Refused::Elsewhere(format!("{stop:?}")))?;
         if !set.foreign.is_empty()
             && self
-                .bind_foreign_addresses(&mut set, None)
+                .bind_foreign_addresses(
+                    &mut set,
+                    crate::InstanceLimit::fixed(crate::native::DEFAULT_INSTANCE_LIMIT),
+                )
                 .is_err()
         {
             set.foreign_addresses.clear();

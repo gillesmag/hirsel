@@ -516,6 +516,14 @@ impl InstanceSet {
         self
     }
     /// Materialise each instance's retained code for `target` (PROG-10).
+    /// A records-free set over this one's target, for a side walk whose every
+    /// body must be materialised.
+    pub(crate) fn materializing(&self) -> Self {
+        Self::for_reach().for_target(self.target)
+    }
+    pub(crate) fn store_teardown(&self) -> bool {
+        self.teardown_constructor.is_some()
+    }
     pub(crate) fn for_target(
         mut self,
         target: Option<impl Into<hirsel_core_layout::BuildTarget>>,

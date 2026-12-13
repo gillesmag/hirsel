@@ -116,22 +116,35 @@ impl CheckProduct {
 
     /// FFI-16: the import table of a reached contained `leaf`. Each target's
     /// address is computed before the guest's, from a reach that holds no
-    /// foreign function.
+    /// foreign function. The module's targets are walked afresh, so every body
+    /// they reach is checked whichever tier served the caller's own walk.
     pub(crate) fn contained_table(
         &self,
         leaf: &ForeignLeaf,
         capture: &ForeignModuleCapture,
         instances: &InstanceSet,
-        prior: Option<&crate::reach::Reach>,
+        limit: crate::InstanceLimit,
     ) -> Result<ContainedImports, String> {
         let (Some(module), Some(namespaces)) = (capture.wasm(), capture.imports()) else {
             return Err(format!("{} is not a contained module", leaf.module));
         };
+        let mut closed = instances.materializing();
+        let candidates = self.contained_targets(&leaf.functions[0].identity.definition);
+        self.instances_observed(
+            candidates,
+            limit,
+            &mut closed,
+            None,
+            instances.store_teardown(),
+            hirsel_guard::jobs(),
+            &|_, _| {},
+        )
+        .map_err(|stop| format!("FFI-12: the import targets of {} do not walk: {stop}", leaf.module))?;
         let mut live = Live {
             product: self,
             package: &leaf.module.0.package,
             namespaces,
-            instances,
+            instances: &closed,
         };
         let checked = admit_with(leaf, module.pin.0, &module.path, &module.bytes, &mut live)
             .map_err(|error| error.to_string())?;
@@ -143,7 +156,7 @@ impl CheckProduct {
         let mut closure = BTreeSet::new();
         let mut stack: Vec<Identity> = targets.iter().cloned().collect();
         while let Some(node) = stack.pop() {
-            if let Some(body) = instances.get_opt(&node)
+            if let Some(body) = closed.get_opt(&node)
                 && closure.insert(node)
             {
                 stack.extend(body.slots.iter().cloned());
@@ -153,8 +166,8 @@ impl CheckProduct {
         let addresses = if targets.is_empty() {
             BTreeMap::new()
         } else {
-            instances
-                .groups(&closure, prior, targets, &BTreeMap::new(), |_, _| {})
+            closed
+                .groups(&closure, None, targets, &BTreeMap::new(), |_, _| {})
                 .ok_or_else(|| {
                     format!(
                         "FFI-16: the import targets of {} have no code address",

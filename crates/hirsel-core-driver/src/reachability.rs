@@ -492,7 +492,7 @@ impl CheckProduct {
                 materialized
                     .foreign
                     .extend(held.foreign().cloned().map(Identity::plain));
-                self.bind_foreign_addresses(&mut materialized, None)?;
+                self.bind_foreign_addresses(&mut materialized, lim)?;
                 return Ok(Reachable {
                     bodies,
                     declarations,
@@ -907,10 +907,7 @@ impl CheckProduct {
             && incomplete.is_empty()
             && resources.is_empty()
         {
-            let prior = records
-                .and_then(|(_, prior, _)| prior)
-                .and_then(|(prior, _, _)| prior);
-            self.bind_foreign_addresses(&mut materialized, prior)?;
+            self.bind_foreign_addresses(&mut materialized, limit)?;
         }
         let rank = |rule: &str| match rule {
             "instances" => 2,

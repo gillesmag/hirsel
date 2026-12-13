@@ -203,7 +203,7 @@ impl CheckProduct {
     pub(crate) fn bind_foreign_addresses(
         &self,
         instances: &mut crate::instances::InstanceSet,
-        prior: Option<&crate::reach::Reach>,
+        limit: crate::InstanceLimit,
     ) -> io::Result<()> {
         let mut modules = self
             .foreign_modules(&instances.foreign, &BTreeMap::new())
@@ -214,7 +214,7 @@ impl CheckProduct {
                 .map_err(io::Error::other)?;
             if capture.wasm().is_some() {
                 let table = self
-                    .contained_table(leaf, capture, instances, prior)
+                    .contained_table(leaf, capture, instances, limit)
                     .map_err(io::Error::other)?;
                 if let hirsel_core_ir::release_recipe::ForeignCode::Wasm { imports, .. } =
                     &mut leaf.code

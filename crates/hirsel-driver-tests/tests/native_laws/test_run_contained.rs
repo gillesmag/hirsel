@@ -178,16 +178,35 @@ fn contained_apple_recipe_admits_macos_and_refuses_ios() {
     let law = PackageLaw::new();
     stage_wasm_laws(&law);
     let mac = Target::Aarch64Darwin.triple();
-    let root = PackageLaw::pass(law.run(&[
-        "build",
-        "wasm_laws",
-        "--emit",
-        "recipe",
-        "--target",
-        mac,
-        "--grant",
-        "Foreign=hirsel.ai/wasm_laws@1/laws/Box",
-    ]));
+    // Both requests go to one resident server, so the second is served from
+    // the first's working sets; it must still check and bind the import
+    // targets' bodies (FFI-12, FFI-16), and name the same closure.
+    let runtime = law.path("runtime");
+    let shared = |cmd: &mut std::process::Command| {
+        cmd.env("XDG_RUNTIME_DIR", &runtime)
+            .env("XDG_CACHE_HOME", law.path("cache"))
+            .env("HIRSEL_NO_RESIDENT", "0");
+    };
+    let server = start_resident(&runtime, law.dir.path(), shared);
+    let recipe = || {
+        let args = [
+            "build",
+            "wasm_laws",
+            "--emit",
+            "recipe",
+            "--target",
+            mac,
+            "--grant",
+            "Foreign=hirsel.ai/wasm_laws@1/laws/Box",
+        ];
+        let mut cmd = law.command(&args, "packages");
+        shared(&mut cmd);
+        PackageLaw::output(cmd)
+    };
+    let (first, second) = (recipe(), recipe());
+    stop_resident(&runtime, law.dir.path(), server);
+    let root = PackageLaw::pass(first);
+    assert_eq!(PackageLaw::pass(second), root, "the unchanged program's second recipe");
     let root = crate::native::recipe_build::parse_root(root.trim()).unwrap();
     let store = CodeStore::new(law.path("code-store"));
     let bytes = std::fs::read(store.path(ObjectKind::Recipe, root)).unwrap();
