@@ -23,8 +23,6 @@ const FRAME_BYTES: u64 = 33554432u64
 // The Hub every class belongs to; the harness serves one.
 const HUB: String = "hub"
 
-const SEED_PARAM: u32 = 4294967295u32
-
 fn accept(take seed: Accepter) -> () waits {
     let Accepter(listener: take listener, to: take to) = take seed
     let mut l = take listener
@@ -252,32 +250,27 @@ fn class_at(
     mut hub_db: store.Db,
     rnd: Random,
     mut approved: List[u64],
-    open_params: List[u64],
+    fixture: runner.PlacesFixture,
     param: u64,
 ) -> Option[(platform.ClassId, Bytes)] waits {
-    let param_name = "\(param)"
-    let class = platform.ClassId(hub: HUB, param: string.from(param_name))
-    let tag = runner.place_class_tag(HUB, param_name)
+    let class = platform.ClassId(hub: HUB, param: string.from("\(param)"))
     for p in approved {
         if p == param {
-            return Some((class, tag))
+            return Some((class, runner.place_class_tag(HUB, "\(param)")))
         }
     }
-    let line = if list.contains(open_params, param) {
-        harness_open_line()
-    } else {
-        harness_line()
+    let line = match runner.fixture_code(fixture, param) {
+        FixturePublished => harness_open_line(),
+        FixturePinned => harness_line(),
     }
     if let Error(_) = platform.class_approve(mut h, class, line) {
         return None
     }
-    let mut bounds: List[runner.PlaceClassBound] = list.new()
-    list.push(mut bounds, runner.place_class(int.narrow(param), tag, 4294967295u32))
-    if let Error(_) = runner.reconcile_place_registry(mut hub_db, rnd, bounds) {
+    let Ok(take tag) = runner.fixture_admit(mut hub_db, rnd, HUB, param) else {
         return None
     }
     list.push(mut approved, param)
-    Some((class, tag))
+    Some((class, take tag))
 }
 
 fn answer(
@@ -285,8 +278,7 @@ fn answer(
     mut hub_db: store.Db,
     rnd: Random,
     mut approved: List[u64],
-    open_params: List[u64],
-    seed: (Bytes, Bytes),
+    fixture: runner.PlacesFixture,
     take frame: Bytes,
 ) -> Bytes waits {
     if list.len(frame) == 0u64 {
@@ -297,21 +289,10 @@ fn answer(
         return tag_reply(4u8)
     }
     if kind == 4u8 {
-        let seed_tag = runner.place_class_tag(HUB, "seed")
-        let place = match runner.place_registry_ensure(
-            mut hub_db,
-            runner.place_class(SEED_PARAM, seed_tag, 4294967295u32),
-            seed.0,
-            seed.1,
-            None,
-            runner.PLACE_KEY_BYTES_MAX,
-            runner.PLACE_SEED_BYTES_MAX,
-        ) {
-            Ok(RegistryCreated(take p)) => take p,
-            Ok(RegistryExists(take p)) => take p,
-            _ => return platform.place_unavailable(),
+        let Some(take place) = runner.fixture_seed(mut hub_db, fixture, HUB) else {
+            return platform.place_unavailable()
         }
-        return platform.seed_reply(seed.1, seed.0, place)
+        return platform.seed_reply(fixture.seed.body, fixture.seed.key, place)
     }
     let mut at = 1u64
     if kind == 1u8 {
@@ -332,7 +313,7 @@ fn answer(
         }
         let Some(
             (class, tag),
-        ) = class_at(mut h, mut hub_db, rnd, mut approved, open_params, param) else {
+        ) = class_at(mut h, mut hub_db, rnd, mut approved, fixture, param) else {
             return platform.place_unavailable()
         }
         if let Some(
@@ -397,7 +378,7 @@ fn answer(
         }
         let Some(
             (class, tag),
-        ) = class_at(mut h, mut hub_db, rnd, mut approved, open_params, param) else {
+        ) = class_at(mut h, mut hub_db, rnd, mut approved, fixture, param) else {
             return platform.place_unavailable()
         }
         if option.is_some(template) {
@@ -460,7 +441,7 @@ fn answer(
         }
         let Some(
             (class, tag),
-        ) = class_at(mut h, mut hub_db, rnd, mut approved, open_params, param) else {
+        ) = class_at(mut h, mut hub_db, rnd, mut approved, fixture, param) else {
             return platform.place_unavailable()
         }
         if let Some(
@@ -503,7 +484,7 @@ fn answer(
         }
         let Some(
             (class, tag),
-        ) = class_at(mut h, mut hub_db, rnd, mut approved, open_params, param) else {
+        ) = class_at(mut h, mut hub_db, rnd, mut approved, fixture, param) else {
             return platform.place_unavailable()
         }
         if option.is_some(template) || list.len(prefixes) > 0u64 {
@@ -543,13 +524,17 @@ fn answer(
         }
         let Some(
             (class, tag),
-        ) = class_at(mut h, mut hub_db, rnd, mut approved, open_params, param) else {
+        ) = class_at(mut h, mut hub_db, rnd, mut approved, fixture, param) else {
             return platform.place_unavailable()
         }
         let Some(take target_template) = take template else {
             return tag_reply(4u8)
         }
-        if !list.contains(open_params, param) || !harness_in_scope(key, prefixes) {
+        let published = match runner.fixture_code(fixture, param) {
+            FixturePublished => true,
+            FixturePinned => false,
+        }
+        if !published || !harness_in_scope(key, prefixes) {
             return tag_reply(4u8)
         }
         let found = runner.place_registry_lookup_key(
@@ -611,7 +596,7 @@ pub fn main(
     for i in 0 .. 16u64 {
         list.push(mut seed_grant, seed_token[i])
     }
-    let seed: (Bytes, Bytes) = (take seed_key, take seed_body)
+    let fixture = runner.places_fixture(take seed_key, take seed_body, take open_params)
     let db = match store.memory(
         c,
         rnd,
@@ -620,34 +605,9 @@ pub fn main(
         Ok(take db) => take db,
         Error(_) => return Error(Exit(status: 74u8))
     }
-    let mut hub_db = match store.memory(
-        c,
-        rnd,
-        store.writer_opening(Memory, 268435456u64, store.default_settings()),
-    ) {
+    let mut hub_db = match runner.fixture_registry(c, rnd, HUB) {
         Ok(take hdb) => take hdb,
         Error(_) => return Error(Exit(status: 74u8))
-    }
-    let Ok(declared) = store.declare(hub_db, Migrate) else {
-        return Error(Exit(status: 74u8))
-    }
-    let Ok(stage0) = store.finish_migration(hub_db, take declared) else {
-        return Error(Exit(status: 74u8))
-    }
-    let mut stage = take stage0
-    if let Error(_) = runner.stage_place_registry(mut stage) {
-        return Error(Exit(status: 74u8))
-    }
-    if let Error(_) = store.install_activation(mut hub_db, take stage) {
-        return Error(Exit(status: 74u8))
-    }
-    let mut seed_bounds: List[runner.PlaceClassBound] = list.new()
-    list.push(
-        mut seed_bounds,
-        runner.place_class(SEED_PARAM, runner.place_class_tag(HUB, "seed"), 4294967295u32),
-    )
-    if let Error(_) = runner.reconcile_place_registry(mut hub_db, rnd, seed_bounds) {
-        return Error(Exit(status: 74u8))
     }
     let (
         take opened,
@@ -706,7 +666,7 @@ pub fn main(
             Asked(take frame, take reply) => {
                 let _ = channel.send(
                     reply,
-                    answer(mut h, mut hub_db, rnd, mut approved, open_params, seed, take frame),
+                    answer(mut h, mut hub_db, rnd, mut approved, fixture, take frame),
                 )
             },
         }

@@ -1,0 +1,63 @@
+// Law (launch.md "Launcher services", hcfg.md `TestRun`): the `places` provider fixture pins
+// every class a test does not open. Its seed role is registered once and every later start
+// reads the same row with the role's key and body. A seed key over the host's limit
+// registers nothing.
+@test
+fn places_fixture_seeds_once_and_pins_unopened_classes(
+    c: Clock,
+    r: Random,
+) -> Result[(), store.Error] waits {
+    let mut open: List[u64] = list.new()
+    list.push(mut open, 2u64)
+    let f = places_fixture(b"r\x00-1", b"\xff\x00directory\x80", take open)
+    let FixturePublished = fixture_code(f, 2u64) else {
+        fail("an opened slot is not published")
+    }
+    let FixturePinned = fixture_code(f, 0u64) else {
+        fail("an unopened slot is not pinned")
+    }
+    let FixturePinned = fixture_code(f, int.widen(FIXTURE_SEED_PARAM)) else {
+        fail("the seed slot is not pinned")
+    }
+    let mut db = fixture_registry(c, r, "hub")?
+    let Some(take first) = fixture_seed(mut db, f, "hub") else {
+        fail("the seed role was refused")
+    }
+    let Some(take again) = fixture_seed(mut db, f, "hub") else {
+        fail("the second seed request was refused")
+    }
+    if first != again {
+        fail("a second seed request registered another child")
+    }
+    let (_, children) = place_registry(db)?
+    {
+        let snap = store.snapshot(db)
+        let read = store.reader(db)?
+        let Some(child) = store.get(read, snap, children, first)? else {
+            fail("the seed child has no registry row")
+        }
+        if child.key != b"r\x00-1" || child.seed != b"\xff\x00directory\x80" {
+            fail("the seed row does not carry the role's key and body")
+        }
+    }
+    store.close(take db)?
+    let mut long: Bytes = list.new()
+    for _ in 0 .. PLACE_KEY_BYTES_MAX + 1u64 {
+        list.push(mut long, 107u8)
+    }
+    let over = places_fixture(take long, b"", list.new())
+    let mut fresh = fixture_registry(c, r, "hub")?
+    if option.is_some(fixture_seed(mut fresh, over, "hub")) {
+        fail("a seed key over the host limit was registered")
+    }
+    let (_, none) = place_registry(fresh)?
+    {
+        let snap = store.snapshot(fresh)
+        let read = store.reader(fresh)?
+        let mut scan = store.scan(read, snap, none, Unbounded, Unbounded)?
+        if option.is_some(store.next(read, mut scan)?) {
+            fail("a refused seed role left a registry row")
+        }
+    }
+    store.close(take fresh)
+}
