@@ -776,11 +776,13 @@ fn lcu_case(
         }
         trust_opt_out("catchup/settled-leaf", mut db)
         deploy_result(close(take db))?
-        match open_funded(tasks, directory, c, r, options) {
+        let mut reopened = deploy_result(open_funded(tasks, directory, c, r, options))?
+        trust_opt_out("catchup/settled-leaf", mut reopened)
+        match hydrate_checkpoint_holders(mut reopened) {
             Error(
                 Corrupt(Fault(file: file, offset: at, why: Checksum)),
             ) if file == name && at == leaf.offset => return Ok(()),
-            _ => fail("L-IX catch-up: open's AP21 finds the damaged settled pack"),
+            _ => fail("L-IX catch-up: the reopen's first cold read finds the damaged leaf"),
         }
     }
     let _ = crash_apply(mut db, attempt, digest)?
@@ -806,7 +808,8 @@ fn lcu_case(
         lcu_untouched_check(db, ix, by_v)?
     }
     deploy_result(close(take db))?
-    let reopened = deploy_result(open_funded(tasks, directory, c, r, options))?
+    let mut reopened = deploy_result(open_funded(tasks, directory, c, r, options))?
+    deploy_result(hydrate_checkpoint_holders(mut reopened))?
     lcu_check(
         reopened,
         if untouched {

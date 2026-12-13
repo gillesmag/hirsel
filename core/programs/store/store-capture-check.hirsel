@@ -280,7 +280,7 @@ fn check_mark(
         let id = capture.prepared_id(p.state)
         if let Error(
             take problem,
-        ) = failure_result_from_rep(manifest.scrub_checkpoint_index(d, id, index)) {
+        ) = failure_result_from_rep(manifest.scrub_checkpoint_index(d, id, index, 0)) {
             check_emit(take problem, mut summary, fault)?
             return Ok(None)
         }

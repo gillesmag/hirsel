@@ -254,6 +254,7 @@ fn walk_directory_repairing(
                 d,
                 store_key_to_rep(id),
                 index,
+                settled.below,
             ))?
         } else {
             failure_result_from_rep(manifest.check_checkpoint_root(d, store_key_to_rep(id), index))?

@@ -1658,6 +1658,7 @@ fn scrub_index_node(
     end: u64,
     lower: u64,
     expected: Option[(u8, u64)],
+    settled_below: u64,
 ) -> Result[(), types.Failure] waits {
     let node = read_checkpoint_node(
         CHECKPOINT_LEAF_WIDTH,
@@ -1675,7 +1676,9 @@ fn scrub_index_node(
         if node.level == 0 {
             let record = checkpoint_record(node.raw, at)
             let _ = checkpoint_location(mut file, path, record, extent.offset)?
-            scrub_checkpoint_frame(d, record.frame)?
+            if record.frame.place.pack >= settled_below {
+                scrub_checkpoint_frame(d, record.frame)?
+            }
         } else {
             scrub_index_node(
                 d,
@@ -1685,6 +1688,7 @@ fn scrub_index_node(
                 extent.offset,
                 previous,
                 Some((node.level - 1, upper)),
+                settled_below,
             )?
         }
         previous = upper
@@ -1696,11 +1700,12 @@ pub fn scrub_checkpoint_index(
     d: Dir,
     id: types.StoreKey,
     root: page_layout.CheckpointRoot,
+    settled_below: u64,
 ) -> Result[(), types.Failure] waits {
     let mut file = open_checkpoint_index(d, id, root)?
     let path = paged_pack_path(root.pack)?
     let tables = checkpoint_tables(mut file, path, root)?
-    scrub_index_node(d, mut file, path, tables.frames, root.node.offset, 0, None)?
+    scrub_index_node(d, mut file, path, tables.frames, root.node.offset, 0, None, settled_below)?
     scrub_checkpoint_packs(mut file, path, tables.packs, root.node.offset, 0, None)?
     disk_io(host.close(take file))
 }
