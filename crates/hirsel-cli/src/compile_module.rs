@@ -7,15 +7,16 @@ use hirsel_compiler::grant::module::{
 use hirsel_core_driver::guest_cache::GuestCache;
 use hirsel_core_driver::validation::EvaluateRefused;
 use hirsel_core_driver::{
-    Applicability, Backend, CheckProduct, CheckRequest, Driver, ExportSelection, Link, Meter,
-    NativeOptions, NativeStop, SourceSite,
+    Applicability, CheckProduct, CheckRequest, Driver, ExportSelection, Meter, SourceSite,
 };
 use hirsel_core_eval::validate::Evaluated;
 use hirsel_core_ids::DefPath;
 use hirsel_core_syntax::Span as SourceSpan;
 use hirsel_pkg::package_content::{Library, PACKAGE_LIMIT, PackageArchive, Source};
 use std::io::{self, Read, Write};
-use std::path::PathBuf;
+
+#[path = "compile_module/build.rs"]
+mod build;
 
 enum Failure {
     Diagnostics(Vec<Diagnostic>),
@@ -370,33 +371,6 @@ fn checked(
     Ok(product)
 }
 
-fn build(
-    compiler: hirsel_core_ids::CompilerIdentity,
-    s: Submission<'_>,
-    archive_limit: usize,
-    meter: &mut Meter,
-) -> Result<Vec<u8>, Failure> {
-    let (request, selection, _) = prepare(&s, archive_limit, false, meter)?;
-    let product = checked(&mut Driver::new(compiler), request, &selection, &s, meter)?;
-    let exports = std::slice::from_ref(&selection);
-    let mut options = NativeOptions::development(
-        compiler,
-        hirsel_core_driver::host::HOST_TARGET.triple().into(),
-        PathBuf::new(),
-        Link::Driver(PathBuf::new()),
-        PathBuf::new(),
-        hirsel_store::collect::user()?,
-    );
-    options.backend = Backend::Cranelift;
-    options.output_kind = hirsel_core_layout::OutputKind::Module;
-    product
-        .build_pack_module(exports, &options, meter)
-        .map_err(|err| match err {
-            NativeStop::Module(reason) | NativeStop::Entry(reason) => Failure::Unsupported(reason),
-            other => Failure::Service(format!("{other:?}")),
-        })
-}
-
 fn evaluate(
     compiler: hirsel_core_ids::CompilerIdentity,
     input: &[u8],
@@ -537,7 +511,7 @@ fn serve(compiler: hirsel_core_ids::CompilerIdentity, evaluating: bool) -> i32 {
             .ok_or_else(|| Failure::Unsupported("malformed module request".into()))?;
         let overhead = input.len() - request.archive.len();
         meter.finish("module/request");
-        let module = build(compiler, request, cap as usize - overhead, &mut meter)?;
+        let module = build::build(compiler, request, cap as usize - overhead, &mut meter)?;
         hirsel_guard::output::stdout().lock().write_all(&module)?;
         meter.finish("module/reply");
         Ok(())

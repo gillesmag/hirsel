@@ -544,13 +544,13 @@ def _toolchain_bundle_impl(ctx):
     hidden = list(ctx.attrs.host_llvm_libraries[DefaultInfo].default_outputs) if ctx.attrs.host_llvm_libraries else []
     ctx.actions.run(
         cmd_args("/bin/sh", "-c", "set -eu; " + SCRATCH_SH +
-                 'base="$1"; mkdir -p "$2"; root="$(cd "$2" && pwd)"; packages="$3"; objcopy="$4"; retain="$5"; prof="$6"; host="$7"; pack="$8"; shift 8; ' +
+                 'base="$1"; mkdir -p "$2"; root="$(cd "$2" && pwd)"; packages="$3"; objcopy="$4"; retain="$5"; prof="$6"; host="$7"; pack="$8"; worker="$9"; shift 9; ' +
                  ('host_compiler="$1"; shift; ' if cross else '') +
                  'export TMPDIR="$scratch/tmp"; mkdir -p "$TMPDIR"; ' +
                  INSTALLED_SH + '; ' + ('"$host_compiler"' if cross else '"$root/hirsel"') + ' toolchain-images "$root"; mkdir -p "$root/libexec/hirsel"; ' +
                  'for helper in "$@"; do cp -R "$helper/." "$root/libexec/hirsel/"; done; ' +
                  'cp "$retain" "$root/libexec/hirsel/store_retain"; cp "$prof" "$root/libexec/hirsel/prof"; ' +
-                 'cp "$pack" "$root/libexec/hirsel/pack_host"; ' +
+                 'cp "$pack" "$root/libexec/hirsel/pack_host"; cp "$worker" "$root/hirsel-worker"; ' +
                  '"$objcopy" --add-section ".hirsel_host=$host" "$root/hirsel"', "sh",
                  ctx.attrs.base[DefaultInfo].default_outputs[0], bundle.as_output(),
                  ctx.attrs.toolchain_packages[DefaultInfo].default_outputs[0],
@@ -559,6 +559,7 @@ def _toolchain_bundle_impl(ctx):
                  ctx.attrs.prof_helper[DefaultInfo].default_outputs[0],
                  cmd_args(embedded[0], format = "{}/" + [name for name, embed in BUILT_HELPERS.items() if embed][0]),
                  ctx.attrs.pack_host[DefaultInfo].default_outputs[0],
+                 ctx.attrs.compiler_worker[DefaultInfo].default_outputs[0],
                  host_hirsel,
                  [helpers[name][DefaultInfo].default_outputs[0] for name, embed in BUILT_HELPERS.items() if not embed],
                  hidden = hidden),
@@ -600,6 +601,7 @@ _toolchain_bundle = rule(
         "host_hirsel": attrs.option(attrs.configured_dep(), default = None),
         "host_llvm_libraries": attrs.option(attrs.configured_dep(), default = None),
         "pack_host": attrs.dep(),
+        "compiler_worker": attrs.dep(),
         "retain_helper": attrs.dep(),
         "prof_helper": attrs.dep(),
         "toolchain_packages": attrs.one_of(attrs.configured_dep(), attrs.dep()),
@@ -614,7 +616,7 @@ def hirsel_toolchain_bundle(toolchain_packages, **kwargs):
         host_hirsel = _arm_cross_option("//:hirsel-cli-bin-hirsel"),
         host_llvm_libraries = _arm_cross_option("toolchains//:llvm-libraries"),
         toolchain_packages = _arm_cross_dep(toolchain_packages),
-        fault_inputs = _fault_inputs([kwargs[name] for name in ["base", "helpers", "pack_host", "retain_helper", "prof_helper"]] +
+        fault_inputs = _fault_inputs([kwargs[name] for name in ["base", "helpers", "pack_host", "compiler_worker", "retain_helper", "prof_helper"]] +
                                      [toolchain_packages]),
         commit = commit,
         **kwargs

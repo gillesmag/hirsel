@@ -2424,6 +2424,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "hirsel-worker"
+version = "0.1.0"
+dependencies = [
+ "hirsel-compiler",
+ "hirsel-guard",
+ "hirsel-host-tools",
+ "hirsel-pkg",
+]
+
+[[package]]
 name = "hirsel-zstd"
 version = "0.1.0"
 dependencies = [

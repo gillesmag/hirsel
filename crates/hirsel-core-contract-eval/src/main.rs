@@ -310,7 +310,6 @@ fn main() {
             hirsel_compiler::grant::module::WORKER
                 | hirsel_compiler::grant::module::EVALUATE_WORKER
                 | hirsel_compiler::check_library::WORKER_ARG
-                | hirsel_compiler::read_source::WORKER_ARG
         )
     {
         hirsel_cli::request::main(compiler, args);

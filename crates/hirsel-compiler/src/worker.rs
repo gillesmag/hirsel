@@ -70,6 +70,7 @@ fn run_with(
     if cancelled.load(Ordering::Acquire) {
         return Err(unavailable("cancelled"));
     }
+    let executable = service.executable(arg)?;
     let seat = service.seat(input_bytes)?;
 
     let name = format!(
@@ -100,7 +101,7 @@ fn run_with(
     };
 
     let spec = host::ConfinementSpec {
-        worker: &service.worker,
+        worker: executable,
         scratch: &job.0,
         images: staging
             .as_ref()
@@ -117,7 +118,7 @@ fn run_with(
     let mut command = if let Some(confinement) = &confinement {
         confinement.command(arg)
     } else {
-        let mut command = std::process::Command::new(&service.worker);
+        let mut command = std::process::Command::new(executable);
         command.arg(arg);
         let cpu = spec.cpu_seconds;
         let file = spec.file_bytes;

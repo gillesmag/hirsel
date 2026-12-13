@@ -1,6 +1,7 @@
 use super::{
-    Caps, ContentHash, Limit, PublishRequest, Refusal, Service, assert_scratch_empty, caps, grant,
-    parse_digest, real_worker_path, refusal, service, worker,
+    Caps, ContentHash, Limit, PublishRequest, Refusal, Service, assert_scratch_empty, caps,
+    engine_free_worker_path, grant, parse_digest, read_source, real_worker_path, refusal, service,
+    worker,
 };
 
 #[test]
@@ -557,21 +558,28 @@ sys.stderr.write('confined\\n')",
     }
 }
 
-/// The evaluate worker installs its own seccomp filter before it reads a
-/// request, so a confined worker drops the launch filter's exec and seccomp.
+/// The evaluate and source workers install their own seccomp filter before
+/// they read a request, so a confined worker drops the launch filter's exec
+/// and seccomp.
 #[test]
 fn guest_evaluate_worker_seals_before_reading_a_request() {
+    if super::host::seccomp_filters(std::process::id()).is_none() {
+        return;
+    }
+    worker_seals_before_reading_a_request(&real_worker_path(), grant::module::EVALUATE_WORKER);
+    worker_seals_before_reading_a_request(&engine_free_worker_path(), read_source::WORKER_ARG);
+}
+
+fn worker_seals_before_reading_a_request(executable: &std::path::Path, arg: &str) {
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
 
-    let Some(inherited) = super::host::seccomp_filters(std::process::id()) else {
-        return;
-    };
+    let inherited = super::host::seccomp_filters(std::process::id()).unwrap();
     let cwd = tempfile::tempdir().unwrap();
-    let mut command = Command::new(real_worker_path());
+    let mut command = Command::new(executable);
     assert!(super::host::without_new_privs(&mut command));
     let mut worker = command
-        .arg(grant::module::EVALUATE_WORKER)
+        .arg(arg)
         .env_clear()
         .current_dir(cwd.path())
         .stdin(Stdio::piped())
@@ -581,10 +589,7 @@ fn guest_evaluate_worker_seals_before_reading_a_request() {
         .unwrap();
     let started = Instant::now();
     let sealed = loop {
-        assert!(
-            worker.try_wait().unwrap().is_none(),
-            "worker ended unsealed"
-        );
+        assert!(worker.try_wait().unwrap().is_none(), "{arg} ended unsealed");
         if super::host::seccomp_filters(worker.id()) == Some(inherited + 1) {
             break true;
         }
@@ -595,5 +600,57 @@ fn guest_evaluate_worker_seals_before_reading_a_request() {
     };
     drop(worker.stdin.take());
     worker.wait().unwrap();
-    assert!(sealed, "worker blocked on its request without sealing");
+    assert!(sealed, "{arg} blocked on its request without sealing");
+}
+
+/// A source read runs in the engine-free worker under the registry's
+/// confinement, never in the code-generating `hirsel`.
+#[test]
+fn source_reads_run_confined_in_the_engine_free_worker() {
+    use std::sync::atomic::AtomicBool;
+
+    let dir = tempfile::tempdir().unwrap();
+    let scratch = dir.path().join("scratch");
+    let service = Service::new(
+        dir.path().join("no-hirsel"),
+        scratch.clone(),
+        caps(),
+        1,
+        0,
+        u64::MAX,
+    )
+    .with_engine_free(engine_free_worker_path());
+    let archive = b"\x07\x00\x06\x00\x17github.com/example/leaf\x01\x00\x00\x00\x09charge-v1\x80\x80\x80\x08\x80\x80\x80 \x80 \x80\x80\x80\x10\x00\x02\x10src/empty.hirsel\x01\x05empty\x00\x0esrc/one.hirsel\x01\x04leaf\x0d// \xe7\x8c\xab\x0a// \xce\xb1\x0a\x00\x00";
+    let read = |path: &[u8], limit| {
+        read_source::run(
+            &service,
+            crate::CheckLibraryCaps::REGISTRY,
+            archive,
+            &[&[0], path].concat(),
+            limit,
+            &AtomicBool::new(false),
+        )
+        .and_then(read_source::answer)
+    };
+    if let Some(reason) = super::host::missing_confinement() {
+        assert!(
+            std::env::var_os("HIRSEL_TEST_DELEGATED_CGROUP").is_none(),
+            "{reason}"
+        );
+        assert!(matches!(
+            read(b"src/one.hirsel", 13),
+            Err(Refusal::Unavailable(_))
+        ));
+    } else {
+        assert_eq!(
+            read(b"src/one.hirsel", 13),
+            Ok((0, "// \u{732b}\n// \u{3b1}\n".as_bytes().to_vec()))
+        );
+        assert_eq!(read(b"src/two.hirsel", 13).map(|(tag, _)| tag), Ok(2));
+        assert_eq!(
+            read(b"src/one.hirsel", 12),
+            Err(Refusal::Limit(Limit::Output))
+        );
+    }
+    assert_scratch_empty(&scratch);
 }

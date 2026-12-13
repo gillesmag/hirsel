@@ -342,7 +342,7 @@ def hirsel_binary(name, bin_name, crate, crate_root, srcs, features, deps, manif
     if name == _DISTRIBUTION_FAULT_WORKER:
         deps = deps + ["//:" + _FAULT_PROTOCOL]
     link_flags = DIST_COMPILER_LINK_FLAGS if name == "hirsel-cli-bin-hirsel" else []
-    rpath = [] if package_name == "hirsel-distribution" or bin_name == "hirsel-pack-host" else LLVM_RPATH
+    rpath = [] if package_name == "hirsel-distribution" or bin_name in ("hirsel-pack-host", "hirsel-worker") else LLVM_RPATH
     env = selects.apply(
         _compile_env(package_name, crate, version, build_script),
         lambda env: env | {"CARGO_BIN_NAME": bin_name},

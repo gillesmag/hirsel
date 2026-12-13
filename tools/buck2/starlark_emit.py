@@ -303,6 +303,7 @@ def emit_core_and_tool_script_gates(out: list[str], std_schema_vectors: str, emi
              production=True, native_tools=True,
              bin_exes={"hirsel-core-contract-eval": "//:hirsel-core-contract-eval-bin-hirsel-core-contract-eval",
                        "hirsel": "//:hirsel-cli-bin-hirsel",
+                       "hirsel-worker": "//:hirsel-worker-bin-hirsel-worker",
                        "node": "//tools/buck2:sdk-node[bin/node]"},
              args=["--evaluator", f"buck-out/tmp/cargo-bin-exe/{name}/hirsel-core-contract-eval",
                    "--compiler", f"buck-out/tmp/cargo-bin-exe/{name}/hirsel",

@@ -216,10 +216,8 @@ fn a_full_queue_answers_busy_and_a_queued_request_runs_later() {
     }
 }
 
-fn real_worker_path() -> PathBuf {
-    let raw = std::env::var_os("HIRSEL_COMPILER_WORKER")
-        .expect("HIRSEL_COMPILER_WORKER must point to hirsel driver binary");
-    let path = PathBuf::from(&raw);
+fn test_executable(name: &str) -> PathBuf {
+    let path = PathBuf::from(std::env::var_os(name).unwrap_or_else(|| panic!("{name} is unset")));
     if path.is_absolute() {
         path
     } else {
@@ -227,8 +225,16 @@ fn real_worker_path() -> PathBuf {
             .join("../..")
             .join(path)
             .canonicalize()
-            .expect("resolve HIRSEL_COMPILER_WORKER")
+            .unwrap_or_else(|error| panic!("resolve {name}: {error}"))
     }
+}
+
+fn real_worker_path() -> PathBuf {
+    test_executable("HIRSEL_COMPILER_WORKER")
+}
+
+fn engine_free_worker_path() -> PathBuf {
+    test_executable("HIRSEL_ENGINE_FREE_WORKER")
 }
 
 fn assert_scratch_empty(scratch: &Path) {

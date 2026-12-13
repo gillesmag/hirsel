@@ -1,6 +1,5 @@
 use super::{Outcome, check_library, compile_module};
 use crate::request::launch::dev::compiler;
-use hirsel_pkg::read_source;
 use std::path::Path;
 
 /// Whether `args` invokes an internal `Compiler`-grant worker subprocess.
@@ -16,7 +15,6 @@ pub fn is_compiler_worker(args: &[String]) -> bool {
             hirsel_compiler::grant::module::WORKER
                 | hirsel_compiler::grant::module::EVALUATE_WORKER
                 | check_library::WORKER_ARG
-                | hirsel_compiler::read_source::WORKER_ARG
                 | hirsel_compiler::PUBLICATION_WORKER
         ),
         _ => false,
@@ -35,7 +33,6 @@ pub(super) fn compiler_worker(
             Some(compile_module::run_evaluate_worker(compiler))
         }
         check_library::WORKER_ARG => Some(check_library::run_worker(compiler)),
-        hirsel_compiler::read_source::WORKER_ARG => Some(read_source::run_worker()),
         hirsel_compiler::PUBLICATION_WORKER => {
             Some(hirsel_core_driver::native::recipe_build::run_publication_worker(compiler))
         }

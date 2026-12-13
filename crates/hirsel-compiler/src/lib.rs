@@ -30,6 +30,10 @@ pub use module_settings::{DEFAULT_RETIRED_BYTES, ModulePolicy};
 pub mod read_source;
 mod supervise;
 mod worker;
+
+/// The worker that links no code-generation engine, beside the `hirsel` it
+/// serves.
+pub const ENGINE_FREE_WORKER: &str = "hirsel-worker";
 pub use publication::{PUBLICATION_UNSUPPORTED_EXIT, PUBLICATION_WORKER, PublishRequest};
 
 pub use hirsel_core_ids::module_build::ExportSelection;
@@ -161,6 +165,9 @@ pub enum Refusal {
 
 pub struct Service {
     pub(crate) worker: PathBuf,
+    /// The installed worker that links no code-generation engine, for the
+    /// workers that need none.
+    engine_free: Option<PathBuf>,
     pub(crate) scratch: PathBuf,
     caps: Caps,
     grant: Grant,
@@ -234,6 +241,7 @@ impl Service {
     ) -> Self {
         Self {
             worker,
+            engine_free: None,
             scratch,
             caps,
             grant: Grant::new(workers, queue, input_allowance),
@@ -247,6 +255,24 @@ impl Service {
     pub(crate) fn with_images(mut self, directory: PathBuf, byte_limit: u64) -> Self {
         self.images = Some((directory, byte_limit));
         self
+    }
+
+    /// Run the workers that generate no code with the engine-free worker at `path`.
+    pub(crate) fn with_engine_free(mut self, path: PathBuf) -> Self {
+        self.engine_free = Some(path);
+        self
+    }
+
+    /// The executable that serves the worker `arg`.
+    pub(crate) fn executable(&self, arg: &str) -> Result<&Path, Refusal> {
+        match arg {
+            read_source::WORKER_ARG => self.engine_free.as_deref().ok_or_else(|| {
+                unavailable(format!(
+                    "{ENGINE_FREE_WORKER} is not installed beside hirsel"
+                ))
+            }),
+            _ => Ok(&self.worker),
+        }
     }
 
     pub(crate) fn seat(&self, input_bytes: u64) -> Result<Seat, Refusal> {

@@ -370,6 +370,7 @@ def distribution_gates(out, call, Raw, reads, slots):
         out.append("\n" + call("hirsel_toolchain_bundle", name=name, base=f"//:{name}-base",
                                 helpers=f"//:{helpers}",
                                 pack_host="//:hirsel-cli-bin-hirsel-pack-host",
+                                compiler_worker="//:hirsel-worker-bin-hirsel-worker",
                                 retain_helper="//:store-retain",
                                 prof_helper="//:hirsel-prof-bin-hirsel-prof",
                                 toolchain_packages="//:toolchain-packages",

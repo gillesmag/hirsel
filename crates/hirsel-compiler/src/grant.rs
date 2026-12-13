@@ -83,6 +83,8 @@ impl Designation {
                 .unwrap_or_else(|| scratch.path().join("images")),
             self.images.byte_limit,
         );
+        let compiler = std::fs::canonicalize(&self.worker)?;
+        let service = service.with_engine_free(compiler.with_file_name(crate::ENGINE_FREE_WORKER));
         let service = Arc::new(Bound {
             admitted_bytes: Mutex::default(),
             service,
