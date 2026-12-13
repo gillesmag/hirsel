@@ -485,15 +485,25 @@ fn desk_stats_counts_out_of_line_values(
         [(50u64, 1018u64), (51u64, 1019u64), (1u64, 8u64), (0u64, 2000u64), (3u64, 0u64)],
     )?
     desk_values_write(mut db, narrow, [(3u64, 1019u64)])?
-    store.close(take db)?
     let ro = host.read_only(dir)
-    let Sized(_, _, plain) = directory_stats(ro, c, false) else {
-        fail("#28: stats answers without --values")
-    }
-    for line in plain {
-        if string.starts_with(line, "values ") || string.starts_with(line, "note: ") {
-            fail("#28: stats without --values walks no row tree")
+    // A clean close cuts the suffix, so stats reads it beside the live writer,
+    // whose END follows the acknowledgement of the last group.
+    loop {
+        let Sized(_, _, plain) = directory_stats(ro, c, false) else {
+            fail("#28: stats answers without --values")
         }
+        let mut published = false
+        for line in plain {
+            if string.starts_with(line, "values ") || string.starts_with(line, "note: ") {
+                fail("#28: stats without --values walks no row tree")
+            }
+            published = published
+                || string.starts_with(line, "journal: ") && string.ends_with(line, " 2 frames")
+        }
+        if published {
+            break
+        }
+        std.clock.sleep_ns(c, 1000000)
     }
     let Sized(_, _, lines) = directory_stats(ro, c, true) else {
         fail("#28: stats --values answers")
@@ -525,7 +535,7 @@ fn desk_stats_counts_out_of_line_values(
     if found != 3 {
         fail("#28: stats --values prints one line per table and one note")
     }
-    Ok(())
+    store.close(take db)
 }
 
 @test
