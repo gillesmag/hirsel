@@ -397,6 +397,19 @@ pub fn in_order_on<T: Send, R: Send, E: Send + From<std::io::Error>>(
     tasks: Vec<T>,
     run: impl Fn(T) -> Result<R, E> + Sync,
 ) -> Result<Vec<R>, E> {
+    in_order_growing(pool, pool.threads, tasks, |_| false, run)
+}
+
+/// Like [`in_order_on`], but start only `initial` workers. After a successful
+/// task, `grow` receives its index and may release one more worker, up to the
+/// pool's width. A waiting worker consumes no stack until its budget is free.
+pub fn in_order_growing<T: Send, R: Send, E: Send + From<std::io::Error>>(
+    pool: Pool,
+    initial: usize,
+    tasks: Vec<T>,
+    grow: impl Fn(usize) -> bool + Sync,
+    run: impl Fn(T) -> Result<R, E> + Sync,
+) -> Result<Vec<R>, E> {
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
     let count = tasks.len();
@@ -409,7 +422,9 @@ pub fn in_order_on<T: Send, R: Send, E: Send + From<std::io::Error>>(
     let next = AtomicUsize::new(0);
     let failed = AtomicUsize::new(usize::MAX);
     let inherited = worker::Inherited::here(threads);
-    let work = || {
+    let initial = initial.clamp(1, threads);
+    let started = AtomicUsize::new(initial);
+    let work = |start: &dyn Fn() -> std::io::Result<()>| {
         inherited.enter(|| {
             loop {
                 let i = next.fetch_add(1, Ordering::Relaxed);
@@ -421,7 +436,16 @@ pub fn in_order_on<T: Send, R: Send, E: Send + From<std::io::Error>>(
                     .unwrap()
                     .take()
                     .expect("each task runs once");
-                let result = run(task);
+                let mut result = run(task);
+                if initial < threads
+                    && result.is_ok()
+                    && grow(i)
+                    && started.fetch_add(1, Ordering::Relaxed) < threads
+                    && next.load(Ordering::Relaxed) < count
+                    && let Err(error) = start()
+                {
+                    result = Err(error.into());
+                }
                 if result.is_err() {
                     failed.fetch_min(i, Ordering::AcqRel);
                 }
@@ -430,19 +454,8 @@ pub fn in_order_on<T: Send, R: Send, E: Send + From<std::io::Error>>(
         })
     };
     std::thread::scope(|scope| {
-        let workers = (0..threads)
-            .map(|_| {
-                std::thread::Builder::new()
-                    .name("hirsel-job".into())
-                    .stack_size(pool.stack)
-                    .spawn_scoped(scope, work)
-                    .map_err(|error| {
-                        if spawn_hit_limit(pool.stack, &error) {
-                            exhausted(pool.stack);
-                        }
-                        error
-                    })
-            })
+        let workers = (0..initial)
+            .map(|_| worker::start(scope, pool.stack, &work))
             .collect::<std::io::Result<Vec<_>>>()?;
         for worker in workers {
             if let Err(panic) = worker.join() {

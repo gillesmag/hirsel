@@ -250,6 +250,26 @@ pub struct ReleaseSites {
     pub debug_sites: Vec<hirsel_core_ir::source::ReleaseSite>,
 }
 
+/// A release unit's worker budget. Packed units start with the oversized
+/// bodies in link order. Each entry in `grow_after` funds another worker
+/// after that many oversized partitions have completed, in any order.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ReleaseSchedule {
+    pub workers: usize,
+    pub codegen_jobs: usize,
+    pub grow_after: Vec<usize>,
+}
+
+impl ReleaseSchedule {
+    pub fn fixed(workers: usize, codegen_jobs: usize) -> Self {
+        Self {
+            workers,
+            codegen_jobs,
+            grow_after: Vec::new(),
+        }
+    }
+}
+
 /// Prepare the joined release `module` of package `own`, then hand each
 /// partition to `each` on the scheduled threads and return what `each` made
 /// of them in link order. A unit over `bound` Core instructions has
@@ -267,7 +287,7 @@ pub fn lower_release<R: Send, E: Send>(
     observe_charge: bool,
     closed_executable: bool,
     bound: usize,
-    schedule: impl FnOnce(Option<usize>) -> (usize, usize),
+    schedule: impl FnOnce(Option<usize>) -> ReleaseSchedule,
     scratch: impl Fn() -> std::io::Result<std::fs::File> + Sync,
     each: &(dyn Fn(ReleasePartition<'_>) -> Result<R, E> + Sync),
 ) -> Result<Vec<R>, ReleaseStop<E>> {

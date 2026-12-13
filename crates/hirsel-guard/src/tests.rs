@@ -357,3 +357,44 @@ fn soft_limit_child() {
     let _ = Box::new(0u8);
     println!("guarded soft {}", host::limit().unwrap_or(u64::MAX));
 }
+
+#[test]
+fn growing_workers_join_in_order_and_return_the_first_error() {
+    use std::sync::Barrier;
+    let pool = Pool {
+        threads: 3,
+        stack: JOB_STACK,
+    };
+    let together = Barrier::new(3);
+    let values = in_order_growing(
+        pool,
+        1,
+        (0..5).collect(),
+        |i| i < 2,
+        |i| {
+            if i >= 2 {
+                together.wait();
+            }
+            Ok::<_, std::io::Error>(i)
+        },
+    )
+    .unwrap();
+    assert_eq!(values, [0, 1, 2, 3, 4]);
+
+    let together = Barrier::new(2);
+    let error = in_order_growing(
+        pool,
+        1,
+        (0..3).collect(),
+        |i| i == 0,
+        |i| {
+            if i == 0 {
+                return Ok(());
+            }
+            together.wait();
+            Err(std::io::Error::other(i.to_string()))
+        },
+    )
+    .unwrap_err();
+    assert_eq!(error.to_string(), "1");
+}

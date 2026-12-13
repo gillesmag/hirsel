@@ -185,3 +185,42 @@ pub(super) fn order_packed(
         }
     }
 }
+
+/// Each oversize body is alone in its partition, and `order_packed` puts
+/// them first. Return its reservation only after the entire visit (including
+/// projection and object publication) has finished, even on a cache hit.
+pub(super) fn visit_in_order<R: Send, E: Send>(
+    prepared: &Prepared<'_>,
+    count: usize,
+    schedule: &crate::ReleaseSchedule,
+    each: &(dyn Fn(Visit<'_>) -> std::result::Result<R, E> + Sync),
+) -> std::result::Result<Vec<R>, Stop<E>> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let workers = schedule.workers + schedule.grow_after.len();
+    if prepared.printed.is_some() || workers == 1 || count == 1 {
+        return (0..count)
+            .map(|partition| prepared.visit(partition, each))
+            .collect();
+    }
+    let parent = hirsel_core_ids::ice::Parent::capture();
+    let completed = AtomicUsize::new(0);
+    hirsel_guard::in_order_growing(
+        hirsel_guard::Pool {
+            threads: workers,
+            stack: WORKER_STACK,
+        },
+        schedule.workers,
+        (0..count).collect(),
+        |partition| {
+            partition < prepared.oversized.unwrap_or(0)
+                && schedule
+                    .grow_after
+                    .binary_search(&(completed.fetch_add(1, Ordering::AcqRel) + 1))
+                    .is_ok()
+        },
+        |partition| {
+            let _ice = parent.enter();
+            prepared.visit(partition, each)
+        },
+    )
+}

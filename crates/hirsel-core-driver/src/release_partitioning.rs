@@ -1,6 +1,8 @@
 //! How a release unit is cut into partitions and how many of them lower at
 //! once, with the settings a test puts in their place.
 
+use hirsel_llvm_lazy::ReleaseSchedule;
+
 #[cfg(any(test, feature = "native-test-fixtures"))]
 std::thread_local! {
     pub static RELEASE_LOWERED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -43,20 +45,50 @@ const EXTRA_CODEGEN_PEAK: u64 = 80 << 20;
 /// The partition count and maximum nested codegen width. Under a tight
 /// data limit, LLVM's per-pool VmData check can't see the memory that the
 /// other pipelines will need when they reach codegen.
-pub(super) fn program_workers(bound: usize) -> impl FnOnce(Option<usize>) -> (usize, usize) {
+pub(super) fn program_workers(bound: usize) -> impl FnOnce(Option<usize>) -> ReleaseSchedule {
     let (jobs, left) = budget();
     let limit = hirsel_guard::limit();
     move |oversized| {
         if bound == PACKED_BOUND
             && let (Some(large), Some(left)) = (oversized, left)
         {
-            let (workers, codegen) = packed_width(jobs, left, large);
-            crate::meter::trace::count("LLVM partition workers", workers as u64);
-            crate::meter::trace::count("LLVM codegen jobs per partition", codegen as u64);
-            return (workers, codegen);
+            let schedule = packed_schedule(jobs, left, large);
+            crate::meter::trace::count("LLVM partition workers", schedule.workers as u64);
+            crate::meter::trace::count(
+                "LLVM additional partition workers",
+                schedule.grow_after.len() as u64,
+            );
+            crate::meter::trace::count(
+                "LLVM codegen jobs per partition",
+                schedule.codegen_jobs as u64,
+            );
+            return schedule;
         }
-        program_width(jobs, limit, left)
+        let (workers, codegen) = program_width(jobs, limit, left);
+        ReleaseSchedule::fixed(workers, codegen)
     }
+}
+
+/// A completed oversized projection gives back the difference between
+/// its peak and a small projection's. Recompute the width at each such
+/// boundary. An already running code generator cannot give up a thread,
+/// so a growing pool spends its spare memory on partition workers alone.
+fn packed_schedule(jobs: usize, left: u64, large: usize) -> ReleaseSchedule {
+    let (workers, codegen) = packed_width(jobs, left, large);
+    let mut schedule = ReleaseSchedule::fixed(workers, codegen);
+    let mut width = workers;
+    for done in 1..=large {
+        if width == jobs {
+            break;
+        }
+        let (next, _) = packed_width(jobs, left, large - done);
+        if next > width {
+            schedule.grow_after.push(done);
+            schedule.codegen_jobs = 1;
+            width = next;
+        }
+    }
+    schedule
 }
 
 /// The largest partitions start together. Reserve for all the oversized
@@ -172,6 +204,54 @@ mod tests {
         assert_eq!(packed_width(32, PACKED_PEAK - 1, 0), (1, 1));
         assert_eq!(packed_width(32, 0, 0), (1, 1));
         assert_eq!(packed_width(32, 0, 1), (1, 1));
+    }
+
+    #[test]
+    fn oversized_reservations_fund_small_workers_only_after_completion() {
+        let fourth = PARTITION_PEAK + 3 * PACKED_PEAK;
+        let fifth = 5 * PACKED_PEAK;
+        for (left, after) in [
+            (fourth - 1, vec![2]),
+            (fourth, vec![1]),
+            (fifth - 1, vec![1]),
+            (fifth, vec![1, 2]),
+        ] {
+            let schedule = packed_schedule(8, left, 2);
+            assert_eq!(schedule.workers, 3);
+            assert_eq!(schedule.grow_after, after);
+            assert_eq!(schedule.codegen_jobs, 1);
+        }
+        // Compare every transition with a direct sum over possible live
+        // workers, including queues longer than the initial width.
+        for jobs in 1..=8 {
+            for large in 0..=10 {
+                for left in (0..=4096).step_by(13).map(|mib| mib << 20) {
+                    let schedule = packed_schedule(jobs, left, large);
+                    for done in 0..=large {
+                        let width = schedule.workers
+                            + schedule.grow_after.iter().filter(|&&at| at <= done).count();
+                        let fits = |workers: usize| {
+                            (0..workers)
+                                .map(|i| {
+                                    if i < large - done {
+                                        PARTITION_PEAK
+                                    } else {
+                                        PACKED_PEAK
+                                    }
+                                })
+                                .sum::<u64>()
+                                + workers as u64
+                                    * (schedule.codegen_jobs - 1) as u64
+                                    * EXTRA_CODEGEN_PEAK
+                                <= left
+                        };
+                        let expected = (1..=jobs).rev().find(|&n| fits(n)).unwrap_or(1);
+                        assert_eq!(width, expected, "{schedule:?}, {left}, {large}, {done}");
+                        assert!(width * schedule.codegen_jobs <= jobs);
+                    }
+                }
+            }
+        }
     }
 
     #[test]

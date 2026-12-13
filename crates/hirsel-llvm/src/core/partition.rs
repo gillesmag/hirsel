@@ -904,7 +904,7 @@ pub(crate) fn emit_release_unit<R: Send, E: Send>(
     number_sites: bool,
     neutral: &BTreeSet<hirsel_core_ids::ContentHash>,
     bound: usize,
-    schedule: impl FnOnce(Option<usize>) -> (usize, usize),
+    schedule: impl FnOnce(Option<usize>) -> crate::ReleaseSchedule,
     scratch: impl Fn() -> std::io::Result<std::fs::File> + Sync,
     each: &(dyn Fn(Visit<'_>, usize) -> std::result::Result<R, E> + Sync),
 ) -> std::result::Result<Vec<R>, Stop<E>> {
@@ -920,30 +920,9 @@ pub(crate) fn emit_release_unit<R: Send, E: Send>(
         neutral,
         scratch,
         |prepared, count| {
-            let (workers, jobs) = schedule(prepared.oversized);
-            let each = &|visit: Visit<'_>| each(visit, jobs);
-            let workers = if prepared.printed.is_some() {
-                1
-            } else {
-                workers.clamp(1, count)
-            };
-            if workers == 1 {
-                return (0..count)
-                    .map(|partition| prepared.visit(partition, each))
-                    .collect();
-            }
-            let parent = ice::Parent::capture();
-            hirsel_guard::in_order_on(
-                hirsel_guard::Pool {
-                    threads: workers,
-                    stack: WORKER_STACK,
-                },
-                (0..count).collect(),
-                |partition| {
-                    let _ice = parent.enter();
-                    prepared.visit(partition, each)
-                },
-            )
+            let schedule = schedule(prepared.oversized);
+            let each = &|visit: Visit<'_>| each(visit, schedule.codegen_jobs);
+            release_inputs::visit_in_order(&prepared, count, &schedule, each)
         },
     )
 }

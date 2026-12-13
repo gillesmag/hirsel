@@ -44,3 +44,21 @@ impl Inherited {
         crate::output::within(self.sink.clone(), work)
     }
 }
+
+/// New workers belong to the same scope as their parents. The scope joins
+/// them even if the worker that released them has already finished.
+pub(crate) fn start<'s>(
+    scope: &'s std::thread::Scope<'s, '_>,
+    stack: usize,
+    work: &'s (impl Fn(&dyn Fn() -> std::io::Result<()>) + Sync),
+) -> std::io::Result<std::thread::ScopedJoinHandle<'s, ()>> {
+    std::thread::Builder::new()
+        .name("hirsel-job".into())
+        .stack_size(stack)
+        .spawn_scoped(scope, move || work(&|| start(scope, stack, work).map(drop)))
+        .inspect_err(|error| {
+            if super::spawn_hit_limit(stack, error) {
+                super::exhausted(stack);
+            }
+        })
+}

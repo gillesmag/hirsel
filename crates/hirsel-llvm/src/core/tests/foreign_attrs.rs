@@ -67,7 +67,7 @@ b0(v0: ptr(place t0)):
         false,
         true,
         1,
-        |_| (1, 1),
+        |_| hirsel_llvm_lazy::ReleaseSchedule::fixed(1, 1),
         tempfile::tempfile,
         &|partition: hirsel_llvm_lazy::ReleasePartition<'_>| partition.print(),
     ) else {
@@ -89,8 +89,7 @@ b0(v0: ptr(place t0)):
     assert_eq!(declaration, definition);
 }
 
-#[test]
-fn release_partition_imports_always_inline_with_steps_and_leaf_calls() {
+fn partition_imports() -> Module {
     let module = text::parse(
         "core v1
 sig g0 = (u64) -> (u64)
@@ -130,6 +129,65 @@ b0(v0: u64):
     )
     .unwrap();
     wf::module(&module).unwrap();
+    module
+}
+
+#[test]
+fn growing_packed_workers_preserve_partition_keys_and_objects() {
+    use hirsel_llvm_lazy::{Lend, ReleaseSchedule, Unheld, lower_release};
+    let mut module = partition_imports();
+    module.pack_module = true;
+    let facts = hirsel_core_ir::roles::Facts::new(&module);
+    let exports = module.link_symbols();
+    let emit = |schedule| {
+        let Ok(parts) = lower_release(
+            module.clone(),
+            &hirsel_core_ids::PackageId {
+                name: "tests".into(),
+                version: "0".into(),
+            },
+            &facts,
+            Target::X86_64Linux,
+            false,
+            true,
+            // After exposure the four bodies have 5, 4, 3 and 2 instructions.
+            4,
+            |large| {
+                assert_eq!(large, Some(1));
+                schedule
+            },
+            tempfile::tempfile,
+            &|partition| {
+                let key = partition.key.expect("packed projection");
+                let (lowered, _) = partition.lower()?;
+                let program = lowered.emit(
+                    hirsel_core_ids::CodegenProfile::Speed,
+                    &exports,
+                    1,
+                    &mut Unheld,
+                    Lend::None,
+                )?;
+                Ok::<_, String>((key, program.objects))
+            },
+        ) else {
+            panic!("packed partitions lower and emit");
+        };
+        assert_eq!(parts.len(), 4);
+        assert!(parts.iter().all(|(_, objects)| !objects.is_empty()));
+        parts
+    };
+    let serial = emit(ReleaseSchedule::fixed(1, 1));
+    let growing = emit(ReleaseSchedule {
+        workers: 1,
+        codegen_jobs: 1,
+        grow_after: vec![1],
+    });
+    assert_eq!(serial, growing);
+}
+
+#[test]
+fn release_partition_imports_always_inline_with_steps_and_leaf_calls() {
+    let module = partition_imports();
     let facts = hirsel_core_ir::roles::Facts::new(&module);
     let symbols = module.link_symbols();
     let step_helper = symbols[1].clone();
@@ -146,7 +204,7 @@ b0(v0: u64):
         false,
         true,
         1,
-        |_| (1, 1),
+        |_| hirsel_llvm_lazy::ReleaseSchedule::fixed(1, 1),
         tempfile::tempfile,
         &|partition: hirsel_llvm_lazy::ReleasePartition<'_>| partition.print(),
     ) else {

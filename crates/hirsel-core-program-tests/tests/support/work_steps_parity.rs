@@ -210,7 +210,7 @@ fn composite_map_hash(seed: u64) -> u64 {
         false,
         false,
         1,
-        |_| (1, 1),
+        |_| hirsel_llvm_lazy::ReleaseSchedule::fixed(1, 1),
         tempfile::tempfile,
         &|partition: hirsel_llvm_lazy::ReleasePartition<'_>| partition.print(),
     ) else {
