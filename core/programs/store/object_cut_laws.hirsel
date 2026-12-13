@@ -1101,6 +1101,8 @@ fn object_prepared_install_law(
         std.codec.of_bytes(),
         description,
     ))?
+    let selection = ActivationSelection(activation: 1, generation: [0; 32], recipe: [0; 32])
+    deploy_result(stage_activation_selection(mut staged, selection))?
     deploy_result(install_bound_activation(mut writer, take staged, 1, description))?
     let rows = deploy_result(table(mut writer, "rows", std.codec.key_u64(), std.codec.of_u64()))?
     if !typed_put(mut writer, rows, 7, 14) || !typed_put(mut writer, rows, 8, 15) {
