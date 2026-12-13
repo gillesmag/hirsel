@@ -269,7 +269,7 @@ cat "$VALIDATION_ASSETS/$VALIDATION_WORKER"
         package = root / "proof-package"
         package.mkdir()
         (package / "hirsel.hcfg").write_text('pkg_v1.Package(name: "fixture.test/proof", version: "1.0.0", '
-            'min_hirsel: "0.5.0", charge: ChargeV1, sources: [("api.hirsel", "api")], dependencies: [])\n')
+            'min_hirsel: "0.6.0", charge: ChargeV1, sources: [("api.hirsel", "api")], dependencies: [])\n')
         (package / "api.hirsel").write_text("pub fn word() -> u64 { 7 }\n")
         proof_env = dict(HIRSEL_HOME=str(proof_home), XDG_CONFIG_HOME=str(root / "proof-config"),
                          HIRSEL_NO_RESIDENT="1")

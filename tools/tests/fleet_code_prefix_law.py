@@ -46,7 +46,7 @@ def _write_cp_package(directory, pkg_name, tag, extra_param=None, *, seated=Fals
             f'pkg_v1.Package(\n'
             f'    name: {json.dumps(pkg_name)},\n'
             f'    version: "1.0.0",\n'
-            f'    min_hirsel: "0.5.0",\n'
+            f'    min_hirsel: "0.6.0",\n'
             f'    charge: ChargeV1,\n'
             f'    sources: [("main.hirsel", "main")],\n'
             f'    dependencies: [\n'
@@ -179,7 +179,7 @@ fn serve(
         f'pkg_v1.Package(\n'
         f'    name: {json.dumps(pkg_name)},\n'
         f'    version: "1.0.0",\n'
-        f'    min_hirsel: "0.5.0",\n'
+        f'    min_hirsel: "0.6.0",\n'
         f'    charge: ChargeV1,\n'
         f'    sources: [("main.hirsel", "main")],\n'
         f'    dependencies: [\n'
@@ -547,7 +547,7 @@ def law_8c_code_prefix_record(hirsel, work):
             package: Package(
                 name: "local/cp_hub",
                 version: "1.0.0",
-                min_hirsel: "0.5.0",
+                min_hirsel: "0.6.0",
                 charge: ChargeV1,
                 sources: [("main.hirsel", "main")],
                 dependencies: [
@@ -574,7 +574,7 @@ def law_8c_code_prefix_record(hirsel, work):
             package: Package(
                 name: "local/cp_item",
                 version: "1.0.0",
-                min_hirsel: "0.5.0",
+                min_hirsel: "0.6.0",
                 charge: ChargeV1,
                 sources: [("main.hirsel", "main")],
                 dependencies: [

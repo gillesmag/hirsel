@@ -171,7 +171,7 @@ def audit(work):
     probe.mkdir()
     shutil.copyfile('core/programs/runner/tests/backing_authority.hirsel', probe / 'probe.hirsel')
     (probe / 'hirsel.hcfg').write_text('''pkg_v1.Package(
-        name: "local/probe", version: "1.0.0", min_hirsel: "0.5.0", charge: ChargeV1, sources: [("probe.hirsel", "probe")],
+        name: "local/probe", version: "1.0.0", min_hirsel: "0.6.0", charge: ChargeV1, sources: [("probe.hirsel", "probe")],
         dependencies: [("runner", Toolchain(package: "runner", major: 1, authority: [])),
                        ("store", Toolchain(package: "store", major: 1, authority: []))])
 ''')
@@ -180,7 +180,7 @@ def audit(work):
     via_kernel.mkdir(parents=True)
     (via_kernel / 'kernel.hirsel').write_text(VIA_KERNEL_SOURCE)
     (via_kernel / 'hirsel.hcfg').write_text('''pkg_v1.Package(
-        name: "via.test/via_kernel", version: "1.0.0", min_hirsel: "0.5.0", charge: ChargeV1,
+        name: "via.test/via_kernel", version: "1.0.0", min_hirsel: "0.6.0", charge: ChargeV1,
         sources: [("kernel.hirsel", "via_kernel")],
         dependencies: [("std", Toolchain(package: "std", major: 1, authority: [])),
                        ("runner", Toolchain(package: "runner", major: 1, authority: [])),
@@ -190,7 +190,7 @@ def audit(work):
     via_consumer.mkdir()
     (via_consumer / 'consumer.hirsel').write_text(VIA_CONSUMER_SOURCE)
     (via_consumer / 'hirsel.hcfg').write_text('''pkg_v1.Package(
-        name: "via.test/consumer", version: "1.0.0", min_hirsel: "0.5.0", charge: ChargeV1,
+        name: "via.test/consumer", version: "1.0.0", min_hirsel: "0.6.0", charge: ChargeV1,
         sources: [("consumer.hirsel", "consumer")],
         dependencies: [("std", Toolchain(package: "std", major: 1, authority: [])),
                        ("runner", Toolchain(package: "runner", major: 1, authority: [])),
@@ -200,7 +200,7 @@ def audit(work):
 ''')
     (via_work / 'hirsel.hcfg').write_text('''pkg_v1.Workspace(
         members: ["via_kernel", "via_consumer"], root_package: Some(Package(
-        name: "local/via_app", version: "1.0.0", min_hirsel: "0.5.0", charge: ChargeV1,
+        name: "local/via_app", version: "1.0.0", min_hirsel: "0.6.0", charge: ChargeV1,
         sources: [("main.hirsel", "main")],
         dependencies: [("via_consumer", Path(package: "via.test/consumer", major: 1, path: "via_consumer",
                                              authority: []))])))
@@ -225,7 +225,7 @@ def audit(work):
         shutil.copyfile(Path('bench/place-density') / file, disk / file)
     (work / 'hirsel.hcfg').write_text(f'''pkg_v1.Workspace(
         members: ["probe", "disk"], root_package: Some(Package(
-        name: "local/app", version: "1.0.0", min_hirsel: "0.5.0", charge: ChargeV1, sources: [("main.hirsel", "main")],
+        name: "local/app", version: "1.0.0", min_hirsel: "0.6.0", charge: ChargeV1, sources: [("main.hirsel", "main")],
         dependencies: [("probe", Path(package: "local/probe", major: 1, path: "probe",
                                      authority: [{", ".join([*BUCKET, "Env"])}])),
                        ("disk", Path(package: "local/place_density", major: 1, path: "disk",

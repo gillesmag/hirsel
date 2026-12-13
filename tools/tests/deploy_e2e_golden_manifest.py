@@ -21,7 +21,7 @@ def render_stack_manifest(hub_recipe, hub_version, sidecar_recipe, sidecar_versi
             package: Package(
                 name: "local/golden_hub",
                 version: "{hub_version}",
-                min_hirsel: "0.5.0",
+                min_hirsel: "0.6.0",
                 charge: ChargeV1,
                 sources: [("main.hirsel", "main")],
                 dependencies: [
@@ -69,7 +69,7 @@ def render_stack_manifest(hub_recipe, hub_version, sidecar_recipe, sidecar_versi
             package: Package(
                 name: "local/golden_sidecar",
                 version: "{sidecar_version}",
-                min_hirsel: "0.5.0",
+                min_hirsel: "0.6.0",
                 charge: ChargeV1,
                 sources: [("main.hirsel", "main")],
                 dependencies: [
@@ -99,7 +99,7 @@ def render_stack_manifest(hub_recipe, hub_version, sidecar_recipe, sidecar_versi
             package: Package(
                 name: "local/golden_sidecar",
                 version: "1.0.0",
-                min_hirsel: "0.5.0",
+                min_hirsel: "0.6.0",
                 charge: ChargeV1,
                 sources: [("main.hirsel", "main")],
                 dependencies: [
@@ -124,7 +124,7 @@ def render_stack_manifest(hub_recipe, hub_version, sidecar_recipe, sidecar_versi
             package: Package(
                 name: "local/golden_item",
                 version: "{item_version}",
-                min_hirsel: "0.5.0",
+                min_hirsel: "0.6.0",
                 charge: ChargeV1,
                 sources: [("main.hirsel", "main")],
                 dependencies: [
