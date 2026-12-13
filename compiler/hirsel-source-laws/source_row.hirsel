@@ -1,0 +1,195 @@
+// Source rows. Each case is written as one JSON line of the source-row
+// schema: the family, its generator parameters (never Hirsel text), the entry
+// inputs as integers, the plan list it belongs to, its seed and its
+// occurrence. Observations are an engine's to add; a row without one is not
+// a run.
+
+fn op_name(op: choices.Op) -> String {
+    match op {
+        Add => "+",
+        Sub => "-",
+        Mul => "*",
+    }
+}
+
+fn variant(k: choices.Rec) -> String {
+    match k {
+        Deep => "deep",
+        Mutual => "even",
+        Bounded => "bounded",
+        Held => "held",
+    }
+}
+
+fn integers(xs: List[u64]) -> String {
+    let mut s = "["
+    let mut first = true
+    for x in xs {
+        if !first {
+            string.push(mut s, ",")
+        }
+        first = false
+        string.push(mut s, "\(x)")
+    }
+    string.push(mut s, "]")
+    s
+}
+
+/// The generator parameters of a choice.
+pub fn params(c: choices.Choice) -> String {
+    match c {
+        CheckedOp(t: t, op: op, lit: lit, ..) => {
+            "{\"type\":\"\(choices.int_name(t))\",\"op\":\"\(op_name(op))\",\"lit\":\(lit)}"
+        },
+        BothFail(id: id, ..) => "{\"id\":\(id)}",
+        Nested(depth: depth, ids: ids, tail: tail, ..) => {
+            let mut outer_first: List[u64] = list.new()
+            let mut i: u64 = 0
+            while i < depth {
+                list.push(mut outer_first, ids[i])
+                i += 1
+            }
+            let body = match tail {
+                SubOne => "d",
+                Id => "id",
+            }
+            "{\"ids\":\(integers(outer_first)),\"body\":\"\(body)\"}"
+        },
+        Recurse(kind: kind, id: id, ..) => match kind {
+            Held => "{\"variant\":\"held\",\"id\":\(id)}",
+            _ => "{\"variant\":\"\(variant(kind))\"}",
+        },
+    }
+}
+
+/// The occurrence a case selects: its function number.
+pub fn occurrence(c: choices.Choice) -> u64 {
+    match c {
+        CheckedOp(n: n, ..) => n,
+        BothFail(n: n, ..) => n,
+        Nested(n: n, ..) => n,
+        Recurse(n: n, ..) => n,
+    }
+}
+
+/// The plan list of a case. The schema's stack list is the deep recursion
+/// input with ample steps, and its small-root list is a run under a step
+/// root; every other run is plain, including safe depths that still run on a
+/// task stack (`Case.stack` is that separate scheduling choice).
+pub fn plan_list(c: choices.Case) -> String {
+    match c.limit {
+        Steps(_) => "small_root",
+        Ample => {
+            let deep = choices.family_of(c.choice) == Recursion && c.args[0].mag == choices.DEEP
+            if deep {
+                "stack"
+            } else {
+                "plain"
+            }
+        },
+    }
+}
+
+/// The entry inputs; a small-root run also carries its root steps.
+pub fn inputs(c: choices.Case) -> String {
+    let mut s = "["
+    let mut first = true
+    for v in c.args {
+        if !first {
+            string.push(mut s, ",")
+        }
+        first = false
+        string.push(mut s, choices.value_text(v))
+    }
+    match c.limit {
+        Steps(k) => string.push(mut s, ",\(k)"),
+        Ample => {},
+    }
+    string.push(mut s, "]")
+    s
+}
+
+fn cause_object(r: expect.Raised) -> String {
+    let kind = expect.cause_name(r.cause)
+    if judge.site_free(r.cause) {
+        "{\"kind\":\"\(kind)\"}"
+    } else {
+        "{\"kind\":\"\(kind)\",\"site\":\"\(r.site)\"}"
+    }
+}
+
+/// One engine's observation of a run, keyed by its route and revision.
+pub fn observation(route: String, revision: String, o: judge.Observed) -> String {
+    let head = "{\"route\":\"\(route)\",\"revision\":\"\(revision)\""
+    let tail = ",\"cleanup\":\(integers(o.cleaned))}"
+    match o.got {
+        Returned(v) => "\(head),\"outcome\":\"returned\",\"value\":\(choices.value_text(v))\(tail)",
+        Failed(causes) => {
+            let mut s = "["
+            let mut first = true
+            for r in causes {
+                if !first {
+                    string.push(mut s, ",")
+                }
+                first = false
+                string.push(mut s, cause_object(r))
+            }
+            string.push(mut s, "]")
+            "\(head),\"outcome\":\"failed\",\"causes\":\(s)\(tail)"
+        },
+    }
+}
+
+/// One case as a row line. `seed` is the generator seed of a replayed case,
+/// or None for a deterministic row; `observed` pairs an engine name with its
+/// `observation` text.
+pub fn row(c: choices.Case, seed: Option[u64], observed: List[(String, String)]) -> String {
+    let f = choices.family_name(choices.family_of(c.choice))
+    let seed_text = match seed {
+        Some(s) => "\(s)",
+        None => "null",
+    }
+    let mut obs = "{"
+    let mut first = true
+    for (engine, o) in observed {
+        if !first {
+            string.push(mut obs, ",")
+        }
+        first = false
+        string.push(mut obs, "\"\(engine)\":\(o)")
+    }
+    string.push(mut obs, "}")
+    "{\"family\":\"\(f)\",\"params\":\(params(c.choice)),\"inputs\":\(inputs(c)),\"list\":\"\(plan_list(c))\",\"seed\":\(seed_text),\"occurrence\":\(occurrence(c.choice)),\"observations\":\(obs)}"
+}
+
+/// The seeds whose lead shapes are replayed alongside the rows.
+pub const SEEDS: u64 = 64
+
+/// Every staged case as row lines, without observations: the deterministic
+/// rows of each staged family, then each seed below SEEDS whose lead shape
+/// is a staged family.
+pub fn plan() -> String {
+    let fs = choices.families()
+    let mut s = string.new()
+    for f in fs {
+        match choices.rows(f) {
+            Ok(cs) => for c in cs {
+                string.push(mut s, row(c, None, list.new()))
+                string.push(mut s, "\n")
+            },
+            Error(_) => {},
+        }
+    }
+    let mut seed: u64 = 0
+    while seed < SEEDS {
+        match choices.seeded(fs[seed % list.len(fs)], seed) {
+            Ok(cs) => for c in cs {
+                string.push(mut s, row(c, Some(seed), list.new()))
+                string.push(mut s, "\n")
+            },
+            Error(_) => {},
+        }
+        seed += 1
+    }
+    s
+}

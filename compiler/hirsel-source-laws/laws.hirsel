@@ -34,7 +34,7 @@ fn raised(cause: expect.Cause, take site: String) -> expect.Raised {
 }
 
 fn division() -> expect.Raised {
-    raised(Division, "R.drop")
+    raised(Division, "drop")
 }
 
 fn returns(cs: choices.Case, value: choices.Value, take cleaned: List[u64]) -> Result[(), String] {
@@ -145,20 +145,17 @@ fn inventory_has_seventeen_families_and_refuses_pending_ones() -> Result[(), Str
 /// oracle: SEM-1 checked arithmetic, each row worked by hand.
 @test
 fn checked_is_exact_in_range_and_overflow_outside() -> Result[(), String] {
-    let o = fn(n: u64) -> String {
-        "checked\(n)"
-    }
     // u8: 255 + 1 leaves u8; 254 + 1 = 255.
     fails(
         single(CheckedOp(n: 1, t: U8, op: Add, lit: 1), v(255)),
-        [raised(Overflow, o(1))],
+        [raised(Overflow, "op")],
         Exactly(none()),
     )?
     returns(single(CheckedOp(n: 1, t: U8, op: Add, lit: 1), v(254)), v(255), none())?
     // u32: 0 - 1 leaves u32; 3 - 3 = 0.
     fails(
         single(CheckedOp(n: 2, t: U32, op: Sub, lit: 1), v(0)),
-        [raised(Overflow, o(2))],
+        [raised(Overflow, "op")],
         Exactly(none()),
     )?
     returns(single(CheckedOp(n: 2, t: U32, op: Sub, lit: 3), v(3)), v(0), none())?
@@ -170,18 +167,18 @@ fn checked_is_exact_in_range_and_overflow_outside() -> Result[(), String] {
     )?
     fails(
         single(CheckedOp(n: 3, t: U64, op: Mul, lit: 3), v(6148914691236517206)),
-        [raised(Overflow, o(3))],
+        [raised(Overflow, "op")],
         Exactly(none()),
     )?
     fails(
         single(CheckedOp(n: 3, t: U64, op: Mul, lit: 2), v(18446744073709551615)),
-        [raised(Overflow, o(3))],
+        [raised(Overflow, "op")],
         Exactly(none()),
     )?
     // i8: -43 * 3 = -129 leaves i8; -42 * 3 = -126; -128 * 1 = -128.
     fails(
         single(CheckedOp(n: 4, t: I8, op: Mul, lit: 3), neg(43)),
-        [raised(Overflow, o(4))],
+        [raised(Overflow, "op")],
         Exactly(none()),
     )?
     returns(single(CheckedOp(n: 4, t: I8, op: Mul, lit: 3), neg(42)), neg(126), none())?
@@ -190,19 +187,19 @@ fn checked_is_exact_in_range_and_overflow_outside() -> Result[(), String] {
     returns(single(CheckedOp(n: 5, t: I16, op: Sub, lit: 3), v(32767)), v(32764), none())?
     fails(
         single(CheckedOp(n: 5, t: I16, op: Sub, lit: 3), neg(32766)),
-        [raised(Overflow, o(5))],
+        [raised(Overflow, "op")],
         Exactly(none()),
     )?
     returns(single(CheckedOp(n: 5, t: I16, op: Add, lit: 2), neg(1)), v(1), none())?
     // i64: min - 1 leaves i64; max + 1 leaves i64; min + 3 = -(2^63 - 3); -2 + 2 = 0.
     fails(
         single(CheckedOp(n: 6, t: I64, op: Sub, lit: 1), neg(9223372036854775808)),
-        [raised(Overflow, o(6))],
+        [raised(Overflow, "op")],
         Exactly(none()),
     )?
     fails(
         single(CheckedOp(n: 6, t: I64, op: Add, lit: 1), v(9223372036854775807)),
-        [raised(Overflow, o(6))],
+        [raised(Overflow, "op")],
         Exactly(none()),
     )?
     returns(
@@ -214,7 +211,7 @@ fn checked_is_exact_in_range_and_overflow_outside() -> Result[(), String] {
     // i64: -3074457345618258603 * 3 = -(2^63 + 1) leaves i64; one less in magnitude fits.
     fails(
         single(CheckedOp(n: 6, t: I64, op: Mul, lit: 3), neg(3074457345618258603)),
-        [raised(Overflow, o(6))],
+        [raised(Overflow, "op")],
         Exactly(none()),
     )?
     returns(
@@ -342,7 +339,7 @@ fn checked_agrees_with_bound_comparison_on_rows_and_seeds() -> Result[(), String
 @test
 fn both_orders_overflow_then_division_and_drops_once() -> Result[(), String] {
     let c: choices.Choice = BothFail(n: 4, id: 9)
-    fails(single(c, v(0)), [raised(Overflow, "both4"), division()], Exactly([9]))?
+    fails(single(c, v(0)), [raised(Overflow, "body"), division()], Exactly([9]))?
     returns(single(c, v(1)), v(0), [9])?
     returns(single(c, v(7)), v(6), [9])?
     returns(single(c, v(18446744073709551615)), v(18446744073709551614), [9])
@@ -360,7 +357,7 @@ fn drops_clean_inner_to_outer_and_append_division_per_zero() -> Result[(), Strin
     // Inner zero: r2.d - 1 overflows, then 7 and 5 fail their finalizers.
     fails(
         run(sub, words([0, 1, 0]), Ample),
-        [raised(Overflow, "drops2"), division(), division()],
+        [raised(Overflow, "body"), division(), division()],
         Exactly([7, 6, 5]),
     )?
     // No zero: 3 - 1 = 2, all three dropped in order.
@@ -375,7 +372,7 @@ fn drops_clean_inner_to_outer_and_append_division_per_zero() -> Result[(), Strin
     )?
     // One level.
     let one: choices.Choice = Nested(n: 4, depth: 1, ids: [8, 0, 0], tail: SubOne)
-    fails(run(one, words([0]), Ample), [raised(Overflow, "drops4"), division()], Exactly([8]))?
+    fails(run(one, words([0]), Ample), [raised(Overflow, "body"), division()], Exactly([8]))?
     returns(run(one, words([3]), Ample), v(2), [8])
 }
 
@@ -452,7 +449,7 @@ fn historical_seeds_replay_their_lead_shapes() -> Result[(), String] {
     }
     same(
         s17[0],
-        expect.Expectation(want: Causes([raised(Overflow, "checked1")]), cleaned: Exactly(none())),
+        expect.Expectation(want: Causes([raised(Overflow, "op")]), cleaned: Exactly(none())),
     )?
     same(s17[2], expect.Expectation(want: Returns(v(53175)), cleaned: Exactly(none())))?
     // Seed 14: drops1 of depth 2 returning r1.id, runs (3, 0), (1, 3), (3, 3).
@@ -686,18 +683,18 @@ fn a_missing_stack_list_is_refused() -> Result[(), String] {
 @test
 fn a_mutated_overflow_result_fails() -> Result[(), String] {
     let over = expect.of(single(CheckedOp(n: 1, t: U8, op: Add, lit: 1), v(255)))
-    agrees(over, observed(Failed([raised(Overflow, "checked1")]), none()))?
+    agrees(over, observed(Failed([raised(Overflow, "op")]), none()))?
     // The engine wrapped to 0 instead of failing.
     mismatch(over, observed(Returned(v(0)), none()), Kind)?
     // Overflow reported at another operation.
     mismatch(over, observed(Failed([raised(Overflow, "checked2")]), none()), SiteAt(0))?
     // Another primary cause.
-    mismatch(over, observed(Failed([raised(Division, "checked1")]), none()), CauseAt(0))?
+    mismatch(over, observed(Failed([raised(Division, "op")]), none()), CauseAt(0))?
     let fine = expect.of(single(CheckedOp(n: 1, t: U8, op: Add, lit: 1), v(254)))
     agrees(fine, observed(Returned(v(255)), none()))?
     mismatch(fine, observed(Returned(v(254)), none()), Value)?
     mismatch(fine, observed(Returned(v(255)), [1]), CleanupSet)?
-    mismatch(fine, observed(Failed([raised(Overflow, "checked1")]), none()), Kind)
+    mismatch(fine, observed(Failed([raised(Overflow, "op")]), none()), Kind)
 }
 
 /// bug: The comparator checks only the primary cause, so a lost, extra or
@@ -706,22 +703,22 @@ fn a_mutated_overflow_result_fails() -> Result[(), String] {
 @test
 fn a_mutated_secondary_cause_fails() -> Result[(), String] {
     let want = expect.of(single(BothFail(n: 1, id: 2), v(0)))
-    agrees(want, observed(Failed([raised(Overflow, "both1"), division()]), [2]))?
-    mismatch(want, observed(Failed([raised(Overflow, "both1")]), [2]), CauseCount(want: 2, got: 1))?
+    agrees(want, observed(Failed([raised(Overflow, "body"), division()]), [2]))?
+    mismatch(want, observed(Failed([raised(Overflow, "body")]), [2]), CauseCount(want: 2, got: 1))?
     mismatch(
         want,
-        observed(Failed([raised(Overflow, "both1"), division(), division()]), [2]),
+        observed(Failed([raised(Overflow, "body"), division(), division()]), [2]),
         CauseCount(want: 2, got: 3),
     )?
-    mismatch(want, observed(Failed([division(), raised(Overflow, "both1")]), [2]), CauseAt(0))?
+    mismatch(want, observed(Failed([division(), raised(Overflow, "body")]), [2]), CauseAt(0))?
     mismatch(
         want,
-        observed(Failed([raised(Overflow, "both1"), raised(Stack, "R.drop")]), [2]),
+        observed(Failed([raised(Overflow, "body"), raised(Stack, "drop")]), [2]),
         CauseAt(1),
     )?
     mismatch(
         want,
-        observed(Failed([raised(Overflow, "both1"), raised(Division, "both1")]), [2]),
+        observed(Failed([raised(Overflow, "body"), raised(Division, "body")]), [2]),
         SiteAt(1),
     )?
     // An empty chain owes nothing and is refused as an expectation.
@@ -747,4 +744,78 @@ fn a_mutated_cleanup_order_fails() -> Result[(), String] {
     mismatch(deep, observed(Failed([raised(Stack, "held1")]), none()), CleanupBound)?
     mismatch(deep, observed(Failed([raised(Stack, "held1")]), [30, 31]), CleanupSet)?
     mismatch(deep, observed(Failed([raised(OutOfTime, "held1")]), [30]), CauseAt(0))
+}
+
+fn row_is(c: choices.Case, seed: Option[u64], want: String) -> Result[(), String] {
+    let got = source_row.row(c, seed, list.new())
+    if got != want {
+        return Error("row\n\(got)\nwanted\n\(want)")
+    }
+    Ok(())
+}
+
+fn observation_is(route: String, o: judge.Observed, want: String) -> Result[(), String] {
+    let got = source_row.observation(route, "r1", o)
+    if got != want {
+        return Error("observation\n\(got)\nwanted\n\(want)")
+    }
+    Ok(())
+}
+
+/// bug: A row names other parameters or inputs than its choices (ids inner
+/// first, unused ids, a missing root step count), files a run under the wrong
+/// plan list, or an observation gives a site to a cause that has none, so
+/// the independent source oracle judges a different case.
+/// oracle: the source-row schema's field and site rules, each line typed by
+/// hand.
+@test
+fn rows_carry_the_schema_fields_of_their_choices() -> Result[(), String] {
+    row_is(
+        single(CheckedOp(n: 3, t: I64, op: Mul, lit: 2), neg(5)),
+        None,
+        #|{"family":"Checked","params":{"type":"i64","op":"*","lit":2},"inputs":[-5],"list":"plain","seed":null,"occurrence":3,"observations":{}}
+        ,
+    )?
+    row_is(
+        run(Nested(n: 2, depth: 2, ids: [5, 6, 9], tail: SubOne), words([0, 3]), Ample),
+        Some(14),
+        #|{"family":"Drops","params":{"ids":[5,6],"body":"d"},"inputs":[0,3],"list":"plain","seed":14,"occurrence":2,"observations":{}}
+        ,
+    )?
+    row_is(
+        run(Recurse(n: 1, kind: Held, id: 30), words([1000000]), Steps(8)),
+        Some(16),
+        #|{"family":"Recursion","params":{"variant":"held","id":30},"inputs":[1000000,8],"list":"small_root","seed":16,"occurrence":1,"observations":{}}
+        ,
+    )?
+    row_is(
+        run(Recurse(n: 4, kind: Mutual, id: 0), words([7]), Ample),
+        None,
+        #|{"family":"Recursion","params":{"variant":"even"},"inputs":[7],"list":"plain","seed":null,"occurrence":4,"observations":{}}
+        ,
+    )?
+    row_is(
+        run(Recurse(n: 5, kind: Bounded, id: 0), words([1000000]), Ample),
+        None,
+        #|{"family":"Recursion","params":{"variant":"bounded"},"inputs":[1000000],"list":"stack","seed":null,"occurrence":5,"observations":{}}
+        ,
+    )?
+    observation_is(
+        "wasm32",
+        observed(Failed([raised(Overflow, "body"), division()]), [2]),
+        #|{"route":"wasm32","revision":"r1","outcome":"failed","causes":[{"kind":"Overflow","site":"body"},{"kind":"Division","site":"drop"}],"cleanup":[2]}
+        ,
+    )?
+    observation_is(
+        "native-task",
+        observed(Failed([raised(Stack, "held1")]), [30]),
+        #|{"route":"native-task","revision":"r1","outcome":"failed","causes":[{"kind":"Stack"}],"cleanup":[30]}
+        ,
+    )?
+    observation_is(
+        "evaluator",
+        observed(Returned(neg(5)), none()),
+        #|{"route":"evaluator","revision":"r1","outcome":"returned","value":-5,"cleanup":[]}
+        ,
+    )
 }

@@ -8,6 +8,7 @@ pkg_v1.Package(
         ("expect.hirsel", "expect"),
         ("render.hirsel", "render"),
         ("judge.hirsel", "judge"),
+        ("source_row.hirsel", "source_row"),
     ],
     dependencies: [],
     tests: Some(Tests(

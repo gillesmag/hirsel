@@ -34,7 +34,7 @@ pub type Mismatch: key =
 
 /// A cause whose site varies by build: Stack's refusal depth and an
 /// exhausted step's position are not fixed by the source.
-fn site_free(c: expect.Cause) -> bool {
+pub fn site_free(c: expect.Cause) -> bool {
     match c {
         Stack => true,
         OutOfTime => true,

@@ -1,9 +1,10 @@
 // Independent expectations. Every answer here is computed from a case's
 // frozen choices and input values alone: this module never reads rendered
 // source, a lowered body or an evaluator of either. Shared with render.hirsel
-// are only the public conventions both follow: entry names are the family's
-// stem followed by `n`, and the resource finalizer is `R.drop`, whose
-// `100 / d` fails Division when `d` is zero.
+// is only the convention that the resource finalizer's `100 / d` fails
+// Division when `d` is zero. A cause's site is its family's site label in
+// the source-row schema: `op` for the checked operation, `body` for a
+// resource body and `drop` for the finalizer.
 //
 // Integer results are exact. Magnitudes are held as four 32-bit limbs in u64
 // words, and every operation on a limb stays below 2^64, so no step relies on
@@ -31,8 +32,8 @@ pub type Expectation: key {
     cleaned: Cleaned,
 }
 
-/// The finalizer's site.
-pub const FINALIZER: String = "R.drop"
+/// The finalizer's site label.
+pub const FINALIZER: String = "drop"
 
 // Exact integers.
 
@@ -201,32 +202,32 @@ fn word(cs: choices.Case) -> u64 {
 /// The expectation of one case, from its choices, inputs and limit.
 pub fn of(cs: choices.Case) -> Expectation {
     match cs.choice {
-        CheckedOp(n: n, t: t, op: op, lit: lit) => {
+        CheckedOp(t: t, op: op, lit: lit, ..) => {
             let want = match checked(t, op, cs.args[0], lit) {
                 Some(v) => Returns(v),
-                None => Causes([raised(Overflow, "checked\(n)")]),
+                None => Causes([raised(Overflow, "op")]),
             }
             Expectation(want: want, cleaned: Exactly(empty()))
         },
-        BothFail(n: n, id: id) => {
+        BothFail(id: id, ..) => {
             // The body's r.d - 1 fails first; the finalizer then fails on the
             // same zero and appends. Otherwise d - 1 returns and R drops once.
             let d = word(cs)
             let want = if d == 0 {
-                Causes([raised(Overflow, "both\(n)"), raised(Division, FINALIZER)])
+                Causes([raised(Overflow, "body"), raised(Division, FINALIZER)])
             } else {
                 Returns(choices.nat(d - 1))
             }
             Expectation(want: want, cleaned: Exactly(repeat(id, 1)))
         },
-        Nested(n: n, depth: depth, ids: ids, tail: tail) => {
+        Nested(depth: depth, ids: ids, tail: tail, ..) => {
             let inner = cs.args[depth - 1].mag
             let mut causes: List[Raised] = list.new()
             let mut value: u64 = 0
             match tail {
                 SubOne => {
                     if inner == 0 {
-                        list.push(mut causes, raised(Overflow, "drops\(n)"))
+                        list.push(mut causes, raised(Overflow, "body"))
                     } else {
                         value = inner - 1
                     }
