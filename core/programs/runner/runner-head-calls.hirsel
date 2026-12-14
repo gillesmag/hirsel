@@ -479,6 +479,7 @@ fn execute_local[G: send, H: shareable + inert + send](
     let LocalRequest(
         dispatch_ns,
         id: id,
+        request: arrival,
         clock: clock,
         deadline: deadline,
         origin: take origin,
@@ -611,18 +612,10 @@ fn execute_local[G: send, H: shareable + inert + send](
         Ordered(take recipient) => ordered_answer(take recipient, Immediate(take outcome)),
         Wire(
             take credit,
-        ) => CallAnswer(
-            owner,
-            local_request_id(id),
-            LocalDelivery(id, Immediate(take outcome), take credit),
-        ),
+        ) => CallAnswer(owner, arrival, LocalDelivery(id, Immediate(take outcome), take credit)),
         Hooked(take item) => {
             let (take credit, _) = box.unbox(take item)
-            CallAnswer(
-                owner,
-                local_request_id(id),
-                LocalDelivery(id, Immediate(take outcome), take credit),
-            )
+            CallAnswer(owner, arrival, LocalDelivery(id, Immediate(take outcome), take credit))
         },
         Relayed(
             take recipient,

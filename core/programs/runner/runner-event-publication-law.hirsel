@@ -58,6 +58,7 @@ fn board_local(
     let req = LocalRequest(
         dispatch_ns: 0,
         id,
+        request: NO_REQUEST,
         clock,
         deadline: 18446744073709551615u64,
         origin: Wire(None),

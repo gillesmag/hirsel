@@ -87,6 +87,7 @@ type HeadLoop {
     serving: u64,
     upkeep_due: bool,
     project_left: u64,
+    arrived: u64,
 }
 
 pub opaque type ReaderHoldAdmission: send {
@@ -172,6 +173,7 @@ fn serve_generations[G: send, H: shareable + inert + send, A: send](
         },
         upkeep_due: true,
         project_left: 0u64,
+        arrived: 0u64,
     )
     head.r.activation = state.serving
     state.clocked = store.manage_journal_groups(mut head.db) && head.wakes
@@ -539,6 +541,7 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
                     list.swap(mut batch.items, i, count - 1u64 - i)
                 }
                 for i in 0 .. count {
+                    number_arrival(mut batch.items[i], mut state.arrived)
                     let id = request_prof_id(batch.items[i])
                     if id != NO_REQUEST {
                         stamp_request(mut batch.items[i], id)
@@ -1184,16 +1187,21 @@ fn seal_open[G: send, H: shareable + inert + send](
 }
 
 // The profiling Request identity: (stream, p) for a recovered call, the Head
-// arrival id for a send-once call. Join key only; never persisted.
+// arrival number for a send-once call. Join key only; never persisted.
 fn head_in_id(item: HeadIn) -> u64 noalloc {
     match item {
         Requested(q) => (q.stream_id.n << 40) | (q.p & 0xFFFFFFFFFFu64),
-        LocalRequested(q) => local_request_id(q.id),
+        LocalRequested(q) => q.request,
     }
 }
 
-fn local_request_id(id: u64) -> u64 noalloc {
-    id | (1u64 << 63)
+// A send-once call id is unique only within its Wire session, so concurrent
+// sessions reuse it. The Head numbers each send-once arrival instead.
+fn number_arrival(mut item: HeadIn, mut arrived: u64) noalloc {
+    if let LocalRequested(mut q) = item {
+        arrived += 1u64
+        q.request = arrived | (1u64 << 63)
+    }
 }
 
 // A Request interval spans a Wire, Hooked, queue-ordered or claim call from its
@@ -1220,7 +1228,7 @@ fn local_prof_id(q: LocalRequest) -> u64 noalloc {
     if !request_marked(q.origin) {
         return NO_REQUEST
     }
-    local_request_id(q.id)
+    q.request
 }
 
 fn request_marked(origin: Origin) -> bool noalloc {
@@ -1287,9 +1295,7 @@ fn run_requests_turn_item[G: send, H: shareable + inert + send](
         0u64,
         prof.REASON_NONE,
     )
-    if store.turn_batch_active(head.db) {
-        prof.link(prof.ENTITY_REQUEST, id, prof.ENTITY_BATCH, store.turn_batch_serial(head.db))
-    }
+    prof.link(prof.ENTITY_REQUEST, id, prof.ENTITY_BATCH, store.turn_serial(mut head.db))
     let ran = run_request_item(
         mut head,
         mut queued_batch,

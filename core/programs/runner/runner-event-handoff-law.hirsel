@@ -118,6 +118,7 @@ fn event_full_handoff(
         let req = LocalRequest(
             dispatch_ns: 0,
             id: n,
+            request: NO_REQUEST,
             clock: clock,
             deadline: 18446744073709551615u64,
             origin: Wire(None),

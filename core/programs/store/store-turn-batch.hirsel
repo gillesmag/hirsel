@@ -7,7 +7,8 @@ type TurnStreamEdit {
 
 type TurnBatch {
     active: bool,
-    // Counts activated batches: the profiling Batch identity, never persisted.
+    // Counts activated batches and turns run outside one: the profiling Batch
+    // identity, never persisted.
     serial: u64,
     // The last serial a sealed group was linked to.
     linked_serial: u64,
@@ -50,8 +51,13 @@ pub fn turn_batch_active(db: Db) -> bool noalloc {
     db.turn_batch.active
 }
 
-// The identity of the active or the last flushed batch.
-pub fn turn_batch_serial(db: Db) -> u64 noalloc {
+// The profiling Batch a turn stages into: the active batch, or a serial of its
+// own for a turn outside one, which still stages into the open journal group.
+// The next seal links every serial since the last one to its group.
+pub fn turn_serial(mut db: Db) -> u64 noalloc {
+    if !db.turn_batch.active {
+        db.turn_batch.serial += 1u64
+    }
     db.turn_batch.serial
 }
 

@@ -387,6 +387,7 @@ fn build_cross_run_requests(
                     LocalRequested(LocalRequest(
                         dispatch_ns,
                         id,
+                        request: NO_REQUEST,
                         clock,
                         deadline,
                         origin: take origin,

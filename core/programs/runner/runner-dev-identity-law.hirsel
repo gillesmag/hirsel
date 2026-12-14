@@ -340,6 +340,7 @@ fn incident_ordinary_requests(
     let local = LocalRequest(
         dispatch_ns: 0,
         id: 1u64,
+        request: NO_REQUEST,
         clock: clock,
         deadline: 18446744073709551615u64,
         origin: Wire(None),

@@ -1403,6 +1403,7 @@ fn wire_post_local[G: send](
     let req = LocalRequest(
         dispatch_ns,
         id,
+        request: NO_REQUEST,
         clock: s.origin.clock,
         deadline: deadline,
         origin: Wire(take head_credit),

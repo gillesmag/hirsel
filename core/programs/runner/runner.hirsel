@@ -475,6 +475,9 @@ type HeadIn: send = Requested(Request) | LocalRequested(LocalRequest)
 type LocalRequest: send {
     dispatch_ns: u64,
     id: u64,
+    // The Head's arrival number for the profiling join; `id` is unique only
+    // within its Wire session.
+    request: u64,
     clock: Clock,
     deadline: u64,
     origin: Origin,
