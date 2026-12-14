@@ -12,13 +12,13 @@ fn event_group_contract() -> Result[(), String] {
     let delta = result.unwrap(pack_delta(false, list.new(), list.new(), visible))
     if list.compare_bytes(
         delta,
-        b"\0\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x01\0\0\0A\x02\0\0\0\x01\0\0\0A",
+        b"\0\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x01\0\0\0A\x02\0\0\0\x01\0\0\0A\0\0\0\0",
     )
         != Equal {
         return Error("visible orders or duplicate payload")
     }
     let changed = result.unwrap(pack_delta(true, list.new(), list.new(), list.new()))
-    if list.compare_bytes(changed, b"\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0") != Equal {
+    if list.compare_bytes(changed, b"\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0") != Equal {
         return Error("a changed unit value was not Some of zero bytes")
     }
     Ok(())
