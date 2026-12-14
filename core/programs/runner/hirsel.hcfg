@@ -289,6 +289,7 @@ pkg_v1.Package(
             ("runner-http-trigger-law.hirsel", "runner"),
             ("runner-wire-link-law.hirsel", "runner"),
             ("runner-serve-unit-laws.hirsel", "runner_calls"),
+            ("runner-serve-round-law.hirsel", "runner_calls"),
             ("runner-serve-release-law.hirsel", "runner"),
             ("wire-client-link-law.hirsel", "wire_client"),
             ("runner-reader-wire-laws.hirsel", "runner"),
@@ -1185,6 +1186,10 @@ pkg_v1.Package(
             ),
             (
                 "runner@1/runner_calls/w3_1_cross_unit_call_session_and_disconnect",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "runner@1/runner_calls/w3_1_queue_round_attests_own_image",
                 TestRun(root_limit: Some(536870912)),
             ),
         ],

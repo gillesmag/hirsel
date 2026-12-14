@@ -1,0 +1,260 @@
+// What one served session has seen of a queue: its QueueReady, its watched row and the
+// highest terminal a Round named for the queue's handle.
+type W31RoundView {
+    handle: Option[u64],
+    image: Option[Bytes],
+    decided: Option[u64],
+    terminal: Option[u64],
+    rounds: u64,
+}
+
+fn w3_1_round_view() -> W31RoundView {
+    W31RoundView(handle: None, image: None, decided: None, terminal: None, rounds: 0u64)
+}
+
+// RUNNER-SPEC "Queue progress (Round)": 8 B, then 12 B per advance, 8 B per named terminal
+// and 4 B per due subscription.
+fn w3_1_round_width(r: runner.Round) -> u64 {
+    let mut terminals = 0u64
+    for (_, terminal) in r.advances {
+        if option.is_some(terminal) {
+            terminals += 1u64
+        }
+    }
+    8u64 + 12u64 * list.len(r.advances) + 8u64 * terminals + 4u64 * list.len(r.due)
+}
+
+fn w3_1_round_encoded(round: Option[runner.Round]) -> u64 {
+    let codec: std.codec.Codec[Option[runner.Round]] = std.codec.of()
+    let mut out: Bytes = list.new()
+    result.unwrap(std.codec.encode(codec, mut out, round))
+    list.len(out)
+}
+
+// Folds one frame into the seen. A Round may name the handle only after its QueueReady, never
+// goes back, and attests the watched row as the client holds it at that Batch.
+fn w3_1_round_fold(
+    mut seen: W31RoundView,
+    take f: runner.Frame,
+    stream: runner.StreamId,
+    epoch: u64,
+    sub: u32,
+    position: u64,
+    image_at: Option[Bytes],
+) -> Result[(), String] {
+    match take f {
+        QueueReady(got, got_epoch, status) if got == stream && got_epoch == epoch => match status {
+            Owned(handle, _, _) => {
+                seen.handle = Some(handle)
+            },
+            _ => return Error("queue claim refused"),
+        },
+        Batch(_, _, _, take groups, _, _, queued, _, take round) => {
+            for done_sub in runner.complete_subs(groups) {
+                if done_sub == sub {
+                    seen.image = None
+                }
+            }
+            for row in runner.publication_rows(take groups) {
+                if row.sub == sub {
+                    seen.image = clone(row.value)
+                }
+            }
+            for reply in queued {
+                if option.is_some(seen.handle)
+                    && reply.handle == option.unwrap(seen.handle)
+                    && reply.position == position {
+                    if let Decided(take oc) = clone(reply.result) {
+                        seen.decided = Some(w3_1_decode_u64(take oc)?)
+                    }
+                }
+            }
+            if let Some(r) = round {
+                if w3_1_round_encoded(round) - w3_1_round_encoded(None) != w3_1_round_width(r) {
+                    return Error("a Round's width differs from its spec")
+                }
+                for (handle, terminal) in r.advances {
+                    let Some(owned) = seen.handle else {
+                        return Error("a Round named a queue before its QueueReady")
+                    }
+                    if handle != owned {
+                        continue
+                    }
+                    if option.is_some(seen.terminal)
+                        && terminal != seen.terminal
+                        && (
+                            option.is_none(terminal)
+                                || option.unwrap(terminal) < option.unwrap(seen.terminal)
+                        ) {
+                        return Error("a queue's Round terminal went back")
+                    }
+                    seen.terminal = terminal
+                    seen.rounds += 1u64
+                    if terminal == Some(position) && seen.image != image_at {
+                        return Error("a Round attested a terminal the client's image lacks")
+                    }
+                }
+            }
+        },
+        Ended(_, _) => return Error("the watched subscription ended"),
+        Reset(..) => return Error("unexpected Reset"),
+        _ => (),
+    }
+    Ok(())
+}
+
+fn w3_1_round_until(
+    conn: wire_client.Conn,
+    mut seen: W31RoundView,
+    stream: runner.StreamId,
+    epoch: u64,
+    sub: u32,
+    position: u64,
+    image_at: Option[Bytes],
+    want_decided: bool,
+) -> Result[(), String] waits {
+    while seen.terminal != Some(position) || (want_decided && option.is_none(seen.decided)) {
+        let Ok(take f) = wire_client.next(conn) else {
+            return Error("connection closed waiting for a Round")
+        }
+        w3_1_round_fold(mut seen, take f, stream, epoch, sub, position, clone(image_at))?
+    }
+    Ok(())
+}
+
+@test
+fn w3_1_queue_round_attests_own_image(
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    trace_sink: Telemetry,
+) -> Result[(), String] waits {
+    let place = w3_1_start_place(
+        None,
+        false,
+        clock,
+        random,
+        tasks,
+        net,
+        trace_sink,
+        4u64,
+        4194304u64,
+        runner.Stop(lag_ms: 0u64, grace_ms: 60000u64),
+        None,
+        true,
+    )?
+    let put_slot = wire_client.slot(w3_1_keys(), w3_1_put_key())
+    let watch_slot = wire_client.slot(w3_1_keys(), w3_1_watch_key())
+    let sid_pair = latest.read(place.status).store_id
+    let store_id = store.StoreId(hi: sid_pair.0, lo: sid_pair.1)
+    let cred = b"\x09"
+    let stream = wire_client.mint_stream(random, host.wall_ms(clock))
+    let binding = store.queue_binding([61u8; 16], [62u8; 16])
+    let row = Some(w3_1_u64_arg(2000u64))
+
+    let first = w3_1_dial(place, tasks, clock, random, Some(fixture.token(cred)))?
+    let mut seen = w3_1_round_view()
+    wire_client.send_frame(
+        first,
+        QueueResume(runner.ResumeQueue(
+            history: store_id,
+            branch: 0u32,
+            stream,
+            binding,
+            epoch: 1u64,
+            settled: None,
+            allocated: None,
+            genesis: true,
+            pending: list.new(),
+        )),
+    )
+    wire_client.send_frame(
+        first,
+        Subscribe(1u32, watch_slot, w3_1_u64_arg(20u64), None, None, None),
+    )
+    while option.is_none(seen.handle) {
+        let Ok(take f) = wire_client.next(first) else {
+            return Error("connection closed waiting for QueueReady")
+        }
+        w3_1_round_fold(mut seen, take f, stream, 1u64, 1u32, 0u64, clone(row))?
+    }
+    w3_1_send_ordered(
+        first,
+        option.unwrap(seen.handle),
+        1u64,
+        w3_1_put_key(),
+        0u64,
+        put_slot,
+        w3_1_kv_arg(20u64, 2000u64),
+        list.new(),
+    )
+    w3_1_round_until(first, mut seen, stream, 1u64, 1u32, 0u64, clone(row), true)?
+    if seen.decided != Some(2000u64) {
+        return Error("the ordered put decided another value")
+    }
+
+    wire_client.send_call(
+        first,
+        first.stream,
+        0u64,
+        put_slot,
+        60000u32,
+        w3_1_kv_arg(21u64, 2100u64),
+    )
+    loop {
+        let Ok(take f) = wire_client.next(first) else {
+            return Error("connection closed waiting for the reply-only Batch")
+        }
+        let mut replied = false
+        if let Batch(_, _, _, _, done, _, _, _, round) = f {
+            for item in done {
+                if item.p == 0u64 {
+                    if option.is_some(round) {
+                        return Error("a reply-only Batch carried a Round")
+                    }
+                    replied = true
+                }
+            }
+        }
+        w3_1_round_fold(mut seen, take f, stream, 1u64, 1u32, 0u64, clone(row))?
+        if replied {
+            break
+        }
+    }
+    let _ = wire_client.close(take first)
+
+    let second = w3_1_dial(place, tasks, clock, random, Some(fixture.token(cred)))?
+    let mut warm = w3_1_round_view()
+    wire_client.send_frame(
+        second,
+        QueueResume(runner.ResumeQueue(
+            history: store_id,
+            branch: 0u32,
+            stream,
+            binding,
+            epoch: 2u64,
+            settled: Some(0u64),
+            allocated: Some(0u64),
+            genesis: false,
+            pending: list.new(),
+        )),
+    )
+    while option.is_none(warm.handle) {
+        let Ok(take f) = wire_client.next(second) else {
+            return Error("connection closed waiting for the warm QueueReady")
+        }
+        w3_1_round_fold(mut warm, take f, stream, 2u64, 1u32, 0u64, clone(row))?
+    }
+    wire_client.send_frame(
+        second,
+        Subscribe(1u32, watch_slot, w3_1_u64_arg(20u64), None, None, None),
+    )
+    w3_1_round_until(second, mut warm, stream, 2u64, 1u32, 0u64, clone(row), false)?
+    let _ = wire_client.close(take second)
+    let _ = channel.send(place.stop, ())
+    match w3_1_join_place(take place) {
+        Ok(Ok(Stopped(_))) => Ok(()),
+        _ => Error("the Round place did not stop cleanly"),
+    }
+}
