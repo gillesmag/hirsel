@@ -257,7 +257,9 @@ pub type TcpInfo: codec + key {
     bytes_received: Option[u64],
     pacing_rate_bps: Option[u64],
     delivery_rate_bps: Option[u64],
-    delivery_rate_app_limited: Option[bool]
+    delivery_rate_app_limited: Option[bool],
+    unsent_bytes: Option[u32],
+    peer_window_bytes: Option[u32]
 }
 ```
 
@@ -268,8 +270,29 @@ normalizing `tcpi_snd_cwnd` / `tcpi_snd_ssthresh` from segments to bytes) and
 µs and returning `None` for Linux-only fields without fabricating zeroes). `net.info` works on
 both plain TCP sockets and TLS halves (querying the underlying TCP descriptor without touching
 TLS state), refuses Unix stream sockets and Exec pipes with `Other(net.OPTION_UNSUPPORTED)`,
-requires no `Clock` capability (only relative durations and counters), and fails closed under
-`--record` with `Other(net.RECORDING_UNSUPPORTED)` (`G-134`).
+and requires no `Clock` capability (only relative durations and counters).
+
+- **Absence is never zero.** `None` means the host, kernel, or provider gives no verified
+  measurement with the stated unit. `Some(0)` is a measured zero. A reply shorter than the
+  mandatory prefix (104 bytes of `TCP_INFO` on Linux, the full 112-byte
+  `TCP_CONNECTION_INFO` on Darwin) fails with `Other(net.OPTION_UNSUPPORTED)` instead of
+  reporting zero for `rtt_us`, `snd_mss`, `snd_cwnd_bytes`, `snd_ssthresh_bytes`, or
+  `retransmits`.
+- **`unsent_bytes`** counts TCP payload bytes the local stack accepted and has not yet put on
+  the wire. On a TLS stream it counts sealed records at the TCP layer, including framing, and
+  excludes plaintext the TLS session still holds. It is an instantaneous diagnostic sample:
+  `Some(0)` says nothing about whether the peer acknowledged or processed the bytes
+  (`bytes_acked` and the application protocol govern that), and backpressure stays on
+  `shared_send` counts, `notsent_lowat`, and writable wakes. Linux reports
+  `tcpi_notsent_bytes` when `optlen` covers it.
+- **`peer_window_bytes`** is the peer's last advertised receive window in scaled bytes.
+  `Some(0)` is a zero-window advertisement at sample time; a positive value does not rule out
+  window-limited stalls between samples. Linux reports `tcpi_snd_wnd` when `optlen` covers it.
+- **Darwin** reports `None` for both: `tcpi_snd_sbbytes` counts in-flight plus unsent bytes,
+  and the scaling of `tcpi_snd_wnd` is unproved on a Darwin host (`U1`).
+- **Simulated providers.** `WorldSimNet` and `std.sim.net` report `unsent_bytes` under the
+  Linux profile (bytes the peer has not yet read; `Some(0)` for a listener) and `None` under
+  the Darwin profile. Neither models a live peer window, so `peer_window_bytes` is `None`.
 
 **`G-134` tape fail-closed gate.** Plain `host.connect`, `host.listen`, and
 `connect_with`/`listen_with` with `opts == net.tcp_defaults()` continue to record and replay
@@ -277,7 +300,11 @@ identically. Every non-default `TcpOptions` open, `tcp_set_option`, `tcp_quick_a
 `net.tcp_options`, `recv_stamped`, `shared_take_stamped`, `shared_send_stamped`,
 `shared_tx_stamp`, `net.info`, `net.read_info`, `net.write_info`, and `host.shared_info`
 checks active recording before issue and returns `Error(Other(net.RECORDING_UNSUPPORTED))`
-without creating a descriptor, charging an allowance, or mutating the tape.
+without creating a descriptor, charging an allowance, or mutating the tape. This covers
+native OS sockets and `WorldSimNet`. A socket served by a same-Unit `provide.net` server,
+including single-Unit `std.sim.net`, stays reachable under `--record` and `--replay`: the
+server recomputes its replies inside the program, so they need no tape entries. A server
+that forwards to a native socket still meets the native gate.
 
 ### NET-7: Owned connections
 

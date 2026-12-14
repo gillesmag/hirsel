@@ -253,7 +253,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         n: NodeId,
     ) -> Option<ValueId> {
         let handle = self.runtime_key(vals[0]?, n);
-        let (abi_slot, abi_ptr) = self.new_u64_tuple_slot(12, n)?;
+        let (abi_slot, abi_ptr) = self.new_u64_tuple_slot(13, n)?;
         let args = if op == HostOp::SharedInfo {
             vec![
                 Arg::Value(handle),

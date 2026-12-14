@@ -32,7 +32,7 @@ pub(super) unsafe fn recording_active_for(files: *mut host_file::Files, key: Opt
 }
 
 unsafe fn native_tcp_info(files: *mut host_file::Files, key: u64, out: *mut TcpInfoAbi) -> Outcome {
-    // SAFETY: `files` is pinned for this call and `out` is a writable 96-byte `TcpInfoAbi` slot.
+    // SAFETY: `files` is pinned for this call and `out` is a writable 104-byte `TcpInfoAbi` slot.
     unsafe {
         #[cfg(feature = "sim-world")]
         if let Some(&sim_id) = (*files).sim_sockets.get(&(key & !3)) {
@@ -67,7 +67,7 @@ unsafe fn native_tcp_info(files: *mut host_file::Files, key: u64, out: *mut TcpI
 }
 
 /// # Safety
-/// Live run context, socket or directional half key, and writable 96-byte `TcpInfoAbi` out slot.
+/// Live run context, socket or directional half key, and writable 104-byte `TcpInfoAbi` out slot.
 pub(super) unsafe fn query_socket_info(
     context: *mut Context,
     op: u8,
@@ -103,7 +103,7 @@ pub(super) unsafe fn query_socket_info(
 /// `Other(RECORDING_UNSUPPORTED)` under active recording/replay before any `getsockopt`.
 ///
 /// # Safety
-/// Live run context, live `SharedReceive` carrier, and writable 96-byte `TcpInfoAbi` out slot.
+/// Live run context, live `SharedReceive` carrier, and writable 104-byte `TcpInfoAbi` out slot.
 pub(super) unsafe fn query_shared_info(
     context: *mut Context,
     shared: u64,

@@ -299,11 +299,14 @@ fn abi_and_wire_codecs_roundtrip_and_reject_malformed_bytes() {
         pacing_rate_bps: Some(125_000_000),
         delivery_rate_bps: Some(100_000_000),
         delivery_rate_app_limited: Some(true),
+        unsent_bytes: Some(0),
+        peer_window_bytes: Some(0xfedc_ba98),
     };
     let info_wire = encode_tcp_info(&info);
     assert_eq!(info_wire.len(), TCP_INFO_WIRE_BYTES);
     assert_eq!(decode_tcp_info(&info_wire), Some(info));
-    assert_eq!(decode_tcp_info(&info_wire[..95]), None);
+    assert_eq!(decode_tcp_info(&info_wire[..96]), None);
+    assert_eq!(decode_tcp_info(&info_wire[..103]), None);
     let mut bad_info = info_wire;
     bad_info[0] = 99; // invalid TcpState
     assert_eq!(decode_tcp_info(&bad_info), None);
@@ -327,9 +330,17 @@ fn abi_and_wire_codecs_roundtrip_and_reject_malformed_bytes() {
         pacing_rate_bps: None,
         delivery_rate_bps: None,
         delivery_rate_app_limited: None,
+        unsent_bytes: None,
+        peer_window_bytes: None,
     };
     let darwin_wire = encode_tcp_info(&darwin_info);
     assert_eq!(decode_tcp_info(&darwin_wire), Some(darwin_info));
+    let mut stray_unsent = darwin_wire;
+    stray_unsent[96] = 1;
+    assert_eq!(decode_tcp_info(&stray_unsent), None);
+    let mut stray_window = darwin_wire;
+    stray_window[100] = 1;
+    assert_eq!(decode_tcp_info(&stray_window), None);
 
     let rx = RxStamp {
         domain: TimestampDomain::Software,

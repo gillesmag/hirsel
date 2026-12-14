@@ -430,23 +430,19 @@ fn encode_tcp_info(n: Network, state: State, id: u64) -> Option[Bytes] {
         },
     }
     let mut header: u64 = state_tag | 8192u64 | 16384u64
-    let (min_rtt, unacked_pkts, acked_word): (u64, u64, u64) = if is_linux {
-        header |= 256u64 | 512u64 | 1024u64 | 2048u64 | 4096u64 | 131072u64
-        let unacked_bytes = if bytes_sent > bytes_acked {
-            bytes_sent - bytes_acked
-        } else {
-            0u64
+    let (min_rtt, unacked_pkts, acked_word, unsent): (u64, u64, u64, u64) = if is_linux {
+        header |= 256u64 | 512u64 | 1024u64 | 2048u64 | 4096u64 | 131072u64 | 524288u64
+        let unacked_bytes = int.saturating_sub(bytes_sent, bytes_acked)
+        let pkts = clamp_u32((unacked_bytes + snd_mss - 1u64) / snd_mss)
+        let unsent = match map.get(state.pipes, id) {
+            Some(p) => clamp_u32(list.len(p.outgoing)),
+            None => 0u64,
         }
-        let pkts = if unacked_bytes == 0u64 {
-            0u64
-        } else {
-            clamp_u32((unacked_bytes + snd_mss - 1u64) / snd_mss)
-        }
-        (rtt_us, pkts, bytes_acked)
+        (rtt_us, pkts, bytes_acked, unsent)
     } else {
-        (0u64, 0u64, 0u64)
+        (0u64, 0u64, 0u64, 0u64)
     }
-    let mut out: Bytes = list.with_capacity(96)
+    let mut out: Bytes = list.with_capacity(104)
     push_u64_le(mut out, header)
     push_u64_le(mut out, rtt_us)
     push_u64_le(mut out, min_rtt | (snd_mss << 32))
@@ -459,6 +455,7 @@ fn encode_tcp_info(n: Network, state: State, id: u64) -> Option[Bytes] {
     push_u64_le(mut out, bytes_received)
     push_u64_le(mut out, 0u64)
     push_u64_le(mut out, 0u64)
+    push_u64_le(mut out, unsent)
     Some(take out)
 }
 

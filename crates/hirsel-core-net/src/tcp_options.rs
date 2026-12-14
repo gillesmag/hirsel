@@ -21,8 +21,8 @@ pub const TCP_EFFECTIVE_OPTIONS_ABI_WORDS: usize = 6;
 /// Fixed wire size (in bytes) of a staged `TcpEffectiveOptions` payload for `provide.fill`.
 pub const TCP_EFFECTIVE_OPTIONS_WIRE_BYTES: usize = TCP_EFFECTIVE_OPTIONS_ABI_WORDS * 8;
 
-/// Number of `u64` words in `TcpInfoAbi` (`[u64; 12]`, 96 bytes).
-pub const TCP_INFO_ABI_WORDS: usize = 12;
+/// Number of `u64` words in `TcpInfoAbi` (`[u64; 13]`, 104 bytes).
+pub const TCP_INFO_ABI_WORDS: usize = 13;
 /// Fixed wire size (in bytes) of a staged `TcpInfo` payload for `provide.fill`.
 pub const TCP_INFO_WIRE_BYTES: usize = TCP_INFO_ABI_WORDS * 8;
 
@@ -57,6 +57,8 @@ const INFO_HAS_PACING_RATE: u64 = 1 << 15;
 const INFO_HAS_DELIVERY_RATE: u64 = 1 << 16;
 const INFO_HAS_APP_LIMITED: u64 = 1 << 17;
 const INFO_APP_LIMITED_VAL: u64 = 1 << 18;
+const INFO_HAS_UNSENT_BYTES: u64 = 1 << 19;
+const INFO_HAS_PEER_WINDOW_BYTES: u64 = 1 << 20;
 const INFO_HEADER_KNOWN: u64 = 0xff
     | INFO_HAS_MIN_RTT
     | INFO_HAS_REORDERING
@@ -68,7 +70,9 @@ const INFO_HEADER_KNOWN: u64 = 0xff
     | INFO_HAS_PACING_RATE
     | INFO_HAS_DELIVERY_RATE
     | INFO_HAS_APP_LIMITED
-    | INFO_APP_LIMITED_VAL;
+    | INFO_APP_LIMITED_VAL
+    | INFO_HAS_UNSENT_BYTES
+    | INFO_HAS_PEER_WINDOW_BYTES;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub struct TcpKeepalive {
@@ -342,6 +346,8 @@ pub struct TcpInfo {
     pub pacing_rate_bps: Option<u64>,
     pub delivery_rate_bps: Option<u64>,
     pub delivery_rate_app_limited: Option<bool>,
+    pub unsent_bytes: Option<u32>,
+    pub peer_window_bytes: Option<u32>,
 }
 
 /// CAP-7 monotone socket option attenuation ceiling attached to a `Net` grant.

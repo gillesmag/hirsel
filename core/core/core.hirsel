@@ -401,7 +401,9 @@ pub type TcpInfo: codec + key {
     bytes_received: Option[u64],
     pacing_rate_bps: Option[u64],
     delivery_rate_bps: Option[u64],
-    delivery_rate_app_limited: Option[bool]
+    delivery_rate_app_limited: Option[bool],
+    unsent_bytes: Option[u32],
+    peer_window_bytes: Option[u32]
 }
 
 pub type Received = Received(len: u64, truncated: bool)

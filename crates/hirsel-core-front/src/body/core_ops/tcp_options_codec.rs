@@ -227,6 +227,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let bytes_received = self.read_u64_slot(abi_slot, 9, n);
         let pacing_rate = self.read_u64_slot(abi_slot, 10, n);
         let delivery_rate = self.read_u64_slot(abi_slot, 11, n);
+        let w12 = self.read_u64_slot(abi_slot, 12, n);
 
         let (_, state_at) = self.net_field(info_ty, info_at, 0, n)?;
         let state_code = self.tcp_bit_and(header, 0xff, n)?;
@@ -288,6 +289,20 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             1 << 17,
             bool_ty,
             app_limited,
+            n,
+        )?;
+
+        let unsent = self.tcp_lo_u32(w12, n);
+        let peer_window = self.tcp_hi_u32(w12, n)?;
+        self.store_option_scalar(info_ty, info_at, 17, header, 1 << 19, u32_ty, unsent, n)?;
+        self.store_option_scalar(
+            info_ty,
+            info_at,
+            18,
+            header,
+            1 << 20,
+            u32_ty,
+            peer_window,
             n,
         )?;
         Some(())

@@ -738,7 +738,7 @@ unsafe fn query_info(
 }
 
 /// # Safety
-/// Live socket key and writable 96-byte `TcpInfoAbi` out slot.
+/// Live socket key and writable 104-byte `TcpInfoAbi` out slot.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hirsel_core_net_info(
     context: *mut Context,
@@ -750,7 +750,7 @@ pub unsafe extern "C" fn hirsel_core_net_info(
 }
 
 /// # Safety
-/// Live read half key and writable 96-byte `TcpInfoAbi` out slot.
+/// Live read half key and writable 104-byte `TcpInfoAbi` out slot.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hirsel_core_net_read_info(
     context: *mut Context,
@@ -762,7 +762,7 @@ pub unsafe extern "C" fn hirsel_core_net_read_info(
 }
 
 /// # Safety
-/// Live write half key and writable 96-byte `TcpInfoAbi` out slot.
+/// Live write half key and writable 104-byte `TcpInfoAbi` out slot.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hirsel_core_net_write_info(
     context: *mut Context,
@@ -891,7 +891,7 @@ pub unsafe extern "C" fn hirsel_core_host_recv_stamped(
 }
 
 /// # Safety
-/// Live shared receive, member name, and writable 96-byte `TcpInfoAbi` out slot.
+/// Live shared receive, member name, and writable 104-byte `TcpInfoAbi` out slot.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hirsel_core_host_shared_info(
     context: *mut Context,

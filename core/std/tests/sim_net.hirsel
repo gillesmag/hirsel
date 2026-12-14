@@ -338,6 +338,9 @@ fn sim_net_p3_options_info_and_stamps(tasks: Tasks) -> bool waits {
         rinfo.state == Established && rinfo.rtt_us == 4000u32 && rinfo.bytes_received == Some(got),
     )
     assert(winfo.state == Established && winfo.bytes_sent == Some(sent) && winfo.min_rtt_us != None)
+    let unread: u32 = int.truncate(sent - got)
+    assert(winfo.unsent_bytes == Some(unread) && winfo.peer_window_bytes == None)
+    assert(rinfo.unsent_bytes == Some(0u32) && rinfo.peer_window_bytes == None)
 
     // SharedReceive stamped send/take/info on served std.sim.net.
     let (note_tx, note_rx): (Sender[u64], Receiver[u64]) = channel.new(16)
@@ -438,10 +441,54 @@ fn sim_net_p3_options_info_and_stamps(tasks: Tasks) -> bool waits {
     assert(
         d_info.rtt_us == 4000u32 && d_info.min_rtt_us == None && d_info.delivery_rate_bps == None,
     )
+    assert(d_info.unsent_bytes == None && d_info.peer_window_bytes == None)
     let _ = take ds
     let _ = take dc
     let _ = take dl
     result.unwrap(task.join(take server_d))
     result.unwrap(task.join(take driver_d))
     true
+}
+
+// A same-Unit std.sim.net server answers info under --record and --replay.
+// expect: run sim_net_info_unsent_bytes_follow_peer_reads(tasks) = true
+fn sim_net_info_unsent_bytes_follow_peer_reads(tasks: Tasks) -> bool waits {
+    let (world, c) = sim.world.new(1, 0, 0)
+    let (n, port) = provide.net(bytes 16384)
+    let driver = task.spawn(tasks, bytes 65536, take world, drive_clock)
+    let server = task.spawn(tasks, bytes 524288, (tasks, n, c, take port), serve_p3_linux)
+    let mut opts = net.tcp_defaults()
+    opts.recv_bytes = 2048u32
+    opts.send_bytes = 2048u32
+    let (take listener, addr) = result.unwrap(host.listen_with(n, net.localhost(0), 4, opts))
+    let mut l = take listener
+    let (unused_read, writer) = net.split(result.unwrap(host.connect_with(n, addr, opts, Never)))
+    let (accepted, _) = result.unwrap(host.accept(mut l, Never))
+    let (reader, unused_write) = net.split(take accepted)
+    let _ = take unused_read
+    let _ = take unused_write
+    let mut w = take writer
+    let mut r = take reader
+    let idle = result.unwrap(net.write_info(w))
+    let sent = result.unwrap(host.send_pair(mut w, b"hello", b"", At(c, 5_000_000)))
+    let queued = result.unwrap(net.write_info(w))
+    let mut data: Bytes = list.with_capacity(8)
+    let mut got = 0u64
+    while got < sent {
+        got += result.unwrap(host.recv_bounded(mut r, mut data, 8, At(c, 50_000_000)))
+    }
+    let drained = result.unwrap(net.write_info(w))
+    let _ = take r
+    let _ = take w
+    let _ = take l
+    let server_ok = result.is_ok(task.join(take server))
+    let driver_ok = result.is_ok(task.join(take driver))
+    assert(server_ok)
+    assert(driver_ok)
+    let queued_bytes: u32 = int.truncate(sent)
+    sent >= 1u64
+        && idle.unsent_bytes == Some(0u32)
+        && queued.unsent_bytes == Some(queued_bytes)
+        && drained.unsent_bytes == Some(0u32)
+        && drained.peer_window_bytes == None
 }

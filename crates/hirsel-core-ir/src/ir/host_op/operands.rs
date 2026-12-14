@@ -88,7 +88,7 @@ impl HostOp {
             HostOp::TcpQuickAck | HostOp::SharedTxStampsDropped => (vec![v(u64_)], outcome),
             HostOp::TcpOptions => (vec![v(u64_), v(RtTy::Ptr(RtPtr::PlainMut(48)))], outcome),
             HostOp::TcpInfo | HostOp::ReadInfo | HostOp::WriteInfo => {
-                (vec![v(u64_), v(RtTy::Ptr(RtPtr::PlainMut(96)))], outcome)
+                (vec![v(u64_), v(RtTy::Ptr(RtPtr::PlainMut(104)))], outcome)
             }
             HostOp::RecvStamped => (
                 vec![
@@ -109,7 +109,7 @@ impl HostOp {
             HostOp::SharedSendStamped => (vec![v(u64_), v(u64_), v(bytes), v(bytes)], outcome),
             HostOp::SharedTxStamp => (vec![v(u64_), v(RtTy::Ptr(RtPtr::PlainMut(24)))], outcome),
             HostOp::SharedInfo => (
-                vec![v(u64_), v(u64_), v(RtTy::Ptr(RtPtr::PlainMut(96)))],
+                vec![v(u64_), v(u64_), v(RtTy::Ptr(RtPtr::PlainMut(104)))],
                 outcome,
             ),
             HostOp::NetNarrowCeiling => (

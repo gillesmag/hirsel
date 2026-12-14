@@ -146,7 +146,7 @@ pub fn decode_tcp_effective_options(bytes: &[u8]) -> Option<TcpEffectiveOptions>
     TcpEffectiveOptionsAbi::from_wire(bytes)?.decode()
 }
 
-/// Flat 12-word (`96`-byte) `#[repr(C)]` ABI block and fixed-size wire codec for `TcpInfo`.
+/// Flat 13-word (`104`-byte) `#[repr(C)]` ABI block and fixed-size wire codec for `TcpInfo`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct TcpInfoAbi {
@@ -219,6 +219,20 @@ impl TcpInfoAbi {
             }
             None => 0,
         };
+        let unsent = match info.unsent_bytes {
+            Some(v) => {
+                header |= INFO_HAS_UNSENT_BYTES;
+                v
+            }
+            None => 0,
+        };
+        let peer_window = match info.peer_window_bytes {
+            Some(v) => {
+                header |= INFO_HAS_PEER_WINDOW_BYTES;
+                v
+            }
+            None => 0,
+        };
         if let Some(app_limited) = info.delivery_rate_app_limited {
             header |= INFO_HAS_APP_LIMITED;
             if app_limited {
@@ -239,6 +253,7 @@ impl TcpInfoAbi {
                 bytes_received,
                 pacing_rate,
                 delivery_rate,
+                (unsent as u64) | ((peer_window as u64) << 32),
             ],
         }
     }
@@ -344,6 +359,24 @@ impl TcpInfoAbi {
             }
             None
         };
+        let unsent_raw = self.words[12] as u32;
+        let peer_window_raw = (self.words[12] >> 32) as u32;
+        let unsent_bytes = if header & INFO_HAS_UNSENT_BYTES != 0 {
+            Some(unsent_raw)
+        } else {
+            if unsent_raw != 0 {
+                return None;
+            }
+            None
+        };
+        let peer_window_bytes = if header & INFO_HAS_PEER_WINDOW_BYTES != 0 {
+            Some(peer_window_raw)
+        } else {
+            if peer_window_raw != 0 {
+                return None;
+            }
+            None
+        };
         Some(TcpInfo {
             state,
             rtt_us,
@@ -362,6 +395,8 @@ impl TcpInfoAbi {
             pacing_rate_bps,
             delivery_rate_bps,
             delivery_rate_app_limited,
+            unsent_bytes,
+            peer_window_bytes,
         })
     }
 
@@ -388,12 +423,12 @@ impl TcpInfoAbi {
     }
 }
 
-/// Encodes `TcpInfo` into its fixed 96-byte little-endian wire form for `provide.fill`.
+/// Encodes `TcpInfo` into its fixed 104-byte little-endian wire form for `provide.fill`.
 pub fn encode_tcp_info(info: &TcpInfo) -> [u8; TCP_INFO_WIRE_BYTES] {
     TcpInfoAbi::encode(info).to_wire()
 }
 
-/// Decodes and validates a 96-byte `TcpInfo` wire payload.
+/// Decodes and validates a 104-byte `TcpInfo` wire payload.
 pub fn decode_tcp_info(bytes: &[u8]) -> Option<TcpInfo> {
     TcpInfoAbi::from_wire(bytes)?.decode()
 }

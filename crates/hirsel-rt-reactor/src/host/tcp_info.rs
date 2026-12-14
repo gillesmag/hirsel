@@ -1,12 +1,12 @@
 //! Portable TCP transport metrics extraction (`net.info` / `read_info` / `write_info` / `shared_info`).
 //!
 //! - Linux: `getsockopt(fd, IPPROTO_TCP, TCP_INFO)` against `<linux/tcp.h>` uapi layout,
-//!   with explicit `optlen` end-offset guards on every field and segment-to-byte normalization
-//!   for `snd_cwnd` and `snd_ssthresh`.
+//!   refusing replies shorter than the 104-byte mandatory prefix, guarding every later field
+//!   on `optlen`, and normalizing `snd_cwnd` and `snd_ssthresh` from segments to bytes.
 //! - Darwin: `getsockopt(fd, IPPROTO_TCP, 0x106)` (`TCP_CONNECTION_INFO`) against XNU
 //!   `bsd/netinet/tcp.h` 112-byte layout (`SizeofTCPConnectionInfo = 0x70`), with ms-to-us
 //!   normalization for `rtt_us` and `rttvar_us`, preserving byte-native congestion window
-//!   fields and leaving Linux-only `Option` fields strictly `None`.
+//!   fields, refusing short replies, and leaving Linux-only and unproved `Option` fields `None`.
 use hirsel_core_net::tcp_options::{TcpInfo, TcpState};
 use std::{
     mem::{offset_of, size_of},
@@ -20,7 +20,7 @@ pub enum TcpInfoError {
     Os(i32),
 }
 
-/// Prefix of Linux `<linux/tcp.h>` `struct tcp_info` through `tcpi_bytes_sent` (208 bytes).
+/// Prefix of Linux `<linux/tcp.h>` `struct tcp_info` through `tcpi_snd_wnd` (232 bytes).
 ///
 /// Defined explicitly instead of using `libc::tcp_info`, because glibc's `<netinet/tcp.h>`
 /// stops at `tcpi_total_retrans` (104 bytes) and omits byte counters, `tcpi_min_rtt`,
@@ -90,6 +90,11 @@ pub(crate) struct LinuxTcpInfo {
     pub tcpi_delivered_ce: u32,
 
     pub tcpi_bytes_sent: u64,
+    pub tcpi_bytes_retrans: u64,
+    pub tcpi_dsack_dups: u32,
+    pub tcpi_reord_seen: u32,
+    pub tcpi_rcv_ooopack: u32,
+    pub tcpi_snd_wnd: u32,
 }
 
 const _: () = {
@@ -108,10 +113,12 @@ const _: () = {
     assert!(offset_of!(LinuxTcpInfo, tcpi_pacing_rate) == 104);
     assert!(offset_of!(LinuxTcpInfo, tcpi_bytes_acked) == 120);
     assert!(offset_of!(LinuxTcpInfo, tcpi_bytes_received) == 128);
+    assert!(offset_of!(LinuxTcpInfo, tcpi_notsent_bytes) == 144);
     assert!(offset_of!(LinuxTcpInfo, tcpi_min_rtt) == 148);
     assert!(offset_of!(LinuxTcpInfo, tcpi_delivery_rate) == 160);
     assert!(offset_of!(LinuxTcpInfo, tcpi_bytes_sent) == 200);
-    assert!(size_of::<LinuxTcpInfo>() == 208);
+    assert!(offset_of!(LinuxTcpInfo, tcpi_snd_wnd) == 228);
+    assert!(size_of::<LinuxTcpInfo>() == 232);
 };
 
 /// Portable XNU `struct tcp_connection_info` (`TCP_CONNECTION_INFO = 0x106`, 112 bytes).
@@ -154,6 +161,8 @@ const _: () = {
     assert!(offset_of!(DarwinTcpConnectionInfo, tcpi_maxseg) == 16);
     assert!(offset_of!(DarwinTcpConnectionInfo, tcpi_snd_ssthresh) == 20);
     assert!(offset_of!(DarwinTcpConnectionInfo, tcpi_snd_cwnd) == 24);
+    assert!(offset_of!(DarwinTcpConnectionInfo, tcpi_snd_wnd) == 28);
+    assert!(offset_of!(DarwinTcpConnectionInfo, tcpi_snd_sbbytes) == 32);
     assert!(offset_of!(DarwinTcpConnectionInfo, tcpi_srtt) == 44);
     assert!(offset_of!(DarwinTcpConnectionInfo, tcpi_rttvar) == 48);
     assert!(offset_of!(DarwinTcpConnectionInfo, tcpi_tfo_bits) == 52);
@@ -166,6 +175,11 @@ const _: () = {
 
 #[cfg(target_vendor = "apple")]
 const DARWIN_TCP_CONNECTION_INFO: libc::c_int = 0x106;
+
+/// Linux `struct tcp_info` through `tcpi_total_retrans`; every mandatory field lives here.
+const LINUX_MANDATORY_PREFIX: usize = offset_of!(LinuxTcpInfo, tcpi_pacing_rate);
+/// XNU `TCP_CONNECTION_INFO` is only accepted whole.
+const DARWIN_MANDATORY_PREFIX: usize = size_of::<DarwinTcpConnectionInfo>();
 
 #[inline]
 const fn covers(optlen: usize, offset: usize, field_size: usize) -> bool {
@@ -220,63 +234,16 @@ const fn app_limited_bit(bitfield: u8) -> bool {
 
 /// Normalize a raw Linux `tcp_info` buffer of `optlen` kernel-written bytes into `TcpInfo`.
 ///
-/// Every field is guarded against `optlen` before reading so truncated older-kernel payloads
-/// never observe uninitialized bytes and cleanly yield `None` for extended `Option` fields.
-pub(crate) fn normalize_linux(raw: &LinuxTcpInfo, optlen: usize) -> TcpInfo {
+/// A reply shorter than the mandatory prefix is refused rather than read as zeros; fields past
+/// the prefix are guarded on `optlen` and yield `None` when the kernel did not write them.
+pub(crate) fn normalize_linux(raw: &LinuxTcpInfo, optlen: usize) -> Result<TcpInfo, TcpInfoError> {
+    if optlen < LINUX_MANDATORY_PREFIX {
+        return Err(TcpInfoError::Unsupported);
+    }
     let has = |offset, size| covers(optlen, offset, size);
-    let state = if has(offset_of!(LinuxTcpInfo, tcpi_state), size_of::<u8>()) {
-        linux_state(raw.tcpi_state)
-    } else {
-        TcpState::Unknown
-    };
-    let snd_mss = if has(offset_of!(LinuxTcpInfo, tcpi_snd_mss), size_of::<u32>()) {
-        raw.tcpi_snd_mss
-    } else {
-        0
-    };
-    let rtt_us = if has(offset_of!(LinuxTcpInfo, tcpi_rtt), size_of::<u32>()) {
-        raw.tcpi_rtt
-    } else {
-        0
-    };
-    let rttvar_us = if has(offset_of!(LinuxTcpInfo, tcpi_rttvar), size_of::<u32>()) {
-        raw.tcpi_rttvar
-    } else {
-        0
-    };
-    let snd_cwnd_bytes = if has(offset_of!(LinuxTcpInfo, tcpi_snd_cwnd), size_of::<u32>())
-        && has(offset_of!(LinuxTcpInfo, tcpi_snd_mss), size_of::<u32>())
-    {
-        raw.tcpi_snd_cwnd.saturating_mul(raw.tcpi_snd_mss)
-    } else {
-        0
-    };
-    let snd_ssthresh_bytes = if has(
-        offset_of!(LinuxTcpInfo, tcpi_snd_ssthresh),
-        size_of::<u32>(),
-    ) && has(offset_of!(LinuxTcpInfo, tcpi_snd_mss), size_of::<u32>())
-    {
-        raw.tcpi_snd_ssthresh.saturating_mul(raw.tcpi_snd_mss)
-    } else {
-        0
-    };
-    let retransmits = if has(
-        offset_of!(LinuxTcpInfo, tcpi_total_retrans),
-        size_of::<u32>(),
-    ) {
-        u64::from(raw.tcpi_total_retrans)
-    } else {
-        0
-    };
     let min_rtt_us = has(offset_of!(LinuxTcpInfo, tcpi_min_rtt), size_of::<u32>())
         .then_some(raw.tcpi_min_rtt)
         .filter(|&v| v != u32::MAX);
-    let reordering = has(offset_of!(LinuxTcpInfo, tcpi_reordering), size_of::<u32>())
-        .then_some(raw.tcpi_reordering);
-    let lost_packets =
-        has(offset_of!(LinuxTcpInfo, tcpi_lost), size_of::<u32>()).then_some(raw.tcpi_lost);
-    let unacked_packets =
-        has(offset_of!(LinuxTcpInfo, tcpi_unacked), size_of::<u32>()).then_some(raw.tcpi_unacked);
     let bytes_acked = has(offset_of!(LinuxTcpInfo, tcpi_bytes_acked), size_of::<u64>())
         .then_some(raw.tcpi_bytes_acked);
     let bytes_sent = has(offset_of!(LinuxTcpInfo, tcpi_bytes_sent), size_of::<u64>())
@@ -297,125 +264,76 @@ pub(crate) fn normalize_linux(raw: &LinuxTcpInfo, optlen: usize) -> TcpInfo {
     // Linux 4.9 introduced `tcpi_delivery_rate_app_limited` in byte 7 alongside `tcpi_delivery_rate`.
     let delivery_rate_app_limited =
         has_delivery_rate.then_some(app_limited_bit(raw.tcpi_flags_bitfield));
+    let unsent_bytes = has(
+        offset_of!(LinuxTcpInfo, tcpi_notsent_bytes),
+        size_of::<u32>(),
+    )
+    .then_some(raw.tcpi_notsent_bytes);
+    let peer_window_bytes =
+        has(offset_of!(LinuxTcpInfo, tcpi_snd_wnd), size_of::<u32>()).then_some(raw.tcpi_snd_wnd);
 
-    TcpInfo {
-        state,
-        rtt_us,
-        rttvar_us,
+    Ok(TcpInfo {
+        state: linux_state(raw.tcpi_state),
+        rtt_us: raw.tcpi_rtt,
+        rttvar_us: raw.tcpi_rttvar,
         min_rtt_us,
-        snd_mss,
-        snd_cwnd_bytes,
-        snd_ssthresh_bytes,
-        retransmits,
-        reordering,
-        lost_packets,
-        unacked_packets,
+        snd_mss: raw.tcpi_snd_mss,
+        snd_cwnd_bytes: raw.tcpi_snd_cwnd.saturating_mul(raw.tcpi_snd_mss),
+        snd_ssthresh_bytes: raw.tcpi_snd_ssthresh.saturating_mul(raw.tcpi_snd_mss),
+        retransmits: u64::from(raw.tcpi_total_retrans),
+        reordering: Some(raw.tcpi_reordering),
+        lost_packets: Some(raw.tcpi_lost),
+        unacked_packets: Some(raw.tcpi_unacked),
         bytes_acked,
         bytes_sent,
         bytes_received,
         pacing_rate_bps,
         delivery_rate_bps,
         delivery_rate_app_limited,
-    }
+        unsent_bytes,
+        peer_window_bytes,
+    })
 }
 
 /// Normalize a raw Darwin `tcp_connection_info` buffer of `optlen` bytes into `TcpInfo`.
 ///
-/// Millisecond RTT fields are scaled to microseconds (`saturating_mul(1000)`), byte-native
-/// congestion window fields are preserved verbatim, and Linux-only `Option` fields are `None`.
-pub(crate) fn normalize_darwin(raw: &DarwinTcpConnectionInfo, optlen: usize) -> TcpInfo {
-    let has = |offset, size| covers(optlen, offset, size);
-    let state = if has(
-        offset_of!(DarwinTcpConnectionInfo, tcpi_state),
-        size_of::<u8>(),
-    ) {
-        darwin_state(raw.tcpi_state)
-    } else {
-        TcpState::Unknown
-    };
-    let rtt_us = if has(
-        offset_of!(DarwinTcpConnectionInfo, tcpi_srtt),
-        size_of::<u32>(),
-    ) {
-        raw.tcpi_srtt.saturating_mul(1000)
-    } else {
-        0
-    };
-    let rttvar_us = if has(
-        offset_of!(DarwinTcpConnectionInfo, tcpi_rttvar),
-        size_of::<u32>(),
-    ) {
-        raw.tcpi_rttvar.saturating_mul(1000)
-    } else {
-        0
-    };
-    let snd_mss = if has(
-        offset_of!(DarwinTcpConnectionInfo, tcpi_maxseg),
-        size_of::<u32>(),
-    ) {
-        raw.tcpi_maxseg
-    } else {
-        0
-    };
-    let snd_cwnd_bytes = if has(
-        offset_of!(DarwinTcpConnectionInfo, tcpi_snd_cwnd),
-        size_of::<u32>(),
-    ) {
-        raw.tcpi_snd_cwnd
-    } else {
-        0
-    };
-    let snd_ssthresh_bytes = if has(
-        offset_of!(DarwinTcpConnectionInfo, tcpi_snd_ssthresh),
-        size_of::<u32>(),
-    ) {
-        raw.tcpi_snd_ssthresh
-    } else {
-        0
-    };
-    let retransmits = if has(
-        offset_of!(DarwinTcpConnectionInfo, tcpi_txretransmitpackets),
-        size_of::<u64>(),
-    ) {
-        raw.tcpi_txretransmitpackets
-    } else {
-        0
-    };
-    let bytes_sent = has(
-        offset_of!(DarwinTcpConnectionInfo, tcpi_txbytes),
-        size_of::<u64>(),
-    )
-    .then_some(raw.tcpi_txbytes);
-    let bytes_received = has(
-        offset_of!(DarwinTcpConnectionInfo, tcpi_rxbytes),
-        size_of::<u64>(),
-    )
-    .then_some(raw.tcpi_rxbytes);
-
-    TcpInfo {
-        state,
-        rtt_us,
-        rttvar_us,
+/// Millisecond RTT fields are scaled to microseconds (`saturating_mul(1000)`) and byte-native
+/// congestion window fields are preserved. `tcpi_snd_sbbytes` counts in-flight plus unsent bytes
+/// and `tcpi_snd_wnd` scaling is unproved, so `unsent_bytes` and `peer_window_bytes` stay `None`.
+pub(crate) fn normalize_darwin(
+    raw: &DarwinTcpConnectionInfo,
+    optlen: usize,
+) -> Result<TcpInfo, TcpInfoError> {
+    if optlen < DARWIN_MANDATORY_PREFIX {
+        return Err(TcpInfoError::Unsupported);
+    }
+    Ok(TcpInfo {
+        state: darwin_state(raw.tcpi_state),
+        rtt_us: raw.tcpi_srtt.saturating_mul(1000),
+        rttvar_us: raw.tcpi_rttvar.saturating_mul(1000),
         min_rtt_us: None,
-        snd_mss,
-        snd_cwnd_bytes,
-        snd_ssthresh_bytes,
-        retransmits,
+        snd_mss: raw.tcpi_maxseg,
+        snd_cwnd_bytes: raw.tcpi_snd_cwnd,
+        snd_ssthresh_bytes: raw.tcpi_snd_ssthresh,
+        retransmits: raw.tcpi_txretransmitpackets,
         reordering: None,
         lost_packets: None,
         unacked_packets: None,
         bytes_acked: None,
-        bytes_sent,
-        bytes_received,
+        bytes_sent: Some(raw.tcpi_txbytes),
+        bytes_received: Some(raw.tcpi_rxbytes),
         pacing_rate_bps: None,
         delivery_rate_bps: None,
         delivery_rate_app_limited: None,
-    }
+        unsent_bytes: None,
+        peer_window_bytes: None,
+    })
 }
 
 /// Query normalized `TcpInfo` from a live OS file descriptor.
 ///
-/// Returns `Err(TcpInfoError::Unsupported)` for non-TCP sockets (Unix stream, UDP, pipes).
+/// Returns `Err(TcpInfoError::Unsupported)` for non-TCP sockets (Unix stream, UDP, pipes) and
+/// for replies shorter than the host's mandatory prefix.
 pub fn tcp_info_fd(fd: RawFd) -> Result<TcpInfo, TcpInfoError> {
     #[cfg(target_os = "linux")]
     {
@@ -434,7 +352,7 @@ pub fn tcp_info_fd(fd: RawFd) -> Result<TcpInfo, TcpInfoError> {
             };
             if rc == 0 {
                 let len = (optlen as usize).min(size_of::<LinuxTcpInfo>());
-                return Ok(normalize_linux(&raw, len));
+                return normalize_linux(&raw, len);
             }
             let errno = std::io::Error::last_os_error()
                 .raw_os_error()
@@ -467,7 +385,7 @@ pub fn tcp_info_fd(fd: RawFd) -> Result<TcpInfo, TcpInfoError> {
             };
             if rc == 0 {
                 let len = (optlen as usize).min(size_of::<DarwinTcpConnectionInfo>());
-                return Ok(normalize_darwin(&raw, len));
+                return normalize_darwin(&raw, len);
             }
             let errno = std::io::Error::last_os_error()
                 .raw_os_error()
@@ -537,6 +455,8 @@ mod tests {
             tcpi_min_rtt: 420,
             tcpi_delivery_rate: 9_800_000,
             tcpi_bytes_sent: 16_384,
+            tcpi_notsent_bytes: 0,
+            tcpi_snd_wnd: 0,
             ..LinuxTcpInfo::default()
         }
     }
@@ -544,7 +464,7 @@ mod tests {
     #[test]
     fn linux_full_normalization_and_segment_to_byte_scaling() {
         let raw = full_linux_sample();
-        let info = normalize_linux(&raw, size_of::<LinuxTcpInfo>());
+        let info = normalize_linux(&raw, size_of::<LinuxTcpInfo>()).unwrap();
         assert_eq!(info.state, TcpState::Established);
         assert_eq!(info.rtt_us, 1234);
         assert_eq!(info.rttvar_us, 56);
@@ -566,9 +486,14 @@ mod tests {
 
     #[test]
     fn linux_optlen_truncation_guards_extended_fields() {
-        let raw = full_linux_sample();
+        let mut raw = full_linux_sample();
+        raw.tcpi_notsent_bytes = 777;
+        raw.tcpi_snd_wnd = 65_535;
 
-        let legacy = normalize_linux(&raw, 104);
+        assert_eq!(normalize_linux(&raw, 103), Err(TcpInfoError::Unsupported));
+        assert_eq!(normalize_linux(&raw, 0), Err(TcpInfoError::Unsupported));
+
+        let legacy = normalize_linux(&raw, 104).unwrap();
         assert_eq!(legacy.state, TcpState::Established);
         assert_eq!(legacy.rtt_us, 1234);
         assert_eq!(legacy.snd_mss, 1448);
@@ -584,8 +509,18 @@ mod tests {
         assert_eq!(legacy.delivery_rate_bps, None);
         assert_eq!(legacy.delivery_rate_app_limited, None);
         assert_eq!(legacy.bytes_sent, None);
+        assert_eq!(legacy.unsent_bytes, None);
+        assert_eq!(legacy.peer_window_bytes, None);
 
-        let short_min_rtt = normalize_linux(&raw, 151);
+        let before_notsent = normalize_linux(&raw, 147).unwrap();
+        assert_eq!(before_notsent.unsent_bytes, None);
+        assert_eq!(before_notsent.peer_window_bytes, None);
+
+        let with_notsent = normalize_linux(&raw, 148).unwrap();
+        assert_eq!(with_notsent.unsent_bytes, Some(777));
+        assert_eq!(with_notsent.peer_window_bytes, None);
+
+        let short_min_rtt = normalize_linux(&raw, 151).unwrap();
         assert_eq!(short_min_rtt.bytes_acked, Some(4096));
         assert_eq!(short_min_rtt.bytes_received, Some(8192));
         assert_eq!(short_min_rtt.min_rtt_us, None);
@@ -593,24 +528,28 @@ mod tests {
         assert_eq!(short_min_rtt.delivery_rate_app_limited, None);
         assert_eq!(short_min_rtt.bytes_sent, None);
 
-        let with_min_rtt = normalize_linux(&raw, 152);
+        let with_min_rtt = normalize_linux(&raw, 152).unwrap();
         assert_eq!(with_min_rtt.min_rtt_us, Some(420));
         assert_eq!(with_min_rtt.delivery_rate_bps, None);
         assert_eq!(with_min_rtt.delivery_rate_app_limited, None);
 
-        let with_delivery = normalize_linux(&raw, 168);
+        let with_delivery = normalize_linux(&raw, 168).unwrap();
         assert_eq!(with_delivery.delivery_rate_bps, Some(9_800_000));
         assert_eq!(with_delivery.delivery_rate_app_limited, Some(true));
         assert_eq!(with_delivery.bytes_sent, None);
 
-        let empty = normalize_linux(&raw, 0);
-        assert_eq!(empty.state, TcpState::Unknown);
-        assert_eq!(empty.rtt_us, 0);
-        assert_eq!(empty.snd_mss, 0);
-        assert_eq!(empty.snd_cwnd_bytes, 0);
-        assert_eq!(empty.unacked_packets, None);
-        assert_eq!(empty.lost_packets, None);
-        assert_eq!(empty.reordering, None);
+        let before_wnd = normalize_linux(&raw, 231).unwrap();
+        assert_eq!(before_wnd.bytes_sent, Some(16_384));
+        assert_eq!(before_wnd.unsent_bytes, Some(777));
+        assert_eq!(before_wnd.peer_window_bytes, None);
+
+        let full = normalize_linux(&raw, 232).unwrap();
+        assert_eq!(full.unsent_bytes, Some(777));
+        assert_eq!(full.peer_window_bytes, Some(65_535));
+
+        let zeros = normalize_linux(&full_linux_sample(), 232).unwrap();
+        assert_eq!(zeros.unsent_bytes, Some(0));
+        assert_eq!(zeros.peer_window_bytes, Some(0));
     }
 
     #[test]
@@ -622,7 +561,7 @@ mod tests {
         raw.tcpi_snd_ssthresh = 0x7fff_ffff;
         raw.tcpi_snd_cwnd = u32::MAX;
         raw.tcpi_snd_mss = 1448;
-        let info = normalize_linux(&raw, size_of::<LinuxTcpInfo>());
+        let info = normalize_linux(&raw, size_of::<LinuxTcpInfo>()).unwrap();
         assert_eq!(info.min_rtt_us, None);
         assert_eq!(info.pacing_rate_bps, None);
         assert_eq!(info.delivery_rate_app_limited, Some(false));
@@ -662,9 +601,11 @@ mod tests {
             tcpi_txbytes: 123_456,
             tcpi_rxbytes: 654_321,
             tcpi_txretransmitpackets: 5,
+            tcpi_snd_wnd: 131_072,
+            tcpi_snd_sbbytes: 4096,
             ..DarwinTcpConnectionInfo::default()
         };
-        let info = normalize_darwin(&raw, size_of::<DarwinTcpConnectionInfo>());
+        let info = normalize_darwin(&raw, size_of::<DarwinTcpConnectionInfo>()).unwrap();
         assert_eq!(info.state, TcpState::Established);
         assert_eq!(info.rtt_us, 12_000);
         assert_eq!(info.rttvar_us, 3_000);
@@ -682,20 +623,20 @@ mod tests {
         assert_eq!(info.pacing_rate_bps, None);
         assert_eq!(info.delivery_rate_bps, None);
         assert_eq!(info.delivery_rate_app_limited, None);
+        assert_eq!(info.unsent_bytes, None);
+        assert_eq!(info.peer_window_bytes, None);
 
         let overflow = DarwinTcpConnectionInfo {
             tcpi_srtt: u32::MAX,
             tcpi_rttvar: 5_000_000,
             ..raw
         };
-        let sat = normalize_darwin(&overflow, size_of::<DarwinTcpConnectionInfo>());
+        let sat = normalize_darwin(&overflow, size_of::<DarwinTcpConnectionInfo>()).unwrap();
         assert_eq!(sat.rtt_us, u32::MAX);
         assert_eq!(sat.rttvar_us, u32::MAX);
 
-        let truncated = normalize_darwin(&raw, 64);
-        assert_eq!(truncated.bytes_sent, None);
-        assert_eq!(truncated.bytes_received, None);
-        assert_eq!(truncated.retransmits, 0);
+        assert_eq!(normalize_darwin(&raw, 111), Err(TcpInfoError::Unsupported));
+        assert_eq!(normalize_darwin(&raw, 64), Err(TcpInfoError::Unsupported));
 
         let expected = [
             (0, TcpState::Close),
@@ -758,5 +699,79 @@ mod tests {
         let (r, w) = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
         assert_eq!(tcp_info_fd(r.as_raw_fd()), Err(TcpInfoError::Unsupported));
         assert_eq!(tcp_info_fd(w.as_raw_fd()), Err(TcpInfoError::Unsupported));
+    }
+
+    #[cfg(target_os = "linux")]
+    fn siocoutqnsd(fd: RawFd) -> u32 {
+        const SIOCOUTQNSD: libc::c_ulong = 0x894B;
+        let mut n: libc::c_int = 0;
+        // SAFETY: `SIOCOUTQNSD` writes one `int` into `n`.
+        assert_eq!(unsafe { libc::ioctl(fd, SIOCOUTQNSD, &mut n) }, 0);
+        u32::try_from(n).unwrap()
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn live_loopback_unsent_and_peer_window_track_a_stalled_peer() {
+        use std::io::ErrorKind;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut server, _) = listener.accept().unwrap();
+        let small: libc::c_int = 4096;
+        // SAFETY: `small` is a valid `int` option value for its full length.
+        let rc = unsafe {
+            libc::setsockopt(
+                server.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_RCVBUF,
+                (&raw const small).cast(),
+                size_of::<libc::c_int>() as libc::socklen_t,
+            )
+        };
+        assert_eq!(rc, 0);
+
+        let idle = tcp_info_fd(client.as_raw_fd()).unwrap();
+        assert_eq!(idle.unsent_bytes, Some(0));
+        assert!(idle.peer_window_bytes.unwrap() > 0);
+
+        client.set_nonblocking(true).unwrap();
+        let chunk = [0xa5_u8; 4096];
+        let mut written = 0usize;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let stalled = loop {
+            loop {
+                match client.write(&chunk) {
+                    Ok(n) => written += n,
+                    Err(e) if e.kind() == ErrorKind::WouldBlock => break,
+                    Err(e) => panic!("{e}"),
+                }
+            }
+            let info = tcp_info_fd(client.as_raw_fd()).unwrap();
+            let stalled = info.peer_window_bytes == Some(0) && info.unsent_bytes > Some(0);
+            if stalled || std::time::Instant::now() > deadline {
+                break info;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        assert_eq!(stalled.peer_window_bytes, Some(0));
+        let unsent = stalled.unsent_bytes.unwrap();
+        assert!(unsent > 0);
+        assert_eq!(unsent, siocoutqnsd(client.as_raw_fd()));
+
+        client.set_nonblocking(false).unwrap();
+        let mut sink = vec![0u8; written];
+        server.read_exact(&mut sink).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let drained = loop {
+            let info = tcp_info_fd(client.as_raw_fd()).unwrap();
+            if (info.unsent_bytes == Some(0) && info.peer_window_bytes.unwrap() > 0)
+                || std::time::Instant::now() > deadline
+            {
+                break info;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        assert_eq!(drained.unsent_bytes, Some(0));
+        assert!(drained.peer_window_bytes.unwrap() > 0);
     }
 }

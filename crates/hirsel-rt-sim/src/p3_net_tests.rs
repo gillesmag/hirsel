@@ -147,6 +147,13 @@ fn p3_allowances_and_darwin_profile_enforcement() {
     assert!(info_linux.reordering.is_some());
     assert!(info_linux.bytes_acked.is_some());
     assert!(info_linux.delivery_rate_app_limited.is_some());
+    assert_eq!(info_linux.unsent_bytes, Some(0));
+    assert_eq!(info_linux.peer_window_bytes, None);
+    let listener_linux = net
+        .tcp_info(l_id, &allowances)
+        .expect("linux listener info");
+    assert_eq!(listener_linux.unsent_bytes, Some(0));
+    assert_eq!(listener_linux.peer_window_bytes, None);
 
     assert_eq!(
         net.accept_with(l_id, SimNetOwner::Detached, 0, None, Some(&mut allowances))
@@ -261,6 +268,8 @@ fn p3_allowances_and_darwin_profile_enforcement() {
     assert_eq!(info_darwin.pacing_rate_bps, None);
     assert_eq!(info_darwin.delivery_rate_bps, None);
     assert_eq!(info_darwin.delivery_rate_app_limited, None);
+    assert_eq!(info_darwin.unsent_bytes, None);
+    assert_eq!(info_darwin.peer_window_bytes, None);
 
     let _ = net.release_with_allowances(l_id, 0, Some(&mut allowances));
     assert_eq!(allowances.tcp_reserved_bytes, 16_384);
@@ -462,6 +471,10 @@ fn p3_notsent_lowat_and_pipe_buffer_sizing() {
         .send(c, b"0123456789", &[], 0, SimEventSeq(1), 0, Some(u))
         .unwrap();
     assert_eq!(sent.unwrap().0, 10);
+    let linux = SimAllowances::new(0, 0, 0, false, SimOsProfile::Linux);
+    let darwin = SimAllowances::new(0, 0, 0, false, SimOsProfile::Darwin);
+    assert_eq!(net.tcp_info(c, &linux).unwrap().unsent_bytes, Some(10));
+    assert_eq!(net.tcp_info(c, &darwin).unwrap().unsent_bytes, None);
     let (blocked, _) = net
         .send(c, b"abc", &[], 0, SimEventSeq(2), 42, Some(u))
         .unwrap();
@@ -471,6 +484,7 @@ fn p3_notsent_lowat_and_pipe_buffer_sizing() {
     let (got, wakes) = net.recv(s, &mut buf, 0, Some(u)).unwrap();
     assert_eq!(got, Some(3));
     assert!(wakes.iter().any(|w| w.token == 42));
+    assert_eq!(net.tcp_info(c, &linux).unwrap().unsent_bytes, Some(7));
 }
 
 fn run_stamp_scenario(

@@ -519,6 +519,8 @@ impl WorldSimNet {
                     pacing_rate_bps: None,
                     delivery_rate_bps: None,
                     delivery_rate_app_limited: is_linux.then_some(false),
+                    unsent_bytes: is_linux.then_some(0),
+                    peer_window_bytes: None,
                 })
             }
             Some(SimTcpEndpoint::Stream(s)) => {
@@ -560,6 +562,9 @@ impl WorldSimNet {
                     pacing_rate_bps: None,
                     delivery_rate_bps: None,
                     delivery_rate_app_limited: is_linux.then_some(false),
+                    unsent_bytes: is_linux
+                        .then_some(s.outgoing.len().min(u32::MAX as usize) as u32),
+                    peer_window_bytes: None,
                 })
             }
             None => Err(NET_ERR_RESET),
