@@ -384,9 +384,9 @@ fn sample(i: u64, state: u64) -> runner.Frame {
             let r = runner.Row(slot: 0u16, key: raw("01"), value: Some(raw("03")))
             let d = runner.Done(stream: stream, p: p, outcome: Returned(raw("04")))
             let group: runner.Group = match (i / 12) % 3 {
-                0 => Complete(id, raw("05"), singleton(take r)),
-                1 => Delta(id, Some(raw("05")), singleton(take r), list.new()),
-                _ => Delta(id, None, singleton(take r), list.new()),
+                0 => Complete(id, raw("05"), singleton(take r), list.new()),
+                1 => Delta(id, Some(raw("05")), singleton(take r), list.new(), list.new()),
+                _ => Delta(id, None, singleton(take r), list.new(), list.new()),
             }
             Batch(
                 state,
