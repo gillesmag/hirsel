@@ -1,0 +1,489 @@
+// Small board fixture: public card summaries keyed by (project, card), a separate comments slot,
+// a private roster that grants read and write separately, one pure move rule shared with the client,
+// a deliberately non-idempotent recovered increment and a separate send-once command.
+//
+// `board.ts` is the TypeScript port of `move` and `rename`; the client's local view predicts with it
+// through `replace(moveCard, "cards", m => [m.project, m.card], move)`.
+// A card row carries its own id so a selector can name it; the Place keeps it equal to the key.
+pub type Card: codec + send {
+    card: u64,
+    column: String,
+    title: String,
+    revision: u64
+}
+
+pub type Move: codec + send {
+    project: u64,
+    card: u64,
+    column: String,
+    expected: u64
+}
+
+pub type Rename: codec + send {
+    project: u64,
+    card: u64,
+    title: String,
+    expected: u64
+}
+
+pub type Comment: codec + send {
+    card: u64,
+    body: String
+}
+
+// A new card on a project's board.
+pub type Placed: codec + send {
+    project: u64,
+    card: Card
+}
+
+// A new comment, the `n`th on its card.
+pub type Posted: codec + send {
+    project: u64,
+    n: u64,
+    comment: Comment
+}
+
+pub type Member: codec + send {
+    read: bool,
+    write: bool
+}
+
+pub type Membership: codec + send {
+    member: store.Caller,
+    grant: Member
+}
+
+// A half-open public window `[low, high)` over one project's cards.
+pub type Window: codec + send {
+    project: u64,
+    low: u64,
+    high: u64
+}
+
+pub type Project: codec + send {
+    project: u64
+}
+
+pub type Tally: codec + send {
+    counter: u64,
+    value: u64
+}
+
+pub type Bump: codec + send {
+    counter: u64,
+    by: u64
+}
+
+pub type Notice: codec + send {
+    id: u64,
+    to: String
+}
+
+pub type Refusal: codec + send = Missing | Conflict(u64) | Unauthorized | Unavailable
+
+// The query value says whether the caller could read; a refused read publishes no selection.
+pub type Access: codec + send = Allowed | Denied
+
+type Board: shareable + send {
+    cards: store.Table[(u64, u64), Card],
+    comments: store.Table[(u64, u64, u64), Comment],
+    roster: store.Table[store.Caller, Member],
+    tallies: store.Table[u64, Tally],
+    notices: store.Table[u64, Notice],
+    owner: store.Table[u64, store.Caller]
+}
+
+const LAST: u64 = 18446744073709551615u64
+
+/// The shared pure move rule: the card moves to the edit's column only at the expected revision.
+pub fn move(card: Card, edit: Move) -> Result[Card, Refusal] {
+    if card.revision != edit.expected {
+        return Error(Conflict(card.revision))
+    }
+    Ok(Card(
+        card: card.card,
+        column: clone(edit.column),
+        title: clone(card.title),
+        revision: card.revision + 1u64,
+    ))
+}
+
+/// The shared pure rename rule, with the same expected-revision check.
+pub fn rename(card: Card, edit: Rename) -> Result[Card, Refusal] {
+    if card.revision != edit.expected {
+        return Error(Conflict(card.revision))
+    }
+    Ok(Card(
+        card: card.card,
+        column: clone(card.column),
+        title: clone(edit.title),
+        revision: card.revision + 1u64,
+    ))
+}
+
+fn grant(tx: store.Tx, h: Board, caller: store.Caller) -> Member {
+    match store.fetch(tx, h.roster, caller) {
+        Ok(Some(found)) => found,
+        _ => Member(read: false, write: false),
+    }
+}
+
+fn capacity(cause: store.StoreCapacity) -> Capacity {
+    match cause {
+        Journal(c) => c,
+        Resident(c) => c,
+        Allocation(c) => c,
+        Cache(c) => c,
+        Slots(c) => c,
+        Pins(c) => c,
+        Register(c) => c,
+        OpeningShare(c) => c,
+        Workspace(c) => c,
+        Lanes(c) => c,
+    }
+}
+
+fn cards_table(h: Board) -> store.Table[(u64, u64), Card] {
+    clone(h.cards)
+}
+
+fn comments_table(h: Board) -> store.Table[(u64, u64, u64), Comment] {
+    clone(h.comments)
+}
+
+fn tallies_table(h: Board) -> store.Table[u64, Tally] {
+    clone(h.tallies)
+}
+
+fn tally_slots() -> Result[runner.Slots[Board], runner.RegisterError] {
+    runner.table_slot("tallies", code.describe(tallies_table))
+}
+
+fn board_slots() -> Result[runner.Slots[Board], runner.RegisterError] {
+    let mut declared = runner.table_slot("cards", code.describe(cards_table))?
+    runner.slot(mut declared, "comments", code.describe(comments_table))?
+    Ok(take declared)
+}
+
+// Cards in `[lo, hi)` and every comment of the project's cards, after the roster's read check.
+fn select(
+    tx: store.Tx,
+    h: Board,
+    caller: store.Caller,
+    project: u64,
+    lo: store.Bound[(u64, u64)],
+    hi: store.Bound[(u64, u64)],
+) -> Result[runner.Answer[Access], Capacity] {
+    if !grant(tx, h, caller).read {
+        return Ok(runner.Answer(value: Denied, covers: runner.covers()))
+    }
+    let runner.Answer(
+        value: _,
+        covers: take covers,
+    ) = runner.table_answer("cards", h.cards, lo, hi)?
+    let mut selected = take covers
+    match runner.cover(
+        mut selected,
+        "comments",
+        h.comments,
+        Included((project, 0u64, 0u64)),
+        Included((project, LAST, LAST)),
+    ) {
+        Ok(()) => Ok(runner.Answer(value: Allowed, covers: take selected)),
+        Error(Full(cause)) => Error(capacity(cause)),
+        Error(_) => fail("board: a comment bound does not encode"),
+    }
+}
+
+fn board_window(
+    tx: store.Tx,
+    h: Board,
+    caller: store.Caller,
+    take w: Window,
+) -> Result[runner.Answer[Access], Capacity] {
+    select(tx, h, caller, w.project, Included((w.project, w.low)), Excluded((w.project, w.high)))
+}
+
+fn board_all(
+    tx: store.Tx,
+    h: Board,
+    caller: store.Caller,
+    take p: Project,
+) -> Result[runner.Answer[Access], Capacity] {
+    select(tx, h, caller, p.project, Included((p.project, 0u64)), Included((p.project, LAST)))
+}
+
+fn board_tally(
+    tx: store.Tx,
+    h: Board,
+    caller: store.Caller,
+    take counter: u64,
+) -> Result[runner.Answer[Access], Capacity] {
+    if !grant(tx, h, caller).read {
+        return Ok(runner.Answer(value: Denied, covers: runner.covers()))
+    }
+    let runner.Answer(
+        value: _,
+        covers: take covers,
+    ) = runner.table_answer("tallies", h.tallies, Included(counter), Included(counter))?
+    Ok(runner.Answer(value: Allowed, covers: take covers))
+}
+
+// Writing needs both grants: a caller cannot change what it may not read.
+fn may_write(tx: store.Tx, h: Board, caller: store.Caller) -> bool {
+    let member = grant(tx, h, caller)
+    member.read && member.write
+}
+
+// The authoritative row for a write, after the roster check.
+fn writable(
+    tx: store.Tx,
+    h: Board,
+    caller: store.Caller,
+    key: (u64, u64),
+) -> Result[Card, Refusal] {
+    if !may_write(tx, h, caller) {
+        return Error(Unauthorized)
+    }
+    match store.fetch(tx, h.cards, key) {
+        Ok(Some(found)) => Ok(found),
+        Ok(None) => Error(Missing),
+        Error(_) => Error(Unavailable),
+    }
+}
+
+fn move_card(
+    mut tx: store.Tx,
+    h: Board,
+    caller: store.Caller,
+    take edit: Move,
+) -> Result[Card, Refusal] {
+    let key = (edit.project, edit.card)
+    let next = move(writable(tx, h, caller, key)?, edit)?
+    store.put(mut tx, h.cards, key, clone(next)) ?=> |_| Unavailable
+    Ok(take next)
+}
+
+fn rename_card(
+    mut tx: store.Tx,
+    h: Board,
+    caller: store.Caller,
+    take edit: Rename,
+) -> Result[Card, Refusal] {
+    let key = (edit.project, edit.card)
+    let next = rename(writable(tx, h, caller, key)?, edit)?
+    store.put(mut tx, h.cards, key, clone(next)) ?=> |_| Unavailable
+    Ok(take next)
+}
+
+// Deliberately not idempotent: each decided call adds `by` again.
+fn increment(
+    mut tx: store.Tx,
+    h: Board,
+    caller: store.Caller,
+    take bump: Bump,
+) -> Result[u64, Refusal] {
+    if !may_write(tx, h, caller) {
+        return Error(Unauthorized)
+    }
+    let current = match store.fetch(tx, h.tallies, bump.counter) {
+        Ok(Some(found)) => found.value,
+        Ok(None) => 0u64,
+        Error(_) => return Error(Unavailable),
+    }
+    let next = current + bump.by
+    store.put(mut tx, h.tallies, bump.counter, Tally(counter: bump.counter, value: next))
+        ?=> |_| Unavailable
+    Ok(next)
+}
+
+// Unrecovered: a lost reply is reported as locally unknown and never resent.
+fn send_once(
+    mut tx: store.Tx,
+    h: Board,
+    caller: store.Caller,
+    take notice: Notice,
+) -> Result[u64, Refusal] {
+    if !may_write(tx, h, caller) {
+        return Error(Unauthorized)
+    }
+    let id = notice.id
+    store.put(mut tx, h.notices, id, take notice) ?=> |_| Unavailable
+    Ok(id)
+}
+
+// The first caller to claim an unowned board owns it and may read and write; every later claim is refused.
+fn claim(
+    mut tx: store.Tx,
+    h: Board,
+    caller: store.Caller,
+    take board: Project,
+) -> Result[u64, Refusal] {
+    match store.fetch(tx, h.owner, 0u64) {
+        Ok(None) => {},
+        Ok(Some(_)) => return Error(Unauthorized),
+        Error(_) => return Error(Unavailable),
+    }
+    store.put(mut tx, h.owner, 0u64, clone(caller)) ?=> |_| Unavailable
+    store.put(mut tx, h.roster, clone(caller), Member(read: true, write: true)) ?=> |_| Unavailable
+    Ok(board.project)
+}
+
+// A card is added once; adding it again is refused with the revision it already has.
+fn add_card(
+    mut tx: store.Tx,
+    h: Board,
+    caller: store.Caller,
+    take placed: Placed,
+) -> Result[Card, Refusal] {
+    if !may_write(tx, h, caller) {
+        return Error(Unauthorized)
+    }
+    let key = (placed.project, placed.card.card)
+    match store.fetch(tx, h.cards, key) {
+        Ok(None) => {},
+        Ok(Some(found)) => return Error(Conflict(found.revision)),
+        Error(_) => return Error(Unavailable),
+    }
+    let Placed(project: _, card: take card) = take placed
+    store.put(mut tx, h.cards, key, clone(card)) ?=> |_| Unavailable
+    Ok(take card)
+}
+
+fn add_comment(
+    mut tx: store.Tx,
+    h: Board,
+    caller: store.Caller,
+    take posted: Posted,
+) -> Result[u64, Refusal] {
+    if !may_write(tx, h, caller) {
+        return Error(Unauthorized)
+    }
+    let key = (posted.project, posted.comment.card, posted.n)
+    match store.fetch(tx, h.comments, key) {
+        Ok(None) => {},
+        Ok(Some(_)) => return Error(Conflict(0u64)),
+        Error(_) => return Error(Unavailable),
+    }
+    let n = posted.n
+    let Posted(project: _, n: _, comment: take comment) = take posted
+    store.put(mut tx, h.comments, key, take comment) ?=> |_| Unavailable
+    Ok(n)
+}
+
+// Private: the roster has no slot, so a membership change that leaves a caller's authorized rows
+// alone leaves that caller's public answers identical.
+fn set_member(
+    mut tx: store.Tx,
+    h: Board,
+    caller: store.Caller,
+    take change: Membership,
+) -> Result[(), Refusal] {
+    if !may_write(tx, h, caller) {
+        return Error(Unauthorized)
+    }
+    let Membership(member: take member, grant: take granted) = take change
+    store.put(mut tx, h.roster, take member, take granted) ?=> |_| Unavailable
+    Ok(())
+}
+
+fn place(mut registry: runner.Registry[(), Board]) -> Result[(), runner.RegisterError] {
+    runner.query_as(
+        mut registry,
+        code.describe(board_window),
+        board_slots()?,
+        65536u64,
+        runner.DEFAULT_STEPS,
+    )?
+    runner.query_as(
+        mut registry,
+        code.describe(board_all),
+        board_slots()?,
+        1048576u64,
+        runner.DEFAULT_STEPS,
+    )?
+    runner.query_as(
+        mut registry,
+        code.describe(board_tally),
+        tally_slots()?,
+        4096u64,
+        runner.DEFAULT_STEPS,
+    )?
+    runner.transact_recovered(
+        mut registry,
+        code.describe(move_card),
+        65536u64,
+        runner.DEFAULT_STEPS,
+    )?
+    runner.transact_recovered(
+        mut registry,
+        code.describe(rename_card),
+        65536u64,
+        runner.DEFAULT_STEPS,
+    )?
+    runner.transact_recovered(
+        mut registry,
+        code.describe(increment),
+        65536u64,
+        runner.DEFAULT_STEPS,
+    )?
+    runner.transact_unrecovered(
+        mut registry,
+        code.describe(send_once),
+        65536u64,
+        runner.DEFAULT_STEPS,
+    )?
+    runner.transact_recovered(
+        mut registry,
+        code.describe(set_member),
+        65536u64,
+        runner.DEFAULT_STEPS,
+    )?
+    runner.transact_recovered(mut registry, code.describe(claim), 4096u64, runner.DEFAULT_STEPS)?
+    runner.transact_recovered(
+        mut registry,
+        code.describe(add_card),
+        65536u64,
+        runner.DEFAULT_STEPS,
+    )?
+    runner.transact_recovered(
+        mut registry,
+        code.describe(add_comment),
+        65536u64,
+        runner.DEFAULT_STEPS,
+    )
+}
+
+fn schema(mut d: store.Declare) -> Result[Board, store.Error] {
+    let cards: store.TableDecl[(u64, u64), Card] = store.declare_table(mut d, "cards")?
+    let cards = store.finish(mut d, take cards)?
+    let comments: store.TableDecl[
+        (u64, u64, u64),
+        Comment,
+    ] = store.declare_table(mut d, "comments")?
+    let comments = store.finish(mut d, take comments)?
+    let roster: store.TableDecl[store.Caller, Member] = store.declare_table(mut d, "roster")?
+    let roster = store.finish(mut d, take roster)?
+    let tallies: store.TableDecl[u64, Tally] = store.declare_table(mut d, "tallies")?
+    let tallies = store.finish(mut d, take tallies)?
+    let notices: store.TableDecl[u64, Notice] = store.declare_table(mut d, "notices")?
+    let notices = store.finish(mut d, take notices)?
+    let owner: store.TableDecl[u64, store.Caller] = store.declare_table(mut d, "owner")?
+    let owner = store.finish(mut d, take owner)?
+    Ok(Board(
+        cards: take cards,
+        comments: take comments,
+        roster: take roster,
+        tallies: take tallies,
+        notices: take notices,
+        owner: take owner,
+    ))
+}
+
+pub fn main(args: Args, clock: Clock) -> Result[(), Exit] waits {
+    let serve = scoped fn() -> Result[(), Exit] waits {
+        Ok(())
+    }
+    runner.launch_server(args, clock, code.describe(place), code.describe(schema), serve)
+}

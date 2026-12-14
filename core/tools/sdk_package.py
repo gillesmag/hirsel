@@ -176,6 +176,10 @@ def check(root, compiler, runtime, node_dist, tool_tarballs, *, packed_stdout=No
         node_tests = ['tests/node-storage-wal.mjs', 'tests/local-laws.mjs']
         for test in node_tests:
             shutil.copyfile(tests / Path(test).name, standalone / test)
+        shutil.copytree(tests / 'board', standalone / 'tests/board')
+        board_tsc = stage_typescript(standalone, tool_tarballs)
+        subprocess.run([node, board_tsc, '-p', 'tests/board/tsconfig.json'], cwd=standalone, env=node_env, check=True)
+        node_tests.append('tests/board/board.test.ts')
         subprocess.run([node, '--test', *node_tests], cwd=standalone, env=node_env, check=True)
 
 
