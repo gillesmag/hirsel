@@ -1321,12 +1321,26 @@ fn drive_cut_with_limit(
     Ok(ticket)
 }
 
+// Only tend may start early. An uncovered prefix from a refused pin must
+// wait for a full checkpoint interval before another automatic attempt.
+fn tend_cut_ready(db: Db) -> bool {
+    if cut_owed(db) {
+        return true
+    }
+    if !directory_journal(db) || db.accounting.tiered != 0 {
+        return false
+    }
+    let queue = queue_accounting(disk_state(db))
+    let high = journal_high_water(db)
+    queue.since_cut == queue.uncovered && queue.since_cut > high - high / 4
+}
+
 // TEND-9: the class after `served` that owes a quantum, or None.
 fn tend_class(db: Db) -> Option[u8] {
     for k in 1 .. 4u8 {
         let class = (db.tend.served + k) % 3u8
         let owed = match class {
-            0 => cut_owed(db),
+            0 => tend_cut_ready(db),
             1 => removals_owed(db) != 0,
             _ => projector_owed(db),
         }
@@ -1377,7 +1391,7 @@ fn tend_cut_quantum(mut db: Db, units: u64) -> Result[CutStage, Error] waits {
                 NoHolderChange => false,
                 _ => true,
             }
-            if !pinning && !cut_due(db) {
+            if !pinning && !tend_cut_ready(db) {
                 return Ok(Pin)
             }
             let asked = projector_pin_of(requested)
@@ -1620,7 +1634,7 @@ fn finish_tended_cut(mut db: Db) -> Result[(), Error] waits {
 fn tend_debt(db: Db, take did: Tended) -> Debt {
     let cut = match db.tend.flight {
         Some(flight) => Some(work_stage(flight.work)),
-        None => if cut_due(db) {
+        None => if tend_cut_ready(db) {
             Some(Pin)
         } else {
             None

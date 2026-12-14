@@ -129,3 +129,63 @@ fn journal_retirement_crash_reopen(c: Clock, r: Random, tasks: Tasks) -> Result[
     let _ = sim_disk_unmount(take after, take restarted)
     Ok(())
 }
+
+@test
+fn directory_tend_headroom(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+    let dir = disk_test_directory(d)
+    let mut options = journal_crash_options()
+    options.limits = Some(small_place_limits())
+    options.checkpoint_bytes = 16 * 77
+    options.journal_limit = options.checkpoint_bytes + small_place_limits().frame
+    let mut db = open_funded(tasks, dir, c, r, options)?
+    let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
+    let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
+    let _ = checkpoint(mut db)?
+    let first = db.accounting.checkpointed
+    let segment = file_seq(db)
+    for k in 0u64 .. 12 {
+        retirement_put(mut db, rows, k)?
+    }
+    let before = tend_law(mut db)?
+    assert(idle(before) && before.journal == 12 * 77)
+    retirement_put(mut db, rows, 12)?
+    assert(file_seq(db) == segment)
+    let pinned = tend_law(mut db)?
+    let Debt(did: Cut(Pin), ..) = take pinned else {
+        fail("no checkpoint headroom at the journal floor")
+    }
+    assert(file_seq(db) == segment + 1 && db.accounting.checkpointed == first)
+    retirement_put(mut db, rows, 13)?
+    assert(db.accounting.checkpointed == first)
+    let _ = tend_until_idle(mut db)?
+    assert(db.accounting.checkpointed == first + 1)
+    assert(queue_accounting(disk_state(db)).uncovered == 77)
+    retirement_check_files(dir, segment, segment + 1, false)?
+    for k in 14u64 .. 26 {
+        retirement_put(mut db, rows, k)?
+    }
+    let second = tend_law(mut db)?
+    let Debt(did: Cut(Pin), ..) = take second else {
+        fail("second cut did not pin")
+    }
+    for k in 26u64 .. 28 {
+        retirement_put(mut db, rows, k)?
+        assert(db.accounting.checkpointed == first + 1)
+    }
+    retirement_put(mut db, rows, 28)?
+    assert(db.accounting.checkpointed == first + 2)
+    assert(queue_accounting(disk_state(db)).uncovered == 3 * 77)
+    assert(removals_owed(db) != 0)
+    let _ = tend_until_idle(mut db)?
+    retirement_check_files(dir, segment + 1, segment + 2, false)?
+    close_without_cut(take db)?
+    options.create = false
+    let mut reopened = open_funded(tasks, dir, c, r, options)?
+    let table_again = table(mut reopened, "rows", std.codec.key_u64(), std.codec.of_u64())?
+    let rd = reader(reopened)?
+    let at = snapshot(reopened)
+    for k in 0u64 .. 29 {
+        assert(get(rd, at, table_again, k)? == Some(k + 100))
+    }
+    close(take reopened)
+}
