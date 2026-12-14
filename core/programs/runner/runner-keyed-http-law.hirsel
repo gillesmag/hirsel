@@ -688,23 +688,25 @@ fn keyed_http_law_cycle(
     }
 }
 
-fn keyed_http_dropped_open(
+// An install's keyed check refuses before the activation becomes durable: the
+// Store head and the activation stay where they were, and the prior release
+// opens again from disk.
+fn keyed_http_refused_install(
     dir: Dir,
     clock: Clock,
     random: Random,
     tasks: Tasks,
-    trace_sink: Telemetry,
+    definition: HttpOpPlace,
+    prior: HttpOpPlace,
+    refused: scoped[view] fn(OpenError) -> bool,
+    complaint: String,
 ) waits {
     let mut options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
     options.settings.create = Some(false)
     let mut db = result.unwrap(store.open(tasks, dir, clock, random, options))
-    let definition: HttpOpPlace = code.describe(http_op_gone)
-    let (
-        take reg,
-        take handles,
-        _,
-    ) = result
-        .unwrap(head_prepare(
+    let head = store.version(store.snapshot(db))
+    let activation = result.unwrap(activation_version(db))
+    match head_prepare(
         mut db,
         Install(fate.none()),
         false,
@@ -712,36 +714,54 @@ fn keyed_http_dropped_open(
         http_law_schema,
         HTTP_LAW_PLACE_BYTES,
         tasks,
-    ))
-    let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(16u64)
-    let mail = result.unwrap(mailbox(16u64, RowsOnly))
-    match run_head(
-        take db,
-        take reg,
-        take handles,
-        result.unwrap(placed(definition, HTTP_LAW_PLACE_BYTES)),
-        operator.defaults(),
-        HTTP_LAW_PLACE_BYTES,
-        take requests,
-        place_order(),
-        take mail,
-        tasks,
-        1048576u64,
-        None,
-        None,
-        head_telemetry(trace_sink, random, 1000000),
     ) {
-        Error(
-            KeyedOpDropped(store.DroppedClaimOp(op: dropped, last_expiry: Finite(10100u64))),
-        ) if dropped == b"increment" => (),
-        _ => fail(
-            "dropping a keyed op with a live claim did not refuse the open with KeyedOpDropped",
-        ),
+        Error(problem) if refused(problem) => (),
+        Error(take problem) => fail(start_text(Open(take problem))),
+        Ok(_) => fail(clone(complaint)),
     }
-    let _ = take head
+    if store.version(store.snapshot(db)) != head
+        || result.unwrap(activation_version(db)) != activation {
+        fail("a refused install moved the Store head or the activation")
+    }
+    result.unwrap(store.close(take db))
+    let mut reopened = result.unwrap(store.open(tasks, dir, clock, random, options))
+    if let Error(
+        take problem,
+    ) = head_prepare(
+        mut reopened,
+        Current(activation),
+        false,
+        prior,
+        http_law_schema,
+        HTTP_LAW_PLACE_BYTES,
+        tasks,
+    ) {
+        fail(start_text(Open(take problem)))
+    }
+    result.unwrap(store.close(take reopened))
 }
 
-fn keyed_http_seed_admitted(dir: Dir, clock: Clock, random: Random, tasks: Tasks) waits {
+fn keyed_http_dropped_open(dir: Dir, clock: Clock, random: Random, tasks: Tasks) waits {
+    keyed_http_refused_install(
+        dir,
+        clock,
+        random,
+        tasks,
+        code.describe(http_op_gone),
+        keyed_http_place,
+        scoped fn(problem: OpenError) -> bool {
+            match problem {
+                KeyedOpDropped(
+                    store.DroppedClaimOp(op: dropped, last_expiry: Finite(10100u64)),
+                ) => dropped == b"increment",
+                _ => false,
+            }
+        },
+        "dropping a keyed op with a retained reply did not refuse the install with KeyedOpDropped",
+    )
+}
+
+fn keyed_http_seed(dir: Dir, clock: Clock, random: Random, tasks: Tasks, replied: bool) waits {
     let reg = result.unwrap(placed(keyed_http_place, HTTP_LAW_PLACE_BYTES))
     let entry = http_law_key(reg.t.exported[0u64])
     let codec: std.codec.Codec[HttpOpInput] = std.codec.of()
@@ -761,7 +781,7 @@ fn keyed_http_seed_admitted(dir: Dir, clock: Clock, random: Random, tasks: Tasks
         key: b"held",
     )
     let Accepted(
-        _,
+        take admitted,
     ) = result
         .unwrap(admit_runner_claim(
         mut db,
@@ -772,7 +792,164 @@ fn keyed_http_seed_admitted(dir: Dir, clock: Clock, random: Random, tasks: Tasks
     )) else {
         fail("the held claim did not admit")
     }
+    if replied {
+        let settled = result.unwrap(store.conclude_claim(mut db, take admitted, b"done"))
+        result.unwrap(store.durable(mut db, settled))
+    }
     result.unwrap(store.close(take db))
+}
+
+fn keyed_http_retired_quota(mut r: Registry[(), HttpLawHandles]) -> Result[(), RegisterError] {
+    bind_retired(
+        mut r,
+        "increment",
+        Post,
+        "/old",
+        Retirement(claim: keyed_http_law_claim(), keys_max: 3),
+    )
+}
+
+fn keyed_http_install(
+    dir: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    definition: HttpOpPlace,
+    create: bool,
+) -> (store.Db, Registry[(), HttpLawHandles]) waits {
+    let mut options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
+    options.settings.create = Some(create)
+    let mut db = result.unwrap(store.open(tasks, dir, clock, random, options))
+    let (
+        take reg,
+        _,
+        _,
+    ) = match head_prepare(
+        mut db,
+        Install(fate.none()),
+        false,
+        definition,
+        http_law_schema,
+        HTTP_LAW_PLACE_BYTES,
+        tasks,
+    ) {
+        Ok(take prepared) => take prepared,
+        Error(take problem) => fail(start_text(Open(take problem))),
+    }
+    (take db, take reg)
+}
+
+@test
+fn cold_install_checks_keyed_claims_before_activation(
+    d: Dir,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
+    let dir = result.unwrap(host.mkdtemp(d, mut name))
+    let (clock, take wall) = provide.clock(0u64, 100u64)
+    let (first, _) = keyed_http_install(dir, clock, random, tasks, keyed_http_place, true)
+    result.unwrap(store.close(take first))
+    keyed_http_seed(dir, clock, random, tasks, false)
+    keyed_http_refused_install(
+        dir,
+        clock,
+        random,
+        tasks,
+        code.describe(http_op_gone),
+        keyed_http_place,
+        scoped fn(problem: OpenError) -> bool {
+            match problem {
+                KeyedOpDropped(
+                    store.DroppedClaimOp(op: dropped, last_expiry: Never),
+                ) => dropped == b"increment",
+                _ => false,
+            }
+        },
+        "dropping a keyed op with an admitted claim did not refuse the install",
+    )
+    keyed_http_refused_install(
+        dir,
+        clock,
+        random,
+        tasks,
+        code.describe(keyed_http_retired_quota),
+        keyed_http_place,
+        scoped fn(problem: OpenError) -> bool {
+            match problem {
+                KeyedOpQuotaChanged(
+                    op,
+                    requested,
+                    saved,
+                ) => op == b"increment" && requested == 3u64 && saved == 4u64,
+                _ => false,
+            }
+        },
+        "a retirement with another quota did not refuse the install",
+    )
+    let (
+        take db,
+        take reg,
+    ) = keyed_http_install(dir, clock, random, tasks, keyed_http_retired, false)
+    let mut retired = take db
+    // The open rules accept what the install accepted.
+    if let Error(take problem) = startup_claims(mut retired, reg, operator.defaults()) {
+        fail(start_text(Open(take problem)))
+    }
+    result.unwrap(store.close(take retired))
+    let _ = take wall
+    result.unwrap(std.dir.remove_all(d, name))
+    Ok(())
+}
+
+// An install that relies on a dropped op's reply having expired makes the clock
+// it judged expiry by durable with the activation: a wall clock that steps back
+// before the next open cannot revive the reply under the new release.
+@test
+fn cold_install_carries_reply_expiry_clock(
+    d: Dir,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
+    let dir = result.unwrap(host.mkdtemp(d, mut name))
+    let (time, take hand) = provide.clock(0u64, 100u64)
+    let mut wall = take hand
+    let (first, _) = keyed_http_install(dir, time, random, tasks, keyed_http_place, true)
+    result.unwrap(store.close(take first))
+    keyed_http_seed(dir, time, random, tasks, true)
+    clock.set_wall(mut wall, 10100u64)
+    let gone: HttpOpPlace = code.describe(http_op_gone)
+    let (installed, _) = keyed_http_install(dir, time, random, tasks, gone, false)
+    let activation = result.unwrap(activation_version(installed))
+    result.unwrap(store.close(take installed))
+    clock.set_wall(mut wall, 5000u64)
+    let mut options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
+    options.settings.create = Some(false)
+    let mut db = result.unwrap(store.open(tasks, dir, time, random, options))
+    let (
+        take reg,
+        _,
+        _,
+    ) = match head_prepare(
+        mut db,
+        Current(activation),
+        false,
+        gone,
+        http_law_schema,
+        HTTP_LAW_PLACE_BYTES,
+        tasks,
+    ) {
+        Ok(take prepared) => take prepared,
+        Error(take problem) => fail(start_text(Open(take problem))),
+    }
+    if let Error(take problem) = startup_claims(mut db, reg, operator.defaults()) {
+        fail(start_text(Open(take problem)))
+    }
+    result.unwrap(store.close(take db))
+    let _ = take wall
+    result.unwrap(std.dir.remove_all(d, name))
+    Ok(())
 }
 
 @test
@@ -787,9 +964,9 @@ fn keyed_http_claim_route_and_alias(
     let dir = result.unwrap(host.mkdtemp(d, mut name))
     let (clock, take wall) = provide.clock(0u64, 100u64)
     keyed_http_law_cycle(dir, clock, random, tasks, net, keyed_http_place, 0u8, trace_sink)
-    keyed_http_dropped_open(dir, clock, random, tasks, trace_sink)
+    keyed_http_dropped_open(dir, clock, random, tasks)
     keyed_http_law_cycle(dir, clock, random, tasks, net, keyed_http_changed_result, 1u8, trace_sink)
-    keyed_http_seed_admitted(dir, clock, random, tasks)
+    keyed_http_seed(dir, clock, random, tasks, false)
     keyed_http_law_cycle(dir, clock, random, tasks, net, keyed_http_retired, 2u8, trace_sink)
     let _ = take wall
     result.unwrap(std.dir.remove_all(d, name))
@@ -1680,49 +1857,22 @@ fn keyed_http_refuse_changed_claim(
     random: Random,
     tasks: Tasks,
     definition: HttpOpPlace,
-    trace_sink: Telemetry,
 ) waits {
-    let mut options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
-    options.settings.create = Some(false)
-    let mut db = result.unwrap(store.open(tasks, dir, clock, random, options))
-    let (
-        take reg,
-        take handles,
-        _,
-    ) = result
-        .unwrap(head_prepare(
-        mut db,
-        Install(fate.none()),
-        false,
+    keyed_http_refused_install(
+        dir,
+        clock,
+        random,
+        tasks,
         definition,
-        http_law_schema,
-        HTTP_LAW_PLACE_BYTES,
-        tasks,
-    ))
-    let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(16u64)
-    let _ = take head
-    let mail = result.unwrap(mailbox(16u64, RowsOnly))
-    let opened = run_head(
-        take db,
-        take reg,
-        take handles,
-        result.unwrap(placed(definition, HTTP_LAW_PLACE_BYTES)),
-        operator.defaults(),
-        HTTP_LAW_PLACE_BYTES,
-        take requests,
-        place_order(),
-        take mail,
-        tasks,
-        1048576u64,
-        None,
-        None,
-        head_telemetry(trace_sink, random, 1000000),
+        keyed_http_retired,
+        scoped fn(problem: OpenError) -> bool {
+            match problem {
+                KeyedOpChanged(op, _) => op == b"increment",
+                _ => false,
+            }
+        },
+        "changing the keyed claim function or header names must refuse the install",
     )
-    match take opened {
-        Error(KeyedOpChanged(op, _)) if op == b"increment" => (),
-        Error(take problem) => fail(start_text(Open(take problem))),
-        Ok(_) => fail("changing the keyed claim function or header names must refuse the open"),
-    }
 }
 
 pub fn keyed_http_claim_deploy(
@@ -1769,7 +1919,7 @@ pub fn keyed_http_claim_deploy(
             code.describe(keyed_http_retired_new_headers),
         ]
         for i in 0 .. 4u64 {
-            keyed_http_refuse_changed_claim(dir, clock, random, tasks, changed[i], trace_sink)
+            keyed_http_refuse_changed_claim(dir, clock, random, tasks, changed[i])
         }
     } else {
         return Error(Exit(status: 2u8))

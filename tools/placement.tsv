@@ -915,6 +915,7 @@ claim_op_latest	store-keyed-lifecycle.hirsel	txn	txn	L12
 check_keyed_open	store-keyed-lifecycle.hirsel	store	store	-
 commit_clock_floor	store-keyed-lifecycle.hirsel	store	store	-
 check_dropped_claim_ops	store-keyed-lifecycle.hirsel	store	store	-
+stage_dropped_claim_ops	store-keyed-lifecycle.hirsel	store	store	-
 ClaimSweep	store-keyed-lifecycle.hirsel	store	store	-
 claim_sweep_start	store-keyed-lifecycle.hirsel	store	txn	L12	A-split body to txn (used by plan_claim_sweep)
 ClaimSweepWork	store-keyed-lifecycle.hirsel	store	store	-

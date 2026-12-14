@@ -199,6 +199,22 @@ pub fn check_dropped_claim_ops(
     Ok(take dropped)
 }
 
+/// The open check against the Store state a staged activation replaces. The
+/// clock it uses becomes durable with that activation instead of in a frame
+/// of its own, so a refused install leaves the Store head unchanged.
+pub fn stage_dropped_claim_ops(
+    db: Db,
+    mut staged: StagedMigration,
+    bound_op: scoped[view] fn(Bytes) -> bool,
+) -> Result[Option[DroppedClaimOp], Error] {
+    healthy(db)?
+    let (sampled, take dropped) = check_keyed_open(db, bound_op)?
+    if let Some(at) = sampled {
+        staged.plan.minimum_at = order.max(staged.plan.minimum_at, at)
+    }
+    Ok(take dropped)
+}
+
 pub type ClaimSweepWork {
     examined: u64,
     deleted_rows: u64

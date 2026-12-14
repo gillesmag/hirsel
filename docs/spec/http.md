@@ -1840,6 +1840,11 @@ refuses open with `KeyedOpDropped(op, last_expiry_ms)`, using `Never` for Admitt
 non-expiring rows. When every row is expired the binding can be removed. K-6 owns cleanup.
 The persisted floor prevents a later rollback from stranding a live claim.
 
+An install, whether cold or resident, applies the same checks, together with the K-1 and
+K-8 comparisons of active and retired bindings, to the Store state it replaces before its
+activation commits. The time floor the check used commits with the activation itself. A
+refusal reports the open error and leaves the prior activation and Store head unchanged.
+
 ### K-10: What keyed operations are not
 
 B-3 defines eligible entries. K-4 and K-5 own all durable deduplication state. HTTP keeps no

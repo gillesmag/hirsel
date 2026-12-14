@@ -1025,7 +1025,7 @@ pub fn no_reply_expiry() -> ReplyExpiry {
 }
 
 pub fn stage_reply_expiry(mut staged: StagedMigration, expired: ReplyExpiry) -> Result[(), Error] {
-    staged.plan.minimum_at = expired.at
+    staged.plan.minimum_at = order.max(staged.plan.minimum_at, expired.at)
     let Some(floor) = expired.stream_floor else {
         return Ok(())
     }

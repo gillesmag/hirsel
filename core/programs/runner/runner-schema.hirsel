@@ -443,6 +443,7 @@ fn commit_registered[G: send, H: shareable + inert + send](
 ) -> Result[u64, OpenError] waits {
     let mut stage = take staging
     store.stage_reply_expiry(mut stage, expiry) ?=> Migrate
+    stage_keyed_open(db, mut stage, reg)?
     stage_session_table(reg, mut stage) ?=> Migrate
     if launch_has_places() || has_places || (store.has_place_registry(db) ?=> Store) {
         stage_place_registry(mut stage) ?=> Migrate

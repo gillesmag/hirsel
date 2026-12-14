@@ -178,6 +178,41 @@ fn recovery_registered[G: send, H: shareable + inert + send](
     }
 }
 
+fn refuse_dropped_claim(
+    origin: Bytes,
+    take dropped: Option[store.DroppedClaimOp],
+) -> Result[(), OpenError] {
+    let Some(take gone) = take dropped else {
+        return Ok(())
+    }
+    if !list.starts_with_at(gone.op, 0, origin) {
+        return Error(KeyedOpDropped(take gone))
+    }
+    let name = claim_operation_name(gone.op) ?=> Store
+    Error(KeyedOpDropped(store.DroppedClaimOp(op: take name, last_expiry: gone.last_expiry)))
+}
+
+/// The keyed open rules, checked against the Store state an activation
+/// replaces before that activation becomes durable. A refusal leaves the prior
+/// activation and the Store head unchanged.
+fn stage_keyed_open[G: send, H: shareable + inert + send](
+    db: store.Db,
+    mut stage: store.StagedMigration,
+    reg: Registry[G, H],
+) -> Result[(), OpenError] {
+    check_keyed_registrations(db, reg)?
+    let origin = claim_origin(db)
+    let dropped = store.stage_dropped_claim_ops(
+        db,
+        mut stage,
+        scoped fn(op: Bytes) -> bool {
+            recovery_registered(reg, origin, op)
+        },
+    )
+        ?=> Store
+    refuse_dropped_claim(origin, take dropped)
+}
+
 fn startup_claims[G: send, H: shareable + inert + send](
     mut db: store.Db,
     reg: Registry[G, H],
@@ -192,16 +227,7 @@ fn startup_claims[G: send, H: shareable + inert + send](
         },
     )
         ?=> Store
-    if let Some(take gone) = take dropped {
-        if !list.starts_with_at(gone.op, 0, origin) {
-            return Error(KeyedOpDropped(take gone))
-        }
-        let name = claim_operation_name(gone.op) ?=> Store
-        return Error(KeyedOpDropped(store.DroppedClaimOp(
-            op: take name,
-            last_expiry: gone.last_expiry,
-        )))
-    }
+    refuse_dropped_claim(origin, take dropped)?
     let mut scan = store.open_claim_cursor(db)
     let mut queue = new_claim_queue(settings)
     while let Some(take claim) = store.next_open_claim(mut scan) {
