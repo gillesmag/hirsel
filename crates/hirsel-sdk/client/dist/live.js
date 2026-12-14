@@ -16,7 +16,6 @@ export { CorruptState, RECOVERY_VERSION, intact, validCaller, validHttpRequest }
 /**
  * @import {CallOptions, Sub, Subscription, SubscriptionCodec} from './image.js'
  */
-import { subscriptionReader } from './image.js';
 /**
  * @import {Item} from './queues.js'
  */
@@ -1681,17 +1680,12 @@ export class Client extends Session {
      * @returns {Subscription<V, Slots, Keys>}
      */
     subscribe(want, args, decode) {
-        const handle = this.subscriptions.subscribe(want, args, decode);
-        this.restoreImage((/**
-         * @type {Sub}
-         */
-        ((/**
-         * @type {{ state: import("./image.js").ImageState & { active: boolean; handle?: number; want?: Want; args?: Uint8Array; proof?: import("./image.js").Proof; due?: boolean; }; codec: Sub["codec"]; }}
-         */
-        (subscriptionReader(handle))).state)));
+        const { handle, sub, fresh } = this.subscriptions.open(want, args, decode);
+        if (fresh)
+            this.restoreImage(sub);
         return handle;
     }
-    // A new handle's stored image becomes its image, held and not current, and is published as one
+    // A new interest's stored image becomes its image, held and not current, and is published as one
     // replacement with no Fate, unless the instance's own content or a deletion came first.
     /**
      * @param {Sub} sub
@@ -1702,8 +1696,8 @@ export class Client extends Session {
             if (!found.valid())
                 return;
             const content = this.subscriptions.restore(sub, found.snapshot);
-            if (content)
-                this.publications.emit({ tag: 'Batch', content: [content], events: [], fates: [] });
+            if (content?.length)
+                this.publications.emit({ tag: 'Batch', content, events: [], fates: [] });
         })).catch(() => { });
     }
     /**

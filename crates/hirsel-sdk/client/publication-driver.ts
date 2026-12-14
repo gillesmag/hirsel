@@ -428,8 +428,10 @@ export class PublicationDriver {
       const [id, reason] = frame.values;
       const sub = this.subscriptions.find(id);
       if (sub) {
+        // Every handle on the interest ends with its instance; the frame is charged once.
+        const handles = this.subscriptions.ids(sub);
         this.subscriptions.remove(sub);
-        this.emit({tag: 'Ended', handle: sub.handle, reason, fates: []}, frame);
+        handles.forEach((handle, i) => this.emit({tag: 'Ended', handle, reason, fates: []}, i === 0 ? frame : undefined));
       }
     }
   }

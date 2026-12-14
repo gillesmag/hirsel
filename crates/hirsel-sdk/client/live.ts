@@ -8,7 +8,7 @@ import {applyQueue, claimStream, leaseIdleStream, leaseStreams, sameCaller, empt
 export {CorruptState, RECOVERY_VERSION, intact, validCaller, validHttpRequest} from './persistence.js';
 export type {Clock, Socket} from './browser.js';
 export type {Caller, HttpRequest, Installation, Lease, Pending, QueueEdits, RetainedOutcome, Storage, Stored, StreamId, StreamRecord} from './persistence.js';
-import {subscriptionReader, type CallOptions, type Sub, type Subscription, type SubscriptionCodec} from './image.js';
+import {type CallOptions, type Sub, type Subscription, type SubscriptionCodec} from './image.js';
 import type {Item} from './queues.js';
 import type {Fate, PendingCall, Publication} from './publication.js';
 export type {Fate, PendingCall, Publication, Publications} from './publication.js';
@@ -949,17 +949,17 @@ export class Client extends Session implements EventTransport {
     decode: SubscriptionCodec<V, Slots, Keys>): Subscription<V, Slots, Keys>;
   subscribe<V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(want: Want, args: Uint8Array,
     decode?: SubscriptionCodec<V, Slots, Keys>): Subscription<V, Slots, Keys> {
-    const handle = this.subscriptions.subscribe(want, args, decode);
-    this.restoreImage(subscriptionReader(handle)!.state as Sub);
+    const {handle, sub, fresh} = this.subscriptions.open(want, args, decode);
+    if (fresh) this.restoreImage(sub);
     return handle;
   }
-  // A new handle's stored image becomes its image, held and not current, and is published as one
+  // A new interest's stored image becomes its image, held and not current, and is published as one
   // replacement with no Fate, unless the instance's own content or a deletion came first.
   private restoreImage(sub: Sub): void {
     void this.snapshots.read(sub).then(found => found && this.enqueue(async () => {
       if (!found.valid()) return;
       const content = this.subscriptions.restore(sub, found.snapshot);
-      if (content) this.publications.emit({tag: 'Batch', content: [content], events: [], fates: []});
+      if (content?.length) this.publications.emit({tag: 'Batch', content, events: [], fates: []});
     })).catch(() => {});
   }
   subscribeEvent<P, V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(want: Want, topic: Uint8Array,

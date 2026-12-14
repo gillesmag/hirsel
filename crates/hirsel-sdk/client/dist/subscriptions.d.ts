@@ -15,6 +15,11 @@ export declare class Subscriptions {
     readonly entries: Set<Sub>;
     readonly rooms: Map<Sub, RoomMember>;
     private readonly instances;
+    private readonly holders;
+    private readonly shared;
+    private readonly sharedKey;
+    private readonly codecs;
+    private nextCodec;
     private nextHandle;
     private nextWire;
     readonly credit: SendCredit;
@@ -47,8 +52,18 @@ export declare class Subscriptions {
         code: number;
     };
     find(id: number): Sub | undefined;
-    restore(sub: Sub, snapshot: Snapshot): Content | undefined;
+    /** The handle ids of the interest's live holders, which every unit about the interest names. */
+    ids(sub: Sub): number[];
+    restore(sub: Sub, snapshot: Snapshot): Content[] | undefined;
     subscribe<V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(want: Want, args: Uint8Array, decode?: SubscriptionCodec<V, Slots, Keys>, payload?: DecodePayload<unknown>): Subscription<V, Slots, Keys>;
+    /** A handle on the interest in `want` with `args` and `decode`, opening the interest unless a live
+     * one has them all. `fresh` is true for a new interest. */
+    open<V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(want: Want, args: Uint8Array, decode?: SubscriptionCodec<V, Slots, Keys>, payload?: DecodePayload<unknown>): {
+        handle: Subscription<V, Slots, Keys>;
+        sub: Sub;
+        fresh: boolean;
+    };
+    private mint;
     private add;
     private reader;
     flushRooms(): void;

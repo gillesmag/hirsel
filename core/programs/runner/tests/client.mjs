@@ -2339,6 +2339,34 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     assert.deepEqual(h.server.sent.filter(f=>f.tag==='Subscribe').map(f=>f.values[0]),[0,1]);
     assert.equal(h.server.sent.some(f=>f.tag==='Unsubscribe'),false);
   };
+  tests.shared_interest_lifetime=async()=>{
+    const h=await setup();await ready(h);
+    const seen=[[],[],[],[]], ends=[[],[],[],[]];
+    const open=(n,i)=>observeSubscription(h.client,want,bytes(n),(_,change)=>seen[i].push(change.rows.length),reason=>ends[i].push(reason));
+    const subs=[1,1,2].map(open);
+    await settle();
+    const socket=h.server.sockets[0];
+    const subscribes=()=>h.server.sent.filter(f=>f.tag==='Subscribe').map(f=>[f.values[0],[...f.values[2]]]);
+    const unsubscribes=()=>h.server.sent.filter(f=>f.tag==='Unsubscribe').map(f=>f.value);
+    assert.deepEqual(subscribes(),[[0,[1]],[1,[2]]],'handles on one entry and arguments hold one instance; other arguments hold their own');
+    assert.notEqual(subs[0].id,subs[1].id);
+    h.server.emit(socket,batch(1n,[complete(0,[row(0,1,10)])]));await settle();
+    assert.deepEqual(seen,[[1],[1],[],[]],'the content of a shared instance reaches each of its handles and no other');
+    subs[0].unsubscribe();await settle();
+    assert.deepEqual(unsubscribes(),[],'the interest outlives its first handle');
+    assert.deepEqual(subs[0].value(),{tag:'Ended'});
+    assert.equal(subs[1].rows(0).value.length,1,'the remaining handle still reads the image');
+    subs[1].unsubscribe();await settle();
+    assert.deepEqual(unsubscribes(),[0],'the last handle releases the instance');
+    subs.push(open(2,3));await settle();
+    assert.deepEqual(subscribes(),[[0,[1]],[1,[2]]],'a handle joining a live interest sends nothing');
+    const reason={tag:'Refused',value:{tag:'Deadline'}};
+    h.server.emit(socket,{tag:'Ended',values:[1,reason]});await settle();
+    assert.deepEqual(ends,[[],[],[reason],[reason]],'an Ended instance ends every handle on it');
+    open(2,3);await settle();
+    assert.deepEqual(subscribes(),[[0,[1]],[1,[2]],[2,[2]]],'an ended interest is not reused');
+    assert.deepEqual(unsubscribes(),[0]);
+  };
   tests.storage_unavailable_no_sends=async()=>{
     const h=await setup();await ready(h);
     h.storage.beforeWrite=()=>{throw new Error('disk unavailable');};

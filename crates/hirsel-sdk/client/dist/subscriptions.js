@@ -5,7 +5,7 @@ import { ClientError } from './client-api.js';
 /**
  * @import {BatchFrame, Proof, Sub, Subscription, SubscriptionCodec} from './image.js'
  */
-import { commitImage, foldGroups, groupCovers, rawSubscription, stageImageValue, subscriptionHandle } from './image.js';
+import { commitImage, foldGroups, groupCovers, key as hex, rawSubscription, stageImageValue, subscriptionHandle } from './image.js';
 /**
  * @import {FindWant} from './bindings.js'
  */
@@ -29,6 +29,12 @@ import { RoomMember, SendCredit } from './room.js';
 /**
  * @import {StepEffect} from './protocol/step.js'
  */
+/**
+ * @typedef {{ readonly id: number; active: boolean; readonly sub: Sub }} Holder
+ */
+/**
+ * @typedef {Pick<Sub, 'handle' | 'active' | 'want' | 'args' | 'image' | 'restored' | 'proof' | 'due' | 'cover' | 'wireId'>} HolderState
+ */
 export class Subscriptions {
     findWant;
     link;
@@ -46,6 +52,23 @@ export class Subscriptions {
      * @type {Map<number, Sub>}
      */
     (new Map()));
+    holders = (/**
+     * @type {Map<Sub, Set<Holder>>}
+     */
+    (new Map()));
+    shared = (/**
+     * @type {Map<string, Sub>}
+     */
+    (new Map()));
+    sharedKey = (/**
+     * @type {Map<Sub, string>}
+     */
+    (new Map()));
+    codecs = (/**
+     * @type {WeakMap<object, number>}
+     */
+    (new WeakMap()));
+    nextCodec = 0;
     nextHandle = 0;
     nextWire = 0;
     credit = new SendCredit();
@@ -135,18 +158,15 @@ export class Subscriptions {
                 replaced: group.replaced, covers: group.covers });
         }
         events.sort((a, b) => a.occurrence.order - b.occurrence.order || a.wire - b.wire);
-        const mapped = accepted.map((/**
+        const mapped = accepted.flatMap(group => this.ids((/**
+         * @type {Sub}
+         */
+        (this.instances.get(group.values[0])))).map((/**
          * @returns {Group}
          */
-        (group) => group.tag === 'Complete'
-            ? { tag: 'Complete', values: [(/**
-                     * @type {Sub}
-                     */
-                    (this.instances.get(group.values[0]))).handle, group.values[1], group.values[2], group.values[3]] }
-            : { tag: 'Delta', values: [(/**
-                     * @type {Sub}
-                     */
-                    (this.instances.get(group.values[0]))).handle, group.values[1], group.values[2], group.values[3], group.values[4]] }));
+        (id) => group.tag === 'Complete'
+            ? { tag: 'Complete', values: [id, group.values[1], group.values[2], group.values[3]] }
+            : { tag: 'Delta', values: [id, group.values[1], group.values[2], group.values[3], group.values[4]] })));
         return { edits, groups: mapped, completes: initialized, events: events.map(({ handle, occurrence }) => ({ handle, occurrence })) };
     }
     /**
@@ -171,7 +191,9 @@ export class Subscriptions {
             // The instance's first group is a Complete, which replaces a restored image from empty.
             sub.restored = sub.restorable = false;
             sub.cover = replaced ? covers : new Map([...sub.cover ?? [], ...covers]);
-            content.push({ handle: sub.handle, change: commitImage(sub, edit) });
+            const change = commitImage(sub, edit);
+            for (const handle of this.ids(sub))
+                content.push({ handle, change });
             subs.push(sub);
             const raw = edit.value?.raw;
             // runner.Grant is a little-endian u32 tag: Denied 0, Watch 1, Spoke 2, Join 3.
@@ -271,13 +293,22 @@ export class Subscriptions {
      * @returns {Sub | undefined}
      */
     find(id) { return this.instances.get(id); }
+    /** The handle ids of the interest's live holders, which every unit about the interest names. */
+    /**
+     * @param {Sub} sub
+     * @returns {number[]}
+     */
+    ids(sub) {
+        const held = this.holders.get(sub);
+        return held ? [...held].map(holder => holder.id) : [sub.handle];
+    }
     // Makes a stored snapshot the image of a handle that has had none this session: held and not
     // current. Returns the replacement to publish, or nothing when an image arrived first or the
     // snapshot does not decode.
     /**
      * @param {Sub} sub
      * @param {Snapshot} snapshot
-     * @returns {Content | undefined}
+     * @returns {Content[] | undefined}
      */
     restore(sub, snapshot) {
         if (!sub.active || !sub.restorable || sub.image)
@@ -299,7 +330,8 @@ export class Subscriptions {
         sub.restorable = false;
         sub.restored = true;
         sub.cover = undefined;
-        return { handle: sub.handle, change: commitImage(sub, edit) };
+        const change = commitImage(sub, edit);
+        return this.ids(sub).map(handle => ({ handle, change }));
     }
     /**
      * @template V
@@ -312,14 +344,10 @@ export class Subscriptions {
      * @returns {Subscription<V, Slots, Keys>}
      */
     subscribe(want, args, decode, payload) {
-        const sub = this.add(want, args, decode);
-        if (payload)
-            sub.event = { decode: payload };
-        return (/**
-         * @type {typeof this.reader<V, Slots, Keys>}
-         */
-        (this.reader))(sub);
+        return this.open(want, args, decode, payload).handle;
     }
+    /** A handle on the interest in `want` with `args` and `decode`, opening the interest unless a live
+     * one has them all. `fresh` is true for a new interest. */
     /**
      * @template V
      * @template {object} Slots
@@ -327,13 +355,13 @@ export class Subscriptions {
      * @param {Want} want
      * @param {Uint8Array} args
      * @param {SubscriptionCodec<V, Slots, Keys>} [decode]
-     * @returns {Sub}
+     * @param {DecodePayload<unknown>} [payload]
+     * @returns {{handle: Subscription<V, Slots, Keys>; sub: Sub; fresh: boolean}}
      */
-    add(want, args, decode) {
-        if (this.findWant(want) === undefined)
+    open(want, args, decode, payload) {
+        const slot = this.findWant(want);
+        if (slot === undefined)
             throw new ClientError('UnknownWant');
-        if (this.nextHandle > 0xffffffff)
-            throw new ClientError('SubscriptionCapacity');
         const codec = (/**
          * @type {Sub['codec']}
          */
@@ -341,8 +369,40 @@ export class Subscriptions {
          * @type {unknown}
          */
         ((decode ?? rawSubscription)))));
-        const sub = { handle: this.nextHandle++, want: copyWant(want), args: args.slice(), active: true, codec, restorable: true };
+        let id = this.codecs.get(codec);
+        if (id === undefined)
+            this.codecs.set(codec, id = this.nextCodec++);
+        const key = payload ? undefined : `${slot}:${id}:${hex(args)}`;
+        const found = key === undefined ? undefined : this.shared.get(key);
+        if (found)
+            return { handle: this.reader(found, this.mint()), sub: found, fresh: false };
+        const sub = this.add(want, args, codec);
+        if (payload)
+            sub.event = { decode: payload };
+        if (key !== undefined) {
+            this.shared.set(key, sub);
+            this.sharedKey.set(sub, key);
+        }
+        return { handle: this.reader(sub, sub.handle), sub, fresh: true };
+    }
+    /**
+     * @returns {number}
+     */
+    mint() {
+        if (this.nextHandle > 0xffffffff)
+            throw new ClientError('SubscriptionCapacity');
+        return this.nextHandle++;
+    }
+    /**
+     * @param {Want} want
+     * @param {Uint8Array} args
+     * @param {Sub['codec']} codec
+     * @returns {Sub}
+     */
+    add(want, args, codec) {
+        const sub = { handle: this.mint(), want: copyWant(want), args: args.slice(), active: true, codec, restorable: true };
         this.entries.add(sub);
+        this.holders.set(sub, new Set());
         this.schedule();
         return sub;
     }
@@ -351,11 +411,38 @@ export class Subscriptions {
      * @template {object} Slots
      * @template {Record<keyof Slots, unknown>} Keys
      * @param {Sub} sub
+     * @param {number} id
      * @returns {Subscription<V, Slots, Keys>}
      */
-    reader(sub) {
-        return subscriptionHandle(sub, sub.codec, () => {
-            if (!sub.active)
+    reader(sub, id) {
+        /**
+         * @type {Holder}
+         */
+        const holder = { id, active: true, sub };
+        (/**
+         * @type {Set<Holder>}
+         */
+        (this.holders.get(sub))).add(holder);
+        /**
+         * @type {HolderState}
+         */
+        const state = {
+            handle: id, want: sub.want, args: sub.args,
+            get active() { return holder.active; },
+            get image() { return sub.image; },
+            get restored() { return sub.restored; },
+            get proof() { return sub.proof; },
+            get due() { return sub.due; },
+            get cover() { return sub.cover; },
+            get wireId() { return sub.wireId; },
+        };
+        return subscriptionHandle(state, sub.codec, () => {
+            if (!holder.active)
+                return;
+            holder.active = false;
+            const held = this.holders.get(sub);
+            held?.delete(holder);
+            if (!sub.active || (held && held.size > 0))
                 return;
             this.remove(sub);
             this.removed(sub.handle);
@@ -382,7 +469,15 @@ export class Subscriptions {
      * @returns {LiveRoom<S, M, V, Slots, Keys>}
      */
     room(want, args, handlers, decode, live) {
-        const sub = this.add(want, args, decode);
+        if (this.findWant(want) === undefined)
+            throw new ClientError('UnknownWant');
+        const sub = this.add(want, args, (/**
+         * @type {Sub['codec']}
+         */
+        ((/**
+         * @type {unknown}
+         */
+        (decode)))));
         const room = new RoomMember((/**
          * @type {RoomCodec<unknown, unknown>}
          */
@@ -397,7 +492,7 @@ export class Subscriptions {
         (room.handle((/**
          * @type {typeof this.reader<V, Slots, Keys>}
          */
-        (this.reader))(sub))));
+        (this.reader))(sub, sub.handle))));
     }
     /**
      * @returns {{handles: number[]; events: number[]}}
@@ -414,9 +509,9 @@ export class Subscriptions {
         this.instances.clear();
         for (const sub of this.entries) {
             if (sub.image) {
-                handles.push(sub.handle);
+                handles.push(...this.ids(sub));
                 if (sub.event)
-                    events.push(sub.handle);
+                    events.push(...this.ids(sub));
                 // A Gap invalidates a restored image like any other, and none is restored in its place.
                 sub.restored = sub.restorable = false;
             }
@@ -435,6 +530,14 @@ export class Subscriptions {
     remove(sub) {
         if (sub.wireId !== undefined)
             this.instances.delete(sub.wireId);
+        for (const holder of this.holders.get(sub) ?? [])
+            holder.active = false;
+        this.holders.delete(sub);
+        const key = this.sharedKey.get(sub);
+        if (key !== undefined) {
+            this.shared.delete(key);
+            this.sharedKey.delete(sub);
+        }
         sub.active = false;
         sub.wireId = undefined;
         sub.image = sub.proof = sub.cover = undefined;

@@ -1,6 +1,6 @@
 import {ClientError} from './client-api.js';
 import type {DecodePayload, Occurrence} from './event.js';
-import {commitImage, foldGroups, groupCovers, rawSubscription, stageImageValue, subscriptionHandle,
+import {commitImage, foldGroups, groupCovers, key as hex, rawSubscription, stageImageValue, subscriptionHandle,
   type BatchFrame, type Proof, type Sub, type Subscription, type SubscriptionCodec} from './image.js';
 import {copyWant, type FindWant} from './bindings.js';
 import type {Content} from './publication.js';
@@ -10,10 +10,21 @@ import type {Frame, Group, Part, Round, Want} from './protocol/frame.js';
 import type {Snapshot} from './persistence.js';
 import type {StepEffect} from './protocol/step.js';
 
+// One handle on an interest. Handles with one entry, argument bytes and codec share an interest:
+// its wire instance, its image and what the image proves. The interest ends with its last handle.
+// A Room or event handle has an interest of its own, as its sends and occurrences are its own.
+interface Holder { readonly id: number; active: boolean; readonly sub: Sub }
+type HolderState = Pick<Sub, 'handle' | 'active' | 'want' | 'args' | 'image' | 'restored' | 'proof' | 'due' | 'cover' | 'wireId'>;
+
 export class Subscriptions {
   readonly entries = new Set<Sub>();
   readonly rooms = new Map<Sub, RoomMember>();
   private readonly instances = new Map<number, Sub>();
+  private readonly holders = new Map<Sub, Set<Holder>>();
+  private readonly shared = new Map<string, Sub>();
+  private readonly sharedKey = new Map<Sub, string>();
+  private readonly codecs = new WeakMap<object, number>();
+  private nextCodec = 0;
   private nextHandle = 0;
   private nextWire = 0;
   readonly credit = new SendCredit();
@@ -64,9 +75,9 @@ export class Subscriptions {
         replaced: group.replaced, covers: group.covers});
     }
     events.sort((a, b) => a.occurrence.order - b.occurrence.order || a.wire - b.wire);
-    const mapped = accepted.map((group): Group => group.tag === 'Complete'
-      ? {tag: 'Complete', values: [this.instances.get(group.values[0])!.handle, group.values[1], group.values[2], group.values[3]]}
-      : {tag: 'Delta', values: [this.instances.get(group.values[0])!.handle, group.values[1], group.values[2], group.values[3], group.values[4]]});
+    const mapped = accepted.flatMap(group => this.ids(this.instances.get(group.values[0])!).map((id): Group => group.tag === 'Complete'
+      ? {tag: 'Complete', values: [id, group.values[1], group.values[2], group.values[3]]}
+      : {tag: 'Delta', values: [id, group.values[1], group.values[2], group.values[3], group.values[4]]}));
     return {edits, groups: mapped, completes: initialized, events: events.map(({handle, occurrence}) => ({handle, occurrence}))};
   }
 
@@ -77,7 +88,8 @@ export class Subscriptions {
       // The instance's first group is a Complete, which replaces a restored image from empty.
       sub.restored = sub.restorable = false;
       sub.cover = replaced ? covers : new Map([...sub.cover ?? [], ...covers]);
-      content.push({handle: sub.handle, change: commitImage(sub, edit)});
+      const change = commitImage(sub, edit);
+      for (const handle of this.ids(sub)) content.push({handle, change});
       subs.push(sub);
       const raw = edit.value?.raw;
       // runner.Grant is a little-endian u32 tag: Denied 0, Watch 1, Spoke 2, Join 3.
@@ -136,10 +148,16 @@ export class Subscriptions {
 
   find(id: number): Sub | undefined { return this.instances.get(id); }
 
+  /** The handle ids of the interest's live holders, which every unit about the interest names. */
+  ids(sub: Sub): number[] {
+    const held = this.holders.get(sub);
+    return held ? [...held].map(holder => holder.id) : [sub.handle];
+  }
+
   // Makes a stored snapshot the image of a handle that has had none this session: held and not
   // current. Returns the replacement to publish, or nothing when an image arrived first or the
   // snapshot does not decode.
-  restore(sub: Sub, snapshot: Snapshot): Content | undefined {
+  restore(sub: Sub, snapshot: Snapshot): Content[] | undefined {
     if (!sub.active || !sub.restorable || sub.image) return;
     const rows = snapshot.rows.map(({slot, key, value}) => ({slot, key, value: {tag: 'Some' as const, value}}));
     let edit: ReturnType<typeof stageImageValue>;
@@ -148,30 +166,66 @@ export class Subscriptions {
     sub.restorable = false;
     sub.restored = true;
     sub.cover = undefined;
-    return {handle: sub.handle, change: commitImage(sub, edit)};
+    const change = commitImage(sub, edit);
+    return this.ids(sub).map(handle => ({handle, change}));
   }
 
   subscribe<V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(want: Want, args: Uint8Array,
     decode?: SubscriptionCodec<V, Slots, Keys>, payload?: DecodePayload<unknown>): Subscription<V, Slots, Keys> {
-    const sub = this.add(want, args, decode);
-    if (payload) sub.event = {decode: payload};
-    return this.reader<V, Slots, Keys>(sub);
+    return this.open(want, args, decode, payload).handle;
   }
 
-  private add<V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(want: Want, args: Uint8Array,
-    decode?: SubscriptionCodec<V, Slots, Keys>): Sub {
-    if (this.findWant(want) === undefined) throw new ClientError('UnknownWant');
-    if (this.nextHandle > 0xffffffff) throw new ClientError('SubscriptionCapacity');
+  /** A handle on the interest in `want` with `args` and `decode`, opening the interest unless a live
+   * one has them all. `fresh` is true for a new interest. */
+  open<V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(want: Want, args: Uint8Array,
+    decode?: SubscriptionCodec<V, Slots, Keys>, payload?: DecodePayload<unknown>):
+    {handle: Subscription<V, Slots, Keys>; sub: Sub; fresh: boolean} {
+    const slot = this.findWant(want);
+    if (slot === undefined) throw new ClientError('UnknownWant');
     const codec = (decode ?? rawSubscription) as unknown as Sub['codec'];
-    const sub = {handle: this.nextHandle++, want: copyWant(want), args: args.slice(), active: true, codec, restorable: true};
+    let id = this.codecs.get(codec);
+    if (id === undefined) this.codecs.set(codec, id = this.nextCodec++);
+    const key = payload ? undefined : `${slot}:${id}:${hex(args)}`;
+    const found = key === undefined ? undefined : this.shared.get(key);
+    if (found) return {handle: this.reader(found, this.mint()), sub: found, fresh: false};
+    const sub = this.add(want, args, codec);
+    if (payload) sub.event = {decode: payload};
+    if (key !== undefined) { this.shared.set(key, sub); this.sharedKey.set(sub, key); }
+    return {handle: this.reader(sub, sub.handle), sub, fresh: true};
+  }
+
+  private mint(): number {
+    if (this.nextHandle > 0xffffffff) throw new ClientError('SubscriptionCapacity');
+    return this.nextHandle++;
+  }
+
+  private add(want: Want, args: Uint8Array, codec: Sub['codec']): Sub {
+    const sub = {handle: this.mint(), want: copyWant(want), args: args.slice(), active: true, codec, restorable: true};
     this.entries.add(sub);
+    this.holders.set(sub, new Set());
     this.schedule();
     return sub;
   }
 
-  private reader<V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(sub: Sub): Subscription<V, Slots, Keys> {
-    return subscriptionHandle(sub, sub.codec, () => {
-      if (!sub.active) return;
+  private reader<V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(sub: Sub, id: number): Subscription<V, Slots, Keys> {
+    const holder: Holder = {id, active: true, sub};
+    this.holders.get(sub)!.add(holder);
+    const state: HolderState = {
+      handle: id, want: sub.want, args: sub.args,
+      get active() { return holder.active; },
+      get image() { return sub.image; },
+      get restored() { return sub.restored; },
+      get proof() { return sub.proof; },
+      get due() { return sub.due; },
+      get cover() { return sub.cover; },
+      get wireId() { return sub.wireId; },
+    };
+    return subscriptionHandle(state, sub.codec, () => {
+      if (!holder.active) return;
+      holder.active = false;
+      const held = this.holders.get(sub);
+      held?.delete(holder);
+      if (!sub.active || (held && held.size > 0)) return;
       this.remove(sub);
       this.removed(sub.handle);
     });
@@ -183,10 +237,11 @@ export class Subscriptions {
 
   room<S, M, V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(want: Want, args: Uint8Array,
     handlers: RoomHandlers<S, M>, decode: SubscriptionCodec<V, Slots, Keys>, live: RoomCodec<S, M>): LiveRoom<S, M, V, Slots, Keys> {
-    const sub = this.add(want, args, decode);
+    if (this.findWant(want) === undefined) throw new ClientError('UnknownWant');
+    const sub = this.add(want, args, decode as unknown as Sub['codec']);
     const room = new RoomMember(live as RoomCodec<unknown, unknown>, handlers as RoomHandlers<unknown, unknown>, this.link, sub, this.credit);
     this.rooms.set(sub, room);
-    return room.handle(this.reader<V, Slots, Keys>(sub)) as LiveRoom<S, M, V, Slots, Keys>;
+    return room.handle(this.reader<V, Slots, Keys>(sub, sub.handle)) as LiveRoom<S, M, V, Slots, Keys>;
   }
 
   clear(): {handles: number[]; events: number[]} {
@@ -194,8 +249,8 @@ export class Subscriptions {
     this.instances.clear();
     for (const sub of this.entries) {
       if (sub.image) {
-        handles.push(sub.handle);
-        if (sub.event) events.push(sub.handle);
+        handles.push(...this.ids(sub));
+        if (sub.event) events.push(...this.ids(sub));
         // A Gap invalidates a restored image like any other, and none is restored in its place.
         sub.restored = sub.restorable = false;
       }
@@ -209,6 +264,10 @@ export class Subscriptions {
 
   remove(sub: Sub): void {
     if (sub.wireId !== undefined) this.instances.delete(sub.wireId);
+    for (const holder of this.holders.get(sub) ?? []) holder.active = false;
+    this.holders.delete(sub);
+    const key = this.sharedKey.get(sub);
+    if (key !== undefined) { this.shared.delete(key); this.sharedKey.delete(sub); }
     sub.active = false;
     sub.wireId = undefined;
     sub.image = sub.proof = sub.cover = undefined;

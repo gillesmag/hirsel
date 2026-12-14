@@ -28,15 +28,15 @@ export function signalLaws({signals,setup,ready,want,bytes,row,complete,delta,ba
     const scripts=[];
     const adapter=signals(h.client,{previews:{'main/board':(args,projection)=>scripts[args[0]]?.(projection)},
       onError:error=>h.diagnostics.push(String(error))});
-    const subscribe=()=>{
+    const subscribe=(n=1)=>{
       const changes=[];
-      const committed=h.client.subscribe(want,bytes(1));
+      const committed=h.client.subscribe(want,bytes(n));
       const sub=adapter.track(committed,(handle,change)=>{
         changes.push({change, image:handle.map(0), value:handle.value()});
       });
       return {sub,changes,committed};
     };
-    const left=subscribe(), right=second ? subscribe() : undefined;
+    const left=subscribe(), right=second ? subscribe(2) : undefined;
     await settle();
     // Runner's order at one version: the content Batch whose Round advances the replied queues, with
     // `due` naming instances it leaves due, then the replies in a Batch that carries no Round.
@@ -267,7 +267,10 @@ export function signalLaws({signals,setup,ready,want,bytes,row,complete,delta,ba
         const subs=registered.map(on=>signals(h.client,{previews:on ? previews : {}})
           .track(h.client.subscribe(want,bytes(1)),()=>{}));
         await settle();
-        h.server.emit(h.server.sockets.at(-1),batch(1n,subs.map((_,wire)=>complete(wire,[row(0,1,10)]))));
+        // Handles on one entry and arguments share one instance.
+        const wires=h.server.sent.filter(frame=>frame.tag==='Subscribe').map(frame=>frame.values[0]);
+        assert.deepEqual(wires,[0]);
+        h.server.emit(h.server.sockets.at(-1),batch(1n,wires.map(wire=>complete(wire,[row(0,1,10)]))));
         await settle();
         return {h,subs};
       }

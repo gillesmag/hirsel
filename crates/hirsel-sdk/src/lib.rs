@@ -676,8 +676,10 @@ fn generate_with_frame(
                 );
                 continue;
             }
+            // One codec per bind, so that handles on equal arguments share the client's interest.
+            entries.push_str(&format!("const query{i} = {decode};\n"));
             entries.push_str(&format!(
-                "{} = withEntry((/** @type {{codec.{arg_name}}} */ args, /** @type {{(() => void) | undefined}} */ changed = undefined, /** @type {{((reason: ViewEnd) => void) | undefined}} */ ended = undefined) => observeView(client,client.subscribe(want[{i}],codec.{arg_name}.encode(args),{decode}),changed,ended), stub[{i}]);\n",
+                "{} = withEntry((/** @type {{codec.{arg_name}}} */ args, /** @type {{(() => void) | undefined}} */ changed = undefined, /** @type {{((reason: ViewEnd) => void) | undefined}} */ ended = undefined) => observeView(client,client.subscribe(want[{i}],codec.{arg_name}.encode(args),query{i}),changed,ended), stub[{i}]);\n",
                 at("subscribeDecoded")
             ));
             let sub = format!("Subscription<codec.{value}, {slots}, {keys}> & Viewable<Shape{i}>");
