@@ -5,7 +5,10 @@ fn list_element(c: check.Checked, t: u32) -> Option[u32] {
     if t == types.STRING {
         return Some(types.U8)
     }
-    types.element(c.tys, t)
+    match types.element(c.tys, t) {
+        Some(el) => Some(el),
+        None => types.deque_element(c.tys, t),
+    }
 }
 
 // The address of the first of `count` new last elements of the list at `ptr`.

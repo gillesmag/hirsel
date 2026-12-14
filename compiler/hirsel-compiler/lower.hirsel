@@ -1131,7 +1131,17 @@ fn call_expr(
         let Some(el) = types.option_of(c.tys, ty) else {
             return refuse(m, e, "pop of a non-list")
         }
-        pop(m, c, mut l, values[0], el, words(m, c, ty))
+        pop(m, c, mut l, values[0], el, words(m, c, ty), false)
+    } else if kind == check.POP_FRONT {
+        let Some(el) = types.option_of(c.tys, ty) else {
+            return refuse(m, e, "pop of a non-deque")
+        }
+        pop(m, c, mut l, values[0], el, words(m, c, ty), true)
+    } else if kind == check.DEQUE_GET {
+        let Some(el) = types.option_of(c.tys, ty) else {
+            return refuse(m, e, "get of a non-deque")
+        }
+        get_at(m, c, mut l, values[0], values[1], el, words(m, c, ty))
     } else if kind == check.LIST_FILL {
         let el = type_at(c, m.args[int.widen(args.start) + 2].value)
         fill(m, c, mut l, values[0], values[1], el, slice(values, 2, list.len(values) - 2))

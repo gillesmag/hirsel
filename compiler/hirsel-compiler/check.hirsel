@@ -111,6 +111,12 @@ pub const LIST_SET: u8 = 44
 /// `replace(mut place, value)`: store the value at the place and give the one it replaces.
 pub const REPLACE: u8 = 45
 
+/// `deque.get`: the element at an index, or `None` past the end.
+pub const DEQUE_GET: u8 = 46
+
+/// `deque.pop_front`: the first element, removed, or `None` when empty.
+pub const POP_FRONT: u8 = 47
+
 pub type Signature {
     params: List[u32],
     modes: List[u8],
@@ -501,6 +507,10 @@ fn resolve_type(
             if spelled(m, n, "List") && arity == 1 {
                 let e = resolve_type(m, mut c, unit, args[0])?
                 return Ok(intern(mut c, types.ListOf(e)))
+            }
+            if spelled(m, n, "Deque") && arity == 1 {
+                let e = resolve_type(m, mut c, unit, args[0])?
+                return Ok(intern(mut c, types.DequeOf(e)))
             }
             if spelled(m, n, "Result") && arity == 2 {
                 let o = resolve_type(m, mut c, unit, args[0])?

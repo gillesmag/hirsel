@@ -181,6 +181,7 @@ fn select(mut l: Lower, condition: ir.ValueId, yes: ir.ValueId, no: ir.ValueId) 
 }
 
 // The last element of the list at `ptr`, removed, as an `Option` of `words` words.
+// Remove the last element of the list at `ptr`, or the first when `front`.
 fn pop(
     m: source.syntax.Module,
     c: check.Checked,
@@ -188,6 +189,7 @@ fn pop(
     ptr: ir.ValueId,
     el: u32,
     n_words: u64,
+    front: bool,
 ) -> List[ir.ValueId] {
     let none = block(mut l, 0)
     let some = block(mut l, 0)
@@ -204,11 +206,53 @@ fn pop(
     let tag = constant(mut l, 1)
     let last = binary_op(mut l, ir.Sub, types.U64, n, tag)
     let size = constant(mut l, element_size(m, c, el))
-    let addr = one(runtime(mut l, "list_at", [ptr, last, size], 1, true))
+    let at = if front {
+        zero
+    } else {
+        last
+    }
+    let addr = one(runtime(mut l, "list_at", [ptr, at, size], 1, true))
+    let mut out: List[ir.ValueId] = [tag]
+    list.append(mut out, element(m, c, mut l, el, addr))
+    if front {
+        let from = binary_op(mut l, ir.Add, types.U64, addr, size)
+        let span = binary_op(mut l, ir.Mul, types.U64, last, size)
+        let _ = runtime(mut l, "move_bytes", [addr, from, span], 0, false)
+    }
+    zeros(mut l, n_words - list.len(out), mut out)
+    store_word(mut l, ptr, 1, last)
+    jump(mut l, join, out)
+    l.cur = Some(join)
+    params_of(l, join)
+}
+
+// The element at `index` of the list at `ptr`, as an option.
+fn get_at(
+    m: source.syntax.Module,
+    c: check.Checked,
+    mut l: Lower,
+    ptr: ir.ValueId,
+    index: ir.ValueId,
+    el: u32,
+    n_words: u64,
+) -> List[ir.ValueId] {
+    let none = block(mut l, 0)
+    let some = block(mut l, 0)
+    let join = block(mut l, n_words)
+    let n = read_word(mut l, ptr, 1)
+    let inside = compare(mut l, ir.Lt, types.U64, index, n)
+    branch(mut l, inside, some, none)
+    l.cur = Some(none)
+    let mut nothing: List[ir.ValueId] = list.new()
+    zeros(mut l, n_words, mut nothing)
+    jump(mut l, join, nothing)
+    l.cur = Some(some)
+    let tag = constant(mut l, 1)
+    let size = constant(mut l, element_size(m, c, el))
+    let addr = one(runtime(mut l, "list_at", [ptr, index, size], 1, true))
     let mut out: List[ir.ValueId] = [tag]
     list.append(mut out, element(m, c, mut l, el, addr))
     zeros(mut l, n_words - list.len(out), mut out)
-    store_word(mut l, ptr, 1, last)
     jump(mut l, join, out)
     l.cur = Some(join)
     params_of(l, join)

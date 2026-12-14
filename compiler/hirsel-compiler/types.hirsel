@@ -56,6 +56,7 @@ pub type TypeRow: key =
     | RecordOf(u32)
     | SumOf(u32)
     | ListOf(u32)
+    | DequeOf(u32)
     | OptionOf(u32)
     | ResultOf(ok: u32, err: u32)
     | TupleOf(head: u32, rest: u32)
@@ -133,6 +134,7 @@ pub fn type_text(m: source.syntax.Module, tys: List[TypeRow], t: u32) -> String 
             RecordOf(r) => check.token_text(m, m.records[int.widen(r)].name),
             SumOf(x) => check.token_text(m, m.sums[int.widen(x)].name),
             ListOf(e) => "List[\(type_text(m, tys, e))]",
+            DequeOf(e) => "Deque[\(type_text(m, tys, e))]",
             OptionOf(e) => "Option[\(type_text(m, tys, e))]",
             ResultOf(ok: o, err: e) => "Result[\(type_text(m, tys, o)), \(type_text(m, tys, e))]",
             TupleOf(..) => {
@@ -208,7 +210,7 @@ pub fn words(m: source.syntax.Module, tys: List[TypeRow], field_ty: List[u32], t
             }
             1 + most
         }
-        ListOf(_) => 1,
+        ListOf(_) | DequeOf(_) => 1,
         OptionOf(e) => 1 + words(m, tys, field_ty, e),
         ResultOf(ok: o, err: e) => {
             let a = words(m, tys, field_ty, o)
@@ -329,7 +331,7 @@ pub fn plain(m: source.syntax.Module, tys: List[TypeRow], field_ty: List[u32], t
             }
             true
         }
-        ListOf(_) => false,
+        ListOf(_) | DequeOf(_) => false,
         CallableOf(..) => false,
         TupleOf(head: h, rest: r) => {
             plain(m, tys, field_ty, h) && (r == NO_TYPE || plain(m, tys, field_ty, r))
@@ -372,7 +374,7 @@ pub fn sized(
             }
             true
         }
-        ListOf(_) => true,
+        ListOf(_) | DequeOf(_) => true,
         TupleOf(head: h, rest: r) => {
             sized(m, tys, field_ty, h, depth + 1) && sized(m, tys, field_ty, r, depth + 1)
         }
@@ -407,6 +409,17 @@ pub fn element(tys: List[TypeRow], t: u32) -> Option[u32] {
     }
     match tys[int.widen(t)] {
         ListOf(e) => Some(e),
+        _ => None,
+    }
+}
+
+/// The element type of a deque type.
+pub fn deque_element(tys: List[TypeRow], t: u32) -> Option[u32] {
+    if int.widen(t) < FIRST_COMPOSITE {
+        return None
+    }
+    match tys[int.widen(t)] {
+        DequeOf(e) => Some(e),
         _ => None,
     }
 }
