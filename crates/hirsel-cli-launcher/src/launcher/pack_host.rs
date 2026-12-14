@@ -620,6 +620,10 @@ impl Host<'_> {
                 if polled.reap_woken {
                     dirty_reap |= self.reap_places(runtime);
                 }
+                if !polled.order_ready {
+                    // Trap retired text while idle so the next install starts without it.
+                    let _ = self.installer.loader().reclaim();
+                }
                 if dirty_reap
                     && (polled.timed_out
                         || !polled.order_ready
