@@ -341,6 +341,9 @@ pub opaque type Host {
     journal: JournalState,
     cut_finds: List[CutFindWork],
     package_dev: bool,
+    // The package dev Catalog's member keys, which are its dev groups' names: the keys of
+    // `dev_members`, loaded at open and added in the transaction that registers each one.
+    dev_members: Map[String, ()],
     loopback_origins: bool,
     scheduler: BackgroundScheduler,
     due_registers: Map[String, u64],
@@ -1694,8 +1697,10 @@ pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Req
         PlaceDropped(place, incarnation) => {
             let _ = place_dropped(mut h, place, incarnation, mut out)
         },
-        DevRegister(id, address) => dev_register(mut h, id, address, mut out),
-        DevLaunch(id, assembly, args, mode) => dev_launch(mut h, id, assembly, args, mode, mut out),
+        DevRegister(id, key, address) => dev_register(mut h, id, key, address, mut out),
+        DevLaunch(id, key, assembly, args, mode) => {
+            dev_launch(mut h, id, key, assembly, args, mode, mut out)
+        },
         DevAccept(id, c, ready) => dev_accept(mut h, id, c, ready, mut out),
         DevEdit(id, c, command) => dev_edit(mut h, id, c, command, mut out),
     }

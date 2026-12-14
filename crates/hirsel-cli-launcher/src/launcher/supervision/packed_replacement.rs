@@ -46,7 +46,7 @@ impl ChildSupervisor {
                     order,
                     pack.launches
                         .get(child)
-                        .filter(|_| pack.config.dev_workdir.is_none())
+                        .filter(|_| !pack.config.dev)
                         .map(|head| cold_launch(head, *activation, *generation, image)),
                 )
             }

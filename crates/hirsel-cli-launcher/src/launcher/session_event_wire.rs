@@ -43,6 +43,99 @@ impl Wire for TailOutcome {
     }
 }
 
+/// A package dev service argument (`launcher.ServiceArg`): literal text, or a typed
+/// endpoint of the checked App that the dev Catalog resolves to text before launch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ServiceArg {
+    Text(String),
+    Endpoint(EndpointValue),
+}
+
+/// `launcher.EndpointProtocol`, in its variant order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EndpointProtocol {
+    Http,
+    Stream,
+    Datagram,
+    Runner,
+    Turn,
+}
+
+/// `launcher.EndpointBinding`, in its variant order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EndpointBinding {
+    Absent,
+    External,
+    Session,
+    Contract,
+}
+
+/// `launcher.EndpointValue`: `consumer` and `provider` are App member keys, each the name
+/// of its dev group.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EndpointValue {
+    pub consumer: String,
+    pub slot: String,
+    pub provider: String,
+    pub export: String,
+    pub address: String,
+    pub protocol: EndpointProtocol,
+    pub required: bool,
+    pub source: EndpointBinding,
+}
+
+impl Wire for ServiceArg {
+    fn put(&self, w: &mut Writer) {
+        match self {
+            Self::Text(text) => {
+                w.u32(0);
+                w.bytes(text.as_bytes());
+            }
+            Self::Endpoint(e) => {
+                w.u32(1);
+                for text in [&e.consumer, &e.slot, &e.provider, &e.export, &e.address] {
+                    w.bytes(text.as_bytes());
+                }
+                w.u32(e.protocol as u32);
+                w.bool(e.required);
+                w.u32(e.source as u32);
+            }
+        }
+    }
+
+    fn get(r: &mut Reader<'_>) -> io::Result<Self> {
+        match r.u32()? {
+            0 => Ok(Self::Text(r.string()?)),
+            1 => Ok(Self::Endpoint(EndpointValue {
+                consumer: r.string()?,
+                slot: r.string()?,
+                provider: r.string()?,
+                export: r.string()?,
+                address: r.string()?,
+                protocol: match r.u32()? {
+                    0 => EndpointProtocol::Http,
+                    1 => EndpointProtocol::Stream,
+                    2 => EndpointProtocol::Datagram,
+                    3 => EndpointProtocol::Runner,
+                    4 => EndpointProtocol::Turn,
+                    _ => return Err(malformed("endpoint protocol")),
+                },
+                required: r.bool()?,
+                source: match r.u32()? {
+                    0 => EndpointBinding::Absent,
+                    1 => EndpointBinding::External,
+                    2 => EndpointBinding::Session,
+                    3 => EndpointBinding::Contract,
+                    _ => return Err(malformed("endpoint binding")),
+                },
+            })),
+            _ => Err(malformed("service argument")),
+        }
+    }
+}
+
+/// One Bucket founder dispatch. Place 0 plans on the parent with read-only keys;
+/// Place P founds the reserved child with a grant for exactly `keys`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BucketFounderRequest {
     pub source: Child,
@@ -508,11 +601,20 @@ session_wire!(Event, "event tag", w, r;
         => Self::ForkRan(Attempt::get(r)?, r.u64()?, r.bytes()?),
     40 => PlaceDropped(place, incarnation) { w.u64(*place); w.u64(*incarnation); }
         => Self::PlaceDropped(r.u64()?, r.u64()?),
-    42 => DevRegister(sequence, listen) { w.u64(*sequence); w.bytes(listen.as_bytes()); }
-        => Self::DevRegister(r.u64()?, r.string()?),
-    43 => DevLaunch(sequence, assembly, args, mode) {
-        w.u64(*sequence); w.bytes(assembly); w.strings(args); mode.put(w);
-    } => Self::DevLaunch(r.u64()?, r.bytes()?, r.strings()?, Mode::get(r)?),
+    42 => DevRegister(sequence, member, listen) {
+        w.u64(*sequence); w.bytes(member.as_bytes()); w.bytes(listen.as_bytes());
+    } => Self::DevRegister(r.u64()?, r.string()?, r.string()?),
+    43 => DevLaunch(sequence, member, assembly, args, mode) {
+        w.u64(*sequence); w.bytes(member.as_bytes()); w.bytes(assembly);
+        w.len(args.len());
+        for arg in args { arg.put(w); }
+        mode.put(w);
+    } => {
+        let (sequence, member, assembly) = (r.u64()?, r.string()?, r.bytes()?);
+        let n = r.count(8)?;
+        let args = (0..n).map(|_| ServiceArg::get(r)).collect::<io::Result<_>>()?;
+        Self::DevLaunch(sequence, member, assembly, args, Mode::get(r)?)
+    },
     44 => DevAccept(sequence, child, ready) {
         w.u64(*sequence); child.put(w); ready.put(w);
     } => Self::DevAccept(r.u64()?, Child::get(r)?, PlaceReady::get(r)?),

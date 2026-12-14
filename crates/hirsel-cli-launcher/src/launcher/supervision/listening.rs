@@ -144,6 +144,7 @@ impl ChildSupervisor {
         self.bound(group)
     }
 
+    #[cfg(test)]
     pub(in crate::launcher) fn pack_host_pid(&self) -> Option<libc::pid_t> {
         self.packs().find_map(super::packed::PackHost::pid)
     }

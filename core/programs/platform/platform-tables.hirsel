@@ -14,7 +14,9 @@ pub opaque type Tables {
     standalone_buckets: store.Table[u64, launcher.Seat],
     activations: store.Table[(u64, u64), Bytes],
     wake: store.Table[String, WakeRow],
-    dev_launches: store.Table[String, DevLaunchRow],
+    // The package dev Catalog's members by exact App member key, one per registered dev
+    // group; `Host.dev_members` mirrors the keys.
+    dev_members: store.Table[String, DevMemberRow],
     dirty: store.Table[String, u64],
     due: store.Table[DueKey, u8],
     deploys: store.Table[String, DeployRow],
@@ -61,6 +63,34 @@ fn declared[K, V](
 ) -> Result[store.Table[K, V], store.Error] {
     let table = store.declare_table_with(mut d, name, take key, take value)?
     store.finish(mut d, take table)
+}
+
+// A Catalog written before package dev was keyed by App member held its one `dev` group's
+// launch intent in `platform.dev_launches`, a row written by the first launch. `open(Migrate)`
+// seeds each into `platform.dev_members` at the signed Place it launched on, so the member
+// keeps its Place, group and Store; the old table is dropped in the same schema commit.
+type OldDevLaunchRow: codec + send was platform.DevLaunchRow {
+    launch: launcher.Launch,
+    staged: Option[runner.HostCommand]
+}
+
+fn dev_member_of_launch(
+    mut out: store.Seed,
+    mut _look: store.Lookup,
+    members: store.Target[String, DevMemberRow],
+    key: String,
+    take old: OldDevLaunchRow,
+) -> Result[(), Refused] {
+    let OldDevLaunchRow(launch: take launch, staged: take staged) = take old
+    let Some((place, _)) = launch.place else {
+        return Error(Denied("an old package dev launch has no signed Place"))
+    }
+    st(store.emit(
+        mut out,
+        members,
+        key,
+        DevMemberRow(place, launch: Some(take launch), staged: take staged),
+    ))
 }
 
 fn class_name_issued(mut _look: store.Lookup, _env: (), take _held: u8) -> Result[u64, ()] {
@@ -238,6 +268,23 @@ pub fn declare_tables(
     } else {
         None
     }
+    let dev_launches: store.FormerTable[
+        String,
+        OldDevLaunchRow,
+    ] = store.former_table(mut d, "platform.dev_launches", std.codec.key_string(), std.codec.of())?
+    let members: store.Target[
+        String,
+        DevMemberRow,
+    ] = store.seed_target(mut d, "platform.dev_members", std.codec.key_string(), std.codec.of())?
+    store.seed_from_former(
+        mut d,
+        "platform.dev_members_from_launches",
+        dev_launches,
+        [store.owns(members)],
+        store.read_list(0u64, list.new()),
+        members,
+        dev_member_of_launch,
+    )?
     if store.version(before) != 0 && store.has_table(before, "platform.class_children")? {
         store.former(mut d, "platform.class_children")?
     }
@@ -350,9 +397,9 @@ pub fn declare_tables(
             std.codec.of_bytes(),
         )?,
         wake: declared(mut d, "platform.wake", std.codec.key_string(), std.codec.of())?,
-        dev_launches: declared(
+        dev_members: declared(
             mut d,
-            "platform.dev_launches",
+            "platform.dev_members",
             std.codec.key_string(),
             std.codec.of(),
         )?,
@@ -604,6 +651,7 @@ fn open_reserved(
         journal: journal_idle(),
         cut_finds: list.new(),
         package_dev: false,
+        dev_members: map.new(),
         loopback_origins: false,
         scheduler: scheduler_init(first.fleet_background),
         due_registers: map.new(),
@@ -625,6 +673,7 @@ fn open_reserved(
     h.attestation_seed = take seed
     synced(mut h)?
     load_fleet_due_index(mut h)?
+    load_dev_members(mut h)?
     let mut out: List[launcher.Request] = list.new()
     list.push(mut out, Hello)
     Ok((take h, take out))

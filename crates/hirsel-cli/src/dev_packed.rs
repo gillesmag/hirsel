@@ -161,22 +161,34 @@ impl<'a> Supervisor<'a> {
         found.ok_or_else(|| "the Place module was not admitted".into())
     }
 
+    pub(super) fn service_arguments(&self) -> Vec<crate::launcher::session::ServiceArg> {
+        self.options
+            .arguments
+            .iter()
+            .cloned()
+            .map(crate::launcher::session::ServiceArg::Text)
+            .collect()
+    }
+
     pub(super) fn ensure_place_launcher(&mut self) -> Result<(), Error> {
         if self.packed.is_none() {
             self.directory.verify_path()?;
-            self.packed = Some(Packed::start(
+            let mut packed = Packed::start(
                 self.options.compiler,
                 &self.directory.store.join("fleet"),
-                &self.directory.store.join("app"),
-                &self.listener,
-                crate::launcher::place_key(&self.options.name),
-                &self.options.workdir,
+                1,
                 self.options.platform_host.as_deref(),
                 self.options.timing,
                 self.options.retired_code_bytes,
                 self.telemetry.clone(),
+            )?;
+            packed.register(
+                &self.options.name,
+                &self.listener,
+                (&self.options.workdir, &self.directory.store.join("app")),
                 stopped,
-            )?);
+            )?;
+            self.packed = Some(packed);
         }
         Ok(())
     }
@@ -214,8 +226,9 @@ impl<'a> Supervisor<'a> {
                 ready.check_registration(version, store, n_place, identity)
             }
         };
-        let arguments = &self.options.arguments;
+        let arguments = &self.service_arguments();
         let mut opened = self.packed.as_mut().expect("launched Catalog").open(
+            &self.options.name,
             host,
             arguments,
             (store, version.unwrap_or(0)),
@@ -226,6 +239,7 @@ impl<'a> Supervisor<'a> {
             // A lost predecessor install may have advanced the Catalog's own claim.
             let host = self.launch_image(image)?;
             opened = self.packed.as_mut().expect("launched Catalog").open(
+                &self.options.name,
                 host,
                 arguments,
                 (store, version.unwrap_or(0)),
@@ -242,6 +256,7 @@ impl<'a> Supervisor<'a> {
             let (current, id) = (*current, found.id);
             let host = self.launch_image(image)?;
             let reopened = self.packed.as_mut().expect("launched Catalog").open(
+                &self.options.name,
                 host,
                 arguments,
                 (Some(id), current),
@@ -300,7 +315,13 @@ impl<'a> Supervisor<'a> {
         generation.preserve();
         self.current.lock().unwrap().switching(true);
         let packed = self.packed.as_mut().expect("a packed Place serves");
-        let staged = packed.stage(host, facts, (store, proof.version, old.identity), stopped);
+        let staged = packed.stage(
+            &self.options.name,
+            host,
+            facts,
+            (store, proof.version, old.identity),
+            stopped,
+        );
         let staged = staged.unwrap_or_else(|error| PackedStage::Unproved(error.to_string()));
         match staged {
             PackedStage::Staged(version, describe) => {
@@ -320,7 +341,7 @@ impl<'a> Supervisor<'a> {
                 if stopped() {
                     return Ok(());
                 }
-                if let Err(error) = packed.publish(digest, stopped) {
+                if let Err(error) = packed.publish(&self.options.name, digest, stopped) {
                     return self.recover_stage(pending, error);
                 }
                 hirsel_meter::trace::mark("resident published");

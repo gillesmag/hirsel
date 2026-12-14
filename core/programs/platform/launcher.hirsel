@@ -68,6 +68,28 @@ pub type ClassBound: codec + send {
 
 pub type ServingRoom: codec + send = OwnerPool(String) | RequiredRoom(runner.ResolvedRoom)
 
+pub type ServiceArg: codec + send = ArgText(String) | ArgEndpoint(EndpointValue)
+
+// Variants are prefixed: `operator.Forward` and the cut pins own the bare names.
+pub type EndpointProtocol: codec + send =
+    ProtoHttp
+    | ProtoStream
+    | ProtoDatagram
+    | ProtoRunner
+    | ProtoTurn
+
+pub type EndpointBinding: codec + send = BindAbsent | BindExternal | BindSession | BindContract
+
+pub type EndpointValue: codec + send {
+    consumer: String,
+    slot: String,
+    provider: String,
+    export: String,
+    address: String,
+    protocol: EndpointProtocol,
+    required: bool,
+    source: EndpointBinding
+}
 pub type Serve: codec + send {
     activation: u64,
     idle: u64,
@@ -404,7 +426,10 @@ pub type Request: codec + send =
     | SampleWorkloads(u64, List[Child])
     | DropPlace(u64, u64)
     | RunFork(Group, Group, Attempt, u64, Bytes)
-    | DevResult(u64, Option[Child], String)
+    // A package dev request's answer: its sequence, the child it started, the refusal text
+    // ("" when accepted) and the member's persisted Place (`platform.dev_members`), present
+    // whenever the request names a registered member, whatever its outcome.
+    | DevResult(u64, Option[Child], String, Option[u64])
     | ReapFork(Child, Group, Attempt, u64, u64, u64, bool, bool)
     | ReadHubBindings(Child)
     | ReadForkPoint(Child, Group, Attempt, u64, u64, String, Bytes, Bytes, String)
@@ -523,8 +548,13 @@ pub type Event: codec + send =
     | CollectFailed
     | PlaceDropped(u64, u64)
     | ForkRan(Attempt, u64, Bytes)
-    | DevRegister(u64, String)
-    | DevLaunch(u64, Bytes, List[String], Mode)
+    // Package dev requests travel on the same private session as child reports. The dev
+    // Catalog is one per canonical workspace and App key; each selected member registers
+    // its own group, named by its exact member key, with its listen address, and launches
+    // into it with typed service arguments. Accept and Edit name the member through the
+    // child's group.
+    | DevRegister(u64, String, String)
+    | DevLaunch(u64, String, Bytes, List[ServiceArg], Mode)
     | DevAccept(u64, Child, runner.PlaceReady)
     | DevEdit(u64, Child, runner.HostCommand)
     | ForkReaped(Option[Child], Group, Attempt, u64)

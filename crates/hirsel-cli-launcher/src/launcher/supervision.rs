@@ -117,6 +117,14 @@ pub(super) struct InstalledCalls {
     opening_genesis: bool,
 }
 
+/// A package dev member's directories: the working directory its Place runs in and the
+/// `<store>/app` directory that stands for its Store.
+#[derive(Clone, Debug)]
+pub(in crate::launcher) struct DevDirs {
+    pub(in crate::launcher) workdir: PathBuf,
+    pub(in crate::launcher) store: PathBuf,
+}
+
 pub(super) struct ChildSupervisor {
     pub(super) broker: super::handover::HandoverBroker,
     pub(super) cores: super::cores_settings::Leases,
@@ -153,8 +161,9 @@ pub(super) struct ChildSupervisor {
     pub(super) retired_code_bytes: u64,
     named_packs: std::collections::BTreeMap<crate::launcher::session::PoolId, packed::PackHost>,
     pub(super) pack_slots: PackSlots,
-    dev_workdir: Option<PathBuf>,
-    dev_store: Option<PathBuf>,
+    /// Package dev's members by group name, each with its own working directory and
+    /// `<store>/app` directory; `None` outside package dev.
+    pub(super) dev_members: Option<std::collections::BTreeMap<String, DevDirs>>,
     pub(super) dev_trace: Option<crate::dev_telemetry::Session>,
     pub(super) bucket: Option<super::seat::Credentials>,
     pub(super) flight: Option<super::flight::Recorder>,
@@ -228,8 +237,7 @@ impl ChildSupervisor {
             retired_code_bytes: hirsel_compiler::DEFAULT_RETIRED_BYTES,
             named_packs: Default::default(),
             pack_slots: PackSlots::new(hirsel_config_schema::host_v1::DEFAULT_PLACE_PACK_PROCESSES),
-            dev_workdir: None,
-            dev_store: None,
+            dev_members: None,
             dev_trace: None,
             bucket: None,
             flight: None,

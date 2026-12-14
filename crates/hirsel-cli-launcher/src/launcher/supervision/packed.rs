@@ -5,8 +5,9 @@ use super::super::store_open::ServingOpen;
 use super::super::telemetry::{self, Kind, Lease, Sinks};
 use super::super::{above_launch_slots, wait_pid};
 use super::{
-    Child, ChildNotice, ChildSupervisor, Conn, HostCommand, HostReply, Image, Launch, Mode,
-    PlacesStream, PreparedChild, Readiness, ReadyEvent, Refusal, Status, Watch, WatchTarget, spawn,
+    Child, ChildNotice, ChildSupervisor, Conn, DevDirs, HostCommand, HostReply, Image, Launch,
+    Mode, PlacesStream, PreparedChild, Readiness, ReadyEvent, Refusal, Status, Watch, WatchTarget,
+    spawn,
 };
 use crate::fd_message::write_part;
 use crate::launcher::session::{Wire, Writer};
@@ -99,8 +100,11 @@ pub(super) struct PackConfig {
     memory_limit: u64,
     cwd: PathBuf,
     protected: hirsel_rt_host::os::launcher_paths::LauncherPaths,
-    dev_store: Option<OwnedFd>,
-    dev_workdir: Option<(OwnedFd, PathBuf)>,
+    /// A package dev pack host: each Place runs in its member's [`DevDirs`].
+    dev: bool,
+    /// Optional default upper bound on untied worker threads (`Some` for dev
+    /// single-Place pack hosts; `None` for production pack hosts so they scale
+    /// to full `available_parallelism()` unless `HIRSEL_UNTIED` is set).
     default_worker_cap: Option<usize>,
     sinks: Option<Sinks>,
 }
@@ -223,8 +227,7 @@ impl PackConfig {
             ),
             cwd,
             protected,
-            dev_store: None,
-            dev_workdir: None,
+            dev: false,
             default_worker_cap: None,
             sinks,
         }
@@ -369,13 +372,18 @@ impl PackHost {
         scratch: PathBuf,
         journal: Option<super::super::journal::SlotStreams>,
         assets: Option<OwnedFd>,
+        dev: Option<&DevDirs>,
     ) -> io::Result<StartTokens> {
         let Mode::Serving(_, serve) = &launch.mode else {
             unreachable!("a packed start is a serving launch")
         };
         let packed = image.place().expect("a packed image");
-        let (workdir, shown) = match (&self.config.dev_workdir, launch.place) {
-            (Some((dev, shown)), _) => (dev.try_clone()?, shown.clone()),
+        // The pack host receives the Place or group directory as a right, never a path.
+        let (workdir, shown) = match (dev, launch.place) {
+            (Some(dev), _) => (
+                crate::host::spawn::open_cwd(&dev.workdir)?,
+                dev.workdir.clone(),
+            ),
             (None, Some((place, incarnation))) => open_place(place, incarnation)?,
             (None, None) if launch.seat.is_none() => (
                 groups.create_store(&launch.group.name)?,
@@ -386,8 +394,10 @@ impl PackHost {
                 groups.path(&launch.group.name)?,
             ),
         };
-        let store = match &self.config.dev_store {
-            Some(dev) => Some(dev.try_clone()?),
+        // Dev's `<store>/app` substitutes for a Place's first `Dir` grant, so a manifest's
+        // `Dir(".")` does not cover the member's Store.
+        let store = match dev {
+            Some(dev) => Some(crate::host::spawn::open_cwd(&dev.store)?),
             None if launch.seat.is_none() => Some(workdir.try_clone()?),
             None => None,
         };
@@ -414,7 +424,7 @@ impl PackHost {
             &image.sealed,
             &self.config.protected.state,
             &std::path::absolute(xdg_home)?,
-            self.config.dev_workdir.is_some(),
+            dev.is_some(),
         )?;
         if let Some((seat, _)) = &launch.seat {
             rights.extend(super::super::seat::streamed_rights(seat));
@@ -543,13 +553,8 @@ impl ChildSupervisor {
         )));
     }
 
-    pub(in crate::launcher) fn supervise_dev_pack_host(
-        &mut self,
-        program: PathBuf,
-        cwd: PathBuf,
-        workdir: &Path,
-        app_dir: &Path,
-    ) -> io::Result<()> {
+    pub(in crate::launcher) fn supervise_dev_pack_host(&mut self, program: PathBuf, cwd: PathBuf) {
+        // Dev sets no `host.max_places`: its pack host keeps a helper's default limit.
         let mut pack = PackConfig::new(
             program,
             WorkspaceSettings::DEFAULT,
@@ -559,13 +564,29 @@ impl ChildSupervisor {
             self.sinks.clone(),
             self.protected.clone(),
         );
-        pack.dev_store = Some(crate::host::spawn::open_cwd(app_dir)?);
-        pack.dev_workdir = Some((crate::host::spawn::open_cwd(workdir)?, workdir.to_owned()));
+        pack.dev = true;
         pack.default_worker_cap = Some(crate::child_env::HELPER_DEFAULT_MAX_WORKERS);
-        self.dev_workdir = Some(workdir.to_owned());
-        self.dev_store = Some(app_dir.to_owned());
+        self.dev_members = Some(std::collections::BTreeMap::new());
         self.pack_config = Some(std::sync::Arc::new(pack));
-        Ok(())
+    }
+
+    /// Add package dev member `group`, whose Place runs in `dirs`.
+    pub(in crate::launcher) fn add_dev_member(&mut self, group: &str, dirs: DevDirs) {
+        self.dev_members
+            .as_mut()
+            .expect("a package dev pack host")
+            .insert(group.to_owned(), dirs);
+    }
+
+    /// `group`'s directories when this host serves package dev: `Some(Err)` when the group
+    /// is not one of its members.
+    pub(super) fn dev_dirs(&self, group: &str) -> Option<io::Result<&DevDirs>> {
+        let members = self.dev_members.as_ref()?;
+        Some(
+            members
+                .get(group)
+                .ok_or_else(|| io::Error::other(format!("{group} is not a package dev member"))),
+        )
     }
 
     pub(super) fn packs(&self) -> impl Iterator<Item = &PackHost> {
@@ -633,6 +654,13 @@ impl ChildSupervisor {
             self.fail_active_start(&launch.child(), Refusal::PackCapacity(limit), notices);
             return None;
         }
+        let dev = match self.dev_dirs(&launch.group.name).transpose() {
+            Ok(dev) => dev.cloned(),
+            Err(error) => {
+                self.fail_active_start(&launch.child(), Refusal::Spawn(error.to_string()), notices);
+                return None;
+            }
+        };
         let scratch = self.scratch_of(&launch.group);
         let config = self.pack_config.as_ref().expect("checked above");
         let pack = self
@@ -663,6 +691,7 @@ impl ChildSupervisor {
             scratch,
             journal,
             assets,
+            dev.as_ref(),
         ) {
             Ok(tokens) => {
                 if let Some(token) = tokens.secret {

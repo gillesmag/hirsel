@@ -322,7 +322,9 @@ pub enum Request {
     DropPlace(u64, u64),
     RunFork(Group, Group, Attempt, u64, Vec<u8>),
     ReapFork(Child, Group, Attempt, u64, u64, u64, bool, bool),
-    DevResult(u64, Option<Child>, String),
+    /// A Dev request's answer: the child it started, the refusal ("" when accepted) and
+    /// the member's persisted Place, whenever the request names a registered member.
+    DevResult(u64, Option<Child>, String, Option<u64>),
     ReadHubBindings(Child),
     ReadForkPoint(ForkPointRequest),
     DrainForkReader(Option<Child>, Group, Attempt, u64),
@@ -432,8 +434,10 @@ pub enum Event {
     PlaceDropped(u64, u64),
     ForkRan(Attempt, u64, Vec<u8>),
     ForkReaped(Option<Child>, Group, Attempt, u64),
-    DevRegister(u64, String),
-    DevLaunch(u64, Vec<u8>, Vec<String>, Mode),
+    /// A dev member registers its group, named by its exact member key, with its listen
+    /// address.
+    DevRegister(u64, String, String),
+    DevLaunch(u64, String, Vec<u8>, Vec<ServiceArg>, Mode),
     DevAccept(u64, Child, PlaceReady),
     DevEdit(u64, Child, HostCommand),
     InstalledHubBindings(Child, Vec<u8>),
@@ -827,11 +831,12 @@ session_wire!(Request, "request tag", w, r;
         => Self::RunFork(Group::get(r)?, Group::get(r)?, Attempt::get(r)?, r.u64()?, r.bytes()?),
     36 => DropPlace(place, incarnation) { w.u64(*place); w.u64(*incarnation); }
         => Self::DropPlace(r.u64()?, r.u64()?),
-    38 => DevResult(sequence, child, error) {
+    38 => DevResult(sequence, child, error, place) {
         w.u64(*sequence);
         w.option(child, |w, child| child.put(w));
         w.bytes(error.as_bytes());
-    } => Self::DevResult(r.u64()?, r.option(Child::get)?, r.string()?),
+        w.option(place, |w, p| w.u64(*p));
+    } => Self::DevResult(r.u64()?, r.option(Child::get)?, r.string()?, r.option(Reader::u64)?),
     42 => DrainForkReader(s, t, a, g) { w.option(s, |w, v| v.put(w)); t.put(w); a.put(w); w.u64(*g); }
         => Self::DrainForkReader(r.option(Child::get)?, Group::get(r)?, Attempt::get(r)?, r.u64()?),
     41 => ReadForkPoint(job) { job.put(w); } => Self::ReadForkPoint(ForkPointRequest::get(r)?),
@@ -876,8 +881,8 @@ session_wire!(Request, "request tag", w, r;
 #[path = "session_event_wire.rs"]
 mod event_wire;
 pub use event_wire::{
-    BucketFounderRequest, CleanupFailure, CutFounderRequest, HandoverDecision, HandoverRefusal,
-    TailOutcome,
+    BucketFounderRequest, CleanupFailure, CutFounderRequest, EndpointBinding, EndpointProtocol,
+    EndpointValue, HandoverDecision, HandoverRefusal, ServiceArg, TailOutcome,
 };
 
 #[path = "session_room.rs"]

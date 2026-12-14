@@ -55,9 +55,7 @@ fn serving_process_worker_caps_follow_the_launcher_mode() {
     let supervisor = &mut rig.launcher.supervisor;
     supervisor.supervise_pack_host(program.into(), WorkspaceSettings::DEFAULT, 64, cwd.into());
     let prod = supervisor.pack_config.take().unwrap();
-    supervisor
-        .supervise_dev_pack_host(program.into(), cwd.into(), cwd, cwd)
-        .unwrap();
+    supervisor.supervise_dev_pack_host(program.into(), cwd.into());
     let dev_pack = supervisor.pack_config.take().unwrap();
     assert_eq!(prod.default_worker_cap, None);
     assert_eq!(

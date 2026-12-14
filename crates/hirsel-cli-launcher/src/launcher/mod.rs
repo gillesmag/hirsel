@@ -399,7 +399,8 @@ impl<I: Images> Launcher<I> {
         self.supervisor.has_cgroup_root()
     }
 
-    pub(crate) fn pack_host_pid(&self) -> Option<libc::pid_t> {
+    #[cfg(test)]
+    pub(super) fn pack_host_pid(&self) -> Option<libc::pid_t> {
         self.supervisor.pack_host_pid()
     }
 
@@ -662,7 +663,7 @@ impl<I: Images> Launcher<I> {
             Request::JournalDecision(transfer, child, reason) => {
                 self.journal_decision(transfer, child, reason);
             }
-            Request::DevResult(id, child, why) => self.dev_result(id, child, why),
+            Request::DevResult(id, child, why, place) => self.dev_result(id, child, why, place),
             Request::ForkLinkDecision(t, a, g, why) => self.fork_link_decision(t, a, g, why),
         }
     }

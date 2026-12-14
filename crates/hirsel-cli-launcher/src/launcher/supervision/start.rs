@@ -258,7 +258,9 @@ impl ChildSupervisor {
                 StartCheck::Refused(Refusal::Image(format!("assembly {assembly}: {why}")))
             }
             Ok(image) => {
-                if self.dev_workdir.is_none()
+                // Package dev Images are admitted by the local build. They have
+                // no Fleet assembly record or retention recipe.
+                if self.dev_members.is_none()
                     && let Err(why) = Self::check_launched_recipe(launch, assembly_bytes, &image)
                 {
                     self.release_claim(&child);
@@ -390,6 +392,10 @@ impl ChildSupervisor {
                     pending_signal,
                     notices,
                 )?;
+                let dev = match self.dev_dirs(&launch.group.name).transpose() {
+                    Ok(dev) => dev.cloned(),
+                    Err(error) => return Some(Err(error)),
+                };
                 let state = self.scratch.parent().expect("host state contains scratch");
                 let places = &self.places;
                 let place_live = &self.place_live;
@@ -418,11 +424,9 @@ impl ChildSupervisor {
                     self.bucket.as_ref(),
                     journal,
                     assets,
-                    self.dev_workdir
-                        .as_deref()
-                        .zip(self.dev_store.as_deref())
+                    dev.as_ref()
                         .zip(self.dev_trace.as_ref())
-                        .map(|((workdir, store), trace)| (workdir, store, trace)),
+                        .map(|(dev, trace)| (dev.workdir.as_path(), dev.store.as_path(), trace)),
                     #[cfg(test)]
                     self.stderr.as_ref(),
                 )

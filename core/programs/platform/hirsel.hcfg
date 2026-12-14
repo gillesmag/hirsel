@@ -208,6 +208,7 @@ pkg_v1.Package(
             ("platform_class_lookup_laws.hirsel", "platform"),
             ("platform_template_authority_laws.hirsel", "platform"),
             ("platform_prea4_fixture.hirsel", "platform"),
+            ("platform_old_dev_catalog_fixture.hirsel", "platform"),
             ("platform_class_extra_laws.hirsel", "platform"),
             ("platform_place_want_laws.hirsel", "platform"),
             ("platform_dev_catalog_laws.hirsel", "platform"),

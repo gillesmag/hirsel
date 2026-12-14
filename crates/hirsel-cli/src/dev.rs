@@ -287,11 +287,17 @@ impl<'a> Supervisor<'a> {
         }
         let pid = match &child {
             Some(child) => child.pid(),
-            None => self.packed.as_ref().map_or(0, Packed::pid),
+            None => self
+                .packed
+                .as_ref()
+                .map_or(0, |p| p.pid(&self.options.name)),
         };
         let desk_endpoint = proof.as_ref().and_then(|_| match &child {
             Some(child) => Some(child.desk_endpoint()),
-            None => self.packed.as_ref().and_then(Packed::desk_endpoint),
+            None => self
+                .packed
+                .as_ref()
+                .and_then(|p| p.desk_endpoint(&self.options.name)),
         });
         self.active = Some(Serving {
             image,
@@ -431,7 +437,7 @@ impl<'a> Supervisor<'a> {
             && active.child.is_none()
             && let Some(packed) = &mut self.packed
         {
-            packed.stop()?;
+            packed.stop(&self.options.name)?;
         }
         Ok(())
     }
@@ -470,7 +476,10 @@ impl<'a> Supervisor<'a> {
 
     fn reap(&mut self) -> Result<(), Error> {
         let packed_end = match &mut self.packed {
-            Some(packed) => packed.turn()?,
+            Some(packed) => {
+                packed.turn()?;
+                packed.ended(&self.options.name)
+            }
             None => None,
         };
         let ended = match self.active.as_mut() {
@@ -521,7 +530,10 @@ impl<'a> Supervisor<'a> {
             .and_then(|active| active.child.as_ref())
         {
             Some(child) => child.pid(),
-            None => self.packed.as_ref().map_or(0, Packed::pid),
+            None => self
+                .packed
+                .as_ref()
+                .map_or(0, |p| p.pid(&self.options.name)),
         }
     }
 
@@ -634,9 +646,11 @@ impl<'a> Supervisor<'a> {
         if stopped() {
             return Ok(());
         }
+        let arguments = self.service_arguments();
         let reply = self.packed.as_mut().expect("launched Catalog").install(
+            &self.options.name,
             image,
-            &self.options.arguments,
+            &arguments,
             (store, activation, predecessor),
             stopped,
         );

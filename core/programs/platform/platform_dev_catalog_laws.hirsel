@@ -1,51 +1,85 @@
-const DEV_PLACE: u64 = 1u64
+const MEMBER_A: String = "notes"
 
-fn dev_rig(c: Clock, rnd: Random) -> Rig waits {
+const MEMBER_B: String = "notes-2"
+
+fn dev_rig(c: Clock, rnd: Random, keys: List[String]) -> Rig waits {
     let mut r = bucket_rig(c, rnd)
     stream_host(mut r)
     enable_package_dev(mut r.h)
     must(enroll(mut r.h, 7u64, join_seed()), "enroll the dev host")
     expect(r.h.binds_sent, "dev law: the rig's launcher never reconciled")
-    feed(mut r, [DevRegister(1u64, "127.0.0.1:0")])
-    expect(
-        has_group(r, "dev") && option.is_some(dev_answer(r, 1u64)),
-        "dev law: the first registration did not create the dev group",
-    )
-    let conn = order_place(mut r, rnd, "dev", DEV_PLACE)
-    expect(option.is_none(error_on(r, conn)), "dev law: the dev group's Order was refused")
-    let entry = operator.StreamEntry(
-        place: DEV_PLACE,
-        node: 7u64,
-        incarnation: 1u64,
-        root: "streams/",
-        stream_hi: 1u64,
-        stream_lo: 2u64,
-    )
-    let signature = fleet_signed_by_key(rnd, operator.stream_grant_message(entry, 1u64, list.new()))
-    let grant_conn = 1000u64 + list.len(r.got)
-    link_send(
-        mut r,
-        grant_conn,
-        StreamGrantAsk(operator.StreamGrant(
-            entry,
-            generation: 1u64,
-            pool: list.new(),
-            signature: take signature,
-        )),
-    )
-    expect(option.is_none(error_on(r, grant_conn)), "dev law: the stream grant was refused")
-    feed(mut r, [DevRegister(2u64, "127.0.0.1:0")])
-    expect(
-        dev_answer(r, 2u64) == Some((None, string.from(""))),
-        "dev law: a placed, granted dev group did not register",
-    )
+    let (queue, calls): (Sender[PlacementCall], Receiver[PlacementCall]) = channel.new(16)
+    attach_placement(mut r.h, take queue)
+    let mut requests: List[Bytes] = list.new()
+    let mut id = 100u64
+    let mut place = 1u64
+    for key in keys {
+        feed(mut r, [DevRegister(id, string.from(key), "127.0.0.1:0")])
+        expect(
+            has_group(r, key) && option.is_some(dev_answer(r, id)),
+            "dev law: the first registration did not create the member's group",
+        )
+        // The controller admits only a 16-byte request ID (fleet `placement_commit`), and
+        // one ID names one Placement.
+        let Ok(PlaceCall(_, take asked)) = channel.try_receive(calls) else {
+            fail("dev law: the member's registration forwarded no Placement")
+        }
+        expect(
+            list.len(asked.request) == 16u64 && !std.list.contains(requests, asked.request),
+            "dev law: the member's Placement request is not its own 16-byte controller ID",
+        )
+        // `allowed` names hosts: each member's Place lands on this Catalog's own node,
+        // whatever its Place number.
+        expect(
+            asked.allowed == Some([7u64]),
+            "dev law: the member's Placement does not allow only this Catalog's node",
+        )
+        list.push(mut requests, clone(asked.request))
+        let conn = order_place(mut r, rnd, key, place)
+        expect(option.is_none(error_on(r, conn)), "dev law: the member's Order was refused")
+        let entry = operator.StreamEntry(
+            place,
+            node: 7u64,
+            incarnation: 1u64,
+            root: "streams/",
+            stream_hi: 1u64,
+            stream_lo: 2u64,
+        )
+        let signature = fleet_signed_by_key(
+            rnd,
+            operator.stream_grant_message(entry, 1u64, list.new()),
+        )
+        let grant_conn = 1000u64 + list.len(r.got)
+        link_send(
+            mut r,
+            grant_conn,
+            StreamGrantAsk(operator.StreamGrant(
+                entry,
+                generation: 1u64,
+                pool: list.new(),
+                signature: take signature,
+            )),
+        )
+        expect(option.is_none(error_on(r, grant_conn)), "dev law: the stream grant was refused")
+        id += 1u64
+        place += 1u64
+    }
+    for key in keys {
+        feed(mut r, [DevRegister(id, string.from(key), "127.0.0.1:0")])
+        let why = match dev_answer(r, id) {
+            Some((_, text)) => text,
+            None => string.from("no answer"),
+        }
+        expect(why == "", "dev law: a placed, granted member did not register: \(key) \(why)")
+        id += 1u64
+    }
     r
 }
 
 fn dev_answer(r: Rig, id: u64) -> Option[(Option[launcher.Child], String)] {
     let mut found: Option[(Option[launcher.Child], String)] = None
     for q in r.asked {
-        if let DevResult(n, child, why) = q {
+        if let DevResult(n, child, why, _) = q {
             if n == id {
                 found = Some((clone(child), string.from(why)))
             }
@@ -54,7 +88,27 @@ fn dev_answer(r: Rig, id: u64) -> Option[(Option[launcher.Child], String)] {
     found
 }
 
-fn dev_serve(store_id: Option[(u64, u64)]) -> launcher.Mode {
+// The Place the last `DevResult` for request `id` named.
+fn dev_place(r: Rig, id: u64) -> Option[u64] {
+    let mut found: Option[u64] = None
+    for q in r.asked {
+        if let DevResult(n, _, _, place) = q {
+            if n == id {
+                found = place
+            }
+        }
+    }
+    found
+}
+
+fn refusal(why: Refused) -> Option[(Option[launcher.Child], String)] {
+    Some((None, string.from(refused_text(why))))
+}
+
+fn dev_serve_with(
+    store_id: Option[(u64, u64)],
+    take classes: List[launcher.ClassBound],
+) -> launcher.Mode {
     ServingMode(
         0u64,
         launcher.Serve(
@@ -67,10 +121,14 @@ fn dev_serve(store_id: Option[(u64, u64)]) -> launcher.Mode {
             room: OwnerPool("dev"),
             horizon: list.new(),
             recipe: None,
-            classes: list.new(),
+            classes: take classes,
             hub_bindings: b"",
         ),
     )
+}
+
+fn dev_serve(store_id: Option[(u64, u64)]) -> launcher.Mode {
+    dev_serve_with(store_id, list.new())
 }
 
 fn dev_ready(store_hi: u64, store_lo: u64) -> runner.PlaceReady {
@@ -86,78 +144,131 @@ fn dev_ready(store_hi: u64, store_lo: u64) -> runner.PlaceReady {
     )
 }
 
+fn stage_over(store_hi: u64, store_lo: u64) -> runner.HostCommand {
+    runner.HostStage(
+        list.new(),
+        list.new(),
+        "",
+        store_hi,
+        store_lo,
+        0u64,
+        list.new(),
+        0u64,
+        [0u8; 32],
+    )
+}
+
+// The group a launcher request concerns, when it concerns one child.
+fn request_group(q: launcher.Request) -> Option[String] {
+    match q {
+        Start(l) => Some(string.from(l.group.name)),
+        Command(c, _) => Some(string.from(c.group.name)),
+        SelectServing(c, _) => Some(string.from(c.group.name)),
+        _ => None,
+    }
+}
+
+// What a refusal must leave untouched: a member's recorded Store, launch intent, wake
+// generation and the requests naming it, and the count of all requests other than
+// `DevResult`.
 type DevState {
     store_id: Option[(u64, u64)],
-    intent: Option[DevLaunchRow],
+    intent: Option[DevMemberRow],
     gen: u64,
+    own: u64,
     effects: u64
 }
 
-fn dev_state(r: Rig) -> DevState waits {
-    let g = option.unwrap(must(group_row(r.h, "dev"), "dev law: group row"))
+fn dev_state(r: Rig, key: String) -> DevState waits {
+    let g = option.unwrap(must(group_row(r.h, key), "dev law: group row"))
     let reader = result.unwrap(store.reader(r.h.db))
-    let intent = result.unwrap(store.get(reader, store.snapshot(r.h.db), r.h.t.dev_launches, "dev"))
-    let gen = match wake_row(r.h, "dev") {
+    let intent = result.unwrap(store.get(reader, store.snapshot(r.h.db), r.h.t.dev_members, key))
+    let gen = match wake_row(r.h, key) {
         Some(w) => w.gen,
         None => 0u64,
     }
+    let mut own = 0u64
     let mut effects = 0u64
     for q in r.asked {
-        if let DevResult(_, _, _) = q {
+        if let DevResult(..) = q {
             continue
         }
         effects += 1u64
+        if request_group(q) == Some(string.from(key)) {
+            own += 1u64
+        }
     }
-    DevState(store_id: g.store_id, intent: take intent, gen, effects)
+    DevState(store_id: g.store_id, intent: take intent, gen, own, effects)
 }
 
-fn same_state(a: DevState, b: DevState) -> bool {
+fn intent_child(row: DevMemberRow) -> Option[launcher.Child] {
+    match view row.launch {
+        Some(l) => Some(launcher.Child(group: clone(l.group), role: launcher.role_of(l.mode))),
+        None => None,
+    }
+}
+
+// The member is exactly as it was; other members may have moved.
+fn same_member(a: DevState, b: DevState) -> bool {
     a.store_id == b.store_id
         && a.gen == b.gen
-        && a.effects == b.effects
+        && a.own == b.own
         && match (view a.intent, view b.intent) {
-            (
-                Some(x),
-                Some(y),
-            ) => launcher.same_child(
-                launcher.Child(group: clone(x.launch.group), role: launcher.role_of(x.launch.mode)),
-                launcher.Child(group: clone(y.launch.group), role: launcher.role_of(y.launch.mode)),
-            )
-                && x.launch.assembly == y.launch.assembly
+            (Some(x), Some(y)) => match (intent_child(x), intent_child(y)) {
+                (Some(cx), Some(cy)) => launcher.same_child(cx, cy),
+                (None, None) => true,
+                _ => false,
+            }
                 && option.is_some(x.staged) == option.is_some(y.staged),
             (None, None) => true,
             _ => false,
         }
 }
 
-fn served_store(r: Rig) -> Option[Option[(u64, u64)]] {
-    let mut found: Option[Option[(u64, u64)]] = None
+// Nothing moved anywhere.
+fn same_state(a: DevState, b: DevState) -> bool {
+    same_member(a, b) && a.effects == b.effects
+}
+
+// The last Start for member `key`.
+fn last_start(r: Rig, key: String) -> Option[launcher.Launch] {
+    let mut found: Option[launcher.Launch] = None
     for l in r.sent {
-        if l.group.name == "dev" {
-            if let ServingMode(_, serve) = l.mode {
-                found = Some(serve.store_id)
-            }
+        if l.group.name == key {
+            found = Some(clone(l))
         }
     }
     found
 }
 
-fn dev_opened(mut r: Rig, launch_id: u64, accept_id: u64) -> launcher.Child waits {
-    feed(mut r, [DevLaunch(launch_id, image(), list.new(), dev_serve(None))])
+fn served_store(r: Rig, key: String) -> Option[Option[(u64, u64)]] {
+    match last_start(r, key) {
+        Some(l) => match l.mode {
+            ServingMode(_, serve) => Some(serve.store_id),
+            _ => None,
+        },
+        None => None,
+    }
+}
+
+// A launched, accepted generation of member `key`: its first launch opened Store
+// `(hi, lo)`.
+fn dev_opened(mut r: Rig, key: String, launch_id: u64, hi: u64, lo: u64) -> launcher.Child waits {
+    feed(mut r, [DevLaunch(launch_id, string.from(key), image(), list.new(), dev_serve(None))])
     let Some((Some(child), _)) = dev_answer(r, launch_id) else {
         fail("dev law: the first dev launch did not start a generation")
     }
     expect(
-        served_store(r) == Some(None),
-        "dev law: a first dev launch selected a Store the group never opened",
+        served_store(r, key) == Some(None) && child.group.name == key,
+        "dev law: a first dev launch selected a Store or group the member never opened",
     )
-    feed(mut r, [DevAccept(accept_id, clone(child), dev_ready(1u64, 2u64))])
+    feed(mut r, [DevAccept(launch_id + 1u64, clone(child), dev_ready(hi, lo))])
     expect(
-        dev_answer(r, accept_id) == Some((None, string.from(""))),
+        dev_answer(r, launch_id + 1u64) == Some((None, string.from(""))),
         "dev law: the dev Catalog did not accept the opened generation",
     )
     expect(
-        dev_state(r).store_id == Some((1u64, 2u64)),
+        dev_state(r, key).store_id == Some((hi, lo)),
         "dev law: the accepted generation's Store was not recorded",
     )
     take child
@@ -165,70 +276,642 @@ fn dev_opened(mut r: Rig, launch_id: u64, accept_id: u64) -> launcher.Child wait
 
 @test
 fn package_dev_keeps_the_store_it_opened(c: Clock, rnd: Random) -> Result[(), ()] waits {
-    let mut r = dev_rig(c, rnd)
-    let first = dev_opened(mut r, 3u64, 4u64)
-    let before_edit = dev_state(r)
-    let other_stage = runner.HostStage(
-        list.new(),
-        list.new(),
-        "",
-        3u64,
-        4u64,
-        0u64,
-        list.new(),
-        0u64,
-        [0u8; 32],
-    )
-    feed(mut r, [DevEdit(5u64, clone(first), take other_stage)])
+    let mut r = dev_rig(c, rnd, [MEMBER_A])
+    let first = dev_opened(mut r, MEMBER_A, 3u64, 1u64, 2u64)
+    // A staged edit naming another Store reaches no place and stages nothing.
+    let before_edit = dev_state(r, MEMBER_A)
+    feed(mut r, [DevEdit(5u64, clone(first), stage_over(3u64, 4u64))])
     expect(
-        dev_answer(r, 5u64)
-            == Some((
-                None,
-                string.from(refused_text(Denied("the package dev edit selected another Store"))),
-            )),
+        dev_answer(r, 5u64) == refusal(Denied("the package dev edit selected another Store")),
         "dev law: an edit naming another Store was not refused",
     )
-    expect(same_state(before_edit, dev_state(r)), "dev law: a refused edit wrote or sent something")
+    expect(
+        same_state(before_edit, dev_state(r, MEMBER_A)),
+        "dev law: a refused edit wrote or sent something",
+    )
+    // The generation exits; the Catalog's Store remains the one it opened.
     let ended = launcher.end(mut r.f, first, Code(0i32), Some(None))
     feed(mut r, take ended)
-    let idle = dev_state(r)
+    let idle = dev_state(r, MEMBER_A)
     expect(idle.store_id == Some((1u64, 2u64)), "dev law: an ended generation lost its Store")
-    feed(mut r, [DevLaunch(6u64, image_two(), list.new(), dev_serve(Some((3u64, 4u64))))])
+    // A relaunch supplying another Store is refused before any write.
+    feed(mut r, [DevLaunch(6u64, MEMBER_A, image_two(), list.new(), dev_serve(Some((3u64, 4u64))))])
     expect(
-        dev_answer(r, 6u64)
-            == Some((None, string.from(refused_text(Denied("package dev Store changed"))))),
+        dev_answer(r, 6u64) == refusal(Denied("package dev Store changed")),
         "dev law: a relaunch naming another Store was not refused",
     )
-    expect(same_state(idle, dev_state(r)), "dev law: a refused relaunch wrote or sent something")
+    expect(
+        same_state(idle, dev_state(r, MEMBER_A)),
+        "dev law: a refused relaunch wrote or sent something",
+    )
+    // A class install over another Store has no matching predecessor.
     let wrong_install: launcher.Mode = InstallMode(
         0u64,
         ClassInstall(1u64, 3u64, 4u64, image(), list.new(), list.new(), None),
         list.new(),
     )
-    feed(mut r, [DevLaunch(7u64, image_two(), list.new(), take wrong_install)])
+    feed(mut r, [DevLaunch(7u64, MEMBER_A, image_two(), list.new(), take wrong_install)])
     expect(
-        dev_answer(r, 7u64)
-            == Some((
-                None,
-                string
-                    .from(refused_text(Denied("package dev install has no matching predecessor"))),
-            )),
+        dev_answer(r, 7u64) == refusal(Denied("package dev install has no matching predecessor")),
         "dev law: an install over another Store was not refused",
     )
-    expect(same_state(idle, dev_state(r)), "dev law: a refused install wrote or sent something")
-    feed(mut r, [DevLaunch(8u64, image_two(), list.new(), dev_serve(Some((1u64, 2u64))))])
+    expect(
+        same_state(idle, dev_state(r, MEMBER_A)),
+        "dev law: a refused install wrote or sent something",
+    )
+    // Control: a relaunch that supplies no Store, or the opened one, serves that Store.
+    feed(mut r, [DevLaunch(8u64, MEMBER_A, image_two(), list.new(), dev_serve(Some((1u64, 2u64))))])
     let Some((Some(second), _)) = dev_answer(r, 8u64) else {
         fail("dev law: a relaunch over the opened Store was refused")
     }
     expect(
-        served_store(r) == Some(Some((1u64, 2u64))) && dev_state(r).gen == idle.gen + 1u64,
+        served_store(r, MEMBER_A) == Some(Some((1u64, 2u64)))
+            && dev_state(r, MEMBER_A).gen == idle.gen + 1u64,
         "dev law: the relaunch did not select the opened Store at the next generation",
     )
     feed(mut r, [DevAccept(9u64, clone(second), dev_ready(1u64, 2u64))])
     expect(
         dev_answer(r, 9u64) == Some((None, string.from("")))
-            && dev_state(r).store_id == Some((1u64, 2u64)),
+            && dev_state(r, MEMBER_A).store_id == Some((1u64, 2u64)),
         "dev law: the relaunched generation did not keep the opened Store",
+    )
+    Ok(())
+}
+
+@test
+fn two_dev_instances_keep_independent_stores(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = dev_rig(c, rnd, [MEMBER_A, MEMBER_B])
+    let a = dev_opened(mut r, MEMBER_A, 3u64, 1u64, 2u64)
+    let b = dev_opened(mut r, MEMBER_B, 5u64, 5u64, 6u64)
+    expect(
+        !launcher.same_child(a, b) && dev_state(r, MEMBER_A).store_id == Some((1u64, 2u64)),
+        "dev law: the second instance replaced the first's group or Store",
+    )
+    // Each Store is its Place's bucket prefix: the instances hold Places 1 and 2.
+    expect(
+        must(group_place(r.h, MEMBER_A), "dev law: A's Place") == Some(1u64)
+            && must(group_place(r.h, MEMBER_B), "dev law: B's Place") == Some(2u64),
+        "dev law: the two instances share a Place",
+    )
+    // A stages and publishes over its own Store; B does not move.
+    let b_before = dev_state(r, MEMBER_B)
+    feed(mut r, [DevEdit(7u64, clone(a), stage_over(1u64, 2u64))])
+    feed(mut r, [DevEdit(8u64, clone(a), runner.HostPublished)])
+    expect(
+        dev_answer(r, 7u64) == Some((None, string.from("")))
+            && dev_answer(r, 8u64) == Some((None, string.from(""))),
+        "dev law: an edit over the member's own Store was refused",
+    )
+    expect(same_member(b_before, dev_state(r, MEMBER_B)), "dev law: editing A moved B")
+    // Neither member may stage over or relaunch into the other's Store.
+    let a_idle = dev_state(r, MEMBER_A)
+    feed(mut r, [DevEdit(9u64, clone(a), stage_over(5u64, 6u64))])
+    expect(
+        dev_answer(r, 9u64) == refusal(Denied("the package dev edit selected another Store"))
+            && same_state(a_idle, dev_state(r, MEMBER_A)),
+        "dev law: A staged over B's Store",
+    )
+    let ended = launcher.end(mut r.f, a, Code(0i32), Some(None))
+    feed(mut r, take ended)
+    let a_ended = dev_state(r, MEMBER_A)
+    feed(mut r, [DevLaunch(10u64, MEMBER_A, image(), list.new(), dev_serve(Some((5u64, 6u64))))])
+    expect(
+        dev_answer(r, 10u64) == refusal(Denied("package dev Store changed"))
+            && same_state(a_ended, dev_state(r, MEMBER_A)),
+        "dev law: A relaunched into B's Store",
+    )
+    expect(same_member(b_before, dev_state(r, MEMBER_B)), "dev law: A's end or relaunch moved B")
+    // A key that never registered is no member.
+    let before_ghost = dev_state(r, MEMBER_B)
+    feed(mut r, [DevLaunch(11u64, "ghost", image(), list.new(), dev_serve(None))])
+    expect(
+        dev_answer(r, 11u64) == refusal(Denied("invalid package dev launch"))
+            && same_state(before_ghost, dev_state(r, MEMBER_B)),
+        "dev law: an unregistered key launched",
+    )
+    // Control: A relaunches into its own Store at its next generation; B still serves.
+    feed(mut r, [DevLaunch(12u64, MEMBER_A, image(), list.new(), dev_serve(None))])
+    expect(
+        option.is_some(dev_answer(r, 12u64))
+            && served_store(r, MEMBER_A) == Some(Some((1u64, 2u64)))
+            && dev_state(r, MEMBER_A).gen == a_ended.gen + 1u64,
+        "dev law: A's relaunch did not select its own Store",
+    )
+    expect(
+        same_member(b_before, dev_state(r, MEMBER_B))
+            && run_gen(r.h, MEMBER_B) == Some(b_before.gen),
+        "dev law: A's relaunch moved B",
+    )
+    Ok(())
+}
+
+@test
+fn dev_failed_migration_keeps_last_good_generation(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = dev_rig(c, rnd, [MEMBER_A, MEMBER_B])
+    let a = dev_opened(mut r, MEMBER_A, 3u64, 1u64, 2u64)
+    let b = dev_opened(mut r, MEMBER_B, 5u64, 5u64, 6u64)
+    let Serving(b_gen) = b.role else {
+        fail("dev law: B's child is not serving")
+    }
+    feed(mut r, [DevEdit(7u64, clone(a), stage_over(1u64, 2u64))])
+    feed(mut r, [DevEdit(8u64, clone(b), stage_over(5u64, 6u64))])
+    let b_staged = dev_state(r, MEMBER_B)
+    expect(
+        match view b_staged.intent {
+            Some(row) => option.is_some(row.staged),
+            None => false,
+        },
+        "dev law: B's stage was not recorded",
+    )
+    // B's migration fails; A publishes.
+    feed(mut r, [Placed(clone(b), runner.PlaceInstallRefused(runner.InstallMigration))])
+    let a_staged = dev_state(r, MEMBER_A)
+    feed(mut r, [DevEdit(9u64, clone(a), runner.HostPublished)])
+    expect(
+        dev_answer(r, 9u64) == Some((None, string.from("")))
+            && dev_state(r, MEMBER_A).own == a_staged.own + 1u64,
+        "dev law: A's publication was refused after B's migration failed",
+    )
+    let b_failed = dev_state(r, MEMBER_B)
+    expect(
+        b_failed.store_id == Some((5u64, 6u64))
+            && b_failed.gen == b_staged.gen
+            && run_gen(r.h, MEMBER_B) == Some(b_gen)
+            && option.is_some(current(r.h, b)),
+        "dev law: a failed migration lost B's serving generation or Store",
+    )
+    expect(
+        match view b_failed.intent {
+            Some(row) => option.is_none(row.staged)
+                && match intent_child(row) {
+                    Some(child) => launcher.same_child(child, b),
+                    None => false,
+                },
+            None => false,
+        },
+        "dev law: B's refused stage survived or its intent moved",
+    )
+    // The refused stage can never be published.
+    feed(mut r, [DevEdit(10u64, clone(b), runner.HostPublished)])
+    expect(
+        dev_answer(r, 10u64) == refusal(Denied("no such package dev edit"))
+            && same_state(b_failed, dev_state(r, MEMBER_B)),
+        "dev law: B published a stage whose migration failed",
+    )
+    // Repair: B stages again over its kept Store and publishes.
+    feed(mut r, [DevEdit(11u64, clone(b), stage_over(5u64, 6u64))])
+    feed(mut r, [DevEdit(12u64, clone(b), runner.HostPublished)])
+    expect(
+        dev_answer(r, 11u64) == Some((None, string.from("")))
+            && dev_answer(r, 12u64) == Some((None, string.from("")))
+            && dev_state(r, MEMBER_A).store_id == Some((1u64, 2u64)),
+        "dev law: B's repaired edit did not publish over its kept Store",
+    )
+    Ok(())
+}
+
+fn dev_bound(
+    param: u32,
+    name: String,
+    hub: String,
+    incarnation: u64,
+    tenant: String,
+) -> launcher.ClassBound {
+    launcher.ClassBound(
+        param,
+        tag: b"\x01\x02\x03\x04\x05",
+        bound: 1u32,
+        fence: list.new(),
+        key_bytes: 64u64,
+        seed_bytes: 64u64,
+        front_origin: "",
+        name: string.from(name),
+        incarnation: 1u64,
+        room: Process,
+        tenant: string.from(tenant),
+        hub: (string.from(hub), incarnation),
+    )
+}
+
+@test
+fn dev_launch_checks_member_classes(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = dev_rig(c, rnd, [MEMBER_A, MEMBER_B])
+    let a_inc = option.unwrap(must(group_row(r.h, MEMBER_A), "dev law: A's row")).incarnation
+    let b_inc = option.unwrap(must(group_row(r.h, MEMBER_B), "dev law: B's row")).incarnation
+    let before = dev_state(r, MEMBER_A)
+    let refused: List[
+        List[launcher.ClassBound],
+    ] = [
+        [dev_bound(0u32, "worker", MEMBER_B, b_inc, MEMBER_B)],
+        [dev_bound(0u32, "worker", MEMBER_A, a_inc, MEMBER_B)],
+        [dev_bound(0u32, "worker", MEMBER_A, a_inc + 1u64, MEMBER_A)],
+    ]
+    let mut id = 20u64
+    for classes in refused {
+        feed(
+            mut r,
+            [DevLaunch(id, MEMBER_A, image(), list.new(), dev_serve_with(None, clone(classes)))],
+        )
+        expect(
+            dev_answer(r, id) == refusal(Denied("a package dev class names another member's Hub"))
+                && same_state(before, dev_state(r, MEMBER_A)),
+            "dev law: a class bound outside the member launched",
+        )
+        id += 1u64
+    }
+    let twice: List[
+        List[launcher.ClassBound],
+    ] = [
+        [
+            dev_bound(0u32, "worker", MEMBER_A, a_inc, MEMBER_A),
+            dev_bound(0u32, "other", MEMBER_A, a_inc, MEMBER_A),
+        ],
+        [
+            dev_bound(0u32, "worker", MEMBER_A, a_inc, MEMBER_A),
+            dev_bound(1u32, "worker", MEMBER_A, a_inc, MEMBER_A),
+        ],
+    ]
+    for classes in twice {
+        feed(
+            mut r,
+            [DevLaunch(id, MEMBER_A, image(), list.new(), dev_serve_with(None, clone(classes)))],
+        )
+        expect(
+            dev_answer(r, id) == refusal(Denied("a package dev class is bound twice"))
+                && same_state(before, dev_state(r, MEMBER_A)),
+            "dev law: a class bound twice launched",
+        )
+        id += 1u64
+    }
+    // Control: two classes of the member's own Hub launch with those bounds.
+    let own: List[
+        launcher.ClassBound,
+    ] = [
+        dev_bound(0u32, "worker", MEMBER_A, a_inc, MEMBER_A),
+        dev_bound(1u32, "other", MEMBER_A, a_inc, MEMBER_A),
+    ]
+    feed(mut r, [DevLaunch(id, MEMBER_A, image(), list.new(), dev_serve_with(None, clone(own)))])
+    let Some((Some(_), _)) = dev_answer(r, id) else {
+        fail("dev law: the member's own classes were refused")
+    }
+    let launched = match last_start(r, MEMBER_A) {
+        Some(l) => match l.mode {
+            ServingMode(_, serve) => list.len(serve.classes),
+            _ => 0u64,
+        },
+        None => 0u64,
+    }
+    expect(launched == 2u64, "dev law: the launch dropped the member's class bounds")
+    Ok(())
+}
+
+fn endpoint(
+    consumer: String,
+    slot: String,
+    provider: String,
+    protocol: launcher.EndpointProtocol,
+    required: bool,
+    source: launcher.EndpointBinding,
+) -> launcher.ServiceArg {
+    ArgEndpoint(launcher.EndpointValue(
+        consumer: string.from(consumer),
+        slot: string.from(slot),
+        provider: string.from(provider),
+        export: "api",
+        address: "",
+        protocol,
+        required,
+        source,
+    ))
+}
+
+/// oracle: typed service arguments resolve in the Catalog. A session endpoint is the provider
+/// member's bound listener (an HTTP one as an origin), an absent optional endpoint adds no
+/// argument, and an endpoint for another consumer, an unregistered provider, a required
+/// absent provider or a contract binding is refused with zero effects.
+@test
+fn dev_service_arguments_resolve_member_endpoints(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = dev_rig(c, rnd, [MEMBER_A, MEMBER_B])
+    let before = dev_state(r, MEMBER_B)
+    let refused: List[
+        (launcher.ServiceArg, String),
+    ] = [
+        (
+            endpoint(MEMBER_A, "api", MEMBER_A, ProtoHttp, true, BindSession),
+            "a package dev service argument names another consumer",
+        ),
+        (
+            endpoint(MEMBER_B, "api", "ghost", ProtoHttp, true, BindSession),
+            "a package dev service argument names no member",
+        ),
+        (
+            endpoint(MEMBER_B, "api", MEMBER_A, ProtoHttp, true, BindAbsent),
+            "a required package dev service argument has no provider",
+        ),
+        (
+            endpoint(MEMBER_B, "api", MEMBER_A, ProtoHttp, true, BindContract),
+            "a contract binding is not a package dev service argument",
+        ),
+    ]
+    let mut id = 30u64
+    for (arg, why) in refused {
+        feed(mut r, [DevLaunch(id, MEMBER_B, image(), [clone(arg)], dev_serve(None))])
+        expect(
+            dev_answer(r, id) == refusal(Denied(string.from(why)))
+                && same_state(before, dev_state(r, MEMBER_B)),
+            "dev law: an invalid service argument launched",
+        )
+        id += 1u64
+    }
+    let address = match map.get(r.h.listeners, MEMBER_A) {
+        Some(listen) => string.from(listen.1),
+        None => fail("dev law: A's listener never resolved"),
+    }
+    let args: List[
+        launcher.ServiceArg,
+    ] = [
+        ArgText("--api"),
+        endpoint(MEMBER_B, "api", MEMBER_A, ProtoHttp, true, BindSession),
+        endpoint(MEMBER_B, "peer", MEMBER_A, ProtoStream, true, BindSession),
+        endpoint(MEMBER_B, "cache", MEMBER_A, ProtoStream, false, BindAbsent),
+    ]
+    feed(mut r, [DevLaunch(id, MEMBER_B, image(), take args, dev_serve(None))])
+    let Some((Some(_), _)) = dev_answer(r, id) else {
+        fail("dev law: valid service arguments were refused")
+    }
+    let Some(l) = last_start(r, MEMBER_B) else {
+        fail("dev law: B never started")
+    }
+    expect(
+        l.args == [string.from("--api"), "http://\(address)", string.from(address)],
+        "dev law: the service arguments did not resolve to A's listener",
+    )
+    Ok(())
+}
+
+// The persisted member row of `key`.
+fn member_row(r: Rig, key: String) -> Option[DevMemberRow] waits {
+    let reader = result.unwrap(store.reader(r.h.db))
+    result.unwrap(store.get(reader, store.snapshot(r.h.db), r.h.t.dev_members, key))
+}
+
+fn member_place(r: Rig, key: String) -> Option[u64] waits {
+    match member_row(r, key) {
+        Some(row) => Some(row.place),
+        None => None,
+    }
+}
+
+// A package dev host over Catalog `db` with a fresh launcher: a new launcher session. Like
+// `platform_main`, the host turns package dev on before the launcher's first inventory.
+fn dev_session(take db: store.Db, rnd: Random, now: Now) -> Rig waits {
+    let (h, hello) = must(open(take db, rnd, bucket_settings()), "open")
+    let mut n = Rig(
+        h: take h,
+        f: launcher.fake(),
+        now: now,
+        starts: list.new(),
+        sent: list.new(),
+        asked: list.new(),
+        d: None,
+        a: launcher.Attempt(hi: 0u64, lo: 0u64),
+        req: list.new(),
+        conn: 0u64,
+        conns: 0u64,
+        got: list.new(),
+    )
+    stream_host(mut n)
+    enable_package_dev(mut n.h)
+    pump(mut n, take hello)
+    expect(n.h.binds_sent, "dev law: the reopened launcher never reconciled")
+    n
+}
+
+// Ends the host process; its Catalog survives.
+fn host_closed(take r: Rig) -> store.Db waits {
+    let Rig(h: take h, ..) = take r
+    close(take h)
+}
+
+/// oracle: a later session that registers only the second member is answered with that
+/// member's persisted Place 2 (`dev_members`), not a number derived from this session's
+/// registration order; a key that never registered is answered with no Place.
+@test
+fn dev_result_reads_the_persisted_member_place(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let r = dev_rig(c, rnd, [MEMBER_A, MEMBER_B])
+    expect(
+        member_place(r, MEMBER_A) == Some(1u64) && member_place(r, MEMBER_B) == Some(2u64),
+        "dev law: the members were not persisted at Places 1 and 2",
+    )
+    let now = r.now
+    let mut later = dev_session(host_closed(take r), rnd, now)
+    feed(mut later, [DevRegister(39u64, MEMBER_B, "127.0.0.1:0")])
+    feed(mut later, [DevRegister(40u64, MEMBER_B, "127.0.0.1:0")])
+    expect(
+        dev_answer(later, 40u64) == Some((None, string.from("")))
+            && dev_place(later, 40u64) == Some(2u64),
+        "dev law: re-registering only notes-2 did not answer its persisted Place 2",
+    )
+    feed(mut later, [DevLaunch(41u64, MEMBER_B, image(), list.new(), dev_serve(None))])
+    let Some((Some(_), _)) = dev_answer(later, 41u64) else {
+        fail("dev law: notes-2 did not launch in the later session")
+    }
+    expect(
+        dev_place(later, 41u64) == Some(2u64)
+            && match last_start(later, MEMBER_B) {
+                Some(l) => match l.place {
+                    Some((place, _)) => place == 2u64,
+                    None => false,
+                },
+                None => false,
+            },
+        "dev law: notes-2's launch left its persisted Place 2",
+    )
+    feed(mut later, [DevLaunch(42u64, "ghost", image(), list.new(), dev_serve(None))])
+    expect(
+        dev_answer(later, 42u64) == refusal(Denied("invalid package dev launch"))
+            && option.is_none(dev_place(later, 42u64)),
+        "dev law: an unregistered key was answered with a Place",
+    )
+    Ok(())
+}
+
+// The addresses the host asked the launcher to bind `key`'s listener at.
+fn binds_of(r: Rig, key: String) -> List[String] {
+    let mut found: List[String] = list.new()
+    for q in r.asked {
+        if let Bind(g, address) = q {
+            if g.name == key {
+                list.push(mut found, string.from(address))
+            }
+        }
+    }
+    found
+}
+
+/// oracle: a member's listener is the one it registers in this session. After a restart the
+/// host binds no member before it registers, then binds each exactly once at the address it
+/// registered, whatever order the members register in; until that bind is answered the
+/// registration is busy.
+@test
+fn restarted_dev_members_bind_the_address_they_register(
+    c: Clock,
+    rnd: Random,
+) -> Result[(), ()] waits {
+    let r = dev_rig(c, rnd, [MEMBER_A, MEMBER_B])
+    let now = r.now
+    let mut later = dev_session(host_closed(take r), rnd, now)
+    expect(
+        list.len(binds_of(later, MEMBER_A)) == 0u64 && list.len(binds_of(later, MEMBER_B)) == 0u64,
+        "dev law: the restarted host bound a member before it registered",
+    )
+    feed(mut later, [DevRegister(40u64, MEMBER_B, "127.0.0.1:4102")])
+    expect(
+        dev_answer(later, 40u64) == refusal(Busy(0))
+            && binds_of(later, MEMBER_B) == [string.from("127.0.0.1:4102")]
+            && list.len(binds_of(later, MEMBER_A)) == 0u64,
+        "dev law: notes-2's registration did not bind its own address and only it",
+    )
+    feed(mut later, [DevRegister(41u64, MEMBER_B, "127.0.0.1:4102")])
+    feed(mut later, [DevRegister(42u64, MEMBER_A, "127.0.0.1:4101")])
+    feed(mut later, [DevRegister(43u64, MEMBER_A, "127.0.0.1:4101")])
+    expect(
+        dev_answer(later, 41u64) == Some((None, string.from("")))
+            && dev_answer(later, 43u64) == Some((None, string.from("")))
+            && binds_of(later, MEMBER_B) == [string.from("127.0.0.1:4102")]
+            && binds_of(later, MEMBER_A) == [string.from("127.0.0.1:4101")],
+        "dev law: a bound member did not register, or was bound again",
+    )
+    Ok(())
+}
+
+// A pre-member dev Catalog fixture opened in a fresh directory below `d`.
+fn old_dev_catalog(d: Dir, c: Clock, rnd: Random, tasks: Tasks) -> (Dir, Rig) waits {
+    let mut name = string.with_capacity(64u64)
+    string.push(mut name, "old-dev-")
+    let at = result.unwrap(host.mkdtemp(d, mut name))
+    for (path, text) in old_dev_catalog_files() {
+        result.unwrap(std.file.write(at, path, prea4_fixture_bytes(text)))
+    }
+    let db = result.unwrap(store.open(tasks, at, c, rnd, old_dev_opening()))
+    (at, dev_session(take db, rnd, Now(wall_ms: T0, mono_ns: SECOND_NS)))
+}
+
+fn old_dev_opening() -> store.Opening {
+    store.writer_opening(Directory, 2147483648u64, store.default_settings())
+}
+
+// What the old Catalog held, as its writer recorded it: `web` (incarnation 1, tenant `acme`)
+// at Place 2, and `dev` (incarnation 2) at Place 1 serving Store (1, 2) at wake generation 1,
+// its intent naming that generation's image with an edit staged over the Store.
+fn old_state_kept(r: Rig) -> bool waits {
+    let Some(web) = must(group_row(r.h, "web"), "dev law: web's row") else {
+        return false
+    }
+    let Some(dev) = must(group_row(r.h, "dev"), "dev law: dev's row") else {
+        return false
+    }
+    let gen = match wake_row(r.h, "dev") {
+        Some(w) => w.gen,
+        None => 0u64,
+    }
+    let intent = match member_row(r, "dev") {
+        Some(row) => row.place == 1u64
+            && match view row.launch {
+                Some(
+                    l,
+                ) => l.group.name == "dev" && l.group.incarnation == 2u64 && l.assembly == image(),
+                None => false,
+            }
+            && match view row.staged {
+                Some(HostStage(_, _, _, hi, lo, ..)) => hi == 1u64 && lo == 2u64,
+                _ => false,
+            },
+        None => false,
+    }
+    web.tenant == "acme"
+        && web.incarnation == 1u64
+        && must(group_place(r.h, "web"), "dev law: web's Place") == Some(2u64)
+        && dev.tenant == "dev"
+        && dev.incarnation == 2u64
+        && dev.store_id == Some((1u64, 2u64))
+        && must(group_place(r.h, "dev"), "dev law: dev's Place") == Some(1u64)
+        && gen == 1u64
+        && intent
+}
+
+/// oracle: a Catalog written before package dev was keyed by App member opens on this
+/// schema. Its host operator state is intact (`web` at Place 2), its `dev` group is a member
+/// at the Place 1 it launched on with its Store (1, 2), intent and staged edit, and
+/// `platform.dev_launches` is gone. Registering `web` adopts nothing; `dev` registers and
+/// relaunches into Store (1, 2); a new member takes Place 3, past every Place the Catalog
+/// holds, and both Places survive a second open.
+@test
+fn old_dev_catalog_reopens_with_its_places(
+    d: Dir,
+    c: Clock,
+    rnd: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let (at, opened) = old_dev_catalog(d, c, rnd, tasks)
+    let mut r = take opened
+    expect(old_state_kept(r), "dev law: the old Catalog lost host or member state")
+    expect(
+        !result.unwrap(store.has_table(store.snapshot(r.h.db), "platform.dev_launches"))
+            && map.contains(r.h.dev_members, "dev"),
+        "dev law: the old intent table survived or dev is not a loaded member",
+    )
+    // An ordinary group is never adopted as a member.
+    feed(mut r, [DevRegister(50u64, "web", "127.0.0.1:0")])
+    expect(
+        dev_answer(r, 50u64) == refusal(Denied("the group is not a package dev member"))
+            && option.is_none(dev_place(r, 50u64))
+            && option.is_none(member_row(r, "web"))
+            && old_state_kept(r),
+        "dev law: registering an ordinary group adopted it",
+    )
+    // The old member registers at its Place and relaunches into its kept Store. Its first
+    // registration in a session binds its listener and is busy until bound.
+    feed(mut r, [DevRegister(151u64, "dev", "127.0.0.1:0")])
+    feed(mut r, [DevRegister(51u64, "dev", "127.0.0.1:0")])
+    expect(
+        dev_answer(r, 51u64) == Some((None, string.from(""))) && dev_place(r, 51u64) == Some(1u64),
+        "dev law: the old member did not register at Place 1",
+    )
+    let before = dev_state(r, "dev")
+    feed(mut r, [DevLaunch(52u64, "dev", image_two(), list.new(), dev_serve(None))])
+    let Some((Some(_), _)) = dev_answer(r, 52u64) else {
+        fail("dev law: the old member did not relaunch")
+    }
+    expect(
+        served_store(r, "dev") == Some(Some((1u64, 2u64)))
+            && dev_state(r, "dev").gen == before.gen + 1u64
+            && dev_place(r, 52u64) == Some(1u64),
+        "dev law: the old member's relaunch reset its Store or Place",
+    )
+    // A new member takes a Place no group holds.
+    feed(mut r, [DevRegister(53u64, MEMBER_A, "127.0.0.1:0")])
+    expect(
+        has_group(r, MEMBER_A)
+            && member_place(r, MEMBER_A) == Some(3u64)
+            && dev_place(r, 53u64) == Some(3u64)
+            && member_place(r, "dev") == Some(1u64),
+        "dev law: a new member took a Place the old Catalog holds",
+    )
+    // A second open changes neither Place nor the kept state.
+    let db = host_closed(take r)
+    let _ = result.unwrap(store.close(take db))
+    let again = result.unwrap(store.open(tasks, at, c, rnd, old_dev_opening()))
+    let reopened = dev_session(take again, rnd, Now(wall_ms: T0, mono_ns: SECOND_NS))
+    let kept = option.unwrap(must(group_row(reopened.h, "dev"), "dev law: dev's row"))
+    expect(
+        member_place(reopened, "dev") == Some(1u64)
+            && member_place(reopened, MEMBER_A) == Some(3u64)
+            && map.contains(reopened.h.dev_members, MEMBER_A)
+            && kept.store_id == Some((1u64, 2u64))
+            && kept.incarnation == 2u64
+            && must(group_place(reopened.h, "web"), "dev law: web's Place") == Some(2u64),
+        "dev law: a second open moved a member's Place or Store",
     )
     Ok(())
 }

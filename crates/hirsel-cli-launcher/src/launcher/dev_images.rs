@@ -28,20 +28,50 @@ impl Image {
     }
 }
 
+/// What dev's launcher serves: the packed images of each member's Place, by assembly. A dev
+/// image's assembly is its module digest. Each member holds the digests it serves or is
+/// starting; an image no member holds is dropped.
 #[derive(Clone, Default)]
-pub(super) struct DevImages(std::rc::Rc<std::cell::RefCell<BTreeMap<[u8; 32], Image>>>);
+pub(super) struct DevImages(std::rc::Rc<std::cell::RefCell<Held>>);
+
+#[derive(Default)]
+pub(super) struct Held {
+    images: BTreeMap<[u8; 32], Image>,
+    members: BTreeMap<String, BTreeSet<[u8; 32]>>,
+}
+
+impl Held {
+    fn drop_unheld(&mut self) {
+        let members = &self.members;
+        self.images
+            .retain(|digest, _| members.values().any(|held| held.contains(digest)));
+    }
+}
 
 impl DevImages {
-    pub(super) fn insert(&self, image: Image) {
-        self.0.borrow_mut().insert(image.digest, image);
+    pub(super) fn insert(&self, member: &str, image: Image) {
+        let mut held = self.0.borrow_mut();
+        held.members
+            .entry(member.to_owned())
+            .or_default()
+            .insert(image.digest);
+        held.images.insert(image.digest, image);
     }
 
-    pub(super) fn remove(&self, digest: [u8; 32]) {
-        self.0.borrow_mut().remove(&digest);
+    pub(super) fn remove(&self, member: &str, digest: [u8; 32]) {
+        let mut held = self.0.borrow_mut();
+        if let Some(digests) = held.members.get_mut(member) {
+            digests.remove(&digest);
+        }
+        held.drop_unheld();
     }
 
-    pub(super) fn retain(&self, digest: [u8; 32]) {
-        self.0.borrow_mut().retain(|kept, _| *kept == digest);
+    /// Keep only the image at `digest` for `member`.
+    pub(super) fn retain(&self, member: &str, digest: [u8; 32]) {
+        let mut held = self.0.borrow_mut();
+        held.members
+            .insert(member.to_owned(), BTreeSet::from([digest]));
+        held.drop_unheld();
     }
 }
 
@@ -53,6 +83,7 @@ impl Images for DevImages {
     fn for_image(&self, digest: [u8; 32]) -> Result<Image, String> {
         self.0
             .borrow()
+            .images
             .get(&digest)
             .and_then(Image::copy)
             .ok_or_else(|| "dev holds no packed image with this digest".into())
