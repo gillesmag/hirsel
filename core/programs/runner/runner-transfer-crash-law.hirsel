@@ -1,0 +1,342 @@
+const XFER_ACCOUNTS: u64 = 8
+
+const XFER_SEED: u64 = 1000000
+
+const XFER_OPS: u64 = 1000000000
+
+const XFER_LANES: u64 = 4
+
+const XFER_ROUNDS: u64 = 60
+
+const XFER_UNSENT: u8 = 0
+
+const XFER_ACKED: u8 = 1
+
+const XFER_AMBIGUOUS: u8 = 2
+
+const XFER_PENDING: u8 = 3
+
+fn xfer_from(k: u64) -> u64 {
+    1u64 + (k * 5u64) % XFER_ACCOUNTS
+}
+
+fn xfer_to(k: u64) -> u64 {
+    1u64 + (k * 5u64 + 1u64 + k % 7u64) % XFER_ACCOUNTS
+}
+
+fn xfer_amount(k: u64) -> u64 {
+    1u64 + k % 13u64
+}
+
+fn xfer_read(tx: store.Tx, h: Hd, key: u64, absent: u64) -> Result[u64, u32] {
+    match store.fetch(tx, h.t, key) {
+        Ok(Some(v)) => Ok(v),
+        Ok(None) => Ok(absent),
+        Error(_) => Error(1u32),
+    }
+}
+
+fn xfer_put(mut tx: store.Tx, h: Hd, key: u64, v: u64) -> Result[(), u32] {
+    match store.put(mut tx, h.t, key, v) {
+        Ok(()) => Ok(()),
+        Error(_) => Error(1u32),
+    }
+}
+
+fn xfer_apply(mut tx: store.Tx, h: Hd, k: u64) -> Result[u64, u32] {
+    let from = xfer_from(k)
+    let to = xfer_to(k)
+    let amount = xfer_amount(k)
+    let from_balance = xfer_read(tx, h, from, XFER_SEED)?
+    if from_balance < amount {
+        return Error(2u32)
+    }
+    let to_balance = xfer_read(tx, h, to, XFER_SEED)?
+    let applied = xfer_read(tx, h, XFER_OPS + k, 0u64)?
+    xfer_put(mut tx, h, from, from_balance - amount)?
+    xfer_put(mut tx, h, to, to_balance + amount)?
+    xfer_put(mut tx, h, XFER_OPS + k, applied + 1u64)?
+    Ok(store.info(mut tx).id.version)
+}
+
+fn xfer(mut tx: store.Tx, h: Hd, author: runner.Caller, take k: u64) -> Result[u64, u32] {
+    xfer_apply(mut tx, h, k)
+}
+
+fn xfer_once(mut tx: store.Tx, h: Hd, author: runner.Caller, take k: u64) -> Result[u64, u32] {
+    xfer_apply(mut tx, h, k)
+}
+
+fn xfer_probe(mut tx: store.Tx, h: Hd, author: runner.Caller, take key: u64) -> Result[u64, u32] {
+    let absent = if key >= 1u64 && key <= XFER_ACCOUNTS {
+        XFER_SEED
+    } else {
+        0u64
+    }
+    xfer_read(tx, h, key, absent)
+}
+
+fn xfer_place(mut r: Calls) -> Result[(), runner.RegisterError] {
+    runner.transact_recovered(mut r, xfer, 65536u64, runner.DEFAULT_STEPS)?
+    runner.transact_unrecovered(mut r, xfer_once, 65536u64, runner.DEFAULT_STEPS)?
+    runner.transact_recovered(mut r, xfer_probe, 65536u64, runner.DEFAULT_STEPS)
+}
+
+fn xfer_start(
+    dir: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    trace_sink: Telemetry,
+) -> (Task[Result[runner.Ended, runner.StartError]], Sender[()], Addr) waits {
+    let mut settings = managed_settings(
+        dir,
+        clock,
+        random,
+        tasks,
+        net,
+        std.net.localhost(0u16),
+        runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
+        trace_sink,
+    )
+    settings.place = code.describe(xfer_place)
+    settings.selection = Reopen
+    settings.max_sessions = 2u64
+    settings.sizes.checkpoint_bytes = Some(16384u64)
+    let (take running, take stop, take phases, status) = start_managed(tasks, take settings, false)
+    while let Ok(phase) = channel.receive(phases) {
+        if let Ready = phase {
+            return (take running, take stop, managed_address(latest.read(status)))
+        }
+    }
+    fail("transfer: the place did not reach Ready")
+}
+
+fn xfer_client(
+    tasks: Tasks,
+    address: Addr,
+    clock: Clock,
+    random: Random,
+    net: Net,
+    take supplied: Bytes,
+) -> client.Client waits {
+    let wanted = result.unwrap(client.entry_keys(xfer_place))
+    let source: runner.credential.Credential = runner.credential.fixed(fixture.token(supplied))
+    result
+        .unwrap(client.open(
+        tasks,
+        client.worker_cost(SocketWithProvider),
+        Tcp(net, address, b"127.0.0.1", "/hirsel"),
+        int.narrow(XFER_LANES),
+        clock,
+        random,
+        wanted,
+        std.wsock.defaults(std.http_origin.native_origin()),
+        take source,
+        None,
+        5000u64,
+    ))
+}
+
+fn xfer_newest_segment(dir: Dir) -> u64 waits {
+    let mut entries: List[std.dir.Entry] = list.new()
+    result.unwrap(std.dir.list(dir, mut entries, None))
+    let mut newest = 0u64
+    for e in entries {
+        if let Some(rest) = string.strip_prefix(e.name, "j-") {
+            if let Ok(seq) = std.int.parse_uint(rest, 10u32) {
+                newest = order.max(newest, seq)
+            }
+        }
+    }
+    newest
+}
+
+fn xfer_land(
+    mut c: client.Client,
+    e: client.Callee[u64, Result[u64, u32]],
+    ready: Receiver[u64],
+    clock: Clock,
+    started: u64,
+    cut: bool,
+    mut state: List[u8],
+    mut pending: List[(u64, client.Pending)],
+) waits {
+    let mut landed = 0u64
+    let until = std.clock.deadline_after_ms(host.mono_ns(clock), 10000u64)
+    while landed < started {
+        while let Some(take done) = client.finished(mut c) {
+            let k = client.finished_tag(done)
+            landed += 1u64
+            match client.outcome_of(e, take done) {
+                Ok(client.Replied(answer: Returned(Ok(_)), ..)) => {
+                    state[k] = XFER_ACKED
+                },
+                Error(Unsettled(take handle)) if cut => {
+                    state[k] = XFER_PENDING
+                    list.push(mut pending, (k, take handle))
+                },
+                Error(Closed) if cut => {
+                    state[k] = XFER_UNSENT
+                },
+                Error(Deadline(_)) if cut => {
+                    state[k] = XFER_AMBIGUOUS
+                },
+                _ => fail("transfer: a recovered call neither returned nor kept its identity"),
+            }
+        }
+        if landed < started {
+            if let Error(_) = channel.receive_until(ready, At(clock, until)) {
+                fail("transfer: started calls did not land")
+            }
+        }
+    }
+}
+
+fn xfer_count(
+    mut d: client.Client,
+    probe: client.Callee[u64, Result[u64, u32]],
+    key: u64,
+) -> u64 waits {
+    let Ok(
+        client.Replied(answer: Returned(Ok(value)), ..),
+    ) = client.call(mut d, probe, key, 5000u32) else {
+        fail("transfer: could not read the reopened store")
+    }
+    value
+}
+
+@test
+fn transfer_crash_reopen(
+    parent: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
+    let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
+    let dir = result.unwrap(host.mkdtemp(parent, mut name))
+    let recovered = client.transact_entry(xfer)
+    let once = client.unrecovered_entry(xfer_once)
+    let probe = client.transact_entry(xfer_probe)
+    let credential = ingress_fixture.credential(random)
+    let (take running, _stop, address) = xfer_start(dir, clock, random, tasks, net, trace_sink)
+    let first_segment = xfer_newest_segment(dir)
+    let near_a = result.unwrap(fixture.relay(tasks, net, address, clock, random))
+    let mut a = xfer_client(
+        tasks,
+        fixture.relay_address(near_a),
+        clock,
+        random,
+        net,
+        clone(credential),
+    )
+    let mut b = xfer_client(tasks, address, clock, random, net, ingress_fixture.credential(random))
+    let (note, ready): (Sender[u64], Receiver[u64]) = channel.new(1u64)
+    assert(client.notify(mut a, note, 1u64))
+    let total = XFER_ROUNDS * (XFER_LANES + 1u64) + XFER_LANES + 2u64
+    let mut state: List[u8] = list.filled(total, XFER_UNSENT)
+    let mut pending: List[(u64, client.Pending)] = list.new()
+    let mut next = 1u64
+    for _ in 0u64 .. XFER_ROUNDS {
+        for lane in 0u64 .. XFER_LANES {
+            let k = next + lane
+            result.unwrap(client.start(mut a, lane, recovered, k, 5000u32, k))
+        }
+        let local = next + XFER_LANES
+        if let Ok(
+            client.Replied(answer: Returned(Ok(_)), ..),
+        ) = client.call(mut b, once, local, 5000u32) {
+            state[local] = XFER_ACKED
+        } else {
+            fail("transfer: a send-once transfer did not return before the cut")
+        }
+        xfer_land(mut a, recovered, ready, clock, XFER_LANES, false, mut state, mut pending)
+        next = local + 1u64
+    }
+    if xfer_newest_segment(dir) < first_segment + 2u64 {
+        fail("transfer: the burst did not cross two cuts")
+    }
+    fixture.relay_cut(near_a)
+    for lane in 0u64 .. XFER_LANES {
+        let k = next + lane
+        result.unwrap(client.start(mut a, lane, recovered, k, 5000u32, k))
+    }
+    xfer_land(mut a, recovered, ready, clock, XFER_LANES, true, mut state, mut pending)
+    client.close(take a)
+    fixture.relay_end(take near_a)
+    client.close(take b)
+    let near_b = result.unwrap(fixture.relay(tasks, net, address, clock, random))
+    let mut c = xfer_client(
+        tasks,
+        fixture.relay_address(near_b),
+        clock,
+        random,
+        net,
+        ingress_fixture.credential(random),
+    )
+    fixture.relay_cut(near_b)
+    let local = next + XFER_LANES
+    if let Error(LocallyUnknown) = client.call(mut c, once, local, 5000u32) {
+        state[local] = XFER_AMBIGUOUS
+    } else {
+        fail("transfer: a send-once call cut after its send was not LocallyUnknown")
+    }
+    client.close(take c)
+    fixture.relay_end(take near_b)
+    let _ = task.cancel_join(take running)
+
+    let (take reopened, stop, again) = xfer_start(dir, clock, random, tasks, net, trace_sink)
+    let mut d = xfer_client(tasks, again, clock, random, net, take credential)
+    if xfer_count(mut d, probe, XFER_OPS + local) != 1u64 {
+        fail("transfer: the cut send-once call's effect is not exactly one")
+    }
+    let mut applied_before = 0u64
+    for k in next .. local {
+        if state[k] != XFER_ACKED && xfer_count(mut d, probe, XFER_OPS + k) == 1u64 {
+            applied_before += 1u64
+        }
+    }
+    if applied_before == 0u64 {
+        fail("transfer: no cut recovered call was applied before the crash")
+    }
+    for take entry in take pending {
+        let (k, take handle) = take entry
+        if let Ok(
+            client.Replied(answer: Returned(Ok(_)), ..),
+        ) = client.settle(mut d, recovered, take handle, 5000u32) {
+            state[k] = XFER_ACKED
+        } else {
+            fail("transfer: a pending recovered call did not settle to its reply")
+        }
+    }
+    let mut balances: List[u64] = list.filled(XFER_ACCOUNTS + 1u64, XFER_SEED)
+    for k in 1u64 .. local + 1u64 {
+        let applied = xfer_count(mut d, probe, XFER_OPS + k)
+        if applied > 1u64 {
+            fail("transfer: an op was applied twice")
+        }
+        if state[k] == XFER_ACKED && applied != 1u64 {
+            fail("transfer: an acknowledged op was lost across the crash")
+        }
+        if state[k] == XFER_UNSENT && applied != 0u64 {
+            fail("transfer: an op proved unsent was applied")
+        }
+        if applied == 1u64 {
+            balances[xfer_from(k)] = balances[xfer_from(k)] - xfer_amount(k)
+            balances[xfer_to(k)] = balances[xfer_to(k)] + xfer_amount(k)
+        }
+    }
+    for account in 1u64 .. XFER_ACCOUNTS + 1u64 {
+        if xfer_count(mut d, probe, account) != balances[account] {
+            fail("transfer: a balance differs from the replay of applied ops")
+        }
+    }
+    client.close(take d)
+    result.unwrap(channel.send(stop, ()))
+    let _ = result.unwrap(result.unwrap(task.join(take reopened)))
+    result.unwrap(std.dir.remove_all(parent, name))
+    Ok(())
+}

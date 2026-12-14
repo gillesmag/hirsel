@@ -363,6 +363,7 @@ pkg_v1.Package(
             ("runner-expiry-law.hirsel", "runner_calls"),
             ("runner-managed-law.hirsel", "runner_calls"),
             ("runner-unrecovered-law.hirsel", "runner_calls"),
+            ("runner-transfer-crash-law.hirsel", "runner_calls"),
             ("runner-fixture-via-law.hirsel", "runner_calls"),
             ("runner-place-http-law.hirsel", "runner_calls"),
             ("session-laws.hirsel", "runner"),
