@@ -6,13 +6,10 @@ use std::rc::Rc;
 use hirsel_core_ids::ContentHash;
 use rusqlite::Connection;
 
-use crate::MemMode;
 use crate::host::{self, KernelSymbols};
 use crate::image::{self, Function, Image, Symbolized};
-use crate::memory::MemoryImport;
-use crate::observation::{Observation, RecordKind};
 use crate::profile::{Result, Timestamp, Unsigned};
-use crate::record::{CPU_CLOCK, Identity, Kind, Mapping, Record, Sample, parse_mappings};
+use crate::record::{CPU_CLOCK, Identity, Kind, Mapping, Record, Sample};
 use crate::sources::{Snapshot, SourceRoots};
 use crate::unwind::{Registers, Stack, Step};
 
@@ -86,6 +83,10 @@ impl<'a> Import<'a> {
         }
     }
 
+    pub(crate) fn db(&self) -> &'a Connection {
+        self.db
+    }
+
     pub(crate) fn initialize(
         &mut self,
         threads: Vec<(u32, String)>,
@@ -130,63 +131,6 @@ impl<'a> Import<'a> {
             )?;
         }
         Ok(())
-    }
-
-    pub(crate) fn store_memory(
-        &mut self,
-        observations: &Observation,
-        mode: MemMode,
-        live: bool,
-        policy: hirsel_core_ids::prof_settings::Memory,
-    ) -> Result<()> {
-        use hirsel_core_ids::prof_settings as fields;
-        let mut setting = self.db.prepare("INSERT INTO run_meta VALUES (?1, ?2)")?;
-        setting.execute((fields::MEM_ENTRIES.key, Unsigned(policy.mem_entries)))?;
-        if live {
-            setting.execute((fields::RSS_MS.key, Unsigned(policy.rss_ms)))?;
-        } else {
-            setting.execute((fields::NEAR_MISSES.key, Unsigned(policy.near_misses)))?;
-            setting.execute((fields::THRESHOLD.key, Unsigned(policy.threshold)))?;
-        }
-        drop(setting);
-        let mut memory = MemoryImport::default();
-        let unknown = self.unknown_callsite()?;
-        let mut records = observations.records.iter().peekable();
-        let mut maps = Vec::new();
-        while let Some(record) = records.next() {
-            match &record.kind {
-                RecordKind::Mapping(line) if !live => {
-                    maps.extend_from_slice(line);
-                    maps.push(b'\n');
-                    if !records.peek().is_some_and(|next| {
-                        matches!(next.kind, RecordKind::Mapping(_)) && next.ts == record.ts
-                    }) {
-                        self.close_mappings(record.ts)?;
-                        self.initialize(Vec::new(), parse_mappings(&maps)?, record.ts)?;
-                        maps.clear();
-                    }
-                }
-                RecordKind::Memory { event, stack } => {
-                    let site = if stack.is_empty() {
-                        None
-                    } else {
-                        let (site, status) = self.memory_callsite(stack)?;
-                        memory.stack(status);
-                        Some(site)
-                    };
-                    memory.record(record.ts, event, site)?;
-                }
-                _ => {}
-            }
-        }
-        memory.finish(
-            self.db,
-            mode.as_str(),
-            observations.lost,
-            observations.complete.then_some(observations.memory_emitted),
-            unknown,
-            live,
-        )
     }
 
     pub(crate) fn record(&mut self, record: Record) -> Result<()> {
@@ -243,7 +187,7 @@ impl<'a> Import<'a> {
         Ok(())
     }
 
-    fn close_mappings(&mut self, time: u64) -> Result<()> {
+    pub(crate) fn close_mappings(&mut self, time: u64) -> Result<()> {
         for (_, mapping) in std::mem::take(&mut self.mapping) {
             self.db.execute(
                 "UPDATE mapping SET end_ns=?1 WHERE id=?2",
@@ -785,6 +729,7 @@ mod plt_tests;
 mod tests {
     use super::*;
     use crate::ProfileWriter;
+    use crate::observation::Observation;
 
     #[test]
     fn attach_imports_only_matching_source_snippets() {

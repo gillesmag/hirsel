@@ -9,8 +9,12 @@ use hirsel_observation_format::{HEADER_BYTES, Kind, MAGIC, payload_bytes};
 use rusqlite::{Connection, params};
 
 use crate::joins::{JoinRecord, Joins};
-use crate::memory::MemoryEvent;
+use crate::memory::{MemoryEvent, MemoryImport};
 use crate::profile::{Result, Timestamp, Unsigned};
+use crate::record::parse_mappings;
+
+mod runs;
+use runs::{DEFAULT_MAX_FANIN, DEFAULT_RUN_BUDGET_BYTES, RunWriter, SortedRuns};
 
 type Task = (u64, u64);
 
@@ -97,15 +101,19 @@ pub(crate) enum RecordKind {
 }
 
 impl RecordKind {
-    fn decode(wire: u16, words: &[u64], bytes: Vec<u8>) -> Result<Self> {
+    fn decode_parts(
+        wire: u16,
+        words: &[u64],
+        bytes_len: usize,
+        bytes: Option<Vec<u8>>,
+    ) -> Result<Self> {
         let kind = Kind::from_wire(wire)
             .ok_or_else(|| format!("unassigned runtime observation kind {wire} in HIRSOBS4"))?;
-        if bytes.is_empty()
-            && let Some(join) = JoinRecord::decode(kind, words)?
-        {
+        let bytes_empty = bytes_len == 0;
+        if bytes_empty && let Some(join) = JoinRecord::decode(kind, words)? {
             return Ok(Self::Join(join));
         }
-        let record = match (kind, words, bytes.is_empty()) {
+        let record = match (kind, words, bytes_empty) {
             (Kind::Task, &[unit, task, parent_unit, parent_task], true) => Self::Task {
                 task: (unit, task),
                 parent: (parent_unit, parent_task),
@@ -182,7 +190,7 @@ impl RecordKind {
                 code: u32::try_from(code)?,
                 status: u8::try_from(status)?,
             },
-            (Kind::Mapping, [], _) => Self::Mapping(bytes),
+            (Kind::Mapping, [], _) => Self::Mapping(bytes.unwrap_or_default()),
             (Kind::CpuSample, &[tid, period, flags @ 0..=1, ref pcs @ ..], true)
                 if !pcs.is_empty() =>
             {
@@ -221,7 +229,7 @@ impl RecordKind {
             )
             | (Kind::ResidentSnapshot | Kind::ResidentMember, _, true) => Self::Memory {
                 event: MemoryEvent::decode(kind, words)?,
-                stack: bytes,
+                stack: bytes.unwrap_or_default(),
             },
             (Kind::End, [], true) => Self::End,
             (Kind::Loss, &[lost, memory_emitted], true) => Self::Loss {
@@ -276,9 +284,18 @@ struct LossFooter {
     memory_emitted: u64,
 }
 
+pub(crate) struct ImportOptions {
+    pub seed_mappings: bool,
+    pub runtime_samples: bool,
+    pub memory: Option<(crate::MemMode, bool, hirsel_core_ids::prof_settings::Memory)>,
+    pub store_runtime: bool,
+}
+
 pub(crate) struct Observation {
-    pub records: Vec<Record>,
+    runs: SortedRuns,
     loss_footers: Vec<LossFooter>,
+    runtime_events: u64,
+    has_mappings: bool,
     pub lost: u64,
     pub memory_emitted: u64,
     pub complete: bool,
@@ -286,20 +303,31 @@ pub(crate) struct Observation {
 
 impl Observation {
     pub(crate) fn read(path: &Path) -> Result<Self> {
-        let mut file = BufReader::new(File::open(path)?);
+        Self::read_with_budget(path, DEFAULT_RUN_BUDGET_BYTES, DEFAULT_MAX_FANIN)
+    }
+
+    pub(crate) fn read_with_budget(
+        path: &Path,
+        budget_bytes: usize,
+        max_fanin: usize,
+    ) -> Result<Self> {
+        let mut file = BufReader::with_capacity(64 * 1024, File::open(path)?);
         let mut magic = [0; 8];
         file.read_exact(&mut magic)?;
         if magic != MAGIC {
             return Err("invalid runtime observation header".into());
         }
-        let mut trace = Self {
-            records: Vec::new(),
-            loss_footers: Vec::new(),
-            lost: 0,
-            memory_emitted: 0,
-            complete: false,
-        };
+        let mut writer = RunWriter::new(budget_bytes, max_fanin);
+        let mut loss_footers = Vec::new();
+        let mut runtime_events = 0u64;
+        let mut has_mappings = false;
+        let mut lost = 0u64;
+        let mut memory_emitted = 0u64;
+        let mut complete = false;
+        let mut seq = 0u64;
         let mut header = [0u8; HEADER_BYTES];
+        let mut payload = Vec::new();
+        let mut words_buf = Vec::new();
         loop {
             if !read_record_part(&mut file, &mut header)? {
                 break;
@@ -307,88 +335,240 @@ impl Observation {
             let ts = u64::from_le_bytes(header[..8].try_into()?);
             let tid = u32::from_le_bytes(header[8..12].try_into()?);
             let kind = u16::from_le_bytes(header[12..14].try_into()?);
-            let words = usize::from(u16::from_le_bytes(header[14..16].try_into()?));
-            let bytes = u32::from_le_bytes(header[16..20].try_into()?) as usize;
-            let word_bytes = words * 8;
-            let size =
-                payload_bytes(words, bytes).ok_or("invalid runtime observation record length")?;
-            let mut data = vec![0; size];
-            if !read_record_part(&mut file, &mut data)? {
+            let words_len = usize::from(u16::from_le_bytes(header[14..16].try_into()?));
+            let bytes_len = u32::from_le_bytes(header[16..20].try_into()?) as usize;
+            let size = payload_bytes(words_len, bytes_len)
+                .ok_or("invalid runtime observation record length")?;
+            payload.resize(size, 0);
+            if !read_record_part(&mut file, &mut payload)? {
                 break;
             }
-            let bytes = if bytes == 0 {
-                Vec::new()
-            } else {
-                data.split_off(word_bytes)
-            };
-            let words = data
-                .chunks_exact(8)
-                .map(|word| u64::from_le_bytes(word.try_into().unwrap()))
-                .collect::<Vec<_>>();
-            match RecordKind::decode(kind, &words, bytes)? {
+            decode_words(&payload[..words_len * 8], &mut words_buf);
+            match RecordKind::decode_parts(kind, &words_buf, bytes_len, None)? {
                 RecordKind::End => {
                     if file.read(&mut [0])? != 0 {
                         return Err("data after runtime observation end".into());
                     }
-                    trace.complete = true;
+                    complete = true;
                     break;
                 }
                 RecordKind::Loss {
-                    lost,
-                    memory_emitted,
+                    lost: worker_lost,
+                    memory_emitted: worker_mem,
                 } => {
-                    trace.lost = trace
-                        .lost
-                        .checked_add(lost)
+                    lost = lost
+                        .checked_add(worker_lost)
                         .ok_or("runtime loss count overflows")?;
-                    trace.memory_emitted = trace
-                        .memory_emitted
-                        .checked_add(memory_emitted)
+                    memory_emitted = memory_emitted
+                        .checked_add(worker_mem)
                         .ok_or("runtime memory record count overflows")?;
-                    trace.loss_footers.push(LossFooter {
+                    loss_footers.push(LossFooter {
                         tid,
-                        lost,
-                        memory_emitted,
+                        lost: worker_lost,
+                        memory_emitted: worker_mem,
                     });
                 }
-                kind => trace.records.push(Record { ts, tid, kind }),
+                decoded => {
+                    has_mappings |= matches!(decoded, RecordKind::Mapping(_));
+                    if !matches!(
+                        decoded,
+                        RecordKind::Mapping(_)
+                            | RecordKind::CpuSample { .. }
+                            | RecordKind::CodeFrames { .. }
+                    ) {
+                        runtime_events += 1;
+                    }
+                    writer.push(ts, seq, &header, &payload)?;
+                    seq += 1;
+                }
             }
         }
-        // Stable order breaks a timestamp tie only within one worker. The
-        // producer preserves that worker's chunk order.
-        trace.records.sort_by_key(|record| record.ts);
-        Ok(trace)
+        Ok(Self {
+            runs: writer.finish()?,
+            loss_footers,
+            runtime_events,
+            has_mappings,
+            lost,
+            memory_emitted,
+            complete,
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn spill_stats(&self) -> (usize, usize) {
+        self.runs.spill_stats()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn collect_records(&self) -> Result<Vec<Record>> {
+        let mut records = Vec::new();
+        self.for_each_record(|record| {
+            records.push(record);
+            Ok(())
+        })?;
+        Ok(records)
+    }
+
+    fn for_each_record(&self, mut visit: impl FnMut(Record) -> Result<()>) -> Result<()> {
+        let mut words_buf = Vec::new();
+        self.runs.for_each_raw(|header, payload| {
+            let ts = u64::from_le_bytes(header[..8].try_into()?);
+            let tid = u32::from_le_bytes(header[8..12].try_into()?);
+            let kind = u16::from_le_bytes(header[12..14].try_into()?);
+            let words_len = usize::from(u16::from_le_bytes(header[14..16].try_into()?));
+            let bytes_len = u32::from_le_bytes(header[16..20].try_into()?) as usize;
+            let word_bytes = words_len * 8;
+            decode_words(&payload[..word_bytes], &mut words_buf);
+            let bytes = (bytes_len != 0).then(|| payload[word_bytes..].to_vec());
+            let kind = RecordKind::decode_parts(kind, &words_buf, bytes_len, bytes)?;
+            visit(Record { ts, tid, kind })
+        })
+    }
+
+    fn seed_mappings(&self, import: &mut crate::import::Import<'_>) -> Result<()> {
+        if !self.has_mappings {
+            return Ok(());
+        }
+        let mut first_ts = None;
+        let mut bytes = Vec::new();
+        self.runs.for_each_raw(|header, payload| {
+            let kind = u16::from_le_bytes(header[12..14].try_into()?);
+            if kind == Kind::Mapping as u16 {
+                let ts = u64::from_le_bytes(header[..8].try_into()?);
+                first_ts.get_or_insert(ts);
+                bytes.extend_from_slice(payload);
+                bytes.push(b'\n');
+            }
+            Ok(())
+        })?;
+        if let Some(time) = first_ts {
+            import.initialize(Vec::new(), parse_mappings(&bytes)?, time)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn import_into(
+        &self,
+        import: &mut crate::import::Import<'_>,
+        options: ImportOptions,
+    ) -> Result<()> {
+        if options.seed_mappings {
+            self.seed_mappings(import)?;
+        }
+        let db = import.db();
+        self.store_loss_footers(db)?;
+        let mut memory_state = if let Some((mode, live, policy)) = options.memory {
+            use hirsel_core_ids::prof_settings as fields;
+            let mut setting = db.prepare("INSERT INTO run_meta VALUES (?1, ?2)")?;
+            setting.execute((fields::MEM_ENTRIES.key, Unsigned(policy.mem_entries)))?;
+            if live {
+                setting.execute((fields::RSS_MS.key, Unsigned(policy.rss_ms)))?;
+            } else {
+                setting.execute((fields::NEAR_MISSES.key, Unsigned(policy.near_misses)))?;
+                setting.execute((fields::THRESHOLD.key, Unsigned(policy.threshold)))?;
+            }
+            drop(setting);
+            Some((
+                mode,
+                live,
+                MemoryImport::default(),
+                import.unknown_callsite()?,
+            ))
+        } else {
+            None
+        };
+        let mut runtime_state = options
+            .store_runtime
+            .then(|| (Import::new(db), Joins::default()));
+        let replay_memory = memory_state.as_ref().is_some_and(|&(_, live, _, _)| !live);
+        let mut pending_maps: Option<(u64, Vec<u8>)> = None;
+
+        self.for_each_record(|record| {
+            if let Some((map_ts, _)) = pending_maps.as_ref()
+                && !(matches!(record.kind, RecordKind::Mapping(_)) && record.ts == *map_ts)
+            {
+                let (map_ts, maps) = pending_maps.take().unwrap();
+                import.close_mappings(map_ts)?;
+                import.initialize(Vec::new(), parse_mappings(&maps)?, map_ts)?;
+            }
+            match &record.kind {
+                RecordKind::Mapping(line) if replay_memory => {
+                    let (_, maps) = pending_maps.get_or_insert_with(|| (record.ts, Vec::new()));
+                    maps.extend_from_slice(line);
+                    maps.push(b'\n');
+                }
+                RecordKind::CpuSample {
+                    tid,
+                    period,
+                    truncated,
+                    pcs,
+                } if options.runtime_samples => {
+                    import.walked(*tid, record.ts, *period, pcs, *truncated)?;
+                }
+                RecordKind::Memory { event, stack } => {
+                    if let Some((_, _, memory, _)) = memory_state.as_mut() {
+                        let site = if stack.is_empty() {
+                            None
+                        } else {
+                            let (site, status) = import.memory_callsite(stack)?;
+                            memory.stack(status);
+                            Some(site)
+                        };
+                        memory.record(record.ts, event, site)?;
+                    }
+                }
+                RecordKind::Join(join) => {
+                    if let Some((_, joins)) = runtime_state.as_mut() {
+                        joins.record(db, record.ts, record.tid, join)?;
+                    }
+                }
+                _ => {
+                    if let Some((runtime, _)) = runtime_state.as_mut() {
+                        runtime.record(&record)?;
+                    }
+                }
+            }
+            Ok(())
+        })?;
+
+        if let Some((map_ts, maps)) = pending_maps.take() {
+            import.close_mappings(map_ts)?;
+            import.initialize(Vec::new(), parse_mappings(&maps)?, map_ts)?;
+        }
+        if let Some((mode, live, memory, unknown)) = memory_state {
+            memory.finish(
+                db,
+                mode.as_str(),
+                self.lost,
+                self.complete.then_some(self.memory_emitted),
+                unknown,
+                live,
+            )?;
+        }
+        if let Some((runtime, joins)) = runtime_state {
+            self.finish_runtime(db, runtime, joins)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn store(&self, db: &Connection) -> Result<()> {
         self.store_loss_footers(db)?;
         let mut import = Import::new(db);
         let mut joins = Joins::default();
-        for record in &self.records {
-            match &record.kind {
-                RecordKind::Join(join) => joins.record(db, record.ts, record.tid, join)?,
-                _ => import.record(record)?,
-            }
-        }
+        self.for_each_record(|record| match &record.kind {
+            RecordKind::Join(join) => joins.record(db, record.ts, record.tid, join),
+            _ => import.record(&record),
+        })?;
+        self.finish_runtime(db, import, joins)
+    }
+
+    fn finish_runtime(&self, db: &Connection, mut import: Import<'_>, joins: Joins) -> Result<()> {
         joins.finish(db)?;
         for (token, timing) in std::mem::take(&mut import.io) {
             import.io_timing(token, timing)?;
         }
         for (key, value) in [
-            (
-                "runtime_events",
-                self.records
-                    .iter()
-                    .filter(|record| {
-                        !matches!(
-                            record.kind,
-                            RecordKind::Mapping(_)
-                                | RecordKind::CpuSample { .. }
-                                | RecordKind::CodeFrames { .. }
-                        )
-                    })
-                    .count() as u64,
-            ),
+            ("runtime_events", self.runtime_events),
             ("runtime_events_lost", self.lost),
             ("runtime_trace_complete", u64::from(self.complete)),
             ("runtime_unpaired_events", import.unpaired),
@@ -417,6 +597,15 @@ impl Observation {
         }
         Ok(())
     }
+}
+
+fn decode_words(bytes: &[u8], out: &mut Vec<u64>) {
+    out.clear();
+    out.extend(
+        bytes
+            .chunks_exact(8)
+            .map(|word| u64::from_le_bytes(word.try_into().unwrap())),
+    );
 }
 
 fn read_record_part(input: &mut impl Read, bytes: &mut [u8]) -> std::io::Result<bool> {
@@ -664,52 +853,20 @@ impl<'a> Import<'a> {
         self.db.execute(
             "UPDATE io_op SET wait_callback_ns=?2,issue_callback_ns=?3,resume_callback_ns=?4,
                    deliver_callback_ns=?5,abort_callback_ns=?6,callback_ns=?7,pending_ns=?8 WHERE token=?1",
-            params![Unsigned(token),wait,issue,resume,deliver,abort,Unsigned(total),Unsigned(timing.pending)],
+            params![
+                Unsigned(token),
+                wait,
+                issue,
+                resume,
+                deliver,
+                abort,
+                Unsigned(total),
+                Unsigned(timing.pending)
+            ],
         )?;
         Ok(())
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use hirsel_observation_format::{GapCause, PAYLOAD_BYTES, RECORD_BYTES};
-
-    #[test]
-    fn record_limit_round_trips_and_refuses_overflow() {
-        let dir = tempfile::tempdir().unwrap();
-        let exact_payload = vec![0x5a; PAYLOAD_BYTES];
-        let exact_path = dir.path().join("exact.observations");
-        std::fs::write(
-            &exact_path,
-            hirsel_rt_kernel::prof::testing::mapping_stream(RECORD_BYTES * 2, &[&exact_payload]),
-        )
-        .unwrap();
-        let exact = Observation::read(&exact_path).unwrap();
-        assert!(exact.complete);
-        assert_eq!(exact.records.len(), 1);
-        match &exact.records[0].kind {
-            RecordKind::Mapping(bytes) => assert_eq!(bytes, &exact_payload),
-            _ => panic!("the exact record is its mapping payload"),
-        }
-
-        let over_payload = vec![0x5a; PAYLOAD_BYTES + 1];
-        let over_path = dir.path().join("over.observations");
-        std::fs::write(
-            &over_path,
-            hirsel_rt_kernel::prof::testing::mapping_stream(RECORD_BYTES * 2, &[&over_payload]),
-        )
-        .unwrap();
-        let over = Observation::read(&over_path).unwrap();
-        assert!(over.complete);
-        assert_eq!(over.records.len(), 1);
-        assert!(matches!(
-            over.records[0].kind,
-            RecordKind::Join(crate::joins::JoinRecord::Gap {
-                cause: GapCause::Omitted,
-                count: 1,
-                ..
-            })
-        ));
-    }
-}
+mod tests;

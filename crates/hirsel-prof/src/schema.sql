@@ -492,7 +492,17 @@ SELECT k.stage, k.entity_kind,
        coalesce(s.items, 0) AS items,
        coalesce(s.bytes, 0) AS bytes,
        coalesce(s.total_ns, 0) AS total_ns,
-       s.min_ns, s.p50_ns, s.p95_ns, s.p99_ns, s.max_ns,
+       s.min_ns,
+       CASE WHEN coalesce(b.boundary_intervals, 0) = 0
+              OR (50 * (coalesce(s.intervals, 0) + coalesce(b.boundary_intervals, 0)) + 99) / 100 <= coalesce(s.intervals, 0)
+            THEN s.p50_ns END AS p50_ns,
+       CASE WHEN coalesce(b.boundary_intervals, 0) = 0
+              OR (95 * (coalesce(s.intervals, 0) + coalesce(b.boundary_intervals, 0)) + 99) / 100 <= coalesce(s.intervals, 0)
+            THEN s.p95_ns END AS p95_ns,
+       CASE WHEN coalesce(b.boundary_intervals, 0) = 0
+              OR (99 * (coalesce(s.intervals, 0) + coalesce(b.boundary_intervals, 0)) + 99) / 100 <= coalesce(s.intervals, 0)
+            THEN s.p99_ns END AS p99_ns,
+       s.max_ns,
        s.per_item_ns, s.per_interval_ns,
        coalesce(b.boundary_intervals, 0) AS boundary_intervals
 FROM keys k
@@ -507,14 +517,21 @@ FROM stage_interval
 WHERE stage = 'request' AND entity_kind = 'request' AND boundary IS NULL;
 
 CREATE VIEW tail_stage AS
-WITH threshold AS (
-    SELECT duration_ns FROM request_latency WHERE rank = (99 * requests + 99) / 100
+WITH counts AS (
+    SELECT count(*) FILTER (WHERE boundary IS NULL) AS closed,
+           count(*) FILTER (WHERE boundary IS NOT NULL) AS censored
+    FROM stage_interval
+    WHERE stage = 'request' AND entity_kind = 'request'
+), threshold AS (
+    SELECT duration_ns FROM request_latency, counts
+    WHERE rank = (99 * requests + 99) / 100
+      AND (99 * (closed + censored) + 99) / 100 <= closed
 ), tail AS (
     SELECT request_id FROM request_latency WHERE duration_ns >= (SELECT duration_ns FROM threshold)
 )
 SELECT s.stage, sum(s.duration_ns) AS ns,
-       sum(s.duration_ns) * 1.0 / (SELECT sum(duration_ns) FROM request_stage_span
-                                   WHERE request_id IN (SELECT request_id FROM tail)) AS share,
+       sum(s.duration_ns) * 1.0 / nullif((SELECT sum(duration_ns) FROM request_stage_span
+                                          WHERE request_id IN (SELECT request_id FROM tail)), 0) AS share,
        (SELECT count(*) FROM tail) AS requests,
        row_number() OVER (ORDER BY sum(s.duration_ns) DESC, s.stage) AS rank
 FROM request_stage_span s WHERE s.request_id IN (SELECT request_id FROM tail)

@@ -12,10 +12,10 @@ use std::process::ExitStatus;
 
 use crate::capture::{
     Capture, CaptureOptions, Launch, MemMode, ObservationOptions, Provenance, SymbolSource,
-    cmdline, finish, runtime_samples, seed_mappings,
+    cmdline, finish,
 };
 use crate::import::Import;
-use crate::observation::Observation;
+use crate::observation::{ImportOptions, Observation};
 use crate::profile::{ProfileWriter, Result};
 use crate::record::{CPU_CLOCK, Identity, Mapping};
 
@@ -104,13 +104,15 @@ pub fn run(
         provenance.identity,
     );
     import.source_remarks()?;
-    seed_mappings(&mut import, &observations)?;
-    runtime_samples(&mut import, &observations)?;
-    if launch.observation.is_some() {
-        observations.store(profile.connection())?;
-    } else {
-        observations.store_loss_footers(profile.connection())?;
-    }
+    observations.import_into(
+        &mut import,
+        ImportOptions {
+            seed_mappings: true,
+            runtime_samples: true,
+            memory: None,
+            store_runtime: launch.observation.is_some(),
+        },
+    )?;
     import.close(end)?;
     drop(import);
     finish(

@@ -134,7 +134,7 @@ struct Interval {
 
 #[derive(Default)]
 pub(crate) struct Joins {
-    open: HashMap<(Stage, EntityKey), i64>,
+    open: HashMap<(Stage, EntityKey), (i64, u64)>,
     units: HashMap<u64, (i64, u64)>,
     /// The latest cumulative total per unit, state and cause: ts, tid, ns
     /// and entries.
@@ -142,7 +142,6 @@ pub(crate) struct Joins {
     /// Windows in which a writer lost records.
     lost: Vec<(u64, u64)>,
     intervals: Vec<Interval>,
-    starts: HashMap<i64, u64>,
     links: BTreeSet<(EntityKey, EntityKey)>,
 }
 
@@ -208,19 +207,17 @@ impl Joins {
                         });
                     }
                     Edge::Begin => {
-                        if let Some(previous) = self.open.remove(&(stage, key)) {
+                        if let Some((previous, _)) = self.open.remove(&(stage, key)) {
                             db.execute(
                                 "UPDATE stage_interval SET boundary='reopened' WHERE id=?1",
                                 [previous],
                             )?;
                         }
                         let id = insert(Some(tid), None, Some(time), None, Some("open"))?;
-                        self.open.insert((stage, key), id);
-                        self.starts.insert(id, ts);
+                        self.open.insert((stage, key), (id, ts));
                     }
                     Edge::End => match self.open.remove(&(stage, key)) {
-                        Some(id) => {
-                            let start = self.starts[&id];
+                        Some((id, start)) => {
                             db.execute(
                                 "UPDATE stage_interval SET end_tid=?2,end_ns=?3,duration_ns=?4,width=?5,
                                      bytes=?6,reason=?7,boundary=NULL WHERE id=?1",
@@ -255,7 +252,13 @@ impl Joins {
                     db.execute(
                         "INSERT INTO entity_link(member_kind,member_id,container_kind,container_id,ts_ns)
                          VALUES (?1,?2,?3,?4,?5)",
-                        (member.0.name(), Unsigned(member.1), container.0.name(), Unsigned(container.1), time),
+                        (
+                            member.0.name(),
+                            Unsigned(member.1),
+                            container.0.name(),
+                            Unsigned(container.1),
+                            time,
+                        ),
                     )?;
                 }
             }
@@ -326,7 +329,13 @@ impl Joins {
                 }
                 db.execute(
                     "INSERT INTO runtime_gap(tid,cause,count,first_ns,last_ns) VALUES (?1,?2,?3,?4,?5)",
-                    (tid, cause.name(), Unsigned(count), Timestamp(first), Timestamp(last)),
+                    (
+                        tid,
+                        cause.name(),
+                        Unsigned(count),
+                        Timestamp(first),
+                        Timestamp(last),
+                    ),
                 )?;
             }
         }
@@ -354,22 +363,27 @@ impl Joins {
         // An interval spanning lost records may pair edges of different
         // intervals: its duration is unknown.
         let lost = std::mem::take(&mut self.lost);
-        let mut kept = Vec::with_capacity(self.intervals.len());
-        for interval in std::mem::take(&mut self.intervals) {
-            if interval.start < interval.end
-                && lost
-                    .iter()
-                    .any(|&(first, last)| interval.start <= last && first <= interval.end)
-            {
-                db.execute(
-                    "UPDATE stage_interval SET duration_ns=NULL,boundary='gap' WHERE id=?1",
-                    [interval.id],
-                )?;
-            } else {
-                kept.push(interval);
+        if !lost.is_empty() {
+            let mut gap_update = db
+                .prepare("UPDATE stage_interval SET duration_ns=NULL,boundary='gap' WHERE id=?1")?;
+            let mut write = 0;
+            for read in 0..self.intervals.len() {
+                let interval = &self.intervals[read];
+                let overlaps = interval.start < interval.end
+                    && lost
+                        .iter()
+                        .any(|&(first, last)| interval.start <= last && first <= interval.end);
+                if overlaps {
+                    gap_update.execute([interval.id])?;
+                } else {
+                    if write != read {
+                        self.intervals.swap(write, read);
+                    }
+                    write += 1;
+                }
             }
+            self.intervals.truncate(write);
         }
-        self.intervals = kept;
         let mut by_stage: BTreeMap<u64, Vec<&Interval>> = BTreeMap::new();
         for interval in &self.intervals {
             by_stage
@@ -413,6 +427,13 @@ impl Joins {
     }
 
     fn request_spans(&self, db: &Connection) -> Result<()> {
+        if !self
+            .intervals
+            .iter()
+            .any(|i| i.stage == Stage::Request && i.entity.0 == Entity::Request)
+        {
+            return Ok(());
+        }
         let mut containers: HashMap<EntityKey, Vec<EntityKey>> = HashMap::new();
         let mut members: HashMap<EntityKey, Vec<EntityKey>> = HashMap::new();
         for &(member, container) in &self.links {

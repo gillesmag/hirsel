@@ -10,9 +10,9 @@ use std::rc::Rc;
 
 use crate::image::Image;
 use crate::import::Import;
-use crate::observation::{Observation, RecordKind};
+use crate::observation::{ImportOptions, Observation};
 use crate::profile::{ProfileWriter, Result, RunMeta};
-use crate::record::{Event, Identity, RUNTIME, parse_mappings};
+use crate::record::{Event, Identity, RUNTIME};
 
 pub(crate) use hirsel_native_link::native_debug::SymbolSource;
 
@@ -176,12 +176,15 @@ pub fn replay(
     import.source_remarks()?;
     if let Some(options) = launch.observation {
         let observations = Observation::read(options.path)?;
-        if let Some(mode) = options.mem {
-            import.store_memory(&observations, mode, false, options.memory)?;
-        } else {
-            seed_mappings(&mut import, &observations)?;
-        }
-        observations.store(profile.connection())?;
+        observations.import_into(
+            &mut import,
+            ImportOptions {
+                seed_mappings: options.mem.is_none(),
+                runtime_samples: false,
+                memory: options.mem.map(|mode| (mode, false, options.memory)),
+                store_runtime: true,
+            },
+        )?;
     }
     import.close(end)?;
     drop(import);
@@ -205,39 +208,6 @@ pub fn replay(
 
 pub(crate) const LIVE_EXACT: &str =
     "a live memory profile is sampled; record a tape and use 'hirsel prof replay --mem=exact'";
-
-pub(crate) fn seed_mappings(import: &mut Import<'_>, observations: &Observation) -> Result<()> {
-    let mut maps = observations
-        .records
-        .iter()
-        .filter_map(|record| match &record.kind {
-            RecordKind::Mapping(line) => Some((record.ts, line)),
-            _ => None,
-        })
-        .peekable();
-    let Some(&(time, _)) = maps.peek() else {
-        return Ok(());
-    };
-    let bytes = maps
-        .flat_map(|(_, line)| line.iter().copied().chain([b'\n']))
-        .collect::<Vec<_>>();
-    import.initialize(Vec::new(), parse_mappings(&bytes)?, time)
-}
-
-pub(crate) fn runtime_samples(import: &mut Import<'_>, observations: &Observation) -> Result<()> {
-    for record in &observations.records {
-        if let RecordKind::CpuSample {
-            tid,
-            period,
-            truncated,
-            pcs,
-        } = &record.kind
-        {
-            import.walked(*tid, record.ts, *period, pcs, *truncated)?;
-        }
-    }
-    Ok(())
-}
 
 pub(crate) fn cmdline(path: &Path, arguments: &[String]) -> Result<String> {
     Ok(serde_json::to_string(

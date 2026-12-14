@@ -8,10 +8,10 @@ use super::launch::SuspendedLaunchedProcess;
 use super::perf::{self, Event, PerfGroup, PerfSettings};
 pub(crate) use crate::capture::{
     Capture, CaptureOptions, LIVE_EXACT, Launch, MemMode, ObservationOptions, Provenance,
-    SymbolSource, cmdline, finish, runtime_samples, seed_mappings,
+    SymbolSource, cmdline, finish,
 };
 use crate::import::Import;
-use crate::observation::Observation;
+use crate::observation::{ImportOptions, Observation};
 use crate::profile::{ProfileWriter, Result};
 
 /// Profile a just-built executable, starting its counters at successful exec.
@@ -107,14 +107,15 @@ pub fn run(
     }
     if let Some(options) = launch.observation {
         let observations = Observation::read(options.path)?;
-        if group.is_none() {
-            seed_mappings(&mut import, &observations)?;
-        }
-        runtime_samples(&mut import, &observations)?;
-        if let Some(mode) = mem {
-            import.store_memory(&observations, mode, true, options.memory)?;
-        }
-        observations.store(profile.connection())?;
+        observations.import_into(
+            &mut import,
+            ImportOptions {
+                seed_mappings: group.is_none(),
+                runtime_samples: true,
+                memory: mem.map(|mode| (mode, true, options.memory)),
+                store_runtime: true,
+            },
+        )?;
     }
     import.close(end)?;
     let samples_lost = import.samples_lost;
