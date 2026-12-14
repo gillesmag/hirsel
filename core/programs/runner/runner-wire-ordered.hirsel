@@ -378,6 +378,7 @@ fn ordered_wire_batch(
     let mut replies: List[QueueReply] = list.with_capacity(list.len(checked))
     let mut writing: List[QueueWriting] = list.with_capacity(list.len(checked))
     let mut version = base
+    let mut awaiting: List[QueueStaged] = list.new()
     for take unit in checked {
         match take unit {
             WriteQueueUnit(QueueValue(take row)) => {
@@ -386,9 +387,13 @@ fn ordered_wire_batch(
                 list.push(mut writing, QueueValue(take row))
             },
             WriteQueueUnit(take retired) => deque.push_back(mut wire.revoked, take retired),
-            AwaitQueuePrefix(take row) => deque.push_back(mut wire.staged, take row),
+            AwaitQueuePrefix(take row) => list.push(mut awaiting, take row),
             BeginQueueReset => return Error(1011u16),
         }
+    }
+    // Held rows go back ahead of rows the take left behind, lowest position first.
+    while let Some(take row) = list.pop(mut awaiting) {
+        deque.push_front(mut wire.staged, take row)
     }
     if list.len(replies) == 0u64 {
         return Ok(None)
@@ -611,7 +616,9 @@ fn wire_cross_queue_checked(
             Some(wm) => latest.read(wm).owner_fence_epoch,
             None => 0u64,
         }
-        list.reverse(mut checked)
+        // Rows came off the front of `staged` sorted by position, and newer rows may have
+        // queued behind them during the check. Put them back at the front, lowest position
+        // first, so a batch-size cut can never ship a queue's later row ahead of them.
         while let Some(take unit) = list.pop(mut checked) {
             match take unit {
                 WriteQueueUnit(QueueValue(take row)) => {
@@ -626,10 +633,10 @@ fn wire_cross_queue_checked(
                         None => 0u64,
                     }
                     map.insert(mut wire.cross_pre, sid, (qid, CROSS_PRE_ISSUED, wm_fence))
-                    deque.push_back(mut wire.staged, take row)
+                    deque.push_front(mut wire.staged, take row)
                 },
-                WriteQueueUnit(take revoked) => deque.push_back(mut wire.revoked, take revoked),
-                AwaitQueuePrefix(take row) => deque.push_back(mut wire.staged, take row),
+                WriteQueueUnit(take revoked) => deque.push_front(mut wire.revoked, take revoked),
+                AwaitQueuePrefix(take row) => deque.push_front(mut wire.staged, take row),
                 BeginQueueReset => return Error(1011u16),
             }
         }

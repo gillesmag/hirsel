@@ -553,3 +553,79 @@ fn cross_fast_rows_leave_as_a_queue_prefix() -> Result[(), String] {
     assert(cross_fast_gate(mut held, Some(9u64), 1u8) == 1u8)
     Ok(())
 }
+
+fn checked_requeue_row(release: Sender[CreditRelease], id: u64) -> QueueStaged {
+    let CreditParts(owner: take credit, ..) = credit_parts(release, 1u64, id, 40u64, 128u64, None)
+    QueueStaged(
+        position: CrossNumbered(23u64, id),
+        version: 0u64,
+        payload: list.filled(100u64, 0u8),
+        credit: take credit,
+    )
+}
+
+// Rows answered by the Head's check go back ahead of a queue's newer rows. Two rows of queue 5
+// (positions 0 and 1) are out for the check while positions 2 and 3 queue behind; one take
+// fits only two rows, so the checked rows must leave in the first take or position 2 would
+// be written before position 0. Both verdict shapes that keep a row staged are tried.
+@test
+fn checked_queue_rows_leave_before_newer_rows() -> Result[(), String] {
+    for second in [CROSS_PRE_ISSUED, CROSS_PRE_AWAIT_PREFIX] {
+        let (
+            release,
+            _returned,
+        ): (Sender[CreditRelease], Receiver[CreditRelease]) = channel.new(8u64)
+        let mut wire = wire_ordered(1u64)
+        for position in 0u64 .. 4u64 {
+            let identity = QueueIdentity(
+                owner: store.queue_owner_placeholder(),
+                local: false,
+                position,
+            )
+            result.unwrap(queue_port_register_unverified(mut wire.port, 1u64, position, identity))
+            map.insert(mut wire.handles, position, 5u64)
+        }
+        deque.push_back(mut wire.staged, checked_requeue_row(release, 2u64))
+        deque.push_back(mut wire.staged, checked_requeue_row(release, 3u64))
+        wire
+            .pending_check = Some((
+            7u64,
+            [checked_requeue_row(release, 0u64), checked_requeue_row(release, 1u64)],
+        ))
+        let mut work = wire_work()
+        work.state.retained.ordered = Some(box.new(take wire))
+        let verdicts: List[
+            CrossQueueHandoffVerdict,
+        ] = [
+            CrossQueueHandoffVerdict(send_id: 0u64, status: CROSS_PRE_ISSUED),
+            CrossQueueHandoffVerdict(send_id: 1u64, status: second),
+        ]
+        let codec: std.codec.Codec[List[CrossQueueHandoffVerdict]] = std.codec.of()
+        let mut raw: Bytes = list.new()
+        result.unwrap(std.codec.encode(codec, mut raw, verdicts))
+        let None = result.unwrap(wire_cross_queue_checked(mut work, 7u64, take raw)) else {
+            return Error("the check answer wrote a frame")
+        }
+        if let Some(mut wire) = work.state.retained.ordered {
+            // Room for exactly two 100-byte replies after the Batch header and Credit reserve.
+            let maximum = BATCH_HEADER_BYTES
+                + CALL_CREDIT_BYTES
+                + 2u64 * (QUEUE_REPLY_HEADER_BYTES + 100u64)
+            let mut next = 0u64
+            while deque.len(wire.staged) != 0u64 {
+                let rows = take_ordered_rows(mut wire, maximum)
+                assert(list.len(rows) == 2u64)
+                for row in rows {
+                    if ordered_reply_position(wire.port, row) != next {
+                        return Error("a newer row overtook a checked row of its queue")
+                    }
+                    next += 1u64
+                }
+            }
+            assert(next == 4u64)
+        } else {
+            return Error("the ordered wire was dropped")
+        }
+    }
+    Ok(())
+}
