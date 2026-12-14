@@ -130,6 +130,12 @@ fn turn(sockets: &mut Sockets) {
     }
 }
 
+fn tied_poll(sockets: &mut Sockets) {
+    sockets
+        .poll(Some(0), |_| panic!("unexpected socket waiter"))
+        .unwrap();
+}
+
 fn turns(sockets: &mut Sockets, n: usize) {
     for _ in 0..n {
         turn(sockets);
@@ -207,7 +213,7 @@ fn shared_ready_visits_only_active_sets(sockets: &mut Sockets, _: Backend) -> Tr
                     std::time::Instant::now() < deadline,
                     "only notified {visited:?}"
                 );
-                turn(sockets);
+                tied_poll(sockets);
                 ready.drain(&mut work);
                 for ordinal in work.drain(..) {
                     assert!(
@@ -576,7 +582,7 @@ fn bounded_short_read_before_eof_delivers_end(sockets: &mut Sockets, _: Backend)
         peer.write_all(payload).unwrap();
         peer.shutdown(Shutdown::Write).unwrap();
         std::thread::sleep(std::time::Duration::from_millis(20));
-        turn(sockets);
+        tied_poll(sockets);
         if start_paused {
             sockets.shared_pause(read, false);
         }
@@ -589,7 +595,7 @@ fn bounded_short_read_before_eof_delivers_end(sockets: &mut Sockets, _: Backend)
                 "EOF stalled after short read (paused={start_paused}, got={trace:?})"
             );
             match sockets.shared_take_with_credit(set, &mut buffer, |_| 8192) {
-                SharedTaken::Empty => turn(sockets),
+                SharedTaken::Empty => tied_poll(sockets),
                 piece => trace.take(piece, &buffer),
             }
         }
@@ -779,6 +785,10 @@ fn shared_detach_under_load_preserves_every_byte_and_rejoins(
         "sibling stream corrupted after detaching target on {backend:?}"
     );
     sockets.shared_remove(sibling_read);
+    assert_eq!(
+        sockets.waiting, 0,
+        "detached or removed reader still wanted"
+    );
     target_thread.join().unwrap();
     sibling_thread.join().unwrap();
     assert_eq!(

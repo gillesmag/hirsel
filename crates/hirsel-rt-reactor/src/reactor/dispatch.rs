@@ -187,6 +187,7 @@ impl Sockets {
             return Ok(0);
         };
         let errqueue_due = self.sets.has_errqueue_pending();
+        // Shared readers keep poll interest between notifications, even without a task waiter.
         if timeout_ns == Some(0) && self.waiting == 0 && !poller.has_udp_groups() && !errqueue_due {
             return Ok(0);
         }

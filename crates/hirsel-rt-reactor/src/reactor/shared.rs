@@ -392,20 +392,29 @@ impl Sockets {
             self.sets.entries.get_mut(&set).unwrap().push_readable(key);
         }
         self.record_mut(key).shared = Some(member);
+        self.waiting += 1;
         Ok(())
+    }
+
+    fn take_shared_member(&mut self, key: u64) -> Option<Member> {
+        let member = self.record_mut(key).shared.take()?;
+        self.waiting -= 1;
+        if member.queued {
+            let set = self.sets.entries.get_mut(&member.set).unwrap();
+            set.ready.retain(|&queued| queued != key);
+        }
+        Some(member)
     }
 
     /// Take the read half `key` out of its shared receive and close it. Bytes
     /// received on it and not yet taken are dropped. Returns whether the
     /// socket's last half closed.
     pub fn shared_remove(&mut self, key: u64) -> bool {
-        let Some(member) = self.record_mut(key).shared.take() else {
+        let Some(member) = self.take_shared_member(key) else {
             return false;
         };
-        if member.queued {
-            let set = self.sets.entries.get_mut(&member.set).unwrap();
-            set.ready.retain(|&queued| queued != key);
-        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = member;
         #[cfg(target_os = "linux")]
         if let Some(receive) = member.receive {
             let index = slot_of(key);

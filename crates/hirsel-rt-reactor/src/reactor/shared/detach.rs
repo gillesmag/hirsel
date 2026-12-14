@@ -81,13 +81,9 @@ impl Sockets {
         residual: &mut Vec<u8>,
     ) -> (SharedDetached, bool) {
         debug_assert!(self.shared_detach_reader_ready(key));
-        let Some(member) = self.record_mut(key).shared.take() else {
+        let Some(member) = self.take_shared_member(key) else {
             return (SharedDetached::Ended, false);
         };
-        if member.queued {
-            let set = self.sets.entries.get_mut(&member.set).unwrap();
-            set.ready.retain(|&queued| queued != key);
-        }
         #[cfg(not(target_os = "linux"))]
         let _ = residual;
         #[cfg_attr(not(target_os = "linux"), expect(unused_mut))]
