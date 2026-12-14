@@ -23,6 +23,8 @@ impl Build<'_> {
         if !retained.is::<PlaceLink>() {
             *retained = Box::new(PlaceLink::default());
         }
-        retained.downcast_mut().unwrap_or_else(|| unreachable!())
+        retained
+            .downcast_mut()
+            .unwrap_or_else(|| unreachable!("the slot holds a place link after the check above"))
     }
 }

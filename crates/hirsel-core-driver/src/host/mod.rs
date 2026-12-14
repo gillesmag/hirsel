@@ -1,6 +1,7 @@
 //! Host-specific launcher code and driver test fixtures.
 #[cfg(target_os = "macos")]
 mod darwin;
+pub(crate) mod linker_rusage;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(all(any(test, feature = "native-test-fixtures"), target_os = "macos"))]
