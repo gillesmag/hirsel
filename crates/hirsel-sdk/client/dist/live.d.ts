@@ -18,6 +18,7 @@ export { RoomPlayouts } from './room.js';
 export type { Access, CallOptions, Change, Frozen, RowChange, Subscription, SubscriptionCodec, SubscriptionControl } from './image.js';
 import { type Phase } from './state.js';
 import { type SessionAction } from './kernel.js';
+import { type FeedSpec, type LocalFeeds } from './local-feed.js';
 export type { RoundTrip } from './round-trip.js';
 export type { Artifact, Attestation, Basis, CodeRef, KeptHeader, KeptImages, OfflinePolicy, OpenResult, PinRequest, PinResult, Progress, QueueProof, Restored } from './kept.js';
 export { lookup, type Answer, type Cover, type SlotCover, type Span } from './cover.js';
@@ -33,6 +34,7 @@ export type { HttpReply } from './delivery.js';
 export declare class Client extends Session implements EventTransport {
     private readonly selection;
     private readonly scratchWant;
+    readonly feeds: LocalFeeds;
     static open(options: Options): Promise<Client>;
     private restore;
     /** Resolves once the stored installation, queues and retained failures are loaded. It never waits for a connection. */
@@ -103,7 +105,7 @@ export declare class Client extends Session implements EventTransport {
     private dropLane;
     private fence;
     subscribe(want: Want, args: Uint8Array): Subscription;
-    subscribe<V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(want: Want, args: Uint8Array, decode: SubscriptionCodec<V, Slots, Keys>): Subscription<V, Slots, Keys>;
+    subscribe<V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(want: Want, args: Uint8Array, decode: SubscriptionCodec<V, Slots, Keys>, feed?: FeedSpec): Subscription<V, Slots, Keys>;
     private restoreImage;
     subscribeEvent<P, V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(want: Want, topic: Uint8Array, payload: DecodePayload<P>, codec?: SubscriptionCodec<V, Slots, Keys>): Subscription<V, Slots, Keys>;
     room<S, M, V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(want: Want, args: Uint8Array, handlers: RoomHandlers<S, M>, decode: SubscriptionCodec<V, Slots, Keys>, live: RoomCodec<S, M>): LiveRoom<S, M, V, Slots, Keys>;

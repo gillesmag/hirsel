@@ -630,6 +630,12 @@ fn generate_with_frame(
                 key_codecs.join(","),
                 row_codecs.join(",")
             );
+            let local = format!(
+                "localCodec({}, [{}], [{}])",
+                json!(names),
+                key_codecs.join(","),
+                row_codecs.join(",")
+            );
             let slots = format!("{{ {} }}", slot_types.join("; "));
             let keys = format!("{{ {} }}", slot_keys.join("; "));
             if let EntryBinding::Event { payload, .. } = entry.binding {
@@ -676,10 +682,11 @@ fn generate_with_frame(
                 );
                 continue;
             }
-            // One codec per bind, so that handles on equal arguments share the client's interest.
-            entries.push_str(&format!("const query{i} = {decode};\n"));
+            // One codec per bind, so that handles on equal arguments share the client's interest;
+            // each handle gets its own `LocalFeed` from the `FeedSpec` passed to `Client.subscribe`.
+            entries.push_str(&format!("const query{i} = {decode}, local{i} = {local};\n"));
             entries.push_str(&format!(
-                "{} = withEntry((/** @type {{codec.{arg_name}}} */ args, /** @type {{(() => void) | undefined}} */ changed = undefined, /** @type {{((reason: ViewEnd) => void) | undefined}} */ ended = undefined) => observeView(client,client.subscribe(want[{i}],codec.{arg_name}.encode(args),query{i}),changed,ended), stub[{i}]);\n",
+                "{} = withEntry((/** @type {{codec.{arg_name}}} */ args, /** @type {{(() => void) | undefined}} */ changed = undefined, /** @type {{((reason: ViewEnd) => void) | undefined}} */ ended = undefined) => observeView(client,client.subscribe(want[{i}],codec.{arg_name}.encode(args),query{i},{{query:stub[{i}],args,codec:local{i}}}),changed,ended), stub[{i}]);\n",
                 at("subscribeDecoded")
             ));
             let sub = format!("Subscription<codec.{value}, {slots}, {keys}> & Viewable<Shape{i}>");

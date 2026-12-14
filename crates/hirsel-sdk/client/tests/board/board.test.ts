@@ -15,7 +15,7 @@ import {local, rule, type Answer, type Coverage, type Mode, type Scope} from '..
 import {boardRules, cardAt, cardIds, commentBodies, commentsIn, countByColumn, idsBetween, search, tallyRules, tallyValue,
   type BoardQuery, type Card, type Move, type Rename, type WindowQuery} from './board.ts';
 import {Hirsel16, served} from './hirsel16.ts';
-import {Loopback} from './real-client.ts';
+import {Loopback, type RealInstallation} from './real-client.ts';
 import {Synthetic, type Mutants} from './synthetic.ts';
 import type {BoardTransport, Installation, Seed} from './transport.ts';
 
@@ -456,6 +456,32 @@ test('[hirsel.16] CX05: a send-once command whose reply is lost is reported Loca
   emit(net, 'CX05', 'crash', {status: status[0]}, {place_effects: effects, sends: a.logs.sends});
 });
 
+// Loopback only: its Place counts the interests it serves, the oracle for one shared interest.
+test('[hirsel.16] two handles on one query share one interest; closing a view releases only its own feed', async () => {
+  const net = track(new Loopback(seed()));
+  const a = await net.install('A', 'A') as RealInstallation, b = await net.install('B', 'B');
+  const h1 = a.api.boardAll({project: P}), h2 = a.api.boardAll({project: P});
+  const first = local(h1, boardRules(a.api)), second = local(h2, boardRules(a.api));
+  await settled(a, b);
+  assert.equal(a.serving, 1);
+  assert.deepEqual(ready(first.read(cardIds, undefined)), [41n, 42n, 43n, 44n]);
+  assert.deepEqual(ready(second.read(cardIds, undefined)), [41n, 42n, 43n, 44n]);
+
+  first.close();
+  submit(b, ['move', 41, 'doing', 1]);
+  await settled(a, b);
+  assert.equal(a.serving, 1);
+  assert.equal(first.read(cardIds, undefined).tag, 'Ended');
+  assert.equal(a.coverage(h1), undefined);
+  assert.equal(ready(second.read(cardAt, 41n))?.column, 'doing');
+
+  second.close();
+  await settled(a);
+  assert.equal(a.serving, 0);
+  assert.equal(second.read(cardIds, undefined).tag, 'Ended');
+  idle(a);
+});
+
 // --- 5. Cleanup -------------------------------------------------------------------------------------------
 
 async function cleanup(open: Open) {
@@ -509,6 +535,6 @@ async function cleanup(open: Open) {
     outbox_entries: left.outbox, live_consumer_released_early: releasedEarly});
 }
 
-// On `Loopback` and `hirsel.16` two handles on one query hold two interests: the client sends a `Subscribe` per handle
-// and shares none. The pin also answers `Unsupported` (see the saved view).
+// On `Loopback` and `hirsel.16` the pin answers `Unsupported` (see the saved view), so this law needs the modelled
+// kernel. The shared interest itself is proven on the real client above.
 test('[synthetic] cleanup: a rule fault leaves the intent pending and writes nothing out of scope; close releases everything', () => cleanup(synthetic));

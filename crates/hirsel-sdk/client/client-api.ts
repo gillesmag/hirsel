@@ -9,12 +9,13 @@ import type {Frame, StorePosition, Want} from './protocol/frame.js';
 import type {Outcome} from './outcome.js';
 import type {Open} from './protocol/step.js';
 import type {Phase} from './state.js';
+import type {FeedOptions, FeedSpec} from './local-feed.js';
 import type {PendingCall, Publications, Publication} from './publication.js';
 
 export interface Transport extends Publications {
   call<R>(want: Want, args: Uint8Array, decode: (bytes: Uint8Array) => R, options?: CallOptions): PendingCall<Outcome<R>>;
   subscribe<V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(want: Want, args: Uint8Array,
-    decode?: SubscriptionCodec<V, Slots, Keys>): Subscription<V, Slots, Keys>;
+    decode?: SubscriptionCodec<V, Slots, Keys>, feed?: FeedSpec): Subscription<V, Slots, Keys>;
   room<S, M, V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(want: Want, args: Uint8Array,
     handlers: RoomHandlers<S, M>, decode: SubscriptionCodec<V, Slots, Keys>, live: RoomCodec<S, M>): LiveRoom<S, M, V, Slots, Keys>;
 }
@@ -93,6 +94,8 @@ export interface Options {
   // Whether the returned bytes of a stored intent are the entry's declared error. A restored
   // intent has no caller to decode its reply, so this decides whether it is deleted or retained.
   returnedError?: (want: Want, bytes: Uint8Array) => boolean;
+  // How `Client.feeds` reads stored intents and names its bases.
+  feeds?: FeedOptions;
 }
 
 export class ClientError extends Error {

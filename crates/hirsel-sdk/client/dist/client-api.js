@@ -32,11 +32,14 @@
  * @import {Phase} from './state.js'
  */
 /**
+ * @import {FeedOptions, FeedSpec} from './local-feed.js'
+ */
+/**
  * @import {PendingCall, Publications, Publication} from './publication.js'
  */
 /**
  * @typedef {Publications & { call<R>(want: Want, args: Uint8Array, decode: (bytes: Uint8Array) => R, options?: CallOptions): PendingCall<Outcome<R>>; subscribe<V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(want: Want, args: Uint8Array,
-    decode?: SubscriptionCodec<V, Slots, Keys>): Subscription<V, Slots, Keys>; room<S, M, V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(want: Want, args: Uint8Array,
+    decode?: SubscriptionCodec<V, Slots, Keys>, feed?: FeedSpec): Subscription<V, Slots, Keys>; room<S, M, V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(want: Want, args: Uint8Array,
     handlers: RoomHandlers<S, M>, decode: SubscriptionCodec<V, Slots, Keys>, live: RoomCodec<S, M>): LiveRoom<S, M, V, Slots, Keys> }} Transport
  */
 /**
@@ -108,7 +111,7 @@ export function resolveSettings(settings = {}) {
         imagesBytes: resolve('client.images.bytes_max') };
 }
 /**
- * @typedef {{ settings?: ClientSettings; open?: Open; crashDurable?: boolean; url: string; storage: Storage; frame?: Codec<Frame>; wants: Want[]; kinds: readonly EntryKind[]; identity?: Identity; stubs?: readonly Stub[]; credential?: () => Promise<Uint8Array | undefined>; http?: HttpOptions; socket?: (url: string, protocols: string[]) => Socket; clock?: Clock; onPublication?: (unit: Publication) => void; onQueueCapacity?: (stream: string, position: bigint, requestBytes: bigint, replyBytes: bigint) => void; onRelease?: (booted: string, serving: string) => void; returnedError?: (want: Want, bytes: Uint8Array) => boolean }} Options
+ * @typedef {{ settings?: ClientSettings; open?: Open; crashDurable?: boolean; url: string; storage: Storage; frame?: Codec<Frame>; wants: Want[]; kinds: readonly EntryKind[]; identity?: Identity; stubs?: readonly Stub[]; credential?: () => Promise<Uint8Array | undefined>; http?: HttpOptions; socket?: (url: string, protocols: string[]) => Socket; clock?: Clock; onPublication?: (unit: Publication) => void; onQueueCapacity?: (stream: string, position: bigint, requestBytes: bigint, replyBytes: bigint) => void; onRelease?: (booted: string, serving: string) => void; returnedError?: (want: Want, bytes: Uint8Array) => boolean; feeds?: FeedOptions }} Options
  */
 /**
  * @extends {Error}

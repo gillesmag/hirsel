@@ -25,6 +25,7 @@ import {admitCallDirect, Frame as protocolFrame, initialState, openRefusal, type
 import type {IntentPhase, Open} from './protocol/step.js';
 import {callHeader, SendWindow} from './credit.js';
 import {LinkProbe} from './round-trip.js';
+import {localFeeds, type FeedSpec, type LocalFeeds} from './local-feed.js';
 export type {RoundTrip} from './round-trip.js';
 export type {Artifact, Attestation, Basis, CodeRef, KeptHeader, KeptImages, OfflinePolicy, OpenResult, PinRequest, PinResult, Progress, QueueProof, Restored} from './kept.js';
 export {lookup, type Answer, type Cover, type SlotCover, type Span} from './cover.js';
@@ -64,6 +65,7 @@ function refused<R>(intent: bigint, error: unknown): PendingCall<Outcome<R>> {
 export class Client extends Session implements EventTransport {
   private readonly selection = new CallSelection();
   private readonly scratchWant: WindowWant = {calls: 0, byte_count: 0n, head_bytes: 0};
+  readonly feeds: LocalFeeds = localFeeds(this, this.options.feeds); // attached only by `subscribe` with a `FeedSpec`
   static async open(options: Options): Promise<Client> {
     if (options.kinds.length !== options.wants.length || options.wants.some((want, i) =>
       (options.kinds[i] === 'transact') !== (want.recovery?.tag === 'Some')) ||
@@ -945,11 +947,10 @@ export class Client extends Session implements EventTransport {
     });
   }
   subscribe(want: Want, args: Uint8Array): Subscription;
-  subscribe<V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(want: Want, args: Uint8Array,
-    decode: SubscriptionCodec<V, Slots, Keys>): Subscription<V, Slots, Keys>;
-  subscribe<V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(want: Want, args: Uint8Array,
-    decode?: SubscriptionCodec<V, Slots, Keys>): Subscription<V, Slots, Keys> {
+  subscribe<V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(want: Want, args: Uint8Array, decode: SubscriptionCodec<V, Slots, Keys>, feed?: FeedSpec): Subscription<V, Slots, Keys>;
+  subscribe<V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(want: Want, args: Uint8Array, decode?: SubscriptionCodec<V, Slots, Keys>, feed?: FeedSpec): Subscription<V, Slots, Keys> {
     const {handle, sub, fresh} = this.subscriptions.open(want, args, decode);
+    if (feed) this.feeds.attach(handle, feed);
     if (fresh) this.restoreImage(sub);
     return handle;
   }
@@ -987,7 +988,7 @@ export class Client extends Session implements EventTransport {
     await this.installation(async () => { if (this.phase.epoch === epoch) this.writeFrame(frame, epoch, operation); });
   }
   async close(): Promise<void> {
-    this.removeBrowserWake?.(); this.removeBrowserWake = undefined;
+    this.removeBrowserWake?.(); this.removeBrowserWake = undefined; this.feeds.close();
     await this.enqueue(async () => {
       await this.apply({tag: 'Host', value: {tag: 'Close'}});
       const lease = this.kernel.lease, operation = lease === undefined ? undefined : this.request({tag: 'Storage', value: {tag: 'Release', value: lease}});

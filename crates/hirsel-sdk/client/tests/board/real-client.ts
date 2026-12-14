@@ -7,7 +7,7 @@
 // What is test glue, not client code:
 // - `Binding`: the board's argument, result, row and query-value codecs. `Loopback` uses bigint-aware JSON
 //   and `place.ts` `encodeKey`; `hirsel16.ts` uses the generated bindings.
-// - The feed spec each subscription hands the client's `localFeeds` (`local-feed.js`): the query descriptor,
+// - The feed spec each subscription hands `Client.subscribe`, which attaches it to the client's own `feeds`: the query descriptor,
 //   key and row codecs, and the Place's `Denied` value read as `Revoked`. The fold itself is client code.
 // - `pin` asks the client's `KeptImages`, which needs crash-durable storage and release artifacts.
 // - The logs. `frames` records the client's `Call` and `Subscribe` frames and each `Batch` delivered to it;
@@ -21,7 +21,6 @@ import {Frame, Group, QueueReply, type Caller, type Coverage as WireCoverage, ty
 import {subscriptionReader, type Sub, type SubscriptionCodec, type SubscriptionControl} from '../../client/image.js';
 import type {Clock, Socket} from '../../client/browser.js';
 import type {EntryDescriptor, LocalCodec, Pin, QueryDescriptor} from '../../client/local.js';
-import {localFeeds, type LocalFeeds} from '../../client/local-feed.js';
 import type {BoardApi} from './board.ts';
 import {COMMANDS, ENTRIES, LAST, Place, QUERIES, codec as localCodec, encodeKey, print, tuple, u64, type Answer,
   type CommandName, type Query} from './place.ts';
@@ -125,6 +124,8 @@ const STORE = {hi: 0x169n, lo: 1n};
 export interface Wire {
   readonly socket: Socket;
   readonly stagedBytes: number;
+  /** Subscriptions the in-process Place is serving on this connection; a relay to a served Place does not know. */
+  readonly serving?: number;
   /** The Place went away under this connection, as a network loss would take it. */
   hangUp(code?: number): void;
   /** Deliver the oldest held unit of a kind, or every held unit in one Batch; answers its publisher stamp. */
@@ -174,6 +175,7 @@ class Conn implements Wire {
     queueMicrotask(() => { if (!this.closed) this.socket.onopen?.(); });
   }
 
+get serving() { return this.subs.size; }
   get stagedBytes() {
     return this.units.reduce((n, u) => n + (u.kind === 'content' ? Group.encode(u.group).length : QueueReply.encode(u.reply).length), 0);
   }
@@ -413,7 +415,7 @@ export class RealInstallation implements Installation {
   private epoch = 0;
   private last: Stamps = {publisher: 0, decoder: 0};
   private pendingPublisher = 0;
-  private feeds!: LocalFeeds;
+  private get feeds() { return this.client.feeds; }
   private readonly stops: (() => void)[] = [];
   caller: string;
   private readonly net: Net;
@@ -445,6 +447,8 @@ export class RealInstallation implements Installation {
   get name() { return this.durable.name; }
   get logs() { return this.durable.logs; }
 
+  /** Interests the Place is serving this installation, counted from the `Subscribe` and `Unsubscribe` it received. */
+  get serving() { return this.conn?.serving; }
   get holding() { return this.held; }
   /** Subscriptions the application still holds open; each is sent again on every connection. */
   get live() { return this.feeds.open; }
@@ -464,9 +468,8 @@ export class RealInstallation implements Installation {
       returnedError: (want, bytes) => b.refusal(name(want), bytes) !== undefined,
       socket: (_, protocols) => this.socket(protocols),
       ...(net.credential && {credential: () => net.credential!(this.caller)}),
+      feeds: {label: `${this.durable.name}/`, intentArgs: (key, args) => b.board(key.slice(key.indexOf('/') + 1), args)},
     });
-    this.feeds = localFeeds(this.client, {label: `${this.durable.name}/`,
-      intentArgs: (key, args) => b.board(key.slice(key.indexOf('/') + 1), args)});
     this.net.adopt(this);
     this.stops.push(this.client.observe(unit => this.published(unit)));
     this.stops.push(this.client.observeIntents(() => { this.learn(); this.changed(); }));
@@ -590,12 +593,13 @@ export class RealInstallation implements Installation {
   }
 
   resources(): Resources {
-    let subscriptions = 0, interests = 0;
+    let subscriptions = 0;
+    const interests = new Set<number>();
     for (const handle of this.feeds.handles()) {
       const state = subscriptionReader(handle as never)?.state as Sub | undefined;
-      if (state?.active) { subscriptions++; if (state.wireId !== undefined) interests++; }
+      if (state?.active) { subscriptions++; if (state.wireId !== undefined) interests.add(state.wireId); }
     }
-    return {subscriptions, interests, observers: this.feeds.observers, leases: 0, stagedBytes: this.conn?.stagedBytes ?? 0, outbox: this.outbox().length};
+    return {subscriptions, interests: interests.size, observers: this.feeds.observers, leases: 0, stagedBytes: this.conn?.stagedBytes ?? 0, outbox: this.outbox().length};
   }
 
   async restart(): Promise<Installation> {
@@ -652,9 +656,9 @@ export class RealInstallation implements Installation {
 
   private subscribe(name: QueryName, args: unknown) {
     const kind = QUERY_KIND[name], b = this.binding;
-    const handle = this.client.subscribe(b.entries[name].want, b.args(name, args), b.subscription(kind));
-    this.feeds.attach(handle, {query: b.queries[kind], args, codec: b.codec,
-      unavailable: value => b.denied(value) ? 'Revoked' : undefined, pin: () => this.pin(handle)});
+    const handle: SubscriptionControl = this.client.subscribe(b.entries[name].want, b.args(name, args), b.subscription(kind),
+      {query: b.queries[kind], args, codec: b.codec, unavailable: value => b.denied(value) ? 'Revoked' : undefined,
+        pin: () => this.pin(handle)});
     return handle;
   }
 

@@ -44,6 +44,10 @@ import { admitCallDirect, Frame as protocolFrame, initialState, openRefusal } fr
  */
 import { callHeader, SendWindow } from './credit.js';
 import { LinkProbe } from './round-trip.js';
+/**
+ * @import {FeedSpec, LocalFeeds} from './local-feed.js'
+ */
+import { localFeeds } from './local-feed.js';
 export { lookup } from './cover.js';
 import { subprotocol } from './protocol/frame.js';
 // Offered after `subprotocol`. A Place on another wire revision selects it, then sends Close 4405.
@@ -114,6 +118,10 @@ export class Client extends Session {
      * @type {WindowWant}
      */
     scratchWant = { calls: 0, byte_count: 0n, head_bytes: 0 };
+    /**
+     * @type {LocalFeeds}
+     */
+    feeds = localFeeds(this, this.options.feeds); // attached only by `subscribe` with a `FeedSpec`
     /**
      * @param {Options} options
      * @returns {Promise<Client>}
@@ -1677,10 +1685,13 @@ export class Client extends Session {
      * @param {Want} want
      * @param {Uint8Array} args
      * @param {SubscriptionCodec<V, Slots, Keys>} [decode]
+     * @param {FeedSpec} [feed]
      * @returns {Subscription<V, Slots, Keys>}
      */
-    subscribe(want, args, decode) {
+    subscribe(want, args, decode, feed) {
         const { handle, sub, fresh } = this.subscriptions.open(want, args, decode);
+        if (feed)
+            this.feeds.attach(handle, feed);
         if (fresh)
             this.restoreImage(sub);
         return handle;
@@ -1767,6 +1778,7 @@ export class Client extends Session {
     async close() {
         this.removeBrowserWake?.();
         this.removeBrowserWake = undefined;
+        this.feeds.close();
         await this.enqueue(async () => {
             await this.apply({ tag: 'Host', value: { tag: 'Close' } });
             const lease = this.kernel.lease, operation = lease === undefined ? undefined : this.request({ tag: 'Storage', value: { tag: 'Release', value: lease } });

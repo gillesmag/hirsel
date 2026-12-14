@@ -1,5 +1,6 @@
 /** @import {Codec, Option} from './codec.js' */
 /** @import {SubscriptionCodec} from '../client/live.js' */
+/** @import {LocalCodec} from '../client/local.js' */
 /** @import {DecodedRow, ViewEnd} from './entries.js' */
 /** @typedef {DecodedRow<string, unknown, unknown>} ProjectionRow */
 
@@ -75,4 +76,27 @@ export function queryCodec(value, names, keys, rows, keyPrefixBytes = 4) {
             return decodeRow(row.slot,row.key.subarray(keyPrefixBytes),row.value);
         },
     };
+}
+
+/**
+ * The key and row codecs a query's `LocalFeed` checks local edits with.
+ * @param {string[]} names
+ * @param {Codec<unknown>[]} keys
+ * @param {Codec<unknown>[]} rows
+ * @returns {LocalCodec}
+ */
+function localCodec(names, keys, rows) {
+    /** @param {string} name */
+    const position = name => {
+        const i = names.indexOf(name);
+        if (i < 0) throw new codec.Malformed('unknown row slot');
+        return i;
+    };
+    return Object.freeze({
+        key: (/** @type {string} */ name, /** @type {unknown} */ key) => keys[position(name)].encode(key),
+        row(/** @type {string} */ name, /** @type {Uint8Array} */ _key, /** @type {unknown} */ row) {
+            rows[position(name)].encode(row);
+            return row;
+        },
+    });
 }
