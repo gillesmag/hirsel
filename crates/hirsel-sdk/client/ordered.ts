@@ -265,13 +265,14 @@ export class OrderedDispatch {
         const claim = queue.claim as Claim | undefined;
         if (claim && !claim.retired && claim.handle !== undefined && !claim.blocked && this.limits && queue.items.size === 1) {
           if (first.inFlight !== undefined || first.record.retained) return;
-          if (claim.dispatched !== first && !unrecovered(first.record.want)) {
+          const once = unrecovered(first.record.want);
+          if (once ? !first.record.sent : claim.dispatched !== first) {
             const slot = first.call.binding?.slot;
             if (!(first.record.position === undefined && slot !== undefined && this.host.gone(slot))) {
               const price = this.cost(first, window);
               if (first.record.args.length <= window.argumentMax && price <= window.itemMax) {
                 const h = claim.record.ordered;
-                if (first.record.position !== undefined || Number((h.allocated ?? -1n) - (h.settled ?? -1n)) < Math.min(64, this.limits.positions)) {
+                if (once || first.record.position !== undefined || Number((h.allocated ?? -1n) - (h.settled ?? -1n)) < Math.min(64, this.limits.positions)) {
                   if (window.availableCallsNum < 1 || window.availableBytesNum < price) return;
                   const issued = this.issueSingle(claim, first, price, window);
                   return issued !== true && issued !== false && issued instanceof Promise ? issued.then(() => {}) : undefined;
@@ -666,11 +667,13 @@ export class OrderedDispatch {
     const unitCount = frames.length;
     if (unitCount === 1 && frames[0].values[6].length === 1) {
       const frame = frames[0], row = frame.values[6][0], send = this.getSend(row.send_id);
-      if (!send || row.result.tag !== 'Decided') return undefined;
-      const {claim, item, position} = send, outcome = row.result.value;
-      if (unrecovered(item.record.want) || !claim.owned || claim.queue.claim !== claim ||
+      if (!send) return undefined;
+      const {claim, item, position} = send, once = unrecovered(item.record.want);
+      if (row.result.tag !== (once ? 'OnceDecided' : 'Decided')) return undefined;
+      const outcome = row.result.value;
+      if (!claim.owned || claim.queue.claim !== claim ||
           row.epoch !== claim.record.ordered.epoch || row.handle !== claim.handle || row.position !== position ||
-          position !== sequence(claim.record.ordered.settled) || (outcome.tag !== 'Returned' && outcome.tag !== 'Failed')) return undefined;
+          (!once && position !== sequence(claim.record.ordered.settled)) || (outcome.tag !== 'Returned' && outcome.tag !== 'Failed')) return undefined;
       try { if (outcome.tag === 'Returned') item.call.validate?.(outcome.value); } catch { return undefined; }
       const acquired = this.host.acquireLedger();
       if (acquired !== undefined) {
@@ -687,8 +690,8 @@ export class OrderedDispatch {
                 if (retained !== undefined) {
                   item.memorySlot = slot;
                   const delivery: OwedDelivery = {unit, index: 0, version, outcome, stream: claim.queue.stream!, epoch: claim.record.ordered.epoch};
-                  ledger.commitSettleOne(slot, delivery, retained === null ? undefined : retained, claim.queue.stream!, position, this.host.shareRequest());
-                  claim.record.ordered.settled = claim.cursor = position;
+                  ledger.commitSettleOne(slot, delivery, retained === null ? undefined : retained, claim.queue.stream!, once ? undefined : position, this.host.shareRequest());
+                  if (!once) claim.record.ordered.settled = claim.cursor = position;
                   const record = item.record as {delivery?: OwedDelivery; retained?: Stored['retained']};
                   record.delivery = delivery; if (retained !== null) record.retained = retained;
                   ok = true;
@@ -714,19 +717,26 @@ export class OrderedDispatch {
         if (unit) empty(unit); else units[group] = unit = [];
         for (let r = 0; r < frameRows.length; r++) {
           const row = frameRows[r], send = this.getSend(row.send_id);
-          if (!send || send.seenStamp === stamp || row.result.tag !== 'Decided') return undefined;
-          const {claim, item, position} = send, outcome = row.result.value;
-          const prevThrough = claim === singleClaim ? singleThrough : multiClaims ? (through.get(claim) ?? claim.record.ordered.settled) : claim.record.ordered.settled;
-          if (unrecovered(item.record.want) || !claim.owned || claim.queue.claim !== claim ||
+          if (!send || send.seenStamp === stamp) return undefined;
+          const {claim, item, position} = send, once = unrecovered(item.record.want);
+          if (row.result.tag !== (once ? 'OnceDecided' : 'Decided')) return undefined;
+          const outcome = row.result.value;
+          if (!claim.owned || claim.queue.claim !== claim ||
               row.epoch !== claim.record.ordered.epoch || row.handle !== claim.handle || row.position !== position ||
-              position !== sequence(prevThrough) || (outcome.tag !== 'Returned' && outcome.tag !== 'Failed')) return undefined;
+              (outcome.tag !== 'Returned' && outcome.tag !== 'Failed')) return undefined;
+          if (!once) {
+            const prevThrough = claim === singleClaim ? singleThrough : multiClaims ? (through.get(claim) ?? claim.record.ordered.settled) : claim.record.ordered.settled;
+            if (position !== sequence(prevThrough)) return undefined;
+          }
           try { if (outcome.tag === 'Returned') item.call.validate?.(outcome.value); } catch { return undefined; }
           send.seenStamp = stamp; sendIds[rowCount] = row.send_id; sends[rowCount] = send;
-          if (!singleClaim) { singleClaim = claim; singleThrough = position; }
-          else if (claim === singleClaim) singleThrough = position;
-          else {
-            if (!multiClaims) { multiClaims = true; through.clear(); through.set(singleClaim, singleThrough); }
-            through.set(claim, position);
+          if (!once) {
+            if (!singleClaim) { singleClaim = claim; singleThrough = position; }
+            else if (claim === singleClaim) singleThrough = position;
+            else {
+              if (!multiClaims) { multiClaims = true; through.clear(); through.set(singleClaim, singleThrough); }
+              through.set(claim, position);
+            }
           }
           const settlement = {claim, item, outcome, version: frame.values[0], group};
           unit.push(settlement); rows[rowCount++] = settlement;

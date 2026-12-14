@@ -101,3 +101,38 @@ export function indexWants(wants) {
 /**
  * @typedef {ReturnType<typeof indexWants>} FindWant
  */
+// Resolves the caller's own want objects by reference before the copied index.
+/**
+ * @param {readonly Want[]} originals
+ * @param {FindWant} find
+ * @returns {FindWant}
+ */
+export function aliasWants(originals, find) {
+    const slots = (/**
+     * @type {Map<Want, number>}
+     */
+    (new Map()));
+    for (let slot = 0; slot < originals.length; slot++)
+        if (!slots.has(originals[slot]))
+            slots.set(originals[slot], slot);
+    const identities = originals.map(want => want.identity), fingerprints = originals.map(want => want.args_fp);
+    const results = originals.map(want => want.result_fp), recoveries = originals.map(recoveryOf);
+    return (/**
+     * @param {Want} want
+     * @returns {number | undefined}
+     */
+    (want) => {
+        const slot = slots.get(want);
+        if (slot !== undefined && want.identity === identities[slot] && want.args_fp === fingerprints[slot] &&
+            want.result_fp === results[slot] && recoveryOf(want) === recoveries[slot])
+            return slot;
+        return find(want);
+    });
+}
+/**
+ * @param {Want} want
+ * @returns {string | undefined}
+ */
+function recoveryOf(want) {
+    return want.recovery.tag === 'Some' ? want.recovery.value.tag : undefined;
+}

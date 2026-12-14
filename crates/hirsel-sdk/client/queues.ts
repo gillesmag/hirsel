@@ -37,7 +37,7 @@ class QueueItem implements Item {
 }
 // A queue this client owns or has adopted (CLIENT-SPEC §6 "Queues"). `items` are its unsettled
 // intents in order. `lane` is the stream it keeps while it holds one.
-export interface Queue { readonly token: bigint; stream?: string; bytes?: Uint8Array; lease?: Lease; readonly items: Fifo<Item>; records: number; ownKey?: string; lane?: Lane; claim?: unknown }
+export interface Queue { readonly token: bigint; stream?: string; bytes?: Uint8Array; lease?: Lease; readonly items: Fifo<Item>; records: number; width: number; ownKey?: string; lane?: Lane; claim?: unknown }
 export interface Settlement { readonly edits: QueueEdits; applied(): void }
 export interface Adopted { readonly edits: QueueEdits; readonly restore: PendingIntent[]; readonly fates: Fate[] }
 
@@ -92,6 +92,7 @@ export class Queues {
   private readonly own = new Map<string, Queue>();
   private readonly held = new Set<Queue>();
   private readonly heldList: Queue[] = [];
+  private active = 0;
   private defaultQueue?: Queue;
   private readonly byKey = new Map<string, Item>();
   private readonly byIntent = new Map<bigint, Item>();
@@ -121,11 +122,13 @@ export class Queues {
     if (!this.held.has(queue)) {
       this.held.add(queue);
       this.heldList.push(queue);
+      this.active += queue.width;
     }
   }
 
   private removeHeld(queue: Queue): void {
     if (this.held.delete(queue)) {
+      this.active -= queue.width;
       const idx = this.heldList.indexOf(queue);
       if (idx >= 0) {
         const last = this.heldList.pop()!;
@@ -138,21 +141,13 @@ export class Queues {
 
   // A numbered queue can pipeline its durable submissions. A once-only head
   // serializes the queue until its Fate is published.
-  get width(): number {
-    const list = this.heldList;
-    const len = list.length;
-    if (len === 1) {
-      const {items} = list[0];
-      const head = items.first;
-      return head?.durable ? (unrecovered(head.record.want) ? 1 : items.size) : 0;
-    }
-    let active = 0;
-    for (let i = 0; i < len; i++) {
-      const {items} = list[i];
-      const head = items.first;
-      if (head?.durable) active += unrecovered(head.record.want) ? 1 : items.size;
-    }
-    return active;
+  get width(): number { return this.active; }
+
+  private tally(queue: Queue): void {
+    const head = queue.items.first;
+    const width = head?.durable ? (unrecovered(head.record.want) ? 1 : queue.items.size) : 0;
+    if (this.held.has(queue)) this.active += width - queue.width;
+    queue.width = width;
   }
 
   // The token of the queue the host names `key`, minted at its first intent.
@@ -160,7 +155,7 @@ export class Queues {
     if (key === '') {
       let queue = this.defaultQueue;
       if (!queue) {
-        queue = {token: randomGeneration(), items: new Fifo<Item>(), records: 0, ownKey: ''};
+        queue = {token: randomGeneration(), items: new Fifo<Item>(), records: 0, width: 0, ownKey: ''};
         this.defaultQueue = queue;
         this.own.set('', queue);
         this.addHeld(queue);
@@ -169,7 +164,7 @@ export class Queues {
     }
     let queue = this.own.get(key);
     if (!queue) {
-      this.own.set(key, queue = {token: randomGeneration(), items: new Fifo<Item>(), records: 0, ownKey: key});
+      this.own.set(key, queue = {token: randomGeneration(), items: new Fifo<Item>(), records: 0, width: 0, ownKey: key});
       this.addHeld(queue);
     }
     return queue.bytes ??= intentBytes(queue.token);
@@ -225,6 +220,7 @@ export class Queues {
     call.queueItem = item;
     queue.records++;
     queue.items.add(item);
+    this.tally(queue);
     this.addIntent(record.intent, item);
     if (signal) {
       const abort = () => { this.host.enqueueVoid(() => this.withdraw(item, signal.reason)); };
@@ -260,6 +256,7 @@ export class Queues {
         this.schedule(item);
       }
     }
+    this.tally(queue);
     const head = queue.items.first;
     if (head && this.waiting(head)) this.host.pump();
   }
@@ -313,6 +310,7 @@ export class Queues {
         if (slot !== undefined) {
           item.memorySlot = slot;
           item.durable = true;
+          this.tally(queue);
           this.schedule(item);
           const head = queue.items.first;
           if (head && this.waiting(head)) this.host.pump();
@@ -405,7 +403,7 @@ export class Queues {
       if (!lease) continue;
       const owed = records.find(record => record.delivery)?.delivery;
       const stream = owed?.stream ?? state.directory.find(name => state.streams[name]?.ordered?.token === token && !state.streams[name].retired);
-      const queue: Queue = {token, stream, lease, items: new Fifo<Item>(), records: 0};
+      const queue: Queue = {token, stream, lease, items: new Fifo<Item>(), records: 0, width: 0};
       this.addHeld(queue);
       this.watch(queue, lease);
       records.sort((a, b) => a.order < b.order ? -1 : 1);
@@ -420,7 +418,7 @@ export class Queues {
         queue.records++;
         this.byKey.set(key, item);
         this.addIntent(record.intent, item);
-        if (record.delivery || !record.retained) { queue.items.add(item); this.schedule(item); }
+        if (record.delivery || !record.retained) { queue.items.add(item); this.tally(queue); this.schedule(item); }
         restore.push(this.pendingIntent(item, record.position ?? state.streams[bound.get(key) ?? '']?.pending?.p));
       }
     }
@@ -593,6 +591,7 @@ export class Queues {
   private forget(item: Item, remove = !item.record.retained): void {
     const {queue} = item;
     queue.items.delete(item);
+    this.tally(queue);
     this.deadlines.remove(item.call);
     item.lane = undefined;
     if (remove) {
@@ -681,15 +680,6 @@ export class Queues {
     return item ? this.finish([[item, typeof why === 'string' ? refusal(why) : why, deliveryVersion]]) : Promise.resolve();
   }
 
-  // Marks the one send of each unrecovered head before its LocalItem leaves.
-  async sending(calls: readonly QueuedCall[]): Promise<boolean> {
-    const items = calls.map(call => this.item(call)).filter(item => item !== undefined);
-    if (items.length === 0) return true;
-    const edits = Object.fromEntries(items.map(item => [item.key, {...item.record, sent: true as const}]));
-    if (!await this.host.patch({}, edits)) return false;
-    for (const item of items) item.record = edits[item.key];
-    return true;
-  }
   // The reply to a LocalItem was lost with its connection.
   lost(call: QueuedCall): void {
     const item = this.item(call);
@@ -745,7 +735,7 @@ export class Queues {
       item.withdrawn = true;
     }
     const held = [...this.held];
-    this.held.clear(); this.heldList.length = 0; this.defaultQueue = undefined; this.own.clear(); this.byKey.clear();
+    this.held.clear(); this.heldList.length = 0; this.active = 0; this.defaultQueue = undefined; this.own.clear(); this.byKey.clear();
     this.byIntent.clear(); this.hasSingleIntent = false; this.singleIntentItem = undefined;
     for (const {lease} of held) await lease?.release();
   }

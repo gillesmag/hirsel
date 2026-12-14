@@ -910,6 +910,49 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     assert.equal(items.length,1);
     h.server.check();
   };
+  tests.once_decided_reply_leaves_numbered_cursor=async()=>{
+    const once={...other,recovery:unrecovered};
+    const onceRow=(item,result,outcome,edit={})=>({send_id:item.id,handle:item.handle,epoch:item.epoch,position:item.id,result:{tag:result,value:outcome},...edit});
+    for (const makeStorage of [() => new runtime.MemoryStorage(), () => new Memory()]) {
+      const storage=makeStorage(), locals=[];
+      let version=1n;
+      const h=await setup(storage,{wants:[want,once],kinds:['transact','transact'],prepare:server=>{
+        server.onCall=(f,s)=>server.answer(s,f.stream,f.p,returned(f.arg[0]),'Batch',version++);
+        server.onLocal=(item,socket)=>locals.push({item,socket});
+      }});
+      await ready(h);
+      assert.deepEqual(await h.client.call(want,bytes(1),x=>x),returned(1));
+      const lone=h.client.call(once,bytes(5),x=>x);await settle();
+      h.server.emit(locals[0].socket,batch(version++,[],[],[onceRow(locals[0].item,'OnceDecided',returned(5))]));
+      assert.deepEqual(await lone,returned(5));await settle();
+      const [owner]=savedQueues(await storage.read());
+      assert.equal(owner.ordered.settled,0n,'a once reply never advances the numbered cursor');
+      assert.deepEqual(await h.client.call(want,bytes(2),x=>x),returned(2));
+      assert.equal(h.server.calls.at(-1).frame.p,1n);
+
+      h.server.onCall=(f,s)=>{};
+      const numbered=h.client.call(want,bytes(3),x=>x,{queue:'n'}),paired=h.client.call(once,bytes(6),x=>x,{queue:'o'});
+      await settle();
+      const sent=h.server.calls.at(-1),local=locals[1];
+      h.server.emit(local.socket,batch(version++,[],[],[{send_id:sent.send_id,handle:sent.frame.handle,epoch:sent.frame.epoch,position:sent.frame.p,
+        result:{tag:'Decided',value:returned(3)}},onceRow(local.item,'OnceDecided',returned(6))]));
+      assert.deepEqual(await Promise.all([numbered,paired]),[returned(3),returned(6)]);
+
+      for (const [result,edit] of [['Decided',{}],['OnceDecided',{epoch:local.item.epoch+1n}],['OnceDecided',{handle:local.item.handle+7n}]]) {
+        const sends=locals.length,answer=h.client.call(once,bytes(7),x=>x,{queue:result+Object.keys(edit)});void answer.catch(()=>{});await settle();
+        assert.equal(locals.length,sends+1);
+        const {item,socket}=locals.at(-1);
+        assert(!socket.closed);
+        const data=codec.encode(batch(version++,[],[],[onceRow(item,result,returned(7),edit)]));
+        socket.onmessage?.({data:data.buffer.slice(data.byteOffset,data.byteOffset+data.byteLength)});await settle();
+        assert(socket.closed,`a ${result} reply naming ${JSON.stringify(Object.keys(edit))} for a once send fails the session`);
+        assert.notDeepEqual(await Promise.race([answer,new Promise(resolve=>setTimeout(()=>resolve('pending'),20))]),returned(7));
+        h.client.reconnect();await settle();assert.equal(h.client.state,'Ready');
+      }
+      h.server.check();
+      await h.client.close();
+    }
+  };
   tests.repeated_window_refusal_is_terminal=async()=>{
     const h=await setup();await ready(h);
     const arg=new Uint8Array(262144);

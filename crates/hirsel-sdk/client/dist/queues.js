@@ -89,7 +89,7 @@ class QueueItem {
     get key() { return this.keyCache ??= queueKey(this.record.queue, this.record.order); }
 }
 /**
- * @typedef {{ readonly token: bigint; stream?: string; bytes?: Uint8Array; lease?: Lease; readonly items: Fifo<Item>; records: number; ownKey?: string; lane?: Lane; claim?: unknown }} Queue
+ * @typedef {{ readonly token: bigint; stream?: string; bytes?: Uint8Array; lease?: Lease; readonly items: Fifo<Item>; records: number; width: number; ownKey?: string; lane?: Lane; claim?: unknown }} Queue
  */
 /**
  * @typedef {{ readonly edits: QueueEdits; applied(): void }} Settlement
@@ -154,6 +154,7 @@ export class Queues {
      * @type {Queue[]}
      */
     heldList = [];
+    active = 0;
     /**
      * @type {(Queue) | undefined}
      */
@@ -234,6 +235,7 @@ export class Queues {
         if (!this.held.has(queue)) {
             this.held.add(queue);
             this.heldList.push(queue);
+            this.active += queue.width;
         }
     }
     /**
@@ -242,6 +244,7 @@ export class Queues {
      */
     removeHeld(queue) {
         if (this.held.delete(queue)) {
+            this.active -= queue.width;
             const idx = this.heldList.indexOf(queue);
             if (idx >= 0) {
                 const last = (/**
@@ -262,22 +265,17 @@ export class Queues {
     /**
      * @returns {number}
      */
-    get width() {
-        const list = this.heldList;
-        const len = list.length;
-        if (len === 1) {
-            const { items } = list[0];
-            const head = items.first;
-            return head?.durable ? (unrecovered(head.record.want) ? 1 : items.size) : 0;
-        }
-        let active = 0;
-        for (let i = 0; i < len; i++) {
-            const { items } = list[i];
-            const head = items.first;
-            if (head?.durable)
-                active += unrecovered(head.record.want) ? 1 : items.size;
-        }
-        return active;
+    get width() { return this.active; }
+    /**
+     * @param {Queue} queue
+     * @returns {void}
+     */
+    tally(queue) {
+        const head = queue.items.first;
+        const width = head?.durable ? (unrecovered(head.record.want) ? 1 : queue.items.size) : 0;
+        if (this.held.has(queue))
+            this.active += width - queue.width;
+        queue.width = width;
     }
     // The token of the queue the host names `key`, minted at its first intent.
     /**
@@ -291,7 +289,7 @@ export class Queues {
                 queue = { token: randomGeneration(), items: (/**
                      * @type {Fifo<Item>}
                      */
-                    (new Fifo())), records: 0, ownKey: '' };
+                    (new Fifo())), records: 0, width: 0, ownKey: '' };
                 this.defaultQueue = queue;
                 this.own.set('', queue);
                 this.addHeld(queue);
@@ -303,7 +301,7 @@ export class Queues {
             this.own.set(key, queue = { token: randomGeneration(), items: (/**
                  * @type {Fifo<Item>}
                  */
-                (new Fifo())), records: 0, ownKey: key });
+                (new Fifo())), records: 0, width: 0, ownKey: key });
             this.addHeld(queue);
         }
         return queue.bytes ??= intentBytes(queue.token);
@@ -406,6 +404,7 @@ export class Queues {
         call.queueItem = item;
         queue.records++;
         queue.items.add(item);
+        this.tally(queue);
         this.addIntent(record.intent, item);
         if (signal) {
             const abort = () => { this.host.enqueueVoid(() => this.withdraw(item, signal.reason)); };
@@ -457,6 +456,7 @@ export class Queues {
                 this.schedule(item);
             }
         }
+        this.tally(queue);
         const head = queue.items.first;
         if (head && this.waiting(head))
             this.host.pump();
@@ -537,6 +537,7 @@ export class Queues {
                 if (slot !== undefined) {
                     item.memorySlot = slot;
                     item.durable = true;
+                    this.tally(queue);
                     this.schedule(item);
                     const head = queue.items.first;
                     if (head && this.waiting(head))
@@ -696,7 +697,7 @@ export class Queues {
             const queue = { token, stream, lease, items: (/**
                  * @type {Fifo<Item>}
                  */
-                (new Fifo())), records: 0 };
+                (new Fifo())), records: 0, width: 0 };
             this.addHeld(queue);
             this.watch(queue, lease);
             records.sort((a, b) => a.order < b.order ? -1 : 1);
@@ -717,6 +718,7 @@ export class Queues {
                 this.addIntent(record.intent, item);
                 if (record.delivery || !record.retained) {
                     queue.items.add(item);
+                    this.tally(queue);
                     this.schedule(item);
                 }
                 restore.push(this.pendingIntent(item, record.position ?? state.streams[bound.get(key) ?? '']?.pending?.p));
@@ -1046,6 +1048,7 @@ export class Queues {
     forget(item, remove = !item.record.retained) {
         const { queue } = item;
         queue.items.delete(item);
+        this.tally(queue);
         this.deadlines.remove(item.call);
         item.lane = undefined;
         if (remove) {
@@ -1209,25 +1212,6 @@ export class Queues {
             item.local = undefined;
         return item ? this.finish([[item, typeof why === 'string' ? refusal(why) : why, deliveryVersion]]) : Promise.resolve();
     }
-    // Marks the one send of each unrecovered head before its LocalItem leaves.
-    /**
-     * @param {readonly QueuedCall[]} calls
-     * @returns {Promise<boolean>}
-     */
-    async sending(calls) {
-        const items = calls.map(call => this.item(call)).filter(item => item !== undefined);
-        if (items.length === 0)
-            return true;
-        const edits = Object.fromEntries(items.map(item => [item.key, { ...item.record, sent: (/**
-                 * @type {const}
-                 */
-                (true)) }]));
-        if (!await this.host.patch({}, edits))
-            return false;
-        for (const item of items)
-            item.record = edits[item.key];
-        return true;
-    }
     // The reply to a LocalItem was lost with its connection.
     /**
      * @param {QueuedCall} call
@@ -1324,6 +1308,7 @@ export class Queues {
         const held = [...this.held];
         this.held.clear();
         this.heldList.length = 0;
+        this.active = 0;
         this.defaultQueue = undefined;
         this.own.clear();
         this.byKey.clear();

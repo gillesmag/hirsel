@@ -2,7 +2,7 @@ import {resolveSettings, ClientError, WindowRefused, connectionError, type Event
 export {Behind, ClientError, StorageVersion, SubjectTooLong, WindowRefused} from './client-api.js';
 export type {EntryKind, EventTransport, Identity, Options, State, Transport} from './client-api.js';
 import {afterTurn, listenForBrowserWake, openBrowserSocket, type Socket} from './browser.js';
-import {copyWant, indexWants} from './bindings.js';
+import {aliasWants, copyWant, indexWants} from './bindings.js';
 import {applyQueue, claimStream, leaseIdleStream, leaseStreams, sameCaller, emptyStream, fresh, hex, maxU64, randomGeneration, streamHex,
   replaceStream, RECOVERY_VERSION, u64, validCaller, validHttpRequest, type Caller, type HttpRequest, type Installation, type Lease, type QueueEdits, type Stored, type StreamId, type StreamRecord} from './persistence.js';
 export {CorruptState, RECOVERY_VERSION, intact, validCaller, validHttpRequest} from './persistence.js';
@@ -88,7 +88,7 @@ export class Client extends Session implements EventTransport {
         ['SessionMemory', 'Live', ...(options.storage.durability === 'crash' ? ['CrashDurable' as const] : [])], wants,
         {place: textEncoder.encode(options.url), history: intentBytes(state.installation)},
         {bytes: BigInt(settings.queueBytes), work: BigInt(settings.queueIntents)});
-      const bindingFor = indexBindings(kernel.findWant, kinds);
+      const bindingFor = indexBindings(aliasWants(options.wants, kernel.findWant), kinds);
       const refusal = openRefusal(kernel.capabilities, config);
       if (refusal) throw new ClientError(refusal.tag);
       const {lanes, lost} = await loadLanes(options, bindingFor, leased, state, reset);
@@ -419,7 +419,7 @@ export class Client extends Session implements EventTransport {
     const binding = http ? undefined : this.bindingFor(want);
     // A transact call is a stored intent: it is accepted with or without a transport.
     const stored = binding?.kind === 'transact';
-    if (stored && options?.queue !== undefined && (typeof key !== 'string' || key === '' || textEncoder.encode(key).length > 64))
+    if (stored && options?.queue !== undefined && (typeof key !== 'string' || key === '' || (key.length > 21 && (key.length > 64 || textEncoder.encode(key).length > 64))))
       throw new RangeError('SDK call option queue must be a string of 1 through 64 UTF-8 bytes');
     if (signal?.aborted) return refused<R>(intent, signal.reason);
     if (stored ? this.state === 'Closed' || this.state === 'Fenced' || this.state === 'StorageUnavailable' : !credentialUsable(this.state))

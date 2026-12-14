@@ -28,6 +28,7 @@ export interface Queue {
     lease?: Lease;
     readonly items: Fifo<Item>;
     records: number;
+    width: number;
     ownKey?: string;
     lane?: Lane;
     claim?: unknown;
@@ -74,6 +75,7 @@ export declare class Queues {
     private readonly own;
     private readonly held;
     private readonly heldList;
+    private active;
     private defaultQueue?;
     private readonly byKey;
     private readonly byIntent;
@@ -98,6 +100,7 @@ export declare class Queues {
     private removeHeld;
     owned(): readonly Queue[];
     get width(): number;
+    private tally;
     tokenBytes(key: string): Uint8Array;
     private readonly drainStore;
     private addIntent;
@@ -147,7 +150,6 @@ export declare class Queues {
     publish(item: Item, outcome: Outcome<Uint8Array>, deliveryVersion: bigint): void;
     finish(ended: ReadonlyArray<readonly [Item, Outcome<Uint8Array> | RetainedOutcome, bigint?]>): Promise<void>;
     refuse(call: QueuedCall, why: string | Outcome<Uint8Array> | RetainedOutcome, deliveryVersion?: bigint): Promise<void>;
-    sending(calls: readonly QueuedCall[]): Promise<boolean>;
     lost(call: QueuedCall): void;
     bind(caller: Caller): Settlement;
     move(caller: Caller): Settlement;

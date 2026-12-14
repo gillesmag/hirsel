@@ -63,3 +63,21 @@ export function indexWants(wants: readonly Want[]) {
 }
 
 export type FindWant = ReturnType<typeof indexWants>;
+
+// Resolves the caller's own want objects by reference before the copied index.
+export function aliasWants(originals: readonly Want[], find: FindWant): FindWant {
+  const slots = new Map<Want, number>();
+  for (let slot = 0; slot < originals.length; slot++) if (!slots.has(originals[slot])) slots.set(originals[slot], slot);
+  const identities = originals.map(want => want.identity), fingerprints = originals.map(want => want.args_fp);
+  const results = originals.map(want => want.result_fp), recoveries = originals.map(recoveryOf);
+  return (want: Want): number | undefined => {
+    const slot = slots.get(want);
+    if (slot !== undefined && want.identity === identities[slot] && want.args_fp === fingerprints[slot] &&
+        want.result_fp === results[slot] && recoveryOf(want) === recoveries[slot]) return slot;
+    return find(want);
+  };
+}
+
+function recoveryOf(want: Want): string | undefined {
+  return want.recovery.tag === 'Some' ? want.recovery.value.tag : undefined;
+}
