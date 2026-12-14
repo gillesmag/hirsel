@@ -615,7 +615,7 @@ pub fn variant(
     let mut found: Option[(u32, u32)] = None
     if int.widen(want) >= types.FIRST_COMPOSITE {
         match c.tys[int.widen(want)] {
-            types.SumOf(x) => if m.sums[int.widen(x)].unit == unit {
+            types.SumOf(x) => if module == None || m.sums[int.widen(x)].unit == unit {
                 match check.tag_in(m, x, n) {
                     Some(tag) => {
                         found = Some((x, tag))
@@ -647,7 +647,7 @@ pub fn variant(
     let Some((x, tag)) = found else {
         return Ok(None)
     }
-    if !m.sums[int.widen(x)].public && unit != c.unit {
+    if !m.sums[int.widen(x)].public && m.sums[int.widen(x)].unit != c.unit {
         return Error(check.refuse(m, n, "type is not public"))
     }
     let ty = check.intern(mut c, types.SumOf(x))

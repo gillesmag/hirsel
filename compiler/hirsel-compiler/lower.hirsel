@@ -945,17 +945,15 @@ fn direct_args(
 }
 
 // Arguments travel as the hidden result address, then one address per `mut` or
-// multi-word parameter, then the remaining words in parameter order. Of `words` value words
-// after `fixed` address arguments, this many take registers; the rest follow in a block
-// whose address takes the last register.
-fn in_registers(fixed: u64, words: u64) -> Option[u64] {
-    if fixed + words <= machine.ARGS {
-        return Some(words)
+// multi-word parameter, then the remaining words in parameter order. Of `units`
+// arguments, the first `regs` take registers; when they do not all fit, the rest follow
+// as words in a block whose address takes the last of the `n` registers.
+fn in_registers(units: u64) -> (u64, u64) {
+    if units <= machine.ARGS {
+        (units, units)
+    } else {
+        (machine.ARGS - 1, machine.ARGS)
     }
-    if fixed >= machine.ARGS {
-        return None
-    }
-    Some(machine.ARGS - 1 - fixed)
 }
 
 fn call_expr(
@@ -1009,6 +1007,26 @@ fn call_expr(
         }
         return Ok(Some(out))
     }
+    if kind == check.REPLACE {
+        let Some(p) = place(m, c, mut l, m.args[int.widen(args.start)].value)? else {
+            return Ok(None)
+        }
+        let mut old: List[ir.ValueId] = list.new()
+        for j in 0u64 .. words(m, c, ty) {
+            let a = spot(mut l, p, j)
+            let v = load(mut l, a)
+            list.push(mut old, v)
+        }
+        let value = sub(m, c, mut l, m.args[int.widen(args.start) + 1].value)?
+        if l.cur == None {
+            return Ok(None)
+        }
+        for j in 0u64 .. list.len(value) {
+            let a = spot(mut l, p, j)
+            emit(mut l, ir.Store(address: a, value: value[j]))
+        }
+        return Ok(Some(old))
+    }
     if kind == check.STDIN_READ {
         let buf = one(sub(m, c, mut l, m.args[int.widen(args.start) + 1].value)?)
         if l.cur == None {
@@ -1031,9 +1049,6 @@ fn call_expr(
         variant_value(m, c, mut l, ty, c.target[at], values)
     } else if kind == check.CHECKED {
         let operand = type_at(c, m.args[int.widen(args.start)].value)
-        if types.is_signed(operand) {
-            return refuse(m, e, "signed checked arithmetic outside the native subset")
-        }
         checked(mut l, int.narrow(c.target[at]), operand, values[0], values[1])
     } else if kind == check.LIST_NEW {
         if list.len(values) == 1 {
@@ -1074,6 +1089,44 @@ fn call_expr(
         let kept = select(mut l, less, values[1], n)
         store_word(mut l, values[0], 1, kept)
         list.new()
+    } else if kind == check.UNWRAP {
+        let bad = block(mut l, 0)
+        let fine = block(mut l, 0)
+        let none = constant(mut l, 0)
+        let empty = compare(mut l, ir.Eq, types.U64, values[0], none)
+        branch(mut l, empty, bad, fine)
+        l.cur = Some(bad)
+        let cleanup = l.fail
+        close(mut l, ir.Raise(cause: ir.Unwrap(None), cleanup: cleanup))
+        l.cur = Some(fine)
+        slice(values, 1, words(m, c, ty))
+    } else if kind == check.UNWRAP_OR {
+        let n = words(m, c, ty)
+        let mut out: List[ir.ValueId] = list.new()
+        for k in 0u64 .. n {
+            let v = select(mut l, values[0], values[1 + k], values[1 + n + k])
+            list.push(mut out, v)
+        }
+        out
+    } else if kind == check.TAG_IS {
+        let tag = constant(mut l, int.widen(c.target[at]))
+        [compare(mut l, ir.Eq, types.U64, values[0], tag)]
+    } else if kind == check.LIST_SET {
+        let Some(el) = list_element(c, first) else {
+            return refuse(m, e, "set of a non-list")
+        }
+        let size = constant(mut l, element_size(m, c, el))
+        let addr = one(runtime(mut l, "list_at", [values[0], values[1], size], 1, true))
+        let old = element(m, c, mut l, el, addr)
+        if el == types.U8 {
+            let a = byte_at(mut l, addr)
+            emit(mut l, ir.Store(address: a, value: values[2]))
+        } else {
+            for k in 2u64 .. list.len(values) {
+                store_word(mut l, addr, int.narrow(k - 2), values[k])
+            }
+        }
+        old
     } else if kind == check.LIST_POP {
         let Some(el) = types.option_of(c.tys, ty) else {
             return refuse(m, e, "pop of a non-list")
@@ -1639,6 +1692,14 @@ fn by_address(m: source.syntax.Module, c: check.Checked, sig: check.Signature, k
     sig.modes[k] == source.syntax.MUT || words(m, c, sig.params[k]) > 1
 }
 
+// Argument `i` of a body whose first `regs` arguments arrive in registers.
+fn unit(mut l: Lower, all: List[ir.ValueId], regs: u64, i: u64) -> ir.ValueId {
+    if i < regs {
+        return all[i]
+    }
+    read_word(mut l, all[list.len(all) - 1], int.narrow(i - regs))
+}
+
 /// The body of function `index` of a checked module, or why it is outside the subset.
 pub fn function(m: source.syntax.Module, c: check.Checked, index: u64) -> Result[ir.Body, String] {
     let nf = list.len(m.functions)
@@ -1684,17 +1745,7 @@ pub fn function(m: source.syntax.Module, c: check.Checked, index: u64) -> Result
             value_words += words(m, c, sig.params[k])
         }
     }
-    let Some(held) = in_registers(fixed, value_words) else {
-        return Error("a signature with more address parameters than registers")
-    }
-    let spilled = held < value_words
-    let n = fixed
-        + held
-        + if spilled {
-            1u64
-        } else {
-            0
-        }
+    let (regs, n) = in_registers(fixed + value_words)
     let entry = block(mut l, n)
     let all = params_of(l, entry)
     let (body, base, skip): (source.syntax.ExprId, u64, u64) = if index < nf {
@@ -1706,19 +1757,22 @@ pub fn function(m: source.syntax.Module, c: check.Checked, index: u64) -> Result
     l.cur = Some(entry)
     let mut next = 0u64
     if hidden {
-        l.out = all[0].id
+        let out = unit(mut l, all, regs, 0)
+        l.out = out.id
         next = 1
     }
-    let mut word = 0u64
+    let mut word = fixed
     for k in 0u64 .. list.len(sig.params) {
         let w = words(m, c, sig.params[k])
         if sig.modes[k] == source.syntax.MUT {
-            l.ptr[base + k - skip] = all[next].id
+            let at = unit(mut l, all, regs, next)
+            l.ptr[base + k - skip] = at.id
             next += 1
-        } else if w > 1 {
+        } else if by_address(m, c, sig, k) {
+            let at = unit(mut l, all, regs, next)
             let mut x: List[ir.ValueId] = list.new()
             for j in 0u64 .. w {
-                let v = read_word(mut l, all[next], int.narrow(j))
+                let v = read_word(mut l, at, int.narrow(j))
                 list.push(mut x, v)
             }
             l.words[base + k - skip] = x
@@ -1726,12 +1780,8 @@ pub fn function(m: source.syntax.Module, c: check.Checked, index: u64) -> Result
         } else {
             let mut x: List[ir.ValueId] = list.new()
             for _ in 0u64 .. w {
-                if word < held {
-                    list.push(mut x, all[fixed + word])
-                } else {
-                    let v = read_word(mut l, all[n - 1], int.narrow(word - held))
-                    list.push(mut x, v)
-                }
+                let v = unit(mut l, all, regs, word)
+                list.push(mut x, v)
                 word += 1
             }
             if k < skip {

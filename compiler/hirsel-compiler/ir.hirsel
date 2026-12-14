@@ -79,6 +79,8 @@ pub type Inst =
     | Compare(op: CompareOp, ty: Int, result: ValueId, left: ValueId, right: ValueId)
     | Place(address: AddressId, fail: Option[BlockId])
     | Read(result: ValueId, address: AddressId)
+    // The address itself, as a value.
+    | Locate(result: ValueId, address: AddressId)
     | Store(address: AddressId, value: ValueId)
     | Drop(address: AddressId, fail: Option[BlockId])
     | Tick(fail: Option[BlockId])
@@ -182,6 +184,7 @@ pub fn fail_of(b: Body, inst: Inst) -> Option[BlockId] {
         Const(..) => None,
         Compare(..) => None,
         Read(..) => None,
+        Locate(..) => None,
         Store(..) => None,
     }
 }
@@ -233,6 +236,10 @@ pub fn operands(b: Body, inst: Inst, mut uses: List[u64], mut defs: List[u64]) {
             list.push(mut defs, address_name(b, a))
         }
         Read(result: r, address: a) => {
+            list.push(mut uses, address_name(b, a))
+            list.push(mut defs, value_name(r))
+        }
+        Locate(result: r, address: a) => {
             list.push(mut uses, address_name(b, a))
             list.push(mut defs, value_name(r))
         }

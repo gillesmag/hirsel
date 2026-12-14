@@ -56,8 +56,9 @@ pub type Cond: key =
 pub type ArithOp: key = Add | Sub | Mul | And | Or | Xor
 
 // `rdx:rax = rax * r10`, overflow set when rdx is not zero; `rax, rdx = rdx:rax / r10`
-// and its remainder.
-pub type WideOp: key = UMul | UDiv
+// and its remainder; and the signed quotient and remainder of rax, sign-extended into
+// rdx, by r10.
+pub type WideOp: key = UMul | UDiv | SDiv
 
 pub type ShiftOp: key = ShiftLeft | ShiftRight | ShiftArith
 

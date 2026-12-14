@@ -219,7 +219,10 @@ fn call(
                 return Error(refuse(m, et, "explicit call types are outside the subset"))
             }
             let from = resolve_type(m, mut c, c.unit, m.type_args[low(r)])?
-            let to = resolve_type(m, mut c, c.unit, m.type_args[low(r) + 1])?
+            let mut to = resolve_type(m, mut c, c.unit, m.type_args[low(r) + 1])?
+            if spelled(m, n, "try_narrow") {
+                to = intern(mut c, types.OptionOf(to))
+            }
             let got = intrinsic.call(m, mut c, e, q, n, args, to)?
             if args.len == 1 {
                 let a = arg(m, args, 0).value
@@ -232,6 +235,13 @@ fn call(
     if qualified == None {
         if local_of(m, c, n) != None {
             return call_value(m, mut c, e, f, n, args)
+        }
+        if spelled(m, n, "replace") && function_in(m, unit, n) == None {
+            arity(m, n, args, 2)?
+            let got = mut_arg(m, mut c, args, 0)?
+            let _ = plain_arg(m, mut c, args, 1, got)?
+            c.kind[at] = REPLACE
+            return Ok(got)
         }
         if spelled(m, n, "clone") && function_in(m, unit, n) == None {
             no_alloc(m, c, n)?

@@ -520,6 +520,11 @@ fn inst_ops(
             }
             result_to(mut ops, h.locs[ir.value_name(r)], ir.value_name(r))
         }
+        ir.Locate(result: r, address: a) => {
+            load_expect(mut ops, machine.RAX, h.locs[ir.address_name(b, a)], ir.address_name(b, a))
+            list.push(mut ops, machine.Arith(op: machine.Or, dst: machine.RAX, src: machine.RAX))
+            result_to(mut ops, h.locs[ir.value_name(r)], ir.value_name(r))
+        }
         ir.Store(address: a, value: v) => {
             transfer(mut ops, machine.Reg(machine.R10), h.locs[ir.address_name(b, a)])
             transfer(mut ops, machine.Reg(machine.RAX), h.locs[ir.value_name(v)])
@@ -611,7 +616,11 @@ fn bitwise(
     Ok(())
 }
 
-// Unsigned division: a zero divisor fails with `Division`.
+// Division: a zero divisor fails with `Division`. A signed divisor of -1 divides by 1
+// instead, so the processor never faults; the remainder is then 0 and the quotient is
+// multiplied by -1 with the checks of `*`, so `MIN / -1` fails with `Overflow`. The
+// signed quotient's stub keeps the status written before each of its branches, which
+// the success path clears again.
 fn divide(
     mut ops: List[machine.Op],
     ty: ir.Int,
@@ -620,8 +629,39 @@ fn divide(
     stub: u64,
     rem: bool,
 ) -> Result[(), SelectError] {
-    if f == None || signed(ty) {
+    if f == None {
         return Error(Unsupported(inst: k))
+    }
+    if signed(ty) {
+        if !rem {
+            list.push(mut ops, machine.Status(code: DIVISION))
+        }
+        list.push(mut ops, machine.Test(machine.R10))
+        list.push(mut ops, machine.Branch(cond: machine.Equal, to: stub))
+        list.push(mut ops, machine.Imm(dst: machine.R11, bits: 18446744073709551615))
+        list.push(mut ops, machine.Cmp(left: machine.R10, right: machine.R11))
+        list.push(mut ops, machine.Imm(dst: machine.RDX, bits: 1))
+        list.push(mut ops, machine.Select(cond: machine.Equal, dst: machine.R10, src: machine.RDX))
+        list.push(
+            mut ops,
+            machine.Select(cond: machine.NonZero, dst: machine.R11, src: machine.RDX),
+        )
+        list.push(mut ops, machine.Wide(op: machine.SDiv))
+        if rem {
+            list.push(
+                mut ops,
+                machine.Move(dst: machine.Reg(machine.RAX), src: machine.Reg(machine.RDX)),
+            )
+            return Ok(())
+        }
+        list.push(
+            mut ops,
+            machine.Move(dst: machine.Reg(machine.R10), src: machine.Reg(machine.R11)),
+        )
+        list.push(mut ops, machine.Status(code: OVERFLOW))
+        checked(mut ops, machine.Mul, ty, f, k, stub)?
+        list.push(mut ops, machine.Status(code: 0))
+        return Ok(())
     }
     list.push(mut ops, machine.Test(machine.R10))
     list.push(mut ops, machine.Branch(cond: machine.Equal, to: stub))
@@ -880,7 +920,9 @@ pub fn select(b: ir.Body) -> Result[machine.Plan, SelectError] {
         }
         let mut ops: List[machine.Op] = list.new()
         match b.insts[k] {
-            ir.Binary(op: ir.Div, ..) => list.push(mut ops, machine.Status(code: DIVISION)),
+            ir.Binary(op: ir.Div, ty: t, ..) => if !signed(t) {
+                list.push(mut ops, machine.Status(code: DIVISION))
+            },
             ir.Binary(op: ir.Rem, ..) => list.push(mut ops, machine.Status(code: DIVISION)),
             ir.Binary(..) => list.push(mut ops, machine.Status(code: OVERFLOW)),
             ir.Tick(..) => list.push(mut ops, machine.Status(code: STEPS)),

@@ -502,6 +502,9 @@ fn inst(src: String, mut c: Cursor, mut b: ir.Body) -> Result[ir.Inst, GraphErro
     if eat(src, mut c, "read") {
         return Ok(ir.Read(result: result, address: address(src, mut c, b)?))
     }
+    if eat(src, mut c, "locate") {
+        return Ok(ir.Locate(result: result, address: address(src, mut c, b)?))
+    }
     if let Some(op) = compare_op(src, c) {
         c.at += 1
         let ty = int_type(src, mut c)
@@ -887,6 +890,11 @@ fn print_inst(mut out: String, b: ir.Body, inst: ir.Inst) {
         ir.Read(result: r, address: x) => {
             v(mut out, r)
             string.push(mut out, " = read ")
+            a(mut out, x)
+        }
+        ir.Locate(result: r, address: x) => {
+            v(mut out, r)
+            string.push(mut out, " = locate ")
             a(mut out, x)
         }
         ir.Store(address: x, value: y) => {

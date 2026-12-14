@@ -12,9 +12,10 @@ fn marshal(
     result: u32,
     mut out: List[ir.Arg],
 ) -> Result[(), String] {
+    let mut units: List[ir.Arg] = list.new()
     if result != check.NONE {
         let addr = slot_address(mut l, result)
-        list.push(mut out, ir.ByAddress(addr))
+        list.push(mut units, ir.ByAddress(addr))
     }
     let mut words: List[ir.ValueId] = list.new()
     for i in 0u64 .. list.len(values) {
@@ -30,35 +31,45 @@ fn marshal(
                 emit(mut l, ir.Store(address: a, value: values[i][k]))
             }
             let addr = slot_address(mut l, first)
-            list.push(mut out, ir.ByAddress(addr))
+            list.push(mut units, ir.ByAddress(addr))
             continue
         }
         let p = places[i]
         if p.at == None && p.offset == 0 && l.ptr[p.local] != check.NONE {
-            list.push(mut out, ir.ByValue(ir.ValueId(id: l.ptr[p.local])))
+            list.push(mut units, ir.ByValue(ir.ValueId(id: l.ptr[p.local])))
         } else {
             if p.at == None && l.slot[p.local] == check.NONE && l.ptr[p.local] == check.NONE {
                 return Error("a `mut` argument without a home")
             }
             let addr = spot(mut l, p, 0)
-            list.push(mut out, ir.ByAddress(addr))
+            list.push(mut units, ir.ByAddress(addr))
         }
     }
-    let Some(held) = in_registers(list.len(out), list.len(words)) else {
-        return Error("a call with more address arguments than registers")
+    for k in 0u64 .. list.len(words) {
+        list.push(mut units, ir.ByValue(words[k]))
     }
-    for k in 0u64 .. held {
-        list.push(mut out, ir.ByValue(words[k]))
+    let (regs, _) = in_registers(list.len(units))
+    for k in 0u64 .. regs {
+        list.push(mut out, units[k])
     }
-    if held < list.len(words) {
-        let first = slots_for(mut l, list.len(words) - held)
-        for k in held .. list.len(words) {
-            let a = slot_address(mut l, first - int.narrow(k - held))
-            emit(mut l, ir.Store(address: a, value: words[k]))
+    if regs == list.len(units) {
+        return Ok(())
+    }
+    let first = slots_for(mut l, list.len(units) - regs)
+    for k in regs .. list.len(units) {
+        let v = match units[k] {
+            ir.ByValue(v) => v,
+            ir.ByAddress(a) => {
+                let v = value(mut l)
+                emit(mut l, ir.Locate(result: v, address: a))
+                v
+            }
         }
-        let addr = slot_address(mut l, first)
-        list.push(mut out, ir.ByAddress(addr))
+        let a = slot_address(mut l, first - int.narrow(k - regs))
+        emit(mut l, ir.Store(address: a, value: v))
     }
+    let addr = slot_address(mut l, first)
+    list.push(mut out, ir.ByAddress(addr))
     Ok(())
 }
 

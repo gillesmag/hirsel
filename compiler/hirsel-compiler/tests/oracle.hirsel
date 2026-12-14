@@ -58,6 +58,7 @@ fn reads(b: ir.Body, k: u64, x: u64) -> bool {
         ir.Compare(left: l, right: r, ..) => is_value(x, l) || is_value(x, r),
         ir.Place(address: a, ..) => base_reads(b, int.widen(a.id), x),
         ir.Read(address: a, ..) => is_address(b, x, a),
+        ir.Locate(address: a, ..) => is_address(b, x, a),
         ir.Store(address: a, value: v) => is_address(b, x, a) || is_value(x, v),
         ir.Drop(address: a, ..) => is_address(b, x, a),
         ir.Tick(..) => false,
@@ -93,6 +94,7 @@ fn writes(b: ir.Body, k: u64, x: u64) -> bool {
         ir.Compare(result: r, ..) => is_value(x, r),
         ir.Place(address: a, ..) => is_address(b, x, a),
         ir.Read(result: r, ..) => is_value(x, r),
+        ir.Locate(result: r, ..) => is_value(x, r),
         ir.Call(call: c) => in_pool(b, b.calls[int.widen(c.id)].results, x),
         _ => false,
     }

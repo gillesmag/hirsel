@@ -717,6 +717,10 @@ pub fn decode(code: List[u8]) -> Result[List[Insn], RefFault] {
             if at + 1 != pc {
                 return Error(Undecodable(at: at))
             }
+        } else if op == 0x99 {
+            if !wide || at + 2 != pc {
+                return Error(Undecodable(at: at))
+            }
         } else if op == 0xE8 || op == 0xE9 {
             need(code, pc, 4)?
             rel = Some(read32(code, pc))

@@ -27,55 +27,143 @@ fn unsigned_max(t: u32) -> u64 {
     }
 }
 
+// `Some(a op b)`, or `None` when the exact result is outside `t` or the divisor is zero.
 fn checked(mut l: Lower, op: u8, t: u32, a: ir.ValueId, b: ir.ValueId) -> List[ir.ValueId] {
     let none = block(mut l, 0)
     let some = block(mut l, 0)
     let join = block(mut l, 2)
-    let max = constant(mut l, unsigned_max(t))
-    if op == source.syntax.ADD {
-        let room = binary_op(mut l, ir.Sub, t, max, a)
-        let over = compare(mut l, ir.Gt, t, b, room)
-        branch(mut l, over, none, some)
-    } else if op == source.syntax.SUB {
-        let over = compare(mut l, ir.Lt, t, a, b)
-        branch(mut l, over, none, some)
+    let zero = constant(mut l, 0)
+    if op == source.syntax.DIV || op == source.syntax.REM {
+        let nil = compare(mut l, ir.Eq, t, b, zero)
+        if types.is_signed(t) && op == source.syntax.DIV {
+            let test = block(mut l, 0)
+            branch(mut l, nil, none, test)
+            l.cur = Some(test)
+            let minus = constant(mut l, 18446744073709551615)
+            let low = constant(mut l, signed_min(t))
+            let by_minus = compare(mut l, ir.Eq, t, b, minus)
+            let at_low = compare(mut l, ir.Eq, t, a, low)
+            let both = binary_op(mut l, ir.BitAnd, types.U64, by_minus, at_low)
+            branch(mut l, both, none, some)
+        } else {
+            branch(mut l, nil, none, some)
+        }
+    } else if types.is_signed(t) {
+        signed_fits(mut l, op, t, a, b, zero, none, some)
     } else {
-        let zero = constant(mut l, 0)
-        let nil = compare(mut l, ir.Eq, t, a, zero)
-        let fits = block(mut l, 0)
-        let test = block(mut l, 0)
-        branch(mut l, nil, fits, test)
-        l.cur = Some(fits)
-        let tag = constant(mut l, 1)
-        let z = constant(mut l, 0)
-        jump(mut l, join, [tag, z])
-        l.cur = Some(test)
-        let most = binary_op(mut l, ir.Div, t, max, a)
-        let over = compare(mut l, ir.Gt, t, b, most)
-        branch(mut l, over, none, some)
+        let max = constant(mut l, unsigned_max(t))
+        if op == source.syntax.ADD {
+            let room = binary_op(mut l, ir.Sub, t, max, a)
+            let over = compare(mut l, ir.Gt, t, b, room)
+            branch(mut l, over, none, some)
+        } else if op == source.syntax.SUB {
+            let over = compare(mut l, ir.Lt, t, a, b)
+            branch(mut l, over, none, some)
+        } else {
+            let nil = compare(mut l, ir.Eq, t, a, zero)
+            let test = block(mut l, 0)
+            branch(mut l, nil, some, test)
+            l.cur = Some(test)
+            let most = binary_op(mut l, ir.Div, t, max, a)
+            let over = compare(mut l, ir.Gt, t, b, most)
+            branch(mut l, over, none, some)
+        }
     }
     l.cur = Some(none)
     let n0 = constant(mut l, 0)
     let n1 = constant(mut l, 0)
     jump(mut l, join, [n0, n1])
     l.cur = Some(some)
-    let r = binary_op(
-        mut l,
-        if op == source.syntax.ADD {
-            ir.Add
-        } else if op == source.syntax.SUB {
-            ir.Sub
-        } else {
-            ir.Mul
-        },
-        t,
-        a,
-        b,
-    )
+    let r = if types.is_signed(t) && op != source.syntax.DIV && op != source.syntax.REM {
+        wrapping(mut l, arith(op), a, b)
+    } else {
+        binary_op(mut l, arith(op), t, a, b)
+    }
     let tag = constant(mut l, 1)
     jump(mut l, join, [tag, r])
     l.cur = Some(join)
     params_of(l, join)
+}
+
+fn arith(op: u8) -> ir.BinaryOp {
+    if op == source.syntax.ADD {
+        ir.Add
+    } else if op == source.syntax.SUB {
+        ir.Sub
+    } else if op == source.syntax.MUL {
+        ir.Mul
+    } else if op == source.syntax.DIV {
+        ir.Div
+    } else {
+        ir.Rem
+    }
+}
+
+// The canonical word of the smallest value of signed type `t`.
+fn signed_min(t: u32) -> u64 {
+    ((1u64 << (types.width(t) - 1)) - 1) ^ 18446744073709551615
+}
+
+// `a op b` on words with no failure: the 64-bit two's-complement result.
+fn wrapping(mut l: Lower, op: ir.BinaryOp, a: ir.ValueId, b: ir.ValueId) -> ir.ValueId {
+    let r = value(mut l)
+    emit(mut l, ir.Binary(op: op, ty: ir.I64, result: r, left: a, right: b, fail: None))
+    r
+}
+
+// Branch to `some` when the exact `a op b` (`+ - *`) of signed type `t` fits, else to
+// `none`. A narrower type's exact result always fits a word and is range-checked; a
+// word's is checked by its sign bits, or for `*` by the magnitudes.
+fn signed_fits(
+    mut l: Lower,
+    op: u8,
+    t: u32,
+    a: ir.ValueId,
+    b: ir.ValueId,
+    zero: ir.ValueId,
+    none: u32,
+    some: u32,
+) {
+    if types.width(t) < 64 {
+        let r = wrapping(mut l, arith(op), a, b)
+        let low = constant(mut l, signed_min(t))
+        let high = constant(mut l, unsigned_max(t) >> 1)
+        let under = compare(mut l, ir.Lt, types.I64, r, low)
+        let over = compare(mut l, ir.Gt, types.I64, r, high)
+        let out = binary_op(mut l, ir.BitOr, types.U64, under, over)
+        branch(mut l, out, none, some)
+        return
+    }
+    if op != source.syntax.MUL {
+        let r = wrapping(mut l, arith(op), a, b)
+        let ar = binary_op(mut l, ir.BitXor, types.U64, a, r)
+        let other = if op == source.syntax.ADD {
+            binary_op(mut l, ir.BitXor, types.U64, b, r)
+        } else {
+            binary_op(mut l, ir.BitXor, types.U64, a, b)
+        }
+        let both = binary_op(mut l, ir.BitAnd, types.U64, ar, other)
+        let out = compare(mut l, ir.Lt, types.I64, both, zero)
+        branch(mut l, out, none, some)
+        return
+    }
+    let a_neg = compare(mut l, ir.Lt, types.I64, a, zero)
+    let b_neg = compare(mut l, ir.Lt, types.I64, b, zero)
+    let na = wrapping(mut l, ir.Sub, zero, a)
+    let nb = wrapping(mut l, ir.Sub, zero, b)
+    let ua = select(mut l, a_neg, na, a)
+    let ub = select(mut l, b_neg, nb, b)
+    let differ = compare(mut l, ir.Ne, types.U64, a_neg, b_neg)
+    let to_min = constant(mut l, 9223372036854775808)
+    let to_max = constant(mut l, 9223372036854775807)
+    let limit = select(mut l, differ, to_min, to_max)
+    let nil = compare(mut l, ir.Eq, types.U64, ua, zero)
+    let test = block(mut l, 0)
+    branch(mut l, nil, some, test)
+    l.cur = Some(test)
+    let most = binary_op(mut l, ir.Div, types.U64, limit, ua)
+    let over = compare(mut l, ir.Gt, types.U64, ub, most)
+    branch(mut l, over, none, some)
 }
 
 // `yes` when `condition` holds, else `no`; both are already computed.

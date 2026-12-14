@@ -154,16 +154,98 @@ pub fn call(
             return Ok(types.UNIT)
         }
     }
+    if check.spelled(m, q, "list") && check.spelled(m, n, "set") {
+        check.arity(m, n, args, 3)?
+        let lt = check.mut_arg(m, mut c, args, 0)?
+        let Some(el) = types.element(c.tys, lt) else {
+            return Error(check.refuse(m, n, "`list.set` needs a list"))
+        }
+        let _ = check.plain_arg(m, mut c, args, 1, types.U64)?
+        let _ = check.plain_arg(m, mut c, args, 2, el)?
+        c.kind[at] = check.LIST_SET
+        return Ok(el)
+    }
+    if check.spelled(m, q, "option") {
+        let unwrap = check.spelled(m, n, "unwrap")
+        let or = check.spelled(m, n, "unwrap_or")
+        let some = check.spelled(m, n, "is_some")
+        if unwrap || or || some || check.spelled(m, n, "is_none") {
+            check.arity(
+                m,
+                n,
+                args,
+                if or {
+                    2
+                } else {
+                    1
+                },
+            )?
+            let hint = if (unwrap || or) && want != types.NO_TYPE {
+                check.intern(mut c, types.OptionOf(want))
+            } else {
+                types.NO_TYPE
+            }
+            let ot = check.plain_arg(m, mut c, args, 0, hint)?
+            let Some(el) = types.option_of(c.tys, ot) else {
+                return Error(check.refuse(
+                    m,
+                    n, "`option.\(check.token_text(m, n))` needs an option",
+                ))
+            }
+            if unwrap {
+                c.kind[at] = check.UNWRAP
+                return Ok(el)
+            }
+            if or {
+                let _ = check.plain_arg(m, mut c, args, 1, el)?
+                c.kind[at] = check.UNWRAP_OR
+                return Ok(el)
+            }
+            c.kind[at] = check.TAG_IS
+            c.target[at] = if some {
+                1
+            } else {
+                0
+            }
+            return Ok(types.BOOL)
+        }
+    }
+    if check.spelled(m, q, "result")
+        && (check.spelled(m, n, "is_ok") || check.spelled(m, n, "is_err")) {
+        check.arity(m, n, args, 1)?
+        let rt = check.plain_arg(m, mut c, args, 0, types.NO_TYPE)?
+        if types.result_parts(c.tys, rt) == None {
+            return Error(check.refuse(m, n, "`result.\(check.token_text(m, n))` needs a result"))
+        }
+        c.kind[at] = check.TAG_IS
+        c.target[at] = if check.spelled(m, n, "is_ok") {
+            0
+        } else {
+            1
+        }
+        return Ok(types.BOOL)
+    }
     if check.spelled(m, q, "int")
         && (
             check.spelled(m, n, "checked_add")
                 || check.spelled(m, n, "checked_sub")
                 || check.spelled(m, n, "checked_mul")
+                || check.spelled(m, n, "checked_div")
+                || check.spelled(m, n, "checked_rem")
         ) {
         check.arity(m, n, args, 2)?
         let hint = match types.option_of(c.tys, want) {
             Some(x) => x,
             None => types.NO_TYPE,
+        }
+        if hint == types.NO_TYPE
+            && check.untyped(m, check.arg(m, args, 0).value)
+            && check.untyped(m, check.arg(m, args, 1).value) {
+            return Error(check.refuse(
+                m,
+                n,
+                "a literal argument needs a fixed parameter type; suffix its numbers",
+            ))
         }
         let ty = check.operands(
             m,
@@ -181,8 +263,12 @@ pub fn call(
             int.widen(source.syntax.ADD)
         } else if check.spelled(m, n, "checked_sub") {
             int.widen(source.syntax.SUB)
-        } else {
+        } else if check.spelled(m, n, "checked_mul") {
             int.widen(source.syntax.MUL)
+        } else if check.spelled(m, n, "checked_div") {
+            int.widen(source.syntax.DIV)
+        } else {
+            int.widen(source.syntax.REM)
         }
         return Ok(check.intern(mut c, types.OptionOf(ty)))
     }

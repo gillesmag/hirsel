@@ -196,12 +196,18 @@ fn op(mut a: Asm, p: machine.Plan, at: At, o: machine.Op) -> Result[(), EncodeFa
         machine.Arith(op: machine.Or, dst: d, src: s) => reg_op(mut a, 0x09, s, d)?,
         machine.Arith(op: machine.Xor, dst: d, src: s) => reg_op(mut a, 0x31, s, d)?,
         machine.Wide(op: w) => {
+            if w == machine.SDiv {
+                start(mut a)
+                byte(mut a, 0x48)?
+                byte(mut a, 0x99)?
+            }
             start(mut a)
             byte(mut a, rex(true, 0, machine.R10))?
             byte(mut a, 0xF7)?
             let ext: u8 = match w {
                 machine.UMul => 4,
                 machine.UDiv => 6,
+                machine.SDiv => 7,
             }
             byte(mut a, modrm(3, ext, machine.R10))?
         }

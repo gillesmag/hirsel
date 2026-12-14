@@ -95,6 +95,22 @@ pub const FUNCTION_VALUE: u8 = 39
 /// A call of a callable value; its callee expression gives the value.
 pub const CALL_VALUE: u8 = 40
 
+/// `option.unwrap`: the payload, or an `Unwrap` failure on `None`.
+pub const UNWRAP: u8 = 41
+
+/// `option.is_some`, `option.is_none`, `result.is_ok` and `result.is_err`; the target is
+/// the tag that gives `true`.
+pub const TAG_IS: u8 = 42
+
+/// `option.unwrap_or`: the payload, or the second argument on `None`.
+pub const UNWRAP_OR: u8 = 43
+
+/// `list.set`: store the element at an index and give the one it replaces.
+pub const LIST_SET: u8 = 44
+
+/// `replace(mut place, value)`: store the value at the place and give the one it replaces.
+pub const REPLACE: u8 = 45
+
 pub type Signature {
     params: List[u32],
     modes: List[u8],
@@ -458,6 +474,16 @@ fn resolve_type(
                 ("String", types.STRING),
                 ("char", types.CHAR),
             ]
+            let capability = spelled(m, n, "Exit")
+                || spelled(m, n, "Stdout")
+                || spelled(m, n, "Stdin")
+                || spelled(m, n, "Stderr")
+            if arity == 0 && capability {
+                match type_item(m, mut c, unit, n, unit)? {
+                    Some(t) => return Ok(t),
+                    None => {}
+                }
+            }
             for i in 0u64 .. list.len(fixed) {
                 if spelled(m, n, fixed[i].0) {
                     if arity != 0 {
