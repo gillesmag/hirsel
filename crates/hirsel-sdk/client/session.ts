@@ -5,7 +5,7 @@ import {fresh, runMemoryInstallation, tryMemoryLock, unlockMemoryLock, maxU64, r
   type Lease, type MemoryLedger, type MemorySlot, type QueueEdits, type Stored, type StreamEdits, type StreamId, type StreamRecord} from './persistence.js';
 import {Subscriptions} from './subscriptions.js';
 import {Snapshots} from './snapshots.js';
-import type {KeptImages} from './kept.js';
+import type {Basis, KeptImages, PinResult} from './kept.js';
 import {eventCallback} from './event.js';
 import {PublicationDriver} from './publication-driver.js';
 import {credential, type Event, type Phase} from './state.js';
@@ -101,6 +101,18 @@ export abstract class Session {
   protected readonly snapshots: Snapshots;
   /** The installation's kept images: durable pins and their offline reopen policy. */
   get kept(): KeptImages { return this.snapshots.kept; }
+  private basis(): Basis | undefined {
+    const phase = this.phase, domain = this.kernel.positionDomain;
+    if (phase.tag !== 'Ready' || !this.socket || !domain || this.release.deployment?.length !== 32) return;
+    return {deployment: this.release.deployment!, history: domain.store, branch: domain.branch, version: phase.version};
+  }
+  /** Pins the image the handle's interest holds now, at most `maxBytes` of content, or refuses it
+   * when null: the query's declaration does not permit a durable pin. A released handle pins nothing. */
+  pin(handle: object, maxBytes: number | null): Promise<PinResult> {
+    const sub = this.subscriptions.held(handle);
+    if (!sub) return Promise.resolve({tag: 'Refused', reason: 'Released'});
+    return this.snapshots.pin(sub, maxBytes);
+  }
   protected readyResolve!: () => void;
   protected readyReject!: (error: unknown) => void;
   protected ready: Promise<void>;
@@ -163,7 +175,8 @@ export abstract class Session {
       (cause, retried) => this.run({tag: retried ? 'Unbound' : 'CredentialLost', cause}),
       work => this.enqueue(work));
     this.snapshots = new Snapshots(options.storage, settings.imagesBytes, () => this.caller,
-      sub => bindingFor(sub.want)?.kind === 'query', () => ({caller: this.caller, generation: this.generation}));
+      sub => bindingFor(sub.want)?.kind === 'query', () => ({caller: this.caller, generation: this.generation}),
+      {release: options.offline?.release ?? [], basis: () => this.basis()});
     this.kernel = opened;
     this.subscriptions = this.makeSubscriptions();
     this.publications = new PublicationDriver(this.subscriptions, {

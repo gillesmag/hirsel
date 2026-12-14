@@ -21,6 +21,7 @@ export class Subscriptions {
   readonly rooms = new Map<Sub, RoomMember>();
   private readonly instances = new Map<number, Sub>();
   private readonly holders = new Map<Sub, Set<Holder>>();
+  private readonly handleHolders = new WeakMap<object, Holder>();
   private readonly shared = new Map<string, Sub>();
   private readonly sharedKey = new Map<Sub, string>();
   private readonly codecs = new WeakMap<object, number>();
@@ -155,17 +156,18 @@ export class Subscriptions {
   }
 
   // Makes a stored snapshot the image of a handle that has had none this session: held and not
-  // current. Returns the replacement to publish, or nothing when an image arrived first or the
-  // snapshot does not decode.
-  restore(sub: Sub, snapshot: Snapshot): Content[] | undefined {
-    if (!sub.active || !sub.restorable || sub.image) return;
+  // current. A kept image, which carries its cover, may also stand in for an interest whose instance
+  // a transport loss retired. Returns the replacement to publish, or nothing when an image arrived
+  // first or the snapshot does not decode.
+  restore(sub: Sub, snapshot: Snapshot, cover?: ReadonlyMap<number, Cover>): Content[] | undefined {
+    if (!sub.active || sub.image || (!sub.restorable && !(cover && sub.wireId === undefined))) return;
     const rows = snapshot.rows.map(({slot, key, value}) => ({slot, key, value: {tag: 'Some' as const, value}}));
     let edit: ReturnType<typeof stageImageValue>;
     try { edit = stageImageValue(sub.codec, undefined, {sub: sub.handle, rows}, true, snapshot.value); }
     catch { return; }
     sub.restorable = false;
     sub.restored = true;
-    sub.cover = undefined;
+    sub.cover = cover;
     const change = commitImage(sub, edit);
     return this.ids(sub).map(handle => ({handle, change}));
   }
@@ -220,7 +222,7 @@ export class Subscriptions {
       get cover() { return sub.cover; },
       get wireId() { return sub.wireId; },
     };
-    return subscriptionHandle(state, sub.codec, () => {
+    const handle = subscriptionHandle<V, Slots, Keys>(state, sub.codec, () => {
       if (!holder.active) return;
       holder.active = false;
       const held = this.holders.get(sub);
@@ -229,6 +231,14 @@ export class Subscriptions {
       this.remove(sub);
       this.removed(sub.handle);
     });
+    this.handleHolders.set(handle, holder);
+    return handle;
+  }
+
+  /** The live interest a handle holds, or undefined once the handle is released. */
+  held(handle: object): Sub | undefined {
+    const holder = this.handleHolders.get(handle);
+    return holder?.active && holder.sub.active ? holder.sub : undefined;
   }
 
   flushRooms(): void {

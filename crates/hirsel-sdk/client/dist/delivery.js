@@ -118,12 +118,17 @@ export class ReleaseObserver {
      */
     serving;
     /**
+     * @type {(Uint8Array) | undefined}
+     */
+    deployment;
+    /**
      * @param {Uint8Array} digest
      * @param {{url: string; http?: HttpOptions; onRelease?: (booted: string, serving: string) => void}} options
      * @param {() => boolean} live
      * @returns {void}
      */
     observe(digest, options, live) {
+        this.deployment = digest;
         const notify = options.onRelease;
         if (!notify || digest.length !== 32)
             return;

@@ -5,6 +5,9 @@
  * @import {Cover} from './cover.js'
  */
 /**
+ * @import {PinResult} from './kept.js'
+ */
+/**
  * @import {Sub, SubscriptionControl} from './image.js'
  */
 import { subscriptionReader } from './image.js';
@@ -24,7 +27,7 @@ import { fatePositions } from './publication.js';
  */
 import { standing } from './signals.js';
 /**
- * @typedef {PreviewSession & { readonly state: State; observeState(listener: () => void): () => void }} FeedSession
+ * @typedef {PreviewSession & { readonly state: State; observeState(listener: () => void): () => void; pin?(handle: object, maxBytes: number | null): Promise<PinResult> }} FeedSession
  */
 /**
  * @typedef {{ readonly intentArgs?: (key: string, args: unknown) => unknown; readonly label?: string; readonly onError?: (error: unknown) => void }} FeedOptions
@@ -65,6 +68,30 @@ function coverage(cover) {
             hi: hi === null ? { tag: 'Unbounded' } : { tag: 'Excluded', key: hi }
         })),
         ...(cover.tail !== null && { tail: cover.tail }) }));
+}
+// The query's declaration bounds the pin; one that is not Pinnable is refused by the host.
+/**
+ * @param {FeedSession} session
+ * @param {SubscriptionControl} handle
+ * @param {QueryDescriptor} query
+ * @param {string} label
+ * @returns {Promise<Pin>}
+ */
+async function hostPin(session, handle, query, label) {
+    const retention = query.retention;
+    const maxBytes = retention?.tag === 'Pinnable'
+        ? Number(retention.maxBytes < BigInt(Number.MAX_SAFE_INTEGER) ? retention.maxBytes : BigInt(Number.MAX_SAFE_INTEGER)) : null;
+    const result = await (/**
+     * @type {(handle: object, maxBytes: number | null) => Promise<PinResult>}
+     */
+    (session.pin))(handle, maxBytes);
+    switch (result.tag) {
+        case 'Ready': return { tag: 'Ready', basis: { id: `${label}pin:${result.pin.toString(16)}@${result.basis.version}`, freshness: 'live' },
+            bytes: BigInt(result.bytes), unpin: async () => { await result.unpin(); } };
+        case 'Incomplete': return { tag: 'Incomplete', missing: [] };
+        case 'Capacity': return { tag: 'Capacity', required: BigInt(result.required), available: BigInt(result.available) };
+        default: return { tag: result.tag };
+    }
 }
 /** The kernel side of `local()`: one `LocalFeed` per subscription handle, folded from the session's committed
  * image, cover and Round proof and its stored intents and Fates with the `signals.ts` standing rule. */
@@ -252,6 +279,7 @@ export function localFeeds(session, { intentArgs, label = '', onError } = {}) {
              * @type {Set<() => void>}
              */
             (new Set()));
+            const pin = spec.pin ?? (session.pin && (() => hostPin(session, handle, spec.query, label)));
             /**
              * @type {Entry}
              */
@@ -271,7 +299,7 @@ export function localFeeds(session, { intentArgs, label = '', onError } = {}) {
                         entries.delete(handle);
                         handle.unsubscribe();
                     },
-                    ...(spec.pin && { pin: spec.pin }),
+                    ...(pin && { pin }),
                 } };
             entries.set(handle, entry);
             attachLocalFeed(handle, entry.feed);

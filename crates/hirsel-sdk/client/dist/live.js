@@ -455,6 +455,8 @@ export class Client extends Session {
             if (current(this.phase, { epoch })) {
                 this.reduce({ tag: 'RetireInstances' });
                 this.publications.invalidate();
+                for (const sub of this.subscriptions.entries)
+                    this.restoreImage(sub, true);
             }
             this.enqueueVoid(() => this.apply({ tag: 'Lost', values: [attempt, code] }));
         };
@@ -1696,17 +1698,16 @@ export class Client extends Session {
             this.restoreImage(sub);
         return handle;
     }
-    // A new interest's stored image becomes its image, held and not current, and is published as one
-    // replacement with no Fate, unless the instance's own content or a deletion came first.
+    // A stored image (after a transport loss, only a kept one) becomes the interest's image, held and not current, published as one replacement with no Fate unless its own content or a deletion came first.
     /**
      * @param {Sub} sub
      * @returns {void}
      */
-    restoreImage(sub) {
-        void this.snapshots.read(sub).then(found => found && this.enqueue(async () => {
+    restoreImage(sub, kept = false) {
+        void this.snapshots.read(sub, kept).then(found => found && this.enqueue(async () => {
             if (!found.valid())
                 return;
-            const content = this.subscriptions.restore(sub, found.snapshot);
+            const content = this.subscriptions.restore(sub, found.snapshot, found.cover);
             if (content?.length)
                 this.publications.emit({ tag: 'Batch', content, events: [], fates: [] });
         })).catch(() => { });

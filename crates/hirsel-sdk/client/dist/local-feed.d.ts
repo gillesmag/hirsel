@@ -1,4 +1,5 @@
 import type { State } from './client-api.js';
+import type { PinResult } from './kept.js';
 import { type SubscriptionControl } from './image.js';
 import { type LocalCodec, type LocalFeed, type Pin, type QueryDescriptor } from './local.js';
 import { type PreviewSession } from './signals.js';
@@ -6,6 +7,8 @@ import { type PreviewSession } from './signals.js';
 export interface FeedSession extends PreviewSession {
     readonly state: State;
     observeState(listener: () => void): () => void;
+    /** Pins a handle's committed image durably; without it a feed's `pin()` answers `Unsupported`. */
+    pin?(handle: object, maxBytes: number | null): Promise<PinResult>;
 }
 export interface FeedOptions {
     /** A stored intent's arguments as the view's rules take them, from the entry key and the stub's decoding. */
@@ -21,7 +24,7 @@ export interface FeedSpec {
     readonly codec: LocalCodec;
     /** Why a committed value withholds its image (a Place's denial answers `Revoked`), or undefined to publish it. */
     readonly unavailable?: (value: unknown) => string | undefined;
-    /** Owned by the Runtime lane; without it `View.pin()` answers `Unsupported`. */
+    /** Replaces the session's pin of this handle. */
     readonly pin?: () => Promise<Pin>;
 }
 export interface LocalFeeds {

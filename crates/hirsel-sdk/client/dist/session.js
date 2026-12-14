@@ -14,7 +14,7 @@ import { fresh, runMemoryInstallation, tryMemoryLock, unlockMemoryLock, maxU64, 
 import { Subscriptions } from './subscriptions.js';
 import { Snapshots } from './snapshots.js';
 /**
- * @import {KeptImages} from './kept.js'
+ * @import {Basis, KeptImages, PinResult} from './kept.js'
  */
 import { eventCallback } from './event.js';
 import { PublicationDriver } from './publication-driver.js';
@@ -258,6 +258,31 @@ export class Session {
      */
     get kept() { return this.snapshots.kept; }
     /**
+     * @returns {Basis | undefined}
+     */
+    basis() {
+        const phase = this.phase, domain = this.kernel.positionDomain;
+        if (phase.tag !== 'Ready' || !this.socket || !domain || this.release.deployment?.length !== 32)
+            return;
+        return { deployment: (/**
+             * @type {Uint8Array<ArrayBufferLike>}
+             */
+            (this.release.deployment)), history: domain.store, branch: domain.branch, version: phase.version };
+    }
+    /** Pins the image the handle's interest holds now, at most `maxBytes` of content, or refuses it
+     * when null: the query's declaration does not permit a durable pin. A released handle pins nothing. */
+    /**
+     * @param {object} handle
+     * @param {number | null} maxBytes
+     * @returns {Promise<PinResult>}
+     */
+    pin(handle, maxBytes) {
+        const sub = this.subscriptions.held(handle);
+        if (!sub)
+            return Promise.resolve({ tag: 'Refused', reason: 'Released' });
+        return this.snapshots.pin(sub, maxBytes);
+    }
+    /**
      * @type {() => void}
      */
     readyResolve = (/**
@@ -349,7 +374,7 @@ export class Session {
             retry: (ms, fn) => this.clock.set(fn, ms), fail: () => this.incompatible(1008),
         }, nativeCodec);
         this.httpAuthority = new HttpAuthority(() => this.state, () => credential(this.phase), options.credential !== undefined, (cause, retried) => this.run({ tag: retried ? 'Unbound' : 'CredentialLost', cause }), work => this.enqueue(work));
-        this.snapshots = new Snapshots(options.storage, settings.imagesBytes, () => this.caller, sub => bindingFor(sub.want)?.kind === 'query', () => ({ caller: this.caller, generation: this.generation }));
+        this.snapshots = new Snapshots(options.storage, settings.imagesBytes, () => this.caller, sub => bindingFor(sub.want)?.kind === 'query', () => ({ caller: this.caller, generation: this.generation }), { release: options.offline?.release ?? [], basis: () => this.basis() });
         this.kernel = opened;
         this.subscriptions = this.makeSubscriptions();
         this.publications = new PublicationDriver(this.subscriptions, {

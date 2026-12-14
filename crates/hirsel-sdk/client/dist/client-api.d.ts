@@ -3,6 +3,7 @@ import { type CallOptions, type Subscription, type SubscriptionCodec } from './i
 import type { HttpOptions } from './delivery.js';
 import type { DecodePayload } from './event.js';
 import type { Storage } from './persistence.js';
+import type { Artifact } from './kept.js';
 import type { LiveRoom, RoomCodec, RoomHandlers, RoomPacing } from './room.js';
 import type { Codec } from './protocol/codec.js';
 import type { Frame, StorePosition, Want } from './protocol/frame.js';
@@ -70,6 +71,9 @@ export interface Options {
     onRelease?: (booted: string, serving: string) => void;
     returnedError?: (want: Want, bytes: Uint8Array) => boolean;
     feeds?: FeedOptions;
+    offline?: {
+        readonly release: readonly Artifact[];
+    };
 }
 export declare class ClientError extends Error {
     readonly code: string;

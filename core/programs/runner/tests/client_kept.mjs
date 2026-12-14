@@ -29,7 +29,7 @@ const request = (caller, n, through = 4n, extra = {}) => ({
   progress: [{proof: proof(caller), through}], release: releaseOne, maxBytes: 4096, needs: [], ...extra,
 });
 
-export function keptLaws({runtime, setup, ready, settle}) {
+export function keptLaws({runtime, setup, ready, settle, wire}) {
   const {NodeStorage, KeptImages} = runtime;
   const content = n => runtime.encodeContent(runtime.normalizeContent(snapshot(n), everything));
   const roots = [];
@@ -390,6 +390,12 @@ export function keptLaws({runtime, setup, ready, settle}) {
       }
       await rewrite(d, installation(callerA));
       assert.deepEqual((await open(d)).progress, [through]);
+      // An installation generation is 128 random bits, and a prefix saved under one is kept and attested.
+      const wide = (1n << 127n) + 5n, widened = {...proof(callerA), generation: wide};
+      await rewrite(d, installation(callerA, {}, wide));
+      const kept = new KeptImages(d.storage, d.bytesMax, () => ({caller: callerA, generation: wide}));
+      assert.equal((await kept.pin(request(callerA, 2, 4n, {progress: [{proof: widened, through: 4n}]}))).tag, 'Ready');
+      assert.deepEqual((await open(d)).progress, [{proof: widened, through: 4n, attestation: {tag: 'Through', through: 4n}}]);
     } finally { await cleanup(); }
   };
 
@@ -405,6 +411,169 @@ export function keptLaws({runtime, setup, ready, settle}) {
       }
       await rewrite(d, installation(callerA));
       assert.equal((await open(d)).tag, 'Saved');
+    } finally { await cleanup(); }
+  };
+
+  // Through a real Client and its LocalFeed: a host pin, a transport loss and a cold boot that
+  // never reaches the server. Every expectation is read from the handle, its feed or the directory.
+  const {want, batch, complete, delta, row, bytes} = wire;
+  const query = {...want, identity: bytes(3), recovery: {tag: 'None'}};
+  const pinnable = {tag: 'Pinnable', maxBytes: 4096n};
+  const spec = (retention = pinnable) => ({query: {want: query, slots: [{name: 0}], retention}, args: undefined, codec: {}});
+  const read = handle => [handle.value(), handle.get(0, bytes(1)), handle.get(0, bytes(2))];
+  async function host({kept = true, release = releaseOne, storage, offline = true, prepare} = {}) {
+    const dir = await mkdtemp(join(tmpdir(), 'hirsel-kept-'));
+    roots.push(dir);
+    const h = await setup(storage, {wants: [want, query], kinds: ['transact', 'query'], ...(release && {offline: {release}}),
+      prepare: server => { server.revision = new Uint8Array(32).fill(5); prepare?.(server); }});
+    if (kept && !storage) { h.storage.durability = 'crash'; h.storage.kept = new runtime.NodeKept(dir, join(dir, 'images'), 1 << 12); }
+    if (offline) await ready(h);
+    h.dir = dir;
+    return h;
+  }
+  // A cold boot of the same installation with the server unreachable.
+  const coldBoot = (h, extra = {}) => host({storage: h.storage, offline: false, prepare: server => { server.welcome = false; }, ...extra});
+  const view = async (h, retention) => {
+    const handle = h.client.subscribe(query, bytes(1));
+    const feed = runtime.localFeeds(h.client).attach(handle, spec(retention));
+    await disk();
+    return {handle, feed};
+  };
+  const emit = async (h, frame) => { h.server.emit(h.server.sockets.at(-1), frame); await settle(); };
+  async function pinned(extra) {
+    const h = await host(extra), v = await view(h);
+    assert.deepEqual(await v.feed.pin(), {tag: 'Incomplete', missing: []}, 'no image yet');
+    await emit(h, batch(1n, [complete(0, [row(0, 1, 41), row(0, 2, 42)], bytes(90))]));
+    const pin = await v.feed.pin();
+    assert.equal(pin.tag, 'Ready');
+    h.caller = h.storage.raw.caller;
+    await h.client.kept.setOffline(h.caller, 'allow');
+    return {h, ...v, pin};
+  }
+  // Kept reads touch the disk, so a reopen lands after real time rather than after a few turns.
+  const disk = async () => { for (let i = 0; i < 10; i++) { await new Promise(resolve => setTimeout(resolve, 5)); await settle(); } };
+  const lose = async h => { h.server.close(h.server.sockets.at(-1), 1006, ''); await disk(); };
+  const headers = async h => (await new runtime.NodeKept(h.dir, join(h.dir, 'images'), 1 << 12).headers()).map(([k]) => k);
+
+  tests.kept_feed_pin_survives_loss_and_cold_boot = async () => {
+    try {
+      const {h, handle, feed, pin} = await pinned();
+      const [header] = await h.client.kept.list(h.caller);
+      await emit(h, batch(2n, [delta(0, [row(0, 1, 43)])]));
+      await disk();
+      const [refreshed] = await h.client.kept.list(h.caller);
+      assert.deepEqual([refreshed.pin, refreshed.basis.version], [header.pin, 2n], 'a publication refreshes the pin under its identity');
+      // An ordinary snapshot written late, with older rows, never decides what the pin reopens.
+      const key = [...h.storage.images.keys()][0];
+      h.storage.images.set(key, h.storage.images.get(key));
+      const late = structuredClone(h.storage.images.get(key)), pinnedView = read(handle);
+      assert.equal(pinnedView[0].tag, 'Ready');
+      await lose(h);
+      assert.deepEqual(read(handle), pinnedView, 'a transport loss reopens the kept image');
+      assert.deepEqual([handle.current(), feed.current().tag, feed.current().basis.freshness], [false, 'Ready', 'saved']);
+      await h.client.close();
+      h.storage.images.set(key, late.map((b, i) => i === late.length - 1 ? b ^ 1 : b));
+      const cold = await coldBoot(h), again = await view(cold);
+      assert.deepEqual(read(again.handle), pinnedView, 'a cold boot reopens the kept image');
+      assert.deepEqual([again.feed.current().tag, again.feed.current().basis.freshness], ['Ready', 'saved']);
+      assert.equal(pin.basis.freshness, 'live');
+      await cold.client.close();
+    } finally { await cleanup(); }
+  };
+
+  // Every host or query that cannot keep the image answers without writing anything.
+  tests.kept_feed_pin_fails_closed = async () => {
+    try {
+      for (const [name, extra, retention, expected] of [
+        ['memory host', {kept: false}, pinnable, {tag: 'Unsupported'}],
+        ['no verified release', {release: null}, pinnable, {tag: 'Unsupported'}],
+        ['cached query', {}, {tag: 'Cached'}, {tag: 'Refused'}],
+        ['over the declared bound', {}, {tag: 'Pinnable', maxBytes: 4n}, {tag: 'Capacity', required: 0n, available: 4n}],
+      ]) {
+        const h = await host(extra), v = await view(h, retention);
+        await emit(h, batch(1n, [complete(0, [row(0, 1, 41)], bytes(90))]));
+        const result = await v.feed.pin();
+        if (expected.tag === 'Capacity') assert.deepEqual([result.tag, result.available], ['Capacity', 4n], name);
+        else assert.deepEqual(result, expected, name);
+        assert.deepEqual(await headers(h), [], `${name} writes no kept record`);
+        await h.client.close();
+      }
+    } finally { await cleanup(); }
+  };
+
+  // A Reset before the loss and a change of account both leave nothing to reopen, though an
+  // ordinary snapshot of the image is still stored.
+  tests.kept_feed_reset_or_account_change_never_reopens = async () => {
+    try {
+      {
+        const {h, handle} = await pinned();
+        await emit(h, {tag: 'Reset', values: [2n, {tag: 'Holder'}, 0n, [], [], []]});
+        await lose(h);
+        assert.deepEqual(handle.value(), {tag: 'Pending'}, 'a Reset suspends the pin before the loss');
+        await h.client.close();
+        assert.equal(h.storage.images.size, 1);
+        const cold = await coldBoot(h), again = await view(cold);
+        assert.deepEqual([again.handle.value(), again.feed.current().tag], [{tag: 'Pending'}, 'Unavailable']);
+        await cold.client.close();
+      }
+      {
+        const {h} = await pinned();
+        await lose(h); await h.client.close();
+        const other = {issuer: 2, subject: bytes(...Array(16).fill(8))};
+        const next = await host({storage: h.storage, prepare: server => { server.caller = other; }});
+        const again = await view(next);
+        assert.deepEqual(again.handle.value(), {tag: 'Pending'}, 'another account never sees the image');
+        assert.deepEqual(await next.client.kept.list(h.caller), [], 'the record is a tombstone');
+        await next.client.close();
+      }
+    } finally { await cleanup(); }
+  };
+
+  // A record whose code or data no longer verifies reopens nothing and is left exactly as found.
+  tests.kept_feed_cold_boot_refuses_unverified_record = async () => {
+    try {
+      for (const damage of ['kept-code', 'kept-content', 'kept']) {
+        const {h} = await pinned();
+        await h.client.close();
+        const [file] = await files(h.dir, damage);
+        const path = join(h.dir, damage, file), bytes0 = await readFile(path);
+        await writeFile(path, bytes0.map((b, i) => i === bytes0.length - 1 ? b ^ 1 : b));
+        const before = await Promise.all(['kept', 'kept-content', 'kept-code'].map(d => files(h.dir, d)));
+        const cold = await coldBoot(h), again = await view(cold);
+        assert.deepEqual(again.handle.value(), {tag: 'Pending'}, `damaged ${damage} reopens nothing`);
+        assert.deepEqual(await Promise.all(['kept', 'kept-content', 'kept-code'].map(d => files(h.dir, d))), before, damage);
+        await cold.client.close();
+      }
+      const {h} = await pinned({release: [code('export const board = 2;')]});
+      await h.client.close();
+      const cold = await coldBoot(h), again = await view(cold);
+      assert.deepEqual(again.handle.value(), {tag: 'Pending'}, 'another release reopens nothing');
+      await cold.client.close();
+    } finally { await cleanup(); }
+  };
+
+  // A pin keeps its identity across re-pins and handle closes; only its own unpin releases it.
+  tests.kept_pin_identity_and_stale_unpin = async () => {
+    try {
+      const {h, handle, pin} = await pinned();
+      const first = (await h.client.kept.list(h.caller))[0].pin;
+      handle.unsubscribe();
+      await settle();
+      assert.deepEqual((await h.client.kept.list(h.caller)).map(k => k.pin), [first], 'closing the handle keeps the pin');
+      const v = await view(h);
+      await emit(h, batch(2n, [complete(1, [row(0, 1, 44)], bytes(91))]));
+      assert.equal((await v.feed.pin()).tag, 'Ready', 'a pin racing the publication refresh still lands');
+      assert.deepEqual((await h.client.kept.list(h.caller)).map(k => k.pin), [first], 'a re-pin keeps the identity');
+      await pin.unpin();
+      assert.deepEqual(await h.client.kept.list(h.caller), []);
+      const next = await v.feed.pin();
+      await pin.unpin();
+      const kept = await h.client.kept.list(h.caller);
+      assert.equal(kept.length, 1, 'a stale unpin leaves the newer pin');
+      assert.notEqual(kept[0].pin, first);
+      await next.unpin();
+      assert.deepEqual(await h.client.kept.list(h.caller), []);
+      await h.client.close();
     } finally { await cleanup(); }
   };
   return tests;

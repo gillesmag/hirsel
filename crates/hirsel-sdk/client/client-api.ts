@@ -3,6 +3,7 @@ import {type CallOptions, type Subscription, type SubscriptionCodec} from './ima
 import type {HttpOptions} from './delivery.js';
 import type {DecodePayload} from './event.js';
 import type {Storage} from './persistence.js';
+import type {Artifact} from './kept.js';
 import type {LiveRoom, RoomCodec, RoomHandlers, RoomPacing} from './room.js';
 import type {Codec} from './protocol/codec.js';
 import type {Frame, StorePosition, Want} from './protocol/frame.js';
@@ -96,6 +97,9 @@ export interface Options {
   returnedError?: (want: Want, bytes: Uint8Array) => boolean;
   // How `Client.feeds` reads stored intents and names its bases.
   feeds?: FeedOptions;
+  // The verified code this host boots offline: a pin names it and a cold reopen requires it. Without it
+  // a pin answers Unsupported(offline-release) and no kept image reopens.
+  offline?: {readonly release: readonly Artifact[]};
 }
 
 export class ClientError extends Error {

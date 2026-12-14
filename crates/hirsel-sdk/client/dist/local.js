@@ -54,7 +54,7 @@ const argsBrand = Symbol();
  * @typedef {{ readonly key: string; readonly kind: EntryKind; readonly want: Want; readonly [argsBrand]?: (args: A) => void }} EntryDescriptor
  */
 /**
- * @typedef {{ readonly want: Want; readonly slots: readonly SlotDescriptor[] }} QueryDescriptor
+ * @typedef {{ readonly want: Want; readonly slots: readonly SlotDescriptor[]; readonly retention?: {readonly tag: 'Volatile' | 'Cached'} | {readonly tag: 'Pinnable'; readonly maxBytes: bigint} }} QueryDescriptor
  */
 /**
  * @template A

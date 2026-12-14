@@ -9,18 +9,23 @@
 //   and `place.ts` `encodeKey`; `hirsel16.ts` uses the generated bindings.
 // - The feed spec each subscription hands `Client.subscribe`, which attaches it to the client's own `feeds`: the query descriptor,
 //   key and row codecs, and the Place's `Denied` value read as `Revoked`. The fold itself is client code.
-// - `pin` asks the client's `KeptImages`, which needs crash-durable storage and release artifacts.
+// - The release a durable `Net` names as the verified code its installations boot offline, and the device
+//   policy that lets them reopen a pin offline. The pin itself is the client's own (`Client.feeds`).
 // - The logs. `frames` records the client's `Call` and `Subscribe` frames and each `Batch` delivered to it;
 //   handshake, credit, resume and ping frames are left out, as the laws count application traffic only.
 //   `sends` records every call start the Place receives, a resend of a decided position included.
+import {mkdtempSync} from 'node:fs';
+import {join} from 'node:path';
 import {Client, type Fate, type Options, type Publication} from '../../client/live.js';
 import {MemoryStorage} from '../../client/memory.js';
 import type {Storage} from '../../client/persistence.js';
+import {NodeStorage} from '../../client/node.js';
+import type {Artifact} from '../../client/kept.js';
 import {Frame, Group, QueueReply, type Caller, type Coverage as WireCoverage, type Outcome as WireOutcome,
   type Round, type Want} from '../../client/protocol/frame.js';
 import {subscriptionReader, type Sub, type SubscriptionCodec, type SubscriptionControl} from '../../client/image.js';
 import type {Clock, Socket} from '../../client/browser.js';
-import type {EntryDescriptor, LocalCodec, Pin, QueryDescriptor} from '../../client/local.js';
+import type {EntryDescriptor, LocalCodec, QueryDescriptor} from '../../client/local.js';
 import type {BoardApi} from './board.ts';
 import {COMMANDS, ENTRIES, LAST, Place, QUERIES, codec as localCodec, encodeKey, print, tuple, u64, type Answer,
   type CommandName, type Query} from './place.ts';
@@ -139,6 +144,8 @@ export interface Net {
   readonly binding: Binding;
   readonly url: string;
   readonly crashDurable: boolean;
+  /** The verified code an installation boots offline; without it no pin is kept. */
+  readonly release?: readonly Artifact[];
   /** One installation's durable storage; `reopen` opens it again as a restarted process would. */
   storage(id: string, reopen: boolean): Storage;
   connect(install: RealInstallation, caller: string, protocols: string[]): Wire;
@@ -330,18 +337,35 @@ function complete(sub: ServedSub, answer: Answer): Group {
   return {tag: 'Complete', values: [sub.id, Uint8Array.of(SELECTED), rows, [cover]]};
 }
 
+/** One code artifact named by its SHA-256, as a host verifies the release it boots. */
+export async function artifact(name: string, bytes: Uint8Array): Promise<Artifact> {
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes.slice()));
+  return {ref: {name, digest, bytes: bytes.length}, bytes};
+}
+
 export class Loopback implements BoardTransport, Net {
   readonly source = 'hirsel.16-loopback';
   readonly binding = LOOPBACK;
   readonly url = 'ws://local-board/hirsel';
-  readonly crashDurable = false;
-  private readonly stores = new Map<string, MemoryStorage>();
+  readonly crashDurable: boolean;
+  readonly release?: readonly Artifact[];
+  readonly quiet?: () => Promise<void>;
+  private readonly stores = new Map<string, Storage>();
+  private readonly root?: string;
   readonly place = new Place();
   private readonly conns = new Set<Conn>();
   private readonly streams = new Map<string, Stream>();
   private readonly installs = new Set<RealInstallation>();
 
-  constructor(seed: Seed) {
+  // A `durable` Loopback keeps each installation in a `NodeStorage` directory with a verified release.
+  constructor(seed: Seed, durable?: {readonly root: string; readonly release: readonly Artifact[]}) {
+    this.crashDurable = !!durable;
+    this.root = durable?.root;
+    if (durable) {
+      this.release = durable.release;
+      // Disk writes finish outside the turns `settle` counts: quiet means nothing moved across real time.
+      this.quiet = () => new Promise(resolve => setTimeout(resolve, 10));
+    }
     seeding(seed).forEach(([command, args], i) => {
       const {outcome} = this.place.execute(OWNER, 'seed', COMMANDS[command], args, `seed${i}`);
       if (!outcome.ok) throw new Error(`SeedRefused ${command} ${outcome.reason}`);
@@ -355,7 +379,8 @@ export class Loopback implements BoardTransport, Net {
 
   storage(id: string): Storage {
     let storage = this.stores.get(id);
-    if (!storage) this.stores.set(id, storage = new MemoryStorage());
+    if (!storage) this.stores.set(id, storage = this.root ? new NodeStorage(mkdtempSync(join(this.root, `${id}-`)), {codeBytesMax: 1 << 20})
+      : new MemoryStorage());
     return storage;
   }
 
@@ -469,7 +494,10 @@ export class RealInstallation implements Installation {
       socket: (_, protocols) => this.socket(protocols),
       ...(net.credential && {credential: () => net.credential!(this.caller)}),
       feeds: {label: `${this.durable.name}/`, intentArgs: (key, args) => b.board(key.slice(key.indexOf('/') + 1), args)},
+      ...(net.release && {offline: {release: net.release}}),
     });
+    // This device lets its own account reopen a kept image offline.
+    if (net.release) await this.client.kept.setOffline(b.caller(this.caller), 'allow');
     this.net.adopt(this);
     this.stops.push(this.client.observe(unit => this.published(unit)));
     this.stops.push(this.client.observeIntents(() => { this.learn(); this.changed(); }));
@@ -630,15 +658,16 @@ export class RealInstallation implements Installation {
 
   async settle() {
     // Every hop is a microtask or a storage promise; the loop ends once a few turns change nothing.
+    const marked = () => this.epoch + this.logs.frames.length * 7919 + this.logs.outbox_appends.length * 104729;
     let quiet = 0, seen = -1;
     for (let turn = 0; turn < 2000 && quiet < 4; turn++) {
       await new Promise<void>(resolve => setImmediate(resolve));
-      const mark = this.epoch + this.logs.frames.length * 7919;
+      const mark = marked();
       quiet = mark === seen ? quiet + 1 : 0;
       seen = mark;
       if (quiet === 4 && this.net.quiet) {
         await this.net.quiet();
-        if (this.epoch + this.logs.frames.length * 7919 !== seen) quiet = 0;
+        if (marked() !== seen) quiet = 0;
       }
     }
   }
@@ -657,21 +686,7 @@ export class RealInstallation implements Installation {
   private subscribe(name: QueryName, args: unknown) {
     const kind = QUERY_KIND[name], b = this.binding;
     const handle: SubscriptionControl = this.client.subscribe(b.entries[name].want, b.args(name, args), b.subscription(kind),
-      {query: b.queries[kind], args, codec: b.codec, unavailable: value => b.denied(value) ? 'Revoked' : undefined,
-        pin: () => this.pin(handle)});
+      {query: b.queries[kind], args, codec: b.codec, unavailable: value => b.denied(value) ? 'Revoked' : undefined});
     return handle;
-  }
-
-  private async pin(handle: SubscriptionControl): Promise<Pin> {
-    const state = subscriptionReader(handle as never)?.state as Sub | undefined;
-    if (!state?.image || state.restored) return {tag: 'Incomplete', missing: []};
-    // The client's kept images need crash-durable storage; `KeptImages.pin` reports what it can do.
-    const result = await this.client.kept.pin({key: `${this.durable.name}/${handle.id}`, caller: this.binding.caller(this.caller),
-      basis: {id: `${this.durable.name}/h${handle.id}`, version: 0n}, snapshot: {value: state.image.value.raw, rows: []},
-      cover: [], progress: [], release: [], needs: [], maxBytes: 1 << 20} as unknown as Parameters<Client['kept']['pin']>[0]);
-    if (result.tag === 'Ready') return {tag: 'Ready', basis: {id: `${this.durable.name}/pin`, freshness: 'saved'},
-      bytes: BigInt(result.bytes), unpin: async () => { await result.unpin(); }};
-    return result.tag === 'Capacity' ? {tag: 'Capacity', required: BigInt(result.required), available: BigInt(result.available)}
-      : result.tag === 'Refused' ? {tag: 'Refused'} : {tag: 'Unsupported'};
   }
 }

@@ -12,7 +12,7 @@
 // Caller and an entry; the k-th row for a pair is that Caller's k-th call of the entry the Place did not
 // refuse, counted in the order the relays saw the calls go out.
 import {execFile} from 'node:child_process';
-import {mkdtempSync, rmSync} from 'node:fs';
+import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {promisify} from 'node:util';
@@ -23,8 +23,9 @@ import {Frame, Group, QueueReply, type Caller, type Outcome, type Round} from '.
 import {subscriptionReader, type Sub} from '../../client/image.js';
 import type {Socket} from '../../client/browser.js';
 import type {LocalCodec} from '../../client/local.js';
+import type {Artifact} from '../../client/kept.js';
 import {COMMANDS, QUERIES, codec as boardCodec, type CommandName, type Query} from './place.ts';
-import {QUERY_KIND, RealInstallation, type Binding, type BoardCodec, type Net, type QueryName, type Wire} from './real-client.ts';
+import {QUERY_KIND, RealInstallation, artifact, type Binding, type BoardCodec, type Net, type QueryName, type Wire} from './real-client.ts';
 import {OWNER, seeding, type BoardTransport, type Installation, type PlaceEffect, type Release, type Seed} from './transport.ts';
 
 const run = promisify(execFile);
@@ -269,6 +270,8 @@ class Relay implements Wire {
 export class Hirsel16 implements BoardTransport, Net {
   readonly source = 'hirsel.16';
   readonly crashDurable = true;
+  // The served SDK's generated module is the code each installation boots offline.
+  readonly release: readonly Artifact[];
   readonly place: Served;
   readonly binding: ReturnType<typeof generatedBinding>;
   private readonly ready: Promise<void>;
@@ -285,11 +288,13 @@ export class Hirsel16 implements BoardTransport, Net {
     const g = await import(pathToFileURL(join(place.sdk, 'entries.js')).href) as Generated;
     const codec = await import(pathToFileURL(join(place.sdk, 'codec.js')).href) as Codecs;
     const binding = generatedBinding(g, codec);
-    return seed => new Hirsel16(place, binding, seed);
+    const release = [await artifact('entries.js', readFileSync(join(place.sdk, 'entries.js')))];
+    return seed => new Hirsel16(place, binding, seed, release);
   }
 
-  private constructor(place: Served, binding: ReturnType<typeof generatedBinding>, seed: Seed) {
+  private constructor(place: Served, binding: ReturnType<typeof generatedBinding>, seed: Seed, release: readonly Artifact[]) {
     this.place = place;
+    this.release = release;
     this.binding = binding;
     this.root = mkdtempSync(join(place.state, 'transport-'));
     this.ready = this.start(seed);

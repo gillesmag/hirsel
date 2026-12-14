@@ -52,7 +52,7 @@ import { decodeContent, encodeContent, normalizeContent } from './cover.js';
  */
 /**
  * @typedef {| {tag: 'Saved'; basis: Basis; snapshot: Snapshot; cover: readonly SlotCover[]; progress: readonly Restored[];
-     pin: bigint; historical: boolean}
+     pin: bigint; maxBytes: number; historical: boolean}
   | {tag: 'Unsupported'; capability: 'durable-storage' | 'offline-release'}
   | {tag: 'Refused'; reason: string}} OpenResult
  */
@@ -138,7 +138,7 @@ function validHeader(h, key) {
         && !!h.content && digest32(h.content.digest) && count(h.content.bytes) && h.release.length > 0
         && h.release.every(r => typeof r?.name === 'string' && digest32(r.digest) && count(r.bytes))
         && h.progress.every(p => !!p?.proof && validCaller(p.proof.caller) && sameCaller(p.proof.caller, h.caller)
-            && u64(p.proof.history?.hi) && u64(p.proof.history?.lo) && u64(p.proof.generation) && token(p.proof.token)
+            && u64(p.proof.history?.hi) && u64(p.proof.history?.lo) && token(p.proof.generation) && token(p.proof.token)
             && u64(p.proof.stream?.t) && u64(p.proof.stream?.n) && (p.through === null || u64(p.through)));
 }
 const sameRelease = (/**
@@ -175,11 +175,32 @@ export class KeptImages {
         this.bytesMax = bytesMax;
         this.authority = authority;
     }
+    // Moves on every revocation and suspension: a reopen read before a move is never shown after it.
+    /**
+     * @returns {number}
+     */
+    get epoch() { return this.revocations + this.suspensions; }
     /**
      * @returns {KeptDriver | undefined}
      */
     get driver() {
         return this.storage.durability === 'crash' ? this.storage.kept : undefined;
+    }
+    /** The pin a stored record of `key` holds for `caller`, null when none is stored, or 'other' for a
+     * record this client cannot claim: corrupt, revoked or another account's. */
+    /**
+     * @param {string} key
+     * @param {Caller} caller
+     * @returns {Promise<bigint | null | 'other'>}
+     */
+    async held(key, caller) {
+        const driver = this.driver;
+        if (!driver)
+            return null;
+        const { header: h } = await this.read(driver, key);
+        if (!h)
+            return null;
+        return h !== 'corrupt' && h.state !== 'revoked' && sameCaller(h.caller, caller) ? h.pin : 'other';
     }
     /**
      * @param {PinRequest} request
@@ -246,6 +267,9 @@ export class KeptImages {
             release: request.release.map(a => a.ref), content: { digest, bytes: blob.length },
             progress: request.progress, maxBytes: request.maxBytes,
         };
+        // A header this client could not read back is never written.
+        if (!validHeader(next, request.key))
+            return { tag: 'Refused', reason: 'Basis' };
         const header = await encodeHeader(next);
         const staged = await this.room(driver, digest, blob.length, header.length, request.release);
         if ('tag' in staged)
@@ -618,7 +642,7 @@ export class KeptImages {
         return { tag: 'Saved', basis: (/**
              * @type {Basis}
              */
-            (h.basis)), snapshot: content.snapshot, cover: content.cover, progress, pin: h.pin, historical };
+            (h.basis)), snapshot: content.snapshot, cover: content.cover, progress, pin: h.pin, maxBytes: h.maxBytes, historical };
     }
 }
 // A saved prefix is attested only by the same Caller, history, generation, token and stream.

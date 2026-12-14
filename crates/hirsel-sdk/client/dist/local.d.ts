@@ -60,6 +60,12 @@ export interface EntryDescriptor<A = unknown> {
 export interface QueryDescriptor {
     readonly want: Want;
     readonly slots: readonly SlotDescriptor[];
+    readonly retention?: {
+        readonly tag: 'Volatile' | 'Cached';
+    } | {
+        readonly tag: 'Pinnable';
+        readonly maxBytes: bigint;
+    };
 }
 export type Command<A> = ((args: A, options?: CallOptions) => PendingCall<unknown>) & {
     readonly entry: EntryDescriptor<A>;

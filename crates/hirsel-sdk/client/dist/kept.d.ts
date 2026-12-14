@@ -105,6 +105,7 @@ export type OpenResult = {
     cover: readonly SlotCover[];
     progress: readonly Restored[];
     pin: bigint;
+    maxBytes: number;
     historical: boolean;
 } | {
     tag: 'Unsupported';
@@ -140,7 +141,11 @@ export declare class KeptImages {
     private suspensions;
     private invalidating;
     constructor(storage: Storage, bytesMax: number, authority: () => Authority | null);
+    get epoch(): number;
     private get driver();
+    /** The pin a stored record of `key` holds for `caller`, null when none is stored, or 'other' for a
+     * record this client cannot claim: corrupt, revoked or another account's. */
+    held(key: string, caller: Caller): Promise<bigint | null | 'other'>;
     pin(request: PinRequest): Promise<PinResult>;
     refresh(request: PinRequest, pin: bigint, complete: boolean): Promise<PinResult>;
     private store;

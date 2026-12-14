@@ -41,7 +41,11 @@ export interface EntryDescriptor<A = unknown> {
   readonly want: Want;
   readonly [argsBrand]?: (args: A) => void;
 }
-export interface QueryDescriptor { readonly want: Want; readonly slots: readonly SlotDescriptor[] }
+export interface QueryDescriptor {
+  readonly want: Want; readonly slots: readonly SlotDescriptor[];
+  // How long a committed image may outlive its session; only Pinnable admits a durable pin.
+  readonly retention?: {readonly tag: 'Volatile' | 'Cached'} | {readonly tag: 'Pinnable'; readonly maxBytes: bigint};
+}
 export type Command<A> = ((args: A, options?: CallOptions) => PendingCall<unknown>) & {readonly entry: EntryDescriptor<A>};
 export type Decision<R> = {readonly tag: 'Ok'; readonly value: R} | {readonly tag: 'Error'; readonly reason: unknown};
 export type Edit<Q extends QueryShape> = {[S in KeyedSlot<Q>]:

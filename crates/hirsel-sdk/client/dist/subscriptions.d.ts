@@ -16,6 +16,7 @@ export declare class Subscriptions {
     readonly rooms: Map<Sub, RoomMember>;
     private readonly instances;
     private readonly holders;
+    private readonly handleHolders;
     private readonly shared;
     private readonly sharedKey;
     private readonly codecs;
@@ -54,7 +55,7 @@ export declare class Subscriptions {
     find(id: number): Sub | undefined;
     /** The handle ids of the interest's live holders, which every unit about the interest names. */
     ids(sub: Sub): number[];
-    restore(sub: Sub, snapshot: Snapshot): Content[] | undefined;
+    restore(sub: Sub, snapshot: Snapshot, cover?: ReadonlyMap<number, Cover>): Content[] | undefined;
     subscribe<V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(want: Want, args: Uint8Array, decode?: SubscriptionCodec<V, Slots, Keys>, payload?: DecodePayload<unknown>): Subscription<V, Slots, Keys>;
     /** A handle on the interest in `want` with `args` and `decode`, opening the interest unless a live
      * one has them all. `fresh` is true for a new interest. */
@@ -66,6 +67,8 @@ export declare class Subscriptions {
     private mint;
     private add;
     private reader;
+    /** The live interest a handle holds, or undefined once the handle is released. */
+    held(handle: object): Sub | undefined;
     flushRooms(): void;
     room<S, M, V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(want: Want, args: Uint8Array, handlers: RoomHandlers<S, M>, decode: SubscriptionCodec<V, Slots, Keys>, live: RoomCodec<S, M>): LiveRoom<S, M, V, Slots, Keys>;
     clear(): {

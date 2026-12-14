@@ -161,8 +161,11 @@ export class Place {
 
 export const BOARD_SLOTS = Object.freeze([Object.freeze({name: 'cards', kind: 'table', disclosed: true}),
   Object.freeze({name: 'comments', kind: 'table', disclosed: false})] as const);
+// `board.hirsel` declares no retention, so its generated entries are `Cached`; the board's own views ask
+// for a pin, so these descriptors declare them Pinnable, as they declare which slots disclose a bound.
+const PINNABLE = Object.freeze({tag: 'Pinnable', maxBytes: 1n << 20n} as const);
 export const QUERIES: Record<Query['kind'], QueryDescriptor> = {
-  window: {want: ENTRIES.board_window.want, slots: BOARD_SLOTS},
-  all: {want: ENTRIES.board_all.want, slots: BOARD_SLOTS},
+  window: {want: ENTRIES.board_window.want, slots: BOARD_SLOTS, retention: PINNABLE},
+  all: {want: ENTRIES.board_all.want, slots: BOARD_SLOTS, retention: PINNABLE},
   tally: {want: ENTRIES.board_tally.want, slots: [Object.freeze({name: 'tallies', kind: 'table', disclosed: true})]},
 };

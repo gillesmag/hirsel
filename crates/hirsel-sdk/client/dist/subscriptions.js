@@ -56,6 +56,10 @@ export class Subscriptions {
      * @type {Map<Sub, Set<Holder>>}
      */
     (new Map()));
+    handleHolders = (/**
+     * @type {WeakMap<object, Holder>}
+     */
+    (new WeakMap()));
     shared = (/**
      * @type {Map<string, Sub>}
      */
@@ -303,15 +307,17 @@ export class Subscriptions {
         return held ? [...held].map(holder => holder.id) : [sub.handle];
     }
     // Makes a stored snapshot the image of a handle that has had none this session: held and not
-    // current. Returns the replacement to publish, or nothing when an image arrived first or the
-    // snapshot does not decode.
+    // current. A kept image, which carries its cover, may also stand in for an interest whose instance
+    // a transport loss retired. Returns the replacement to publish, or nothing when an image arrived
+    // first or the snapshot does not decode.
     /**
      * @param {Sub} sub
      * @param {Snapshot} snapshot
+     * @param {ReadonlyMap<number, Cover>} [cover]
      * @returns {Content[] | undefined}
      */
-    restore(sub, snapshot) {
-        if (!sub.active || !sub.restorable || sub.image)
+    restore(sub, snapshot, cover) {
+        if (!sub.active || sub.image || (!sub.restorable && !(cover && sub.wireId === undefined)))
             return;
         const rows = snapshot.rows.map(({ slot, key, value }) => ({ slot, key, value: { tag: (/**
                  * @type {const}
@@ -329,7 +335,7 @@ export class Subscriptions {
         }
         sub.restorable = false;
         sub.restored = true;
-        sub.cover = undefined;
+        sub.cover = cover;
         const change = commitImage(sub, edit);
         return this.ids(sub).map(handle => ({ handle, change }));
     }
@@ -436,7 +442,10 @@ export class Subscriptions {
             get cover() { return sub.cover; },
             get wireId() { return sub.wireId; },
         };
-        return subscriptionHandle(state, sub.codec, () => {
+        const handle = (/**
+         * @type {typeof subscriptionHandle<V, Slots, Keys>}
+         */
+        (subscriptionHandle))(state, sub.codec, () => {
             if (!holder.active)
                 return;
             holder.active = false;
@@ -447,6 +456,17 @@ export class Subscriptions {
             this.remove(sub);
             this.removed(sub.handle);
         });
+        this.handleHolders.set(handle, holder);
+        return handle;
+    }
+    /** The live interest a handle holds, or undefined once the handle is released. */
+    /**
+     * @param {object} handle
+     * @returns {Sub | undefined}
+     */
+    held(handle) {
+        const holder = this.handleHolders.get(handle);
+        return holder?.active && holder.sub.active ? holder.sub : undefined;
     }
     /**
      * @returns {void}

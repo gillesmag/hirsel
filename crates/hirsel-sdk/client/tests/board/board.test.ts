@@ -8,14 +8,16 @@
 // `[synthetic]` runs on the modelled kernel (source `synthetic`): the two mutant controls, which only a
 // modelled kernel can be broken for, and the laws the real client cannot yet meet, each with the reason.
 import assert from 'node:assert/strict';
-import {writeFileSync} from 'node:fs';
+import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {after, afterEach, test} from 'node:test';
 import {isDeepStrictEqual} from 'node:util';
 import {local, rule, type Answer, type Coverage, type Mode, type Scope} from '../../client/local.js';
 import {boardRules, cardAt, cardIds, commentBodies, commentsIn, countByColumn, idsBetween, search, tallyRules, tallyValue,
   type BoardQuery, type Card, type Move, type Rename, type WindowQuery} from './board.ts';
 import {Hirsel16, served} from './hirsel16.ts';
-import {Loopback, type RealInstallation} from './real-client.ts';
+import {Loopback, artifact, type RealInstallation} from './real-client.ts';
 import {Synthetic, type Mutants} from './synthetic.ts';
 import type {BoardTransport, Installation, Seed} from './transport.ts';
 
@@ -27,6 +29,15 @@ const place = served();
 const hirsel16 = place && await Hirsel16.load(place);
 const real: Open = hirsel16 ? s => track(hirsel16(s)) : s => track(new Loopback(s));
 const synthetic: Open = (s, mutants) => track(new Synthetic(s, mutants));
+// The real client on crash-durable storage that boots a verified release: the Place's own source.
+const roots: string[] = [];
+const release = [await artifact('place.ts', readFileSync(new URL('./place.ts', import.meta.url)))];
+const durable: Open = hirsel16 ? real : s => {
+  const root = mkdtempSync(join(tmpdir(), 'board-kept-'));
+  roots.push(root);
+  return track(new Loopback(s, {root, release}));
+};
+after(() => { for (const root of roots.splice(0)) rmSync(root, {recursive: true, force: true}); });
 afterEach(async () => { for (const t of opened.splice(0)) await t.close(); });
 const settled = (...is: Installation[]) => Promise.all(is.map(i => i.settle())).then(() => {});
 
@@ -204,10 +215,7 @@ async function savedView(open: Open) {
   idle(a);
 }
 
-// On `Loopback` and `hirsel.16` the pin answers `Unsupported`: `KeptImages.pin` needs release artifacts and a
-// Pinnable retention, the generated entries are `Cached`, and no client path opens a kept image, so nothing
-// survives the restart to be read offline.
-test('[synthetic] saved view: unseen questions offline, two drafts that leave no trace, one real submission', () => savedView(synthetic));
+test('[hirsel.16] saved view: unseen questions offline, two drafts that leave no trace, one real submission', () => savedView(durable));
 
 // --- 3. A second installation edits; A recovers -----------------------------------------------------------
 
@@ -256,8 +264,8 @@ async function peer(open: Open, aOps: readonly Op[], bOps: readonly Op[], order:
 
 const B0 = jrows(BOARD0);
 // On `Loopback` and `hirsel.16` both orders converge, but A's offline read is `Unavailable`, not `predicted`: the client
-// drops a live handle's image when the connection goes (`Subscriptions.clear`), and the pin that would keep
-// it answers `Unsupported` (see the saved view).
+// drops a live handle's image when the connection goes (`Subscriptions.clear`), and without durable storage the pin
+// that would keep it answers `Unsupported`.
 test('[synthetic] PR01: A moves offline while B renames and moves other cards; both orders converge', async () => {
   const bOps: Op[] = [['rename', 41, 'Spec v2', 1], ['move', 43, 'done', 1]];
   const peerFirst = await peer(synthetic, [MOVE42], bOps, 'peer'), ownFirst = await peer(synthetic, [MOVE42], bOps, 'own');
@@ -326,7 +334,8 @@ async function revoke(open: Open) {
   idle(y);
 }
 
-// On `Loopback` and `hirsel.16` Y's pin answers `Unsupported` (see the saved view), so there is no pin to invalidate.
+// On a durable `Loopback` Y's pin is refreshed to the Place's denial and reopens invalidated, but Y shows its
+// saved rows until that denial arrives, so its watch sees them republished across the reconnect.
 test('[synthetic] PR03: X revokes Y\'s read through the roster; Y loses the rows and the pin, keeps its work', () => revoke(synthetic));
 
 test('[hirsel.16] a read-only member reads the board, and every write it tries is refused Unauthorized', async () => {
@@ -535,6 +544,6 @@ async function cleanup(open: Open) {
     outbox_entries: left.outbox, live_consumer_released_early: releasedEarly});
 }
 
-// On `Loopback` and `hirsel.16` the pin answers `Unsupported` (see the saved view), so this law needs the modelled
-// kernel. The shared interest itself is proven on the real client above.
+// On `Loopback` and `hirsel.16` without durable storage the pin answers `Unsupported`, so this law needs the
+// modelled kernel. The shared interest itself is proven on the real client above.
 test('[synthetic] cleanup: a rule fault leaves the intent pending and writes nothing out of scope; close releases everything', () => cleanup(synthetic));

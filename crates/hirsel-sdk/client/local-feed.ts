@@ -1,5 +1,6 @@
 import type {State} from './client-api.js';
 import type {Cover} from './cover.js';
+import type {PinResult} from './kept.js';
 import {subscriptionReader, type Sub, type SubscriptionControl} from './image.js';
 import {attachLocalFeed, type Coverage, type LocalCodec, type LocalFeed, type LocalIntent, type LocalPublication, type Pin,
   type QueryDescriptor} from './local.js';
@@ -11,6 +12,8 @@ import {standing, type Folded, type PreviewSession} from './signals.js';
 export interface FeedSession extends PreviewSession {
   readonly state: State;
   observeState(listener: () => void): () => void;
+  /** Pins a handle's committed image durably; without it a feed's `pin()` answers `Unsupported`. */
+  pin?(handle: object, maxBytes: number | null): Promise<PinResult>;
 }
 export interface FeedOptions {
   /** A stored intent's arguments as the view's rules take them, from the entry key and the stub's decoding. */
@@ -26,7 +29,7 @@ export interface FeedSpec {
   readonly codec: LocalCodec;
   /** Why a committed value withholds its image (a Place's denial answers `Revoked`), or undefined to publish it. */
   readonly unavailable?: (value: unknown) => string | undefined;
-  /** Owned by the Runtime lane; without it `View.pin()` answers `Unsupported`. */
+  /** Replaces the session's pin of this handle. */
   readonly pin?: () => Promise<Pin>;
 }
 export interface LocalFeeds {
@@ -62,6 +65,21 @@ function coverage(cover: Cover): Coverage {
     lo: lo === null ? {tag: 'Unbounded'} : {tag: 'Included', key: lo},
     hi: hi === null ? {tag: 'Unbounded'} : {tag: 'Excluded', key: hi}})),
     ...(cover.tail !== null && {tail: cover.tail})} as Coverage;
+}
+
+// The query's declaration bounds the pin; one that is not Pinnable is refused by the host.
+async function hostPin(session: FeedSession, handle: SubscriptionControl, query: QueryDescriptor, label: string): Promise<Pin> {
+  const retention = query.retention;
+  const maxBytes = retention?.tag === 'Pinnable'
+    ? Number(retention.maxBytes < BigInt(Number.MAX_SAFE_INTEGER) ? retention.maxBytes : BigInt(Number.MAX_SAFE_INTEGER)) : null;
+  const result = await session.pin!(handle, maxBytes);
+  switch (result.tag) {
+    case 'Ready': return {tag: 'Ready', basis: {id: `${label}pin:${result.pin.toString(16)}@${result.basis.version}`, freshness: 'live'},
+      bytes: BigInt(result.bytes), unpin: async () => { await result.unpin(); }};
+    case 'Incomplete': return {tag: 'Incomplete', missing: []};
+    case 'Capacity': return {tag: 'Capacity', required: BigInt(result.required), available: BigInt(result.available)};
+    default: return {tag: result.tag};
+  }
 }
 
 /** The kernel side of `local()`: one `LocalFeed` per subscription handle, folded from the session's committed
@@ -176,6 +194,7 @@ export function localFeeds(session: FeedSession, {intentArgs, label = '', onErro
       const attached = entries.get(handle);
       if (attached) return attached.feed;
       const listeners = new Set<() => void>();
+      const pin = spec.pin ?? (session.pin && (() => hostPin(session, handle, spec.query, label)));
       const entry: Entry = {handle, spec, listeners, released: false, feed: {
         query: spec.query, args: spec.args, codec: spec.codec,
         current: () => current(entry),
@@ -191,7 +210,7 @@ export function localFeeds(session: FeedSession, {intentArgs, label = '', onErro
           entries.delete(handle);
           handle.unsubscribe();
         },
-        ...(spec.pin && {pin: spec.pin}),
+        ...(pin && {pin}),
       }};
       entries.set(handle, entry);
       attachLocalFeed(handle, entry.feed);

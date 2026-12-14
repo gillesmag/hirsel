@@ -66,8 +66,10 @@ export async function bootedRelease(socket: string, http?: HttpOptions): Promise
 export class ReleaseObserver {
   private booted?: Promise<string | undefined>;
   private serving?: string;
+  deployment?: Uint8Array;
 
   observe(digest: Uint8Array, options: {url: string; http?: HttpOptions; onRelease?: (booted: string, serving: string) => void}, live: () => boolean): void {
+    this.deployment = digest;
     const notify = options.onRelease;
     if (!notify || digest.length !== 32) return;
     const serving = Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');

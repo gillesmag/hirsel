@@ -25,6 +25,7 @@ export declare function bootedRelease(socket: string, http?: HttpOptions): Promi
 export declare class ReleaseObserver {
     private booted?;
     private serving?;
+    deployment?: Uint8Array;
     observe(digest: Uint8Array, options: {
         url: string;
         http?: HttpOptions;
