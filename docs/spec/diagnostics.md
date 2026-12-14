@@ -173,14 +173,28 @@ with `rounds` any fix it would have applied. The last check of a run is always
 made after the last write, so its diagnostics describe the files as the run
 left them.
 
-The run's report is JSON: `{ rounds, converged, applied, refused }`. `rounds`
-counts the rounds whose fixes stayed applied. `converged` is true when the last
-check found no fix to apply. It is false after a reverted round or when the
-round cap left a fix unapplied. Each element of
+The run's report is JSON: `{ rounds, converged, applied, refused, reverted }`.
+`rounds` counts the rounds whose fixes stayed applied. `converged` is true when
+the last check found no fix to apply. It is false after a reverted round or
+when the round cap left a fix unapplied. Each element of
 `applied` is `{ round, rule, module, span, applicability, edits }`, with the
 diagnostic's rule and primary site and the edits as they were applied in that
 round. Each element of `refused` is `{ rule, module, span, reason }` and
-describes a fix the last check left unapplied.
+describes a fix the last check left unapplied. Its site is in the files as the
+run left them.
+
+`reverted` is null unless a round was reverted. Then it is
+`{ round, introduced, fixes, sources }`. `round` is the reverted round's number.
+`introduced` is `{ rule, message, module, span }` for the first diagnostic the
+recheck introduced, in order of module, span and rule. `fixes` lists every fix
+the round tried, in the shape of `applied`. `sources` lists each file the round
+wrote as `{ module, sha256 }`, with the SHA-256 of the bytes it wrote. The
+spans in `introduced` and in the edits of `fixes` refer to those candidate
+bytes, which the run restored. They do not refer to the files on disk. The
+introduced diagnostic belongs to the round as a whole. It is not attributed to
+any one of its fixes. The run's diagnostics come from the check of the
+restored sources and never include it. The text output prints the same record
+after the applied fixes.
 
 The language server offers every fix the applier resolves against the text the
 editor shows, including `maybe` and `placeholder` fixes, because a person

@@ -311,7 +311,11 @@ fn g(value: u64) -> u64 { absent }
         case_text(source.as_bytes()),
     );
     let after = Checked::source(std::str::from_utf8(&changed[&()]).unwrap(), None);
-    assert!(!report.regressed(&rows, &verify::rows(&after.product).unwrap()));
+    assert!(
+        report
+            .regressed(&rows, &verify::rows(&after.product).unwrap())
+            .is_none()
+    );
     assert!(after.product.accepted());
     assert_eq!(report.applied.len(), 2);
     assert_eq!(report.rounds, 1);

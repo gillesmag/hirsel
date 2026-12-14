@@ -86,6 +86,7 @@ fn maybe_reverts_a_regressing_round_and_preserves_earlier_writes() {
     assert!(run.again);
     assert_eq!(std::fs::read(&a).unwrap(), b"kept tail");
     assert_eq!(std::fs::read(&b).unwrap(), b"broken");
+    assert!(run.report.reverted.is_none());
 
     run.round(
         vec![row("LANG-11", 4, 8, vec![]), row("LANG-11", 0, 3, vec![])],
@@ -101,8 +102,53 @@ fn maybe_reverts_a_regressing_round_and_preserves_earlier_writes() {
     assert!(!run.report.converged);
     assert_eq!(run.report.rounds, 1);
     assert_eq!(run.report.applied.len(), 1);
+    assert_eq!(run.report.applied[0].rule, "LANG-7");
     assert_eq!(run.report.refused.len(), 1);
     assert_eq!(run.report.refused[0].reason, Reason::Regressed);
+    assert_eq!(run.report.refused[0].span, Span { start: 5, end: 9 });
+    assert_eq!(
+        run.terminal
+            .iter()
+            .map(|row| row.primary.as_ref().unwrap().span)
+            .collect::<Vec<_>>(),
+        [Span { start: 5, end: 9 }]
+    );
+
+    let broken = "f526795c95399cea27c055c842c3d6ab018ed0fa4f66f701c28ab22dec28237b";
+    let report = serde_json::to_value(&run.report).unwrap();
+    assert_eq!(
+        report["reverted"],
+        serde_json::json!({
+            "round": 2,
+            "introduced": {
+                "rule": "LANG-11",
+                "message": "LANG-11",
+                "module": "a.hirsel",
+                "span": {"start": 0, "end": 3},
+            },
+            "fixes": [{
+                "round": 2,
+                "rule": "LANG-11",
+                "module": "a.hirsel",
+                "span": {"start": 5, "end": 9},
+                "applicability": "maybe",
+                "edits": report["reverted"]["fixes"][0]["edits"],
+            }],
+            "sources": [{"module": "b.hirsel", "sha256": broken}],
+        })
+    );
+    let edits = &run.report.reverted.as_ref().unwrap().fixes[0].edits;
+    assert_eq!(edits, &[edit("b.hirsel", "other", "broken")]);
+    assert_eq!(
+        run.text(),
+        format!(
+            "fixed LANG-7 in a.hirsel (round 1)\n\
+             reverted round 2: the recheck first introduced LANG-11 at a.hirsel 0..3: LANG-11\n  \
+             tried LANG-11 in a.hirsel: b.hirsel 0..5\n  \
+             candidate b.hirsel sha256 {broken}\n\
+             not fixed LANG-11 in a.hirsel: the recheck found a new diagnostic and the round was reverted\n"
+        )
+    );
 }
 
 #[test]

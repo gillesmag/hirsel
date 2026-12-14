@@ -3,7 +3,7 @@
 //! edit reaches a file only after its expected old text matched that file.
 use super::{Applicability, Diagnostic, Edit, Fix};
 use hirsel_envelope::Span;
-use hirsel_envelope::Verified;
+use hirsel_envelope::{Introduced, Verified};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
 
@@ -111,6 +111,25 @@ pub struct Refused {
     pub reason: Reason,
 }
 
+/// The bytes one reverted round wrote to a file before its recheck.
+#[derive(Debug, Serialize)]
+pub struct Candidate {
+    pub module: String,
+    pub sha256: String,
+}
+
+/// The round a recheck rejected, kept after its writes were restored. Its
+/// locations refer to the candidate sources, not to the restored files.
+#[derive(Debug, Serialize)]
+pub struct Reverted {
+    pub round: usize,
+    /// The first diagnostic the recheck introduced, in module, span and rule
+    /// order. It is not attributed to any one fix of the round.
+    pub introduced: Introduced,
+    pub fixes: Vec<Applied>,
+    pub sources: Vec<Candidate>,
+}
+
 /// What one run applied, and what its last round left unapplied.
 #[derive(Debug, Default, Serialize)]
 pub struct Report {
@@ -121,33 +140,47 @@ pub struct Report {
     pub converged: bool,
     pub applied: Vec<Applied>,
     pub refused: Vec<Refused>,
+    pub reverted: Option<Reverted>,
 }
 
 impl Report {
-    /// Decide whether a recheck introduced a diagnostic. Compare occurrences at
-    /// the same source site, allowing surviving sites to move with the edits.
-    pub fn regressed(&self, before: &[Diagnostic], after: &[Diagnostic]) -> bool {
+    /// The first diagnostic a recheck introduced, if any. Compare occurrences
+    /// at the same source site, allowing surviving sites to move with the edits.
+    pub fn regressed(&self, before: &[Diagnostic], after: &[Diagnostic]) -> Option<Introduced> {
         let edits = self
             .applied
             .iter()
             .rev()
             .take_while(|applied| applied.round == self.rounds)
             .flat_map(|applied| &applied.edits);
-        introduced(before, after, edits).next().is_some()
+        let first = introduced(before, after, edits).min_by(|a, b| compare_rows(a, b))?;
+        Some(Introduced {
+            rule: first.rule.clone(),
+            message: first.message.clone(),
+            module: first.primary.as_ref().map(|site| site.module.clone()),
+            span: first.primary.as_ref().map(|site| site.span),
+        })
     }
 
-    /// Record the rollback of the last provisional round.
-    pub fn record_regression(&mut self) {
+    /// Record the rollback of the last provisional round, which wrote
+    /// `sources` and whose recheck introduced `introduced`.
+    pub fn record_regression(&mut self, introduced: Introduced, sources: Vec<Candidate>) {
         let start = self
             .applied
             .partition_point(|applied| applied.round < self.rounds);
-        self.refused
-            .extend(self.applied.drain(start..).map(|row| Refused {
-                rule: row.rule,
-                module: row.module,
-                span: row.span,
-                reason: Reason::Regressed,
-            }));
+        let fixes = self.applied.split_off(start);
+        self.refused.extend(fixes.iter().map(|row| Refused {
+            rule: row.rule.clone(),
+            module: row.module.clone(),
+            span: row.span,
+            reason: Reason::Regressed,
+        }));
+        self.reverted = Some(Reverted {
+            round: self.rounds,
+            introduced,
+            fixes,
+            sources,
+        });
         self.rounds -= 1;
         self.converged = false;
     }

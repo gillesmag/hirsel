@@ -1,5 +1,5 @@
 use hirsel_core_driver::checked::Checked;
-use hirsel_core_driver::diagnostics::apply::{Admit, Reason, Report};
+use hirsel_core_driver::diagnostics::apply::{Admit, Candidate, Reason, Report};
 use hirsel_core_driver::diagnostics::verify::{self, Budget, Pass};
 use hirsel_core_driver::{CheckRequest, Diagnostic, Driver, Meter, SourceFiles, working_sets};
 use std::cell::RefCell;
@@ -35,12 +35,27 @@ struct Pending {
 }
 
 struct Write {
+    module: String,
     path: PathBuf,
     before: Vec<u8>,
     after: Vec<u8>,
 }
 
 impl Pending {
+    fn sources(&self) -> Vec<Candidate> {
+        use sha2::{Digest, Sha256};
+        self.writes
+            .iter()
+            .map(|write| Candidate {
+                module: write.module.clone(),
+                sha256: Sha256::digest(&write.after)
+                    .iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect(),
+            })
+            .collect()
+    }
+
     fn restore(self) -> io::Result<()> {
         let mut failure = None;
         for write in self.writes.into_iter().rev() {
@@ -94,17 +109,23 @@ impl Run {
             return Ok(());
         }
         if let Some(pending) = self.pending.take()
-            && self.report.regressed(&pending.diagnostics, &rows)
+            && let Some(introduced) = self.report.regressed(&pending.diagnostics, &rows)
         {
+            let sources = pending.sources();
             pending.restore()?;
-            self.report.record_regression();
+            self.report.record_regression(introduced, sources);
             self.reverted = true;
             self.again = true;
             return Ok(());
         }
         let current = RefCell::new(BTreeMap::<&Path, Result<&[u8], Reason>>::new());
+        let modules = RefCell::new(BTreeMap::<&Path, String>::new());
         let changed = self.report.round(&rows, self.admit, |module| {
             let (path, text) = locate(module).ok_or(Reason::Unavailable)?;
+            modules
+                .borrow_mut()
+                .entry(path)
+                .or_insert_with(|| module.to_owned());
             let before = *current.borrow_mut().entry(path).or_insert_with(|| {
                 std::fs::read(path)
                     .is_ok_and(|disk| disk == text)
@@ -118,6 +139,7 @@ impl Run {
             return Ok(());
         }
         let current = current.into_inner();
+        let mut modules = modules.into_inner();
         let mut pending = Pending {
             diagnostics: rows,
             writes: Vec::with_capacity(changed.len()),
@@ -132,6 +154,7 @@ impl Run {
                     )));
                 }
                 pending.writes.push(Write {
+                    module: modules.remove(path).expect("the fix located its file"),
                     path: path.to_owned(),
                     before: before.to_vec(),
                     after,
@@ -214,8 +237,41 @@ impl Run {
     }
 
     fn print(&self) {
+        print!("{}", self.text());
+    }
+
+    fn text(&self) -> String {
+        let mut out = String::new();
         for row in &self.report.applied {
-            println!("fixed {} in {} (round {})", row.rule, row.module, row.round);
+            out += &format!(
+                "fixed {} in {} (round {})\n",
+                row.rule, row.module, row.round
+            );
+        }
+        if let Some(reverted) = &self.report.reverted {
+            let first = &reverted.introduced;
+            let mut site = first.module.clone().unwrap_or_default();
+            if let Some(span) = first.span {
+                site += &format!(" {}..{}", span.start, span.end);
+            }
+            out += &format!(
+                "reverted round {}: the recheck first introduced {} at {site}: {}\n",
+                reverted.round,
+                first.rule.as_deref().unwrap_or("a diagnostic"),
+                first.message
+            );
+            for fix in &reverted.fixes {
+                let edits = fix
+                    .edits
+                    .iter()
+                    .map(|edit| format!("{} {}..{}", edit.module, edit.span.start, edit.span.end))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                out += &format!("  tried {} in {}: {edits}\n", fix.rule, fix.module);
+            }
+            for source in &reverted.sources {
+                out += &format!("  candidate {} sha256 {}\n", source.module, source.sha256);
+            }
         }
         for row in &self.report.refused {
             let reason = match row.reason {
@@ -229,7 +285,8 @@ impl Run {
                 }
                 Reason::Rounds => "the round cap was reached",
             };
-            println!("not fixed {} in {}: {reason}", row.rule, row.module);
+            out += &format!("not fixed {} in {}: {reason}\n", row.rule, row.module);
         }
+        out
     }
 }
