@@ -90,6 +90,7 @@ pub type EndpointValue: codec + send {
     required: bool,
     source: EndpointBinding
 }
+
 pub type Serve: codec + send {
     activation: u64,
     idle: u64,

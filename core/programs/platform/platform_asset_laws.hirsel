@@ -595,7 +595,10 @@ fn adopting_a_local_restore_keeps_its_generation(c: Clock, rnd: Random) -> Resul
 // stays a collection root; and the executed rollback stages that manifest and serves its
 // generation. A rollback that drops the manifest starts with no asset directory.
 @test
-fn stack_rollback_restages_the_target_release_assets(c: Clock, rnd: Random) -> Result[(), ()] waits {
+fn stack_rollback_restages_the_target_release_assets(
+    c: Clock,
+    rnd: Random,
+) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 8u64)
     add(mut r, "api", "t")
     let m1 = site_assets(b"asset-v1")
@@ -612,8 +615,12 @@ fn stack_rollback_restages_the_target_release_assets(c: Clock, rnd: Random) -> R
     send(
         mut r,
         311u64,
-        StackSaveAsk(operator
-            .StackPlan(name: "app", previous: None, parallel: 1u64, roots: [clone(root1)])),
+        StackSaveAsk(operator.StackPlan(
+            name: "app",
+            previous: None,
+            parallel: 1u64,
+            roots: [clone(root1)],
+        )),
     )
     let rev1 = stack_law_saved(r, 311u64)
     asset_stack_install(mut r, root1, m1, gen1, image_two(), 2u64)
@@ -691,7 +698,11 @@ fn site_assets(body: Bytes) -> operator.AssetManifest {
     operator.AssetManifest(
         roots: ["site"],
         files: [
-            operator.AssetFile(path: "site/index.txt", digest: digest_of(body), len: list.len(body)),
+            operator.AssetFile(
+                path: "site/index.txt",
+                digest: digest_of(body),
+                len: list.len(body),
+            ),
         ],
     )
 }
@@ -718,7 +729,12 @@ fn asset_stack_root(
         false,
     ))
     let digest = digest_of(frame)
-    operator.StackRoot(begin: take frame, intent_digest: take digest, dependencies: list.new(), job: false)
+    operator.StackRoot(
+        begin: take frame,
+        intent_digest: take digest,
+        dependencies: list.new(),
+        job: false,
+    )
 }
 
 // Run stack root `root` of group `api` to an install at `activation`: its Begin stages

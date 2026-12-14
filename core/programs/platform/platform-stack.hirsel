@@ -1142,7 +1142,11 @@ fn stack_rollback(h: Host, digest: Bytes) -> Result[operator.Answer, StackError]
                 clone(member.predecessor_assets),
             )
         } else {
-            (clone(member.candidate), clone(member.candidate_recipe), clone(member.candidate_assets))
+            (
+                clone(member.candidate),
+                clone(member.candidate_recipe),
+                clone(member.candidate_assets),
+            )
         }
         let action: operator.StackRollbackAction = match group_row(h, member.name)
             ?=> |e| StackStore(take e) {

@@ -540,7 +540,11 @@ fn select_release(
         let kept = list.len(g.retained)
         if kept > 0u64 {
             let root = clone(g.retained[kept - 1u64])
-            let assets = if root == d.assembly { clone(d.assets) } else { clone(prior_assets) }
+            let assets = if root == d.assembly {
+                clone(d.assets)
+            } else {
+                clone(prior_assets)
+            }
             Some((take root, take assets))
         } else {
             None
